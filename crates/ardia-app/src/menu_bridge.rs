@@ -20,6 +20,7 @@ pub const IDC_SAVE_PAGE: i32 = 35004;
 pub const IDC_EMAIL_PAGE_LOCATION: i32 = 35006;
 pub const IDC_BASIC_PRINT: i32 = 35007;
 pub const IDC_TASK_MANAGER: i32 = 40006;
+pub const IDC_INSTALL_PWA: i32 = 40254;
 pub const IDC_CARET_BROWSING_TOGGLE: i32 = 40260;
 
 pub const RELEASE_NOTES_URL: &str = "https://ardia.dev/release-notes";
@@ -42,8 +43,8 @@ impl BridgeCommand {
             "closeWindow" => Some(Self::App(Command::CloseWindow)),
             "about" => Some(Self::About),
             "toggleKeepOnTop" => Some(Self::ToggleKeepOnTop),
-            "undo" => Some(Self::UndoAction),
-            "redo" => Some(Self::RedoAction),
+            "undo" | "std:undo:" => Some(Self::UndoAction),
+            "redo" | "std:redo:" => Some(Self::RedoAction),
             "checkForUpdates" => Some(Self::CheckForUpdates),
             other => Command::from_key(other).map(Self::App),
         }
@@ -984,12 +985,14 @@ impl AppCoordinator {
                 cmd @ (Command::Print
                 | Command::PrintWithSystemDialog
                 | Command::SavePage
+                | Command::InstallPageAsApp
                 | Command::ViewSource),
             ) => {
                 let page_command = match cmd {
                     Command::Print => PageCommand::Print,
                     Command::PrintWithSystemDialog => PageCommand::PrintWithSystemDialog,
                     Command::SavePage => PageCommand::SavePage,
+                    Command::InstallPageAsApp => PageCommand::InstallPageAsApp,
                     _ => PageCommand::ViewSource,
                 };
                 self.run_page_command(&need_tab()?, page_command)

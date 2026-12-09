@@ -124,6 +124,7 @@ struct MenuSyncKey {
     peek_bound: bool,
     active_reader: Option<ardia_ui::ReaderStatus>,
     peek_reader: Option<ardia_ui::ReaderStatus>,
+    locale: ardia_ui::i18n::Locale,
 }
 
 fn watch_closed_windows(coordinator: Arc<AppCoordinator>, cx: &mut App) {
@@ -143,6 +144,7 @@ fn watch_closed_windows(coordinator: Arc<AppCoordinator>, cx: &mut App) {
 pub struct Shell {
     coordinator: Arc<AppCoordinator>,
     quits_with_last_window: bool,
+    windows_ran_out: bool,
     mode: ShellMode,
     utility: HashMap<UtilityWindowKind, AnyWindowHandle>,
     menu_signature: Option<(u64, Option<u64>)>,
@@ -150,6 +152,8 @@ pub struct Shell {
     menu_sync_key: Option<MenuSyncKey>,
     #[cfg(target_os = "macos")]
     menu_rebuilds: u64,
+    #[cfg(target_os = "macos")]
+    menu_sync_deferred: bool,
     presented_browser: bool,
     opened_browser: bool,
     onboarding_waits: Option<UtilityWindowKind>,
@@ -158,12 +162,13 @@ pub struct Shell {
 }
 
 fn utility_title(kind: UtilityWindowKind) -> &'static str {
-    match kind {
+    ardia_ui::i18n::t(match kind {
         UtilityWindowKind::Settings => "Settings",
         UtilityWindowKind::Import => "Import",
         UtilityWindowKind::Onboarding => "Welcome to Ardia",
         UtilityWindowKind::Intro => "Ardia",
-    }
+        UtilityWindowKind::PluginInspector => ardia_ui::plugins::inspector::TITLE,
+    })
 }
 
 impl Shell {
@@ -171,6 +176,7 @@ impl Shell {
         Self {
             coordinator,
             quits_with_last_window: crate::last_window::QUITS_WITH_LAST_WINDOW,
+            windows_ran_out: false,
             mode,
             utility: HashMap::new(),
             menu_signature: None,
@@ -178,6 +184,8 @@ impl Shell {
             menu_sync_key: None,
             #[cfg(target_os = "macos")]
             menu_rebuilds: 0,
+            #[cfg(target_os = "macos")]
+            menu_sync_deferred: false,
             presented_browser: false,
             opened_browser: false,
             onboarding_waits: None,
@@ -224,6 +232,7 @@ impl Shell {
         }
         let report = self.coordinator.pump();
         let opened = self.apply_effects(cx);
+        self.check_windows_ran_out(cx);
         let hidden =
             crate::hidden_frames::nudges_hidden_windows(self.coordinator.config().background);
         for window in report.refresh {
@@ -253,9 +262,19 @@ impl Shell {
     fn apply_effects(&mut self, cx: &mut App) -> bool {
         self.opened_browser = false;
         for effect in self.coordinator.take_effects() {
+            if effect == ShellEffect::WindowsRanOut {
+                self.windows_ran_out = true;
+                continue;
+            }
             self.apply(effect, cx);
         }
         std::mem::take(&mut self.opened_browser)
+    }
+
+    fn check_windows_ran_out(&mut self, cx: &mut App) {
+        if std::mem::take(&mut self.windows_ran_out) {
+            self.apply(ShellEffect::WindowsRanOut, cx);
+        }
     }
 
     fn apply(&mut self, effect: ShellEffect, cx: &mut App) {
@@ -329,12 +348,8 @@ impl Shell {
                     let coordinator = self.coordinator.clone();
                     self.coordinator
                         .spawn_under(crate::counted::token(), async move {
-                            let folder = paths
+                            let folder = ardia_ui::file_prompt::chosen_path(paths, "sync folder")
                                 .await
-                                .ok()
-                                .and_then(Result::ok)
-                                .flatten()
-                                .and_then(|mut paths| (paths.len() == 1).then(|| paths.remove(0)))
                                 .and_then(|path| path.into_os_string().into_string().ok());
                             coordinator.answer_sync_picker(id, folder);
                         });
@@ -343,6 +358,10 @@ impl Shell {
             ShellEffect::OpenPluginSettings(name) => {
                 ardia_ui::settings::request_plugin_page(&name, cx);
                 self.open_utility(UtilityWindowKind::Settings, cx);
+            }
+            #[cfg(target_os = "linux")]
+            ShellEffect::UpdateNotice(notice, carried) => {
+                self.show_update_notice(notice, carried, cx)
             }
             ShellEffect::Confirm(request) => {
                 let coordinator = self.coordinator.clone();
@@ -736,6 +755,29 @@ impl Shell {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    fn show_update_notice(
+        &mut self,
+        notice: crate::linux_update_kind::UpdateNotice,
+        carried: crate::counted::Carried,
+        cx: &mut App,
+    ) {
+        let state = self.coordinator.store().snapshot();
+        let shown_in = self
+            .coordinator
+            .focused_window()
+            .map(|window| window.as_str().to_owned())
+            .unwrap_or_default();
+        let palette = move |appearance| ardia_ui::look::Look::new(&state, &shown_in, appearance).p;
+        let coordinator = Arc::downgrade(&self.coordinator);
+        crate::updater::present_notice(cx, notice, carried, palette, move |url| {
+            coordinator
+                .upgrade()
+                .ok_or_else(|| "Ardia is quitting".to_owned())?
+                .open_in_tab_of(None, url)
+        });
+    }
+
     fn open_browser_window(
         &mut self,
         window: WindowId,
@@ -895,7 +937,9 @@ impl Shell {
         let opening = match kind {
             UtilityWindowKind::Settings => Some(ardia_profile::FrameSlot::Settings),
             UtilityWindowKind::Onboarding => Some(ardia_profile::FrameSlot::Onboarding),
-            UtilityWindowKind::Import | UtilityWindowKind::Intro => None,
+            UtilityWindowKind::Import
+            | UtilityWindowKind::Intro
+            | UtilityWindowKind::PluginInspector => None,
         }
         .map(ardia_profile::window_opening);
         let opened = match kind {
@@ -909,6 +953,7 @@ impl Shell {
             UtilityWindowKind::Import => ardia_ui::open_import_window(ui, cx),
             UtilityWindowKind::Onboarding => ardia_ui::open_onboarding_window(ui, cx),
             UtilityWindowKind::Intro => ardia_ui::open_intro_window(ui, cx),
+            UtilityWindowKind::PluginInspector => ardia_ui::open_plugin_inspector_window(cx),
         };
         if let Some(opening) = opening {
             opening.opened(opened.as_ref().map_or(0, |h| h.window_id().as_u64()));
@@ -963,6 +1008,11 @@ impl Shell {
     }
 
     #[cfg(target_os = "macos")]
+    pub fn menu_sync_deferred(&self) -> bool {
+        self.menu_sync_deferred
+    }
+
+    #[cfg(target_os = "macos")]
     fn menu_sync_key(
         &self,
         menu_revision: u64,
@@ -1013,6 +1063,7 @@ impl Shell {
             peek_bound,
             active_reader,
             peek_reader,
+            locale: ardia_ui::i18n::active(),
         };
         (key, command_window, on_top)
     }
@@ -1027,8 +1078,16 @@ impl Shell {
         let state = self.coordinator.store().snapshot();
         let (key, window, on_top) = self.menu_sync_key(menu_revision, &state, cx);
         if self.menu_signature.is_some() && self.menu_sync_key.as_ref() == Some(&key) {
+            if !crate::menu_tracking::is_tracking() {
+                self.menu_sync_deferred = false;
+            }
             return;
         }
+        if crate::menu_tracking::is_tracking() {
+            self.menu_sync_deferred = true;
+            return;
+        }
+        self.menu_sync_deferred = false;
         self.menu_rebuilds = self.menu_rebuilds.wrapping_add(1);
         let mut context = native::menu_context(&state, &self.coordinator.recently_closed());
         context.extensions = self.coordinator.menu_extensions(&state);
@@ -1059,7 +1118,8 @@ impl Shell {
         let signature = native::titled_signature(&context, &titles)
             .wrapping_add(u64::from(on_top))
             .wrapping_add(native::marks_signature(&marks))
-            .wrapping_add(availability);
+            .wrapping_add(availability)
+            .wrapping_add(ardia_ui::i18n::active().index() << 48);
         let shortcuts = (!draws_its_own_menus).then(|| ardia_ui::keybindings::signature(&state));
         let signature = (signature, shortcuts);
         if self.menu_signature == Some(signature) {
@@ -1084,7 +1144,9 @@ impl Shell {
         if routes_undo {
             native::route_undo(&mut bar);
         }
-        let dock = ardia_engine::macos::dock_menu::dock_menu(&context);
+        localize_menus(&mut bar.menus);
+        let mut dock = ardia_engine::macos::dock_menu::dock_menu(&context);
+        localize_menus(std::slice::from_mut(&mut dock));
         match self.mode {
             ShellMode::Hosted => {
                 if let Err(problem) = bar.install() {
@@ -1112,6 +1174,58 @@ impl Shell {
 
     #[cfg(not(target_os = "macos"))]
     fn sync_menu(&mut self, _: &mut App) {}
+}
+
+#[cfg(target_os = "macos")]
+fn is_user_titled_command(command: &ardia_engine::macos::menu::CommandItem) -> bool {
+    match command.command.as_str() {
+        "switchProfile" | "moveTabToProfile" | "openBookmark" | "restoreClosed"
+        | "openExtension" => true,
+        "moveTabToWindow" => command.arg.as_deref() != Some("new"),
+        "newWindow" | "newLittleArdia" => command.arg.is_some(),
+        _ => false,
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn localize_menu_list(menus: &mut [ardia_engine::macos::menu::Menu], inside_bookmarks: bool) {
+    use ardia_engine::macos::menu::MenuItem;
+    let locale = ardia_ui::i18n::active();
+    let localize = |title: &mut String| {
+        if let Some(found) = ardia_ui::i18n::lookup(locale, title) {
+            *title = found.to_owned();
+        }
+    };
+    for menu in menus {
+        let is_bookmark_root =
+            !inside_bookmarks && matches!(menu.title.as_str(), "Bookmarks Bar" | "Other Bookmarks");
+        if !inside_bookmarks {
+            localize(&mut menu.title);
+        }
+        let children_are_bookmarks = inside_bookmarks || is_bookmark_root;
+        for item in &mut menu.items {
+            match item {
+                MenuItem::Command(command) => {
+                    if !is_user_titled_command(command) {
+                        localize(&mut command.title);
+                    }
+                }
+                MenuItem::Standard(standard) => localize(&mut standard.title),
+                MenuItem::Submenu(submenu) => {
+                    localize_menu_list(std::slice::from_mut(submenu), children_are_bookmarks);
+                }
+                MenuItem::Separator => {}
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub fn localize_menus(menus: &mut [ardia_engine::macos::menu::Menu]) {
+    if ardia_ui::i18n::active() == ardia_ui::i18n::Locale::English {
+        return;
+    }
+    localize_menu_list(menus, false);
 }
 
 #[cfg(target_os = "macos")]
@@ -1176,6 +1290,7 @@ pub fn gpui_menus(bar: &ardia_engine::macos::menu::MenuBar) -> Vec<gpui::Menu> {
                             name: submenu.title.clone().into(),
                             items: children,
                             disabled: false,
+                            is_windows_menu: false,
                         }));
                     }
                 }
@@ -1195,6 +1310,7 @@ pub fn gpui_menus(bar: &ardia_engine::macos::menu::MenuBar) -> Vec<gpui::Menu> {
             name: menu.title.clone().into(),
             items: items(menu),
             disabled: false,
+            is_windows_menu: menu.role == Some(MenuRole::Windows),
         })
         .collect()
 }
@@ -1211,12 +1327,328 @@ fn utility_placement(kind: UtilityWindowKind) -> ardia_ui::UtilityPlacement {
     ardia_ui::UtilityPlacement::centered([design[0] * scale, design[1] * scale])
 }
 
+pub(crate) const MAX_GPUI_IMAGE_BYTES: usize = 16 * 1024 * 1024;
+pub(crate) const MAX_GPUI_IMAGE_DIM: u32 = 8192;
+pub(crate) const MAX_GPUI_IMAGE_PIXELS: u64 = 16 * 1024 * 1024;
+const MAX_IN_FLIGHT_GPUI_HTTP: usize = 16;
+const MAX_GPUI_IMAGE_REDIRECTS: usize = 5;
+const GPUI_IMAGE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+struct LimiterState {
+    active: usize,
+    waiters: std::collections::VecDeque<futures::channel::oneshot::Sender<ImageFetchSlot>>,
+}
+
+pub(crate) struct ImageFetchLimiter {
+    max: usize,
+    state: parking_lot::Mutex<LimiterState>,
+}
+
+pub(crate) struct ImageFetchSlot {
+    limiter: Option<Arc<ImageFetchLimiter>>,
+}
+
+impl Drop for ImageFetchSlot {
+    fn drop(&mut self) {
+        if let Some(limiter) = self.limiter.take() {
+            limiter.release();
+        }
+    }
+}
+
+impl ImageFetchLimiter {
+    pub(crate) fn new(max: usize) -> Arc<Self> {
+        Arc::new(Self {
+            max: max.max(1),
+            state: parking_lot::Mutex::new(LimiterState {
+                active: 0,
+                waiters: std::collections::VecDeque::new(),
+            }),
+        })
+    }
+
+    pub(crate) fn acquire(self: &Arc<Self>) -> futures::future::BoxFuture<'static, ImageFetchSlot> {
+        use futures::FutureExt as _;
+        let mut state = self.state.lock();
+        if state.active < self.max {
+            state.active += 1;
+            drop(state);
+            let slot = ImageFetchSlot {
+                limiter: Some(Arc::clone(self)),
+            };
+            return async move { slot }.boxed();
+        }
+        let (tx, rx) = futures::channel::oneshot::channel();
+        state.waiters.push_back(tx);
+        drop(state);
+        let limiter = Arc::clone(self);
+        async move {
+            match rx.await {
+                Ok(slot) => slot,
+                Err(_) => limiter.acquire().await,
+            }
+        }
+        .boxed()
+    }
+
+    fn release(self: &Arc<Self>) {
+        loop {
+            let waiter = {
+                let mut state = self.state.lock();
+                match state.waiters.pop_front() {
+                    Some(tx) => Some(tx),
+                    None => {
+                        state.active = state.active.saturating_sub(1);
+                        None
+                    }
+                }
+            };
+            let Some(tx) = waiter else {
+                return;
+            };
+            let handoff = ImageFetchSlot {
+                limiter: Some(Arc::clone(self)),
+            };
+            match tx.send(handoff) {
+                Ok(()) => return,
+                Err(mut returned) => {
+                    returned.limiter = None;
+                }
+            }
+        }
+    }
+}
+
+struct BoundedImageHttpClient {
+    inner: Arc<dyn http_client::HttpClient>,
+    limiter: Arc<ImageFetchLimiter>,
+    max_bytes: usize,
+    timeout: std::time::Duration,
+}
+
+impl BoundedImageHttpClient {
+    fn new(inner: Arc<dyn http_client::HttpClient>) -> Self {
+        Self::with_limits_and_timeout(
+            inner,
+            MAX_IN_FLIGHT_GPUI_HTTP,
+            MAX_GPUI_IMAGE_BYTES,
+            GPUI_IMAGE_TIMEOUT,
+        )
+    }
+
+    #[cfg(test)]
+    fn with_limits(
+        inner: Arc<dyn http_client::HttpClient>,
+        max_in_flight: usize,
+        max_bytes: usize,
+    ) -> Self {
+        Self::with_limits_and_timeout(inner, max_in_flight, max_bytes, GPUI_IMAGE_TIMEOUT)
+    }
+
+    fn with_limits_and_timeout(
+        inner: Arc<dyn http_client::HttpClient>,
+        max_in_flight: usize,
+        max_bytes: usize,
+        timeout: std::time::Duration,
+    ) -> Self {
+        Self {
+            inner,
+            limiter: ImageFetchLimiter::new(max_in_flight),
+            max_bytes,
+            timeout,
+        }
+    }
+}
+
+pub(crate) fn check_decoded_image_dimensions(bytes: &[u8]) -> anyhow::Result<u64> {
+    let reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?;
+    if reader.format().is_some() {
+        let (width, height) = reader.into_dimensions()?;
+        let pixels = u64::from(width).saturating_mul(u64::from(height));
+        if width > MAX_GPUI_IMAGE_DIM
+            || height > MAX_GPUI_IMAGE_DIM
+            || pixels > MAX_GPUI_IMAGE_PIXELS
+        {
+            anyhow::bail!("image dimensions {width}x{height} exceed limit");
+        }
+        return Ok(pixels.saturating_mul(4));
+    }
+    Ok(bytes.len() as u64)
+}
+
+fn validate_redirect_target(
+    current: &http_client::Url,
+    initial_host: &str,
+    location: &str,
+) -> anyhow::Result<http_client::Url> {
+    let next = current
+        .join(location)
+        .map_err(|error| anyhow::anyhow!("invalid image redirect target: {error}"))?;
+    if !matches!(next.scheme(), "http" | "https") {
+        anyhow::bail!("unsupported image redirect scheme");
+    }
+    if current.scheme() == "https" && next.scheme() == "http" {
+        anyhow::bail!("image redirect downgrade refused");
+    }
+    let next_host = next
+        .host_str()
+        .ok_or_else(|| anyhow::anyhow!("image redirect missing host"))?;
+    if !next_host.eq_ignore_ascii_case(initial_host) {
+        anyhow::bail!("cross-host image redirect refused");
+    }
+    let port_allowed = next.port() == current.port()
+        || (current.scheme() == "http"
+            && next.scheme() == "https"
+            && current.port().is_none()
+            && next.port().is_none());
+    if !port_allowed {
+        anyhow::bail!("cross-port image redirect refused");
+    }
+    Ok(next)
+}
+
+impl http_client::HttpClient for BoundedImageHttpClient {
+    fn send(
+        &self,
+        mut req: http_client::Request<http_client::AsyncBody>,
+    ) -> futures::future::BoxFuture<
+        'static,
+        anyhow::Result<http_client::Response<http_client::AsyncBody>>,
+    > {
+        use futures::{AsyncReadExt as _, FutureExt as _};
+        use http_client::{HttpRequestExt as _, RedirectPolicy};
+
+        let limiter = Arc::clone(&self.limiter);
+        let inner = Arc::clone(&self.inner);
+        let max_bytes = self.max_bytes;
+        let requested_policy = req
+            .extensions()
+            .get::<RedirectPolicy>()
+            .cloned()
+            .unwrap_or(RedirectPolicy::NoFollow);
+        req.extensions_mut().insert(RedirectPolicy::NoFollow);
+        let max_hops = match requested_policy {
+            RedirectPolicy::NoFollow => 0,
+            RedirectPolicy::FollowLimit(limit) => (limit as usize).min(MAX_GPUI_IMAGE_REDIRECTS),
+            RedirectPolicy::FollowAll => MAX_GPUI_IMAGE_REDIRECTS,
+        };
+        let effective_timeout = req
+            .extensions()
+            .get::<http_client::RequestTimeout>()
+            .map_or(self.timeout, |given| given.0.min(self.timeout));
+        req.extensions_mut()
+            .insert(http_client::RequestTimeout(effective_timeout));
+        let original_headers = req.headers().clone();
+        let mut method = req.method().clone();
+        let initial_uri = req.uri().to_string();
+        async move {
+            let _slot = limiter.acquire().await;
+            let fetch_work = async move {
+                let mut current_url = http_client::Url::parse(&initial_uri)
+                    .map_err(|error| anyhow::anyhow!("invalid image url: {error}"))?;
+                if !matches!(current_url.scheme(), "http" | "https") {
+                    anyhow::bail!("unsupported image url scheme");
+                }
+                let initial_host = current_url
+                    .host_str()
+                    .ok_or_else(|| anyhow::anyhow!("image url missing host"))?
+                    .to_ascii_lowercase();
+                let mut current_req = req;
+                let response = {
+                    let mut hop = 0usize;
+                    loop {
+                        let response = inner.send(current_req).await?;
+                        let status = response.status();
+                        let location = response
+                            .headers()
+                            .get(http_client::http::header::LOCATION)
+                            .and_then(|value| value.to_str().ok())
+                            .map(str::to_owned);
+                        if status.is_redirection()
+                            && let Some(location) = location
+                        {
+                            if max_hops == 0 {
+                                break response;
+                            }
+                            if hop >= max_hops {
+                                anyhow::bail!("too many image redirects");
+                            }
+                            let next_url =
+                                validate_redirect_target(&current_url, &initial_host, &location)?;
+                            if matches!(status.as_u16(), 301..=303) {
+                                method = http_client::Method::GET;
+                            }
+                            let mut builder = http_client::Request::builder()
+                                .method(method.clone())
+                                .uri(next_url.as_str())
+                                .follow_redirects(RedirectPolicy::NoFollow)
+                                .timeout(effective_timeout);
+                            if let Some(headers) = builder.headers_mut() {
+                                for (name, value) in &original_headers {
+                                    headers.append(name.clone(), value.clone());
+                                }
+                            }
+                            current_req = builder.body(http_client::AsyncBody::empty())?;
+                            current_url = next_url;
+                            hop += 1;
+                            continue;
+                        }
+                        break response;
+                    }
+                };
+                if let Some(len) = response
+                    .headers()
+                    .get(http_client::http::header::CONTENT_LENGTH)
+                    .and_then(|value| value.to_str().ok())
+                    .and_then(|text| text.trim().parse::<u64>().ok())
+                    && len > max_bytes as u64
+                {
+                    anyhow::bail!("image response exceeds byte limit");
+                }
+                let (parts, body) = response.into_parts();
+                let mut bytes = Vec::new();
+                body.take(max_bytes.saturating_add(1) as u64)
+                    .read_to_end(&mut bytes)
+                    .await?;
+                if bytes.len() > max_bytes {
+                    anyhow::bail!("image response exceeds byte limit");
+                }
+                if parts.status.is_success() {
+                    check_decoded_image_dimensions(&bytes)?;
+                }
+                Ok(http_client::Response::from_parts(
+                    parts,
+                    http_client::AsyncBody::from(bytes),
+                ))
+            };
+            let deadline = crate::counted::sleep_under("image-fetch-timeout", effective_timeout);
+            futures::select! {
+                outcome = fetch_work.fuse() => outcome,
+                _ = deadline.fuse() => Err(anyhow::anyhow!("image fetch timed out")),
+            }
+        }
+        .boxed()
+    }
+
+    fn user_agent(&self) -> Option<&http_client::http::HeaderValue> {
+        self.inner.user_agent()
+    }
+
+    fn proxy(&self) -> Option<&http_client::Url> {
+        self.inner.proxy()
+    }
+}
+
 pub fn install(
     cx: &mut App,
     coordinator: Arc<AppCoordinator>,
     mut wakes: UnboundedReceiver<()>,
     mode: ShellMode,
 ) {
+    let agent = format!("Ardia/{}", crate::cli::current_app_version());
+    if let Ok(client) = reqwest_client::ReqwestClient::user_agent(&agent) {
+        cx.set_http_client(Arc::new(BoundedImageHttpClient::new(Arc::new(client))));
+    }
     prewarm_ui_fonts(cx);
     if let Some(dir) = coordinator.config().data_dir.as_deref() {
         crate::symbols::warm_from_last_launch(dir);
@@ -2005,6 +2437,7 @@ mod tests {
         let browser: gpui::AnyWindowHandle = cx.add_window(|_, _| Blank).into();
         app.bridge.lock().gpui.insert(main.clone(), browser);
         let mut shell = super::Shell::new(app.clone(), super::ShellMode::Standalone);
+        assert_eq!(shell.quits_with_last_window, !cfg!(target_os = "macos"));
         shell.quits_with_last_window = true;
         cx.update(|cx| super::watch_closed_windows(app.clone(), cx));
         let run_out_checks = |shell: &mut super::Shell, cx: &mut gpui::TestAppContext| {
@@ -2038,6 +2471,88 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(run_out_checks(&mut shell, cx), 1);
         assert!(app.take_effects().contains(&ShellEffect::Quit));
+    }
+
+    #[gpui::test]
+    fn only_the_mac_shell_keeps_running_once_the_last_window_closes(cx: &mut gpui::TestAppContext) {
+        use std::sync::Arc;
+
+        use ardia_engine::{BrowserEngine, MockBrowserEngine};
+        use ardia_state::actions::Action;
+
+        use crate::ShellEffect;
+
+        let store = Arc::new(ardia_state::BrowserStore::in_memory(
+            ardia_state::BrowserState::from_session(
+                ardia_state::persistence::session::SessionData::fresh(
+                    ardia_state::persistence::session::LoadOptions::default(),
+                ),
+                1_795_000_000_000,
+            ),
+            ardia_state::ids::IdGen::with_launch("w7687-default"),
+        ));
+        let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
+        let app = crate::AppCoordinator::new(store, engine, crate::CoordinatorConfig::default());
+        app.open_home_window_now(None);
+        let main = app.store().snapshot().window_order[0].clone();
+        app.dispatch_quietly(Action::CloseWindow { window: main });
+        app.take_effects();
+        let mut shell = super::Shell::new(app.clone(), super::ShellMode::Standalone);
+
+        app.effect(ShellEffect::WindowsRanOut);
+        cx.update(|cx| {
+            let _ = shell.run_pump(cx);
+        });
+
+        assert_eq!(
+            app.take_effects().contains(&ShellEffect::Quit),
+            !cfg!(target_os = "macos"),
+            "Windows and Linux quit with their last window, the Mac keeps its dock"
+        );
+    }
+
+    #[gpui::test]
+    fn a_relaunch_in_the_same_pump_as_the_last_window_closing_opens_a_window(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::sync::Arc;
+
+        use ardia_engine::{BrowserEngine, EngineEvent, MockBrowserEngine};
+        use ardia_state::actions::Action;
+
+        use crate::ShellEffect;
+
+        let store = Arc::new(ardia_state::BrowserStore::in_memory(
+            ardia_state::BrowserState::from_session(
+                ardia_state::persistence::session::SessionData::fresh(
+                    ardia_state::persistence::session::LoadOptions::default(),
+                ),
+                1_795_000_000_000,
+            ),
+            ardia_state::ids::IdGen::with_launch("w7687-relaunch"),
+        ));
+        let mock = Arc::new(MockBrowserEngine::started());
+        let engine: Arc<dyn BrowserEngine> = mock.clone();
+        let app = crate::AppCoordinator::new(store, engine, crate::CoordinatorConfig::default());
+        app.open_home_window_now(None);
+        let main = app.store().snapshot().window_order[0].clone();
+        app.dispatch_quietly(Action::CloseWindow { window: main });
+        app.take_effects();
+        let mut shell = super::Shell::new(app.clone(), super::ShellMode::Standalone);
+        shell.quits_with_last_window = true;
+
+        app.effect(ShellEffect::WindowsRanOut);
+        mock.emit(EngineEvent::WindowRequested);
+        cx.update(|cx| {
+            let _ = shell.run_pump(cx);
+        });
+
+        assert!(
+            !app.is_shutting_down(),
+            "the relaunch the engine already answered keeps Ardia running"
+        );
+        assert!(!app.take_effects().contains(&ShellEffect::Quit));
+        assert_eq!(app.store().snapshot().windows.len(), 1);
     }
 
     #[gpui::test]
@@ -2381,11 +2896,604 @@ mod tests {
             peek_bound: false,
             active_reader: None,
             peek_reader: None,
+            locale: ardia_ui::i18n::Locale::English,
         };
         let key_on = super::MenuSyncKey {
             on_top: true,
             ..key_off.clone()
         };
         assert_ne!(key_off, key_on);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn localize_menus_translates_marked_and_tile_pin_items_and_keeps_user_names() {
+        use ardia_engine::macos::menu::{
+            MenuBookmark, MenuBookmarks, MenuContext, MenuEntry, MenuItem,
+        };
+        use ardia_ui::i18n::{Locale, with_locale};
+
+        fn find_command_title(
+            items: &[MenuItem],
+            command: &str,
+            arg: Option<&str>,
+        ) -> Option<String> {
+            for item in items {
+                match item {
+                    MenuItem::Command(c) if c.command == command && c.arg.as_deref() == arg => {
+                        return Some(c.title.clone());
+                    }
+                    MenuItem::Submenu(sub) => {
+                        if let Some(found) = find_command_title(&sub.items, command, arg) {
+                            return Some(found);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            None
+        }
+
+        fn find_submenu_title(items: &[MenuItem], wanted: &str) -> Option<String> {
+            for item in items {
+                if let MenuItem::Submenu(sub) = item {
+                    if sub.title == wanted {
+                        return Some(sub.title.clone());
+                    }
+                    if let Some(found) = find_submenu_title(&sub.items, wanted) {
+                        return Some(found);
+                    }
+                }
+            }
+            None
+        }
+
+        with_locale(Locale::SimplifiedChinese, || {
+            let context = MenuContext {
+                profiles: vec![
+                    MenuEntry {
+                        id: "p1".into(),
+                        title: "General".into(),
+                        current: true,
+                    },
+                    MenuEntry {
+                        id: "p2".into(),
+                        title: "Work".into(),
+                        current: false,
+                    },
+                ],
+                bookmarks: MenuBookmarks {
+                    recent: Vec::new(),
+                    bar: vec![MenuBookmark {
+                        id: "folder-1".into(),
+                        title: "General".into(),
+                        url: None,
+                        children: Some(vec![MenuBookmark {
+                            id: "bm-1".into(),
+                            title: "General".into(),
+                            url: Some("https://example.com".into()),
+                            children: None,
+                        }]),
+                    }],
+                    other: Vec::new(),
+                },
+                ..MenuContext::default()
+            };
+            let mut bar = crate::menu_bridge::native::menu_bar(&context);
+            crate::menu_bridge::native::add_tile_pin_item(&mut bar, true);
+            let mut marks = crate::menu_marks::MenuMarks::default();
+            marks.titles.push(("togglePin".into(), "Unpin".into()));
+            marks
+                .titles
+                .push(("bookmarkPage".into(), "Edit Bookmark\u{2026}".into()));
+            crate::menu_bridge::native::apply_marks(&mut bar, &marks);
+            super::localize_menus(&mut bar.menus);
+
+            let gpui = super::gpui_menus(&bar);
+            let windows_menus: Vec<&str> = gpui
+                .iter()
+                .filter(|menu| menu.is_windows_menu)
+                .map(|menu| menu.name.as_ref())
+                .collect();
+            assert_eq!(windows_menus, vec!["窗口"]);
+
+            let all: Vec<MenuItem> = bar.menus.into_iter().map(MenuItem::Submenu).collect();
+            assert_eq!(
+                find_command_title(&all, "togglePin", None).as_deref(),
+                Some("取消置顶")
+            );
+            assert_eq!(
+                find_command_title(&all, "togglePin", Some("tile")).as_deref(),
+                Some("将置顶标签页移至顶部应用")
+            );
+            assert_eq!(
+                find_command_title(&all, "bookmarkPage", None).as_deref(),
+                Some("编辑书签\u{2026}")
+            );
+            assert_eq!(
+                find_command_title(&all, "switchProfile", Some("p1")).as_deref(),
+                Some("General")
+            );
+            assert_eq!(
+                find_command_title(&all, "moveTabToProfile", Some("p1")).as_deref(),
+                Some("General")
+            );
+            assert_eq!(
+                find_command_title(&all, "openBookmark", Some("bm-1")).as_deref(),
+                Some("General")
+            );
+            assert_eq!(
+                find_command_title(&all, "addFolderToSidebar", Some("folder-1")).as_deref(),
+                Some("作为分组添加到侧边栏")
+            );
+            assert_eq!(
+                find_submenu_title(&all, "General").as_deref(),
+                Some("General")
+            );
+            assert_eq!(
+                find_submenu_title(&all, "书签栏").as_deref(),
+                Some("书签栏")
+            );
+            assert_eq!(
+                find_command_title(&all, "moveTabToWindow", Some("new")).as_deref(),
+                Some("新建窗口")
+            );
+        });
+    }
+
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn sync_menu_defers_while_native_menu_tracks_and_flushes_after_end(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use ardia_engine::{
+            BrowserEngine, EngineEvent, MockBrowserEngine, PageScrollAck, ViewToken,
+        };
+        use ardia_state::actions::Action;
+        use ardia_state::settings::SettingsPatch;
+
+        fn menus_contain_title(menus: &[gpui::OwnedMenu], needle: &str) -> bool {
+            fn item_contains(item: &gpui::OwnedMenuItem, needle: &str) -> bool {
+                match item {
+                    gpui::OwnedMenuItem::Action { name, .. } => name.as_str() == needle,
+                    gpui::OwnedMenuItem::Submenu(sub) => {
+                        sub.name.as_str() == needle
+                            || sub.items.iter().any(|child| item_contains(child, needle))
+                    }
+                    gpui::OwnedMenuItem::Separator | gpui::OwnedMenuItem::SystemMenu(_) => false,
+                }
+            }
+            menus.iter().any(|menu| {
+                menu.name.as_str() == needle
+                    || menu.items.iter().any(|item| item_contains(item, needle))
+            })
+        }
+
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let store = Arc::new(ardia_state::BrowserStore::in_memory(
+            ardia_state::BrowserState::from_session(
+                ardia_state::persistence::session::SessionData::fresh(
+                    ardia_state::persistence::session::LoadOptions::default(),
+                ),
+                1_795_000_000_000,
+            ),
+            ardia_state::ids::IdGen::with_launch("menu-tracking-defer"),
+        ));
+        let mock = Arc::new(MockBrowserEngine::started());
+        let engine: Arc<dyn BrowserEngine> = mock.clone();
+        let app = crate::AppCoordinator::new(store, engine, crate::CoordinatorConfig::default());
+        let wakes = Arc::new(AtomicUsize::new(0));
+        {
+            let wakes = Arc::clone(&wakes);
+            app.set_waker(move || {
+                wakes.fetch_add(1, Ordering::AcqRel);
+            });
+        }
+        crate::menu_tracking::install(&app);
+        app.start();
+        let mut shell = super::Shell::new(app.clone(), super::ShellMode::Standalone);
+        cx.update(|cx| {
+            let _ = shell.run_pump(cx);
+            let _ = shell.run_pump(cx);
+        });
+        let initial_rebuilds = shell.menu_rebuilds();
+        assert!(initial_rebuilds >= 1);
+        assert!(!shell.menu_sync_deferred());
+
+        let tab = app.active_tab().expect("active tab");
+        let engine_tab = app.engine_tab(&tab).expect("bound tab");
+        let profile = app.store().snapshot().profile_order[0].clone();
+        let bar = app
+            .store()
+            .snapshot()
+            .bookmarks_of(&profile)
+            .expect("bookmark tree")
+            .bar();
+
+        crate::menu_tracking::note_begin();
+        let view = ViewToken::from_raw(1).expect("view token");
+        mock.emit(EngineEvent::PageScroll {
+            view,
+            ack: PageScrollAck::Update,
+            consumed: true,
+        });
+        mock.emit(EngineEvent::ProgressChanged {
+            tab: engine_tab,
+            progress: 0.5,
+        });
+        cx.update(|cx| {
+            let _ = shell.run_pump(cx);
+        });
+        assert_eq!(shell.menu_rebuilds(), initial_rebuilds);
+        assert!(
+            !shell.menu_sync_deferred(),
+            "unchanged menu state during tracking must not mark a deferred sync"
+        );
+
+        crate::menu_tracking::note_begin();
+        app.dispatch_action(Action::AddBookmark {
+            profile,
+            parent: Some(bar),
+            title: "Deferred Menu Bookmark".into(),
+            url: "https://deferred.example/".into(),
+        })
+        .expect("bookmark added");
+        app.dispatch_action(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("showBookmarks", true),
+            from_sync: false,
+        })
+        .expect("settings updated");
+        app.effect(crate::ShellEffect::InstallMenu);
+        cx.update(|cx| {
+            let _ = shell.run_pump(cx);
+            shell.sync_menu(cx);
+            let installed = cx.get_menus().unwrap_or_default();
+            assert!(
+                !menus_contain_title(&installed, "Deferred Menu Bookmark"),
+                "open native menu must not be replaced while tracking"
+            );
+        });
+        assert_eq!(
+            shell.menu_rebuilds(),
+            initial_rebuilds,
+            "sync_menu must not rebuild or install while a native menu is tracking"
+        );
+        assert!(shell.menu_sync_deferred());
+
+        wakes.store(0, Ordering::Release);
+        assert!(!crate::menu_tracking::note_end());
+        assert_eq!(
+            wakes.load(Ordering::Acquire),
+            0,
+            "closing a nested submenu must not wake a menu flush"
+        );
+        cx.update(|cx| {
+            let _ = shell.run_pump(cx);
+        });
+        assert_eq!(shell.menu_rebuilds(), initial_rebuilds);
+        assert!(shell.menu_sync_deferred());
+
+        assert!(crate::menu_tracking::note_end());
+        assert!(
+            wakes.load(Ordering::Acquire) >= 1,
+            "ending outermost menu tracking must wake the shell to flush deferred sync"
+        );
+        cx.update(|cx| {
+            let _ = shell.run_pump(cx);
+            let installed = cx.get_menus().unwrap_or_default();
+            assert!(
+                menus_contain_title(&installed, "Deferred Menu Bookmark"),
+                "deferred menu changes must install once tracking ends"
+            );
+        });
+        assert_eq!(shell.menu_rebuilds(), initial_rebuilds + 1);
+        assert!(!shell.menu_sync_deferred());
+
+        cx.update(|cx| {
+            let _ = shell.run_pump(cx);
+        });
+        assert_eq!(
+            shell.menu_rebuilds(),
+            initial_rebuilds + 1,
+            "flushed sync must not trigger another rebuild on the next pump"
+        );
+    }
+
+    #[test]
+    fn bounded_image_http_client_enforces_size_concurrency_and_dimension_limits() {
+        use super::{BoundedImageHttpClient, check_decoded_image_dimensions};
+        use futures::FutureExt as _;
+        use http_client::{AsyncBody, HttpClient, Request, Response};
+        use std::sync::Arc;
+
+        struct StubClient {
+            body: Vec<u8>,
+            content_length: Option<u64>,
+        }
+
+        impl HttpClient for StubClient {
+            fn send(
+                &self,
+                _req: Request<AsyncBody>,
+            ) -> futures::future::BoxFuture<'static, anyhow::Result<Response<AsyncBody>>>
+            {
+                let body = self.body.clone();
+                let content_length = self.content_length;
+                async move {
+                    let mut builder = Response::builder().status(200);
+                    if let Some(len) = content_length {
+                        builder = builder.header("content-length", len.to_string());
+                    }
+                    Ok(builder.body(AsyncBody::from(body))?)
+                }
+                .boxed()
+            }
+
+            fn user_agent(&self) -> Option<&http_client::http::HeaderValue> {
+                None
+            }
+
+            fn proxy(&self) -> Option<&http_client::Url> {
+                None
+            }
+        }
+
+        let oversized = BoundedImageHttpClient::with_limits(
+            Arc::new(StubClient {
+                body: vec![0u8; 64],
+                content_length: None,
+            }),
+            4,
+            32,
+        );
+        let req = Request::get("https://example.com/huge.bin")
+            .body(AsyncBody::empty())
+            .unwrap();
+        assert!(futures::executor::block_on(oversized.send(req)).is_err());
+
+        let header_oversized = BoundedImageHttpClient::with_limits(
+            Arc::new(StubClient {
+                body: vec![0u8; 8],
+                content_length: Some(100),
+            }),
+            4,
+            32,
+        );
+        let req = Request::get("https://example.com/header.bin")
+            .body(AsyncBody::empty())
+            .unwrap();
+        assert!(futures::executor::block_on(header_oversized.send(req)).is_err());
+
+        let mut tiny_png = Vec::new();
+        image::RgbaImage::new(16, 16)
+            .write_to(
+                &mut std::io::Cursor::new(&mut tiny_png),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+        assert!(check_decoded_image_dimensions(&tiny_png).is_ok());
+
+        let mut bomb_png = tiny_png.clone();
+        bomb_png[16..20].copy_from_slice(&20_000u32.to_be_bytes());
+        bomb_png[20..24].copy_from_slice(&20_000u32.to_be_bytes());
+        let mut crc = 0xffff_ffffu32;
+        for &byte in &bomb_png[12..29] {
+            crc ^= u32::from(byte);
+            for _ in 0..8 {
+                crc = if crc & 1 != 0 {
+                    (crc >> 1) ^ 0xedb8_8320
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        bomb_png[29..33].copy_from_slice(&(!crc).to_be_bytes());
+        let bomb_err = check_decoded_image_dimensions(&bomb_png).unwrap_err();
+        assert!(
+            bomb_err.to_string().contains("exceed limit"),
+            "unexpected error: {bomb_err}"
+        );
+
+        struct GatedStub {
+            gate: parking_lot::Mutex<Option<futures::channel::oneshot::Receiver<()>>>,
+            body: Vec<u8>,
+        }
+
+        impl HttpClient for GatedStub {
+            fn send(
+                &self,
+                req: Request<AsyncBody>,
+            ) -> futures::future::BoxFuture<'static, anyhow::Result<Response<AsyncBody>>>
+            {
+                let rx = if req.uri().path() == "/first" {
+                    self.gate.lock().take()
+                } else {
+                    None
+                };
+                let body = self.body.clone();
+                async move {
+                    if let Some(rx) = rx {
+                        let _ = rx.await;
+                    }
+                    Ok(Response::builder()
+                        .status(200)
+                        .body(AsyncBody::from(body))?)
+                }
+                .boxed()
+            }
+
+            fn user_agent(&self) -> Option<&http_client::http::HeaderValue> {
+                None
+            }
+
+            fn proxy(&self) -> Option<&http_client::Url> {
+                None
+            }
+        }
+
+        let (release_tx, release_rx) = futures::channel::oneshot::channel();
+        let queued = BoundedImageHttpClient::with_limits(
+            Arc::new(GatedStub {
+                gate: parking_lot::Mutex::new(Some(release_rx)),
+                body: tiny_png.clone(),
+            }),
+            1,
+            1024,
+        );
+        let first_req = Request::get("https://example.com/first")
+            .body(AsyncBody::empty())
+            .unwrap();
+        let second_req = Request::get("https://example.com/second")
+            .body(AsyncBody::empty())
+            .unwrap();
+        let first_fut = queued.send(first_req);
+        let second_fut = queued.send(second_req);
+        let (first_res, second_res) = futures::executor::block_on(async move {
+            let releaser = async move {
+                let _ = release_tx.send(());
+            };
+            let (a, b, _) = futures::future::join3(first_fut, second_fut, releaser).await;
+            (a, b)
+        });
+        assert_eq!(first_res.unwrap().status(), 200);
+        assert_eq!(second_res.unwrap().status(), 200);
+
+        struct StallingStub {
+            stall: std::sync::atomic::AtomicBool,
+            body: Vec<u8>,
+        }
+
+        impl HttpClient for StallingStub {
+            fn send(
+                &self,
+                _req: Request<AsyncBody>,
+            ) -> futures::future::BoxFuture<'static, anyhow::Result<Response<AsyncBody>>>
+            {
+                let stall = self.stall.swap(false, std::sync::atomic::Ordering::AcqRel);
+                let body = self.body.clone();
+                async move {
+                    if stall {
+                        futures::future::pending::<()>().await;
+                    }
+                    Ok(Response::builder()
+                        .status(200)
+                        .body(AsyncBody::from(body))?)
+                }
+                .boxed()
+            }
+
+            fn user_agent(&self) -> Option<&http_client::http::HeaderValue> {
+                None
+            }
+
+            fn proxy(&self) -> Option<&http_client::Url> {
+                None
+            }
+        }
+
+        let stalling = BoundedImageHttpClient::with_limits_and_timeout(
+            Arc::new(StallingStub {
+                stall: std::sync::atomic::AtomicBool::new(true),
+                body: tiny_png.clone(),
+            }),
+            1,
+            1024,
+            std::time::Duration::from_millis(50),
+        );
+        let stalled_req = Request::get("https://example.com/stall.png")
+            .body(AsyncBody::empty())
+            .unwrap();
+        let timeout_err = futures::executor::block_on(stalling.send(stalled_req))
+            .err()
+            .expect("stalled fetch must time out");
+        assert!(
+            timeout_err.to_string().contains("timed out"),
+            "{timeout_err}"
+        );
+        let recovered_req = Request::get("https://example.com/ok.png")
+            .body(AsyncBody::empty())
+            .unwrap();
+        assert_eq!(
+            futures::executor::block_on(stalling.send(recovered_req))
+                .unwrap()
+                .status(),
+            200
+        );
+
+        struct RedirectStub {
+            location: String,
+            body: Vec<u8>,
+        }
+
+        impl HttpClient for RedirectStub {
+            fn send(
+                &self,
+                req: Request<AsyncBody>,
+            ) -> futures::future::BoxFuture<'static, anyhow::Result<Response<AsyncBody>>>
+            {
+                let uri = req.uri().to_string();
+                let location = self.location.clone();
+                let body = self.body.clone();
+                async move {
+                    if uri.ends_with("/start") {
+                        Ok(Response::builder()
+                            .status(302)
+                            .header("location", location)
+                            .body(AsyncBody::empty())?)
+                    } else {
+                        Ok(Response::builder()
+                            .status(200)
+                            .body(AsyncBody::from(body))?)
+                    }
+                }
+                .boxed()
+            }
+
+            fn user_agent(&self) -> Option<&http_client::http::HeaderValue> {
+                None
+            }
+
+            fn proxy(&self) -> Option<&http_client::Url> {
+                None
+            }
+        }
+
+        use http_client::{HttpRequestExt as _, RedirectPolicy};
+        let cross_host = BoundedImageHttpClient::with_limits(
+            Arc::new(RedirectStub {
+                location: "https://evil.example/pixel.png".into(),
+                body: tiny_png.clone(),
+            }),
+            4,
+            1024,
+        );
+        let req = Request::builder()
+            .uri("https://cdn.example/start")
+            .follow_redirects(RedirectPolicy::FollowAll)
+            .body(AsyncBody::empty())
+            .unwrap();
+        let err = futures::executor::block_on(cross_host.send(req))
+            .err()
+            .expect("cross-host redirect must fail");
+        assert!(err.to_string().contains("cross-host"), "{err}");
+
+        let same_host = BoundedImageHttpClient::with_limits(
+            Arc::new(RedirectStub {
+                location: "/final.png".into(),
+                body: tiny_png,
+            }),
+            4,
+            1024,
+        );
+        let req = Request::builder()
+            .uri("https://cdn.example/start")
+            .follow_redirects(RedirectPolicy::FollowAll)
+            .body(AsyncBody::empty())
+            .unwrap();
+        let ok = futures::executor::block_on(same_host.send(req)).unwrap();
+        assert_eq!(ok.status(), 200);
     }
 }

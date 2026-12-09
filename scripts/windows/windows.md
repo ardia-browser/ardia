@@ -27,6 +27,20 @@ Windows engine still builds (x64 on CI's engine workflows, ARM64 on `mini`, `spe
 keeps. `scripts/windows/engine/inputs` contains the icon and `EngineApi.h` used by the Windows build and engine key.
 `ardia-sync-vectors` keeps the legacy Windows wordlist as a test fixture.
 
+## Data from the 0.2.47 app (GPUI)
+
+The GPUI app opens the folder the 0.2.47 app used, `%LOCALAPPDATA%\Ardia` (`cli.rs` `default_data_dir`), with the engine
+profile in `User Data`, so profiles, tabs and `sync.json` carry over in place. The sync key does not move by itself:
+0.2.47 sealed it with DPAPI as `Sync\sync-key-<device>.dpapi` (a name of 1 to 64 letters, digits, `-` or `_`), and the
+GPUI key store (`sync_engine/keys.rs` `SealedKeyStore`) names the same sealed key `Sync\sync-key-x<hex of device>.dpapi`
+(`os_secrets/sealed_folder.rs`). Both seal with the entropy `ardia-sync-key/v1/<device>` (plus `/test-instance` for a
+scratch folder). When the new name is missing, the key store opens the 0.2.47 name, copies the key to the new name and
+reads it back, and leaves the 0.2.47 file where it is. When the copy or the read-back fails, sync still gets the 0.2.47
+key and the move is not counted as done. A new name that exists but can't be opened is never replaced from the
+old one, and a scratch folder never opens a real instance's file. Turning sync off removes both names. A device name
+shaped like a new name (`x` or `h` followed only by hex digits) is not looked up under the old name, so it can't be
+mistaken for another device's file.
+
 ## Updates (GPUI)
 
 An installed GPUI build (`unins000.exe` beside `Ardia.exe`, and an `Ardia.build.json` naming this CPU's `gpui` shell)
@@ -44,11 +58,10 @@ hashes it again through that handle and asks Ardia to quit; the handles stay hel
 move the folder, until that quit is committed on the channel the file was verified for, when Ardia starts it as
 `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART
 /relaunch=1`, before the profile writers drain. A quit that ends without quitting (the engine's `quitCancelled` too, which `main.cc` sends when a page
-or download keeps Chromium from closing), any other quit or a channel switch drops it. An engine whose `host.info` doesn't say `reportsQuitCancelled`
-(every Windows engine before the one that sends `quitCancelled`) gets the installer as the app hands the quit to
-Chromium instead, so nothing stays armed: if Chromium then keeps a window open, Ardia stays running and the installer
-gives up after its 30 s wait. An installer Windows refuses to start leaves a note in the update settings, and the next
-launch says so in a toast. It never starts while
+or download keeps Chromium from closing), any other quit or a channel switch drops it. Every packaged build ships the
+engine `prebuilt.json` pins, which sends `quitCancelled`, so the installer never starts before Chromium has agreed to
+quit. An installer Windows refuses to start leaves a note in the update settings, and the next launch says so in a
+toast. It never starts while
 Windows is ending the session (`SM_SHUTTINGDOWN`). `Ardia.iss` waits up to 30 s for Ardia to exit, stops without changing
 anything when it is still running, and otherwise installs and starts it again. The automatic toggle, the channel and
 the check times live in `<data dir>\update-settings.json`, written in order by a writer thread through a uniquely named

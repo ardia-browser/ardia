@@ -73,7 +73,7 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use ardia_shell::{HostModule, Signature};
@@ -157,6 +157,14 @@ pub fn resolve_program(command: &str, path: &str, cwd: Option<&Path>) -> Option<
 
 type StdinPipe = Option<Box<dyn Write + Send>>;
 
+struct ProcessSlot(Arc<AtomicUsize>);
+
+impl Drop for ProcessSlot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 struct Proc {
     id: u64,
     pid: u32,
@@ -168,6 +176,7 @@ struct Proc {
     pty: bool,
     ended: Mutex<bool>,
     ending: Condvar,
+    _slot: Option<ProcessSlot>,
 }
 
 impl Proc {
@@ -230,13 +239,27 @@ impl Proc {
 
 #[derive(Default)]
 pub struct Table {
-    next: AtomicU64,
+    next: Arc<AtomicU64>,
+    running: Arc<AtomicUsize>,
     live: Mutex<HashMap<u64, Arc<Proc>>>,
 }
 
 impl Table {
-    fn len(&self) -> usize {
-        self.live.lock().len()
+    fn new(next: Arc<AtomicU64>, running: Arc<AtomicUsize>) -> Self {
+        Self {
+            next,
+            running,
+            live: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn claim_slot(&self) -> Option<ProcessSlot> {
+        self.running
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+                (current < MAX_PROCESSES).then_some(current + 1)
+            })
+            .ok()
+            .map(|_| ProcessSlot(Arc::clone(&self.running)))
     }
 
     pub fn stop_all(&self, grace: Duration) -> usize {
@@ -339,6 +362,7 @@ fn pump(ctx: &PluginCtx, id: u64, stream: &'static str, mut reader: Box<dyn Read
     let mut buffer = vec![0u8; CHUNK_BYTES];
     let mut carry = Vec::new();
     let output = |data: String| {
+        ctx.processes.output(id, stream, &data);
         ctx.emit_waiting(
             MODULE,
             "output",
@@ -371,11 +395,11 @@ pub fn spawn(ctx: &Arc<PluginCtx>, table: &Arc<Table>, args: &[Value]) -> Result
     if !ctx.effective.subprocesses {
         return Err(SUBPROCESSES_OFF.into());
     }
-    if table.len() >= MAX_PROCESSES {
+    let Some(slot) = table.claim_slot() else {
         return Err(format!(
             "a plugin runs at most {MAX_PROCESSES} processes at once"
         ));
-    }
+    };
     let request = request(ctx, args)?;
     let path = search_path();
     let program = resolve_program(&request.command, &path, request.cwd.as_deref())
@@ -392,6 +416,11 @@ pub fn spawn(ctx: &Arc<PluginCtx>, table: &Arc<Table>, args: &[Value]) -> Result
     .inspect_err(|_| ardia_telemetry::plugins_v3::failed(Failure::Process))?;
     let id = table.next.fetch_add(1, Ordering::Relaxed) + 1;
     let pid = spawned.pid;
+    let argv: Vec<String> = std::iter::once(request.command.clone())
+        .chain(request.args.iter().cloned())
+        .collect();
+    ctx.audit
+        .record("process", &format!("spawn {}", argv.join(" ")));
     let proc = Arc::new(Proc {
         id,
         pid,
@@ -403,10 +432,23 @@ pub fn spawn(ctx: &Arc<PluginCtx>, table: &Arc<Table>, args: &[Value]) -> Result
         pty: request.pty.is_some(),
         ended: Mutex::new(false),
         ending: Condvar::new(),
+        _slot: Some(slot),
     });
     table.live.lock().insert(id, Arc::clone(&proc));
+    let killer = Arc::downgrade(&proc);
+    ctx.processes.started(
+        id,
+        pid,
+        argv,
+        Arc::new(move || {
+            if let Some(proc) = killer.upgrade() {
+                proc.tree.kill();
+            }
+        }),
+    );
     if !ctx.alive() {
         table.live.lock().remove(&id);
+        ctx.processes.ended(id);
         proc.tree.kill();
         proc.tree.wait();
         return Err(STOPPED.into());
@@ -440,6 +482,7 @@ pub fn spawn(ctx: &Arc<PluginCtx>, table: &Arc<Table>, args: &[Value]) -> Result
         }
         waited.tree.kill();
         waiter_table.live.lock().remove(&waited.id);
+        ctx.processes.ended(waited.id);
         ctx.emit_waiting(
             MODULE,
             "exit",
@@ -450,6 +493,7 @@ pub fn spawn(ctx: &Arc<PluginCtx>, table: &Arc<Table>, args: &[Value]) -> Result
     if !started {
         proc.tree.kill();
         table.live.lock().remove(&id);
+        ctx.processes.ended(id);
         return Err(STOPPED.into());
     }
     Ok(json!({ "id": id, "pid": pid }))
@@ -477,7 +521,10 @@ fn find(table: &Table, args: &[Value]) -> Result<Arc<Proc>, String> {
 }
 
 pub fn module(ctx: &Arc<PluginCtx>) -> HostModule {
-    let table = Arc::new(Table::default());
+    let table = Arc::new(Table::new(
+        Arc::clone(&ctx.next_process_id),
+        Arc::clone(&ctx.running_processes),
+    ));
     {
         let table = Arc::clone(&table);
         ctx.teardown.on_close(Box::new(move || {
@@ -626,6 +673,7 @@ mod tests {
             pty: false,
             ended: Mutex::new(false),
             ending: Condvar::new(),
+            _slot: None,
         });
         let table = Table::default();
         table.live.lock().insert(1, Arc::clone(&proc));
@@ -675,6 +723,7 @@ mod tests {
             pty: false,
             ended: Mutex::new(false),
             ending: Condvar::new(),
+            _slot: None,
         });
         let writer = Arc::clone(&proc);
         let blocked = std::thread::spawn(move || writer.write_stdin(&"x".repeat(4 * 1024 * 1024)));
@@ -721,6 +770,7 @@ mod tests {
             pty,
             ended: Mutex::new(false),
             ending: Condvar::new(),
+            _slot: None,
         })
     }
 
@@ -921,5 +971,26 @@ mod tests {
         );
         assert_eq!(resolve_program("missing-tool", "", None), None);
         assert_eq!(resolve_program("", "/bin", None), None);
+    }
+
+    #[test]
+    fn process_limit_is_shared_across_plugin_and_worker_tables() {
+        let next = Arc::new(AtomicU64::new(0));
+        let running = Arc::new(AtomicUsize::new(0));
+        let main_table = Table::new(Arc::clone(&next), Arc::clone(&running));
+        let worker_table = Table::new(Arc::clone(&next), Arc::clone(&running));
+        let mut held = Vec::new();
+        for i in 0..MAX_PROCESSES {
+            let slot = if i % 2 == 0 {
+                main_table.claim_slot()
+            } else {
+                worker_table.claim_slot()
+            };
+            held.push(slot.expect("slot under shared cap"));
+        }
+        assert!(main_table.claim_slot().is_none());
+        assert!(worker_table.claim_slot().is_none());
+        held.pop();
+        assert!(worker_table.claim_slot().is_some());
     }
 }

@@ -319,6 +319,7 @@ struct Recorded {
     calls: Vec<HostCall>,
     report: Option<Arc<crate::report::state::ReportView>>,
     official_plugins: Option<Vec<crate::host::OfficialPlugin>>,
+    official_plugins_calls: usize,
     updater: Option<crate::host::UpdaterState>,
     pending_update: Option<crate::host::PendingUpdate>,
     staged: Staged,
@@ -334,8 +335,11 @@ struct Recorded {
     content_blocker: Option<crate::site::model::ContentBlockerView>,
     views: HashMap<TabId, (usize, usize)>,
     retiring_pages: HashMap<TabId, (usize, bool)>,
+    resize_acks: HashMap<TabId, std::time::Duration>,
     devtools_layouts: HashMap<TabId, ardia_engine::DevToolsLayout>,
     page_focus_refused: std::collections::HashSet<TabId>,
+    page_focus_asks: Vec<TabId>,
+    pages_to_refocus: Vec<(WindowId, TabId)>,
     page_frames: HashMap<TabId, ardia_engine::PageFrame>,
     page_overlays: HashMap<TabId, crate::window::page_overlays::PageOverlay>,
     icon_themes: HashMap<TabId, IconTheme>,
@@ -369,6 +373,7 @@ struct Recorded {
     settings_replies: Vec<(String, Result<serde_json::Value, String>)>,
     menu_pick: Option<Option<String>>,
     held_menus: Option<Vec<futures::channel::oneshot::Sender<Option<String>>>>,
+    native_menu_open: bool,
     prompt_answer: Option<Option<String>>,
     arc_themes: Vec<crate::host::ArcThemeChoice>,
     open_when_done: Vec<String>,
@@ -396,11 +401,22 @@ pub struct MockUiHost {
     store: Arc<BrowserStore>,
     recorded: Mutex<Recorded>,
     signal: HostSignal,
-    plugins: Mutex<Option<Arc<dyn crate::plugins::PluginHost>>>,
     media: Mutex<crate::media::session::MediaBook>,
     display: Mutex<HashMap<TabId, crate::media::share::DisplayRequest>>,
     shares: Mutex<HashMap<TabId, (TabId, crate::media::share::TabShare)>>,
     unlock_refused: Mutex<bool>,
+}
+
+thread_local! {
+    static HOSTS_MADE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+fn next_launch_ids() -> IdGen {
+    let made = HOSTS_MADE.with(|made| {
+        made.set(made.get() + 1);
+        made.get()
+    });
+    IdGen::with_launch(format!("mock{made}"))
 }
 
 pub fn fresh_state() -> BrowserState {
@@ -517,8 +533,15 @@ impl MockUiHost {
     }
 
     pub fn close_menu(&self, keys_up: bool) {
-        self.recorded.lock().switcher_keys_up = keys_up;
+        let mut recorded = self.recorded.lock();
+        recorded.switcher_keys_up = keys_up;
+        recorded.native_menu_open = false;
+        drop(recorded);
         self.signal.emit(HostTopics::MENU_CLOSED);
+    }
+
+    pub fn set_native_menu_open(&self, open: bool) {
+        self.recorded.lock().native_menu_open = open;
     }
 
     pub fn note_launch(&self) {
@@ -633,7 +656,6 @@ impl MockUiHost {
                 ..Recorded::default()
             }),
             signal: HostSignal::new(),
-            plugins: Mutex::new(None),
             media: Mutex::new(crate::media::session::MediaBook::default()),
             display: Mutex::new(HashMap::new()),
             shares: Mutex::new(HashMap::new()),
@@ -659,6 +681,11 @@ impl MockUiHost {
         self.shares
             .lock()
             .insert(tab.clone(), (capturer.clone(), share));
+        self.signal.emit(crate::host_data::HostTopics::PAGE);
+    }
+
+    pub fn clear_share_bar(&self, tab: &TabId) {
+        self.shares.lock().remove(tab);
         self.signal.emit(crate::host_data::HostTopics::PAGE);
     }
 
@@ -708,20 +735,26 @@ impl MockUiHost {
         plugins: Option<Vec<crate::host::OfficialPlugin>>,
         failure: Option<String>,
     ) {
-        let mut recorded = self.recorded.lock();
-        recorded.official_plugins = plugins;
-        recorded.official_failure = failure;
+        {
+            let mut recorded = self.recorded.lock();
+            recorded.official_plugins = plugins;
+            recorded.official_failure = failure;
+        }
+        self.signal.emit(crate::host_data::HostTopics::PLUGINS);
     }
 
-    pub fn set_plugins(&self, plugins: Option<Arc<dyn crate::plugins::PluginHost>>) {
-        *self.plugins.lock() = plugins;
-        self.signal.emit(crate::host_data::HostTopics::PLUGINS);
+    pub fn official_plugins_calls(&self) -> usize {
+        self.recorded.lock().official_plugins_calls
+    }
+
+    pub fn reset_official_plugins_calls(&self) {
+        self.recorded.lock().official_plugins_calls = 0;
     }
 
     pub fn fresh() -> Arc<Self> {
         Self::new(Arc::new(BrowserStore::in_memory(
             fresh_state(),
-            IdGen::with_launch("mock"),
+            next_launch_ids(),
         )))
     }
 
@@ -831,6 +864,14 @@ impl MockUiHost {
             .insert(tab, (view.as_ptr() as usize, above));
     }
 
+    pub fn set_resize_ack_latency(&self, tab: TabId, latency: Option<std::time::Duration>) {
+        let mut recorded = self.recorded.lock();
+        match latency {
+            Some(latency) => recorded.resize_acks.insert(tab, latency),
+            None => recorded.resize_acks.remove(&tab),
+        };
+    }
+
     pub fn set_devtools_layout(&self, tab: TabId, layout: Option<ardia_engine::DevToolsLayout>) {
         let mut recorded = self.recorded.lock();
         match layout {
@@ -853,6 +894,15 @@ impl MockUiHost {
 
     pub fn refuse_page_focus(&self, tab: TabId) {
         self.recorded.lock().page_focus_refused.insert(tab);
+    }
+
+    pub fn page_focus_asks(&self) -> Vec<TabId> {
+        self.recorded.lock().page_focus_asks.clone()
+    }
+
+    pub fn commit_document(&self, window: WindowId, tab: TabId) {
+        self.recorded.lock().pages_to_refocus.push((window, tab));
+        self.signal.emit(HostTopics::PAGE);
     }
 
     pub fn open_window(&self, kind: WindowKind, url: Option<&str>) -> Option<WindowId> {
@@ -992,12 +1042,21 @@ impl MockUiHost {
     }
 
     pub fn resolve_menu(&self, pick: Option<String>) -> bool {
-        let sender = self
-            .recorded
-            .lock()
-            .held_menus
-            .as_mut()
-            .and_then(|held| (!held.is_empty()).then(|| held.remove(0)));
+        let sender = {
+            let mut recorded = self.recorded.lock();
+            let sender = recorded
+                .held_menus
+                .as_mut()
+                .and_then(|held| (!held.is_empty()).then(|| held.remove(0)));
+            if recorded
+                .held_menus
+                .as_ref()
+                .is_none_or(|held| held.is_empty())
+            {
+                recorded.native_menu_open = false;
+            }
+            sender
+        };
         if let Some(sender) = sender {
             let _ = sender.send(pick);
             true
@@ -1345,7 +1404,9 @@ impl UiHost for MockUiHost {
     }
 
     fn official_plugins(&self) -> Option<Vec<crate::host::OfficialPlugin>> {
-        self.recorded.lock().official_plugins.clone()
+        let mut recorded = self.recorded.lock();
+        recorded.official_plugins_calls += 1;
+        recorded.official_plugins.clone()
     }
 
     fn install_official_plugin(
@@ -1353,21 +1414,26 @@ impl UiHost for MockUiHost {
         name: String,
     ) -> Option<futures::channel::oneshot::Receiver<Result<(), String>>> {
         let (answer, reply) = futures::channel::oneshot::channel();
-        let mut recorded = self.recorded.lock();
-        let result = match recorded.official_failure.clone() {
-            Some(reason) => Err(reason),
-            None => {
-                if let Some(plugin) = recorded
-                    .official_plugins
-                    .iter_mut()
-                    .flatten()
-                    .find(|p| p.name == name)
-                {
-                    plugin.state = crate::host::OfficialPluginState::Installed;
+        let result = {
+            let mut recorded = self.recorded.lock();
+            match recorded.official_failure.clone() {
+                Some(reason) => Err(reason),
+                None => {
+                    if let Some(plugin) = recorded
+                        .official_plugins
+                        .iter_mut()
+                        .flatten()
+                        .find(|p| p.name == name)
+                    {
+                        plugin.state = crate::host::OfficialPluginState::Installed;
+                    }
+                    Ok(())
                 }
-                Ok(())
             }
         };
+        if result.is_ok() {
+            self.signal.emit(crate::host_data::HostTopics::PLUGINS);
+        }
         let _ = answer.send(result);
         Some(reply)
     }
@@ -1682,6 +1748,10 @@ impl UiHost for MockUiHost {
         })
     }
 
+    fn resize_ack_latency(&self, tab_id: &TabId) -> Option<std::time::Duration> {
+        self.recorded.lock().resize_acks.get(tab_id).copied()
+    }
+
     fn tab_native_views(&self, tab_id: TabId) -> Option<HostTabView> {
         let (page, devtools) = *self.recorded.lock().views.get(&tab_id)?;
         let handle = |raw: usize| (raw != 0).then_some(NativeViewHandle(raw as *mut c_void));
@@ -1707,6 +1777,15 @@ impl UiHost for MockUiHost {
 
     fn take_page_press(&self, window: &WindowId) -> bool {
         self.recorded.lock().page_presses.remove(window)
+    }
+
+    fn take_pages_to_refocus(&self, window_id: &WindowId) -> Vec<TabId> {
+        let mut recorded = self.recorded.lock();
+        let (taken, kept) = std::mem::take(&mut recorded.pages_to_refocus)
+            .into_iter()
+            .partition::<Vec<_>, _>(|(window, _)| window == window_id);
+        recorded.pages_to_refocus = kept;
+        taken.into_iter().map(|(_, tab)| tab).collect()
     }
 
     fn set_page_inert(&self, window: WindowId, inert: bool) {
@@ -1738,7 +1817,8 @@ impl UiHost for MockUiHost {
     }
 
     fn focus_page(&self, tab_id: TabId) -> Option<bool> {
-        let recorded = self.recorded.lock();
+        let mut recorded = self.recorded.lock();
+        recorded.page_focus_asks.push(tab_id.clone());
         let (page, _) = *recorded.views.get(&tab_id)?;
         (page != 0).then(|| !recorded.page_focus_refused.contains(&tab_id))
     }
@@ -1961,10 +2041,6 @@ impl UiHost for MockUiHost {
 
     fn host_signal(&self) -> Option<&HostSignal> {
         Some(&self.signal)
-    }
-
-    fn plugins(&self) -> Option<Arc<dyn crate::plugins::PluginHost>> {
-        self.plugins.lock().clone()
     }
 
     fn extensions(&self, window_id: &WindowId) -> ExtensionList {
@@ -2356,6 +2432,7 @@ impl UiHost for MockUiHost {
         let mut recorded = self.recorded.lock();
         if let Some(held) = recorded.held_menus.as_mut() {
             held.push(answer);
+            recorded.native_menu_open = true;
             recorded.calls.push(HostCall::ShowMenu(items));
             return Some(reply);
         }
@@ -2368,6 +2445,10 @@ impl UiHost for MockUiHost {
     fn native_menus(&self) -> bool {
         let recorded = self.recorded.lock();
         recorded.menu_pick.is_some() || recorded.held_menus.is_some()
+    }
+
+    fn native_menu_open(&self) -> bool {
+        self.recorded.lock().native_menu_open
     }
 
     fn prompt_in_window(

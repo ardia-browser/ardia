@@ -72,6 +72,7 @@ pub struct ExtensionDecl {
     pub name: String,
     pub path: String,
     pub crx: bool,
+    pub permissions: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -111,6 +112,8 @@ pub struct Contributions {
     pub scripts: Vec<ScriptDecl>,
     pub styles: Vec<StyleDecl>,
     pub themes: Vec<ThemeDecl>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub programs: Vec<super::program_decls::ProgramDecl>,
 }
 
 impl Contributions {
@@ -356,6 +359,7 @@ fn read_extensions(
                 name: name.to_owned(),
                 path: path.to_owned(),
                 crx: path.ends_with(".crx"),
+                permissions: Vec::new(),
             })
         })
         .collect()
@@ -525,6 +529,7 @@ pub fn read(contributes: &Map<String, Value>, problems: &mut Vec<String>) -> Con
         scripts: read_scripts(contributes, problems),
         styles: read_styles(contributes, problems),
         themes: read_themes(contributes, problems),
+        programs: super::program_decls::read_programs(contributes, problems),
     }
 }
 

@@ -1,6 +1,31 @@
 use std::collections::BTreeSet;
 
-pub const NOT_ON_MAC: &[(&str, &str)] = &[];
+pub const NOT_ON_MAC: &[(&str, &str)] = &[
+    (
+        "plugins",
+        "served only by the legacy manifest 1 and 2 plugin runtime, which is gone; Plugins v3 plugins call Ardia in process (#7479)",
+    ),
+    (
+        "plugins.call",
+        "served only by the legacy manifest 1 and 2 plugin runtime, which is gone; Plugins v3 plugins call Ardia in process (#7479)",
+    ),
+    (
+        "plugins.disable",
+        "served only by the legacy manifest 1 and 2 plugin runtime, which is gone; Plugins v3 plugins call Ardia in process (#7479)",
+    ),
+    (
+        "plugins.enable",
+        "served only by the legacy manifest 1 and 2 plugin runtime, which is gone; Plugins v3 plugins call Ardia in process (#7479)",
+    ),
+    (
+        "plugins.official",
+        "served only by the legacy manifest 1 and 2 plugin runtime, which is gone; Plugins v3 plugins call Ardia in process (#7479)",
+    ),
+    (
+        "plugins.remove",
+        "served only by the legacy manifest 1 and 2 plugin runtime, which is gone; Plugins v3 plugins call Ardia in process (#7479)",
+    ),
+];
 
 pub const STILL_TO_PORT: &[&str] = &[];
 
@@ -36,6 +61,30 @@ pub const NEW_ON_MAC: &[(&str, &str)] = &[
     (
         "search.removeSite",
         "added after the port: removing a Site search entry in Settings (#4434)",
+    ),
+    (
+        "tabs.setInterceptors",
+        "added after the port: deterministic JS dialog, file chooser, download, and permission interception for agent tabs",
+    ),
+    (
+        "tabs.getInterceptors",
+        "added after the port: inspect active interceptor policy and captured dialogs/downloads for agent tabs",
+    ),
+    (
+        "tabs.answerDialog",
+        "added after the port: answer a queued JS dialog on an intercepted agent tab",
+    ),
+    (
+        "tabs.pageDelta",
+        "added after the port: incremental accessibility-tree diffs keyed by snapshotGen",
+    ),
+    (
+        "tabs.networkDelta",
+        "added after the port: built-in per-tab network-error and slow-request ring buffer delta",
+    ),
+    (
+        "tabs.act",
+        "added after the port: atomic act + settle + observe call for agentic tab control",
     ),
 ];
 

@@ -683,6 +683,7 @@ class RunnerTest(unittest.TestCase):
         self.assertIn(("ardia-app", "native_windows"), serial)
 
         webkit_started = threading.Event()
+        scale_session = gpui.os.environ.get("ARDIA_SCALE_SESSION_DIR")
         listed = (
             {"rust-suites": {"ardia-app": {"package-name": "ardia-app", "binary-name": "ardia_app",
                                            "testcases": {"a": {"ignored": False}}}}},
@@ -699,7 +700,7 @@ class RunnerTest(unittest.TestCase):
                 webkit_started.set()
             self.note(("harness", exe.name))
             if exe.name == "scale":
-                self.note(("scale part", options["env_extra"]["ARDIA_SCALE_PART"]))
+                self.note(("scale part", options.get("env_extra", {}).get("ARDIA_SCALE_PART")))
             return ""
 
         with contextlib.ExitStack() as stack, contextlib.redirect_stdout(io.StringIO()):
@@ -717,9 +718,58 @@ class RunnerTest(unittest.TestCase):
             self.assertGreater(order.index(name), done, f"{name} ran before nextest finished")
         self.assertEqual(order[-1], "attached_macos")
         parts = sorted(e[1] for e in self.events if e[0] == "scale part")
-        self.assertEqual(parts, sorted(gpui.MACOS_SCALE_PARTS))
+        self.assertEqual(parts, [None] if scale_session is not None else sorted(gpui.MACOS_SCALE_PARTS))
         result = json.loads((self.scratch / "macos.json").read_text())
         self.assertEqual(set(result["passed"]), set(result["expected"]))
+
+    def test_macos_follow_up_scheduling_and_timeout(self):
+        pair = ("ardia-ui", "scale")
+        for session in ("", "/tmp/scale-session"):
+            with patch.dict(gpui.os.environ, {"ARDIA_SCALE_SESSION_DIR": session}):
+                with patch.object(gpui, "harness_job", return_value="job") as job:
+                    self.assertEqual(gpui.headless_lanes({}, [pair]), [["job"]])
+                    job.assert_called_once_with({}, pair)
+        if gpui.os.name != "nt":
+            for failure, cancel in ((gpui.subprocess.TimeoutExpired("clippy", 2400), False), (KeyboardInterrupt(), False), (KeyboardInterrupt(), True)):
+                process = unittest.mock.Mock(pid=123)
+                process.wait.side_effect = [0] if cancel else [failure, 0]
+                with contextlib.ExitStack() as stack, contextlib.redirect_stdout(io.StringIO()):
+                    popen = stack.enter_context(patch.object(gpui.subprocess, "Popen", return_value=process))
+                    kill = stack.enter_context(patch.object(gpui.os, "killpg"))
+                    signals = stack.enter_context(patch.object(gpui.signal, "signal", return_value=gpui.signal.default_int_handler))
+                    with self.assertRaises(type(failure)):
+                        gpui.finish_clippy(gpui.start_clippy(["ardia-ui"], self.scratch), cancel=cancel)
+                    self.assertTrue(popen.call_args.kwargs["start_new_session"])
+                    kill.assert_called_once_with(123, gpui.signal.SIGKILL)
+                    self.assertEqual(process.wait.call_count, 1 if cancel else 2)
+                    self.assertEqual(signals.call_args_list, [
+                        unittest.mock.call(gpui.signal.SIGINT, gpui.signal.SIG_IGN),
+                        unittest.mock.call(gpui.signal.SIGINT, gpui.signal.default_int_handler),
+                    ])
+        serial = ("ardia-app", "native_windows")
+        for fails in (False, True):
+            events = []
+
+            def lanes(lanes, beside):
+                result = beside()
+                events.append("lanes finished")
+                if fails:
+                    raise ValueError("lane failed")
+                return result
+
+            with contextlib.ExitStack() as stack, contextlib.redirect_stdout(io.StringIO()):
+                stack.enter_context(patch.object(gpui, "expected_macos_harnesses", return_value=[serial]))
+                stack.enter_context(patch.object(gpui, "build_all_tests", return_value=({serial: ("exe", "manifest")}, [])))
+                stack.enter_context(patch.object(gpui, "list_nextest", return_value=({"rust-suites": {}}, set(), set(), {}, [])))
+                stack.enter_context(patch.object(gpui, "discover_macos_selectors", return_value={}))
+                stack.enter_context(patch.object(gpui, "run_lanes", side_effect=lanes))
+                stack.enter_context(patch.object(gpui, "run_harness_binary", side_effect=lambda *a: events.append("serial")))
+                if fails:
+                    with self.assertRaisesRegex(ValueError, "lane failed"):
+                        gpui.run_macos(["ardia-app"], self.scratch / "failed.json")
+                else:
+                    gpui.run_macos(["ardia-app"], self.scratch / "success.json")
+            self.assertEqual(events, ["lanes finished"] if fails else ["lanes finished", "serial"])
 
     def test_macos_scale_parts_match_the_parts_the_harness_knows(self):
         source = (gpui.REPO / "crates" / "ardia-ui" / "tests" / "scale.rs").read_text(encoding="utf-8")
@@ -910,6 +960,31 @@ class ScopeTest(unittest.TestCase):
     def plan(self, *paths, full=False):
         return self.planner.plan(self.packages, paths, full)
 
+    def test_vendored_workspace_tests_are_planned_per_platform(self):
+        names = ("gpui", "gpui_platform", "gpui_linux", "gpui_windows", "gpui_macos", "gpui_apple")
+        packages = [
+            {"id": name, "name": name, "dependencies": [],
+             "manifest_path": str(self.planner.ROOT / "third_party" / "gpui" / name / "Cargo.toml")}
+            for name in names
+        ]
+        metadata = {"packages": packages, "workspace_members": list(names)}
+        with patch.object(self.planner.subprocess, "check_output", return_value=json.dumps(metadata)):
+            discovered = self.planner.cargo_packages()
+        self.assertEqual({package["name"] for package in discovered.values()}, set(names))
+        for scope in (
+            self.planner.plan(discovered, [], full=True),
+            self.planner.plan(discovered, ["third_party/gpui/gpui/src/app.rs"]),
+        ):
+            for platform, backend in (("linux", "gpui_linux"), ("windows", "gpui_windows"), ("macos", "gpui_macos")):
+                expected = {"gpui", "gpui_platform", backend}
+                if platform == "macos":
+                    expected.add("gpui_apple")
+                self.assertEqual(set(scope[f"{platform}_crates_csv"].split(",")), expected)
+        self.assertEqual(gpui.manifest_custom_harnesses("gpui_platform"), {
+            "attached_linux", "attached_windows", "attached_macos",
+        })
+        self.assertEqual(gpui.expected_macos_harnesses(["gpui", "gpui_platform"]), [])
+
     def test_app_only_and_macos_only(self):
         scope = self.plan("crates/ardia-app/src/webkit/pane.rs")
         self.assertEqual(scope["crates"], ["ardia-app"])
@@ -923,14 +998,6 @@ class ScopeTest(unittest.TestCase):
         self.assertEqual(self.plan("crates/ardia-ui/src/lib.rs")["crates"], ["ardia-app", "ardia-ui"])
         self.assertTrue(self.plan("crates/ardia-ui/src/lib.rs")["macos_visual"])
         self.assertEqual(len(self.plan("crates/ardia-state/src/lib.rs")["crates"]), 3)
-
-    def test_plugin_host_changes_build_the_macos_helper_without_the_bundle(self):
-        paths = ("packages/plugin-broker/crates/host/src/host.rs",)
-        scope = self.plan(*paths)
-        self.assertTrue(scope["plugin_host"])
-        self.assertFalse(scope["bundle"])
-        self.assertFalse(self.plan(*paths, "Cargo.lock")["plugin_host"])
-        self.assertFalse(self.plan("crates/ardia-app/src/main.rs")["plugin_host"])
 
     def test_packaging_and_full_matrix(self):
         scope = self.plan("crates/ardia-app/resources/logo.icns")

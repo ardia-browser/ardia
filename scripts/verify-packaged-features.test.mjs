@@ -49,6 +49,7 @@ import {
   windowsPipes,
   wrongPlatformCopy,
 } from "./verify-packaged-features.mjs";
+import { devtools as cdpSession, uboReady } from "./lib/instance.mjs";
 
 const MAC_SYNC_COPY = [
   "iCloud Drive is off on this Mac",
@@ -241,7 +242,7 @@ test("a known gap that names its symptom excuses only that symptom", () => {
   assert.equal(judgeBlockerSettings({ ...READY_BLOCKER, ready: false, error: "unavailable" }).symptom, "blocker-unavailable");
   assert.equal(judgeBlockerSettings({ ...READY_BLOCKER, enabled: false }).symptom, "blocker-off");
   assert.deepEqual(gapOf("#7450"), { issue: "#7450", symptom: null });
-  assert.deepEqual(gapOf(KNOWN_GAPS.linux["adblock.blocks"]), { issue: "#7376", symptom: "ubo-missing" });
+  assert.deepEqual(gapOf(KNOWN_GAPS.linux["adblock.settings"]), { issue: "#7376", symptom: "blocker-unavailable" });
 });
 
 test("markdown lists every check and says what is enforced", () => {
@@ -579,14 +580,14 @@ function readFrames(buffer) {
   return { messages, rest: buffer.subarray(at) };
 }
 
-async function silentDevtools() {
+async function silentDevtools({ targets = [{ id: "t1", type: "page", url: "about:blank" }], answers = {} } = {}) {
   const seen = [];
   const sockets = new Set();
   const server = http.createServer((req, res) => {
     const { port } = server.address();
     const body = req.url === "/json/version"
       ? { Browser: "Mock/1", webSocketDebuggerUrl: `ws://127.0.0.1:${port}/browser` }
-      : [{ id: "t1", type: "page", url: "about:blank", webSocketDebuggerUrl: `ws://127.0.0.1:${port}/page` }];
+      : targets.map((target) => ({ ...target, webSocketDebuggerUrl: `ws://127.0.0.1:${port}/${target.id}` }));
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify(body));
   });
@@ -602,7 +603,7 @@ async function silentDevtools() {
       for (const text of messages) {
         const { id, method } = JSON.parse(text);
         seen.push(method);
-        const results = { "Target.createTarget": { targetId: "t1" }, "Target.closeTarget": { success: true }, "Page.enable": {}, "Page.navigate": { frameId: "f1" } };
+        const results = { "Target.createTarget": { targetId: "t1" }, "Target.closeTarget": { success: true }, "Page.enable": {}, "Page.navigate": { frameId: "f1" }, ...answers };
         if (method in results) socket.write(frame(JSON.stringify({ id, result: results[method] })));
       }
     });
@@ -772,6 +773,27 @@ test("a malformed /json/list fails extensions.listed even when the control socke
     await devtools.close();
     rmSync(out, { recursive: true, force: true });
   }
+});
+
+const liveTimers = () => process.getActiveResourcesInfo().filter((kind) => kind === "Timeout").length;
+
+test("uboReady and DevTools sends leave no timer holding Node open until their deadline once they answer", async () => {
+  const devtools = await silentDevtools({
+    targets: [{ id: "ubo", ...UBO_TARGET }],
+    answers: { "Runtime.evaluate": { result: { type: "string", value: "2730 ms" } } },
+  });
+  const before = liveTimers();
+  try {
+    assert.equal(await uboReady(devtools.port, { seconds: 20 }), "2730 ms");
+    const [target] = await (await fetch(`http://127.0.0.1:${devtools.port}/json/list`)).json();
+    const session = await cdpSession(target, { connectTimeout: 20_000 });
+    await session.send("Page.enable", {}, { timeout: 20_000 });
+    session.close();
+  } finally {
+    await devtools.close();
+  }
+  assert.ok(devtools.seen.includes("Runtime.evaluate"), `uboReady asked uBlock Origin (${devtools.seen.join(", ")})`);
+  assert.equal(liveTimers(), before, `uboReady and send left ${liveTimers() - before} timers running, so a smoke that awaits them lingers until their 20 s deadline`);
 });
 
 test("a connected DevTools page that stops answering Runtime.evaluate can't hold a probe past the shared deadline", async () => {

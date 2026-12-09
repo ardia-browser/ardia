@@ -400,7 +400,6 @@ pub struct MockBrowserEngine {
     evaluator: RwLock<Option<Evaluator>>,
     gate: crate::mock_gate::ReplyGate,
     reported_backend: RwLock<EngineBackend>,
-    reports_quit_cancelled: std::sync::atomic::AtomicBool,
 }
 
 impl Default for MockBrowserEngine {
@@ -435,7 +434,6 @@ impl MockBrowserEngine {
             evaluator: RwLock::new(None),
             gate: crate::mock_gate::ReplyGate::default(),
             reported_backend: RwLock::new(EngineBackend::Mock),
-            reports_quit_cancelled: std::sync::atomic::AtomicBool::new(false),
         };
         engine.install_builtin_services();
         engine
@@ -449,12 +447,6 @@ impl MockBrowserEngine {
 
     pub fn reporting(self, backend: EngineBackend) -> Self {
         *self.reported_backend.write() = backend;
-        self
-    }
-
-    pub fn reporting_quit_cancellations(self, reports: bool) -> Self {
-        self.reports_quit_cancelled
-            .store(reports, std::sync::atomic::Ordering::Release);
         self
     }
 
@@ -513,6 +505,12 @@ impl MockBrowserEngine {
 
     pub fn set_sleeps_unused_natively(&self, natively: bool) {
         self.state.lock().lacks_sleep_if_unused = !natively;
+    }
+
+    pub fn profile_loaded_at(&self, path: &str) -> bool {
+        self.state.lock().profiles.values().any(|profile| {
+            !profile.info.destroyed && !profile.released && profile.info.path == path
+        })
     }
 
     pub fn set_profile_root(&self, root: impl Into<String>) {
@@ -1139,11 +1137,6 @@ impl MockBrowserEngine {
 impl BrowserEngine for MockBrowserEngine {
     fn backend(&self) -> EngineBackend {
         *self.reported_backend.read()
-    }
-
-    fn reports_quit_cancelled(&self) -> bool {
-        self.reports_quit_cancelled
-            .load(std::sync::atomic::Ordering::Acquire)
     }
 
     fn events(&self) -> &EventBus {

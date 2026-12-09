@@ -216,6 +216,9 @@ pub trait UiHost: Send + Sync + 'static {
     fn share_tab(&self, tab_id: TabId);
     fn copy_screenshot(&self, tab_id: TabId);
     fn tab_native_views(&self, tab_id: TabId) -> Option<HostTabView>;
+    fn resize_ack_latency(&self, _tab_id: &TabId) -> Option<std::time::Duration> {
+        None
+    }
     fn tracks_page_slots(&self) -> bool {
         false
     }
@@ -823,10 +826,6 @@ pub trait UiHost: Send + Sync + 'static {
         let _ = dark;
     }
 
-    fn plugins(&self) -> Option<Arc<dyn crate::plugins::PluginHost>> {
-        None
-    }
-
     fn live(&self) -> Option<Arc<ardia_state::live::LiveState>> {
         None
     }
@@ -916,6 +915,14 @@ pub trait UiHost: Send + Sync + 'static {
     }
 
     fn take_page_press(&self, _window: &WindowId) -> bool {
+        false
+    }
+
+    fn take_pages_to_refocus(&self, _window: &WindowId) -> Vec<TabId> {
+        Vec::new()
+    }
+
+    fn native_menu_open(&self) -> bool {
         false
     }
 
@@ -1075,6 +1082,23 @@ pub trait UiHost: Send + Sync + 'static {
 
     fn plugin_command(&self, name: &str, command: PluginCommand) {
         let _ = (name, command);
+    }
+
+    fn plugin_removal_identity(
+        &self,
+        name: &str,
+    ) -> Option<crate::plugins::model::RemovalIdentity> {
+        let _ = name;
+        None
+    }
+
+    fn remove_confirmed_plugin(
+        &self,
+        name: &str,
+        confirmed: &crate::plugins::model::RemovalIdentity,
+    ) -> crate::plugins::model::PluginRemoval {
+        let _ = (name, confirmed);
+        crate::plugins::model::PluginRemoval::default()
     }
 
     fn install_official_plugin(
@@ -1268,6 +1292,19 @@ pub trait UiHost: Send + Sync + 'static {
 
     fn turn_plugin_off(&self, name: String) {
         let _ = name;
+    }
+
+    fn turn_plugin_on(&self, name: String) {
+        let _ = name;
+    }
+
+    fn plugin_programs(&self) -> Vec<crate::plugins::model::PluginPrograms> {
+        Vec::new()
+    }
+
+    fn relink_programs(&self, plugin: &str) -> Result<(), String> {
+        let _ = plugin;
+        Err("This plugin has no programs.".to_owned())
     }
 
     fn download_settings(&self, profile: &ProfileId) -> Option<DownloadSettings> {
@@ -1607,6 +1644,7 @@ pub enum PageCommand {
     Print,
     PrintWithSystemDialog,
     SavePage,
+    InstallPageAsApp,
     ViewSource,
 }
 
@@ -1623,6 +1661,7 @@ pub enum UtilityWindowKind {
     Import,
     Onboarding,
     Intro,
+    PluginInspector,
 }
 
 impl UtilityWindowKind {

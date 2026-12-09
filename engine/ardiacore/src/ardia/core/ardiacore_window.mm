@@ -12,6 +12,7 @@
 #include "base/pickle.h"
 #include "base/strings/sys_string_conversions.h"
 #include "base/time/time.h"
+#include "chrome/browser/history/history_tab_helper.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_commands.h"
@@ -27,14 +28,40 @@
 #import "components/remote_cocoa/app_shim/native_widget_mac_frameless_nswindow.h"
 #include "components/sessions/core/serialized_navigation_entry.h"
 #include "components/sessions/core/serialized_user_agent_override.h"
+#include "content/public/browser/global_routing_id.h"
+#include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_observer.h"
 #include "ui/base/window_open_disposition.h"
 #include "ui/gfx/mac/coordinate_conversion.h"
 #include "url/gurl.h"
 #include "ardia/core/ac_browser.h"
 #include "ardia/core/ac_contents_background.h"
 #include "ardia/core/ac_extension_view.h"
+#include "ardia/core/ac_page_channel.h"
 #import "ardia/core/ardiacore_internal.h"
+
+namespace {
+
+content::RenderFrameHost* LinkFrame(content::WebContents* page,
+                                    Profile* profile,
+                                    NSString* frame_id) {
+  if (!page ||
+      Profile::FromBrowserContext(page->GetBrowserContext()) != profile) {
+    return nullptr;
+  }
+  content::RenderFrameHost* frame =
+      frame_id.length ? ardiacore::PageChannel::GetOrCreate(page)->FindFrame(
+                            base::SysNSStringToUTF8(frame_id))
+                      : page->GetPrimaryMainFrame();
+  if (!frame || !frame->IsActive() ||
+      frame->GetLastCommittedOrigin().opaque()) {
+    return nullptr;
+  }
+  return frame;
+}
+
+}
 
 @interface BridgedContentView (ArdiaEmbedded)
 - (NSView*)ardiaEmbeddedSubview;
@@ -82,23 +109,49 @@
 }
 
 - (ArdiaCoreTab*)openTab:(NSString*)url
-              profile:(ArdiaCoreProfile*)profile
-           foreground:(BOOL)foreground {
+                profile:(ArdiaCoreProfile*)profile
+             foreground:(BOOL)foreground
+                 source:(ArdiaCoreTab*)source
+            sourceFrame:(NSString*)sourceFrame {
   Browser* browser = _host->BrowserFor(profile.chromeProfile);
   if (!browser) {
     return nil;
   }
   const bool ahead = !url.length;
+  content::RenderFrameHost* link_frame =
+      ahead ? nullptr
+            : LinkFrame(source.contents, profile.chromeProfile, sourceFrame);
+  std::optional<content::GlobalRenderFrameHostId> link_frame_id;
+  if (link_frame) {
+    link_frame_id = link_frame->GetGlobalId();
+  }
   NavigateParams params(browser, GURL(ahead ? "about:blank" : base::SysNSStringToUTF8(url)),
-                        ui::PAGE_TRANSITION_TYPED);
+                        link_frame ? ui::PAGE_TRANSITION_LINK
+                                   : ui::PAGE_TRANSITION_TYPED);
   params.disposition = foreground ? WindowOpenDisposition::kNewForegroundTab
                                   : WindowOpenDisposition::kNewBackgroundTab;
   params.window_action = NavigateParams::WindowAction::kNoAction;
+  if (link_frame) {
+    params.initiator_origin = link_frame->GetLastCommittedOrigin();
+  }
   auto pending = _host->ScopedPendingOpen({params.disposition, nullptr});
   Navigate(&params);
   content::WebContents* contents = params.navigated_or_inserted_contents;
   if (!contents) {
     return nil;
+  }
+  content::RenderFrameHost* clicked =
+      link_frame_id ? content::RenderFrameHost::FromID(*link_frame_id)
+                    : nullptr;
+  if (clicked) {
+    if (HistoryTabHelper* history = HistoryTabHelper::FromWebContents(
+            content::WebContents::FromRenderFrameHost(clicked))) {
+      const bool started_from_context_menu = false;
+      const bool renderer_initiated = false;
+      static_cast<content::WebContentsObserver*>(history)->DidOpenRequestedURL(
+          contents, clicked, params.url, params.referrer, params.disposition,
+          params.transition, started_from_context_menu, renderer_initiated);
+    }
   }
   ardiacore::TabBridge* bridge = ardiacore::TabBridge::GetOrCreate(contents);
   if (ahead) {

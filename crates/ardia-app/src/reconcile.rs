@@ -2416,14 +2416,21 @@ impl AppCoordinator {
         } else {
             engine_restore_url(&url)
         };
-        match engine.open_tab(
-            engine_window,
-            OpenTab {
-                url,
-                profile,
-                foreground: false,
-            },
-        ) {
+        let source = listed
+            .opener_id
+            .as_ref()
+            .filter(|_| listed.live.peek && !url.is_empty())
+            .and_then(|opener| self.peek_link_source(opener));
+        let request = OpenTab {
+            url,
+            profile,
+            foreground: false,
+        };
+        let opened = match source {
+            Some(source) => engine.open_link_tab(engine_window, request, source),
+            None => engine.open_tab(engine_window, request),
+        };
+        match opened {
             Ok(engine_tab) => {
                 self.bind_tab_in(tab, engine_tab, window, Some(profile));
                 self.note_page_opened(listed);

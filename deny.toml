@@ -4,9 +4,6 @@ all-features = false
 
 [advisories]
 yanked = "warn"
-ignore = [
-  { id = "RUSTSEC-2026-0459", reason = "ardia-app pins libsqlite3-sys 0.36 and only one crate may link sqlite3; the mobile store opens only files inside its own app container; tracked for the desktop bump to libsqlite3-sys 0.39" },
-]
 
 [licenses]
 confidence-threshold = 0.9

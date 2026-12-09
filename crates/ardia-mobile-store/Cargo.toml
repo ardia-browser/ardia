@@ -7,7 +7,7 @@ publish.workspace = true
 
 [dependencies]
 ardia-omnibox.workspace = true
-rusqlite = { version = "0.38", default-features = false, features = ["bundled", "cache"] }
+rusqlite = { version = "0.43", default-features = false, features = ["bundled", "cache"] }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

@@ -94,7 +94,7 @@ gpui = { workspace = true, features = ["test-support"] }
 gpui_platform = { workspace = true, features = ["test-support"] }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
-libsqlite3-sys = { version = "0.36", features = ["bundled"] }
+libsqlite3-sys = { version = "0.40", features = ["bundled"] }
 notify = { version = "8", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dependencies]

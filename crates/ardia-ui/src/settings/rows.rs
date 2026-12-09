@@ -224,6 +224,7 @@ pub enum When {
     Outlines,
     ToolbarAddress,
     CentredCommandBar,
+    BookmarksShown,
     Minimalism,
     Framed,
     NewTabPage,
@@ -333,6 +334,7 @@ impl Row {
             | When::Outlines
             | When::ToolbarAddress
             | When::CentredCommandBar
+            | When::BookmarksShown
             | When::Minimalism
             | When::Framed
             | When::NewTabPage
@@ -384,6 +386,7 @@ impl Row {
             When::ToolbarAddress => top || settings.address_bar == AddressBar::Toolbar,
             When::CentredCommandBar => settings.command_bar_placement != CommandBarPlacement::Field,
             When::Minimalism => settings.minimalism_mode,
+            When::BookmarksShown => settings.show_bookmarks,
             When::Framed => !settings.borderless_mode,
             When::NewTabPage => {
                 settings.new_tab_opens == NewTabOpens::Page && !settings.minimalism_mode
@@ -1061,6 +1064,10 @@ pub const ROWS: &[Row] = &[
     row("appearance.bookmarksBar", Appearance, "Toolbar", "Bookmarks bar", Control::Custom(C::BookmarksBar))
         .says("Below the toolbar. ⇧⌘B toggles it.")
         .keys("bookmarks bar favorites bar favourites bar toolbar hide bookmarks show bookmarks show bookmarks bar bookmark button star bookmarks menu copy url arc no bookmarks"),
+    row("appearance.showClosedGroupsInBookmarksBar", Appearance, "Toolbar", "Show closed groups in bookmarks bar", Toggle("showClosedGroupsInBookmarksBar"))
+        .says("Click a group to reopen it. Turning this off hides them from the bar, not from History.")
+        .keys("closed groups saved groups reopen groups hide groups bookmarks bar chrome recently closed history")
+        .when(When::BookmarksShown, "Turn on the bookmarks bar to use this"),
     row("appearance.pageFrame", Appearance, "Page frame", "Frame around the page", Control::Custom(C::PageFrame))
         .says("0 is borderless.")
         .keys("border borderless edge to edge margin inset padding rounded corners corner radius frame gap full bleed arc compact no borders frameless borderless mode"),

@@ -802,6 +802,23 @@ impl BrowserState {
             .is_some_and(|t| self.lists_closed_in(w, Some(&t.profile_id), Some(&group.window_id)))
     }
 
+    pub fn closed_groups_on_bar(&self, w: &BrowserWindow) -> Vec<&crate::closed::ClosedGroup> {
+        if w.kind != WindowKind::Main
+            || !self.settings.show_bookmarks
+            || !self.settings.show_closed_groups_in_bookmarks_bar
+        {
+            return Vec::new();
+        }
+        let mut groups: Vec<_> = self
+            .closed
+            .groups
+            .iter()
+            .filter(|group| self.lists_closed_group_in(w, group))
+            .collect();
+        groups.sort_by_key(|group| std::cmp::Reverse(group.closed_at));
+        groups
+    }
+
     fn pinned_items_remain_without(&self, tab: &TabId) -> bool {
         let Some(w) = self
             .tab(tab.as_str())

@@ -2282,5 +2282,8 @@
  "⌘Z reopens closed tabs": "⌘Z 重新打开已关闭的标签页",
  "⌥-click": "按住 ⌥ 点按",
  "⌥⇧-click": "按住 ⌥⇧ 点按",
- "⌥⇧-click opens tab in group": "按住 ⌥⇧ 点按可在标签页组中打开标签页"
+ "⌥⇧-click opens tab in group": "按住 ⌥⇧ 点按可在标签页组中打开标签页",
+ "Click a group to reopen it. Turning this off hides them from the bar, not from History.": "点击群组即可重新打开。关闭此选项会将其从书签栏隐藏，但不会从历史记录中删除。",
+ "Show closed groups in bookmarks bar": "在书签栏中显示已关闭的标签组",
+ "Turn on the bookmarks bar to use this": "启用书签栏以使用此功能"
 }

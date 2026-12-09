@@ -118,6 +118,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("showFullUrl", "must be true or false"),
     ("showBookmarks", "must be true or false"),
     ("bookmarksBar", "must be always, newTab or never"),
+    ("showClosedGroupsInBookmarksBar", "must be true or false"),
     ("bookmarksImportDismissed", "must be true or false"),
     ("appearance", "must be auto, light or dark"),
     ("pageScrollBars", "must be system or thin"),

@@ -37,6 +37,9 @@ fn launch_stamped(doc: &Value, state: &ardia_state::state::BrowserState) -> Valu
         settings
             .entry("tabStripMode")
             .or_insert_with(|| json!("classic"));
+        settings
+            .entry("showClosedGroupsInBookmarksBar")
+            .or_insert_with(|| json!(true));
     }
     let stamp = |row: &mut Value| {
         let listed = row.get("id").and_then(Value::as_str).map(str::to_owned);

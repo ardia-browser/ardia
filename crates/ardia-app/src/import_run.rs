@@ -190,6 +190,10 @@ fn wants(plan: &ImportPlan, kind: &str) -> bool {
     plan.kinds.iter().any(|k| k == kind)
 }
 
+fn profile_wants(plan: &ImportPlan, profile: &ImportBrowserProfile, kind: &str) -> bool {
+    wants(plan, kind) && (profile.kinds.is_empty() || profile.kinds.iter().any(|k| k == kind))
+}
+
 pub fn needs_unlock(plan: &ImportPlan) -> bool {
     plan.kinds
         .iter()
@@ -272,25 +276,26 @@ fn decrypted<T>(
 
 fn read_secrets(
     plan: &ImportPlan,
-    profile: &Path,
+    profile: &ImportBrowserProfile,
     key: &Result<crate::import_readers::chromium_secrets::Key, String>,
     cancel: &AtomicBool,
     read: &mut ReadProfile,
 ) {
     use crate::import_readers::chromium_secrets;
+    let path = Path::new(&profile.path);
     let now = ardia_state::store::now_ms() as f64;
     let browser = plan.source_name.clone();
-    if wants(plan, "passwords") && !cancel.load(Ordering::Acquire) {
+    if profile_wants(plan, profile, "passwords") && !cancel.load(Ordering::Acquire) {
         let found = match key {
-            Ok(key) => chromium_secrets::logins(profile, key, cancel)
+            Ok(key) => chromium_secrets::logins(path, key, cancel)
                 .and_then(|outcome| decrypted(outcome, "password", &browser, read)),
             Err(problem) => Err(problem.clone()),
         };
         read.passwords = Some(found);
     }
-    if wants(plan, "cookies") && !cancel.load(Ordering::Acquire) {
+    if profile_wants(plan, profile, "cookies") && !cancel.load(Ordering::Acquire) {
         let found = match key {
-            Ok(key) => chromium_secrets::cookies(profile, key, now, cancel)
+            Ok(key) => chromium_secrets::cookies(path, key, now, cancel)
                 .and_then(|outcome| decrypted(outcome, "cookie", &browser, read)),
             Err(problem) => Err(problem.clone()),
         };
@@ -509,7 +514,7 @@ fn read_chromium(
         }
     }
     read.dia.apple_script = !app_kinds.is_empty() && (!reads_file || read.dia.unreadable);
-    if wants(plan, "bookmarks") {
+    if profile_wants(plan, profile, "bookmarks") {
         read.bookmarks = Some(read_source(&ImportSource::ChromiumProfile {
             label: plan.source_name.clone(),
             path: path.clone(),
@@ -518,7 +523,7 @@ fn read_chromium(
     if cancel.load(Ordering::Acquire) {
         return read;
     }
-    if wants(plan, "history") {
+    if profile_wants(plan, profile, "history") {
         read.history = Some(crate::import_readers::chromium_history::read_cancellable(
             &path, cancel,
         ));
@@ -693,7 +698,7 @@ pub fn read_plan_reading(
         }
         read.color = None;
         if let Some(key) = &key {
-            read_secrets(plan, Path::new(&profile.path), key, cancel, &mut read);
+            read_secrets(plan, profile, key, cancel, &mut read);
         }
         if wants(plan, "autofill") && !cancel.load(Ordering::Acquire) {
             read_autofill(plan, Path::new(&profile.path), tabs_key, cancel, &mut read);
@@ -2795,6 +2800,25 @@ mod tests {
         );
         assert!(read[0].extensions.is_some());
         assert!(read[0].passwords.is_none() && read[0].cookies.is_none());
+    }
+
+    #[test]
+    fn a_profile_is_only_read_for_the_kinds_it_has() {
+        let empty = tempfile::tempdir().unwrap();
+        let mut plan = chrome_plan(&["bookmarks", "history"]);
+        plan.profiles[0].kinds = vec!["bookmarks".into()];
+        plan.profiles.push(ImportBrowserProfile {
+            id: "Profile 1".into(),
+            name: "Other".into(),
+            path: empty.path().display().to_string(),
+            kinds: vec!["extensions".into()],
+            ..Default::default()
+        });
+        let read = read_plan(&plan, None, &AtomicBool::new(false)).unwrap();
+        assert_eq!(read.len(), 2);
+        assert!(read[1].bookmarks.is_none() && read[1].history.is_none());
+        assert!(read[0].bookmarks.as_ref().is_some_and(Result::is_ok));
+        assert!(read[0].history.is_none());
     }
 
     #[test]

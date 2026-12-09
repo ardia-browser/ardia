@@ -686,14 +686,60 @@ pub fn url_trail(url: &str, title: &str, hovered: bool, show_full_url: bool) -> 
     }
 }
 
+const TITLE_AFFIX_SEPARATORS: [&str; 6] = [" - ", " – ", " — ", " | ", " · ", " • "];
+
+fn squashed(text: &str) -> String {
+    text.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+fn without_site_name<'a>(title: &'a str, url: &str) -> &'a str {
+    let host = page_host_label(url);
+    let Some(site) = host
+        .split(':')
+        .next()
+        .and_then(|host| host.rsplit('.').nth(1))
+        .map(squashed)
+        .filter(|site| site.chars().any(char::is_alphabetic))
+    else {
+        return title;
+    };
+    for separator in TITLE_AFFIX_SEPARATORS {
+        let trailing = title
+            .rsplit_once(separator)
+            .filter(|(rest, affix)| squashed(affix) == site && !rest.trim().is_empty())
+            .map(|(rest, _)| rest);
+        let leading = title
+            .split_once(separator)
+            .filter(|(affix, rest)| squashed(affix) == site && !rest.trim().is_empty())
+            .map(|(_, rest)| rest);
+        if let Some(rest) = trailing.or(leading) {
+            return rest.trim();
+        }
+    }
+    title
+}
+
+pub fn page_title_trail(url: &str, title: &str) -> Option<String> {
+    let title = without_site_name(title.trim(), url);
+    let shown = !title.is_empty()
+        && is_web_url(url)
+        && title != page_host_label(url)
+        && title != ardia_state::omnibox::url::url_for_display(url);
+    shown.then(|| format!(" / {title}"))
+}
+
 fn field_text(c: &Chrome, ink: &ToolbarInk, tab: &Tab, hovered: bool) -> AnyElement {
     let lead = page_host_label(&tab.url);
-    let title = if is_web_url(&tab.url) {
-        ""
-    } else {
-        tab.title.as_str()
-    };
-    let trail = url_trail(&tab.url, title, hovered, c.state.settings.show_full_url);
+    let web = is_web_url(&tab.url);
+    let title = if web { "" } else { tab.title.as_str() };
+    let show_full_url = c.state.settings.show_full_url;
+    let trail = url_trail(&tab.url, title, hovered, show_full_url);
+    let page_title = (web && !hovered && !show_full_url && trail.is_empty())
+        .then(|| page_title_trail(&tab.url, &tab.own_title()))
+        .flatten();
     div()
         .flex_1()
         .min_w_0()
@@ -721,6 +767,16 @@ fn field_text(c: &Chrome, ink: &ToolbarInk, tab: &Tab, hovered: bool) -> AnyElem
                     .child(SharedString::from(trail)),
             )
         })
+        .when_some(page_title, |this, page_title| {
+            this.child(
+                div()
+                    .debug_selector(|| "url-title-shown".into())
+                    .min_w_0()
+                    .truncate()
+                    .text_color(ink.secondary)
+                    .child(SharedString::from(page_title)),
+            )
+        })
         .into_any_element()
 }
 
@@ -739,7 +795,13 @@ fn capture_what(camera: bool, microphone: bool, screen: bool) -> String {
 pub const DARK_SITE_GLASS_FILL: f32 = 0.135;
 
 pub fn dark_site_glass(ink: &ToolbarInk) -> bool {
-    ink.text.l > 0.5
+    match ink.fill {
+        Some(fill) => {
+            let fill = fill.to_rgb();
+            !ardia_theme::RgbaColor::new(fill.r, fill.g, fill.b, 1.0).is_light()
+        }
+        None => ink.text.l > 0.5,
+    }
 }
 
 pub fn glass_lit(ink: &ToolbarInk, look: &crate::look::Look) -> Hsla {
@@ -753,7 +815,7 @@ pub fn glass_lit(ink: &ToolbarInk, look: &crate::look::Look) -> Hsla {
 }
 
 pub fn glass_rest(ink: &ToolbarInk) -> Hsla {
-    if ink.text.l > 0.5 {
+    if dark_site_glass(ink) {
         gpui::Rgba {
             r: 118.0 / 255.0,
             g: 138.0 / 255.0,
@@ -2261,6 +2323,96 @@ mod tests {
             " /bad%E0%A4"
         );
         assert_eq!(page_host_label("ardia://history"), "ardia://history");
+    }
+
+    #[test]
+    fn a_web_page_shows_its_title_after_the_host_as_dia_1_60_does() {
+        assert_eq!(
+            page_title_trail("https://news.ycombinator.com/", "Hacker News").as_deref(),
+            Some(" / Hacker News")
+        );
+        assert_eq!(
+            page_title_trail("https://github.com/a/b", "  a/b: the repo ").as_deref(),
+            Some(" / a/b: the repo")
+        );
+        assert_eq!(
+            page_title_trail("https://www.example.com/", "example.com"),
+            None
+        );
+        assert_eq!(
+            page_title_trail("https://example.com/a", "example.com/a"),
+            None
+        );
+        assert_eq!(page_title_trail("https://example.com/", ""), None);
+        assert_eq!(page_title_trail("ardia://bookmarks", "Bookmarks"), None);
+        assert_eq!(page_title_trail("file:///Users/me/a.txt", "a.txt"), None);
+    }
+
+    #[test]
+    fn the_glass_field_keeps_its_dark_site_capsule_for_dark_sites_only() {
+        let site = |hex: u32| dark_site_glass(&site_ink(ardia_theme::RgbaColor::hex(hex)));
+        assert!(site(0x0D1117));
+        assert!(site(0x3F51B5));
+        assert!(site(0x010409));
+        assert!(
+            !site(0xF5B0AE),
+            "a pastel with light tinted ink is no dark site"
+        );
+        assert!(!site(0xFF9800));
+        assert!(!site(0xFFFFFF));
+        assert_eq!(
+            glass_rest(&site_ink(ardia_theme::RgbaColor::hex(0xF5B0AE))),
+            gpui::transparent_black()
+        );
+    }
+
+    #[test]
+    fn the_title_drops_the_site_s_own_name_as_dia_1_60_does() {
+        let trail = |url: &str, title: &str| page_title_trail(url, title);
+        assert_eq!(
+            trail(
+                "https://github.com/a/b/commit/1",
+                "fix: a thing · a/b@1234567 · GitHub"
+            )
+            .as_deref(),
+            Some(" / fix: a thing · a/b@1234567")
+        );
+        assert_eq!(
+            trail("https://github.com/a/b", "GitHub - a/b: the repo").as_deref(),
+            Some(" / a/b: the repo")
+        );
+        assert_eq!(
+            trail(
+                "https://en.wikipedia.org/wiki/Rust",
+                "Rust (programming language) - Wikipedia"
+            )
+            .as_deref(),
+            Some(" / Rust (programming language)")
+        );
+        assert_eq!(
+            trail(
+                "https://tailwindcss.com/docs",
+                "Colors - Core concepts | Tailwind CSS"
+            )
+            .as_deref(),
+            Some(" / Colors - Core concepts")
+        );
+        assert_eq!(
+            trail("https://example.com/", "Notes - Example").as_deref(),
+            Some(" / Notes")
+        );
+        assert_eq!(
+            trail("https://example.com/", "Notes - Elsewhere").as_deref(),
+            Some(" / Notes - Elsewhere")
+        );
+        assert_eq!(
+            trail("https://github.com/", "GitHub").as_deref(),
+            Some(" / GitHub")
+        );
+        assert_eq!(
+            trail("http://127.0.0.1:8080/", "Page - 0").as_deref(),
+            Some(" / Page - 0")
+        );
     }
 
     #[test]

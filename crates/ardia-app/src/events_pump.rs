@@ -735,10 +735,15 @@ impl AppCoordinator {
                 can_go_forward: Some(*can_go_forward),
                 ..PageUpdate::default()
             },
-            EngineEvent::ThemeColorChanged { color, .. } => PageUpdate {
-                theme_color: Some(color.as_deref().and_then(RgbaColor::parse)),
-                ..PageUpdate::default()
-            },
+            EngineEvent::ThemeColorChanged { tab, color } => {
+                if self.page_script_tints(*tab) {
+                    return None;
+                }
+                PageUpdate {
+                    theme_color: Some(color.as_deref().and_then(RgbaColor::parse)),
+                    ..PageUpdate::default()
+                }
+            }
             EngineEvent::RequestsBlocked { count, .. } => PageUpdate {
                 blocked_requests: Some((*count).max(0) as u32),
                 ..PageUpdate::default()
@@ -2827,6 +2832,14 @@ impl AppCoordinator {
         }
         let _ = update;
         None
+    }
+
+    fn page_script_tints(&self, tab: EngineTabId) -> bool {
+        cfg!(target_os = "macos")
+            && self
+                .engine()
+                .and_then(|engine| engine.tab_info(tab).ok())
+                .is_some_and(|info| crate::scroll_zoom::runs_page_script(&info.url))
     }
 
     fn note_page_theme(&self, tab: EngineTabId, json: &str) {

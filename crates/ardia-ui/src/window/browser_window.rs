@@ -12,7 +12,7 @@ use ardia_state::{
     Action, BrowserState, GroupId, Interest, NewTab, ProfileId, TabId, Topics, WindowId,
 };
 use ardia_theme::FieldSurface;
-use ardia_theme::motion::ARC_HIDE_MS;
+use ardia_theme::motion::ARC_DOCK_MS;
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement, MouseButton, NativeView,
     ParentElement, Render, SharedString, Styled, Subscription, Task, Window, deferred, div,
@@ -1045,6 +1045,9 @@ impl BrowserWindowView {
             );
         }
         if switched {
+            crate::sidebar::hover_card::interrupt(self.window_id.as_str(), window, cx);
+            crate::sidebar::strip_hover::interrupt(self.window_id.as_str(), window);
+            crate::sidebar::row_look::clear_hovered(self.window_id.as_str());
             let order = &self.state.profile_order;
             let from = order.iter().position(|p| *p == self.shown_profile);
             let to = order.iter().position(|p| *p == browser.profile_id);
@@ -1079,6 +1082,9 @@ impl BrowserWindowView {
         let shown = self.state.sidebar_shown(self.window_id.as_str());
         let target = if shown { 1.0 } else { 0.0 };
         if (self.dock.target() - target).abs() > f32::EPSILON {
+            crate::sidebar::hover_card::interrupt(self.window_id.as_str(), window, cx);
+            crate::sidebar::strip_hover::interrupt(self.window_id.as_str(), window);
+            crate::sidebar::row_look::clear_hovered(self.window_id.as_str());
             let arc =
                 self.state.effective_layout(self.window_id.as_str()) == EffectiveLayout::ArcSidebar;
             let (duration, curve) = match dock_move(
@@ -1088,7 +1094,7 @@ impl BrowserWindowView {
                 self.peek.target() > 0.5,
             ) {
                 DockMove::Jump => (Duration::ZERO, Curve::Linear),
-                DockMove::ArcHide => (Duration::from_millis(ARC_HIDE_MS), Curve::EaseOut),
+                DockMove::ArcDock => (Duration::from_millis(ARC_DOCK_MS), Curve::EaseOut),
                 DockMove::Slide => (Duration::from_millis(DOCK_SLIDE_MS), Curve::DockSlide),
             };
             let slowest_ack = (!duration.is_zero())
@@ -2781,26 +2787,37 @@ impl BrowserWindowView {
             return;
         }
         let now = crate::sidebar::motion_clock::now();
+        let width = self.layout.map_or(1.0, |layout| layout.sidebar_width);
         let outcome = if precise {
             if phase == gpui::TouchPhase::Started {
-                self.pager.begin(&self.state, &browser.profile_id);
+                self.pager
+                    .begin(&self.state, &browser.profile_id, width, now);
             }
-            let width = self.layout.map_or(1.0, |layout| layout.sidebar_width);
             self.pager.precise(phase, dx, dy, width, now)
         } else {
             self.pager.wheel(&self.state, &browser.profile_id, dx, now)
         };
         match outcome {
             PagerOutcome::None => return,
-            PagerOutcome::Moved => self.pager_tint(window, cx, now),
-            PagerOutcome::SwitchTo(profile) => self.dispatch(
-                Action::SwitchProfile {
-                    window: self.window_id.clone(),
-                    profile,
-                },
-                window,
-                cx,
-            ),
+            PagerOutcome::Moved => {
+                crate::sidebar::hover_card::interrupt(self.window_id.as_str(), window, cx);
+                crate::sidebar::strip_hover::interrupt(self.window_id.as_str(), window);
+                crate::sidebar::row_look::clear_hovered(self.window_id.as_str());
+                self.pager_tint(window, cx, now);
+            }
+            PagerOutcome::SwitchTo(profile) => {
+                crate::sidebar::hover_card::interrupt(self.window_id.as_str(), window, cx);
+                crate::sidebar::strip_hover::interrupt(self.window_id.as_str(), window);
+                crate::sidebar::row_look::clear_hovered(self.window_id.as_str());
+                self.dispatch(
+                    Action::SwitchProfile {
+                        window: self.window_id.clone(),
+                        profile,
+                    },
+                    window,
+                    cx,
+                );
+            }
         }
         cx.notify();
     }
@@ -5738,7 +5755,11 @@ impl BrowserWindowView {
             sections: &sections,
             toast_focus: Some(&self.toast_focus),
         };
-        crate::window::hover_hold::note(&chrome);
+        crate::sidebar::hover_card::run_pending_leave(self.window_id.as_str(), window, cx);
+        if crate::window::hover_hold::note(&chrome) {
+            crate::sidebar::hover_card::interrupt_now(self.window_id.as_str(), window, cx);
+            crate::sidebar::strip_hover::interrupt_now(self.window_id.as_str());
+        }
         let panel_layer = crate::omnibox::motion::panel_layer(&chrome, &self.panel, window, cx);
         crate::window::hover_hold::note_slides(
             self.window_id.as_str(),
@@ -5777,10 +5798,10 @@ impl BrowserWindowView {
             .filter(|_| !page_full)
             .and_then(|peek| state.tab(peek.tab_id.as_str()).cloned());
         let peek_shown = peek_tab.as_ref().and_then(|_| self.peek_shown(cx));
-        let site_leaving = crate::popovers::closing::site_panel_leaving(
+        let site_panels = crate::popovers::closing::site_panels(
             self.window_id.as_str(),
             popover.as_ref(),
-            cx.background_executor().now(),
+            crate::sidebar::motion_clock::now_in(cx),
             window,
         );
         let downloads_now = crate::sidebar::motion_clock::now();
@@ -6358,7 +6379,7 @@ impl BrowserWindowView {
                 &self.downloads_motion,
                 downloads_now,
             ))
-            .when_some(site_leaving, |this, (popover, exit)| {
+            .when_some(site_panels.leaving, |this, (popover, progress)| {
                 this.children(active.as_ref().and_then(|tab| {
                     crate::site::render::popover_layer(
                         &chrome,
@@ -6367,16 +6388,12 @@ impl BrowserWindowView {
                         tab,
                         &popover,
                         sidebar_toggle,
-                        exit,
+                        progress,
                     )
                 }))
             })
-            .when_some(popover, |this, popover| match popover {
-                Popover::Downloads => this,
-                Popover::SiteControls
-                | Popover::Zoom
-                | Popover::BlockedPopups
-                | Popover::Custom(_) => this.children(active.as_ref().and_then(|tab| {
+            .when_some(site_panels.active, |this, (popover, progress)| {
+                this.children(active.as_ref().and_then(|tab| {
                     crate::site::render::popover_layer(
                         &chrome,
                         &self.site,
@@ -6384,9 +6401,26 @@ impl BrowserWindowView {
                         tab,
                         &popover,
                         sidebar_toggle,
-                        1.0,
+                        progress,
                     )
-                })),
+                }))
+            })
+            .when_some(popover, |this, popover| match popover {
+                Popover::Downloads => this,
+                popover if crate::site::render::fades_when_closed(&popover) => this,
+                Popover::BlockedPopups | Popover::Custom(_) => {
+                    this.children(active.as_ref().and_then(|tab| {
+                        crate::site::render::popover_layer(
+                            &chrome,
+                            &self.site,
+                            page,
+                            tab,
+                            &popover,
+                            sidebar_toggle,
+                            1.0,
+                        )
+                    }))
+                }
                 Popover::Cast(tab, _)
                     if active
                         .iter()
@@ -6488,6 +6522,9 @@ impl BrowserWindowView {
                         .with_priority(3),
                 )
             });
+        if crate::sidebar::hover_card::has_pending_leave(self.window_id.as_str()) {
+            window.request_animation_frame();
+        }
         body.into_any_element()
     }
 }

@@ -1080,6 +1080,7 @@ pub fn row_snapshot(
 
 fn lift(window: &str, s: &mut DragState) {
     s.lift = LiftPhase::Lifted;
+    let _ = crate::sidebar::hover_card::interrupt_deferred(window);
     let (Some(tab), Some(lanes)) = (s.dragging.clone(), s.lanes.clone()) else {
         return;
     };

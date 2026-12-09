@@ -3414,6 +3414,201 @@ mod little_frame_tests {
     }
 
     #[test]
+    fn tab_activated_in_another_profile_leaves_engine_active_on_the_shown_tab() {
+        let world = SwitchWorld::new();
+        let shown = world.tabs[2].clone();
+        assert_eq!(world.shown(), Some(shown.1));
+        let work = world
+            .app
+            .dispatch_action(Action::CreateProfile {
+                name: "Work".into(),
+                color: None,
+                icon: None,
+            })
+            .unwrap()
+            .profile
+            .unwrap();
+        let other = world
+            .app
+            .dispatch_action(Action::NewTab {
+                window: world.window.clone(),
+                tab: ardia_state::actions::NewTab {
+                    url: Some("https://work.example/".into()),
+                    profile: Some(work),
+                    background: true,
+                    ..ardia_state::actions::NewTab::default()
+                },
+            })
+            .unwrap()
+            .tab
+            .unwrap();
+        world.app.pump();
+        let other_engine = world
+            .app
+            .engine_tab(&other)
+            .expect("bound other-profile tab");
+        let default_profile = world
+            .app
+            .store()
+            .snapshot()
+            .window(world.window.as_str())
+            .unwrap()
+            .profile_id
+            .clone();
+
+        world.engine.take_calls();
+        world.engine.emit(EngineEvent::TabActivated {
+            window: world.engine_window,
+            tab: other_engine,
+        });
+        world.app.pump();
+
+        assert_eq!(
+            world.shown(),
+            Some(shown.1),
+            "other-profile strip activation must not overwrite engine_active"
+        );
+        let reactivated = world.engine.take_calls().into_iter().any(|call| {
+            matches!(
+                call,
+                MockCall::Window(_, ardia_engine::WindowCommand::ActivateTab { .. })
+            )
+        });
+        assert!(
+            !reactivated,
+            "other-profile strip activation must not trigger a spurious engine activate_tab"
+        );
+        let state = world.app.store().snapshot();
+        assert_eq!(
+            state
+                .active_tab(world.window.as_str())
+                .map(|t| t.id.clone()),
+            Some(shown.0)
+        );
+        assert_eq!(
+            state.window(world.window.as_str()).unwrap().profile_id,
+            default_profile
+        );
+    }
+
+    #[test]
+    fn tab_activated_in_a_profile_sharing_the_shown_strip_still_tracks_engine_active() {
+        let world = SwitchWorld::new();
+        let shown = world.tabs[2].clone();
+        let default_profile = world
+            .app
+            .store()
+            .snapshot()
+            .window(world.window.as_str())
+            .unwrap()
+            .profile_id
+            .clone();
+        let side = world
+            .app
+            .dispatch_action(Action::CreateProfile {
+                name: "Side".into(),
+                color: None,
+                icon: None,
+            })
+            .unwrap()
+            .profile
+            .unwrap();
+        world
+            .app
+            .dispatch_action(Action::ShareProfileData {
+                profile: side.clone(),
+                with: default_profile.clone(),
+            })
+            .unwrap();
+        let sibling = world
+            .app
+            .dispatch_action(Action::NewTab {
+                window: world.window.clone(),
+                tab: ardia_state::actions::NewTab {
+                    url: Some("https://side.example/".into()),
+                    profile: Some(side),
+                    background: true,
+                    ..ardia_state::actions::NewTab::default()
+                },
+            })
+            .unwrap()
+            .tab
+            .unwrap();
+        world.app.pump();
+        world.app.reconcile();
+        let sibling_engine = world.app.engine_tab(&sibling).expect("bound sibling tab");
+        assert_eq!(world.shown(), Some(shown.1));
+
+        world.engine.take_calls();
+        world.engine.emit(EngineEvent::TabActivated {
+            window: world.engine_window,
+            tab: sibling_engine,
+        });
+        world.app.pump();
+
+        assert_eq!(
+            world.activations(2),
+            1,
+            "a profile sharing the shown profile's data shares its Chromium strip, so the shown tab is put back"
+        );
+        assert_eq!(world.shown(), Some(shown.1));
+        let state = world.app.store().snapshot();
+        assert_eq!(
+            state
+                .active_tab(world.window.as_str())
+                .map(|t| t.id.clone()),
+            Some(shown.0)
+        );
+        assert_eq!(
+            state.window(world.window.as_str()).unwrap().profile_id,
+            default_profile
+        );
+    }
+
+    #[test]
+    fn tab_activated_on_a_peek_in_the_shown_profile_still_tracks_engine_active() {
+        let world = SwitchWorld::new();
+        let shown = world.tabs[2].clone();
+        let peek = world
+            .app
+            .dispatch_action(Action::OpenPeek {
+                window: world.window.clone(),
+                url: "https://peek.example/".into(),
+                source: Some(shown.0.clone()),
+            })
+            .unwrap()
+            .tab
+            .unwrap();
+        world.app.pump();
+        world.app.reconcile();
+        let peek_engine = world.app.engine_tab(&peek).expect("bound peek tab");
+        assert_eq!(world.shown(), Some(shown.1));
+
+        world.engine.take_calls();
+        world.engine.emit(EngineEvent::TabActivated {
+            window: world.engine_window,
+            tab: peek_engine,
+        });
+        world.app.pump();
+
+        assert_eq!(
+            world.activations(2),
+            1,
+            "a same-profile strip activation moves what the engine shows, so the shown tab is put back"
+        );
+        assert_eq!(world.shown(), Some(shown.1));
+        assert_eq!(
+            world
+                .app
+                .store()
+                .snapshot()
+                .active_tab(world.window.as_str())
+                .map(|t| t.id.clone()),
+            Some(shown.0)
+        );
+    }
+
+    #[test]
     fn refocus_requests_go_with_an_engine_closed_window_and_never_queue_for_little_ardia() {
         let world = SwitchWorld::new();
         world.engine.emit(EngineEvent::DocumentCommitted {

@@ -266,9 +266,14 @@ pub fn holders_of(c: &Chrome) -> Holders {
     }
 }
 
-pub fn note(c: &Chrome) {
+pub fn note(c: &Chrome) -> bool {
     let held = holders_of(c).hold_hover();
-    HELD.with(|h| h.borrow_mut().insert(c.window.id.as_str().to_owned(), held));
+    let prev = HELD.with(|h| {
+        h.borrow_mut()
+            .insert(c.window.id.as_str().to_owned(), held)
+            .unwrap_or(false)
+    });
+    !prev && held
 }
 
 pub fn set(window: &str, held: bool) {

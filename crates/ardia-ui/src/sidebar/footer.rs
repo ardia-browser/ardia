@@ -692,6 +692,9 @@ pub fn page_to_profile(
     window: &mut gpui::Window,
     cx: &mut gpui::App,
 ) {
+    crate::sidebar::hover_card::interrupt(window_id.as_str(), window, cx);
+    crate::sidebar::strip_hover::interrupt(window_id.as_str(), window);
+    crate::sidebar::row_look::clear_hovered(window_id.as_str());
     with_pager(window_id.as_str(), |pager| {
         pager.page_to(profile, index, crate::sidebar::motion_clock::now(), true)
     });

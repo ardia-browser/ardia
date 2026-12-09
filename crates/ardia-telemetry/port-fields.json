@@ -273,6 +273,7 @@
     "usage_counts.cli_socket_devtools_grants_revoked": "Times Ardia took back a program's DevTools token because the approval it was handed out under was removed, ran out or its Allow Once connection ended",
     "usage_counts.cli_socket_left_while_served": "Connections of the ardia command or another program that Ardia found closed by the program while it was still answering a request or sending events on them, so it stopped that work",
     "usage_counts.cli_whole_decimals": "Requests from the ardia command whose params held a whole number written as a decimal, such as 1.0 or 3e0, which Ardia read as an integer, counted before the method is checked",
+    "usage_counts.cli_whole_decimals_unconverted": "Control calls whose method check accepted a whole number still written as a decimal, such as 1.0 or 3e0, because the call reached the check without Ardia first reading it as an integer (a plugin's call, say); expected to stay at zero",
     "usage_counts.close_tab_closed_peek": "Close Tab from the menu bar or its shortcut while a Peek is open, which closes the Peek and keeps the tab under it",
     "usage_counts.close_tab_key_kept_window": "Close Tab from its shortcut on the last tab, when the window stays open on the new tab bar",
     "usage_counts.close_tab_menu_kept_window": "Close Tab from the menu bar on the last tab, when the window stays open on the new tab bar",

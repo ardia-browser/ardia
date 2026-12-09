@@ -2789,13 +2789,15 @@ mod tests {
         write_generation(dir.path(), 1, "one");
         let scripts = UserScripts::start_with_options(&rig.app, dir.path().to_path_buf(), FAST);
         pump_until(&rig.app, "generation 1", || {
-            rig.installs.load(Ordering::SeqCst) == 1 && status_generation(dir.path()) == Some(1)
+            rig.installs.load(Ordering::SeqCst) == 1
+                && status_generation(dir.path()) == Some(1)
+                && settled(&scripts)
         });
         let ext = scripts_dir(dir.path()).join(EXTENSION_DIR);
         std::fs::write(ext.join("script.js"), "edited in place, longer body").unwrap();
         scripts.notice();
         pump_until(&rig.app, "reload after a script edit", || {
-            rig.installs.load(Ordering::SeqCst) == 2
+            rig.installs.load(Ordering::SeqCst) == 2 && settled(&scripts)
         });
         std::fs::remove_file(ext.join("script.js")).unwrap();
         scripts.notice();
@@ -2803,6 +2805,7 @@ mod tests {
             status(dir.path())["profiles"][&profile_name(&rig.app)]["error"]
                 .as_str()
                 .is_some_and(|e| e.contains("missing"))
+                && settled(&scripts)
         });
         assert_eq!(rig.uninstalls.load(Ordering::SeqCst), 1);
         std::fs::write(ext.join("script.js"), "restored").unwrap();
@@ -2810,6 +2813,7 @@ mod tests {
         pump_until(&rig.app, "reload after a repair", || {
             rig.installs.load(Ordering::SeqCst) == 3
                 && status(dir.path())["profiles"][&profile_name(&rig.app)]["ok"] == json!(true)
+                && settled(&scripts)
         });
         scripts.stop();
     }

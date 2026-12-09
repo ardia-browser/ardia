@@ -71,8 +71,6 @@ export const KNOWN_GAPS = {
   windows: {},
   linux: {
     "adblock.settings": { issue: "#7376", symptom: "blocker-unavailable" },
-    "adblock.blocks": { issue: "#7376", symptom: "ubo-missing" },
-    "extensions.listed": { issue: "#7376", symptom: "ubo-missing" },
   },
 };
 

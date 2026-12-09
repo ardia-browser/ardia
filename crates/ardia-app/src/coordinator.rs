@@ -250,6 +250,7 @@ pub struct TabSwitchTicket {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LeaveState {
     Asking,
+    Prompting,
     Confirmed,
 }
 
@@ -869,6 +870,16 @@ impl AppCoordinator {
             .server
             .as_ref()
             .map(crate::ipc::socket::ControlServer::scope)
+    }
+
+    #[cfg(all(test, unix))]
+    pub(crate) fn control_socket_fd_copies(&self) -> Vec<std::os::fd::OwnedFd> {
+        self.control_socket
+            .lock()
+            .server
+            .as_ref()
+            .map(crate::ipc::socket::ControlServer::fd_copies)
+            .unwrap_or_default()
     }
 
     #[cfg(all(test, any(unix, windows)))]
@@ -2024,18 +2035,27 @@ impl AppCoordinator {
                 })
                 .collect()
         };
-        let still_asking = {
+        let (prompting, still_asking) = {
             let bridge = self.bridge.lock();
-            live.iter()
-                .find(|(_, engine_tab)| {
-                    bridge.leave_states.get(engine_tab) == Some(&LeaveState::Asking)
-                })
-                .map(|(tab, _)| tab.clone())
+            let state_of = |engine_tab: &EngineTabId| bridge.leave_states.get(engine_tab).copied();
+            (
+                live.iter()
+                    .find(|(_, engine_tab)| state_of(engine_tab) == Some(LeaveState::Prompting))
+                    .map(|(tab, _)| tab.clone()),
+                live.iter().any(|(_, engine_tab)| {
+                    matches!(
+                        state_of(engine_tab),
+                        Some(LeaveState::Asking | LeaveState::Prompting)
+                    )
+                }),
+            )
         };
-        if let Some(tab) = still_asking {
+        if let Some(tab) = prompting {
             log::info!("{tab} is still asking before it closes, so it comes forward");
             self.dispatch_quietly(Action::ActivateTab { tab });
             self.mark_dirty();
+        }
+        if still_asking {
             return true;
         }
         let asking: Vec<(TabId, EngineTabId)> = live
@@ -2073,21 +2093,17 @@ impl AppCoordinator {
             action,
             Action::SwitchProfile { .. } | Action::ShareProfileData { .. }
         );
+        let asked_tabs: HashSet<TabId> = asking.iter().map(|(tab, _)| tab.clone()).collect();
         self.spawn(ardia_telemetry::counts::counting_in(consent, async move {
             let mut staying = Vec::new();
             let mut leaving = Vec::new();
             let mut asking = asking.into_iter();
-            for (tab, engine_tab) in asking.by_ref() {
-                let Some(coordinator) = me.upgrade() else {
+            while let Some((tab, engine_tab)) = asking.next() {
+                if me.upgrade().is_none() {
                     return;
-                };
-                coordinator.dispatch_quietly(Action::ActivateTab { tab: tab.clone() });
-                if coordinator.is_started() {
-                    coordinator.reconcile();
                 }
                 log::info!("{tab} asks before it closes");
                 let reply = engine.ask_before_leaving(engine_tab);
-                drop(coordinator);
                 let answer = reply.await;
                 log::info!("{tab} answered {answer:?}");
                 let leave = answer.unwrap_or(true);
@@ -2106,9 +2122,12 @@ impl AppCoordinator {
                     }
                 }
                 if leave {
-                    leaving.push((tab, engine_tab));
+                    leaving.push((tab.clone(), engine_tab));
                     if !all_or_nothing {
                         coordinator.retire_left(&mut leaving, &engine);
+                        if !asking.as_slice().is_empty() {
+                            coordinator.restore_after_retiring(&tab, &fronts);
+                        }
                     }
                 } else {
                     staying.push(tab);
@@ -2121,7 +2140,7 @@ impl AppCoordinator {
                 return;
             };
             if all_or_nothing {
-                coordinator.bring_forward(&fronts);
+                coordinator.restore_fronts(&fronts, &asked_tabs);
             }
             let goes_ahead = staying.is_empty()
                 && (!all_or_nothing || coordinator.still_closes_the_same_pages(&action, &all));
@@ -2133,18 +2152,61 @@ impl AppCoordinator {
                     bridge.leave_states.remove(&engine_tab);
                 }
             }
-            coordinator.finish_closing(action, all, &staying, fronts);
+            coordinator.finish_closing(action, all, &staying, fronts, &asked_tabs);
         }));
         true
     }
 
-    fn bring_forward(&self, fronts: &[TabId]) {
+    fn restore_fronts(&self, fronts: &[TabId], asked: &HashSet<TabId>) {
         let state = self.store.snapshot();
-        for front in fronts
-            .iter()
-            .filter(|front| state.tab(front.as_str()).is_some())
+        for front in fronts {
+            let Some(listed) = state.tab(front.as_str()) else {
+                continue;
+            };
+            let pulled_by_prompt = state
+                .active_tab(listed.window_id.as_str())
+                .is_some_and(|shown| asked.contains(&shown.id));
+            if pulled_by_prompt {
+                self.dispatch_quietly(Action::ActivateTab { tab: front.clone() });
+            }
+        }
+    }
+
+    fn restore_after_retiring(&self, retired: &TabId, fronts: &[TabId]) {
+        let state = self.store.snapshot();
+        let Some(listed) = state.tab(retired.as_str()) else {
+            return;
+        };
+        if state
+            .active_tab(listed.window_id.as_str())
+            .is_none_or(|shown| shown.id != *retired)
         {
-            self.dispatch_quietly(Action::ActivateTab { tab: front.clone() });
+            return;
+        }
+        let window_id = listed.window_id.as_str();
+        let gone = {
+            let mut gone = self.bridge.lock().closing_rows.clone();
+            gone.insert(retired.clone());
+            gone
+        };
+        let replacement = fronts
+            .iter()
+            .find(|front| {
+                !gone.contains(*front)
+                    && state
+                        .tab(front.as_str())
+                        .is_some_and(|tab| tab.window_id.as_str() == window_id && !tab.live.peek)
+            })
+            .cloned()
+            .or_else(|| {
+                state.close_successor(&listed.window_id, &listed.profile_id, retired, &gone)
+            });
+        if let Some(tab) = replacement {
+            self.dispatch_quietly(Action::ActivateTab { tab });
+            self.mark_dirty();
+            if self.is_started() {
+                self.reconcile();
+            }
         }
     }
 
@@ -2189,6 +2251,7 @@ impl AppCoordinator {
         all: Vec<TabId>,
         staying: &[TabId],
         fronts: Vec<TabId>,
+        asked: &HashSet<TabId>,
     ) {
         let state = self.store.snapshot();
         let expected: Vec<TabId> = all
@@ -2198,7 +2261,7 @@ impl AppCoordinator {
             .collect();
         if !expected.is_empty() {
             if staying.is_empty() {
-                self.bring_forward(&fronts);
+                self.restore_fronts(&fronts, asked);
             }
             let last_closes_window = matches!(
                 action,

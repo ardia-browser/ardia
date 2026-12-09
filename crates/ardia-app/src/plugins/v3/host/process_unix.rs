@@ -361,8 +361,7 @@ pub fn spawn(launch: &Launch<'_>) -> Result<Spawned, String> {
                     Ok(())
                 });
             }
-            let child = command
-                .spawn()
+            let child = crate::spawn::spawn(&mut command)
                 .map_err(|error| format!("it couldn't start ({error})"))?;
             drop(slave);
             stdin = Some(polled(dup_file(&master)?));
@@ -380,8 +379,7 @@ pub fn spawn(launch: &Launch<'_>) -> Result<Spawned, String> {
             unsafe {
                 command.pre_exec(die_with_parent);
             }
-            let mut child = command
-                .spawn()
+            let mut child = crate::spawn::spawn(&mut command)
                 .map_err(|error| format!("it couldn't start ({error})"))?;
             stdin = child
                 .stdin
@@ -482,7 +480,16 @@ fn read_marked(stdout: &mut std::process::ChildStdout, deadline: Instant) -> Opt
 }
 
 fn ask_shell(shell: &str, timeout: Duration) -> Option<String> {
-    let mut child = Command::new(shell)
+    ask_shell_pausing(shell, timeout, std::thread::sleep)
+}
+
+fn ask_shell_pausing(
+    shell: &str,
+    timeout: Duration,
+    pause: impl FnMut(Duration),
+) -> Option<String> {
+    let mut command = Command::new(shell);
+    command
         .arg("-l")
         .arg("-c")
         .arg(format!(
@@ -491,9 +498,8 @@ fn ask_shell(shell: &str, timeout: Duration) -> Option<String> {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .process_group(0)
-        .spawn()
-        .ok()?;
+        .process_group(0);
+    let mut child = crate::spawn::spawn_pausing(&mut command, pause).ok()?;
     let deadline = Instant::now() + timeout;
     let found = child
         .stdout
@@ -709,6 +715,26 @@ mod tests {
             .parse()
             .unwrap();
         assert!(pid_gone(job), "the inherited background job is ended");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_login_shell_still_open_for_writing_starts_once_the_writer_lets_go() {
+        let dir = tempfile::tempdir().unwrap();
+        let shell = fake_shell(dir.path(), "exec /bin/sh -c \"$3\"");
+        let writer = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&shell)
+            .unwrap();
+        let mut writer = Some(writer);
+        let mut busy = 0;
+        let found = ask_shell_pausing(&shell, Duration::from_secs(10), |wait| {
+            busy += 1;
+            drop(writer.take());
+            std::thread::sleep(wait);
+        });
+        assert!(busy >= 1, "the first start hit a busy executable");
+        assert!(found.is_some_and(|path| !path.is_empty()));
     }
 
     #[test]

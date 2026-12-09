@@ -177,3 +177,20 @@ fn entry_paths_stay_inside_the_plugin() {
         assert!(!valid_entry(bad), "{bad}");
     }
 }
+
+#[test]
+fn api_version_defaults_to_current_and_rejects_unsupported_versions() {
+    let defaulted = parse(r#"{"manifest":3,"id":"a","name":"A","main":"m.ts"}"#).unwrap();
+    assert_eq!(defaulted.api_version, HOST_API_VERSION);
+    let explicit =
+        parse(r#"{"manifest":3,"apiVersion":1,"id":"a","name":"A","main":"m.ts"}"#).unwrap();
+    assert_eq!(explicit.api_version, HOST_API_VERSION);
+    let unsupported =
+        parse(r#"{"manifest":3,"apiVersion":2,"id":"a","name":"A","main":"m.ts"}"#).unwrap_err();
+    assert!(
+        unsupported
+            .iter()
+            .any(|problem| problem.contains("apiVersion")),
+        "{unsupported:?}"
+    );
+}

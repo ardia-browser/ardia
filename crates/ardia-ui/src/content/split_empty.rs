@@ -253,6 +253,7 @@ impl BrowserWindowView {
                         new_tab: None,
                         placement: CommandBarPlacementState::Field,
                         style: chrome_style,
+                        selection_left_extension: px(0.),
                     },
                     window,
                     cx,
@@ -499,6 +500,7 @@ impl BrowserWindowView {
             InputEvent::Submit(_) => self.split_empty_go(&tab, window, cx),
             InputEvent::Up => self.split_empty_move(&tab, -1),
             InputEvent::Down | InputEvent::Tab => self.split_empty_move(&tab, 1),
+            InputEvent::MouseDown { .. } => {}
             InputEvent::Cancel => self.split_empty_escape(&tab, window.last_key_down_held(), cx),
         }
         cx.notify();

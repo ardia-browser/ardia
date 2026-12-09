@@ -42,6 +42,7 @@ use crate::primitives::text_input::{InputEvent, InputStyle, SubmitKind, TextInpu
 use crate::primitives::theme_bridge::{
     blend_backdrops, hsla, traffic_light_origin, tucked_traffic_lights,
 };
+use crate::sidebar::compact_address::{self, Phase};
 use crate::sidebar::model::{Sections, clearable, sections};
 use crate::sidebar::{floating_sidebar, tab_strip};
 use crate::store_link::{StoreChange, StoreLink};
@@ -402,6 +403,7 @@ impl BrowserWindowView {
                 })
             }),
             cx.subscribe_in(&panel.input, window, Self::on_panel_input),
+            cx.subscribe_in(&panel.input, window, Self::on_panel_mouse_down),
             cx.subscribe_in(&find_input, window, Self::on_find_input),
             cx.subscribe_in(&replace_input, window, Self::on_replace_input),
             cx.subscribe_in(&rename_input, window, Self::on_rename_input),
@@ -795,13 +797,13 @@ impl BrowserWindowView {
     }
 
     fn on_host_data(&mut self, topics: HostTopics, window: &mut Window, cx: &mut Context<Self>) {
-        if topics.contains(HostTopics::PAGE_PRESSED)
-            && self.host.take_page_press(&self.window_id)
-            && self.overlay_was_occluding
-            && !self.removed
-        {
-            ardia_telemetry::counts::count("overlays_closed_by_page_press");
-            self.handle(Msg::CloseOverlays, window, cx);
+        if topics.contains(HostTopics::PAGE_PRESSED) && self.host.take_page_press(&self.window_id) {
+            compact_address::note_page_press(self.window_id.as_str());
+            self.reconcile_page_press(cx);
+            if self.overlay_was_occluding && !self.removed {
+                ardia_telemetry::counts::count("overlays_closed_by_page_press");
+                self.handle(Msg::CloseOverlays, window, cx);
+            }
         }
         let switcher_open = crate::sidebar::tab_switcher::is_open(self.window_id.as_str());
         if topics.contains(HostTopics::MENU_CLOSED)
@@ -948,6 +950,7 @@ impl BrowserWindowView {
     }
 
     pub fn sync_store(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.reconcile_page_press(cx);
         let (revision, next) = self.host.store().current();
         if revision <= self.applied_revision
             || Arc::ptr_eq(&next, &self.state)
@@ -989,6 +992,7 @@ impl BrowserWindowView {
                 .take()
                 .filter(|fresh| fresh.untouched(&self.state, &self.window_id));
         }
+        self.reconcile_compact_address();
         if let Some(before) = shown_before {
             let shown_now = self.shown_page_ids();
             if before != shown_now {
@@ -1630,6 +1634,16 @@ impl BrowserWindowView {
             self.on_store(Topics::ALL, window, cx);
             return;
         };
+        if !matches!(&msg, Msg::PressCompactTopApp(..)) {
+            let active = self
+                .state
+                .active_tab(self.window_id.as_str())
+                .map(|tab| tab.id.clone());
+            self.ui.compact_top_app_click_armed = compact_address::reconcile_top_app_click_arm(
+                self.ui.compact_top_app_click_armed.take(),
+                active.as_ref(),
+            );
+        }
         match msg {
             Msg::Command(id) if crate::onboarding::tour::handle(&id, cx) => cx.notify(),
             Msg::Command(id) => self.run_command(&id, window, cx),
@@ -1735,7 +1749,10 @@ impl BrowserWindowView {
                     None => self.run_command(&command, window, cx),
                 }
             }
-            Msg::OpenCommandPanel { new_tab, text } => self.open_panel(new_tab, text, window, cx),
+            Msg::OpenCommandPanel { new_tab, text } => {
+                self.ui.compact_top_app_click_armed = None;
+                self.open_panel(new_tab, text, window, cx);
+            }
             Msg::PickSuggestion(index) => {
                 self.panel_msg(crate::omnibox::PanelMsg::Pick(index), window, cx)
             }
@@ -1800,6 +1817,16 @@ impl BrowserWindowView {
                 );
             }
             Msg::Rename(target) => self.start_rename(target, window, cx),
+            Msg::PressCompactAddress(tab) => self.press_compact_address(tab, window, cx),
+            Msg::PressCompactTopApp(tab, expand_in_place) => {
+                self.press_compact_top_app(tab, expand_in_place, window, cx);
+            }
+            Msg::TopAppExpansion(tab, open) => {
+                self.top_app_expansion(tab, open, cx);
+            }
+            Msg::TopAppExpansionHover(tab, epoch, hovered) => {
+                self.top_app_expansion_hover(tab, epoch, hovered, cx);
+            }
             Msg::EdgeHover(hovered) => self.sidebar_edge_strip(hovered, window, cx),
             Msg::PaneHover(pane) => {
                 if self.pane_hover != pane {
@@ -1886,6 +1913,7 @@ impl BrowserWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.ui.compact_top_app_click_armed = None;
         let Some(browser) = self.state.window(self.window_id.as_str()).cloned() else {
             return;
         };
@@ -2277,8 +2305,19 @@ impl BrowserWindowView {
             }
             _ => String::new(),
         });
+        let compact_row = (!new_tab)
+            .then(|| crate::omnibox::hero::compact_row_tab(&self.state, self.window_id.as_str()))
+            .flatten();
+        if let Some(tab) = &compact_row {
+            self.ui.compact_address = Some(compact_address::CompactAddress {
+                tab: tab.clone(),
+                phase: Phase::Edit,
+            });
+        }
         let placement = if new_tab {
             CommandBarPlacementState::Centred
+        } else if compact_row.is_some() {
+            CommandBarPlacementState::Field
         } else {
             chosen.unwrap_or_else(|| self.placement_for_active())
         };
@@ -2328,16 +2367,35 @@ impl BrowserWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let variant = crate::omnibox::hero::panel_variant(
-            &self.state,
-            self.window_id.as_str(),
-            target.is_some(),
-            &placement,
-        );
+        let compact_top_strip = target.is_none()
+            && self.state.compact_address_in(self.window_id.as_str())
+            && self
+                .layout
+                .is_some_and(|layout| layout.layout == EffectiveLayout::TopStrip);
+        let variant = if compact_top_strip {
+            crate::omnibox::frame::Variant::Panel
+        } else {
+            crate::omnibox::hero::panel_variant(
+                &self.state,
+                self.window_id.as_str(),
+                target.is_some(),
+                &placement,
+            )
+        };
         if variant == crate::omnibox::frame::Variant::Floating {
             crate::omnibox::motion::forget_window(self.window_id.as_str());
         }
         let style = crate::omnibox::view::field_style(&self.look, variant);
+        let selection_left_extension = if self
+            .ui
+            .compact_address
+            .as_ref()
+            .is_some_and(|address| address.phase == Phase::Edit)
+        {
+            px(crate::omnibox::view::COMPACT_SELECTION_LEFT_EXTENSION)
+        } else {
+            px(0.)
+        };
         let state = Arc::clone(&self.state);
         self.panel.incognito = state
             .window(self.window_id.as_str())
@@ -2350,6 +2408,7 @@ impl BrowserWindowView {
                 new_tab: target,
                 placement,
                 style,
+                selection_left_extension,
             },
             window,
             cx,
@@ -2366,7 +2425,212 @@ impl BrowserWindowView {
         cx.notify();
     }
 
+    fn press_compact_address(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.panel.is_open() && !self.panel.is_hero() {
+            self.close_panel(window, cx);
+        }
+        let next = compact_address::after_press(self.ui.compact_address.as_ref(), &tab);
+        let inline_edit = next
+            .as_ref()
+            .is_some_and(|address| address.phase == Phase::InlineEdit);
+        self.ui.compact_address = next;
+        if inline_edit {
+            let mut style = crate::omnibox::view::field_style(
+                &self.look,
+                crate::omnibox::frame::Variant::Dropdown,
+            );
+            style.font_size = self.look.points(12.0);
+            let text = self
+                .state
+                .tab(tab.as_str())
+                .map(|current| current.url.clone())
+                .unwrap_or_default();
+            self.panel.input.update(cx, |input, cx| {
+                input.set_style(style, cx);
+                input.set_text(text, true, cx);
+                input.set_report_mouse_down(true, cx);
+            });
+            crate::primitives::text_input::focus_input(&self.panel.input, window, cx);
+            self.ui.compact_address = Some(compact_address::CompactAddress {
+                tab,
+                phase: Phase::InlineEdit,
+            });
+        }
+        cx.notify();
+    }
+
+    fn press_compact_top_app(
+        &mut self,
+        tab: TabId,
+        expand_in_place: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let active = self
+            .state
+            .active_tab(self.window_id.as_str())
+            .map(|tab| &tab.id);
+        if compact_address::should_expand_top_app(
+            self.ui.compact_top_app_click_armed.as_ref(),
+            active,
+            &tab,
+        ) {
+            self.ui.compact_top_app_click_armed = None;
+            if expand_in_place {
+                self.top_app_expansion(Some(tab.clone()), true, cx);
+                if let Some(epoch) = self
+                    .ui
+                    .top_app_expansion
+                    .as_ref()
+                    .map(|(_, _, epoch)| *epoch)
+                {
+                    self.top_app_expansion_hover(tab.clone(), epoch, true, cx);
+                }
+            }
+            self.press_compact_address(tab, window, cx);
+            return;
+        }
+
+        self.top_app_expansion(None, false, cx);
+        self.pick_tab(tab.clone(), false, false, window, cx);
+        self.ui.compact_top_app_click_armed = Some(tab);
+        cx.notify();
+    }
+
+    fn top_app_expansion(&mut self, tab: Option<TabId>, open: bool, cx: &mut Context<Self>) {
+        self.ui.top_app_expansion_epoch = self.ui.top_app_expansion_epoch.wrapping_add(1);
+        let epoch = self.ui.top_app_expansion_epoch;
+        if !open
+            && let Some(tab) = tab.as_ref()
+            && self
+                .ui
+                .compact_address
+                .as_ref()
+                .is_some_and(|address| address.tab == *tab && address.phase == Phase::InlineEdit)
+        {
+            self.ui.compact_address = None;
+            self.panel
+                .input
+                .update(cx, |input, cx| input.set_report_mouse_down(false, cx));
+        }
+        self.ui.top_app_expansion = tab.clone().map(|tab| (tab, open, epoch));
+        cx.notify();
+        let Some(tab) = tab.filter(|_| !open) else {
+            return;
+        };
+        let view = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(170))
+                .await;
+            let _ = view.update(cx, |view, cx| {
+                if view.ui.top_app_expansion.as_ref().is_some_and(
+                    |(current, expanded, current_epoch)| {
+                        current == &tab && !expanded && *current_epoch == epoch
+                    },
+                ) {
+                    view.ui.top_app_expansion = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn top_app_expansion_hover(
+        &mut self,
+        tab: TabId,
+        epoch: u64,
+        hovered: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if !compact_address::top_app_expansion_hover_is_current(
+            self.ui.top_app_expansion.as_ref(),
+            &tab,
+            epoch,
+        ) {
+            return;
+        }
+        if hovered {
+            self.ui.top_app_expansion_epoch = self.ui.top_app_expansion_epoch.wrapping_add(1);
+            let current_epoch = self.ui.top_app_expansion_epoch;
+            self.ui.top_app_expansion = Some((tab, true, current_epoch));
+            cx.notify();
+            return;
+        }
+        let view = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(180))
+                .await;
+            let _ = view.update(cx, |view, cx| {
+                if compact_address::top_app_expansion_hover_is_current(
+                    view.ui.top_app_expansion.as_ref(),
+                    &tab,
+                    epoch,
+                ) {
+                    view.top_app_expansion(Some(tab), false, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn leave_compact_full_on_press(
+        &mut self,
+        position: gpui::Point<gpui::Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let on_row = compact_address::row_bounds(self.window_id.as_str())
+            .is_some_and(|bounds| bounds.contains(&position));
+        if on_row
+            || self
+                .ui
+                .compact_address
+                .as_ref()
+                .is_none_or(|state| !matches!(state.phase, Phase::Full | Phase::InlineEdit))
+        {
+            return;
+        }
+        self.ui.compact_address = None;
+        cx.notify();
+    }
+
+    fn reconcile_page_press(&mut self, cx: &mut Context<Self>) {
+        if compact_address::take_page_press(self.window_id.as_str()) {
+            self.ui.compact_top_app_click_armed = None;
+            self.ui.compact_address =
+                compact_address::after_page_press(self.ui.compact_address.take());
+            cx.notify();
+        }
+    }
+
+    fn reconcile_compact_address(&mut self) {
+        let window = self.window_id.as_str();
+        let active = self.state.active_tab(window).map(|tab| tab.id.clone());
+        if self
+            .ui
+            .top_app_expansion
+            .as_ref()
+            .is_some_and(|(tab, _, _)| active.as_ref() != Some(tab))
+        {
+            self.ui.top_app_expansion = None;
+        }
+        let current = self.ui.compact_address.take();
+        self.ui.compact_address = compact_address::reconcile(
+            current,
+            active.as_ref(),
+            self.state.compact_address_in(window),
+        );
+    }
+
     pub(crate) fn close_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ui.compact_address = None;
+        cx.defer_in(window, |this, _, cx| {
+            this.panel
+                .input
+                .update(cx, |input, cx| input.set_report_mouse_down(false, cx));
+        });
         if !self.panel.is_open() || self.panel.is_hero() {
             return;
         }
@@ -2498,6 +2762,55 @@ impl BrowserWindowView {
         cx: &mut Context<Self>,
     ) {
         self.panel_input(event, window, cx);
+    }
+
+    fn on_panel_mouse_down(
+        &mut self,
+        _: &Entity<TextInput>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let InputEvent::MouseDown { shift } = event else {
+            return;
+        };
+        let Some(address) = self.ui.compact_address.as_ref() else {
+            return;
+        };
+        if address.phase != Phase::InlineEdit {
+            return;
+        }
+        let tab = address.tab.clone();
+        if self
+            .state
+            .tab(tab.as_str())
+            .is_some_and(|current| ardia_state::pin_share::is_top_app(current))
+        {
+            return;
+        }
+        if *shift {
+            cx.defer_in(window, move |this, window, cx| {
+                this.panel
+                    .input
+                    .update(cx, |input, cx| input.set_report_mouse_down(false, cx));
+                this.emit.send(
+                    Msg::OpenCommandPanel {
+                        new_tab: false,
+                        text: None,
+                    },
+                    window,
+                    cx,
+                );
+            });
+        } else {
+            cx.defer_in(window, move |this, window, cx| {
+                this.ui.compact_address = None;
+                this.panel
+                    .input
+                    .update(cx, |input, cx| input.set_report_mouse_down(false, cx));
+                this.start_rename(Some(RenameTarget::Tab(tab)), window, cx);
+            });
+        }
     }
 
     fn find_state(&self) -> Option<(TabId, FindState)> {
@@ -2650,7 +2963,7 @@ impl BrowserWindowView {
             InputEvent::Submit(SubmitKind::Shift) => self.find(FindMsg::Previous, window, cx),
             InputEvent::Submit(_) => self.find(FindMsg::Next, window, cx),
             InputEvent::Cancel => self.find(FindMsg::Close, window, cx),
-            InputEvent::Up | InputEvent::Down | InputEvent::Tab => {}
+            InputEvent::Up | InputEvent::Down | InputEvent::Tab | InputEvent::MouseDown { .. } => {}
         }
     }
 
@@ -2661,6 +2974,9 @@ impl BrowserWindowView {
         cx: &mut Context<Self>,
     ) {
         self.ui.menu = None;
+        if self.panel.is_open() && !self.panel.is_hero() {
+            self.close_panel(window, cx);
+        }
         let Some(target) = target else {
             self.ui.rename = None;
             cx.notify();
@@ -3942,6 +4258,9 @@ impl BrowserWindowView {
             cx.notify();
             return;
         }
+        if self.ui.compact_address.take().is_some() {
+            cx.notify();
+        }
         let active = self
             .state
             .active_tab(self.window_id.as_str())
@@ -4332,7 +4651,8 @@ impl BrowserWindowView {
             } else {
                 self.has_sidebar()
             },
-            field_hidden: self.state.minimalism_in(id)
+            field_hidden: self.state.compact_address_in(id)
+                || self.state.minimalism_in(id)
                 || ardia_theme::theme_look::hides("addressField")
                 || ardia_theme::theme_look::address_field_bottom(),
             window_radius: corner.windowed,
@@ -5659,8 +5979,10 @@ impl BrowserWindowView {
             || modal_occludes
             || matches!(popover, Some(Popover::Downloads));
         let sidebar_address_visible =
-            layout.sidebar_shows_address() && (layout.sidebar.is_some() || layout.peek.is_some());
-        let toolbar_address_visible = !layout.sidebar_shows_address() && layout.toolbar > 0.0;
+            layout.sidebar_field && (layout.sidebar.is_some() || layout.peek.is_some());
+        let toolbar_address_visible = !layout.sidebar_shows_address()
+            && layout.toolbar > 0.0
+            && !self.state.compact_address_in(self.window_id.as_str());
         if !sidebar_address_visible {
             crate::window::hover_hold::clear_sidebar_field(self.window_id.as_str());
         }
@@ -5718,6 +6040,7 @@ impl BrowserWindowView {
             ui: &ui,
             active: active.as_ref(),
             rename_input: &self.rename_input,
+            panel_input: &self.panel.input,
             sections: &sections,
             toast_focus: Some(&self.toast_focus),
         };
@@ -6122,7 +6445,10 @@ impl BrowserWindowView {
             )
             .track_focus(&self.focus)
             .on_any_mouse_down(cx.listener(Self::keep_focus_on_chrome_press))
-            .capture_any_mouse_down(cx.listener(|view, _, _, _| view.pointer_exited = false))
+            .capture_any_mouse_down(cx.listener(|view, event: &gpui::MouseDownEvent, _, cx| {
+                view.pointer_exited = false;
+                view.leave_compact_full_on_press(event.position, cx);
+            }))
             .children(self.backdrop.fallback(window))
             .child(pointer_tracker(cx))
             .child(crate::sidebar::tab_switcher::press_catcher(
@@ -6151,6 +6477,21 @@ impl BrowserWindowView {
                 },
             ))
             .capture_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
+                let modifiers = event.keystroke.modifiers;
+                if event.keystroke.key == "c"
+                    && (modifiers.platform || modifiers.control)
+                    && view.state.compact_address_in(view.window_id.as_str())
+                    && view
+                        .ui
+                        .compact_address
+                        .as_ref()
+                        .is_some_and(|address| address.phase == Phase::Full)
+                    && let Some(tab) = view.state.active_tab(view.window_id.as_str())
+                {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(tab.url.clone()));
+                    cx.stop_propagation();
+                    return;
+                }
                 let active = view
                     .state
                     .active_tab(view.window_id.as_str())

@@ -245,6 +245,19 @@
   "synced": true
  },
  {
+  "key": "tabAddressStyle",
+  "schema": {
+   "type": "string",
+   "enum": [
+    "separate",
+    "compact"
+   ]
+  },
+  "default": "separate",
+  "writable": true,
+  "synced": true
+ },
+ {
   "key": "newTabPosition",
   "schema": {
    "type": "string",

@@ -77,6 +77,18 @@ Status: ✅ compliant, ❌ gap, ⚠️ unsure or a deliberate Dia/Ardia choice.
 | `git.new`, `docs.new` | `.new` TLD → URL | fixed: `KNOWN_TLDS` now includes the whole ICANN part of Chromium's public suffix list (`tlds.ts`, generated from `net/base/registry_controlled_domains/effective_tld_names.dat`; the old hand list stays) | ✅ |
 | scheme | `omnibox::kDefaultTypedNavigationsToHttps` (`ChromeOmniboxClient::ShouldDefaultTypedNavigationsToHttps`): the scheme-less URL is http and `TypedNavigationUpgradeThrottle` upgrades the typed navigation to https, falling back to http when it fails; hosts that can't have a public certificate (single label, localhost, IPs, `.local`) are not upgraded | `https://` for dotted hosts, `http://` for single labels, localhost, IPs and `.local/.test/.internal/.lan` (`omnibox.ts` `isLocalHost`). No fallback in JS. Not changed: our URL already says https, so Chrome's throttle (which upgrades http) never sees a typed http one; whether the engine would upgrade and fall back for a typed `http://` URL is unchecked. An http-only public site typed without a scheme fails here | ⚠️ |
 
+### Compact tab address
+
+With `tabAddressStyle` set to `compact` (`spec/config.md`), the address leaves the toolbar and the sidebar's address
+field, and the active tab row (or the top strip's chip) shows the page's host. Editing takes two clicks, as in Safari:
+
+- A first plain click on the active tab selects the full URL in the row. A second click opens an editable field in the
+  row, with the suggestion dropdown anchored to the row.
+- Cmd+L on a page other than New Tab enters the same edit state on the active row.
+- Esc, a tab switch, closing the panel, or the window losing key status returns the row to the host.
+- The site controls that sat in the address field (lock, zoom, reader, translate) are not shown in Compact.
+- A click on the web page returns a Full row to the host. An Edit row stays in edit mode after a page click. Esc, a tab switch, or closing the panel returns it to the host.
+
 ## Prioritized gaps
 
 Order = most user-visible first. Each lists repro, expected, and the fix's files. Fixes #2, #3 and #4 overlap the Backspace fix in progress (`inline.ts` `fieldChange`, `Omnibox.tsx` `onChangeText`); `fieldChange` needs the field's selection from before the change for all three.

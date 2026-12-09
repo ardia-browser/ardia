@@ -656,6 +656,18 @@ const SCROLL_TOOLBAR: Cards = &[
         "Shrinks to a strip as you scroll down.",
     ),
 ];
+const TAB_ADDRESS_STYLES: Cards = &[
+    (
+        "separate",
+        "Separate",
+        "Keeps the address field in its configured position.",
+    ),
+    (
+        "compact",
+        "Compact",
+        "The active tab shows its host, with no address field.",
+    ),
+];
 const PEEK_WITH: Options = &[("shift", "⇧-click"), ("alt", "⌥-click"), ("off", "Off")];
 const SPLIT_WITH: Options = &[("altShift", "⌥⇧-click"), ("alt", "⌥-click")];
 pub const MEMORY_SAVER: &[(&str, &str, &str)] = &[
@@ -881,6 +893,9 @@ pub const ROWS: &[Row] = &[
         .says("Simple gives every tab one width and a count that opens the list. Genius adds tabs beside their source, folded sleeping tabs and the playing tab at the edge.")
         .keys("simple genius classic tab width tab strip horizontal tabs top tabs too many tabs scroll tabs tab count fold playing same width overflow")
         .when(When::TopTabs, ""),
+    row("tabs.addressStyle", Tabs, "Layout", "Tab address", CardChoice("tabAddressStyle", TAB_ADDRESS_STYLES))
+        .says("Compact shows the page's host in the active tab, with no address bar.")
+        .keys("tab address address in tab host in tab compact separate url bar location bar address field omnibox safari arc"),
     row("tabs.hideToolbarWhileScrolling", Tabs, "Layout", "Hide toolbar while scrolling", CardChoice("hideToolbarWhileScrolling", SCROLL_TOOLBAR))
         .says("Scrolling down shrinks the toolbar to a thin strip.")
         .keys("hide toolbar auto hide toolbar toolbar hides address bar hides collapse compact scroll shrink shrinking"),

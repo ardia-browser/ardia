@@ -1398,6 +1398,7 @@ fn card_picture(
     let settings = &view.state.settings;
     match id {
         "tabs.layout" => mw::tab_layout(p, value == "top", right),
+        "tabs.addressStyle" => mw::address_style(p, value == "compact"),
         "tabs.hideToolbarWhileScrolling" => mw::scroll_toolbar(p, value == "true"),
         "appearance.theme" => match value {
             "auto" => div()

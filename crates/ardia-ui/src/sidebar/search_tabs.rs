@@ -738,7 +738,7 @@ pub fn open(view: &BrowserWindowView, window: &mut Window, cx: &mut Context<Brow
                     });
                 }
                 InputEvent::Cancel => closing = true,
-                InputEvent::Tab => {}
+                InputEvent::Tab | InputEvent::MouseDown { .. } => {}
             }
             if closing {
                 close(&events_key);

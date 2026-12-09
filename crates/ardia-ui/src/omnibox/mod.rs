@@ -40,6 +40,7 @@ use gpui::{AppContext, Entity, Pixels, Point, Window};
 
 use crate::keybindings;
 use crate::primitives::text_input::{InputStyle, TextInput};
+use crate::scale::px;
 
 pub use frame::Variant;
 pub use view::command_panel;
@@ -103,6 +104,7 @@ pub struct PanelRequest<'a> {
     pub new_tab: Option<NewTabTarget>,
     pub placement: CommandBarPlacementState,
     pub style: InputStyle,
+    pub selection_left_extension: gpui::Pixels,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -561,6 +563,7 @@ impl CommandPanel {
             new_tab,
             placement,
             style,
+            selection_left_extension,
         } = request;
         let variant = if new_tab.is_some() || placement == CommandBarPlacementState::Centred {
             Variant::Floating
@@ -568,7 +571,16 @@ impl CommandPanel {
             Variant::Panel
         };
         self.start(
-            state, variant, text, new_tab, placement, style, true, window, cx,
+            state,
+            variant,
+            text,
+            new_tab,
+            placement,
+            style,
+            selection_left_extension,
+            true,
+            window,
+            cx,
         );
     }
 
@@ -585,9 +597,19 @@ impl CommandPanel {
             new_tab,
             placement,
             style,
+            selection_left_extension,
         } = request;
         self.start(
-            state, variant, text, new_tab, placement, style, true, window, cx,
+            state,
+            variant,
+            text,
+            new_tab,
+            placement,
+            style,
+            selection_left_extension,
+            true,
+            window,
+            cx,
         );
     }
 
@@ -600,6 +622,7 @@ impl CommandPanel {
         new_tab: Option<NewTabTarget>,
         placement: CommandBarPlacementState,
         style: InputStyle,
+        selection_left_extension: gpui::Pixels,
         select_all: bool,
         window: &mut Window,
         cx: &mut gpui::App,
@@ -622,6 +645,7 @@ impl CommandPanel {
         let incognito = self.incognito;
         self.input.update(cx, |input, cx| {
             input.set_style(style, cx);
+            input.set_selection_left_extension(selection_left_extension, cx);
             input.set_placeholder(placeholder(None, incognito), cx);
             input.set_text(text, select_all, cx);
         });
@@ -653,6 +677,7 @@ impl CommandPanel {
         ));
         self.input.update(cx, |input, cx| {
             input.set_style(style, cx);
+            input.set_selection_left_extension(px(0.), cx);
             input.set_placeholder(placeholder(None, incognito), cx);
             input.set_text(saved, false, cx);
         });

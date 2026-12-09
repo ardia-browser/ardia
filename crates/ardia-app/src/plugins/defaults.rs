@@ -16,6 +16,7 @@ pub const CONFIG_SETTING_KEYS: &[&str] = &[
     "autoHideTabs",
     "sidebarSide",
     "hideToolbarWhileScrolling",
+    "tabAddressStyle",
     "newTabPosition",
     "newTabButtonPosition",
     "tabStripMode",

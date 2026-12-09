@@ -111,6 +111,25 @@ pub fn centred_frame(card: Rect, window_width: f32) -> Frame {
     Frame { left, top, width }
 }
 
+pub fn compact_edit_frame(row: UrlAnchor) -> Frame {
+    Frame {
+        left: row.left,
+        top: row.top,
+        width: row.width,
+    }
+}
+
+pub fn compact_sidebar_dropdown_frame(row: UrlAnchor, window_width: f32) -> Frame {
+    let left = row.left + row.width + 8.0;
+    let available = (window_width - left - WINDOW_MARGIN).max(0.0);
+    let wanted = DROPDOWN_MIN_WIDTH.max(row.width + DROPDOWN_PAST_FIELD);
+    Frame {
+        left,
+        top: row.top,
+        width: wanted.min(available),
+    }
+}
+
 pub fn dropdown_frame(anchor: UrlAnchor, sidebar_right: bool, window_width: f32) -> Frame {
     let shown =
         anchor.left >= 0.0 && (!sidebar_right || window_width <= 0.0 || anchor.left < window_width);
@@ -230,5 +249,29 @@ mod tests {
         );
         assert_eq!(right.left + right.width, 1390.0);
         assert_eq!(right.width, 357.0);
+    }
+
+    #[test]
+    fn the_compact_edit_field_is_exactly_its_tab_row_or_chip() {
+        let row = UrlAnchor {
+            left: 1200.0,
+            top: 40.0,
+            width: 180.0,
+        };
+        assert_eq!(
+            compact_edit_frame(row),
+            Frame {
+                left: 1200.0,
+                top: 40.0,
+                width: 180.0,
+            }
+        );
+        let chip = UrlAnchor {
+            left: 300.0,
+            top: 6.0,
+            width: 128.0,
+        };
+        assert_eq!(compact_edit_frame(chip).width, 128.0);
+        assert_eq!(compact_edit_frame(chip).left, 300.0);
     }
 }

@@ -13,7 +13,7 @@ use crate::omnibox::typed_redirects::{TypedRedirect, TypedRedirects};
 use crate::persistence::migrations::SESSION_VERSION;
 use crate::persistence::session::SessionData;
 use crate::profiles::Profile;
-use crate::settings::{AddressBar, Appearance, Settings, SettingsMeta};
+use crate::settings::{AddressBar, Appearance, Settings, SettingsMeta, TabAddressStyle};
 use crate::shortcuts::{Platform, ShortcutMap, default_sources};
 use crate::splits::{MAX_SPLIT_PANES, SplitView};
 use crate::tabs::Tab;
@@ -858,6 +858,15 @@ impl BrowserState {
             self.tab_layout(window),
             self.settings.address_bar == AddressBar::Sidebar || self.minimalism_in(window),
         )
+    }
+
+    pub fn compact_address_in(&self, window: &str) -> bool {
+        self.settings.tab_address_style == TabAddressStyle::Compact
+            && !self.minimalism_in(window)
+            && self
+                .windows
+                .get(window)
+                .is_none_or(|w| w.kind != WindowKind::LittleArdia)
     }
 
     pub fn page_frame_inset_in(&self, window: &str, full_screen: bool) -> f32 {

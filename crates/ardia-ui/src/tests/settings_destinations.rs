@@ -284,6 +284,7 @@ fn extension_menus_open_the_extension_detail_and_profile_extensions_section(
                 host: &view.host,
                 ui: &view.ui,
                 rename_input: &view.rename_input,
+                panel_input: &view.rename_input,
                 sections: &sections,
                 toast_focus: None,
             };

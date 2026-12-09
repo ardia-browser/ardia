@@ -30,6 +30,7 @@ pub struct ChromeProps {
     ui: ChromeUi,
     active: Option<Arc<Tab>>,
     rename_input: Entity<TextInput>,
+    panel_input: Entity<TextInput>,
     sections: Rc<Sections>,
     toast_focus: Option<[FocusHandle; 2]>,
 }
@@ -80,6 +81,7 @@ impl ChromeProps {
             ui: c.ui.clone(),
             active: c.active.cloned(),
             rename_input: c.rename_input.clone(),
+            panel_input: c.panel_input.clone(),
             sections: Rc::clone(source.sections),
             toast_focus: c.toast_focus.cloned(),
         }
@@ -135,6 +137,7 @@ impl ChromeProps {
             ui: &self.ui,
             active: self.active.as_ref(),
             rename_input: &self.rename_input,
+            panel_input: &self.panel_input,
             sections: &self.sections,
             toast_focus: self.toast_focus.as_ref(),
         }

@@ -400,6 +400,14 @@ pub fn panel_layer(
     window: &mut Window,
     cx: &mut App,
 ) -> Option<AnyElement> {
+    if c.state.compact_address_in(c.window.id.as_str())
+        && c.ui
+            .compact_address
+            .as_ref()
+            .is_some_and(|state| state.phase == crate::sidebar::compact_address::Phase::InlineEdit)
+    {
+        return None;
+    }
     let open = panel.is_open();
     let key = c.window.id.as_str().to_owned();
     let variant = if open {

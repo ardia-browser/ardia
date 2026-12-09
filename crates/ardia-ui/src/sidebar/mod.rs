@@ -3,6 +3,7 @@ pub mod app_menu;
 pub mod away_title;
 pub mod clean_up_upsell;
 pub mod clear_divider;
+pub mod compact_address;
 pub mod completed_footer;
 pub mod dock_drag;
 pub mod drag;
@@ -429,12 +430,7 @@ fn address_field(c: &Chrome) -> AnyElement {
                     crate::primitives::glass_states::GlassStates::HOVER_ONLY
                 };
                 this.group(crate::primitives::glass_states::GLASS_CONTROL_GROUP)
-                    .child(crate::primitives::glass_states::stateful_glass(
-                        c.look,
-                        row_look::chrome_radius(),
-                        states,
-                        crate::primitives::glass_states::GlassBacking::Native,
-                    ))
+                    .child(address_field_glass(c, states))
             } else {
                 this.bg(if field_hovered {
                     p.tab_hover
@@ -1601,6 +1597,18 @@ fn anchored_top_apps(c: &Chrome, slots: &[Option<usize>], page_height: f32) -> O
             first.clone()
         }
     })
+}
+
+pub(crate) fn address_field_glass(
+    c: &Chrome,
+    states: crate::primitives::glass_states::GlassStates,
+) -> impl IntoElement {
+    crate::primitives::glass_states::stateful_glass(
+        c.look,
+        row_look::chrome_radius(),
+        states,
+        crate::primitives::glass_states::GlassBacking::Native,
+    )
 }
 
 fn pages(c: &Chrome, position: f32, index: Option<usize>, page_height: f32) -> AnyElement {

@@ -263,10 +263,11 @@ pub fn watch_mouse() {
                             Instant::now(),
                         );
                     }
-                    if ardia_ui::press_telemetry::awaits_page_press()
-                        && let Some(tab) = crate::scroll_zoom::page_tab_under(shown)
-                    {
-                        ardia_ui::press_telemetry::note_page_press(tab.as_str());
+                    if let Some(tab) = crate::scroll_zoom::page_tab_under(shown) {
+                        crate::scroll_zoom::note_page_press(&tab);
+                        if ardia_ui::press_telemetry::awaits_page_press() {
+                            ardia_ui::press_telemetry::note_page_press(tab.as_str());
+                        }
                     }
                 }
                 NSEventType::LeftMouseUp => {

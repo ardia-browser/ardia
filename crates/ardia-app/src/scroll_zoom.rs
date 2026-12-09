@@ -544,6 +544,23 @@ pub(crate) fn page_tab_under(event: &objc2_app_kit::NSEvent) -> Option<TabId> {
 }
 
 #[cfg(target_os = "macos")]
+pub(crate) fn note_page_press(tab: &TabId) {
+    let Some(me) = coordinator().get().and_then(Weak::upgrade) else {
+        return;
+    };
+    let state = me.store().snapshot();
+    let Some(window) = state.tab(tab.as_str()).map(|tab| tab.window_id.clone()) else {
+        return;
+    };
+    if !state.compact_address_in(window.as_str()) {
+        return;
+    }
+    ardia_ui::sidebar::compact_address::note_page_press(window.as_str());
+    me.touch(window);
+    me.wake();
+}
+
+#[cfg(target_os = "macos")]
 fn hits_page(event: &objc2_app_kit::NSEvent) -> bool {
     page_view_under(event).is_some()
 }

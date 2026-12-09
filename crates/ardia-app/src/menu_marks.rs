@@ -243,6 +243,13 @@ pub fn menu_marks(
     if !in_sidebar {
         marks.disable(["toggleAddressBar", "toggleSidebarSide"]);
     }
+    let compact = window.as_ref().map_or(
+        settings.tab_address_style == ardia_state::settings::TabAddressStyle::Compact,
+        |id| state.compact_address_in(id.as_str()),
+    );
+    if compact {
+        marks.disable(["toggleAddressBar"]);
+    }
     if settings.minimalism_mode {
         marks.disable(["toggleAddressBar"]);
     }

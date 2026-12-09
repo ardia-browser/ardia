@@ -606,6 +606,19 @@ pub const PHRASES: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "tabs.addressStyle",
+        &[
+            "tab address",
+            "address in tab",
+            "address in the tab",
+            "host in tab",
+            "compact address",
+            "compact tabs",
+            "tab url",
+            "safari compact",
+        ],
+    ),
+    (
         "tabs.hideToolbarWhileScrolling",
         &[
             "hide toolbar",

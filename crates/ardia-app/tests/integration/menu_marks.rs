@@ -147,6 +147,21 @@ fn settings_choices_and_toggles_are_checked_in_the_menu() {
     assert!(marks.is_checked("setTabLayout", Some("top")));
     assert!(!marks.is_checked("toggleTabLayout", None));
     assert!(marks.is_disabled("toggleAddressBar", None));
+
+    h.settings(
+        SettingsPatch::new()
+            .set("minimalismMode", false)
+            .set("tabLayout", "sidebar"),
+    );
+    let marks = h.app.menu_marks(&h.state());
+    assert!(!marks.is_disabled("toggleAddressBar", None));
+    h.settings(SettingsPatch::new().set("tabAddressStyle", "compact"));
+    let marks = h.app.menu_marks(&h.state());
+    assert!(marks.is_disabled("toggleAddressBar", None));
+    assert!(!marks.is_disabled("toggleSidebarSide", None));
+    h.settings(SettingsPatch::new().set("tabAddressStyle", "separate"));
+    let marks = h.app.menu_marks(&h.state());
+    assert!(!marks.is_disabled("toggleAddressBar", None));
 }
 
 #[test]

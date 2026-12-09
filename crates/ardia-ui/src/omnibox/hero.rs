@@ -59,6 +59,9 @@ pub fn address_field_shown(state: &BrowserState, window: &str, sidebar_or_peek: 
     if state.window(window).is_none() || state.minimalism_in(window) {
         return false;
     }
+    if state.compact_address_in(window) {
+        return compact_row_tab(state, window).is_some();
+    }
     if state.effective_layout(window) == EffectiveLayout::ArcSidebar {
         return sidebar_or_peek;
     }
@@ -68,13 +71,26 @@ pub fn address_field_shown(state: &BrowserState, window: &str, sidebar_or_peek: 
         && state.fullscreen_tab(window).is_none()
 }
 
+pub fn compact_row_tab(state: &BrowserState, window: &str) -> Option<TabId> {
+    state
+        .compact_address_in(window)
+        .then(|| state.active_tab(window))
+        .flatten()
+        .filter(|tab| !is_new_tab_page(Some(tab)))
+        .map(|tab| tab.id.clone())
+}
+
 pub fn panel_variant(
     state: &BrowserState,
     window: &str,
     new_tab: bool,
     placement: &CommandBarPlacementState,
 ) -> Variant {
-    if new_tab || *placement == CommandBarPlacementState::Centred {
+    if new_tab {
+        Variant::Floating
+    } else if state.compact_address_in(window) {
+        Variant::Dropdown
+    } else if *placement == CommandBarPlacementState::Centred {
         Variant::Floating
     } else if state
         .window(window)
@@ -151,6 +167,7 @@ impl BrowserWindowView {
             return;
         }
         let outcome = match event {
+            InputEvent::MouseDown { .. } => Outcome::Stay,
             InputEvent::Changed { deleting } => {
                 self.panel.extensions =
                     crate::omnibox::extension_candidates(&self.host.extensions(&self.window_id));
@@ -658,6 +675,63 @@ mod placement_tests {
         );
         Arc::make_mut(&mut state.settings).address_bar = ardia_state::settings::AddressBar::Toolbar;
         assert!(!address_field_shown(&state, "w", true));
+    }
+
+    #[test]
+    fn a_compact_bar_opens_as_a_row_dropdown_except_for_new_tabs() {
+        use ardia_state::settings::TabAddressStyle;
+        let mut state = BrowserState::default();
+        let profile = ProfileId::from(ardia_state::ids::DEFAULT_PROFILE_ID);
+        Arc::make_mut(&mut state.windows).insert(
+            WindowId::from("w"),
+            Arc::new(BrowserWindow::new(
+                WindowId::from("w"),
+                WindowKind::Main,
+                profile,
+                0,
+            )),
+        );
+        Arc::make_mut(&mut state.settings).tab_address_style = TabAddressStyle::Compact;
+        assert_eq!(
+            panel_variant(&state, "w", false, &CommandBarPlacementState::Centred),
+            Variant::Dropdown
+        );
+        assert_eq!(
+            panel_variant(&state, "w", false, &CommandBarPlacementState::Field),
+            Variant::Dropdown
+        );
+        assert_eq!(
+            panel_variant(&state, "w", true, &CommandBarPlacementState::Field),
+            Variant::Floating
+        );
+        Arc::make_mut(&mut state.settings).minimalism_mode = true;
+        assert_eq!(
+            panel_variant(&state, "w", false, &CommandBarPlacementState::Centred),
+            Variant::Floating
+        );
+    }
+
+    #[test]
+    fn a_compact_row_is_never_offered_without_an_active_page() {
+        use ardia_state::settings::TabAddressStyle;
+        let mut state = BrowserState::default();
+        let profile = ProfileId::from(ardia_state::ids::DEFAULT_PROFILE_ID);
+        for (id, kind) in [("w", WindowKind::Main), ("l", WindowKind::LittleArdia)] {
+            Arc::make_mut(&mut state.windows).insert(
+                WindowId::from(id),
+                Arc::new(BrowserWindow::new(
+                    WindowId::from(id),
+                    kind,
+                    profile.clone(),
+                    0,
+                )),
+            );
+        }
+        Arc::make_mut(&mut state.settings).tab_address_style = TabAddressStyle::Compact;
+        assert_eq!(compact_row_tab(&state, "w"), None);
+        assert!(!address_field_shown(&state, "w", true));
+        assert_eq!(compact_row_tab(&state, "l"), None);
+        assert!(!address_field_shown(&state, "l", true));
     }
 
     #[test]

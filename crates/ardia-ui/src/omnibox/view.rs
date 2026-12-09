@@ -17,7 +17,8 @@ use gpui::{
 use crate::look::Look;
 use crate::msg::Msg;
 use crate::omnibox::frame::{
-    Frame, UrlAnchor, Variant, centred_frame, dropdown_frame, field_frame_for,
+    Frame, UrlAnchor, Variant, centred_frame, compact_sidebar_dropdown_frame, dropdown_frame,
+    field_frame_for,
 };
 use crate::omnibox::labels::{destination_label, removable_url, row_hint, suggestion_labels};
 use crate::omnibox::pulse::{
@@ -115,6 +116,7 @@ pub fn font_panel() -> f32 {
 }
 pub const HERO_FIELD_LIFT: f32 = -1.0;
 pub const FIELD_LIFT: f32 = -0.5;
+pub const COMPACT_SELECTION_LEFT_EXTENSION: f32 = 6.0;
 pub fn font_title() -> f32 {
     crate::primitives::tokens::type_size::title()
 }
@@ -203,6 +205,15 @@ pub fn url_anchor(c: &Chrome) -> UrlAnchor {
         crate::window::caption_buttons::platform(),
         card.w,
     );
+    let field_floor = if c.state.compact_address_in(c.window.id.as_str()) {
+        if crate::content::toolbar::shows_incognito_badge_for_active(c) {
+            crate::content::toolbar::ToolbarFieldFloor::IncognitoBadge
+        } else {
+            crate::content::toolbar::ToolbarFieldFloor::None
+        }
+    } else {
+        crate::content::toolbar::ToolbarFieldFloor::Address
+    };
     let plan = crate::content::toolbar::plan(
         row,
         (card.w - corner_room).max(0.0),
@@ -210,6 +221,7 @@ pub fn url_anchor(c: &Chrome) -> UrlAnchor {
         sidebar_toggle,
         casting,
         feed.actions_of(&c.window.profile_id).len(),
+        field_floor,
     );
     UrlAnchor {
         left: card.x + plan.field_left,
@@ -236,7 +248,43 @@ pub fn dropdown_anchor(c: &Chrome) -> Option<UrlAnchor> {
     if c.window.kind == WindowKind::LittleArdia {
         return Some(crate::little_ardia::field_anchor(c));
     }
+    if c.state.compact_address_in(c.window.id.as_str()) {
+        return compact_row_anchor(c).or_else(|| sidebar_field_anchor(c));
+    }
     sidebar_field_anchor(c)
+}
+
+fn compact_row_editing(c: &Chrome) -> bool {
+    c.window.kind != WindowKind::LittleArdia
+        && c.state.compact_address_in(c.window.id.as_str())
+        && c.ui.compact_address.as_ref().is_some_and(|state| {
+            matches!(
+                state.phase,
+                crate::sidebar::compact_address::Phase::Edit
+                    | crate::sidebar::compact_address::Phase::InlineEdit
+            )
+        })
+}
+
+fn compact_row_anchor(c: &Chrome) -> Option<UrlAnchor> {
+    if !compact_row_editing(c) {
+        return None;
+    }
+    let bounds = crate::sidebar::compact_address::row_bounds(c.window.id.as_str())?;
+    let center_x = crate::scale::points(bounds.origin.x + bounds.size.width / 2.0);
+    let center_y = crate::scale::points(bounds.origin.y + bounds.size.height / 2.0);
+    let row_is_visible = [c.layout.strip, c.layout.sidebar, c.layout.peek]
+        .into_iter()
+        .flatten()
+        .any(|visible| visible.contains(center_x, center_y));
+    if !row_is_visible {
+        return None;
+    }
+    Some(UrlAnchor {
+        left: crate::scale::points(bounds.origin.x),
+        top: crate::scale::points(bounds.origin.y),
+        width: crate::scale::points(bounds.size.width),
+    })
 }
 
 pub fn dropdown_field_row(c: &Chrome) -> f32 {
@@ -269,6 +317,9 @@ pub fn panel_frame(c: &Chrome, variant: Variant) -> Frame {
         }
         Variant::Floating => centred_frame(c.layout.card, width),
         Variant::Dropdown => match dropdown_anchor(c) {
+            Some(anchor) if compact_row_editing(c) && c.layout.sidebar.is_some() => {
+                compact_sidebar_dropdown_frame(anchor, width)
+            }
             Some(anchor) => dropdown_frame(anchor, c.layout.trailing, width),
             None => centred_frame(c.layout.card, width),
         },
@@ -983,11 +1034,15 @@ fn body(c: &Chrome, variant: Variant, panel: Option<&CommandPanel>) -> gpui::Div
     let compact = c.state.settings.compact_toolbar;
     let hero = variant.hero();
     let dropdown = variant == Variant::Dropdown;
+    let compact_edit = compact_row_editing(c);
     let field = match panel {
         Some(panel) => div()
             .debug_selector(|| "command-field".into())
             .flex_1()
             .min_w_0()
+            .when(compact_edit, |this| {
+                this.ml(px(-COMPACT_SELECTION_LEFT_EXTENSION))
+            })
             .mt(px(field_lift(variant)))
             .child(panel.input.clone())
             .into_any_element(),
@@ -1101,6 +1156,10 @@ pub fn command_panel(c: &Chrome, panel: &CommandPanel) -> AnyElement {
     };
     let keys = c.emit.clone();
     let tab_emit = c.emit.clone();
+    let compact_rename_tab = (compact_row_editing(c) && panel.new_tab.is_none())
+        .then(|| c.active.map(|tab| tab.id.clone()))
+        .flatten();
+    let rename_emit = c.emit.clone();
     let leave_emit = c.emit.clone();
     let next_emit = c.emit.clone();
     let previous_emit = c.emit.clone();
@@ -1117,6 +1176,8 @@ pub fn command_panel(c: &Chrome, panel: &CommandPanel) -> AnyElement {
         None => (frame.left, frame.top, frame.width),
     };
     let clip = pose.as_ref().and_then(|pose| pose.clip);
+    let compact_rename_field_top = px(top);
+    let compact_rename_field_bottom = px(top + dropdown_field_row(c));
     crate::content::web_slot::page_hole_shell(surface(c, variant).id("command-panel"), radius)
         .debug_selector(|| "command-panel".into())
         .opacity_group()
@@ -1131,7 +1192,21 @@ pub fn command_panel(c: &Chrome, panel: &CommandPanel) -> AnyElement {
         .when_some(clip, |this, clip| this.h(px(clip.h)).overflow_hidden())
         .when(live, |this| {
             this.occlude()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                    cx.stop_propagation();
+                    if event.click_count >= 3
+                        && event.position.y >= compact_rename_field_top
+                        && event.position.y < compact_rename_field_bottom
+                        && let Some(tab) = &compact_rename_tab
+                    {
+                        rename_emit.send(Msg::CloseOverlays, window, cx);
+                        rename_emit.send(
+                            Msg::Rename(Some(crate::msg::RenameTarget::Tab(tab.clone()))),
+                            window,
+                            cx,
+                        );
+                    }
+                })
                 .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                 .capture_action(move |_: &AcceptCompletion, window, cx| {
                     cx.stop_propagation();

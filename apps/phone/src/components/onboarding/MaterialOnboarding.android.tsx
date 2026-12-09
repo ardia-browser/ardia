@@ -1,15 +1,23 @@
 import { Button, Column, Host, ListItem, Switch, Text, TextButton } from "@expo/ui/jetpack-compose";
 import { clip, defaultMinSize, fillMaxWidth, Shapes, testID, toggleable } from "@expo/ui/jetpack-compose/modifiers";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { useMaterialTheme } from "../ui/materialTheme";
-import { MATERIAL_SEGMENT_GAP, materialSegmentCorners } from "../ui/materialTokens";
+import { MATERIAL_SEGMENT_GAP, materialSegmentCorners, materialSize } from "../ui/materialTokens";
 import { actionLayout } from "../ui/tokens";
 import type { MaterialOnboardingActionProps, MaterialOnboardingListProps } from "./MaterialOnboarding";
 
-function MaterialHost({ children }: { children: ReactNode }) {
+function MaterialHost({ children, minHeight }: { children: ReactNode; minHeight: number }) {
   const { dark, scheme } = useMaterialTheme();
+  const [contentHeight, setContentHeight] = useState(0);
   return (
-    <Host matchContents={{ vertical: true }} colorScheme={dark ? "dark" : "light"} colorOverrides={scheme as Record<keyof typeof scheme, `#${string}`>} ignoreSafeAreaKeyboardInsets>
+    <Host
+      matchContents={{ vertical: true }}
+      style={{ minHeight: Math.max(minHeight, contentHeight), flexShrink: 0 }}
+      onLayoutContent={({ nativeEvent: { height } }) => setContentHeight(height)}
+      colorScheme={dark ? "dark" : "light"}
+      colorOverrides={scheme as Record<keyof typeof scheme, `#${string}`>}
+      ignoreSafeAreaKeyboardInsets
+    >
       {children}
     </Host>
   );
@@ -17,13 +25,14 @@ function MaterialHost({ children }: { children: ReactNode }) {
 
 export function MaterialOnboardingAction({ title, onPress, secondary }: MaterialOnboardingActionProps) {
   const Action = secondary ? TextButton : Button;
+  const minHeight = secondary ? actionLayout.height.regular : actionLayout.height.hero;
   return (
-    <MaterialHost>
+    <MaterialHost minHeight={minHeight}>
       <Action
         onClick={onPress}
         modifiers={[
           fillMaxWidth(),
-          defaultMinSize({ minHeight: secondary ? actionLayout.height.regular : actionLayout.height.hero }),
+          defaultMinSize({ minHeight }),
           testID(secondary ? "materialOnboardingSecondary" : "materialOnboardingPrimary"),
         ]}
       >
@@ -36,7 +45,7 @@ export function MaterialOnboardingAction({ title, onPress, secondary }: Material
 export function MaterialOnboardingList({ rows }: MaterialOnboardingListProps) {
   const { scheme } = useMaterialTheme();
   return (
-    <MaterialHost>
+    <MaterialHost minHeight={rows.length * materialSize.listItemOneLine + Math.max(0, rows.length - 1) * MATERIAL_SEGMENT_GAP}>
       <Column modifiers={[fillMaxWidth()]} verticalArrangement={{ spacedBy: MATERIAL_SEGMENT_GAP }}>
         {rows.map(({ title, toggle }, index) => {
           const corners = materialSegmentCorners(index, rows.length);

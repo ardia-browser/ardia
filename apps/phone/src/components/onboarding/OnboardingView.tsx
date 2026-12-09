@@ -126,7 +126,7 @@ export function OnboardingView() {
   const step = useOnboarding((s) => s.step);
   const forward = useOnboarding((s) => s.forward);
   const reduceMotion = useReduceMotion();
-  const { fontScale, height } = useWindowDimensions();
+  const { fontScale } = useWindowDimensions();
   const material = useDesign() === "material";
   const steps = useDepartingSteps(step);
   const mounted = useLingering(showing);
@@ -137,7 +137,7 @@ export function OnboardingView() {
   if (!mounted) return null;
   const welcome = step === "welcome";
   const ink = theme.dark ? onboardingInk.dark : onboardingInk.light;
-  const scrolls = fontScale > onboardingLayout.scrollsAboveFontScale || (android && height - insets.top - insets.bottom < onboardingLayout.minPage);
+  const scrolls = android || fontScale > onboardingLayout.scrollsAboveFontScale;
   return (
     <Animated.View testID="onboarding" exiting={FadeOut.duration(tabsMotion.surfaceFade)} {...closingGate(!showing)} style={[StyleSheet.absoluteFill, { backgroundColor: material ? theme.canvas : ink.steps }]}>
       <Animated.View key={welcome ? "welcomeBackdrop" : "stepsBackdrop"} entering={backdropIn(reduceMotion)} exiting={backdropOut(reduceMotion)} style={[StyleSheet.absoluteFill, { zIndex: welcome ? ONBOARDING_LAYERS.welcomeBackdrop : ONBOARDING_LAYERS.stepsBackdrop }, material ? null : { backgroundColor: welcome ? ink.welcome : ink.steps }]}>
@@ -486,7 +486,7 @@ const styles = StyleSheet.create({
   scrolled: { flexGrow: 1, minHeight: onboardingLayout.minPage },
   sharing: { gap: space.s },
   sharingCard: { borderRadius: radius.card, overflow: "hidden", ...smoothCorners },
-  fill: { flex: 1 },
+  fill: android ? { flexGrow: 1, flexShrink: 0 } : { flex: 1 },
   logo: {
     alignSelf: "center",
     marginBottom: onboardingLayout.welcomeIconBottom,
@@ -503,7 +503,7 @@ const styles = StyleSheet.create({
   heavy: { fontWeight: "700", textAlign: "center" },
   centered: { textAlign: "center" },
   actions: { paddingHorizontal: onboardingLayout.actionsInset, paddingBottom: onboardingLayout.actionsBottom, gap: onboardingLayout.actionsGap },
-  illustration: { flex: 1, justifyContent: "center", paddingHorizontal: onboardingLayout.illustrationInset },
+  illustration: { ...(android ? { flexGrow: 1, flexShrink: 0 } : { flex: 1 }), justifyContent: "center", paddingHorizontal: onboardingLayout.illustrationInset },
   card: { borderRadius: radius.card, ...smoothCorners, paddingVertical: space.xs },
   plainCard: { borderRadius: onboardingLayout.cardRadius, borderCurve: "continuous", paddingVertical: onboardingLayout.cardInset },
   plainTip: { minHeight: onboardingLayout.rowHeight, justifyContent: "center", paddingHorizontal: onboardingLayout.rowInset },

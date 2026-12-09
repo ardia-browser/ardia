@@ -3238,6 +3238,8 @@ The gate is one file, `apps/phone/src/lib/telemetryGate.ts` (`createGate`): ever
 
 Android onboarding's shared actions and Material controls (#7941) only change presentation. They keep the existing progression, blocking preferences and consent handlers. Telemetry: no new event, count or timing is added because this layout refactor introduces no new measurable behavior. The last step still calls `setUsageSharing(on, "onboarding")`, which emits the existing consent-gated `sharing_turned_on` event with `source: "onboarding"`; What's Sent already describes that field. `telemetryGate.test.ts` covers sharing off and revocation, and `telemetryCopy.test.ts` checks that What's Sent describes every sendable event and field.
 
+Android onboarding always has a safe-area-bounded scroll viewport. Pages and illustrations grow from their content height instead of a zero flex basis, so longer steps and larger text can scroll without squeezing their controls. Each Compose host reserves its controls' minimum height immediately and mirrors `onLayoutContent` into a React Native minimum height: a nested host must contribute its measured height to its Yoga ancestors before the sharing footnote and primary action are positioned. Typechecks and state tests do not exercise this native measurement bridge; verify the final sharing switch, footnote, and full Start Browsing button on Android, including smaller heights and larger text, in both designs.
+
 Events (service `ardia-phone`, `$lib` `ardia-phone-telemetry`, tags `app: phone` and `platform: android|ios` on every one):
 
 | Event | Fields | When |

@@ -1,0 +1,624 @@
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use ardia_mobile_store::bookmarks::Bookmark;
+use ardia_mobile_store::downloads::DownloadRecord;
+use ardia_mobile_store::history::{HistoryRow, Visit, VisitCursor, VisitInput};
+use ardia_mobile_store::legacy::ImportOutcome;
+use ardia_mobile_store::outbox::{self, OutboxAction};
+use ardia_mobile_store::rows::ArchiveCursor;
+use ardia_mobile_store::{
+    SettingKey, SettingValue, SharedTab, Store, StoreEvent, Tab, TabAction, TabSpaces, TabsOutcome,
+    TabsSnapshot, now_ms,
+};
+
+use crate::cancel::CancelToken;
+use crate::error::{CoreError, CoreResult, InvalidReason};
+use crate::events::{CoreEvent, EventHub, EventStream};
+use crate::logging::{LogLevel, log};
+use crate::omnibox::{Omnibox, OmniboxState};
+use crate::worker::Worker;
+
+const LONGEST_PATH: usize = 1024;
+const MOST_PAGE: u32 = 1000;
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct CoreConfig {
+    pub data_dir: String,
+    pub app_group_dir: Option<String>,
+    pub legacy_expo_db: Option<String>,
+    pub worker_threads: u8,
+    pub check_integrity: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct TabsChange {
+    pub revision: u64,
+    pub opened: Option<Tab>,
+    pub reopened_ids: Vec<String>,
+    pub ended_page_ids: Vec<String>,
+    pub selected_id: Option<String>,
+}
+
+impl From<TabsOutcome> for TabsChange {
+    fn from(outcome: TabsOutcome) -> Self {
+        Self {
+            revision: outcome.revision,
+            opened: outcome.opened,
+            reopened_ids: outcome.reopened,
+            ended_page_ids: outcome.delta.ended_pages,
+            selected_id: outcome.selected_id,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum HistoryScope {
+    Everywhere,
+    NoSpace,
+    Space { id: String },
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct SettingEntry {
+    pub key: SettingKey,
+    pub name: String,
+    pub value: SettingValue,
+    pub is_explicit: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct ImportCounts {
+    pub tabs: u32,
+    pub archived: u32,
+    pub states: u32,
+    pub visits: u32,
+    pub settings: u32,
+    pub skipped: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum LegacyImport {
+    Imported { counts: ImportCounts },
+    AlreadyImported,
+    NothingToImport,
+    Unreadable,
+    Newer,
+}
+
+impl From<ImportOutcome> for LegacyImport {
+    fn from(outcome: ImportOutcome) -> Self {
+        match outcome {
+            ImportOutcome::Imported(report) => Self::Imported {
+                counts: ImportCounts {
+                    tabs: report.tabs,
+                    archived: report.archived,
+                    states: report.states,
+                    visits: report.visits,
+                    settings: report.settings,
+                    skipped: report.skipped,
+                },
+            },
+            ImportOutcome::AlreadyImported => Self::AlreadyImported,
+            ImportOutcome::NothingToImport => Self::NothingToImport,
+            ImportOutcome::Unreadable => Self::Unreadable,
+            ImportOutcome::Newer { .. } => Self::Newer,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct OutboxReport {
+    pub applied: u32,
+    pub waiting: u32,
+    pub set_aside: u32,
+    pub expired: u32,
+}
+
+pub(crate) struct Inner {
+    pub(crate) worker: Worker,
+    pub(crate) store: Arc<Store>,
+    pub(crate) hub: Arc<EventHub>,
+    pub(crate) omnibox: Arc<OmniboxState>,
+    app_group_dir: Option<PathBuf>,
+    legacy_expo_db: Option<PathBuf>,
+}
+
+pub(crate) fn checked_dir(text: &str, field: &str) -> CoreResult<PathBuf> {
+    if text.is_empty() || text.len() > LONGEST_PATH || text.contains('\0') {
+        return Err(CoreError::invalid(field, InvalidReason::Malformed));
+    }
+    let path = PathBuf::from(text);
+    if !path.is_absolute()
+        || path
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err(CoreError::invalid(field, InvalidReason::NotAllowed));
+    }
+    Ok(path)
+}
+
+fn listener(hub: &Arc<EventHub>, omnibox: &Arc<OmniboxState>) -> ardia_mobile_store::Listener {
+    let hub = Arc::clone(hub);
+    let omnibox = Arc::clone(omnibox);
+    Arc::new(move |event: StoreEvent| {
+        if matches!(
+            event,
+            StoreEvent::HistoryChanged | StoreEvent::BookmarksChanged
+        ) {
+            omnibox.mark_stale();
+        }
+        if let StoreEvent::Problem { .. } = &event {
+            log(LogLevel::Error, "store.problem", None);
+        }
+        if let Some(event) = CoreEvent::from_store(event) {
+            hub.send(event);
+        }
+    })
+}
+
+#[derive(uniffi::Object)]
+pub struct Core {
+    inner: Arc<Inner>,
+}
+
+#[uniffi::export]
+impl Core {
+    #[uniffi::constructor]
+    pub async fn open(config: CoreConfig) -> CoreResult<Arc<Self>> {
+        let data_dir = checked_dir(&config.data_dir, "data dir")?;
+        let app_group_dir = config
+            .app_group_dir
+            .as_deref()
+            .map(|dir| checked_dir(dir, "app group dir"))
+            .transpose()?;
+        let legacy_expo_db = config
+            .legacy_expo_db
+            .as_deref()
+            .map(|path| checked_dir(path, "legacy database"))
+            .transpose()?;
+        let worker = Worker::new(config.worker_threads)?;
+        let hub = Arc::new(EventHub::new());
+        let omnibox = Arc::new(OmniboxState::new());
+        let on_event = listener(&hub, &omnibox);
+        let check = config.check_integrity;
+        let store = worker
+            .run(move || {
+                std::fs::create_dir_all(&data_dir).map_err(|error| {
+                    CoreError::from(ardia_mobile_store::StoreError::from(error))
+                })?;
+                Ok(Arc::new(Store::open(&data_dir, check, on_event)?))
+            })
+            .await?;
+        log(LogLevel::Info, "core.open", None);
+        Ok(Arc::new(Self {
+            inner: Arc::new(Inner {
+                worker,
+                store,
+                hub,
+                omnibox,
+                app_group_dir,
+                legacy_expo_db,
+            }),
+        }))
+    }
+
+    #[must_use]
+    pub fn tabs(&self) -> Arc<Tabs> {
+        Arc::new(Tabs {
+            inner: Arc::clone(&self.inner),
+        })
+    }
+
+    #[must_use]
+    pub fn history(&self) -> Arc<History> {
+        Arc::new(History {
+            inner: Arc::clone(&self.inner),
+        })
+    }
+
+    #[must_use]
+    pub fn bookmarks(&self) -> Arc<Bookmarks> {
+        Arc::new(Bookmarks {
+            inner: Arc::clone(&self.inner),
+        })
+    }
+
+    #[must_use]
+    pub fn downloads(&self) -> Arc<Downloads> {
+        Arc::new(Downloads {
+            inner: Arc::clone(&self.inner),
+        })
+    }
+
+    #[must_use]
+    pub fn settings(&self) -> Arc<Settings> {
+        Arc::new(Settings {
+            inner: Arc::clone(&self.inner),
+        })
+    }
+
+    #[must_use]
+    pub fn omnibox(&self) -> Arc<Omnibox> {
+        Arc::new(Omnibox {
+            inner: Arc::clone(&self.inner),
+        })
+    }
+
+    #[must_use]
+    pub fn events(&self) -> Arc<EventStream> {
+        Arc::new(self.inner.hub.subscribe())
+    }
+
+    pub async fn import_legacy(&self) -> CoreResult<LegacyImport> {
+        let Some(source) = self.inner.legacy_expo_db.clone() else {
+            return Ok(LegacyImport::NothingToImport);
+        };
+        let store = Arc::clone(&self.inner.store);
+        let outcome = self
+            .inner
+            .worker
+            .run(move || Ok(store.import_legacy(&source, now_ms())?))
+            .await?;
+        log(LogLevel::Info, "core.legacy_import", None);
+        Ok(outcome.into())
+    }
+
+    pub async fn ingest_outbox(&self) -> CoreResult<OutboxReport> {
+        let Some(group) = self.inner.app_group_dir.clone() else {
+            return Ok(OutboxReport {
+                applied: 0,
+                waiting: 0,
+                set_aside: 0,
+                expired: 0,
+            });
+        };
+        let store = Arc::clone(&self.inner.store);
+        let report = self
+            .inner
+            .worker
+            .run(move || ingest(&store, &group, now_ms()))
+            .await?;
+        if report.applied > 0 {
+            self.inner.hub.send(CoreEvent::OutboxIngested {
+                count: report.applied,
+            });
+        }
+        log(
+            LogLevel::Info,
+            "core.outbox",
+            Some(i64::from(report.applied)),
+        );
+        Ok(report)
+    }
+
+    pub async fn prune(&self) -> CoreResult<()> {
+        let store = Arc::clone(&self.inner.store);
+        self.inner
+            .worker
+            .run(move || {
+                let now = now_ms();
+                store.prune_archive(now)?;
+                store.prune_history(now)?;
+                Ok(())
+            })
+            .await
+    }
+
+    pub async fn checkpoint(&self) -> CoreResult<()> {
+        let store = Arc::clone(&self.inner.store);
+        self.inner.worker.run(move || Ok(store.checkpoint()?)).await
+    }
+
+    pub fn trim_memory(&self) {
+        self.inner.store.trim_memory();
+        self.inner.omnibox.mark_stale();
+    }
+
+    pub async fn close(&self) -> CoreResult<()> {
+        let store = Arc::clone(&self.inner.store);
+        let closed = self.inner.worker.run(move || Ok(store.close()?)).await;
+        self.inner.hub.close();
+        self.inner.worker.shut_down();
+        match closed {
+            Err(CoreError::Closed) | Ok(()) => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+fn ingest(store: &Store, group: &Path, now: i64) -> CoreResult<OutboxReport> {
+    let drained = outbox::read_pending(group, now)?;
+    let mut report = OutboxReport {
+        applied: 0,
+        waiting: 0,
+        set_aside: drained.set_aside,
+        expired: drained.expired,
+    };
+    for item in drained.items {
+        if store.outbox_was_applied(&item.id)? {
+            outbox::finish(group, &item.id)?;
+            continue;
+        }
+        let shared = match item.action {
+            OutboxAction::Open { url } => SharedTab {
+                key: item.id.clone(),
+                url,
+                title: String::new(),
+                space_id: None,
+                selecting: true,
+            },
+            OutboxAction::AddTab {
+                url,
+                title,
+                space_id,
+            } => SharedTab {
+                key: item.id.clone(),
+                url,
+                title,
+                space_id,
+                selecting: false,
+            },
+            OutboxAction::SendToMac { .. } | OutboxAction::SaveBookmark { .. } => {
+                report.waiting = report.waiting.saturating_add(1);
+                continue;
+            }
+        };
+        store.add_shared_tab(&shared, now)?;
+        store.outbox_mark_applied(&item.id, now)?;
+        outbox::finish(group, &item.id)?;
+        report.applied = report.applied.saturating_add(1);
+    }
+    Ok(report)
+}
+
+#[derive(uniffi::Object)]
+pub struct Tabs {
+    inner: Arc<Inner>,
+}
+
+#[uniffi::export]
+impl Tabs {
+    #[must_use]
+    pub fn snapshot(&self) -> TabsSnapshot {
+        self.inner.store.snapshot()
+    }
+
+    #[must_use]
+    pub fn deck_order(&self) -> Vec<Tab> {
+        self.inner.store.deck_order()
+    }
+
+    pub fn apply(&self, action: TabAction, now_ms: i64) -> CoreResult<TabsChange> {
+        Ok(self.inner.store.apply(action, now_ms)?.into())
+    }
+
+    pub fn set_spaces(&self, spaces: TabSpaces) -> CoreResult<u64> {
+        Ok(self.inner.store.set_spaces(spaces)?)
+    }
+
+    pub async fn archive_page(
+        &self,
+        before: Option<ArchiveCursor>,
+        query: String,
+        limit: u32,
+    ) -> CoreResult<Vec<Tab>> {
+        let store = Arc::clone(&self.inner.store);
+        self.inner
+            .worker
+            .run(move || Ok(store.archive_page(before.as_ref(), &query, limit.min(MOST_PAGE))?))
+            .await
+    }
+
+    pub async fn save_state(&self, id: String, state: Vec<u8>) -> CoreResult<()> {
+        let store = Arc::clone(&self.inner.store);
+        self.inner
+            .worker
+            .run(move || Ok(store.save_tab_state(&id, state)?))
+            .await
+    }
+
+    pub async fn load_state(&self, id: String) -> CoreResult<Option<Vec<u8>>> {
+        let store = Arc::clone(&self.inner.store);
+        self.inner
+            .worker
+            .run(move || Ok(store.load_tab_state(&id)?))
+            .await
+    }
+}
+
+#[derive(uniffi::Object)]
+pub struct History {
+    inner: Arc<Inner>,
+}
+
+#[uniffi::export]
+impl History {
+    pub async fn record_visit(&self, visit: VisitInput) -> CoreResult<Option<Visit>> {
+        let store = Arc::clone(&self.inner.store);
+        self.inner
+            .worker
+            .run(move || Ok(store.record_visit(&visit)?))
+            .await
+    }
+
+    pub async fn amend_visit(
+        &self,
+        id: i64,
+        url: Option<String>,
+        title: Option<String>,
+    ) -> CoreResult<bool> {
+        let store = Arc::clone(&self.inner.store);
+        self.inner
+            .worker
+            .run(move || Ok(store.amend_visit(id, url, title)?))
+            .await
+    }
+
+    pub async fn page(
+        &self,
+        before: Option<VisitCursor>,
+        query: String,
+        limit: u32,
+        cancel: Option<Arc<CancelToken>>,
+    ) -> CoreResult<Vec<Visit>> {
+        let store = Arc::clone(&self.inner.store);
+        self.inner
+            .worker
+            .run_cancellable(cancel, move |_| {
+                Ok(store.history_page(before, &query, limit.min(MOST_PAGE))?)
+            })
+            .await
+    }
+
+    pub async fn summary(
+        &self,
+        limit: u32,
+        cancel: Option<Arc<CancelToken>>,
+    ) -> CoreResult<Vec<HistoryRow>> {
+        let store = Arc::clone(&self.inner.store);
+        self.inner
+            .worker
+            .run_cancellable(cancel, move |_| Ok(store.history_summary(limit)?))
+            .await
+    }
+
+    pub async fn delete_urls(&self, urls: Vec<String>, scope: HistoryScope) -> CoreResult<u64> {
+        let store = Arc::clone(&self.inner.store);
+        let space = match scope {
+            HistoryScope::Everywhere => None,
+            HistoryScope::NoSpace => Some(None),
+            HistoryScope::Space { id } => Some(Some(id)),
+        };
+        self.inner
+            .worker
+            .run(move || Ok(store.delete_history_urls(urls, space)?))
+            .await
+    }
+
+    pub async fn delete_range(&self, from_ms: i64, to_ms: i64) -> CoreResult<u64> {
+        let store = Arc::clone(&self.inner.store);
+        self.inner
+            .worker
+            .run(move || Ok(store.delete_history_range(from_ms, to_ms)?))
+            .await
+    }
+
+    pub async fn clear(&self) -> CoreResult<u64> {
+        let store = Arc::clone(&self.inner.store);
+        self.inner
+            .worker
+            .run(move || Ok(store.clear_history()?))
+            .await
+    }
+}
+
+#[derive(uniffi::Object)]
+pub struct Bookmarks {
+    inner: Arc<Inner>,
+}
+
+#[uniffi::export]
+impl Bookmarks {
+    pub async fn replace_space(
+        &self,
+        space_id: Option<String>,
+        items: Vec<Bookmark>,
+    ) -> CoreResult<u64> {
+        let store = Arc::clone(&self.inner.store);
+        self.inner
+            .worker
+            .run(move || Ok(store.replace_bookmarks(space_id, items)?))
+            .await
+    }
+
+    pub async fn children(
+        &self,
+        space_id: Option<String>,
+        parent_id: Option<String>,
+    ) -> CoreResult<Vec<Bookmark>> {
+        let store = Arc::clone(&self.inner.store);
+        self.inner
+            .worker
+            .run(move || Ok(store.bookmark_children(space_id.as_deref(), parent_id.as_deref())?))
+            .await
+    }
+
+    pub async fn search(
+        &self,
+        query: String,
+        limit: u32,
+        cancel: Option<Arc<CancelToken>>,
+    ) -> CoreResult<Vec<Bookmark>> {
+        let store = Arc::clone(&self.inner.store);
+        self.inner
+            .worker
+            .run_cancellable(cancel, move |_| Ok(store.search_bookmarks(&query, limit)?))
+            .await
+    }
+}
+
+#[derive(uniffi::Object)]
+pub struct Downloads {
+    inner: Arc<Inner>,
+}
+
+#[uniffi::export]
+impl Downloads {
+    pub async fn put(&self, record: DownloadRecord) -> CoreResult<DownloadRecord> {
+        let store = Arc::clone(&self.inner.store);
+        self.inner
+            .worker
+            .run(move || Ok(store.put_download(&record)?))
+            .await
+    }
+
+    pub async fn list(&self, limit: u32) -> CoreResult<Vec<DownloadRecord>> {
+        let store = Arc::clone(&self.inner.store);
+        self.inner
+            .worker
+            .run(move || Ok(store.downloads(limit)?))
+            .await
+    }
+
+    pub async fn remove(&self, ids: Vec<String>) -> CoreResult<u64> {
+        let store = Arc::clone(&self.inner.store);
+        self.inner
+            .worker
+            .run(move || Ok(store.remove_downloads(ids)?))
+            .await
+    }
+}
+
+#[derive(uniffi::Object)]
+pub struct Settings {
+    inner: Arc<Inner>,
+}
+
+#[uniffi::export]
+impl Settings {
+    #[must_use]
+    pub fn get(&self, key: SettingKey) -> SettingValue {
+        self.inner.store.setting(key)
+    }
+
+    pub fn set(&self, key: SettingKey, value: SettingValue) -> CoreResult<()> {
+        Ok(self.inner.store.set_setting(key, &value)?)
+    }
+
+    #[must_use]
+    pub fn all(&self) -> Vec<SettingEntry> {
+        self.inner
+            .store
+            .all_settings()
+            .into_iter()
+            .map(|(key, value, is_explicit)| SettingEntry {
+                key,
+                name: key.key().to_owned(),
+                value,
+                is_explicit,
+            })
+            .collect()
+    }
+}

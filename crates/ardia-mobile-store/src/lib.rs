@@ -646,6 +646,10 @@ impl Store {
         self.db.read(|conn| bookmarks::search(conn, query, limit))
     }
 
+    pub fn bookmark_urls(&self, limit: u32) -> StoreResult<Vec<(String, String)>> {
+        self.db.read(|conn| bookmarks::all_urls(conn, limit))
+    }
+
     pub fn put_download(
         &self,
         record: &downloads::DownloadRecord,

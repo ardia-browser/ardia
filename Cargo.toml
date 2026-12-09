@@ -14,6 +14,8 @@ members = [
   "crates/ardia-omnibox",
   "crates/ardia-mobile-sync",
   "crates/ardia-mobile-store",
+  "crates/ardia-mobile",
+  "crates/ardia-uniffi-bindgen",
   "third_party/gpui/gpui",
   "third_party/gpui/gpui_macos",
   "third_party/gpui/gpui_platform",

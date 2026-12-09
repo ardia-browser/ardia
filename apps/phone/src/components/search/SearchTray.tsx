@@ -21,7 +21,7 @@ import { activateRow, cancelSearch, pageCovered, submitSearch, toggleTrayIncogni
 import { copyLink, menuOpenedHaptic, trayRowActions, trayRowHoldAction, type RowAction } from "../../state/browse/tabMenus";
 import { rowMenuItems, useRowConfirm } from "./rowConfirm";
 import { useSearchEditsPage, useSearchFieldVersion, useSearchFrom, useSearchInitialText, useSearchOpen, useSearchOrigin, useSearchRows, useSearchSession, useSearchText, useSearchToneCoverage } from "../../state/search/hooks";
-import { BACKDROP_TAP_SLOP, backdropTapCloses, SEARCH_BACKDROP_ID, SEARCH_FIELD_ID, SEARCH_REVEAL_ID, SEARCH_ROWS_REVEAL_ID, setStageMorphs, stageAnchorIds, stageExit, stageOpened, stagePresented, stageSettled, useStageBar } from "../../state/search/stageBar";
+import { BACKDROP_TAP_SLOP, backdropTapCloses, SEARCH_BACKDROP_ID, SEARCH_FIELD_ID, SEARCH_REVEAL_ID, SEARCH_ROWS_REVEAL_ID, setStageMorphs, stageAnchorIds, stageLeadMaterial, stageExit, stageOpened, stagePresented, stageSettled, useStageBar } from "../../state/search/stageBar";
 import { SystemGlass, systemGlassIsNative } from "../../platform/systemGlass";
 import { SearchStage, SearchStagePanel, searchStageIsNative, type SearchStageHandle, type SearchStageLift } from "../../platform/searchStage";
 import { useScreenLayout } from "../../state/app/screenLayout";
@@ -1169,7 +1169,7 @@ function StagedTray() {
     dockedShown.value = reduceMotion ? withTiming(dockedUp ? 1 : 0, { duration: barReturnMotion.fadeMs }) : withSpring(dockedUp ? 1 : 0, DOCKED_SPRING);
   }, [dockedUp, reduceMotion]);
   const dockedFade = useAnimatedStyle(() => ({ opacity: dockedShown.value * (1 - clampedProgress(drag.value, travel.value)) }));
-  const panelMaterial = plateMaterial(SEARCH_PANEL_FACE, solid, usesGlass());
+  const panelMaterial = stageLeadMaterial(solid, usesGlass() && systemGlassIsNative(), plateMaterial(SEARCH_PANEL_FACE, solid, usesGlass()));
   const morphLook = useMemo(() => searchPanelMorphLook(incognito, theme.dark, panelMaterial), [incognito, theme.dark, panelMaterial]);
   const clarity = useGlassClarity();
   const morphCorners = useMemo(() => ({ panel: panelRadius, field: searchFieldRadius(fieldHeight) }), [panelRadius, fieldHeight]);

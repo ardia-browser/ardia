@@ -38,6 +38,8 @@ export const START_PLUS_MORPH_IDS = STAGE_ANCHOR_IDS.startPlus;
 
 export const DECK_PLUS_MORPH_IDS = STAGE_ANCHOR_IDS.deckPlus;
 
+export const stageLeadMaterial = <Material extends string>(solid: boolean, panelIsSystemGlass: boolean, plate: Material): Material | "solid" | "glass" => (solid ? "solid" : panelIsSystemGlass ? "glass" : plate);
+
 export const searchLandsInBar = (ending: SearchEnding, morphs: boolean) => ending === "cancelled" && morphs;
 
 export function stageExit(ending: SearchEnding, morphs: boolean): StageExit {

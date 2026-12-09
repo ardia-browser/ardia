@@ -50,9 +50,9 @@ extension SearchStageView {
     } else {
       let start = convert(anchor.frame, from: nil)
       let pieces = renderPieces(of: anchor)
-      startLead(from: start, radius: corners.anchor(height: start.height), tint: anchorTint, rest: pieces.rest, words: pieces.words)
-      if let glass = anchorGlass { lead?.borrowGlass(from: glass) }
+      startLead(from: start, radius: corners.anchor(height: start.height), tint: anchorTint, interactive: anchorGlass?.interactive ?? false, rest: pieces.rest, words: pieces.words)
     }
+    glueLeadToKeyboard()
     if PhoneTestBuild.isOn { NSLog("PAGELAB time stage lead %.0f", Date().timeIntervalSince1970 * 1000) }
   }
 
@@ -69,6 +69,7 @@ extension SearchStageView {
     let width = field.width * Self.barRiseWidthShare
     let start = CGRect(x: field.midX - width / 2, y: bounds.height - max(safeBottom, cardPlace.cardGap) - height, width: width, height: height)
     startLead(from: start, radius: corners.field(height: height), tint: nil, rest: nil, words: nil)
+    glueLeadToKeyboard()
   }
 
   static let barRiseWidthShare: CGFloat = 0.6
@@ -155,6 +156,7 @@ extension SearchStageView {
       try? await Task.sleep(for: wait)
       guard let self, !Task.isCancelled, self.travelling, self.isShown, !self.isClosing, !self.keyboardUp else { return }
       self.stopAnticipating()
+      self.unglueLead("fallback")
       self.move(.spring(Motion.smoothSpring, velocity: 0)) { self.hasLanded = true }
       let duration = Motion.smoothSpring.settlingDuration
       self.revealTravel(after: duration * Self.travelRevealShare, over: duration * Self.travelRevealShare)
@@ -188,17 +190,14 @@ extension SearchStageView {
   func land() {
     guard travelling, isShown, !isClosing, let lead else { return }
     travelling = false
+    unglueLead("land")
     travelFallback?.cancel()
-    if let glass = panelGlass { UIView.performWithoutAnimation { glass.alpha = 1 } }
+    landingWatch?.cancel()
     place()
-    guard lead.wordsText != nil else {
-      lead.end()
-      if PhoneTestBuild.isOn { NSLog("PAGELAB time stage landed %.0f", Date().timeIntervalSince1970 * 1000) }
-      return
-    }
-    let field = stageField
+    if let glass = panelGlass { UIView.performWithoutAnimation { glass.alpha = 1 } }
+    let field = lead.wordsText == nil ? nil : stageField
     field?.showStart()
-    if let id = revealNativeId, let reveal = Self.find(nativeId: id, in: self) {
+    if field != nil, let id = revealNativeId, let reveal = Self.find(nativeId: id, in: self) {
       reveal.restartStageOpacityFade(to: 1, after: 0, from: CACurrentMediaTime(), curve: Self.landingFade)
     }
     lead.handOff(wordsFade: Self.landingFade) { field?.releaseSelection() }
@@ -207,6 +206,7 @@ extension SearchStageView {
 
   func endTravel() {
     travelling = false
+    unglueLead("end")
     landingWatch?.cancel()
     landingWatch = nil
     travelFallback?.cancel()

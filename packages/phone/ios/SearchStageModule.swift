@@ -48,6 +48,8 @@ final class SearchStageView: ExpoView {
   var cardPlace = StageCardPlace()
 
   let keyboardSentinel = UIView()
+  let keyboardProbe = UIView()
+  var keyboardGlue: CADisplayLink?
   private var keyboard: StageKeyboardTracker?
   private var keyboardHeight: CGFloat = 0
   private(set) var reduceMotion = UIAccessibility.isReduceMotionEnabled
@@ -102,6 +104,7 @@ final class SearchStageView: ExpoView {
     keyboardSentinel.isHidden = true
     keyboardSentinel.isUserInteractionEnabled = false
     addSubview(keyboardSentinel)
+    probeKeyboard()
     NotificationCenter.default.addObserver(self, selector: #selector(reduceMotionChanged), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
   }
 
@@ -195,6 +198,7 @@ final class SearchStageView: ExpoView {
   }
 
   var keyboardUp: Bool { keyboardHeight > 0 }
+  var keyboardTop: CGFloat { bounds.height - keyboardHeight }
   private var trayHeight: CGFloat { panel?.bounds.height ?? 0 }
   var isUp: Bool { keyboardUp || (!isClosing && hasLanded) }
   private var offscreenDrop: CGFloat { trayHeight + BrowseLayout.sheetTopRadius }
@@ -215,7 +219,7 @@ final class SearchStageView: ExpoView {
     CGRect(x: cardPlace.cardInset, y: 0, width: (panel?.bounds.width ?? 0) - 2 * cardPlace.cardInset, height: max(trayHeight - cardPlace.cardGap, 0))
   }
 
-  private var trayOffset: CGFloat {
+  var trayOffset: CGFloat {
     let departure = isDeparting ? -BrowseLayout.stageDepartLift : 0
     guard !isCommandBar else { return dragOffset + departure }
     if travelling, !isUp, !isClosing, let lead {
@@ -501,9 +505,10 @@ final class SearchStageView: ExpoView {
     if let velocity = pendingFlight, !keyboardUp { flyMorph(velocity: velocity) }
     if travelling, keyboardUp, isShown, !isClosing {
       travelFallback?.cancel()
+      if !leadRidesKeyboard { glueLeadToKeyboard() }
       let duration = move.duration > 0 ? move.duration : Motion.stageDeepen.settlingDuration
       revealTravel(after: duration * Self.travelRevealShare, over: duration * Self.travelRevealShare)
-      watchLanding(after: duration * Self.travelLandsAt)
+      watchLanding(after: duration + Self.landingGrace)
     }
   }
 

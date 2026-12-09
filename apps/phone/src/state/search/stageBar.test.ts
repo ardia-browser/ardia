@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BACKDROP_TAP_SLOP, backdropTapCloses, barCentreShown, SEARCH_ANCHOR_ID, SEARCH_FACE_ID, SEARCH_PLUS_ANCHOR_ID, SEARCH_PLUS_FACE_ID, SEARCH_START_PLUS_ANCHOR_ID, SEARCH_START_PLUS_FACE_ID, stageAnchorIds, stageExit, START_PLUS_MORPH_IDS, DECK_PLUS_MORPH_IDS } from "./stageBar.ts";
+import { BACKDROP_TAP_SLOP, backdropTapCloses, barCentreShown, SEARCH_ANCHOR_ID, SEARCH_FACE_ID, SEARCH_PLUS_ANCHOR_ID, SEARCH_PLUS_FACE_ID, SEARCH_START_PLUS_ANCHOR_ID, SEARCH_START_PLUS_FACE_ID, stageAnchorIds, stageExit, START_PLUS_MORPH_IDS, DECK_PLUS_MORPH_IDS, stageLeadMaterial } from "./stageBar.ts";
 
 test("a tap on the backdrop closes search, and a drag past the slop does not", () => {
   assert.equal(backdropTapCloses(0), true);
@@ -37,4 +37,10 @@ test("the anchor stays hidden while its panel is up and while it folds back in",
   assert.equal(barCentreShown(false, "cancelled", bar), false);
   assert.equal(barCentreShown(false, "submitted", bar), true);
   assert.equal(barCentreShown(false, "cancelled", { ...bar, onScreen: false }), true);
+});
+
+test("the travelling shape is glass whenever the field it lands in is system glass, so the handoff never switches material", () => {
+  assert.equal(stageLeadMaterial(false, true, "frost"), "glass");
+  assert.equal(stageLeadMaterial(false, false, "frost"), "frost");
+  assert.equal(stageLeadMaterial(true, true, "frost"), "solid");
 });

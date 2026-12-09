@@ -99,7 +99,6 @@ extension SearchStageView {
     reportLanding(true, path: "anchored")
     let target = convert(anchor.frame, from: nil)
     if let panel { morph.restart(fromCard: card, of: panel, in: self) }
-    if let glass = anchorGlass { morph.view.borrow(from: glass) }
     let carried = face.flatMap { $0.fits(anchor) ? $0 : nil }
     let direct = landsDirectly || StageMorph.landsOffCentre(from: morph.view.frame, to: target)
     let arrival: TimeInterval

@@ -42,7 +42,7 @@ final class StageLead: UIView {
   static let restFade = ArdiaDesign.MotionCurve.easeOut(duration: 0.12)
   static let travel = Motion.stageDeepen
 
-  init(look: StageMorphLook, from start: CGRect, radius: CGFloat, tint: UIColor?, rest: UIView?, words: StageWords?) {
+  init(look: StageMorphLook, from start: CGRect, radius: CGFloat, tint: UIColor?, interactive: Bool, rest: UIView?, words: StageWords?) {
     shape = StageMorphView(look: look, contents: nil, cardSize: start.size, fieldCenter: start.height / 2)
     self.rest = rest
     self.start = start
@@ -56,7 +56,7 @@ final class StageLead: UIView {
     accessibilityElementsHidden = true
     addSubview(shape)
     UIView.performWithoutAnimation {
-      shape.tintGlass(tint)
+      shape.tintGlass(tint, interactive: interactive)
       shape.shape(to: start, radius: radius)
       if let rest { shape.carry(rest, shown: true) }
       if let view = self.words, let words {
@@ -116,9 +116,27 @@ final class StageLead: UIView {
     transform = CGAffineTransform(translationX: 0, y: fieldMidY - start.midY)
   }
 
+  private var shownHeight: CGFloat { (shape.layer.presentation() ?? shape.layer).bounds.height }
+
+  var bottomAfterRide: CGFloat { start.midY + shownHeight / 2 + transform.ty }
+
+  var followsKeyboard: Bool { layer.animation(forKey: "transform") != nil }
+
+  func ride(bottom: CGFloat) {
+    let shown = (layer.presentation() ?? layer).affineTransform().ty
+    let lift = min(0, shown, bottom - (start.midY + shownHeight / 2))
+    UIView.performWithoutAnimation {
+      layer.removeAllAnimations()
+      transform = CGAffineTransform(translationX: 0, y: lift)
+    }
+  }
+
+  func rests(at rest: CGRect, within: CGFloat) -> Bool {
+    growth?.isRunning != true && abs(shownHeight - rest.height) < within && abs(transform.ty - (rest.midY - start.midY)) < within
+  }
+
   func handOff(wordsFade: ArdiaDesign.MotionCurve, then done: @escaping () -> Void) {
     UIView.performWithoutAnimation { shape.isHidden = true }
-    shape.returnBorrowed()
     guard let words else {
       end()
       done()
@@ -132,12 +150,7 @@ final class StageLead: UIView {
     fade.startAnimation()
   }
 
-  func borrowGlass(from glass: SystemGlassView) {
-    shape.borrow(from: glass)
-  }
-
   func end() {
-    shape.returnBorrowed()
     growth?.stopAnimation(true)
     aim?.stopAnimation(true)
     restFade?.stopAnimation(true)
@@ -150,9 +163,9 @@ extension SearchStageView {
   var safeBottom: CGFloat { window?.safeAreaInsets.bottom ?? 0 }
   var lead: StageLead? { subviews.lazy.compactMap { $0 as? StageLead }.first }
 
-  func startLead(from start: CGRect, radius: CGFloat, tint: UIColor?, rest: UIView?, words: StageWords?) {
+  func startLead(from start: CGRect, radius: CGFloat, tint: UIColor?, interactive: Bool = false, rest: UIView?, words: StageWords?) {
     endLead()
-    let lead = StageLead(look: look, from: start, radius: radius, tint: tint, rest: rest, words: words)
+    let lead = StageLead(look: look, from: start, radius: radius, tint: tint, interactive: interactive, rest: rest, words: words)
     if let panel { insertSubview(lead, belowSubview: panel) } else { addSubview(lead) }
     lead.grow(to: estimatedField(from: start), radius: corners.field(height: estimatedField(from: start).height))
   }

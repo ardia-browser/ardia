@@ -75,3 +75,12 @@ test("What’s Sent describes assistant usage without media identity or adjustme
   assert.match(item.text, /never which video or page, playback positions, brightness or volume levels/);
   assert.match(item.text, /never while browsing privately/);
 });
+
+test("What’s Sent describes successful Close All and Move to Space Undo counts and excludes private browsing", () => {
+  const item = PHONE_WHATS_SENT.flatMap((section) => section.items).find((entry) => entry.fields.includes("close_all_undone"))!;
+  assert.deepEqual(item.fields, ["close_all_undone", "move_to_space_undone"]);
+  assert.match(item.text, /Undo restored tabs after Close All/);
+  assert.match(item.text, /Undo moved a tab back to its previous space/);
+  assert.match(item.text, /never which tabs or spaces/);
+  assert.match(item.text, /never while browsing privately/);
+});

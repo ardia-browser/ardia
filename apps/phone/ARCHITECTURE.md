@@ -3232,9 +3232,21 @@ native side offers more than the default.
 
 ## Telemetry
 
+Close All Undo restores regular mode before showing the deck, dismisses search and its cancel-mode marker,
+and closes the archive or Spaces sheet. Move to Space Undo preserves the current Space and Incognito mode;
+it restores the old front card only on the regular side while that card belongs to the current Space.
+Successful Undo actions add `close_all_undone` or `move_to_space_undone` to the existing daily usage counts.
+They count actions, not tabs, and never include tab IDs, URLs, titles, or Space names. They are skipped if
+Incognito was active when Undo was tapped, in demo sessions, or while usage sharing is off. These counts
+answer whether people use each Undo action, so their usefulness can be checked after shipping.
+
 Off until the user chooses, in Settings (Share anonymous usage stats, with What's Sent) or on onboarding's last step. The consent model is the Mac's: nothing is sent, queued or counted while sharing is off, turning it off drops the queue, the day's counts and any request in flight at once, and an install ID is made only the first time sharing is turned on. Unlike the Mac, the phone sends no `daily_active` ping while sharing is off.
 
 The gate is one file, `apps/phone/src/lib/telemetryGate.ts` (`createGate`): every capture, count and send goes through `isSharing()` there, and `state/telemetry/telemetry.ts` makes the app's one instance on the preferences table (`telemetry.sharing`, `telemetry.installId`, `telemetry.daily`, none of which the old iPhone app's import can set). The schema is `lib/telemetrySchema.ts`: every field is a fixed value, an enum, a bounded count or duration, or a version or UUID pattern, and a record that fails it is never queued. The OTLP encoding is shared with the Mac through `packages/core/src/telemetryWire.ts`.
+
+Android onboarding's shared actions and Material controls (#7941) only change presentation. They keep the existing progression, blocking preferences and consent handlers. Telemetry: no new event, count or timing is added because this layout refactor introduces no new measurable behavior. The last step still calls `setUsageSharing(on, "onboarding")`, which emits the existing consent-gated `sharing_turned_on` event with `source: "onboarding"`; What's Sent already describes that field. `telemetryGate.test.ts` covers sharing off and revocation, and `telemetryCopy.test.ts` checks that What's Sent describes every sendable event and field.
+
+Android onboarding always has a safe-area-bounded scroll viewport. Pages and illustrations grow from their content height instead of a zero flex basis, so longer steps and larger text can scroll without squeezing their controls. Each Compose host reserves its controls' minimum height immediately and mirrors `onLayoutContent` into a React Native minimum height: a nested host must contribute its measured height to its Yoga ancestors before the sharing footnote and primary action are positioned. Typechecks and state tests do not exercise this native measurement bridge; verify the final sharing switch, footnote, and full Start Browsing button on Android, including smaller heights and larger text, in both designs.
 
 Events (service `ardia-phone`, `$lib` `ardia-phone-telemetry`, tags `app: phone` and `platform: android|ios` on every one):
 

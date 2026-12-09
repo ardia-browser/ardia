@@ -23,7 +23,13 @@ pub const MAX_LOGIN_OUTPUT: usize = 64 * 1024;
 const PATH_MARK: &str = "__ARDIA_LOGIN_PATH__";
 const PATH_END: &str = "__ARDIA_LOGIN_PATH_END__";
 const WATCHDOG_SHELL: &str = "/bin/sh";
-const WATCHDOG: &str = "read -r lifeline; kill -KILL -\"$1\" 2>/dev/null";
+const WATCHDOG: &str = if cfg!(target_os = "linux") {
+    "read -r lifeline; kill -KILL -\"$1\" 2>/dev/null"
+} else {
+    "read -r lifeline; n=0; while [ \"$n\" -lt 1000 ] && kill -KILL -\"$1\" 2>/dev/null; do n=$((n+1)); done"
+};
+const KILL_SWEEP_PASSES: usize = if cfg!(target_os = "linux") { 1 } else { 1000 };
+const KILL_SWEEP_BUDGET: Duration = Duration::from_millis(500);
 
 pub struct Launch<'a> {
     pub program: &'a Path,
@@ -59,6 +65,47 @@ impl Watchdog {
 struct PolledStdin {
     file: File,
     closed: Arc<AtomicBool>,
+}
+
+fn killpg_alive(pgid: libc::pid_t, signal: libc::c_int) -> bool {
+    loop {
+        if unsafe { libc::killpg(pgid, signal) } == 0 {
+            return true;
+        }
+        if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+            return false;
+        }
+    }
+}
+
+fn sweep_group_kill_bounded(
+    pgid: libc::pid_t,
+    passes: usize,
+    budget: Duration,
+    mut send_kill: impl FnMut(libc::pid_t) -> bool,
+) {
+    if pgid <= 0 || passes == 0 {
+        return;
+    }
+    let mut deadline = None;
+    for pass in 0..passes {
+        if !send_kill(pgid) {
+            return;
+        }
+        if pass + 1 < passes {
+            let limit = *deadline.get_or_insert_with(|| Instant::now() + budget);
+            if Instant::now() >= limit {
+                return;
+            }
+            std::thread::yield_now();
+        }
+    }
+}
+
+fn sweep_group_kill(pgid: libc::pid_t) {
+    sweep_group_kill_bounded(pgid, KILL_SWEEP_PASSES, KILL_SWEEP_BUDGET, |group| {
+        killpg_alive(group, libc::SIGKILL)
+    });
 }
 
 fn poll_one(fd: libc::c_int, events: libc::c_short, wait: Duration) -> std::io::Result<bool> {
@@ -137,7 +184,12 @@ impl Tree {
     }
 
     pub fn kill(&self) {
-        self.signal(libc::SIGKILL);
+        if !self.gone.load(Ordering::Acquire) {
+            sweep_group_kill(self.pgid);
+            if self.reaped.load(Ordering::Acquire) {
+                self.group_alive();
+            }
+        }
         if let Some(watchdog) = self.watchdog.lock().take() {
             watchdog.stand_down();
         }
@@ -505,9 +557,7 @@ fn ask_shell_pausing(
         .stdout
         .take()
         .and_then(|mut stdout| read_marked(&mut stdout, deadline));
-    unsafe {
-        libc::killpg(child.id() as libc::pid_t, libc::SIGKILL);
-    }
+    sweep_group_kill(child.id() as libc::pid_t);
     let _ = child.wait();
     found
 }
@@ -753,5 +803,124 @@ mod tests {
             Some("/a:/b")
         );
         assert_eq!(login_output("__ARDIA_LOGIN_PATH__/a:/b"), None);
+    }
+
+    #[test]
+    fn kill_sweep_stops_once_group_is_gone_and_is_bounded() {
+        let mut calls = 0;
+        sweep_group_kill_bounded(0, 1000, Duration::from_secs(5), |_| {
+            calls += 1;
+            true
+        });
+        sweep_group_kill_bounded(-7, 1000, Duration::from_secs(5), |_| {
+            calls += 1;
+            true
+        });
+        sweep_group_kill_bounded(42, 0, Duration::from_secs(5), |_| {
+            calls += 1;
+            true
+        });
+        assert_eq!(calls, 0, "no pass is made for an invalid group or zero cap");
+
+        let mut seen = Vec::new();
+        sweep_group_kill_bounded(42, 1000, Duration::from_secs(5), |pgid| {
+            seen.push(pgid);
+            seen.len() < 3
+        });
+        assert_eq!(seen, vec![42, 42, 42]);
+
+        let mut calls = 0;
+        sweep_group_kill_bounded(42, 12, Duration::from_secs(5), |_| {
+            calls += 1;
+            true
+        });
+        assert_eq!(
+            calls, 12,
+            "a group that never empties ends the sweep at its pass bound"
+        );
+
+        let mut calls = 0;
+        sweep_group_kill_bounded(42, 1000, Duration::ZERO, |_| {
+            calls += 1;
+            true
+        });
+        assert_eq!(
+            calls, 1,
+            "an exhausted time budget ends the sweep after one pass"
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    const FORKING_CHAINS: &str = "for chain in 1 2 3 4; do /usr/bin/perl -e 'for my $n (1..400) { my $p = fork; exit 0 if $p; syswrite STDOUT, \"ready\\n\" if $n == 20 } sleep 30' & done; wait";
+
+    #[cfg(target_os = "macos")]
+    const MID_FORK_ROUNDS: usize = 20;
+
+    #[cfg(target_os = "macos")]
+    struct GroupReaper(libc::pid_t);
+
+    #[cfg(target_os = "macos")]
+    impl Drop for GroupReaper {
+        fn drop(&mut self) {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while unsafe { libc::killpg(self.0, libc::SIGKILL) } == 0 && Instant::now() < deadline {
+                std::thread::yield_now();
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn read_ready(stdout: &mut Box<dyn Read + Send>) {
+        let mut ready = [0u8; 6];
+        stdout.read_exact(&mut ready).unwrap();
+        assert_eq!(&ready, b"ready\n");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn killing_a_tree_mid_fork_leaves_no_survivors() {
+        for round in 0..MID_FORK_ROUNDS {
+            let spawned = run(FORKING_CHAINS, None);
+            let pgid = spawned.tree.pgid();
+            let _reaper = GroupReaper(pgid);
+            let mut stdout = spawned.stdout;
+            read_ready(&mut stdout);
+            spawned.tree.kill();
+            assert!(
+                unsafe { libc::killpg(pgid, 0) } != 0,
+                "round {round}: a process forked while the tree was killed outlived it"
+            );
+            spawned.tree.wait();
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn watchdog_ends_a_tree_mid_fork_when_the_browser_vanishes() {
+        for round in 0..MID_FORK_ROUNDS {
+            let mut spawned = run(FORKING_CHAINS, None);
+            let pgid = spawned.tree.pgid();
+            let _reaper = GroupReaper(pgid);
+            read_ready(&mut spawned.stdout);
+            let Watchdog {
+                mut child,
+                lifeline,
+            } = spawned
+                .tree
+                .watchdog
+                .lock()
+                .take()
+                .expect("every tree has a watchdog");
+            drop(lifeline);
+            assert!(
+                child.wait().unwrap().success(),
+                "round {round}: the watchdog exits on its own"
+            );
+            spawned.tree.wait();
+            assert!(
+                unsafe { libc::killpg(pgid, 0) } != 0,
+                "round {round}: a process forked while the watchdog swept outlived it"
+            );
+        }
     }
 }

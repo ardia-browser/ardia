@@ -126,7 +126,6 @@ export function OnboardingView() {
   const step = useOnboarding((s) => s.step);
   const forward = useOnboarding((s) => s.forward);
   const reduceMotion = useReduceMotion();
-  const { fontScale } = useWindowDimensions();
   const material = useDesign() === "material";
   const steps = useDepartingSteps(step);
   const mounted = useLingering(showing);
@@ -137,7 +136,6 @@ export function OnboardingView() {
   if (!mounted) return null;
   const welcome = step === "welcome";
   const ink = theme.dark ? onboardingInk.dark : onboardingInk.light;
-  const scrolls = android || fontScale > onboardingLayout.scrollsAboveFontScale;
   return (
     <Animated.View testID="onboarding" exiting={FadeOut.duration(tabsMotion.surfaceFade)} {...closingGate(!showing)} style={[StyleSheet.absoluteFill, { backgroundColor: material ? theme.canvas : ink.steps }]}>
       <Animated.View key={welcome ? "welcomeBackdrop" : "stepsBackdrop"} entering={backdropIn(reduceMotion)} exiting={backdropOut(reduceMotion)} style={[StyleSheet.absoluteFill, { zIndex: welcome ? ONBOARDING_LAYERS.welcomeBackdrop : ONBOARDING_LAYERS.stepsBackdrop }, material ? null : { backgroundColor: welcome ? ink.welcome : ink.steps }]}>
@@ -153,13 +151,7 @@ export function OnboardingView() {
           style={[StyleSheet.absoluteFill, { zIndex: ONBOARDING_LAYERS.step, paddingTop: insets.top, paddingBottom: insets.bottom, ...(android ? { paddingLeft: insets.left, paddingRight: insets.right } : null) }]}
         >
           <StepFocus live={showing && !shown.closing}>
-            {scrolls ? (
-              <ScrollView bounces={false} overScrollMode="never" contentContainerStyle={styles.scrolled} keyboardShouldPersistTaps="handled">
-                <StepContent step={shown.step} />
-              </ScrollView>
-            ) : (
-              <StepContent step={shown.step} />
-            )}
+            <StepContent step={shown.step} />
           </StepFocus>
         </Animated.View>
       ))}
@@ -186,11 +178,21 @@ function StepFocus({ live, children }: { live: boolean; children: ReactNode }) {
 const useStepHeading = () => useContext(StepHeading)?.attach;
 
 function StepContent({ step }: { step: OnboardingStep }) {
-  if (step === "welcome") return <Welcome />;
-  if (step === "blocking") return <Blocking />;
   if (step === "sync") return <SyncStep />;
-  if (step === "defaultBrowser") return <DefaultBrowserStep />;
-  return <AllSet />;
+  return (
+    <OnboardingPage>
+      {step === "welcome" ? <Welcome /> : step === "blocking" ? <Blocking /> : step === "defaultBrowser" ? <DefaultBrowserStep /> : <AllSet />}
+    </OnboardingPage>
+  );
+}
+
+function OnboardingPage({ children }: { children: ReactNode }) {
+  const { fontScale } = useWindowDimensions();
+  return android || fontScale > onboardingLayout.scrollsAboveFontScale ? (
+    <ScrollView bounces={false} overScrollMode="never" contentContainerStyle={styles.scrolled} keyboardShouldPersistTaps="handled">
+      {children}
+    </ScrollView>
+  ) : children;
 }
 
 function DefaultBrowserStep() {
@@ -234,28 +236,30 @@ function SyncStep() {
   };
   return (
     <>
-      <Page
-        title={
-          <>
-            Every tab, <Text style={{ color: theme.spaceAccentInk }}>anywhere</Text>.
-          </>
-        }
-        subtitle={connected ? SYNC_SUBTITLE.connected : SYNC_SUBTITLE.offer}
-        illustration={
-          <View style={styles.sketch}>
-            <SyncScanIllustration connected={connected} />
-          </View>
-        }
-      >
-        {connected ? (
-          <OnboardingAction title="Continue" onPress={advanceOnboarding} />
-        ) : (
-          <>
-            <OnboardingAction title={syncWords.connect} onPress={connect} />
-            <OnboardingAction title="Not Now" onPress={advanceOnboarding} secondary />
-          </>
-        )}
-      </Page>
+      <OnboardingPage>
+        <Page
+          title={
+            <>
+              Every tab, <Text style={{ color: theme.spaceAccentInk }}>anywhere</Text>.
+            </>
+          }
+          subtitle={connected ? SYNC_SUBTITLE.connected : SYNC_SUBTITLE.offer}
+          illustration={
+            <View style={styles.sketch}>
+              <SyncScanIllustration connected={connected} />
+            </View>
+          }
+        >
+          {connected ? (
+            <OnboardingAction title="Continue" onPress={advanceOnboarding} />
+          ) : (
+            <>
+              <OnboardingAction title={syncWords.connect} onPress={connect} />
+              <OnboardingAction title="Not Now" onPress={advanceOnboarding} secondary />
+            </>
+          )}
+        </Page>
+      </OnboardingPage>
       {connecting && !connectsInSettings() ? (
         <Animated.View testID="onboardingConnect" entering={reduceMotion ? REDUCED_IN : slideUp(height)} exiting={reduceMotion ? REDUCED_OUT : slideDown(height)} style={StyleSheet.absoluteFill}>
           <ModalOverlay open onDismiss={() => setConnecting(false)} style={StyleSheet.absoluteFill}>

@@ -1009,6 +1009,7 @@ impl AppCoordinator {
             .translate
             .forget_missing(|tab| state.tab(tab.as_str()).is_some());
         drop(bridge);
+        crate::control_ops::challenge::forget_closed(state);
         if !ended.is_empty() {
             self.cancel_translations(ended);
         }

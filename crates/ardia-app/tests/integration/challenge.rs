@@ -659,6 +659,36 @@ fn an_explicit_probe_forgets_closed_tabs_without_a_subscription() {
 }
 
 #[test]
+fn closing_a_tab_forgets_its_document_count_without_a_probe_or_a_watcher() {
+    let mut rig = Rig::new();
+    let closing = rig.open("https://closing.example/");
+    let kept = rig.open("https://kept.example/");
+    for tab in [&closing, &kept] {
+        let page = rig.app.engine_tab(tab).expect("an engine tab");
+        rig.engine
+            .emit(EngineEvent::DocumentCommitted { tab: page });
+    }
+    rig.idle(Duration::from_millis(50));
+    assert!(ardia_app::control_ops::challenge::remembers(
+        closing.as_str()
+    ));
+    assert!(ardia_app::control_ops::challenge::remembers(kept.as_str()));
+    rig.app
+        .dispatch_action(Action::CloseTabs {
+            tabs: vec![closing.clone()],
+            last_closes_window: false,
+        })
+        .expect("closed");
+    rig.idle(Duration::from_millis(50));
+    assert!(
+        !ardia_app::control_ops::challenge::remembers(closing.as_str()),
+        "a closed tab's document count is forgotten"
+    );
+    assert!(ardia_app::control_ops::challenge::remembers(kept.as_str()));
+    assert_eq!(rig.page.lock().opened, 0, "nothing was probed");
+}
+
+#[test]
 fn subscribing_names_challenge_events_and_still_refuses_unknown_ones() {
     let mut rig = Rig::new();
     let accepted = rig.reply(

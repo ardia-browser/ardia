@@ -158,8 +158,8 @@ pub const PROVIDERS: &[Provider] = &[
         provider: "turnstile",
         kind: "checkbox",
         widgets: &[
-            ".cf-turnstile",
             "iframe[src*=\"challenges.cloudflare.com\"]",
+            ".cf-turnstile",
         ],
         iframes: &[frame("challenges.cloudflare.com", "")],
         frames: &[frame(
@@ -1088,6 +1088,15 @@ pub fn record(tab: &TabId, found: &Found) {
         });
         crate::control_events::note_challenge(tab, name, extra);
     }
+}
+
+pub fn remembers(tab: &str) -> bool {
+    let tab = TabId::new(tab);
+    with_book(|book| {
+        book.seen.contains_key(&tab)
+            || book.open.contains_key(&tab)
+            || book.documents.contains_key(&tab)
+    })
 }
 
 pub fn forget_closed(state: &ardia_state::BrowserState) {

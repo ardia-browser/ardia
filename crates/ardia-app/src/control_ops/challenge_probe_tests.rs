@@ -511,3 +511,68 @@ fn a_child_frame_counts_only_while_the_iframe_showing_it_is_visible() {
         (Some("turnstile"), Some("checkbox"), Some("open"))
     );
 }
+
+#[test]
+fn a_solved_turnstile_wrapper_and_its_iframe_are_one_widget() {
+    let turnstile = |id: &str| TURNSTILE.replace("abc", id);
+    let wrapper = |src: &str, y: i64, token: &str| {
+        el(
+            "form",
+            json!({}),
+            [0, y, 400, 120],
+            vec![el(
+                "div",
+                json!({ "class": "cf-turnstile", "data-sitekey": "0x4AAAAAAA" }),
+                [20, y + 10, 300, 65],
+                vec![
+                    el(
+                        "iframe",
+                        json!({ "src": src }),
+                        [20, y + 10, 300, 65],
+                        vec![],
+                    ),
+                    hidden_field("input", "cf-turnstile-response", token),
+                ],
+            )],
+        )
+    };
+    let solved = turnstile("solved");
+    let found = detect(vec![
+        page(vec![wrapper(&solved, 100, "0.turnstile-token")]),
+        child(&solved, 300, 65, vec![]),
+    ]);
+    assert_eq!(
+        verdict(&found),
+        (Some("turnstile"), Some("checkbox"), Some("solved")),
+        "{found:?}"
+    );
+    assert_eq!(found.frame.as_deref(), Some(solved.as_str()));
+    assert_eq!(
+        found.area,
+        Some(json!({ "x": 20, "y": 110, "width": 300, "height": 65 }))
+    );
+
+    let open = turnstile("open");
+    for nodes in [
+        vec![
+            wrapper(&solved, 100, "0.turnstile-token"),
+            wrapper(&open, 300, ""),
+        ],
+        vec![
+            wrapper(&open, 100, ""),
+            wrapper(&solved, 300, "0.turnstile-token"),
+        ],
+    ] {
+        let found = detect(vec![
+            page(nodes),
+            child(&solved, 300, 65, vec![]),
+            child(&open, 300, 65, vec![]),
+        ]);
+        assert_eq!(
+            verdict(&found),
+            (Some("turnstile"), Some("checkbox"), Some("open")),
+            "{found:?}"
+        );
+        assert_eq!(found.frame.as_deref(), Some(open.as_str()));
+    }
+}

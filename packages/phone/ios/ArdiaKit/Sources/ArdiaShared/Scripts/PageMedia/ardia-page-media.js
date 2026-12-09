@@ -438,8 +438,11 @@
   const command = (from, name, seconds, stamp, clock, left, request, deadline, elementId, scope, action) => {
     if (from !== token) return false;
     if (name === "floating") return controls.floatingCommand(elementId, scope, action, seconds);
+    const fullscreenOnly = typeof name === "string" && name.startsWith("fullscreen:");
+    if (fullscreenOnly) name = name.slice(11);
     noteNativeClock(clock);
     const element = ["play", "pause", "skip", "seek", "rate"].includes(name) && generationOf(stamp) > 0 ? controls.resolve(stamp, name === "play") : pick();
+    if (fullscreenOnly && (!["play", "pause", "skip", "seek", "rate"].includes(name) || !generationOf(stamp) || !(element instanceof HTMLVideoElement) || !controls.attached(element) || element !== controls.fullscreen())) return false;
     if (controls.handles(name)) return controls.command(element, name, stamp, request, deadline);
     switch (name) {
       case "leave": {

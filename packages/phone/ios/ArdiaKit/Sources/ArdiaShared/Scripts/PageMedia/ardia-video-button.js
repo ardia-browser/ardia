@@ -20,12 +20,16 @@
   let player = null;
   let popOut = null;
   let target = null;
+  let fullscreenOwner = null;
   let hideTimer = 0;
   let shown = false;
   let following = 0;
 
   const isVideo = (node) => node instanceof HTMLVideoElement;
-  const fullscreenNow = () => !!(document.fullscreenElement || document.webkitFullscreenElement || (target && target.webkitDisplayingFullscreen));
+  const fullscreenNow = () => {
+    const video = target || (fullscreenOwner && fullscreenOwner.deref());
+    return !!(document.fullscreenElement || document.webkitFullscreenElement || (video && (video.webkitDisplayingFullscreen || video.webkitPresentationMode === "fullscreen")));
+  };
   const pictureInPictureNow = () => !!(document.pictureInPictureElement || (target && target.webkitPresentationMode === "picture-in-picture"));
   const canPopOut = (video) => NATIVE_FLOAT || (document.pictureInPictureEnabled && typeof video.requestPictureInPicture === "function" && !video.disablePictureInPicture) || (typeof video.webkitSupportsPresentationMode === "function" && video.webkitSupportsPresentationMode("picture-in-picture"));
   const bigEnough = (rect) => rect.width >= NARROWEST && rect.height >= SHORTEST;
@@ -54,6 +58,7 @@
 
   const make = () => {
     host = document.createElement("ardia-video-button");
+    host.inert = true;
     const root = host.attachShadow({ mode: "closed" });
     host.style.cssText = "all:initial !important;display:flex !important;gap:" + GAP + "px !important;position:fixed !important;left:0 !important;top:0 !important;z-index:2147483647 !important;transition:opacity .2s ease !important;opacity:0 !important;pointer-events:none !important";
     const style = document.createElement("style");
@@ -79,7 +84,8 @@ svg{width:20px;height:20px;fill:none;stroke:#fff;stroke-width:2.1;stroke-linecap
     const width = popOut.style.display === "none" ? SIZE : SIZE * 2 + GAP;
     const left = Math.min(window.innerWidth - width - INSET, rect.right - width - INSET);
     const below = rect.bottom + INSET;
-    const top = below + SIZE + INSET <= window.innerHeight ? below : rect.bottom - SIZE - INSET;
+    const top = below + SIZE + INSET <= window.innerHeight ? below : rect.top - SIZE - INSET;
+    if (top < INSET) { hide(); return; }
     host.style.setProperty("transform", `translate(${Math.round(Math.max(INSET, left))}px, ${Math.round(Math.max(INSET, top))}px)`, "important");
   };
 
@@ -100,6 +106,7 @@ svg{width:20px;height:20px;fill:none;stroke:#fff;stroke-width:2.1;stroke-linecap
     shown = true;
     place();
     if (!shown) return;
+    host.inert = false;
     host.style.setProperty("opacity", "1", "important");
     host.style.setProperty("pointer-events", "auto", "important");
     clearTimeout(hideTimer);
@@ -111,6 +118,7 @@ svg{width:20px;height:20px;fill:none;stroke:#fff;stroke-width:2.1;stroke-linecap
     target = null;
     clearTimeout(hideTimer);
     if (!host) return;
+    host.inert = true;
     host.style.setProperty("opacity", "0", "important");
     host.style.setProperty("pointer-events", "none", "important");
   };
@@ -136,6 +144,8 @@ svg{width:20px;height:20px;fill:none;stroke:#fff;stroke-width:2.1;stroke-linecap
     hide();
     if (!video || !video.isConnected) return;
     playIfPaused(video);
+    clearPlayer();
+    fullscreenOwner = new WeakRef(video);
     try { video[PLAYER] = true; video[POP_OUT] = false; } catch (_) {}
     goFullscreen(video);
   };
@@ -146,6 +156,8 @@ svg{width:20px;height:20px;fill:none;stroke:#fff;stroke-width:2.1;stroke-linecap
     if (!video || !video.isConnected) return;
     playIfPaused(video);
     if (NATIVE_FLOAT) {
+      clearPlayer();
+      fullscreenOwner = new WeakRef(video);
       try { video[POP_OUT] = true; video[PLAYER] = false; } catch (_) {}
       goFullscreen(video);
       return;
@@ -156,9 +168,15 @@ svg{width:20px;height:20px;fill:none;stroke:#fff;stroke-width:2.1;stroke-linecap
     } catch (_) {}
   };
 
+  const clearPlayer = () => {
+    const video = fullscreenOwner && fullscreenOwner.deref();
+    fullscreenOwner = null;
+    if (video) { try { video[PLAYER] = false; video[POP_OUT] = false; } catch (_) {} }
+  };
+
   const leftPlayer = () => {
     if (fullscreenNow()) { hide(); return; }
-    for (const video of document.querySelectorAll("video")) { try { if (video[PLAYER]) video[PLAYER] = false; if (video[POP_OUT]) video[POP_OUT] = false; } catch (_) {} }
+    clearPlayer();
   };
 
   const videoAt = (x, y) => {

@@ -215,7 +215,7 @@ internal class FullscreenGestures(private val activity: Activity, private val fr
                 if (mode == null) mode = decide(event)
                 mode?.let { moved(it, event) }
             }
-            MotionEvent.ACTION_POINTER_DOWN -> if (mode == null) tracking = false
+            MotionEvent.ACTION_POINTER_DOWN -> finish()
             MotionEvent.ACTION_UP -> {
                 if (mode == Mode.Seek) commitSeek() else if (mode != null) used()
                 finish()

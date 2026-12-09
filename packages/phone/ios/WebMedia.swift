@@ -284,8 +284,9 @@ final class WebMedia {
     publish(pageID)
   }
 
-  func command(_ pageID: String, _ name: String, seconds: Double?) async -> Bool {
+  func command(_ pageID: String, _ name: String, seconds: Double?, fullscreen: Bool = false) async -> Bool {
     guard let command = PageMediaCommand(rawValue: name), [.play, .pause, .skip, .seek, .previous, .next, .pictureInPicture, .leavePictureInPicture].contains(command), let frame = best(pageID) else { return false }
+    if fullscreen, !(frame.report.isFullscreen && frame.report.hasVideo) { return false }
     if command == .pictureInPicture, !(Self.pictureInPictureSupported && frame.report.hasVideo) { return false }
     let step: Int? = switch command {
     case .skip: PageMediaCommand.skipSeconds(seconds)
@@ -293,7 +294,7 @@ final class WebMedia {
     default: nil
     }
     if command == .skip || command == .seek, step == nil { return false }
-    guard let (webView, frameInfo, script) = prepare(command, pageID: pageID, token: frame.report.token, seconds: step) else { return false }
+    guard let (webView, frameInfo, script) = prepare(command, pageID: pageID, token: frame.report.token, seconds: step, stamp: fullscreen ? frame.report.playback : 0, fullscreen: fullscreen) else { return false }
     answeredSince[pageID] = ProcessInfo.processInfo.systemUptime
     let answer = try? await webView.evaluateJavaScript(script, in: frameInfo, contentWorld: .page)
     let accepted = answer as? Bool == true
@@ -302,7 +303,7 @@ final class WebMedia {
   }
 
   func clock(_ pageID: String) -> VideoClock? {
-    guard let frame = best(pageID), frame.report.state != .none else { return nil }
+    guard let frame = best(pageID), frame.report.isFullscreen, frame.report.hasVideo, frame.report.state != .none else { return nil }
     let playing = frame.report.state == .playing
     let moved = playing ? max(0, ProcessInfo.processInfo.systemUptime - frame.updatedAt) * frame.report.rate : 0
     let duration = frame.report.duration
@@ -317,9 +318,9 @@ final class WebMedia {
     }
   }
 
-  private func prepare(_ command: PageMediaCommand, pageID: String, token: String, seconds: Int?, stamp: Int = 0, leftAt: Int = 0) -> (WKWebView, WKFrameInfo, String)? {
+  private func prepare(_ command: PageMediaCommand, pageID: String, token: String, seconds: Int?, stamp: Int = 0, leftAt: Int = 0, fullscreen: Bool = false) -> (WKWebView, WKFrameInfo, String)? {
     Self.trace("command \(pageID) \(token) \(command.rawValue) \(seconds.map(String.init) ?? "")\(stamp > 0 ? " stamp=\(stamp)" : "")")
-    guard let frame = frames[pageID]?[token]?.frame ?? known[pageID]?[token]?.frame, let webView = host.webView(pageID), let script = command.script(token: token, seconds: seconds, stamp: stamp, leftAt: leftAt) else { return nil }
+    guard let frame = frames[pageID]?[token]?.frame ?? known[pageID]?[token]?.frame, let webView = host.webView(pageID), let script = command.script(token: token, seconds: seconds, stamp: stamp, leftAt: leftAt, fullscreen: fullscreen) else { return nil }
     return (webView, frame, script)
   }
 

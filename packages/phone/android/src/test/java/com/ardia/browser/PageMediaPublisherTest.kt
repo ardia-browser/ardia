@@ -26,6 +26,7 @@ class PageMediaPublisherTest {
                 val seek = org.json.JSONObject(bench.posted.last().third.removePrefix(PageMediaScript.PREFIX))
                 assertEquals("player", bench.posted.last().second)
                 assertEquals("frame123", seek.getString("token"))
+                assertEquals("fullscreen:seek", seek.getString("name"))
                 assertEquals(1, seek.getInt("stamp"))
                 assertEquals(42, seek.getInt("seconds"))
                 heard("""{"type":"media","token":"frame123","state":"none"}""")

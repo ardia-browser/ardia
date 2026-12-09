@@ -146,7 +146,7 @@ class PageMediaFrames<R : Any>(private val isTop: (R) -> Boolean = { false }) {
             .thenBy { isTop(it.reply) },
     )
 
-    fun order(command: String, seconds: Double?, playback: Int? = null, token: String? = null): Order<R>? {
+    fun order(command: String, seconds: Double?, playback: Int? = null, token: String? = null, fullscreen: Boolean = false): Order<R>? {
         val frame = (if (token.isNullOrEmpty()) best() else frames.values.firstOrNull { it.report.token == token }) ?: return null
         val report = frame.report
         val accepted = when (command) {
@@ -165,7 +165,7 @@ class PageMediaFrames<R : Any>(private val isTop: (R) -> Boolean = { false }) {
             "rate" -> rateHundredths(seconds)
             else -> null
         }
-        return order(frame.reply, frame.report.token, command, sentSeconds, stamp = playback?.takeIf { it > 0 })
+        return order(frame.reply, frame.report.token, if (fullscreen) "fullscreen:$command" else command, sentSeconds, stamp = playback?.takeIf { it > 0 })
     }
 
     fun refreshOrder(): Order<R>? = best()?.let { build(it, REFRESH_COMMAND, null) }

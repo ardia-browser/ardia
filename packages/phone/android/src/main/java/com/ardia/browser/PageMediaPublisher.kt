@@ -148,16 +148,16 @@ class PageMediaPublisher<R : Any>(
 
     private fun controlPayload(frame: PageMediaFrames.Frame<R>?): Map<String, Any?> = payload(pageId, isPrivate, control.view(frame)) + mapOf("controlSuppressed" to (control.soundSuppressed || control.suppressed(frame)), "resumeUntil" to control.resumeUntil, "controlUntil" to control.holdUntil, "controlPending" to control.playingPending)
 
-    fun command(name: String, seconds: Double?, playback: Int? = null, frame: String? = null): Boolean {
+    fun command(name: String, seconds: Double?, playback: Int? = null, frame: String? = null, fullscreen: Boolean = false): Boolean {
         invalidateControls()
-        val order = intake.frames.order(name, seconds, playback, frame) ?: return false
+        val order = intake.frames.order(name, seconds, playback, frame, fullscreen) ?: return false
         intake.answerExpected(clock() + ANSWER_WINDOW_MS)
         return post(order.reply, order.message)
     }
 
     fun fullscreenCommand(name: String, seconds: Double?): Boolean {
         val frame = intake.frames.best()?.takeIf { it.report.isFullscreen && it.report.hasVideo } ?: return false
-        return command(name, seconds, frame.report.playback, frame.report.token)
+        return command(name, seconds, frame.report.playback, frame.report.token, fullscreen = true)
     }
 
     fun videoClock(): VideoClock? {

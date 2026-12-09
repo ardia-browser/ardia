@@ -257,6 +257,7 @@ internal class FullscreenPlayer(
     }
 
     private fun refresh() {
+        view.visibility = if (activity.isInPictureInPictureMode) View.GONE else View.VISIBLE
         val now = playback.clock()
         if (now != null) {
             if (now.playing != state.playing) state.playing = now.playing

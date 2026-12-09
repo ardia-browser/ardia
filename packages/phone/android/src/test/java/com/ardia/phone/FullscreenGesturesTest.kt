@@ -1,6 +1,7 @@
 package com.ardia.phone
 
 import android.app.Activity
+import android.media.AudioManager
 import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
@@ -40,6 +41,42 @@ class FullscreenGesturesTest {
                 }
             }
             assertEquals("$first then $second", if (first == 800f && second == 800f) 1 else 0, skips.size)
+            gestures.release()
+        }
+    }
+
+    @Test
+    fun aSecondPointerCancelsSeekingAndLevelDragsUntilTheNextDown() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        for ((x, endX, endY) in listOf(Triple(500f, 700f, 500f), Triple(200f, 200f, 300f), Triple(800f, 800f, 300f))) {
+            val frame = FrameLayout(activity).apply { layout(0, 0, 1000, 1000) }
+            val seeks = mutableListOf<Double>()
+            val playback = object : FullscreenPlayback {
+                override fun clock() = VideoClock(10.0, 100.0, true)
+                override fun seek(seconds: Double): Boolean { seeks.add(seconds); return true }
+                override fun skip(seconds: Double) = true
+            }
+            val gestures = FullscreenGestures(activity, frame, playback)
+            fun send(action: Int, x: Float, y: Float) {
+                val event = MotionEvent.obtain(100, 200, action, x, y, 0)
+                gestures.handle(event)
+                event.recycle()
+            }
+            send(MotionEvent.ACTION_DOWN, x, 500f)
+            send(MotionEvent.ACTION_MOVE, endX, endY)
+            send(MotionEvent.ACTION_POINTER_DOWN, endX, endY)
+            val brightness = activity.window.attributes.screenBrightness
+            val audio = activity.getSystemService(AudioManager::class.java)
+            val volume = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+            send(MotionEvent.ACTION_MOVE, 50f, 50f)
+            send(MotionEvent.ACTION_UP, 50f, 50f)
+            assertTrue(seeks.isEmpty())
+            assertEquals(brightness, activity.window.attributes.screenBrightness, 0f)
+            assertEquals(volume, audio.getStreamVolume(AudioManager.STREAM_MUSIC))
+            send(MotionEvent.ACTION_DOWN, 500f, 500f)
+            send(MotionEvent.ACTION_MOVE, 700f, 500f)
+            send(MotionEvent.ACTION_UP, 700f, 500f)
+            assertEquals(30.0, seeks.single(), 0.001)
             gestures.release()
         }
     }

@@ -352,7 +352,7 @@ final class WebVideoGestures: NSObject, UIGestureRecognizerDelegate {
     guard let pageID, let media else { return }
     let target = seekTarget
     Task { @MainActor in
-      let sent = await media.command(pageID, PageMediaCommand.seek.rawValue, seconds: target)
+      let sent = await media.command(pageID, PageMediaCommand.seek.rawValue, seconds: target, fullscreen: true)
       if sent { media.videoAssistant("gesture", pageID: pageID) }
       WebMedia.trace("video gesture seek \(Int(target.rounded())) sent=\(sent)")
     }
@@ -371,7 +371,7 @@ final class WebVideoGestures: NSObject, UIGestureRecognizerDelegate {
     hud?.show(symbol: forward ? "goforward.\(skip)" : "gobackward.\(skip)", title: "\(skip)s", detail: nil, fraction: nil)
     lingerThenHide()
     Task { @MainActor in
-      let sent = await media.command(pageID, PageMediaCommand.skip.rawValue, seconds: Double(forward ? skip : -skip))
+      let sent = await media.command(pageID, PageMediaCommand.skip.rawValue, seconds: Double(forward ? skip : -skip), fullscreen: true)
       if sent { media.videoAssistant("gesture", pageID: pageID) }
       WebMedia.trace("video gesture skip \(forward ? "+" : "-")\(skip) sent=\(sent)")
     }

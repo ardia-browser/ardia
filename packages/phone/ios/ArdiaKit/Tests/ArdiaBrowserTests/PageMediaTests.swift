@@ -132,6 +132,15 @@ struct PageMediaCommandTests {
     #expect(PageMediaCommand.seek.script(token: "abc123def0", seconds: nil) == nil)
   }
 
+  @Test func fullscreenCommandsCarryThePlaybackAndDispatchScope() throws {
+    for command in [PageMediaCommand.play, .pause, .skip, .seek] {
+      let script = try #require(command.script(token: "abc123def0", seconds: 15, stamp: 7, clock: 900, fullscreen: true))
+      #expect(script.contains("\"fullscreen:\(command.rawValue)\", \(command == .skip || command == .seek ? 15 : 0), 7, 900)"))
+      #expect(command.script(token: "abc123def0", seconds: 15, fullscreen: true) == nil)
+    }
+    #expect(PageMediaCommand.next.script(token: "abc123def0", seconds: nil, stamp: 7, fullscreen: true) == nil)
+  }
+
   @Test func skipsOnlyByTheOfferedLengths() {
     #expect(PageMediaCommand.skipSeconds(15) == 15)
     #expect(PageMediaCommand.skipSeconds(-30) == -30)

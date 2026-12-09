@@ -1729,14 +1729,14 @@ impl AppCoordinator {
         let now = std::time::Instant::now();
         let state = self.store.snapshot();
         let chosen = self.state_tab(tab);
-        let off_space = chosen.as_ref().is_some_and(|chosen| {
+        let in_hidden_profile_strip = chosen.as_ref().is_some_and(|chosen| {
             state.window(window.as_str()).is_some_and(|w| {
-                state.tab(chosen.as_str()).is_some_and(|t| {
-                    t.window_id != w.id || t.profile_id != w.profile_id || t.live.peek
-                })
+                state
+                    .tab(chosen.as_str())
+                    .is_some_and(|t| t.profile_id != w.profile_id)
             })
         });
-        if off_space {
+        if in_hidden_profile_strip {
             let mut bridge = self.bridge.lock();
             let _ = bridge.strip_follow.take_inserted(tab, now);
             let _ = bridge.strip_follow.is_echo(&window, tab, now);

@@ -255,6 +255,7 @@ pub fn interrupt_now(window_key: &str) -> bool {
     with(window_key, |s| {
         let had = s.pointed.is_some() || s.shown.is_some() || s.leaving.is_some();
         s.pointed = None;
+        s.pressed = None;
         s.shown = None;
         s.leaving = None;
         s.fade = None;
@@ -662,6 +663,25 @@ mod tests {
         assert_eq!(s.entered(&tab("b"), true), Next::ShowNow);
         assert!(!s.show(None, false));
         assert_eq!(s.show_when_placed, Some(s.ticket));
+    }
+
+    #[test]
+    fn interrupting_clears_pressed_so_rehovering_the_same_chip_still_shows() {
+        let key = "strip-interrupt-pressed";
+        with(key, |s| {
+            ready(s, "a");
+            let Next::ShowAfter(ticket) = s.entered(&tab("a"), true) else {
+                panic!("waits")
+            };
+            assert!(s.show(Some(ticket), false));
+            s.pressed(&tab("a"));
+        });
+        assert!(interrupt_now(key));
+        with(key, |s| {
+            let _ = s.left(&tab("a"));
+            assert!(matches!(s.entered(&tab("a"), true), Next::ShowAfter(_)));
+        });
+        forget_window(key);
     }
 
     #[test]

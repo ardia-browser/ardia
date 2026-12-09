@@ -7,12 +7,13 @@ use crate::primitives::a11y::Accessible;
 use crate::scale::px;
 use ardia_state::tabs::Tab;
 use ardia_theme::layout::sidebar;
+use ardia_theme::motion::Spring;
 use ardia_theme::{
     DockFill, DockGlyph, DockRing, DockSelection, IconTheme, SelectionStyle, dock_selection,
 };
 use gpui::{
-    AnyElement, FontWeight, Hsla, IntoElement, MouseButton, ParentElement, SharedString, Styled,
-    div, prelude::*,
+    AnimationExt, AnyElement, FontWeight, Hsla, IntoElement, MouseButton, ParentElement,
+    SharedString, SpringAnimation, SpringConfig, Styled, div, prelude::*,
 };
 
 use ardia_state::settings::{MinimalismPinnedIcons, SelectedTopApp};
@@ -431,17 +432,27 @@ pub(crate) fn refresh_shown(tab: &Tab, shown: bool) -> Option<Msg> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+struct TileOptions<'a> {
+    folder: Option<(&'a TileFolder, &'a [Arc<Tab>])>,
+    folder_press: Option<folders::FolderPress>,
+    motion: Option<CellMotion>,
+    seat: Option<SplitSeat>,
+}
+
 fn tile(
     c: &Chrome,
     glass_group: u64,
     tab: &Arc<Tab>,
     width: f32,
     drops: &DropContext,
-    folder: Option<(&TileFolder, &[Arc<Tab>])>,
-    folder_press: Option<folders::FolderPress>,
-    seat: Option<SplitSeat>,
+    options: TileOptions<'_>,
 ) -> AnyElement {
+    let TileOptions {
+        folder,
+        folder_press,
+        motion,
+        seat,
+    } = options;
     let p = *c.p;
     let tokens = row_look::tokens_of(c);
     let quiet = row_look::quiet(c);
@@ -809,7 +820,7 @@ fn tile(
         })
         .on_drop(move |drag: &TabDrag, window, cx| drop_ctx.drop(drag, window, cx));
     let capture = crate::media::tab_badges::capture_frame(c, tab);
-    hover_card::attach(row, c, tab)
+    let element = hover_card::attach(row, c, tab)
         .when(
             crate::sidebar::tile_letters::open_tab(c.window.id.as_str()).as_ref() == Some(&tab.id),
             |this| {
@@ -835,8 +846,8 @@ fn tile(
             capture,
         ))
         .children(crate::live::views::tile_badge(c, tab))
-        .children(status(c, tab, capture))
-        .into_any_element()
+        .children(status(c, tab));
+    animate_cell(element, &cell_identity(&TileCell::Tab(tab.clone())), motion)
 }
 
 fn retired_backdrop_sweep(c: &Chrome) -> impl IntoElement {
@@ -895,7 +906,7 @@ fn joined_rows(
     columns: usize,
     width: f32,
     gap: f32,
-    mut element: impl FnMut(&GridSlot, Option<SplitSeat>) -> AnyElement,
+    mut element: impl FnMut(&GridSlot, Option<SplitSeat>, usize) -> AnyElement,
 ) -> Vec<AnyElement> {
     let splits: Vec<Option<ardia_state::SplitId>> = slots
         .iter()
@@ -917,7 +928,7 @@ fn joined_rows(
             .find(|run| run.start == at)
             .zip(splits[at].clone());
         let Some((run, split)) = joined_run else {
-            cells.push(element(&slots[at], None));
+            cells.push(element(&slots[at], None, at));
             at += 1;
             continue;
         };
@@ -944,6 +955,7 @@ fn joined_rows(
                     last: index + 1 == run.end,
                     open,
                 }),
+                index,
             ));
         }
         cells.push(pinned_split::split_frame(
@@ -965,6 +977,7 @@ fn joined_rows(
 
 fn gap_tile(width: f32) -> AnyElement {
     div()
+        .debug_selector(|| "pinned-gap".into())
         .flex_none()
         .w(px(width))
         .h(px(sidebar::pinned_tile_height()))
@@ -977,6 +990,7 @@ fn folder_tile(
     folder: &TileFolder,
     members: &[Arc<Tab>],
     width: f32,
+    motion: Option<CellMotion>,
 ) -> AnyElement {
     let p = *c.p;
     let drag_source = members.first().map(|lead| {
@@ -1013,7 +1027,7 @@ fn folder_tile(
     let lit = open || hovered;
     let hover_redraw = crate::window::panes::redraw_part();
     let hover_window = key.clone();
-    div()
+    let element = div()
         .id(SharedString::from(format!("folder-tile:{}", folder.id)))
         .a11y_button(folders::folder_label(folder))
         .aria_expanded(open)
@@ -1097,8 +1111,8 @@ fn folder_tile(
                 })
             },
         )
-        .child(folders::folder_mosaic(c, members, width))
-        .into_any_element()
+        .child(folders::folder_mosaic(c, members, width));
+    animate_cell(element, &format!("folder:{}", folder.id), motion)
 }
 
 fn cell_element(
@@ -1108,26 +1122,44 @@ fn cell_element(
     width: f32,
     drops: &DropContext,
     seat: Option<SplitSeat>,
+    motion: Option<CellMotion>,
 ) -> AnyElement {
     match cell {
-        TileCell::Tab(tab) => tile(c, glass_group, tab, width, drops, None, None, seat),
+        TileCell::Tab(tab) => tile(
+            c,
+            glass_group,
+            tab,
+            width,
+            drops,
+            TileOptions {
+                folder: None,
+                folder_press: None,
+                motion,
+                seat,
+            },
+        ),
         TileCell::Folder { folder, members } => match folders::shown_folder_tab(c, members) {
-            Some(tab) => div()
-                .relative()
-                .flex_none()
-                .child(tile(
-                    c,
-                    glass_group,
-                    &tab,
-                    width,
-                    drops,
-                    Some((folder, members)),
-                    Some(std::rc::Rc::new(folders::folder_press(c, folder))),
-                    None,
-                ))
-                .child(folders::folder_badge(c))
-                .into_any_element(),
-            None => folder_tile(c, glass_group, folder, members, width),
+            Some(tab) => {
+                let element = div()
+                    .relative()
+                    .flex_none()
+                    .child(tile(
+                        c,
+                        glass_group,
+                        &tab,
+                        width,
+                        drops,
+                        TileOptions {
+                            folder: Some((folder, members)),
+                            folder_press: Some(std::rc::Rc::new(folders::folder_press(c, folder))),
+                            motion: None,
+                            seat: None,
+                        },
+                    ))
+                    .child(folders::folder_badge(c));
+                animate_cell(element, &format!("folder:{}", folder.id), motion)
+            }
+            None => folder_tile(c, glass_group, folder, members, width, motion),
         },
     }
 }
@@ -1202,6 +1234,92 @@ pub fn cell_head(cell: &TileCell) -> Option<&TabId> {
 }
 
 type FolderableKey = (usize, usize, String);
+
+#[derive(Clone, Copy)]
+pub(crate) struct CellMotion {
+    pub(crate) from_x: f32,
+    pub(crate) from_y: f32,
+    pub(crate) to_x: f32,
+    pub(crate) to_y: f32,
+}
+
+fn animate_cell<E>(element: E, identity: &str, motion: Option<CellMotion>) -> AnyElement
+where
+    E: AnimationExt + IntoElement + Styled + 'static,
+{
+    let Some(motion) = motion else {
+        return element.into_any_element();
+    };
+    let spring = || {
+        SpringConfig::new(
+            Spring::REORDER.stiffness() as f32,
+            Spring::REORDER.damping() as f32,
+            1.0,
+        )
+    };
+    element
+        .with_spring(
+            format!("pinned-cell-x:{identity}"),
+            SpringAnimation::new(spring())
+                .to(px(motion.to_x))
+                .from(px(motion.from_x)),
+            move |this, value| this.left(px(f32::from(value)) - px(motion.to_x)),
+        )
+        .with_spring(
+            format!("pinned-cell-y:{identity}"),
+            SpringAnimation::new(spring())
+                .to(px(motion.to_y))
+                .from(px(motion.from_y)),
+            move |this, value| {
+                this.map_element(move |element| element.top(px(f32::from(value)) - px(motion.to_y)))
+            },
+        )
+        .into_any_element()
+}
+
+fn same_cell(a: &TileCell, b: &TileCell) -> bool {
+    match (a, b) {
+        (TileCell::Tab(a), TileCell::Tab(b)) => a.id == b.id,
+        (TileCell::Folder { folder: a, .. }, TileCell::Folder { folder: b, .. }) => a.id == b.id,
+        _ => false,
+    }
+}
+
+fn cell_identity(cell: &TileCell) -> String {
+    match cell {
+        TileCell::Tab(tab) => format!("tab:{}", tab.id.as_str()),
+        TileCell::Folder { folder, .. } => format!("folder:{}", folder.id),
+    }
+}
+
+pub(crate) fn cell_motion(
+    all: &[TileCell],
+    cell: &TileCell,
+    target: usize,
+    columns: usize,
+    width: f32,
+) -> Option<CellMotion> {
+    let source = all
+        .iter()
+        .position(|candidate| same_cell(candidate, cell))?;
+    let gap = sidebar::PINNED_TILE_GAP;
+    let pitch_x = width + gap;
+    let pitch_y = sidebar::pinned_tile_height() + gap;
+    let position = |slot: usize| {
+        (
+            (slot % columns) as f32 * pitch_x,
+            (slot / columns) as f32 * pitch_y,
+        )
+    };
+    let (from_x, from_y) = position(source);
+    let (to_x, to_y) = position(target);
+    Some(CellMotion {
+        from_x,
+        from_y,
+        to_x,
+        to_y,
+    })
+}
 
 thread_local! {
     static FOLDERABLE: std::cell::RefCell<Option<(FolderableKey, std::rc::Rc<std::collections::HashSet<TabId>>)>> =
@@ -1320,6 +1438,7 @@ pub fn pinned_grid(
         can_folder,
         current: drops.current,
         place,
+        redraw: crate::window::panes::redraw_part(),
     };
     let drop_ctx = drops.clone();
     if cells.is_empty() && gap_at.is_none() {
@@ -1331,12 +1450,14 @@ pub fn pinned_grid(
             .child(drag::pin_slot_zone(c))
             .into_any_element();
     }
+    let tile_cells_moving = drag_motion::tile_cells_moving(c.window.id.as_str());
+    let animate = dragged_tile.is_some() || dragged_folder.is_some() || tile_cells_moving;
     let mut slots: Vec<GridSlot> = cells.iter().copied().map(GridSlot::Cell).collect();
     if let Some(at) = gap_at {
         slots.insert(at, GridSlot::Gap);
     }
     let window = c.window.id.as_str();
-    let rows = joined_rows(c, glass_group, &slots, columns, width, gap, |slot, seat| {
+    let rows = joined_rows(c, glass_group, &slots, columns, width, gap, |slot, seat, slot_index| {
         let GridSlot::Cell(cell) = slot else {
             return gap_tile(width);
         };
@@ -1394,6 +1515,9 @@ pub fn pinned_grid(
             ^ seat_bits.rotate_left(31);
         let cell_owned = (*cell).clone();
         let drops_owned = drops.clone();
+        let motion = animate
+            .then(|| cell_motion(&all, cell, slot_index, columns, width))
+            .flatten();
         let tile_key = SharedString::from(format!("tile:{}", cell_owned.key()));
         let element = div()
             .flex_none()
@@ -1404,10 +1528,10 @@ pub fn pinned_grid(
                 tile_key,
                 tile_deps,
                 tile_live,
-                move |c| cell_element(c, glass_group, &cell_owned, width, &drops_owned, seat),
+                move |c| cell_element(c, glass_group, &cell_owned, width, &drops_owned, seat, motion),
             ))
             .into_any_element();
-        match ring {
+        let element = match ring {
             Some((head, shown)) => div()
                 .relative()
                 .flex_none()
@@ -1415,7 +1539,8 @@ pub fn pinned_grid(
                 .child(element)
                 .into_any_element(),
             None => element,
-        }
+        };
+        animate_cell(element, &cell_identity(cell), motion)
     });
     let resting = target.clone().aim_resting();
     div()
@@ -1431,7 +1556,7 @@ pub fn pinned_grid(
         .child(retired_backdrop_sweep(c))
         .on_drop(move |drag: &TabDrag, window, cx| drop_ctx.drop(drag, window, cx))
         .children(rows)
-        .when(rings_moving, |this| {
+        .when(rings_moving || tile_cells_moving, |this| {
             this.child(crate::sidebar::tab_row::frame_pump())
         })
         .into_any_element()

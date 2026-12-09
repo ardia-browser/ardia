@@ -825,6 +825,62 @@ mod mac {
         }
     }
 
+    fn film_top_apps_rearranging() {
+        let mut tabs = Vec::new();
+        let mut shot = Shot::open(|host, window| {
+            host.dispatch(Action::UpdateSettings {
+                patch: SettingsPatch::new()
+                    .set("newTabPosition", "nextToCurrent")
+                    .set("appearance", "dark")
+                    .set("addressBar", "sidebar"),
+                from_sync: false,
+            });
+            tabs = ["alpha", "bravo", "charlie", "delta", "echo"]
+                .into_iter()
+                .filter_map(|name| {
+                    let tab = host
+                        .store()
+                        .dispatch(Action::NewTab {
+                            window: window.clone(),
+                            tab: NewTab {
+                                url: Some(format!("https://{name}.example/")),
+                                ..NewTab::default()
+                            },
+                        })
+                        .expect("a new tab")
+                        .tab?;
+                    host.dispatch(Action::UpdatePage {
+                        tab: tab.clone(),
+                        update: ardia_state::actions::PageUpdate {
+                            title: Some(name.to_owned()),
+                            ..Default::default()
+                        },
+                    });
+                    Some(tab)
+                })
+                .collect();
+        });
+        for tab in &tabs[..4] {
+            shot.act(Action::SetPin {
+                tab: tab.clone(),
+                pin: Some(ardia_state::model::TabPin::TILE),
+            });
+        }
+        shot.act(Action::ActivateTab {
+            tab: tabs[4].clone(),
+        });
+        let from = tile_centre(&mut shot, &tabs[0]);
+        let last = tile_centre(&mut shot, &tabs[3]);
+        let target = nudge(last, 24.0, 0.0);
+        let lifted = nudge(from, 0.0, -12.0);
+        let mut steps = vec![Step::Down(from), Step::Move(lifted)];
+        steps.extend(path(lifted, target, 8));
+        steps.push(Step::Wait(18));
+        steps.push(Step::Up(target));
+        steps.push(Step::Wait(18));
+        drive(&mut shot, "top-app-reorder-motion", steps, 240, 420);
+    }
+
     fn shoot_grouping_across_a_nested_group() {
         let mut shot = Shot::open(|host, window| {
             let tabs = titled_tabs(host, window, 4);
@@ -1685,6 +1741,7 @@ mod mac {
                 "top-app-sidebar-split",
                 film_a_top_app_held_on_a_sidebar_tab,
             ),
+            ("top-app-reorder-motion", film_top_apps_rearranging),
             ("nested-group", shoot_grouping_across_a_nested_group),
             (
                 "selected-row-dark-green",

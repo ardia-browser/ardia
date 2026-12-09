@@ -6,6 +6,14 @@ use gpui::{Bounds, MouseButton, Pixels, Point, TestAppContext, VisualTestContext
 
 use super::support::Browser;
 
+struct SteppedMotionClock;
+
+impl Drop for SteppedMotionClock {
+    fn drop(&mut self) {
+        crate::sidebar::motion_clock::run_freely();
+    }
+}
+
 fn selector(prefix: &str, tab: &TabId) -> &'static str {
     Box::leak(format!("{prefix}:{}", tab.as_str()).into_boxed_str())
 }
@@ -296,6 +304,119 @@ fn a_row_dropped_between_two_tiles_lands_between_them(cx: &mut TestAppContext) {
         tiles(&browser),
         vec![pinned[0].clone(), tab, pinned[1].clone()]
     );
+}
+
+#[gpui::test]
+fn top_apps_slide_between_slots_while_a_tile_is_rearranged(cx: &mut TestAppContext) {
+    crate::sidebar::motion_clock::step_by_hand();
+    let _motion_clock = SteppedMotionClock;
+    let browser = Browser::open(cx);
+    let pinned = docked(
+        &browser,
+        cx,
+        &[
+            "https://one.test/",
+            "https://two.test/",
+            "https://three.test/",
+        ],
+    );
+    let first = bounds_of(&browser, cx, "tile", &pinned[0]);
+    let second_before = bounds_of(&browser, cx, "tile", &pinned[1]);
+    let last = bounds_of(&browser, cx, "tile", &pinned[2]);
+    let target = point(last.right() - px(3.), last.center().y);
+    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    press_and_lift(&mut visual, first.center());
+    let home_gap = visual.debug_bounds("pinned-gap");
+    hover(&mut visual, target);
+    assert_eq!(
+        crate::sidebar::drag::with_drag(browser.window.as_str(), |s| s.spot.clone()),
+        Some(crate::sidebar::drag::DropSpot::Tile(3))
+    );
+    let target_gap = visual
+        .debug_bounds("pinned-gap")
+        .expect("the drag target moves the gap to the requested slot");
+    assert_ne!(
+        Some(target_gap.origin),
+        home_gap.map(|bounds| bounds.origin),
+        "the pinned grid rebuilds when the target slot changes"
+    );
+    crate::sidebar::motion_clock::advance(Duration::from_millis(20));
+    visual.executor().advance_clock(Duration::from_millis(20));
+    visual.update(|window, cx| {
+        window.simulate_next_frame(cx);
+    });
+    visual.run_until_parked();
+    let second_mid = visual
+        .debug_bounds(selector("tile", &pinned[1]))
+        .expect("the second tile remains visible while it moves");
+    assert!(
+        second_mid.origin.x < second_before.origin.x && second_mid.origin.x > first.origin.x,
+        "the second tile slides toward the lifted tile's home: before={:?}, mid={:?}",
+        second_before.origin,
+        second_mid.origin
+    );
+    let active_drag = crate::sidebar::drag::with_drag(browser.window.as_str(), |s| {
+        (s.dragging.clone(), s.kind, s.lifted)
+    });
+    assert_eq!(
+        active_drag,
+        (
+            Some(pinned[0].clone()),
+            Some(crate::sidebar::drag::DragKind::Tile),
+            true
+        ),
+        "the lifted source tile should drive the reorder layout"
+    );
+    let state = browser.state();
+    let all_tabs: Vec<_> = pinned
+        .iter()
+        .filter_map(|id| state.tab(id.as_str()).cloned())
+        .collect();
+    let cells = crate::sidebar::folders::tile_cells(&all_tabs);
+    let (columns, width) = crate::sidebar::pinned_grid::pin_grid(3, 120.0, false);
+    let motion = crate::sidebar::pinned_grid::cell_motion(&cells, &cells[1], 0, columns, width)
+        .expect("the second tile moves into the lifted tile's home slot");
+    assert!(
+        motion.from_x > motion.to_x,
+        "the second tile's spring moves from the second slot to the home slot: from={} to={}",
+        motion.from_x,
+        motion.to_x
+    );
+    release(&mut visual, target);
+    let second_after_release = visual
+        .debug_bounds(selector("tile", &pinned[1]))
+        .expect("the second tile remains visible after release");
+    assert!(
+        second_after_release.origin.x > first.origin.x,
+        "the second tile keeps its spring after release: release={:?}, target={:?}",
+        second_after_release.origin,
+        first.origin
+    );
+    crate::sidebar::motion_clock::advance(Duration::from_millis(100));
+    visual.executor().advance_clock(Duration::from_millis(100));
+    visual.update(|window, cx| {
+        window.simulate_next_frame(cx);
+    });
+    visual.run_until_parked();
+    let second_later = visual
+        .debug_bounds(selector("tile", &pinned[1]))
+        .expect("the second tile remains visible as it settles");
+    assert!(
+        second_later.origin.x < second_after_release.origin.x,
+        "the second tile continues toward its committed slot after release: release={:?}, later={:?}",
+        second_after_release.origin,
+        second_later.origin
+    );
+    crate::sidebar::motion_clock::advance(Duration::from_millis(800));
+    visual.executor().advance_clock(Duration::from_millis(800));
+    visual.update(|window, cx| {
+        window.simulate_next_frame(cx);
+    });
+    visual.run_until_parked();
+    let second_settled = visual
+        .debug_bounds(selector("tile", &pinned[1]))
+        .expect("the second tile remains visible after it settles");
+    assert_eq!(second_settled.origin, first.origin);
 }
 
 #[gpui::test]

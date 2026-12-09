@@ -527,9 +527,8 @@ fn click(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
             Ok(answer) => {
                 if let Some(coordinator) = weak.upgrade() {
                     if answer.get("clicked") == Some(&Value::Bool(true)) {
-                        if let Some(point) = reply_point(&answer).or(fallback_point) {
-                            coordinator.note_agent_input(connection, tab.clone(), Some(point));
-                        }
+                        let point = reply_point(&answer).or(fallback_point);
+                        coordinator.note_agent_input(connection, tab.clone(), point);
                     } else {
                         coordinator.clear_agent_input(connection, &tab, stamp);
                     }
@@ -1321,14 +1320,9 @@ fn input(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
         }
         let acked = reply.get("acked") == Some(&Value::Bool(true));
         let sent = reply.get("sent") == Some(&Value::Bool(true));
-        if acked || sent {
-            if let Some(point) = point
-                && let Some(coordinator) = weak.upgrade()
-            {
-                coordinator.note_agent_input(connection, tab.clone(), Some(point));
-            }
-        } else {
-            clear();
+        if let Some(coordinator) = weak.upgrade() {
+            let drawn = point.filter(|_| acked || sent);
+            coordinator.note_agent_input(connection, tab.clone(), drawn);
         }
         count(&consent, input_field(&action));
         if !(acked || sent) {

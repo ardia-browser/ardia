@@ -46,8 +46,8 @@ pub const CURSOR_FOR: std::time::Duration = std::time::Duration::from_secs(2);
 #[derive(Clone, Debug)]
 pub struct AgentInput {
     pub connection: u64,
-    pub at: std::time::Instant,
-    pub point: Option<(i32, i32)>,
+    pub at: Option<std::time::Instant>,
+    pub point: Option<((i32, i32), std::time::Instant)>,
 }
 
 #[derive(Default)]
@@ -137,8 +137,26 @@ impl HandoffBook {
         true
     }
 
-    pub fn note_input(&mut self, tab: TabId, input: AgentInput) {
-        self.inputs.insert(tab, input);
+    pub fn note_input(
+        &mut self,
+        tab: TabId,
+        connection: u64,
+        at: std::time::Instant,
+        point: Option<(i32, i32)>,
+    ) {
+        let kept = self
+            .inputs
+            .get(&tab)
+            .filter(|input| input.connection == connection)
+            .and_then(|input| input.point);
+        self.inputs.insert(
+            tab,
+            AgentInput {
+                connection,
+                at: Some(at),
+                point: point.map(|point| (point, at)).or(kept),
+            },
+        );
     }
 
     pub fn input(&self, tab: &TabId) -> Option<&AgentInput> {
@@ -146,16 +164,17 @@ impl HandoffBook {
     }
 
     pub fn clear_input(&mut self, connection: u64, tab: &TabId, at: std::time::Instant) -> bool {
-        if self
-            .inputs
-            .get(tab)
-            .is_some_and(|input| input.connection == connection && input.at == at)
-        {
-            self.inputs.remove(tab);
-            true
-        } else {
-            false
+        let Some(input) = self.inputs.get_mut(tab) else {
+            return false;
+        };
+        if input.connection != connection || input.at != Some(at) {
+            return false;
         }
+        input.at = None;
+        if input.point.is_none() {
+            self.inputs.remove(tab);
+        }
+        true
     }
 
     pub fn forget_inputs_of(&mut self, connection: u64) -> bool {
@@ -219,7 +238,8 @@ impl AppCoordinator {
             let echo = bridge
                 .handoffs
                 .input(tab)
-                .is_some_and(|input| now.saturating_duration_since(input.at) < AGENT_ECHO);
+                .and_then(|input| input.at)
+                .is_some_and(|at| now.saturating_duration_since(at) < AGENT_ECHO);
             !echo && bridge.handoffs.collapse(tab, None)
         };
         if collapsed {
@@ -235,14 +255,10 @@ impl AppCoordinator {
         point: Option<(i32, i32)>,
     ) -> std::time::Instant {
         let at = self.clock_now();
-        self.bridge.lock().handoffs.note_input(
-            tab,
-            AgentInput {
-                connection,
-                at,
-                point,
-            },
-        );
+        self.bridge
+            .lock()
+            .handoffs
+            .note_input(tab, connection, at, point);
         if point.is_none() {
             return at;
         }
@@ -274,8 +290,9 @@ impl AppCoordinator {
             .lock()
             .handoffs
             .input(tab)
-            .filter(|input| now.saturating_duration_since(input.at) < CURSOR_FOR)
             .and_then(|input| input.point)
+            .filter(|(_, at)| now.saturating_duration_since(*at) < CURSOR_FOR)
+            .map(|(point, _)| point)
     }
 
     pub(crate) fn forget_agent_inputs(&self, connection: u64) {
@@ -504,19 +521,45 @@ mod tests {
         let mut book = HandoffBook::default();
         let at = std::time::Instant::now();
         for (tab, connection) in [("a", 1), ("b", 2)] {
-            book.note_input(
-                TabId::new(tab),
-                AgentInput {
-                    connection,
-                    at,
-                    point: Some((1, 2)),
-                },
-            );
+            book.note_input(TabId::new(tab), connection, at, Some((1, 2)));
         }
         assert!(book.forget_inputs_of(1));
         assert!(!book.forget_inputs_of(1));
         assert!(book.input(&TabId::new("a")).is_none());
         assert!(book.input(&TabId::new("b")).is_some());
+    }
+
+    #[test]
+    fn a_later_input_keeps_the_last_point_and_a_refused_one_drops_only_its_echo() {
+        let mut book = HandoffBook::default();
+        let tab = TabId::new("a");
+        let clicked = std::time::Instant::now();
+        book.note_input(tab.clone(), 1, clicked, Some((5, 6)));
+        let typed = clicked + std::time::Duration::from_millis(300);
+        book.note_input(tab.clone(), 1, typed, None);
+        let input = book.input(&tab).expect("an input");
+        assert_eq!(input.at, Some(typed));
+        assert_eq!(
+            input.point,
+            Some(((5, 6), clicked)),
+            "typing keeps the click's dot and its own time"
+        );
+        assert!(
+            !book.clear_input(1, &tab, clicked),
+            "an older stamp clears nothing"
+        );
+        assert!(book.clear_input(1, &tab, typed));
+        let input = book.input(&tab).expect("the dot stays");
+        assert_eq!(input.at, None, "a refused input is no echo");
+        assert_eq!(input.point, Some(((5, 6), clicked)));
+        book.note_input(tab.clone(), 2, typed, None);
+        assert_eq!(
+            book.input(&tab).and_then(|input| input.point),
+            None,
+            "another connection's dot isn't kept"
+        );
+        assert!(book.clear_input(2, &tab, typed));
+        assert!(book.input(&tab).is_none());
     }
 
     #[test]

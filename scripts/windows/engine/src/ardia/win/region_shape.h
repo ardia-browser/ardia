@@ -59,6 +59,65 @@ inline std::vector<Row> RoundedRows(int left,
   return rows;
 }
 
+struct Cut {
+  int left = 0;
+  int top = 0;
+  int right = 0;
+  int bottom = 0;
+  int radius = 0;
+};
+
+template <typename Gdi>
+auto RoundedRegion(Gdi& gdi,
+                   int left,
+                   int top,
+                   int right,
+                   int bottom,
+                   int radius) {
+  const std::vector<Row> rows = RoundedRows(left, top, right, bottom, radius);
+  if (rows.empty()) {
+    return gdi.Empty();
+  }
+  return gdi.FromRows(left, top, right, bottom, rows);
+}
+
+template <typename Gdi>
+[[nodiscard]] bool Apply(Gdi& gdi,
+                         int width,
+                         int height,
+                         int radius,
+                         const std::vector<Cut>& cuts) {
+  if (radius <= 0 && cuts.empty()) {
+    return gdi.Clear();
+  }
+  auto leave_whole = [&gdi](auto region) {
+    if (region) {
+      gdi.Discard(region);
+    }
+    gdi.Clear();
+    return false;
+  };
+  auto region = RoundedRegion(gdi, 0, 0, width, height, radius);
+  if (!region) {
+    return leave_whole(region);
+  }
+  for (const Cut& cut : cuts) {
+    auto hole = RoundedRegion(gdi, cut.left, cut.top, cut.right, cut.bottom,
+                              cut.radius);
+    const bool cut_out = hole && gdi.Subtract(region, hole);
+    if (hole) {
+      gdi.Discard(hole);
+    }
+    if (!cut_out) {
+      return leave_whole(region);
+    }
+  }
+  if (!gdi.Set(region)) {
+    return leave_whole(region);
+  }
+  return true;
+}
+
 }
 
 #endif

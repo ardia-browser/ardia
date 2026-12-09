@@ -400,7 +400,7 @@ pub fn pinned_area(scope: Option<&ScopeState>) -> ViewPinned {
             match anchor_of(&g.key) {
                 Some(None) => placed_after.entry(None).or_default().push(g),
                 Some(Some(a)) if row_keys.contains(&a) => {
-                    placed_after.entry(Some(a)).or_default().push(g)
+                    placed_after.entry(Some(a)).or_default().push(g);
                 }
                 _ => last.push(g),
             }

@@ -123,7 +123,13 @@ pub fn day_of(at: Millis) -> String {
     let day = doy - (153 * mp + 2) / 5 + 1;
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = yoe + era * 400 + i64::from(month <= 2);
-    format!("{year:04}{month:02}{day:02}")
+    let iso = if (0..=9999).contains(&year) {
+        format!("{year:04}-{month:02}-{day:02}")
+    } else {
+        let sign = if year < 0 { '-' } else { '+' };
+        format!("{sign}{:06}-{month:02}-{day:02}", year.unsigned_abs())
+    };
+    iso.chars().take(10).filter(|c| *c != '-').collect()
 }
 
 fn ghost_keys(prefix: &str, ghosts: &[String]) -> HashSet<String> {

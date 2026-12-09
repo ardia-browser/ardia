@@ -20,9 +20,44 @@ pub fn vectors() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/vectors")
 }
 
+pub const LONE_SURROGATE: &str = "<lone surrogate>";
+
+fn surrogate_at(text: &str, at: usize) -> Option<u16> {
+    let digits = text.get(at + 2..at + 6)?;
+    (text.get(at..at + 2) == Some("\\u"))
+        .then(|| u16::from_str_radix(digits, 16).ok())
+        .flatten()
+        .filter(|u| (0xd800..0xe000).contains(u))
+}
+
+fn without_lone_surrogates(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    let mut escaped = false;
+    while at < text.len() {
+        if !escaped && let Some(unit) = surrogate_at(text, at) {
+            let paired =
+                unit < 0xdc00 && surrogate_at(text, at + 6).is_some_and(|low| low >= 0xdc00);
+            if paired {
+                out.push_str(&text[at..at + 12]);
+                at += 12;
+            } else {
+                out.push_str(LONE_SURROGATE);
+                at += 6;
+            }
+            continue;
+        }
+        let c = text[at..].chars().next().unwrap();
+        escaped = !escaped && c == '\\';
+        out.push(c);
+        at += c.len_utf8();
+    }
+    out
+}
+
 pub fn load(path: &str) -> Value {
     let text = std::fs::read_to_string(vectors().join(path)).unwrap();
-    serde_json::from_str(&text).unwrap()
+    serde_json::from_str(&without_lone_surrogates(&text)).unwrap()
 }
 
 pub fn difference(a: &Value, b: &Value, path: &str) -> Option<String> {

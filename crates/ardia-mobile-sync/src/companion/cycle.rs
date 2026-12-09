@@ -260,6 +260,10 @@ fn prune_queued_logins(c: &mut CompanionState, work: &Shared, now: f64) {
     });
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "mirrors the TypeScript cycle step by step"
+)]
 fn scopes_run(
     c: &mut CompanionState,
     work: &Shared,

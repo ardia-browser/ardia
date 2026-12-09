@@ -36,7 +36,7 @@ const checking = args.includes("--check");
 Date.now = () => START;
 
 const files = new Map();
-const put = (path, data) => files.set(path, typeof data === "string" ? data : `${JSON.stringify(data)}\n`);
+const put = (path, data) => files.set(path, typeof data === "string" || Buffer.isBuffer(data) ? data : `${JSON.stringify(data)}\n`);
 
 function cryptoVectors() {
   const inputs = JSON.parse(readFileSync(join(syncFixtures, "inputs.json"), "utf8"));

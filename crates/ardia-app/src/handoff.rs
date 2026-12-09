@@ -313,10 +313,10 @@ impl AppCoordinator {
         if self.config.background {
             return;
         }
-        let notifier = self.web_notifier();
-        if notifier.app_active() && self.focused_window().as_ref() == Some(window) {
+        if self.person_sees(window) {
             return;
         }
+        let notifier = self.web_notifier();
         let weak = self.weak();
         let tab = tab.clone();
         let window = window.clone();
@@ -333,8 +333,16 @@ impl AppCoordinator {
         }));
     }
 
+    fn person_sees(&self, window: &ardia_state::WindowId) -> bool {
+        if cfg!(target_os = "macos") {
+            self.web_notifier().app_active() && self.focused_window().as_ref() == Some(window)
+        } else {
+            self.platform_focus_window().as_ref() == Some(window)
+        }
+    }
+
     fn post_handoff_notice(&self, tab: &TabId, window: &ardia_state::WindowId, id: &str) {
-        if self.web_notifier().app_active() && self.focused_window().as_ref() == Some(window) {
+        if self.person_sees(window) {
             return;
         }
         let Some(card) = self

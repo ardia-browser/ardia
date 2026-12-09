@@ -773,10 +773,14 @@ impl MacWindowState {
         }
     }
 
-    fn glass_appearance(&self) -> Option<gpui::BackdropAppearance> {
-        self.backdrop_spec
+    fn glass_appearance(&self) -> gpui::BackdropAppearance {
+        let chosen = self
+            .backdrop_spec
             .filter(|_| self.background_appearance == WindowBackgroundAppearance::LiquidGlass)
-            .map(|spec| spec.appearance)
+            .map(|spec| spec.appearance);
+        liquid_glass::pinned_side(chosen, || {
+            liquid_glass::window_side(unsafe { &*self.native_window })
+        })
     }
 
     fn back_layers(&self) -> Vec<*const NSView> {

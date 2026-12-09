@@ -32,6 +32,7 @@ writeFileSync(join(repo, "scripts", "agent", "pick-host"), `#!/bin/bash\necho "$
 chmodSync(join(repo, "scripts", "agent", "pick-host"), 0o755);
 mkdirSync(join(repo, "scripts", "lib"), { recursive: true });
 copyFileSync(join(here, "..", "lib", "current-copy.sh"), join(repo, "scripts", "lib", "current-copy.sh"));
+copyFileSync(join(here, "..", "lib", "runtime-shaders.sh"), join(repo, "scripts", "lib", "runtime-shaders.sh"));
 writeFileSync(join(repo, "Cargo.toml"), "[workspace]\n");
 writeFileSync(join(repo, ".gitignore"), "/target\n");
 writeFileSync(join(repo, "crates", "ardia-ui", "Cargo.toml"), "[package]\n");
@@ -704,4 +705,176 @@ test("--runner macos still runs in a free slot here", { skip: !canLock && "needs
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /RAN_HERE/);
   assert.equal(dispatch, undefined);
+});
+
+for (const runner of ["windows", "windows-arm"]) {
+  test(`--runner ${runner} goes to CI even with a free slot here, and dispatches that runner`, () => {
+    const { result, dispatch } = dispatchOf(["--runner", runner, "--", "bash", "-c", "echo RAN_HERE"]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stderr, new RegExp(`--runner ${runner}; sending it to CI`));
+    assert.doesNotMatch(result.stdout, /RAN_HERE/, "a Mac slot never runs a Windows command");
+    assert.ok(dispatch, "the Agent check workflow is dispatched");
+    assert.match(dispatch, new RegExp(`inputs\\[runner\\]=${runner} `));
+    assert.match(dispatch, /-f ref=main/);
+  });
+
+  test(`--runner ${runner} with --ci dispatches that runner`, () => {
+    const { result, dispatch } = dispatchOf(["--ci", "--runner", runner, "--", "true"]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(dispatch, new RegExp(`inputs\\[runner\\]=${runner} `));
+  });
+
+  test(`--runner ${runner} refuses --local, which can't run Windows here`, () => {
+    const { result, dispatch } = dispatchOf(["--local", "--runner", runner, "--", "echo", "RAN_HERE"]);
+    assert.equal(result.status, 64, result.stderr);
+    assert.match(result.stderr, new RegExp(`--runner ${runner} runs only on CI, so it can't take --local`));
+    assert.doesNotMatch(result.stdout, /RAN_HERE/);
+    assert.equal(dispatch, undefined);
+  });
+
+  test(`--runner ${runner} without a gh sign-in stops with 75 instead of running on this Mac`, () => {
+    const { result, dispatch } = dispatchOf(["--wait", "1", "--runner", runner, "--", "echo", "RAN_HERE"], { FAKE_GH_SIGNED_IN: "" });
+    assert.equal(result.status, 75, result.stderr);
+    assert.match(result.stderr, /gh isn't signed in here, so CI can't take it/);
+    assert.doesNotMatch(result.stdout, /RAN_HERE/);
+    assert.equal(dispatch, undefined);
+  });
+}
+
+test("a passing Windows gpui-checks run isn't recorded for the push guard; a macos one still is", () => {
+  const record = join(git("rev-parse", "--path-format=absolute", "--git-dir"), "gpui-checks-ci");
+  const recorded = () => (existsSync(record) ? readFileSync(record, "utf8") : "");
+  for (const runner of ["windows", "windows-arm"]) {
+    const before = recorded();
+    const { result, dispatch } = dispatchOf(["--runner", runner, "--", "scripts/gpui-checks.sh", "--crates", "ardia-ui", "fmt", "clippy"]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(dispatch, new RegExp(`inputs\\[runner\\]=${runner} `));
+    assert.match(result.stderr, new RegExp(`a --runner ${runner} run isn't recorded for the push guard`));
+    assert.equal(recorded(), before, `${runner} adds nothing to gpui-checks-ci`);
+  }
+  const before = recorded();
+  const mac = dispatchOf(["--ci", "--", "scripts/gpui-checks.sh", "--crates", "ardia-ui", "fmt", "clippy"]);
+  assert.equal(mac.result.status, 0, mac.result.stderr);
+  assert.match(recorded().slice(before.length), /^run 5150/m);
+});
+
+test("--runner keeps macos as the default and ubuntu as a choice", () => {
+  const byDefault = dispatchOf(["--ci", "--", "true"]);
+  assert.equal(byDefault.result.status, 0, byDefault.result.stderr);
+  assert.match(byDefault.dispatch, /inputs\[runner\]=macos /);
+  const ubuntu = dispatchOf(["--ci", "--runner", "ubuntu", "--", "true"]);
+  assert.equal(ubuntu.result.status, 0, ubuntu.result.stderr);
+  assert.match(ubuntu.dispatch, /inputs\[runner\]=ubuntu /);
+});
+
+test("an unknown --runner is refused before anything is pushed or dispatched", () => {
+  for (const runner of ["win", "windows-x64", "Windows", "windows-latest", "windows-11-arm", ""]) {
+    const { result, dispatch } = dispatchOf(["--ci", "--runner", runner, "--", "true"]);
+    assert.equal(result.status, 64, `${JSON.stringify(runner)}: ${result.stderr}`);
+    assert.match(result.stderr, /--runner is macos, ubuntu, windows or windows-arm/, JSON.stringify(runner));
+    assert.equal(dispatch, undefined, JSON.stringify(runner));
+  }
+});
+
+test("--help names every runner", () => {
+  const result = spawnSync(runScript, ["--help"], { cwd: repo, env: env(), encoding: "utf8", timeout: 10_000 });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /--runner macos\|ubuntu\|windows\|windows-arm/);
+  assert.match(result.stdout, /windows-latest \(x64\) or windows-11-arm \(Arm64\)/);
+  assert.match(result.stdout, /--artifact target\/captures -- bash -c/);
+  assert.match(result.stdout, /GPUI_ATTACHED_CAPTURE_DIR="\$\(cygpath -w "\$PWD\/target\/captures"\)" scripts\/gpui-checks\.sh attached/);
+});
+
+const workflowText = readFileSync(join(here, "..", "..", ".github", "workflows", "agent-check.yml"), "utf8");
+const workflowSteps = workflowText.split(/\n(?=      - )/);
+const stepWith = (pattern) => {
+  const found = workflowSteps.filter((step) => pattern.test(step));
+  assert.equal(found.length, 1, `exactly one Agent check step matches ${pattern}`);
+  return found[0];
+};
+
+test("the Agent check workflow offers exactly the runners scripts/agent/run accepts", () => {
+  const options = workflowText.match(/^        options: \[([^\]]*)\]$/m)[1].split(",").map((name) => name.trim());
+  const accepted = readFileSync(runScript, "utf8").match(/^  \*\) say "--runner is ([^"]+)"/m)[1].replace(" or ", ", ").split(", ");
+  assert.deepEqual(options.toSorted(), accepted.toSorted());
+  assert.deepEqual(options, ["macos", "ubuntu", "windows", "windows-arm"]);
+});
+
+test("the Agent check workflow maps windows to windows-latest and windows-arm to windows-11-arm", () => {
+  const runsOn = workflowText.match(/^  run:\n(?:.*\n)*?    runs-on: (.+)$/m)[1];
+  const pick = (runner) => {
+    for (const [, name, label] of runsOn.matchAll(/inputs\.runner == '([a-z-]+)' && '([^']+)'/g)) if (name === runner) return label;
+    return runsOn.match(/\|\| '([^']+)' \}\}$/)[1];
+  };
+  assert.equal(pick("windows"), "windows-latest");
+  assert.equal(pick("windows-arm"), "windows-11-arm");
+  assert.equal(pick("ubuntu"), "blacksmith-8vcpu-ubuntu-2404");
+  assert.equal(pick("macos"), "blacksmith-12vcpu-macos-27");
+});
+
+test("on Windows the Agent check workflow checks out committed line endings and runs everything under Git Bash", () => {
+  assert.match(workflowText, /    defaults:\n      run:\n        shell: bash\n/);
+  const lineEndings = stepWith(/core\.autocrlf false/);
+  assert.match(lineEndings, /if: runner\.os == 'Windows'/);
+  assert.ok(workflowText.indexOf(lineEndings) < workflowText.indexOf("ref: ${{ inputs.sha }}"), "autocrlf is off before the checkout");
+  assert.match(stepWith(/^      - name: Run\n/), /exec bash -c "\$AGENT_COMMAND"/);
+});
+
+test("on Windows the Agent check workflow uses the MSVC toolchain, lld-link, and gpui.yml's Windows profile", () => {
+  const toolchain = stepWith(/^      - name: Toolchain\n/);
+  const hosts = workflowText.match(/^      AGENT_RUST_HOST: (.+)$/m)[1];
+  assert.match(hosts, /inputs\.runner == 'windows' && 'x86_64-pc-windows-msvc'/);
+  assert.match(hosts, /inputs\.runner == 'windows-arm' && 'aarch64-pc-windows-msvc'/);
+  assert.match(hosts, /\|\| '' \}\}$/, "macOS and Ubuntu keep rustup's own host");
+  assert.match(toolchain, /rustup set default-host "\$AGENT_RUST_HOST"/);
+  assert.ok(toolchain.indexOf("rustup set default-host") < toolchain.indexOf("rustup toolchain install"), "the host is pinned before the toolchain installs");
+  assert.match(toolchain, /static\.rust-lang\.org\/rustup\/dist\/\$AGENT_RUST_HOST\/rustup-init\.exe/, "a missing rustup is installed for the runner's own MSVC host, never sh.rustup.rs's windows-gnu guess");
+  assert.match(toolchain, /--default-host "\$AGENT_RUST_HOST"/);
+  assert.match(toolchain, /\[ "\$host" = "\$AGENT_RUST_HOST" \]/);
+  assert.match(toolchain, /CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=lld-link/);
+  assert.match(toolchain, /CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_LINKER=lld-link/);
+  const gpui = readFileSync(join(here, "..", "..", ".github", "workflows", "gpui.yml"), "utf8");
+  const windowsJob = gpui.match(/^  windows:\n(?:(?!^  [a-z-]+:\n).*\n)*/m)[0];
+  for (const name of ["CARGO_PROFILE_DEV_DEBUG", "CARGO_PROFILE_TEST_DEBUG"]) {
+    const value = windowsJob.match(new RegExp(`${name}: "([^"]*)"`))[1];
+    assert.match(toolchain, new RegExp(`echo "${name}=${value}"`), `${name} matches gpui.yml's Windows job, so its cache is reused`);
+  }
+  const optLevel = windowsJob.match(/CARGO_PROFILE_TEST_OPT_LEVEL: "([^"]*)"/)[1];
+  const jobOptLevel = workflowText.match(/^      CARGO_PROFILE_TEST_OPT_LEVEL: \$\{\{ inputs\.runner == '(\w+)' && '(\d)' \|\| '(\d)' \}\}$/m);
+  assert.ok(jobOptLevel, "the job env picks the test opt-level per runner");
+  for (const runner of ["windows", "windows-arm"]) {
+    const value = runner === jobOptLevel[1] ? jobOptLevel[2] : jobOptLevel[3];
+    assert.equal(value, optLevel, `${runner} starts at gpui.yml's Windows test opt-level, so the Toolchain step's package overrides see it`);
+  }
+  assert.doesNotMatch(toolchain, /CARGO_PROFILE_TEST_OPT_LEVEL=/, "a later-step opt-level would skip the package overrides gpui.yml's Windows job builds with");
+  assert.match(stepWith(/Add-MpPreference/), /if: runner\.os == 'Windows'/);
+});
+
+test("windows restores gpui.yml's Windows Cargo cache read-only, with the same paths and key prefix", () => {
+  const gpui = readFileSync(join(here, "..", "..", ".github", "workflows", "gpui.yml"), "utf8");
+  const windowsJob = gpui.match(/^  windows:\n(?:(?!^  [a-z-]+:\n).*\n)*/m)[0];
+  const prefix = windowsJob.match(/cache_prefix: (\S+)/)[1];
+  assert.equal(windowsJob.includes("cache_path:"), false, "gpui.yml's Windows job saves rust-env's default paths");
+  const rustEnv = readFileSync(join(here, "..", "..", ".github", "actions", "rust-env", "action.yml"), "utf8");
+  const defaultPaths = rustEnv.match(/  cache_path:\n    default: \|\n((?:      .+\n)+)/)[1].split("\n").map((line) => line.trim()).filter(Boolean);
+  const keyStep = stepWith(/id: windows-cache\n/);
+  assert.match(keyStep, /if: inputs\.runner == 'windows'\n/);
+  assert.match(keyStep, new RegExp(`prefix=${prefix}-rust-\\$\\{channel:-default\\}-main"`));
+  const restore = stepWith(/steps\.windows-cache\.outputs\.prefix/);
+  assert.match(restore, /uses: actions\/cache\/restore@/);
+  assert.match(restore, /if: inputs\.runner == 'windows'\n/);
+  const paths = restore.match(/path: \|\n((?:            .+\n)+)/)[1].split("\n").map((line) => line.trim()).filter(Boolean);
+  assert.deepEqual(paths, defaultPaths);
+  assert.match(restore, /restore-keys: \|\n\s+\$\{\{ steps\.windows-cache\.outputs\.prefix \}\}-\$\{\{ hashFiles\('rust-toolchain\.toml', 'Cargo\.lock'\) \}\}-\n\s+\$\{\{ steps\.windows-cache\.outputs\.prefix \}\}-$/);
+  assert.doesNotMatch(workflowText, /actions\/cache\/save@|rust-cache-save/, "the Agent check workflow never writes a cache");
+  assert.match(stepWith(/steps\.cargo-cache\.outputs\.main/), /if: runner\.os != 'Windows'/, "the macOS and Linux cache restore stays off Windows");
+  assert.match(stepWith(/xcode-cache-build\.sh/), /if: runner\.os == 'macOS'/);
+});
+
+test("on Windows the Agent check workflow restores source times with python and packs artifacts to a POSIX path", () => {
+  assert.match(stepWith(/actions\/setup-python@/), /if: runner\.os == 'Windows'/);
+  assert.match(stepWith(/gpui-cache-times\.py restore/), /if \[ "\$RUNNER_OS" = Windows \]; then python_cmd=python; fi/);
+  const pack = stepWith(/^      - name: Pack the artifact\n/);
+  assert.match(pack, /packed="\$\(cygpath -u "\$RUNNER_TEMP"\)\/artifact\.tgz"/);
+  assert.doesNotMatch(pack, /tar -czf "\$RUNNER_TEMP/, "GNU tar reads D:\\a\\_temp as a remote host");
 });

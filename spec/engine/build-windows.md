@@ -373,6 +373,7 @@ a Windows build needs.
 | `chromium-helium-ntp-third-party.patch` | applies | OS-neutral | Shared; nothing more |
 | `chromium-helium-context-menu-cast.patch` | applies | OS-neutral | Shared; nothing more |
 | `chromium-helium-devtools-inspect-shortcut.patch` | applies | OS-neutral | Shared; nothing more |
+| `chromium-helium-canvas-noise-keeps-channel-limits.patch` | applies | OS-neutral | Shared; nothing more |
 | `chromium-neterror-game.patch` | applies | OS-neutral | Shared; nothing more |
 | `chromium-branding.patch` | applies | OS-neutral | The `BRANDING` file; its bundle and team ids are Mac's. Windows install names come from the same file and Helium's Windows branding |
 | `chromium-safe-storage-name.patch` | left out (`mac`) | Mac only | Names the Mac Keychain item. Windows encrypts its Local State key with DPAPI |

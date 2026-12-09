@@ -98,6 +98,7 @@ export function rustFixture() {
   copyFileSync(checksScript, join(tree, "scripts", "gpui-checks.sh"));
   mkdirSync(join(tree, "scripts", "lib"), { recursive: true });
   copyFileSync(join(agentDir, "..", "lib", "current-copy.sh"), join(tree, "scripts", "lib", "current-copy.sh"));
+  copyFileSync(join(agentDir, "..", "lib", "runtime-shaders.sh"), join(tree, "scripts", "lib", "runtime-shaders.sh"));
   copyFileSync(source, join(tree, "scripts", "agent", "guard-git"));
   copyFileSync(launcherSource, join(tree, "scripts", "agent", "guard-launch"));
   copyFileSync(join(dirname(source), "deadline"), join(tree, "scripts", "agent", "deadline"));

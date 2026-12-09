@@ -62,7 +62,7 @@ function outputs(script, env) {
   }
 }
 
-const restore = agentCheck.match(/- id: cargo-cache\n[\s\S]*?- uses: actions\/cache\/restore@\S+\n {8}with:\n((?: {10}.*\n)+)/)?.[1];
+const restore = agentCheck.match(/- id: cargo-cache\n[\s\S]*?- uses: actions\/cache\/restore@\S+\n(?: {8}if: .*\n)? {8}with:\n((?: {10}.*\n)+)/)?.[1];
 
 test("the Agent check run restores the cache key the GPUI job saves on main for its runner", () => {
   assert.ok(restore, "agent-check.yml restores the Cargo cache right after the cargo-cache step");
@@ -93,7 +93,7 @@ test("the Agent check run restores the same paths the GPUI jobs save", () => {
 
 test("the Agent check run builds tests with the Cargo profile the GPUI job cached, so restored artifacts stay fresh", () => {
   const agentEnv = agentCheck.match(/\n {4}env:\n((?: {6}.*\n)+)/)[1];
-  for (const [runner, jobName] of Object.entries(GPUI_JOB)) {
+  for (const [runner, jobName] of Object.entries({ ...GPUI_JOB, windows: "windows", "windows-arm": "windows" })) {
     const cached = profileEnv(job(gpui, jobName), "unused", "TEST");
     assert.ok(Object.keys(cached).length, `gpui.yml's ${jobName} job sets its test profile`);
     assert.deepEqual(profileEnv(agentEnv, runner, "TEST"), cached, `${runner} matches gpui.yml's ${jobName} job`);

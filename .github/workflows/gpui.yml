@@ -28,6 +28,7 @@ on:
       - ".github/actions/rust-env/**"
       - ".github/actions/rust-cache-save/**"
       - "scripts/gpui-checks.sh"
+      - "scripts/lib/runtime-shaders.sh"
       - "scripts/lint-patterns.sh"
       - "sgconfig.yml"
       - "tools/lint-rules/**"

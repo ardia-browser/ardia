@@ -17,6 +17,7 @@ mkdirSync(join(tree, "scripts", "agent"), { recursive: true });
 mkdirSync(bin, { recursive: true });
 copyFileSync(join(repo, "scripts", "gpui-checks.sh"), join(tree, "scripts", "gpui-checks.sh"));
 copyFileSync(join(repo, "scripts", "lib", "current-copy.sh"), join(tree, "scripts", "lib", "current-copy.sh"));
+copyFileSync(join(repo, "scripts", "lib", "runtime-shaders.sh"), join(tree, "scripts", "lib", "runtime-shaders.sh"));
 copyFileSync(join(repo, "scripts", "agent", "deadline"), join(tree, "scripts", "agent", "deadline"));
 chmodSync(join(tree, "scripts", "gpui-checks.sh"), 0o755);
 chmodSync(join(tree, "scripts", "agent", "deadline"), 0o755);

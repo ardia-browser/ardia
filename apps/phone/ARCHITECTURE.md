@@ -3236,6 +3236,8 @@ Off until the user chooses, in Settings (Share anonymous usage stats, with What'
 
 The gate is one file, `apps/phone/src/lib/telemetryGate.ts` (`createGate`): every capture, count and send goes through `isSharing()` there, and `state/telemetry/telemetry.ts` makes the app's one instance on the preferences table (`telemetry.sharing`, `telemetry.installId`, `telemetry.daily`, none of which the old iPhone app's import can set). The schema is `lib/telemetrySchema.ts`: every field is a fixed value, an enum, a bounded count or duration, or a version or UUID pattern, and a record that fails it is never queued. The OTLP encoding is shared with the Mac through `packages/core/src/telemetryWire.ts`.
 
+Android onboarding's shared actions and Material controls (#7941) only change presentation. They keep the existing progression, blocking preferences and consent handlers. Telemetry: no new event, count or timing is added because this layout refactor introduces no new measurable behavior. The last step still calls `setUsageSharing(on, "onboarding")`, which emits the existing consent-gated `sharing_turned_on` event with `source: "onboarding"`; What's Sent already describes that field. `telemetryGate.test.ts` covers sharing off and revocation, and `telemetryCopy.test.ts` checks that What's Sent describes every sendable event and field.
+
 Events (service `ardia-phone`, `$lib` `ardia-phone-telemetry`, tags `app: phone` and `platform: android|ios` on every one):
 
 | Event | Fields | When |

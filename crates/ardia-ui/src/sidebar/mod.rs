@@ -1911,6 +1911,11 @@ pub(crate) fn swipe_handler(
                 if outcome.detent {
                     host.haptic_alignment();
                 }
+                if moving || outcome.target.is_some() {
+                    crate::sidebar::hover_card::interrupt(window_id.as_str(), window, cx);
+                    crate::sidebar::strip_hover::interrupt(window_id.as_str(), window);
+                    crate::sidebar::row_look::clear_hovered(window_id.as_str());
+                }
                 if moving || matches!(phase, Phase::Ended | Phase::Cancelled) {
                     redraw.run(window, cx);
                 }
@@ -1933,6 +1938,9 @@ pub(crate) fn swipe_handler(
         let Some(profile) = order.get(target) else {
             return;
         };
+        crate::sidebar::hover_card::interrupt(window_id.as_str(), window, cx);
+        crate::sidebar::strip_hover::interrupt(window_id.as_str(), window);
+        crate::sidebar::row_look::clear_hovered(window_id.as_str());
         if wheel && lines {
             ardia_telemetry::counts::count("profile_wheel_line_pages");
         }

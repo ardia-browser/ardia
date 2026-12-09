@@ -68,7 +68,10 @@ pub struct Motion {
     started: Option<Instant>,
     span_ms: f32,
     pinned: bool,
-    unpinned_at: Option<Instant>,
+    pin_from: f32,
+    pin_to: f32,
+    pin_started: Option<Instant>,
+    pin_span_ms: f32,
 }
 
 impl Default for Motion {
@@ -84,7 +87,10 @@ impl Default for Motion {
             started: None,
             span_ms: 0.0,
             pinned: false,
-            unpinned_at: None,
+            pin_from: 0.0,
+            pin_to: 0.0,
+            pin_started: None,
+            pin_span_ms: 0.0,
         }
     }
 }
@@ -154,14 +160,31 @@ impl Motion {
             self.slot_expanded = true;
         }
         if self.trailing_hovered && !self.slot_expanded && !self.pinned {
+            let interrupting = self.pin_moving(now);
+            let current = if interrupting { self.pin(now) } else { 1.0 };
             self.pinned = true;
-            self.unpinned_at = None;
+            self.pin_from = current;
+            self.pin_to = 1.0;
+            self.pin_started = Some(now);
+            self.pin_span_ms = if !interrupting || crate::sidebar::motion_clock::still() {
+                0.0
+            } else {
+                UNPIN_MS * (1.0 - current).clamp(0.0, 1.0)
+            };
         } else if !self.trailing_hovered && self.pinned {
+            let current = self.pin(now);
             self.pinned = false;
-            self.unpinned_at = Some(now);
+            self.pin_from = current;
+            self.pin_to = 0.0;
+            self.pin_started = Some(now);
+            self.pin_span_ms = if crate::sidebar::motion_clock::still() {
+                0.0
+            } else {
+                UNPIN_MS * current.clamp(0.0, 1.0)
+            };
         }
         if crate::sidebar::motion_clock::still() {
-            self.unpinned_at = None;
+            self.pin_span_ms = 0.0;
         }
         if instant && self.expanded && self.settled(now) {
             self.slot_expanded = true;
@@ -169,19 +192,26 @@ impl Motion {
     }
 
     pub fn pin(&self, now: Instant) -> f32 {
-        if self.pinned {
-            return 1.0;
+        let Some(started) = self.pin_started else {
+            return self.pin_to;
+        };
+        if self.pin_span_ms <= 0.0 {
+            return self.pin_to;
         }
-        self.unpinned_at
-            .map_or(0.0, |at| 1.0 - fade(elapsed_ms(at, now) / UNPIN_MS))
+        let t = elapsed_ms(started, now) / self.pin_span_ms;
+        if t >= 1.0 {
+            return self.pin_to;
+        }
+        self.pin_from + (self.pin_to - self.pin_from) * fade(t)
+    }
+
+    fn pin_moving(&self, now: Instant) -> bool {
+        self.pin_started
+            .is_some_and(|at| self.pin_span_ms > 0.0 && elapsed_ms(at, now) < self.pin_span_ms)
     }
 
     pub fn moving(&self, now: Instant) -> bool {
-        !self.settled(now)
-            || self.collapse_from.is_some()
-            || self
-                .unpinned_at
-                .is_some_and(|at| elapsed_ms(at, now) < UNPIN_MS)
+        !self.settled(now) || self.collapse_from.is_some() || self.pin_moving(now)
     }
 
     pub fn slot_expanded(&self) -> bool {
@@ -194,6 +224,10 @@ impl Motion {
 
     pub fn pinned(&self) -> bool {
         self.pinned
+    }
+
+    pub fn set_trailing_hovered(&mut self, hovered: bool) {
+        self.trailing_hovered = hovered;
     }
 }
 

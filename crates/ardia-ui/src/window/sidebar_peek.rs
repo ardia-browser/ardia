@@ -462,6 +462,9 @@ impl BrowserWindowView {
             && self.has_sidebar();
         let now = crate::sidebar::motion_clock::now();
         if wanted != (self.peek.target() > 0.5) {
+            if !wanted {
+                crate::sidebar::hover_card::interrupt(self.window_id.as_str(), window, cx);
+            }
             let reduce = self.reduce_motion(cx);
             let arc =
                 self.state.effective_layout(self.window_id.as_str()) == EffectiveLayout::ArcSidebar;

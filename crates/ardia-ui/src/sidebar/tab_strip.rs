@@ -3889,6 +3889,7 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
                     gpui::ScrollDelta::Lines(lines) => lines.x,
                 };
                 if strip_scrolls_toward(&strip, strip_wheel_along(event.delta)) {
+                    crate::sidebar::strip_hover::interrupt(snap_window.as_str(), window);
                     crate::sidebar::strip_counts::note_scrolled(
                         &snap_window,
                         std::time::Instant::now(),

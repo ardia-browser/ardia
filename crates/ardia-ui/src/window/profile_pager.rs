@@ -133,14 +133,16 @@ impl ProfilePager {
         self.page_looks.clear();
     }
 
-    pub fn begin(&mut self, state: &BrowserState, current: &ProfileId) {
+    pub fn begin(&mut self, state: &BrowserState, current: &ProfileId, width: f32, now: Instant) {
         let (previous, next) = neighbours(state, current);
+        let carried = self.settle.map_or(0.0, |settle| settle.value(now));
+        let width = width.max(1.0);
         self.previous = previous;
         self.next = next;
         self.tracking = true;
         self.horizontal = None;
-        self.travel = 0.0;
-        self.offset = 0.0;
+        self.travel = -carried * width;
+        self.offset = carried;
         self.settle = None;
         self.page_looks.clear();
     }

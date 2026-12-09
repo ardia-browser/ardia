@@ -23,6 +23,15 @@ pub fn now() -> Instant {
     })
 }
 
+pub fn now_in(cx: &gpui::App) -> Instant {
+    STEPPED.with(|stepped| {
+        stepped.get().map_or_else(
+            || cx.background_executor().now(),
+            |(base, ahead)| base + ahead,
+        )
+    })
+}
+
 pub fn now_ms() -> i64 {
     STEPPED.with(|stepped| {
         stepped
@@ -59,6 +68,29 @@ pub fn stepped() -> bool {
 }
 
 #[cfg(test)]
+pub(crate) fn production_code(text: &str) -> String {
+    let mut kept = String::new();
+    let mut lines = text.lines();
+    while let Some(line) = lines.next() {
+        if line.trim() != "#[cfg(test)]" {
+            kept.push_str(line);
+            kept.push('\n');
+            continue;
+        }
+        let Some(item) = lines.next() else { break };
+        if item.trim_end().ends_with(';') || item.trim_end().ends_with('}') {
+            continue;
+        }
+        for inner in lines.by_ref() {
+            if inner == "}" {
+                break;
+            }
+        }
+    }
+    kept
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -72,28 +104,6 @@ mod tests {
         assert_eq!(since(start), Duration::from_millis(16));
         run_freely();
         assert!(!stepped());
-    }
-
-    fn production_code(text: &str) -> String {
-        let mut kept = String::new();
-        let mut lines = text.lines();
-        while let Some(line) = lines.next() {
-            if line.trim() != "#[cfg(test)]" {
-                kept.push_str(line);
-                kept.push('\n');
-                continue;
-            }
-            let Some(item) = lines.next() else { break };
-            if item.trim_end().ends_with(';') {
-                continue;
-            }
-            for inner in lines.by_ref() {
-                if inner == "}" {
-                    break;
-                }
-            }
-        }
-        kept
     }
 
     #[test]
@@ -138,6 +148,10 @@ mod tests {
             "onboarding/anon.rs",
             "media/sidebar_player.rs",
             "content/auto_hide.rs",
+            "sidebar/hover_card.rs",
+            "sidebar/strip_hover.rs",
+            "sidebar/scroll_edge.rs",
+            "popovers/closing.rs",
         ] {
             let text = std::fs::read_to_string(src.join(file)).expect("the motion source");
             let product = production_code(&text);

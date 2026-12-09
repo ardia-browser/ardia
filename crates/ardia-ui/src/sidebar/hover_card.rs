@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::primitives::a11y::Accessible;
 use crate::scale::px;
@@ -10,9 +10,9 @@ use ardia_state::model::SidebarSide;
 use ardia_state::tabs::Tab;
 use ardia_theme::motion::{CubicBezier, HOVER_CARD_DELAY_MS, HOVER_CARD_FADE_MS};
 use gpui::{
-    AnchoredPositionMode, Animation, AnimationExt, AnyElement, App, Bounds, FontWeight, Hsla,
-    IntoElement, MouseButton, ParentElement, Pixels, Point, Styled, Window, anchored, canvas,
-    deferred, div, point, prelude::*,
+    AnchoredPositionMode, AnyElement, App, Bounds, FontWeight, Hsla, IntoElement, MouseButton,
+    ParentElement, Pixels, Point, RenderOnce, Styled, Window, anchored, canvas, deferred, div,
+    point, prelude::*,
 };
 
 use crate::msg::{Emit, Msg};
@@ -45,6 +45,46 @@ pub struct Shown {
     calendar_preview: bool,
 }
 
+#[derive(Clone, Copy, Debug)]
+struct Fade {
+    from: f32,
+    to: f32,
+    started: Instant,
+    span: Duration,
+}
+
+impl Fade {
+    fn alpha(&self, now: Instant, still: bool) -> f32 {
+        if still || self.span.is_zero() {
+            return self.to;
+        }
+        let t = (now.saturating_duration_since(self.started).as_secs_f32()
+            / self.span.as_secs_f32())
+        .clamp(0.0, 1.0);
+        let eased = CubicBezier::HOVER_CARD.ease(f64::from(t)) as f32;
+        self.from + (self.to - self.from) * eased
+    }
+
+    fn running(&self, now: Instant, still: bool) -> bool {
+        !still && !self.span.is_zero() && now.saturating_duration_since(self.started) < self.span
+    }
+
+    fn retarget(from: f32, to: f32, now: Instant, still: bool) -> Self {
+        let distance = (to - from).abs();
+        let ms = if still || distance < 1e-4 {
+            0
+        } else {
+            ((HOVER_CARD_FADE_MS as f32) * distance).round().max(1.0) as u64
+        };
+        Self {
+            from,
+            to,
+            started: now,
+            span: Duration::from_millis(ms),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct CardState {
     pub generation: u64,
@@ -53,6 +93,7 @@ pub struct CardState {
     pub pointer_moved: bool,
     pub shown: Option<Shown>,
     pub leaving: Option<Shown>,
+    fade: Option<Fade>,
     pub card_hovered: bool,
     pub anchors: HashMap<TabId, Bounds<Pixels>>,
     pub card: Option<Bounds<Pixels>>,
@@ -134,8 +175,18 @@ pub fn shown_tab(window: &str) -> Option<TabId> {
     with_state(window, |s| s.shown.as_ref().map(|shown| shown.tab.clone()))
 }
 
-fn fade() -> impl Fn(f32) -> f32 {
-    |t| CubicBezier::HOVER_CARD.ease(f64::from(t)) as f32
+fn current_alpha(state: &CardState, now: Instant, still: bool) -> f32 {
+    state
+        .fade
+        .map_or(if state.shown.is_some() { 1.0 } else { 0.0 }, |fade| {
+            fade.alpha(now, still)
+        })
+}
+
+pub fn blocked(window_key: &str) -> bool {
+    crate::window::hover_hold::hover_held(window_key)
+        || crate::window::hover_hold::sidebar_sliding(window_key)
+        || crate::sidebar::pager::active(window_key)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -175,13 +226,13 @@ fn refresh_after(
     window: &mut Window,
     cx: &mut App,
     wait: Duration,
-    then: impl FnOnce() -> bool + 'static,
+    then: impl FnOnce(&App) -> bool + 'static,
 ) {
     window
         .spawn(cx, async move |cx| {
             cx.background_executor().timer(wait).await;
-            let _ = cx.update(|window, _| {
-                if then() {
+            let _ = cx.update(|window, cx| {
+                if then(cx) {
                     window.refresh();
                 }
             });
@@ -189,8 +240,48 @@ fn refresh_after(
         .detach();
 }
 
+pub(crate) fn interrupt_state(window_key: &str) -> (bool, Option<LeaveHook>) {
+    let had = with_state(window_key, |s| {
+        let had = s.pending.is_some() || s.shown.is_some() || s.leaving.is_some();
+        s.pending = None;
+        s.pointer_moved = false;
+        s.shown = None;
+        s.leaving = None;
+        s.fade = None;
+        s.card_hovered = false;
+        s.card = None;
+        s.exit = None;
+        s.aiming = false;
+        s.aim_row = None;
+        s.generation += 1;
+        s.leave_generation += 1;
+        s.aim_generation += 1;
+        had
+    });
+    let hook = LEAVE_HOOKS
+        .with(|hooks| hooks.borrow_mut().remove(window_key))
+        .map(|(_, hook)| hook);
+    (had, hook)
+}
+
+pub fn interrupt_now(window_key: &str, window: &mut Window, cx: &mut App) -> bool {
+    let (had, hook) = interrupt_state(window_key);
+    if let Some(hook) = hook {
+        hook(window, cx);
+    }
+    had
+}
+
+pub fn interrupt(window_key: &str, window: &mut Window, cx: &mut App) {
+    if interrupt_now(window_key, window, cx) {
+        window.refresh();
+    }
+}
+
 pub fn dismiss(window_key: &str, window: &mut Window, cx: &mut App) {
     let key = window_key.to_owned();
+    let now = crate::sidebar::motion_clock::now_in(cx);
+    let still = crate::sidebar::motion_clock::still();
     let leaving = with_state(window_key, |s| {
         s.pending = None;
         s.card_hovered = false;
@@ -200,11 +291,20 @@ pub fn dismiss(window_key: &str, window: &mut Window, cx: &mut App) {
         s.aim_row = None;
         let shown = s.shown.take()?;
         let tab = shown.tab.clone();
-        s.leaving = Some(shown);
+        let alpha = current_alpha(s, now, still);
+        let next = Fade::retarget(alpha, 0.0, now, still);
+        let wait = next.span;
         s.leave_generation += 1;
-        Some((s.leave_generation, tab))
+        if wait.is_zero() {
+            s.leaving = None;
+            s.fade = None;
+        } else {
+            s.leaving = Some(shown);
+            s.fade = Some(next);
+        }
+        Some((s.leave_generation, tab, wait))
     });
-    let Some((leave, leaving_tab)) = leaving else {
+    let Some((leave, leaving_tab, wait)) = leaving else {
         return;
     };
     let hook = LEAVE_HOOKS
@@ -215,21 +315,22 @@ pub fn dismiss(window_key: &str, window: &mut Window, cx: &mut App) {
         hook(window, cx);
     }
     window.refresh();
-    refresh_after(
-        window,
-        cx,
-        Duration::from_millis(HOVER_CARD_FADE_MS),
-        move || {
-            with_state(&key, |s| {
-                if s.leave_generation == leave {
-                    s.leaving = None;
-                    true
-                } else {
-                    false
+    if wait.is_zero() {
+        return;
+    }
+    refresh_after(window, cx, wait, move |_| {
+        with_state(&key, |s| {
+            if s.leave_generation == leave {
+                s.leaving = None;
+                if s.shown.is_none() {
+                    s.fade = None;
                 }
-            })
-        },
-    );
+                true
+            } else {
+                false
+            }
+        })
+    });
 }
 
 pub fn clear_tab(window_key: &str, key: &TabId, window: &mut Window, cx: &mut App) {
@@ -257,6 +358,9 @@ pub fn clear_tab(window_key: &str, key: &TabId, window: &mut Window, cx: &mut Ap
             s.leaving = None;
             s.leave_generation += 1;
         }
+        if s.shown.is_none() && s.leaving.is_none() {
+            s.fade = None;
+        }
         s.anchors.remove(key);
         pending || shown || leaving
     });
@@ -276,10 +380,7 @@ pub fn clear_tab(window_key: &str, key: &TabId, window: &mut Window, cx: &mut Ap
 }
 
 pub fn note_skipped_hover_player(window_key: &str, host: &dyn crate::UiHost, tab: &TabId) {
-    if crate::window::hover_hold::hover_held(window_key)
-        || crate::window::hover_hold::sidebar_sliding(window_key)
-        || !host.hover_player_waits_for_playback(tab)
-    {
+    if blocked(window_key) || !host.hover_player_waits_for_playback(tab) {
         return;
     }
     ardia_telemetry::counts::count("tab_hover_players_skipped_before_playback");
@@ -295,9 +396,40 @@ fn row_hovered(
     cx: &mut App,
 ) {
     if hovered {
-        if crate::window::hover_hold::hover_held(window_key)
-            || crate::window::hover_hold::sidebar_sliding(window_key)
-        {
+        if blocked(window_key) {
+            return;
+        }
+        let now = crate::sidebar::motion_clock::now_in(cx);
+        let still = crate::sidebar::motion_clock::still();
+        let resumed = with_state(window_key, |s| {
+            let same_leaving = s
+                .leaving
+                .as_ref()
+                .is_some_and(|leaving| &leaving.tab == tab);
+            if !same_leaving || s.shown.is_some() {
+                return false;
+            }
+            let Some(leaving) = s.leaving.take() else {
+                return false;
+            };
+            let alpha = current_alpha(s, now, still);
+            s.pending = None;
+            s.exit = None;
+            s.aiming = false;
+            s.aim_row = None;
+            s.generation += 1;
+            s.leave_generation += 1;
+            s.fade = Some(Fade::retarget(alpha, 1.0, now, still));
+            s.shown = Some(Shown {
+                tab: leaving.tab,
+                anchor: s.anchors.get(tab).copied().unwrap_or(leaving.anchor),
+                generation: s.generation,
+                calendar_preview,
+            });
+            true
+        });
+        if resumed {
+            window.refresh();
             return;
         }
         let mouse = window.mouse_position();
@@ -336,9 +468,10 @@ fn row_hovered(
             window,
             cx,
             Duration::from_millis(HOVER_CARD_DELAY_MS),
-            move || {
-                let held = crate::window::hover_hold::hover_held(&key)
-                    || crate::window::hover_hold::sidebar_sliding(&key);
+            move |cx| {
+                let held = blocked(&key);
+                let now = crate::sidebar::motion_clock::now_in(cx);
+                let still = crate::sidebar::motion_clock::still();
                 with_state(&key, |s| {
                     if held
                         || s.generation != generation
@@ -350,11 +483,17 @@ fn row_hovered(
                     let Some(anchor) = s.anchors.get(&target).copied() else {
                         return false;
                     };
+                    let start = if s.leaving.as_ref().is_some_and(|l| l.tab == target) {
+                        current_alpha(s, now, still)
+                    } else {
+                        0.0
+                    };
                     s.pending = None;
                     s.leaving = None;
                     s.exit = None;
                     s.card = None;
                     s.aiming = false;
+                    s.fade = Some(Fade::retarget(start, 1.0, now, still));
                     s.shown = Some(Shown {
                         tab: target.clone(),
                         anchor,
@@ -626,6 +765,7 @@ pub fn attach(
     let host = Arc::clone(c.host);
     if !c.state.settings.show_tab_hover_menu {
         let row_key = id.as_str().to_owned();
+        let allow_tooltip = !blocked(&key);
         return row
             .on_hover(crate::sidebar::scroll_hold::held_hover(
                 key.clone(),
@@ -637,10 +777,12 @@ pub fn attach(
                     row_look::set_hovered(&key, id.as_str(), *hovered, redraw, window, cx)
                 },
             ))
-            .tooltip(crate::primitives::controls::tooltip(
-                row_look::plain_tooltip(tab).into(),
-                c.p,
-            ));
+            .when(allow_tooltip, |row| {
+                row.tooltip(crate::primitives::controls::tooltip(
+                    row_look::plain_tooltip(tab).into(),
+                    c.p,
+                ))
+            });
     }
     let side = c.state.settings.sidebar_side;
     let calendar_preview = crate::live::views::calendar_tab(tab)
@@ -672,6 +814,29 @@ pub fn attach(
     .children(card)
 }
 
+#[derive(IntoElement)]
+struct FadingCard {
+    window_key: String,
+    panel: gpui::Stateful<gpui::Div>,
+}
+
+impl RenderOnce for FadingCard {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let now = crate::sidebar::motion_clock::now_in(cx);
+        let still = crate::sidebar::motion_clock::still();
+        let (alpha, running) = with_state(&self.window_key, |s| {
+            let alpha = current_alpha(s, now, still);
+            let running = s.fade.is_some_and(|fade| fade.running(now, still));
+            (alpha, running)
+        });
+        if running {
+            window.request_animation_frame();
+        }
+        self.panel
+            .when(alpha < 1.0, |el| el.opacity_group().opacity(alpha))
+    }
+}
+
 fn card_for(c: &Chrome, tab: &Arc<Tab>) -> Option<AnyElement> {
     let surface = c.surface();
     let c = &surface;
@@ -682,9 +847,9 @@ fn card_for(c: &Chrome, tab: &Arc<Tab>) -> Option<AnyElement> {
             s.leaving.clone().filter(|x| x.tab == tab.id),
         )
     });
-    let (state, entering) = match (shown, leaving) {
-        (Some(shown), _) => (shown, true),
-        (None, Some(leaving)) => (leaving, false),
+    let state = match (shown, leaving) {
+        (Some(shown), _) => shown,
+        (None, Some(leaving)) => leaving,
         (None, None) => return None,
     };
     let frame = frame_of(c);
@@ -705,30 +870,17 @@ fn card_for(c: &Chrome, tab: &Arc<Tab>) -> Option<AnyElement> {
     let panel = div()
         .id(("hover-card", state.generation as usize))
         .debug_selector(|| "tab-hover-card".into())
-        .opacity_group()
         .occlude()
         .child(crate::content::web_slot::page_hole(PANEL_RADIUS))
         .on_hover(card_hover(hover_key, generation))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(card_probe(key))
         .child(body);
-    let animated = if entering {
-        panel
-            .with_animation(
-                ("hover-card-in", state.generation as usize),
-                Animation::new(Duration::from_millis(HOVER_CARD_FADE_MS)).with_easing(fade()),
-                |el, t| el.opacity(t),
-            )
-            .into_any_element()
-    } else {
-        panel
-            .with_animation(
-                ("hover-card-out", state.generation as usize),
-                Animation::new(Duration::from_millis(HOVER_CARD_FADE_MS)).with_easing(fade()),
-                |el, t| el.opacity(1.0 - t),
-            )
-            .into_any_element()
-    };
+    let animated = FadingCard {
+        window_key: key.to_owned(),
+        panel,
+    }
+    .into_any_element();
     Some(
         deferred(
             anchored()
@@ -820,9 +972,9 @@ fn card_shell(
             s.leaving.clone().filter(|x| &x.tab == key),
         )
     });
-    let (state, entering) = match (shown, leaving) {
-        (Some(shown), _) => (shown, true),
-        (None, Some(leaving)) => (leaving, false),
+    let state = match (shown, leaving) {
+        (Some(shown), _) => shown,
+        (None, Some(leaving)) => leaving,
         (None, None) => return None,
     };
     let (x, y) = card_origin_sized(state.anchor, frame_of(c), crate::scale::current(), width);
@@ -831,7 +983,6 @@ fn card_shell(
     let panel = div()
         .id(("live-hover-card", state.generation as usize))
         .debug_selector(|| "live-hover-card".into())
-        .opacity_group()
         .occlude()
         .child(crate::content::web_slot::page_hole(PANEL_RADIUS))
         .on_hover(card_hover(hover_key, generation))
@@ -839,20 +990,11 @@ fn card_shell(
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(card_probe(window_key))
         .child(body());
-    let animated = panel
-        .with_animation(
-            (
-                if entering {
-                    "live-card-in"
-                } else {
-                    "live-card-out"
-                },
-                state.generation as usize,
-            ),
-            Animation::new(Duration::from_millis(HOVER_CARD_FADE_MS)).with_easing(fade()),
-            move |el, t| el.opacity(if entering { t } else { 1.0 - t }),
-        )
-        .into_any_element();
+    let animated = FadingCard {
+        window_key: window_key.to_owned(),
+        panel,
+    }
+    .into_any_element();
     Some(
         deferred(
             anchored()

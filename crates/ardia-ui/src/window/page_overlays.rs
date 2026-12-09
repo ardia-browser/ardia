@@ -1124,19 +1124,7 @@ impl PaneOverlays {
                 ));
             }
         }
-        if overlay.agent {
-            out.push(agent_edge(c, page));
-        }
-        if let Some(point) = overlay.cursor {
-            out.push(agent_cursor(c, page, point));
-        }
-        if let Some(card) = overlay.handoff.as_ref() {
-            out.push(if card.collapsed {
-                handoff_pill(c, page, tab, card)
-            } else {
-                handoff_card(c, page, tab, card)
-            });
-        }
+        out.extend(pane_marks(c, page, tab, overlay));
         out
     }
 
@@ -1498,6 +1486,24 @@ fn handoff_pill(c: &Chrome, page: Rect, tab: &TabId, card: &HandoffCard) -> AnyE
                 .child(done),
         )
         .into_any_element()
+}
+
+pub fn pane_marks(c: &Chrome, page: Rect, tab: &TabId, overlay: &PageOverlay) -> Vec<AnyElement> {
+    let mut out = Vec::new();
+    if overlay.agent {
+        out.push(agent_edge(c, page));
+    }
+    if let Some(point) = overlay.cursor {
+        out.push(agent_cursor(c, page, point));
+    }
+    if let Some(card) = overlay.handoff.as_ref() {
+        out.push(if card.collapsed {
+            handoff_pill(c, page, tab, card)
+        } else {
+            handoff_card(c, page, tab, card)
+        });
+    }
+    out
 }
 
 fn agent_edge(c: &Chrome, page: Rect) -> AnyElement {

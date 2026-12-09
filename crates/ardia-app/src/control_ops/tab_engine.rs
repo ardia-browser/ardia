@@ -508,7 +508,7 @@ fn click(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
     args.insert("tab".into(), json!(target.chrome_tab));
     let fallback_point = agent_point(&params);
     let tab = target.tab.clone();
-    let stamp = c.note_agent_input(connection, tab.clone(), None);
+    let stamp = c.note_agent_input(connection, tab.clone());
     let reply = engine.call_service(
         "ac_cli_click",
         &target.profile,
@@ -528,7 +528,7 @@ fn click(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
                 if let Some(coordinator) = weak.upgrade() {
                     if answer.get("clicked") == Some(&Value::Bool(true)) {
                         let point = reply_point(&answer).or(fallback_point);
-                        coordinator.note_agent_input(connection, tab.clone(), point);
+                        coordinator.land_agent_input(connection, tab.clone(), stamp, point);
                     } else {
                         coordinator.clear_agent_input(connection, &tab, stamp);
                     }
@@ -1237,7 +1237,7 @@ fn input(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
         return done(Err(ControlError::new("failed", MISSING)));
     };
     let point = agent_point(&Value::Object(checked.clone()));
-    let stamp = c.note_agent_input(connection, target.tab.clone(), None);
+    let stamp = c.note_agent_input(connection, target.tab.clone());
     let send = move |extra: Map<String, Value>| {
         let mut args = checked.clone();
         args.insert("tab".into(), json!(target.chrome_tab));
@@ -1322,7 +1322,7 @@ fn input(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
         let sent = reply.get("sent") == Some(&Value::Bool(true));
         if let Some(coordinator) = weak.upgrade() {
             let drawn = point.filter(|_| acked || sent);
-            coordinator.note_agent_input(connection, tab.clone(), drawn);
+            coordinator.land_agent_input(connection, tab.clone(), stamp, drawn);
         }
         count(&consent, input_field(&action));
         if !(acked || sent) {

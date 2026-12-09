@@ -7,6 +7,7 @@ use futures::channel::oneshot;
 use serde_json::{Value, json};
 
 use super::kit::{bad, now, refused};
+use super::source_maps::safe_whole;
 use super::table::{Done, Run, SocketMethod};
 use super::targets::tab_of;
 use crate::coordinator::{AppCoordinator, ShellEffect};
@@ -16,18 +17,28 @@ const ANSWER_ROOM: Duration = Duration::from_secs(1);
 
 const MAX_TEXT: usize = 200;
 
+fn bidi_control(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+    )
+}
+
 fn one_line(value: Option<&Value>) -> Option<String> {
     let text = value?.as_str()?;
     let flat: String = text
         .chars()
         .map(|c| if c.is_whitespace() { ' ' } else { c })
-        .filter(|c| {
-            !c.is_control() && !matches!(*c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
-        })
+        .filter(|c| !c.is_control() && !bidi_control(*c))
         .collect();
     let flat = flat.split_whitespace().collect::<Vec<_>>().join(" ");
     let cut: String = flat.chars().take(MAX_TEXT).collect();
     (!cut.is_empty()).then_some(cut)
+}
+
+fn window_root_replaced(window: &ardia_state::WindowId) -> bool {
+    use ardia_ui::chrome_slots::{SlotId, private_window, replaced};
+    replaced(SlotId::WindowRoot) && !private_window(window.as_str())
 }
 
 fn handoff(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
@@ -47,10 +58,8 @@ fn handoff(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
         )));
     };
     let hint = one_line(params.get("doneHint"));
-    let seconds = params
-        .get("seconds")
-        .and_then(Value::as_u64)
-        .unwrap_or(DEFAULT_SECONDS)
+    let seconds = safe_whole(params.get("seconds"))
+        .map_or(DEFAULT_SECONDS, |seconds| seconds as u64)
         .clamp(1, MAX_SECONDS);
     let focus = params.get("focus").and_then(Value::as_bool).unwrap_or(true);
     let Some(listed) = state.tab(tab.as_str()) else {
@@ -63,6 +72,11 @@ fn handoff(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
     {
         return done(Err(refused(
             "A handoff needs a tab in a browser window; Little Ardia and other windows can't show the card.",
+        )));
+    }
+    if window_root_replaced(&window) {
+        return done(Err(refused(
+            "A plugin replaced this window's layout, so Ardia has nowhere to show the handoff card.",
         )));
     }
     if let Err(problem) = c.handoff_room(&tab) {
@@ -133,7 +147,7 @@ fn handoff(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
             window: window.clone(),
         });
     }
-    c.notice_handoff(&tab, &window, &id);
+    c.notice_handoff(&tab, &id);
     let started = Instant::now();
     let weak = c.weak();
     c.spawn(async move {
@@ -202,6 +216,10 @@ mod tests {
         assert_eq!(
             one_line(Some(&json!("Sign\u{0007} in\u{202E}moc.knab\u{2066} here"))),
             Some("Sign inmoc.knab here".to_owned())
+        );
+        assert_eq!(
+            one_line(Some(&json!("Pay\u{200F} to\u{061C} bank\u{200E}.example"))),
+            Some("Pay to bank.example".to_owned())
         );
         assert_eq!(
             one_line(Some(&json!("x".repeat(500)))).map(|line| line.chars().count()),

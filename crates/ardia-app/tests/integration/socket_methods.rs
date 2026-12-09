@@ -3304,9 +3304,29 @@ fn a_handoff_ends_when_its_tab_closes_or_its_connection_leaves() {
     ));
     leaving.leave();
     assert!(
-        wait_pumping(&r, || !r.app.handoff_held(&tab), Duration::from_secs(10)),
-        "the connection ending takes the card away"
+        wait_pumping(&r, || !r.app.handoff_held(&tab), Duration::from_secs(2)),
+        "a connection that hangs up takes the card away at once, not after the answer timeout"
     );
+}
+
+#[test]
+fn a_handoff_for_one_second_written_as_a_decimal_waits_one_second() {
+    let r = running();
+    let tab = r.open(&r.main_window(), "https://bank.example/");
+    let started = Instant::now();
+    let waiting = calling_and_staying(
+        r.path.clone(),
+        "tabs.handoff",
+        json!({ "tab": tab.to_string(), "reason": "Solve the CAPTCHA", "seconds": 1.0 }),
+    );
+    let reply = waiting.reply_while_pumping(&r);
+    assert_eq!(reply["result"]["outcome"], "timeout", "{reply}");
+    assert!(
+        reply["result"]["waitedMs"].as_u64().unwrap_or_default() >= 950,
+        "it waits the second it was given: {reply}"
+    );
+    assert!(started.elapsed() < Duration::from_secs(10), "{reply}");
+    waiting.leave();
 }
 
 #[test]
@@ -3424,7 +3444,9 @@ fn a_handoff_posts_no_notice_while_the_person_is_looking_at_ardia() {
         active: true,
         ..Notes::default()
     });
-    let tab = r.open(&r.main_window(), "https://bank.example/");
+    let window = r.main_window();
+    r.app.follow_platform_focus(Some(&window));
+    let tab = r.open(&window, "https://bank.example/");
     let staying = handed(&r, &tab, "Solve the CAPTCHA");
     linger(&r);
     assert!(notes.posted.lock().unwrap().is_empty());
@@ -3528,6 +3550,7 @@ fn a_handoff_that_becomes_active_before_the_permission_callback_posts_no_notice(
         Duration::from_secs(5)
     ));
     notes.active.store(true, Ordering::SeqCst);
+    r.app.follow_platform_focus(Some(&r.main_window()));
     for callback in notes.pending.lock().unwrap().drain(..) {
         callback(true);
     }

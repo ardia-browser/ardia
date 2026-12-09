@@ -317,3 +317,56 @@ fn handoff_and_agent_overlays_cut_holes_in_a_native_page(cx: &mut TestAppContext
         "the left strip starts at the page's own left edge: {holes:?} in {page:?}"
     );
 }
+
+#[gpui::test]
+fn the_pane_beside_the_active_one_shows_its_own_agent_marks(cx: &mut TestAppContext) {
+    use ardia_state::Action;
+    use ardia_state::model::Orientation;
+    let browser = Browser::open(cx);
+    let left = browser.active();
+    let right = browser.new_tab(cx, "https://right.example/");
+    browser.act(
+        cx,
+        Action::SplitTabs {
+            tabs: vec![left.clone(), right.clone()],
+            orientation: Orientation::Horizontal,
+        },
+    );
+    browser.act(cx, Action::ActivateTab { tab: left.clone() });
+    browser.host.set_page_overlay(
+        right.clone(),
+        PageOverlay {
+            agent: true,
+            cursor: Some((10, 10)),
+            ..card("beside")
+        },
+    );
+    browser.redraw(cx);
+    assert_eq!(browser.active(), left, "the other pane is the active one");
+    let edge = browser.bounds(cx, "agent-edge").expect("the agent edge");
+    let card = browser.bounds(cx, "handoff-card").expect("the card");
+    assert!(browser.bounds(cx, "agent-cursor").is_some());
+    assert!(
+        card.left() >= edge.left() && card.right() <= edge.right(),
+        "the card sits in its own pane: {card:?} in {edge:?}"
+    );
+    let window = browser
+        .handle
+        .update(cx, |_, window, _| window.viewport_size())
+        .expect("the window is open");
+    assert!(
+        edge.left() > window.width * 0.33,
+        "the right pane's edge is drawn on the right: {edge:?}"
+    );
+    browser.click(cx, "handoff-take-over");
+    browser.redraw(cx);
+    assert!(browser.host.calls().iter().any(|call| matches!(
+        call,
+        HostCall::TakeOverHandoff { tab, id } if *tab == right && id == "beside"
+    )));
+    assert_eq!(
+        browser.active(),
+        right,
+        "taking over in the other pane puts the person in that pane"
+    );
+}

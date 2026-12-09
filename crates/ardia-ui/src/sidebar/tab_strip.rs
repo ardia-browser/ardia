@@ -23,7 +23,7 @@ use crate::primitives::glass_states::{
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::theme_bridge::hsla;
 use crate::sidebar::strip_layout::*;
-use crate::sidebar::tab_row::{drag_payload, row_id};
+use crate::sidebar::tab_row::{drag_payload, row_id, tile_drag_payload};
 use crate::window::chrome::{Chrome, TabDrag, TabDragGhost, tab_title};
 use crate::window::layout::Rect;
 
@@ -466,7 +466,11 @@ fn press_handlers_in(
     let drag_window = c.window.id.clone();
     let drag_split_members = split_members.clone();
     let ghost_window_id = c.window.id.clone();
-    let payload = drag_payload(c, tab);
+    let payload = if dock.is_some() {
+        tile_drag_payload(c, tab)
+    } else {
+        drag_payload(c, tab)
+    };
     let defer_pick = crate::sidebar::tab_row::shows_another_split(c, &tab.id);
     let deferred_pick = {
         let emit = c.emit.clone();
@@ -2196,10 +2200,10 @@ pub fn strip_ring_width(setting: ardia_state::settings::SelectedTopApp) -> f32 {
 
 fn strip_glass_ring(c: &Chrome, tab: &Tab, outline: bool) -> Vec<AnyElement> {
     use crate::sidebar::pinned_grid::{
-        glass_ring, glass_selection, icon_theme, selected_tile_look, sized_glass_hue, top_app_look,
+        glass_ring, glass_selection, selected_tile_look, sized_glass_hue, top_app_look,
     };
     let setting = c.state.settings.shown_selected_top_app();
-    let theme = icon_theme(c, tab);
+    let theme = c.pinned_face(tab).theme;
     let look = glass_ring(
         glass_selection(top_app_look(selected_tile_look(theme, c), setting, c.p)),
         theme,
@@ -2245,7 +2249,7 @@ pub fn dock_letter_size() -> f32 {
 
 fn dock_face_glyph(c: &Chrome, tab: &Tab, active: bool) -> AnyElement {
     if !crate::sidebar::tile_letters::shows_tile_letters(c.state, tab) {
-        return render_favicon(&c.favicon(tab), FAVICON, c.p);
+        return render_favicon(&c.pinned_favicon(tab), FAVICON, c.p);
     }
     let tokens = crate::sidebar::row_look::tokens_of(c);
     let alpha = if active {
@@ -2600,7 +2604,11 @@ fn strip_mosaic(c: &Chrome, members: &[Arc<Tab>]) -> AnyElement {
             div()
                 .flex_none()
                 .size(px(STRIP_MOSAIC_CELL))
-                .child(render_favicon(&c.favicon(tab), STRIP_MOSAIC_CELL, c.p))
+                .child(render_favicon(
+                    &c.pinned_favicon(tab),
+                    STRIP_MOSAIC_CELL,
+                    c.p,
+                ))
         }))
         .into_any_element()
 }
@@ -2690,7 +2698,7 @@ fn dock_folder_cell(
             .collect(),
         favicons: folder_members(c, &folder.id)
             .iter()
-            .map(|t| c.favicon(t))
+            .map(|t| c.pinned_favicon(t))
             .collect(),
         p,
     };

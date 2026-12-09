@@ -150,7 +150,7 @@ pub fn folder_mosaic(c: &Chrome, members: &[Arc<Tab>], width: f32) -> AnyElement
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(render_favicon(&c.favicon(&tab), MOSAIC_CELL, c.p))
+                        .child(render_favicon(&c.pinned_favicon(&tab), MOSAIC_CELL, c.p))
                 }))
         }))
         .into_any_element()

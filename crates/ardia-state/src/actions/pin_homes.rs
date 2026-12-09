@@ -25,6 +25,13 @@ pub fn away_from_home(tab: &Tab) -> bool {
     })
 }
 
+pub fn icon_left_behind(page: &str, home: &str) -> bool {
+    let web = |u: &str| u.starts_with("https://") || u.starts_with("http://");
+    !(web(page)
+        && web(home)
+        && crate::omnibox::url::host_of(page) == crate::omnibox::url::host_of(home))
+}
+
 pub fn keeps_last_page(settings: &crate::settings::Settings, tab: &Tab) -> bool {
     away_from_home(tab) && !reopens_at_pinned_url(settings, tab)
 }

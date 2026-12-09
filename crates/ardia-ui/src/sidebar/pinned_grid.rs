@@ -31,7 +31,7 @@ use crate::sidebar::folders::{self, TileCell};
 use crate::sidebar::hover_card;
 use crate::sidebar::pinned_split::{self, SplitSeat, seat_rounded};
 use crate::sidebar::row_look;
-use crate::sidebar::tab_row::{drag_payload, row_id};
+use crate::sidebar::tab_row::{row_id, tile_drag_payload};
 use crate::window::chrome::{Chrome, TabDrag};
 
 pub const PINNED_GROUP_ID: u64 = 0x5049_4e4e_4544;
@@ -453,7 +453,8 @@ fn tile(
     let glass = c.look.glass;
     let bare = row_look::closed_top_app(c.state, tab);
     let radius = sidebar::PINNED_TILE_RADIUS;
-    let theme = icon_theme(c, tab);
+    let face = c.pinned_face(tab);
+    let theme = face.theme;
     let selection = (active && !quiet && !joined).then(|| {
         let look = top_app_look(
             selected_tile_look(theme, c),
@@ -466,7 +467,7 @@ fn tile(
             look
         }
     });
-    let favicon = c.favicon(tab);
+    let favicon = face.favicon;
     let blurred_ring = c.state.settings.shown_selected_top_app() == SelectedTopApp::Ring
         && matches!(theme, IconTheme::Blur { .. });
     if blurred_ring && !active && !quiet {
@@ -574,7 +575,7 @@ fn tile(
         ghost.art = Some(drag::GhostArt::Mosaic(
             folders::mosaic_rows(members)
                 .into_iter()
-                .map(|row| row.iter().map(|t| c.favicon(t)).collect())
+                .map(|row| row.iter().map(|t| c.pinned_favicon(t)).collect())
                 .collect(),
         ));
         (
@@ -795,7 +796,7 @@ fn tile(
             let key = c.window.id.as_str().to_owned();
             move |event, _, _| drag::note_press(&key, event.position)
         })
-        .on_drag(drag_payload(c, tab), move |_, grab, window, cx| {
+        .on_drag(tile_drag_payload(c, tab), move |_, grab, window, cx| {
             drag::begin(&key, &id, DragKind::Tile, &begin_drops, grab, &ghost);
             if let Some((folder, members)) = &folder_drag {
                 drag::begin_folder(&key, folder, members.clone());
@@ -986,11 +987,11 @@ fn folder_tile(
         ghost.art = Some(drag::GhostArt::Mosaic(
             folders::mosaic_rows(members)
                 .into_iter()
-                .map(|row| row.iter().map(|t| c.favicon(t)).collect())
+                .map(|row| row.iter().map(|t| c.pinned_favicon(t)).collect())
                 .collect(),
         ));
         (
-            drag_payload(c, lead),
+            tile_drag_payload(c, lead),
             ghost,
             members.iter().map(|t| t.id.clone()).collect::<Vec<_>>(),
             DropContext::new(c),

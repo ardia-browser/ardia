@@ -859,3 +859,72 @@ fn a_row_dragged_straight_to_the_right_edge_of_a_middle_tile_lands_after_it(
         "the old app's grid grows by the dragged tile and the pointer's slot in that grid is where it lands"
     );
 }
+
+fn icon(byte: u8) -> std::sync::Arc<gpui::Image> {
+    std::sync::Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, vec![byte]))
+}
+
+fn redirected_tile(
+    browser: &Browser,
+    cx: &mut TestAppContext,
+) -> (TabId, crate::primitives::favicon::Favicon) {
+    let home = "https://calendar.test/week";
+    let sign_in = "https://accounts.test/signin";
+    let own = icon(81);
+    browser
+        .host
+        .set_page_favicon(home, std::sync::Arc::clone(&own));
+    browser.host.set_page_favicon(sign_in, icon(82));
+    let tile = docked(browser, cx, &[home, "https://notes.test/"])[0].clone();
+    browser.act(
+        cx,
+        Action::UpdatePage {
+            tab: tile.clone(),
+            update: ardia_state::actions::PageUpdate {
+                url: Some(sign_in.to_owned()),
+                title: Some("Sign in".to_owned()),
+                ..Default::default()
+            },
+        },
+    );
+    browser.redraw(cx);
+    browser.settle_rows(cx);
+    (tile, crate::primitives::favicon::Favicon::Image(own))
+}
+
+fn dragged_favicon(visual: &mut VisualTestContext) -> Option<crate::primitives::favicon::Favicon> {
+    visual.update(|_, cx| {
+        cx.active_drag_value::<crate::window::chrome::TabDrag>()
+            .map(|drag| drag.favicon.clone())
+    })
+}
+
+#[gpui::test]
+fn a_dragged_tile_on_a_sign_in_page_carries_its_pinned_site_icon(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let (tile, own) = redirected_tile(&browser, cx);
+    let at = bounds_of(&browser, cx, "tile", &tile).center();
+    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    press_and_lift(&mut visual, at);
+    assert_eq!(dragged_favicon(&mut visual), Some(own));
+    release(&mut visual, at);
+}
+
+#[gpui::test]
+fn a_dragged_dock_tile_on_a_sign_in_page_carries_its_pinned_site_icon(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let (tile, own) = redirected_tile(&browser, cx);
+    browser.act(
+        cx,
+        Action::UpdateSettings {
+            patch: ardia_state::settings::SettingsPatch::new().set("tabLayout", "top"),
+            from_sync: false,
+        },
+    );
+    browser.redraw(cx);
+    let at = bounds_of(&browser, cx, "strip-pin", &tile).center();
+    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    press_and_lift(&mut visual, at);
+    assert_eq!(dragged_favicon(&mut visual), Some(own));
+    release(&mut visual, at);
+}

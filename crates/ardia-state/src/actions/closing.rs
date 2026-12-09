@@ -418,6 +418,9 @@ impl Tx<'_> {
                 None
             };
             if let Some(home) = home {
+                if pin_homes::icon_left_behind(&t.url, &home) {
+                    t.favicon = None;
+                }
                 t.url = home;
             }
             if let Some((title, favicon)) = seen {

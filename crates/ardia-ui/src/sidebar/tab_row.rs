@@ -302,6 +302,10 @@ pub fn drag_payload(c: &Chrome, tab: &Tab) -> TabDrag {
     drag_payload_with(c, tab, c.favicon(tab))
 }
 
+pub fn tile_drag_payload(c: &Chrome, tab: &Tab) -> TabDrag {
+    drag_payload_with(c, tab, c.pinned_favicon(tab))
+}
+
 fn drag_payload_with(c: &Chrome, tab: &Tab, favicon: Favicon) -> TabDrag {
     TabDrag {
         tab: tab.id.clone(),

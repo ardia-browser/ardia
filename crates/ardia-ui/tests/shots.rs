@@ -770,6 +770,80 @@ mod mac {
         drive(&mut shot, "pinned-folder-open", steps, 260, 420);
     }
 
+    fn flat_icon(color: [u8; 4], round: bool) -> Arc<gpui::Image> {
+        let side = 64u32;
+        let pixels = image::RgbaImage::from_fn(side, side, |x, y| {
+            let (dx, dy) = (x as f32 - 31.5, y as f32 - 31.5);
+            let inside = if round {
+                dx.hypot(dy) <= 30.0
+            } else {
+                dx.abs() <= 26.0 && dy.abs() <= 26.0
+            };
+            image::Rgba(if inside { color } else { [0, 0, 0, 0] })
+        });
+        let mut png = std::io::Cursor::new(Vec::new());
+        pixels
+            .write_to(&mut png, image::ImageFormat::Png)
+            .expect("the icon encodes");
+        Arc::new(gpui::Image::from_bytes(
+            gpui::ImageFormat::Png,
+            png.into_inner(),
+        ))
+    }
+
+    fn shoot_a_pinned_tile_on_a_sign_in_page() {
+        let sign_in = "https://accounts.example/signin";
+        let icons = [
+            [38, 132, 255, 255],
+            [22, 163, 74, 255],
+            [234, 88, 12, 255],
+            [147, 51, 234, 255],
+            [219, 39, 119, 255],
+        ];
+        for appearance in ["light", "dark"] {
+            let mut tabs: Vec<TabId> = Vec::new();
+            let mut shot = Shot::open(|host, window| {
+                tabs = titled_tabs(host, window, icons.len() + 1);
+                host.dispatch(Action::UpdateSettings {
+                    patch: SettingsPatch::new().set("appearance", appearance),
+                    from_sync: false,
+                });
+                for (n, color) in icons.iter().enumerate() {
+                    host.set_page_favicon(
+                        &format!("https://w63.example/{n}"),
+                        flat_icon(*color, false),
+                    );
+                }
+                host.set_page_favicon(sign_in, flat_icon([120, 120, 120, 255], true));
+            });
+            for tab in &tabs[..icons.len()] {
+                shot.act(Action::SetPin {
+                    tab: tab.clone(),
+                    pin: Some(ardia_state::model::TabPin::TILE),
+                });
+            }
+            shot.act(Action::AddToTileFolder {
+                tabs: tabs[4..icons.len()].to_vec(),
+                onto: tabs[3].clone(),
+                before: None,
+            });
+            shot.act(Action::ActivateTab {
+                tab: tabs[icons.len()].clone(),
+            });
+            for redirected in [&tabs[1], &tabs[4]] {
+                shot.act(Action::UpdatePage {
+                    tab: redirected.clone(),
+                    update: ardia_state::actions::PageUpdate {
+                        url: Some(sign_in.to_owned()),
+                        title: Some("Sign in".to_owned()),
+                        ..Default::default()
+                    },
+                });
+            }
+            shot.save(&format!("pinned-tile-sign-in-{appearance}"), 0, 260);
+        }
+    }
+
     fn shoot_split_top_apps() {
         for appearance in ["light", "dark"] {
             let mut tabs: Vec<TabId> = Vec::new();
@@ -1630,6 +1704,7 @@ mod mac {
             ("split-pane-drag-out", film_a_split_pane_dragged_out),
             ("tab-switcher-split", shoot_the_tab_switcher_over_a_split),
             ("split-top-apps", shoot_split_top_apps),
+            ("pinned-tile-sign-in", shoot_a_pinned_tile_on_a_sign_in_page),
             ("pinned-folder-open", film_a_pinned_folder_opening),
             ("top-app-split", film_a_top_app_dragged_into_split_view),
             (

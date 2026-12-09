@@ -12,7 +12,7 @@ use gpui::{
 use crate::host::UiHost;
 use crate::look::{Look, Palette};
 use crate::msg::{Emit, MenuTarget, RenameTarget};
-use crate::primitives::favicon::{Favicon, FaviconInker, render_favicon, resolve_favicon};
+use crate::primitives::favicon::{Favicon, render_favicon, resolve_favicon};
 use crate::primitives::text_input::TextInput;
 use crate::sidebar::model::Sections;
 use crate::window::layout::ChromeLayout;
@@ -94,25 +94,42 @@ impl<'a> Chrome<'a> {
         matches!(&self.ui.rename, Some(RenameTarget::Tab(id)) if id == tab)
     }
 
+    pub fn pinned_favicon(&self, tab: &Tab) -> Favicon {
+        self.pinned_face(tab).favicon
+    }
+
+    pub fn pinned_face(&self, tab: &Tab) -> crate::primitives::favicon::PinnedFace {
+        crate::primitives::favicon::pinned_tab_face(
+            tab,
+            crate::primitives::favicon::PinnedFace {
+                favicon: self.unadjusted_favicon(tab),
+                theme: crate::sidebar::pinned_grid::icon_theme(self, tab),
+            },
+            self.favicon_appearance(),
+            self.host.as_ref(),
+        )
+    }
+
     pub fn favicon(&self, tab: &Tab) -> Favicon {
-        let favicon = crate::primitives::favicon::tab_favicon_of(tab);
-        let resolved = crate::primitives::favicon::resolve_tab_favicon(
-            favicon,
+        self.favicon_appearance()
+            .adjust(self.unadjusted_favicon(tab))
+    }
+
+    fn favicon_appearance(&self) -> crate::primitives::favicon::FaviconAppearance {
+        crate::primitives::favicon::FaviconAppearance {
+            dark: self.p.dark,
+            glass: self.look.glass,
+        }
+    }
+
+    fn unadjusted_favicon(&self, tab: &Tab) -> Favicon {
+        crate::primitives::favicon::resolve_tab_favicon(
+            crate::primitives::favicon::tab_favicon_of(tab),
             &tab.url,
             tab.live.engine_tab_id.is_some(),
             self.host.as_ref(),
             &tab.profile_id,
-        );
-        if !self.look.glass
-            && self.p.dark
-            && let Favicon::Template {
-                inker: FaviconInker::DarkClassic(image),
-                ..
-            } = resolved
-        {
-            return Favicon::Image(image);
-        }
-        resolved
+        )
     }
 
     pub fn resolve_favicon(&self, favicon: Favicon, profile: &ardia_state::ProfileId) -> Favicon {

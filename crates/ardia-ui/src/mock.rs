@@ -356,6 +356,7 @@ struct Recorded {
     favicons: HashMap<String, Arc<Image>>,
     page_favicons: HashMap<String, Arc<Image>>,
     inkers: HashMap<String, crate::primitives::favicon::FaviconInker>,
+    page_inkers: HashMap<String, crate::primitives::favicon::FaviconInker>,
     backdrop: Option<Arc<gpui::RenderImage>>,
     retired_backdrops: Vec<Arc<gpui::RenderImage>>,
     backdrop_warms: Vec<(crate::primitives::favicon::Favicon, bool)>,
@@ -1112,6 +1113,17 @@ impl MockUiHost {
 
     pub fn set_favicon_image(&self, url: &str, image: Arc<Image>) {
         self.recorded.lock().favicons.insert(url.to_owned(), image);
+    }
+
+    pub fn set_page_favicon_inker(
+        &self,
+        page: &str,
+        inker: crate::primitives::favicon::FaviconInker,
+    ) {
+        self.recorded
+            .lock()
+            .page_inkers
+            .insert(page.to_owned(), inker);
     }
 
     pub fn set_page_favicon(&self, page: &str, image: Arc<Image>) {
@@ -2321,6 +2333,14 @@ impl UiHost for MockUiHost {
 
     fn page_favicon(&self, _profile: &ProfileId, url: &str) -> Option<Arc<Image>> {
         self.recorded.lock().page_favicons.get(url).cloned()
+    }
+
+    fn page_favicon_inker(
+        &self,
+        _profile: &ProfileId,
+        url: &str,
+    ) -> Option<crate::primitives::favicon::FaviconInker> {
+        self.recorded.lock().page_inkers.get(url).cloned()
     }
 
     fn open_file(&self, window_id: WindowId) {

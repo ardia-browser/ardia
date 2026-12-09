@@ -986,6 +986,9 @@ impl Tx<'_> {
             .ok_or(ActionError::Invalid("this tab has no pinned address"))?;
         if let Some(t) = self.tab_mut(id) {
             t.page = TabPage::loaded_at(&home);
+            if pin_homes::icon_left_behind(&t.url, &home) {
+                t.favicon = None;
+            }
             t.url = home;
         }
         Ok(())

@@ -152,6 +152,9 @@ pub(crate) fn parked_tab_snapshot_with(
     });
     if let Some(home) = home {
         let seen = history.as_mut().and_then(|lookup| lookup.find(home));
+        if pin_homes::icon_left_behind(&snapshot.url, home) {
+            snapshot.favicon = None;
+        }
         snapshot.url = home.to_owned();
         if let Some(seen) = seen {
             snapshot.title = seen.title.clone();

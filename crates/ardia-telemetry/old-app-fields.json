@@ -1301,6 +1301,8 @@
    "selection_close_keys",
    "selection_group_removal_tabs",
    "selection_group_removals",
+   "selection_split_tabs",
+   "selection_splits",
    "settings_create_profile_asks",
    "settings_create_profile_sheets",
    "settings_profile_picks",

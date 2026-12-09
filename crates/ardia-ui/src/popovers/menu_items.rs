@@ -2,10 +2,10 @@ use std::sync::Arc;
 
 use ardia_state::groups::GroupColor;
 use ardia_state::live::{LiveCommand, LiveFolderKind};
-use ardia_state::model::{TabLayout, TabPin};
+use ardia_state::model::{Orientation, TabLayout, TabPin};
 use ardia_state::omnibox::url::clean_url;
 use ardia_state::settings::{AddressBar, BookmarksBar, SettingsPatch};
-use ardia_state::splits::SplitSide;
+use ardia_state::splits::{MAX_SPLIT_PANES, SplitSide};
 use ardia_state::tabs::Tab;
 use ardia_state::windows::{BrowserWindow, WindowKind};
 use ardia_state::{Action, BrowserState, GroupId, GroupPatch, NewTab, TabId};
@@ -1218,21 +1218,60 @@ pub fn multi_tab_menu(
     let refs: Vec<&Tab> = tabs.iter().map(|t| t.as_ref()).collect();
     let copy_title = format!("Copy {n} Links");
     let copy_md_title = format!("Copy {n} Links as Markdown");
-    sections(vec![
-        vec![
-            copy_items(&refs, (&copy_title, &copy_md_title), [None, None]),
-            with_msgs(
-                MenuItem::new("duplicate", format!("Duplicate {n} Tabs")).icon(Icon::Copy),
-                ids.iter()
-                    .map(|tab| {
-                        store(Action::DuplicateTab {
-                            tab: tab.clone(),
-                            background: false,
-                        })
+    let one_profile = tabs
+        .first()
+        .is_some_and(|first| tabs.iter().all(|t| t.profile_id == first.profile_id));
+    let no_tile = tabs
+        .iter()
+        .all(|t| !t.pin.as_ref().is_some_and(TabPin::is_tile));
+    let no_split = ids.iter().all(|id| state.split_of(id.as_str()).is_none());
+    let offer_split = n >= 2 && one_profile && no_tile && no_split;
+    let can_split = offer_split && n <= MAX_SPLIT_PANES;
+    let mut quick = vec![
+        copy_items(&refs, (&copy_title, &copy_md_title), [None, None]),
+        with_msgs(
+            MenuItem::new("duplicate", format!("Duplicate {n} Tabs")).icon(Icon::Copy),
+            ids.iter()
+                .map(|tab| {
+                    store(Action::DuplicateTab {
+                        tab: tab.clone(),
+                        background: false,
                     })
-                    .collect(),
-            ),
-        ],
+                })
+                .collect(),
+        ),
+    ];
+    if offer_split {
+        let mut ordered = ids.clone();
+        ordered.sort_by_key(|id| {
+            window
+                .tab_ids
+                .iter()
+                .position(|tab| tab == id)
+                .unwrap_or(usize::MAX)
+        });
+        let first = ordered[0].clone();
+        quick.push(with_msgs(
+            MenuItem::new("splitSelection", format!("Open {n} Tabs in Split View"))
+                .icon(if n >= 3 {
+                    Icon::SplitThree
+                } else {
+                    Icon::Split
+                })
+                .enabled(can_split),
+            vec![
+                store(Action::SplitTabs {
+                    tabs: ordered,
+                    orientation: Orientation::Horizontal,
+                }),
+                store(Action::ActivateTab { tab: first }),
+                Msg::Count("selection_splits"),
+                Msg::CountBy("selection_split_tabs", n as u64),
+            ],
+        ));
+    }
+    sections(vec![
+        quick,
         vec![
             if all_pinned {
                 with_msgs(

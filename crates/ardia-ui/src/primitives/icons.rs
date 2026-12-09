@@ -65,6 +65,7 @@ icons! {
     Shield => "shield", "<path d=\"M8 1.75 13 3.75v3.9c0 3.15-2.1 5.6-5 6.6-2.9-1-5-3.45-5-6.6v-3.9Z\"/>";
     Bookmark => "bookmark", "<path d=\"M4.25 2.25h7.5v11.5L8 11l-3.75 2.75Z\"/>";
     Split => "rectangle.split.2x1", "<rect x=\"1.75\" y=\"2.75\" width=\"12.5\" height=\"10.5\" rx=\"2\"/><path d=\"M8 2.75v10.5\"/>";
+    SplitThree => "rectangle.split.3x1", "<rect x=\"1.75\" y=\"2.75\" width=\"12.5\" height=\"10.5\" rx=\"2\"/><path d=\"M5.9 2.75v10.5M10.1 2.75v10.5\"/>";
     Reader => "text.justify", "<path d=\"M3 4h10M3 7h10M3 10h10M3 13h6\"/>";
     TextFormat => "textformat", "<path d=\"M1.75 12.75 4.6 5.75l2.85 7M2.8 10.25h3.6M8.25 12.75 11.4 3.25l3.1 9.5M9.4 9.5h4.1\"/>";
     DocPlaintext => "doc.plaintext", "<rect x=\"3\" y=\"1\" width=\"10\" height=\"14\" rx=\"2\"/><path d=\"M5.5 4.75h5M5.5 7.5h5M5.5 10.25h3\"/>";

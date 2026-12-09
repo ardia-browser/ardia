@@ -476,7 +476,7 @@ fn a_recaptcha_in_a_cross_site_iframe_is_found_through_its_child_session() {
     let embed = "https://forms.partner.example/signup";
     {
         let mut page = rig.page.lock();
-        page.main = nothing("https://news.example/");
+        page.main = json!({ "url": "https://news.example/", "hits": [], "solved": [], "shown": ["https://forms.partner.example/signup?from=news"] });
         page.children = vec![(
             "CHILD1".into(),
             facts(
@@ -751,12 +751,77 @@ fn a_navigation_forgets_the_cached_challenge_and_an_unheld_tab_is_never_watched(
     let read = rig.result("tabs.get", json!({ "tab": tab.as_str() }));
     assert_eq!(read["challenge"], Value::Null, "{read}");
     rig.challenge(&tab);
+    let again = rig.wait_for_event("challenge.shown", Duration::from_secs(2));
+    assert_eq!(
+        again["data"]["provider"], "geetest",
+        "the same challenge on a new document is a new one: {again}"
+    );
+    rig.challenge(&tab);
     rig.idle(Duration::from_millis(50));
     assert!(
         !rig.events.iter().any(|e| e["event"] == "challenge.shown"),
-        "the same challenge after a navigation isn't a second shown: {:?}",
+        "a second read of the same document isn't: {:?}",
         rig.events
     );
+}
+
+#[test]
+fn a_child_frame_that_cant_be_read_never_clears_the_last_challenge() {
+    let mut rig = Rig::new();
+    let tab = rig.open("https://half.example/");
+    rig.result("subscribe", json!({ "events": ["challenge.cleared"] }));
+    rig.page.lock().main = facts(
+        "https://half.example/",
+        widget("hcaptcha", "checkbox", "https://half.example/"),
+        json!([]),
+    );
+    assert_eq!(rig.challenge(&tab)["present"], true);
+    {
+        let mut page = rig.page.lock();
+        page.main = nothing("https://half.example/");
+        page.children = vec![("CHILD1".into(), Value::Null)];
+    }
+    let found = rig.challenge(&tab);
+    assert_eq!(found["present"], false, "{found}");
+    assert!(
+        found["skipped"]
+            .as_array()
+            .is_some_and(|skipped| skipped.contains(&json!("unread"))),
+        "{found}"
+    );
+    let read = rig.result("tabs.get", json!({ "tab": tab.as_str() }));
+    assert_eq!(read["challenge"]["provider"], "hcaptcha", "{read}");
+    rig.idle(Duration::from_millis(100));
+    assert!(
+        !rig.events.iter().any(|e| e["event"] == "challenge.cleared"),
+        "a read that missed a frame sends no clearance: {:?}",
+        rig.events
+    );
+}
+
+#[test]
+fn a_page_with_more_frames_than_the_budget_reads_only_the_budget() {
+    let mut rig = Rig::new();
+    let tab = rig.open("https://many.example/");
+    {
+        let mut page = rig.page.lock();
+        page.main = nothing("https://many.example/");
+        page.children = (0..24)
+            .map(|n| {
+                let url = format!("https://frame{n}.example/");
+                (format!("CHILD{n}"), nothing(&url))
+            })
+            .collect();
+    }
+    let found = rig.challenge(&tab);
+    assert!(found["frames"].as_u64().unwrap() <= 16, "{found}");
+    assert!(
+        found["skipped"]
+            .as_array()
+            .is_some_and(|skipped| skipped.contains(&json!("frames"))),
+        "{found}"
+    );
+    assert_eq!(rig.sessions_left(), 0);
 }
 
 #[test]

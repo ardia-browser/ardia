@@ -604,10 +604,11 @@ DevTools session, raises the debugger infobar, shows the tab, focuses its window
 `tabs.handoff {tab, reason, doneHint?, seconds?, focus?}` → `{tab, outcome, waitedMs, url, title}` is for the step a
 model won't take and a person can: a CAPTCHA, a passkey, a one-time code, a site's sign-in approval. Ardia brings the
 tab into view, raises its window (unless `focus: false`) and shows a card over the page reading "Your turn in <host>"
-with the `reason` (one line, 200 characters at most, control and bidi-override characters dropped), the `doneHint`
+with the `reason` (one line, 200 characters at most, control and bidi control characters dropped), the `doneHint`
 under it, and Cancel and Done. The host is read from the tab's address each time the card draws, so a sign-in that
 redirects to another site names that site, and a page with no host reads "this page", never the page's own title.
-The reply waits for the person: `done`, `cancelled`, `timeout` (after `seconds`, 1 to 600, default 300, and always
+The reply waits for the person: `done`, `cancelled`, `timeout` (after `seconds`, a whole number from 1 to 600 such as
+`30` or `30.0`, default 300, and always
 before the socket gives up on the request), or `closed` when the tab closes, and carries the tab's `url` and `title`
 at that moment (`null` when it closed). The card goes with the answer.
 
@@ -615,10 +616,12 @@ The card belongs to the tab, not the page: a CAPTCHA that reloads, or a page Ard
 it. A frozen copy of a pinned tab hands over the live page it swaps in, and the reply's `tab` names that page.
 
 Only a person in front of Ardia can answer, so a background instance refuses (`refused`, "A handoff needs the person
-in front of Ardia"), as do a tab in Little Ardia or any window other than a browser window, a tab already handed over
-and a fifth tab waiting at once; a refused call doesn't move the person. A test instance launched with `ARDIA_TEST
+in front of Ardia"), as do a tab in Little Ardia or any window other than a browser window, a window whose layout a
+plugin replaced (it has no page area to put the card in), a tab already handed over and a fifth tab waiting at once; a
+refused call doesn't move the person. A test instance launched with `ARDIA_TEST
 controlHandoff=shown` shows the card in the background, so a hidden run can film it and answer it with `input`. The card belongs to the connection that
-asked: when that connection closes the card goes. Turning control off takes every card away and closes the program's
+asked: when that connection closes the card goes at once (a client that only closes its writing half still gets the
+reply). Turning control off takes every card away and closes the program's
 connections, so a client waiting then sees its connection end rather than a `closed` reply. It solves nothing itself:
 no OCR, no bot-detection bypass; the person's own click is the answer.
 
@@ -628,16 +631,18 @@ page with the site, Cancel and Done, so it stops covering the challenge;
 the call keeps waiting, and the pill's Done and Cancel answer exactly as the card's. A press or key that lands within
 a second of the agent's own `tabs.click` or `tabs.input` on that tab is the agent's echo and never folds the card.
 
-When Ardia isn't the active app or the handoff's window isn't the focused one, Ardia posts one system notification,
-"Your turn in <host>" with the reason (re-checking active and focused state after the permission check, so a window
-that came forward meanwhile posts nothing). Every handoff uses the same notification id, so when multiple handoffs wait
-at once a second handoff replaces the earlier one's text instead of stacking, and the notification goes when the handoff
+When Ardia isn't the active app or the window the tab is in now isn't the key window, Ardia posts one system
+notification, "Your turn in <host>" with the reason (re-checking the tab's window and key state after the permission
+check, so a window that came forward meanwhile posts nothing). Every handoff uses the same notification id, so when
+multiple handoffs wait at once a second handoff replaces the earlier one's text instead of stacking, and an older
+handoff's permission answer arriving late never replaces a newer one's notice, and the notification goes when the handoff
 it speaks for ends. A click on it shows the tab
 first and then brings Ardia forward. A handoff never asks for notification permission: without it nothing is posted
 and the card still works.
 
 While a connection holds tabs (`tabs.hold`), each held tab that the command can use draws a quiet accent ring on its
-sidebar row and around its page, so the person can tell which tabs an agent is driving; private tabs never do, and the
+sidebar row and around its page (every visible split pane draws its own), so the person can tell which tabs an agent
+is driving; private tabs never do, and the
 ring goes when the hold ends (an `untilDisconnect` hold ends when its connection closes; a timed one outlives the
 one-shot connection that sent it until it runs out or is released). A `tabs.click` (by `ref` or `x` and `y`) that lands, or a
 `tabs.input` with `x` and `y` that is accepted on a held tab, also draws a small dot at that point for two seconds; a
@@ -658,16 +663,22 @@ frame in an isolated world the page's scripts can't see or change, and closes th
 1.5 s. What it looks for is one table in `crates/ardia-app/src/control_ops/challenge.rs`: widget selectors and frame
 addresses for reCAPTCHA (`checkbox`, `image`), hCaptcha (`checkbox`, `image`), Cloudflare Turnstile (`turnstile`,
 `checkbox`), Cloudflare's managed interstitial (`cloudflare`, `interstitial`), GeeTest (`slider`) and Arkose
-(`puzzle`), with each provider's answer token. A visible widget decides `present`; a filled token or a ticked box only
-turns `state` from `open` to `solved`, so a page that fills a token by itself is no challenge. `frame` is the
-widget's own iframe address, or the page's address for a widget drawn in the page, and `box` its rectangle in the
-frame that shows it. An unknown challenge answers
+(`puzzle`), with each provider's answer token. A widget counts when it is inside the viewport and, for an iframe, when
+its parsed host and path are the provider's (never a match in another address's query string); a frame's own address
+counts only while an iframe showing it is visible in a frame that is itself visible (the same address, or the one
+visible iframe with its address without the fragment or from its origin when only one frame there was read, so a
+redirected embed still counts and a hidden twin doesn't). A visible widget decides `present`; a filled token
+or a ticked box only turns `state` from `open` to `solved`, so a page that fills a token by itself is no challenge, and
+an open widget wins over a solved one. `frame` is the widget's own iframe address, or the page's address for a widget
+drawn in the page (without credentials, `data:` and `javascript:` addresses as their scheme alone, 512 characters at
+most), and `box` its rectangle in the frame that shows it. An unknown challenge answers
 `present: false` rather than a guess.
 
 `present: false` comes with a `reason` when Ardia couldn't look: `policy` when an administrator turned DevTools off,
 `webui` (and `skipped: ["webui"]`) for Ardia's own and `chrome://` pages, `nopage` for a tab with no Chromium page
 (including WebKit tabs), `timeout`,
-`closed` or `failed`. Detection inspects the main frame and its direct cross-site iframes (nested cross-site iframes
+`closed` or `failed`. It reads at most 16 frames (`skipped: ["frames"]` past that) and names a frame it couldn't read
+in `skipped: ["unread"]`. Detection inspects the main frame and its direct cross-site iframes (nested cross-site iframes
 inside another cross-site iframe are not recursively attached, so a solved token inside a nested frame isn't read). A
 navigation while it looks answers `stale: true` with reason `navigated`, never the old
 document's provider, and a tab that closes while it looks answers `closed`. Invisible reCAPTCHA (v3 and `size=invisible`
@@ -677,14 +688,18 @@ v2) and invisible hCaptcha aren't a widget until their image challenge opens. Pr
 The last answer rides on `tabs.get` and `tabs.list` as `challenge: {provider, kind, state, seenAt}` (null before a
 probe, after one that found nothing, and after the tab's next document commits). `subscribe` takes
 `challenge.shown` and `challenge.cleared` (`{windowId, tabId, profile, url, title, provider, kind, state}`, URLs
-redacted like other tab events, with null `provider`, `kind` and `state` on a `cleared` for a challenge that went away, named only so `"*"` doesn't start the looking below): `shown` once when an open
-challenge appears on a tab, `cleared` once when it is solved or gone, never again for the same one; a challenge
-already open when the first subscriber arrives is announced on the first look. A read that
-couldn't see the main frame answers `failed` and leaves the last challenge as it was. While a connection subscribes
-to either, Ardia looks every 2 s at the
+redacted like other tab events; a `cleared` names the challenge that cleared, with `state` `solved` when it was solved and null when it went away, named only so `"*"` doesn't start the looking below): `shown` once when an open
+challenge appears on a tab or on the tab's next document, `cleared` once when it is solved or gone, never again for
+the same one; another provider's challenge replacing an open one sends a `cleared` naming the old one, then a `shown`, while the
+same provider's next step (a checkbox opening its image puzzle) sends only the `shown`. A
+challenge already open when the first subscriber arrives is announced on the first look. A read that couldn't see the
+main frame answers `failed` and leaves the last challenge as it was, and so does a read that missed a frame and found
+nothing; neither sends `cleared`. A look whose caller stopped being allowed in the meantime records and sends
+nothing. While a connection subscribes to either, Ardia looks at each of the
 tabs held with `tabs.hold` and the tabs with a `devtools.attach` session (skipping any tab whose handoff card is still
-expanded so background attaches don't disturb the widget before Take over); a tab nobody holds or inspects is never
-looked at on its own.
+expanded, and dropping a look already under way when its card opens, so background attaches don't disturb the widget
+before Take over) every 2 s from the start of its last look, so a slow tab doesn't delay the rest; a tab nobody holds
+or inspects is never looked at on its own.
 
 Telemetry (counts only): `cli_challenge_probes`, `cli_challenge_found`, `cli_challenge_policy` (for explicit
 `tabs.challenge` calls), `cli_challenge_shown` and `cli_challenge_cleared`.

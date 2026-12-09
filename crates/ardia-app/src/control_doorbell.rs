@@ -683,6 +683,22 @@ pub fn peer_left(stream: &Stream) -> bool {
     !matches!(error, Some(libc::EAGAIN | libc::EINTR))
 }
 
+#[cfg(unix)]
+pub fn peer_hung_up(stream: &Stream) -> bool {
+    use std::os::fd::AsRawFd;
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    let flags = libc::MSG_DONTWAIT | libc::MSG_NOSIGNAL;
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    let flags = libc::MSG_DONTWAIT;
+    let nothing = 0u8;
+    let sent = unsafe { libc::send(stream.as_raw_fd(), (&nothing as *const u8).cast(), 0, flags) };
+    sent < 0
+        && matches!(
+            std::io::Error::last_os_error().raw_os_error(),
+            Some(libc::EPIPE | libc::ECONNRESET | libc::ENOTCONN)
+        )
+}
+
 impl AppCoordinator {
     pub fn control_gate(&self) -> Arc<ControlGate> {
         self.bridge.lock().control_gate.clone()
@@ -1874,6 +1890,21 @@ mod present {
 mod tests {
     use super::*;
     use crate::control_peer::Signer;
+
+    #[test]
+    #[cfg(unix)]
+    fn a_closed_write_half_has_left_but_only_a_full_close_has_hung_up() {
+        let (ours, theirs) = Stream::pair().expect("a socket pair");
+        assert!(!peer_left(&ours) && !peer_hung_up(&ours));
+        theirs
+            .shutdown(std::net::Shutdown::Write)
+            .expect("shut the write half");
+        assert!(peer_left(&ours), "the request is all in");
+        assert!(!peer_hung_up(&ours), "it still waits for the answer");
+        drop(theirs);
+        assert!(peer_left(&ours));
+        assert!(peer_hung_up(&ours), "nobody is left to answer");
+    }
 
     #[test]
     #[cfg(not(target_os = "macos"))]

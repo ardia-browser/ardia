@@ -59,14 +59,21 @@ pub fn answer_wire_line(
     answer_wire_line_with(connection, request, line, coordinator, None)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Peer {
+    Here,
+    DoneWriting,
+    Gone,
+}
+
 pub(crate) fn answer_wire_line_with(
     connection: u64,
     request: u64,
     line: &[u8],
     coordinator: &Weak<AppCoordinator>,
-    peer_left: Option<&dyn Fn() -> bool>,
+    peer: Option<&dyn Fn() -> Peer>,
 ) -> String {
-    let (answer, mutating) = answer_request(connection, request, line, coordinator, peer_left);
+    let (answer, mutating) = answer_request(connection, request, line, coordinator, peer);
     crate::control_protocol::fitted_reply(&answer, mutating)
 }
 
@@ -75,7 +82,7 @@ fn answer_request(
     request: u64,
     line: &[u8],
     coordinator: &Weak<AppCoordinator>,
-    peer_left: Option<&dyn Fn() -> bool>,
+    peer: Option<&dyn Fn() -> Peer>,
 ) -> (Value, bool) {
     let _counting = crate::counted::carried().enter();
     let crate::control_protocol::Request { id, method, params } =
@@ -85,15 +92,7 @@ fn answer_request(
         };
     let mutating = crate::control_protocol::mutates(&method);
     (
-        answer_parsed(
-            connection,
-            request,
-            id,
-            method,
-            params,
-            coordinator,
-            peer_left,
-        ),
+        answer_parsed(connection, request, id, method, params, coordinator, peer),
         mutating,
     )
 }
@@ -115,7 +114,7 @@ fn answer_parsed(
     method: String,
     params: Value,
     coordinator: &Weak<AppCoordinator>,
-    peer_left: Option<&dyn Fn() -> bool>,
+    peer: Option<&dyn Fn() -> Peer>,
 ) -> Value {
     if method == "profile"
         && (params.is_null() || params.is_object())
@@ -253,13 +252,16 @@ fn answer_parsed(
                     crate::control_events::abandon_request(connection, request, &abandoned);
                     break Err(ControlError::new("failed", crate::ipc::LEFT_BEFORE_ANSWER));
                 }
-                if !left && peer_left.is_some_and(|is_left| is_left()) {
-                    if cfg!(windows) {
+                match peer.map_or(Peer::Here, |peer| peer()) {
+                    Peer::Gone => {
                         crate::control_events::abandon_request(connection, request, &abandoned);
                         break Err(ControlError::new("failed", crate::ipc::LEFT_BEFORE_ANSWER));
                     }
-                    left = true;
-                    deadline = deadline.min(std::time::Instant::now() + ANSWER_TIMEOUT);
+                    Peer::DoneWriting if !left => {
+                        left = true;
+                        deadline = deadline.min(std::time::Instant::now() + ANSWER_TIMEOUT);
+                    }
+                    _ => {}
                 }
             }
             Err(RecvTimeoutError::Disconnected) => {

@@ -22,6 +22,7 @@ Options:
   --framework <path>             Load this Chromium Framework (or set ARDIACORE_FRAMEWORK)
   --no-onboarding                Skip onboarding even if it was never finished
   --no-ipc                       Don't open the control socket
+  --safe-mode                    Start with every plugin paused and stock chrome (or ARDIA_SAFE_MODE=1)
   --version                      Print the version
   -h, --help                     Print this help
 
@@ -52,6 +53,9 @@ pub struct LaunchConfig {
     pub onboarding: bool,
     pub ipc: bool,
     pub force_release_notes: bool,
+    pub kept_engine_dir: Option<PathBuf>,
+    pub tab_freezing: bool,
+    pub safe_mode: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -266,10 +270,12 @@ pub fn prewarm_only(env: &dyn Fn(&str) -> Option<String>) -> bool {
     env(PREWARM_ENV).is_some_and(|value| !value.is_empty())
 }
 
+#[cfg(target_os = "macos")]
 pub fn prewarm_env_at_launch() -> crate::update_prewarm::PrewarmEnv {
     prewarm_env(&|name| std::env::var(name).ok(), std::env::vars_os())
 }
 
+#[cfg(target_os = "macos")]
 pub fn prewarm_env(
     env: &dyn Fn(&str) -> Option<String>,
     vars: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
@@ -283,6 +289,27 @@ pub fn prewarm_env(
     }
 }
 
+pub fn resolved_folder(path: &Path) -> PathBuf {
+    if let Ok(real) = std::fs::canonicalize(path) {
+        return real;
+    }
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let Some(parent) = absolute.parent() else {
+        return absolute;
+    };
+    let resolved = resolved_folder(parent);
+    match absolute.components().next_back() {
+        Some(std::path::Component::ParentDir) => {
+            resolved.parent().unwrap_or(&resolved).to_path_buf()
+        }
+        Some(std::path::Component::Normal(name)) => {
+            let joined = resolved.join(name);
+            std::fs::canonicalize(&joined).unwrap_or(joined)
+        }
+        _ => resolved,
+    }
+}
+
 pub fn same_folder(a: &Path, b: &Path) -> bool {
     #[cfg(unix)]
     if let (Ok(first), Ok(second)) = (std::fs::metadata(a), std::fs::metadata(b)) {
@@ -290,7 +317,7 @@ pub fn same_folder(a: &Path, b: &Path) -> bool {
         return first.dev() == second.dev() && first.ino() == second.ino();
     }
     let resolved = |path: &Path| {
-        let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let path = resolved_folder(path);
         if cfg!(target_os = "windows") {
             let text = path.to_string_lossy();
             if let Some(stripped) = text.strip_prefix(r"\\?\") {
@@ -371,6 +398,57 @@ pub fn default_data_dir(home: Option<&Path>, env: &dyn Fn(&str) -> Option<String
     }
 }
 
+pub const LINUX_WEBUI_FOLDER: &str = "ardia";
+pub const ENGINE_STATE_FILE: &str = "Local State";
+
+pub fn linux_webui_profile(
+    home: Option<&Path>,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Option<PathBuf> {
+    let config = env("XDG_CONFIG_HOME")
+        .filter(|dir| dir.starts_with('/'))
+        .map(PathBuf::from)
+        .or_else(|| home.map(|home| home.join(".config")))?;
+    let profile = config.join(LINUX_WEBUI_FOLDER);
+    std::fs::symlink_metadata(profile.join(ENGINE_STATE_FILE))
+        .is_ok_and(|meta| meta.file_type().is_file())
+        .then_some(profile)
+}
+
+pub struct EngineFolderChoice<'a> {
+    pub linux: bool,
+    pub scratch: bool,
+    pub data_dir_from_env: bool,
+    pub named_engine_dir: Option<&'a Path>,
+}
+
+pub fn kept_engine_dir_for(
+    choice: EngineFolderChoice<'_>,
+    home: Option<&Path>,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Option<PathBuf> {
+    if !choice.linux || choice.scratch || choice.data_dir_from_env {
+        return None;
+    }
+    let earlier = linux_webui_profile(home, env)?;
+    match choice.named_engine_dir {
+        Some(named) if !same_folder(named, &earlier) => None,
+        _ => Some(earlier),
+    }
+}
+
+fn named_engine_dir(switch: &str) -> Option<PathBuf> {
+    switch
+        .strip_prefix("--user-data-dir=")
+        .or_else(|| switch.strip_prefix("-user-data-dir="))
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+}
+
+fn is_single_dash_user_data_dir(arg: &str) -> bool {
+    arg == "-user-data-dir" || arg.starts_with("-user-data-dir=")
+}
+
 pub const PIPE_REFUSAL: &str = "\
 Ardia opens a DevTools pipe (--remote-debugging-pipe) only on a scratch data folder, never on your own profile, so \
 Playwright's chromium.launch() and Puppeteer's pipe mode would wait forever here.
@@ -420,7 +498,9 @@ pub fn parse(
         .map(PathBuf::from);
     let mut onboarding = true;
     let mut ipc = true;
+    let mut safe_mode = flag_on(env(crate::plugins::v3::safe_mode::SAFE_MODE_ENV));
     let mut engine_only = false;
+    let mut named_engine: Option<PathBuf> = None;
     while let Some(arg) = args.next() {
         if engine_only {
             switches.push(arg);
@@ -450,6 +530,7 @@ pub fn parse(
             "--background" => background = true,
             "--no-onboarding" => onboarding = false,
             "--no-ipc" => ipc = false,
+            "--safe-mode" => safe_mode = true,
             "--remote-debugging-port" => match value("a port").map(|v| port(&v)) {
                 Ok(Some(parsed)) => remote_debugging_port = Some(parsed),
                 Ok(None) => {
@@ -485,12 +566,21 @@ pub fn parse(
                 Err(outcome) => return outcome,
             },
             _ if arg.starts_with("-psn_") => {}
-            _ if arg.starts_with("--") => switches.push(arg),
+            _ if arg.starts_with("--") || is_single_dash_user_data_dir(&arg) => {
+                if let Some(named) = named_engine_dir(&arg) {
+                    named_engine = Some(named);
+                }
+                switches.push(arg)
+            }
             _ if is_cocoa_default(&arg) => {
                 args.next();
             }
+            _ if arg.is_empty() => {}
             _ => match open_url_arg(&arg) {
                 Some(url) => open_urls.push(url),
+                None if arg.contains(char::REPLACEMENT_CHARACTER) => {
+                    log::warn!("ardia skipped a launch argument that isn't valid UTF-8");
+                }
                 None => return exit(2, format!("ardia doesn't know {arg:?}\n\n{USAGE}")),
             },
         }
@@ -512,12 +602,25 @@ pub fn parse(
         .as_deref()
         .is_some_and(|named| !same_folder(named, &installed));
     let data_dir = named.unwrap_or(installed);
+    let kept_engine_dir = kept_engine_dir_for(
+        EngineFolderChoice {
+            linux: cfg!(target_os = "linux"),
+            scratch,
+            data_dir_from_env,
+            named_engine_dir: named_engine.as_deref(),
+        },
+        home.as_deref(),
+        env,
+    );
     let instance = env(ardia_engine::launch::INSTANCE_ENV);
     let allow_audio = ardia_engine::launch::instance_flag(instance.as_deref(), "allowAudio");
     let allow_occlusion =
         ardia_engine::launch::instance_flag(instance.as_deref(), "allowOcclusion");
     let force_release_notes = flag_on(env(FORCE_RELEASE_NOTES_ENV))
         || ardia_engine::launch::instance_flag(instance.as_deref(), "releaseNotes");
+    let tab_freezing = ardia_engine::launch::tab_freezing_from(
+        env(ardia_engine::launch::TAB_FREEZING_ENV).as_deref(),
+    );
     CliOutcome::Run(Box::new(LaunchConfig {
         program,
         data_dir,
@@ -542,6 +645,9 @@ pub fn parse(
         onboarding,
         ipc,
         force_release_notes,
+        kept_engine_dir,
+        tab_freezing,
+        safe_mode,
     }))
 }
 
@@ -551,7 +657,9 @@ fn is_symlink(path: &Path) -> bool {
 
 impl LaunchConfig {
     pub(crate) fn chromium_data_dir_for(&self, windows: bool) -> PathBuf {
-        if windows && !self.scratch && !self.data_dir_from_env {
+        if let Some(kept) = &self.kept_engine_dir {
+            kept.clone()
+        } else if windows && !self.scratch && !self.data_dir_from_env {
             self.data_dir.join("User Data")
         } else {
             self.data_dir.join("Chromium")
@@ -585,6 +693,7 @@ impl LaunchConfig {
         options.allow_occlusion = self.allow_occlusion;
         options.remote_debugging_port = self.remote_debugging_port;
         options.extra_switches = self.switches.clone();
+        options.tab_freezing = self.tab_freezing;
         options.page_full_screen_without_key_window = crate::adopt::TEST_BUILD
             && self.scratch
             && self.background
@@ -598,6 +707,7 @@ impl LaunchConfig {
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn prewarm_env_is_read_once_from_the_launch_environment() {
         let captured = prewarm_env(
@@ -646,8 +756,41 @@ mod tests {
     fn config(args: &[&str], vars: &[(&str, &str)]) -> LaunchConfig {
         match run(args, vars) {
             CliOutcome::Run(config) => *config,
-            other => panic!("expected a launch, got {other:?}"),
+            other @ CliOutcome::Exit { .. } => panic!("expected a launch, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn an_empty_argument_keeps_the_links_and_switches_around_it() {
+        let launched = config(
+            &["", "--enable-logging", "", "https://example.com/", ""],
+            &[],
+        );
+        assert_eq!(launched.open_urls, vec!["https://example.com/".to_owned()]);
+        assert_eq!(launched.switches, vec!["--enable-logging".to_owned()]);
+    }
+
+    #[test]
+    fn an_argument_that_was_not_utf8_keeps_the_links_around_it() {
+        let launched = config(&["bad\u{FFFD}name", "https://example.com/"], &[]);
+        assert_eq!(launched.open_urls, vec!["https://example.com/".to_owned()]);
+        assert!(matches!(
+            run(&["not-a-link-or-file"], &[]),
+            CliOutcome::Exit { code: 2, .. }
+        ));
+    }
+
+    #[test]
+    fn ardia_tab_freezing_off_reaches_the_engine_launch() {
+        assert!(config(&[], &[]).launch_options_for(false).tab_freezing);
+        assert!(
+            config(&[], &[("ARDIA_TAB_FREEZING", "on")])
+                .launch_options_for(false)
+                .tab_freezing
+        );
+        let off = config(&[], &[("ARDIA_TAB_FREEZING", "off")]);
+        assert!(!off.tab_freezing);
+        assert!(!off.launch_options_for(false).tab_freezing);
     }
 
     #[test]
@@ -1142,6 +1285,182 @@ mod tests {
             None,
             Some("0.2.50-nightly.3")
         ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_missing_folder_behind_a_linked_parent_matches_the_launchers_readlink_m() {
+        let root = tempfile::tempdir().unwrap();
+        let real = root.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        let linked = root.path().join("linked");
+        std::os::unix::fs::symlink(&real, &linked).unwrap();
+        let real = std::fs::canonicalize(&real).unwrap();
+        assert_eq!(
+            resolved_folder(&linked.join("missing")),
+            real.join("missing")
+        );
+        assert_eq!(
+            resolved_folder(&linked.join("missing/deeper/../leaf")),
+            real.join("missing/leaf")
+        );
+        assert!(same_folder(&linked.join("missing"), &real.join("missing")));
+        assert!(same_folder(
+            &linked.join("a/../missing"),
+            &real.join("./missing")
+        ));
+        assert!(!same_folder(&linked.join("missing"), &real.join("other")));
+        assert_eq!(resolved_folder(&real), real);
+
+        let target = real.join("target");
+        std::fs::create_dir(&target).unwrap();
+        std::os::unix::fs::symlink(&target, real.join("alias")).unwrap();
+        assert_eq!(
+            resolved_folder(&linked.join("missing/../alias/leaf")),
+            target.join("leaf")
+        );
+        std::os::unix::fs::symlink("target", real.join("relative")).unwrap();
+        assert_eq!(
+            resolved_folder(&linked.join("relative/../relative/leaf")),
+            target.join("leaf")
+        );
+        std::os::unix::fs::symlink("loop-b", real.join("loop-a")).unwrap();
+        std::os::unix::fs::symlink("loop-a", real.join("loop-b")).unwrap();
+        let looped = resolved_folder(&linked.join("loop-a/leaf"));
+        assert!(looped.starts_with(&real), "{}", looped.display());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_installed_linux_launch_keeps_the_earlier_linux_apps_chromium_profile_in_place() {
+        let home = tempfile::tempdir().unwrap();
+        let home_path = home.path();
+        let no_env = |_: &str| None;
+        assert_eq!(linux_webui_profile(Some(home_path), &no_env), None);
+        let earlier = home_path.join(".config").join(LINUX_WEBUI_FOLDER);
+        std::fs::create_dir_all(earlier.join("Default")).unwrap();
+        assert_eq!(linux_webui_profile(Some(home_path), &no_env), None);
+        std::fs::write(earlier.join(ENGINE_STATE_FILE), "{}").unwrap();
+        assert_eq!(
+            linux_webui_profile(Some(home_path), &no_env),
+            Some(earlier.clone())
+        );
+
+        let elsewhere = tempfile::tempdir().unwrap();
+        let config_home = elsewhere.path().to_str().unwrap().to_owned();
+        let xdg = |name: &str| (name == "XDG_CONFIG_HOME").then(|| config_home.clone());
+        assert_eq!(linux_webui_profile(Some(home_path), &xdg), None);
+        std::fs::create_dir_all(elsewhere.path().join(LINUX_WEBUI_FOLDER)).unwrap();
+        std::fs::write(
+            elsewhere
+                .path()
+                .join(LINUX_WEBUI_FOLDER)
+                .join(ENGINE_STATE_FILE),
+            "{}",
+        )
+        .unwrap();
+        assert_eq!(
+            linux_webui_profile(Some(home_path), &xdg),
+            Some(elsewhere.path().join(LINUX_WEBUI_FOLDER))
+        );
+        let relative =
+            |name: &str| (name == "XDG_CONFIG_HOME").then(|| "relative/config".to_owned());
+        assert_eq!(
+            linux_webui_profile(Some(home_path), &relative),
+            Some(earlier.clone())
+        );
+
+        let choice = |linux, scratch, data_dir_from_env, named_engine_dir| EngineFolderChoice {
+            linux,
+            scratch,
+            data_dir_from_env,
+            named_engine_dir,
+        };
+        let kept = |choice| kept_engine_dir_for(choice, Some(home_path), &no_env);
+        assert_eq!(
+            kept(choice(true, false, false, None)),
+            Some(earlier.clone())
+        );
+        assert_eq!(kept(choice(false, false, false, None)), None);
+        assert_eq!(kept(choice(true, true, false, None)), None);
+        assert_eq!(kept(choice(true, false, true, None)), None);
+        assert_eq!(
+            kept(choice(true, false, false, Some(earlier.as_path()))),
+            Some(earlier.clone())
+        );
+        let chosen = home_path.join(".local/share/ardia-gpui/Chromium");
+        assert_eq!(
+            kept(choice(true, false, false, Some(chosen.as_path()))),
+            None
+        );
+        assert_eq!(
+            named_engine_dir("--user-data-dir=/x"),
+            Some(PathBuf::from("/x"))
+        );
+        assert_eq!(named_engine_dir("--user-data-dir="), None);
+        assert_eq!(named_engine_dir("--user-data-directory=/x"), None);
+        assert_eq!(
+            named_engine_dir("-user-data-dir=/x"),
+            Some(PathBuf::from("/x"))
+        );
+        assert_eq!(named_engine_dir("-user-data-dir="), None);
+
+        let home_text = home_path.to_str().unwrap().to_owned();
+        let installed = config(&[], &[("HOME", home_text.as_str())]);
+        let scratch_dir = home_path.join("scratch");
+        let scratch = config(
+            &[],
+            &[
+                ("HOME", home_text.as_str()),
+                ("ARDIA_DATA_DIR", scratch_dir.to_str().unwrap()),
+            ],
+        );
+        assert_eq!(scratch.kept_engine_dir, None);
+        assert_eq!(scratch.chromium_data_dir(), scratch_dir.join("Chromium"));
+        let chosen_switch = format!("--user-data-dir={}", chosen.display());
+        let named_elsewhere = config(&[chosen_switch.as_str()], &[("HOME", home_text.as_str())]);
+        assert_eq!(named_elsewhere.kept_engine_dir, None);
+        let single_dash_switch = format!("-user-data-dir={}", chosen.display());
+        let single_dash = config(
+            &[single_dash_switch.as_str(), "https://example.com/"],
+            &[("HOME", home_text.as_str())],
+        );
+        assert_eq!(single_dash.kept_engine_dir, None);
+        assert_eq!(single_dash.switches, vec![single_dash_switch]);
+        assert_eq!(
+            single_dash.open_urls,
+            vec!["https://example.com/".to_owned()]
+        );
+        let bare_single_dash = config(
+            &["-user-data-dir", "https://example.com/"],
+            &[("HOME", home_text.as_str())],
+        );
+        assert_eq!(bare_single_dash.switches, vec!["-user-data-dir".to_owned()]);
+        assert_eq!(
+            bare_single_dash.open_urls,
+            vec!["https://example.com/".to_owned()]
+        );
+        assert_eq!(
+            named_elsewhere.chromium_data_dir(),
+            named_elsewhere.data_dir.join("Chromium")
+        );
+        let relaunch_switch = format!("--user-data-dir={}", earlier.display());
+        let relaunch = config(
+            &[relaunch_switch.as_str(), "--", "--user-data-dir=/elsewhere"],
+            &[("HOME", home_text.as_str())],
+        );
+        if cfg!(target_os = "linux") {
+            assert_eq!(relaunch.kept_engine_dir, Some(earlier.clone()));
+            assert_eq!(installed.kept_engine_dir, Some(earlier.clone()));
+            assert_eq!(installed.chromium_data_dir(), earlier);
+            assert_eq!(installed.launch_options().user_data_dir, earlier);
+            assert_eq!(
+                installed.data_dir,
+                home_path.join(".local/share/ardia-gpui")
+            );
+        } else {
+            assert_eq!(installed.kept_engine_dir, None);
+        }
     }
 
     #[test]

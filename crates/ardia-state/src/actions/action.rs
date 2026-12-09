@@ -124,6 +124,10 @@ pub enum Action {
         window: Option<WindowId>,
         layout: TabLayout,
     },
+    Dock {
+        window: WindowId,
+        op: crate::docks::DockOp,
+    },
     SwitchProfile {
         window: WindowId,
         profile: ProfileId,
@@ -158,6 +162,10 @@ pub enum Action {
     },
     ForgetTabs {
         tabs: Vec<TabId>,
+    },
+    CancelFreshTab {
+        tab: TabId,
+        previous: TabId,
     },
     ReopenClosed {
         window: Option<WindowId>,
@@ -310,6 +318,10 @@ pub enum Action {
     UntidyTabs {
         tidied: crate::tidy::Tidied,
     },
+    Rearrange {
+        from: Box<crate::arrangement::Arrangement>,
+        to: Box<crate::arrangement::Arrangement>,
+    },
     UndoClear {
         window: WindowId,
     },
@@ -435,6 +447,10 @@ pub enum Action {
         name: String,
     },
     ReplaceSplitPane {
+        pane: TabId,
+        tab: TabId,
+    },
+    PutTabInPane {
         pane: TabId,
         tab: TabId,
     },

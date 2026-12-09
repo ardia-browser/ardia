@@ -104,7 +104,7 @@ pub struct Listing {
     folder: Option<BookmarkId>,
     query: String,
     pub ids: Rc<Vec<BookmarkId>>,
-    items: Vec<VirtualItem>,
+    revision: u64,
     members: HashSet<BookmarkId>,
 }
 
@@ -131,7 +131,7 @@ pub struct TreeRows {
     tree: Option<Arc<BookmarkTree>>,
     expanded: HashSet<BookmarkId>,
     rows: Vec<model::FolderRow>,
-    items: Vec<VirtualItem>,
+    revision: u64,
 }
 
 fn same_tree(a: Option<&Arc<BookmarkTree>>, b: Option<&Arc<BookmarkTree>>) -> bool {
@@ -193,10 +193,7 @@ impl BookmarksUi {
             tree: tree.cloned(),
             folder: self.folder.clone(),
             query: query.to_owned(),
-            items: ids
-                .iter()
-                .map(|id| VirtualItem::new(item_key(id), model::ROW))
-                .collect(),
+            revision: virtual_list::next_revision(),
             members: ids.iter().cloned().collect(),
             ids: Rc::new(ids),
         });
@@ -217,10 +214,7 @@ impl BookmarksUi {
         let built = Rc::new(TreeRows {
             tree: tree.cloned(),
             expanded: self.expanded.clone(),
-            items: rows
-                .iter()
-                .map(|row| VirtualItem::new(item_key(&row.id), model::TREE_ROW))
-                .collect(),
+            revision: virtual_list::next_revision(),
             rows,
         });
         self.tree_rows = Some(Rc::clone(&built));
@@ -631,17 +625,10 @@ fn row_data(
     searching: bool,
 ) -> Option<RowData> {
     let node = tree.get(id.as_str())?;
-    let (title, url, favicon, folder) = match node {
-        BookmarkNode::Url {
-            title,
-            url,
-            favicon,
-            ..
-        } => {
-            let shown = if title.is_empty() { url } else { title };
-            (shown.clone(), Some(url.clone()), favicon.clone(), false)
-        }
-        BookmarkNode::Folder { title, .. } => (title.clone(), None, None, true),
+    let title = node.label().to_owned();
+    let (url, favicon, folder) = match node {
+        BookmarkNode::Url { url, favicon, .. } => (Some(url.clone()), favicon.clone(), false),
+        BookmarkNode::Folder { .. } => (None, None, true),
     };
     let detail = if searching {
         let mut path = edits::ancestor_titles(tree, id.as_str());
@@ -765,7 +752,7 @@ impl RenderOnce for BookmarksPage {
         let folder_title = tree
             .as_deref()
             .zip(folder.as_ref())
-            .and_then(|(tree, f)| tree.get(f.as_str()).map(|n| n.title().to_owned()))
+            .and_then(|(tree, f)| tree.get(f.as_str()).map(|n| n.label().to_owned()))
             .unwrap_or_default();
         let into_folder = match &state.drop {
             Some(Drop::Into(id)) => Some(id.clone()),
@@ -910,7 +897,7 @@ fn header(
                 .text_size(px(22.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.text)
-                .child("Bookmarks"),
+                .child(crate::i18n::t("Bookmarks")),
         )
         .child(
             div().flex_1().flex().justify_center().child(
@@ -964,7 +951,9 @@ fn folder_tree(
         .py(px(space::XS))
         .child(
             virtual_list(key, &scroll)
-                .items(rows.items.iter().cloned())
+                .items_with(rows.revision, rows.rows.len(), |index| {
+                    VirtualItem::new(item_key(&rows.rows[index].id), model::TREE_ROW)
+                })
                 .render(|index, _| {
                     let row = &rows.rows[index];
                     let id = row.id.clone();
@@ -1378,7 +1367,9 @@ fn rows_view(ctx: &PageCtx, tree: &BookmarkTree, view: &ListView) -> AnyElement 
                 .p(px(space::S))
                 .child(
                     virtual_list(key, &scroll)
-                        .items(listing.items.iter().cloned())
+                        .items_with(listing.revision, listed.len(), |index| {
+                            VirtualItem::new(item_key(&listed[index]), model::ROW)
+                        })
                         .small_list_rows(0)
                         .render(|index, _| {
                             let row = row_data(
@@ -1581,7 +1572,7 @@ fn menu_view(
         "bookmark-menu",
         &items,
         menu.at,
-        false,
+        ctx.p.glass,
         &ctx.p,
         alternate,
         menu.open_in,

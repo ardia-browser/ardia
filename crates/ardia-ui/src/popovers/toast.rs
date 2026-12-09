@@ -55,12 +55,31 @@ pub const BUSY_TAB_KEEP: &str = "busyTabKeep:";
 pub const QUOTE_LINK_ACTION: &str = "copyQuoteLink:";
 pub const PASSWORD_APP_OPEN: &str = "openPasswordApp:";
 pub const PASSWORD_APP_DISMISS: &str = "passwordAppPairing.dismiss";
+pub const PASSWORD_APP_COPY: &str = "passwordAppPairing.copyCommand";
+
+pub fn is_password_app_action(action: &str) -> bool {
+    action.starts_with(PASSWORD_APP_OPEN) || action == PASSWORD_APP_COPY
+}
+pub const GPU_RELAUNCH_ACTION: &str = "gpuAccess.relaunch";
+pub const GPU_LATER_ACTION: &str = "gpuAccess.later";
 
 pub fn toast_buttons(action: &str) -> Vec<(&'static str, String)> {
     if action.starts_with(PASSWORD_APP_OPEN) {
         return vec![
             ("Open 1Password", action.to_owned()),
             ("Dismiss", PASSWORD_APP_DISMISS.to_owned()),
+        ];
+    }
+    if action == PASSWORD_APP_COPY {
+        return vec![
+            ("Copy Command", PASSWORD_APP_COPY.to_owned()),
+            ("Dismiss", PASSWORD_APP_DISMISS.to_owned()),
+        ];
+    }
+    if action == GPU_RELAUNCH_ACTION {
+        return vec![
+            ("Relaunch", GPU_RELAUNCH_ACTION.to_owned()),
+            ("Not Now", GPU_LATER_ACTION.to_owned()),
         ];
     }
     match action.strip_prefix(BUSY_TAB_ACTION) {
@@ -199,7 +218,10 @@ pub fn shown_toasts<'a>(
         .filter(move |toast| still_shown(state, &window.id, toast))
 }
 
-pub fn note_stacked_arrivals(live: &[u64], seen: &mut std::collections::HashSet<u64>) -> usize {
+pub fn note_stacked_arrivals<S: std::hash::BuildHasher>(
+    live: &[u64],
+    seen: &mut std::collections::HashSet<u64, S>,
+) -> usize {
     let mut showing = live.iter().any(|id| seen.contains(id));
     let mut stacked = 0;
     for id in live {
@@ -572,7 +594,7 @@ pub fn title_lines(toast: &Toast) -> Option<usize> {
     let action = toast.action.as_deref()?;
     if action.starts_with(BUSY_TAB_ACTION) {
         Some(BUSY_TAB_TITLE_LINES)
-    } else if action.starts_with(PASSWORD_APP_OPEN) {
+    } else if is_password_app_action(action) || action == GPU_RELAUNCH_ACTION {
         Some(1)
     } else {
         None
@@ -850,6 +872,7 @@ struct CardMotion {
     now: i64,
     still: bool,
     leave_start: Option<i64>,
+    recovery: Pose,
 }
 
 fn toast_card(
@@ -864,11 +887,16 @@ fn toast_card(
         now,
         still,
         leave_start,
+        recovery,
     } = motion;
     let p = *c.p;
     let actions = chips(c, toast, focusable);
     let hold = c.ui.toast_hold;
-    let pose = toast_pose_late(toast, late, &hold, now, still, leave_start);
+    let base_pose = toast_pose_late(toast, late, &hold, now, still, leave_start);
+    let pose = Pose {
+        opacity: base_pose.opacity.min(recovery.opacity).clamp(0.0, 1.0),
+        dy: base_pose.dy + recovery.dy,
+    };
     let hoverable = holds_on_hover(toast) && leave_start.is_none();
     let lines = title_lines(toast);
     let (title, detail) = match toast.message.split_once('\n') {
@@ -985,6 +1013,7 @@ pub struct ToastStack {
     shifts: HashMap<u64, Shift>,
     clocks: HashMap<u64, MotionClock>,
     leaving: HashMap<u64, Leave>,
+    recovering: HashMap<u64, Recover>,
     frame_ms: i64,
 }
 
@@ -993,6 +1022,13 @@ struct Leave {
     started: i64,
     created_at: i64,
     deadline: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Recover {
+    from: Pose,
+    started: i64,
+    created_at: i64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1023,6 +1059,13 @@ impl ToastStack {
             shown
                 .iter()
                 .any(|toast| toast.id == *id && toast.created_at == leave.created_at)
+        });
+        self.recovering.retain(|id, recover| {
+            !still
+                && now_ms < recover.started + toast_motion::LEAVE_MS
+                && shown
+                    .iter()
+                    .any(|toast| toast.id == *id && toast.created_at == recover.created_at)
         });
         let mut fresh = Vec::new();
         for toast in shown {
@@ -1058,6 +1101,7 @@ impl ToastStack {
     }
 
     pub fn start_leaving(&mut self, toast: &Toast, deadline: i64, now_ms: i64) {
+        self.recovering.remove(&toast.id);
         self.leaving.insert(
             toast.id,
             Leave {
@@ -1075,7 +1119,40 @@ impl ToastStack {
     }
 
     pub fn stop_leaving(&mut self, id: u64) {
-        self.leaving.remove(&id);
+        if let Some(leave) = self.leaving.remove(&id) {
+            let now_ms = self.frame_ms.max(leave.started);
+            let from = toast_motion::leave((now_ms - leave.started) as f32);
+            if from.opacity < 1.0 - 1e-4 || from.dy.abs() > 0.01 {
+                self.recovering.insert(
+                    id,
+                    Recover {
+                        from,
+                        started: now_ms,
+                        created_at: leave.created_at,
+                    },
+                );
+            }
+        }
+    }
+
+    pub fn recovery_pose(&self, toast: &Toast, now_ms: i64, still: bool) -> Pose {
+        if still {
+            return Pose::REST;
+        }
+        let Some(recover) = self
+            .recovering
+            .get(&toast.id)
+            .filter(|recover| recover.created_at == toast.created_at)
+        else {
+            return Pose::REST;
+        };
+        let elapsed = (now_ms - recover.started).max(0) as f32;
+        let t = (elapsed / toast_motion::LEAVE_MS as f32).clamp(0.0, 1.0);
+        let eased = Curve::Enter.ease(t);
+        Pose {
+            opacity: recover.from.opacity + (1.0 - recover.from.opacity) * eased,
+            dy: recover.from.dy * (1.0 - eased),
+        }
     }
 
     pub fn leaving_since(&self, id: u64) -> Option<i64> {
@@ -1137,7 +1214,10 @@ impl ToastStack {
                         self.lateness(toast),
                         now_ms,
                         self.leaving_since(toast.id),
-                    )
+                    ) || self.recovering.get(&toast.id).is_some_and(|recover| {
+                        recover.created_at == toast.created_at
+                            && now_ms < recover.started + toast_motion::LEAVE_MS
+                    })
                 }))
     }
 
@@ -1273,6 +1353,7 @@ fn toasts_anchored(
                             now: now_ms,
                             still,
                             leave_start: stack.leave_start_for(toast, &c.ui.toast_hold),
+                            recovery: stack.recovery_pose(toast, now_ms, still),
                         },
                     ))
                     .child(measure(toast.id))

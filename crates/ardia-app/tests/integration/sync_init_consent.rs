@@ -89,6 +89,7 @@ fn pump_until(app: &AppCoordinator, done: impl Fn(&AppCoordinator) -> bool) {
 
 #[test]
 fn a_cold_sync_start_begun_with_sharing_off_counts_nothing_after_sharing_turns_on() {
+    let _scope = ardia_telemetry::scope::isolated();
     let telemetry_dir = tempfile::tempdir().unwrap();
     std::fs::write(
         telemetry_dir.path().join("telemetry.json"),
@@ -110,7 +111,7 @@ fn a_cold_sync_start_begun_with_sharing_off_counts_nothing_after_sharing_turns_o
     let dir = tempfile::tempdir().unwrap();
     let (_, release) = blocked_sync_doc(dir.path());
     let app = coordinator(dir.path());
-    app.refresh_sync_status();
+    app.sync_command(ardia_ui::host::SyncCommand::Refresh);
     app.pump();
     client.set_sharing(true, ardia_telemetry::SharingSource::Settings, None);
     let on = ardia_telemetry::consent_now();

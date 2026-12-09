@@ -4,7 +4,7 @@ use crate::closed::{ClearedTabs, ClosedEntry, ClosedLists, ParkedPins};
 use crate::downloads::DownloadList;
 use crate::groups::{self, Groups, TabGroup};
 use crate::history::History;
-use crate::ids::{ProfileId, SplitId, TabId, WindowId};
+use crate::ids::{GroupId, ProfileId, SplitId, TabId, WindowId};
 use crate::json::Fields;
 use crate::model::{EffectiveLayout, Millis, PageKind, SidebarSide, TabLayout, TabPin};
 use crate::omnibox::engines::{SearchEngine, all_engines, engine_by_id, extension_engine_id};
@@ -21,13 +21,32 @@ use crate::windows::{BrowserWindow, WindowKind};
 use ardia_theme::{LookSource, PageFrame, Theme};
 use indexmap::IndexMap;
 use serde_json::{Map, Value};
-use std::collections::HashSet;
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, OnceLock};
 
 pub type ProfileMap = IndexMap<ProfileId, Arc<Profile>>;
 pub type WindowMap = IndexMap<WindowId, Arc<BrowserWindow>>;
 pub type TabMap = IndexMap<TabId, Arc<Tab>>;
 pub type SplitMap = IndexMap<SplitId, Arc<SplitView>>;
+
+type SplitLookup = OnceLock<(Arc<SplitMap>, HashMap<String, SplitId>)>;
+type GroupLookup = OnceLock<(Arc<Groups>, HashMap<String, GroupId>)>;
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct FastLookups {
+    splits: Arc<SplitLookup>,
+    groups: Arc<GroupLookup>,
+}
+
+impl FastLookups {
+    pub(crate) fn reset_splits(&mut self) {
+        self.splits = Arc::new(OnceLock::new());
+    }
+
+    pub(crate) fn reset_groups(&mut self) {
+        self.groups = Arc::new(OnceLock::new());
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Persisted {
@@ -63,6 +82,7 @@ pub struct BrowserState {
     pub private_site_mutes: Arc<IndexMap<WindowId, IndexMap<String, bool>>>,
     pub persisted: Arc<Persisted>,
     pub deselected: Arc<crate::auto_clean_up::Deselected>,
+    pub(crate) lookups: FastLookups,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -75,6 +95,34 @@ pub struct LinkDecision {
 
 fn to_json<T: serde::Serialize>(value: &T) -> Value {
     serde_json::to_value(value).unwrap_or(Value::Null)
+}
+
+pub fn changed_tab_ids(now: &TabMap, was: &TabMap) -> Vec<TabId> {
+    if now.len() == was.len() {
+        let mut changed = Vec::new();
+        let aligned = now
+            .iter()
+            .zip(was.iter())
+            .all(|((id, tab), (was_id, before))| {
+                if id != was_id {
+                    return false;
+                }
+                if !Arc::ptr_eq(tab, before) {
+                    changed.push(id.clone());
+                }
+                true
+            });
+        if aligned {
+            return changed;
+        }
+    }
+    let mut changed: Vec<TabId> = now
+        .iter()
+        .filter(|(id, tab)| was.get(*id).is_none_or(|before| !Arc::ptr_eq(tab, before)))
+        .map(|(id, _)| id.clone())
+        .collect();
+    changed.extend(was.keys().filter(|id| !now.contains_key(*id)).cloned());
+    changed
 }
 
 pub fn section_rank(tab: &Tab, pinned_members: &HashSet<TabId>) -> u8 {
@@ -98,7 +146,7 @@ fn sanitized_splits(splits: IndexMap<SplitId, SplitView>, tabs: &TabMap) -> (Spl
     let panes = |count: usize| count + 1;
     let mut discarded = 0;
     let mut used: HashSet<TabId> = HashSet::new();
-    let mut out = SplitMap::new();
+    let mut out = SplitMap::default();
     for (id, view) in splits {
         let before = panes(view.pane_count());
         let listed = view.tab_ids();
@@ -135,6 +183,67 @@ fn sanitized_splits(splits: IndexMap<SplitId, SplitView>, tabs: &TabMap) -> (Spl
 }
 
 impl BrowserState {
+    pub fn same_apart_from_library(&self, other: &BrowserState) -> bool {
+        self.same_apart_from(other, false)
+    }
+
+    pub fn same_apart_from_library_and_tabs(&self, other: &BrowserState) -> bool {
+        self.same_apart_from(other, true)
+    }
+
+    pub fn tabs_differ_only_in_page_details(&self, other: &BrowserState) -> bool {
+        self.tabs.len() == other.tabs.len()
+            && other.tabs.iter().all(|(id, next)| {
+                self.tabs.get(id).is_some_and(|before| {
+                    Arc::ptr_eq(before, next) || before.differs_only_in_page_details(next)
+                })
+            })
+    }
+
+    fn same_apart_from(&self, other: &BrowserState, tabs_may_differ: bool) -> bool {
+        let BrowserState {
+            profiles,
+            profile_order,
+            windows,
+            window_order,
+            focus_order,
+            tabs,
+            groups,
+            splits,
+            closed,
+            settings,
+            settings_meta,
+            last_profile_id,
+            downloads: _,
+            history: _,
+            bookmarks,
+            typed_redirects: _,
+            air_traffic: _,
+            cleared,
+            private_site_mutes,
+            persisted,
+            deselected,
+            lookups: _,
+        } = self;
+        Arc::ptr_eq(profiles, &other.profiles)
+            && Arc::ptr_eq(profile_order, &other.profile_order)
+            && Arc::ptr_eq(windows, &other.windows)
+            && Arc::ptr_eq(window_order, &other.window_order)
+            && Arc::ptr_eq(focus_order, &other.focus_order)
+            && (tabs_may_differ || Arc::ptr_eq(tabs, &other.tabs))
+            && Arc::ptr_eq(groups, &other.groups)
+            && Arc::ptr_eq(splits, &other.splits)
+            && Arc::ptr_eq(closed, &other.closed)
+            && Arc::ptr_eq(settings, &other.settings)
+            && Arc::ptr_eq(settings_meta, &other.settings_meta)
+            && *last_profile_id == other.last_profile_id
+            && Arc::ptr_eq(bookmarks, &other.bookmarks)
+            && Arc::ptr_eq(cleared, &other.cleared)
+            && Arc::ptr_eq(private_site_mutes, &other.private_site_mutes)
+            && Arc::ptr_eq(persisted, &other.persisted)
+            && Arc::ptr_eq(deselected, &other.deselected)
+    }
+
     pub fn from_session(data: SessionData, now: Millis) -> BrowserState {
         Self::hydrate(data, now).0
     }
@@ -150,8 +259,8 @@ impl BrowserState {
             let p = Profile::default_profile();
             profiles.insert(p.id.clone(), Arc::new(p));
         }
-        let profile_ok = |p: &ProfileId| profiles.contains_key(p) || p.is_incognito();
-        let mut tabs: TabMap = TabMap::new();
+        let profile_ok = |p: &ProfileId| profiles.contains_key(p);
+        let mut tabs: TabMap = TabMap::default();
         for (id, mut tab) in data.tabs {
             if !data.windows.contains_key(&tab.window_id) || !profile_ok(&tab.profile_id) {
                 discarded += 1;
@@ -167,7 +276,7 @@ impl BrowserState {
             .into_iter()
             .map(|(id, g)| (id, Arc::new(g)))
             .collect();
-        let mut windows = WindowMap::new();
+        let mut windows = WindowMap::default();
         for (id, mut w) in data.windows {
             let mut members: Vec<TabId> = Vec::with_capacity(w.tab_ids.len());
             for t in &w.tab_ids {
@@ -183,7 +292,9 @@ impl BrowserState {
             };
             w.active_tab_ids
                 .retain(|p, t| tab_ids.contains(t) && &tabs[&*t].profile_id == p);
-            if !tab_ids.iter().any(|t| tabs[t].profile_id == w.profile_id) {
+            if !profiles.contains_key(&w.profile_id)
+                || !tab_ids.iter().any(|t| tabs[t].profile_id == w.profile_id)
+            {
                 w.profile_id = tabs[first].profile_id.clone();
             }
             let profile = w.profile_id.clone();
@@ -221,7 +332,13 @@ impl BrowserState {
             let tab_ids: Vec<TabId> = g
                 .tab_ids
                 .iter()
-                .filter(|t| tabs.get(*t).is_some_and(|tab| tab.window_id == g.window_id))
+                .filter(|t| {
+                    tabs.get(*t).is_some_and(|tab| {
+                        tab.window_id == g.window_id
+                            && tab.profile_id == g.profile_id
+                            && tab.pin.is_none()
+                    })
+                })
                 .cloned()
                 .collect();
             discarded += g.tab_ids.len() - tab_ids.len();
@@ -332,6 +449,7 @@ impl BrowserState {
             persisted: Arc::new(persisted),
             ..BrowserState::default()
         };
+        let state = state.placed_at_load(now);
         let state = if state.settings.restore_session {
             state
         } else {
@@ -461,11 +579,84 @@ impl BrowserState {
     }
 
     pub fn split_of(&self, tab: &str) -> Option<&Arc<SplitView>> {
+        if self.splits.is_empty() {
+            return None;
+        }
+        let cached = self.lookups.splits.get_or_init(|| {
+            let mut map = HashMap::with_capacity(self.splits.len() * 2);
+            for (sid, s) in self.splits.iter() {
+                for slot in &s.slots {
+                    for t in slot.tab_ids() {
+                        map.entry(t.as_str().to_owned())
+                            .or_insert_with(|| sid.clone());
+                    }
+                }
+            }
+            (Arc::clone(&self.splits), map)
+        });
+        if Arc::ptr_eq(&cached.0, &self.splits) {
+            return cached.1.get(tab).and_then(|sid| self.splits.get(sid));
+        }
         self.splits.values().find(|s| s.contains(tab))
     }
 
     pub fn group_of(&self, tab: &str) -> Option<&Arc<TabGroup>> {
+        if self.groups.is_empty() {
+            return None;
+        }
+        let cached = self.lookups.groups.get_or_init(|| {
+            let mut depth_map: HashMap<&str, (usize, &GroupId)> =
+                HashMap::with_capacity(self.groups.len() * 3);
+            for (gid, g) in self.groups.iter() {
+                let d = groups::depth(&self.groups, gid.as_str());
+                for t in &g.tab_ids {
+                    if depth_map
+                        .get(t.as_str())
+                        .is_none_or(|(prev_d, _)| d >= *prev_d)
+                    {
+                        depth_map.insert(t.as_str(), (d, gid));
+                    }
+                }
+            }
+            let map = depth_map
+                .into_iter()
+                .map(|(t, (_, gid))| (t.to_owned(), gid.clone()))
+                .collect();
+            (Arc::clone(&self.groups), map)
+        });
+        if Arc::ptr_eq(&cached.0, &self.groups) {
+            return cached.1.get(tab).and_then(|gid| self.groups.get(gid));
+        }
         groups::innermost_group_of(&self.groups, tab).and_then(|g| self.groups.get(&g))
+    }
+
+    pub fn fresh_tab_untouched(&self, tab: &str) -> bool {
+        let Some(found) = self.tabs.get(tab) else {
+            return false;
+        };
+        self.active_tab(found.window_id.as_str())
+            .is_some_and(|active| active.id == found.id)
+            && found.url.is_empty()
+            && found.pin.is_none()
+            && found.live.navigation.is_none()
+            && !found.live.loading
+            && !found.live.can_go_back
+            && !found.live.can_go_forward
+            && !found.live.peek
+            && self.split_of(tab).is_none()
+            && self.group_of(tab).is_none()
+    }
+
+    pub fn fresh_tab_returns_to(&self, tab: &str, previous: &str) -> bool {
+        let (Some(found), Some(back)) = (self.tabs.get(tab), self.tabs.get(previous)) else {
+            return false;
+        };
+        found.id != back.id
+            && back.window_id == found.window_id
+            && back.profile_id == found.profile_id
+            && !back.live.peek
+            && (back.page.has_page() || crate::pin_share::holder_of(self, &back.id).is_none())
+            && self.fresh_tab_untouched(tab)
     }
 
     pub fn cleaned_tabs_for(&self, window: &str) -> &[crate::closed::ClosedTab] {
@@ -713,15 +904,10 @@ impl BrowserState {
         ardia_theme::layout::shown_sidebar_width(self.settings.sidebar_width as f32, window_width)
     }
 
-    pub fn page_frame(
-        &self,
-        window: &str,
-        window_radius: f32,
-        drawn_window_radius: f32,
-    ) -> PageFrame {
+    pub fn page_frame(&self, window: &str, window_radius: f32) -> PageFrame {
         let full_screen = self.windows.get(window).is_some_and(|w| w.is_full_screen());
         let inset = self.page_frame_inset_in(window, full_screen);
-        PageFrame::concentric(inset, window_radius, drawn_window_radius)
+        PageFrame::concentric(inset, window_radius)
     }
 
     pub fn engine_profile(&self, profile: &ProfileId) -> String {
@@ -780,7 +966,16 @@ impl BrowserState {
                 }
             }
         }
-        ProfileId::new(&self.settings.default_profile_id)
+        let default = ProfileId::new(&self.settings.default_profile_id);
+        if self.profiles.contains_key(&default) {
+            return default;
+        }
+        self.profile_order
+            .iter()
+            .find(|p| self.profiles.contains_key(*p))
+            .or_else(|| self.profiles.keys().next())
+            .cloned()
+            .unwrap_or(default)
     }
 
     pub fn main_window_for(&self, profile: Option<&ProfileId>) -> Option<&WindowId> {
@@ -1229,5 +1424,94 @@ impl BrowserState {
             }
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod changed_tab_ids_tests {
+    use super::*;
+
+    fn tab(id: &str, url: &str) -> Arc<Tab> {
+        Arc::new(Tab::new(
+            TabId::new(id),
+            WindowId::new("w-1"),
+            ProfileId::new("p-1"),
+            url,
+            0,
+        ))
+    }
+
+    fn map(tabs: &[&Arc<Tab>]) -> TabMap {
+        tabs.iter().map(|t| (t.id.clone(), Arc::clone(t))).collect()
+    }
+
+    fn ids(now: &TabMap, was: &TabMap) -> Vec<String> {
+        changed_tab_ids(now, was)
+            .iter()
+            .map(|id| id.as_str().to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn aligned_maps_report_only_replaced_tabs() {
+        let (a, b, c) = (
+            tab("a", "https://a.test/"),
+            tab("b", "https://b.test/"),
+            tab("c", "https://c.test/"),
+        );
+        let edited = tab("b", "https://b.test/next");
+        let was = map(&[&a, &b, &c]);
+        assert!(ids(&was.clone(), &was).is_empty());
+        assert_eq!(ids(&map(&[&a, &edited, &c]), &was), ["b"]);
+    }
+
+    #[test]
+    fn reordered_keys_report_only_replaced_tabs() {
+        let (a, b, c) = (
+            tab("a", "https://a.test/"),
+            tab("b", "https://b.test/"),
+            tab("c", "https://c.test/"),
+        );
+        let edited = tab("c", "https://c.test/next");
+        let was = map(&[&a, &b, &c]);
+        assert!(ids(&map(&[&c, &a, &b]), &was).is_empty());
+        assert_eq!(ids(&map(&[&edited, &b, &a]), &was), ["c"]);
+    }
+
+    #[test]
+    fn additions_and_removals_list_new_ids_then_removed_ids() {
+        let (a, b, c) = (
+            tab("a", "https://a.test/"),
+            tab("b", "https://b.test/"),
+            tab("c", "https://c.test/"),
+        );
+        let was = map(&[&a, &b]);
+        assert_eq!(ids(&map(&[&a, &b, &c]), &was), ["c"]);
+        assert_eq!(ids(&map(&[&a]), &was), ["b"]);
+        assert_eq!(ids(&map(&[&c, &a]), &was), ["c", "b"]);
+    }
+
+    #[test]
+    fn equal_length_replacement_lists_added_and_removed_ids() {
+        let (a, b, c) = (
+            tab("a", "https://a.test/"),
+            tab("b", "https://b.test/"),
+            tab("c", "https://c.test/"),
+        );
+        assert_eq!(ids(&map(&[&a, &c]), &map(&[&a, &b])), ["c", "b"]);
+    }
+
+    #[test]
+    fn key_mismatch_after_a_changed_entry_discards_the_partial_fast_path() {
+        let (a, b, c) = (
+            tab("a", "https://a.test/"),
+            tab("b", "https://b.test/"),
+            tab("c", "https://c.test/"),
+        );
+        let edited = tab("a", "https://a.test/next");
+        let was = map(&[&a, &b, &c]);
+        assert_eq!(ids(&map(&[&edited, &c, &b]), &was), ["a"]);
+        let gone = map(&[&edited, &b, &tab("d", "https://d.test/")]);
+        assert_eq!(ids(&gone, &was), ["a", "d", "c"]);
     }
 }

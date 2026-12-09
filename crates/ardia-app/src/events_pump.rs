@@ -432,9 +432,9 @@ impl AppCoordinator {
             self.note_pip_event(&event);
             self.note_reopened_page(&event);
             self.note_control_event_after_pages(&event, &mut commits);
-            self.note_plugin_page_commit(&event);
             self.settle_pending_link(&event);
             self.note_typed_redirect_event(&event);
+            self.note_resize_ack_event(&event);
             crate::pointer_hold::forget_ended(&event);
             if self.swallowed_by_internal_page(&event) {
                 continue;
@@ -488,6 +488,38 @@ impl AppCoordinator {
             return;
         };
         self.page_pressed_in(window);
+    }
+
+    pub(crate) fn ask_to_refocus_page(&self, tab: &TabId) {
+        let state = self.store.snapshot();
+        let Some(window) = state
+            .tab(tab.as_str())
+            .map(|listed| listed.window_id.clone())
+        else {
+            return;
+        };
+        if state
+            .window(window.as_str())
+            .is_none_or(|listed| listed.kind == WindowKind::LittleArdia)
+        {
+            return;
+        }
+        {
+            let mut bridge = self.bridge.lock();
+            if !bridge
+                .shown
+                .get(&window)
+                .is_some_and(|shown| shown.contains(tab))
+            {
+                return;
+            }
+            let asked = bridge.pages_to_refocus.entry(window).or_default();
+            if asked.contains(tab) {
+                return;
+            }
+            asked.push(tab.clone());
+        }
+        self.signal.emit(ardia_ui::host_data::HostTopics::PAGE);
     }
 
     pub(crate) fn page_pressed_in(&self, window: WindowId) {
@@ -563,10 +595,9 @@ impl AppCoordinator {
     }
 
     fn land_on_engine_new_tab(&self, tab: &TabId, info: &TabInfo) {
-        let other_page = self.shows_plugin_page(tab)
-            || self
-                .internal_page_of(tab)
-                .is_some_and(|page| page != ardia_ui::InternalPage::NewTab);
+        let other_page = self
+            .internal_page_of(tab)
+            .is_some_and(|page| page != ardia_ui::InternalPage::NewTab);
         if other_page {
             return;
         }
@@ -733,13 +764,18 @@ impl AppCoordinator {
             return None;
         }
         let mut update = update;
+        if let Some(update) = self.kept_behind_new_tab(&tab, event, update.clone()) {
+            return update;
+        }
         if let EngineEvent::UrlChanged { url, .. } = event
             && self.favicon_left_behind(&tab, url)
         {
             update.favicon = Some(None);
-        }
-        if let Some(update) = self.kept_behind_new_tab(&tab, event, update.clone()) {
-            return update;
+            update.icon_theme = Some(None);
+            let mut bridge = self.bridge.lock();
+            bridge.icon_urls.remove(&tab);
+            bridge.favicon_pages.remove(&tab);
+            bridge.icon_themes.remove(&tab);
         }
         if let EngineEvent::TitleChanged { title, .. } = event {
             let waiting = batch.waiting_url(&tab);
@@ -784,6 +820,7 @@ impl AppCoordinator {
                 if resync {
                     self.resync();
                 }
+                self.invalidate_resize_acks_after_overflow(resync);
                 self.hidden_reconcile();
                 self.post(|coordinator| {
                     crate::control_ops::devtools::reconcile(coordinator);
@@ -801,12 +838,30 @@ impl AppCoordinator {
                 tab,
                 opener,
                 disposition,
-            } => self.on_tab_inserted(window, tab, opener, &disposition),
-            EngineEvent::TabRemoved { window, tab } => self.hidden_tab_removed(window, tab),
+            } => {
+                self.finish_adopting_offer(tab, true);
+                self.on_tab_inserted(window, tab, opener, &disposition)
+            }
+            EngineEvent::TabRemoved { window, tab } => {
+                self.finish_adopting_offer(tab, false);
+                self.hidden_tab_removed(window, tab)
+            }
             EngineEvent::RendererGone { .. } => {}
             EngineEvent::TabActivated { window, tab } => self.on_tab_activated(window, tab),
-            EngineEvent::ActivationRequested { tab, .. } => {
-                if let Some(tab) = self.state_tab(tab) {
+            EngineEvent::ActivationRequested {
+                tab: engine_tab, ..
+            } => {
+                {
+                    let mut bridge = self.bridge.lock();
+                    if bridge.leave_states.get(&engine_tab)
+                        == Some(&crate::coordinator::LeaveState::Asking)
+                    {
+                        bridge
+                            .leave_states
+                            .insert(engine_tab, crate::coordinator::LeaveState::Prompting);
+                    }
+                }
+                if let Some(tab) = self.state_tab(engine_tab) {
                     self.dispatch_quietly(Action::ActivateTab { tab: tab.clone() });
                     if let Some(window) = self.window_of(&tab) {
                         self.dispatch_quietly(Action::FocusWindow {
@@ -817,6 +872,7 @@ impl AppCoordinator {
                 }
             }
             EngineEvent::TabWillClose { tab } => {
+                self.finish_adopting_offer(tab, false);
                 self.hidden_tab_will_close(tab);
                 self.on_tab_will_close(tab);
             }
@@ -1091,8 +1147,7 @@ impl AppCoordinator {
                 url,
                 user_gesture,
             } => {
-                let app_page =
-                    ardia_ui::pages::is_internal(&url) || self.plugin_page_title(&url).is_some();
+                let app_page = ardia_ui::pages::is_internal(&url);
                 match (app_page, self.state_tab(engine_tab)) {
                     (true, Some(tab)) => {
                         if let Err(problem) =
@@ -1110,7 +1165,6 @@ impl AppCoordinator {
                         });
                         let trusted_source = tab.as_ref().is_some_and(|id| {
                             self.internal_page_of(id).is_none()
-                                && !self.shows_plugin_page(id)
                                 && self
                                     .engine_page(id)
                                     .is_some_and(|page| trusted_webui_source(&page.url))
@@ -1132,7 +1186,7 @@ impl AppCoordinator {
                 self.engine_download_changed(profile, *item);
             }
             EngineEvent::Download(DownloadEvent::Removed { id, .. }) => {
-                self.dispatch_quietly(Action::RemoveDownload { id });
+                self.engine_download_removed(id);
             }
             EngineEvent::OpenUrls { urls, sender } => {
                 if let Some(sender) = sender {
@@ -1146,8 +1200,13 @@ impl AppCoordinator {
                 }
                 let len = urls.len();
                 let id = self.new_link_batch();
+                let front_incognito = crate::links::front_incognito(&self.store.snapshot());
                 for (index, url) in urls.iter().enumerate() {
-                    self.open_url_at(url, crate::links::Batch { index, len, id });
+                    self.open_url_seen(
+                        url,
+                        crate::links::Batch { index, len, id },
+                        front_incognito.clone(),
+                    );
                 }
             }
             EngineEvent::ContinuedActivity { url } => {
@@ -1163,6 +1222,7 @@ impl AppCoordinator {
                     self.open_last_window_or_new(crate::last_window::LastWindowSource::Dock);
                 }
             }
+            EngineEvent::WindowRequested => self.open_relaunch_window(),
             EngineEvent::MenuCommand { command, arg } if command == "terminateRequested" => {
                 self.terminate_requested(arg.as_deref());
             }
@@ -1182,12 +1242,7 @@ impl AppCoordinator {
             EngineEvent::Unresponsive { tab } => {
                 log::info!("{tab} stopped responding");
             }
-            EngineEvent::TabOffered { offer } => {
-                log::info!(
-                    "the engine offered a tab for {} that this host doesn't adopt",
-                    offer.url
-                );
-            }
+            EngineEvent::TabOffered { offer } => self.take_tab_offer(offer),
             EngineEvent::PageMessage { tab, message } => {
                 if self.peek_page_message(tab, &message) {
                 } else if message.kind == "newTabLink" {
@@ -1196,6 +1251,10 @@ impl AppCoordinator {
                     self.note_app_link_message(tab, &message);
                 } else if matches!(message.kind.as_str(), "notification" | "notificationClose") {
                     self.chromium_page_notification(tab, &message);
+                } else if message.kind == "hello" && message.main_frame {
+                    self.tell_page_scroll_direction(tab);
+                } else if message.kind == crate::page_scroll_direction::ASK && message.main_frame {
+                    self.answer_page_scroll_direction(tab);
                 } else if message.kind == "scroll" && message.main_frame {
                     self.note_page_scroll(tab, &message.json);
                 } else if message.kind == "theme" && message.main_frame {
@@ -1241,12 +1300,20 @@ impl AppCoordinator {
                 }
                 ardia_engine::ServiceTopic::CliControl => self.control_server_changed(&service),
                 ardia_engine::ServiceTopic::CliDevTools => {
-                    crate::control_ops::devtools::route(&service.payload)
+                    let for_a_plugin = self
+                        .plugins_v3()
+                        .is_some_and(|plugins| plugins.route_cdp(&service.payload));
+                    if !for_a_plugin {
+                        crate::control_ops::devtools::route(&service.payload);
+                    }
                 }
                 ardia_engine::ServiceTopic::EngineCounts => {
                     crate::telemetry_events::note_engine_counts(&service.payload)
                 }
                 ardia_engine::ServiceTopic::PagePressed => self.note_page_press(&service.payload),
+                _ if service.topic == crate::peek_links::ENGINE_LINK_TOPIC => {
+                    self.engine_link_opened(&service.payload)
+                }
                 _ => log::debug!("engine service event {}", service.topic),
             },
             EngineEvent::ExtensionActionPopup { tab, popup } => {
@@ -1280,6 +1347,9 @@ impl AppCoordinator {
             EngineEvent::PreferredSizeChanged { tab, size } => {
                 self.popup_resized(tab, size.width, size.height);
             }
+            EngineEvent::ResizeAcked { tab, latency_ms } => {
+                self.note_resize_ack(tab, latency_ms);
+            }
             EngineEvent::ExtensionSidePanel { tab, panel } => {
                 self.side_panel_requested(tab, &panel);
             }
@@ -1311,12 +1381,13 @@ impl AppCoordinator {
             | EngineEvent::ContextMenuShown { .. }
             | EngineEvent::NavigationBecameDownload { .. }
             | EngineEvent::Responsive { .. } => {}
-            EngineEvent::DocumentCommitted { tab } => {
+            EngineEvent::DocumentCommitted { tab: page } => {
                 self.note_document_committed_for_file_arms();
-                self.drop_held_app_link_asks(tab);
-                if let Some(tab) = self.state_tab(tab) {
-                    self.drop_app_link_asks_of_left_document(&tab, false);
+                let tab = self.state_tab(page);
+                self.drop_app_link_asks_of_left_document(tab.as_ref(), Some(page));
+                if let Some(tab) = tab {
                     self.capture_document_committed(&tab);
+                    self.ask_to_refocus_page(&tab);
                 }
             }
             EngineEvent::PageScroll { .. } | EngineEvent::PageOverscroll { .. } => {
@@ -1364,7 +1435,7 @@ impl AppCoordinator {
     fn apply_app_link_ask(
         &self,
         page: EngineTabId,
-        mut request: serde_json::Value,
+        request: serde_json::Value,
         counter: &'static str,
     ) {
         let id = request.get("id").and_then(serde_json::Value::as_str);
@@ -1376,17 +1447,6 @@ impl AppCoordinator {
                 if let Some(engine) = self.engine() {
                     engine.events().settle_prompt(&key);
                 }
-            }
-            return;
-        }
-        if self.external_app_ask_left_its_document(page, &request) {
-            ardia_telemetry::counts::count("app_link_asks_dropped_on_navigation");
-            if let Some(id) = id {
-                self.bridge
-                    .lock()
-                    .prompts
-                    .release(&PromptKey::ExternalApp(id.to_owned()));
-                self.decline_held_app_links(vec![id.to_owned()]);
             }
             return;
         }
@@ -1404,25 +1464,12 @@ impl AppCoordinator {
             return;
         }
         ardia_telemetry::counts::count(counter);
-        let asked_commits = request_document_commits(&request).or_else(|| {
-            self.engine()?
-                .tab_info(page)
-                .ok()
-                .map(|info| info.committed_document_count)
-        });
         if let Some(tab) = self.state_tab(page) {
-            let changed =
-                self.bridge
-                    .lock()
-                    .prompts
-                    .external_app_for_document(&tab, &request, asked_commits);
+            let changed = self.bridge.lock().prompts.external_app(&tab, &request);
             if changed {
                 self.publish_prompts(&tab);
             }
         } else {
-            if let Some(asked) = asked_commits {
-                request["documentCommits"] = asked.into();
-            }
             self.bridge
                 .lock()
                 .prompts
@@ -1431,7 +1478,16 @@ impl AppCoordinator {
     }
 
     pub(crate) fn replay_asks_held_for(&self, engine_tab: EngineTabId) {
-        let held = self.bridge.lock().prompts.take_unbound_asks(engine_tab);
+        let engine = self.engine();
+        let held = self
+            .bridge
+            .lock()
+            .prompts
+            .take_unbound_asks(engine_tab, |key| {
+                engine
+                    .as_ref()
+                    .is_none_or(|engine| engine.events().has_open_prompt(key))
+            });
         for event in held {
             event.run(|event| match event {
                 EngineEvent::ExternalAppRequest { tab, request } => {
@@ -1555,7 +1611,7 @@ impl AppCoordinator {
                     _ => owner.clone(),
                 }
             }
-            private => private.original().clone(),
+            private @ ProfileOwner::Private(_) => private.original().clone(),
         });
         let outcome = match self.store.dispatch(Action::OpenWindow {
             kind,
@@ -1671,6 +1727,22 @@ impl AppCoordinator {
             return;
         };
         let now = std::time::Instant::now();
+        let state = self.store.snapshot();
+        let chosen = self.state_tab(tab);
+        let in_hidden_profile_strip = chosen.as_ref().is_some_and(|chosen| {
+            state.window(window.as_str()).is_some_and(|w| {
+                state.tab(chosen.as_str()).is_some_and(|t| {
+                    crate::reconcile::canonical_profile_folder(&state, &t.profile_id)
+                        != crate::reconcile::canonical_profile_folder(&state, &w.profile_id)
+                })
+            })
+        });
+        if in_hidden_profile_strip {
+            let mut bridge = self.bridge.lock();
+            let _ = bridge.strip_follow.take_inserted(tab, now);
+            let _ = bridge.strip_follow.is_echo(&window, tab, now);
+            return;
+        }
         let (chosen, left_closed, trigger) = {
             let mut bridge = self.bridge.lock();
             let previous = bridge.engine_active.insert(window.clone(), tab);
@@ -1693,7 +1765,6 @@ impl AppCoordinator {
             };
             (bridge.tabs.by_right(&tab).cloned(), left_closed, trigger)
         };
-        let state = self.store.snapshot();
         let shown = state.active_tab(window.as_str()).map(|t| t.id.clone());
         let follows = chosen.as_ref().filter(|chosen| {
             !left_closed
@@ -2382,7 +2453,6 @@ impl AppCoordinator {
             self.arrived_on_first_page(&state_tab, &info.url);
         }
         self.replay_unbound_commits(tab);
-        self.replay_unbound_plugin_commits(tab);
     }
 
     fn on_tab_will_close(&self, tab: EngineTabId) {
@@ -2635,8 +2705,11 @@ impl AppCoordinator {
             .lock()
             .icon_urls
             .insert(state_tab.clone(), url.clone());
-        if let Some(bytes) = favicons::data_url_bytes(&url) {
-            self.set_icon_theme(&state_tab, Some(favicons::theme_for_bytes(&bytes)));
+        if url.starts_with("data:") {
+            let theme = ardia_ui::primitives::favicon::cached_data_uri(&url)
+                .is_some()
+                .then(|| self.data_icon_theme(&url));
+            self.set_icon_theme(&state_tab, theme);
             return;
         }
         if !favicons::is_remote(&url) {
@@ -2646,6 +2719,15 @@ impl AppCoordinator {
         if let Some(theme) = self.cached_icon_theme(&url) {
             self.set_icon_theme(&state_tab, Some(theme));
             return;
+        }
+        let stale = self.bridge.lock().icon_themes.contains_key(&state_tab)
+            || self
+                .store
+                .snapshot()
+                .tab(state_tab.as_str())
+                .is_some_and(|listed| listed.live.icon_theme.is_some());
+        if stale {
+            self.set_icon_theme(&state_tab, None);
         }
         let profile = self
             .store
@@ -2657,7 +2739,13 @@ impl AppCoordinator {
             None => favicons::IconRequest::FailedRecently,
         };
         if request == favicons::IconRequest::FailedRecently {
-            self.set_icon_theme(&state_tab, Some(ardia_theme::IconTheme::Default));
+            let fallback = self
+                .store
+                .snapshot()
+                .tab(state_tab.as_str())
+                .and_then(|listed| self.page_icon_theme(&listed.profile_id, &listed.url))
+                .unwrap_or(ardia_theme::IconTheme::Default);
+            self.set_icon_theme(&state_tab, Some(fallback));
         }
     }
 
@@ -2724,7 +2812,7 @@ impl AppCoordinator {
                 .store
                 .snapshot()
                 .tab(tab.as_str())
-                .is_some_and(|listed| listed.url.is_empty())
+                .is_some_and(|listed| listed.url.is_empty() && !listed.live.peek)
         {
             bridge.back_to_new_tab.insert(tab.clone());
         }
@@ -3003,28 +3091,6 @@ impl AppCoordinator {
                 || crate::control_decide::permission_being_decided(request_id))
     }
 
-    fn external_app_ask_left_its_document(
-        &self,
-        tab: EngineTabId,
-        request: &serde_json::Value,
-    ) -> bool {
-        let Some(asked) = request_document_commits(request) else {
-            return false;
-        };
-        self.engine()
-            .and_then(|engine| engine.tab_info(tab).ok())
-            .is_some_and(|info| info.committed_document_count > asked)
-    }
-
-    fn drop_held_app_link_asks(&self, tab: EngineTabId) {
-        let dropped = self.bridge.lock().prompts.forget_held_external_apps(tab);
-        if dropped.is_empty() {
-            return;
-        }
-        ardia_telemetry::counts::add("app_link_asks_dropped_on_navigation", dropped.len() as u64);
-        self.decline_held_app_links(dropped);
-    }
-
     pub(crate) fn decline_held_app_links(&self, dropped: Vec<String>) {
         if dropped.is_empty() {
             return;
@@ -3045,124 +3111,38 @@ impl AppCoordinator {
             return;
         };
         let open = engine.open_prompts_stamped();
-        let mapped: Vec<(TabId, EngineTabId)> = self
-            .bridge
-            .lock()
-            .tabs
-            .iter()
-            .map(|(tab, engine_tab)| (tab.clone(), *engine_tab))
-            .collect();
-        let mut live_tabs = Vec::with_capacity(mapped.len());
-        let mut commits_by_engine = std::collections::HashMap::with_capacity(mapped.len());
-        let mut commits_by_tab = std::collections::HashMap::with_capacity(mapped.len());
-        for (tab, engine_tab) in mapped {
-            let Ok(info) = engine.tab_info(engine_tab) else {
-                self.unbind_tab(&tab);
-                continue;
-            };
-            commits_by_engine.insert(engine_tab, info.committed_document_count);
-            commits_by_tab.insert(tab.clone(), info.committed_document_count);
-            live_tabs.push((tab, engine_tab, info));
-        }
-        let mut live_open = Vec::with_capacity(open.len());
-        let mut stale_open = std::collections::HashSet::new();
-        for (event, stamp) in open {
-            if let EngineEvent::ExternalAppRequest { tab, ref request } = event
-                && let Some(asked) = request_document_commits(request).or_else(|| {
-                    let id = request.get("id")?.as_str()?;
-                    let bridge = self.bridge.lock();
-                    request_document_commits(bridge.prompts.held_app_link(tab, id)?)
-                })
-                && let Some(current) = commits_by_engine.get(&tab).copied().or_else(|| {
-                    engine
-                        .tab_info(tab)
-                        .ok()
-                        .map(|info| info.committed_document_count)
-                })
-                && current > asked
-            {
-                if let Some(id) = request.get("id").and_then(serde_json::Value::as_str) {
-                    stale_open.insert(id.to_owned());
-                }
-                continue;
-            }
-            live_open.push((event, stamp));
-        }
-        if !stale_open.is_empty() {
-            ardia_telemetry::counts::add(
-                "app_link_asks_dropped_on_navigation",
-                stale_open.len() as u64,
-            );
-            for id in &stale_open {
-                if let Err(problem) = engine.resolve_external_app(id, false, false) {
-                    log::debug!("the stale app link ask was already gone: {problem}");
-                    engine
-                        .events()
-                        .settle_prompt(&PromptKey::ExternalApp(id.clone()));
-                }
-            }
-        }
-        let still_asked: std::collections::HashSet<String> = live_open
+        let still_asked: std::collections::HashSet<String> = open
             .iter()
             .filter_map(|(event, _)| open_request_id(event))
             .collect();
         let (dropped, republished) = {
             let mut bridge = self.bridge.lock();
-            let dropped =
-                bridge
-                    .prompts
-                    .clear_requests(&still_asked, |tab, id, kind, asked_commits| {
-                        id.starts_with("wk-")
-                            || (still_asked.contains(id)
-                                && (kind != crate::prompts::RequestKind::ExternalApp
-                                    || asked_commits.is_none_or(|asked| {
-                                        commits_by_tab.get(tab).is_none_or(|&now| now <= asked)
-                                    })))
-                    });
+            let dropped = bridge.prompts.clear_requests(&still_asked, |id| {
+                id.starts_with("wk-") || still_asked.contains(id)
+            });
             let mut tabs: std::collections::HashSet<TabId> =
                 dropped.iter().map(|(tab, _, _)| tab.clone()).collect();
             tabs.extend(bridge.prompts.tabs());
             (dropped, tabs)
         };
-        let mut dropped_ids = std::collections::HashSet::with_capacity(dropped.len());
-        let mut dropped_external_on_live_tab = 0u64;
-        for (tab, id, kind) in dropped {
-            dropped_ids.insert(id.clone());
+        let mut external_apps = Vec::new();
+        for (_, id, kind) in dropped {
             match kind {
                 crate::prompts::RequestKind::Permission => {
                     crate::control_decide::forget_permission(&id);
                 }
-                crate::prompts::RequestKind::ExternalApp
-                    if !id.starts_with("wk-external-") && !stale_open.contains(&id) =>
-                {
-                    if commits_by_tab.contains_key(&tab) {
-                        dropped_external_on_live_tab += 1;
-                    }
-                    if let Err(problem) = engine.resolve_external_app(&id, false, false) {
-                        log::debug!("the dropped app link ask was already gone: {problem}");
-                        engine.events().settle_prompt(&PromptKey::ExternalApp(id));
-                    }
-                }
-                crate::prompts::RequestKind::ExternalApp => {}
+                crate::prompts::RequestKind::ExternalApp => external_apps.push(id),
             }
         }
-        if dropped_external_on_live_tab > 0 {
-            ardia_telemetry::counts::add(
-                "app_link_asks_dropped_on_navigation",
-                dropped_external_on_live_tab,
-            );
-        }
-        let held: Vec<crate::counted::Counted<EngineEvent>> = live_open
+        self.decline_held_app_links(external_apps);
+        let held: Vec<crate::counted::Counted<EngineEvent>> = open
             .into_iter()
             .filter(|(event, _)| {
-                let already_dropped =
-                    open_request_id(event).is_some_and(|id| dropped_ids.contains(&id));
                 let already_held = event.prompt().is_some_and(|key| {
                     matches!(&key, PromptKey::Permission(_) | PromptKey::ExternalApp(_))
                         && self.bridge.lock().prompts.holds(&key)
                 });
                 !already_held
-                    && !already_dropped
                     && !self.event_in_flight(event)
                     && !(is_quit_request(event) && self.quit_cancel_in_flight())
             })
@@ -3173,14 +3153,24 @@ impl AppCoordinator {
         for tab in republished {
             self.publish_prompts(&tab);
         }
-        for (tab, engine_tab, info) in live_tabs {
+        let mapped: Vec<(TabId, EngineTabId)> = self
+            .bridge
+            .lock()
+            .tabs
+            .iter()
+            .map(|(tab, engine_tab)| (tab.clone(), *engine_tab))
+            .collect();
+        for (tab, engine_tab) in mapped {
+            let Ok(info) = engine.tab_info(engine_tab) else {
+                self.unbind_tab(&tab);
+                continue;
+            };
             if info.discarded {
                 self.mark_slept(&tab);
             }
             let engine_new_tab = ardia_state::tabs::is_new_tab_address(&info.url);
             let left_new_tab = !engine_new_tab && self.bridge.lock().engine_new_tabs.remove(&tab);
-            let app_page = !left_new_tab
-                && (self.internal_page_of(&tab).is_some() || self.shows_plugin_page(&tab));
+            let app_page = !left_new_tab && self.internal_page_of(&tab).is_some();
             if engine_new_tab {
                 self.arrive_on_engine_new_tab(&tab, &info);
             } else if !app_page {
@@ -3341,13 +3331,6 @@ fn allowlisted_engine_app_url(url: &str) -> bool {
         }
         _ => false,
     }
-}
-
-fn request_document_commits(request: &serde_json::Value) -> Option<i32> {
-    request
-        .get("documentCommits")
-        .and_then(serde_json::Value::as_i64)
-        .and_then(|count| i32::try_from(count).ok())
 }
 
 fn open_request_id(event: &EngineEvent) -> Option<String> {

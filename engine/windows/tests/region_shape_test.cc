@@ -342,6 +342,30 @@ void TestAFailedCombineNeverReachesTheWindowHalfCut() {
   }
 }
 
+void TestARoundedRegionIsHandedToGdiRowByRow() {
+  FakeGdi gdi;
+  const int region = RoundedRegion(gdi, 10, 20, 110, 80, 12);
+  assert(region != 0);
+  assert(gdi.from_rows == 1);
+  assert(gdi.empties == 0);
+  assert(gdi.rows_seen == RoundedRows(10, 20, 110, 80, 12));
+}
+
+void TestAnEmptyRectangleIsAnEmptyRegion() {
+  FakeGdi gdi;
+  assert(RoundedRegion(gdi, 5, 5, 5, 9, 4) != 0);
+  assert(gdi.empties == 1);
+  assert(gdi.from_rows == 0);
+}
+
+void TestARoundedRegionGdiRefusesIsNotReplacedByASquareOne() {
+  FakeGdi gdi;
+  gdi.fail_create_at = 1;
+  assert(RoundedRegion(gdi, 0, 0, 100, 80, 12) == 0);
+  assert(gdi.creates == 1);
+  assert(gdi.live.empty());
+}
+
 }
 
 int main() {
@@ -361,6 +385,9 @@ int main() {
   TestAFailedBaseRegionIsReportedAndTheStaleShapeDropped();
   TestAFailedCutNeverReachesTheWindowHalfMade();
   TestAFailedCombineNeverReachesTheWindowHalfCut();
+  TestARoundedRegionIsHandedToGdiRowByRow();
+  TestAnEmptyRectangleIsAnEmptyRegion();
+  TestARoundedRegionGdiRefusesIsNotReplacedByASquareOne();
   TestAPageFlushWithTheWindowRoundsOnlyTheCornersItShares();
   TestAFramedPageFollowsTheWindowCornerConcentrically();
   TestASquareWindowLeavesThePageSquare();

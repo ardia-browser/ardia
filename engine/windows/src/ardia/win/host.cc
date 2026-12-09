@@ -425,9 +425,7 @@ struct PageRegions {
       const region_shape::Row& row = rows[index];
       rects[index] = {row.left, row.top, row.right, row.bottom};
     }
-    HRGN made =
-        ::ExtCreateRegion(nullptr, static_cast<DWORD>(data.size()), region);
-    return made ? made : ::CreateRectRgn(left, top, right, bottom);
+    return ::ExtCreateRegion(nullptr, static_cast<DWORD>(data.size()), region);
   }
 
   bool Subtract(HRGN region, HRGN cut) {

@@ -2172,45 +2172,23 @@ impl AppCoordinator {
             return;
         }
         let window_id = listed.window_id.as_str();
-        let profile_id = &listed.profile_id;
-        let replacement = {
-            let bridge = self.bridge.lock();
-            let surviving = |id: &TabId| {
-                id != retired
-                    && !bridge.closing_rows.contains(id)
-                    && state.tab(id.as_str()).is_some_and(|tab| !tab.live.peek)
-            };
-            fronts
-                .iter()
-                .find(|front| {
-                    surviving(front)
-                        && state
-                            .tab(front.as_str())
-                            .is_some_and(|tab| tab.window_id.as_str() == window_id)
-                })
-                .or_else(|| {
-                    let window = state.window(window_id)?;
-                    let pos = window
-                        .tab_ids
-                        .iter()
-                        .position(|id| id == retired)
-                        .unwrap_or(0);
-                    let neighbors = || {
-                        window.tab_ids[pos..]
-                            .iter()
-                            .chain(window.tab_ids[..pos].iter().rev())
-                    };
-                    neighbors()
-                        .find(|id| {
-                            surviving(id)
-                                && state
-                                    .tab(id.as_str())
-                                    .is_some_and(|tab| tab.profile_id == *profile_id)
-                        })
-                        .or_else(|| neighbors().find(|id| surviving(id)))
-                })
-                .cloned()
+        let gone = {
+            let mut gone = self.bridge.lock().closing_rows.clone();
+            gone.insert(retired.clone());
+            gone
         };
+        let replacement = fronts
+            .iter()
+            .find(|front| {
+                !gone.contains(*front)
+                    && state
+                        .tab(front.as_str())
+                        .is_some_and(|tab| tab.window_id.as_str() == window_id && !tab.live.peek)
+            })
+            .cloned()
+            .or_else(|| {
+                state.close_successor(&listed.window_id, &listed.profile_id, retired, &gone)
+            });
         if let Some(tab) = replacement {
             self.dispatch_quietly(Action::ActivateTab { tab });
             self.mark_dirty();

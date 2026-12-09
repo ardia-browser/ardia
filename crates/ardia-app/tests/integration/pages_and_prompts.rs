@@ -13,6 +13,7 @@ use ardia_engine::{
 use ardia_state::actions::{Action, NewTab};
 use ardia_state::ids::IdGen;
 use ardia_state::persistence::session::{LoadOptions, SessionData};
+use ardia_state::settings::SettingsPatch;
 use ardia_state::windows::WindowKind;
 use ardia_state::{BrowserState, BrowserStore, TabId, WindowId};
 use ardia_theme::IconTheme;
@@ -512,7 +513,17 @@ fn retiring_a_prompting_tab_restores_a_live_front_before_waiting_on_the_next_tab
         Some(front.clone())
     );
 
+    h.app
+        .dispatch_action(Action::UpdateSettings {
+            patch: SettingsPatch(vec![(
+                "afterClosingTab".into(),
+                serde_json::json!("tabAbove"),
+            )]),
+            from_sync: false,
+        })
+        .unwrap();
     let active_first = h.open(&window, "https://active-first.example/");
+    let _below = open_background("https://below.example/");
     let next_second = open_background("https://next-second.example/");
     h.pump();
     let active_first_live = h.live(&active_first);
@@ -536,7 +547,7 @@ fn retiring_a_prompting_tab_restores_a_live_front_before_waiting_on_the_next_tab
     assert_eq!(
         h.state().active_tab(window.as_str()).map(|t| t.id.clone()),
         Some(front.clone()),
-        "retiring an active tab with no saved front falls back to a surviving tab while the next tab waits"
+        "retiring an active tab with no saved front follows after_closing_tab while the next tab waits"
     );
     assert!(h.engine.answer_leave_prompt(next_second_live, true));
     h.pump();

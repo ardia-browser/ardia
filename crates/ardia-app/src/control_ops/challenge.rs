@@ -75,9 +75,9 @@ pub const PROVIDERS: &[Provider] = &[
         provider: "recaptcha",
         kind: "checkbox",
         widgets: &[
-            "iframe[src*=\"/recaptcha/api2/anchor\"]",
-            "iframe[src*=\"/recaptcha/enterprise/anchor\"]",
-            ".g-recaptcha",
+            "iframe[src*=\"/recaptcha/api2/anchor\"]:not([src*=\"size=invisible\"])",
+            "iframe[src*=\"/recaptcha/enterprise/anchor\"]:not([src*=\"size=invisible\"])",
+            ".g-recaptcha:not([data-size=\"invisible\"]):not(button):not(input)",
         ],
         frames: &["/recaptcha/api2/anchor", "/recaptcha/enterprise/anchor"],
         tokens: &[
@@ -98,8 +98,8 @@ pub const PROVIDERS: &[Provider] = &[
         provider: "hcaptcha",
         kind: "checkbox",
         widgets: &[
-            "iframe[src*=\"hcaptcha.com\"][src*=\"frame=checkbox\"]",
-            ".h-captcha",
+            "iframe[src*=\"hcaptcha.com\"][src*=\"frame=checkbox\"]:not([src*=\"checkbox-invisible\"])",
+            ".h-captcha:not([data-size=\"invisible\"]):not(button):not(input)",
         ],
         frames: &["hcaptcha.html#frame=checkbox"],
         tokens: &["textarea[name=\"h-captcha-response\"]"],
@@ -158,6 +158,7 @@ const marked = (row) => row.solved.some((sel) => document.querySelector(sel) !==
 const near = (row, el) => { for (let up = el.parentElement; up; up = up.parentElement) { const tokens = all(up, row.tokens); \
 if (tokens.length > 0) { return roots(row.widgets).filter((w) => up.contains(w) || w.contains(up)).length === 1 && tokens.some(full); } } return false; };\
 const here = location.href;\
+const INVISIBLE = ['size=invisible', 'frame=checkbox-invisible'];\
 const roomy = innerWidth > 1 && innerHeight > 1;\
 const hits = [];\
 const solved = [];\
@@ -172,7 +173,7 @@ const el = Array.from(document.querySelectorAll(sel)).find(seen);\
 if (el) { const r = el.getBoundingClientRect(); box = { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) }; \
 frame = el.tagName === 'IFRAME' && el.src ? el.src : here; mine = near(row, el); break; }\
 }\
-const framed = roomy && row.frames.some((part) => here.includes(part));\
+const framed = roomy && !INVISIBLE.some((part) => here.includes(part)) && row.frames.some((part) => here.includes(part));\
 if (box || framed) { hits.push({ row: index, box, frame: frame || here, solved: mine || here_solved }); }\
 });\
 return { url: here, hits, solved };\
@@ -692,8 +693,10 @@ async fn look_with(c: &AppCoordinator, tab: &TabId, deadline: Instant) -> Found 
         Either::Right(_) => Found::because("timeout"),
     };
     session.close();
-    let url_after = now(c).tab(tab.as_str()).map(|t| t.url.clone());
-    let moved = url_after.as_deref() != Some(url_before.as_str()) || committed_while_probing(tab);
+    let Some(url_after) = now(c).tab(tab.as_str()).map(|t| t.url.clone()) else {
+        return Found::because("closed");
+    };
+    let moved = url_after != url_before || committed_while_probing(tab);
     if moved && !found.stale {
         found = Found {
             stale: true,
@@ -1146,6 +1149,26 @@ mod tests {
         assert!(
             with_book(|book| book.committed.is_empty()),
             "nothing is kept once the probe ends"
+        );
+    }
+
+    #[test]
+    fn invisible_recaptcha_and_hcaptcha_are_never_a_widget() {
+        let expression = probe_expression();
+        for row in PROVIDERS.iter().filter(|row| {
+            matches!(row.provider, "recaptcha" | "hcaptcha") && row.kind == "checkbox"
+        }) {
+            for widget in row.widgets {
+                assert!(
+                    widget.contains(":not("),
+                    "{} {widget} must leave out its invisible variant",
+                    row.provider
+                );
+            }
+        }
+        assert!(
+            expression.contains("size=invisible")
+                && expression.contains("frame=checkbox-invisible")
         );
     }
 

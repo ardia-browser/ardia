@@ -638,7 +638,8 @@ and the card still works.
 
 While a connection holds tabs (`tabs.hold`), each held tab that the command can use draws a quiet accent ring on its
 sidebar row and around its page, so the person can tell which tabs an agent is driving; private tabs never do, and the
-ring goes when the hold ends or the connection closes. A `tabs.click` (by `ref` or `x` and `y`) that lands, or a
+ring goes when the hold ends (an `untilDisconnect` hold ends when its connection closes; a timed one outlives the
+one-shot connection that sent it until it runs out or is released). A `tabs.click` (by `ref` or `x` and `y`) that lands, or a
 `tabs.input` with `x` and `y` that is accepted on a held tab, also draws a small dot at that point for two seconds; a
 refused click or input draws nothing, and a disconnect clears it at once.
 
@@ -669,12 +670,14 @@ frame that shows it. An unknown challenge answers
 `closed` or `failed`. Detection inspects the main frame and its direct cross-site iframes (nested cross-site iframes
 inside another cross-site iframe are not recursively attached, so a solved token inside a nested frame isn't read). A
 navigation while it looks answers `stale: true` with reason `navigated`, never the old
-document's provider. Private tabs, Peek tabs and Little Ardia's tabs are `no_window` like every tab method.
+document's provider, and a tab that closes while it looks answers `closed`. Invisible reCAPTCHA (v3 and `size=invisible`
+v2) and invisible hCaptcha aren't a widget until their image challenge opens. Private tabs and Peek tabs are
+`no_window` like every tab method.
 
 The last answer rides on `tabs.get` and `tabs.list` as `challenge: {provider, kind, state, seenAt}` (null before a
 probe, after one that found nothing, and after the tab's next document commits). `subscribe` takes
 `challenge.shown` and `challenge.cleared` (`{windowId, tabId, profile, url, title, provider, kind, state}`, URLs
-redacted like other tab events, named only so `"*"` doesn't start the looking below): `shown` once when an open
+redacted like other tab events, with null `provider`, `kind` and `state` on a `cleared` for a challenge that went away, named only so `"*"` doesn't start the looking below): `shown` once when an open
 challenge appears on a tab, `cleared` once when it is solved or gone, never again for the same one. A read that
 couldn't see the main frame answers `failed` and leaves the last challenge as it was. While a connection subscribes
 to either, Ardia looks every 2 s at the

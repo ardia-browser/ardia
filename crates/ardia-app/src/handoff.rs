@@ -310,6 +310,9 @@ impl AppCoordinator {
     }
 
     pub(crate) fn notice_handoff(&self, tab: &TabId, window: &ardia_state::WindowId, id: &str) {
+        if self.config.background {
+            return;
+        }
         let notifier = self.web_notifier();
         if notifier.app_active() && self.focused_window().as_ref() == Some(window) {
             return;

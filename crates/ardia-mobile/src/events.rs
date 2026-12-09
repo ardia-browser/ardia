@@ -1,23 +1,42 @@
 use std::sync::Arc;
 
 use ardia_mobile_store::{SettingKey, StoreEvent};
+use ardia_mobile_sync::ChainStatus;
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::cancel::CancelToken;
 use crate::error::{CoreError, StorageCode};
+use crate::sync::SyncAttention;
 
 const EVENT_BACKLOG: usize = 128;
 
 #[derive(Debug, Clone, PartialEq, uniffi::Enum)]
 pub enum CoreEvent {
-    TabsChanged { revision: u64 },
+    TabsChanged {
+        revision: u64,
+    },
     HistoryChanged,
     BookmarksChanged,
     DownloadsChanged,
-    SettingsChanged { keys: Vec<SettingKey> },
-    OutboxIngested { count: u32 },
-    StorageProblem { code: StorageCode },
+    SettingsChanged {
+        keys: Vec<SettingKey>,
+    },
+    OutboxIngested {
+        count: u32,
+    },
+    StorageProblem {
+        code: StorageCode,
+    },
+    SyncStatusChanged {
+        status: ChainStatus,
+        chain_seen: bool,
+        pending: u64,
+    },
+    SyncViewChanged,
+    SyncNeedsAttention {
+        reason: SyncAttention,
+    },
     Resync,
 }
 

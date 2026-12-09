@@ -17,6 +17,7 @@ use crate::error::{CoreError, CoreResult, InvalidReason};
 use crate::events::{CoreEvent, EventHub, EventStream};
 use crate::logging::{LogLevel, log};
 use crate::omnibox::{Omnibox, OmniboxState};
+use crate::sync::{LocalStore, SyncFolder, SyncSession, SyncStart};
 use crate::worker::Worker;
 
 const LONGEST_PATH: usize = 1024;
@@ -244,6 +245,15 @@ impl Core {
         Arc::new(Omnibox {
             inner: Arc::clone(&self.inner),
         })
+    }
+
+    pub fn start_sync(
+        &self,
+        start: SyncStart,
+        folder: Arc<dyn SyncFolder>,
+        store: Arc<dyn LocalStore>,
+    ) -> CoreResult<Arc<SyncSession>> {
+        SyncSession::start(Arc::clone(&self.inner), start, folder, store)
     }
 
     #[must_use]

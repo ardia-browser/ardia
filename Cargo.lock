@@ -450,6 +450,7 @@ dependencies = [
  "ardia-ffi",
  "ardia-import-ffi",
  "ardia-mobile-store",
+ "ardia-mobile-sync",
  "ardia-omnibox",
  "ardia-sync-core",
  "parking_lot",

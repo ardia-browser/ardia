@@ -31,7 +31,8 @@ mod events;
 mod logging;
 mod omnibox;
 mod remote;
-mod sync_folder;
+mod sync;
+mod sync_remote;
 mod worker;
 
 use std::path::Path;
@@ -55,9 +56,14 @@ pub use crate::omnibox::{
     CustomEngine, EngineInfo, InputKind, Omnibox, RemoteSite, RemoteSuggestions, SearchConfig,
     SuggestOptions, SuggestResult, Suggestion,
 };
-pub use crate::sync_folder::{FolderItem, FolderListing, SyncFolder, SyncFolderError};
+pub use crate::sync::{
+    CachedSyncView, LocalStore, LocalStoreError, SyncAttention, SyncCycle, SyncFolder,
+    SyncFolderError, SyncSearch, SyncSession, SyncSnapshot, SyncStart, SyncView, sync_check_folder,
+    sync_entropy_of, sync_folder_at, sync_generate_entropy, sync_new_device_id, sync_phrase_of,
+    sync_prepare_fresh, sync_store_at,
+};
 
-const MOST_PHRASE_INPUT: usize = 4096;
+pub(crate) const MOST_PHRASE_INPUT: usize = 4096;
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct PhraseCheck {

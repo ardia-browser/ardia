@@ -26,13 +26,21 @@ pub enum StorageCode {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum SyncCode {
-    FolderUnreadable,
-    ChainMissing,
+    CouldNotSave,
+    Refused,
+    Retired,
+    AlreadyRunning,
+    StateUnavailable,
+    StateUnreadable,
     WrongPhrase,
+    BadKeys,
+    NoRandom,
     Damaged,
-    NewerFormat,
-    NotConnected,
-    Deadline,
+    FolderMissing,
+    FolderTimedOut,
+    FolderTooLarge,
+    FolderUnavailable,
+    Failed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]

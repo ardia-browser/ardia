@@ -266,3 +266,215 @@ async fn the_logger_gets_codes_at_or_above_its_level() {
     assert!(seen.iter().any(|(_, code)| code == "core.open"));
     assert!(seen.iter().all(|(_, code)| !code.contains('/')));
 }
+
+const MAC: &str = "macaaaaaaaaaaaaaaaaaaaaaaa";
+const PHONE: &str = "phoneaaaaaaaaaaaaaaaaaaaaa";
+
+fn sync_entropy(seed: u8) -> Vec<u8> {
+    (0..32u8)
+        .map(|i| seed.wrapping_mul(31).wrapping_add(i))
+        .collect()
+}
+
+fn mac_folder(dir: &Path, entropy: &[u8]) {
+    use ardia_mobile_sync::SyncFolder as _;
+    let keys = ardia_mobile_sync::SyncKeys::from_entropy(entropy).unwrap();
+    let folder = ardia_mobile_sync::FsFolder::new(dir);
+    let logs = [
+        (
+            "app",
+            "maaaaaaaaaaaaaaaaaaaaaaaab",
+            format!(
+                r#"[{{"k":"dev:{MAC}","h":"0muorpc00.0000.{MAC}","v":{{"n":"MacBook","k":"mac","f":["send"]}}}},{{"k":"prof:personalaaaaaaaaaaaaaaaa","h":"0muorpc00.0001.{MAC}","v":{{"n":"Personal","d":true}}}}]"#
+            ),
+        ),
+        (
+            "p:personalaaaaaaaaaaaaaaaa",
+            "maaaaaaaaaaaaaaaaaaaaaaaac",
+            format!(
+                r#"[{{"k":"h:https://mac.example/","h":"0muorpc00.0002.{MAC}","v":{{"t":"Mac","n":1,"vt":[1790812740000]}}}}]"#
+            ),
+        ),
+    ];
+    for (scope, id, ops) in logs {
+        let payload = format!(
+            r#"{{"v":1,"kind":"log","device":"{MAC}","seq":1,"at":1790812800000,"ops":{ops}}}"#
+        );
+        let scope_dir = format!("{}/{}", keys.chain_tag(), keys.scope_tag(scope));
+        folder.create_directory(keys.chain_tag()).ok();
+        folder.create_directory(&scope_dir).ok();
+        let sealed = keys
+            .seal(payload.as_bytes(), &keys.scope_tag(scope), id)
+            .unwrap();
+        folder
+            .write(&format!("{scope_dir}/{id}.nns"), &sealed)
+            .unwrap();
+    }
+}
+
+fn phone_browsing() -> ardia_mobile_sync::LocalBrowsing {
+    ardia_mobile_sync::LocalBrowsing {
+        device_name: "iPhone".to_owned(),
+        tabs: Some(vec![ardia_mobile_sync::LocalTabRecord {
+            url: "https://phone.example/".to_owned(),
+            title: "Phone".to_owned(),
+            last_active_ms: 1_790_812_700_000,
+            profile_sync_id: None,
+        }]),
+        visits: None,
+        fetched_due: Vec::new(),
+    }
+}
+
+fn path_text(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_phone_session_joins_the_mac_folder_and_announces_the_view() {
+    let dir = tempfile::tempdir().unwrap();
+    let shared = dir.path().join("Shared");
+    let local = dir.path().join("Local");
+    let empty = dir.path().join("Empty");
+    for d in [&shared, &local, &empty] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let entropy = sync_entropy(7);
+    mac_folder(&shared, &entropy);
+    let folder = sync_folder_at(path_text(&shared)).unwrap();
+    let store = sync_store_at(path_text(&local)).unwrap();
+    assert_eq!(
+        sync_check_folder(entropy.clone(), Arc::clone(&folder)),
+        ardia_mobile_sync::engine::FolderCheck::Matches
+    );
+    assert_eq!(
+        sync_check_folder(sync_entropy(8), Arc::clone(&folder)),
+        ardia_mobile_sync::engine::FolderCheck::Mismatch
+    );
+    assert_eq!(
+        sync_check_folder(entropy.clone(), sync_folder_at(path_text(&empty)).unwrap()),
+        ardia_mobile_sync::engine::FolderCheck::NoSyncData
+    );
+    sync_prepare_fresh(Arc::clone(&store), PHONE.to_owned(), Vec::new()).unwrap();
+
+    let core = Core::open(config(dir.path(), None)).await.unwrap();
+    let events = core.events();
+    let start = SyncStart {
+        device_id: PHONE.to_owned(),
+        entropy: entropy.clone(),
+        folder_identity: "file:///shared/".to_owned(),
+        chain_seen: false,
+    };
+    let session = core
+        .start_sync(start.clone(), Arc::clone(&folder), Arc::clone(&store))
+        .unwrap();
+    let cycle = session.cycle(phone_browsing(), false, None).await.unwrap();
+    assert_eq!(cycle.status, ardia_mobile_sync::ChainStatus::Ok);
+    assert!(cycle.chain_seen);
+    assert!(cycle.published > 0);
+    let snapshot = cycle.snapshot.expect("the first cycle builds a view");
+    assert_eq!(snapshot.view.devices.len(), 2);
+    assert_eq!(snapshot.view.profiles.len(), 1);
+    assert_eq!(
+        events.next().await,
+        Some(CoreEvent::SyncStatusChanged {
+            status: ardia_mobile_sync::ChainStatus::Ok,
+            chain_seen: true,
+            pending: cycle.pending,
+        })
+    );
+    assert_eq!(events.next().await, Some(CoreEvent::SyncViewChanged));
+    assert!(matches!(
+        session.cached_snapshot().await.unwrap(),
+        CachedSyncView::Read { .. }
+    ));
+
+    let twin = core.start_sync(start.clone(), Arc::clone(&folder), Arc::clone(&store));
+    assert!(matches!(
+        twin.err(),
+        Some(CoreError::Sync {
+            code: SyncCode::AlreadyRunning
+        })
+    ));
+    assert_eq!(
+        session.set_aside("../escape".to_owned()).await,
+        Err(CoreError::invalid("reason", InvalidReason::NotAllowed))
+    );
+    session.retire().await.unwrap();
+    assert!(matches!(
+        session.cycle(phone_browsing(), false, None).await,
+        Err(CoreError::Sync {
+            code: SyncCode::Retired
+        })
+    ));
+    let again = core.start_sync(start, folder, store).unwrap();
+    let resumed = again.cycle(phone_browsing(), false, None).await.unwrap();
+    assert_eq!(resumed.status, ardia_mobile_sync::ChainStatus::Ok);
+    again.retire().await.unwrap();
+    core.close().await.unwrap();
+}
+
+#[test]
+fn a_sync_phrase_round_trips_and_a_wrong_one_is_named() {
+    let entropy = sync_generate_entropy().unwrap();
+    assert_eq!(entropy.len(), 32);
+    let phrase = sync_phrase_of(entropy.clone()).unwrap();
+    assert_eq!(phrase.split_whitespace().count(), 24);
+    assert_eq!(
+        sync_entropy_of(format!("  {}  ", phrase.to_uppercase())).unwrap(),
+        entropy
+    );
+    assert_eq!(
+        sync_entropy_of("not a phrase".to_owned()),
+        Err(CoreError::Sync {
+            code: SyncCode::WrongPhrase
+        })
+    );
+    assert_eq!(
+        sync_phrase_of(vec![1, 2, 3]),
+        Err(CoreError::Sync {
+            code: SyncCode::BadKeys
+        })
+    );
+    assert_eq!(sync_new_device_id().unwrap().len(), 26);
+}
+
+struct OverlongFolder;
+
+impl SyncFolder for OverlongFolder {
+    fn list(&self, _: String) -> Result<Vec<ardia_mobile_sync::FolderEntry>, SyncFolderError> {
+        Ok(Vec::new())
+    }
+
+    fn read(&self, _: String, max_bytes: u64) -> Result<Vec<u8>, SyncFolderError> {
+        Ok(vec![0; usize::try_from(max_bytes).unwrap() + 1])
+    }
+
+    fn write(&self, _: String, _: Vec<u8>) -> Result<(), SyncFolderError> {
+        Err(SyncFolderError::Unavailable)
+    }
+
+    fn create_directory(&self, _: String) -> Result<(), SyncFolderError> {
+        Err(SyncFolderError::Exists)
+    }
+
+    fn remove(&self, _: String) -> Result<(), SyncFolderError> {
+        Err(SyncFolderError::Missing)
+    }
+
+    fn start_download(&self, _: String) {}
+}
+
+#[test]
+fn a_folder_that_returns_more_than_asked_is_refused() {
+    use ardia_mobile_sync::SyncFolder as _;
+    let bridge = crate::sync::FolderBridge(Arc::new(OverlongFolder));
+    assert_eq!(
+        bridge.read("a/b/c.nns", 16),
+        Err(ardia_mobile_sync::FolderError::TooLarge)
+    );
+    assert_eq!(
+        bridge.write("a/b/c.nns", b"x"),
+        Err(ardia_mobile_sync::FolderError::Io("unavailable".to_owned()))
+    );
+}

@@ -125,3 +125,44 @@ struct FreeFunctionTests {
         #expect(date.unixMilliseconds == 1_700_000_000_123)
     }
 }
+
+@Suite("Sync")
+struct SyncTests {
+    @Test("A recovery phrase round trips and a wrong one is named")
+    func phrase() throws {
+        let entropy = try syncGenerateEntropy()
+        let phrase = try syncPhraseOf(entropy: entropy)
+        #expect(phrase.split(separator: " ").count == 24)
+        #expect(try syncEntropyOf(phrase: phrase.uppercased()) == entropy)
+        #expect(throws: CoreError.Sync(code: .wrongPhrase)) {
+            try syncEntropyOf(phrase: "not a phrase")
+        }
+    }
+
+    @Test("An empty folder has no sync data and a session cycles offline from it")
+    func emptyFolder() async throws {
+        let (client, directory) = try await openClient()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let shared = directory.appending(path: "Shared", directoryHint: .isDirectory)
+        let local = directory.appending(path: "Local", directoryHint: .isDirectory)
+        for url in [shared, local] {
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        }
+        let entropy = try syncGenerateEntropy()
+        let folder = try syncFolderAt(directory: shared.path(percentEncoded: false))
+        let store = try syncStoreAt(directory: local.path(percentEncoded: false))
+        #expect(syncCheckFolder(entropy: entropy, folder: folder) == .noSyncData)
+        let device = try syncNewDeviceId()
+        try syncPrepareFresh(store: store, deviceId: device, ghosts: [])
+        let sync = try client.startSync(
+            SyncStart(deviceId: device, entropy: entropy, folderIdentity: "file:///shared/", chainSeen: false),
+            folder: folder,
+            store: store
+        )
+        let cycle = try await sync.cycle(LocalBrowsing(deviceName: "iPhone", tabs: nil, visits: nil, fetchedDue: []))
+        #expect(cycle.status != .ok)
+        #expect(cycle.received.isEmpty)
+        try await sync.retire()
+        try await client.close()
+    }
+}

@@ -36,7 +36,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  MOBILE_CRATES: -p ardia-mobile -p ardia-mobile-store -p ardia-omnibox -p ardia-uniffi-bindgen
+  MOBILE_CRATES: -p ardia-mobile -p ardia-mobile-store -p ardia-mobile-sync -p ardia-omnibox -p ardia-sync-merge -p ardia-uniffi-bindgen
 
 jobs:
   rust:

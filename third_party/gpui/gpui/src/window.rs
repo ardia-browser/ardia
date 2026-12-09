@@ -4254,6 +4254,11 @@ impl Window {
     }
 
     #[allow(missing_docs)]
+    pub fn set_traffic_lights_hidden(&self, hidden: bool) {
+        self.platform_window.set_traffic_lights_hidden(hidden);
+    }
+
+    #[allow(missing_docs)]
     pub fn set_deep_color(&self, deep_color: bool) {
         self.platform_window.set_deep_color(deep_color);
     }

@@ -18,6 +18,7 @@ pub struct BackdropDriver {
     target: Option<BackdropLayerSpec>,
     fade: Option<(BackdropLayerSpec, Instant)>,
     lights: Option<Point<Pixels>>,
+    lights_hidden: bool,
     size: Option<[f32; 4]>,
     gradients: BackdropGradients,
     gradients_shown: Option<BackdropGradients>,
@@ -280,6 +281,17 @@ impl BackdropDriver {
             window.set_traffic_light_origin(origin);
             self.lights = Some(origin);
         }
+    }
+
+    pub fn hide_lights(&mut self, hidden: bool, window: &mut Window) {
+        if self.lights_hidden != hidden {
+            window.set_traffic_lights_hidden(hidden);
+            self.lights_hidden = hidden;
+        }
+    }
+
+    pub fn lights_hidden(&self) -> bool {
+        self.lights_hidden
     }
 
     pub fn lights(&self) -> Option<Point<Pixels>> {

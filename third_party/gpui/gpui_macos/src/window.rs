@@ -715,6 +715,7 @@ pub(crate) struct MacWindowState {
     synthetic_drag_counter: usize,
     traffic_light_position: Option<Point<Pixels>>,
     native_titlebar_visible: bool,
+    traffic_lights_hidden: bool,
     traffic_light_frames: Option<TrafficLightFrames>,
     pre_fullscreen_traffic_light_frames: Option<TrafficLightFrames>,
     transparent_titlebar: bool,
@@ -821,6 +822,7 @@ impl MacWindowState {
         if !self.native_titlebar_visible {
             self.update_native_titlebar_visibility();
         }
+        self.update_traffic_lights_hidden();
 
         if let Some(traffic_light_position) = self.traffic_light_position {
             if self.is_fullscreen() && !self.is_exiting_fullscreen {
@@ -906,6 +908,18 @@ impl MacWindowState {
                     buttons.zoom.setFrameOrigin(zoom_origin);
                     buttons.zoom.updateTrackingAreas();
                 }
+            }
+        }
+    }
+
+    fn update_traffic_lights_hidden(&self) {
+        let hidden = self.traffic_lights_hidden && !self.is_fullscreen();
+        let Some(buttons) = self.traffic_light_buttons() else {
+            return;
+        };
+        for button in [&buttons.close, &buttons.minimize, &buttons.zoom] {
+            if button.isHidden() != hidden {
+                button.setHidden(hidden);
             }
         }
     }
@@ -1457,6 +1471,7 @@ impl MacWindow {
                     .as_ref()
                     .and_then(|titlebar| titlebar.traffic_light_position),
                 native_titlebar_visible: true,
+                traffic_lights_hidden: false,
                 traffic_light_frames: None,
                 pre_fullscreen_traffic_light_frames: None,
                 transparent_titlebar: host_window.is_none()
@@ -2891,6 +2906,14 @@ impl PlatformWindow for MacWindow {
 
     fn set_traffic_light_origin(&self, origin: Point<Pixels>) {
         self.set_traffic_light_position(origin);
+    }
+
+    fn set_traffic_lights_hidden(&self, hidden: bool) {
+        let mut state = self.0.lock();
+        state.traffic_lights_hidden = hidden;
+        if hidden || state.traffic_light_requests.pending().is_none() {
+            state.update_traffic_lights_hidden();
+        }
     }
 
     fn set_native_view_corner_radius(&self, id: gpui::NativeViewId, radii: gpui::Corners<Pixels>) {

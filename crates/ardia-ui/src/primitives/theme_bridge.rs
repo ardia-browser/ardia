@@ -6,7 +6,6 @@ use gpui::{
 };
 
 pub const TRAFFIC_LIGHT_BUTTON: f32 = 14.0;
-pub const TUCKED_TRAFFIC_LIGHTS_X: f32 = -120.0;
 
 pub const fn rgba(color: RgbaColor) -> Rgba {
     Rgba {
@@ -517,10 +516,6 @@ pub fn traffic_light_origin(center: [f32; 2]) -> Point<Pixels> {
     point(px(center[0] - half), px(center[1] - half))
 }
 
-pub fn tucked_traffic_lights(center_y: f32) -> Point<Pixels> {
-    traffic_light_origin([TUCKED_TRAFFIC_LIGHTS_X, center_y])
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -877,6 +872,5 @@ mod tests {
     fn traffic_lights_are_placed_by_their_centre() {
         let origin = traffic_light_origin([25.0, 30.0]);
         assert_eq!(origin, point(px(18.0), px(23.0)));
-        assert!(tucked_traffic_lights(30.0).x < px(-100.0));
     }
 }

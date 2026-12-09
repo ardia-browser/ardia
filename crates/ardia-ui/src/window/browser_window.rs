@@ -39,9 +39,7 @@ use crate::popovers::extensions::extension_popup;
 use crate::popovers::prompts::close_with_downloads;
 use crate::popovers::toast::toasts;
 use crate::primitives::text_input::{InputEvent, InputStyle, SubmitKind, TextInput};
-use crate::primitives::theme_bridge::{
-    blend_backdrops, hsla, traffic_light_origin, tucked_traffic_lights,
-};
+use crate::primitives::theme_bridge::{blend_backdrops, hsla, traffic_light_origin};
 use crate::sidebar::model::{Sections, clearable, sections};
 use crate::sidebar::{floating_sidebar, tab_strip};
 use crate::store_link::{StoreChange, StoreLink};
@@ -5266,11 +5264,9 @@ impl BrowserWindowView {
                 .backdrop_gradients([f32::from(viewport.width), f32::from(viewport.height)]),
         );
         let fading = self.backdrop.apply(window, now);
-        let origin = layout
-            .lights
-            .map(traffic_light_origin)
-            .unwrap_or_else(|| tucked_traffic_lights(ardia_theme::layout::lights::CENTER[1]));
-        self.backdrop.place_lights(origin, window);
+        let spot = layout.lights.unwrap_or(ardia_theme::layout::lights::CENTER);
+        self.backdrop.place_lights(traffic_light_origin(spot), window);
+        self.backdrop.hide_lights(layout.lights.is_none(), window);
         fading
     }
 

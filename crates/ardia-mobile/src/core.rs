@@ -1,18 +1,18 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use ardia_mobile_store::bookmarks::Bookmark;
 use ardia_mobile_store::downloads::DownloadRecord;
 use ardia_mobile_store::history::{HistoryRow, Visit, VisitCursor, VisitInput};
 use ardia_mobile_store::legacy::ImportOutcome;
-use ardia_mobile_store::outbox::{self, OutboxAction};
 use ardia_mobile_store::rows::ArchiveCursor;
 use ardia_mobile_store::{
-    SettingKey, SettingValue, SharedTab, Store, StoreEvent, Tab, TabAction, TabSpaces, TabsOutcome,
+    SettingKey, SettingValue, Store, StoreEvent, Tab, TabAction, TabSpaces, TabsOutcome,
     TabsSnapshot, now_ms,
 };
 
 use crate::cancel::CancelToken;
+use crate::delivery::Desk;
 use crate::error::{CoreError, CoreResult, InvalidReason};
 use crate::events::{CoreEvent, EventHub, EventStream};
 use crate::logging::{LogLevel, log};
@@ -108,10 +108,12 @@ impl From<ImportOutcome> for LegacyImport {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, uniffi::Record)]
 pub struct OutboxReport {
     pub applied: u32,
+    pub delivered: u32,
     pub waiting: u32,
+    pub refused: u32,
     pub set_aside: u32,
     pub expired: u32,
 }
@@ -121,7 +123,7 @@ pub(crate) struct Inner {
     pub(crate) store: Arc<Store>,
     pub(crate) hub: Arc<EventHub>,
     pub(crate) omnibox: Arc<OmniboxState>,
-    app_group_dir: Option<PathBuf>,
+    pub(crate) desk: Desk,
     legacy_expo_db: Option<PathBuf>,
 }
 
@@ -193,13 +195,14 @@ impl Core {
             })
             .await?;
         log(LogLevel::Info, "core.open", None);
+        let desk = Desk::new(Arc::clone(&store), Arc::clone(&hub), app_group_dir);
         Ok(Arc::new(Self {
             inner: Arc::new(Inner {
                 worker,
                 store,
                 hub,
                 omnibox,
-                app_group_dir,
+                desk,
                 legacy_expo_db,
             }),
         }))
@@ -276,29 +279,12 @@ impl Core {
     }
 
     pub async fn ingest_outbox(&self) -> CoreResult<OutboxReport> {
-        let Some(group) = self.inner.app_group_dir.clone() else {
-            return Ok(OutboxReport {
-                applied: 0,
-                waiting: 0,
-                set_aside: 0,
-                expired: 0,
-            });
-        };
-        let store = Arc::clone(&self.inner.store);
-        let report = self
-            .inner
-            .worker
-            .run(move || ingest(&store, &group, now_ms()))
-            .await?;
-        if report.applied > 0 {
-            self.inner.hub.send(CoreEvent::OutboxIngested {
-                count: report.applied,
-            });
-        }
+        let desk = self.inner.desk.clone();
+        let report = self.inner.worker.run(move || desk.ingest(now_ms())).await?;
         log(
             LogLevel::Info,
             "core.outbox",
-            Some(i64::from(report.applied)),
+            Some(i64::from(report.applied.saturating_add(report.delivered))),
         );
         Ok(report)
     }
@@ -336,51 +322,6 @@ impl Core {
             Err(error) => Err(error),
         }
     }
-}
-
-fn ingest(store: &Store, group: &Path, now: i64) -> CoreResult<OutboxReport> {
-    let drained = outbox::read_pending(group, now)?;
-    let mut report = OutboxReport {
-        applied: 0,
-        waiting: 0,
-        set_aside: drained.set_aside,
-        expired: drained.expired,
-    };
-    for item in drained.items {
-        if store.outbox_was_applied(&item.id)? {
-            outbox::finish(group, &item.id)?;
-            continue;
-        }
-        let shared = match item.action {
-            OutboxAction::Open { url } => SharedTab {
-                key: item.id.clone(),
-                url,
-                title: String::new(),
-                space_id: None,
-                selecting: true,
-            },
-            OutboxAction::AddTab {
-                url,
-                title,
-                space_id,
-            } => SharedTab {
-                key: item.id.clone(),
-                url,
-                title,
-                space_id,
-                selecting: false,
-            },
-            OutboxAction::SendToMac { .. } | OutboxAction::SaveBookmark { .. } => {
-                report.waiting = report.waiting.saturating_add(1);
-                continue;
-            }
-        };
-        store.add_shared_tab(&shared, now)?;
-        store.outbox_mark_applied(&item.id, now)?;
-        outbox::finish(group, &item.id)?;
-        report.applied = report.applied.saturating_add(1);
-    }
-    Ok(report)
 }
 
 #[derive(uniffi::Object)]

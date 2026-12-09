@@ -12,6 +12,8 @@ use ardia_mobile_sync::{
 use parking_lot::Mutex;
 use zeroize::Zeroizing;
 
+use ardia_mobile_store::now_ms;
+
 use crate::core::{Inner, checked_dir};
 use crate::error::{CoreError, CoreResult, InvalidReason, SyncCode};
 use crate::events::CoreEvent;
@@ -360,7 +362,7 @@ impl From<SyncError> for CoreError {
     }
 }
 
-fn checked_text(text: &str, field: &str) -> CoreResult<()> {
+pub(crate) fn checked_text(text: &str, field: &str) -> CoreResult<()> {
     if text.len() > LONGEST_SYNC_TEXT {
         return Err(CoreError::TooLarge {
             field: field.to_owned(),
@@ -428,9 +430,11 @@ impl SyncSession {
             options,
         )?;
         let cancel = engine.cancel_token();
+        let engine = Arc::new(Mutex::new(engine));
+        inner.desk.attach(&engine);
         Ok(Arc::new(Self {
             inner,
-            engine: Arc::new(Mutex::new(engine)),
+            engine,
             cancel,
             device_id: start.device_id,
         }))
@@ -494,8 +498,14 @@ impl SyncSession {
         let deadline = deadline_ms.map(|ms| {
             Instant::now() + Duration::from_millis(u64::from(ms.min(LONGEST_DEADLINE_MS)))
         });
+        let desk = self.inner.desk.clone();
         let outcome = self
-            .with_engine(move |engine| Ok(engine.cycle(&local, retiring, deadline)))
+            .with_engine(move |engine| {
+                desk.drain_quietly(engine, now_ms());
+                let outcome = engine.cycle(&local, retiring, deadline);
+                desk.drain_quietly(engine, now_ms());
+                Ok(outcome)
+            })
             .await?;
         match outcome {
             Ok(outcome) => {

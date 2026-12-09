@@ -22,6 +22,8 @@ pub enum StoreError {
     Invalid(&'static str),
     #[error("{field} is over {limit} bytes")]
     TooLarge { field: &'static str, limit: u64 },
+    #[error("the outbox already holds {limit} items")]
+    OutboxFull { limit: u64 },
     #[error("the store is closed")]
     Closed,
 }

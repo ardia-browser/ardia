@@ -6,7 +6,7 @@ use parking_lot::Mutex;
 
 use super::*;
 
-fn config(dir: &Path, group: Option<&Path>) -> CoreConfig {
+pub(crate) fn config(dir: &Path, group: Option<&Path>) -> CoreConfig {
     CoreConfig {
         data_dir: dir.join("Core").to_string_lossy().into_owned(),
         app_group_dir: group.map(|g| g.to_string_lossy().into_owned()),
@@ -267,16 +267,16 @@ async fn the_logger_gets_codes_at_or_above_its_level() {
     assert!(seen.iter().all(|(_, code)| !code.contains('/')));
 }
 
-const MAC: &str = "macaaaaaaaaaaaaaaaaaaaaaaa";
-const PHONE: &str = "phoneaaaaaaaaaaaaaaaaaaaaa";
+pub(crate) const MAC: &str = "macaaaaaaaaaaaaaaaaaaaaaaa";
+pub(crate) const PHONE: &str = "phoneaaaaaaaaaaaaaaaaaaaaa";
 
-fn sync_entropy(seed: u8) -> Vec<u8> {
+pub(crate) fn sync_entropy(seed: u8) -> Vec<u8> {
     (0..32u8)
         .map(|i| seed.wrapping_mul(31).wrapping_add(i))
         .collect()
 }
 
-fn mac_folder(dir: &Path, entropy: &[u8]) {
+pub(crate) fn mac_folder(dir: &Path, entropy: &[u8]) {
     use ardia_mobile_sync::SyncFolder as _;
     let keys = ardia_mobile_sync::SyncKeys::from_entropy(entropy).unwrap();
     let folder = ardia_mobile_sync::FsFolder::new(dir);
@@ -312,7 +312,7 @@ fn mac_folder(dir: &Path, entropy: &[u8]) {
     }
 }
 
-fn phone_browsing() -> ardia_mobile_sync::LocalBrowsing {
+pub(crate) fn phone_browsing() -> ardia_mobile_sync::LocalBrowsing {
     ardia_mobile_sync::LocalBrowsing {
         device_name: "iPhone".to_owned(),
         tabs: Some(vec![ardia_mobile_sync::LocalTabRecord {
@@ -326,7 +326,7 @@ fn phone_browsing() -> ardia_mobile_sync::LocalBrowsing {
     }
 }
 
-fn path_text(path: &Path) -> String {
+pub(crate) fn path_text(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 

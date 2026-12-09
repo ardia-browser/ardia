@@ -26,6 +26,7 @@ uniffi::setup_scaffolding!("ardia_mobile");
 
 mod cancel;
 mod core;
+mod delivery;
 mod error;
 mod events;
 mod logging;
@@ -145,5 +146,7 @@ pub fn phrase_check(words: Vec<String>) -> PhraseCheck {
     }
 }
 
+#[cfg(test)]
+mod delivery_tests;
 #[cfg(test)]
 mod tests;

@@ -25,6 +25,13 @@ pub enum CoreEvent {
     OutboxIngested {
         count: u32,
     },
+    OutboxWaiting {
+        count: u32,
+    },
+    OutboxDropped {
+        refused: u32,
+        expired: u32,
+    },
     StorageProblem {
         code: StorageCode,
     },

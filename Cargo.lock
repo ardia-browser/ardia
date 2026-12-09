@@ -454,6 +454,7 @@ dependencies = [
  "ardia-omnibox",
  "ardia-sync-core",
  "parking_lot",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",

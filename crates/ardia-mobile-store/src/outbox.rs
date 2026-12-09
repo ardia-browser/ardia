@@ -170,8 +170,7 @@ pub fn enqueue(app_group_dir: &Path, action: OutboxAction, now_ms: i64) -> Store
         })
         .count();
     if waiting >= MOST_ITEMS {
-        return Err(StoreError::TooLarge {
-            field: "outbox",
+        return Err(StoreError::OutboxFull {
             limit: u64::try_from(MOST_ITEMS).unwrap_or(u64::MAX),
         });
     }

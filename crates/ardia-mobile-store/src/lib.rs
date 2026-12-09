@@ -432,6 +432,11 @@ impl Store {
     }
 
     #[must_use]
+    pub fn spaces(&self) -> TabSpaces {
+        self.tabs.lock().spaces.clone()
+    }
+
+    #[must_use]
     pub fn deck_order(&self) -> Vec<Tab> {
         self.tabs.lock().deck_order()
     }

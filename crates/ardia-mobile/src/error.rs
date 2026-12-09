@@ -52,6 +52,8 @@ pub enum CoreError {
     },
     #[error("{field} is over {limit} bytes")]
     TooLarge { field: String, limit: u64 },
+    #[error("the outbox already holds {limit} items")]
+    OutboxFull { limit: u64 },
     #[error("storage {code:?}")]
     Storage { code: StorageCode },
     #[error("sync {code:?}")]
@@ -101,6 +103,7 @@ impl From<StoreError> for CoreError {
                 field: field.to_owned(),
                 limit,
             },
+            StoreError::OutboxFull { limit } => Self::OutboxFull { limit },
             StoreError::Closed => Self::Closed,
         }
     }

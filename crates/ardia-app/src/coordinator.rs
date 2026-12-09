@@ -2086,7 +2086,7 @@ impl AppCoordinator {
             let mut staying = Vec::new();
             let mut leaving = Vec::new();
             let mut asking = asking.into_iter();
-            for (tab, engine_tab) in asking.by_ref() {
+            while let Some((tab, engine_tab)) = asking.next() {
                 if me.upgrade().is_none() {
                     return;
                 }
@@ -2110,9 +2110,12 @@ impl AppCoordinator {
                     }
                 }
                 if leave {
-                    leaving.push((tab, engine_tab));
+                    leaving.push((tab.clone(), engine_tab));
                     if !all_or_nothing {
                         coordinator.retire_left(&mut leaving, &engine);
+                        if !asking.as_slice().is_empty() {
+                            coordinator.restore_after_retiring(&tab, &fronts);
+                        }
                     }
                 } else {
                     staying.push(tab);
@@ -2153,6 +2156,66 @@ impl AppCoordinator {
                 .is_some_and(|shown| asked.contains(&shown.id));
             if pulled_by_prompt {
                 self.dispatch_quietly(Action::ActivateTab { tab: front.clone() });
+            }
+        }
+    }
+
+    fn restore_after_retiring(&self, retired: &TabId, fronts: &[TabId]) {
+        let state = self.store.snapshot();
+        let Some(listed) = state.tab(retired.as_str()) else {
+            return;
+        };
+        if state
+            .active_tab(listed.window_id.as_str())
+            .is_none_or(|shown| shown.id != *retired)
+        {
+            return;
+        }
+        let window_id = listed.window_id.as_str();
+        let profile_id = &listed.profile_id;
+        let replacement = {
+            let bridge = self.bridge.lock();
+            let surviving = |id: &TabId| {
+                id != retired
+                    && !bridge.closing_rows.contains(id)
+                    && state.tab(id.as_str()).is_some_and(|tab| !tab.live.peek)
+            };
+            fronts
+                .iter()
+                .find(|front| {
+                    surviving(front)
+                        && state
+                            .tab(front.as_str())
+                            .is_some_and(|tab| tab.window_id.as_str() == window_id)
+                })
+                .or_else(|| {
+                    let window = state.window(window_id)?;
+                    let pos = window
+                        .tab_ids
+                        .iter()
+                        .position(|id| id == retired)
+                        .unwrap_or(0);
+                    let neighbors = || {
+                        window.tab_ids[pos..]
+                            .iter()
+                            .chain(window.tab_ids[..pos].iter().rev())
+                    };
+                    neighbors()
+                        .find(|id| {
+                            surviving(id)
+                                && state
+                                    .tab(id.as_str())
+                                    .is_some_and(|tab| tab.profile_id == *profile_id)
+                        })
+                        .or_else(|| neighbors().find(|id| surviving(id)))
+                })
+                .cloned()
+        };
+        if let Some(tab) = replacement {
+            self.dispatch_quietly(Action::ActivateTab { tab });
+            self.mark_dirty();
+            if self.is_started() {
+                self.reconcile();
             }
         }
     }

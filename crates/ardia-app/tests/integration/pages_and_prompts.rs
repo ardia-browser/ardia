@@ -449,6 +449,106 @@ fn closing_both_again_brings_forward_the_tab_whose_dialog_is_open_not_a_silent_o
 }
 
 #[test]
+fn retiring_a_prompting_tab_restores_a_live_front_before_waiting_on_the_next_tab() {
+    let h = Harness::new();
+    let window = h.window();
+    let front = h.open(&window, "https://browsing.example/");
+    let open_background = |url: &str| {
+        h.app
+            .dispatch_action(Action::NewTab {
+                window: window.clone(),
+                tab: NewTab {
+                    url: Some(url.into()),
+                    background: true,
+                    ..NewTab::default()
+                },
+            })
+            .unwrap()
+            .tab
+            .unwrap()
+    };
+    let first = open_background("https://first.example/");
+    let second = open_background("https://second.example/");
+    h.pump();
+    let first_live = h.live(&first);
+    let second_live = h.live(&second);
+    h.engine.set_asks_before_leaving(first_live, true).unwrap();
+    h.engine.set_asks_before_leaving(second_live, true).unwrap();
+
+    h.app
+        .dispatch_action(Action::CloseTabs {
+            tabs: vec![first.clone(), second.clone()],
+            last_closes_window: false,
+        })
+        .unwrap();
+    h.pump();
+    assert_eq!(h.engine.leave_prompts(), vec![first_live]);
+    h.engine.emit(EngineEvent::ActivationRequested {
+        tab: first_live,
+        reason: "page".into(),
+        from_other_app: false,
+    });
+    h.pump();
+    assert_eq!(
+        h.state().active_tab(window.as_str()).map(|t| t.id.clone()),
+        Some(first.clone())
+    );
+
+    assert!(h.engine.answer_leave_prompt(first_live, true));
+    h.pump();
+    assert_eq!(h.engine.leave_prompts(), vec![second_live]);
+    assert_eq!(
+        h.state().active_tab(window.as_str()).map(|t| t.id.clone()),
+        Some(front.clone()),
+        "retiring the prompting tab restores the surviving front while the next tab is asked silently"
+    );
+
+    assert!(h.engine.answer_leave_prompt(second_live, true));
+    h.pump();
+    assert!(h.state().tab(first.as_str()).is_none());
+    assert!(h.state().tab(second.as_str()).is_none());
+    assert_eq!(
+        h.state().active_tab(window.as_str()).map(|t| t.id.clone()),
+        Some(front.clone())
+    );
+
+    let active_first = h.open(&window, "https://active-first.example/");
+    let next_second = open_background("https://next-second.example/");
+    h.pump();
+    let active_first_live = h.live(&active_first);
+    let next_second_live = h.live(&next_second);
+    h.engine
+        .set_asks_before_leaving(active_first_live, true)
+        .unwrap();
+    h.engine
+        .set_asks_before_leaving(next_second_live, true)
+        .unwrap();
+    h.app
+        .dispatch_action(Action::CloseTabs {
+            tabs: vec![active_first.clone(), next_second.clone()],
+            last_closes_window: false,
+        })
+        .unwrap();
+    h.pump();
+    assert!(h.engine.answer_leave_prompt(active_first_live, true));
+    h.pump();
+    assert_eq!(h.engine.leave_prompts(), vec![next_second_live]);
+    assert_eq!(
+        h.state().active_tab(window.as_str()).map(|t| t.id.clone()),
+        Some(front.clone()),
+        "retiring an active tab with no saved front falls back to a surviving tab while the next tab waits"
+    );
+    assert!(h.engine.answer_leave_prompt(next_second_live, true));
+    h.pump();
+    assert!(h.state().tab(active_first.as_str()).is_none());
+    assert!(h.state().tab(next_second.as_str()).is_none());
+    assert_eq!(
+        h.state().active_tab(window.as_str()).map(|t| t.id.clone()),
+        Some(front)
+    );
+}
+
+#[test]
 fn a_window_with_tabs_stays_open_while_its_warning_is_unanswered() {
     let h = Harness::new();
     let first = h.window();

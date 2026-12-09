@@ -21,7 +21,12 @@ fn fits(value: &Value, ty: &str) -> bool {
     match ty {
         "number" => matches!(actual, "number" | "integer"),
         "integer" => {
-            actual == "integer" && value.as_f64().is_some_and(|f| f.abs() <= MAX_SAFE_INTEGER)
+            let accepted =
+                actual == "integer" && value.as_f64().is_some_and(|f| f.abs() <= MAX_SAFE_INTEGER);
+            if accepted && value.as_i64().is_none() && value.as_u64().is_none() {
+                ardia_telemetry::counts::count("cli_whole_decimals_unconverted");
+            }
+            accepted
         }
         other => actual == other,
     }
@@ -384,6 +389,63 @@ mod tests {
             problem(nullable, json!({ "a": 1 })),
             Some("a must be a string or null.".into())
         );
+    }
+
+    fn unconverted_decimals_counted(run: impl FnOnce()) -> u64 {
+        let _started = crate::telemetry::test_client::start_isolated(true);
+        run();
+        ardia_telemetry::counts::take(ardia_telemetry::consent_now().as_ref())
+            .get("cli_whole_decimals_unconverted")
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+    }
+
+    #[test]
+    fn a_whole_decimal_accepted_as_an_integer_is_counted() {
+        let send = crate::control_ops::table::find("devtools.send").expect("a method");
+        let decimal = json!({ "session": 3.0, "method": "Runtime.evaluate", "timeoutMs": 2000.0 });
+        let counted = unconverted_decimals_counted(|| {
+            assert!(send.checked(&decimal).is_ok());
+        });
+        assert_eq!(counted, 2);
+    }
+
+    #[test]
+    fn integers_and_refused_numbers_are_not_counted_as_unconverted_decimals() {
+        let send = crate::control_ops::table::find("devtools.send").expect("a method");
+        let counted = unconverted_decimals_counted(|| {
+            assert!(
+                send.checked(&json!({ "session": 3, "method": "Runtime.evaluate" }))
+                    .is_ok()
+            );
+            assert!(
+                send.checked(&json!({ "session": 3.5, "method": "Runtime.evaluate" }))
+                    .is_err()
+            );
+            assert!(
+                send.checked(&json!({ "session": 1e300, "method": "Runtime.evaluate" }))
+                    .is_err()
+            );
+            assert!(
+                send.checked(&json!({ "session": "3", "method": "Runtime.evaluate" }))
+                    .is_err()
+            );
+        });
+        assert_eq!(counted, 0);
+    }
+
+    #[test]
+    fn a_request_line_is_rewritten_before_the_check_so_nothing_is_counted_as_unconverted() {
+        let send = crate::control_ops::table::find("devtools.send").expect("a method");
+        let counted = unconverted_decimals_counted(|| {
+            let request = crate::control_protocol::parse_request(
+                br#"{"id":1,"method":"devtools.send","params":{"session":3.0,"method":"Runtime.evaluate","timeoutMs":2000.0}}"#,
+            )
+            .expect("a request");
+            assert_eq!(request.params["session"].as_i64(), Some(3));
+            assert!(send.checked(&request.params).is_ok());
+        });
+        assert_eq!(counted, 0);
     }
 
     #[test]

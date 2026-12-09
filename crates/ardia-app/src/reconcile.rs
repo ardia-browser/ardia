@@ -3414,6 +3414,84 @@ mod little_frame_tests {
     }
 
     #[test]
+    fn tab_activated_in_another_profile_leaves_engine_active_on_the_shown_tab() {
+        let world = SwitchWorld::new();
+        let shown = world.tabs[2].clone();
+        assert_eq!(world.shown(), Some(shown.1));
+        let work = world
+            .app
+            .dispatch_action(Action::CreateProfile {
+                name: "Work".into(),
+                color: None,
+                icon: None,
+            })
+            .unwrap()
+            .profile
+            .unwrap();
+        let other = world
+            .app
+            .dispatch_action(Action::NewTab {
+                window: world.window.clone(),
+                tab: ardia_state::actions::NewTab {
+                    url: Some("https://work.example/".into()),
+                    profile: Some(work),
+                    background: true,
+                    ..ardia_state::actions::NewTab::default()
+                },
+            })
+            .unwrap()
+            .tab
+            .unwrap();
+        world.app.pump();
+        let other_engine = world
+            .app
+            .engine_tab(&other)
+            .expect("bound other-profile tab");
+        let default_profile = world
+            .app
+            .store()
+            .snapshot()
+            .window(world.window.as_str())
+            .unwrap()
+            .profile_id
+            .clone();
+
+        world.engine.take_calls();
+        world.engine.emit(EngineEvent::TabActivated {
+            window: world.engine_window,
+            tab: other_engine,
+        });
+        world.app.pump();
+
+        assert_eq!(
+            world.shown(),
+            Some(shown.1),
+            "other-profile strip activation must not overwrite engine_active"
+        );
+        let reactivated = world.engine.take_calls().into_iter().any(|call| {
+            matches!(
+                call,
+                MockCall::Window(_, ardia_engine::WindowCommand::ActivateTab { .. })
+            )
+        });
+        assert!(
+            !reactivated,
+            "other-profile strip activation must not trigger a spurious engine activate_tab"
+        );
+        let state = world.app.store().snapshot();
+        assert_eq!(
+            state
+                .active_tab(world.window.as_str())
+                .map(|t| t.id.clone()),
+            Some(shown.0)
+        );
+        assert_eq!(
+            state.window(world.window.as_str()).unwrap().profile_id,
+            default_profile
+        );
+    }
+
+    #[test]
     fn refocus_requests_go_with_an_engine_closed_window_and_never_queue_for_little_ardia() {
         let world = SwitchWorld::new();
         world.engine.emit(EngineEvent::DocumentCommitted {

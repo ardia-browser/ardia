@@ -848,8 +848,20 @@ impl AppCoordinator {
             }
             EngineEvent::RendererGone { .. } => {}
             EngineEvent::TabActivated { window, tab } => self.on_tab_activated(window, tab),
-            EngineEvent::ActivationRequested { tab, .. } => {
-                if let Some(tab) = self.state_tab(tab) {
+            EngineEvent::ActivationRequested {
+                tab: engine_tab, ..
+            } => {
+                {
+                    let mut bridge = self.bridge.lock();
+                    if bridge.leave_states.get(&engine_tab)
+                        == Some(&crate::coordinator::LeaveState::Asking)
+                    {
+                        bridge
+                            .leave_states
+                            .insert(engine_tab, crate::coordinator::LeaveState::Prompting);
+                    }
+                }
+                if let Some(tab) = self.state_tab(engine_tab) {
                     self.dispatch_quietly(Action::ActivateTab { tab: tab.clone() });
                     if let Some(window) = self.window_of(&tab) {
                         self.dispatch_quietly(Action::FocusWindow {
@@ -1715,6 +1727,21 @@ impl AppCoordinator {
             return;
         };
         let now = std::time::Instant::now();
+        let state = self.store.snapshot();
+        let chosen = self.state_tab(tab);
+        let off_space = chosen.as_ref().is_some_and(|chosen| {
+            state.window(window.as_str()).is_some_and(|w| {
+                state.tab(chosen.as_str()).is_some_and(|t| {
+                    t.window_id != w.id || t.profile_id != w.profile_id || t.live.peek
+                })
+            })
+        });
+        if off_space {
+            let mut bridge = self.bridge.lock();
+            let _ = bridge.strip_follow.take_inserted(tab, now);
+            let _ = bridge.strip_follow.is_echo(&window, tab, now);
+            return;
+        }
         let (chosen, left_closed, trigger) = {
             let mut bridge = self.bridge.lock();
             let previous = bridge.engine_active.insert(window.clone(), tab);
@@ -1737,7 +1764,6 @@ impl AppCoordinator {
             };
             (bridge.tabs.by_right(&tab).cloned(), left_closed, trigger)
         };
-        let state = self.store.snapshot();
         let shown = state.active_tab(window.as_str()).map(|t| t.id.clone());
         let follows = chosen.as_ref().filter(|chosen| {
             !left_closed

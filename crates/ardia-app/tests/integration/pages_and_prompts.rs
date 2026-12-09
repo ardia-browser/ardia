@@ -151,6 +151,229 @@ fn a_page_that_asks_before_closing_stays_or_goes_on_the_answer() {
 }
 
 #[test]
+fn closing_a_background_tab_with_beforeunload_never_steals_focus_when_no_dialog_opens() {
+    let h = Harness::new();
+    let window = h.window();
+    let front = h.open(&window, "https://browsing.example/");
+    let other = h.open(&window, "https://other.example/");
+    let work = h
+        .app
+        .dispatch_action(Action::CreateProfile {
+            name: "Work".into(),
+            color: None,
+            icon: None,
+        })
+        .unwrap()
+        .profile
+        .unwrap();
+    let bg_same = h
+        .app
+        .dispatch_action(Action::NewTab {
+            window: window.clone(),
+            tab: NewTab {
+                url: Some("https://gmail.example/".into()),
+                background: true,
+                ..NewTab::default()
+            },
+        })
+        .unwrap()
+        .tab
+        .unwrap();
+    let bg_other_profile = h
+        .app
+        .dispatch_action(Action::NewTab {
+            window: window.clone(),
+            tab: NewTab {
+                url: Some("https://claude.example/".into()),
+                profile: Some(work),
+                background: true,
+                ..NewTab::default()
+            },
+        })
+        .unwrap()
+        .tab
+        .unwrap();
+    h.app
+        .dispatch_action(Action::ActivateTab { tab: front.clone() })
+        .unwrap();
+    h.pump();
+
+    let default_profile = h
+        .state()
+        .window(window.as_str())
+        .unwrap()
+        .profile_id
+        .clone();
+    let bg_same_live = h.live(&bg_same);
+    let bg_other_live = h.live(&bg_other_profile);
+    h.engine
+        .set_asks_before_leaving(bg_same_live, true)
+        .unwrap();
+    h.engine
+        .set_asks_before_leaving(bg_other_live, true)
+        .unwrap();
+    h.engine.take_calls();
+
+    h.close(&bg_same);
+    assert_eq!(h.engine.leave_prompts(), vec![bg_same_live]);
+    assert_eq!(
+        h.state().active_tab(window.as_str()).map(|t| t.id.clone()),
+        Some(front.clone()),
+        "closing a background tab never pre-activates it before a dialog opens"
+    );
+    h.close(&bg_same);
+    assert_eq!(
+        h.state().active_tab(window.as_str()).map(|t| t.id.clone()),
+        Some(front),
+        "a repeated close while beforeunload is still silent never steals focus"
+    );
+    h.app
+        .dispatch_action(Action::ActivateTab { tab: other.clone() })
+        .unwrap();
+    h.pump();
+    assert!(h.engine.answer_leave_prompt(bg_same_live, true));
+    h.pump();
+    assert!(h.state().tab(bg_same.as_str()).is_none());
+    assert_eq!(
+        h.state().active_tab(window.as_str()).map(|t| t.id.clone()),
+        Some(other.clone()),
+        "finishing a silent background close never yanks the user back to an older tab"
+    );
+
+    h.close(&bg_other_profile);
+    assert_eq!(h.engine.leave_prompts(), vec![bg_other_live]);
+    assert_eq!(
+        h.state().active_tab(window.as_str()).map(|t| t.id.clone()),
+        Some(other.clone()),
+        "closing a background tab in another profile keeps the current tab active"
+    );
+    assert_eq!(
+        h.state().window(window.as_str()).unwrap().profile_id,
+        default_profile,
+        "closing a background tab in another profile never switches the window's profile"
+    );
+    assert!(h.engine.answer_leave_prompt(bg_other_live, true));
+    h.pump();
+    assert!(h.state().tab(bg_other_profile.as_str()).is_none());
+    assert_eq!(
+        h.state().active_tab(window.as_str()).map(|t| t.id.clone()),
+        Some(other)
+    );
+    assert_eq!(
+        h.state().window(window.as_str()).unwrap().profile_id,
+        default_profile
+    );
+}
+
+#[test]
+fn a_real_beforeunload_dialog_activates_the_tab_and_restores_the_front_tab_on_leave() {
+    let h = Harness::new();
+    let window = h.window();
+    let front = h.open(&window, "https://browsing.example/");
+    let work = h
+        .app
+        .dispatch_action(Action::CreateProfile {
+            name: "Work".into(),
+            color: None,
+            icon: None,
+        })
+        .unwrap()
+        .profile
+        .unwrap();
+    let draft = h
+        .app
+        .dispatch_action(Action::NewTab {
+            window: window.clone(),
+            tab: NewTab {
+                url: Some("https://draft.example/".into()),
+                profile: Some(work.clone()),
+                background: true,
+                ..NewTab::default()
+            },
+        })
+        .unwrap()
+        .tab
+        .unwrap();
+    h.pump();
+    let default_profile = h
+        .state()
+        .window(window.as_str())
+        .unwrap()
+        .profile_id
+        .clone();
+    let draft_live = h.live(&draft);
+    h.engine.set_asks_before_leaving(draft_live, true).unwrap();
+
+    h.close(&draft);
+    assert_eq!(h.engine.leave_prompts(), vec![draft_live]);
+    assert_eq!(
+        h.state().active_tab(window.as_str()).map(|t| t.id.clone()),
+        Some(front.clone())
+    );
+
+    h.engine.emit(EngineEvent::ActivationRequested {
+        tab: draft_live,
+        reason: "page".into(),
+        from_other_app: false,
+    });
+    h.pump();
+    assert_eq!(
+        h.state().active_tab(window.as_str()).map(|t| t.id.clone()),
+        Some(draft.clone()),
+        "a real beforeunload dialog brings its tab forward"
+    );
+    assert_eq!(h.state().window(window.as_str()).unwrap().profile_id, work);
+
+    h.app
+        .dispatch_action(Action::ActivateTab { tab: front.clone() })
+        .unwrap();
+    h.pump();
+    h.close(&draft);
+    assert_eq!(
+        h.state().active_tab(window.as_str()).map(|t| t.id.clone()),
+        Some(draft.clone()),
+        "re-closing a tab with an active dialog brings it forward again"
+    );
+
+    assert!(h.engine.answer_leave_prompt(draft_live, false));
+    h.pump();
+    assert!(h.state().tab(draft.as_str()).is_some());
+    assert_eq!(
+        h.state().active_tab(window.as_str()).map(|t| t.id.clone()),
+        Some(draft.clone()),
+        "Stay leaves the prompting tab focused"
+    );
+
+    h.app
+        .dispatch_action(Action::ActivateTab { tab: front.clone() })
+        .unwrap();
+    h.pump();
+    h.close(&draft);
+    h.engine.emit(EngineEvent::ActivationRequested {
+        tab: draft_live,
+        reason: "page".into(),
+        from_other_app: false,
+    });
+    h.pump();
+    assert_eq!(
+        h.state().active_tab(window.as_str()).map(|t| t.id.clone()),
+        Some(draft.clone())
+    );
+    assert!(h.engine.answer_leave_prompt(draft_live, true));
+    h.pump();
+    assert!(h.state().tab(draft.as_str()).is_none());
+    assert_eq!(
+        h.state().active_tab(window.as_str()).map(|t| t.id.clone()),
+        Some(front),
+        "Leave restores the tab the user was browsing before the dialog appeared"
+    );
+    assert_eq!(
+        h.state().window(window.as_str()).unwrap().profile_id,
+        default_profile
+    );
+}
+
+#[test]
 fn a_window_with_tabs_stays_open_while_its_warning_is_unanswered() {
     let h = Harness::new();
     let first = h.window();

@@ -139,7 +139,9 @@ impl AppCoordinator {
                     let Some(coordinator) = weak.upgrade() else {
                         break;
                     };
-                    if holds_left().is_empty() && PUSHING.with(|pushing| pushing.last_pushed) == 0 {
+                    let settled = PUSHING
+                        .with(|pushing| pushing.last_pushed == 0 && pushing.marked.is_empty());
+                    if holds_left().is_empty() && settled {
                         break;
                     }
                     coordinator.post(|coordinator| {

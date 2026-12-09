@@ -177,6 +177,14 @@ impl HandoffBook {
         true
     }
 
+    pub fn has_inputs(&self) -> bool {
+        !self.inputs.is_empty()
+    }
+
+    pub fn forget_inputs_where(&mut self, gone: impl Fn(&TabId) -> bool) {
+        self.inputs.retain(|tab, _| !gone(tab));
+    }
+
     pub fn forget_inputs_of(&mut self, connection: u64) -> bool {
         let before = self.inputs.len();
         self.inputs
@@ -377,11 +385,20 @@ impl AppCoordinator {
     }
 
     pub(crate) fn end_closed_handoffs(&self) {
-        let held = self.bridge.lock().handoffs.entries();
-        if held.is_empty() {
+        let (held, inputs) = {
+            let bridge = self.bridge.lock();
+            (bridge.handoffs.entries(), bridge.handoffs.has_inputs())
+        };
+        if held.is_empty() && !inputs {
             return;
         }
         let state = self.store().snapshot();
+        if inputs {
+            self.bridge
+                .lock()
+                .handoffs
+                .forget_inputs_where(|tab| state.tab(tab.as_str()).is_none());
+        }
         for (tab, id) in held {
             if state.tab(tab.as_str()).is_none() {
                 self.end_handoff(&tab, &id, Outcome::Closed);
@@ -527,6 +544,8 @@ mod tests {
         assert!(!book.forget_inputs_of(1));
         assert!(book.input(&TabId::new("a")).is_none());
         assert!(book.input(&TabId::new("b")).is_some());
+        book.forget_inputs_where(|tab| tab.as_str() == "b");
+        assert!(!book.has_inputs(), "a closed tab's input goes with it");
     }
 
     #[test]

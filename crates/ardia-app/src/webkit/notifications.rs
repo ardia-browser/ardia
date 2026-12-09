@@ -1451,8 +1451,7 @@ impl AppCoordinator {
             return true;
         }
         if response.id == crate::handoff::NOTICE_ID {
-            activate(&response.action);
-            self.open_handoff_notice(response);
+            self.open_handoff_notice(response, activate);
             return true;
         }
         if response.id == super::notification_hub::ENGINE_RESPONSE_ID {
@@ -1498,7 +1497,7 @@ impl AppCoordinator {
         true
     }
 
-    fn open_handoff_notice(&self, response: &NotificationResponse) {
+    fn open_handoff_notice(&self, response: &NotificationResponse, activate: impl FnOnce(&str)) {
         if response.action != "click" {
             return;
         }
@@ -1523,6 +1522,7 @@ impl AppCoordinator {
         };
         ardia_telemetry::counts::count("cli_handoff_notice_clicks");
         self.dispatch_quietly(Action::ActivateTab { tab });
+        activate(&response.action);
         self.effect(ShellEffect::ActivateNotification {
             window,
             token: response.activation_token.clone(),
@@ -1796,6 +1796,17 @@ mod tests {
             got.set(r == "click");
         });
         assert!(handled && got.get());
+
+        let stale = plain_resp(crate::handoff::NOTICE_ID, "click");
+        let raised = std::cell::Cell::new(false);
+        let handled = app
+            .0
+            .handle_notification_response_with_activation(&stale, |_| raised.set(true));
+        assert!(handled, "a handoff notice is always Ardia's own");
+        assert!(
+            !raised.get(),
+            "a notice whose handoff is gone doesn't bring Ardia forward"
+        );
 
         let app = NotesApp::new("close-visible-during-icon-fetch");
         let notifier = Arc::new(crate::notifications::mock::MockNotifier::default());

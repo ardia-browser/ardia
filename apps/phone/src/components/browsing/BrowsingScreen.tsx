@@ -468,7 +468,6 @@ const BrowsingPage = memo(function BrowsingPage({ tab }: { tab: BrowserTab }) {
             <PageCover key={`${tab.id}:cover`} tab={tab} />
             <PageFailureView key={`${tab.id}:failure`} tabId={tab.id} />
           </View>
-          {underBar ? <Animated.View testID="pageStatusStrip" pointerEvents="none" style={[styles.statusOver, { height: insets.top }, statusStyle]} /> : null}
           <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: tabsInk.pagerBlack }, pager.dim]} pointerEvents="none" />
         </Animated.View>
         {pagerCards(left, right, arrived ? arrivalTab : null).map(({ card, side }) => (
@@ -761,7 +760,6 @@ export function barSwipeUp(enabled: boolean, pagerActive: { value: number }, ope
 const styles = StyleSheet.create({
   outgoing: { overflow: "hidden" },
   page: { flex: 1 },
-  statusOver: { position: "absolute", left: 0, right: 0, top: 0 },
   bar: { position: "absolute", left: 0, right: 0, bottom: 0 },
   replacedBar: { opacity: 0 },
   controls: { position: "absolute", left: 0, right: 0 },

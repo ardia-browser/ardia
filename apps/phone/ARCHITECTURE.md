@@ -61,6 +61,18 @@ forward.
   sends both on one `onPageEvent` channel; the wrapper splits them.
 - Handle: `loadUrl`, `goBack`, `goForward`, `reload`, `stopLoading`. `closePage(pageId)` ends a page.
 
+**The page's edges on iPhone.** Under the bars (iOS 26 and later, `usePageUnderBars`), the page runs under the
+status bar and the bottom bar the way Safari's does, with nothing painted over it: the web view's scroll view takes
+UIKit's `.soft` top and bottom edge effects, and `PageViewEdges.swift` adds a bottom
+`UIScrollEdgeElementContainerInteraction` to the bar (the view RN tags `pageBar`), so the soft edge follows the
+bar's controls and glass. The opaque tone strip that used to sit under the status bar is gone from the live page,
+the pager's neighbour cards and a pictured destination cover; a cover still showing a title face keeps it.
+`env(safe-area-inset-*)` reads 0 on all four sides in portrait with the bar open or collapsed, as in Safari 26 on
+the same simulator, because the page's layout viewport already starts below the status bar's obscured inset.
+Pull to refresh uses the system's grey spinner and ends when the reload commits (`PullRefreshHold`), or when it
+stops or fails first, or after 2 s if no load ever starts. `isElementFullscreenEnabled` is on, so a page's
+`requestFullscreen()` takes the whole screen and `page.fullscreen` hides the bar.
+
 **Page Zoom.** iPhone scales text, images and layout with `WKWebView.pageZoom`. Android keeps the per-site
 level as text zoom (`WebViewPage.applyZoom`, `pageZoomScalesTextOnly`). WebView has pinch zoom and a viewport
 zoom API (`zoomBy`), but no equivalent to `WKWebView.pageZoom` (#5711). Three ways to scale the whole page were tried:
@@ -1157,8 +1169,8 @@ off in the lab`.
       dialog follows, and logcat has `PAGELAB page request camera refused by Android: the site's request ends
       without a dialog`.
     - A permission Android already holds goes straight to the site's dialog with no Android dialog.
-57. **Pull to refresh** (from sync18). Pull a page down past the trigger and let go: the spinner is the Ardia blue
-    (#6395FC, #4A77D4 in dark), the pull holds at 56 dp while the page reloads and springs back with a slight
+57. **Pull to refresh** (from sync18). Pull a page down past the trigger and let go: on Android the spinner is the
+    Ardia blue (#6395FC, #4A77D4 in dark; iPhone uses the system grey and ends at the reload's commit), the pull holds at 56 dp while the page reloads and springs back with a slight
     overshoot when it is done. A short pull that doesn't reach the trigger springs back the same way. On a page with
     no background colour of its own, swipe back from the edge: what shows behind is the profile's surface colour,
     not plain white or black.

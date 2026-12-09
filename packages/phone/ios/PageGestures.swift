@@ -24,7 +24,6 @@ final class PageGestures: NSObject, UIGestureRecognizerDelegate {
   static let flickDistance = Layout.swipeFlickCommit
   static let commitHysteresis: CGFloat = 12
   static let parallax = -Layout.swipeParallax
-  static let refreshDeadline: Duration = .seconds(8)
   static let edgeWidth: CGFloat = 24
 
   var swipe: Swipe = .anywhere {
@@ -56,7 +55,8 @@ final class PageGestures: NSObject, UIGestureRecognizerDelegate {
   private var state: SwipeState?
   private var animator: UIViewPropertyAnimator?
   private var fadingTarget: UIView?
-  private var refreshTimeout: Task<Void, Never>?
+  private var refreshHold = PullRefreshHold()
+  private var refreshStartWatch: Task<Void, Never>?
   private lazy var refreshFeedback = UIImpactFeedbackGenerator(style: .light, view: container ?? UIView())
   private lazy var swipeFeedback = UIImpactFeedbackGenerator(style: .medium, view: container ?? UIView())
 
@@ -66,7 +66,6 @@ final class PageGestures: NSObject, UIGestureRecognizerDelegate {
     pan.delegate = self
     pan.maximumNumberOfTouches = 1
     container.addGestureRecognizer(pan)
-    refreshControl.tintColor = UIColor(BrowsePalette.loadingBorder)
     refreshControl.addTarget(self, action: #selector(refreshPulled), for: .valueChanged)
   }
 
@@ -88,8 +87,9 @@ final class PageGestures: NSObject, UIGestureRecognizerDelegate {
     page = nil
   }
 
-  func pageStoppedLoading() {
-    endRefreshing()
+  func pageLoadChanged(_ page: WebTab) {
+    guard refreshHold.isHolding else { return }
+    if refreshHold.ends(loading: page.isLoading, committed: page.hasCommittedLoad, generation: page.navigationGeneration) { endRefreshing() }
   }
 
   private func apply() {
@@ -105,20 +105,22 @@ final class PageGestures: NSObject, UIGestureRecognizerDelegate {
   }
 
   private func endRefreshing() {
-    refreshTimeout?.cancel()
-    refreshTimeout = nil
+    refreshHold.release()
+    refreshStartWatch?.cancel()
+    refreshStartWatch = nil
     if refreshControl.isRefreshing { refreshControl.endRefreshing() }
   }
 
   @objc private func refreshPulled() {
     guard let page else { return endRefreshing() }
     refreshFeedback.impactOccurred()
+    refreshHold.pulled(generation: page.navigationGeneration)
     page.reload()
-    refreshTimeout?.cancel()
-    refreshTimeout = Task { @MainActor [weak self] in
-      try? await Task.sleep(for: Self.refreshDeadline)
-      guard !Task.isCancelled else { return }
-      self?.endRefreshing()
+    refreshStartWatch?.cancel()
+    refreshStartWatch = Task { @MainActor [weak self, weak page] in
+      try? await Task.sleep(for: PullRefreshHold.startGrace)
+      guard !Task.isCancelled, let self, let page else { return }
+      if self.refreshHold.endsUnstarted(generation: page.navigationGeneration) { self.endRefreshing() }
     }
   }
 

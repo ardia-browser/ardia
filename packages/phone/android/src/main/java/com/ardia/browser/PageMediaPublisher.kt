@@ -156,12 +156,12 @@ class PageMediaPublisher<R : Any>(
     }
 
     fun fullscreenCommand(name: String, seconds: Double?): Boolean {
-        val frame = intake.frames.best() ?: return false
+        val frame = intake.frames.best()?.takeIf { it.report.isFullscreen && it.report.hasVideo } ?: return false
         return command(name, seconds, frame.report.playback, frame.report.token)
     }
 
     fun videoClock(): VideoClock? {
-        val frame = intake.frames.best() ?: return null
+        val frame = intake.frames.best()?.takeIf { it.report.isFullscreen && it.report.hasVideo } ?: return null
         val report = frame.report
         if (report.state == PageMediaState.None) return null
         val playing = report.state == PageMediaState.Playing

@@ -471,6 +471,7 @@ settings! {
     folder_style: "folderStyle" => FolderStyle = FolderStyle::Profile, any, false;
     live_folder_icon: "liveFolderIcon" => LiveFolderIcon = LiveFolderIcon::Folder, any, false;
     spaces_follow_appearance: "spacesFollowAppearance" => bool = true, any, false;
+    spaces_keep_light_colors: "spacesKeepLightColors" => bool = false, any, false;
     adapt_text_to_color: "adaptTextToColor" => bool = true, any, true;
     default_profile_id: "defaultProfileId" => String = DEFAULT_PROFILE_ID.to_owned(), any, false;
     show_profile_dots: "showProfileDots" => bool = true, any, true;
@@ -902,7 +903,7 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), SETTINGS.len());
         assert_eq!(Settings::from_value(Some(&Value::Object(fields))), defaults);
-        assert_eq!(SETTINGS.len(), 143);
+        assert_eq!(SETTINGS.len(), 144);
         assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 18);
     }
 

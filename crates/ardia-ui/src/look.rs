@@ -469,7 +469,7 @@ impl Look {
     fn with_theme(state: &BrowserState, key: LookKey, theme: Theme, counted: bool) -> Self {
         let ink = theme.sidebar_ink();
         let mut look = Look::painted(state, key.clone(), theme);
-        if counted && ink.dark() != look.dark {
+        if counted && look.theme.light_colors.is_none() && ink.dark() != look.dark {
             ardia_telemetry::counts::count("sidebar_ink_flips");
         }
         if ink != look.theme {
@@ -709,6 +709,46 @@ mod tests {
         assert!(
             look.p.tab_selected_text.l > 0.9 && look.p.text_selected.l < 0.1,
             "an active strip chip reads card-surface ink while a selected sidebar row keeps tinted ink"
+        );
+    }
+
+    #[test]
+    fn kept_light_colors_paint_the_light_sidebar_and_backdrop_in_a_dark_window() {
+        use crate::UiHost as _;
+        use ardia_state::Action;
+        use ardia_state::settings::SettingsPatch;
+        let host = crate::mock::MockUiHost::fresh();
+        let window = host
+            .open_window(ardia_state::windows::WindowKind::Main, None)
+            .expect("a window");
+        let shown = |appearance: &str, keep: bool| {
+            host.dispatch(Action::UpdateSettings {
+                patch: SettingsPatch::new()
+                    .set("appearance", appearance)
+                    .set("spacesKeepLightColors", keep),
+                from_sync: false,
+            });
+            Look::new(
+                &host.store().snapshot(),
+                window.as_str(),
+                WindowAppearance::Dark,
+            )
+        };
+        let light = shown("light", false);
+        let dark = shown("dark", false);
+        let kept = shown("dark", true);
+        assert!(kept.dark && kept.p.surface_dark, "the window stays dark");
+        assert_eq!(kept.p.text, dark.p.text);
+        assert!(!kept.ink().dark, "the sidebar takes the light look");
+        assert_eq!(kept.ink().p.text_tab, light.ink().p.text_tab);
+        let dark_backdrop = dark.backdrop(true).appearance;
+        let kept_backdrop = kept.backdrop(true).appearance;
+        assert_eq!(dark_backdrop, gpui::BackdropAppearance::Dark);
+        assert_eq!(kept_backdrop, gpui::BackdropAppearance::Light);
+        let card = kept.p.card;
+        assert!(
+            card.a >= 1.0 && card.l < 0.3,
+            "the page card stays dark over the light backdrop: {card:?}"
         );
     }
 

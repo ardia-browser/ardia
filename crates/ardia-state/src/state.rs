@@ -1035,14 +1035,26 @@ impl BrowserState {
             .map_or((ardia_theme::ProfileColor::Plum, None), |p| {
                 (p.color.preset(), p.theme.clone())
             });
-        let theme = Theme::scoped(
-            incognito,
-            color,
-            custom.as_ref(),
-            app_dark,
-            source,
-            self.settings.adapt_text_to_color,
-        );
+        let scoped = |app_dark, source| {
+            Theme::scoped(
+                incognito,
+                color,
+                custom.as_ref(),
+                app_dark,
+                source,
+                self.settings.adapt_text_to_color,
+            )
+        };
+        let shown = scoped(app_dark, source);
+        let theme = if self.settings.spaces_keep_light_colors
+            && !incognito
+            && source != LookSource::Utility
+            && shown.dark()
+        {
+            shown.keeping_light_colors(scoped(false, LookSource::App))
+        } else {
+            shown
+        };
         if self.settings.high_contrast_text(system_increase_contrast) {
             theme.high_contrast()
         } else {

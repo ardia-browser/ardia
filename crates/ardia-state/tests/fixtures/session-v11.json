@@ -825,6 +825,7 @@
   "sidebarWidth": 233.3046875,
   "sleepUnusedTabsAfter": "never",
   "spacesFollowAppearance": true,
+  "spacesKeepLightColors": false,
   "splitLinkModifier": "altShift",
   "strikeSleepingTabs": false,
   "suggestCleanUp": true,

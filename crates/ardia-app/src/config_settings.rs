@@ -137,6 +137,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
         "must be field, centred or centredOnClick",
     ),
     ("spacesFollowAppearance", "must be true or false"),
+    ("spacesKeepLightColors", "must be true or false"),
     ("adaptTextToColor", "must be true or false"),
     ("showProfileDots", "must be true or false"),
     ("mouseButtonsSwitchProfiles", "must be true or false"),

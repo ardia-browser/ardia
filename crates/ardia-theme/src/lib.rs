@@ -22,10 +22,10 @@ pub use layout::{FrameRules, PageFrame, PeekFrame, SidebarTextSize};
 pub use motion::{CubicBezier, Spring};
 pub use profile_theme::{
     Backdrop, BackdropTint, BlurFill, CustomBackdrop, FieldSurface, Glow, INACTIVE_FILL,
-    LookSource, NEUTRAL_FILL, ProfileLook, ProfileTheme, SelectedTabGlow, ShownLook, Theme,
-    ThemeColor, ThemeFamily, ThemeLook, ThemeMode, ThemeStop, ThemeTexture, VibrancyMaterial,
-    WindowTreatment, ink_on, nearest_preset, profile_accent, profile_name_color, visible_line,
-    visible_selection,
+    LightColors, LookSource, NEUTRAL_FILL, ProfileLook, ProfileTheme, SelectedTabGlow, ShownLook,
+    Theme, ThemeColor, ThemeFamily, ThemeLook, ThemeMode, ThemeStop, ThemeTexture,
+    VibrancyMaterial, WindowTreatment, ink_on, nearest_preset, profile_accent, profile_name_color,
+    visible_line, visible_selection,
 };
 pub use tokens::{
     AreaLightPalette, ColorRoles, DARK, DiaTokens, LIGHT, ProfileColor, ProfileColorSpec,

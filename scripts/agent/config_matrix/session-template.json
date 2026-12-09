@@ -122,6 +122,7 @@
   "folderStyle": "profile",
   "liveFolderIcon": "folder",
   "spacesFollowAppearance": true,
+  "spacesKeepLightColors": false,
   "adaptTextToColor": true,
   "defaultProfileId": "default",
   "showProfileDots": true,

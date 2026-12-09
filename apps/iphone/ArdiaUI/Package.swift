@@ -1,0 +1,39 @@
+// swift-tools-version:6.2
+import PackageDescription
+
+let strict: [SwiftSetting] = [
+  .swiftLanguageMode(.v6),
+  .defaultIsolation(MainActor.self),
+  .enableUpcomingFeature("NonisolatedNonsendingByDefault"),
+  .enableUpcomingFeature("InferIsolatedConformances"),
+  .enableUpcomingFeature("MemberImportVisibility"),
+  .enableUpcomingFeature("ExistentialAny"),
+  .treatAllWarnings(as: .error),
+]
+
+let features = [
+  "ArdiaBrowsing",
+  "ArdiaWeb",
+  "ArdiaSearch",
+  "ArdiaStart",
+  "ArdiaDeck",
+  "ArdiaLibrary",
+  "ArdiaPageMenu",
+  "ArdiaSettings",
+  "ArdiaOnboarding",
+]
+
+let package = Package(
+  name: "ArdiaUI",
+  platforms: [.iOS("26.0"), .macOS("27.0")],
+  products: (["ArdiaDesign", "ArdiaShell"] + features).map { .library(name: $0, targets: [$0]) },
+  targets: [
+    .target(name: "ArdiaDesign", swiftSettings: strict),
+    .target(name: "ArdiaShell", dependencies: ["ArdiaDesign"], swiftSettings: strict),
+  ]
+    + features.map { .target(name: $0, dependencies: ["ArdiaDesign", "ArdiaShell"], swiftSettings: strict) }
+    + [
+      .testTarget(name: "ArdiaDesignTests", dependencies: ["ArdiaDesign"], swiftSettings: strict),
+      .testTarget(name: "ArdiaShellTests", dependencies: ["ArdiaShell", "ArdiaDesign"], swiftSettings: strict),
+    ]
+)

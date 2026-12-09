@@ -1,0 +1,248 @@
+import ArdiaDesign
+import Foundation
+import Observation
+import SwiftUI
+
+@Observable
+public final class AppModel {
+  public let core: any CoreServices
+  public let haptics: Haptics
+  public let toasts: ToastCenter
+
+  public private(set) var shell: ShellState
+  public private(set) var tabs: CoreTabsSnapshot
+  public private(set) var scenePhase: ScenePhase = .inactive
+  public private(set) var memoryWarnings = 0
+  public private(set) var openedAsDefaultBrowser = false
+  public private(set) var heldLink: ReceivedLink?
+  public private(set) var lastRefusal: LinkRefusal?
+  public var searchAnchors: [SearchAnchorID: ResolvedSearchAnchor] = [:]
+  public var toastAnchor: ToastAnchor = .none
+  public var isMiniPlayerShowing = false
+  public var spaceLook: SpaceLook = .defaultLook
+  public var onboardingStep: Int?
+
+  @ObservationIgnored private let intake: LinkIntake
+  @ObservationIgnored private let background: any BackgroundWork
+  @ObservationIgnored private let now: () -> ContinuousClock.Instant
+  @ObservationIgnored private let wallClockMs: () -> Int64
+  @ObservationIgnored private var recentOpens = RecentOpens()
+
+  public init(
+    core: any CoreServices,
+    haptics: Haptics = Haptics(),
+    signer: any LinkSigning = UnsignedLinks(),
+    background: any BackgroundWork = ImmediateBackgroundWork(),
+    now: @escaping () -> ContinuousClock.Instant = { .now },
+    wallClockMs: @escaping () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) },
+    toastClock: any Clock<Duration> = ContinuousClock()
+  ) {
+    self.core = core
+    self.haptics = haptics
+    self.background = background
+    self.now = now
+    self.wallClockMs = wallClockMs
+    toasts = ToastCenter(haptics: haptics, clock: toastClock)
+    intake = LinkIntake(core: core, signer: signer)
+    let snapshot = core.tabsSnapshot()
+    tabs = snapshot
+    shell = ShellState(surface: snapshot.selected?.hasPage == true ? .browsing : .start)
+  }
+
+  public static func preview(surface: Surface = .start) -> AppModel {
+    let model = AppModel(core: PreviewCoreServices.demo())
+    if surface == .deck { model.send(.openDeck) }
+    if surface == .browsing, let first = model.tabs.tabs.first { model.selectTab(id: first.id) }
+    return model
+  }
+
+  public var selectedTab: CoreTab? { tabs.selected }
+
+  public func send(_ event: ShellEvent) {
+    let wasOnboarding = shell.isOnboarding
+    shell.handle(event)
+    if wasOnboarding, !shell.isOnboarding, let held = heldLink {
+      heldLink = nil
+      perform(held)
+    }
+  }
+
+  public func selectTab(id: String?) {
+    do {
+      tabs = try core.apply(.select(id: id), nowMs: wallClockMs())
+      send(.showSelectedTab(hasPage: tabs.selected?.hasPage == true))
+    } catch {
+      reportStorage(error)
+    }
+  }
+
+  public func closeTab(id: String) {
+    do {
+      tabs = try core.apply(.close(id: id), nowMs: wallClockMs())
+      send(.tabsChanged(selectedHasPage: tabs.selected?.hasPage == true))
+    } catch {
+      reportStorage(error)
+    }
+  }
+
+  public func openPage(_ url: ValidatedUrl, isPrivate: Bool = false) {
+    do {
+      tabs = try core.apply(.open(url: url.url, isPrivate: isPrivate, fromAnotherApp: url.fromAnotherApp), nowMs: wallClockMs())
+      send(.showSelectedTab(hasPage: true))
+    } catch {
+      reportStorage(error)
+    }
+  }
+
+  @discardableResult
+  public func receive(url: URL) -> Result<ReceivedLink, LinkRefusal> {
+    route(intake.receive(url: url))
+  }
+
+  @discardableResult
+  public func receive(userActivity: NSUserActivity) -> Result<ReceivedLink, LinkRefusal> {
+    guard userActivity.activityType == NSUserActivityTypeBrowsingWeb else { return .failure(.unknownRoute) }
+    return route(intake.receive(handoff: userActivity.webpageURL))
+  }
+
+  private func route(_ result: Result<ReceivedLink, LinkRefusal>) -> Result<ReceivedLink, LinkRefusal> {
+    switch result {
+    case .failure(let refusal):
+      lastRefusal = refusal
+      return result
+    case .success(let received):
+      if case .open(let url) = received.link, !recentOpens.admit(url.url, at: now()) {
+        lastRefusal = .duplicate
+        return .failure(.duplicate)
+      }
+      if received.origin == .defaultBrowser { openedAsDefaultBrowser = true }
+      if shell.isOnboarding, !received.link.isInbox {
+        heldLink = received
+      } else {
+        perform(received)
+      }
+      return result
+    }
+  }
+
+  private func perform(_ received: ReceivedLink) {
+    switch received.link {
+    case .search(let query):
+      send(.openSearch(SearchSession(anchor: nil, query: query ?? "")))
+    case .voiceSearch:
+      send(.presentCover(.voiceSearch))
+    case .incognito:
+      send(.openSearch(SearchSession(anchor: nil, incognito: true)))
+    case .open(let url):
+      openPage(url)
+    case .tab(let id):
+      if tabs.tabs.contains(where: { $0.id == id }) {
+        selectTab(id: id)
+      } else {
+        toasts.show(.noOpenTabs())
+      }
+    case .macTabs:
+      send(.present(.spaces))
+    case .inbox:
+      background.run(named: "ardia.inbox") { [weak self] in
+        _ = try? await self?.core.ingestOutbox()
+      }
+      send(.openDeck)
+    }
+  }
+
+  public func scenePhaseChanged(_ phase: ScenePhase) {
+    let previous = scenePhase
+    scenePhase = phase
+    switch phase {
+    case .background:
+      checkpoint(named: "ardia.checkpoint")
+    case .active where previous == .background:
+      refreshTabs()
+    default:
+      break
+    }
+  }
+
+  public func protectedDataWillBecomeUnavailable() {
+    checkpoint(named: "ardia.checkpoint.locking")
+  }
+
+  public func didReceiveMemoryWarning() {
+    memoryWarnings += 1
+    core.trimMemory()
+  }
+
+  public func refreshTabs() {
+    tabs = core.tabsSnapshot()
+    send(.tabsChanged(selectedHasPage: tabs.selected?.hasPage == true))
+  }
+
+  public func listen() async {
+    for await event in core.events() {
+      handle(event)
+    }
+  }
+
+  public func handle(_ event: CoreEvent) {
+    switch event {
+    case .tabsChanged, .resync:
+      refreshTabs()
+    case .storageProblem:
+      toasts.show(.unsavedChanges())
+    case .historyChanged, .bookmarksChanged, .downloadsChanged, .settingsChanged, .outboxIngested:
+      break
+    }
+  }
+
+  public var restoration: ShellRestoration {
+    ShellRestoration(surface: shell.surface, sheet: shell.sheet, onboardingStep: onboardingStep)
+  }
+
+  public func restore(_ restoration: ShellRestoration?) {
+    guard let restoration else { return }
+    onboardingStep = restoration.onboardingStep
+    let hasPage = tabs.selected?.hasPage == true
+    switch restoration.surface {
+    case .deck: send(.openDeck)
+    case .browsing, .start: send(.showSelectedTab(hasPage: hasPage))
+    }
+    if let sheet = restoration.sheet { send(.present(sheet)) }
+  }
+
+  public func apply(_ options: LaunchOptions) {
+    if options.onboarding { send(.beginOnboarding) }
+    if let surface = options.surface {
+      switch surface {
+      case .deck: send(.openDeck)
+      case .browsing: selectTab(id: tabs.tabs.first?.id)
+      case .start: selectTab(id: nil)
+      }
+    }
+    if let sheet = options.sheet { send(.present(sheet)) }
+    if let toast = options.demoToast() {
+      toasts.show(toast)
+      if options.demo { toasts.hold() }
+    }
+  }
+
+  private func checkpoint(named name: String) {
+    let core = core
+    background.run(named: name) { [weak self] in
+      do throws(CoreError) {
+        try await core.checkpoint()
+      } catch {
+        self?.reportStorage(error)
+      }
+    }
+  }
+
+  private func reportStorage(_ error: CoreError) {
+    switch error {
+    case .storage, .closed, .internal:
+      toasts.show(.unsavedChanges())
+    case .invalidInput, .tooLarge, .sync, .cancelled:
+      break
+    }
+  }
+}

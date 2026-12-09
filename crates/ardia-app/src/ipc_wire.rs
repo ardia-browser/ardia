@@ -225,8 +225,7 @@ fn answer_parsed(
     let gate = coordinator.weak();
     drop(coordinator);
     ardia_profile::strict::blocking(ardia_profile::strict::Blocking::Ipc);
-    let mut deadline = std::time::Instant::now() + waits;
-    let mut left = false;
+    let deadline = std::time::Instant::now() + waits;
     let poll_slice = Duration::from_millis(100);
     let answer = loop {
         let now = std::time::Instant::now();
@@ -234,11 +233,7 @@ fn answer_parsed(
             crate::control_events::abandon_request(connection, request, &abandoned);
             break Err(ControlError::new(
                 "failed",
-                if left {
-                    crate::ipc::LEFT_BEFORE_ANSWER
-                } else {
-                    crate::control_protocol::NO_ANSWER_IN_TIME
-                },
+                crate::control_protocol::NO_ANSWER_IN_TIME,
             ));
         }
         let slice = (deadline - now).min(poll_slice);
@@ -252,16 +247,9 @@ fn answer_parsed(
                     crate::control_events::abandon_request(connection, request, &abandoned);
                     break Err(ControlError::new("failed", crate::ipc::LEFT_BEFORE_ANSWER));
                 }
-                match peer.map_or(Peer::Here, |peer| peer()) {
-                    Peer::Gone => {
-                        crate::control_events::abandon_request(connection, request, &abandoned);
-                        break Err(ControlError::new("failed", crate::ipc::LEFT_BEFORE_ANSWER));
-                    }
-                    Peer::DoneWriting if !left => {
-                        left = true;
-                        deadline = deadline.min(std::time::Instant::now() + ANSWER_TIMEOUT);
-                    }
-                    _ => {}
+                if peer.map_or(Peer::Here, |peer| peer()) == Peer::Gone {
+                    crate::control_events::abandon_request(connection, request, &abandoned);
+                    break Err(ControlError::new("failed", crate::ipc::LEFT_BEFORE_ANSWER));
                 }
             }
             Err(RecvTimeoutError::Disconnected) => {

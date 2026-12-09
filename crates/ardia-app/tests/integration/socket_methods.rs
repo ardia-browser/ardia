@@ -3302,11 +3302,50 @@ fn a_handoff_ends_when_its_tab_closes_or_its_connection_leaves() {
         || r.app.handoff_held(&tab),
         Duration::from_secs(10)
     ));
+    let hung_up = Instant::now();
     leaving.leave();
     assert!(
         wait_pumping(&r, || !r.app.handoff_held(&tab), Duration::from_secs(2)),
         "a connection that hangs up takes the card away at once, not after the answer timeout"
     );
+    assert!(
+        hung_up.elapsed() < Duration::from_secs(1),
+        "the card went {:?} after the hang-up",
+        hung_up.elapsed()
+    );
+}
+
+#[test]
+fn a_handoff_whose_client_closes_only_its_writing_half_waits_for_the_person() {
+    let r = running();
+    let tab = r.open(&r.main_window(), "https://bank.example/");
+    let id = tab.to_string();
+    let half_closed = staying(r.path.clone(), move |client: &mut Client| {
+        let asked = client.send("tabs.handoff", json!({ "tab": id, "reason": "Sign in" }));
+        client
+            .writer
+            .shutdown(std::net::Shutdown::Write)
+            .expect("close the writing half");
+        client.reply_to(asked)
+    });
+    assert!(wait_pumping(
+        &r,
+        || r.app.handoff_held(&tab),
+        Duration::from_secs(10)
+    ));
+    let _ = wait_pumping(
+        &r,
+        || !r.app.handoff_held(&tab),
+        ardia_app::ipc::socket::ANSWER_TIMEOUT + Duration::from_secs(1),
+    );
+    let card = r
+        .app
+        .handoff_card(&tab)
+        .expect("the card outlasts the answer timeout while the client still reads");
+    press(&r, tab, card.id, true);
+    let reply = half_closed.reply_while_pumping(&r);
+    assert_eq!(reply["result"]["outcome"], "done", "{reply}");
+    half_closed.leave();
 }
 
 #[test]

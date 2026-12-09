@@ -75,8 +75,8 @@ UI update still happens.
   `controlSocket.ts`). A connection counts as gone the moment its peer stops writing: at read EOF the native side tells
   JS at once (`onPeerFinished`, sent as the connection's close) while it goes on writing the replies already queued,
   so a search or `apply` still running on it is abandoned then, not when the drain ends. The GPUI app differs on
-  one point: a client that shuts down only its writing side and waits, as `printf … | nc -U` does, still gets an answer
-  that comes within 5 s, as below. A peer that closes its end is gone at once: the app checks the socket each time a
+  one point: a client that shuts down only its writing side and waits, as `printf … | nc -U` does, still gets its
+  answer, waiting as long as the method allows (300 s for a default `tabs.handoff`), as below. A peer that closes its end is gone at once: the app checks the socket each time a
   request asks whether its connection is live, and every 100 ms while the request waits (`ipc.rs`, `peer_hung_up`),
   and abandons the request then (`usage_counts.cli_socket_left_while_served`, which also counts a subscriber found gone when Ardia next tries to send it an event). A client that leaves while a confirmation it caused is up takes that question away (by key, `dismissShownOnly`) and
   frees the window's close guard, as turning control off does. Ardia uses dismissal only where the platform's dialogs
@@ -698,8 +698,9 @@ nothing; neither sends `cleared`. A look whose caller stopped being allowed in t
 nothing. While a connection subscribes to either, Ardia looks at each of the
 tabs held with `tabs.hold` and the tabs with a `devtools.attach` session (skipping any tab whose handoff card is still
 expanded, and dropping a look already under way when its card opens, so background attaches don't disturb the widget
-before Take over) every 2 s from the start of its last look, so a slow tab doesn't delay the rest; a tab nobody holds
-or inspects is never looked at on its own.
+before Take over) every 2 s from the start of its last look. It runs at most 4 looks at once, and fewer when other
+DevTools sessions leave less room under the engine's 32, and takes the tabs that waited longest first, so with many
+held tabs every tab still gets its turn; a tab nobody holds or inspects is never looked at on its own.
 
 Telemetry (counts only): `cli_challenge_probes`, `cli_challenge_found`, `cli_challenge_policy` (for explicit
 `tabs.challenge` calls), `cli_challenge_shown` and `cli_challenge_cleared`.
@@ -800,8 +801,8 @@ generation it was given and asks again when a connection is refused.
   then on native writes no line that hasn't started, hands out no token and admits no connection, until the socket
   starts again.
   Like every request, this one is abandoned when its peer stops writing (› A request lives only while its connection
-  and consent do): on the old app, keep the write side open until the reply arrives (the GPUI app waits up to 5 s for it
-  after the write side closes, and gives up at once on a peer that closed its end). It then answers `failed` "The connection closed
+  and consent do): on the old app, keep the write side open until the reply arrives (the GPUI app still waits the method's
+  full time for it after the write side closes, and gives up at once on a peer that closed its end). It then answers `failed` "The connection closed
   before the token was ready." if anything is still written.
 - **Where it comes from.** The engine call `ac_cli_devtools_endpoint` when the engine has it (it answers
   `{port, generation, token}` through `ArdiaEngineBridge.callForSecretReply`, whose bytes are wiped after parsing);

@@ -1,7 +1,7 @@
 use super::canon::{canonical, js_json, utf16_len, utf16_order};
 use super::hlc::{Clock, Hlc, hlc_wall, is_hlc};
-use crate::json::Fields;
 use crate::Millis;
+use crate::json::Fields;
 use indexmap::{IndexMap, IndexSet};
 use serde::de::Deserializer;
 use serde::{Deserialize, Serialize};

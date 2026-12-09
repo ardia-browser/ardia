@@ -184,6 +184,9 @@ reaches Ardia two ways (`spec/automation.md`, `spec/control-socket.md`):
   `tabs.waitSettled`, `tabs.hitTest`, `tabs.click` and `tabs.screenshot` are answered by the engine in the browser
   process (`spec/control-socket.md` › Driving a tab from the engine), so `ardia browse` can work against a normal running
   Ardia without the token connection or `--remote-debugging-port`, and with no approval prompt per tab.
+  `tabs.handoff` hands a tab to the person for a step only they can do (a CAPTCHA, a passkey, a one-time code, a
+  site's sign-in approval) and answers when they press Done or Cancel, so an agent that refuses CAPTCHAs waits for
+  the person instead of failing (`spec/control-socket.md` › Handing a tab to the person).
 
 ## The contract
 

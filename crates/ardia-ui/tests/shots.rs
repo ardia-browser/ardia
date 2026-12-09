@@ -146,6 +146,44 @@ mod mac {
         }
     }
 
+    fn shoot_the_handoff_card() {
+        for dark in [false, true] {
+            let look = if dark { "dark" } else { "light" };
+            let mut shot = Shot::open(|host, _| {
+                host.dispatch(Action::UpdateSettings {
+                    patch: SettingsPatch::new().set("appearance", look),
+                    from_sync: false,
+                });
+            });
+            let tab = shot
+                .host
+                .store()
+                .snapshot()
+                .active_tab(shot.window.as_str())
+                .map(|tab| tab.id.clone())
+                .expect("an active tab");
+            shot.save(&format!("handoff-before-{look}"), 0, 2000);
+            shot.host.set_page_overlay(
+                tab.clone(),
+                ardia_ui::window::page_overlays::PageOverlay {
+                    handoff: Some(ardia_ui::window::page_overlays::HandoffCard {
+                        id: "shot".into(),
+                        site: "example.com".into(),
+                        reason: "Solve the CAPTCHA to continue".into(),
+                        hint: Some("when your account opens".into()),
+                    }),
+                    ..Default::default()
+                },
+            );
+            shot.settle();
+            shot.save(&format!("handoff-card-{look}"), 0, 2000);
+            shot.host
+                .set_page_overlay(tab, ardia_ui::window::page_overlays::PageOverlay::default());
+            shot.settle();
+            shot.save(&format!("handoff-after-{look}"), 0, 2000);
+        }
+    }
+
     fn shoot_a_hovered_strip_tab() {
         let mut tabs: Vec<TabId> = Vec::new();
         let mut shot = Shot::open(|host, window| {
@@ -1641,6 +1679,7 @@ mod mac {
                 "selected-row-dark-green",
                 shoot_the_selected_row_resting_and_lifted_in_dark_green,
             ),
+            ("handoff-card", shoot_the_handoff_card),
         ];
         if let Ok(only) = std::env::var("ARDIA_SHOT_ONLY") {
             for &(name, film) in films {

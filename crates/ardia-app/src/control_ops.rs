@@ -8,6 +8,7 @@ pub mod extensions;
 pub mod favicons;
 pub mod features;
 pub mod files;
+pub mod handoff;
 pub mod history;
 pub mod interceptors;
 pub mod issues;

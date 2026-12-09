@@ -3,6 +3,7 @@ use crate::control_approvals::StoredApproval;
 pub const TEST_ENV: &str = "ARDIA_TEST";
 pub const DOORBELL_TEST_KEY: &str = "controlDoorbell";
 pub const DOORBELL_SHOWN_IN_BACKGROUND: &str = "shown";
+pub const HANDOFF_TEST_KEY: &str = "controlHandoff";
 pub const HALF_HOUR_SECONDS: f64 = 30.0 * 60.0;
 const NAME_LIMIT: usize = 64;
 const DEVELOPER_LIMIT: usize = 80;
@@ -173,6 +174,7 @@ pub struct Policy {
     pub own_executable: Option<String>,
     pub same_user_is_enough: bool,
     pub shown_in_background: bool,
+    pub handoff_in_background: bool,
 }
 
 impl Policy {
@@ -191,6 +193,11 @@ impl Policy {
             own_executable: own_executable(),
             same_user_is_enough: test_instance && !doorbell_test.as_deref().is_some_and(truthy),
             shown_in_background: doorbell_test.as_deref() == Some(DOORBELL_SHOWN_IN_BACKGROUND),
+            handoff_in_background: test
+                .filter(|_| test_instance)
+                .and_then(|text| test_value(text, HANDOFF_TEST_KEY))
+                .as_deref()
+                == Some(DOORBELL_SHOWN_IN_BACKGROUND),
         }
     }
 

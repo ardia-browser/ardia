@@ -20,10 +20,9 @@ final class PhoneNetwork: @unchecked Sendable {
   }
 
   func watch(_ listener: @escaping @Sendable (Bool) -> Void) {
-    let online = isOnline
     state.withLock {
       $0.listener = listener
-      $0.lostSinceWatch = !online
+      $0.lostSinceWatch = $0.online == false
     }
   }
 

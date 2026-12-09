@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use super::canon::canonical;
 use super::scope::{Extraction, ScopeOptions, ScopeState, TransportError};
-use crate::model::Millis;
+use crate::Millis;
 
 pub const ABSENT: &str = "null";
 pub const NATIVE_SAVE_MS: f64 = 30_000.0;

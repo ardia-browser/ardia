@@ -1,4 +1,4 @@
-use crate::omnibox::url::{host_of, search_url_for};
+use crate::url::{host_of, search_url_for};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
@@ -588,7 +588,7 @@ mod tests {
                 "\\evil.example",
                 "x:1@evil.example",
             ] {
-                let url = crate::omnibox::url::search_url_for(template, typed);
+                let url = crate::url::search_url_for(template, typed);
                 let landed = url::Url::parse(&url).expect("parses");
                 assert_eq!(landed.host_str(), Some(host), "{template} with {typed}");
             }

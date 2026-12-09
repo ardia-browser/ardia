@@ -1,7 +1,7 @@
-use crate::model::Millis;
-use crate::omnibox::engines::SearchEngine;
-use crate::omnibox::suggest::{PageRow, page_key};
-use crate::omnibox::url::host_of;
+use crate::Millis;
+use crate::engines::SearchEngine;
+use crate::suggest::{PageRow, page_key};
+use crate::url::host_of;
 use indexmap::IndexMap;
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;

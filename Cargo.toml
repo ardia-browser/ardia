@@ -10,6 +10,8 @@ members = [
   "crates/ardia-telemetry",
   "crates/ardia-profile",
   "crates/ardia-shell",
+  "crates/ardia-sync-merge",
+  "crates/ardia-omnibox",
   "third_party/gpui/gpui",
   "third_party/gpui/gpui_macos",
   "third_party/gpui/gpui_platform",
@@ -61,6 +63,8 @@ ardia-ui = { path = "crates/ardia-ui" }
 ardia-telemetry = { path = "crates/ardia-telemetry" }
 ardia-profile = { path = "crates/ardia-profile" }
 ardia-shell = { path = "crates/ardia-shell" }
+ardia-sync-merge = { path = "crates/ardia-sync-merge" }
+ardia-omnibox = { path = "crates/ardia-omnibox" }
 ardia-sync-core = { path = "packages/core-rs/crates/ardia-sync-core", default-features = false }
 ardia-import-core = { path = "packages/core-rs/crates/ardia-import-core" }
 ardia-crypto = { path = "packages/core-rs/crates/ardia-crypto", default-features = false }

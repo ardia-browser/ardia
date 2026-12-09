@@ -2,11 +2,21 @@ pub mod bangs;
 pub mod bar_keywords;
 pub mod calc;
 pub mod engines;
+pub mod host_idn;
+mod ids;
+pub mod new_tab;
 pub mod providers;
 pub mod site_search;
 pub mod suggest;
 pub mod typed_redirects;
 pub mod url;
+
+#[doc(hidden)]
+pub use serde;
+
+pub type Millis = i64;
+
+pub use ids::TabId;
 
 pub use bangs::{Bang, BangMatch, BangTable, Bangs};
 pub use calc::{Calculation, calculate, evaluate};

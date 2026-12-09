@@ -464,13 +464,13 @@ pub fn without_javascript_scheme(text: &str) -> &str {
 pub fn fixup_url(raw: &str) -> Option<String> {
     fixup(raw)
         .filter(|url| !is_javascript_url(url))
-        .map(|url| crate::tabs::app_new_tab_address(to_app_url(&url)))
+        .map(|url| crate::new_tab::app_new_tab_address(to_app_url(&url)))
 }
 
 pub fn preserve_chrome_scheme(input: &str, url: String) -> String {
     let trimmed = input.trim();
     let chrome_page = starts_with_ci(trimmed, "chrome:") || about_page(trimmed).is_some();
-    if chrome_page && !crate::tabs::is_new_tab_address(&url) {
+    if chrome_page && !crate::new_tab::is_new_tab_address(&url) {
         to_engine_url(&url)
     } else {
         url
@@ -635,7 +635,7 @@ fn split_webui(url: &str) -> Option<(&str, String, &str)> {
     Some(("", host.to_ascii_lowercase(), tail))
 }
 
-pub(crate) fn about_page(url: &str) -> Option<(&str, &str)> {
+pub fn about_page(url: &str) -> Option<(&str, &str)> {
     if !starts_with_ci(url, "about:") {
         return None;
     }
@@ -677,7 +677,7 @@ pub enum AppRoute {
 }
 
 pub fn app_url_route(url: &str) -> Option<AppRoute> {
-    let url = &crate::tabs::app_new_tab_address(url.to_owned());
+    let url = &crate::new_tab::app_new_tab_address(url.to_owned());
     let rest = url
         .strip_prefix("ardia://")
         .filter(|r| !r.is_empty() && !r.starts_with(['/', '?', '#']))?;
@@ -1266,10 +1266,10 @@ mod tests {
             "ardia://newtab/",
         ] {
             let url = fixup_url(typed).expect("a URL");
-            assert_eq!(url, crate::tabs::NEW_TAB_ADDRESS, "{typed}");
+            assert_eq!(url, crate::new_tab::NEW_TAB_ADDRESS, "{typed}");
             assert_eq!(
                 preserve_chrome_scheme(typed, url.clone()),
-                crate::tabs::NEW_TAB_ADDRESS,
+                crate::new_tab::NEW_TAB_ADDRESS,
                 "{typed}"
             );
             assert_eq!(app_url_route(&url), Some(AppRoute::NewTab), "{typed}");

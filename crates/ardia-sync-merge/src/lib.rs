@@ -1,6 +1,7 @@
 pub mod apply_batches;
 pub mod canon;
 pub mod hlc;
+pub mod json;
 pub mod order;
 pub mod scope;
 
@@ -15,3 +16,11 @@ pub use scope::{
     Transport, TransportError, compact, flush, parse_sync_file, pull, pull_settled,
     restore_journal, sync_scope,
 };
+
+pub type Millis = i64;
+
+pub fn now_ms() -> Millis {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| Millis::try_from(d.as_millis()).unwrap_or(Millis::MAX))
+}

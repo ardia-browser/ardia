@@ -1,5 +1,5 @@
-use crate::omnibox::engines::CustomSearchEngine;
-use crate::omnibox::url::encode_uri_component;
+use crate::engines::CustomSearchEngine;
+use crate::url::encode_uri_component;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 

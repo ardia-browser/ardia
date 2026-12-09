@@ -1,14 +1,14 @@
-use crate::ids::TabId;
-use crate::model::Millis;
-use crate::omnibox::bangs::{BangMatch, Bangs};
-use crate::omnibox::calc::calculate;
-use crate::omnibox::engines::SearchEngine;
-use crate::omnibox::providers::{
+use crate::Millis;
+use crate::TabId;
+use crate::bangs::{BangMatch, Bangs};
+use crate::calc::calculate;
+use crate::engines::SearchEngine;
+use crate::providers::{
     ExtensionCandidate, ExtensionOpen, ProviderSection, extension_suggestions,
     global_provider_rows, provider_scope_rows,
 };
-use crate::omnibox::site_search::{ScopeKind, SearchScope, scoped_search_url};
-use crate::omnibox::url::{
+use crate::site_search::{ScopeKind, SearchScope, scoped_search_url};
+use crate::url::{
     display_url, email_domain_url, fixup_url, host_of, preserve_chrome_scheme, same_address,
     spaced_address_guess,
 };
@@ -1485,7 +1485,7 @@ fn bang_suggestions(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::omnibox::engines::built_in_engines;
+    use crate::engines::built_in_engines;
 
     const NOW: Millis = 1_795_656_501_578;
 
@@ -1822,7 +1822,7 @@ mod tests {
 
     fn searches_for(row: &Suggestion, text: &str) -> bool {
         matches!(row, Suggestion::Search { query, url, suggested: false, bang: false, .. }
-            if query == text && url.contains(&crate::omnibox::url::encode_uri_component(text)))
+            if query == text && url.contains(&crate::url::encode_uri_component(text)))
     }
 
     #[test]

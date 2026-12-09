@@ -1,7 +1,7 @@
 use super::canon::{canonical, js_json, utf16_len, utf16_order};
 use super::hlc::{Clock, Hlc, hlc_wall, is_hlc};
 use crate::json::Fields;
-use crate::model::Millis;
+use crate::Millis;
 use indexmap::{IndexMap, IndexSet};
 use serde::de::Deserializer;
 use serde::{Deserialize, Serialize};
@@ -958,7 +958,7 @@ pub fn this_launch() -> &'static str {
             .map_or(0, |d| d.as_nanos());
         format!(
             "{:x}-{:08x}",
-            crate::store::now_ms(),
+            crate::now_ms(),
             (nanos as u64 ^ u64::from(std::process::id())) as u32
         )
     })
@@ -2396,7 +2396,7 @@ mod rest_value_tests {
         state.rebase = Some(vec!["t:".into()]);
         state.rebase_id = Some("r-1".into());
         state.apply_as = Some(IndexMap::from([("t:".into(), "a".into())]));
-        state.applying = Some(vec![super::super::apply_batches::ApplyBatch {
+        state.applying = Some(vec![crate::apply_batches::ApplyBatch {
             id: 3,
             p: "t:".into(),
             l: "launch-1".into(),
@@ -2419,7 +2419,7 @@ mod rest_value_tests {
             map.shift_remove("records");
             map.shift_remove("base");
             map.shift_remove("applying");
-            super::super::apply_batches::rest_with_applying(&state, map);
+            crate::apply_batches::rest_with_applying(&state, map);
         }
         assert_eq!(state.rest_value(), expected);
     }

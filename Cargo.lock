@@ -424,6 +424,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "ardia-omnibox"
+version = "0.3.0"
+dependencies = [
+ "icu_normalizer",
+ "icu_properties",
+ "idna",
+ "indexmap",
+ "percent-encoding",
+ "proptest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "unicode-script",
+ "url",
+]
+
+[[package]]
 name = "ardia-profile"
 version = "0.3.0"
 dependencies = [
@@ -470,9 +487,11 @@ name = "ardia-state"
 version = "0.3.0"
 dependencies = [
  "ardia-import-core",
+ "ardia-omnibox",
  "ardia-profile",
  "ardia-shell-migration",
  "ardia-sync-core",
+ "ardia-sync-merge",
  "ardia-theme",
  "ardia-update-core",
  "icu_normalizer",
@@ -502,6 +521,20 @@ dependencies = [
  "ardia-crypto",
  "base64 0.22.1",
  "zeroize",
+]
+
+[[package]]
+name = "ardia-sync-merge"
+version = "0.3.0"
+dependencies = [
+ "ardia-sync-core",
+ "indexmap",
+ "parking_lot",
+ "proptest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

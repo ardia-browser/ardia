@@ -747,7 +747,7 @@ pub fn site_search_key(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::omnibox::engines::built_in_engines;
+    use crate::engines::built_in_engines;
 
     fn sources<'a>(engines: &'a [SearchEngine], hosts: &'a [String]) -> ScopeSources<'a> {
         ScopeSources {
@@ -1270,7 +1270,7 @@ mod tests {
 
     #[test]
     fn a_site_shortcut_can_not_take_the_legacy_custom_engine_or_an_exact_engine_shortcut() {
-        use crate::omnibox::engines::all_engines;
+        use crate::engines::all_engines;
         let url = "https://site.example/?q=%s";
         let with_legacy = all_engines(&[], &[], "https://legacy.example/?q=%s");
         assert!(

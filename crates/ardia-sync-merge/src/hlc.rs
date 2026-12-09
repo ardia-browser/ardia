@@ -1,4 +1,4 @@
-use crate::model::Millis;
+use crate::Millis;
 
 pub type Hlc = String;
 
@@ -79,7 +79,7 @@ pub struct Clock {
 
 impl Clock {
     pub fn new(device: &str, last: Option<&str>) -> Clock {
-        Clock::with_now(device, last, crate::store::now_ms)
+        Clock::with_now(device, last, crate::now_ms)
     }
 
     pub fn with_now(device: &str, last: Option<&str>, now: fn() -> Millis) -> Clock {

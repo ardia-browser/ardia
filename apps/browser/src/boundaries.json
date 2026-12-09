@@ -2181,9 +2181,9 @@
         "crates/ardia-app/src/control_ops/table.rs#pub fn checked",
         "crates/ardia-app/src/control_ops/schema.rs#hostile_inputs_never_panic_the_schema_check",
         "crates/ardia-app/src/control_ops.rs#pub fn openable_url",
-        "crates/ardia-state/src/omnibox/site_search.rs#pub fn validate_site_search",
-        "crates/ardia-state/src/omnibox/site_search.rs#pub fn custom_site_searches_from",
-        "crates/ardia-state/src/omnibox/engines.rs#pub fn search_template_error"
+        "crates/ardia-omnibox/src/site_search.rs#pub fn validate_site_search",
+        "crates/ardia-omnibox/src/site_search.rs#pub fn custom_site_searches_from",
+        "crates/ardia-omnibox/src/engines.rs#pub fn search_template_error"
       ],
       "count": 9
     },

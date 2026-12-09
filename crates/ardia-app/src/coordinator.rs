@@ -355,6 +355,7 @@ pub struct Bridge {
     pub devtools_open: HashSet<TabId>,
     pub closing_windows: HashMap<EngineWindowId, crate::counted::Token>,
     pub closing_tabs: HashSet<EngineTabId>,
+    pub reparenting_tabs: HashSet<EngineTabId>,
     pub leave_states: HashMap<EngineTabId, LeaveState>,
     pub closing_rows: HashSet<TabId>,
     pub strays: HashMap<WindowId, EngineTabId>,

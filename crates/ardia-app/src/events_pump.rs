@@ -844,7 +844,20 @@ impl AppCoordinator {
             }
             EngineEvent::TabRemoved { window, tab } => {
                 self.finish_adopting_offer(tab, false);
-                self.hidden_tab_removed(window, tab)
+                self.hidden_tab_removed(window, tab);
+                let reparented_from_home = {
+                    let mut bridge = self.bridge.lock();
+                    let from_home = bridge
+                        .tabs
+                        .by_right(&tab)
+                        .and_then(|state_tab| bridge.tab_homes.get(state_tab))
+                        .and_then(|home| bridge.windows.by_left(home))
+                        .is_some_and(|home_window| *home_window == window);
+                    from_home && bridge.reparenting_tabs.remove(&tab)
+                };
+                if reparented_from_home {
+                    self.on_tab_will_close(tab);
+                }
             }
             EngineEvent::RendererGone { .. } => {}
             EngineEvent::TabActivated { window, tab } => self.on_tab_activated(window, tab),
@@ -2487,6 +2500,7 @@ impl AppCoordinator {
         }
         let (state_tab, bound_engine_profile, ours, window_closing) = {
             let mut bridge = self.bridge.lock();
+            bridge.reparenting_tabs.remove(&tab);
             let ours = bridge.closing_tabs.remove(&tab);
             let state_tab = bridge.tabs.by_right(&tab).cloned();
             let bound_engine_profile = state_tab

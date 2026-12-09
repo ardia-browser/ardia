@@ -1,4 +1,6 @@
-use std::path::{Path, PathBuf};
+use std::collections::HashMap;
+use std::ffi::OsStr;
+use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use ardia_state::ids::TabId;
@@ -8,6 +10,7 @@ use crate::coordinator::AppCoordinator;
 
 pub const SHIMS_SUBPATH: &str = "Applications/Chromium Apps.localized";
 pub(crate) const SHIMS_RECHECK_AFTER: Duration = Duration::from_secs(2);
+const MULTI_PROFILE_DIR: &str = "-";
 
 pub struct InstalledApp {
     pub name: String,
@@ -17,21 +20,34 @@ pub struct InstalledApp {
 #[derive(Clone)]
 pub(crate) struct ShimsFolder {
     pub dir: PathBuf,
-    pub profile_dir: PathBuf,
+    pub chromium_dir: PathBuf,
+    pub profile_folder: String,
 }
 
 #[derive(Default)]
 struct ShimsCache {
-    checked: Option<(PathBuf, Instant)>,
+    checked: Option<(PathBuf, PathBuf, Instant)>,
     modified: Option<SystemTime>,
     apps: Vec<ShimApp>,
+    local_state_modified: Option<SystemTime>,
+    shim_profiles: HashMap<String, Vec<String>>,
 }
 
 struct ShimApp {
     name: String,
     path: PathBuf,
     user_data_dir: PathBuf,
+    shortcut_id: Option<String>,
+    profile_dir: Option<String>,
     origin: String,
+}
+
+struct ShimPlist {
+    name: String,
+    user_data_dir: String,
+    start_url: String,
+    shortcut_id: Option<String>,
+    profile_dir: Option<String>,
 }
 
 static CACHE: PerScope<ShimsCache> = PerScope::new();
@@ -51,7 +67,8 @@ impl AppCoordinator {
         let home = std::env::var_os("HOME")?;
         let folder = ShimsFolder {
             dir: PathBuf::from(home).join(SHIMS_SUBPATH),
-            profile_dir: data_dir.join(crate::adopt::ENGINE_DIR).join(profile_folder),
+            chromium_dir: data_dir.join(crate::adopt::ENGINE_DIR),
+            profile_folder,
         };
         installed_app_matching(&folder, &page.url, Instant::now())
     }
@@ -69,29 +86,23 @@ pub(crate) fn installed_app_matching(
 ) -> Option<InstalledApp> {
     let origin = origin_of(url)?;
     CACHE.with(|cache| {
-        let same_dir = cache
-            .checked
-            .as_ref()
-            .is_some_and(|(dir, _)| *dir == folder.dir);
-        let checked_lately = same_dir
+        let same_dirs = cache.checked.as_ref().is_some_and(|(dir, chromium, _)| {
+            *dir == folder.dir && *chromium == folder.chromium_dir
+        });
+        let checked_lately = same_dirs
             && cache
                 .checked
                 .as_ref()
-                .is_some_and(|(_, at)| now.saturating_duration_since(*at) < SHIMS_RECHECK_AFTER);
+                .is_some_and(|(_, _, at)| now.saturating_duration_since(*at) < SHIMS_RECHECK_AFTER);
         if !checked_lately {
-            let modified = std::fs::metadata(&folder.dir)
-                .and_then(|meta| meta.modified())
-                .ok();
-            if !same_dir || modified.is_none() || modified != cache.modified {
-                cache.apps = scan(&folder.dir);
-                cache.modified = modified;
-            }
-            cache.checked = Some((folder.dir.clone(), now));
+            refresh_shims(cache, &folder.dir, same_dirs);
+            refresh_local_state(cache, &folder.chromium_dir, same_dirs);
+            cache.checked = Some((folder.dir.clone(), folder.chromium_dir.clone(), now));
         }
         cache
             .apps
             .iter()
-            .find(|app| app.origin == origin && app.user_data_dir.starts_with(&folder.profile_dir))
+            .find(|app| app.origin == origin && matches_profile(app, folder, &cache.shim_profiles))
             .map(|app| InstalledApp {
                 name: app.name.clone(),
                 path: app.path.clone(),
@@ -99,35 +110,142 @@ pub(crate) fn installed_app_matching(
     })
 }
 
-fn scan(dir: &Path) -> Vec<ShimApp> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
+fn refresh_shims(cache: &mut ShimsCache, dir: &Path, same_dirs: bool) {
+    let modified = std::fs::metadata(dir).and_then(|meta| meta.modified()).ok();
+    if !same_dirs || modified.is_none() || modified != cache.modified {
+        match scan(dir) {
+            Ok(apps) => {
+                cache.apps = apps;
+                cache.modified = modified;
+            }
+            Err(_) => {
+                cache.apps.clear();
+                cache.modified = None;
+            }
+        }
+    }
+}
+
+fn refresh_local_state(cache: &mut ShimsCache, chromium_dir: &Path, same_dirs: bool) {
+    let path = chromium_dir.join("Local State");
+    let modified = std::fs::metadata(&path)
+        .and_then(|meta| meta.modified())
+        .ok();
+    if !same_dirs || modified.is_none() || modified != cache.local_state_modified {
+        match read_app_shim_profiles(&path) {
+            Ok(profiles) => {
+                cache.shim_profiles = profiles;
+                cache.local_state_modified = modified;
+            }
+            Err(_) => {
+                cache.shim_profiles.clear();
+                cache.local_state_modified = None;
+            }
+        }
+    }
+}
+
+fn matches_profile(
+    app: &ShimApp,
+    folder: &ShimsFolder,
+    shim_profiles: &HashMap<String, Vec<String>>,
+) -> bool {
+    let Ok(relative) = app.user_data_dir.strip_prefix(&folder.chromium_dir) else {
+        return false;
     };
+    let Some(Component::Normal(first)) = relative.components().next() else {
+        return false;
+    };
+    if first == OsStr::new(folder.profile_folder.as_str()) {
+        return true;
+    }
+    if first != OsStr::new(MULTI_PROFILE_DIR) {
+        return false;
+    }
+    let app_id = app
+        .shortcut_id
+        .as_deref()
+        .or_else(|| app_id_from_data_dir(&app.user_data_dir));
+    if let Some(installed) = app_id.and_then(|id| shim_profiles.get(id)) {
+        return installed.iter().any(|name| name == &folder.profile_folder);
+    }
+    match app.profile_dir.as_deref() {
+        Some(profile) => profile == folder.profile_folder,
+        None => true,
+    }
+}
+
+fn app_id_from_data_dir(path: &Path) -> Option<&str> {
+    path.file_name()
+        .and_then(OsStr::to_str)
+        .and_then(|name| name.strip_prefix("_crx_"))
+        .filter(|id| !id.is_empty())
+}
+
+fn read_app_shim_profiles(path: &Path) -> std::io::Result<HashMap<String, Vec<String>>> {
+    let raw = std::fs::read_to_string(path)?;
+    let parsed: serde_json::Value = serde_json::from_str(&raw)
+        .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?;
+    let mut out = HashMap::new();
+    let Some(shims) = parsed
+        .get("app_shims")
+        .and_then(serde_json::Value::as_object)
+    else {
+        return Ok(out);
+    };
+    for (app_id, entry) in shims {
+        let Some(profiles) = entry
+            .get("installed_profiles")
+            .and_then(serde_json::Value::as_array)
+        else {
+            continue;
+        };
+        let names = profiles
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .map(str::to_owned)
+            .collect();
+        out.insert(app_id.clone(), names);
+    }
+    Ok(out)
+}
+
+fn scan(dir: &Path) -> std::io::Result<Vec<ShimApp>> {
+    let entries = std::fs::read_dir(dir)?;
     let mut apps: Vec<ShimApp> = entries
         .flatten()
         .map(|entry| entry.path())
         .filter(|app_dir| app_dir.extension().is_some_and(|ext| ext == "app"))
         .filter_map(|app_dir| {
-            let (name, user_data_dir, start_url) =
-                read_shim_plist(&app_dir.join("Contents/Info.plist"))?;
+            let plist = read_shim_plist(&app_dir.join("Contents/Info.plist"))?;
             Some(ShimApp {
-                name,
+                name: plist.name,
                 path: app_dir,
-                user_data_dir: PathBuf::from(user_data_dir),
-                origin: origin_of(&start_url)?,
+                user_data_dir: PathBuf::from(plist.user_data_dir),
+                shortcut_id: plist.shortcut_id,
+                profile_dir: plist.profile_dir,
+                origin: origin_of(&plist.start_url)?,
             })
         })
         .collect();
     apps.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.path.cmp(&b.path)));
-    apps
+    Ok(apps)
 }
 
-fn read_shim_plist(path: &Path) -> Option<(String, String, String)> {
+fn read_shim_plist(path: &Path) -> Option<ShimPlist> {
     let plist = std::fs::read_to_string(path).ok()?;
     let name = plist_string(&plist, "CrAppModeShortcutName")?;
     let start_url = plist_string(&plist, "CrAppModeShortcutURL")?;
     let user_data_dir = plist_string(&plist, "CrAppModeUserDataDir")?;
-    Some((name, user_data_dir, start_url))
+    let shortcut_id = plist_string(&plist, "CrAppModeShortcutID").filter(|v| !v.is_empty());
+    let profile_dir = plist_string(&plist, "CrAppModeProfileDir").filter(|v| !v.is_empty());
+    Some(ShimPlist {
+        name,
+        user_data_dir,
+        start_url,
+        shortcut_id,
+        profile_dir,
+    })
 }
 
 fn plist_string(plist: &str, key: &str) -> Option<String> {
@@ -173,13 +291,31 @@ mod tests {
     use super::*;
 
     fn write_shim(dir: &Path, name: &str, start_url: &str, data_dir: &Path) {
+        write_shim_with(dir, name, start_url, data_dir, None, None);
+    }
+
+    fn write_shim_with(
+        dir: &Path,
+        name: &str,
+        start_url: &str,
+        data_dir: &Path,
+        shortcut_id: Option<&str>,
+        profile_dir: Option<&str>,
+    ) {
         let app = dir.join(format!("{name}.app/Contents"));
         std::fs::create_dir_all(&app).unwrap();
+        let extra_id = shortcut_id
+            .map(|id| format!("<key>CrAppModeShortcutID</key><string>{id}</string>"))
+            .unwrap_or_default();
+        let extra_profile = profile_dir
+            .map(|p| format!("<key>CrAppModeProfileDir</key><string>{p}</string>"))
+            .unwrap_or_default();
         let plist = format!(
             "<plist><dict>\
              <key>CrAppModeShortcutName</key><string>{name}</string>\
              <key>CrAppModeShortcutURL</key><string>{start_url}</string>\
              <key>CrAppModeUserDataDir</key><string>{}</string>\
+             {extra_id}{extra_profile}\
              </dict></plist>",
             data_dir.to_string_lossy()
         );
@@ -197,7 +333,8 @@ mod tests {
     fn folder(dir: &Path, profile: &str) -> ShimsFolder {
         ShimsFolder {
             dir: dir.to_path_buf(),
-            profile_dir: chromium_dir().join(profile),
+            chromium_dir: chromium_dir(),
+            profile_folder: profile.to_owned(),
         }
     }
 
@@ -218,10 +355,13 @@ mod tests {
             &web_app_dir("Default", "_crx_1"),
         );
         let app = scratch.path().join("Notes.app");
-        let (name, data_dir, url) = read_shim_plist(&app.join("Contents/Info.plist")).unwrap();
-        assert_eq!(name, "Notes");
-        assert_eq!(url, "https://notes.example/?a=1&b=2");
-        assert_eq!(data_dir, web_app_dir("Default", "_crx_1").to_string_lossy());
+        let plist = read_shim_plist(&app.join("Contents/Info.plist")).unwrap();
+        assert_eq!(plist.name, "Notes");
+        assert_eq!(plist.start_url, "https://notes.example/?a=1&b=2");
+        assert_eq!(
+            plist.user_data_dir,
+            web_app_dir("Default", "_crx_1").to_string_lossy()
+        );
         assert!(read_shim_plist(Path::new("/no/such/plist")).is_none());
         let keyless = scratch.path().join("Keyless.app/Contents");
         std::fs::create_dir_all(&keyless).unwrap();
@@ -347,6 +487,69 @@ mod tests {
     }
 
     #[test]
+    fn multi_profile_shims_follow_local_state_installed_profiles() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let scratch = tempfile::tempdir().unwrap();
+        let shims = scratch.path().join("shims");
+        let chromium = scratch.path().join("Chromium");
+        std::fs::create_dir_all(&chromium).unwrap();
+        let multi = chromium.join("-").join("Web Applications");
+        write_shim_with(
+            &shims,
+            "YouTube",
+            "https://www.youtube.com/",
+            &multi.join("_crx_ytapp"),
+            Some("ytapp"),
+            Some(""),
+        );
+        write_shim_with(
+            &shims,
+            "Removed",
+            "https://removed.test/",
+            &multi.join("_crx_gone"),
+            Some("gone"),
+            Some(""),
+        );
+        write_shim_with(
+            &shims,
+            "Fresh",
+            "https://fresh.test/",
+            &multi.join("_crx_fresh"),
+            Some("fresh"),
+            Some(""),
+        );
+        std::fs::write(
+            chromium.join("Local State"),
+            r#"{"app_shims":{"ytapp":{"installed_profiles":["Profile work"]},"gone":{"installed_profiles":[]}}}"#,
+        )
+        .unwrap();
+        let for_profile = |profile: &str| ShimsFolder {
+            dir: shims.clone(),
+            chromium_dir: chromium.clone(),
+            profile_folder: profile.to_owned(),
+        };
+        clear_injected_shims();
+        assert!(matching(&for_profile("Default"), "https://www.youtube.com/watch?v=1").is_none());
+        assert_eq!(
+            matching(
+                &for_profile("Profile work"),
+                "https://www.youtube.com/watch?v=1"
+            )
+            .map(|app| app.name)
+            .as_deref(),
+            Some("YouTube")
+        );
+        assert!(matching(&for_profile("Profile work"), "https://removed.test/").is_none());
+        assert_eq!(
+            matching(&for_profile("Default"), "https://fresh.test/")
+                .map(|app| app.name)
+                .as_deref(),
+            Some("Fresh")
+        );
+        clear_injected_shims();
+    }
+
+    #[test]
     fn a_sibling_of_the_chromium_dir_is_skipped() {
         let _scope = crate::control_scope::ControlScope::isolated();
         let scratch = tempfile::tempdir().unwrap();
@@ -407,20 +610,17 @@ mod tests {
     fn a_new_shim_shows_once_the_recheck_interval_passes() {
         let _scope = crate::control_scope::ControlScope::isolated();
         let scratch = tempfile::tempdir().unwrap();
-        let f = folder(scratch.path(), "Default");
+        let shims = scratch.path().join("Chromium Apps.localized");
+        let f = folder(&shims, "Default");
         let start = Instant::now();
         clear_injected_shims();
         assert!(installed_app_matching(&f, "https://late.test/", start).is_none());
         write_shim(
-            scratch.path(),
+            &shims,
             "Late",
             "https://late.test/",
             &web_app_dir("Default", "_crx_1"),
         );
-        let stamp = std::time::SystemTime::now() + Duration::from_secs(5);
-        std::fs::File::open(scratch.path())
-            .and_then(|dir| dir.set_modified(stamp))
-            .ok();
         assert!(
             installed_app_matching(&f, "https://late.test/", start + Duration::from_millis(500))
                 .is_none(),
@@ -435,6 +635,43 @@ mod tests {
             .map(|app| app.name)
             .as_deref(),
             Some("Late")
+        );
+        clear_injected_shims();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_shims_folder_retries_after_the_recheck_interval() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let scratch = tempfile::tempdir().unwrap();
+        let shims = scratch.path().join("shims");
+        write_shim(
+            &shims,
+            "Locked",
+            "https://locked.test/",
+            &web_app_dir("Default", "_crx_1"),
+        );
+        std::fs::set_permissions(&shims, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::read_dir(&shims).is_ok() {
+            std::fs::set_permissions(&shims, std::fs::Permissions::from_mode(0o755)).unwrap();
+            return;
+        }
+        let f = folder(&shims, "Default");
+        let start = Instant::now();
+        clear_injected_shims();
+        assert!(installed_app_matching(&f, "https://locked.test/", start).is_none());
+        std::fs::set_permissions(&shims, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(
+            installed_app_matching(
+                &f,
+                "https://locked.test/",
+                start + SHIMS_RECHECK_AFTER + Duration::from_millis(1)
+            )
+            .map(|app| app.name)
+            .as_deref(),
+            Some("Locked")
         );
         clear_injected_shims();
     }

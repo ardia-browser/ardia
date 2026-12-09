@@ -7,8 +7,8 @@ use std::{
 };
 
 use gpui::{
-    Bounds, Corners, Hsla, NativeViewId, PaintNativeView, Pixels, Point, Rgba, ScaledPixels, Scene,
-    Size,
+    Bounds, Corners, Hsla, NativeViewId, NativeViewInputStep, PaintNativeView, Pixels, Point, Rgba,
+    ScaledPixels, Scene, Size,
 };
 use gpui_util::ResultExt as _;
 use x11rb::{
@@ -240,6 +240,37 @@ fn device_rect(bounds: Bounds<ScaledPixels>) -> [i32; 4] {
     [left, top, right - left, bottom - top]
 }
 
+fn covering_device_rect(bounds: Bounds<ScaledPixels>) -> [i32; 4] {
+    let left = bounds.origin.x.0.floor() as i32;
+    let top = bounds.origin.y.0.floor() as i32;
+    let right = (bounds.origin.x + bounds.size.width).0.ceil() as i32;
+    let bottom = (bounds.origin.y + bounds.size.height).0.ceil() as i32;
+    [left, top, right - left, bottom - top]
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HostInput {
+    ToView([i32; 4]),
+    ToWindow([i32; 4]),
+}
+
+fn host_input(steps: &[NativeViewInputStep], container: [i32; 4], scale: f32) -> Vec<HostInput> {
+    let [left, top, width, height] = container;
+    let in_host = |[x, y, w, h]: [i32; 4]| clip_band([x - left, y - top, w, h], width, height);
+    steps
+        .iter()
+        .filter_map(|step| match *step {
+            NativeViewInputStep::ToView(bounds) => {
+                in_host(device_rect(bounds.scale(scale))).map(HostInput::ToView)
+            }
+            NativeViewInputStep::ToWindow(bounds) => {
+                in_host(covering_device_rect(bounds.scale(scale))).map(HostInput::ToWindow)
+            }
+            NativeViewInputStep::ScrollThrough(_) => None,
+        })
+        .collect()
+}
+
 fn clamp_size(value: i32) -> u32 {
     value.clamp(1, i32::from(i16::MAX)) as u32
 }
@@ -264,6 +295,7 @@ struct AttachedView {
     host_pixel: u32,
     radii: Corners<Pixels>,
     applied_shape: ContainerShape,
+    applied_input: Option<Vec<HostInput>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -330,6 +362,7 @@ pub(crate) struct X11NativeViews {
     hit_test: Cell<Option<HitTestCallback>>,
     focused_callback: Cell<Option<FocusedCallback>>,
     host_visual: Cell<Option<Option<HostVisual>>>,
+    input: RefCell<Option<Vec<NativeViewInputStep>>>,
 }
 
 impl Drop for X11NativeViews {
@@ -374,6 +407,7 @@ impl X11NativeViews {
             hit_test: Cell::new(None),
             focused_callback: Cell::new(None),
             host_visual: Cell::new(None),
+            input: RefCell::new(None),
         })
     }
 
@@ -491,6 +525,7 @@ impl X11NativeViews {
             host_pixel: OPAQUE_HOST_UNSET_PIXEL,
             radii: Corners::default(),
             applied_shape: ContainerShape::default(),
+            applied_input: None,
         });
         Some(Box::new(X11NativeViewAttachment {
             views: Rc::downgrade(self),
@@ -860,6 +895,86 @@ impl X11NativeViews {
         !self.views.borrow().is_empty()
     }
 
+    pub(crate) fn routes_input(&self) -> bool {
+        self.has_views() || self.input.borrow().is_some()
+    }
+
+    pub(crate) fn set_input(&self, steps: &[NativeViewInputStep]) {
+        let steps = (!steps.is_empty()).then(|| steps.to_vec());
+        if *self.input.borrow() == steps {
+            return;
+        }
+        *self.input.borrow_mut() = steps;
+        let mut changed = false;
+        for attached in self.views.borrow_mut().iter_mut() {
+            changed |= self.apply_host_input(attached);
+        }
+        if changed {
+            self.xcb.flush().log_err();
+        }
+    }
+
+    fn apply_host_input(&self, attached: &mut AttachedView) -> bool {
+        if !self.shapes {
+            return false;
+        }
+        let wanted = match (&*self.input.borrow(), attached.placement) {
+            (Some(steps), Some(placement)) => {
+                Some(host_input(steps, placement.container, self.scale.get()))
+            }
+            _ => None,
+        };
+        if wanted == attached.applied_input {
+            return false;
+        }
+        match &wanted {
+            Some(changes) => {
+                self.xcb
+                    .shape_rectangles(
+                        shape::SO::SET,
+                        shape::SK::INPUT,
+                        xproto::ClipOrdering::UNSORTED,
+                        attached.container,
+                        0,
+                        0,
+                        &[],
+                    )
+                    .log_err();
+                for change in changes {
+                    let (operation, rect) = match *change {
+                        HostInput::ToView(rect) => (shape::SO::UNION, rect),
+                        HostInput::ToWindow(rect) => (shape::SO::SUBTRACT, rect),
+                    };
+                    self.xcb
+                        .shape_rectangles(
+                            operation,
+                            shape::SK::INPUT,
+                            xproto::ClipOrdering::UNSORTED,
+                            attached.container,
+                            0,
+                            0,
+                            &[x11_rectangle(rect)],
+                        )
+                        .log_err();
+                }
+            }
+            None => {
+                self.xcb
+                    .shape_mask(
+                        shape::SO::SET,
+                        shape::SK::INPUT,
+                        attached.container,
+                        0,
+                        0,
+                        x11rb::NONE,
+                    )
+                    .log_err();
+            }
+        }
+        attached.applied_input = wanted;
+        true
+    }
+
     pub(crate) fn scene_drawn(&self, scene: &Scene, scale: f32) {
         if self.views.borrow().is_empty() {
             return;
@@ -903,6 +1018,7 @@ impl X11NativeViews {
                     changed = true;
                 } else if rescaled {
                     changed |= self.apply_container_shape(attached, false);
+                    changed |= self.apply_host_input(attached);
                 }
             }
         }
@@ -963,6 +1079,7 @@ impl X11NativeViews {
                     )
                     .log_err();
                 self.apply_container_shape(attached, true);
+                self.apply_host_input(attached);
                 self.xcb.map_window(attached.container).log_err();
             }
             None => {
@@ -1476,5 +1593,27 @@ mod tests {
     fn corners_outside_the_container_leave_it_unshaped() {
         let page = placement([0, 0, 400, 300], [-50, -50, 500, 400], false);
         assert_eq!(rounded_container_shape(&page, corners(10., 10.), 1.), None);
+    }
+
+    #[test]
+    fn host_input_follows_the_window_steps_in_the_hosts_device_pixels() {
+        let logical = |x: f32, y: f32, width: f32, height: f32| {
+            Bounds::new(gpui::point(px(x), px(y)), gpui::size(px(width), px(height)))
+        };
+        let steps = [
+            NativeViewInputStep::ToView(logical(100., 80., 400., 300.)),
+            NativeViewInputStep::ScrollThrough(logical(100., 80., 400., 300.)),
+            NativeViewInputStep::ToWindow(logical(120.25, 90.5, 10., 10.)),
+            NativeViewInputStep::ToWindow(logical(0., 0., 50., 50.)),
+        ];
+        assert_eq!(
+            host_input(&steps, [200, 160, 800, 600], 2.),
+            [
+                HostInput::ToView([0, 0, 800, 600]),
+                HostInput::ToWindow([40, 21, 21, 20]),
+            ],
+            "a catcher's step lands in the host's own pixels, and nothing outside the host is sent"
+        );
+        assert!(host_input(&[], [200, 160, 800, 600], 2.).is_empty());
     }
 }

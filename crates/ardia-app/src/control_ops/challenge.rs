@@ -980,6 +980,7 @@ struct Book {
     probing: HashSet<TabId>,
     committed: HashSet<TabId>,
     owners: u64,
+    watch_looks: usize,
 }
 
 static BOOK: PerScope<Book> = PerScope::new();
@@ -1156,8 +1157,30 @@ fn try_claim_probe(tab: &TabId) -> Option<ProbeGuard> {
     .then(|| ProbeGuard(tab.clone()))
 }
 
-fn watch_slots(live_sessions: usize, probing: usize) -> usize {
-    WATCH_AT_ONCE.min(ENGINE_SESSIONS.saturating_sub(live_sessions + probing))
+fn watch_slots(watch_looks: usize, live_sessions: usize, probing: usize) -> usize {
+    WATCH_AT_ONCE
+        .saturating_sub(watch_looks)
+        .min(ENGINE_SESSIONS.saturating_sub(live_sessions + probing))
+}
+
+struct WatchLook;
+
+impl WatchLook {
+    fn take() -> Self {
+        with_book(|book| book.watch_looks += 1);
+        Self
+    }
+}
+
+impl Drop for WatchLook {
+    fn drop(&mut self) {
+        with_book(|book| book.watch_looks = book.watch_looks.saturating_sub(1));
+    }
+}
+
+fn free_watch_slots() -> usize {
+    let live = super::devtools::live_sessions();
+    with_book(|book| watch_slots(book.watch_looks, live, book.probing.len()))
 }
 
 fn due_in_turn(tabs: Vec<TabId>, due: &HashMap<TabId, Instant>, now: Instant) -> Vec<TabId> {
@@ -1171,18 +1194,6 @@ fn due_in_turn(tabs: Vec<TabId>, due: &HashMap<TabId, Instant>, now: Instant) ->
         .collect();
     ready.sort_by_key(|(at, order, _)| (*at, *order));
     ready.into_iter().map(|(_, _, tab)| tab).collect()
-}
-
-async fn at_most<T, F>(items: Vec<T>, at_once: usize, run: impl FnMut(T) -> F) -> Vec<F::Output>
-where
-    F: std::future::Future,
-{
-    use futures::StreamExt;
-    futures::stream::iter(items)
-        .map(run)
-        .buffer_unordered(at_once.max(1))
-        .collect()
-        .await
 }
 
 fn next_wake(due: &HashMap<TabId, Instant>) -> Duration {
@@ -1211,8 +1222,14 @@ pub fn watch(c: &AppCoordinator) {
     c.spawn(async move {
         let _watching = WatchGuard;
         let mut due: HashMap<TabId, Instant> = HashMap::new();
+        let mut waiting = false;
         loop {
-            let _ = timer(next_wake(&due)).await;
+            let _ = timer(if waiting {
+                WATCH_FLOOR
+            } else {
+                next_wake(&due)
+            })
+            .await;
             let Some(c) = weak.upgrade() else {
                 break;
             };
@@ -1222,32 +1239,34 @@ pub fn watch(c: &AppCoordinator) {
             forget_closed(&now(&c));
             let tabs = watched_tabs(&c);
             due.retain(|tab, _| tabs.contains(tab));
-            let slots = watch_slots(
-                super::devtools::live_sessions(),
-                with_book(|book| book.probing.len()),
-            );
-            if slots == 0 {
-                continue;
-            }
-            let looking = due_in_turn(tabs, &due, Instant::now());
-            let c = &c;
-            let looked = at_most(looking, slots, |tab| async move {
-                let started = Instant::now();
-                let wanted = || watch_wanted(c, &tab);
-                if wanted()
-                    && let Some(probe) = try_claim_probe(&tab)
-                {
-                    let found = look_with(c, &tab, started + BUDGET, &wanted).await;
+            let started = Instant::now();
+            waiting = false;
+            for tab in due_in_turn(tabs, &due, started) {
+                if free_watch_slots() == 0 {
+                    waiting = true;
+                    break;
+                }
+                due.insert(tab.clone(), started + WATCH_EVERY);
+                if !watch_wanted(&c, &tab) {
+                    continue;
+                }
+                let Some(probe) = try_claim_probe(&tab) else {
+                    continue;
+                };
+                let look = WatchLook::take();
+                let weak = c.weak();
+                c.spawn(async move {
+                    let _look = look;
+                    let Some(c) = weak.upgrade() else {
+                        return;
+                    };
+                    let wanted = || watch_wanted(&c, &tab);
+                    let found = look_with(&c, &tab, started + BUDGET, &wanted).await;
                     if wanted() {
                         record(&tab, &found);
                     }
                     drop(probe);
-                }
-                (tab, started)
-            })
-            .await;
-            for (tab, started) in looked {
-                due.insert(tab, started + WATCH_EVERY);
+                });
             }
         }
     });
@@ -1809,61 +1828,44 @@ mod tests {
         );
     }
 
-    struct Turn(bool);
-
-    impl std::future::Future for Turn {
-        type Output = ();
-
-        fn poll(
-            mut self: std::pin::Pin<&mut Self>,
-            context: &mut std::task::Context<'_>,
-        ) -> std::task::Poll<()> {
-            if self.0 {
-                return std::task::Poll::Ready(());
-            }
-            self.0 = true;
-            context.waker().wake_by_ref();
-            std::task::Poll::Pending
-        }
-    }
-
     #[test]
-    fn the_watcher_never_runs_more_probes_than_its_slots_and_starts_them_in_turn() {
+    fn the_watcher_never_runs_more_looks_than_its_slots_and_a_finished_look_frees_one() {
+        let _scope = crate::control_scope::ControlScope::isolated();
         let tabs: Vec<TabId> = (0..40).map(|n| TabId::new(format!("tab-{n}"))).collect();
-        let running = std::cell::Cell::new(0usize);
-        let peak = std::cell::Cell::new(0usize);
-        let begun = std::cell::RefCell::new(Vec::new());
-        let slots = watch_slots(0, 0);
-        assert_eq!(slots, WATCH_AT_ONCE);
-        let looked = futures::executor::block_on(at_most(tabs.clone(), slots, |tab| {
-            let (running, peak, begun) = (&running, &peak, &begun);
-            async move {
-                running.set(running.get() + 1);
-                peak.set(peak.get().max(running.get()));
-                begun.borrow_mut().push(tab.clone());
-                for _ in 0..3 {
-                    Turn(false).await;
-                }
-                running.set(running.get() - 1);
-                tab
+        let mut running = Vec::new();
+        for tab in &tabs {
+            if free_watch_slots() == 0 {
+                break;
             }
-        }));
+            let probe = try_claim_probe(tab).expect("a free tab");
+            running.push((WatchLook::take(), probe));
+        }
         assert_eq!(
-            peak.get(),
+            running.len(),
             WATCH_AT_ONCE,
             "never more at once than the slots"
         );
-        assert_eq!(begun.into_inner(), tabs, "every due tab starts, in turn");
-        assert_eq!(looked.len(), tabs.len());
+        let explicit = try_claim_probe(&tabs[39]).expect("an explicit probe");
+        assert_eq!(free_watch_slots(), 0);
+        running.pop();
+        assert_eq!(free_watch_slots(), 1, "a finished look frees its slot");
+        drop(explicit);
+        running.clear();
+        assert_eq!(free_watch_slots(), WATCH_AT_ONCE);
+        assert!(with_book(
+            |book| book.probing.is_empty() && book.watch_looks == 0
+        ));
     }
 
     #[test]
     fn the_watcher_leaves_room_for_every_other_devtools_session() {
-        assert_eq!(watch_slots(0, 0), WATCH_AT_ONCE);
-        assert_eq!(watch_slots(ENGINE_SESSIONS - 2, 0), 2);
-        assert_eq!(watch_slots(ENGINE_SESSIONS - 3, 1), 2);
-        assert_eq!(watch_slots(ENGINE_SESSIONS, 0), 0);
-        assert_eq!(watch_slots(ENGINE_SESSIONS + 5, 3), 0);
+        assert_eq!(watch_slots(0, 0, 0), WATCH_AT_ONCE);
+        assert_eq!(watch_slots(1, 0, 1), WATCH_AT_ONCE - 1);
+        assert_eq!(watch_slots(WATCH_AT_ONCE, 0, WATCH_AT_ONCE), 0);
+        assert_eq!(watch_slots(0, ENGINE_SESSIONS - 2, 0), 2);
+        assert_eq!(watch_slots(1, ENGINE_SESSIONS - 3, 1), 2);
+        assert_eq!(watch_slots(0, ENGINE_SESSIONS, 0), 0);
+        assert_eq!(watch_slots(0, ENGINE_SESSIONS + 5, 3), 0);
     }
 
     #[test]
@@ -1884,7 +1886,7 @@ mod tests {
         let mut due: HashMap<TabId, Instant> = HashMap::new();
         let mut last: HashMap<TabId, Instant> = HashMap::new();
         for _ in 0..60 {
-            let slots = watch_slots(ENGINE_SESSIONS - 3, 0);
+            let slots = watch_slots(0, ENGINE_SESSIONS - 3, 0);
             for tab in due_in_turn(tabs.clone(), &due, clock)
                 .into_iter()
                 .take(slots)

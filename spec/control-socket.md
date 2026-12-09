@@ -699,8 +699,8 @@ nothing. While a connection subscribes to either, Ardia looks at each of the
 tabs held with `tabs.hold` and the tabs with a `devtools.attach` session (skipping any tab whose handoff card is still
 expanded, and dropping a look already under way when its card opens, so background attaches don't disturb the widget
 before Take over) every 2 s from the start of its last look. It runs at most 4 looks at once, and fewer when other
-DevTools sessions leave less room under the engine's 32, and takes the tabs that waited longest first, so with many
-held tabs every tab still gets its turn; a tab nobody holds or inspects is never looked at on its own.
+DevTools sessions leave less room under the engine's 32, starts the next as soon as one ends, and takes the tabs that
+waited longest first, so a slow tab doesn't delay the rest and with many held tabs every tab still gets its turn; a tab nobody holds or inspects is never looked at on its own.
 
 Telemetry (counts only): `cli_challenge_probes`, `cli_challenge_found`, `cli_challenge_policy` (for explicit
 `tabs.challenge` calls), `cli_challenge_shown` and `cli_challenge_cleared`.

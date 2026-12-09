@@ -36,6 +36,9 @@ struct Page {
     contexts: HashMap<i64, Value>,
     refuse_open: Option<String>,
     commit_on_open: Option<EngineTabId>,
+    live: usize,
+    peak: usize,
+    looked_at: std::collections::HashSet<String>,
 }
 
 fn row(provider: &str, kind: &str) -> usize {
@@ -278,7 +281,7 @@ impl Rig {
 fn serve_page(engine: &Arc<MockBrowserEngine>, page: &Arc<Mutex<Page>>) {
     let opening = page.clone();
     let reloading = Arc::downgrade(engine);
-    engine.set_service_handler("ac_cli_devtools_open", move |_, _| {
+    engine.set_service_handler("ac_cli_devtools_open", move |_, args| {
         let mut page = opening.lock();
         if let Some(message) = page.refuse_open.clone() {
             return Err(EngineError::Service {
@@ -290,12 +293,17 @@ fn serve_page(engine: &Arc<MockBrowserEngine>, page: &Arc<Mutex<Page>>) {
             engine.emit(EngineEvent::DocumentCommitted { tab });
         }
         page.opened += 1;
+        page.live += 1;
+        page.peak = page.peak.max(page.live);
+        page.looked_at.insert(args["tab"].to_string());
         page.next_session += 1;
         Ok(json!({ "session": page.next_session, "targetId": "TARGET" }))
     });
     let closing = page.clone();
     engine.set_service_handler("ac_cli_devtools_close", move |_, _| {
-        closing.lock().closed += 1;
+        let mut page = closing.lock();
+        page.closed += 1;
+        page.live = page.live.saturating_sub(1);
         Ok(json!({ "closed": true }))
     });
     engine.set_service_handler("ac_cli_cancel", |_, _| Ok(json!({})));
@@ -881,4 +889,40 @@ fn an_expanded_handoff_card_pauses_background_watcher_probes_until_collapsed() {
     rig.app.answer_handoff(tab, card.id, true);
     rig.idle(Duration::from_millis(100));
     let _ = handoff_thread.join();
+}
+
+#[test]
+fn many_held_tabs_are_watched_a_few_at_a_time_and_every_one_gets_its_turn() {
+    let mut rig = Rig::new();
+    let tabs: Vec<TabId> = (0..24)
+        .map(|n| rig.open(&format!("https://site-{n}.example/")))
+        .collect();
+    rig.result("subscribe", json!({ "events": ["challenge.shown"] }));
+    for (n, held) in tabs.chunks(12).enumerate() {
+        rig.result(
+            "tabs.hold",
+            json!({
+                "session": format!("agent-{n}"),
+                "tabs": held.iter().map(TabId::as_str).collect::<Vec<_>>(),
+                "untilDisconnect": true,
+            }),
+        );
+    }
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while rig.page.lock().looked_at.len() < tabs.len() {
+        assert!(
+            Instant::now() < deadline,
+            "only {} of {} held tabs were looked at",
+            rig.page.lock().looked_at.len(),
+            tabs.len()
+        );
+        rig.turn();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let page = rig.page.lock();
+    assert!(
+        (2..=4).contains(&page.peak),
+        "at most 4 DevTools sessions at once, and more than one: {}",
+        page.peak
+    );
 }

@@ -659,7 +659,8 @@ addresses for reCAPTCHA (`checkbox`, `image`), hCaptcha (`checkbox`, `image`), C
 `checkbox`), Cloudflare's managed interstitial (`cloudflare`, `interstitial`), GeeTest (`slider`) and Arkose
 (`puzzle`), with each provider's answer token. A visible widget decides `present`; a filled token or a ticked box only
 turns `state` from `open` to `solved`, so a page that fills a token by itself is no challenge. `frame` is the
-widget's own frame address and `box` its rectangle in the frame that shows it. An unknown challenge answers
+widget's own iframe address, or the page's address for a widget drawn in the page, and `box` its rectangle in the
+frame that shows it. An unknown challenge answers
 `present: false` rather than a guess.
 
 `present: false` comes with a `reason` when Ardia couldn't look: `policy` when an administrator turned DevTools off,
@@ -673,8 +674,10 @@ document's provider. Private tabs, Peek tabs and Little Ardia's tabs are `no_win
 The last answer rides on `tabs.get` and `tabs.list` as `challenge: {provider, kind, state, seenAt}` (null before a
 probe, after one that found nothing, and after the tab's next document commits). `subscribe` takes
 `challenge.shown` and `challenge.cleared` (`{windowId, tabId, profile, url, title, provider, kind, state}`, URLs
-redacted like other tab events): `shown` once when an open challenge appears on a tab, `cleared` once when it is
-solved or gone, never again for the same one. While a connection subscribes to either, Ardia looks every 2 s at the
+redacted like other tab events, named only so `"*"` doesn't start the looking below): `shown` once when an open
+challenge appears on a tab, `cleared` once when it is solved or gone, never again for the same one. A read that
+couldn't see the main frame answers `failed` and leaves the last challenge as it was. While a connection subscribes
+to either, Ardia looks every 2 s at the
 tabs held with `tabs.hold` and the tabs with a `devtools.attach` session (skipping any tab whose handoff card is still
 expanded so background attaches don't disturb the widget before Take over); a tab nobody holds or inspects is never
 looked at on its own.
@@ -871,7 +874,7 @@ answered as described below.
 | `menus.runBar {path, ref, window?}` | yes | Runs a row of `menus.bar`, found by its `ref` (its `path` must match). A `dynamic` row, a submenu or a separator doesn't run. An Ardia command goes straight to `runMethod`, exactly as `run`: it first refuses everything in a background Ardia (#2811), then applies the command policy (`needsPerson` and the rest) before it resolves the named window, and then runs against that window's store state, with no menu validation (`validateMenuItem` and the cached menu state never decide), so the automation policy applies (`automationCommands.ts`: no Quit, no engine switch, no Allow JavaScript from Apple Events, no command that needs the person, the settings `config.json` can't set). **In a background Ardia `menus.runBar` runs nothing**: `run` refuses every command there (#2811), and every native item is refused too. Any other item is a native one, dispatched with no validation step to an explicit target the catalog recorded: the named window itself when it is the key window, or, for Minimize All and Arrange in Front, the app or the item's own `MenuTarget` handler; the target's own handler decides. With no key window every native item is refused; an item that only works along the responder chain (Undo, Copy, Paste, Select All, spelling and substitutions, Keep Window on Top) is refused, and so is everything off the `MenuBarAction` allowlist (Quit, Hide, Close Window, Check for Updates, system input, Check Document Now, Show Substitutions…). Everything is refused while any private window is open, checked in JS right before `run` with no await in between and natively in the turn that dispatches |
 
 **Events:** `permission.prompted` (`{id, windowId, tabId, origin, permissions, queued}`), `password.prompted`
-(`{id, windowId, tabId, origin, state, username, usernames, usernameCount}`, the same capped list; named only, not in `"*"`), `menu.opened` (`{id, kind, windowId, tabId, items}`, `items` being a count), `challenge.shown` and `challenge.cleared` (`{windowId, tabId, profile, url, title, provider, kind, state}`, see › Seeing a bot challenge). There is no close event: a captured menu never shows on screen, and its drop sends nothing. None of
+(`{id, windowId, tabId, origin, state, username, usernames, usernameCount}`, the same capped list; named only, not in `"*"`), `menu.opened` (`{id, kind, windowId, tabId, items}`, `items` being a count), `challenge.shown` and `challenge.cleared` (`{windowId, tabId, profile, url, title, provider, kind, state}`, named only, not in `"*"`, see › Seeing a bot challenge). There is no close event: a captured menu never shows on screen, and its drop sends nothing. None of
 them reach plugins.
 
 **Commands that need the person.** `run` never starts a command that opens a picker, dialog, wizard or sheet only the

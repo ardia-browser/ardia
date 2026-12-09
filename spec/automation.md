@@ -178,6 +178,10 @@ bookmark searches) and their fixed page title.
   approval). Ardia shows the tab, raises its window (unless `focus` is false) and puts a card over the page with the
   reason, Cancel and Done, and the reply waits for them: `done`, `cancelled`, `timeout` or `closed`. A background
   instance and a tab outside a browser window are refused (`spec/control-socket.md` › Handing a tab to the person).
+- `tabs.challenge` `{"tab"}` → `{tab, present, provider, kind, state, frame, box, frames, skipped, stale, reason,
+  tookMs}`: names a known bot challenge on the tab (reCAPTCHA, hCaptcha, Cloudflare Turnstile or interstitial,
+  GeeTest, Arkose) without touching it, so the agent can hand that tab over with `tabs.handoff`
+  (`spec/control-socket.md` › Seeing a bot challenge).
 
 ### Tabs and groups
 

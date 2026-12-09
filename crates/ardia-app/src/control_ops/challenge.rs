@@ -156,7 +156,7 @@ const all = (scope, sels) => { const out = []; sels.forEach((sel) => scope.query
 const roots = (sels) => { const found = all(document, sels); return found.filter((el) => !found.some((other) => other !== el && other.contains(el))); };\
 const marked = (row) => row.solved.some((sel) => document.querySelector(sel) !== null);\
 const near = (row, el) => { for (let up = el.parentElement; up; up = up.parentElement) { const tokens = all(up, row.tokens); \
-if (tokens.length > 0) { return roots(row.widgets).filter((w) => up.contains(w)).length === 1 && tokens.some(full); } } return false; };\
+if (tokens.length > 0) { return roots(row.widgets).filter((w) => up.contains(w) || w.contains(up)).length === 1 && tokens.some(full); } } return false; };\
 const here = location.href;\
 const roomy = innerWidth > 1 && innerHeight > 1;\
 const hits = [];\
@@ -384,7 +384,24 @@ impl Session {
                     Refusal::Other => Found::because("failed"),
                 }));
             }
-            Either::Right(_) => return Err(Box::new(Found::because("timeout"))),
+            Either::Right((_, opening)) => {
+                let late_owner = owner.clone();
+                let profile = target.profile.clone();
+                c.spawn(async move {
+                    let Ok(opened) = opening.await else {
+                        return;
+                    };
+                    if let Some(session) = opened.get("session").and_then(Value::as_i64) {
+                        let close = json!({ "session": session, "owner": late_owner });
+                        drop(engine.call_service(
+                            "ac_cli_devtools_close",
+                            &profile,
+                            &close.to_string(),
+                        ));
+                    }
+                });
+                return Err(Box::new(Found::because("timeout")));
+            }
         };
         let session = opened.get("session").and_then(Value::as_i64).unwrap_or(0);
         watch_inspection(session, &target.profile, &owner);
@@ -514,7 +531,7 @@ async fn read_session(
     let loader = loader_of(&tree);
     let mut frames = Vec::new();
     frames_of(&tree["frameTree"], &mut frames);
-    for frame in frames {
+    for (index, frame) in frames.into_iter().enumerate() {
         if read.facts.len() >= MAX_FRAMES {
             read.skip("frames");
             break;
@@ -523,41 +540,61 @@ async fn read_session(
             read.skip("webui");
             continue;
         }
-        let world = session
-            .send(
-                "Page.createIsolatedWorld",
-                json!({ "frameId": frame.id, "worldName": WORLD, "grantUniveralAccess": false }),
-                child,
-            )
-            .await;
-        let context = match world {
-            Ok(world) => world["executionContextId"].as_i64(),
-            Err(problem) => {
-                read.note(&problem);
-                None
-            }
-        };
-        let Some(context) = context else {
-            continue;
-        };
-        let evaluated = session
-            .send(
-                "Runtime.evaluate",
-                json!({ "expression": expression, "contextId": context, "returnByValue": true }),
-                child,
-            )
-            .await;
-        match evaluated {
-            Ok(answer) if answer.get("exceptionDetails").is_none() => {
-                if let Some(facts) = answer.pointer("/result/value").filter(|v| v.is_object()) {
-                    read.facts.push(facts.clone());
-                }
-            }
-            Ok(_) => {}
-            Err(problem) => read.note(&problem),
+        let top = child.is_none() && index == 0;
+        if !read_frame(session, child, expression, &frame, read).await && top {
+            read.blind = true;
         }
     }
     loader
+}
+
+async fn read_frame(
+    session: &Session,
+    child: Option<&str>,
+    expression: &str,
+    frame: &FrameRef,
+    read: &mut Read,
+) -> bool {
+    let world = session
+        .send(
+            "Page.createIsolatedWorld",
+            json!({ "frameId": frame.id, "worldName": WORLD, "grantUniveralAccess": false }),
+            child,
+        )
+        .await;
+    let context = match world {
+        Ok(world) => world["executionContextId"].as_i64(),
+        Err(problem) => {
+            read.note(&problem);
+            None
+        }
+    };
+    let Some(context) = context else {
+        return false;
+    };
+    let evaluated = session
+        .send(
+            "Runtime.evaluate",
+            json!({ "expression": expression, "contextId": context, "returnByValue": true }),
+            child,
+        )
+        .await;
+    match evaluated {
+        Ok(answer) if answer.get("exceptionDetails").is_none() => {
+            match answer.pointer("/result/value").filter(|v| v.is_object()) {
+                Some(facts) => {
+                    read.facts.push(facts.clone());
+                    true
+                }
+                None => false,
+            }
+        }
+        Ok(_) => false,
+        Err(problem) => {
+            read.note(&problem);
+            false
+        }
+    }
 }
 
 fn attached_children(session: i64) -> Vec<(String, String)> {
@@ -923,7 +960,7 @@ fn challenge(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
 pub const METHODS: &[SocketMethod] = &[SocketMethod {
     name: "tabs.challenge",
     mutates: false,
-    description: "Whether a known bot challenge is on a tab: reCAPTCHA, hCaptcha, Cloudflare Turnstile, Cloudflare's managed interstitial, GeeTest or Arkose, in the page or its iframes. Ardia looks in an isolated world the page can't see and changes nothing; it never solves one. present: false when none is known, with reason policy when an administrator turned DevTools off, webui for Ardia's own and chrome:// pages, nopage for a tab with no page, timeout or failed. stale: true when the tab navigated while Ardia looked. state is open, or solved once the provider's answer token is filled. Hand an open one to the person with tabs.handoff",
+    description: "Whether a known bot challenge is on a tab: reCAPTCHA, hCaptcha, Cloudflare Turnstile, Cloudflare's managed interstitial, GeeTest or Arkose, in the page or its iframes. Ardia looks in an isolated world the page can't see and changes nothing; it never solves one. present: false when none is known, with reason policy when an administrator turned DevTools off, webui for Ardia's own and chrome:// pages, nopage for a tab with no page, closed when the tab closed, timeout or failed. stale: true with reason navigated when the tab navigated while Ardia looked. state is open, or solved once the provider's answer token is filled. Hand an open one to the person with tabs.handoff",
     params: || {
         json!({ "type": "object", "properties": {
             "tab": { "type": "string", "description": "A tab id from windows or tabs.list" }

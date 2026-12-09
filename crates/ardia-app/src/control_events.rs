@@ -69,6 +69,8 @@ const NAMED_ONLY: &[&str] = &[
     "system.wake",
     "user.idle",
     "user.active",
+    "challenge.shown",
+    "challenge.cleared",
 ];
 
 const MIN_IDLE_SECONDS: i64 = 60;

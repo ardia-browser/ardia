@@ -579,6 +579,29 @@ fn a_reload_of_the_same_url_while_the_session_opens_answers_stale() {
 }
 
 #[test]
+fn a_main_frame_that_yields_nothing_answers_failed_and_keeps_the_last_challenge() {
+    let mut rig = Rig::new();
+    let tab = rig.open("https://busy.example/");
+    rig.page.lock().main = facts(
+        "https://busy.example/",
+        widget("cloudflare", "interstitial", "https://busy.example/"),
+        json!([]),
+    );
+    let found = rig.challenge(&tab);
+    assert_eq!(found["present"], true, "{found}");
+    rig.page.lock().main = Value::Null;
+    let found = rig.challenge(&tab);
+    assert_eq!(found["present"], false, "{found}");
+    assert_eq!(
+        found["reason"], "failed",
+        "a read that saw nothing isn't a clear page"
+    );
+    let read = rig.result("tabs.get", json!({ "tab": tab.as_str() }));
+    assert_eq!(read["challenge"]["provider"], "cloudflare", "{read}");
+    assert_eq!(rig.sessions_left(), 0);
+}
+
+#[test]
 fn an_explicit_probe_forgets_closed_tabs_without_a_subscription() {
     let mut rig = Rig::new();
     let closing = rig.open("https://closing.example/");

@@ -29,10 +29,32 @@ pub struct MouseUp {
 }
 
 static MOUSE: crate::control_scope::PerScope<MouseUp> = crate::control_scope::PerScope::new();
+static MIDDLE_UP: crate::control_scope::PerScope<Option<Instant>> =
+    crate::control_scope::PerScope::new();
+static OTHER_PRESS: crate::control_scope::PerScope<bool> = crate::control_scope::PerScope::new();
 
 pub fn note_mouse_down() {
     crate::link_clicks::note_input(Instant::now());
+    MIDDLE_UP.with(|middle| *middle = None);
     MOUSE.with(|mouse| mouse.pressed_since = true);
+}
+
+pub fn note_other_press() {
+    MIDDLE_UP.with(|middle| *middle = None);
+    OTHER_PRESS.with(|pressed| *pressed = true);
+}
+
+pub fn pressed_other_since() -> bool {
+    OTHER_PRESS.with(|pressed| *pressed)
+}
+
+pub fn note_middle_up(at: Instant) {
+    crate::link_clicks::note_input(at);
+    MIDDLE_UP.with(|middle| *middle = Some(at));
+}
+
+pub fn last_middle_up() -> Option<Instant> {
+    MIDDLE_UP.with(|middle| *middle)
 }
 
 pub fn last_mouse_up() -> MouseUp {
@@ -40,6 +62,8 @@ pub fn last_mouse_up() -> MouseUp {
 }
 
 pub fn spend_mouse_up() {
+    MIDDLE_UP.with(|middle| *middle = None);
+    OTHER_PRESS.with(|pressed| *pressed = false);
     MOUSE.with(|mouse| {
         mouse.used = mouse.seq;
         mouse.at = None;
@@ -48,6 +72,8 @@ pub fn spend_mouse_up() {
 
 pub fn note_mouse_up(keys: u8, at: Instant) {
     crate::link_clicks::note_input(at);
+    MIDDLE_UP.with(|middle| *middle = None);
+    OTHER_PRESS.with(|pressed| *pressed = false);
     MOUSE.with(|mouse| {
         mouse.at = Some(at);
         mouse.keys = keys;
@@ -289,12 +315,20 @@ pub fn watch_mouse() {
                 NSEventType::RightMouseDown => {
                     let now = Instant::now();
                     crate::link_clicks::note_input(now);
+                    note_other_press();
                     let at = shown.locationInWindow();
                     crate::content_blocker::menu_pick::note_right_press(
                         shown.windowNumber(),
                         [at.x, at.y],
                         now,
                     );
+                }
+                NSEventType::OtherMouseDown => {
+                    crate::link_clicks::note_input(Instant::now());
+                    note_other_press();
+                }
+                NSEventType::OtherMouseUp if shown.buttonNumber() == 2 => {
+                    note_middle_up(Instant::now());
                 }
                 _ => crate::link_clicks::note_input(Instant::now()),
             }
@@ -1064,6 +1098,41 @@ mod tests {
         );
         assert_eq!(link_action("alt", "shift", "altShift"), None);
         assert_eq!(link_action("", "shift", "altShift"), None);
+    }
+
+    #[test]
+    fn a_right_or_other_press_leaves_peek_and_new_tab_link_routing_alone() {
+        crate::control_scope::ControlScope::fresh().run(|| {
+            let at = Instant::now();
+            note_mouse_up(KEY_SHIFT, at);
+            let before = last_mouse_up();
+            note_other_press();
+            let after = last_mouse_up();
+            assert_eq!(
+                after, before,
+                "a right press leaves the left mouse-up as it was"
+            );
+            assert!(!after.pressed_since);
+            assert_eq!(
+                refusal(&after, KEY_SHIFT, at),
+                None,
+                "a ⇧-click still peeks"
+            );
+            assert_eq!(
+                crate::new_tab_links::click_keys(&after, at, false),
+                Some(KEY_SHIFT),
+                "new-tab-link and Little Ardia routing still see the click's keys"
+            );
+            assert!(
+                pressed_other_since(),
+                "only the ⌘-click gesture sees the press"
+            );
+            note_mouse_up(KEY_COMMAND, at);
+            assert!(!pressed_other_since(), "the next left click starts fresh");
+            note_other_press();
+            spend_mouse_up();
+            assert!(!pressed_other_since());
+        });
     }
 
     #[test]

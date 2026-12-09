@@ -39,6 +39,7 @@ pub const CONFIG_SETTING_KEYS: &[&str] = &[
     "peekLinksToOtherSites",
     "newTabLinksOpenIn",
     "popupsOpenAsTabs",
+    "linksOpenInFront",
     "peekButtons",
     "splitLinkModifier",
     "autoGroupMeetingTabs",

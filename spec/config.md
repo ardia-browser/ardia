@@ -196,6 +196,11 @@ Settings row: plugins (github.com/ardia-browser/plugins, `nightly6-feel`) and pe
   and `LiveFolderIcon`. Telemetry: `settings_snapshot` carries `setting_pressMotion`, `setting_folderStyle` and
   `setting_liveFolderIcon` with their defaults; watch how many installs pick `bounce`, `neutral` and `service`.
 
+### Command-clicked links
+
+`settings.linksOpenInFront` (false) is Settings › Tabs › Links › "Open ⌘-clicked links in front". It is synced, and `config.json` can set it.
+With it on, in the Mac app a link a page opens as a background tab while the last fresh mouse-up (within 2 s, with no left, right or other mouse press since) was a ⌘-click or a middle-click opens in front, and one it opens as a foreground tab after a ⇧⌘-click opens behind. The keys are captured when the tab arrives, so a tab that waits for its address or for a gate keeps them, and the tab spends the click, so it counts for only that one tab: a context-menu tab or a page's `window.open` right after it stays as it would be, and so does a context-menu tab after a ⌘-click that opened nothing, since the right press ends the click. A tab with no page opener or no such click (Open Link in New Tab, an extension, a page's `window.open`, a noted `target=_blank`), a pop-up, a blocked page and Little Ardia stay as they are. The shared web UI is deliberately unchanged: `openFromPage` never reads the setting, because no host left in the repo reports a click's keys to it (the Windows engine's `fromClick` goes only to the GPUI engine bridge, and only on foreground link tabs). Off, ⌘-click and middle-click open behind and ⇧⌘-click opens in front.
+
 ### The file wins
 
 `config.json` is read-only to the app. Ardia never writes it, so there is nothing to race with.

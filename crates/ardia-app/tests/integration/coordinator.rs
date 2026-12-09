@@ -3938,3 +3938,334 @@ fn a_page_on_another_site_drops_the_old_icon_theme() {
         Some(IconTheme::Blur { .. })
     ));
 }
+
+fn listed_id(h: &Harness, engine_tab: EngineTabId) -> Option<TabId> {
+    h.state()
+        .tabs
+        .keys()
+        .find(|tab| h.app.engine_tab(tab) == Some(engine_tab))
+        .cloned()
+}
+
+fn open_clicked_link(
+    h: &Harness,
+    opener: &TabId,
+    disposition: &str,
+    url: &str,
+    noted: bool,
+) -> EngineTabId {
+    open_link_tab(h, opener, disposition, url, noted, None)
+}
+
+fn open_link_tab(
+    h: &Harness,
+    opener: &TabId,
+    disposition: &str,
+    url: &str,
+    noted: bool,
+    while_blank: Option<&dyn Fn()>,
+) -> EngineTabId {
+    let state = h.state();
+    let window = state
+        .tab(opener.as_str())
+        .expect("opener")
+        .window_id
+        .clone();
+    let engine_window = h.app.engine_window(&window).expect("engine window");
+    let engine_opener = h.live(opener);
+    if noted {
+        h.engine
+            .simulate_page_message(
+                engine_opener,
+                "newTabLink",
+                &json!({ "url": url }).to_string(),
+                "",
+                true,
+            )
+            .expect("the page notes the link");
+    }
+    let tab = h
+        .engine
+        .simulate_link_tab(engine_window, engine_opener, disposition)
+        .expect("link tab");
+    if let Some(while_blank) = while_blank {
+        h.pump();
+        assert!(
+            listed_id(h, tab).is_none(),
+            "the blank tab waits for its address"
+        );
+        while_blank();
+    }
+    h.engine.set_page(tab, url, false).expect("page");
+    h.engine.emit(EngineEvent::UrlChanged {
+        tab,
+        url: url.into(),
+    });
+    let wait = if disposition == "popup" {
+        Duration::from_millis(200)
+    } else {
+        Duration::from_secs(5)
+    };
+    let until = Instant::now() + wait;
+    loop {
+        h.pump();
+        if listed_id(h, tab).is_some() || Instant::now() > until {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    tab
+}
+
+#[test]
+fn command_clicked_links_open_in_front_when_the_setting_is_on() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
+    let h = Harness::new();
+    let window = h.window();
+    let opener = h.open(&window, "https://opener.example/");
+    let command = || {
+        ardia_app::peek_links::note_mouse_up(
+            ardia_app::peek_links::KEY_COMMAND,
+            std::time::Instant::now(),
+        )
+    };
+    let shift_command = || {
+        ardia_app::peek_links::note_mouse_up(
+            ardia_app::peek_links::KEY_SHIFT | ardia_app::peek_links::KEY_COMMAND,
+            std::time::Instant::now(),
+        )
+    };
+    command();
+    let behind = open_clicked_link(
+        &h,
+        &opener,
+        "background_tab",
+        "https://a.example/cmd",
+        false,
+    );
+    let behind_id = listed_id(&h, behind).expect("the ⌘-click is listed");
+    assert_eq!(
+        h.active(&window),
+        opener,
+        "with the setting off a ⌘-click stays behind"
+    );
+    assert_eq!(
+        h.state()
+            .tab(behind_id.as_str())
+            .unwrap()
+            .opener_id
+            .as_ref(),
+        Some(&opener)
+    );
+
+    h.app.dispatch(Action::UpdateSettings {
+        patch: SettingsPatch::new()
+            .set("linksOpenInFront", true)
+            .set("newTabLinksOpenIn", "tab"),
+        from_sync: false,
+    });
+    h.pump();
+    ardia_app::peek_links::spend_mouse_up();
+    let unclicked = open_clicked_link(
+        &h,
+        &opener,
+        "background_tab",
+        "https://a.example/menu",
+        false,
+    );
+    assert!(listed_id(&h, unclicked).is_some());
+    assert_eq!(
+        h.active(&window),
+        opener,
+        "a background tab without a ⌘-click (context menu, extension) stays behind"
+    );
+    command();
+    let front = open_clicked_link(
+        &h,
+        &opener,
+        "background_tab",
+        "https://a.example/front",
+        false,
+    );
+    let front_id = listed_id(&h, front).expect("the ⌘-click is listed");
+    assert_eq!(h.active(&window), front_id, "a ⌘-click opens in front");
+    let menu = open_clicked_link(
+        &h,
+        &opener,
+        "background_tab",
+        "https://a.example/menu-after-click",
+        false,
+    );
+    assert!(listed_id(&h, menu).is_some());
+    assert_eq!(
+        h.active(&window),
+        front_id,
+        "a context-menu tab right after a ⌘-click stays behind"
+    );
+    command();
+    ardia_app::peek_links::note_other_press();
+    let pressed = open_clicked_link(
+        &h,
+        &opener,
+        "background_tab",
+        "https://a.example/menu-after-press",
+        false,
+    );
+    assert!(listed_id(&h, pressed).is_some());
+    assert_eq!(
+        h.active(&window),
+        front_id,
+        "a ⌘-click that opened nothing doesn't carry over to the context-menu tab after a right press"
+    );
+    let scripted = open_clicked_link(
+        &h,
+        &opener,
+        "foreground_tab",
+        "https://a.example/opened",
+        false,
+    );
+    let scripted_id = listed_id(&h, scripted).expect("window.open is listed");
+    assert_eq!(
+        h.active(&window),
+        scripted_id,
+        "a page's window.open without a ⇧⌘-click stays in front"
+    );
+    shift_command();
+    let shift = open_clicked_link(
+        &h,
+        &opener,
+        "foreground_tab",
+        "https://a.example/shift",
+        false,
+    );
+    let shift_id = listed_id(&h, shift).expect("the ⇧⌘-click is listed");
+    assert_eq!(h.active(&window), scripted_id, "a ⇧⌘-click opens behind");
+    assert_ne!(shift_id, scripted_id);
+    let reopened = open_clicked_link(
+        &h,
+        &opener,
+        "foreground_tab",
+        "https://a.example/opened-after-click",
+        false,
+    );
+    let reopened_id = listed_id(&h, reopened).expect("window.open is listed");
+    assert_eq!(
+        h.active(&window),
+        reopened_id,
+        "a window.open right after a ⇧⌘-click stays in front"
+    );
+    h.app.dispatch(Action::ActivateTab {
+        tab: opener.clone(),
+    });
+    h.pump();
+    assert_eq!(h.active(&window), opener);
+    shift_command();
+    let pressed_since = || ardia_app::peek_links::note_mouse_down();
+    let late = open_link_tab(
+        &h,
+        &opener,
+        "foreground_tab",
+        "https://a.example/late",
+        false,
+        Some(&pressed_since),
+    );
+    assert!(
+        listed_id(&h, late).is_some(),
+        "the blank ⇧⌘-click is listed"
+    );
+    assert_eq!(
+        h.active(&window),
+        opener,
+        "a ⇧⌘-click keeps its keys while its tab waits for an address"
+    );
+    ardia_app::peek_links::note_middle_up(std::time::Instant::now());
+    let middle = open_clicked_link(
+        &h,
+        &opener,
+        "background_tab",
+        "https://a.example/middle",
+        false,
+    );
+    let middle_id = listed_id(&h, middle).expect("the middle-click is listed");
+    assert_eq!(
+        h.active(&window),
+        middle_id,
+        "a middle-click opens in front"
+    );
+    let menu = open_clicked_link(
+        &h,
+        &opener,
+        "background_tab",
+        "https://a.example/menu-after-middle",
+        false,
+    );
+    assert!(listed_id(&h, menu).is_some());
+    assert_eq!(
+        h.active(&window),
+        middle_id,
+        "a context-menu tab right after a middle-click stays behind"
+    );
+    let blank = open_clicked_link(
+        &h,
+        &opener,
+        "foreground_tab",
+        "https://a.example/blank",
+        true,
+    );
+    let blank_id = listed_id(&h, blank).expect("the target=_blank click is listed");
+    assert_eq!(
+        h.active(&window),
+        blank_id,
+        "a noted target=_blank click stays in front"
+    );
+
+    let blocked = format!(
+        "chrome-extension://{}/document-blocked.html?details=x",
+        ardia_app::content_blocker::scripts::EXTENSION_ID
+    );
+    let hidden = open_clicked_link(&h, &opener, "foreground_tab", &blocked, true);
+    assert!(
+        listed_id(&h, hidden).is_some(),
+        "a blocked page still opens"
+    );
+    assert_eq!(h.active(&window), blank_id, "a blocked page stays behind");
+
+    h.app
+        .dispatch_action(Action::OpenWindow {
+            kind: WindowKind::LittleArdia,
+            profile: None,
+            url: Some("https://little.example/".into()),
+            frame: None,
+        })
+        .expect("little ardia");
+    h.pump();
+    let little = h.windows(WindowKind::LittleArdia)[0].clone();
+    let little_page = h.active(&little);
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while h.app.engine_tab(&little_page).is_none() && std::time::Instant::now() < until {
+        h.pump();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    command();
+    let little_link = open_clicked_link(
+        &h,
+        &little_page,
+        "background_tab",
+        "https://little.example/cmd",
+        false,
+    );
+    assert!(listed_id(&h, little_link).is_some());
+    assert_eq!(
+        h.active(&little),
+        little_page,
+        "Little Ardia still opens a ⌘-click behind"
+    );
+
+    let popup = open_clicked_link(&h, &opener, "popup", "https://a.example/popup", false);
+    assert!(listed_id(&h, popup).is_none(), "a pop-up stays a window");
+    assert_eq!(
+        h.active(&window),
+        blank_id,
+        "a pop-up leaves the front tab where it was"
+    );
+}

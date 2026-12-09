@@ -758,6 +758,7 @@
   "keepTopAppsRunning": true,
   "language": "system",
   "launchActions": [],
+  "linksOpenInFront": false,
   "littleArdiaOpensNewTabLinks": true,
   "littleArdiaShortcutFromAnyApp": false,
   "littleArdiaSize": [

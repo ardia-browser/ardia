@@ -136,6 +136,7 @@ pub(crate) struct PendingLink {
     opener_engine: Option<EngineTabId>,
     profile: Option<ProfileId>,
     disposition: String,
+    gesture: LinkGesture,
 }
 
 impl PendingLink {
@@ -203,6 +204,48 @@ fn behind_if_blocked<'a>(disposition: &'a str, url: &str) -> &'a str {
         "background_tab"
     } else {
         disposition
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum LinkGesture {
+    #[default]
+    None,
+    Command,
+    ShiftCommand,
+}
+
+fn link_gesture(
+    mouse: &crate::peek_links::MouseUp,
+    middle_up: Option<std::time::Instant>,
+    now: std::time::Instant,
+) -> LinkGesture {
+    use crate::peek_links::{KEY_COMMAND, KEY_SHIFT};
+    if middle_up
+        .is_some_and(|at| now.saturating_duration_since(at) <= crate::new_tab_links::CLICK_LIFETIME)
+    {
+        return LinkGesture::Command;
+    }
+    match crate::new_tab_links::click_keys(mouse, now, false) {
+        Some(KEY_COMMAND) => LinkGesture::Command,
+        Some(keys) if keys == KEY_SHIFT | KEY_COMMAND => LinkGesture::ShiftCommand,
+        _ => LinkGesture::None,
+    }
+}
+
+fn click_opens_in_front(
+    disposition: &str,
+    enabled: bool,
+    gesture: LinkGesture,
+    blocked: bool,
+) -> &str {
+    if !enabled || blocked {
+        return disposition;
+    }
+    match (disposition, gesture) {
+        ("background_tab", LinkGesture::Command) => "foreground_tab",
+        ("foreground_tab", LinkGesture::ShiftCommand) => "background_tab",
+        _ => disposition,
     }
 }
 
@@ -1931,6 +1974,11 @@ impl AppCoordinator {
             _ => {
                 let opener_engine = opener;
                 let opener = opener.and_then(|opener| self.state_tab(opener));
+                let gesture = if opener.is_some() {
+                    self.take_link_gesture()
+                } else {
+                    LinkGesture::None
+                };
                 if let Some(engine) = opener_engine.filter(|_| {
                     opener.is_some() && crate::link_clicks::waits_for_click(disposition)
                 }) {
@@ -1954,6 +2002,7 @@ impl AppCoordinator {
                         opener_engine,
                         profile: profile.clone(),
                         disposition: disposition.to_owned(),
+                        gesture,
                     };
                     if crate::control_decide::is_gated_url(&info.url) {
                         return self.gate_link_tab_after_click(tab, pending, info, false);
@@ -1996,15 +2045,9 @@ impl AppCoordinator {
                 if routed {
                     return;
                 }
+                let shown = self.link_disposition(&state_window, disposition, &info.url, gesture);
                 let by_page = opener.is_some();
-                match self.list_engine_tab(
-                    &state_window,
-                    profile,
-                    opener,
-                    disposition,
-                    None,
-                    by_page,
-                ) {
+                match self.list_engine_tab(&state_window, profile, opener, shown, None, by_page) {
                     Some(created) => created,
                     None => {
                         log::warn!("{tab} couldn't be listed in {state_window}");
@@ -2061,6 +2104,42 @@ impl AppCoordinator {
                 &pending.disposition,
                 url,
             )
+    }
+
+    fn take_link_gesture(&self) -> LinkGesture {
+        if !self.store.snapshot().settings.links_open_in_front {
+            return LinkGesture::None;
+        }
+        let mut mouse = crate::peek_links::last_mouse_up();
+        mouse.pressed_since |= crate::peek_links::pressed_other_since();
+        let gesture = link_gesture(
+            &mouse,
+            crate::peek_links::last_middle_up(),
+            std::time::Instant::now(),
+        );
+        if gesture != LinkGesture::None {
+            crate::peek_links::spend_mouse_up();
+        }
+        gesture
+    }
+
+    fn link_disposition<'a>(
+        &self,
+        window: &WindowId,
+        disposition: &'a str,
+        url: &str,
+        gesture: LinkGesture,
+    ) -> &'a str {
+        let state = self.store.snapshot();
+        let little = state
+            .window(window.as_str())
+            .is_some_and(|w| w.kind == WindowKind::LittleArdia);
+        click_opens_in_front(
+            disposition,
+            state.settings.links_open_in_front && !little,
+            gesture,
+            crate::content_blocker::is_blocked_page(url),
+        )
     }
 
     fn opens_in_place(
@@ -2353,6 +2432,7 @@ impl AppCoordinator {
             opener,
             profile,
             disposition,
+            gesture,
             ..
         } = pending;
         let placement_opener =
@@ -2371,7 +2451,8 @@ impl AppCoordinator {
             .as_ref()
             .is_some_and(|p| !state.profiles.contains_key(p));
         let disposition = if opener_is_showing {
-            behind_if_blocked(disposition.as_str(), &info.url)
+            let shown = self.link_disposition(window, disposition.as_str(), &info.url, gesture);
+            behind_if_blocked(shown, &info.url)
         } else {
             "background_tab"
         };
@@ -3428,6 +3509,98 @@ mod batch_tests {
         );
         assert_eq!(merged.requested.as_deref(), Some("https://a.example/"));
         assert_eq!(merged.title.as_deref(), Some("crashed"));
+    }
+}
+
+#[cfg(test)]
+mod click_front_tests {
+    use super::{LinkGesture, click_opens_in_front, link_gesture};
+    use crate::peek_links::{KEY_COMMAND, KEY_OPTION, KEY_SHIFT, MouseUp};
+    use std::time::{Duration, Instant};
+
+    fn up(keys: u8, at: Instant) -> MouseUp {
+        MouseUp {
+            at: Some(at),
+            keys,
+            ..MouseUp::default()
+        }
+    }
+
+    #[test]
+    fn only_a_command_or_shift_command_click_swaps_and_never_when_off_or_blocked() {
+        use LinkGesture::{Command, None, ShiftCommand};
+        assert_eq!(
+            click_opens_in_front("background_tab", false, Command, false),
+            "background_tab"
+        );
+        assert_eq!(
+            click_opens_in_front("foreground_tab", false, ShiftCommand, false),
+            "foreground_tab"
+        );
+        assert_eq!(
+            click_opens_in_front("background_tab", true, Command, false),
+            "foreground_tab"
+        );
+        assert_eq!(
+            click_opens_in_front("background_tab", true, None, false),
+            "background_tab"
+        );
+        assert_eq!(
+            click_opens_in_front("background_tab", true, ShiftCommand, false),
+            "background_tab"
+        );
+        assert_eq!(
+            click_opens_in_front("foreground_tab", true, ShiftCommand, false),
+            "background_tab"
+        );
+        assert_eq!(
+            click_opens_in_front("foreground_tab", true, Command, false),
+            "foreground_tab"
+        );
+        assert_eq!(
+            click_opens_in_front("foreground_tab", true, None, false),
+            "foreground_tab"
+        );
+        assert_eq!(click_opens_in_front("popup", true, Command, false), "popup");
+        assert_eq!(
+            click_opens_in_front("new_window", true, ShiftCommand, false),
+            "new_window"
+        );
+        assert_eq!(
+            click_opens_in_front("background_tab", true, Command, true),
+            "background_tab"
+        );
+    }
+
+    #[test]
+    fn the_gesture_is_read_from_the_last_fresh_mouse_up() {
+        let now = Instant::now();
+        let gesture = |mouse: MouseUp, middle: Option<Instant>| link_gesture(&mouse, middle, now);
+        assert_eq!(gesture(up(KEY_COMMAND, now), None), LinkGesture::Command);
+        assert_eq!(
+            gesture(up(KEY_SHIFT | KEY_COMMAND, now), None),
+            LinkGesture::ShiftCommand
+        );
+        assert_eq!(gesture(up(0, now), None), LinkGesture::None);
+        assert_eq!(gesture(up(KEY_SHIFT, now), None), LinkGesture::None);
+        assert_eq!(
+            gesture(up(KEY_OPTION | KEY_COMMAND, now), None),
+            LinkGesture::None
+        );
+        assert_eq!(gesture(MouseUp::default(), None), LinkGesture::None);
+        let stale = now - Duration::from_secs(3);
+        assert_eq!(gesture(up(KEY_COMMAND, stale), None), LinkGesture::None);
+        let pressed = MouseUp {
+            pressed_since: true,
+            ..up(KEY_SHIFT | KEY_COMMAND, now)
+        };
+        assert_eq!(gesture(pressed, None), LinkGesture::None);
+        assert_eq!(gesture(up(0, now), Some(now)), LinkGesture::Command);
+        assert_eq!(
+            gesture(up(KEY_SHIFT | KEY_COMMAND, now), Some(now)),
+            LinkGesture::Command
+        );
+        assert_eq!(gesture(MouseUp::default(), Some(stale)), LinkGesture::None);
     }
 }
 

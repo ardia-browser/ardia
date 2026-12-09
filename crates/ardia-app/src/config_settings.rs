@@ -55,6 +55,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("peekLinksToOtherSites", "must be true or false"),
     ("newTabLinksOpenIn", "must be tab, peek or littleArdia"),
     ("popupsOpenAsTabs", "must be true or false"),
+    ("linksOpenInFront", "must be true or false"),
     ("peekButtons", "must be top, left or right"),
     ("splitLinkModifier", "must be altShift or alt"),
     ("autoGroupMeetingTabs", "must be true or false"),

@@ -602,6 +602,25 @@ fn a_main_frame_that_yields_nothing_answers_failed_and_keeps_the_last_challenge(
 }
 
 #[test]
+fn a_challenge_probed_before_anyone_subscribed_is_announced_to_the_first_subscriber() {
+    let mut rig = Rig::new();
+    let tab = rig.open("https://early.example/");
+    rig.page.lock().main = facts(
+        "https://early.example/",
+        widget("hcaptcha", "checkbox", "https://early.example/"),
+        json!([]),
+    );
+    assert_eq!(rig.challenge(&tab)["present"], true);
+    rig.result(
+        "tabs.hold",
+        json!({ "session": "agent", "tabs": [tab.as_str()], "untilDisconnect": true }),
+    );
+    rig.result("subscribe", json!({ "events": ["challenge.shown"] }));
+    let shown = rig.wait_for_event("challenge.shown", Duration::from_secs(8));
+    assert_eq!(shown["data"]["provider"], "hcaptcha", "{shown}");
+}
+
+#[test]
 fn an_explicit_probe_forgets_closed_tabs_without_a_subscription() {
     let mut rig = Rig::new();
     let closing = rig.open("https://closing.example/");

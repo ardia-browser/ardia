@@ -883,7 +883,14 @@ pub fn watch(c: &AppCoordinator) {
     if !watching_wanted() {
         return;
     }
-    if with_book(|book| std::mem::replace(&mut book.watching, true)) {
+    let running = with_book(|book| {
+        let running = std::mem::replace(&mut book.watching, true);
+        if !running {
+            book.open.clear();
+        }
+        running
+    });
+    if running {
         return;
     }
     let weak = c.weak();

@@ -678,7 +678,8 @@ The last answer rides on `tabs.get` and `tabs.list` as `challenge: {provider, ki
 probe, after one that found nothing, and after the tab's next document commits). `subscribe` takes
 `challenge.shown` and `challenge.cleared` (`{windowId, tabId, profile, url, title, provider, kind, state}`, URLs
 redacted like other tab events, with null `provider`, `kind` and `state` on a `cleared` for a challenge that went away, named only so `"*"` doesn't start the looking below): `shown` once when an open
-challenge appears on a tab, `cleared` once when it is solved or gone, never again for the same one. A read that
+challenge appears on a tab, `cleared` once when it is solved or gone, never again for the same one; a challenge
+already open when the first subscriber arrives is announced on the first look. A read that
 couldn't see the main frame answers `failed` and leaves the last challenge as it was. While a connection subscribes
 to either, Ardia looks every 2 s at the
 tabs held with `tabs.hold` and the tabs with a `devtools.attach` session (skipping any tab whose handoff card is still

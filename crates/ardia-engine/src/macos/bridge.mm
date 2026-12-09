@@ -1714,7 +1714,7 @@ static void EmitTitle(ArdiaCoreTab *tab, NSString *event) {
 
 - (void)tab:(ArdiaCoreTab *)tab requestsActivation:(NSString *)reason {
   BOOL fromOtherApp = NO;
-  const BOOL backToTab = ardia_pip::TabRequestedActivationFor(tab, &fromOtherApp);
+  const BOOL backToTab = ardia_pip::TabRequestedActivationFor(tab, [reason isEqualToString:@"pictureInPicture"], &fromOtherApp);
   Emit(@{@"event" : @"activation", @"tab" : @(TabIdent(tab)), @"reason" : backToTab ? @"pictureInPicture" : reason ?: @"", @"fromOtherApp" : @(backToTab && fromOtherApp)});
 }
 

@@ -137,8 +137,10 @@ fn refresh_local_state(cache: &mut ShimsCache, chromium_dir: &Path, same_dirs: b
                 cache.shim_profiles = profiles;
                 cache.local_state_modified = modified;
             }
-            Err(_) => {
-                cache.shim_profiles.clear();
+            Err(problem) => {
+                if !same_dirs || problem.kind() == std::io::ErrorKind::NotFound {
+                    cache.shim_profiles.clear();
+                }
                 cache.local_state_modified = None;
             }
         }
@@ -545,6 +547,42 @@ mod tests {
                 .map(|app| app.name)
                 .as_deref(),
             Some("Fresh")
+        );
+        let local_state = chromium.join("Local State");
+        std::fs::write(&local_state, "{broken").unwrap();
+        let bumped = SystemTime::now() + Duration::from_secs(5);
+        std::fs::File::options()
+            .write(true)
+            .open(&local_state)
+            .unwrap()
+            .set_modified(bumped)
+            .unwrap();
+        let later = Instant::now() + SHIMS_RECHECK_AFTER + Duration::from_secs(5);
+        assert!(
+            installed_app_matching(
+                &for_profile("Default"),
+                "https://www.youtube.com/watch?v=1",
+                later
+            )
+            .is_none(),
+            "a failed Local State read keeps the last confirmed profile membership"
+        );
+        std::fs::write(
+            &local_state,
+            r#"{"app_shims":{"ytapp":{"installed_profiles":["Default","Profile work"]}}}"#,
+        )
+        .unwrap();
+        let recovered = later + SHIMS_RECHECK_AFTER + Duration::from_secs(5);
+        assert_eq!(
+            installed_app_matching(
+                &for_profile("Default"),
+                "https://www.youtube.com/watch?v=1",
+                recovered
+            )
+            .map(|app| app.name)
+            .as_deref(),
+            Some("YouTube"),
+            "a failed Local State read stays retryable once the file recovers"
         );
         clear_injected_shims();
     }

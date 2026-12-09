@@ -2316,6 +2316,7 @@ NSDictionary<NSString *, EngineOp> *EngineOps() {
       @"videoUpscalingState" : ^id(ArdiaCoreEngine *, NSDictionary *) { return [E videoUpscalingState] ?: @{}; },
       @"desktopCaptureAudio" : ^id(ArdiaCoreEngine *, NSDictionary *) { return [E desktopCaptureAudio] ?: @{}; },
       @"pagesPickDisplayMedia" : ^id(ArdiaCoreEngine *, NSDictionary *) { return @([E pagesPickDisplayMedia]); },
+      @"nativeDisplayPicker" : ^id(ArdiaCoreEngine *, NSDictionary *) { return @([E nativeDisplayPicker]); },
       @"isTracing" : ^id(ArdiaCoreEngine *, NSDictionary *) { return @([E isTracing]); },
       @"holdTabsForCli" : ^id(ArdiaCoreEngine *, NSDictionary *a) {
         NSMutableArray<ArdiaCoreTab *> *tabs = [NSMutableArray array];
@@ -3070,6 +3071,9 @@ extern "C" ArdiaBridgeStatus ardia_bridge_engine_async(const char *json, uint64_
                }];
     } else if ([op isEqualToString:@"beginTracing"]) {
       [EngineClass() beginTracing:^(BOOL started) { [done finish:@{@"started" : @(started)}]; }];
+    } else if ([op isEqualToString:@"pickNativeDisplaySource"]) {
+      [EngineClass() pickNativeDisplaySource:Flag(args, @"window")
+                                  completion:^(NSString *source) { [done finish:@{@"source" : source ?: NSNull.null}]; }];
     } else if ([op isEqualToString:@"endTracing"]) {
       [EngineClass() endTracing:Flag(args, @"keep")
                      completion:^(NSString *path) { [done finish:@{@"path" : path ?: NSNull.null}]; }];

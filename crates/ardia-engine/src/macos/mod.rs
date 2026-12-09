@@ -962,6 +962,13 @@ impl BrowserEngine for MacEngine {
         })
     }
 
+    fn pick_native_display_source(&self, window: bool) -> Reply<Option<String>> {
+        self.engine_async(
+            &json!({ "op": "pickNativeDisplaySource", "window": window }),
+            |c| field(&payload(c)?, "source"),
+        )
+    }
+
     fn default_profile(&self) -> EngineResult<EngineProfileId> {
         let value = self.engine_call(&json!({ "op": "defaultProfile" }))?;
         value

@@ -371,6 +371,7 @@ pub enum EngineQuery {
     VideoUpscalingState,
     DesktopCaptureAudio,
     PagesPickDisplayMedia,
+    NativeDisplayPicker,
     IsTracing,
     TestExternalLaunches,
     TestChooserEvents,

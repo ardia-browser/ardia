@@ -29,6 +29,8 @@ pub const LIST_MAX_HEIGHT: f32 = 360.0;
 pub const SHARE_BAR_HEIGHT: f32 = 38.0;
 pub const SHARE_BAR_SLIDE_MS: f32 = 150.0;
 pub const TAB_PREFIX: &str = "tab:";
+pub const NATIVE_WINDOW_PICK: &str = "window:pick";
+pub const NATIVE_SCREEN_PICK: &str = "screen:pick";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SourceKind {
@@ -483,7 +485,8 @@ pub fn share_picker(c: &Chrome, tab: &TabId) -> Option<AnyElement> {
     let (segment, picked, audio_state) = with_picker(tab, &request.id, |s| {
         (s.segment, s.picked.clone(), s.audio.clone())
     });
-    let allowed = segment == Segment::Tabs || c.host.screen_recording_allowed();
+    let native = segment != Segment::Tabs && c.host.native_display_picker(tab);
+    let allowed = segment == Segment::Tabs || native || c.host.screen_recording_allowed();
     if !allowed
         && MISSING_NOTED
             .with(|noted| noted.replace(Some(request.id.clone())))
@@ -492,12 +495,27 @@ pub fn share_picker(c: &Chrome, tab: &TabId) -> Option<AnyElement> {
     {
         ardia_telemetry::counts::count("share_picker_screen_recording_missing");
     }
-    let sources = if allowed && segment != Segment::Tabs {
+    let sources = if allowed && segment != Segment::Tabs && !native {
         c.host.display_sources()
     } else {
         Vec::new()
     };
     let cards: Vec<Card> = match segment {
+        Segment::Windows | Segment::Screen if native => {
+            let (id, title, kind) = if segment == Segment::Windows {
+                (NATIVE_WINDOW_PICK, "Choose a Window…", SourceKind::Window)
+            } else {
+                (NATIVE_SCREEN_PICK, "Choose a Screen…", SourceKind::Screen)
+            };
+            vec![Card {
+                id: id.into(),
+                title: title.into(),
+                tab: None,
+                badge: None,
+                kind,
+                pid: None,
+            }]
+        }
         Segment::Tabs => shareable_tabs(c, tab)
             .into_iter()
             .map(|t| Card {
@@ -563,7 +581,7 @@ pub fn share_picker(c: &Chrome, tab: &TabId) -> Option<AnyElement> {
         audio_offered(Some(k), request.audio.as_ref())
             && audio_state.get(&k).copied().unwrap_or(false)
     });
-    let thumbs = if segment != Segment::Tabs && allowed {
+    let thumbs = if segment != Segment::Tabs && allowed && !native {
         let ids: Vec<String> = cards.iter().map(|card| card.id.clone()).collect();
         c.host.display_thumbnails(&ids, THUMB_WIDTH, &request.id)
     } else {

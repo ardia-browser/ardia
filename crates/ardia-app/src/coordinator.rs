@@ -5673,6 +5673,10 @@ impl UiHost for AppCoordinator {
         crate::screen_capture::screen_recording_allowed()
     }
 
+    fn native_display_picker(&self, tab_id: &TabId) -> bool {
+        AppCoordinator::native_display_picker(self, tab_id)
+    }
+
     fn display_thumbnails(
         &self,
         ids: &[String],

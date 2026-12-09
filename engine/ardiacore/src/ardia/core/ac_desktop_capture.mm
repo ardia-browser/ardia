@@ -2,9 +2,15 @@
 
 #include "ardia/core/ac_desktop_capture.h"
 
+#include "base/functional/callback_helpers.h"
 #include "base/logging.h"
+#include "base/memory/ref_counted.h"
+#include "base/task/bind_post_task.h"
 #include "base/time/time.h"
 #include "chrome/browser/media/webrtc/desktop_media_picker_controller.h"
+#include "chrome/browser/media/webrtc/system_media_capture_permissions_mac.h"
+#include "content/public/browser/browser_thread.h"
+#include "content/public/browser/desktop_capture.h"
 #include "content/public/browser/desktop_media_id.h"
 #include "content/public/browser/desktop_streams_registry.h"
 #include "content/public/browser/media_stream_request.h"
@@ -111,6 +117,57 @@ bool IsDesktopCaptureSystemAudioSupported() {
 
 bool IsDesktopCaptureApplicationAudioSupported() {
   return media::IsApplicationLoopbackCaptureSupported();
+}
+
+bool IsNativeDisplayPickerAvailable() {
+  return !system_media_permissions::ScreenCaptureNeedsSystemLevelPermissions();
+}
+
+void PickNativeDisplaySource(bool window, base::OnceCallback<void(std::string)> done) {
+  const content::DesktopMediaID::Type type =
+      window ? content::DesktopMediaID::TYPE_WINDOW : content::DesktopMediaID::TYPE_SCREEN;
+  if (!IsNativeDisplayPickerAvailable()) {
+    std::move(done).Run(std::string());
+    return;
+  }
+  auto session = base::MakeRefCounted<base::RefCountedData<content::DesktopMediaID::Id>>(
+      content::DesktopMediaID::kNullId);
+  auto [picked, unpicked] = base::SplitOnceCallback(std::move(done));
+  auto unpicked_once = base::BindOnce(
+      [](content::DesktopMediaID::Type type,
+         scoped_refptr<base::RefCountedData<content::DesktopMediaID::Id>> session,
+         base::OnceCallback<void(std::string)> done) {
+        if (session->data != content::DesktopMediaID::kNullId) {
+          content::GetIOThreadTaskRunner({})->PostTask(
+              FROM_HERE, base::BindOnce(&content::desktop_capture::CloseNativeScreenCapturePicker,
+                                        content::DesktopMediaID(type, session->data)));
+        }
+        std::move(done).Run(std::string());
+      },
+      type, session, std::move(unpicked));
+  auto [cancelled, failed] = base::SplitOnceCallback(std::move(unpicked_once));
+  auto ui = content::GetUIThreadTaskRunner({});
+  content::GetIOThreadTaskRunner({})->PostTask(
+      FROM_HERE,
+      base::BindOnce(
+          &content::desktop_capture::OpenNativeScreenCapturePicker, type,
+          base::BindPostTask(
+              ui, base::BindOnce(
+                      [](scoped_refptr<base::RefCountedData<content::DesktopMediaID::Id>> session,
+                         content::DesktopMediaID::Id id) { session->data = id; },
+                      session)),
+          base::BindPostTask(
+              ui, base::BindOnce(
+                      [](content::DesktopMediaID::Type type,
+                         base::OnceCallback<void(std::string)> done,
+                         webrtc::DesktopCapturer::Source source) {
+                        content::DesktopMediaID picked(type, source.id);
+                        picked.id_type = content::DesktopMediaID::IdType::kNativePickerSession;
+                        std::move(done).Run(picked.ToString());
+                      },
+                      type, std::move(picked))),
+          base::BindPostTask(ui, std::move(cancelled)),
+          base::BindPostTask(ui, std::move(failed))));
 }
 
 void AllowDesktopCapture(content::WebContents* contents,

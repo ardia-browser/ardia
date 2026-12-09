@@ -52,6 +52,15 @@ pub fn audio_offer(message: &Value, support: &Value) -> Option<AudioOffer> {
     })
 }
 
+fn native_pick(source: &str) -> Option<bool> {
+    use ardia_ui::media::share::{NATIVE_SCREEN_PICK, NATIVE_WINDOW_PICK};
+    match source {
+        NATIVE_WINDOW_PICK => Some(true),
+        NATIVE_SCREEN_PICK => Some(false),
+        _ => None,
+    }
+}
+
 pub fn audio_for(offer: Option<&AudioOffer>, source: &str) -> Option<String> {
     let offer = offer?;
     if source.starts_with("screen:") {
@@ -332,6 +341,52 @@ impl AppCoordinator {
         let source = source
             .filter(|s| !s.is_empty())
             .filter(|s| crate::screen_capture::may_capture(s));
+        if let Some(window) = source.as_deref().and_then(native_pick) {
+            self.pick_natively(tab.clone(), request, window, share_audio);
+            return;
+        }
+        self.answer_with(tab, request, source, share_audio);
+    }
+
+    pub(crate) fn native_display_picker(&self, tab: &TabId) -> bool {
+        let webkit = self
+            .bridge
+            .lock()
+            .share
+            .requests
+            .get(tab)
+            .is_some_and(|p| p.webkit);
+        !webkit
+            && self
+                .engine()
+                .and_then(|engine| engine.query(EngineQuery::NativeDisplayPicker).ok())
+                .and_then(|value| value.as_bool())
+                .unwrap_or(false)
+    }
+
+    fn pick_natively(&self, tab: TabId, request: Pending, window: bool, share_audio: bool) {
+        let Some(engine) = self.engine().filter(|_| !request.webkit) else {
+            self.answer_with(&tab, request, None, false);
+            return;
+        };
+        let reply = engine.pick_native_display_source(window);
+        self.signal.emit(HostTopics::PAGE);
+        let me = self.weak();
+        self.spawn(async move {
+            let picked = reply.await.ok().flatten();
+            if let Some(me) = me.upgrade() {
+                me.answer_with(&tab, request, picked, share_audio);
+            }
+        });
+    }
+
+    fn answer_with(
+        &self,
+        tab: &TabId,
+        request: Pending,
+        source: Option<String>,
+        share_audio: bool,
+    ) {
         let audio = source
             .as_deref()
             .filter(|_| share_audio)
@@ -532,5 +587,22 @@ mod tests {
             Some("tab")
         );
         assert_eq!(audio_for(None, "screen:1:0"), None);
+        assert_eq!(
+            audio_for(Some(&offer), ardia_ui::media::share::NATIVE_SCREEN_PICK).as_deref(),
+            Some("system")
+        );
+        assert_eq!(
+            audio_for(Some(&offer), "window:7:0:s").as_deref(),
+            Some("system")
+        );
+        assert_eq!(
+            native_pick(ardia_ui::media::share::NATIVE_WINDOW_PICK),
+            Some(true)
+        );
+        assert_eq!(
+            native_pick(ardia_ui::media::share::NATIVE_SCREEN_PICK),
+            Some(false)
+        );
+        assert_eq!(native_pick("screen:1:0"), None);
     }
 }

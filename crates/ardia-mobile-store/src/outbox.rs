@@ -1,0 +1,344 @@
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use serde::{Deserialize, Serialize};
+
+use ardia_omnibox::safety::{UrlSource, clean_title, is_clean_id, validate_external_url};
+
+use crate::error::{StoreError, StoreResult};
+
+pub const OUTBOX_DIR: &str = "Outbox";
+pub const SET_ASIDE_DIR: &str = "SetAside";
+pub const OUTBOX_VERSION: u32 = 1;
+pub const LONGEST_ITEM: u64 = 64 * 1024;
+pub const MOST_ITEMS: usize = 100;
+pub const ITEM_LIFETIME_MS: i64 = 7 * 24 * 3_600_000;
+const STALE_TEMP_MS: i64 = 3_600_000;
+const FUTURE_SLACK_MS: i64 = 24 * 3_600_000;
+const TEMP_PREFIX: &str = ".tmp-";
+const EXTENSION: &str = ".json";
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum OutboxAction {
+    #[serde(rename_all = "camelCase")]
+    Open { url: String },
+    #[serde(rename_all = "camelCase")]
+    AddTab {
+        url: String,
+        title: String,
+        space_id: Option<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    SendToMac {
+        url: String,
+        title: String,
+        device_id: String,
+        space_id: Option<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    SaveBookmark {
+        url: String,
+        title: String,
+        space_id: Option<String>,
+    },
+}
+
+impl OutboxAction {
+    fn url(&self) -> &str {
+        match self {
+            Self::Open { url }
+            | Self::AddTab { url, .. }
+            | Self::SendToMac { url, .. }
+            | Self::SaveBookmark { url, .. } => url,
+        }
+    }
+
+    fn validated(self) -> Option<Self> {
+        let url = validate_external_url(self.url(), UrlSource::Outbox)
+            .ok()?
+            .url;
+        let space = |space: Option<String>| -> Option<Option<String>> {
+            match space {
+                Some(id) if !is_clean_id(&id) => None,
+                other => Some(other),
+            }
+        };
+        Some(match self {
+            Self::Open { .. } => Self::Open { url },
+            Self::AddTab {
+                title, space_id, ..
+            } => Self::AddTab {
+                url,
+                title: clean_title(&title),
+                space_id: space(space_id)?,
+            },
+            Self::SendToMac {
+                title,
+                device_id,
+                space_id,
+                ..
+            } => {
+                if !is_clean_id(&device_id) {
+                    return None;
+                }
+                Self::SendToMac {
+                    url,
+                    title: clean_title(&title),
+                    device_id,
+                    space_id: space(space_id)?,
+                }
+            }
+            Self::SaveBookmark {
+                title, space_id, ..
+            } => Self::SaveBookmark {
+                url,
+                title: clean_title(&title),
+                space_id: space(space_id)?,
+            },
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Envelope {
+    v: u32,
+    id: String,
+    created_ms: i64,
+    #[serde(flatten)]
+    action: OutboxAction,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OutboxItem {
+    pub id: String,
+    pub created_ms: i64,
+    pub action: OutboxAction,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Drained {
+    pub items: Vec<OutboxItem>,
+    pub set_aside: u32,
+    pub expired: u32,
+}
+
+#[must_use]
+pub fn outbox_dir(app_group_dir: &Path) -> PathBuf {
+    app_group_dir.join(OUTBOX_DIR)
+}
+
+fn is_item_id(stem: &str) -> bool {
+    let Some((millis, uuid)) = stem.split_once('-') else {
+        return false;
+    };
+    millis.len() == 13
+        && millis.bytes().all(|b| b.is_ascii_digit())
+        && uuid::Uuid::parse_str(uuid).is_ok_and(|u| u.hyphenated().to_string() == uuid)
+}
+
+fn item_id(created_ms: i64) -> String {
+    format!(
+        "{:013}-{}",
+        created_ms.clamp(0, 9_999_999_999_999),
+        uuid::Uuid::new_v4().hyphenated()
+    )
+}
+
+fn sync_dir(dir: &Path) {
+    if let Ok(handle) = File::open(dir) {
+        let _ = handle.sync_all();
+    }
+}
+
+pub fn enqueue(app_group_dir: &Path, action: OutboxAction, now_ms: i64) -> StoreResult<String> {
+    let action = action
+        .validated()
+        .ok_or(StoreError::Invalid("outbox item"))?;
+    let dir = outbox_dir(app_group_dir);
+    fs::create_dir_all(&dir)?;
+    let waiting = fs::read_dir(&dir)?
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .is_some_and(|n| n.ends_with(EXTENSION) && !n.starts_with('.'))
+        })
+        .count();
+    if waiting >= MOST_ITEMS {
+        return Err(StoreError::TooLarge {
+            field: "outbox",
+            limit: u64::try_from(MOST_ITEMS).unwrap_or(u64::MAX),
+        });
+    }
+    let id = item_id(now_ms);
+    let envelope = Envelope {
+        v: OUTBOX_VERSION,
+        id: id.clone(),
+        created_ms: now_ms,
+        action,
+    };
+    let bytes = serde_json::to_vec(&envelope).map_err(|_| StoreError::Invalid("outbox item"))?;
+    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > LONGEST_ITEM {
+        return Err(StoreError::TooLarge {
+            field: "outbox item",
+            limit: LONGEST_ITEM,
+        });
+    }
+    let temp = dir.join(format!("{TEMP_PREFIX}{id}{EXTENSION}"));
+    let written = (|| -> StoreResult<()> {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        fs::rename(&temp, dir.join(format!("{id}{EXTENSION}")))?;
+        Ok(())
+    })();
+    if written.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    written?;
+    sync_dir(&dir);
+    Ok(id)
+}
+
+fn set_aside(dir: &Path, path: &Path, name: &str) {
+    let aside = dir.join(SET_ASIDE_DIR);
+    if fs::create_dir_all(&aside).is_ok() && fs::rename(path, aside.join(name)).is_ok() {
+        return;
+    }
+    let _ = fs::remove_file(path);
+}
+
+enum Verdict {
+    Keep(OutboxItem),
+    SetAside,
+    Expired,
+}
+
+fn judge(path: &Path, stem: &str, now_ms: i64) -> Verdict {
+    let Ok(file) = File::open(path) else {
+        return Verdict::SetAside;
+    };
+    let mut bytes = Vec::new();
+    if file
+        .take(LONGEST_ITEM.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .is_err()
+        || u64::try_from(bytes.len()).unwrap_or(u64::MAX) > LONGEST_ITEM
+    {
+        return Verdict::SetAside;
+    }
+    let Ok(envelope) = serde_json::from_slice::<Envelope>(&bytes) else {
+        return Verdict::SetAside;
+    };
+    if envelope.v != OUTBOX_VERSION || envelope.id != stem {
+        return Verdict::SetAside;
+    }
+    if envelope.created_ms > now_ms.saturating_add(FUTURE_SLACK_MS)
+        || now_ms.saturating_sub(envelope.created_ms) > ITEM_LIFETIME_MS
+    {
+        return Verdict::Expired;
+    }
+    match envelope.action.validated() {
+        Some(action) => Verdict::Keep(OutboxItem {
+            id: envelope.id,
+            created_ms: envelope.created_ms,
+            action,
+        }),
+        None => Verdict::SetAside,
+    }
+}
+
+fn modified_ms(path: &Path) -> Option<i64> {
+    let modified = fs::metadata(path).ok()?.modified().ok()?;
+    let since = modified.duration_since(std::time::UNIX_EPOCH).ok()?;
+    i64::try_from(since.as_millis()).ok()
+}
+
+pub fn read_pending(app_group_dir: &Path, now_ms: i64) -> StoreResult<Drained> {
+    let dir = outbox_dir(app_group_dir);
+    let entries = match fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Drained::default()),
+        Err(error) => return Err(error.into()),
+    };
+    let mut names: Vec<String> = entries
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_ok_and(|t| t.is_file()))
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .collect();
+    names.sort();
+    let mut drained = Drained::default();
+    for name in names {
+        let path = dir.join(&name);
+        if name.starts_with(TEMP_PREFIX) {
+            if modified_ms(&path).is_none_or(|at| now_ms.saturating_sub(at) > STALE_TEMP_MS) {
+                let _ = fs::remove_file(&path);
+            }
+            continue;
+        }
+        let Some(stem) = name.strip_suffix(EXTENSION).filter(|stem| is_item_id(stem)) else {
+            set_aside(&dir, &path, &name);
+            drained.set_aside = drained.set_aside.saturating_add(1);
+            continue;
+        };
+        if drained.items.len() >= MOST_ITEMS {
+            break;
+        }
+        match judge(&path, stem, now_ms) {
+            Verdict::Keep(item) => drained.items.push(item),
+            Verdict::SetAside => {
+                set_aside(&dir, &path, &name);
+                drained.set_aside = drained.set_aside.saturating_add(1);
+            }
+            Verdict::Expired => {
+                let _ = fs::remove_file(&path);
+                drained.expired = drained.expired.saturating_add(1);
+            }
+        }
+    }
+    Ok(drained)
+}
+
+pub fn finish(app_group_dir: &Path, id: &str) -> StoreResult<()> {
+    if !is_item_id(id) {
+        return Err(StoreError::Invalid("outbox id"));
+    }
+    let dir = outbox_dir(app_group_dir);
+    match fs::remove_file(dir.join(format!("{id}{EXTENSION}"))) {
+        Ok(()) => {
+            sync_dir(&dir);
+            Ok(())
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
+
+pub fn was_applied(conn: &Connection, id: &str) -> StoreResult<bool> {
+    Ok(conn
+        .query_row(
+            "SELECT 1 FROM outbox_applied WHERE id = ?1",
+            params![id],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
+}
+
+pub fn mark_applied(tx: &Transaction<'_>, id: &str, now_ms: i64) -> StoreResult<()> {
+    tx.prepare_cached("INSERT OR IGNORE INTO outbox_applied (id, applied_ms) VALUES (?1, ?2)")?
+        .execute(params![id, now_ms])?;
+    tx.prepare_cached("DELETE FROM outbox_applied WHERE applied_ms < ?1")?
+        .execute(params![
+            now_ms.saturating_sub(ITEM_LIFETIME_MS.saturating_mul(2))
+        ])?;
+    Ok(())
+}

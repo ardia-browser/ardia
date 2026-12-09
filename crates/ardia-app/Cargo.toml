@@ -86,6 +86,7 @@ attached-harness = ["gpui_platform/x11"]
 
 [dev-dependencies]
 tempfile = "3"
+ardia-mobile-sync = { path = "../ardia-mobile-sync" }
 ed25519-dalek = { version = "2", default-features = false }
 proptest = "1"
 ardia-state = { workspace = true, features = ["test-hooks"] }

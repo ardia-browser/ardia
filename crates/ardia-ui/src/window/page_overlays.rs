@@ -1061,18 +1061,33 @@ impl PaneOverlays {
         &self,
         c: &Chrome,
         page: Rect,
+        window: &str,
         tab: &TabId,
         overlay: &PageOverlay,
         now: Instant,
     ) -> Vec<AnyElement> {
         let mut out = Vec::new();
-        if let Some(text) = self.status.text.as_ref() {
-            out.push(status_bubble(
-                c,
-                page,
-                text,
-                self.status.at_top,
-                self.status.opacity(now),
+        if self.status.text.is_some()
+            || crate::chrome_slots::active(crate::chrome_slots::SlotId::ContentStatusBar)
+        {
+            out.push(crate::chrome_slots::compose(
+                crate::chrome_slots::SlotId::ContentStatusBar,
+                window,
+                Some(tab.as_str()),
+                || {
+                    self.status.text.as_ref().map_or_else(
+                        || div().into_any_element(),
+                        |text| {
+                            status_bubble(
+                                c,
+                                page,
+                                text,
+                                self.status.at_top,
+                                self.status.opacity(now),
+                            )
+                        },
+                    )
+                },
             ));
         }
         if overlay.crashed {

@@ -97,7 +97,10 @@ impl SlotId {
     }
 
     pub const fn layered(self) -> bool {
-        matches!(self, SlotId::WindowRoot | SlotId::ContentOverlay)
+        matches!(
+            self,
+            SlotId::WindowRoot | SlotId::ContentOverlay | SlotId::ContentStatusBar
+        )
     }
 
     pub const fn dock(edge: DockEdge) -> SlotId {

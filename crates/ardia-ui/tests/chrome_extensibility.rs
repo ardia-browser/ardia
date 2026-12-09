@@ -3039,3 +3039,103 @@ fn a_footer_view_cannot_paint_outside_the_footer_while_the_profile_name_still_ca
     cx.update(|cx| assert!(mount.dispose(cx)));
     opened.settle(cx);
 }
+
+fn hide_link_status(cx: &mut TestAppContext) -> chrome_slots::SlotHandle {
+    cx.update(|cx| {
+        chrome_slots::register(
+            Contribution::new(
+                "hide-link-status",
+                SlotId::ContentStatusBar,
+                Composition::Replace,
+                |_, _| {
+                    div()
+                        .debug_selector(|| "plugin-status-replacement".to_owned())
+                        .absolute()
+                        .left(px(12.0))
+                        .bottom(px(12.0))
+                        .size(px(6.0))
+                        .into_any_element()
+                },
+            ),
+            cx,
+        )
+    })
+}
+
+fn show_link_status(opened: &Opened, tab: TabId) {
+    opened.host.set_page_overlay(
+        tab,
+        ardia_ui::window::page_overlays::PageOverlay {
+            status: Some("https://example.com/linked-page".into()),
+            ..Default::default()
+        },
+    );
+}
+
+#[gpui::test]
+fn a_content_status_bar_replacement_hides_the_link_status_until_unmounted(
+    cx: &mut TestAppContext,
+) {
+    let opened = Opened::open(cx, |_| {});
+    let first = opened.active();
+    show_link_status(&opened, first);
+    opened.settle(cx);
+    assert!(
+        opened.bounds(cx, "status-bubble").is_some(),
+        "stock chrome shows the hovered link"
+    );
+
+    let mount = hide_link_status(cx);
+    opened.settle(cx);
+    assert!(
+        opened.bounds(cx, "plugin-status-replacement").is_some(),
+        "the replacement renders"
+    );
+    assert!(
+        opened.bounds(cx, "status-bubble").is_none(),
+        "the replacement can leave the stock link status out"
+    );
+
+    cx.update(|cx| assert!(mount.dispose(cx)));
+    opened.settle(cx);
+    assert!(opened.bounds(cx, "plugin-status-replacement").is_none());
+    assert!(
+        opened.bounds(cx, "status-bubble").is_some(),
+        "stock chrome returns when the contribution unmounts"
+    );
+}
+
+#[gpui::test]
+fn a_content_status_bar_replacement_respects_private_window_access(cx: &mut TestAppContext) {
+    let opened = Opened::open_kind(cx, WindowKind::Incognito, |_| {});
+    let first = opened.active();
+    show_link_status(&opened, first);
+    opened.settle(cx);
+    assert!(opened.bounds(cx, "status-bubble").is_some());
+
+    let mount = hide_link_status(cx);
+    opened.settle(cx);
+    assert!(
+        opened.bounds(cx, "plugin-status-replacement").is_none(),
+        "private windows do not run the replacement by default"
+    );
+    assert!(
+        opened.bounds(cx, "status-bubble").is_some(),
+        "stock chrome remains while the replacement is blocked"
+    );
+
+    cx.update(|cx| {
+        assert!(chrome_slots::allow_private_windows(
+            "hide-link-status",
+            true,
+            cx
+        ));
+    });
+    opened.settle(cx);
+    assert!(opened.bounds(cx, "plugin-status-replacement").is_some());
+    assert!(opened.bounds(cx, "status-bubble").is_none());
+
+    cx.update(|cx| assert!(mount.dispose(cx)));
+    opened.settle(cx);
+    assert!(opened.bounds(cx, "status-bubble").is_some());
+}

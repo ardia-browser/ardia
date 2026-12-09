@@ -1,0 +1,100 @@
+import ArdiaDesign
+import ArdiaShell
+import SwiftUI
+
+struct StartBarActions {
+  var leading: () -> Void
+  var plus: () -> Void
+  var menu: (StartPlusMenuItem) -> Void
+  var settings: () -> Void
+}
+
+struct StartBar: View {
+  let leading: StartLeading
+  let plusWidth: CGFloat
+  let gap: CGFloat
+  let incognito: Bool
+  let searching: Bool
+  let hidesPlusGlass: Bool
+  let actions: StartBarActions
+
+  @Environment(\.searchMorphNamespace) private var morph
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  private var glyphFade: Animation {
+    reduceMotion ? Motion.reducedLongFade : Motion.startContentHide.animation
+  }
+
+  var body: some View {
+    GlassEffectContainer(spacing: GlassTokens.barMergeSpacing) {
+      HStack(spacing: gap) {
+        Button(leading.title, systemImage: leading.symbol, action: actions.leading)
+          .frame(width: BarInsets.control, height: BarInsets.control)
+          .contentShape(.circle)
+          .materializedGlass(!searching, .regular.interactive(), in: .circle)
+        plus
+        Button("Settings", systemImage: "gearshape", action: actions.settings)
+          .frame(width: BarInsets.control, height: BarInsets.control)
+          .contentShape(.circle)
+          .materializedGlass(!searching, .regular.interactive(), in: .circle)
+      }
+      .labelStyle(.iconOnly)
+      .font(.system(size: 16, weight: .medium))
+      .buttonStyle(.ardiaGlyphOnGlass)
+      .foregroundStyle(.primary.opacity(searching ? 0 : 1))
+      .animation(glyphFade, value: searching)
+    }
+    .incognitoGlassScheme(incognito)
+    .allowsHitTesting(!searching)
+    .accessibilityHidden(searching)
+  }
+
+  private var plus: some View {
+    Button(action: actions.plus) {
+      Image(systemName: "plus")
+        .font(.system(size: 18, weight: .medium))
+        .frame(width: plusWidth, height: BarInsets.control)
+        .contentShape(.capsule)
+    }
+    .keyboardShortcut("t", modifiers: .command)
+    .materializedGlass(!searching && !hidesPlusGlass, .regular.interactive(), in: .capsule)
+    .modifier(SharedMorphID(id: SearchAnchorID.startPlus.rawValue, namespace: morph))
+    .searchAnchor(.startPlus, shape: .capsule, glyph: .symbol("plus"))
+    .contextMenu {
+      ForEach(StartPlusMenuItem.items(incognito: incognito, canReopen: false), id: \.self) { item in
+        Button(item.title, systemImage: item.symbol) { actions.menu(item) }
+      }
+    }
+    .capsuleMenuPreview()
+    .accessibilityLabel(incognito ? "New Incognito Tab" : "New Tab")
+    .accessibilityHint("Touch and hold for more options.")
+    .accessibilityActions {
+      ForEach(StartPlusMenuItem.items(incognito: incognito, canReopen: false), id: \.self) { item in
+        Button(item.title) { actions.menu(item) }
+      }
+    }
+  }
+}
+
+struct SharedMorphID: ViewModifier {
+  let id: String
+  let namespace: Namespace.ID?
+
+  func body(content: Content) -> some View {
+    if let namespace {
+      content.glassEffectID(id, in: namespace)
+    } else {
+      content
+    }
+  }
+}
+
+extension View {
+  func capsuleMenuPreview() -> some View {
+    #if os(iOS)
+    contentShape(.contextMenuPreview, .capsule)
+    #else
+    self
+    #endif
+  }
+}

@@ -10,4 +10,5 @@ public nonisolated protocol CoreServices: AnyObject, Sendable {
   func trimMemory()
   func close() async
   func events() -> AsyncStream<CoreEvent>
+  var omnibox: (any OmniboxServices)? { get }
 }

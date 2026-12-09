@@ -20,6 +20,7 @@ public final class AppModel {
   public var toastAnchor: ToastAnchor = .none
   public var isMiniPlayerShowing = false
   public var spaceLook: SpaceLook = .defaultLook
+  public var isIncognito = false
   public var onboardingStep: Int?
 
   @ObservationIgnored private let intake: LinkIntake
@@ -132,6 +133,7 @@ public final class AppModel {
     case .voiceSearch:
       send(.presentCover(.voiceSearch))
     case .incognito:
+      isIncognito = true
       send(.openSearch(SearchSession(anchor: nil, incognito: true)))
     case .open(let url):
       openPage(url)
@@ -220,6 +222,8 @@ public final class AppModel {
       }
     }
     if let sheet = options.sheet { send(.present(sheet)) }
+    if options.incognito { isIncognito = true }
+    if let search = options.search { send(.openSearch(SearchSession(anchor: search.anchor, query: search.query, incognito: isIncognito))) }
     if let toast = options.demoToast() {
       toasts.show(toast)
       if options.demo { toasts.hold() }

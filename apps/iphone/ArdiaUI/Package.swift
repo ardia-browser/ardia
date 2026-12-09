@@ -35,5 +35,7 @@ let package = Package(
     + [
       .testTarget(name: "ArdiaDesignTests", dependencies: ["ArdiaDesign"], swiftSettings: strict),
       .testTarget(name: "ArdiaShellTests", dependencies: ["ArdiaShell", "ArdiaDesign"], swiftSettings: strict),
+      .testTarget(name: "ArdiaSearchTests", dependencies: ["ArdiaSearch", "ArdiaShell", "ArdiaDesign"], swiftSettings: strict),
+      .testTarget(name: "ArdiaStartTests", dependencies: ["ArdiaStart", "ArdiaShell", "ArdiaDesign"], swiftSettings: strict),
     ]
 )

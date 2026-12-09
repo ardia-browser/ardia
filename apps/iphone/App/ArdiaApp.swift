@@ -45,7 +45,12 @@ extension ShellFeatures {
       case .library, .archive, .spaces: AnyView(LibraryRoot(route: route))
       }
     },
-    cover: { route in AnyView(ReaderRoot(route: route)) },
+    cover: { route in
+      switch route {
+      case .voiceSearch: AnyView(VoiceSearchRoot())
+      case .reader, .browseForMe, .scanner: AnyView(ReaderRoot(route: route))
+      }
+    },
     onboarding: { AnyView(OnboardingRoot()) }
   )
 }

@@ -1,3 +1,4 @@
+import ArdiaDesign
 import Foundation
 
 public struct LaunchOptions: Hashable, Sendable {
@@ -12,6 +13,13 @@ public struct LaunchOptions: Hashable, Sendable {
   public var onboarding = false
   public var scheme: Scheme?
   public var sheet: SheetRoute?
+  public var incognito = false
+  public var search: LaunchSearch?
+
+  public struct LaunchSearch: Hashable, Sendable {
+    public var anchor: SearchAnchorID?
+    public var query: String
+  }
 
   public init() {}
 
@@ -35,6 +43,12 @@ public struct LaunchOptions: Hashable, Sendable {
     onboarding = yes("ArdiaOnboarding")
     scheme = values["ArdiaColorScheme"].flatMap(Scheme.init(rawValue:))
     sheet = values["ArdiaOpenSheet"].flatMap(Self.sheet(named:))
+    incognito = yes("BrowseIncognito")
+    let query = values["BrowseQuery"].map { String($0.prefix(256)) }
+    let origin = values["ArdiaSearchFrom"]
+    if query != nil || origin != nil {
+      search = LaunchSearch(anchor: origin.flatMap(Self.searchAnchor(named:)), query: query ?? "")
+    }
   }
 
   static func sheet(named name: String) -> SheetRoute? {
@@ -45,6 +59,16 @@ public struct LaunchOptions: Hashable, Sendable {
     case "history": .library(.history)
     case "bookmarks": .library(.bookmarks)
     case "downloads": .library(.downloads)
+    default: nil
+    }
+  }
+
+  static func searchAnchor(named name: String) -> SearchAnchorID? {
+    switch name {
+    case "address": .address
+    case "plus": .barPlus
+    case "start": .startPlus
+    case "deck": .deckPlus
     default: nil
     }
   }

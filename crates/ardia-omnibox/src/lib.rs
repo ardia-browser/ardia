@@ -6,6 +6,7 @@ pub mod host_idn;
 mod ids;
 pub mod new_tab;
 pub mod providers;
+pub mod safety;
 pub mod site_search;
 pub mod suggest;
 pub mod typed_redirects;

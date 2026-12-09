@@ -1108,7 +1108,12 @@ impl Tx<'_> {
         }
     }
 
-    fn numbered_tabs(&self, window: &WindowId, eligible: &dyn Fn(&Tab) -> bool) -> Vec<TabId> {
+    fn numbered_tabs(
+        &self,
+        window: &WindowId,
+        eligible: &dyn Fn(&Tab) -> bool,
+        folders: CollapsedFolders,
+    ) -> Vec<TabId> {
         let Some(w) = self.s.windows.get(window) else {
             return Vec::new();
         };
@@ -1177,6 +1182,7 @@ impl Tx<'_> {
                 entry,
                 active.as_ref(),
                 eligible,
+                folders,
                 &children_of,
                 &split_of_tab,
                 &mut out,
@@ -1196,11 +1202,13 @@ impl Tx<'_> {
             .map(|t| t.id.clone())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn numbered_row(
         &self,
         entry: &NumberedEntry,
         active: Option<&TabId>,
         eligible: &dyn Fn(&Tab) -> bool,
+        folders: CollapsedFolders,
         children_of: &HashMap<&GroupId, Vec<&TabGroup>>,
         split_of_tab: &HashMap<TabId, SplitId>,
         out: &mut Vec<TabId>,
@@ -1227,7 +1235,15 @@ impl Tx<'_> {
                 let entries = self.group_entries(g, children_of, split_of_tab);
                 if !group.collapsed {
                     for e in &entries {
-                        self.numbered_row(e, active, eligible, children_of, split_of_tab, out);
+                        self.numbered_row(
+                            e,
+                            active,
+                            eligible,
+                            folders,
+                            children_of,
+                            split_of_tab,
+                            out,
+                        );
                     }
                     return;
                 }
@@ -1255,9 +1271,11 @@ impl Tx<'_> {
                 } else {
                     self.latest_of(&hidden, eligible)
                 };
-                out.extend(header);
+                if folders == CollapsedFolders::OneRow {
+                    out.extend(header);
+                }
                 for e in kept {
-                    self.numbered_row(e, active, eligible, children_of, split_of_tab, out);
+                    self.numbered_row(e, active, eligible, folders, children_of, split_of_tab, out);
                 }
             }
         }
@@ -1268,7 +1286,7 @@ impl Tx<'_> {
         let active = w.active_tab().cloned();
         let eligible = |_: &Tab| true;
         let rows: Vec<TabId> = self
-            .numbered_tabs(window, &eligible)
+            .numbered_tabs(window, &eligible, CollapsedFolders::OneRow)
             .into_iter()
             .filter(|t| self.s.tabs.contains_key(t))
             .collect();
@@ -1347,12 +1365,23 @@ impl Tx<'_> {
     }
 
     fn numbered_pick(&self, window: &WindowId, index: Option<usize>) -> Option<TabId> {
-        let view = self.numbered_tabs(window, &|_| true);
+        let folders = if self.s.settings.number_keys_skip_collapsed_folders {
+            CollapsedFolders::Skipped
+        } else {
+            CollapsedFolders::OneRow
+        };
+        let view = self.numbered_tabs(window, &|_| true, folders);
         match index {
             Some(i) => view.get(i).cloned(),
             None => view.last().cloned(),
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CollapsedFolders {
+    OneRow,
+    Skipped,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]

@@ -32,6 +32,7 @@ pub const CONFIG_SETTING_KEYS: &[&str] = &[
     "shareTabsAcrossWindows",
     "tabReorderHaptics",
     "swipeBetweenTabs",
+    "numberKeysSkipCollapsedFolders",
     "extendWebsiteColor",
     "cmdClickCreatesTabGroup",
     "optShiftClickOpensInGroup",

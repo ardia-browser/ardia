@@ -1723,6 +1723,16 @@ pub const PHRASES: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "shortcuts.numberKeysSkipCollapsedFolders",
+        &[
+            "cmd 1",
+            "number keys",
+            "select tab",
+            "collapsed folder",
+            "skip",
+        ],
+    ),
+    (
         "shortcuts.peekModifier",
         &["peek", "preview", "shift click", "option click", "arc"],
     ),

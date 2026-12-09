@@ -186,7 +186,14 @@ that window's own tabs.
 
 ## Reference plugins
 
-`extras/plugins/opencode-sidechat`, `extras/plugins/kitchen-sink` and
-`extras/plugins/zen-tiling-shell`, which replaces `window.root` with a tiling shell of two to four
-live `TabViewport` panes and an embedded `NativeSlot`. Each window keeps its own panes; selecting a
-tab shows it in the focused pane, and moving pane focus activates that pane's tab.
+`extras/plugins/opencode-sidechat`, `extras/plugins/kitchen-sink`,
+`extras/plugins/ardia-assistant` and `extras/plugins/zen-tiling-shell`, which replaces `window.root`
+with a tiling shell of two to four live `TabViewport` panes and an embedded `NativeSlot`. Each window
+keeps its own panes; selecting a tab shows it in the focused pane, and moving pane focus activates
+that pane's tab.
+
+`ardia-assistant` is a right-hand dock panel that talks to Anthropic, OpenAI or any local
+OpenAI-compatible server. It sends the active tab's title and address with every question, and the
+page's text only when the user turns on **Page**. The API key lives in the Keychain, the rest of the
+settings in the plugin's storage, and an API key is never sent over plain `http` to a host that
+isn't on the machine.

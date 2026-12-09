@@ -105,6 +105,15 @@ gpui_linux = { path = "third_party/gpui/gpui_linux" }
 gpui_apple = { path = "third_party/gpui/gpui_apple" }
 gpui_wgpu = { path = "third_party/gpui/gpui_wgpu" }
 
+[profile.mobile]
+inherits = "release"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "unwind"
+debug = "line-tables-only"
+incremental = false
+
 [profile.dev]
 opt-level = 1
 

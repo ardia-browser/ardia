@@ -967,15 +967,14 @@ impl LittleArdiaWindowView {
     }
 
     fn copy_link(&mut self, cx: &mut Context<Self>) {
-        let Some(url) = self
+        let has_url = self
             .state
             .active_tab(self.window_id.as_str())
-            .map(|t| t.url.clone())
-            .filter(|url| !url.is_empty())
-        else {
+            .is_some_and(|t| !t.url.is_empty());
+        if !has_url {
             return;
-        };
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string(url));
+        }
+        self.copy_url(cx);
         self.copied = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(COPIED_FOR).await;
             let _ = this.update(cx, |view, cx| {

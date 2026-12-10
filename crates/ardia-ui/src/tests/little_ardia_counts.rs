@@ -241,6 +241,47 @@ fn copy_url_in_little_ardia_shows_a_toast_that_expires(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn copy_link_button_in_little_ardia_copies_the_clean_link_and_toasts(cx: &mut TestAppContext) {
+    let sharing = sharing_on("little-copy-link-toast");
+    let host = MockUiHost::fresh();
+    let (handle, tab) = little_ardia(cx, &host, false);
+    let window = handle
+        .read_with(cx, |view, _| view.window_id().clone())
+        .expect("open");
+    host.dispatch(Action::UpdatePage {
+        tab,
+        update: ardia_state::actions::PageUpdate {
+            url: Some("https://news.example/story?utm_source=mail&id=7".into()),
+            ..Default::default()
+        },
+    });
+    let mut visual = gpui::VisualTestContext::from_window(handle.into(), cx);
+    visual.run_until_parked();
+    let _ = ardia_telemetry::counts::take(sharing.on.as_ref());
+    let button = visual.debug_bounds("little-copy").expect("Copy Link");
+    visual.simulate_click(button.center(), gpui::Modifiers::none());
+    visual.run_until_parked();
+    assert_eq!(
+        visual
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some("https://news.example/story?id=7")
+    );
+    let state = host.store().snapshot();
+    let toasts: Vec<&str> = state
+        .window(window.as_str())
+        .expect("window")
+        .chrome
+        .toasts
+        .iter()
+        .map(|toast| toast.message.as_str())
+        .collect();
+    assert_eq!(toasts, ["Copied a clean link without trackers"]);
+    assert_eq!(taken(&sharing)("little_ardia_url_copies"), 1);
+}
+
+#[gpui::test]
 fn little_ardia_toast_rearms_expiry_from_first_paint(cx: &mut TestAppContext) {
     let host = MockUiHost::fresh();
     let (handle, _) = little_ardia(cx, &host, false);

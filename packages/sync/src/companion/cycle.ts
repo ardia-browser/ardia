@@ -252,7 +252,8 @@ export async function runCompanionCycle(input: CycleInput): Promise<CycleOutput>
     if (app.joined && pullSettled(app)) {
       for (const [scope, state] of Object.entries(c.scopes)) {
         if (!state.journal?.length || !scope.startsWith("p:") || ids.has(scope.slice(2))) continue;
-        const recovery = await recoverRemovedOutgoing(state, transport, scope, now(), (key) => key.startsWith("send:"));
+        const recovery = await recoverRemovedOutgoing(state, transport, scope, now(), (key) => key.startsWith("send:"))
+          .catch(() => ({ pending: true, settled: false }));
         recovered ||= recovery.settled;
         if (recovery.pending) pending++;
       }

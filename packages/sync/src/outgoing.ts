@@ -106,8 +106,9 @@ function finishOutgoing(state: ScopeState, file: LogFile, payload: string, id: s
 
 export async function recoverRemovedOutgoing(state: ScopeState, transport: Transport, scope: string, now: number, discard: (key: string) => boolean) {
   const remaining: LogFile[] = [];
+  const absent: LogFile["ops"] = [];
+  const landed: { file: LogFile; payload: string; id: string }[] = [];
   let pending = false;
-  let settled = false;
   for (const file of state.journal ?? []) {
     const dropped = file.ops.filter((op) => discard(op.k));
     if (!dropped.length) {
@@ -121,15 +122,19 @@ export async function recoverRemovedOutgoing(state: ScopeState, transport: Trans
       remaining.push(file);
       continue;
     }
-    settled = true;
     if (id === undefined) {
-      discardUnsent(state, dropped);
+      absent.push(...dropped);
       const ops = file.ops.filter((op) => !discard(op.k));
       if (ops.length) remaining.push({ ...file, ops });
-    } else finishOutgoing(state, file, payload, id, now);
+    } else landed.push({ file, payload, id });
   }
-  if (remaining.length) state.journal = remaining;
-  else delete state.journal;
+  const settled = absent.length > 0 || landed.length > 0;
+  if (settled) {
+    discardUnsent(state, absent);
+    for (const { file, payload, id } of landed) finishOutgoing(state, file, payload, id, now);
+    if (remaining.length) state.journal = remaining;
+    else delete state.journal;
+  }
   return { pending, settled };
 }
 
@@ -144,8 +149,8 @@ export async function flush(state: ScopeState, transport: Transport, scope: stri
     settleDurable(state);
   }
   const { writeDeadline } = options;
-  while (state.journal.length) {
-    let file = state.journal[0]!;
+  for (let index = 0; index < state.journal.length;) {
+    let file = state.journal[index]!;
     let payload = JSON.stringify(file);
     let id: string | null = null;
     let checkedCarrier = file.seq > previousSeq;
@@ -165,13 +170,13 @@ export async function flush(state: ScopeState, transport: Transport, scope: stri
       if (expired.size) {
         if (!checkedCarrier) {
           const landed = await findOutgoing(state, transport, scope, file, payload);
-          if (landed === null) return;
+          if (landed === null) break;
           id = landed ?? null;
           checkedCarrier = true;
           continue;
         }
         file = { ...file, ops: file.ops.filter((op) => !expired.has(op)) };
-        state.journal[0] = file;
+        state.journal[index] = file;
         discardUnsent(state, [...expired]);
         await options.persist?.(state.journal);
         payload = JSON.stringify(file);
@@ -183,10 +188,15 @@ export async function flush(state: ScopeState, transport: Transport, scope: stri
         rejectedAt = notAfter;
       }
     }
+    if (id === null) {
+      index++;
+      continue;
+    }
     finishOutgoing(state, file, payload, id, now());
-    state.journal.shift();
+    state.journal.splice(index, 1);
     if (state.journal.length) options.checkpointOutgoing?.();
   }
+  if (state.journal.length) return;
   delete state.journal;
   settleDurable(state);
 }

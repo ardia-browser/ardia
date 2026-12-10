@@ -182,6 +182,7 @@ export function save(force = false): boolean {
     return true;
   }
   const seqs = Object.fromEntries(Object.entries(c.scopes).map(([scope, s]) => [scope, s.seq]));
+  savedPrint = "";
   if (host().saveState(json, JSON.stringify(seqs)) !== "ok") return false;
   savedJSON = json;
   savedPrint = print;

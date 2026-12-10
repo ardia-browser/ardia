@@ -1896,6 +1896,41 @@ for (const mixed of [false, true]) {
   });
 }
 
+test("an uncertain expired batch leaves later sends free to publish in the same Space", async () => {
+  const { folder, mac, phone } = await joined();
+  const at = folder.now;
+  const options = { drivePayloadBytes: 4096 };
+  await phone.cycle(options);
+  const send = (key: string) => companionSend({ profile: P1, key, u: "https://shared.example/", t: "Shared", to: MAC, at: folder.now });
+  send("expired");
+  phone.failWrite = "before";
+  await assert.rejects(phone.cycle(options), /disk full/);
+  const original = phone.journal[s1]?.find((file) => file.ops.some((op) => op.k === "send:expired"));
+  assert.ok(original);
+
+  phone.failWrite = null;
+  folder.now = at + 8 * DAY;
+  const damaged = folder.add(s1, "{}", true);
+  send("fresh");
+  assert.equal((await phone.cycle(options)).status, "ok");
+  const fresh = folder.logs(PHONE).find((file) => file.ops.some((op) => op.k === "send:fresh"));
+  assert.ok(fresh && fresh.seq > original.seq);
+  const state = phone.state().scopes[s1]!;
+  assert.deepEqual(state.journal, [original]);
+  assert.deepEqual(state.extra[PHONE], [fresh.seq]);
+  phone.launch();
+  assert.equal(companionSendPublished({ key: "expired" }).state, "pendingRecovery");
+  assert.equal(companionSendPublished({ key: "fresh" }).state, "published");
+
+  folder.scope(s1).delete(damaged);
+  await phone.cycle(options);
+  await mac.sync([s1]);
+  assert.ok(mac.store[s1]?.has("send:fresh"));
+  assert.ok(!mac.store[s1]?.has("send:expired"));
+  assert.equal(phone.state().scopes[s1]?.extra[PHONE], undefined);
+  assert.equal(phone.state().scopes[s1]?.vv[PHONE], fresh.seq);
+});
+
 test("a fresh companion resubmits a missing share once with its original key", async () => {
   const { folder, mac, phone } = await joined();
   await phone.cycle();
@@ -1984,6 +2019,92 @@ test("a removed Space's journal confirms a landed send without writing to the Sp
   assert.equal(companionSendPublished({ key }).state, "published");
   assert.deepEqual([...folder.scope(s2).keys()], files);
 });
+
+test("a removed Space recovery timeout preserves its journal and returns the live Space's view and shares", async () => {
+  const { folder, mac, phone } = await joined();
+  await phone.cycle();
+  for (const key of ["removed-first", "removed-second"]) {
+    companionSend({ profile: P2, key, u: "https://work.example/", t: "Work", to: MAC, at: folder.now });
+    phone.failWrite = "before";
+    await assert.rejects(phone.cycle(), /disk full/);
+  }
+  phone.failWrite = null;
+  const original = phone.journal[s2];
+  assert.equal(original?.length, 2);
+  folder.now += 1000;
+  mac.remove("app", `prof:${P2}`);
+  const incoming = { u: "https://from-mac.example/", t: "From Mac", to: PHONE, from: MAC, at: folder.now };
+  mac.put(s1, "send:incoming", incoming);
+  mac.put(s1, `tabs:${MAC}`, { n: "MacBook Pro", tabs: [{ u: incoming.u, t: incoming.t }] });
+  await mac.sync(["app", s1]);
+
+  let reads = 0;
+  const host = phone.host();
+  (globalThis as { __host?: Host }).__host = {
+    ...host,
+    read: (scope, known) => {
+      if (scope === s2 && ++reads === 2) throw new Error("iCloud read timed out");
+      return host.read(scope, known);
+    },
+  };
+  const output = await runCompanionCycle({ name: phone.name, now: folder.now });
+  assert.equal(output.status, "ok");
+  assert.equal(output.pending, 1);
+  assert.deepEqual(output.received.map(({ key, profile, u }) => [key, profile, u]), [["send:incoming", P1, incoming.u]]);
+  assert.deepEqual(output.view?.profiles.find((p) => p.syncId === P1)?.deviceTabs[0]?.tabs, [{ url: incoming.u, title: incoming.t }]);
+  assert.ok(!output.view?.profiles.some((p) => p.syncId === P2));
+  assert.deepEqual(phone.state().scopes[s2]?.journal, original);
+  for (const key of ["removed-first", "removed-second"]) {
+    assert.ok(phone.state().scopes[s2]?.records[`send:${key}`]);
+    assert.equal(companionSendPublished({ key }).state, "pendingRecovery");
+  }
+  assert.equal((await phone.cycle()).pending, 0);
+  assert.equal(phone.state().scopes[s2]?.journal, undefined);
+});
+
+for (const failSave of [true, false]) {
+  test(failSave ? "a quiet cycle retries a failed checkpoint of a trimmed journal" : "an older standalone journal cannot undo a checkpoint trim on relaunch", async () => {
+    const { folder, mac, phone } = await joined();
+    await phone.cycle();
+    const key = "remove-from-mixed-batch";
+    companionSend({ profile: P2, key, u: "https://work.example/", t: "Work", to: MAC, at: folder.now });
+    phone.tabs = [{ p: P2, u: "https://retained.example/", t: "Retained", at: folder.now }];
+    phone.failWrite = "before";
+    await assert.rejects(phone.cycle(), /disk full/);
+    phone.failWrite = null;
+    const standalone = structuredClone(phone.journal[s2]!);
+    const original = standalone[0]!;
+    assert.ok(original.ops.some((op) => op.k === `send:${key}`));
+    const kept = original.ops.filter((op) => op.k !== `send:${key}`);
+    assert.ok(kept.length);
+
+    folder.now += 1000;
+    mac.remove("app", `prof:${P2}`);
+    await mac.sync(["app"]);
+    const damaged = folder.add(s2, "{}", true);
+    assert.equal((await phone.cycle()).pending, 1);
+    assert.deepEqual(phone.state().scopes[s2]?.journal, standalone);
+    folder.scope(s2).delete(damaged);
+
+    if (failSave) {
+      (globalThis as { __host?: Host }).__host = { ...phone.host(), saveState: () => "failed" };
+      assert.equal((await runCompanionCycle({ name: phone.name, now: folder.now, tabs: phone.tabs })).saved, false);
+      assert.deepEqual(phone.state().scopes[s2]?.journal, standalone);
+      const quiet = await phone.cycle();
+      assert.equal(quiet.published, 0);
+      assert.equal(quiet.changed, 0);
+      assert.equal(quiet.saved, true);
+    } else assert.equal((await phone.cycle()).saved, true);
+
+    assert.deepEqual(phone.state().scopes[s2]?.journal, [{ ...original, ops: kept }]);
+    phone.journal[s2] = standalone;
+    phone.launch();
+    assert.equal(companionSendPublished({ key }).state, "missingSpace");
+    assert.ok(!(loaded().scopes[s2]?.records[`send:${key}`]));
+    await phone.cycle();
+    assert.deepEqual(phone.state().scopes[s2]?.journal, [{ ...original, ops: kept }]);
+  });
+}
 
 test("companionSendPublished keeps a send queued while app files are still downloading and publishes once they arrive", async () => {
   const { folder, phone } = await joined();

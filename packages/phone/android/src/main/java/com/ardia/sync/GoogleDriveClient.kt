@@ -16,8 +16,10 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okio.Buffer
+import okio.BufferedSink
 import org.json.JSONObject
 
 internal class DriveAccessRequired : SyncStorageUnavailable("Reconnect Google Drive to keep syncing.")
@@ -111,10 +113,16 @@ internal class GoogleDriveClient(
             .put("name", name)
             .put("parents", org.json.JSONArray(listOf("appDataFolder")))
             .put("mimeType", MEDIA_TYPE)
-        val body = MultipartBody.Builder().setType("multipart/related".toMediaType())
+        val multipart = MultipartBody.Builder().setType("multipart/related".toMediaType())
             .addPart(metadata.toString().toRequestBody("application/json; charset=UTF-8".toMediaType()))
             .addPart(data.toRequestBody(MEDIA_TYPE.toMediaType()))
             .build()
+        val body = object : RequestBody() {
+            override fun contentType() = multipart.contentType()
+            override fun contentLength() = multipart.contentLength()
+            override fun writeTo(sink: BufferedSink) = multipart.writeTo(sink)
+            override fun isOneShot(): Boolean = true
+        }
         val upload = endpoint("upload/drive/v3/files", "uploadType" to "multipart", "fields" to "id")
         val response = try {
             request(upload, allowed = setOf(409), retryNetwork = true, beforeAttempt = { retry ->

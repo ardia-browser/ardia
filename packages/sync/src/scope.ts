@@ -171,12 +171,16 @@ async function publishAdapter(state: ScopeState, adapter: Adapter, clock: Clock,
 
 export function restoreJournal(state: ScopeState, batches: LogFile[], clock: Clock, written = 0) {
   for (const file of [...batches].sort((a, b) => a.seq - b.seq)) {
-    const pending = state.journal?.findIndex((batch) => batch.seq === file.seq) ?? -1;
+    const pending = state.journal?.findIndex((batch) => batch.device === file.device && batch.seq === file.seq) ?? -1;
     if (pending >= 0) {
       const previous = state.journal![pending]!;
-      const kept = new Map(file.ops.map((op) => [op.k, op.h]));
-      discardUnsent(state, previous.ops.filter((op) => kept.get(op.k) !== op.h));
-      state.journal![pending] = file;
+      const pairs = new Set(file.ops.map((op) => JSON.stringify([op.k, op.h])));
+      const ops = previous.ops.filter((op) => pairs.has(JSON.stringify([op.k, op.h])));
+      if (ops.length !== previous.ops.length) {
+        const kept = new Set(ops);
+        discardUnsent(state, previous.ops.filter((op) => !kept.has(op)));
+        state.journal![pending] = { ...previous, ops };
+      }
       continue;
     }
     if (file.seq <= state.seq) continue;

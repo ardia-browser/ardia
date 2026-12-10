@@ -61,10 +61,10 @@ class GoogleDriveSyncStorageTest {
 
     @Test fun blocksAnExpiredFirstUploadAndChecksForPublicationBeforeFailingAnExpiredRetry() {
         val name = "ardia-sync-v1.root.aaaaaaaaaaaaaaaaaaaaaaaaaa.chain"
-        for (allowFirstAttempt in listOf(false, true)) server { fake ->
+        for ((allowFirstAttempt, retryAfter) in listOf(false to null, true to null, true to "0")) server { fake ->
             fake.answer(200, """{"ids":["object1"]}""")
             if (allowFirstAttempt) {
-                fake.answer(503, "")
+                fake.answer(503, "", retryAfter)
                 fake.answer(404, "")
             }
             val allowedRequests = if (allowFirstAttempt) 2 else 1

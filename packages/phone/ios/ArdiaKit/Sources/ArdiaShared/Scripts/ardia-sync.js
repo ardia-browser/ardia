@@ -401,12 +401,16 @@ async function publishAdapter(state            , adapter         , clock       ,
 
 function restoreJournal(state            , batches           , clock       , written = 0) {
   for (const file of [...batches].sort((a, b) => a.seq - b.seq)) {
-    const pending = state.journal?.findIndex((batch) => batch.seq === file.seq) ?? -1;
+    const pending = state.journal?.findIndex((batch) => batch.device === file.device && batch.seq === file.seq) ?? -1;
     if (pending >= 0) {
       const previous = state.journal [pending] ;
-      const kept = new Map(file.ops.map((op) => [op.k, op.h]));
-      discardUnsent(state, previous.ops.filter((op) => kept.get(op.k) !== op.h));
-      state.journal [pending] = file;
+      const pairs = new Set(file.ops.map((op) => JSON.stringify([op.k, op.h])));
+      const ops = previous.ops.filter((op) => pairs.has(JSON.stringify([op.k, op.h])));
+      if (ops.length !== previous.ops.length) {
+        const kept = new Set(ops);
+        discardUnsent(state, previous.ops.filter((op) => !kept.has(op)));
+        state.journal [pending] = { ...previous, ops };
+      }
       continue;
     }
     if (file.seq <= state.seq) continue;
@@ -1127,8 +1131,9 @@ function finishOutgoing(state            , file         , payload        , id   
 
 async function recoverRemovedOutgoing(state            , transport           , scope        , now        , discard                          ) {
   const remaining            = [];
+  const absent                 = [];
+  const landed                                                   = [];
   let pending = false;
-  let settled = false;
   for (const file of state.journal ?? []) {
     const dropped = file.ops.filter((op) => discard(op.k));
     if (!dropped.length) {
@@ -1142,15 +1147,19 @@ async function recoverRemovedOutgoing(state            , transport           , s
       remaining.push(file);
       continue;
     }
-    settled = true;
     if (id === undefined) {
-      discardUnsent(state, dropped);
+      absent.push(...dropped);
       const ops = file.ops.filter((op) => !discard(op.k));
       if (ops.length) remaining.push({ ...file, ops });
-    } else finishOutgoing(state, file, payload, id, now);
+    } else landed.push({ file, payload, id });
   }
-  if (remaining.length) state.journal = remaining;
-  else delete state.journal;
+  const settled = absent.length > 0 || landed.length > 0;
+  if (settled) {
+    discardUnsent(state, absent);
+    for (const { file, payload, id } of landed) finishOutgoing(state, file, payload, id, now);
+    if (remaining.length) state.journal = remaining;
+    else delete state.journal;
+  }
   return { pending, settled };
 }
 
@@ -1165,8 +1174,8 @@ async function flush(state            , transport           , scope        , dev
     settleDurable(state);
   }
   const { writeDeadline } = options;
-  while (state.journal.length) {
-    let file = state.journal[0] ;
+  for (let index = 0; index < state.journal.length;) {
+    let file = state.journal[index] ;
     let payload = JSON.stringify(file);
     let id                = null;
     let checkedCarrier = file.seq > previousSeq;
@@ -1186,13 +1195,13 @@ async function flush(state            , transport           , scope        , dev
       if (expired.size) {
         if (!checkedCarrier) {
           const landed = await findOutgoing(state, transport, scope, file, payload);
-          if (landed === null) return;
+          if (landed === null) break;
           id = landed ?? null;
           checkedCarrier = true;
           continue;
         }
         file = { ...file, ops: file.ops.filter((op) => !expired.has(op)) };
-        state.journal[0] = file;
+        state.journal[index] = file;
         discardUnsent(state, [...expired]);
         await options.persist?.(state.journal);
         payload = JSON.stringify(file);
@@ -1204,10 +1213,15 @@ async function flush(state            , transport           , scope        , dev
         rejectedAt = notAfter;
       }
     }
+    if (id === null) {
+      index++;
+      continue;
+    }
     finishOutgoing(state, file, payload, id, now());
-    state.journal.shift();
+    state.journal.splice(index, 1);
     if (state.journal.length) options.checkpointOutgoing?.();
   }
+  if (state.journal.length) return;
   delete state.journal;
   settleDurable(state);
 }
@@ -1871,6 +1885,7 @@ function save(force = false)          {
     return true;
   }
   const seqs = Object.fromEntries(Object.entries(c.scopes).map(([scope, s]) => [scope, s.seq]));
+  savedPrint = "";
   if (host().saveState(json, JSON.stringify(seqs)) !== "ok") return false;
   savedJSON = json;
   savedPrint = print;
@@ -2130,7 +2145,8 @@ async function runCompanionCycle(input            )                       {
     if (app.joined && pullSettled(app)) {
       for (const [scope, state] of Object.entries(c.scopes)) {
         if (!state.journal?.length || !scope.startsWith("p:") || ids.has(scope.slice(2))) continue;
-        const recovery = await recoverRemovedOutgoing(state, transport, scope, now(), (key) => key.startsWith("send:"));
+        const recovery = await recoverRemovedOutgoing(state, transport, scope, now(), (key) => key.startsWith("send:"))
+          .catch(() => ({ pending: true, settled: false }));
         recovered ||= recovery.settled;
         if (recovery.pending) pending++;
       }

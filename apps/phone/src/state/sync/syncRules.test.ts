@@ -336,10 +336,11 @@ test("a matching native view confirms only the latest swipe and clears its recov
   }
 });
 
-test("a rapid return to Personal awaits its own native confirmation and ignores delayed Work views", async (t) => {
+async function loadSpaceSync(scenario: string) {
   const dependency = `data:text/javascript,${encodeURIComponent(`
     export let emit;
     export const picks = [];
+    export const shown = [];
     export const sync = {
       addListener: (listener) => { emit = listener; },
       status: async () => null,
@@ -347,9 +348,9 @@ test("a rapid return to Personal awaits its own native confirmation and ignores 
       selectProfile: async (...pick) => { picks.push(pick); },
     };
     export const settled = (call, fallback) => Promise.resolve().then(call).catch(() => fallback);
-    export const setTabProfile = () => {}, applyTabSpaces = () => {}, history = () => {};
-  `)}`;
-  const storeUrl = new URL("./store.ts", import.meta.url).href;
+    export const setTabProfile = (id) => shown.push(id), applyTabSpaces = () => {}, history = () => {};
+  `)}#${scenario}`;
+  const storeUrl = new URL(`./store.ts?${scenario}`, import.meta.url).href;
   const stubbed = new Set(["../../platform/sync", "../pages/store", "../history/store", "../tabs/store"]);
   const hook = registerHooks({
     resolve(specifier, context, nextResolve) {
@@ -358,25 +359,31 @@ test("a rapid return to Personal awaits its own native confirmation and ignores 
       return nextResolve(`${specifier}.ts`, context);
     },
   });
-  const { pickSpace, selectedProfileId, startSyncSources, syncData } = await import("./store.ts").finally(() => hook.deregister());
-  const native = await import(dependency) as { emit: (event: SyncEvent) => void; picks: [string, number][] };
-  const packet = (id: string, selectionSequence: number): SyncEvent => ({
-    name: "sync.view",
-    view: { ...view({ selectedProfileId: id, shownProfileId: id }), selectionSequence },
-  });
+  const store: typeof import("./store.ts") = await import(storeUrl).finally(() => hook.deregister());
+  const native = await import(dependency) as { emit: (event: SyncEvent) => void; picks: [string, number][]; shown: (string | null)[] };
+  return { ...store, native };
+}
+
+const spaceView = (id: string, selectionSequence: number): SyncEvent => ({
+  name: "sync.view",
+  view: { ...view({ selectedProfileId: id, shownProfileId: id }), selectionSequence },
+});
+
+test("a rapid return to Personal awaits its own native confirmation and ignores delayed Work views", async (t) => {
+  const { pickSpace, selectedProfileId, startSyncSources, syncData, native } = await loadSpaceSync("confirmed");
   const count = t.mock.fn();
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const clearTimer = t.mock.method(globalThis, "clearTimeout");
   startSyncSources(() => undefined);
   native.emit({ name: "sync.status", status: status() });
-  native.emit(packet("personal", 0));
+  native.emit(spaceView("personal", 0));
 
   pickSpace("work", () => count("spaces_swiped"));
   assert.equal(selectedProfileId(), "work");
   pickSpace("personal", () => count("spaces_swiped"));
   const clearedBeforeConfirmation = clearTimer.mock.callCount();
-  native.emit(packet("personal", 0));
-  native.emit(packet("work", 1));
+  native.emit(spaceView("personal", 0));
+  native.emit(spaceView("work", 1));
   t.mock.timers.tick(SPACE_SWIPE_CONFIRM_MS - 1);
   assert.deepEqual({
     shown: selectedProfileId(),
@@ -385,16 +392,42 @@ test("a rapid return to Personal awaits its own native confirmation and ignores 
     cleared: clearTimer.mock.callCount(),
   }, { shown: "personal", picked: "personal", counts: 0, cleared: clearedBeforeConfirmation });
 
-  native.emit(packet("personal", 2));
+  native.emit(spaceView("personal", 2));
   assert.equal(syncData().pickedProfileId, null);
   assert.deepEqual(count.mock.calls.map((call) => call.arguments), [["spaces_swiped"]]);
   assert.equal(clearTimer.mock.callCount(), clearedBeforeConfirmation + 1);
-  native.emit(packet("work", 1));
+  native.emit(spaceView("work", 1));
   t.mock.timers.tick(SPACE_SWIPE_CONFIRM_MS);
   assert.equal(selectedProfileId(), "personal");
   assert.equal(count.mock.callCount(), 1);
   await Promise.resolve();
   assert.deepEqual(native.picks, [["work", 1], ["personal", 2]]);
+});
+
+test("expired swipe recovery still keeps delayed Work views out of the deck", async (t) => {
+  const { pickSpace, selectedProfileId, startSyncSources, syncData, native } = await loadSpaceSync("expired");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const confirmed = t.mock.fn();
+  startSyncSources(() => undefined);
+  native.emit({ name: "sync.status", status: status() });
+  native.emit(spaceView("personal", 0));
+  pickSpace("work", confirmed);
+  pickSpace("personal", confirmed);
+  await Promise.resolve();
+  assert.deepEqual(native.picks, [["work", 1], ["personal", 2]]);
+
+  t.mock.timers.tick(SPACE_SWIPE_CONFIRM_MS);
+  assert.equal(syncData().pickedProfileId, null);
+  const beforeDelayedViews = native.shown.length;
+  native.emit(spaceView("work", 1));
+  native.emit(spaceView("personal", 2));
+  assert.deepEqual(native.shown.slice(beforeDelayedViews).filter((id) => id !== "personal"), []);
+  assert.equal(selectedProfileId(), "personal");
+  assert.equal(syncData().view.selectionSequence, 2);
+  assert.equal(confirmed.mock.callCount(), 0);
+
+  native.emit(spaceView("work", 3));
+  assert.equal(selectedProfileId(), "work");
 });
 
 test("sync's view counts as loaded only once a real view has come and native has read its cached spaces", () => {

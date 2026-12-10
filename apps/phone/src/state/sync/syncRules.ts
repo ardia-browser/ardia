@@ -177,9 +177,6 @@ export function spaceSwipeConfirmation() {
   };
   return {
     cancel,
-    accepts(view: SyncedView, current: SyncedView) {
-      return (view.selectionSequence ?? 0) >= Math.max(waiting?.sequence ?? 0, current.selectionSequence ?? 0);
-    },
     wait(id: string, sequence: number, confirmed: (() => void) | undefined, recover: () => void) {
       cancel();
       const timer = confirmed ? setTimeout(() => {

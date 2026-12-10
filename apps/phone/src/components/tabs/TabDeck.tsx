@@ -205,6 +205,9 @@ export const TabDeck = memo(function TabDeck() {
   useEffect(() => labTrace(`PAGELAB deck frame ${Math.round(width)}x${Math.round(height)} window ${Math.round(window.width)}x${Math.round(window.height)} insets ${insets.top}/${insets.bottom}`), [width, height, window.width, window.height, insets.top, insets.bottom]);
   const [deckHeight, setDeckHeight] = useState(height);
   const shownSpace = useShownSpace();
+  const spaceShown = useRef(shownSpace);
+  const syncedShown = useRef(shown);
+  const spaceChanged = shown && syncedShown.current && spaceShown.current !== shownSpace;
   const [needle, setNeedle] = useState("");
   const sideTabs = useMemo(() => (sided ? allTabs.filter((tab) => tab.isPrivate === side) : allTabs), [allTabs, sided, side]);
   const live = useMemo(() => (needle ? sideTabs.filter((tab) => tabMatchesQuery(tab, needle)) : sideTabs), [sideTabs, needle]);
@@ -227,7 +230,8 @@ export const TabDeck = memo(function TabDeck() {
       cardsOpacity: shown && index >= 0 ? 1 : 0,
     };
   });
-  const [order, setOrder] = useState<string[]>(first.ids);
+  const [storedOrder, setOrder] = useState<string[]>(first.ids);
+  const order = useMemo(() => (spaceChanged ? live.map((tab) => tab.id) : storedOrder), [spaceChanged, live, storedOrder]);
   const [phase, setPhase] = useState<Phase>(first.phase);
   const [menu, setMenu] = useState<"plus" | "chip" | null>(null);
   const [chromeMenu, setChromeMenu] = useState(false);
@@ -247,12 +251,13 @@ export const TabDeck = memo(function TabDeck() {
   }, [shown]);
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   if (cardMenu && !order.includes(cardMenu.id)) setCardMenu(null);
-  const [leavingCards, setLeavingCards] = useState<LeavingCard[]>(NO_LEAVING_CARDS);
+  const [storedLeavingCards, setLeavingCards] = useState<LeavingCard[]>(NO_LEAVING_CARDS);
+  const leavingCards = spaceChanged ? NO_LEAVING_CARDS : storedLeavingCards;
   const leavingIds = useRef(new Set<string>());
-  const [anchor, setAnchor] = useState(() => focusedIndex(first.scroll, first.ids.length));
+  const [storedAnchor, setAnchor] = useState(() => focusedIndex(first.scroll, first.ids.length));
+  const anchor = spaceChanged ? initialDeckScroll(order.length) : storedAnchor;
   const [gridLayer, setGridLayer] = useState(grid);
   const [stackLayer, setStackLayer] = useState(!grid);
-  const syncedShown = useRef(shown);
   const syncedTabs = useRef(sideTabs);
   if (side !== wantedSide && (!shown || syncedShown.current !== shown)) setSide(wantedSide);
   const pulledIn = useRef(false);
@@ -431,7 +436,6 @@ export const TabDeck = memo(function TabDeck() {
   const chipStyle = useAnimatedStyle(() => ({ opacity: dragIndex.value >= 0 ? 0 : deckChromeOpacity(positionProgress.value) }));
 
   const searchedFor = useRef(needle);
-  const spaceShown = useRef(shownSpace);
   const sideShown = useRef(side);
   const sideLeaving = useRef(false);
   const sideEntering = useRef(false);
@@ -669,31 +673,37 @@ export const TabDeck = memo(function TabDeck() {
     };
   }, [shown, wantedSide, side]);
 
+  useLayoutEffect(() => {
+    if (!spaceChanged) return;
+    runOnUI(releaseLiveDeckPreview)(deckTurn.live.value);
+    spaceEntered(spaceShown.current, shownSpace);
+    spaceShown.current = shownSpace;
+    sideShown.current = side;
+    searchedFor.current = needle;
+    replaceCards(order, new Set(allTabs.map((tab) => tab.id)), anchor);
+    offerArchiveAgain(sideTabs.length);
+    if (sideLeaving.current && side === wantedSide) {
+      sideLeaving.current = false;
+      sideFade.value = withTiming(1, { duration: tabsMotion.fade });
+    }
+  }, [spaceChanged, shownSpace]);
+
   useEffect(() => {
-    if (!shown) return;
+    if (!shown || spaceChanged) return;
     const ids = live.flatMap((t) => (leavingIds.current.has(t.id) ? [] : [t.id]));
     const alive = new Set(allTabs.map((t) => t.id));
-    if (spaceShown.current !== shownSpace) {
-      runOnUI(releaseLiveDeckPreview)(deckTurn.live.value);
-      const slides = spaceEntered(spaceShown.current, shownSpace);
-      spaceShown.current = shownSpace;
-      sideShown.current = side;
-      searchedFor.current = needle;
-      showSide(ids, alive, initialDeckScroll(ids.length), false, slides);
-      offerArchiveAgain(sideTabs.length);
-      if (sideLeaving.current && side === wantedSide) {
-        sideLeaving.current = false;
-        sideFade.value = withTiming(1, { duration: tabsMotion.fade });
-      }
-      return;
-    }
     if (sideShown.current !== side) {
       runOnUI(releaseLiveDeckPreview)(deckTurn.live.value);
       sideScrolls.current[sideShown.current ? "incognito" : "normal"] = scroll.value;
       sideShown.current = side;
       searchedFor.current = needle;
       const kept = sideScrolls.current[side ? "incognito" : "normal"];
-      showSide(ids, alive, kept === null ? initialDeckScroll(ids.length) : Math.min(Math.max(kept, 0), Math.max(ids.length - 1, 0)), sideLeaving.current);
+      replaceCards(ids, alive, kept === null ? initialDeckScroll(ids.length) : Math.min(Math.max(kept, 0), Math.max(ids.length - 1, 0)));
+      if (sideLeaving.current) sideEntering.current = true;
+      else {
+        cardsOpacity.value = 0;
+        cardsOpacity.value = withTiming(1, { duration: tabsMotion.fade });
+      }
       sideLeaving.current = false;
       if (!side && offerArchiveAgain(sideTabs.length)) countUsage("archive_card_reoffers");
       return;
@@ -720,27 +730,11 @@ export const TabDeck = memo(function TabDeck() {
 
   const offerArchiveAgain = (openTabs: number) => !archiveOffered && !redesigned && offerArchiveCard(openTabs);
 
-  const showSide = (ids: string[], alive: ReadonlySet<string>, to: number, faded = false, slides = false) => {
+  const replaceCards = (ids: string[], alive: ReadonlySet<string>, to: number) => {
     for (const id of hidden.current) if (!alive.has(id)) hidden.current.delete(id);
-    runOnUI((next: readonly string[], at: number) => {
-      "worklet";
-      fromSlots.value = {};
-      shiftBy.value = 0;
-      leaving.value = {};
-      cancelAnimation(flyClock);
-      dragIndex.value = -1;
-      dragLift.value = 0;
-      orderIds.value = next;
-      scroll.value = at;
-      gap.value = 1;
-    })(ids, to);
+    placeCards(ids, to);
     leavingIds.current.clear();
     setLeavingCards(NO_LEAVING_CARDS);
-    if (faded) sideEntering.current = true;
-    else if (!slides) {
-      cardsOpacity.value = 0;
-      cardsOpacity.value = withTiming(1, { duration: tabsMotion.fade });
-    }
     setAnchor(to);
     setOrder(ids);
   };

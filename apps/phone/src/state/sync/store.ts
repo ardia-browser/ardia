@@ -97,6 +97,9 @@ export function setSpacesDesign(design: Design) {
 const swipeConfirmation = spaceSwipeConfirmation();
 let latestPick = 0;
 
+const acceptsView = (view: SyncedView, current: SyncedView) =>
+  (view.selectionSequence ?? 0) >= Math.max(latestPick, current.selectionSequence ?? 0);
+
 export function pickSpace(profileSyncId: string, swipeConfirmed?: () => void) {
   const pick = Math.max(latestPick, syncData().view.selectionSequence ?? 0) + 1;
   latestPick = pick;
@@ -121,7 +124,7 @@ function publish(patch: Partial<SyncData>) {
 
 function publishView(view: SyncedView) {
   const state = syncData();
-  if (!swipeConfirmation.accepts(view, state.view)) return;
+  if (!acceptsView(view, state.view)) return;
   seen.view = true;
   publish({
     view,
@@ -184,7 +187,7 @@ export function startSyncSources(onInbox: () => void) {
   void Promise.all([settled(() => sync.status(), null), settled(() => sync.view(), null)]).then(([status, view]) => {
     fetched = true;
     const state = syncData();
-    const initial = view && swipeConfirmation.accepts(view, state.view) ? view : null;
+    const initial = view && acceptsView(view, state.view) ? view : null;
     const patch = startupPatch(status, initial, seen);
     publish({
       ...patch,

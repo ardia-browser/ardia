@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { view } from "../../../test/syncFixture.ts";
+import * as deckGeometry from "../../lib/deckGeometry.ts";
 import * as spacePaging from "../../lib/spacePaging.ts";
 
 const TABS_DIR = dirname(fileURLToPath(import.meta.url));
@@ -14,6 +15,7 @@ const DECK_HIT_TARGET_PATH = resolve(TABS_DIR, "DeckHitTarget.tsx");
 const DECK_BOTTOM_BAR_PATH = resolve(TABS_DIR, "DeckBottomBar.tsx");
 const DECK_HEADER_PATH = resolve(TABS_DIR, "DeckHeader.tsx");
 const BAR_GLASS_PATH = resolve(TABS_DIR, "../browsing/BarGlass.tsx");
+const TAB_DECK_PATH = resolve(TABS_DIR, "TabDeck.tsx");
 
 type RenderedNode = { type: unknown; props: Record<string, unknown> };
 
@@ -227,6 +229,80 @@ function loadBarGlass(runtime: HookRuntime, options: { nativeGroup: boolean }, G
   new Function("require", "module", "exports", "React", code)((s: string) => (s in mocks ? mocks[s] : baseRequire(s)), mod, mod.exports, runtime.react);
   return mod.exports;
 }
+
+test("the first Work deck render mounts Work's card before effects run", () => {
+  const runtime = createHookRuntime();
+  const react = { ...runtime.react, memo: <T,>(component: T) => component, useEffect: () => undefined, useLayoutEffect: () => undefined };
+  const Card = Symbol("MaterialDeckCard");
+  const View = Symbol("View");
+  const insets = { left: 0, right: 0, top: 24, bottom: 24 };
+  const window = { width: 400, height: 800 };
+  const profiles = view().profiles;
+  const personal = [{ id: "A", isPrivate: false }];
+  const work = [{ id: "B", isPrivate: false }];
+  let space = "personal";
+  let tabs = personal;
+  const no = () => false;
+  const noop = () => undefined;
+  const animatedValue = <T,>(value: T) => ({ value });
+  const chain: Record<string, unknown> = {};
+  for (const method of ["withTestId", "enabled", "hitSlop", "minDistance", "onTouchesDown", "onBegin", "onStart", "onUpdate", "onEnd", "onFinalize", "minDuration", "onTouchesCancelled", "onTouchesUp"]) {
+    chain[method] = () => chain;
+  }
+  const mocks: Record<string, unknown> = {
+    react,
+    "react-native": { Platform: { OS: "android" }, StyleSheet: { create: <T,>(style: T) => style }, View, useWindowDimensions: () => window },
+    "react-native-reanimated": { __esModule: true, default: { View, createAnimatedComponent: () => View }, useSharedValue: animatedValue, useDerivedValue: () => animatedValue(0), useAnimatedStyle: noop, useAnimatedProps: noop, useAnimatedReaction: noop },
+    "react-native-safe-area-context": { useSafeAreaInsets: () => insets },
+    "react-native-gesture-handler": { Gesture: { Pan: () => chain, LongPress: () => chain, Manual: () => chain, Race: noop } },
+    "../../lib/deckGeometry": deckGeometry,
+    "../../lib/spacePaging": spacePaging,
+    "../../lib/bottomBarSpan": { deckStripOf: () => null, deckHeaderSides: noop },
+    "../../lib/sharedWords": { actionWords: {} },
+    "../../state/app/displayCorner": { screenCornerRadius: (radius: number) => radius },
+    "../../state/app/interactionPerf": { countRender: noop, interactionPerfEnabled: no },
+    "../../state/app/rootSize": { measuredOr: () => window },
+    "../../state/browse/deckCommands": { useDeckCommand: noop },
+    "../../state/browse/deckGrid": { useDeckGrid: no },
+    "../../state/browse/deckHold": { useHeldDeckOrder: () => ({ tabs, selectedId: tabs[0]?.id }), useHeldRootSize: noop, useHeldSearchOpen: no },
+    "../../state/browse/deckTurn": { usePhoneTurn: () => 0, useDeckHits: noop, deckRevisionOf: noop },
+    "../../state/browse/hooks": { useSurface: () => "deck", useSheet: () => null },
+    "../../state/browse/store": { peekDeckEntrance: () => null },
+    "../../state/browse/tabSwitch": { tabSwitchCuts: no },
+    "../../state/browse/archiveCard": { useArchiveCardShowing: no },
+    "../../state/sync/hooks": { useSyncEnabled: () => true },
+    "../../state/sync/store": { useSync: () => profiles },
+    "../../state/tabs/hooks": { useShownSpace: () => space, useIncognito: no, usePrivateCount: () => 0, useCanReopen: no, useHasArchivedTabs: no },
+    "../../state/tabs/tabModels": { plusMenuCloses: noop },
+    "../browsing/PersistentMaterialBar": { useMaterialBarHosted: no },
+    "../ui": { chromeLayout: {}, deckChromeLayout: {}, tabsLayout: {}, tabsMotion: {}, useDesign: () => "material", useTheme: () => ({ dark: false }), useFocusReturn: noop, useReduceMotion: no },
+    "../ui/contrast": { useScreenReader: no },
+    "../ui/materialTokens": { materialSize: { fab: 56 } },
+    "../ui/MenuTrigger": { nativeMenus: no },
+    "../ui/useBottomBarLayout": { useBottomBarLayout: () => ({ span: {} }) },
+    "./ContainedDeck": { containedDeckScroll: no, containedCards: (_contained: boolean, _props: unknown, cards: unknown) => cards },
+    "./DeckCard": { DECK_PHASE: { settled: 0 }, OPENING_CARD_RESPONSE: 0.3 },
+    "./DeckHeader": { deckHeaderBottom: () => 0 },
+    "./deckPulled": { useBarGlyphFade: noop, useDeckPulled: () => ({ revealProgress: animatedValue(1) }) },
+    "./MaterialDeckCard": { MaterialDeckCard: Card },
+    "./MaterialDeckLayout": { MATERIAL_DECK: { keyboardGap: 8 }, materialBottomRowCenter: () => 60, materialDeckGeometry: () => deckGeometry.deckGeometry(window.width, window.height, insets.top, insets.bottom, 0, "android", "material") },
+    "./SpacePager": { useSpacePager: () => ({ canSwipe: true }), spaceNeighbours: () => ({}) },
+    "./tabGridLayout": { tabGridMotion: {} },
+  };
+  const mod = { exports: {} as Record<string, unknown> };
+  new Function("require", "module", "exports", "React", transpileCjs(TAB_DECK_PATH))((specifier: string) => mocks[specifier] ?? {}, mod, mod.exports, react);
+  const { TabDeck } = mod.exports as { TabDeck: () => RenderedNode };
+  const renderedCards = () => {
+    const [cards] = findNodes(runtime.render(TabDeck), (node) => node.props?.testID === "deckCards");
+    assert.ok(cards);
+    return findNodes(cards, (node) => node.type === Card).map((node) => (node.props.tab as { id: string }).id);
+  };
+
+  assert.deepEqual(renderedCards(), ["A"]);
+  space = "work";
+  tabs = work;
+  assert.deepEqual(renderedCards(), ["B"]);
+});
 
 test("DeckHitTarget applies origin offsets for pressDeckControl and never squishes on press", () => {
   const source = readFileSync(DECK_HIT_TARGET_PATH, "utf8");

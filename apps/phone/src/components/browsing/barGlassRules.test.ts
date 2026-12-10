@@ -400,56 +400,44 @@ test("FloatingBar separates collapse merge travel and search return travel onto 
   assert.equal(translateXOf(reducedTrailingMerge.props.style), 0);
 });
 
-test("PlusMenuButton on StartPage and DeckBottomBar applies the Tint New Tab Button preference through usePlusTint", () => {
+test("PlusMenuButton on StartPage and DeckBottomBar applies the Tint New Tab Button preference through usePlusTint and PlusSurface", () => {
   const chromeButtonsPath = resolve(BROWSING_DIR, "../tabs/ChromeButtons.tsx");
   const barGlassPath = resolve(BROWSING_DIR, "BarGlass.tsx");
-  const plateGlyphsPath = resolve(BROWSING_DIR, "../ui/PlateGlyphs.tsx");
+  const plusSurfacePath = resolve(BROWSING_DIR, "PlusSurface.tsx");
   const chromeCode = transpileCjs(chromeButtonsPath);
   const barGlassCode = transpileCjs(barGlassPath);
-  const plateGlyphsCode = transpileCjs(plateGlyphsPath);
+  const plusSurfaceCode = transpileCjs(plusSurfacePath);
   const chromeRequire = createRequire(chromeButtonsPath);
   const barGlassRequire = createRequire(barGlassPath);
-  const plateGlyphsRequire = createRequire(plateGlyphsPath);
+  const plusSurfaceRequire = createRequire(plusSurfacePath);
 
-  const renderPlusMenu = (options: { tintsNewTabButton: boolean; dark: boolean; native: boolean; incognito?: boolean; width: number; testID: string; isNeutral?: boolean }) => {
+  const renderPlusMenu = (options: { tintsNewTabButton: boolean; dark: boolean; native: boolean; incognito?: boolean; width: number; testID: string; isNeutral?: boolean; glassClarity?: number; barMatchesPage?: boolean }) => {
     const react = createTestReact();
     const Stub = (name: string) => Symbol(name);
     const ChromeSurface = Stub("ChromeSurface");
+    const SystemGlass = Stub("SystemGlass");
     const BarPlusGlyph = Stub("BarPlusGlyph");
+    const SurfaceInkProvider = (p: { dark: boolean; children: unknown }) => ({ type: Stub("SurfaceInkProvider"), props: p });
+    const PlateInk = (p: { children: (plate: { roles: { label: string } }) => unknown }) => p.children({ roles: { label: "#ECECEE" } });
     const MenuTrigger = (p: { children: (arg: { onLongPress: () => void }) => unknown }) => p.children({ onLongPress: () => undefined });
-    const PressInPlace = (p: { children: unknown }) => ({ type: Stub("PressInPlace"), props: p });
+    const PressInPlaceNode = Stub("PressInPlace");
+    const PressInPlace = (p: { children: unknown }) => ({ type: PressInPlaceNode, props: p });
     const PressedGlyph = (p: { children: unknown }) => ({ type: Stub("PressedGlyph"), props: p });
 
-    const plateGlyphsModule = { exports: {} as Record<string, unknown> };
-    const plateGlyphsMocks: Record<string, unknown> = {
-      react,
-      "react-native": { Text: Stub("Text") },
-      "./BarGlyphs": { BarPlusGlyph },
-      "./surfaceInk": { useSurfaceInk: () => ({ roles: { label: "#ECECEE" } }) },
-      "./Symbol": { Symbol: Stub("Symbol") },
-      "./SystemGlyph": { SystemGlyph: Stub("SystemGlyph") },
-    };
-    new Function("require", "module", "exports", "React", plateGlyphsCode)(
-      (specifier: string) => (specifier in plateGlyphsMocks ? plateGlyphsMocks[specifier] : plateGlyphsRequire(specifier)),
-      plateGlyphsModule,
-      plateGlyphsModule.exports,
-      react,
-    );
-    const PlatePlusGlyph = plateGlyphsModule.exports.PlatePlusGlyph as (p: { color?: string | null }) => RenderedNode;
-
     const barGlassModule = { exports: {} as Record<string, unknown> };
-    const prefs = { interfaceStyle: "glass" as const, glassClarity: 0.5, barMatchesPage: true, tintsNewTabButton: options.tintsNewTabButton };
+    const prefs = { interfaceStyle: "glass" as const, glassClarity: options.glassClarity ?? 0.5, barMatchesPage: options.barMatchesPage ?? true, tintsNewTabButton: options.tintsNewTabButton };
+    const profileLook = { isNeutral: options.isNeutral ?? false, tint: "#B059EE" };
     const barGlassMocks: Record<string, unknown> = {
       react,
       "../../state/settings/store": { usePreferences: (selector: (p: typeof prefs) => unknown) => selector(prefs) },
-      "../../platform/systemGlass": { GlassGroup: Stub("GlassGroup"), glassGroupIsNative: () => options.native, SystemGlass: Stub("SystemGlass"), systemGlassIsNative: () => options.native },
+      "../../platform/systemGlass": { GlassGroup: Stub("GlassGroup"), glassGroupIsNative: () => options.native, SystemGlass, systemGlassIsNative: () => options.native },
       "./barGlassRules": { barGlassDarkOverride, barGlassTint, barUsesSystemGlass, inkOnGlass, plusTint },
       "../ui": {
         ChromeSurface,
         floatingBarLayout: { control: 48, gap: 12 },
-        SurfaceInkProvider: Stub("SurfaceInkProvider"),
+        SurfaceInkProvider,
         useDesign: () => "redesigned",
-        useProfileLook: () => ({ isNeutral: options.isNeutral ?? false, tint: "#B059EE" }),
+        useProfileLook: () => profileLook,
         useTheme: () => ({ dark: options.dark }),
       },
     };
@@ -460,10 +448,28 @@ test("PlusMenuButton on StartPage and DeckBottomBar applies the Tint New Tab But
       react,
     );
 
+    const plusSurfaceModule = { exports: {} as Record<string, unknown> };
+    const plusSurfaceMocks: Record<string, unknown> = {
+      react,
+      "../../lib/profileLook": { lookGlassTint: () => "rgba(176,89,238,0.15)" },
+      "../../platform/systemGlass": { SystemGlass },
+      "../../state/settings/store": { usePreferences: (selector: (p: typeof prefs) => unknown) => selector(prefs) },
+      "../ui": { ChromeSurface, SurfaceInkProvider, useProfileLook: () => profileLook, useTheme: () => ({ dark: options.dark }) },
+      "./BarGlass": barGlassModule.exports,
+      "./barGlassRules": { barGlassDarkOverride, barGlassTint, inkOnGlass, isStandardGlassClarity },
+      "../../state/settings/preferences": { GLASS_CLARITY_STANDARD: 0.5 },
+    };
+    new Function("require", "module", "exports", "React", plusSurfaceCode)(
+      (specifier: string) => (specifier in plusSurfaceMocks ? plusSurfaceMocks[specifier] : plusSurfaceRequire(specifier)),
+      plusSurfaceModule,
+      plusSurfaceModule.exports,
+      react,
+    );
+
     const chromeModule = { exports: {} as Record<string, unknown> };
     const chromeMocks: Record<string, unknown> = {
       react,
-      "react-native": { StyleSheet: { create: <T,>(s: T) => s } },
+      "react-native": { StyleSheet: { create: <T,>(s: T) => s }, View: Stub("View") },
       "../../state/app/haptics": { haptics: { barPress: () => undefined } },
       "react-native-reanimated": { __esModule: true, default: { View: Stub("Animated.View") }, useAnimatedStyle: (fn: () => unknown) => fn() },
       "../../state/browse/store": { newIncognitoTab: () => undefined, newRegularTab: () => undefined, newTab: () => undefined, reopenLastClosed: () => undefined },
@@ -471,11 +477,11 @@ test("PlusMenuButton on StartPage and DeckBottomBar applies the Tint New Tab But
       "../../state/tabs/hooks": { useCanReopen: () => false, useIncognito: () => options.incognito ?? false },
       "../../lib/sharedWords": { actionWords: { newTab: "New Tab", newIncognitoTab: "New Incognito Tab" }, incognitoWords: { closeIncognitoTabs: "Close Incognito Tabs" } },
       "../ui": {
+        BarPlusGlyph,
         capsule: (size: number) => size / 2,
-        ChromeSurface,
         controlSize: { bar: 44 },
         iconRoles: { newTab: "plus" },
-        PlatePlusGlyph,
+        PlateInk,
         PlateSymbol: Stub("PlateSymbol"),
         PlateSystemGlyph: Stub("PlateSystemGlyph"),
         PressInPlace,
@@ -483,6 +489,8 @@ test("PlusMenuButton on StartPage and DeckBottomBar applies the Tint New Tab But
       },
       "../ui/MenuTrigger": { MenuTrigger },
       "../ui/PressInPlace": { PressedGlyph },
+      "../browsing/ChromeGlass": { ChromeGlass: Stub("ChromeGlass") },
+      "../browsing/PlusSurface": plusSurfaceModule.exports,
       "../browsing/BarGlass": barGlassModule.exports,
     };
     new Function("require", "module", "exports", "React", chromeCode)(
@@ -500,34 +508,49 @@ test("PlusMenuButton on StartPage and DeckBottomBar applies the Tint New Tab But
       return { ...el, props: { ...el.props, children: expand(el.props.children) } };
     };
     const tree = expand(PlusMenuButton({ width: options.width, label: "New Tab", testID: options.testID, dark: options.dark, incognito: options.incognito ?? false, place: {} }));
-    const surface = renderTreeFind(tree, (el) => el.type === ChromeSurface)[0]!;
+    const press = renderTreeFind(tree, (el) => el.type === PressInPlaceNode)[0]!;
+    const surface = renderTreeFind(tree, (el) => el.type === SystemGlass || el.type === ChromeSurface)[0]!;
     const glyph = renderTreeFind(surface, (el) => el.type === BarPlusGlyph)[0]!;
-    return { surface, glyph };
+    return { press, surface, glyph, SystemGlass, ChromeSurface };
   };
 
   for (const site of [{ testID: "startBarPlus", width: 120 }, { testID: "deckBarPlus", width: 44 }]) {
     const offLight = renderPlusMenu({ ...site, tintsNewTabButton: false, dark: false, native: true });
-    assert.equal(offLight.surface.props.glassTint, null, `${site.testID} off light neutralizes ChromeSurface tint`);
+    assert.equal(offLight.press.props.scales, false, `${site.testID} disables press scale squish on PlusMenuButton`);
+    assert.equal(offLight.surface.type, offLight.SystemGlass);
+    assert.equal(offLight.surface.props.tint, undefined, `${site.testID} off light leaves native glass untinted`);
+    assert.equal(offLight.surface.props.dark, false, `${site.testID} locks light appearance on Start/Deck`);
     assert.equal(offLight.glyph.props.color, "#ECECEE");
 
     const offDark = renderPlusMenu({ ...site, tintsNewTabButton: false, dark: true, native: true });
-    assert.equal(offDark.surface.props.glassTint, null, `${site.testID} off dark neutralizes ChromeSurface tint`);
+    assert.equal(offDark.surface.type, offDark.SystemGlass);
+    assert.equal(offDark.surface.props.tint, undefined, `${site.testID} off dark leaves native glass untinted`);
+    assert.equal(offDark.surface.props.dark, true, `${site.testID} locks dark appearance on Start/Deck`);
     assert.equal(offDark.glyph.props.color, "#ECECEE");
 
     const onLight = renderPlusMenu({ ...site, tintsNewTabButton: true, dark: false, native: true });
-    assert.equal(onLight.surface.props.glassTint, plusTint(true, false, "#B059EE", false, true).glass);
+    assert.equal(onLight.surface.type, onLight.SystemGlass);
+    assert.equal(onLight.surface.props.tint, plusTint(true, false, "#B059EE", false, true).glass);
     assert.equal(onLight.glyph.props.color, "#ECECEE");
 
     const onDarkNative = renderPlusMenu({ ...site, tintsNewTabButton: true, dark: true, native: true });
-    assert.equal(onDarkNative.surface.props.glassTint, null);
+    assert.equal(onDarkNative.surface.type, onDarkNative.SystemGlass);
+    assert.equal(onDarkNative.surface.props.tint, undefined);
     assert.equal(onDarkNative.glyph.props.color, plusTint(true, false, "#B059EE", true, true).glyph);
 
     const onDarkDrawn = renderPlusMenu({ ...site, tintsNewTabButton: true, dark: true, native: false });
+    assert.equal(onDarkDrawn.surface.type, onDarkDrawn.ChromeSurface);
     assert.equal(onDarkDrawn.surface.props.glassTint, plusTint(true, false, "#B059EE", true, false).glass);
     assert.equal(onDarkDrawn.glyph.props.color, "#ECECEE");
 
+    const customClarity = renderPlusMenu({ ...site, tintsNewTabButton: true, dark: false, native: true, glassClarity: 0.2 });
+    assert.equal(customClarity.surface.type, customClarity.ChromeSurface, `${site.testID} falls back to ChromeSurface at custom glass clarity`);
+    assert.equal(customClarity.surface.props.glassTint, plusTint(true, false, "#B059EE", false, false).glass);
+
     const incognito = renderPlusMenu({ ...site, tintsNewTabButton: true, dark: true, native: true, incognito: true });
-    assert.equal(incognito.surface.props.glassTint, null);
+    assert.equal(incognito.surface.type, incognito.SystemGlass);
+    assert.equal(incognito.surface.props.tint, INCOGNITO_GLASS_TINT);
+    assert.equal(incognito.surface.props.dark, true);
     assert.equal(incognito.glyph.props.color, "#ECECEE");
   }
 });

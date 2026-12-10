@@ -185,7 +185,8 @@
             .foregroundStyle(BrowsePalette.foregroundSecondary)
             .frame(width: 30, height: 30)
         }
-        .buttonStyle(LiquidGlassButtonStyle(outline: .circle))
+        .buttonStyle(.glass)
+        .buttonBorderShape(.circle)
         .accessibilityLabel("Close")
       }
     }

@@ -23,7 +23,8 @@ import { isLabBuild, labLog } from "../../platform/lab";
 import { markTiming } from "./interactionPerf";
 import { runDeckPullScript } from "../browse/deckPullScript";
 import { usePages } from "../pages/store";
-import { DEMO_PRIVATE_URLS, launchSheetClosesSearch, manyTabTitle, sampleToast } from "./launchRules";
+import { demoNowPlaying, DEMO_PRIVATE_URLS, launchSheetClosesSearch, manyTabTitle, sampleToast } from "./launchRules";
+import { takeMediaEvent } from "../media/store";
 
 
 const DEMO_WARM_BATCH = 3;
@@ -94,6 +95,10 @@ async function runDemoScenario(args: LaunchArguments) {
     const open = currentTabs().open;
     const chosen = (args.browseTab !== null ? open[args.browseTab]?.id : null) ?? currentTabs().selectedId;
     if (chosen) openTab(chosen);
+  }
+  if (args.nowPlaying) {
+    const playing = demoNowPlaying(currentTabs().open, currentTabs().selectedId, Date.now());
+    if (playing) takeMediaEvent(playing);
   }
   await wait(args.browseDelayMs);
   if (args.browseToolbar) void openPageMenu();

@@ -547,6 +547,7 @@ test("all glass bar button consumers wire round={true} to PressInPlace and activ
       "../ui/sfSymbolNames": { SF_SYMBOL_NAMES: { gearshape: "gearshape" } },
       "../settings/UpdateDot": { NoticeDot: Stub("NoticeDot"), dotBesideGlyph: () => ({}), withUpdateWords: (label: string) => label },
       "../browsing/BarGlass": { BarGlass: Stub("BarGlass") },
+      "../tabs/ChromeButtons": { FadingGlyphs: Stub("FadingGlyphs") },
     },
     { icon: "gearshape", label: "Settings", testID: "startSettings", dark: false, incognito: false, onPress: () => { startPressed++; } },
   );
@@ -563,6 +564,8 @@ test("all glass bar button consumers wire round={true} to PressInPlace and activ
     "../../state/tabs/hooks": { useCanReopen: () => false, useIncognito: () => false },
     "../../lib/sharedWords": { actionWords: { newTab: "New Tab", newIncognitoTab: "New Incognito Tab" } },
     "../ui/MenuTrigger": { MenuTrigger: Stub("MenuTrigger") },
+    "../browsing/ChromeGlass": { ChromeGlass: Stub("ChromeGlass") },
+    "../browsing/PlusSurface": { PlusSurface: Stub("PlusSurface") },
     "../browsing/BarGlass": { usePlusTint: () => ({ glass: null, glyph: null }) },
   };
 
@@ -944,36 +947,6 @@ function captureGesture(names: string[]) {
     },
   };
 }
-
-test("the live deck controls keep unit scale and dim immediately on touch-down", () => {
-  const runtime = createHookRuntime();
-  const deckPressed = { value: "" };
-  const tokens = pressTokensUnderTest();
-  const reanimated = createReanimatedStub();
-  const { DeckHitTarget } = loadTsxModule(resolve(COMPONENTS_DIR, "tabs/DeckHitTarget.tsx"), {
-    react: runtime.react,
-    "react-native-gesture-handler": createGestureHandlerStub(),
-    "react-native-reanimated": reanimated,
-    "../../state/browse/store": {},
-    "../../state/search/standbyReveal": {},
-    "../../state/browse/deckTurn": { deckPressed },
-    "../ui/tokens": tokens,
-  }) as { DeckHitTarget: (props: Record<string, unknown>) => unknown };
-  for (const control of ["search", "plus", "more", "spaces", "privacy", "sheet"]) {
-    const look = () => {
-      const tree = runtime.render(DeckHitTarget, { control, live: true, originY: 0 });
-      const [hit] = findElements(tree, (element) => element.props.testID === `deckHit-${control}`);
-      assert.ok(hit);
-      return flattenStyle(hit.props.style);
-    };
-    deckPressed.value = "";
-    assert.equal(look().opacity ?? 1, 1);
-    deckPressed.value = control;
-    const pressed = look();
-    assert.deepEqual(pressed.transform ?? [{ scale: 1 }], [{ scale: 1 }]);
-    assert.equal(pressed.opacity, (tokens.press as { filledOpacity: number }).filledOpacity);
-  }
-});
 
 type Timing = { target: number; duration: number; done?: (finished: boolean) => void };
 

@@ -1,5 +1,5 @@
 import { useState, type ComponentProps, type ReactNode } from "react";
-import type { StyleProp, ViewStyle } from "react-native";
+import type { StyleProp, ViewProps, ViewStyle } from "react-native";
 import { usePreferences } from "../../state/settings/store";
 import { GlassGroup, glassGroupIsNative, SystemGlass, systemGlassIsNative } from "../../platform/systemGlass";
 import { barGlassDarkOverride, barGlassTint, barUsesSystemGlass, inkOnGlass, plusTint, type PlusTint } from "./barGlassRules";
@@ -63,14 +63,18 @@ export function BarGlass({ tint, followsPage, ...props }: BarGlassProps) {
   );
 }
 
-export function BarGlassGroup({ incognito = false, dark, followsPageEdge = false, followsPage, style, children }: { incognito?: boolean; dark?: boolean; followsPageEdge?: boolean; followsPage?: boolean; style?: StyleProp<ViewStyle>; children: ReactNode }) {
+export function useBarGlassGroup() {
+  return useBarSystemGlass() && glassGroupIsNative();
+}
+
+export function BarGlassGroup({ incognito = false, dark, followsPageEdge = false, followsPage, style, onLayout, children }: { incognito?: boolean; dark?: boolean; followsPageEdge?: boolean; followsPage?: boolean; style?: StyleProp<ViewStyle>; onLayout?: ViewProps["onLayout"]; children: ReactNode }) {
   const theme = useTheme();
   const barMatchesPage = usePreferences((p) => p.barMatchesPage);
-  const native = useBarSystemGlass() && glassGroupIsNative();
+  const native = useBarGlassGroup();
   if (!native) return <>{children}</>;
   const lockedDark = barGlassDarkOverride(incognito, followsPage ?? barMatchesPage, dark, theme.dark);
   return (
-    <GlassGroup testID="barGlassGroup" collapsable={false} spacing={BAR_GLASS_MERGE} incognito={incognito} dark={lockedDark} followsPageEdge={followsPageEdge} style={style}>
+    <GlassGroup testID="barGlassGroup" collapsable={false} spacing={BAR_GLASS_MERGE} incognito={incognito} dark={lockedDark} followsPageEdge={followsPageEdge} style={style} onLayout={onLayout}>
       {children}
     </GlassGroup>
   );

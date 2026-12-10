@@ -10,7 +10,8 @@ import { useSyncEnabled } from "../../state/sync/hooks";
 import { countUsage } from "../../state/telemetry/telemetry";
 import { useHasTabs, useIncognito } from "../../state/tabs/hooks";
 import { actionWords, destinationWords } from "../../lib/sharedWords";
-import { chromeLayout, controlSize, FrostSource, GlassSource, space, START_FROST, startLayout, startMotion, tabsCurve, tabsLayout, useBackdropDark, useReduceMotion, type SymbolName } from "../ui";
+import { chromeLayout, controlSize, floatingBarLayout, FrostSource, GlassSource, iPhoneOr, space, START_FROST, startLayout, startMotion, tabsCurve, tabsLayout, useBackdropDark, useReduceMotion, type SymbolName } from "../ui";
+import { BarGlassGroup, useBarSystemGlass } from "../browsing/BarGlass";
 import { StartCircleButton } from "./StartBarButtons";
 import { useUpdateDot } from "../../state/appUpdate/store";
 import { PlusMenuButton } from "../tabs/ChromeButtons";
@@ -36,17 +37,19 @@ export function StartPage() {
       : withTiming(trayUp ? 0 : 1, { duration: startMotion.rise, easing: tabsCurve.depart });
   }, [trayUp, reduceMotion]);
   const contentStyle = useAnimatedStyle(() => ({ opacity: shown.value, transform: [{ scale: reduceMotion ? 1 : startMotion.trayScale + (1 - startMotion.trayScale) * shown.value }] }), [reduceMotion]);
-  const barStyle = useAnimatedStyle(() => ({ opacity: shown.value }));
+  const systemGlass = useBarSystemGlass();
+  const barStyle = useAnimatedStyle(() => (systemGlass ? {} : { opacity: shown.value }), [systemGlass]);
+  const fade = systemGlass ? { glassShown: !trayUp, glassShownMs: reduceMotion ? startMotion.reduced : startMotion.rise, glyphFade: shown } : {};
   const hidden = { pointerEvents: trayUp ? ("none" as const) : ("box-none" as const), importantForAccessibility: trayUp ? ("no-hide-descendants" as const) : ("auto" as const), accessibilityElementsHidden: trayUp };
   const barTop = geometry.barCenterY - controlSize.bar / 2;
   const { span: barSpan, strip } = useBottomBarLayout(width, chromeLayout.barSideInset);
   const plusMenuLeft = Math.min(Math.max(barSpanCenter(width, barSpan) - tabsLayout.menuWidth / 2, space.l), width - tabsLayout.menuWidth - space.l);
   const stripX = strip ? strip.centerX - DUO_BAR.button / 2 : 0;
   const leading = useStartLeading(incognito);
-  const tabs = <StartCircleButton icon={leading.icon} label={leading.label} testID={leading.testID} dark={dark} incognito={incognito} onPress={leading.onPress} onPressIn={leading.onPressIn} />;
+  const tabs = <StartCircleButton icon={leading.icon} label={leading.label} testID={leading.testID} dark={dark} incognito={incognito} onPress={leading.onPress} onPressIn={leading.onPressIn} {...fade} />;
   const plus = (
     <PlusMenuButton
-      width={strip ? DUO_BAR.button : startLayout.barPlus.width}
+      width={strip ? DUO_BAR.button : startPlusWidth(width - barSpan.left - barSpan.right)}
       label={incognito ? actionWords.newIncognitoTab : actionWords.newTab}
       testID="startBarPlus"
       dark={dark}
@@ -54,6 +57,7 @@ export function StartPage() {
       place={strip ? { bottom: height - barTop - strip.plus - DUO_BAR.button, ...besideStrip(strip, width, tabsLayout.menuWidth, space.l) } : { bottom: height - barTop + space.s, left: plusMenuLeft, width: tabsLayout.menuWidth }}
       drawn={strip !== null}
       menusShown={!trayUp}
+      {...fade}
     />
   );
   return (
@@ -66,9 +70,11 @@ export function StartPage() {
       </FrostSource>
       <GlassSource name={START_FROST}>
       <Animated.View testID="startBar" {...hidden} style={[styles.bar, { top: barTop, paddingLeft: barSpan.left, paddingRight: barSpan.right }, strip?.ends ? styles.barEnds : null, barStyle]}>
-        {strip ? null : tabs}
-        {strip ? null : plus}
-        <StartCircleButton icon="gearshape" label={destinationWords.settings} testID="startBarSettings" dark={dark} incognito={incognito} dot={updateDot} onPress={() => openSettings()} />
+        <BarGlassGroup incognito={incognito} dark={dark} followsPage={false} style={[styles.group, strip?.ends ? styles.barEnds : null]}>
+          {strip ? null : tabs}
+          {strip ? null : plus}
+          <StartCircleButton icon="gearshape" label={destinationWords.settings} testID="startBarSettings" dark={dark} incognito={incognito} dot={updateDot} onPress={() => openSettings()} {...fade} />
+        </BarGlassGroup>
       </Animated.View>
       {strip ? (
         <>
@@ -97,9 +103,14 @@ function useStartLeading(incognito: boolean): { icon: SymbolName; label: string;
   return syncs ? { icon: "laptop", label: destinationWords.spaces, testID: "startBarSynced", onPress } : { icon: "archivebox", label: destinationWords.archive, testID: "startBarArchive", onPress, onPressIn: prepareArchive };
 }
 
+export const START_BAR_GAP = iPhoneOr(floatingBarLayout.gap, startLayout.barGap);
+
+export const startPlusWidth = (span: number) => iPhoneOr(Math.max(startLayout.barPlus.width, span - 2 * controlSize.bar - 2 * START_BAR_GAP), startLayout.barPlus.width);
+
 const styles = StyleSheet.create({
   mark: { ...StyleSheet.absoluteFill, alignItems: "center", justifyContent: "center" },
-  bar: { position: "absolute", left: 0, right: 0, height: controlSize.bar, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: startLayout.barGap },
+  bar: { position: "absolute", left: 0, right: 0, height: controlSize.bar, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: START_BAR_GAP },
+  group: { flex: 1, height: controlSize.bar, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: START_BAR_GAP },
   barEnds: { justifyContent: "flex-end" },
   strip: { position: "absolute", width: DUO_BAR.button, height: DUO_BAR.button, alignItems: "center", justifyContent: "center" },
 });

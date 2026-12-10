@@ -37,6 +37,9 @@ import { useReduceMotion } from "./contrast";
 import { useDesign } from "./design";
 import { SurfaceInkProvider, surfaceInkFor } from "./surfaceInk";
 import { backdropIsDark, plateFace, plateIsDark, readableVeil } from "../../lib/readableInk";
+import { SystemGlass, systemGlassIsNative } from "../../platform/systemGlass";
+import { usePreferences } from "../../state/settings/store";
+import { barUsesSystemGlass, INCOGNITO_GLASS_TINT } from "../browsing/barGlassRules";
 
 const useNativeLook = () => useDesign() !== "material" && lookIsNative();
 
@@ -474,6 +477,18 @@ export function LookGlass({
 type OverlayFace = { frostSource?: string };
 
 function OverlayPlate({ frostSource, cornerRadius, style, children }: OverlayFace & { cornerRadius: number; style: StyleProp<ViewStyle>; children: ReactNode }) {
+  const design = useDesign();
+  const interfaceStyle = usePreferences((p) => p.interfaceStyle);
+  const clarity = usePreferences((p) => p.glassClarity);
+  const systemGlass = barUsesSystemGlass(systemGlassIsNative(), design, interfaceStyle, clarity);
+  if (systemGlass)
+    return (
+      <SystemGlass testID="overlayGlass" collapsable={false} incognito dark={OVERLAY_DARK} tint={INCOGNITO_GLASS_TINT} clear interactive style={style}>
+        <SurfaceInkProvider dark={OVERLAY_DARK}>
+          <View pointerEvents="none">{children}</View>
+        </SurfaceInkProvider>
+      </SystemGlass>
+    );
   if (frostSource)
     return (
       <ChromeFrost source={frostSource} variant="glass" dark={OVERLAY_DARK} cornerRadius={cornerRadius} fill={overlayInk.glass} solidFill={overlayInk.solidGlass} style={style}>

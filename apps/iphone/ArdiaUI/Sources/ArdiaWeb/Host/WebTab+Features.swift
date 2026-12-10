@@ -1,5 +1,6 @@
 #if canImport(UIKit) && canImport(WebKit)
 import ArdiaDesign
+import ArdiaSystem
 import Foundation
 import UIKit
 import WebKit
@@ -103,10 +104,9 @@ extension WebTab {
     let title = state.title
     summaryTask = Task { [weak self, weak webView] in
       guard let webView else { return }
-      let body = try? await webView.callAsyncJavaScript(ReaderScripts.extract, arguments: [:], in: nil, contentWorld: .world(name: ReaderScripts.worldName))
+      let text = await Self.summaryText(in: webView)
       guard let self, !Task.isCancelled, self.loginArmed.document == generation else { return }
-      let article = ReaderArticle.parse(body, pageURL: nil, allowsImages: false)
-      guard let text = article.flatMap({ SummaryInput.prepare($0.plainText) }) else {
+      guard let text else {
         self.state.summary = .unavailable(.noText)
         return
       }
@@ -121,6 +121,25 @@ extension WebTab {
         guard !Task.isCancelled else { return }
         self.state.summary = .unavailable(.failed)
       }
+    }
+  }
+
+  static func summaryText(in webView: WKWebView) async -> String? {
+    let body = try? await webView.callAsyncJavaScript(ReaderScripts.extract, arguments: [:], in: nil, contentWorld: .world(name: ReaderScripts.worldName))
+    return ReaderArticle.parse(body, pageURL: nil, allowsImages: false).flatMap { SummaryInput.prepare($0.plainText) }
+  }
+
+  public func summaryForIntent() async -> PageSummaryOutcome {
+    guard !isPrivate, let webView, let summarizer = session?.summarizer else { return .notLoaded }
+    if let unavailable = summarizer.availability() { return .unavailable(unavailable.message) }
+    let generation = loginArmed.document
+    guard let text = await Self.summaryText(in: webView) else { return .unavailable(SummaryUnavailable.noText.message) }
+    guard loginArmed.document == generation else { return .notLoaded }
+    do {
+      let result = try await summarizer.summarize(text, title: state.title) { _ in }
+      return result.isEmpty ? .unavailable(SummaryUnavailable.failed.message) : .summary(result)
+    } catch {
+      return .unavailable(SummaryUnavailable.failed.message)
     }
   }
 

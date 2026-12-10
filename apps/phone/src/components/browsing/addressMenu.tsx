@@ -7,7 +7,7 @@ import { retryPage } from "../../state/page/actions";
 import { useCanReopen } from "../../state/tabs/hooks";
 import type { BrowserTab } from "../../state/tabs/tabModels";
 import { plusMenu } from "../tabs/ChromeButtons";
-import { iconRoles, type MenuItem } from "../ui";
+import { floatingBarLayout, iconRoles, type MenuItem } from "../ui";
 import { MenuTrigger, nativeMenus } from "../ui/MenuTrigger";
 
 export type AddressMenuActions = { onPasteAndGo: () => void; onReload: () => void; onMore?: () => void };
@@ -67,7 +67,7 @@ export function AddressMenuTrigger({
       </MenuTrigger>
     );
   return (
-    <MenuTrigger testID="addressBarMenu" items={items} trigger="longPress" frost={null} privately={tab.isPrivate} style={style}>
+    <MenuTrigger testID="addressBarMenu" items={items} trigger="longPress" frost={null} privately={tab.isPrivate} previewRadius={floatingBarLayout.control / 2} style={style}>
       {() => children({ screenReaderActions: actions })}
     </MenuTrigger>
   );
@@ -91,7 +91,7 @@ export function BrowsingPlusMenuTrigger({
       </MenuTrigger>
     );
   return (
-    <MenuTrigger testID="browsingPlusMenu" items={items} trigger="longPress" frost={null} privately={incognito} style={style}>
+    <MenuTrigger testID="browsingPlusMenu" items={items} trigger="longPress" frost={null} privately={incognito} previewRadius={floatingBarLayout.control / 2} style={style}>
       {() => children({ screenReaderActions: [] })}
     </MenuTrigger>
   );

@@ -1,5 +1,6 @@
-import { Platform, StyleSheet } from "react-native";
-import { FLOATING_BAR_PLACE } from "../../lib/deckGeometry";
+import { Dimensions, Platform, StyleSheet } from "react-native";
+import { barInsetsFor } from "../../lib/barInsets";
+import { FLOATING_BAR_PLACE, settlePhoneBarEdge } from "../../lib/deckGeometry";
 import { withAlpha } from "../../lib/color";
 import { IPHONE_MENU_SIZES } from "../../lib/menuPlace";
 import { neutralFills } from "./paletteTokens";
@@ -401,10 +402,16 @@ export const archiveCardLayout = { radius: 16, tile: 28, maxWidth: 520, aboveBar
 
 export const onboardingArt = { appIcon: 60, linkCardWidth: 210, linkCardRadius: shape.card, stripHeight: 64, arrowLift: 26, arrowGlyph: 22, wordsVertical: 10, sheetRadius: 38 } as const;
 
+const screen = Dimensions.get("screen");
+
+export const phoneBarInsets = Platform.OS === "ios" ? barInsetsFor(screen.width, screen.height, FLOATING_BAR_PLACE.control) : { edge: FLOATING_BAR_PLACE.bottomGap, gap: FLOATING_BAR_PLACE.gap, displayCorner: null };
+
+if (Platform.OS === "ios") settlePhoneBarEdge(phoneBarInsets.edge);
+
 export const floatingBarLayout = {
   control: FLOATING_BAR_PLACE.control,
-  gap: FLOATING_BAR_PLACE.gap,
-  bottomGap: FLOATING_BAR_PLACE.bottomGap,
+  gap: phoneBarInsets.gap,
+  bottomGap: phoneBarInsets.edge,
   glyph: 19,
   menuGlyph: 17,
   menuSymbol: 23.3,
@@ -495,7 +502,7 @@ export const startInk = {
   dark: { pageDot: "rgba(255,255,255,0.32)", badgeInk: "#FFFFFF" },
 } as const;
 
-export const chromeLayout = { edge: stroke.chrome, shadowRadius: 10, shadowY: 2, barSideInset: 24, barCastsShadow: true } as const;
+export const chromeLayout = { edge: stroke.chrome, shadowRadius: 10, shadowY: 2, barSideInset: Platform.OS === "ios" ? phoneBarInsets.edge : 24, barCastsShadow: true } as const;
 
 export const chromeInk = {
   light: { surface: "#FFFFFF", edge: "rgba(0,0,0,0.12)", shadow: "rgba(0,0,0,0.12)", foreground: "rgba(14,15,16,0.9)", secondary: "rgba(0,0,0,0.5)", notSecure: lightRoles.destructive },

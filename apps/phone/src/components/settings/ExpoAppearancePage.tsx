@@ -5,9 +5,9 @@ import { Button, Form, HStack, LabeledContent, NavigationLink, RNHostView, Secti
 import { accessibilityAddTraits, accessibilityHidden, accessibilityLabel, accessibilityValue, buttonStyle, disabled, font, foregroundStyle, frame, monospacedDigit, navigationBarTitleDisplayMode, navigationTitle, padding, tint } from "@expo/ui/swift-ui/modifiers";
 import { actionWords } from "../../lib/sharedWords";
 import { rainbow } from "../../lib/themeEditor";
-import { BAR_MATCH_WORDS, barMatchOffered, offeredScheme, SCHEME_CHOICES, SCHEME_NAMES } from "../../lib/appearance";
+import { BAR_MATCH_WORDS, barMatchOffered, PLUS_TINT_WORDS, offeredScheme, SCHEME_CHOICES, SCHEME_NAMES } from "../../lib/appearance";
 import { useScreenLayout } from "../../state/app/screenLayout";
-import { beginGlassClarityDrag, setBarMatchesPage, setColorChoice, setGlassClarity, setPageBorder, setPageCornerRadius, setSchemeChoice, settleGlassClarity, beginPageCornerRadiusDrag, settlePageCornerRadius } from "../../state/settings/actions";
+import { beginGlassClarityDrag, setBarMatchesPage, setColorChoice, setGlassClarity, setPageBorder, setPageCornerRadius, setSchemeChoice, setTintsNewTabButton, settleGlassClarity, beginPageCornerRadiusDrag, settlePageCornerRadius } from "../../state/settings/actions";
 import { usePreferences } from "../../state/settings/hooks";
 import { chooseCustomTheme, resetPresetTheme } from "../../state/settings/customTheme";
 import { selectedSwatch } from "../../state/settings/themeDraft";
@@ -83,13 +83,14 @@ export function ExpoAppearancePage() {
           </Toggle>
         ) : null}
       </Section>
-      <Section title="Interface style" footer={<Text>Reduce Transparency in iOS Settings always uses Classic.</Text>}>
+      <Section title="Interface style" footer={<Text>With Reduce Transparency on, the bar is opaque.</Text>}>
         <RNHostView matchContents={{ vertical: true }}>
           <InterfaceStylePictures />
         </RNHostView>
       </Section>
       {glass === "hidden" ? null : <GlassSection reduced={glass === "reduced"} />}
       {barMatch ? <BarMatchSection /> : null}
+      {barMatch ? <PlusTintSection /> : null}
       <Section title="Light or dark" footer={<Text>{offersSync ? "Match My Mac follows your Mac. System follows this device." : "System follows this device."}</Text>}>
         {schemeChoices.map((choice) => (
           <ExpoChoiceRow key={choice} title={SCHEME_NAMES[choice]} checked={scheme === choice} onPress={() => setSchemeChoice(choice)} />
@@ -129,6 +130,17 @@ function BarMatchSection() {
     <Section footer={<Text>{BAR_MATCH_WORDS.footer}</Text>}>
       <Toggle isOn={matches} onIsOnChange={setBarMatchesPage} modifiers={modifierList(settingsSwitchStyle())}>
         <Text>{BAR_MATCH_WORDS.title}</Text>
+      </Toggle>
+    </Section>
+  );
+}
+
+function PlusTintSection() {
+  const tints = usePreferences((p) => p.tintsNewTabButton);
+  return (
+    <Section footer={<Text>{PLUS_TINT_WORDS.footer}</Text>}>
+      <Toggle isOn={tints} onIsOnChange={setTintsNewTabButton} modifiers={modifierList(settingsSwitchStyle())}>
+        <Text>{PLUS_TINT_WORDS.title}</Text>
       </Toggle>
     </Section>
   );

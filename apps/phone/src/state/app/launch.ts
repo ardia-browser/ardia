@@ -40,6 +40,7 @@ export function applyLaunchSettings() {
   if (color === "custom" && !currentPreferences().customTheme) setPreference("customTheme", demoTheme());
   if (color && acceptsPreference("colorChoice", color)) setPreference("colorChoice", color as ColorChoice);
   if (args.interfaceStyle && acceptsPreference("interfaceStyle", args.interfaceStyle)) setPreference("interfaceStyle", args.interfaceStyle as InterfaceStyleChoice);
+  if (args.tintNewTabButton && acceptsPreference("tintsNewTabButton", args.tintNewTabButton)) setPreference("tintsNewTabButton", args.tintNewTabButton === "true");
   if (args.colorScheme && acceptsPreference("schemeChoice", args.colorScheme)) setPreference("schemeChoice", args.colorScheme as SchemeChoice);
   if (args.glassClarity && acceptsPreference("glassClarity", args.glassClarity)) setPreference("glassClarity", clampGlassClarity(Number(args.glassClarity)));
 }

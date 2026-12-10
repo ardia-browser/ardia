@@ -331,6 +331,7 @@ function renderBrowsingScreen(opts: { os: "ios" | "android"; design: "redesigned
     },
     "../ui/Overlay": { useDrawnOverlay: () => false },
     "./BottomBar": { BottomBar: Symbol("BottomBar") },
+    "./BarGlass": { BarGlassGroup: ({ children }: { children?: unknown }) => children },
     "./FloatingBar": { barAddress: () => ({ host: "example.com", isPrivate: false, insecure: false }), FloatingBar: Symbol("FloatingBar"), spokenAddress: () => "example.com" },
     "./MaterialPageBar": { MaterialBarBand: Symbol("MaterialBarBand") },
     "../ui/materialTokens": { materialBarPill: { height: 40, shadowRoom: 8 }, materialBottomBar: { inset: 8, edge: 16 } },

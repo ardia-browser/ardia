@@ -153,6 +153,7 @@ test("HostPill constrains AddressMenuTrigger, button, and host text inside the p
     },
     "./NotSecureLock": { NotSecureLock: Symbol("NotSecureLock") },
     "./DownloadIndicator": { DownloadIndicator: Symbol("DownloadIndicator") },
+    "./BarGlass": { BarGlass: ChromeSurface },
     "./barReturn": {
       useBarReturn: () => ({
         centreGlass: { shown: true, shownMs: 0 },

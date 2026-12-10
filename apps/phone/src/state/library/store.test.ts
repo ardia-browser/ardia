@@ -58,7 +58,7 @@ const dependency = `data:text/javascript,${encodeURIComponent(`
   export const haptic = (event) => state.hapticEvents.push(event);
   export const downloads = {}, blocking = {}, searchEngines = [];
   export const appVersion = () => "", openTab = () => {}, dismissSearch = () => {}, openRemote = () => {},
-    openNewTab = () => {}, countUsage = () => {}, markFailuresSeen = () => {},
+    openNewTab = () => {}, countUsage = () => {}, countPublicUsage = () => {}, markFailuresSeen = () => {},
     nightShadeDefaultChanged = () => {}, openExternal = () => {}, shareLinkList = () => {}, openPage = () => {},
     applySearchEngine = () => {}, clearArchivedTabs = () => {}, currentTabs = () => {},
     setAutoArchiveInterval = () => {}, refreshAppIcon = () => {}, closeSettings = () => {}, currentPreferences = () => {},

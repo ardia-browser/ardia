@@ -15,7 +15,7 @@ import { applySearchEngine } from "../search/store";
 import { showToast } from "../toasts/store";
 import { clearArchivedTabs, currentTabs, setAutoArchiveInterval } from "../tabs/store";
 import type { AutoArchiveInterval } from "../tabs/tabModels";
-import { countUsage } from "../telemetry/telemetry";
+import { countPublicUsage, countUsage } from "../telemetry/telemetry";
 import { refreshAppIcon } from "./appIcon";
 import { closeSettings } from "./nav";
 import { draggedSetting } from "./draggedSetting";
@@ -90,6 +90,11 @@ export function setBarMatchesPage(on: boolean) {
   if (currentPreferences().barMatchesPage === on) return;
   setPreference("barMatchesPage", on);
   countUsage(on ? "bar_matches_page_turned_on" : "bar_matches_page_turned_off");
+}
+export function setTintsNewTabButton(on: boolean) {
+  if (currentPreferences().tintsNewTabButton === on) return;
+  setPreference("tintsNewTabButton", on);
+  countPublicUsage(on ? "tint_new_tab_button_turned_on" : "tint_new_tab_button_turned_off");
 }
 export const setInterfaceStyle = (choice: InterfaceStyleChoice) => setPreference("interfaceStyle", choice);
 export const setSchemeChoice = (choice: SchemeChoice) => setPreference("schemeChoice", choice);

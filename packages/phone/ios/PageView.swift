@@ -380,7 +380,7 @@ final class PageView: ExpoView {
       payload["name"] = "state"
       onPageEvent(payload)
     }
-    madeGestures?.pageLoadChanged(page)
+    madeGestures?.pageLoadChanged(page, finishedLoad: wasLoading && !page.isLoading)
     applyFittedViewport()
     if let passwordFill, !passwordFill.matches(page) { cancelPasswordFill() }
     if let passwordOffer, !passwordOffer.matches(page, in: self) { clearPasswordOffer() }

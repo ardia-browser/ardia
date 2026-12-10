@@ -83,6 +83,7 @@ public final class WebTab: DiscardablePage, Identifiable {
   public private(set) var isFindingInPage = false
   public private(set) var navigationGeneration = 0
   public private(set) var startedNavigations = 0
+  public private(set) var endedLoads = 0
   public private(set) var committedDocuments = 0
   public private(set) var isSyntheticDocument = false
   public private(set) var hasSyntheticHistory = false
@@ -172,6 +173,10 @@ public final class WebTab: DiscardablePage, Identifiable {
     return item.flatMap { swipeSnapshots[ObjectIdentifier($0)] }
   }
 
+  public func snapshotForSwipe(to item: WKBackForwardListItem) -> UIImage? {
+    swipeSnapshots[ObjectIdentifier(item)]
+  }
+
   public var blockersEnabled: Bool {
     !(engine?.blocker.settings.isExempt(host, isPrivate: isPrivate) ?? false)
   }
@@ -215,20 +220,22 @@ public final class WebTab: DiscardablePage, Identifiable {
     }
   }
 
-  public func goBack() {
+  @discardableResult
+  public func goBack() -> Bool {
     navigateHistory(by: -1)
   }
 
-  public func goForward() {
+  @discardableResult
+  public func goForward() -> Bool {
     navigateHistory(by: 1)
   }
 
-  private func navigateHistory(by step: Int) {
+  private func navigateHistory(by step: Int) -> Bool {
     cancelDownloadRequest()
     failure = nil
     provisionalAddress = nil
     processRecovery.personReloaded()
-    guard let webView = webViewForNavigation() else { return }
+    guard let webView = webViewForNavigation() else { return false }
     let went: Bool
     if historyAwaitsRestore, let session = engine?.tabs.tab(id)?.interactionState {
       historyAwaitsRestore = false
@@ -236,9 +243,10 @@ public final class WebTab: DiscardablePage, Identifiable {
     } else {
       went = (step < 0 ? webView.goBack() : webView.goForward()) != nil
     }
-    guard went else { return }
+    guard went else { return false }
     navigationGeneration += 1
     processRecovery.reloadStarted()
+    return true
   }
 
   public var certificateVisitToken: String? { failure == nil ? nil : refusedCertificate?.token }
@@ -318,6 +326,7 @@ public final class WebTab: DiscardablePage, Identifiable {
 
   public func stopLoading() {
     processRecovery.loadFailed()
+    endedLoads += 1
     webView?.stopLoading()
   }
 
@@ -546,9 +555,11 @@ public final class WebTab: DiscardablePage, Identifiable {
     }
     watch(\.isLoading) { tab, view in
       if view.isLoading, !tab.isLoading { tab.navigationGeneration += 1 }
+      let ended = tab.isLoading && !view.isLoading
       let committed = PageLoadCommit.after(loading: view.isLoading, wasLoading: tab.isLoading, committed: tab.hasCommittedLoad)
       if committed != tab.hasCommittedLoad { tab.hasCommittedLoad = committed }
       if tab.isLoading != view.isLoading { tab.isLoading = view.isLoading }
+      if ended { tab.endedLoads += 1 }
       if !view.isLoading {
         tab.progressThrottle.reset()
         tab.progress = 0
@@ -770,6 +781,7 @@ public final class WebTab: DiscardablePage, Identifiable {
   }
 
   fileprivate func didFail(_ error: Error, provisional: Bool) {
+    endedLoads += 1
     let error = error as NSError
     if error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled { return }
     if error.domain == WKError.errorDomain && error.code == 102 { return }
@@ -822,7 +834,8 @@ public final class WebTab: DiscardablePage, Identifiable {
     let atTop = offset <= 1
     if atTop != isScrolledToTop { isScrolledToTop = atTop }
     guard scrollView.isTracking || scrollView.isDecelerating || Self.labScrollCountsAsTouch else { return }
-    if let next = scrollTracker.offer(offset: offset, contentHeight: scrollView.contentSize.height, viewportHeight: scrollView.bounds.height - scrollView.adjustedContentInset.top - scrollView.adjustedContentInset.bottom) {
+    let velocity = scrollView.isTracking ? -scrollView.panGestureRecognizer.velocity(in: scrollView).y : 0
+    if let next = scrollTracker.offer(offset: offset, contentHeight: scrollView.contentSize.height, viewportHeight: scrollView.bounds.height - scrollView.adjustedContentInset.top - scrollView.adjustedContentInset.bottom, velocity: velocity) {
       scrollDirection = next
     }
   }

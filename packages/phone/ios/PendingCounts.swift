@@ -46,6 +46,7 @@ enum PendingCounts {
   static let pageBlanksRecovered = "page_blanks_recovered"
   static let launchLooksStale = "launch_looks_stale"
   static let pageSwipesOverlapped = "page_swipes_overlapped"
+  static let pageSwipesChained = "page_swipes_chained"
   static let pullRefreshStartTimeouts = "pull_refresh_start_timeouts"
   static let pageElementFullscreenEntered = "page_element_fullscreen_entered"
   static let autofillFillsSuggestion = "autofill_fills_suggestion"

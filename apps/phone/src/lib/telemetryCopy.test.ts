@@ -102,6 +102,21 @@ test("What’s Sent discloses touch-finished deck opens without tab, page or tou
   assert.match(item.text, /Private browsing is excluded/);
 });
 
+test("What’s Sent discloses chained page swipes distinctly from legacy overlapped refusals without page or direction", () => {
+  const items = PHONE_WHATS_SENT.flatMap((section) => section.items);
+  const chained = items.find((entry) => entry.fields.includes("page_swipes_chained"))!;
+  const overlapped = items.find((entry) => entry.fields.includes("page_swipes_overlapped"))!;
+  assert.deepEqual(chained.fields, ["page_swipes_chained"]);
+  assert.equal(chained.os, "ios");
+  assert.match(chained.text, /on iPhone/);
+  assert.match(chained.text, /chained a swipe back or forward on a page while the last swipe was still settling or its preview was still visible/);
+  assert.doesNotMatch(chained.text, /ignored/);
+  assert.match(chained.text, /never while browsing privately/);
+  assert.match(chained.text, /never which page or direction/);
+  assert.deepEqual(overlapped.fields, ["page_swipes_overlapped"]);
+  assert.match(overlapped.text, /ignored because the last swipe was still settling/);
+});
+
 test("What’s Sent discloses tab grid reorder and swipe-close counts without tab or order details", () => {
   const item = PHONE_WHATS_SENT.flatMap((section) => section.items).find((entry) => entry.fields.includes("grid_tabs_reordered"))!;
   assert.deepEqual(item.fields, ["grid_tabs_reordered", "grid_tabs_swiped_closed"]);

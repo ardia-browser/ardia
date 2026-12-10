@@ -52,18 +52,24 @@ public final class WebTab: NSObject {
     lastShown = .now
     state.isLive = true
     guard let view = ensureWebView() else { return }
+    guard !startPending(in: view) else { return }
+    if recovery.pageShown() == .reload { restartAfterProcessEnded(in: view) }
+  }
+
+  @discardableResult
+  private func startPending(in view: WKWebView) -> Bool {
     if let restore = pendingState {
       pendingState = nil
       pendingTransition = .restored
       view.interactionState = restore
       if view.url == nil, let pendingURL { view.load(URLRequest(url: pendingURL)) }
       pendingURL = nil
-    } else if let pendingURL {
-      self.pendingURL = nil
-      view.load(URLRequest(url: pendingURL))
-    } else if recovery.pageShown() == .reload {
-      restartAfterProcessEnded(in: view)
+      return true
     }
+    guard let pendingURL else { return false }
+    self.pendingURL = nil
+    view.load(URLRequest(url: pendingURL))
+    return true
   }
 
   public func park() {
@@ -184,7 +190,8 @@ public final class WebTab: NSObject {
   func captureSnapshot() {
     guard let webView, state.hasPainted, state.failure == nil, webView.bounds.width > 0 else { return }
     let configuration = WKSnapshotConfiguration()
-    configuration.snapshotWidth = NSNumber(value: Double(min(webView.bounds.width, TabSnapshotStore.pointWidth)))
+    let scale = webView.traitCollection.displayScale > 0 ? webView.traitCollection.displayScale : 3
+    configuration.snapshotWidth = NSNumber(value: Double(min(webView.bounds.width, CGFloat(TabSnapshotStore.pixelWidth) / scale)))
     configuration.afterScreenUpdates = false
     webView.takeSnapshot(with: configuration) { [weak self] image, _ in
       guard let self, let image else { return }

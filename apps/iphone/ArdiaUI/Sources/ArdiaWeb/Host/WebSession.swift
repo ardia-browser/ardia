@@ -98,8 +98,15 @@ public final class WebSession {
     }
     next.makeLive()
     enforceLoadedLimit()
+    prefetchNeighbours(of: core)
     revision &+= 1
     return next
+  }
+
+  private func prefetchNeighbours(of core: CoreTab) {
+    guard let tabs = model?.tabs.tabs.filter({ $0.isPrivate == core.isPrivate }), let index = tabs.firstIndex(where: { $0.id == core.id }) else { return }
+    let neighbours = [index - 1, index + 1].filter(tabs.indices.contains).map { tabs[$0].id }
+    snapshots.prefetch(neighbours)
   }
 
   public func parkLive() {
@@ -117,6 +124,7 @@ public final class WebSession {
     }
     if !snapshot.tabs.contains(where: \.isPrivate) { endPrivateSession() }
     sessions.prune(keeping: Set(snapshot.tabs.filter { !$0.isPrivate }.map(\.id)))
+    snapshots.pruneDisk(keeping: Set(snapshot.tabs.filter { !$0.isPrivate }.map(\.id)))
   }
 
   public func didReceiveMemoryWarning() {

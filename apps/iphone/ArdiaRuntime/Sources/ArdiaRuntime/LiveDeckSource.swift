@@ -11,6 +11,8 @@ public final class LiveDeckSource: DeckSource {
   @ObservationIgnored private weak var model: AppModel?
   @ObservationIgnored private let wallClockMs: () -> Int64
   @ObservationIgnored private var closedCounts: [Int] = []
+  @ObservationIgnored private var cached: (key: SnapshotKey, snapshot: DeckSnapshot)?
+  @ObservationIgnored private var hosts: [String: String] = [:]
   public private(set) var currentSpaceId: String?
   public var syncOn = false
   public var devices: [String] = []
@@ -34,13 +36,25 @@ public final class LiveDeckSource: DeckSource {
     return DeckSpace(id: space.id, name: space.name, symbol: isSymbol ? icon : nil, emoji: isSymbol ? nil : icon, look: look(for: space.color))
   }
 
-  nonisolated static func tab(_ tab: MobileTab) -> DeckTab {
-    let display = mobileDisplay(tab.url)
-    return DeckTab(
+  struct SnapshotKey: Equatable {
+    var revision: UInt64
+    var spacesRevision: UInt64
+    var currentSpaceId: String?
+    var syncOn: Bool
+    var devices: [String]
+  }
+
+  nonisolated static func host(of url: String) -> String {
+    let display = mobileDisplay(url)
+    return display.hostUnicode.isEmpty ? display.host : display.hostUnicode
+  }
+
+  nonisolated static func tab(_ tab: MobileTab, host: String) -> DeckTab {
+    DeckTab(
       id: tab.id,
       url: tab.url,
       title: tab.title,
-      host: display.hostUnicode.isEmpty ? display.host : display.hostUnicode,
+      host: host,
       isPrivate: tab.isPrivate,
       spaceId: tab.isPrivate ? nil : tab.spaceId,
       receivedFrom: tab.receivedFromDevice,
@@ -50,6 +64,14 @@ public final class LiveDeckSource: DeckSource {
 
   public var snapshot: DeckSnapshot {
     guard let client = runtime.client else { return DeckSnapshot(syncOn: syncOn, devices: devices) }
+    let key = SnapshotKey(revision: client.tabs.revision(), spacesRevision: client.tabs.spacesRevision(), currentSpaceId: currentSpaceId, syncOn: syncOn, devices: devices)
+    if let cached, cached.key == key { return cached.snapshot }
+    let snapshot = makeSnapshot(client)
+    cached = (key, snapshot)
+    return snapshot
+  }
+
+  private func makeSnapshot(_ client: CoreClient) -> DeckSnapshot {
     let core = client.tabs.snapshot()
     let mobileSpaces = client.tabs.spaces()
     let spaces = mobileSpaces.map(Self.space)
@@ -57,8 +79,10 @@ public final class LiveDeckSource: DeckSource {
     let current = spaces.contains(where: { $0.id == currentSpaceId }) ? currentSpaceId : fallback
     let defaultId = mobileSpaces.first(where: \.isDefault)?.id ?? spaces.first?.id
     let known = Set(spaces.map(\.id))
-    let ordered = client.tabs.deckOrder().map { tab in
-      var deckTab = Self.tab(tab)
+    let order = client.tabs.deckOrder()
+    hosts = Dictionary(order.map { ($0.url, hosts[$0.url] ?? Self.host(of: $0.url)) }, uniquingKeysWith: { first, _ in first })
+    let ordered = order.map { tab in
+      var deckTab = Self.tab(tab, host: hosts[tab.url] ?? "")
       if !deckTab.isPrivate, deckTab.spaceId.map(known.contains) != true { deckTab.spaceId = defaultId }
       return deckTab
     }
@@ -139,7 +163,8 @@ public final class LiveDeckSource: DeckSource {
   }
 
   public func recentlyClosed(limit: Int = 20) -> [DeckTab] {
-    runtime.client?.tabs.recentlyClosed(limit: UInt32(clamping: max(0, limit))).map(Self.tab) ?? []
+    let closed = runtime.client?.tabs.recentlyClosed(limit: UInt32(clamping: max(0, limit))) ?? []
+    return closed.map { Self.tab($0, host: hosts[$0.url] ?? Self.host(of: $0.url)) }
   }
 
   public func restoreClosed(id: String) -> Bool {

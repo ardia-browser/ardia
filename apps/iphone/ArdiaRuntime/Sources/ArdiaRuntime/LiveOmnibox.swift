@@ -65,7 +65,7 @@ public nonisolated final class LiveOmnibox: OmniboxServices {
   }
 
   func searchedVisits() async -> [SearchHistoryVisit] {
-    guard let client = await runtime.openedClient(), let rows = try? await client.history.summary(limit: Self.searchedRows, cancel: nil) else { return [] }
+    guard let client = await runtime.openedClient(), let rows = try? await client.historySummary(limit: Self.searchedRows) else { return [] }
     return rows.map { SearchHistoryVisit(url: $0.url, lastVisitMs: $0.lastVisitMs) }
   }
 

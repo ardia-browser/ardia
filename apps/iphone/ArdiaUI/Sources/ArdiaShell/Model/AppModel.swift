@@ -247,8 +247,15 @@ public final class AppModel {
   }
 
   public func refreshTabs() {
-    tabs = core.tabsSnapshot()
-    send(.tabsChanged(selectedHasPage: tabs.selected?.hasPage == true))
+    guard awaitingHydration || core.tabsRevision != tabs.revision else { return }
+    reloadTabs()
+  }
+
+  private func reloadTabs() {
+    let next = core.tabsSnapshot()
+    guard next != tabs else { return }
+    tabs = next
+    send(.tabsChanged(selectedHasPage: next.selected?.hasPage == true))
   }
 
   public func listen() async {
@@ -261,8 +268,8 @@ public final class AppModel {
     switch event {
     case .resync:
       hydrate()
-    case .tabsChanged:
-      refreshTabs()
+    case .tabsChanged(let revision):
+      if awaitingHydration || revision > tabs.revision { refreshTabs() }
     case .storageProblem(let code):
       toasts.show(.storageProblem(code))
     case .outboxWaiting(let count):
@@ -273,7 +280,7 @@ public final class AppModel {
   }
 
   private func hydrate() {
-    refreshTabs()
+    reloadTabs()
     guard awaitingHydration, tabs.revision > 0 || !tabs.tabs.isEmpty else { return }
     awaitingHydration = false
     let wanted = restoredSurface ?? (tabs.selected?.hasPage == true ? .browsing : .start)

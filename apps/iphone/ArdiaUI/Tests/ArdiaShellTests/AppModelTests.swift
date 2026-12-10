@@ -1,4 +1,6 @@
 import Foundation
+import Observation
+import Synchronization
 import SwiftUI
 import Testing
 @testable import ArdiaShell
@@ -64,6 +66,26 @@ struct AppModelTests {
     #expect(model.selectedTab?.url == "https://apple.com")
     let other = NSUserActivity(activityType: "com.example.other")
     #expect(model.receive(userActivity: other) == .failure(.unknownRoute))
+  }
+
+  @Test func `a tabs event the model already has publishes nothing`() throws {
+    let model = model()
+    model.handle(.resync)
+    model.selectTab(id: "demo-1")
+    let published = Mutex(0)
+    withObservationTracking {
+      _ = model.tabs
+      _ = model.shell
+    } onChange: {
+      published.withLock { $0 += 1 }
+    }
+    model.handle(.tabsChanged(revision: model.tabs.revision))
+    model.refreshTabs()
+    #expect(published.withLock { $0 } == 0)
+    try core.apply(.close(id: "demo-2"), nowMs: 5)
+    model.handle(.tabsChanged(revision: core.tabsRevision))
+    #expect(published.withLock { $0 } == 1)
+    #expect(model.tabs.tabs.map(\.id) == ["demo-1"])
   }
 
   @Test func `memory warnings trim the core`() {

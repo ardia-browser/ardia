@@ -332,6 +332,10 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
     CoreMapping.display(mobileDisplay(url))
   }
 
+  public var tabsRevision: UInt64 {
+    client?.tabs.revision() ?? 0
+  }
+
   public func tabsSnapshot() -> CoreTabsSnapshot {
     guard let client else { return .empty }
     return CoreMapping.snapshot(client.tabs.snapshot())

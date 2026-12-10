@@ -39,6 +39,10 @@ public nonisolated final class PreviewCoreServices: CoreServices {
     PreviewUrlGate.display(url)
   }
 
+  public var tabsRevision: UInt64 {
+    state.withLock { $0.snapshot.revision }
+  }
+
   public func tabsSnapshot() -> CoreTabsSnapshot {
     state.withLock { $0.snapshot }
   }

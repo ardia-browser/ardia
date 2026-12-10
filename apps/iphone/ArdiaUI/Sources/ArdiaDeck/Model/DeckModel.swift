@@ -110,7 +110,6 @@ public final class DeckModel {
   public func setQuery(_ text: String) {
     guard text != query else { return }
     query = text
-    snapshot = source.snapshot
     tabs = filtered()
     scroll.set(Double(max(tabs.count - 1, 0)))
   }

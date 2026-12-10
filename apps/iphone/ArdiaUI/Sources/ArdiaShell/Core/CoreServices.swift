@@ -3,6 +3,7 @@ import Foundation
 public nonisolated protocol CoreServices: AnyObject, Sendable {
   func validateExternalUrl(_ text: String, source: UrlSource) throws(CoreError) -> ValidatedUrl
   func displayUrl(_ url: String) -> DisplayUrl
+  var tabsRevision: UInt64 { get }
   func tabsSnapshot() -> CoreTabsSnapshot
   @discardableResult func apply(_ action: CoreTabAction, nowMs: Int64) throws(CoreError) -> CoreTabsSnapshot
   func ingestOutbox() async throws(CoreError) -> UInt32

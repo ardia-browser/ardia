@@ -125,7 +125,7 @@ public final class LiveServices {
     )
     sync.onViewChanged = { [weak self] view in
       self?.writeWidgets(view)
-      self?.deck?.deck.refresh()
+      if self?.model?.shell.surface == .deck { self?.deck?.deck.refresh() }
     }
     sync.onReceivedTabs = { [weak model] in model?.refreshTabs() }
     OutboxObserver.install { [weak model] in model?.ingestOutbox() }

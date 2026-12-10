@@ -21,6 +21,7 @@ final class RoutingCore: CoreServices {
   }
 
   func displayUrl(_ url: String) -> DisplayUrl { base.displayUrl(url) }
+  var tabsRevision: UInt64 { base.tabsRevision }
   func tabsSnapshot() -> CoreTabsSnapshot { base.tabsSnapshot() }
   func apply(_ action: CoreTabAction, nowMs: Int64) throws(CoreError) -> CoreTabsSnapshot { try base.apply(action, nowMs: nowMs) }
   func ingestOutbox() async throws(CoreError) -> UInt32 { report.applied }

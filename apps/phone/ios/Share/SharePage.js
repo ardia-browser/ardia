@@ -2,7 +2,9 @@ var SharePage = function() {};
 
 SharePage.prototype = {
   run: function(parameters) {
-    parameters.completionFunction({ url: document.URL.slice(0, 8192), title: document.title.slice(0, 2048) });
+    var url = document.URL;
+    var oversized = url.length > 8192;
+    parameters.completionFunction({ url: oversized ? "" : url, oversized: oversized, title: document.title.slice(0, 2048) });
   },
   finalize: function(parameters) {}
 };

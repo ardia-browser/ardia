@@ -114,13 +114,13 @@ public final class ShareSheetModel {
     item = item.choosing(url)
   }
 
-  public func send(to space: SystemSpace?) {
+  public func send(to space: SystemSpace?, wakeOutbox: () -> Void = OutboxSignal.post) {
     guard !isFinished, let url = item.url, let mac else { return }
     let spaceId = space?.id ?? spaces.first?.id
     let row: Row = space.map { .space($0.id) } ?? .mac(mac.id)
     let sent = SystemInboxItem(action: .send(to: mac.device), url: url.absoluteString, title: item.title, created: now(), spaceId: spaceId)
     switch store?.enqueueShareSend(sent, now: now) {
-    case .queued: OutboxSignal.post()
+    case .queued, .pending: wakeOutbox()
     case .duplicate: break
     case .failed, nil: return fail()
     }

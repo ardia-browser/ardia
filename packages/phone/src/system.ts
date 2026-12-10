@@ -27,7 +27,7 @@ type SystemNative = {
   addListener(eventName: "onSystemLink", listener: (link: NativeLink) => void): Subscription;
   addListener(eventName: "onHardwareKeyboardChange", listener: () => void): Subscription;
   initialLink(): Promise<NativeLink | null>;
-  acknowledgeShareAdd?(id: string): void;
+  acknowledgeShareAdd?(id: string): boolean;
   setHidesFromRecents?(hidden: boolean): Promise<boolean>;
   processStartedAt?(): number;
   launchBackdropShownAt?(): number | null;

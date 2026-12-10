@@ -85,13 +85,19 @@ export function archivedIdsAmong(db: SqlDatabase, ids: readonly string[]): Set<s
   return found;
 }
 
-export type TabCommit = { clearArchived: boolean; put: readonly BrowserTab[]; remove: readonly string[]; states?: readonly (readonly [string, string | null])[] };
+export type TabCommit = {
+  clearArchived: boolean;
+  put: readonly BrowserTab[];
+  remove: readonly string[];
+  states?: readonly (readonly [string, string | null])[];
+  removedShareKeys?: ReadonlySet<string>;
+};
 
 export function commitTabChanges(db: SqlDatabase, commit: TabCommit): string[] {
   const stored = commit.put.filter((tab) => !tab.isPrivate);
   let cleared: string[] = [];
   const states = commit.states ?? [];
-  if (!commit.clearArchived && !stored.length && !commit.remove.length && !states.length) return cleared;
+  if (!commit.clearArchived && !stored.length && !commit.remove.length && !states.length && !commit.removedShareKeys?.size) return cleared;
   const kept = new Set(stored.map((tab) => tab.id));
   db.transaction(() => {
     if (commit.clearArchived) {
@@ -107,6 +113,9 @@ export function commitTabChanges(db: SqlDatabase, commit: TabCommit): string[] {
     for (const id of commit.remove) {
       db.run("DELETE FROM tabs WHERE id = ?", [id]);
       db.run("DELETE FROM tab_state WHERE id = ?", [id]);
+    }
+    for (const key of commit.removedShareKeys ?? []) {
+      db.run("INSERT OR IGNORE INTO share_add_acknowledgements (key) VALUES (?)", [key]);
     }
     for (const [id, data] of states) {
       if (data === null) db.run("DELETE FROM tab_state WHERE id = ?", [id]);
@@ -186,6 +195,15 @@ export function deleteVisitsBefore(db: SqlDatabase, cutoff: number): number {
 
 export const deleteVisitsSince = (db: SqlDatabase, since: number | null) =>
   since === null ? db.run("DELETE FROM visits") : db.run("DELETE FROM visits WHERE visitedAt >= ?", [since]);
+
+export const pendingShareAddAcknowledgements = (db: SqlDatabase) =>
+  db.all<{ key: string }>("SELECT key FROM share_add_acknowledgements").map((row) => row.key);
+
+export const hasShareAddAcknowledgement = (db: SqlDatabase, key: string) =>
+  db.first<{ key: string }>("SELECT key FROM share_add_acknowledgements WHERE key = ?", [key]) !== null;
+
+export const clearShareAddAcknowledgement = (db: SqlDatabase, key: string) =>
+  db.run("DELETE FROM share_add_acknowledgements WHERE key = ?", [key]);
 
 export function knownReceivedKeys(db: SqlDatabase, keys: readonly string[]): Set<string> {
   if (!keys.length) return new Set();

@@ -8,10 +8,13 @@ import {
   archivedBefore,
   archivedIdsAmong,
   archivedRankedFrom,
+  clearShareAddAcknowledgement,
   commitTabChanges,
   countArchivedTabs,
   expiredArchivedIds,
+  hasShareAddAcknowledgement,
   knownReceivedKeys,
+  pendingShareAddAcknowledgements,
   readArchivedTab,
   readArchivedTabs,
   readOpenTabs,
@@ -206,6 +209,22 @@ function retryFlushLater(transient: boolean) {
   }, wait);
 }
 
+function acknowledgeAdd(key: string, db?: SqlDatabase) {
+  try {
+    if (acknowledgeShareAdd(key.slice(SHARE_KEY_PREFIX.length)) && db) clearShareAddAcknowledgement(db, key);
+  } catch {
+    labTrace("PAGELAB Share Add acknowledgement will retry");
+  }
+}
+
+function retryShareAddAcknowledgements(db: SqlDatabase) {
+  try {
+    for (const key of pendingShareAddAcknowledgements(db)) acknowledgeAdd(key, db);
+  } catch {
+    labTrace("PAGELAB Share Add acknowledgements could not be read");
+  }
+}
+
 function committed(db: SqlDatabase, batch: PendingWrites, put: readonly BrowserTab[], cleared: readonly string[]) {
   const kept = new Set(put.map((tab) => tab.id));
   deletePageSnapshots([...new Set([...batch.releasedPictures, ...cleared])].filter((id) => !kept.has(id)));
@@ -214,11 +233,9 @@ function committed(db: SqlDatabase, batch: PendingWrites, put: readonly BrowserT
   for (const tab of put) {
     if (!tab.isPrivate && tab.snapshotFileName) pictures[tab.id] = tab.snapshotFileName;
     const key = durable ? shareAddKey(tab) : null;
-    if (key && !batch.removedShareKeys.has(key)) acknowledgeShareAdd(key.slice(SHARE_KEY_PREFIX.length));
+    if (key && !batch.removedShareKeys.has(key)) acknowledgeAdd(key);
   }
-  if (durable) {
-    for (const key of batch.removedShareKeys) acknowledgeShareAdd(key.slice(SHARE_KEY_PREFIX.length));
-  }
+  if (durable && (cleared.length || batch.remove.size || batch.removedShareKeys.size)) retryShareAddAcknowledgements(db);
   snapshotsCommitted(pictures);
 }
 
@@ -229,7 +246,7 @@ export function flushTabWrites(): boolean {
   for (const [db, batch] of [...pendingWrites]) {
     const put = [...batch.put.values()].map(forTheDatabase);
     try {
-      const cleared = commitTabChanges(db, { clearArchived: batch.clearArchived, put, remove: [...batch.remove], states: [...batch.states] });
+      const cleared = commitTabChanges(db, { clearArchived: batch.clearArchived, put, remove: [...batch.remove], states: [...batch.states], removedShareKeys: batch.removedShareKeys });
       if (pendingWrites.get(db) === batch) pendingWrites.delete(db);
       committed(db, batch, put, cleared);
     } catch (error) {
@@ -618,9 +635,13 @@ export function addTabFromShare(shared: SharedTab): BrowserTab | null {
   const db = tabDatabase();
   const pending = pendingWrites.get(db);
   if (pending?.removedShareKeys.has(key) || (pending && [...pending.put.values()].some((tab) => shareAddKey(tab) === key))) return null;
+  if (hasShareAddAcknowledgement(db, key)) {
+    if (isDurableTabDatabase(db)) acknowledgeAdd(key, db);
+    return null;
+  }
   const known = knownReceivedKeys(db, [key]);
   if (known.has(key)) {
-    if (isDurableTabDatabase(db)) acknowledgeShareAdd(shared.key);
+    if (isDurableTabDatabase(db)) acknowledgeAdd(key);
     return null;
   }
   const made = addSharedTab(data(), { ...shared, key }, known, now(), newUuid());

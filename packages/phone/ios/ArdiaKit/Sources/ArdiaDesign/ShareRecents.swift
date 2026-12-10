@@ -14,6 +14,7 @@ public struct ShareRecents: Codable, Equatable, Sendable {
 
   enum EnqueueResult {
     case queued
+    case pending
     case duplicate
     case failed
   }
@@ -86,7 +87,7 @@ extension SystemStore {
   }
 
   func enqueueShareSend(_ item: SystemInboxItem, now: () -> Date = { .now }) -> ShareRecents.EnqueueResult {
-    guard let device = item.device, let url = SharedLink.sendable(item.url) else { return .failed }
+    guard var item = Self.validated(item), let device = item.device, let url = item.url.flatMap(URL.init(string:)) else { return .failed }
     do {
       try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
       let lock = directory.appending(path: ".share-recents.lock")
@@ -101,17 +102,18 @@ extension SystemStore {
       let recents = loadShareRecents()
       let key = ShareRecents.key(url: url, macId: device.id, spaceId: item.spaceId)
       let at = now()
-      if recents.isRepeat(key, now: at) { return .duplicate }
       if pendingInbox().contains(where: { pending in
-        pending.device?.id == device.id && pending.spaceId == item.spaceId && pending.url == url.absoluteString
+        pending.device?.id == device.id && pending.spaceId == item.spaceId
+          && SharedLink.sendable(pending.url) == url && pending.failure?.removesItem != true
           && ShareRecents.isCurrent(pending.created, now: at)
-      }) { return .duplicate }
-      var queued = item
-      queued.created = at
-      guard enqueue(queued) else { return .failed }
+      }) { return .pending }
+      if recents.isRepeat(key, now: at) { return .duplicate }
       let next = recents.noting(spaceId: item.spaceId, macId: device.id, key: key, at: at)
-      if let data = try? next.encoded() {
-        try? data.write(to: shareRecentsURL, options: [.atomic, Self.fileProtection])
+      try next.encoded().write(to: shareRecentsURL, options: [.atomic, Self.fileProtection])
+      item.created = at
+      guard enqueue(item) else {
+        try recents.encoded().write(to: shareRecentsURL, options: [.atomic, Self.fileProtection])
+        return .failed
       }
       return .queued
     } catch {

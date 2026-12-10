@@ -45,10 +45,12 @@ public enum ShareInput {
   public static let providerLimit = 16
   public static let linkLimit = 10
   public static let deadline: Duration = .seconds(3)
+  static let safariURLLimit = 8192
   public static let preprocessingKey = "NSExtensionJavaScriptPreprocessingResultsKey"
 
   public enum Loaded: Equatable, Sendable {
     case page(url: String, title: String)
+    case oversizedPage
     case url(URL)
     case text(String)
   }
@@ -90,6 +92,8 @@ public enum ShareInput {
     }
     for item in loaded {
       switch item {
+      case .oversizedPage:
+        return SharedItem(content: .refused("https"))
       case .page(let url, let pageTitle):
         if let parsed = URL(string: url) {
           take(parsed)
@@ -129,8 +133,7 @@ public enum ShareInput {
 
   static func sanitizedTitle(_ title: String) -> String {
     guard title.utf8.count <= textLimit else { return "" }
-    let pattern = #"([a-zA-Z][a-zA-Z0-9+.-]*://)[^\s/?#<>"\p{Cc}]+@"#
-    return SharedLink.title(title.replacingOccurrences(of: pattern, with: "$1", options: .regularExpression))
+    return SharedLink.title(title)
   }
 
   static func links(in text: String) -> [URL] {
@@ -154,54 +157,74 @@ public enum ShareInput {
 
   static func load(_ providers: [NSItemProvider], deadline: Duration) async -> [Loaded] {
     guard !providers.isEmpty else { return [] }
-    let gather = Gather(expected: providers.count)
+    let work = DispatchQueue.global(qos: .userInitiated)
+    let seconds = Double(deadline.components.seconds) + Double(deadline.components.attoseconds) / 1e18
+    let end = DispatchTime.now() + seconds
+    let gather = Gather(expected: providers.count, deadline: end)
     return await withCheckedContinuation { continuation in
       gather.start(continuation)
-      for (index, provider) in providers.enumerated() {
-        loadOne(provider, provisional: { gather.put($0, at: index, finished: false) }) { gather.put($0, at: index) }
-      }
-      Task {
-        try? await Task.sleep(for: deadline)
-        gather.expire()
+      work.asyncAfter(deadline: end) { gather.expire() }
+      for (index, item) in providers.enumerated() {
+        nonisolated(unsafe) let provider = item
+        work.async {
+          loadOne(provider, active: { gather.isActive }) { loaded, finished in
+            gather.put(loaded, at: index, finished: finished)
+          }
+        }
       }
     }
   }
 
-  static func loadOne(_ provider: NSItemProvider, provisional: @escaping @Sendable (Loaded) -> Void, done: @escaping @Sendable (Loaded?) -> Void) {
-    nonisolated(unsafe) let provider = provider
-    let loadText: @Sendable (URL?) -> Void = { url in
-      let preferred = url.map(Loaded.url)
-      guard provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) else { return done(preferred) }
-      _ = provider.loadObject(ofClass: String.self) { text, error in
-        guard error == nil, let text, let loaded = Self.text(from: text) else { return done(preferred) }
-        if let url, URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)) != url { return done(preferred) }
-        done(loaded)
+  static func loadOne(_ item: NSItemProvider, active: @escaping @Sendable () -> Bool, put: @escaping @Sendable (Loaded?, Bool) -> Void) {
+    nonisolated(unsafe) let provider = item
+    let loadText: @Sendable (URL?) -> Void = { fallback in
+      guard active() else { return }
+      let preferred = fallback.map(Loaded.url)
+      guard provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) else { return put(preferred, true) }
+      _ = provider.loadObject(ofClass: String.self) { raw, error in
+        guard active() else { return }
+        guard error == nil, let raw, let loaded = Self.text(from: raw) else { return put(preferred, true) }
+        if let fallback {
+          guard case .text(let bounded) = loaded, bounded == raw,
+            URL(string: bounded.trimmingCharacters(in: .whitespacesAndNewlines)) == fallback,
+            links(in: bounded).count > 1
+          else { return put(preferred, true) }
+        }
+        put(loaded, true)
       }
     }
     let loadURL: @Sendable () -> Void = {
+      guard active() else { return }
       guard provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) else { return loadText(nil) }
       _ = provider.loadObject(ofClass: URL.self) { url, error in
+        guard active() else { return }
         guard error == nil, let url else { return loadText(nil) }
         let raw = url.absoluteString
-        guard raw.utf8.count <= SharedLink.urlLimit,
-          raw.removingPercentEncoding?.contains(where: \.isWhitespace) == true
-        else { return done(.url(url)) }
-        provisional(.url(url))
-        loadText(url)
+        if raw.utf8.count <= SharedLink.urlLimit,
+          raw.removingPercentEncoding?.range(of: #"\s+https?://"#, options: [.regularExpression, .caseInsensitive]) != nil
+        {
+          put(.url(url), false)
+          loadText(url)
+        } else {
+          put(.url(url), true)
+        }
       }
     }
+    guard active() else { return }
     guard provider.hasItemConformingToTypeIdentifier(UTType.propertyList.identifier) else { return loadURL() }
     provider.loadItem(forTypeIdentifier: UTType.propertyList.identifier, options: nil) { item, error in
-      if error == nil, let page = page(from: item) { done(page) }
+      guard active() else { return }
+      if error == nil, let page = page(from: item) { put(page, true) }
       else { loadURL() }
     }
   }
 
   static func page(from item: (any NSSecureCoding)?) -> Loaded? {
     guard let dictionary = item as? [String: Any],
-      let results = dictionary[preprocessingKey] as? [String: Any],
-      let url = results["url"] as? String, url.utf8.count <= SharedLink.urlLimit, URL(string: url)?.scheme != nil
+      let results = dictionary[preprocessingKey] as? [String: Any], let url = results["url"] as? String
     else { return nil }
+    if results["oversized"] as? Bool == true || url.utf16.count > safariURLLimit { return .oversizedPage }
+    guard url.utf8.count <= SharedLink.urlLimit, URL(string: url)?.scheme != nil else { return nil }
     let title = sanitizedTitle(results["title"] as? String ?? "")
     return .page(url: url, title: title)
   }
@@ -215,12 +238,19 @@ public enum ShareInput {
     struct State {
       var slots: [Loaded?]
       var remaining: Int
+      var finished: Set<Int> = []
       var continuation: CheckedContinuation<[Loaded], Never>?
     }
 
     private let state: Mutex<State>
+    private let deadline: DispatchTime
 
-    init(expected: Int) {
+    var isActive: Bool {
+      DispatchTime.now() < deadline && state.withLock { $0.continuation != nil }
+    }
+
+    init(expected: Int, deadline: DispatchTime) {
+      self.deadline = deadline
       state = Mutex(State(slots: Array(repeating: nil, count: expected), remaining: expected, continuation: nil))
     }
 
@@ -228,11 +258,12 @@ public enum ShareInput {
       state.withLock { $0.continuation = continuation }
     }
 
-    func put(_ loaded: Loaded?, at index: Int, finished: Bool = true) {
+    func put(_ loaded: Loaded?, at index: Int, finished: Bool) {
       let finished: (CheckedContinuation<[Loaded], Never>, [Loaded])? = state.withLock { state in
-        guard state.continuation != nil, state.slots.indices.contains(index) else { return nil }
+        guard DispatchTime.now() < deadline, state.continuation != nil, !state.finished.contains(index) else { return nil }
         state.slots[index] = loaded
         guard finished else { return nil }
+        state.finished.insert(index)
         state.remaining -= 1
         guard state.remaining == 0, let continuation = state.continuation else { return nil }
         state.continuation = nil

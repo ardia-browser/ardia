@@ -32,6 +32,7 @@ public final class PhoneSystemLinks {
       let key = SystemLinkKey.shared
       let signed = SystemLinkKey.isSigned(url, by: key)
       let shareOpenID = signed ? ShareOpenHandoff.requestID(url) : nil
+      if let shareOpenID, SystemStore.shared?.recordShareOpen(shareOpenID) == false { return true }
       let source = shareOpenID != nil ? "share" : (signed ? "extension" : "system")
       deliver(Self.payload(link, source: source), shareOpenID: shareOpenID)
       return true
@@ -233,9 +234,9 @@ public final class SystemModule: Module {
       DispatchQueue.main.async { MainActor.assumeIsolated { LaunchBackdrop.interfaceDrawn() } }
     }
 
-    Function("acknowledgeShareAdd") { (id: String) in
-      guard let id = UUID(uuidString: id) else { return }
-      SystemStore.shared?.acknowledgeShareAdd(id)
+    Function("acknowledgeShareAdd") { (id: String) -> Bool in
+      guard let id = UUID(uuidString: id) else { return false }
+      return SystemStore.shared?.acknowledgeShareAdd(id) == true
     }
 
     AsyncFunction("initialLink") { () -> [String: Any]? in

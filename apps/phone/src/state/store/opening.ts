@@ -19,7 +19,7 @@ const CORRUPT = /file is not a database|database disk image is malformed|SQLITE_
 
 export const isCorruption = (error: unknown) => CORRUPT.test(error instanceof Error ? `${error.message} ${String(error.cause ?? "")}` : String(error));
 
-const CARRIED_TABLES = ["preferences", "tabs", "tab_state"] as const;
+const CARRIED_TABLES = ["preferences", "tabs", "tab_state", "share_add_acknowledgements"] as const;
 
 type Probe = { db: ClosableDatabase; migrated: boolean } | { newer: ClosableDatabase } | { failure: unknown };
 
@@ -41,6 +41,7 @@ function probe(files: StoreFiles): Probe {
       readOpenTabs(db);
       readPreferences(db);
       newestVisits(db, 0);
+      db.first("SELECT key FROM share_add_acknowledgements LIMIT 1");
     } catch (error) {
       if (error instanceof Error && /no such (?:column|table):/i.test(`${error.message} ${String(error.cause ?? "")}`)) {
         throw new Error("SQLITE_CORRUPT: Browser database is missing a required table or column", { cause: error });

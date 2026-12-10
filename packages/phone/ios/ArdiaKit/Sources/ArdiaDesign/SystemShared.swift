@@ -346,7 +346,7 @@ public struct SystemStore: Sendable {
   public func enqueue(_ item: SystemInboxItem) -> Bool {
     guard let item = Self.validated(item) else { return false }
     let file = inboxFile(item.id)
-    if !FileManager.default.fileExists(atPath: file.path(percentEncoded: false)), inboxCount() >= Self.inboxCapacity { return false }
+    if !FileManager.default.fileExists(atPath: file.path(percentEncoded: false)), inboxCount(for: item.action) >= Self.inboxCapacity { return false }
     return write(item, to: file)
   }
 
@@ -396,8 +396,18 @@ public struct SystemStore: Sendable {
     inboxDirectory.appending(path: id.uuidString + ".json")
   }
 
-  private func inboxCount() -> Int {
-    ((try? FileManager.default.contentsOfDirectory(atPath: inboxDirectory.path(percentEncoded: false))) ?? []).count { $0.hasSuffix(".json") }
+  private func inboxFiles() -> [URL] {
+    let files = try? FileManager.default.contentsOfDirectory(at: inboxDirectory, includingPropertiesForKeys: Array(Self.inboxFileKeys))
+    return (files ?? []).filter { $0.pathExtension == "json" }
+  }
+
+  private func inboxCount(for action: SystemInboxItem.Action) -> Int {
+    let files = inboxFiles()
+    guard files.count >= Self.inboxCapacity else { return files.count }
+    return files.count { file in
+      let item = readInboxFile(file, read: { try Data(contentsOf: $0, options: .mappedIfSafe) })
+      return (item?.action == .add) == (action == .add)
+    }
   }
 
   public static func isExpired(_ item: SystemInboxItem, now: Date) -> Bool {
@@ -409,8 +419,7 @@ public struct SystemStore: Sendable {
   }
 
   func pendingInbox(read: (URL) throws -> Data) -> [SystemInboxItem] {
-    guard let files = try? FileManager.default.contentsOfDirectory(at: inboxDirectory, includingPropertiesForKeys: Array(Self.inboxFileKeys)) else { return [] }
-    return files.filter { $0.pathExtension == "json" }.compactMap { readInboxFile($0, read: read) }.sorted { $0.created < $1.created }
+    inboxFiles().compactMap { readInboxFile($0, read: read) }.sorted { $0.created < $1.created }
   }
 
   public func inboxItem(_ id: UUID) -> SystemInboxItem? {
@@ -419,9 +428,14 @@ public struct SystemStore: Sendable {
 
   public func takeOpenInbox(now: Date = .now) -> [SystemInboxItem] {
     pendingInbox().filter { $0.action == .open }.compactMap { item in
-      removeFromInbox(item.id)
-      guard !Self.isExpired(item, now: now) else { return nil }
-      return Self.validated(item)
+      guard !Self.isExpired(item, now: now), let item = Self.validated(item) else {
+        removeOpenFromInbox(item.id)
+        return nil
+      }
+      let admitted = recordShareOpen(item.id)
+      if !admitted && !hasConsumedShareOpen(item.id) { return nil }
+      removeOpenFromInbox(item.id)
+      return admitted ? item : nil
     }
   }
 
@@ -434,9 +448,17 @@ public struct SystemStore: Sendable {
 
   @discardableResult
   public func acknowledgeShareAdd(_ id: UUID) -> Bool {
-    guard contains(id) else { return true }
-    guard inboxItem(id)?.action == .add else { return false }
-    return removeFromInbox(id) || !contains(id)
+    let file = inboxFile(id)
+    do {
+      _ = try FileManager.default.attributesOfItem(atPath: file.path(percentEncoded: false))
+      guard inboxItem(id)?.action == .add else { return false }
+      try FileManager.default.removeItem(at: file)
+      return true
+    } catch let error as CocoaError {
+      return error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile
+    } catch {
+      return false
+    }
   }
 
   private static let inboxFileKeys: Set<URLResourceKey> = [.fileSizeKey, .isRegularFileKey]

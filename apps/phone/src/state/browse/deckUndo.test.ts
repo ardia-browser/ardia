@@ -22,7 +22,7 @@ import type { ToastCard } from "../toasts/store.ts";
 import { nodeDatabase } from "../../../test/nodeDatabase.ts";
 import { createHistoryLog } from "../history/historyLog.ts";
 import { openStore, STORE_HEALTH_WORDS } from "../store/opening.ts";
-import { migrate } from "../store/schema.ts";
+import { migrate, SCHEMA_VERSION } from "../store/schema.ts";
 import * as browserDatabase from "../store/browserDatabase.ts";
 import * as received from "../tabs/received.ts";
 
@@ -140,7 +140,7 @@ function harness(os: "ios" | "android", browseModules: Record<string, unknown> =
   return { tabs, browse, counts, search, undo, visible, rows, visits, waitForIdle: () => idle?.(), sendPageEvent: (event: PageEngineEvent) => onPageEvent?.(event) };
 }
 
-function shareAddHarness(t: { after(run: () => void): void }, fallback = false) {
+function shareAddHarness(t: { after(run: () => void): void }, fallback = false, removeShareAdd: () => boolean = () => true) {
   const dir = mkdtempSync(join(tmpdir(), "ardia-share-add-"));
   const file = join(dir, "browser.db");
   const db = nodeDatabase(fallback ? ":memory:" : file);
@@ -164,11 +164,15 @@ function shareAddHarness(t: { after(run: () => void): void }, fallback = false) 
   });
   const acknowledged: string[] = [];
   let id = 0;
-  const tabs = load<typeof import("../tabs/store.ts")>("../tabs/store.ts", {
+  const loadTabs = () => load<typeof import("../tabs/store.ts")>("../tabs/store.ts", {
     "./tabsState": tabsState,
     "./received": received,
+    "../telemetry/telemetry": { countUsage: noop },
     "../../lib/ids": { newUuid: () => `tab-${++id}` },
-    "../../platform/links": { acknowledgeShareAdd: (id: string) => acknowledged.push(id) },
+    "../../platform/links": { acknowledgeShareAdd: (id: string) => {
+      acknowledged.push(id);
+      return removeShareAdd();
+    } },
     "../../platform/lab": { labTrace: noop },
     "../store/database": database,
     "../store/browserDatabase": browserDatabase,
@@ -177,7 +181,7 @@ function shareAddHarness(t: { after(run: () => void): void }, fallback = false) 
     "../pages/store": { endPages: noop, deletePageSnapshots: noop, snapshotsCommitted: noop, savePageState: async () => null },
   });
   const shared = { key: "request", url: "https://example.com/", title: "Example", profileSyncId: null };
-  return { tabs, database, acknowledged, shared, file };
+  return { tabs: loadTabs(), reloadTabs: loadTabs, database, acknowledged, shared, file };
 }
 
 test("Share Add stays pending in the native inbox when SQLite falls back to memory", (t) => {
@@ -217,6 +221,34 @@ for (const clearArchive of [false, true]) {
     assert.deepEqual(acknowledged, [shared.key]);
   });
 }
+
+test("a committed Share Add deletion survives removal failures and an inbox replay", (t) => {
+  let attempts = 0;
+  let canRemove = false;
+  let inInbox = true;
+  const { tabs, reloadTabs, database, shared } = shareAddHarness(t, false, () => {
+    if (!canRemove) {
+      if (++attempts % 2 === 0) throw new Error("native inbox is unavailable");
+      return false;
+    }
+    inInbox = false;
+    return true;
+  });
+  const tab = tabs.addTabFromShare(shared);
+  assert.ok(tab);
+  tabs.closeTabById(tab.id);
+  assert.equal(tabs.deleteArchivedTabsById([tab.id]), 1);
+  assert.equal(browserDatabase.countArchivedTabs(database.tabDatabase()), 0);
+  assert.equal(inInbox, true);
+
+  assert.ok(attempts >= 2);
+  canRemove = true;
+  const relaunched = reloadTabs();
+  assert.equal(relaunched.addTabFromShare(shared), null);
+  assert.equal(inInbox, false);
+  assert.deepEqual(browserDatabase.pendingShareAddAcknowledgements(database.tabDatabase()), []);
+  assert.equal(browserDatabase.readOpenTabs(database.tabDatabase()).length, 0);
+});
 
 test("Close All Undo returns the manually restored front tab and persists every member's final rank", () => {
   const h = harness("ios");
@@ -380,7 +412,7 @@ for (const damage of ["a damaged visits index", "a renamed visits column"]) {
     seeded.run("INSERT INTO visits (url, title, visitedAt, transition) VALUES (?, ?, 1, 'link')", ["https://old.example/", "Old"]);
     if (damage === "a renamed visits column") {
       seeded.exec("ALTER TABLE visits RENAME COLUMN visitedAt TO oldVisitedAt");
-      assert.equal(seeded.first<{ user_version: number }>("PRAGMA user_version")?.user_version, 2);
+      assert.equal(seeded.first<{ user_version: number }>("PRAGMA user_version")?.user_version, SCHEMA_VERSION);
       assert.equal(seeded.first<{ integrity_check: string }>("PRAGMA integrity_check(1)")?.integrity_check, "ok");
       seeded.close();
     } else {

@@ -856,7 +856,9 @@ pub fn site_scoped(p: &Palette, ink: &ToolbarInk) -> Palette {
         return *p;
     };
     let fill = gpui::Rgba::from(fill);
-    let light = ardia_theme::RgbaColor::new(fill.r, fill.g, fill.b, fill.a).is_light();
+    let light = !ardia_theme::tokens::site_toolbar_is_dark(ardia_theme::RgbaColor::new(
+        fill.r, fill.g, fill.b, fill.a,
+    ));
     let roles = if light {
         &ardia_theme::tokens::LIGHT
     } else {

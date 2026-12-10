@@ -17,10 +17,19 @@ pub struct Grants {
     pub enabled: bool,
     pub private_windows: bool,
     pub subprocesses: bool,
+    pub ardia_data: bool,
+    pub engine: bool,
     pub ui_overrides: bool,
     pub window_root: bool,
     pub tab_viewport: bool,
     pub webview_origins: bool,
+    pub extensions: bool,
+    #[serde(default = "legacy_script_access")]
+    pub scripts: bool,
+}
+
+fn legacy_script_access() -> bool {
+    true
 }
 
 impl Grants {
@@ -29,10 +38,14 @@ impl Grants {
             AccessToggle::Enabled => self.enabled,
             AccessToggle::PrivateWindows => self.private_windows,
             AccessToggle::Subprocesses => self.subprocesses,
+            AccessToggle::ArdiaData => self.ardia_data,
+            AccessToggle::Engine => self.engine,
             AccessToggle::UiOverrides => self.ui_overrides,
             AccessToggle::WindowRoot => self.window_root,
             AccessToggle::TabViewport => self.tab_viewport,
             AccessToggle::WebViewOrigins => self.webview_origins,
+            AccessToggle::Extensions => self.extensions,
+            AccessToggle::Scripts => self.scripts,
         }
     }
 
@@ -41,10 +54,14 @@ impl Grants {
             AccessToggle::Enabled => self.enabled = on,
             AccessToggle::PrivateWindows => self.private_windows = on,
             AccessToggle::Subprocesses => self.subprocesses = on,
+            AccessToggle::ArdiaData => self.ardia_data = on,
+            AccessToggle::Engine => self.engine = on,
             AccessToggle::UiOverrides => self.ui_overrides = on,
             AccessToggle::WindowRoot => self.window_root = on,
             AccessToggle::TabViewport => self.tab_viewport = on,
             AccessToggle::WebViewOrigins => self.webview_origins = on,
+            AccessToggle::Extensions => self.extensions = on,
+            AccessToggle::Scripts => self.scripts = on,
         }
     }
 }
@@ -54,10 +71,14 @@ pub struct Effective {
     pub enabled: bool,
     pub private_windows: bool,
     pub subprocesses: bool,
+    pub ardia_data: bool,
+    pub engine: bool,
     pub ui_overrides: bool,
     pub window_root: bool,
     pub tab_viewport: bool,
     pub webview_origins: bool,
+    pub extensions: bool,
+    pub scripts: bool,
 }
 
 pub fn available(manifest: &ManifestV3, toggle: AccessToggle) -> bool {
@@ -66,10 +87,14 @@ pub fn available(manifest: &ManifestV3, toggle: AccessToggle) -> bool {
         AccessToggle::Enabled => true,
         AccessToggle::PrivateWindows => caps.private_windows,
         AccessToggle::Subprocesses => caps.process.is_some(),
+        AccessToggle::ArdiaData => caps.ardia_data,
+        AccessToggle::Engine => caps.engine,
         AccessToggle::UiOverrides => manifest.needs_ui_overrides(),
         AccessToggle::WindowRoot => caps.window_root,
         AccessToggle::TabViewport => caps.tab_viewport,
         AccessToggle::WebViewOrigins => !caps.webview.is_empty(),
+        AccessToggle::Extensions => caps.extensions,
+        AccessToggle::Scripts => caps.scripts.is_some(),
     }
 }
 
@@ -80,10 +105,14 @@ pub fn effective(manifest: &ManifestV3, grants: &Grants) -> Effective {
         enabled: approved && grants.enabled,
         private_windows: on(AccessToggle::PrivateWindows),
         subprocesses: on(AccessToggle::Subprocesses),
+        ardia_data: on(AccessToggle::ArdiaData),
+        engine: on(AccessToggle::Engine),
         ui_overrides: on(AccessToggle::UiOverrides),
         window_root: on(AccessToggle::WindowRoot),
         tab_viewport: on(AccessToggle::TabViewport),
         webview_origins: on(AccessToggle::WebViewOrigins),
+        extensions: on(AccessToggle::Extensions),
+        scripts: on(AccessToggle::Scripts),
     }
 }
 
@@ -152,6 +181,10 @@ impl GrantBook {
                 let previous = std::mem::take(&mut grants);
                 grants.approved = hash;
                 let first = previous.approved.is_empty();
+                grants.extensions =
+                    available(manifest, AccessToggle::Extensions) && (first || previous.extensions);
+                grants.scripts =
+                    available(manifest, AccessToggle::Scripts) && (first || previous.scripts);
                 grants.ui_overrides = available(manifest, AccessToggle::UiOverrides)
                     && (first || previous.ui_overrides);
             }
@@ -287,15 +320,44 @@ pub fn access_items(manifest: &ManifestV3) -> Vec<AccessItem> {
         }
     };
     flagged(
+        caps.ardia_data,
+        Blast::Filesystem,
+        "Ardia's internal data and config folders (profiles, sessions, history, favicons)",
+    );
+    flagged(
+        caps.full_access,
+        Blast::Engine,
+        "full browser access across state, engine, tabs, files, network and processes",
+    );
+    flagged(
+        caps.state && !caps.full_access,
+        Blast::Engine,
+        "full browser state snapshots, layouts, groups, splits and change events",
+    );
+    flagged(
+        caps.engine && !caps.full_access,
+        Blast::Engine,
+        "direct Chromium and WebKit engine service calls",
+    );
+    flagged(
         caps.cdp,
         Blast::Cdp,
         "DevTools sessions: page contents, scripts, cookies and site storage on tabs",
     );
-    flagged(caps.tabs, Blast::BrowserTabs, "active tab and tab events");
+    flagged(
+        caps.tabs,
+        Blast::BrowserTabs,
+        "tabs, layouts and live tab events",
+    );
     flagged(
         caps.browser,
         Blast::BrowserTabs,
-        "windows, tabs, bookmarks and history",
+        "windows, tabs, groups, splits, bookmarks, history, settings and all control methods",
+    );
+    flagged(
+        caps.state || caps.browser || caps.tabs || caps.full_access,
+        Blast::BrowserTabs,
+        "may keep its own local copy of browser data it reads; clearing history notifies the plugin (per-profile plugin storage is wiped when a profile is deleted)",
     );
     flagged(
         caps.chrome,
@@ -354,6 +416,14 @@ pub fn page_items(manifest: &ManifestV3) -> Vec<AccessItem> {
                 )
             },
         });
+    }
+    for extension in &contributions.extensions {
+        for permission in &extension.permissions {
+            items.push(AccessItem {
+                blast: Blast::PageScripts,
+                detail: format!("{}: {permission}", extension.name),
+            });
+        }
     }
     if let Some(declared) = manifest.capabilities.scripts.as_ref() {
         let mut sites = contributions.page_matches();

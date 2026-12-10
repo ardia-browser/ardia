@@ -1,4 +1,4 @@
-use crate::ids::{ProfileId, TabId, WindowId};
+use crate::ids::{ContainerId, ProfileId, TabId, WindowId};
 use crate::json::{self, Fields};
 use crate::macros::string_enum;
 use crate::model::{LiveItem, Millis, PageEngine, TabPage, TabPin, page_from_disk, pin_from_disk};
@@ -166,6 +166,12 @@ pub struct Tab {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "json::lenient_option"
     )]
+    pub container_id: Option<ContainerId>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "json::lenient_option"
+    )]
     pub engine: Option<PageEngine>,
     #[serde(
         default,
@@ -255,6 +261,7 @@ impl Tab {
             window_id,
             profile_id,
             profile_generation,
+            container_id,
             url,
             title: _,
             favicon: _,
@@ -288,6 +295,7 @@ impl Tab {
             && *window_id == other.window_id
             && *profile_id == other.profile_id
             && *profile_generation == other.profile_generation
+            && *container_id == other.container_id
             && *pin == other.pin
             && zoom.to_bits() == other.zoom.to_bits()
             && *custom_title == other.custom_title
@@ -343,6 +351,7 @@ impl Tab {
             link_opener_id: None,
             live_item: None,
             pin_key: None,
+            container_id: None,
             engine: None,
             chrome_opened: false,
             created_at: now,
@@ -357,6 +366,7 @@ impl Tab {
     pub(crate) fn move_to_profile(&mut self, profile: ProfileId) {
         if self.profile_id != profile {
             self.profile_id = profile;
+            self.container_id = None;
             self.profile_generation += 1;
         }
     }
@@ -375,6 +385,7 @@ impl Tab {
         self.tile_letters = snapshot.tile_letters;
         self.reopen_at_pinned_url = snapshot.reopen_at_pinned_url;
         self.profile_id = snapshot.profile_id;
+        self.container_id = snapshot.container_id;
         if let Some(last) = snapshot.last_active_at {
             self.last_active_at = last;
             self.restored_at = Some(now);
@@ -500,6 +511,7 @@ impl Tab {
             tile_letters: self.tile_letters.clone(),
             reopen_at_pinned_url: self.reopen_at_pinned_url,
             profile_id: self.profile_id.clone(),
+            container_id: self.container_id.clone(),
             last_active_at: Some(self.last_active_at),
             extra: Fields::new(),
         }
@@ -560,6 +572,12 @@ pub struct TabSnapshot {
     )]
     pub reopen_at_pinned_url: Option<bool>,
     pub profile_id: ProfileId,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "json::lenient_option"
+    )]
+    pub container_id: Option<ContainerId>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -931,5 +949,51 @@ mod tests {
         );
         assert!(!changed(|t| t.opener_id = Some(TabId::new("o"))));
         assert!(!changed(|t| t.custom_title = Some("Mail".into())));
+    }
+
+    #[test]
+    fn a_tab_round_trips_its_container_and_a_tab_without_one_stays_unlabelled() {
+        let plain: Tab = serde_json::from_value(real_tab()).unwrap();
+        assert_eq!(plain.container_id, None);
+        let plain_out = serde_json::to_value(&plain).unwrap();
+        assert!(plain_out.get("containerId").is_none());
+        assert!(
+            serde_json::to_value(plain.snapshot())
+                .unwrap()
+                .get("containerId")
+                .is_none()
+        );
+
+        let mut walled = real_tab();
+        walled["containerId"] = json!("p-1-work");
+        let walled: Tab = serde_json::from_value(walled).unwrap();
+        assert_eq!(
+            walled.container_id.as_ref().map(ContainerId::as_str),
+            Some("p-1-work")
+        );
+        let back: Tab = serde_json::from_value(serde_json::to_value(&walled).unwrap()).unwrap();
+        assert_eq!(back, walled);
+        let snapshot = walled.snapshot();
+        assert_eq!(snapshot.container_id, walled.container_id);
+        let snapshot_back: TabSnapshot =
+            serde_json::from_value(serde_json::to_value(&snapshot).unwrap()).unwrap();
+        assert_eq!(
+            snapshot_back.container_id.as_ref().map(ContainerId::as_str),
+            Some("p-1-work")
+        );
+    }
+
+    #[test]
+    fn a_tab_that_moves_to_another_profile_leaves_its_container_behind() {
+        let mut tab = Tab::new(
+            TabId::new("t"),
+            WindowId::new("w"),
+            ProfileId::new("a"),
+            "",
+            0,
+        );
+        tab.container_id = Some(ContainerId::new("a-work"));
+        tab.move_to_profile(ProfileId::new("b"));
+        assert_eq!(tab.container_id, None);
     }
 }

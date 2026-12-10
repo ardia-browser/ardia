@@ -4,9 +4,9 @@ mod closed_cleanup;
 mod cold_init;
 #[cfg(unix)]
 mod consent;
-mod control_restore;
 mod control_writes;
 mod off_main;
+mod pinned_close;
 mod quit_close;
 mod reply_context;
 mod site_moves;
@@ -89,7 +89,6 @@ pub(crate) enum Invariant {
     NoStalePrompt,
     EveryRequestSettled,
     HeldTabStaysInItsEngine,
-    RestoreCountedOnlyWhenBack,
 }
 
 impl fmt::Display for Invariant {
@@ -107,9 +106,6 @@ impl fmt::Display for Invariant {
             Self::EveryRequestSettled => "every request gets exactly one answer",
             Self::HeldTabStaysInItsEngine => {
                 "a tab the ardia command holds stays in the engine it attached to"
-            }
-            Self::RestoreCountedOnlyWhenBack => {
-                "a control restore is counted once, only when its own start comes back on"
             }
         })
     }
@@ -163,6 +159,19 @@ pub(crate) struct Lab {
     telemetry: RefCell<Option<crate::telemetry::test_client::Started>>,
     _quiet_telemetry: Option<parking_lot::MutexGuard<'static, ()>>,
     _scope: crate::control_scope::Entered,
+}
+
+pub(crate) struct HeldTime {
+    passed: Arc<parking_lot::Mutex<Duration>>,
+    clock: crate::clock::Clock,
+}
+
+impl HeldTime {
+    pub fn advance(&self, lab: &Lab, by: Duration) {
+        *self.passed.lock() += by;
+        self.clock.moved();
+        lab.settle();
+    }
 }
 
 type Prepare = Box<dyn FnOnce(&std::path::Path)>;
@@ -262,6 +271,17 @@ impl Lab {
             std::thread::sleep(Duration::from_millis(2));
         }
         self.settle();
+    }
+
+    pub fn hold_time(&self) -> HeldTime {
+        let start = Instant::now();
+        let passed = Arc::new(parking_lot::Mutex::new(Duration::ZERO));
+        let reading = passed.clone();
+        self.app.set_clock(move || start + *reading.lock());
+        HeldTime {
+            passed,
+            clock: self.app.clock(),
+        }
     }
 
     pub fn state(&self) -> Arc<BrowserState> {

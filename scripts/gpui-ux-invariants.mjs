@@ -203,7 +203,7 @@ function seed(width, url) {
     settings: {
       defaultProfileId: "default", onboardingCompleted: true, cliControl: true, restoreSession: true, appearance: "dark",
       tabLayout: "sidebar", sidebarWidth: width, addressBar: "sidebar", addressBarButtons: "always",
-      showFullUrl: true, reduceMotion: true, autoHideTabs: false, keepTopAppsRunning: true, showBookmarks: true,
+      showFullUrl: true, reduceMotion: true, autoHideTabs: false, showBookmarks: true,
       warnBeforeQuitting: false, warnBeforeClosingWindow: false, warnBeforeClosingLastTab: false,
     },
   });
@@ -466,7 +466,7 @@ async function checkWidth(instance, probe, width, fixture, data, runFull, failur
     await rpc("open_url", { url: "ardia://settings/tabs" });
     await until("Settings Tabs destination", () => ax().some((window) =>
       window.nodes.some((node) => node.role === "AXWindow" && named(node, "Settings")) &&
-      window.nodes.some((node) => named(node, "Keep Top Apps running when closed"))));
+      window.nodes.some((node) => named(node, "Reopen closed pinned tabs at their pinned URL"))));
   });
 }
 

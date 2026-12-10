@@ -361,6 +361,7 @@ pub fn tab_row(state: &BrowserState, id: &str) -> Value {
         "opener": t.opener_id.as_ref().map(TabId::as_str),
         "createdAt": t.created_at,
         "lastActiveAt": t.last_active_at,
+        "challenge": crate::control_ops::challenge::seen_row(id),
     })
 }
 

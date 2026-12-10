@@ -1,8 +1,10 @@
 #import <AppKit/AppKit.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/QuartzCore.h>
+#import <libproc.h>
 #import <objc/runtime.h>
 #import <os/lock.h>
+#import <sys/resource.h>
 
 @interface CATransaction (ACMarkPrivate)
 + (void)addCommitHandler:(void (^)(void))block forPhase:(unsigned int)phase;
@@ -115,6 +117,22 @@ static void RecordTurns(const char *dir) {
   kept = dump;
 }
 
+static double TimevalMs(struct timeval t) {
+  return t.tv_sec * 1000.0 + t.tv_usec / 1000.0;
+}
+
+static void MarkPremain(void) {
+  struct proc_bsdinfo info;
+  struct rusage usage;
+  if (proc_pidinfo(getpid(), PROC_PIDTBSDINFO, 0, &info, sizeof info) != (int)sizeof info || info.pbi_start_tvsec == 0) return;
+  if (getrusage(RUSAGE_SELF, &usage) != 0) return;
+  const double started = info.pbi_start_tvsec * 1000.0 + info.pbi_start_tvusec / 1000.0;
+  const double now = NowMs();
+  fprintf(gOut, "{\"premain\":%.1f,\"premainCpu\":%.1f,\"started\":%.1f}\n", now - started,
+          TimevalMs(usage.ru_utime) + TimevalMs(usage.ru_stime), started);
+  fflush(gOut);
+}
+
 static void MarkMetalFrames(void) {
   gShownWindows = [NSMutableSet set];
   Method method = class_getInstanceMethod(CAMetalLayer.class, @selector(nextDrawable));
@@ -127,6 +145,7 @@ __attribute__((constructor)) static void Start(void) {
   if (![NSBundle.mainBundle.bundlePath hasSuffix:@".app"] || [NSBundle.mainBundle.bundlePath containsString:@"Helper"]) return;
   gOut = fopen([NSString stringWithFormat:@"%s/bench-marks.jsonl", dir].UTF8String, "a");
   if (!gOut) return;
+  MarkPremain();
   if (getenv("AC_MARK_METAL")) MarkMetalFrames();
   if (getenv("AC_BENCH_TURNS")) RecordTurns(dir);
   if (getenv("AC_BENCH_KEYLOG")) {

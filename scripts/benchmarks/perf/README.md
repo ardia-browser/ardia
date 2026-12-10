@@ -12,7 +12,7 @@ Current desktop benchmarks live in `scripts/benchmarks/desktop/`. The table also
 |---|---|---|
 | `native-bench.mjs` | native | Launch, idle CPU and wakeups, memory, tab and window latency, throttling, on a Release app in hidden instances. Its header maps every section and output row to the function that measures it. |
 | `byte-ledger.mjs` | native | IP bytes sent and received by a fresh hidden GPUI instance during desktop startup or startup with one HTTPS page. See [Desktop network bytes](#desktop-network-bytes). |
-| `native-summary.mjs`, `gate-verdict.mjs`, `gate.sh` | native | The rows native-bench prints, the release gate's pooled verdict over its rounds, and the script that runs the whole gate under one perflab lock (below). |
+| `native-summary.mjs`, `gate-verdict.mjs`, `stable-gate.sh` | native | The rows native-bench prints, the release gate's pooled verdict over its rounds, and the script that runs the whole GPUI stable gate under one perflab lock (below; the React Native era's `gate.sh` is on `release/legacy-desktop`). |
 | `bench-sweep.mjs` | native, JS | Stops the app instances a gate's jobs launched with `open` (outside every process group, so no signal to a bench reaches them), found only by `ARDIA_DATA_DIR` or `HOME` in their environment naming a path inside the gate's own folders, never by executable or pid. The owner's Ardia never matches. |
 | `template-cache.mjs`, `template-state.mjs`, `ubo-cache.mjs` | native, cross-browser | The data folder every run copies: what a finished one must hold (uBO's saved engine, the startup components), and the cache that keeps it between rounds and gates, keyed by the app's build and code, uBO's version, the bench bundle and the page port. |
 | `acperf.swift` | native | Process probes (rusage, phys_footprint, window on screen, quit) and `postkeys` (real key events posted to one pid with `CGEventPostToPid`), built on demand with swiftc. |
@@ -134,6 +134,16 @@ The previous stable release is the control and the new release candidate is the 
 row is the same or better. Only stable releases are gated, and only against stable: a nightly is never a control, so
 the control stays `dist/<previous stable>/export/Ardia.app` however many nightlies shipped in between.
 
+The GPUI app's stable gate is one command, `scripts/benchmarks/desktop/stable-gate.sh <candidate .app, .dmg or .zip>`
+(`--help` lists its options and exit codes; `.claude/skills/release/SKILL.md` › 4b). Under one perflab lock it
+downloads the newest published stable below the candidate as the control (or takes `--previous`/`--control`), prepares
+ad-hoc signed copies of both, runs `--rounds` (default 2) interleaved rounds of `native-bench --prepared --only
+launch,session,windows --launch-runs 6 --runs 2` and reads them with `gate-verdict.mjs`. It refuses a nightly on either
+side and a candidate that isn't the GPUI app. A React Native control (0.2.50, the first GPUI stable's) still needs its
+own bench bundle (step 2, `--control-bundle`); a GPUI control takes none. The steps below are how the React Native
+era's `gate.sh` ran the same gate; it, `smoke.sh` and `ratchet.mjs` now live on `release/legacy-desktop`, and steps 2,
+3 and the template cache still describe what native-bench does under `stable-gate.sh`.
+
 1. **Build the candidate with `scripts/release.sh <v> --rc`.** That gives you `dist/<v>-rc/export/Ardia.app`.
    A local Release build is a different app: it's unstripped (about 18 MB against 8.9 MB) and has no secure
    timestamp or notarization ticket, so its launch numbers don't stand for what ships.
@@ -155,11 +165,11 @@ the control stays `dist/<previous stable>/export/Ardia.app` however many nightli
    by run, putting the control first on even runs, so both see the same machine. Don't run the apps as two
    separate jobs. The 0.2.22 gate ran 0.2.21 and the RC 15 minutes apart and chased a launch "regression" that
    was only drift. For js-bench, alternate `run --runs 1 --append 1` between the two labels, in a fresh `--out`.
-4. **Hold one lock for all of it.** `gate.sh` (below) runs the whole gate as one command under `locked perflab`, so
+4. **Hold one lock for all of it.** `stable-gate.sh` (and `gate.sh` before it) runs the whole gate as one command under `locked perflab`, so
    no other agent's timing shares the Mac, nothing is left holding the lock after a ^C or a timeout, and it stops at
    once when the lock is busy past `GATE_LOCK_WAIT` seconds (default 3600). `--only prepare` builds the
    bench bundle, copies and signs both apps and makes both template data folders. None of that is a timing, so inside
-   the lock it runs beside `smoke.sh` and `ratchet.mjs` (`.claude/skills/release/SKILL.md` › 4). The timed rounds then
+   the lock `gate.sh` ran it beside `smoke.sh` and `ratchet.mjs`; `stable-gate.sh` runs it alone. The timed rounds then
    run the prepared copies with `--prepared`.
    - Templates are cached in `dist/<v>/bench/templates/` (`<out>/.templates/` for an app outside `dist`), keyed by
      the app's version, build and code signature hash, its bundled uBO, the bench bundle and the page port
@@ -247,12 +257,11 @@ the control stays `dist/<previous stable>/export/Ardia.app` however many nightli
      `prepared.json`), copy them to the bench Mac and run the rounds with `--prepared`.
 
 ```sh
-scripts/release.sh 0.2.49 --rc
-apps/browser/scripts/perf/gate.sh 0.2.49 0.2.48 --out <your scratch dir>/gate   # exit: the verdict, or the step that failed
-scripts/agent/unregister-builds
+scripts/release.sh 0.2.52 --rc
+scripts/benchmarks/desktop/stable-gate.sh dist/0.2.52-rc/export/Ardia.app --out <your scratch dir>/sg   # exit: the verdict, or the step that failed
 ```
 
-`gate.sh --help` lists what it runs: `smoke.sh`, `ratchet.mjs run --own` and `native-bench --only prepare` side by
+On `release/legacy-desktop`, `gate.sh --help` lists what it runs: `smoke.sh`, `ratchet.mjs run --own` and `native-bench --only prepare` side by
 side, then two rounds (`native-bench --prepared --only launch,session,windows --launch-runs 6 --runs 2`, each in a new
 `mktemp -d` folder), then `gate-verdict.mjs` on both. On a pass it keeps the candidate's bench bundle as
 `dist/<v>/bench/main.jsbundle` (step 2: the next gate's `--control-bundle`, its default) before you delete the out dir.
@@ -489,8 +498,8 @@ again shows up here at once: `switchTabs.subNotified` grows by the row count per
 
 ### In the release gate
 
-Step 4b of the release skill: `ratchet.mjs run --own --app dist/<v>-rc/export/Ardia.app` must print `ratchet: ok` before
-publishing. Counts need no perflab lock (they aren't timings), but run it on a Mac that isn't busy with someone's timing
+On `release/legacy-desktop`, for a React Native release: `ratchet.mjs run --own --app dist/<v>-rc/export/Ardia.app`
+must print `ratchet: ok` before publishing (the GPUI app runs no JavaScript, so `main` has no ratchet step). Counts need no perflab lock (they aren't timings), but run it on a Mac that isn't busy with someone's timing
 run. After a release that cut counts, `ratchet.mjs lower` and commit.
 
 ### Node instruction counts

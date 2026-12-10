@@ -8,7 +8,7 @@ import { tabSpacesFor } from "../tabs/spaces";
 import type { Design } from "../../lib/design";
 import { pinKey, pinsStillOnTheirWay } from "./spaces";
 import { keepUnchanged } from "../../lib/keepUnchanged";
-import { pickAfterView, shownProfile, startupPatch, syncViewLoaded } from "./syncRules";
+import { launchSpace, pickAfterView, startupPatch, syncViewLoaded } from "./syncRules";
 
 export const notePinSent = (profileSyncId: string | null, url: string) =>
   useSync.setState((state) => ({ pinsOnTheirWay: [...state.pinsOnTheirWay, pinKey(profileSyncId, url)] }));
@@ -62,15 +62,13 @@ const seen = { status: false, view: false };
 let localTimer: ReturnType<typeof setTimeout> | null = null;
 const inboxListeners = new Set<() => void>();
 
+export const shownSpace = (state: Pick<SyncData, "view" | "status" | "pickedProfileId">) => launchSpace(state.view, state.status, state.pickedProfileId);
+
 export function selectedProfileId(): string | null {
-  const { status, view } = syncData();
-  return shownProfile(view, status)?.syncId ?? null;
+  return shownSpace(syncData())?.syncId ?? null;
 }
 
-export const selectedProfile = () => {
-  const { status, view } = syncData();
-  return shownProfile(view, status);
-};
+export const selectedProfile = () => shownSpace(syncData());
 
 let spacesDesign: Design = "original";
 
@@ -78,7 +76,7 @@ let followed: { design: Design; enabled: boolean; profiles: SyncedView["profiles
 
 function followSpaces() {
   const { status, view } = syncData();
-  const shown = shownProfile(view, status)?.syncId ?? null;
+  const shown = selectedProfileId();
   if (followed && followed.design === spacesDesign && followed.enabled === status.isEnabled && followed.profiles === view.profiles && followed.shown === shown) return;
   followed = { design: spacesDesign, enabled: status.isEnabled, profiles: view.profiles, shown };
   setTabProfile(shown);

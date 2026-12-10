@@ -12,6 +12,7 @@ import { useCanReopen } from "../../state/tabs/hooks";
 import type { BrowserTab } from "../../state/tabs/tabModels";
 import { usePreferences } from "../../state/settings/hooks";
 import { pageSwipe } from "../../state/settings/settingsRules";
+import { countUsage } from "../../state/telemetry/telemetry";
 import { nativeLookColors } from "../../lib/profileLook";
 import { PageView, usePageTheme, useProfileLook, useTheme, type PageViewHandle } from "../ui";
 
@@ -43,6 +44,9 @@ export function PageSurface({ tab, toneBottom, toneSamplingPaused, obscured, fit
   const obscuredBottom = obscured?.bottom;
   const obscuredInsets = useMemo(() => (obscuredTop === undefined || obscuredBottom === undefined ? undefined : { top: obscuredTop, bottom: obscuredBottom }), [obscuredTop, obscuredBottom]);
   const toneInsets = useMemo(() => ({ top: 0, bottom: toneBottom }), [toneBottom]);
+  const onSystemBackStripYielded = useCallback(() => {
+    if (!tab.isPrivate) countUsage("page_swipes_system_back_yielded");
+  }, [tab.isPrivate]);
   const onSwipedPastHistory = useCallback((direction: "back" | "forward") => swipedPastHistory(id, direction), [id]);
   const onPageState = useCallback((state: PageState) => pageStateChanged(id, state), [id]);
   const onPageTone = useCallback((next: PageTone) => pageToneChanged(id, next), [id]);
@@ -108,6 +112,7 @@ export function PageSurface({ tab, toneBottom, toneSamplingPaused, obscured, fit
       closesOnSwipeBack
       reopensOnSwipeForward={canReopen}
       onSwipedPastHistory={onSwipedPastHistory}
+      onSystemBackStripYielded={onSystemBackStripYielded}
       pullToRefresh
       surfaceColor={pageTheme.canvas}
       onPageState={onPageState}

@@ -744,6 +744,11 @@ impl TestAppContext {
             .set_native_view_placements_shown(shown);
     }
 
+    #[allow(missing_docs)]
+    pub fn set_shades_foreign_windows(&self, window: AnyWindowHandle, shades: bool) {
+        self.test_window(window).set_shades_foreign_windows(shades);
+    }
+
     /// Returns a stream of notifications whenever the Entity is updated.
     pub fn notifications<T: 'static>(
         &mut self,
@@ -1133,6 +1138,11 @@ impl VisualTestContext {
     #[allow(missing_docs)]
     pub fn titlebar_double_clicks(&self) -> usize {
         self.cx.test_window(self.window).titlebar_double_clicks()
+    }
+
+    #[allow(missing_docs)]
+    pub fn window_control_under_mouse(&self) -> Option<crate::WindowControlArea> {
+        self.cx.test_window(self.window).hit_test_window_control()
     }
 
     #[allow(missing_docs)]

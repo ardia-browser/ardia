@@ -8,8 +8,8 @@ import { useTabs } from "../tabs/store";
 import type { SyncedDevice } from "../../platform/sync";
 import { isSyncableUrl } from "../tabs/tabModels";
 import { isPinnedOnMac, pinsOnTheirWay, spacesByName } from "./spaces";
-import { useSync } from "./store";
-import { isSyncConnected, sendReceivers, shownProfile } from "./syncRules";
+import { shownSpace, useSync } from "./store";
+import { isSyncConnected, sendReceivers } from "./syncRules";
 
 export const useSyncStatus = () => useSync((s) => s.status);
 
@@ -24,16 +24,16 @@ export const useSyncEnabled = () => useSync((s) => s.status.isEnabled);
 export const useSyncConnected = () => useSync((s) => isSyncConnected(s.status));
 
 export function useSelectedProfile() {
-  return useSync((s) => shownProfile(s.view, s.status));
+  return useSync(shownSpace);
 }
 
 export function useLook(presets: readonly PresetSpec[], fallback: string): ProfileLook {
   const choice = usePreferences((p) => p.colorChoice);
   const custom = useCustomTheme();
   const enabled = useSyncEnabled();
-  const shown = useSync((s) => shownProfile(s.view, s.status) !== null);
-  const color = useSync((s) => shownProfile(s.view, s.status)?.color ?? null);
-  const theme = useSync((s) => shownProfile(s.view, s.status)?.theme ?? null);
+  const shown = useSync((s) => shownSpace(s) !== null);
+  const color = useSync((s) => shownSpace(s)?.color ?? null);
+  const theme = useSync((s) => shownSpace(s)?.theme ?? null);
   return useMemo(() => lookForApp(choice, enabled, shown ? { color, theme } : null, presets, fallback, custom), [choice, enabled, shown, color, theme, presets, fallback, custom]);
 }
 
@@ -48,12 +48,12 @@ export function useSendTargets(tabId: string): SyncedDevice[] {
   return useSync(
     useShallow((s) => {
       if (!sendable || !s.status.isEnabled) return NO_DEVICES;
-      return sendReceivers(s.view, profile ?? shownProfile(s.view, s.status)?.syncId ?? null);
+      return sendReceivers(s.view, profile ?? shownSpace(s)?.syncId ?? null);
     }),
   );
 }
 
 export function useIsPinned(tabId: string) {
   const url = useTabs((s) => liveTab(s, tabId)?.url ?? null);
-  return useSync((s) => url !== null && isPinnedOnMac(shownProfile(s.view, s.status), url, pinsOnTheirWay(s.view, s.pinsOnTheirWay)));
+  return useSync((s) => url !== null && isPinnedOnMac(shownSpace(s), url, pinsOnTheirWay(s.view, s.pinsOnTheirWay)));
 }

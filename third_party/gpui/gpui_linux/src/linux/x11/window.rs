@@ -274,6 +274,7 @@ pub struct X11WindowState {
     /// Taken when the window is dropped. Its GPU objects use the X connection, so they mustn't
     /// outlive the window, which a display mode switch relies on.
     pub(crate) renderer: Option<WgpuRenderer>,
+    render_xcb: Rc<XCBConnection>,
     pub(crate) fast_composition: crate::fast::composition::x11::Composition,
     pub(crate) fast_window_move: crate::fast::x11_window_move::WindowMove,
     display: Rc<dyn PlatformDisplay>,
@@ -485,6 +486,7 @@ impl X11WindowState {
         compositor_gpu: Option<CompositorGpuHint>,
         params: WindowParams,
         xcb: &Rc<XCBConnection>,
+        render_xcb: &Rc<XCBConnection>,
         client_side_decorations_supported: bool,
         x_main_screen_index: usize,
         x_window: xproto::Window,
@@ -785,7 +787,7 @@ impl X11WindowState {
             let mut renderer = {
                 let raw_window = RawWindow {
                     connection: as_raw_xcb_connection::AsRawXcbConnection::as_raw_xcb_connection(
-                        xcb,
+                        &**render_xcb,
                     ) as *mut _,
                     screen_id: x_screen_index,
                     window_id: x_window,
@@ -855,6 +857,7 @@ impl X11WindowState {
                 bounds: bounds.to_pixels(scale_factor),
                 scale_factor,
                 renderer: Some(renderer),
+                render_xcb: Rc::clone(render_xcb),
                 fast_composition: crate::fast::composition::x11::Composition::new(
                     xcb,
                     x_window,
@@ -973,6 +976,7 @@ impl X11Window {
         compositor_gpu: Option<CompositorGpuHint>,
         params: WindowParams,
         xcb: &Rc<XCBConnection>,
+        render_xcb: &Rc<XCBConnection>,
         client_side_decorations_supported: bool,
         x_main_screen_index: usize,
         x_window: xproto::Window,
@@ -992,6 +996,7 @@ impl X11Window {
                 compositor_gpu,
                 params,
                 xcb,
+                render_xcb,
                 client_side_decorations_supported,
                 x_main_screen_index,
                 x_window,
@@ -1559,7 +1564,7 @@ impl X11Window {
         if renderer.device_lost() {
             let raw_window = RawWindow {
                 connection: as_raw_xcb_connection::AsRawXcbConnection::as_raw_xcb_connection(
-                    &*self.0.xcb,
+                    &*inner.render_xcb,
                 ) as *mut _,
                 screen_id: inner.x_screen_index,
                 window_id: self.0.x_window,
@@ -1977,7 +1982,7 @@ impl PlatformWindow for X11Window {
 
     fn draw(&self, scene: &Scene) -> bool {
         let drew = self.draw_scene(scene);
-        self.0.native_views.scene_drawn(scene);
+        self.0.native_views.scene_drawn(scene, self.scale_factor());
         drew
     }
 
@@ -2007,7 +2012,13 @@ impl PlatformWindow for X11Window {
     fn draw_composed(&self, scene: gpui::ComposedScene<'_>) {
         let full_scene = scene.scene();
         crate::fast::composition::x11::draw_composed(self, scene);
-        self.0.native_views.scene_drawn(full_scene);
+        self.0
+            .native_views
+            .scene_drawn(full_scene, self.scale_factor());
+    }
+
+    fn set_native_view_corner_radius(&self, id: gpui::NativeViewId, radii: gpui::Corners<Pixels>) {
+        self.0.native_views.set_corner_radii(id, radii);
     }
 
     fn enable_window_composition(&self) -> anyhow::Result<()> {

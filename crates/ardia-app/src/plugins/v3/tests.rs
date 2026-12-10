@@ -363,7 +363,7 @@ fn your_own_plugin_gets_a_row_one_switch_grants_what_it_declares_and_remove_take
         texts.contains(&super::grants::PRIVATE_WINDOWS_LINE),
         "{texts:?}"
     );
-    route.turn_on("notes");
+    route.turn_on("notes", &off.access_hash);
     assert_eq!(world.wait_for_storage("notes", "started"), json!(true));
     let ctx = world.manager.running("notes").expect("it runs");
     assert!(

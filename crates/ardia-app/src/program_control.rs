@@ -1067,7 +1067,7 @@ mod tests {
         pump(&app);
         assert!(!app.program_control_on());
         let host: &dyn ardia_ui::UiHost = app.as_ref();
-        host.turn_plugin_on(CONTROL_PLUGIN.into());
+        host.turn_plugin_on(CONTROL_PLUGIN.into(), String::new());
         assert!(!app.program_control_on());
 
         let manager = create(&app, &data, true);
@@ -1081,20 +1081,26 @@ mod tests {
             .unwrap();
         assert!(app.is_control_plugin(CONTROL_PLUGIN));
         assert!(!app.is_control_plugin("another"));
+        let reviewed = host.plugin_detail(CONTROL_PLUGIN).unwrap().access_hash;
+        host.turn_plugin_on(CONTROL_PLUGIN.into(), "stale".into());
+        assert!(
+            !app.program_control_on(),
+            "a switch flipped on an older What it gets turns nothing on"
+        );
 
         manager.enter_safe_mode(SafeModeReason::Inspector);
-        host.turn_plugin_on(CONTROL_PLUGIN.into());
+        host.turn_plugin_on(CONTROL_PLUGIN.into(), reviewed.clone());
         assert!(!app.program_control_on());
         manager.exit_safe_mode().unwrap();
 
         let pending_install = app.control_install_request().unwrap();
-        host.turn_plugin_on("another".into());
+        host.turn_plugin_on("another".into(), reviewed.clone());
         pump(&app);
         assert!(
             !app.program_control_on(),
             "another plugin never turns control on"
         );
-        host.turn_plugin_on(CONTROL_PLUGIN.into());
+        host.turn_plugin_on(CONTROL_PLUGIN.into(), reviewed);
         pump(&app);
         assert!(
             app.program_control_on(),

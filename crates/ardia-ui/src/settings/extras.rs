@@ -720,6 +720,7 @@ pub fn plugin_row_line(detail: &PluginDetail) -> String {
 fn plugin_toggle(view: &SettingsWindowView, detail: &PluginDetail) -> AnyElement {
     let emit = view.emit.clone();
     let name = detail.name.clone();
+    let reviewed = detail.access_hash.clone();
     let selector = format!("toggle:plugin:{name}");
     div()
         .debug_selector(move || selector)
@@ -741,8 +742,12 @@ fn plugin_toggle(view: &SettingsWindowView, detail: &PluginDetail) -> AnyElement
             .disabled(!detail.loads && !detail.enabled)
             .asks_first(!detail.enabled)
             .on_toggle(move |on, window, cx| {
-                let action = if on { "on" } else { "off" };
-                emit.send(cmd(format!("{action}:{name}")), window, cx)
+                let command = if on {
+                    format!("on:{reviewed}:{name}")
+                } else {
+                    format!("off:{name}")
+                };
+                emit.send(cmd(command), window, cx)
             }),
         )
         .into_any_element()
@@ -1759,7 +1764,12 @@ pub fn run(
                 subpages::open_detail(view, Some(Detail::Plugin(argument.to_owned())), window, cx);
             }
         }
-        "on" => view.host.turn_plugin_on(argument.to_owned()),
+        "on" => {
+            if let Some((reviewed, name)) = argument.split_once(':') {
+                view.host
+                    .turn_plugin_on(name.to_owned(), reviewed.to_owned());
+            }
+        }
         "off" => view.host.turn_plugin_off(argument.to_owned()),
         "log" => view.host.plugin_command(argument, PluginCommand::ShowLog),
         "restart" => view.host.plugin_command(argument, PluginCommand::Restart),

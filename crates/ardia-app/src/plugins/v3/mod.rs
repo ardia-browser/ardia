@@ -240,7 +240,7 @@ pub fn deliver_official_in_background(
                     &crate::plugins::official::HttpDownload,
                     Arc::clone(&cancel_for_thread),
                 )
-                .map(|_| turn_on && worker.turn_on_installed_official(&plugin));
+                .map(|_| turn_on && worker.turn_on_installed_official(&plugin, None));
             worker.end_official_install(&plugin, &cancel_for_thread);
             worker.notify_changed();
             let _ = answer.send(delivered);

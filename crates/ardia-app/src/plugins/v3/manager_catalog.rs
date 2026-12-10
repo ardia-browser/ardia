@@ -463,6 +463,10 @@ impl Manager {
             unsaved: false,
             auto_update: None,
             removable: true,
+            access_hash: manifest
+                .as_ref()
+                .map(|m| m.capability_hash())
+                .unwrap_or_default(),
         })
     }
 
@@ -534,6 +538,7 @@ impl Manager {
             unsaved: false,
             auto_update: None,
             removable: found.source == super::super::discovery::Source::Installed,
+            access_hash: manifest.map(|m| m.capability_hash()).unwrap_or_default(),
         })
     }
 
@@ -568,14 +573,18 @@ impl Manager {
         }
     }
 
-    pub fn turn_on_installed_official(self: &Arc<Self>, name: &str) -> bool {
+    pub fn turn_on_installed_official(
+        self: &Arc<Self>,
+        name: &str,
+        reviewed: Option<&str>,
+    ) -> bool {
         let Some(receipt) = self.official_receipt(name) else {
             return false;
         };
         if !self.intact_cached(name, &receipt) || self.refuses_in_safe_mode() {
             return false;
         }
-        self.turn_on_with_access(name)
+        self.turn_on_with_access(name, reviewed)
     }
 
     pub fn linked_programs(&self, name: &str) -> Vec<LinkedProgram> {

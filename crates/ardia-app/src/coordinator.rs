@@ -5441,14 +5441,15 @@ impl UiHost for AppCoordinator {
         self.signal.emit(ardia_ui::host_data::HostTopics::PLUGINS);
     }
 
-    fn turn_plugin_on(&self, name: String) {
+    fn turn_plugin_on(&self, name: String, reviewed: String) {
         let v3 = self.plugins_v3();
         if self.is_control_plugin(&name) {
-            if v3.is_some_and(|manager| manager.turn_on_installed_official(&name)) {
+            if v3.is_some_and(|manager| manager.turn_on_installed_official(&name, Some(&reviewed)))
+            {
                 self.set_control_by_user(true);
             }
         } else {
-            plugin_route(v3.as_ref()).turn_on(&name);
+            plugin_route(v3.as_ref()).turn_on(&name, &reviewed);
         }
         self.signal.emit(ardia_ui::host_data::HostTopics::PLUGINS);
     }
@@ -6349,7 +6350,7 @@ impl UiHost for AppCoordinator {
         let manager = self
             .plugins_v3()
             .filter(|manager| manager.serves_official(&name))?;
-        let fresh = !manager.owns_official(&name);
+        let fresh = !manager.owns_official(&name) && !manager.awaiting_v3_upgrade(&name);
         let control_request = if fresh && name == crate::plugins::v3::CONTROL_PLUGIN {
             self.control_install_request()
         } else {

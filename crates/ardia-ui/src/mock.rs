@@ -1519,7 +1519,8 @@ impl UiHost for MockUiHost {
             .push(HostCall::TurnPluginOff(name));
     }
 
-    fn turn_plugin_on(&self, name: String) {
+    fn turn_plugin_on(&self, name: String, reviewed: String) {
+        let _ = reviewed;
         self.recorded
             .lock()
             .calls

@@ -527,7 +527,7 @@ fn every_installed_plugin_row_carries_the_same_on_off_switch(cx: &mut TestAppCon
         host.calls()
             .contains(&HostCall::TurnPluginOff("cli".into()))
     );
-    send(cx, handle, "settings:extras:on:cli");
+    send(cx, handle, "settings:extras:on:seen:cli");
     assert!(host.calls().contains(&HostCall::TurnPluginOn("cli".into())));
     handle
         .update(cx, |view, _, cx| {

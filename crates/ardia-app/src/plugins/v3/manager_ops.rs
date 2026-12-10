@@ -427,7 +427,7 @@ impl Manager {
         true
     }
 
-    pub fn turn_on_with_access(self: &Arc<Self>, id: &str) -> bool {
+    pub fn turn_on_with_access(self: &Arc<Self>, id: &str, reviewed: Option<&str>) -> bool {
         let Some(manifest) = self.manifest(id) else {
             return false;
         };
@@ -436,7 +436,9 @@ impl Manager {
             .folder(id)
             .and_then(|dir| discovery::load(&dir, id))
             .and_then(Result::ok);
-        if !on_disk.is_some_and(|found| found.capability_hash() == hash) {
+        let current = reviewed.is_none_or(|seen| seen == hash)
+            && on_disk.is_some_and(|found| found.capability_hash() == hash);
+        if !current {
             self.env.toast("Plugin access wasn't saved", STALE_REVIEW);
             self.env.changed();
             self.refresh_in_background();

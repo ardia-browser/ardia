@@ -61,9 +61,9 @@ impl Route<'_> {
         }
     }
 
-    pub fn turn_on(&self, name: &str) {
+    pub fn turn_on(&self, name: &str, reviewed: &str) {
         if let Some(manager) = self.v3 {
-            manager.turn_on_with_access(name);
+            manager.turn_on_with_access(name, Some(reviewed));
         }
     }
 

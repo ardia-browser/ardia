@@ -45,7 +45,7 @@ public struct VoiceSearchRoot: View {
       .background(Color(red: 0xF8 / 255, green: 0xF3 / 255, blue: 0xE1 / 255), in: .rect(cornerRadius: 104 * 0.225 + 5, style: .continuous))
       .shadow(color: .black.opacity(0.18), radius: 24, y: 12)
       .scaleEffect(reduceMotion ? 1 : 0.92 + voice.level * 0.16)
-      .animation(.easeOut(duration: 0.12), value: voice.level)
+      .animation(Motion.snap.animation, value: voice.level)
       .accessibilityHidden(true)
   }
 
@@ -75,7 +75,7 @@ public struct VoiceSearchRoot: View {
         .padding(.vertical, 12)
         .background(.black.opacity(0.18), in: .rect(cornerRadius: 22, style: .continuous))
         .contentTransition(.opacity)
-        .animation(.easeOut(duration: 0.15), value: voice.transcript)
+        .animation(Motion.fade, value: voice.transcript)
         .accessibilityAddTraits(.updatesFrequently)
     }
   }
@@ -84,13 +84,14 @@ public struct VoiceSearchRoot: View {
     HStack(spacing: 4) {
       ForEach(0..<24, id: \.self) { index in
         let wobble = 0.6 + 0.4 * abs(sin(Double(index) * 1.7))
-        RoundedRectangle(cornerRadius: 2)
+        Capsule()
           .fill(.white.opacity(0.85))
-          .frame(width: 4, height: reduceMotion ? 6 : min(48, 6 + voice.level * wobble * 38))
+          .frame(width: 4, height: 48)
+          .scaleEffect(y: reduceMotion ? 6 / 48 : min(48, 6 + voice.level * wobble * 38) / 48)
       }
     }
     .frame(height: 48)
-    .animation(.easeOut(duration: 0.1), value: voice.level)
+    .animation(Motion.snap.animation, value: voice.level)
     .accessibilityHidden(true)
   }
 

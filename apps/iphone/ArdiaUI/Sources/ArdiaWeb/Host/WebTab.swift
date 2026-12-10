@@ -132,10 +132,11 @@ public final class WebTab: NSObject {
     expandBar()
     findWatch?.cancel()
     findWatch = Task { [weak self] in
-      try? await Task.sleep(for: .milliseconds(600))
-      while let self, !Task.isCancelled, self.webView?.findInteraction?.isFindNavigatorVisible == true {
-        try? await Task.sleep(for: .milliseconds(250))
+      for await _ in NotificationCenter.default.notifications(named: UIResponder.keyboardDidChangeFrameNotification).map({ _ in () }) {
+        guard let self else { return }
+        if self.webView?.findInteraction?.isFindNavigatorVisible != true { break }
       }
+      guard !Task.isCancelled else { return }
       self?.state.isFindPresented = false
     }
   }

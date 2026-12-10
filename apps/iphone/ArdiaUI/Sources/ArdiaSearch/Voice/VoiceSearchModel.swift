@@ -132,8 +132,10 @@ final class VoiceSearchModel {
     let input = engine.inputNode
     let format = input.outputFormat(forBus: 0)
     nonisolated(unsafe) let tapRequest = request
+    let meter = LevelMeter()
     input.installTap(onBus: 0, bufferSize: 1024, format: format) { @Sendable [weak self] buffer, _ in
       tapRequest.append(buffer)
+      guard meter.admit(at: .now) else { return }
       let level = Self.level(of: buffer)
       Task { @MainActor in self?.level = level }
     }

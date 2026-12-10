@@ -195,6 +195,11 @@ test("the release download lock serializes runs, bounds waits, and frees itself 
     const expired = await exited(locked("echo unexpected", { timeout: 1 }), 1);
     assert.match(expired, /timed out after 1s waiting for asset\.lock/);
     assert.doesNotMatch(expired, /^unexpected$/m);
+    for (const invalid of ["0", "1.5", "soon", String(2 ** 31)]) {
+      const rejected = await exited(locked("echo unexpected", { timeout: invalid }), 1);
+      assert.match(rejected, /ARDIA_LAB_LOCK_TIMEOUT_SECONDS must be whole seconds/);
+      assert.doesNotMatch(rejected, /^unexpected$/m);
+    }
 
     const waiter = locked("echo after-kill");
     await waitFor(waiter, /for another run to finish/);

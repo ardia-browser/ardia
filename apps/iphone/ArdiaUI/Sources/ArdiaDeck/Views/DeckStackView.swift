@@ -52,6 +52,32 @@ struct DeckStackView: View {
         )
         .id(tab.id)
       }
+      if let flying = deck.flying {
+        let offset = CGFloat(deck.liftOffset.value)
+        DeckCardView(
+          tab: flying.tab,
+          placement: DeckCardPlacement(
+            frame: geometry.cardFrame(flying.relative, lift: offset),
+            scale: geometry.pileScale(flying.relative),
+            header: geometry.header(flying.relative, isLast: false),
+            headerOpacity: DeckHeaderLayout.liftFade(offset),
+            zIndex: Double(tabs.count + 1)
+          ),
+          size: CGSize(width: geometry.cardWidth, height: geometry.cardHeight),
+          corner: geometry.cardCorner,
+          isSelected: false,
+          isHidden: false,
+          thumbnails: thumbnails,
+          snapshot: deck.snapshot,
+          onClose: {},
+          onCopy: {},
+          onPin: {},
+          onMove: { _ in }
+        )
+        .id("flying-" + flying.tab.id)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+      }
     }
     .frame(width: geometry.width, height: geometry.height)
     .accessibilityElement(children: .contain)

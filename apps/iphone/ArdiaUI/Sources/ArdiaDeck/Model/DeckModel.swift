@@ -17,19 +17,21 @@ public final class DeckModel {
   public var layout: DeckLayoutMode
   public var confirmation: DeckConfirmation?
   public private(set) var liftedID: String?
-  public let liftOffset = DeckAnimator(0, scale: 100)
+  public private(set) var flying: DeckFlying?
+  public let liftOffset: DeckAnimator
   public private(set) var isSpacePaging = false
   public private(set) var aimedSpaceIndex: Int?
   public private(set) var gridSelectionAnchor: String?
   @ObservationIgnored private var savedScroll: [DeckSide: CGFloat] = [:]
   @ObservationIgnored private var lastFocusedID: String?
 
-  public init(source: any DeckSource, app: AppModel, layout: DeckLayoutMode = .stack) {
+  public init(source: any DeckSource, app: AppModel, layout: DeckLayoutMode = .stack, now: @escaping () -> Double = { MediaClock.now() }) {
     self.source = source
     self.app = app
     self.layout = layout
-    scroll = DeckAnimator(scale: 1)
-    spaceShift = DeckAnimator(scale: 100)
+    scroll = DeckAnimator(scale: 1, now: now)
+    spaceShift = DeckAnimator(scale: 100, now: now)
+    liftOffset = DeckAnimator(0, scale: 100, now: now)
     snapshot = source.snapshot
     tabs = filtered()
   }
@@ -66,6 +68,17 @@ public final class DeckModel {
       self.liftedID = nil
       liftOffset.set(0)
     }
+  }
+
+  private func settleAfterRemoval(was: [String], wasScroll: CGFloat) {
+    let target = scroll.target
+    guard tabs.indices.contains(Int(target)) else { return }
+    let anchor = tabs[Int(target)].id
+    guard let oldIndex = was.firstIndex(of: anchor) else { return }
+    let start = wasScroll - CGFloat(oldIndex) + CGFloat(target)
+    guard abs(start - CGFloat(target)) > 0.001 else { return }
+    scroll.set(Double(start))
+    scroll.animate(to: target, token: Motion.settle)
   }
 
   private func filtered() -> [DeckTab] {
@@ -126,9 +139,9 @@ public final class DeckModel {
   }
 
   public func beginLift(_ id: String) {
-    if let flying = liftedID, flying != id, liftOffset.isAnimating {
+    if flying != nil {
       liftOffset.stop()
-      finishFlying(flying)
+      flying = nil
     }
     liftedID = id
     liftOffset.set(0)
@@ -142,41 +155,39 @@ public final class DeckModel {
   public func endLift(dy: CGFloat, velocity: CGFloat, geometry: DeckGeometry, reduceMotion: Bool) {
     guard let id = liftedID else { return }
     let lift = DeckGeometry.lift(dy)
-    if DeckGeometry.shouldClose(translation: lift, velocity: velocity, cardHeight: geometry.cardHeight) {
-      app.haptics.play(.land)
-      if reduceMotion {
-        liftedID = nil
-        liftOffset.set(0)
-        close(id)
-        return
-      }
-      liftOffset.animate(to: Double(geometry.flyAway), velocity: Double(velocity), token: Motion.cardFlyAway) { [weak self] in
-        self?.finishFlying(id)
+    guard DeckGeometry.shouldClose(translation: lift, velocity: velocity, cardHeight: geometry.cardHeight) else {
+      liftOffset.animate(to: 0, velocity: Double(velocity), token: Motion.settle) { [weak self] in
+        if self?.liftedID == id { self?.liftedID = nil }
       }
       return
     }
-    liftOffset.animate(to: 0, velocity: Double(velocity), token: Motion.settle) { [weak self] in
-      if self?.liftedID == id { self?.liftedID = nil }
-    }
-  }
-
-  private func finishFlying(_ id: String) {
-    close(id)
-    if liftedID == id {
-      liftedID = nil
+    app.haptics.play(.land)
+    liftedID = nil
+    guard !reduceMotion, let index = tabs.firstIndex(where: { $0.id == id }) else {
       liftOffset.set(0)
+      close(id)
+      return
     }
-  }
-
-  public func isFlying(_ id: String) -> Bool {
-    liftedID == id && liftOffset.isAnimating && liftOffset.target < 0
+    flying = DeckFlying(tab: tabs[index], relative: CGFloat(index) - CGFloat(scroll.value))
+    close(id, settling: true)
+    liftOffset.animate(to: Double(geometry.flyAway), velocity: Double(velocity), token: Motion.cardFlyAway) { [weak self] in
+      self?.flying = nil
+      self?.liftOffset.set(0)
+    }
   }
 
   public func close(_ id: String) {
+    close(id, settling: false)
+  }
+
+  private func close(_ id: String, settling: Bool) {
     let wasFocused = focusedTab?.id
+    let wasIDs = tabs.map(\.id)
+    let wasScroll = CGFloat(scroll.value)
     let isPrivate = snapshot.tabs.first { $0.id == id }?.isPrivate ?? false
     guard source.perform(.close(ids: [id])) else { return }
     refresh()
+    if settling { settleAfterRemoval(was: wasIDs, wasScroll: wasScroll) }
     if !isPrivate { offerUndo(count: 1, refocus: wasFocused) }
   }
 

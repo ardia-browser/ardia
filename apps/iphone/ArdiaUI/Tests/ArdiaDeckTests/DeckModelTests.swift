@@ -30,6 +30,43 @@ struct DeckModelTests {
     deck.enter(focusing: "t3")
   }
 
+  @Test func `flicking the first of two cards away closes it on release and settles the next card to the centre`() throws {
+    let clock = Mutex(0.0)
+    let core = PreviewCoreServices(
+      tabs: [
+        CoreTab(id: "a", url: "https://ardia.dev/", title: "Ardia", isPrivate: false, lastActiveMs: 1),
+        CoreTab(id: "b", url: "https://developer.apple.com/", title: "Apple Developer", isPrivate: false, lastActiveMs: 2),
+      ],
+      selectedId: nil
+    )
+    let app = AppModel(core: core, haptics: Haptics(recordsPlayed: true))
+    let deck = DeckModel(source: ShellDeckSource(model: app), app: app) { clock.withLock { $0 } }
+    deck.enter(focusing: nil)
+    let geometry = DeckGeometry(screen: CGSize(width: 402, height: 874), safeTop: 62)
+    let driver = DeckStackDriver()
+    #expect(deck.focusedTab?.id == "a")
+    let start = CGPoint(x: geometry.cardFrame(0).midX, y: geometry.cardFrame(0).midY)
+    let flick = CGSize(width: 0, height: -1_600)
+    driver.handle(DeckPanEvent(phase: .began, start: start, translation: CGSize(width: 0, height: -12), velocity: flick), deck: deck, geometry: geometry, reduceMotion: false)
+    driver.handle(DeckPanEvent(phase: .ended, start: start, translation: CGSize(width: 0, height: -180), velocity: flick), deck: deck, geometry: geometry, reduceMotion: false)
+
+    #expect(deck.tabs.map(\.id) == ["b"])
+    #expect(deck.flying?.tab.id == "a")
+    #expect(deck.lifted == nil)
+    #expect(app.toasts.current?.action?.title == "Undo")
+    #expect(deck.scroll.target == 0)
+    #expect(abs(deck.scroll.value - -1) < 0.001)
+
+    for step in 1...120 {
+      clock.withLock { $0 = Double(step) / 60 }
+      deck.liftOffset.tick()
+      deck.scroll.tick()
+    }
+    #expect(deck.flying == nil)
+    #expect(abs(deck.scroll.value) < 0.001)
+    #expect(abs(geometry.cardFrame(0 - CGFloat(deck.scroll.value)).midX - geometry.cardFrame(0).midX) < 0.5)
+  }
+
   @Test func `an upward drag that begins with no translation lifts and closes the card`() throws {
     let geometry = DeckGeometry(screen: CGSize(width: 402, height: 874), safeTop: 62)
     let driver = DeckStackDriver()

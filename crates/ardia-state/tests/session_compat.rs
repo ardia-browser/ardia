@@ -9,7 +9,8 @@ use common::{World, assert_same_document, check_invariants, data_dir_with};
 use serde_json::{Value, json};
 use std::path::Path;
 
-const FIXTURE: &str = include_str!("fixtures/session-v11.json");
+const FIXTURE: &str = include_str!("fixtures/session-v12.json");
+const FIXTURE_V11: &str = include_str!("fixtures/session-v11.json");
 const NOW: i64 = 1_795_660_000_000;
 const REAL_PROFILE: &str = "/tmp/webui-real-profile-copy";
 
@@ -71,7 +72,7 @@ fn a_real_shaped_session_loads_whole_and_saves_back_unchanged() {
     let (state, report, _dir) = load(&doc);
     assert_eq!(report.source, SessionSource::Primary);
     assert_eq!(report.dropped_rows, 0);
-    assert_eq!(report.from_version, Some(11));
+    assert_eq!(report.from_version, Some(12));
     assert_eq!(state.windows.len(), 1);
     assert_eq!(state.tabs.len(), doc["tabs"].as_array().unwrap().len());
     assert_eq!(state.groups.len(), 9);
@@ -87,6 +88,57 @@ fn a_real_shaped_session_loads_whole_and_saves_back_unchanged() {
     );
     check_invariants(&state);
     assert_same_document(&launch_stamped(&doc, &state), &state.to_session_value());
+}
+
+#[test]
+fn a_version_eleven_session_gains_the_default_containers_on_load() {
+    let doc: Value = serde_json::from_str(FIXTURE_V11).expect("the fixture is JSON");
+    let (state, report, _dir) = load(&doc);
+    assert_eq!(report.from_version, Some(11));
+    assert!(state.profiles.values().all(|p| p.containers.len() == 4));
+    check_invariants(&state);
+}
+
+#[test]
+fn a_tab_pointing_at_a_container_its_profile_lacks_loads_on_the_default() {
+    let mut doc = fixture();
+    doc["tabs"][1]["containerId"] = json!("default-gone");
+    doc["tabs"][2]["containerId"] = json!("default-work");
+    let (state, _report, _dir) = load(&doc);
+    assert_eq!(state.tabs["tab-mwb3icp3gkxs-3"].container_id, None);
+    assert_eq!(
+        state.tabs["tab-mwb6s6yie4mx-6"]
+            .container_id
+            .as_ref()
+            .map(|c| c.as_str()),
+        Some("default-work")
+    );
+    check_invariants(&state);
+}
+
+#[test]
+fn a_version_eleven_table_keeps_a_tab_beside_a_stray_row_with_its_id() {
+    let mut doc: Value = serde_json::from_str(FIXTURE_V11).expect("the fixture is JSON");
+    let rows = doc["tabs"].as_array().unwrap().clone();
+    let kept = rows[0]["id"].as_str().unwrap().to_owned();
+    let mut table: serde_json::Map<String, Value> = rows
+        .into_iter()
+        .enumerate()
+        .map(|(at, row)| {
+            let key = if at == 0 {
+                "misfiled".to_owned()
+            } else {
+                row["id"].as_str().unwrap().to_owned()
+            };
+            (key, row)
+        })
+        .collect();
+    table.insert("stray".into(), json!({ "id": kept }));
+    doc["tabs"] = Value::Object(table);
+    let (state, report, _dir) = load(&doc);
+    assert_eq!(report.from_version, Some(11));
+    assert!(state.tabs.get(kept.as_str()).is_some());
+    check_invariants(&state);
 }
 
 #[test]
@@ -447,7 +499,7 @@ fn a_session_the_loader_would_open_as_primary_is_usable_from_its_bytes() {
     let bytes = serde_json::to_vec(&doc).unwrap();
     assert_eq!(
         ardia_state::persistence::session::usable_session(&bytes),
-        Ok(11)
+        Ok(12)
     );
     let (_, report, _dir) = load(&doc);
     assert_eq!(report.source, SessionSource::Primary);

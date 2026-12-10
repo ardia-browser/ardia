@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { BAR_CONTROL_GAP, barInsetsFor, concentricControlRadius, displayCornerRadius, SQUARE_BAR_INSET } from "./barInsets.ts";
+import { collapsedPillBottom } from "./barCollapse.ts";
+import { deckGeometry, FLOATING_BAR_PLACE, floatingBarCenter, redesignedBarCenterFromBottom, settlePhoneBarEdge } from "./deckGeometry.ts";
+import { floatingPillClearance } from "../state/toasts/placement.ts";
 
 test("the bar sits concentric with an iPhone 17 Pro's 62 pt display corner", () => {
   const insets = barInsetsFor(402, 874, 48);
@@ -36,4 +39,33 @@ test("square corners and unknown screens fall back to one even 16 pt for sides, 
 test("a corner too tight for a 16 pt concentric inset falls back to the even inset", () => {
   assert.deepEqual(barInsetsFor(375, 812, 48), { edge: SQUARE_BAR_INSET, gap: SQUARE_BAR_INSET, displayCorner: 39 });
   assert.equal(barInsetsFor(390, 844, 48).edge, 47.33 - 24);
+});
+
+test("browsing, start page, and deck bars share the exact same vertical center on every iPhone and iPad with zero vertical jump", () => {
+  const devices = [
+    { name: "iPhone 17 Pro", width: 402, height: 874, safeTop: 62, safeBottom: 34, expectedEdge: 38 },
+    { name: "iPhone 17 Pro Max", width: 440, height: 956, safeTop: 62, safeBottom: 34, expectedEdge: 38 },
+    { name: "iPhone Air", width: 420, height: 912, safeTop: 62, safeBottom: 34, expectedEdge: 38 },
+    { name: "iPhone 17e", width: 390, height: 844, safeTop: 47, safeBottom: 34, expectedEdge: 47.33 - 24 },
+    { name: "iPhone SE", width: 375, height: 667, safeTop: 20, safeBottom: 0, expectedEdge: 16 },
+    { name: "iPad", width: 1024, height: 1366, safeTop: 24, safeBottom: 20, expectedEdge: 16 },
+  ];
+  try {
+    for (const device of devices) {
+      const insets = barInsetsFor(device.width, device.height, FLOATING_BAR_PLACE.control);
+      assert.equal(insets.edge, device.expectedEdge, device.name);
+      settlePhoneBarEdge(insets.edge);
+      const browsingCenter = floatingBarCenter(device.safeBottom, "ios");
+      const startCenter = redesignedBarCenterFromBottom(device.safeBottom, "ios");
+      const deck = deckGeometry(device.width, device.height, device.safeTop, device.safeBottom, 0, "ios", "redesigned", 48);
+      const deckCenter = device.height - deck.barCenterY;
+      assert.equal(startCenter, browsingCenter, `${device.name}: start page matches browsing bar`);
+      assert.ok(Math.abs(deckCenter - browsingCenter) < 1e-9, `${device.name}: deck bar matches browsing bar (${deckCenter} vs ${browsingCenter})`);
+      assert.equal(collapsedPillBottom(device.safeBottom, "redesigned", "ios"), browsingCenter + 15, `${device.name}: collapsed pill top matches centred pill`);
+      const toastClear = floatingPillClearance(browsingCenter, FLOATING_BAR_PLACE.control, 30, 8, device.safeBottom, true);
+      assert.equal(device.safeBottom + toastClear, browsingCenter + 15 + 8, `${device.name}: toast clears centred iOS pill`);
+    }
+  } finally {
+    settlePhoneBarEdge(FLOATING_BAR_PLACE.bottomGap);
+  }
 });

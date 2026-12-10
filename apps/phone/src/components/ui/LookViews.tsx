@@ -39,7 +39,7 @@ import { SurfaceInkProvider, surfaceInkFor } from "./surfaceInk";
 import { backdropIsDark, plateFace, plateIsDark, readableVeil } from "../../lib/readableInk";
 import { SystemGlass, systemGlassIsNative } from "../../platform/systemGlass";
 import { usePreferences } from "../../state/settings/store";
-import { barUsesSystemGlass } from "../browsing/barGlassRules";
+import { barUsesSystemGlass, INCOGNITO_GLASS_TINT } from "../browsing/barGlassRules";
 
 const useNativeLook = () => useDesign() !== "material" && lookIsNative();
 
@@ -477,10 +477,13 @@ export function LookGlass({
 type OverlayFace = { frostSource?: string };
 
 function OverlayPlate({ frostSource, cornerRadius, style, children }: OverlayFace & { cornerRadius: number; style: StyleProp<ViewStyle>; children: ReactNode }) {
-  const systemGlass = barUsesSystemGlass(systemGlassIsNative(), useDesign(), usePreferences((p) => p.interfaceStyle));
+  const design = useDesign();
+  const interfaceStyle = usePreferences((p) => p.interfaceStyle);
+  const clarity = usePreferences((p) => p.glassClarity);
+  const systemGlass = barUsesSystemGlass(systemGlassIsNative(), design, interfaceStyle, clarity);
   if (systemGlass)
     return (
-      <SystemGlass testID="overlayGlass" collapsable={false} incognito clear interactive style={style}>
+      <SystemGlass testID="overlayGlass" collapsable={false} incognito dark={OVERLAY_DARK} tint={INCOGNITO_GLASS_TINT} clear interactive style={style}>
         <SurfaceInkProvider dark={OVERLAY_DARK}>
           <View pointerEvents="none">{children}</View>
         </SurfaceInkProvider>
@@ -507,7 +510,7 @@ export const overlayInkFor = () => surfaceInkFor(OVERLAY_DARK);
 
 export function OverlayCancelButton({ label, onPress, frostSource, buttonRef, testID }: OverlayFace & { label: string; onPress: () => void; buttonRef?: RefObject<ViewInstance | null>; testID?: string }) {
   const insets = useSafeAreaInsets();
-  const pressStyle = usePressStyle("icon", { style: [overlayStyles.cancel, { top: insets.top + space.s, right: insets.right + space.l }] });
+  const pressStyle = usePressStyle("icon", { scales: false, style: [overlayStyles.cancel, { top: insets.top + space.s, right: insets.right + space.l }] });
   return (
     <Pressable ref={buttonRef} testID={testID} accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={pressStyle}>
       <OverlayPlate frostSource={frostSource} cornerRadius={capsule(voiceLayout.cancel)} style={overlayStyles.cancelFace}>

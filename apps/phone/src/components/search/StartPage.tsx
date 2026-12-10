@@ -3,7 +3,8 @@ import { StyleSheet, useWindowDimensions, View } from "react-native";
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { measuredOr, useRootSize } from "../../state/app/rootSize";
-import { openArchive, openSpaces, showDeck } from "../../state/browse/store";
+import { newTabFromStartPlus, openArchive, openSpaces, showDeck } from "../../state/browse/store";
+import { reportBarPill, START_PLUS_MORPH_IDS } from "../../state/search/stageBar";
 import { useSearchOpen } from "../../state/search/hooks";
 import { openSettings } from "../../state/settings/hooks";
 import { useSyncEnabled } from "../../state/sync/hooks";
@@ -58,9 +59,13 @@ export function StartPage() {
       place={strip ? { bottom: height - barTop - strip.plus - DUO_BAR.button, ...besideStrip(strip, width, tabsLayout.menuWidth, space.l) } : { bottom: height - barTop + space.s, left: plusMenuLeft, width: tabsLayout.menuWidth }}
       drawn={strip !== null}
       menusShown={!trayUp}
+      morphIds={strip ? undefined : START_PLUS_MORPH_IDS}
+      onPlus={newTabFromStartPlus}
       {...fade}
     />
   );
+  const stripped = strip !== null;
+  useEffect(() => (stripped ? undefined : reportBarPill("startPlus")), [stripped]);
   return (
     <UntintedBar>
     <View testID="startPage" style={StyleSheet.absoluteFill}>
@@ -72,7 +77,7 @@ export function StartPage() {
       </FrostSource>
       <GlassSource name={START_FROST}>
       <Animated.View testID="startBar" {...hidden} style={[styles.bar, { top: barTop, paddingLeft: barSpan.left, paddingRight: barSpan.right }, strip?.ends ? styles.barEnds : null, barStyle]}>
-        <BarGlassGroup incognito={incognito} style={[styles.group, strip?.ends ? styles.barEnds : null]}>
+        <BarGlassGroup incognito={incognito} dark={dark} followsPage={false} style={[styles.group, strip?.ends ? styles.barEnds : null]}>
           {strip ? null : tabs}
           {strip ? null : plus}
           <StartCircleButton icon="gearshape" label={destinationWords.settings} testID="startBarSettings" dark={dark} incognito={incognito} dot={updateDot} onPress={() => openSettings()} {...fade} />

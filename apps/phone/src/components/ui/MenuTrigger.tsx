@@ -32,6 +32,7 @@ type Props = {
   drawn?: boolean;
   previewRadius?: number;
   dark?: boolean;
+  previewDark?: boolean;
   spaceTint?: string | null;
   style?: StyleProp<ViewStyle>;
   testID?: string;
@@ -87,12 +88,14 @@ export function MenuTrigger(props: Props) {
   return nativeMenus() && !props.drawn ? <NativeTrigger {...props} /> : <DrawnTrigger {...props} />;
 }
 
-function NativeTrigger({ items, trigger = "longPress", fixedOrder, onOpen, onClose, disabled, privately = false, previewRadius, dark, spaceTint, style, testID, children }: Props) {
+function NativeTrigger({ items, trigger = "longPress", fixedOrder, onOpen, onClose, disabled, privately = false, previewRadius, dark, previewDark, spaceTint, style, testID, children }: Props) {
   const theme = useTheme();
+  const systemDark = useColorScheme() === "dark";
   const menuDark = dark ?? theme.dark;
-  const glyphOnDark = useColorScheme() === "dark" || theme.dark;
-  const accent = spaceTint ? menuTint(spaceTint, menuDark).accent : undefined;
-  const wash = spaceTint ? menuTint(spaceTint, glyphOnDark).wash : undefined;
+  const washDark = previewDark ?? (systemDark || theme.dark);
+  const tinted = spaceTint && !privately ? spaceTint : null;
+  const accent = tinted ? menuTint(tinted, menuDark).accent : undefined;
+  const wash = tinted ? menuTint(tinted, washDark).wash : undefined;
   const menu = nativeMenu(items);
   const actions = useRef(menu.actions);
   actions.current = menu.actions;
@@ -102,7 +105,7 @@ function NativeTrigger({ items, trigger = "longPress", fixedOrder, onOpen, onClo
     onOpen?.();
   }, [onOpen, privately]);
   return (
-    <ContextMenuView testID={testID} style={style} collapsable={false} items={disabled ? [] : menu.items} trigger={trigger} fixedOrder={fixedOrder} onSelect={select} onOpen={opened} onClose={onClose} previewRadius={previewRadius} appearance={{ dark: menuDark, accent, wash }}>
+    <ContextMenuView testID={testID} style={style} collapsable={false} items={disabled ? [] : menu.items} trigger={trigger} fixedOrder={fixedOrder} onSelect={select} onOpen={opened} onClose={onClose} previewRadius={previewRadius} appearance={{ dark: menuDark, ...(accent ? { accent } : {}), ...(wash ? { wash } : {}) }}>
       {children({})}
     </ContextMenuView>
   );
@@ -134,13 +137,16 @@ function DrawnTrigger({ opener: openerHandle, items, trigger = "longPress", onOp
     (event?: GestureResponderEvent, explicitOpener?: unknown) => {
       if (disabled) return;
       cancelRestore.current();
-      haptic?.();
       opener.current = explicitOpener ?? event?.currentTarget ?? null;
       setOpened({ at: trigger === "longPress" ? pressPoint(event) : null });
       onOpen?.();
     },
-    [disabled, haptic, onOpen, trigger],
+    [disabled, onOpen, trigger],
   );
+  const shown = opened !== null;
+  useLayoutEffect(() => {
+    if (shown) haptic?.();
+  }, [shown]);
   const dismiss = useCallback(
     (chosen?: boolean) => {
       setOpened(null);

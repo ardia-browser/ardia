@@ -17,11 +17,18 @@ struct SystemGlassShape: Equatable {
 }
 
 final class SystemGlassView: ExpoView {
-  static let materialize: TimeInterval = 0.3
+  private static let restyleDuration: TimeInterval = 0.3
+  private static let incognitoFallbackTint = UIColor(
+    red: SystemGlassRules.incognitoFallbackTintRed,
+    green: SystemGlassRules.incognitoFallbackTintGreen,
+    blue: SystemGlassRules.incognitoFallbackTintBlue,
+    alpha: SystemGlassRules.incognitoFallbackTintAlpha
+  )
 
   let glass = UIVisualEffectView(effect: nil)
   var shape = SystemGlassShape() { didSet { if shape != oldValue { setNeedsLayout() } } }
   var incognito = false { didSet { if incognito != oldValue { restyle() } } }
+  var dark: Bool? { didSet { if dark != oldValue { restyle() } } }
   var tint: UIColor? { didSet { if tint != oldValue { restyle() } } }
   var interactive = false { didSet { if interactive != oldValue { restyle() } } }
   var backdrop = false { didSet { if backdrop != oldValue { restyle() } } }
@@ -83,6 +90,7 @@ final class SystemGlassView: ExpoView {
     guard shown != effectShown else { return }
     effectShown = shown
     guard shownMs > 0 else {
+      materializesOnWindow = false
       UIView.performWithoutAnimation { glass.effect = shown ? makeEffect() : nil }
       return
     }
@@ -103,7 +111,11 @@ final class SystemGlassView: ExpoView {
 
   private func materialize() {
     let effect = effectShown ? makeEffect() : nil
-    UIView.animate(springDuration: Self.materialize, bounce: 0) { [glass] in glass.effect = effect }
+    guard SystemGlassRules.animates(inWindow: window != nil, duration: shownMs / 1000, reduceMotion: UIAccessibility.isReduceMotionEnabled) else {
+      UIView.performWithoutAnimation { glass.effect = effect }
+      return
+    }
+    UIView.animate(springDuration: shownMs / 1000, bounce: 0) { [glass] in glass.effect = effect }
   }
 
   func hold(at frame: CGRect, radius: CGFloat) {
@@ -142,21 +154,30 @@ final class SystemGlassView: ExpoView {
   }
 
   private func restyle() {
-    glass.overrideUserInterfaceStyle = incognito ? .dark : .unspecified
+    glass.overrideUserInterfaceStyle = Self.interfaceStyle(for: SystemGlassRules.appearance(incognito: incognito, dark: dark))
     glass.isUserInteractionEnabled = interactive
+    if window != nil { tellInk() }
     guard effectShown else { return }
     let effect = makeEffect()
-    guard window != nil else {
-      glass.effect = effect
+    guard SystemGlassRules.animates(inWindow: window != nil, duration: Self.restyleDuration, reduceMotion: UIAccessibility.isReduceMotionEnabled) else {
+      UIView.performWithoutAnimation { glass.effect = effect }
       return
     }
-    UIView.animate(springDuration: Self.materialize, bounce: 0) { [glass] in glass.effect = effect }
+    UIView.animate(springDuration: Self.restyleDuration, bounce: 0) { [glass] in glass.effect = effect }
+  }
+
+  private static func interfaceStyle(for appearance: SystemGlassAppearance) -> UIUserInterfaceStyle {
+    switch appearance {
+    case .unspecified: return .unspecified
+    case .light: return .light
+    case .dark: return .dark
+    }
   }
 
   private func makeEffect() -> UIVisualEffect {
     if backdrop { return UIBlurEffect(style: .systemThickMaterial) }
     let effect = UIGlassEffect(style: clear ? .clear : .regular)
-    effect.tintColor = tint
+    effect.tintColor = SystemGlassRules.usesIncognitoFallbackTint(incognito: incognito, hasExplicitTint: tint != nil, backdrop: backdrop) ? Self.incognitoFallbackTint : tint
     effect.isInteractive = interactive
     return effect
   }
@@ -169,6 +190,7 @@ public final class SystemGlassModule: Module {
     View(SystemGlassView.self) {
       ViewName("SystemGlass")
       Prop("incognito") { (view: SystemGlassView, value: Bool?) in view.incognito = value ?? false }
+      Prop("dark") { (view: SystemGlassView, value: Bool?) in view.dark = value }
       Prop("tint") { (view: SystemGlassView, value: UIColor?) in view.tint = value }
       Prop("interactive") { (view: SystemGlassView, value: Bool?) in view.interactive = value ?? false }
       Prop("backdrop") { (view: SystemGlassView, value: Bool?) in view.backdrop = value ?? false }

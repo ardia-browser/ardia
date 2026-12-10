@@ -76,10 +76,12 @@ export function AddressMenuTrigger({
 
 export function BrowsingPlusMenuTrigger({
   incognito,
+  previewDark,
   style,
   children,
 }: {
   incognito: boolean;
+  previewDark?: boolean;
   style?: StyleProp<ViewStyle>;
   children: (handlers: LongPressMenuHandlers) => ReactElement;
 }) {
@@ -93,7 +95,7 @@ export function BrowsingPlusMenuTrigger({
       </MenuTrigger>
     );
   return (
-    <MenuTrigger testID="browsingPlusMenu" items={items} trigger="longPress" frost={null} privately={incognito} previewRadius={floatingBarLayout.control / 2} spaceTint={menuSpace} style={style}>
+    <MenuTrigger testID="browsingPlusMenu" items={items} trigger="longPress" frost={null} privately={incognito} previewDark={previewDark} previewRadius={floatingBarLayout.control / 2} spaceTint={menuSpace} style={style}>
       {() => children({ screenReaderActions: [] })}
     </MenuTrigger>
   );

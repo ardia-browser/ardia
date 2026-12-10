@@ -11,7 +11,6 @@ import { SettingsRoot } from "./SettingsRoot";
 import { SearchEnginePage, SiteSettingsPage } from "./SitePages";
 import { SyncConnect } from "../sync/SyncConnect";
 import { SyncScan } from "../sync/SyncScan";
-import { haptics } from "../../state/app/haptics";
 import { countUsage } from "../../state/telemetry/telemetry";
 import { useTabs } from "../../state/tabs/store";
 import { setConnectPhrase } from "../../state/sync/connectDraft";
@@ -72,7 +71,6 @@ export function SettingsPageFor({ route }: { route: SettingsRoute }) {
       return (
         <SyncScan
           onScan={(text) => {
-            haptics.success();
             setConnectPhrase(text);
             popSettings();
           }}

@@ -19,11 +19,20 @@ export function padPoint(x: number, y: number, side: number): PadPoint {
 }
 
 export function stopAt(theme: ThemeLook, x: number, y: number, side: number, reach: number): number {
-  const p = { x: x / side, y: y / side };
-  return theme.stops.findIndex((s) => Math.hypot((s.x - p.x) * side, (s.y - p.y) * side) <= reach);
+  let nearest = -1;
+  let nearestDistance = Infinity;
+  for (const [index, stop] of theme.stops.entries()) {
+    const distance = Math.hypot(stop.x * side - x, stop.y * side - y);
+    if (distance <= reach && distance < nearestDistance) {
+      nearest = index;
+      nearestDistance = distance;
+    }
+  }
+  return nearest;
 }
 
 export function dialAngle(dx: number, dy: number, snap: number, notch: number): number {
+  "worklet";
   const degrees = ((Math.atan2(dx, -dy) * 180) / Math.PI + 360) % 360;
   const nearest = Math.round(degrees / notch) * notch;
   return (Math.abs(degrees - nearest) <= snap ? nearest : Math.round(degrees)) % 360;

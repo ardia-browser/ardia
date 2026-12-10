@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
+import { liveTab } from "../../state/tabs/tabIndex";
 import { Image, Platform, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import Animated, { useAnimatedStyle, useSharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { floatingBarCenter } from "../../lib/deckGeometry";
 import { display } from "../../state/search/omnibox";
-import { haptics } from "../../state/app/haptics";
 import { MINI_PLAYER_WORDS } from "../../state/media/copy";
 import { controlsThatFit, MINI_PLAYER_TARGET, miniPlayerLines, skipControls, type PlayingMedia, type SkipControl } from "../../state/media/nowPlaying";
 import { closeMiniPlayer, floatMedia, noteMiniPlayerBeside, noteMiniPlayerShown, openMiniPlayerTab, setMiniPlayerRoom, skipMedia, toggleMediaPlayback, useMiniPlayer, useMiniPlayerBeside } from "../../state/media/store";
@@ -112,7 +112,7 @@ function skipWords(control: SkipControl) {
 function MiniPlayerCard({ media, barDark, skipSeconds, plateWidth, fontScale, shows, onSettled }: { media: PlayingMedia; barDark: boolean | null; skipSeconds: number; plateWidth: number; fontScale: number; shows: boolean; onSettled: (shown: boolean) => void }) {
   const theme = useTheme();
   const dark = miniPlayerDark(media.isPrivate, barDark, theme.dark);
-  const tab = useTabs((s) => s.open.find((one) => one.id === media.pageId) ?? s.privates.find((one) => one.id === media.pageId) ?? null);
+  const tab = useTabs((s) => liveTab(s, media.pageId));
   const host = tab ? display(tab.url).host : "";
   const lines = miniPlayerLines(media, tab?.title ?? "", host);
   const { back, forward } = skipControls(media, skipSeconds);
@@ -131,7 +131,7 @@ function MiniPlayerCard({ media, barDark, skipSeconds, plateWidth, fontScale, sh
       const ink = miniPlayerInk(plate.dark);
       return (
       <View testID="miniPlayerContent" style={styles.content}>
-        <PressInPlace grow label={MINI_PLAYER_WORDS.open(lines.title)} hint={MINI_PLAYER_WORDS.openHint} actions={spokenExtras.length ? spokenExtras : undefined} onPress={() => openMiniPlayerTab(media)} onPressIn={haptics.barPress} style={styles.lead}>
+        <PressInPlace grow scales={false} label={MINI_PLAYER_WORDS.open(lines.title)} hint={MINI_PLAYER_WORDS.openHint} actions={spokenExtras.length ? spokenExtras : undefined} onPress={() => openMiniPlayerTab(media)} style={styles.lead}>
           <Artwork media={media} faviconUrl={tab?.faviconUrl ?? null} pageUrl={tab?.url ?? null} fill={ink.edge} />
           <View style={styles.lines}>
             <Text testID="miniPlayerTitle" numberOfLines={1} maxFontSizeMultiplier={MINI_PLAYER.textScale} style={[font.subheadline, styles.title, { color: ink.foreground }]}>
@@ -162,7 +162,7 @@ function MiniPlayerCard({ media, barDark, skipSeconds, plateWidth, fontScale, sh
 function MiniPlayerBeside({ media, barDark, shows }: { media: PlayingMedia; barDark: boolean | null; shows: boolean }) {
   const theme = useTheme();
   const dark = miniPlayerDark(media.isPrivate, barDark, theme.dark);
-  const tab = useTabs((s) => s.open.find((one) => one.id === media.pageId) ?? s.privates.find((one) => one.id === media.pageId) ?? null);
+  const tab = useTabs((s) => liveTab(s, media.pageId));
   const lines = miniPlayerLines(media, tab?.title ?? "", tab ? display(tab.url).host : "");
   const playing = media.state === "playing";
   return (
@@ -172,7 +172,7 @@ function MiniPlayerBeside({ media, barDark, shows }: { media: PlayingMedia; barD
       const ink = miniPlayerInk(plate.dark);
       return (
       <View style={styles.besideRow}>
-      <PressInPlace label={MINI_PLAYER_WORDS.open(lines.title)} hint={MINI_PLAYER_WORDS.openHint} onPress={() => openMiniPlayerTab(media)} onPressIn={haptics.barPress} style={styles.besideLead}>
+      <PressInPlace scales={false} label={MINI_PLAYER_WORDS.open(lines.title)} hint={MINI_PLAYER_WORDS.openHint} onPress={() => openMiniPlayerTab(media)} style={styles.besideLead}>
         <Artwork media={media} faviconUrl={tab?.faviconUrl ?? null} pageUrl={tab?.url ?? null} fill={ink.edge} size={MINI_PLAYER_BESIDE.art} corners={BESIDE_ART_CORNERS} />
       </PressInPlace>
       <ControlButton testID="miniPlayerBesidePlayPause" label={playing ? MINI_PLAYER_WORDS.pause : MINI_PLAYER_WORDS.play} glyph={playing ? "pause.fill" : "play.fill"} color={ink.foreground} glyphSize={MINI_PLAYER_BESIDE.glyph} compact onPress={() => toggleMediaPlayback(media)} />
@@ -207,7 +207,7 @@ function ControlButton({ testID, label, glyph, color, glyphSize, compact = false
   const look = miniPlayerGlyph(glyph);
   const material = systemGlyphsAvailable() ? null : materialMiniPlayerGlyph(glyph);
   return (
-    <PressInPlace label={label} onPress={onPress} onPressIn={haptics.barPress} style={compact ? styles.besideButton : styles.button}>
+    <PressInPlace scales={false} label={label} onPress={onPress} style={compact ? styles.besideButton : styles.button}>
       <View testID={testID} style={styles.glyph}>
         {material ? (
           <MaterialArtwork symbol={material} size={Math.round(((glyphSize ?? MINI_PLAYER_GLYPH.size) * 4) / 3)} color={color} />

@@ -397,6 +397,10 @@ impl BackdropDriver {
         self.target = Some(spec);
     }
 
+    pub fn retarget(&mut self, spec: BackdropLayerSpec) {
+        self.target = Some(spec);
+    }
+
     pub fn aim_gradients(&mut self, gradients: BackdropGradients) {
         self.gradients = gradients;
     }

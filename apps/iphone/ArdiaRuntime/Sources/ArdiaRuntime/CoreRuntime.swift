@@ -2,6 +2,7 @@ import ArdiaCoreKit
 import ArdiaShell
 import Foundation
 import Synchronization
+import UIKit
 import WebKit
 import os
 
@@ -42,18 +43,41 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
     var syncCycle: (@Sendable () async -> Void)?
     var remoteSuggestions = true
     var syncView: SyncView?
+    var problem: ArdiaShell.StorageCode?
   }
+
+  public typealias Opener = @Sendable (CoreConfig) async throws -> CoreClient
 
   static let signposter = OSSignposter(subsystem: "com.ardia.browser.ios", category: "launch")
 
   private let state = Mutex(State())
   private let flushDelay: Duration
   private let rulesCache: ContentRulesCache
+  private let opener: Opener
+  private let recover: Opener?
+  private let unlocked: @Sendable () async -> Void
 
-  public init(flushDelay: Duration = .milliseconds(16), rulesCacheFile: URL? = nil) {
+  public init(
+    flushDelay: Duration = .milliseconds(16), rulesCacheFile: URL? = nil, opener: @escaping Opener = { config in try await CoreClient.open(config) },
+    recover: Opener? = CoreRuntime.setAsideDamagedAndReopen, unlocked: @escaping @Sendable () async -> Void = CoreRuntime.protectedDataAvailable
+  ) {
     self.flushDelay = flushDelay
     rulesCache = rulesCacheFile.map { ContentRulesCache(file: $0) } ?? .standard()
+    self.opener = opener
+    self.recover = recover
+    self.unlocked = unlocked
   }
+
+  public static func protectedDataAvailable() async {
+    let notifications = NotificationCenter.default.notifications(named: UIApplication.protectedDataDidBecomeAvailableNotification)
+    let waiting = notifications.makeAsyncIterator()
+    guard await !MainActor.run(body: { UIApplication.shared.isProtectedDataAvailable }) else { return }
+    _ = await waiting.next()
+  }
+
+  public var problem: ArdiaShell.StorageCode? { state.withLock { $0.problem } }
+
+  public static let setAsideDamagedAndReopen: Opener? = nil
 
   public var phase: CorePhase { state.withLock { $0.phase } }
   public var client: CoreClient? { state.withLock { $0.client } }
@@ -88,11 +112,12 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
     let config = CoreConfig.standard(dataDirectory: paths.data, appGroupDirectory: paths.appGroupSystem, legacyExpoDatabase: paths.legacyExpoDatabase)
     let client: CoreClient
     do {
-      client = try await CoreClient.open(config)
+      client = try await openRecovering(config)
     } catch {
       Self.signposter.endInterval("core.open", signpost)
-      return CoreOpenReport(phase: fail(CoreMapping.error(error)), legacy: .skipped, openDuration: clock.now - started)
+      return CoreOpenReport(phase: fail(error), legacy: .skipped, openDuration: clock.now - started)
     }
+    state.withLock { $0.problem = nil }
     let openDuration = clock.now - started
     Self.signposter.endInterval("core.open", signpost)
     configureOmnibox(client, customEngines: [])
@@ -101,6 +126,38 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
     _ = try? await client.ingestOutbox()
     try? await client.core.prune()
     return CoreOpenReport(phase: .open, legacy: legacy, openDuration: openDuration)
+  }
+
+  private func openRecovering(_ config: CoreConfig) async throws(ArdiaShell.CoreError) -> CoreClient {
+    var recovered = false
+    while true {
+      do {
+        return try await opener(config)
+      } catch {
+        let mapped = CoreMapping.error(folding: error)
+        switch mapped {
+        case .storage(.protectedDataUnavailable):
+          report(.protectedDataUnavailable)
+          await unlocked()
+          guard !Task.isCancelled else { throw mapped }
+        case .storage(.corrupt) where !recovered && recover != nil:
+          recovered = true
+          guard let recover else { throw mapped }
+          do {
+            return try await recover(config)
+          } catch {
+            throw CoreMapping.error(folding: error)
+          }
+        default:
+          throw mapped
+        }
+      }
+    }
+  }
+
+  private func report(_ code: ArdiaShell.StorageCode) {
+    state.withLock { $0.problem = code }
+    broadcast([.storageProblem(code: code)])
   }
 
   private func importLegacy(_ client: CoreClient) async -> LegacyOutcome {
@@ -132,7 +189,11 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
       return state.waiters
     }
     for waiter in waiters { waiter.resume(returning: nil) }
-    broadcast([.storageProblem(code: .io)])
+    if case .storage(let code) = error {
+      report(code)
+    } else {
+      report(.io)
+    }
     return phase
   }
 
@@ -205,6 +266,7 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
       self?.state.withLock { _ = $0.listeners.removeValue(forKey: key) }
     }
     if phase == .open { continuation.yield(.resync) }
+    if let problem = state.withLock({ $0.problem }) { continuation.yield(.storageProblem(code: problem)) }
     return stream
   }
 

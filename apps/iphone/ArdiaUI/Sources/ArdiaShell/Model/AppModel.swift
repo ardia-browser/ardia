@@ -247,8 +247,8 @@ public final class AppModel {
       hydrate()
     case .tabsChanged:
       refreshTabs()
-    case .storageProblem:
-      toasts.show(.unsavedChanges())
+    case .storageProblem(let code):
+      toasts.show(.storageProblem(code))
     case .outboxWaiting(let count):
       outboxWaiting = count
     case .historyChanged, .bookmarksChanged, .downloadsChanged, .settingsChanged, .outboxIngested, .outboxDropped:

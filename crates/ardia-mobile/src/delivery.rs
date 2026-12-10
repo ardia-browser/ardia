@@ -43,6 +43,10 @@ impl Desk {
         }
     }
 
+    pub(crate) fn group(&self) -> Option<&std::path::Path> {
+        self.group.as_deref()
+    }
+
     pub(crate) fn attach(&self, engine: &SharedEngine) {
         *self.session.lock() = Arc::downgrade(engine);
     }

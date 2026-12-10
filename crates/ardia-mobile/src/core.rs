@@ -16,13 +16,14 @@ use crate::cancel::CancelToken;
 use crate::delivery::Desk;
 use crate::error::{CoreError, CoreResult, InvalidReason};
 use crate::events::{CoreEvent, EventHub, EventStream};
+use crate::library::SpaceBook;
 use crate::logging::{LogLevel, log};
 use crate::omnibox::{Omnibox, OmniboxState};
 use crate::sync::{LocalStore, SyncFolder, SyncSession, SyncStart};
 use crate::worker::Worker;
 
 const LONGEST_PATH: usize = 1024;
-const MOST_PAGE: u32 = 1000;
+pub(crate) const MOST_PAGE: u32 = 1000;
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct CoreConfig {
@@ -120,6 +121,7 @@ pub struct OutboxReport {
 }
 
 pub(crate) struct Inner {
+    pub(crate) spaces: SpaceBook,
     pub(crate) worker: Worker,
     pub(crate) store: Arc<Store>,
     pub(crate) hub: Arc<EventHub>,
@@ -159,7 +161,7 @@ fn listener(hub: &Arc<EventHub>, omnibox: &Arc<OmniboxState>) -> ardia_mobile_st
     Arc::new(move |event: StoreEvent| {
         if matches!(
             event,
-            StoreEvent::HistoryChanged | StoreEvent::BookmarksChanged
+            StoreEvent::HistoryChanged { .. } | StoreEvent::BookmarksChanged
         ) {
             omnibox.mark_stale();
         }
@@ -209,6 +211,7 @@ impl Core {
         let desk = Desk::new(Arc::clone(&store), Arc::clone(&hub), app_group_dir);
         Ok(Arc::new(Self {
             inner: Arc::new(Inner {
+                spaces: SpaceBook::default(),
                 worker,
                 store,
                 hub,
@@ -337,7 +340,7 @@ impl Core {
 
 #[derive(uniffi::Object)]
 pub struct Tabs {
-    inner: Arc<Inner>,
+    pub(crate) inner: Arc<Inner>,
 }
 
 #[uniffi::export]
@@ -380,12 +383,20 @@ impl Tabs {
         &self,
         before: Option<ArchiveCursor>,
         query: String,
+        space_id: Option<String>,
         limit: u32,
     ) -> CoreResult<Vec<Tab>> {
         let store = Arc::clone(&self.inner.store);
         self.inner
             .worker
-            .run(move || Ok(store.archive_page(before.as_ref(), &query, limit.min(MOST_PAGE))?))
+            .run(move || {
+                Ok(store.archive_page(
+                    before.as_ref(),
+                    &query,
+                    space_id.as_deref(),
+                    limit.min(MOST_PAGE),
+                )?)
+            })
             .await
     }
 
@@ -408,7 +419,7 @@ impl Tabs {
 
 #[derive(uniffi::Object)]
 pub struct History {
-    inner: Arc<Inner>,
+    pub(crate) inner: Arc<Inner>,
 }
 
 #[uniffi::export]
@@ -494,7 +505,7 @@ impl History {
 
 #[derive(uniffi::Object)]
 pub struct Bookmarks {
-    inner: Arc<Inner>,
+    pub(crate) inner: Arc<Inner>,
 }
 
 #[uniffi::export]
@@ -539,7 +550,7 @@ impl Bookmarks {
 
 #[derive(uniffi::Object)]
 pub struct Downloads {
-    inner: Arc<Inner>,
+    pub(crate) inner: Arc<Inner>,
 }
 
 #[uniffi::export]

@@ -30,6 +30,7 @@ mod core;
 mod delivery;
 mod error;
 mod events;
+mod library;
 mod logging;
 mod omnibox;
 mod remote;
@@ -57,6 +58,7 @@ pub use crate::core::{
 };
 pub use crate::error::{CoreError, CoreResult, InvalidReason, StorageCode, SyncCode};
 pub use crate::events::{CoreEvent, EventStream};
+pub use crate::library::{BookmarkAdded, Space};
 pub use crate::logging::{CoreLogger, LogLevel, clear_logger, set_logger};
 pub use crate::omnibox::{
     CustomEngine, EngineInfo, InputKind, Omnibox, RemoteSite, RemoteSuggestions, SearchConfig,
@@ -153,5 +155,7 @@ pub fn phrase_check(words: Vec<String>) -> PhraseCheck {
 
 #[cfg(test)]
 mod delivery_tests;
+#[cfg(test)]
+mod library_tests;
 #[cfg(test)]
 mod tests;

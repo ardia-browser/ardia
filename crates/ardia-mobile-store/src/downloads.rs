@@ -52,6 +52,18 @@ pub struct DownloadRecord {
     pub finished_ms: Option<i64>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DownloadCursor {
+    pub started_ms: i64,
+    pub id: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DownloadsChange {
+    Put { record: DownloadRecord },
+    Removed { ids: Vec<String> },
+}
+
 fn from_row(row: &Row<'_>) -> rusqlite::Result<DownloadRecord> {
     Ok(DownloadRecord {
         id: row.get(0)?,
@@ -117,6 +129,23 @@ pub fn list(conn: &Connection, limit: u32) -> StoreResult<Vec<DownloadRecord>> {
         "SELECT {COLUMNS} FROM downloads ORDER BY started_ms DESC, id DESC LIMIT ?1"
     ))?;
     let rows = statement.query_map(params![limit.min(1000)], from_row)?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+pub fn page(
+    conn: &Connection,
+    before: Option<&DownloadCursor>,
+    limit: u32,
+) -> StoreResult<Vec<DownloadRecord>> {
+    let limit = limit.min(1000);
+    let Some(cursor) = before else {
+        return list(conn, limit);
+    };
+    let mut statement = conn.prepare_cached(&format!(
+        "SELECT {COLUMNS} FROM downloads WHERE started_ms < ?1 OR (started_ms = ?1 AND id < ?2) \
+         ORDER BY started_ms DESC, id DESC LIMIT ?3"
+    ))?;
+    let rows = statement.query_map(params![cursor.started_ms, cursor.id, limit], from_row)?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 

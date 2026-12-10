@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+use ardia_mobile_store::downloads::DownloadsChange;
+use ardia_mobile_store::history::HistoryChange;
 use ardia_mobile_store::{SettingKey, StoreEvent};
 use ardia_mobile_sync::ChainStatus;
 use tokio::sync::broadcast;
@@ -16,9 +18,14 @@ pub enum CoreEvent {
     TabsChanged {
         revision: u64,
     },
-    HistoryChanged,
+    HistoryChanged {
+        change: HistoryChange,
+    },
     BookmarksChanged,
-    DownloadsChanged,
+    DownloadsChanged {
+        change: DownloadsChange,
+    },
+    SpacesChanged,
     SettingsChanged {
         keys: Vec<SettingKey>,
     },
@@ -51,9 +58,9 @@ impl CoreEvent {
     pub(crate) fn from_store(event: StoreEvent) -> Option<Self> {
         Some(match event {
             StoreEvent::TabsChanged { revision } => Self::TabsChanged { revision },
-            StoreEvent::HistoryChanged => Self::HistoryChanged,
+            StoreEvent::HistoryChanged { change } => Self::HistoryChanged { change },
             StoreEvent::BookmarksChanged => Self::BookmarksChanged,
-            StoreEvent::DownloadsChanged => Self::DownloadsChanged,
+            StoreEvent::DownloadsChanged { change } => Self::DownloadsChanged { change },
             StoreEvent::SettingsChanged { keys } => Self::SettingsChanged { keys },
             StoreEvent::Problem { error } => Self::StorageProblem {
                 code: CoreError::from(error).storage_code()?,

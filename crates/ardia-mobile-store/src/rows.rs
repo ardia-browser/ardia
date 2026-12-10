@@ -125,14 +125,38 @@ pub struct ArchiveCursor {
     pub id: String,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct SpaceFilter<'a> {
+    pub id: &'a str,
+    pub unassigned: Option<&'a [String]>,
+}
+
 pub fn archive_page(
     conn: &Connection,
     before: Option<&ArchiveCursor>,
     words: &[String],
+    space: Option<&SpaceFilter<'_>>,
     limit: u32,
 ) -> StoreResult<Vec<Tab>> {
     let mut sql = format!("SELECT {TAB_COLUMNS} FROM tabs WHERE archived_at_ms IS NOT NULL");
     let mut values: Vec<rusqlite::types::Value> = Vec::new();
+    if let Some(space) = space {
+        values.push(space.id.to_owned().into());
+        match space.unassigned {
+            None => sql.push_str(" AND space_id = ?"),
+            Some(known) => {
+                sql.push_str(" AND (space_id = ? OR space_id IS NULL");
+                if !known.is_empty() {
+                    let marks = vec!["?"; known.len()].join(",");
+                    sql.push_str(" OR space_id NOT IN (");
+                    sql.push_str(&marks);
+                    sql.push(')');
+                    values.extend(known.iter().map(|id| id.clone().into()));
+                }
+                sql.push(')');
+            }
+        }
+    }
     if let Some(cursor) = before {
         sql.push_str(" AND (archived_at_ms < ? OR (archived_at_ms = ? AND id < ?))");
         values.push(cursor.archived_at_ms.into());

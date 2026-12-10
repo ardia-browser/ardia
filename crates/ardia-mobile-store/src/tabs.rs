@@ -6,6 +6,8 @@ pub const RECENT_TABS_LIMIT: usize = 8;
 pub const ARCHIVE_CARD_THRESHOLD: usize = 8;
 pub const ARCHIVE_RETENTION_MS: i64 = 90 * 24 * HOUR_MS;
 pub const ARCHIVE_LIMIT: usize = 2000;
+pub const MOST_MOVED_TABS: usize = 2000;
+pub const MOST_SPACES: usize = 256;
 const HOUR_MS: i64 = 3_600_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -443,6 +445,46 @@ impl TabsData {
         self.reselect_for_space();
     }
 
+    pub fn move_tabs_to_space(
+        &mut self,
+        ids: &[String],
+        space: Option<&String>,
+        delta: &mut Delta,
+    ) {
+        let mut moved = false;
+        for tab in &mut self.open {
+            if tab.space_id.as_ref() != space && ids.contains(&tab.id) {
+                tab.space_id = space.cloned();
+                delta.put(tab);
+                moved = true;
+            }
+        }
+        if moved {
+            self.reselect_for_space();
+        }
+    }
+
+    #[must_use]
+    pub fn recently_closed(&self, limit: usize) -> Vec<Tab> {
+        let mut seen = HashSet::new();
+        self.undo
+            .iter()
+            .rev()
+            .flat_map(|group| group.iter())
+            .filter(|closed| !self.open.iter().any(|t| t.id == closed.tab.id))
+            .filter(|closed| seen.insert(closed.tab.id.clone()))
+            .take(limit)
+            .map(|closed| {
+                self.archive
+                    .iter()
+                    .flatten()
+                    .find(|t| t.id == closed.tab.id)
+                    .cloned()
+                    .unwrap_or_else(|| closed.tab.clone())
+            })
+            .collect()
+    }
+
     pub fn move_tab(&mut self, id: &str, before: Option<&str>, delta: &mut Delta) {
         let privately = self.is_private_tab(id);
         let list = if privately {
@@ -807,6 +849,10 @@ impl TabsData {
             ..archived
         };
         self.unarchive(&tab.id);
+        for group in &mut self.undo {
+            group.retain(|closed| closed.tab.id != tab.id);
+        }
+        self.undo.retain(|group| !group.is_empty());
         delta.put(&tab);
         let id = tab.id.clone();
         insert_sorted(&mut self.open, tab);

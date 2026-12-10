@@ -13,6 +13,9 @@ pub const SUMMARY_LIMIT: u32 = 5000;
 pub const SUMMARY_SCAN: u32 = 20_000;
 const LONGEST_PAGE: u32 = 1000;
 const MOST_WORDS: usize = 8;
+pub const MOST_DELETED_IDS: usize = 10_000;
+const DAY_MS: i64 = 86_400_000;
+const WIDEST_OFFSET_MS: i64 = 18 * 3_600_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Transition {
@@ -76,6 +79,28 @@ pub struct HistoryRow {
     pub title: String,
     pub visits: u32,
     pub last_visit_ms: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HistoryDay {
+    pub day_start_ms: i64,
+    pub visits: Vec<Visit>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HistoryDays {
+    pub days: Vec<HistoryDay>,
+    pub next: Option<VisitCursor>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HistoryChange {
+    Added { visit: Visit },
+    Amended { visit: Visit },
+    RemovedVisits { ids: Vec<i64> },
+    RemovedUrls { urls: Vec<String> },
+    RemovedRange { from_ms: i64, to_ms: i64 },
+    Reset,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -147,6 +172,47 @@ pub fn amend(
         )?
         .execute(params![id, url, title])?;
     Ok(changed > 0)
+}
+
+pub fn by_id(conn: &Connection, id: i64) -> StoreResult<Option<Visit>> {
+    let mut statement =
+        conn.prepare_cached(&format!("SELECT {VISIT_COLUMNS} FROM visits WHERE id = ?1"))?;
+    let mut rows = statement.query_map(params![id], visit_from_row)?;
+    Ok(rows.next().transpose()?)
+}
+
+#[must_use]
+pub fn day_start(visited_ms: i64, utc_offset_ms: i64) -> i64 {
+    let offset = utc_offset_ms.clamp(-WIDEST_OFFSET_MS, WIDEST_OFFSET_MS);
+    visited_ms
+        .saturating_add(offset)
+        .div_euclid(DAY_MS)
+        .saturating_mul(DAY_MS)
+        .saturating_sub(offset)
+}
+
+#[must_use]
+pub fn group_by_day(newest_first: Vec<Visit>, utc_offset_ms: i64, full: bool) -> HistoryDays {
+    let next = if full {
+        newest_first.last().map(|v| VisitCursor {
+            visited_ms: v.visited_ms,
+            id: v.id,
+        })
+    } else {
+        None
+    };
+    let mut days: Vec<HistoryDay> = Vec::new();
+    for visit in newest_first {
+        let start = day_start(visit.visited_ms, utc_offset_ms);
+        match days.last_mut() {
+            Some(day) if day.day_start_ms == start => day.visits.push(visit),
+            _ => days.push(HistoryDay {
+                day_start_ms: start,
+                visits: vec![visit],
+            }),
+        }
+    }
+    HistoryDays { days, next }
 }
 
 pub fn newest(conn: &Connection, limit: u32) -> StoreResult<Vec<Visit>> {
@@ -253,6 +319,22 @@ pub fn delete_urls(
             rusqlite::params_from_iter(values),
         )?;
         removed = removed.saturating_add(u64::try_from(changed).unwrap_or(0));
+    }
+    Ok(removed)
+}
+
+pub fn delete_visits(tx: &Transaction<'_>, ids: &[i64]) -> StoreResult<Vec<i64>> {
+    if ids.len() > MOST_DELETED_IDS {
+        return Err(StoreError::Invalid("visit ids"));
+    }
+    let mut removed = Vec::new();
+    for id in ids {
+        let changed = tx
+            .prepare_cached("DELETE FROM visits WHERE id = ?1")?
+            .execute(params![id])?;
+        if changed > 0 {
+            removed.push(*id);
+        }
     }
     Ok(removed)
 }

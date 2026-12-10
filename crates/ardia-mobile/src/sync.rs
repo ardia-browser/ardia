@@ -432,6 +432,9 @@ impl SyncSession {
         let cancel = engine.cancel_token();
         let engine = Arc::new(Mutex::new(engine));
         inner.desk.attach(&engine);
+        if let CachedSnapshot::Read(snapshot) = engine.lock().cached_snapshot() {
+            inner.spaces.learn(&snapshot.view, &inner.hub);
+        }
         Ok(Arc::new(Self {
             inner,
             engine,
@@ -459,8 +462,9 @@ impl SyncSession {
             chain_seen: outcome.chain_seen,
             pending: outcome.pending,
         });
-        if outcome.snapshot.is_some() {
+        if let Some(snapshot) = &outcome.snapshot {
             hub.send(CoreEvent::SyncViewChanged);
+            self.inner.spaces.learn(&snapshot.view, hub);
         }
         if outcome.status == ChainStatus::Missing && outcome.chain_seen {
             hub.send(CoreEvent::SyncNeedsAttention {

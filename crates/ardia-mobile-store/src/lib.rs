@@ -56,13 +56,14 @@ pub use crate::tabs::{
 pub const LONGEST_TAB_STATE: usize = 8 * 1024 * 1024;
 const LONGEST_SNAPSHOT_NAME: usize = 1024;
 const LONGEST_THEME_COLOR: usize = 32;
+const MOST_LISTED_CHANGES: usize = 1000;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum StoreEvent {
     TabsChanged { revision: u64 },
-    HistoryChanged,
+    HistoryChanged { change: history::HistoryChange },
     BookmarksChanged,
-    DownloadsChanged,
+    DownloadsChanged { change: downloads::DownloadsChange },
     SettingsChanged { keys: Vec<SettingKey> },
     Problem { error: StoreError },
 }
@@ -104,6 +105,10 @@ pub enum TabAction {
     ClearArchive,
     MoveToSpace {
         id: String,
+        space_id: Option<String>,
+    },
+    MoveTabsToSpace {
+        ids: Vec<String>,
         space_id: Option<String>,
     },
     Move {
@@ -391,6 +396,15 @@ impl Store {
                 }
                 data.move_to_space(&id, space_id, &mut delta);
             }
+            TabAction::MoveTabsToSpace { ids, space_id } => {
+                if let Some(space) = &space_id {
+                    check_id(space)?;
+                }
+                if ids.len() > tabs::MOST_MOVED_TABS {
+                    return Err(StoreError::Invalid("tab ids"));
+                }
+                data.move_tabs_to_space(&ids, space_id.as_ref(), &mut delta);
+            }
             TabAction::Move { id, before } => data.move_tab(&id, before.as_deref(), &mut delta),
             TabAction::RunAutoArchive { interval } => {
                 data.run_auto_archive(interval, now, &mut delta);
@@ -492,6 +506,9 @@ impl Store {
     }
 
     pub fn set_spaces(&self, spaces: TabSpaces) -> StoreResult<u64> {
+        if spaces.known.len() > tabs::MOST_SPACES {
+            return Err(StoreError::Invalid("spaces"));
+        }
         for id in spaces
             .current
             .iter()
@@ -595,12 +612,29 @@ impl Store {
         &self,
         before: Option<&rows::ArchiveCursor>,
         query: &str,
+        space_id: Option<&str>,
         limit: u32,
     ) -> StoreResult<Vec<Tab>> {
+        if let Some(space) = space_id {
+            check_id(space)?;
+        }
+        let spaces = self.spaces();
+        let space = space_id.map(|id| rows::SpaceFilter {
+            id,
+            unassigned: (spaces.default_id.as_deref() == Some(id))
+                .then_some(spaces.known.as_slice()),
+        });
         self.db.writer().flush()?;
         let words = history::search_words(query);
         self.db
-            .read(|conn| rows::archive_page(conn, before, &words, limit))
+            .read(|conn| rows::archive_page(conn, before, &words, space.as_ref(), limit))
+    }
+
+    #[must_use]
+    pub fn recently_closed(&self, limit: u32) -> Vec<Tab> {
+        self.tabs
+            .lock()
+            .recently_closed(usize::try_from(limit).unwrap_or(usize::MAX))
     }
 
     pub fn save_tab_state(&self, id: &str, state: Vec<u8>) -> StoreResult<()> {
@@ -642,8 +676,12 @@ impl Store {
         }
         let visit = visit.clone();
         let recorded = self.db.write(move |tx| history::record(tx, &visit))?;
-        if recorded.is_some() {
-            self.emit(StoreEvent::HistoryChanged);
+        if let Some(visit) = &recorded {
+            self.emit(StoreEvent::HistoryChanged {
+                change: history::HistoryChange::Added {
+                    visit: visit.clone(),
+                },
+            });
         }
         Ok(recorded)
     }
@@ -658,7 +696,12 @@ impl Store {
             .db
             .write(move |tx| history::amend(tx, id, url.as_deref(), title.as_deref()))?;
         if changed {
-            self.emit(StoreEvent::HistoryChanged);
+            self.db.writer().flush()?;
+            let change = match self.db.read(|conn| history::by_id(conn, id))? {
+                Some(visit) => history::HistoryChange::Amended { visit },
+                None => history::HistoryChange::Reset,
+            };
+            self.emit(StoreEvent::HistoryChanged { change });
         }
         Ok(changed)
     }
@@ -674,6 +717,29 @@ impl Store {
             .read(|conn| history::page(conn, before, &words, limit))
     }
 
+    pub fn history_days(
+        &self,
+        before: Option<history::VisitCursor>,
+        query: &str,
+        limit: u32,
+        utc_offset_ms: i64,
+    ) -> StoreResult<history::HistoryDays> {
+        let visits = self.history_page(before, query, limit)?;
+        let full = limit > 0 && visits.len() >= usize::try_from(limit).unwrap_or(usize::MAX);
+        Ok(history::group_by_day(visits, utc_offset_ms, full))
+    }
+
+    pub fn delete_visits(&self, ids: Vec<i64>) -> StoreResult<u64> {
+        let removed = self.db.write(move |tx| history::delete_visits(tx, &ids))?;
+        let count = u64::try_from(removed.len()).unwrap_or(u64::MAX);
+        if !removed.is_empty() {
+            self.emit(StoreEvent::HistoryChanged {
+                change: history::HistoryChange::RemovedVisits { ids: removed },
+            });
+        }
+        Ok(count)
+    }
+
     pub fn history_summary(&self, limit: u32) -> StoreResult<Vec<history::HistoryRow>> {
         self.db
             .read(|conn| history::summary(conn, limit, history::SUMMARY_SCAN))
@@ -684,10 +750,15 @@ impl Store {
         urls: Vec<String>,
         space: Option<Option<String>>,
     ) -> StoreResult<u64> {
+        let change = if space.is_none() && urls.len() <= MOST_LISTED_CHANGES {
+            history::HistoryChange::RemovedUrls { urls: urls.clone() }
+        } else {
+            history::HistoryChange::Reset
+        };
         let removed = self.db.write(move |tx| {
             history::delete_urls(tx, &urls, space.as_ref().map(Option::as_deref))
         })?;
-        self.emit(StoreEvent::HistoryChanged);
+        self.emit(StoreEvent::HistoryChanged { change });
         Ok(removed)
     }
 
@@ -695,13 +766,17 @@ impl Store {
         let removed = self
             .db
             .write(move |tx| history::delete_range(tx, from_ms, to_ms))?;
-        self.emit(StoreEvent::HistoryChanged);
+        self.emit(StoreEvent::HistoryChanged {
+            change: history::HistoryChange::RemovedRange { from_ms, to_ms },
+        });
         Ok(removed)
     }
 
     pub fn clear_history(&self) -> StoreResult<u64> {
         let removed = self.db.write(history::delete_all)?;
-        self.emit(StoreEvent::HistoryChanged);
+        self.emit(StoreEvent::HistoryChanged {
+            change: history::HistoryChange::Reset,
+        });
         Ok(removed)
     }
 
@@ -709,7 +784,12 @@ impl Store {
         let cutoff = now.saturating_sub(history::HISTORY_RETENTION_MS);
         let removed = self.db.write(move |tx| history::prune_before(tx, cutoff))?;
         if removed > 0 {
-            self.emit(StoreEvent::HistoryChanged);
+            self.emit(StoreEvent::HistoryChanged {
+                change: history::HistoryChange::RemovedRange {
+                    from_ms: i64::MIN,
+                    to_ms: cutoff,
+                },
+            });
         }
         Ok(removed)
     }
@@ -756,7 +836,11 @@ impl Store {
     ) -> StoreResult<downloads::DownloadRecord> {
         let record = record.clone();
         let stored = self.db.write(move |tx| downloads::put(tx, &record))?;
-        self.emit(StoreEvent::DownloadsChanged);
+        self.emit(StoreEvent::DownloadsChanged {
+            change: downloads::DownloadsChange::Put {
+                record: stored.clone(),
+            },
+        });
         Ok(stored)
     }
 
@@ -765,9 +849,21 @@ impl Store {
         self.db.read(|conn| downloads::list(conn, limit))
     }
 
+    pub fn downloads_page(
+        &self,
+        before: Option<&downloads::DownloadCursor>,
+        limit: u32,
+    ) -> StoreResult<Vec<downloads::DownloadRecord>> {
+        self.db.writer().flush()?;
+        self.db.read(|conn| downloads::page(conn, before, limit))
+    }
+
     pub fn remove_downloads(&self, ids: Vec<String>) -> StoreResult<u64> {
+        let listed = ids.clone();
         let removed = self.db.write(move |tx| downloads::remove(tx, &ids))?;
-        self.emit(StoreEvent::DownloadsChanged);
+        self.emit(StoreEvent::DownloadsChanged {
+            change: downloads::DownloadsChange::Removed { ids: listed },
+        });
         Ok(removed)
     }
 
@@ -845,7 +941,9 @@ impl Store {
                 .fetch_add(1, Ordering::AcqRel)
                 .saturating_add(1);
             self.emit(StoreEvent::TabsChanged { revision });
-            self.emit(StoreEvent::HistoryChanged);
+            self.emit(StoreEvent::HistoryChanged {
+                change: history::HistoryChange::Reset,
+            });
             self.emit(StoreEvent::SettingsChanged {
                 keys: SettingKey::ALL.to_vec(),
             });

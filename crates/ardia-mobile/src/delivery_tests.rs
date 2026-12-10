@@ -12,17 +12,17 @@ use crate::tests::{MAC, config, mac_folder, path_text, phone_browsing, sync_entr
 
 const DAY_MS: i64 = 86_400_000;
 
-struct Rig {
+pub(crate) struct Rig {
     dir: tempfile::TempDir,
     device: String,
     entropy: Vec<u8>,
-    core: Arc<Core>,
+    pub(crate) core: Arc<Core>,
     folder: Arc<dyn SyncFolder>,
     store: Arc<FlakyStore>,
 }
 
 impl Rig {
-    async fn new() -> Self {
+    pub(crate) async fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         for name in ["Shared", "Local", "Group"] {
             std::fs::create_dir_all(dir.path().join(name)).unwrap();
@@ -67,7 +67,7 @@ impl Rig {
             .unwrap()
     }
 
-    async fn paired(&self) -> (Arc<SyncSession>, String) {
+    pub(crate) async fn paired(&self) -> (Arc<SyncSession>, String) {
         let session = self.start();
         let cycle = session.cycle(phone_browsing(), false, None).await.unwrap();
         let profile = cycle.snapshot.unwrap().view.profiles[0].sync_id.clone();
@@ -95,7 +95,7 @@ impl Rig {
         })
     }
 
-    fn published(&self, profile: &str) -> Vec<serde_json::Value> {
+    pub(crate) fn published(&self, profile: &str) -> Vec<serde_json::Value> {
         published_ops(&self.dir.path().join("Shared"), &self.entropy, profile)
     }
 }
@@ -124,7 +124,7 @@ fn published_ops(shared: &Path, entropy: &[u8], profile: &str) -> Vec<serde_json
     ops
 }
 
-fn count_ops(ops: &[serde_json::Value], prefix: &str, url: &str) -> usize {
+pub(crate) fn count_ops(ops: &[serde_json::Value], prefix: &str, url: &str) -> usize {
     ops.iter()
         .filter(|op| op["k"].as_str().is_some_and(|k| k.starts_with(prefix)))
         .filter(|op| op["v"]["u"].as_str() == Some(url))

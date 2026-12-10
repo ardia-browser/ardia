@@ -1,6 +1,10 @@
 use ardia_mobile_store::bookmarks::{Bookmark, BookmarkKind};
-use ardia_mobile_store::downloads::{DownloadRecord, DownloadState};
-use ardia_mobile_store::history::{HistoryRow, Transition, Visit, VisitCursor, VisitInput};
+use ardia_mobile_store::downloads::{
+    DownloadCursor, DownloadRecord, DownloadState, DownloadsChange,
+};
+use ardia_mobile_store::history::{
+    HistoryChange, HistoryDay, HistoryDays, HistoryRow, Transition, Visit, VisitCursor, VisitInput,
+};
 use ardia_mobile_store::navigation::{NavigationCommit, NavigationOutcome, TabNavigation};
 use ardia_mobile_store::outbox::OutboxAction;
 use ardia_mobile_store::rows::ArchiveCursor;
@@ -123,6 +127,10 @@ pub enum TabAction {
     ClearArchive,
     MoveToSpace {
         id: String,
+        space_id: Option<String>,
+    },
+    MoveTabsToSpace {
+        ids: Vec<String>,
         space_id: Option<String>,
     },
     Move {
@@ -285,6 +293,28 @@ pub struct VisitCursor {
     pub id: i64,
 }
 
+#[uniffi::remote(Record)]
+pub struct HistoryDay {
+    pub day_start_ms: i64,
+    pub visits: Vec<Visit>,
+}
+
+#[uniffi::remote(Record)]
+pub struct HistoryDays {
+    pub days: Vec<HistoryDay>,
+    pub next: Option<VisitCursor>,
+}
+
+#[uniffi::remote(Enum)]
+pub enum HistoryChange {
+    Added { visit: Visit },
+    Amended { visit: Visit },
+    RemovedVisits { ids: Vec<i64> },
+    RemovedUrls { urls: Vec<String> },
+    RemovedRange { from_ms: i64, to_ms: i64 },
+    Reset,
+}
+
 #[uniffi::remote(Enum)]
 pub enum BookmarkKind {
     Folder,
@@ -323,6 +353,18 @@ pub struct DownloadRecord {
     pub failure: Option<String>,
     pub started_ms: i64,
     pub finished_ms: Option<i64>,
+}
+
+#[uniffi::remote(Record)]
+pub struct DownloadCursor {
+    pub started_ms: i64,
+    pub id: String,
+}
+
+#[uniffi::remote(Enum)]
+pub enum DownloadsChange {
+    Put { record: DownloadRecord },
+    Removed { ids: Vec<String> },
 }
 
 #[uniffi::remote(Enum)]

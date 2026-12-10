@@ -61,7 +61,9 @@ Window Overrides, Extensions & Page Scripts, WebView Origins, Secrets & Clipboar
 Windows and, for Command Line, Ardia control), and is never empty: a plugin that declares nothing
 says it has no special access. Installing an official plugin turns it on.
 
-- Nothing runs until the user turns the plugin on. Turning it on grants everything **What it gets**
+- Nothing runs until the user turns the plugin on. Your own plugins ask first, listing **What it
+  gets**; the switch sends the access it showed, and a `plugin.json` that changed since is refused
+  until it's turned on again. Turning it on grants everything **What it gets**
   lists (the ledger still keeps Enabled, Private Windows, Subprocesses, Ardia Data & Config, Engine
   Services, UI Overrides, Replace the Whole Window, Show Tabs in Its Panels, Show Its Web Pages,
   Chrome Extensions and Page Scripts and Styles apart), and never a capability the manifest doesn't

@@ -529,6 +529,28 @@ fn every_installed_plugin_row_carries_the_same_on_off_switch(cx: &mut TestAppCon
     );
     send(cx, handle, "settings:extras:on:seen:cli");
     assert!(host.calls().contains(&HostCall::TurnPluginOn("cli".into())));
+    host.take_calls();
+    send(cx, handle, "settings:extras:on:seen:demo");
+    assert!(
+        host.calls().iter().any(|call| matches!(
+            call,
+            HostCall::Confirm { question, .. }
+                if question.title == "Turn on Demo?"
+                    && question.message == crate::settings::extras::NO_ACCESS_LINE
+        )),
+        "your own plugin asks first and lists What it gets"
+    );
+    assert!(
+        !host
+            .calls()
+            .contains(&HostCall::TurnPluginOn("demo".into()))
+    );
+    host.set_confirm_answer(true);
+    send(cx, handle, "settings:extras:on:seen:demo");
+    assert!(
+        host.calls()
+            .contains(&HostCall::TurnPluginOn("demo".into()))
+    );
     handle
         .update(cx, |view, _, cx| {
             view.extras.official_busy.push("cli".into());

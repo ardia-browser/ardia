@@ -1766,8 +1766,7 @@ pub fn run(
         }
         "on" => {
             if let Some((reviewed, name)) = argument.split_once(':') {
-                view.host
-                    .turn_plugin_on(name.to_owned(), reviewed.to_owned());
+                turn_plugin_on(view, name.to_owned(), reviewed.to_owned(), window, cx);
             }
         }
         "off" => view.host.turn_plugin_off(argument.to_owned()),
@@ -1864,6 +1863,59 @@ fn install_official(
         });
     })
     .detach();
+}
+
+fn turn_plugin_on(
+    view: &mut SettingsWindowView,
+    name: String,
+    reviewed: String,
+    window: &mut Window,
+    cx: &mut Context<SettingsWindowView>,
+) {
+    let Some(detail) = view
+        .host
+        .plugin_detail(&name)
+        .filter(|detail| !detail.official)
+    else {
+        view.host.turn_plugin_on(name, reviewed);
+        return;
+    };
+    let answer = view
+        .host
+        .confirm_attached(window, cx, turn_on_question(&detail));
+    cx.spawn(async move |this, cx| {
+        if !answer.await.unwrap_or(false) {
+            return;
+        }
+        let _ = this.update(cx, |view, cx| {
+            view.host.turn_plugin_on(name, detail.access_hash);
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+pub fn turn_on_question(detail: &PluginDetail) -> crate::host::Confirmation {
+    let title = if detail.title.is_empty() {
+        &detail.name
+    } else {
+        &detail.title
+    };
+    let gets: Vec<&str> = detail
+        .consent
+        .iter()
+        .map(|line| line.text.as_str())
+        .collect();
+    crate::host::Confirmation {
+        title: format!("Turn on {title}?"),
+        message: if gets.is_empty() {
+            NO_ACCESS_LINE.to_owned()
+        } else {
+            gets.join("\n")
+        },
+        confirm: "Turn On".to_owned(),
+        destructive: false,
+    }
 }
 
 fn remove_plugin(

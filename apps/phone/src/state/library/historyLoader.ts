@@ -51,7 +51,9 @@ export function createHistoryLoader(source: HistoryLoaderSource) {
     onFailure();
   };
 
-  const load = async (query = pending?.query ?? (failure?.kind === "load" ? failure.query : shown?.query) ?? "") => {
+  const currentQuery = () => pending?.query ?? (failure?.kind === "load" ? failure.query : shown?.query) ?? "";
+
+  const load = async (query = currentQuery()) => {
     const request = { query };
     generation += 1;
     pending = request;
@@ -93,6 +95,15 @@ export function createHistoryLoader(source: HistoryLoaderSource) {
 
   return {
     load,
+    invalidate() {
+      const query = currentQuery();
+      generation += 1;
+      shown = null;
+      pending = null;
+      paging = null;
+      failure = null;
+      return query;
+    },
     more() {
       if (shown && !failure) return page(shown, shown.feed.entries().length + MORE_ROWS);
     },

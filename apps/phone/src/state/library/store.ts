@@ -7,7 +7,7 @@ import { dismissSearch } from "../search/store";
 import { openRemote } from "../sync/actions";
 import { readPreferences, writePreference } from "../store/browserDatabase";
 import { browserDatabase } from "../store/database";
-import { selectedProfile, syncData } from "../sync/store";
+import { selectedProfile, shownSpace, syncData, useSync } from "../sync/store";
 import { belongsToSpace } from "../tabs/spaces";
 import { openNewTab, useTabs } from "../tabs/store";
 import { countUsage, usageCountingWindow } from "../telemetry/telemetry";
@@ -37,6 +37,7 @@ type LibraryState = {
   section: LibrarySection;
   alone: boolean;
   path: string[];
+  historyScope: number;
   history: readonly HistoryEntry[];
   historyLoaded: boolean;
   historyQuery: string;
@@ -46,7 +47,9 @@ type LibraryState = {
   filesLoaded: boolean;
 };
 
-export const useLibrary = create<LibraryState>()(() => ({ open: false, section: "history", alone: false, path: [], history: [], historyLoaded: false, historyQuery: "", historyComplete: false, historyFailed: false, files: [], filesLoaded: false }));
+const emptyHistory = { history: [], historyLoaded: false, historyQuery: "", historyComplete: false, historyFailed: false };
+
+export const useLibrary = create<LibraryState>()(() => ({ open: false, section: "history", alone: false, path: [], historyScope: 0, ...emptyHistory, files: [], filesLoaded: false }));
 
 export function openLibrary(section: LibrarySection, { alone = false }: { alone?: boolean } = {}) {
   useLibrary.setState({ open: true, section, alone, path: [] });
@@ -92,12 +95,6 @@ export const followLibraryPath = (path: string[]) => useLibrary.setState({ path 
 
 export const popLibraryPage = () => useLibrary.setState((state) => ({ path: state.path.slice(0, -1) }));
 
-export function reloadLibrary() {
-  const section = useLibrary.getState().section;
-  if (section === "history") loadHistory();
-  if (section === "downloads") void loadDownloads();
-}
-
 type StoredHidden = Record<string, Record<string, number>>;
 
 function storedHidden(): StoredHidden {
@@ -123,10 +120,14 @@ function saveHidden(hidden: HiddenHistory, space: string | null) {
   writeHidden({ ...storedHidden(), [space]: { ...hidden } });
 }
 
-export function forgetHiddenHistory(since: number | null) {
+export function clearHistory(since: number | null) {
+  history().clear(since);
+  const query = historyLoader.invalidate();
+  useLibrary.setState(emptyHistory);
   const spaces = storedHidden();
   writeHidden(Object.fromEntries(Object.entries(spaces).map(([space, hidden]) => [space, forgettingHidden(hidden, since)])));
-  if (useLibrary.getState().open) reloadLibrary();
+  const { open, section } = useLibrary.getState();
+  if (open && section === "history") void loadHistory(query);
 }
 
 const settledHidden = (hidden: HiddenHistory, synced: readonly HistoryVisitInput[]) => (syncData().status.isSyncing ? hidden : keepingHidden(hidden, synced));
@@ -166,6 +167,19 @@ const historyLoader = createHistoryLoader({
       if (!privateTab && !useTabs.getState().incognito) count("history_load_failures");
     };
   },
+});
+
+function invalidateHistoryScope() {
+  historyLoader.invalidate();
+  useLibrary.setState((state) => ({ ...emptyHistory, historyScope: state.historyScope + 1 }));
+}
+
+useTabs.subscribe((state, previous) => {
+  if (state.spaces !== previous.spaces) invalidateHistoryScope();
+});
+
+useSync.subscribe((state, previous) => {
+  if (shownSpace(state)?.syncId !== shownSpace(previous)?.syncId) invalidateHistoryScope();
 });
 
 export const loadHistory = historyLoader.load;

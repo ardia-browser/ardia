@@ -8,8 +8,7 @@ import { pages } from "../../platform/pages";
 import { cleanUrl, linkLines } from "@ardia/core/src/cleanUrl.ts";
 import { openExternal, shareLinkList } from "../../platform/system";
 import { openPage } from "../browse/store";
-import { history } from "../history/store";
-import { forgetHiddenHistory } from "../library/store";
+import { clearHistory } from "../library/store";
 import { settled } from "../pages/store";
 import { searchEngines } from "../search/omnibox";
 import { applySearchEngine } from "../search/store";
@@ -194,8 +193,7 @@ function clearsByTime(): boolean {
 export async function clearBrowsingData(choice: ClearChoice, range: ClearRange) {
   if (choice.history) {
     const since = clearSince(range, Date.now());
-    history().clear(since);
-    forgetHiddenHistory(since);
+    clearHistory(since);
     await settled(() => pages.forgetNightShadeVerdicts(since), undefined);
   }
   const kinds = websiteDataKinds(choice);

@@ -88,11 +88,13 @@ before(() => {
   chmodSync(join(bin, "sleep"), 0o755);
   noGpg = join(root, "no-gpg");
   mkdirSync(noGpg);
+  const linked = new Set();
   for (const folder of ["/usr/local/bin", "/opt/homebrew/bin", "/usr/bin", "/bin"]) {
     if (!existsSync(folder)) continue;
     for (const tool of readdirSync(folder)) {
-      const link = join(noGpg, tool);
-      if (!tool.startsWith("gpg") && !existsSync(link)) symlinkSync(join(folder, tool), link);
+      if (tool.startsWith("gpg") || linked.has(tool)) continue;
+      linked.add(tool);
+      symlinkSync(join(folder, tool), join(noGpg, tool));
     }
   }
 });

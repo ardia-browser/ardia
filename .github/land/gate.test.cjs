@@ -240,18 +240,8 @@ test("the Land workflow never checks out or runs pull request code", () => {
 
 test("the gate re-runs when a check starts or restarts, not only when it finishes", () => {
   const land = fs.readFileSync(path.join(WORKFLOWS, "land.yml"), "utf8");
-  assert.match(land, /workflow_run:\n {4}types: \[requested, completed\]/);
+  assert.match(land, /workflow_run:\n {4}types: \[requested, in_progress, completed\]/);
   assert.match(land, /check_run:\n {4}types: \[created, rerequested, completed\]/);
-});
-
-test("a workflow moving from queued to running leaves a pending verdict pending, so the gate needs no in_progress run", () => {
-  const suite = (status) => ({ id: 77, status, conclusion: status === "COMPLETED" ? "SUCCESS" : null, app: "github-actions", workflow: "Linux", event: "pull_request", hasRun: true });
-  const linux = (status) => run("Linux", "Linux GPUI (x64)", { suiteId: 77, status, conclusion: status === "COMPLETED" ? "SUCCESS" : "" });
-  const requested = evalGate({ contexts: green(), suites: [suite("QUEUED")] });
-  const started = evalGate({ contexts: [...green(), linux("IN_PROGRESS")], suites: [suite("IN_PROGRESS")] });
-  assert.equal(requested.state, "pending");
-  assert.equal(started.state, "pending");
-  assert.equal(evalGate({ contexts: [...green(), linux("COMPLETED")], suites: [suite("COMPLETED")] }).state, "success");
 });
 
 test("the labels the gate reads are the ones that re-run it", () => {

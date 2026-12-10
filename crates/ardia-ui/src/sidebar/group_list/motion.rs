@@ -187,9 +187,17 @@ impl GroupUi {
             .entry(group.clone())
             .or_insert_with(|| Transition::settled(shown));
         if entry.on != shown {
+            let (now, moving) = entry.progress(HOVER_CARD_FADE_MS, CubicBezier::HOVER_CARD);
+            let elapsed = if moving {
+                let target = if shown { now } else { 1.0 - now };
+                Duration::from_millis(HOVER_CARD_FADE_MS)
+                    .mul_f32(CubicBezier::HOVER_CARD.invert(f64::from(target)) as f32)
+            } else {
+                Duration::ZERO
+            };
             *entry = Transition {
                 on: shown,
-                at: crate::sidebar::motion_clock::now(),
+                at: crate::sidebar::motion_clock::now() - elapsed,
             };
         }
         entry.progress(HOVER_CARD_FADE_MS, CubicBezier::HOVER_CARD)

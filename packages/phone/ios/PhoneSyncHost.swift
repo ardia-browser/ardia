@@ -9,7 +9,7 @@ import PhoneSync
 public final class PhoneSyncHost {
   public static let shared = PhoneSyncHost()
 
-  static var folder: URL { URL.applicationSupportDirectory.appending(path: "PhoneSync", directoryHint: .isDirectory) }
+  nonisolated static var folder: URL { URL.applicationSupportDirectory.appending(path: "PhoneSync", directoryHint: .isDirectory) }
   static var database: URL? { BrowserDatabaseLocation.settledFile }
 
   public static var legacyGate: LegacyImportGate { LegacyPaths.gate }
@@ -21,7 +21,8 @@ public final class PhoneSyncHost {
     case inbox(Int)
   }
 
-  let inbox: PhoneInbox
+  nonisolated static let inboxStore = PhoneInbox(file: folder.appending(path: "inbox.json"))
+  var inbox: PhoneInbox { Self.inboxStore }
   private let source: PhoneBrowsingSource
   private(set) var service: SyncService
   private(set) var isDemo = false
@@ -58,11 +59,10 @@ public final class PhoneSyncHost {
     var values = URLResourceValues()
     values.isExcludedFromBackup = true
     try? folder.setResourceValues(values)
-    inbox = PhoneInbox(file: Self.folder.appending(path: "inbox.json"))
     let database = Self.database
     source = PhoneBrowsingSource(
       database: database ?? BrowserDatabaseLocation.app.privateFolder.appending(path: BrowserDatabaseLocation.fileName),
-      inbox: inbox,
+      inbox: Self.inboxStore,
       engine: .expoSQLite,
       isReady: { database != nil && !PhoneSyncHost.legacyGate.holdsSync }
     )
@@ -89,7 +89,6 @@ public final class PhoneSyncHost {
 
   public func sceneBecameActive() {
     service.appBecameActive()
-    PhoneLogins.shared.takeExtensionCounts()
     PhoneLogins.shared.refresh()
   }
 

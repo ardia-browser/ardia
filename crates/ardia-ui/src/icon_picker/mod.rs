@@ -552,7 +552,7 @@ impl IconPickerView {
                                 .p(px(space::M))
                                 .text_size(px(crate::primitives::tokens::type_size::small()))
                                 .text_color(p.text_tertiary)
-                                .child("No matches"),
+                                .child(crate::i18n::t("No matches")),
                         )
                     }),
             )
@@ -729,7 +729,6 @@ impl Render for IconPickerView {
             .flex_col()
             .gap(px(tokens::GAP))
             .occlude()
-            .child(crate::content::web_slot::page_hole(radius::sheet()))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 div()

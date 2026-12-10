@@ -106,6 +106,10 @@ impl TooltipView {
     }
 
     pub fn with_glass(text: SharedString, dark: bool, glass: bool, glass_tint: Hsla) -> Self {
+        Self::with_glass_raw(crate::i18n::shared(text), dark, glass, glass_tint)
+    }
+
+    pub fn with_glass_raw(text: SharedString, dark: bool, glass: bool, glass_tint: Hsla) -> Self {
         let now = Instant::now();
         let (fill, color) = native_tooltip_colors(dark);
         let wait = tooltip_reveal_after(LAST_TOOLTIP_SHOWN.with(Cell::get), now);
@@ -210,6 +214,20 @@ pub fn tooltip(
     }
 }
 
+pub fn tooltip_raw(
+    text: SharedString,
+    p: &Palette,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let dark = p.surface_dark;
+    let glass = p.glass;
+    let glass_tint = p.glass_panel_tint;
+    move |_, cx| {
+        let text = text.clone();
+        cx.new(|_| TooltipView::with_glass_raw(text, dark, glass, glass_tint))
+            .into()
+    }
+}
+
 pub const POPOVER_MATERIAL: VisualEffectMaterial = VisualEffectMaterial::Menu;
 pub const POPOVER_BORDER: f32 = 0.5;
 
@@ -271,21 +289,17 @@ pub fn surface(glass: bool, radius: f32, p: &Palette) -> gpui::Div {
     }
 }
 
-pub fn glass_panel(
-    id: impl Into<ElementId>,
-    glass: bool,
-    radius: f32,
-    p: &Palette,
-) -> gpui::Stateful<gpui::Div> {
+pub type PagePanel = crate::content::web_slot::PageHoleShell<gpui::Stateful<gpui::Div>>;
+
+pub fn glass_panel(id: impl Into<ElementId>, glass: bool, radius: f32, p: &Palette) -> PagePanel {
     let shell = div()
         .id(id)
         .relative()
         .occlude()
         .rounded(px(radius))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-        .child(crate::content::web_slot::page_hole(radius));
-    if glass {
+        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation());
+    let shell = if glass {
         shell
             .shadow(crate::primitives::glass::glass_shadow(
                 crate::primitives::glass::GlassShadowSize::Panel,
@@ -307,15 +321,11 @@ pub fn glass_panel(
             .border_color(p.popover_border)
             .shadow(panel_shadows(p))
             .children(popover_material(radius, p))
-    }
+    };
+    crate::content::web_slot::page_hole_shell(shell, radius)
 }
 
-pub fn popover(
-    id: impl Into<ElementId>,
-    glass: bool,
-    width: f32,
-    p: &Palette,
-) -> gpui::Stateful<gpui::Div> {
+pub fn popover(id: impl Into<ElementId>, glass: bool, width: f32, p: &Palette) -> PagePanel {
     glass_panel(id, glass, panel::RADIUS, p)
         .w(px(width))
         .flex()
@@ -340,7 +350,7 @@ pub fn section_label(text: impl Into<SharedString>, p: &Palette) -> impl IntoEle
         .text_size(px(crate::primitives::tokens::type_size::caption()))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(p.text_tertiary)
-        .child(text.into())
+        .child(crate::i18n::shared(text.into()))
 }
 
 pub const TOOLTIP_PAD_X: f32 = 6.5;
@@ -355,6 +365,10 @@ pub const TOOLTIP_SHOW_DELAY_MS: u64 = 500;
 pub const TOOLTIP_FADE_MS: u64 = 100;
 
 pub fn tooltip_above_plate(text: impl Into<SharedString>, p: &Palette) -> gpui::Div {
+    tooltip_above_plate_raw(crate::i18n::shared(text.into()), p)
+}
+
+pub fn tooltip_above_plate_raw(text: impl Into<SharedString>, p: &Palette) -> gpui::Div {
     let radius = ardia_theme::tokens::radius::control();
     div()
         .p(px(TOOLTIP_RING))

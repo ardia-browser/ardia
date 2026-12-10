@@ -315,13 +315,12 @@ int main(int argc, char** argv) {
     ViewportView* view = p.binding->viewport();
     assert(!view->layer());
     assert(view->ClipsContent() && view->holder()->clip_installed);
-    assert(view->holder()->GetNativeViewContainer()->layer()->radii == gfx::RoundedCornersF(0, 0, 10, 10));
+    assert(view->holder()->GetNativeViewContainer() == view->holder()->native_view());
     assert(view->holder()->applied_radii == gfx::RoundedCornersF());
     p.binding->pane_bounds = gfx::Rect(100, 50, 800, 600);
     p.binding->content_bounds = gfx::Rect(100, 50, 800, 600);
     p.host.LayoutPane(p.binding);
     assert(!view->ClipsContent() && !view->holder()->clip_installed);
-    assert(view->holder()->GetNativeViewContainer()->layer()->radii == gfx::RoundedCornersF());
     assert(view->holder()->applied_radii == gfx::RoundedCornersF(0, 0, 10, 10));
     return 0;
   }
@@ -394,7 +393,7 @@ class PaneLayoutTests(unittest.TestCase):
     def test_clipped_content_keeps_pane_bounds_and_falls_back_when_devtools_is_docked(self):
         self.run_case('clipped-content')
 
-    def test_clipped_content_clears_container_corners_when_views_do_not_manage_layers(self):
+    def test_clipped_content_rounds_the_native_view_itself_when_views_do_not_manage_layers(self):
         self.run_case('clipped-content-unmanaged')
 
 if __name__ == '__main__':

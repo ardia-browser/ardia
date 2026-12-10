@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync,
 import { join } from "node:path";
 import vm from "node:vm";
 import { inflateSync } from "node:zlib";
-import { FIELD_BOX, NEW_TAB_KEYS, PAGE_COLOR, FIELD_COLOR, SMOKE_PAGE, TYPED_TEXT, VIRTUAL_POINTER_MANAGER, captureBacktrace, checkWaylandMappings, displayLaunch, encodePng, findPage, holdVirtualPointer, menuBoxOverPage, pageShare, ESCAPE_KEYS, latestViewport, libwaylandPaths, parseArgs, parsePpm, runSmoke, startSway, swayConfig, swayEnv } from "./smoke-gpui.mjs";
+import { FIELD_BOX, FULL_SCREEN_KEYS, GRAIN_MIN_TEXTURE, NEW_TAB_KEYS, PAGE_COLOR, FIELD_COLOR, SMOKE_PAGE, TYPED_TEXT, VIRTUAL_POINTER_MANAGER, captureBacktrace, checkWaylandMappings, displayLaunch, encodePng, findPage, grainLook, holdVirtualPointer, menuBoxOverPage, pageShare, ESCAPE_KEYS, latestViewport, fillsOutput, libwaylandPaths, parseArgs, sameViewport, parsePpm, runSmoke, sidebarGrainBox, startSway, swayConfig, swayEnv, texture } from "./smoke-gpui.mjs";
 import { test } from "node:test";
 import { makeTempDir, alive, OUTPUT, PAGE_RECT, FIELD_RECT, script, fakeSway, fakeSwaymsg, fakeWtype, fakeGrim, waylandApp, waylandOptions, withEnv, failingWaylandSmoke } from "./smoke-gpui-fixtures.mjs";
 
@@ -187,7 +187,7 @@ test("the smoke page paints the colours and field the frame check looks for", ()
   assert.match(SMOKE_PAGE, /<title>Ardia GPUI Smoke<\/title>/);
   assert.match(SMOKE_PAGE, /background: rgb\(255, 0, 255\)/);
   assert.match(SMOKE_PAGE, new RegExp(`left: ${FIELD_BOX.x}px; top: ${FIELD_BOX.y}px; width: ${FIELD_BOX.width}px; height: ${FIELD_BOX.height}px`));
-  for (const type of ["click", "input", "ready"]) assert.ok(SMOKE_PAGE.includes(`type: "${type}"`), type);
+  for (const type of ["click", "input", "ready", "fullscreen"]) assert.ok(SMOKE_PAGE.includes(`type: "${type}"`), type);
 });
 
 function runSmokePageScript() {
@@ -213,6 +213,69 @@ function runSmokePageScript() {
   const paint = () => frames.splice(0).forEach((callback) => callback());
   return { window, dispatch, paint, layouts: () => reports.filter((report) => report.type === "ready") };
 }
+
+function runSmokePageFullScreen(answer) {
+  const script = SMOKE_PAGE.slice(SMOKE_PAGE.indexOf("<script>") + "<script>".length, SMOKE_PAGE.indexOf("</script>"));
+  const fieldListeners = {};
+  const documentListeners = {};
+  const reports = [];
+  const asked = [];
+  const document = {
+    fullscreenElement: null,
+    documentElement: { requestFullscreen: () => (asked.push("html"), answer(document)) },
+    getElementById: () => ({ addEventListener: (type, listener) => (fieldListeners[type] ??= []).push(listener) }),
+    addEventListener: (type, listener) => (documentListeners[type] ??= []).push(listener),
+  };
+  vm.runInNewContext(script, {
+    innerWidth: 1280,
+    innerHeight: 799,
+    devicePixelRatio: 1,
+    URLSearchParams,
+    document,
+    addEventListener() {},
+    requestAnimationFrame() {},
+    fetch: (url) => {
+      reports.push(Object.fromEntries(new URL(url, "http://127.0.0.1").searchParams));
+      return Promise.resolve();
+    },
+  });
+  const key = (name) => (fieldListeners.keydown ?? []).forEach((listener) => listener({ key: name }));
+  const change = () => (documentListeners.fullscreenchange ?? []).forEach((listener) => listener());
+  return { key, change, document, asked, fullScreens: () => reports.filter((report) => report.type === "fullscreen") };
+}
+
+test("Enter in the smoke page's field asks for full screen and the page reports each change", () => {
+  const page = runSmokePageFullScreen(() => Promise.resolve());
+  page.key("a");
+  assert.deepEqual(page.asked, []);
+  page.key("Enter");
+  assert.deepEqual(page.asked, ["html"]);
+  page.document.fullscreenElement = {};
+  page.change();
+  page.document.fullscreenElement = null;
+  page.change();
+  assert.deepEqual(page.fullScreens().map(({ on }) => on), ["true", "false"]);
+  assert.deepEqual(FULL_SCREEN_KEYS, ["-s", "1000", "-k", "Return"]);
+});
+
+test("a refused full screen reaches the smoke as a refusal with its reason", async () => {
+  const page = runSmokePageFullScreen(() => Promise.reject(Object.assign(new Error("not granted"), { name: "TypeError" })));
+  page.key("Enter");
+  await new Promise((done) => setImmediate(done));
+  assert.deepEqual(page.fullScreens().map(({ on, reason }) => [on, reason]), [["refused", "TypeError"]]);
+});
+
+test("a full-screen page fills the output only at the output's size", () => {
+  const output = { width: 1280, height: 1024 };
+  assert.equal(fillsOutput({ width: 1280, height: 1024, scale: 1 }, output), true);
+  assert.equal(fillsOutput({ width: 1081, height: 965, scale: 1 }, output), false);
+  assert.equal(fillsOutput({ width: 1280, height: 965, scale: 1 }, output), false);
+  assert.equal(fillsOutput(null, output), false);
+  assert.equal(fillsOutput({ width: 1280, height: 1024, scale: 1 }, undefined), false);
+  assert.equal(sameViewport({ width: 1081, height: 965, scale: 1 }, { width: 1081, height: 965, scale: 1 }), true);
+  assert.equal(sameViewport({ width: 1280, height: 1024, scale: 1 }, { width: 1081, height: 965, scale: 1 }), false);
+  assert.equal(sameViewport(null, { width: 1081, height: 965, scale: 1 }), false);
+});
 
 test("the smoke page reports its viewport again after the compositor resizes it, never before it loads", () => {
   const page = runSmokePageScript();
@@ -352,7 +415,9 @@ test("the Wayland smoke runs Ardia on sway with no X display, sees its page draw
     ["seat", "-", "cursor", "set", ...menuAt], ["seat", "-", "cursor", "press", "button3"], ["seat", "-", "cursor", "release", "button3"],
   ]);
   assert.ok(swaymsg.every((call) => call.args[0] === "-s" && call.args[1] === call.swaysock && call.wayland === "wayland-1"));
-  const [chromeKeys, wtype, escape, barKeys, barEscape] = readFileSync(join(dir, "wtype.log"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  const [chromeKeys, wtype, fullScreenKeys, fullScreenEscape, escape, barKeys, barEscape] = readFileSync(join(dir, "wtype.log"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  assert.deepEqual(fullScreenKeys.args, FULL_SCREEN_KEYS);
+  assert.deepEqual(fullScreenEscape.args, ESCAPE_KEYS);
   assert.deepEqual(escape.args, ESCAPE_KEYS);
   assert.deepEqual(barKeys.args, NEW_TAB_KEYS);
   assert.deepEqual(barEscape.args, ESCAPE_KEYS);
@@ -369,11 +434,16 @@ test("the Wayland smoke runs Ardia on sway with no X display, sees its page draw
   assert.match(summary, /PASS  pointer: swaymsg clicked the page's field at \(480,180\) through the seat's cursor and the page counted exactly 1 click/);
   assert.match(summary, /PASS  pointer: the page still counts exactly 1 click after the keyboard stage settled/);
   assert.match(summary, new RegExp(`PASS  keyboard: wtype typed '${TYPED_TEXT}' through a virtual keyboard and the focused field holds it exactly once \\(${TYPED_TEXT.length} input events\\)`));
+  assert.match(summary, /PASS  full screen: Enter in the page's field called requestFullscreen\(\), the page went full screen and fills the 1280x1024 output/);
+  assert.match(summary, /PASS  full screen: Escape left full screen and the page is back at its 1000x900 viewport/);
   assert.match(summary, /PASS  menu: the sidebar's context menu draws over the page, covering 100\.0% of the 60x100 box at \(248,276\) \(wayland-menu\.png\)/);
   assert.match(summary, /PASS  menu: Escape closed it and the page shows through the whole box again \(wayland-menu-closed\.png\)/);
   assert.match(summary, /PASS  command bar: Ctrl\+T over the page opened the command bar over it, covering 66000 of the page's pixels \(wayland-command-bar\.png\)/);
   assert.match(summary, /PASS  command bar: Escape closed it and the page shows whole again \(wayland-command-bar-closed\.png\)/);
   assert.ok(existsSync(join(out, "wayland-menu.png")) && existsSync(join(out, "wayland-menu-closed.png")));
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, "look.json"), "utf8")), grainLook(0));
+  assert.match(summary, /PASS  grain: a theme with grain 1 textures the 216x270 sidebar box at \(12,550\) at \d+\.\d\d levels between neighbouring pixels, against 0\.00 at grain 0 \(wayland-sidebar-flat\.png, wayland-sidebar-grain\.png\)/);
+  assert.ok(existsSync(join(out, "wayland-sidebar-flat.png")) && existsSync(join(out, "wayland-sidebar-grain.png")));
   assert.match(summary, /PASS  \/proc maps: the browser process \d+ maps only the packaged libwayland-client\.so\.0/);
   assert.match(summary, /PASS  pages ran natively on Wayland \(wayland-1\)/);
   assert.match(summary, /PASS  quit -> exited cleanly with code 0/);
@@ -410,8 +480,58 @@ test("a command bar drawn under the page fails the Wayland smoke and keeps its f
   assert.ok(existsSync(join(out, "wayland-command-bar.png")));
 });
 
+test("a page whose requestFullscreen() never settles fails the Wayland smoke", async (t) => {
+  await failingWaylandSmoke(t, (dir) => ({ wtype: fakeWtype(dir, { fullScreen: "silent" }) }), /full screen: timed out after 2000 ms waiting for the page's requestFullscreen\(\) after Enter in its field to settle: no fullscreenchange and no refusal, so the hosted page never took Chromium's full screen/);
+});
+
+test("a refused full screen fails the Wayland smoke with the page's reason", async (t) => {
+  await failingWaylandSmoke(t, (dir) => ({ wtype: fakeWtype(dir, { fullScreen: "refused" }) }), /full screen: Enter in the page's field called requestFullscreen\(\), which was refused \(TypeError\)/);
+});
+
+test("a page that leaves full screen as soon as it enters fails the Wayland smoke", async (t) => {
+  await failingWaylandSmoke(t, (dir) => ({ wtype: fakeWtype(dir, { fullScreen: "dropped" }) }), /full screen: Enter in the page's field called requestFullscreen\(\), and the page left full screen at once/);
+});
+
+test("a full-screen page that stays at its windowed size fails the Wayland smoke", async (t) => {
+  await failingWaylandSmoke(t, (dir) => ({ wtype: fakeWtype(dir, { fullScreen: "windowed" }) }), /full screen: timed out after 2000 ms waiting for the full-screen page to fill the 1280x1024 output: the page is in full screen and its viewport is 1000x900/);
+});
+
+test("a page that Escape leaves in full screen fails the Wayland smoke", async (t) => {
+  await failingWaylandSmoke(t, (dir) => ({ wtype: fakeWtype(dir, { stuckFullScreen: true }) }), /full screen: timed out after 2000 ms waiting for Escape to leave full screen with the page back at its 1000x900 viewport: the page is still in full screen at 1280x1024/);
+});
+
 test("a menu that still covers the page after Escape fails the Wayland smoke", async (t) => {
   await failingWaylandSmoke(t, (dir) => ({ grim: fakeGrim(dir, { menuStays: true }) }), /menu: after Escape only 0\.0% of the box at \(248,276\) shows the page again/);
+});
+
+test("a sidebar that drops the theme's grain fails the Wayland smoke and keeps both frames", async (t) => {
+  const { out } = await failingWaylandSmoke(t, (dir) => ({ grim: fakeGrim(dir, { dropsGrain: true }), stageTimeoutMs: 300 }), /grain: a theme with grain 1 left the 216x270 sidebar box at \(12,550\) at 0\.00 levels between neighbouring pixels, against 0\.00 at grain 0, under the 2 more the grain draws/);
+  assert.ok(existsSync(join(out, "wayland-sidebar-flat.png")) && existsSync(join(out, "wayland-sidebar-grain.png")));
+});
+
+test("a sidebar that keeps its grain at grain 0 fails the Wayland smoke", async (t) => {
+  const { out } = await failingWaylandSmoke(t, (dir) => ({ grim: fakeGrim(dir, { keepsGrain: true }), stageTimeoutMs: 300 }), /grain: a theme with grain 0 left the 216x270 sidebar box at \(12,550\) at \d+\.\d\d levels between neighbouring pixels, not under the 2 of a smooth fill/);
+  assert.ok(existsSync(join(out, "wayland-sidebar-flat.png")));
+});
+
+test("the grain stage measures a box inside the sidebar and tells grain from a flat fill", () => {
+  const box = sidebarGrainBox(PAGE_RECT, 1);
+  assert.ok(box.x > 0 && box.x + box.width < PAGE_RECT.x, "the box stays inside the sidebar, clear of the page");
+  assert.ok(box.y >= PAGE_RECT.y + PAGE_RECT.height / 2 && box.y + box.height < PAGE_RECT.y + PAGE_RECT.height, "the box sits below the tab rows");
+  assert.deepEqual(sidebarGrainBox(PAGE_RECT, 2), { x: 24, y: 550, width: 192, height: 270 });
+  const flat = frame((fill) => fill({ x: 0, y: 0, width: PAGE_RECT.x, height: 1024 }, [160, 170, 190]));
+  assert.equal(texture(flat, box), 0);
+  const gradient = frame((fill) => {
+    for (let x = 0; x < PAGE_RECT.x; x += 1) fill({ x, y: 0, width: 1, height: 1024 }, [100 + Math.floor(x / 4), 120, 140]);
+  });
+  assert.ok(texture(gradient, box) < GRAIN_MIN_TEXTURE, "a smooth gradient is not grain");
+  const grainy = frame((fill) => {
+    fill({ x: 0, y: 0, width: PAGE_RECT.x, height: 1024 }, [160, 170, 190]);
+    for (let y = 0; y < 1024; y += 1) for (let x = (y * 3) % 4; x < PAGE_RECT.x; x += 4) fill({ x, y, width: 1, height: 1 }, [150, 160, 180]);
+  });
+  assert.ok(Math.abs(texture(grainy, box) - 5) < 0.01, "a pixel in four darker by 10 levels changes neighbours by 5 on average");
+  assert.deepEqual(grainLook(0.5).stops[0].color, grainLook(0.5).stops[1].color, "the grain theme is one flat colour");
+  assert.equal(grainLook(0.5).grain, 0.5);
 });
 
 test("an app that hears no input while no web page is open fails the Wayland smoke before any page opens", async (t) => {

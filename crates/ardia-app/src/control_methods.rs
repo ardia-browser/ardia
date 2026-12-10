@@ -159,6 +159,8 @@ const AUTOMATION: &[(&str, Decision)] = &[
     ("autofill", Decision::NeedsPerson),
     ("openFile", Decision::NeedsPerson),
     ("savePage", Decision::NeedsPerson),
+    ("installPageAsApp", Decision::NeedsPerson),
+    ("openInApp", Decision::NeedsPerson),
     ("emailPageLocation", Decision::NeedsPerson),
     ("printWithSystemDialog", Decision::NeedsPerson),
     ("stop", Decision::Run),

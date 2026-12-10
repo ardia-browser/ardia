@@ -73,7 +73,16 @@ fn emit(ctx: &Weak<PluginCtx>, module: &str, event: &str, payload: &Value) {
 
 impl Pillars {
     pub fn new(ctx: &Arc<PluginCtx>, shared: &Arc<Shared>) -> Result<Arc<Pillars>, String> {
-        let manifest = ctx.manifest.clone();
+        let mut manifest = ctx.manifest.clone();
+        if !ctx.effective.extensions {
+            manifest.capabilities.extensions = false;
+            manifest.contributions.extensions.clear();
+        }
+        if !ctx.effective.scripts {
+            manifest.capabilities.scripts = None;
+            manifest.contributions.scripts.clear();
+            manifest.contributions.styles.clear();
+        }
         let scripts = ScriptSet::from_contributions(&ctx.dir, &manifest.contributions)
             .map_err(|problems| problems.join("; "))?;
         let bridge = if needs_bridge(&manifest) {
@@ -153,10 +162,16 @@ impl Pillars {
 
     pub fn modules(self: &Arc<Self>) -> Vec<HostModule> {
         let mut out = Vec::new();
-        if self.bridge.is_some() || !self.manifest.contributions.extensions.is_empty() {
+        let declared = self.ctx.upgrade().map(|ctx| ctx.manifest.clone());
+        if declared.as_ref().is_some_and(|manifest| {
+            needs_bridge(manifest) || !manifest.contributions.extensions.is_empty()
+        }) {
             out.push(super::host::extensions::module(self));
         }
-        if self.manifest.capabilities.scripts.is_some() {
+        if declared
+            .as_ref()
+            .is_some_and(|manifest| manifest.capabilities.scripts.is_some())
+        {
             out.push(super::host::scripts::module(self));
         }
         out
@@ -343,16 +358,15 @@ impl Pillars {
                 folder
             };
             let journaled = self.shared.journal.lock().ids_of(&self.id, &decl.name);
-            let staged = if self.shared.busy(&self.id, &target) {
-                Ok(())
-            } else {
-                staging::stage_prepared(&self.dir, &decl.path, &target, |next| {
-                    if let Some(config) = config.filter(|_| !decl.crx) {
-                        bridge_shim::inject(next, config, &decl.name)?;
-                    }
-                    extensions::vet(next, &target, decl.crx, &journaled, foreign)
-                })
-            };
+            let staged = staging::stage_prepared(&self.dir, &decl.path, &target, |next| {
+                if super::extension_access::permissions(next, decl.crx)? != decl.permissions {
+                    return Err("extension permissions changed; review plugin access again".into());
+                }
+                if let Some(config) = config.filter(|_| !decl.crx) {
+                    bridge_shim::inject(next, config, &decl.name)?;
+                }
+                extensions::vet(next, &target, decl.crx, &journaled, foreign)
+            });
             match staged {
                 Ok(()) => wanted.push(Wanted {
                     name: decl.name.clone(),
@@ -368,11 +382,8 @@ impl Pillars {
             && let Some(target) = staging::staged_dir(data_dir, &self.id, SCRIPTS_NAME)
         {
             declared.insert(SCRIPTS_NAME.to_owned());
-            let staged = if self.shared.busy(&self.id, &target) {
-                Ok(())
-            } else {
-                staging::write_tree(&target, &set.synthesize(&self.id, &self.name, config))
-            };
+            let staged =
+                staging::write_tree(&target, &set.synthesize(&self.id, &self.name, config));
             match staged {
                 Ok(()) => wanted.push(Wanted {
                     name: SCRIPTS_NAME.to_owned(),
@@ -438,14 +449,6 @@ impl Pillars {
             &declared,
         );
         problems.extend(synced.problems);
-        let settled_meanwhile = synced
-            .waiting
-            .iter()
-            .filter(|path| !self.shared.wait_on(&self.id, path))
-            .count();
-        if settled_meanwhile > 0 {
-            self.schedule_sync();
-        }
         for problem in &problems {
             log::warn!(target: "ardia_app::plugins::v3", "{}: {problem}", self.id);
         }
@@ -460,7 +463,7 @@ impl Pillars {
     pub fn status(&self) -> Value {
         let problems = self.problems.lock().clone();
         json!({
-            "extensions": super::lane::owned_json(&self.owned()),
+            "extensions": owned_json(&self.owned()),
             "clients": self.bridge.as_ref().map(|bridge| bridge.clients()).unwrap_or_default(),
             "problems": problems,
         })
@@ -503,4 +506,13 @@ pub fn merged_with_runtime(fresh: ScriptSet, current: &ScriptSet) -> Result<Scri
         next.put_style(style.clone())?;
     }
     Ok(next)
+}
+
+fn owned_json(owned: &[Owned]) -> Value {
+    Value::Array(
+        owned
+            .iter()
+            .map(|owned| json!({ "name": owned.name, "profile": owned.profile, "id": owned.id }))
+            .collect(),
+    )
 }

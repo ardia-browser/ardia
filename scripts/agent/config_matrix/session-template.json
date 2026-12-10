@@ -39,7 +39,6 @@
   "newTabUrl": "",
   "warnBeforeClosingLastTab": true,
   "afterClosingTab": "previouslyActive",
-  "keepTopAppsRunning": false,
   "tabReorderHaptics": true,
   "swipeBetweenTabs": true,
   "undoReopensClosedTab": false,

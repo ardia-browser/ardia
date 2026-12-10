@@ -30,6 +30,7 @@
 #include "ardia/linux/ac_linux_hosted_frame_view.h"
 #include "ardia/linux/ac_linux_launch_config.h"
 #include "ardia/linux/ac_linux_launch_urls.h"
+#include "ardia/linux/ac_linux_main_world_evaluation.h"
 #include "ardia/linux/ac_linux_page_holes.h"
 #include "ardia/linux/ac_linux_page_shortcuts.h"
 #include "ardia/linux/ac_linux_tab_sleep.h"
@@ -68,6 +69,7 @@
 #include "base/timer/timer.h"
 #include "base/values.h"
 #include "chrome/browser/ardia/ac_engine.h"
+#include "chrome/browser/ardia/ac_container_partitions.h"
 #include "chrome/browser/ardia/ac_sensitive_args.h"
 #include "chrome/browser/ardia/public/ac_engine.h"
 #include "chrome/browser/browser_process.h"
@@ -98,6 +100,7 @@
 #include "chrome/browser/ui/tabs/tab_strip_model_delegate.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
 #include "chrome/browser/ui/unload_controller.h"
+#include "chrome/common/pref_names.h"
 #include "components/blocked_content/popup_blocker_tab_helper.h"
 #include "components/blocked_content/url_list_manager.h"
 #include "components/crx_file/id_util.h"
@@ -1495,9 +1498,12 @@ class LinuxAppHost : public BrowserCollectionObserver,
         quit_committed_ || !ask_before_terminating_) {
       return false;
     }
+    const bool restart = RestartRequested();
     browser_shutdown::SetTryingToQuit(false);
     const uint64_t attempt = ++terminate_attempt_;
     pending_terminate_attempt_ = attempt;
+    restart_attempt_ =
+        restart ? std::optional<uint64_t>(attempt) : std::nullopt;
     base::DictValue request;
     request.Set("event", "menuCommand");
     request.Set("command", "terminateRequested");
@@ -1508,6 +1514,13 @@ class LinuxAppHost : public BrowserCollectionObserver,
         base::BindRepeating(&LinuxAppHost::CheckTerminateHeld,
                             weak_factory_.GetWeakPtr(), attempt));
     return true;
+  }
+
+  static bool RestartRequested() {
+    PrefService* local_state =
+        g_browser_process ? g_browser_process->local_state() : nullptr;
+    return local_state &&
+           local_state->GetBoolean(prefs::kRestartLastSessionOnShutdown);
   }
 
   bool HandleUnhandledKey(content::WebContents* contents,
@@ -1889,7 +1902,8 @@ class LinuxAppHost : public BrowserCollectionObserver,
     chrome::OnClosingAllBrowsers(false);
   }
 
-  void CommitQuit() {
+  void CommitQuit(bool restart) {
+    restart_attempt_.reset();
     terminate_check_timer_.Stop();
     pending_terminate_attempt_.reset();
     quit_committed_ = true;
@@ -1905,7 +1919,8 @@ class LinuxAppHost : public BrowserCollectionObserver,
         FROM_HERE, base::BindOnce(&LinuxAppHost::ReleaseKeepAliveForQuit,
                                   weak_factory_.GetWeakPtr()));
     ui_task_runner_->PostTask(
-        FROM_HERE, base::BindOnce(&chrome::CloseAllBrowsersAndQuit));
+        FROM_HERE, base::BindOnce(restart ? &chrome::AttemptRestart
+                                          : &chrome::CloseAllBrowsersAndQuit));
   }
 
   void ReleaseKeepAliveForQuit() { keep_alive_.reset(); }
@@ -2198,6 +2213,9 @@ class LinuxAppHost : public BrowserCollectionObserver,
 
   void CreateTab(base::DictValue args, uint64_t parent, AppReply reply) {
     const std::string key = StringArg(args, "key");
+    const std::string container = StringArg(args, "container");
+    const bool names_partition = args.Find("container") != nullptr;
+    const std::string profile_name = StringArg(args, "profile");
     if (key.empty()) {
       reply.SendError("missing key");
       return;
@@ -2207,6 +2225,10 @@ class LinuxAppHost : public BrowserCollectionObserver,
       return;
     }
     const std::string adopt = StringArg(args, "adopt");
+    const auto belongs_to_request = [&](content::WebContents* contents) {
+      return !names_partition ||
+             InPartition(contents, container);
+    };
     if (!adopt.empty()) {
       const std::optional<int> adopt_id = ParseOfferId(adopt);
       if (!adopt_id) {
@@ -2216,6 +2238,10 @@ class LinuxAppHost : public BrowserCollectionObserver,
       if (content::WebContents* existing = FindTab(key)) {
         if (AppTabObserver::TabIdOf(existing) != *adopt_id) {
           reply.SendError("tab key already in use");
+          return;
+        }
+        if (!belongs_to_request(existing)) {
+          reply.SendError("the tab belongs to another container");
           return;
         }
         if (!PlaceTabInParent(existing, parent, key)) {
@@ -2232,6 +2258,10 @@ class LinuxAppHost : public BrowserCollectionObserver,
         reply.SendError("no such offered tab");
         return;
       }
+      if (!belongs_to_request(offered)) {
+        reply.SendError("the offered tab belongs to another container");
+        return;
+      }
       if (!PlaceTabInParent(offered, parent, key)) {
         reply.SendError("the offered tab could not move");
         return;
@@ -2246,6 +2276,10 @@ class LinuxAppHost : public BrowserCollectionObserver,
       return;
     }
     if (content::WebContents* existing = FindTab(key)) {
+      if (!belongs_to_request(existing)) {
+        reply.SendError("the tab belongs to another container");
+        return;
+      }
       if (!PlaceTabInParent(existing, parent, key)) {
         reply.SendError("the tab could not move");
         return;
@@ -2256,15 +2290,30 @@ class LinuxAppHost : public BrowserCollectionObserver,
       return;
     }
     const std::string url = StringArg(args, "url");
-    const std::string profile_name = StringArg(args, "profile");
     ResolveDesktopProfile(
         profile_name, true,
         base::BindOnce(&LinuxAppHost::FinishCreateTab, weak_factory_.GetWeakPtr(),
-                       key, url, parent, std::move(reply)));
+                       key, url, container, names_partition, parent,
+                       std::move(reply)));
+  }
+
+  static bool InPartition(content::WebContents* contents,
+                          const std::string& container) {
+    return contents &&
+           ardia::IsInRequestedPartition(
+               Profile::FromBrowserContext(contents->GetBrowserContext()),
+               container, contents);
+  }
+
+  void CloseNewPage(Browser* browser) {
+    hosted_.erase(browser);
+    browser->GetWindow()->Close();
   }
 
   void FinishCreateTab(std::string key,
                        std::string url,
+                       std::string container,
+                       bool names_partition,
                        uint64_t parent,
                        AppReply reply,
                        Profile* profile) {
@@ -2281,6 +2330,10 @@ class LinuxAppHost : public BrowserCollectionObserver,
       return;
     }
     if (content::WebContents* existing = FindTab(key)) {
+      if (names_partition && !InPartition(existing, container)) {
+        reply.SendError("the tab belongs to another container");
+        return;
+      }
       if (!PlaceTabInParent(existing, parent, key)) {
         reply.SendError("the tab could not move");
         return;
@@ -2299,8 +2352,19 @@ class LinuxAppHost : public BrowserCollectionObserver,
     int64_t opening_navigation_id = 0;
     {
       base::AutoReset<bool> creating(&creating_tab_, true);
-      NavigateParams params(browser, GURL(url.empty() ? "about:blank" : url),
-                            ui::PAGE_TRANSITION_TYPED);
+      const GURL target(url.empty() ? "about:blank" : url);
+      std::unique_ptr<content::WebContents> isolated;
+      if (!container.empty()) {
+        isolated = ardia::NewContainerContents(profile, container, target);
+        if (!isolated) {
+          CloseNewPage(browser);
+          reply.SendError("the container partition is unavailable");
+          return;
+        }
+      }
+      NavigateParams params =
+          isolated ? NavigateParams(browser, std::move(isolated))
+                   : NavigateParams(browser, target, ui::PAGE_TRANSITION_TYPED);
       params.disposition = WindowOpenDisposition::kNewBackgroundTab;
       params.window_action = NavigateParams::WindowAction::kNoAction;
       base::WeakPtr<content::NavigationHandle> opening = Navigate(&params);
@@ -2310,8 +2374,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
       contents = params.navigated_or_inserted_contents;
     }
     if (!contents) {
-      hosted_.erase(browser);
-      browser->GetWindow()->Close();
+      CloseNewPage(browser);
       reply.SendError("the tab did not open");
       return;
     }
@@ -2682,6 +2745,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
       }
     }
     result.Set("privateSessions", private_sessions);
+    result.Set("tabContainers", true);
     result.Set("pageWindows", static_cast<int>(hosted_.size()));
     result.Set("popupBrowsers", static_cast<int>(popup_browsers_.size()));
     result.Set("offers", static_cast<int>(offers_.size()));
@@ -2943,20 +3007,19 @@ class LinuxAppHost : public BrowserCollectionObserver,
       reply.SendDict(std::move(result));
       return;
     }
-    frame->ExecuteJavaScriptInIsolatedWorld(
-        base::UTF8ToUTF16(code),
+    EvaluateInMainWorld(
+        contents, code,
         base::BindOnce(
-            [](bool use_v2, AppReply done, base::Value value) {
+            [](bool use_v2, AppReply done, std::optional<std::string> json) {
               base::DictValue out;
-              if (value.is_none()) {
-                out.Set(use_v2 ? "json" : "result", base::Value());
+              if (json) {
+                out.Set(use_v2 ? "json" : "result", std::move(*json));
               } else {
-                out.Set(use_v2 ? "json" : "result", SerializeJson(value));
+                out.Set(use_v2 ? "json" : "result", base::Value());
               }
               done.SendDict(std::move(out));
             },
-            v2_shape, std::move(reply)),
-        1);
+            v2_shape, std::move(reply)));
   }
 
   void DispatchTabOp(const base::DictValue& args, AppReply reply) {
@@ -3093,7 +3156,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
       pending_terminate_attempt_.reset();
       reply.SendDict(std::move(result));
       if (args.FindBool("quit").value_or(false)) {
-        CommitQuit();
+        CommitQuit(restart_attempt_ == attempt);
       } else {
         EmitQuitCancelled();
         chrome::OnClosingAllBrowsers(false);
@@ -3198,6 +3261,28 @@ class LinuxAppHost : public BrowserCollectionObserver,
   void DispatchProfileOp(const base::DictValue& args, AppReply reply) {
     const std::string op = StringArg(args, "op");
     const std::string profile = StringArg(args, "profile");
+    if (op == "clearBrowsingData" || op == "container_clear" ||
+        op == "container_delete") {
+      const std::optional<ParsedDesktopProfile> parsed =
+          ParseDesktopProfile(profile);
+      if (!parsed) {
+        reply.SendError("bad arguments");
+        return;
+      }
+      const std::string service =
+          op == "clearBrowsingData"
+              ? "ac_browsing_data_clear"
+              : op == "container_clear" ? "ac_container_clear"
+                                         : "ac_container_delete";
+      ResolveDesktopProfile(
+          profile, false,
+          base::BindOnce(&LinuxAppHost::RunEngineServiceCall,
+                         weak_factory_.GetWeakPtr(), service,
+                         parsed->off_the_record,
+                         ardia::Secret(SerializeJson(args)),
+                         std::make_unique<AppReply>(std::move(reply))));
+      return;
+    }
     if (op == "release") {
       ReleaseProfile(profile);
       reply.SendDict(OkDict());
@@ -3437,7 +3522,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     }
     if (verb == "app.quit") {
       reply.SendDict(OkDict());
-      CommitQuit();
+      CommitQuit(false);
       return;
     }
     if (verb == "tab.op") {
@@ -3651,6 +3736,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
   void* display_dispatch_context_ = nullptr;
   bool ask_before_terminating_ = false;
   bool quit_committed_ = false;
+  std::optional<uint64_t> restart_attempt_;
   bool library_stopped_ = false;
   bool creating_browser_ = false;
   bool creating_tab_ = false;

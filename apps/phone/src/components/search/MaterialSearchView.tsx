@@ -5,6 +5,7 @@ import Animated, { useAnimatedKeyboard, useAnimatedReaction, useAnimatedScrollHa
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { inlineOffer } from "../../lib/inlineOffer";
 import { trayMaxHeight } from "../../lib/trayMotion";
+import { materialSheetLayout } from "../../lib/sheetFrame";
 import { MaterialSearchBar, type MaterialSearchBarHandle } from "../../platform/completingField";
 import { activateRow, cancelSearch, submitSearch, toggleTrayIncognito } from "../../state/browse/store";
 import { menuOpenedHaptic, trayRowActions, trayRowHoldAction } from "../../state/browse/tabMenus";
@@ -95,16 +96,20 @@ function StandaloneMaterialSearch({ open, onHidden }: { open: boolean; onHidden:
   useMaterialSearchBarVisible();
   const search = useMaterialSheetSearch(true);
   const scrollY = useSharedValue(0);
+  const { width } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const { docked, compactFrame } = materialSheetLayout(width, insets.left, insets.right, true);
   return (
     <MaterialSheet
       open={open}
       onDismiss={cancelSearch}
       onHidden={onHidden}
+      dockOnWideWindows
       search={search}
       expandableList={{ scrollY, compactMaxHeight: SHEET_ABOVE_KEYBOARD, onExpand: countSearchExpansion }}
       dockedBar={(spread) => <MaterialSearchField open={open} spread={spread} />}
     >
-      <MaterialSearchResults scrollY={scrollY} />
+      <MaterialSearchResults scrollY={scrollY} pinsWidth={docked ? compactFrame.width : undefined} />
     </MaterialSheet>
   );
 }
@@ -193,7 +198,7 @@ export function MaterialSearchField({ open, dockedMenu = false, spread }: { open
   );
 }
 
-export function MaterialSearchResults({ scrollY }: { scrollY: SharedValue<number> }) {
+export function MaterialSearchResults({ scrollY, pinsWidth }: { scrollY: SharedValue<number>; pinsWidth?: number }) {
   const incognito = useIncognito();
   const onScroll = useAnimatedScrollHandler((event) => {
     scrollY.value = event.contentOffset.y;
@@ -229,7 +234,7 @@ export function MaterialSearchResults({ scrollY }: { scrollY: SharedValue<number
   return (
     <View testID="materialSearchResults" style={styles.results}>
       <Animated.ScrollView bounces={false} overScrollMode="never" testID="materialSearchRows" onScroll={onScroll} scrollEventThrottle={16} keyboardShouldPersistTaps="handled" keyboardDismissMode="none">
-        <NewTabPins />
+        <NewTabPins availableWidth={pinsWidth} />
         {rows.length ? (
           <View testID="materialSearchGroup" style={[styles.group, styles.segments]}>
             {rows.map((row, index) => (

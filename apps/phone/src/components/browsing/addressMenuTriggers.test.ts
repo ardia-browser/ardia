@@ -142,7 +142,7 @@ test("MaterialBarPill exposes the address long-press menu and screen-reader acti
     zustand: { useStore: () => null },
     "zustand/vanilla": { createStore: () => ({ getState: () => ({}), setState: () => undefined }) },
     "../../state/app/haptics": { haptics: { barPress: () => undefined } },
-    "../../state/browse/hooks": { useSurface: () => "browsing" },
+    "../../state/browse/hooks": { useSurface: () => "browsing", usePageInsecure: () => false },
     "../../state/search/hooks": { useSearchOpen: () => false },
     "../../state/tabs/hooks": { useSelectedTab: () => null },
     "../../state/toasts/store": { noteDeckBarTop: () => undefined, watchDeckBar: () => undefined },

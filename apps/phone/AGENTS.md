@@ -33,6 +33,9 @@ On iPhone, missing on Android:
 | Sync with the Mac: synced tabs, Spaces, Send to Your Mac, the Mac's tabs widget (#5710) | built, but off in release builds (`SyncOffer.kt`, lab builds only) |
 | Search opening from the address bar morphs the bar's pill into the panel (#7240) | the panel springs up from 36pt below at 94% scale, like the unanchored open, without growing out of the pill |
 | Durable Share to Mac delivery with a notice for expired or rejected sends | Android saves the chosen device and selected Space. `ShareResumeWorker` still drops interrupted sends after 24 hours without a notice. |
+| Downloads ask first (`Download “name”?` with View or Cancel, and Download) | Android still starts a page's download straight away |
+| A certificate error offers Show Details and Visit Website, which lets that host, port and certificate through for the session | Android cancels every certificate error and shows only Try Again |
+| A long press on a link shows a live preview of the page above the menu | Android shows the menu only |
 | The page runs under the status bar and the bottom bar, with UIKit's soft scroll edge under each and no tone strip | the page stops at the bars and the page view paints the bands they cover in the bars' colours (`obscuredColors`); WebView has no `obscuredContentInsets` and no scroll edge effect |
 | Pull to refresh ends when the reload commits, with the system's grey spinner | the spinner waits for the load to finish, with an 8 s fallback (`pull_refresh_timeouts`), in the accent blue |
 

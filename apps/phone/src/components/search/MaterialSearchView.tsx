@@ -9,7 +9,7 @@ import { MaterialSearchBar, type MaterialSearchBarHandle } from "../../platform/
 import { activateRow, cancelSearch, submitSearch, toggleTrayIncognito } from "../../state/browse/store";
 import { menuOpenedHaptic, trayRowActions, trayRowHoldAction } from "../../state/browse/tabMenus";
 import { rowMenuItems, useRowConfirm } from "./rowConfirm";
-import { useSurface } from "../../state/browse/hooks";
+import { usePageInsecure, useSurface } from "../../state/browse/hooks";
 import { useSearchCompletedFor, useSearchCompletion, useSearchFieldVersion, useSearchFromDockedMenu, useSearchInitialText, useSearchOpen, useSearchRows, useSearchSession, useSearchText, useSearchToneCoverage } from "../../state/search/hooks";
 import { refinedText, type TrayRow } from "../../state/search/omnibox";
 import { searchState, setSearchText, typeSearch } from "../../state/search/store";
@@ -122,6 +122,7 @@ export function MaterialSearchField({ open, dockedMenu = false, spread }: { open
   const fieldWidth = useRef(0);
   const surface = useSurface();
   const tab = useSelectedTab();
+  const tabInsecure = usePageInsecure(tab?.id ?? null, tab?.url ?? null);
   const editingStyle = useAnimatedStyle(() => ({ opacity: spread ? Math.max(0, 2 * spread.value - 1) : 1 }));
   const landingStyle = useAnimatedStyle(() => ({ opacity: spread ? Math.max(0, 1 - 2 * spread.value) : 0 }));
   const openedAt = useRef(Date.now());
@@ -177,7 +178,7 @@ export function MaterialSearchField({ open, dockedMenu = false, spread }: { open
         <Animated.View testID="materialSearchLanding" pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.landing, landingStyle]}>
           {surface === "browsing" && tab ? (
             <>
-              <MaterialAddressContent address={barAddress(tab)} scheme={scheme} testID="materialSearchLandingHost" />
+              <MaterialAddressContent address={barAddress(tab, tabInsecure)} scheme={scheme} testID="materialSearchLandingHost" />
               <View style={styles.landingAction}><Symbol name="ellipsis" size={20} color={scheme.onSurfaceVariant} /></View>
             </>
           ) : (

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { IDLE_WASH, IDLE_WASH_INPUT, LOAD_WASH, snappedWash, stepWash, washCeiling, washRests, type WashInput, type WashState } from "./loadWash.ts";
+import { IDLE_WASH, IDLE_WASH_INPUT, LOAD_WASH, snappedWash, stepWash, washCeiling, washRests, watchNativeLoadReveal, type NativeLoadRevealTimer, type WashInput, type WashState } from "./loadWash.ts";
 
 const FRAME = 1000 / 60;
 
@@ -172,4 +172,142 @@ test("a finished load rests only once it is idle, never mid-sweep or mid-fade", 
   state = run(state, done(), LOAD_WASH.finishMs + LOAD_WASH.fadeOutMs + 4 * FRAME);
   assert.equal(state.phase, "idle");
   assert.equal(washRests(state, done()), true);
+});
+
+function createFakeRevealClock() {
+  let now = 0;
+  let nextId = 1;
+  const scheduled = new Map<number, { at: number; run: () => void }>();
+  const timer: NativeLoadRevealTimer = {
+    schedule: (run, ms) => {
+      const id = nextId++;
+      scheduled.set(id, { at: now + ms, run });
+      return id;
+    },
+    cancel: (handle) => {
+      scheduled.delete(handle as number);
+    },
+  };
+  const advance = (ms: number) => {
+    now += ms;
+    while (true) {
+      let earliest: [number, { at: number; run: () => void }] | null = null;
+      for (const entry of scheduled.entries()) {
+        if (entry[1].at <= now && (!earliest || entry[1].at < earliest[1].at)) earliest = entry;
+      }
+      if (!earliest) break;
+      scheduled.delete(earliest[0]);
+      earliest[1].run();
+    }
+  };
+  return { timer, advance, pendingCount: () => scheduled.size };
+}
+
+test("native reveal telemetry counts a fresh tab once past 120 ms and again on a later load", () => {
+  const clock = createFakeRevealClock();
+  let emit: ((progress: number, isLoading: boolean) => void) | null = null;
+  let count = 0;
+  const stop = watchNativeLoadReveal(
+    (show) => {
+      emit = show;
+      show(0, true);
+      return () => {
+        emit = null;
+      };
+    },
+    () => {
+      count += 1;
+    },
+    clock.timer,
+  );
+  clock.advance(LOAD_WASH.revealDelayMs - 1);
+  assert.equal(count, 0);
+  clock.advance(1);
+  assert.equal(count, 1);
+  emit!(0.4, true);
+  emit!(0.8, true);
+  clock.advance(500);
+  assert.equal(count, 1);
+  emit!(0, false);
+  emit!(0, true);
+  clock.advance(LOAD_WASH.revealDelayMs);
+  assert.equal(count, 2);
+  stop();
+  assert.equal(clock.pendingCount(), 0);
+});
+
+test("native reveal telemetry never counts a tab joined mid-load even as more progress arrives", () => {
+  const clock = createFakeRevealClock();
+  let emit: ((progress: number, isLoading: boolean) => void) | null = null;
+  let count = 0;
+  const stop = watchNativeLoadReveal(
+    (show) => {
+      emit = show;
+      show(0.4, true);
+      return () => {
+        emit = null;
+      };
+    },
+    () => {
+      count += 1;
+    },
+    clock.timer,
+  );
+  emit!(0.6, true);
+  emit!(0.9, true);
+  clock.advance(1000);
+  emit!(0, false);
+  assert.equal(count, 0);
+  emit!(0, true);
+  clock.advance(LOAD_WASH.revealDelayMs);
+  assert.equal(count, 1);
+  stop();
+});
+
+test("native reveal telemetry drops fast cached loads and cancels pending timers on unmount", () => {
+  const clock = createFakeRevealClock();
+  let emit: ((progress: number, isLoading: boolean) => void) | null = null;
+  let count = 0;
+  const stop = watchNativeLoadReveal(
+    (show) => {
+      emit = show;
+      show(0, false);
+      return () => {
+        emit = null;
+      };
+    },
+    () => {
+      count += 1;
+    },
+    clock.timer,
+  );
+  emit!(0, true);
+  clock.advance(LOAD_WASH.revealDelayMs - 20);
+  emit!(0, false);
+  clock.advance(200);
+  assert.equal(count, 0);
+  emit!(0, true);
+  clock.advance(LOAD_WASH.revealDelayMs - 20);
+  stop();
+  assert.equal(clock.pendingCount(), 0);
+  clock.advance(200);
+  assert.equal(count, 0);
+});
+
+test("native reveal telemetry still counts a slow load if the tab unmounts after 120 ms before finishing", () => {
+  const clock = createFakeRevealClock();
+  let count = 0;
+  const stop = watchNativeLoadReveal(
+    (show) => {
+      show(0, true);
+      return () => undefined;
+    },
+    () => {
+      count += 1;
+    },
+    clock.timer,
+  );
+  clock.advance(LOAD_WASH.revealDelayMs);
+  stop();
+  assert.equal(count, 1);
 });

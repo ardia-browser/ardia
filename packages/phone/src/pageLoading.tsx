@@ -12,5 +12,6 @@ const view = () => (nativeView ??= requireNativeViewManager<PageLoadingLineProps
 export const pageLoadingIsNative = () => hasNative;
 
 export function PageLoadingLine(props: PageLoadingLineProps) {
+  if (!hasNative) return null;
   return createElement(view(), props);
 }

@@ -130,3 +130,62 @@ export function washRests(state: WashState, input: WashInput): boolean {
   const settled = LOAD_WASH.settleShare;
   return washCeiling(input) - state.creep < settled && Math.abs(state.creep - state.fill) < settled && Math.abs(state.velocity) < settled;
 }
+
+export type NativeLoadRevealTimer = {
+  schedule: (run: () => void, ms: number) => unknown;
+  cancel: (handle: unknown) => void;
+};
+
+const defaultRevealTimer: NativeLoadRevealTimer = {
+  schedule: (run, ms) => setTimeout(run, ms),
+  cancel: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+};
+
+export function watchNativeLoadReveal(
+  subscribe: (show: (progress: number, isLoading: boolean) => void) => () => void,
+  onReveal: () => void,
+  timer: NativeLoadRevealTimer = defaultRevealTimer,
+): () => void {
+  let phase: "initial" | "idle" | "joined" | "waiting" | "counted" = "initial";
+  let pending: unknown = null;
+  const clear = () => {
+    if (pending === null) return;
+    timer.cancel(pending);
+    pending = null;
+  };
+  const arm = () => {
+    phase = "waiting";
+    clear();
+    pending = timer.schedule(() => {
+      pending = null;
+      if (phase !== "waiting") return;
+      phase = "counted";
+      onReveal();
+    }, LOAD_WASH.revealDelayMs);
+  };
+  const stop = subscribe((progress, loading) => {
+    if (phase === "initial") {
+      if (!loading) {
+        phase = "idle";
+        return;
+      }
+      if (unit(progress) >= LOAD_WASH.startShare) {
+        phase = "joined";
+        return;
+      }
+      arm();
+      return;
+    }
+    if (!loading) {
+      clear();
+      phase = "idle";
+      return;
+    }
+    if (phase === "idle") arm();
+  });
+  return () => {
+    clear();
+    phase = "idle";
+    stop();
+  };
+}

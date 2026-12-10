@@ -4429,8 +4429,8 @@ Not audited at all: Compose's `SyncSetupContent` internals inside onboarding.
     Android's drawn line and the Material wash at that share for captures; the iPhone line follows WebKit only.
     `-BrowseJsStall <ms>` (lab builds with `-ArdiaDemo YES` only; release bundles drop it) blocks the JavaScript thread for that long every 50 ms while any page loads, to
     measure the line under JS load.
-  - Watch `usage_counts.bar_load_washes` (never for Incognito tabs): a load that lasted past 120 ms while its line
-    was shown.
+  - Watch `usage_counts.bar_load_washes` (never for Incognito tabs): a load that lasted past 120 ms while its loading
+    line or Material You wash was shown.
 
 - Collapse Bottom Bar on Android is enabled when no valid saved choice exists. Explicit on and off values,
   including imported values, win. iPhone keeps its existing default and spring. Android keeps the 30 dp host pill

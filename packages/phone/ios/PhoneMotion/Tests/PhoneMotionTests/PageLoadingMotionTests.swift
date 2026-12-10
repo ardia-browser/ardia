@@ -57,9 +57,11 @@ private func creep(_ target: Double) -> Double { PageLoadingMotion.creep(from: t
     #expect(motion.progressed(0.5, reduced: false) == nil)
   }
 
-  @Test func `showing a tab mid-load snaps to its progress without animating, and an idle tab shows nothing`() {
+  @Test func `showing a tab mid-load snaps to its progress and creeps, and an idle tab shows nothing`() {
     var motion = PageLoadingMotion()
-    #expect(motion.show(loading: true, progress: 0.42) == .rest(fill: 0.42, shown: true))
+    #expect(motion.show(loading: true, progress: 0.42) == .snap(fill: 0.42, creep: creep(0.42)))
+    #expect(motion.show(loading: true, progress: 0.42, reduced: true) == .snap(fill: 0.42, creep: 0.42))
+    #expect(motion.show(loading: true, progress: 0) == .snap(fill: PageLoadingMotion.startShare, creep: creep(PageLoadingMotion.startShare)))
     #expect(motion.show(loading: false, progress: 1) == .rest(fill: 0, shown: false))
     #expect(motion.phase == .idle)
   }
@@ -68,6 +70,9 @@ private func creep(_ target: Double) -> Double { PageLoadingMotion.creep(from: t
     #expect(PageLoadingMotion.creep(from: 0.5, reduced: true) == 0.5)
     #expect(PageLoadingMotion.creep(from: 0.95, reduced: false) == 0.95)
     #expect(PageLoadingMotion.creep(from: 0.8, reduced: false) < PageLoadingMotion.creepCeiling)
+    var motion = PageLoadingMotion()
+    #expect(motion.began(progress: 0, reduced: true) == .start(to: PageLoadingMotion.startShare, creep: PageLoadingMotion.startShare))
+    #expect(motion.progressed(0.4, reduced: true) == .advance(to: 0.4, creep: 0.4))
   }
 
   @Test func `an advance that lands behind the creep resumes from where the line is shown`() {
@@ -82,5 +87,63 @@ private func creep(_ target: Double) -> Double { PageLoadingMotion.creep(from: t
     _ = motion.began(progress: .nan, reduced: false)
     #expect(motion.target == PageLoadingMotion.startShare)
     #expect(motion.progressed(7, reduced: false) == .advance(to: 1, creep: 1))
+  }
+
+  @Test func `canResume carries on during the finish sweep and starts fresh once full or fading`() {
+    #expect(PageLoadingMotion.canResume(now: 10.05, fadeBegins: 10.26, presented: 0.65) == true)
+    #expect(PageLoadingMotion.canResume(now: 10.20, fadeBegins: 10.26, presented: 1.0) == false)
+    #expect(PageLoadingMotion.canResume(now: 10.26, fadeBegins: 10.26, presented: 0.5) == false)
+    #expect(PageLoadingMotion.canResume(now: 10.30, fadeBegins: 10.26, presented: 0.5) == false)
+  }
+
+  @Test func `syncTarget raises target to the resumed position so lower progress ticks do not retrigger advances`() {
+    var motion = PageLoadingMotion()
+    _ = motion.began(progress: 0.2, reduced: false)
+    _ = motion.ended()
+    _ = motion.began(progress: 0.1, reduced: false)
+    motion.syncTarget(to: 0.65)
+    #expect(motion.target == 0.65)
+    #expect(motion.progressed(0.3, reduced: false) == nil)
+    #expect(motion.progressed(0.65, reduced: false) == nil)
+    #expect(motion.progressed(0.8, reduced: false) == .advance(to: 0.8, creep: creep(0.8)))
+  }
+
+  @Test func `the easing curves run from 0 to 1 monotonically and clamp bad inputs`() {
+    for curve in [PageLoadingCurve.easeOut, PageLoadingCurve.creep] {
+      #expect(curve.value(at: -1) == 0)
+      #expect(curve.value(at: 0) == 0)
+      #expect(curve.value(at: .nan) == 0)
+      #expect(curve.value(at: 1) == 1)
+      #expect(curve.value(at: 2) == 1)
+      var previous = 0.0
+      for step in 1...20 {
+        let current = curve.value(at: Double(step) / 20)
+        #expect(current >= previous)
+        previous = current
+      }
+    }
+    #expect(PageLoadingCurve.easeOut.value(at: 0.5) > 0.8)
+  }
+
+  @Test func `fill track evaluates travel, creep, snap and finish without depending on CALayer presentation`() {
+    let start = PageLoadingFillTrack.moving(from: 0, to: 0.08, end: creep(0.08), lead: 0.22, creep: 7, startedAt: 100)
+    #expect(start.fill(at: 100) == 0)
+    let midTravel = start.fill(at: 100.11)
+    #expect(midTravel > 0 && midTravel < 0.08)
+    #expect(abs(start.fill(at: 100.22) - 0.08) < 1e-6)
+    let midCreep = start.fill(at: 102)
+    #expect(midCreep > 0.08 && midCreep < creep(0.08))
+    #expect(abs(start.fill(at: 110) - creep(0.08)) < 1e-6)
+
+    let snapped = PageLoadingFillTrack.moving(from: 0.42, to: 0.42, end: creep(0.42), lead: 0, creep: 7, startedAt: 200)
+    #expect(snapped.fill(at: 200) == 0.42)
+    #expect(snapped.fill(at: 201) > 0.42)
+    #expect(abs(snapped.fill(at: 207) - creep(0.42)) < 1e-6)
+
+    let finishing = PageLoadingFillTrack.finishing(from: 0.4, duration: 0.14, startedAt: 300)
+    #expect(finishing.fill(at: 300) == 0.4)
+    let midFinish = finishing.fill(at: 300.05)
+    #expect(midFinish > 0.4 && midFinish < 1)
+    #expect(finishing.fill(at: 300.14) == 1)
   }
 }

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
-import { dismissToast, holdToast, showToast, TOAST_ACTION_DURATION_MS, TOAST_DURATION_MS, TOAST_RELEASE_MS, toastDuration, updateToast, useToasts } from "./store.ts";
+import { watchShareFailures } from "../sync/shareFailures.ts";
+import { dismissToast, holdToast, noteToastHostSettings, noteToastHostVisible, showToast, TOAST_ACTION_DURATION_MS, TOAST_DURATION_MS, TOAST_RELEASE_MS, toastDuration, updateToast, useToasts } from "./store.ts";
 
 test("the same message shown again keeps the toast and only extends its time, as Compose's ToastCenter does", () => {
   mock.timers.enable({ apis: ["setTimeout"] });
@@ -129,6 +130,61 @@ test("updateToast updates matching or timed-out toasts with new stage, and never
     assert.equal(updateToast(firstSendId, { key: "send-tab:4", stage: "queued", title: "Queued for Mac", icon: "sent" }), false);
     assert.equal(useToasts.getState().toast, null);
   } finally {
+    dismissToast();
+    mock.timers.reset();
+  }
+});
+
+test("share failures wait for a mounted toast host and a fully dismissed Settings sheet", async () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  const notice = { id: "share", device: "MacBook Pro", reason: "expired" } as const;
+  const acknowledged: string[] = [];
+  let requests = 0;
+  const watcher = watchShareFailures({
+    nextShareFailure: async () => {
+      requests++;
+      return acknowledged.length ? null : notice;
+    },
+    acknowledgeShareFailure: async ({ id }) => { acknowledged.push(id); },
+  }, () => true);
+  try {
+    mock.timers.tick(TOAST_DURATION_MS);
+    assert.equal(requests, 0);
+    assert.deepEqual(acknowledged, []);
+
+    noteToastHostVisible(true);
+    noteToastHostSettings("appear", 1);
+    await Promise.resolve();
+    mock.timers.tick(TOAST_DURATION_MS);
+    assert.equal(useToasts.getState().toast, null);
+    assert.deepEqual(acknowledged, []);
+
+    noteToastHostSettings("dismiss", 1);
+    await Promise.resolve();
+    assert.equal(useToasts.getState().toast?.key, "share-failure-share-expired");
+    noteToastHostVisible(false);
+    mock.timers.tick(TOAST_DURATION_MS);
+    assert.equal(useToasts.getState().toast, null);
+    assert.deepEqual(acknowledged, []);
+
+    noteToastHostVisible(true);
+    await Promise.resolve();
+    assert.equal(useToasts.getState().toast?.key, "share-failure-share-expired");
+    noteToastHostSettings("appear", 2);
+    noteToastHostSettings("dismiss", 1);
+    mock.timers.tick(TOAST_DURATION_MS);
+    assert.equal(useToasts.getState().toast, null);
+    assert.deepEqual(acknowledged, []);
+
+    noteToastHostSettings("dismiss", 2);
+    await Promise.resolve();
+    assert.equal(useToasts.getState().toast?.key, "share-failure-share-expired");
+    mock.timers.tick(TOAST_DURATION_MS);
+    assert.deepEqual(acknowledged, [notice.id]);
+  } finally {
+    watcher.stop();
+    noteToastHostVisible(false);
+    noteToastHostSettings("dismiss", 2);
     dismissToast();
     mock.timers.reset();
   }

@@ -126,6 +126,7 @@ class SyncEngine(
             host.chainSeen = chainSeen
             script = ScriptEngine(assets, listOf(SharedScript.SYNC))
             host.register(script)
+            script.register("now") { now().toString() }
         } catch (error: Throwable) {
             release(deviceId, token)
             throw error
@@ -193,7 +194,6 @@ class SyncEngine(
         load()
         val input = CycleInput(
             name = local.deviceName,
-            now = now().toDouble(),
             retiring = retiring,
             drivePayloadBytes = if (host.vault.storage is GoogleDriveSyncStorage) GoogleDriveClient.MAX_MEDIA_BYTES - 4096 else null,
             tabs = local.tabs?.map { CycleInput.Tab(it.url, it.title, it.lastActive.toDouble(), it.profileSyncId) },
@@ -407,7 +407,6 @@ private data class Saved(val saved: Boolean, val refused: Boolean? = null)
 @Serializable
 private data class CycleInput(
     val name: String,
-    val now: Double,
     val retiring: Boolean,
     val drivePayloadBytes: Int? = null,
     val tabs: List<Tab>?,

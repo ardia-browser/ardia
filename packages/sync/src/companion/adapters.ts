@@ -188,8 +188,8 @@ export function sendsAdapter(ctx: SendContext): Adapter {
         const record = remote(s.key);
         if (record === null) gone.add(s.key);
         else if (sendExpired(s.key, s.value, now)) {
-          if (record === undefined || queued(s.key)) gone.add(s.key);
-          else tombstones.add(s.key);
+          if (record === undefined) gone.add(s.key);
+          else if (!queued(s.key)) tombstones.add(s.key);
         } else values.set(s.key, s.value);
       }
       for (const a of ctx.acks()) {

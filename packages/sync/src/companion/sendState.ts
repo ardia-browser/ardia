@@ -17,7 +17,7 @@ function recordPublished(state: ScopeState | undefined, key: string): boolean {
   return true;
 }
 
-export function companionSendPublished(input: { key: string }): { published: boolean; state: SendState } {
+export function companionSendPublished(input: { key: string; profile?: string }): { published: boolean; state: SendState } {
   const c = loaded();
   const key = `send:${input.key}`;
   const queued = c.sends.find((s) => s.key === key);
@@ -37,5 +37,15 @@ export function companionSendPublished(input: { key: string }): { published: boo
   }
   const scopes = Object.values(c.scopes);
   if (scopes.some((state) => recordPublished(state, key))) return { published: true, state: "published" };
-  return { published: false, state: scopes.some((state) => state.records[key]) ? "queued" : "missing" };
+  if (scopes.some((state) => state.records[key])) return { published: false, state: "queued" };
+  const app = c.scopes[APP];
+  if (!c.pulled[APP] || !app?.joined || !pullSettled(app)) return { published: false, state: "queued" };
+  const profiles = liveProfiles(app);
+  for (const profile of input.profile ? [input.profile] : profiles.keys()) {
+    if (!profiles.has(profile)) continue;
+    const scope = `p:${profile}`;
+    const state = c.scopes[scope];
+    if (!c.pulled[scope] || !state?.joined || !pullSettled(state)) return { published: false, state: "queued" };
+  }
+  return { published: false, state: "missing" };
 }

@@ -119,7 +119,7 @@ function profileOf(profiles: Set<string>, fallback: string | null, p: string | n
 
 export async function runCompanionCycle(input: CycleInput): Promise<CycleOutput> {
   const c = loaded();
-  const now = () => input.now ?? Date.now();
+  const now = () => input.now ?? Number(host().now?.() ?? Date.now());
   const empty = { received: [], historyRemoved: removalsOf(c), visitsDue: dueOf(c), published: 0, changed: 0, pending: 0 };
   const status = host().chainStatus() as ChainStatus;
   if (status !== "ok") return { status, ...empty, saved: save(false) };

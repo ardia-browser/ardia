@@ -914,7 +914,7 @@ __define("packages/sync/src/compaction.ts", function (exports, __require) {
 const { covered } = __require("packages/sync/src/applied.ts");
 const { own } = __require("packages/sync/src/scopeState.ts");
 
-const DEFAULTS                                                                                                                                                                                    = {
+const DEFAULTS                                                                                                                                                                                                           = {
   expired: () => false,
   tombstoneTTL: 45 * 86_400_000,
   compactAfterFiles: 40,
@@ -1533,7 +1533,7 @@ function utf8Size(text        )         {
   return bytes;
 }
 
-function discardExpiredOutgoing(state            , expired                                                 , now        ) {
+function discardExpiredUnsent(state            , expired                                                 , now        ) {
   const keep = (op                        ) => {
     if (!expired(op.k, op.v, now)) return true;
     if (own(state.records, op.k)?.h === op.h) {
@@ -1543,12 +1543,11 @@ function discardExpiredOutgoing(state            , expired                      
     return false;
   };
   state.outbox = state.outbox.filter(keep);
-  for (const file of state.journal ?? []) file.ops = file.ops.filter(keep);
 }
 
 function queueOutgoing(state            , device        , now        , options              ) {
   const { maxPayloadBytes, expiresBeforeWrite } = options;
-  if (expiresBeforeWrite) discardExpiredOutgoing(state, expiresBeforeWrite, now);
+  if (expiresBeforeWrite) discardExpiredUnsent(state, expiresBeforeWrite, now);
   if (!state.outbox.length) return 0;
   if (maxPayloadBytes === undefined) {
     appendOutgoing(state, device, now, state.outbox, false);
@@ -1601,6 +1600,7 @@ const { emptyScope } = __require("packages/sync/src/scopeState.ts");
                                                                                 
 
                     
+                 
                         
                                                  
                                                 
@@ -1902,7 +1902,7 @@ function profileOf(profiles             , fallback               , p            
 
 async function runCompanionCycle(input            )                       {
   const c = loaded();
-  const now = () => input.now ?? Date.now();
+  const now = () => input.now ?? Number(host().now?.() ?? Date.now());
   const empty = { received: [], historyRemoved: removalsOf(c), visitsDue: dueOf(c), published: 0, changed: 0, pending: 0 };
   const status = host().chainStatus()               ;
   if (status !== "ok") return { status, ...empty, saved: save(false) };
@@ -2372,8 +2372,8 @@ function sendsAdapter(ctx             )          {
         const record = remote(s.key);
         if (record === null) gone.add(s.key);
         else if (sendExpired(s.key, s.value, now)) {
-          if (record === undefined || queued(s.key)) gone.add(s.key);
-          else tombstones.add(s.key);
+          if (record === undefined) gone.add(s.key);
+          else if (!queued(s.key)) tombstones.add(s.key);
         } else values.set(s.key, s.value);
       }
       for (const a of ctx.acks()) {
@@ -3219,7 +3219,7 @@ function recordPublished(state                        , key        )          {
   return true;
 }
 
-function companionSendPublished(input                 )                                           {
+function companionSendPublished(input                                   )                                           {
   const c = loaded();
   const key = `send:${input.key}`;
   const queued = c.sends.find((s) => s.key === key);
@@ -3239,7 +3239,17 @@ function companionSendPublished(input                 )                         
   }
   const scopes = Object.values(c.scopes);
   if (scopes.some((state) => recordPublished(state, key))) return { published: true, state: "published" };
-  return { published: false, state: scopes.some((state) => state.records[key]) ? "queued" : "missing" };
+  if (scopes.some((state) => state.records[key])) return { published: false, state: "queued" };
+  const app = c.scopes[APP];
+  if (!c.pulled[APP] || !app?.joined || !pullSettled(app)) return { published: false, state: "queued" };
+  const profiles = liveProfiles(app);
+  for (const profile of input.profile ? [input.profile] : profiles.keys()) {
+    if (!profiles.has(profile)) continue;
+    const scope = `p:${profile}`;
+    const state = c.scopes[scope];
+    if (!c.pulled[scope] || !state?.joined || !pullSettled(state)) return { published: false, state: "queued" };
+  }
+  return { published: false, state: "missing" };
 }
 
 });

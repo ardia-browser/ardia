@@ -882,10 +882,10 @@ public final class SyncService {
     return true
   }
 
-  public func sendState(key: UUID) async -> String? {
+  public func sendState(key: UUID, profileSyncId: String? = nil) async -> String? {
     guard !isDemo else { return "published" }
     guard let engine else { return nil }
-    return try? await engine.sendState(key: key)
+    return try? await engine.sendState(key: key, profileSyncId: profileSyncId)
   }
 
   @discardableResult

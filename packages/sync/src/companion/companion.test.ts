@@ -171,6 +171,7 @@ class Phone {
   }
   host(): Host {
     return {
+      now: () => String(this.folder.now),
       chainStatus: () => (this.folder.chain ? "ok" : "missing"),
       read: (scope, known) => JSON.stringify(this.folder.listing(scope, JSON.parse(known) as string[])),
       write: (scope, payload) => {
@@ -626,6 +627,68 @@ test("a send to a device that stays offline is dropped after 7 days", async () =
   assert.equal(phone.state().sends.length, 0);
   await mac.sync();
   assert.equal(mac.scopes[s1]!.records["send:44444444-4444-4444-8444-444444444444"]!.v, null);
+});
+
+test("a newly staged share expires when its deadline passes before the batch is assigned", async () => {
+  const { folder, phone } = await joined();
+  await phone.cycle();
+  const key = "expires-in-cycle";
+  assert.equal(companionSend({ profile: P1, key, u: "https://late.example/", t: "Late", to: MAC, at: folder.now }).saved, true);
+  const deadline = folder.now + 7 * DAY;
+  folder.now = deadline - 1;
+  const baseHost = phone.host();
+  (globalThis as { __host?: Host }).__host = {
+    ...baseHost,
+    now: () => {
+      if (loaded().scopes[s1]?.outbox.some((op) => op.k === `send:${key}`)) folder.now = deadline + 1999;
+      return String(folder.now);
+    },
+  };
+
+  await runCompanionCycle({ name: phone.name });
+  assert.equal(folder.now, deadline + 1999);
+  assert.equal(folder.logs(PHONE).some((file) => file.ops.some((op) => op.k === `send:${key}`)), false);
+  assert.equal(companionSendPublished({ key, profile: P1 }).state, "missing");
+});
+
+test("a share written before a crash replays the same batch after the deadline", async () => {
+  const { folder, mac, phone } = await joined();
+  await phone.cycle();
+  const key = "crashed-share";
+  const sendKey = `send:${key}`;
+  assert.equal(companionSend({ profile: P1, key, u: "https://delivered.example/", t: "Delivered", to: MAC, at: folder.now }).saved, true);
+  folder.now += 7 * DAY - 1;
+  const baseHost = phone.host();
+  (globalThis as { __host?: Host }).__host = {
+    ...baseHost,
+    write: (scope, payload) => {
+      const id = baseHost.write(scope, payload);
+      if (scope === s1 && (JSON.parse(payload) as LogFile).ops.some((op) => op.k === sendKey)) throw new Error("crashed after the move");
+      return id;
+    },
+  };
+  await assert.rejects(runCompanionCycle({ name: phone.name }), /crashed after the move/);
+  const batch = phone.journal[s1]?.find((file) => file.ops.some((op) => op.k === sendKey));
+  assert.ok(batch);
+  const raw = JSON.stringify(batch);
+  assert.ok([...folder.scope(s1).values()].some((entry) => entry.payload === raw));
+
+  await mac.sync([s1]);
+  assert.ok(mac.store[s1]?.has(sendKey));
+  mac.remove(s1, sendKey);
+  await mac.sync([s1]);
+
+  folder.now += 2000;
+  phone.launch();
+  await phone.cycle();
+  const attempts = [...folder.scope(s1).values()].map((entry) => entry.payload).filter((payload) => {
+    const file = JSON.parse(payload) as LogFile;
+    return file.device === batch.device && file.seq === batch.seq;
+  });
+  assert.deepEqual(attempts, [raw, raw]);
+  assert.equal(companionSendPublished({ key, profile: P1 }).state, "published");
+  await mac.sync([s1]);
+  assert.equal(mac.store[s1]?.has(sendKey), false);
 });
 
 for (const when of ["before", "after"] as const) {
@@ -1687,7 +1750,7 @@ test("a phone visit within a millisecond of a remote record's newest visit isn't
   assert.ok(!out.visitsDue.includes(url), "the remote visit a millisecond away already covers it");
 });
 
-test("a share accepted on day six never publishes from the queue or journal after day seven", async () => {
+test("expiry removes an unsent share and preserves a batch assigned before a failed write", async () => {
   const { folder, mac, phone } = await joined();
   const at = folder.now;
   const ids = ["journaled-share", "queued-share"];
@@ -1715,11 +1778,11 @@ test("a share accepted on day six never publishes from the queue or journal afte
   await phone.cycle();
   await mac.sync([s1]);
   assert.equal(phone.state().sends.length, 0);
-  for (const key of ids) {
-    assert.equal(companionSendPublished({ key }).state, "missing");
-    assert.ok(!mac.store[s1]?.has(`send:${key}`));
-    assert.ok(!folder.logs(PHONE).some((file) => file.ops.some((op) => op.k === `send:${key}` && op.v !== null)));
-  }
+  assert.equal(companionSendPublished({ key: ids[0]! }).state, "published");
+  assert.equal(companionSendPublished({ key: ids[1]! }).state, "missing");
+  assert.ok(ids.every((key) => !mac.store[s1]?.has(`send:${key}`)));
+  const shares = folder.logs(PHONE).flatMap((file) => file.ops).filter((op) => op.k.startsWith("send:") && op.v !== null);
+  assert.deepEqual(shares.map((op) => op.k), ["send:journaled-share"]);
 });
 
 test("a fresh companion resubmits a missing share once with its original key", async () => {
@@ -1813,6 +1876,41 @@ test("companionSendPublished keeps a send queued while app files are still downl
   nextFolder.now += 1000;
   await phone.cycle();
   assert.deepEqual(companionSendPublished({ key: "send-pending-app" }), { published: true, state: "published" });
+});
+
+test("a fresh phone waits for the destination Space before recovering an acknowledged share", async () => {
+  const { folder, mac, phone } = await joined();
+  await phone.cycle();
+  const key = "acknowledged-outbox-share";
+  assert.equal(companionSend({ profile: P1, key, u: "https://delivered.example/", t: "Delivered", to: MAC, at: folder.now }).saved, true);
+  await phone.cycle();
+  await mac.sync([s1]);
+  assert.ok(mac.store[s1]?.has(`send:${key}`));
+  mac.remove(s1, `send:${key}`);
+  await mac.sync([s1]);
+
+  const fresh = new Phone(folder, "fresh00000000000000000000").launch();
+  assert.equal(companionSendPublished({ key, profile: P1 }).state, "queued");
+  const baseHost = fresh.host();
+  (globalThis as { __host?: Host }).__host = {
+    ...baseHost,
+    read: (scope, known) => {
+      const listing = JSON.parse(baseHost.read(scope, known)) as Listing;
+      if (scope === s1) {
+        listing.pending = listing.files.map((file) => file.id);
+        listing.files = [];
+      }
+      return JSON.stringify(listing);
+    },
+  };
+  const downloading = await runCompanionCycle({ name: fresh.name });
+  assert.ok(downloading.pending > 0);
+  assert.equal(companionSendPublished({ key, profile: P1 }).state, "queued");
+  assert.equal(companionSendPublished({ key }).state, "queued");
+
+  await fresh.cycle();
+  assert.equal(companionSendPublished({ key, profile: P1 }).state, "published");
+  assert.equal(folder.logs(fresh.id).some((file) => file.ops.some((op) => op.k === `send:${key}`)), false);
 });
 
 test("companionSendPublished reports oversized sends skipped by the Drive payload limit", async () => {

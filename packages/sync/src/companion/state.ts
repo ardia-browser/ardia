@@ -6,6 +6,7 @@ import { emptyScope, type LogFile, type ScopeState } from "../scopeState.ts";
 import type { Ack, BookmarkOp, PendingLogin, PendingSend } from "./adapters.ts";
 
 export type Host = {
+  now?(): string;
   chainStatus(): string;
   read(scope: string, knownJSON: string): string;
   write(scope: string, payload: string): string;

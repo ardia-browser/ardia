@@ -235,6 +235,49 @@ import Testing
     #expect((sends.values.first as? [String: Any])?["t"] as? String == "Restored")
   }
 
+  @Test func aFreshEngineWaitsForAnAcknowledgedShareWhileTheSpaceDownloads() async throws {
+    let sandbox = try Sandbox()
+    defer { sandbox.remove() }
+    let entropy = RecoveryPhrase.generateEntropy()
+    let mac = try await seededMac(sandbox, entropy: entropy)
+    let key = UUID()
+    let record = "send:\(key.uuidString.lowercased())"
+    try await mac.put(Self.scope, record, #"{"u":"https://delivered.example/","t":"Delivered","to":"\#(mac.device)","from":"previous-phone","at":\#(Int(Date.now.millisecondsSince1970))}"#)
+    try await mac.sync([Self.scope])
+    try await mac.delete(Self.scope, record)
+    try await mac.sync([Self.scope])
+
+    let scope = mac.scopeFolder(Self.scope)
+    let staged = try sandbox.contents(scope).filter { $0.hasSuffix(".nns") }.map { name in
+      let file = scope.appendingPathComponent(name)
+      let holding = sandbox.root.appendingPathComponent(name)
+      let placeholder = scope.appendingPathComponent(".\(name).icloud")
+      try FileManager.default.moveItem(at: file, to: holding)
+      try Data().write(to: placeholder)
+      return (file, holding, placeholder)
+    }
+    try #require(!staged.isEmpty)
+    let source = FakeSource()
+    let service = service(sandbox, source: source)
+    let phrase = RecoveryPhrase.words(for: entropy).joined(separator: " ")
+    try #require(await service.connect(phrase: phrase, folder: sandbox.root) == .connected)
+    await service.syncNow()
+    #expect(service.snapshot.defaultProfile?.syncId == Self.profile)
+    #expect(service.pendingDownloads == staged.count)
+    #expect(await service.sendState(key: key, profileSyncId: Self.profile) == "queued")
+
+    for (file, holding, placeholder) in staged {
+      try FileManager.default.removeItem(at: placeholder)
+      try FileManager.default.moveItem(at: holding, to: file)
+    }
+    await service.syncNow()
+    #expect(service.pendingDownloads == 0)
+    #expect(await service.sendState(key: key, profileSyncId: Self.profile) == "published")
+    let device = try #require(service.snapshot.devices.first { $0.isCurrent })
+    #expect(!mac.logs(Self.scope, device: device.id).contains { $0.json.contains(record) })
+    await service.stopSyncing()
+  }
+
   @Test func damagedAndHalfWrittenFilesAreNotApplied() async throws {
     let sandbox = try Sandbox()
     defer { sandbox.remove() }

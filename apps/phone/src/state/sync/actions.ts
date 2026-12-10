@@ -1,6 +1,6 @@
 import { AppState, Platform } from "react-native";
 import { createConnectSession } from "./connectSession";
-import { useBoot } from "../app/bootState";
+import { watchShareFailures } from "./shareFailures";
 import { haptics } from "../app/haptics";
 import { isDemoSession } from "../app/launchFlags";
 import { sync, type ConnectResult, type PhraseCheck, type SyncedDevice } from "../../platform/sync";
@@ -22,7 +22,7 @@ import { tabForRemote } from "../tabs/pinnedTabs";
 import { isSyncableUrl, type BrowserTab } from "../tabs/tabModels";
 import { findTab, selectedTab } from "../tabs/tabsState";
 import { moveTargets } from "../tabs/spaces";
-import { showToast, TOAST_LONG_DURATION_MS, updateToast, useToasts } from "../toasts/store";
+import { showToast, TOAST_LONG_DURATION_MS, updateToast } from "../toasts/store";
 import { isPinnedOnMac, pinsOnTheirWay } from "./spaces";
 import { applyInboxHistoryRemovals, noteLocalChange, notePinSent, pickSpace, selectedProfile, selectedProfileId, startSyncSources, syncData, useSync } from "./store";
 import { copy } from "../../lib/platformCopy";
@@ -31,7 +31,6 @@ import {
   CONNECTED_TOAST,
   couldNotSendDetail,
   couldNotSendToast,
-  shareFailureDetail,
   createSendDedupe,
   createSendKey,
   pinAnnouncement,
@@ -104,51 +103,10 @@ export async function applyInbox(): Promise<number> {
   return total;
 }
 
-function watchShareFailures() {
-  if (Platform.OS !== "ios") return;
-  let loading = false;
-  let showing: { toastId: number; notice: NonNullable<Awaited<ReturnType<typeof sync.nextShareFailure>>> } | undefined;
-
-  async function showNext() {
-    if (loading || !useBoot.getState().ready || useToasts.getState().toast || AppState.currentState !== "active") return;
-    loading = true;
-    try {
-      const notice = await sync.nextShareFailure();
-      if (!notice || !useBoot.getState().ready || useToasts.getState().toast || AppState.currentState !== "active") return;
-      const toastId = showToast({
-        key: `share-failure-${notice.id}-${notice.reason}`,
-        title: couldNotSendToast(notice.device),
-        detail: shareFailureDetail(notice.reason),
-        icon: "warning",
-      });
-      showing = { toastId, notice };
-    } catch {} finally {
-      loading = false;
-    }
-  }
-
-  useToasts.subscribe((state, before) => {
-    if (state.toast?.id === before.toast?.id) return;
-    const previous = showing;
-    showing = undefined;
-    if (state.toast || AppState.currentState !== "active") return;
-    if (previous && previous.toastId === before.toast?.id) {
-      void sync.acknowledgeShareFailure(previous.notice).then(showNext, () => {});
-    } else void showNext();
-  });
-  AppState.addEventListener("change", (state) => {
-    if (state === "active") void showNext();
-    else showing = undefined;
-  });
-  useBoot.subscribe((state, before) => {
-    if (state.ready && !before.ready) void showNext();
-  });
-  void showNext();
-  return () => void showNext();
-}
-
 export function startSync() {
-  const shareFailuresChanged = watchShareFailures();
+  const shareFailures = Platform.OS === "ios" ? watchShareFailures(sync, () => AppState.currentState === "active") : undefined;
+  const shareFailuresChanged = shareFailures?.refresh;
+  if (shareFailuresChanged) AppState.addEventListener("change", shareFailuresChanged);
   startSyncSources(() => void applyInbox(), shareFailuresChanged);
   const initialTabs = useTabs.getState();
   let { listing } = initialTabs;

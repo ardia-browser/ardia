@@ -138,6 +138,7 @@ class PageView(context: Context, appContext: AppContext) : ExpoView(context, app
         private set
 
     private val gestures = PageGestures(this, host).apply {
+        onSystemBackStripYielded = { if (page?.isPrivate == false) onPageEvent(mapOf("name" to "systemBackStripYielded")) }
         onSwipedPastHistory = { direction -> onPageEvent(mapOf("name" to "swipedPastHistory", "direction" to if (direction == SwipeDirection.Back) "back" else "forward")) }
     }
 

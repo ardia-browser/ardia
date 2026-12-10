@@ -699,23 +699,6 @@ pub const PHRASES: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "tabs.keepTopAppsRunning",
-        &[
-            "top apps",
-            "pinned tiles",
-            "favorites",
-            "essentials",
-            "cmd w",
-            "close",
-            "unload",
-            "keep loaded",
-            "keep running",
-            "background",
-            "arc",
-            "notifications still arrive",
-        ],
-    ),
-    (
         "tabs.closedTopAppTiles",
         &[
             "pinned tiles",

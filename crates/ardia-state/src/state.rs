@@ -673,30 +673,8 @@ impl BrowserState {
             .is_some_and(|t| t.is_pinned() || crate::groups::in_pinned_group(&self.groups, tab))
     }
 
-    pub fn kept_with_top_app(&self, tab: &TabId) -> bool {
-        if !self.in_pinned_container(tab.as_str()) {
-            return false;
-        }
-        let is_tile = |id: &TabId| {
-            self.tabs
-                .get(id)
-                .is_some_and(|t| t.pin.as_ref().is_some_and(TabPin::is_tile))
-        };
-        if is_tile(tab) {
-            return true;
-        }
-        self.split_of(tab.as_str()).is_some_and(|split| {
-            split
-                .tab_ids()
-                .iter()
-                .any(|p| self.in_pinned_container(p.as_str()) && is_tile(p))
-        })
-    }
-
-    pub(crate) fn ignored_on_close(&self, tab: &Tab, keep_top_apps: bool) -> bool {
-        tab.is_unloaded()
-            || self.hidden_empty_card(tab)
-            || (keep_top_apps && self.kept_with_top_app(&tab.id))
+    pub(crate) fn ignored_on_close(&self, tab: &Tab) -> bool {
+        tab.is_unloaded() || self.hidden_empty_card(tab)
     }
 
     fn closing_closes_window(&self, tab: &TabId) -> bool {
@@ -706,13 +684,12 @@ impl BrowserState {
         let Some(w) = self.window(listed.window_id.as_str()) else {
             return false;
         };
-        let keep = self.settings.keep_top_apps_running;
         listed.profile_id == w.profile_id
             && !self.in_pinned_container(tab.as_str())
             && self
                 .view_tabs(w.id.as_str(), None)
                 .iter()
-                .all(|t| t.id == *tab || self.ignored_on_close(t, keep))
+                .all(|t| t.id == *tab || self.ignored_on_close(t))
     }
 
     pub(crate) fn profile_shown_after_closing(
@@ -724,7 +701,6 @@ impl BrowserState {
         if w.kind != WindowKind::Main {
             return None;
         }
-        let keep = self.settings.keep_top_apps_running;
         let other_profile = |t: &Tab| {
             !closing(&t.id)
                 && t.window_id == w.id
@@ -739,9 +715,6 @@ impl BrowserState {
                 && !t.is_unloaded()
                 && !self.hidden_empty_card(t)
                 && !(t.page.is_asleep() && self.in_pinned_container(t.id.as_str()))
-                && (!(keep && self.kept_with_top_app(&t.id))
-                    || t.page.has_page()
-                    || matches!(t.page.kind, PageKind::Frozen { .. }))
         };
         let landing = |t: &Tab| {
             (

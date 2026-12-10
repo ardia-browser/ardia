@@ -9,7 +9,7 @@ use ardia_state::unread::{tab_unread, title_without_unread};
 use ardia_theme::layout::sidebar;
 use gpui::{
     AnyElement, ElementId, FontWeight, IntoElement, MouseButton, MouseDownEvent, ParentElement,
-    Pixels, SharedString, Styled, div, prelude::*,
+    Pixels, SharedString, div, prelude::*,
 };
 
 use crate::msg::{MenuTarget, Msg, RenameTarget};
@@ -968,10 +968,8 @@ fn keyed_row_wrapper(
     let ghosts = (key == &tab.id && drops.first_row() == Some(&tab.id))
         .then(|| list_motion::ghosts_under(c.window.id.as_str(), &tab.id))
         .flatten();
-    let emerging = !drag::active(c) && list_motion::emerging(c.window.id.as_str(), key);
     div()
         .id(row_id("tabwrap", key.as_str()))
-        .when(emerging, emerge_clip)
         .flex_none()
         .flex()
         .flex_col()
@@ -2124,30 +2122,18 @@ impl gpui::Element for HeldAtFloor {
 
 pub fn sliding_new_tab_row(c: &Chrome) -> AnyElement {
     let window = c.window.id.as_str();
-    let key = TabId::from(NEW_TAB_ROW_KEY);
-    let slide = HeldAtFloor {
+    HeldAtFloor {
         page: format!("{window}:{}", c.window.profile_id),
         child: list_motion::sliding(
             window,
-            &key,
+            &TabId::from(NEW_TAB_ROW_KEY),
             c.window.profile_id.as_str(),
             !crate::sidebar::pager::paging(window),
             new_tab_row(c, true),
         )
         .into_any_element(),
     }
-    .into_any_element();
-    if drag::active(c) || !list_motion::emerging(window, &key) {
-        return slide;
-    }
-    emerge_clip(div().flex_none().flex().flex_col())
-        .child(slide)
-        .into_any_element()
-}
-
-pub fn emerge_clip<E: Styled>(this: E) -> E {
-    let gap = px(sidebar::row_gap());
-    this.mt(-gap).pt(gap).overflow_hidden()
+    .into_any_element()
 }
 
 pub const NEW_TAB_ROW_KEY: &str = "~new-tab-row";

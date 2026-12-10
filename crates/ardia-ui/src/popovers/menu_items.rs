@@ -1093,7 +1093,7 @@ pub fn tab_menu_full(
     let unread = unread_entries(state, tab, extras.page_unread);
     let mut last = vec![customize(state, tab, f.housed, unread)];
     if f.housed && f.tile && !ardia_state::pin_share::open_pages(state, &tab.id).is_empty() {
-        let close_tab_unloads = f.active && !state.settings.keep_top_apps_running;
+        let close_tab_unloads = f.active;
         last.push(
             MenuItem::new("unloadTopApp", "Unload")
                 .icon(Icon::Moon)

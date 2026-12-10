@@ -474,7 +474,7 @@ Status: **Win** exists in the shipping Windows engine (`host.cc` `Host::Call`, `
 | `find` / `stopFinding` | `text, forward` | `{ok}` | `Find`, `StopFinding` | Win |
 | `zoomStep` | `direction` | `{ok}` | `ZoomStep` | Win |
 | `executeJavaScript` | `code` | `{ok}` | `ExecuteJavaScript` (main frame) | Win |
-| `evaluate` | `code` | `{result}`: the value as JSON text (a JSON-encoded string: `"42"`, `"\"hi\""`), or `null` for no value, an exception or a result over the engine's size limit | `evaluate_js` | Win |
+| `evaluate` | `code` | `{result}`: the JSON text `code` hands to `post('result', json)` (`"null"` for a post that isn't text), run in the main frame's main world and awaited through DevTools `Runtime.evaluate` (a JSON-encoded string: `"42"`, `"\"hi\""`); `null` when the main frame isn't live, DevTools can't attach, the tab goes away, the code throws synchronously before it posts, or the text is over 4 MiB; code that never posts gets no reply until its page's context goes away | `evaluate_js` | Win, Linux |
 | `navigationEntries` | | `{entries}` | `navigation_entries` | Win |
 | `getSecurityInfo` | | `SecurityInfo` | `security_info` | Win |
 | `showDevTools` | `panel?` | `{ok}` | `ShowDevTools`, `ShowDevToolsPanel` | Win |
@@ -510,9 +510,10 @@ answers `{"ok": true}` on desktop; the Mac answers `null` for most of them.
 
 | Op | Verb | Payload (beyond `op`) | Reply | Serves |
 |---|---|---|---|---|
-| every `EngineQuery` (`chromiumVersion`, `keepAliveState`, `pictureInPictureCloses`, `videoUpscalingState`, `desktopCaptureAudio`, `pagesPickDisplayMedia`, `isTracing`, `testExternalLaunches`, `testChooserEvents`) | `engine.op` | none | the value | `query` |
-| every `GlobalCommand` (`resolvePermission`, `resolveExtensionInstall`, `resolveExternalApp`, `selectDevice`, `deviceChooserAction`, `startCasting`, `stopCasting`, `closeCastDialog`, `terminateCastRoute`, `allowDesktopCapture`, `setPagesPickDisplayMedia`, `setAutoPictureInPicture`, `setPictureInPictureClosePausesVideo`, `setVideoUpscaling`, `setVideoUpscalingTestConditions`, `reservedShortcutsChanged`, `resolveCloseWithDownloads`, `askBeforeTerminating`, `answerTerminate`) | `engine.op` | the command's fields (`tab` as a key) | `{ok}` | `global` and its 13 `resolve_*`/cast/capture/terminate wrappers |
+| every `EngineQuery` (`chromiumVersion`, `keepAliveState`, `pictureInPictureCloses`, `videoUpscalingState`, `desktopCaptureAudio`, `pagesPickDisplayMedia`, `nativeDisplayPicker`, `isTracing`, `testExternalLaunches`, `testChooserEvents`) | `engine.op` | none | the value | `query` |
+| every `GlobalCommand` (`resolvePermission`, `resolveExtensionInstall`, `resolveExternalApp`, `selectDevice`, `deviceChooserAction`, `startCasting`, `stopCasting`, `closeCastDialog`, `terminateCastRoute`, `allowDesktopCapture`, `closeNativeDisplaySource`, `setPagesPickDisplayMedia`, `setAutoPictureInPicture`, `setPictureInPictureClosePausesVideo`, `setVideoUpscaling`, `setVideoUpscalingTestConditions`, `reservedShortcutsChanged`, `resolveCloseWithDownloads`, `askBeforeTerminating`, `answerTerminate`) | `engine.op` | the command's fields (`tab` as a key) | `{ok}` | `global` and its 13 `resolve_*`/cast/capture/terminate wrappers |
 | `setPageScript` | `engine.op` | `script` (string or null) | `{ok}` | `set_page_script` |
+| `pickNativeDisplaySource` | `engine.op` | `window` | `{source}`: the `DesktopMediaID` of what was picked in macOS's own picker (`screen:<session>:0:s` or `window:<session>:0:s`), `null` when cancelled; Mac only | `pick_native_display_source` |
 | `beginTracing` / `endTracing` | `engine.op` | `keep` | `{started}` / `{path}` | `begin_tracing`, `end_tracing` |
 | `holdTabsForCli` | `engine.op` | `holds` | `CliHoldsKept` | `hold_tabs_for_cli` |
 | every `ProfileCommand` (`release`, `setFlag`, `unloadComponentExtension`, `warmSpareRenderer`, `holdNavigationsUntilRulesetsOf`, `releaseNavigationHold`, `releaseNavigationHoldReady`, `watchCastRoutes`) | `profile.op` | the command's fields | `{ok}` | `profile_command` |

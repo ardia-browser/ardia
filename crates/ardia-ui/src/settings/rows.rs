@@ -159,6 +159,7 @@ pub enum Custom {
     SyncSection,
     SyncSectionPart,
     InterfaceSize,
+    SidebarTextSize,
     DefaultPageZoom,
     ProfileBar,
     ProfileColour,
@@ -559,11 +560,6 @@ const SELECTED_TOP_APP: Options = &[
     ("fill", "Fill only"),
     ("outline", "Outline only"),
 ];
-const SIDEBAR_TEXT_SIZES: Options = &[
-    ("default", "Default"),
-    ("large", "Large"),
-    ("larger", "Larger"),
-];
 const SWITCHER_ORDERS: Cards = &[
     (
         "recent",
@@ -893,9 +889,6 @@ pub const ROWS: &[Row] = &[
     row("tabs.pinnedTabsReopenAtPinnedUrl", Tabs, "Tabs and Top Apps", "Reopen closed pinned tabs at their pinned URL", Toggle("pinnedTabsReopenAtPinnedUrl"))
         .explains("Off, a pinned tab you close comes back on the last page it showed. A pinned tab's Customize menu changes it for that tab.")
         .keys("pinned pinned url home reset reopen closed close cmd w last page last visited remember restore original url top apps arc dia"),
-    row("tabs.keepTopAppsRunning", Tabs, "Tabs and Top Apps", "Keep Top Apps running when closed", Toggle("keepTopAppsRunning"))
-        .explains("⌘W switches away but keeps the page loaded for notifications.")
-        .keys("top apps pinned tiles favorites essentials cmd w close unload keep loaded keep running background arc notifications still arrive"),
     row("tabs.closedTopAppTiles", Tabs, "Tabs and Top Apps", "Draw tiles for closed Top Apps", Toggle("closedTopAppTiles"))
         .explains("Off, Top Apps that aren't open show a faded icon.")
         .keys("pinned tiles favorites top apps tile tiles background closed open unloaded faded contrast"),
@@ -1017,7 +1010,7 @@ pub const ROWS: &[Row] = &[
     row("appearance.defaultPageZoom", Appearance, "Size and text", "Default page zoom", Control::Custom(C::DefaultPageZoom))
         .explains("Sites you zoom yourself keep their own zoom.")
         .keys("page zoom default zoom zoom level web page size page size text size bigger smaller larger accessibility low vision"),
-    row("appearance.sidebarTextSize", Appearance, "Size and text", "Sidebar text size", Popup("sidebarTextSize", SIDEBAR_TEXT_SIZES))
+    row("appearance.sidebarTextSize", Appearance, "Size and text", "Sidebar text size", Control::Custom(C::SidebarTextSize))
         .says("Titles and icons in the sidebar.")
         .keys("bigger text larger text large text text size small text readability readable low vision accessibility a11y tab titles arc")
         .when(When::Sidebar, NEEDS_SIDEBAR),
@@ -1652,7 +1645,7 @@ mod tests {
         );
         assert_eq!(
             pos(Pane::Tabs, "tabs.pinnedTabsReopenAtPinnedUrl") + 1,
-            pos(Pane::Tabs, "tabs.keepTopAppsRunning")
+            pos(Pane::Tabs, "tabs.closedTopAppTiles")
         );
         assert_eq!(
             pos(Pane::Advanced, "advanced.memorySaver") + 1,

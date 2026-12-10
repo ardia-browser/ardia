@@ -873,9 +873,7 @@ impl Tx<'_> {
         } else {
             pages
         };
-        let before = self.keeps_top_apps.replace(false);
         self.close_tabs(&ids, false);
-        self.keeps_top_apps = before;
     }
 
     pub(super) fn forget_pages(&mut self, ids: &[TabId]) {

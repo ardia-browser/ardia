@@ -563,6 +563,23 @@ mod tests {
         false
     }
 
+    const HANG_GUARD: Duration = Duration::from_secs(20);
+
+    fn exit_status(child: &mut Child) -> std::process::ExitStatus {
+        let deadline = Instant::now() + HANG_GUARD;
+        loop {
+            if let Ok(Some(status)) = child.try_wait() {
+                return status;
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("pid {} still runs after {HANG_GUARD:?}", child.id());
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     #[test]
     fn killing_the_tree_ends_every_grandchild_in_its_group() {
         let spawned = run("sleep 30 & sleep 30 & echo ready; wait", None);
@@ -647,14 +664,14 @@ mod tests {
             .expect("every tree has a watchdog");
         drop(lifeline);
         assert!(
-            pid_gone(grandchild),
-            "the watchdog killed the background grandchild after the browser's end of its pipe closed"
+            exit_status(&mut child).success(),
+            "the watchdog exits on its own"
         );
         let (code, signal) = spawned.tree.wait();
         assert_eq!((code, signal), (None, Some(libc::SIGKILL)));
         assert!(
-            child.wait().unwrap().success(),
-            "the watchdog exits on its own"
+            pid_gone(grandchild),
+            "the watchdog killed the background grandchild after the browser's end of its pipe closed"
         );
     }
 
@@ -664,24 +681,40 @@ mod tests {
             if !Path::new(shell).exists() {
                 continue;
             }
-            let group = Command::new("/bin/sh")
-                .arg("-c")
-                .arg("sleep 30 & sleep 30 & wait")
+            let leader = Command::new("sleep")
+                .arg("30")
                 .process_group(0)
                 .spawn()
                 .unwrap();
-            let pgid = group.id() as libc::pid_t;
+            let pgid = leader.id() as libc::pid_t;
+            let mut members = vec![leader];
+            for _ in 0..2 {
+                members.push(
+                    Command::new("sleep")
+                        .arg("30")
+                        .process_group(pgid)
+                        .spawn()
+                        .unwrap(),
+                );
+            }
             let Watchdog {
                 mut child,
                 lifeline,
             } = watchdog_in(shell, pgid).expect("the watchdog starts");
-            std::thread::sleep(Duration::from_millis(50));
             assert!(unsafe { libc::killpg(pgid, 0) } == 0, "{shell}: alive");
             drop(lifeline);
-            let mut group = group;
-            let _ = group.wait();
-            assert!(group_gone(pgid), "{shell}: the group is gone");
-            assert!(child.wait().unwrap().success(), "{shell}: kill parsed");
+            assert!(exit_status(&mut child).success(), "{shell}: kill parsed");
+            for member in &mut members {
+                assert_eq!(
+                    exit_status(member).signal(),
+                    Some(libc::SIGKILL),
+                    "{shell}: the watchdog killed every member of the group"
+                );
+            }
+            assert!(
+                unsafe { libc::killpg(pgid, 0) } != 0,
+                "{shell}: the group is gone"
+            );
         }
         assert!(watchdog_in("/bin/sh", 0).is_none());
         assert!(watchdog_in("/bin/sh", -5).is_none());

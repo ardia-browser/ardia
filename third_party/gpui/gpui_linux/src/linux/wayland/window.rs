@@ -16,8 +16,8 @@ use raw_window_handle as rwh;
 use wayland_backend::client::ObjectId;
 use wayland_client::WEnum;
 use wayland_client::{
-    Connection, Proxy,
-    protocol::{wl_callback, wl_output, wl_seat, wl_surface},
+    Connection, Proxy, QueueHandle,
+    protocol::{wl_callback, wl_compositor, wl_output, wl_seat, wl_surface},
 };
 use wayland_protocols::ext::background_effect::v1::client::ext_background_effect_surface_v1;
 use wayland_protocols::wp::viewporter::client::wp_viewport;
@@ -2374,7 +2374,7 @@ impl PlatformWindow for WaylandWindow {
             },
             |_| {
                 if let Some(steps) = staged_input.take() {
-                    apply_input_region(surface, globals, steps.as_deref());
+                    apply_input_region(surface, &globals.compositor, &globals.qh, steps.as_deref());
                     *applied_input = steps;
                 }
                 native_views.place(scene);
@@ -2940,16 +2940,17 @@ pub(crate) fn catches_page_click(
     })
 }
 
-fn apply_input_region(
+pub(crate) fn apply_input_region(
     surface: &wl_surface::WlSurface,
-    globals: &Globals,
+    compositor: &wl_compositor::WlCompositor,
+    qh: &QueueHandle<WaylandClientStatePtr>,
     steps: Option<&[NativeViewInputStep]>,
 ) {
     let Some(steps) = steps else {
         surface.set_input_region(None);
         return;
     };
-    let region = globals.compositor.create_region(&globals.qh, ());
+    let region = compositor.create_region(qh, ());
     region.add(0, 0, WHOLE_SURFACE, WHOLE_SURFACE);
     for step in steps {
         match *step {

@@ -3232,9 +3232,35 @@ native side offers more than the default.
 
 ## Telemetry
 
+Close All Undo restores regular mode before showing the deck, dismisses search and its cancel-mode marker,
+and closes the archive or Spaces sheet. Move to Space Undo preserves the current Space and Incognito mode;
+it restores the old front card only on the regular side while that card belongs to the current Space.
+Successful Undo actions add `close_all_undone` or `move_to_space_undone` to the existing daily usage counts.
+They count actions, not tabs, and never include tab IDs, URLs, titles, or Space names. They are skipped if
+Incognito was active when Undo was tapped, in demo sessions, or while usage sharing is off. These counts
+answer whether people use each Undo action, so their usefulness can be checked after shipping.
+
+Android page swipe arbitration counts `page_swipes_system_back_yielded` when a sideways drag first crosses
+slop in a system back strip with Swipe to Navigate set to Edges or Anywhere. It reports at most once per
+drag through the existing `PageView.onPageEvent` channel, without coordinates, direction, page IDs or URLs.
+Private pages emit no event. `PageSurface` also excludes private tabs, and `countUsage` skips demo sessions
+before the usage-sharing gate counts anything. The existing daily counter caps it at 1,000,000 and sends it
+only on Android with the next daily `usage_counts`. No native pending count or new bridge is needed.
+Watch whether these yields occur on gesture-navigation phones after #8117; they count observed drags that
+start in a strip. The count is taken before Ardia checks history or whether the page can scroll that way,
+so it includes drags Ardia couldn't have navigated or the page would have kept, and it is not a count of
+swipes the strip took from Ardia. It doesn't show that Android completed a back gesture either, and
+Android can consume the touch before the page sees it, so this is not a count of every system back gesture.
+
 Off until the user chooses, in Settings (Share anonymous usage stats, with What's Sent) or on onboarding's last step. The consent model is the Mac's: nothing is sent, queued or counted while sharing is off, turning it off drops the queue, the day's counts and any request in flight at once, and an install ID is made only the first time sharing is turned on. Unlike the Mac, the phone sends no `daily_active` ping while sharing is off.
 
 The gate is one file, `apps/phone/src/lib/telemetryGate.ts` (`createGate`): every capture, count and send goes through `isSharing()` there, and `state/telemetry/telemetry.ts` makes the app's one instance on the preferences table (`telemetry.sharing`, `telemetry.installId`, `telemetry.daily`, none of which the old iPhone app's import can set). The schema is `lib/telemetrySchema.ts`: every field is a fixed value, an enum, a bounded count or duration, or a version or UUID pattern, and a record that fails it is never queued. The OTLP encoding is shared with the Mac through `packages/core/src/telemetryWire.ts`.
+
+On Android, `accessibility_longpress_actions` counts each enabled, synthesized `GesturePressable` long-press accessibility action before its handler runs. Caller-owned actions, ordinary touch holds and iOS do not increment it. The app registers the counter through `onGestureAccessibilityLongPress`, following the menu counter pattern so the low-level control does not import app state. It uses the same consent gate, skips demo sessions and private browsing, and sends no control labels, coordinates or page details. Settings > What's Sent lists it only on Android.
+
+Android onboarding's shared actions and Material controls (#7941) only change presentation. They keep the existing progression, blocking preferences and consent handlers. Telemetry: no new event, count or timing is added because this layout refactor introduces no new measurable behavior. The last step still calls `setUsageSharing(on, "onboarding")`, which emits the existing consent-gated `sharing_turned_on` event with `source: "onboarding"`; What's Sent already describes that field. `telemetryGate.test.ts` covers sharing off and revocation, and `telemetryCopy.test.ts` checks that What's Sent describes every sendable event and field.
+
+Android onboarding always has a safe-area-bounded scroll viewport. Pages and illustrations grow from their content height instead of a zero flex basis, so longer steps and larger text can scroll without squeezing their controls. Each Compose host reserves its controls' minimum height immediately and mirrors `onLayoutContent` into a React Native minimum height: a nested host must contribute its measured height to its Yoga ancestors before the sharing footnote and primary action are positioned. Typechecks and state tests do not exercise this native measurement bridge; verify the final sharing switch, footnote, and full Start Browsing button on Android, including smaller heights and larger text, in both designs.
 
 Events (service `ardia-phone`, `$lib` `ardia-phone-telemetry`, tags `app: phone` and `platform: android|ios` on every one):
 
@@ -4396,16 +4422,18 @@ Not audited at all: Compose's `SyncSetupContent` internals inside onboarding.
   Watch the consent-gated `usage_counts.bottom_bar_collapses` count, never recorded in Incognito; on iPhone it
   counts only the open Duo's squeeze. This measures
   collapse use, not frame smoothness. Smoothness and viewport resize counts still need real-device captures.
+  The collapsed-pill reservation fix (#8187) adds no telemetry: it computes a deterministic layout inset, adds no
+  user action, and keeps this existing consent-gated daily count. Geometry regressions belong in `barCollapse.test.ts`.
 
 - The page under the bar (the owner's decision, 2026-11-16, revised 2026-11-22).
   - **iPhone:** the page runs full screen under the glass bar, and WebKit gets the covered edges as
     `obscuredContentInsets`, so fixed footers and the page's last lines stay above the bar.
-  - **Android, with Collapse Bottom Bar on (the default):** the page runs full screen under the bar and the host
-    pill, as on iPhone, with no fade over it (the owner, 2026-11-22: iPhone keeps its fade). The page is never resized while
-    scrolling, so no flat band shows behind the pill. Android's WebView has no obscured-insets equivalent (only
-    `viewport-fit=cover` pages on WebView 140 and later get `env(safe-area-inset-*)`), so a fixed footer sits
-    under the bar until a scroll down folds it to the pill, and the page's last lines sit under the pill's base.
-    The owner chose that over the band on 2026-11-22.
+  - **Android, with Collapse Bottom Bar on (the default):** Android's WebView has no obscured-insets equivalent
+    (only `viewport-fit=cover` pages on WebView 140 and later get `env(safe-area-inset-*)`). The page reserves the
+    collapsed pill's top edge from the screen bottom (#8187): navigation inset plus Material You's bar inset and
+    pill height, or Liquid Glass's floating control bottom plus its host pill height. `collapsedPillBottom` shares
+    the rendered layout tokens. This reservation stays constant through folding and unfolding, so scrolling never
+    resizes the page. Full-screen video, Find and search clear it. iPhone keeps its full bar scroll inset.
   - **Android, with Collapse Bottom Bar off:** the bar never moves, so the page stops at its top and the band
     under it takes the page's bottom tone; otherwise the page's end could never scroll clear of it.
   - **A page that fits the screen** (#7361): a page whose own document can't scroll gives no scroll to fold the bar
@@ -5691,6 +5719,10 @@ Watch your own frames before you hand a change on. The loop, for any agent:
      with its Podfile.lock, `packages/phone/ios`, ArdiaKit, `app.json`, the module config, the lockfile, `patches`).
    - When those didn't change, only the bundle is rebuilt into a copy of the cached app, which is then re-signed ad
      hoc: about 25 seconds, against about 2 to 2.5 minutes for a full native build (504a9db41).
+   - The Pods' `hermesc` is cached beside the app, so a fresh worktree with no `Pods` reuses the cached build too
+     (#5757). It is stamped with the native hash it was copied for. A cache whose stamp is missing or older (made, or
+     rebuilt, by an earlier `build-sim-app`) gets its copy on the next run from a worktree whose `Pods` match
+     `Podfile.lock`.
    - When `packages/phone/ios` gained or lost a Swift file since the last `pod install`, it runs `pod install` under
      the pod lock first (`apps/phone/scripts/pod-sources-current`): the Pods project lists the pod's files by name, and
      a deleted file failed the build with "Build input file cannot be found" (#4751).

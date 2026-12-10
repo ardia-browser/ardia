@@ -27,12 +27,23 @@ struct SearchBackdrop: UIViewRepresentable {
     guard coordinator.state != state else { return }
     let previous = coordinator.state
     coordinator.state = state
-    if let running = coordinator.animator, running.isRunning, previous?.incognito == incognito {
-      running.isReversed.toggle()
+    let effect = shown ? UIBlurEffect(style: incognito ? .systemThickMaterialDark : .systemThickMaterial) : nil
+    if let running = coordinator.animator, running.isRunning {
+      if previous?.incognito == incognito {
+        running.isReversed.toggle()
+      } else if !running.isReversed {
+        running.addAnimations { view.effect = effect }
+      } else {
+        running.stopAnimation(false)
+        running.finishAnimation(at: .current)
+        start(effect, on: view, coordinator: coordinator)
+      }
       return
     }
-    coordinator.animator?.stopAnimation(true)
-    let effect = shown ? UIBlurEffect(style: incognito ? .systemThickMaterialDark : .systemThickMaterial) : nil
+    start(effect, on: view, coordinator: coordinator)
+  }
+
+  private func start(_ effect: UIVisualEffect?, on view: UIVisualEffectView, coordinator: Coordinator) {
     let animator: UIViewPropertyAnimator
     if reduceMotion {
       animator = UIViewPropertyAnimator(duration: BackdropTiming.reducedDuration, curve: .easeOut) { view.effect = effect }

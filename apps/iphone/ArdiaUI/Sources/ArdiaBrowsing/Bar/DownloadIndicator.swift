@@ -16,6 +16,7 @@ struct DownloadIndicator: View {
   let downloads: DownloadCenter
   let size: Size
   let accent: Color
+  var visible = true
   let open: () -> Void
 
   @State private var clock = ProcessInfo.processInfo.systemUptime
@@ -58,7 +59,7 @@ struct DownloadIndicator: View {
             .stroke(accent, style: StrokeStyle(lineWidth: size.stroke, lineCap: .round))
             .rotationEffect(.degrees(-90))
         } else {
-          SpinningArc(color: accent, lineWidth: size.stroke, spins: !reduceMotion)
+          SpinningArc(color: accent, lineWidth: size.stroke, spins: visible && !reduceMotion)
         }
       }
       .frame(width: size.ring, height: size.ring)

@@ -11,7 +11,6 @@ struct SummaryStage: View {
   let share: (String) -> Void
   let close: () -> Void
 
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
     ZStack(alignment: .bottom) {
@@ -42,6 +41,11 @@ struct SummaryStage: View {
     .accessibilityHidden(true)
   }
 
+  private var isDone: Bool {
+    if case .done = phase { return true }
+    return false
+  }
+
   @ViewBuilder
   private var content: some View {
     switch phase {
@@ -54,14 +58,14 @@ struct SummaryStage: View {
           .font(.body)
           .foregroundStyle(.primary.opacity(0.88))
           .textSelection(.enabled)
-          .contentTransition(.opacity)
-          .animation(reduceMotion ? nil : .spring(duration: 0.7), value: text)
         if case .done = phase {
           Text(String(localized: "Written on this iPhone by Apple Intelligence. Nothing left the phone."))
             .font(.footnote).foregroundStyle(.secondary)
             .accessibilityAddTraits(.updatesFrequently)
+            .transition(.opacity)
         }
       }
+      .animation(Motion.fade, value: isDone)
     case .unavailable(let reason):
       ContentUnavailableView(reason.title, systemImage: "sparkle", description: Text(reason.message))
         .padding(.top, 120)

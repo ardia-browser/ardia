@@ -140,7 +140,7 @@ struct PageBar: View {
       .accessibilityHint(String(localized: "Opens search with this page’s address. Touch and hold for link options."))
       .accessibilityAddTraits(page.isLoading ? .updatesFrequently : [])
       .accessibilityActions { addressAccessibilityActions }
-      DownloadIndicator(downloads: downloads, size: .bar, accent: Color(rgb: lineColor), open: actions.openDownloads)
+      DownloadIndicator(downloads: downloads, size: .bar, accent: Color(rgb: lineColor), visible: fold == 0 && hiddenAnchor != .address, open: actions.openDownloads)
         .presentationSource(.downloads)
       Button(action: actions.pageMenu) {
         Image(systemName: "ellipsis")
@@ -274,7 +274,7 @@ struct PageBar: View {
         .lineLimit(1)
         .truncationMode(.head)
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-      DownloadIndicator(downloads: downloads, size: .pill, accent: Color(rgb: lineColor), open: actions.openDownloads)
+      DownloadIndicator(downloads: downloads, size: .pill, accent: Color(rgb: lineColor), visible: fold == 1 && hiddenAnchor != .address, open: actions.openDownloads)
     }
     .padding(.horizontal, 12)
     .frame(height: BarGeometry.pillHeight)

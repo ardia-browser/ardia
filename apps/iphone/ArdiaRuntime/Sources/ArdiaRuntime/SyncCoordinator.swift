@@ -152,14 +152,14 @@ public final class SyncCoordinator {
     let folder = CoordinatedSyncFolder(root: folderURL, subfolder: pairing.folderSubfolder)
     let store = ProtectedLocalStore(directory: paths.sync)
     do {
-      let session = try client.startSync(
+      let started = try await client.startSync(
         SyncStart(deviceId: pairing.deviceId, entropy: entropy, folderIdentity: pairing.folderIdentity, chainSeen: pairing.chainSeen),
         folder: folder,
         store: store
       )
-      self.session = session
+      self.session = started.client
       self.folder = folder
-      if case .read(let snapshot) = try await session.cachedSnapshot() {
+      if case .read(let snapshot) = started.cached {
         apply(view: snapshot.view, syncedAtMs: snapshot.syncedAtMs)
       }
       health = .ok(syncedAtMs: lastSyncedAtMs)

@@ -217,7 +217,7 @@ for (const target of targets) {
   const phases = [sources, frameworks, resources];
   if (target.checksCore) {
     const check = id("phase", target.name, "check-core");
-    const script = 'if [ \\"${ARDIA_SKIP_CORE_CHECK:-0}\\" = 1 ]; then echo \\"warning: skipped the mobile core check\\"; exit 0; fi\\nif [ \\"${ARDIA_BUILD_CORE:-0}\\" = 1 ]; then exec \\"$SRCROOT/../../scripts/mobile/build-core.sh\\"; fi\\nexec \\"$SRCROOT/../../scripts/mobile/build-core.sh\\" --check\\n';
+    const script = 'if [ \\"${ARDIA_BUILD_CORE:-0}\\" = 1 ]; then exec \\"$SRCROOT/../../scripts/mobile/build-core.sh\\"; fi\\nexec \\"$SRCROOT/../../scripts/mobile/build-core.sh\\" --check\\n';
     add("PBXShellScriptBuildPhase", check, `alwaysOutOfDate = 1; buildActionMask = 2147483647; files = (); inputFileListPaths = (); inputPaths = (); name = "Check Mobile Core"; outputFileListPaths = (); outputPaths = (); runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/sh; shellScript = "${script}"; showEnvVarsInLog = 0; `);
     phases.unshift(check);
   }

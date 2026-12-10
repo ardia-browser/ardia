@@ -77,7 +77,7 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
 
   public var problem: ArdiaShell.StorageCode? { state.withLock { $0.problem } }
 
-  public static let setAsideDamagedAndReopen: Opener? = nil
+  public static let setAsideDamagedAndReopen: Opener? = { config in try await CoreClient.setAsideAndReopen(config) }
 
   public var phase: CorePhase { state.withLock { $0.phase } }
   public var client: CoreClient? { state.withLock { $0.client } }

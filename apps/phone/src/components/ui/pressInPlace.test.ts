@@ -765,6 +765,7 @@ test("PressInPlace with scales={false} and pressedLook with scales=false never s
     "react-native": rn,
     "react-native-gesture-handler": createGestureHandlerStub(),
     "react-native-reanimated": reanimated,
+    "../../state/app/haptics": { prepareHaptic: () => undefined },
     "./contrast": { useReduceMotion: () => false },
     "./motion": { pressMotion: { down: { duration: 80 }, up: { duration: 150 } } },
     "./pressFeedback": {},

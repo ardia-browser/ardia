@@ -15,7 +15,8 @@ apps/phone/                 the app, and the root of its own pnpm workspace with
   src/                      the Mac's folder rules (.agents/guides/conventions.md): components/ui, components/<feature>,
                             state/<domain>, platform, lib
   ios/                      the iPhone project, checked in (bundle id com.ardia.browser.ios, the SwiftUI app's,
-                            iOS 27, React Native's prebuilt core); iPhone only, so an iPad runs it as an iPhone app
+                            iOS 26 and later, React Native's prebuilt core); iPhone only, so an iPad runs it as an
+                            iPhone app
   scripts/gradle-locked     Gradle under one lock, so one Android build runs at a time
 packages/phone/             @ardia/phone-native, the Expo module package
   src/                      the TypeScript side: PageView and its types
@@ -348,7 +349,13 @@ minutes, and a flush after the app leaves the screen) runs it without React Nati
 - **Sync's writes to the phone's data.** Tabs a Mac sent and history a Mac removed go to an inbox file next to
   the sync state (`noBackupFilesDir/PhoneSync`), written whole and renamed into place, until the app applies
   them to its store (`sync.inbox()`, `sync.inboxApplied(ids)`, the `sync.inbox` event). Visits waiting to be
-  removed are left out of what sync reads, so they never go back to the Mac.
+  removed are left out of what sync reads, so they never go back to the Mac. On iPhone the inbox is read and
+  acknowledged on the module's queue, never the main thread, and remembers the last 1,000 applied keys as an ordered
+  set.
+- **Sync reads `browser.db` off the main thread.** Each iPhone cycle opens its own read-only connection inside one
+  `@concurrent` call (`PhoneBrowsingSource.read`), so the snapshot transaction never spans an `await`. The busy
+  timeout is 250 ms; a busy or locked database skips the pass without stalling sync, and the pass is tried again
+  after 2 s, up to three times.
 - **One SQLite engine for `browser.db`.** expo-sqlite bundles its own SQLite (`exsqlite3_*`) and the app's JS keeps
   `browser.db` open through it, so native code reads the file through that same engine: on iPhone
   `SQLiteEngine.expoSQLite` (sync's `PhoneBrowsingSource`, Spotlight and Shortcuts' `TabRecords`), on Android
@@ -403,7 +410,7 @@ from every other app. The user's own autofill service keeps working in Ardia's p
   worlds (`JS_INJECTION_IN_FRAME_AND_WORLD`); without one the row says the feature isn't supported and nothing is
   kept. Turning it on needs a screen lock the device check can prove (Android 11+: `BIOMETRIC_STRONG |
   DEVICE_CREDENTIAL`; Android 10: a strong biometric); without one the switch stays off and the row asks for one.
-  `ArdiaLogins.setEnabled(on)` is Android's; `openProviderSettings` does nothing there. The switch is the saved
+  `ArdiaLogins.setEnabled(on)` is the app-owned switch on both phones. The switch is the saved
   preference and nothing else (`LoginSwitch`): whether this phone can fill at all is its own input. Both `commit()`
   results are checked. An off that can't be saved still reads off in this process (`offNotSaved`), revokes, tells JS,
   and is saved again on every state read and on returning to the foreground; an on that can't be saved stays off and
@@ -2054,7 +2061,10 @@ Metal.
     spaces and mark.
   - Views are drawn off the main thread (`GlassLayerCopy`, `GlassSteps`): on the main thread the walk copies the
     layer tree it would draw from the presentation tree, so it matches what is on screen mid-animation (at most
-    2,000 layers), and a capture queue renders the copy with `layer.render(in:)`. The copy carries only immutable
+    2,000 layers), and a capture queue renders the copy with `layer.render(in:)`. That queue opens no
+    `CATransaction`: a commit on a worker thread is the outermost one, so Core Animation would commit every live window
+    there and run `layoutSubviews` off the main thread, which aborts in Auto Layout (the crash while a video played, #7722).
+    `scripts/glass-capture-queue.test.mjs` fails if one comes back. The copy carries only immutable
     things across: geometry, colours, corners, borders, shapes, gradients and `CGImage` contents, so a new picture
     is decoded off the main thread. Anything else a layer draws itself (a drawn backing store, text) is rasterized on
     the main thread at the capture's scale, a cheap blit of pixels that already exist, and carried as a picture.
@@ -3269,9 +3279,35 @@ native side offers more than the default.
 
 ## Telemetry
 
+Close All Undo restores regular mode before showing the deck, dismisses search and its cancel-mode marker,
+and closes the archive or Spaces sheet. Move to Space Undo preserves the current Space and Incognito mode;
+it restores the old front card only on the regular side while that card belongs to the current Space.
+Successful Undo actions add `close_all_undone` or `move_to_space_undone` to the existing daily usage counts.
+They count actions, not tabs, and never include tab IDs, URLs, titles, or Space names. They are skipped if
+Incognito was active when Undo was tapped, in demo sessions, or while usage sharing is off. These counts
+answer whether people use each Undo action, so their usefulness can be checked after shipping.
+
+Android page swipe arbitration counts `page_swipes_system_back_yielded` when a sideways drag first crosses
+slop in a system back strip with Swipe to Navigate set to Edges or Anywhere. It reports at most once per
+drag through the existing `PageView.onPageEvent` channel, without coordinates, direction, page IDs or URLs.
+Private pages emit no event. `PageSurface` also excludes private tabs, and `countUsage` skips demo sessions
+before the usage-sharing gate counts anything. The existing daily counter caps it at 1,000,000 and sends it
+only on Android with the next daily `usage_counts`. No native pending count or new bridge is needed.
+Watch whether these yields occur on gesture-navigation phones after #8117; they count observed drags that
+start in a strip. The count is taken before Ardia checks history or whether the page can scroll that way,
+so it includes drags Ardia couldn't have navigated or the page would have kept, and it is not a count of
+swipes the strip took from Ardia. It doesn't show that Android completed a back gesture either, and
+Android can consume the touch before the page sees it, so this is not a count of every system back gesture.
+
 Off until the user chooses, in Settings (Share anonymous usage stats, with What's Sent) or on onboarding's last step. The consent model is the Mac's: nothing is sent, queued or counted while sharing is off, turning it off drops the queue, the day's counts and any request in flight at once, and an install ID is made only the first time sharing is turned on. Unlike the Mac, the phone sends no `daily_active` ping while sharing is off.
 
 The gate is one file, `apps/phone/src/lib/telemetryGate.ts` (`createGate`): every capture, count and send goes through `isSharing()` there, and `state/telemetry/telemetry.ts` makes the app's one instance on the preferences table (`telemetry.sharing`, `telemetry.installId`, `telemetry.daily`, none of which the old iPhone app's import can set). The schema is `lib/telemetrySchema.ts`: every field is a fixed value, an enum, a bounded count or duration, or a version or UUID pattern, and a record that fails it is never queued. The OTLP encoding is shared with the Mac through `packages/core/src/telemetryWire.ts`.
+
+On Android, `accessibility_longpress_actions` counts each enabled, synthesized `GesturePressable` long-press accessibility action before its handler runs. Caller-owned actions, ordinary touch holds and iOS do not increment it. The app registers the counter through `onGestureAccessibilityLongPress`, following the menu counter pattern so the low-level control does not import app state. It uses the same consent gate, skips demo sessions and private browsing, and sends no control labels, coordinates or page details. Settings > What's Sent lists it only on Android.
+
+Android onboarding's shared actions and Material controls (#7941) only change presentation. They keep the existing progression, blocking preferences and consent handlers. Telemetry: no new event, count or timing is added because this layout refactor introduces no new measurable behavior. The last step still calls `setUsageSharing(on, "onboarding")`, which emits the existing consent-gated `sharing_turned_on` event with `source: "onboarding"`; What's Sent already describes that field. `telemetryGate.test.ts` covers sharing off and revocation, and `telemetryCopy.test.ts` checks that What's Sent describes every sendable event and field.
+
+Android onboarding always has a safe-area-bounded scroll viewport. Pages and illustrations grow from their content height instead of a zero flex basis, so longer steps and larger text can scroll without squeezing their controls. Each Compose host reserves its controls' minimum height immediately and mirrors `onLayoutContent` into a React Native minimum height: a nested host must contribute its measured height to its Yoga ancestors before the sharing footnote and primary action are positioned. Typechecks and state tests do not exercise this native measurement bridge; verify the final sharing switch, footnote, and full Start Browsing button on Android, including smaller heights and larger text, in both designs.
 
 Events (service `ardia-phone`, `$lib` `ardia-phone-telemetry`, tags `app: phone` and `platform: android|ios` on every one):
 
@@ -3333,6 +3369,7 @@ Every count and timing the phone can send, for the owner to read as one set and 
 | `deck_opens_while_landing` | a card tap while the deck is still landing | How often people tap a card before the deck has settled; each one hurried the landing and opened the card as it landed. Zero over a release with many deck opens would mean the landing tap stopped reaching the deck |
 | `bar_taps_unanswered` | a tap on the page's bar that is still held for a tab lifted from the deck, 4 s or more after the first held tap (once per lift, never in Incognito) | Whether the bar ever stops answering; zero is the goal. A lift normally lands within a frame or two, so any count means a lift was left behind and the bar ignored taps until the app restarted, as in #6018 |
 | `tab_writes_stalled` | the ordered tab write queue, when it stops retrying and shows its toast (once per stall, never in Incognito) | Whether tab changes fail to reach SQLite in the field; zero is the goal, and any count after a release means a busy or failing database is holding back saves until the app is next foregrounded or changed |
+| `deck_opens_finished_by_touch` | a touch on a live deck page finished its zoom before the spring settled | Counts how often people interact before the zoom ends. Check by platform and release alongside `card_opens_waited`, which tracks slow page handover. Private and demo sessions are excluded. |
 | `page_covers_capped` | an iPhone bar swipe's arrival that ended on the native cap or the 400 ms JS timeout instead of a matching hand-over the page reported drawn (never for private tabs) | How often the arriving card had to give way to the page cover's picture before the destination drew; read it against `tabs_bar_swiped`, and a share that grows after a release means the paint probe or the cover id stopped matching |
 | `search_opens_cold` | a search panel opening with an empty field and no remembered rows for its scope, so its suggestions arrive after the press (never in Incognito) | Whether search usually opens warm; read it against `searches`, and a share that grows after a release means the idle rows stopped being prepared ahead of the press |
 | `searches_forgotten` | a past search deleted from the search suggestions with the row's long-press Delete, after its Cancel/Delete confirmation (never in Incognito) | Whether people use it; read it against `searches`, and a drop to zero after a release means the Delete row or its dialog stopped working |
@@ -4433,18 +4470,47 @@ Not audited at all: Compose's `SyncSetupContent` internals inside onboarding.
   Watch the consent-gated `usage_counts.bottom_bar_collapses` count, never recorded in Incognito; on iPhone it
   counts only the open Duo's squeeze. This measures
   collapse use, not frame smoothness. Smoothness and viewport resize counts still need real-device captures.
+  The collapsed-pill reservation fix (#8187) adds no telemetry: it computes a deterministic layout inset, adds no
+  user action, and keeps this existing consent-gated daily count. Geometry regressions belong in `barCollapse.test.ts`.
 
 - The page under the bar (the owner's decision, 2026-11-16, revised 2026-11-22).
   - **iPhone:** the page runs full screen under the glass bar, and WebKit gets the covered edges as
     `obscuredContentInsets`, so fixed footers and the page's last lines stay above the bar.
-  - **Android, with Collapse Bottom Bar on (the default):** the page runs full screen under the bar and the host
-    pill, as on iPhone, with no fade over it (the owner, 2026-11-22: iPhone keeps its fade). The page is never resized while
-    scrolling, so no flat band shows behind the pill. Android's WebView has no obscured-insets equivalent (only
-    `viewport-fit=cover` pages on WebView 140 and later get `env(safe-area-inset-*)`), so a fixed footer sits
-    under the bar until a scroll down folds it to the pill, and the page's last lines sit under the pill's base.
-    The owner chose that over the band on 2026-11-22.
+  - **Android, with Collapse Bottom Bar on (the default):** Android's WebView has no obscured-insets equivalent
+    (only `viewport-fit=cover` pages on WebView 140 and later get `env(safe-area-inset-*)`). The page reserves the
+    collapsed pill's top edge from the screen bottom (#8187): navigation inset plus Material You's bar inset and
+    pill height, or Liquid Glass's floating control bottom plus its host pill height. `collapsedPillBottom` shares
+    the rendered layout tokens. This reservation stays constant through folding and unfolding, so scrolling never
+    resizes the page. Full-screen video, Find and search clear it. iPhone keeps its full bar scroll inset.
   - **Android, with Collapse Bottom Bar off:** the bar never moves, so the page stops at its top and the band
     under it takes the page's bottom tone; otherwise the page's end could never scroll clear of it.
+  - **A page that fits the screen** (#7361): a page whose own document can't scroll gives no scroll to fold the bar
+    with, so its fixed footer (a checkout or Add to Cart button) would stay under the bar for good. `BrowsingScreen`
+    passes `fittedBottomInset` (`fittedBottom` in `lib/barCollapse.ts`): the bar's height when the page runs under
+    the bar, the bar's height less `pageOverlap` in the original design with Collapse Bottom Bar on, and 0 when the
+    original bar never collapses or while full-screen video, Find or the search tray clears the bar.
+  - **The fit rule** (`PageFit`, the same on both phones; `ArdiaDesign` on iPhone, `PageFit.kt` on Android), one per
+    document and page width:
+    - unfitted, the page is fitted when its content height is within the full height (1 pt or px of slack);
+    - fitted, the room is released as soon as the content overflows the height left above the room, since the page
+      then scrolls and a scroll can fold the bar;
+    - a page that fits again right after a release (one that grows when its viewport shrinks, such as
+      `max(100vh, calc(1640px - 100vh))`) settles fitted: settling unfitted would leave its footer under a bar no
+      scroll can fold, while fitted it scrolls the little it overflows. A settled page still releases the room when
+      its content grows past the height that made it settle;
+    - a new document (Android: each `onPageStarted`; iPhone: `navigationGeneration`) or a new width starts
+      unfitted.
+  - **Where each phone applies it:**
+    - iPhone raises `obscuredContentInsets.bottom` to the room, which is what lays `position: fixed; bottom: 0`
+      above the bar, and sets `minimumViewportInset` and `maximumViewportInset` to it, which only moves `svh`, `lvh`
+      and `vh`. It measures `contentSize` on content size, layout and page changes, and applies no room while the
+      page is zoomed in past its minimum scale.
+    - Android adds the room to the bottom band. It measures `contentHeight` on each frame, but only once
+      `onPageCommitVisible` has shown the current document (so the outgoing page is never measured and slow
+      subresources don't hold the footer under the bar), and only once the WebView has the band's height and a
+      `postVisualStateCallback` after the band changed has come back, so the renderer's height from before the
+      reflow is never read.
+    A page that scrolls keeps the owner's 2026-11-22 choice above: full screen under the bar until a scroll folds it.
   - **One shape in JavaScript:** `pageObscuresInsets()` is true on both, and the bar code passes the same
     `obscuredInsets` and `toneInsets` on both (`obscuredBottom` in `lib/barCollapse.ts`). It also passes
     `obscuredColors`, the colours its own bars use: the page's remembered tone, or the theme's surface before it
@@ -5701,6 +5767,10 @@ Watch your own frames before you hand a change on. The loop, for any agent:
      with its Podfile.lock, `packages/phone/ios`, ArdiaKit, `app.json`, the module config, the lockfile, `patches`).
    - When those didn't change, only the bundle is rebuilt into a copy of the cached app, which is then re-signed ad
      hoc: about 25 seconds, against about 2 to 2.5 minutes for a full native build (504a9db41).
+   - The Pods' `hermesc` is cached beside the app, so a fresh worktree with no `Pods` reuses the cached build too
+     (#5757). It is stamped with the native hash it was copied for. A cache whose stamp is missing or older (made, or
+     rebuilt, by an earlier `build-sim-app`) gets its copy on the next run from a worktree whose `Pods` match
+     `Podfile.lock`.
    - When `packages/phone/ios` gained or lost a Swift file since the last `pod install`, it runs `pod install` under
      the pod lock first (`apps/phone/scripts/pod-sources-current`): the Pods project lists the pod's files by name, and
      a deleted file failed the build with "Build input file cannot be found" (#4751).
@@ -6043,7 +6113,7 @@ Found on the way, not speed:
 
 What a simulator can't show here: the 120 Hz pacing of the list scrolls, touch-to-screen delay, and how much slower a
 phone's CPU makes Expo UI's frame build; the Archive's 260 ms frame on the Mac's CPU could be several times that on the
-oldest iPhone that runs iOS 27.
+oldest iPhone that runs iOS 26.
 
 Traps for anyone repeating this:
 - A Simlock lease ends after about an hour (13:30, 14:32, 15:34, 16:37 here) whatever the load; its `agent-device` then
@@ -6249,7 +6319,7 @@ What it needs, for a yes or no:
    - Let Xcode create a development certificate and profile for the bundle id. For the measurement id, that means an App ID `com.ardia.browser.ios.measure`, with no capabilities beyond the defaults if it's built without the app group.
    - On the phone, turn on Developer Mode (Settings › Privacy & Security › Developer Mode) and trust the Mac.
 3. **The devices.**
-   - The oldest iPhone that runs iOS 27 (the deployment target is iOS 27.0 in both apps). It shows the worst case for JavaScript, glass and memory.
+   - The oldest iPhone that runs iOS 26 (the deployment target is iOS 26.0 in both apps). It shows the worst case for JavaScript, glass and memory.
    - A current one, with 120 Hz ProMotion, for frame pacing.
    - Which phones he has is his to say.
 4. **The Mac.** This Mac, with Xcode 27.1, over a cable for the first pairing, then over the same network.
@@ -7113,13 +7183,19 @@ active and resigns. Keys, the phrase's entropy and sealed bytes stay in Swift; o
   Support/Sync` (`sync.json`, `sync-state.nns`, `sync-journal.nns`, `sync-snapshot.nns`) and the `Ardia Sync Key`
   Keychain item, so a tester's phone keeps its device id and folder with no new connect.
 - **The phone's data.** `packages/phone/ios/PhoneSync` (a Swift package the Podfile links into the pod) reads
-  `Documents/SQLite/browser.db` read-only, one connection and one read transaction per cycle, with a busy timeout;
+  `Documents/SQLite/browser.db` off the main actor, with one connection and one read transaction per cycle;
   the same rules as Android (open web tabs, 30 newest per profile, visits by page and profile, a missing file is an
   empty phone, a newer `user_version` fails the cycle). When the `-wal` and `-shm` files are gone it opens
-  read-write with `query_only` on, since a read-only open can't start then. SyncService calls it on the main actor.
+  read-write with `query_only` on, since a read-only open can't start then. A busy or locked read skips the cycle
+  and schedules up to three retries. The reader copies pending history removals before opening the SQLite snapshot
+  so an acknowledgement during the read can't let a deleted visit back into sync.
 - **Sync's writes.** The inbox is `Application Support/PhoneSync/inbox.json` (excluded from backup), in Android's
   format and with its rules: replays add nothing, removals are merged and never dropped, an unreadable file is set
   aside, the next write refused and `inboxProblem` set.
+- **Telemetry.** The existing sync usage counters cover Android's Google Drive integration. iPhone's native
+  pending counts share the consent gate, but the sync host can run without React Native and has no reliable view of
+  Expo's Incognito session. Counting SQLite read outcomes would require a new privacy-state bridge. This change
+  adds no usage fields and verifies the retry and acknowledgement behavior in Swift tests.
 - **Waiting for the import.** While the SwiftUI app's `Browser.store` exists and `legacy.markImported()` hasn't
   written `Application Support/PhoneSync/legacy-imported.json`, the source refuses to read and no cycle runs, in
   the foreground or in the background task; status says it is waiting. `legacy.imported()` reads the marker.
@@ -7139,11 +7215,12 @@ active and resigns. Keys, the phrase's entropy and sealed bytes stay in Swift; o
 #### Passwords on iPhone
 
 The iPhone fills synced Mac passwords only inside Ardia (#5700). Turn on **Fill Passwords from Your Mac** in
-Settings › Passwords, focus a username or current-password field, and choose **Fill Password** in the page menu.
-Ardia lists the logins for that exact HTTPS origin and asks for Face ID or the passcode before opening the chosen
-password. Normal and Incognito tabs use the same native path with their existing separate WebView data stores.
-There is no credential-provider extension or system AutoFill setting to enable. After you sign in, Ardia offers to
-save a new password or update a changed one, and the saved login syncs to the Mac (#5702, below).
+Settings › Passwords and focus a username or current-password field on a matching HTTPS site. Ardia surfaces a
+compact Liquid Glass password pill right above the keyboard inside the tab (or you can choose **Fill Password** in
+the page menu), lists only logins for that exact HTTPS origin, and asks for Face ID or the passcode before opening
+the chosen password. Normal and Incognito tabs use the same native path with their existing separate WebView data
+stores. There is no credential-provider extension or system AutoFill setting to enable. After you sign in, Ardia
+offers to save a new password or update a changed one, and the saved login syncs to the Mac (#5702, below).
 
 - **Storage.** The existing sealed mirror and sync lifecycle remain. `LoginFiles.shared` uses the app's private
   `Application Support/Ardia/InAppLogins` directory for `index`, `off`, `enabled` and `vault.lock`.
@@ -7151,13 +7228,18 @@ save a new password or update a changed one, and the saved login syncs to the Ma
   file protection, is excluded from backup, and is replaced by writing a temporary file, syncing it and renaming it.
   Stranded temporary files are removed during activation and revoke. Reads use `O_NOFOLLOW`, require a regular file
   within the byte bound and verify the index's digest, activation, connection and AES-GCM seal.
-- **Keychain.** The default app Keychain holds only this vault's `state` and `key` accounts under the dedicated service
-  `com.ardia.browser.ios.in-app-logins`. Both are nonsynchronizing and
-  `kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly`. The key also requires `SecAccessControl(.userPresence)`.
-  State binds the activation, connection, serial, canonical content digest, index-file digest and `indexKey`.
-  The index is sealed under `indexKey`; its password values remain sealed under the sync core's `password_key`,
-  derived natively by `PasswordKey.derive`. Neither is a plaintext password cache. Revoke attempts the exact state
-  and key deletions, never a group-wide deletion that could remove unrelated account or sync credentials.
+- **Keychain.** The default app Keychain holds only this vault's `state`, `key-tag` and `key` accounts under the
+  dedicated service `com.ardia.browser.ios.in-app-logins`. All three are nonsynchronizing and
+  `kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly`. The `key` item also requires `SecAccessControl(.userPresence)` and
+  still carries the `(activation, connection)` `KeyTag` in its `kSecAttrGeneric` attribute for authenticated fills.
+  `key-tag` mirrors that non-secret `KeyTag` without `.userPresence` so `KeychainLoginStore.keyTag()` and
+  `LoginsPublisher.binding()` never read encrypted attributes from the `.userPresence` item and never trigger Face ID
+  outside an explicit fill; `keyTag()` checks `key` existence only with `kSecReturnPersistentRef` and a non-interactive
+  `LAContext` (`interactionNotAllowed = true`). State binds the activation, connection, serial, canonical content
+  digest, index-file digest and `indexKey`. The index is sealed under `indexKey`; its password values remain sealed
+  under the sync core's `password_key`, derived natively by `PasswordKey.derive`. Neither is a plaintext password cache.
+  Revoke attempts the exact `state`, `key-tag` and `key` deletions, never a group-wide deletion that could remove
+  unrelated account or sync credentials.
 - **Production cutover.** The retired extension design had no supported signed release. This app-private service and
   directory are a fresh production store, not a claim that old shared-group test data was deleted. Reset scratch
   installs from that design before verification. The credential-provider target, entitlement, shared login Keychain
@@ -7187,13 +7269,31 @@ save a new password or update a changed one, and the saved login syncs to the Ma
   session change invalidates an attempt before dispatch.
 - **Field binding.** `PagePasswordFields` installs a fixed script only in the main frame of its dedicated
   `WKContentWorld`, `ArdiaPasswordFields`. Structured `callAsyncJavaScript` arguments carry a one-shot nonce and,
-  only at commit, the selected credentials. Preflight captures the document, selected field, one unambiguous editable
-  username/password pair and their form owner and destination. Commit consumes that binding, checks HTTPS and exact
-  `location.origin` and effective origin, and requires the same connected, visible, editable nodes, form, destination
-  and unchanged values. New-password and one-time-code fields, hidden or replaced fields, cross-origin frames,
-  ambiguous forms and downgraded or cross-origin form destinations are refused. Documents with more than 2,000
-  inputs or form-destination overrides are refused. `pagehide` clears the binding.
-  The script writes through the native input setter, sends input/change events and never submits the form.
+  only at commit, the selected credentials. Preflight captures the document, selected field, form owner and
+  destination, and classifies the form into one of three unambiguous modes: `pair` (one editable username and one
+  editable current-password input), `password` (one editable current-password input with no username input, such as
+  step 2 of two-step sign-in or re-auth), or `username` (one login-identifier input with `type=email`,
+  `autocomplete=username|email|webauthn`, or an explicit login name/id and no password input, such as step 1 of
+  two-step sign-in). Step-1 `username` fills write only the already-displayed username without opening the password
+  key or prompting Face ID; `pair` and `password` fills require Face ID/passcode and `LoginsFill.complete`. Commit
+  consumes the binding, checks HTTPS and exact `location.origin` and effective origin, and requires the same
+  connected, visible, editable nodes, form, destination and unchanged values. New-password and one-time-code fields,
+  hidden or replaced fields, cross-origin frames, ambiguous forms and downgraded or cross-origin form destinations are
+  refused. Documents with more than 2,000 inputs or form-destination overrides are refused. `pagehide` clears the
+  binding. The script writes through the native input setter, sends input/change events and never submits the form.
+- **Keyboard suggestion pill.** Inside the `ArdiaPasswordFields` isolated world, trusted `focusin` on a fillable
+  `pair`, `password` or `username` target with a safe same-origin HTTPS form destination posts `{kind:"focus"}` to
+  `ardiaLoginReport`; moving focus elsewhere, blurring into an iframe, or `pagehide` posts `{kind:"blur"}`. Native
+  (`PageLoginOffers`) verifies the main frame, isolated world, HTTPS sender origin matching the committed URL, live
+  `PhoneLoginSession`, foreground active scene and page binding, and rate-limits focus reports to 20 per 10 s per tab
+  and document (`LoginFocusBudget`). When exact-origin logins exist and room remains above the keyboard
+  (`KeyboardVisibilityRules.offerPillFrame`), `PageView` pins a native `PageLoginOfferButton` Liquid Glass capsule
+  directly above the keyboard, adds bottom clearance to `webView.obscuredContentInsets`, and supports swipe-down
+  dismissal: a single match shows the username for one-tap fill (`fillsSuggestion`), while multiple matches show a
+  compact `UIMenu` (`fillsList`, up to 8 rows with an "All Passwords…" escape hatch into the searchable
+  `PageLoginPicker`). Every tap verifies the captured page identity and runs `PagePasswordAttempt` preflight before
+  committing. Keyboard hide, navigation, tab switch, parking, pinch, resigning active, backgrounding or a session
+  change clears the pill immediately.
 - **Authentication and handoff.** A native picker uses `LoginPicker.rows` for the exact origin, including its
   nondefault port, with at most 500 rows and a search capped at 200 characters. One attempt-scoped `LAContext`
   evaluates `.deviceOwnerAuthentication`; the same authenticated
@@ -7234,8 +7334,9 @@ save a new password or update a changed one, and the saved login syncs to the Ma
   bound to that engine and logins connection; the seal is deterministic), wipes the plain copy and compares the seal,
   byte for byte, with the encrypted mirror's rows for that owner and exact origin: the same username and seal prompts
   nothing, the same username with another seal asks **Update Password?**, anything else (or an unreadable mirror) asks
-  **Save Password?**. The system alert shows the origin and the username (or "No username") with Save or Update,
-  **Never for This Site** (Save only) and **Not Now**. A provisional navigation, a commit, switching or parking the
+  **Save Password?**. A non-blocking, swipe-up-to-dismiss Liquid Glass banner (`PageLoginSaveBanner`) appears at the
+  top of the tab showing the username (or "No username") and host with Save or Update, **Never for This Site** (Save
+  only) and a close / **Not Now** control. A provisional navigation, a commit, switching or parking the
   tab, backgrounding or a session change dismisses it, and the answer is acted on only if the tab and session are
   still current. Save and Update run only if the same `PhoneLoginSession`, engine and logins connection are still
   live. They call `companionSaveLogin` with only the tab's profile, the logins owner the decision was made against,
@@ -7265,7 +7366,7 @@ save a new password or update a changed one, and the saved login syncs to the Ma
   view holds the saved seal), `passwords_save_never` (only when the never list was written) or `passwords_save_failed`. With sync on, each launch sends
   `passwords_mirrored_bucket` and the legacy field `autofill_provider_enabled`, which now means the local in-Ardia
   filling setting on both phones, not an OS provider. Counts contain no URLs, site names, usernames or passwords.
-  `autofill_fills_suggestion` remains an existing field for the Android direct-fill path; iPhone uses its native list.
+  `autofill_fills_suggestion` counts direct suggestion-pill fills on both Android and iPhone; `autofill_fills_list` counts multi-match menu/picker fills.
 - **Verification.** Run the password and sync-logins suites through `scripts/agent/run` on a Mac, including the
   opener vectors, hostile origins and bounds, state/key/activation checks, revoke and connection transitions.
   Verify scoped Keychain deletion in the running app as well. Run the phone's node tests and typecheck as its CI does.

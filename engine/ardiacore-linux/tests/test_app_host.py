@@ -345,6 +345,18 @@ Log("stop_fn_(now)", 'x', 1'000);
         self.assertLess(early_return, guard_close)
         self.assertLess(guard_close, first_work)
 
+    def test_container_profile_ops_reach_the_container_engine_services(self):
+        host = (LINUX / 'ac_linux_app_host.cc').read_text()
+        dispatch = host[host.index('void DispatchProfileOp('):host.index('void DispatchWindowOp(')]
+        flat = re.sub(r'\s+', ' ', dispatch)
+        self.assertIn('op == "clearBrowsingData" || op == "container_clear" || op == "container_delete"', flat)
+        self.assertIn(
+            'op == "clearBrowsingData" ? "ac_browsing_data_clear" '
+            ': op == "container_clear" ? "ac_container_clear" : "ac_container_delete"',
+            flat,
+        )
+        self.assertIn('RunEngineServiceCall', dispatch)
+
     def test_a_shown_page_is_shown_to_chromium_without_taking_focus_whoever_placed_it(self):
         host = (LINUX / 'ac_linux_app_host.cc').read_text()
         show = host[host.index('base::DictValue ShowTab('):host.index('base::DictValue CloseTab(')]
@@ -368,6 +380,39 @@ Log("stop_fn_(now)", 'x', 1'000);
         self.assertIn('contents->UpdateWebContentsVisibility(\n                  content::Visibility::HIDDEN);', rehide)
         replace = host[host.index('void ReplaceTabContents('):host.index('void OnTabStripModelChanged(')]
         self.assertIn('} else if (ShownByHost(old_contents) == false) {\n      NoteTabShownByHost(new_contents, false);\n    }', replace)
+
+    def test_a_hosted_page_draws_no_contents_separator_above_its_page(self):
+        patch = (REPO / 'engine/patches/chromium-linux-hosted-browser-windows.patch').read_text()
+        self.assertNotIn(
+            'browser_view_tabbed_layout_impl.cc',
+            patch,
+            'the series base archive has no copy of the tabbed layout, so the fix stays in files it holds',
+        )
+        view = re.search(
+            r'(?ms)^\+\+\+ b/chrome/browser/ui/views/frame/browser_view\.cc\n(.*?)(?=^--- |\Z)',
+            patch,
+        )
+        self.assertIsNotNone(view, 'the hosted-window patch changes BrowserView')
+        hunk = view.group(1)
+        added = '\n'.join(line[1:] for line in hunk.splitlines() if line.startswith('+'))
+        self.assertIn('extern bool g_ardia_linux_hosts_normal_windows;', added)
+        self.assertIn(
+            '  void OnViewLayoutInvalidated(views::View* observed_view) override {\n'
+            '    view_->SetShouldShowTopSeparator(false);\n'
+            '  }',
+            added,
+            'the separator is turned off in the same invalidation that turned it on, before the view lays out',
+        )
+        self.assertIn(
+            '  multi_contents_view_ = AddChildView(std::move(multi_contents_view));\n'
+            '+#if BUILDFLAG(IS_LINUX)\n'
+            '+  if (g_ardia_linux_hosts_normal_windows && GetIsNormalType()) {\n'
+            '+    new ArdiaLinuxHostedSeparatorSuppressor(multi_contents_view_);\n'
+            '+  }',
+            hunk,
+            'only app-hosted normal windows watch their multi-contents view',
+        )
+        self.assertNotIn('DeprecatedLayoutImmediately', added, 'no second layout per pass')
 
     def test_app_host_wires_v2_api_never_dlcloses_and_hooks_lifecycle(self):
         host = (LINUX / 'ac_linux_app_host.cc').read_text()

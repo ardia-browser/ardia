@@ -23,11 +23,13 @@ type NativeProps = ViewProps & {
   floatingBottomRoom?: number;
   summaryLook?: PageSummaryLook;
   obscuredInsets?: [number, number];
+  fittedBottomInset?: number;
   obscuredColors?: [NativeColor | null, NativeColor | null];
   topClearance?: number;
   obscuresSafeTop?: boolean;
   pinsSafeArea?: boolean;
   parked?: boolean;
+  primed?: boolean;
   surfaceColor?: NativeColor;
   coverNativeId?: string;
   onPageEvent?: (event: NativeSyntheticEvent<PageEventPayload>) => void;
@@ -52,7 +54,7 @@ export const pageReportsDrawn = () => reportsDrawn;
 export const pageReportsHosted = () => reportsHosted;
 
 export const PageView = forwardRef<PageViewHandle, PageViewProps>(function PageView(props, ref) {
-  const { onPageState, onPageTone, onPageError, onPageDrawn, onPageHosted, onSavedStateNeeded, waitForSavedState, onPageCoverHidden, onSwipedPastHistory, coverNativeId, toneInsets, toneSamplingPaused, bottomInsetTransitionMs, summaryBottomInset, floatingBottomRoom, summaryLook, obscuredInsets, obscuredColors, surfaceColor, ...rest } = props;
+  const { onPageState, onPageTone, onPageError, onPageDrawn, onPageHosted, onSavedStateNeeded, waitForSavedState, onPageCoverHidden, onSwipedPastHistory, onSystemBackStripYielded, coverNativeId, toneInsets, toneSamplingPaused, bottomInsetTransitionMs, summaryBottomInset, floatingBottomRoom, summaryLook, obscuredInsets, fittedBottomInset, obscuredColors, surfaceColor, ...rest } = props;
   const native = useRef<NativeHandle>(null);
   useImperativeHandle(
     ref,
@@ -79,6 +81,8 @@ export const PageView = forwardRef<PageViewHandle, PageViewProps>(function PageV
       onSavedStateNeeded?.(nativeEvent.pageId);
     } else if (nativeEvent.name === "coverHidden") {
       onPageCoverHidden?.(nativeEvent.reason, nativeEvent.found, typeof nativeEvent.cover === "string" ? nativeEvent.cover : undefined, typeof nativeEvent.document === "number" ? nativeEvent.document : undefined);
+    } else if (nativeEvent.name === "systemBackStripYielded") {
+      onSystemBackStripYielded?.();
     } else if (nativeEvent.name === "swipedPastHistory") {
       onSwipedPastHistory?.(nativeEvent.direction);
     } else {
@@ -92,6 +96,7 @@ export const PageView = forwardRef<PageViewHandle, PageViewProps>(function PageV
       ref={native}
       toneInsets={toneInsets ? [toneInsets.top, toneInsets.bottom] : undefined}
       obscuredInsets={obscuresInsets && obscuredInsets ? [obscuredInsets.top, obscuredInsets.bottom] : undefined}
+      fittedBottomInset={obscuresInsets ? fittedBottomInset : undefined}
       obscuredColors={
         obscuresInsets && obscuredColors && Platform.OS === "android" ? [nativeFieldColor(obscuredColors.top ?? undefined) ?? null, nativeFieldColor(obscuredColors.bottom ?? undefined) ?? null] : undefined
       }

@@ -478,9 +478,9 @@ public final class PageViewModule: Module {
         view.isPrivate = isPrivate == true
       }
 
-      Prop("parked") { (view: PageView, parked: Bool?) in
-        view.parked = parked == true
-      }
+      Prop("parked") { (view: PageView, parked: Bool?) in view.parked = parked == true }
+
+      Prop("primed") { (view: PageView, primed: Bool?) in view.primed = primed == true }
 
       Prop("savedState") { (view: PageView, savedState: String?) in
         view.savedState = savedState
@@ -500,6 +500,10 @@ public final class PageViewModule: Module {
         } else {
           view.obscuredInsets = .zero
         }
+      }
+
+      Prop("fittedBottomInset") { (view: PageView, inset: Double?) in
+        view.setFittedBottomInset(max(CGFloat(inset ?? 0), 0))
       }
 
       Prop("topClearance") { (view: PageView, clearance: Double?) in

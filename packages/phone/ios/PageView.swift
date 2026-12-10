@@ -21,6 +21,7 @@ final class PageView: ExpoView {
   var topClearance: CGFloat = 0 {
     didSet { if topClearance != oldValue { applyObscuredInsets() } }
   }
+  var pageFit = PageFit()
   var obscuresSafeTop = false {
     didSet { if obscuresSafeTop != oldValue { applyObscuredInsets() } }
   }
@@ -34,6 +35,9 @@ final class PageView: ExpoView {
   }
   var parked = false {
     didSet { if parked != oldValue { MainActor.assumeIsolated { parkedChanged() } } }
+  }
+  var primed = false {
+    didSet { if oldValue && !primed { MainActor.assumeIsolated { parkedChanged() } } }
   }
   var swipeNavigation: PageGestures.Swipe = .anywhere
   var closesOnSwipeBack = false
@@ -91,6 +95,8 @@ final class PageView: ExpoView {
   var summaryStage: PageSummaryStage?
   var summarySession: PageSummarySession?
   var passwordFill: PagePasswordAttempt?
+  var passwordOffer: PageLoginOfferState?
+  weak var passwordSaveBanner: PageLoginSaveBanner?
   weak var stageWebView: WKWebView?
   var stageNavigation: Int?
   var leaving: (stage: PageSummaryStage, webView: WKWebView?, wasCommitted: Bool)?
@@ -109,6 +115,11 @@ final class PageView: ExpoView {
   static func host(of pageID: String) -> PageView? {
     guard let view = hosts.object(forKey: pageID as NSString), view.registeredPageID == pageID else { return nil }
     return view
+  }
+
+  @MainActor
+  static func allHosts() -> [PageView] {
+    hosts.objectEnumerator()?.allObjects.compactMap { $0 as? PageView } ?? []
   }
 
   @MainActor
@@ -168,24 +179,31 @@ final class PageView: ExpoView {
     NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillChange(_:)), name: UIResponder.keyboardWillShowNotification, object: nil)
     NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillChange(_:)), name: UIResponder.keyboardDidShowNotification, object: nil)
     NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillChange(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+    NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillHide(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
     NotificationCenter.default.addObserver(self, selector: #selector(keyboardDidHide(_:)), name: UIResponder.keyboardDidHideNotification, object: nil)
   }
 
   @objc private func keyboardWillChange(_ note: Notification) {
     MainActor.assumeIsolated {
       PageEditingState.shared.updateKeyboardVisibility(from: note)
+      updatePasswordOfferKeyboard(from: note)
       if pinsSafeArea { applyObscuredInsets() }
     }
+  }
+
+  @objc private func keyboardWillHide(_ note: Notification) {
+    MainActor.assumeIsolated { hidePasswordOfferForKeyboard(from: note) }
   }
 
   @objc private func keyboardDidHide(_ note: Notification) {
     MainActor.assumeIsolated {
       PageEditingState.shared.noteKeyboardHidden()
+      clearPasswordOffer()
       if pinsSafeArea { applyObscuredInsets() }
       guard !parked, window != nil, hostedWebView != nil else { return }
       scheduleToneSample(after: .milliseconds(120))
       if !drawnSent, drawnTask == nil { reportDrawnSoon() }
-      page?.resumePendingDesktopRefreshIfNeeded()
+      if !primed { page?.resumePendingDesktopRefreshIfNeeded() }
     }
   }
 
@@ -206,9 +224,8 @@ final class PageView: ExpoView {
     unbind()
     let opened: WebTab
     do {
-      try PhonePages.shared.open(pageID, url: initialURL, title: title, isPrivate: isPrivate, savedState: savedState)
-      guard let live = PhonePages.shared.activate(pageID) else { throw PagePayloads.error("ERR_NO_PAGE", "The page \(pageID) could not be opened") }
-      opened = live
+      opened = try PhonePages.shared.open(pageID, url: initialURL, title: title, isPrivate: isPrivate, savedState: savedState, primed: primed)
+      if !primed, !parked { _ = PhonePages.shared.activate(pageID) }
     } catch {
       failedID = pageID
       let exception = error as? Exception
@@ -223,11 +240,11 @@ final class PageView: ExpoView {
     observing += 1
     observe(opened, generation: observing)
   }
-
   @MainActor
   private func parkedChanged() {
     if parked {
       cancelPasswordFill()
+      clearPasswordOffer()
       if let registeredPageID { PageLoginSaves.shared.pageHidden(registeredPageID) }
       toneTaskGeneration += 1
       toneNeedsResample = false
@@ -239,8 +256,8 @@ final class PageView: ExpoView {
       PhoneHandoff.withdraw(self)
       return
     }
-    guard window != nil, let page else { return }
-    if !isPrivate { PhoneHandoff.offer(page.url, title: page.title, from: self) }
+    PhonePages.shared.activateHost(self)
+    guard window != nil, page != nil else { return }
     scheduleToneSample(after: .milliseconds(120))
     reportDrawnSoon()
   }
@@ -248,6 +265,7 @@ final class PageView: ExpoView {
   @MainActor
   func unbind() {
     cancelPasswordFill()
+    clearPasswordOffer()
     observing += 1
     toneTaskGeneration += 1
     toneNeedsResample = false
@@ -289,6 +307,7 @@ final class PageView: ExpoView {
     }
     if webView !== hostedWebView {
       cancelPasswordFill()
+      clearPasswordOffer()
       endPinchNow()
       forgetHostedWebView()
     }
@@ -304,8 +323,9 @@ final class PageView: ExpoView {
     webView.frame = webViewFrame
     webView.autoresizingMask = []
     addSubview(webView)
+    bringPasswordChromeToFront()
     hostedAt = CACurrentMediaTime()
-    Task { @MainActor [weak page] in page?.pageShown() }
+    if !primed { Task { @MainActor [weak page] in page?.pageShown() } }
     showLastFrame(of: webView)
     if PhoneTestBuild.isOn { NSLog("PAGELAB time page hosted %.0f", Date().timeIntervalSince1970 * 1000) }
     onPageEvent(["name": "hosted"])
@@ -316,7 +336,7 @@ final class PageView: ExpoView {
       MainActor.assumeIsolated { self?.scrollMoved() }
     }
     contentSizeObservation = webView.scrollView.observe(\.contentSize, options: []) { [weak self] _, _ in
-      MainActor.assumeIsolated { self?.keepOffsetWithinContent() }
+      MainActor.assumeIsolated { self?.contentSizeChanged() }
     }
     scheduleToneSample(after: .milliseconds(120))
     reportDrawnSoon()
@@ -363,10 +383,12 @@ final class PageView: ExpoView {
       onPageEvent(payload)
     }
     if !page.isLoading { madeGestures?.pageStoppedLoading() }
+    applyFittedViewport()
     if let passwordFill, !passwordFill.matches(page) { cancelPasswordFill() }
+    if let passwordOffer, !passwordOffer.matches(page, in: self) { clearPasswordOffer() }
     if let session = summarySession, !session.isCurrent(for: page) { dismissSummary(animated: false) }
     if summarySession == nil, pinchIsPending, pinchNavigation != page.navigationGeneration { endPinchNow() }
-    if window != nil, !isPrivate, !parked { PhoneHandoff.offer(page.url, title: page.title, from: self) } else { PhoneHandoff.withdraw(self) }
+    PhoneHandoff.refresh(self)
     if let drawnDocument, drawnDocument != page.navigationGeneration {
       drawnSent = false
       drawnDelivered = false
@@ -503,6 +525,7 @@ final class PageView: ExpoView {
     guard newWindow == nil else { return }
     MainActor.assumeIsolated {
       cancelPasswordFill()
+      clearPasswordOffer()
       if let hostedWebView, hostedWebView.superview === self, let page { PageLastFrame.keep(hostedWebView, document: page.navigationGeneration) }
     }
   }
@@ -525,8 +548,7 @@ final class PageView: ExpoView {
       return
     }
     MainActor.assumeIsolated {
-      if let page, !isPrivate, !parked { PhoneHandoff.offer(page.url, title: page.title, from: self) }
-      if let pageID, page != nil { _ = PhonePages.shared.activate(pageID) }
+      PhonePages.shared.activateHost(self)
       scheduleToneSample(after: .milliseconds(120))
       reportDrawnSoon()
     }
@@ -538,8 +560,9 @@ final class PageView: ExpoView {
 
   override func layoutSubviews() {
     super.layoutSubviews()
-    if let hostedWebView, hostedWebView.superview === self { place(hostedWebView, in: webViewFrame) }
+    placeHostedWebView()
     MainActor.assumeIsolated {
+      layoutPasswordChrome()
       if let stage = summaryStage, stage.phase == .held, stage.pageSize != webViewFrame.size { endPinchNow() }
       if let leaving, leaving.stage.pageSize != webViewFrame.size { finishLeaving() }
     }

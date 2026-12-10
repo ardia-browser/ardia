@@ -393,6 +393,11 @@ pub struct Tabs {
 #[uniffi::export]
 impl Tabs {
     #[must_use]
+    pub fn revision(&self) -> u64 {
+        self.inner.store.revision()
+    }
+
+    #[must_use]
     pub fn snapshot(&self) -> TabsSnapshot {
         self.inner.store.snapshot()
     }

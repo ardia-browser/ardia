@@ -530,6 +530,11 @@ impl Store {
     }
 
     #[must_use]
+    pub fn revision(&self) -> u64 {
+        self.revision.load(Ordering::Acquire)
+    }
+
+    #[must_use]
     pub fn snapshot(&self) -> TabsSnapshot {
         let data = self.tabs.lock();
         TabsSnapshot {

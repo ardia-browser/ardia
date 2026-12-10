@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use ardia_mobile_store::downloads::{DownloadCursor, DownloadRecord};
 use ardia_mobile_store::history::{HistoryDays, VisitCursor};
@@ -27,6 +28,7 @@ struct SpaceName {
 #[derive(Default)]
 pub(crate) struct SpaceBook {
     names: Mutex<Vec<SpaceName>>,
+    revision: AtomicU64,
 }
 
 impl SpaceBook {
@@ -45,6 +47,7 @@ impl SpaceBook {
         let mut current = self.names.lock();
         if *current != names {
             *current = names;
+            self.revision.fetch_add(1, Ordering::AcqRel);
             drop(current);
             hub.send(CoreEvent::SpacesChanged);
         }
@@ -108,6 +111,11 @@ impl Tabs {
         self.inner
             .spaces
             .list(&self.inner.store.spaces(), &snapshot.open)
+    }
+
+    #[must_use]
+    pub fn spaces_revision(&self) -> u64 {
+        self.inner.spaces.revision.load(Ordering::Acquire)
     }
 
     #[must_use]

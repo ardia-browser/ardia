@@ -34,6 +34,7 @@ async fn tabs_change_in_memory_and_announce_it() {
     let opened = change.opened.unwrap();
     assert_eq!(change.selected_id.as_deref(), Some(opened.id.as_str()));
     assert_eq!(core.tabs().snapshot().open.len(), 1);
+    assert_eq!(core.tabs().revision(), change.revision);
     assert_eq!(
         events.next().await,
         Some(CoreEvent::TabsChanged {

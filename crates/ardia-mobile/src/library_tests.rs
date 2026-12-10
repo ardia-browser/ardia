@@ -23,12 +23,14 @@ async fn spaces_take_their_names_from_sync_and_count_open_tabs() {
     let rig = Rig::new().await;
     let tabs = rig.core.tabs();
     assert_eq!(tabs.spaces(), Vec::new());
+    let unnamed = tabs.spaces_revision();
     let events = rig.core.events();
     let (_session, profile) = rig.paired().await;
     assert_eq!(
         next_matching(&events, |e| matches!(e, CoreEvent::SpacesChanged)).await,
         Some(CoreEvent::SpacesChanged)
     );
+    assert!(tabs.spaces_revision() > unnamed);
     tabs.set_spaces(TabSpaces {
         current: Some(profile.clone()),
         default_id: Some(profile.clone()),

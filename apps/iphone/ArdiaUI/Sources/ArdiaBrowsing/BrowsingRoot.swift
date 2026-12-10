@@ -366,7 +366,7 @@ public struct BrowsingRoot: View {
       },
       copyLink: {
         guard let url = tab.state.shareableURL else { return }
-        UIPasteboard.general.url = url
+        LinkPasteboard.copy(url, isPrivate: tab.isPrivate)
         model.toasts.show(.copiedLink())
       },
       share: {

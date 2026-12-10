@@ -76,7 +76,7 @@ struct DeckGridTile: View {
   }
 
   private func copy() {
-    DeckPasteboard.copy(tab.url)
+    DeckPasteboard.copy(tab.url, isPrivate: tab.isPrivate)
     app.toasts.show(.copiedLink())
   }
 

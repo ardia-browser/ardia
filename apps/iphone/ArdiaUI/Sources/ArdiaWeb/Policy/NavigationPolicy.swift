@@ -34,12 +34,14 @@ nonisolated public struct NavigationRequest: Hashable, Sendable {
   public var isMainFrame: Bool
   public var shouldDownload: Bool
   public var isUserInitiated: Bool
+  public var isPrivate: Bool
 
-  public init(url: URL?, isMainFrame: Bool, shouldDownload: Bool = false, isUserInitiated: Bool = false) {
+  public init(url: URL?, isMainFrame: Bool, shouldDownload: Bool = false, isUserInitiated: Bool = false, isPrivate: Bool = false) {
     self.url = url
     self.isMainFrame = isMainFrame
     self.shouldDownload = shouldDownload
     self.isUserInitiated = isUserInitiated
+    self.isPrivate = isPrivate
   }
 }
 
@@ -50,6 +52,7 @@ nonisolated public enum NavigationPolicy {
   static let localSchemes: Set<String> = ["data", "blob", "file"]
   static let allowedAboutPages: Set<String> = ["about:blank", "about:srcdoc"]
   static let appStoreHosts: Set<String> = ["apps.apple.com", "itunes.apple.com"]
+  static let ownSchemes: Set<String> = ["ardia"]
 
   public static func route(_ request: NavigationRequest) -> LinkRoute {
     guard let url = request.url, let scheme = url.scheme?.lowercased() else { return .blocked }
@@ -69,6 +72,7 @@ nonisolated public enum NavigationPolicy {
       return .web
     }
     guard request.isMainFrame else { return .blocked }
+    if ownSchemes.contains(scheme), request.isPrivate { return .blocked }
     if let app = knownApp(scheme) { return .external(app) }
     return request.isUserInitiated ? .external(.other) : .blocked
   }

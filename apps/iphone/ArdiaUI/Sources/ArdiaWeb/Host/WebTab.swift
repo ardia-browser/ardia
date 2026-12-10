@@ -456,7 +456,8 @@ extension WebTab: WKNavigationDelegate {
       url: navigationAction.request.url,
       isMainFrame: isMainFrame,
       shouldDownload: navigationAction.shouldPerformDownload,
-      isUserInitiated: navigationAction.navigationType == .linkActivated || navigationAction.navigationType == .formSubmitted
+      isUserInitiated: navigationAction.navigationType == .linkActivated || navigationAction.navigationType == .formSubmitted,
+      isPrivate: isPrivate
     )
     switch NavigationPolicy.route(request) {
     case .blocked:
@@ -618,7 +619,7 @@ extension WebTab: WKUIDelegate {
     windowFeatures: WKWindowFeatures
   ) -> WKWebView? {
     guard webView === self.webView, let url = navigationAction.request.url else { return nil }
-    let request = NavigationRequest(url: url, isMainFrame: true, isUserInitiated: true)
+    let request = NavigationRequest(url: url, isMainFrame: true, isUserInitiated: true, isPrivate: isPrivate)
     switch NavigationPolicy.route(request) {
     case .web:
       session?.openInNewTab(url, from: self, background: false)
@@ -709,7 +710,8 @@ extension WebTab: WKUIDelegate {
       self.session?.openInNewTab(url, from: self, background: true)
     }
     let copy = UIAction(title: String(localized: "Copy Link"), image: UIImage(systemName: "link")) { [weak self] _ in
-      self?.session?.copyLink(url)
+      guard let self else { return }
+      self.session?.copyLink(url, isPrivate: self.isPrivate)
     }
     let share = UIAction(title: String(localized: "Share"), image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in
       self?.session?.share(url)

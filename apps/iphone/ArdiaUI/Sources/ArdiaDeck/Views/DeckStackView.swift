@@ -59,7 +59,7 @@ struct DeckStackView: View {
   }
 
   private func copy(_ tab: DeckTab) {
-    DeckPasteboard.copy(tab.url)
+    DeckPasteboard.copy(tab.url, isPrivate: tab.isPrivate)
     app.toasts.show(.copiedLink())
   }
 

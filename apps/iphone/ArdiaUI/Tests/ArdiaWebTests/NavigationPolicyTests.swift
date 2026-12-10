@@ -65,4 +65,12 @@ import Testing
     #expect(NavigationPolicy.pageLink("data:text/html,hi") == nil)
     #expect(NavigationPolicy.pageLink("") == nil)
   }
+
+  @Test func `an Incognito page can never hand a link to Ardia's own scheme`() throws {
+    let link = try #require(URL(string: "ardia://open?url=https%3A%2F%2Ftracker.example%2F%3Fid%3D1"))
+    #expect(NavigationPolicy.route(NavigationRequest(url: link, isMainFrame: true, isUserInitiated: true, isPrivate: true)) == .blocked)
+    #expect(NavigationPolicy.route(NavigationRequest(url: link, isMainFrame: true, isUserInitiated: true)) == .external(.other))
+    let upper = try #require(URL(string: "ARDIA://open?url=https%3A%2F%2Fa.example%2F"))
+    #expect(NavigationPolicy.route(NavigationRequest(url: upper, isMainFrame: true, isUserInitiated: true, isPrivate: true)) == .blocked)
+  }
 }

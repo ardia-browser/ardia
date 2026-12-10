@@ -46,9 +46,9 @@ struct DeckCardMenu: View {
 }
 
 enum DeckPasteboard {
-  static func copy(_ url: String) {
+  static func copy(_ url: String, isPrivate: Bool) {
     #if canImport(UIKit)
-    if let link = URL(string: url) { UIPasteboard.general.url = link }
+    if let link = URL(string: url) { LinkPasteboard.copy(link, isPrivate: isPrivate) }
     #endif
   }
 }

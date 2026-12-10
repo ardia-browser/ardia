@@ -29,6 +29,7 @@ public final class WebSession {
   @ObservationIgnored private var nowPlaying: NowPlayingBridge?
   @ObservationIgnored public var loginVault: any LoginVault = UnconnectedLoginVault()
   @ObservationIgnored public var summarizer: (any PageSummarizing)?
+  @ObservationIgnored public var sites: SiteStore?
   @ObservationIgnored public internal(set) var neverSave = NeverSaveList()
   @ObservationIgnored private var pendingSaves: [UUID: PendingSave] = [:]
   #if canImport(ActivityKit)
@@ -164,6 +165,7 @@ public final class WebSession {
     guard privateStore != nil else { return }
     privateStore = nil
     certificateExceptions.forgetPrivate()
+    sites?.endPrivateBrowsing()
     snapshots.forgetPrivate()
     downloads.forgetPrivate()
   }
@@ -224,8 +226,8 @@ public final class WebSession {
     }
   }
 
-  func copyLink(_ url: URL) {
-    UIPasteboard.general.url = url
+  func copyLink(_ url: URL, isPrivate: Bool) {
+    LinkPasteboard.copy(url, isPrivate: isPrivate)
     model?.toasts.show(.copiedLink())
   }
 

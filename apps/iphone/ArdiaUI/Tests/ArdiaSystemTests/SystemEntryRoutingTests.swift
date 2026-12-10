@@ -96,7 +96,7 @@ struct SystemEntryRoutingTests {
     #expect(model.selectedTab?.id == "demo-2")
   }
 
-  @Test func `the synced tabs intent follows the sync state`() {
+  @Test func `the Mac tabs intent follows the sync state`() {
     router.route(.macTabs)
     #expect(model.shell.sheet == .settings(page: "sync"))
     model.send(.dismissSheet)

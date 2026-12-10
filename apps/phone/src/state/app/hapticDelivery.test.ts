@@ -56,14 +56,17 @@ test("a missing shared-object voice falls back for one event and retries on the 
   assert.equal(lookups, 2);
 });
 
-test("the dial rotates with each detent and restores its angle and notch tracking on cancel", () => {
+function mountDial() {
   type Point = { x: number; y: number };
   const callbacks = new Map<string, (event: Point, success?: boolean) => void>();
   const queue: (() => void)[] = [];
   const strikes: [string, string][] = [];
   const changes: [number, boolean][] = [];
+  const commits: { angle: number; fromDrag: boolean }[] = [];
   const sharedValues: { value: unknown }[] = [];
+  const refs: { current: unknown }[] = [];
   let sharedIndex = 0;
+  let refIndex = 0;
   let rotation: () => { transform: [{ rotate: string }] };
   let cancellations = 0;
   const handStyle = {};
@@ -77,7 +80,7 @@ test("the dial rotates with each detent and restores its angle and notch trackin
     onFinalize: (fn: (p: Point, ok?: boolean) => void) => { callbacks.set("finalize", fn); return gesture; },
   };
   const { DirectionDial } = load<typeof import("../../components/settings/ThemeControls")>("../../components/settings/ThemeControls.tsx", {
-    react: { useLayoutEffect: (effect: () => void) => effect(), useMemo: (make: () => unknown) => make(), useRef: (current: unknown) => ({ current }) },
+    react: { useLayoutEffect: (effect: () => void) => effect(), useMemo: (make: () => unknown) => make(), useRef: (current: unknown) => refs[refIndex++] ??= { current } },
     "react-native": { StyleSheet: { create: (styles: unknown) => styles } },
     "react-native-gesture-handler": { Gesture: { Pan: () => gesture } },
     "react-native-reanimated": {
@@ -103,10 +106,26 @@ test("the dial rotates with each detent and restores its angle and notch trackin
     },
   });
 
-  const render = (angle: number, committedAngle = angle) => {
+  const render = (angle: number, committed = { angle, fromDrag: false }) => {
     sharedIndex = 0;
-    DirectionDial({ angle, committedAngle, onChange: (...args) => changes.push(args), onCancel: () => cancellations++ });
+    refIndex = 0;
+    const props = {
+      angle,
+      committed,
+      onChange: (next: number, settle: boolean, fromDrag = false) => {
+        changes.push([next, settle]);
+        if (settle) commits.push({ angle: next, fromDrag });
+      },
+      onCancel: () => cancellations++,
+    };
+    DirectionDial(props);
   };
+  const flushReports = () => queue.splice(0).forEach((report) => report());
+  return { render, callbacks, angleOnUI, flushReports, changes, commits, strikes, cancellations: () => cancellations };
+}
+
+test("the dial rotates with each detent and restores its angle and notch tracking on cancel", () => {
+  const { render, callbacks, angleOnUI, flushReports, changes, strikes, cancellations } = mountDial();
   const right = { x: 100, y: 50 };
   render(0);
   callbacks.get("begin")!({ x: 50, y: 0 });
@@ -114,7 +133,7 @@ test("the dial rotates with each detent and restores its angle and notch trackin
   callbacks.get("update")!({ x: 65, y: 0 });
   assert.equal(angleOnUI(), "17deg");
   callbacks.get("update")!(right);
-  render(17, 0);
+  render(17, { angle: 0, fromDrag: false });
   assert.equal(angleOnUI(), "90deg");
   callbacks.get("finalize")!(right, false);
   assert.equal(angleOnUI(), "0deg");
@@ -125,11 +144,38 @@ test("the dial rotates with each detent and restores its angle and notch trackin
 
   assert.deepEqual(strikes, [["detent", "0deg"], ["detent", "90deg"], ["detent", "90deg"]]);
   assert.deepEqual(changes, []);
-  for (const report of queue) report();
+  flushReports();
   assert.deepEqual(changes, [[0, false], [0, false], [17, false], [90, false], [90, false], [90, true]]);
-  assert.equal(cancellations, 1);
+  assert.equal(cancellations(), 1);
   render(135);
   assert.equal(angleOnUI(), "135deg");
+});
+
+test("delayed dial commits preserve the latest settled angle and external angles still apply", () => {
+  const { render, callbacks, angleOnUI, flushReports, commits, cancellations } = mountDial();
+  render(0);
+  for (const point of [{ x: 100, y: 50 }, { x: 50, y: 100 }]) {
+    callbacks.get("begin")!(point);
+    callbacks.get("end")!(point, true);
+    callbacks.get("finalize")!(point, true);
+    flushReports();
+  }
+  assert.equal(angleOnUI(), "180deg");
+
+  render(90, commits[0]!);
+  assert.equal(angleOnUI(), "180deg");
+  const left = { x: 0, y: 50 };
+  callbacks.get("begin")!(left);
+  assert.equal(angleOnUI(), "270deg");
+  callbacks.get("finalize")!(left, false);
+  assert.equal(angleOnUI(), "180deg");
+  flushReports();
+  assert.equal(cancellations(), 1);
+
+  render(90);
+  assert.equal(angleOnUI(), "90deg");
+  render(180, commits[1]!);
+  assert.equal(angleOnUI(), "90deg");
 });
 
 function mountScan() {

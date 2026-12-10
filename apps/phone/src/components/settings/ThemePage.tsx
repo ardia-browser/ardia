@@ -74,25 +74,36 @@ const MATCHING_MAC = "matchMac";
 
 export function ThemePage() {
   const look = useProfileLook();
-  const stored = usePreferences(chosenOwnTheme);
   const colorChoice = usePreferences((p) => p.colorChoice);
   const syncEnabled = useSyncEnabled();
   const matchingMac = syncEnabled && colorChoice === null;
   const target = matchingMac ? null : editedChoice(colorChoice, look);
+  return <ThemeEditor key={target ?? MATCHING_MAC} target={target} look={look} onStopMatching={() => stopMatchingToEdit(look)} />;
+}
+
+function ThemeEditor({ target, look, onStopMatching }: { target: ColorChoice | null; look: ProfileLook; onStopMatching: () => void }) {
+  const stored = usePreferences(chosenOwnTheme);
   const saved = stored !== null;
   const fallback = useMemo(() => {
     if (saved) return null;
     return look.custom?.source === "own" ? startingTheme(look.swatch) : startingCustomTheme(look);
   }, [saved, look]);
-  return <ThemeEditor key={target ?? MATCHING_MAC} stored={stored ?? fallback!} target={target} look={look} onStopMatching={() => stopMatchingToEdit(look)} />;
-}
-
-function ThemeEditor({ stored, target, look, onStopMatching }: { stored: ProfileTheme; target: ColorChoice | null; look: ProfileLook; onStopMatching: () => void }) {
   const ui = useTheme();
   const dark = ui.dark;
   const locked = target === null;
-  const { theme: editing, editsDark } = locked && look.custom ? { theme: shownTheme(look.custom, dark), editsDark: null } : editedLook(stored, dark);
+  const { theme: editing, editsDark } = locked && look.custom ? { theme: shownTheme(look.custom, dark), editsDark: null } : editedLook(stored ?? fallback!, dark);
   const { theme, change, cancel } = useLiveTheme(editing, target);
+  const dialCommits = useRef(new WeakSet<ProfileTheme>());
+  const committedAngle = lookAngle(editing);
+  const dialCommit = useMemo(
+    () => ({ angle: committedAngle, fromDrag: stored !== null && dialCommits.current.has(stored) }),
+    [committedAngle, stored],
+  );
+  const changeDirection = (angle: number, settle: boolean, fromDrag: boolean) => {
+    const next = withAngle(theme, angle);
+    if (settle && fromDrag) dialCommits.current.add(next);
+    change(next, settle);
+  };
   const [selected, setSelected] = useState(0);
   const index = Math.min(selected, theme.stops.length - 1);
   const scroll = useRef(null);
@@ -150,7 +161,7 @@ function ThemeEditor({ stored, target, look, onStopMatching }: { stored: Profile
             <Divider />
             <Row title="Direction">
               <Text style={[font.body, styles.degrees, { color: ui.secondaryLabel }]}>{Math.round(lookAngle(theme))}°</Text>
-              <DirectionDial angle={lookAngle(theme)} committedAngle={lookAngle(editing)} onChange={(angle, settle) => change(withAngle(theme, angle), settle)} onCancel={cancel} blocks={blocks} />
+              <DirectionDial angle={lookAngle(theme)} committed={dialCommit} onChange={changeDirection} onCancel={cancel} blocks={blocks} />
             </Row>
           </Group>
           <Group header="Effects">

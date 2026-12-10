@@ -241,24 +241,28 @@ export function ThemeSlider({
   );
 }
 
-export function DirectionDial({ angle, committedAngle, onChange, onCancel, blocks }: { angle: number; committedAngle: number; onChange: (angle: number, settle: boolean) => void } & Cancels & Blocks) {
+export function DirectionDial({ angle, committed, onChange, onCancel, blocks }: { angle: number; committed: { angle: number; fromDrag: boolean }; onChange: (angle: number, settle: boolean, fromDrag: boolean) => void } & Cancels & Blocks) {
   const theme = useTheme();
   const latest = useRef({ onChange, onCancel });
   latest.current = { onChange, onCancel };
+  const lastCommit = useRef(committed);
   const caughtNotch = useSharedValue<number | null>(null);
-  const handAngle = useSharedValue(committedAngle);
-  const restingAngle = useSharedValue(committedAngle);
+  const handAngle = useSharedValue(committed.angle);
+  const restingAngle = useSharedValue(committed.angle);
   const dragging = useSharedValue(false);
   const rotation = useAnimatedStyle(() => ({ transform: [{ rotate: `${handAngle.value}deg` }] }));
   useLayoutEffect(() => {
+    if (lastCommit.current === committed) return;
+    lastCommit.current = committed;
+    if (committed.fromDrag) return;
     runOnUI((next: number) => {
       "worklet";
       restingAngle.value = next;
       if (!dragging.value) handAngle.value = next;
-    })(committedAngle);
-  }, [committedAngle, dragging, handAngle, restingAngle]);
+    })(committed.angle);
+  }, [committed, dragging, handAngle, restingAngle]);
   const pan = useMemo(() => {
-    const report = (next: number, settle: boolean) => latest.current.onChange(next, settle);
+    const report = (next: number, settle: boolean) => latest.current.onChange(next, settle, true);
     const cancel = () => latest.current.onCancel();
     const move = (x: number, y: number, settle: boolean) => {
       "worklet";
@@ -294,7 +298,7 @@ export function DirectionDial({ angle, committedAngle, onChange, onCancel, block
       });
     return blocks ? gesture.blocksExternalGesture(blocks) : gesture;
   }, [blocks, caughtNotch, dragging, handAngle, restingAngle]);
-  const step = (by: number) => onChange((Math.round(angle / L.dialNotch) + by) * L.dialNotch, true);
+  const step = (by: number) => onChange((Math.round(angle / L.dialNotch) + by) * L.dialNotch, true, false);
   return (
     <GestureDetector gesture={pan}>
       <View

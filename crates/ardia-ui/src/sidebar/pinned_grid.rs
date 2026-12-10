@@ -836,6 +836,9 @@ fn tile(
         ))
         .children(crate::live::views::tile_badge(c, tab))
         .children(status(c, tab, capture))
+        .when(c.host.agent_holds(&tab.id), |this| {
+            this.child(crate::sidebar::tab_row::agent_mark(c, &tab.id, radius))
+        })
         .into_any_element()
 }
 

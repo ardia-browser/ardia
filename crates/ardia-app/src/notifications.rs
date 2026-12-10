@@ -116,6 +116,10 @@ pub trait Notifier: Send + Sync {
     }
     fn app_active(&self) -> bool;
 
+    fn allows_posts(&self, answer: Box<dyn FnOnce(bool) + Send>) {
+        crate::system_permissions::notifications_allowed(answer);
+    }
+
     fn post_rich(&self, note: &RichNotification) {
         self.post(&note.id, &note.title, &note.body);
     }

@@ -201,6 +201,7 @@ pub struct X11ClientState {
 
     xkb_context: xkbc::Context,
     pub(crate) xcb_connection: Rc<XCBConnection>,
+    render_connection: Rc<XCBConnection>,
     xkb_device_id: i32,
     client_side_decorations_supported: bool,
     pub(crate) x_root_index: usize,
@@ -521,6 +522,15 @@ impl X11Connection {
         let compositor_gpu = detect_compositor_gpu(&xcb_connection, screen);
 
         let xcb_connection = Rc::new(xcb_connection);
+        let render_connection = match XCBConnection::connect(Some(&display_name)) {
+            Ok((connection, _)) => Rc::new(connection),
+            Err(error) => {
+                log::warn!(
+                    "X11: no separate connection for rendering, so the renderer shares the event connection: {error}"
+                );
+                Rc::clone(&xcb_connection)
+            }
+        };
 
         let ximc = X11rbClient::init(Rc::clone(&xcb_connection), x_root_index, None).ok();
         let xim_handler = if ximc.is_some() {
@@ -553,6 +563,7 @@ impl X11Connection {
 
                 xkb_context,
                 xcb_connection,
+                render_connection,
                 xkb_device_id,
                 client_side_decorations_supported,
                 x_root_index,
@@ -1913,6 +1924,7 @@ impl X11Client {
             compositor_gpu,
             params,
             &xcb_connection,
+            &state.render_connection,
             client_side_decorations_supported,
             x_root_index,
             x_window,

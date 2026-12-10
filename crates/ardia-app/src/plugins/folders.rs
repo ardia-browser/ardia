@@ -18,11 +18,13 @@ pub const PLATFORM_ARTIFACT: &str = "linux-arm64";
 pub const PLATFORM_ARTIFACT: &str = "windows-x64";
 #[cfg(all(windows, target_arch = "aarch64"))]
 pub const PLATFORM_ARTIFACT: &str = "windows-arm64";
-const TRUSTED_HISTORY: [&str; 4] = [
+const TRUSTED_HISTORY: [&str; 6] = [
     "076c2139d35b59acc826ea4db8dbce4526f6406bc8e3b2ef5de440d0d28be022",
     "5f6442242c0a7d42d9ec592c599a167faa3675dbbc18999ef2cf34fc2336339e",
     "ca438f2159460804a8e8f1eef50cfb6a3d0149ada247cc463b04586df39feadb",
     "e59c2ac4c30d950cd39fbfe1023921fc12d3ef045b3e53c4c635554db388b9d9",
+    "3d7b5617e192eca50149a556abf106514527e73e53bc870b24ee6df20faf6282",
+    "2b67d8785feb7237a85811007dc511fa5135f24c8eb377c28dad081345ae24c7",
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -103,8 +105,9 @@ pub fn parse_coming_soon(text: &str) -> Vec<ComingSoonEntry> {
         .collect()
 }
 
-pub fn bundled_coming_soon() -> Vec<ComingSoonEntry> {
-    parse_coming_soon(PIN_TEXT)
+pub fn bundled_coming_soon() -> &'static [ComingSoonEntry] {
+    static ENTRIES: std::sync::OnceLock<Vec<ComingSoonEntry>> = std::sync::OnceLock::new();
+    ENTRIES.get_or_init(|| parse_coming_soon(PIN_TEXT))
 }
 
 impl PinEntry {
@@ -121,6 +124,10 @@ fn is_sha(text: &str) -> bool {
 }
 
 pub fn parse_pin(text: &str) -> Vec<PinEntry> {
+    parse_pin_for(text, PLATFORM_ARTIFACT)
+}
+
+fn parse_pin_for(text: &str, platform: &str) -> Vec<PinEntry> {
     let Ok(doc) = serde_json::from_str::<Value>(text) else {
         return Vec::new();
     };
@@ -131,7 +138,7 @@ pub fn parse_pin(text: &str) -> Vec<PinEntry> {
         .iter()
         .filter_map(|plugin| {
             let name = plugin.get("name")?.as_str().filter(|n| is_name(n))?;
-            let artifact = plugin.get("artifacts")?.get(PLATFORM_ARTIFACT)?;
+            let artifact = plugin.get("artifacts")?.get(platform)?;
             let sha = artifact.get("sha256")?.as_str().filter(|s| is_sha(s))?;
             let file = artifact
                 .get("file")
@@ -406,5 +413,83 @@ mod tests {
         assert!(cli.trusts(&cli.sha256));
         assert!(cli.trusts(TRUSTED_HISTORY[2]));
         assert!(!cli.trusts(&"0".repeat(64)));
+    }
+
+    #[test]
+    fn an_intact_cli_0_8_0_install_stays_trusted_after_the_pin_moves_past_it() {
+        use std::collections::BTreeMap;
+
+        use crate::plugins::official::tree_pinned;
+        use crate::plugins::v3::official::{Receipt, trusted_copy};
+
+        let installed_0_8_0 = [
+            (
+                "macos-arm64",
+                "3d7b5617e192eca50149a556abf106514527e73e53bc870b24ee6df20faf6282",
+            ),
+            (
+                "linux-x64",
+                "2b67d8785feb7237a85811007dc511fa5135f24c8eb377c28dad081345ae24c7",
+            ),
+        ];
+        for (platform, artifact) in installed_0_8_0 {
+            let catalog = parse_pin_for(PIN_TEXT, platform);
+            let home = tempfile::tempdir().unwrap();
+            let dir = home.path().join("cli");
+            std::fs::create_dir(&dir).unwrap();
+            std::fs::write(
+                dir.join("plugin.json"),
+                r#"{"manifest":3,"id":"cli","version":"0.8.0"}"#,
+            )
+            .unwrap();
+            let digest = tree_pinned(&dir).unwrap().payload().to_owned();
+            let receipts = BTreeMap::from([(
+                "cli".to_owned(),
+                Receipt {
+                    sha256: artifact.to_owned(),
+                    version: "0.8.0".to_owned(),
+                    digest,
+                },
+            )]);
+            assert!(
+                trusted_copy(&catalog, &receipts, "cli", &dir).is_some(),
+                "an intact {platform} Command Line 0.8.0 install is refused as tampered under the pinned {}",
+                catalog
+                    .iter()
+                    .find(|entry| entry.name == "cli")
+                    .map_or("nothing", |entry| entry.version.as_str())
+            );
+        }
+    }
+
+    #[test]
+    fn every_platform_installs_a_plugin_folder_never_the_standalone_command() {
+        let platforms = [
+            "macos-arm64",
+            "macos-x64",
+            "linux-x64",
+            "linux-arm64",
+            "windows-x64",
+            "windows-arm64",
+        ];
+        assert!(platforms.contains(&PLATFORM_ARTIFACT));
+        let linux = parse_pin_for(PIN_TEXT, "linux-x64");
+        assert!(
+            linux.iter().any(|entry| entry.name == "cli"),
+            "Command Line has a Linux x86_64 build to install"
+        );
+        for platform in platforms {
+            for entry in parse_pin_for(PIN_TEXT, platform) {
+                let expected = format!("{}-plugin-{}-{platform}.tar.gz", entry.name, entry.version);
+                assert_eq!(
+                    entry.file.as_deref(),
+                    Some(expected.as_str()),
+                    "{} pins {platform} to an archive that isn't its {}/ plugin folder",
+                    entry.name,
+                    entry.name
+                );
+                assert!(entry.v3, "{} {platform} is a manifest 3 plugin", entry.name);
+            }
+        }
     }
 }

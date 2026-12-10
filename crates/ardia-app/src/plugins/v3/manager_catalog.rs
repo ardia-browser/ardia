@@ -14,8 +14,21 @@ use super::super::official::{self, Receipt, TAMPERED_OFFICIAL};
 use super::super::programs::{LinkState, Linker, Request};
 use super::Manager;
 use crate::plugins::folders::PinEntry;
-use crate::plugins::official::Download;
+use crate::plugins::official::{Download, Pinned};
 use crate::plugins::programs::Places;
+
+pub struct LaunchPin {
+    dir: PathBuf,
+    stamp: official::TreeStamp,
+    pinned: Arc<Pinned>,
+}
+
+impl LaunchPin {
+    fn still_current(self, dir: &Path) -> Option<Arc<Pinned>> {
+        (self.dir == dir && official::tree_stamp(dir).as_ref() == Some(&self.stamp))
+            .then_some(self.pinned)
+    }
+}
 
 impl Manager {
     pub fn programs(&self) -> &Arc<Linker> {
@@ -64,7 +77,11 @@ impl Manager {
         claims || official::read_receipts(&self.config.data_dir).contains_key(id)
     }
 
-    pub(super) fn link_programs(&self, id: &str) -> Option<LinkState> {
+    pub(super) fn link_programs(
+        &self,
+        id: &str,
+        launch_pin: Option<LaunchPin>,
+    ) -> Option<LinkState> {
         let manifest = self.manifest(id)?;
         if manifest.contributions.programs.is_empty() {
             self.programs.unlink(id, false);
@@ -73,13 +90,30 @@ impl Manager {
         let dir = self.folder(id)?;
         let official = self.pins(id, manifest.official);
         let approved_hash = self.book.lock().get(id)?.approved.clone();
-        self.programs.link(Request {
+        let request = Request {
             id: id.to_owned(),
             dir,
             manifest,
             official,
             approved_hash,
-        })
+        };
+        match launch_pin.and_then(|pin| pin.still_current(&request.dir)) {
+            Some(pinned) => self.programs.link_verified(request, Some(pinned)),
+            None => self.programs.link(request),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn link_programs_after_launch_check(
+        &self,
+        id: &str,
+        between: impl FnOnce(),
+    ) -> Option<LinkState> {
+        let dir = self.folder(id)?;
+        let manifest = self.manifest(id)?;
+        let (_, launch_pin) = self.runtime_manifest(id, &dir, manifest).ok()?;
+        between();
+        self.link_programs(id, launch_pin)
     }
 
     pub(super) fn runtime_manifest(
@@ -87,24 +121,38 @@ impl Manager {
         id: &str,
         dir: &Path,
         manifest: ManifestV3,
-    ) -> Result<ManifestV3, String> {
+    ) -> Result<(ManifestV3, Option<LaunchPin>), String> {
         if !self.pins(id, manifest.official) {
-            return Ok(manifest);
+            return Ok((manifest, None));
         }
-        let verified = (dir == self.official_root().join(id))
-            .then(|| {
-                official::verified_manifest(
-                    &self.official_catalog(),
-                    &official::read_receipts(&self.config.data_dir),
-                    id,
-                    dir,
-                )
-            })
+        let receipts = official::read_receipts(&self.config.data_dir);
+        let before = (dir == self.official_root().join(id))
+            .then(|| official::tree_stamp(dir))
             .flatten();
-        verified.ok_or_else(|| {
+        let verified = (dir == self.official_root().join(id))
+            .then(|| official::verified_copy(&self.official_catalog(), &receipts, id, dir))
+            .flatten();
+        let Some((manifest, pinned)) = verified else {
+            self.invalidate_intact(id);
             self.unlink_programs(id, false);
-            TAMPERED_OFFICIAL.to_owned()
-        })
+            return Err(TAMPERED_OFFICIAL.to_owned());
+        };
+        let settled = before.filter(|stamp| official::tree_stamp(dir).as_ref() == Some(stamp));
+        match (settled, receipts.get(id)) {
+            (Some(stamp), Some(receipt)) => {
+                self.record_intact(id, receipt.digest.clone(), stamp.clone(), true);
+                let launch_pin = LaunchPin {
+                    dir: dir.to_path_buf(),
+                    stamp,
+                    pinned,
+                };
+                Ok((manifest, Some(launch_pin)))
+            }
+            _ => {
+                self.invalidate_intact(id);
+                Ok((manifest, None))
+            }
+        }
     }
 
     pub(super) fn reconcile_programs_at_start(&self) {
@@ -126,7 +174,10 @@ impl Manager {
     pub(super) fn migrate_at_start(self: &Arc<Self>) {
         let receipts = official::read_receipts(&self.config.data_dir);
         for id in self.ids() {
-            if !receipts.contains_key(&id) || self.book.lock().get(&id).is_some() {
+            if !receipts.contains_key(&id)
+                || self.book.lock().get(&id).is_some()
+                || !migrate::legacy_enabled(&self.config.data_dir, &id)
+            {
                 continue;
             }
             match self.migrate_official_v2(&id) {
@@ -183,33 +234,97 @@ impl Manager {
         self.env.changed();
     }
 
-    pub(super) fn intact(&self, name: &str) -> bool {
-        official::intact_copy(
-            &official::read_receipts(&self.config.data_dir),
-            name,
-            &self.official_root().join(name),
-        )
+    pub(super) fn invalidate_intact(&self, name: &str) {
+        self.intact_cache.lock().remove(name);
+    }
+
+    pub(super) fn record_intact(
+        &self,
+        name: &str,
+        digest: String,
+        stamp: official::TreeStamp,
+        intact: bool,
+    ) {
+        self.intact_cache.lock().insert(
+            name.to_owned(),
+            super::IntactCacheEntry {
+                digest,
+                stamp,
+                intact,
+                verified_at: std::time::Instant::now(),
+            },
+        );
+    }
+
+    pub(super) fn warm_intact_cache(&self) {
+        self.warm_intact_cache_except(&BTreeSet::new());
+    }
+
+    pub(super) fn warm_intact_cache_except(&self, verified_by_launch: &BTreeSet<String>) {
+        let receipts = official::read_receipts(&self.config.data_dir);
+        for (name, receipt) in &receipts {
+            if !verified_by_launch.contains(name) {
+                let _ = self.intact_cached(name, receipt);
+            }
+        }
+    }
+
+    pub(super) fn intact_verified(&self, name: &str, receipt: &Receipt) -> bool {
+        let dir = self.official_root().join(name);
+        let before = official::tree_stamp(&dir);
+        let intact = official::intact_receipt(receipt, name, &dir);
+        match before.filter(|stamp| official::tree_stamp(&dir).as_ref() == Some(stamp)) {
+            Some(stamp) => self.record_intact(name, receipt.digest.clone(), stamp, intact),
+            None => self.invalidate_intact(name),
+        }
+        intact
+    }
+
+    pub(super) fn intact_cached(&self, name: &str, receipt: &Receipt) -> bool {
+        let dir = self.official_root().join(name);
+        if dir.file_name().is_none_or(|leaf| leaf != name) {
+            self.invalidate_intact(name);
+            return false;
+        }
+        let Some(stamp) = official::tree_stamp(&dir) else {
+            self.invalidate_intact(name);
+            return false;
+        };
+        if let Some(cached) = self.intact_cache.lock().get(name)
+            && cached.digest == receipt.digest
+            && cached.stamp == stamp
+            && cached.is_fresh()
+        {
+            return cached.intact;
+        }
+        let intact = official::intact_receipt(receipt, name, &dir);
+        if official::tree_stamp(&dir).as_ref() == Some(&stamp) {
+            self.record_intact(name, receipt.digest.clone(), stamp, intact);
+        } else {
+            self.invalidate_intact(name);
+        }
+        intact
     }
 
     pub fn official_plugins(&self) -> Vec<OfficialPlugin> {
-        let mut shown: Vec<OfficialPlugin> = self
-            .official_catalog()
-            .into_iter()
+        let catalog = self.official_catalog();
+        let mut shown: Vec<OfficialPlugin> = catalog
+            .iter()
             .map(|entry| {
                 let offered = entry.url.is_some();
                 OfficialPlugin {
-                    name: entry.name,
-                    title: entry.title,
-                    blurb: entry.blurb,
-                    icon: entry.icon,
+                    name: entry.name.clone(),
+                    title: entry.title.clone(),
+                    blurb: entry.blurb.clone(),
+                    icon: entry.icon.clone(),
                     state: if offered {
                         OfficialPluginState::Available
                     } else {
                         OfficialPluginState::Unsupported
                     },
-                    version: Some(entry.version).filter(|version| !version.is_empty()),
+                    version: Some(entry.version.clone()).filter(|version| !version.is_empty()),
                     update: None,
-                    example: entry.example.filter(|_| offered),
+                    example: entry.example.clone().filter(|_| offered),
                 }
             })
             .collect();
@@ -220,38 +335,45 @@ impl Manager {
                 continue;
             }
             shown.push(OfficialPlugin {
-                name: soon.name,
-                title: soon.title,
-                blurb: soon.blurb,
-                icon: soon.icon,
+                name: soon.name.clone(),
+                title: soon.title.clone(),
+                blurb: soon.blurb.clone(),
+                icon: soon.icon.clone(),
                 state: OfficialPluginState::ComingSoon,
                 version: None,
                 update: None,
                 example: None,
             });
         }
-        self.show_officials(&mut shown);
+        self.show_officials_with_catalog(&catalog, &mut shown);
         shown
     }
 
     pub fn show_officials(&self, shown: &mut [OfficialPlugin]) {
         let catalog = self.official_catalog();
+        self.show_officials_with_catalog(&catalog, shown);
+    }
+
+    fn show_officials_with_catalog(&self, catalog: &[PinEntry], shown: &mut [OfficialPlugin]) {
         let receipts = official::read_receipts(&self.config.data_dir);
         for plugin in shown {
-            let newest = official::entry(&catalog, &plugin.name).map(|entry| entry.version.clone());
+            let entry = official::entry(catalog, &plugin.name);
+            let newest = entry.map(|entry| entry.version.clone());
             match receipts.get(&plugin.name) {
-                Some(receipt) if self.intact(&plugin.name) => {
+                Some(receipt) if self.intact_cached(&plugin.name, receipt) => {
                     plugin.state = OfficialPluginState::Installed;
                     plugin.version = Some(receipt.version.clone()).filter(|v| !v.is_empty());
                     plugin.update =
-                        newest.filter(|_| !official::up_to_date(&catalog, &receipts, &plugin.name));
+                        newest.filter(|_| !official::up_to_date(catalog, &receipts, &plugin.name));
                 }
                 Some(_) => {
                     plugin.state = OfficialPluginState::Available;
                     plugin.version = None;
                     plugin.update = None;
                 }
-                None if self.awaiting_v3_upgrade(&plugin.name) => {
+                None if entry.is_some_and(|entry| entry.v3)
+                    && migrate::legacy_installed(&self.config.data_dir, &plugin.name) =>
+                {
                     plugin.update = newest;
                 }
                 None => {}
@@ -280,7 +402,7 @@ impl Manager {
     }
 
     pub fn official_detail(&self, name: &str) -> Option<PluginDetail> {
-        self.official_receipt(name)?;
+        let receipt = self.official_receipt(name)?;
         let manifest = self.manifest(name);
         let running = self.is_running(name);
         let enabled = self
@@ -292,7 +414,7 @@ impl Manager {
             .get(name)
             .map(|entry| entry.problems.clone())
             .unwrap_or_default();
-        if !self.intact(name) && !problems.iter().any(|p| p == TAMPERED_OFFICIAL) {
+        if !self.intact_cached(name, &receipt) && !problems.iter().any(|p| p == TAMPERED_OFFICIAL) {
             problems.push(TAMPERED_OFFICIAL.to_owned());
         }
         Some(PluginDetail {

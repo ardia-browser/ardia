@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use ardia_state::groups::GroupColor;
 use ardia_state::live::{LiveCommand, LiveFolderKind};
-use ardia_state::model::{TabLayout, TabPin};
+use ardia_state::model::{PageKind, TabLayout, TabPin};
 use ardia_state::omnibox::url::clean_url;
 use ardia_state::settings::{AddressBar, BookmarksBar, SettingsPatch};
 use ardia_state::splits::SplitSide;
@@ -14,7 +14,9 @@ use gpui::{Hsla, SharedString};
 use crate::keybindings::hint;
 use crate::msg::{Msg, RenameTarget};
 use crate::popovers::context_menu::{MenuEntry, MenuItem, sections};
-use crate::popovers::tab_menu_extras::{TabExtras, pip_entries, unread_entries};
+use crate::popovers::tab_menu_extras::{
+    TabExtras, container_entries, new_tab_container_entries, pip_entries, unread_entries,
+};
 use crate::primitives::icons::Icon;
 use crate::primitives::theme_bridge::hsla;
 use crate::sidebar::group_list::group_tint;
@@ -308,10 +310,19 @@ fn visible_with_active(state: &BrowserState, window: &BrowserWindow, tab: &Tab) 
             .is_some_and(|s| s.contains(tab.id.as_str()))
 }
 
+fn top_app_unloads(state: &BrowserState, tab: &Tab) -> bool {
+    state.in_pinned_container(tab.id.as_str())
+        && tab.pin.as_ref().is_some_and(TabPin::is_tile)
+        && !ardia_state::pin_share::open_pages(state, &tab.id).is_empty()
+}
+
 fn can_sleep(state: &BrowserState, window: &BrowserWindow, tab: &Tab) -> bool {
     tab.live.engine_tab_id.is_some()
         && !tab.url.is_empty()
+        && !tab.live.discarded
+        && !matches!(tab.page.kind, PageKind::Asleep | PageKind::Frozen { .. })
         && !visible_with_active(state, window, tab)
+        && !top_app_unloads(state, tab)
 }
 
 pub fn tab_or_selection(
@@ -367,6 +378,7 @@ pub const TAB_SYMBOLS: &[(&str, &str)] = &[
     ("moveToGroup", "folder"),
     ("moveToProfile", "person"),
     ("moveToWindow", "macwindow"),
+    ("moveToContainer", "square.stack.3d.up"),
     ("exitPip", "pip.exit"),
     ("unbookmark", "minus.circle"),
     ("customize", "slider.horizontal.3"),
@@ -382,6 +394,7 @@ pub const TAB_SYMBOLS: &[(&str, &str)] = &[
     ("engine", "globe"),
     ("unloadTopApp", "moon.zzz"),
     ("sleep", "moon.zzz"),
+    ("sleepOthers", "moon.zzz"),
     ("close", "xmark"),
     ("closeTabs", "xmark.square"),
 ];
@@ -400,6 +413,8 @@ pub const MULTI_TAB_SYMBOLS: &[(&str, &str)] = &[
     ("pinRows", "pin"),
     ("newGroup", "folder.badge.plus"),
     ("moveTo", "arrow.up.forward.square"),
+    ("sleep", "moon.zzz"),
+    ("sleepOthers", "moon.zzz"),
     ("close", "xmark"),
     ("closeOthers", "xmark.square"),
 ];
@@ -426,6 +441,7 @@ pub const GROUP_SYMBOLS: &[(&str, &str)] = &[
 pub const SIDEBAR_SYMBOLS: &[(&str, &str)] = &[
     ("newTab", "plus.app"),
     ("newTabInSplit", "rectangle.split.2x1"),
+    ("newTabInContainer", "square.stack.3d.up"),
     ("reopen", "clock.arrow.circlepath"),
     ("newGroup", "folder.badge.plus"),
     ("addShared", "person.2"),
@@ -1085,6 +1101,7 @@ pub fn tab_menu_full(
     quick.extend(pip_entries(tab, extras.pip_open));
     let mut places = pin_items(state, tab, &f);
     places.push(move_to(state, window, tab, &f));
+    places.extend(container_entries(state, tab));
     places.extend(bookmark_items(state, tab, &f));
     if !f.incognito {
         places.extend(send_tab_entry(tab, targets));
@@ -1092,8 +1109,8 @@ pub fn tab_menu_full(
     places.extend(extras.calendar.iter().cloned());
     let unread = unread_entries(state, tab, extras.page_unread);
     let mut last = vec![customize(state, tab, f.housed, unread)];
-    if f.housed && f.tile && !ardia_state::pin_share::open_pages(state, &tab.id).is_empty() {
-        let close_tab_unloads = f.active && !state.settings.keep_top_apps_running;
+    if top_app_unloads(state, tab) {
+        let close_tab_unloads = f.active;
         last.push(
             MenuItem::new("unloadTopApp", "Unload")
                 .icon(Icon::Moon)
@@ -1110,6 +1127,26 @@ pub fn tab_menu_full(
                 .icon(Icon::Moon)
                 .msg(Msg::Count("tabs_slept_from_menu"))
                 .msg(Msg::SleepFromMenu(vec![tab.id.clone()]))
+                .entry(),
+        );
+    }
+    if !f.housed {
+        let other_sleepers: Vec<TabId> = f
+            .others
+            .iter()
+            .filter(|id| {
+                state
+                    .tab(id.as_str())
+                    .is_some_and(|t| can_sleep(state, window, t))
+            })
+            .cloned()
+            .collect();
+        last.push(
+            MenuItem::new("sleepOthers", "Sleep Other Tabs")
+                .icon(Icon::Moon)
+                .enabled(!other_sleepers.is_empty())
+                .msg(Msg::Count("tabs_slept_from_menu"))
+                .msg(Msg::SleepFromMenu(other_sleepers))
                 .entry(),
         );
     }
@@ -1218,6 +1255,20 @@ pub fn multi_tab_menu(
     let refs: Vec<&Tab> = tabs.iter().map(|t| t.as_ref()).collect();
     let copy_title = format!("Copy {n} Links");
     let copy_md_title = format!("Copy {n} Links as Markdown");
+    let sleepers: Vec<TabId> = tabs
+        .iter()
+        .filter(|t| can_sleep(state, window, t))
+        .map(|t| t.id.clone())
+        .collect();
+    let other_sleepers: Vec<TabId> = others
+        .iter()
+        .filter(|id| {
+            state
+                .tab(id.as_str())
+                .is_some_and(|t| can_sleep(state, window, t))
+        })
+        .cloned()
+        .collect();
     sections(vec![
         vec![
             copy_items(&refs, (&copy_title, &copy_md_title), [None, None]),
@@ -1265,6 +1316,26 @@ pub fn multi_tab_menu(
                 })],
             ),
             move_to,
+        ],
+        vec![
+            with_msgs(
+                MenuItem::new("sleep", "Sleep Selected Tabs")
+                    .icon(Icon::Moon)
+                    .enabled(!sleepers.is_empty()),
+                vec![
+                    Msg::Count("tabs_slept_from_menu"),
+                    Msg::SleepFromMenu(sleepers),
+                ],
+            ),
+            with_msgs(
+                MenuItem::new("sleepOthers", "Sleep Other Tabs")
+                    .icon(Icon::Moon)
+                    .enabled(!other_sleepers.is_empty()),
+                vec![
+                    Msg::Count("tabs_slept_from_menu"),
+                    Msg::SleepFromMenu(other_sleepers),
+                ],
+            ),
         ],
         vec![
             with_msgs(
@@ -1877,6 +1948,7 @@ pub fn sidebar_menu_with(
                 }))
                 .entry(),
         ],
+        new_tab_container_entries(state, &window.id, &window.profile_id),
         vec![
             MenuItem::new("newGroup", "New Group")
                 .icon(Icon::Folder)

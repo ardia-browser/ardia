@@ -131,6 +131,7 @@ pub enum ShellEffect {
     FocusWindow {
         window: WindowId,
     },
+    DockReopened,
     ActivateNotification {
         window: WindowId,
         token: Option<String>,
@@ -250,6 +251,7 @@ pub struct TabSwitchTicket {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LeaveState {
     Asking,
+    Prompting,
     Confirmed,
 }
 
@@ -269,6 +271,7 @@ pub struct Bridge {
     pub tabs: BiMap<TabId, EngineTabId>,
     pub tab_homes: HashMap<TabId, WindowId>,
     pub tab_profiles: HashMap<TabId, EngineProfileId>,
+    pub tab_containers: HashMap<TabId, Option<ardia_state::ContainerId>>,
     pub tab_engine_profiles: HashMap<TabId, (EngineProfileId, Option<u64>)>,
     pub profiles: ProfileMap,
     pub profile_keys: HashMap<ProfileId, String>,
@@ -321,13 +324,16 @@ pub struct Bridge {
     pub tab_switch_generation: u64,
     pub strip_follow: crate::strip_follow::StripFollow,
     pub window_profiles: HashMap<WindowId, ProfileId>,
+    pub profile_switch_refocus: HashMap<WindowId, (ProfileId, TabId)>,
     pub applied: HashMap<TabId, Applied>,
     pub default_page_zoom: HashMap<(EngineProfileId, u64), u64>,
     pub followed_page_zoom: Option<u64>,
     pub icon_themes: HashMap<TabId, IconTheme>,
     pub icon_urls: HashMap<TabId, String>,
     pub favicon_pages: HashMap<TabId, String>,
+    pub theme_stale: HashSet<TabId>,
     pub icons: crate::favicons::IconCache,
+    pub artwork: crate::media_artwork::ArtworkCache,
     pub data_icon_themes: crate::favicons::DataIconThemes,
     pub backdrops: crate::backdrop::BackdropCache,
     pub readers: crate::reader::ReaderBook,
@@ -346,6 +352,8 @@ pub struct Bridge {
     pub settings_data: crate::settings_data::SettingsData,
     pub settings_services: crate::settings_services::SettingsServices,
     pub program_control: crate::program_control::ProgramControlBook,
+    pub handoffs: crate::handoff::HandoffBook,
+    pub cli_active_tab: crate::cli_active_tab::SentActive,
     pub control_gate: Arc<crate::control_doorbell::ControlGate>,
     pub prompts: PromptBook,
     pub site: crate::site::SiteBook,
@@ -354,6 +362,7 @@ pub struct Bridge {
     pub devtools_open: HashSet<TabId>,
     pub closing_windows: HashMap<EngineWindowId, crate::counted::Token>,
     pub closing_tabs: HashSet<EngineTabId>,
+    pub reparenting_tabs: HashSet<EngineTabId>,
     pub leave_states: HashMap<EngineTabId, LeaveState>,
     pub closing_rows: HashSet<TabId>,
     pub strays: HashMap<WindowId, EngineTabId>,
@@ -402,6 +411,7 @@ pub struct Bridge {
     pub menu_signature: Option<u64>,
     pub replace_notes: HashMap<TabId, ardia_ui::host::ReplaceNote>,
     pub pin_handoffs: crate::pin_handoff::Handoffs,
+    pub pin_moves: Vec<futures::channel::oneshot::Sender<()>>,
     pub tab_pictures: crate::tab_pictures::TabPictures,
     pub capture: crate::capture::Captures,
     pub webkit: crate::webkit::tabs::WebKitBook,
@@ -870,6 +880,16 @@ impl AppCoordinator {
             .map(crate::ipc::socket::ControlServer::scope)
     }
 
+    #[cfg(all(test, unix))]
+    pub(crate) fn control_socket_fd_copies(&self) -> Vec<std::os::fd::OwnedFd> {
+        self.control_socket
+            .lock()
+            .server
+            .as_ref()
+            .map(crate::ipc::socket::ControlServer::fd_copies)
+            .unwrap_or_default()
+    }
+
     #[cfg(all(test, any(unix, windows)))]
     pub(crate) fn control_socket_epoch(&self) -> u64 {
         self.control_socket.lock().epoch
@@ -1293,7 +1313,7 @@ impl AppCoordinator {
         self.touched.lock().insert(window);
     }
 
-    fn note_store_update(&self, update: &Update) {
+    pub(crate) fn note_store_update(&self, update: &Update) {
         for &id in &update.changes.closed_cast_dialogs {
             if self.side.is_owner() {
                 self.close_cast_dialog(id);
@@ -1343,6 +1363,18 @@ impl AppCoordinator {
         {
             self.note_menu_change();
         }
+        if !progress_only
+            && update.changes.topics.intersects(
+                Topics::WINDOWS
+                    | Topics::TABS
+                    | Topics::SPLITS
+                    | Topics::FOCUS
+                    | Topics::LIVE
+                    | Topics::SETTINGS,
+            )
+        {
+            self.post(|coordinator| coordinator.report_cli_active_tab());
+        }
         if update.changes.topics.intersects(Topics::SETTINGS) {
             self.post(|coordinator| coordinator.sync_control_server());
             self.post(|coordinator| coordinator.note_lifecycle_settings());
@@ -1363,6 +1395,7 @@ impl AppCoordinator {
         }
         if update.changes.topics.intersects(Topics::TABS) {
             self.note_tabs_for_file_arms(&update.state);
+            self.end_closed_handoffs();
         }
         self.wake();
     }
@@ -1406,6 +1439,7 @@ impl AppCoordinator {
 
     pub(crate) fn boot_session(&self) {
         self.sync_control_server();
+        self.report_cli_active_tab();
         self.prewarm_automation_rules();
         self.recover_download_moves_at_launch();
         self.reclaim_dropped_crx_at_launch();
@@ -1565,12 +1599,13 @@ impl AppCoordinator {
         let closing = self.pages_closed_by(&action);
         let intent = match &action {
             Action::DeleteProfile { .. }
-            | Action::ShareProfileData { .. }
             | Action::SwitchProfile { .. }
             | Action::OpenWindow { .. }
             | Action::ReopenClosed { .. }
             | Action::RestoreClosed { .. }
-            | Action::OpenLastWindowOrNew => Intent::of(&action, self),
+            | Action::DeleteContainer { .. }
+            | Action::OpenLastWindowOrNew
+            | Action::ShareProfileData { .. } => Intent::of(&action, self),
             _ => Intent::None,
         };
         match self.store.dispatch(action) {
@@ -1753,7 +1788,11 @@ impl AppCoordinator {
                 folder,
                 engine_profile,
                 shared_engine,
+                shared_containers,
             } => {
+                for container in shared_containers {
+                    self.delete_container_data(container);
+                }
                 self.advance_webkit_profile_binding_epoch(&profile);
                 self.forget_webkit_cookie_profile(&webkit_store);
                 self.forget_profile_binding(&profile);
@@ -1766,28 +1805,11 @@ impl AppCoordinator {
                         .retain(|_, current| *current != engine_profile);
                     self.delete_engine_profile(engine_profile);
                     self.release_hidden_of_profile(engine_profile);
-                } else if let Some(shared_engine) = shared_engine
-                    && crate::idle_profiles::unloadable(&folder)
-                {
-                    let orphaned = {
-                        let mut bridge = self.bridge.lock();
-                        if !bridge.profiles.iter().any(|(_, id)| id == shared_engine) {
-                            bridge
-                                .lifecycle
-                                .profiles
-                                .orphaned
-                                .insert(folder.clone(), shared_engine);
-                            bridge.lifecycle.profiles.had_pages.insert(folder);
-                            true
-                        } else {
-                            false
-                        }
-                    };
-                    if orphaned {
-                        self.wake_lifecycle();
-                    }
+                } else if let Some(shared_engine) = shared_engine {
+                    self.leave_to_idle_sweep(folder, shared_engine);
                 }
             }
+            Intent::DeleteContainer(container) => self.delete_container_data(container),
             Intent::ShareProfileData {
                 profile,
                 previous_key,
@@ -1959,6 +1981,40 @@ impl AppCoordinator {
             }
             return ClosingPages::default();
         }
+        let reloaded_elsewhere: Option<Vec<TabId>> = match action {
+            Action::MoveTabToContainer { tab, container } => Some(self.store.read(|s| {
+                let Some(moving) = s.tab(tab.as_str()) else {
+                    return Vec::new();
+                };
+                s.tabs
+                    .values()
+                    .filter(|listed| {
+                        listed.profile_id == moving.profile_id
+                            && listed.pin_key() == moving.pin_key()
+                            && listed.container_id != *container
+                    })
+                    .map(|listed| listed.id.clone())
+                    .collect()
+            })),
+            Action::DeleteContainer { profile, container } => Some(self.store.read(|s| {
+                s.tabs
+                    .values()
+                    .filter(|listed| {
+                        listed.profile_id == *profile
+                            && listed.container_id.as_ref() == Some(container)
+                    })
+                    .map(|listed| listed.id.clone())
+                    .collect()
+            })),
+            _ => None,
+        };
+        if let Some(mut unloaded) = reloaded_elsewhere {
+            unloaded.sort();
+            return ClosingPages {
+                unloaded,
+                ..ClosingPages::default()
+            };
+        }
         let closes = match action {
             Action::CloseTabs { .. }
             | Action::UnloadTopApp { .. }
@@ -2022,18 +2078,27 @@ impl AppCoordinator {
                 })
                 .collect()
         };
-        let still_asking = {
+        let (prompting, still_asking) = {
             let bridge = self.bridge.lock();
-            live.iter()
-                .find(|(_, engine_tab)| {
-                    bridge.leave_states.get(engine_tab) == Some(&LeaveState::Asking)
-                })
-                .map(|(tab, _)| tab.clone())
+            let state_of = |engine_tab: &EngineTabId| bridge.leave_states.get(engine_tab).copied();
+            (
+                live.iter()
+                    .find(|(_, engine_tab)| state_of(engine_tab) == Some(LeaveState::Prompting))
+                    .map(|(tab, _)| tab.clone()),
+                live.iter().any(|(_, engine_tab)| {
+                    matches!(
+                        state_of(engine_tab),
+                        Some(LeaveState::Asking | LeaveState::Prompting)
+                    )
+                }),
+            )
         };
-        if let Some(tab) = still_asking {
+        if let Some(tab) = prompting {
             log::info!("{tab} is still asking before it closes, so it comes forward");
             self.dispatch_quietly(Action::ActivateTab { tab });
             self.mark_dirty();
+        }
+        if still_asking {
             return true;
         }
         let asking: Vec<(TabId, EngineTabId)> = live
@@ -2071,21 +2136,17 @@ impl AppCoordinator {
             action,
             Action::SwitchProfile { .. } | Action::ShareProfileData { .. }
         );
+        let asked_tabs: HashSet<TabId> = asking.iter().map(|(tab, _)| tab.clone()).collect();
         self.spawn(ardia_telemetry::counts::counting_in(consent, async move {
             let mut staying = Vec::new();
             let mut leaving = Vec::new();
             let mut asking = asking.into_iter();
-            for (tab, engine_tab) in asking.by_ref() {
-                let Some(coordinator) = me.upgrade() else {
+            while let Some((tab, engine_tab)) = asking.next() {
+                if me.upgrade().is_none() {
                     return;
-                };
-                coordinator.dispatch_quietly(Action::ActivateTab { tab: tab.clone() });
-                if coordinator.is_started() {
-                    coordinator.reconcile();
                 }
                 log::info!("{tab} asks before it closes");
                 let reply = engine.ask_before_leaving(engine_tab);
-                drop(coordinator);
                 let answer = reply.await;
                 log::info!("{tab} answered {answer:?}");
                 let leave = answer.unwrap_or(true);
@@ -2104,9 +2165,12 @@ impl AppCoordinator {
                     }
                 }
                 if leave {
-                    leaving.push((tab, engine_tab));
+                    leaving.push((tab.clone(), engine_tab));
                     if !all_or_nothing {
                         coordinator.retire_left(&mut leaving, &engine);
+                        if !asking.as_slice().is_empty() {
+                            coordinator.restore_after_retiring(&tab, &fronts);
+                        }
                     }
                 } else {
                     staying.push(tab);
@@ -2119,7 +2183,7 @@ impl AppCoordinator {
                 return;
             };
             if all_or_nothing {
-                coordinator.bring_forward(&fronts);
+                coordinator.restore_fronts(&fronts, &asked_tabs);
             }
             let goes_ahead = staying.is_empty()
                 && (!all_or_nothing || coordinator.still_closes_the_same_pages(&action, &all));
@@ -2131,18 +2195,61 @@ impl AppCoordinator {
                     bridge.leave_states.remove(&engine_tab);
                 }
             }
-            coordinator.finish_closing(action, all, &staying, fronts);
+            coordinator.finish_closing(action, all, &staying, fronts, &asked_tabs);
         }));
         true
     }
 
-    fn bring_forward(&self, fronts: &[TabId]) {
+    fn restore_fronts(&self, fronts: &[TabId], asked: &HashSet<TabId>) {
         let state = self.store.snapshot();
-        for front in fronts
-            .iter()
-            .filter(|front| state.tab(front.as_str()).is_some())
+        for front in fronts {
+            let Some(listed) = state.tab(front.as_str()) else {
+                continue;
+            };
+            let pulled_by_prompt = state
+                .active_tab(listed.window_id.as_str())
+                .is_some_and(|shown| asked.contains(&shown.id));
+            if pulled_by_prompt {
+                self.dispatch_quietly(Action::ActivateTab { tab: front.clone() });
+            }
+        }
+    }
+
+    fn restore_after_retiring(&self, retired: &TabId, fronts: &[TabId]) {
+        let state = self.store.snapshot();
+        let Some(listed) = state.tab(retired.as_str()) else {
+            return;
+        };
+        if state
+            .active_tab(listed.window_id.as_str())
+            .is_none_or(|shown| shown.id != *retired)
         {
-            self.dispatch_quietly(Action::ActivateTab { tab: front.clone() });
+            return;
+        }
+        let window_id = listed.window_id.as_str();
+        let gone = {
+            let mut gone = self.bridge.lock().closing_rows.clone();
+            gone.insert(retired.clone());
+            gone
+        };
+        let replacement = fronts
+            .iter()
+            .find(|front| {
+                !gone.contains(*front)
+                    && state
+                        .tab(front.as_str())
+                        .is_some_and(|tab| tab.window_id.as_str() == window_id && !tab.live.peek)
+            })
+            .cloned()
+            .or_else(|| {
+                state.close_successor(&listed.window_id, &listed.profile_id, retired, &gone)
+            });
+        if let Some(tab) = replacement {
+            self.dispatch_quietly(Action::ActivateTab { tab });
+            self.mark_dirty();
+            if self.is_started() {
+                self.reconcile();
+            }
         }
     }
 
@@ -2187,6 +2294,7 @@ impl AppCoordinator {
         all: Vec<TabId>,
         staying: &[TabId],
         fronts: Vec<TabId>,
+        asked: &HashSet<TabId>,
     ) {
         let state = self.store.snapshot();
         let expected: Vec<TabId> = all
@@ -2196,7 +2304,7 @@ impl AppCoordinator {
             .collect();
         if !expected.is_empty() {
             if staying.is_empty() {
-                self.bring_forward(&fronts);
+                self.restore_fronts(&fronts, asked);
             }
             let last_closes_window = matches!(
                 action,
@@ -2241,7 +2349,10 @@ impl AppCoordinator {
             |candidate: &Action| same_tabs(&self.pages_closed_by(candidate).all(), expected);
         if matches!(
             action,
-            Action::SwitchProfile { .. } | Action::ShareProfileData { .. }
+            Action::SwitchProfile { .. }
+                | Action::ShareProfileData { .. }
+                | Action::MoveTabToContainer { .. }
+                | Action::DeleteContainer { .. }
         ) {
             return (staying.is_empty() && matches_expected(&action)).then_some(action);
         }
@@ -3900,6 +4011,13 @@ pub struct Owner {
     pub certain: bool,
 }
 
+pub(crate) struct ContainerData {
+    pub container: ardia_state::ContainerId,
+    pub folder: String,
+    pub engine_profile: Option<EngineProfileId>,
+    pub tabs: Vec<TabId>,
+}
+
 enum Intent {
     None,
     Navigate(TabId),
@@ -3911,7 +4029,9 @@ enum Intent {
         folder: String,
         engine_profile: Option<EngineProfileId>,
         shared_engine: Option<EngineProfileId>,
+        shared_containers: Vec<ContainerData>,
     },
+    DeleteContainer(ContainerData),
     ShareProfileData {
         profile: ProfileId,
         previous_key: String,
@@ -3974,13 +4094,30 @@ impl Intent {
                         }))
                 });
                 let current_engine = current_engine.map(|(_, id)| id);
+                let shared_containers = state
+                    .profiles
+                    .get(profile)
+                    .filter(|_| shared)
+                    .map(|owner| {
+                        owner
+                            .containers
+                            .iter()
+                            .map(|c| coordinator.container_data(&state, profile, &c.id))
+                            .collect()
+                    })
+                    .unwrap_or_default();
                 Intent::DeleteProfile {
+                    shared_containers,
                     profile: profile.clone(),
                     webkit_store: state.engine_profile(profile),
                     folder,
                     engine_profile: (!shared).then_some(current_engine).flatten(),
                     shared_engine: shared.then_some(current_engine).flatten(),
                 }
+            }
+            Action::DeleteContainer { profile, container } => {
+                let state = coordinator.store.snapshot();
+                Intent::DeleteContainer(coordinator.container_data(&state, profile, container))
             }
             Action::ShareProfileData { profile, .. } => {
                 let state = coordinator.store.snapshot();
@@ -4107,6 +4244,7 @@ impl AppCoordinator {
             },
         );
         let profile = listed.profile_id.clone();
+        let container = listed.container_id.as_ref().map(ToString::to_string);
         let me = self.me.clone();
         self.spawn(async move {
             if !answer.await.unwrap_or(false) {
@@ -4115,31 +4253,36 @@ impl AppCoordinator {
             let Some(me) = me.upgrade() else {
                 return;
             };
-            let (Some(engine), Some(dir)) = (me.engine(), me.service_profile_dir(&profile)) else {
+            let Some(engine) = me.engine() else {
                 return;
             };
             let carry_profile = me.store.snapshot().engine_profile(&profile);
-            let reply = me.clear_one_site(engine, dir, carry_profile, origin.clone());
-            let outcome = match reply.await {
-                Ok(Ok(value)) => Some(value),
-                Ok(Err(problem)) => {
-                    log::warn!("site data for {origin} wasn't cleared: {problem}");
-                    None
+            let outcome = match me.service_profile_dir(&profile) {
+                Some(dir) => {
+                    me.clear_site_of(
+                        engine,
+                        &profile,
+                        container.as_deref(),
+                        dir,
+                        carry_profile,
+                        &origin,
+                    )
+                    .await
                 }
-                Err(_) => {
-                    log::warn!("site data clear for {origin} did not finish");
-                    None
-                }
+                None => None,
             };
             let (note, complete) = crate::site::site_clear_note(outcome.as_ref());
             if !complete {
                 log::warn!("site data for {origin} was only partially cleared");
             }
             let now = me.store.snapshot();
-            let same = now
-                .tab(tab.as_str())
-                .and_then(|t| ardia_ui::content::toolbar_menus::site_origin(&t.url))
-                .is_some_and(|o| o == origin);
+            let same = now.tab(tab.as_str()).is_some_and(|t| {
+                let current_container = t.container_id.as_ref().map(ToString::to_string);
+                t.profile_id == profile
+                    && current_container.as_deref() == container.as_deref()
+                    && ardia_ui::content::toolbar_menus::site_origin(&t.url)
+                        .is_some_and(|current_origin| current_origin == origin)
+            });
             if same {
                 if outcome.is_some() {
                     me.reload(tab.clone(), false);
@@ -5405,6 +5548,14 @@ impl UiHost for AppCoordinator {
         self.clear_browsing_data_for(profile_id, request)
     }
 
+    fn clear_container_data(
+        &self,
+        profile_id: ProfileId,
+        container: ardia_state::ContainerId,
+    ) -> futures::channel::oneshot::Receiver<bool> {
+        self.clear_container_data_for(profile_id, container)
+    }
+
     fn show_menu(
         &self,
         items: Vec<ardia_ui::NativeMenuItem>,
@@ -5547,6 +5698,18 @@ impl UiHost for AppCoordinator {
         self.sidebar_player_for(window_id, profile_id)
     }
 
+    fn sidebar_player_tabs(&self, window_id: &WindowId, profile_id: &ProfileId) -> Vec<TabId> {
+        self.sidebar_players_for(window_id, profile_id)
+    }
+
+    fn choose_sidebar_player(&self, window_id: &WindowId, profile_id: &ProfileId, tab: TabId) {
+        self.choose_sidebar_player_for(window_id, profile_id, &tab);
+    }
+
+    fn media_artwork(&self, profile: &ProfileId, url: &str) -> Option<Arc<gpui::Image>> {
+        AppCoordinator::media_artwork(self, profile, url)
+    }
+
     fn media_pip_open(&self, tab_id: &TabId) -> bool {
         self.media_pip_open_for(tab_id)
     }
@@ -5608,6 +5771,10 @@ impl UiHost for AppCoordinator {
 
     fn screen_recording_allowed(&self) -> bool {
         crate::screen_capture::screen_recording_allowed()
+    }
+
+    fn native_display_picker(&self, tab_id: &TabId) -> bool {
+        AppCoordinator::native_display_picker(self, tab_id)
     }
 
     fn display_thumbnails(
@@ -5691,6 +5858,10 @@ impl UiHost for AppCoordinator {
 
     fn reader_status(&self, tab_id: &TabId) -> ardia_ui::ReaderStatus {
         self.reader_status_of(tab_id)
+    }
+
+    fn installed_app(&self, tab_id: &TabId) -> Option<String> {
+        self.installed_app_for(tab_id).map(|app| app.name)
     }
 
     fn toggle_reader(&self, tab_id: TabId) {
@@ -5891,6 +6062,10 @@ impl UiHost for AppCoordinator {
             .unwrap_or_default()
     }
 
+    fn native_menu_open(&self) -> bool {
+        crate::menu_tracking::is_tracking()
+    }
+
     fn set_page_inert(&self, window: WindowId, inert: bool) {
         #[cfg(windows)]
         {
@@ -6000,6 +6175,18 @@ impl UiHost for AppCoordinator {
 
     fn dismiss_control_pill(&self) {
         self.dismiss_control_pill_now();
+    }
+
+    fn answer_handoff(&self, tab: TabId, id: String, done: bool) {
+        self.answer_handoff_now(&tab, &id, done);
+    }
+
+    fn take_over_handoff(&self, tab: TabId, id: String) {
+        self.take_over_handoff_now(&tab, &id);
+    }
+
+    fn agent_holds(&self, tab_id: &TabId) -> bool {
+        self.agent_marks(tab_id)
     }
 
     fn focus_page(&self, tab_id: TabId) -> Option<bool> {
@@ -6871,6 +7058,65 @@ mod tests {
         assert_eq!(
             app.closing_after_asking(gone, std::slice::from_ref(&page), &[], false),
             None
+        );
+    }
+
+    #[test]
+    fn a_page_that_stays_cancels_a_container_change_instead_of_closing_its_siblings() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, _) = plain_app();
+        let window = app.focused_window().unwrap();
+        let home = app.store().snapshot().profile_order[0].clone();
+        let work = app.store().snapshot().profiles[&home].containers[1]
+            .id
+            .clone();
+        let asks = background_tab(&app, &window, "https://form.example/");
+        let quiet = background_tab(&app, &window, "https://quiet.example/");
+        for tab in [&asks, &quiet] {
+            app.dispatch_action(Action::MoveTabToContainer {
+                tab: tab.clone(),
+                container: Some(work.clone()),
+            })
+            .unwrap();
+        }
+        let delete = Action::DeleteContainer {
+            profile: home,
+            container: work.clone(),
+        };
+        let mut both = vec![asks.clone(), quiet.clone()];
+        both.sort();
+        assert_eq!(app.pages_closed_by(&delete).unloaded, both);
+        assert_eq!(
+            app.closing_after_asking(
+                delete.clone(),
+                std::slice::from_ref(&quiet),
+                std::slice::from_ref(&asks),
+                false
+            ),
+            None
+        );
+        assert_eq!(
+            app.closing_after_asking(delete.clone(), &both, &[], false),
+            Some(delete.clone())
+        );
+        app.finish_closing(
+            delete,
+            both,
+            std::slice::from_ref(&asks),
+            Vec::new(),
+            &HashSet::new(),
+        );
+        let snapshot = app.store().snapshot();
+        assert!(
+            snapshot.tab(quiet.as_str()).is_some(),
+            "staying closes nothing"
+        );
+        assert_eq!(snapshot.tabs[&quiet].container_id, Some(work.clone()));
+        assert!(
+            snapshot.profiles[&snapshot.tabs[&quiet].profile_id]
+                .container(&work)
+                .is_some(),
+            "and deletes nothing"
         );
     }
 

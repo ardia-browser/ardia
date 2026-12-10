@@ -63,6 +63,14 @@ pub const NEW_ON_MAC: &[(&str, &str)] = &[
         "added after the port: removing a Site search entry in Settings (#4434)",
     ),
     (
+        "tabs.handoff",
+        "new on the Mac: hands a tab to the person for a CAPTCHA or sign-in and answers when they press Done or Cancel",
+    ),
+    (
+        "tabs.challenge",
+        "new on the Mac: names a bot challenge on a tab so an agent hands it to the person at once",
+    ),
+    (
         "tabs.setInterceptors",
         "added after the port: deterministic JS dialog, file chooser, download, and permission interception for agent tabs",
     ),

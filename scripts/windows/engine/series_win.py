@@ -156,9 +156,10 @@ def run(cmd, cwd):
     return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
 
 
-def applied(path, tree):
+def applied(path, tree, exact=True):
+    fuzz = ['-F0'] if exact else []
     return run(['git', 'apply', '--check', '-R', path], tree).returncode == 0 or \
-        run(['patch', '-p1', '--dry-run', '-R', '-s', '-f', '-i', path], tree).returncode == 0
+        run(['patch', '-p1', '--dry-run', '-R', '-s', '-f', *fuzz, '-i', path], tree).returncode == 0
 
 
 def apply_one(path, tree):
@@ -757,7 +758,7 @@ def divergence(tree, plan):
             if position >= len(plan) or plan[position][0] != name:
                 planned = plan[position][0] if position < len(plan) else 'nothing'
                 return position, f'records {name} at place {position}, where the plan applies {planned}'
-            if not applied(plan[position][1], tree):
+            if not applied(plan[position][1], tree, exact=False):
                 return position, f'records {name} without its content, and the tree does not carry the current {name}'
         return None
     for position, (index, name, digest) in enumerate(entries):

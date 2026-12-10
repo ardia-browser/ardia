@@ -66,3 +66,38 @@ test("What’s Sent is written in US spelling with typographic apostrophes, as t
   assert.deepEqual(copy.filter((text) => /colour/i.test(text)), []);
   assert.deepEqual(copy.filter((text) => text.includes("'")), []);
 });
+
+test("What’s Sent describes assistant usage without media identity or adjustment values", () => {
+  const item = PHONE_WHATS_SENT.flatMap((section) => section.items).find((entry) => entry.fields.includes("video_assistant_opened"))!;
+  assert.deepEqual(item.fields, ["video_assistant_opened", "video_assistant_gestures", "video_assistant_controls"]);
+  assert.match(item.text, /full-screen video gestures became available/);
+  assert.match(item.text, /completed/);
+  assert.match(item.text, /never which video or page, playback positions, brightness or volume levels/);
+  assert.match(item.text, /never while browsing privately/);
+});
+
+test("What’s Sent describes successful Close All and Move to Space Undo counts and excludes private browsing", () => {
+  const item = PHONE_WHATS_SENT.flatMap((section) => section.items).find((entry) => entry.fields.includes("close_all_undone"))!;
+  assert.deepEqual(item.fields, ["close_all_undone", "move_to_space_undone"]);
+  assert.match(item.text, /Undo restored tabs after Close All/);
+  assert.match(item.text, /Undo moved a tab back to its previous space/);
+  assert.match(item.text, /never which tabs or spaces/);
+  assert.match(item.text, /never while browsing privately/);
+});
+
+test("What’s Sent discloses system back strip yields without touch coordinates, pages or directions", () => {
+  const item = PHONE_WHATS_SENT.flatMap((section) => section.items).find((entry) => entry.fields.includes("page_swipes_system_back_yielded"))!;
+  assert.deepEqual(item.fields, ["page_swipes_system_back_yielded"]);
+  assert.match(item.text, /on Android/);
+  assert.match(item.text, /system back gesture strip/);
+  assert.match(item.text, /never while browsing privately/);
+  assert.match(item.text, /never which page, where you touched or which direction you swiped/);
+});
+
+test("What’s Sent discloses touch-finished deck opens without tab, page or touch details", () => {
+  const item = PHONE_WHATS_SENT.flatMap((section) => section.items).find((entry) => entry.fields.includes("deck_opens_finished_by_touch"))!;
+  assert.deepEqual(item.fields, ["deck_opens_finished_by_touch"]);
+  assert.match(item.text, /a touch finished the zoom early/);
+  assert.match(item.text, /without the tab, page or touch location/);
+  assert.match(item.text, /Private browsing is excluded/);
+});

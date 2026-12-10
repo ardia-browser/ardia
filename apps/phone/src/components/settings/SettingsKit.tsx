@@ -14,6 +14,7 @@ import { navRowAccessibility } from "./navRowAccessibility";
 
 export const SettingsHostedContext = createContext(false);
 export const SettingsFormColorsContext = createContext<ReturnType<typeof rolesFor> | null>(null);
+export const SettingsColumnContext = createContext<"sidebar" | "category" | "single" | null>(null);
 
 type PageProps = { title: string; onBack?: () => void; onClose?: () => void; leading?: ReactNode; trailing?: ReactNode; children: ReactNode; scroll?: boolean; onRefresh?: () => Promise<unknown>; heroTitle?: boolean; mediumAppBar?: boolean; overlay?: ReactNode; dismissesKeyboard?: boolean; revealRef?: RefObject<SettingsReveal | null> };
 
@@ -22,8 +23,12 @@ export function SettingsPage({ title, onBack, onClose, leading, trailing, childr
   const material = design === "material";
   const theme = useTheme();
   const form = useContext(SettingsFormColorsContext);
+  const column = useContext(SettingsColumnContext);
   const { scheme } = useMaterialTheme();
   const insets = useSafeAreaInsets();
+  const leftInset = column ? 0 : insets.left;
+  const rightInset = column ? 0 : insets.right;
+  const back = column === "category" ? undefined : onBack;
   const { fontScale } = useWindowDimensions();
   const mediumTitleHeight = materialMediumTitleHeight(fontScale);
   const generation = useSettingsNav((s) => s.generation);
@@ -85,12 +90,12 @@ export function SettingsPage({ title, onBack, onClose, leading, trailing, childr
   const titleStyle = useAnimatedStyle(() => ({ opacity: titleOpacity.value }));
   const hosted = useContext(SettingsHostedContext);
   return (
-    <View testID={material ? "materialSettingsPage" : undefined} style={[StyleSheet.absoluteFill, material ? { backgroundColor: scheme.surfaceContainer } : form ? { backgroundColor: form.groupedBackground } : null]}>
+    <View testID={material ? "materialSettingsPage" : undefined} style={[StyleSheet.absoluteFill, material ? { backgroundColor: column === "sidebar" ? scheme.surfaceContainerLow : scheme.surfaceContainer } : form ? { backgroundColor: form.groupedBackground } : null]}>
       {material || form ? null : <LookBackdrop />}
       {material ? (
         <MaterialSettingsAppBar
           title={title}
-          onBack={onBack}
+          onBack={back}
           onClose={onClose}
           leading={leading}
           trailing={trailing}
@@ -98,8 +103,9 @@ export function SettingsPage({ title, onBack, onClose, leading, trailing, childr
           collapsed={collapsed}
           scrolled={scrolled}
           topInset={frame && !frame.fullScreen ? 0 : insets.top}
-          leftInset={insets.left}
-          rightInset={insets.right}
+          leftInset={leftInset}
+          rightInset={rightInset}
+          sidebar={column === "sidebar"}
         />
       ) : hosted ? (
         leading || trailing ? (
@@ -110,9 +116,9 @@ export function SettingsPage({ title, onBack, onClose, leading, trailing, childr
         ) : null
       ) : (
         <View testID="settingsTopBar" style={[styles.top, { paddingTop: (frame ? 0 : insets.top) + settingsLayout.barTop, minHeight: (frame ? 0 : insets.top) + settingsLayout.barTop + settingsLayout.barControl }]}>
-          <View style={styles.topSide}>
-            {onBack ? (
-              <Press kind="icon" label="Back" onPress={onBack} style={styles.back}>
+          <View style={column === "sidebar" ? undefined : styles.topSide}>
+            {back ? (
+              <Press kind="icon" label="Back" onPress={back} style={styles.back}>
                 <BarGlass circle>
                   <Symbol name="chevronLeft" size={settingsLayout.barGlyph} color={barInk(theme.dark).glyph} />
                 </BarGlass>
@@ -141,7 +147,7 @@ export function SettingsPage({ title, onBack, onClose, leading, trailing, childr
           style={material ? [materialSettingsListStyles.list, { marginBottom: insets.bottom }] : { marginBottom: insets.bottom }}
           contentContainerStyle={
             material
-              ? [materialSettingsListStyles.content, mediumAppBar ? materialSettingsListStyles.mediumContent : null, { paddingLeft: insets.left, paddingRight: insets.right }]
+              ? [materialSettingsListStyles.content, mediumAppBar ? materialSettingsListStyles.mediumContent : null, { paddingLeft: leftInset, paddingRight: rightInset }]
               : [styles.content, { paddingBottom: space.huge }]
           }
           contentOffset={startOffset}
@@ -266,14 +272,15 @@ function ClassicDivider({ inset = settingsLayout.rowInset }: { inset?: number })
 
 type RowBase = { title: string; icon?: SymbolName; tint?: string; divider?: boolean };
 
-function ClassicNavRow({ title, icon, tint, value, detail, chevron = true, divider, dot = false, valueActs = false, onPress }: RowBase & { value?: string; detail?: string; chevron?: boolean; dot?: boolean; valueActs?: boolean; onPress: () => void }) {
+function ClassicNavRow({ title, icon, tint, value, detail, chevron = true, divider, dot = false, valueActs = false, selected, onPress }: RowBase & { value?: string; detail?: string; chevron?: boolean; dot?: boolean; valueActs?: boolean; selected?: boolean; onPress: () => void }) {
   const theme = useTheme();
   return (
     <View>
       <Press kind="row"
         accessibilityRole="button"
+        accessibilityState={selected === undefined ? undefined : { selected }}
         {...navRowAccessibility(withUpdateWords(detail ? `${title}, ${detail}` : title, dot), value, Platform.OS)}
-        onPress={onPress} style={styles.row}>
+        onPress={onPress} style={[styles.row, selected ? { backgroundColor: theme.fieldFill } : null]}>
         <Label title={title} icon={icon} tint={tint} detail={detail} />
         {dot ? <NoticeDot /> : null}
         {value ? (

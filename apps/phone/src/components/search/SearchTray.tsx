@@ -27,7 +27,7 @@ import { SearchStage, SearchStagePanel, searchStageIsNative, type SearchStageHan
 import { useScreenLayout } from "../../state/app/screenLayout";
 import { isOpenDuo } from "../../lib/bottomBarSpan";
 import { initialPresence, presenceSettled, presenceShown, presenceTarget } from "../../lib/sheetPresence";
-import { beginListPull, clampedProgress, keyboardIsUp, keyboardProgress, listPullDismissSpeed, liveLift, stepListPull, TRAY_LIFT, trayArrivalOrigin, trayArrivalPose, trayDragDismisses, trayDragOffset, trayDragReleasesKeyboard, trayDragTranslation, trayOffset, trayVelocity, type ListPullState } from "../../lib/trayMotion";
+import { beginListPull, clampedProgress, createDockedScrollState, dockedScrollAtEnd, dockedScrollContentSized, dockedScrollsOver, keyboardIsUp, keyboardProgress, listPullDismissSpeed, liveLift, stepListPull, syncDockedScrollQuery, TRAY_LIFT, trayArrivalOrigin, trayArrivalPose, trayDragDismisses, trayDragOffset, trayDragReleasesKeyboard, trayDragTranslation, trayOffset, trayVelocity, type DockedScrollState, type ListPullState } from "../../lib/trayMotion";
 import { useOnboarding } from "../../state/onboarding/store";
 import { useVoice } from "../../state/voice/store";
 import { idleScrub, SCRUB, scrubBegin, scrubEnd, scrubMove, type RowFrame, type ScrubState } from "../../lib/trayScrub";
@@ -1630,8 +1630,9 @@ const TrayRows = memo(function TrayRows({ dismissDrag }: { dismissDrag: GestureT
   const arc = useContext(SearchPanelContext);
   const docked = useContext(DockedContext);
   const separator = useTheme().separator;
+  const session = useSearchSession();
   const dockedList = useRef<ScrollViewInstance>(null);
-  const dockedFrame = useRef({ view: 0, content: 0 });
+  const dockedFrame = useRef<DockedScrollState>(createDockedScrollState());
   const rowRadius = useContext(SearchPanelRowRadius);
   const list = useContext(TrayListContext);
   const reportRows = useContext(TrayContentContext);
@@ -1642,15 +1643,19 @@ const TrayRows = memo(function TrayRows({ dismissDrag }: { dismissDrag: GestureT
   const currentPage = arc && editsPage && openedPage && !typed.trim() ? <CurrentPageRow page={openedPage} /> : null;
   const hasCurrentPage = currentPage !== null;
   const empty = !caption && !rows.length;
+  const dockedActive = docked && !caption && (rows.length > 0 || hasCurrentPage);
+  const dockedKey = `${session}\n${incognito ? "1" : "0"}\n${typed}`;
   useEffect(() => {
     if (caption) reportRows(INCOGNITO_CAPTION_ROWS * browseLayout.suggestionPitch * window.fontScale);
     else if (empty) reportRows(space.s);
   }, [caption, empty, window.fontScale]);
-  useEffect(() => {
-    if (!docked || caption || (!rows.length && !hasCurrentPage)) return;
+  useLayoutEffect(() => {
+    const synced = syncDockedScrollQuery(dockedFrame.current, dockedActive, dockedKey);
+    dockedFrame.current = synced.state;
+    if (!synced.shouldScrollToEnd) return;
     dockedList.current?.scrollToEnd({ animated: false });
-    if (list) list.scroll.atTop.value = !(dockedFrame.current.content > dockedFrame.current.view + 1);
-  }, [docked, caption, rows, hasCurrentPage, list]);
+    if (list) list.scroll.atTop.value = !dockedScrollsOver(dockedFrame.current.view, dockedFrame.current.content);
+  }, [dockedActive, dockedKey, rows, list]);
   const shown = wholeRowsHeight(
     rows.map((_row, index) => bottoms[index] ?? 0),
     room,
@@ -1724,12 +1729,13 @@ const TrayRows = memo(function TrayRows({ dismissDrag }: { dismissDrag: GestureT
   ));
   if (docked) {
     const overflow = (view: number, content: number) => {
-      dockedFrame.current = { view, content };
-      const overflows = content > view + 1;
+      const overflows = dockedScrollsOver(view, content);
+      dockedFrame.current = { ...dockedFrame.current, view, content, atEnd: overflows ? dockedFrame.current.atEnd : true };
       if (list) {
         list.scroll.scrolls.value = overflows;
         if (!overflows) list.scroll.atTop.value = true;
       }
+      return overflows;
     };
     const dockedScroll = (
         <ScrollView
@@ -1742,13 +1748,32 @@ const TrayRows = memo(function TrayRows({ dismissDrag }: { dismissDrag: GestureT
           keyboardDismissMode="none"
           scrollEventThrottle={16}
           onScroll={(event) => {
-            if (list) list.scroll.atTop.value = event.nativeEvent.contentOffset.y <= 0.5;
+            const offsetY = event.nativeEvent.contentOffset.y;
+            const view = event.nativeEvent.layoutMeasurement?.height ?? dockedFrame.current.view;
+            const content = event.nativeEvent.contentSize?.height ?? dockedFrame.current.content;
+            dockedFrame.current = { ...dockedFrame.current, view, content, atEnd: dockedScrollAtEnd(offsetY, view, content) };
+            if (list) list.scroll.atTop.value = offsetY <= 0.5;
           }}
-          onLayout={(event) => overflow(event.nativeEvent.layout.height, dockedFrame.current.content)}
+          onLayout={(event) => {
+            const view = event.nativeEvent.layout.height;
+            const wasAtEnd = dockedFrame.current.atEnd;
+            const overflows = overflow(view, dockedFrame.current.content);
+            if (wasAtEnd && overflows) {
+              dockedList.current?.scrollToEnd({ animated: false });
+              if (list) list.scroll.atTop.value = false;
+            }
+          }}
           onContentSizeChange={(_width, height) => {
-            overflow(dockedFrame.current.view, height);
-            dockedList.current?.scrollToEnd({ animated: false });
-            if (list) list.scroll.atTop.value = !(height > dockedFrame.current.view + 1);
+            const sized = dockedScrollContentSized(dockedFrame.current, height);
+            dockedFrame.current = sized.state;
+            if (list) {
+              list.scroll.scrolls.value = sized.overflows;
+              if (!sized.overflows) list.scroll.atTop.value = true;
+            }
+            if (sized.shouldScrollToEnd) {
+              dockedList.current?.scrollToEnd({ animated: false });
+              if (list) list.scroll.atTop.value = !sized.overflows;
+            }
           }}
         >
           {rowViews.map((view, index) => (

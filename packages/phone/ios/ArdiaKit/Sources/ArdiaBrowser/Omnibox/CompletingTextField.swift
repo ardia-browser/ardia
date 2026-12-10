@@ -254,6 +254,7 @@ public final class CompletingFieldEditing: NSObject, UITextFieldDelegate {
   public var onTyped: (String) -> Void = { _ in }
   public var onSubmit: (String) -> Void = { _ in }
   public var onFocusChange: (Bool) -> Void = { _ in }
+  public var onEdit: (() -> Void)?
   public var selectsAllOnFocus = false
   public var maxLength: Int?
   public var selectionGate = FocusSelectionGate()
@@ -288,6 +289,7 @@ public final class CompletingFieldEditing: NSObject, UITextFieldDelegate {
   @objc public func editingChanged(_ field: CompletingTextField) {
     guard !field.isApplyingCompletion else { return }
     selectionGate.noteEdit()
+    onEdit?()
     guard field.markedTextRange == nil else { return }
     field.editor.syncTyped(field.text ?? "")
     push(field)
@@ -311,6 +313,7 @@ public final class CompletingFieldEditing: NSObject, UITextFieldDelegate {
       field.reset(to: replaced)
       field.render()
       push(field)
+      onEdit?()
       return false
     case .reject:
       return false
@@ -319,6 +322,7 @@ public final class CompletingFieldEditing: NSObject, UITextFieldDelegate {
     }
     if let maxLength, !string.isEmpty, field.typedLength - min(range.length, field.typedLength) + (string as NSString).length > maxLength { return false }
     selectionGate.noteEdit()
+    onEdit?()
     guard field.markedTextRange == nil, !field.usesComposingInput else { return true }
     if string.isEmpty {
       guard field.editor.deleteBackward() == .consumed else { return true }
@@ -385,6 +389,7 @@ public final class CompletingFieldEditing: NSObject, UITextFieldDelegate {
     field.reset(to: replaced)
     field.render()
     push(field)
+    onEdit?()
     return true
   }
 
@@ -392,6 +397,7 @@ public final class CompletingFieldEditing: NSObject, UITextFieldDelegate {
     guard !field.isApplyingCompletion else { return }
     guard case .replace = selectionGate.consumeHeldReplacement(isFirstResponder: field.isFirstResponder, text: field.text ?? "", hasMarkedText: field.markedTextRange != nil, replacement: "", maxLength: nil) else { return }
     field.reset(to: "")
+    onEdit?()
   }
 
   public func noteExternalReset() {

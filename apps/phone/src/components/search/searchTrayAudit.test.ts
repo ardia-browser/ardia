@@ -608,7 +608,7 @@ test("StagedTray exposes Close Search, docked pins/rows, and solid panel face wi
         "../../state/telemetry/telemetry": { countUsage: (name: string) => usageCalls.push(name), reportLaunchTray: () => undefined },
         "../../state/voice/store": { canSearchByVoice: () => false, useVoice: (sel: (s: { presented: boolean }) => unknown) => sel({ presented: false }) },
         "../../lib/bottomBarSpan": { isOpenDuo: () => false },
-        "../../lib/trayMotion": { TRAY_LIFT: { keyboardThreshold: 120 }, beginListPull: () => ({ origin: 0, startedScrolled: false }), stepListPull: () => ({ state: { origin: 0, startedScrolled: false }, pulled: 0 }), listPullDismissSpeed: () => 0, clampedProgress: () => 0, keyboardIsUp: () => true, keyboardProgress: () => 1, liveLift: () => 300, trayArrivalOrigin: () => "50%", trayArrivalPose: () => ({ opacity: 1, rise: 0, scale: 1 }), trayDragDismisses: () => false, trayDragOffset: () => 0, trayDragReleasesKeyboard: () => false, trayDragTranslation: () => 0, trayOffset: () => 0, trayVelocity: () => 0 },
+        "../../lib/trayMotion": { TRAY_LIFT: { keyboardThreshold: 120 }, beginListPull: () => ({ origin: 0, startedScrolled: false }), stepListPull: () => ({ state: { origin: 0, startedScrolled: false }, pulled: 0 }), listPullDismissSpeed: () => 0, createDockedScrollState: () => ({ key: null, atEnd: true, view: 0, content: 0 }), dockedScrollsOver: (v: number, c: number) => c > v + 1, dockedScrollAtEnd: (y: number, v: number, c: number) => Math.max(0, c - v) <= 1 || y >= Math.max(0, c - v) - 1, syncDockedScrollQuery: (s: { key: string | null; atEnd: boolean; view: number; content: number }, active: boolean, key: string) => (!active ? { state: { ...s, key: null, atEnd: true }, shouldScrollToEnd: false } : s.key !== key ? { state: { ...s, key, atEnd: true }, shouldScrollToEnd: true } : { state: s, shouldScrollToEnd: s.atEnd }), dockedScrollContentSized: (s: { key: string | null; atEnd: boolean; view: number; content: number }, content: number) => { const overflows = content > s.view + 1; return { state: { ...s, content, atEnd: overflows ? s.atEnd : true }, overflows, shouldScrollToEnd: overflows && s.atEnd }; }, clampedProgress: () => 0, keyboardIsUp: () => true, keyboardProgress: () => 1, liveLift: () => 300, trayArrivalOrigin: () => "50%", trayArrivalPose: () => ({ opacity: 1, rise: 0, scale: 1 }), trayDragDismisses: () => false, trayDragOffset: () => 0, trayDragReleasesKeyboard: () => false, trayDragTranslation: () => 0, trayOffset: () => 0, trayVelocity: () => 0 },
         "../../lib/sharedWords": { actionWords: { cancel: "Cancel" } },
         "../ui": {
           browseLayout: { searchFieldHeight: 48, suggestionPitch: 52 },
@@ -902,7 +902,8 @@ test("FloatingBar separates anchor visual from reopen touch target during closin
   const fallbackPlus = findPressInPlace(closing.plusTree, closing.PressInPlace);
   assert.equal(fallbackPlus?.props.onPressIn, closing.hapticsPress);
   const systemPlus = findPressInPlace(atRest.plusTree, atRest.PressInPlace);
-  assert.equal(systemPlus?.props.onPressIn, undefined);
+  assert.ok(systemPlus);
+  assert.equal(systemPlus.props.onPressIn, undefined);
 });
 
 test("PlusSurface native branch preserves requested dark appearance for both SystemGlass and SurfaceInkProvider", () => {
@@ -994,4 +995,107 @@ test("search store retains full URL for address-origin page editing and preserve
   assert.equal(nextSearchFrom(true, "plus", "address"), "plus");
   assert.equal(nextSearchFrom(false, "plus", "address"), "address");
   assert.equal(nextSearchFrom(false, "address", "plus"), "plus");
+});
+
+test("SpacesParts icon row keeps pins beyond the first row reachable via horizontal scroll", () => {
+  const runtime = createHookRuntime();
+  const opened: string[] = [];
+  const Pressable = Stub("Pressable");
+  const ScrollView = Stub("ScrollView");
+  const mod = loadTsxModule(
+    resolve(SEARCH_DIR, "../sync/SpacesParts.tsx"),
+    {
+      "react-native": {
+        Pressable,
+        ScrollView,
+        StyleSheet: { create: <T,>(s: T) => s, hairlineWidth: 0.5 },
+        Text: Stub("Text"),
+        useWindowDimensions: () => ({ width: 393, height: 852, fontScale: 1 }),
+        View: Stub("View"),
+      },
+      "../../lib/sfSymbols": { sfSymbol: () => null },
+      "../../state/settings/nav": { openSettings: () => undefined },
+      "../../state/sync/actions": { openRemote: () => undefined, opensRemotely: () => true },
+      "../../state/sync/spaces": { remoteTitle: (t: string, u: string) => t || u },
+      "../../state/browse/tabMenus": { copyLink: () => undefined, shareUrl: () => undefined },
+      "../ui": {
+        capsule: (n: number) => n / 2,
+        Favicon: Stub("Favicon"),
+        ink: { clear: "transparent" },
+        font: { caption: { lineHeight: 14 }, title2: {}, subheadline: {} },
+        iconRoles: { copyLink: "link", share: "share" },
+        isSymbolName: () => false,
+        screenReaderActions: () => ({}),
+        space: { xs: 4, s: 8, l: 16, xl: 20, xxl: 24 },
+        spacesLayout: { tileGap: 4, tileFaceRadius: 12, switchWidth: 40, switchHeight: 40, switchUnselectedOpacity: 0.5, dot: 8, stackGap: 8, buttonTop: 12 },
+        Symbol: Stub("Symbol"),
+        useTheme: () => ({ groupFill: "#eee", secondaryLabel: "#666", label: "#000", tertiaryFill: "#ddd", separator: "#ccc" }),
+        ActionButton: Stub("ActionButton"),
+        slopToReach: () => undefined,
+        Tappable: Stub("Tappable"),
+        usePressStyle: (_k: string, o: { style: unknown }) => o.style,
+      },
+      "../../lib/sharedWords": { actionWords: { copyLink: "Copy", share: "Share", open: "Open" }, destinationWords: { sync: "Sync" } },
+    },
+    runtime.react,
+  );
+  const Tiles = mod.Tiles as (p: Record<string, unknown>) => ElementNode;
+  const expand = (node: unknown): unknown => {
+    if (!node || typeof node !== "object") return node;
+    if (Array.isArray(node)) return node.map(expand);
+    const el = node as ElementNode;
+    if (typeof el.type === "function" && el.type !== Pressable && el.type !== ScrollView && el.type.name !== "View" && el.type.name !== "Text" && el.type.name !== "Favicon" && el.type.name !== "Symbol") {
+      runtime.reset();
+      return expand(runtime.render(el.type as (p: Record<string, unknown>) => unknown, el.props));
+    }
+    if (el.props && "children" in el.props) return { type: el.type, props: { ...el.props, children: expand(el.props.children) } };
+    return el;
+  };
+  const makeTiles = (count: number) => Array.from({ length: count }, (_, i) => ({ key: `pin-${i}`, url: `https://pin${i}.example.com`, title: `Pin ${i}` }));
+
+  runtime.reset();
+  const compact = expand(
+    runtime.render(Tiles, {
+      tiles: makeTiles(3),
+      profileId: "p1",
+      spacing: { spacing: 16, icon: 52, fill: "#eee" },
+      open: (url: string) => opened.push(url),
+      onFolder: () => undefined,
+      onLink: () => undefined,
+    }),
+  );
+  assert.equal(findByTestID(compact, "spaceTilesScroll").length, 0);
+
+  runtime.reset();
+  const overflowing = expand(
+    runtime.render(Tiles, {
+      tiles: makeTiles(7),
+      profileId: "p1",
+      spacing: { spacing: 16, icon: 52, fill: "#eee" },
+      open: (url: string) => opened.push(url),
+      onFolder: () => undefined,
+      onLink: () => undefined,
+    }),
+  );
+  const scroller = findByTestID(overflowing, "spaceTilesScroll")[0];
+  assert.ok(scroller);
+  assert.equal(scroller.props.horizontal, true);
+  const faces = findByTestID(scroller, "spaceTileFace");
+  assert.equal(faces.length, 7);
+
+  const collectPressables = (node: unknown, out: ElementNode[] = []): ElementNode[] => {
+    if (!node || typeof node !== "object") return out;
+    if (Array.isArray(node)) {
+      for (const item of node) collectPressables(item, out);
+      return out;
+    }
+    const el = node as ElementNode;
+    if (el.type === Pressable) out.push(el);
+    if (el.props && "children" in el.props) collectPressables(el.props.children, out);
+    return out;
+  };
+  const buttons = collectPressables(scroller);
+  assert.equal(buttons.length, 7);
+  (buttons[6]!.props.onPress as () => void)();
+  assert.deepEqual(opened, ["https://pin6.example.com"]);
 });

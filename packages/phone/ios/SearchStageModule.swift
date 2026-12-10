@@ -40,6 +40,8 @@ final class SearchStageView: ExpoView {
   let backdrop = StageBackdrop()
   var travelling = false
   var travelStartup = StageTravelStartup()
+  var travelReveal = StageTravelReveal()
+  weak var watchedField: CompletingFieldView?
   var ledEarly = false
   var earlyLeadTimeout: Task<Void, Never>?
   var landingWatch: Task<Void, Never>?
@@ -192,10 +194,11 @@ final class SearchStageView: ExpoView {
     } else if turnedOff, isShown {
       finish()
     } else {
-      if backdropNativeId == nil {
-        backdrop.clear()
-      } else if isShown, backdrop.isShown {
-        attachBackdrop()
+      switch stageBackdropUpdate(hasBackdropId: backdropNativeId != nil, isShown: isShown, isClosing: isClosing, backdropShown: backdrop.isShown) {
+      case .clear: backdrop.clear()
+      case .show: showBackdrop(true)
+      case .attach: attachBackdrop()
+      case .none: break
       }
       place()
     }
@@ -280,7 +283,9 @@ final class SearchStageView: ExpoView {
     endEmergence()
     let anchor = resolveAnchor()
     travelStartup.reset()
+    clearFieldEditWatch()
     travelling = early || (travels && (anchor != nil || resumed == nil))
+    if !early { travelReveal = StageTravelReveal() }
     resumedShape = travelling ? nil : resumed
     face = anchor.flatMap(renderFace(of:))
     pendingAnchor = anchor
@@ -331,7 +336,7 @@ final class SearchStageView: ExpoView {
       switch travelStartup.stageStarted(travelling: true, keyboardUp: keyboardUp, now: CACurrentMediaTime(), fallbackDuration: Motion.stageDeepen.settlingDuration, revealShare: Self.travelRevealShare, landsAt: Self.travelLandsAt) {
       case .arrive(let arrival):
         travelFallback?.cancel()
-        revealTravel(after: arrival.revealDelay, over: arrival.revealDuration)
+        revealTravel(after: arrival.revealDelay, over: arrival.revealDuration, emitsReveal: arrival.emitsReveal)
         watchLanding(after: arrival.landAfter)
       case .armFallback:
         armTravelFallback()
@@ -519,7 +524,7 @@ final class SearchStageView: ExpoView {
     let duration = move.duration > 0 ? move.duration : Motion.stageDeepen.settlingDuration
     if let arrival = travelStartup.keyboardMoved(up: keyboardUp, travelling: travelling, isShown: isShown, isClosing: isClosing, isStarted: isStarted, now: CACurrentMediaTime(), duration: duration, revealShare: Self.travelRevealShare, landsAt: Self.travelLandsAt) {
       travelFallback?.cancel()
-      revealTravel(after: arrival.revealDelay, over: arrival.revealDuration)
+      revealTravel(after: arrival.revealDelay, over: arrival.revealDuration, emitsReveal: arrival.emitsReveal)
       watchLanding(after: arrival.landAfter)
     } else if travelling, keyboardUp, isShown, !isClosing {
       travelFallback?.cancel()

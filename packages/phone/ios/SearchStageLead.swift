@@ -39,6 +39,9 @@ final class StageLead: UIView {
   private(set) var target: CGRect
   private var targetRadius: CGFloat
   private(set) var aimed = false
+  private(set) var wordsEnded = false
+
+  var hasActiveWords: Bool { wordsText != nil && !wordsEnded }
 
   static let restFade = ArdiaDesign.MotionCurve.easeOut(duration: 0.12)
   static let travel = Motion.stageDeepen
@@ -101,7 +104,7 @@ final class StageLead: UIView {
   }
 
   func aimWords(at landing: StageWordsLanding) {
-    guard let words, wordsSize > 0, !aimed else { return }
+    guard hasActiveWords, let words, wordsSize > 0, !aimed else { return }
     aimed = true
     let scale = landing.pointSize / wordsSize
     let aim = UIViewPropertyAnimator(duration: 0, timingParameters: Self.travel.stageTimingParameters)
@@ -111,6 +114,17 @@ final class StageLead: UIView {
     }
     aim.startAnimation()
     self.aim = aim
+  }
+
+  func dropWords() {
+    guard !wordsEnded else { return }
+    wordsEnded = true
+    aim?.stopAnimation(true)
+    aim = nil
+    UIView.performWithoutAnimation {
+      words?.alpha = 0
+      words?.isHidden = true
+    }
   }
 
   func lift(to fieldMidY: CGFloat) {
@@ -151,6 +165,7 @@ extension SearchStageView {
 
   func startLead(from start: CGRect, radius: CGFloat, tint: UIColor?, rest: UIView?, words: StageWords?) {
     endLead()
+    travelReveal = StageTravelReveal(wordsCaptured: words != nil)
     let lead = StageLead(look: look, from: start, radius: radius, tint: tint, rest: rest, words: words)
     if let panel { insertSubview(lead, belowSubview: panel) } else { addSubview(lead) }
     lead.grow(to: estimatedField(from: start), radius: corners.field(height: estimatedField(from: start).height))

@@ -153,3 +153,50 @@ export function listPullDismissSpeed(pulled: number, velocityY: number, startedS
   if (pulled <= 0 || startedScrolled) return 0;
   return velocityY;
 }
+
+export type DockedScrollState = {
+  key: string | null;
+  atEnd: boolean;
+  view: number;
+  content: number;
+};
+
+export function createDockedScrollState(): DockedScrollState {
+  return { key: null, atEnd: true, view: 0, content: 0 };
+}
+
+export function dockedScrollsOver(view: number, content: number): boolean {
+  return content > view + 1;
+}
+
+export function dockedScrollAtEnd(offsetY: number, view: number, content: number): boolean {
+  const maxOffset = Math.max(0, content - view);
+  return maxOffset <= 1 || offsetY >= maxOffset - 1;
+}
+
+export function syncDockedScrollQuery(
+  state: DockedScrollState,
+  active: boolean,
+  queryKey: string,
+): { state: DockedScrollState; shouldScrollToEnd: boolean } {
+  if (!active) {
+    return { state: { ...state, key: null, atEnd: true }, shouldScrollToEnd: false };
+  }
+  if (state.key !== queryKey) {
+    return { state: { ...state, key: queryKey, atEnd: true }, shouldScrollToEnd: true };
+  }
+  return { state, shouldScrollToEnd: state.atEnd };
+}
+
+export function dockedScrollContentSized(
+  state: DockedScrollState,
+  content: number,
+): { state: DockedScrollState; overflows: boolean; shouldScrollToEnd: boolean } {
+  const overflows = dockedScrollsOver(state.view, content);
+  const atEnd = !overflows ? true : state.atEnd;
+  return {
+    state: { ...state, content, atEnd },
+    overflows,
+    shouldScrollToEnd: overflows && state.atEnd,
+  };
+}

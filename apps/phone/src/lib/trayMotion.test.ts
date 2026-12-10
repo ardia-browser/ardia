@@ -3,11 +3,16 @@ import test from "node:test";
 import {
   beginListPull,
   clampedProgress,
+  createDockedScrollState,
+  dockedScrollAtEnd,
+  dockedScrollContentSized,
+  dockedScrollsOver,
   keyboardIsUp,
   keyboardProgress,
   listPullDismissSpeed,
   liveLift,
   stepListPull,
+  syncDockedScrollQuery,
   TRAY_ARRIVAL,
   trayArrivalOrigin,
   trayArrivalPose,
@@ -182,4 +187,61 @@ test("catching a returning tray and flicking upward preserves cancellation veloc
   assert.equal(trayDragDismisses(grabbed + step.pulled, upwardSpeed, 300), false);
   assert.equal(listPullDismissSpeed(step.pulled, 900, step.state.startedScrolled), 0);
   assert.equal(listPullDismissSpeed(0, 900, false), 0);
+});
+
+test("docked scroll resets on new query or presentation and preserves scrolled position on same-query refreshes", () => {
+  let state = createDockedScrollState();
+  let synced = syncDockedScrollQuery(state, true, "1\n0\not");
+  state = synced.state;
+  assert.equal(synced.shouldScrollToEnd, true);
+
+  state = { ...state, view: 300 };
+  let sized = dockedScrollContentSized(state, 600);
+  state = sized.state;
+  assert.equal(sized.overflows, true);
+  assert.equal(sized.shouldScrollToEnd, true);
+
+  state = { ...state, atEnd: dockedScrollAtEnd(80, 300, 600) };
+  assert.equal(state.atEnd, false);
+
+  synced = syncDockedScrollQuery(state, true, "1\n0\not");
+  state = synced.state;
+  assert.equal(synced.shouldScrollToEnd, false);
+
+  sized = dockedScrollContentSized(state, 720);
+  state = sized.state;
+  assert.equal(sized.overflows, true);
+  assert.equal(sized.shouldScrollToEnd, false);
+
+  state = { ...state, atEnd: dockedScrollAtEnd(420, 300, 720) };
+  assert.equal(state.atEnd, true);
+
+  synced = syncDockedScrollQuery(state, true, "1\n0\not");
+  state = synced.state;
+  assert.equal(synced.shouldScrollToEnd, true);
+
+  sized = dockedScrollContentSized(state, 780);
+  state = sized.state;
+  assert.equal(sized.shouldScrollToEnd, true);
+
+  state = { ...state, atEnd: dockedScrollAtEnd(100, 300, 780) };
+  assert.equal(state.atEnd, false);
+
+  synced = syncDockedScrollQuery(state, true, "1\n0\nott");
+  state = synced.state;
+  assert.equal(synced.shouldScrollToEnd, true);
+  assert.equal(state.atEnd, true);
+
+  state = { ...state, atEnd: false };
+  synced = syncDockedScrollQuery(state, true, "2\n0\nott");
+  state = synced.state;
+  assert.equal(synced.shouldScrollToEnd, true);
+  assert.equal(state.atEnd, true);
+
+  assert.equal(dockedScrollsOver(300, 300), false);
+  assert.equal(dockedScrollsOver(300, 302), true);
+  sized = dockedScrollContentSized({ ...state, view: 300, atEnd: false }, 240);
+  assert.equal(sized.overflows, false);
+  assert.equal(sized.shouldScrollToEnd, false);
+  assert.equal(sized.state.atEnd, true);
 });

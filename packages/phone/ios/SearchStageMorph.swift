@@ -121,14 +121,18 @@ extension SearchStageView {
 
   func focusField() {
     guard focusPending, isPresentedAndOpen, let field = stageField else { return }
-    if lead?.wordsText != nil { field.holdSelection() }
+    if lead?.hasActiveWords == true {
+      field.holdSelection()
+      watchFieldEdit(on: field)
+    }
     field.focus()
     focusPending = false
     if PhoneTestBuild.isOn { NSLog("PAGELAB time stage focused %.0f", Date().timeIntervalSince1970 * 1000) }
   }
 
   func holdReveals() {
-    for id in [revealNativeId, rowsRevealNativeId].compactMap({ $0 }) {
+    let ids: [String?] = travelReveal.shouldHoldFieldReveal ? [revealNativeId, rowsRevealNativeId] : [rowsRevealNativeId]
+    for id in ids.compactMap({ $0 }) {
       guard let view = Self.find(nativeId: id, in: self) else { continue }
       UIView.performWithoutAnimation {
         view.layer.removeAllAnimations()
@@ -339,19 +343,29 @@ final class StageMorphView: UIView {
   init(look: StageMorphLook, contents snapshot: UIView?, cardSize: CGSize, fieldCenter: CGFloat) {
     self.cardSize = cardSize
     self.fieldCenter = fieldCenter
-    if look.usesGlass {
+    let surfaceKind = stageMorphSurface(usesGlass: look.usesGlass, frosted: look.frosted, clarity: look.clarity, standardClarity: GlassClarity.standard)
+    switch surfaceKind {
+    case .clarityGlass:
+      let glass = LiquidGlassSurface()
+      glass.capsule = false
+      glass.followsPresentation = true
+      glass.label = "searchMorph"
+      glass.clarity = look.clarity
+      surface = glass
+      classicFill = nil
+    case .systemGlass:
       let glass = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
       glass.overrideUserInterfaceStyle = look.panelStyle
       surface = glass
       classicFill = nil
-    } else if look.frosted {
+    case .frosted:
       let frost = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
       frost.contentView.backgroundColor = Self.readablePanel(look.classicPanel)
       frost.clipsToBounds = true
       frost.layer.cornerCurve = .continuous
       surface = frost
       classicFill = look.classicChrome.fill ?? UIColor.systemBackground
-    } else {
+    case .classic:
       surface = UIView()
       surface.backgroundColor = look.classicPanel
       let edgeTraits = look.panelStyle == .unspecified ? UITraitCollection.current : UITraitCollection(userInterfaceStyle: look.panelStyle)
@@ -368,10 +382,13 @@ final class StageMorphView: UIView {
     contents.layer.cornerCurve = .continuous
     faceSlot.alpha = 0
     surface.overrideUserInterfaceStyle = look.panelStyle
-    tint.backgroundColor = look.usesGlass ? .clear : look.panelTint
+    tint.backgroundColor = surfaceKind == .systemGlass ? .clear : look.panelTint
     tint.overrideUserInterfaceStyle = look.panelStyle
     tint.layer.cornerCurve = .continuous
     tint.clipsToBounds = true
+    if let glass = surface as? LiquidGlassSurface {
+      glass.presentedRadius = { [weak tint] in tint.map { $0.layer.presentation()?.cornerRadius ?? $0.layer.cornerRadius } }
+    }
     let layers = look.usesGlass ? [tint, surface, contents, faceSlot] : [surface, tint, contents, faceSlot]
     layers.forEach(addSubview)
     if let snapshot {
@@ -408,6 +425,10 @@ final class StageMorphView: UIView {
   func hideFace() { faceSlot.alpha = 0 }
 
   func tintGlass(_ color: UIColor?) {
+    if let glass = surface as? LiquidGlassSurface {
+      glass.tint = color
+      return
+    }
     guard let glass = surface as? UIVisualEffectView, let shown = glass.effect as? UIGlassEffect, shown.tintColor != color else { return }
     let effect = UIGlassEffect(style: .regular)
     effect.tintColor = color
@@ -421,7 +442,9 @@ final class StageMorphView: UIView {
     for piece in [surface, tint, contents] {
       piece.frame = bounds
     }
-    if let glass = surface as? UIVisualEffectView, glass.effect is UIGlassEffect {
+    if let glass = surface as? LiquidGlassSurface {
+      glass.cornerRadius = radius
+    } else if let glass = surface as? UIVisualEffectView, glass.effect is UIGlassEffect {
       glass.cornerConfiguration = .uniformCorners(radius: .fixed(Double(radius)))
     } else {
       surface.layer.cornerRadius = radius

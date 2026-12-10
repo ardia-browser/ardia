@@ -127,11 +127,11 @@ extension SearchStageView {
     guard let field = panelField else { return }
     lead.grow(to: field, radius: corners.field(height: field.height))
     lead.lift(to: field.midY + offset)
-    if !lead.aimed, let landing = wordsLanding(in: field) { lead.aimWords(at: landing) }
+    if !lead.aimed, lead.hasActiveWords, let landing = wordsLanding(in: field) { lead.aimWords(at: landing) }
   }
 
   func wordsLanding(in fieldFrame: CGRect) -> StageWordsLanding? {
-    guard let lead, let words = lead.wordsText, let face = panelFace, let view = stageField else { return nil }
+    guard let lead, lead.hasActiveWords, let words = lead.wordsText, let face = panelFace, let view = stageField else { return nil }
     let field = view.field
     let text = field.text ?? ""
     guard let range = text.range(of: words) else { return nil }
@@ -167,23 +167,47 @@ extension SearchStageView {
       self.stopAnticipating()
       self.move(.spring(Motion.smoothSpring, velocity: 0)) { self.hasLanded = true }
       let duration = Motion.smoothSpring.settlingDuration
-      self.revealTravel(after: duration * Self.travelRevealShare, over: duration * Self.travelRevealShare)
-      self.watchLanding(after: duration * Self.travelLandsAt)
+      let arrival = self.travelStartup.fallbackArrived(duration: duration, revealShare: Self.travelRevealShare, landsAt: Self.travelLandsAt)
+      self.revealTravel(after: arrival.revealDelay, over: arrival.revealDuration, emitsReveal: arrival.emitsReveal)
+      self.watchLanding(after: arrival.landAfter)
     }
   }
 
-  func revealTravel(after delay: TimeInterval, over duration: TimeInterval) {
-    guard !hasRevealed else { return }
+  func watchFieldEdit(on field: CompletingFieldView) {
+    clearFieldEditWatch()
+    watchedField = field
+    field.onEditAccepted = { [weak self] in self?.endWordsHandoffForEdit() }
+  }
+
+  func clearFieldEditWatch() {
+    watchedField?.onEditAccepted = nil
+    watchedField = nil
+  }
+
+  func endWordsHandoffForEdit() {
+    guard travelling, travelReveal.acceptEdit() else { return }
+    clearFieldEditWatch()
+    lead?.dropWords()
+    if let id = revealNativeId, let reveal = Self.find(nativeId: id, in: self) {
+      UIView.performWithoutAnimation {
+        reveal.layer.removeAllAnimations()
+        reveal.layer.opacity = 1
+      }
+    }
+  }
+
+  func revealTravel(after delay: TimeInterval, over duration: TimeInterval, emitsReveal: Bool = true) {
+    let shouldEmit = emitsReveal && !hasRevealed
     hasRevealed = true
     revealsContents = true
     stopWaitingForContent()
     let base = CACurrentMediaTime()
     let curve = ArdiaDesign.MotionCurve.easeOut(duration: duration)
-    let ids: [String?] = lead?.wordsText == nil ? [revealNativeId, rowsRevealNativeId] : [rowsRevealNativeId]
+    let ids: [String?] = travelReveal.revealsFieldWithRows ? [revealNativeId, rowsRevealNativeId] : [rowsRevealNativeId]
     for id in ids.compactMap({ $0 }) {
       Self.find(nativeId: id, in: self)?.restartStageOpacityFade(to: 1, after: delay, from: base, curve: curve)
     }
-    onReveal(["late": false])
+    if shouldEmit { onReveal(["late": false]) }
   }
 
   func watchLanding(after duration: TimeInterval) {
@@ -199,9 +223,10 @@ extension SearchStageView {
     guard travelling, isShown, !isClosing, let lead else { return }
     travelling = false
     travelFallback?.cancel()
+    clearFieldEditWatch()
     if let face = panelFace { UIView.performWithoutAnimation { face.alpha = 1 } }
     place()
-    guard lead.wordsText != nil else {
+    guard travelReveal.handsOffWordsOnLanding, lead.hasActiveWords else {
       lead.end()
       if PhoneTestBuild.isOn { NSLog("PAGELAB time stage landed %.0f", Date().timeIntervalSince1970 * 1000) }
       return
@@ -218,6 +243,8 @@ extension SearchStageView {
   func endTravel() {
     travelling = false
     travelStartup.reset()
+    travelReveal = StageTravelReveal()
+    clearFieldEditWatch()
     landingWatch?.cancel()
     landingWatch = nil
     travelFallback?.cancel()

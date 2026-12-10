@@ -26,6 +26,7 @@ final class CompletingFieldView: ExpoView {
 
   let field = CompletingTextField()
   let editing = CompletingFieldEditing()
+  var onEditAccepted: (() -> Void)?
   private var eventCount = 0
   private var focusedOnce = false
 
@@ -60,6 +61,7 @@ final class CompletingFieldView: ExpoView {
       self.field.wantsFocus = false
       self.onFocusChange(["focused": focused])
     }
+    editing.onEdit = { [weak self] in self?.onEditAccepted?() }
     field.onSuffixChange = { [weak self] suffix in self?.onSuffixChange(["suffix": suffix]) }
     field.onTextScrolled = { [weak self] in self?.onFieldScroll([:]) }
     addSubview(field)

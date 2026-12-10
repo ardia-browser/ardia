@@ -327,6 +327,14 @@ pub fn menu_marks(
             marks.retitle("togglePin:tile", "Move to Top Apps");
         }
     }
+    if page(Command::ToggleAdaptiveDarkModeForSite).is_some_and(|p| {
+        ardia_state::adaptive_dark::site_of(&p.url).is_some()
+            && ardia_state::adaptive_dark::chosen_for(state, &p.url)
+    }) {
+        marks
+            .checked
+            .insert(Command::ToggleAdaptiveDarkModeForSite.id().into());
+    }
     if let Some(page) = page(Command::BookmarkPage)
         && !page.url.is_empty()
         && state

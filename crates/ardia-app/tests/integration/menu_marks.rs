@@ -192,6 +192,33 @@ fn per_site_adaptive_dark_mode_is_disabled_when_incognito_is_key() {
 }
 
 #[test]
+fn per_site_adaptive_dark_mode_is_checked_where_the_site_adapts() {
+    let h = Harness::new();
+    h.settings(SettingsPatch::new().set("appearance", "dark"));
+    h.app
+        .dispatch_action(Action::OpenWindow {
+            kind: WindowKind::Main,
+            profile: None,
+            url: Some("https://example.com/".into()),
+            frame: None,
+        })
+        .unwrap();
+    h.pump();
+    let command = "toggleAdaptiveDarkModeForSite";
+    assert!(!h.app.menu_marks(&h.state()).is_checked(command, None));
+    h.settings(SettingsPatch::new().set(
+        "adaptiveDarkModeSites",
+        serde_json::json!({"example.com": true}),
+    ));
+    assert!(h.app.menu_marks(&h.state()).is_checked(command, None));
+    h.settings(SettingsPatch::new().set("adaptiveDarkMode", true).set(
+        "adaptiveDarkModeSites",
+        serde_json::json!({"example.com": false}),
+    ));
+    assert!(!h.app.menu_marks(&h.state()).is_checked(command, None));
+}
+
+#[test]
 fn page_and_window_commands_grey_out_where_they_cannot_run() {
     let h = Harness::new();
     assert!(!h.app.command_enabled("mergeAllWindows", None));

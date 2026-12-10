@@ -544,7 +544,7 @@ export function FloatingPlusButton({ tab, dark, testID, glass, glyphs, fold = nu
     pressWithReveal(NO_EARLY_REVEAL, () => plusNow.current());
   }, []);
   const incognito = tab.isPrivate;
-  const plusTint = usePlusTint(incognito);
+  const plusTint = usePlusTint(incognito, dark);
   const [plusInkDark, setPlusInkDark] = useState(() => incognito || dark);
   const tabId = tab.id;
   const layout = useStandbyLayout();

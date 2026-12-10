@@ -21,7 +21,10 @@ export function useBarSystemGlass() {
   return barUsesSystemGlass(systemGlassIsNative(), design, interfaceStyle, clarity);
 }
 
-export const usePlusTint = (incognito: boolean): PlusTint => useBarTint("plus", incognito);
+export const usePlusTint = (incognito: boolean, dark?: boolean): PlusTint => {
+  const native = useBarSystemGlass();
+  return useBarTint("plus", incognito, native ? undefined : dark);
+};
 
 type BarGlassProps = Omit<ComponentProps<typeof ChromeSurface>, "children" | "glassTint"> & {
   tint?: string | null;
@@ -35,7 +38,7 @@ export function BarGlass({ tint, followsPage, ...props }: BarGlassProps) {
   const barMatchesPage = usePreferences((p) => p.barMatchesPage);
   const [glassDark, setGlassDark] = useState<boolean | null>(null);
   const incognito = props.incognito ?? false;
-  const side = useBarTint("side", incognito);
+  const side = useBarTint("side", incognito, native ? undefined : props.dark);
   const glassTint = tint === undefined ? side.glass : tint;
   if (!native) return <ChromeSurface {...props} glassTint={glassTint} />;
   const lockedDark = barGlassDarkOverride(incognito, followsPage ?? barMatchesPage, props.dark, theme.dark);

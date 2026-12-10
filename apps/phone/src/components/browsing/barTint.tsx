@@ -24,11 +24,11 @@ export function usePlusMenuSpace(incognito: boolean): string | null {
   return plusMenuSpace(on, incognito, look.swatch);
 }
 
-export function useBarTint(part: BarTintPart, incognito: boolean): PlusTint {
+export function useBarTint(part: BarTintPart, incognito: boolean, dark?: boolean): PlusTint {
   const look = useProfileLook();
   const theme = useTheme();
   const choice = usePreferences((p) => p.barTint);
   const scope = useBarTintScope();
   if (incognito || scope === "untinted") return UNTINTED;
-  return barTintFor(choice, part, look.isNeutral, look.tint, theme.dark);
+  return barTintFor(choice, part, look.isNeutral, look.tint, dark ?? theme.dark);
 }

@@ -34,7 +34,7 @@ export function ChromeGlass({ tint, nativeID, followsPage = false, ...props }: C
   if (plateLatchedNow !== plateLatched) setPlateLatched(plateLatchedNow);
   const incognito = props.incognito ?? false;
   const scope = useBarTintScope();
-  const side = useBarTint("side", incognito);
+  const side = useBarTint("side", incognito, native ? undefined : props.dark);
   const glassTint = scope !== null && tint === undefined ? side.glass : tint;
   if (!native) return <ChromeSurface {...props} glassTint={glassTint} />;
   const lockedDark = barGlassDarkOverride(incognito, followsPage && barMatchesPage, props.dark, theme.dark);

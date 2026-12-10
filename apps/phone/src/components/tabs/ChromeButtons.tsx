@@ -88,7 +88,7 @@ export type PlusMenuButtonProps = Look & ChromeFade & { width: number; label: st
 export function PlusMenuButton({ width, label, testID, dark, incognito = false, place, drawn = false, menusShown = true, frost, morphIds, onPlus = newTab, onMenu, onCloseAll, glassShown, glassShownMs, glyphFade }: PlusMenuButtonProps) {
   const tabIncognito = useIncognito();
   const canReopen = useCanReopen();
-  const plusTint = usePlusTint(incognito);
+  const plusTint = usePlusTint(incognito, dark);
   const menuSpace = usePlusMenuSpace(incognito);
   const [plusInkDark, setPlusInkDark] = useState(() => incognito || dark);
   const size = { width, height: controlSize.bar };

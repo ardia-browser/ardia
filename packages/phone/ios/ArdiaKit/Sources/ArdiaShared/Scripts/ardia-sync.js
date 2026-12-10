@@ -780,6 +780,7 @@ __define("packages/sync/src/scopeState.ts", function (exports, __require) {
                
                                          
                       
+                               
                                       
                                
                   
@@ -1122,7 +1123,7 @@ function outgoingLookup(state            , transport           , scope        , 
   const logs = new Map                ();
   const logKey = (device        , seq        ) => `${device}\n${seq}`;
   const snapshots = new Map                ();
-  const inspected = new Set(removed ? state.removedRecoveryInspected : undefined);
+  const inspected = new Set(state.recoveryInspected);
   const known = new Set(inspected);
   let read = false;
   let pending = false;
@@ -1159,13 +1160,13 @@ function outgoingLookup(state            , transport           , scope        , 
           }
           if (entry.kind === "log") logs.set(logKey(entry.device, entry.seq), id);
           else indexSnapshot(entry.vv);
-          if (removed && !unreadable.has(id) && !state.journal?.some((batch) =>
+          if (!unreadable.has(id) && !state.journal?.some((batch) =>
             entry.kind === "log"
               ? entry.device === batch.device && entry.seq === batch.seq
               : (own(entry.vv, batch.device) ?? 0) >= batch.seq
           )) inspected.add(id);
         }
-        if (inspected.size > (state.removedRecoveryInspected?.length ?? 0)) state.removedRecoveryInspected = [...inspected];
+        if (inspected.size > (state.recoveryInspected?.length ?? 0)) state.recoveryInspected = [...inspected];
       } catch (error) {
         if (!(error instanceof Error) || error.name === "AbortError" || (!removed && error.name !== "TimeoutError")) throw error;
         pending = true;
@@ -1212,7 +1213,7 @@ async function recoverRemovedOutgoing(state            , transport           , s
   if (remaining.length) state.journal = remaining;
   else {
     delete state.journal;
-    delete state.removedRecoveryInspected;
+    delete state.recoveryInspected;
   }
   return true;
 }
@@ -1281,6 +1282,7 @@ async function flush(state            , transport           , scope        , dev
   }
   if (state.journal.length) return;
   delete state.journal;
+  delete state.recoveryInspected;
   settleDurable(state);
 }
 
@@ -1834,6 +1836,11 @@ function companionLoad(input                                                    
   state.floors ??= {};
   state.pulled ??= {};
   state.scopes ??= {};
+  for (const scope of Object.values(state.scopes)) {
+    if (!scope.removedRecoveryInspected) continue;
+    scope.recoveryInspected ??= scope.removedRecoveryInspected;
+    delete scope.removedRecoveryInspected;
+  }
   state.visited ??= {};
   state.due ??= {};
   state.removals ??= {};
@@ -1936,7 +1943,7 @@ function fingerprint(c                )         {
     .sort()
     .map((name) => {
       const s = c.scopes[name] ;
-      return [name, s.seq, s.journal?.length ?? 0, s.removedRecoveryInspected?.length ?? 0, s.outbox.length, Object.keys(s.files).length, s.pending, Object.keys(s.damaged).length, s.unapplied.length, s.joined, JSON.stringify(s.vv), JSON.stringify(s.extra), JSON.stringify(s.seen), JSON.stringify(s.skippedOversized)].join("|");
+      return [name, s.seq, s.journal?.length ?? 0, s.recoveryInspected?.length ?? 0, s.outbox.length, Object.keys(s.files).length, s.pending, Object.keys(s.damaged).length, s.unapplied.length, s.joined, JSON.stringify(s.vv), JSON.stringify(s.extra), JSON.stringify(s.seen), JSON.stringify(s.skippedOversized)].join("|");
     });
   return JSON.stringify([c.folder, c.clock, scopes, c.sends, c.acks, c.bookmarks, c.logins, c.floors, c.pulled, c.visited, c.due, c.removals, c.ghosts, c.sent, c.publishedSends]);
 }
@@ -2106,7 +2113,6 @@ async function runCompanionCycle(input            )                       {
   };
   const run = async (scope        , adapters           , profile         ) => {
     const state = (c.scopes[scope] ??= emptyScope());
-    delete state.removedRecoveryInspected;
     const options = scopeOptions(scope, profile, driveOptions);
     const passes = retiring && !state.joined ? 2 : 1;
     let remaining = 0;

@@ -95,7 +95,7 @@ function outgoingLookup(state: ScopeState, transport: Transport, scope: string, 
   const logs = new Map<string, string>();
   const logKey = (device: string, seq: number) => `${device}\n${seq}`;
   const snapshots = new Map<string, number>();
-  const inspected = new Set(removed ? state.removedRecoveryInspected : undefined);
+  const inspected = new Set(state.recoveryInspected);
   const known = new Set(inspected);
   let read = false;
   let pending = false;
@@ -132,13 +132,13 @@ function outgoingLookup(state: ScopeState, transport: Transport, scope: string, 
           }
           if (entry.kind === "log") logs.set(logKey(entry.device, entry.seq), id);
           else indexSnapshot(entry.vv);
-          if (removed && !unreadable.has(id) && !state.journal?.some((batch) =>
+          if (!unreadable.has(id) && !state.journal?.some((batch) =>
             entry.kind === "log"
               ? entry.device === batch.device && entry.seq === batch.seq
               : (own(entry.vv, batch.device) ?? 0) >= batch.seq
           )) inspected.add(id);
         }
-        if (inspected.size > (state.removedRecoveryInspected?.length ?? 0)) state.removedRecoveryInspected = [...inspected];
+        if (inspected.size > (state.recoveryInspected?.length ?? 0)) state.recoveryInspected = [...inspected];
       } catch (error) {
         if (!(error instanceof Error) || error.name === "AbortError" || (!removed && error.name !== "TimeoutError")) throw error;
         pending = true;
@@ -185,7 +185,7 @@ export async function recoverRemovedOutgoing(state: ScopeState, transport: Trans
   if (remaining.length) state.journal = remaining;
   else {
     delete state.journal;
-    delete state.removedRecoveryInspected;
+    delete state.recoveryInspected;
   }
   return true;
 }
@@ -254,5 +254,6 @@ export async function flush(state: ScopeState, transport: Transport, scope: stri
   }
   if (state.journal.length) return;
   delete state.journal;
+  delete state.recoveryInspected;
   settleDurable(state);
 }

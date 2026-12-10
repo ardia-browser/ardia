@@ -34,7 +34,7 @@ internal class GoogleDriveSyncStorage(
         recovering = true
         try {
             if (drive.isCancelled) throw CancellationException()
-            return read().also { if (drive.isCancelled) throw CancellationException() }
+            return drive.recoveryRead(read).also { if (drive.isCancelled) throw CancellationException() }
         } finally {
             recovering = false
         }
@@ -133,10 +133,10 @@ internal class GoogleDriveSyncStorage(
         if (candidates.isNotEmpty() && candidates.all(::rejected)) throw damagedFile()
         for (entries in sequenceOf(candidates, null)) {
             if (entries == null && !drive.hasReadTime()) deferRead(parent)
-            for (entry in entries ?: drive.list(name, prefix = false)) {
+            for (entry in entries ?: recoveryDownload(parent) { drive.list(name, prefix = false) }) {
                 if (rejected(entry)) continue
                 admitRead(parent, path.last(), entry.size)
-                val sealed = drive.download(entry)
+                val sealed = recoveryDownload(parent) { drive.download(entry) }
                 if (sealed != null) {
                     try {
                         return@usingDrive open(sealed)
@@ -148,6 +148,13 @@ internal class GoogleDriveSyncStorage(
             }
         }
         throw damagedFile()
+    }
+
+    private inline fun <T> recoveryDownload(scope: List<String>, read: () -> T): T = try {
+        read()
+    } catch (timeout: SyncReadTimedOut) {
+        if (!recovering || drive.isCancelled) throw timeout
+        deferRead(scope)
     }
 
     private fun admitRead(scope: List<String>, name: String, size: Long) {

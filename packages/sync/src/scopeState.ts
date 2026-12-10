@@ -33,6 +33,7 @@ export type ScopeState = {
   outbox: Op[];
   skippedOversized?: Record<string, HLC>;
   journal?: LogFile[];
+  recoveryInspected?: string[];
   removedRecoveryInspected?: string[];
   seen: Record<string, number>;
   joined: boolean;

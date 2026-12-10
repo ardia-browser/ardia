@@ -2124,14 +2124,65 @@ test("a removed Space finishes recovery across capped downloads and a relaunch",
 
   assert.equal((await run()).saved, true);
   assert.equal(companionSendPublished({ key }).state, "pendingRecovery");
-  assert.deepEqual(phone.state().scopes[s2]?.removedRecoveryInspected, added.slice(0, 24));
+  assert.deepEqual(phone.state().scopes[s2]?.recoveryInspected, added.slice(0, 24));
   phone.launch();
   assert.equal((await run()).saved, true);
   assert.deepEqual(downloads, [added.slice(0, 24), added.slice(24)]);
   assert.equal(companionSendPublished({ key }).state, "missingSpace");
   assert.equal(phone.state().scopes[s2]?.journal, undefined);
-  assert.equal(phone.state().scopes[s2]?.removedRecoveryInspected, undefined);
+  assert.equal(phone.state().scopes[s2]?.recoveryInspected, undefined);
   assert.deepEqual([...folder.scope(s2).keys()], files);
+});
+
+test("a live Space finishes expired recovery across a shared Drive download cap", async () => {
+  const { folder, phone } = await joined();
+  await phone.cycle();
+  const key = "live-capped";
+  companionSend({ profile: P2, key, u: "https://work.example/", t: "Work", to: MAC, at: folder.now });
+  phone.failWrite = "before";
+  await assert.rejects(phone.cycle(), /disk full/);
+  const [batch] = phone.journal[s2]!;
+  assert.ok(batch);
+  phone.failWrite = null;
+  folder.now += 8 * DAY;
+  const added = Array.from({ length: 24 }, (_, seq) =>
+    folder.add(s2, JSON.stringify({ v: 1, kind: "log", device: MAC, seq: seq + 100, at: folder.now, ops: [] }))
+  );
+  const published = folder.add(s2, JSON.stringify(batch));
+  const downloads: Record<string, string[]> = {};
+  const run = () => {
+    let remaining = 24;
+    const host = phone.host();
+    (globalThis as { __host?: Host }).__host = {
+      ...host,
+      read(scope, known, mode) {
+        if (scope !== s2) return host.read(scope, known);
+        const listing = folder.listing(scope, JSON.parse(known));
+        listing.pending.push(...listing.files.splice(remaining).map(({ id }) => id));
+        remaining -= listing.files.length;
+        (downloads[mode ?? "pull"] ??= []).push(...listing.files.map(({ id }) => id));
+        return JSON.stringify(listing);
+      },
+    };
+    return runCompanionCycle({ name: phone.name, now: folder.now, drivePayloadBytes: 4096 });
+  };
+
+  assert.equal((await run()).saved, true);
+  assert.equal(companionSendPublished({ key }).state, "pendingRecovery");
+  assert.deepEqual(downloads.recovery, added);
+  assert.deepEqual(downloads.pull, []);
+  assert.deepEqual(phone.state().scopes[s2]?.recoveryInspected, added);
+  phone.launch();
+
+  assert.equal((await run()).saved, true);
+  assert.deepEqual(downloads.recovery, [...added, published]);
+  assert.deepEqual(downloads.pull, added.slice(0, 23));
+  assert.equal(companionSendPublished({ key }).state, "published");
+  assert.equal(phone.state().scopes[s2]?.journal, undefined);
+  assert.equal(phone.state().scopes[s2]?.recoveryInspected, undefined);
+
+  assert.equal((await run()).pending, 0);
+  assert.deepEqual(downloads.pull, added);
 });
 
 for (const removed of [false, true]) {
@@ -2155,7 +2206,7 @@ for (const removed of [false, true]) {
     assert.equal((await phone.cycle()).status, "ok");
     assert.equal(companionSendPublished({ key }).state, "pendingRecovery");
     assert.deepEqual(phone.state().scopes[s2]?.journal, original);
-    assert.equal(phone.state().scopes[s2]?.removedRecoveryInspected, undefined);
+    assert.equal(phone.state().scopes[s2]?.recoveryInspected, undefined);
     assert.deepEqual([...folder.scope(s2).keys()], files);
   });
 }

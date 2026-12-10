@@ -15,9 +15,13 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 class GoogleDriveSyncStorageTest {
+    @get:Rule val temp = TemporaryFolder()
+
     @Test fun triesTheNextCopyWhenTheFirstIsTruncatedOrDoesNotAuthenticate() = server { fake ->
         val keys = SyncKeys(ByteArray(32))
         val id = SyncKeys.newFileId()
@@ -117,6 +121,44 @@ class GoogleDriveSyncStorageTest {
         val storage = GoogleDriveSyncStorage(drive)
         assertThrows(SyncStorageUnavailable::class.java) { SyncVault(storage, keys).read("app", emptySet()) }
         assertEquals(true, storage.timedOut)
+    }
+
+    @Test fun aRecoveryListingTimeoutLeavesTimeForTheWriteAndNormalPull() = server { fake ->
+        val keys = SyncKeys(ByteArray(32))
+        val scope = keys.scopeTag("app")
+        val file = SyncKeys.newFileId()
+        val prefix = "ardia-sync-v1.${keys.chainTag}.$scope."
+        val payload = "{}".toByteArray()
+        val rows = listOfFiles(
+            entry("marker", "${prefix}scope", 0),
+            entry("existing", "$prefix$file.nns", keys.seal(payload, scope, file).size),
+        )
+        fake.answer(200, listOfFiles(entry("chain", "ardia-sync-v1.root.${keys.chainTag}.chain", 0)))
+        fake.answer(200, """{"files":[],"nextPageToken":"next"}""")
+        fake.answer(200, rows)
+        fake.answer(200, """{"ids":["upload"]}""")
+        fake.answer(200, """{"id":"upload"}""")
+        fake.answer(200, rows)
+
+        var elapsed = 0L
+        var requests = 0
+        val drive = fake.client(nanoTime = { elapsed }, token = {
+            if (++requests == 3) elapsed += TimeUnit.SECONDS.toNanos(5)
+            "test-token"
+        })
+        val storage = GoogleDriveSyncStorage(drive)
+        val host = SyncHost("phone", SyncFiles(temp.root), keys, storage)
+        host.beginCycle()
+        assertEquals("ok", host.chainStatus())
+        elapsed = TimeUnit.SECONDS.toNanos(13)
+
+        assertEquals("""{"error":"TimeoutError"}""", host.read("app", listOf(file), recovering = true))
+        assertFalse(storage.timedOut)
+        host.vault.write("app", payload)
+        val pull = JSONObject(host.read("app", listOf(file), recovering = false))
+        assertEquals(file, pull.getJSONArray("present").getString(0))
+        assertEquals(0, pull.getJSONArray("pending").length())
+        assertFalse(host.timedOut)
     }
 
     @Test fun aBoundedReadReportsPendingFilesAndTheNextCycleMakesProgress() = server { fake ->
@@ -228,8 +270,12 @@ class GoogleDriveSyncStorageTest {
         val uploads: List<ByteArray> get() = requests().map { it.body.clone().readByteArray() }
         val methods: List<String?> get() = requests().map { it.method }
 
-        fun client(clock: () -> Long = System::currentTimeMillis, refused: (Int) -> Unit = {}) =
-            GoogleDriveClient({ "test-token" }, { status, _ -> refused(status) }, server.url("/"), clock, jitter = { 1000L })
+        fun client(
+            clock: () -> Long = System::currentTimeMillis,
+            nanoTime: () -> Long = System::nanoTime,
+            token: () -> String = { "test-token" },
+            refused: (Int) -> Unit = {},
+        ) = GoogleDriveClient(token, { status, _ -> refused(status) }, server.url("/"), clock, jitter = { 1000L }, nanoTime = nanoTime)
 
         fun answer(status: Int, body: String, retryAfter: String? = null) = answer(status, body.toByteArray(), retryAfter)
 

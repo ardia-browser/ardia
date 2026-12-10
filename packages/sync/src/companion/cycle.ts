@@ -145,7 +145,6 @@ export async function runCompanionCycle(input: CycleInput): Promise<CycleOutput>
   };
   const run = async (scope: string, adapters: Adapter[], profile: boolean) => {
     const state = (c.scopes[scope] ??= emptyScope());
-    delete state.removedRecoveryInspected;
     const options = scopeOptions(scope, profile, driveOptions);
     const passes = retiring && !state.joined ? 2 : 1;
     let remaining = 0;

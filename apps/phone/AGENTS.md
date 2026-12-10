@@ -32,6 +32,8 @@ On iPhone, missing on Android:
 |---|---|
 | Sync with the Mac: synced tabs, Spaces, Send to Your Mac, the Mac's tabs widget (#5710) | built, but off in release builds (`SyncOffer.kt`, lab builds only) |
 | Search opening from the address bar morphs the bar's pill into the panel (#7240) | the panel springs up from 36pt below at 94% scale, like the unanchored open, without growing out of the pill |
+| Search opened with + grows out of the + button and folds back into it on every cancel, reopening from wherever the fold is (#8345) | the same unanchored open; the + only lifts on touch-down. The shape can ship in Reanimated in `TrayLayer` (a childless glass backdrop springing `left`, `top`, `width`, `height` and `borderRadius` from the measured + to the panel), no Kotlin |
+| The search field's Incognito eyes close with a blink when Incognito turns on and open again when it turns off, with a light haptic as they close | in the default Android design, `IncognitoMark` swaps to its closed state with no animation (an AnimatedVectorDrawable from the open to the closed mark would match; Material You's `MaterialSearchTray` already animates the eyelids in `MaterialSearchBarView.kt`); neither Android design plays the light haptic as they close |
 | Downloads ask first (`Download “name”?` with View or Cancel, and Download) | Android still starts a page's download straight away |
 | A certificate error offers Show Details and Visit Website, which lets that host, port and certificate through for the session | Android cancels every certificate error and shows only Try Again |
 | A long press on a link shows a live preview of the page above the menu | Android shows the menu only |

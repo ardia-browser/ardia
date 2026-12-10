@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ComponentProps, type RefObject } from "react";
 import { searchState } from "../../state/search/store";
 import { markShownFrame } from "../../platform/lab";
-import { Platform, StyleSheet, View, type GestureResponderEvent, type ViewInstance } from "react-native";
+import { Platform, Pressable, StyleSheet, View, type GestureResponderEvent, type ViewInstance } from "react-native";
 import Animated, { runOnJS, useAnimatedProps, useAnimatedStyle, useSharedValue, type SharedValue } from "react-native-reanimated";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { tabSwitchCuts } from "../../state/browse/tabSwitch";
@@ -12,6 +12,7 @@ import { focusForScreenReader } from "../ui/coverFocus";
 import { IDLE_PLUS_TOUCH, isTouchRelease, NO_EARLY_REVEAL, plusTouchDown, plusTouchUp, pressWithReveal, revealStandbyOnPress, useStandbyLayout, type EarlyReveal, type PlusTouch } from "../../state/search/standbyReveal";
 import { currentTabs } from "../../state/tabs/store";
 import { useBarReturn } from "./barReturn";
+import { PlusSurface, usePlusSystemGlass } from "./PlusSurface";
 import { AddressFace, AddressLeaf, DestinationFallbackLeaf } from "./AddressFace";
 import { DownloadIndicator } from "./DownloadIndicator";
 import { destination, destinationAddresses, destinationLeafShows, destinationStandsIn } from "../../state/browse/destination";
@@ -22,11 +23,11 @@ import { TabsMenuTrigger } from "./tabsMenu";
 import { AddressMenuTrigger, BrowsingPlusMenuTrigger } from "./addressMenu";
 import { display } from "../../state/search/omnibox";
 import type { BrowserTab } from "../../state/tabs/tabModels";
-import { BarPlusGlyph, capsule, chromeLayout, ChromeSurface, floatingBarLayout, LoadWash, PlateInk, PressInPlace, Symbol, useWashTint, type ColorRoles, type LoadWashValues } from "../ui";
+import { BarPlusGlyph, capsule, chromeLayout, ChromeSurface, floatingBarLayout, LoadWash, PlateInk, PressInPlace, Symbol, useReduceMotion, useWashTint, type ColorRoles, type LoadWashValues } from "../ui";
 import { newTabLabel } from "./barWords";
 import { openPageMenuFrom } from "./pageMenuOpener";
 import { privateMark } from "../ui/IncognitoSpecs";
-import { PressedGlyph } from "../ui/PressInPlace";
+import { PressedGlyph, pressedScale, usePressTouch } from "../ui/PressInPlace";
 import { glassFadeMs } from "../ui/motion";
 import { useFoldGlyphs, type BarFoldLook } from "./HostPill";
 import { useGlassTrace } from "../../state/search/searchTiming";
@@ -281,10 +282,11 @@ export function FloatingBar({ tab, preview = null, standsIn = false, privateLook
     };
   }, [tab.id, handed, focusTarget]);
   const swaps = handed || wasHanded.current;
-  const handedBack = swaps ? { ...returning, centreGlass: { shown: returning.centreGlass.shown && !handed, shownMs: 0 }, sidesGlass: { shown: returning.sidesGlass.shown && !handed, shownMs: 0 } } : returning;
+  const handedBack = swaps ? { ...returning, centreGlass: { shown: returning.centreGlass.shown && !handed, shownMs: 0 }, sidesGlass: { shown: returning.sidesGlass.shown && !handed, shownMs: 0 }, plusGlass: { shown: returning.plusGlass.shown && !handed, shownMs: 0 } } : returning;
   const back = useFoldedGlass(handedBack, fold?.glass ?? true);
   useGlassTrace("address", back.centreGlass);
   useGlassTrace("sides", back.sidesGlass);
+  useGlassTrace("plus", back.plusGlass);
   const centreFold = useFoldGlyphs(fold);
   const ids = anchors ? back.ids : null;
   const inStrip = duo !== null;
@@ -307,15 +309,16 @@ export function FloatingBar({ tab, preview = null, standsIn = false, privateLook
     </Animated.View>
   );
   const trailing = (
-    <Animated.View testID="floatingBarTrailing" collapsable={false} style={[styles.circleHit, back.trailing]} pointerEvents={back.sidesShown ? "box-none" : "none"} importantForAccessibility={back.sidesShown ? "auto" : "no-hide-descendants"} accessibilityElementsHidden={!back.sidesShown}>
-      <FloatingPlusButton tab={styledTab} dark={dark} testID="floatingBarPlus" glass={back.sidesGlass} glyphs={back.trailingGlyphs} fold={fold} ghost={!handed} swipe={swipe} hidden={!showsPlus} onPlus={onPlus} />
+    <Animated.View testID="floatingBarTrailing" collapsable={false} style={[styles.circleHit, back.trailing]} pointerEvents={back.sidesShown ? "box-none" : "none"} importantForAccessibility={back.plusShown ? "auto" : "no-hide-descendants"} accessibilityElementsHidden={!back.plusShown}>
+      <FloatingPlusButton tab={styledTab} dark={dark} testID="floatingBarPlus" glass={back.plusGlass} glyphs={back.trailingGlyphs} fold={fold} ghost={!handed} swipe={swipe} hidden={!showsPlus} anchorId={ids?.plusAnchor} faceId={ids?.plusFace} onPlus={onPlus} />
     </Animated.View>
   );
   return (
     <>
     <View testID="floatingBar" style={styles.row} pointerEvents="box-none">
       {inStrip ? null : leading}
-      <Animated.View testID="floatingBarCentre" nativeID={ids?.anchor} collapsable={false} style={[styles.addressSlot, centreSqueeze]} pointerEvents={back.centreShown ? "box-none" : "none"} importantForAccessibility={back.centreShown ? "auto" : "no-hide-descendants"} accessibilityElementsHidden={!back.centreShown}>
+      <Animated.View testID="floatingBarCentre" collapsable={false} style={[styles.addressSlot, centreSqueeze]} pointerEvents={back.sidesShown ? "box-none" : "none"} importantForAccessibility={back.centreShown ? "auto" : "no-hide-descendants"} accessibilityElementsHidden={!back.centreShown}>
+      <View testID="floatingBarAddressVisual" nativeID={ids?.anchor} collapsable={false} style={styles.addressSlot}>
       <ChromeSurface testID="floatingBarAddress" shape="capsule" cornerRadius={capsule(floatingBarLayout.control)} incognito={looksPrivate} dark={dark} barShadow={chromeLayout.barCastsShadow} shown={back.centreGlass.shown} shownMs={back.centreGlass.shownMs} style={[styles.address, squeeze ? styles.squeezes : null]}>
         <Animated.View testID="floatingBarCentreGlyphs" nativeID={ids?.face} collapsable={false} style={[styles.addressRow, back.centreGlyphs]}>
         <Animated.View testID="floatingBarFoldGlyphs" collapsable={false} style={[styles.addressRow, centreFold]}>
@@ -363,6 +366,10 @@ export function FloatingBar({ tab, preview = null, standsIn = false, privateLook
           </PullGhost>
         )}
       </ChromeSurface>
+      </View>
+      {!back.centreShown && back.sidesShown && !squeezed ? (
+        <Pressable testID="floatingBarReopen" accessible={false} importantForAccessibility="no" onPress={onAddress} onPressIn={haptics.barPress} style={StyleSheet.absoluteFill} />
+      ) : null}
       </Animated.View>
       {inStrip ? null : trailing}
     </View>
@@ -389,7 +396,7 @@ function BarMotionCatchUp({ fold }: { fold: BarFoldLook }) {
   return <FabricCatchUp motion={barMotionNow} testID="floatingBarFabricCatchUp" />;
 }
 
-function useFoldedGlass<Back extends { centreGlass: { shown: boolean; shownMs: number }; sidesGlass: { shown: boolean; shownMs: number } }>(back: Back, unfolded: boolean): Back {
+function useFoldedGlass<Back extends { centreGlass: { shown: boolean; shownMs: number }; sidesGlass: { shown: boolean; shownMs: number }; plusGlass: { shown: boolean; shownMs: number } }>(back: Back, unfolded: boolean): Back {
   const was = useRef(unfolded);
   const flips = was.current !== unfolded;
   useEffect(() => {
@@ -397,7 +404,23 @@ function useFoldedGlass<Back extends { centreGlass: { shown: boolean; shownMs: n
   }, [unfolded]);
   if (unfolded && !flips) return back;
   const fade = (glass: { shown: boolean; shownMs: number }) => ({ shown: glass.shown && unfolded, shownMs: flips && Platform.OS !== "android" ? glassFadeMs : glass.shownMs });
-  return { ...back, centreGlass: fade(back.centreGlass), sidesGlass: fade(back.sidesGlass) };
+  return { ...back, centreGlass: fade(back.centreGlass), sidesGlass: fade(back.sidesGlass), plusGlass: fade(back.plusGlass) };
+}
+
+const PLUS_LIFT = 1.06;
+const PLUS_GLYPH_LIFT = 0.92;
+
+export function plusLiftScale(held: number, reduceMotion: boolean, systemPress = false): number {
+  "worklet";
+  if (reduceMotion) return 1;
+  if (systemPress) return 1 / pressedScale("glyph", held);
+  return (1 + (PLUS_LIFT - 1) * held) / pressedScale("glyph", held);
+}
+
+export function plusGlyphLiftScale(held: number, reduceMotion: boolean, systemPress = false): number {
+  "worklet";
+  if (reduceMotion || systemPress) return 1;
+  return 1 - (1 - PLUS_GLYPH_LIFT / PLUS_LIFT) * held;
 }
 
 const TABS_LONG_PRESS_MS = 500;
@@ -501,8 +524,13 @@ export function FloatingTabsButton({ tab, order, roles, dark, testID, glass, gly
   );
 }
 
-export function FloatingPlusButton({ tab, dark, testID, glass, glyphs, fold = null, ghost = false, swipe = null, hidden = false, onPlus }: ButtonProps & { swipe?: SwipeAddresses | null; hidden?: boolean; onPlus: () => void }) {
+export function FloatingPlusButton({ tab, dark, testID, glass, glyphs, fold = null, ghost = false, swipe = null, hidden = false, anchorId, faceId, onPlus }: ButtonProps & { swipe?: SwipeAddresses | null; hidden?: boolean; anchorId?: string; faceId?: string; onPlus: () => void }) {
   const foldGlyphs = useFoldGlyphs(fold);
+  const reduceMotion = useReduceMotion();
+  const lift = usePressTouch(`${testID}Lift`, hidden, reduceMotion);
+  const systemPress = usePlusSystemGlass();
+  const lifted = useAnimatedStyle(() => ({ transform: [{ scale: plusLiftScale(lift.held.value, reduceMotion, systemPress) }] }), [reduceMotion, systemPress]);
+  const liftedGlyph = useAnimatedStyle(() => ({ transform: [{ scale: plusGlyphLiftScale(lift.held.value, reduceMotion, systemPress) }] }), [reduceMotion, systemPress]);
   const plusNow = useRef(onPlus);
   plusNow.current = onPlus;
   const pressAccepted = useCallback((reveal: EarlyReveal) => pressWithReveal(reveal, () => plusNow.current()), []);
@@ -566,12 +594,14 @@ export function FloatingPlusButton({ tab, dark, testID, glass, glyphs, fold = nu
         holdNow.current = onLongPress;
         return (
         <GestureDetector gesture={plusGesture}>
-        <PressInPlace label={newTabLabel(tab.isPrivate)} hint="Touch and hold for more options." onPress={pressFromButton} onLongPress={onLongPress ? pressHeld : undefined} onPressIn={haptics.barPress} dims="glyph" round style={styles.circleHit}>
-          <ChromeSurface testID={testID} shape="circle" cornerRadius={capsule(floatingBarLayout.control)} incognito={tab.isPrivate} dark={dark} barShadow={chromeLayout.barCastsShadow} shown={hidden ? false : glass?.shown} shownMs={glass?.shownMs} style={styles.circle}>
+        <PressInPlace label={newTabLabel(tab.isPrivate)} hint="Touch and hold for more options." onPress={pressFromButton} onPressIn={systemPress ? undefined : haptics.barPress} onLongPress={onLongPress ? pressHeld : undefined} dims="glyph" round style={styles.circleHit}>
+          <GestureDetector gesture={lift.touch}>
+          <Animated.View testID={`${testID}Lift`} nativeID={anchorId} collapsable={false} style={[styles.circle, lifted]}>
+          <PlusSurface testID={testID} shape="circle" cornerRadius={capsule(floatingBarLayout.control)} incognito={tab.isPrivate} dark={dark} barShadow={chromeLayout.barCastsShadow} shown={hidden ? false : glass?.shown} shownMs={glass?.shownMs} style={styles.circle}>
             <PullGlyphs>
               <Animated.View collapsable={false} style={foldGlyphs}>
                 <PressedGlyph>
-                  <Animated.View testID={`${testID}Glyphs`} pointerEvents="none" style={glyphs}>
+                  <Animated.View testID={`${testID}Glyphs`} nativeID={faceId} collapsable={false} pointerEvents="none" style={[glyphs, liftedGlyph]}>
                     <PlateInk>{(plate) => <BarPlusGlyph testID={`${testID}Glyph`} color={plate.chrome.foreground} />}</PlateInk>
                   </Animated.View>
                 </PressedGlyph>
@@ -582,7 +612,9 @@ export function FloatingPlusButton({ tab, dark, testID, glass, glyphs, fold = nu
                 <PlusGlyph />
               </PullGhost>
             ) : null}
-          </ChromeSurface>
+          </PlusSurface>
+          </Animated.View>
+          </GestureDetector>
         </PressInPlace>
         </GestureDetector>
         );

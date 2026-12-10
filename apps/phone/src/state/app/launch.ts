@@ -3,7 +3,7 @@ import { deckSteps, LAUNCH_TIMING, TRUSTED_SITES_SAMPLE, type DeckStep, type Lau
 import { neighbourAt } from "../../lib/pagerPhysics";
 import { demoTheme } from "../../lib/themeEditor";
 import { sendDeckCommand } from "../browse/deckCommands";
-import { captureSnapshot, newTab, openArchive, openPage, openSpaces, openTab, showDeck, swipeOrder, switchToNeighbour, useBrowse } from "../browse/store";
+import { captureSnapshot, newTab, newTabFromPlus, openArchive, openPage, openSpaces, openTab, showDeck, swipeOrder, switchToNeighbour, useBrowse } from "../browse/store";
 import { openLibrary } from "../library/store";
 import { openPageMenu, showReader } from "../page/actions";
 import { dismissSearch, presentSearch } from "../search/store";
@@ -100,7 +100,7 @@ async function runDemoScenario(args: LaunchArguments) {
   }
   if (args.browsePlus) {
     await wait(args.browseDelayMs);
-    newTab();
+    newTabFromPlus();
   }
   for (const step of args.browseSteps) {
     const id = neighbourAt(swipeOrder(), currentTabs().selectedId, step);

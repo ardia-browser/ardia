@@ -2309,8 +2309,49 @@ Metal.
   (`PendingCounts.swift`, kept only while sharing is on, as Android's are), the glass draws the flat fill and edge with
   `CALayer`, and the compile is tried again when the app returns to the foreground. `glass_render` now reports `lens`,
   `frost` or `solid` on iPhone too.
-- **The search morph** is not glass: the search panel's face is frost (`SEARCH_PANEL_FACE`), so its morph is the
-  system blur, on main and here.
+- **Search grows out of the control that opened it.** Each open names its anchor (`SearchFrom`: `address` or
+  `plus`, passed by `newTabFromPlus` from the bar's +, `presentSearch`'s last argument), and `present` carries the
+  anchor's ids itself, because the props naming it land after the imperative call. From the address the panel opens
+  with the page's full address in the field, all of it selected, so typing replaces it (the arc panel used to empty
+  it); from + the field is empty. Either way the open is the close run backwards: the moment `present` runs, the
+  stage lays a glass shape over the control (`StageLead`, `SearchStageLead.swift`) and springs it wider on
+  `stageDeepen` (0.28, damping 1) with the control's glyph riding it, before the panel's content has laid out; once
+  it has, `StageEmergence` takes the lead's shown frame and radius (the path a reopen mid-close uses) and grows it
+  into the field and the card as the keyboard rises. Every cancel (dim tap, swipe down, the back action;
+  all of them run `cancelSearch`) folds the panel straight back into the control it came from in one spring (`StageMorph.landsOffCentre` picks the direct
+  flight when the anchor sits more than 8 pt off the card's centre), on the keyboard's own curve when the release is
+  still and on `smoothSpring` (0.26, 1) with the finger's speed after a swipe; a swipe that lands gives one light
+  impact. Go keeps the lift and fade. While the panel is up the + glass and glyph are the anchor and hide; the
+  address capsule and tabs fade without sliding. Tapping the material backdrop closes search on touch-up and cancels
+  past 10 pt of travel (`useBackdropTap`, `BACKDROP_TAP_SLOP`), reversing mid-open from the current frame. Reduce Motion fades the panel in place and
+  the + fades with it. Android still opens unanchored (Known gaps in AGENTS.md).
+- **The + and the search panel are the system's Liquid Glass** on iPhone whenever the chrome is glass (not
+  classic, not Reduce Transparency). `SystemGlass` (`SystemGlass.swift`, module `ArdiaPhoneSystemGlass`) is the
+  app's one native glass primitive: a childless `UIVisualEffectView` with `UIGlassEffect(.regular)` and a
+  `cornerConfiguration`. It never forces dark (the glass picks its look from what is under it; only Incognito sets
+  `.dark`), it appears and disappears by springing `effect` between nil and the glass, never by alpha, and with
+  `interactive` it is the system's interactive glass, which is the +'s press (the RN lift only cancels
+  `PressInPlace`'s shrink). The Space colour tints the + alone; the panel is neutral glass. On open the stage holds
+  the panel's glass at the + frame and radius, then springs its frame and corners to the card on `stageDeepen`
+  (0.28, 1), with the card lens on the same spring so the clip and the glass edge never part. The fold back flies
+  `StageMorphView`, whose surface is the same system glass, so the shape that lands and the + it lands on are one
+  material. Not yet in a shared `UIGlassContainerEffect`: the + lives in the bar and the panel in the stage above
+  the dim, two view trees at different depths, so one container cannot hold both without moving the +'s glass into
+  the stage while search is up. That belongs with the bar container in the glass migration (G2), where the tabs
+  circle and address capsule join the +. The rest of the bar keeps the custom Metal glass until then.
+- **The phone's search is a docked field over a material, like Safari and Spotlight.** On a phone without the
+  command bar (`docked` in `StagedTray`) the stage's card is only the field: one glass capsule (`SEARCH_DOCK_PLACE`:
+  16 pt side insets, `searchPanel.dockGap` 8 pt above the keyboard, corners `fieldHeight / 2`, the field's own fill
+  and edge dropped), so the morph engine grows the + or the address capsule straight into it and folds it back with
+  no change to its springs. That capsule is the scene's only glass. Behind it the dim carries a `SystemGlass` with
+  `backdrop`, a `UIBlurEffect(.systemThickMaterial)` that materializes and clears with the same effect spring
+  (`didMoveToWindow` runs a spring that was asked for before the view had a window, since the backdrop mounts with
+  the open). The suggestions and pins sit outside the card in `trayDocked`, above the field and on the material,
+  bottom-up so the best match is nearest the thumb: plain rows with hairline separators inset to the text, no
+  cards, and with an empty query one row of 52 pt pinned icons (the favicon at the app-icon corner, 22.37 %)
+  above them, hidden while typing. The list reveals with the stage's `rowsReveal` fade and leaves on a 0.28 s,
+  damping 1 spring (a short fade under Reduce Motion). The incognito switch in the field is the SF Symbol `eyes`
+  (`eyes.inverse` when on) at the mic's size and colour; `hat.and.glasses` isn't in the iOS 27 symbol set.
 - **Seen on the simulator** (an iPhone 18 Pro simulator on the Mac, iOS 27.0, 60 Hz, 2026-11-24), late frames
   against capture off (`none`), two runs each: a 14 s scroll of Wikipedia's Glass up and down 1,926 points 0.24 and
   0.36 % off, 0.72 and 0.84 % with the lens; a fling (the same page every 0.8 s, up to 9,400 points a second) 0.24
@@ -3755,8 +3796,8 @@ Owner: **screens** (JS), **iPhone** (native), **decision** (needs the owner).
 | Search panel | Morph: the open's start | match | Seen 2026-11-17 on the iPhone 17 Pro beside main (`stage/{ref,hold2}-open/zoom.png`, the first 24 frames from the tap): the pill lifts off the bar carrying its face, the card deepens behind it with the field's capsule in view, the face fades at frame 17 (main's 16), the field's text at 19 (18) and the rows at 21 (21). Our field had come in about 15 frames sooner: the focus raises the keyboard inside the stage's start, so the reveal fired a turn after the lens opened; the stage now holds it 0.25 s after the unfold, and the reveal covers the field's contents, not its capsule, as main's text field does. At load 15 the keyboard came at frame 9 in both; at load 13 earlier it was late (content laid out 186 ms after the tap, field focused at 661 ms) | iPhone |
 | Search panel | Morph: dim tap back into the pill | different | The panel folds down on the keyboard's curve into the pill as main's (`stage/{ref,ours}-dim/strip.png`, 2026-11-17). After it lands, our pill shows only its favicon for about 20 frames before the label comes back; main's pill is whole at once | screens |
 | Search panel | Morph: pull-down | match | Both follow the finger with the held lift, fade their contents and fold into the pill from where the finger left them, since 6d88e1c95 (`stage/{ref,ours}-drag/strip.png`) | |
-| Search panel | VoiceOver while open | match | Read from the accessibility tree (the simulator does not speak): with the panel open, both expose only the field, Clear Text, Activate Incognito and the rows, in that order, then the keyboard; nothing of the page or the bar. Ours also exposed the dim as a "Close Search" button until the panel became the modal region inside the modal stage, as main's tray is | |
-| Search panel | Reopen while closing | not seen | Every open calls the stage's `present()` once its content is mounted, and a reopen mid-close takes the panel back as main's present does; `shown` is only the mounted gate. The bar's capsule hides once `present()` resolves, after the stage has taken its face. Every open starts its ending as a cancel, so a close after an earlier Go no longer departs | screens, iPhone |
+| Search panel | VoiceOver while open | match | Only `SearchStageView` sets `accessibilityViewIsModal = isShown` (never `panel`), so the page and bar stay hidden while VoiceOver navigates across Close Search (`trayDim`), pinned tiles and suggestion rows (`trayDocked`), and the docked field, Clear Text, Voice Search and Incognito controls (`panel`), then the keyboard | |
+| Search panel | Reopen while closing | match | A tap on the control the panel is folding into reaches it (the stage lets touches through inside the anchor while it closes), and the stage starts the new open from the fold's shown frame and corner radius instead of dropping it and starting again from the button (`StageMorph.shownShape`, `StageEmergence(pill:pillRadius:)`). Every open starts its ending as a cancel, so a close after an earlier Go no longer departs | screens, iPhone |
 | Bar | Side buttons and capsule around the search panel | match | Seen 2026-11-16 in the cancel strip beside main: the capsule hides as the panel takes it and comes back whole after the landing; the side buttons shrink, slide out and spring back, and their glass draws all the way through, since no ancestor of the glass fades (each Glass takes its own `shown`, the glyphs fade) | |
 | Page | Page with bar, secure | match | | |
 | Page | Not secure | deliberate | The owner's decision, 16 Nov 2026: a red open lock in the site icon's slot replaces main's orange "Not Secure" (see "Deliberately different"); the port is dropped as main's, and a screen reader still hears "Not Secure" | owner |

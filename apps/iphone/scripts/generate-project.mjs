@@ -30,6 +30,7 @@ const targets = [
     fileType: "wrapper.application",
     productType: "com.apple.product-type.application",
     packages: ["ArdiaDesign", "ArdiaShell", "ArdiaSystem", "ArdiaIntegration", ...FEATURES],
+    runtimePackages: ["ArdiaRuntime"],
     settings: {
       ASSETCATALOG_COMPILER_APPICON_NAME: "AppIcon",
       ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: "AccentColor",
@@ -164,6 +165,7 @@ const MAIN_GROUP = id("group", "main");
 const PRODUCTS_GROUP = id("group", "products");
 const PACKAGE_REF = id("package", "ArdiaUI");
 const CORE_PACKAGE_REF = id("package", "ArdiaMobileCore");
+const RUNTIME_PACKAGE_REF = id("package", "ArdiaRuntime");
 const sections = new Map();
 const add = (isa, objectId, body) => {
   if (!sections.has(isa)) sections.set(isa, []);
@@ -196,7 +198,7 @@ for (const target of targets) {
 }
 
 for (const target of targets) {
-  const products = [...target.packages.map((name) => [PACKAGE_REF, name]), ...(target.corePackages ?? []).map((name) => [CORE_PACKAGE_REF, name])];
+  const products = [...target.packages.map((name) => [PACKAGE_REF, name]), ...(target.corePackages ?? []).map((name) => [CORE_PACKAGE_REF, name]), ...(target.runtimePackages ?? []).map((name) => [RUNTIME_PACKAGE_REF, name])];
   const frameworkFiles = products.map(([packageRef, name]) => {
     const dependency = id("packagedep", target.name, name);
     const buildFile = id("buildfile", target.name, name);
@@ -251,6 +253,7 @@ add("PBXGroup", PRODUCTS_GROUP, `children = (${targets.map((target) => `${target
 add("PBXGroup", MAIN_GROUP, `children = (${[...targets.map((target) => target.group), configGroup, scriptsGroup, PRODUCTS_GROUP].map((value) => `${value}, `).join("")}); sourceTree = "<group>"; `);
 add("XCLocalSwiftPackageReference", PACKAGE_REF, "relativePath = ArdiaUI; ");
 add("XCLocalSwiftPackageReference", CORE_PACKAGE_REF, "relativePath = ../../packages/mobile-core; ");
+add("XCLocalSwiftPackageReference", RUNTIME_PACKAGE_REF, "relativePath = ArdiaRuntime; ");
 
 const projectConfigList = configurationList("project", (name) => ({ ...projectSettings, ...configurationSettings[name] }));
 addBlock("PBXProject", PROJECT_ID, [
@@ -261,7 +264,7 @@ addBlock("PBXProject", PROJECT_ID, [
   "knownRegions = (\n\t\t\t\ten,\n\t\t\t\tBase,\n\t\t\t);",
   `mainGroup = ${MAIN_GROUP};`,
   "minimizedProjectReferenceProxies = 1;",
-  `packageReferences = ${list([PACKAGE_REF, CORE_PACKAGE_REF])};`,
+  `packageReferences = ${list([PACKAGE_REF, CORE_PACKAGE_REF, RUNTIME_PACKAGE_REF])};`,
   "preferredProjectObjectVersion = 77;",
   `productRefGroup = ${PRODUCTS_GROUP};`,
   'projectDirPath = "";',

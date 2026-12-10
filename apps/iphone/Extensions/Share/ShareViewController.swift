@@ -23,8 +23,11 @@ final class ShareViewController: UIViewController {
       }
     )
     self.model = model
-    let request = ShareInputLoader.Request(items: extensionContext?.inputItems.compactMap { $0 as? NSExtensionItem } ?? [])
-    let host = UIHostingController(rootView: ShareSheetHost(model: model))
+    let items = extensionContext?.inputItems.compactMap { $0 as? NSExtensionItem } ?? []
+    let request = ShareInputLoader.Request(items: items)
+    let icon = SharePreviewIconBox()
+    SharePreviewIcon.load(from: items, into: icon)
+    let host = UIHostingController(rootView: ShareSheetHost(model: model, icon: icon))
     addChild(host)
     host.view.frame = view.bounds
     host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -62,14 +65,9 @@ final class ShareViewController: UIViewController {
 
 struct ShareSheetHost: View {
   let model: ShareSheetModel
-  @State private var icon: UIImage?
+  let icon: SharePreviewIconBox
 
   var body: some View {
-    ShareSheetView(model: model, icon: icon.map { Image(uiImage: $0) })
-      .task(id: model.item.link) {
-        icon = nil
-        guard let link = model.item.link else { return }
-        icon = await FaviconFetcher.icon(for: link)
-      }
+    ShareSheetView(model: model, icon: icon.image.map { Image(uiImage: $0) })
   }
 }

@@ -31,11 +31,13 @@ const targets = [
     productType: "com.apple.product-type.application",
     packages: ["ArdiaDesign", "ArdiaShell", "ArdiaSystem", "ArdiaIntegration", ...FEATURES],
     runtimePackages: ["ArdiaRuntime"],
+    checksCore: true,
     settings: {
       ASSETCATALOG_COMPILER_APPICON_NAME: "AppIcon",
       ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: "AccentColor",
       CODE_SIGN_ENTITLEMENTS: "Config/Ardia$(ARDIA_ENTITLEMENTS_$(ARDIA_DEFAULT_BROWSER)).entitlements",
       ENABLE_PREVIEWS: "YES",
+      ENABLE_USER_SCRIPT_SANDBOXING: "NO",
       GENERATE_INFOPLIST_FILE: "NO",
       INFOPLIST_FILE: "Config/Ardia-Info.plist",
       LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks",
@@ -213,6 +215,12 @@ for (const target of targets) {
   add("PBXFrameworksBuildPhase", frameworks, `buildActionMask = 2147483647; files = (${frameworkFiles.map((file) => `${file.buildFile}, `).join("")}); runOnlyForDeploymentPostprocessing = 0; `);
   add("PBXResourcesBuildPhase", resources, "buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; ");
   const phases = [sources, frameworks, resources];
+  if (target.checksCore) {
+    const check = id("phase", target.name, "check-core");
+    const script = 'if [ \\"${ARDIA_SKIP_CORE_CHECK:-0}\\" = 1 ]; then echo \\"warning: skipped the mobile core check\\"; exit 0; fi\\nif [ \\"${ARDIA_BUILD_CORE:-0}\\" = 1 ]; then exec \\"$SRCROOT/../../scripts/mobile/build-core.sh\\"; fi\\nexec \\"$SRCROOT/../../scripts/mobile/build-core.sh\\" --check\\n';
+    add("PBXShellScriptBuildPhase", check, `alwaysOutOfDate = 1; buildActionMask = 2147483647; files = (); inputFileListPaths = (); inputPaths = (); name = "Check Mobile Core"; outputFileListPaths = (); outputPaths = (); runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/sh; shellScript = "${script}"; showEnvVarsInLog = 0; `);
+    phases.unshift(check);
+  }
   const dependencies = [];
   if (target.name === "Ardia") {
     const embed = id("phase", "Ardia", "embed");

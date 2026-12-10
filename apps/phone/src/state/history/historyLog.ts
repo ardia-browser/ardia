@@ -1,5 +1,5 @@
 import type { SqlDatabase } from "../../lib/sqlDatabase.ts";
-import { clampText, isCleanUrl, LONGEST_TITLE } from "../../lib/inputLimits.ts";
+import { clampText, fitsUrl, LONGEST_TITLE } from "../../lib/inputLimits.ts";
 import { isSyncableUrl } from "../tabs/tabModels.ts";
 import {
   deleteVisitsBefore,
@@ -44,7 +44,7 @@ const storedText = (text: string) => {
 
 const storedTitle = (title: string) => clampText(storedText(title), LONGEST_TITLE);
 
-const keepsUrl = (url: string) => isSyncableUrl(url) && isCleanUrl(url);
+const keepsUrl = (url: string) => isSyncableUrl(url) && fitsUrl(url);
 
 export function createHistoryLog(db: SqlDatabase, limits: HistoryLogLimits = {}): HistoryLog {
   const summaryLimit = limits.summaryLimit ?? SUMMARY_LIMIT;

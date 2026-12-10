@@ -191,6 +191,7 @@ test("a page can't store a megabyte title or an endless address in history", () 
   const visit = log.record("https://a.example/", "t".repeat(1_000_000), "link", null, 100)!;
   assert.equal(visit.title.length, 1024);
   assert.equal(log.record(`https://a.example/${"p".repeat(40_000)}`, "Long", "link", null, 101), null);
+  assert.equal(log.record(`https://a.example/${"界".repeat(12_000)}`, "Long Unicode", "link", null, 102), null);
   log.amend(visit, { title: "u".repeat(5000) });
   assert.equal(log.summary()[0]!.title, "u".repeat(1024));
   assert.deepEqual(log.summary(), fresh());

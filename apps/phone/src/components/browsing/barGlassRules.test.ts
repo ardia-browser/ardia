@@ -179,3 +179,355 @@ test("BarGlass wires Match Bar to Page, Glass Clarity fallback, Incognito tint, 
   assert.ok(androidPlusTint.glass, "Android dark mode keeps glass tint on +");
   assert.equal(androidPlusTint.glyph, null);
 });
+
+type RenderedNode = { type: unknown; props: Record<string, unknown> };
+
+const renderTreeFind = (node: unknown, match: (el: RenderedNode) => boolean, out: RenderedNode[] = []): RenderedNode[] => {
+  if (!node || typeof node !== "object") return out;
+  if (Array.isArray(node)) {
+    for (const item of node) renderTreeFind(item, match, out);
+    return out;
+  }
+  const el = node as RenderedNode;
+  if (match(el)) out.push(el);
+  const children = el.props?.children;
+  if (typeof children === "function") {
+    renderTreeFind((children as (arg: Record<string, unknown>) => unknown)({ onLongPress: () => undefined, screenReaderActions: [], chrome: { foreground: "#000000", notSecure: "#FF3B30" }, roles: { label: "#111111" } }), match, out);
+  } else {
+    renderTreeFind(children, match, out);
+  }
+  return out;
+};
+
+const styleEntries = (style: unknown): Record<string, unknown>[] => {
+  if (!style) return [];
+  if (Array.isArray(style)) return style.flatMap(styleEntries);
+  return typeof style === "object" ? [style as Record<string, unknown>] : [];
+};
+
+const translateXOf = (style: unknown): number => {
+  let total = 0;
+  for (const entry of styleEntries(style)) {
+    const transform = entry.transform;
+    if (!Array.isArray(transform)) continue;
+    for (const item of transform) {
+      if (item && typeof item === "object" && "translateX" in item && typeof (item as { translateX: unknown }).translateX === "number") {
+        total += (item as { translateX: number }).translateX;
+      }
+    }
+  }
+  return total;
+};
+
+const transpileCjs = (filePath: string) =>
+  ts.transpileModule(readFileSync(filePath, "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+
+const createTestReact = () => {
+  const createElement = (type: unknown, props: Record<string, unknown> | null, ...children: unknown[]): RenderedNode => ({
+    type,
+    props: { ...(props ?? {}), ...(children.length === 0 ? {} : { children: children.length === 1 ? children[0] : children }) },
+  });
+  return {
+    Fragment: Symbol("Fragment"),
+    createElement,
+    useCallback: <T,>(fn: T) => fn,
+    useEffect: () => undefined,
+    useLayoutEffect: () => undefined,
+    useMemo: <T,>(fn: () => T) => fn(),
+    useRef: <T,>(initial: T) => ({ current: initial }),
+    useState: <T,>(initial: T) => [initial, () => undefined] as const,
+  };
+};
+
+test("FloatingBar separates collapse merge travel and search return travel onto nested Animated.View wrappers so transforms compose additively", () => {
+  const floatingBarPath = resolve(BROWSING_DIR, "FloatingBar.tsx");
+  const code = transpileCjs(floatingBarPath);
+  const baseRequire = createRequire(floatingBarPath);
+
+  const renderFloatingBar = (options: { reduceMotion: boolean; foldProgress: number; leadingReturnX: number; trailingReturnX: number }) => {
+    const react = createTestReact();
+    const Stub = (name: string) => Symbol(name);
+    const AnimatedView = Stub("Animated.View");
+    const gestureChain = () => {
+      const chain: Record<string, (...args: unknown[]) => unknown> = {};
+      for (const method of ["withTestId", "minDuration", "maxDuration", "maxDistance", "shouldCancelWhenOutside", "enabled", "onBegin", "onStart", "onFinalize", "onEnd", "onTouchesDown", "onTouchesUp", "onTouchesCancelled"]) {
+        chain[method] = () => chain;
+      }
+      return chain;
+    };
+    const mocks: Record<string, unknown> = {
+      react,
+      "react-native": { Platform: { OS: "ios" }, Pressable: Stub("Pressable"), StyleSheet: { absoluteFill: { position: "absolute" }, create: <T,>(s: T) => s }, View: Stub("View") },
+      "react-native-reanimated": {
+        __esModule: true,
+        default: { View: AnimatedView },
+        runOnJS: (fn: unknown) => fn,
+        useAnimatedProps: (fn: () => unknown) => fn(),
+        useAnimatedStyle: (fn: () => unknown) => fn(),
+        useSharedValue: <T,>(value: T) => ({ value }),
+      },
+      "react-native-gesture-handler": {
+        Gesture: { LongPress: gestureChain, Tap: gestureChain, Manual: gestureChain, Race: () => ({}) },
+        GestureDetector: Stub("GestureDetector"),
+      },
+      "../../state/search/store": { searchState: () => ({ open: false }) },
+      "../../platform/lab": { markShownFrame: () => undefined },
+      "../../state/browse/tabSwitch": { tabSwitchCuts: () => false },
+      "../../state/browse/deckPull": {
+        pageBarPreviewShown: { value: 0 },
+        barReturnedToPage: () => undefined,
+        deckPull: { cut: { value: false }, warm: { value: false }, barBack: { value: 0 }, shrink: { value: 0 }, stage: { value: 0 } },
+      },
+      "../../state/browse/store": { canCutDeckFromTap: () => false, cutDeckFromTabsTap: () => undefined, tabsPressedOnPhone: () => undefined, useBrowse: { getState: () => ({ surface: "browsing" }) } },
+      "../../state/browse/deckTurn": { deckTurn: { phone: { value: 0 } } },
+      "../ui/coverFocus": { focusForScreenReader: () => () => undefined },
+      "../../state/search/standbyReveal": {
+        IDLE_PLUS_TOUCH: {},
+        isTouchRelease: () => false,
+        NO_EARLY_REVEAL: {},
+        plusTouchDown: (touch: unknown) => touch,
+        plusTouchUp: (touch: unknown) => ({ touch, accepted: false }),
+        pressWithReveal: (_reveal: unknown, run: () => void) => run(),
+        revealStandbyOnPress: () => ({}),
+        useStandbyLayout: () => ({}),
+      },
+      "../../state/tabs/store": { currentTabs: () => ({ selectedId: "t1" }) },
+      "./barReturn": {
+        useBarReturn: () => ({
+          ids: { anchor: "a", face: "f", plusAnchor: "p", plusFace: "pf" },
+          centreShown: true,
+          sidesShown: true,
+          plusShown: true,
+          centreGlass: { shown: true, shownMs: 0 },
+          sidesGlass: { shown: true, shownMs: 0 },
+          plusGlass: { shown: true, shownMs: 0 },
+          centreGlyphs: {},
+          leadingGlyphs: {},
+          trailingGlyphs: {},
+          leading: { transform: [{ translateX: options.leadingReturnX }] },
+          trailing: { transform: [{ translateX: options.trailingReturnX }] },
+        }),
+      },
+      "./PlusSurface": { PlusSurface: Stub("PlusSurface"), usePlusSystemGlass: () => true },
+      "./AddressFace": { AddressFace: Stub("AddressFace"), AddressLeaf: Stub("AddressLeaf"), DestinationFallbackLeaf: Stub("DestinationFallbackLeaf") },
+      "./DownloadIndicator": { DownloadIndicator: Stub("DownloadIndicator") },
+      "../../state/browse/destination": { destination: { id: { value: "" } }, destinationAddresses: { value: {} }, destinationLeafShows: () => false, destinationStandsIn: () => false },
+      "../ui/UiFrameMark": { UiFrameMark: Stub("UiFrameMark"), uiFrameMarkStyle: {} },
+      "./NotSecureLock": { NotSecureLock: Stub("NotSecureLock") },
+      "../../state/app/haptics": { haptics: { barPress: () => undefined } },
+      "./tabsMenu": { TabsMenuTrigger: Stub("TabsMenuTrigger") },
+      "./addressMenu": { AddressMenuTrigger: Stub("AddressMenuTrigger"), BrowsingPlusMenuTrigger: Stub("BrowsingPlusMenuTrigger") },
+      "../../state/search/omnibox": { display: () => ({ host: "example.com" }) },
+      "../ui": {
+        BarPlusGlyph: Stub("BarPlusGlyph"),
+        capsule: (size: number) => size / 2,
+        chromeLayout: { barCastsShadow: true, barSideInset: 16 },
+        floatingBarLayout: { control: 48, gap: 12, menuSymbol: 18, siteIcon: 14, addressSpacing: 8, addressLead: 14 },
+        LoadWash: Stub("LoadWash"),
+        PlateInk: Stub("PlateInk"),
+        PressInPlace: Stub("PressInPlace"),
+        Symbol: Stub("Symbol"),
+        useReduceMotion: () => options.reduceMotion,
+        useWashTint: () => "rgba(0,0,0,0.08)",
+      },
+      "./barWords": { newTabLabel: () => "New Tab" },
+      "./pageMenuOpener": { openPageMenuFrom: () => undefined },
+      "../ui/IncognitoSpecs": { privateMark: {} },
+      "../ui/PressInPlace": { PressedGlyph: Stub("PressedGlyph"), usePressTouch: () => ({ held: { value: 0 }, touch: {} }) },
+      "../ui/motion": { glassFadeMs: 180 },
+      "./HostPill": { useFoldGlyphs: () => ({}) },
+      "../../state/search/searchTiming": { useGlassTrace: () => undefined },
+      "./BottomBar": { TabStack: Stub("TabStack") },
+      "../ui/FabricCatchUp": { FabricCatchUp: Stub("FabricCatchUp") },
+      "../../state/browse/hooks": { useDeckOwnsBar: () => false, usePageInsecure: () => false },
+      "../../lib/addressSecurity": { pageIsInsecure: () => false },
+      "../../state/page/hooks": { usePageBusy: () => false },
+      "./PagePull": { PullGhost: Stub("PullGhost"), PullGlyphs: Stub("PullGlyphs") },
+      "../tabs/DeckBarGlyphs": { DeckLeadingGlyph: Stub("DeckLeadingGlyph"), PlusGlyph: Stub("PlusGlyph"), SearchTabsGlyph: Stub("SearchTabsGlyph"), SearchTabsGlyphs: Stub("SearchTabsGlyphs") },
+      "../../lib/bottomBarSpan": { DUO_PLUS_ABOVE: 54 },
+      "../../lib/sharedWords": { pageWords: { untitledTab: "Untitled" } },
+      "./BarGlass": {
+        BarGlass: Stub("BarGlass"),
+        barMergeTravel: (progress: number, reduced = false) => (reduced ? 0 : Math.min(Math.max(progress, 0), 1) * 60),
+        useBarSystemGlass: () => true,
+        usePlusTint: () => ({ glass: null, glyph: null }),
+      },
+    };
+    const module = { exports: {} as Record<string, unknown> };
+    const localRequire = (specifier: string) => (specifier in mocks ? mocks[specifier] : baseRequire(specifier));
+    new Function("require", "module", "exports", "React", code)(localRequire, module, module.exports, react);
+    const FloatingBar = module.exports.FloatingBar as (p: Record<string, unknown>) => RenderedNode;
+    const tab = { id: "t1", url: "https://example.com", title: "Example", isPrivate: false, faviconUrl: null };
+    return FloatingBar({
+      tab,
+      order: [tab],
+      roles: {},
+      dark: false,
+      showsPlus: true,
+      fold: { progress: { value: options.foldProgress }, glass: true },
+      onTabs: () => undefined,
+      onTabsMenu: () => undefined,
+      onStep: () => undefined,
+      onAddress: () => undefined,
+      onPlus: () => undefined,
+      onMore: () => undefined,
+    });
+  };
+
+  const active = renderFloatingBar({ reduceMotion: false, foldProgress: 0.5, leadingReturnX: -18, trailingReturnX: 18 });
+  const leading = renderTreeFind(active, (el) => el.props.testID === "floatingBarLeading")[0]!;
+  const leadingMerge = renderTreeFind(leading, (el) => el.props.testID === "floatingBarLeadingMerge")[0]!;
+  const trailing = renderTreeFind(active, (el) => el.props.testID === "floatingBarTrailing")[0]!;
+  const trailingMerge = renderTreeFind(trailing, (el) => el.props.testID === "floatingBarTrailingMerge")[0]!;
+
+  for (const node of [leading, leadingMerge, trailing, trailingMerge]) {
+    const transformCount = styleEntries(node.props.style).filter((entry) => "transform" in entry).length;
+    assert.equal(transformCount, 1, `${String(node.props.testID)} must carry exactly one transform style so Reanimated cannot overwrite a sibling transform`);
+  }
+  assert.equal(translateXOf(leading.props.style), -18);
+  assert.equal(translateXOf(leadingMerge.props.style), 30);
+  assert.equal(translateXOf(leading.props.style) + translateXOf(leadingMerge.props.style), 12);
+  assert.equal(translateXOf(trailing.props.style), 18);
+  assert.equal(translateXOf(trailingMerge.props.style), -30);
+  assert.equal(translateXOf(trailing.props.style) + translateXOf(trailingMerge.props.style), -12);
+
+  const reduced = renderFloatingBar({ reduceMotion: true, foldProgress: 0.5, leadingReturnX: -18, trailingReturnX: 18 });
+  const reducedLeadingMerge = renderTreeFind(reduced, (el) => el.props.testID === "floatingBarLeadingMerge")[0]!;
+  const reducedTrailingMerge = renderTreeFind(reduced, (el) => el.props.testID === "floatingBarTrailingMerge")[0]!;
+  assert.equal(translateXOf(reducedLeadingMerge.props.style), 0);
+  assert.equal(translateXOf(reducedTrailingMerge.props.style), 0);
+});
+
+test("PlusMenuButton on StartPage and DeckBottomBar applies the Tint New Tab Button preference through usePlusTint", () => {
+  const chromeButtonsPath = resolve(BROWSING_DIR, "../tabs/ChromeButtons.tsx");
+  const barGlassPath = resolve(BROWSING_DIR, "BarGlass.tsx");
+  const plateGlyphsPath = resolve(BROWSING_DIR, "../ui/PlateGlyphs.tsx");
+  const chromeCode = transpileCjs(chromeButtonsPath);
+  const barGlassCode = transpileCjs(barGlassPath);
+  const plateGlyphsCode = transpileCjs(plateGlyphsPath);
+  const chromeRequire = createRequire(chromeButtonsPath);
+  const barGlassRequire = createRequire(barGlassPath);
+  const plateGlyphsRequire = createRequire(plateGlyphsPath);
+
+  const renderPlusMenu = (options: { tintsNewTabButton: boolean; dark: boolean; native: boolean; incognito?: boolean; width: number; testID: string; isNeutral?: boolean }) => {
+    const react = createTestReact();
+    const Stub = (name: string) => Symbol(name);
+    const ChromeSurface = Stub("ChromeSurface");
+    const BarPlusGlyph = Stub("BarPlusGlyph");
+    const MenuTrigger = (p: { children: (arg: { onLongPress: () => void }) => unknown }) => p.children({ onLongPress: () => undefined });
+    const PressInPlace = (p: { children: unknown }) => ({ type: Stub("PressInPlace"), props: p });
+    const PressedGlyph = (p: { children: unknown }) => ({ type: Stub("PressedGlyph"), props: p });
+
+    const plateGlyphsModule = { exports: {} as Record<string, unknown> };
+    const plateGlyphsMocks: Record<string, unknown> = {
+      react,
+      "react-native": { Text: Stub("Text") },
+      "./BarGlyphs": { BarPlusGlyph },
+      "./surfaceInk": { useSurfaceInk: () => ({ roles: { label: "#ECECEE" } }) },
+      "./Symbol": { Symbol: Stub("Symbol") },
+      "./SystemGlyph": { SystemGlyph: Stub("SystemGlyph") },
+    };
+    new Function("require", "module", "exports", "React", plateGlyphsCode)(
+      (specifier: string) => (specifier in plateGlyphsMocks ? plateGlyphsMocks[specifier] : plateGlyphsRequire(specifier)),
+      plateGlyphsModule,
+      plateGlyphsModule.exports,
+      react,
+    );
+    const PlatePlusGlyph = plateGlyphsModule.exports.PlatePlusGlyph as (p: { color?: string | null }) => RenderedNode;
+
+    const barGlassModule = { exports: {} as Record<string, unknown> };
+    const prefs = { interfaceStyle: "glass" as const, glassClarity: 0.5, barMatchesPage: true, tintsNewTabButton: options.tintsNewTabButton };
+    const barGlassMocks: Record<string, unknown> = {
+      react,
+      "../../state/settings/store": { usePreferences: (selector: (p: typeof prefs) => unknown) => selector(prefs) },
+      "../../platform/systemGlass": { GlassGroup: Stub("GlassGroup"), glassGroupIsNative: () => options.native, SystemGlass: Stub("SystemGlass"), systemGlassIsNative: () => options.native },
+      "./barGlassRules": { barGlassDarkOverride, barGlassTint, barUsesSystemGlass, inkOnGlass, plusTint },
+      "../ui": {
+        ChromeSurface,
+        floatingBarLayout: { control: 48, gap: 12 },
+        SurfaceInkProvider: Stub("SurfaceInkProvider"),
+        useDesign: () => "redesigned",
+        useProfileLook: () => ({ isNeutral: options.isNeutral ?? false, tint: "#B059EE" }),
+        useTheme: () => ({ dark: options.dark }),
+      },
+    };
+    new Function("require", "module", "exports", "React", barGlassCode)(
+      (specifier: string) => (specifier in barGlassMocks ? barGlassMocks[specifier] : barGlassRequire(specifier)),
+      barGlassModule,
+      barGlassModule.exports,
+      react,
+    );
+
+    const chromeModule = { exports: {} as Record<string, unknown> };
+    const chromeMocks: Record<string, unknown> = {
+      react,
+      "react-native": { StyleSheet: { create: <T,>(s: T) => s } },
+      "../../state/app/haptics": { haptics: { barPress: () => undefined } },
+      "react-native-reanimated": { __esModule: true, default: { View: Stub("Animated.View") }, useAnimatedStyle: (fn: () => unknown) => fn() },
+      "../../state/browse/store": { newIncognitoTab: () => undefined, newRegularTab: () => undefined, newTab: () => undefined, reopenLastClosed: () => undefined },
+      "../../state/browse/tabMenus": { menuOpenedHaptic: () => undefined },
+      "../../state/tabs/hooks": { useCanReopen: () => false, useIncognito: () => options.incognito ?? false },
+      "../../lib/sharedWords": { actionWords: { newTab: "New Tab", newIncognitoTab: "New Incognito Tab" }, incognitoWords: { closeIncognitoTabs: "Close Incognito Tabs" } },
+      "../ui": {
+        capsule: (size: number) => size / 2,
+        ChromeSurface,
+        controlSize: { bar: 44 },
+        iconRoles: { newTab: "plus" },
+        PlatePlusGlyph,
+        PlateSymbol: Stub("PlateSymbol"),
+        PlateSystemGlyph: Stub("PlateSystemGlyph"),
+        PressInPlace,
+        startLayout: { circleGlyph: 18 },
+      },
+      "../ui/MenuTrigger": { MenuTrigger },
+      "../ui/PressInPlace": { PressedGlyph },
+      "../browsing/BarGlass": barGlassModule.exports,
+    };
+    new Function("require", "module", "exports", "React", chromeCode)(
+      (specifier: string) => (specifier in chromeMocks ? chromeMocks[specifier] : chromeRequire(specifier)),
+      chromeModule,
+      chromeModule.exports,
+      react,
+    );
+    const PlusMenuButton = chromeModule.exports.PlusMenuButton as (p: Record<string, unknown>) => RenderedNode;
+    const expand = (node: unknown): unknown => {
+      if (!node || typeof node !== "object") return node;
+      if (Array.isArray(node)) return node.map(expand);
+      const el = node as RenderedNode;
+      if (typeof el.type === "function") return expand((el.type as (p: Record<string, unknown>) => unknown)(el.props));
+      return { ...el, props: { ...el.props, children: expand(el.props.children) } };
+    };
+    const tree = expand(PlusMenuButton({ width: options.width, label: "New Tab", testID: options.testID, dark: options.dark, incognito: options.incognito ?? false, place: {} }));
+    const surface = renderTreeFind(tree, (el) => el.type === ChromeSurface)[0]!;
+    const glyph = renderTreeFind(surface, (el) => el.type === BarPlusGlyph)[0]!;
+    return { surface, glyph };
+  };
+
+  for (const site of [{ testID: "startBarPlus", width: 120 }, { testID: "deckBarPlus", width: 44 }]) {
+    const offLight = renderPlusMenu({ ...site, tintsNewTabButton: false, dark: false, native: true });
+    assert.equal(offLight.surface.props.glassTint, null, `${site.testID} off light neutralizes ChromeSurface tint`);
+    assert.equal(offLight.glyph.props.color, "#ECECEE");
+
+    const offDark = renderPlusMenu({ ...site, tintsNewTabButton: false, dark: true, native: true });
+    assert.equal(offDark.surface.props.glassTint, null, `${site.testID} off dark neutralizes ChromeSurface tint`);
+    assert.equal(offDark.glyph.props.color, "#ECECEE");
+
+    const onLight = renderPlusMenu({ ...site, tintsNewTabButton: true, dark: false, native: true });
+    assert.equal(onLight.surface.props.glassTint, plusTint(true, false, "#B059EE", false, true).glass);
+    assert.equal(onLight.glyph.props.color, "#ECECEE");
+
+    const onDarkNative = renderPlusMenu({ ...site, tintsNewTabButton: true, dark: true, native: true });
+    assert.equal(onDarkNative.surface.props.glassTint, null);
+    assert.equal(onDarkNative.glyph.props.color, plusTint(true, false, "#B059EE", true, true).glyph);
+
+    const onDarkDrawn = renderPlusMenu({ ...site, tintsNewTabButton: true, dark: true, native: false });
+    assert.equal(onDarkDrawn.surface.props.glassTint, plusTint(true, false, "#B059EE", true, false).glass);
+    assert.equal(onDarkDrawn.glyph.props.color, "#ECECEE");
+
+    const incognito = renderPlusMenu({ ...site, tintsNewTabButton: true, dark: true, native: true, incognito: true });
+    assert.equal(incognito.surface.props.glassTint, null);
+    assert.equal(incognito.glyph.props.color, "#ECECEE");
+  }
+});

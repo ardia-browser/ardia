@@ -310,13 +310,17 @@ export function FloatingBar({ tab, preview = null, standsIn = false, privateLook
   const leadingMerge = useAnimatedStyle(() => ({ transform: [{ translateX: merges ? barMergeTravel(foldProgress.value, reduceMotion) : 0 }] }), [merges, reduceMotion]);
   const trailingMerge = useAnimatedStyle(() => ({ transform: [{ translateX: merges ? -barMergeTravel(foldProgress.value, reduceMotion) : 0 }] }), [merges, reduceMotion]);
   const leading = (
-    <Animated.View testID="floatingBarLeading" collapsable={false} style={[back.leading, leadingMerge]} pointerEvents={back.sidesShown ? "box-none" : "none"} importantForAccessibility={back.sidesShown ? "auto" : "no-hide-descendants"} accessibilityElementsHidden={!back.sidesShown}>
-      <FloatingTabsButton tab={styledTab} order={order} roles={roles} dark={dark} testID="floatingBarTabs" glass={back.sidesGlass} glyphs={back.leadingGlyphs} fold={fold} ghost={!handed} ghostSpaces={deckLeadsWithSpaces} swipe={swipe} onTabs={onTabs} onTabsMenu={onTabsMenu} onStep={onStep} />
+    <Animated.View testID="floatingBarLeading" collapsable={false} style={back.leading} pointerEvents={back.sidesShown ? "box-none" : "none"} importantForAccessibility={back.sidesShown ? "auto" : "no-hide-descendants"} accessibilityElementsHidden={!back.sidesShown}>
+      <Animated.View testID="floatingBarLeadingMerge" collapsable={false} style={leadingMerge} pointerEvents="box-none">
+        <FloatingTabsButton tab={styledTab} order={order} roles={roles} dark={dark} testID="floatingBarTabs" glass={back.sidesGlass} glyphs={back.leadingGlyphs} fold={fold} ghost={!handed} ghostSpaces={deckLeadsWithSpaces} swipe={swipe} onTabs={onTabs} onTabsMenu={onTabsMenu} onStep={onStep} />
+      </Animated.View>
     </Animated.View>
   );
   const trailing = (
-    <Animated.View testID="floatingBarTrailing" collapsable={false} style={[styles.circleHit, back.trailing, trailingMerge]} pointerEvents={back.sidesShown ? "box-none" : "none"} importantForAccessibility={back.plusShown ? "auto" : "no-hide-descendants"} accessibilityElementsHidden={!back.plusShown}>
-      <FloatingPlusButton tab={styledTab} dark={dark} testID="floatingBarPlus" glass={back.plusGlass} glyphs={back.trailingGlyphs} fold={fold} ghost={!handed} swipe={swipe} hidden={!showsPlus} anchorId={ids?.plusAnchor} faceId={ids?.plusFace} onPlus={onPlus} />
+    <Animated.View testID="floatingBarTrailing" collapsable={false} style={[styles.circleHit, back.trailing]} pointerEvents={back.sidesShown ? "box-none" : "none"} importantForAccessibility={back.plusShown ? "auto" : "no-hide-descendants"} accessibilityElementsHidden={!back.plusShown}>
+      <Animated.View testID="floatingBarTrailingMerge" collapsable={false} style={[styles.circleHit, trailingMerge]} pointerEvents="box-none">
+        <FloatingPlusButton tab={styledTab} dark={dark} testID="floatingBarPlus" glass={back.plusGlass} glyphs={back.trailingGlyphs} fold={fold} ghost={!handed} swipe={swipe} hidden={!showsPlus} anchorId={ids?.plusAnchor} faceId={ids?.plusFace} onPlus={onPlus} />
+      </Animated.View>
     </Animated.View>
   );
   return (

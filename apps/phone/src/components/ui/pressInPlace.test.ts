@@ -536,6 +536,7 @@ test("all glass bar button consumers wire round={true} to PressInPlace and activ
     "../../state/tabs/hooks": { useCanReopen: () => false, useIncognito: () => false },
     "../../lib/sharedWords": { actionWords: { newTab: "New Tab", newIncognitoTab: "New Incognito Tab" } },
     "../ui/MenuTrigger": { MenuTrigger: Stub("MenuTrigger") },
+    "../browsing/BarGlass": { usePlusTint: () => ({ glass: null, glyph: null }) },
   };
 
   const glassCircleButtons = renderComponent(

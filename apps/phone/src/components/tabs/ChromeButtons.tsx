@@ -8,6 +8,7 @@ import { actionWords, incognitoWords } from "../../lib/sharedWords";
 import { capsule, ChromeSurface, controlSize, iconRoles, PlatePlusGlyph, PlateSymbol, PlateSystemGlyph, PressInPlace, startLayout, type MenuItem, type SymbolName } from "../ui";
 import { MenuTrigger } from "../ui/MenuTrigger";
 import { PressedGlyph } from "../ui/PressInPlace";
+import { usePlusTint } from "../browsing/BarGlass";
 
 const CIRCLE_SYSTEM_NAMES: Partial<Record<SymbolName, string>> = {
   ellipsis: "ellipsis",
@@ -81,14 +82,15 @@ export type PlusMenuButtonProps = Look & ChromeFade & { width: number; label: st
 export function PlusMenuButton({ width, label, testID, dark, incognito = false, place, drawn = false, menusShown = true, frost, onMenu, onCloseAll, glassShown, glassShownMs, glyphFade }: PlusMenuButtonProps) {
   const tabIncognito = useIncognito();
   const canReopen = useCanReopen();
+  const plusTint = usePlusTint(incognito, dark);
   const size = { width, height: controlSize.bar };
   return (
     <MenuTrigger items={plusMenu(tabIncognito, canReopen, onCloseAll)} trigger="longPress" haptic={menuOpenedHaptic} disabled={!menusShown} frost={frost} onOpen={() => onMenu?.(true)} onClose={() => onMenu?.(false)} place={place} drawn={drawn} style={size}>
       {({ onLongPress }) => (
         <PressInPlace label={label} hint={PLUS_HINT} onPress={newTab} onLongPress={onLongPress ?? noop} onPressIn={haptics.barPress} dims="glyph" scales={false} round style={size}>
-          <ChromeSurface testID={testID} shape={width === size.height ? "circle" : "capsule"} cornerRadius={capsule(size.height)} incognito={incognito} dark={dark} shown={glassShown} shownMs={glassShownMs} style={[styles.centered, size]}>
+          <ChromeSurface testID={testID} shape={width === size.height ? "circle" : "capsule"} cornerRadius={capsule(size.height)} incognito={incognito} dark={dark} shown={glassShown} shownMs={glassShownMs} glassTint={plusTint.glass} style={[styles.centered, size]}>
             <PressedFadingGlyphs testID={`${testID}Glyph`} pointerEvents="none" fade={glyphFade}>
-              <PlatePlusGlyph />
+              <PlatePlusGlyph color={plusTint.glyph} />
             </PressedFadingGlyphs>
           </ChromeSurface>
         </PressInPlace>

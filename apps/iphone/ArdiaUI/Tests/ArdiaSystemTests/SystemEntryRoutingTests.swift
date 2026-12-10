@@ -44,7 +44,7 @@ struct SystemEntryRoutingTests {
   func `quick actions act for the person`(action: QuickAction) {
     router.route(action.request)
     switch action {
-    case .search:
+    case .newTab:
       #expect(model.shell.search == SearchSession(anchor: nil))
     case .voiceSearch:
       #expect(model.shell.cover == .voiceSearch)

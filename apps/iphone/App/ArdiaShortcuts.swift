@@ -26,7 +26,7 @@ nonisolated struct ArdiaShortcuts: AppShortcutsProvider {
         "Start a Voice Search with \(.applicationName)",
       ],
       shortTitle: "Voice Search",
-      systemImageName: "waveform.badge.magnifyingglass"
+      systemImageName: "mic"
     )
     AppShortcut(
       intent: OpenMacTabsIntent(),

@@ -3,8 +3,8 @@
   import UIKit
 
   public enum QuickActions {
-    public static func publish() {
-      UIApplication.shared.shortcutItems = QuickAction.allCases.map { action in
+    public static func publish(voiceAvailable: Bool) {
+      UIApplication.shared.shortcutItems = QuickAction.dynamic(voiceAvailable: voiceAvailable).map { action in
         UIApplicationShortcutItem(
           type: action.rawValue,
           localizedTitle: String(localized: action.title),
@@ -45,6 +45,6 @@
   }
 #else
   public enum QuickActions {
-    public static func publish() {}
+    public static func publish(voiceAvailable: Bool) {}
   }
 #endif

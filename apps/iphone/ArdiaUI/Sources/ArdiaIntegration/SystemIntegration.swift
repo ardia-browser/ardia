@@ -9,10 +9,12 @@ public final class SystemIntegration {
   public let signer: AppLinkSigner
   let router: IntentRouter
   let spotlight: SpotlightTabIndexer?
+  private let voiceAvailable: () -> Bool
 
   init(model: AppModel, signer: AppLinkSigner, indexesSpotlight: Bool, tabsIndexed: @escaping () -> Void) {
     self.signer = signer
     router = IntentRouter(model: model, signer: signer)
+    voiceAvailable = { [weak model] in model?.canSearchByVoice() ?? false }
     spotlight = indexesSpotlight
       ? SpotlightTabIndexer(tabs: { [weak model] in model.map { IntentRouter.intentTabs($0.tabs) } ?? [] }, indexed: tabsIndexed)
       : nil
@@ -35,7 +37,7 @@ public final class SystemIntegration {
   }
 
   public func sceneDidBecomeActive() {
-    QuickActions.publish()
+    QuickActions.publish(voiceAvailable: voiceAvailable())
     spotlight?.scheduleUpdate()
   }
 

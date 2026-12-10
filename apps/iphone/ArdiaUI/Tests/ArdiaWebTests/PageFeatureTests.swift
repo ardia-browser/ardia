@@ -178,6 +178,48 @@ import Testing
     ]
     #expect(results == [true, false, false, true, true])
   }
+
+  }
+}
+
+@Suite struct DownloadProgressThrottleTests {
+  @Test func `progress passes on a one percent step or after 100 ms and the last byte always passes`() {
+    var throttle = DownloadProgressThrottle()
+    let steps: [(Int64, TimeInterval, Bool)] = [
+      (0, 0, true),
+      (5, 0.01, false),
+      (5, 0.02, false),
+      (10, 0.03, true),
+      (15, 0.05, false),
+      (16, 0.14, true),
+      (1000, 0.15, true),
+      (1000, 0.5, false),
+    ]
+    let results = steps.map { throttle.admits(received: $0.0, expected: 1000, at: $0.1) }
+    #expect(results == steps.map(\.2))
+  }
+
+  @Test func `unknown sizes pass at most every 100 ms and a newly known size passes at once`() {
+    var throttle = DownloadProgressThrottle()
+    let results = [
+      throttle.admits(received: 1, expected: nil, at: 0),
+      throttle.admits(received: 900_000, expected: nil, at: 0.05),
+      throttle.admits(received: 900_001, expected: 2_000_000, at: 0.06),
+      throttle.admits(received: 900_002, expected: 2_000_000, at: 0.07),
+      throttle.admits(received: 900_003, expected: nil, at: 0.2),
+    ]
+    #expect(results == [true, false, true, false, true])
+  }
+
+  @Test func `a burst of a thousand callbacks forwards at most one per percent`() {
+    var throttle = DownloadProgressThrottle()
+    let forwarded = (0..<1000).filter { tick in
+      throttle.admits(received: Int64(tick) * 1000, expected: 1_000_000, at: Double(tick) * 0.001)
+    }
+    let finished = throttle.admits(received: 1_000_000, expected: 1_000_000, at: 1.0005)
+    #expect(forwarded.count <= 101)
+    #expect(finished)
+  }
 }
 
 @Suite struct SummaryInputTests {

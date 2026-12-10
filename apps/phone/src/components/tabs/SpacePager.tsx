@@ -8,8 +8,8 @@ import { useLookOf } from "../../state/sync/hooks";
 import { pickSpace, selectedProfileId, syncData, type SyncedProfile } from "../../state/sync/store";
 import { publicUsageCountingWindow } from "../../state/telemetry/telemetry";
 import { useTabs } from "../../state/tabs/store";
-import { recencyOrder, type BrowserTab } from "../../state/tabs/tabModels";
-import { tabsInSpace } from "../../state/tabs/spaces";
+import type { BrowserTab } from "../../state/tabs/tabModels";
+import { spacePreviewOrder } from "../../state/tabs/tabsState";
 import { initialDeckScroll, type DeckGeometry } from "../../lib/deckGeometry";
 import { SPACE_PAGING, releaseSpaceDrag, spaceNeighbourShown, spacePageOffset, spaceShiftAfterEntering, type SpaceRelease } from "../../lib/spacePaging";
 import { DEFAULT_PROFILE_COLOR, PROFILE_PRESETS, ProfileLookContext, spaceColor } from "../ui";
@@ -121,7 +121,7 @@ export function spaceNeighbours(spaces: readonly SyncedProfile[], current: strin
 function useSpaceTabs(space: SyncedProfile | null): BrowserTab[] {
   const open = useTabs((s) => s.open);
   const spaces = useTabs((s) => s.spaces);
-  return useMemo(() => (space ? recencyOrder([...tabsInSpace(open, { ...spaces, current: space.syncId }).filter((tab) => !tab.isPrivate)], null) : []), [open, spaces, space]);
+  return useMemo(() => (space ? spacePreviewOrder(open, { ...spaces, current: space.syncId }) : []), [open, spaces, space]);
 }
 
 type PeekProps = { space: SyncedProfile | null; side: -1 | 1; shift: SharedValue<number>; width: number; geometry: DeckGeometry; motion: DeckMotion; Card: ComponentType<PeekCardProps>; empty: ReactNode };

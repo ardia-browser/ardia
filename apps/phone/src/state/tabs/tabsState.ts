@@ -85,6 +85,11 @@ export function tabBefore(data: TabsData, id: string): BrowserTab | null {
 
 const mostRecent = (tabs: readonly BrowserTab[]) => tabs.reduce<BrowserTab | null>((best, tab) => (best === null || tab.lastActive > best.lastActive ? tab : best), null);
 
+export function spacePreviewOrder(open: readonly BrowserTab[], spaces: TabSpaces): BrowserTab[] {
+  const shown = tabsInSpace(open, spaces);
+  return recencyOrder(shown, mostRecent(shown)?.id ?? null);
+}
+
 function reselectForSpace(data: TabsData): TabsData {
   const selected = data.selectedId;
   const shown = spaceTabs(data);

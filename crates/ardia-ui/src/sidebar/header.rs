@@ -463,6 +463,25 @@ pub fn indicator_wanted(c: &Chrome) -> bool {
     ) || (c.window.kind != WindowKind::Incognito && c.state.profile_order.len() >= 2)
 }
 
+pub fn arc_indicator_shown(
+    incognito_cue: bool,
+    incognito: bool,
+    profiles: usize,
+    hidden: bool,
+) -> bool {
+    incognito_cue || (!incognito && !hidden && profiles >= 2)
+}
+
+fn arc_shows_indicator(c: &Chrome) -> bool {
+    arc_indicator_shown(
+        crate::content::toolbar::incognito_cue_placement(c)
+            == crate::content::toolbar::IncognitoCuePlacement::SidebarHeader,
+        c.window.kind == WindowKind::Incognito,
+        c.state.profile_order.len(),
+        ardia_theme::theme_look::hides("profile"),
+    )
+}
+
 pub fn profile_indicator(c: &Chrome, room: f32) -> AnyElement {
     let p = *c.p;
     let incognito = c.window.kind == WindowKind::Incognito;
@@ -724,18 +743,18 @@ fn nav_buttons_fitting_from(width: f32, left_bound: f32) -> (Vec<HeaderButton>, 
     (all[..count].to_vec(), step)
 }
 
-fn arc_nav_layout(c: &Chrome, show_incognito: bool) -> ArcNav {
+fn arc_nav_layout(c: &Chrome, show_indicator: bool) -> ArcNav {
     let width = nav_width(c);
     let toggle = shows_arc_toggle(c);
     let full_screen = arc_lights_hidden(c);
     let at = toggle_x(full_screen);
-    let (buttons, step) = if show_incognito {
+    let (buttons, step) = if show_indicator {
         let left = arc_incognito_left(toggle, at);
         nav_buttons_fitting_from(width, left + INDICATOR_ICON_WIDTH + 6.0)
     } else {
         nav_buttons_fitting(width, toggle, full_screen)
     };
-    let back_from_toggle = (toggle && !show_incognito && !buttons.is_empty())
+    let back_from_toggle = (toggle && !show_indicator && !buttons.is_empty())
         .then(|| nav_last_center(width) - (buttons.len() - 1) as f32 * step - at);
     ArcNav {
         toggle,
@@ -746,7 +765,7 @@ fn arc_nav_layout(c: &Chrome, show_incognito: bool) -> ArcNav {
     }
 }
 
-fn header_tools(c: &Chrome, show_incognito: bool) -> Vec<AnyElement> {
+fn header_tools(c: &Chrome, show_indicator: bool) -> Vec<AnyElement> {
     let p = c.p;
     let width = c.layout.sidebar_width;
     let minimal = minimal_parts_hidden(c);
@@ -756,7 +775,7 @@ fn header_tools(c: &Chrome, show_incognito: bool) -> Vec<AnyElement> {
         buttons,
         step,
         plate,
-    } = arc_nav_layout(c, show_incognito);
+    } = arc_nav_layout(c, show_indicator);
     let right = c.layout.trailing;
     let last = nav_last_center(nav_width(c));
     let y = arc_row_y(c);
@@ -879,15 +898,14 @@ pub fn header(c: &Chrome) -> AnyElement {
             }
         });
     if arc {
-        let show_incognito = crate::content::toolbar::incognito_cue_placement(c)
-            == crate::content::toolbar::IncognitoCuePlacement::SidebarHeader;
+        let show_indicator = arc_shows_indicator(c);
         let ArcNav {
             toggle: has_toggle,
             at,
             buttons,
             step,
             plate,
-        } = arc_nav_layout(c, show_incognito);
+        } = arc_nav_layout(c, show_indicator);
         let left = arc_incognito_left(has_toggle, at);
         let has_nav = c.active.is_some()
             && !minimal_parts_hidden(c)
@@ -900,8 +918,8 @@ pub fn header(c: &Chrome) -> AnyElement {
         };
         let room = (right_bound - left).max(0.0);
         return base
-            .children(header_tools(c, show_incognito))
-            .when(show_incognito, |this| {
+            .children(header_tools(c, show_indicator))
+            .when(show_indicator, |this| {
                 this.child(
                     div()
                         .absolute()
@@ -1025,6 +1043,15 @@ mod tests {
         assert!(buttons.is_empty());
         let room = width - HEADER_RIGHT - left;
         assert_eq!(indicator_shape(room, 60.0, true), IndicatorShape::Icon);
+    }
+
+    #[test]
+    fn the_arc_header_names_the_profile_once_there_is_a_second_one() {
+        assert!(!arc_indicator_shown(false, false, 1, false));
+        assert!(arc_indicator_shown(false, false, 2, false));
+        assert!(!arc_indicator_shown(false, false, 2, true));
+        assert!(!arc_indicator_shown(false, true, 3, false));
+        assert!(arc_indicator_shown(true, true, 1, false));
     }
 
     #[test]

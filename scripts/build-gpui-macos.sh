@@ -222,14 +222,14 @@ prebuilt_row() {
 }
 
 gh_download_within() {
-  local seconds="$1" pid deadline
+  local seconds="$1" pid waited=0
   shift
   gh release download "$@" >/dev/null &
   pid=$!
-  deadline=$((SECONDS + seconds))
   while kill -0 "$pid" 2>/dev/null; do
-    if ((SECONDS >= deadline)); then kill "$pid" 2>/dev/null; break; fi
+    if ((waited >= seconds)); then kill "$pid" 2>/dev/null; break; fi
     sleep 1
+    waited=$((waited + 1))
   done
   wait "$pid"
 }

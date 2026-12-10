@@ -6,6 +6,7 @@ use std::rc::Rc;
 use ardia_state::BrowserState;
 use ardia_state::commands::Command;
 use ardia_state::ctrl_tab_keys::{SWITCHER_BACKWARD, SWITCHER_FORWARD};
+use ardia_state::settings::{ShortcutPreference, ShortcutPreferences};
 use ardia_state::shortcuts::{
     Key, Modifiers, Platform, ShiftLayer, Shortcut, ShortcutMap, ShortcutSource, default_sources,
 };
@@ -94,6 +95,8 @@ pub const MENU_RESERVED: &[&str] = &[
     "devTools",
     "toggleDevTools",
 ];
+
+const ALWAYS_BEATS_PAGES: &[&str] = &[SAFE_MODE_COMMAND, PAGE_ESCAPE_COMMAND];
 
 const UNDO_HISTORY: &[&str] = &["std:undo:", "std:redo:"];
 
@@ -479,11 +482,36 @@ pub fn is_reserved_on(platform: Platform, id: &str) -> bool {
     if RESERVED.contains(&id) || RESERVED.contains(&base) {
         return true;
     }
+    !platform.is_mac() && menu_reserved(id)
+}
+
+fn menu_reserved(id: &str) -> bool {
+    let base = id.split_once(':').map_or(id, |(base, _)| base);
     let menu_name = id
         .strip_prefix("std:")
         .and_then(|rest| rest.strip_suffix(':'))
         .unwrap_or(base);
-    !platform.is_mac() && MENU_RESERVED.contains(&menu_name)
+    MENU_RESERVED.contains(&menu_name)
+}
+
+pub fn beats_pages(by_default: bool, id: &str, preferences: &ShortcutPreferences) -> bool {
+    match preferences.get(id) {
+        Some(_) if ALWAYS_BEATS_PAGES.contains(&id) => by_default,
+        Some(preference) => *preference == ShortcutPreference::Ardia,
+        None => by_default,
+    }
+}
+
+pub fn beats_pages_by_default_on(platform: Platform, id: &str) -> bool {
+    if platform.is_mac() {
+        menu_reserved(id)
+    } else {
+        is_reserved_on(platform, id)
+    }
+}
+
+pub fn preference_locked_on(platform: Platform, id: &str) -> bool {
+    ALWAYS_BEATS_PAGES.contains(&id) || handled_by_platform_on(platform, id)
 }
 
 pub fn handled_by_platform(id: &str) -> bool {
@@ -501,7 +529,11 @@ pub fn action_for(id: &str) -> Box<dyn Action> {
 }
 
 fn action_for_on(platform: Platform, id: &str) -> Box<dyn Action> {
-    if is_reserved_on(platform, id) {
+    run_action(id, is_reserved_on(platform, id))
+}
+
+fn run_action(id: &str, reserved: bool) -> Box<dyn Action> {
+    if reserved {
         Box::new(RunReservedCommand::new(id.to_owned()))
     } else {
         Box::new(RunCommand::new(id.to_owned()))
@@ -556,15 +588,17 @@ fn predicates() -> Vec<(&'static str, Rc<KeyBindingContextPredicate>)> {
 pub fn command_bindings(
     sources: &[ShortcutSource],
     map: &ShortcutMap,
+    preferences: &ShortcutPreferences,
     cx: &App,
 ) -> Vec<KeyBinding> {
-    command_bindings_on(Platform::current(), sources, map, cx)
+    command_bindings_on(Platform::current(), sources, map, preferences, cx)
 }
 
 fn command_bindings_on(
     platform: Platform,
     sources: &[ShortcutSource],
     map: &ShortcutMap,
+    preferences: &ShortcutPreferences,
     cx: &App,
 ) -> Vec<KeyBinding> {
     let predicates = predicates();
@@ -596,13 +630,17 @@ fn command_bindings_on(
                 }
                 bound.push(keys.clone());
                 let modifiers = shortcut.modifiers;
-                let reserved = is_reserved_on(platform, &source.id)
-                    || (platform.is_mac()
-                        && switcher
-                        && (modifiers.option
-                            || modifiers.control
-                            || modifiers.command
-                            || modifiers.function));
+                let reserved = beats_pages(
+                    is_reserved_on(platform, &source.id)
+                        || (platform.is_mac()
+                            && switcher
+                            && (modifiers.option
+                                || modifiers.control
+                                || modifiers.command
+                                || modifiers.function)),
+                    &source.id,
+                    preferences,
+                );
                 let modified_text = platform.is_mac()
                     && switcher
                     && shortcut.modifiers.option
@@ -633,7 +671,7 @@ fn command_bindings_on(
                     }
                     (false, true) => {
                         load(
-                            action_for_on(platform, &source.id),
+                            run_action(&source.id, reserved),
                             Rc::clone(predicate),
                             &mut out,
                         );
@@ -646,7 +684,7 @@ fn command_bindings_on(
                         }
                     }
                     (false, false) => load(
-                        action_for_on(platform, &source.id),
+                        run_action(&source.id, reserved),
                         Rc::clone(predicate),
                         &mut out,
                     ),
@@ -708,9 +746,15 @@ struct BoundKeys {
 
 impl Global for BoundKeys {}
 
-fn install(sources: &[ShortcutSource], map: &ShortcutMap, signature: u64, cx: &mut App) {
+fn install(
+    sources: &[ShortcutSource],
+    map: &ShortcutMap,
+    preferences: &ShortcutPreferences,
+    signature: u64,
+    cx: &mut App,
+) {
     let mut bindings = fixed_bindings();
-    bindings.extend(command_bindings(sources, map, cx));
+    bindings.extend(command_bindings(sources, map, preferences, cx));
     bindings.extend(profile_window_bindings(sources, map, cx));
     let kept: Vec<KeyBinding> = cx
         .key_bindings()
@@ -731,14 +775,16 @@ pub fn bind_defaults(cx: &mut App) {
     let platform = Platform::current();
     let sources = default_sources(platform, &[]);
     let map = resolve_bindings(&sources, std::iter::empty());
-    install(&sources, &map, 0, cx);
+    install(&sources, &map, &ShortcutPreferences::new(), 0, cx);
 }
 
 pub fn signature(state: &BrowserState) -> u64 {
     let mut hasher = DefaultHasher::new();
     1u8.hash(&mut hasher);
-    if let Some(shortcuts) = state.settings.get("shortcuts") {
-        shortcuts.to_string().hash(&mut hasher);
+    for key in ["shortcuts", "shortcutPreferences"] {
+        if let Some(stored) = state.settings.get(key) {
+            stored.to_string().hash(&mut hasher);
+        }
     }
     for profile in state.profile_order.iter() {
         profile.as_str().hash(&mut hasher);
@@ -765,7 +811,13 @@ pub fn sync(state: &BrowserState, cx: &mut App) -> bool {
     let platform = Platform::current();
     let sources = default_sources(platform, &state.profile_order);
     let map = resolve_bindings_on(&sources, &state.settings.shortcuts, &layer);
-    install(&sources, &map, signature, cx);
+    install(
+        &sources,
+        &map,
+        &state.settings.shortcut_preferences,
+        signature,
+        cx,
+    );
     true
 }
 
@@ -811,7 +863,15 @@ pub fn page_command_for_keys_on(
     }
     let sources = default_sources(platform, &state.profile_order);
     let map = resolve_bindings_on(&sources, &state.settings.shortcuts, &hint_layer(platform));
-    page_command_on(platform, &sources, &map, keys, little_ardia, reach)
+    page_command_on(
+        platform,
+        &sources,
+        &map,
+        &state.settings.shortcut_preferences,
+        keys,
+        little_ardia,
+        reach,
+    )
 }
 
 fn bound_in_window(id: &str, little_ardia: bool) -> bool {
@@ -861,6 +921,7 @@ fn page_command_on(
     platform: Platform,
     sources: &[ShortcutSource],
     map: &ShortcutMap,
+    preferences: &ShortcutPreferences,
     keys: &[String],
     little_ardia: bool,
     reach: PageKeyReach,
@@ -870,7 +931,12 @@ fn page_command_on(
         .iter()
         .filter(|source| {
             !handled_by_platform_on(platform, &source.id)
-                && (reach == PageKeyReach::Unhandled || is_reserved_on(platform, &source.id))
+                && (reach == PageKeyReach::Unhandled
+                    || beats_pages(
+                        is_reserved_on(platform, &source.id),
+                        &source.id,
+                        preferences,
+                    ))
                 && bound_in_window(&source.id, little_ardia)
         })
         .collect();
@@ -1010,6 +1076,7 @@ mod tests {
             platform,
             sources,
             map,
+            &ShortcutPreferences::new(),
             keys,
             little_ardia,
             PageKeyReach::Reserved,
@@ -1026,6 +1093,7 @@ mod tests {
                 Platform::Linux,
                 &sources,
                 &map,
+                &ShortcutPreferences::new(),
                 &[keys.to_owned()],
                 false,
                 reach,
@@ -1425,6 +1493,53 @@ mod tests {
     }
 
     #[test]
+    fn a_shortcut_preference_decides_who_gets_the_keys_first() {
+        let none = ShortcutPreferences::new();
+        assert!(beats_pages(is_reserved("newTab"), "newTab", &none));
+        assert!(!beats_pages(is_reserved("back"), "back", &none));
+        let mut chosen = ShortcutPreferences::new();
+        for (id, preference) in [
+            ("newTab", ShortcutPreference::Websites),
+            ("downloads", ShortcutPreference::Ardia),
+            (SAFE_MODE_COMMAND, ShortcutPreference::Websites),
+            (PAGE_ESCAPE_COMMAND, ShortcutPreference::Websites),
+        ] {
+            chosen.insert(id.to_owned(), preference);
+        }
+        assert!(!beats_pages(true, "newTab", &chosen));
+        assert!(beats_pages(false, "downloads", &chosen));
+        assert!(beats_pages(true, SAFE_MODE_COMMAND, &chosen));
+        assert!(beats_pages(true, PAGE_ESCAPE_COMMAND, &chosen));
+        assert!(preference_locked_on(Platform::Mac, SAFE_MODE_COMMAND));
+        assert!(preference_locked_on(Platform::Linux, PAGE_ESCAPE_COMMAND));
+        assert!(preference_locked_on(Platform::Linux, "std:copy:"));
+        assert!(!preference_locked_on(Platform::Mac, "newTab"));
+        assert!(beats_pages_by_default_on(Platform::Mac, "copyUrl"));
+        assert!(beats_pages_by_default_on(Platform::Mac, "selectTab:3"));
+        assert!(!beats_pages_by_default_on(Platform::Mac, "openSettings"));
+        assert!(beats_pages_by_default_on(Platform::Linux, "openSettings"));
+        assert!(!beats_pages_by_default_on(Platform::Linux, "back"));
+
+        let sources = default_sources(Platform::Linux, &[]);
+        let map = resolve_bindings_on(&sources, std::iter::empty(), &ShiftLayer::us());
+        let first = |keys: &str, preferences: &ShortcutPreferences| {
+            page_command_on(
+                Platform::Linux,
+                &sources,
+                &map,
+                preferences,
+                &[keys.to_owned()],
+                false,
+                PageKeyReach::Reserved,
+            )
+        };
+        assert_eq!(first("ctrl-t", &none).as_deref(), Some("newTab"));
+        assert_eq!(first("ctrl-t", &chosen), None);
+        assert_eq!(first("ctrl-j", &none), None);
+        assert_eq!(first("ctrl-j", &chosen).as_deref(), Some("downloads"));
+    }
+
+    #[test]
     fn browser_chrome_shortcuts_are_reserved_from_the_page() {
         assert!(is_reserved("newTab"));
         assert!(is_reserved("selectTab:3"));
@@ -1456,8 +1571,14 @@ mod tests {
         let overrides = [(id.to_owned(), custom.to_stored())];
         let mac = resolve_bindings(&sources, overrides.iter().map(|(k, v)| (k, v)));
         assert!(
-            cx.read(|cx| command_bindings_on(Platform::Mac, &sources, &mac, cx))
-                .is_empty()
+            cx.read(|cx| command_bindings_on(
+                Platform::Mac,
+                &sources,
+                &mac,
+                &ShortcutPreferences::new(),
+                cx
+            ))
+            .is_empty()
         );
 
         for platform in [Platform::Linux, Platform::Windows] {
@@ -1470,7 +1591,9 @@ mod tests {
                     "ctrl-alt-q",
                 ),
             ] {
-                let bindings = cx.read(|cx| command_bindings_on(platform, &sources, &map, cx));
+                let bindings = cx.read(|cx| {
+                    command_bindings_on(platform, &sources, &map, &ShortcutPreferences::new(), cx)
+                });
                 let [binding] = bindings.as_slice() else {
                     panic!("expected one Quit binding on {platform:?}");
                 };
@@ -1496,7 +1619,13 @@ mod tests {
         let sources = default_sources(Platform::Windows, &[]);
         let map = resolve_bindings(&sources, std::iter::empty());
         cx.update(|cx| {
-            let bindings = command_bindings_on(Platform::Windows, &sources, &map, cx);
+            let bindings = command_bindings_on(
+                Platform::Windows,
+                &sources,
+                &map,
+                &ShortcutPreferences::new(),
+                cx,
+            );
             cx.bind_keys(bindings);
         });
         let browser =
@@ -1550,7 +1679,15 @@ mod tests {
     ) {
         let mac_sources = default_sources(Platform::Mac, &[]);
         let mac_map = resolve_bindings(&mac_sources, std::iter::empty());
-        let mac_undo = cx.read(|cx| command_bindings_on(Platform::Mac, &mac_sources, &mac_map, cx));
+        let mac_undo = cx.read(|cx| {
+            command_bindings_on(
+                Platform::Mac,
+                &mac_sources,
+                &mac_map,
+                &ShortcutPreferences::new(),
+                cx,
+            )
+        });
         assert!(
             !mac_undo.iter().any(|binding| {
                 binding
@@ -1569,7 +1706,13 @@ mod tests {
             let map = resolve_bindings(&sources, std::iter::empty());
             cx.update(|cx| {
                 cx.clear_key_bindings();
-                cx.bind_keys(command_bindings_on(platform, &sources, &map, cx));
+                cx.bind_keys(command_bindings_on(
+                    platform,
+                    &sources,
+                    &map,
+                    &ShortcutPreferences::new(),
+                    cx,
+                ));
                 cx.bind_keys([
                     KeyBinding::new("ctrl-z", text_input::Undo, Some(text_input::CONTEXT)),
                     KeyBinding::new("ctrl-shift-z", text_input::Redo, Some(text_input::CONTEXT)),
@@ -1638,6 +1781,7 @@ mod tests {
                         platform,
                         &sources,
                         &map,
+                        &ShortcutPreferences::new(),
                         &[keys.to_owned()],
                         false,
                         PageKeyReach::Reserved,
@@ -1654,7 +1798,9 @@ mod tests {
         for platform in [Platform::Windows, Platform::Linux] {
             let sources = default_sources(platform, &[]);
             let map = resolve_bindings(&sources, std::iter::empty());
-            let bindings = cx.read(|cx| command_bindings_on(platform, &sources, &map, cx));
+            let bindings = cx.read(|cx| {
+                command_bindings_on(platform, &sources, &map, &ShortcutPreferences::new(), cx)
+            });
             let bound = |id: &str| -> Vec<gpui::Keystroke> {
                 bindings
                     .iter()
@@ -1737,7 +1883,9 @@ mod tests {
             let overrides = [(settings_id.to_owned(), recorded.to_stored())];
             let map = resolve_bindings(&sources, overrides.iter().map(|(k, v)| (k, v)));
             assert!(map.bindings(quit_id).is_empty());
-            let bindings = cx.read(|cx| command_bindings_on(platform, &sources, &map, cx));
+            let bindings = cx.read(|cx| {
+                command_bindings_on(platform, &sources, &map, &ShortcutPreferences::new(), cx)
+            });
             let matching: Vec<_> = bindings
                 .iter()
                 .filter(|binding| binding.keystrokes()[0].inner() == &ctrl_shift_q)

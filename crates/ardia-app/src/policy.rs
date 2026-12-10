@@ -674,10 +674,23 @@ impl AppCoordinator {
 }
 
 #[cfg(target_os = "macos")]
-pub fn reserved_chords(bar: &ardia_engine::macos::menu::MenuBar) -> Vec<KeyChord> {
+pub fn reserved_chords(
+    bar: &ardia_engine::macos::menu::MenuBar,
+    preferences: &ardia_state::settings::ShortcutPreferences,
+) -> Vec<KeyChord> {
     bar.commands()
         .into_iter()
-        .filter(|item| RESERVED_COMMANDS.contains(&item.command.as_str()))
+        .filter(|item| {
+            let id = item.arg.as_ref().map_or_else(
+                || item.command.clone(),
+                |arg| format!("{}:{arg}", item.command),
+            );
+            ardia_ui::keybindings::beats_pages(
+                RESERVED_COMMANDS.contains(&item.command.as_str()),
+                &id,
+                preferences,
+            )
+        })
         .filter_map(|item| {
             let shortcut = item.shortcut.as_ref()?;
             Some(KeyChord::new(
@@ -697,7 +710,7 @@ mod reserved_tests {
     #[test]
     fn a_focused_page_never_takes_the_old_apps_reserved_shortcuts() {
         let bar = ardia_engine::macos::menu::dia_menu_bar(&Default::default());
-        let reserved = reserved_chords(&bar);
+        let reserved = reserved_chords(&bar, &Default::default());
         for (chord, what) in [
             (KeyChord::new("\u{9}", Modifiers::CONTROL), "⌃Tab"),
             (
@@ -719,6 +732,32 @@ mod reserved_tests {
                 "{what} isn't reserved: {reserved:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_shortcut_preference_moves_its_keys_in_or_out_of_the_reserved_set() {
+        use ardia_state::settings::{ShortcutPreference, ShortcutPreferences};
+        let bar = ardia_engine::macos::menu::dia_menu_bar(&Default::default());
+        let chords_of = |command: &str| -> Vec<KeyChord> {
+            bar.commands()
+                .into_iter()
+                .filter(|item| item.command == command)
+                .filter_map(|item| item.shortcut.as_ref())
+                .map(|shortcut| KeyChord::new(&shortcut.key, Modifiers(shortcut.modifiers)))
+                .collect()
+        };
+        let (new_tab, back) = (chords_of("newTab"), chords_of("back"));
+        assert!(!new_tab.is_empty() && !back.is_empty());
+        let by_default = reserved_chords(&bar, &Default::default());
+        assert!(new_tab.iter().all(|chord| by_default.contains(chord)));
+        assert!(back.iter().all(|chord| !by_default.contains(chord)));
+        let mut preferences = ShortcutPreferences::new();
+        preferences.insert("newTab".into(), ShortcutPreference::Websites);
+        preferences.insert("back".into(), ShortcutPreference::Ardia);
+        let chosen = reserved_chords(&bar, &preferences);
+        assert!(new_tab.iter().all(|chord| !chosen.contains(chord)));
+        assert!(back.iter().all(|chord| chosen.contains(chord)));
+        assert!(chosen.contains(&mac_safe_mode_chord()));
     }
 }
 

@@ -856,6 +856,7 @@ const OLD: &[Old] = &[
 const EXTRA: &[(Scene, Role, &str)] = &[
     (S::TelemetryAsk, Role::Link, "What's Sent"),
     (S::TelemetryAsk, Role::Button, "Dismiss"),
+    (S::Shortcuts, Role::Button, "New Tab shortcut priority"),
 ];
 
 fn render(scene: Scene, cx: &mut TestAppContext) -> Vec<Node> {

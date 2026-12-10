@@ -925,7 +925,10 @@ mod chromium {
         engine: &Arc<MacEngine>,
     ) -> anyhow::Result<(Arc<AppCoordinator>, Arc<AtomicBool>)> {
         let shared: Arc<dyn BrowserEngine> = engine.clone();
-        let reserved = reserved_chords(&native::menu_bar(&MenuContext::default()));
+        let reserved = reserved_chords(
+            &native::menu_bar(&MenuContext::default()),
+            &Default::default(),
+        );
         let HostedBoot {
             coordinator,
             once_owned,

@@ -772,6 +772,7 @@
   "mouseButtonsSwitchProfiles": true,
   "mouseGestures": false,
   "mouseShortcuts": {},
+  "shortcutPreferences": {},
   "mutedSites": [],
   "neverTranslateSites": {},
   "newTabButtonPosition": "bottom",

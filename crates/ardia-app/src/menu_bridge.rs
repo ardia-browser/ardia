@@ -2414,7 +2414,7 @@ mod tests {
                 assert!(!item.alternate, "{id}");
             }
         }
-        let reserved = crate::policy::reserved_chords(&bar);
+        let reserved = crate::policy::reserved_chords(&bar, &Default::default());
         for (id, expected) in [("back", false), ("forward", false), ("nextTab", true)] {
             for item in bar.commands().into_iter().filter(|item| item.command == id) {
                 let shortcut = item.shortcut.as_ref().unwrap();
@@ -2664,7 +2664,7 @@ mod tests {
             .collect();
         assert!(!bookmark_rows.is_empty());
         assert!(bookmark_rows.iter().all(|item| item.shortcut.is_none()));
-        let reserved = crate::policy::reserved_chords(&bar);
+        let reserved = crate::policy::reserved_chords(&bar, &Default::default());
         let chord = |key: &str| {
             ardia_engine::KeyChord::new(
                 key,

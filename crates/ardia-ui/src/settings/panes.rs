@@ -858,7 +858,20 @@ pub fn pop_up_choices(items: &[PopupItem]) -> Vec<PopUpChoice> {
 
 pub fn popup(
     view: &SettingsWindowView,
-    id: &'static str,
+    id: &str,
+    label: impl Into<SharedString>,
+    min_width: f32,
+    disabled: bool,
+    items: Vec<PopupItem>,
+) -> AnyElement {
+    let name = rows::find(id).map_or("", |row| row.title);
+    named_popup(view, id, name, label, min_width, disabled, items)
+}
+
+fn named_popup(
+    view: &SettingsWindowView,
+    id: &str,
+    name: impl Into<SharedString>,
     label: impl Into<SharedString>,
     min_width: f32,
     disabled: bool,
@@ -871,6 +884,7 @@ pub fn popup(
         .find(|item| item.checked)
         .is_some_and(|item| item.verbatim);
     let popup_id = SharedString::from(format!("popup:{id}"));
+    let selector = popup_id.to_string();
     let trigger = if verbatim {
         crate::primitives::controls::PopUp::raw(popup_id, label, &p)
     } else {
@@ -879,9 +893,9 @@ pub fn popup(
     div()
         .relative()
         .child(
-            div().debug_selector(move || format!("popup:{id}")).child(
+            div().debug_selector(move || selector).child(
                 trigger
-                    .label(rows::find(id).map_or("", |row| row.title))
+                    .label(name)
                     .min_width(min_width)
                     .native(true)
                     .disabled(disabled)
@@ -2553,24 +2567,80 @@ fn shortcut_row(view: &SettingsWindowView, entry: &ShortcutEntry) -> AnyElement 
                     )
                 }),
         )
-        .when(entry.changed, |this| {
-            this.child(
-                IconButton::new(
-                    SharedString::from(format!("shortcut-reset:{id}")),
-                    Icon::Undo,
-                    &p,
+        .when(
+            entry.changed || view.state.settings.shortcut_preferences.contains_key(id),
+            |this| {
+                this.child(
+                    IconButton::new(
+                        SharedString::from(format!("shortcut-reset:{id}")),
+                        Icon::Undo,
+                        &p,
+                    )
+                    .square(22., 5.)
+                    .glyph(12.)
+                    .tooltip("Reset to Default", &p)
+                    .on_click(
+                        view.emit
+                            .click(Msg::Store(Action::ResetShortcut { id: id.to_owned() })),
+                    ),
                 )
-                .square(22., 5.)
-                .glyph(12.)
-                .tooltip("Reset to Default", &p)
-                .on_click(
-                    view.emit
-                        .click(Msg::Store(Action::ResetShortcut { id: id.to_owned() })),
-                ),
-            )
-        })
+            },
+        )
+        .children(preference_popup(view, entry))
         .children(shortcut_key_fields(view, entry, "shortcut"))
         .into_any_element()
+}
+
+fn preference_popup(view: &SettingsWindowView, entry: &ShortcutEntry) -> Option<AnyElement> {
+    use crate::keybindings::{beats_pages, beats_pages_by_default_on, preference_locked_on};
+    use ardia_state::settings::ShortcutPreference;
+
+    let id: &str = &entry.id;
+    let platform = Platform::current();
+    if preference_locked_on(platform, id) {
+        return None;
+    }
+    let by_default = beats_pages_by_default_on(platform, id);
+    let preferences = &view.state.settings.shortcut_preferences;
+    let ardia_wins = beats_pages(by_default, id, preferences);
+    let label = |ardia: bool| {
+        if ardia {
+            "Prefer Ardia"
+        } else {
+            "Prefer Websites"
+        }
+    };
+    let items = [false, true]
+        .into_iter()
+        .map(|ardia| {
+            let mut chosen = preferences.clone();
+            if ardia == by_default {
+                chosen.shift_remove(id);
+            } else if ardia {
+                chosen.insert(id.to_owned(), ShortcutPreference::Ardia);
+            } else {
+                chosen.insert(id.to_owned(), ShortcutPreference::Websites);
+            }
+            PopupItem {
+                value: None,
+                label: SharedString::new_static(label(ardia)),
+                checked: ardia == ardia_wins,
+                verbatim: false,
+                msgs: vec![patch(
+                    SettingsPatch::new().set("shortcutPreferences", chosen),
+                )],
+            }
+        })
+        .collect();
+    Some(named_popup(
+        view,
+        &format!("shortcutPreference:{id}"),
+        format!("{} shortcut priority", entry.title),
+        label(ardia_wins),
+        130.,
+        false,
+        items,
+    ))
 }
 
 fn shortcut_key_fields(
@@ -2742,8 +2812,9 @@ fn clear_button(
 fn shortcut_list(view: &SettingsWindowView) -> AnyElement {
     let p = view.look.p;
     let (resolved, shown) = shortcut_state(view);
-    let customized =
-        view.state.settings.shortcuts.len() + view.state.settings.mouse_shortcuts.len();
+    let customized = view.state.settings.shortcuts.len()
+        + view.state.settings.mouse_shortcuts.len()
+        + view.state.settings.shortcut_preferences.len();
     let filter_label = ShortcutFilter::ALL
         .iter()
         .find(|(filter, _)| *filter == view.shortcut_filter)
@@ -2812,7 +2883,8 @@ fn shortcut_list(view: &SettingsWindowView) -> AnyElement {
                         view.emit.click(patch(
                             SettingsPatch::new()
                                 .set("shortcuts", serde_json::json!({}))
-                                .set("mouseShortcuts", serde_json::json!({})),
+                                .set("mouseShortcuts", serde_json::json!({}))
+                                .set("shortcutPreferences", serde_json::json!({})),
                         )),
                     ),
             );

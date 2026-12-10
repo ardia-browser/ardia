@@ -515,7 +515,14 @@ impl Tx<'_> {
     pub(super) fn reset_shortcut(&mut self, id: String) -> Result<(), ActionError> {
         let mut shortcuts = self.s.settings.shortcuts.clone();
         reset_override(&mut shortcuts, &id);
-        self.update_settings(&SettingsPatch::new().set("shortcuts", shortcuts), false);
+        let mut preferences = self.s.settings.shortcut_preferences.clone();
+        preferences.shift_remove(&id);
+        self.update_settings(
+            &SettingsPatch::new()
+                .set("shortcuts", shortcuts)
+                .set("shortcutPreferences", preferences),
+            false,
+        );
         Ok(())
     }
 }

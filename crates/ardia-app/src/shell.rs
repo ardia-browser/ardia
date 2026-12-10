@@ -1157,7 +1157,7 @@ impl Shell {
                 if shortcuts_changed && let Some(engine) = self.coordinator.engine() {
                     engine.set_policy(std::sync::Arc::new(crate::policy::AppPolicy::new(
                         self.coordinator.weak(),
-                        crate::policy::reserved_chords(&bar),
+                        crate::policy::reserved_chords(&bar, &state.settings.shortcut_preferences),
                     )));
                 }
                 if let Err(problem) = ardia_engine::macos::dock_menu::install_dock_menu(&dock) {

@@ -144,6 +144,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("compactCliPill", "must be true or false"),
     ("shortcuts", "must be an object"),
     ("mouseShortcuts", "must be an object"),
+    ("shortcutPreferences", "must be an object"),
     ("mouseGestures", "must be true or false"),
     ("openLinksInLittleArdia", "must be true or false"),
     ("littleArdiaOpensNewTabLinks", "must be true or false"),

@@ -113,6 +113,7 @@ pub const CONFIG_SETTING_KEYS: &[&str] = &[
     "compactCliPill",
     "shortcuts",
     "mouseShortcuts",
+    "shortcutPreferences",
     "mouseGestures",
     "openLinksInLittleArdia",
     "littleArdiaOpensNewTabLinks",

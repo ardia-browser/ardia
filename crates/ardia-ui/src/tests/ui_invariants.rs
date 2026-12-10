@@ -642,7 +642,8 @@ fn settings_sections_arrive_and_default_keybindings_build_cleanly(cx: &mut TestA
     let platform = ardia_state::shortcuts::Platform::current();
     let sources = ardia_state::shortcuts::default_sources(platform, &state.profile_order);
     let map = crate::keybindings::resolve_bindings(&sources, &state.settings.shortcuts);
-    let bindings = cx.read(|cx| command_bindings(&sources, &map, cx));
+    let bindings =
+        cx.read(|cx| command_bindings(&sources, &map, &state.settings.shortcut_preferences, cx));
     assert!(
         !bindings.is_empty(),
         "default GPUI command keybindings must be non-empty"

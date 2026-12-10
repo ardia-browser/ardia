@@ -34,7 +34,7 @@ public final class TabSnapshotStore: TabSnapshotProviding {
 
   public func snapshot(for tabID: String) -> Image? {
     let slot = slot(for: tabID)
-    if slot.image == nil { load(tabID) }
+    if memory.value(for: tabID) == nil { load(tabID) }
     return slot.image
   }
 

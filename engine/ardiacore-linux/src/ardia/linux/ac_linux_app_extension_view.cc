@@ -148,10 +148,6 @@ gfx::NativeWindow AppExtensionView::native_window() const {
   return widget_ ? widget_->GetNativeWindow() : gfx::NativeWindow();
 }
 
-bool AppExtensionView::live() const {
-  return widget_ && !widget_->IsClosed() && contents();
-}
-
 void AppExtensionView::ShowInactive() {
   if (widget_ && !widget_->IsVisible()) {
     widget_->ShowInactive();

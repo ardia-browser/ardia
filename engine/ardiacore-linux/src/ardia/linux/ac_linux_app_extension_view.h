@@ -59,8 +59,6 @@ class AppExtensionView : public extensions::ExtensionView,
 
   content::WebContents* contents() const;
   gfx::NativeWindow native_window() const;
-  Browser* browser() const { return browser_; }
-  bool live() const;
   void ShowInactive();
 
   gfx::NativeView GetNativeView() override;

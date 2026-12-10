@@ -1340,6 +1340,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
       return;
     }
     keyboard_wanted_.erase(window_handle);
+    extension_action_browsers_.erase(window_handle);
     CloseExtensionViewsOf(window_handle);
     for (auto& [browser, hosted] : hosted_) {
       const uint32_t page_xid = X11WindowOf(browser);
@@ -2582,7 +2583,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
             !target && page != 0 ? ExtensionViewWithSurface(page) : nullptr) {
       return GiveExtensionViewKeyboard(*extension_view, window_handle);
     }
-    ReleaseExtensionViewKeyboards(window_handle);
+    ReleaseExtensionViewKeyboards(window_handle, nullptr);
     wanted_keyboard_pages_.Want(window_handle, target ? page : 0);
     KeyboardPageState state;
     if (target) {
@@ -2609,7 +2610,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
                                   uint64_t window_handle) {
     wanted_keyboard_pages_.Want(window_handle, 0);
     ReleasePageKeyboards(window_handle, nullptr);
-    ReleaseExtensionViewKeyboards(window_handle);
+    ReleaseExtensionViewKeyboards(window_handle, &extension_view);
     if (extension_view.parent != window_handle || !extension_view.attached) {
       return false;
     }
@@ -2617,9 +2618,10 @@ class LinuxAppHost : public BrowserCollectionObserver,
     return true;
   }
 
-  void ReleaseExtensionViewKeyboards(uint64_t window_handle) {
+  void ReleaseExtensionViewKeyboards(uint64_t window_handle,
+                                     const HostedExtensionView* keep) {
     for (auto& [key, extension_view] : extension_views_) {
-      if (extension_view.parent == window_handle) {
+      if (&extension_view != keep && extension_view.parent == window_handle) {
         SetWaylandNativeKeyboard(extension_view.view->native_window(), false);
       }
     }
@@ -2683,15 +2685,6 @@ class LinuxAppHost : public BrowserCollectionObserver,
     }
     const std::optional<uint64_t> view =
         ParseDecimalUint64(StringArg(args, "view"));
-    if (HostedExtensionView* extension_view =
-            view ? ExtensionViewWithSurface(*view) : nullptr) {
-      return PlaceExtensionView(*extension_view, args, window_handle);
-    }
-    Browser* browser = view ? HostedBrowserWithSurface(*view) : nullptr;
-    auto found = browser ? hosted_.find(browser) : hosted_.end();
-    if (found == hosted_.end() || window_handle == 0) {
-      return ErrorDict("no such page");
-    }
     auto whole = [&args](const char* name) {
       const std::optional<double> value = args.FindDouble(name);
       return value && std::isfinite(*value)
@@ -2702,14 +2695,26 @@ class LinuxAppHost : public BrowserCollectionObserver,
         {whole("x"), whole("y"), whole("width"), whole("height"),
          whole("clipX"), whole("clipY"), whole("clipWidth"),
          whole("clipHeight")});
+    const uint64_t seq =
+        ParseDecimalUint64(StringArg(args, "seq")).value_or(0);
+    if (HostedExtensionView* extension_view =
+            view ? ExtensionViewWithSurface(*view) : nullptr) {
+      return placement ? PlaceExtensionView(*extension_view, *placement, seq,
+                                            window_handle)
+                       : ErrorDict("bad arguments");
+    }
+    Browser* browser = view ? HostedBrowserWithSurface(*view) : nullptr;
+    auto found = browser ? hosted_.find(browser) : hosted_.end();
+    if (found == hosted_.end() || window_handle == 0) {
+      return ErrorDict("no such page");
+    }
     if (!placement) {
       return ErrorDict("bad arguments");
     }
     HostedBrowser& hosted = found->second;
     hosted.placement_window = window_handle;
     hosted.placement = placement;
-    hosted.placement_seq =
-        ParseDecimalUint64(StringArg(args, "seq")).value_or(0);
+    hosted.placement_seq = seq;
     if (!WaylandPageAttachedTo(browser, window_handle)) {
       return ErrorDict("the page is not attached to this window yet");
     }
@@ -3091,6 +3096,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
         reply.SendError("executeExtensionAction requires an extension id");
         return;
       }
+      NoteExtensionActionBrowser(BrowserOf(contents));
       reply.SendValue(base::Value(shown));
       return;
     }
@@ -3590,7 +3596,23 @@ class LinuxAppHost : public BrowserCollectionObserver,
     reply.SendDict(base::DictValue().Set("tab", tab));
   }
 
+  void NoteExtensionActionBrowser(Browser* browser) {
+    auto found = browser ? hosted_.find(browser) : hosted_.end();
+    if (found != hosted_.end() && found->second.parent != 0) {
+      extension_action_browsers_[found->second.parent] = browser;
+    }
+  }
+
   Browser* ShownBrowserIn(uint64_t window_handle, Profile* profile) const {
+    if (auto acted = extension_action_browsers_.find(window_handle);
+        acted != extension_action_browsers_.end()) {
+      auto found = hosted_.find(acted->second);
+      if (found != hosted_.end() && found->second.parent == window_handle &&
+          !found->second.shown.empty() &&
+          acted->second->GetProfile() == profile) {
+        return acted->second;
+      }
+    }
     for (const auto& [browser, hosted] : hosted_) {
       if (hosted.parent == window_handle && !hosted.shown.empty() &&
           browser->GetProfile() == profile) {
@@ -3680,33 +3702,20 @@ class LinuxAppHost : public BrowserCollectionObserver,
   }
 
   base::DictValue PlaceExtensionView(HostedExtensionView& hosted,
-                                     const base::DictValue& args,
+                                     const PagePlacement& placement,
+                                     uint64_t seq,
                                      uint64_t window_handle) {
     if (window_handle == 0 || hosted.parent != window_handle) {
       return ErrorDict("the extension view belongs to another window");
     }
-    auto whole = [&args](const char* name) {
-      const std::optional<double> value = args.FindDouble(name);
-      return value && std::isfinite(*value)
-                 ? static_cast<int>(std::clamp(*value, -1e9, 1e9))
-                 : 0;
-    };
-    const std::optional<PagePlacement> placement = ValidPagePlacement(
-        {whole("x"), whole("y"), whole("width"), whole("height"),
-         whole("clipX"), whole("clipY"), whole("clipWidth"),
-         whole("clipHeight")});
-    if (!placement) {
-      return ErrorDict("bad arguments");
-    }
     const gfx::NativeWindow native = hosted.view->native_window();
-    const auto [anchor_x, anchor_y] = PopupAnchorOffset(*placement);
+    const auto [anchor_x, anchor_y] = PopupAnchorOffset(placement);
     if (!PlaceWaylandNative(
             native, window_handle,
-            gfx::Rect(anchor_x, anchor_y, placement->width, placement->height),
-            gfx::Rect(placement->clip_x, placement->clip_y,
-                      placement->clip_width, placement->clip_height),
-            DeviceScaleForNative(native),
-            ParseDecimalUint64(StringArg(args, "seq")).value_or(0))) {
+            gfx::Rect(anchor_x, anchor_y, placement.width, placement.height),
+            gfx::Rect(placement.clip_x, placement.clip_y, placement.clip_width,
+                      placement.clip_height),
+            DeviceScaleForNative(native), seq)) {
       return ErrorDict("the extension view could not be placed");
     }
     hosted.attached = true;
@@ -4003,6 +4012,9 @@ class LinuxAppHost : public BrowserCollectionObserver,
 
   void OnBrowserClosed(BrowserWindowInterface* browser) override {
     Browser* closed = static_cast<Browser*>(browser);
+    std::erase_if(extension_action_browsers_, [closed](const auto& entry) {
+      return entry.second == closed;
+    });
     hosted_.erase(closed);
     foreign_.erase(closed);
     popup_browsers_.erase(closed);
@@ -4038,6 +4050,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
   linux_app::HiddenParents hidden_parents_;
   std::map<Browser*, HostedBrowser> hosted_;
   std::map<std::string, HostedExtensionView> extension_views_;
+  std::map<uint64_t, Browser*> extension_action_browsers_;
   std::set<Browser*> foreign_;
   std::set<Browser*> popup_browsers_;
   std::map<std::string, raw_ptr<content::WebContents>> tabs_;

@@ -381,7 +381,6 @@ base::DictValue ActionStatesOf(content::WebContents* contents, const base::ListV
   const int tab_id = extensions::ExtensionTabUtil::GetTabId(contents);
   base::DictValue states;
   for (const auto& id : ids) {
-    if (!id.is_string()) continue;
     const extensions::Extension* extension = Enabled(context, id.GetString());
     extensions::ExtensionAction* action =
         extension ? extensions::ExtensionActionManager::Get(context)->GetExtensionAction(*extension) : nullptr;

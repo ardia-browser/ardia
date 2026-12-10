@@ -211,7 +211,7 @@ return r.width > 1 && r.height > 1 && across(r.left, r.right, innerWidth) > 1 &&
 const full = (el) => typeof el.value === 'string' && el.value.trim().length > 0;\
 const all = (scope, sels) => { const out = []; sels.forEach((sel) => scope.querySelectorAll(sel).forEach((el) => { if (!out.includes(el)) { out.push(el); } })); return out; };\
 const roots = (sels) => { const found = all(document, sels); return found.filter((el) => !found.some((other) => other !== el && other.contains(el))); };\
-const marked = (row) => row.solved.some((sel) => document.querySelector(sel) !== null);\
+const owns = (marker, el) => el.contains(marker) || marker.contains(el);\
 const near = (row, el) => { for (let up = el.parentElement; up; up = up.parentElement) { const tokens = all(up, row.tokens); \
 if (tokens.length > 0) { return roots(row.widgets).filter((w) => up.contains(w) || w.contains(up)).length === 1 && tokens.some(full); } } return false; };\
 const at = (address, f) => { let u; try { u = new URL(address, location.href); } catch (e) { return false; } \
@@ -227,15 +227,17 @@ const hits = [];\
 const solved = [];\
 rows.forEach((row, index) => {\
 const tokens = all(document, row.tokens);\
-const alone = roots(row.widgets).length <= 1 && tokens.length <= 1;\
-const here_solved = (alone && tokens.some(full)) || marked(row);\
+const lone = roots(row.widgets).length <= 1;\
+const alone = lone && tokens.length <= 1;\
+const markers = all(document, row.solved);\
+const here_solved = (alone && tokens.some(full)) || ((lone || row.whole) && markers.length > 0);\
 if (here_solved) { solved.push(index); }\
 const widgets = [];\
 row.widgets.forEach((sel) => document.querySelectorAll(sel).forEach((el) => { \
 if (widgets.length < 8 && seen(el) && ours(row, el) && !widgets.some((w) => w === el || w.contains(el) || el.contains(w))) { widgets.push(el); } }));\
 widgets.forEach((el) => { const r = el.getBoundingClientRect(); \
 hits.push({ row: index, box: { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) }, \
-frame: el.tagName === 'IFRAME' && el.src ? el.src : here, solved: near(row, el) || here_solved }); });\
+frame: el.tagName === 'IFRAME' && el.src ? el.src : here, solved: near(row, el) || markers.some((marker) => owns(marker, el)) || here_solved }); });\
 const framed = roomy && !INVISIBLE.some((part) => here.includes(part)) && row.frames.some((f) => at(here, f));\
 if (framed) { hits.push({ row: index, box: null, frame: here, solved: here_solved }); }\
 });\
@@ -267,6 +269,7 @@ fn probe_expression() -> String {
                 "frames": frame_json(row.frames),
                 "tokens": row.tokens,
                 "solved": row.solved,
+                "whole": row.kind == "interstitial",
             })
         })
         .collect();

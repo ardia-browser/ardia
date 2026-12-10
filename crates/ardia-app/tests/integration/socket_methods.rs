@@ -3867,6 +3867,104 @@ fn a_handoff_on_a_frozen_pinned_copy_puts_the_card_on_the_page_the_person_sees()
     staying.leave();
 }
 
+type Queue = std::rc::Rc<std::cell::RefCell<Vec<ardia_app::coordinator::LocalTask>>>;
+
+fn queued_runner(r: &Running) -> Queue {
+    let queue: Queue = Default::default();
+    let sink = queue.clone();
+    r.app
+        .attach_spawner(move |task| sink.borrow_mut().push(task));
+    queue
+}
+
+fn run_queued(queue: &Queue) {
+    let waker = futures::task::noop_waker();
+    let mut context = std::task::Context::from_waker(&waker);
+    let tasks: Vec<_> = queue.borrow_mut().drain(..).collect();
+    for mut task in tasks {
+        if task.as_mut().poll(&mut context).is_pending() {
+            queue.borrow_mut().push(task);
+        }
+    }
+}
+
+#[test]
+fn a_handoff_waits_for_a_pinned_page_already_moving_and_puts_the_card_where_it_lands() {
+    let (state, first, second) = super::pin_handoff::shared_pin_state();
+    let r = running_seeded(
+        MockBrowserEngine::started(),
+        CoordinatorConfig::default(),
+        state,
+    );
+    let queue = queued_runner(&r);
+    let live = TabId::new("pin-a");
+    let copy = TabId::new("pin-b");
+    r.app
+        .dispatch_action(Action::ActivateTab { tab: copy.clone() })
+        .unwrap();
+    pump(&r.app);
+    assert_eq!(
+        r.app
+            .store()
+            .snapshot()
+            .tab("pin-a")
+            .map(|t| t.window_id.clone()),
+        Some(first.clone()),
+        "the click's pin move waits on its picture"
+    );
+    let staying = queued_and_staying(
+        &r,
+        "tabs.handoff",
+        json!({ "tab": "pin-a", "reason": "Approve the sign-in" }),
+    );
+    pump(&r.app);
+    assert!(wait_pumping(
+        &r,
+        || {
+            run_queued(&queue);
+            r.app.handoff_held(&live)
+        },
+        Duration::from_secs(10)
+    ));
+    run_queued(&queue);
+    pump(&r.app);
+    let state = r.app.store().snapshot();
+    assert_eq!(
+        state.tab("pin-a").map(|t| t.window_id.clone()),
+        Some(second.clone()),
+        "the person's click still moved the live page"
+    );
+    assert_eq!(state.tab("pin-b").map(|t| t.window_id.clone()), Some(first));
+    assert_eq!(
+        state.focus_order.first(),
+        Some(&second),
+        "the person is sent to the window that now holds the live page"
+    );
+    assert_eq!(
+        state.active_tab(second.as_str()).map(|t| t.id.clone()),
+        Some(live.clone())
+    );
+    assert!(!r.app.handoff_held(&copy));
+    let card = r
+        .app
+        .handoff_card(&live)
+        .expect("the card is on the live page");
+    press(&r, live, card.id, true);
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let reply = loop {
+        run_queued(&queue);
+        if let Ok(reply) = staying.replies.try_recv() {
+            break reply;
+        }
+        assert!(Instant::now() < deadline, "no reply");
+        pump(&r.app);
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    assert_eq!(reply["result"]["outcome"], "done", "{reply}");
+    assert_eq!(reply["result"]["tab"], "pin-a", "{reply}");
+    staying.leave();
+}
+
 #[test]
 fn a_little_ardia_tab_is_refused_without_moving_the_person() {
     let r = running();

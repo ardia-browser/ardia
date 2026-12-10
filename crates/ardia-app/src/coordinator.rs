@@ -409,6 +409,7 @@ pub struct Bridge {
     pub menu_signature: Option<u64>,
     pub replace_notes: HashMap<TabId, ardia_ui::host::ReplaceNote>,
     pub pin_handoffs: crate::pin_handoff::Handoffs,
+    pub pin_moves: Vec<futures::channel::oneshot::Sender<()>>,
     pub tab_pictures: crate::tab_pictures::TabPictures,
     pub capture: crate::capture::Captures,
     pub webkit: crate::webkit::tabs::WebKitBook,

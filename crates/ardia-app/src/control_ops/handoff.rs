@@ -15,6 +15,8 @@ use crate::handoff::{DEFAULT_SECONDS, HANDOFF_WAIT, MAX_SECONDS, Outcome, Pendin
 
 const ANSWER_ROOM: Duration = Duration::from_secs(1);
 
+const PIN_MOVE_LIMIT: Duration = Duration::from_secs(1);
+
 const MAX_TEXT: usize = 200;
 
 fn bidi_control(c: char) -> bool {
@@ -41,7 +43,35 @@ fn window_root_replaced(window: &ardia_state::WindowId) -> bool {
     replaced(SlotId::WindowRoot) && !private_window(window.as_str())
 }
 
+fn pin_moving(c: &AppCoordinator, params: &Value) -> Option<oneshot::Receiver<()>> {
+    tab_of(&now(c), params.get("tab"))
+        .ok()
+        .and_then(|tab| c.pin_moving(&tab))
+}
+
 fn handoff(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
+    let Some(moved) = pin_moving(c, &params) else {
+        return hand_over(c, connection, params, done);
+    };
+    let weak = c.weak();
+    c.spawn(async move {
+        let mut limit = crate::counted::sleep_under("handoff pin move", PIN_MOVE_LIMIT);
+        let mut next = Some(moved);
+        while let Some(moved) = next.take() {
+            if let futures::future::Either::Right(_) =
+                futures::future::select(moved, &mut limit).await
+            {
+                break;
+            }
+            next = weak.upgrade().and_then(|c| pin_moving(&c, &params));
+        }
+        if let Some(c) = weak.upgrade() {
+            hand_over(&c, connection, params, done);
+        }
+    });
+}
+
+fn hand_over(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
     let state = now(c);
     let tab = match tab_of(&state, params.get("tab")) {
         Ok(tab) => tab,

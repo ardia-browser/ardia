@@ -576,3 +576,93 @@ fn a_solved_turnstile_wrapper_and_its_iframe_are_one_widget() {
         assert_eq!(found.frame.as_deref(), Some(open.as_str()));
     }
 }
+
+fn geetest_widget(y: i64, marker: Option<&str>) -> Value {
+    let inner = match marker {
+        Some(class) => vec![el(
+            "div",
+            json!({ "class": class }),
+            [30, y + 10, 200, 40],
+            vec![],
+        )],
+        None => vec![],
+    };
+    el(
+        "div",
+        json!({ "class": "geetest_holder" }),
+        [20, y, 300, 60],
+        inner,
+    )
+}
+
+#[test]
+fn a_geetest_success_marker_solves_only_its_own_widget() {
+    for marker in ["geetest_success", "geetest_lock_success"] {
+        let lone = detect(vec![page(vec![geetest_widget(100, Some(marker))])]);
+        assert_eq!(
+            verdict(&lone),
+            (Some("geetest"), Some("slider"), Some("solved")),
+            "{marker} on a lone widget"
+        );
+        for nodes in [
+            vec![geetest_widget(100, Some(marker)), geetest_widget(300, None)],
+            vec![geetest_widget(100, None), geetest_widget(300, Some(marker))],
+        ] {
+            let found = detect(vec![page(nodes)]);
+            assert_eq!(
+                verdict(&found),
+                (Some("geetest"), Some("slider"), Some("open")),
+                "{marker} in one widget leaves its open sibling open"
+            );
+        }
+        let both = detect(vec![page(vec![
+            geetest_widget(100, Some(marker)),
+            geetest_widget(300, Some(marker)),
+        ])]);
+        assert_eq!(
+            verdict(&both),
+            (Some("geetest"), Some("slider"), Some("solved")),
+            "{marker} in every widget"
+        );
+    }
+    let stray = detect(vec![page(vec![
+        geetest_widget(100, None),
+        geetest_widget(300, None),
+        el(
+            "div",
+            json!({ "class": "geetest_success" }),
+            [20, 500, 200, 40],
+            vec![],
+        ),
+    ])]);
+    assert_eq!(
+        verdict(&stray),
+        (Some("geetest"), Some("slider"), Some("open")),
+        "a marker outside both widgets solves neither"
+    );
+    let interstitial = detect(vec![page(vec![
+        el(
+            "div",
+            json!({ "id": "challenge-stage" }),
+            [340, 200, 600, 80],
+            vec![],
+        ),
+        el(
+            "form",
+            json!({ "id": "challenge-form" }),
+            [340, 300, 600, 40],
+            vec![],
+        ),
+        el(
+            "span",
+            json!({ "id": "challenge-success-text" }),
+            [340, 360, 300, 24],
+            vec![],
+        ),
+    ])]);
+    assert_eq!(
+        verdict(&interstitial),
+        (Some("cloudflare"), Some("interstitial"), Some("solved")),
+        "an interstitial's success text speaks for the whole page"
+    );
+}

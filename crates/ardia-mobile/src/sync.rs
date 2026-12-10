@@ -18,6 +18,7 @@ use crate::core::{Inner, checked_dir};
 use crate::error::{CoreError, CoreResult, InvalidReason, SyncCode};
 use crate::events::CoreEvent;
 use crate::omnibox::CustomEngine;
+use crate::worker::Lane;
 
 const LONGEST_SYNC_TEXT: usize = 8 * 1024;
 const LONGEST_ASIDE_REASON: usize = 32;
@@ -294,6 +295,24 @@ pub enum CachedSyncView {
     Unreadable,
 }
 
+impl From<CachedSnapshot> for CachedSyncView {
+    fn from(cached: CachedSnapshot) -> Self {
+        match cached {
+            CachedSnapshot::Missing => Self::Missing,
+            CachedSnapshot::Read(snapshot) => Self::Read {
+                snapshot: (*snapshot).into(),
+            },
+            CachedSnapshot::Unreadable => Self::Unreadable,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct SyncStarted {
+    pub session: Arc<SyncSession>,
+    pub cached: CachedSyncView,
+}
+
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct SyncCycle {
     pub status: ChainStatus,
@@ -407,46 +426,67 @@ fn checked_reason(reason: &str) -> CoreResult<()> {
 #[derive(uniffi::Object)]
 pub struct SyncSession {
     inner: Arc<Inner>,
+    lane: Lane,
     engine: Arc<Mutex<SyncEngine>>,
     cancel: ardia_mobile_sync::CancelToken,
     device_id: String,
 }
 
 impl SyncSession {
-    pub(crate) fn start(
+    pub(crate) async fn start(
         inner: Arc<Inner>,
         start: SyncStart,
         folder: Arc<dyn SyncFolder>,
         store: Arc<dyn LocalStore>,
-    ) -> CoreResult<Arc<Self>> {
-        let entropy = Zeroizing::new(start.entropy);
+    ) -> CoreResult<SyncStarted> {
+        let SyncStart {
+            device_id,
+            entropy,
+            folder_identity,
+            chain_seen,
+        } = start;
+        let entropy = Zeroizing::new(entropy);
         checked_entropy(&entropy)?;
-        checked_text(&start.device_id, "device id")?;
-        checked_text(&start.folder_identity, "folder identity")?;
+        checked_text(&device_id, "device id")?;
+        checked_text(&folder_identity, "folder identity")?;
         let options = EngineOptions {
-            chain_seen: start.chain_seen,
+            chain_seen,
             ..EngineOptions::default()
         };
-        let engine = SyncEngine::new(
-            &start.device_id,
-            &entropy,
-            Arc::new(FolderBridge(folder)),
-            &start.folder_identity,
-            Arc::new(StoreBridge(store)),
-            options,
-        )?;
+        let opening_device = device_id.clone();
+        let (engine, cached) = inner
+            .worker
+            .run(move || {
+                let engine = SyncEngine::new(
+                    &opening_device,
+                    &entropy,
+                    Arc::new(FolderBridge(folder)),
+                    &folder_identity,
+                    Arc::new(StoreBridge(store)),
+                    options,
+                )?;
+                let cached = engine.cached_snapshot();
+                Ok((engine, cached))
+            })
+            .await?;
         let cancel = engine.cancel_token();
         let engine = Arc::new(Mutex::new(engine));
         inner.desk.attach(&engine);
-        if let CachedSnapshot::Read(snapshot) = engine.lock().cached_snapshot() {
+        if let CachedSnapshot::Read(snapshot) = &cached {
             inner.spaces.learn(&snapshot.view, &inner.hub);
         }
-        Ok(Arc::new(Self {
+        let lane = Lane::new("ardia-sync")?;
+        let session = Arc::new(Self {
             inner,
+            lane,
             engine,
             cancel,
-            device_id: start.device_id,
-        }))
+            device_id,
+        });
+        Ok(SyncStarted {
+            session,
+            cached: cached.into(),
+        })
     }
 
     async fn with_engine<T, F>(&self, work: F) -> CoreResult<T>
@@ -455,10 +495,7 @@ impl SyncSession {
         F: FnOnce(&mut SyncEngine) -> CoreResult<T> + Send + 'static,
     {
         let engine = Arc::clone(&self.engine);
-        self.inner
-            .worker
-            .run(move || work(&mut engine.lock()))
-            .await
+        self.lane.run(move || work(&mut engine.lock())).await
     }
 
     fn announce(&self, outcome: &CycleOutcome) {
@@ -533,16 +570,8 @@ impl SyncSession {
     }
 
     pub async fn cached_snapshot(&self) -> CoreResult<CachedSyncView> {
-        self.with_engine(|engine| {
-            Ok(match engine.cached_snapshot() {
-                CachedSnapshot::Missing => CachedSyncView::Missing,
-                CachedSnapshot::Read(snapshot) => CachedSyncView::Read {
-                    snapshot: (*snapshot).into(),
-                },
-                CachedSnapshot::Unreadable => CachedSyncView::Unreadable,
-            })
-        })
-        .await
+        self.with_engine(|engine| Ok(engine.cached_snapshot().into()))
+            .await
     }
 
     pub async fn send(

@@ -1,4 +1,6 @@
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
+use std::sync::mpsc;
 
 use parking_lot::Mutex;
 use tokio::runtime::{Builder, Handle, Runtime};
@@ -89,5 +91,94 @@ impl Worker {
 impl Drop for Worker {
     fn drop(&mut self) {
         self.shut_down();
+    }
+}
+
+type Job = Box<dyn FnOnce() + Send>;
+
+pub(crate) struct Lane {
+    jobs: mpsc::Sender<Job>,
+}
+
+impl Lane {
+    pub(crate) fn new(name: &str) -> CoreResult<Self> {
+        let (jobs, queue) = mpsc::channel::<Job>();
+        std::thread::Builder::new()
+            .name(name.to_owned())
+            .spawn(move || {
+                while let Ok(job) = queue.recv() {
+                    let _ = catch_unwind(AssertUnwindSafe(job));
+                }
+            })
+            .map_err(|_| CoreError::internal("lane.start"))?;
+        Ok(Self { jobs })
+    }
+
+    pub(crate) async fn run<T, F>(&self, work: F) -> CoreResult<T>
+    where
+        T: Send + 'static,
+        F: FnOnce() -> CoreResult<T> + Send + 'static,
+    {
+        let (reply, answer) = oneshot::channel();
+        let job: Job = Box::new(move || {
+            if reply.is_closed() {
+                return;
+            }
+            let _ = reply.send(work());
+        });
+        self.jobs.send(job).map_err(|_| CoreError::Closed)?;
+        answer.await.map_err(|_| CoreError::internal("lane.lost"))?
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use super::*;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_abandoned_lane_call_never_runs_and_frees_the_lane() {
+        let lane = Arc::new(Lane::new("lane-test").unwrap());
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let holding = {
+            let lane = Arc::clone(&lane);
+            tokio::spawn(async move {
+                lane.run(move || {
+                    entered_tx.send(()).unwrap();
+                    release_rx.recv().unwrap();
+                    Ok(())
+                })
+                .await
+            })
+        };
+        tokio::task::spawn_blocking(move || entered_rx.recv().unwrap())
+            .await
+            .unwrap();
+        let ran = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&ran);
+        let mut abandoned = Box::pin(lane.run(move || {
+            flag.store(true, Ordering::SeqCst);
+            Ok(())
+        }));
+        tokio::select! {
+            biased;
+            _ = abandoned.as_mut() => panic!("the lane is held"),
+            () = std::future::ready(()) => {}
+        }
+        drop(abandoned);
+        release_tx.send(()).unwrap();
+        holding.await.unwrap().unwrap();
+        assert_eq!(lane.run(|| Ok(7)).await, Ok(7));
+        assert!(!ran.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_panicking_lane_call_fails_alone() {
+        let lane = Lane::new("lane-test").unwrap();
+        let failed: CoreResult<()> = lane.run(|| panic!("boom")).await;
+        assert_eq!(failed, Err(CoreError::internal("lane.lost")));
+        assert_eq!(lane.run(|| Ok(1)).await, Ok(1));
     }
 }

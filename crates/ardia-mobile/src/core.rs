@@ -19,7 +19,7 @@ use crate::events::{CoreEvent, EventHub, EventStream};
 use crate::library::SpaceBook;
 use crate::logging::{LogLevel, log};
 use crate::omnibox::{Omnibox, OmniboxState};
-use crate::sync::{LocalStore, SyncFolder, SyncSession, SyncStart};
+use crate::sync::{LocalStore, SyncFolder, SyncSession, SyncStart, SyncStarted};
 use crate::worker::Worker;
 
 const LONGEST_PATH: usize = 1024;
@@ -264,13 +264,13 @@ impl Core {
         })
     }
 
-    pub fn start_sync(
+    pub async fn start_sync(
         &self,
         start: SyncStart,
         folder: Arc<dyn SyncFolder>,
         store: Arc<dyn LocalStore>,
-    ) -> CoreResult<Arc<SyncSession>> {
-        SyncSession::start(Arc::clone(&self.inner), start, folder, store)
+    ) -> CoreResult<SyncStarted> {
+        SyncSession::start(Arc::clone(&self.inner), start, folder, store).await
     }
 
     #[must_use]

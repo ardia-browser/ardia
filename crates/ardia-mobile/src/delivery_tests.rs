@@ -52,7 +52,7 @@ impl Rig {
         self.dir.path().join("Group")
     }
 
-    fn start(&self) -> Arc<SyncSession> {
+    async fn start(&self) -> Arc<SyncSession> {
         self.core
             .start_sync(
                 SyncStart {
@@ -64,11 +64,13 @@ impl Rig {
                 Arc::clone(&self.folder),
                 self.store.clone(),
             )
+            .await
             .unwrap()
+            .session
     }
 
     pub(crate) async fn paired(&self) -> (Arc<SyncSession>, String) {
-        let session = self.start();
+        let session = self.start().await;
         let cycle = session.cycle(phone_browsing(), false, None).await.unwrap();
         let profile = cycle.snapshot.unwrap().view.profiles[0].sync_id.clone();
         (session, profile)
@@ -215,7 +217,7 @@ async fn sends_wait_without_a_session_and_go_out_once_a_session_starts() {
         ]
     );
 
-    let session = rig.start();
+    let session = rig.start().await;
     let before_view = rig.core.ingest_outbox().await.unwrap();
     assert_eq!((before_view.waiting, before_view.delivered), (2, 0));
     assert_eq!(rig.queued(), 2);

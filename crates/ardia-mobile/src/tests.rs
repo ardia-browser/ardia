@@ -331,6 +331,7 @@ pub(crate) fn path_text(path: &Path) -> String {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[expect(clippy::too_many_lines, reason = "one session's whole life in order")]
 async fn a_phone_session_joins_the_mac_folder_and_announces_the_view() {
     let dir = tempfile::tempdir().unwrap();
     let shared = dir.path().join("Shared");
@@ -365,9 +366,12 @@ async fn a_phone_session_joins_the_mac_folder_and_announces_the_view() {
         folder_identity: "file:///shared/".to_owned(),
         chain_seen: false,
     };
-    let session = core
+    let started = core
         .start_sync(start.clone(), Arc::clone(&folder), Arc::clone(&store))
+        .await
         .unwrap();
+    assert_eq!(started.cached, CachedSyncView::Missing);
+    let session = started.session;
     let cycle = session.cycle(phone_browsing(), false, None).await.unwrap();
     assert_eq!(cycle.status, ardia_mobile_sync::ChainStatus::Ok);
     assert!(cycle.chain_seen);
@@ -389,7 +393,9 @@ async fn a_phone_session_joins_the_mac_folder_and_announces_the_view() {
         CachedSyncView::Read { .. }
     ));
 
-    let twin = core.start_sync(start.clone(), Arc::clone(&folder), Arc::clone(&store));
+    let twin = core
+        .start_sync(start.clone(), Arc::clone(&folder), Arc::clone(&store))
+        .await;
     assert!(matches!(
         twin.err(),
         Some(CoreError::Sync {
@@ -407,7 +413,25 @@ async fn a_phone_session_joins_the_mac_folder_and_announces_the_view() {
             code: SyncCode::Retired
         })
     ));
-    let again = core.start_sync(start, folder, store).unwrap();
+    let reads = Arc::new(CountingStore {
+        inner: store,
+        snapshot_reads: std::sync::atomic::AtomicUsize::new(0),
+    });
+    let again = core
+        .start_sync(start, folder, Arc::clone(&reads) as Arc<dyn LocalStore>)
+        .await
+        .unwrap();
+    assert!(
+        matches!(again.cached, CachedSyncView::Read { .. }),
+        "a restart hands back the view the last cycle saved"
+    );
+    assert_eq!(
+        reads
+            .snapshot_reads
+            .load(std::sync::atomic::Ordering::SeqCst),
+        1
+    );
+    let again = again.session;
     let resumed = again.cycle(phone_browsing(), false, None).await.unwrap();
     assert_eq!(resumed.status, ardia_mobile_sync::ChainStatus::Ok);
     again.retire().await.unwrap();
@@ -559,6 +583,41 @@ async fn content_rules_come_back_as_named_versioned_chunks() {
     core.close().await.unwrap();
 }
 
+struct CountingStore {
+    inner: Arc<dyn LocalStore>,
+    snapshot_reads: std::sync::atomic::AtomicUsize,
+}
+
+impl LocalStore for CountingStore {
+    fn read(&self, file: ardia_mobile_sync::LocalFile) -> Result<Option<Vec<u8>>, LocalStoreError> {
+        if file == ardia_mobile_sync::LocalFile::Snapshot {
+            self.snapshot_reads
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        self.inner.read(file)
+    }
+
+    fn write(
+        &self,
+        file: ardia_mobile_sync::LocalFile,
+        bytes: Vec<u8>,
+    ) -> Result<(), LocalStoreError> {
+        self.inner.write(file, bytes)
+    }
+
+    fn remove(&self, file: ardia_mobile_sync::LocalFile) -> Result<(), LocalStoreError> {
+        self.inner.remove(file)
+    }
+
+    fn set_aside(
+        &self,
+        file: ardia_mobile_sync::LocalFile,
+        reason: String,
+    ) -> Result<(), LocalStoreError> {
+        self.inner.set_aside(file, reason)
+    }
+}
+
 struct GatedFolder {
     inner: Arc<dyn SyncFolder>,
     entered: Mutex<Option<std::sync::mpsc::Sender<()>>>,
@@ -627,7 +686,7 @@ async fn a_cancel_that_lands_while_a_cycle_waits_its_turn_stops_that_cycle() {
         folder_identity: "file:///shared/".to_owned(),
         chain_seen: false,
     };
-    let session = core.start_sync(start, folder, store).unwrap();
+    let session = core.start_sync(start, folder, store).await.unwrap().session;
     let running = {
         let session = Arc::clone(&session);
         tokio::spawn(async move { session.cycle(phone_browsing(), false, None).await })
@@ -652,6 +711,64 @@ async fn a_cancel_that_lands_while_a_cycle_waits_its_turn_stops_that_cycle() {
     assert_eq!(queued.await, Err(CoreError::Cancelled));
     let later = session.cycle(phone_browsing(), false, None).await.unwrap();
     assert_eq!(later.status, ardia_mobile_sync::ChainStatus::Ok);
+    session.retire().await.unwrap();
+    core.close().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sync_calls_waiting_on_a_long_cycle_never_starve_the_rest_of_the_core() {
+    let dir = tempfile::tempdir().unwrap();
+    let shared = dir.path().join("Shared");
+    let local = dir.path().join("Local");
+    for d in [&shared, &local] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let entropy = sync_entropy(12);
+    mac_folder(&shared, &entropy);
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let folder: Arc<dyn SyncFolder> = Arc::new(GatedFolder {
+        inner: sync_folder_at(path_text(&shared)).unwrap(),
+        entered: Mutex::new(Some(entered_tx)),
+        release: Mutex::new(Some(release_rx)),
+    });
+    let device = "starvephoneaaaaaaaaaaaaaa".to_owned();
+    let store = sync_store_at(path_text(&local)).unwrap();
+    sync_prepare_fresh(Arc::clone(&store), device.clone(), Vec::new()).unwrap();
+    let core = Core::open(config(dir.path(), None)).await.unwrap();
+    let start = SyncStart {
+        device_id: device,
+        entropy,
+        folder_identity: "file:///shared/".to_owned(),
+        chain_seen: false,
+    };
+    let session = core.start_sync(start, folder, store).await.unwrap().session;
+    let running = {
+        let session = Arc::clone(&session);
+        tokio::spawn(async move { session.cycle(phone_browsing(), false, None).await })
+    };
+    tokio::task::spawn_blocking(move || entered_rx.recv().unwrap())
+        .await
+        .unwrap();
+    let mut waiting: Vec<_> = (0..6)
+        .map(|n| Box::pin(session.send_state(format!("key{n}"))))
+        .collect();
+    for call in &mut waiting {
+        tokio::select! {
+            biased;
+            _ = call.as_mut() => panic!("the engine is held by the cycle"),
+            () = std::future::ready(()) => {}
+        }
+    }
+    let history =
+        tokio::time::timeout(std::time::Duration::from_secs(10), core.history().clear()).await;
+    drop(waiting);
+    release_tx.send(()).unwrap();
+    assert!(
+        matches!(history, Ok(Ok(_))),
+        "history waited behind sync: {history:?}"
+    );
+    running.await.unwrap().unwrap();
     session.retire().await.unwrap();
     core.close().await.unwrap();
 }

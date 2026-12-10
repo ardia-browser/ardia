@@ -70,9 +70,15 @@ public final class SyncClient: Sendable {
     }
 }
 
+public struct StartedSync: Sendable {
+    public let client: SyncClient
+    public let cached: CachedSyncView
+}
+
 extension CoreClient {
-    public func startSync(_ start: SyncStart, folder: any SyncFolder, store: any LocalStore) throws(CoreError) -> SyncClient {
-        let session = try coreCall { try core.startSync(start: start, folder: folder, store: store) }
-        return SyncClient(session: session)
+    public func startSync(_ start: SyncStart, folder: any SyncFolder, store: any LocalStore) async throws(CoreError) -> StartedSync {
+        let core = core
+        let started = try await coreCall { try await core.startSync(start: start, folder: folder, store: store) }
+        return StartedSync(client: SyncClient(session: started.session), cached: started.cached)
     }
 }

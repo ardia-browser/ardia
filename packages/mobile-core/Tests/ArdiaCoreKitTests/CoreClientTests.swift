@@ -154,11 +154,13 @@ struct SyncTests {
         #expect(syncCheckFolder(entropy: entropy, folder: folder) == .noSyncData)
         let device = try syncNewDeviceId()
         try syncPrepareFresh(store: store, deviceId: device, ghosts: [])
-        let sync = try client.startSync(
+        let started = try await client.startSync(
             SyncStart(deviceId: device, entropy: entropy, folderIdentity: "file:///shared/", chainSeen: false),
             folder: folder,
             store: store
         )
+        #expect(started.cached == .missing)
+        let sync = started.client
         let cycle = try await sync.cycle(LocalBrowsing(deviceName: "iPhone", tabs: nil, visits: nil, fetchedDue: []))
         #expect(cycle.status != .ok)
         #expect(cycle.received.isEmpty)

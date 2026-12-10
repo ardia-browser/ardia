@@ -129,13 +129,6 @@ public enum ShareInput {
 
   static func sanitizedTitle(_ title: String) -> String {
     guard title.utf8.count <= textLimit else { return "" }
-    if var url = URLComponents(string: title.trimmingCharacters(in: .whitespacesAndNewlines)),
-      url.host != nil, url.user != nil || url.password != nil
-    {
-      url.user = nil
-      url.password = nil
-      return SharedLink.title(url.string ?? "")
-    }
     let pattern = #"([a-zA-Z][a-zA-Z0-9+.-]*://)[^\s/?#<>"\p{Cc}]+@"#
     return SharedLink.title(title.replacingOccurrences(of: pattern, with: "$1", options: .regularExpression))
   }
@@ -165,7 +158,7 @@ public enum ShareInput {
     return await withCheckedContinuation { continuation in
       gather.start(continuation)
       for (index, provider) in providers.enumerated() {
-        loadOne(provider) { gather.put($0, at: index) }
+        loadOne(provider, provisional: { gather.put($0, at: index, finished: false) }) { gather.put($0, at: index) }
       }
       Task {
         try? await Task.sleep(for: deadline)
@@ -174,25 +167,33 @@ public enum ShareInput {
     }
   }
 
-  static func loadOne(_ provider: NSItemProvider, done: @escaping @Sendable (Loaded?) -> Void) {
+  static func loadOne(_ provider: NSItemProvider, provisional: @escaping @Sendable (Loaded) -> Void, done: @escaping @Sendable (Loaded?) -> Void) {
     nonisolated(unsafe) let provider = provider
-    let loadURL: @Sendable () -> Void = {
-      guard provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) else { return done(nil) }
-      _ = provider.loadObject(ofClass: URL.self) { url, error in
-        done(error == nil ? url.map(Loaded.url) : nil)
-      }
-    }
-    let loadText: @Sendable () -> Void = {
-      guard provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) else { return loadURL() }
+    let loadText: @Sendable (URL?) -> Void = { url in
+      let preferred = url.map(Loaded.url)
+      guard provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) else { return done(preferred) }
       _ = provider.loadObject(ofClass: String.self) { text, error in
-        if error == nil, let loaded = text.flatMap(Self.text(from:)) { done(loaded) }
-        else { loadURL() }
+        guard error == nil, let text, let loaded = Self.text(from: text) else { return done(preferred) }
+        if let url, URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)) != url { return done(preferred) }
+        done(loaded)
       }
     }
-    guard provider.hasItemConformingToTypeIdentifier(UTType.propertyList.identifier) else { return loadText() }
+    let loadURL: @Sendable () -> Void = {
+      guard provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) else { return loadText(nil) }
+      _ = provider.loadObject(ofClass: URL.self) { url, error in
+        guard error == nil, let url else { return loadText(nil) }
+        let raw = url.absoluteString
+        guard raw.utf8.count <= SharedLink.urlLimit,
+          raw.removingPercentEncoding?.contains(where: \.isWhitespace) == true
+        else { return done(.url(url)) }
+        provisional(.url(url))
+        loadText(url)
+      }
+    }
+    guard provider.hasItemConformingToTypeIdentifier(UTType.propertyList.identifier) else { return loadURL() }
     provider.loadItem(forTypeIdentifier: UTType.propertyList.identifier, options: nil) { item, error in
       if error == nil, let page = page(from: item) { done(page) }
-      else { loadText() }
+      else { loadURL() }
     }
   }
 
@@ -227,10 +228,11 @@ public enum ShareInput {
       state.withLock { $0.continuation = continuation }
     }
 
-    func put(_ loaded: Loaded?, at index: Int) {
+    func put(_ loaded: Loaded?, at index: Int, finished: Bool = true) {
       let finished: (CheckedContinuation<[Loaded], Never>, [Loaded])? = state.withLock { state in
         guard state.continuation != nil, state.slots.indices.contains(index) else { return nil }
         state.slots[index] = loaded
+        guard finished else { return nil }
         state.remaining -= 1
         guard state.remaining == 0, let continuation = state.continuation else { return nil }
         state.continuation = nil

@@ -60,11 +60,12 @@ async function run(link: IncomingLink, expired: () => boolean = () => false) {
       holdLink(link);
       return;
     case "openUrl":
+      if (action.origin === "share") countPublicUsage("share_opens_ingested");
       if (action.fromAnotherApp) openPageFromAnotherApp(action.url, action.origin);
       else openPage(action.url, action.origin);
       return;
     case "addTab":
-      addTabFromShare({ key: action.key, url: action.url, title: action.title, profileSyncId: action.space });
+      if (addTabFromShare({ key: action.key, url: action.url, title: action.title, profileSyncId: action.space })) countPublicUsage("share_adds_ingested");
       return;
     case "searchNow":
       searchFor(action.query);

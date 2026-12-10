@@ -15,7 +15,7 @@ public enum ShareOpenHandoff {
     let saved = store?.enqueue(item) == true
     let key = store.flatMap { SystemLinkKey.stored(in: $0.directory) }
     if saved && key == nil { return done(.queued) }
-    open(link(to: url, key: key)) { succeeded in
+    open(link(to: url, id: item.id, key: key)) { succeeded in
       if succeeded {
         if saved { store?.removeFromInbox(item.id) }
         done(.opened)
@@ -25,16 +25,23 @@ public enum ShareOpenHandoff {
     }
   }
 
-  static func link(to url: URL, key: String?) -> URL {
+  static func link(to url: URL, id: UUID, key: String?) -> URL {
     let link = SystemLink.open(url).url
     guard let key, var components = URLComponents(url: link, resolvingAgainstBaseURL: false) else { return link }
-    components.queryItems = (components.queryItems ?? []) + [URLQueryItem(name: "share", value: "1")]
+    components.queryItems = (components.queryItems ?? []) + [
+      URLQueryItem(name: "share", value: "1"),
+      URLQueryItem(name: "id", value: id.uuidString),
+    ]
     return SystemLinkKey.sign(components.url ?? link, with: key)
   }
 
-  public nonisolated static func isShareOpen(_ url: URL) -> Bool {
-    guard case .open? = SystemLink(url) else { return false }
-    return URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.contains(URLQueryItem(name: "share", value: "1")) == true
+  public nonisolated static func requestID(_ url: URL) -> UUID? {
+    guard case .open? = SystemLink(url),
+      let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+      items.contains(URLQueryItem(name: "share", value: "1")),
+      let id = items.first(where: { $0.name == "id" })?.value
+    else { return nil }
+    return UUID(uuidString: id)
   }
 }
 

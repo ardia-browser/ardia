@@ -13,7 +13,7 @@ export type StoreFiles = {
 
 export type StoreHealth = "durable" | "recovered" | "newer" | "unreadable";
 
-export type OpenedStore = { db: SqlDatabase; health: StoreHealth; migrated?: boolean; quarantined?: boolean };
+export type OpenedStore = { db: SqlDatabase; durable: boolean; health: StoreHealth; migrated?: boolean; quarantined?: boolean };
 
 const CORRUPT = /file is not a database|database disk image is malformed|SQLITE_(CORRUPT|NOTADB)/i;
 
@@ -83,7 +83,7 @@ function inMemory(files: StoreFiles, health: StoreHealth, saved?: SqlDatabase): 
   const db = files.openMemory();
   migrate(db);
   if (saved) carryForward(saved, db);
-  return { db, health };
+  return { db, durable: false, health };
 }
 
 function refuseNewer(files: StoreFiles, saved: ClosableDatabase): OpenedStore {
@@ -97,8 +97,8 @@ function refuseNewer(files: StoreFiles, saved: ClosableDatabase): OpenedStore {
 export function openStore(files: StoreFiles, now: () => number = Date.now): OpenedStore {
   const first = probe(files);
   if ("db" in first) {
-    if (files.recoveryPending?.()) return { db: first.db, health: "recovered", quarantined: true, migrated: first.migrated };
-    return { db: first.db, health: "durable", migrated: first.migrated };
+    if (files.recoveryPending?.()) return { db: first.db, durable: true, health: "recovered", quarantined: true, migrated: first.migrated };
+    return { db: first.db, durable: true, health: "durable", migrated: first.migrated };
   }
   if ("newer" in first) return refuseNewer(files, first.newer);
   if (!isCorruption(first.failure)) return inMemory(files, "unreadable");
@@ -110,7 +110,7 @@ export function openStore(files: StoreFiles, now: () => number = Date.now): Open
   }
   if (!setAside) return inMemory(files, "unreadable");
   const second = probe(files);
-  if ("db" in second) return { db: second.db, health: "recovered", quarantined: true };
+  if ("db" in second) return { db: second.db, durable: true, health: "recovered", quarantined: true };
   if ("newer" in second) return { ...refuseNewer(files, second.newer), quarantined: true };
   return { ...inMemory(files, "unreadable"), quarantined: true };
 }

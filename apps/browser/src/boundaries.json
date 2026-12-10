@@ -3533,10 +3533,11 @@
       "id": "phone-share:extensionInput",
       "source": "phone-other-app",
       "detected": false,
-      "guard": "On iPhone, ShareInput reads at most 16 attachment providers off the main actor and stops waiting after 3 seconds. It drops text over 1 MiB and scans at most 64 KiB for links. Safari's preprocessing result supplies the URL and title. SharedLink.check allows only http(s) URLs with a host, strips credentials, and limits URLs to 32 KiB. ShareInput also strips URL credentials from titles before the 300-character cap. The sheet asks the user to pick one of at most 10 links, or offers search for plain text. Android looks for the first http(s) link in the first 16,384 UTF-16 units of EXTRA_TEXT. Both share sheets cut search text to 2,048 UTF-16 units before signing the handoff. iOS queues an inbox fallback for URL handoffs. Android can send a signed explicit ACTION_VIEW intent when the raw URL fits 32 KiB.",
+      "guard": "On iPhone, ShareInput reads at most 16 attachment providers off the main actor and stops waiting after 3 seconds. It drops text over 1 MiB and scans at most 64 KiB for links. Safari caps the URL at 8,192 UTF-16 units and the title at 2,048 before passing them to the extension. On each provider, ShareInput tries the Safari result, the URL, then plain text. SharedLink.check allows only http(s) URLs with a host, strips credentials, and limits URLs to 32 KiB. ShareInput also strips credentials from URL occurrences in titles, including URLs nested in a query, before the 300-character cap. The sheet asks the user to pick one of at most 10 links, or offers search for plain text. Android looks for the first http(s) link in the first 16,384 UTF-16 units of EXTRA_TEXT. Both share sheets cut search text to 2,048 UTF-16 units before signing the handoff. iOS queues an inbox fallback for URL handoffs. Android can send a signed explicit ACTION_VIEW intent when the raw URL fits 32 KiB.",
       "checks": [
         "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/ShareInput.swift#public static func resolve",
         "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/ShareInput.swift#static func load",
+        "apps/phone/scripts/share-page.test.mjs#Safari Share preprocessing caps page strings before passing them to the extension",
         "packages/phone/ios/ArdiaKit/Tests/ArdiaDesignTests/ShareSheetTests.swift#script, file and data links are refused by name",
         "packages/phone/ios/ArdiaKit/Tests/ArdiaDesignTests/ShareSheetTests.swift#a title containing a credentialed URL drops the username and password",
         "packages/phone/ios/ArdiaKit/Tests/ArdiaDesignTests/ShareSheetTests.swift#a provider that never answers can't hold the sheet past the deadline",
@@ -3561,9 +3562,11 @@
       "id": "phone-share:appGroupInbox",
       "source": "phone-app-group",
       "detected": false,
-      "guard": "An open item in the App Group inbox becomes an open link only when SharedLink accepts it. linkRules checks http(s), control characters and the 32 KiB limit again before opening it. phone-share:outbox describes how the store reads and retains queued items.",
+      "guard": "An open item in the App Group inbox becomes an open link only when SharedLink accepts it. The app matches it to a signed handoff by request UUID, which is covered by the signature. An add stays in the native inbox until the app acknowledges a durable SQLite write. linkRules checks http(s), control characters and the 32 KiB limit again before opening a link. phone-share:outbox describes how the store reads and retains queued items.",
       "checks": [
         "packages/phone/ios/PhoneSystem.swift#private func drainInbox",
+        "packages/phone/ios/ArdiaKit/Tests/ArdiaDesignTests/ShareSheetTests.swift#signed handoffs and the inbox deduplicate by request even when pages repeat",
+        "apps/phone/src/state/browse/deckUndo.test.ts#Share Add stays pending in the native inbox when SQLite falls back to memory",
         "apps/phone/src/state/links/linkRules.ts#isCleanUrl"
       ]
     },

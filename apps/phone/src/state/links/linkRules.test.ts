@@ -122,6 +122,15 @@ test("while onboarding is up a link waits, except the inbox, and only the last o
   assert.deepEqual(heldAfterOnboarding([]), []);
 });
 
+test("during onboarding a deliberate second Share Open of the first page replaces the intervening page", () => {
+  const first: IncomingLink = { kind: "open", url: "https://example.com/first", source: "share" };
+  const second: IncomingLink = { kind: "open", url: "https://example.com/second", source: "share" };
+  const latest = { ...first };
+  const held = heldAfterOnboarding([first, second, latest].reduce<IncomingLink[]>(queueHeldLink, []));
+  assert.equal(held.length, 1);
+  assert.equal(held[0], latest);
+});
+
 test("a link waiting at the end of onboarding is what shows, not the launch tray", () => {
   assert.equal(opensLaunchTray(true, []), true);
   assert.equal(opensLaunchTray(false, []), false);

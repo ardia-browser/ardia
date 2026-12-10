@@ -69,7 +69,7 @@ struct SystemStoreTests {
     let mac = SystemDevice(id: "mac", name: "Mac", kind: .mac)
     let send = SystemInboxItem(action: .send(to: mac), url: "https://old.example/", title: "Send", created: old)
     for item in [open, stale, send] { #expect(store.enqueue(item)) }
-    #expect(store.takeOpenInbox(now: now) == [open.url.flatMap(URL.init(string:))!])
+    #expect(store.takeOpenInbox(now: now) == [open])
     #expect(!store.contains(stale.id))
     #expect(store.pendingInbox() == [send])
   }

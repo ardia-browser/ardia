@@ -137,6 +137,11 @@ export const PHONE_WHATS_SENT: { title: string; items: SentItem[] }[] = [
         os: "ios",
       },
       {
+        text: "In the same daily counts, on iPhone, how many pages Ardia added through Add to iPhone or opened through Open in Ardia from the share sheet. Private browsing and demo sessions are excluded. Counts only, without addresses or titles",
+        fields: ["share_adds_ingested", "share_opens_ingested"],
+        os: "ios",
+      },
+      {
         text: "In the same daily counts: how often Undo restored tabs after Close All, and how often Undo moved a tab back to its previous space. Counts only, never which tabs or spaces, and never while browsing privately",
         fields: ["close_all_undone", "move_to_space_undone"],
       },

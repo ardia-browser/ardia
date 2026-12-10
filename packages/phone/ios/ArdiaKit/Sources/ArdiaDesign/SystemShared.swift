@@ -417,11 +417,11 @@ public struct SystemStore: Sendable {
     readInboxFile(inboxFile(id), read: { try Data(contentsOf: $0, options: .mappedIfSafe) })
   }
 
-  public func takeOpenInbox(now: Date = .now) -> [URL] {
+  public func takeOpenInbox(now: Date = .now) -> [SystemInboxItem] {
     pendingInbox().filter { $0.action == .open }.compactMap { item in
       removeFromInbox(item.id)
       guard !Self.isExpired(item, now: now) else { return nil }
-      return SharedLink.sendable(item.url)
+      return Self.validated(item)
     }
   }
 

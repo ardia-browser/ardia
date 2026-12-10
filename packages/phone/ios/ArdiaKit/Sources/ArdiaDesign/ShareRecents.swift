@@ -36,7 +36,7 @@ public struct ShareRecents: Codable, Equatable, Sendable {
     return Data(SHA256.hash(data: Data(input.utf8))).base64EncodedString()
   }
 
-  private static func isCurrent(_ at: Date, now: Date) -> Bool {
+  fileprivate static func isCurrent(_ at: Date, now: Date) -> Bool {
     at <= now && now.timeIntervalSince(at) < repeatWindow
   }
 
@@ -102,7 +102,13 @@ extension SystemStore {
       let key = ShareRecents.key(url: url, macId: device.id, spaceId: item.spaceId)
       let at = now()
       if recents.isRepeat(key, now: at) { return .duplicate }
-      guard enqueue(item) else { return .failed }
+      if pendingInbox().contains(where: { pending in
+        pending.device?.id == device.id && pending.spaceId == item.spaceId && pending.url == url.absoluteString
+          && ShareRecents.isCurrent(pending.created, now: at)
+      }) { return .duplicate }
+      var queued = item
+      queued.created = at
+      guard enqueue(queued) else { return .failed }
       let next = recents.noting(spaceId: item.spaceId, macId: device.id, key: key, at: at)
       if let data = try? next.encoded() {
         try? data.write(to: shareRecentsURL, options: [.atomic, Self.fileProtection])

@@ -23,6 +23,8 @@ import { nodeDatabase } from "../../../test/nodeDatabase.ts";
 import { createHistoryLog } from "../history/historyLog.ts";
 import { openStore, STORE_HEALTH_WORDS } from "../store/opening.ts";
 import { migrate } from "../store/schema.ts";
+import * as browserDatabase from "../store/browserDatabase.ts";
+import * as received from "../tabs/received.ts";
 
 function load<T>(relative: string, modules: Record<string, unknown>): T {
   const path = fileURLToPath(new URL(relative, import.meta.url));
@@ -59,7 +61,7 @@ function harness(os: "ios" | "android", browseModules: Record<string, unknown> =
     "../../lib/sharedWords": words,
     "../telemetry/telemetry": telemetry,
     "../toasts/store": { showToast: (card: ToastCard) => { toast = card; } },
-    "../store/database": { tabDatabase: () => database },
+    "../store/database": { tabDatabase: () => database, isDurableTabDatabase: () => true },
     "../store/browserDatabase": {
       commitTabChanges: (_db: unknown, change: { put: tabsState.TabsData["open"]; remove: string[] }) => {
         for (const tab of change.put) rows.set(tab.id, tab);
@@ -136,6 +138,84 @@ function harness(os: "ios" | "android", browseModules: Record<string, unknown> =
   };
   const visible = () => tabsState.deckOrder(tabs.currentTabs()).filter((tab) => tab.isPrivate === tabs.useTabs.getState().incognito).map((tab) => tab.id);
   return { tabs, browse, counts, search, undo, visible, rows, visits, waitForIdle: () => idle?.(), sendPageEvent: (event: PageEngineEvent) => onPageEvent?.(event) };
+}
+
+function shareAddHarness(t: { after(run: () => void): void }, fallback = false) {
+  const dir = mkdtempSync(join(tmpdir(), "ardia-share-add-"));
+  const file = join(dir, "browser.db");
+  const db = nodeDatabase(fallback ? ":memory:" : file);
+  t.after(() => {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const noop = () => undefined;
+  const database = load<typeof import("../store/database.ts")>("../store/database.ts", {
+    "./opening": { openStore },
+    "../../platform/database": {
+      openSqlDatabase: () => {
+        if (fallback) throw new Error("SQLITE_CANTOPEN");
+        return db;
+      },
+      openExistingSqlDatabase: () => null,
+      openMemoryDatabase: () => db,
+      SYNCED_COMMITS: "PRAGMA synchronous = FULL",
+    },
+    "../app/launchFlags": { isDemoSession: () => false, launchArguments: () => ({ isDemo: false }) },
+  });
+  const acknowledged: string[] = [];
+  let id = 0;
+  const tabs = load<typeof import("../tabs/store.ts")>("../tabs/store.ts", {
+    "./tabsState": tabsState,
+    "./received": received,
+    "../../lib/ids": { newUuid: () => `tab-${++id}` },
+    "../../platform/links": { acknowledgeShareAdd: (id: string) => acknowledged.push(id) },
+    "../../platform/lab": { labTrace: noop },
+    "../store/database": database,
+    "../store/browserDatabase": browserDatabase,
+    "./pictures": { forTheDatabase: (tab: unknown) => tab, forgetPictures: noop },
+    "./warmPictures": { forgetWarmPictures: noop },
+    "../pages/store": { endPages: noop, deletePageSnapshots: noop, snapshotsCommitted: noop, savePageState: async () => null },
+  });
+  const shared = { key: "request", url: "https://example.com/", title: "Example", profileSyncId: null };
+  return { tabs, database, acknowledged, shared, file };
+}
+
+test("Share Add stays pending in the native inbox when SQLite falls back to memory", (t) => {
+  const { tabs, database, acknowledged, shared } = shareAddHarness(t, true);
+  assert.equal(database.browserDatabaseStatus().health, "unreadable");
+  assert.ok(tabs.addTabFromShare(shared));
+  const afterInsert = acknowledged.splice(0);
+  assert.equal(tabs.addTabFromShare(shared), null);
+  assert.deepEqual({ afterInsert, afterReplay: acknowledged }, { afterInsert: [], afterReplay: [] });
+});
+
+for (const clearArchive of [false, true]) {
+  test(`Share Add is acknowledged only after a busy SQLite database commits ${clearArchive ? "Delete All Archived Tabs" : "the individual archive deletion"}`, (t) => {
+    const { tabs, database, acknowledged, shared, file } = shareAddHarness(t);
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const db = database.tabDatabase();
+    const blocker = nodeDatabase(file);
+    blocker.exec("BEGIN IMMEDIATE");
+    try {
+      const tab = tabs.addTabFromShare(shared);
+      assert.ok(tab);
+      tabs.closeTabById(tab.id);
+      if (clearArchive) tabs.clearArchivedTabs();
+      else assert.equal(tabs.deleteArchivedTabsById([tab.id]), 1);
+      assert.equal(tabs.tabWritesPending(), true);
+      assert.deepEqual(acknowledged, []);
+      assert.equal(tabs.addTabFromShare(shared), null);
+    } finally {
+      blocker.exec("ROLLBACK");
+      blocker.close();
+    }
+    assert.equal(tabs.flushTabWrites(), true);
+    assert.deepEqual(acknowledged, [shared.key]);
+    assert.equal(browserDatabase.readOpenTabs(db).length, 0);
+    assert.equal(browserDatabase.countArchivedTabs(db), 0);
+    assert.equal(tabs.flushTabWrites(), true);
+    assert.deepEqual(acknowledged, [shared.key]);
+  });
 }
 
 test("Close All Undo returns the manually restored front tab and persists every member's final rank", () => {

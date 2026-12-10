@@ -31,8 +31,9 @@ public final class PhoneSystemLinks {
     if let link = SystemLink(url) {
       let key = SystemLinkKey.shared
       let signed = SystemLinkKey.isSigned(url, by: key)
-      let source = signed ? (ShareOpenHandoff.isShareOpen(url) ? "share" : "extension") : "system"
-      deliver(Self.payload(link, source: source))
+      let shareOpenID = signed ? ShareOpenHandoff.requestID(url) : nil
+      let source = shareOpenID != nil ? "share" : (signed ? "extension" : "system")
+      deliver(Self.payload(link, source: source), shareOpenID: shareOpenID)
       return true
     }
     guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return false }
@@ -95,8 +96,9 @@ public final class PhoneSystemLinks {
 
   private func drainInbox() {
     guard let store = SystemStore.shared else { return }
-    for url in store.takeOpenInbox() {
-      deliver(["kind": "open", "url": url.absoluteString, "source": "share"])
+    for item in store.takeOpenInbox() {
+      guard let url = item.url else { continue }
+      deliver(["kind": "open", "url": url, "source": "share"], shareOpenID: item.id)
     }
     for item in store.pendingShareAdds() {
       guard let url = item.url else { continue }
@@ -107,9 +109,8 @@ public final class PhoneSystemLinks {
     }
   }
 
-  private func deliver(_ payload: [String: Any]) {
-    if payload["kind"] as? String == "open", let url = payload["url"] as? String,
-      !recentOpens.admit(url, source: payload["source"] as? String, now: .now) { return }
+  private func deliver(_ payload: [String: Any], shareOpenID: UUID? = nil) {
+    if let shareOpenID, !recentOpens.admit(shareOpenID, now: .now) { return }
     if PhoneTestBuild.flag("ArdiaLogSystemLinks"),
        let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]) {
       NSLog("ARDIA_SYSTEM_LINK %@", String(decoding: data, as: UTF8.self))

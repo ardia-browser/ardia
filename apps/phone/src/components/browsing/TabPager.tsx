@@ -5,7 +5,7 @@ import { Gesture } from "react-native-gesture-handler";
 import Animated, { cancelAnimation, runOnJS, runOnUI, useAnimatedProps, useAnimatedReaction, useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
 import { incomingPose, landedNear, outgoingPose, PAGER, pagerCommitDistance, resolvedOffset, snapTarget } from "../../lib/pagerPhysics";
 import { screenCornerRadius } from "../../state/app/displayCorner";
-import { haptics } from "../../state/app/haptics";
+import { haptic, prepareHaptic } from "../../state/app/haptics";
 import { usePageTone } from "../../state/browse/hooks";
 import { display } from "../../state/search/omnibox";
 import type { BrowserTab } from "../../state/tabs/tabModels";
@@ -272,7 +272,6 @@ export function useTabPager({ width, dragSpan = width, selectedId, left, right, 
       return;
     }
     traceSlice("swipe commit");
-    haptics.tabLanded();
     const onScreen = to === mountedPage.current;
     if (later) {
       carryHeldBarAction(() => onCommit(to, onScreen));
@@ -382,6 +381,7 @@ export function useTabPager({ width, dragSpan = width, selectedId, left, right, 
 
   const settleTo = (wanted: number, velocity: number) => {
     const target = (wanted > 0 && !hasLeft.value) || (wanted < 0 && !hasRight.value) ? 0 : wanted;
+    if (target !== 0) haptic("land");
     turn.value += 1;
     panning.value = 0;
     catching.value = 0;
@@ -420,6 +420,7 @@ export function useTabPager({ width, dragSpan = width, selectedId, left, right, 
     .activeOffsetX([-PAGER.minimumDistance, PAGER.minimumDistance])
     .failOffsetY([-PAGER.minimumDistance, PAGER.minimumDistance])
     .onBegin(() => {
+      prepareHaptic("land");
       runOnJS(beginSequence)();
     })
     .onFinalize(() => {
@@ -475,7 +476,10 @@ export function useTabPager({ width, dragSpan = width, selectedId, left, right, 
       const projected = at + velocity * PAGER.projectionTime;
       const candidate = projected > 0 ? latchedLeft.value : projected < 0 ? latchedRight.value : "";
       if (target === 0) runOnJS(logSwipe)("refused", lift, from, candidate, projected, swipeRefusal(candidate, projected, span.value, commitAt.value));
-      else runOnJS(logSwipe)("accepted", lift, from, target > 0 ? latchedLeft.value : latchedRight.value, projected, "accepted");
+      else {
+        haptic("land");
+        runOnJS(logSwipe)("accepted", lift, from, target > 0 ? latchedLeft.value : latchedRight.value, projected, "accepted");
+      }
       if (caught) settleCaught(target, velocity, lift);
       else settleFromCursor(target, velocity, lift);
     });

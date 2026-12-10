@@ -4,7 +4,6 @@ import Animated from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { BookmarkItem } from "../../platform/sync";
 import type { Point } from "../../lib/menuPlace";
-import { haptics } from "../../state/app/haptics";
 import { copyLink, menuOpenedHaptic, shareUrl } from "../../state/browse/tabMenus";
 import { bookmarkMatches, bookmarkSections } from "../../state/library/bookmarkSearch";
 import { historyDays, historyDayTitle, historyHost, type HistoryEntry } from "../../state/library/historyTimeline";
@@ -68,7 +67,6 @@ const linkItems = (url: string, title: string): MenuItem[] =>
     : [];
 
 function openRow(url: string, title: string) {
-  haptics.selection();
   openFromLibrary(url, title);
 }
 
@@ -130,7 +128,6 @@ export function LibraryView() {
       message: "The files are removed from this phone.",
       action: listSheetWords.deleteAll,
       run: () => {
-        haptics.warning();
         deleteAllDownloads();
       },
     };

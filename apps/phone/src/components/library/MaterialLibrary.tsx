@@ -6,7 +6,6 @@ import Animated, { runOnJS, useAnimatedStyle, useSharedValue } from "react-nativ
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { predictiveBack } from "@ardia/phone-native";
 import type { BookmarkItem } from "../../platform/sync";
-import { haptics } from "../../state/app/haptics";
 import { copyLink, menuOpenedHaptic } from "../../state/browse/tabMenus";
 import { bookmarkMatches, bookmarkSections } from "../../state/library/bookmarkSearch";
 import { historyDays, historyDayTitle, historyHost, type HistoryEntry } from "../../state/library/historyTimeline";
@@ -195,7 +194,6 @@ function MaterialLibraryView({ open, onGone }: { open: boolean; onGone: () => vo
   }, []);
   const askDeleteAll = useCallback(() => {
     const run = () => {
-      haptics.warning();
       deleteAllDownloads();
     };
     setConfirmation({ title: "Delete All Downloads?", message: "The files are removed from this phone.", action: listSheetWords.deleteAll, run });
@@ -432,7 +430,6 @@ function HistoryRow({ entry, showMenu, onDelete }: { entry: HistoryEntry; showMe
       label={`${entry.title || entry.url}, ${host}, ${time}, ${entry.source === "thisDevice" ? "This phone" : "Another device"}`}
       hint="Opens the page."
       onPress={() => {
-        haptics.selection();
         openFromLibrary(entry.url, entry.title);
       }}
       onLongPress={(event) => showMenu(items, event)}
@@ -509,7 +506,6 @@ function BookmarkRow({ item, showMenu }: { item: BookmarkItem; showMenu: ShowMen
       supporting={historyHost(url)}
       hint="Opens the page."
       onPress={() => {
-        haptics.selection();
         openFromLibrary(url, item.title);
       }}
       onLongPress={shareable(url) ? (event) => showMenu([{ label: actionWords.copyLink, icon: iconRoles.copyLink, onPress: () => copyLink(url) }], event) : undefined}

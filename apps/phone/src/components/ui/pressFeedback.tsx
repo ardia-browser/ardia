@@ -38,6 +38,7 @@ type TappableProps = {
   selected?: boolean;
   disabled?: boolean;
   busy?: boolean;
+  scales?: boolean;
   onPress: () => void;
   onLongPress?: () => void;
   onPressIn?: () => void;
@@ -47,9 +48,9 @@ type TappableProps = {
   children: ReactNode;
 };
 
-export function Tappable({ kind, label, hint, role = "button", selected, disabled = false, busy = false, onPress, onLongPress, onPressIn, hitSlop, style, testID, children }: TappableProps) {
+export function Tappable({ kind, label, hint, role = "button", selected, disabled = false, busy = false, scales = true, onPress, onLongPress, onPressIn, hitSlop, style, testID, children }: TappableProps) {
   const blocked = disabled || busy;
-  const pressStyle = usePressStyle(kind, { disabled, style });
+  const pressStyle = usePressStyle(kind, { disabled, scales, style });
   return (
     <Pressable
       testID={testID}

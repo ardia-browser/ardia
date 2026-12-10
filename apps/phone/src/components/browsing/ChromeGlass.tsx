@@ -1,29 +1,34 @@
-import { useEffect, useState, type ComponentProps, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { StyleSheet } from "react-native";
-import Animated, { Easing, runOnJS, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
+import Animated, { cancelAnimation, Easing, runOnJS, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
 import { usePreferences } from "../../state/settings/store";
 import { SystemGlass, systemGlassIsNative } from "../../platform/systemGlass";
-import { inkOnGlass } from "./barGlassRules";
+import { barGlassDarkOverride, barGlassTint, inkOnGlass } from "./barGlassRules";
 import { carriedFadeMs, carriedTravel, chromeUsesSystemGlass, systemGlassRadius } from "./chromeGlassRules";
 import { ChromeSurface, SurfaceInkProvider, useDesign, useTheme } from "../ui";
 import type { ChromeStyle } from "../../lib/appearance";
 
 export function useChromeSystemGlass(previewed?: ChromeStyle) {
-  return chromeUsesSystemGlass(systemGlassIsNative(), useDesign(), usePreferences((p) => p.interfaceStyle), previewed);
+  const design = useDesign();
+  const interfaceStyle = usePreferences((p) => p.interfaceStyle);
+  const clarity = usePreferences((p) => p.glassClarity);
+  return chromeUsesSystemGlass(systemGlassIsNative(), design, interfaceStyle, clarity, previewed);
 }
 
 type ShownEnd = (event: { nativeEvent: { shown: boolean } }) => void;
 
-export type ChromeGlassProps = Omit<ComponentProps<typeof ChromeSurface>, "glassTint"> & { tint?: string | null; nativeID?: string };
+export type ChromeGlassProps = Omit<ComponentProps<typeof ChromeSurface>, "glassTint"> & { tint?: string | null; nativeID?: string; followsPage?: boolean };
 
-export function ChromeGlass({ tint, nativeID, ...props }: ChromeGlassProps) {
+export function ChromeGlass({ tint, nativeID, followsPage = false, ...props }: ChromeGlassProps) {
   const theme = useTheme();
   const native = useChromeSystemGlass(props.surface);
+  const barMatchesPage = usePreferences((p) => p.barMatchesPage);
   const [glassDark, setGlassDark] = useState<boolean | null>(null);
-  if (!native) return <ChromeSurface {...props} glassTint={tint === null ? null : undefined} />;
+  if (!native) return <ChromeSurface {...props} glassTint={tint} />;
   const incognito = props.incognito ?? false;
+  const lockedDark = barGlassDarkOverride(incognito, followsPage && barMatchesPage, props.dark, theme.dark);
   const carries = props.carriesContent === true && props.shown !== undefined;
-  const ink = <SurfaceInkProvider dark={inkOnGlass(incognito, glassDark, theme.dark)}>{props.children}</SurfaceInkProvider>;
+  const ink = <SurfaceInkProvider dark={inkOnGlass(incognito, glassDark, props.dark ?? theme.dark, lockedDark)}>{props.children}</SurfaceInkProvider>;
   const glass = (
     <SystemGlass
       testID={props.testID}
@@ -32,7 +37,8 @@ export function ChromeGlass({ tint, nativeID, ...props }: ChromeGlassProps) {
       style={props.style}
       interactive={props.interactive ?? true}
       incognito={incognito}
-      tint={incognito ? undefined : (tint ?? undefined)}
+      dark={lockedDark}
+      tint={barGlassTint(incognito, tint)}
       radius={systemGlassRadius(props.shape, props.cornerRadius)}
       shown={props.shown ?? true}
       shownMs={props.shownMs ?? 0}
@@ -58,13 +64,27 @@ export function ChromeGlass({ tint, nativeID, ...props }: ChromeGlassProps) {
 function useShownProgress(shown: boolean, shownMs: number | undefined, fadesWithReduceMotion: boolean, onShownEnd?: ShownEnd) {
   const progress = useSharedValue(shown ? 1 : 0);
   const reduced = useReducedMotion();
+  const settled = useRef(onShownEnd);
+  settled.current = onShownEnd;
+  const previous = useRef(shown);
   useEffect(() => {
-    const ended = (finished?: boolean) => {
+    if (previous.current === shown) return;
+    previous.current = shown;
+    const duration = carriedFadeMs(shownMs, reduced, fadesWithReduceMotion);
+    const target = shown ? 1 : 0;
+    if (duration <= 0) {
+      cancelAnimation(progress);
+      progress.value = target;
+      settled.current?.({ nativeEvent: { shown } });
+      return;
+    }
+    const notify = () => settled.current?.({ nativeEvent: { shown } });
+    progress.value = withTiming(target, { duration, easing: shown ? Easing.out(Easing.quad) : Easing.in(Easing.quad) }, (finished) => {
       "worklet";
-      if (finished && onShownEnd) runOnJS(onShownEnd)({ nativeEvent: { shown } });
-    };
-    progress.value = withTiming(shown ? 1 : 0, { duration: carriedFadeMs(shownMs, reduced, fadesWithReduceMotion), easing: shown ? Easing.out(Easing.quad) : Easing.in(Easing.quad) }, ended);
-  }, [shown]);
+      if (finished) runOnJS(notify)();
+    });
+    return () => cancelAnimation(progress);
+  }, [shown, shownMs, reduced, fadesWithReduceMotion]);
   return progress;
 }
 

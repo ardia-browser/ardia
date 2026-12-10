@@ -63,6 +63,7 @@ export function IncognitoSwitch({ incognito, dark, onLongPress, screenReaderLong
       onPressIn={haptics.barPress}
       visual={diameter}
       dims="glyph"
+      scales={false}
     >
       <ChromeGlass testID="deckBarIncognito" shape="circle" cornerRadius={capsule(diameter)} incognito={incognito} dark={dark || incognito} shown={glassShown} shownMs={glassShownMs} underlay={underlay} style={[styles.centered, size]}>
         <FadingGlyphs testID="deckBarIncognitoGlyph" pointerEvents="none" fade={glyphFade} style={[styles.centered, size]}>
@@ -338,7 +339,7 @@ export function DeckBottomBar({ searchOpener, moreOpener, spacesOpener, shown, b
       {shown ? <FabricCatchUp motion={riseNow} testID="deckBarFabricCatchUp" /> : null}
       {shown && LIVE_KEYBOARD ? <LiveKeyboardTop into={keyboardTop} /> : null}
       <View ref={row} testID="deckBottomBar" onLayout={measure} pointerEvents="box-none" style={[styles.bar, { paddingLeft: span.left, paddingRight: span.right }]}>
-        <BarGlassGroup incognito={incognito} style={styles.group}>
+        <BarGlassGroup incognito={incognito} dark={dark} followsPage={false} style={styles.group}>
         {strip ? null : leading}
         {spacesSlot?.anchor === "start" ? switcher : null}
         {covers ? (

@@ -1,10 +1,12 @@
 import type { ChromeStyle, InterfaceStyleChoice } from "../../lib/appearance.ts";
 import type { Design } from "../../lib/design.ts";
+import { GLASS_CLARITY_STANDARD } from "../../state/settings/preferences.ts";
 import { barUsesSystemGlass } from "./barGlassRules.ts";
 
 export type ChromeGlassShape = "capsule" | "circle" | "rounded";
 
-export const chromeUsesSystemGlass = (native: boolean, design: Design, choice: InterfaceStyleChoice, previewed?: ChromeStyle) => barUsesSystemGlass(native, design, previewed ?? choice);
+export const chromeUsesSystemGlass = (native: boolean, design: Design, choice: InterfaceStyleChoice, clarity: number = GLASS_CLARITY_STANDARD, previewed?: ChromeStyle) =>
+  barUsesSystemGlass(native, design, previewed ?? choice, clarity);
 
 export const systemGlassRadius = (shape: ChromeGlassShape, cornerRadius: number) => (shape === "rounded" ? cornerRadius : undefined);
 

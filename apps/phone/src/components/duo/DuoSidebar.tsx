@@ -337,7 +337,7 @@ function SidebarTile({ tile, dark, onOpen }: { tile: PinnedTile; dark: boolean; 
   const label = remoteTitle(tile.title, tile.url);
   const incognito = useTabPrivate(useSelectedTab());
   const face = (onPress: () => void) => (
-    <Tappable kind="icon" label={label} hint={folder ? "Shows the folder’s tabs." : undefined} onPress={onPress} style={styles.tileSlot}>
+    <Tappable kind="icon" scales={false} label={label} hint={folder ? "Shows the folder’s tabs." : undefined} onPress={onPress} style={styles.tileSlot}>
       <ChromeGlass testID="duoSidebarTile" shape="rounded" cornerRadius={startLayout.tileRadius} incognito={incognito} dark={dark} style={styles.tile}>
         <View pointerEvents="none" style={folder ? styles.folderInk : null}>
           {folder ? <PlateInk>{(plate) => <Symbol name="folderFill" size={startLayout.tileIcon * startLayout.folderIconShare} color={legibleInk(plate.roles.formAccent, plate.dark)} />}</PlateInk> : <Favicon iconUrl={null} pageUrl={tile.url} size={startLayout.tileIcon} />}

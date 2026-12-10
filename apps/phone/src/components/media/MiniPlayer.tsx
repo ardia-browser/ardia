@@ -132,7 +132,7 @@ function MiniPlayerCard({ media, barDark, skipSeconds, plateWidth, fontScale, sh
       const ink = miniPlayerInk(plate.dark);
       return (
       <View testID="miniPlayerContent" style={styles.content}>
-        <PressInPlace grow label={MINI_PLAYER_WORDS.open(lines.title)} hint={MINI_PLAYER_WORDS.openHint} actions={spokenExtras.length ? spokenExtras : undefined} onPress={() => openMiniPlayerTab(media)} onPressIn={haptics.barPress} style={styles.lead}>
+        <PressInPlace grow scales={false} label={MINI_PLAYER_WORDS.open(lines.title)} hint={MINI_PLAYER_WORDS.openHint} actions={spokenExtras.length ? spokenExtras : undefined} onPress={() => openMiniPlayerTab(media)} onPressIn={haptics.barPress} style={styles.lead}>
           <Artwork media={media} faviconUrl={tab?.faviconUrl ?? null} pageUrl={tab?.url ?? null} fill={ink.edge} />
           <View style={styles.lines}>
             <Text testID="miniPlayerTitle" numberOfLines={1} maxFontSizeMultiplier={MINI_PLAYER.textScale} style={[font.subheadline, styles.title, { color: ink.foreground }]}>
@@ -173,7 +173,7 @@ function MiniPlayerBeside({ media, barDark, shows }: { media: PlayingMedia; barD
       const ink = miniPlayerInk(plate.dark);
       return (
       <View style={styles.besideRow}>
-      <PressInPlace label={MINI_PLAYER_WORDS.open(lines.title)} hint={MINI_PLAYER_WORDS.openHint} onPress={() => openMiniPlayerTab(media)} onPressIn={haptics.barPress} style={styles.besideLead}>
+      <PressInPlace scales={false} label={MINI_PLAYER_WORDS.open(lines.title)} hint={MINI_PLAYER_WORDS.openHint} onPress={() => openMiniPlayerTab(media)} onPressIn={haptics.barPress} style={styles.besideLead}>
         <Artwork media={media} faviconUrl={tab?.faviconUrl ?? null} pageUrl={tab?.url ?? null} fill={ink.edge} size={MINI_PLAYER_BESIDE.art} corners={BESIDE_ART_CORNERS} />
       </PressInPlace>
       <ControlButton testID="miniPlayerBesidePlayPause" label={playing ? MINI_PLAYER_WORDS.pause : MINI_PLAYER_WORDS.play} glyph={playing ? "pause.fill" : "play.fill"} color={ink.foreground} glyphSize={MINI_PLAYER_BESIDE.glyph} compact onPress={() => toggleMediaPlayback(media)} />
@@ -208,7 +208,7 @@ function ControlButton({ testID, label, glyph, color, glyphSize, compact = false
   const look = miniPlayerGlyph(glyph);
   const material = systemGlyphsAvailable() ? null : materialMiniPlayerGlyph(glyph);
   return (
-    <PressInPlace label={label} onPress={onPress} onPressIn={haptics.barPress} style={compact ? styles.besideButton : styles.button}>
+    <PressInPlace scales={false} label={label} onPress={onPress} onPressIn={haptics.barPress} style={compact ? styles.besideButton : styles.button}>
       <View testID={testID} style={styles.glyph}>
         {material ? (
           <MaterialArtwork symbol={material} size={Math.round(((glyphSize ?? MINI_PLAYER_GLYPH.size) * 4) / 3)} color={color} />

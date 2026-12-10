@@ -93,7 +93,7 @@ export function PlusMenuButton({ width, label, testID, dark, incognito = false, 
       {({ onLongPress }) => (
         <PressInPlace label={label} hint={PLUS_HINT} onPress={onPlus} onLongPress={onLongPress ?? noop} onPressIn={haptics.barPress} dims="glyph" scales={false} round style={size}>
           <View nativeID={morphIds?.anchor} style={size}>
-          <PlusSurface testID={testID} shape={width === size.height ? "circle" : "capsule"} cornerRadius={capsule(size.height)} incognito={incognito} dark={dark} shown={glassShown} shownMs={glassShownMs} tint={plusTint.glass} style={[styles.centered, size]}>
+          <PlusSurface testID={testID} shape={width === size.height ? "circle" : "capsule"} cornerRadius={capsule(size.height)} incognito={incognito} dark={dark} followsPage={false} shown={glassShown} shownMs={glassShownMs} tint={plusTint.glass} style={[styles.centered, size]}>
             <PressedFadingGlyphs testID={`${testID}Glyph`} nativeID={morphIds?.face} collapsable={false} pointerEvents="none" fade={glyphFade}>
               <PlateInk>{(plate) => <BarPlusGlyph color={plusTint.glyph ?? plate.roles.label} />}</PlateInk>
             </PressedFadingGlyphs>

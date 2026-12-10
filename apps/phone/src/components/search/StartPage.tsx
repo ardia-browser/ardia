@@ -70,7 +70,7 @@ export function StartPage() {
       </FrostSource>
       <GlassSource name={START_FROST}>
       <Animated.View testID="startBar" {...hidden} style={[styles.bar, { top: barTop, paddingLeft: barSpan.left, paddingRight: barSpan.right }, strip?.ends ? styles.barEnds : null, barStyle]}>
-        <BarGlassGroup incognito={incognito} style={[styles.group, strip?.ends ? styles.barEnds : null]}>
+        <BarGlassGroup incognito={incognito} dark={dark} followsPage={false} style={[styles.group, strip?.ends ? styles.barEnds : null]}>
           {strip ? null : tabs}
           {strip ? null : plus}
           <StartCircleButton icon="gearshape" label={destinationWords.settings} testID="startBarSettings" dark={dark} incognito={incognito} dot={updateDot} onPress={() => openSettings()} {...fade} />

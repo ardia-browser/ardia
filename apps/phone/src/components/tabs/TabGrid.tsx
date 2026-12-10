@@ -500,7 +500,7 @@ const TabGridTile = memo(function TabGridTile({ tab, selected, index, metrics, c
   const card = useRef<ViewInstance>(null);
   const cardPress = usePressStyle("icon");
   const fill = tone.top ?? theme.canvas;
-  const deckDark = useBackdropDark("deck", false);
+  const deckDark = useBackdropDark("deck", tab.isPrivate);
   const open = () => {
     if (leavingNow || lifted || dragging) return;
     onOpen(id);
@@ -547,7 +547,7 @@ const TabGridTile = memo(function TabGridTile({ tab, selected, index, metrics, c
             </Pressable>
           )}
         </CardMenu>
-        <Tappable testID="tabGridClose" kind="icon" label={CLOSE_TAB} onPress={closeFromX} style={[styles.closeSlot, { top: closeAt, right: closeAt }]}>
+        <Tappable testID="tabGridClose" kind="icon" scales={false} label={CLOSE_TAB} onPress={closeFromX} style={[styles.closeSlot, { top: closeAt, right: closeAt }]}>
           <ChromeGlass testID="tabGridClosePlate" shape="circle" cornerRadius={CLOSE_CORNER} incognito={tab.isPrivate} dark={deckDark} style={styles.closePlate}>
             <View pointerEvents="none">
               <PlateSymbol name="xmark" size={tabGridLayout.closeGlyph} role="secondaryLabel" />

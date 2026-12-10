@@ -11,9 +11,10 @@ import { selectProfile } from "../../state/sync/actions";
 import { useSelectedProfile, useSyncStatus, useSyncView } from "../../state/sync/hooks";
 import { useIncognito } from "../../state/tabs/hooks";
 import { countUsage } from "../../state/telemetry/telemetry";
-import { browseLayout, capsule, deckChromeLayout, font, iconRoles, PlateText, SurfaceInkProvider, Tappable, tabsLayout, useBackdropDark, type MenuItem } from "../ui";
+import { browseLayout, capsule, deckChromeLayout, font, iconRoles, PlateText, PressInPlace, SurfaceInkProvider, tabsLayout, useBackdropDark, type MenuItem } from "../ui";
 import { deckLook } from "./deckLook";
 import { MenuTrigger, spaceSystemImage, type MenuOpener } from "../ui/MenuTrigger";
+import { PressedGlyph } from "../ui/PressInPlace";
 import { SpaceTitle, spaceMenuSymbol } from "../search/StartSpaces";
 import { FadingGlyphs, GlassCircleButton, type ChromeFade } from "./ChromeButtons";
 import { DeckHitTarget } from "./DeckHitTarget";
@@ -130,13 +131,15 @@ export function DeckSpacesSwitcher({ opener, height, place, drawn = false, live,
   const trigger = (
     <MenuTrigger opener={opener} items={spaceItems} trigger="tap" fixedOrder haptic={menuOpenedHaptic} disabled={!menusShown || covered} onOpen={() => onMenu?.(true)} onClose={() => onMenu?.(false)} previewRadius={corner} place={place} drawn={drawn}>
       {({ onPress }) => (
-        <ChromeGlass testID="deckSwitcherGlass" shape="capsule" cornerRadius={corner} incognito={incognito} dark={deckDark} shown={glassShown} shownMs={glassShownMs} underlay={underlay}>
-          <Tappable kind="text" label={`Space, ${current.name}`} hint={SPACES_HINT} onPress={onPress ?? noop} style={[styles.switcherPress, { height }]}>
-            <FadingGlyphs testID="deckSwitcher" fade={glyphFade}>
-              <SpaceTitle space={current} showsChevron truncates={truncates} />
+        <PressInPlace kind="text" dims="glyph" scales={false} label={`Space, ${current.name}`} hint={SPACES_HINT} onPress={onPress ?? noop} onPressIn={haptics.barPress}>
+          <ChromeGlass testID="deckSwitcherGlass" shape="capsule" cornerRadius={corner} incognito={incognito} dark={deckDark} shown={glassShown} shownMs={glassShownMs} underlay={underlay} style={[styles.switcherPress, { height }]}>
+            <FadingGlyphs testID="deckSwitcher" pointerEvents="none" fade={glyphFade}>
+              <PressedGlyph>
+                <SpaceTitle space={current} showsChevron truncates={truncates} />
+              </PressedGlyph>
             </FadingGlyphs>
-          </Tappable>
-        </ChromeGlass>
+          </ChromeGlass>
+        </PressInPlace>
       )}
     </MenuTrigger>
   );
@@ -162,7 +165,7 @@ export function DeckHeader({ safeTop, sides, menusShown = true, onMenu, moreOpen
   const padding = sides.left === sides.right ? { paddingHorizontal: sides.left } : { paddingLeft: sides.left, paddingRight: sides.right };
   return (
     <View testID="deckHeader" pointerEvents="box-none" style={[styles.row, { top: rowTop }, padding]}>
-      <BarGlassGroup incognito={incognito} style={styles.group}>
+      <BarGlassGroup incognito={incognito} dark={deckDark} followsPage={false} style={styles.group}>
       {current && spaces.length > 1 ? (
         <DeckSpacesSwitcher
           opener={spacesOpener}

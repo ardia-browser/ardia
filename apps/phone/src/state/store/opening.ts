@@ -34,6 +34,9 @@ function probe(files: StoreFiles): Probe {
     const opened = db;
     const migration = migrate(opened, () => files.prepare?.(opened));
     if ("refused" in migration) throw new Error("Browser database schema changed while opening");
+    const integrity = db.first<{ integrity_check: string }>("PRAGMA integrity_check(1)");
+    if (!integrity) throw new Error("Browser database integrity check returned no result");
+    if (integrity.integrity_check !== "ok") throw new Error(`SQLITE_CORRUPT: ${integrity.integrity_check}`);
     readOpenTabs(db);
     readPreferences(db);
     return { db, migrated: migration.from > 0 && migration.from < migration.to };

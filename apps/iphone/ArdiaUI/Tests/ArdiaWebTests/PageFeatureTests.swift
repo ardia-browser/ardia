@@ -1,4 +1,5 @@
 import ArdiaDesign
+import ArdiaShell
 import Foundation
 import Testing
 @testable import ArdiaWeb
@@ -187,5 +188,57 @@ import Testing
     let article = try #require(ReaderArticle.parse(body, pageURL: nil, allowsImages: false))
     #expect(article.title == "Estuary")
     #expect(article.blocks.count == 1)
+  }
+}
+
+@MainActor @Suite struct SiteMemoryTests {
+  private func store() -> SiteStore {
+    let name = "wp2-tests-" + UUID().uuidString
+    return SiteStore(defaults: UserDefaults(suiteName: name) ?? .standard, now: { Date(timeIntervalSince1970: 1) })
+  }
+
+  @Test func `an accepted prompt is remembered and then granted without asking`() throws {
+    let sites = store()
+    let memory = SitePermissionMemory(sites: sites)
+    let site = try #require(SitePermissionOrigin(scheme: "https", host: "Meet.Example.com", port: 0))
+    let kinds = SitePermissionMemory.kinds(camera: true, microphone: true)
+    #expect(!memory.isRemembered(kinds, for: site, isPrivate: false))
+    memory.remember(kinds, for: site, isPrivate: false)
+    #expect(memory.isRemembered(kinds, for: site, isPrivate: false))
+    #expect(memory.isRemembered([.camera], for: site, isPrivate: false))
+    #expect(!memory.isRemembered([.location], for: site, isPrivate: false))
+    #expect(sites.permissions(for: "meet.example.com") == [.camera, .microphone])
+  }
+
+  @Test func `private tabs never store or reuse a decision and http never qualifies`() throws {
+    let sites = store()
+    let memory = SitePermissionMemory(sites: sites)
+    let site = try #require(SitePermissionOrigin(scheme: "https", host: "example.com", port: 8443))
+    #expect(site.origin == "https://example.com:8443")
+    memory.remember([.location], for: site, isPrivate: true)
+    #expect(sites.grants.isEmpty)
+    memory.remember([.location], for: site, isPrivate: false)
+    #expect(!memory.isRemembered([.location], for: site, isPrivate: true))
+    #expect(SitePermissionOrigin(scheme: "http", host: "example.com", port: 0) == nil)
+  }
+
+  @Test func `zoom is stored per site, private zoom stays in memory, and 100 percent clears it`() {
+    let sites = store()
+    let memory = SiteZoomMemory(sites: sites)
+    memory.store(PageZoom(scale: 1.5), for: "www.example.com", isPrivate: false)
+    #expect(memory.zoom(for: "example.com", isPrivate: false).percent == 150)
+    #expect(sites.sites["example.com"]?.pageZoom == 1.5)
+    memory.store(PageZoom(scale: 2.5), for: "example.com", isPrivate: true)
+    #expect(memory.zoom(for: "example.com", isPrivate: true).percent == 250)
+    #expect(sites.sites["example.com"]?.pageZoom == 1.5)
+    memory.store(.standard, for: "example.com", isPrivate: false)
+    #expect(sites.sites["example.com"] == nil)
+    #expect(memory.zoom(for: "other.test", isPrivate: false) == .standard)
+  }
+
+  @Test func `stored scales snap to the nearest zoom step`() {
+    #expect(PageZoom(scale: 1.6).percent == 150)
+    #expect(PageZoom(scale: nil) == .standard)
+    #expect(PageZoom(scale: -1) == .standard)
   }
 }

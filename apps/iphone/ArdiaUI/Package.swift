@@ -52,7 +52,7 @@ let package = Package(
       .testTarget(name: "ArdiaSettingsTests", dependencies: ["ArdiaSettings", "ArdiaShell"], swiftSettings: strict),
       .testTarget(name: "ArdiaOnboardingTests", dependencies: ["ArdiaOnboarding", "ArdiaShell"], swiftSettings: strict),
       .testTarget(name: "ArdiaSystemTests", dependencies: ["ArdiaSystem", "ArdiaIntegration", "ArdiaShell"], swiftSettings: strict),
-      .testTarget(name: "ArdiaWebTests", dependencies: ["ArdiaWeb"], swiftSettings: strict),
+      .testTarget(name: "ArdiaWebTests", dependencies: ["ArdiaWeb", "ArdiaShell"], swiftSettings: strict),
       .testTarget(name: "ArdiaBrowsingTests", dependencies: ["ArdiaBrowsing", "ArdiaWeb", "ArdiaDesign"], swiftSettings: strict),
     ]
 )

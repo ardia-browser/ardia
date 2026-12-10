@@ -660,21 +660,26 @@ extension WebTab: WKUIDelegate {
   public func webView(
     _ webView: WKWebView, decideMediaCapturePermissionsFor origin: WKSecurityOrigin, initiatedBy frame: WKFrameInfo, type: WKMediaCaptureType
   ) async -> WKPermissionDecision {
-    guard webView === self.webView, state.isLive, origin.protocol == "https" else { return .deny }
-    let kind: PageRequestKind = switch type {
-    case .camera: .capture(camera: true, microphone: false)
-    case .microphone: .capture(camera: false, microphone: true)
-    default: .capture(camera: true, microphone: true)
-    }
-    if case .accepted = await ask(kind, host: origin.host) { return .grant }
-    return .deny
+    guard webView === self.webView, state.isLive, let site = SitePermissionOrigin(scheme: origin.protocol, host: origin.host, port: origin.port)
+    else { return .deny }
+    let camera = type != .microphone
+    let microphone = type != .camera
+    return await decide(SitePermissionMemory.kinds(camera: camera, microphone: microphone), site: site, kind: .capture(camera: camera, microphone: microphone))
   }
 
   @available(iOS 27.0, *)
   public func webView(_ webView: WKWebView, requestGeolocationPermissionFor origin: WKSecurityOrigin, initiatedBy frame: WKFrameInfo) async -> WKPermissionDecision {
-    guard webView === self.webView, state.isLive, origin.protocol == "https" else { return .deny }
-    if case .accepted = await ask(.location, host: origin.host) { return .grant }
-    return .deny
+    guard webView === self.webView, state.isLive, let site = SitePermissionOrigin(scheme: origin.protocol, host: origin.host, port: origin.port)
+    else { return .deny }
+    return await decide([.location], site: site, kind: .location)
+  }
+
+  private func decide(_ kinds: Set<SitePermissionKind>, site: SitePermissionOrigin, kind: PageRequestKind) async -> WKPermissionDecision {
+    let memory = SitePermissionMemory(sites: session?.sites)
+    if memory.isRemembered(kinds, for: site, isPrivate: isPrivate) { return .grant }
+    guard case .accepted = await ask(kind, host: site.host) else { return .deny }
+    memory.remember(kinds, for: site, isPrivate: isPrivate)
+    return .grant
   }
 
   public func webView(_ webView: WKWebView, contextMenuConfigurationFor elementInfo: WKContextMenuElementInfo) async -> UIContextMenuConfiguration? {

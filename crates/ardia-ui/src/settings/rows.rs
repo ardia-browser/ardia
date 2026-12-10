@@ -870,6 +870,9 @@ pub const ROWS: &[Row] = &[
     row("profiles.spacesFollowAppearance", Profiles, "All profiles", "Profile colors follow the theme", Toggle("spacesFollowAppearance"))
         .explains("Every profile follows this, whatever its theme says.")
         .keys("space profile theme arc theme follow system profile themes follow this appearance"),
+    row("profiles.spacesKeepLightColors", Profiles, "All profiles", "Keep profile colors light in dark mode", Toggle("spacesKeepLightColors"))
+        .explains("The sidebar keeps its light look. Pages, the toolbar and menus stay dark.")
+        .keys("sidebar color colour dark mode dark theme dim dimmed darken darker tint bright light sidebar keep colors arc"),
     row("tabs.layout", Tabs, "Layout", "Tab layout", Control::Custom(C::TabLayout))
         .says("In the sidebar or across the top.")
         .keys("vertical tabs horizontal tabs top tabs sidebar"),

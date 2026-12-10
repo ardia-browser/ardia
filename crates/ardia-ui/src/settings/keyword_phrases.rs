@@ -586,6 +586,20 @@ pub const PHRASES: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "profiles.spacesKeepLightColors",
+        &[
+            "sidebar color",
+            "dark mode",
+            "dark theme",
+            "dim",
+            "darken",
+            "tint",
+            "bright",
+            "light sidebar",
+            "keep colors",
+        ],
+    ),
+    (
         "tabs.layout",
         &["vertical tabs", "horizontal tabs", "top tabs", "sidebar"],
     ),

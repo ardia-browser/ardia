@@ -107,6 +107,7 @@ pub const CONFIG_SETTING_KEYS: &[&str] = &[
     "pageFrameZeroWhenTabsHidden",
     "commandBarPlacement",
     "spacesFollowAppearance",
+    "spacesKeepLightColors",
     "adaptTextToColor",
     "showProfileDots",
     "mouseButtonsSwitchProfiles",

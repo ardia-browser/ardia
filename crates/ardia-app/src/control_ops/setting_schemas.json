@@ -1405,6 +1405,15 @@
   "synced": false
  },
  {
+  "key": "spacesKeepLightColors",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": false,
+  "writable": true,
+  "synced": false
+ },
+ {
   "key": "adaptTextToColor",
   "schema": {
    "type": "boolean"

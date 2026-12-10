@@ -32,6 +32,7 @@ pub struct ThemeTarget {
     pub original: ProfileTheme,
     pub preset: ProfileColor,
     pub follows_app: bool,
+    pub keeps_light: bool,
     pub app_dark: bool,
 }
 
@@ -49,6 +50,7 @@ impl ThemeTarget {
             original: ProfileTheme::starting(preset.spec().swatch),
             preset,
             follows_app: state.settings.spaces_follow_appearance,
+            keeps_light: state.settings.spaces_keep_light_colors,
             app_dark: state.app_dark(system_dark),
         })
     }
@@ -69,9 +71,7 @@ impl ThemeTarget {
     }
 
     pub fn edits_dark(&self) -> bool {
-        self.stored
-            .as_deref()
-            .is_some_and(|stored| stored.requested_dark(self.app_dark, self.source()))
+        self.stored.is_some() && self.colors().requested_dark
     }
 
     pub fn editing(&self) -> ProfileTheme {
@@ -83,6 +83,11 @@ impl ThemeTarget {
 
     pub fn shown(&self) -> ShownLook {
         self.look().shown(self.app_dark, self.source())
+    }
+
+    pub fn colors(&self) -> ShownLook {
+        self.look()
+            .colors(self.app_dark, self.source(), self.keeps_light)
     }
 
     pub fn detail(&self) -> String {
@@ -195,11 +200,11 @@ fn backdrop_image(theme: &ProfileTheme, dark: bool) -> Arc<gpui::Image> {
     })
 }
 
-fn preview(shown: &ShownLook) -> AnyElement {
-    let theme = &shown.look;
-    let dark = shown.dark;
+fn preview(colors: &ShownLook, page_dark: bool) -> AnyElement {
+    let theme = &colors.look;
+    let dark = colors.dark;
     let line = hsla(ink_on(&theme.look.opaque_tint(dark), dark).with_alpha(0.45));
-    let page = preview_page_fill(dark);
+    let page = preview_page_fill(page_dark);
     let backdrop = backdrop_image(theme, dark);
     div()
         .debug_selector(|| "theme-preview".into())
@@ -453,7 +458,7 @@ pub fn editor(
         native_form: true,
     }
     .render_full(
-        preview(&shown),
+        preview(&target.colors(), shown.dark),
         appearance_row(emit, &target, &editing, &shown, p),
     )
 }

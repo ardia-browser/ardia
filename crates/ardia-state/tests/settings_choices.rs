@@ -150,3 +150,57 @@ fn chosen_at_saves_and_reads_back_and_drops_what_is_not_a_number() {
         json!({"chosen": [], "inferred": []})
     );
 }
+
+#[test]
+fn kept_light_colors_put_a_light_sidebar_in_a_dark_window_and_nowhere_else() {
+    let mut w = World::new();
+    let window = w.open();
+    let private = w
+        .act(Action::OpenWindow {
+            kind: ardia_state::windows::WindowKind::Incognito,
+            profile: None,
+            url: None,
+            frame: None,
+        })
+        .window
+        .expect("a private window");
+    let set = |w: &mut World, patch: SettingsPatch| {
+        w.act(Action::UpdateSettings {
+            patch,
+            from_sync: false,
+        });
+    };
+    assert!(!Settings::default().spaces_keep_light_colors);
+    assert!(
+        !Settings::info("spacesKeepLightColors")
+            .expect("the setting")
+            .synced
+    );
+    set(&mut w, SettingsPatch::new().set("appearance", "dark"));
+    let plain = w.state.theme(window.as_str(), false, false);
+    assert!(plain.dark() && plain.light_colors.is_none());
+    set(
+        &mut w,
+        SettingsPatch::new().set("spacesKeepLightColors", true),
+    );
+    let kept = w.state.theme(window.as_str(), false, false);
+    assert!(kept.dark() && !kept.sidebar_ink().dark() && !kept.treatment().dark);
+    assert_eq!(kept.roles, plain.roles);
+    assert!(
+        w.state
+            .theme(private.as_str(), false, false)
+            .light_colors
+            .is_none()
+    );
+    assert!(
+        w.state
+            .theme("no window", false, false)
+            .light_colors
+            .is_none()
+    );
+    set(&mut w, SettingsPatch::new().set("appearance", "light"));
+    let light = w.state.theme(window.as_str(), false, false);
+    assert!(!light.dark() && light.light_colors.is_none());
+    assert_eq!(kept.sidebar_ink(), light.sidebar_ink());
+    assert_eq!(kept.backdrop, light.backdrop);
+}

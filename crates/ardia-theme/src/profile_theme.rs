@@ -660,6 +660,15 @@ impl ProfileTheme {
         }
     }
 
+    pub fn colors(&self, app_dark: bool, source: LookSource, keep_light: bool) -> ShownLook {
+        let shown = self.shown(app_dark, source);
+        if !keep_light || !shown.dark || source == LookSource::Utility {
+            return shown;
+        }
+        let light = self.shown(false, LookSource::App);
+        if light.dark { shown } else { light }
+    }
+
     pub fn accent(&self) -> RgbaColor {
         self.look.accent()
     }
@@ -949,6 +958,13 @@ pub struct Theme {
     pub power_up_color: Option<RgbaColor>,
     pub power_up_palette: Vec<RgbaColor>,
     pub custom: Option<Arc<ProfileTheme>>,
+    pub light_colors: Option<Arc<LightColors>>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LightColors {
+    pub sidebar: Theme,
+    pub card: RgbaColor,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1215,6 +1231,7 @@ impl Theme {
             power_up_color,
             power_up_palette: power_up_color.into_iter().collect(),
             custom: None,
+            light_colors: None,
             roles,
         }
     }
@@ -1306,6 +1323,7 @@ impl Theme {
             power_up_color: Some(accent),
             power_up_palette,
             custom: Some(Arc::clone(custom)),
+            light_colors: None,
         }
     }
 
@@ -1341,7 +1359,30 @@ impl Theme {
         self.roles.dark
     }
 
+    pub fn keeping_light_colors(self, light: Theme) -> Theme {
+        if light.roles.dark || !self.roles.dark {
+            return self;
+        }
+        let [top, bottom] = self.window_tint;
+        let card = self.treatment().content_fill.over(top.mix(bottom, 0.5));
+        Theme {
+            backdrop: light.backdrop.clone(),
+            window_tint: light.window_tint,
+            light_colors: Some(Arc::new(LightColors {
+                sidebar: light,
+                card,
+            })),
+            ..self
+        }
+    }
+
     pub fn treatment(&self) -> WindowTreatment {
+        if let Some(light) = &self.light_colors {
+            return WindowTreatment {
+                content_fill: light.card,
+                ..light.sidebar.treatment()
+            };
+        }
         match &self.backdrop.custom {
             Some(custom) => WindowTreatment::custom(custom.clone(), self.roles.dark),
             None => WindowTreatment::preset(&self.backdrop.tint, self.roles.dark),
@@ -1377,6 +1418,14 @@ impl Theme {
     }
 
     pub fn sidebar_ink(&self) -> Theme {
+        if let Some(light) = &self.light_colors {
+            let ink = light.sidebar.sidebar_ink();
+            return if self.high_contrast_text {
+                ink.high_contrast()
+            } else {
+                ink
+            };
+        }
         let mut tinted = self.tinted();
         if self.high_contrast_text && tinted.roles != self.roles {
             tinted.high_contrast_text = false;
@@ -2064,6 +2113,107 @@ mod tests {
         let strong = theme.high_contrast();
         assert!(strong.high_contrast_text && strong.roles.text_tab.a == 1.0);
         assert_eq!(strong.high_contrast(), strong);
+    }
+
+    fn pastel_theme() -> Arc<ProfileTheme> {
+        let stop = |r, g, b, x, y| ThemeStop {
+            color: ThemeColor::new(r, g, b, 1.0),
+            x,
+            y,
+        };
+        Arc::new(ProfileTheme {
+            look: ThemeLook {
+                stops: vec![
+                    stop(0.56, 0.5, 0.98, 0.32, 0.08),
+                    stop(0.9, 0.48, 0.98, 0.66, 0.07),
+                    stop(0.42, 0.76, 0.97, 0.08, 0.33),
+                ],
+                intensity: 0.8,
+                grain: 0.0,
+                texture: ThemeTexture::Grain,
+                translucency: 1.0,
+                angle: None,
+            },
+            mode: ThemeMode::Light,
+            dark: None,
+        })
+    }
+
+    #[test]
+    fn kept_light_colors_draw_the_light_backdrop_and_sidebar_around_a_dark_card() {
+        let pastel = pastel_theme();
+        for custom in [Some(&pastel), None] {
+            let shown =
+                |dark| Theme::for_profile(ProfileColor::Blue, custom, dark, LookSource::App, true);
+            let (dark, light) = (shown(true), shown(false));
+            assert!(dark.dark() && !light.dark());
+            let kept = dark.clone().keeping_light_colors(light.clone());
+            assert!(kept.dark());
+            assert_eq!(kept.roles, dark.roles);
+            assert_eq!(kept.backdrop, light.backdrop);
+            assert_eq!(kept.window_tint, light.window_tint);
+            assert_eq!(kept.sidebar_ink(), light.sidebar_ink());
+            assert_eq!(
+                kept.high_contrast().sidebar_ink(),
+                light.sidebar_ink().high_contrast()
+            );
+            let treatment = kept.treatment();
+            let card = treatment.content_fill;
+            assert_eq!(
+                WindowTreatment {
+                    content_fill: light.treatment().content_fill,
+                    ..treatment
+                },
+                light.treatment()
+            );
+            let [top, bottom] = dark.window_tint;
+            assert_eq!(
+                card,
+                dark.treatment().content_fill.over(top.mix(bottom, 0.5))
+            );
+            assert!(card.is_opaque() && !card.is_light());
+            assert!(shown_contrast(kept.roles.text_primary, card) >= 4.5);
+        }
+    }
+
+    #[test]
+    fn a_theme_with_no_light_look_or_no_dark_window_keeps_nothing() {
+        let deep = Arc::new(ProfileTheme {
+            look: ThemeLook {
+                stops: vec![ThemeStop {
+                    color: ThemeColor::new(0.05, 0.05, 0.1, 1.0),
+                    x: 0.5,
+                    y: 0.5,
+                }],
+                intensity: 1.0,
+                grain: 0.0,
+                texture: ThemeTexture::Grain,
+                translucency: 0.0,
+                angle: None,
+            },
+            mode: ThemeMode::Auto,
+            dark: None,
+        });
+        let shown = |dark| Theme::custom(&deep, ProfileColor::Blue, dark, LookSource::App, true);
+        let (dark, light) = (shown(true), shown(false));
+        assert!(light.dark());
+        assert_eq!(dark.clone().keeping_light_colors(light), dark);
+        assert_eq!(
+            deep.colors(true, LookSource::App, true),
+            deep.shown(true, LookSource::App)
+        );
+        let pastel = pastel_theme();
+        let light = pastel.shown(false, LookSource::App);
+        let dark = pastel.shown(true, LookSource::App);
+        assert!(dark.dark && !light.dark);
+        assert_eq!(pastel.colors(true, LookSource::App, true), light);
+        assert_eq!(pastel.colors(true, LookSource::App, false), dark);
+        assert_eq!(
+            pastel.colors(true, LookSource::Utility, true),
+            pastel.shown(true, LookSource::Utility)
+        );
+        let plum = |dark| Theme::preset(ThemeFamily::Preset(ProfileColor::Plum), dark);
+        assert_eq!(plum(false).keeping_light_colors(plum(false)), plum(false));
     }
 
     #[test]

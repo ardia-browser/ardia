@@ -165,10 +165,10 @@ final class PageGestures: NSObject, UIGestureRecognizerDelegate {
   }
 
   func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
-    guard recognizer === pan, let page, let direction = acceptedSwipeDirection(on: page) else { return false }
-    plannedDirection = direction
+    guard recognizer === pan, let page, let accepted = acceptedSwipe(on: page) else { return false }
+    plannedDirection = accepted.direction
     if isSettling {
-      if !page.isPrivate { PendingCounts.add(PendingCounts.pageSwipesChained) }
+      if swipe == .anywhere, !accepted.isPastHistory, !page.isPrivate { PendingCounts.add(PendingCounts.pageSwipesChained) }
       settleNow()
     }
     return true
@@ -191,7 +191,7 @@ final class PageGestures: NSObject, UIGestureRecognizerDelegate {
 
   private var isSettling: Bool { animator != nil || settling != nil || state != nil || fadingTarget != nil }
 
-  private func acceptedSwipeDirection(on page: WebTab) -> SwipeNavigationDirection? {
+  private func acceptedSwipe(on page: WebTab) -> (direction: SwipeNavigationDirection, isPastHistory: Bool)? {
     guard swipe != .off, let container, let webView, webView.superview === container else { return nil }
     guard let direction = PageSwipeChain<ObjectIdentifier>.direction(
       translation: pan.translation(in: container),
@@ -203,12 +203,12 @@ final class PageGestures: NSObject, UIGestureRecognizerDelegate {
     if swipe == .edges {
       guard case .pastHistory = resolved.availability else { return nil }
       let startX = pan.location(in: container).x - pan.translation(in: container).x
-      return (back ? startX <= Self.edgeWidth : startX >= container.bounds.width - Self.edgeWidth) ? direction : nil
+      return (back ? startX <= Self.edgeWidth : startX >= container.bounds.width - Self.edgeWidth) ? (direction, true) : nil
     }
     if case .blocked = resolved.availability { return nil }
     if settling?.commit != true && !awaitingDestinationCommit && !chain.hasQueuedSteps,
        Self.scrollerUnder(untransformedLocation(in: webView, container: container), in: webView, canScrollBack: back) { return nil }
-    return direction
+    return (direction, resolved.availability == .pastHistory)
   }
 
   private func untransformedLocation(in webView: WKWebView, container: UIView) -> CGPoint {
@@ -273,7 +273,9 @@ final class PageGestures: NSObject, UIGestureRecognizerDelegate {
       let scrollPan = webView.scrollView.panGestureRecognizer
       scrollPan.isEnabled = false
       scrollPan.isEnabled = true
-      let snapshotImage: UIImage? = isPastHistory ? nil : (previewItem.flatMap { page.snapshotForSwipe(to: $0) } ?? page.snapshotForSwipe(direction))
+      let snapshotImage: UIImage? = if isPastHistory { nil }
+        else if let previewItem { page.snapshotForSwipe(to: previewItem) }
+        else { page.snapshotForSwipe(direction) }
       let target: UIView
       if let image = snapshotImage {
         let imageView = UIImageView(image: image)

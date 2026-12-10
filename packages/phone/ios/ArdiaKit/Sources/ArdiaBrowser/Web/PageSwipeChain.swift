@@ -216,18 +216,20 @@ public struct PageSwipeChain<Item: Equatable & Sendable>: Equatable, Sendable {
       self.pending = nil
       return .cancelInFlight
     }
-    let provisionalReversal = pending != nil
-      && pending?.direction != direction
+    let isProvisional = pending != nil
       && pending?.committedDocuments == committedDocuments
       && pending?.sameDocumentNavigations == sameDocumentNavigations
       && isLoading
-    if provisionalReversal, queuedSteps == 0 {
+    if isProvisional, pending?.direction != direction, queuedSteps == 0 {
       pending = nil
       return .cancelInFlight
     }
-    pending = nil
     if queuedSteps == 0 {
+      pending = nil
       return .navigate(direction)
+    }
+    if !isProvisional {
+      pending = nil
     }
     if (queuedSteps < 0 && step > 0) || (queuedSteps > 0 && step < 0) {
       queuedSteps += step

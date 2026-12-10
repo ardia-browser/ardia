@@ -251,6 +251,73 @@ import Testing
     #expect(chain.pending == nil)
   }
 
+  @Test func reversingWhileProvisionalAfterCurrentItemMovedPreservesPendingUntilSecondReversalOrArrival() {
+    var chain = PageSwipeChain<String>()
+    chain.recordNavigation(direction: .back, from: "D", committedDocuments: 1, sameDocumentNavigations: 0)
+    #expect(
+      chain.resolveCommit(
+        direction: .back,
+        currentItem: "D",
+        committedDocuments: 1,
+        sameDocumentNavigations: 0,
+        isLoading: true
+      ) == .queued
+    )
+    #expect(chain.queuedSteps == -1)
+
+    let cancelledQueue = chain.resolveCommit(
+      direction: .forward,
+      currentItem: "C",
+      committedDocuments: 1,
+      sameDocumentNavigations: 0,
+      isLoading: true
+    )
+    #expect(cancelledQueue == .cancelledQueuedStep)
+    #expect(chain.queuedSteps == 0)
+    #expect(chain.pending != nil)
+
+    let cancelledInFlight = chain.resolveCommit(
+      direction: .forward,
+      currentItem: "C",
+      committedDocuments: 1,
+      sameDocumentNavigations: 0,
+      isLoading: true
+    )
+    #expect(cancelledInFlight == .cancelInFlight)
+    #expect(chain.pending == nil)
+
+    chain.recordNavigation(direction: .back, from: "D", committedDocuments: 1, sameDocumentNavigations: 0)
+    #expect(
+      chain.resolveCommit(
+        direction: .back,
+        currentItem: "D",
+        committedDocuments: 1,
+        sameDocumentNavigations: 0,
+        isLoading: true
+      ) == .queued
+    )
+    #expect(
+      chain.resolveCommit(
+        direction: .forward,
+        currentItem: "C",
+        committedDocuments: 1,
+        sameDocumentNavigations: 0,
+        isLoading: true
+      ) == .cancelledQueuedStep
+    )
+    #expect(chain.pending != nil)
+
+    let navigatedAfterCommit = chain.resolveCommit(
+      direction: .forward,
+      currentItem: "C",
+      committedDocuments: 2,
+      sameDocumentNavigations: 0,
+      isLoading: true
+    )
+    #expect(navigatedAfterCommit == .navigate(.forward))
+    #expect(chain.pending == nil)
+  }
+
   @Test func settlingPastHistoryBlocksAdditionalChainedSwipes() {
     var chain = PageSwipeChain<String>()
     chain.settling = .init(direction: .back, isPastHistory: true)

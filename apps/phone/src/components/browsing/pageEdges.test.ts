@@ -5,6 +5,7 @@ import { dirname, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import * as barCollapse from "../../lib/barCollapse.ts";
 
 const BROWSING_DIR = dirname(fileURLToPath(import.meta.url));
 const TABS_DIR = resolve(BROWSING_DIR, "../tabs");
@@ -233,16 +234,7 @@ function renderBrowsingScreen(opts: { os: "ios" | "android"; design: "redesigned
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 59, bottom: 34, left: 0, right: 0 }) },
     "../../state/app/launchFlags": { probes: () => false },
     "../../state/app/interactionPerf": { countRender: () => undefined },
-    "../../lib/barCollapse": {
-      BAR_SHOWN: { tabId: null, page: null, direction: "up", hidden: false },
-      barShown: (s: unknown) => s,
-      bottomBarCollapses: () => false,
-      collapsedPillBottom: () => 56,
-      fittedBottom: ({ bar, cleared }: { bar: number; cleared: boolean }) => (cleared ? 0 : bar),
-      followScroll: (s: unknown) => s,
-      obscuredBottom: ({ bar, cleared }: { bar: number; cleared: boolean }) => (cleared ? 0 : bar),
-      pageInsets: () => ({ pageBottom: 75, toneBottom: 12 }),
-    },
+    "../../lib/barCollapse": barCollapse,
     "../../lib/pagerPhysics": { neighbours: () => ({ left: "t2", right: null }), PAGER: { minimumDistance: 8 } },
     "../../state/app/systemBars": { SystemBarsFor: Symbol("SystemBarsFor") },
     "../../state/toasts/store": { notePageBar: (state: string) => { pageBarNotes.push(state); }, notePageBarDark: () => undefined },
@@ -483,7 +475,7 @@ test("BrowsingScreen hides and collapses pageBar while element fullscreen is act
   assert.deepEqual(readBarCollapseStyle(fullBar), { opacity: 0, transform: [{ translateY: 75 }] });
   assert.equal(screen.pageBarNotes.at(-1), "gone");
   assert.equal(screen.barSwipeEnabled(), false);
-  assert.deepEqual(fullPage.props.obscured, { top: 59, bottom: 0 });
+  assert.deepEqual(fullPage.props.obscured, { top: 59, bottom: 75 });
   assert.equal(fullPage.props.fittedBottom, 0);
 
   const restoredTree = screen.setFullscreen(false);
@@ -497,6 +489,17 @@ test("BrowsingScreen hides and collapses pageBar while element fullscreen is act
   assert.equal(screen.barSwipeEnabled(), true);
   assert.deepEqual(restoredPage.props.obscured, { top: 59, bottom: 75 });
   assert.equal(restoredPage.props.fittedBottom, 75);
+
+  const android = renderBrowsingScreen({ os: "android", design: "redesigned", underBar: true, softEdges: false, fullscreen: false });
+  const androidInitial = findElements(android.tree, (el) => el.type === android.PageSurface)[0]!;
+  assert.deepEqual(androidInitial.props.obscured, { top: 59, bottom: 75 });
+  assert.equal(androidInitial.props.fittedBottom, 75);
+  const androidFull = findElements(android.setFullscreen(true), (el) => el.type === android.PageSurface)[0]!;
+  assert.deepEqual(androidFull.props.obscured, { top: 59, bottom: 0 });
+  assert.equal(androidFull.props.fittedBottom, 0);
+  const androidRestored = findElements(android.setFullscreen(false), (el) => el.type === android.PageSurface)[0]!;
+  assert.deepEqual(androidRestored.props.obscured, { top: 59, bottom: 75 });
+  assert.equal(androidRestored.props.fittedBottom, 75);
 });
 
 test("PagerNeighbour and PagerAhead keep pagerStatusStrip without soft scroll edges and drop it with soft scroll edges", () => {

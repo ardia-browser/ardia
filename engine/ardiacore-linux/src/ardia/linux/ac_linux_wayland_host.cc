@@ -33,17 +33,13 @@ bool ArdiaWaylandHostedAttach(gfx::AcceleratedWidget widget,
                               void* host_toplevel,
                               int offset_x_dip,
                               int offset_y_dip);
-void ArdiaWaylandHostedSetSize(gfx::AcceleratedWidget widget,
-                               const gfx::Size& logical_size);
 void ArdiaWaylandHostedDetach(gfx::AcceleratedWidget widget);
 void ArdiaWaylandHostedDismissPopups(gfx::AcceleratedWidget widget);
 void ArdiaWaylandHostedExpectCommit(gfx::AcceleratedWidget widget,
                                     uint64_t seq);
-void ArdiaWaylandHostedSetClip(gfx::AcceleratedWidget widget,
-                               int x_dip,
-                               int y_dip,
-                               int width_dip,
-                               int height_dip);
+void ArdiaWaylandHostedSetGeometry(gfx::AcceleratedWidget widget,
+                                   const gfx::Size& logical_size,
+                                   const gfx::Rect& logical_clip);
 void ArdiaWaylandHostedSetKeyboard(gfx::AcceleratedWidget widget, bool wanted);
 void ArdiaWaylandHostGone(void* host_surface);
 bool ArdiaWaylandHostedHasKeyboard(gfx::AcceleratedWidget widget);
@@ -179,7 +175,8 @@ bool ShowWaylandPageInParent(BrowserWindowInterface* browser,
 #if BUILDFLAG(SUPPORTS_OZONE_WAYLAND)
   const std::optional<WaylandHostWindow> host = WaylandHostOf(parent);
   const gfx::AcceleratedWidget widget = WidgetOf(browser);
-  if (!host || widget == gfx::kNullAcceleratedWidget) {
+  aura::WindowTreeHost* tree_host = TreeHostOf(browser);
+  if (!host || widget == gfx::kNullAcceleratedWidget || !tree_host) {
     return false;
   }
   if (!ui::ArdiaWaylandHostedAttach(widget, host->surface, host->shell_surface,
@@ -188,9 +185,8 @@ bool ShowWaylandPageInParent(BrowserWindowInterface* browser,
     return false;
   }
   if (size_from_frame) {
-    ui::ArdiaWaylandHostedSetSize(
-        widget, gfx::Size(std::max(1, ToDip(width, scale)),
-                          std::max(1, ToDip(height, scale))));
+    tree_host->SetBoundsInPixels(
+        gfx::Rect(0, 0, std::max(1, width), std::max(1, height)));
   }
   return ShowInactiveIfHidden(browser) &&
          ui::ArdiaWaylandHostedSurface(widget) != nullptr;
@@ -215,9 +211,7 @@ bool PlaceWaylandPage(BrowserWindowInterface* browser,
                                     host->toplevel, frame.x(), frame.y())) {
     return false;
   }
-  ui::ArdiaWaylandHostedSetSize(widget, frame.size());
-  ui::ArdiaWaylandHostedSetClip(widget, clip_in_frame.x(), clip_in_frame.y(),
-                                clip_in_frame.width(), clip_in_frame.height());
+  ui::ArdiaWaylandHostedSetGeometry(widget, frame.size(), clip_in_frame);
   if (seq != 0) {
     ui::ArdiaWaylandHostedExpectCommit(widget, seq);
   }

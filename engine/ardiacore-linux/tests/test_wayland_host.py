@@ -60,7 +60,7 @@ class WaylandHostTests(unittest.TestCase):
         body = source[source.index('bool ShowWaylandPageInParent('):]
         body = body[:body.index('\n}\n')]
         attach = body.index('ArdiaWaylandHostedAttach(')
-        bounds = body.index('ArdiaWaylandHostedSetSize(')
+        bounds = body.index('SetBoundsInPixels(')
         show = body.index('ShowInactiveIfHidden(browser)')
         self.assertLess(attach, bounds)
         self.assertLess(bounds, show)
@@ -155,7 +155,7 @@ class WaylandHostTests(unittest.TestCase):
         self.assertIn('gfx::Vector2dF(applied_clip_dip_.x(), applied_clip_dip_.y())', shift)
         self.assertIn('applied_state().ui_scale', shift)
         pointer = patched_function(text, cc, 'uint32_t WaylandHostedWindow::DispatchEvent(')
-        self.assertIn('gfx::Vector2dF shift(applied_clip_dip_.x(), applied_clip_dip_.y());', pointer)
+        self.assertIn('located->set_location_f(PointInPage(located->location_f()));', pointer)
         committed = patched_function(text, cc, 'void WaylandHostedWindow::ClipRootSurface(')
         self.assertIn('applied_clip_dip_ = clip;', committed)
 

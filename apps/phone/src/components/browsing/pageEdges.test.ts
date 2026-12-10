@@ -696,6 +696,7 @@ test("storeFullscreen removes entries on exit instead of leaking closed tab ids"
     "../../platform/pages": { closePage: () => Promise.resolve(), isRefusedSnapshot: () => false, pages: {} },
     "../../lib/callNow": { callNow: (fn: () => unknown) => fn() },
     "../../lib/keepUnchanged": loadTsModule(resolve(BROWSING_DIR, "../../lib/keepUnchanged.ts"), {}),
+    "../../lib/loadWash": { finishNativeLoadReveal: () => undefined, forgetNativeLoadReveal: () => undefined },
   });
   const usePages = storeMod.usePages as { getState: () => { fullscreen: Record<string, boolean> } };
   const storeFullscreen = storeMod.storeFullscreen as (id: string, on: boolean) => void;

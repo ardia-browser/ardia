@@ -27,6 +27,7 @@ export { keyboard, type KeyboardDidChange, type KeyboardWillChange } from "./key
 export { CompletingField, completingFieldIsNative, type CompletingFieldHandle, type CompletingFieldProps, type CompletionOffer } from "./completingField";
 export { announceNatively, focusViewNatively, handOverFocusNatively, screenReaderFocusIsNative, screenReaderHandOverIsNative, ScrollActions, type ScrollActionDirection, type ScrollActionsProps } from "./accessibility";
 export { FadeView, fadeIsNative, type FadeEdge, type FadeViewProps } from "./fade";
+export { PageLoadingLine, pageLoadingIsNative, type PageLoadingLineProps } from "./pageLoading";
 export { PasteButton, pasteButtonIsNative, type PasteButtonProps } from "./pasteButton";
 export { IncognitoEyes as NativeIncognitoEyes, incognitoEyesAvailable, type IncognitoEyesProps } from "./incognitoEyes";
 export { NativeSymbol, nativeSymbolExists, nativeSymbolsAvailable, type NativeSymbolProps, type NativeSymbolWeight } from "./symbol";

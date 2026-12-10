@@ -460,6 +460,7 @@ final class PhonePages {
       if name == "page.state" { self?.visuals.changed(pageID, .state) }
       self?.send(pageID, name, fields)
     }, visualChange: { [weak self] change in self?.visuals.changed(pageID, change) })
+    NotificationCenter.default.post(name: .ardiaPageOpened, object: nil, userInfo: ["pageId": pageID])
   }
 
   func send(_ pageID: String, _ name: String, _ fields: [String: Any?]) {

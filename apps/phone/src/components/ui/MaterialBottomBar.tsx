@@ -138,7 +138,7 @@ function PageControls({ scheme, tab, order, showsPlus, addressDocked, wash, onTa
               onLongPress={onLongPress ? () => onLongPress() : openMenuFromField}
               style={[styles.fieldContainer, styles.fieldPressable, { backgroundColor: scheme.surfaceContainerHigh }, addressDocked ? styles.docked : null]}
             >
-              {wash ? <LoadWash testID="materialBarLoadWash" values={wash} tint={materialWashTint(scheme, tab.isPrivate)} cornerRadius={materialShape.full} /> : null}
+              {wash ? <LoadWash testID="materialBarLoadWash" values={wash} tint={materialWashTint(scheme, tab.isPrivate)} cornerRadius={materialShape.full} look="wash" /> : null}
               <MaterialAddressContent address={address} scheme={scheme} testID="materialBarHost" />
               <DownloadIndicator testID="materialBarDownloads" ink={scheme.onSurfaceVariant} scheme={scheme} gesture />
               <MaterialIconButton

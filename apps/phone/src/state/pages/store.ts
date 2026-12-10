@@ -17,6 +17,7 @@ import {
 } from "../../platform/pages";
 import { callNow } from "../../lib/callNow";
 import { keepUnchanged } from "../../lib/keepUnchanged";
+import { finishNativeLoadReveal, forgetNativeLoadReveal } from "../../lib/loadWash";
 
 export type { FindResult, PageEngineEvent, PageNavigationState, PageProcessOutcome, PageRequest, PageScrollPosition, PageSnapshot, PageState, PageTone, PageViewHandle, RefusedSnapshot };
 export { isRefusedSnapshot };
@@ -34,6 +35,9 @@ type PagesState = {
 export const usePages = create<PagesState>()(() => ({ navigation: {}, tones: {}, lastTones: {}, heldTones: {}, finds: {}, requests: {}, fullscreen: {} }));
 
 const handles = new Map<string, PageViewHandle>();
+const loadGenerations = new Map<string, number>();
+
+export const pageLoadGeneration = (id: string) => loadGenerations.get(id) ?? 0;
 
 export function registerPageHandle(id: string, handle: PageViewHandle | null) {
   if (handle) handles.set(id, handle);
@@ -48,6 +52,11 @@ export const pageTone = (id: string) => usePages.getState().tones[id] ?? null;
 
 export function storeNavigation(id: string, navigation: PageState) {
   const before = usePages.getState().navigation[id];
+  if (before && !before.isLoading && navigation.isLoading) {
+    loadGenerations.set(id, (loadGenerations.get(id) ?? 0) + 1);
+  } else if (!navigation.isLoading) {
+    finishNativeLoadReveal(id);
+  }
   const kept = before ? keepUnchanged(before, navigation) : navigation;
   if (kept !== before) usePages.setState((s) => ({ navigation: { ...s.navigation, [id]: kept } }));
 }
@@ -137,6 +146,8 @@ export function endPages(ids: readonly string[]) {
   });
   for (const id of ids) {
     handles.delete(id);
+    loadGenerations.delete(id);
+    forgetNativeLoadReveal(id);
     void closePage(id);
   }
 }

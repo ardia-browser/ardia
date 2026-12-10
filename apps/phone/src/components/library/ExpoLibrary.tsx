@@ -71,7 +71,7 @@ import { downloadFailedTitle } from "../../state/page/pagePrompts";
 import { DownloadWarningGlyph } from "../browsing/DownloadIndicator";
 import { useSelectedProfile, useSyncEnabled } from "../../state/sync/hooks";
 import { ExpoClearDataPage } from "../settings/ExpoClearDataPage";
-import { actionWords } from "../../lib/sharedWords";
+import { actionWords, listWords } from "../../lib/sharedWords";
 import { DoneToolbarItem } from "../settings/ExpoSettingsDone";
 import { bouncesWhenLong, contentMargins, iconRoles, modifierList, settingsChrome, sfName, useTheme } from "../ui";
 import { LinkMenuItems, ListLoading, ListNoResults, ListRow, ListRowSubtitle, listSheetWords, opensPage } from "./listSheet";
@@ -186,7 +186,7 @@ const noResults = (query: string, page: PageModifiers) => <ListNoResults query={
 
 function HistoryContent({ query, page }: { query: string; page: PageModifiers }) {
   const open = useLibrary((s) => s.open);
-  const { entries, loaded, complete, failed, query: searched, retry, remove } = useHistoryList(query);
+  const { entries, loaded, complete, failed, pending, query: searched, retry, remove } = useHistoryList(query);
   const days = useMemo(() => historyDays(entries), [entries]);
   const sizes = useMemo(() => days.map((day) => day.entries.length), [days]);
   const eager = useMemo(() => eagerSections(sizes), [sizes]);
@@ -223,12 +223,13 @@ function HistoryContent({ query, page }: { query: string; page: PageModifiers })
   ) : null;
   if (!entries.length) {
     if (error) return <VStack modifiers={page}>{error}</VStack>;
-    if (!loaded) return <ListLoading modifiers={page} />;
+    if (!loaded || pending) return <ListLoading modifiers={page} />;
     return searched ? noResults(searched, page) : <ContentUnavailableView title="No History" systemImage="clock" description="Pages you visit here and on your Mac show up here." modifiers={page} />;
   }
   return (
     <VStack spacing={0} modifiers={page}>
       {error}
+      {pending ? <ProgressView modifiers={[accessibilityLabel(listWords.loading)]} /> : null}
       <List modifiers={listModifiers(modifierList(bouncesWhenLong()))}>
         {days.slice(0, listed).map((day, index) => (
           <HistoryDaySection key={day.day} title={historyDayTitle(day.day, now)} entries={day.entries} onDelete={remove} eager={eager[index] ?? false} onLast={index === tailSection && (listed < days.length || (!complete && !failed)) ? more : undefined} />

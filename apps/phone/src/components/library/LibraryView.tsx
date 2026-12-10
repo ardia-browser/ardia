@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { BackHandler, Pressable, RefreshControl, SectionList, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, BackHandler, Pressable, RefreshControl, SectionList, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import Animated from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { BookmarkItem } from "../../platform/sync";
@@ -40,7 +40,7 @@ import { DownloadWarningGlyph } from "../browsing/DownloadIndicator";
 import { ClearDataPage } from "../settings/DataPages";
 import { EmptyState } from "../settings/SettingsKit";
 import { MenuTrigger, confirmInSheet } from "../ui/MenuTrigger";
-import { actionWords, dismissWords } from "../../lib/sharedWords";
+import { actionWords, dismissWords, listWords } from "../../lib/sharedWords";
 import { listSheetWords } from "./listSheetWords";
 import { ActionButton, ConfirmSheet, Favicon, iconRoles, LoadingState, NoResultsState, FloatingMenu, font, LookBackdrop, radius, space, SwipeToDelete, Symbol, tabsLayout, tabsMotion, useSheetFrame, useTheme, type Confirmation, type MenuItem, type SymbolName, Tappable, FieldAccessory, controlSize, smoothCorners } from "../ui";
 import { libraryLayout, listRowLayout } from "./listSheetTokens";
@@ -255,7 +255,7 @@ function SectionHeader({ title }: { title: string }) {
 
 function HistoryList({ query, bottom, onMenu }: { query: string; bottom: number; onMenu: MenuOpener }) {
   const frame = useSheetFrame();
-  const { entries, loaded, failed, query: searched, retry, remove } = useHistoryList(query);
+  const { entries, loaded, failed, pending, query: searched, retry, remove } = useHistoryList(query);
   const now = Date.now();
   const sections = useMemo(() => historyDays(entries).map((day) => ({ key: String(day.day), title: historyDayTitle(day.day, now), data: day.entries })), [entries]);
   const iconSize = useRowIcon();
@@ -268,12 +268,13 @@ function HistoryList({ query, bottom, onMenu }: { query: string; bottom: number;
   ) : null;
   if (!entries.length) {
     if (error) return error;
-    if (!loaded) return <LoadingState testID="libraryLoading" />;
+    if (!loaded || pending) return <LoadingState testID="libraryLoading" />;
     return searched ? noResults(searched) : <EmptyState title="No History" message="Pages you visit here and on your Mac show up here." icon="clockArrow" />;
   }
   return (
     <>
       {error}
+      {pending ? <ActivityIndicator accessibilityLabel={listWords.loading} color={theme.secondaryLabel} /> : null}
       <AnimatedSectionList bounces={false} overScrollMode="never"
         testID="libraryHistory"
         sections={sections}

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ARCHIVE_SEARCH_DELAY_MS } from "../../lib/archiveDay";
 import type { HistoryEntry } from "./historyTimeline";
-import { deleteHistoryEntries, loadHistory, retryHistory, useLibrary } from "./store";
+import { currentHistorySpace, deleteHistoryEntries, loadHistory, retryHistory, useLibrary } from "./store";
 
 function useSettledQuery(query: string) {
   const [settled, setSettled] = useState("");
@@ -24,11 +24,13 @@ export function useHistoryList(query: string) {
   const shownQuery = useLibrary((s) => s.historyQuery);
   const complete = useLibrary((s) => s.historyComplete);
   const failed = useLibrary((s) => s.historyFailed);
+  const pending = useLibrary((s) => s.historyPending);
   const scope = useLibrary((s) => s.historyScope);
-  const remove = useCallback((rows: readonly HistoryEntry[]) => { void deleteHistoryEntries(scope, rows); }, [scope]);
+  const space = currentHistorySpace();
+  const remove = useCallback((rows: readonly HistoryEntry[]) => { void deleteHistoryEntries(space, rows); }, [space]);
   const settled = useSettledQuery(query);
   useEffect(() => {
     if (open) void loadHistory(settled);
   }, [open, scope, settled]);
-  return { entries, loaded, complete, failed, query: shownQuery, retry: retryHistory, remove };
+  return { entries, loaded, complete, failed, pending, query: shownQuery, retry: retryHistory, remove };
 }

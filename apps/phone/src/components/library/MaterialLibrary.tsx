@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { BackHandler, FlatList, Keyboard, SectionList, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, BackHandler, FlatList, Keyboard, SectionList, StyleSheet, Text, TextInput, View } from "react-native";
 import type { PressableEvent } from "react-native-gesture-handler";
 import { GesturePressable as Pressable } from "../ui/GesturePressable";
 import Animated, { runOnJS, useAnimatedStyle, useSharedValue } from "react-native-reanimated";
@@ -39,7 +39,7 @@ import {
 } from "../../state/library/store";
 import { useSelectedProfile, useSyncEnabled } from "../../state/sync/hooks";
 import { useTabs } from "../../state/tabs/store";
-import { ActionButton, ConfirmDialog, Favicon, FloatingMenu, MaterialIconButton, Symbol, type Confirmation, type MenuItem, type SymbolName } from "../ui";
+import { ActionButton, ConfirmDialog, Favicon, FloatingMenu, LoadingState, MaterialIconButton, Symbol, type Confirmation, type MenuItem, type SymbolName } from "../ui";
 import { useReduceMotion } from "../ui/contrast";
 import { backSwipe, countMaterialBackSwipe, useMaterialRipple } from "../ui/MaterialSurfaces";
 import { useMaterialTheme } from "../ui/materialTheme";
@@ -373,7 +373,7 @@ const pageFavicon = (url: string) => <Favicon iconUrl={null} pageUrl={url} size=
 type DaySection = { key: string; title: string; data: HistoryEntry[] };
 
 function HistoryList({ open, query, showMenu }: { open: boolean; query: string; showMenu: ShowMenu }) {
-  const { entries, loaded, failed, query: searched, retry, remove } = useHistoryList(query);
+  const { entries, loaded, failed, pending, query: searched, retry, remove } = useHistoryList(query);
   const sections = useMemo<DaySection[]>(() => {
     const now = Date.now();
     return historyDays(entries).map((day) => ({ key: String(day.day), title: historyDayTitle(day.day, now), data: day.entries }));
@@ -392,12 +392,13 @@ function HistoryList({ open, query, showMenu }: { open: boolean; query: string; 
   ) : null;
   if (!entries.length) {
     if (error) return error;
-    if (!loaded) return null;
+    if (!loaded || pending) return <LoadingState testID="libraryLoading" ink={{ label: scheme.onSurface, secondary: scheme.onSurfaceVariant }} />;
     return searched ? noResults(searched) : <EmptyState icon="clockArrow" title="No History" message="Pages you visit here and on your Mac show up here." />;
   }
   return (
     <>
       {error}
+      {pending ? <ActivityIndicator accessibilityLabel={listWords.loading} color={scheme.onSurfaceVariant} /> : null}
       <SectionList bounces={false} overScrollMode="never"
         testID="materialLibraryHistory"
         sections={sections}

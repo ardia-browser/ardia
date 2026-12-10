@@ -29,8 +29,10 @@ const visible = (visit: HistoryVisitInput, hidden: HiddenHistory) => {
   return cutoff === undefined || visit.visitedAt > cutoff + SAME_VISIT_TOLERANCE_MS;
 };
 
+const localWins = (local: HistoryVisitInput, synced: HistoryVisitInput | undefined) => !synced || synced.visitedAt <= local.visitedAt + SAME_VISIT_TOLERANCE_MS;
+
 function merged(local: HistoryVisitInput | undefined, synced: HistoryVisitInput | undefined): HistoryEntry {
-  if (local && (!synced || synced.visitedAt <= local.visitedAt + SAME_VISIT_TOLERANCE_MS)) return { url: local.url, title: local.title || synced?.title || "", visitedAt: local.visitedAt, source: "thisDevice" };
+  if (local && localWins(local, synced)) return { url: local.url, title: local.title || synced?.title || "", visitedAt: local.visitedAt, source: "thisDevice" };
   const other = synced!;
   return { url: other.url, title: other.title || local?.title || "", visitedAt: other.visitedAt, source: "otherDevice" };
 }
@@ -80,22 +82,25 @@ export function createHistoryFeed(source: HistoryFeedSource, pageVisits: number 
     }
     local.set(visit.url, { url: visit.url, title: visit.title, visitedAt: visit.visitedAt });
     if (shownAt.has(visit.url)) retitle(visit.url);
-    else waiting.add(visit.url);
+    else if (localWins(visit, synced.get(visit.url))) waiting.add(visit.url);
   };
 
   const settle = () => {
     const edge = frontier();
     const batch: HistoryEntry[] = [];
     for (const url of waiting) {
-      const entry = merged(local.get(url), synced.get(url));
-      if (entry.visitedAt <= edge) continue;
+      const visit = local.get(url)!;
+      if (visit.visitedAt <= edge) break;
       waiting.delete(url);
+      const entry = merged(visit, synced.get(url));
       if (!searching || matchesWords(entry, words)) batch.push(entry);
     }
     while (syncedNext < syncedOrder.length && syncedOrder[syncedNext]!.visitedAt > edge) {
       const visit = syncedOrder[syncedNext++]!;
-      if (shownAt.has(visit.url) || local.has(visit.url)) continue;
-      const entry = merged(undefined, visit);
+      if (shownAt.has(visit.url)) continue;
+      const phoneVisit = local.get(visit.url);
+      if (phoneVisit && localWins(phoneVisit, visit)) continue;
+      const entry = merged(phoneVisit, visit);
       if (!searching || matchesWords(entry, words)) batch.push(entry);
     }
     if (!batch.length) return;

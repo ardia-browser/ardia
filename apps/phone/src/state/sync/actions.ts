@@ -6,7 +6,6 @@ import { choiceAfterMatchToggle, type ProfileLook } from "../../lib/profileLook"
 import { actionWords } from "../../lib/sharedWords";
 import { pasteText } from "../../platform/system";
 import { openTab, showDeck, useBrowse } from "../browse/store";
-import { history } from "../history/store";
 import { useOnboarding } from "../onboarding/store";
 import { settled } from "../pages/store";
 import { webHost } from "../../lib/url";
@@ -14,7 +13,7 @@ import { applySearchEngine, feedSources } from "../search/store";
 import type { ColorChoice } from "../settings/preferences";
 import { setPreference } from "../settings/store";
 import { noteStopSyncing } from "../settings/passwords";
-import { historyCuts, withoutOwnTabs } from "../tabs/received";
+import { withoutOwnTabs } from "../tabs/received";
 import { labTrace } from "../../platform/lab";
 import { currentTabs, openNewTab, receiveSentTabs, setIncognito, updateTabById, useTabs } from "../tabs/store";
 import { tabForRemote } from "../tabs/pinnedTabs";
@@ -90,12 +89,7 @@ export async function applyInbox(): Promise<number> {
       );
       for (const tab of own) labTrace(`PAGELAB tab dropped as the phone's own: received key ${tab.key} from device ${tab.fromDeviceId}`);
       const opened = receiveSentTabs(kept);
-      const cuts = entries.flatMap((entry) => entry.removals.flatMap(historyCuts));
-      if (cuts.length) {
-        await applyInboxHistoryRemovals(() => {
-          for (const cut of cuts) history().removeVisits(cut.urls, cut.profileSyncId);
-        });
-      }
+      applyInboxHistoryRemovals(entries.flatMap((entry) => entry.removals));
       await settled(() => sync.inboxApplied(entries.map((entry) => entry.id)), undefined);
       feedSources();
       total += opened.length;

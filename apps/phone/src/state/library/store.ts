@@ -43,11 +43,12 @@ type LibraryState = {
   historyQuery: string;
   historyComplete: boolean;
   historyFailed: boolean;
+  historyPending: boolean;
   files: DownloadedFile[];
   filesLoaded: boolean;
 };
 
-const emptyHistory = { history: [], historyLoaded: false, historyQuery: "", historyComplete: false, historyFailed: false };
+const emptyHistory = { history: [], historyLoaded: false, historyQuery: "", historyComplete: false, historyFailed: false, historyPending: false };
 
 export const useLibrary = create<LibraryState>()(() => ({ open: false, section: "history", alone: false, path: [], historyScope: 0, ...emptyHistory, files: [], filesLoaded: false }));
 
@@ -122,16 +123,23 @@ function saveHidden(hidden: HiddenHistory, space: string | null) {
 
 export function clearHistory(since: number | null) {
   history().clear(since);
-  const spaces = storedHidden();
-  writeHidden(Object.fromEntries(Object.entries(spaces).map(([space, hidden]) => [space, forgettingHidden(hidden, since)])));
-  invalidateHistory();
+  try {
+    const spaces = storedHidden();
+    writeHidden(Object.fromEntries(Object.entries(spaces).map(([space, hidden]) => [space, forgettingHidden(hidden, since)])));
+  } finally {
+    invalidateHistory();
+  }
+}
+
+function historyIsOpen() {
+  const { open, section } = useLibrary.getState();
+  return open && section === "history";
 }
 
 function invalidateHistory() {
   const query = historyLoader.invalidate();
   useLibrary.setState(emptyHistory);
-  const { open, section } = useLibrary.getState();
-  if (open && section === "history") void loadHistory(query);
+  if (historyIsOpen()) void loadHistory(query);
 }
 
 const settledHidden = (hidden: HiddenHistory, synced: readonly HistoryVisitInput[]) => (syncData().status.isSyncing ? hidden : keepingHidden(hidden, synced));
@@ -150,17 +158,18 @@ function historyInputs(): HistoryInputs {
 
 const historyLoader = createHistoryLoader({
   open(words) {
-    const { space, synced, hidden } = historyInputs();
+    const { synced, hidden } = historyInputs();
     const spaces = useTabs.getState().spaces;
-    const log = history();
     const belongs = (profileSyncId: string | null) => belongsToSpace(spaces, profileSyncId);
-    return {
-      feed: createHistoryFeed({ read: log.readBefore, synced, hidden, belongs, words }),
-      deleteEntry(entry) {
-        const nextHidden = settledHidden(hidingEntry(entry, loadHidden(space)), synced);
-        saveHidden(nextHidden, space);
-        log.removeVisitsInSpace(entry.url, belongs);
-      },
+    return createHistoryFeed({ read: history().readBefore, synced, hidden, belongs, words });
+  },
+  deletion() {
+    const { space, synced } = historyInputs();
+    const spaces = useTabs.getState().spaces;
+    return (entry) => {
+      const nextHidden = settledHidden(hidingEntry(entry, loadHidden(space)), synced);
+      saveHidden(nextHidden, space);
+      history().removeVisitsInSpace(entry.url, (profile) => belongsToSpace(spaces, profile));
     };
   },
   publish: (state) => useLibrary.setState(state),
@@ -185,8 +194,23 @@ useTabs.subscribe((state, previous) => {
 useSync.subscribe((state, previous) => {
   const profile = shownSpace(state);
   const before = shownSpace(previous);
-  if (profile?.syncId !== before?.syncId) invalidateHistoryScope();
-  else if (profile?.history !== before?.history || state.historyRemovalRevision !== previous.historyRemovalRevision) invalidateHistory();
+  if (profile?.syncId !== before?.syncId) {
+    invalidateHistoryScope();
+    return;
+  }
+  if (state.historyRemovals !== previous.historyRemovals) {
+    const spaces = useTabs.getState().spaces;
+    const local = new Set<string>();
+    for (const [id, urls] of state.historyRemovals) {
+      if (belongsToSpace(spaces, id)) for (const url of urls) local.add(url);
+    }
+    const synced = profile && state.historyRemovals.get(profile.syncId);
+    if (local.size || synced?.size) {
+      void historyLoader.prune((entry) => entry.source === "thisDevice" ? local.has(entry.url) : synced?.has(entry.url) === true, historyIsOpen());
+      return;
+    }
+  }
+  if (profile?.history !== before?.history) invalidateHistory();
 });
 
 export const loadHistory = historyLoader.load;
@@ -195,8 +219,10 @@ export const loadMoreHistory = historyLoader.more;
 
 export const retryHistory = historyLoader.retry;
 
-export function deleteHistoryEntries(scope: number, entries: readonly HistoryEntry[]) {
-  if (scope === useLibrary.getState().historyScope) return historyLoader.remove(entries);
+export const currentHistorySpace = () => useTabs.getState().spaces.current ?? selectedProfile()?.syncId ?? null;
+
+export function deleteHistoryEntries(space: string | null, entries: readonly HistoryEntry[]) {
+  if (space === currentHistorySpace()) return historyLoader.remove(entries);
 }
 
 export async function loadDownloads() {

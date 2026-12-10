@@ -3,6 +3,8 @@ import { sync, type SyncedView, type SyncEvent, type SyncStatus } from "../../pl
 
 export type { PinnedTile, SyncedProfile } from "../../platform/sync";
 import { settled } from "../pages/store";
+import { history } from "../history/store";
+import { historyCuts, type HistoryCut } from "../tabs/received";
 import { applyTabSpaces, setTabProfile } from "../tabs/store";
 import { tabSpacesFor } from "../tabs/spaces";
 import type { Design } from "../../lib/design";
@@ -38,7 +40,7 @@ type SyncData = {
   status: SyncStatus;
   view: SyncedView;
   revision: number;
-  historyRemovalRevision: number;
+  historyRemovals: ReadonlyMap<string | null, ReadonlySet<string>>;
   pinsOnTheirWay: string[];
   pickedProfileId: string | null;
 };
@@ -49,7 +51,7 @@ export const useSync = create<SyncData>()(() => ({
   status: OFF_STATUS,
   view: EMPTY_VIEW,
   revision: 0,
-  historyRemovalRevision: 0,
+  historyRemovals: new Map(),
   pinsOnTheirWay: [],
   pickedProfileId: null,
 }));
@@ -106,26 +108,41 @@ function publish(patch: Partial<SyncData>) {
   useSync.setState({ ...kept, revision: state.revision + 1 });
 }
 
-function publishView(view: SyncedView, historyRemovalRevision = syncData().historyRemovalRevision) {
+function publishView(view: SyncedView) {
   seen.view = true;
   publish({
     view,
-    historyRemovalRevision,
     pinsOnTheirWay: pinsStillOnTheirWay(syncData().pinsOnTheirWay, view),
     pickedProfileId: pickAfterView(syncData().pickedProfileId, view),
     loaded: fetched && syncViewLoaded(view, true),
   });
 }
 
-export async function applyInboxHistoryRemovals(apply: () => void) {
+function publishHistoryRemovals(historyRemovals: ReadonlyMap<string | null, ReadonlySet<string>>) {
+  const view = syncData().view;
+  const profiles = view.profiles.map((profile) => {
+    const urls = historyRemovals.get(profile.syncId);
+    return urls ? { ...profile, history: profile.history.filter((entry) => !urls.has(entry.url)) } : profile;
+  });
+  publish({ view: { ...view, profiles }, historyRemovals });
   const before = syncData().view;
-  const view = await settled(() => sync.view(), null);
+  void settled(() => sync.view(), null).then((fresh) => {
+    if (fresh && syncData().view === before && syncData().historyRemovals === historyRemovals) publishView(fresh);
+  });
+}
+
+export function applyInboxHistoryRemovals(removals: readonly HistoryCut[]) {
+  const applied = new Map<string | null, Set<string>>();
   try {
-    apply();
+    for (const { urls, profileSyncId } of removals.flatMap(historyCuts)) {
+      if (!urls.length) continue;
+      history().removeVisits(urls, profileSyncId);
+      const known = applied.get(profileSyncId) ?? new Set<string>();
+      for (const url of urls) known.add(url);
+      applied.set(profileSyncId, known);
+    }
   } finally {
-    const historyRemovalRevision = syncData().historyRemovalRevision + 1;
-    if (view && syncData().view === before) publishView(view, historyRemovalRevision);
-    else useSync.setState({ historyRemovalRevision });
+    if (applied.size) publishHistoryRemovals(applied);
   }
 }
 

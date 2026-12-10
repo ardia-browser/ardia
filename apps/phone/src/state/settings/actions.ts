@@ -8,8 +8,7 @@ import { pages } from "../../platform/pages";
 import { cleanUrl, linkLines } from "@ardia/core/src/cleanUrl.ts";
 import { openExternal, shareLinkList } from "../../platform/system";
 import { openPage } from "../browse/store";
-import { history } from "../history/store";
-import { forgetHiddenHistory } from "../library/store";
+import { clearHistory } from "../library/store";
 import { settled } from "../pages/store";
 import { searchEngines } from "../search/omnibox";
 import { applySearchEngine } from "../search/store";
@@ -19,6 +18,7 @@ import type { AutoArchiveInterval } from "../tabs/tabModels";
 import { countUsage } from "../telemetry/telemetry";
 import { refreshAppIcon } from "./appIcon";
 import { closeSettings } from "./nav";
+import { draggedSetting } from "./draggedSetting";
 import { clampGlassClarity, clampPageCornerRadius, type ColorChoice, type MediaSkipSeconds, type NightShadeMode, type Preferences, type SwipeNavigationMode } from "./preferences";
 import { CLEARED_TOAST, clearedDetail, clearSince, exportableUrls, FALLBACK_ENGINES, FILTER_LIST_ADDRESS, pickerEngines, listsUpdateFailed, websiteDataKinds, type ClearChoice, type ClearRange } from "./settingsRules";
 import { currentPreferences, savePreference, setPreference, showPreference } from "./store";
@@ -99,30 +99,26 @@ export const setKeepsPlaying = (on: boolean) => setPreference("keepsPlaying", on
 export const setMiniPlayer = (on: boolean) => setPreference("miniPlayer", on);
 export const setMiniPlayerEverySpace = (on: boolean) => setPreference("miniPlayerEverySpace", on);
 export const setMediaSkipSeconds = (seconds: MediaSkipSeconds) => setPreference("mediaSkipSeconds", seconds);
-export const setPageCornerRadius = (radius: number) => setPreference("pageCornerRadius", clampPageCornerRadius(radius));
+const preferenceStore = <K extends "glassClarity" | "pageCornerRadius">(name: K, saved: () => void = () => undefined) => ({
+  read: () => currentPreferences()[name],
+  show: (value: Preferences[K]) => showPreference(name, value),
+  save: (value: Preferences[K]) => {
+    savePreference(name, value);
+    saved();
+  },
+});
 
-let clarityAtDragStart: number | null = null;
+const cornerRadius = draggedSetting(preferenceStore("pageCornerRadius"), clampPageCornerRadius);
 
-export function beginGlassClarityDrag() {
-  clarityAtDragStart ??= currentPreferences().glassClarity;
-}
+export const beginPageCornerRadiusDrag = cornerRadius.begin;
+export const setPageCornerRadius = (radius: number) => cornerRadius.change(radius);
+export const settlePageCornerRadius = cornerRadius.settle;
 
-export function setGlassClarity(clarity: number, settled = clarityAtDragStart === null) {
-  const next = clampGlassClarity(clarity);
-  if (!settled) {
-    beginGlassClarityDrag();
-    return showPreference("glassClarity", next);
-  }
-  const start = clarityAtDragStart ?? currentPreferences().glassClarity;
-  clarityAtDragStart = null;
-  if (next === start) return showPreference("glassClarity", next);
-  savePreference("glassClarity", next);
-  countUsage("glass_clarity_changed");
-}
+const glassClarity = draggedSetting(preferenceStore("glassClarity", () => countUsage("glass_clarity_changed")), clampGlassClarity);
 
-export function settleGlassClarity() {
-  if (clarityAtDragStart !== null) setGlassClarity(currentPreferences().glassClarity, true);
-}
+export const beginGlassClarityDrag = glassClarity.begin;
+export const setGlassClarity = (clarity: number, settled?: boolean) => glassClarity.change(clarity, settled);
+export const settleGlassClarity = glassClarity.settle;
 
 export const setArchiveInterval = (interval: AutoArchiveInterval) => setAutoArchiveInterval(interval);
 
@@ -197,8 +193,7 @@ function clearsByTime(): boolean {
 export async function clearBrowsingData(choice: ClearChoice, range: ClearRange) {
   if (choice.history) {
     const since = clearSince(range, Date.now());
-    history().clear(since);
-    forgetHiddenHistory(since);
+    clearHistory(since);
     await settled(() => pages.forgetNightShadeVerdicts(since), undefined);
   }
   const kinds = websiteDataKinds(choice);

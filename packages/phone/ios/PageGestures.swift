@@ -40,7 +40,7 @@ final class PageGestures: NSObject, UIGestureRecognizerDelegate {
   static let snapshotHoldLimit: Duration = .milliseconds(600)
   static let firstPaintGrace: Duration = .milliseconds(50)
 
-  var swipe: Swipe = .anywhere {
+  var swipe: Swipe = .edges {
     didSet { if swipe != oldValue { apply() } }
   }
 

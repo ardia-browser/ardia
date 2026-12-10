@@ -74,7 +74,7 @@ export const tabMenuTitle = (tab: BrowserTab, host: string, byAddress = false): 
 
 export const spaceTabs = (data: Pick<TabsData, "open" | "spaces">): readonly BrowserTab[] => tabsInSpace(data.open, data.spaces);
 
-export const deckOrder = (data: TabsData): BrowserTab[] => recencyOrder([...spaceTabs(data), ...data.privates], data.selectedId);
+export const deckOrder = (data: Pick<TabsData, "open" | "privates" | "selectedId" | "spaces">): BrowserTab[] => recencyOrder([...spaceTabs(data), ...data.privates], data.selectedId);
 
 export function tabBefore(data: TabsData, id: string): BrowserTab | null {
   const closing = findTab(data, id);

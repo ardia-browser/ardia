@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { PlatformColor } from "react-native";
 import { themeAccent, themePalette } from "@ardia/core/src/theme.ts";
 import { Button, Form, HStack, LabeledContent, NavigationLink, RNHostView, Section, Slider, Text, Toggle, VStack } from "@expo/ui/swift-ui";
@@ -7,7 +7,7 @@ import { actionWords } from "../../lib/sharedWords";
 import { rainbow } from "../../lib/themeEditor";
 import { BAR_MATCH_WORDS, barMatchOffered, offeredScheme, SCHEME_CHOICES, SCHEME_NAMES } from "../../lib/appearance";
 import { useScreenLayout } from "../../state/app/screenLayout";
-import { beginGlassClarityDrag, setBarMatchesPage, setColorChoice, setGlassClarity, setPageBorder, setPageCornerRadius, setSchemeChoice, settleGlassClarity } from "../../state/settings/actions";
+import { beginGlassClarityDrag, setBarMatchesPage, setColorChoice, setGlassClarity, setPageBorder, setPageCornerRadius, setSchemeChoice, settleGlassClarity, beginPageCornerRadiusDrag, settlePageCornerRadius } from "../../state/settings/actions";
 import { usePreferences } from "../../state/settings/hooks";
 import { chooseCustomTheme, resetPresetTheme } from "../../state/settings/customTheme";
 import { selectedSwatch } from "../../state/settings/themeDraft";
@@ -103,6 +103,7 @@ export function ExpoAppearancePage() {
 
 function PageBorderSection() {
   const bordered = usePreferences((p) => p.pageBorder);
+  useEffect(() => settlePageCornerRadius, []);
   const radius = usePreferences((p) => p.pageCornerRadius);
   const shown = `${radius} pt`;
   return (
@@ -115,7 +116,7 @@ function PageBorderSection() {
           <LabeledContent label={PAGE_BORDER_WORDS.radius} modifiers={[accessibilityHidden(true)]}>
             <Text modifiers={[monospacedDigit()]}>{shown}</Text>
           </LabeledContent>
-          <Slider value={radius} min={PAGE_CORNER_RADIUS.min} max={PAGE_CORNER_RADIUS.max} step={1} onValueChange={setPageCornerRadius} modifiers={[accessibilityLabel(PAGE_BORDER_WORDS.radius), accessibilityValue(shown)]} />
+          <Slider value={radius} min={PAGE_CORNER_RADIUS.min} max={PAGE_CORNER_RADIUS.max} step={1} onValueChange={setPageCornerRadius} onEditingChanged={(editing) => (editing ? beginPageCornerRadiusDrag() : settlePageCornerRadius())} modifiers={[accessibilityLabel(PAGE_BORDER_WORDS.radius), accessibilityValue(shown)]} />
         </VStack>
       ) : null}
     </Section>

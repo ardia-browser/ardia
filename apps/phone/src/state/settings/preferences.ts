@@ -64,7 +64,7 @@ export const clampGlassClarity = (clarity: number | null | undefined) =>
 export const DEFAULT_PREFERENCES: Preferences = {
   autoArchiveInterval: STANDARD_AUTO_ARCHIVE,
   nightShade: "disabled",
-  swipeNavigation: "anywhere",
+  swipeNavigation: "screenEdges",
   appLinks: "ardia",
   searchSuggestions: true,
   searchEngineId: "google",
@@ -159,12 +159,17 @@ function storedPresetThemes(raw: string): PresetThemes | undefined {
   }
 }
 
+const ANDROID_LEGACY_SWIPE: Record<string, SwipeNavigationMode | undefined> = { edges: "screenEdges", off: "disabled" };
+
 const flag = (raw: string) => (raw === "true" ? true : raw === "false" ? false : undefined);
 
 const PARSERS: { [K in keyof Preferences]: (raw: string) => Preferences[K] | undefined } = {
   autoArchiveInterval: (raw) => (isAutoArchiveInterval(raw) ? raw : undefined),
   nightShade: oneOf<NightShadeMode>(["disabled", "automatic", "always"]),
-  swipeNavigation: oneOf<SwipeNavigationMode>(["anywhere", "screenEdges", "disabled"]),
+  swipeNavigation: (raw) =>
+    Object.hasOwn(ANDROID_LEGACY_SWIPE, raw)
+      ? ANDROID_LEGACY_SWIPE[raw]
+      : oneOf<SwipeNavigationMode>(["anywhere", "screenEdges", "disabled"])(raw),
   appLinks: oneOf<AppLinkPreference>(["ardia", "app"]),
   searchSuggestions: flag,
   searchEngineId: (raw) => raw || undefined,

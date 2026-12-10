@@ -27,6 +27,7 @@ import {
   withArchive,
   type TabsData,
 } from "./tabsState.ts";
+import { liveOrder, liveTab } from "./tabIndex.ts";
 import type { BrowserTab } from "./tabModels.ts";
 
 let ids = 0;
@@ -445,4 +446,33 @@ test("forgetting every tab leaves an unloaded archive unloaded", () => {
   assert.equal(change.data.archive, null);
   assert.equal(change.data.archivedCount, 0);
   assert.equal(change.clearArchived, true);
+});
+
+test("the live tab index and the memoized deck order always match a fresh scan, through any sequence of tab changes", () => {
+  let state = 7;
+  const random = (n: number) => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state % n;
+  };
+  let data = emptyTabs();
+  const seen: string[] = [];
+  for (let step = 0; step < 400; step++) {
+    const live = [...data.open, ...data.privates];
+    const pick = live[random(Math.max(live.length, 1))];
+    const roll = random(6);
+    if (roll < 2 || !pick) {
+      const made = opened(data, `https://${step}.example/`, step, { isPrivate: random(4) === 0 });
+      data = made.change.data;
+      seen.push(made.tab.id);
+    } else if (roll === 2) data = closeTab(data, pick.id, step).data;
+    else if (roll === 3) data = selectTab(data, pick.id, step).data;
+    else if (roll === 4) data = updateTab(data, pick.id, { title: `t${step}` }).data;
+    else data = archiveTabs(data, [pick.id], true, step).data;
+    for (const id of [...seen, "missing"]) {
+      const scanned = data.open.find((tab) => tab.id === id) ?? data.privates.find((tab) => tab.id === id) ?? null;
+      assert.equal(liveTab(data, id), scanned);
+    }
+    assert.deepEqual(liveOrder(data), deckOrder(data));
+    assert.equal(liveOrder(data), liveOrder({ ...data }), "the same tab lists give back the same order without sorting again");
+  }
 });

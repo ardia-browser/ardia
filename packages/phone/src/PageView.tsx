@@ -2,7 +2,8 @@ import { requireNativeViewManager, requireOptionalNativeModule } from "expo-modu
 import { forwardRef, useImperativeHandle, useRef, type Ref } from "react";
 import { Platform, type NativeSyntheticEvent, type ViewProps } from "react-native";
 import { nativeFieldColor, type NativeColor } from "./completingField";
-import { normalizeState } from "./normalize";
+import { normalizeState, type NativeState } from "./normalize";
+import { mergeNativeState, type NativeStatePayload } from "./statePatch";
 import { pages } from "./pages";
 import type { PageEventPayload, PageSummaryLook, PageViewHandle, PageViewProps } from "./pageTypes";
 
@@ -56,6 +57,7 @@ export const pageReportsHosted = () => reportsHosted;
 export const PageView = forwardRef<PageViewHandle, PageViewProps>(function PageView(props, ref) {
   const { onPageState, onPageTone, onPageError, onPageDrawn, onPageHosted, onSavedStateNeeded, waitForSavedState, onPageCoverHidden, onSwipedPastHistory, onSystemBackStripYielded, coverNativeId, toneInsets, toneSamplingPaused, bottomInsetTransitionMs, summaryBottomInset, floatingBottomRoom, summaryLook, obscuredInsets, fittedBottomInset, obscuredColors, surfaceColor, ...rest } = props;
   const native = useRef<NativeHandle>(null);
+  const shownState = useRef<NativeStatePayload | undefined>(undefined);
   useImperativeHandle(
     ref,
     () => ({
@@ -69,8 +71,11 @@ export const PageView = forwardRef<PageViewHandle, PageViewProps>(function PageV
   );
   const onPageEvent = ({ nativeEvent }: NativeSyntheticEvent<PageEventPayload>) => {
     if (nativeEvent.name === "state") {
-      const { name, ...state } = nativeEvent;
-      onPageState?.(normalizeState(state, props.isPrivate ?? false));
+      const { name, ...payload } = nativeEvent;
+      const merged = mergeNativeState(shownState.current, payload as NativeStatePayload);
+      if (!merged) return;
+      shownState.current = merged;
+      onPageState?.(normalizeState(merged as NativeState, props.isPrivate ?? false));
     } else if (nativeEvent.name === "tone") {
       onPageTone?.({ top: nativeEvent.top ?? null, bottom: nativeEvent.bottom ?? null, ...(typeof nativeEvent.barDark === "boolean" ? { barDark: nativeEvent.barDark } : {}) });
     } else if (nativeEvent.name === "drawn") {

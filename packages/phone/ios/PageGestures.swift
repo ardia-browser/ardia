@@ -27,7 +27,7 @@ final class PageGestures: NSObject, UIGestureRecognizerDelegate {
   static let refreshDeadline: Duration = .seconds(8)
   static let edgeWidth: CGFloat = 24
 
-  var swipe: Swipe = .anywhere {
+  var swipe: Swipe = .edges {
     didSet { if swipe != oldValue { apply() } }
   }
 

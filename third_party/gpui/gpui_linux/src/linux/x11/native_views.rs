@@ -256,7 +256,24 @@ enum HostInput {
 
 fn host_input(steps: &[NativeViewInputStep], container: [i32; 4], scale: f32) -> Vec<HostInput> {
     let [left, top, width, height] = container;
-    let in_host = |[x, y, w, h]: [i32; 4]| clip_band([x - left, y - top, w, h], width, height);
+    let whole_pixel_drift = scale.ceil() as i32 / 2;
+    let snap = |edge: i32, host_edge: i32| {
+        if (edge - host_edge).abs() <= whole_pixel_drift {
+            host_edge
+        } else {
+            edge
+        }
+    };
+    let in_host = |[x, y, w, h]: [i32; 4]| {
+        let (near_x, near_y) = (snap(x - left, 0), snap(y - top, 0));
+        let far_x = snap(x + w - left, width);
+        let far_y = snap(y + h - top, height);
+        clip_band(
+            [near_x, near_y, far_x - near_x, far_y - near_y],
+            width,
+            height,
+        )
+    };
     steps
         .iter()
         .filter_map(|step| match *step {
@@ -1615,5 +1632,51 @@ mod tests {
             "a catcher's step lands in the host's own pixels, and nothing outside the host is sent"
         );
         assert!(host_input(&[], [200, 160, 800, 600], 2.).is_empty());
+    }
+
+    #[test]
+    fn host_input_reaches_the_painted_edges_of_a_page_off_whole_pixels() {
+        let logical = |x: f32, y: f32, width: f32, height: f32| {
+            Bounds::new(gpui::point(px(x), px(y)), gpui::size(px(width), px(height)))
+        };
+        let painted_host = device_rect(logical(100.3, 80.7, 400., 300.).scale(2.));
+        assert_eq!(painted_host, [201, 161, 800, 600]);
+        let page_in_whole_pixels = logical(100., 81., 400., 300.);
+        assert_eq!(
+            host_input(
+                &[NativeViewInputStep::ToView(page_in_whole_pixels)],
+                painted_host,
+                2.
+            ),
+            [HostInput::ToView([0, 0, 800, 600])],
+            "every painted column and row of the page takes its clicks"
+        );
+        assert_eq!(
+            host_input(
+                &[
+                    NativeViewInputStep::ToView(page_in_whole_pixels),
+                    NativeViewInputStep::ToWindow(page_in_whole_pixels),
+                ],
+                painted_host,
+                2.
+            ),
+            [
+                HostInput::ToView([0, 0, 800, 600]),
+                HostInput::ToWindow([0, 0, 800, 600]),
+            ],
+            "a catcher over the whole page covers its painted edges too"
+        );
+        assert_eq!(
+            host_input(
+                &[
+                    NativeViewInputStep::ToView(page_in_whole_pixels),
+                    NativeViewInputStep::ToWindow(logical(300., 200., 10., 10.)),
+                ],
+                painted_host,
+                2.
+            )[1],
+            HostInput::ToWindow([399, 239, 20, 20]),
+            "a catcher inside the page keeps its own pixels"
+        );
     }
 }

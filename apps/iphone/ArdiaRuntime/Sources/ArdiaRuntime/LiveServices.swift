@@ -61,7 +61,7 @@ public final class LiveServices {
     onboarding = LiveOnboardingSettings(runtime: runtime, sync: sync, offersDefaultBrowser: offersDefaultBrowser)
     pageMenu = LivePageMenuSource(
       model: model, runtime: runtime, sync: sync, currentSpace: currentSpace, web: web, sites: sites, nightShade: nightShade,
-      translation: TranslationPreferences(runtime: runtime))
+      translation: TranslationPreferences(runtime: runtime), canAddToHomeScreen: offersDefaultBrowser)
     library = LiveLibrarySource(
       runtime: runtime,
       downloadsDirectory: DownloadCenter.standardDirectory(),
@@ -106,6 +106,7 @@ public final class LiveServices {
     nightShade.watch(web)
     watchPrivateBrowsingEnd()
     web.downloads.observer = DownloadRecorder(runtime: runtime, forwardingTo: web.downloads.observer)
+    web.downloads.acceptCancels(from: .shared)
     web.downloads.acceptCancels(from: .shared)
     settings.hooks = SettingsHooks(
       refreshBlocking: { [weak web] in

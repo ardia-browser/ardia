@@ -62,7 +62,7 @@ nonisolated public enum PageMenuLayout {
     if web, facts.offersPasswords { page.append(.fillPassword) }
     if web, facts.translateOffered { page.append(.translate(language: facts.translateLanguage)) }
     if web, facts.canPrint, !facts.shareOffersPrint { page.append(.print) }
-    if web, !facts.isPrivate, !facts.isLoading, !facts.shareOffersHomeScreen { page.append(.addToHomeScreen) }
+    if web, !facts.isPrivate, !facts.isLoading, facts.canAddToHomeScreen { page.append(.addToHomeScreen) }
     if web { page.append(.siteSettings) }
     var browser: [PageMenuRow] = []
     if web, facts.offersDefaultBrowser { browser.append(.openInDefaultBrowser) }

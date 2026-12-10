@@ -35,20 +35,21 @@ public final class DeckStackDriver {
 
   private func begin(_ event: DeckPanEvent, deck: DeckModel, geometry: DeckGeometry) {
     let scroll = CGFloat(deck.scroll.stop())
-    let dx = event.translation.width
-    let dy = event.translation.height
+    let direction = Self.direction(of: event)
+    let dx = direction.width
+    let dy = direction.height
     let card = geometry.cardIndex(at: event.start, count: deck.tabs.count, scroll: scroll)
     if let card, abs(dy) > abs(dx), dy < 0 {
       let id = deck.tabs[card].id
       mode = .lift(id: id)
       deck.beginLift(id)
-      deck.updateLift(dy)
+      deck.updateLift(event.translation.height)
       return
     }
     if card == nil, deck.canPageSpaces, abs(dx) > abs(dy) {
       mode = .space
       deck.beginSpacePaging()
-      deck.updateSpacePaging(dx: dx, width: geometry.width)
+      deck.updateSpacePaging(dx: event.translation.width, width: geometry.width)
       return
     }
     guard !deck.tabs.isEmpty else {
@@ -57,8 +58,13 @@ public final class DeckStackDriver {
     }
     focused = deck.focusedIndex
     deck.app.haptics.prepare(.detent)
-    mode = .scroll(start: scroll + dx / geometry.spacing)
+    mode = .scroll(start: scroll + event.translation.width / geometry.spacing)
     change(event, deck: deck, geometry: geometry)
+  }
+
+  static func direction(of event: DeckPanEvent) -> CGSize {
+    let moved = abs(event.translation.width) + abs(event.translation.height)
+    return moved >= 1 ? event.translation : event.velocity
   }
 
   private func change(_ event: DeckPanEvent, deck: DeckModel, geometry: DeckGeometry) {

@@ -1,5 +1,6 @@
 import ArdiaDesign
 import ArdiaShell
+import CoreGraphics
 import Foundation
 import Synchronization
 import Testing
@@ -27,6 +28,20 @@ struct DeckModelTests {
     source = ShellDeckSource(model: app, spaces: [Self.home, Self.work], syncOn: true)
     deck = DeckModel(source: source, app: app)
     deck.enter(focusing: "t3")
+  }
+
+  @Test func `an upward drag that begins with no translation lifts and closes the card`() throws {
+    let geometry = DeckGeometry(screen: CGSize(width: 402, height: 874), safeTop: 62)
+    let driver = DeckStackDriver()
+    let focused = try #require(deck.focusedTab)
+    let frame = geometry.cardFrame(CGFloat(deck.focusedIndex) - CGFloat(deck.scroll.value))
+    let start = CGPoint(x: frame.midX, y: frame.midY)
+    driver.handle(DeckPanEvent(phase: .began, start: start, translation: .zero, velocity: CGSize(width: 0, height: -1_400)), deck: deck, geometry: geometry, reduceMotion: true)
+    #expect(deck.lifted?.id == focused.id)
+    driver.handle(DeckPanEvent(phase: .changed, start: start, translation: CGSize(width: 0, height: -260), velocity: CGSize(width: 0, height: -1_400)), deck: deck, geometry: geometry, reduceMotion: true)
+    driver.handle(DeckPanEvent(phase: .ended, start: start, translation: CGSize(width: 0, height: -380), velocity: CGSize(width: 0, height: -1_400)), deck: deck, geometry: geometry, reduceMotion: true)
+    #expect(!deck.tabs.contains { $0.id == focused.id })
+    #expect(app.toasts.current?.action?.title == "Undo")
   }
 
   @Test func `entering focuses the selected tab on its side`() {

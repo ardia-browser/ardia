@@ -367,11 +367,7 @@ pub fn blend_gradients(
     BackdropGradients {
         base: blend_gradient(from.base.as_ref(), to.base.as_ref(), t),
         overlay: blend_gradient(from.overlay.as_ref(), to.overlay.as_ref(), t),
-        opacity: match (from.base.is_some(), to.base.is_some()) {
-            (true, true) | (false, false) => lerp(from.opacity, to.opacity, t),
-            (true, false) => from.opacity,
-            (false, true) => to.opacity,
-        },
+        opacity: lerp(from.opacity, to.opacity, t),
     }
 }
 

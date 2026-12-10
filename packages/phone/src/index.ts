@@ -27,10 +27,13 @@ export { keyboard, type KeyboardDidChange, type KeyboardWillChange } from "./key
 export { CompletingField, completingFieldIsNative, type CompletingFieldHandle, type CompletingFieldProps, type CompletionOffer } from "./completingField";
 export { announceNatively, focusViewNatively, handOverFocusNatively, screenReaderFocusIsNative, screenReaderHandOverIsNative, ScrollActions, type ScrollActionDirection, type ScrollActionsProps } from "./accessibility";
 export { FadeView, fadeIsNative, type FadeEdge, type FadeViewProps } from "./fade";
+export { PageLoadingLine, pageLoadingIsNative, type PageLoadingLineProps } from "./pageLoading";
 export { PasteButton, pasteButtonIsNative, type PasteButtonProps } from "./pasteButton";
+export { IncognitoEyes as NativeIncognitoEyes, incognitoEyesAvailable, type IncognitoEyesProps } from "./incognitoEyes";
 export { NativeSymbol, nativeSymbolExists, nativeSymbolsAvailable, type NativeSymbolProps, type NativeSymbolWeight } from "./symbol";
 export { actionSheet, ContextMenuView, nativeMenusAvailable, type ActionSheetAction, type ActionSheetOptions, type ContextMenuHandle, type ContextMenuProps, type MenuAppearance, type MenuItem } from "./menus";
 export { SearchStage, SearchStagePanel, searchStageIsNative, type SearchStageExit, type SearchStageHandle, type SearchStageCorners, type SearchStageLift, type SearchStageMorphLook, type SearchStageProps } from "./searchStage";
+export { SystemGlass, systemGlassIsNative, type SystemGlassProps } from "./systemGlass";
 export { MotionView, motionReportsNearEnd, motionRunsInRenderServer, type MotionCurve, type MotionTarget, type MotionViewProps } from "./motion";
 export { forcedDuoCanvas, ScreenLayoutProbe, screenLayoutIsNative, type DuoCanvasMode, type ScreenLayoutName, type ScreenLayoutReport, type ScreenSpaceReport } from "./screenLayout";
 export * as settingsUI from "./settingsUI";

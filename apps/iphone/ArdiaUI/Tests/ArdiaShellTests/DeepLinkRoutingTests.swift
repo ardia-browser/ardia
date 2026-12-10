@@ -175,6 +175,20 @@ struct DeepLinkRoutingTests {
     #expect(model.shell.sheet == .library(.downloads))
   }
 
+  @Test func `an unsigned tab link never switches to a private tab`() throws {
+    let snapshot = try core.apply(.open(url: "https://private.example/", isPrivate: true, fromAnotherApp: false), nowMs: 9)
+    let privateID = try #require(snapshot.tabs.first(where: \.isPrivate)?.id)
+    model.refreshTabs()
+    model.selectTab(id: "demo-1")
+    try open("ardia://tab/\(privateID)")
+    #expect(model.selectedTab?.id == "demo-1")
+    #expect(!model.isIncognito)
+    #expect(model.lastRefusal == .badParameter)
+    try open("ardia://tab/\(privateID)?key=secret")
+    #expect(model.selectedTab?.id == privateID)
+    #expect(model.isIncognito)
+  }
+
   @Test func `mac tabs open Spaces when sync is on and sync settings when it is off`() throws {
     try open("ardia://mac-tabs")
     #expect(model.shell.sheet == .settings(page: "sync"))

@@ -2,13 +2,12 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use ardia_state::ProfileId;
-use ardia_state::settings::Settings;
+use ardia_state::settings::{RETIRED_SETTING_KEYS, Settings};
 use ardia_state::shortcuts::{Platform, Shortcut, default_sources};
 use serde_json::{Map, Value};
 
 use crate::plugins::defaults::{CONFIG_FILE, CONFIG_SETTING_KEYS, same_value};
 
-const LEGACY_SWITCHER_ICONS_KEY: &str = "profileSwitcherIcons";
 const MAX_PROVIDERS: usize = 32;
 const MAX_PROVIDER_ROWS: usize = 200;
 const QUERY_SLOT: &str = "{query}";
@@ -32,6 +31,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("newTabPosition", "must be top, bottom or nextToCurrent"),
     ("newTabButtonPosition", "must be top or bottom"),
     ("tabStripMode", "must be classic, simple or genius"),
+    ("containerIndicator", "must be tint, lines or glossy"),
     ("showTabMenuButton", "must be true or false"),
     ("appLinksFirst", "must be true or false"),
     ("newTabOpens", "must be page or commandBar"),
@@ -42,7 +42,6 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ),
     ("tabSwitcherOrder", "must be recent or inOrder"),
     ("tabSwitcherView", "must be thumbnails, compactList or none"),
-    ("keepTopAppsRunning", "must be true or false"),
     ("undoReopensClosedTab", "must be true or false"),
     ("warnBeforeMovingTabsToProfile", "must be true or false"),
     ("shareTabsAcrossWindows", "must be true or false"),
@@ -95,7 +94,10 @@ pub const DESCRIBED: &[(&str, &str)] = &[
         "must be 0.8, 0.85, 0.9, 0.95, 1, 1.05, 1.1, 1.15, 1.2, 1.25, 1.3, 1.35, 1.4, 1.45 or 1.5",
     ),
     ("language", "must be system, en or zh-Hans"),
-    ("sidebarTextSize", "must be default, large or larger"),
+    (
+        "sidebarTextSize",
+        "must be default, large, larger or a whole number of points from 11 to 20",
+    ),
     ("sidebarTextContrast", "must be auto, standard or high"),
     ("selectedTopApp", "must be ring, fill or outline"),
     ("elementOutlines", "must be true or false"),
@@ -232,7 +234,7 @@ pub fn checked(
                 .push(format!("{label}: {key} can't be set from a file"));
             continue;
         }
-        if key == LEGACY_SWITCHER_ICONS_KEY {
+        if RETIRED_SETTING_KEYS.contains(&key.as_str()) {
             continue;
         }
         if !CONFIG_SETTING_KEYS.contains(&key.as_str()) {

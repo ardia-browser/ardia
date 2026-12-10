@@ -126,6 +126,7 @@ async fn run_on_coordinator(
                 url,
                 profile,
                 foreground: false,
+                container: None,
             },
         )
         .map_err(|problem| LiveError::new(LiveErrorKind::Other, problem.to_string()))?;

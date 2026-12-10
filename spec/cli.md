@@ -63,9 +63,9 @@ On Linux, Settings › Advanced › Command line installs it from the package (`
 older data folders it means what it always did; Linux keeps its switch in Settings › Advanced. While it is on, `ardia`
 reaches Ardia two ways (`spec/automation.md`, `spec/control-socket.md`):
 - **The control socket** (`ArdiaControl.sock`, mode 0600) carries the owner's methods. It has no token: the server
-  checks that the peer runs as the same user (`getpeereid`) and, on macOS, who the program is: a hardened program
+  checks that the peer runs as the same user (`getpeereid`) and who the program is: on macOS a hardened program
   signed with Ardia's Team ID (the bundled `ardia` and anything else Ardia ships) gets in at once, and any other
-  program waits for you to allow it in the doorbell Ardia shows (`spec/automation.md` › Who the program is). Linux and test instances admit every process of the user.
+  program waits for you to allow it in the doorbell Ardia shows (`spec/automation.md` › Who the program is). On Linux the doorbell keys a program by its path and a SHA-256 of the file it runs (› Who the program is (Linux)). Test instances admit every process of the user.
 - **The engine's token connection** carries `ardia browse`. It listens on loopback with a token written to
   `ArdiaControl.json`, which the user's own processes can read. It is a full DevTools client of the browser, the same
   as a `--remote-debugging-port` client (the owner's decision, #2807): every CDP domain and method, every target
@@ -184,6 +184,11 @@ reaches Ardia two ways (`spec/automation.md`, `spec/control-socket.md`):
   `tabs.waitSettled`, `tabs.hitTest`, `tabs.click` and `tabs.screenshot` are answered by the engine in the browser
   process (`spec/control-socket.md` › Driving a tab from the engine), so `ardia browse` can work against a normal running
   Ardia without the token connection or `--remote-debugging-port`, and with no approval prompt per tab.
+  `tabs.handoff` hands a tab to the person for a step only they can do (a CAPTCHA, a passkey, a one-time code, a
+  site's sign-in approval) and answers when they press Done or Cancel, so an agent that refuses CAPTCHAs waits for
+  the person instead of failing (`spec/control-socket.md` › Handing a tab to the person). `tabs.challenge` names a
+  bot challenge on a tab without touching it, so the agent knows when to hand over (`spec/control-socket.md` › Seeing a
+  bot challenge).
 
 ## The contract
 
@@ -213,7 +218,8 @@ reaches Ardia two ways (`spec/automation.md`, `spec/control-socket.md`):
 - **Release smoke.** `scripts/release/cli-bootstrap-smoke.sh` checks that a fresh profile gets no `ardia` until it installs
   Command Line, and that an installed one gets `ardia` from the signed copy at the pinned version with `ardia tabs`
   answering. `scripts/release/token-smoke.sh` runs `ardia browse` over the real token connection with the app's built-in
-  `ardia`.
+  `ardia`. The React Native release smoke (`smoke.sh`, now on `release/legacy-desktop`) ran both; the GPUI release
+  smoke (`gpui-smoke.sh`) doesn't run them yet, so run them by hand on a candidate until it does.
 - **Telemetry.** The command's events go to the same service under `source = 'ardia-cli'` (the dashboard's CLI health
   page reads them); the What's Sent copy in the app lists them, since the consent is the app's. A new CLI event needs
   that copy changed here.

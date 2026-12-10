@@ -35,12 +35,11 @@ impl Env {
         Self { w, win }
     }
 
-    fn with_top_app(keep: bool) -> (Self, TabId) {
+    fn with_top_app() -> (Self, TabId) {
         let mut e = Self::new();
         let app = e.tab("app.com");
         e.pin(&app, TabPin::TILE);
         e.set_url(&app, "https://app.com/inbox");
-        e.set("keepTopAppsRunning", keep);
         (e, app)
     }
 
@@ -1112,53 +1111,38 @@ fn session_reload_handles_dock_reopen_cycles_and_collapsed_group_rows() {
 }
 
 #[test]
-fn top_apps_keep_running_switch_away_and_avoid_successor_landing() {
-    for keep in [true, false] {
-        let n = u64::from(keep);
-        let (mut e, app) = Env::with_top_app(keep);
-        let other = e.tab("other.com");
-        e.activate(&app);
-        let closed = e.s().closed.tabs.len();
-        let out = e.close(&[&app], false);
-        assert_eq!(e.active(), other);
-        assert_eq!(e.tab_of(&app).page.kind == PageKind::Asleep, !keep);
-        assert_eq!(e.s().closed.tabs.len(), closed + usize::from(!keep));
-        assert_eq!(counted(&out, "top_app_closes_kept_running"), n);
-        e.check();
+fn cmd_w_always_unloads_a_top_app_and_closing_beside_it_lands_on_it() {
+    let (mut e, app) = Env::with_top_app();
+    let other = e.tab("other.com");
+    e.activate(&app);
+    let closed = e.s().closed.tabs.len();
+    e.close(&[&app], false);
+    assert_eq!(e.active(), other);
+    assert_eq!(e.tab_of(&app).page.kind, PageKind::Asleep);
+    assert!(e.tab_of(&app).is_unloaded(), "the page is gone, not asleep");
+    assert_eq!(e.s().closed.tabs.len(), closed + 1);
+    e.check();
 
-        for last_closes in [false, true] {
-            if last_closes && !keep {
-                continue;
-            }
-            let (mut e, app) = Env::with_top_app(keep);
-            let blank = e.blank();
-            let page = e.tab("page.com");
-            e.close(&[&blank], false);
-            e.activate(&page);
-            assert!(e.tab_of(&app).page.has_page());
-            e.close(&[&page], last_closes);
-            assert!(e.s().windows.contains_key(&e.win));
-            if keep {
-                assert!(e.active() != app && e.w.active_url(&e.win).is_empty());
-            } else {
-                assert_eq!(e.active(), app);
-            }
-            e.check();
-        }
+    let (mut e, app) = Env::with_top_app();
+    let blank = e.blank();
+    let page = e.tab("page.com");
+    e.close(&[&blank], false);
+    e.activate(&page);
+    assert!(e.tab_of(&app).page.has_page());
+    e.close(&[&page], false);
+    assert!(e.s().windows.contains_key(&e.win));
+    assert_eq!(e.active(), app);
+    e.check();
 
-        let (mut e, app) = Env::with_top_app(keep);
-        let blank = e.blank();
-        e.activate(&blank);
-        let out = e.close(&[&blank], true);
-        assert_eq!(e.s().windows.contains_key(&e.win), !keep);
-        assert_eq!(counted(&out, "top_app_windows_closed_from_new_tab"), n);
-        if !keep {
-            assert_eq!(e.active(), app);
-        }
-        e.check();
-    }
+    let (mut e, app) = Env::with_top_app();
+    let blank = e.blank();
+    e.activate(&blank);
+    e.close(&[&blank], true);
+    assert!(e.s().windows.contains_key(&e.win));
+    assert_eq!(e.active(), app);
+    e.check();
 
-    let (mut e, app) = Env::with_top_app(true);
+    let (mut e, app) = Env::with_top_app();
     let other = e.tab("other.com");
     e.activate(&other);
     assert!(e.tab_of(&app).page.has_page());
@@ -1167,6 +1151,19 @@ fn top_apps_keep_running_switch_away_and_avoid_successor_landing() {
     assert_eq!(e.tab_of(&app).page.kind, PageKind::Asleep);
     assert!(e.tab_of(&app).is_pinned() && e.s().closed.tabs.len() == closed + 1);
     assert_eq!(e.active(), other);
+    e.check();
+}
+
+#[test]
+fn a_retired_keep_top_apps_running_setting_no_longer_keeps_a_top_app_loaded() {
+    let (mut e, app) = Env::with_top_app();
+    e.set("keepTopAppsRunning", true);
+    let other = e.tab("other.com");
+    e.activate(&app);
+    e.close(&[&app], false);
+    assert_eq!(e.active(), other);
+    assert!(e.tab_of(&app).is_unloaded());
+    assert!(!e.s().settings.extra.contains_key("keepTopAppsRunning"));
     e.check();
 }
 

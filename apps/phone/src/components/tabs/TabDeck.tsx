@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
 import { DeckLookProbe } from "./DeckLookProbe";
-import { deckHitAccepted, newTab as openNewTab, openSpacesFromDeck, switchDeckIncognito } from "../../state/browse/store";
+import { deckHitAccepted, newTab as openNewTab, openSpacesFromDeck, primePage, switchDeckIncognito, unprimePage } from "../../state/browse/store";
 import { actionWords, destinationWords, incognitoWords } from "../../lib/sharedWords";
 import { IncognitoLook } from "../ui/theme";
 import { GlassPrivacy } from "../ui/LookViews";
@@ -12,7 +12,7 @@ import type { Rect } from "../../lib/menuPlace";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { DeckPark } from "@ardia/phone-native";
 import Animated, { cancelAnimation, Easing, ReduceMotion, runOnJS, runOnUI, useAnimatedProps, useAnimatedReaction, useAnimatedStyle, useDerivedValue, useSharedValue, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
-import { countUsage } from "../../state/telemetry/telemetry";
+import { countUsage, usageCountingWindow } from "../../state/telemetry/telemetry";
 import { haptics } from "../../state/app/haptics";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { labTrace, markShownFrame, traceSlice } from "../../platform/lab";
@@ -85,7 +85,7 @@ import { openSettings } from "../../state/settings/hooks";
 import { confirmInSheet, nativeMenus } from "../ui/MenuTrigger";
 import { useSyncEnabled } from "../../state/sync/hooks";
 import { isTabPinned, sendTargetsFor, spaceMoveTargets } from "../../state/sync/actions";
-import { currentTabs } from "../../state/tabs/store";
+import { currentTabs, useTabs } from "../../state/tabs/store";
 import { plusMenuCloses, tabMatchesQuery, type BrowserTab } from "../../state/tabs/tabModels";
 import { findTab } from "../../state/tabs/tabsState";
 import { DeckBar } from "./DeckBar";
@@ -116,7 +116,7 @@ import { tabGridMotion } from "./tabGridLayout";
 import { useDeckGrid } from "../../state/browse/deckGrid";
 import { arriveFromDeck, destination, dropPreparedDestination, liftDestination, prepareDestination, pressDestination, takeDestinationAction, useDestination } from "../../state/browse/destination";
 import { pressDeckPlus } from "../../state/search/standbyReveal";
-import { deckLivePreview, deckLivePreviewShrink, deckPull, expandLiveDeckPreview, liveDeckPreview, releaseLiveDeckPreview, deckPullGrowing, endDeckPull, growDeckPull, pageBarPreviewShown, pageBarShown, pageBodyShown, peekDeckPullEntrance, previewPageBar, publishDeckStandby, releaseDeckOnHideOnUI, showGrowingPage, takeDeckPullEntrance } from "../../state/browse/deckPull";
+import { deckLivePreview, deckLivePreviewShrink, deckPull, expandLiveDeckPreview, liveDeckPreview, releaseLiveDeckPreview, deckPullGrowing, endDeckPull, growDeckPull, pageBarPreviewShown, showGrowingPageLive, pageBarShown, pageBodyShown, peekDeckPullEntrance, previewPageBar, publishDeckStandby, releaseDeckOnHideOnUI, showGrowingPage, takeDeckPullEntrance } from "../../state/browse/deckPull";
 import { cardHitSeq, currentPhoneGeneration, DECK_HIT_LABELS, deckAwaitsEntrance, deckTurn, deckCardLift, deckChromeOwned, deckChromeTurn, deckCommandPending, deckLiftCurrent, settleDeckCommand, deckGeometryChanged, deckHitMark, deckLive, deckOwnsInput, deckRevisionOf, dropDeckHits, followDeckChromeOnUI, forgetPreparedDeck, markDeckEntranceCommitted, peekDeckHit, prepareDeck, takeDeckCardHit, takeDeckHit, useDeckHits, usePhoneTurn, type DeckCardLift, type DeckHitCommand } from "../../state/browse/deckTurn";
 import { UiFrameMark, uiFrameMarkStyle } from "../ui/UiFrameMark";
 import { DECK_PULL, DECK_PULL_SPRING, pullTarget, stackPullTarget } from "../../lib/deckPull";
@@ -954,7 +954,18 @@ export const TabDeck = memo(function TabDeck() {
     setMenu(null);
     const chosen = cardOpen();
     const path = pulls && chosen !== "coveringCard" ? "pulledCard" : chosen;
-    if (path === "pulledCard" && !growDeckPull(stackPullTarget(g, id, index, scroll.value, 0), barBackWithPage, handOver, reduceMotion)) return;
+    if (path === "pulledCard") {
+      const count = !side && !incognito && tabs.get(id)?.isPrivate === false ? usageCountingWindow() : null;
+      const land = (opened: string, interrupted: boolean) => {
+        if (interrupted && count) {
+          const { surface, opening } = useBrowse.getState();
+          const now = useTabs.getState();
+          if (surface === "deck" && opening === opened && !now.incognito && findTab(now, opened)?.isPrivate === false) count("deck_opens_finished_by_touch");
+        }
+        handOver(opened);
+      };
+      if (!growDeckPull(stackPullTarget(g, id, index, scroll.value, 0), barBackWithPage, land, reduceMotion)) return;
+    }
     openPath.current = path;
     if (path === "coveringCard") {
       coverPending.current = id;
@@ -969,6 +980,7 @@ export const TabDeck = memo(function TabDeck() {
     if (path === "pulledCard") {
       grown.current = { id, opened: false, steady: reduceMotion };
       handOverOnLoss(id);
+      prepareHandOver(id);
       return;
     }
     if (path !== "deckCard") setOpeningCard({ id, x: deckLeading(g, index - scroll.value) + g.cardWidth / 2, y: g.cardCenterY, path });
@@ -1050,6 +1062,10 @@ export const TabDeck = memo(function TabDeck() {
       state.ready = true;
       labTrace(`PAGELAB card open page ${inPlace ? "in place" : "waited out the cap"}`);
       if (!inPlace && openPath.current !== "coveringCard" && !tabs.get(id)?.isPrivate) countUsage("card_opens_waited");
+      if (inPlace && openPath.current === "pulledCard" && !state.landed && !reduceMotion) {
+        showGrowingPageLive(id);
+        markTiming("page touchable");
+      }
       if (state.landed) finishOpen(id);
     };
     whenPageLaidOut(id, HANDOVER_CAP_MS, ready);
@@ -1270,7 +1286,11 @@ export const TabDeck = memo(function TabDeck() {
       const at = gestureActions.current.order.indexOf(id);
       if (at >= 0) act(at);
     };
-    const openCard = (id: string) => withCard(id, (at) => gestureActions.current.open(at));
+    const openCard = (id: string) => {
+      withCard(id, (at) => gestureActions.current.open(at));
+      unprimePage();
+    };
+    const primes = pulls && !grid && !cutsAway;
     const flyOff = (id: string, at: number, spec: DeckLeave, next: readonly string[], after: number) => gestureActions.current.flownOff(id, at, spec, next, after);
     const closeCardFromX = (id: string) => withCard(id, (at) => gestureActions.current.closeFromX(at));
     const holdCardMenu = (id: string, x: number, y: number) => withCard(id, (at) => gestureActions.current.showHeldCardMenu(at, x, y));
@@ -1288,6 +1308,7 @@ export const TabDeck = memo(function TabDeck() {
       })
       .onStart((e) => {
         panActive.value = true;
+        if (primes) runOnJS(unprimePage)();
         releaseLiveDeckPreview(deckTurn.live.value);
         const down = touchDown.value;
         const card = deckCardAt(g, count, scroll.value, down.x, down.y, anchor, DECK_MOUNT_REACH, dragIndex.value, dragLift.value, orderIds.value, fromSlots.value, shiftBy.value, gap.value);
@@ -1422,6 +1443,7 @@ export const TabDeck = memo(function TabDeck() {
       .onStart((e) => {
         const card = deckCardAt(g, count, scroll.value, e.x, e.y, anchor, DECK_MOUNT_REACH, dragIndex.value, dragLift.value, orderIds.value, fromSlots.value, shiftBy.value, gap.value);
         const id = card >= 0 ? orderIds.value[card] : undefined;
+        if (primes) runOnJS(unprimePage)();
         if (id !== undefined) {
           releaseLiveDeckPreview(deckTurn.live.value);
           runOnJS(holdCardMenu)(id, e.absoluteX, e.absoluteY);
@@ -1434,10 +1456,16 @@ export const TabDeck = memo(function TabDeck() {
         const touch = e.allTouches[0];
         if (!touch) return;
         tapFrom.value = { x: touch.x, y: touch.y };
-        if (!handsPageBar || grid || deckCommandPending() || deckPhase.value === DECK_PHASE.closing) return;
+        if (!(handsPageBar && !grid) && !primes) return;
+        if (deckCommandPending() || deckPhase.value === DECK_PHASE.closing || (primes && deckPhase.value !== DECK_PHASE.settled)) return;
         const pressed = deckCardAt(g, count, scroll.value, touch.x, touch.y, anchor, DECK_MOUNT_REACH, dragIndex.value, dragLift.value, orderIds.value, fromSlots.value, shiftBy.value, gap.value);
         const pressedId = pressed >= 0 ? orderIds.value[pressed] : undefined;
-        if (pressedId !== undefined) runOnJS(pressDestination)(pressedId);
+        if (pressedId === undefined) return;
+        if (primes) runOnJS(primePage)(pressedId);
+        else runOnJS(pressDestination)(pressedId);
+      })
+      .onTouchesCancelled(() => {
+        if (primes) runOnJS(unprimePage)();
       })
       .onTouchesUp((e, manager) => {
         const touch = e.changedTouches[0];
@@ -1461,10 +1489,11 @@ export const TabDeck = memo(function TabDeck() {
             } else if (cardId !== undefined && !deckAwaitsEntrance() && !deckCommandPending()) runOnJS(openCard)(cardId);
           } else if (redesigned || (material && touch.y < bottomRowTop)) runOnJS(dismissKeyboard)();
         }
+        if (primes) runOnJS(unprimePage)();
         manager.fail();
       });
     return Gesture.Race(pan, longPress, tap);
-  }, [g, count, anchor, reduceMotion, material, redesigned, grid, bottomRowTop, barBandBottom, panEnabled, longPressEnabled, measuresInteractions]);
+  }, [g, count, anchor, reduceMotion, material, redesigned, grid, bottomRowTop, barBandBottom, panEnabled, longPressEnabled, measuresInteractions, pulls, cutsAway]);
 
   const cardMenuItems = (index: number): MenuItem[] => {
     const tab = tabs.get(order[index] ?? "");

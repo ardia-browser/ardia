@@ -102,6 +102,7 @@ function PageControls({ scheme, tab, order, showsPlus, addressDocked, wash, onTa
             label="Tabs"
             value={{ text: `${count} ${count === 1 ? "tab" : "tabs"}` }}
             hint="Touch and hold for recent tabs."
+            longPressLabel={onLongPress ? "Recent Tabs" : undefined}
             scheme={scheme}
             {...screenReaderActions([
               { name: "activate", run: onTabs },
@@ -123,6 +124,7 @@ function PageControls({ scheme, tab, order, showsPlus, addressDocked, wash, onTa
           {({ onLongPress, screenReaderActions: addressActions }) => (
             <Pressable
               testID="materialAddressField"
+              longPressLabel={onLongPress ? "Link Options" : "Page Menu"}
               accessibilityRole="button"
               accessibilityLabel="Address"
               accessibilityValue={{ text: spokenAddress(address) }}
@@ -159,7 +161,8 @@ function PageControls({ scheme, tab, order, showsPlus, addressDocked, wash, onTa
               testID="materialBarPlus"
               icon="plus"
               label={tab.isPrivate ? actionWords.newIncognitoTab : actionWords.newTab}
-              hint="Touch and hold for more options."
+              hint={onLongPress ? "Touch and hold for more options." : undefined}
+              longPressLabel={onLongPress ? "More Options" : undefined}
               scheme={scheme}
               onPress={onPlus}
               onLongPress={onLongPress ? () => onLongPress() : undefined}
@@ -218,6 +221,7 @@ function OverviewControls({ scheme, search, incognito, privateCount = 0, onClose
             onPressIn={haptics.barPress}
             onPress={switchDeckIncognito}
             onLongPress={closesIncognito && onLongPress ? () => onLongPress() : undefined}
+            longPressLabel={closesIncognito ? incognitoWords.closeIncognitoTabs : undefined}
           >
             <IncognitoEyes incognito={incognito} size={materialSize.icon} color={scheme.onSurfaceVariant} />
           </MaterialIconButton>
@@ -264,11 +268,12 @@ function OverviewControls({ scheme, search, incognito, privateCount = 0, onClose
             testID="materialDeckFab"
             icon="plus"
             label={fabLabel}
-            hint="Touch and hold for more options."
+            hint={menusShown ? "Touch and hold for more options." : undefined}
+            longPressLabel={menusShown && onLongPress ? "More Options" : undefined}
             scheme={scheme}
             onPressIn={haptics.barPress}
             onPress={newTab}
-            onLongPress={onLongPress ? () => onLongPress() : undefined}
+            onLongPress={menusShown && onLongPress ? () => onLongPress() : undefined}
           />
         )}
       </MenuTrigger>

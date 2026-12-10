@@ -2196,6 +2196,48 @@ true"#,
                 "ArdiaWKWebView emits UnclaimedEscape only for unmodified Escape, not Shift+Escape or Cmd+.",
                 esc_loaded && plain_emitted && shift_ignored && cmd_dot_ignored,
             );
+            run.check(
+                "ArdiaWKWebView reports a key in the page as the person's own input",
+                esc_loaded && any(&esc_seen, |e| matches!(e, WebKitEvent::PersonInput)),
+            );
+
+            let mouse_seen: Seen = Arc::new(Mutex::new(Vec::new()));
+            let mouse_tab = TabId::new("mouse-native");
+            let mouse_handle = page::open(spec(&mouse_tab, format!("{base}/"), &mouse_seen));
+            let mouse_loaded = wait(5, || {
+                any(
+                    &mouse_seen,
+                    |e| matches!(e, WebKitEvent::Navigation(n) if !n.loading && n.title == "Native test"),
+                )
+            });
+            let clicked = if let Some(handle) = mouse_handle {
+                let web = handle.0.cast::<AnyObject>();
+                unsafe {
+                    let click: Retained<AnyObject> = msg_send![
+                        class!(NSEvent),
+                        mouseEventWithType: objc2_app_kit::NSEventType::LeftMouseDown,
+                        location: NSPoint::new(10.0, 10.0),
+                        modifierFlags: objc2_app_kit::NSEventModifierFlags::empty(),
+                        timestamp: 0.0f64,
+                        windowNumber: 0isize,
+                        context: std::ptr::null::<AnyObject>(),
+                        eventNumber: 0isize,
+                        clickCount: 1isize,
+                        pressure: 1.0f32
+                    ];
+                    let _: () = msg_send![web, mouseDown: &*click];
+                }
+                wait(2, || {
+                    any(&mouse_seen, |e| matches!(e, WebKitEvent::PersonInput))
+                })
+            } else {
+                false
+            };
+            page::close(&mouse_tab);
+            run.check(
+                "ArdiaWKWebView reports a click in the page as the person's own input",
+                mouse_loaded && clicked,
+            );
         }
 
         theme_removals_resample_the_page(&mut run, &base);

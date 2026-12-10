@@ -682,6 +682,51 @@ test("concurrent setups on one new key build it once under the pod lock, and exc
   for (const worktree of worktrees) assert.ok(fs.existsSync(path.join(worktree, "node_modules", "x", "index.js")));
 });
 
+test("worktree-setup gives a linked worktree same-name pushes and drops a main upstream", { skip: !hasLock && "no lockf or flock" }, () => {
+  const dir = fresh("push-safety");
+  const bin = path.join(dir, "bin");
+  write(path.join(bin, "pnpm"), "#!/bin/sh\nmkdir -p node_modules/.pnpm node_modules/x && cp pnpm-lock.yaml node_modules/.pnpm/lock.yaml && echo 1 > node_modules/x/index.js\n");
+  fs.chmodSync(path.join(bin, "pnpm"), 0o755);
+  fs.mkdirSync(path.join(dir, "locks"));
+  fs.mkdirSync(path.join(dir, "home"));
+  const env = { ...process.env, HOME: path.join(dir, "home"), PATH: `${bin}${path.delimiter}${process.env.PATH}`, AC_LOCK_ROOT: path.join(dir, "locks"), GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+  for (const name of ["GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "ARDIA_AGENT_GUARDS"]) delete env[name];
+  const git = (cwd, ...args) => {
+    const result = spawnSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgSign=false", ...args], { encoding: "utf8", env });
+    assert.equal(result.status, 0, `git ${args.join(" ")}: ${result.stderr}`);
+    return result.stdout.trim();
+  };
+  const origin = path.join(dir, "origin.git");
+  const main = path.join(dir, "main");
+  const linked = path.join(dir, "linked");
+  git(dir, "init", "-q", "--bare", "-b", "main", origin);
+  git(dir, "init", "-q", "-b", "main", main);
+  for (const file of ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]) write(path.join(main, file), file === "pnpm-lock.yaml" ? LOCKFILE : file === "package.json" ? "{}" : "packages: []\n");
+  git(main, "add", ".");
+  git(main, "commit", "-q", "-m", "init");
+  git(main, "remote", "add", "origin", origin);
+  git(main, "push", "-q", "-u", "origin", "main");
+  git(main, "config", "push.default", "upstream");
+  git(main, "worktree", "add", "-q", "--detach", linked, "origin/main");
+  git(linked, "checkout", "-q", "-B", "feat/test", "origin/main");
+  assert.equal(git(linked, "config", "--get", "branch.feat/test.merge"), "refs/heads/main");
+
+  const cli = path.join(here, "..", "agent", "worktree-setup");
+  const run = spawnSync(cli, [linked, "--cache", path.join(dir, "cache")], { encoding: "utf8", env });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.match(run.stdout, /feat\/test tracked origin\/main, so a bare git push would land on main; unset its upstream/);
+  assert.ok(fs.existsSync(path.join(linked, "node_modules", "x", "index.js")));
+  assert.equal(spawnSync("git", ["-C", linked, "config", "--get", "branch.feat/test.merge"], { env }).status, 1);
+  assert.equal(git(linked, "config", "--get", "push.default"), "current");
+  assert.equal(git(main, "config", "--get", "push.default"), "upstream");
+
+  git(linked, "commit", "-q", "--allow-empty", "-m", "agent work");
+  const mainBefore = git(origin, "rev-parse", "main");
+  git(linked, "push", "-q");
+  assert.equal(git(origin, "rev-parse", "main"), mainBefore);
+  assert.equal(git(origin, "rev-parse", "feat/test"), git(linked, "rev-parse", "HEAD"));
+});
+
 test("pnpm install fails loudly in a linked worktree and leaves its links alone", { skip: spawnSync("pnpm", ["--version"]).status !== 0 && "pnpm isn't installed" }, () => {
   const { setup } = harness();
   const worktree = makeWorktree();

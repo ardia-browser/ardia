@@ -275,6 +275,69 @@ struct SearchQueryTests {
     #expect(omnibox.calls.last?.options.preventInline == true)
   }
 
+  private func completing(_ omnibox: FakeOmnibox) async -> SearchQuery {
+    let query = makeQuery(omnibox: omnibox)
+    query.update("git")
+    await settle { sleeper.pending == 1 }
+    sleeper.advance()
+    await settle { query.completion == "hub.com" }
+    return query
+  }
+
+  @Test func `typing the next letters of the completion keeps the rest showing`() async {
+    let query = await completing(FakeOmnibox(remote: false, completion: { "github.com".hasPrefix($0) && $0.count < 10 ? String("github.com".dropFirst($0.count)) : "" }))
+    query.update("gith")
+    #expect(query.completion == "ub.com")
+    query.update("githU")
+    #expect(query.completion == "b.com")
+  }
+
+  @Test func `typing a letter the completion does not expect clears it`() async {
+    let query = await completing(FakeOmnibox(remote: false, completion: { $0 == "git" ? "hub.com" : "" }))
+    query.update("gitl")
+    #expect(query.completion.isEmpty)
+  }
+
+  @Test func `backspace removes the completion before any typed letter`() async {
+    let omnibox = FakeOmnibox(remote: false, completion: { $0 == "git" ? "hub.com" : "" })
+    let query = await completing(omnibox)
+    #expect(query.dismissCompletion())
+    #expect(query.text == "git")
+    #expect(query.completion.isEmpty)
+    await settle { sleeper.pending == 1 }
+    sleeper.advance()
+    await settle { omnibox.calls.count == 2 }
+    #expect(omnibox.calls.last?.options.preventInline == true)
+    #expect(query.completion.isEmpty)
+    #expect(!query.dismissCompletion())
+  }
+
+  @Test func `accepting the completion makes it typed text`() async {
+    let query = await completing(FakeOmnibox(remote: false, completion: { $0 == "git" ? "hub.com" : "" }))
+    #expect(query.acceptCompletion())
+    #expect(query.text == "github.com")
+    #expect(query.completion.isEmpty)
+    #expect(!query.acceptCompletion())
+  }
+
+  @Test func `pasting over a completion keeps only the pasted text`() async {
+    let query = await completing(FakeOmnibox(remote: false, completion: { $0 == "git" ? "hub.com" : "" }))
+    query.dismissCompletion()
+    query.update("git status docs")
+    #expect(query.text == "git status docs")
+    #expect(query.completion.isEmpty)
+    guard case .open(let url, _) = query.commitTyped() else {
+      Issue.record("expected a search for the pasted text")
+      return
+    }
+    #expect(!url.url.contains("github.com"))
+  }
+
+  @Test func `VoiceOver hears the typed text and the suggested address`() {
+    #expect(InlineCompletion.spoken(typed: "git", completion: "hub.com") == "git, suggested: github.com")
+    #expect(InlineCompletion.spoken(typed: "git", completion: "") == "git")
+  }
+
   @Test func `arrow keys walk up from the row nearest the field and return opens it`() async {
     let query = makeQuery(omnibox: FakeOmnibox(remote: true))
     query.update("swift")

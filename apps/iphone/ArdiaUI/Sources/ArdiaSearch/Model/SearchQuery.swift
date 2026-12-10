@@ -90,11 +90,27 @@ public final class SearchQuery {
   public func update(_ newText: String, isDeletion: Bool = false) {
     let clamped = SearchInput.clamp(newText, toUTF8: SearchInput.longestQuery)
     let wasIdle = trimmedText.isEmpty
+    let carried = InlineCompletion.carry(completion, from: text, to: clamped, isDeletion: isDeletion)
     text = clamped
     if wasIdle, !trimmedText.isEmpty { rows = [] }
     highlighted = nil
-    if isDeletion { completion = "" }
+    completion = carried
     refresh(preventInline: isDeletion)
+  }
+
+  @discardableResult
+  public func acceptCompletion() -> Bool {
+    guard !completion.isEmpty else { return false }
+    update(text + completion)
+    return true
+  }
+
+  @discardableResult
+  public func dismissCompletion() -> Bool {
+    guard !completion.isEmpty else { return false }
+    completion = ""
+    refresh(preventInline: true)
+    return true
   }
 
   public func setIncognito(_ on: Bool) {

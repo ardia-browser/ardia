@@ -10,6 +10,8 @@ struct SearchFieldActions {
   var submit: () -> Void
   var escape: () -> Void
   var arrow: (Bool) -> Void
+  var accept: () -> Bool = { false }
+  var dismissCompletion: () -> Bool = { false }
 }
 
 #if canImport(UIKit)
@@ -58,10 +60,13 @@ struct SearchTextField: UIViewRepresentable {
     coordinator.selectsAllOnFocus = selectsAllOnFocus
     field.onEscape = actions.escape
     field.onArrow = actions.arrow
+    field.onAccept = actions.accept
+    field.onDismissCompletion = actions.dismissCompletion
     let font = UIFont.systemFont(ofSize: fontSize, weight: .medium)
     if field.font != font { field.font = font }
     field.keyboardAppearance = incognito ? .dark : .default
     field.tintColor = UIColor(accent)
+    field.completionTint = UIColor(accent)
     field.textColor = .label
     field.attributedPlaceholder = NSAttributedString(
       string: SearchFieldCopy.placeholder,
@@ -76,14 +81,7 @@ struct SearchTextField: UIViewRepresentable {
       coordinator.selectAllToken = selectAllToken
       Task { @MainActor in field.selectAll(nil) }
     }
-    let shown = field.text ?? ""
-    let wanted = completion.isEmpty || !field.isFirstResponder ? coordinator.typed : coordinator.typed + completion
-    if shown != wanted {
-      field.text = wanted
-      if !completion.isEmpty, let start = field.position(from: field.beginningOfDocument, offset: coordinator.typed.utf16.count) {
-        field.selectedTextRange = field.textRange(from: start, to: field.endOfDocument)
-      }
-    }
+    field.completion = completion
     field.wantsFocus = wantsFocus
     if wantsFocus, !field.isFirstResponder {
       Task { @MainActor in
@@ -110,6 +108,15 @@ struct SearchTextField: UIViewRepresentable {
       let deletion = next.count <= typed.count && typed.hasPrefix(next)
       typed = next
       actions.change(next, deletion || field.markedTextRange != nil)
+      field.setNeedsLayout()
+    }
+
+    func textFieldDidChangeSelection(_ field: UITextField) {
+      field.setNeedsLayout()
+    }
+
+    func textFieldDidEndEditing(_ field: UITextField) {
+      field.setNeedsLayout()
     }
 
     func textFieldDidBeginEditing(_ field: UITextField) {
@@ -128,7 +135,82 @@ struct SearchTextField: UIViewRepresentable {
 final class CompletingTextField: UITextField {
   var onEscape: (() -> Void)?
   var onArrow: ((Bool) -> Void)?
+  var onAccept: (() -> Bool)?
+  var onDismissCompletion: (() -> Bool)?
   var wantsFocus = false
+  var completionTint: UIColor = .tintColor {
+    didSet { if completionTint != oldValue { styleCompletion() } }
+  }
+  var completion = "" {
+    didSet {
+      guard completion != oldValue else { return }
+      styleCompletion()
+      setNeedsLayout()
+      if oldValue.isEmpty, !completion.isEmpty, UIAccessibility.isVoiceOverRunning, isFirstResponder {
+        UIAccessibility.post(notification: .announcement, argument: text.map { $0 + completion })
+      }
+    }
+  }
+  private let completionLabel = UILabel()
+
+  private var showsCompletion: Bool {
+    !completion.isEmpty && isFirstResponder && markedTextRange == nil && caretIsAtEnd
+  }
+
+  private var caretIsAtEnd: Bool {
+    guard let range = selectedTextRange, range.isEmpty else { return false }
+    return compare(range.end, to: endOfDocument) == .orderedSame
+  }
+
+  override init(frame: CGRect) {
+    super.init(frame: frame)
+    completionLabel.isAccessibilityElement = false
+    completionLabel.layer.cornerRadius = 4
+    completionLabel.layer.masksToBounds = true
+    completionLabel.isUserInteractionEnabled = false
+    addSubview(completionLabel)
+  }
+
+  required init?(coder: NSCoder) { nil }
+
+  override var accessibilityValue: String? {
+    get { InlineCompletion.spoken(typed: text ?? "", completion: showsCompletion ? completion : "") }
+    set {}
+  }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    guard showsCompletion else {
+      completionLabel.isHidden = true
+      return
+    }
+    styleCompletion()
+    let caret = textInputView.convert(caretRect(for: endOfDocument), to: self)
+    let lane = editingRect(forBounds: bounds)
+    let size = completionLabel.intrinsicContentSize
+    let x = caret.minX + 1
+    completionLabel.frame = CGRect(x: x, y: lane.midY - size.height / 2, width: min(size.width, max(0, lane.maxX - x)), height: size.height)
+    completionLabel.isHidden = false
+    bringSubviewToFront(completionLabel)
+  }
+
+  private func styleCompletion() {
+    completionLabel.font = font
+    completionLabel.textColor = .label
+    completionLabel.backgroundColor = completionTint.withAlphaComponent(0.28)
+    completionLabel.lineBreakMode = .byClipping
+    completionLabel.text = completion
+  }
+
+  override func deleteBackward() {
+    if showsCompletion, onDismissCompletion?() == true { return }
+    super.deleteBackward()
+  }
+
+  override func paste(_ sender: Any?) {
+    _ = onDismissCompletion?()
+    super.paste(sender)
+  }
 
   override func didMoveToWindow() {
     super.didMoveToWindow()
@@ -136,17 +218,27 @@ final class CompletingTextField: UITextField {
   }
 
   override var keyCommands: [UIKeyCommand]? {
-    let commands = [
+    let base = [
       UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(escapePressed)),
       UIKeyCommand(input: UIKeyCommand.inputUpArrow, modifierFlags: [], action: #selector(upPressed)),
       UIKeyCommand(input: UIKeyCommand.inputDownArrow, modifierFlags: [], action: #selector(downPressed)),
       UIKeyCommand(title: "Select Address", action: #selector(selectAddress), input: "l", modifierFlags: .command),
     ]
+    let accepting = showsCompletion ? [
+      UIKeyCommand(input: UIKeyCommand.inputRightArrow, modifierFlags: [], action: #selector(acceptPressed)),
+      UIKeyCommand(input: "\t", modifierFlags: [], action: #selector(acceptPressed)),
+      UIKeyCommand(input: UIKeyCommand.inputEnd, modifierFlags: [], action: #selector(acceptPressed)),
+    ] : []
+    let commands = base + accepting
     for command in commands { command.wantsPriorityOverSystemBehavior = true }
     return commands
   }
 
-  @objc private func escapePressed() { onEscape?() }
+  @objc private func escapePressed() {
+    if showsCompletion, onDismissCompletion?() == true { return }
+    onEscape?()
+  }
+  @objc private func acceptPressed() { _ = onAccept?() }
   @objc private func upPressed() { onArrow?(true) }
   @objc private func downPressed() { onArrow?(false) }
   @objc private func selectAddress() { selectAll(nil) }

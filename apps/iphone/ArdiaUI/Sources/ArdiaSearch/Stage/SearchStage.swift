@@ -95,7 +95,7 @@ struct SearchStage: View {
     .onAppear(perform: open)
     .onChange(of: session.query) { _, text in
       query.update(text)
-      selectAllToken += 1
+      if query.context.currentPage != nil { selectAllToken += 1 }
     }
     .task { await query.start() }
   }
@@ -171,7 +171,9 @@ struct SearchStage: View {
           change: { text, deletion in query.update(text, isDeletion: deletion) },
           submit: { apply(query.commitTyped()) },
           escape: { close(fromDrag: false) },
-          arrow: { up in query.moveHighlight(up: up) }
+          arrow: { up in query.moveHighlight(up: up) },
+          accept: { query.acceptCompletion() },
+          dismissCompletion: { query.dismissCompletion() }
         )
       )
       .frame(maxWidth: .infinity)
@@ -328,7 +330,7 @@ struct SearchStage: View {
   private func open() {
     if !session.query.isEmpty {
       query.update(session.query)
-      selectAllToken += 1
+      if query.context.currentPage != nil { selectAllToken += 1 }
     }
     wantsFocus = true
     backdropShown = true
@@ -392,7 +394,6 @@ struct SearchStage: View {
       }
     case .fillField(let url):
       query.update(url)
-      selectAllToken += 1
       wantsFocus = true
     case .refused:
       model.haptics.play(.error)

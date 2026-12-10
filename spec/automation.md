@@ -42,7 +42,11 @@ Issue #717. Config files and themes are `spec/config.md`; page scripting over CD
   Approvals are keyed by Team ID + identifier for a program signed by an identified developer, `apple:` + identifier
   for one of macOS's own, and path + cdhash for anything else. That cdhash is checked against the running process
   (a `cdhash H"…"` requirement on the dynamic code), so a file swapped on disk can't borrow an approval; a program whose
-  running code doesn't validate has no cdhash and can only be allowed once.
+  running code doesn't validate has no cdhash and can only be allowed once. A program that acts for others (a shell,
+  interpreter, debugger, emulator or relay, the same names as on Linux below) is never remembered either: its
+  executable's file name or the last part of its signing identifier names one, so `/usr/bin/ssh` (`com.apple.ssh`), a
+  renamed copy of `/bin/zsh` that still carries `com.apple.zsh`, a team-signed `node` or a Homebrew `socat` get Allow
+  Once and Don't Allow only, and an Always Allow saved for one before is no longer used (`ControlPeer::acts_for_others`).
   They live in `<data dir>/ArdiaControlApprovals.json` (0600 with no access list, read only if it's a private regular
   file of the user's with no access list letting anyone else in, from a folder that passes the same check, and written
   by an `O_EXCL` temp file stripped of any inherited access list and flushed to disk (`F_FULLFSYNC`, `fsync` where
@@ -68,6 +72,32 @@ Issue #717. Config files and themes are `spec/config.md`; page scripting over CD
   `spec/control-socket.md` › The DevTools token), and can write its
   own entry into `ArdiaControlApprovals.json` (the file is the user's, and its entries carry no signature). The doorbell is
   so a program never drives Ardia without the user seeing its name, not a wall against malware running as the user.
+- **Who the program is (Linux).** The GPUI app reads the peer's credentials (`SO_PEERCRED`) and its start time, so a
+  reused pid can't stand in for it. A launch of the app's own install is admitted launch-only by path. Any other
+  program rings the same doorbell, keyed by path + a SHA-256 of the file it runs (`control_peer::resolve`): Ardia opens
+  `/proc/<pid>/exe` itself, so it hashes the inode the process runs rather than whatever the path names now, and keeps
+  the hash only when that file is a regular, linked file of at most 512 MiB that didn't change while it was read, its
+  path still names that same file afterwards and the process is still the one that connected. So a file changed or
+  swapped on disk can't borrow an approval, and Allow for 30 Minutes and Always Allow work as on macOS. A deleted,
+  replaced or in-memory executable, one the user can't read, the app's own install, and a program that acts for
+  others (a shell, `env`, `busybox` or `toybox`; an interpreter such as `python3`, `python3.13t`, `node`, `perl`,
+  `osascript` or `dotnet` whatever its version or ABI suffix; a code host such as `gdb`, `lldb`, `valgrind`,
+  `electron` (`ELECTRON_RUN_AS_NODE`), `box64`, `box86`, FEX, `rosetta`, `wine`, the dynamic loader `ld-*` or
+  `qemu-*`; a relay such as `socat`, `nc`, `ncat`, `netcat`, `websocat`, `curl --unix-socket`, `ssh`, `sshd`,
+  `sshd-session`, `dropbear` or `systemd-socket-proxyd`; matched case-insensitively on the name before its first dot,
+  so `nc.openbsd` is `nc` and `FEXInterpreter` is FEX; `control_peer::acts_for_others`), whose hash says nothing
+  about the script it runs or whom it forwards, have no hash and can only be allowed once. A renamed copy or hard link of such a program
+  counts too when the same file is installed under a runner's name on `PATH` or in `/usr/local/bin`, `/usr/bin`,
+  `/bin` or their `sbin` folders (`copies_a_runner`: a file of the same size that is the same inode or has the same
+  SHA-256), so `cp /usr/bin/python3 ~/bin/agent` can't turn one Always Allow into every script. That scan runs on its own
+  thread and admission waits for it at most 2 s, with at most 16 running at once, so a `PATH` folder on a stalled
+  network mount can't hold up the socket; a peer whose scan doesn't finish in time can only be allowed once. A runner Ardia can't
+  find there (copied from somewhere else, or built under another name) is keyed like any program, and allowing it
+  allows what it is given: the name and path in the doorbell are all Ardia can show for it. What it doesn't stop, beyond what the macOS paragraph below lists: Linux keeps no exec generation
+  for a socket peer (macOS's audit token has one), so a process of the user's that connects and then execs an allowed
+  program, or hands the connected socket to one, is keyed as that program, and one that preloads into or traces an
+  allowed program runs inside it. None of that gets further than writing an entry into `ArdiaControlApprovals.json`,
+  which the user's processes can already do.
 - **Test instances keep the old rule.** A test instance (a build not signed for distribution with a scratch
   `ARDIA_DATA_DIR`, `.agents/guides/architecture.md` › Launch variables) admits every process of the user, as before, so agents'
   and tests' clients keep working against hidden instances. `ARDIA_TEST controlDoorbell` gives one the doorbell to
@@ -131,8 +161,8 @@ bookmark searches) and their fixed page title.
 
 - `hello` `{"caller"?: {"name", "app"?}}` → `{"app": "Ardia", "version": "0.2.44", "protocol": 4}`. Protocol 2 added
   `subscribe`'s options, `run`'s `tab`, `answer` and decide requests; protocol 3 added `workspace` and `apply`
-  (Tabs and groups, below); protocol 4 added the plugin methods (`plugins`, `plugins.enable`, `plugins.disable`,
-  `plugins.remove`, `plugins.call`, `packages/plugin-broker/plugins.md`); older clients keep working. `caller` names
+  (Tabs and groups, below); protocol 4 added the legacy plugin methods (`plugins`, `plugins.enable`, `plugins.disable`,
+  `plugins.remove`, `plugins.call`), retired with the legacy plugin runtime (#7479); older clients keep working. `caller` names
   who runs the client for the pill (The pill), display only.
 - `caller` → `{"ok": true}` puts the connection's `hello` caller on the pill now (`ok` is false without one). The
   `browse` daemon and `scripts test` call it, since their CDP connections carry no name.

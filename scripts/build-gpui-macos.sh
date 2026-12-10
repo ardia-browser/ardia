@@ -6,7 +6,7 @@ usage() {
 Usage: scripts/build-gpui-macos.sh [options]
 
 Builds the GPUI Ardia (crates/ardia-app) and packages it as a macOS app:
-  <out>/Ardia.app/Contents/{MacOS/ardia, Helpers/ardia-plugin-host,
+  <out>/Ardia.app/Contents/{MacOS/ardia,
                             Frameworks/Chromium Framework.framework,
                             Resources/{AppIcon.icns, Ardia.sdef, Extensions/ublock,
                                        Extensions/ublock-lite-settings, ContentRules, HSTS},
@@ -38,6 +38,9 @@ Options:
   --out <dir>          Put Ardia.app in <dir> (default: target/gpui-app)
   --framework <path>   Chromium Framework.framework to bundle (default: $ARDIACORE_FRAMEWORK,
                        then the published prebuilt engine for this tree's engine key)
+  --strict-engine      Fail when the prebuilt engine for the engine key can't be fetched instead of
+                       bundling the newest cached engine (always on with --release, --brand release,
+                       CI, ARDIA_RELEASE, ARDIA_RELEASE_VERSION or ARDIA_STRICT_ENGINE=1)
   --engine-commit <rev>
                        Match the prebuilt engine to <rev>'s engine key instead of HEAD's
                        (default: $ARDIACORE_ENGINE_COMMIT, then HEAD)
@@ -68,11 +71,17 @@ Environment:
                        workflow passes the table it found the Intel engine in)
   ARDIA_ENGINE_CACHE   Where prebuilt engines are kept, one folder per key (<key:12>-mac-x64 for Intel)
                        (default: ~/Library/Caches/ardia-engines)
+  ARDIA_STRICT_ENGINE  1 for --strict-engine
+  ARDIA_ENGINE_GH_DEADLINE
+                       Seconds the gh fallback may take to download the engine after curl fails (default 1800)
 
 The prebuilt engine is the row for the engine key (engine/engine-key.sh --platform macos) in
 packages/ardiacore/prebuilt-engines.tsv, read from the commit, then the working tree, then
 origin/main, then GitHub's main. It is downloaded once from its release, checked against its
-SHA-256 and kept in ARDIA_ENGINE_CACHE/<key:12>.
+SHA-256 and kept in ARDIA_ENGINE_CACHE/<key:12>. When no engine is published for the key, or it can't be
+downloaded, a debug dev build bundles the newest complete engine in ARDIA_ENGINE_CACHE for its CPU instead,
+warns which key it asked for and which it used, and records ArdiaEngineMatch "nearest"; a release, CI or
+--strict-engine build fails.
 
 Run it hidden, without taking focus:
   open -g -n --env ARDIA_BACKGROUND=1 --env ARDIA_DATA_DIR=/tmp/ardia-scratch <out>/Ardia.app
@@ -97,6 +106,7 @@ link=0
 bundle_framework=1
 skip_build=0
 dry=0
+strict_engine=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -133,6 +143,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     --engine-commit=*) engine_commit="${1#--engine-commit=}" ;;
     --local-engine) local_engine=1 ;;
+    --strict-engine) strict_engine=1 ;;
     --print-framework) print_framework=1 ;;
     --link-framework) link=1 ;;
     --no-framework) bundle_framework=0 ;;
@@ -179,7 +190,6 @@ if [[ $test_build -eq 1 ]]; then
   cargo_flags+=(--features test-build)
 fi
 binary="$profile_dir/$profile/ardia"
-plugin_host="$profile_dir/$profile/ardia-plugin-host"
 out="${out:-$repo/target/gpui-app}"
 [[ "$out" == /* ]] || out="$PWD/$out"
 out="${out%/}"
@@ -211,6 +221,19 @@ prebuilt_row() {
   printf '%s' "$row"
 }
 
+gh_download_within() {
+  local seconds="$1" pid deadline
+  shift
+  gh release download "$@" >/dev/null &
+  pid=$!
+  deadline=$((SECONDS + seconds))
+  while kill -0 "$pid" 2>/dev/null; do
+    if ((SECONDS >= deadline)); then kill "$pid" 2>/dev/null; break; fi
+    sleep 1
+  done
+  wait "$pid"
+}
+
 download_prebuilt() {
   local key="$1" version="$2" sha="$3" built="$4" dest="$5"
   local tag asset partial
@@ -220,12 +243,12 @@ download_prebuilt() {
   esac
   asset="$(mac_engine_asset "$built" "${arch:-arm64}")"
   mkdir -p "$engine_cache"
-  partial="$(mktemp -d "$engine_cache/.partial-${key:0:12}.XXXXXX")"
+  partial="$(mktemp -d "$engine_cache/.partial-${key:0:12}.XXXXXX")" || fail "couldn't make a download folder in $engine_cache"
   printf 'build-gpui-macos: downloading engine %s from %s\n' "${key:0:12}" "$tag" >&2
-  if ! curl -fL --retry 3 --silent --show-error -o "$partial/$asset" \
+  if ! curl -fL --connect-timeout 15 --speed-limit 1024 --speed-time 60 --retry 3 --silent --show-error -o "$partial/$asset" \
     "https://github.com/$prebuilt_repo/releases/download/$tag/$asset"; then
     rm -f "$partial/$asset"
-    if ! command -v gh >/dev/null || ! gh release download "$tag" -R "$prebuilt_repo" -p "$asset" -D "$partial" >/dev/null; then
+    if ! command -v gh >/dev/null || ! gh_download_within "${ARDIA_ENGINE_GH_DEADLINE:-1800}" "$tag" -R "$prebuilt_repo" -p "$asset" -D "$partial"; then
       rm -rf "$partial"
       fail "couldn't download $asset from $prebuilt_repo's $tag release"
     fi
@@ -247,10 +270,7 @@ download_prebuilt() {
 }
 
 resolve_prebuilt() {
-  local key row version sha built dest
-  [[ -x "$repo/engine/engine-key.sh" ]] || fail "engine/engine-key.sh is missing; pass --framework or --local-engine"
-  key="$("$repo/engine/engine-key.sh" --platform macos "$engine_commit" 2>/dev/null)" \
-    || fail "couldn't compute the engine key of $engine_commit; pass --engine-commit, --framework or --local-engine"
+  local key="$1" row version sha built dest
   dest="$engine_cache/${key:0:12}$engine_cache_suffix"
   if [[ ! -f "$dest/.complete" || "$(awk '{ print $1; exit }' "$dest/.complete")" != "$key" ]]; then
     row="$(prebuilt_row "$key")"
@@ -266,6 +286,27 @@ pass --engine-commit <a commit with a published engine, e.g. origin/main>, --fra
     fi
   fi
   printf '%s' "$dest/$framework_name"
+}
+
+engine_strict() {
+  [[ $strict_engine -eq 1 || $release -eq 1 || "$brand" == release ]] && return 0
+  [[ "${ARDIA_STRICT_ENGINE:-0}" == 1 || -n "${ARDIA_RELEASE:-}" || -n "${ARDIA_RELEASE_VERSION:-}" ]] && return 0
+  [[ -n "${CI:-}" && "${CI}" != false && "${CI}" != 0 ]]
+}
+
+newest_cached_engine() {
+  local dir name newest=""
+  for dir in "$engine_cache"/*; do
+    name="${dir##*/}"
+    [[ "${name:0:12}" =~ ^[0-9a-f]{12}$ && "${name:12}" == "$engine_cache_suffix" ]] || continue
+    [[ -f "$dir/.complete" && -x "$dir/$framework_name/Chromium Framework" ]] || continue
+    [[ "$(awk '{ print $1; exit }' "$dir/.complete")" == "${name:0:12}"* ]] || continue
+    if [[ -z "$newest" || "$dir/.complete" -nt "$newest/.complete" ]]; then
+      newest="$dir"
+    fi
+  done
+  [[ -n "$newest" ]] || return 1
+  printf '%s' "$newest"
 }
 
 prebuilt_match() {
@@ -291,8 +332,22 @@ if [[ $bundle_framework -eq 1 || $print_framework -eq 1 ]]; then
     if [[ $local_engine -eq 1 ]]; then
       framework="$default_framework"
     else
-      framework="$(resolve_prebuilt)"
-      engine_match="$(prebuilt_match)"
+      [[ -x "$repo/engine/engine-key.sh" ]] || fail "engine/engine-key.sh is missing; pass --framework or --local-engine"
+      engine_key="$("$repo/engine/engine-key.sh" --platform macos "$engine_commit" 2>/dev/null)" \
+        || fail "couldn't compute the engine key of $engine_commit; pass --engine-commit, --framework or --local-engine"
+      if framework="$(resolve_prebuilt "$engine_key")"; then
+        engine_match="$(prebuilt_match)"
+      elif engine_strict; then
+        fail "a release, CI or --strict-engine build bundles only the engine for its own key ${engine_key:0:12}, never a cached one"
+      else
+        cached="$(newest_cached_engine)" \
+          || fail "no engine is cached in $engine_cache to fall back to; pass --framework <path> or --local-engine"
+        framework="$cached/$framework_name"
+        engine_match="nearest"
+        printf 'build-gpui-macos: WARNING: bundling the cached engine %s instead of %s, the engine key of %s\n' \
+          "$(awk '{ print substr($1, 1, 12) " (" $2 ")"; exit }' "$cached/.complete")" "${engine_key:0:12}" "$engine_commit" >&2
+        printf 'build-gpui-macos: WARNING: its engine may not match this tree; a dev build only, never ship it (--strict-engine refuses this)\n' >&2
+      fi
     fi
   fi
   framework="${framework%/}"
@@ -366,36 +421,20 @@ if [[ $skip_build -eq 0 ]]; then
   fi
   slot=()
   [[ -z "${CI:-}" && -x "$repo/scripts/agent/locked" ]] && slot=("$repo/scripts/agent/locked" cargo --wait 1500 --)
-  host_flags=(build -p ardia-plugin-host ${target_flags[@]+"${target_flags[@]}"})
-  host_env=(CARGO_TARGET_DIR="$target_dir")
-  if [[ $release -eq 1 ]]; then
-    host_flags+=(--release)
-    host_env+=(
-      CARGO_PROFILE_RELEASE_OPT_LEVEL="${CARGO_PROFILE_RELEASE_OPT_LEVEL:-s}"
-      CARGO_PROFILE_RELEASE_LTO="${CARGO_PROFILE_RELEASE_LTO:-fat}"
-      CARGO_PROFILE_RELEASE_CODEGEN_UNITS="${CARGO_PROFILE_RELEASE_CODEGEN_UNITS:-1}"
-    )
-  fi
   link_fw=""
   if [[ $bundle_framework -eq 1 && -n "$framework" && -x "$framework/Chromium Framework" ]]; then
     link_fw="$framework/Chromium Framework"
   fi
   run ${slot[@]+"${slot[@]}"} env CARGO_TARGET_DIR="$target_dir" ARDIA_LINK_CHROMIUM_FRAMEWORK="$link_fw" cargo "${cargo_flags[@]}" --manifest-path "$repo/Cargo.toml"
-  run ${slot[@]+"${slot[@]}"} env "${host_env[@]}" cargo "${host_flags[@]}" --manifest-path "$repo/packages/plugin-broker/Cargo.toml"
 fi
 if [[ $dry -eq 0 && ! -x "$binary" ]]; then
   fail "$binary isn't built; drop --skip-build"
-fi
-if [[ $dry -eq 0 && ! -x "$plugin_host" ]]; then
-  fail "$plugin_host isn't built; drop --skip-build"
 fi
 has_arch_slice() {
   [[ " $(lipo -archs "$1" 2>/dev/null) " == *" $2 "* ]]
 }
 if [[ $dry -eq 0 && -n "$arch" ]]; then
-  for built_binary in "$binary" "$plugin_host"; do
-    has_arch_slice "$built_binary" "$arch" || fail "$built_binary has no $arch slice ($(lipo -archs "$built_binary" 2>/dev/null || echo "not Mach-O"))"
-  done
+  has_arch_slice "$binary" "$arch" || fail "$binary has no $arch slice ($(lipo -archs "$binary" 2>/dev/null || echo "not Mach-O"))"
   if [[ $bundle_framework -eq 1 && -x "$framework/Chromium Framework" ]]; then
     has_arch_slice "$framework/Chromium Framework" "$arch" || fail "$framework has no $arch slice: pass the $engine_cpu engine"
   fi
@@ -432,9 +471,8 @@ else
 fi
 staging="$staging_root/Ardia.app"
 contents="$staging/Contents"
-run mkdir -p "$contents/MacOS" "$contents/Frameworks" "$contents/Resources" "$contents/Helpers"
+run mkdir -p "$contents/MacOS" "$contents/Frameworks" "$contents/Resources"
 run cp "$binary" "$contents/MacOS/ardia"
-run cp "$plugin_host" "$contents/Helpers/ardia-plugin-host"
 embed_webkit_rules() {
   if ! UBOL_VENDOR_DIR="$ubol_vendor" bash "$crate/resources/ubol-webkit.sh"; then
     printf 'build-gpui-macos: warning: the WebKit content rules could not be built; WebKit tabs have no ad blocking\n' >&2

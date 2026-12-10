@@ -122,6 +122,7 @@ pub const MAC_ONLY_EVENTS: &[&str] = &[
     "windowClosed",
     "scrollAck",
     "overscroll",
+    "resizeAck",
 ];
 
 pub const APP_OWNED_EVENTS: &[&str] = &["started"];
@@ -268,9 +269,7 @@ pub fn decode_bridge_value(event: &Value) -> Option<EngineEvent> {
         "continueActivity" => EngineEvent::ContinuedActivity {
             url: Some(text(event, "url")).filter(|url| !url.is_empty())?,
         },
-        "reopen" => EngineEvent::DockReopen {
-            has_visible_windows: flag(event, "visible"),
-        },
+        "reopen" => EngineEvent::DockReopen,
         "openWindow" => EngineEvent::WindowRequested,
         "menuCommand" => EngineEvent::MenuCommand {
             command: text(event, "command"),
@@ -425,6 +424,13 @@ fn decode_tab_event(name: &str, tab: EngineTabId, event: &Value) -> Option<Engin
                 width: number(event, "width"),
                 height: number(event, "height"),
             },
+        },
+        "resizeAck" => EngineEvent::ResizeAcked {
+            tab,
+            latency_ms: event
+                .get("ms")
+                .and_then(Value::as_f64)
+                .filter(|ms| ms.is_finite() && *ms >= 0.0)?,
         },
         "externalApp" => EngineEvent::ExternalAppRequest {
             tab,
@@ -686,9 +692,26 @@ mod tests {
                 json!({"event": "willClose", "tab": 9}),
                 EngineEvent::TabWillClose { tab: tab(9) },
             ),
+            (
+                json!({"event": "resizeAck", "tab": 4, "ms": 412.5}),
+                EngineEvent::ResizeAcked {
+                    tab: tab(4),
+                    latency_ms: 412.5,
+                },
+            ),
         ];
         for (input, expected) in cases {
             assert_eq!(decoded(input.clone()), Some(expected), "{input}");
+        }
+        for malformed in [
+            json!({"event": "resizeAck", "tab": 4}),
+            json!({"event": "resizeAck", "tab": 4, "ms": null}),
+            json!({"event": "resizeAck", "tab": 4, "ms": "412"}),
+            json!({"event": "resizeAck", "tab": 4, "ms": -1.0}),
+            json!({"event": "resizeAck", "tab": 4, "ms": [1]}),
+            json!({"event": "resizeAck", "ms": 12.0}),
+        ] {
+            assert_eq!(decoded(malformed.clone()), None, "{malformed}");
         }
         assert_eq!(decoded(json!({"event": "title", "title": "no tab"})), None);
         assert_eq!(decoded(json!({"event": "nonsense", "tab": 1})), None);

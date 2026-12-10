@@ -69,7 +69,7 @@ use crate::sidebar::footer::{footer, footer_height, footer_moving};
 use crate::sidebar::header::header;
 use crate::sidebar::pager::{Phase, with_pager};
 use crate::sidebar::scroll_edge::{
-    EDGE_INSET, edge_line, hidden_below, scrolled_past_top, span_of, toolbar_edge_lift,
+    EDGE_INSET, edge_line, hidden_below, list_edge_lift, scrolled_past_top, span_of,
 };
 use crate::window::chrome::Chrome;
 use crate::window::layout::{ARC_FIELD_GAP, ARC_FIELD_ROW, Rect};
@@ -200,8 +200,7 @@ struct PageSnapKey {
     new_tab_shown: bool,
     first_row_top: u32,
     header: u32,
-    card_y: u32,
-    toolbar: u32,
+    edge_lift: u32,
     folding: Option<u32>,
     docked: bool,
     top_apps_anchored: bool,
@@ -561,19 +560,14 @@ fn field_accessories(
 ) -> Option<AnyElement> {
     let shown = crate::content::toolbar::sidebar_field_extensions_shown(c, hovered);
     let room = field_accessory_room(c.layout.sidebar_width, buttons);
-    let (plugins, extensions) =
-        crate::content::toolbar::sidebar_field_accessories(c, shown, room, pressed);
-    if plugins.is_none() && extensions.is_none() {
-        return None;
-    }
+    let extensions = crate::content::toolbar::sidebar_field_accessories(c, shown, room, pressed)?;
     Some(
         div()
             .flex_none()
             .flex()
             .items_center()
             .gap(px(ardia_theme::layout::toolbar::ITEM_GAP))
-            .children(plugins)
-            .children(extensions)
+            .child(extensions)
             .into_any_element(),
     )
 }
@@ -871,10 +865,6 @@ fn rows(
                 .then(|| tab_row::list_end_gap(c))
                 .flatten(),
         )
-        .children(
-            crate::plugins::overlays::mounted_sidebar(&c.window.id)
-                .filter(|_| !c.window.profile_id.is_incognito()),
-        )
         .into_any_element()
 }
 
@@ -1072,6 +1062,12 @@ fn top_apps_fit(c: &Chrome, cells: usize, page_height: f32) -> bool {
         )
 }
 
+fn edge_lift(c: &Chrome) -> f32 {
+    let full_toolbar_row =
+        ardia_theme::layout::toolbar::row(c.state.settings.compact_toolbar).height;
+    list_edge_lift(c.layout, full_toolbar_row)
+}
+
 fn docked_for(key: &str) -> bool {
     DOCKED.with(|d| d.borrow().get(key).copied().unwrap_or(false))
 }
@@ -1081,7 +1077,6 @@ fn page(c: &Chrome, profile: &ProfileId, page_height: f32, top_apps_anchored: bo
     let key = format!("{}:{profile}", c.window.id);
     let handle = scroll_edge::handle(&key);
     let span = span_of(&handle);
-    let arc = c.layout.sidebar_field;
     let inner = sidebar_inner_width(c);
     let top_gap = sidebar_top_gap(c);
     let was_docked = docked_for(&key);
@@ -1089,10 +1084,10 @@ fn page(c: &Chrome, profile: &ProfileId, page_height: f32, top_apps_anchored: bo
     let has_tiles = pinned_shown() && !sections.tiles.is_empty();
     let cells = folders::cell_count(&sections.tiles);
     let fixed = has_tiles && top_apps_fit(c, cells, page_height - player_height);
-    let lift = if (has_tiles && fixed) || arc {
+    let lift = if has_tiles && fixed {
         0.0
     } else {
-        toolbar_edge_lift(c.layout.header, c.layout.card.y, c.layout.toolbar)
+        edge_lift(c)
     };
     let glow_room = list_glow_room(scrolled_past_top(span.offset), lift);
     let side_room = list_side_room(paging_index(c).is_some());
@@ -1162,7 +1157,7 @@ fn page(c: &Chrome, profile: &ProfileId, page_height: f32, top_apps_anchored: bo
                     )))
                     .into_any_element()
             } else {
-                tile_grid(c, profile, inner, TILES_TO_LIST)
+                tile_grid(c, profile, inner, drag::GridPlace::Fixed)
             };
             this.child(grid)
                 .child(div().flex_none().h(px(TILES_TO_LIST)))
@@ -1194,7 +1189,7 @@ fn page(c: &Chrome, profile: &ProfileId, page_height: f32, top_apps_anchored: bo
                         .children(drag::pin_slot_gap(c))
                         .when(has_tiles && !fixed, |this| {
                             this.child(crate::window::parts::inline_while(scrolling, || {
-                                tile_grid(c, profile, inner, 0.0)
+                                tile_grid(c, profile, inner, drag::GridPlace::Scrolling)
                             }))
                         })
                         .child(crate::window::parts::inline_while(scrolling, || {
@@ -1318,8 +1313,8 @@ fn vertical_active_indicator(c: &Chrome, profile: &ProfileId) -> Option<AnyEleme
     ))
 }
 
-fn tile_grid(c: &Chrome, profile: &ProfileId, inner: f32, floor: f32) -> AnyElement {
-    pinned_grid::pinned_grid(c, profile, &c.sections.tiles, inner, floor)
+fn tile_grid(c: &Chrome, profile: &ProfileId, inner: f32, place: drag::GridPlace) -> AnyElement {
+    pinned_grid::pinned_grid(c, profile, &c.sections.tiles, inner, place)
 }
 
 pub(crate) fn page_active<'a>(
@@ -1647,8 +1642,6 @@ fn pages(c: &Chrome, position: f32, index: Option<usize>, page_height: f32) -> A
         let folding =
             crate::sidebar::group_list::fold_deficit(c.state, c.window.id.as_str(), &profile)
                 .map(f32::to_bits);
-        let has_plugin_sidebar = !c.window.profile_id.is_incognito()
-            && crate::plugins::overlays::mounted_sidebar(&c.window.id).is_some();
         let page_active_tab = if profile == current {
             c.active
         } else {
@@ -1659,7 +1652,6 @@ fn pages(c: &Chrome, position: f32, index: Option<usize>, page_height: f32) -> A
             && c.ui.rename.is_none()
             && !handle.has_pending_scroll()
             && folding.is_none()
-            && !has_plugin_sidebar
             && !motion_busy(c.window.id.as_str())
             && !crate::sidebar::drag::active(c)
             && !crate::sidebar::hover_card::has_overlay(c.window.id.as_str())
@@ -1714,8 +1706,7 @@ fn pages(c: &Chrome, position: f32, index: Option<usize>, page_height: f32) -> A
                 new_tab_shown: new_tab_shown(),
                 first_row_top: c.layout.first_row_top.to_bits(),
                 header: c.layout.header.to_bits(),
-                card_y: c.layout.card.y.to_bits(),
-                toolbar: c.layout.toolbar.to_bits(),
+                edge_lift: edge_lift(c).to_bits(),
                 folding,
                 docked,
                 top_apps_anchored,
@@ -1833,7 +1824,7 @@ fn pages(c: &Chrome, position: f32, index: Option<usize>, page_height: f32) -> A
         .children(anchored_profile.map(|profile| {
             let inner = sidebar_inner_width(c);
             let grid = if profile == current {
-                tile_grid(c, &profile, inner, TILES_TO_LIST)
+                tile_grid(c, &profile, inner, drag::GridPlace::Fixed)
             } else {
                 let sections =
                     model::shared_sections_for(c.state, c.window.id.as_str(), Some(&profile));
@@ -1846,7 +1837,7 @@ fn pages(c: &Chrome, position: f32, index: Option<usize>, page_height: f32) -> A
                     p: &ink.p,
                     ..*c
                 };
-                tile_grid(&chrome, &profile, inner, TILES_TO_LIST)
+                tile_grid(&chrome, &profile, inner, drag::GridPlace::Fixed)
             };
             div()
                 .id("shared-top-apps")
@@ -1903,6 +1894,7 @@ pub(crate) fn swipe_handler(
             gpui::ScrollPhase::None => match (event.delta, event.touch_phase) {
                 (ScrollDelta::Pixels(_), TouchPhase::Started) => Some(Phase::Started),
                 (ScrollDelta::Pixels(_), TouchPhase::Ended) => Some(Phase::Ended),
+                (ScrollDelta::Pixels(_), TouchPhase::Cancelled) => Some(Phase::Cancelled),
                 (ScrollDelta::Pixels(_), TouchPhase::Moved)
                     if with_pager(window_id.as_str(), |pager| pager.tracking()) =>
                 {
@@ -1922,6 +1914,11 @@ pub(crate) fn swipe_handler(
                 });
                 if outcome.detent {
                     host.haptic_alignment();
+                }
+                if moving || outcome.target.is_some() {
+                    crate::sidebar::hover_card::interrupt(window_id.as_str(), window, cx);
+                    crate::sidebar::strip_hover::interrupt(window_id.as_str(), window);
+                    crate::sidebar::row_look::clear_hovered(window_id.as_str());
                 }
                 if moving || matches!(phase, Phase::Ended | Phase::Cancelled) {
                     redraw.run(window, cx);
@@ -1945,6 +1942,9 @@ pub(crate) fn swipe_handler(
         let Some(profile) = order.get(target) else {
             return;
         };
+        crate::sidebar::hover_card::interrupt(window_id.as_str(), window, cx);
+        crate::sidebar::strip_hover::interrupt(window_id.as_str(), window);
+        crate::sidebar::row_look::clear_hovered(window_id.as_str());
         if wheel && lines {
             ardia_telemetry::counts::count("profile_wheel_line_pages");
         }
@@ -2096,6 +2096,7 @@ pub fn floating_sidebar(
     window_active: bool,
     keep_vibrancy_active: bool,
     window_controls: Vec<AnyElement>,
+    painted_backdrop: Option<crate::window::backdrop_fallback::PanelFallback>,
 ) -> AnyElement {
     drag::note_sidebar(c.window.id.as_str(), Some((rect.x, rect.w)));
     let radius = c.layout.frame.peek.radius;
@@ -2145,7 +2146,10 @@ pub fn floating_sidebar(
                 .emphasized(true)
                 .appearance(backdrop.appearance)
                 .layers(backdrop.layers)
-                .bg(fallback.under),
+                .bg(fallback.under)
+                .children(painted_backdrop.map(|painted| {
+                    crate::window::backdrop_fallback::panel_element(painted, radius)
+                })),
         )
         .child(sidebar_body(c))
         .child(

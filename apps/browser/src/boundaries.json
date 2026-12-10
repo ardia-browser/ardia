@@ -17,7 +17,8 @@
     "voice-files": "the Talk to Me voice files a lab build names with ArdiaTalkToMeModels (the checked download later), copied into the app's private store before Phonon's Rust parsers read them",
     "voice-download": "the Talk to Me voice pack Android downloads from the pinned GitHub release address (or a lab build's ArdiaTalkToMeVoiceUrl), with every server it is redirected to, and the ZIP's entries",
     "filter-list": "a filter list the phone downloaded from its publisher's address (uBlock Origin's own lists, the other catalog lists, or one the user added) or read back from its compiled cache, which a mistaken or compromised publisher could fill with any text",
-    "plugin-extension": "a plugin's bundled Chrome extension or its synthesized page-script extension, connecting to the plugin over the loopback bridge; its content scripts run beside pages a site controls"
+    "plugin-extension": "a plugin's bundled Chrome extension or its synthesized page-script extension, connecting to the plugin over the loopback bridge; its content scripts run beside pages a site controls",
+    "vault-client": "any client on the internet reaching the Cloud Vault service, which writes its own headers, forwarded hops and request bodies"
   },
   "customEvents": {
     "ardia:media-element": "Page-world shim names a media element for the isolated world to track; only an HTMLMediaElement is taken, and only its own playback state is read",
@@ -363,6 +364,26 @@
       ]
     },
     {
+      "id": "gpui-media:artwork",
+      "source": "page",
+      "guard": "crates/ardia-app/src/media_artwork.rs: a page's Media Session artwork or video poster address is only fetched when it is plain http(s) under 2048 bytes (favicons::is_remote), through the engine's credential-less image fetch capped at 2 MiB; decode_artwork refuses empty, oversized and SVG bytes and decodes only through web_image::thumbnail (4096 px source limit, 256 px out) on a worker thread; at most 4 fetches run, at most 32 images are kept in all (keyed by profile and address, oldest dropped first), and a failed address waits 2 minutes before another try",
+      "detected": false,
+      "checks": [
+        "crates/ardia-app/src/media_artwork.rs#fn hostile_artwork_bytes_are_refused",
+        "crates/ardia-app/src/media_artwork.rs#fn the_cache_and_its_fetches_stay_bounded"
+      ]
+    },
+    {
+      "id": "gpui-media:volume",
+      "source": "page",
+      "guard": "crates/ardia-ui/src/media/session.rs: the volume a page reports with its now playing state (page_script.js and the WebKit world script read the playing element's volume, 0 when the page muted it) is kept only when it is a finite number from 0 to 1 (volume_level); anything else leaves the sidebar slider at full and sends nothing back. The slider sends the page only a finite 0 to 1 level, which both page scripts check again before setting the element's volume, and dragging to 0 mutes the tab instead of sending 0",
+      "detected": false,
+      "checks": [
+        "crates/ardia-ui/src/media/session.rs#fn a_page_volume_is_kept_only_as_a_finite_level_from_zero_to_one",
+        "crates/ardia-ui/src/media/session.rs#fn the_volume_slider_mutes_at_zero_and_keeps_the_level_to_come_back_to"
+      ]
+    },
+    {
       "id": "gpui-page-script-listener:fullscreenerror",
       "source": "page",
       "guard": "crates/ardia-engine/src/page_script.js: trusted events only; sends one boolean, read through Document.prototype.hasFocus saved before page code runs",
@@ -471,18 +492,6 @@
       "checks": [
         "packages/ardiacore/ios/page_script.js"
       ]
-    },
-    {
-      "id": "rust-plugin-method:tabs.readActivePage",
-      "source": "main-world",
-      "guard": "GPUI's tabs.readActivePage for a sidecar: on the main thread, right before the page script starts, the run must be live and approved with activePage, the plugin's gesture must still hold (same window, active tab and URL) and the tab's engine document must be the one from the gesture, or the script never runs; the same check runs again on the answer, the page's result counts only when its text is a string, selection and lang are type-checked and lang is cut to 35 characters, and the reply with the page text is queued under the service lock only while the run is still approved with activePage",
-      "checks": [
-        "crates/ardia-app/src/plugins/service.rs#fn page_read_still_granted(",
-        "crates/ardia-app/src/plugins/service.rs#fn reply_while_page_read_granted(",
-        "crates/ardia-app/src/plugins/service.rs#read.filter(|r| r.get(\"text\").is_some_and(Value::is_string))",
-        "crates/ardia-app/src/plugins/mod.rs#if coordinator.on_main_thread()"
-      ],
-      "detected": false
     },
     {
       "id": "gpui-renderer-result:pageHeaderDrag",
@@ -888,6 +897,17 @@
       "detected": false
     },
     {
+      "id": "setting-value:sidebarTextSize",
+      "source": "socket",
+      "guard": "sidebarTextSize reaches the sidebar's layout only as SidebarTextSize, a whole point size from 11 to 20: its Deserialize takes default, large or larger by exact name, or a number through of_points, which refuses NaN, infinities, fractions and anything outside 11 to 20, so settings.set, the config file and Settings alike either store a valid size or reject the value and keep the one before (Settings::assign through parse_value). The Settings slider, menu and keys pass through nearest and at_fraction, which clamp to the same range and turn a non-finite input into 13 pt",
+      "checks": [
+        "crates/ardia-theme/src/layout.rs#of_points",
+        "crates/ardia-theme/src/layout.rs#sidebar_text_size_keeps_preset_names_and_takes_whole_points_from_11_to_20",
+        "crates/ardia-state/src/settings.rs#sidebar_text_size_loads_presets_and_custom_points_and_refuses_the_rest"
+      ],
+      "detected": false
+    },
+    {
       "id": "socket-family:devtools-sessions",
       "source": "socket",
       "guard": "devtools.attach, send, batch and detach open a full DevTools client of one tab over the control socket for the owner's connection only (plugin sessions are refused by accessProblem; D3: any same-user process the socket let in is the owner, the same trust as control.devtoolsEndpoint's token). Params are checked against the method's schema, the tab through tabOf (private tabs never), the method name against METHOD_NAME, a child sessionId against CHILD_SESSION, params must be an object and a batch holds at most MAX_BATCH commands with only method, params and sessionId, runs at most MAX_PARALLEL_BATCH (8) of them at once, and the results it keeps add up to at most BATCH_REPLY_BYTES (1 MiB less room for the reply envelope and one over_budget entry per command), so the serialized reply always fits on one 1 MiB socket line; that bounds the reply and the results a batch keeps, not peak memory, since a result that arrives is held whole until it is measured and the engine already refuses a single DevTools reply over 900 KiB. A result that doesn't fit, or one the engine refused as too large for a line (devtools_send's {refused: reply_too_large}), is replaced by an over_budget error and no further command is sent; commands already running in parallel still finish, and every command that was sent keeps its outcome at its own index (BatchBudget in devToolsBatch.ts and devtools.rs). devtools.send answers the engine's refusal with the error code reply_too_large instead of a result. Every engine session is an untrusted DevTools client (IsTrusted false, so Chromium gives it auto-attach only: no Target.getTargets, attachToTarget or createTarget), never attaches to a WebUI or chrome:// page (MayAttachToURL) or to any frame of an off-the-record profile (MayAttachToRenderFrameHost), so it can only reach its own tab and that tab's iframes and workers; at most 4000 events wait in the engine (the rest counted as dropped) and an event over the cap is cut from its prefix before it is parsed. A session belongs to its connection (ownedSession) and the engine checks the owner again (SessionFor); the engine refuses private tabs (CliTabRefusal), needs the RemoteDebuggingAllowed policy at open and at every command (revoking it ends every session at once) and IsInspectionAllowed for the tab, caps sessions (kMaxSessions, kMaxSessionsPerOwner), takes only ValidMethodName names, an inspect session only kInspectionMethods, and passes an event over 900 KiB as cut. Sessions end when their tab closes, the connection closes (closeEngineCliFor, CancelCliOps) or control goes off (CloseAllCliDevToolsSessions)",
@@ -1258,6 +1278,49 @@
       "detected": false
     },
     {
+      "id": "linux-control-socket:peerIdentity",
+      "source": "other-app",
+      "guard": "Linux GPUI app: a control-socket peer that isn't admitted launch-only is identified for the doorbell by the file it runs. After SO_PEERCRED and its start time (the peer token), control_peer::resolve opens /proc/<pid>/exe itself (the inode the process runs, not a path that can be swapped), requires a regular file with at least one link and at most 512 MiB, hashes that open file with SHA-256 in 64 KiB reads, and keeps the hash only when the file's device, inode, size, mtime and ctime didn't change while it was read, every byte up to its size was read, /proc/<pid>/exe still names the same absolute path afterwards and that path is still the same device and inode (so a process that exec'd, a file replaced or renamed over, or a path swapped meanwhile gets none), and the peer token is still alive after all of it (so a reused pid is an unknown program). That hash is the peer's cdhash, so the approval key is code:<sha256>:<path> and the doorbell offers Allow for 30 Minutes and Always Allow, saved in ArdiaControlApprovals.json as on macOS; a changed file hashes differently and is asked about again. A deleted, replaced or memfd executable, one this user can't open (unreadable or a non-dumpable process), a special or oversized file, the app's own install (launched_from_own_install, admitted launch-only by path and never read) and a program that acts for others (acts_for_others: a shell, env, busybox or toybox; an interpreter such as python, node, bun, perl, ruby, php, java, mono, dotnet or osascript; a code host such as gdb, gdb-multiarch, lldb, valgrind, electron, box64, box86, FEX, rosetta, wine, the dynamic loader ld-* or ld.so, qemu-*; a relay such as socat, nc, ncat, netcat, websocat, curl, ssh, sshd, sshd-session, dropbear or systemd-socket-proxyd; matched case-insensitively on the name before its first dot as a listed root followed by nothing or a version suffix of digits, separators, at most two ABI letters and -dbg, so nc.openbsd, python3.13t, python3.12m, python3.12-dbg, lldb-18 and box64-1.0 count and box does not), whose hash says nothing about what it runs or forwards, are checked by name before anything is opened and have no cdhash, so they can only be allowed once. After hashing, a renamed copy or hard link of a runner installed under a runner's name on PATH or in /usr/local/sbin, /usr/local/bin, /usr/sbin, /usr/bin, /sbin or /bin is refused the same way (copies_a_runner: only same-size files are compared, by device and inode, then by SHA-256); a runner Ardia can't find there is keyed like any other program. That scan reads folders named by PATH, which may sit on a stalled network mount, so it runs on its own thread (within) and admission waits for it at most 2 s; with 16 scans already running (a stuck one keeps its slot) none is started, so stalled folders can't pile up threads, and a peer whose scan didn't finish in time is left unkeyed (Allow Once) and counted like an unreadable one. Only a peer whose file couldn't be read, named or hashed is counted as unhashed, deleted executables included, not one left unkeyed on purpose. Not stopped, as spec/automation.md says: Linux keeps no exec generation for a socket peer, so a process of the user's that connects and then execs an allowed program (or hands it the socket) is keyed as that program, and LD_PRELOAD or ptrace run code inside an allowed one; none of that reaches further than writing ArdiaControlApprovals.json, which the user's processes already can. Each such live peer adds one consent-gated count (control_linux_peer_unhashed) with no path, name or pid.",
+      "checks": [
+        "crates/ardia-app/src/control_peer.rs#pub(super) fn executable_digest(",
+        "crates/ardia-app/src/control_peer.rs#fn fingerprint(",
+        "crates/ardia-app/src/control_peer.rs#pub fn acts_for_others(",
+        "crates/ardia-app/src/control_peer.rs#a_program_that_acts_for_others_is_named_whatever_its_version_suffix_or_case",
+        "crates/ardia-app/src/control_peer.rs#a_linux_program_that_acts_for_others_is_never_remembered",
+        "crates/ardia-app/tests/integration/control_doorbell.rs#a_relay_or_code_host_can_only_be_let_in_once_and_asks_again_next_time",
+        "crates/ardia-app/src/control_peer.rs#pub(super) fn copies_a_runner(",
+        "crates/ardia-app/src/control_peer.rs#a_debugger_run_directly_or_as_a_renamed_copy_is_never_remembered",
+        "crates/ardia-app/src/control_peer.rs#pub(super) fn within<",
+        "crates/ardia-app/src/control_peer.rs#a_runner_scan_that_hangs_runs_out_of_time_and_leaves_the_peer_unkeyed",
+        "crates/ardia-app/src/control_peer.rs#a_runner_scan_answers_whether_a_program_is_keyed",
+        "crates/ardia-app/src/control_peer.rs#scripts_run_by_a_renamed_copy_of_an_installed_shell_never_share_an_approval",
+        "crates/ardia-app/src/control_peer.rs#a_live_peer_whose_file_is_gone_is_counted_but_a_runner_left_unkeyed_on_purpose_is_not",
+        "crates/ardia-app/src/control_peer.rs#a_linux_program_is_keyed_by_the_hash_of_the_file_it_runs",
+        "crates/ardia-app/src/control_peer.rs#a_changed_linux_program_is_not_let_in_by_the_old_programs_approval",
+        "crates/ardia-app/src/control_peer.rs#a_linux_program_whose_file_is_gone_or_replaced_can_only_be_allowed_once",
+        "crates/ardia-app/src/control_peer.rs#an_unreadable_linux_program_can_only_be_allowed_once",
+        "crates/ardia-app/src/control_peer.rs#a_reused_linux_pid_is_never_keyed_as_the_new_process",
+        "crates/ardia-app/src/control_peer.rs#hashing_refuses_special_unlinked_and_oversized_files",
+        "crates/ardia-app/src/control_peer.rs#linux_names_its_own_executable_by_path_without_reading_it",
+        "crates/ardia-app/src/control_doorbell.rs#a_linux_program_can_be_remembered_and_its_changed_file_is_asked_about_again",
+        "crates/ardia-app/src/control_doorbell.rs#a_deleted_linux_program_is_only_offered_allow_once_and_nothing_is_saved"
+      ],
+      "detected": false
+    },
+    {
+      "id": "macos-control-socket:peerIdentity",
+      "source": "other-app",
+      "guard": "macOS GPUI app: a control-socket peer that isn't Ardia's own hardened Team ID code is identified for the doorbell from its audit token (LOCAL_PEERTOKEN) by Security.framework: signing identifier, Team ID checked against an Apple anchor requirement, path, and a cdhash kept only when a cdhash requirement validates against the running code. ControlPeer::approval_key keys it team:<team>:<identifier>, apple:<identifier> or code:<cdhash>:<path>, except that a program that acts for others (ControlPeer::acts_for_others: its executable's file name, or the last dot-separated part of its signing identifier, is a shell, interpreter, code host or relay on the same acts_for_others list as Linux, such as /usr/bin/ssh as com.apple.ssh, /usr/bin/nc as com.apple.nc, a renamed copy of /bin/zsh still signed com.apple.zsh, a team-signed node or a Homebrew socat) gets no key at all, so the doorbell offers only Allow Once and Don't Allow, nothing is saved, and an Always Allow saved for it before no longer matches. The identifier is the peer's own claim, but it can only take a key away, never grant one. Not stopped: a renamed copy of an ad-hoc signed relay keeps its cdhash under a new path and is keyed like any program (#8178), and an Electron app under its own name with its RunAsNode fuse on is remembered (#8179).",
+      "checks": [
+        "crates/ardia-app/src/control_peer.rs#pub fn approval_key(",
+        "crates/ardia-app/src/control_peer.rs#pub fn acts_for_others(&self)",
+        "crates/ardia-app/src/control_peer.rs#a_macos_relay_or_code_host_is_never_remembered_by_identifier_team_or_cdhash",
+        "crates/ardia-app/tests/integration/control_doorbell.rs#a_relay_or_code_host_can_only_be_let_in_once_and_asks_again_next_time",
+        "crates/ardia-app/tests/integration/control_doorbell.rs#macos_nc_reaching_the_socket_is_named_by_its_signature_and_only_ever_let_in_once"
+      ],
+      "detected": false
+    },
+    {
       "id": "socket-native:tabs.input",
       "source": "socket",
       "guard": "tabs.input params pass the method's closed schema, then Rust input validation (crates/ardia-app/src/control_ops/tab_engine.rs): one of eight actions with only that action's fields (clickCount on down and up only), finite coordinates within 0-100000, left or middle buttons (a right click or control-click would open Ardia's own menu), known modifiers (no control or meta on the wheel, which zooms), wheel deltas within \u00b110000, a key that is one printable character or a key name other than ContextMenu (or Shift+F10) and a code that is a key code, and well-formed NUL-free text of at most 4096 units; private and ineligible tabs are refused. crates/ardia-app/src/control_ops/tab_engine.rs tests exercise the validator and hostile fields; the engine checks again on its own (Dispatch, KeyEvent, KeyOf, PointOf, Takes, TakesInput, Text) and packages/ardiacore/scripts/tab-tools-check.mjs exercises live socket delivery",
@@ -1430,6 +1493,19 @@
       "detected": false
     },
     {
+      "id": "phone-video-assistant:fullscreen",
+      "source": "main-world",
+      "guard": "The page media script selects an attached fullscreen video before audible media, including muted, silent, short and paused video. WebKit fullscreen events keep only a weak element reference. Native frame selection also prioritizes fullscreen video; commands go only to that frame, and Android carries its playback identity as well. The button shares the media script's page world so its fixed player flags are visible on iPhone; these are page-owned presentation hints, never permissions. Removed and hidden button targets are released. Assistant usage comes only from native fullscreen interactions and maps three fixed actions to consent-gated daily counts, with private or unknown-privacy pages excluded and no media identity, positions or adjustment values",
+      "checks": [
+        "apps/phone/scripts/page-media-script.test.mjs#fullscreen video reports and controls stay on the video while another audio element starts",
+        "apps/phone/scripts/page-media-script.test.mjs#fullscreen selects muted, silent, short and never-played videos without audible eligibility",
+        "apps/phone/scripts/video-button.test.mjs#the video button releases its removed target on disconnect and every hide path",
+        "apps/phone/src/state/telemetry/videoAssistant.test.ts#assistant usage admits only fixed counts for non-private sessions and honors consent",
+        "packages/phone/android/src/test/java/com/ardia/browser/PageMediaFramesTest.kt#fullscreenVideoKeepsCommandsAndStateWhenAnotherFrameStartsAudio"
+      ],
+      "detected": false
+    },
+    {
       "id": "phone-page-media:ardiaMedia",
       "source": "main-world",
       "guard": "iPhone: the page media script's messages come from the page world, which the page can rewrite, so WebMedia treats every field as the page's own claim: PageMediaMessage.parse takes only the media, left, hello, gone and undone types with a 6 to 16 character lowercase token, a known state or outcome, and for media and hello a keepsPlaying that must be a real boolean or is dropped; hello and gone only add or remove that token's frame in WebMedia's per-page list of at most 16 known frames, and a hello or report whose keepsPlaying differs from the setting only makes WebMedia send that frame the setting through PageMediaCommand.keepPlaying, so a page can learn the setting but never change it; the answer a frame gives to the departure's depart command is taken only as a whole count from 1 to 1000 (PageMediaDeparture.pausedCount; negative, NaN, infinite, boolean or non-number answers are 0) and the departure run adds counts with saturation, so a page can't overflow it; an undone report takes its generation, resumed and refused only as whole counts (generation 1 to 2^31-1, the others 0 to 1000, through the same reader) and is dropped when none of them counts, and it only ever adds to a usage count once per page and departure; PageMediaReport.parse clamps durations to a week, positions to the duration, rates to 16 and play counts, takes only real booleans, keeps titles and artists to one 200-character line without control, format or separator characters, and artwork only as a plain https address without credentials, spaces or non-ASCII; a message is tied to the page by its web view, never by anything it says. Commands go back only through PageMediaCommand's fixed scripts carrying a checked token, an offered skip length, a departure generation and Ardia's own uptime clock, all integers native made, so nothing the page sent is ever evaluated. The JS side keeps only https artwork, finite numbers and 200-character text (nowPlaying.mediaFromEvent) and never loads artwork for an Incognito tab",
@@ -1542,28 +1618,6 @@
       "count": 1
     },
     {
-      "id": "rust-webkit-handler:ardia-app/src/plugins/page_view.rs",
-      "source": "plugin",
-      "guard": "A plugin page's messages: forward takes only a string from the plugin's own main frame (scheme ardia-plugin, host the plugin), at most 100 a second, and from_page drops anything over 64 KiB or not JSON before the plugin sees it",
-      "checks": [
-        "crates/ardia-app/src/plugins/page_view.rs#fn forward(",
-        "crates/ardia-app/src/plugins/page_view.rs#pub fn from_page"
-      ],
-      "count": 1
-    },
-    {
-      "id": "rust-scheme-handler:ardia-app/src/plugins/page_view.rs",
-      "source": "plugin",
-      "guard": "Plugin page files: relative_path takes only a plain path under the plugin's own host; on every request PageSource reopens the approved folder, refuses it unless its dev:inode and plugin.json approval hash still match, then reads beneath it by descriptor with no link in any component, regular files only, at most 10 MiB, on a worker thread; a task stopped before the answer gets none",
-      "checks": [
-        "crates/ardia-app/src/plugins/page_view.rs#pub fn relative_path",
-        "crates/ardia-app/src/plugins/page_view.rs#impl PageSource",
-        "crates/ardia-app/src/plugins/beneath.rs#pub fn read_path_bounded",
-        "crates/ardia-app/tests/plugin_page_files.rs#a folder replaced after approval"
-      ],
-      "count": 1
-    },
-    {
       "id": "extension-event:extensionInstalled",
       "detected": false,
       "source": "extension",
@@ -1593,6 +1647,33 @@
         "crates/ardia-app/src/native_messaging/tests.rs#dangling_linux_manifest_link_preserves_its_copy_until_the_link_is_removed",
         "crates/ardia-app/src/native_messaging/tests.rs#dangling_linux_host_directory_link_preserves_managed_manifests",
         "crates/ardia-app/src/native_messaging/tests.rs#a_valid_chromium_symlink_allows_pruning_removed_hosts"
+      ]
+    },
+    {
+      "id": "password-app:linux-allowed-browsers",
+      "detected": false,
+      "source": "other-app",
+      "guard": "Linux reads /etc/1password/custom_allowed_browsers only to decide whether to show the 1Password pairing hint: the folder must not be a symlink, must be a root-owned folder writable by no one but its owner and searchable by others; the file is opened with O_NOFOLLOW and O_NONBLOCK and its own fstat must show a root-owned regular file writable by no one but its owner, readable by others and at most 64 KiB; it must be UTF-8, and a line counts only when it is ardia once surrounding whitespace is trimmed. Anything else shows the hint. The copied command refuses and leaves alone any untrusted folder: it goes on only when find positively confirms an existing /etc/1password is a real folder that root owns and only root can write, then sets that verified folder to 0755 so 1Password and Ardia can read inside it; a missing folder is created root:root 0755 and confirmed the same way. It then touches an existing file only when find positively confirms a regular, root-owned file with one link that only root can write (anything else, including find failing, refuses). It checks the last byte with od so a file ending in NUL still gets a newline, adds ardia once on its own line and sets the file root:root 0644.",
+      "checks": [
+        "crates/ardia-ui/src/settings/extras.rs#fn read_allowed_browsers",
+        "crates/ardia-ui/src/settings/extras.rs#the_allowlist_counts_only_when_root_owns_it_and_others_cannot_write",
+        "crates/ardia-ui/src/settings/extras.rs#linux_pairs_1password_through_its_allowed_browsers_file",
+        "crates/ardia-app/src/password_app_pairing.rs#the_linux_allowlist_is_trusted_only_when_others_cannot_change_it",
+        "crates/ardia-app/src/password_app_pairing.rs#the_linux_allow_script_adds_ardia_once_on_its_own_line_and_refuses_links",
+        "crates/ardia-app/src/password_app_pairing.rs#the_linux_allow_script_never_promotes_a_file_others_could_change",
+        "crates/ardia-app/src/password_app_pairing.rs#the_linux_allow_script_ends_a_line_that_ends_in_nul"
+      ]
+    },
+    {
+      "id": "password-app:pairing-told-file",
+      "detected": false,
+      "source": "other-app",
+      "guard": "password-app-pairing.json in the data folder is read without following a symlink, only as a regular file of at most 64 KiB; only string entries of its told array are kept, and anything else reads as nothing told, which at worst shows the pairing hint once more. It is written to a uniquely named staged file created with create_new (so no existing file or symlink is opened), synced, and renamed into place, which replaces a symlink rather than writing through it.",
+      "checks": [
+        "crates/ardia-app/src/password_app_pairing.rs#fn read_told",
+        "crates/ardia-app/src/password_app_pairing.rs#the_told_profiles_survive_a_relaunch",
+        "crates/ardia-app/src/password_app_pairing.rs#the_told_file_is_read_only_as_a_small_regular_file",
+        "crates/ardia-app/src/password_app_pairing.rs#saving_the_told_file_replaces_a_link_instead_of_writing_through_it"
       ]
     },
     {
@@ -1924,17 +2005,6 @@
         "crates/ardia-app/src/control_ops.rs#pub fn openable_url"
       ],
       "count": 5
-    },
-    {
-      "id": "rust-socket-area:plugins",
-      "source": "socket",
-      "guard": "parse_request caps and parses each line, control_admits refuses a program control isn't on for or that isn't approved, and each method's schema check (control_methods::params_problem, control_tabs::schema_problem, control_ops::parse_ops) refuses wrong types and unknown fields before dispatch; URLs pass openable_url (http, https, file, about:blank and listed ardia pages)",
-      "checks": [
-        "crates/ardia-app/src/control_protocol.rs#pub fn parse_request",
-        "crates/ardia-app/src/ipc.rs#pub(crate) fn control_admits",
-        "crates/ardia-app/src/control_ops.rs#pub fn openable_url"
-      ],
-      "count": 6
     },
     {
       "id": "rust-socket-area:subscribe",
@@ -2538,7 +2608,7 @@
     {
       "id": "android-logins:field-report",
       "source": "frame",
-      "guard": "Android only fills inside Ardia's tabs; there is no system autofill or credential provider. The fill script and its bridge (ardiaLogins) live in an isolated JavaScript world (WebViewCompat.getExecutionWorld, JS_INJECTION_IN_FRAME_AND_WORLD), so the page's own scripts can't see, call or replace them; where the WebView has no isolated worlds the feature is off. Only the main frame of an https page reports, and native drops any report whose isMainFrame is false. A report is read only as loginField:{\"t\":<32 lowercase hex>,\"f\":<32 lowercase hex>,\"p\":<boolean>} of at most 140 characters (LoginFields.parse); the field id is minted in the isolated world and bound there to that field, never rebound, and the fill message carries it, so the world fills only the elements the user approved. Native checks the main frame, the committed origin and that the page is shown before charging the rate budget, and ignores every report while a fill is in progress; it can only ask for the native Fill password chip. The origin is never taken from the page: it is the tab's committed top-level URL parsed with the storage rule (PageOrigin.ofUrl), and the frame's origin must equal it; only logins saved for exactly that origin are offered, from an in-memory index. Navigation start, redirect, commit, error, tab switch, detach and backgrounding clear the offer and cancel a running device check; the page identity, visibility and committed origin are checked again before the picker and before dispatch, and the final dispatch runs under the store's lock, rereads the state, requires the activation the offer was made in and the picked row in that activation's index, unwraps the password key for this activation and connection only and opens that one record, so a revoke that runs before the native hand-off delivers nothing. A message already posted to the isolated world cannot be recalled: the world checks only its own token, the bound fields and the DOM, not native revocation, so a revoke after postMessage returns does not stop that one write. The isolated world writes only if the bound fields are still connected, in the same document and form, still a current-password field, visible and still focused; it sets both values before dispatching any input or change event, and acknowledges filled or refused; only a filled acknowledgement is counted. The shared hostile list runs through the parser and the origin check in LoginFieldsTest; PageLoginsWorldTest proves the isolation against a hostile page in a real WebView",
+      "guard": "Android only fills inside Ardia's tabs; there is no system autofill or credential provider. The fill script and its bridge (ardiaLogins) live in an isolated JavaScript world (WebViewCompat.getExecutionWorld, JS_INJECTION_IN_FRAME_AND_WORLD), so the page's own scripts can't see, call or replace them; where the WebView has no isolated worlds the feature is off. Only the main frame of an https page reports, and native drops any report whose isMainFrame is false. A report is read only as loginField:{\"t\":<32 lowercase hex>,\"f\":<32 lowercase hex>,\"p\":<boolean>} (with optional ,\"u\":true only when \"p\":false for a 2-step username-only login identifier input) of at most 140 characters (LoginFields.parse); the field id is minted in the isolated world and bound there to that field, never rebound, and the fill message carries it, so the world fills only the elements the user approved. Native checks the main frame, the committed origin and that the page is shown before charging the rate budget, and ignores every report while a fill is in progress; it can only ask for the native Fill password or Fill username chip. The origin is never taken from the page: it is the tab's committed top-level URL parsed with the storage rule (PageOrigin.ofUrl), and the frame's origin must equal it; only logins saved for exactly that origin are offered, from an in-memory index (and username-only offers require non-empty usernames). Navigation start, redirect, commit, error, tab switch, detach and backgrounding clear the offer and cancel a running device check; the page identity, visibility and committed origin are checked again before the picker and before dispatch. For password/pair fills, the final dispatch runs under the store's lock, rereads the state, requires the activation the offer was made in and the picked row in that activation's index, unwraps the password key for this activation and connection only and opens that one record, so a revoke that runs before the native hand-off delivers nothing. For 2-step username-only fills, native verifies the store is ready in the same activation and sends loginFillUsername: with only the username (never touching the keystore or decrypting a password); the isolated world refuses loginFill: on a username-only bound field and refuses loginFillUsername: on a password/pair bound field. A message already posted to the isolated world cannot be recalled: the world checks only its own token, the bound fields and the DOM, not native revocation, so a revoke after postMessage returns does not stop that one write. The isolated world writes only if the bound fields are still connected, in the same document and form, still a current-password field (or still a lone visible login-identifier input with no visible password input for username-only), visible and still focused; it sets both values before dispatching any input or change event, and acknowledges filled or refused; only a filled acknowledgement is counted. The shared hostile list runs through the parser and the origin check in LoginFieldsTest; PageLoginsWorldTest proves the isolation against a hostile page in a real WebView",
       "checks": [
         "packages/phone/android/src/main/java/com/ardia/logins/LoginFields.kt#parse",
         "packages/phone/android/src/main/java/com/ardia/logins/LoginFields.kt#pageOrigin",
@@ -2642,10 +2712,12 @@
     {
       "id": "native:windows-sealed-secrets",
       "source": "native",
-      "guard": "GPUI on Windows keeps connected accounts, plugin secrets and sync keys as DPAPI files in its data folder (Secrets\\\\account-x<hex>.dpapi, Sync\\\\sync-key-x<hex>.dpapi): a file is read only if it is a regular file of at most 256 KiB, it opens only for this Windows user with the entropy that names its purpose, instance and account, so a file renamed onto another account or copied from a test instance doesn't open, and writes are staged then renamed into place",
+      "guard": "GPUI on Windows keeps connected accounts, plugin secrets and sync keys as DPAPI files in its data folder (Secrets\\\\account-x<hex>.dpapi, Sync\\\\sync-key-x<hex>.dpapi): a file is read only if it is a regular file of at most 256 KiB, it opens only for this Windows user with the entropy that names its purpose, instance and account, so a file renamed onto another account or copied from a test instance doesn't open, and writes are staged then renamed into place; a sync key the 0.2.47 app sealed as Sync\\\\sync-key-<device>.dpapi is read only for a device name of at most 64 letters, digits, - or _ that isn't shaped like an x<hex> or h<hex> file, only when the new name is missing, through the same read, and its key is then written to the new name and read back to compare: those two steps are only attempted, and when either fails the 0.2.47 key is still returned and not moved yet; the 0.2.47 file is left in place either way; reading, saving and removing a sealed sync key run one at a time, so a removal is never undone by a copy still being written",
       "checks": [
         "crates/ardia-app/src/os_secrets/sealed_folder.rs#pub fn load",
-        "crates/ardia-app/src/os_secrets/sealed_folder.rs#pub fn entropy"
+        "crates/ardia-app/src/os_secrets/sealed_folder.rs#pub fn entropy",
+        "crates/ardia-app/src/os_secrets/sealed_folder.rs#pub fn load_earlier",
+        "crates/ardia-app/src/os_secrets/sealed_folder.rs#fn shaped_like_hex_name"
       ],
       "detected": false
     },
@@ -2797,30 +2869,6 @@
         "crates/ardia-app/src/sync_engine/drive/oauth.rs#fn exchange",
         "crates/ardia-app/src/sync_engine/drive/oauth.rs#fn read_account",
         "crates/ardia-app/src/sync_engine/drive/oauth.rs#fn token"
-      ],
-      "detected": false
-    },
-    {
-      "id": "desktop-folder:linux-plugin-launch",
-      "source": "plugin",
-      "guard": "The Linux launch opens executable and folder grants by descriptor through the shared process seam. The shared jail checks the approved parent folders, confines the plugin host before executing a script, keeps script hosts offline, and restricts networked native sidecars to IPv4/IPv6 stream and datagram sockets while denying AF_UNIX and raw sockets.",
-      "checks": [
-        "crates/ardia-app/src/plugins/process.rs#pub fn spawn",
-        "crates/ardia-app/src/plugins/process/linux.rs#pub(super) fn launch",
-        "packages/plugin-broker/crates/jail/src/supervise.rs#pub fn spawn",
-        "packages/plugin-broker/crates/jail/src/seccomp.rs#pub fn sidecar_online",
-        "packages/plugin-broker/crates/integration/src/launcher.rs#fn main"
-      ],
-      "detected": false
-    },
-    {
-      "id": "desktop-folder:windows-plugin-launch",
-      "source": "plugin",
-      "guard": "The Windows launch confines plugins in a per-plugin AppContainer and a Job Object with KILL_ON_JOB_CLOSE and UI restrictions, passes only the overlapped duplex pipe and log handles via PROC_THREAD_ATTRIBUTE_HANDLE_LIST, grants filesystem ACLs solely to the approved plugin and program folders, keeps script hosts offline and single-process, and reads script entries via handle-relative NtCreateFile refusing reparse points and alternate data streams.",
-      "checks": [
-        "crates/ardia-app/src/plugins/process/windows.rs#pub(super) fn launch",
-        "crates/ardia-app/src/plugins/process/windows.rs#fn create_job",
-        "packages/plugin-broker/crates/host/src/platform/windows.rs#pub fn read_entry_from_dir"
       ],
       "detected": false
     },
@@ -3036,12 +3084,10 @@
     {
       "id": "programmable-plugin:manifest",
       "source": "plugin",
-      "guard": "A manifest 3 plugin.json is read with read_regular_capped (256 KiB, no symlink at the file) and parse checks every field: id is 1 to 64 lowercase letters, digits and dashes and must match its folder, entry paths (main, dock and slot views, worker modules) are relative .ts/.tsx/.js/.jsx paths with no .., ~, backslash, colon or control characters, capability detail lists hold at most 32 items of 256 bytes, webview origins must be http(s) origins, unknown capabilities are refused, docks/slots/shortcuts/commands are capped (8/32/64/64) and slots on window.root or in wrap/replace mode need windowRoot and uiOverrides declared. v2 discovery skips any folder whose plugin.json declares manifest 3 so the two runtimes never load the same folder. A plugin only runs once the user turns it on in its Access Disclosure Card, and grows back to off when its capability hash changes",
+      "guard": "A manifest 3 plugin.json is read with read_regular_capped (256 KiB, no symlink at the file) and parse checks every field: id is 1 to 64 lowercase letters, digits and dashes and must match its folder, entry paths (main, dock and slot views, worker modules) are relative .ts/.tsx/.js/.jsx paths with no .., ~, backslash, colon or control characters, capability detail lists hold at most 32 items of 256 bytes, webview origins must be http(s) origins, unknown capabilities are refused, docks/slots/shortcuts/commands are capped (8/32/64/64) and slots on window.root or in wrap/replace mode need windowRoot and uiOverrides declared. A plugin only runs once the user turns it on in its Access Disclosure Card, and grows back to off when its capability hash changes",
       "checks": [
         "crates/ardia-app/src/plugins/v3/manifest.rs#pub fn parse(",
         "crates/ardia-app/src/plugins/v3/manifest.rs#pub fn valid_entry(",
-        "crates/ardia-app/src/plugins/v3/discovery.rs#pub fn is_v3_folder(",
-        "crates/ardia-app/src/plugins/folders.rs#is_v3_folder",
         "crates/ardia-app/src/plugins/v3/grants.rs#pub fn effective(",
         "crates/ardia-app/src/plugins/v3/grants.rs#pub fn needs_review("
       ],
@@ -3050,7 +3096,7 @@
     {
       "id": "programmable-plugin:host-calls",
       "source": "plugin",
-      "guard": "Every ardia/* host call from a plugin's QuickJS VM arrives as JSON already capped at MAX_HOST_ARGS_BYTES (4 MiB) and is type-checked by text_arg/number_arg/options_arg before use. ardia/process refuses to spawn unless the Subprocesses grant is on, caps 32 live processes, 1024 args of 128 KiB total, 256 env entries with no = or NUL, and holds every process in its own process group (watchdog plus PR_SET_PDEATHSIG on Linux) or a KILL_ON_JOB_CLOSE job object on Windows, all killed on disable, reload and app exit. ardia/net caps 64 open connections and 32 MB bodies, refuses header values with line breaks and only takes http(s) or ws(s) URLs. ardia/storage caps keys at 256 bytes and the store at 4 MB, ardia/secrets keeps secrets under a v3- namespace (an in-memory store in hidden and scratch instances), ardia/worker caps 8 workers and 1 MB messages, and blocking work runs on at most 16 I/O threads per plugin",
+      "guard": "Every ardia/* host call from a plugin's QuickJS VM arrives as JSON already capped at MAX_HOST_ARGS_BYTES (16 MiB + 64 KiB) and is type-checked by text_arg/number_arg/options_arg before use. ardia/process refuses to spawn unless the Subprocesses grant is on, caps 32 live processes, 1024 args of 128 KiB total, 256 env entries with no = or NUL, and holds every process in its own process group (watchdog plus PR_SET_PDEATHSIG on Linux) or a KILL_ON_JOB_CLOSE job object on Windows, all killed on disable, reload and app exit. ardia/net caps 64 open connections and 32 MB bodies, refuses header values with line breaks and only takes http(s) or ws(s) URLs. ardia/storage caps keys at 256 bytes and each store at 64 MB with private file permissions and automatic per-profile wipe on profile deletion, ardia/secrets keeps secrets under a v3- namespace (an in-memory store in hidden and scratch instances), ardia/worker caps 8 workers and 16 MB messages, ardia/fs refuses Ardia data/config paths unless ArdiaData is explicitly granted and always protects PluginsV3, Plugins, <config>/plugins, PluginExtensions, ProgramsV3, OfficialPlugins, and other plugins' PluginStorage, ardia/engine requires an explicit Engine grant, and blocking work runs on at most 16 I/O threads per plugin",
       "checks": [
         "crates/ardia-shell/src/host_module.rs#MAX_HOST_ARGS_BYTES",
         "crates/ardia-app/src/plugins/v3/host/mod.rs#pub fn text_arg(",
@@ -3174,6 +3220,18 @@
       "detected": false
     },
     {
+      "id": "programmable-plugin:bundled-extension-access",
+      "source": "plugin",
+      "guard": "Discovery reads bundled unpacked or CRX3 extension manifests through confined paths, caps packages at 64 MiB and manifest.json at 256 KiB before ZIP extraction, and includes permissions, host permissions, optional permissions and content-script matches in the reviewed capability hash and disclosure. Staging checks the copied manifest against reviewed permissions before injecting the bridge. Independent extension and script grants remove their runtime contributions and bridge access while retaining importable modules and plugin UI grants; reconciliation removes owned extensions through the existing journal.",
+      "checks": [
+        "crates/ardia-app/src/plugins/v3/extension_access.rs#pub fn permissions(",
+        "crates/ardia-app/src/plugins/v3/extension_access.rs#pub fn load(",
+        "crates/ardia-app/src/plugins/v3/pillars.rs#pub fn new(",
+        "crates/ardia-app/src/plugins/v3/tests.rs#fn bundled_extension_permissions_are_reviewed_and_page_access_is_revocable("
+      ],
+      "detected": false
+    },
+    {
       "id": "programmable-plugin:bridge",
       "source": "plugin-extension",
       "guard": "Each running plugin that bundles an unpacked extension or declares capabilities.scripts gets its own WebSocket listener bound to 127.0.0.1:0 only, with a fresh 256-bit secret per start (SHA-256 of three v4 UUIDs). The handshake refuses any Host other than 127.0.0.1:<port> (DNS rebinding) and any Origin that isn't chrome-extension://<32 a-p id>, so web pages and origin-less local processes never connect. The first frame must be an auth frame whose token matches in constant time and whose pluginId matches, within 3 s of connecting, or the accept loop shuts the socket at that deadline even if the handshake or frame is still trickling in; no timer is scheduled per arrival. The handshake polls a non-blocking socket, so a slow handshake keeps waiting until that deadline on every platform. At most 32 connections wait to authenticate: when another arrives the oldest waiting socket is shut, and waiting sockets hold no client slot: one of the 8 client slots is claimed only once the secret checks out, so silent sockets from another extension can never lock the plugin out. 1 MiB per message and frame, 4 MiB queued per client, topics of 1 to 128 bytes with no control characters. Only the extension's background service worker holds the secret, and only it, extension pages and ISOLATED-world content scripts get ardiaPluginBridge: content scripts reach the worker through chrome.runtime ports from content.js, which adds no window listener and never posts to the page, and every port message is reported as source content. MAIN-world scripts run in the page's own JavaScript, so they get no bridge, no shim and no window.postMessage relay at all (as with WebKit and Chrome's own chrome.runtime), and a frame claiming source main is reported as background, so page JavaScript can never reach or speak for a plugin. Each extension's content core is keyed by a marker scoped to the plugin and the extension, so two bundled extensions never share one. Before the secret is written, every web_accessible_resources entry is percent-decoded until stable (at most 8 rounds), lowercased and stripped of leading / and ./ and doubled slashes; one that mentions __ardia, or whose glob (* spans folders, ? any one character) matches a shim file, refuses the extension. Disabling, reloading or quitting closes the listener, shuts every client socket and waits for every bridge thread to end",
@@ -3199,7 +3257,7 @@
     {
       "id": "programmable-plugin:bundled-extensions",
       "source": "plugin",
-      "guard": "contributes.extensions lists at most 8 extensions with unique names of 1 to 40 lowercase letters, digits, dashes or underscores and relative paths with no .., ~, backslash, colon, wildcard or control characters, and needs capabilities.extensions. Staging walks every path component refusing symbolic links, canonicalizes the source inside the plugin folder, copies at most 4096 files, 64 MB and 16 levels into <data>/PluginExtensions/<plugin>/<name>.next, where the manifest is checked and the shims written before it moves <name> aside and replaces it (restoring the previous copy on rename failure), so a failed restage leaves the last working copy in place, and only folders or .crx files are taken. Before it replaces <name> the candidate's effective Chromium id is computed (the manifest key's id, or, with no key, Chromium's id for the final staged path: SHA-256 of the resolved absolute path, its first 16 bytes as a-p letters) and refused when it differs from the journaled id; a user-owned extension with that id refuses staging only when every loaded profile has one, and otherwise only the profiles holding a user copy are skipped. The bridge shim patches only Manifest V3 extensions and refuses one whose web_accessible_resources would expose __ardia/, and the secret files are written 0600. The ownership journal (journal.json, 1 MiB, atomic temp+rename) keeps only records with valid plugin ids, names, profile folders and 32-letter a-p extension ids; only journaled extensions are ever reloaded or uninstalled, an unpacked one is reloaded or uninstalled only while Chromium still loads it from the plugin's own folder (a user install that took the id is let go untouched) and only if its manifest key still names the journaled id, a CRX whose id the user already had is never adopted, every install is journaled as pending before the engine is asked so unpacked installs cut short by a crash and confirmed (landed) CRX installs are adopted while wanted and uninstalled otherwise, an install the journal can't record is uninstalled again and a failed uninstall replaces its pending record with a cleanup record in one journal write (so a write over the cap keeps the original record), a cleanup record for an unpacked extension keeps the staged path and is uninstalled only while Chromium lists it at exactly that path, records for profiles that aren't loaded are kept rather than forgotten, orphans from plugins no longer on are uninstalled at startup, background.service_worker must be a relative path inside the extension (no .., backslash, drive, root, NUL or empty segment) and every bridge file is created exclusively so a file the extension ships is never overwritten, the serial extension lane bounds engine waits to 30 seconds and on timeout keeps the pending record while marking it landed if a late reply succeeds (so reconciliation and Safe Mode suspension still cover it), each profile's reload or install records its digest only once that profile confirms it (a profile that fails reports its own error and is retried on the next sync while the others keep the update), and the engine reloads an unpacked extension by parsing the folder itself, refusing another id or folder before anything registers, and refusing a reload whose extension no longer loads from the canonical staged folder the request names, both before the reload starts and again before it registers and reporting success only when the registry holds the new object in place of the prior one",
+      "guard": "contributes.extensions lists at most 8 extensions with unique names of 1 to 40 lowercase letters, digits, dashes or underscores and relative paths with no .., ~, backslash, colon, wildcard or control characters, and needs capabilities.extensions. Staging walks every path component refusing symbolic links, canonicalizes the source inside the plugin folder, copies at most 4096 files, 64 MB and 16 levels into <data>/PluginExtensions/<plugin>/<name>.next, where the manifest is checked and the shims written before it moves <name> aside and replaces it (restoring the previous copy on rename failure), so a failed restage leaves the last working copy in place, and only folders or .crx files are taken. Before it replaces <name> the candidate's effective Chromium id is computed (the manifest key's id, or, with no key, Chromium's id for the final staged path: SHA-256 of the resolved absolute path, its first 16 bytes as a-p letters) and refused when it differs from the journaled id; a user-owned extension with that id refuses staging only when every loaded profile has one, and otherwise only the profiles holding a user copy are skipped. The bridge shim patches only Manifest V3 extensions and refuses one whose web_accessible_resources would expose ardia_bridge/, and the secret files are written 0600. The ownership journal (journal.json, 1 MiB, atomic temp+rename) keeps only records with valid plugin ids, names, profile folders and 32-letter a-p extension ids; only journaled extensions are ever reloaded or uninstalled, an unpacked one is reloaded or uninstalled only while Chromium still loads it from the plugin's own folder (a user install that took the id is let go untouched) and only if its manifest key still names the journaled id, a CRX whose id the user already had is never adopted, every install is journaled as pending before the engine is asked so unpacked installs cut short by a crash and confirmed (landed) CRX installs are adopted while wanted and uninstalled otherwise, an install the journal can't record is uninstalled again and a failed uninstall replaces its pending record with a cleanup record in one journal write (so a write over the cap keeps the original record), a cleanup record for an unpacked extension keeps the staged path and is uninstalled only while Chromium lists it at exactly that path, records for profiles that aren't loaded are kept rather than forgotten, orphans from plugins no longer on are uninstalled at startup, background.service_worker must be a relative path inside the extension (no .., backslash, drive, root, NUL or empty segment) and every bridge file is created exclusively so a file the extension ships is never overwritten, the serial extension lane bounds engine waits to 30 seconds and on timeout keeps the pending record while marking it landed if a late reply succeeds (so reconciliation and Safe Mode suspension still cover it), each profile's reload or install records its digest only once that profile confirms it (a profile that fails reports its own error and is retried on the next sync while the others keep the update), and the engine reloads an unpacked extension by parsing the folder itself, refusing another id or folder before anything registers, and refusing a reload whose extension no longer loads from the canonical staged folder the request names, both before the reload starts and again before it registers and reporting success only when the registry holds the new object in place of the prior one",
       "checks": [
         "crates/ardia-app/src/plugins/v3/contributions.rs#pub fn valid_relative(",
         "crates/ardia-app/src/plugins/v3/staging.rs#pub fn stage(",
@@ -3296,6 +3354,67 @@
         "crates/ardia-ui/src/chrome_slots.rs#pub fn enter_safe_mode(",
         "crates/ardia-app/src/plugins/v3/manager_safe.rs#pub fn enter_safe_mode(",
         "crates/ardia-app/src/plugins/v3/suspension.rs#pub fn suspend("
+      ],
+      "detected": false
+    },
+    {
+      "id": "engine-bridge:resizeAck",
+      "source": "page",
+      "guard": "A page decides how long its own resizes take to acknowledge, so the resizeAck timing is page-influenced. ArdiaCore measures it itself (ResizeAckWatch, from Chromium sending a width change to that same widget's next visual-properties ack, dropped on navigation, renderer exit, hiding or a new main frame, and the first ack after a hide that interrupted a resize is discarded rather than reported); the page never supplies the number. decode_bridge_value drops a resizeAck whose ms is missing, not a number, negative or not finite, and ResizeAcks caps a sample at 60 s and forgets it when the tab navigates to a new document, its renderer exits, it closes or is unbound, and an event overflow forgets every sample (resync) or those of unbound tabs. The only effect is choosing which of two layouts a dock slide uses for that page (held at one width or resized every frame); it never reaches the page, the network or telemetry beyond a bucketed timing",
+      "checks": [
+        "engine/ardiacore/src/ardia/core/ac_resize_acks.cc#DropPending",
+        "crates/ardia-engine/src/bridge_event.rs#\"resizeAck\" => EngineEvent::ResizeAcked",
+        "crates/ardia-app/src/resize_acks.rs#LONGEST_ACK",
+        "crates/ardia-ui/src/window/browser_window.rs#fn slowest_resize_ack("
+      ],
+      "detected": false
+    },
+    {
+      "id": "cloud-vault:page-autofill",
+      "source": "page",
+      "guard": "The Cloud Vault plugin fills and saves logins only through its companion extension: the content script asks the companion background with chrome.runtime messages, the background stamps each request with Chrome's own MessageSender facts (sender.url checked against sender.origin, the frame id, and whether the tab is active in the focused window) and caps every field at 4096 characters. The plugin answers only bridge requests whose source is the companion background, only for frame 0 of the focused active tab whose origin equals the ardia/tabs active URL, and only for https pages or loopback http. Queries return names and usernames, never secrets; a fill returns a login only when its saved URL matches the page (exact origin, its www twin, an http-to-https upgrade, or the registrable domain when the user opted in, never across public suffixes), and a fill the plugin starts carries the tab origin it was checked for so a page that navigated meanwhile gets nothing. The page script captures the form and fields each fill is for together with a generation that any new picker or hide bumps, and a fill the companion starts must answer that document's newest identify request number, so a reply that arrives after a navigation, a new pick, or focus moving to another form is dropped; it also rechecks its origin, visibility and focus before typing; the plugin captures the lock epoch before its first await and refuses the fill if the vault locked or the active tab moved before it answers. Captured passwords stay in memory, at most 3, and are wiped on lock",
+      "checks": [
+        "extras/plugins/cloud-vault/ext/relay.js#export function senderOf(",
+        "extras/plugins/cloud-vault/src/bridge.ts#Cloud Vault only answers its companion",
+        "extras/plugins/cloud-vault/src/autofill.ts#export function checkSender(",
+        "extras/plugins/cloud-vault/src/matching.ts#export function matchTier(",
+        "extras/plugins/cloud-vault/ext/autofill.js#message.expectOrigin !== location.origin",
+        "extras/plugins/cloud-vault/ext/autofill.js#const intact = (plan)",
+        "extras/plugins/cloud-vault/src/autofill.ts#private stillFor("
+      ],
+      "detected": false
+    },
+    {
+      "id": "cloud-vault:server-envelopes",
+      "source": "sync",
+      "guard": "Everything the Cloud Vault plugin reads from its server is treated as hostile: the server address must be https (http only on loopback), key settings must be pbkdf2-sha256 with 600000 to 10000000 iterations and a 16 to 64 byte salt, and the wrapped vault key and every item are AES-256-GCM envelopes whose associated data binds the user, item id, version, kind and schema, so a swapped, edited or cross-user envelope fails to open and is set aside as damaged without breaking the rest of the vault, and an item whose version is older than one this device already saw is refused as a rollback. A deletion counts only when its sealed tombstone opens under the vault key and its marker agrees with the deleted flag, 409 conflict and missing entries count only for ids in the batch the device sent, a missing item never erases the device's trusted copy, and the sync cursor only ever advances to the highest revision the device actually applied, whatever the server's nextRevision claims, and a page that sets hasMore without advancing it ends the pull",
+      "checks": [
+        "extras/plugins/cloud-vault/src/api.ts#export function checkedServer(",
+        "extras/plugins/cloud-vault/src/crypto.ts#export function validKdf(",
+        "extras/plugins/cloud-vault/src/crypto.ts#export async function openItem(",
+        "extras/plugins/cloud-vault/src/vault.ts#checkRollback(",
+        "extras/plugins/cloud-vault/src/vault.ts#this.damaged.add(",
+        "extras/plugins/cloud-vault/src/vault.ts#the server changed whether an item is deleted",
+        "extras/plugins/cloud-vault/src/pages.ts#export function checkedPage(",
+        "extras/plugins/cloud-vault/src/sync.ts#sent.has(remote.id)"
+      ],
+      "detected": false
+    },
+    {
+      "id": "cloud-vault:service-requests",
+      "source": "vault-client",
+      "guard": "The Cloud Vault service trusts only the client address its proxy adds: the configured header (fly-client-ip on Hexclave, else the last x-forwarded-for hop) must parse as an IP, becomes the only x-forwarded-for value before Better Auth sees the request, and keys both the per-address limiter and Better Auth's sign-in limits, so a client that writes its own forwarded hops neither dodges a limit nor lands in a shared bucket; limiter buckets are capped, bodies over 2 MB are refused while streaming, every vault route needs a session (and a verified email when verification is required) and scopes each query to its user id, and prelogin answers an unknown email with stable decoy key settings. Only five Better Auth routes are reachable (sign-up, sign-in, sign-out, verify-email and a per-address rate-limited send-verification-email); every other /api/auth path is 404 even with a valid token. When verification is required, a sign-up for an email whose account is still unverified and holds no vault key deletes that placeholder (its sessions cascade, and its emailed links are bound to the old user id) so nobody can squat an address; a verified or keyed account is never touched. The wrapped vault key and the account kdf are write-once, each user is held to 2000 live items and 16 MiB of ciphertext inside the write transaction, deletes must carry a sealed tombstone, 409 replies keep conflict bodies inside the 2 MiB response budget, and the audit log keeps 500 events per user",
+      "checks": [
+        "apps/vault/src/security.ts#export function clientIp(",
+        "apps/vault/src/security.ts#export function forwardedHeaders(",
+        "apps/vault/src/security.ts#private makeRoom(",
+        "apps/vault/src/security.ts#export async function bounded(",
+        "apps/vault/src/routes.ts#decoyKdf(deps.secret, email)",
+        "apps/vault/src/app.ts#export function authRouteAllowed(",
+        "apps/vault/src/postgres.ts#const RECLAIM_UNVERIFIED",
+        "apps/vault/src/routes.ts#VERIFY_FIRST",
+        "apps/vault/src/repository.ts#export function overQuota(",
+        "apps/vault/src/repository.ts#export function conflicted("
       ],
       "detected": false
     }

@@ -64,8 +64,17 @@ impl Tx<'_> {
         if profile.is_incognito() {
             tab.pin = None;
         }
-        if tab.pin.is_some() && tab.pinned_url.is_none() {
-            tab.pinned_url = Some(tab.url.clone()).filter(|u| !u.is_empty());
+        if tab.pin.is_some() {
+            if let Some(home) = spec
+                .pinned_url
+                .as_deref()
+                .map(|u| self.resolve_url(u))
+                .filter(|u| !u.is_empty())
+            {
+                tab.pinned_url = Some(home);
+            } else if tab.pinned_url.is_none() {
+                tab.pinned_url = Some(tab.url.clone()).filter(|u| !u.is_empty());
+            }
         }
         tab.opener_id = spec.opener.clone();
         tab.link_opener_id = spec.opener;
@@ -864,9 +873,7 @@ impl Tx<'_> {
         } else {
             pages
         };
-        let before = self.keeps_top_apps.replace(false);
         self.close_tabs(&ids, false);
-        self.keeps_top_apps = before;
     }
 
     pub(super) fn forget_pages(&mut self, ids: &[TabId]) {

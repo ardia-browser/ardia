@@ -41,7 +41,7 @@ UI update still happens.
   unknown param, never a match from `Object.prototype`), and numbers must be finite (`1e999` parses to Infinity and is
   refused). A handler only sees the params its schema lists: reading, `in`-testing, `Object.hasOwn`-checking or describing any
   other key fails the call with `failed`, at the top level and inside nested closed objects (`subscribe`'s `idle`);
-  values the schema leaves open (`apply`'s `ops`, `settings.set`'s `values`, `plugins.call`'s `input`) are the
+  values the schema leaves open (`apply`'s `ops`, `settings.set`'s `values`) are the
   handler's to check. A test registers every handler the app registers (the core, area and plugin ones) and calls every
   method through it, so none reads an unlisted key and none is left without a handler. `ardia methods` prints it and `ardia call <method> [params]` calls any
   of them.
@@ -59,9 +59,8 @@ UI update still happens.
   unknown); in Little Ardia's close after its quit prompt; in `tabs.reload`,
   `tabs.back` and `tabs.forward` after a shared page is handed over, and in cross-engine back after its unsaved-work
   check; in `downloads.open` before it reveals an opened archive; in `history.clear` before the cache write (the engine
-  clear already ran, and the cache reconciles from the engine's own events); in `offscreen` after its ownership read;
-  and in `plugins.remove` after the plugin is saved as off and again after its programs are unlinked, before its files go. A write that already happened is
-  reported as done, never as "nothing changed". `apply` checks between ops and after each engine call inside `tab.sleep` and
+  clear already ran, and the cache reconciles from the engine's own events); and in `offscreen` after its ownership read.
+  A write that already happened is reported as done, never as "nothing changed". `apply` checks between ops and after each engine call inside `tab.sleep` and
   `tab.wake`. Each such call has 10 s; past that its op fails with `failed` and "outcome unknown", the batch queue moves on,
   and the tab stays busy (any op naming it is `refused` as busy) until the engine answers, the tab closes, control goes
   off, or 60 s pass (then the outcome stays unknown). The answer belongs to the connection whose op timed out: its
@@ -150,7 +149,10 @@ UI update still happens.
   it appears, as the old app's JS did, so `devtools.send {session: 3.0}` reaches session 3 and `devtools.logpoint {line: 20.0}`
   line 20. A decimal is first read as the nearest double, as JS reads it, so `0.9999999999999999` stays a fraction and
   `1.0000000000000001` becomes `1` (`usage_counts.cli_whole_decimals` counts the requests where Ardia turned a parameter
-  into an integer). The request `id` doesn't get this: on the GPUI app an `id` of `1.0` is refused like `1.5`.
+  into an integer). The request `id` doesn't get this: on the GPUI app an `id` of `1.0` is refused like `1.5`. A call that
+  reaches a method's check without that rewrite (a plugin's `browser.call`, say) and still holds a whole decimal in an
+  `integer` field is counted once in `usage_counts.cli_whole_decimals_unconverted` when the check accepts it (never the
+  method, value or params); it should stay at zero.
 - **Big lists page, and the bound comes first.** `history.search`, `bookmarks.search`, `downloads.list` and `live.items` take `limit`
   (default 100, at most 1000) and `offset`, and answer `{ items, total, nextOffset }`; only the page is built. A page
   also stops once it reaches 512 KiB, with `nextOffset` where it stopped, and a string field over 32,768 characters is
@@ -301,7 +303,6 @@ changes it today, 🔍 read only, 🗺️ designed below, ⛔ deliberately not e
 | `offscreen` | yes | Moves a tab the command opened off-screen |
 | `subscribe` | yes | Events and decide hooks this connection serves: `{events, fullUrls?, idle?, hooks?}` |
 | `answer` | yes | Answers a decide hook: `{decide, answer?}`; Ardia acts on the answer |
-| `plugins`, `plugins.official`, `plugins.enable`, `plugins.disable`, `plugins.remove`, `plugins.call` | mixed | Plugins |
 
 ### Added here
 
@@ -770,9 +771,9 @@ answered as described below.
 | Method | Mutates | What it does, and the path it takes |
 | --- | --- | --- |
 | `permissions.prompts` | no | The prompt each tab shows (`{id, window, tab, origin, permissions, queued}`); `queued` counts the prompts waiting behind it |
-| `permissions.respond {id, decision}` | yes | **Refused for now**, for every decision, with a message naming the engine work: the engine reports nothing about what an answer did (an answered prompt posts no dismissal; embedded-prompt dismiss branches, policy, embargo, storage-access scoping and omitted kinds can all differ from what was asked), and a setting read back can't tell an answer from a setting that already matched. Needs a resolve result and a one-time grant (`ac_permissions.mm`, below). `no_window` for a prompt not on screen. The prompt on screen answers as before |
+| `permissions.respond {id, decision}` | yes | **Refused for now**, for every decision, with a message naming the engine work: the engine reports nothing about what an answer did (an answered prompt posts no dismissal; embedded-prompt dismiss branches, policy, embargo, storage-access scoping and omitted kinds can all differ from what was asked), and a setting read back can't tell an answer from a setting that already matched. Needs a resolve result and a one-time grant (`ac_permissions.mm`, below). `no_window` for a prompt not on screen. The prompt on screen answers as before, and the refusal and the method's description say so: the person answers it, or, when they ask an agent to, `ardia computer` clicks it on a Mac (after `ardia computer setup`) |
 | `passwords.prompts` | no | Save and update password prompts: `id` (Ardia's, new for every prompt a tab shows), origin, state, username, at most 20 of the usernames an update offers as `{id, name}` and `usernameCount`; never the password or its length. A username's `id` is a token of the prompt's id and that username (`u-` and 16 hex digits), never a position, so it can't name a username of another prompt; `name` is cut to 256 characters |
-| `passwords.respond {tab, id, decision, usernameId?}` | yes | **Refused for now**, with a message naming the engine work: the engine names no offer and doesn't say whether an answer took, and an app-side number can outlive its offer (Chromium's manual-save fallback replaces the form without a new bubble, and a queued Save can follow a Dismiss). Needs an offer id and a resolve result (`ac_password_prompt.mm`, below). `no_window` when the tab shows no prompt or another one. The prompt on screen answers as before |
+| `passwords.respond {tab, id, decision, usernameId?}` | yes | **Refused for now**, with a message naming the engine work: the engine names no offer and doesn't say whether an answer took, and an app-side number can outlive its offer (Chromium's manual-save fallback replaces the form without a new bubble, and a queued Save can follow a Dismiss). Needs an offer id and a resolve result (`ac_password_prompt.mm`, below). `no_window` when the tab shows no prompt or another one. The prompt on screen answers as before, and the refusal and the method's description say so: the person answers it, or, when they ask an agent to, `ardia computer` clicks it on a Mac (after `ardia computer setup`) |
 | `autofill.prompts` | no | Save address, update address and save card prompts: the engine's `id`, origin, `kind`, `fields` (for an update: which of name, address, email, phone, other change) and a `description` Ardia writes from those. Never the engine's text (an update's summary holds the name and street), the address lines or the card |
 | `autofill.respond {tab, id, decision}` | yes | `accept`, `decline`, `dismiss`. `no_window` when the tab now shows another prompt or its page is gone; `failed` when the engine's prompt id no longer matches or it stays open after the answer |
 | `menus.open` | no | **Captured page menus only**: a page's context menu that a hidden Ardia captured as data (`kind: "page"`, `captured: true`), with the tab and window it came from, recorded when it was captured, and its items (`path`, `title`, `enabled`, `checked`, `separator`, `submenu`). It is listed only when that window and tab are ones the ardia command may use. Nothing else is socket-visible: a menu on screen (a page's context menu, a `<select>` popup, Ardia's own menus, a WebKit context menu, a tracking menu bar, any menu whose items target a class the app doesn't know) has no proven source, so it gets no id, no entry and no event. The menu bar is reached only through the static catalog in `menus.bar` |

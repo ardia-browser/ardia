@@ -4,6 +4,10 @@ pub const PHRASES: &[(&str, &[&str])] = &[
         &["default", "set as default", "links"],
     ),
     (
+        "general.language",
+        &["locale", "interface language", "chinese", "english", "中文"],
+    ),
+    (
         "general.openAtLogin",
         &["startup", "launch", "login items", "boot"],
     ),
@@ -692,23 +696,6 @@ pub const PHRASES: &[(&str, &[&str])] = &[
             "strike through sleeping tabs",
             "fade",
             "strike through",
-        ],
-    ),
-    (
-        "tabs.keepTopAppsRunning",
-        &[
-            "top apps",
-            "pinned tiles",
-            "favorites",
-            "essentials",
-            "cmd w",
-            "close",
-            "unload",
-            "keep loaded",
-            "keep running",
-            "background",
-            "arc",
-            "notifications still arrive",
         ],
     ),
     (

@@ -103,7 +103,6 @@ pub struct Tx<'a> {
     pub(crate) now: Millis,
     pub(crate) ids: &'a IdGen,
     pub(crate) out: Outcome,
-    pub(crate) keeps_top_apps: Option<bool>,
     sidebar_moves: HashSet<TabId>,
     noted_tabs: HashSet<TabId>,
     noted_tabs_len: usize,
@@ -136,18 +135,12 @@ impl<'a> Tx<'a> {
             now,
             ids,
             out: Outcome::default(),
-            keeps_top_apps: None,
             sidebar_moves: HashSet::new(),
             noted_tabs: HashSet::new(),
             noted_tabs_len: 0,
             noted_groups: HashSet::new(),
             noted_groups_len: 0,
         }
-    }
-
-    pub(crate) fn keep_top_apps(&self) -> bool {
-        self.keeps_top_apps
-            .unwrap_or(self.s.settings.keep_top_apps_running)
     }
 
     fn note_tab(&mut self, id: &TabId, topics: Topics, cosmetic: bool) {

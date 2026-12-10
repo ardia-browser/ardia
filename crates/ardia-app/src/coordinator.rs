@@ -131,6 +131,7 @@ pub enum ShellEffect {
     FocusWindow {
         window: WindowId,
     },
+    DockReopened,
     ActivateNotification {
         window: WindowId,
         token: Option<String>,
@@ -250,6 +251,7 @@ pub struct TabSwitchTicket {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LeaveState {
     Asking,
+    Prompting,
     Confirmed,
 }
 
@@ -300,8 +302,10 @@ pub struct Bridge {
     pub(crate) page_slots: HashMap<WindowId, Vec<(TabId, Rect)>>,
     pub(crate) page_holes: HashMap<WindowId, Vec<(TabId, ardia_engine::PageHole)>>,
     pub(crate) mounted_viewports: HashMap<WindowId, Vec<TabId>>,
+    pub resize_acks: crate::resize_acks::ResizeAcks,
     pub(crate) chrome_recoverable: HashSet<WindowId>,
     pub(crate) page_presses: HashSet<WindowId>,
+    pub(crate) pages_to_refocus: HashMap<WindowId, Vec<TabId>>,
     #[cfg(windows)]
     pub(crate) page_inert_wanted: HashSet<WindowId>,
     pub(crate) placed_slots:
@@ -319,6 +323,7 @@ pub struct Bridge {
     pub tab_switch_generation: u64,
     pub strip_follow: crate::strip_follow::StripFollow,
     pub window_profiles: HashMap<WindowId, ProfileId>,
+    pub profile_switch_refocus: HashMap<WindowId, (ProfileId, TabId)>,
     pub applied: HashMap<TabId, Applied>,
     pub default_page_zoom: HashMap<(EngineProfileId, u64), u64>,
     pub followed_page_zoom: Option<u64>,
@@ -326,6 +331,7 @@ pub struct Bridge {
     pub icon_urls: HashMap<TabId, String>,
     pub favicon_pages: HashMap<TabId, String>,
     pub icons: crate::favicons::IconCache,
+    pub artwork: crate::media_artwork::ArtworkCache,
     pub data_icon_themes: crate::favicons::DataIconThemes,
     pub backdrops: crate::backdrop::BackdropCache,
     pub readers: crate::reader::ReaderBook,
@@ -344,6 +350,7 @@ pub struct Bridge {
     pub settings_data: crate::settings_data::SettingsData,
     pub settings_services: crate::settings_services::SettingsServices,
     pub program_control: crate::program_control::ProgramControlBook,
+    pub cli_active_tab: crate::cli_active_tab::SentActive,
     pub control_gate: Arc<crate::control_doorbell::ControlGate>,
     pub prompts: PromptBook,
     pub site: crate::site::SiteBook,
@@ -352,6 +359,7 @@ pub struct Bridge {
     pub devtools_open: HashSet<TabId>,
     pub closing_windows: HashMap<EngineWindowId, crate::counted::Token>,
     pub closing_tabs: HashSet<EngineTabId>,
+    pub reparenting_tabs: HashSet<EngineTabId>,
     pub leave_states: HashMap<EngineTabId, LeaveState>,
     pub closing_rows: HashSet<TabId>,
     pub strays: HashMap<WindowId, EngineTabId>,
@@ -361,6 +369,7 @@ pub struct Bridge {
     pub extension_lists: HashMap<ProfileId, Vec<(ExtensionItem, bool)>>,
     pub extension_lists_revision: u64,
     pub password_app_asks: crate::password_app_pairing::Asks,
+    pub password_app_told: Option<crate::password_app_pairing::ToldState>,
     pub(crate) extension_loads: HashMap<ProfileId, crate::extensions::ExtensionLoad>,
     pub extension_watched: HashSet<ProfileId>,
     pub(crate) extension_install_notices: crate::extensions::ExtensionInstallNotices,
@@ -441,7 +450,17 @@ struct ControlSocketSlot {
     epoch: u64,
     retry_scheduled: bool,
     retries: u32,
+    retry_token: u64,
     retry_delay: std::time::Duration,
+}
+
+#[cfg(any(unix, windows))]
+impl ControlSocketSlot {
+    fn cancel_retry(&mut self) {
+        self.retry_scheduled = false;
+        self.retries = 0;
+        self.retry_token += 1;
+    }
 }
 
 #[cfg(any(unix, windows))]
@@ -455,6 +474,7 @@ impl Default for ControlSocketSlot {
             epoch: 0,
             retry_scheduled: false,
             retries: 0,
+            retry_token: 0,
             retry_delay: CONTROL_SOCKET_RETRY,
         }
     }
@@ -512,13 +532,14 @@ pub struct AppCoordinator {
     store_subscription: Mutex<Option<ardia_state::Subscription>>,
     pub(crate) signal: HostSignal,
     pub(crate) icon_disk: Option<crate::favicons::DiskCache>,
-    pub(crate) plugins: Mutex<Option<Arc<crate::plugins::PluginService>>>,
     pub(crate) plugins_v3: Mutex<Option<Arc<crate::plugins::v3::Manager>>>,
     theme_bell: Arc<crate::plugins::v3::ThemeBell>,
     pub(crate) plugin_ui: Arc<crate::plugins::v3::ui::ChannelSink>,
     pub(crate) user_scripts: Mutex<Option<Arc<crate::user_scripts::UserScripts>>>,
     #[cfg(any(unix, windows))]
     control_socket: Mutex<ControlSocketSlot>,
+    #[cfg(any(unix, windows))]
+    control_socket_start: Mutex<()>,
     pub(crate) file_arms: Arc<crate::file_arms::FileArms>,
     pub(crate) retiring_owner: u64,
 }
@@ -642,13 +663,14 @@ impl AppCoordinator {
             settings_window: Mutex::new(None),
             store_subscription: Mutex::new(None),
             signal: HostSignal::new(),
-            plugins: Mutex::new(None),
             plugins_v3: Mutex::new(None),
             theme_bell: Arc::default(),
             plugin_ui: Arc::default(),
             user_scripts: Mutex::new(None),
             #[cfg(any(unix, windows))]
             control_socket: Mutex::new(ControlSocketSlot::default()),
+            #[cfg(any(unix, windows))]
+            control_socket_start: Mutex::new(()),
             file_arms: Arc::default(),
         });
         coordinator.bridge.lock().launch_cards = launch_cards(&coordinator.store.snapshot());
@@ -790,10 +812,6 @@ impl AppCoordinator {
         if let Some(scripts) = scripts {
             scripts.stop();
         }
-        let plugins = self.plugins.lock().take();
-        if let Some(plugins) = plugins {
-            plugins.stop_all();
-        }
         self.retire_plugins_v3();
         self.plugin_ui.disconnect();
         self.stop_control_socket();
@@ -833,11 +851,13 @@ impl AppCoordinator {
             slot.path = path;
             slot.scope = crate::control_scope::ControlScope::current();
             slot.epoch += 1;
-            slot.retry_scheduled = false;
-            slot.retries = 0;
+            slot.cancel_retry();
             slot.server.take()
         };
-        drop(old);
+        {
+            let _restarts_wait = self.control_socket_start.lock();
+            drop(old);
+        }
         crate::control_signals::register_wake(self);
         let _ = self.ensure_control_socket();
     }
@@ -856,6 +876,16 @@ impl AppCoordinator {
             .map(crate::ipc::socket::ControlServer::scope)
     }
 
+    #[cfg(all(test, unix))]
+    pub(crate) fn control_socket_fd_copies(&self) -> Vec<std::os::fd::OwnedFd> {
+        self.control_socket
+            .lock()
+            .server
+            .as_ref()
+            .map(crate::ipc::socket::ControlServer::fd_copies)
+            .unwrap_or_default()
+    }
+
     #[cfg(all(test, any(unix, windows)))]
     pub(crate) fn control_socket_epoch(&self) -> u64 {
         self.control_socket.lock().epoch
@@ -872,9 +902,14 @@ impl AppCoordinator {
         (slot.retry_scheduled, slot.retries)
     }
 
+    #[cfg(all(test, any(unix, windows)))]
+    pub(crate) fn control_socket_retry_token(&self) -> u64 {
+        self.control_socket.lock().retry_token
+    }
+
     #[cfg(any(unix, windows))]
     fn schedule_control_socket_retry(self: &Arc<Self>, epoch: u64) {
-        let (delay, scope) = {
+        let (delay, scope, token) = {
             let mut slot = self.control_socket.lock();
             if slot.epoch != epoch
                 || slot.retry_scheduled
@@ -886,28 +921,26 @@ impl AppCoordinator {
             }
             slot.retry_scheduled = true;
             slot.retries += 1;
-            (slot.retry_delay, slot.scope)
+            (slot.retry_delay, slot.scope, slot.retry_token)
         };
         let weak = self.weak();
         let started = crate::counted::schedule_under("control socket retry", delay, move || {
             let Some(coordinator) = weak.upgrade() else {
                 return;
             };
-            {
-                let mut slot = coordinator.control_socket.lock();
-                if slot.epoch != epoch {
-                    return;
-                }
-                slot.retry_scheduled = false;
-            }
             scope.run(|| {
-                let _ = coordinator.ensure_control_socket_for(epoch);
+                let _ = coordinator.run_control_socket_retry(epoch, token);
             });
         });
         if !started {
             log::warn!("the control socket retry couldn't be scheduled");
             self.control_socket.lock().retry_scheduled = false;
         }
+    }
+
+    #[cfg(any(unix, windows))]
+    pub(crate) fn run_control_socket_retry(self: &Arc<Self>, epoch: u64, token: u64) -> bool {
+        self.start_control_socket(epoch, Some(token))
     }
 
     #[cfg(not(any(unix, windows)))]
@@ -933,12 +966,24 @@ impl AppCoordinator {
 
     #[cfg(any(unix, windows))]
     pub(crate) fn ensure_control_socket_for(self: &Arc<Self>, epoch: u64) -> bool {
-        if self.is_shutting_down() {
-            return false;
-        }
+        self.start_control_socket(epoch, None)
+    }
+
+    #[cfg(any(unix, windows))]
+    fn start_control_socket(self: &Arc<Self>, epoch: u64, retry: Option<u64>) -> bool {
+        let one_start_at_a_time = self.control_socket_start.lock();
         let (path, data_dir, stale) = {
             let mut slot = self.control_socket.lock();
             if slot.epoch != epoch {
+                return false;
+            }
+            if let Some(token) = retry {
+                if slot.retry_token != token {
+                    return false;
+                }
+                slot.retry_scheduled = false;
+            }
+            if self.is_shutting_down() {
                 return false;
             }
             if slot
@@ -962,20 +1007,22 @@ impl AppCoordinator {
         }
         match crate::ipc::socket::ControlServer::start(path.clone(), self) {
             Ok(server) => {
-                let installed = {
+                let superseded = {
                     let mut slot = self.control_socket.lock();
                     if self.is_shutting_down()
                         || slot.epoch != epoch
                         || slot.path.as_ref() != Some(&path)
                     {
-                        false
+                        Some(server)
                     } else {
                         slot.server = Some(server);
-                        slot.retry_scheduled = false;
-                        slot.retries = 0;
-                        true
+                        slot.cancel_retry();
+                        None
                     }
                 };
+                let installed = superseded.is_none();
+                drop(superseded);
+                drop(one_start_at_a_time);
                 if installed {
                     if let Some(dir) = data_dir {
                         crate::instance::deliver_queued(&dir, None, self);
@@ -986,6 +1033,7 @@ impl AppCoordinator {
                 }
             }
             Err(problem) => {
+                drop(one_start_at_a_time);
                 log::warn!("the control socket isn't available: {problem}");
                 if problem.kind() == std::io::ErrorKind::AddrInUse {
                     self.schedule_control_socket_retry(epoch);
@@ -1020,8 +1068,7 @@ impl AppCoordinator {
             let mut slot = self.control_socket.lock();
             slot.path = None;
             slot.epoch += 1;
-            slot.retry_scheduled = false;
-            slot.retries = 0;
+            slot.cancel_retry();
             slot.server.take()
         };
         drop(server);
@@ -1063,16 +1110,23 @@ impl AppCoordinator {
 
     pub fn start_plugins(self: &Arc<Self>, data_dir: &std::path::Path, scratch: bool) {
         let started = std::time::Instant::now();
-        let service = crate::plugins::start(self, data_dir, scratch);
+        crate::plugins::after_update::take_quit_stops(
+            data_dir,
+            &crate::counted::token()
+                .map(|c| c.epoch().to_owned())
+                .unwrap_or_default(),
+        );
+        let home = crate::plugins::folders::home_dir();
+        let config_dir =
+            crate::plugins::folders::config_dir_for(data_dir, scratch, home.as_deref());
+        crate::control_events::record_launch(&self.store().snapshot());
+        self.start_plugins_v3(data_dir, scratch);
+        crate::config_problems::start(self);
+        crate::config_theme::start(self, config_dir);
         ardia_telemetry::counts::add(
             PLUGIN_START_MS,
             started.elapsed().as_millis().min(u128::from(u32::MAX)) as u64,
         );
-        let config_dir = service.folders().config_dir.clone();
-        *self.plugins.lock() = Some(service);
-        self.start_plugins_v3(data_dir, scratch);
-        crate::config_problems::start(self);
-        crate::config_theme::start(self, config_dir);
     }
 
     fn start_plugins_v3(self: &Arc<Self>, data_dir: &std::path::Path, scratch: bool) {
@@ -1103,44 +1157,6 @@ impl AppCoordinator {
 
     pub(crate) fn theme_stale(&self) {
         self.theme_bell.ring();
-    }
-
-    pub fn start_plugins_async(self: &Arc<Self>, data_dir: &std::path::Path, scratch: bool) {
-        let started = std::time::Instant::now();
-        let service = crate::plugins::create(self, data_dir, scratch);
-        service.begin_async_start();
-        let config_dir = service.folders().config_dir.clone();
-        *self.plugins.lock() = Some(service.clone());
-        self.start_plugins_v3(data_dir, scratch);
-        crate::config_problems::start(self);
-        crate::config_theme::start(self, config_dir);
-        let bg_service = service.clone();
-        let bg_dir = data_dir.to_path_buf();
-        if crate::counted::thread_under("plugins-start", crate::counted::token(), move || {
-            crate::plugins::finish_start(&bg_service, &bg_dir);
-            ardia_telemetry::counts::add(
-                PLUGIN_START_MS,
-                started.elapsed().as_millis().min(u128::from(u32::MAX)) as u64,
-            );
-        })
-        .is_err()
-        {
-            log::warn!("couldn't start plugins in the background; starting synchronously");
-            crate::plugins::finish_start(&service, data_dir);
-            ardia_telemetry::counts::add(
-                PLUGIN_START_MS,
-                started.elapsed().as_millis().min(u128::from(u32::MAX)) as u64,
-            );
-        }
-    }
-
-    pub fn plugin_service(&self) -> Option<Arc<crate::plugins::PluginService>> {
-        self.plugins.lock().clone()
-    }
-
-    pub(crate) fn plugins_discovering(&self) -> bool {
-        self.plugin_service()
-            .is_some_and(|service| service.is_discovering())
     }
 
     pub fn set_waker(&self, waker: impl Fn() + Send + Sync + 'static) {
@@ -1343,6 +1359,18 @@ impl AppCoordinator {
         {
             self.note_menu_change();
         }
+        if !progress_only
+            && update.changes.topics.intersects(
+                Topics::WINDOWS
+                    | Topics::TABS
+                    | Topics::SPLITS
+                    | Topics::FOCUS
+                    | Topics::LIVE
+                    | Topics::SETTINGS,
+            )
+        {
+            self.post(|coordinator| coordinator.report_cli_active_tab());
+        }
         if update.changes.topics.intersects(Topics::SETTINGS) {
             self.post(|coordinator| coordinator.sync_control_server());
             self.post(|coordinator| coordinator.note_lifecycle_settings());
@@ -1406,6 +1434,7 @@ impl AppCoordinator {
 
     pub(crate) fn boot_session(&self) {
         self.sync_control_server();
+        self.report_cli_active_tab();
         self.prewarm_automation_rules();
         self.recover_download_moves_at_launch();
         self.reclaim_dropped_crx_at_launch();
@@ -1440,6 +1469,7 @@ impl AppCoordinator {
         crate::mouse_shortcuts::install(self.weak());
         crate::mouse_gestures::install(self.weak());
         crate::scroll_phase::install();
+        crate::layout_write_counts::install();
         crate::scroll_zoom::install(self.weak());
         crate::page_window_drag::install(self.weak());
         crate::peek_links::watch_mouse();
@@ -1503,12 +1533,11 @@ impl AppCoordinator {
         for _ in 0..MAX_PUMP_ROUNDS {
             let events = self.feed.take_counted();
             let jobs: Vec<Job> = self.jobs.lock().drain(..).collect();
-            let urls: Vec<crate::counted::Counted<(String, Batch)>> =
-                if self.is_started() && !self.plugins_discovering() {
-                    std::mem::take(&mut *self.pending_urls.lock())
-                } else {
-                    Vec::new()
-                };
+            let urls: Vec<crate::counted::Counted<(String, Batch)>> = if self.is_started() {
+                std::mem::take(&mut *self.pending_urls.lock())
+            } else {
+                Vec::new()
+            };
             let dirty = self.dirty.swap(false, Ordering::AcqRel);
             if events.is_empty() && jobs.is_empty() && urls.is_empty() && !dirty {
                 break;
@@ -1564,9 +1593,13 @@ impl AppCoordinator {
         let name = action_name(&action);
         let closing = self.pages_closed_by(&action);
         let intent = match &action {
-            Action::DeleteProfile { .. } | Action::ShareProfileData { .. } => {
-                Intent::of(&action, self)
-            }
+            Action::DeleteProfile { .. }
+            | Action::ShareProfileData { .. }
+            | Action::SwitchProfile { .. }
+            | Action::OpenWindow { .. }
+            | Action::ReopenClosed { .. }
+            | Action::RestoreClosed { .. }
+            | Action::OpenLastWindowOrNew => Intent::of(&action, self),
             _ => Intent::None,
         };
         match self.store.dispatch(action) {
@@ -1725,6 +1758,13 @@ impl AppCoordinator {
     fn follow_through(&self, intent: Intent, outcome: &Outcome) {
         match intent {
             Intent::None => {}
+            Intent::ShowsProfile => self.password_app_profile_shown(),
+            Intent::MayRevealProfile(before) => {
+                let after = self.store.read(crate::password_app_pairing::shown_profiles);
+                if after.iter().any(|profile| !before.contains(profile)) {
+                    self.password_app_profile_shown();
+                }
+            }
             Intent::Navigate(tab) => self.load_navigation(&tab),
             Intent::NavigateIfMoved => {
                 if let Some(tab) = &outcome.tab {
@@ -2011,18 +2051,27 @@ impl AppCoordinator {
                 })
                 .collect()
         };
-        let still_asking = {
+        let (prompting, still_asking) = {
             let bridge = self.bridge.lock();
-            live.iter()
-                .find(|(_, engine_tab)| {
-                    bridge.leave_states.get(engine_tab) == Some(&LeaveState::Asking)
-                })
-                .map(|(tab, _)| tab.clone())
+            let state_of = |engine_tab: &EngineTabId| bridge.leave_states.get(engine_tab).copied();
+            (
+                live.iter()
+                    .find(|(_, engine_tab)| state_of(engine_tab) == Some(LeaveState::Prompting))
+                    .map(|(tab, _)| tab.clone()),
+                live.iter().any(|(_, engine_tab)| {
+                    matches!(
+                        state_of(engine_tab),
+                        Some(LeaveState::Asking | LeaveState::Prompting)
+                    )
+                }),
+            )
         };
-        if let Some(tab) = still_asking {
+        if let Some(tab) = prompting {
             log::info!("{tab} is still asking before it closes, so it comes forward");
             self.dispatch_quietly(Action::ActivateTab { tab });
             self.mark_dirty();
+        }
+        if still_asking {
             return true;
         }
         let asking: Vec<(TabId, EngineTabId)> = live
@@ -2060,21 +2109,17 @@ impl AppCoordinator {
             action,
             Action::SwitchProfile { .. } | Action::ShareProfileData { .. }
         );
+        let asked_tabs: HashSet<TabId> = asking.iter().map(|(tab, _)| tab.clone()).collect();
         self.spawn(ardia_telemetry::counts::counting_in(consent, async move {
             let mut staying = Vec::new();
             let mut leaving = Vec::new();
             let mut asking = asking.into_iter();
-            for (tab, engine_tab) in asking.by_ref() {
-                let Some(coordinator) = me.upgrade() else {
+            while let Some((tab, engine_tab)) = asking.next() {
+                if me.upgrade().is_none() {
                     return;
-                };
-                coordinator.dispatch_quietly(Action::ActivateTab { tab: tab.clone() });
-                if coordinator.is_started() {
-                    coordinator.reconcile();
                 }
                 log::info!("{tab} asks before it closes");
                 let reply = engine.ask_before_leaving(engine_tab);
-                drop(coordinator);
                 let answer = reply.await;
                 log::info!("{tab} answered {answer:?}");
                 let leave = answer.unwrap_or(true);
@@ -2093,9 +2138,12 @@ impl AppCoordinator {
                     }
                 }
                 if leave {
-                    leaving.push((tab, engine_tab));
+                    leaving.push((tab.clone(), engine_tab));
                     if !all_or_nothing {
                         coordinator.retire_left(&mut leaving, &engine);
+                        if !asking.as_slice().is_empty() {
+                            coordinator.restore_after_retiring(&tab, &fronts);
+                        }
                     }
                 } else {
                     staying.push(tab);
@@ -2108,7 +2156,7 @@ impl AppCoordinator {
                 return;
             };
             if all_or_nothing {
-                coordinator.bring_forward(&fronts);
+                coordinator.restore_fronts(&fronts, &asked_tabs);
             }
             let goes_ahead = staying.is_empty()
                 && (!all_or_nothing || coordinator.still_closes_the_same_pages(&action, &all));
@@ -2120,18 +2168,61 @@ impl AppCoordinator {
                     bridge.leave_states.remove(&engine_tab);
                 }
             }
-            coordinator.finish_closing(action, all, &staying, fronts);
+            coordinator.finish_closing(action, all, &staying, fronts, &asked_tabs);
         }));
         true
     }
 
-    fn bring_forward(&self, fronts: &[TabId]) {
+    fn restore_fronts(&self, fronts: &[TabId], asked: &HashSet<TabId>) {
         let state = self.store.snapshot();
-        for front in fronts
-            .iter()
-            .filter(|front| state.tab(front.as_str()).is_some())
+        for front in fronts {
+            let Some(listed) = state.tab(front.as_str()) else {
+                continue;
+            };
+            let pulled_by_prompt = state
+                .active_tab(listed.window_id.as_str())
+                .is_some_and(|shown| asked.contains(&shown.id));
+            if pulled_by_prompt {
+                self.dispatch_quietly(Action::ActivateTab { tab: front.clone() });
+            }
+        }
+    }
+
+    fn restore_after_retiring(&self, retired: &TabId, fronts: &[TabId]) {
+        let state = self.store.snapshot();
+        let Some(listed) = state.tab(retired.as_str()) else {
+            return;
+        };
+        if state
+            .active_tab(listed.window_id.as_str())
+            .is_none_or(|shown| shown.id != *retired)
         {
-            self.dispatch_quietly(Action::ActivateTab { tab: front.clone() });
+            return;
+        }
+        let window_id = listed.window_id.as_str();
+        let gone = {
+            let mut gone = self.bridge.lock().closing_rows.clone();
+            gone.insert(retired.clone());
+            gone
+        };
+        let replacement = fronts
+            .iter()
+            .find(|front| {
+                !gone.contains(*front)
+                    && state
+                        .tab(front.as_str())
+                        .is_some_and(|tab| tab.window_id.as_str() == window_id && !tab.live.peek)
+            })
+            .cloned()
+            .or_else(|| {
+                state.close_successor(&listed.window_id, &listed.profile_id, retired, &gone)
+            });
+        if let Some(tab) = replacement {
+            self.dispatch_quietly(Action::ActivateTab { tab });
+            self.mark_dirty();
+            if self.is_started() {
+                self.reconcile();
+            }
         }
     }
 
@@ -2176,6 +2267,7 @@ impl AppCoordinator {
         all: Vec<TabId>,
         staying: &[TabId],
         fronts: Vec<TabId>,
+        asked: &HashSet<TabId>,
     ) {
         let state = self.store.snapshot();
         let expected: Vec<TabId> = all
@@ -2185,7 +2277,7 @@ impl AppCoordinator {
             .collect();
         if !expected.is_empty() {
             if staying.is_empty() {
-                self.bring_forward(&fronts);
+                self.restore_fronts(&fronts, asked);
             }
             let last_closes_window = matches!(
                 action,
@@ -2511,10 +2603,6 @@ impl AppCoordinator {
         self.bridge.lock().engine_new_tabs.remove(tab);
         if let Some(page) = ardia_ui::InternalPage::of(url) {
             self.show_internal_page(tab, &page);
-            return;
-        }
-        if let Some(title) = self.plugin_page_title(url) {
-            self.show_plugin_page(tab, url, title);
             return;
         }
         if self.leaves_internal_page_in_place(tab, url) {
@@ -3911,6 +3999,8 @@ enum Intent {
         previous_folder: String,
         previous_engine: Option<EngineProfileId>,
     },
+    ShowsProfile,
+    MayRevealProfile(Vec<ProfileId>),
 }
 
 impl Intent {
@@ -3919,6 +4009,14 @@ impl Intent {
             Action::Navigate { tab, .. } => Intent::Navigate(tab.clone()),
             Action::SetPinnedUrl { url: Some(_), .. } => Intent::NavigateIfMoved,
             Action::DuplicateTab { tab, .. } => Intent::Duplicate(tab.clone()),
+            Action::SwitchProfile { .. } | Action::OpenWindow { .. } => Intent::ShowsProfile,
+            Action::ReopenClosed { .. }
+            | Action::RestoreClosed { .. }
+            | Action::OpenLastWindowOrNew => Intent::MayRevealProfile(
+                coordinator
+                    .store
+                    .read(crate::password_app_pairing::shown_profiles),
+            ),
             Action::DeleteProfile { profile } => {
                 let state = coordinator.store.snapshot();
                 let folder = crate::reconcile::canonical_profile_folder(&state, profile);
@@ -4011,15 +4109,10 @@ impl ClosingPages {
     }
 }
 
-fn plugin_route<'a>(
-    v3: Option<&'a Arc<crate::plugins::v3::Manager>>,
-    legacy: Option<&'a crate::plugins::PluginService>,
-) -> crate::plugins::v3::settings_route::Route<'a> {
-    crate::plugins::v3::settings_route::Route {
-        v3,
-        legacy: legacy
-            .map(|service| service as &dyn crate::plugins::v3::settings_route::LegacyPlugins),
-    }
+fn plugin_route(
+    v3: Option<&Arc<crate::plugins::v3::Manager>>,
+) -> crate::plugins::v3::settings_route::Route<'_> {
+    crate::plugins::v3::settings_route::Route { v3 }
 }
 
 fn same_tabs(left: &[TabId], right: &[TabId]) -> bool {
@@ -4497,10 +4590,7 @@ impl UiHost for AppCoordinator {
 
     fn stop_loading(&self, tab: TabId) {
         self.bridge.lock().hard_reload_on_bind.remove(&tab);
-        if self.internal_page_of(&tab).is_some()
-            || self.shows_plugin_page(&tab)
-            || self.webkit_stop(&tab)
-        {
+        if self.internal_page_of(&tab).is_some() || self.webkit_stop(&tab) {
             return;
         }
         self.with_engine_tab(&tab, "stop", |engine, id| engine.stop(id));
@@ -4653,6 +4743,11 @@ impl UiHost for AppCoordinator {
 
     fn retiring_page(&self, tab_id: TabId) -> Option<ardia_ui::host::RetiringPage> {
         self.retiring_page_of(&tab_id)
+    }
+
+    fn resize_ack_latency(&self, tab_id: &TabId) -> Option<std::time::Duration> {
+        let bridge = self.bridge.lock();
+        bridge.resize_acks.latest(*bridge.tabs.by_left(tab_id)?)
     }
 
     fn engine_mode_switching(&self) -> bool {
@@ -5237,26 +5332,10 @@ impl UiHost for AppCoordinator {
         self.write_profile_flag(&profile, flag, on);
     }
 
-    fn plugin_rows(&self) -> Vec<ardia_ui::PluginRow> {
-        let Some(service) = self.plugins.lock().clone() else {
-            return Vec::new();
-        };
-        let mut rows: Vec<ardia_ui::PluginRow> = service
-            .listings()
-            .into_iter()
-            .map(|(name, active, problems)| ardia_ui::PluginRow {
-                name,
-                active,
-                problems,
-            })
-            .collect();
-        rows.sort_by(|a, b| a.name.cmp(&b.name));
-        rows
-    }
-
     fn plugin_folder(&self) -> Option<String> {
-        let service = self.plugins.lock().clone()?;
-        Some(service.folders().user_root().to_string_lossy().into_owned())
+        let manager = self.plugins_v3()?;
+        let [_, (config_root, _)] = manager.roots();
+        Some(config_root.to_string_lossy().into_owned())
     }
 
     fn access_disclosures(&self) -> Vec<ardia_ui::plugins::disclosure::AccessDisclosure> {
@@ -5272,25 +5351,25 @@ impl UiHost for AppCoordinator {
     }
 
     fn turn_plugin_off(&self, name: String) {
-        let (v3, legacy) = (self.plugins_v3(), self.plugin_service());
-        plugin_route(v3.as_ref(), legacy.as_deref()).turn_off(&name);
+        let v3 = self.plugins_v3();
+        plugin_route(v3.as_ref()).turn_off(&name);
         self.signal.emit(ardia_ui::host_data::HostTopics::PLUGINS);
     }
 
     fn turn_plugin_on(&self, name: String) {
-        let (v3, legacy) = (self.plugins_v3(), self.plugin_service());
-        plugin_route(v3.as_ref(), legacy.as_deref()).turn_on(&name);
+        let v3 = self.plugins_v3();
+        plugin_route(v3.as_ref()).turn_on(&name);
         self.signal.emit(ardia_ui::host_data::HostTopics::PLUGINS);
     }
 
     fn plugin_programs(&self) -> Vec<ardia_ui::plugins::model::PluginPrograms> {
-        let (v3, legacy) = (self.plugins_v3(), self.plugin_service());
-        plugin_route(v3.as_ref(), legacy.as_deref()).plugin_programs()
+        let v3 = self.plugins_v3();
+        plugin_route(v3.as_ref()).plugin_programs()
     }
 
     fn relink_programs(&self, plugin: &str) -> Result<(), String> {
-        let (v3, legacy) = (self.plugins_v3(), self.plugin_service());
-        let outcome = plugin_route(v3.as_ref(), legacy.as_deref()).relink_programs(plugin);
+        let v3 = self.plugins_v3();
+        let outcome = plugin_route(v3.as_ref()).relink_programs(plugin);
         self.signal.emit(ardia_ui::host_data::HostTopics::PLUGINS);
         outcome
     }
@@ -5549,6 +5628,18 @@ impl UiHost for AppCoordinator {
         self.sidebar_player_for(window_id, profile_id)
     }
 
+    fn sidebar_player_tabs(&self, window_id: &WindowId, profile_id: &ProfileId) -> Vec<TabId> {
+        self.sidebar_players_for(window_id, profile_id)
+    }
+
+    fn choose_sidebar_player(&self, window_id: &WindowId, profile_id: &ProfileId, tab: TabId) {
+        self.choose_sidebar_player_for(window_id, profile_id, &tab);
+    }
+
+    fn media_artwork(&self, profile: &ProfileId, url: &str) -> Option<Arc<gpui::Image>> {
+        AppCoordinator::media_artwork(self, profile, url)
+    }
+
     fn media_pip_open(&self, tab_id: &TabId) -> bool {
         self.media_pip_open_for(tab_id)
     }
@@ -5610,6 +5701,10 @@ impl UiHost for AppCoordinator {
 
     fn screen_recording_allowed(&self) -> bool {
         crate::screen_capture::screen_recording_allowed()
+    }
+
+    fn native_display_picker(&self, tab_id: &TabId) -> bool {
+        AppCoordinator::native_display_picker(self, tab_id)
     }
 
     fn display_thumbnails(
@@ -5693,6 +5788,10 @@ impl UiHost for AppCoordinator {
 
     fn reader_status(&self, tab_id: &TabId) -> ardia_ui::ReaderStatus {
         self.reader_status_of(tab_id)
+    }
+
+    fn installed_app(&self, tab_id: &TabId) -> Option<String> {
+        self.installed_app_for(tab_id).map(|app| app.name)
     }
 
     fn toggle_reader(&self, tab_id: TabId) {
@@ -5885,6 +5984,18 @@ impl UiHost for AppCoordinator {
         self.bridge.lock().page_presses.remove(window)
     }
 
+    fn take_pages_to_refocus(&self, window: &WindowId) -> Vec<TabId> {
+        self.bridge
+            .lock()
+            .pages_to_refocus
+            .remove(window)
+            .unwrap_or_default()
+    }
+
+    fn native_menu_open(&self) -> bool {
+        crate::menu_tracking::is_tracking()
+    }
+
     fn set_page_inert(&self, window: WindowId, inert: bool) {
         #[cfg(windows)]
         {
@@ -6071,16 +6182,16 @@ impl UiHost for AppCoordinator {
     }
 
     fn plugin_detail(&self, name: &str) -> Option<ardia_ui::host::PluginDetail> {
-        let (v3, legacy) = (self.plugins_v3(), self.plugin_service());
-        plugin_route(v3.as_ref(), legacy.as_deref()).detail(name)
+        let v3 = self.plugins_v3();
+        plugin_route(v3.as_ref()).detail(name)
     }
 
     fn plugin_removal_identity(
         &self,
         name: &str,
     ) -> Option<ardia_ui::plugins::model::RemovalIdentity> {
-        let (v3, legacy) = (self.plugins_v3(), self.plugin_service());
-        plugin_route(v3.as_ref(), legacy.as_deref()).removal_identity(name)
+        let v3 = self.plugins_v3();
+        plugin_route(v3.as_ref()).removal_identity(name)
     }
 
     fn remove_confirmed_plugin(
@@ -6088,18 +6199,14 @@ impl UiHost for AppCoordinator {
         name: &str,
         confirmed: &ardia_ui::plugins::model::RemovalIdentity,
     ) -> ardia_ui::plugins::model::PluginRemoval {
-        let (v3, legacy) = (self.plugins_v3(), self.plugin_service());
-        let removal = plugin_route(v3.as_ref(), legacy.as_deref()).remove(name, confirmed);
+        let v3 = self.plugins_v3();
+        let removal = plugin_route(v3.as_ref()).remove(name, confirmed);
         self.signal.emit(ardia_ui::host_data::HostTopics::PLUGINS);
         removal
     }
 
     fn plugin_command(&self, name: &str, command: ardia_ui::host::PluginCommand) {
-        let Some(service) = self.plugins.lock().clone() else {
-            return;
-        };
         match command {
-            ardia_ui::host::PluginCommand::Restart => service.restart_plugin(name),
             ardia_ui::host::PluginCommand::Remove => {
                 let removed = self
                     .plugin_removal_identity(name)
@@ -6108,67 +6215,35 @@ impl UiHost for AppCoordinator {
                     ardia_telemetry::counts::count("plugin_removals");
                 }
             }
-            ardia_ui::host::PluginCommand::ShowLog => {
-                if let Some(log) = service.plugin_log(name) {
-                    self.open_path(log.to_string_lossy().into_owned());
-                }
-            }
+            ardia_ui::host::PluginCommand::Restart | ardia_ui::host::PluginCommand::ShowLog => {}
         }
     }
 
     fn official_plugins(&self) -> Option<Vec<ardia_ui::host::OfficialPlugin>> {
-        let mut shown = self
-            .plugin_service()
-            .map(|service| service.official_plugins())?;
-        if let Some(manager) = self.plugins_v3() {
-            manager.show_officials(&mut shown);
-        }
-        Some(shown)
+        self.plugins_v3().map(|manager| manager.official_plugins())
     }
 
     fn install_official_plugin(
         &self,
         name: String,
     ) -> Option<futures::channel::oneshot::Receiver<Result<(), String>>> {
-        if let Some(manager) = self
+        let manager = self
             .plugins_v3()
-            .filter(|manager| manager.serves_official(&name))
-        {
-            return Some(crate::plugins::v3::deliver_official_in_background(
-                &manager, &name,
-            ));
-        }
-        self.plugin_service()
-            .map(|service| service.install_official(&name))
+            .filter(|manager| manager.serves_official(&name))?;
+        Some(crate::plugins::v3::deliver_official_in_background(
+            &manager, &name,
+        ))
     }
 
     fn cancel_official_install(&self, name: String) {
         if let Some(manager) = self.plugins_v3() {
             manager.cancel_official_install(&name);
         }
-        if let Some(service) = self.plugin_service() {
-            service.cancel_official_install(&name);
-        }
-    }
-
-    fn official_install_progress(
-        &self,
-        name: String,
-    ) -> Option<ardia_ui::host::OfficialInstallPhase> {
-        self.plugin_service()
-            .and_then(|service| service.official_install_progress(&name))
     }
 
     fn linked_programs(&self, plugin: String) -> Vec<ardia_ui::host::LinkedProgram> {
-        let (v3, legacy) = (self.plugins_v3(), self.plugin_service());
-        plugin_route(v3.as_ref(), legacy.as_deref()).linked_programs(&plugin)
-    }
-
-    fn plugins(&self) -> Option<Arc<dyn ardia_ui::plugins::PluginHost>> {
-        self.plugins
-            .lock()
-            .clone()
-            .map(|service| service as Arc<dyn ardia_ui::plugins::PluginHost>)
+        let v3 = self.plugins_v3();
+        plugin_route(v3.as_ref()).linked_programs(&plugin)
     }
 
     fn extensions(&self, window_id: &WindowId) -> ExtensionList {
@@ -6798,73 +6873,6 @@ mod tests {
         app.pump();
         assert_eq!(opened_windows(&app), vec![first]);
         assert!(app.first_window_tabs_shown.load(Ordering::Acquire));
-
-        let dir = tempfile::tempdir().unwrap();
-        let data = std::fs::canonicalize(dir.path()).unwrap();
-        let (app, _) = unstarted_app("unit-primary-plugin-hold");
-        app.show_windows_before_tabs();
-        let service = crate::plugins::create(&app, &data, true);
-        service.begin_async_start();
-        *app.plugins.lock() = Some(Arc::clone(&service));
-        let first = open_window(&app, WindowKind::Main, None, Some("https://first.example/"));
-        let focused = open_window(
-            &app,
-            WindowKind::Main,
-            None,
-            Some("ardia://demo-plugin/home"),
-        );
-        assert_eq!(app.focused_window().as_ref(), Some(&focused));
-        let plugin_tab = app
-            .store()
-            .snapshot()
-            .window(focused.as_str())
-            .and_then(|w| w.active_tab().cloned())
-            .unwrap();
-        app.start();
-        assert_eq!(opened_windows(&app), vec![focused]);
-        for _ in 0..3 {
-            app.mark_dirty();
-            app.pump();
-            assert!(opened_windows(&app).is_empty());
-        }
-        assert!(app.engine_tab(&plugin_tab).is_none());
-        assert!(!app.first_window_tabs_shown.load(Ordering::Acquire));
-        service.finish_discovery();
-        let mut later = Vec::new();
-        for _ in 0..3 {
-            app.mark_dirty();
-            app.pump();
-            later.extend(opened_windows(&app));
-        }
-        assert!(app.engine_tab(&plugin_tab).is_some());
-        assert_eq!(later, vec![first]);
-        assert!(app.first_window_tabs_shown.load(Ordering::Acquire));
-
-        let (app, _) = unstarted_app("unit-plugin-defer");
-        let service = crate::plugins::create(&app, &data, true);
-        service.begin_async_start();
-        *app.plugins.lock() = Some(Arc::clone(&service));
-        let window = open_window(
-            &app,
-            WindowKind::Main,
-            None,
-            Some("ardia://demo-plugin/home"),
-        );
-        let plugin_tab = app
-            .store()
-            .snapshot()
-            .window(window.as_str())
-            .and_then(|w| w.active_tab().cloned())
-            .unwrap();
-        app.queue_urls(["https://launch-link.example/".to_owned()]);
-        app.start();
-        app.pump();
-        assert!(app.engine_tab(&plugin_tab).is_none());
-        assert_eq!(app.pending_urls.lock().len(), 1);
-        service.finish_discovery();
-        app.pump();
-        assert!(app.engine_tab(&plugin_tab).is_some());
-        assert!(app.pending_urls.lock().is_empty());
     }
 
     #[test]
@@ -7031,21 +7039,6 @@ mod tests {
         emit_confirm_downloads(&mock, window, 8);
         app.pump();
         assert_eq!(download_questions(&app), [(2, true)]);
-
-        let (app, mock) = plain_app();
-        let dir = tempfile::tempdir().unwrap();
-        let service = crate::plugins::PluginService::new(
-            crate::plugins::PluginFolders::new(dir.path().to_path_buf(), dir.path().join("config")),
-            Arc::new(crate::plugins::CoordinatorEnv::new(app.weak())),
-        );
-        *app.plugins.lock() = Some(service);
-        app.quit_now();
-        assert!(app.is_shutting_down());
-        mock.emit(EngineEvent::QuitCancelled);
-        app.pump();
-        assert!(!app.is_shutting_down() && app.plugin_service().is_some());
-        app.begin_shutdown();
-        assert!(app.plugin_service().is_none());
     }
 
     #[test]

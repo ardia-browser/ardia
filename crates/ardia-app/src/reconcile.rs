@@ -19,6 +19,38 @@ const PROFILE_ATTEMPTS: u32 = 3;
 const WINDOW_ATTEMPTS: u32 = 2;
 const DEFERRED_ACTIVATE_DEADLINE: std::time::Duration =
     ardia_ui::window::switch_hold::SWITCH_ACTIVATE_AFTER;
+const BLOCKED_RESTORE_CHROME_HOSTS: &[&str] = &[
+    "badcastcrash",
+    "checkcrash",
+    "crash",
+    "crashdump",
+    "gpuclean",
+    "gpucrash",
+    "gpuhang",
+    "hang",
+    "inducebrowsercrashforrealz",
+    "inducebrowserdcheckforrealz",
+    "kill",
+    "memory-exhaust",
+    "memory-pressure-critical",
+    "memory-pressure-moderate",
+    "quit",
+    "restart",
+    "shorthang",
+    "webuijserror",
+];
+
+fn engine_restore_url(url: &str) -> String {
+    let target = ardia_state::omnibox::url::to_engine_url(url);
+    let lower = target.to_ascii_lowercase();
+    if let Some(rest) = lower.strip_prefix("chrome://") {
+        let host = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
+        if BLOCKED_RESTORE_CHROME_HOSTS.contains(&host) {
+            return String::new();
+        }
+    }
+    target
+}
 
 #[cfg(test)]
 thread_local! {
@@ -1246,14 +1278,28 @@ impl AppCoordinator {
                 WindowTabs::Waiting
             };
         };
-        let set = self.bridge.lock().window_profiles.get(&window.id) != Some(&window.profile_id);
+        let shown_profile = self.bridge.lock().window_profiles.get(&window.id).cloned();
+        let set = shown_profile.as_ref() != Some(&window.profile_id);
         if set {
             match engine.set_active_profile(engine_window, Some(profile)) {
                 Ok(()) => {
-                    self.bridge
-                        .lock()
+                    let mut bridge = self.bridge.lock();
+                    bridge
                         .window_profiles
                         .insert(window.id.clone(), window.profile_id.clone());
+                    let switched =
+                        shown_profile.is_some() && window.kind != WindowKind::LittleArdia;
+                    match window.active_tab().filter(|_| switched) {
+                        Some(tab) => {
+                            bridge.profile_switch_refocus.insert(
+                                window.id.clone(),
+                                (window.profile_id.clone(), tab.clone()),
+                            );
+                        }
+                        None => {
+                            bridge.profile_switch_refocus.remove(&window.id);
+                        }
+                    }
                 }
                 Err(problem) => {
                     log::warn!("{} couldn't show its profile: {problem}", window.id);
@@ -1316,6 +1362,7 @@ impl AppCoordinator {
                 WindowTabs::Waiting
             };
         self.drop_stale_deferral(&window.id, window.active_tab());
+        let mut profile_page_shown = false;
         if let Some(engine_tab) = active {
             let (current, already_deferred) = {
                 let bridge = self.bridge.lock();
@@ -1328,6 +1375,7 @@ impl AppCoordinator {
                 )
             };
             if current == Some(engine_tab) {
+                profile_page_shown = true;
                 let latest = self.latest_active_tab(&window.id);
                 let mut bridge = self.bridge.lock();
                 bridge.deferred_activate.remove(&window.id);
@@ -1362,7 +1410,7 @@ impl AppCoordinator {
                     );
                 } else {
                     self.bridge.lock().deferred_activate.remove(&window.id);
-                    self.activate_engine_tab(
+                    let shown = self.activate_engine_tab(
                         &window.id,
                         engine,
                         engine_window,
@@ -1371,6 +1419,7 @@ impl AppCoordinator {
                         current,
                         now,
                     );
+                    profile_page_shown = shown;
                 }
             }
         }
@@ -1381,6 +1430,12 @@ impl AppCoordinator {
             .shown
             .insert(window.id.clone(), shown_now.clone())
             .unwrap_or_default();
+        if profile_page_shown
+            && let Some(tab) = window.active_tab()
+            && self.take_profile_switch_refocus(window)
+        {
+            self.ask_to_refocus_page(tab);
+        }
         for (tab, engine_tab) in &live {
             if !before.contains(tab) {
                 let _ = engine.note_shown(*engine_tab, true);
@@ -1435,7 +1490,7 @@ impl AppCoordinator {
         active_tab: Option<&TabId>,
         current: Option<EngineTabId>,
         now: std::time::Instant,
-    ) {
+    ) -> bool {
         self.bridge
             .lock()
             .strip_follow
@@ -1462,10 +1517,12 @@ impl AppCoordinator {
                 if let Some(tab) = active_tab {
                     self.note_front_tab(window_id, tab);
                 }
+                true
             }
             Err(problem) => {
                 ardia_telemetry::counts::count("tab_strip_commands_refused");
-                log::debug!("{window_id} couldn't show its tab: {problem}")
+                log::debug!("{window_id} couldn't show its tab: {problem}");
+                false
             }
         }
     }
@@ -1562,6 +1619,16 @@ impl AppCoordinator {
         }
     }
 
+    fn take_profile_switch_refocus(&self, window: &BrowserWindow) -> bool {
+        self.bridge
+            .lock()
+            .profile_switch_refocus
+            .remove(&window.id)
+            .is_some_and(|(profile, tab)| {
+                profile == window.profile_id && window.active_tab() == Some(&tab)
+            })
+    }
+
     pub(crate) fn flush_deferred_activate(&self, window_id: &WindowId, expected_seq: Option<u64>) {
         if self.is_shutting_down() {
             return;
@@ -1603,7 +1670,7 @@ impl AppCoordinator {
         let Some(engine) = self.engine() else {
             return;
         };
-        self.activate_engine_tab(
+        let shown = self.activate_engine_tab(
             window_id,
             &engine,
             pending.0,
@@ -1612,6 +1679,10 @@ impl AppCoordinator {
             pending.3,
             std::time::Instant::now(),
         );
+        if shown {
+            self.bridge.lock().profile_switch_refocus.remove(window_id);
+            self.ask_to_refocus_page(&pending.2);
+        }
     }
 
     pub(crate) fn forget_engine_profile(&self, engine_profile: EngineProfileId) -> Vec<ProfileId> {
@@ -1771,7 +1842,6 @@ impl AppCoordinator {
         if listed.page.is_asleep()
             || matches!(listed.page.kind, PageKind::Frozen { .. })
             || ardia_ui::InternalPage::of(url).is_some()
-            || self.plugin_page_title(url).is_some()
             || self.is_webkit_page(tab)
             || (self.offers_webkit()
                 && ardia_state::engines::tab_engine(&state, tab.as_str())
@@ -2318,18 +2388,6 @@ impl AppCoordinator {
             }
         }
         let listed = state.tab(tab.as_str())?;
-        let candidate_url = listed
-            .live
-            .navigation
-            .as_deref()
-            .filter(|url| !url.is_empty())
-            .unwrap_or(&listed.url);
-        if self.plugins_discovering()
-            && ardia_ui::InternalPage::of(candidate_url).is_none()
-            && ardia_ui::plugins::overlays::plugin_page_name(candidate_url).is_some()
-        {
-            return None;
-        }
         let profile = self.resolve_profile(&listed.profile_id)?;
         let restore = listed
             .page
@@ -2353,14 +2411,10 @@ impl AppCoordinator {
             .clone()
             .unwrap_or_else(|| listed.url.clone());
         let internal = ardia_ui::InternalPage::of(&url);
-        let plugin_page = self
-            .plugin_page_title(&url)
-            .filter(|_| internal.is_none())
-            .map(|title| (url.clone(), title));
-        let url = if internal.is_some() || plugin_page.is_some() {
+        let url = if internal.is_some() {
             String::new()
         } else {
-            ardia_state::omnibox::url::to_engine_url(&url)
+            engine_restore_url(&url)
         };
         match engine.open_tab(
             engine_window,
@@ -2376,9 +2430,6 @@ impl AppCoordinator {
                 self.tag_for_restore(tab, engine_tab, &listed.profile_id, engine);
                 if let Some(page) = internal {
                     self.show_internal_page(tab, &page);
-                }
-                if let Some((url, title)) = plugin_page {
-                    self.show_plugin_page(tab, &url, title);
                 }
                 Some(engine_tab)
             }
@@ -2498,12 +2549,8 @@ impl AppCoordinator {
         }
         let navigation = listed.live.navigation.clone().filter(|url| !url.is_empty());
         let internal = ardia_ui::InternalPage::of(navigation.as_deref().unwrap_or(&listed.url));
-        let plugin_page = internal
-            .is_none()
-            .then(|| navigation.clone().unwrap_or_else(|| listed.url.clone()))
-            .and_then(|url| self.plugin_page_title(&url).map(|title| (url, title)));
-        let navigation = navigation.filter(|_| internal.is_none() && plugin_page.is_none());
-        if !reopening && saved.is_some() && internal.is_none() && plugin_page.is_none() {
+        let navigation = navigation.filter(|_| internal.is_none());
+        if !reopening && saved.is_some() && internal.is_none() {
             ardia_telemetry::counts::count(if restored.is_some() {
                 crate::saved_history::LAUNCH_HISTORY_RESTORED
             } else {
@@ -2513,8 +2560,10 @@ impl AppCoordinator {
         let engine_tab = match restored {
             Some(engine_tab) => {
                 if let Some(url) = navigation.as_deref() {
-                    let target = ardia_state::omnibox::url::to_engine_url(url);
-                    if let Err(problem) = engine.load_url(engine_tab, &target, true) {
+                    let target = engine_restore_url(url);
+                    if !target.is_empty()
+                        && let Err(problem) = engine.load_url(engine_tab, &target, true)
+                    {
                         log::warn!("{tab} couldn't load {url} after it was restored: {problem}");
                     }
                 }
@@ -2523,11 +2572,11 @@ impl AppCoordinator {
             None => match engine.open_tab(
                 engine_window,
                 OpenTab {
-                    url: match (&internal, &plugin_page) {
-                        (None, None) => ardia_state::omnibox::url::to_engine_url(
-                            &navigation.unwrap_or_else(|| listed.url.clone()),
-                        ),
-                        _ => String::new(),
+                    url: match &internal {
+                        None => {
+                            engine_restore_url(&navigation.unwrap_or_else(|| listed.url.clone()))
+                        }
+                        Some(_) => String::new(),
                     },
                     profile,
                     foreground: false,
@@ -2560,7 +2609,7 @@ impl AppCoordinator {
                 );
             }
             self.tag_for_restore(tab, engine_tab, &listed.profile_id, &engine);
-            if reopening && internal.is_none() && plugin_page.is_none() {
+            if reopening && internal.is_none() {
                 self.bridge
                     .lock()
                     .lifecycle
@@ -2569,9 +2618,6 @@ impl AppCoordinator {
             }
             if let Some(page) = internal.as_ref() {
                 self.show_internal_page(tab, page);
-            }
-            if let Some((url, title)) = plugin_page {
-                self.show_plugin_page(tab, &url, title);
             }
         }
         self.mark_dirty();
@@ -2836,6 +2882,7 @@ impl AppCoordinator {
                 shown.retain(|known| known != tab);
             }
             if let Some(engine_tab) = engine_tab {
+                bridge.resize_acks.forget(engine_tab);
                 bridge
                     .engine_active
                     .retain(|_, active| *active != engine_tab);
@@ -3013,6 +3060,8 @@ impl AppCoordinator {
         bridge.toolbar_snapshots.remove(window);
         bridge.snapshots_pending.remove(window);
         bridge.pin_dialogs.remove(window);
+        bridge.pages_to_refocus.remove(window);
+        bridge.profile_switch_refocus.remove(window);
     }
 }
 
@@ -3369,6 +3418,525 @@ mod little_frame_tests {
     }
 
     #[test]
+    fn a_shown_page_is_refocused_after_its_document_commits_or_its_deferred_switch_lands() {
+        let world = SwitchWorld::new();
+        let take = |world: &SwitchWorld| {
+            ardia_ui::UiHost::take_pages_to_refocus(world.app.as_ref(), &world.window)
+        };
+        world.select(1);
+        let ticket = world.defer(1).expect("deferred");
+        world.app.reconcile();
+        take(&world);
+        world.release(1, ticket);
+        assert_eq!(world.shown(), Some(world.tabs[1].1));
+        assert_eq!(take(&world), vec![world.tabs[1].0.clone()]);
+        assert!(take(&world).is_empty(), "a request is handed over once");
+
+        world.engine.emit(EngineEvent::DocumentCommitted {
+            tab: world.tabs[1].1,
+        });
+        world.app.pump();
+        assert_eq!(take(&world), vec![world.tabs[1].0.clone()]);
+
+        world.engine.emit(EngineEvent::DocumentCommitted {
+            tab: world.tabs[0].1,
+        });
+        world.app.pump();
+        assert!(
+            take(&world).is_empty(),
+            "a tab the window doesn't show never asks for focus"
+        );
+    }
+
+    #[test]
+    fn tab_activated_in_another_profile_leaves_engine_active_on_the_shown_tab() {
+        let world = SwitchWorld::new();
+        let shown = world.tabs[2].clone();
+        assert_eq!(world.shown(), Some(shown.1));
+        let work = world
+            .app
+            .dispatch_action(Action::CreateProfile {
+                name: "Work".into(),
+                color: None,
+                icon: None,
+            })
+            .unwrap()
+            .profile
+            .unwrap();
+        let other = world
+            .app
+            .dispatch_action(Action::NewTab {
+                window: world.window.clone(),
+                tab: ardia_state::actions::NewTab {
+                    url: Some("https://work.example/".into()),
+                    profile: Some(work),
+                    background: true,
+                    ..ardia_state::actions::NewTab::default()
+                },
+            })
+            .unwrap()
+            .tab
+            .unwrap();
+        world.app.pump();
+        let other_engine = world
+            .app
+            .engine_tab(&other)
+            .expect("bound other-profile tab");
+        let default_profile = world
+            .app
+            .store()
+            .snapshot()
+            .window(world.window.as_str())
+            .unwrap()
+            .profile_id
+            .clone();
+
+        world.engine.take_calls();
+        world.engine.emit(EngineEvent::TabActivated {
+            window: world.engine_window,
+            tab: other_engine,
+        });
+        world.app.pump();
+
+        assert_eq!(
+            world.shown(),
+            Some(shown.1),
+            "other-profile strip activation must not overwrite engine_active"
+        );
+        let reactivated = world.engine.take_calls().into_iter().any(|call| {
+            matches!(
+                call,
+                MockCall::Window(_, ardia_engine::WindowCommand::ActivateTab { .. })
+            )
+        });
+        assert!(
+            !reactivated,
+            "other-profile strip activation must not trigger a spurious engine activate_tab"
+        );
+        let state = world.app.store().snapshot();
+        assert_eq!(
+            state
+                .active_tab(world.window.as_str())
+                .map(|t| t.id.clone()),
+            Some(shown.0)
+        );
+        assert_eq!(
+            state.window(world.window.as_str()).unwrap().profile_id,
+            default_profile
+        );
+    }
+
+    #[test]
+    fn tab_activated_in_a_profile_sharing_the_shown_strip_still_tracks_engine_active() {
+        let world = SwitchWorld::new();
+        let shown = world.tabs[2].clone();
+        let default_profile = world
+            .app
+            .store()
+            .snapshot()
+            .window(world.window.as_str())
+            .unwrap()
+            .profile_id
+            .clone();
+        let side = world
+            .app
+            .dispatch_action(Action::CreateProfile {
+                name: "Side".into(),
+                color: None,
+                icon: None,
+            })
+            .unwrap()
+            .profile
+            .unwrap();
+        world
+            .app
+            .dispatch_action(Action::ShareProfileData {
+                profile: side.clone(),
+                with: default_profile.clone(),
+            })
+            .unwrap();
+        let sibling = world
+            .app
+            .dispatch_action(Action::NewTab {
+                window: world.window.clone(),
+                tab: ardia_state::actions::NewTab {
+                    url: Some("https://side.example/".into()),
+                    profile: Some(side),
+                    background: true,
+                    ..ardia_state::actions::NewTab::default()
+                },
+            })
+            .unwrap()
+            .tab
+            .unwrap();
+        world.app.pump();
+        world.app.reconcile();
+        let sibling_engine = world.app.engine_tab(&sibling).expect("bound sibling tab");
+        assert_eq!(world.shown(), Some(shown.1));
+
+        world.engine.take_calls();
+        world.engine.emit(EngineEvent::TabActivated {
+            window: world.engine_window,
+            tab: sibling_engine,
+        });
+        world.app.pump();
+
+        assert_eq!(
+            world.activations(2),
+            1,
+            "a profile sharing the shown profile's data shares its Chromium strip, so the shown tab is put back"
+        );
+        assert_eq!(world.shown(), Some(shown.1));
+        let state = world.app.store().snapshot();
+        assert_eq!(
+            state
+                .active_tab(world.window.as_str())
+                .map(|t| t.id.clone()),
+            Some(shown.0)
+        );
+        assert_eq!(
+            state.window(world.window.as_str()).unwrap().profile_id,
+            default_profile
+        );
+    }
+
+    #[test]
+    fn tab_activated_on_a_peek_in_the_shown_profile_still_tracks_engine_active() {
+        let world = SwitchWorld::new();
+        let shown = world.tabs[2].clone();
+        let peek = world
+            .app
+            .dispatch_action(Action::OpenPeek {
+                window: world.window.clone(),
+                url: "https://peek.example/".into(),
+                source: Some(shown.0.clone()),
+            })
+            .unwrap()
+            .tab
+            .unwrap();
+        world.app.pump();
+        world.app.reconcile();
+        let peek_engine = world.app.engine_tab(&peek).expect("bound peek tab");
+        assert_eq!(world.shown(), Some(shown.1));
+
+        world.engine.take_calls();
+        world.engine.emit(EngineEvent::TabActivated {
+            window: world.engine_window,
+            tab: peek_engine,
+        });
+        world.app.pump();
+
+        assert_eq!(
+            world.activations(2),
+            1,
+            "a same-profile strip activation moves what the engine shows, so the shown tab is put back"
+        );
+        assert_eq!(world.shown(), Some(shown.1));
+        assert_eq!(
+            world
+                .app
+                .store()
+                .snapshot()
+                .active_tab(world.window.as_str())
+                .map(|t| t.id.clone()),
+            Some(shown.0)
+        );
+    }
+
+    #[test]
+    fn switching_profiles_queues_a_refocus_for_the_newly_activated_profiles_page() {
+        let (app, _engine) = coordinator_with_backend(EngineBackend::Mac);
+        let window = app.store().snapshot().window_order[0].clone();
+        let home = app
+            .store()
+            .snapshot()
+            .window(window.as_str())
+            .expect("window")
+            .profile_id
+            .clone();
+        pump_settled(&app);
+        let pending = |app: &AppCoordinator| {
+            app.bridge
+                .lock()
+                .profile_switch_refocus
+                .get(&window)
+                .cloned()
+        };
+        assert!(
+            ardia_ui::UiHost::take_pages_to_refocus(app.as_ref(), &window).is_empty()
+                && pending(&app).is_none(),
+            "a window getting its first profile is not a profile switch"
+        );
+        let work = create_profile(&app, "Work");
+        let home_tab = new_tab(&app, &window, "https://home.example/", Some(home.clone()));
+        pump_settled(&app);
+        switch_profile(&app, &window, &work);
+        let work_tab = new_tab(&app, &window, "https://work.example/", Some(work.clone()));
+        pump_settled(&app);
+        assert_eq!(
+            pending(&app),
+            None,
+            "showing the switched profile's page spends its refocus"
+        );
+        switch_profile(&app, &window, &home);
+        let _ = ardia_ui::UiHost::take_pages_to_refocus(app.as_ref(), &window);
+
+        switch_profile(&app, &window, &work);
+        assert_eq!(
+            ardia_ui::UiHost::take_pages_to_refocus(app.as_ref(), &window),
+            vec![work_tab],
+            "switching profiles queues an engine focus request for the new profile's active page"
+        );
+        assert!(
+            ardia_ui::UiHost::take_pages_to_refocus(app.as_ref(), &window).is_empty(),
+            "the queued refocus request is consumed once"
+        );
+
+        switch_profile(&app, &window, &home);
+        assert_eq!(
+            ardia_ui::UiHost::take_pages_to_refocus(app.as_ref(), &window),
+            vec![home_tab],
+            "switching back queues a refocus for the previous profile's active page"
+        );
+    }
+
+    #[test]
+    fn a_profile_switch_whose_page_wakes_later_refocuses_it_once_the_deferred_activation_lands() {
+        let (app, _engine) = coordinator_with_backend(EngineBackend::Mac);
+        let window = app.store().snapshot().window_order[0].clone();
+        let home = app
+            .store()
+            .snapshot()
+            .window(window.as_str())
+            .expect("window")
+            .profile_id
+            .clone();
+        let work = create_profile(&app, "Work");
+        let home_tab = new_tab(&app, &window, "https://home.example/", Some(home.clone()));
+        pump_settled(&app);
+        switch_profile(&app, &window, &work);
+        let work_tab = new_tab(&app, &window, "https://work.example/", Some(work.clone()));
+        pump_settled(&app);
+        switch_profile(&app, &window, &home);
+        let take = |app: &AppCoordinator| ardia_ui::UiHost::take_pages_to_refocus(app, &window);
+        let pending = |app: &AppCoordinator| {
+            app.bridge
+                .lock()
+                .profile_switch_refocus
+                .get(&window)
+                .cloned()
+        };
+        let shown = |app: &AppCoordinator| app.bridge.lock().engine_active.get(&window).copied();
+        let _ = take(&app);
+        assert_eq!(shown(&app), app.engine_tab(&home_tab));
+        WAKES_SWITCHES_WITHOUT_A_WINDOW.with(|wakes| wakes.set(true));
+
+        app.dispatch_action(Action::SwitchProfile {
+            window: window.clone(),
+            profile: work.clone(),
+        })
+        .unwrap();
+        app.reconcile();
+        let (waiting, ticket) = app
+            .bridge
+            .lock()
+            .deferred_activate
+            .get(&window)
+            .map(|(_, _, tab, generation)| (tab.clone(), *generation))
+            .expect("the switched profile's page waits to wake before it shows");
+        assert_eq!(waiting, work_tab);
+        assert_eq!(shown(&app), app.engine_tab(&home_tab));
+        assert_eq!(
+            pending(&app),
+            Some((work, work_tab.clone())),
+            "the switch keeps its refocus while its page waits to wake"
+        );
+        assert!(
+            take(&app).is_empty(),
+            "nothing asks for focus before the switched profile's page shows"
+        );
+        app.reconcile();
+        assert!(take(&app).is_empty());
+
+        app.release_tab_switch(&window, &work_tab, ticket);
+        assert_eq!(shown(&app), app.engine_tab(&work_tab));
+        assert_eq!(
+            take(&app),
+            vec![work_tab],
+            "the deferred activation asks to refocus the switched profile's page"
+        );
+        assert_eq!(
+            pending(&app),
+            None,
+            "the deferred activation spends the switch's refocus"
+        );
+        pump_settled(&app);
+        app.reconcile();
+        assert!(
+            take(&app).is_empty(),
+            "reconcile never asks again for a switch the deferred activation already refocused"
+        );
+    }
+
+    #[test]
+    fn a_switch_whose_page_never_shows_leaves_no_refocus_for_a_later_tab() {
+        let (app, _engine) = coordinator_with_backend(EngineBackend::Mac);
+        let window = app.store().snapshot().window_order[0].clone();
+        let home = app
+            .store()
+            .snapshot()
+            .window(window.as_str())
+            .expect("window")
+            .profile_id
+            .clone();
+        let work = create_profile(&app, "Work");
+        new_tab(&app, &window, "https://home.example/", Some(home.clone()));
+        pump_settled(&app);
+        switch_profile(&app, &window, &work);
+        let work_tab = new_tab(&app, &window, "https://work.example/", Some(work.clone()));
+        pump_settled(&app);
+        let restoring = app
+            .store()
+            .dispatch(Action::NewTab {
+                window: window.clone(),
+                tab: ardia_state::actions::NewTab {
+                    url: Some("https://restoring.example/".into()),
+                    ..Default::default()
+                },
+            })
+            .unwrap()
+            .tab
+            .unwrap();
+        app.bridge
+            .lock()
+            .pending_restores
+            .insert(restoring.clone(), 1);
+        app.store()
+            .dispatch(Action::ActivateTab {
+                tab: restoring.clone(),
+            })
+            .unwrap();
+        app.reconcile();
+        assert_eq!(app.engine_tab(&restoring), None);
+        app.store()
+            .dispatch(Action::SwitchProfile {
+                window: window.clone(),
+                profile: home,
+            })
+            .unwrap();
+        app.reconcile();
+        let take = |app: &AppCoordinator| ardia_ui::UiHost::take_pages_to_refocus(app, &window);
+        let _ = take(&app);
+
+        app.store()
+            .dispatch(Action::SwitchProfile {
+                window: window.clone(),
+                profile: work.clone(),
+            })
+            .unwrap();
+        app.reconcile();
+        assert_eq!(
+            app.bridge
+                .lock()
+                .profile_switch_refocus
+                .get(&window)
+                .cloned(),
+            Some((work, restoring)),
+            "the switch waits for the page it switched to"
+        );
+        assert!(take(&app).is_empty());
+
+        app.store()
+            .dispatch(Action::ActivateTab {
+                tab: work_tab.clone(),
+            })
+            .unwrap();
+        app.reconcile();
+        let shown = app.bridge.lock().engine_active.get(&window).copied();
+        assert_eq!(shown, app.engine_tab(&work_tab));
+        assert!(
+            take(&app).is_empty(),
+            "a tab activated after the switch never spends the switch's refocus"
+        );
+        assert!(
+            !app.bridge
+                .lock()
+                .profile_switch_refocus
+                .contains_key(&window),
+            "a refocus for a page that never showed is dropped once another page shows"
+        );
+    }
+
+    #[test]
+    fn refocus_requests_go_with_an_engine_closed_window_and_never_queue_for_little_ardia() {
+        let world = SwitchWorld::new();
+        world.engine.emit(EngineEvent::DocumentCommitted {
+            tab: world.tabs[2].1,
+        });
+        world.app.pump();
+        assert!(
+            world
+                .app
+                .bridge
+                .lock()
+                .pages_to_refocus
+                .contains_key(&world.window),
+            "the shown page's commit is queued"
+        );
+        world.engine.emit(EngineEvent::WindowClosed {
+            window: world.engine_window,
+        });
+        world.app.pump();
+        assert!(
+            !world
+                .app
+                .bridge
+                .lock()
+                .pages_to_refocus
+                .contains_key(&world.window),
+            "a window the engine closed leaves nothing queued"
+        );
+
+        let world = SwitchWorld::new();
+        let little = world
+            .app
+            .dispatch_action(Action::OpenWindow {
+                kind: WindowKind::LittleArdia,
+                profile: None,
+                url: Some("https://little.test/".into()),
+                frame: None,
+            })
+            .unwrap()
+            .window
+            .expect("Little Ardia");
+        world.app.pump();
+        let page = world
+            .app
+            .store()
+            .snapshot()
+            .window(little.as_str())
+            .and_then(|window| window.active_tab())
+            .cloned()
+            .expect("Little Ardia's page");
+        world
+            .app
+            .bridge
+            .lock()
+            .shown
+            .insert(little.clone(), vec![page.clone()]);
+        world.app.ask_to_refocus_page(&page);
+        assert!(
+            !world
+                .app
+                .bridge
+                .lock()
+                .pages_to_refocus
+                .contains_key(&little),
+            "Little Ardia never takes the queue, so nothing is left in it"
+        );
+    }
+
+    #[test]
     fn deferred_tab_switch_tickets_releases_and_echoes() {
         let world = SwitchWorld::new();
         assert_eq!(world.shown(), Some(world.tabs[2].1));
@@ -3539,6 +4107,44 @@ mod little_frame_tests {
 
     #[test]
     fn shared_profile_shortcuts_private_replies_download_settings_and_tab_binding() {
+        use crate::plugins::v3::env::{CoordinatorV3Env, V3Env};
+
+        let (shared, mock) = coordinator_with_mock();
+        let loaded = shared.store().snapshot().profile_order[0].clone();
+        let alias = create_profile(&shared, "Unloaded alias");
+        share_profile(&shared, &alias, &loaded);
+        let mut state = (*shared.store().snapshot()).clone();
+        state.profile_order = vec![alias.clone(), loaded.clone()].into();
+        let folder = canonical_profile_folder(&state, &loaded);
+        shared.store().replace_settled(state);
+        assert!(shared.engine_profile(&alias).is_none());
+        let directory = shared.service_profile_dir(&loaded).unwrap();
+        mock.set_service_handler("ac_extensions_list", |directory, _| {
+            Ok(serde_json::json!({"directory": directory}))
+        });
+        let env = CoordinatorV3Env::new(Arc::downgrade(&shared));
+        for expected in [
+            Ok(serde_json::json!({"directory": directory})),
+            Err("the extension's profile is no longer loaded".into()),
+        ] {
+            let (send, receive) = std::sync::mpsc::channel();
+            env.engine_call(
+                &folder,
+                "ac_extensions_list",
+                serde_json::json!({}),
+                Box::new(move |reply| send.send(reply).unwrap()),
+            );
+            shared.pump();
+            assert_eq!(
+                receive
+                    .recv_timeout(std::time::Duration::from_secs(5))
+                    .unwrap(),
+                expected
+            );
+            shared.forget_profile_binding(&loaded);
+            shared.forget_profile_binding(&alias);
+        }
+
         let (app, engine) = coordinator_with_mock();
         let default = app.store().snapshot().profile_order[0].clone();
         let work = create_profile(&app, "Work");
@@ -5787,5 +6393,30 @@ mod tests {
         assert!(!world.app.bridge.lock().hard_reload_on_bind.contains(&tab));
         world.pump();
         assert_eq!(hard_reload_count(&world, opening), 1);
+    }
+
+    #[test]
+    fn engine_restore_url_blocks_destructive_chrome_commands_but_keeps_pages() {
+        for blocked in [
+            "ardia://restart",
+            "ARDIA://Restart/now",
+            "chrome://restart",
+            "about:restart",
+            "ardia://quit",
+            "ardia://crash",
+            "chrome://kill",
+            "chrome://inducebrowsercrashforrealz",
+        ] {
+            assert_eq!(engine_restore_url(blocked), "", "{blocked}");
+        }
+        assert_eq!(engine_restore_url("ardia://flags"), "chrome://flags");
+        assert_eq!(
+            engine_restore_url("chrome://extensions"),
+            "chrome://extensions"
+        );
+        assert_eq!(
+            engine_restore_url("https://example.com"),
+            "https://example.com"
+        );
     }
 }

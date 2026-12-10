@@ -53,7 +53,7 @@ export const pageReportsDrawn = () => reportsDrawn;
 export const pageReportsHosted = () => reportsHosted;
 
 export const PageView = forwardRef<PageViewHandle, PageViewProps>(function PageView(props, ref) {
-  const { onPageState, onPageTone, onPageError, onPageDrawn, onPageHosted, onSavedStateNeeded, waitForSavedState, onPageCoverHidden, onSwipedPastHistory, coverNativeId, toneInsets, toneSamplingPaused, bottomInsetTransitionMs, summaryBottomInset, floatingBottomRoom, summaryLook, obscuredInsets, fittedBottomInset, obscuredColors, surfaceColor, ...rest } = props;
+  const { onPageState, onPageTone, onPageError, onPageDrawn, onPageHosted, onSavedStateNeeded, waitForSavedState, onPageCoverHidden, onSwipedPastHistory, onSystemBackStripYielded, coverNativeId, toneInsets, toneSamplingPaused, bottomInsetTransitionMs, summaryBottomInset, floatingBottomRoom, summaryLook, obscuredInsets, fittedBottomInset, obscuredColors, surfaceColor, ...rest } = props;
   const native = useRef<NativeHandle>(null);
   useImperativeHandle(
     ref,
@@ -80,6 +80,8 @@ export const PageView = forwardRef<PageViewHandle, PageViewProps>(function PageV
       onSavedStateNeeded?.(nativeEvent.pageId);
     } else if (nativeEvent.name === "coverHidden") {
       onPageCoverHidden?.(nativeEvent.reason, nativeEvent.found, typeof nativeEvent.cover === "string" ? nativeEvent.cover : undefined, typeof nativeEvent.document === "number" ? nativeEvent.document : undefined);
+    } else if (nativeEvent.name === "systemBackStripYielded") {
+      onSystemBackStripYielded?.();
     } else if (nativeEvent.name === "swipedPastHistory") {
       onSwipedPastHistory?.(nativeEvent.direction);
     } else {

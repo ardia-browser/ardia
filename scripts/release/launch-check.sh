@@ -40,7 +40,7 @@ console.log(`pid ${instance.pid} port ${instance.port} data ${instance.data} log
 check_port="$(sed -n 's/^pid [0-9]* port \([0-9]*\) .*/\1/p' <<<"$launched")"
 features_out="${LAUNCH_CHECK_OUT:-${RUNNER_TEMP:-$check_data}/packaged-features-$arch}"
 features_ok=0
-if node "$root/scripts/verify-packaged-features.mjs" --attach-socket "$check_data/ArdiaControl.sock" --cdp-port "$check_port" --platform macos --app "$app" --out "$features_out" --timeout-seconds 90; then features_ok=1; fi
+if node "$root/scripts/verify-packaged-features.mjs" --attach-socket "$check_data/ArdiaControl.sock" --approve-self --cdp-port "$check_port" --platform macos --app "$app" --out "$features_out" --timeout-seconds 90; then features_ok=1; fi
 sleep 5
 node --input-type=module -e '
 import { pathToFileURL } from "node:url";

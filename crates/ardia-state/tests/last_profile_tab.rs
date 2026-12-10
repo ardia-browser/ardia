@@ -3,7 +3,6 @@ mod common;
 use ardia_state::actions::{Action, NewTab, PageUpdate};
 use ardia_state::ids::{ProfileId, TabId, WindowId};
 use ardia_state::model::TabPin;
-use ardia_state::settings::SettingsPatch;
 use ardia_state::windows::WindowKind;
 use common::{World, check_invariants};
 
@@ -479,10 +478,6 @@ fn a_running_top_app_in_another_profile_keeps_the_window_open() {
     let mut w = World::new();
     let win = w.open();
     let personal = w.default_profile();
-    w.act(Action::UpdateSettings {
-        patch: SettingsPatch::new().set("keepTopAppsRunning", true),
-        from_sync: false,
-    });
     let app = w.open_tab(&win, "https://app.test/");
     w.act(Action::PinTabs {
         tabs: vec![app.clone()],
@@ -626,10 +621,6 @@ fn reopening_a_closed_pin_of_a_stacked_profile_keeps_the_rest_of_the_stack() {
 fn cmd_w_closes_a_window_whose_profiles_hold_only_running_top_apps() {
     let mut w = World::new();
     let win = w.open();
-    w.act(Action::UpdateSettings {
-        patch: SettingsPatch::new().set("keepTopAppsRunning", true),
-        from_sync: false,
-    });
     let work = profile(&mut w, "Work");
     for (index, profile) in [None, Some(work)].into_iter().enumerate() {
         if let Some(profile) = profile {

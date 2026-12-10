@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ActivityIndicator, BackHandler, StyleSheet, Text, View, type ViewInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { cameraErrorAccess, makeScanJudge, openCameraSettings, prepareCamera, type CameraAccess } from "../../state/sync/scan";
@@ -23,10 +23,15 @@ export function SyncScan({ onScan, onEnterWords, onCancel, inline = false, retur
   const done = useRef(false);
   const [leaving, setLeaving] = useState(false);
   const leave = (then: () => void) => {
-    if (leaving) return;
+    if (done.current) return;
+    done.current = true;
     setLeaving(true);
     setTimeout(then, scanMotion.cameraStopMs);
   };
+  useLayoutEffect(() => {
+    done.current = false;
+    return () => { done.current = true; };
+  }, []);
   useEffect(() => {
     void prepareCamera().then(setAccess);
   }, []);
@@ -41,10 +46,9 @@ export function SyncScan({ onScan, onEnterWords, onCancel, inline = false, retur
     if (done.current) return;
     const verdict = judge(text);
     if (verdict.kind === "accept") {
-      done.current = true;
-      haptic("detent");
       const phrase = verdict.phrase;
       leave(() => onScan(phrase));
+      haptic("detent");
     } else if (verdict.kind === "reject") {
       haptic("error");
       setRejected(true);

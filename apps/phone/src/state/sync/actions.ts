@@ -223,11 +223,11 @@ export async function sendTab(tab: BrowserTab, device: SyncedDevice) {
   try {
     const countUsage = usageCountingWindow();
     const sendKey = createSendKey();
+    const toastKey = `send-tab:${sendKey}`;
     sent = await settled(() => sync.send({ url: tab.url, title: tab.title, deviceId: device.id, profileSyncId, fromPrivateTab: tab.isPrivate, key: sendKey }), false);
     const afterEnqueue = (await settled(() => sync.status(), null)) ?? syncData().status;
     if (sent) {
       if (!tab.isPrivate) countUsage("tabs_sent");
-      const toastKey = `send-tab:${sendKey}`;
       const detail = sentDetail(webHost(tab.url), tab.isPrivate);
       if (afterEnqueue.isDemo) {
         showToast({ key: toastKey, stage: "sent", title: sentToast(device.name), detail, icon: "sent" });
@@ -252,7 +252,7 @@ export async function sendTab(tab: BrowserTab, device: SyncedDevice) {
           }
         });
       }
-    } else showToast({ title: couldNotSendToast(device.name), detail: couldNotSendDetail(afterEnqueue.phase), icon: "warning", outcome: "error" });
+    } else showToast({ key: toastKey, title: couldNotSendToast(device.name), detail: couldNotSendDetail(afterEnqueue.phase), icon: "warning", outcome: "error" });
   } finally {
     sendDedupe.finish(key, sent, Date.now());
   }

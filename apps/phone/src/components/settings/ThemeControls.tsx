@@ -1,7 +1,7 @@
 import { useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
-import { runOnJS } from "react-native-reanimated";
+import { runOnJS, useSharedValue } from "react-native-reanimated";
 import { haptic } from "../../state/app/haptics";
 import Svg, { Circle, Defs, Path, RadialGradient, Stop } from "react-native-svg";
 import { colorHex, stopLightness, withStopAt, withStopLightness, type ProfileTheme } from "@ardia/core/src/theme.ts";
@@ -243,16 +243,18 @@ export function ThemeSlider({
 
 export function DirectionDial({ angle, onChange, onCancel, blocks }: { angle: number; onChange: (angle: number, settle: boolean) => void } & Cancels & Blocks) {
   const theme = useTheme();
-  const latest = useRef({ angle, onChange, onCancel });
-  latest.current = { angle, onChange, onCancel };
-  const caughtNotch = useRef<number | null>(null);
+  const latest = useRef({ onChange, onCancel });
+  latest.current = { onChange, onCancel };
+  const caughtNotch = useSharedValue<number | null>(null);
   const pan = useMemo(() => {
-    const report = (x: number, y: number, settle: boolean) => {
+    const report = (next: number, settle: boolean) => latest.current.onChange(next, settle);
+    const move = (x: number, y: number, settle: boolean) => {
+      "worklet";
       const next = dialAngle(x - L.dial / 2, y - L.dial / 2, L.dialSnap, L.dialNotch);
       const notch = next % L.dialNotch === 0 ? next : null;
-      if (notch !== null && notch !== caughtNotch.current) haptic("detent");
-      caughtNotch.current = notch;
-      latest.current.onChange(next, settle);
+      if (notch !== null && notch !== caughtNotch.value) haptic("detent");
+      caughtNotch.value = notch;
+      runOnJS(report)(next, settle);
     };
     const cancel = (success: boolean) => {
       if (!success) latest.current.onCancel();
@@ -261,19 +263,19 @@ export function DirectionDial({ angle, onChange, onCancel, blocks }: { angle: nu
       .withTestId("themeDial")
       .minDistance(0)
       .onBegin((e) => {
-        runOnJS(report)(e.x, e.y, false);
+        move(e.x, e.y, false);
       })
       .onUpdate((e) => {
-        runOnJS(report)(e.x, e.y, false);
+        move(e.x, e.y, false);
       })
       .onEnd((e, success) => {
-        if (success) runOnJS(report)(e.x, e.y, true);
+        if (success) move(e.x, e.y, true);
       })
       .onFinalize((_e, success) => {
         runOnJS(cancel)(success);
       });
     return blocks ? gesture.blocksExternalGesture(blocks) : gesture;
-  }, [blocks]);
+  }, [blocks, caughtNotch]);
   const step = (by: number) => onChange((Math.round(angle / L.dialNotch) + by) * L.dialNotch, true);
   return (
     <GestureDetector gesture={pan}>

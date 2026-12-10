@@ -197,8 +197,15 @@ export async function clearBrowsingData(choice: ClearChoice, range: ClearRange) 
     await settled(() => pages.forgetNightShadeVerdicts(since), undefined);
   }
   const kinds = websiteDataKinds(choice);
-  if (kinds.length) await settled(() => pages.clearWebsiteData(kinds, clearSince(range, Date.now())), undefined);
+  const cleared = !kinds.length || await settled(async () => {
+    await pages.clearWebsiteData(kinds, clearSince(range, Date.now()));
+    return true;
+  }, false);
   if (choice.archive && range === "allTime") clearArchivedTabs();
+  if (!cleared) {
+    showToast({ title: "Could Not Clear Website Data", icon: "warning", outcome: "error" });
+    return;
+  }
   haptic("success");
   showToast({ title: CLEARED_TOAST, detail: clearedDetail(choice, range, clearsByTime()), icon: "checkmark" });
 }

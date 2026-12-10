@@ -61,6 +61,7 @@ function loadActions({ os, sharesWithPrint }: { os: "ios" | "android"; sharesWit
     "@ardia/core/src/cleanUrl.ts": { cleanUrl: (u: string) => u, cleanLinkTitle: (t: string, u: string) => t || u },
     "../../platform/blocking": { blocking: { isEnabledForSite: async () => true, setEnabledForSite: async () => undefined } },
     "../media/store": { returnToMediaTab: () => undefined, startMediaSettings: () => undefined, takeMediaEvent: () => undefined, webVideoCount: () => 0 },
+    "../app/haptics": { haptic: () => undefined },
     "../../platform/downloads": { downloads: {} },
     "../../platform/pages": {
       pages: {
@@ -79,7 +80,6 @@ function loadActions({ os, sharesWithPrint }: { os: "ios" | "android"; sharesWit
       copyLink: async () => undefined,
       openExternal: async () => true,
       preferredLanguage: () => "en",
-      pressHaptic: () => undefined,
       shareLink: async (url: string, title: string) => {
         shareLinkCalls.push({ url, title });
       },
@@ -87,7 +87,6 @@ function loadActions({ os, sharesWithPrint }: { os: "ios" | "android"; sharesWit
         sharePageCalls.push({ pageId, url, title });
         return null;
       },
-      successHaptic: () => undefined,
       syncOffered: () => false,
     },
     "../browse/store": {

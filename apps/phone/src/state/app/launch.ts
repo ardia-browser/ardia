@@ -1,7 +1,7 @@
-import type { InterfaceStyleChoice, SchemeChoice } from "../../lib/appearance";
+import type { BarTint, InterfaceStyleChoice, SchemeChoice } from "../../lib/appearance";
 import { deckSteps, LAUNCH_TIMING, TRUSTED_SITES_SAMPLE, type DeckStep, type LaunchArguments } from "../../lib/launchArguments";
 import { neighbourAt } from "../../lib/pagerPhysics";
-import { demoTheme } from "../../lib/themeEditor";
+import { demoTheme, solidTheme } from "../../lib/themeEditor";
 import { sendDeckCommand } from "../browse/deckCommands";
 import { captureSnapshot, newTab, newTabFromPlus, openArchive, openPage, openSpaces, openTab, showDeck, swipeOrder, switchToNeighbour, useBrowse } from "../browse/store";
 import { openLibrary } from "../library/store";
@@ -26,6 +26,8 @@ import { demoNowPlaying, DEMO_PRIVATE_URLS, launchSheetClosesSearch, manyTabTitl
 import { takeMediaEvent } from "../media/store";
 
 
+const SOLID_SPACE = /^#[0-9a-f]{6}$/;
+
 const DEMO_WARM_BATCH = 3;
 const STALL_GAP_MS = 50;
 
@@ -39,9 +41,14 @@ export function applyLaunchSettings() {
   if (args.collapseBar) setPreference("collapsesBottomBar", true);
   const color = args.color?.toLowerCase() ?? null;
   if (color === "custom" && !currentPreferences().customTheme) setPreference("customTheme", demoTheme());
+  if (color && SOLID_SPACE.test(color)) {
+    setPreference("customTheme", solidTheme(color));
+    setPreference("colorChoice", "custom");
+  }
   if (color && acceptsPreference("colorChoice", color)) setPreference("colorChoice", color as ColorChoice);
   if (args.interfaceStyle && acceptsPreference("interfaceStyle", args.interfaceStyle)) setPreference("interfaceStyle", args.interfaceStyle as InterfaceStyleChoice);
-  if (args.tintNewTabButton && acceptsPreference("tintsNewTabButton", args.tintNewTabButton)) setPreference("tintsNewTabButton", args.tintNewTabButton === "true");
+  if (args.barTint && acceptsPreference("barTint", args.barTint)) setPreference("barTint", args.barTint as BarTint);
+  if (args.tintNewTabMenu && acceptsPreference("tintsNewTabMenu", args.tintNewTabMenu)) setPreference("tintsNewTabMenu", args.tintNewTabMenu === "true");
   if (args.colorScheme && acceptsPreference("schemeChoice", args.colorScheme)) setPreference("schemeChoice", args.colorScheme as SchemeChoice);
   if (args.glassClarity && acceptsPreference("glassClarity", args.glassClarity)) setPreference("glassClarity", clampGlassClarity(Number(args.glassClarity)));
 }

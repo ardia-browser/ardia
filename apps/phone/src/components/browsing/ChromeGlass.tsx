@@ -5,6 +5,7 @@ import { lookGlassTint } from "../../lib/profileLook";
 import { usePreferences } from "../../state/settings/store";
 import { SystemGlass, systemGlassIsNative } from "../../platform/systemGlass";
 import { barGlassDarkOverride, barGlassTint, inkOnGlass } from "./barGlassRules";
+import { useBarTint, useBarTintScope } from "./barTint";
 import { carriedFadeMs, carriedFadesTogether, carriedTravel, chromeUsesSystemGlass, systemGlassRadius } from "./chromeGlassRules";
 import { ChromeSurface, SurfaceInkProvider, useDesign, useProfileLook, useTheme } from "../ui";
 import { nativePlateShown, plateLatchAfter, plateLatchAfterFade } from "../ui/fadePlate";
@@ -31,8 +32,11 @@ export function ChromeGlass({ tint, nativeID, followsPage = false, ...props }: C
   const [plateLatched, setPlateLatched] = useState(props.shown !== false);
   const plateLatchedNow = plateLatchAfter(plateLatched, props.shown);
   if (plateLatchedNow !== plateLatched) setPlateLatched(plateLatchedNow);
-  if (!native) return <ChromeSurface {...props} glassTint={tint} />;
   const incognito = props.incognito ?? false;
+  const scope = useBarTintScope();
+  const side = useBarTint("side", incognito, native ? undefined : props.dark);
+  const glassTint = scope !== null && tint === undefined ? side.glass : tint;
+  if (!native) return <ChromeSurface {...props} glassTint={glassTint} />;
   const lockedDark = barGlassDarkOverride(incognito, followsPage && barMatchesPage, props.dark, theme.dark);
   const carries = props.carriesContent === true && props.shown !== undefined;
   const fadesTogether = carriedFadesTogether(props.carriesContent === true, props.shown, reduced, props.fadesWithReduceMotion ?? false);
@@ -50,7 +54,7 @@ export function ChromeGlass({ tint, nativeID, followsPage = false, ...props }: C
       interactive={props.interactive ?? true}
       incognito={incognito}
       dark={lockedDark}
-      tint={barGlassTint(incognito, tint, lookGlassTint(look))}
+      tint={barGlassTint(incognito, glassTint, lookGlassTint(look))}
       radius={systemGlassRadius(props.shape, props.cornerRadius)}
       shown={fadesTogether ? nativePlateShown(props.shown, plateLatchedNow) : (props.shown ?? true)}
       shownMs={fadesTogether ? 0 : (props.shownMs ?? 0)}

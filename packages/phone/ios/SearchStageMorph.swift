@@ -30,7 +30,8 @@ extension SearchStageView {
   func resolveAnchor() -> StageAnchor? {
     guard let id = anchorNativeId, let root = window, let view = Self.find(nativeId: id, in: root), view.window != nil else { return nil }
     let frame = view.convert(view.bounds, to: nil)
-    guard !frame.isEmpty else { return nil }
+    let visibleBounds = bounds.isEmpty ? root.bounds : convert(bounds, to: nil)
+    guard stageAnchorIsOnscreen(frame, in: visibleBounds) else { return nil }
     return StageAnchor(id: id, frame: frame, style: view.traitCollection.userInterfaceStyle)
   }
 
@@ -39,6 +40,10 @@ extension SearchStageView {
     guard let root = window else { return "noWindow" }
     guard let view = Self.find(nativeId: id, in: root) else { return "anchorNotFound" }
     guard view.window != nil else { return "anchorOffWindow" }
+    let frame = view.convert(view.bounds, to: nil)
+    guard !frame.isEmpty else { return "anchorEmpty" }
+    let visibleBounds = bounds.isEmpty ? root.bounds : convert(bounds, to: nil)
+    if !stageAnchorIsOnscreen(frame, in: visibleBounds) { return "anchorOffscreen" }
     return "anchorEmpty"
   }
 
@@ -222,7 +227,7 @@ final class StageMorph {
   }
 
   @discardableResult
-  func fly(to target: CGRect, style: UIUserInterfaceStyle, tint: UIColor? = nil, carrying face: StageFace?, timing: UITimingCurveProvider, duration: TimeInterval, direct: Bool = false) -> TimeInterval {
+  func fly(to target: CGRect, style: UIUserInterfaceStyle, tint: UIColor? = nil, interactive: Bool = false, carrying face: StageFace?, timing: UITimingCurveProvider, duration: TimeInterval, direct: Bool = false) -> TimeInterval {
     guard !hasFlown else { return 0 }
     hasFlown = true
     destination = target
@@ -238,7 +243,7 @@ final class StageMorph {
       travel.addAnimations { [view] in
         view.shape(to: target, radius: landed)
         view.settle(style: style)
-        view.tintGlass(tint)
+        view.tintGlass(tint, interactive: interactive)
       }
       travel.startAnimation()
       flight = travel
@@ -253,7 +258,7 @@ final class StageMorph {
     travel.addAnimations { [view] in
       view.shape(to: dropped, radius: radius)
       view.settle(style: style)
-      view.tintGlass(tint)
+      view.tintGlass(tint, interactive: interactive)
     }
     let fold = UIViewPropertyAnimator(duration: Motion.stageFold.settlingDuration, timingParameters: Motion.stageFold.stageTimingParameters)
     let landed = corners.anchor(height: target.height)
@@ -331,6 +336,13 @@ final class StageMorph {
 }
 
 final class StageMorphView: UIView {
+  static let incognitoGlassTint = UIColor(
+    red: SystemGlassRules.incognitoFallbackTintRed,
+    green: SystemGlassRules.incognitoFallbackTintGreen,
+    blue: SystemGlassRules.incognitoFallbackTintBlue,
+    alpha: SystemGlassRules.incognitoFallbackTintAlpha
+  )
+
   fileprivate let tint = UIView()
   fileprivate let contents = UIView()
   fileprivate let faceSlot = UIView()
@@ -354,7 +366,9 @@ final class StageMorphView: UIView {
       surface = glass
       classicFill = nil
     case .systemGlass:
-      let glass = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
+      let effect = UIGlassEffect(style: .regular)
+      if look.panelStyle == .dark { effect.tintColor = Self.incognitoGlassTint }
+      let glass = UIVisualEffectView(effect: effect)
       glass.overrideUserInterfaceStyle = look.panelStyle
       surface = glass
       classicFill = nil
@@ -424,14 +438,15 @@ final class StageMorphView: UIView {
 
   func hideFace() { faceSlot.alpha = 0 }
 
-  func tintGlass(_ color: UIColor?) {
+  func tintGlass(_ color: UIColor?, interactive: Bool = false) {
     if let glass = surface as? LiquidGlassSurface {
       glass.tint = color
       return
     }
-    guard let glass = surface as? UIVisualEffectView, let shown = glass.effect as? UIGlassEffect, shown.tintColor != color else { return }
+    guard let glass = surface as? UIVisualEffectView, let shown = glass.effect as? UIGlassEffect, shown.tintColor != color || shown.isInteractive != interactive else { return }
     let effect = UIGlassEffect(style: .regular)
     effect.tintColor = color
+    effect.isInteractive = interactive
     glass.effect = effect
   }
 

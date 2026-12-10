@@ -36,7 +36,7 @@ import { capsule, chromeInk, chromeLayout, nativeClassicChrome, overlayInk, shad
 import { useReduceMotion } from "./contrast";
 import { useDesign } from "./design";
 import { SurfaceInkProvider, surfaceInkFor } from "./surfaceInk";
-import { backdropIsDark, plateFace, plateIsDark, readableVeil } from "../../lib/readableInk";
+import { backdropIsDark, compositeOver, inkChannels, plateFace, plateIsDark, readableSolidFill, readableVeil } from "../../lib/readableInk";
 import { SystemGlass, systemGlassIsNative } from "../../platform/systemGlass";
 import { usePreferences } from "../../state/settings/store";
 import { barUsesSystemGlass, INCOGNITO_GLASS_TINT } from "../browsing/barGlassRules";
@@ -324,6 +324,13 @@ export function ChromeFrost({ solidFill, ...props }: Omit<FrostProps, "solid"> &
 
 export const usesGlass = () => glassIsNative();
 
+export function solidChromeFill(baseFill: string, glassTint: string | null | undefined, dark: boolean, tinted: boolean, incognito: boolean): string {
+  if (tinted || incognito || !glassTint) return baseFill;
+  const channels = inkChannels(glassTint);
+  if (!channels.every(Number.isFinite) || channels[3] <= 0) return baseFill;
+  return readableSolidFill(compositeOver(glassTint, baseFill), dark);
+}
+
 export function ChromeSurface({
   shape,
   cornerRadius,
@@ -424,6 +431,8 @@ export function ChromeSurface({
     );
   }
   const ink = asked ? chromeInk.dark : chromeInk.light;
+  const baseFill = tinted ? theme.canvas : ink.surface;
+  const backgroundColor = solidChromeFill(baseFill, glassTint, asked, tinted, incognito);
   const solidShade = tinted ? backdropIsDark([theme.canvas]) : asked;
   return (
     <View
@@ -432,7 +441,7 @@ export function ChromeSurface({
         style,
         {
           borderRadius: cornerRadius,
-          backgroundColor: tinted ? theme.canvas : ink.surface,
+          backgroundColor,
           borderWidth: chromeLayout.edge,
           borderColor: ink.edge,
           boxShadow: barShadow && shown !== false ? shadowCss("control", asked) : undefined,

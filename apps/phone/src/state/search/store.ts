@@ -21,7 +21,7 @@ export type SearchOrigin = "home" | "start" | "page";
 
 export type SearchEnding = "submitted" | "cancelled";
 
-export type SearchFrom = "address" | "plus";
+export type SearchFrom = "address" | "plus" | "startPlus" | "deckPlus";
 
 export type TrayArrival = "rises" | "atRest" | "dockedMenu";
 

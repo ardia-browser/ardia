@@ -32,6 +32,7 @@ final class StageLead: UIView {
   let wordsText: String?
   private let wordsSize: CGFloat
   private let start: CGRect
+  private let landedTint: UIColor?
   private var growth: UIViewPropertyAnimator?
   private var aim: UIViewPropertyAnimator?
   private var restFade: UIViewPropertyAnimator?
@@ -46,10 +47,11 @@ final class StageLead: UIView {
   static let restFade = ArdiaDesign.MotionCurve.easeOut(duration: 0.12)
   static let travel = Motion.stageDeepen
 
-  init(look: StageMorphLook, from start: CGRect, radius: CGFloat, tint: UIColor?, rest: UIView?, words: StageWords?) {
+  init(look: StageMorphLook, from start: CGRect, radius: CGFloat, tint: UIColor?, interactive: Bool, rest: UIView?, words: StageWords?) {
     shape = StageMorphView(look: look, contents: nil, cardSize: start.size, fieldCenter: start.height / 2)
     self.rest = rest
     self.start = start
+    landedTint = look.panelStyle == .dark ? StageMorphView.incognitoGlassTint : nil
     target = start
     targetRadius = radius
     self.words = words?.makeView()
@@ -60,7 +62,7 @@ final class StageLead: UIView {
     accessibilityElementsHidden = true
     addSubview(shape)
     UIView.performWithoutAnimation {
-      shape.tintGlass(tint)
+      shape.tintGlass(tint ?? landedTint, interactive: interactive)
       shape.shape(to: start, radius: radius)
       if let rest { shape.carry(rest, shown: true) }
       if let view = self.words, let words {
@@ -91,9 +93,9 @@ final class StageLead: UIView {
     target = centred
     targetRadius = radius
     let growth = UIViewPropertyAnimator(duration: 0, timingParameters: Self.travel.stageTimingParameters)
-    growth.addAnimations { [shape] in
+    growth.addAnimations { [shape, landedTint] in
       shape.shape(to: centred, radius: radius)
-      shape.tintGlass(nil)
+      shape.tintGlass(landedTint, interactive: false)
     }
     growth.startAnimation()
     self.growth = growth
@@ -131,6 +133,34 @@ final class StageLead: UIView {
     transform = CGAffineTransform(translationX: 0, y: fieldMidY - start.midY)
   }
 
+  private var shownFrame: CGRect { (shape.layer.presentation() ?? shape.layer).frame }
+  private var shownHeight: CGFloat { shownFrame.height }
+  private var shownLift: CGFloat { (layer.presentation() ?? layer).affineTransform().ty }
+
+  var bottomAfterRide: CGFloat { start.midY + shownHeight / 2 + shownLift }
+
+  var followsKeyboard: Bool { layer.animation(forKey: "transform") != nil }
+
+  func ride(bottom: CGFloat) {
+    let shown = shownLift
+    let lift = min(0, shown, bottom - (start.midY + shownHeight / 2))
+    UIView.performWithoutAnimation {
+      layer.removeAllAnimations()
+      transform = CGAffineTransform(translationX: 0, y: lift)
+    }
+  }
+
+  func rests(at rest: CGRect, within: CGFloat) -> Bool {
+    guard growth?.isRunning != true else { return false }
+    let frame = shownFrame
+    let targetLift = rest.midY - start.midY
+    return abs(frame.width - rest.width) < within
+      && abs(frame.height - rest.height) < within
+      && abs(frame.midX - rest.midX) < within
+      && abs(shownLift - targetLift) < within
+      && abs(transform.ty - targetLift) < within
+  }
+
   func handOff(wordsFade: ArdiaDesign.MotionCurve, then done: @escaping () -> Void) {
     UIView.performWithoutAnimation { shape.isHidden = true }
     guard let words else {
@@ -163,10 +193,10 @@ extension SearchStageView {
   var safeBottom: CGFloat { window?.safeAreaInsets.bottom ?? 0 }
   var lead: StageLead? { subviews.lazy.compactMap { $0 as? StageLead }.first }
 
-  func startLead(from start: CGRect, radius: CGFloat, tint: UIColor?, rest: UIView?, words: StageWords?) {
+  func startLead(from start: CGRect, radius: CGFloat, tint: UIColor?, interactive: Bool = false, rest: UIView?, words: StageWords?) {
     endLead()
     travelReveal = StageTravelReveal(wordsCaptured: words != nil)
-    let lead = StageLead(look: look, from: start, radius: radius, tint: tint, rest: rest, words: words)
+    let lead = StageLead(look: look, from: start, radius: radius, tint: tint, interactive: interactive, rest: rest, words: words)
     if let panel { insertSubview(lead, belowSubview: panel) } else { addSubview(lead) }
     lead.grow(to: estimatedField(from: start), radius: corners.field(height: estimatedField(from: start).height))
   }

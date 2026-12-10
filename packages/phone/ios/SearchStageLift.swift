@@ -59,7 +59,7 @@ struct StageTravelStartup: Equatable {
     hasRevealed = false
   }
 
-  mutating func keyboardMoved(up: Bool, travelling: Bool, isShown: Bool, isClosing: Bool, isStarted: Bool, now: Double, duration: Double, revealShare: Double, landsAt: Double) -> Arrival? {
+  mutating func keyboardMoved(up: Bool, travelling: Bool, isShown: Bool, isClosing: Bool, isStarted: Bool, now: Double, duration: Double, revealShare: Double, landsAt: Double, landingGrace: Double = 0) -> Arrival? {
     guard up else {
       pendingKeyboard = nil
       return nil
@@ -72,10 +72,10 @@ struct StageTravelStartup: Equatable {
     pendingKeyboard = nil
     let emitsReveal = !hasRevealed
     hasRevealed = true
-    return Self.arrival(startedAt: now, now: now, duration: duration, revealShare: revealShare, landsAt: landsAt, emitsReveal: emitsReveal)
+    return Self.arrival(startedAt: now, now: now, duration: duration, revealShare: revealShare, landsAt: landsAt, landingGrace: landingGrace, emitsReveal: emitsReveal)
   }
 
-  mutating func stageStarted(travelling: Bool, keyboardUp: Bool, now: Double, fallbackDuration: Double, revealShare: Double, landsAt: Double) -> StartAction {
+  mutating func stageStarted(travelling: Bool, keyboardUp: Bool, now: Double, fallbackDuration: Double, revealShare: Double, landsAt: Double, landingGrace: Double = 0) -> StartAction {
     guard travelling else {
       pendingKeyboard = nil
       return .none
@@ -88,19 +88,19 @@ struct StageTravelStartup: Equatable {
     pendingKeyboard = nil
     let emitsReveal = !hasRevealed
     hasRevealed = true
-    return .arrive(Self.arrival(startedAt: pending?.startedAt ?? now, now: now, duration: pending?.duration ?? fallbackDuration, revealShare: revealShare, landsAt: landsAt, emitsReveal: emitsReveal))
+    return .arrive(Self.arrival(startedAt: pending?.startedAt ?? now, now: now, duration: pending?.duration ?? fallbackDuration, revealShare: revealShare, landsAt: landsAt, landingGrace: landingGrace, emitsReveal: emitsReveal))
   }
 
-  mutating func fallbackArrived(duration: Double, revealShare: Double, landsAt: Double) -> Arrival {
+  mutating func fallbackArrived(duration: Double, revealShare: Double, landsAt: Double, landingGrace: Double = 0) -> Arrival {
     pendingKeyboard = nil
     let emitsReveal = !hasRevealed
     hasRevealed = true
-    return Self.arrival(startedAt: 0, now: 0, duration: duration, revealShare: revealShare, landsAt: landsAt, emitsReveal: emitsReveal)
+    return Self.arrival(startedAt: 0, now: 0, duration: duration, revealShare: revealShare, landsAt: landsAt, landingGrace: landingGrace, emitsReveal: emitsReveal)
   }
 
-  private static func arrival(startedAt: Double, now: Double, duration: Double, revealShare: Double, landsAt: Double, emitsReveal: Bool) -> Arrival {
+  private static func arrival(startedAt: Double, now: Double, duration: Double, revealShare: Double, landsAt: Double, landingGrace: Double, emitsReveal: Bool) -> Arrival {
     let elapsed = max(0, now - startedAt)
-    return Arrival(revealDelay: max(0, duration * revealShare - elapsed), revealDuration: duration * revealShare, landAfter: max(0, duration * landsAt - elapsed), emitsReveal: emitsReveal)
+    return Arrival(revealDelay: max(0, duration * revealShare - elapsed), revealDuration: duration * revealShare, landAfter: max(0, duration * landsAt + landingGrace - elapsed), emitsReveal: emitsReveal)
   }
 }
 
@@ -149,4 +149,49 @@ struct StageTravelReveal: Equatable {
     editedDuringTravel = true
     return true
   }
+}
+
+func stageTrayAlpha(isStarted: Bool, isDeparting: Bool, morphShown: Bool, isUp: Bool, reduceMotion: Bool, isCommandBar: Bool, hasEmergence: Bool, travelling: Bool, isClosing: Bool) -> CGFloat {
+  if !isStarted || isDeparting || morphShown { return 0 }
+  if isUp { return 1 }
+  return !reduceMotion && !isCommandBar && (hasEmergence || travelling || isClosing) ? 1 : 0
+}
+
+struct StageReduceMotionSettle: Equatable {
+  enum Action: Equatable {
+    case none
+    case cancelEarlyLead
+    case settleTravel(setLanded: Bool, revealContents: Bool, snapFieldReveal: Bool, releaseWordsSelection: Bool)
+  }
+
+  static func action(
+    travelling: Bool,
+    ledEarly: Bool,
+    isShown: Bool,
+    isClosing: Bool,
+    isStarted: Bool,
+    hasLanded: Bool,
+    hasRevealed: Bool,
+    handsOffWords: Bool
+  ) -> Action {
+    if travelling, isShown, !isClosing {
+      return .settleTravel(
+        setLanded: isStarted && !hasLanded,
+        revealContents: isStarted,
+        snapFieldReveal: isStarted && hasRevealed && handsOffWords,
+        releaseWordsSelection: handsOffWords
+      )
+    }
+    if ledEarly, !isShown {
+      return .cancelEarlyLead
+    }
+    return .none
+  }
+}
+
+func stageAnchorIsOnscreen(_ frame: CGRect, in container: CGRect) -> Bool {
+  guard !frame.isNull, !frame.isInfinite, !frame.isEmpty, !container.isNull, !container.isInfinite, !container.isEmpty else { return false }
+  guard frame.minX.isFinite, frame.minY.isFinite, frame.width.isFinite, frame.height.isFinite else { return false }
+  guard container.minX.isFinite, container.minY.isFinite, container.width.isFinite, container.height.isFinite else { return false }
+  return !frame.intersection(container).isEmpty
 }

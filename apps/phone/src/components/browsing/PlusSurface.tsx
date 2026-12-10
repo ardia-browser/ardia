@@ -1,4 +1,4 @@
-import { useState, type ComponentProps } from "react";
+import { useEffect, useState, type ComponentProps } from "react";
 import { lookGlassTint } from "../../lib/profileLook";
 import { SystemGlass } from "../../platform/systemGlass";
 import { usePreferences } from "../../state/settings/store";
@@ -14,19 +14,23 @@ export function usePlusSystemGlass() {
   return useBarSystemGlass();
 }
 
-export type PlusSurfaceProps = ComponentProps<typeof ChromeSurface> & { tint?: string | null; followsPage?: boolean };
+export type PlusSurfaceProps = ComponentProps<typeof ChromeSurface> & { tint?: string | null; followsPage?: boolean; onInkChange?: (dark: boolean) => void };
 
 export const plusSurfaceDark = (requested: boolean | undefined, incognito: boolean, themeDark: boolean) => incognito || (requested ?? themeDark);
 
-export function PlusSurface({ tint, followsPage, ...props }: PlusSurfaceProps) {
+export function PlusSurface({ tint, followsPage, onInkChange, ...props }: PlusSurfaceProps) {
   const theme = useTheme();
   const look = useProfileLook();
   const native = usePlusSystemGlass();
   const barMatchesPage = usePreferences((p) => p.barMatchesPage);
   const [glassDark, setGlassDark] = useState<boolean | null>(null);
   const incognito = props.incognito ?? false;
-  if (!native) return <ChromeSurface {...props} glassTint={tint} />;
   const lockedDark = barGlassDarkOverride(incognito, followsPage ?? barMatchesPage, props.dark, theme.dark);
+  const inkDark = native ? inkOnGlass(incognito, glassDark, props.dark ?? theme.dark, lockedDark) : plusSurfaceDark(props.dark, incognito, theme.dark);
+  useEffect(() => {
+    onInkChange?.(inkDark);
+  }, [inkDark, onInkChange]);
+  if (!native) return <ChromeSurface {...props} glassTint={tint} />;
   return (
     <SystemGlass
       testID={props.testID}
@@ -40,7 +44,7 @@ export function PlusSurface({ tint, followsPage, ...props }: PlusSurfaceProps) {
       shownMs={props.shownMs ?? 0}
       onInkChange={(event) => setGlassDark(event.nativeEvent.dark)}
     >
-      <SurfaceInkProvider dark={inkOnGlass(incognito, glassDark, props.dark ?? theme.dark, lockedDark)}>{props.children}</SurfaceInkProvider>
+      <SurfaceInkProvider dark={inkDark}>{props.children}</SurfaceInkProvider>
     </SystemGlass>
   );
 }

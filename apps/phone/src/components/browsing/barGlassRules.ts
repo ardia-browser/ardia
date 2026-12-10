@@ -1,6 +1,7 @@
-import { readableInkOn, withAlpha } from "../../lib/color.ts";
+import { withAlpha } from "../../lib/color.ts";
+import { spaceWash } from "../../lib/menuTint.ts";
 import { readableVeil } from "../../lib/readableInk.ts";
-import type { InterfaceStyleChoice } from "../../lib/appearance.ts";
+import type { BarTint, InterfaceStyleChoice } from "../../lib/appearance.ts";
 import type { Design } from "../../lib/design.ts";
 import { GLASS_CLARITY_STANDARD } from "../../state/settings/preferences.ts";
 
@@ -10,18 +11,22 @@ export const barUsesSystemGlass = (native: boolean, design: Design, choice: Inte
   native && design === "redesigned" && choice === "glass" && isStandardGlassClarity(clarity);
 
 export const PLUS_GLASS_TINT_SHARE = 0.15;
-export const DARK_BAR_GLASS = "#2C2C2E";
-export const PLUS_GLYPH_CONTRAST = 3;
 export const INCOGNITO_GLASS_TINT = readableVeil("rgba(28,29,34,0.6)", true);
 
-export type PlusTint = { glass: string | null; glyph: string | null };
+export type PlusTint = { glass: string | null };
 
-export function plusTint(enabled: boolean, neutral: boolean, color: string, dark: boolean, nativeSystemGlass = true): PlusTint {
-  if (!enabled || neutral) return { glass: null, glyph: null };
-  if (!nativeSystemGlass) return { glass: withAlpha(color, PLUS_GLASS_TINT_SHARE), glyph: null };
-  if (dark) return { glass: null, glyph: readableInkOn(DARK_BAR_GLASS, color, PLUS_GLYPH_CONTRAST) };
-  return { glass: withAlpha(color, PLUS_GLASS_TINT_SHARE), glyph: null };
+export const UNTINTED: PlusTint = { glass: null };
+
+export function plusTint(enabled: boolean, neutral: boolean, color: string, dark: boolean): PlusTint {
+  if (!enabled || neutral) return UNTINTED;
+  return { glass: dark ? spaceWash(color, true) : withAlpha(color, PLUS_GLASS_TINT_SHARE) };
 }
+
+export type BarTintPart = "plus" | "side";
+
+export const barTintCovers = (choice: BarTint, part: BarTintPart) => choice === "bar" || (choice === "plus" && part === "plus");
+
+export const barTintFor = (choice: BarTint, part: BarTintPart, neutral: boolean, color: string, dark: boolean): PlusTint => (barTintCovers(choice, part) ? plusTint(true, neutral, color, dark) : UNTINTED);
 
 export const barGlassTint = (incognito: boolean, tint: string | null | undefined, fallbackTint?: string): string | undefined =>
   incognito ? INCOGNITO_GLASS_TINT : tint === null ? undefined : (tint ?? fallbackTint);

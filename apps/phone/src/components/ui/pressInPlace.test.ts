@@ -540,7 +540,8 @@ test("all glass bar button consumers wire round={true} to PressInPlace and activ
     "../ui/MenuTrigger": { MenuTrigger: Stub("MenuTrigger") },
     "../browsing/ChromeGlass": { ChromeGlass: Stub("ChromeGlass") },
     "../browsing/PlusSurface": { PlusSurface: Stub("PlusSurface") },
-    "../browsing/BarGlass": { usePlusTint: () => ({ glass: null, glyph: null }) },
+    "../browsing/BarGlass": { usePlusTint: () => ({ glass: null }) },
+    "../browsing/barTint": { usePlusMenuSpace: () => null },
   };
 
   const glassCircleButtons = renderComponent(
@@ -627,7 +628,7 @@ test("all glass bar button consumers wire round={true} to PressInPlace and activ
     "../ui/IncognitoSpecs": { privateMark: {} },
     "../ui/motion": { glassFadeMs: 180 },
     "./HostPill": { useFoldGlyphs: () => ({}) },
-    "./BarGlass": { BarGlass: Stub("BarGlass"), barMergeTravel: () => 0, useBarSystemGlass: () => false, usePlusTint: () => ({ glass: null, glyph: null }) },
+    "./BarGlass": { BarGlass: Stub("BarGlass"), barMergeTravel: () => 0, useBarSystemGlass: () => false, usePlusTint: () => ({ glass: null }) },
     "../../state/search/searchTiming": { useGlassTrace: () => undefined },
     "./BottomBar": { TabStack: Stub("TabStack") },
     "../ui/FabricCatchUp": { FabricCatchUp: Stub("FabricCatchUp") },

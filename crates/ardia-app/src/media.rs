@@ -87,8 +87,7 @@ pub const AUTO_PIP_FULL_SCREEN_ENTRY: std::time::Duration = std::time::Duration:
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct FullScreenPipHold {
     full_screen_pages: Vec<(WindowId, TabId)>,
-    window_moves_since: Option<std::time::Instant>,
-    window_moves_for: std::time::Duration,
+    windows_moving_until: Vec<(WindowId, std::time::Instant)>,
     recheck_asked: bool,
 }
 
@@ -115,51 +114,63 @@ impl FullScreenPipHold {
         let shows = |pages: &[(WindowId, TabId)], window: &WindowId| {
             pages.iter().any(|(shown, _)| shown == window)
         };
-        let entered = pages
-            .iter()
-            .any(|(window, _)| !shows(&self.full_screen_pages, window));
-        let left = self
-            .full_screen_pages
-            .iter()
-            .any(|(window, tab)| !shows(&pages, window) && !still_full_screen(tab));
-        self.full_screen_pages = pages;
-        if entered || left {
-            let move_for = if entered {
-                AUTO_PIP_FULL_SCREEN_ENTRY
+        let mut moves = Vec::new();
+        for (window, _) in &pages {
+            if !shows(&self.full_screen_pages, window) {
+                moves.push((window.clone(), AUTO_PIP_FULL_SCREEN_ENTRY));
+            }
+        }
+        let began = !moves.is_empty();
+        for (window, tab) in &self.full_screen_pages {
+            if shows(&pages, window) {
+                continue;
+            }
+            if still_full_screen(tab) {
+                self.windows_moving_until
+                    .retain(|(moving, _)| moving != window);
             } else {
-                AUTO_PIP_FULL_SCREEN_TAIL
-            };
-            let still_moving = self.moving_for(now).unwrap_or_default();
-            self.window_moves_since = Some(now);
-            self.window_moves_for = move_for.max(still_moving);
+                moves.push((window.clone(), AUTO_PIP_FULL_SCREEN_TAIL));
+            }
+        }
+        self.full_screen_pages = pages;
+        if !moves.is_empty() {
             self.recheck_asked = false;
         }
-        match self.moving_for(now) {
-            Some(rest) => {
+        for (window, move_for) in moves {
+            let until = now + move_for;
+            match self
+                .windows_moving_until
+                .iter_mut()
+                .find(|(moving, _)| *moving == window)
+            {
+                Some((_, moving_until)) => *moving_until = until.max(*moving_until),
+                None => self.windows_moving_until.push((window, until)),
+            }
+        }
+        self.windows_moving_until.retain(|(_, until)| *until > now);
+        match self
+            .windows_moving_until
+            .iter()
+            .map(|(_, until)| *until)
+            .max()
+        {
+            Some(until) => {
                 let ask = !std::mem::replace(&mut self.recheck_asked, true);
                 PipHoldStep {
                     held: true,
-                    began: entered,
-                    recheck_after: ask.then_some(rest),
+                    began,
+                    recheck_after: ask.then_some(until - now),
                 }
             }
             None => {
-                self.window_moves_since = None;
                 self.recheck_asked = false;
                 PipHoldStep {
                     held: false,
-                    began: entered,
+                    began,
                     recheck_after: None,
                 }
             }
         }
-    }
-
-    fn moving_for(&self, now: std::time::Instant) -> Option<std::time::Duration> {
-        let since = self.window_moves_since?;
-        self.window_moves_for
-            .checked_sub(now.saturating_duration_since(since))
-            .filter(|rest| !rest.is_zero())
     }
 }
 
@@ -985,13 +996,15 @@ mod full_screen_pip_hold_tests {
     fn switching_away_from_a_full_screen_page_lets_it_pop_out() {
         let start = Instant::now();
         let mut hold = FullScreenPipHold::default();
+        hold.note(windows(&["a", "b"]), page_left, start);
+        let one_switched = hold.note(windows(&["b"]), |_| true, start + Duration::from_secs(1));
+        assert!(one_switched.held, "window b still moves into full screen");
+        let mut hold = FullScreenPipHold::default();
         hold.note(windows(&["a"]), page_left, start);
-        let settled = start + AUTO_PIP_FULL_SCREEN_ENTRY;
-        assert!(!hold.note(windows(&["a"]), page_left, settled).held);
-        let switched = hold.note(windows(&[]), |_| true, settled + Duration::from_secs(5));
+        let switched = hold.note(windows(&[]), |_| true, start + Duration::from_secs(1));
         assert!(
             !switched.held && switched.recheck_after.is_none(),
-            "the hidden page is still full screen, so its tab was switched away"
+            "a page still full screen but no longer shown was switched away, even mid-move"
         );
     }
 }

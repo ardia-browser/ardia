@@ -54,6 +54,7 @@ mod motion_check;
 mod motion_check_search;
 mod native_menus;
 mod native_retire;
+mod native_titlebar;
 mod nav_history_menu;
 mod nested_fold;
 mod new_tab_bar_swipes;

@@ -88,6 +88,7 @@ pub(crate) struct TestWindowState {
     composites_liquid_glass: bool,
     liquid_glass: Vec<LiquidGlassRegion>,
     backdrop_layer: Option<BackdropLayerSpec>,
+    native_titlebar_visible: bool,
     native_view_corner_radii: Vec<(NativeViewId, Corners<Pixels>)>,
     composites_visual_effects: bool,
     composites_opacity_groups: bool,
@@ -201,6 +202,7 @@ impl TestWindow {
             composites_liquid_glass: false,
             liquid_glass: Vec::new(),
             backdrop_layer: None,
+            native_titlebar_visible: true,
             native_view_corner_radii: Vec::new(),
             composites_visual_effects: false,
             composites_opacity_groups: true,
@@ -547,6 +549,10 @@ impl TestWindow {
         self.0.lock().backdrop_layer
     }
 
+    pub fn native_titlebar_visible(&self) -> bool {
+        self.0.lock().native_titlebar_visible
+    }
+
     pub fn native_view_corner_radius(&self, id: NativeViewId) -> Option<Corners<Pixels>> {
         self.0
             .lock()
@@ -730,6 +736,10 @@ impl PlatformWindow for TestWindow {
 
     fn set_backdrop_layer(&self, spec: Option<BackdropLayerSpec>) {
         self.0.lock().backdrop_layer = spec;
+    }
+
+    fn set_native_titlebar_visibility(&self, visible: bool) {
+        self.0.lock().native_titlebar_visible = visible;
     }
 
     fn set_native_view_corner_radius(&self, id: NativeViewId, radii: Corners<Pixels>) {

@@ -18,6 +18,7 @@ pub struct BackdropDriver {
     target: Option<BackdropLayerSpec>,
     fade: Option<(BackdropLayerSpec, Instant)>,
     lights: Option<Point<Pixels>>,
+    titlebar_hidden: bool,
     size: Option<[f32; 4]>,
     gradients: BackdropGradients,
     gradients_shown: Option<BackdropGradients>,
@@ -279,6 +280,14 @@ impl BackdropDriver {
         if self.lights != Some(origin) {
             window.set_traffic_light_origin(origin);
             self.lights = Some(origin);
+        }
+    }
+
+    pub fn show_native_titlebar(&mut self, shown: bool, window: &mut Window) {
+        let hidden = !shown;
+        if self.titlebar_hidden != hidden {
+            window.set_native_titlebar_visibility(shown);
+            self.titlebar_hidden = hidden;
         }
     }
 

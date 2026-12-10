@@ -111,6 +111,8 @@ mod macos {
         attached_launch_leaves_the_host_application_alone(app, &host_delegate);
         a11y_window_teardown_preserves_kvo_observers();
         appearance_change_defers_traffic_light_layout();
+        a_hidden_native_titlebar_takes_the_window_buttons_with_it();
+        moving_the_window_buttons_refreshes_the_hover_area_of_their_group();
         attached_application_runs_embedded();
         windows_keep_key_appearance_while_the_app_is_inactive();
         hosted_window_composites_glass_in_paint_order();
@@ -5412,6 +5414,138 @@ mod macos {
 
         window.set_background_appearance(WindowBackgroundAppearance::Blurred);
         window.show_character_palette();
+        drop(window);
+        run_main_queue(0.1);
+    }
+
+    fn a_hidden_native_titlebar_takes_the_window_buttons_with_it() {
+        let platform = MacPlatform::new_attached();
+        let mut params = window_params(None);
+        params.titlebar = Some(gpui::TitlebarOptions {
+            appears_transparent: true,
+            traffic_light_position: Some(point(px(22.), px(18.))),
+            ..Default::default()
+        });
+        let window = platform
+            .open_window(
+                WindowHandle::<Blank>::new(WindowId::from(84)).into(),
+                params,
+            )
+            .expect("titled window");
+        let ns_window = gpui_ns_window(&*window);
+        let close_button: *mut AnyObject =
+            unsafe { msg_send![ns_window, standardWindowButton: 0usize] };
+        assert!(!close_button.is_null(), "close button exists");
+        let container: *mut AnyObject = unsafe {
+            let group: *mut AnyObject = msg_send![close_button, superview];
+            msg_send![group, superview]
+        };
+        assert!(
+            !container.is_null(),
+            "the buttons sit in a titlebar container"
+        );
+        let hidden = || {
+            let hidden: Bool = unsafe { msg_send![container, isHidden] };
+            hidden.as_bool()
+        };
+        assert!(!hidden(), "a window starts with its titlebar shown");
+
+        window.set_native_titlebar_visibility(false);
+        assert!(hidden(), "a hidden titlebar takes the buttons with it");
+
+        window.set_traffic_light_origin(point(px(40.), px(30.)));
+        run_main_queue(0.1);
+        assert!(hidden(), "a layout pass leaves the titlebar hidden");
+        let moved: Rect = unsafe { msg_send![close_button, frame] };
+        assert_eq!(
+            (moved.x, moved.y),
+            (40., 30.),
+            "the buttons still follow their requested origin while hidden"
+        );
+
+        window.set_native_titlebar_visibility(true);
+        assert!(!hidden(), "showing the titlebar brings the buttons back");
+        let shown: Rect = unsafe { msg_send![close_button, frame] };
+        assert_eq!((shown.x, shown.y), (40., 30.));
+
+        drop(window);
+        run_main_queue(0.1);
+    }
+
+    thread_local! {
+        static WATCHED_BUTTON_GROUP: Cell<usize> = const { Cell::new(0) };
+        static BUTTON_GROUP_TRACKING_REFRESHES: Cell<usize> = const { Cell::new(0) };
+        static ORIGINAL_UPDATE_TRACKING_AREAS: Cell<*const c_void> = const { Cell::new(ptr::null()) };
+    }
+
+    extern "C" fn counting_update_tracking_areas(this: &AnyObject, command: Sel) {
+        if ptr::from_ref(this) as usize == WATCHED_BUTTON_GROUP.get() {
+            BUTTON_GROUP_TRACKING_REFRESHES.set(BUTTON_GROUP_TRACKING_REFRESHES.get() + 1);
+        }
+        let original: extern "C" fn(&AnyObject, Sel) =
+            unsafe { std::mem::transmute(ORIGINAL_UPDATE_TRACKING_AREAS.get()) };
+        original(this, command);
+    }
+
+    fn moving_the_window_buttons_refreshes_the_hover_area_of_their_group() {
+        let platform = MacPlatform::new_attached();
+        let mut params = window_params(None);
+        params.titlebar = Some(gpui::TitlebarOptions {
+            appears_transparent: true,
+            traffic_light_position: Some(point(px(25.), px(30.))),
+            ..Default::default()
+        });
+        let window = platform
+            .open_window(
+                WindowHandle::<Blank>::new(WindowId::from(85)).into(),
+                params,
+            )
+            .expect("titled window");
+        let ns_window = gpui_ns_window(&*window);
+        let close_button: *mut AnyObject =
+            unsafe { msg_send![ns_window, standardWindowButton: 0usize] };
+        assert!(!close_button.is_null(), "close button exists");
+        let group: *mut AnyObject = unsafe { msg_send![close_button, superview] };
+        assert!(!group.is_null(), "the three buttons share a group view");
+        run_main_queue(0.1);
+
+        let update_tracking_areas = unsafe {
+            let class: *const AnyClass = msg_send![group, class];
+            let method = class_getInstanceMethod(class, sel!(updateTrackingAreas));
+            assert!(!method.is_null());
+            let original = method_setImplementation(
+                method,
+                counting_update_tracking_areas as extern "C" fn(&AnyObject, Sel) as *const c_void,
+            );
+            ORIGINAL_UPDATE_TRACKING_AREAS.set(original);
+            method
+        };
+        WATCHED_BUTTON_GROUP.set(group as usize);
+        BUTTON_GROUP_TRACKING_REFRESHES.set(0);
+
+        for (placement, x, y) in [
+            ("peeking", 34f32, 39f32),
+            ("docked", 25., 30.),
+            ("tucked", -127., 30.),
+        ] {
+            let refreshes = BUTTON_GROUP_TRACKING_REFRESHES.get();
+            window.set_traffic_light_origin(point(px(x), px(y)));
+            let moved: Rect = unsafe { msg_send![close_button, frame] };
+            assert_eq!(
+                (moved.x, moved.y),
+                (f64::from(x), f64::from(y)),
+                "the buttons follow the {placement} origin"
+            );
+            assert!(
+                BUTTON_GROUP_TRACKING_REFRESHES.get() > refreshes,
+                "the group's hover area is recomputed when the buttons move to the {placement} origin"
+            );
+        }
+
+        WATCHED_BUTTON_GROUP.set(0);
+        unsafe {
+            method_setImplementation(update_tracking_areas, ORIGINAL_UPDATE_TRACKING_AREAS.get());
+        }
         drop(window);
         run_main_queue(0.1);
     }

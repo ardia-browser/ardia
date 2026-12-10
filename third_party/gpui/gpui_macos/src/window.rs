@@ -873,6 +873,7 @@ impl MacWindowState {
                 }
                 titlebar_frame.size.height = container_height.to_f64();
                 titlebar_frame.origin.y = (window_height - container_height).to_f64();
+                let mut moved = false;
 
                 let minimize_x = traffic_light_position.x + button_width + button_padding;
                 let zoom_x = minimize_x + button_width + button_padding;
@@ -896,21 +897,28 @@ impl MacWindowState {
                     layout_writes::record_in_window(Writer::TrafficLights, self.native_window());
                     titlebar_container.setFrame(titlebar_frame);
                     titlebar_container.updateTrackingAreas();
+                    moved = true;
                 }
                 if buttons.close.frame().origin != close_origin {
                     layout_writes::record_in_window(Writer::TrafficLights, self.native_window());
                     buttons.close.setFrameOrigin(close_origin);
                     buttons.close.updateTrackingAreas();
+                    moved = true;
                 }
                 if buttons.minimize.frame().origin != minimize_origin {
                     layout_writes::record_in_window(Writer::TrafficLights, self.native_window());
                     buttons.minimize.setFrameOrigin(minimize_origin);
                     buttons.minimize.updateTrackingAreas();
+                    moved = true;
                 }
                 if buttons.zoom.frame().origin != zoom_origin {
                     layout_writes::record_in_window(Writer::TrafficLights, self.native_window());
                     buttons.zoom.setFrameOrigin(zoom_origin);
                     buttons.zoom.updateTrackingAreas();
+                    moved = true;
+                }
+                if moved {
+                    Self::refresh_button_group_tracking(&buttons.close);
                 }
             }
         }
@@ -999,6 +1007,12 @@ impl MacWindowState {
         }
     }
 
+    fn refresh_button_group_tracking(close_button: &NSButton) {
+        if let Some(button_container) = unsafe { close_button.superview() } {
+            button_container.updateTrackingAreas();
+        }
+    }
+
     fn restore_traffic_light(&mut self) {
         if let Some(frames) = self.traffic_light_frames.take() {
             if !finite_rect(frames.titlebar)
@@ -1015,25 +1029,33 @@ impl MacWindowState {
                 return;
             };
 
+            let mut moved = false;
             if buttons.close.frame() != frames.close {
                 layout_writes::record_in_window(Writer::TrafficLights, self.native_window());
                 buttons.close.setFrame(frames.close);
                 buttons.close.updateTrackingAreas();
+                moved = true;
             }
             if buttons.minimize.frame() != frames.minimize {
                 layout_writes::record_in_window(Writer::TrafficLights, self.native_window());
                 buttons.minimize.setFrame(frames.minimize);
                 buttons.minimize.updateTrackingAreas();
+                moved = true;
             }
             if buttons.zoom.frame() != frames.zoom {
                 layout_writes::record_in_window(Writer::TrafficLights, self.native_window());
                 buttons.zoom.setFrame(frames.zoom);
                 buttons.zoom.updateTrackingAreas();
+                moved = true;
             }
             if titlebar_container.frame() != frames.titlebar {
                 layout_writes::record_in_window(Writer::TrafficLights, self.native_window());
                 titlebar_container.setFrame(frames.titlebar);
                 titlebar_container.updateTrackingAreas();
+                moved = true;
+            }
+            if moved {
+                Self::refresh_button_group_tracking(&buttons.close);
             }
         }
     }
@@ -2296,6 +2318,9 @@ impl PlatformWindow for MacWindow {
         let mut state = self.0.lock();
         state.native_titlebar_visible = visible;
         state.update_native_titlebar_visibility();
+        if visible {
+            state.move_traffic_light();
+        }
     }
 
     fn set_traffic_light_position(&self, position: Point<Pixels>) {

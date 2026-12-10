@@ -749,6 +749,11 @@ impl TestAppContext {
         self.test_window(window).set_shades_foreign_windows(shades);
     }
 
+    #[allow(missing_docs)]
+    pub fn native_titlebar_visible(&self, window: AnyWindowHandle) -> bool {
+        self.test_window(window).native_titlebar_visible()
+    }
+
     /// Returns a stream of notifications whenever the Entity is updated.
     pub fn notifications<T: 'static>(
         &mut self,

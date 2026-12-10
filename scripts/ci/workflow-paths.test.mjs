@@ -193,6 +193,11 @@ test("gpui.yml runs a main push only on its pull request paths, every release ta
   const triggers = triggerPaths(text, "pull_request");
   for (const path of ["crates/ardia-app/src/probe.rs", "third_party/gpui/gpui/src/probe.rs", "Cargo.lock", ".github/workflows/gpui.yml"]) assert.ok(matched(triggers, path), `${path} starts gpui.yml`);
   for (const path of ["version.env", "apps/site/src/content/release-notes/0.0.0-nightly.1.md", "apps/phone/src/lib/probe.ts"]) assert.ok(!matched(triggers, path), `${path} leaves gpui.yml alone, and release preflight carries the run over`);
+  for (const script of ["scripts/build-gpui-macos.sh", "scripts/gpui-checks.sh"]) {
+    const sourced = [...readFileSync(join(REPO, script), "utf8").matchAll(/^\. "\$repo\/(scripts\/lib\/[\w.-]+)"$/gm)].map(([, path]) => path);
+    assert.ok(sourced.length, `${script} still sources shared helpers`);
+    for (const path of sourced) assert.ok(matched(triggers, path), `${script} sources ${path}, so a change to it starts gpui.yml`);
+  }
   assert.match(workflow("release.yml"), /awk '\/\^    paths: &gpui\$\//, "release preflight reads the same path list to carry a run over");
 });
 

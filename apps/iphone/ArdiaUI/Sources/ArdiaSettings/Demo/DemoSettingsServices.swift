@@ -17,6 +17,7 @@ public final class DemoSettingsServices: SettingsServices {
   public var appIconName = String(localized: "Default")
   public var appVersion = "1.0 (100)"
   public var isBusy: Set<SettingsBusy> = []
+  public var listRefusal: String?
   public private(set) var commands: [SettingsCommand] = []
   private let storage: InMemorySettingsStorage
 
@@ -51,6 +52,22 @@ public final class DemoSettingsServices: SettingsServices {
       } else {
         sitePermissions.removeAll { $0.host == host }
       }
+    case .addList(let address):
+      switch CustomFilterList.address(address) {
+      case .failure(let refusal):
+        listRefusal = refusal.message
+        return false
+      case .success(let url):
+        let id = CustomFilterList.id(for: url)
+        guard !filterLists.contains(where: { $0.id == id }) else {
+          listRefusal = FilterListRefusal.alreadyAdded.message
+          return false
+        }
+        listRefusal = nil
+        filterLists.append(FilterListRow(id: id, title: url.host() ?? address, group: String(localized: "Your Lists"), isOn: true, isCustom: true, rules: 1240, source: url.absoluteString))
+      }
+    case .removeList(let id):
+      filterLists.removeAll { $0.id == id && $0.isCustom }
     case .setMyFilters(let text): myFilters = text
     case .setPasswordsEnabled(let on): passwords.enabled = on
     case .setOfferToSave(let on): passwords.offerToSave = on

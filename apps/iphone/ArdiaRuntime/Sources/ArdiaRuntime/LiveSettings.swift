@@ -12,16 +12,18 @@ public struct SettingsHooks {
   public var neverSavedCount: () -> Int
   public var clearNeverSaved: () -> Void
   public var exportTabs: () -> Void
+  public var nightShadeChanged: () -> Void
 
   public init(
     refreshBlocking: @escaping () -> Void = {}, openPage: @escaping (String) -> Void = { _ in }, neverSavedCount: @escaping () -> Int = { 0 },
-    clearNeverSaved: @escaping () -> Void = {}, exportTabs: @escaping () -> Void = {}
+    clearNeverSaved: @escaping () -> Void = {}, exportTabs: @escaping () -> Void = {}, nightShadeChanged: @escaping () -> Void = {}
   ) {
     self.refreshBlocking = refreshBlocking
     self.openPage = openPage
     self.neverSavedCount = neverSavedCount
     self.clearNeverSaved = clearNeverSaved
     self.exportTabs = exportTabs
+    self.nightShadeChanged = nightShadeChanged
   }
 }
 
@@ -31,27 +33,38 @@ public final class LiveSettings: SettingsServices {
   public private(set) var isBusy: Set<SettingsBusy> = []
   public private(set) var scanner = ScannerState.scanning
   public private(set) var lastError: String?
+  public private(set) var listRefusal: String?
   public var offers: SettingsOffers
 
   @ObservationIgnored private let runtime: CoreRuntime
   @ObservationIgnored private let coordinator: SyncCoordinator
   @ObservationIgnored private let vault: LiveLoginVault
   @ObservationIgnored private let bundledLists: [String]
+  @ObservationIgnored let customLists: CustomFilterLists
+  @ObservationIgnored let sites: SiteStore
+  @ObservationIgnored var ruleCount: (String) -> Int? = { _ in nil }
   @ObservationIgnored public var hooks = SettingsHooks()
   @ObservationIgnored private var keys: [SettingsKey: SettingKey] = [:]
   @ObservationIgnored private var events: Task<Void, Never>?
 
-  public init(runtime: CoreRuntime, sync: SyncCoordinator, vault: LiveLoginVault, bundledLists: [String], offers: SettingsOffers) {
+  public init(
+    runtime: CoreRuntime, sync: SyncCoordinator, vault: LiveLoginVault, bundledLists: [String], offers: SettingsOffers,
+    customLists: CustomFilterLists = .standard(), sites: SiteStore = SiteStore()
+  ) {
     self.runtime = runtime
     coordinator = sync
     self.vault = vault
     self.bundledLists = bundledLists
     self.offers = offers
+    self.customLists = customLists
+    self.sites = sites
   }
 
   public func start() async {
     guard await runtime.openedClient() != nil else { return }
     reload()
+    await customLists.load()
+    hooks.refreshBlocking()
     let stream = runtime.mobileEvents()
     events?.cancel()
     events = Task { [weak self] in
@@ -88,6 +101,7 @@ public final class LiveSettings: SettingsServices {
     switch key {
     case .searchEngine, .searchSuggestions: runtime.configureOmnibox(client, customEngines: runtime.syncView?.search?.customEngines ?? [])
     case .blockingAds, .blockingTrackers, .blockingCookieBanners: hooks.refreshBlocking()
+    case .nightShade: hooks.nightShadeChanged()
     default: break
     }
   }
@@ -167,9 +181,39 @@ public final class LiveSettings: SettingsServices {
 
   public var filterLists: [FilterListRow] {
     let selected = Set(selectedLists)
-    return bundledLists.map { id in
-      FilterListRow(id: id, title: Self.title(forList: id), group: String(localized: "Built-in Lists"), isOn: selected.contains(id), isDefault: true)
+    let builtIn = bundledLists.map { id in
+      FilterListRow(
+        id: id, title: Self.title(forList: id), group: String(localized: "Built-in Lists"), isOn: selected.contains(id), isDefault: true,
+        rules: ruleCount(id) ?? 0)
     }
+    let custom = customLists.entries.map { entry in
+      FilterListRow(
+        id: entry.id, title: entry.title, group: String(localized: "Your Lists"), isOn: selected.contains(entry.id), isCustom: true,
+        rules: ruleCount(entry.id) ?? 0,
+        lastUpdated: customLists.updated[entry.id].map { $0.formatted(.relative(presentation: .named)) },
+        source: entry.url.absoluteString,
+        status: Self.status(of: entry.id, in: customLists))
+    }
+    return builtIn + custom
+  }
+
+  static func status(of id: String, in lists: CustomFilterLists) -> FilterListStatus {
+    if lists.downloading.contains(id) { return .updating }
+    if let failure = lists.failures[id] { return .failed(failure.message) }
+    return .ready
+  }
+
+  var ruleInputs: [CoreFilterList] {
+    let selected = Set(selectedLists)
+    var inputs = bundledLists.filter(selected.contains).map { CoreFilterList(id: $0, source: .bundled) }
+    for entry in customLists.entries where selected.contains(entry.id) {
+      if let text = customLists.ruleTexts[entry.id] { inputs.append(CoreFilterList(id: entry.id, source: .filters(text: text))) }
+    }
+    let mine = myFilters
+    if !mine.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      inputs.append(CoreFilterList(id: LiveContentRuleSource.myFiltersId, source: .filters(text: mine)))
+    }
+    return Array(inputs.prefix(64))
   }
 
   nonisolated static func title(forList id: String) -> String {
@@ -183,7 +227,17 @@ public final class LiveSettings: SettingsServices {
 
   public var trustedHosts: [String] { SettingsBridge.hosts(raw(.blockingExemptHosts)) }
 
-  public var sitePermissions: [SitePermissionRow] { [] }
+  public var sitePermissions: [SitePermissionRow] {
+    var byHost: [String: Set<SitePermissionKind>] = [:]
+    for grant in sites.grants {
+      let host = SiteStore.normalize(grant.host)
+      guard !host.isEmpty else { continue }
+      byHost[host, default: []].formUnion(grant.permissions)
+    }
+    return byHost.keys.sorted().map { host in
+      SitePermissionRow(host: host, kinds: SitePermissionKind.allCases.filter { byHost[host]?.contains($0) == true }.map(\.rawValue))
+    }
+  }
 
   public var engines: [SearchEngineRow] {
     runtime.client?.omnibox.engines().map { SearchEngineRow(id: $0.id, name: $0.name) } ?? []
@@ -236,17 +290,32 @@ public final class LiveSettings: SettingsServices {
     case .clearData(let choice, let range):
       return await busy(.clearing) { await self.clear(choice.effective(for: range), range: range) }
     case .updateLists:
-      hooks.refreshBlocking()
-      return true
+      return await busy(.updatingLists) {
+        await self.customLists.refresh()
+        self.hooks.refreshBlocking()
+        return self.customLists.failures.isEmpty
+      }
     case .setList(let id, let on):
       var ids = selectedLists.filter { $0 != id }
       if on { ids.append(id) }
       let ok = setRaw(.filterSelection, SettingsBridge.hostsValue(ids))
       hooks.refreshBlocking()
       return ok
-    case .addList, .removeList, .revoke:
-      return false
+    case .addList(let address):
+      return await addList(address)
+    case .removeList(let id):
+      guard customLists.ids.contains(id) else { return false }
+      customLists.remove(id)
+      let ok = setRaw(.filterSelection, SettingsBridge.hostsValue(selectedLists.filter { $0 != id }))
+      hooks.refreshBlocking()
+      return ok
+    case .revoke(let host, let kind):
+      let parsed = kind.flatMap(SitePermissionKind.init(rawValue:))
+      guard kind == nil || parsed != nil else { return false }
+      sites.revoke(parsed, host: host)
+      return true
     case .restoreDefaultLists:
+      customLists.removeAll()
       let ok = setRaw(.filterSelection, .unset)
       hooks.refreshBlocking()
       return ok
@@ -279,6 +348,22 @@ public final class LiveSettings: SettingsServices {
       return true
     case .setUpAgain:
       return true
+    }
+  }
+
+  private func addList(_ address: String) async -> Bool {
+    listRefusal = nil
+    let known = Set(bundledLists)
+    switch await customLists.add(address, known: known) {
+    case .failure(let refusal):
+      listRefusal = refusal.message
+      return false
+    case .success(let id):
+      var ids = selectedLists.filter { $0 != id }
+      ids.append(id)
+      let ok = setRaw(.filterSelection, SettingsBridge.hostsValue(ids))
+      hooks.refreshBlocking()
+      return ok
     }
   }
 

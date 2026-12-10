@@ -56,9 +56,21 @@ public nonisolated final class LiveOmnibox: OmniboxServices {
     }
   }
 
+  static let searchedRows: UInt32 = 400
+
   public func idle(limit: Int) async -> OmniboxIdle {
-    guard let view = runtime.syncView else { return .empty }
-    return Self.idle(from: view, limit: limit)
+    var idle = runtime.syncView.map { Self.idle(from: $0, limit: limit) } ?? .empty
+    idle.recentSearches = await recentSearches()
+    return idle
+  }
+
+  func searchedVisits() async -> [SearchHistoryVisit] {
+    guard let client = await runtime.openedClient(), let rows = try? await client.history.summary(limit: Self.searchedRows, cancel: nil) else { return [] }
+    return rows.map { SearchHistoryVisit(url: $0.url, lastVisitMs: $0.lastVisitMs) }
+  }
+
+  func recentSearches() async -> [String] {
+    SearchHistoryQuery.recent(await searchedVisits())
   }
 
   nonisolated static func idle(from view: SyncView, limit: Int) -> OmniboxIdle {
@@ -80,10 +92,12 @@ public nonisolated final class LiveOmnibox: OmniboxServices {
 
   public func forgetSearch(_ query: String) async throws(ArdiaShell.CoreError) {
     guard let client = await runtime.openedClient() else { throw .closed }
-    let url = client.omnibox.resolve(text: query)
-    guard !url.isEmpty else { return }
+    let resolved = client.omnibox.resolve(text: query)
+    var urls = SearchHistoryQuery.urls(matching: query, in: await searchedVisits())
+    if !resolved.isEmpty, !urls.contains(resolved) { urls.append(resolved) }
+    guard !urls.isEmpty else { return }
     do {
-      _ = try await client.history.deleteUrls(urls: [url], scope: .everywhere)
+      _ = try await client.history.deleteUrls(urls: urls, scope: .everywhere)
     } catch {
       throw CoreMapping.error(folding: error)
     }

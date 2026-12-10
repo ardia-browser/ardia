@@ -86,7 +86,7 @@ struct PageMenuSheet: View {
       NavCapsule(facts: facts, feedback: feedback, run: run)
       PageMenuTiles(isEnabled: facts.isWebPage, run: tile)
       ForEach(Array(groups.enumerated()), id: \.offset) { index, rows in
-        MenuGroup(rows: rows, isLast: index == groups.count - 1, run: run, confirmTranslate: { confirmingTranslate = true }, openSite: { path.append(.site) })
+        MenuGroup(rows: rows, isLast: index == groups.count - 1, run: run, confirmTranslate: { translate(facts) }, openSite: { path.append(.site) })
       }
     }
   }
@@ -117,7 +117,12 @@ struct PageMenuSheet: View {
   private func run(_ action: PageMenuAction) {
     if case .setBlockers(let on) = action { heldBlockers = on }
     if case .togglePin = action, let facts = source.facts {
-      show(PageMenuLayout.pinFeedback(isPinned: !PageMenuLayout.isPinned(facts)))
+      if PageMenuLayout.pinNeedsSync(facts) {
+        source.perform(action)
+        model.send(.dismissSheet)
+        return
+      }
+      show(PageMenuLayout.pinFeedback(wasPinned: PageMenuLayout.isPinned(facts)))
     }
     guard PageMenuLayout.closesMenu(action) else {
       source.perform(action)
@@ -129,6 +134,14 @@ struct PageMenuSheet: View {
       source.perform(action)
     }
     model.send(.dismissSheet)
+  }
+
+  private func translate(_ facts: PageMenuFacts) {
+    if facts.translateAsks {
+      confirmingTranslate = true
+    } else {
+      run(.translate)
+    }
   }
 
   private func show(_ text: String) {

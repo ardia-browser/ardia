@@ -1,6 +1,7 @@
 import ArdiaCoreKit
 import ArdiaDesign
 import ArdiaShell
+import ArdiaWeb
 import Foundation
 import Observation
 import UIKit
@@ -11,24 +12,55 @@ public final class LivePageMenuSource: PageMenuSource {
   @ObservationIgnored private let runtime: CoreRuntime
   @ObservationIgnored private let sync: SyncCoordinator
   @ObservationIgnored private let currentSpace: () -> String?
+  @ObservationIgnored private let web: WebSession
+  @ObservationIgnored private let sites: SiteStore
+  @ObservationIgnored let nightShade: NightShadeController
+  @ObservationIgnored private let translation: TranslationPreferences
+  private var pinsOnTheirWay: Set<String> = []
 
-  public init(model: AppModel, runtime: CoreRuntime, sync: SyncCoordinator, currentSpace: @escaping () -> String?) {
+  public init(
+    model: AppModel, runtime: CoreRuntime, sync: SyncCoordinator, currentSpace: @escaping () -> String?, web: WebSession = .shared,
+    sites: SiteStore, nightShade: NightShadeController, translation: TranslationPreferences
+  ) {
     self.model = model
     self.runtime = runtime
     self.sync = sync
     self.currentSpace = currentSpace
+    self.web = web
+    self.sites = sites
+    self.nightShade = nightShade
+    self.translation = translation
   }
 
   private var exemptHosts: [String] {
     SettingsBridge.hosts(runtime.client?.settings.get(key: .blockingExemptHosts) ?? .unset)
   }
 
-  private var pageSync: PageMenuSync {
+  private var profile: String {
+    currentSpace() ?? sync.view?.profiles.first(where: \.isDefault)?.syncId ?? ""
+  }
+
+  private func pageSync(url: String) -> PageMenuSync {
     guard sync.isEnabled else { return .notPaired }
     let devices = (sync.view?.devices ?? []).filter { $0.canReceiveTabs && !$0.isCurrent }.map {
       SendDevice(id: $0.id, name: $0.name, kind: $0.kind == .mac ? .mac : .phone)
     }
-    return .paired(devices: devices, isPinned: false)
+    return .paired(devices: devices, isPinned: isPinned(url))
+  }
+
+  func isPinned(_ url: String) -> Bool {
+    let profile = profile
+    if pinsOnTheirWay.contains(Self.pinKey(profile: profile, url: url)) { return true }
+    guard let view = sync.view else { return false }
+    let shown = view.profiles.first { $0.syncId == profile } ?? view.profiles.first(where: \.isDefault)
+    return shown.map { PinnedURLs.contains(url, in: $0.pinned) } ?? false
+  }
+
+  nonisolated static func pinKey(profile: String, url: String) -> String { profile + "\n" + url }
+
+  private var isDark: Bool {
+    let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+    return (scene?.keyWindow?.traitCollection ?? scene?.traitCollection)?.userInterfaceStyle == .dark
   }
 
   public var facts: PageMenuFacts? {
@@ -37,6 +69,9 @@ public final class LivePageMenuSource: PageMenuSource {
     let display = runtime.displayUrl(tab.url)
     let host = display.hostUnicode.isEmpty ? display.host : display.hostUnicode
     let isWeb = tab.url.hasPrefix("https://") || tab.url.hasPrefix("http://")
+    let pageURL = info?.url ?? URL(string: tab.url)
+    if !tab.isPrivate, let pageURL, let chosen = PageTranslation.chosenLanguage(in: pageURL) { translation.remember(chosen) }
+    let language = translation.target
     return PageMenuFacts(
       url: info?.url?.absoluteString ?? tab.url,
       title: info?.title ?? tab.title,
@@ -48,9 +83,18 @@ public final class LivePageMenuSource: PageMenuSource {
       blockersOn: !exemptHosts.contains(display.host),
       summarizeOffered: info?.canSummarize ?? false,
       canPrint: info?.canPrint ?? false,
+      translateLanguage: PageTranslation.displayName(of: language),
+      translateOffered: isWeb && tab.hasPage,
+      translateAsks: PageTranslation.asks(isPrivate: tab.isPrivate, confirmed: translation.confirmed),
       offersPasswords: false,
-      sync: tab.isPrivate ? .notOffered : pageSync,
-      site: SiteFacts(host: host, zoomPercent: info?.zoomPercent ?? 100, desktopSite: info?.isDesktopSite ?? false)
+      sync: tab.isPrivate ? .notOffered : pageSync(url: tab.url),
+      site: SiteFacts(
+        host: host,
+        nightShade: nightShade.isOn(for: display.host, isPrivate: tab.isPrivate, dark: isDark),
+        zoomPercent: info?.zoomPercent ?? 100,
+        desktopSite: info?.isDesktopSite ?? false,
+        permissions: tab.isPrivate ? [] : sites.permissions(for: display.host)
+      )
     )
   }
 
@@ -97,8 +141,71 @@ public final class LivePageMenuSource: PageMenuSource {
       commands?.reload()
     case .fillPassword:
       model.send(.present(.passwordsPicker))
-    case .openInDefaultBrowser, .translate, .addToHomeScreen, .togglePin, .setNightShade, .revoke:
-      break
+    case .translate:
+      translate()
+    case .addToHomeScreen:
+      guard let tab = model.selectedTab, !tab.isPrivate else { return }
+      commands?.share()
+    case .togglePin:
+      pin()
+    case .setNightShade(let on):
+      guard let tab = model.selectedTab else { return }
+      let host = runtime.displayUrl(tab.url).host
+      guard !host.isEmpty else { return }
+      nightShade.setSite(on, host: host, isPrivate: tab.isPrivate)
+    case .revoke(let kind):
+      guard let tab = model.selectedTab, !tab.isPrivate else { return }
+      sites.revoke(kind, host: runtime.displayUrl(tab.url).host)
+    case .openInDefaultBrowser:
+      let current = commands?.pageInfo?.url ?? model.selectedTab.flatMap { URL(string: $0.url) }
+      guard let url = current, let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" else { return }
+      UIApplication.shared.open(url)
+    }
+  }
+
+  private func translate() {
+    guard let model, let tab = model.selectedTab else { return }
+    let current = model.pageCommands?.pageInfo?.url ?? URL(string: tab.url)
+    guard let page = current, let target = PageTranslation.url(translating: page, into: translation.target) else { return }
+    if !tab.isPrivate { translation.confirm() }
+    let id = tab.id
+    guard let webTab = web.existingTab(id) else {
+      if let validated = try? runtime.validateExternalUrl(target.absoluteString, source: .page) { model.openPage(validated) }
+      return
+    }
+    webTab.load(target)
+  }
+
+  private func pin() {
+    guard let model, let tab = model.selectedTab, !tab.isPrivate, tab.url.hasPrefix("https://") || tab.url.hasPrefix("http://") else { return }
+    guard sync.isEnabled else {
+      model.toasts.show(
+        Toast(
+          key: "pin-needs-sync", title: String(localized: "Sync With Your Mac to Pin Tabs"), systemImage: "laptopcomputer",
+          action: Toast.Action(title: String(localized: "Set Up")) { [weak model] in model?.send(.present(.settings(page: "sync"))) }))
+      return
+    }
+    guard !isPinned(tab.url) else { return }
+    let key = Self.pinKey(profile: profile, url: tab.url)
+    let space = profile.isEmpty ? nil : profile
+    pinsOnTheirWay.insert(key)
+    let runtime = runtime
+    let url = tab.url
+    let title = tab.title
+    Task { [weak self, weak model] in
+      let pinned: Bool
+      if let client = await runtime.openedClient() {
+        pinned = (try? await client.bookmarks.add(url: url, title: title, spaceId: space)) != nil
+      } else {
+        pinned = false
+      }
+      guard let model else { return }
+      if pinned {
+        _ = model.haptics.play(.land)
+      } else {
+        self?.pinsOnTheirWay.remove(key)
+        model.toasts.show(Toast(key: "pin-failed", title: String(localized: "Couldn’t Pin to Your Mac"), tone: .warning, outcome: .error))
+      }
     }
   }
 }

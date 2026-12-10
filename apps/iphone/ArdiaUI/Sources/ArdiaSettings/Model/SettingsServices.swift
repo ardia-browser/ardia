@@ -17,6 +17,7 @@ public protocol SettingsServices: SettingsStorage {
   var appIconName: String { get }
   var appVersion: String { get }
   var isBusy: Set<SettingsBusy> { get }
+  var listRefusal: String? { get }
   func checkPhrase(_ text: String) -> PhraseStatus
   func run(_ command: SettingsCommand) async -> Bool
 }

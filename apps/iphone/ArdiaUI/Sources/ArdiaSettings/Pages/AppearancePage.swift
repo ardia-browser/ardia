@@ -20,7 +20,9 @@ struct AppearancePage: View {
       }
       Section {
         Text("Color")
+          .listRowSeparator(.hidden, edges: .bottom)
         SwatchGrid(selected: color) { services.set(.color, to: .text($0.rawValue)) }
+          .listRowSeparator(.hidden, edges: .top)
         if services.offers.sync {
           Toggle(String(localized: "Match My Mac"), isOn: Binding(get: { services.value(.color) == .unset }, set: { on in
             services.set(.color, to: on ? .unset : .text((color ?? .plum).rawValue))

@@ -118,8 +118,12 @@ nonisolated public enum PageMenuLayout {
     percent.formatted(.percent.scale(1))
   }
 
-  public static func pinFeedback(isPinned: Bool) -> String {
-    isPinned ? String(localized: "Pinned to Mac") : String(localized: "Unpinned from Mac")
+  public static func pinFeedback(wasPinned: Bool) -> String {
+    wasPinned ? String(localized: "Already Pinned to Mac") : String(localized: "Pinned to Mac")
+  }
+
+  public static func pinNeedsSync(_ facts: PageMenuFacts) -> Bool {
+    facts.sync == .notPaired
   }
 
   public static let copiedFeedback = String(localized: "Copied Link")

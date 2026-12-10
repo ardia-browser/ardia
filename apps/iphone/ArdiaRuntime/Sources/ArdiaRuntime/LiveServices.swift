@@ -21,6 +21,9 @@ public final class LiveServices {
   public let deckSource: LiveDeckSource
   public let library: LiveLibrarySource
   public let pageMenu: LivePageMenuSource
+  public let sites: SiteStore
+  public let nightShade: NightShadeController
+  let rules: LiveContentRuleSource
   public private(set) var deck: DeckController?
 
   private weak var model: AppModel?
@@ -42,11 +45,22 @@ public final class LiveServices {
     self.sync = sync
     self.deckSource = deckSource
     self.vault = vault
-    settings = LiveSettings(
+    let sites = SiteStore()
+    let nightShade = NightShadeController.live(sites: sites, runtime: runtime, web: web, model: model)
+    self.sites = sites
+    self.nightShade = nightShade
+    let settings = LiveSettings(
       runtime: runtime, sync: sync, vault: vault, bundledLists: Self.bundledListIds(),
-      offers: SettingsOffers(defaultBrowser: offersDefaultBrowser, isDefaultBrowser: model.openedAsDefaultBrowser))
+      offers: SettingsOffers(defaultBrowser: offersDefaultBrowser, isDefaultBrowser: model.openedAsDefaultBrowser), sites: sites)
+    self.settings = settings
+    rules = LiveContentRuleSource(
+      runtime: runtime, bundledDirectory: Bundle.main.url(forResource: "ContentRules", withExtension: nil),
+      lists: { [weak settings] in settings?.ruleInputs ?? [] },
+      exemptHosts: { [weak settings] in settings?.trustedHosts ?? [] })
     onboarding = LiveOnboardingSettings(runtime: runtime, sync: sync, offersDefaultBrowser: offersDefaultBrowser)
-    pageMenu = LivePageMenuSource(model: model, runtime: runtime, sync: sync, currentSpace: currentSpace)
+    pageMenu = LivePageMenuSource(
+      model: model, runtime: runtime, sync: sync, currentSpace: currentSpace, web: web, sites: sites, nightShade: nightShade,
+      translation: TranslationPreferences(runtime: runtime))
     library = LiveLibrarySource(
       runtime: runtime,
       downloadsDirectory: DownloadCenter.standardDirectory(),
@@ -83,6 +97,9 @@ public final class LiveServices {
     started = true
     SyncBackground.coordinator = sync
     web.loginVault = vault
+    web.blocker.source = rules
+    settings.ruleCount = { [weak rules] id in rules?.ruleCount(for: id) }
+    nightShade.watch(web)
     web.downloads.observer = DownloadRecorder(runtime: runtime, forwardingTo: web.downloads.observer)
     settings.hooks = SettingsHooks(
       refreshBlocking: { [weak web] in
@@ -98,7 +115,8 @@ public final class LiveServices {
       exportTabs: { [weak model] in
         guard let model else { return }
         Self.share(text: model.tabs.tabs.filter { !$0.isPrivate && $0.hasPage }.map(\.url).joined(separator: "\n"))
-      }
+      },
+      nightShadeChanged: { [weak nightShade] in nightShade?.applyAll() }
     )
     sync.onViewChanged = { [weak self] view in
       self?.writeWidgets(view)

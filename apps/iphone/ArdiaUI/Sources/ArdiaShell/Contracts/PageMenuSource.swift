@@ -67,6 +67,7 @@ nonisolated public struct PageMenuFacts: Hashable, Sendable {
   public var shareOffersHomeScreen: Bool
   public var translateLanguage: String?
   public var translateOffered: Bool
+  public var translateAsks: Bool
   public var offersPasswords: Bool
   public var offersDefaultBrowser: Bool
   public var sync: PageMenuSync
@@ -88,6 +89,7 @@ nonisolated public struct PageMenuFacts: Hashable, Sendable {
     shareOffersHomeScreen: Bool = true,
     translateLanguage: String? = nil,
     translateOffered: Bool = false,
+    translateAsks: Bool = true,
     offersPasswords: Bool = false,
     offersDefaultBrowser: Bool = false,
     sync: PageMenuSync = .notOffered,
@@ -108,6 +110,7 @@ nonisolated public struct PageMenuFacts: Hashable, Sendable {
     self.shareOffersHomeScreen = shareOffersHomeScreen
     self.translateLanguage = translateLanguage
     self.translateOffered = translateOffered
+    self.translateAsks = translateAsks
     self.offersPasswords = offersPasswords
     self.offersDefaultBrowser = offersDefaultBrowser
     self.sync = sync

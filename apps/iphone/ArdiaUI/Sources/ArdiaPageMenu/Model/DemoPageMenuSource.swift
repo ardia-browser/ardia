@@ -16,12 +16,13 @@ public final class DemoPageMenuSource: PageMenuSource {
     guard var next = facts else { return }
     switch action {
     case .setBlockers(let on): next.blockersOn = on
+    case .translate: next.translateAsks = next.isPrivate
     case .setNightShade(let on): next.site.nightShade = on
     case .setZoom(let percent): next.site.zoomPercent = percent
     case .setDesktopSite(let on): next.site.desktopSite = on
     case .revoke(let kind): next.site.permissions.removeAll { $0 == kind }
     case .togglePin:
-      if case .paired(let devices, let pinned) = next.sync { next.sync = .paired(devices: devices, isPinned: !pinned) }
+      if case .paired(let devices, _) = next.sync { next.sync = .paired(devices: devices, isPinned: true) }
     default: break
     }
     facts = next

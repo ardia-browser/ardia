@@ -103,4 +103,41 @@ import Testing
     #expect(source.facts.map(PageMenuLayout.isPinned) == true)
     #expect(source.performed.count == 3)
   }
+
+  @Test func pinOnlyPinsAndSaysWhenAlreadyPinned() {
+    let source = DemoPageMenuSource()
+    source.perform(.togglePin)
+    source.perform(.togglePin)
+    #expect(source.facts.map(PageMenuLayout.isPinned) == true)
+    #expect(PageMenuLayout.pinFeedback(wasPinned: false) == "Pinned to Mac")
+    #expect(PageMenuLayout.pinFeedback(wasPinned: true) == "Already Pinned to Mac")
+  }
+
+  @Test func pinWithoutSyncClosesTheMenuToOfferSetUp() {
+    #expect(PageMenuLayout.pinNeedsSync(facts { $0.sync = .notPaired }))
+    #expect(!PageMenuLayout.pinNeedsSync(facts { $0.sync = .paired(devices: [], isPinned: false) }))
+    #expect(PageMenuLayout.showsPin(facts { $0.sync = .notPaired }))
+  }
+
+  @Test func translateRowFollowsTheFacts() {
+    let offered = PageMenuLayout.groups(for: facts { $0.translateOffered = true; $0.translateLanguage = "English" }).flatMap(\.self)
+    #expect(offered.contains(.translate(language: "English")))
+    #expect(offered.first { $0 == .translate(language: "English") }?.title == "Translate to English")
+    #expect(!PageMenuLayout.groups(for: facts()).flatMap(\.self).contains(.translate(language: nil)))
+    #expect(PageMenuLayout.closesMenu(.translate))
+    #expect(facts().translateAsks)
+  }
+
+  @Test func addToHomeScreenShowsOnlyWhenShareCannotAndRunsAfterTheMenu() {
+    #expect(!PageMenuLayout.groups(for: facts()).flatMap(\.self).contains(.addToHomeScreen))
+    let rows = PageMenuLayout.groups(for: facts { $0.shareOffersHomeScreen = false }).flatMap(\.self)
+    #expect(rows.contains(.addToHomeScreen))
+    #expect(!PageMenuLayout.groups(for: facts { $0.shareOffersHomeScreen = false; $0.isPrivate = true }).flatMap(\.self).contains(.addToHomeScreen))
+    #expect(PageMenuLayout.runsAfterDismissal(.addToHomeScreen))
+  }
+
+  @Test func nightShadeKeepsTheMenuOpen() {
+    #expect(!PageMenuLayout.closesMenu(.setNightShade(true)))
+    #expect(!PageMenuLayout.closesMenu(.revoke(.camera)))
+  }
 }

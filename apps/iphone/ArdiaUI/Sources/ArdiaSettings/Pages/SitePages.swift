@@ -48,6 +48,8 @@ struct SiteSettingsRootPage: View {
                 }
               }
             }
+            .tint(.primary)
+            .foregroundStyle(.primary)
             .swipeActions {
               Button(String(localized: "Revoke"), role: .destructive) { actions.run(.revoke(host: row.host, kind: nil)) }
             }
@@ -87,7 +89,7 @@ struct FilterListsPage: View {
       Section {
         BusyButton(title: String(localized: "Update Now"), busyTitle: String(localized: "Updating Lists…"), isBusy: services.isBusy.contains(.updatingLists)) { actions.run(.updateLists) }
       } footer: {
-        Text("Checked weekly.")
+        Text("Built-in lists update with Ardia. Lists you added update when you tap Update Now.")
       }
       ForEach(groups, id: \.self) { group in
         Section(group) {
@@ -112,8 +114,10 @@ struct FilterListsPage: View {
     .refreshable { _ = await actions.runAndWait(.updateLists) }
     .confirmationDialog(String(localized: "Restore Default Filter Lists?"), isPresented: $restoring, titleVisibility: .visible) {
       Button(String(localized: "Restore Defaults"), role: .destructive) { actions.run(.restoreDefaultLists) }
+    } message: {
+      Text(SettingsCopy.restoreListsMessage(customCount: services.filterLists.filter(\.isCustom).count))
     }
-    .sheet(isPresented: $adding) { AddListSheet() }
+    .sheet(isPresented: $adding) { AddListSheet(services: services) }
   }
 
   private func facts(_ list: FilterListRow) -> String {
@@ -126,36 +130,84 @@ struct FilterListsPage: View {
 }
 
 struct AddListSheet: View {
+  let services: any SettingsServices
   @Environment(\.dismiss) private var dismiss
   @Environment(\.settingsActions) private var actions
+  @Environment(\.haptics) private var haptics
   @State private var address = ""
+  @State private var failure: String?
+  @State private var isAdding = false
+  @FocusState private var focused: Bool
+
+  private var problem: String? { SettingsCopy.addListProblem(address) }
+  private var canAdd: Bool { !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && problem == nil && !isAdding }
 
   var body: some View {
     NavigationStack {
       Form {
         Section {
-          TextField(String(localized: "List Address"), text: $address)
+          TextField(String(localized: "List Address"), text: $address, prompt: Text(verbatim: "https://example.com/filters.txt"))
             .keyboardType(.URL)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
+            .submitLabel(.done)
+            .focused($focused)
+            .disabled(isAdding)
+            .onSubmit(add)
+            .onChange(of: address) { failure = nil }
         } footer: {
-          Text(SettingsCopy.addListProblem(address) ?? String(localized: "Adblock Plus or uBlock Origin format."))
+          footer
         }
       }
       .navigationTitle(String(localized: "Add a List"))
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
-        ToolbarItem(placement: .cancellationAction) { Button(String(localized: "Cancel")) { dismiss() } }
+        ToolbarItem(placement: .cancellationAction) {
+          Button(String(localized: "Cancel")) { dismiss() }
+            .disabled(isAdding)
+        }
         ToolbarItem(placement: .confirmationAction) {
-          Button(String(localized: "Add")) {
-            actions.run(.addList(url: address.trimmingCharacters(in: .whitespacesAndNewlines)))
-            dismiss()
+          if isAdding {
+            ProgressView()
+              .accessibilityLabel(String(localized: "Adding List"))
+          } else {
+            Button(String(localized: "Add"), action: add)
+              .disabled(!canAdd)
           }
-          .disabled(address.isEmpty || SettingsCopy.addListProblem(address) != nil)
         }
       }
     }
-    .presentationDetents([.medium])
+    .presentationDetents([.medium, .large])
+    .interactiveDismissDisabled(isAdding)
+    .onAppear { focused = true }
+  }
+
+  @ViewBuilder
+  private var footer: some View {
+    if let failure {
+      Text(failure).foregroundStyle(.red)
+    } else if let problem {
+      Text(problem)
+    } else {
+      Text("Adblock Plus or uBlock Origin format.")
+    }
+  }
+
+  private func add() {
+    guard canAdd else { return }
+    isAdding = true
+    let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
+    Task {
+      let added = await actions.runAndWait(.addList(url: trimmed))
+      isAdding = false
+      if added {
+        _ = haptics?.play(.success)
+        dismiss()
+      } else {
+        _ = haptics?.play(.error)
+        failure = services.listRefusal ?? FilterListRefusal.couldNotSave.message
+      }
+    }
   }
 }
 

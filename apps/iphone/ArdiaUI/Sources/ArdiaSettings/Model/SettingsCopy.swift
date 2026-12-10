@@ -114,12 +114,18 @@ nonisolated public enum SettingsCopy {
     return ClearDataCopy.joined(names)
   }
 
+  public static func restoreListsMessage(customCount: Int) -> String {
+    guard customCount > 0 else { return String(localized: "uBlock Origin’s default lists turn back on and the rest turn off.") }
+    if customCount == 1 {
+      return String(localized: "uBlock Origin’s default lists turn back on, the rest turn off, and 1 list you added will be removed.")
+    }
+    return String(localized: "uBlock Origin’s default lists turn back on, the rest turn off, and \(customCount.formatted()) lists you added will be removed.")
+  }
+
   public static func addListProblem(_ text: String) -> String? {
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return nil }
-    guard let url = URL(string: trimmed), url.scheme?.lowercased() == "https", let host = url.host, host.contains(".") else {
-      return String(localized: "Enter an https:// address.")
-    }
+    if case .failure(let refusal) = CustomFilterList.address(trimmed) { return refusal.message }
     return nil
   }
 }

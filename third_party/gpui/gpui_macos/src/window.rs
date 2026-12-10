@@ -101,6 +101,7 @@ const PRESENT_RETRIES: u32 = 3;
 static RESTORES_WORKSPACE_AT_LAUNCH_DEFAULT: Once = Once::new();
 
 static mut WINDOW_CLASS: *const AnyClass = ptr::null();
+const TUCKED_TRAFFIC_LIGHTS_X: f32 = -127.0;
 pub(crate) static mut PANEL_CLASS: *const AnyClass = ptr::null();
 static mut VIEW_CLASS: *const AnyClass = ptr::null();
 static mut BLURRED_VIEW_CLASS: *const AnyClass = ptr::null();
@@ -505,6 +506,14 @@ unsafe fn build_window_class(name: &CStr, superclass: &AnyClass) -> *const AnyCl
         );
 
         decl.add_method(sel!(close), close_window as extern "C" fn(_, Sel));
+        decl.add_method(
+            sel!(gpuiTrafficLightFrameDidChange:),
+            traffic_light_frame_did_change as extern "C" fn(_, Sel, *mut AnyObject),
+        );
+        decl.add_method(
+            sel!(gpuiRealignTrafficLights),
+            realign_traffic_lights as extern "C" fn(_, Sel),
+        );
 
         decl.add_method(
             sel!(draggingEntered:),
@@ -715,7 +724,8 @@ pub(crate) struct MacWindowState {
     synthetic_drag_counter: usize,
     traffic_light_position: Option<Point<Pixels>>,
     native_titlebar_visible: bool,
-    traffic_lights_hidden: bool,
+    traffic_lights_opacity: f32,
+    traffic_light_watched: Option<Retained<NSButton>>,
     traffic_light_frames: Option<TrafficLightFrames>,
     pre_fullscreen_traffic_light_frames: Option<TrafficLightFrames>,
     transparent_titlebar: bool,
@@ -822,9 +832,10 @@ impl MacWindowState {
         if !self.native_titlebar_visible {
             self.update_native_titlebar_visibility();
         }
-        self.update_traffic_lights_hidden();
+        self.watch_traffic_lights();
+        self.update_traffic_lights_alpha();
 
-        if let Some(traffic_light_position) = self.traffic_light_position {
+        if let Some(traffic_light_position) = self.traffic_light_spot() {
             if self.is_fullscreen() && !self.is_exiting_fullscreen {
                 self.restore_traffic_light();
                 return;
@@ -912,16 +923,107 @@ impl MacWindowState {
         }
     }
 
-    fn update_traffic_lights_hidden(&self) {
-        let hidden = self.traffic_lights_hidden && !self.is_fullscreen();
+    fn update_traffic_lights_alpha(&self) {
+        let alpha = if self.is_fullscreen() && !self.is_exiting_fullscreen {
+            1.0
+        } else if self.traffic_lights_opacity > 0.0 {
+            f64::from(self.traffic_lights_opacity)
+        } else {
+            1.0
+        };
         let Some(buttons) = self.traffic_light_buttons() else {
             return;
         };
         for button in [&buttons.close, &buttons.minimize, &buttons.zoom] {
-            if button.isHidden() != hidden {
-                button.setHidden(hidden);
+            if button.alphaValue() != alpha {
+                button.setAlphaValue(alpha);
             }
         }
+    }
+
+    fn sharing_badge_shown(&self) -> bool {
+        let Some(bar) = self
+            .native_window()
+            .standardWindowButton(NSWindowButton::CloseButton)
+            .and_then(|close| unsafe { close.superview() })
+        else {
+            return false;
+        };
+        bar.subviews().iter().any(|view| {
+            let name = view.class().name().to_string_lossy();
+            name.contains("SharingSession") && name.contains("Indicator") && !view.isHidden()
+        })
+    }
+
+    fn traffic_light_spot(&self) -> Option<Point<Pixels>> {
+        let position = self.traffic_light_position?;
+        Some(
+            if self.traffic_lights_opacity > 0.0 || self.sharing_badge_shown() {
+                position
+            } else {
+                point(px(TUCKED_TRAFFIC_LIGHTS_X), position.y)
+            },
+        )
+    }
+
+    fn watch_traffic_lights(&mut self) {
+        if self.traffic_light_position.is_none() {
+            return;
+        }
+        let observer: *const AnyObject = if unsafe { is_gpui_window(self.native_window) } {
+            self.native_window
+        } else if let Some(observer) = self.host.as_ref().and_then(hosted::Host::observer) {
+            observer
+        } else {
+            return;
+        };
+        let Some(close) = self
+            .native_window()
+            .standardWindowButton(NSWindowButton::CloseButton)
+        else {
+            return;
+        };
+        if self
+            .traffic_light_watched
+            .as_ref()
+            .is_some_and(|watched| Retained::as_ptr(watched) == Retained::as_ptr(&close))
+        {
+            return;
+        }
+        unsafe {
+            let center: *mut AnyObject = msg_send![class!(NSNotificationCenter), defaultCenter];
+            let name = ns_string("NSViewFrameDidChangeNotification");
+            if let Some(watched) = self.traffic_light_watched.take() {
+                let _: () = msg_send![
+                    center,
+                    removeObserver: observer,
+                    name: name,
+                    object: &*watched
+                ];
+            }
+            let _: () = msg_send![
+                center,
+                addObserver: observer,
+                selector: sel!(gpuiTrafficLightFrameDidChange:),
+                name: name,
+                object: &*close
+            ];
+        }
+        self.traffic_light_watched = Some(close);
+    }
+
+    fn traffic_lights_moved_away(&self) -> bool {
+        let Some(position) = self.traffic_light_spot() else {
+            return false;
+        };
+        if self.is_fullscreen() {
+            return false;
+        }
+        self.native_window()
+            .standardWindowButton(NSWindowButton::CloseButton)
+            .is_some_and(|close| {
+                close.frame().origin != NSPoint::new(position.x.to_f64(), position.y.to_f64())
+            })
     }
 
     fn update_native_titlebar_visibility(&self) {
@@ -1471,7 +1573,8 @@ impl MacWindow {
                     .as_ref()
                     .and_then(|titlebar| titlebar.traffic_light_position),
                 native_titlebar_visible: true,
-                traffic_lights_hidden: false,
+                traffic_lights_opacity: 1.0,
+                traffic_light_watched: None,
                 traffic_light_frames: None,
                 pre_fullscreen_traffic_light_frames: None,
                 transparent_titlebar: host_window.is_none()
@@ -1998,6 +2101,7 @@ impl Drop for MacWindow {
         this.input_latency_callback = None;
         this.stop_deferred_presents();
         let detached = this.host.as_mut().and_then(hosted::Host::detach);
+        this.traffic_light_watched = None;
         if this.host.is_none() {
             unsafe {
                 let _: () =
@@ -2010,6 +2114,8 @@ impl Drop for MacWindow {
         if let Some(mut detached) = detached {
             if !host_closed {
                 this.restore_traffic_light();
+                this.traffic_lights_opacity = 1.0;
+                this.update_traffic_lights_alpha();
             }
             let foreground_executor = this.foreground_executor.clone();
             drop(this);
@@ -2908,11 +3014,19 @@ impl PlatformWindow for MacWindow {
         self.set_traffic_light_position(origin);
     }
 
-    fn set_traffic_lights_hidden(&self, hidden: bool) {
+    fn set_traffic_lights_opacity(&self, opacity: f32) {
+        let opacity = if opacity.is_finite() {
+            opacity.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
         let mut state = self.0.lock();
-        state.traffic_lights_hidden = hidden;
-        if hidden || state.traffic_light_requests.pending().is_none() {
-            state.update_traffic_lights_hidden();
+        if state.traffic_lights_opacity == opacity {
+            return;
+        }
+        state.traffic_lights_opacity = opacity;
+        if state.traffic_light_requests.pending().is_none() {
+            state.move_traffic_light();
         }
     }
 
@@ -4443,6 +4557,7 @@ extern "C" fn window_will_enter_fullscreen(this: &AnyObject, _: Sel, _: *mut Any
     lock.pre_fullscreen_traffic_light_frames = lock.traffic_light_frames;
     lock.restore_traffic_light();
     lock.apply_fullscreen_titlebar_opacity();
+    lock.update_traffic_lights_alpha();
 }
 
 extern "C" fn window_did_fail_to_enter_fullscreen(this: &AnyObject, _: Sel, _: *mut AnyObject) {
@@ -4469,6 +4584,7 @@ extern "C" fn window_did_fail_to_exit_fullscreen(this: &AnyObject, _: Sel, _: *m
         lock.apply_fullscreen_titlebar_opacity();
     }
     lock.restore_traffic_light();
+    lock.update_traffic_lights_alpha();
 }
 
 extern "C" fn window_did_exit_fullscreen(this: &AnyObject, _: Sel, _: *mut AnyObject) {
@@ -4672,6 +4788,54 @@ extern "C" fn window_should_close(this: &AnyObject, _: Sel, _: *mut AnyObject) -
         should_close.to_objc()
     } else {
         Bool::YES
+    }
+}
+
+pub(super) extern "C" fn traffic_light_frame_did_change(
+    this: &AnyObject,
+    _: Sel,
+    _: *mut AnyObject,
+) {
+    let Some(state) = (unsafe { window_state_if_set(this) }) else {
+        return;
+    };
+    if let Some(mut state) = state.try_lock() {
+        if !state.traffic_lights_moved_away() {
+            return;
+        }
+        if state.traffic_lights_opacity <= 0.0 && !state.sharing_badge_shown() {
+            state.move_traffic_light();
+        }
+    }
+    unsafe {
+        let _: () = msg_send![
+            class!(NSObject),
+            cancelPreviousPerformRequestsWithTarget: this,
+            selector: sel!(gpuiRealignTrafficLights),
+            object: ptr::null_mut::<AnyObject>()
+        ];
+        let modes: *mut AnyObject = msg_send![
+            class!(NSArray),
+            arrayWithObject: ns_string("kCFRunLoopCommonModes")
+        ];
+        let _: () = msg_send![
+            this,
+            performSelector: sel!(gpuiRealignTrafficLights),
+            withObject: ptr::null_mut::<AnyObject>(),
+            afterDelay: 0.0f64,
+            inModes: modes
+        ];
+    }
+}
+
+pub(super) extern "C" fn realign_traffic_lights(this: &AnyObject, _: Sel) {
+    let Some(state) = (unsafe { window_state_if_set(this) }) else {
+        return;
+    };
+    if let Some(mut state) = state.try_lock()
+        && state.traffic_lights_moved_away()
+    {
+        state.move_traffic_light();
     }
 }
 

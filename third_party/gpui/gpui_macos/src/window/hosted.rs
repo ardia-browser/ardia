@@ -3,8 +3,9 @@ use super::{
     native_views::{
         route_key_down, route_make_first_responder, route_perform_key_equivalent, route_send_event,
     },
-    window_did_change_key_status, window_did_change_occlusion_state, window_did_change_screen,
-    window_did_move, window_did_resize, window_state_if_set,
+    realign_traffic_lights, traffic_light_frame_did_change, window_did_change_key_status,
+    window_did_change_occlusion_state, window_did_change_screen, window_did_move,
+    window_did_resize, window_state_if_set,
 };
 use crate::ns_string;
 use objc2::{
@@ -88,6 +89,14 @@ fn observer_class() -> &'static AnyClass {
                 sel!(windowWillClose:),
                 window_will_close as extern "C" fn(_, Sel, *mut AnyObject),
             );
+            builder.add_method(
+                sel!(gpuiTrafficLightFrameDidChange:),
+                traffic_light_frame_did_change as extern "C" fn(_, Sel, *mut AnyObject),
+            );
+            builder.add_method(
+                sel!(gpuiRealignTrafficLights),
+                realign_traffic_lights as extern "C" fn(_, Sel),
+            );
             builder.add_method(sel!(dealloc), dealloc_observer as extern "C" fn(_, Sel));
         }
         builder.register()
@@ -154,6 +163,12 @@ impl Host {
             observer: Some(observer),
             chrome: None,
         }
+    }
+
+    pub(super) fn observer(&self) -> Option<*const AnyObject> {
+        self.observer
+            .as_deref()
+            .map(|observer| observer as *const AnyObject)
     }
 
     pub(super) fn save_chrome(&mut self) {

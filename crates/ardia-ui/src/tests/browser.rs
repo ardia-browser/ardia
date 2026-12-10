@@ -293,7 +293,7 @@ impl H {
     }
 
     fn lights_hidden(&self, cx: &mut TestAppContext) -> bool {
-        self.view(cx, |v| v.backdrop().lights_hidden())
+        self.view(cx, |v| v.backdrop().lights_opacity() == 0.0)
     }
 
     fn set_native(&self, cx: &mut TestAppContext, tab: &TabId, raw: usize, dt: Option<usize>) {
@@ -675,8 +675,14 @@ fn command_s_hides_the_sidebar_and_the_edge_peeks_it_back(cx: &mut TestAppContex
     b.hide_sidebar(cx);
     let hidden = !b.state().sidebar_shown(b.window.as_str()) && !b.shown(cx, "sidebar");
     assert!(hidden && b.lights_hidden(cx) && b.rect(cx, "content-card").origin.x == px(9.));
-    let tucked = b.view(cx, |v| v.backdrop().lights()).expect("lights");
-    assert!(tucked.x >= px(0.) && tucked.y >= px(0.));
+    let parked = b.view(cx, |v| v.backdrop().lights()).expect("lights");
+    let width = b.view(cx, |v| v.backdrop().size()).expect("size")[0];
+    let centre = crate::window::layout::parked_lights(width);
+    assert_eq!(
+        parked,
+        crate::primitives::theme_bridge::traffic_light_origin(centre)
+    );
+    assert!(parked.y >= px(0.) && parked.x > px(100.));
     b.update(cx, |v, w, cx| {
         v.handle(Msg::EdgeHover(true), w, cx);
         assert!(!v.sidebar_edge.peek.gate.is_out());
@@ -690,6 +696,9 @@ fn command_s_hides_the_sidebar_and_the_edge_peeks_it_back(cx: &mut TestAppContex
     assert!(!b.lights_hidden(cx));
     b.keys(cx, "cmd-s");
     assert!(b.state().sidebar_shown(b.window.as_str()) && !b.lights_hidden(cx));
+    b.update(cx, |v, _, _| v.dock.snap(1.0));
+    b.redraw(cx);
+    assert!(!b.lights_hidden(cx));
 }
 
 #[gpui::test]

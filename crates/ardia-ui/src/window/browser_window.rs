@@ -45,7 +45,9 @@ use crate::sidebar::{floating_sidebar, tab_strip};
 use crate::store_link::{StoreChange, StoreLink};
 use crate::window::backdrop::BackdropDriver;
 use crate::window::chrome::{Chrome, ChromeUi};
-use crate::window::layout::{ChromeLayout, LayoutInput, Rect, chrome_layout};
+use crate::window::layout::{
+    ChromeLayout, LayoutInput, LightsMove, LightsPlace, Rect, blend_lights, chrome_layout,
+};
 use crate::window::motion::{Curve, DOCK_SLIDE_MS, DockMove, Motion, dock_move};
 use crate::window::native_views::NativeViews;
 use crate::window::page_full_screen::entry_kind;
@@ -75,6 +77,14 @@ impl Destination {
 }
 pub const PROFILE_SLIDE: f32 = 24.0;
 pub const REMOVED_PIN_TITLE: &str = "Removed Pinned Tab";
+#[derive(Clone, Copy)]
+struct LightsHandoff {
+    from: LightsPlace,
+    dock_from: f32,
+    to_docked: bool,
+    how: LightsMove,
+}
+
 #[derive(Clone, Debug)]
 struct DockSlide {
     duration: Duration,
@@ -134,6 +144,8 @@ pub struct BrowserWindowView {
     pub(crate) ui: ChromeUi,
     pub(crate) dock: Motion,
     dock_slide: Option<DockSlide>,
+    lights_shown: Option<LightsPlace>,
+    lights_handoff: Option<LightsHandoff>,
     slide_frames: Option<crate::window::slide_frames::SlideFrames>,
     pub(crate) peek: Motion,
     pub(crate) peek_motion: crate::content::peek_motion::PeekDriver,
@@ -531,6 +543,8 @@ impl BrowserWindowView {
             },
             dock: Motion::rest(if shown { 1.0 } else { 0.0 }),
             dock_slide: None,
+            lights_shown: None,
+            lights_handoff: None,
             slide_frames: None,
             peek: Motion::rest(0.0),
             peek_motion: Default::default(),
@@ -1123,6 +1137,27 @@ impl BrowserWindowView {
                     window.window_handle().window_id().as_u64(),
                 );
             }
+            let dock_from = self.dock.value(now);
+            let interrupting = self.lights_handoff.is_some() && self.dock.running(now);
+            self.lights_handoff =
+                self.lights_shown
+                    .filter(|_| !duration.is_zero())
+                    .and_then(|from| {
+                        let from_peek = shown && self.peek.value(now) > 0.0 && from.opacity > 0.0;
+                        let how = if !shown {
+                            LightsMove::FadeThenGlide
+                        } else if from.opacity > 0.0 {
+                            LightsMove::Together
+                        } else {
+                            LightsMove::GlideThenFade
+                        };
+                        (from_peek || interrupting).then_some(LightsHandoff {
+                            from,
+                            dock_from,
+                            to_docked: shown,
+                            how,
+                        })
+                    });
             self.dock.go(target, duration, curve, now);
             self.sidebar_dock_changed(shown);
             if shown {
@@ -5264,9 +5299,31 @@ impl BrowserWindowView {
                 .backdrop_gradients([f32::from(viewport.width), f32::from(viewport.height)]),
         );
         let fading = self.backdrop.apply(window, now);
-        let spot = layout.lights.unwrap_or(ardia_theme::layout::lights::CENTER);
-        self.backdrop.place_lights(traffic_light_origin(spot), window);
-        self.backdrop.hide_lights(layout.lights.is_none(), window);
+        let handoff = self
+            .lights_handoff
+            .filter(|_| self.dock.running(now))
+            .map(|handoff| {
+                let to = if handoff.to_docked {
+                    layout.docked_lights_place()
+                } else {
+                    layout.lights_place
+                };
+                let span = self.dock.target() - handoff.dock_from;
+                let progress = if span.abs() < f32::EPSILON {
+                    1.0
+                } else {
+                    (self.dock.value(now) - handoff.dock_from) / span
+                };
+                blend_lights(handoff.from, to, progress, handoff.how)
+            });
+        if handoff.is_none() {
+            self.lights_handoff = None;
+        }
+        let place = handoff.unwrap_or(layout.lights_place);
+        self.lights_shown = Some(place);
+        self.backdrop
+            .place_lights(traffic_light_origin(place.center), window);
+        self.backdrop.fade_lights(place.opacity, window);
         fading
     }
 

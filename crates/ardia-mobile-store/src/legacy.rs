@@ -656,6 +656,64 @@ mod tests {
             .unwrap()
     }
 
+    fn family_state(source: &Path) -> Vec<(String, Vec<u8>, u64, std::time::SystemTime)> {
+        use std::os::unix::fs::MetadataExt;
+        ["", "-wal", "-shm"]
+            .iter()
+            .map(|suffix| {
+                let mut name = source.as_os_str().to_owned();
+                name.push(suffix);
+                let path = PathBuf::from(name);
+                let meta = fs::metadata(&path).unwrap();
+                (
+                    (*suffix).to_owned(),
+                    fs::read(&path).unwrap(),
+                    meta.ino(),
+                    meta.modified().unwrap(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_expo_database_and_its_wal_and_shm_are_never_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("browser.db");
+        let writer = Connection::open(&source).unwrap();
+        writer
+            .execute_batch("PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;")
+            .unwrap();
+        writer
+            .execute_batch(
+                "CREATE TABLE visits (id INTEGER PRIMARY KEY, url TEXT, title TEXT, visitedAt INTEGER, profileSyncId TEXT, transition TEXT);
+                 PRAGMA user_version = 2;
+                 INSERT INTO visits VALUES (1, 'https://example.com/', 'In the WAL', 10, NULL, 'link');",
+            )
+            .unwrap();
+        let before = family_state(&source);
+        assert!(before.iter().all(|(_, bytes, _, _)| !bytes.is_empty()));
+        let db = Database::open(&dir.path().join("store.sqlite"), false, Arc::new(|_| {})).unwrap();
+        let scratch = dir.path().join("scratch");
+        let ImportOutcome::Imported(report) = import(&db, &source, &scratch, 5).unwrap() else {
+            panic!("expected the import to finish");
+        };
+        assert_eq!(report.visits, 1);
+        assert_eq!(family_state(&source), before);
+        assert_eq!(
+            import(&db, &source, &scratch, 6).unwrap(),
+            ImportOutcome::AlreadyImported
+        );
+        assert_eq!(family_state(&source), before);
+        let mut names: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with("browser.db"))
+            .collect();
+        names.sort();
+        assert_eq!(names, ["browser.db", "browser.db-shm", "browser.db-wal"]);
+        drop(writer);
+    }
+
     #[test]
     fn an_interrupted_import_resumes_from_its_checkpoint_without_duplicates() {
         let dir = tempfile::tempdir().unwrap();

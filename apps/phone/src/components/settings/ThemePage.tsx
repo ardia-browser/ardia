@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { GestureHandlerRootView, LegacyScrollView } from "react-native-gesture-handler";
 import { lookAngle, MAX_THEME_STOPS, startingTheme, THEME_TEXTURES, withAddedStop, withAngle, withoutStop, withTexture, type ProfileTheme, type ThemeMode, type ThemeTexture } from "@ardia/core/src/theme.ts";
@@ -10,7 +10,7 @@ import { chosenOwnTheme } from "../../state/settings/themeDraft";
 import { capsule, CustomLookBackdrop, font, press, settingsLayout, slotAround, space, Symbol, themeEditorLayout as L, useProfileLook, useTheme } from "../ui";
 import { ButtonRow, Divider, Group, PickerRow, SettingsHostedContext, SettingsPage } from "./SettingsKit";
 import { themeStepperLayout } from "./settingsTokens";
-import { ColorPad, DirectionDial, LightnessBar, ThemeSlider, type BlockedScroll } from "./ThemeControls";
+import { ColorPad, DirectionDial, LightnessBar, ThemeSlider, type BlockedScroll, type UpdateTheme } from "./ThemeControls";
 import { usePreferences } from "../../state/settings/hooks";
 import { SettingsPageOpenedContext } from "./settingsOpened";
 import type { ColorChoice } from "../../state/settings/preferences";
@@ -22,8 +22,10 @@ const STOP_MATCHING = "Stop matching to edit";
 function useLiveTheme(stored: ProfileTheme, target: ColorChoice | null) {
   const opened = useContext(SettingsPageOpenedContext) && target !== null;
   const [local, setLocal] = useState<ProfileTheme | null>(null);
+  const saved = useRef(stored);
   const frame = useRef<number | null>(null);
   const pending = useRef<ProfileTheme | null>(null);
+  const dialCommits = useRef(new WeakSet<ProfileTheme>());
   const showing = useRef(opened);
   const targetNow = useRef(target);
   targetNow.current = target;
@@ -33,6 +35,14 @@ function useLiveTheme(stored: ProfileTheme, target: ColorChoice | null) {
     pending.current = null;
     dropThemeDraft();
   }, []);
+  useLayoutEffect(() => {
+    const angleChanged = lookAngle(saved.current) !== lookAngle(stored);
+    saved.current = stored;
+    if (angleChanged && pending.current) {
+      endDraft();
+      setLocal(null);
+    }
+  }, [endDraft, stored]);
   useEffect(
     () => () => {
       showing.current = false;
@@ -46,9 +56,14 @@ function useLiveTheme(stored: ProfileTheme, target: ColorChoice | null) {
     endDraft();
     setLocal(null);
   }, [opened, endDraft]);
-  const change = useCallback((next: ProfileTheme, settle: boolean) => {
+  const change = useCallback((update: UpdateTheme, settle: boolean, fromDial = false) => {
     if (!showing.current) return;
+    const next = update(pending.current ?? saved.current);
     if (settle) {
+      if (fromDial || (dialCommits.current.has(saved.current) && lookAngle(next) === lookAngle(saved.current))) {
+        dialCommits.current.add(next);
+      }
+      saved.current = next;
       if (frame.current !== null) cancelAnimationFrame(frame.current);
       frame.current = null;
       pending.current = null;
@@ -67,7 +82,7 @@ function useLiveTheme(stored: ProfileTheme, target: ColorChoice | null) {
     endDraft();
     setLocal(null);
   }, [endDraft]);
-  return { theme: local ?? stored, change, cancel };
+  return { theme: local ?? stored, committed: { angle: lookAngle(stored), fromDial: dialCommits.current.has(stored) }, change, cancel };
 }
 
 const MATCHING_MAC = "matchMac";
@@ -91,27 +106,20 @@ function ThemeEditor({ target, look, onStopMatching }: { target: ColorChoice | n
   const ui = useTheme();
   const dark = ui.dark;
   const locked = target === null;
-  const { theme: editing, editsDark } = locked && look.custom ? { theme: shownTheme(look.custom, dark), editsDark: null } : editedLook(stored ?? fallback!, dark);
-  const { theme, change, cancel } = useLiveTheme(editing, target);
-  const dialCommits = useRef(new WeakSet<ProfileTheme>());
-  const committedAngle = lookAngle(editing);
-  const dialCommit = useMemo(
-    () => ({ angle: committedAngle, fromDrag: stored !== null && dialCommits.current.has(stored) }),
-    [committedAngle, stored],
+  const { theme: editing, editsDark } = useMemo(
+    () => locked && look.custom ? { theme: shownTheme(look.custom, dark), editsDark: null } : editedLook(stored ?? fallback!, dark),
+    [locked, look.custom, dark, stored, fallback],
   );
-  const changeDirection = (angle: number, settle: boolean, fromDrag: boolean) => {
-    const next = withAngle(theme, angle);
-    if (settle && fromDrag) dialCommits.current.add(next);
-    change(next, settle);
-  };
+  const { theme, committed, change, cancel } = useLiveTheme(editing, target);
+  const changeDirection = (angle: number, settle: boolean) => change((current) => withAngle(current, angle), settle, true);
   const [selected, setSelected] = useState(0);
   const index = Math.min(selected, theme.stops.length - 1);
   const scroll = useRef(null);
   const blocks = scroll as unknown as BlockedScroll;
   const hosted = useContext(SettingsHostedContext);
   const preview = useMemo(() => (locked ? look : customLook(theme, "own")), [locked, look, theme]);
-  const set = (patch: Partial<ProfileTheme>) => change({ ...theme, ...patch }, true);
-  const live = (field: "intensity" | "translucency" | "grain") => (value: number, settle: boolean) => change({ ...theme, [field]: value }, settle);
+  const set = (patch: Partial<ProfileTheme>) => change((current) => ({ ...current, ...patch }), true);
+  const live = (field: "intensity" | "translucency" | "grain") => (value: number, settle: boolean) => change((current) => ({ ...current, [field]: value }), settle);
   const kept = keptReadable(theme, dark);
   const body = (
     <View style={styles.fill}>
@@ -143,7 +151,7 @@ function ThemeEditor({ target, look, onStopMatching }: { target: ColorChoice | n
                   label="Remove Color"
                   enabled={!locked && theme.stops.length > 1}
                   onPress={() => {
-                    change(withoutStop(theme, index), true);
+                    change((current) => withoutStop(current, index), true);
                     setSelected(Math.max(0, index - 1));
                   }}
                 />
@@ -152,7 +160,7 @@ function ThemeEditor({ target, look, onStopMatching }: { target: ColorChoice | n
                   label="Add Color"
                   enabled={!locked && theme.stops.length < MAX_THEME_STOPS}
                   onPress={() => {
-                    change(withAddedStop(theme), true);
+                    change(withAddedStop, true);
                     setSelected(theme.stops.length);
                   }}
                 />
@@ -161,7 +169,7 @@ function ThemeEditor({ target, look, onStopMatching }: { target: ColorChoice | n
             <Divider />
             <Row title="Direction">
               <Text style={[font.body, styles.degrees, { color: ui.secondaryLabel }]}>{Math.round(lookAngle(theme))}°</Text>
-              <DirectionDial angle={lookAngle(theme)} committed={dialCommit} onChange={changeDirection} onCancel={cancel} blocks={blocks} />
+              <DirectionDial angle={lookAngle(theme)} committed={committed} onChange={changeDirection} onCancel={cancel} blocks={blocks} />
             </Row>
           </Group>
           <Group header="Effects">
@@ -170,7 +178,7 @@ function ThemeEditor({ target, look, onStopMatching }: { target: ColorChoice | n
               <ThemeSlider title="Pass-Through Blur" value={theme.translucency} valueText={percentage(theme.translucency)} onChange={live("translucency")} onCancel={cancel} blocks={blocks} />
               <ThemeSlider title="Noise" value={theme.grain} valueText={percentage(theme.grain)} onChange={live("grain")} onCancel={cancel} blocks={blocks} />
             </View>
-            <PickerRow<ThemeTexture> title="Texture" options={THEME_TEXTURES.map((id) => ({ id, title: TEXTURE_NAMES[id] }))} selected={theme.texture} divider onSelect={(texture) => change(withTexture(theme, texture), true)} />
+            <PickerRow<ThemeTexture> title="Texture" options={THEME_TEXTURES.map((id) => ({ id, title: TEXTURE_NAMES[id] }))} selected={theme.texture} divider onSelect={(texture) => change((current) => withTexture(current, texture), true)} />
           </Group>
           <Group header="Appearance" footer={kept ? `Kept ${dark ? "dark" : "light"} so text stays readable.` : null}>
             <PickerRow<ThemeMode> title="Mode" options={[...THEME_MODES]} selected={theme.mode} onSelect={(mode) => set({ mode })} />

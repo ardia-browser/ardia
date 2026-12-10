@@ -143,6 +143,16 @@ pub(crate) fn checked_dir(text: &str, field: &str) -> CoreResult<PathBuf> {
     Ok(path)
 }
 
+impl Core {
+    pub(crate) async fn run<T, F>(&self, work: F) -> CoreResult<T>
+    where
+        T: Send + 'static,
+        F: FnOnce() -> CoreResult<T> + Send + 'static,
+    {
+        self.inner.worker.run(work).await
+    }
+}
+
 fn listener(hub: &Arc<EventHub>, omnibox: &Arc<OmniboxState>) -> ardia_mobile_store::Listener {
     let hub = Arc::clone(hub);
     let omnibox = Arc::clone(omnibox);

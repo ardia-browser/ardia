@@ -284,6 +284,7 @@ dependencies = [
  "aes",
  "aes-gcm",
  "anyhow",
+ "ardia-content-rules",
  "ardia-crypto",
  "ardia-engine",
  "ardia-import-core",
@@ -379,6 +380,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ardia-content-rules"
+version = "0.3.0"
+dependencies = [
+ "flate2",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "url",
+]
+
+[[package]]
 name = "ardia-crypto"
 version = "0.1.0"
 dependencies = [
@@ -447,6 +460,7 @@ dependencies = [
 name = "ardia-mobile"
 version = "0.3.0"
 dependencies = [
+ "ardia-content-rules",
  "ardia-ffi",
  "ardia-import-ffi",
  "ardia-mobile-store",

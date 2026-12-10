@@ -10,6 +10,7 @@ name = "ardia_mobile"
 crate-type = ["staticlib", "lib"]
 
 [dependencies]
+ardia-content-rules.workspace = true
 ardia-omnibox.workspace = true
 ardia-mobile-store.workspace = true
 ardia-mobile-sync = { path = "../ardia-mobile-sync" }

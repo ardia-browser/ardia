@@ -25,6 +25,7 @@
 uniffi::setup_scaffolding!("ardia_mobile");
 
 mod cancel;
+mod content_rules;
 mod core;
 mod delivery;
 mod error;
@@ -46,6 +47,10 @@ use ardia_sync_core::phrase;
 use zeroize::Zeroizing;
 
 pub use crate::cancel::CancelToken;
+pub use crate::content_rules::{
+    ContentRuleChunk, ContentRules, FilterListInput, FilterListProblem, FilterListSource,
+    SkippedFilterList, content_rules_prefix,
+};
 pub use crate::core::{
     Bookmarks, Core, CoreConfig, Downloads, History, HistoryScope, ImportCounts, LegacyImport,
     OutboxReport, SettingEntry, Settings, Tabs, TabsChange,

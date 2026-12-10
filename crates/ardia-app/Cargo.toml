@@ -16,6 +16,7 @@ path = "src/main.rs"
 [dependencies]
 ardia-theme.workspace = true
 ardia-state.workspace = true
+ardia-content-rules.workspace = true
 ardia-crypto = { workspace = true, features = ["rustcrypto", "ed25519"] }
 ardia-update-core = { workspace = true, features = ["rustcrypto"] }
 ardia-engine.workspace = true

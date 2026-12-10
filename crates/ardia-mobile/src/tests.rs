@@ -516,3 +516,45 @@ async fn a_navigation_commit_reaches_the_tab_and_history_through_the_core() {
     assert_eq!(visits.len(), 1);
     core.close().await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn content_rules_come_back_as_named_versioned_chunks() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::open(config(dir.path(), None)).await.unwrap();
+    let rules = core
+        .content_rules(
+            Some(path_text(dir.path())),
+            vec![
+                FilterListInput {
+                    id: "custom".to_owned(),
+                    source: FilterListSource::Filters {
+                        text: "||ads.example^\n".to_owned(),
+                    },
+                },
+                FilterListInput {
+                    id: "easylist".to_owned(),
+                    source: FilterListSource::Bundled,
+                },
+            ],
+        )
+        .await
+        .unwrap();
+    let chunks = rules.chunks();
+    assert_eq!(chunks.len(), 1);
+    assert!(chunks[0].identifier.starts_with(&content_rules_prefix()));
+    assert!(rules.json(chunks[0].identifier.clone()).is_some());
+    assert_eq!(rules.json("ardia-phone-other-0of1".to_owned()), None);
+    assert_eq!(
+        rules.skipped(),
+        vec![SkippedFilterList {
+            id: "easylist".to_owned(),
+            problem: FilterListProblem::Missing
+        }]
+    );
+    assert!(
+        core.content_rules(Some("relative/dir".to_owned()), Vec::new())
+            .await
+            .is_err()
+    );
+    core.close().await.unwrap();
+}

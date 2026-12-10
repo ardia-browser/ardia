@@ -12,6 +12,7 @@ members = [
   "crates/ardia-shell",
   "crates/ardia-sync-merge",
   "crates/ardia-omnibox",
+  "crates/ardia-content-rules",
   "crates/ardia-mobile-sync",
   "crates/ardia-mobile-store",
   "crates/ardia-mobile",
@@ -69,6 +70,7 @@ ardia-profile = { path = "crates/ardia-profile" }
 ardia-shell = { path = "crates/ardia-shell" }
 ardia-sync-merge = { path = "crates/ardia-sync-merge" }
 ardia-omnibox = { path = "crates/ardia-omnibox" }
+ardia-content-rules = { path = "crates/ardia-content-rules" }
 ardia-mobile-store = { path = "crates/ardia-mobile-store" }
 ardia-sync-core = { path = "packages/core-rs/crates/ardia-sync-core", default-features = false }
 ardia-import-core = { path = "packages/core-rs/crates/ardia-import-core" }

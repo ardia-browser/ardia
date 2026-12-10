@@ -264,9 +264,9 @@ function HistoryRow({ entry, onAppear: appeared }: { entry: HistoryEntry; onAppe
     </HStack>
   );
   return (
-    <ContextMenu modifiers={appeared ? [...ROW_CHROME, onAppear(appeared)] : ROW_CHROME}>
+    <ContextMenu modifiers={ROW_CHROME}>
       <ContextMenu.Trigger>
-        <LibraryRow title={entry.title} url={entry.url} subtitle={subtitle} label={`${entry.title || entry.url}, ${host}, ${time}, ${thisDevice ? "This iPhone" : "Another device"}`} />
+        <LibraryRow title={entry.title} url={entry.url} subtitle={subtitle} label={`${entry.title || entry.url}, ${host}, ${time}, ${thisDevice ? "This iPhone" : "Another device"}`} onAppear={appeared} />
       </ContextMenu.Trigger>
       <ContextMenu.Items>
         {shareable(entry.url) ? <LinkMenuItems url={entry.url} onCopy={() => copyLink(entry.url)} /> : null}
@@ -276,8 +276,8 @@ function HistoryRow({ entry, onAppear: appeared }: { entry: HistoryEntry; onAppe
   );
 }
 
-function LibraryRow({ title, url, subtitle, label }: { title: string; url: string; subtitle: ReactNode; label?: string }) {
-  return <ListRow title={title || url} subtitle={subtitle} label={label} leading={{ favicon: { url } }} hint="Opens the page." rowModifiers={[padding({ vertical: L.rowPadding })]} onPress={opensPage(() => openFromLibrary(url, title))} />;
+function LibraryRow({ title, url, subtitle, label, onAppear: appeared }: { title: string; url: string; subtitle: ReactNode; label?: string; onAppear?: () => void }) {
+  return <ListRow title={title || url} subtitle={subtitle} label={label} leading={{ favicon: { url } }} hint="Opens the page." rowModifiers={[padding({ vertical: L.rowPadding }), ...(appeared ? [onAppear(appeared)] : [])]} onPress={opensPage(() => openFromLibrary(url, title))} />;
 }
 
 function useBookmarks(): BookmarkItem[] {

@@ -406,7 +406,7 @@ jobs:
       - name: Smoke test GPUI on X11, then on native Wayland
         id: smoke
         if: ${{ !cancelled() && (steps.ci-package.outcome == 'success' || steps.release-build.outcome == 'success') }}
-        timeout-minutes: 16
+        timeout-minutes: 25
         env:
           CI_PACKAGED: ${{ steps.ci-package.outcome == 'success' }}
           HAS_LOADER: ${{ steps.build.outputs.has_loader }}

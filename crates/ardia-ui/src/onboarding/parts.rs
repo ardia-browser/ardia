@@ -749,23 +749,31 @@ pub struct Segment {
 
 pub fn option_row(id: &str, title: &str, segments: Vec<Segment>, ink: &Ink) -> AnyElement {
     let ink = *ink;
+    let card = id.to_owned();
+    let heading = format!("{id}:title");
+    let stacked = segments.iter().any(|segment| segment.image.is_some());
     div()
+        .debug_selector(move || card)
         .min_h(px(36.))
         .py(px(space::S))
         .px(px(space::L))
         .rounded(px(radius::panel()))
         .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(space::ML))
+        .map(|this| {
+            if stacked {
+                this.flex_col().items_start().gap(px(space::S))
+            } else {
+                this.flex_row().items_center().gap(px(space::ML))
+            }
+        })
         .bg(ink.tile)
         .border(px(1.))
         .border_color(ink.tile_border)
         .shadow(card_shadows(false, &ink))
         .child(
             div()
-                .flex_1()
-                .min_w_0()
+                .debug_selector(move || heading)
+                .when(!stacked, |this| this.flex_1().min_w_0())
                 .text_size(px(crate::primitives::tokens::type_size::small()))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(ink.title)
@@ -775,6 +783,7 @@ pub fn option_row(id: &str, title: &str, segments: Vec<Segment>, ink: &Ink) -> A
             div()
                 .flex()
                 .flex_row()
+                .when(stacked, |this| this.flex_wrap().max_w_full())
                 .gap(px(space::XXS))
                 .p(px(space::XXS))
                 .rounded(px(radius::tile()))

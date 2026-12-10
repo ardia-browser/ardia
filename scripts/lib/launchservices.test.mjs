@@ -18,7 +18,7 @@ function fixture() {
   const tool = join(dir, "lsregister");
   writeFileSync(log, "");
   writeFileSync(dump, "");
-  writeFileSync(tool, `#!/usr/bin/env bash\n[ "$1" = -dump ] && { cat ${JSON.stringify(dump)}; exit 0; }\nprintf '%s\\0' "$*" >> ${JSON.stringify(log)}\n[ "$1" = -f ] && [ -n "\${ARDIA_TEST_FAIL_REGISTER:-}" ] && exit 1\nexit 0\n`);
+  writeFileSync(tool, `#!/usr/bin/env bash\n[ "$1" = -dump ] && { cat ${JSON.stringify(dump)}; exit 0; }\nprintf '%s\\0' "$*" >> ${JSON.stringify(log)}\n[ "$1" = -f ] && [ -n "\${ARDIA_TEST_FAIL_REGISTER:-}" ] && exit 1\n[ "$1" = -u ] && [ -n "\${ARDIA_TEST_FAIL_UNREGISTER:-}" ] && exit 1\nexit 0\n`);
   chmodSync(tool, 0o755);
   const installed = join(dir, "Installed/Ardia.app");
   mkdirSync(join(installed, "Contents"), { recursive: true });
@@ -107,6 +107,15 @@ test("sweep unregisters the scratch bundles and re-registers the installed app",
   const res = f.run(["sweep"]);
   assert.equal(res.status, 0, res.stderr);
   assert.match(res.stdout, new RegExp(`^unregistered +${f.scratch}$`, "m"));
+  assert.match(res.stdout, new RegExp(`^registered +${f.installed}$`, "m"));
+  assert.deepEqual(f.calls(), [`-u ${f.scratch}`, `-f ${f.installed}`]);
+});
+
+test("sweep exits non-zero when a scratch bundle fails to unregister", () => {
+  const f = sweepFixture();
+  const res = f.run(["sweep"], { ARDIA_TEST_FAIL_UNREGISTER: "1" });
+  assert.equal(res.status, 1, res.stderr);
+  assert.match(res.stdout, new RegExp(`^failed +${f.scratch}$`, "m"));
   assert.match(res.stdout, new RegExp(`^registered +${f.installed}$`, "m"));
   assert.deepEqual(f.calls(), [`-u ${f.scratch}`, `-f ${f.installed}`]);
 });

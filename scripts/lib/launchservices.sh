@@ -130,6 +130,7 @@ ardia_ls_sweep() {
       printf '%-17s %s\n' unregistered "$app"
     else
       printf '%-17s %s\n' failed "$app"
+      status=1
     fi
   done < <(ardia_ls_registered_ardia)
   [ "$found" -gt 0 ] || echo "no scratch com.ardia.browser bundles registered"

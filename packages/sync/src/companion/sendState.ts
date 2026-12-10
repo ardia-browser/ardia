@@ -1,9 +1,25 @@
 import { pullSettled } from "../fileHealth.ts";
-import type { ScopeState } from "../scopeState.ts";
-import { loaded } from "./state.ts";
+import type { LogFile, ScopeState } from "../scopeState.ts";
+import { loaded, type CompanionState } from "./state.ts";
 import { liveProfiles } from "./view.ts";
+import { DAY_MS, SEND_LIFETIME_MS } from "./adapters.ts";
 
 const APP = "app";
+const SEND_KEY_KEPT_MS = SEND_LIFETIME_MS + DAY_MS;
+
+export function forgetOldSends(c: CompanionState, now: number) {
+  const sent = (c.sent ??= {});
+  for (const [key, at] of Object.entries(sent)) if (now - at > SEND_KEY_KEPT_MS) delete sent[key];
+  const published = c.publishedSends;
+  if (published) for (const [key, at] of Object.entries(published)) if (now - at > SEND_KEY_KEPT_MS) delete published[key];
+  return sent;
+}
+
+export function noteRecoveredSends(c: CompanionState, file: LogFile, now: number) {
+  for (const op of file.ops) {
+    if (op.k.startsWith("send:") && op.v !== null) (c.publishedSends ??= {})[op.k] = now;
+  }
+}
 
 export type SendState = "published" | "queued" | "pendingRecovery" | "missing" | "missingSpace" | "oversized";
 
@@ -18,6 +34,7 @@ function recordPublication(state: ScopeState | undefined, key: string): "publish
 export function companionSendPublished(input: { key: string; profile?: string }): { published: boolean; state: SendState } {
   const c = loaded();
   const key = `send:${input.key}`;
+  if (c.publishedSends?.[key] !== undefined) return { published: true, state: "published" };
   const queued = c.sends.find((s) => s.key === key);
   if (queued) {
     const state = c.scopes[queued.scope];

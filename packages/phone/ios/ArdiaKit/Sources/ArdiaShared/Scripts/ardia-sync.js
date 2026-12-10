@@ -819,7 +819,7 @@ const emptyScope = ()             => ({
 
                             
                                                                                      
-                                                         
+                                                                            
                                                       
  
 
@@ -874,6 +874,7 @@ const emptyScope = ()             => ({
                             
                            
                                   
+                                               
                                            
                                                                       
                                                                   
@@ -907,7 +908,7 @@ __define("packages/sync/src/compaction.ts", function (exports, __require) {
 const { covered } = __require("packages/sync/src/applied.ts");
 const { own } = __require("packages/sync/src/scopeState.ts");
 
-const DEFAULTS                                                                                                                                                                                                      = {
+const DEFAULTS                                                                                                                                                                                                                             = {
   expired: () => false,
   tombstoneTTL: 45 * 86_400_000,
   compactAfterFiles: 40,
@@ -1026,6 +1027,7 @@ __define("packages/sync/src/outgoing.ts", function (exports, __require) {
 const { dropBase, dropRecord, putRecord } = __require("packages/sync/src/scopeKeys.ts");
 const { markApplied } = __require("packages/sync/src/applied.ts");
 const { own, putOwn, see } = __require("packages/sync/src/scopeState.ts");
+const { parseSyncFile } = __require("packages/sync/src/syncFile.ts");
 
 const settling = new WeakMap                            ();
 
@@ -1113,54 +1115,90 @@ function queueOutgoing(state            , device        , now        , options  
   return skipped;
 }
 
-async function findOutgoing(state            , transport           , scope        , file         , payload        ) {
-  const known = Object.entries(state.files).filter(([, entry]) => entry.k !== "bad");
-  const landed = known.find(([, entry]) => entry.k === "log" && entry.d === file.device && entry.s === file.seq);
-  if (landed) return landed[0];
-  const listing = await transport.read(scope, known.map(([id]) => id));
-  const match = listing.files.find((entry) => entry.payload === payload);
-  if (match) return match.id;
-  return listing.pending.length || listing.damaged.length ? null : undefined;
+                                        
+
+function outgoingLookup(state            , transport           , scope        , removed = false) {
+  const logs = new Map                ();
+  const logKey = (device        , seq        ) => `${device}\n${seq}`;
+  const snapshots = new Map                ();
+  const known           = [];
+  let read = false;
+  let pending = false;
+  const indexSnapshot = (vector                        ) => {
+    for (const [device, seq] of Object.entries(vector)) {
+      if (seq > (snapshots.get(device) ?? 0)) snapshots.set(device, seq);
+    }
+  };
+  for (const [id, entry] of Object.entries(state.files)) {
+    if (entry.k === "bad") continue;
+    known.push(id);
+    if (entry.k === "log" && entry.s !== undefined) logs.set(logKey(entry.d, entry.s), id);
+    if (entry.k === "snapshot" && entry.vv) indexSnapshot(entry.vv);
+  }
+  const match = (file         )                            => {
+    const logId = logs.get(logKey(file.device, file.seq));
+    if (logId !== undefined) return { logId };
+    return (snapshots.get(file.device) ?? 0) >= file.seq ? {} : undefined;
+  };
+  return async (file         )                                            => {
+    const cached = match(file);
+    if (cached) return cached;
+    if (!read) {
+      read = true;
+      try {
+        const listing = await transport.read(scope, known, "recovery");
+        pending = listing.pending.length > 0 || listing.damaged.length > 0;
+        for (const { id, payload } of listing.files) {
+          const entry = parseSyncFile(payload);
+          if (entry?.kind === "log") logs.set(logKey(entry.device, entry.seq), id);
+          else if (entry?.kind === "snapshot") indexSnapshot(entry.vv);
+        }
+      } catch (error) {
+        if (!(error instanceof Error) || error.name === "AbortError" || (!removed && error.name !== "TimeoutError")) throw error;
+        pending = true;
+      }
+    }
+    return match(file) ?? (pending ? null : undefined);
+  };
 }
 
-function finishOutgoing(state            , file         , payload        , id        , now        ) {
-  state.files[id] = { d: file.device, k: "log", s: file.seq, at: file.at, b: payload.length };
+function finishOutgoing(state            , file         , { logId }               , bytes        , now        ) {
+  if (logId !== undefined) {
+    state.files[logId] = { d: file.device, k: "log", s: file.seq, at: file.at, b: bytes };
+  }
   markApplied(state, file.device, file.seq);
   see(state, file.device, now);
 }
 
-async function recoverRemovedOutgoing(state            , transport           , scope        , now        , discard                          ) {
+async function recoverRemovedOutgoing(state            , transport           , scope        , now        , discard                          , onOutgoingRecovery                         ) {
   const remaining            = [];
   const absent                 = [];
-  const landed                                                   = [];
-  let pending = false;
+  const landed                                            = [];
+  const findOutgoing = outgoingLookup(state, transport, scope, true);
   for (const file of state.journal ?? []) {
     const dropped = file.ops.filter((op) => discard(op.k));
     if (!dropped.length) {
       remaining.push(file);
       continue;
     }
-    const payload = JSON.stringify(file);
-    const id = await findOutgoing(state, transport, scope, file, payload);
-    if (id === null) {
-      pending = true;
+    const match = await findOutgoing(file);
+    if (match === null) {
       remaining.push(file);
-      continue;
-    }
-    if (id === undefined) {
+    } else if (match === undefined) {
       absent.push(...dropped);
       const ops = file.ops.filter((op) => !discard(op.k));
       if (ops.length) remaining.push({ ...file, ops });
-    } else landed.push({ file, payload, id });
+    } else landed.push({ file, match });
   }
-  const settled = absent.length > 0 || landed.length > 0;
-  if (settled) {
-    discardUnsent(state, absent);
-    for (const { file, payload, id } of landed) finishOutgoing(state, file, payload, id, now);
-    if (remaining.length) state.journal = remaining;
-    else delete state.journal;
+  if (!absent.length && !landed.length) return false;
+  discardUnsent(state, absent);
+  for (const { file, match } of landed) {
+    finishOutgoing(state, file, match, JSON.stringify(file).length, now);
+    onOutgoingRecovery(file);
   }
-  return { pending, settled };
+  if (remaining.length) state.journal = remaining;
+  else delete state.journal;
+  return true;
 }
 
 async function flush(state            , transport           , scope        , device        , time                         , options               = {}) {
@@ -1173,14 +1211,14 @@ async function flush(state            , transport           , scope        , dev
     await options.persist(state.journal);
     settleDurable(state);
   }
-  const { writeDeadline } = options;
+  const { writeDeadline, onOutgoingRecovery } = options;
   for (let index = 0; index < state.journal.length;) {
     let file = state.journal[index] ;
     let payload = JSON.stringify(file);
-    let id                = null;
+    let match                       = null;
     let checkedCarrier = file.seq > previousSeq;
     let rejectedAt = -Infinity;
-    while (id === null) {
+    while (match === null) {
       const at = Math.max(now(), rejectedAt);
       const expired = new Set                        ();
       let notAfter = Infinity;
@@ -1194,9 +1232,10 @@ async function flush(state            , transport           , scope        , dev
       }
       if (expired.size) {
         if (!checkedCarrier) {
-          const landed = await findOutgoing(state, transport, scope, file, payload);
+          const landed = await outgoingLookup(state, transport, scope)(file);
           if (landed === null) break;
-          id = landed ?? null;
+          match = landed ?? null;
+          if (landed) onOutgoingRecovery?.(file);
           checkedCarrier = true;
           continue;
         }
@@ -1207,17 +1246,19 @@ async function flush(state            , transport           , scope        , dev
         payload = JSON.stringify(file);
         continue;
       }
-      id = await transport.write(scope, payload, Number.isFinite(notAfter) ? notAfter : undefined);
-      if (id === null) {
+      const id = await transport.write(scope, payload, Number.isFinite(notAfter) ? notAfter : undefined);
+      if (id !== null) {
+        match = { logId: id };
+      } else {
         if (!Number.isFinite(notAfter)) throw new Error("[sync] carrier write returned no file ID");
         rejectedAt = notAfter;
       }
     }
-    if (id === null) {
+    if (match === null) {
       index++;
       continue;
     }
-    finishOutgoing(state, file, payload, id, now());
+    finishOutgoing(state, file, match, payload.length, now());
     state.journal.splice(index, 1);
     if (state.journal.length) options.checkpointOutgoing?.();
   }
@@ -1693,6 +1734,7 @@ async function recoverBatches(state            , prefix        , first          
 });
 __define("packages/sync/src/companion/state.ts", function (exports, __require) {
   __export(exports, "host", () => host);
+  __export(exports, "readCarrier", () => readCarrier);
   __export(exports, "loaded", () => loaded);
   __export(exports, "companionLoad", () => companionLoad);
   __export(exports, "companionUnload", () => companionUnload);
@@ -1711,7 +1753,7 @@ const { emptyScope } = __require("packages/sync/src/scopeState.ts");
                     
                  
                         
-                                                 
+                                                                    
                                                                      
                                                  
                                                              
@@ -1735,6 +1777,7 @@ const { emptyScope } = __require("packages/sync/src/scopeState.ts");
                                       
                                            
                                 
+                                          
   
 
 let companion                        = null;
@@ -1747,6 +1790,18 @@ const host = ()       => {
   if (!h) throw new Error("the sync host isn't registered");
   return h;
 };
+
+async function readCarrier(scope        , known          , mode             )                   {
+  try {
+    return JSON.parse(host().read(scope, JSON.stringify(known), mode))           ;
+  } catch (error) {
+    if (mode === "recovery" && error instanceof Error) {
+      if (error.message === "recovery read timed out") error.name = "TimeoutError";
+      if (error.message === "CancellationError()") error.name = "AbortError";
+    }
+    throw error;
+  }
+}
 
 function loaded()                 {
   if (!companion) throw new Error("the companion isn't loaded");
@@ -1872,7 +1927,7 @@ function fingerprint(c                )         {
       const s = c.scopes[name] ;
       return [name, s.seq, s.journal?.length ?? 0, s.outbox.length, Object.keys(s.files).length, s.pending, Object.keys(s.damaged).length, s.unapplied.length, s.joined, JSON.stringify(s.vv), JSON.stringify(s.extra), JSON.stringify(s.seen), JSON.stringify(s.skippedOversized)].join("|");
     });
-  return JSON.stringify([c.folder, c.clock, scopes, c.sends, c.acks, c.bookmarks, c.logins, c.floors, c.pulled, c.visited, c.due, c.removals, c.ghosts, c.sent]);
+  return JSON.stringify([c.folder, c.clock, scopes, c.sends, c.acks, c.bookmarks, c.logins, c.floors, c.pulled, c.visited, c.due, c.removals, c.ghosts, c.sent, c.publishedSends]);
 }
 
 function save(force = false)          {
@@ -1912,11 +1967,12 @@ const { pullSettled } = __require("packages/sync/src/fileHealth.ts");
 const { recoverRemovedOutgoing } = __require("packages/sync/src/outgoing.ts");
 const { syncScope, visible } = __require("packages/sync/src/scope.ts");
 const { emptyScope } = __require("packages/sync/src/scopeState.ts");
-const { bookmarksAdapter, deviceAdapter, deviceTabsAdapter, historyAdapter, historyExpired, HISTORY_WINDOW_MS, isWebUrl, sendsAdapter, sendDeadline, SEND_LIFETIME_MS, DAY_MS } = __require("packages/sync/src/companion/adapters.ts");
+const { bookmarksAdapter, deviceAdapter, deviceTabsAdapter, historyAdapter, historyExpired, HISTORY_WINDOW_MS, isWebUrl, sendsAdapter, sendDeadline } = __require("packages/sync/src/companion/adapters.ts");
 const { fromLegacyUrl } = __require("packages/sync/src/companion/legacy.ts");
 const { pruneQueuedLogins, queuedLogins } = __require("packages/sync/src/companion/saves.ts");
 const { buildView, dataOwner, defaultProfileId, liveProfiles } = __require("packages/sync/src/companion/view.ts");
-const { host, loaded, save, viewIsNew } = __require("packages/sync/src/companion/state.ts");
+const { host, loaded, readCarrier, save, viewIsNew } = __require("packages/sync/src/companion/state.ts");
+const { forgetOldSends, noteRecoveredSends } = __require("packages/sync/src/companion/sendState.ts");
 
                                                     
 
@@ -1983,7 +2039,7 @@ const dueOf = (c                ) => [...new Set(Object.values(c.due ?? {}).flat
 const profileScope = (syncId        ) => `p:${syncId}`;
 
 const transport            = {
-  read: async (scope, known) => JSON.parse(host().read(scope, JSON.stringify(known)))           ,
+  read: readCarrier,
   write: async (scope, payload, notAfterMs) => host().write(scope, payload, notAfterMs) || null,
   remove: async (scope, ids) => {
     host().remove(scope, JSON.stringify(ids));
@@ -2030,9 +2086,11 @@ async function runCompanionCycle(input            )                       {
     c.clock = clock.last;
     if (!save(true)) throw new Error("couldn't checkpoint the Google Drive sync journal");
   };
+  const onOutgoingRecovery = (file         ) => noteRecoveredSends(c, file, now());
   const driveOptions               = {
     maxPayloadBytes: input.drivePayloadBytes,
     checkpointOutgoing,
+    onOutgoingRecovery,
     countOversized: (count) => { oversized += count; },
   };
   const run = async (scope        , adapters           , profile         ) => {
@@ -2145,10 +2203,8 @@ async function runCompanionCycle(input            )                       {
     if (app.joined && pullSettled(app)) {
       for (const [scope, state] of Object.entries(c.scopes)) {
         if (!state.journal?.length || !scope.startsWith("p:") || ids.has(scope.slice(2))) continue;
-        const recovery = await recoverRemovedOutgoing(state, transport, scope, now(), (key) => key.startsWith("send:"))
-          .catch(() => ({ pending: true, settled: false }));
-        recovered ||= recovery.settled;
-        if (recovery.pending) pending++;
+        const settled = await recoverRemovedOutgoing(state, transport, scope, now(), (key) => key.startsWith("send:"), onOutgoingRecovery);
+        recovered ||= settled;
       }
     }
     const fetched = new Set(input.fetchedDue ?? []);
@@ -2213,20 +2269,13 @@ function companionView()       {
 const scopeFor = (profile        ) => profileScope(dataOwner(loaded().scopes[APP], profile));
 const isLive = (profile        ) => liveProfiles(loaded().scopes[APP]).has(profile);
 const refused = { saved: false, refused: true }         ;
-const SEND_KEY_KEPT_MS = SEND_LIFETIME_MS + DAY_MS;
-
-function forgetOldSends(c                , now        ) {
-  const sent = (c.sent ??= {});
-  for (const [key, at] of Object.entries(sent)) if (now - at > SEND_KEY_KEPT_MS) delete sent[key];
-  return sent;
-}
 
 function companionSend(input                                                                                ) {
   const c = loaded();
   if (!isLive(input.profile)) return refused;
   const key = `send:${input.key}`;
   const sent = forgetOldSends(c, input.at);
-  const known = key in sent || c.sends.some((s) => s.key === key);
+  const known = key in sent || c.publishedSends?.[key] !== undefined || c.sends.some((s) => s.key === key);
   sent[key] ??= input.at;
   if (!known) {
     c.sends.push({ scope: profileScope(input.profile), key, value: { u: input.u, t: input.t, to: input.to, from: c.device, at: input.at } });
@@ -3321,13 +3370,31 @@ function themeOf(app            , syncId        , profileTheme         )        
 
 });
 __define("packages/sync/src/companion/sendState.ts", function (exports, __require) {
+  __export(exports, "forgetOldSends", () => forgetOldSends);
+  __export(exports, "noteRecoveredSends", () => noteRecoveredSends);
   __export(exports, "companionSendPublished", () => companionSendPublished);
 const { pullSettled } = __require("packages/sync/src/fileHealth.ts");
-                                                   
+                                                            
 const { loaded } = __require("packages/sync/src/companion/state.ts");
 const { liveProfiles } = __require("packages/sync/src/companion/view.ts");
+const { DAY_MS, SEND_LIFETIME_MS } = __require("packages/sync/src/companion/adapters.ts");
 
 const APP = "app";
+const SEND_KEY_KEPT_MS = SEND_LIFETIME_MS + DAY_MS;
+
+function forgetOldSends(c                , now        ) {
+  const sent = (c.sent ??= {});
+  for (const [key, at] of Object.entries(sent)) if (now - at > SEND_KEY_KEPT_MS) delete sent[key];
+  const published = c.publishedSends;
+  if (published) for (const [key, at] of Object.entries(published)) if (now - at > SEND_KEY_KEPT_MS) delete published[key];
+  return sent;
+}
+
+function noteRecoveredSends(c                , file         , now        ) {
+  for (const op of file.ops) {
+    if (op.k.startsWith("send:") && op.v !== null) (c.publishedSends ??= {})[op.k] = now;
+  }
+}
 
                                                                                                               
 
@@ -3342,6 +3409,7 @@ function recordPublication(state                        , key        )          
 function companionSendPublished(input                                   )                                           {
   const c = loaded();
   const key = `send:${input.key}`;
+  if (c.publishedSends?.[key] !== undefined) return { published: true, state: "published" };
   const queued = c.sends.find((s) => s.key === key);
   if (queued) {
     const state = c.scopes[queued.scope];

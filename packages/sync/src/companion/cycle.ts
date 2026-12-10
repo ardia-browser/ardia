@@ -2,7 +2,7 @@ import { Clock } from "../hlc.ts";
 import { pullSettled } from "../fileHealth.ts";
 import { recoverRemovedOutgoing } from "../outgoing.ts";
 import { syncScope, visible } from "../scope.ts";
-import { emptyScope, type Adapter, type Listing, type LogFile, type ScopeOptions, type ScopeState, type Transport } from "../scopeState.ts";
+import { emptyScope, type Adapter, type LogFile, type ScopeOptions, type ScopeState, type Transport } from "../scopeState.ts";
 import {
   bookmarksAdapter,
   deviceAdapter,
@@ -13,8 +13,6 @@ import {
   isWebUrl,
   sendsAdapter,
   sendDeadline,
-  SEND_LIFETIME_MS,
-  DAY_MS,
   type LocalTab,
   type BookmarkValue,
   type LocalVisit,
@@ -23,7 +21,8 @@ import {
 import { fromLegacyUrl } from "./legacy.ts";
 import { pruneQueuedLogins, queuedLogins } from "./saves.ts";
 import { buildView, dataOwner, defaultProfileId, liveProfiles, type View } from "./view.ts";
-import { host, loaded, save, viewIsNew, type CompanionState } from "./state.ts";
+import { host, loaded, readCarrier, save, viewIsNew, type CompanionState } from "./state.ts";
+import { forgetOldSends, noteRecoveredSends } from "./sendState.ts";
 
 type ChainStatus = "ok" | "missing" | "unavailable";
 
@@ -90,7 +89,7 @@ const dueOf = (c: CompanionState) => [...new Set(Object.values(c.due ?? {}).flat
 const profileScope = (syncId: string) => `p:${syncId}`;
 
 const transport: Transport = {
-  read: async (scope, known) => JSON.parse(host().read(scope, JSON.stringify(known))) as Listing,
+  read: readCarrier,
   write: async (scope, payload, notAfterMs) => host().write(scope, payload, notAfterMs) || null,
   remove: async (scope, ids) => {
     host().remove(scope, JSON.stringify(ids));
@@ -137,9 +136,11 @@ export async function runCompanionCycle(input: CycleInput): Promise<CycleOutput>
     c.clock = clock.last;
     if (!save(true)) throw new Error("couldn't checkpoint the Google Drive sync journal");
   };
+  const onOutgoingRecovery = (file: LogFile) => noteRecoveredSends(c, file, now());
   const driveOptions: ScopeOptions = {
     maxPayloadBytes: input.drivePayloadBytes,
     checkpointOutgoing,
+    onOutgoingRecovery,
     countOversized: (count) => { oversized += count; },
   };
   const run = async (scope: string, adapters: Adapter[], profile: boolean) => {
@@ -252,10 +253,8 @@ export async function runCompanionCycle(input: CycleInput): Promise<CycleOutput>
     if (app.joined && pullSettled(app)) {
       for (const [scope, state] of Object.entries(c.scopes)) {
         if (!state.journal?.length || !scope.startsWith("p:") || ids.has(scope.slice(2))) continue;
-        const recovery = await recoverRemovedOutgoing(state, transport, scope, now(), (key) => key.startsWith("send:"))
-          .catch(() => ({ pending: true, settled: false }));
-        recovered ||= recovery.settled;
-        if (recovery.pending) pending++;
+        const settled = await recoverRemovedOutgoing(state, transport, scope, now(), (key) => key.startsWith("send:"), onOutgoingRecovery);
+        recovered ||= settled;
       }
     }
     const fetched = new Set(input.fetchedDue ?? []);
@@ -320,20 +319,13 @@ export function companionView(): View {
 const scopeFor = (profile: string) => profileScope(dataOwner(loaded().scopes[APP], profile));
 const isLive = (profile: string) => liveProfiles(loaded().scopes[APP]).has(profile);
 const refused = { saved: false, refused: true } as const;
-const SEND_KEY_KEPT_MS = SEND_LIFETIME_MS + DAY_MS;
-
-function forgetOldSends(c: CompanionState, now: number) {
-  const sent = (c.sent ??= {});
-  for (const [key, at] of Object.entries(sent)) if (now - at > SEND_KEY_KEPT_MS) delete sent[key];
-  return sent;
-}
 
 export function companionSend(input: { profile: string; key: string; u: string; t: string; to: string; at: number }) {
   const c = loaded();
   if (!isLive(input.profile)) return refused;
   const key = `send:${input.key}`;
   const sent = forgetOldSends(c, input.at);
-  const known = key in sent || c.sends.some((s) => s.key === key);
+  const known = key in sent || c.publishedSends?.[key] !== undefined || c.sends.some((s) => s.key === key);
   sent[key] ??= input.at;
   if (!known) {
     c.sends.push({ scope: profileScope(input.profile), key, value: { u: input.u, t: input.t, to: input.to, from: c.device, at: input.at } });

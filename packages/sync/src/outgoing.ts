@@ -1,6 +1,7 @@
 import { dropBase, dropRecord, putRecord } from "./scopeKeys.ts";
 import { markApplied } from "./applied.ts";
 import { own, putOwn, see, type LogFile, type ScopeOptions, type ScopeState, type Transport } from "./scopeState.ts";
+import { parseSyncFile } from "./syncFile.ts";
 
 const settling = new WeakMap<ScopeState, (() => void)[]>();
 
@@ -88,54 +89,90 @@ function queueOutgoing(state: ScopeState, device: string, now: number, options: 
   return skipped;
 }
 
-async function findOutgoing(state: ScopeState, transport: Transport, scope: string, file: LogFile, payload: string) {
-  const known = Object.entries(state.files).filter(([, entry]) => entry.k !== "bad");
-  const landed = known.find(([, entry]) => entry.k === "log" && entry.d === file.device && entry.s === file.seq);
-  if (landed) return landed[0];
-  const listing = await transport.read(scope, known.map(([id]) => id));
-  const match = listing.files.find((entry) => entry.payload === payload);
-  if (match) return match.id;
-  return listing.pending.length || listing.damaged.length ? null : undefined;
+type OutgoingMatch = { logId?: string };
+
+function outgoingLookup(state: ScopeState, transport: Transport, scope: string, removed = false) {
+  const logs = new Map<string, string>();
+  const logKey = (device: string, seq: number) => `${device}\n${seq}`;
+  const snapshots = new Map<string, number>();
+  const known: string[] = [];
+  let read = false;
+  let pending = false;
+  const indexSnapshot = (vector: Record<string, number>) => {
+    for (const [device, seq] of Object.entries(vector)) {
+      if (seq > (snapshots.get(device) ?? 0)) snapshots.set(device, seq);
+    }
+  };
+  for (const [id, entry] of Object.entries(state.files)) {
+    if (entry.k === "bad") continue;
+    known.push(id);
+    if (entry.k === "log" && entry.s !== undefined) logs.set(logKey(entry.d, entry.s), id);
+    if (entry.k === "snapshot" && entry.vv) indexSnapshot(entry.vv);
+  }
+  const match = (file: LogFile): OutgoingMatch | undefined => {
+    const logId = logs.get(logKey(file.device, file.seq));
+    if (logId !== undefined) return { logId };
+    return (snapshots.get(file.device) ?? 0) >= file.seq ? {} : undefined;
+  };
+  return async (file: LogFile): Promise<OutgoingMatch | null | undefined> => {
+    const cached = match(file);
+    if (cached) return cached;
+    if (!read) {
+      read = true;
+      try {
+        const listing = await transport.read(scope, known, "recovery");
+        pending = listing.pending.length > 0 || listing.damaged.length > 0;
+        for (const { id, payload } of listing.files) {
+          const entry = parseSyncFile(payload);
+          if (entry?.kind === "log") logs.set(logKey(entry.device, entry.seq), id);
+          else if (entry?.kind === "snapshot") indexSnapshot(entry.vv);
+        }
+      } catch (error) {
+        if (!(error instanceof Error) || error.name === "AbortError" || (!removed && error.name !== "TimeoutError")) throw error;
+        pending = true;
+      }
+    }
+    return match(file) ?? (pending ? null : undefined);
+  };
 }
 
-function finishOutgoing(state: ScopeState, file: LogFile, payload: string, id: string, now: number) {
-  state.files[id] = { d: file.device, k: "log", s: file.seq, at: file.at, b: payload.length };
+function finishOutgoing(state: ScopeState, file: LogFile, { logId }: OutgoingMatch, bytes: number, now: number) {
+  if (logId !== undefined) {
+    state.files[logId] = { d: file.device, k: "log", s: file.seq, at: file.at, b: bytes };
+  }
   markApplied(state, file.device, file.seq);
   see(state, file.device, now);
 }
 
-export async function recoverRemovedOutgoing(state: ScopeState, transport: Transport, scope: string, now: number, discard: (key: string) => boolean) {
+export async function recoverRemovedOutgoing(state: ScopeState, transport: Transport, scope: string, now: number, discard: (key: string) => boolean, onOutgoingRecovery: (file: LogFile) => void) {
   const remaining: LogFile[] = [];
   const absent: LogFile["ops"] = [];
-  const landed: { file: LogFile; payload: string; id: string }[] = [];
-  let pending = false;
+  const landed: { file: LogFile; match: OutgoingMatch }[] = [];
+  const findOutgoing = outgoingLookup(state, transport, scope, true);
   for (const file of state.journal ?? []) {
     const dropped = file.ops.filter((op) => discard(op.k));
     if (!dropped.length) {
       remaining.push(file);
       continue;
     }
-    const payload = JSON.stringify(file);
-    const id = await findOutgoing(state, transport, scope, file, payload);
-    if (id === null) {
-      pending = true;
+    const match = await findOutgoing(file);
+    if (match === null) {
       remaining.push(file);
-      continue;
-    }
-    if (id === undefined) {
+    } else if (match === undefined) {
       absent.push(...dropped);
       const ops = file.ops.filter((op) => !discard(op.k));
       if (ops.length) remaining.push({ ...file, ops });
-    } else landed.push({ file, payload, id });
+    } else landed.push({ file, match });
   }
-  const settled = absent.length > 0 || landed.length > 0;
-  if (settled) {
-    discardUnsent(state, absent);
-    for (const { file, payload, id } of landed) finishOutgoing(state, file, payload, id, now);
-    if (remaining.length) state.journal = remaining;
-    else delete state.journal;
+  if (!absent.length && !landed.length) return false;
+  discardUnsent(state, absent);
+  for (const { file, match } of landed) {
+    finishOutgoing(state, file, match, JSON.stringify(file).length, now);
+    onOutgoingRecovery(file);
   }
-  return { pending, settled };
+  if (remaining.length) state.journal = remaining;
+  else delete state.journal;
+  return true;
 }
 
 export async function flush(state: ScopeState, transport: Transport, scope: string, device: string, time: number | (() => number), options: ScopeOptions = {}) {
@@ -148,14 +185,14 @@ export async function flush(state: ScopeState, transport: Transport, scope: stri
     await options.persist(state.journal);
     settleDurable(state);
   }
-  const { writeDeadline } = options;
+  const { writeDeadline, onOutgoingRecovery } = options;
   for (let index = 0; index < state.journal.length;) {
     let file = state.journal[index]!;
     let payload = JSON.stringify(file);
-    let id: string | null = null;
+    let match: OutgoingMatch | null = null;
     let checkedCarrier = file.seq > previousSeq;
     let rejectedAt = -Infinity;
-    while (id === null) {
+    while (match === null) {
       const at = Math.max(now(), rejectedAt);
       const expired = new Set<LogFile["ops"][number]>();
       let notAfter = Infinity;
@@ -169,9 +206,10 @@ export async function flush(state: ScopeState, transport: Transport, scope: stri
       }
       if (expired.size) {
         if (!checkedCarrier) {
-          const landed = await findOutgoing(state, transport, scope, file, payload);
+          const landed = await outgoingLookup(state, transport, scope)(file);
           if (landed === null) break;
-          id = landed ?? null;
+          match = landed ?? null;
+          if (landed) onOutgoingRecovery?.(file);
           checkedCarrier = true;
           continue;
         }
@@ -182,17 +220,19 @@ export async function flush(state: ScopeState, transport: Transport, scope: stri
         payload = JSON.stringify(file);
         continue;
       }
-      id = await transport.write(scope, payload, Number.isFinite(notAfter) ? notAfter : undefined);
-      if (id === null) {
+      const id = await transport.write(scope, payload, Number.isFinite(notAfter) ? notAfter : undefined);
+      if (id !== null) {
+        match = { logId: id };
+      } else {
         if (!Number.isFinite(notAfter)) throw new Error("[sync] carrier write returned no file ID");
         rejectedAt = notAfter;
       }
     }
-    if (id === null) {
+    if (match === null) {
       index++;
       continue;
     }
-    finishOutgoing(state, file, payload, id, now());
+    finishOutgoing(state, file, match, payload.length, now());
     state.journal.splice(index, 1);
     if (state.journal.length) options.checkpointOutgoing?.();
   }

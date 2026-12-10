@@ -72,7 +72,7 @@ export const emptyScope = (): ScopeState => ({
 
 export interface Transport {
   write(scope: string, payload: string, notAfterMs?: number): Promise<string | null>;
-  read(scope: string, known: string[]): Promise<Listing>;
+  read(scope: string, known: string[], mode?: "recovery"): Promise<Listing>;
   remove(scope: string, ids: string[]): Promise<void>;
 }
 
@@ -127,6 +127,7 @@ export interface Adapter {
 export type ScopeOptions = {
   maxPayloadBytes?: number;
   checkpointOutgoing?: () => void;
+  onOutgoingRecovery?: (file: LogFile) => void;
   countOversized?: (count: number) => void;
   writeDeadline?: (key: string, value: unknown) => number | undefined;
   expired?: (key: string, value: unknown, now: number) => boolean;

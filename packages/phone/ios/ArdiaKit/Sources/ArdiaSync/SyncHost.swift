@@ -58,7 +58,18 @@ final class SyncHost {
   func register(on script: ScriptEngine, now: @escaping () -> Date) {
     script.register("chainStatus") { [unowned self] _ in chainStatus() }
     script.register("read") { [unowned self] arguments in
-      try read(scope: argument(arguments, 0), known: decode([String].self, argument(arguments, 1)))
+      let recovering = arguments.dropFirst(2).first == "recovery"
+      do {
+        return try read(scope: argument(arguments, 0), known: decode([String].self, argument(arguments, 1)))
+      } catch let error as SyncCoordination.TimedOut {
+        if recovering {
+          try Task.checkCancellation()
+          if coordination.isCancelled { throw CancellationError() }
+          throw HostError(description: "recovery read timed out")
+        }
+        timedOut = true
+        throw error
+      }
     }
     script.register("write") { [unowned self] arguments in
       let notAfterMs = arguments.dropFirst(2).first.flatMap(Double.init)
@@ -91,14 +102,10 @@ final class SyncHost {
   private func read(scope: String, known: [String]) throws -> String {
     let folder = vault.chainURL.appendingPathComponent(try keys.scopeTag(scope), isDirectory: true)
     if SyncFolderAccess.isDirectory(folder), SyncFolderAccess.coordinatedListing(folder, coordination: coordination) == nil {
-      timedOut = true
       throw SyncCoordination.TimedOut()
     }
     let listing = try vault.read(scope: scope, skipping: Set(known))
-    if listing.timedOut {
-      timedOut = true
-      throw SyncCoordination.TimedOut()
-    }
+    if listing.timedOut { throw SyncCoordination.TimedOut() }
     return try Self.listingJSON(listing)
   }
 

@@ -295,6 +295,8 @@ public final class SyncCoordination: @unchecked Sendable {
     for coordinator in running { coordinator.cancel() }
   }
 
+  public var isCancelled: Bool { lock.withLock { cancelled } }
+
   public func resume() {
     lock.withLock { cancelled = false }
   }

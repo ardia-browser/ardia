@@ -1003,7 +1003,8 @@ function simulateRun(doc, { fork, action, vars, gateRun }) {
       const needsContext = Object.fromEntries(needs.map((need) => [need, results.get(need)]));
       const context = { github, vars: vars.values, inputs: {}, needs: needsContext, env: {}, secrets: {} };
       const runs = jobRuns(job.if, context, needs.map((need) => results.get(need).result));
-      const outputs = runs && decisionJob(job) ? { run: gateRun ? "true" : "false" } : {};
+      const declared = runs ? Object.fromEntries(Object.keys(job.outputs || {}).map((name) => [name, "true"])) : {};
+      const outputs = runs && decisionJob(job) ? { run: gateRun ? "true" : "false" } : declared;
       results.set(id, { result: runs ? "success" : "skipped", outputs });
       if (runs) ran.push(id);
       progressed = true;
@@ -1062,12 +1063,24 @@ test("every pull_request workflow asks vouch.gate from the default branch, and v
   for (const file of vouch.GATED_WORKFLOWS) assert.ok(fs.existsSync(path.join(WORKFLOWS_DIR, file)), `${file} exists`);
 });
 
-test("trusted pull requests, and fork pull requests a gate lets through, still build in every pull_request workflow", () => {
+function dependsOn(jobs, id, target, seen = new Set()) {
+  if (seen.has(id)) return false;
+  seen.add(id);
+  return [].concat(jobs[id].needs || []).some((need) => need === target || dependsOn(jobs, need, target, seen));
+}
+
+test("a vouch gate that lets a pull request through takes nothing away from what a same-repository pull request builds", () => {
+  const newlyGated = ["checks.yml", "conventions.yml", "windows-engine-inputs.yml", "engine-ci.yml"];
   for (const { file, doc } of pullRequestWorkflows()) {
-    for (const scenario of [{ fork: false, gateRun: false }, { fork: true, gateRun: true }]) {
-      const ran = simulateRun(doc, { ...scenario, action: "synchronize", vars: UNVOUCHED_VARIANTS[0] });
-      assert.ok(ran.some((id) => !decisionJob(doc.jobs[id])), `${file} builds nothing for a ${scenario.fork ? "let-through fork" : "same-repository"} pull request`);
-    }
+    const gate = vouch.gateJobOf(file);
+    const builds = (scenario) => simulateRun(doc, { ...scenario, action: "synchronize", vars: UNVOUCHED_VARIANTS[0] }).filter((id) => id !== gate);
+    const trusted = builds({ fork: false, gateRun: false });
+    assert.ok(trusted.some((id) => !decisionJob(doc.jobs[id])), `${file} builds nothing for a same-repository pull request`);
+    assert.deepEqual(builds({ fork: true, gateRun: true }), trusted, `${file} builds the same for a let-through fork as for a same-repository pull request`);
+    if (!newlyGated.includes(file)) continue;
+    const behindGate = Object.keys(doc.jobs).filter((id) => dependsOn(doc.jobs, id, gate));
+    assert.ok(behindGate.length > 0, `${file} has jobs behind its gate`);
+    assert.deepEqual(behindGate.filter((id) => !trusted.includes(id)), [], `${file} runs every job behind its gate when its filters match`);
   }
 });
 

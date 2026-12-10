@@ -61,8 +61,38 @@ struct LegacySyncPairingTests {
     #expect(pairing.folderIdentity == LegacySyncPairing.expoIdentity(scope: picked, subfolder: "Ardia Sync"))
     #expect(pairing.folderIdentity.hasSuffix("/Ardia%20Sync/"))
     #expect(SyncPairingStore(directory: sync).load() == pairing)
-    #expect(!FileManager.default.fileExists(atPath: sync.appending(path: LegacySyncPairing.expoFile).path(percentEncoded: false)))
     #expect(migrate { _ throws(KeychainProblem) in Data(count: 32) } == .nothing)
+  }
+
+  @Test("sync.json stays where the Expo app left it, byte for byte, whatever the outcome", arguments: ["migrated", "lost", "later", "off"])
+  func expoFileIsNeverTouched(outcome: String) throws {
+    defer { scratch.remove() }
+    try writeExpo(try expoMeta(enabled: outcome != "off", retiring: Self.retiringId))
+    let file = sync.appending(path: LegacySyncPairing.expoFile)
+    let before = try ExpoFileState(file)
+    for _ in 0..<2 {
+      _ = migrate { _ throws(KeychainProblem) in
+        switch outcome {
+        case "lost": throw .missing
+        case "later": throw .unavailable
+        default: return Data(repeating: 1, count: 32)
+        }
+      }
+      #expect(try ExpoFileState(file) == before)
+    }
+  }
+
+  @Test("A sync.json the Expo app wrote again after a reinstall is carried over again")
+  func rewrittenExpoFileMigratesAgain() throws {
+    defer { scratch.remove() }
+    try writeExpo(try expoMeta())
+    #expect(migrate { _ throws(KeychainProblem) in throw .missing } == .lost(retiring: [Self.deviceId]))
+    #expect(migrate { _ throws(KeychainProblem) in Data(count: 32) } == .nothing)
+    try writeExpo(try expoMeta(retiring: Self.retiringId))
+    guard case .migrated = migrate({ _ throws(KeychainProblem) in Data(count: 32) }) else {
+      Issue.record("expected the new Expo pairing to migrate")
+      return
+    }
   }
 
   @Test("A picked folder that already holds the chains has no subfolder")
@@ -130,5 +160,18 @@ struct LegacySyncPairingTests {
     try Data(json.utf8).write(to: sync.appending(path: "pairing.json"))
     let pairing = try #require(SyncPairingStore(directory: sync).load())
     #expect(pairing.folderSubfolder == nil)
+  }
+}
+
+struct ExpoFileState: Equatable {
+  let bytes: Data
+  let inode: UInt64
+  let modified: Date
+
+  init(_ file: URL) throws {
+    let attributes = try FileManager.default.attributesOfItem(atPath: file.path(percentEncoded: false))
+    bytes = try Data(contentsOf: file)
+    inode = (attributes[.systemFileNumber] as? NSNumber)?.uint64Value ?? 0
+    modified = (attributes[.modificationDate] as? Date) ?? .distantPast
   }
 }

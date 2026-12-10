@@ -1,8 +1,9 @@
+import CryptoKit
 import Foundation
 
 nonisolated public enum LegacySyncPairing {
   public static let expoFile = "sync.json"
-  public static let migratedFile = "sync.expo-migrated.json"
+  public static let handledFile = "sync.expo-handled"
   public static let retireFile = "retire.json"
   public static let subfolderNames: Set<String> = ["Ardia Sync", "Netnyahoo Sync"]
 
@@ -39,20 +40,22 @@ nonisolated public enum LegacySyncPairing {
     resolveFolder: (Data) -> URL? = SyncPairing.resolveBookmark
   ) -> Outcome {
     let source = directory.appending(path: expoFile)
-    guard let data = readCapped(source), let meta = try? JSONDecoder().decode(ExpoMeta.self, from: data) else { return .nothing }
+    guard let data = readCapped(source), !wasHandled(data, directory: directory),
+      let meta = try? JSONDecoder().decode(ExpoMeta.self, from: data)
+    else { return .nothing }
     guard meta.enabled == true, let deviceId = meta.deviceId, isDeviceId(deviceId) else { return .nothing }
     let ghosts = [meta.retiringDeviceId].compactMap(\.self).filter { isDeviceId($0) && $0 != deviceId }
     let entropy: Data
     do {
       entropy = try readEntropy(deviceId)
     } catch .missing {
-      return lose([deviceId] + ghosts, directory: directory)
+      return lose([deviceId] + ghosts, expo: data, directory: directory)
     } catch {
       return .later
     }
     guard entropy.count == 32, let folder = meta.folder, !folder.bookmark.isEmpty, folder.bookmark.count <= SyncPairing.largest / 2,
       folder.subfolder.map(subfolderNames.contains) ?? true
-    else { return lose([deviceId] + ghosts, directory: directory) }
+    else { return lose([deviceId] + ghosts, expo: data, directory: directory) }
     let name = SyncPairing.cleanDeviceName(meta.deviceName ?? "")
     let identity = resolveFolder(folder.bookmark).map { expoIdentity(scope: $0, subfolder: folder.subfolder) } ?? ""
     let pairing = SyncPairing(
@@ -70,7 +73,7 @@ nonisolated public enum LegacySyncPairing {
     } catch {
       return .later
     }
-    retire(source, directory: directory)
+    markHandled(data, directory: directory)
     return .migrated(pairing)
   }
 
@@ -95,7 +98,7 @@ nonisolated public enum LegacySyncPairing {
       && id.unicodeScalars.allSatisfy { ("a"..."z").contains($0) || ("A"..."Z").contains($0) || ("0"..."9").contains($0) || $0 == "-" || $0 == "_" }
   }
 
-  private static func lose(_ deviceIds: [String], directory: URL) -> Outcome {
+  private static func lose(_ deviceIds: [String], expo: Data, directory: URL) -> Outcome {
     let known = retiring(directory: directory)
     let all = Array((known + deviceIds.filter { !known.contains($0) }).suffix(16))
     do {
@@ -105,14 +108,22 @@ nonisolated public enum LegacySyncPairing {
     } catch {
       return .later
     }
-    retire(directory.appending(path: expoFile), directory: directory)
+    markHandled(expo, directory: directory)
     return .lost(retiring: all)
   }
 
-  private static func retire(_ source: URL, directory: URL) {
-    let destination = directory.appending(path: migratedFile)
-    try? FileManager.default.removeItem(at: destination)
-    try? FileManager.default.moveItem(at: source, to: destination)
+  static func fingerprint(_ data: Data) -> String {
+    SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+  }
+
+  private static func wasHandled(_ expo: Data, directory: URL) -> Bool {
+    guard let marker = readCapped(directory.appending(path: handledFile)) else { return false }
+    return String(decoding: marker, as: UTF8.self) == fingerprint(expo)
+  }
+
+  private static func markHandled(_ expo: Data, directory: URL) {
+    try? Data(fingerprint(expo).utf8)
+      .write(to: directory.appending(path: handledFile), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
   }
 
   private static func readCapped(_ file: URL) -> Data? {

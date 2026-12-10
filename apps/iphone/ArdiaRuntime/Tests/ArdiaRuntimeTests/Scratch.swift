@@ -34,6 +34,29 @@ struct Scratch {
     }
   }
 
+  func writeLegacyWithLiveWAL(_ statements: [String]) throws {
+    let file = paths.legacyExpoDatabase
+    let folder = file.deletingLastPathComponent()
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let staging = root.appending(path: "expo-staging", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+    let source = staging.appending(path: "browser.db")
+    var db: OpaquePointer?
+    guard sqlite3_open(source.path(percentEncoded: false), &db) == SQLITE_OK else { throw ScratchProblem.sqlite }
+    defer { sqlite3_close(db) }
+    for statement in ["PRAGMA journal_mode = WAL", "PRAGMA wal_autocheckpoint = 0"] + statements {
+      guard sqlite3_exec(db, statement, nil, nil, nil) == SQLITE_OK else { throw ScratchProblem.sqlite }
+    }
+    for suffix in ["", "-wal", "-shm"] {
+      try FileManager.default.copyItem(at: staging.appending(path: "browser.db" + suffix), to: folder.appending(path: "browser.db" + suffix))
+    }
+  }
+
+  var legacyFamily: [URL] {
+    let file = paths.legacyExpoDatabase
+    return ["", "-wal", "-shm"].map { file.deletingLastPathComponent().appending(path: file.lastPathComponent + $0) }
+  }
+
   func writeLegacyBytes(_ data: Data) throws {
     let file = paths.legacyExpoDatabase
     try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)

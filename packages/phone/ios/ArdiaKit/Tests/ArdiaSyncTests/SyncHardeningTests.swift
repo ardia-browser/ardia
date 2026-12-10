@@ -585,7 +585,7 @@ import Testing
     let j = try await joined()
     defer { j.sandbox.remove() }
     let retryDelay = Gate()
-    defer { retryDelay.release() }
+    defer { retryDelay.open() }
     j.service.sleepBeforeBusyRetry = { _ in await retryDelay.wait() }
     j.source.tabs = [LocalTabRecord(url: "https://busy.example/", title: "Busy", lastActive: j.clock.now, profileSyncId: nil)]
     let seqs = j.mac.logs(Self.scope, device: j.device).map(\.seq)
@@ -594,10 +594,12 @@ import Testing
     await j.service.syncNow()
     #expect(j.service.phase == .updated)
     #expect(j.mac.logs(Self.scope, device: j.device).map(\.seq) == seqs)
-    let retry = try #require(j.service.debounce)
-    try #require(await retryDelay.untilWaiting())
+    let retry = try #require(j.service.busyRetryTask)
+    guard await Checkpoint.reached("the busy retry delay", { retryDelay.arrived == 1 }) else { return }
+    j.service.localDidChange()
+    #expect(j.service.busyRetryTask == retry)
     j.source.busy = false
-    retryDelay.release()
+    retryDelay.open()
     await retry.value
     #expect(j.service.phase == .updated)
     try await j.mac.sync([Self.scope])
@@ -610,7 +612,7 @@ import Testing
     let j = try await joined()
     defer { j.sandbox.remove() }
     let delays = (0..<4).map { _ in Gate() }
-    defer { delays.forEach { $0.release() } }
+    defer { delays.forEach { $0.open() } }
     var requested: [Duration] = []
     j.service.sleepBeforeBusyRetry = { delay in
       let gate = delays[min(requested.count, delays.count - 1)]
@@ -621,15 +623,37 @@ import Testing
     j.source.busy = true
     await j.service.syncNow()
     for delay in delays.prefix(3) {
-      let retry = try #require(j.service.debounce)
-      try #require(await delay.untilWaiting())
-      delay.release()
+      let retry = try #require(j.service.busyRetryTask)
+      guard await Checkpoint.reached("the busy retry delay", { delay.arrived == 1 }) else { return }
+      delay.open()
       await retry.value
     }
     #expect(requested == Array(repeating: .seconds(2), count: 3))
-    #expect(j.service.debounce == nil)
+    #expect(j.service.busyRetryTask == nil)
     #expect(j.service.phase == .updated)
     #expect(j.mac.logs(Self.scope, device: j.device).map(\.seq) == seqs)
+    await j.service.stopSyncing()
+  }
+
+  @Test func cancellingABackgroundCycleDuringABusyReadDoesNotScheduleARetry() async throws {
+    let j = try await joined()
+    defer { j.sandbox.remove() }
+    let read = Gate()
+    defer { read.open() }
+    j.source.beforeReturningRead = {
+      await read.wait()
+      throw LocalBrowsingBusy()
+    }
+
+    let pass = Task { await j.service.backgroundCycle() }
+    guard await Checkpoint.reached("the background database read", { read.arrived == 1 }) else { return }
+    j.service.cancelCoordination()
+    pass.cancel()
+    read.open()
+    _ = await pass.value
+
+    #expect(j.service.busyRetryTask == nil)
+    #expect(j.service.phase == .updated)
     await j.service.stopSyncing()
   }
 
@@ -639,8 +663,8 @@ import Testing
     let read = Gate()
     let revoking = Gate()
     defer {
-      read.release()
-      revoking.release()
+      read.open()
+      revoking.open()
     }
     j.source.tabs = [LocalTabRecord(url: "https://stale.example/", title: "Stale", lastActive: j.clock.now, profileSyncId: nil)]
     j.source.beforeReturningRead = { await read.wait() }
@@ -653,15 +677,15 @@ import Testing
     let before = j.mac.logs(Self.scope, device: j.device).map(\.seq)
 
     let pass = Task { await j.service.syncNow() }
-    try #require(await read.untilWaiting())
+    guard await Checkpoint.reached("the suspended database read", { read.arrived == 1 }) else { return }
     let stop = Task { await j.service.stopSyncing() }
-    try #require(await revoking.untilWaiting())
-    read.release()
+    guard await Checkpoint.reached("the login revocation", { revoking.arrived == 1 }) else { return }
+    read.open()
     await j.service.untilIdle()
     #expect(starts == 0)
     #expect(j.mac.logs(Self.scope, device: j.device).map(\.seq) == before)
 
-    revoking.release()
+    revoking.open()
     #expect(await stop.value)
     await pass.value
     #expect(starts == 0)

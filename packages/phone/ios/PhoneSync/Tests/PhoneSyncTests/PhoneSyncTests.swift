@@ -484,30 +484,24 @@ final class ThreadLog: @unchecked Sendable {
     #expect(inbox.receive([tab]))
     #expect(inbox.remove(PhoneInbox.Removal(profileSyncId: "work", urls: [url])))
     let entry = try #require(inbox.entries().first)
-    let acknowledgements = DispatchQueue(label: "PhoneSyncTests.acknowledgements")
     let request = LocalBrowsingRequest(visitsSince: at, dueUrls: [url])
 
     try await confirmation { acknowledged in
       var engine = SQLiteEngine.system
-      let prepare = engine.prepare
-      engine.prepare = { handle, sql in
-        if sql.contains("FROM visits WHERE visitedAt >=") {
-          let applied = DispatchSemaphore(value: 0)
-          acknowledgements.async {
-            defer { applied.signal() }
-            do {
-              let otherWriter = try Writer(database)
-              try otherWriter.run("DELETE FROM visits WHERE profileSyncId = 'work'")
-              try otherWriter.visit(fresh, at: at, profile: "work")
-              try inbox.applied([entry.id])
-              acknowledged()
-            } catch {
-              Issue.record("Could not apply and acknowledge the inbox entry: \(error)")
-            }
-          }
-          if applied.wait(timeout: .now() + 10) == .timedOut { Issue.record("The inbox acknowledgement did not finish during the WAL read") }
+      let finalize = engine.finalize
+      engine.finalize = { statement in
+        let sql = sqlite3_sql(statement).map { String(cString: $0) }
+        finalize(statement)
+        guard sql == "PRAGMA user_version" else { return }
+        do {
+          let otherWriter = try Writer(database)
+          try otherWriter.run("DELETE FROM visits WHERE profileSyncId = 'work'")
+          try otherWriter.visit(fresh, at: at, profile: "work")
+          try inbox.applied([entry.id])
+          acknowledged()
+        } catch {
+          Issue.record("Could not apply and acknowledge the inbox entry: \(error)")
         }
-        return prepare(handle, sql)
       }
       let source = PhoneBrowsingSource(database: database, inbox: inbox, engine: engine, now: { at })
       let read = try await source.read(request)

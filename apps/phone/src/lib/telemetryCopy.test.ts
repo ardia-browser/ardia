@@ -93,3 +93,11 @@ test("What’s Sent discloses system back strip yields without touch coordinates
   assert.match(item.text, /never while browsing privately/);
   assert.match(item.text, /never which page, where you touched or which direction you swiped/);
 });
+
+test("What’s Sent discloses touch-finished deck opens without tab, page or touch details", () => {
+  const item = PHONE_WHATS_SENT.flatMap((section) => section.items).find((entry) => entry.fields.includes("deck_opens_finished_by_touch"))!;
+  assert.deepEqual(item.fields, ["deck_opens_finished_by_touch"]);
+  assert.match(item.text, /a touch finished the zoom early/);
+  assert.match(item.text, /without the tab, page or touch location/);
+  assert.match(item.text, /Private browsing is excluded/);
+});

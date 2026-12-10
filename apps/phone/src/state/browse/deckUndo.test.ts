@@ -8,6 +8,8 @@ import ts from "typescript";
 import { createStore } from "zustand/vanilla";
 import * as tabsState from "../tabs/tabsState.ts";
 import * as spaces from "../tabs/spaces.ts";
+import { deckGeometry } from "../../lib/deckGeometry.ts";
+import * as pullGeometry from "../../lib/deckPull.ts";
 import * as words from "../../lib/sharedWords.ts";
 import { drawnPages } from "./drawnPages.ts";
 import type { ToastCard } from "../toasts/store.ts";
@@ -246,4 +248,89 @@ test("deleting part of the archive preserves eligible Close All Undo and the sur
   assert.deepEqual(h.visible(), ["d", "c", "b"]);
   assert.equal(h.tabs.currentTabs().selectedId, "b");
   assert.deepEqual(h.counts, ["close_all_undone"]);
+});
+
+test("priming keeps the selected tab and can be canceled or consumed on release", () => {
+  const { browse, tabs } = harness("ios");
+  const selected = tabs.currentTabs().selectedId;
+  browse.primePage("a");
+  assert.equal(browse.useBrowse.getState().primed, "a");
+  assert.equal(browse.useBrowse.getState().opening, null);
+  assert.equal(tabs.currentTabs().selectedId, selected);
+  browse.unprimePage();
+  assert.equal(browse.useBrowse.getState().primed, null);
+
+  browse.primePage("b");
+  browse.beginOpeningTab("b");
+  assert.equal(browse.useBrowse.getState().primed, null);
+  assert.equal(browse.useBrowse.getState().opening, "b");
+  assert.equal(tabs.currentTabs().selectedId, "b");
+  browse.primePage("a");
+  assert.equal(browse.useBrowse.getState().primed, null);
+});
+
+function growthHarness() {
+  const springs: Array<(finished: boolean) => void> = [];
+  const identity = (value: unknown) => value;
+  const motion = load<typeof import("./deckPull.ts")>("./deckPull.ts", {
+    "react-native": { Platform: { OS: "ios" } },
+    "react-native-reanimated": {
+      makeMutable: (value: unknown) => ({ value }),
+      ReduceMotion: { Never: "never" },
+      runOnJS: identity,
+      runOnUI: identity,
+      withSpring: (to: number, _config: unknown, finish?: (finished: boolean) => void) => {
+        if (finish) springs.push(finish);
+        return 1 - to;
+      },
+      withTiming: identity,
+    },
+    "../../lib/deckPull": pullGeometry,
+    "../../platform/lab": { labTrace: () => undefined },
+  });
+  const geometry = deckGeometry(440, 956, 62, 34, 0, "ios", "redesigned", 48, 55);
+  const target = pullGeometry.stackPullTarget(geometry, "a", 0, 0, 0);
+  const landings: Array<{ id: string; interrupted: boolean }> = [];
+  const grow = (steady = false) =>
+    motion.growDeckPull(target, () => undefined, (id, interrupted) => landings.push({ id, interrupted }), steady);
+  return { motion, springs, landings, grow };
+}
+
+test("only the live growing page can interrupt the spring and its matching completion runs once", () => {
+  const { motion, springs, landings, grow } = growthHarness();
+  assert.equal(grow(), true);
+  assert.equal(motion.landGrowingPage("a"), false);
+  motion.showGrowingPageLive("a");
+  assert.equal(motion.landGrowingPage("b"), false);
+  assert.equal(motion.landGrowingPage("a"), true);
+  assert.equal(motion.deckPull.shrink.value, 0);
+  assert.equal(motion.deckPull.reveal.value, 0);
+  springs[0]!(false);
+  assert.equal(motion.landGrowingPage("a"), false);
+  springs[0]!(false);
+  assert.deepEqual(landings, [{ id: "a", interrupted: true }]);
+
+  motion.endDeckPull();
+  assert.equal(grow(), true);
+  motion.showGrowingPageLive("a");
+  springs[0]!(true);
+  assert.equal(landings.length, 1);
+  motion.deckPull.shrink.value = 0;
+  springs[1]!(true);
+  assert.equal(motion.landGrowingPage("a"), false);
+  assert.deepEqual(landings, [{ id: "a", interrupted: true }, { id: "a", interrupted: false }]);
+  motion.endDeckPull();
+});
+
+test("Reduce Motion allows touches when its live fade begins without interrupting a spring", () => {
+  const { motion, springs, landings, grow } = growthHarness();
+  assert.equal(grow(true), true);
+  assert.deepEqual(springs, []);
+  motion.showGrowingPageLive("a");
+  assert.equal(motion.growingPageIsLive("a"), false);
+  motion.showGrowingPage("a");
+  assert.equal(motion.growingPageIsLive("a"), true);
+  assert.equal(motion.landGrowingPage("a"), false);
+  assert.deepEqual(landings, [{ id: "a", interrupted: false }]);
+  motion.endDeckPull();
 });

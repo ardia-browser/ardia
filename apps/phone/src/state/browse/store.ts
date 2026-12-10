@@ -633,11 +633,11 @@ export function openTab(id: string) {
   pickSpaceOf(id);
   if (!setIncognito(isPrivateTab(currentTabs(), id))) {
     closePrivateTabs();
-    useBrowse.setState({ surface: "start", sheet: null, opening: null, veiled: null, covered: null });
+    useBrowse.setState({ surface: "start", sheet: null, opening: null, veiled: null, covered: null, primed: null });
     return;
   }
   if (currentTabs().selectedId !== id) selectTabById(id);
-  useBrowse.setState({ surface: "browsing", sheet: null, opening: null, veiled: null, covered: null, leaving: null });
+  useBrowse.setState({ surface: "browsing", sheet: null, opening: null, veiled: null, covered: null, leaving: null, primed: null });
   const tab = findTab(currentTabs(), id);
   if (tab && !tab.snapshotFileName && loading.get(id) === false) scheduleSnapshot(id);
 }

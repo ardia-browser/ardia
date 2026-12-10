@@ -12,7 +12,7 @@ import type { Rect } from "../../lib/menuPlace";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { DeckPark } from "@ardia/phone-native";
 import Animated, { cancelAnimation, Easing, ReduceMotion, runOnJS, runOnUI, useAnimatedProps, useAnimatedReaction, useAnimatedStyle, useDerivedValue, useSharedValue, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
-import { countUsage } from "../../state/telemetry/telemetry";
+import { countUsage, usageCountingWindow } from "../../state/telemetry/telemetry";
 import { haptics } from "../../state/app/haptics";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { labTrace, markShownFrame, traceSlice } from "../../platform/lab";
@@ -954,7 +954,16 @@ export const TabDeck = memo(function TabDeck() {
     setMenu(null);
     const chosen = cardOpen();
     const path = pulls && chosen !== "coveringCard" ? "pulledCard" : chosen;
-    if (path === "pulledCard" && !growDeckPull(stackPullTarget(g, id, index, scroll.value, 0), barBackWithPage, handOver, reduceMotion)) return;
+    if (path === "pulledCard") {
+      const count = !side && !incognito && tabs.get(id)?.isPrivate === false ? usageCountingWindow() : null;
+      const land = (opened: string, interrupted: boolean) => {
+        const browse = useBrowse.getState();
+        const now = currentTabs();
+        if (interrupted && browse.surface === "deck" && browse.opening === opened && !now.incognito && findTab(now, opened)?.isPrivate === false) count?.("deck_opens_finished_by_touch");
+        handOver(opened);
+      };
+      if (!growDeckPull(stackPullTarget(g, id, index, scroll.value, 0), barBackWithPage, land, reduceMotion)) return;
+    }
     openPath.current = path;
     if (path === "coveringCard") {
       coverPending.current = id;
@@ -1051,7 +1060,7 @@ export const TabDeck = memo(function TabDeck() {
       state.ready = true;
       labTrace(`PAGELAB card open page ${inPlace ? "in place" : "waited out the cap"}`);
       if (!inPlace && openPath.current !== "coveringCard" && !tabs.get(id)?.isPrivate) countUsage("card_opens_waited");
-      if (openPath.current === "pulledCard" && !state.landed && !reduceMotion) {
+      if (inPlace && openPath.current === "pulledCard" && !state.landed && !reduceMotion) {
         showGrowingPageLive(id);
         markTiming("page touchable");
       }

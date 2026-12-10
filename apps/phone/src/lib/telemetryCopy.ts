@@ -128,6 +128,10 @@ export const PHONE_WHATS_SENT: { title: string; items: SentItem[] }[] = [
         fields: ["close_all_undone", "move_to_space_undone"],
       },
       {
+        text: "In the same daily counts, how often a touch finished the zoom early after you opened a tab from the tab switcher. A count only, without the tab, page or touch location. Private browsing is excluded",
+        fields: ["deck_opens_finished_by_touch"],
+      },
+      {
         text: "In the same daily counts, how often you connected Google Drive sync, how often Ardia lost access, and how many records exceeded the sync size limit",
         fields: ["sync_drive_connected", "sync_drive_access_lost", "sync_drive_oversized_records"],
       },

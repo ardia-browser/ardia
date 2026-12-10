@@ -1351,15 +1351,13 @@ pub fn end_site_data_clear(data_dir: Option<&Path>, profile: &str, site_data: bo
             }
         }
     });
-    if !site_data && !history {
+    if !site_data {
         return;
     }
     with_ledger(data_dir, |ledger| {
         if let Some(p) = ledger.get_mut(profile) {
-            if site_data {
-                p.cookies.clear();
-                p.storage.clear();
-            }
+            p.cookies.clear();
+            p.storage.clear();
             if history {
                 p.sites.clear();
             }
@@ -5482,5 +5480,114 @@ mod tests {
         assert!(back[""].sites["a.com"].hops == ["login.b.com"] && back[""].cookies.is_empty());
         assert!(source_is_newer(Some(&e), Webkit, false, false));
         assert!(!source_is_newer(Some(&e), Chromium, false, false));
+    }
+
+    #[test]
+    fn clearing_only_history_keeps_carry_ledger_and_active_logins() {
+        let h = Harness::at("history-clear-keeps-login", "https://other.test/");
+        let (site, origin, hop) = ("session.test", "https://session.test", "accounts.example");
+        let baseline = domain_cookie(site, "session", "old-token");
+        let rotated = domain_cookie(site, "session", "fresh-token");
+        with_ledger(None, |ledger| {
+            touch(ledger, &h.profile, site, Webkit, 10_000.0, Some(origin));
+            touch(ledger, &h.profile, site, Chromium, 20_000.0, Some(origin));
+            add_hop(ledger, &h.profile, site, hop);
+            let entry = site_entry(ledger, &h.profile, site);
+            entry.carried.set(Webkit, 10_000.0);
+            entry.carried.set(Chromium, 10_000.0);
+            let p = ledger.entry(h.profile.clone()).or_default();
+            p.cookies
+                .insert(cookie_key(&baseline), cookie_fingerprint(&baseline));
+            p.storage.insert(
+                origin.into(),
+                [("token".into(), storage_fingerprint("old-token"))].into(),
+            );
+        });
+
+        let epoch = clear_epoch(&h.profile);
+        let running = claim_write(&h.profile, epoch).expect("in-flight carry write");
+        let started_at = ardia_state::store::now_ms();
+        let mut cleared = h.app.clear_browsing_data_for(
+            h.pid(),
+            ardia_ui::host::ClearBrowsingData {
+                history: true,
+                site_data: false,
+                since: Some(started_at - 3_600_000),
+                started_at,
+            },
+        );
+        let finished = h.poll_until("history clear timeout", || (&mut cleared).now_or_never());
+        assert_eq!(finished, Ok(true));
+        assert_eq!(clear_epoch(&h.profile), epoch);
+        assert!(write_allowed(&h.profile, epoch));
+        drop(running);
+
+        h.set_cookies(vec![rotated]);
+        h.mock_svc(
+            "ac_local_storage_read",
+            json!({ "items": [["token", "fresh-token"]] }),
+        );
+        h.mock_svc("ac_local_storage_write", json!({ "written": 1 }));
+        h.restore(&TabId::new("webkit-session-check"), origin);
+        read_ok(storage_read(&[(origin, &[("token", "stale-token")])]));
+        let carried = block_on(h.carry(site, Chromium, Some(origin.into())));
+        assert!(WEBKIT_READ_FIXTURE.with(|f| f.borrow_mut().take().is_none()));
+        assert_eq!(
+            (carried.conflicts, carried.removed, carried.storage),
+            (2, 0, 0)
+        );
+        assert_eq!(h.devtools_calls("Network.deleteCookies"), 0);
+        assert_eq!(h.svc_calls("ac_local_storage_write"), 0);
+
+        let kept = h
+            .ledger(|p| p.sites.get(site).cloned())
+            .expect("site carry metadata stays");
+        assert_eq!(
+            (kept.at.chromium, kept.at.webkit),
+            (Some(20_000.0), Some(10_000.0))
+        );
+        assert!(kept.carried.chromium.is_some_and(|at| at > 10_000.0));
+        assert_eq!(kept.origins, vec![origin.to_owned()]);
+        assert_eq!(kept.hops, vec![hop.to_owned()]);
+    }
+
+    #[test]
+    fn end_site_data_clear_only_clears_sites_with_site_data() {
+        let profile = "end-clear-history-only";
+        with_ledger(None, |ledger| {
+            touch(
+                ledger,
+                profile,
+                "keep.test",
+                Chromium,
+                15_000.0,
+                Some("https://keep.test"),
+            );
+            let p = ledger.entry(profile.to_owned()).or_default();
+            p.cookies
+                .insert("sid\u{1}keep.test\u{1}/".into(), "fp".into());
+            p.storage.insert(
+                "https://keep.test".into(),
+                [("k".into(), "fp".into())].into(),
+            );
+        });
+        let state = || {
+            with_ledger(None, |ledger| {
+                let p = &ledger[profile];
+                (
+                    p.sites.contains_key("keep.test"),
+                    !p.cookies.is_empty(),
+                    !p.storage.is_empty(),
+                )
+            })
+        };
+        assert!(block_on(begin_site_data_clear(profile)));
+        end_site_data_clear(None, profile, false, true);
+        assert!(!clearing_now(profile));
+        assert_eq!(state(), (true, true, true));
+        end_site_data_clear(None, profile, true, false);
+        assert_eq!(state(), (true, false, false));
+        end_site_data_clear(None, profile, true, true);
+        assert_eq!(state(), (false, false, false));
     }
 }

@@ -971,7 +971,7 @@ impl AppCoordinator {
             return reply;
         }
         let carry_profile = self.store().snapshot().engine_profile(&profile);
-        let holds_carries = request.site_data || request.history;
+        let holds_carries = request.site_data;
         let carries_settled =
             holds_carries.then(|| crate::webkit::site_data::begin_site_data_clear(&carry_profile));
         let data_dir = self.config().data_dir.clone();

@@ -81,6 +81,7 @@ function harness(os: "ios" | "android") {
     "../tabs/store": tabs,
     "../tabs/tabsState": tabsState,
     "../tabs/spaces": spaces,
+    "../store/database": { browserDatabaseHealth: () => "durable" },
     "../../lib/sharedWords": words,
     "../telemetry/telemetry": telemetry,
     "../toasts/store": { showToast: (card: ToastCard) => { toast = card; } },

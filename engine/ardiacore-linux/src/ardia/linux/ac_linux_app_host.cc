@@ -1340,7 +1340,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
       return;
     }
     keyboard_wanted_.erase(window_handle);
-    extension_action_browsers_.erase(window_handle);
+    extension_view_browsers_.erase(window_handle);
     CloseExtensionViewsOf(window_handle);
     for (auto& [browser, hosted] : hosted_) {
       const uint32_t page_xid = X11WindowOf(browser);
@@ -3096,7 +3096,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
         reply.SendError("executeExtensionAction requires an extension id");
         return;
       }
-      NoteExtensionActionBrowser(BrowserOf(contents));
+      NoteExtensionViewBrowser(BrowserOf(contents));
       reply.SendValue(base::Value(shown));
       return;
     }
@@ -3117,6 +3117,9 @@ class LinuxAppHost : public BrowserCollectionObserver,
       if (!url) {
         reply.SendError("sidePanelUrl requires an extension id");
         return;
+      }
+      if (url->is_string()) {
+        NoteExtensionViewBrowser(BrowserOf(contents));
       }
       reply.SendValue(*url);
       return;
@@ -3596,16 +3599,16 @@ class LinuxAppHost : public BrowserCollectionObserver,
     reply.SendDict(base::DictValue().Set("tab", tab));
   }
 
-  void NoteExtensionActionBrowser(Browser* browser) {
+  void NoteExtensionViewBrowser(Browser* browser) {
     auto found = browser ? hosted_.find(browser) : hosted_.end();
     if (found != hosted_.end() && found->second.parent != 0) {
-      extension_action_browsers_[found->second.parent] = browser;
+      extension_view_browsers_[found->second.parent] = browser;
     }
   }
 
   Browser* ShownBrowserIn(uint64_t window_handle, Profile* profile) const {
-    if (auto acted = extension_action_browsers_.find(window_handle);
-        acted != extension_action_browsers_.end()) {
+    if (auto acted = extension_view_browsers_.find(window_handle);
+        acted != extension_view_browsers_.end()) {
       auto found = hosted_.find(acted->second);
       if (found != hosted_.end() && found->second.parent == window_handle &&
           !found->second.shown.empty() &&
@@ -4012,7 +4015,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
 
   void OnBrowserClosed(BrowserWindowInterface* browser) override {
     Browser* closed = static_cast<Browser*>(browser);
-    std::erase_if(extension_action_browsers_, [closed](const auto& entry) {
+    std::erase_if(extension_view_browsers_, [closed](const auto& entry) {
       return entry.second == closed;
     });
     hosted_.erase(closed);
@@ -4050,7 +4053,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
   linux_app::HiddenParents hidden_parents_;
   std::map<Browser*, HostedBrowser> hosted_;
   std::map<std::string, HostedExtensionView> extension_views_;
-  std::map<uint64_t, Browser*> extension_action_browsers_;
+  std::map<uint64_t, Browser*> extension_view_browsers_;
   std::set<Browser*> foreign_;
   std::set<Browser*> popup_browsers_;
   std::map<std::string, raw_ptr<content::WebContents>> tabs_;

@@ -27,17 +27,20 @@ class AppExtensionViewTests(unittest.TestCase):
         self.assertIn('op == "openExtensionView"', window_op)
         self.assertLess(window_op.index('op == "openExtensionView"'), window_op.index('reply.SendError("unsupported")'))
 
-    def test_the_view_belongs_to_the_page_that_ran_the_action_in_a_split_window(self):
+    def test_the_view_belongs_to_the_page_that_asked_for_it_in_a_split_window(self):
         tab_op = body(self.host, 'void DispatchTabOp(')
         self.assertLess(tab_op.index('ardia::LinuxExecuteExtensionAction('),
-                        tab_op.index('NoteExtensionActionBrowser(BrowserOf(contents))'))
+                        tab_op.index('NoteExtensionViewBrowser(BrowserOf(contents))'))
+        side_panel = tab_op[tab_op.index('op == "sidePanelUrl"'):]
+        self.assertLess(side_panel.index('ardia::LinuxExtensionSidePanelUrl('),
+                        side_panel.index('NoteExtensionViewBrowser(BrowserOf(contents))'))
         shown = body(self.host, 'Browser* ShownBrowserIn(')
-        self.assertLess(shown.index('extension_action_browsers_.find(window_handle)'),
+        self.assertLess(shown.index('extension_view_browsers_.find(window_handle)'),
                         shown.index('for (const auto& [browser, hosted] : hosted_)'))
         self.assertIn('acted->second->GetProfile() == profile', shown)
         closed = body(self.host, 'void OnBrowserClosed(')
-        self.assertIn('extension_action_browsers_', closed)
-        self.assertIn('extension_action_browsers_.erase(window_handle)', body(self.host, 'void DetachWindow('))
+        self.assertIn('extension_view_browsers_', closed)
+        self.assertIn('extension_view_browsers_.erase(window_handle)', body(self.host, 'void DetachWindow('))
 
     def test_an_extension_view_key_answers_its_own_native_view_before_any_tab_lookup(self):
         tab_op = body(self.host, 'void DispatchTabOp(')

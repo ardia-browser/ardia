@@ -83,6 +83,7 @@ public final class WebTab: DiscardablePage, Identifiable {
   public private(set) var isFindingInPage = false
   public private(set) var navigationGeneration = 0
   public private(set) var startedNavigations = 0
+  public private(set) var endedLoads = 0
   public private(set) var committedDocuments = 0
   public private(set) var isSyntheticDocument = false
   public private(set) var hasSyntheticHistory = false
@@ -325,6 +326,7 @@ public final class WebTab: DiscardablePage, Identifiable {
 
   public func stopLoading() {
     processRecovery.loadFailed()
+    endedLoads += 1
     webView?.stopLoading()
   }
 
@@ -553,9 +555,11 @@ public final class WebTab: DiscardablePage, Identifiable {
     }
     watch(\.isLoading) { tab, view in
       if view.isLoading, !tab.isLoading { tab.navigationGeneration += 1 }
+      let ended = tab.isLoading && !view.isLoading
       let committed = PageLoadCommit.after(loading: view.isLoading, wasLoading: tab.isLoading, committed: tab.hasCommittedLoad)
       if committed != tab.hasCommittedLoad { tab.hasCommittedLoad = committed }
       if tab.isLoading != view.isLoading { tab.isLoading = view.isLoading }
+      if ended { tab.endedLoads += 1 }
       if !view.isLoading {
         tab.progressThrottle.reset()
         tab.progress = 0
@@ -777,6 +781,7 @@ public final class WebTab: DiscardablePage, Identifiable {
   }
 
   fileprivate func didFail(_ error: Error, provisional: Bool) {
+    endedLoads += 1
     let error = error as NSError
     if error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled { return }
     if error.domain == WKError.errorDomain && error.code == 102 { return }

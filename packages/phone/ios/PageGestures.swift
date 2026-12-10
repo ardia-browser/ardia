@@ -99,21 +99,25 @@ final class PageGestures: NSObject, UIGestureRecognizerDelegate {
     page = nil
   }
 
-  private func clearPendingChain() {
-    chain.pending = nil
-    chain.clearQueue()
-    pendingDrainTask = nil
+  @discardableResult
+  private func reconcilePendingLoad(for page: WebTab, finishedLoad: Bool = false) -> Bool {
+    let shouldDrain = chain.reconcileLoad(
+      currentItem: page.webView?.backForwardList.currentItem.map(ObjectIdentifier.init),
+      committedDocuments: page.committedDocuments,
+      sameDocumentNavigations: page.sameDocumentNavigations,
+      isLoading: page.webView?.isLoading == true,
+      finishedLoad: finishedLoad,
+      endedLoads: page.endedLoads,
+      hasFailure: page.failure != nil
+    )
+    if !chain.hasQueuedSteps { pendingDrainTask = nil }
+    return shouldDrain
   }
 
   func pageLoadChanged(_ page: WebTab, finishedLoad: Bool = false) {
     guard page === self.page else { return }
     if refreshHold.isHolding, refreshHold.ends(loading: page.isLoading, started: page.startedNavigations, committed: page.committedDocuments) { endRefreshing() }
-    if page.failure != nil {
-      clearPendingChain()
-    } else if chain.hasQueuedSteps {
-      drainQueuedStepsIfReady()
-    }
-    if finishedLoad, !chain.hasQueuedSteps, page.webView?.isLoading != true { chain.pending = nil }
+    if reconcilePendingLoad(for: page, finishedLoad: finishedLoad) { drainQueuedStepsIfReady() }
   }
 
   private func apply() {
@@ -223,7 +227,7 @@ final class PageGestures: NSObject, UIGestureRecognizerDelegate {
   }
 
   private func evaluateHistory(for direction: SwipeNavigationDirection, on page: WebTab, in webView: WKWebView) -> (availability: PageSwipeChain<ObjectIdentifier>.Availability, previewItem: WKBackForwardListItem?) {
-    if page.failure != nil { clearPendingChain() }
+    reconcilePendingLoad(for: page)
     let snapshot = historyItems(in: webView)
     let availability = chain.availability(
       for: direction, items: snapshot.ids, currentIndex: snapshot.currentIndex,
@@ -452,7 +456,8 @@ final class PageGestures: NSObject, UIGestureRecognizerDelegate {
   private func executeDirectionalNavigation(_ direction: SwipeNavigationDirection, on page: WebTab, committed: Int, sameDoc: Int) -> Bool {
     let canStep = direction == .back ? page.canGoBack : page.canGoForward
     guard canStep else {
-      clearPendingChain()
+      chain.clearPending()
+      pendingDrainTask = nil
       arrivalBaseline = nil
       return false
     }
@@ -460,7 +465,7 @@ final class PageGestures: NSObject, UIGestureRecognizerDelegate {
     arrivalBaseline = ArrivalBaseline(committedDocuments: committed, sameDocumentNavigations: sameDoc, priorItem: priorCurrent)
     let navigated = direction == .back ? page.goBack() : page.goForward()
     if navigated, let priorCurrent, page.webView?.backForwardList.currentItem === priorCurrent {
-      chain.recordNavigation(direction: direction, from: ObjectIdentifier(priorCurrent), committedDocuments: committed, sameDocumentNavigations: sameDoc)
+      chain.recordNavigation(direction: direction, from: ObjectIdentifier(priorCurrent), committedDocuments: committed, sameDocumentNavigations: sameDoc, endedLoads: page.endedLoads)
     } else {
       chain.pending = nil
     }
@@ -469,12 +474,7 @@ final class PageGestures: NSObject, UIGestureRecognizerDelegate {
   }
 
   private func drainQueuedStepsIfReady() {
-    guard let page, chain.hasQueuedSteps else { return }
-    if page.failure != nil {
-      chain.pending = nil
-      chain.clearQueue()
-      return
-    }
+    guard let page, chain.hasQueuedSteps, reconcilePendingLoad(for: page) else { return }
     while chain.hasQueuedSteps {
       let currentItem = page.webView?.backForwardList.currentItem
       guard let direction = chain.takeNextQueuedStep(currentItem: currentItem.map(ObjectIdentifier.init), committedDocuments: page.committedDocuments, sameDocumentNavigations: page.sameDocumentNavigations) else { break }
@@ -495,10 +495,7 @@ final class PageGestures: NSObject, UIGestureRecognizerDelegate {
         try? await Task.sleep(for: .milliseconds(16))
       }
       guard !Task.isCancelled, let self, self.pendingDrainToken == token else { return }
-      if self.chain.hasQueuedSteps {
-        self.chain.pending = nil
-        self.chain.clearQueue()
-      }
+      if self.chain.hasQueuedSteps { self.chain.clearPending() }
       self.pendingDrainTask = nil
     }
   }

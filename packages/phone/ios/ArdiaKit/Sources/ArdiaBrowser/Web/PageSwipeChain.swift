@@ -7,17 +7,20 @@ public struct PageSwipeChain<Item: Equatable & Sendable>: Equatable, Sendable {
     public let from: Item
     public let committedDocuments: Int
     public let sameDocumentNavigations: Int
+    public let endedLoads: Int
 
     public init(
       direction: SwipeNavigationDirection,
       from: Item,
       committedDocuments: Int,
-      sameDocumentNavigations: Int
+      sameDocumentNavigations: Int,
+      endedLoads: Int = 0
     ) {
       self.direction = direction
       self.from = from
       self.committedDocuments = committedDocuments
       self.sameDocumentNavigations = sameDocumentNavigations
+      self.endedLoads = endedLoads
     }
   }
 
@@ -71,18 +74,54 @@ public struct PageSwipeChain<Item: Equatable & Sendable>: Equatable, Sendable {
     queuedSteps = 0
   }
 
+  public mutating func clearPending() {
+    pending = nil
+    queuedSteps = 0
+  }
+
   public mutating func recordNavigation(
     direction: SwipeNavigationDirection,
     from current: Item,
     committedDocuments: Int,
-    sameDocumentNavigations: Int
+    sameDocumentNavigations: Int,
+    endedLoads: Int = 0
   ) {
     pending = PendingNavigation(
       direction: direction,
       from: current,
       committedDocuments: committedDocuments,
-      sameDocumentNavigations: sameDocumentNavigations
+      sameDocumentNavigations: sameDocumentNavigations,
+      endedLoads: endedLoads
     )
+  }
+
+  @discardableResult
+  public mutating func reconcileLoad(
+    currentItem: Item?,
+    committedDocuments: Int,
+    sameDocumentNavigations: Int,
+    isLoading: Bool,
+    finishedLoad: Bool,
+    endedLoads: Int = 0,
+    hasFailure: Bool = false
+  ) -> Bool {
+    if hasFailure {
+      clearPending()
+      return false
+    }
+    let loadEnded = finishedLoad || (pending.map { $0.endedLoads != endedLoads } ?? false)
+    if loadEnded, !isLoading {
+      if isPendingUnmoved(
+        currentItem: currentItem,
+        committedDocuments: committedDocuments,
+        sameDocumentNavigations: sameDocumentNavigations
+      ) {
+        clearPending()
+        return false
+      }
+      pending = nil
+    }
+    return queuedSteps != 0
   }
 
   public func isPendingUnmoved(

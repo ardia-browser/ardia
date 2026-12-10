@@ -367,4 +367,102 @@ import Testing
     #expect(PageSwipeChain<String>.paintGrace(remaining: .zero, firstPaintGrace: .milliseconds(50)) == .zero)
     #expect(PageSwipeChain<String>.paintGrace(remaining: .milliseconds(-10), firstPaintGrace: .milliseconds(50)) == .zero)
   }
+
+  @Test func stoppingOrCancellingBeforeCurrentItemAdvancesClearsQueuedSteps() {
+    var chain = PageSwipeChain<String>()
+    chain.recordNavigation(direction: .back, from: "D", committedDocuments: 1, sameDocumentNavigations: 0, endedLoads: 2)
+    #expect(
+      chain.resolveCommit(
+        direction: .back,
+        currentItem: "D",
+        committedDocuments: 1,
+        sameDocumentNavigations: 0,
+        isLoading: true
+      ) == .queued
+    )
+    #expect(chain.queuedSteps == -1)
+
+    let shouldDrainAfterFinishWithoutAdvance = chain.reconcileLoad(
+      currentItem: "D",
+      committedDocuments: 1,
+      sameDocumentNavigations: 0,
+      isLoading: false,
+      finishedLoad: true,
+      endedLoads: 3,
+      hasFailure: false
+    )
+    #expect(!shouldDrainAfterFinishWithoutAdvance)
+    #expect(chain.pending == nil)
+    #expect(chain.queuedSteps == 0)
+    #expect(chain.takeNextQueuedStep(currentItem: "E", committedDocuments: 2, sameDocumentNavigations: 0) == nil)
+
+    chain.recordNavigation(direction: .back, from: "D", committedDocuments: 1, sameDocumentNavigations: 0, endedLoads: 3)
+    #expect(
+      chain.resolveCommit(
+        direction: .back,
+        currentItem: "D",
+        committedDocuments: 1,
+        sameDocumentNavigations: 0,
+        isLoading: true
+      ) == .queued
+    )
+    #expect(chain.queuedSteps == -1)
+
+    let shouldDrainAfterStopWithoutFinishedTransition = chain.reconcileLoad(
+      currentItem: "D",
+      committedDocuments: 1,
+      sameDocumentNavigations: 0,
+      isLoading: false,
+      finishedLoad: false,
+      endedLoads: 4,
+      hasFailure: false
+    )
+    #expect(!shouldDrainAfterStopWithoutFinishedTransition)
+    #expect(chain.pending == nil)
+    #expect(chain.queuedSteps == 0)
+    #expect(chain.takeNextQueuedStep(currentItem: "E", committedDocuments: 2, sameDocumentNavigations: 0) == nil)
+  }
+
+  @Test func finishingLoadAfterCurrentItemAdvancesPreservesQueuedStepsForDrain() {
+    var chain = PageSwipeChain<String>()
+    chain.recordNavigation(direction: .back, from: "D", committedDocuments: 1, sameDocumentNavigations: 0, endedLoads: 0)
+    #expect(
+      chain.resolveCommit(
+        direction: .back,
+        currentItem: "D",
+        committedDocuments: 1,
+        sameDocumentNavigations: 0,
+        isLoading: true
+      ) == .queued
+    )
+    #expect(chain.queuedSteps == -1)
+
+    let shouldDrainWhileStillLoading = chain.reconcileLoad(
+      currentItem: "D",
+      committedDocuments: 1,
+      sameDocumentNavigations: 0,
+      isLoading: true,
+      finishedLoad: false,
+      endedLoads: 0,
+      hasFailure: false
+    )
+    #expect(shouldDrainWhileStillLoading)
+    #expect(chain.queuedSteps == -1)
+    #expect(chain.takeNextQueuedStep(currentItem: "D", committedDocuments: 1, sameDocumentNavigations: 0) == nil)
+
+    let shouldDrainAfterAdvance = chain.reconcileLoad(
+      currentItem: "C",
+      committedDocuments: 2,
+      sameDocumentNavigations: 0,
+      isLoading: false,
+      finishedLoad: true,
+      endedLoads: 1,
+      hasFailure: false
+    )
+    #expect(shouldDrainAfterAdvance)
+    #expect(chain.pending == nil)
+    #expect(chain.queuedSteps == -1)
+    #expect(chain.takeNextQueuedStep(currentItem: "C", committedDocuments: 2, sameDocumentNavigations: 0) == .back)
+    #expect(chain.queuedSteps == 0)
+  }
 }

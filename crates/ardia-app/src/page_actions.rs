@@ -98,6 +98,8 @@ pub fn file_url(path: &Path) -> Option<String> {
 
 impl AppCoordinator {
     pub fn run_page_command(&self, tab: &TabId, command: PageCommand) -> Result<(), String> {
+        let live = self.live_tab_for_page_action(tab, true);
+        let tab = &live;
         if command == PageCommand::InstallPageAsApp {
             ardia_telemetry::counts::count("install_page_as_app");
             if self

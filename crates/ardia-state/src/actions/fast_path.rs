@@ -39,11 +39,10 @@ impl BrowserState {
         let Action::UpdatePage { tab: id, update } = action else {
             return false;
         };
-        if update.url.is_some() || update.engine_tab_id.is_some() || update.requested.is_some() {
-            return false;
-        }
-        if self.settings.share_tabs_across_windows
-            && (update.title.is_some() || update.favicon.is_some() || update.security.is_some())
+        if update.url.is_some()
+            || update.engine_tab_id.is_some()
+            || update.requested.is_some()
+            || update.discarded.is_some()
         {
             return false;
         }
@@ -52,7 +51,7 @@ impl BrowserState {
         };
         tab.pin.is_none()
             && !tab.live.peek
-            && tab.pin_key.is_none()
+            && !matches!(tab.page.kind, PageKind::Frozen { .. })
             && tab.live_item.is_none()
             && !self.in_pinned_container(id.as_str())
     }

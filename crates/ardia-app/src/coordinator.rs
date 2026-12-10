@@ -1841,10 +1841,81 @@ impl AppCoordinator {
         });
     }
 
+    pub(crate) fn live_tab_for_page_action(&self, tab: &TabId, bring_if_active: bool) -> TabId {
+        let state = self.store.snapshot();
+        let Some(listed) = state.tab(tab.as_str()) else {
+            return tab.clone();
+        };
+        let Some(holder) = ardia_state::pin_share::holder_of_page(Some(listed)).cloned() else {
+            return tab.clone();
+        };
+        let active_here = state
+            .active_tab(listed.window_id.as_str())
+            .is_some_and(|t| t.id == *tab);
+        if bring_if_active && active_here {
+            self.bridge
+                .lock()
+                .pin_handoffs
+                .committing(Some(tab.clone()));
+            let _ = self.dispatch_action(Action::ActivateTab { tab: tab.clone() });
+            self.bridge.lock().pin_handoffs.committing(None);
+        }
+        holder
+    }
+
+    pub(crate) fn merge_all_windows(&self, target: &WindowId) {
+        let state = self.store.snapshot();
+        let others: Vec<WindowId> = state
+            .window_order
+            .iter()
+            .filter(|id| **id != *target)
+            .filter(|id| {
+                state
+                    .window(id.as_str())
+                    .is_some_and(|w| w.kind == WindowKind::Main && !w.profile_id.is_incognito())
+            })
+            .cloned()
+            .collect();
+        for other in others {
+            let snap = self.store.snapshot();
+            let shares = ardia_state::tab_share::shares_tabs(&snap);
+            let Some(w) = snap.window(other.as_str()).cloned() else {
+                continue;
+            };
+            let moving: Vec<TabId> = w
+                .tab_ids
+                .iter()
+                .filter(|id| {
+                    snap.tab(id.as_str()).is_some_and(|_| {
+                        if snap.in_pinned_container(id.as_str()) {
+                            return false;
+                        }
+                        if shares {
+                            snap.split_of(id.as_str()).is_some()
+                        } else {
+                            true
+                        }
+                    })
+                })
+                .cloned()
+                .collect();
+            for tab in moving {
+                self.dispatch_quietly(Action::MoveTab {
+                    tab,
+                    window: target.clone(),
+                    index: usize::MAX,
+                });
+            }
+            if self.store.snapshot().window(other.as_str()).is_some() {
+                self.dispatch_quietly(Action::CloseWindow { window: other });
+            }
+        }
+    }
+
     pub fn dispatch_action(&self, action: Action) -> Result<Outcome, ActionError> {
         self.note_close_request(&action);
-        if let Action::ActivateTab { tab } = &action
-            && self.hands_off_pin(tab)
+        if let Some(target) = self.store.snapshot().switch_target(&action)
+            && self.hands_off_pin(&target, action.clone())
         {
             return Ok(Outcome::default());
         }
@@ -4632,8 +4703,13 @@ impl AppCoordinator {
 
 impl AppCoordinator {
     fn sleep_tabs_from_menu(&self, tabs: Vec<TabId>) {
+        let state = self.store.snapshot();
+        let targets: Vec<TabId> = tabs
+            .iter()
+            .map(|t| ardia_state::pin_share::live_page_of(&state, t))
+            .collect();
         self.bridge.lock().lifecycle.note_menu_sleeps(
-            &tabs,
+            &targets,
             ardia_state::store::now_ms(),
             crate::counted::token(),
         );
@@ -4641,6 +4717,7 @@ impl AppCoordinator {
     }
 
     fn go_back(&self, tab: TabId) {
+        let tab = self.live_tab_for_page_action(&tab, true);
         if self.back_from_internal_page(&tab) || self.go_back_across_engines(&tab) {
             return;
         }
@@ -4654,6 +4731,7 @@ impl AppCoordinator {
     }
 
     fn reload(&self, tab: TabId, ignore_cache: bool) {
+        let tab = self.live_tab_for_page_action(&tab, true);
         if self.reload_internal_page(&tab) {
             return;
         }
@@ -4706,6 +4784,7 @@ impl AppCoordinator {
     }
 
     fn find_in_page(&self, tab: TabId, query: String, forward: bool) {
+        let tab = self.live_tab_for_page_action(&tab, true);
         let state = self.store.snapshot();
         let current = state
             .tab(tab.as_str())
@@ -4730,6 +4809,7 @@ impl AppCoordinator {
     }
 
     fn stop_finding(&self, tab: TabId) {
+        let tab = self.live_tab_for_page_action(&tab, false);
         if !self.webkit_stop_finding(&tab) {
             self.with_engine_tab(&tab, "stop finding", |engine, id| engine.stop_finding(id));
         }
@@ -4816,6 +4896,7 @@ impl AppCoordinator {
     }
 
     fn exit_page_full_screen(&self, tab_id: TabId) {
+        let tab_id = self.live_tab_for_page_action(&tab_id, false);
         if crate::webkit::page::has(&tab_id) {
             crate::webkit::page::exit_fullscreen(&tab_id);
             return;
@@ -4879,6 +4960,7 @@ impl UiHost for AppCoordinator {
             }
             HostCommand::GoBack(tab) => self.go_back(tab),
             HostCommand::GoForward(tab) => {
+                let tab = self.live_tab_for_page_action(&tab, true);
                 if self.hide_new_tab(&tab) || self.webkit_go_forward(&tab) {
                     return;
                 }
@@ -4887,6 +4969,7 @@ impl UiHost for AppCoordinator {
             HostCommand::GoToOffset(tab, offset) => self.go_to_offset_in(&tab, offset),
             HostCommand::Reload(tab, ignore_cache) => self.reload(tab, ignore_cache),
             HostCommand::StopLoading(tab) => {
+                let tab = self.live_tab_for_page_action(&tab, false);
                 self.bridge.lock().set_hard_reload_on_bind(&tab, false);
                 if self.internal_page_of(&tab).is_some() || self.webkit_stop(&tab) {
                     return;
@@ -4903,6 +4986,7 @@ impl UiHost for AppCoordinator {
                 self.dispatch(Action::SetZoom { tab, zoom: factor })
             }
             HostCommand::ZoomStep(tab, direction) => {
+                let tab = self.live_tab_for_page_action(&tab, true);
                 let direction = direction.clamp(-1, 1);
                 if self.webkit_zoom_step(&tab, direction) {
                     return;
@@ -4919,7 +5003,10 @@ impl UiHost for AppCoordinator {
                 query,
                 replacement,
                 all,
-            } => self.replace_in_tab(tab, query, replacement, all),
+            } => {
+                let tab = self.live_tab_for_page_action(&tab, true);
+                self.replace_in_tab(tab, query, replacement, all);
+            }
             HostCommand::StopFinding(tab) => self.stop_finding(tab),
             HostCommand::ToggleDevTools(tab) => self.toggle_devtools(tab),
             HostCommand::ShowDevToolsPanel(tab, panel) => {
@@ -6689,16 +6776,17 @@ impl UiHost for AppCoordinator {
     }
 
     fn tab_capture(&self, tab_id: &TabId) -> Option<ardia_ui::host_data::CaptureBadge> {
-        if self.shared_tab(tab_id) {
+        let live = ardia_state::pin_share::live_page_of(&self.store.snapshot(), tab_id);
+        if self.shared_tab(&live) {
             return Some(ardia_ui::host_data::CaptureBadge::Screen);
         }
         let access = self
             .bridge
             .lock()
-            .runtime(tab_id)
+            .runtime(&live)
             .media_access
             .unwrap_or_default();
-        let screen = access.screen || self.shows_popup_screen_capture(tab_id);
+        let screen = access.screen || self.shows_popup_screen_capture(&live);
         ardia_ui::host_data::capture_badge(access.camera, access.microphone, screen)
     }
 

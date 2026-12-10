@@ -1,4 +1,3 @@
-import { GestureDetector } from "react-native-gesture-handler";
 import type { SpaceSwipeGesture } from "./SpacePager";
 import { actionWords, listWords } from "../../lib/sharedWords";
 import { useEffect, useRef } from "react";
@@ -150,21 +149,20 @@ export function MaterialDeckBottomRow({ shown, spaceSwipe, barBlocked = false, i
   if (hosted) return null;
   const side = safeSide + materialBottomBar.edge;
   return (
-    <GestureDetector gesture={spaceSwipe}>
-      <MaterialBottomBar
-        isTabOverview
-        scheme={scheme}
-        search={search}
-        incognito={incognito}
-        privateCount={privateCount}
-        onCloseIncognito={onCloseIncognito}
-        onCloseAll={onCloseAll}
-        canReopen={canReopen}
-        menusShown={menusShown}
-        onMenu={onMenu}
-        container={{ ref: row, testID: "materialDeckBottomRow", onLayout: measure, pointerEvents: barBlocked ? "none" : "auto", style: [styles.bottomRow, { bottom: safeBottom + materialBottomBar.inset, left: side, right: side }, riseStyle, chromeStyle] }}
-      />
-    </GestureDetector>
+    <MaterialBottomBar
+      isTabOverview
+      gesture={spaceSwipe}
+      scheme={scheme}
+      search={search}
+      incognito={incognito}
+      privateCount={privateCount}
+      onCloseIncognito={onCloseIncognito}
+      onCloseAll={onCloseAll}
+      canReopen={canReopen}
+      menusShown={menusShown}
+      onMenu={onMenu}
+      container={{ ref: row, testID: "materialDeckBottomRow", onLayout: measure, pointerEvents: barBlocked ? "none" : "auto", style: [styles.bottomRow, { bottom: safeBottom + materialBottomBar.inset, left: side, right: side }, riseStyle, chromeStyle] }}
+    />
   );
 }
 

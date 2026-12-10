@@ -11,10 +11,10 @@ struct DefaultBrowserPage: View {
     ScrollView {
       VStack(spacing: 24) {
         VStack(spacing: Spacing.tight) {
-          Text(isDefault ? String(localized: "Ardia is your default browser") : String(localized: "How to change your default browser"))
-            .font(.system(.title, design: .rounded).bold())
+          Text(isDefault ? String(localized: "Ardia Is Your Default Browser") : String(localized: "Make Ardia Your Default Browser"))
+            .font(.title2.bold())
             .multilineTextAlignment(.center)
-          Text(isDefault ? String(localized: "Links from other apps open in Ardia.") : String(localized: "Open links from other apps in Ardia."))
+          Text(isDefault ? String(localized: "Links from other apps open in Ardia.") : String(localized: "Links from other apps will open in Ardia."))
             .foregroundStyle(.secondary)
             .multilineTextAlignment(.center)
         }
@@ -22,8 +22,8 @@ struct DefaultBrowserPage: View {
           VStack(spacing: 0) {
             step(String(localized: "1. Open Ardia in Settings")) { SettingsIconTile(systemImage: "gearshape.fill", tint: SettingsTint.neutral) }
             Divider().padding(.leading, 56)
-            step(String(localized: "2. Tap on “Default Browser App”")) {
-              Image(systemName: "hand.point.up.left.fill").font(.system(size: 18)).foregroundStyle(.blue).frame(width: 29)
+            step(String(localized: "2. Tap Default Browser App")) {
+              Image(systemName: "hand.point.up.left.fill").font(.body).foregroundStyle(.tint).frame(width: 29)
             }
             Divider().padding(.leading, 56)
             step(String(localized: "3. Select Ardia")) { AppIconImage(side: 29) }
@@ -34,7 +34,7 @@ struct DefaultBrowserPage: View {
           }
           .buttonStyle(.borderedProminent)
           .controlSize(.large)
-          .buttonBorderShape(.roundedRectangle(radius: 12))
+          .buttonBorderShape(.capsule)
         }
       }
       .padding(.horizontal, 20)
@@ -141,7 +141,7 @@ struct WhatsSentPage: View {
 
   var body: some View {
     Form {
-      Section(String(localized: "With everything")) {
+      Section(String(localized: "With Everything")) {
         Text("A random ID made on this iPhone, the app version, and the iOS version.")
       }
       Section(String(localized: "Usage")) {

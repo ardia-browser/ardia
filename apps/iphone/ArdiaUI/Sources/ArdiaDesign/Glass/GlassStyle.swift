@@ -6,8 +6,8 @@ public enum GlassClarity: String, CaseIterable, Sendable, Codable {
 
   public var title: String {
     switch self {
-    case .frosted: "Frosted"
-    case .clear: "Clear"
+    case .frosted: String(localized: "Frosted")
+    case .clear: String(localized: "Clear")
     }
   }
 

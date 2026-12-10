@@ -175,12 +175,12 @@ struct SyncConnectPage: View {
 
   var body: some View {
     Form {
-      SettingsHeroView(title: SettingsPage.syncConnect.title, subtitle: StatusLine(String(localized: "Two steps, and your Mac’s tabs are here.")), systemImage: "macbook.and.iphone", tint: SettingsTint.blue) { EmptyView() }
+      SettingsHeroView(title: SettingsPage.syncConnect.title, subtitle: nil, systemImage: "macbook.and.iphone", tint: SettingsTint.blue) { EmptyView() }
       Section {
-        SetupStep(number: 1, title: String(localized: "Show the code on your Mac"), detail: SettingsCopy.macHint, progress: progress.phraseAdded ? .done : .current) {
+        SetupStep(number: 1, title: String(localized: "Show the Code on Your Mac"), detail: SettingsCopy.macHint, progress: progress.phraseAdded ? .done : .current) {
           if progress.phraseAdded {
             HStack {
-              Label(String(localized: "Recovery phrase added"), systemImage: "checkmark.circle.fill")
+              Label(String(localized: "Recovery Phrase Added"), systemImage: "checkmark.circle.fill")
                 .foregroundStyle(.green)
                 .font(.subheadline.weight(.medium))
               Spacer()
@@ -210,14 +210,12 @@ struct SyncConnectPage: View {
             }
           }
         }
-        SetupStep(number: 2, title: String(localized: "Choose the Ardia Sync folder"), detail: progress.folderProblem ?? String(localized: "In iCloud Drive, the folder your Mac made."), progress: progress.phraseAdded ? .current : .upcoming) {
+        SetupStep(number: 2, title: String(localized: "Choose the Ardia Sync Folder"), detail: progress.folderProblem ?? String(localized: "In iCloud Drive, the folder your Mac made."), progress: progress.phraseAdded ? .current : .upcoming) {
           if progress.phraseAdded {
             BusyButton(title: String(localized: "Choose Folder…"), busyTitle: String(localized: "Connecting…"), isBusy: progress.isConnecting) { actions.run(.chooseFolder) }
               .buttonStyle(.borderedProminent)
           }
         }
-      } header: {
-        Text("Two Steps")
       } footer: {
         Text("Your recovery phrase stays in this iPhone’s Keychain.")
       }

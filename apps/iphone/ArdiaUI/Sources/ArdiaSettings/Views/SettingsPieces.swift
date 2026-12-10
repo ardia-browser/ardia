@@ -58,29 +58,6 @@ struct DescriptionLabel: View {
   }
 }
 
-struct CheckRow: View {
-  let title: String
-  let isChecked: Bool
-  let action: () -> Void
-
-  var body: some View {
-    Button(action: action) {
-      HStack {
-        Text(title).foregroundStyle(.primary)
-        Spacer()
-        if isChecked {
-          Image(systemName: "checkmark")
-            .font(.body.weight(.semibold))
-            .foregroundStyle(.blue)
-            .accessibilityHidden(true)
-        }
-      }
-      .contentShape(.rect)
-    }
-    .accessibilityAddTraits(isChecked ? .isSelected : [])
-  }
-}
-
 struct WarningInk: ShapeStyle {
   func resolve(in environment: EnvironmentValues) -> Color {
     environment.colorScheme == .dark ? Color(red: 1, green: 0.62, blue: 0.04) : Color(red: 0.72, green: 0.35, blue: 0)
@@ -89,7 +66,7 @@ struct WarningInk: ShapeStyle {
 
 struct SettingsHeroView<Accessory: View>: View {
   let title: String
-  let subtitle: StatusLine
+  let subtitle: StatusLine?
   let systemImage: String
   let tint: RGB
   @ViewBuilder var accessory: Accessory
@@ -103,11 +80,13 @@ struct SettingsHeroView<Accessory: View>: View {
             .font(.title2.bold())
             .multilineTextAlignment(.center)
             .accessibilityAddTraits(.isHeader)
-          Text(subtitle.text)
-            .font(.subheadline)
-            .foregroundStyle(subtitle.isWarning ? AnyShapeStyle(WarningInk()) : AnyShapeStyle(.secondary))
-            .multilineTextAlignment(.center)
-            .contentTransition(.opacity)
+          if let subtitle {
+            Text(subtitle.text)
+              .font(.subheadline)
+              .foregroundStyle(subtitle.isWarning ? AnyShapeStyle(WarningInk()) : AnyShapeStyle(.secondary))
+              .multilineTextAlignment(.center)
+              .contentTransition(.opacity)
+          }
         }
         accessory
       }
@@ -118,14 +97,6 @@ struct SettingsHeroView<Accessory: View>: View {
   }
 }
 
-struct SettingsSwitchStyle: ToggleStyle {
-  func makeBody(configuration: Configuration) -> some View {
-    Toggle(configuration)
-      .toggleStyle(.switch)
-      .tint(.green)
-  }
-}
-
 struct SettingsChrome: ViewModifier {
   let title: String
   let hero: Bool
@@ -133,7 +104,6 @@ struct SettingsChrome: ViewModifier {
 
   func body(content: Content) -> some View {
     content
-      .toggleStyle(SettingsSwitchStyle())
       .scrollContentBackground(.hidden)
       .background { Color(.systemGroupedBackground).ignoresSafeArea() }
       .scrollEdgeEffectStyle(.hard, for: .top)
@@ -247,11 +217,11 @@ struct ExternalLinkRow: View {
   var body: some View {
     Button(action: action) {
       HStack {
-        Text(title).foregroundStyle(.blue)
+        Text(title).foregroundStyle(.tint)
         Spacer()
         Image(systemName: "arrow.up.forward")
           .font(.footnote.weight(.semibold))
-          .foregroundStyle(.blue.opacity(0.35))
+          .foregroundStyle(.tertiary)
           .accessibilityHidden(true)
       }
       .contentShape(.rect)

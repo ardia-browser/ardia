@@ -9,15 +9,15 @@ struct SiteSettingsRootPage: View {
 
   var body: some View {
     Form {
-      Section(String(localized: "Content blocking")) {
-        Toggle(String(localized: "Block ads"), isOn: services.binding(.blockingAds))
-        Toggle(String(localized: "Block trackers"), isOn: services.binding(.blockingTrackers))
-        Toggle(String(localized: "Block cookie banners"), isOn: services.binding(.blockingCookieBanners))
+      Section(String(localized: "Content Blocking")) {
+        Toggle(String(localized: "Block Ads"), isOn: services.binding(.blockingAds))
+        Toggle(String(localized: "Block Trackers"), isOn: services.binding(.blockingTrackers))
+        Toggle(String(localized: "Block Cookie Banners"), isOn: services.binding(.blockingCookieBanners))
         NavigationLink(value: SettingsPage.filterLists) {
-          LabeledContent(String(localized: "Filter lists"), value: services.filterLists.filter(\.isOn).count.formatted())
+          LabeledContent(SettingsPage.filterLists.title, value: services.filterLists.filter(\.isOn).count.formatted())
         }
         NavigationLink(value: SettingsPage.trustedSites) {
-          LabeledContent(String(localized: "Trusted sites"), value: SettingsCopy.trustedValue(services.trustedHosts))
+          LabeledContent(SettingsPage.trustedSites.title, value: SettingsCopy.trustedValue(services.trustedHosts))
         }
       }
       Section(String(localized: "Browsing")) {
@@ -26,12 +26,12 @@ struct SiteSettingsRootPage: View {
         }
         .pickerStyle(.menu)
         .tint(.secondary)
-        Picker(String(localized: "Swipe to navigate"), selection: services.choiceBinding(.swipeNavigation, as: SwipeNavigation.self)) {
+        Picker(String(localized: "Swipe to Navigate"), selection: services.choiceBinding(.swipeNavigation, as: SwipeNavigation.self)) {
           ForEach(SwipeNavigation.allCases) { Text($0.title).tag($0) }
         }
         .pickerStyle(.menu)
         .tint(.secondary)
-        Toggle(String(localized: "Collapse bottom bar"), isOn: services.binding(.collapseBottomBar))
+        Toggle(String(localized: "Collapse Bottom Bar"), isOn: services.binding(.collapseBottomBar))
       }
       if !services.sitePermissions.isEmpty {
         Section(String(localized: "Permissions")) {
@@ -89,7 +89,7 @@ struct FilterListsPage: View {
       Section {
         BusyButton(title: String(localized: "Update Now"), busyTitle: String(localized: "Updating Lists…"), isBusy: services.isBusy.contains(.updatingLists)) { actions.run(.updateLists) }
       } footer: {
-        Text("Built-in lists update with Ardia. Lists you added update when you tap Update Now.")
+        Text("Lists you add update when you tap Update Now.")
       }
       ForEach(groups, id: \.self) { group in
         Section(group) {
@@ -266,7 +266,7 @@ struct TrustedSitesPage: View {
   var body: some View {
     Group {
       if services.trustedHosts.isEmpty {
-        ContentUnavailableView(String(localized: "No Trusted Sites"), systemImage: "checkmark.shield", description: Text("Sites where you turn off Content Blockers in the page menu show up here."))
+        ContentUnavailableView(String(localized: "No Trusted Sites"), systemImage: "checkmark.shield", description: Text("Turn off content blockers for a site from its page menu."))
           .background(Color(.systemGroupedBackground))
       } else {
         Form {

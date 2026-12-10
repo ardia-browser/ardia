@@ -61,7 +61,7 @@ nonisolated public enum SettingsPage: Hashable, Sendable {
     case .experimental: String(localized: "Experimental")
     case .appearance: String(localized: "Appearance")
     case .appIcon: String(localized: "App Icon")
-    case .siteSettings: String(localized: "Site settings")
+    case .siteSettings: String(localized: "Site Settings")
     case .filterLists: String(localized: "Filter Lists")
     case .filterList: String(localized: "Filter List")
     case .trustedSites: String(localized: "Trusted Sites")

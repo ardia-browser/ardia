@@ -28,14 +28,21 @@ const MOUSE_KEYS: [&str; 3] = ["mouse:middle", "mouse:4", "mouse:5"];
 
 static LATEST: Mutex<Option<Arc<BrowserState>>> = Mutex::new(None);
 
+fn without_history(state: &BrowserState) -> Arc<BrowserState> {
+    Arc::new(BrowserState {
+        history: Arc::default(),
+        ..state.clone()
+    })
+}
+
 pub fn start(store: &BrowserStore, _data_dir: &Path) -> Vec<Subscription> {
     ardia_ui::press_telemetry::start();
-    *LATEST.lock() = Some(store.snapshot());
+    *LATEST.lock() = Some(without_history(&store.snapshot()));
     let watch = store.subscribe(
         Interest::Topics(
             Topics::SETTINGS | Topics::PROFILES | Topics::WINDOWS | Topics::AIR_TRAFFIC,
         ),
-        |update| *LATEST.lock() = Some(Arc::clone(&update.state)),
+        |update| *LATEST.lock() = Some(without_history(&update.state)),
     );
     if let Some(client) = ardia_telemetry::client() {
         client.every(FIRST_SETTINGS_SNAPSHOT, None, snapshot_settings);
@@ -409,6 +416,19 @@ pub fn snapshot_props(state: &BrowserState) -> Map<String, Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snapshot_leaves_history_unshared_and_keeps_settings() {
+        let mut state = BrowserState::default();
+        let mut history = ardia_state::history::History::default();
+        history.record_visit("https://example.com/", "Example", None, 1);
+        Arc::make_mut(&mut state.history).insert("default".to_owned(), Arc::new(history));
+        let state = Arc::new(state);
+        let kept = without_history(&state);
+        assert!(kept.history.is_empty());
+        assert_eq!(Arc::strong_count(&state.history["default"]), 1);
+        assert!(Arc::ptr_eq(&kept.settings, &state.settings));
+    }
 
     #[test]
     fn utc_days_match_the_iso_date() {

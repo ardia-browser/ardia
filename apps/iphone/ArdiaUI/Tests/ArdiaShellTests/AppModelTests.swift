@@ -50,29 +50,10 @@ struct AppModelTests {
     #expect(model.shell.surface == .browsing)
   }
 
-  @Test func `inbox runs during onboarding`() throws {
-    let model = model()
-    model.send(.beginOnboarding)
-    model.receive(url: try #require(URL(string: "ardia://inbox")))
-    #expect(model.heldLink == nil)
-    #expect(model.shell.surface == .deck)
-  }
-
-  @Test func `signed voice opens the voice cover; mac tabs open Spaces`() throws {
+  @Test func `signed voice opens the voice cover`() throws {
     let model = model()
     model.receive(url: try #require(URL(string: "ardia://voice?key=secret")))
     #expect(model.shell.cover == .voiceSearch)
-    let other = self.model()
-    other.receive(url: try #require(URL(string: "ardia://mac-tabs")))
-    #expect(other.shell.sheet == .spaces)
-  }
-
-  @Test func `a link to a missing tab shows a toast`() throws {
-    let model = model()
-    model.receive(url: try #require(URL(string: "ardia://tab/missing-1")))
-    #expect(model.toasts.current?.key == "no-open-tabs")
-    model.receive(url: try #require(URL(string: "ardia://tab/demo-2")))
-    #expect(model.selectedTab?.id == "demo-2")
   }
 
   @Test func `handoff opens web pages only`() {

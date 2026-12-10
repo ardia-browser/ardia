@@ -41,6 +41,10 @@ struct ArdiaApp: App {
     }
     let deck = live?.makeDeck(app: model) ?? (BuildFlags.isTestBuild ? DeckDemo.controller(app: model, arguments: arguments) : DeckController(app: model))
     let library = live.map { LibraryStore(source: $0.library) } ?? (BuildFlags.isTestBuild ? LibraryDemo.store(arguments: arguments) : LibraryStore(source: PreviewLibrarySource()))
+    if let live {
+      model.isSyncEnabled = { [weak sync = live.sync] in sync?.isEnabled ?? false }
+      model.restoreArchivedTab = { [weak source = live.deckSource] id in source?.restoreClosed(id: id) ?? false }
+    }
     live?.start()
     model.apply(launch)
     SystemIntegration.install(model: model, signer: signer, indexesSpotlight: !launch.demo) { ArdiaShortcuts.refresh() }

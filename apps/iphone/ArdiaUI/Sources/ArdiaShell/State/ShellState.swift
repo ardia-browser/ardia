@@ -15,6 +15,7 @@ nonisolated public enum ShellEvent: Hashable, Sendable {
   case presentCover(CoverRoute)
   case dismissCover
   case coverDismissed
+  case dismissAll
   case beginOnboarding
   case finishOnboarding
 }
@@ -75,6 +76,11 @@ nonisolated public struct ShellState: Hashable, Sendable {
       cover = nil
     case .coverDismissed:
       if cover == nil { promotePending() }
+    case .dismissAll:
+      search = nil
+      sheet = nil
+      cover = nil
+      pending = nil
     case .beginOnboarding:
       isOnboarding = true
       search = nil

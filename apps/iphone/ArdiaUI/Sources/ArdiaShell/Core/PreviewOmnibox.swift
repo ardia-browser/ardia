@@ -43,7 +43,12 @@ public nonisolated final class PreviewOmnibox: OmniboxServices {
   }
 
   public func resolve(_ text: String) -> String {
-    switch classify(text) {
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmed.hasPrefix("?") {
+      let query = String(trimmed.dropFirst()).trimmingCharacters(in: .whitespaces)
+      return query.isEmpty ? "" : searchUrl(query)
+    }
+    return switch classify(text) {
     case .url(let url): url
     case .search(let query): searchUrl(query)
     }

@@ -33,6 +33,8 @@ public final class AppModel {
   @ObservationIgnored private var restoredSurface: Surface?
   @ObservationIgnored public var selectedTabLoader: ((ValidatedUrl) -> Bool)?
   @ObservationIgnored public var pageCommands: (any PageCommands)?
+  @ObservationIgnored public var isSyncEnabled: () -> Bool = { false }
+  @ObservationIgnored public var restoreArchivedTab: (String) -> Bool = { _ in false }
 
   public init(
     core: any CoreServices,
@@ -142,34 +144,63 @@ public final class AppModel {
   private func perform(_ received: ReceivedLink) {
     switch received.link {
     case .search(let query):
-      send(.openSearch(SearchSession(anchor: nil, query: query ?? "")))
+      if let query, received.origin.actsForThePerson, searchNow(query) { return }
+      send(.openSearch(SearchSession(anchor: nil, query: query ?? "", incognito: isIncognito)))
     case .voiceSearch:
+      isIncognito = false
       send(.presentCover(.voiceSearch))
     case .incognito:
       isIncognito = true
       send(.openSearch(SearchSession(anchor: nil, incognito: true)))
     case .open(let url):
+      isIncognito = false
+      send(.dismissAll)
       openPage(url)
     case .tab(let id):
-      if tabs.tabs.contains(where: { $0.id == id }) {
-        selectTab(id: id)
-      } else {
-        toasts.show(.noOpenTabs())
-      }
+      openTab(id: id)
     case .macTabs:
-      send(.present(.spaces))
+      send(isSyncEnabled() ? .present(.spaces) : .present(.settings(page: "sync")))
     case .inbox:
-      ingestOutbox()
-      send(.openDeck)
+      ingestOutbox { [weak self] report in
+        guard let self, report.applied > 0, !self.shell.isOnboarding else { return }
+        self.send(.dismissAll)
+        self.send(.openDeck)
+      }
     }
   }
 
-  public func ingestOutbox() {
+  private func searchNow(_ query: String) -> Bool {
+    guard let omnibox = core.omnibox else { return false }
+    let resolved = omnibox.resolve("?" + query)
+    guard !resolved.isEmpty, let url = try? core.validateExternalUrl(resolved, source: .deepLinkSigned), url.kind == .web else { return false }
+    isIncognito = false
+    send(.dismissAll)
+    openPage(url)
+    return true
+  }
+
+  private func openTab(id: String) {
+    if let open = tabs.tabs.first(where: { $0.id == id }) {
+      isIncognito = open.isPrivate
+      send(.dismissAll)
+      selectTab(id: id)
+      return
+    }
+    guard restoreArchivedTab(id) else { return }
+    isIncognito = false
+    send(.dismissAll)
+    refreshTabs()
+    send(.showSelectedTab(hasPage: tabs.selected?.hasPage == true))
+  }
+
+  public func ingestOutbox(then finished: @escaping (OutboxReport) -> Void = { _ in }) {
     let core = core
     background.run(named: "ardia.inbox") { [weak self] in
       do throws(CoreError) {
         let report = try await core.ingestOutboxReport()
         self?.outboxWaiting = report.waiting
+        if report.applied > 0 { self?.refreshTabs() }
+        finished(report)
         if report.needsSyncCycle { await core.runSyncCycle() }
       } catch {
         self?.reportStorage(error)

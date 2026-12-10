@@ -3259,6 +3259,10 @@ so it includes drags Ardia couldn't have navigated or the page would have kept, 
 swipes the strip took from Ardia. It doesn't show that Android completed a back gesture either, and
 Android can consume the touch before the page sees it, so this is not a count of every system back gesture.
 
+The Edges default adds no settings telemetry. Watch the existing opt-in `page_swipes_system_back_yielded`
+count on Android and `page_swipes_overlapped` count on iOS for gesture conflicts after the change. Neither
+requires collecting a user's swipe preference, and these counts cannot break down usage by swipe mode.
+
 Off until the user chooses, in Settings (Share anonymous usage stats, with What's Sent) or on onboarding's last step. The consent model is the Mac's: nothing is sent, queued or counted while sharing is off, turning it off drops the queue, the day's counts and any request in flight at once, and an install ID is made only the first time sharing is turned on. Unlike the Mac, the phone sends no `daily_active` ping while sharing is off.
 
 The gate is one file, `apps/phone/src/lib/telemetryGate.ts` (`createGate`): every capture, count and send goes through `isSharing()` there, and `state/telemetry/telemetry.ts` makes the app's one instance on the preferences table (`telemetry.sharing`, `telemetry.installId`, `telemetry.daily`, none of which the old iPhone app's import can set). The schema is `lib/telemetrySchema.ts`: every field is a fixed value, an enum, a bounded count or duration, or a version or UUID pattern, and a record that fails it is never queued. The OTLP encoding is shared with the Mac through `packages/core/src/telemetryWire.ts`.

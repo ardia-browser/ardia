@@ -166,7 +166,10 @@ const flag = (raw: string) => (raw === "true" ? true : raw === "false" ? false :
 const PARSERS: { [K in keyof Preferences]: (raw: string) => Preferences[K] | undefined } = {
   autoArchiveInterval: (raw) => (isAutoArchiveInterval(raw) ? raw : undefined),
   nightShade: oneOf<NightShadeMode>(["disabled", "automatic", "always"]),
-  swipeNavigation: (raw) => oneOf<SwipeNavigationMode>(["anywhere", "screenEdges", "disabled"])(raw) ?? ANDROID_LEGACY_SWIPE[raw],
+  swipeNavigation: (raw) =>
+    Object.hasOwn(ANDROID_LEGACY_SWIPE, raw)
+      ? ANDROID_LEGACY_SWIPE[raw]
+      : oneOf<SwipeNavigationMode>(["anywhere", "screenEdges", "disabled"])(raw),
   appLinks: oneOf<AppLinkPreference>(["ardia", "app"]),
   searchSuggestions: flag,
   searchEngineId: (raw) => raw || undefined,

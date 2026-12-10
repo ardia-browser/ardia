@@ -63,6 +63,7 @@ type PagesNative = {
   load(pageId: string, url: string): Promise<void>;
   reload(pageId: string): Promise<void>;
   stopLoading(pageId: string): Promise<void>;
+  visitDespiteCertificate?(pageId: string, token: string): Promise<boolean>;
   goBack(pageId: string): Promise<boolean>;
   goForward(pageId: string): Promise<boolean>;
   find(pageId: string, text: string): Promise<void>;
@@ -175,6 +176,7 @@ export const pages = {
   load: (pageId: string, url: string) => native().load(pageId, url),
   reload: (pageId: string) => native().reload(pageId),
   stopLoading: (pageId: string) => native().stopLoading(pageId),
+  visitDespiteCertificate: (pageId: string, token: string): Promise<boolean> => native().visitDespiteCertificate?.(pageId, token) ?? Promise.resolve(false),
   goBack: (pageId: string) => native().goBack(pageId),
   goForward: (pageId: string) => native().goForward(pageId),
   find: (pageId: string, text: string) => native().find(pageId, text),

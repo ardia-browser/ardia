@@ -5,6 +5,7 @@ import Animated from "react-native-reanimated";
 import { withAlpha } from "../../lib/color";
 import type { MaterialScheme } from "../../lib/material/schemes";
 import { haptics } from "../../state/app/haptics";
+import { usePageInsecure } from "../../state/browse/hooks";
 import { newTab, switchDeckIncognito } from "../../state/browse/store";
 import { menuOpenedHaptic } from "../../state/browse/tabMenus";
 import type { BrowserTab } from "../../state/tabs/tabModels";
@@ -88,7 +89,8 @@ export function MaterialBottomBarSurface({ scheme, container, children }: { sche
 
 function PageControls({ scheme, tab, order, showsPlus, addressDocked, wash, onTabs, onTabsMenu, onStep, onAddress, onPlus, onMore, onSiteSettings }: MaterialPageBarProps & { scheme: MaterialScheme }) {
   const field = useMaterialRipple();
-  const address = barAddress(tab);
+  const insecure = usePageInsecure(tab.id, tab.url);
+  const address = barAddress(tab, insecure);
   const count = order.length;
   const addressField = useRef<ViewInstance>(null);
   const menuButton = useRef<ViewInstance>(null);
@@ -177,11 +179,10 @@ function PageControls({ scheme, tab, order, showsPlus, addressDocked, wash, onTa
 export function MaterialAddressContent({ address, scheme, testID }: { address: ReturnType<typeof barAddress>; scheme: MaterialScheme; testID: string }) {
   return (
     <>
-      {address.isPrivate ? (
-        <Symbol name="eyes" size={materialSize.icon} color={scheme.onSurfaceVariant} />
-      ) : address.insecure ? (
+      {address.isPrivate ? <Symbol name="eyes" size={materialSize.icon} color={scheme.onSurfaceVariant} /> : null}
+      {address.insecure ? (
         <NotSecureLock testID="materialBarNotSecure" size={FIELD_ICON} color={scheme.error} />
-      ) : address.pageUrl ? (
+      ) : address.isPrivate ? null : address.pageUrl ? (
         <Favicon iconUrl={address.iconUrl} pageUrl={address.pageUrl} size={FIELD_ICON} />
       ) : (
         <Symbol name="magnifyingglass" size={materialSize.icon} color={scheme.onSurfaceVariant} />

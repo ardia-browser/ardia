@@ -584,6 +584,9 @@ import Testing
   @Test func aBusyDatabaseSkipsThePassWithoutStallingAndTheNextPassPublishes() async throws {
     let j = try await joined()
     defer { j.sandbox.remove() }
+    let retryDelay = Gate()
+    defer { retryDelay.release() }
+    j.service.sleepBeforeBusyRetry = { _ in await retryDelay.wait() }
     j.source.tabs = [LocalTabRecord(url: "https://busy.example/", title: "Busy", lastActive: j.clock.now, profileSyncId: nil)]
     let seqs = j.mac.logs(Self.scope, device: j.device).map(\.seq)
     j.source.busy = true
@@ -591,13 +594,79 @@ import Testing
     await j.service.syncNow()
     #expect(j.service.phase == .updated)
     #expect(j.mac.logs(Self.scope, device: j.device).map(\.seq) == seqs)
+    let retry = try #require(j.service.debounce)
+    try #require(await retryDelay.untilWaiting())
     j.source.busy = false
-    await j.service.syncNow()
+    retryDelay.release()
+    await retry.value
     #expect(j.service.phase == .updated)
     try await j.mac.sync([Self.scope])
     let published = try #require(try await j.mac.store(Self.scope)["tabs:\(j.device)"] as? [String: Any])
     #expect((published["tabs"] as? [[String: String]])?.map { $0["u"] } == ["https://busy.example/"])
     await j.service.stopSyncing()
+  }
+
+  @Test func persistentBusyReadsExhaustThreeAutomaticRetries() async throws {
+    let j = try await joined()
+    defer { j.sandbox.remove() }
+    let delays = (0..<4).map { _ in Gate() }
+    defer { delays.forEach { $0.release() } }
+    var requested: [Duration] = []
+    j.service.sleepBeforeBusyRetry = { delay in
+      let gate = delays[min(requested.count, delays.count - 1)]
+      requested.append(delay)
+      await gate.wait()
+    }
+    let seqs = j.mac.logs(Self.scope, device: j.device).map(\.seq)
+    j.source.busy = true
+    await j.service.syncNow()
+    for delay in delays.prefix(3) {
+      let retry = try #require(j.service.debounce)
+      try #require(await delay.untilWaiting())
+      delay.release()
+      await retry.value
+    }
+    #expect(requested == Array(repeating: .seconds(2), count: 3))
+    #expect(j.service.debounce == nil)
+    #expect(j.service.phase == .updated)
+    #expect(j.mac.logs(Self.scope, device: j.device).map(\.seq) == seqs)
+    await j.service.stopSyncing()
+  }
+
+  @Test func stopSyncingDropsAReadThatWasSuspendedBeforeItCouldPublish() async throws {
+    let j = try await joined()
+    defer { j.sandbox.remove() }
+    let read = Gate()
+    let revoking = Gate()
+    defer {
+      read.release()
+      revoking.release()
+    }
+    j.source.tabs = [LocalTabRecord(url: "https://stale.example/", title: "Stale", lastActive: j.clock.now, profileSyncId: nil)]
+    j.source.beforeReturningRead = { await read.wait() }
+    j.service.loginsRevoker = { _ in
+      await revoking.wait()
+      return true
+    }
+    var starts = 0
+    j.service.cycleStarted = { starts += 1 }
+    let before = j.mac.logs(Self.scope, device: j.device).map(\.seq)
+
+    let pass = Task { await j.service.syncNow() }
+    try #require(await read.untilWaiting())
+    let stop = Task { await j.service.stopSyncing() }
+    try #require(await revoking.untilWaiting())
+    read.release()
+    await j.service.untilIdle()
+    #expect(starts == 0)
+    #expect(j.mac.logs(Self.scope, device: j.device).map(\.seq) == before)
+
+    revoking.release()
+    #expect(await stop.value)
+    await pass.value
+    #expect(starts == 0)
+    #expect(j.service.phase == .off)
+    #expect(j.service.snapshot == .empty)
   }
 
   @Test func aSourceThatIsNotReadyPublishesNothingUntilItIs() async throws {

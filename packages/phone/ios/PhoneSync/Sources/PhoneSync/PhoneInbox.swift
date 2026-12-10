@@ -143,6 +143,16 @@ public final class PhoneInbox: @unchecked Sendable {
     }
   }
 
+  func pendingRemovalUrls() -> [String?: Set<String>] {
+    lock.withLock {
+      var urls: [String?: Set<String>] = [:]
+      for removal in loaded().entries.flatMap(\.removals) {
+        urls[removal.profileSyncId, default: []].formUnion(removal.urls)
+      }
+      return urls
+    }
+  }
+
   public func load() {
     lock.withLock { _ = loaded() }
   }

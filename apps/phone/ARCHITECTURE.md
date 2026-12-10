@@ -7141,13 +7141,19 @@ active and resigns. Keys, the phrase's entropy and sealed bytes stay in Swift; o
   Support/Sync` (`sync.json`, `sync-state.nns`, `sync-journal.nns`, `sync-snapshot.nns`) and the `Ardia Sync Key`
   Keychain item, so a tester's phone keeps its device id and folder with no new connect.
 - **The phone's data.** `packages/phone/ios/PhoneSync` (a Swift package the Podfile links into the pod) reads
-  `Documents/SQLite/browser.db` read-only, one connection and one read transaction per cycle, with a busy timeout;
+  `Documents/SQLite/browser.db` off the main actor, with one connection and one read transaction per cycle;
   the same rules as Android (open web tabs, 30 newest per profile, visits by page and profile, a missing file is an
   empty phone, a newer `user_version` fails the cycle). When the `-wal` and `-shm` files are gone it opens
-  read-write with `query_only` on, since a read-only open can't start then. SyncService calls it on the main actor.
+  read-write with `query_only` on, since a read-only open can't start then. A busy or locked read skips the cycle
+  and schedules up to three retries. The reader copies pending history removals before opening the SQLite snapshot
+  so an acknowledgement during the read can't let a deleted visit back into sync.
 - **Sync's writes.** The inbox is `Application Support/PhoneSync/inbox.json` (excluded from backup), in Android's
   format and with its rules: replays add nothing, removals are merged and never dropped, an unreadable file is set
   aside, the next write refused and `inboxProblem` set.
+- **Telemetry.** The existing sync usage counters cover Android's Google Drive integration. iPhone's native
+  pending counts share the consent gate, but the sync host can run without React Native and has no reliable view of
+  Expo's Incognito session. Counting SQLite read outcomes would require a new privacy-state bridge. This change
+  adds no usage fields and verifies the retry and acknowledgement behavior in Swift tests.
 - **Waiting for the import.** While the SwiftUI app's `Browser.store` exists and `legacy.markImported()` hasn't
   written `Application Support/PhoneSync/legacy-imported.json`, the source refuses to read and no cycle runs, in
   the foreground or in the background task; status says it is waiting. `legacy.imported()` reads the marker.

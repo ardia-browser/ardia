@@ -246,6 +246,7 @@ public final class SyncService {
     didSet {
       guard engine !== oldValue else { return }
       engineGeneration += 1
+      busyRetries = 0
       hasEngine = engine != nil
     }
   }
@@ -260,6 +261,7 @@ public final class SyncService {
   @ObservationIgnored private var transitioning = false
   @ObservationIgnored private var cycleOwed = false
   @ObservationIgnored private var busyRetries = 0
+  @ObservationIgnored var sleepBeforeBusyRetry: @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
   @ObservationIgnored private var transitionsRun = 0
   @ObservationIgnored private(set) var transitionsAskedFor = 0
   @ObservationIgnored var transitionWillRun: (@MainActor () async -> Void)?
@@ -273,7 +275,7 @@ public final class SyncService {
   @ObservationIgnored private var backgrounded = false
   @ObservationIgnored private var missingSince: Date?
   @ObservationIgnored private var foregroundLoop: Task<Void, Never>?
-  @ObservationIgnored private var debounce: Task<Void, Never>?
+  @ObservationIgnored private(set) var debounce: Task<Void, Never>?
   @ObservationIgnored private var retiring: Task<Void, Never>?
   @ObservationIgnored private let now: @Sendable () -> Date
   @ObservationIgnored private let coordinationTimeout: TimeInterval
@@ -621,6 +623,7 @@ public final class SyncService {
     }
     folderName = prepared.location.name
     missingSince = nil
+    busyRetries = 0
     set(\.phase, .starting)
     if opened { adopt(selected) } else { Task { await runCycle() } }
     return .connected
@@ -1022,9 +1025,19 @@ public final class SyncService {
       let fetchedAt = now()
       let generation = visitGeneration
       let folderGeneration = loginsConnection.serial
+      let read: Result<LocalBrowsing, any Error>
+      do {
+        read = .success(try await gatherLocal(at: fetchedAt))
+      } catch {
+        read = .failure(error)
+      }
+      guard currentCycle(engine, serial: folderGeneration) else {
+        again = again || self.engine != nil
+        continue
+      }
       let local: LocalBrowsing
       do {
-        local = try await gatherLocal(at: fetchedAt)
+        local = try read.get()
       } catch is LocalBrowsingNotReady {
         set(\.phase, .stalled(Self.localNotReadyMessage))
         break
@@ -1034,10 +1047,6 @@ public final class SyncService {
       } catch {
         set(\.phase, .stalled(Self.localDataMessage))
         break
-      }
-      guard self.engine === engine, isEnabled, folderGeneration == loginsConnection.serial else {
-        again = again || self.engine != nil
-        continue
       }
       busyRetries = 0
       let dirty = localDirty
@@ -1291,13 +1300,14 @@ public final class SyncService {
   }
 
   private func retryAfterBusyRead() {
+    guard debounce == nil, busyRetries < Self.busyRetryLimit else { return }
     busyRetries += 1
-    guard debounce == nil, busyRetries <= Self.busyRetryLimit else { return }
-    debounce = Task { [weak self] in
+    debounce = Task { [weak self, sleepBeforeBusyRetry] in
       await SyncLease.$current.withValue(nil) {
-        try? await Task.sleep(for: Self.busyRetry)
-        guard !Task.isCancelled else { return }
-        await self?.runCycle()
+        try? await sleepBeforeBusyRetry(Self.busyRetry)
+        guard !Task.isCancelled, let self else { return }
+        self.debounce = nil
+        await self.runCycle()
       }
     }
   }

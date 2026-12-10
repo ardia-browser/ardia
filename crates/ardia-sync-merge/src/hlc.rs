@@ -8,6 +8,7 @@ const WALL_MAX: u64 = 36u64.pow(WALL_DIGITS as u32) - 1;
 const COUNTER_DIGITS: usize = 4;
 const COUNTER_MAX: u64 = 36u64.pow(COUNTER_DIGITS as u32) - 1;
 const OLDEST_COUNTER_DIGITS: usize = 12;
+pub const MOST_CLOCK_LEAD: Millis = 30 * 86_400_000;
 
 fn base36(mut n: u64) -> String {
     if n == 0 {
@@ -141,7 +142,7 @@ impl Clock {
     }
 
     pub fn observe(&mut self, h: &str) {
-        let Some((wall, counter)) = parse_hlc(h) else {
+        let Some((wall, counter)) = parse_hlc(h).filter(|(wall, _)| self.within_lead(*wall)) else {
             return;
         };
         let (wall, counter) = if counter > COUNTER_MAX && wall >= WALL_MAX {
@@ -155,6 +156,15 @@ impl Clock {
             self.wall = wall;
             self.counter = counter;
         }
+    }
+
+    pub fn accepts(&self, h: &str) -> bool {
+        parse_hlc(h).is_some_and(|(wall, _)| self.within_lead(wall))
+    }
+
+    fn within_lead(&self, wall: u64) -> bool {
+        let horizon = (self.now)().max(0).saturating_add(MOST_CLOCK_LEAD);
+        Millis::try_from(wall).is_ok_and(|wall| wall <= horizon)
     }
 
     pub fn last(&self) -> Hlc {
@@ -237,7 +247,7 @@ mod tests {
         stamps.extend((0..3).map(|_| clock.tick()));
         let mut ahead = Clock::with_now("D", Some(&full), past_the_last_wall);
         stamps.push(ahead.tick());
-        let mut observed = Clock::with_now("D", None, fixed);
+        let mut observed = Clock::with_now("D", None, last_wall);
         observed.observe(&format!("{}.zzzzz.X", &full[..WALL_DIGITS]));
         stamps.push(observed.tick());
         stamps.push(observed.last());
@@ -247,6 +257,32 @@ mod tests {
         }
         let edited = ahead.at(past_the_last_wall());
         assert!(is_hlc(&edited), "{edited} can't be read back");
+    }
+
+    #[test]
+    fn a_peer_stamp_far_ahead_neither_pins_nor_drags_the_clock() {
+        let mut pinned = Clock::with_now("dev", Some("zzzzzzzzz.zzzz.peer"), fixed);
+        let first = pinned.tick();
+        let second = pinned.tick();
+        assert!(second > first, "{second} must sort after {first}");
+        assert_eq!(hlc_wall(&first), fixed());
+        let mut dragged = Clock::with_now("dev", None, fixed);
+        dragged.observe(&format_hlc(fixed() + 365 * 86_400_000, 0, "peer"));
+        assert_eq!(hlc_wall(&dragged.tick()), fixed());
+        let mut near = Clock::with_now("dev", None, fixed);
+        let lead = format_hlc(fixed() + 60_000, 7, "peer");
+        near.observe(&lead);
+        assert!(near.tick() > lead, "a small lead is still followed");
+    }
+
+    #[test]
+    fn only_stamps_within_the_lead_are_accepted() {
+        let clock = Clock::with_now("dev", None, fixed);
+        assert!(clock.accepts(&format_hlc(fixed() + MOST_CLOCK_LEAD, 0, "p")));
+        assert!(!clock.accepts(&format_hlc(fixed() + MOST_CLOCK_LEAD + 1, 0, "p")));
+        assert!(!clock.accepts("zzzzzzzzz.zzzz.p"));
+        assert!(!clock.accepts("garbage"));
+        assert!(clock.accepts(&format_hlc(0, 0, "p")));
     }
 
     #[test]

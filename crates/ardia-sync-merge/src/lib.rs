@@ -7,7 +7,7 @@ pub mod scope;
 
 pub use ardia_sync_core as sync_core;
 pub use canon::{canonical, js_json};
-pub use hlc::{Clock, Hlc, format_hlc, hlc_wall};
+pub use hlc::{Clock, Hlc, MOST_CLOCK_LEAD, format_hlc, hlc_wall};
 pub use indexmap::{IndexMap, IndexSet};
 pub use order::{assign_positions, folder_children};
 pub use scope::{

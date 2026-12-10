@@ -100,7 +100,7 @@ function pureVectors() {
   tick("tick", () => clock.tick());
   tick("at", () => clock.at(clockNow - 100));
   tick("at", () => clock.at(clockNow + 100));
-  for (const seen of ["zzzzzzzzz.zzzz.other", "00000001a.0001.x", `${(START + 60_000).toString(36).padStart(9, "0")}.00000000zzzz.far`, "bad", "a.b.c", ""]) {
+  for (const seen of [`${(START + DAY_MS).toString(36).padStart(9, "0")}.zzzz.other`, "00000001a.0001.x", `${(START + 60_000).toString(36).padStart(9, "0")}.00000000zzzz.far`, "bad", "a.b.c", ""]) {
     clock.observe(seen);
     hlc.push({ op: "observe", in: seen, out: clock.last });
     tick("tick", () => clock.tick());

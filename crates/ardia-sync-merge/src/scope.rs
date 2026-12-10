@@ -1,5 +1,5 @@
 use super::canon::{canonical, js_json, utf16_len, utf16_order};
-use super::hlc::{Clock, Hlc, hlc_wall, is_hlc};
+use super::hlc::{Clock, Hlc, MOST_CLOCK_LEAD, hlc_wall, is_hlc};
 use crate::Millis;
 use crate::json::Fields;
 use indexmap::{IndexMap, IndexSet};
@@ -1095,7 +1095,7 @@ fn merge_remote(
     record: SyncRecord,
     clock: &mut Clock,
 ) -> Merged {
-    if !is_hlc(&record.h) {
+    if !is_hlc(&record.h) || !clock.accepts(&record.h) {
         state.runtime.stamps_refused += 1;
         return Merged::Refused;
     }
@@ -1935,7 +1935,8 @@ pub fn compact(
     let mut dropped = Vec::new();
     for (key, record) in &state.records {
         let drop = if record.v.is_null() {
-            now - hlc_wall(&record.h) > ttl
+            let wall = hlc_wall(&record.h);
+            now - wall > ttl || wall - now > MOST_CLOCK_LEAD
         } else {
             options
                 .expired
@@ -2470,5 +2471,85 @@ mod rest_value_tests {
         );
         assert!(result.is_err());
         assert!(state.records.get("t:dead").is_some_and(|r| r.v.is_null()));
+    }
+
+    struct KeepingTransport;
+
+    impl Transport for KeepingTransport {
+        fn write(&self, _scope: &str, _payload: &str) -> Result<String, TransportError> {
+            Ok("saaaaaaaaaaaaaaaaaaaaaaaaa".into())
+        }
+
+        fn read(&self, _scope: &str, _known: &[String]) -> Result<Listing, TransportError> {
+            Ok(Listing {
+                files: Vec::new(),
+                pending: Vec::new(),
+                damaged: Vec::new(),
+                present: Vec::new(),
+            })
+        }
+
+        fn remove(&self, _scope: &str, _ids: &[String]) -> Result<(), TransportError> {
+            Ok(())
+        }
+    }
+
+    const NOW: Millis = 1_790_000_000_000;
+
+    fn record(h: String, v: Value) -> SyncRecord {
+        SyncRecord {
+            h,
+            v,
+            o: ("peer".into(), 1),
+        }
+    }
+
+    #[test]
+    fn a_remote_stamp_far_ahead_of_this_clock_is_refused() {
+        let mut state = ScopeState::default();
+        let mut clock = Clock::with_now("me", None, || NOW);
+        let ahead = crate::hlc::format_hlc(NOW + 31 * 86_400_000, 0, "peer");
+        assert!(matches!(
+            merge_remote(&mut state, "k", record(ahead, Value::from(1)), &mut clock),
+            Merged::Refused
+        ));
+        assert!(state.records.get("k").is_none());
+        let near = crate::hlc::format_hlc(NOW + 60_000, 0, "peer");
+        assert!(matches!(
+            merge_remote(&mut state, "k", record(near, Value::from(2)), &mut clock),
+            Merged::Kept
+        ));
+    }
+
+    #[test]
+    fn compaction_drops_a_tombstone_stamped_beyond_the_lead() {
+        let mut state = ScopeState::default();
+        state.put_record(
+            "t:future",
+            record(
+                crate::hlc::format_hlc(NOW + 365 * 86_400_000, 0, "peer"),
+                Value::Null,
+            ),
+        );
+        state.put_record(
+            "t:fresh",
+            record(
+                crate::hlc::format_hlc(NOW - 86_400_000, 0, "peer"),
+                Value::Null,
+            ),
+        );
+        let mut options = ScopeOptions::default();
+        compact(
+            &mut state,
+            &KeepingTransport,
+            "s",
+            "me",
+            NOW,
+            &mut options,
+            true,
+        )
+        .unwrap();
+        assert!(state.records.get("t:future").is_none());
+        assert!(state.records.get("t:fresh").is_some());
     }
 }

@@ -2748,6 +2748,7 @@ unsafe fn undelivered_modifier_change(
 ) -> Option<PlatformInput> {
     unsafe {
         let mut lock = window_state.try_lock()?;
+        lock.event_callback.as_ref()?;
         let input = platform_input_from_native(event, None)?;
         let PlatformInput::ModifiersChanged(current) = &input else {
             return None;

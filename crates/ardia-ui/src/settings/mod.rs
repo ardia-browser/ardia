@@ -349,6 +349,9 @@ impl SettingsWindowView {
             cx.observe_window_appearance(window, |this, window, cx| {
                 this.sync(Topics::ALL, window, cx)
             }),
+            cx.observe_button_layout_changed(window, |this, _, cx| {
+                crate::scale::sync(&this.state, cx);
+            }),
             cx.observe_window_activation(window, |this, window, cx| {
                 this.report_pane(window.is_window_active());
                 this.window_active = crate::window::looks_active(window);

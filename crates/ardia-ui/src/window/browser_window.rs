@@ -419,6 +419,9 @@ impl BrowserWindowView {
                 cx.notify();
             }),
             cx.observe_window_appearance(window, |this, window, cx| this.restyle(window, cx)),
+            cx.observe_button_layout_changed(window, |this, _, cx| {
+                crate::scale::sync(&this.state, cx);
+            }),
             cx.observe_window_visibility(window, |this, visibility, _, cx| {
                 crate::sidebar::strip_drag::note_window_visibility(
                     &this.window_id,

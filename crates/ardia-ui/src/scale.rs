@@ -43,8 +43,9 @@ pub fn sync(state: &BrowserState, cx: &mut App) -> bool {
     );
     crate::primitives::haptics::set_reorder_haptics(state.settings.tab_reorder_haptics);
     let buttoned = crate::window::caption_buttons::set_style(state.settings.window_buttons);
+    let arranged = crate::window::caption_buttons::set_desktop_layout(cx.button_layout());
     let localized = crate::i18n::sync(state.settings.language);
-    let changed = scaled || cornered || metered || buttoned || localized;
+    let changed = scaled || cornered || metered || buttoned || arranged || localized;
     if changed {
         cx.refresh_windows();
     }

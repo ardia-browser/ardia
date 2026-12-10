@@ -4,7 +4,8 @@ use ardia_state::settings::WindowButtons;
 use ardia_state::shortcuts::Platform;
 use gpui::{
     AnyElement, App, Hsla, IntoElement, KeyDownEvent, MouseButton, ParentElement, Rgba, Styled,
-    Window, WindowControlArea, div, linear_color_stop, linear_gradient, prelude::*, rgb,
+    Window, WindowButton, WindowButtonLayout, WindowControlArea, div, linear_color_stop,
+    linear_gradient, prelude::*, rgb,
 };
 
 use crate::look::Palette;
@@ -95,6 +96,7 @@ impl Control {
 
 thread_local! {
     static STYLE: Cell<WindowButtons> = const { Cell::new(WindowButtons::Native) };
+    static DESKTOP_LAYOUT: Cell<Option<WindowButtonLayout>> = const { Cell::new(None) };
 }
 
 pub fn style() -> WindowButtons {
@@ -103,6 +105,20 @@ pub fn style() -> WindowButtons {
 
 pub fn set_style(style: WindowButtons) -> bool {
     STYLE.with(|cell| cell.replace(style) != style)
+}
+
+pub fn set_desktop_layout(layout: Option<WindowButtonLayout>) -> bool {
+    DESKTOP_LAYOUT.with(|cell| cell.replace(layout) != layout)
+}
+
+fn desktop_lists(button: WindowButton) -> bool {
+    DESKTOP_LAYOUT.with(Cell::get).is_none_or(|layout| {
+        layout
+            .left
+            .iter()
+            .chain(&layout.right)
+            .any(|listed| *listed == Some(button))
+    })
 }
 
 pub fn style_choosable(platform: Platform) -> bool {
@@ -119,15 +135,22 @@ pub fn captions(platform: Platform, maximized: bool, full_screen: bool) -> Vec<C
         return Vec::new();
     }
     match style {
-        WindowButtons::Native => vec![
-            Control::Minimize,
-            if maximized {
+        WindowButtons::Native => {
+            let zoom = if maximized {
                 Control::Restore
             } else {
                 Control::Maximize
-            },
-            Control::Close,
-        ],
+            };
+            [
+                (WindowButton::Minimize, Control::Minimize),
+                (WindowButton::Maximize, zoom),
+                (WindowButton::Close, Control::Close),
+            ]
+            .into_iter()
+            .filter(|(button, _)| desktop_lists(*button))
+            .map(|(_, control)| control)
+            .collect()
+        }
         WindowButtons::TrafficLights => vec![
             Control::CloseLight,
             Control::MinimizeLight,
@@ -1216,7 +1239,30 @@ mod tests {
         fn drop(&mut self) {
             draw_as(None);
             set_style(self.0);
+            set_desktop_layout(None);
         }
+    }
+
+    #[test]
+    fn linux_native_buttons_show_only_what_the_desktop_layout_lists() {
+        use Control::*;
+        let _linux = Pinned::on(Platform::Linux);
+        set_style(WindowButtons::Native);
+        let lists = |left, right| {
+            set_desktop_layout(Some(WindowButtonLayout {
+                left: [left, None, None],
+                right: [right, None, None],
+            }));
+        };
+
+        lists(None, Some(WindowButton::Close));
+        assert_eq!(
+            placement(Platform::Linux, Spot::ArcSidebar, false, false).spot,
+            vec![Menu, Close]
+        );
+
+        lists(Some(WindowButton::Close), Some(WindowButton::Maximize));
+        assert_eq!(captions(Platform::Linux, true, false), vec![Restore, Close]);
     }
 
     #[test]

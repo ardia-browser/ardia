@@ -4941,6 +4941,9 @@ impl UiHost for AppCoordinator {
     }
 
     fn page_frame(&self, tab_id: &TabId) -> Option<ardia_engine::PageFrame> {
+        if let Some(frame) = crate::webkit::page::page_frame(tab_id) {
+            return Some(frame);
+        }
         if self.backend != EngineBackend::Mac {
             return None;
         }

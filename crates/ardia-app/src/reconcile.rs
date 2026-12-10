@@ -6677,4 +6677,17 @@ mod tests {
             "https://example.com"
         );
     }
+
+    #[test]
+    fn a_tab_without_a_webkit_page_or_a_mac_engine_view_reports_no_page_frame() {
+        let world = World::new(2);
+        for tab in [
+            world.front.clone(),
+            world.hidden[0].clone(),
+            TabId::new("missing"),
+        ] {
+            assert!(!crate::webkit::page::has(&tab));
+            assert_eq!(UiHost::page_frame(&*world.app, &tab), None, "{tab}");
+        }
+    }
 }

@@ -1,4 +1,5 @@
 #if canImport(WebKit)
+import ArdiaSystem
 import Foundation
 import Observation
 import WebKit
@@ -75,6 +76,10 @@ public final class DownloadCenter: NSObject {
         Task { @MainActor in self?.update(id, received: received, expected: total > 0 ? total : nil) }
       }
     ]
+  }
+
+  public func acceptCancels(from links: SystemLinkCenter) {
+    links.installDownloadCanceler { [weak self] id in self?.cancel(id) }
   }
 
   public func cancel(activityID: String) {

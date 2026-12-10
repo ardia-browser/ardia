@@ -21,8 +21,10 @@ public final class AppModel {
   public var isMiniPlayerShowing = false
   public var spaceLook: SpaceLook = .defaultLook
   public var isIncognito = false
+  public var isSearchClosing = false
   public var onboardingStep: Int?
   public private(set) var outboxWaiting: UInt32 = 0
+  public private(set) var presentationOrigin: PresentationOrigin?
 
   @ObservationIgnored private let intake: LinkIntake
   @ObservationIgnored private let background: any BackgroundWork
@@ -70,9 +72,25 @@ public final class AppModel {
 
   public var selectedTab: CoreTab? { tabs.selected }
 
+  public func present(_ route: SheetRoute, from source: PresentationSourceID) {
+    presentationOrigin = PresentationOrigin(presentation: .sheet(route), source: source)
+    send(.present(route))
+  }
+
+  public func present(_ route: CoverRoute, from source: PresentationSourceID) {
+    presentationOrigin = PresentationOrigin(presentation: .cover(route), source: source)
+    send(.presentCover(route))
+  }
+
+  public func presentationSource(for presentation: ShellState.Presentation) -> PresentationSourceID? {
+    presentationOrigin?.presentation == presentation ? presentationOrigin?.source : nil
+  }
+
   public func send(_ event: ShellEvent) {
     let wasOnboarding = shell.isOnboarding
     shell.handle(event)
+    if shell.search == nil || event.opensSearch { isSearchClosing = false }
+    if event.endsPresentation, let origin = presentationOrigin, !origin.isShowing(in: shell) { presentationOrigin = nil }
     if wasOnboarding, !shell.isOnboarding, let held = heldLink {
       heldLink = nil
       perform(held)

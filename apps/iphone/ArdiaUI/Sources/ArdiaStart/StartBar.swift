@@ -32,11 +32,13 @@ struct StartBar: View {
           .frame(width: BarInsets.control, height: BarInsets.control)
           .contentShape(.circle)
           .materializedGlass(!searching, .regular.interactive(), in: .circle)
+          .presentationSource(.spaces)
         plus
         Button("Settings", systemImage: "gearshape", action: actions.settings)
           .frame(width: BarInsets.control, height: BarInsets.control)
           .contentShape(.circle)
           .materializedGlass(!searching, .regular.interactive(), in: .circle)
+          .presentationSource(.settings)
       }
       .labelStyle(.iconOnly)
       .font(.system(size: 16, weight: .medium))
@@ -53,11 +55,12 @@ struct StartBar: View {
     Button(action: actions.plus) {
       Image(systemName: "plus")
         .font(.system(size: 18, weight: .medium))
+        .handedOff(hidesPlusGlass)
         .frame(width: plusWidth, height: BarInsets.control)
         .contentShape(.capsule)
     }
     .keyboardShortcut("t", modifiers: .command)
-    .materializedGlass(!searching && !hidesPlusGlass, .regular.interactive(), in: .capsule)
+    .materializedGlass(!searching, .regular.interactive(), in: .capsule, handedOff: hidesPlusGlass)
     .modifier(SharedMorphID(id: SearchAnchorID.startPlus.rawValue, namespace: morph))
     .searchAnchor(.startPlus, shape: .capsule, glyph: .symbol("plus"))
     .contextMenu {

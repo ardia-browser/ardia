@@ -79,16 +79,16 @@ struct PageBar: View {
         .materializedGlass(shown, glass, in: .circle)
         .position(x: geometry.tabsButton.midX + slide, y: geometry.tabsButton.midY)
       addressCapsule
-        .opacity(hiddenAnchor == .address ? 0 : 1)
+        .handedOff(hiddenAnchor == .address)
         .frame(width: geometry.address.width, height: geometry.control)
-        .materializedGlass(shown && hiddenAnchor != .address, glass, in: .capsule)
+        .materializedGlass(shown, glass, in: .capsule, handedOff: hiddenAnchor == .address)
         .searchAnchor(.address, shape: .capsule, glyph: .host(page.barHost))
         .modifier(MorphID(id: .address, namespace: morph))
         .position(x: geometry.address.midX, y: geometry.address.midY)
       plusButton
-        .opacity(hiddenAnchor == .barPlus ? 0 : 1)
+        .handedOff(hiddenAnchor == .barPlus)
         .frame(width: geometry.control, height: geometry.control)
-        .materializedGlass(shown && hiddenAnchor != .barPlus, glass, in: .circle)
+        .materializedGlass(shown, glass, in: .circle, handedOff: hiddenAnchor == .barPlus)
         .searchAnchor(.barPlus, shape: .circle, glyph: .symbol("plus"))
         .modifier(MorphID(id: .barPlus, namespace: morph))
         .position(x: geometry.plusButton.midX - slide, y: geometry.plusButton.midY)
@@ -148,6 +148,7 @@ struct PageBar: View {
       .accessibilityAddTraits(page.isLoading ? .updatesFrequently : [])
       .accessibilityActions { addressAccessibilityActions }
       DownloadIndicator(downloads: downloads, size: .bar, accent: Color(rgb: lineColor), open: actions.openDownloads)
+        .presentationSource(.downloads)
       Button(action: actions.pageMenu) {
         Image(systemName: "ellipsis")
           .font(.system(size: 23.3 * 0.72, weight: .medium))
@@ -155,12 +156,14 @@ struct PageBar: View {
           .contentShape(.rect)
       }
       .buttonStyle(.ardiaGlyphOnGlass)
+      .presentationSource(.pageMenu)
       .accessibilityLabel(String(localized: "Page Menu"))
     }
     .opacity(1 - fold)
     .foregroundStyle(.primary)
     .overlay(alignment: .bottom) { loadingLine }
     .clipShape(.capsule)
+    .presentationSource(.reader)
     .contentShape(.contextMenuPreview, Capsule())
     .contextMenu { addressMenu }
   }

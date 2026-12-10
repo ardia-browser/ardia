@@ -315,7 +315,7 @@ extension WebSession: PageCommands {
     guard let tab = selected, let model else { return }
     if tab.state.reader == nil, tab.state.isReadable {
       tab.showReader()
-      model.send(.presentCover(.reader))
+      model.present(.reader, from: .reader)
     } else if model.shell.cover == .reader {
       model.send(.dismissCover)
     }

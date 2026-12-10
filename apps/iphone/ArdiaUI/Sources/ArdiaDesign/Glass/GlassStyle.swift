@@ -37,13 +37,25 @@ public enum GlassTokens {
 
 private struct MaterializedGlass<S: Shape>: ViewModifier {
   let isShown: Bool
+  let handedOff: Bool
   let glass: Glass
   let shape: S
 
   func body(content: Content) -> some View {
     content
-      .glassEffect(isShown ? glass : .identity, in: shape)
+      .glassEffect(isShown && !handedOff ? glass : .identity, in: shape)
+      .transaction(value: handedOff) { $0.animation = nil }
       .animation(Motion.glassMaterialize, value: isShown)
+  }
+}
+
+private struct HandedOff: ViewModifier {
+  let handedOff: Bool
+
+  func body(content: Content) -> some View {
+    content
+      .opacity(handedOff ? 0 : 1)
+      .transaction(value: handedOff) { $0.animation = nil }
   }
 }
 
@@ -57,8 +69,12 @@ private struct IncognitoGlassScheme: ViewModifier {
 }
 
 extension View {
-  public func materializedGlass(_ isShown: Bool, _ glass: Glass = .regular, in shape: some Shape) -> some View {
-    modifier(MaterializedGlass(isShown: isShown, glass: glass, shape: shape))
+  public func materializedGlass(_ isShown: Bool, _ glass: Glass = .regular, in shape: some Shape, handedOff: Bool = false) -> some View {
+    modifier(MaterializedGlass(isShown: isShown, handedOff: handedOff, glass: glass, shape: shape))
+  }
+
+  public func handedOff(_ handedOff: Bool) -> some View {
+    modifier(HandedOff(handedOff: handedOff))
   }
 
   public func incognitoGlassScheme(_ incognito: Bool) -> some View {

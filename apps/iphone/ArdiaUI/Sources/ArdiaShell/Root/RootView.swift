@@ -10,6 +10,7 @@ public struct RootView: View {
   let features: ShellFeatures
 
   @Namespace private var searchMorph
+  @Namespace private var presentationMorph
   @SceneStorage("ardia.shell") private var storedShell: Data?
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -28,7 +29,7 @@ public struct RootView: View {
         .zIndex(0)
       if model.shell.search != nil {
         features.search()
-          .transition(.opacity)
+          .transition(.identity)
           .zIndex(1)
       }
       toastLayer
@@ -40,7 +41,7 @@ public struct RootView: View {
       }
     }
     .animation(Motion.fade, value: model.shell.surface)
-    .animation(Motion.layout.animation(reduceMotion: reduceMotion), value: model.shell.search)
+    .animation(Motion.layout.animation(reduceMotion: reduceMotion), value: model.shell.search != nil)
     .overlayPreferenceValue(SearchAnchorPreferenceKey.self) { sources in
       GeometryReader { proxy in
         let resolved = sources.mapValues { $0.resolved(in: proxy) }
@@ -56,8 +57,10 @@ public struct RootView: View {
     .environment(model)
     .environment(\.haptics, model.haptics)
     .environment(\.searchMorphNamespace, searchMorph)
+    .environment(\.presentationNamespace, presentationMorph)
     .sheet(item: sheetBinding, onDismiss: { model.send(.sheetDismissed) }) { route in
       features.sheet(route)
+        .modifier(ZoomFromSource(source: model.presentationSource(for: .sheet(route)), namespace: presentationMorph))
         .privacyCover(model)
         .environment(model)
         .environment(\.haptics, model.haptics)
@@ -65,6 +68,7 @@ public struct RootView: View {
     #if os(iOS)
     .fullScreenCover(item: coverBinding, onDismiss: { model.send(.coverDismissed) }) { route in
       features.cover(route)
+        .modifier(ZoomFromSource(source: model.presentationSource(for: .cover(route)), namespace: presentationMorph))
         .privacyCover(model)
         .environment(model)
         .environment(\.haptics, model.haptics)

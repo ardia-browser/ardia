@@ -13,7 +13,7 @@ public struct StartRoot: View {
     self.syncEnabled = syncEnabled
   }
 
-  private var searching: Bool { model.shell.search != nil }
+  private var searching: Bool { model.shell.search != nil && !model.isSearchClosing }
   private var incognito: Bool { model.isIncognito }
 
   public var body: some View {
@@ -45,7 +45,7 @@ public struct StartRoot: View {
             leading: openLeading,
             plus: { openSearch(anchor: .startPlus) },
             menu: perform,
-            settings: { model.send(.present(.settings(page: nil))) }
+            settings: { model.present(.settings(page: nil), from: .settings) }
           )
         )
         .padding(.horizontal, side)
@@ -69,8 +69,8 @@ public struct StartRoot: View {
   private func openLeading() {
     switch StartLeading.choose(hasTabs: hasTabs, syncEnabled: syncEnabled) {
     case .tabs: model.send(.openDeck)
-    case .spaces: model.send(.present(.spaces))
-    case .archive: model.send(.present(.archive))
+    case .spaces: model.present(.spaces, from: .spaces)
+    case .archive: model.present(.archive, from: .spaces)
     }
   }
 

@@ -1,4 +1,5 @@
 import { shownPageTone, usePages, type PageState, type PageTone } from "../pages/store";
+import { pageIsInsecure } from "../../lib/addressSecurity";
 import { failureWatch, type PageFailure } from "../page/pageFailure";
 import { usePullBar } from "./deckPull";
 import { useBrowse } from "./store";
@@ -14,6 +15,9 @@ export const useSheet = () => useBrowse((s) => s.sheet);
 
 export const useNavigation = <T>(id: string | null, select: (navigation: PageState | null) => T) =>
   usePages((s) => select(id ? s.navigation[id] ?? null : null));
+
+export const usePageInsecure = (id: string | null, url: string | null) =>
+  usePages((s) => (url ? pageIsInsecure(url, id ? s.navigation[id] ?? null : null) : false));
 
 export const usePageTone = (id: string | null): PageTone | null => usePages((s) => (id ? shownPageTone(s, id) : null));
 

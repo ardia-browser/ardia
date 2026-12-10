@@ -33,7 +33,8 @@ import { useGlassTrace } from "../../state/search/searchTiming";
 import { TabStack } from "./BottomBar";
 import { barReturnedToPage, deckPull } from "../../state/browse/deckPull";
 import { FabricCatchUp } from "../ui/FabricCatchUp";
-import { useDeckOwnsBar } from "../../state/browse/hooks";
+import { useDeckOwnsBar, usePageInsecure } from "../../state/browse/hooks";
+import { pageIsInsecure, type PageSecuritySnapshot } from "../../lib/addressSecurity";
 import { usePageBusy } from "../../state/page/hooks";
 import { PullGhost, PullGlyphs } from "./PagePull";
 import { DeckLeadingGlyph, PlusGlyph, SearchTabsGlyph, SearchTabsGlyphs } from "../tabs/DeckBarGlyphs";
@@ -109,6 +110,7 @@ function useHereAddress(swipe: SwipeAddresses | null, ownerId: string) {
 type LandedLeafProps = { tab: BrowserTab; side: -1 | 0 | 1; ownerId: string; cursor: SharedValue<string> };
 
 function LandedLeaf({ tab, side, ownerId, cursor }: LandedLeafProps) {
+  const insecure = usePageInsecure(tab.id, tab.url);
   const shown = useAnimatedStyle(() => {
     const at = cursor.value;
     return { opacity: landedLeafShown(at, tab.id, ownerId) ? 1 : 0 };
@@ -120,7 +122,7 @@ function LandedLeaf({ tab, side, ownerId, cursor }: LandedLeafProps) {
   const named = side < 0 ? "Left" : side > 0 ? "Right" : "Self";
   return (
     <Animated.View testID={`floatingBarLanded${named}`} collapsable={false} pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden style={[StyleSheet.absoluteFill, styles.addressStack, shown]}>
-      <AddressLeaf address={barAddress(tab)} testIDPrefix={`floatingBar${named}`} style={styles.addressHit} />
+      <AddressLeaf address={barAddress(tab, insecure)} testIDPrefix={`floatingBar${named}`} style={styles.addressHit} />
       {side !== 0 ? <UiFrameMark testID="landedBarMark" markWhenShown={`dest-bar:${tab.id}`} style={[uiFrameMarkStyle, marked]} /> : null}
     </Animated.View>
   );
@@ -145,8 +147,10 @@ export function spokenDestination(side: -1 | 0 | 1, here: string, left: string, 
 type BarWords = { shownId: string; here: string; left: string; right: string; leftId: string; rightId: string; span: number; table: Record<string, string> };
 
 function useBarWords(swipe: SwipeAddresses | null, shownId: string, here: string) {
-  const left = swipe?.left ? spokenAddress(barAddress(swipe.left)) : "";
-  const right = swipe?.right ? spokenAddress(barAddress(swipe.right)) : "";
+  const leftInsecure = usePageInsecure(swipe?.left?.id ?? null, swipe?.left?.url ?? null);
+  const rightInsecure = usePageInsecure(swipe?.right?.id ?? null, swipe?.right?.url ?? null);
+  const left = swipe?.left ? spokenAddress(barAddress(swipe.left, leftInsecure)) : "";
+  const right = swipe?.right ? spokenAddress(barAddress(swipe.right, rightInsecure)) : "";
   const leftId = swipe?.left?.id ?? "";
   const rightId = swipe?.right?.id ?? "";
   const span = swipe?.span ?? 0;
@@ -204,13 +208,13 @@ export function siteHost(url: string): string | null {
 
 export const spokenAddress = (address: BarAddress | null): string => (address ? [address.isPrivate ? "Incognito" : null, address.insecure ? "Not Secure" : null, address.host].filter(Boolean).join(", ") : "");
 
-export function barAddress(tab: BrowserTab): BarAddress {
+export function barAddress(tab: BrowserTab, security?: PageSecuritySnapshot | boolean | null): BarAddress {
   const shown = display(tab.url);
-  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(tab.url)?.[1]?.toLowerCase() ?? null;
+  const insecure = typeof security === "boolean" ? security : pageIsInsecure(tab.url, security);
   return {
     tabId: tab.id,
     host: withoutPort(shown.host, tab.url) || tab.title || pageWords.untitledTab,
-    insecure: scheme === "http",
+    insecure,
     isPrivate: tab.isPrivate,
     iconUrl: tab.faviconUrl,
     pageUrl: tab.url || null,
@@ -234,7 +238,9 @@ export function FloatingBar({ tab, preview = null, standsIn = false, privateLook
   useLayoutEffect(() => markShownFrame(`bar:${tab.id}`), [tab.id]);
   const landedHere = useHereAddress(swipe, tab.id);
   const washTint = useWashTint(looksPrivate, dark);
-  const address = barAddress(tab);
+  const insecure = usePageInsecure(tab.id, tab.url);
+  const previewInsecure = usePageInsecure(preview?.id ?? null, preview?.url ?? null);
+  const address = barAddress(tab, insecure);
   const { spoken, backShown } = useSpokenAddress(swipe, tab.id, spokenAddress(address));
   const menuButton = useRef<ViewInstance>(null);
   const returning = useBarReturn();
@@ -325,7 +331,7 @@ export function FloatingBar({ tab, preview = null, standsIn = false, privateLook
         </Animated.View>
         {preview ? (
           <Animated.View testID="floatingBarPreview" collapsable={false} pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden style={[StyleSheet.absoluteFill, styles.addressStack, previewShows]}>
-            <AddressLeaf address={barAddress(preview)} testIDPrefix="floatingBarPreview" style={styles.addressHit} />
+            <AddressLeaf address={barAddress(preview, previewInsecure)} testIDPrefix="floatingBarPreview" style={styles.addressHit} />
           </Animated.View>
         ) : null}
         {standsIn ? <DestinationFallbackLeaf shownId={tab.id} leafId={previewId} style={styles.addressHit} /> : null}

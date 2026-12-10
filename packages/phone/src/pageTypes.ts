@@ -19,6 +19,7 @@ export type PageLoadFailure = {
   reason: PageNetworkFailure | null;
   title: string;
   message: string;
+  visitToken?: string;
 };
 
 export type PageState = PageNavigationState & {
@@ -121,6 +122,7 @@ export type PageRequestKind =
   | { kind: "openExternal"; url: string; app: ExternalApp }
   | { kind: "httpAuthentication"; realm: string | null; isProxy: boolean; failedBefore: boolean; isSecure: boolean }
   | { kind: "permission"; permission: SitePermission }
+  | { kind: "download"; fileName: string; canView: boolean }
   | { kind: "fileChooser"; acceptTypes: string[]; allowsMultiple: boolean; prefersCapture: boolean; offersPhoto?: boolean; offersVideo?: boolean; capturesDirectly?: boolean };
 
 export type PageRequest = PageRequestKind & {

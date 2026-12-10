@@ -34,6 +34,9 @@ On iPhone, missing on Android:
 | Search opening from the address bar morphs the bar's pill into the panel (#7240) | the panel springs up from 36pt below at 94% scale, like the unanchored open, without growing out of the pill |
 | The bar unfolds at the bottom of a page and folds on the first frame of a fling (#8343) | Android's tracker keeps the bar folded at the end of a page and has no fling projection |
 | In Anywhere mode, an in-history page swipe that starts while the last in-history swipe settles is taken, so two quick back swipes go back twice; a settling close or reopen past history still blocks another swipe (Edges mode keeps WebKit's built-in in-history edge gesture) (#8343) | Android's `busy` still refuses it |
+| Downloads ask first (`Download “name”?` with View or Cancel, and Download) | Android still starts a page's download straight away |
+| A certificate error offers Show Details and Visit Website, which lets that host, port and certificate through for the session | Android cancels every certificate error and shows only Try Again |
+| A long press on a link shows a live preview of the page above the menu | Android shows the menu only |
 | The page runs under the status bar and the bottom bar, with UIKit's soft scroll edge under each and no tone strip | the page stops at the bars and the page view paints the bands they cover in the bars' colours (`obscuredColors`); WebView has no `obscuredContentInsets` and no scroll edge effect |
 | Pull to refresh ends when the reload commits, with the system's grey spinner | the spinner waits for the load to finish, with an 8 s fallback (`pull_refresh_timeouts`), in the accent blue |
 

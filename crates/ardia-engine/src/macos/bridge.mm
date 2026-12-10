@@ -3,11 +3,10 @@
 #import <QuartzCore/QuartzCore.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
-#import <dlfcn.h>
-#import <mach-o/getsect.h>
 
 #import "ArdiaCore.h"
 #import "answers.h"
+#import "code_range.h"
 #import "bridge.h"
 #import "pip/ACPiPHost.h"
 #import "capture/ACCapture.h"
@@ -3492,29 +3491,10 @@ struct OwnPanel {
   ~OwnPanel() { gOwnPanels -= 1; }
 };
 
-struct CodeRange {
-  uintptr_t start = 0;
-  uintptr_t end = 0;
-};
-
-CodeRange ChromiumCode() {
-  Class window = WindowClass();
-  Dl_info image = {};
-  if (!window || !dladdr((__bridge const void *)window, &image) || !image.dli_fbase) return {};
-  unsigned long size = 0;
-  uint8_t *text = getsegmentdata(static_cast<const struct mach_header_64 *>(image.dli_fbase), "__TEXT", &size);
-  if (!text || !size) return {};
-  return {reinterpret_cast<uintptr_t>(text), reinterpret_cast<uintptr_t>(text) + size};
-}
-
 bool FromChromium() {
-  static const CodeRange chromium = ChromiumCode();
-  if (!chromium.end) return false;
-  for (NSNumber *address in NSThread.callStackReturnAddresses) {
-    const uintptr_t pc = address.unsignedLongValue;
-    if (pc >= chromium.start && pc < chromium.end) return true;
-  }
-  return false;
+  static ardia_code_range::CodeRange chromium;
+  if (!chromium.end) chromium = ardia_code_range::TextOfImageHolding((__bridge const void *)WindowClass());
+  return ardia_code_range::AnyAddressIn(chromium, NSThread.callStackReturnAddresses);
 }
 
 uint64_t ParentIdent(NSWindow *parent) {

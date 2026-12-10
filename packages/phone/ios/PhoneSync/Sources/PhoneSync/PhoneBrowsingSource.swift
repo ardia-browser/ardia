@@ -18,15 +18,17 @@ public final class PhoneBrowsingSource: LocalBrowsingSource {
   public let database: URL
   public let inbox: PhoneInbox
   private let engine: SQLiteEngine
+  private let location: BrowserDatabaseLocation?
   private let isReady: () -> Bool
   private let now: () -> Date
   public var onReceived: (([ReceivedTab]) -> Void)?
   private var session: BrowsingReader?
 
-  public init(database: URL, inbox: PhoneInbox, engine: SQLiteEngine, isReady: @escaping () -> Bool = { true }, now: @escaping () -> Date = Date.init) {
+  public init(database: URL, inbox: PhoneInbox, engine: SQLiteEngine, location: BrowserDatabaseLocation? = nil, isReady: @escaping () -> Bool = { true }, now: @escaping () -> Date = Date.init) {
     self.database = database
     self.inbox = inbox
     self.engine = engine
+    self.location = location
     self.isReady = isReady
     self.now = now
   }
@@ -38,12 +40,12 @@ public final class PhoneBrowsingSource: LocalBrowsingSource {
   public func read(_ request: LocalBrowsingRequest) async throws -> LocalBrowsingRead {
     endRead()
     guard isReady() else { throw LocalBrowsingNotReady() }
-    return try await Self.readApart(request, database: database, inbox: inbox, engine: engine, now: now())
+    return try await Self.readApart(request, database: database, inbox: inbox, engine: engine, location: location, now: now())
   }
 
   @concurrent
-  nonisolated static func readApart(_ request: LocalBrowsingRequest, database: URL, inbox: PhoneInbox, engine: SQLiteEngine, now: Date) async throws -> LocalBrowsingRead {
-    let reader = BrowsingReader(database: database, inbox: inbox, engine: engine, now: now)
+  nonisolated static func readApart(_ request: LocalBrowsingRequest, database: URL, inbox: PhoneInbox, engine: SQLiteEngine, location: BrowserDatabaseLocation?, now: Date) async throws -> LocalBrowsingRead {
+    let reader = BrowsingReader(database: database, inbox: inbox, engine: engine, location: location, now: now)
     try reader.begin(snapshotRemovals: request.visitsSince != nil || !request.dueUrls.isEmpty)
     defer { reader.end() }
     var visits = try request.visitsSince.map { try reader.syncedVisits(since: $0) }
@@ -54,7 +56,7 @@ public final class PhoneBrowsingSource: LocalBrowsingSource {
   public func beginRead() throws {
     endRead()
     guard isReady() else { throw LocalBrowsingNotReady() }
-    let reader = BrowsingReader(database: database, inbox: inbox, engine: engine, now: now())
+    let reader = BrowsingReader(database: database, inbox: inbox, engine: engine, location: location, now: now())
     try reader.begin()
     session = reader
   }
@@ -117,37 +119,44 @@ final class BrowsingReader {
   private let database: URL
   private let inbox: PhoneInbox
   private let engine: SQLiteEngine
+  private let location: BrowserDatabaseLocation?
   private let now: Date
   private var connection: OpaquePointer?
+  private var holdsLocation = false
   private var reading = false
   private var empty = false
   private var pendingRemovals: [String?: Set<String>]?
 
-  init(database: URL, inbox: PhoneInbox, engine: SQLiteEngine, now: Date) {
+  init(database: URL, inbox: PhoneInbox, engine: SQLiteEngine, location: BrowserDatabaseLocation?, now: Date) {
     self.database = database
     self.inbox = inbox
     self.engine = engine
+    self.location = location
     self.now = now
   }
 
   deinit { end() }
 
   func begin(snapshotRemovals: Bool = false) throws {
-    guard FileManager.default.fileExists(atPath: database.path(percentEncoded: false)) else {
+    if let location {
+      guard location.beginRead() else { throw LocalBrowsingNotReady() }
+      holdsLocation = true
+    } else if !FileManager.default.fileExists(atPath: database.path(percentEncoded: false)) {
       empty = true
       reading = true
       return
     }
-    if snapshotRemovals { pendingRemovals = inbox.pendingRemovalUrls() }
-    let handle = try open(database.path(percentEncoded: false))
-    connection = handle
     do {
+      if snapshotRemovals { pendingRemovals = inbox.pendingRemovalUrls() }
+      let handle = try open(database.path(percentEncoded: false))
+      connection = handle
       engine.busyTimeout(handle, PhoneBrowsingSource.busyTimeoutMilliseconds)
       try execute("PRAGMA query_only = ON")
       try execute("BEGIN")
       reading = true
       let version = try rows("PRAGMA user_version", []).first?.first.flatMap { $0 as? Int64 }.map { Int32(truncatingIfNeeded: $0) } ?? 0
       if version > PhoneBrowsingSource.schemaVersion { throw ReadFailure.newerSchema(version) }
+      if version == 0, location != nil { throw LocalBrowsingNotReady() }
       empty = version == 0
     } catch {
       end()
@@ -164,6 +173,10 @@ final class BrowsingReader {
     reading = false
     empty = false
     pendingRemovals = nil
+    if holdsLocation {
+      holdsLocation = false
+      location?.endRead()
+    }
   }
 
   func syncedTabs() throws -> [LocalTabRecord] {
@@ -230,19 +243,12 @@ final class BrowsingReader {
   }
 
   private func open(_ path: String) throws -> OpaquePointer {
-    var failure = SQLITE_CANTOPEN
-    for flags in [SQLITE_OPEN_READONLY, SQLITE_OPEN_READWRITE] {
-      let (opened, handle) = engine.open(path, flags | SQLITE_OPEN_NOMUTEX)
-      if opened == SQLITE_OK, let handle {
-        if engine.exec(handle, "SELECT count(*) FROM sqlite_master") == SQLITE_OK { return handle }
-        failure = engine.errorCode(handle)
-      } else {
-        failure = opened
-      }
+    let (opened, handle) = engine.open(path, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX)
+    guard opened == SQLITE_OK, let handle else {
       if let handle { engine.close(handle) }
-      guard failure == SQLITE_CANTOPEN else { break }
+      throw Self.failure(opened)
     }
-    throw Self.failure(failure)
+    return handle
   }
 
   private func execute(_ sql: String) throws {

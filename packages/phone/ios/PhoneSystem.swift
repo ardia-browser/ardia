@@ -163,11 +163,20 @@ public final class SystemModule: Module {
       return folder.path(percentEncoded: false)
     }
 
+    Function("browserDatabaseExists") { () throws -> Bool in
+      guard BrowserDatabaseLocation.settledFolder != nil else { throw BrowserDatabaseUnsettled() }
+      return try BrowserDatabaseLocation.app.databaseExists()
+    }
+
+    Function("browserDatabaseRecoveryPending") { BrowserDatabaseLocation.app.recoveryPending }
+
+    Function("acknowledgeBrowserDatabaseRecovery") { BrowserDatabaseLocation.app.acknowledgeRecovery() }
+
     Function("browserDatabaseMoved") { BrowserDatabaseLocation.movedAtLaunch }
 
     Function("setAsideDatabase") { (name: String, stamp: String) throws -> Bool in
-      guard let folder = BrowserDatabaseLocation.settledFolder else { return false }
-      return try BrowserDatabaseLocation.setAside(name, in: folder, stamp: stamp)
+      guard BrowserDatabaseLocation.settledFolder != nil else { return false }
+      return try BrowserDatabaseLocation.app.setAside(name, stamp: stamp)
     }
 
     Function("labLog") { (line: String) in

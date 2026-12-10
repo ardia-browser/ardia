@@ -11,7 +11,7 @@ struct SystemLinkKeyTests {
     let first = try #require(SystemLinkKey.stored(in: directory))
     #expect(first.count == 64)
     #expect(SystemLinkKey.stored(in: directory) == first)
-    #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false)).sorted() == [".link-key.lock", "link-key"])
+    #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false)).sorted() == [".\(SystemLinkKey.fileName).lock", SystemLinkKey.fileName])
   }
 
   @Test(arguments: [false, true])
@@ -20,7 +20,7 @@ struct SystemLinkKeyTests {
     let folder = directory
     if damaged {
       try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-      try Data("damaged".utf8).write(to: folder.appending(path: "link-key"))
+      try Data("damaged".utf8).write(to: folder.appending(path: SystemLinkKey.fileName))
     }
     let keys = await withTaskGroup(of: String?.self) { group in
       for _ in 0..<16 { group.addTask { SystemLinkKey.stored(in: folder) } }
@@ -33,29 +33,37 @@ struct SystemLinkKeyTests {
   @Test func `a damaged key file is replaced instead of trusting it`() throws {
     defer { try? FileManager.default.removeItem(at: directory) }
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    try Data("guess".utf8).write(to: directory.appending(path: "link-key"))
+    try Data("guess".utf8).write(to: directory.appending(path: SystemLinkKey.fileName))
     let key = try #require(SystemLinkKey.stored(in: directory))
     #expect(key != "guess")
     #expect(SystemLinkKey.stored(in: directory) == key)
   }
 
-  @Test(arguments: [SystemLink.voiceSearch, .incognito, .search(query: "red pandas"), .search(query: nil)])
-  func `a link Ardia signs still parses to itself and carries the key`(link: SystemLink) throws {
+  @Test(arguments: [SystemLink.voiceSearch, .incognito, .search(query: "red + pandas & otters"), .search(query: nil)])
+  func `a signed link still parses to itself and keeps the key private`(link: SystemLink) throws {
     let key = String(repeating: "ab", count: 32)
     let signed = link.url(signedWith: key)
     #expect(SystemLink(signed) == link)
+    #expect(!signed.absoluteString.contains(key))
     #expect(SystemLinkKey.isSigned(signed, by: key))
   }
 
-  @Test(arguments: [
-    "ardia://voice",
-    "ardia://voice?key=",
-    "ardia://voice?key=abab",
-    "ardia://voice?key=\(String(repeating: "ab", count: 31))abac",
-    "ardia://voice?key=\(String(repeating: "ab", count: 32))&key=\(String(repeating: "ab", count: 32))",
-  ])
-  func `a link without the exact key once is not Ardia's own`(text: String) throws {
-    #expect(!SystemLinkKey.isSigned(try #require(URL(string: text)), by: String(repeating: "ab", count: 32)))
+  @Test func `a signature only verifies for its command and parameters`() throws {
+    let key = String(repeating: "ab", count: 32)
+    let signed = SystemLink.search(query: "red pandas").url(signedWith: key)
+    let original = try #require(URLComponents(url: signed, resolvingAgainstBaseURL: false))
+    let signature = try #require(original.queryItems?.first { $0.name == "sig" })
+    var changed = original
+    changed.host = "incognito"
+    #expect(!SystemLinkKey.isSigned(try #require(changed.url), by: key))
+    changed = original
+    changed.queryItems = [URLQueryItem(name: "q", value: "otters"), signature]
+    #expect(!SystemLinkKey.isSigned(try #require(changed.url), by: key))
+    changed.queryItems = (original.queryItems ?? []) + [signature]
+    #expect(!SystemLinkKey.isSigned(try #require(changed.url), by: key))
+    #expect(!SystemLinkKey.isSigned(signed, by: String(repeating: "cd", count: 32)))
+    #expect(!SystemLinkKey.isSigned(SystemLink.voiceSearch.url, by: key))
+    #expect(!SystemLinkKey.isSigned(try #require(URL(string: "ardia://voice?key=\(key)")), by: key))
   }
 
   @Test func `UTF-8 link bytes and UTF-16 text cutoffs keep whole scalars`() throws {

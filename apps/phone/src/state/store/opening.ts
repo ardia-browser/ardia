@@ -1,11 +1,14 @@
 import type { ClosableDatabase, SqlDatabase, SqlValue } from "../../lib/sqlDatabase.ts";
-import { migrate } from "./schema.ts";
+import { readOpenTabs, readPreferences } from "./browserDatabase.ts";
+import { migrate, SCHEMA_VERSION } from "./schema.ts";
 
 export type StoreFiles = {
   open(): ClosableDatabase;
+  openReadOnly(): ClosableDatabase | null;
   prepare?(db: SqlDatabase): void;
   openMemory(): SqlDatabase;
   setAside(stamp: string): boolean;
+  recoveryPending?(): boolean;
 };
 
 export type StoreHealth = "durable" | "recovered" | "newer" | "unreadable";
@@ -18,17 +21,22 @@ export const isCorruption = (error: unknown) => CORRUPT.test(error instanceof Er
 
 const CARRIED_TABLES = ["preferences", "tabs", "tab_state"] as const;
 
-type Probe = { db: ClosableDatabase; refused: true } | { db: ClosableDatabase; refused: false; migrated: boolean } | { failure: unknown };
+type Probe = { db: ClosableDatabase; migrated: boolean } | { newer: ClosableDatabase } | { failure: unknown };
 
 function probe(files: StoreFiles): Probe {
   let db: ClosableDatabase | null = null;
   try {
+    db = files.openReadOnly();
+    const version = db?.first<{ user_version: number }>("PRAGMA user_version")?.user_version ?? 0;
+    if (db && version > SCHEMA_VERSION) return { newer: db };
+    db?.close();
     db = files.open();
     const opened = db;
     const migration = migrate(opened, () => files.prepare?.(opened));
-    if ("refused" in migration) return { db, refused: true };
-    db.first("SELECT count(*) AS count FROM tabs");
-    return { db, refused: false, migrated: migration.from > 0 && migration.from < migration.to };
+    if ("refused" in migration) throw new Error("Browser database schema changed while opening");
+    readOpenTabs(db);
+    readPreferences(db);
+    return { db, migrated: migration.from > 0 && migration.from < migration.to };
   } catch (failure) {
     try {
       db?.close();
@@ -67,14 +75,21 @@ function inMemory(files: StoreFiles, health: StoreHealth, saved?: SqlDatabase): 
   return { db, health };
 }
 
+function refuseNewer(files: StoreFiles, saved: ClosableDatabase): OpenedStore {
+  try {
+    return inMemory(files, "newer", saved);
+  } finally {
+    saved.close();
+  }
+}
+
 export function openStore(files: StoreFiles, now: () => number = Date.now): OpenedStore {
   const first = probe(files);
   if ("db" in first) {
-    if (!first.refused) return { db: first.db, health: "durable", migrated: first.migrated };
-    const opened = inMemory(files, "newer", first.db);
-    first.db.close();
-    return opened;
+    if (files.recoveryPending?.()) return { db: first.db, health: "recovered", quarantined: true, migrated: first.migrated };
+    return { db: first.db, health: "durable", migrated: first.migrated };
   }
+  if ("newer" in first) return refuseNewer(files, first.newer);
   if (!isCorruption(first.failure)) return inMemory(files, "unreadable");
   let setAside = false;
   try {
@@ -84,8 +99,8 @@ export function openStore(files: StoreFiles, now: () => number = Date.now): Open
   }
   if (!setAside) return inMemory(files, "unreadable");
   const second = probe(files);
-  if ("db" in second && !second.refused) return { db: second.db, health: "recovered", quarantined: true };
-  if ("db" in second) second.db.close();
+  if ("db" in second) return { db: second.db, health: "recovered", quarantined: true };
+  if ("newer" in second) return { ...refuseNewer(files, second.newer), quarantined: true };
   return { ...inMemory(files, "unreadable"), quarantined: true };
 }
 

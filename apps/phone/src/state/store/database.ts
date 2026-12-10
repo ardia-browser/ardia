@@ -1,5 +1,5 @@
 import type { SqlDatabase } from "../../lib/sqlDatabase";
-import { openMemoryDatabase, openSqlDatabase, setAsideDatabase, SYNCED_COMMITS, WAL_SAFE_COMMITS } from "../../platform/database";
+import { browserDatabaseRecoveryPending, openExistingSqlDatabase, openMemoryDatabase, openSqlDatabase, setAsideDatabase, SYNCED_COMMITS, WAL_SAFE_COMMITS } from "../../platform/database";
 import { newUuid } from "../../lib/ids";
 import { demoSeed } from "../app/demoSeed";
 import { isDemoSession, launchArguments } from "../app/launchFlags";
@@ -44,12 +44,14 @@ export function browserDatabase(): SqlDatabase {
   }
   const store = openStore({
     open: () => openSqlDatabase(DATABASE_FILE),
+    openReadOnly: () => openExistingSqlDatabase(DATABASE_FILE),
     prepare: (db) => {
       db.exec("PRAGMA journal_mode = WAL");
       db.exec(SYNCED_COMMITS);
     },
     openMemory: openMemoryDatabase,
     setAside: (stamp) => setAsideDatabase(DATABASE_FILE, stamp),
+    recoveryPending: browserDatabaseRecoveryPending,
   });
   opened = store.db;
   const { health, migrated, quarantined } = store;

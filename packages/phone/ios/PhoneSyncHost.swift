@@ -64,6 +64,7 @@ public final class PhoneSyncHost {
       database: database ?? BrowserDatabaseLocation.app.privateFolder.appending(path: BrowserDatabaseLocation.fileName),
       inbox: Self.inboxStore,
       engine: .expoSQLite,
+      location: BrowserDatabaseLocation.app,
       isReady: { database != nil && !PhoneSyncHost.legacyGate.holdsSync }
     )
     service = SyncService()

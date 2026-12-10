@@ -17,6 +17,8 @@ object PhoneSystemLinks {
 
     fun fitsLink(link: String): Boolean = link.length <= LONGEST_LINK && link.toByteArray(Charsets.UTF_8).size <= LONGEST_LINK
 
+    fun sharedSearch(text: String): SystemLink.Search = SystemLink.Search(PagePayloads.clampText(text, LONGEST_QUERY))
+
     private val sharedLink = Regex("(?i)\\bhttps?://[^\\s<>\"]+")
     private const val TRAILING = ".,;:!?)]}'\""
 
@@ -158,7 +160,7 @@ object PhoneSystemLinks {
     private fun words(text: String?, source: String): Map<String, Any?>? {
         val trimmed = text?.take(LONGEST_TEXT)?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         if (!trimmed.contains(' ') && BrowserUrl.isWeb(trimmed)) return mapOf("kind" to "open", "url" to trimmed, "source" to source)
-        return payload(SystemLink.Search(PagePayloads.clampText(trimmed, LONGEST_QUERY)), source)
+        return payload(sharedSearch(trimmed), source)
     }
 
     private fun shared(text: String?): Map<String, Any?>? {

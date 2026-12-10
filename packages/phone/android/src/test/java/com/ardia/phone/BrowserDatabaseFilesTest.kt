@@ -37,6 +37,9 @@ class BrowserDatabaseFilesTest {
             val kept = parent.listFiles()!!.single { it.name.startsWith("browser.db.corrupt-") }
             assertEquals(listOf("old", "old", "old"), kept.listFiles()!!.map { it.readText() })
             assertEquals(listOf("new", "new", "new"), folder.listFiles()!!.map { it.readText() })
+            assertTrue(BrowserDatabaseFiles.recoveryPending(folder))
+            BrowserDatabaseFiles.acknowledgeRecovery(folder)
+            assertFalse(BrowserDatabaseFiles.recoveryPending(folder))
         } finally {
             parent.deleteRecursively()
         }

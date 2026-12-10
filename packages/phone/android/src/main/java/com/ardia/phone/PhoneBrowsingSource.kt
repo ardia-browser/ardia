@@ -17,10 +17,9 @@ interface BrowserRows {
 }
 
 class ExpoSqliteBrowserRows(private val file: File) : BrowserRows {
-    override fun <T> open(block: (BrowserQuery) -> T): T? {
-        if (!file.isFile) return null
-        return ExpoSqliteConnection(file.path).use { connection ->
-            connection.query("PRAGMA query_only = ON", emptyList())
+    override fun <T> open(block: (BrowserQuery) -> T): T? = synchronized(BrowserDatabaseFiles) {
+        if (!file.isFile) return@synchronized null
+        ExpoSqliteConnection(file.path, true).use { connection ->
             block(BrowserQuery { sql, args -> connection.query(sql, args) })
         }
     }

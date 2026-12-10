@@ -19,6 +19,7 @@
     "filter-list": "a filter list the phone downloaded from its publisher's address (uBlock Origin's own lists, the other catalog lists, or one the user added) or read back from its compiled cache, which a mistaken or compromised publisher could fill with any text",
     "plugin-extension": "a plugin's bundled Chrome extension or its synthesized page-script extension, connecting to the plugin over the loopback bridge; its content scripts run beside pages a site controls",
     "phone-other-app": "another app or a web page on the phone, through an opened link (ardia:// or http(s)), the share sheet, a Siri or Shortcuts intent, Handoff or a Spotlight result",
+    "phone-files-visible": "the old iPhone storage in Documents/SQLite, which someone can edit in Files",
     "phone-app-group": "files in Ardia's app group container on iPhone, written by the app and its extensions (widgets, Share, Open in Ardia) and read by the others",
     "vault-client": "any client on the internet reaching the Cloud Vault service, which writes its own headers, forwarded hops and request bodies"
   },
@@ -3425,7 +3426,7 @@
       "id": "phone-links:ardiaScheme",
       "source": "phone-other-app",
       "detected": false,
-      "guard": "an ardia:// link is dropped over 32 KiB (SystemInputLimits.fitsLink on iOS, PhoneSystemLinks.fitsLink on Android), parsed by SystemLink (Swift and Kotlin) into a fixed set of kinds, and open takes only an http(s) url. Voice search, a search that runs at once and incognito act only for a link signed with this install's 32-byte random key (iOS: the app group's System/link-key, created or repaired under a shared file lock; Android: noBackupFilesDir/link-key, attached by SystemIntents and the unexported ShortcutActivity), compared in constant time; unsigned search, voice and incognito links only fill the search field and keep the current browsing mode. Upgrade or onboarding replay retains the original source and marks the link replayed. Queries are cut to 2,048 UTF-16 units with control characters flattened, tab and download ids to 128 printable characters",
+      "guard": "an ardia:// link is dropped over 32 KiB (SystemInputLimits.fitsLink on iOS, PhoneSystemLinks.fitsLink on Android), parsed by SystemLink (Swift and Kotlin) into a fixed set of kinds, and open takes only an http(s) url. Voice search, a search that runs at once and incognito act only for a link authenticated with this install's 32-byte random key (iOS: a SHA-256 HMAC of the link from the private app group System/link-signing-key; Android: noBackupFilesDir/link-key, attached to explicit intents by SystemIntents and the unexported ShortcutActivity), verified in constant time; unsigned search, voice and incognito links only fill the search field and keep the current browsing mode. Upgrade or onboarding replay retains the original source and marks the link replayed. Queries are cut to 2,048 UTF-16 units with control characters flattened, tab and download ids to 128 printable characters",
       "checks": [
         "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/SystemLinkKey.swift#isSigned",
         "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/SystemInputLimits.swift#longestLink",
@@ -3433,7 +3434,7 @@
         "packages/phone/android/src/main/java/com/ardia/phone/PhoneSystemLinks.kt#LONGEST_LINK",
         "apps/phone/src/state/links/linkRules.ts#actsForThePerson",
         "apps/phone/src/state/links/linkRules.test.ts#an ardia link from a web page or another app never starts the microphone",
-        "packages/phone/ios/ArdiaKit/Tests/ArdiaDesignTests/SystemLinkKeyTests.swift#a link without the exact key once is not Ardia's own",
+        "packages/phone/ios/ArdiaKit/Tests/ArdiaDesignTests/SystemLinkKeyTests.swift#a signature only verifies for its command and parameters",
         "packages/phone/android/src/test/java/com/ardia/phone/PhoneSystemLinksTest.kt#onlyLinksCarryingThisInstallsKeyCountAsArdiasOwnWidgetsAndShortcuts"
       ]
     },
@@ -3491,11 +3492,22 @@
       "id": "phone-share:extensionInput",
       "source": "phone-other-app",
       "detected": false,
-      "guard": "the Share and Open in Ardia extensions take only an http(s) URL, or the first http(s) link found in shared text; Android's share target takes the first http(s) link in at most 64 KiB of EXTRA_TEXT. What they hand the app goes through the app group inbox or a link and the guards below. Shared text used for search is cut to 2,048 UTF-16 units before the iOS extension signs it and before Android passes it to the browser",
+      "guard": "the Share and Open in Ardia extensions take only an http(s) URL, or the first http(s) link found in shared text; Android's share target takes the first http(s) link in at most 64 KiB of EXTRA_TEXT. What they hand the app goes through the app group inbox or a link and the guards below. Both share sheets cut search text to 2,048 UTF-16 units before encoding and signing the handoff",
       "checks": [
         "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/SystemExtensionSupport.swift#firstLink",
         "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/SystemInputLimits.swift#sharedSearch",
-        "packages/phone/android/src/main/java/com/ardia/phone/PhoneSystemLinks.kt#sharedLink"
+        "packages/phone/android/src/main/java/com/ardia/phone/PhoneSystemLinks.kt#sharedSearch",
+        "apps/phone/android/app/src/test/java/com/ardia/browser/android/ShareSheetTest.kt#aLongSharedSearchFitsTheIntakeLimitAfterEncodingAndSigning"
+      ]
+    },
+    {
+      "id": "phone-store:filesMigration",
+      "source": "phone-files-visible",
+      "detected": false,
+      "guard": "the iOS migration checks the Documents directory, SQLite directory and each database family member with lstat before moving them. The directories must be directories, and browser.db, its WAL, SHM and rollback journal must be regular files if present. A resumed move checks the staged family before publishing it",
+      "checks": [
+        "packages/phone/ios/PhoneSync/Sources/PhoneSync/BrowserDatabaseLocation.swift#sourceFamily",
+        "packages/phone/ios/PhoneSync/Tests/PhoneSyncTests/BrowserDatabaseLocationTests.swift#migration rejects symlinked source directories and family members"
       ]
     },
     {
@@ -3521,7 +3533,7 @@
       "id": "phone-page:title",
       "source": "page",
       "detected": false,
-      "guard": "a page's document.title crosses the bridge cut to 1,024 UTF-16 units (PagePayloads.pageTitle on both phones), and tab and history titles are cut again to 1,024 before SQLite stores or sync sends them; a history visit whose address uses more than 32 KiB of UTF-8 is dropped",
+      "guard": "the page title in browser state and visit payloads crosses the bridge cut to 1,024 UTF-16 units (PagePayloads.pageTitle on both phones), and tab and history titles are cut again to 1,024 before SQLite stores or sync sends them; a history visit whose address uses more than 32 KiB of UTF-8 is dropped",
       "checks": [
         "packages/phone/ios/PagePayloads.swift#pageTitle",
         "packages/phone/android/src/main/java/com/ardia/phone/PagePayloads.kt#pageTitle",

@@ -1,3 +1,4 @@
+import { acknowledgeBrowserDatabaseRecovery } from "../../platform/database";
 import { Dimensions, Platform } from "react-native";
 import { create } from "zustand";
 import { history } from "../history/store";
@@ -131,6 +132,7 @@ export function startBrowser(beforeOpening: () => void = () => undefined, afterT
 function tellStoreHealth() {
   const health = browserDatabaseHealth();
   if (health !== "durable") showToast(STORE_HEALTH_WORDS[health], "warning", TOAST_ACTION_DURATION_MS);
+  if (health === "recovered") acknowledgeBrowserDatabaseRecovery();
 }
 
 let appActive = true;

@@ -113,6 +113,7 @@ class BrowserActivity : ReactActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        PhoneSystemLinks.trustLinksSignedWith(LinkKey.of(this))
         PhoneSystemLinks.receive(intent)
         TalkLab.startIfAsked(this)
     }

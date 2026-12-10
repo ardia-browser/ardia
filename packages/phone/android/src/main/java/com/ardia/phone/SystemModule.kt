@@ -46,6 +46,21 @@ class SystemModule : Module() {
             BrowserDatabaseFiles.settle(java.io.File(context.filesDir.canonicalPath, "SQLite"))
         }
 
+        Function("browserDatabaseExists") {
+            val context = appContext.reactContext ?: return@Function null
+            BrowserDatabaseFiles.exists(java.io.File(context.filesDir.canonicalPath, "SQLite"))
+        }
+
+        Function("browserDatabaseRecoveryPending") {
+            val context = appContext.reactContext ?: return@Function false
+            BrowserDatabaseFiles.recoveryPending(java.io.File(context.filesDir.canonicalPath, "SQLite"))
+        }
+
+        Function("acknowledgeBrowserDatabaseRecovery") {
+            val context = appContext.reactContext ?: return@Function Unit
+            BrowserDatabaseFiles.acknowledgeRecovery(java.io.File(context.filesDir.canonicalPath, "SQLite"))
+        }
+
         Function("setAsideDatabase") { name: String, stamp: String ->
             val context = appContext.reactContext ?: return@Function false
             BrowserDatabaseFiles.setAside(java.io.File(context.filesDir.canonicalPath, "SQLite"), name, stamp)

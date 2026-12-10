@@ -23,7 +23,18 @@ export function openSqlDatabase(name: string): ClosableDatabase {
   return bind(openDatabaseSync(name, { useNewConnection: true }, system.databaseDirectory() ?? undefined));
 }
 
+export function openExistingSqlDatabase(name: string): ClosableDatabase | null {
+  const directory = system.databaseDirectory();
+  if (!directory) throw new Error("Browser database directory is unavailable");
+  if (!system.browserDatabaseExists()) return null;
+  return bind(openDatabaseSync(name, { readOnly: true, useNewConnection: true }, directory));
+}
+
 export const browserDatabaseMoved = (): boolean => system.browserDatabaseMoved();
+
+export const browserDatabaseRecoveryPending = (): boolean => system.browserDatabaseRecoveryPending();
+
+export const acknowledgeBrowserDatabaseRecovery = (): void => system.acknowledgeBrowserDatabaseRecovery();
 
 export const setAsideDatabase = (name: string, stamp: string): boolean => system.setAsideDatabase(name, stamp);
 

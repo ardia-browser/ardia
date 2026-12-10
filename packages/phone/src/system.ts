@@ -48,7 +48,10 @@ type SystemNative = {
   usageConsent?(): { sharing: boolean; generation: number } | null;
   setUsageConsent?(sharing: boolean): void;
   databaseDirectory?(): string | null;
+  browserDatabaseExists?(): boolean | null;
   browserDatabaseMoved?(): boolean;
+  browserDatabaseRecoveryPending?(): boolean;
+  acknowledgeBrowserDatabaseRecovery?(): void;
   setAsideDatabase?(name: string, stamp: string): boolean;
 };
 
@@ -98,8 +101,15 @@ export const system = {
   setSystemBarIcons: (lightStatus: boolean, lightNavigation: boolean): void => void native?.setSystemBarIcons?.(lightStatus, lightNavigation)?.catch(() => undefined),
   usageConsent: (): { sharing: boolean; generation: number } | null => native?.usageConsent?.() ?? null,
   setUsageConsent: (sharing: boolean): void => native?.setUsageConsent?.(sharing),
+  browserDatabaseExists: (): boolean => {
+    const exists = native?.browserDatabaseExists?.();
+    if (typeof exists !== "boolean") throw new Error("Browser database file could not be checked");
+    return exists;
+  },
   browserDatabaseMoved: (): boolean => native?.browserDatabaseMoved?.() ?? false,
   databaseDirectory: (): string | null => native?.databaseDirectory?.() ?? null,
+  browserDatabaseRecoveryPending: (): boolean => native?.browserDatabaseRecoveryPending?.() ?? false,
+  acknowledgeBrowserDatabaseRecovery: (): void => native?.acknowledgeBrowserDatabaseRecovery?.(),
   setAsideDatabase: (name: string, stamp: string): boolean => native?.setAsideDatabase?.(name, stamp) ?? false,
   setHidesFromRecents: async (hidden: boolean): Promise<boolean> => (native?.setHidesFromRecents ? native.setHidesFromRecents(hidden) : false),
   addLinkListener: (listener: (link: SystemLink) => void): Subscription =>

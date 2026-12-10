@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -35,6 +35,7 @@ function folder(t: { after(run: () => void): void }) {
   const files: StoreFiles & { setAsides: number } = {
     setAsides: 0,
     open: () => nodeDatabase(file),
+    openReadOnly: () => existsSync(file) ? nodeDatabase(file, true) : null,
     openMemory: () => nodeDatabase(),
     setAside: (stamp) => {
       files.setAsides += 1;
@@ -88,26 +89,65 @@ test("a database with a damaged page is set aside too", (t) => {
   assert.equal(store.health, "recovered");
 });
 
-test("a database from a newer Ardia is left untouched on disk, and this session still shows its tabs and settings in memory", (t) => {
+test("startup recovers a database with damaged tab payloads even when the row count is readable", (t) => {
   const { file, files } = folder(t);
-  const newer = nodeDatabase(file);
+  const seeded = nodeDatabase(file);
+  seeded.exec("PRAGMA page_size = 1024");
+  migrate(seeded);
+  writeTabs(seeded, [{ ...tab("overflow"), url: "https://long.example/" + "a".repeat(8192) }], []);
+  const overflow = seeded.first<{ pageno: number }>("SELECT pageno FROM dbstat WHERE name = 'tabs' AND pagetype = 'overflow' ORDER BY path LIMIT 1");
+  seeded.close();
+  assert.ok(overflow);
+
+  const bytes = readFileSync(file);
+  bytes.writeUInt32BE(bytes.length / 1024 + 1, (overflow.pageno - 1) * 1024);
+  writeFileSync(file, bytes);
+  const counted = nodeDatabase(file, true);
+  assert.equal(counted.first<{ count: number }>("SELECT count(*) AS count FROM tabs")?.count, 1);
+  assert.throws(() => readOpenTabs(counted), /malformed/i);
+  counted.close();
+
+  assert.equal(openStore(files).health, "recovered");
+  assert.equal(files.setAsides, 1);
+});
+
+test("a recovery receipt reports the warning on the next durable open", (t) => {
+  const { files } = folder(t);
+  const store = openStore({ ...files, recoveryPending: () => true });
+  assert.equal(store.health, "recovered");
+  assert.equal(store.quarantined, true);
+  assert.equal(files.setAsides, 0);
+  writeTabs(store.db, [tab("fresh")], []);
+  assert.deepEqual(readOpenTabs(openStore(files).db).map((saved) => saved.id), ["fresh"]);
+});
+
+test("a database from a newer Ardia is left untouched on disk, and this session still shows its tabs and settings in memory", (t) => {
+  const { dir, file, files } = folder(t);
+  const live = join(dir, "live.db");
+  const newer = nodeDatabase(live);
   migrate(newer);
+  newer.exec("PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0");
   writeTabs(newer, [tab("kept")], []);
   writePreference(newer, "hasFinishedOnboarding", "true");
   newer.exec("ALTER TABLE tabs ADD COLUMN fromTheFuture TEXT");
   newer.exec(`PRAGMA user_version = ${SCHEMA_VERSION + 1}`);
+  for (const suffix of ["", "-wal", "-shm"]) copyFileSync(live + suffix, file + suffix);
   newer.close();
-
-  const store = openStore(files);
+  const before = [readFileSync(file), readFileSync(file + "-wal")];
+  let writableOpens = 0;
+  const store = openStore({
+    ...files,
+    open: () => {
+      writableOpens += 1;
+      return files.open();
+    },
+  });
   assert.equal(store.health, "newer");
+  assert.equal(writableOpens, 0);
   assert.deepEqual(readOpenTabs(store.db).map((saved) => saved.id), ["kept"]);
   assert.equal(readPreferences(store.db).hasFinishedOnboarding, "true");
   writeTabs(store.db, [tab("session")], []);
-
-  const onDisk = nodeDatabase(file);
-  t.after(() => onDisk.close());
-  assert.equal(onDisk.first<{ user_version: number }>("PRAGMA user_version")?.user_version, SCHEMA_VERSION + 1);
-  assert.deepEqual(onDisk.all<{ id: string }>("SELECT id FROM tabs").map((row) => row.id), ["kept"]);
+  assert.deepEqual([readFileSync(file), readFileSync(file + "-wal")], before);
   assert.equal(files.setAsides, 0);
 });
 
@@ -121,15 +161,7 @@ test("a newer database with renamed tabs is never probed as the current schema o
   newer.close();
   const store = openStore({
     ...files,
-    open: () => {
-      const db = files.open();
-      const first = db.first;
-      db.first = (sql, params) => {
-        if (sql.includes("FROM tabs")) throw new Error("SQLITE_CORRUPT");
-        return first(sql, params);
-      };
-      return db;
-    },
+    open: () => assert.fail("Newer schema must never open read-write"),
     prepare: () => assert.fail("Newer schema must be refused before setting writable pragmas"),
   });
   assert.equal(store.health, "newer");

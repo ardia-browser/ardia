@@ -1,9 +1,13 @@
 package com.ardia.browser.android
 
+import android.content.Intent
+import com.ardia.browser.android.share.PhoneShareActivity
 import com.ardia.browser.android.share.ShareSheetModel
 import com.ardia.browser.android.share.SharedPage
 import com.ardia.browser.android.system.SystemDevice
 import com.ardia.browser.android.system.SystemSnapshot
+import com.ardia.phone.LinkKey
+import com.ardia.phone.PhoneSystemLinks
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -16,6 +20,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 
 @RunWith(RobolectricTestRunner::class)
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -53,6 +59,43 @@ class ShareSheetTest {
         assertTrue(model.sendTargets.isEmpty())
         model.openInArdia()
         assertEquals(listOf("ardia://search?q=best%20tapas%20in%20lisbon"), opened)
+    }
+
+    @Test
+    fun theShareActivitySendsATrustedSearchToArdia() {
+        val words = "best tapas in lisbon"
+        val intent = shareSearch(words)
+        val key = LinkKey.of(RuntimeEnvironment.getApplication())
+        assertTrue(LinkKey.matches(intent.getStringExtra(LinkKey.EXTRA), key))
+        assertEquals(mapOf("kind" to "search", "query" to words, "source" to "extension"), trustedLink(intent, key))
+    }
+
+    @Test
+    fun aLongSharedSearchFitsTheIntakeLimitAfterEncodingAndSigning() {
+        val intent = shareSearch("界".repeat(4_000))
+        val uri = requireNotNull(intent.dataString)
+        assertTrue(uri.toByteArray(Charsets.UTF_8).size < PhoneSystemLinks.LONGEST_LINK)
+        val result = trustedLink(intent, LinkKey.of(RuntimeEnvironment.getApplication()))
+        assertEquals("extension", result?.get("source"))
+        assertEquals("界".repeat(2_048), result?.get("query"))
+    }
+
+    private fun shareSearch(text: String): Intent {
+        val context = RuntimeEnvironment.getApplication()
+        ShareSheetModel(
+            SharedPage.from(text, null), synced, TestScope(),
+            { PhoneShareActivity.openInMain(context, it) }, { _, _ -> true }, {}, {},
+        ).openInArdia()
+        return requireNotNull(shadowOf(context).nextStartedActivity)
+    }
+
+    private fun trustedLink(intent: Intent, key: String?): Map<String, Any?>? {
+        PhoneSystemLinks.trustLinksSignedWith(key)
+        return try {
+            PhoneSystemLinks.link(intent)
+        } finally {
+            PhoneSystemLinks.trustLinksSignedWith(null)
+        }
     }
 
     @Test

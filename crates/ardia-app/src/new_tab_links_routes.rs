@@ -1164,3 +1164,425 @@ fn async_opening_hook_placeholder_propagates_no_window_error() {
         "placeholder dispatch failure must propagate Err(NoWindow), got {res:?}"
     );
 }
+
+const PEEKED: &str = "https://b.example/peeked";
+
+fn peek_tabs(f: &Fixture) -> Vec<TabId> {
+    let state = f.app.store().snapshot();
+    let mut peeks: Vec<TabId> = state
+        .tabs
+        .values()
+        .filter(|tab| tab.live.peek)
+        .map(|tab| tab.id.clone())
+        .collect();
+    peeks.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+    peeks
+}
+
+fn asked_to_open(f: &Fixture, page: EngineTabId, url: &str) -> bool {
+    f.engine.page_calls(page).iter().any(|(kind, _, json)| {
+        kind == "peekOpen"
+            && serde_json::from_str::<Value>(json)
+                .ok()
+                .is_some_and(|asked| asked["url"] == url)
+    })
+}
+
+fn shift_click_peek(f: &Fixture, opener: &TabId) -> EngineTabId {
+    let page = f.app.engine_tab(opener).expect("engine tab");
+    crate::peek_links::note_mouse_up(crate::peek_links::KEY_SHIFT, Instant::now());
+    f.engine
+        .simulate_page_message(
+            page,
+            "peek",
+            &json!({ "url": PEEKED, "key": "shift", "x": 40.0, "y": 60.0, "moved": 0 }).to_string(),
+            "",
+            true,
+        )
+        .expect("peek");
+    assert!(f.until(Duration::from_secs(2), || asked_to_open(f, page, PEEKED)));
+    page
+}
+
+fn handoff_note() -> Value {
+    json!({ "url": PEEKED, "peekHandoff": true })
+}
+
+fn click_note() -> Value {
+    json!({ "url": PEEKED })
+}
+
+fn page_opens(
+    f: &Fixture,
+    opener: &TabId,
+    disposition: &str,
+    note: Value,
+    hello_first: bool,
+) -> EngineTabId {
+    let state = f.app.store().snapshot();
+    let window = state.tab(opener.as_str()).expect("tab").window_id.clone();
+    let engine_window = f.app.engine_window(&window).expect("engine window");
+    let page = f.app.engine_tab(opener).expect("engine tab");
+    f.engine
+        .simulate_page_message(page, "newTabLink", &note.to_string(), "", true)
+        .expect("note");
+    let link = f
+        .engine
+        .simulate_link_tab(engine_window, page, disposition)
+        .expect("link tab");
+    if hello_first {
+        f.pump();
+        f.engine
+            .simulate_page_message(
+                link,
+                "hello",
+                &json!({ "top": true, "url": PEEKED }).to_string(),
+                "",
+                true,
+            )
+            .expect("the new page says hello before it is listed");
+        f.engine
+            .simulate_page_message(
+                link,
+                "hello",
+                &json!({ "top": false, "url": PEEKED }).to_string(),
+                "frame-1",
+                false,
+            )
+            .expect("its frame says hello before it is listed");
+        f.pump();
+    }
+    f.engine.set_page(link, PEEKED, false).expect("page");
+    f.engine.emit(EngineEvent::UrlChanged {
+        tab: link,
+        url: PEEKED.into(),
+    });
+    link
+}
+
+#[test]
+fn the_tab_a_page_opens_for_its_peek_becomes_that_peek_at_once() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let _started = crate::telemetry::test_client::start_isolated(true);
+    let f = Fixture::new("handoff-peek");
+    let opener = page_opener(&f);
+    let _ = link_counts();
+    shift_click_peek(&f, &opener);
+    let link = page_opens(&f, &opener, "foreground_tab", handoff_note(), true);
+    assert!(f.until(Duration::from_secs(2), || peeked(&f, link) == Some(true)));
+    assert_eq!(peek_tabs(&f), vec![f.app.state_tab(link).expect("listed")]);
+    let configs: Vec<String> = f
+        .engine
+        .page_calls(link)
+        .into_iter()
+        .filter(|(kind, _, _)| kind == "peekConfig")
+        .map(|(_, frame, _)| frame)
+        .collect();
+    assert_eq!(
+        configs,
+        vec![String::new(), "frame-1".to_owned()],
+        "the Peek's page and its frame get their peek keys though they said hello before it became the Peek"
+    );
+    let counts = link_counts();
+    assert_eq!(
+        count_of(&counts, "peek_handoffs_opened_by_page"),
+        1,
+        "{counts:?}"
+    );
+    assert_eq!(
+        count_of(&counts, "peek_handoffs_opened_here"),
+        0,
+        "{counts:?}"
+    );
+    assert_eq!(count_of(&counts, "link_tabs_matched"), 1, "{counts:?}");
+    assert_eq!(count_of(&counts, "link_tab_wait_timeouts"), 0, "{counts:?}");
+}
+
+#[test]
+fn a_page_tab_that_lands_after_the_wait_but_before_ardia_opens_the_peek_is_still_that_peek() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let _started = crate::telemetry::test_client::start_isolated(true);
+    let f = Fixture::new("handoff-late");
+    let opener = page_opener(&f);
+    let _ = link_counts();
+    shift_click_peek(&f, &opener);
+    std::thread::sleep(crate::peek_handoff::PAGE_OPENS_WITHIN + Duration::from_millis(100));
+    let link = page_opens(&f, &opener, "foreground_tab", handoff_note(), false);
+    assert!(f.until(Duration::from_secs(2), || peeked(&f, link) == Some(true)));
+    f.pump();
+    assert_eq!(peek_tabs(&f), vec![f.app.state_tab(link).expect("listed")]);
+    let counts = link_counts();
+    assert_eq!(
+        count_of(&counts, "peek_handoffs_opened_by_page"),
+        1,
+        "{counts:?}"
+    );
+    assert_eq!(
+        count_of(&counts, "peek_handoffs_opened_here"),
+        0,
+        "{counts:?}"
+    );
+}
+
+#[test]
+fn a_link_cmd_clicked_after_ardia_opened_a_refused_peek_itself_stays_open() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let _started = crate::telemetry::test_client::start_isolated(true);
+    let f = Fixture::new("handoff-refused");
+    let opener = page_opener(&f);
+    let _ = link_counts();
+    let page = shift_click_peek(&f, &opener);
+    f.engine
+        .simulate_page_message(
+            page,
+            "peekOpenRefused",
+            &json!({ "url": PEEKED }).to_string(),
+            "",
+            true,
+        )
+        .expect("refusal");
+    assert!(f.until(Duration::from_secs(2), || peek_tabs(&f).len() == 1));
+    let peek = peek_tabs(&f);
+    crate::peek_links::note_mouse_up(crate::peek_links::KEY_COMMAND, Instant::now());
+    let link = page_opens(&f, &opener, "background_tab", click_note(), false);
+    assert!(
+        f.until(Duration::from_secs(2), || f.app.state_tab(link).is_some()),
+        "the tab the person asked for is listed, not closed as a duplicate"
+    );
+    assert_eq!(peeked(&f, link), Some(false));
+    assert_eq!(peek_tabs(&f), peek);
+    let counts = link_counts();
+    assert_eq!(
+        count_of(&counts, "peek_handoffs_refused_by_page"),
+        1,
+        "{counts:?}"
+    );
+    assert_eq!(
+        count_of(&counts, "peek_handoffs_opened_here"),
+        1,
+        "{counts:?}"
+    );
+    assert_eq!(
+        count_of(&counts, "peek_handoffs_opened_by_page"),
+        0,
+        "{counts:?}"
+    );
+}
+
+#[test]
+fn a_page_tab_that_lands_after_ardia_opened_the_peek_itself_closes_as_its_duplicate() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let _started = crate::telemetry::test_client::start_isolated(true);
+    let f = Fixture::new("handoff-late-duplicate");
+    let opener = page_opener(&f);
+    let _ = link_counts();
+    shift_click_peek(&f, &opener);
+    assert!(
+        f.until(
+            crate::peek_handoff::PAGE_OPENS_WITHIN + Duration::from_secs(2),
+            || peek_tabs(&f).len() == 1
+        ),
+        "no tab arrived in time, so Ardia opens the Peek itself"
+    );
+    let peek = peek_tabs(&f);
+    let link = page_opens(&f, &opener, "foreground_tab", handoff_note(), false);
+    assert!(
+        f.until(Duration::from_secs(2), || f.engine.tab_info(link).is_err()),
+        "the page's tab for the same Peek closes"
+    );
+    f.pump();
+    assert_eq!(f.app.state_tab(link), None);
+    assert_eq!(peek_tabs(&f), peek);
+    let counts = link_counts();
+    assert_eq!(
+        count_of(&counts, "peek_handoffs_opened_here"),
+        1,
+        "{counts:?}"
+    );
+    assert_eq!(
+        count_of(&counts, "peek_handoffs_late_tabs_closed"),
+        1,
+        "{counts:?}"
+    );
+    assert_eq!(
+        count_of(&counts, "peek_handoffs_opened_by_page"),
+        0,
+        "{counts:?}"
+    );
+}
+
+#[test]
+fn a_link_clicked_into_a_tab_after_ardia_opened_the_peek_itself_stays_open() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let _started = crate::telemetry::test_client::start_isolated(true);
+    let f = Fixture::new("handoff-late-click");
+    let opener = page_opener(&f);
+    let _ = link_counts();
+    shift_click_peek(&f, &opener);
+    assert!(f.until(
+        crate::peek_handoff::PAGE_OPENS_WITHIN + Duration::from_secs(2),
+        || peek_tabs(&f).len() == 1
+    ));
+    let peek = peek_tabs(&f);
+    let link = page_opens(&f, &opener, "foreground_tab", click_note(), false);
+    assert!(
+        f.until(Duration::from_secs(2), || f.app.state_tab(link).is_some()),
+        "a tab the person clicked open is listed, not closed as the Peek's duplicate"
+    );
+    assert_eq!(peeked(&f, link), Some(false));
+    assert_eq!(peek_tabs(&f), peek);
+    let counts = link_counts();
+    assert_eq!(
+        count_of(&counts, "peek_handoffs_late_tabs_closed"),
+        0,
+        "{counts:?}"
+    );
+}
+
+#[test]
+fn a_link_cmd_clicked_while_the_page_opens_its_peek_stays_a_tab_and_the_page_tab_is_the_peek() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let _started = crate::telemetry::test_client::start_isolated(true);
+    let f = Fixture::new("handoff-cmd-click");
+    let opener = page_opener(&f);
+    let _ = link_counts();
+    shift_click_peek(&f, &opener);
+    crate::peek_links::note_mouse_up(crate::peek_links::KEY_COMMAND, Instant::now());
+    let clicked = page_opens(&f, &opener, "background_tab", click_note(), false);
+    assert!(f.until(Duration::from_secs(2), || {
+        f.app.state_tab(clicked).is_some()
+    }));
+    assert_eq!(peeked(&f, clicked), Some(false));
+    assert!(
+        peek_tabs(&f).is_empty(),
+        "the Cmd-clicked tab didn't take the Peek"
+    );
+    let link = page_opens(&f, &opener, "foreground_tab", handoff_note(), false);
+    assert!(f.until(Duration::from_secs(2), || peeked(&f, link) == Some(true)));
+    assert_eq!(peek_tabs(&f), vec![f.app.state_tab(link).expect("listed")]);
+    assert_eq!(peeked(&f, clicked), Some(false));
+    let counts = link_counts();
+    assert_eq!(
+        count_of(&counts, "peek_handoffs_opened_by_page"),
+        1,
+        "{counts:?}"
+    );
+    assert_eq!(
+        count_of(&counts, "peek_handoffs_opened_here"),
+        0,
+        "{counts:?}"
+    );
+}
+
+fn option_shift_click(f: &Fixture, opener: &TabId) -> EngineTabId {
+    let page = f.app.engine_tab(opener).expect("engine tab");
+    crate::peek_links::note_mouse_up(
+        crate::peek_links::KEY_OPTION | crate::peek_links::KEY_SHIFT,
+        Instant::now(),
+    );
+    f.engine
+        .simulate_page_message(
+            page,
+            "peek",
+            &json!({ "url": PEEKED, "key": "altShift", "x": 40.0, "y": 60.0, "moved": 0 })
+                .to_string(),
+            "",
+            true,
+        )
+        .expect("split click");
+    assert!(f.until(Duration::from_secs(2), || asked_to_open(f, page, PEEKED)));
+    page
+}
+
+#[test]
+fn the_tab_a_page_opens_for_an_option_shift_click_joins_a_split_and_takes_focus() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let _started = crate::telemetry::test_client::start_isolated(true);
+    let f = Fixture::new("handoff-split");
+    let main = f.window_of(WindowKind::Main);
+    let opener = page_opener(&f);
+    let _ = link_counts();
+    option_shift_click(&f, &opener);
+    let link = page_opens(&f, &opener, "foreground_tab", handoff_note(), true);
+    assert!(f.until(Duration::from_secs(2), || f.app.state_tab(link).is_some()));
+    let pane = f.app.state_tab(link).expect("listed");
+    let configs: Vec<String> = f
+        .engine
+        .page_calls(link)
+        .into_iter()
+        .filter(|(kind, _, _)| kind == "peekConfig")
+        .map(|(_, frame, _)| frame)
+        .collect();
+    assert_eq!(
+        configs,
+        vec![String::new(), "frame-1".to_owned()],
+        "the pane's page and its frame get their peek keys though they said hello before it was listed"
+    );
+    let state = f.app.store().snapshot();
+    let split = state
+        .split_of(pane.as_str())
+        .expect("the page's tab opens in a split");
+    assert_eq!(split.tab_ids(), vec![opener, pane.clone()]);
+    assert_eq!(f.active_in(&main), pane, "the new pane takes focus");
+    assert!(peek_tabs(&f).is_empty());
+    let counts = link_counts();
+    assert_eq!(
+        count_of(&counts, "split_handoffs_opened_by_page"),
+        1,
+        "{counts:?}"
+    );
+    assert_eq!(
+        count_of(&counts, "peek_handoffs_opened_here"),
+        0,
+        "{counts:?}"
+    );
+}
+
+#[test]
+fn a_page_tab_that_lands_after_ardia_opened_the_split_pane_itself_closes_as_its_duplicate() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let _started = crate::telemetry::test_client::start_isolated(true);
+    let f = Fixture::new("handoff-split-late");
+    let opener = page_opener(&f);
+    let _ = link_counts();
+    option_shift_click(&f, &opener);
+    let in_split = |f: &Fixture| {
+        f.app
+            .store()
+            .snapshot()
+            .split_of(opener.as_str())
+            .map(|split| split.tab_ids())
+    };
+    assert!(
+        f.until(
+            crate::peek_handoff::PAGE_OPENS_WITHIN + Duration::from_secs(2),
+            || in_split(&f).is_some()
+        ),
+        "no tab arrived in time, so Ardia opens the split pane itself"
+    );
+    let panes = in_split(&f);
+    let link = page_opens(&f, &opener, "foreground_tab", handoff_note(), false);
+    assert!(
+        f.until(Duration::from_secs(2), || f.engine.tab_info(link).is_err()),
+        "the page's tab for the same split pane closes"
+    );
+    f.pump();
+    assert_eq!(f.app.state_tab(link), None);
+    assert_eq!(in_split(&f), panes);
+    let counts = link_counts();
+    assert_eq!(
+        count_of(&counts, "peek_handoffs_opened_here"),
+        1,
+        "{counts:?}"
+    );
+    assert_eq!(
+        count_of(&counts, "peek_handoffs_late_tabs_closed"),
+        1,
+        "{counts:?}"
+    );
+    assert_eq!(
+        count_of(&counts, "split_handoffs_opened_by_page"),
+        0,
+        "{counts:?}"
+    );
+}

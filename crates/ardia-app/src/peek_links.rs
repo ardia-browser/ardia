@@ -14,6 +14,35 @@ pub const GESTURE_LIFETIME: Duration = Duration::from_secs(10);
 pub const MAX_PEEK_URL: usize = 8192;
 pub const ENGINE_LINK_TOPIC: &str = "tab.openWindow";
 
+pub const MAX_WAITING_HELLOS: usize = 64;
+
+#[derive(Debug, Default)]
+pub struct WaitingHellos(std::collections::VecDeque<(EngineTabId, Option<String>)>);
+
+impl WaitingHellos {
+    pub fn note(&mut self, tab: EngineTabId, frame: Option<String>) {
+        if self.0.iter().any(|(t, f)| *t == tab && *f == frame) {
+            return;
+        }
+        if self.0.len() >= MAX_WAITING_HELLOS {
+            self.0.pop_front();
+        }
+        self.0.push_back((tab, frame));
+    }
+
+    pub fn take(&mut self, tab: EngineTabId) -> Vec<Option<String>> {
+        let mut frames = Vec::new();
+        self.0.retain(|(t, frame)| {
+            let waiting = *t == tab;
+            if waiting {
+                frames.push(frame.clone());
+            }
+            !waiting
+        });
+        frames
+    }
+}
+
 pub const KEY_SHIFT: u8 = 1;
 pub const KEY_OPTION: u8 = 1 << 1;
 pub const KEY_COMMAND: u8 = 1 << 2;
@@ -327,6 +356,33 @@ pub fn watch_mouse() {
 }
 
 impl AppCoordinator {
+    fn send_peek_config(&self, engine_tab: EngineTabId, tab: &TabId, frame: Option<&str>) {
+        let Some(engine) = self.engine() else {
+            return;
+        };
+        let config = peek_config(&self.store.snapshot(), tab);
+        let sent = match frame {
+            None => engine.call_page(engine_tab, "peekConfig", &config),
+            Some(frame) => engine.call_frame(engine_tab, frame, "peekConfig", &config),
+        };
+        match sent {
+            Ok(()) => log::debug!("peek config sent to frame {frame:?}"),
+            Err(problem) => log::debug!("peek config didn't reach the page: {problem}"),
+        }
+    }
+
+    pub(crate) fn answer_waiting_hellos(&self, engine_tab: EngineTabId, tab: &TabId) {
+        let frames = self.bridge.lock().waiting_hellos.take(engine_tab);
+        for frame in frames {
+            ardia_telemetry::counts::count("peek_configs_sent_after_listing");
+            self.send_peek_config(engine_tab, tab, frame.as_deref());
+        }
+    }
+
+    pub(crate) fn forget_waiting_hellos(&self, engine_tab: EngineTabId) {
+        self.bridge.lock().waiting_hellos.take(engine_tab);
+    }
+
     pub fn peek_page_message(&self, engine_tab: EngineTabId, message: &PageMessage) -> bool {
         if let Ok(mut holds) = crate::pointer_hold::HOLDS.lock()
             && holds.note(engine_tab, message)
@@ -336,23 +392,19 @@ impl AppCoordinator {
         match message.kind.as_str() {
             "hello" | "peekHello" => {
                 watch_mouse();
-                let state = self.store.snapshot();
-                if let (Some(tab), Some(engine)) = (self.state_tab(engine_tab), self.engine()) {
-                    let config = peek_config(&state, &tab);
-                    let sent = if message.main_frame {
-                        engine.call_page(engine_tab, "peekConfig", &config)
-                    } else {
-                        engine.call_frame(engine_tab, &message.frame_id, "peekConfig", &config)
-                    };
-                    match sent {
-                        Ok(()) => log::debug!("peek config sent to frame {:?}", message.frame_id),
-                        Err(problem) => log::debug!("peek config didn't reach the page: {problem}"),
-                    }
+                let frame = (!message.main_frame).then(|| message.frame_id.clone());
+                match self.state_tab(engine_tab) {
+                    Some(tab) => self.send_peek_config(engine_tab, &tab, frame.as_deref()),
+                    None => self.bridge.lock().waiting_hellos.note(engine_tab, frame),
                 }
                 message.kind == "peekHello"
             }
             "peek" => {
                 self.peek_link(engine_tab, message);
+                true
+            }
+            "peekOpenRefused" => {
+                self.page_refused_peek_open(engine_tab, message);
                 true
             }
             "peekTrace" => {
@@ -389,7 +441,14 @@ impl AppCoordinator {
         if data.get("key").and_then(Value::as_str) != Some("site") {
             MOUSE.with(|held| held.used = held.seq);
         }
-        self.open_link(tab, action, url, click_px(&data, message.main_frame));
+        let reported_by_top_page = message.main_frame.then_some(engine_tab);
+        self.open_link(
+            tab,
+            action,
+            url,
+            click_px(&data, message.main_frame),
+            reported_by_top_page,
+        );
     }
 
     pub(crate) fn apply_link_keys(&self, state: &BrowserState, engine: &Arc<dyn BrowserEngine>) {
@@ -424,7 +483,7 @@ impl AppCoordinator {
             EngineLinkOpen::Link(LinkAction::Split) if !self.in_front(&tab) => {
                 log::debug!("{tab} isn't in front any more, so its split link is dropped");
             }
-            EngineLinkOpen::Link(action) => self.open_link(tab, action, url, None),
+            EngineLinkOpen::Link(action) => self.open_link(tab, action, url, None, None),
             EngineLinkOpen::Window => self.open_link_window(&tab, url),
             EngineLinkOpen::Background => self.open_link_background(&tab, url),
         }
@@ -495,7 +554,14 @@ impl AppCoordinator {
         }
     }
 
-    fn open_link(&self, tab: TabId, action: LinkAction, url: String, click_px: Option<[f32; 2]>) {
+    fn open_link(
+        &self,
+        tab: TabId,
+        action: LinkAction,
+        url: String,
+        click_px: Option<[f32; 2]>,
+        reported_by_top_page: Option<EngineTabId>,
+    ) {
         let state = self.store.snapshot();
         let Some(listed) = state.tab(tab.as_str()) else {
             return;
@@ -507,6 +573,12 @@ impl AppCoordinator {
         let in_peek = listed.live.peek;
         match action {
             LinkAction::Split => {
+                if let Some(engine_tab) = reported_by_top_page.filter(|_| !little) {
+                    let handoff =
+                        crate::peek_handoff::PeekHandoff::split(window, url, Instant::now());
+                    self.hand_peek_to_page(engine_tab, tab, handoff);
+                    return;
+                }
                 if let Err(problem) = self.dispatch_action(Action::OpenSplitPane {
                     window,
                     side: SplitSide::Right,
@@ -519,6 +591,16 @@ impl AppCoordinator {
                 ardia_ui::UiHost::navigate(self, window, tab, url);
             }
             LinkAction::Peek => {
+                if let Some(engine_tab) = reported_by_top_page {
+                    let handoff = crate::peek_handoff::PeekHandoff::new(
+                        window,
+                        url,
+                        click_px,
+                        Instant::now(),
+                    );
+                    self.hand_peek_to_page(engine_tab, tab, handoff);
+                    return;
+                }
                 let action = match click_px {
                     Some(click_px) => Action::OpenPeekAt {
                         window,
@@ -543,6 +625,38 @@ impl AppCoordinator {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn engine_tab(raw: u64) -> EngineTabId {
+        EngineTabId::from_raw(raw).expect("a non-zero id")
+    }
+
+    #[test]
+    fn hellos_from_a_tab_not_yet_listed_wait_once_per_frame_and_only_for_their_tab() {
+        let mine = engine_tab(7);
+        let other = engine_tab(8);
+        let mut waiting = WaitingHellos::default();
+        waiting.note(mine, None);
+        waiting.note(mine, Some("frame-1".to_owned()));
+        waiting.note(mine, None);
+        waiting.note(other, None);
+        assert_eq!(waiting.take(mine), vec![None, Some("frame-1".to_owned())]);
+        assert!(waiting.take(mine).is_empty());
+        assert_eq!(waiting.take(other), vec![None]);
+    }
+
+    #[test]
+    fn waiting_hellos_keep_only_the_newest_when_full() {
+        let mut waiting = WaitingHellos::default();
+        for raw in 1..=MAX_WAITING_HELLOS as u64 + 1 {
+            waiting.note(engine_tab(raw), None);
+        }
+        assert!(waiting.take(engine_tab(1)).is_empty());
+        assert_eq!(waiting.take(engine_tab(2)), vec![None]);
+        assert_eq!(
+            waiting.take(engine_tab(MAX_WAITING_HELLOS as u64 + 1)),
+            vec![None]
+        );
+    }
 
     #[test]
     fn a_click_noted_in_one_test_scope_is_not_spent_by_another() {

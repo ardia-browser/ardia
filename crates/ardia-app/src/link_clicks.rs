@@ -57,10 +57,43 @@ fn gap(a: Instant, b: Instant) -> Duration {
     if a > b { a - b } else { b - a }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoteFrom {
+    Click,
+    PeekHandoff,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Noted {
+    pub url: String,
+    pub from: NoteFrom,
+}
+
+pub fn note_from(data: &Value, main_frame: bool) -> NoteFrom {
+    let handoff = main_frame
+        && data.get("peekHandoff").and_then(Value::as_bool) == Some(true)
+        && data.get("blankWindow").is_none();
+    if handoff {
+        NoteFrom::PeekHandoff
+    } else {
+        NoteFrom::Click
+    }
+}
+
 #[derive(Clone, Debug)]
 struct Note {
     url: String,
     at: Instant,
+    from: NoteFrom,
+}
+
+impl Note {
+    fn noted(self) -> Noted {
+        Noted {
+            url: self.url,
+            from: self.from,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -91,7 +124,11 @@ impl BlankWindowPairing {
 
     pub fn noted(&mut self, url: String, now: Instant) {
         self.expire(now);
-        self.notes.push_back(Note { url, at: now });
+        self.notes.push_back(Note {
+            url,
+            at: now,
+            from: NoteFrom::Click,
+        });
         while self.notes.len() > BLANK_NOTES_KEPT {
             self.notes.pop_front();
         }
@@ -176,10 +213,21 @@ impl LinkNotes {
         if blank_window {
             return self.blank.noted(url.to_owned(), now);
         }
+        self.keep(url, NoteFrom::Click, now);
+    }
+
+    pub fn note_peek_handoff(&mut self, url: &str, now: Instant) {
+        if is_web_address(url) {
+            self.keep(url, NoteFrom::PeekHandoff, now);
+        }
+    }
+
+    fn keep(&mut self, url: &str, from: NoteFrom, now: Instant) {
         self.drop_stale(now);
         self.notes.push_back(Note {
             url: url.to_owned(),
             at: now,
+            from,
         });
         while self.notes.len() > NOTES_KEPT {
             self.notes.pop_front();
@@ -194,25 +242,30 @@ impl LinkNotes {
         self.blank.forget(tab);
     }
 
-    pub fn take_for(&mut self, urls: &[&str], now: Instant) -> Option<String> {
+    pub fn take_for(&mut self, urls: &[&str], now: Instant) -> Option<Noted> {
         self.drop_stale(now);
+        let for_tab = |n: &Note| urls.contains(&n.url.as_str());
         let found = self
             .notes
             .iter()
-            .position(|n| urls.contains(&n.url.as_str()))?;
-        self.notes.remove(found).map(|n| n.url)
+            .position(|n| n.from == NoteFrom::PeekHandoff && for_tab(n))
+            .or_else(|| self.notes.iter().position(for_tab))?;
+        self.notes.remove(found).map(Note::noted)
     }
 
-    pub fn take_hidden(&mut self, tab: EngineTabId, now: Instant) -> Option<String> {
+    pub fn take_hidden(&mut self, tab: EngineTabId, now: Instant) -> Option<Noted> {
         if let Some(url) = self.blank.take(tab, now) {
-            return Some(url);
+            return Some(Noted {
+                url,
+                from: NoteFrom::Click,
+            });
         }
         self.drop_stale(now);
         let newest = self.notes.back()?;
         if now.saturating_duration_since(newest.at) > HIDDEN_NOTE_LIFETIME {
             return None;
         }
-        self.notes.pop_back().map(|n| n.url)
+        self.notes.pop_back().map(Note::noted)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -270,12 +323,12 @@ impl AppCoordinator {
             .get("blankWindow")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        self.bridge
-            .lock()
-            .link_notes
-            .entry(engine_tab)
-            .or_default()
-            .note(url, blank_window, Instant::now());
+        let mut bridge = self.bridge.lock();
+        let notes = bridge.link_notes.entry(engine_tab).or_default();
+        match note_from(&data, message.main_frame) {
+            NoteFrom::PeekHandoff => notes.note_peek_handoff(url, Instant::now()),
+            NoteFrom::Click => notes.note(url, blank_window, Instant::now()),
+        }
     }
 
     pub(crate) fn shelve_blocked_link_peek(&self, event: &ardia_engine::EngineEvent) {
@@ -351,14 +404,11 @@ impl AppCoordinator {
     }
 
     pub(crate) fn opened_by_click(&self, tab: EngineTabId, disposition: &str) -> bool {
-        !waits_for_click(disposition)
-            || self
-                .bridge
-                .lock()
-                .link_clicks
-                .get(&tab)
-                .copied()
-                .unwrap_or(false)
+        !waits_for_click(disposition) || self.link_noted_by(tab).is_some()
+    }
+
+    pub(crate) fn link_noted_by(&self, tab: EngineTabId) -> Option<NoteFrom> {
+        self.bridge.lock().link_clicks.get(&tab).copied().flatten()
     }
 
     fn link_tab_open(&self, tab: EngineTabId) -> Option<String> {
@@ -436,7 +486,7 @@ impl AppCoordinator {
                 return then(self);
             }
         };
-        self.finish_link_click(tab, opener, clicked, wait, tries);
+        self.finish_link_click(tab, opener, clicked.map(|noted| noted.from), wait, tries);
         then(self);
     }
 
@@ -444,7 +494,7 @@ impl AppCoordinator {
         &self,
         tab: EngineTabId,
         opener: EngineTabId,
-        clicked: Option<String>,
+        clicked: Option<NoteFrom>,
         wait: LinkWait,
         tries: u32,
     ) {
@@ -456,7 +506,7 @@ impl AppCoordinator {
             {
                 notes.forget_blank(tab);
             }
-            bridge.link_clicks.insert(tab, clicked.is_some());
+            bridge.link_clicks.insert(tab, clicked);
         }
         log::debug!("{tab} from {opener}: link wait {wait:?} after {tries} tries");
         ardia_telemetry::counts::count(wait.field());
@@ -486,18 +536,103 @@ mod tests {
     }
 
     #[test]
+    fn only_the_top_page_marking_peek_handoff_true_notes_the_peek_handoff() {
+        let url = "https://a.example/";
+        let marked = serde_json::json!({ "url": url, "peekHandoff": true });
+        assert_eq!(note_from(&marked, true), NoteFrom::PeekHandoff);
+        assert_eq!(note_from(&marked, false), NoteFrom::Click);
+        assert_eq!(
+            note_from(
+                &serde_json::json!({ "url": url, "peekHandoff": true, "blankWindow": true }),
+                true
+            ),
+            NoteFrom::Click
+        );
+        assert_eq!(
+            note_from(&serde_json::json!({ "url": url }), true),
+            NoteFrom::Click
+        );
+        for value in crate::control_ops::tests::shared_hostile_values() {
+            let expected = if value == Value::Bool(true) {
+                NoteFrom::PeekHandoff
+            } else {
+                NoteFrom::Click
+            };
+            assert_eq!(
+                note_from(
+                    &serde_json::json!({ "url": url, "peekHandoff": value }),
+                    true
+                ),
+                expected,
+                "{value}"
+            );
+            assert_eq!(note_from(&value, true), NoteFrom::Click, "{value}");
+        }
+    }
+
+    #[test]
+    fn a_handoff_note_matches_its_tab_once_and_says_so() {
+        let now = Instant::now();
+        let mut notes = LinkNotes::default();
+        notes.note_peek_handoff("https://a.example/", now);
+        notes.note_peek_handoff("javascript:void(0)", now);
+        notes.note("https://a.example/", false, now);
+        assert_eq!(
+            notes.take_for(&["https://a.example/"], now),
+            Some(Noted {
+                url: "https://a.example/".to_owned(),
+                from: NoteFrom::PeekHandoff,
+            })
+        );
+        assert_eq!(
+            notes.take_for(&["https://a.example/"], now),
+            Some(Noted {
+                url: "https://a.example/".to_owned(),
+                from: NoteFrom::Click,
+            })
+        );
+        assert!(notes.is_empty());
+    }
+
+    #[test]
+    fn a_handoff_note_goes_first_to_a_tab_with_its_address_over_an_older_click_note() {
+        let now = Instant::now();
+        let mut notes = LinkNotes::default();
+        notes.note("https://a.example/", false, now);
+        notes.note_peek_handoff("https://a.example/", now);
+        assert_eq!(
+            notes
+                .take_for(&["https://a.example/"], now)
+                .map(|noted| noted.from),
+            Some(NoteFrom::PeekHandoff)
+        );
+        assert_eq!(
+            notes
+                .take_for(&["https://a.example/"], now)
+                .map(|noted| noted.from),
+            Some(NoteFrom::Click)
+        );
+    }
+
+    #[test]
     fn a_note_matches_the_tab_with_its_address_once() {
         let now = Instant::now();
         let mut notes = LinkNotes::default();
         notes.note("https://a.example/", false, now);
         notes.note("https://b.example/", false, now);
         assert_eq!(
-            notes.take_for(&["", "https://b.example/"], now).as_deref(),
+            notes
+                .take_for(&["", "https://b.example/"], now)
+                .map(|noted| noted.url)
+                .as_deref(),
             Some("https://b.example/")
         );
         assert_eq!(notes.take_for(&["https://b.example/"], now), None);
         assert_eq!(
-            notes.take_for(&["https://a.example/"], now).as_deref(),
+            notes
+                .take_for(&["https://a.example/"], now)
+                .map(|noted| noted.url)
+                .as_deref(),
             Some("https://a.example/")
         );
     }
@@ -529,7 +664,10 @@ mod tests {
         );
         notes.note("https://b.example/", false, then);
         assert_eq!(
-            notes.take_hidden(tab(9), then).as_deref(),
+            notes
+                .take_hidden(tab(9), then)
+                .map(|noted| noted.url)
+                .as_deref(),
             Some("https://b.example/")
         );
     }
@@ -547,7 +685,10 @@ mod tests {
         let later = then + Duration::from_millis(200);
         assert_eq!(notes.take_for(&["https://late.example/"], later), None);
         assert_eq!(
-            notes.take_hidden(tab(1), later).as_deref(),
+            notes
+                .take_hidden(tab(1), later)
+                .map(|noted| noted.url)
+                .as_deref(),
             Some("https://late.example/")
         );
         assert!(notes.is_empty());
@@ -564,6 +705,7 @@ mod tests {
         assert_eq!(
             notes
                 .take_hidden(tab(2), then + Duration::from_millis(300))
+                .map(|noted| noted.url)
                 .as_deref(),
             Some("https://x.example/")
         );

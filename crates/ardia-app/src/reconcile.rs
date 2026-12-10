@@ -2816,6 +2816,7 @@ impl AppCoordinator {
             }
         }
         self.replay_asks_held_for(engine_tab);
+        self.answer_waiting_hellos(engine_tab, tab);
         self.note_tab_had_page(tab);
         self.dispatch_quietly(Action::UpdatePage {
             tab: tab.clone(),

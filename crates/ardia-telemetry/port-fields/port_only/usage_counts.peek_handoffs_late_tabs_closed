@@ -1,0 +1,1 @@
+Tabs a page opened for a Peek or a split pane that landed after Ardia had already opened it itself, closed as duplicates; only a tab matched to the page's own handoff note is closed, and this should stay near zero

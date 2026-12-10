@@ -2023,6 +2023,12 @@ impl AppCoordinator {
                     return;
                 }
                 let by_page = opener.is_some();
+                let handed_split = self.take_split_handoff(tab);
+                let disposition = if handed_split {
+                    "split_view"
+                } else {
+                    disposition
+                };
                 match self.list_engine_tab(
                     &state_window,
                     LinkSpace { profile, container },
@@ -2031,7 +2037,12 @@ impl AppCoordinator {
                     None,
                     by_page,
                 ) {
-                    Some(created) => created,
+                    Some(created) => {
+                        if handed_split {
+                            self.focus_handed_split(&created);
+                        }
+                        created
+                    }
                     None => {
                         log::warn!("{tab} couldn't be listed in {state_window}");
                         return;
@@ -2160,6 +2171,7 @@ impl AppCoordinator {
                 self.forget_link_notes(*tab);
                 self.forget_stray_rewrite(*tab);
                 self.forget_unbound_commits(*tab);
+                self.forget_waiting_hellos(*tab);
                 return;
             }
             _ => return,
@@ -2378,6 +2390,22 @@ impl AppCoordinator {
         Some(created)
     }
 
+    fn take_split_handoff(&self, tab: EngineTabId) -> bool {
+        self.bridge.lock().split_handoffs.remove(&tab)
+    }
+
+    fn focus_handed_split(&self, created: &TabId) {
+        if self.store.snapshot().split_of(created.as_str()).is_none() {
+            return;
+        }
+        ardia_telemetry::counts::count("split_handoffs_opened_by_page");
+        if let Err(problem) = self.store.dispatch(Action::ActivateTab {
+            tab: created.clone(),
+        }) {
+            log::debug!("{created} couldn't take focus in its split: {problem}");
+        }
+    }
+
     fn split_link_tab_beside(&self, tab: &TabId, page: &TabId) {
         let joined = self.store.dispatch(Action::SplitLinkTab {
             tab: tab.clone(),
@@ -2474,6 +2502,12 @@ impl AppCoordinator {
         if !opener_is_current && profile.is_some() {
             ardia_telemetry::counts::count("page_tabs_kept_in_their_space");
         }
+        let handed_split = self.take_split_handoff(tab);
+        let disposition = if handed_split {
+            "split_view"
+        } else {
+            disposition
+        };
         let Some(created) = self.list_engine_tab(
             window,
             LinkSpace { profile, container },
@@ -2485,6 +2519,9 @@ impl AppCoordinator {
             log::warn!("{tab} couldn't be listed in {window}");
             return;
         };
+        if handed_split {
+            self.focus_handed_split(&created);
+        }
         if let Some(target) = &rewrite
             && let Some(engine) = self.engine()
         {

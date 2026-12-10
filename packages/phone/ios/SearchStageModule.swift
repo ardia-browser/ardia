@@ -252,9 +252,7 @@ final class SearchStageView: ExpoView {
   }
 
   private var trayAlpha: CGFloat {
-    if !isStarted || isDeparting || morph?.isShown == true { return 0 }
-    if isUp { return 1 }
-    return !reduceMotion && !isCommandBar && (emergence != nil || travelling || isClosing) ? 1 : 0
+    stageTrayAlpha(isStarted: isStarted, isDeparting: isDeparting, morphShown: morph?.isShown == true, isUp: isUp, reduceMotion: reduceMotion, isCommandBar: isCommandBar, hasEmergence: emergence != nil, travelling: travelling, isClosing: isClosing)
   }
 
   var hasSettled: Bool {
@@ -303,7 +301,7 @@ final class SearchStageView: ExpoView {
       } else if !travelling, resumed == nil, let anchor, !reduceMotion, !keyboardUp, !isCommandBar {
         startLead(from: convert(anchor.frame, from: nil), radius: corners.anchor(height: anchor.frame.height), tint: nil, rest: face?.makeView(), words: nil)
       }
-      hideAnchor()
+      if anchor != nil || early { hideAnchor() }
       showBackdrop(true)
     }
     if PhoneTestBuild.isOn { NSLog("PAGELAB time stage present %.0f", Date().timeIntervalSince1970 * 1000) }

@@ -17,13 +17,35 @@ export const SEARCH_PANEL_FACE_ID = "searchStagePanelFace";
 
 export type StageExit = "morph" | "depart" | "drop";
 
-type StageBar = { onScreen: boolean; presented: boolean; morphs: boolean; landed: boolean; pills: number; from: SearchFrom };
+export type StageBarPills = Record<SearchFrom, number>;
 
-export const useStageBar = create<StageBar>()(() => ({ onScreen: false, presented: false, morphs: false, landed: false, pills: 0, from: "address" }));
+const emptyPills = (): StageBarPills => ({ address: 0, plus: 0, startPlus: 0, deckPlus: 0 });
 
-export function reportBarPill(): () => void {
-  useStageBar.setState((state) => ({ pills: state.pills + 1 }));
-  return () => useStageBar.setState((state) => ({ pills: Math.max(state.pills - 1, 0) }));
+type StageBar = { onScreen: boolean; presented: boolean; morphs: boolean; landed: boolean; pills: StageBarPills; from: SearchFrom };
+
+export const useStageBar = create<StageBar>()(() => ({ onScreen: false, presented: false, morphs: false, landed: false, pills: emptyPills(), from: "address" }));
+
+export const stageSourceHasPill = (pills: StageBarPills, from: SearchFrom): boolean => (pills[from] ?? 0) > 0;
+
+export const hasStageBarPill = (from: SearchFrom): boolean => stageSourceHasPill(useStageBar.getState().pills, from);
+
+export function reportBarPill(...sources: SearchFrom[]): () => void {
+  const reported: SearchFrom[] = sources.length > 0 ? sources : ["address", "plus"];
+  let released = false;
+  useStageBar.setState((state) => {
+    const next = { ...state.pills };
+    for (const source of reported) next[source] += 1;
+    return { pills: next };
+  });
+  return () => {
+    if (released) return;
+    released = true;
+    useStageBar.setState((state) => {
+      const next = { ...state.pills };
+      for (const source of reported) next[source] = Math.max(next[source] - 1, 0);
+      return { pills: next };
+    });
+  };
 }
 
 const STAGE_ANCHOR_IDS: Record<SearchFrom, { anchor: string; face: string }> = {

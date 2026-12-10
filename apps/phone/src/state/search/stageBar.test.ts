@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { barUsesSystemGlass } from "../../components/browsing/barGlassRules.ts";
-import { BACKDROP_TAP_SLOP, backdropTapCloses, barCentreShown, DECK_PLUS_MORPH_IDS, reportBarPill, SEARCH_ANCHOR_ID, SEARCH_DECK_PLUS_ANCHOR_ID, SEARCH_DECK_PLUS_FACE_ID, SEARCH_FACE_ID, SEARCH_PLUS_ANCHOR_ID, SEARCH_PLUS_FACE_ID, SEARCH_START_PLUS_ANCHOR_ID, SEARCH_START_PLUS_FACE_ID, stageAnchorIds, stageExit, stageLeadMaterial, stageOpened, stagePanelSystemGlass, stagePresented, stageSettled, START_PLUS_MORPH_IDS, useStageBar } from "./stageBar.ts";
+import { BACKDROP_TAP_SLOP, backdropTapCloses, barCentreShown, DECK_PLUS_MORPH_IDS, hasStageBarPill, reportBarPill, SEARCH_ANCHOR_ID, SEARCH_DECK_PLUS_ANCHOR_ID, SEARCH_DECK_PLUS_FACE_ID, SEARCH_FACE_ID, SEARCH_PLUS_ANCHOR_ID, SEARCH_PLUS_FACE_ID, SEARCH_START_PLUS_ANCHOR_ID, SEARCH_START_PLUS_FACE_ID, stageAnchorIds, stageExit, stageLeadMaterial, stageOpened, stagePanelSystemGlass, stagePresented, stageSettled, stageSourceHasPill, START_PLUS_MORPH_IDS, useStageBar } from "./stageBar.ts";
 
 test("a tap on the backdrop closes search, and a drag past the slop does not", () => {
   assert.equal(backdropTapCloses(0), true);
@@ -68,10 +68,15 @@ test("the travelling shape is glass only when the docked field draws system glas
   assert.equal(stageLeadMaterial(false, stagePanelSystemGlass(false, true, android), "frost"), "frost");
 });
 
-test("stage bar state tracks pills and anchor transitions cleanly across deck and start opens", () => {
-  useStageBar.setState({ onScreen: false, presented: false, morphs: false, landed: false, pills: 0, from: "address" });
-  const releaseDeck = reportBarPill();
-  assert.equal(useStageBar.getState().pills, 1);
+test("stage bar state scopes reported pills per source across deck, start and page bars", () => {
+  useStageBar.setState({ onScreen: false, presented: false, morphs: false, landed: false, pills: { address: 0, plus: 0, startPlus: 0, deckPlus: 0 }, from: "address" });
+  const releaseDeck = reportBarPill("deckPlus");
+  assert.equal(useStageBar.getState().pills.deckPlus, 1);
+  assert.equal(hasStageBarPill("deckPlus"), true);
+  assert.equal(hasStageBarPill("address"), false);
+  assert.equal(hasStageBarPill("plus"), false);
+  assert.equal(hasStageBarPill("startPlus"), false);
+
   stageOpened("deckPlus");
   assert.equal(useStageBar.getState().from, "deckPlus");
   assert.equal(useStageBar.getState().onScreen, true);
@@ -83,11 +88,27 @@ test("stage bar state tracks pills and anchor transitions cleanly across deck an
   assert.equal(useStageBar.getState().presented, false);
   assert.equal(useStageBar.getState().landed, true);
 
+  const releaseStart = reportBarPill("startPlus");
+  assert.equal(stageSourceHasPill(useStageBar.getState().pills, "startPlus"), true);
+  assert.equal(stageSourceHasPill(useStageBar.getState().pills, "address"), false);
   stageOpened("startPlus");
   assert.equal(useStageBar.getState().from, "startPlus");
   assert.equal(useStageBar.getState().landed, false);
+
+  const releasePage = reportBarPill("address", "plus");
+  assert.equal(hasStageBarPill("address"), true);
+  assert.equal(hasStageBarPill("plus"), true);
+  releasePage();
+  assert.equal(hasStageBarPill("address"), false);
+  assert.equal(hasStageBarPill("plus"), false);
+
+  const releaseDeckOther = reportBarPill("deckPlus");
   releaseDeck();
   releaseDeck();
-  assert.equal(useStageBar.getState().pills, 0);
+  assert.equal(useStageBar.getState().pills.deckPlus, 1);
+  releaseDeckOther();
+  assert.equal(useStageBar.getState().pills.deckPlus, 0);
+  releaseStart();
+  assert.equal(useStageBar.getState().pills.startPlus, 0);
   stageSettled(false);
 });

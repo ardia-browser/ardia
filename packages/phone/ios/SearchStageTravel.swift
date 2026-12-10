@@ -231,12 +231,41 @@ extension SearchStageView {
   }
 
   func settleForReduceMotion() {
-    if travelling, isShown, !isClosing {
-      land()
-    } else if ledEarly, !isShown {
+    let handsOffWords = travelReveal.handsOffWordsOnLanding && lead?.hasActiveWords == true
+    switch StageReduceMotionSettle.action(
+      travelling: travelling,
+      ledEarly: ledEarly,
+      isShown: isShown,
+      isClosing: isClosing,
+      isStarted: isStarted,
+      hasLanded: hasLanded,
+      hasRevealed: hasRevealed,
+      handsOffWords: handsOffWords
+    ) {
+    case .none:
+      break
+    case .cancelEarlyLead:
       endTravel()
       showAnchor()
       backdrop.clear()
+    case .settleTravel(let setLanded, let revealContents, let snapFieldReveal, let releaseWordsSelection):
+      if releaseWordsSelection {
+        stageField?.showStart()
+        stageField?.releaseSelection()
+      }
+      endTravel()
+      if setLanded { hasLanded = true }
+      if revealContents {
+        revealsContents = true
+        revealIfReady()
+      }
+      if snapFieldReveal, let id = revealNativeId, let reveal = Self.find(nativeId: id, in: self) {
+        UIView.performWithoutAnimation {
+          reveal.layer.removeAllAnimations()
+          reveal.layer.opacity = 1
+        }
+      }
+      place()
     }
   }
 

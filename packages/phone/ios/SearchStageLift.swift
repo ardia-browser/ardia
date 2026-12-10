@@ -150,3 +150,48 @@ struct StageTravelReveal: Equatable {
     return true
   }
 }
+
+func stageTrayAlpha(isStarted: Bool, isDeparting: Bool, morphShown: Bool, isUp: Bool, reduceMotion: Bool, isCommandBar: Bool, hasEmergence: Bool, travelling: Bool, isClosing: Bool) -> CGFloat {
+  if !isStarted || isDeparting || morphShown { return 0 }
+  if isUp { return 1 }
+  return !reduceMotion && !isCommandBar && (hasEmergence || travelling || isClosing) ? 1 : 0
+}
+
+struct StageReduceMotionSettle: Equatable {
+  enum Action: Equatable {
+    case none
+    case cancelEarlyLead
+    case settleTravel(setLanded: Bool, revealContents: Bool, snapFieldReveal: Bool, releaseWordsSelection: Bool)
+  }
+
+  static func action(
+    travelling: Bool,
+    ledEarly: Bool,
+    isShown: Bool,
+    isClosing: Bool,
+    isStarted: Bool,
+    hasLanded: Bool,
+    hasRevealed: Bool,
+    handsOffWords: Bool
+  ) -> Action {
+    if travelling, isShown, !isClosing {
+      return .settleTravel(
+        setLanded: isStarted && !hasLanded,
+        revealContents: isStarted,
+        snapFieldReveal: isStarted && hasRevealed && handsOffWords,
+        releaseWordsSelection: handsOffWords
+      )
+    }
+    if ledEarly, !isShown {
+      return .cancelEarlyLead
+    }
+    return .none
+  }
+}
+
+func stageAnchorIsOnscreen(_ frame: CGRect, in container: CGRect) -> Bool {
+  guard !frame.isNull, !frame.isInfinite, !frame.isEmpty, !container.isNull, !container.isInfinite, !container.isEmpty else { return false }
+  guard frame.minX.isFinite, frame.minY.isFinite, frame.width.isFinite, frame.height.isFinite else { return false }
+  guard container.minX.isFinite, container.minY.isFinite, container.width.isFinite, container.height.isFinite else { return false }
+  return !frame.intersection(container).isEmpty
+}

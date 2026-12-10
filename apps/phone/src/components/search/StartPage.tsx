@@ -64,7 +64,7 @@ export function StartPage() {
     />
   );
   const stripped = strip !== null;
-  useEffect(() => (stripped ? undefined : reportBarPill()), [stripped]);
+  useEffect(() => (stripped ? undefined : reportBarPill("startPlus")), [stripped]);
   return (
     <View testID="startPage" style={StyleSheet.absoluteFill}>
       <FrostSource name={START_FROST} style={StyleSheet.absoluteFill} pointerEvents="box-none" collapsable={false}>

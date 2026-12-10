@@ -261,7 +261,7 @@ export function DeckBottomBar({ searchOpener, moreOpener, spacesOpener, shown, b
   }, [centerY, deckHeight]);
   const { strip } = layout;
   const stripped = strip !== null;
-  useLayoutEffect(() => (shown && !stripped ? reportBarPill() : undefined), [shown, stripped]);
+  useLayoutEffect(() => (shown && !stripped ? reportBarPill("deckPlus") : undefined), [shown, stripped]);
   const span = deckBarSpan(width, layout, safeArea, chromeLayout.barSideInset);
   const rowHits = hits && !strip;
   const rowTop = centerY - controlSize.bar / 2;

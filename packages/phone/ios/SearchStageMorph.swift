@@ -30,7 +30,8 @@ extension SearchStageView {
   func resolveAnchor() -> StageAnchor? {
     guard let id = anchorNativeId, let root = window, let view = Self.find(nativeId: id, in: root), view.window != nil else { return nil }
     let frame = view.convert(view.bounds, to: nil)
-    guard !frame.isEmpty else { return nil }
+    let visibleBounds = bounds.isEmpty ? root.bounds : convert(bounds, to: nil)
+    guard stageAnchorIsOnscreen(frame, in: visibleBounds) else { return nil }
     return StageAnchor(id: id, frame: frame, style: view.traitCollection.userInterfaceStyle)
   }
 
@@ -39,6 +40,10 @@ extension SearchStageView {
     guard let root = window else { return "noWindow" }
     guard let view = Self.find(nativeId: id, in: root) else { return "anchorNotFound" }
     guard view.window != nil else { return "anchorOffWindow" }
+    let frame = view.convert(view.bounds, to: nil)
+    guard !frame.isEmpty else { return "anchorEmpty" }
+    let visibleBounds = bounds.isEmpty ? root.bounds : convert(bounds, to: nil)
+    if !stageAnchorIsOnscreen(frame, in: visibleBounds) { return "anchorOffscreen" }
     return "anchorEmpty"
   }
 

@@ -311,6 +311,7 @@ fn update(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> 
     if let Some(collapsed) = p.get("collapsed").and_then(Value::as_bool) {
         commands.push(LiveCommand::SetCollapsed {
             folder: f.id.clone(),
+            window: None,
             collapsed,
         });
     }

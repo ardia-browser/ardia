@@ -335,6 +335,96 @@ fn removing_a_folder_drops_its_state() {
 }
 
 #[test]
+fn collapsing_a_live_folder_in_one_window_leaves_other_windows_alone() {
+    let mut s = LiveState::default();
+    let f = s.create_folder("lf".into(), "p", LiveFolderKind::PullRequests, None, 0);
+    s.apply_local(
+        &LiveCommand::SetCollapsed {
+            folder: f.clone(),
+            window: Some("w-1".into()),
+            collapsed: true,
+        },
+        0,
+    );
+    let folder = &s.folders[&f];
+    assert!(folder.collapsed_in_window("w-1"));
+    assert!(!folder.collapsed_in_window("w-2"));
+    assert!(!folder.collapsed_in_window("w-new"));
+    s.apply_local(
+        &LiveCommand::SetCollapsed {
+            folder: f.clone(),
+            window: Some("w-2".into()),
+            collapsed: true,
+        },
+        0,
+    );
+    s.apply_local(
+        &LiveCommand::SetCollapsed {
+            folder: f.clone(),
+            window: Some("w-1".into()),
+            collapsed: false,
+        },
+        0,
+    );
+    let folder = &s.folders[&f];
+    assert!(!folder.collapsed_in_window("w-1"));
+    assert!(folder.collapsed_in_window("w-2"));
+}
+
+#[test]
+fn collapsing_a_live_folder_with_no_window_sets_every_window() {
+    let mut s = LiveState::default();
+    let f = s.create_folder("lf".into(), "p", LiveFolderKind::PullRequests, None, 0);
+    s.apply_local(
+        &LiveCommand::SetCollapsed {
+            folder: f.clone(),
+            window: Some("w-1".into()),
+            collapsed: true,
+        },
+        0,
+    );
+    s.apply_local(
+        &LiveCommand::SetCollapsed {
+            folder: f.clone(),
+            window: None,
+            collapsed: false,
+        },
+        0,
+    );
+    let folder = &s.folders[&f];
+    assert!(!folder.collapsed_in_window("w-1"));
+    assert!(!folder.collapsed_in_window("w-2"));
+    assert!(folder.collapsed_in.is_empty());
+}
+
+#[test]
+fn live_folder_window_states_survive_a_save_and_forget_closed_windows() {
+    let mut s = LiveState::default();
+    let f = s.create_folder("lf".into(), "p", LiveFolderKind::PullRequests, None, 0);
+    for window in ["w-1", "w-2"] {
+        s.apply_local(
+            &LiveCommand::SetCollapsed {
+                folder: f.clone(),
+                window: Some(window.into()),
+                collapsed: true,
+            },
+            0,
+        );
+    }
+    let mut restored = LiveState::from_saved(s.saved(), 0);
+    assert!(restored.folders[&f].collapsed_in_window("w-1"));
+    assert!(restored.folders[&f].collapsed_in_window("w-2"));
+    let open: HashSet<String> = ["w-2".to_owned()].into_iter().collect();
+    restored.forget_closed_windows(&open);
+    assert!(!restored.folders[&f].collapsed_in_window("w-1"));
+    assert!(restored.folders[&f].collapsed_in_window("w-2"));
+    let mut fresh = LiveState::default();
+    let plain = fresh.create_folder("lf".into(), "p", LiveFolderKind::PullRequests, None, 0);
+    let written = serde_json::to_value(&fresh.folders[&plain]).expect("json");
+    assert!(written.get("collapsedIn").is_none());
+}
+
+#[test]
 fn folder_after_keeps_missing_null_and_string_apart() {
     let base = json!({"id": "f", "profileId": "p", "kind": "documents", "name": "D"});
     let read = |extra: Value| -> LiveFolder {

@@ -1194,6 +1194,7 @@ pub fn live_folder_block(
     sink: &LiveSink,
 ) -> AnyElement {
     let window = c.window.id.as_str();
+    let folder = &folder.in_window(window);
     let view: Vec<&Tab> = c
         .state
         .view_tabs(window, None)
@@ -1499,9 +1500,57 @@ mod ui_tests {
         assert!(browser.host.calls().contains(&crate::mock::HostCall::Live(
             ardia_state::live::LiveCommand::SetCollapsed {
                 folder: "lf".into(),
+                window: Some(browser.window.clone()),
                 collapsed: true
             }
         )));
+        publish(LiveFeed::default());
+    }
+
+    #[gpui::test]
+    fn a_live_folder_toggles_from_its_own_windows_state(cx: &mut TestAppContext) {
+        let data = FolderData {
+            items: vec![pr("1", Section::Authored, None)],
+            ..FolderData::default()
+        };
+        let browser = Browser::open(cx);
+        let toggle_sent = |cx: &mut TestAppContext, collapsed_in: &[(&str, bool)]| {
+            let mut f = folder(FolderKind::PullRequests);
+            f.after = Some(None);
+            f.collapsed_in = collapsed_in
+                .iter()
+                .map(|(window, collapsed)| ((*window).to_owned(), *collapsed))
+                .collect();
+            publish(LiveFeed {
+                folders: vec![(f, data.clone())],
+            });
+            browser.redraw(cx);
+            browser.host.take_calls();
+            browser.click(cx, "live-folder-header");
+            browser
+                .host
+                .calls()
+                .into_iter()
+                .find_map(|call| match call {
+                    crate::mock::HostCall::Live(ardia_state::live::LiveCommand::SetCollapsed {
+                        window,
+                        collapsed,
+                        ..
+                    }) => Some((window, collapsed)),
+                    _ => None,
+                })
+        };
+        let here = browser.window.as_str().to_owned();
+        assert_eq!(
+            toggle_sent(cx, &[("another-window", true)]),
+            Some((Some(browser.window.clone()), true)),
+            "a folder closed in another window is still open here, so a click closes it here"
+        );
+        assert_eq!(
+            toggle_sent(cx, &[(here.as_str(), true), ("another-window", false)]),
+            Some((Some(browser.window.clone()), false)),
+            "a folder closed in this window opens on a click, whatever other windows show"
+        );
         publish(LiveFeed::default());
     }
 

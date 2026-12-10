@@ -140,6 +140,8 @@ pub struct LiveFolder {
     pub icon: Option<String>,
     #[serde(default)]
     pub collapsed: bool,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub collapsed_in: BTreeMap<String, bool>,
     #[serde(default)]
     pub sources: Vec<LiveSourceId>,
     #[serde(default)]
@@ -164,6 +166,15 @@ pub struct LiveFolder {
     pub after: Option<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<Value>,
+}
+
+impl LiveFolder {
+    pub fn collapsed_in_window(&self, window: &str) -> bool {
+        self.collapsed_in
+            .get(window)
+            .copied()
+            .unwrap_or(self.collapsed)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -720,6 +731,7 @@ impl LiveState {
             name: kind.default_name().to_owned(),
             icon: None,
             collapsed: false,
+            collapsed_in: BTreeMap::new(),
             sources: sources.unwrap_or_else(|| vec![kind.default_source()]),
             filters: LiveFilters::default(),
             group_stacks: true,
@@ -794,6 +806,18 @@ impl LiveState {
         let prefix = show_all_key(id, "");
         self.show_all.retain(|k, _| !k.starts_with(&prefix));
         self.expanded_stacks.retain(|s, _| !stacks.contains(s));
+    }
+
+    pub fn forget_closed_windows(&mut self, open: &HashSet<String>) -> bool {
+        let mut changed = false;
+        for folder in self.folders.values_mut() {
+            let before = folder.collapsed_in.len();
+            folder
+                .collapsed_in
+                .retain(|window, _| open.contains(window));
+            changed |= folder.collapsed_in.len() != before;
+        }
+        changed
     }
 
     pub fn show_all_in(&mut self, folder: &str, section: &str) {
@@ -1452,6 +1476,7 @@ pub enum LiveCommand {
     },
     SetCollapsed {
         folder: String,
+        window: Option<crate::WindowId>,
         collapsed: bool,
     },
     SetIcon {
@@ -1581,9 +1606,19 @@ impl LiveState {
     pub fn apply_local(&mut self, command: &LiveCommand, now: i64) -> bool {
         match command.clone() {
             LiveCommand::Rename { folder, name } => self.update_folder(&folder, |f| f.name = name),
-            LiveCommand::SetCollapsed { folder, collapsed } => {
-                self.update_folder(&folder, |f| f.collapsed = collapsed)
-            }
+            LiveCommand::SetCollapsed {
+                folder,
+                window,
+                collapsed,
+            } => self.update_folder(&folder, |f| match window {
+                Some(window) => {
+                    f.collapsed_in.insert(window.as_str().to_owned(), collapsed);
+                }
+                None => {
+                    f.collapsed = collapsed;
+                    f.collapsed_in.clear();
+                }
+            }),
             LiveCommand::SetIcon { folder, icon } => self.update_folder(&folder, |f| f.icon = icon),
             LiveCommand::SetColor { folder, color } => {
                 self.update_folder(&folder, |f| f.color = color)

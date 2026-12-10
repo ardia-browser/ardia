@@ -101,6 +101,7 @@ pub fn folder(f: &LiveFolder) -> Folder {
         },
         sources: f.sources.iter().map(|s| source(*s)).collect(),
         collapsed: f.collapsed,
+        collapsed_in: f.collapsed_in.clone(),
         group_stacks: f.group_stacks,
     }
 }
@@ -228,9 +229,11 @@ pub fn command(
                 Msg::SettingsAt(Pane::Automations)
             }
         }
-        LiveCommand::ToggleFolder { folder, collapsed } => {
-            Msg::Live(StateCommand::SetCollapsed { folder, collapsed })
-        }
+        LiveCommand::ToggleFolder { folder, collapsed } => Msg::Live(StateCommand::SetCollapsed {
+            folder,
+            window: Some(window.clone()),
+            collapsed,
+        }),
         LiveCommand::Refresh { folder } => Msg::Live(StateCommand::Refresh {
             folder,
             manual: true,

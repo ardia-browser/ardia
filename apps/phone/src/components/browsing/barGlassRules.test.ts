@@ -420,7 +420,8 @@ test("PlusMenuButton on StartPage and DeckBottomBar applies the Tint New Tab But
     const SurfaceInkProvider = (p: { dark: boolean; children: unknown }) => ({ type: Stub("SurfaceInkProvider"), props: p });
     const PlateInk = (p: { children: (plate: { roles: { label: string } }) => unknown }) => p.children({ roles: { label: "#ECECEE" } });
     const MenuTrigger = (p: { children: (arg: { onLongPress: () => void }) => unknown }) => p.children({ onLongPress: () => undefined });
-    const PressInPlace = (p: { children: unknown }) => ({ type: Stub("PressInPlace"), props: p });
+    const PressInPlaceNode = Stub("PressInPlace");
+    const PressInPlace = (p: { children: unknown }) => ({ type: PressInPlaceNode, props: p });
     const PressedGlyph = (p: { children: unknown }) => ({ type: Stub("PressedGlyph"), props: p });
 
     const barGlassModule = { exports: {} as Record<string, unknown> };
@@ -507,13 +508,15 @@ test("PlusMenuButton on StartPage and DeckBottomBar applies the Tint New Tab But
       return { ...el, props: { ...el.props, children: expand(el.props.children) } };
     };
     const tree = expand(PlusMenuButton({ width: options.width, label: "New Tab", testID: options.testID, dark: options.dark, incognito: options.incognito ?? false, place: {} }));
+    const press = renderTreeFind(tree, (el) => el.type === PressInPlaceNode)[0]!;
     const surface = renderTreeFind(tree, (el) => el.type === SystemGlass || el.type === ChromeSurface)[0]!;
     const glyph = renderTreeFind(surface, (el) => el.type === BarPlusGlyph)[0]!;
-    return { surface, glyph, SystemGlass, ChromeSurface };
+    return { press, surface, glyph, SystemGlass, ChromeSurface };
   };
 
   for (const site of [{ testID: "startBarPlus", width: 120 }, { testID: "deckBarPlus", width: 44 }]) {
     const offLight = renderPlusMenu({ ...site, tintsNewTabButton: false, dark: false, native: true });
+    assert.equal(offLight.press.props.scales, false, `${site.testID} disables press scale squish on PlusMenuButton`);
     assert.equal(offLight.surface.type, offLight.SystemGlass);
     assert.equal(offLight.surface.props.tint, undefined, `${site.testID} off light leaves native glass untinted`);
     assert.equal(offLight.surface.props.dark, false, `${site.testID} locks light appearance on Start/Deck`);

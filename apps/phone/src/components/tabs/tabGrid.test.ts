@@ -619,6 +619,7 @@ test("TabGrid blocks taps and swipes while dragging, and handles single-tab and 
 
   const ready = ctx.renderTile(soloTileEl);
   const readyClose = findElements(ready.initial, (el) => el.props.testID === "tabGridClose")[0]!;
+  assert.equal(readyClose.props.scales, false);
   (readyClose.props.onPress as () => void)();
   assert.deepEqual(closed, ["solo"]);
   assert.deepEqual(ready.tileHaptics, ["land"]);

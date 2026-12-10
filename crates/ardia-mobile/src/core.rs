@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use ardia_mobile_store::bookmarks::Bookmark;
 use ardia_mobile_store::downloads::DownloadRecord;
-use ardia_mobile_store::history::{HistoryRow, Visit, VisitCursor, VisitInput};
+use ardia_mobile_store::history::{HistoryChange, HistoryRow, Visit, VisitCursor, VisitInput};
 use ardia_mobile_store::legacy::ImportOutcome;
 use ardia_mobile_store::navigation::{NavigationCommit, NavigationOutcome, TabNavigation};
 use ardia_mobile_store::rows::ArchiveCursor;
@@ -159,11 +159,22 @@ fn listener(hub: &Arc<EventHub>, omnibox: &Arc<OmniboxState>) -> ardia_mobile_st
     let hub = Arc::clone(hub);
     let omnibox = Arc::clone(omnibox);
     Arc::new(move |event: StoreEvent| {
-        if matches!(
-            event,
-            StoreEvent::HistoryChanged { .. } | StoreEvent::BookmarksChanged
-        ) {
-            omnibox.mark_stale();
+        match &event {
+            StoreEvent::HistoryChanged {
+                change: HistoryChange::Added { visit },
+            } => omnibox.pages_changed([visit.url.as_str()]),
+            StoreEvent::HistoryChanged {
+                change:
+                    HistoryChange::Amended {
+                        visit,
+                        previous_url,
+                    },
+            } => omnibox.pages_changed([visit.url.as_str(), previous_url.as_str()]),
+            StoreEvent::HistoryChanged {
+                change: HistoryChange::RemovedUrls { urls },
+            } => omnibox.pages_changed(urls.iter().map(String::as_str)),
+            StoreEvent::HistoryChanged { .. } | StoreEvent::BookmarksChanged => omnibox.rebuild(),
+            _ => {}
         }
         if let StoreEvent::Problem { .. } = &event {
             log(LogLevel::Error, "store.problem", None);
@@ -225,17 +236,17 @@ impl Core {
             .await?;
         log(LogLevel::Info, "core.open", None);
         let desk = Desk::new(Arc::clone(&store), Arc::clone(&hub), app_group_dir);
-        Ok(Arc::new(Self {
-            inner: Arc::new(Inner {
-                spaces: SpaceBook::default(),
-                worker,
-                store,
-                hub,
-                omnibox,
-                desk,
-                legacy_expo_db,
-            }),
-        }))
+        let inner = Arc::new(Inner {
+            spaces: SpaceBook::default(),
+            worker,
+            store,
+            hub,
+            omnibox: Arc::clone(&omnibox),
+            desk,
+            legacy_expo_db,
+        });
+        omnibox.attach(&inner);
+        Ok(Arc::new(Self { inner }))
     }
 }
 
@@ -351,12 +362,20 @@ impl Core {
 
     pub fn trim_memory(&self) {
         self.inner.store.trim_memory();
-        self.inner.omnibox.mark_stale();
+        self.inner.omnibox.release();
     }
 
     pub async fn close(&self) -> CoreResult<()> {
         let store = Arc::clone(&self.inner.store);
-        let closed = self.inner.worker.run(move || Ok(store.close()?)).await;
+        let omnibox = Arc::clone(&self.inner.omnibox);
+        let closed = self
+            .inner
+            .worker
+            .run(move || {
+                omnibox.close();
+                Ok(store.close()?)
+            })
+            .await;
         self.inner.hub.close();
         self.inner.worker.shut_down();
         match closed {

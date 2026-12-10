@@ -154,6 +154,8 @@ pub fn phrase_check(words: Vec<String>) -> PhraseCheck {
 }
 
 #[cfg(test)]
+mod bench_tests;
+#[cfg(test)]
 mod delivery_tests;
 #[cfg(test)]
 mod library_tests;

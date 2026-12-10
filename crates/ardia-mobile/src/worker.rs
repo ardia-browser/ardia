@@ -51,6 +51,14 @@ impl Worker {
             .map_err(|_| CoreError::internal("worker.lost"))?
     }
 
+    pub(crate) fn spawn(&self, work: impl FnOnce() + Send + 'static) -> bool {
+        let Ok(handle) = self.handle() else {
+            return false;
+        };
+        drop(handle.spawn_blocking(work));
+        true
+    }
+
     pub(crate) async fn run_cancellable<T, F>(
         &self,
         cancel: Option<Arc<CancelToken>>,

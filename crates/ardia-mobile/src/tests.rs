@@ -71,7 +71,8 @@ async fn the_omnibox_finds_open_tabs_and_history() {
     core.tabs()
         .apply(open_request("https://rust-lang.org/"), 1)
         .unwrap();
-    core.history()
+    let visit = core
+        .history()
         .record_visit(VisitInput {
             url: "https://docs.rs/tokio".into(),
             title: "tokio docs".into(),
@@ -81,6 +82,7 @@ async fn the_omnibox_finds_open_tabs_and_history() {
             is_private: false,
         })
         .await
+        .unwrap()
         .unwrap();
     let omnibox = core.omnibox();
     let options = SuggestOptions {
@@ -101,6 +103,26 @@ async fn the_omnibox_finds_open_tabs_and_history() {
     assert!(found.items.iter().any(
         |item| matches!(item, Suggestion::Page { url, .. } if url.starts_with("https://docs.rs"))
     ));
+    core.history()
+        .amend_visit(
+            visit.id,
+            Some("https://docs.rs/tokio/latest".into()),
+            Some("tokio latest".into()),
+        )
+        .await
+        .unwrap();
+    let pages: Vec<String> = omnibox
+        .suggest("docs".into(), options.clone(), None)
+        .await
+        .unwrap()
+        .items
+        .into_iter()
+        .filter_map(|item| match item {
+            Suggestion::Page { url, .. } => Some(url),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(pages, vec!["https://docs.rs/tokio/latest".to_owned()]);
     let tab = omnibox
         .suggest("rust-lang".into(), options, None)
         .await

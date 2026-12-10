@@ -1,6 +1,7 @@
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock, Weak};
 
+use ardia_mobile_store::history::HistoryRow;
 use ardia_omnibox::bangs::Bangs;
 use ardia_omnibox::engines::{
     CustomSearchEngine, SearchEngine, all_engines, engine_by_id, parse_remote_suggestions,
@@ -12,7 +13,7 @@ use ardia_omnibox::suggest::{
 };
 use ardia_omnibox::url::{InputKind as InnerKind, classify, resolve_input};
 use ardia_omnibox::{Millis, TabId};
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 
 use crate::cancel::CancelToken;
 use crate::core::Inner;
@@ -21,6 +22,7 @@ use crate::error::{CoreError, CoreResult, InvalidReason};
 const LONGEST_REMOTE_BODY: usize = 256 * 1024;
 const LONGEST_BANGS_DOCUMENT: usize = 8 * 1024 * 1024;
 const INDEXED_HISTORY: u32 = 5000;
+const MOST_PATCHED_PAGES: usize = 32;
 const INDEXED_BOOKMARKS: u32 = 5000;
 const MOST_SUGGESTIONS: u32 = 20;
 const MOST_REMOTE: usize = 20;
@@ -169,11 +171,26 @@ struct Config {
     switch_to_open_tab: bool,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum Pending {
+    Rebuild,
+    Pages(Vec<String>),
+}
+
+impl Default for Pending {
+    fn default() -> Self {
+        Self::Pages(Vec::new())
+    }
+}
+
 pub(crate) struct OmniboxState {
     config: RwLock<Config>,
     bangs: RwLock<Option<Arc<Bangs>>>,
-    index: RwLock<Option<Arc<SuggestionIndex>>>,
-    stale: AtomicBool,
+    index: Mutex<Option<Arc<SuggestionIndex>>>,
+    pending: Mutex<Pending>,
+    scheduled: AtomicBool,
+    closed: AtomicBool,
+    core: OnceLock<Weak<Inner>>,
 }
 
 impl OmniboxState {
@@ -189,13 +206,70 @@ impl OmniboxState {
                 switch_to_open_tab: true,
             }),
             bangs: RwLock::new(None),
-            index: RwLock::new(None),
-            stale: AtomicBool::new(true),
+            index: Mutex::new(None),
+            pending: Mutex::new(Pending::Rebuild),
+            scheduled: AtomicBool::new(false),
+            closed: AtomicBool::new(false),
+            core: OnceLock::new(),
         }
     }
 
-    pub(crate) fn mark_stale(&self) {
-        self.stale.store(true, Ordering::Release);
+    pub(crate) fn attach(&self, core: &Arc<Inner>) {
+        if self.core.set(Arc::downgrade(core)).is_ok() {
+            self.schedule();
+        }
+    }
+
+    pub(crate) fn pages_changed<'a>(&self, urls: impl IntoIterator<Item = &'a str>) {
+        {
+            let mut pending = self.pending.lock();
+            if let Pending::Pages(known) = &mut *pending {
+                for url in urls {
+                    if !known.iter().any(|known| known == url) {
+                        known.push(url.to_owned());
+                    }
+                }
+                if known.len() > MOST_PATCHED_PAGES {
+                    *pending = Pending::Rebuild;
+                }
+            }
+        }
+        self.schedule();
+    }
+
+    pub(crate) fn rebuild(&self) {
+        *self.pending.lock() = Pending::Rebuild;
+        self.schedule();
+    }
+
+    pub(crate) fn release(&self) {
+        *self.pending.lock() = Pending::Rebuild;
+        if let Some(mut slot) = self.index.try_lock() {
+            *slot = None;
+        }
+    }
+
+    pub(crate) fn close(&self) {
+        self.closed.store(true, Ordering::Release);
+        *self.index.lock() = None;
+    }
+
+    fn schedule(&self) {
+        if self.closed.load(Ordering::Acquire) {
+            return;
+        }
+        let Some(core) = self.core.get().and_then(Weak::upgrade) else {
+            return;
+        };
+        if self.scheduled.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let worker_core = Arc::clone(&core);
+        if !core.worker.spawn(move || {
+            let _ = current_index(&worker_core);
+        }) {
+            self.scheduled.store(false, Ordering::Release);
+        }
     }
 
     fn bangs(&self) -> Arc<Bangs> {
@@ -225,23 +299,21 @@ fn engine_info(engine: &SearchEngine) -> EngineInfo {
     }
 }
 
-fn build_index(inner: &Inner) -> CoreResult<Arc<SuggestionIndex>> {
-    let state = &inner.omnibox;
-    if !state.stale.swap(false, Ordering::AcqRel)
-        && let Some(index) = state.index.read().as_ref()
-    {
-        return Ok(Arc::clone(index));
+fn page_row(row: &HistoryRow) -> PageRow<'_> {
+    PageRow {
+        url: &row.url,
+        title: &row.title,
+        favicon: None,
+        visits: row.visits,
+        last_visit: row.last_visit_ms,
     }
+}
+
+fn build_index(inner: &Inner) -> CoreResult<SuggestionIndex> {
     let history = inner.store.history_summary(INDEXED_HISTORY)?;
     let marks = inner.store.bookmark_urls(INDEXED_BOOKMARKS)?;
-    let index = Arc::new(SuggestionIndex::build(
-        history.iter().map(|row| PageRow {
-            url: &row.url,
-            title: &row.title,
-            favicon: None,
-            visits: row.visits,
-            last_visit: row.last_visit_ms,
-        }),
+    Ok(SuggestionIndex::build(
+        history.iter().map(page_row),
         marks.iter().map(|(url, title)| PageRow {
             url,
             title,
@@ -249,8 +321,39 @@ fn build_index(inner: &Inner) -> CoreResult<Arc<SuggestionIndex>> {
             visits: 0,
             last_visit: 0,
         }),
-    ));
-    *state.index.write() = Some(Arc::clone(&index));
+    ))
+}
+
+fn patched_index(
+    inner: &Inner,
+    mut index: Arc<SuggestionIndex>,
+    urls: &[String],
+) -> CoreResult<Arc<SuggestionIndex>> {
+    let limit = usize::try_from(INDEXED_HISTORY).unwrap_or(usize::MAX);
+    let patched = Arc::make_mut(&mut index);
+    for url in urls {
+        let row = inner.store.history_summary_of(url)?;
+        if !patched.update_history(url, row.as_ref().map(page_row), limit) {
+            return Ok(Arc::new(build_index(inner)?));
+        }
+    }
+    Ok(index)
+}
+
+pub(crate) fn current_index(inner: &Inner) -> CoreResult<Arc<SuggestionIndex>> {
+    let state = &inner.omnibox;
+    let mut slot = state.index.lock();
+    state.scheduled.store(false, Ordering::Release);
+    if state.closed.load(Ordering::Acquire) {
+        return Err(CoreError::Closed);
+    }
+    let pending = std::mem::take(&mut *state.pending.lock());
+    let index = match (slot.take(), pending) {
+        (Some(index), Pending::Pages(urls)) if urls.is_empty() => index,
+        (Some(index), Pending::Pages(urls)) => patched_index(inner, index, &urls)?,
+        _ => Arc::new(build_index(inner)?),
+    };
+    *slot = Some(Arc::clone(&index));
     Ok(index)
 }
 
@@ -394,7 +497,7 @@ fn suggest_now(
     token: &CancelToken,
 ) -> CoreResult<SuggestResult> {
     let query = clamp_text(query, LONGEST_QUERY);
-    let index = build_index(inner)?;
+    let index = current_index(inner)?;
     if token.is_cancelled() {
         return Err(CoreError::Cancelled);
     }

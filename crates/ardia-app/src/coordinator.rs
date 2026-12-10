@@ -331,6 +331,7 @@ pub struct Bridge {
     pub icon_themes: HashMap<TabId, IconTheme>,
     pub icon_urls: HashMap<TabId, String>,
     pub favicon_pages: HashMap<TabId, String>,
+    pub theme_stale: HashSet<TabId>,
     pub icons: crate::favicons::IconCache,
     pub artwork: crate::media_artwork::ArtworkCache,
     pub data_icon_themes: crate::favicons::DataIconThemes,

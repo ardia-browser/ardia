@@ -761,11 +761,33 @@ fn back_forward_history_and_batch_flags_across_chromiums_new_tab_page() {
     assert_eq!(h.url(&tab), "");
     h.navigate(&tab, "https://a.example/");
     h.pump_until(|h| h.url(&tab) == "https://a.example/" && h.live(&tab).live.can_go_back);
+    h.engine.emit(EngineEvent::PageMessage {
+        tab: engine_tab,
+        message: ardia_engine::PageMessage {
+            kind: "theme".into(),
+            json: serde_json::json!({ "color": "#00FF00", "source": "header" }).to_string(),
+            frame_id: "1:1".into(),
+            main_frame: true,
+            origin: Some("https://a.example".into()),
+        },
+    });
     h.engine.emit(EngineEvent::ThemeColorChanged {
         tab: engine_tab,
         color: Some("#ff0000".into()),
     });
-    h.pump_until(|h| h.live(&tab).live.theme_color.is_some());
+    let sampled = if cfg!(target_os = "macos") {
+        "#00FF00"
+    } else {
+        "#FF0000"
+    };
+    let shown = |h: &Harness| h.live(&tab).live.theme_color.map(|c| c.to_hex_rgb());
+    h.pump_until(|h| shown(h).as_deref() == Some(sampled));
+    h.settle();
+    assert_eq!(
+        shown(&h).as_deref(),
+        Some(sampled),
+        "on a Mac a web page's toolbar keeps what its page script sampled, even when Chromium's theme-color lands after it"
+    );
     h.app.go_back(tab.clone());
     h.pump_until(|h| h.url(&tab) == NEW_TAB_ADDRESS);
     h.settle();
@@ -785,6 +807,52 @@ fn back_forward_history_and_batch_flags_across_chromiums_new_tab_page() {
     assert!(!forward.live.can_go_forward);
     h.app.go_back(tab.clone());
     h.pump_until(|h| h.url(&tab) == NEW_TAB_ADDRESS);
+
+    let (tinted, tinted_et) = h.engine_opens("https://a.example/");
+    h.settle();
+    h.engine.emit(EngineEvent::PageMessage {
+        tab: tinted_et,
+        message: ardia_engine::PageMessage {
+            kind: "theme".into(),
+            json: serde_json::json!({ "color": "#010409", "source": "header" }).to_string(),
+            frame_id: "1:1".into(),
+            main_frame: true,
+            origin: Some("https://a.example".into()),
+        },
+    });
+    h.pump_until(|h| {
+        h.live(&tinted)
+            .live
+            .theme_color
+            .map(|c| c.to_hex_rgb())
+            .as_deref()
+            == Some("#010409")
+    });
+    h.commit(tinted_et, "https://b.example/doc.pdf");
+    h.settle();
+    if cfg!(target_os = "macos") {
+        assert_eq!(
+            h.live(&tinted)
+                .live
+                .theme_color
+                .map(|c| c.to_hex_rgb())
+                .as_deref(),
+            Some("#010409"),
+            "commit holds the previous tint while the next page loads instead of flashing to the profile colour"
+        );
+    }
+    h.engine.emit(EngineEvent::LoadingChanged {
+        tab: tinted_et,
+        loading: false,
+    });
+    h.settle();
+    if cfg!(target_os = "macos") {
+        assert_eq!(
+            h.live(&tinted).live.theme_color,
+            None,
+            "when the next page finishes loading with no page-script sample, the stale tint is cleared"
+        );
+    }
 
     let (hist, hist_et) = h.engine_opens("chrome://newtab/");
     h.settle();

@@ -2896,6 +2896,7 @@ impl AppCoordinator {
             bridge.icon_themes.remove(tab);
             bridge.icon_urls.remove(tab);
             bridge.favicon_pages.remove(tab);
+            bridge.theme_stale.remove(tab);
             bridge.readers.remove(tab);
             bridge.devtools_open.remove(tab);
             bridge.pending_restores.remove(tab);

@@ -296,20 +296,28 @@ pub fn liquid_lens(
     look: &crate::look::Look,
 ) -> Div {
     let glint = (1.0 - pulse_t).clamp(0.0, 1.0);
-    let top_rim = if dark {
-        0.34 + 0.24 * glint
+    let top_rim = if glass_enabled {
+        if dark {
+            0.12 + 0.08 * glint
+        } else {
+            0.38 + 0.10 * glint
+        }
+    } else if dark {
+        0.26 + 0.16 * glint
     } else {
-        0.82 + 0.16 * glint
+        0.72 + 0.14 * glint
     };
-    let bottom_rim = if dark {
-        0.16 + 0.10 * glint
+    let bottom_rim = if glass_enabled {
+        if dark { 0.04 } else { 0.14 }
+    } else if dark {
+        0.10 + 0.06 * glint
     } else {
-        0.38 + 0.14 * glint
+        0.30 + 0.10 * glint
     };
     let fill = if dark {
-        RgbaColor::new(1.0, 1.0, 1.0, 0.10 + 0.04 * glint)
+        RgbaColor::new(1.0, 1.0, 1.0, 0.08 + 0.03 * glint)
     } else {
-        RgbaColor::new(1.0, 1.0, 1.0, 0.44 + 0.12 * glint)
+        RgbaColor::new(1.0, 1.0, 1.0, 0.42 + 0.10 * glint)
     };
     let id_str = id.into();
     let mut layer = div().absolute().inset_0().rounded(px(radius));
@@ -322,18 +330,25 @@ pub fn liquid_lens(
                 .inset_0()
                 .corner_radius(px(radius))
                 .style(LiquidGlassStyle::Clear)
-                .alpha(0.55)
+                .alpha(0.32)
                 .tint(Rgba {
                     r: tint.r,
                     g: tint.g,
                     b: tint.b,
-                    a: tint.a.max(0.18),
+                    a: tint.a.max(0.14),
                 }),
         );
     } else {
         layer = layer.child(glass::surface_glass(fill, dark, radius));
     }
-    let accent_rim = accent.opacity(if dark { 0.42 } else { 0.36 });
+    let rim_stroke = if glass_enabled { 0.75 } else { 1.0 };
+    let accent_rim = accent.opacity(if glass_enabled {
+        if dark { 0.18 } else { 0.16 }
+    } else if dark {
+        0.34
+    } else {
+        0.28
+    });
     layer
         .child(
             div()
@@ -342,27 +357,29 @@ pub fn liquid_lens(
                 .rounded(px(radius))
                 .bg(linear_gradient(
                     180.0,
-                    linear_color_stop(gpui::white().opacity(if dark { 0.09 } else { 0.28 }), 0.0),
-                    linear_color_stop(gpui::white().opacity(0.0), 0.58),
+                    linear_color_stop(gpui::white().opacity(if dark { 0.06 } else { 0.22 }), 0.0),
+                    linear_color_stop(gpui::white().opacity(0.0), 0.56),
                 )),
         )
         .child(gradient_rim(
             px(radius),
-            gpui::px(1.25),
+            gpui::px(rim_stroke),
             linear_gradient(
                 180.0,
                 linear_color_stop(gpui::white().opacity(top_rim), 0.0),
                 linear_color_stop(gpui::white().opacity(bottom_rim), 1.0),
             ),
         ))
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .rounded(px(radius))
-                .border(px(1.0))
-                .border_color(accent_rim),
-        )
+        .when(!glass_enabled, |this| {
+            this.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(px(radius))
+                    .border(px(1.0))
+                    .border_color(accent_rim),
+            )
+        })
 }
 
 #[cfg(test)]

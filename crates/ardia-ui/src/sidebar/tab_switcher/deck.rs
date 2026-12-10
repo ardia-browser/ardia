@@ -276,7 +276,13 @@ fn render_deck_card(
     let glint = (1.0 - args.frame.pulse_t).clamp(0.0, 1.0);
     let d = pose.index as f32 - args.frame.focus_pos;
     let ring = if is_center {
-        c.p.accent
+        if c.p.glass {
+            c.p.accent.opacity(0.76)
+        } else {
+            c.p.accent
+        }
+    } else if c.p.glass {
+        rgba(if dark { 0xFFFFFF12 } else { 0x00000010 }).into()
     } else {
         rgba(args.colors.rest_ring).into()
     };
@@ -323,7 +329,13 @@ fn render_deck_card(
 
     let receded_fill = if dark { 0x1A1B20F2 } else { 0xF5F6FAF2 };
     let active_backing = if dark { 0x191A20F2 } else { 0xF7F8FCF2 };
-    let receded_border = if dark { 0xFFFFFF22 } else { 0x00000016 };
+    let receded_border = if c.p.glass {
+        if dark { 0xFFFFFF12 } else { 0x00000010 }
+    } else if dark {
+        0xFFFFFF22
+    } else {
+        0x00000016
+    };
     let veil_color = if dark {
         gpui::black().opacity(0.20 * (1.0 - pose.focus_weight))
     } else {
@@ -446,7 +458,11 @@ fn render_deck_card(
                             .absolute()
                             .inset_0()
                             .rounded(px(CARD_PREVIEW_RADIUS))
-                            .border(px(if is_center { RING_FOCUSED } else { RING_REST }))
+                            .border(px(if is_center {
+                                if c.p.glass { 1.5 } else { RING_FOCUSED }
+                            } else {
+                                RING_REST
+                            }))
                             .border_color(ring),
                     ),
             )
@@ -555,12 +571,25 @@ fn render_capsule_pill(args: &DeckRenderArgs<'_>, viewport_width: f32) -> Option
     } else {
         RgbaColor::new(1.0, 1.0, 1.0, 0.54 + 0.08 * glint)
     };
-    let top_rim = if dark {
-        0.28 + 0.16 * glint
+    let top_rim = if c.p.glass {
+        if dark {
+            0.10 + 0.06 * glint
+        } else {
+            0.36 + 0.08 * glint
+        }
+    } else if dark {
+        0.24 + 0.14 * glint
     } else {
-        0.88 + 0.10 * glint
+        0.80 + 0.10 * glint
     };
-    let bottom_rim = if dark { 0.12 } else { 0.36 };
+    let bottom_rim = if c.p.glass {
+        if dark { 0.04 } else { 0.12 }
+    } else if dark {
+        0.10
+    } else {
+        0.30
+    };
+    let rim_stroke = if c.p.glass { 0.75 } else { 1.0 };
     let counter_text = format!("{} / {}", active_idx + 1, count);
 
     let mut shell = div()
@@ -586,7 +615,7 @@ fn render_capsule_pill(args: &DeckRenderArgs<'_>, viewport_width: f32) -> Option
                 .inset_0()
                 .corner_radius(px(PILL_RADIUS))
                 .style(LiquidGlassStyle::Clear)
-                .alpha(0.60)
+                .alpha(0.32)
                 .tint(Rgba {
                     r: tint.r,
                     g: tint.g,
@@ -602,7 +631,7 @@ fn render_capsule_pill(args: &DeckRenderArgs<'_>, viewport_width: f32) -> Option
         shell
             .child(gradient_rim(
                 px(PILL_RADIUS),
-                gpui::px(1.0),
+                gpui::px(rim_stroke),
                 linear_gradient(
                     180.0,
                     linear_color_stop(gpui::white().opacity(top_rim), 0.0),

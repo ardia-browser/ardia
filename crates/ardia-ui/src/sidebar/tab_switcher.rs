@@ -1577,13 +1577,160 @@ fn deck_picture_range(
     start..end
 }
 
+struct SwitcherGlassLayer {
+    id: ElementId,
+    radius: Pixels,
+    tint: gpui::Rgba,
+    dark: bool,
+}
+
+impl Element for SwitcherGlassLayer {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        Some(self.id.clone())
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let mut style = gpui::Style {
+            position: gpui::Position::Absolute,
+            ..gpui::Style::default()
+        };
+        style.inset.top = gpui::Length::Definite(gpui::DefiniteLength::Absolute(
+            gpui::AbsoluteLength::Pixels(gpui::px(0.0)),
+        ));
+        style.inset.right = style.inset.top;
+        style.inset.bottom = style.inset.top;
+        style.inset.left = style.inset.top;
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) -> Self::PrepaintState {
+    }
+
+    fn paint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        _prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        _cx: &mut App,
+    ) {
+        let corner_radii = gpui::Corners::all(self.radius).clamp_radii_for_quad_size(bounds.size);
+        if window.composites_liquid_glass() {
+            window.paint_liquid_glass(gpui::PaintLiquidGlass {
+                id: crate::primitives::glass_states::glass_id(id),
+                bounds,
+                corner_radius: corner_radii.top_left,
+                tint: Some(self.tint),
+                style: gpui::LiquidGlassStyle::Regular,
+                group_id: None,
+                alpha: 1.0,
+                triangle: None,
+            });
+            return;
+        }
+        let (top_sheen, bottom_sheen, rim_top, rim_bottom) = if self.dark {
+            (0.08, 0.03, 0.13, 0.04)
+        } else {
+            (0.46, 0.24, 0.52, 0.16)
+        };
+        window.paint_quad(gpui::quad(
+            bounds,
+            corner_radii,
+            gpui::linear_gradient(
+                180.0,
+                gpui::linear_color_stop(gpui::white().opacity(top_sheen), 0.0),
+                gpui::linear_color_stop(gpui::white().opacity(bottom_sheen), 1.0),
+            ),
+            gpui::Edges::default(),
+            gpui::transparent_black(),
+            gpui::BorderStyle::Solid,
+        ));
+        window.paint_quad(gpui::fill(bounds, Hsla::from(self.tint)).corner_radii(corner_radii));
+        let inset = gpui::px(0.5);
+        let stroke = gpui::px(0.75);
+        let inner_w = (bounds.size.width - inset * 2.0).max(Pixels::ZERO);
+        let inner_h = (bounds.size.height - inset * 2.0).max(Pixels::ZERO);
+        let r = (corner_radii.top_left - inset)
+            .max(Pixels::ZERO)
+            .min(inner_w / 2.0)
+            .min(inner_h / 2.0);
+        let left = bounds.origin.x + inset;
+        let top = bounds.origin.y + inset;
+        let right = left + inner_w;
+        let bottom = top + inner_h;
+        let mut path = gpui::PathBuilder::stroke(stroke);
+        path.move_to(gpui::point(left + r, top));
+        path.line_to(gpui::point(right - r, top));
+        path.curve_to(gpui::point(right, top + r), gpui::point(right, top));
+        path.line_to(gpui::point(right, bottom - r));
+        path.curve_to(gpui::point(right - r, bottom), gpui::point(right, bottom));
+        path.line_to(gpui::point(left + r, bottom));
+        path.curve_to(gpui::point(left, bottom - r), gpui::point(left, bottom));
+        path.line_to(gpui::point(left, top + r));
+        path.curve_to(gpui::point(left + r, top), gpui::point(left, top));
+        path.close();
+        if let Ok(path) = path.build() {
+            window.paint_path(
+                path,
+                gpui::linear_gradient(
+                    135.0,
+                    gpui::linear_color_stop(gpui::white().opacity(rim_top), 0.0),
+                    gpui::linear_color_stop(gpui::white().opacity(rim_bottom), 1.0),
+                ),
+            );
+        }
+    }
+}
+
 fn switcher_panel(
     c: &Chrome,
     panel_width: f32,
     panel_height: f32,
 ) -> crate::primitives::controls::PagePanel {
     if c.p.glass {
-        return crate::primitives::controls::glass_panel("tab-switcher", true, PANEL_RADIUS, c.p);
+        let shell = div()
+            .id("tab-switcher")
+            .relative()
+            .occlude()
+            .rounded(px(PANEL_RADIUS))
+            .shadow(crate::primitives::glass::glass_shadow(
+                crate::primitives::glass::GlassShadowSize::Panel,
+            ))
+            .shadow_outside_only()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+            .child(SwitcherGlassLayer {
+                id: ElementId::Name(SharedString::new_static(
+                    crate::primitives::glass::PANEL_GLASS_ID,
+                )),
+                radius: px(PANEL_RADIUS),
+                tint: gpui::Rgba::from(c.p.glass_panel_tint),
+                dark: c.look.dark,
+            });
+        return crate::content::web_slot::page_hole_shell(shell, PANEL_RADIUS);
     }
     let vibrancy = crate::primitives::theme_bridge::vibrancy_under(c.look.dark);
     let fill = crate::primitives::theme_bridge::themed_fill(

@@ -45,15 +45,11 @@ struct DeckCardView: View {
             ReceivedBadge(device: device)
           }
         }
-        .contentShape(.contextMenuPreview, shape)
+        .scaleEffect(placement.scale, anchor: .center)
+        .contentShape(.contextMenuPreview, shape.scale(placement.scale))
         .contextMenu {
           DeckCardMenu(tab: tab, snapshot: snapshot, onCopy: onCopy, onPin: onPin, onMove: onMove, onClose: onClose)
-        } preview: {
-          DeckCardFace(tab: tab, thumbnails: thumbnails, pixelWidth: Int(size.width * displayScale))
-            .frame(width: size.width, height: size.height)
-            .clipShape(shape)
         }
-        .scaleEffect(placement.scale, anchor: .center)
         .shadow(color: .black.opacity(0.16), radius: 18, x: -2, y: 4)
     }
     .frame(width: size.width, height: size.height, alignment: .topLeading)

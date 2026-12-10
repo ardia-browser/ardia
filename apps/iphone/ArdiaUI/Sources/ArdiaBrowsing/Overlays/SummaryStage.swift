@@ -26,7 +26,7 @@ struct SummaryStage: View {
       .scrollEdgeEffectStyle(.soft, for: .bottom)
       footer
     }
-    .environment(\.colorScheme, isPrivate ? .dark : .light)
+    .incognitoGlassScheme(isPrivate)
     .accessibilityAddTraits(.isModal)
     .accessibilityAction(.escape, close)
   }

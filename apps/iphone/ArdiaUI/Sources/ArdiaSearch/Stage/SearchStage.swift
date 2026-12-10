@@ -223,7 +223,7 @@ struct SearchStage: View {
           .font(.system(size: SearchGeometry.accessoryGlyph))
           .foregroundStyle(.tertiary)
           .presentationSource(.voice)
-          .transition(.opacity.combined(with: .offset(x: -8)).animation(.easeOut(duration: 0.2)))
+          .transition(.opacity.combined(with: .offset(x: -8)).animation(Motion.fade))
         }
       }
       .labelStyle(.iconOnly)
@@ -235,7 +235,7 @@ struct SearchStage: View {
         model.isIncognito = next
       }
     }
-    .animation(.easeOut(duration: 0.2), value: query.text.isEmpty)
+    .animation(Motion.fade, value: query.text.isEmpty)
   }
 
   private var showsVoice: Bool {
@@ -276,8 +276,7 @@ struct SearchStage: View {
       .onTapGesture { close(fromDrag: false) }
     }
     .padding(.top, SearchGeometry.companionTop)
-    .animation(.linear(duration: 0.1), value: query.rows)
-    .animation(.linear(duration: 0.1), value: query.showsPins)
+    .animation(Motion.fade, value: query.showsPins)
   }
 
   private var rows: some View {

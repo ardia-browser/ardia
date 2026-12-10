@@ -510,6 +510,15 @@ mod platform {
             Arc::clone(&inner.state.lock().streams)
         }
 
+        #[cfg(test)]
+        pub(super) fn anchors(&self) -> Vec<PathBuf> {
+            let (sent, got) = std::sync::mpsc::channel();
+            self.post(true, move |info| {
+                let _ = sent.send(stream_paths(&info.inner().state.lock().roots));
+            });
+            got.recv().unwrap_or_default()
+        }
+
         pub fn watch(&self, paths: Vec<String>) {
             let asked_at = unsafe { FSEventsGetCurrentEventId() };
             self.post(false, move |info| {
@@ -926,6 +935,11 @@ mod platform {
             }
         }
 
+        #[cfg(all(test, target_os = "linux"))]
+        pub(super) fn anchors(&self) -> Vec<PathBuf> {
+            stream_paths(&self.shared.state.lock().roots)
+        }
+
         pub fn watching(&self) -> bool {
             let delivering = self.shared.deliveries.lock().is_some()
                 && self
@@ -1286,7 +1300,7 @@ mod tests {
 
     fn expect_watched(rx: &mpsc::Receiver<Vec<String>>, watched: &str, what: &str) {
         assert_eq!(
-            rx.recv_timeout(Duration::from_secs(10)).expect(what),
+            rx.recv_timeout(EVENT_CEILING).expect(what),
             vec![watched.to_owned()]
         );
     }
@@ -1551,24 +1565,26 @@ mod tests {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[test]
     fn renaming_or_symlinking_a_watched_ancestor_reanchors_before_the_leaf_appears() {
+        let reanchored = |watcher: &FolderWatcher, rx: &mpsc::Receiver<Vec<String>>, to: &Path| {
+            let to = to.canonicalize().unwrap();
+            write_until_seen(|_| {}, || watcher.anchors() == [to.clone()], "reanchor");
+            watcher.flush();
+            drain(rx);
+        };
         let (dir, parent) = tmp_sub("config");
         let missing = parent.join("plugins");
-        let (_watcher, rx, watched) = watch_single(&missing);
-        std::thread::sleep(Duration::from_millis(300));
+        let (watcher, rx, watched) = watch_single(&missing);
         fs::rename(&parent, dir.path().join("config-old")).unwrap();
-        expect_watched(&rx, &watched, "root event");
-        drain(&rx);
+        reanchored(&watcher, &rx, dir.path());
         mkdir(missing.join("demo"));
         expect_watched(&rx, &watched, "leaf event");
 
         let (dir, base) = tmp_sub("base");
         let elsewhere = dir.path().join("elsewhere");
         mkdir(&elsewhere);
-        let (_watcher, rx, watched) = watch_single(&base.join("config/plugins"));
-        std::thread::sleep(Duration::from_millis(300));
+        let (watcher, rx, watched) = watch_single(&base.join("config/plugins"));
         std::os::unix::fs::symlink(&elsewhere, base.join("config")).unwrap();
-        std::thread::sleep(Duration::from_millis(800));
-        drain(&rx);
+        reanchored(&watcher, &rx, &elsewhere);
         mkdir(elsewhere.join("plugins/demo"));
         expect_watched(&rx, &watched, "leaf event through symlink");
     }

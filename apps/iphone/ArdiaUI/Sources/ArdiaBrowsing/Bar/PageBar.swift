@@ -53,7 +53,7 @@ struct PageBar: View {
     GlassEffectContainer(spacing: GlassTokens.barMergeSpacing) {
       ZStack {
         row
-        pill
+        addressShape
       }
     }
     .frame(width: geometry.screen.width, height: geometry.screen.height, alignment: .topLeading)
@@ -78,13 +78,6 @@ struct PageBar: View {
         .frame(width: geometry.control, height: geometry.control)
         .materializedGlass(shown, glass, in: .circle)
         .position(x: geometry.tabsButton.midX + slide, y: geometry.tabsButton.midY)
-      addressCapsule
-        .handedOff(hiddenAnchor == .address)
-        .frame(width: geometry.address.width, height: geometry.control)
-        .materializedGlass(shown, glass, in: .capsule, handedOff: hiddenAnchor == .address)
-        .searchAnchor(.address, shape: .capsule, glyph: .host(page.barHost))
-        .modifier(MorphID(id: .address, namespace: morph))
-        .position(x: geometry.address.midX, y: geometry.address.midY)
       plusButton
         .handedOff(hiddenAnchor == .barPlus)
         .frame(width: geometry.control, height: geometry.control)
@@ -159,13 +152,47 @@ struct PageBar: View {
       .presentationSource(.pageMenu)
       .accessibilityLabel(String(localized: "Page Menu"))
     }
-    .opacity(1 - fold)
     .foregroundStyle(.primary)
+  }
+
+  private var addressShape: some View {
+    let pillFrame = geometry.pill(width: pillWidth)
+    let frame = fold == 1 ? pillFrame : geometry.address
+    let height = fold == 1 ? BarGeometry.pillHeight : geometry.control
+    return ZStack {
+      addressCapsule
+        .frame(width: geometry.address.width, height: geometry.control)
+        .opacity(1 - fold)
+        .allowsHitTesting(fold == 0)
+        .accessibilityHidden(fold > 0)
+      pillContent
+        .opacity(fold)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+    .frame(width: frame.width, height: height)
     .overlay(alignment: .bottom) { loadingLine }
     .clipShape(.capsule)
+    .handedOff(hiddenAnchor == .address)
+    .materializedGlass(true, glass, in: .capsule, handedOff: hiddenAnchor == .address)
+    .searchAnchor(.address, shape: .capsule, glyph: .host(page.barHost))
+    .modifier(MorphID(id: .address, namespace: morph))
     .presentationSource(.reader)
     .contentShape(.contextMenuPreview, Capsule())
     .contextMenu { addressMenu }
+    .frame(height: fold == 1 ? BarGeometry.pillHitHeight : geometry.control)
+    .overlay {
+      if fold == 1 {
+        Button(action: actions.expand) {
+          Color.clear.contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(String(localized: "Show Toolbar"))
+        .accessibilityValue(page.spokenAddress)
+        .accessibilityHint(String(localized: "Touch and hold for link options."))
+      }
+    }
+    .position(x: frame.midX, y: frame.midY)
   }
 
   @ViewBuilder
@@ -236,46 +263,24 @@ struct PageBar: View {
     }
   }
 
-  private var pill: some View {
-    let frame = geometry.pill(width: pillWidth)
-    let startScale = 1 / BarGeometry.foldScale
-    let scale = reduceMotion ? 1 : startScale + (1 - startScale) * fold
-    return Button(action: actions.expand) {
-      HStack(spacing: 6) {
-        if incognito {
-          IncognitoEyes(size: IncognitoEyes.Size.pill).foregroundStyle(.secondary)
-        }
-        leadingMark(size: FaviconSize.pill, lockSize: 13)
-        Text(page.barHost)
-          .font(.system(size: 13.5, weight: .medium))
-          .lineLimit(1)
-          .truncationMode(.head)
-          .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-        DownloadIndicator(downloads: downloads, size: .pill, accent: Color(rgb: lineColor), open: actions.openDownloads)
+  private var pillContent: some View {
+    HStack(spacing: 6) {
+      if incognito {
+        IncognitoEyes(size: IncognitoEyes.Size.pill).foregroundStyle(.secondary)
       }
-      .padding(.horizontal, 12)
-      .frame(height: BarGeometry.pillHeight)
-      .fixedSize()
-      .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pillWidth = $0 }
-      .frame(width: frame.width, height: BarGeometry.pillHeight)
-      .overlay(alignment: .bottom) { loadingLine }
-      .clipShape(.capsule)
-      .foregroundStyle(.primary)
-      .opacity(fold)
-      .materializedGlass(fold > 0.5, glass, in: .capsule)
-      .frame(height: BarGeometry.pillHitHeight)
-      .contentShape(.rect)
+      leadingMark(size: FaviconSize.pill, lockSize: 13)
+      Text(page.barHost)
+        .font(.system(size: 13.5, weight: .medium))
+        .lineLimit(1)
+        .truncationMode(.head)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+      DownloadIndicator(downloads: downloads, size: .pill, accent: Color(rgb: lineColor), open: actions.openDownloads)
     }
-    .buttonStyle(.plain)
-    .contentShape(.contextMenuPreview, Capsule())
-    .contextMenu { addressMenu }
-    .scaleEffect(scale)
-    .position(x: frame.midX, y: frame.midY)
-    .allowsHitTesting(fold == 1)
-    .accessibilityHidden(fold < 1)
-    .accessibilityLabel(String(localized: "Show Toolbar"))
-    .accessibilityValue(page.spokenAddress)
-    .accessibilityHint(String(localized: "Touch and hold for link options."))
+    .padding(.horizontal, 12)
+    .frame(height: BarGeometry.pillHeight)
+    .fixedSize()
+    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pillWidth = $0 }
+    .foregroundStyle(.primary)
   }
 }
 

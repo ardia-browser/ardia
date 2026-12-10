@@ -115,6 +115,43 @@ window today:
 
 The other declared slots are accepted but not rendered yet (#8079).
 
+## Site switches and the page bar
+
+A plugin can add per-site switches to Site Controls and a striped page bar that shows on the sites
+where a switch is on. They need no capability and no `main`:
+
+```json
+"contributes": {
+  "siteSwitches": [{ "key": "on", "title": "Developer Mode", "icon": "hammer" }],
+  "pageBar": {
+    "look": "stripes",
+    "when": { "siteSwitch": "on" },
+    "buttons": ["siteControls", "address", "copyLink", "|", "console", "network", "inspect", "|", "extensions", "split"]
+  }
+}
+```
+
+- `siteSwitches` takes up to 4 switches; `key` is 1 to 64 letters, digits, dashes or underscores,
+  `title` 1 to 64 bytes, and `icon` a symbol name. Switches are saved per host (ports ignored) in
+  the `pluginSiteSwitches` setting as `"<plugin>/<key>": ["localhost", …]`.
+- `pageBar.when.siteSwitch` names one of the plugin's switches. `buttons` takes 1 to 16 of `|`,
+  `siteControls`, `address`, `copyLink`, `console`, `network`, `inspect`, `extensions` and
+  `split`. The URL always shows: `address` places it and makes it open the command bar, and
+  without `address` it leads the bar and only shows. With a toolbar, `console`, `network` and
+  `inspect` sit in the address field instead.
+- `console` and `network` open DevTools on their panel, switch to it when DevTools shows the other
+  one, and close DevTools when it already shows theirs. `inspect` toggles the element picker.
+  The bar knows the panel only from its own clicks: after DevTools opens another way (⌥⌘J, the
+  page menu's Inspect, the control socket) or the user picks a panel inside DevTools, a button can
+  take an extra click or close DevTools instead of switching. On Linux and Windows `network` opens
+  the last panel. In a WebKit tab `network` toggles Web Inspector and `inspect` only turns the
+  picker on.
+- A page shows one bar. When several plugins' switches are on for a host, the plugin whose id
+  sorts first shows its bar; every switch still lists in Site Controls.
+- Site Controls never lists the switches in a private window, so a private visit never saves its
+  host. The bar shows in a private window only when the plugin has the Private Windows grant and
+  the site's switch was turned on in a normal window. Both go away while the plugin is off.
+
 ## Runtime, timers, media and widgets
 
 - Main VMs run with a 256 MB heap and 500 ms turn budget; workers run with 512 MB and 10 s.

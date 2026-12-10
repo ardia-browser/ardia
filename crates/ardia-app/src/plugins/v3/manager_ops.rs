@@ -355,6 +355,18 @@ impl Manager {
             });
         }
         let live = Some(Arc::downgrade(ctx));
+        if let Some(controls) = super::super::page_bar_decls::site_controls(
+            &ctx.id,
+            &manifest.contributions.site_switches,
+            manifest.contributions.page_bar.as_ref(),
+            ctx.effective.private_windows,
+        ) {
+            self.ui.send(UiOp::SiteControls {
+                owner: owner.clone(),
+                controls: Box::new(controls),
+                live: live.clone(),
+            });
+        }
         let view = |path: &str, export: &str| ViewMount {
             owner: owner.clone(),
             runtime: runtime.clone(),

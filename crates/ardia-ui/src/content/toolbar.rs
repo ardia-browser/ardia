@@ -859,7 +859,7 @@ fn address(
         installed_app: installed_app.clone().map(SharedString::from),
         insecure,
     });
-    let developer = crate::content::developer_bar::developer_mode_shown(c.state, &tab.url);
+    let developer = crate::content::developer_bar::page_bar_buttons(c.host.as_ref(), c.state, tab);
     let capture = c.host.media_access(&tab.id);
     let emit = c.emit.clone();
     let window = c.window.id.clone();
@@ -873,7 +873,7 @@ fn address(
     let menu_tab = tab.id.clone();
     let text = if blank {
         empty_field_text(c)
-    } else if developer {
+    } else if developer.is_some() {
         div()
             .flex_1()
             .min_w_0()
@@ -1062,14 +1062,14 @@ fn address(
                         focus_first(Msg::TogglePopover(Popover::SiteControls)),
                     ))
                 })
-                .when(developer, |this| {
+                .when_some(developer, |this, buttons| {
                     this.children(crate::content::developer_bar::tools_buttons(
                         c,
                         tab,
+                        &buttons,
                         bar.ink,
                         row.field_button,
                         row.field_button_radius,
-                        crate::content::developer_bar::FIELD_GLYPH,
                         focus.clone(),
                     ))
                 })

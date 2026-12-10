@@ -926,7 +926,7 @@ pub fn tile_grid(columns: usize, cells: Vec<AnyElement>) -> AnyElement {
 pub fn setting_row(
     c: &Chrome,
     id: impl Into<SharedString>,
-    icon: &'static str,
+    icon: &str,
     title: impl Into<SharedString>,
     value: impl Into<SharedString>,
     on: bool,

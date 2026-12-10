@@ -5488,8 +5488,13 @@ impl BrowserWindowView {
         if !strip_peek {
             crate::sidebar::tab_strip::reset_peek(&self.window_id);
         }
-        let developer_bar =
-            crate::content::developer_bar::shows(&state, &self.window_id, &layout, page_full);
+        let developer_bar = crate::content::developer_bar::shows(
+            self.host.as_ref(),
+            &state,
+            &self.window_id,
+            &layout,
+            page_full,
+        );
         let full_toolbar_row = layout.toolbar;
         let toolbar_height = (!page_full && !developer_bar).then(|| {
             crate::content::auto_hide::toolbar_height(

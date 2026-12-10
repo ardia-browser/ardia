@@ -53,6 +53,7 @@ pub const CONFIG_SETTING_KEYS: &[&str] = &[
     "unreadHiddenSites",
     "neverTranslateSites",
     "developerModeSites",
+    "pluginSiteSwitches",
     "pinnedTabsReopenAtPinnedUrl",
     "autoPictureInPicture",
     "playingNowAcrossProfiles",

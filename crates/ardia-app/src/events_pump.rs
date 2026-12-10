@@ -946,6 +946,7 @@ impl AppCoordinator {
                             bridge.devtools_open.insert(state_tab);
                         } else {
                             bridge.devtools_open.remove(&state_tab);
+                            bridge.devtools_tools.remove(&state_tab);
                         }
                     }
                     self.forget_devtools_view(tab);

@@ -117,6 +117,7 @@ pub enum HostCall {
     StopFinding(TabId),
     DevTools(TabId),
     DevToolsPanel(TabId, crate::host::DevToolsPanel),
+    DevToolsTool(TabId, crate::host::DevToolsTool),
     JumpToSelection(TabId),
     AppCommand {
         window: WindowId,
@@ -395,6 +396,7 @@ struct Recorded {
     settings_replies: Vec<(String, Result<serde_json::Value, String>)>,
     profile_flags: HashMap<ProfileId, crate::host::ProfileFlags>,
     menu_pick: Option<Option<String>>,
+    site_controls: Vec<Arc<crate::plugins::page_bars::PluginSiteControls>>,
     held_menus: Option<Vec<futures::channel::oneshot::Sender<Option<String>>>>,
     native_menu_open: bool,
     prompt_answer: Option<Option<String>>,
@@ -1104,6 +1106,13 @@ impl MockUiHost {
 
     pub fn set_downloads(&self, downloads: Option<crate::host::DownloadSettings>) {
         self.recorded.lock().downloads = downloads;
+    }
+
+    pub fn set_plugin_site_controls(
+        &self,
+        controls: Vec<crate::plugins::page_bars::PluginSiteControls>,
+    ) {
+        self.recorded.lock().site_controls = controls.into_iter().map(Arc::new).collect();
     }
 
     pub fn set_menu_pick(&self, pick: Option<Option<String>>) {
@@ -2681,6 +2690,14 @@ impl UiHost for MockUiHost {
 
     fn show_devtools_panel(&self, tab_id: TabId, panel: crate::host::DevToolsPanel) {
         self.record(HostCall::DevToolsPanel(tab_id, panel));
+    }
+
+    fn plugin_site_controls(&self) -> Vec<Arc<crate::plugins::page_bars::PluginSiteControls>> {
+        self.recorded.lock().site_controls.clone()
+    }
+
+    fn devtools_tool(&self, tab_id: TabId, tool: crate::host::DevToolsTool) {
+        self.record(HostCall::DevToolsTool(tab_id, tool));
     }
 
     fn jump_to_selection(&self, tab_id: TabId) {

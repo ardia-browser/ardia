@@ -545,6 +545,18 @@ pub trait UiHost: Send + Sync + 'static {
         self.toggle_devtools(tab_id);
     }
 
+    fn plugin_site_controls(&self) -> Vec<Arc<crate::plugins::page_bars::PluginSiteControls>> {
+        Vec::new()
+    }
+
+    fn devtools_tool(&self, tab_id: TabId, tool: DevToolsTool) {
+        match tool {
+            DevToolsTool::Console => self.show_devtools_panel(tab_id, DevToolsPanel::Console),
+            DevToolsTool::Inspect => self.show_devtools_panel(tab_id, DevToolsPanel::Inspect),
+            DevToolsTool::Network => self.toggle_devtools(tab_id),
+        }
+    }
+
     fn jump_to_selection(&self, tab_id: TabId) {
         let _ = tab_id;
     }
@@ -1679,6 +1691,13 @@ pub struct OfficialPlugin {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DevToolsPanel {
     Console,
+    Inspect,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DevToolsTool {
+    Console,
+    Network,
     Inspect,
 }
 

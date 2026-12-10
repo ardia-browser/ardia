@@ -166,15 +166,21 @@ function createGestureMock() {
   const GestureDetector = Symbol("GestureDetector");
   const Tap = () => {
     const chain: Record<string, unknown> = {};
-    for (const method of ["withTestId", "enabled", "maxDistance", "maxDuration", "onTouchesDown", "onBegin", "onEnd", "onFinalize"]) {
+    for (const method of ["withTestId", "enabled", "maxDistance", "maxDuration"]) {
       chain[method] = () => chain;
+    }
+    for (const method of ["onTouchesDown", "onBegin", "onEnd", "onFinalize"]) {
+      chain[method] = (callback: unknown) => {
+        chain[`${method}Callback`] = callback;
+        return chain;
+      };
     }
     return chain;
   };
   return { GestureDetector, Gesture: { Tap } };
 }
 
-function loadDeckHitTarget(runtime: HookRuntime, deckTurn: ReturnType<typeof loadDeckTurn>, View: symbol, useChromeSystemGlass = () => false) {
+function loadDeckHitTarget(runtime: HookRuntime, deckTurn: ReturnType<typeof loadDeckTurn>, View: symbol, useChromeSystemGlass = () => false, reanimated: Record<string, unknown> = {}, deckHitAccepted: () => void = () => undefined) {
   const code = transpileCjs(DECK_HIT_TARGET_PATH);
   const baseRequire = createRequire(DECK_HIT_TARGET_PATH);
   const mod = { exports: {} as Record<string, unknown> };
@@ -182,12 +188,17 @@ function loadDeckHitTarget(runtime: HookRuntime, deckTurn: ReturnType<typeof loa
   const mocks: Record<string, unknown> = {
     react: runtime.react,
     "react-native": { View },
-    "react-native-reanimated": { __esModule: true, default: { View }, runOnJS: (fn: unknown) => fn, useAnimatedStyle: (style: () => unknown) => style() },
+    "react-native-reanimated": {
+      __esModule: true, default: { View }, runOnJS: (fn: unknown) => fn, useAnimatedStyle: (style: () => unknown) => style(),
+      useSharedValue: <T,>(value: T) => ({ value }), ReduceMotion: { Never: "never" }, ...reanimated,
+    },
     "react-native-gesture-handler": gesture,
-    "../../state/browse/store": { deckHitAccepted: () => undefined },
+    "../../state/browse/store": { deckHitAccepted },
     "../../state/search/standbyReveal": { revealStandbyFromDeck: () => undefined },
     "../../state/browse/deckTurn": deckTurn,
     "../browsing/ChromeGlass": { useChromeSystemGlass },
+    "../ui/motion": { reducedFade: (duration: number) => ({ duration, reduceMotion: "never" }) },
+    "../ui/PressInPlace": { releaseDelayMs: (down: number, up: number) => Math.max(0, 90 - (up - down)) },
     "../ui/tokens": { press: { filledOpacity: 0.8 } },
   };
   new Function("require", "module", "exports", "React", code)((s: string) => (s in mocks ? mocks[s] : baseRequire(s)), mod, mod.exports, runtime.react);
@@ -273,6 +284,54 @@ test("DeckHitTarget applies origin offsets for pressDeckControl and never squish
       assert.deepEqual(render(), [undefined, { opacity: nativeGlass ? 1 : 0.8 }]);
     }
   }
+});
+
+test("an accepted 20 ms deck tap dispatches immediately and stays dimmed through 90 ms", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const now = t.mock.method(Date, "now", () => 100);
+  const runtime = createHookRuntime();
+  const deckTurn = loadDeckTurn();
+  const useRef = runtime.react.useRef as <T>(value: T) => { current: T };
+  const reanimated = {
+    useSharedValue: (initial: number) => useRef({
+      get value() { return initial; },
+      set value(next: number | { delay: number; target: number }) {
+        if (typeof next === "number") initial = next;
+        else setTimeout(() => { initial = next.target; }, next.delay);
+      },
+    }).current,
+    withTiming: (target: number, config: unknown) => {
+      assert.deepEqual(config, { duration: 0, reduceMotion: "never" });
+      return target;
+    },
+    withDelay: (delay: number, target: number, reduceMotion: string) => {
+      assert.equal(reduceMotion, "never");
+      return { delay, target };
+    },
+  };
+  const accepted = t.mock.fn();
+  const { DeckHitTarget } = loadDeckHitTarget(runtime, deckTurn, Symbol("View"), () => false, reanimated, accepted);
+  deckTurn.prepareDeck({ tabId: "tab-1", order: ["tab-1"], revision: "0:" });
+  deckTurn.takeDeckTurn();
+  const render = () => runtime.render(() => DeckHitTarget({ control: "plus", live: true, originY: 760 })) as RenderedNode;
+  const tree = render();
+  const hit = (node: RenderedNode) => findNodes(node, (el) => el.props?.testID === "deckHit-plus")[0]!;
+  const onLayout = hit(tree).props.onLayout as (event: unknown) => void;
+  onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 48, height: 48 } } });
+  const gesture = tree.props.gesture as Record<"onTouchesDownCallback" | "onEndCallback" | "onFinalizeCallback", (...args: unknown[]) => void>;
+  const point = { absoluteX: 24, absoluteY: 784 };
+  gesture.onTouchesDownCallback({ allTouches: [point] }, { fail: () => assert.fail("tap rejected") });
+  assert.deepEqual(hit(render()).props.style, [undefined, { opacity: 0.8 }]);
+
+  now.mock.mockImplementation(() => 120);
+  gesture.onEndCallback(point, true);
+  gesture.onFinalizeCallback();
+  assert.equal(accepted.mock.callCount(), 1);
+  assert.equal(deckTurn.deckTurn.pressed.value, "");
+  t.mock.timers.tick(69);
+  assert.deepEqual(hit(render()).props.style, [undefined, { opacity: 0.8 }]);
+  t.mock.timers.tick(1);
+  assert.deepEqual(hit(render()).props.style, [undefined, { opacity: 1 }]);
 });
 
 test("DeckBottomBar registers screen hit bounds accurately in native BarGlassGroup and fallback modes", () => {

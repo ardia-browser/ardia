@@ -181,11 +181,12 @@ export function holdToast(holding: boolean) {
   } else scheduleDismissal(showing.id, TOAST_RELEASE_MS);
 }
 
-export function tapToast() {
+export function tapToast(id: number) {
   const toast = useToasts.getState().toast;
+  if (toast?.id !== id) return;
   expiredId = null;
   useToasts.setState({ toast: null });
-  toast?.action?.run();
+  toast.action?.run();
 }
 
 export const dismissToast = () => {

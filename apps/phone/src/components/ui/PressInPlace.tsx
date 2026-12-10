@@ -1,5 +1,5 @@
 import { createContext, useContext, useMemo, useState, type ComponentProps, type ReactNode, type Ref } from "react";
-import { Platform, Pressable, StyleSheet, View, type StyleProp, type ViewInstance, type ViewStyle } from "react-native";
+import { Platform, Pressable, StyleSheet, View, type Insets, type StyleProp, type ViewInstance, type ViewStyle } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { ReduceMotion, useAnimatedStyle, useSharedValue, withDelay, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
 import { prepareHaptic, type HapticEvent } from "../../state/app/haptics";
@@ -68,7 +68,8 @@ export function movedPastCancel(fromX: number, fromY: number, toX: number, toY: 
   return Math.hypot(toX - fromX, toY - fromY) > pressMotion.cancelDistance;
 }
 
-export function usePressTouch(testID: string, disabled: boolean, reduceMotion = false, prepares: HapticEvent | null = null) {
+export function usePressTouch(testID: string, disabled: boolean, reduceMotion = false, prepares: HapticEvent | null = null, hitSlop?: Insets | number) {
+  const { top, bottom, left, right } = typeof hitSlop === "number" ? { top: hitSlop, bottom: hitSlop, left: hitSlop, right: hitSlop } : hitSlop ?? {};
   const held = useSharedValue(0);
   const downAt = useSharedValue(0);
   const pressing = useSharedValue(false);
@@ -84,7 +85,9 @@ export function usePressTouch(testID: string, disabled: boolean, reduceMotion = 
         : withSpring(0, pressMotion.upSpring);
       held.value = wait > 0 ? withDelay(wait, release, ReduceMotion.Never) : release;
     };
-    return Gesture.Manual()
+    const gesture = Gesture.Manual();
+    if (top !== undefined || bottom !== undefined || left !== undefined || right !== undefined) gesture.hitSlop({ top, bottom, left, right });
+    return gesture
       .withTestId(testID)
       .enabled(!disabled)
       .shouldCancelWhenOutside(true)
@@ -110,7 +113,7 @@ export function usePressTouch(testID: string, disabled: boolean, reduceMotion = 
         manager.fail();
       })
       .onFinalize(() => letGo(false));
-  }, [held, downAt, pressing, origin, testID, disabled, reduceMotion, prepares]);
+  }, [held, downAt, pressing, origin, testID, disabled, reduceMotion, prepares, top, bottom, left, right]);
   return { held, touch };
 }
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
-import { dismissToast, holdToast, showToast, TOAST_ACTION_DURATION_MS, TOAST_DURATION_MS, TOAST_RELEASE_MS, toastDuration, updateToast, useToasts } from "./store.ts";
+import { dismissToast, holdToast, showToast, tapToast, TOAST_ACTION_DURATION_MS, TOAST_DURATION_MS, TOAST_RELEASE_MS, toastDuration, updateToast, useToasts } from "./store.ts";
 
 test("the same message shown again keeps the toast and only extends its time, as Compose's ToastCenter does", () => {
   mock.timers.enable({ apis: ["setTimeout"] });
@@ -40,6 +40,23 @@ test("a finger on the toast holds it, and letting go gives it 1.2 s more", () =>
     dismissToast();
     mock.timers.reset();
   }
+});
+
+test("a delayed tap leaves the replacement toast and its action alone", (t) => {
+  t.after(dismissToast);
+  const first = t.mock.fn();
+  const second = t.mock.fn();
+  const tappedId = showToast({ title: "First", action: { label: "Open", run: first } });
+  const currentId = showToast({ title: "Second", action: { label: "Open", run: second } });
+
+  tapToast(tappedId);
+  assert.equal(first.mock.callCount(), 0);
+  assert.equal(second.mock.callCount(), 0);
+  assert.equal(useToasts.getState().toast?.id, currentId);
+
+  tapToast(currentId);
+  assert.equal(second.mock.callCount(), 1);
+  assert.equal(useToasts.getState().toast, null);
 });
 
 test("an old single-string toast becomes a card whose title is the message, on a neutral icon tile, with no detail", () => {

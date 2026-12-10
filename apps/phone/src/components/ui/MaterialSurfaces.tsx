@@ -215,7 +215,8 @@ export function MaterialSheet({ open, onDismiss, onTapAway, onBack, onHidden, ex
     const spreadMs = docksBar && !reduceMotion ? materialDuration.short3 : 0;
     const slideMs = materialSheetMs(reduceMotion, open);
     if (open) {
-      drag.value = 0;
+      if (!reduceMotion || shown.value === 0) drag.value = 0;
+      else if (drag.value !== 0) drag.value = withTiming(0, reducedFade(slideMs));
       barSpread.value = materialMove(1, "standard", spreadMs);
       const rise = reduceMotion ? withTiming(1, reducedFade(slideMs)) : materialMove(1, materialMotion.sheetEnter.easing, slideMs);
       shown.value = spreadMs > 0 ? withDelay(spreadMs, rise) : rise;
@@ -225,7 +226,8 @@ export function MaterialSheet({ open, onDismiss, onTapAway, onBack, onHidden, ex
       "worklet";
       if (finished) runOnJS(onHidden)();
     };
-    if (docksBar) drag.value = materialMove(0, materialMotion.sheetExit.easing, slideMs);
+    if (reduceMotion) cancelAnimation(drag);
+    else if (docksBar) drag.value = materialMove(0, materialMotion.sheetExit.easing, slideMs);
     if (spreadMs > 0) {
       shown.value = materialMove(0, materialMotion.sheetExit.easing, slideMs);
       barSpread.value = withDelay(slideMs, materialMove(0, "standard", spreadMs, hidden));
@@ -338,7 +340,10 @@ export function MaterialSheet({ open, onDismiss, onTapAway, onBack, onHidden, ex
   const dockedBarLift = useAnimatedStyle(() => {
     const dockInset = materialSize.touchTarget + insets.top * expansion.value;
     const lift = liveSheetHeight.value - dockedBarBottom - materialBottomBar.field - dockInset;
-    return { transform: [{ translateY: drag.value - lift * shown.value }] };
+    return {
+      transform: [{ translateY: drag.value - lift * (reduceMotion ? 1 : shown.value) }],
+      opacity: reduceMotion ? shown.value : 1,
+    };
   });
   const sheetMotionNow = () => {
     "worklet";

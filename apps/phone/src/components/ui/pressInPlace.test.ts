@@ -9,6 +9,7 @@ import * as sharedMotion from "../../lib/sharedMotion.ts";
 import * as trayMotion from "../../lib/trayMotion.ts";
 import * as sheetDrag from "../../lib/sheetDrag.ts";
 import * as sheetPresence from "../../lib/sheetPresence.ts";
+import * as hitTarget from "./hitTarget.ts";
 import * as pressStyleSplit from "./pressStyleSplit.ts";
 import * as toastTouch from "../../state/toasts/touch.ts";
 
@@ -903,6 +904,47 @@ test("a twenty millisecond reduced-motion tap holds feedback for seventy more mi
   assert.deepEqual(delayed, [[70, { to: 0, config: { duration: 0, reduceMotion: "never" } }, "never"]]);
 });
 
+test("a slop field accessory attaches press feedback to its expanded touch target", () => {
+  const runtime = createHookRuntime();
+  const rn = createReactNativeStub("android");
+  const touch = chainableGesture();
+  let feedbackSlop: unknown;
+  touch.hitSlop = (slop: unknown) => {
+    feedbackSlop = slop;
+    return touch;
+  };
+  const gestureHandler = { ...createGestureHandlerStub(), Gesture: { Manual: () => touch } };
+  const tokens = pressTokensUnderTest();
+  const mocks = {
+    react: runtime.react,
+    "react-native": rn,
+    "react-native-gesture-handler": gestureHandler,
+    "react-native-reanimated": createReanimatedStub(),
+    "../../state/app/haptics": {},
+    "./contrast": { useReduceMotion: () => true },
+    "./motion": motionUnderTest(),
+    "./pressStyleSplit": pressStyleSplit,
+    "./screenReaderActions": {},
+    "./theme": { useTheme: () => ({}) },
+    "./tokens": tokens,
+  };
+  const pressInPlace = loadTsxModule(PRESS_IN_PLACE_PATH, mocks);
+  const press = loadTsxModule(resolve(UI_DIR, "Press.tsx"), { ...mocks, "./PressInPlace": pressInPlace });
+  const { FieldAccessory } = loadTsxModule(resolve(UI_DIR, "FieldControls.tsx"), {
+    ...mocks, "./Press": press, "./PressInPlace": pressInPlace, "./hitTarget": hitTarget, "./Symbol": { Symbol: "Symbol" },
+  }) as { FieldAccessory: (props: Record<string, unknown>) => ElementNode };
+  const accessory = FieldAccessory({ icon: "xmark", label: "Clear", layout: "slop" });
+  const detector = runtime.render(accessory.type as (props: ElementNode["props"]) => ElementNode, accessory.props) as ElementNode;
+  assert.equal(detector.type, gestureHandler.GestureDetector);
+  assert.equal(detector.props.gesture, touch);
+  const [target] = directChildrenOf(detector) as ElementNode[];
+  assert.equal(target?.type, rn.Pressable);
+  assert.deepEqual(target.props.hitSlop, { top: 14, bottom: 14, left: 14, right: 14 });
+  assert.deepEqual(feedbackSlop, target.props.hitSlop);
+  const [face] = directChildrenOf(target) as ElementNode[];
+  assert.equal(flattenStyle(face?.props.style).height, 20);
+});
+
 test("the classic reduced-motion toggle switches the knob position while the fill is still fading", () => {
   const rn = createReactNativeStub("android");
   const reanimated = { ...createReanimatedStub(), useSharedValue: () => ({ value: 0.4 }) };
@@ -1151,32 +1193,96 @@ test("a warm classic sheet closed with Reduce Motion stays hidden when the setti
   assert.equal(sheet.progress.value, 1);
 });
 
-test("the Android Material sheet fades in and out while system Reduce Motion is on", (t) => {
+test("the reduced-motion docked bar fades in place and the dragged sheet and bar fade from their release position", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const harness = sheetHarness({ value: true }, true);
+  const MaterialSheet = harness.load("MaterialSurfaces.tsx", "MaterialSheet");
+  let hidden = 0;
+  let dismissed = 0;
+  const scrollY = { value: 0 };
+  const render = (open: boolean) => {
+    const tree = harness.render(MaterialSheet, {
+      open,
+      dockedBar: () => null,
+      expandableList: { scrollY, compactMaxHeight: 400 },
+      onDismiss: () => dismissed++,
+      onHidden: () => hidden++,
+    });
+    const [sheet] = findElements(tree, (element) => element.props.testID === "materialSheet");
+    const [bar] = findElements(tree, (element) => element.props.testID === "materialSheetDockedBar");
+    assert.ok(sheet && bar);
+    return { sheet: flattenStyle(sheet.props.style), bar: flattenStyle(bar.props.style) };
+  };
+  render(true);
+  const initial = render(true);
+  assert.equal(initial.sheet.opacity, 0);
+  assert.equal(initial.bar.opacity, 0);
+  assert.notDeepEqual(initial.bar.transform, [{ translateY: 0 }]);
+  harness.advance(0.5);
+  const halfway = render(true);
+  assert.equal(halfway.sheet.opacity, 0.5);
+  assert.equal(halfway.bar.opacity, 0.5);
+  assert.deepEqual(halfway.sheet.transform, [{ translateY: 0 }]);
+  assert.deepEqual(halfway.bar.transform, initial.bar.transform);
+  harness.advance(1);
+  assert.deepEqual(render(true).bar.transform, initial.bar.transform);
+
+  harness.pan.fire("onStart");
+  const release = { translationY: 100, velocityY: 1000 };
+  harness.pan.fire("onUpdate", release);
+  harness.pan.fire("onEnd", release, true);
+  assert.equal(dismissed, 1);
+  const dragged = render(true);
+  assert.deepEqual(dragged.sheet.transform, [{ translateY: 100 }]);
+  assert.notDeepEqual(dragged.bar.transform, initial.bar.transform);
+
+  render(false);
+  assert.deepEqual(render(false), dragged);
+  harness.advance(0.5);
+  const closing = render(false);
+  assert.equal(closing.sheet.opacity, 0.5);
+  assert.equal(closing.bar.opacity, 0.5);
+  assert.deepEqual(closing.sheet.transform, dragged.sheet.transform);
+  assert.deepEqual(closing.bar.transform, dragged.bar.transform);
+  assert.equal(hidden, 0);
+  harness.advance(1);
+  assert.equal(render(false).sheet.opacity, 0);
+  assert.equal(render(false).bar.opacity, 0);
+  assert.equal(hidden, 1);
+});
+
+test("reopening an undocked Material sheet mid-fade settles from its current offset", (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const harness = sheetHarness({ value: true }, true);
   const MaterialSheet = harness.load("MaterialSurfaces.tsx", "MaterialSheet");
   let hidden = 0;
   const render = (open: boolean) => {
-    const tree = harness.render(MaterialSheet, { open, onHidden: () => hidden++ });
-    const [surface] = findElements(tree, (element) => element.props.testID === "materialSheet");
-    assert.ok(surface);
-    return flattenStyle(surface.props.style);
+    const tree = harness.render(MaterialSheet, { open, onDismiss: () => undefined, onHidden: () => hidden++ });
+    const [sheet] = findElements(tree, (element) => element.props.testID === "materialSheet");
+    assert.ok(sheet);
+    return flattenStyle(sheet.props.style);
   };
   render(true);
-  assert.equal(render(true).opacity, 0);
-  harness.advance(0.5);
-  const halfway = render(true);
-  assert.equal(halfway.opacity, 0.5);
-  assert.deepEqual(halfway.transform, [{ translateY: 0 }]);
   harness.advance(1);
+  const release = { translationY: 250, velocityY: 0 };
+  harness.pan.fire("onUpdate", release);
+  harness.pan.fire("onEnd", release, true);
   render(false);
-  assert.equal(render(false).opacity, 1);
   harness.advance(0.5);
-  assert.equal(render(false).opacity, 0.5);
-  assert.equal(hidden, 0);
+  const paused = render(false);
+  assert.equal(paused.opacity, 0.5);
+  assert.deepEqual(paused.transform, [{ translateY: 250 }]);
+
+  render(true);
+  assert.deepEqual(render(true), paused);
+  harness.advance(0.5);
+  const reopening = render(true);
+  assert.equal(reopening.opacity, 0.75);
+  assert.deepEqual(reopening.transform, [{ translateY: 125 }]);
   harness.advance(1);
-  assert.equal(render(false).opacity, 0);
-  assert.equal(hidden, 1);
+  assert.equal(render(true).opacity, 1);
+  assert.deepEqual(render(true).transform, [{ translateY: 0 }]);
+  assert.equal(hidden, 0);
 });
 
 test("archive reveal clamps a swipe release moving away from its target", () => {
@@ -1245,7 +1351,7 @@ test("a quick actionable toast tap holds dimming for the shared 90 ms", (t) => {
     "./theme": {},
     "./tokens": pressTokensUnderTest(),
   });
-  let tapped = 0;
+  const tapped: number[] = [];
   const host = loadTsxModule(resolve(COMPONENTS_DIR, "toasts/ToastHost.tsx"), {
     react: runtime.react,
     "react-native": rn,
@@ -1263,7 +1369,7 @@ test("a quick actionable toast tap holds dimming for the shared 90 ms", (t) => {
     "../../state/toasts/placement": {},
     "../../state/toasts/touch": toastTouch,
     "../../state/toasts/semantics": {},
-    "../../state/toasts/store": { tapToast: () => tapped++ },
+    "../../state/toasts/store": { tapToast: (id: number) => tapped.push(id) },
     "../browsing/hostPillTokens": {},
     "../search/useKeyboardHeight": {},
     "../ui": pressTokensUnderTest(),
@@ -1282,7 +1388,7 @@ test("a quick actionable toast tap holds dimming for the shared 90 ms", (t) => {
   const manager = { end: () => undefined, fail: () => undefined };
   for (const reduceMotion of [false, true]) {
     delayCalls.length = 0;
-    createToastGesture({ touch: { value: toastTouch.IDLE_TOAST_TOUCH }, drag: { value: 0 }, pressed, actionable, departing: { value: 0 }, reduceMotion });
+    createToastGesture({ id: 42, touch: { value: toastTouch.IDLE_TOAST_TOUCH }, drag: { value: 0 }, pressed, actionable, departing: { value: 0 }, reduceMotion });
     now.mock.mockImplementation(() => 100);
     touchGesture.fire("onTouchesDown", event, manager);
     assert.equal(pressed.value, 1);
@@ -1297,7 +1403,7 @@ test("a quick actionable toast tap holds dimming for the shared 90 ms", (t) => {
     assert.equal(pressed.value, 0);
     assert.equal(delayCalls.length, 1);
   }
-  assert.equal(tapped, 4);
+  assert.deepEqual(tapped, [42, 42, 42, 42]);
 });
 
 test("velocity-seeded toast and sheet springs settle monotonically at their targets", () => {

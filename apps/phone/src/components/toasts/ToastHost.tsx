@@ -194,14 +194,15 @@ function ToastView({ spot }: { spot: ToastSpot }) {
   useEffect(() => {
     if (toast && semantics.announcement === "announceForAccessibility") AccessibilityInfo.announceForAccessibility(toastAnnouncement(toast.spoken, actionLabel));
   }, [toast?.id, toast?.stage]);
-  const gesture = useMemo(() => toastTouchGesture({ touch, drag, pressed, actionable, departing, reduceMotion }), [reduceMotion]);
+  const id = card?.id;
+  const gesture = useMemo(() => toastTouchGesture({ id, touch, drag, pressed, actionable, departing, reduceMotion }), [id, reduceMotion]);
   const shown = useAnimatedStyle(() => toastMotionStyle(appear.value, drag.value, pressed.value ? press.filledOpacity : 1, departing.value === 1, reduceMotion));
   if (!card) return null;
   const live = toast !== null;
   const onAccessibilityAction = (event: AccessibilityActionEvent) => {
     const name = event.nativeEvent.actionName;
     if (dismissesToast(name)) dismissToast();
-    else if (activatesToast(name) && semantics.pressable) tapToast();
+    else if (activatesToast(name) && semantics.pressable) tapToast(card.id);
   };
   const escape = semantics.escapes ? dismissToast : undefined;
   const spokenLabel = toastAnnouncement(card.spoken, card.action?.label ?? null);
@@ -235,9 +236,9 @@ function ToastView({ spot }: { spot: ToastSpot }) {
   );
 }
 
-type TouchValues = { touch: SharedValue<ToastTouch>; drag: SharedValue<number>; pressed: SharedValue<number>; actionable: SharedValue<boolean>; departing: SharedValue<number>; reduceMotion: boolean };
+type TouchValues = { id: number | undefined; touch: SharedValue<ToastTouch>; drag: SharedValue<number>; pressed: SharedValue<number>; actionable: SharedValue<boolean>; departing: SharedValue<number>; reduceMotion: boolean };
 
-export function toastTouchGesture({ touch, drag, pressed, actionable, departing, reduceMotion }: TouchValues) {
+export function toastTouchGesture({ id, touch, drag, pressed, actionable, departing, reduceMotion }: TouchValues) {
   const now = () => {
     "worklet";
     return Date.now();
@@ -280,7 +281,7 @@ export function toastTouchGesture({ touch, drag, pressed, actionable, departing,
       const wait = end === "tap" && actionable.value ? releaseDelayMs(released.startAt, upAt) : 0;
       pressed.value = wait > 0 ? withDelay(wait, withTiming(0, reducedFade(0)), ReduceMotion.Never) : 0;
       if (end === "tap") {
-        if (actionable.value) runOnJS(tapToast)();
+        if (actionable.value && id !== undefined) runOnJS(tapToast)(id);
         manager.end();
         return;
       }

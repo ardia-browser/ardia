@@ -30,7 +30,7 @@ export function Press({ kind, label, hint, role, selected, checked, value, disab
   const { rowPressed, dark } = useTheme();
   const reduceMotion = useReduceMotion();
   const blocked = disabled || busy;
-  const { held, touch } = usePressTouch(`press:${label ?? rest.testID ?? kind}`, blocked, reduceMotion, rest.onLongPress ? "lift" : null);
+  const { held, touch } = usePressTouch(`press:${label ?? rest.testID ?? kind}`, blocked, reduceMotion, rest.onLongPress ? "lift" : null, hitSlop);
   const { place, face } = splitPressStyle(StyleSheet.flatten(style));
   const restingOpacity = face.opacity ?? 1;
   const look = useAnimatedStyle(() => {
@@ -42,25 +42,25 @@ export function Press({ kind, label, hint, role, selected, checked, value, disab
   const shadeColor = kind === "row" ? rowPressed : dark ? press.filledLightenDark : press.filledDarken;
   const shades = wantsShade && (kind === "row" || kind === "filled");
   return (
-    <Pressable
-      accessibilityRole={role ?? (rest.accessibilityRole ? undefined : "button")}
-      {...rest}
-      {...(label === undefined ? null : { accessibilityLabel: label })}
-      {...(hint === undefined ? null : { accessibilityHint: hint })}
-      {...(value === undefined ? null : { accessibilityValue: { text: value } })}
-      {...(role === undefined ? null : { accessibilityRole: role })}
-      ref={ref}
-      accessibilityState={{ ...rest.accessibilityState, disabled: blocked, ...(busy ? { busy } : null), ...(selected === undefined ? {} : { selected }), ...(checked === undefined ? {} : { checked }) }}
-      disabled={blocked}
-      hitSlop={hitSlop}
-      style={place}
-    >
-      <GestureDetector gesture={touch}>
+    <GestureDetector gesture={touch}>
+      <Pressable
+        accessibilityRole={role ?? (rest.accessibilityRole ? undefined : "button")}
+        {...rest}
+        {...(label === undefined ? null : { accessibilityLabel: label })}
+        {...(hint === undefined ? null : { accessibilityHint: hint })}
+        {...(value === undefined ? null : { accessibilityValue: { text: value } })}
+        {...(role === undefined ? null : { accessibilityRole: role })}
+        ref={ref}
+        accessibilityState={{ ...rest.accessibilityState, disabled: blocked, ...(busy ? { busy } : null), ...(selected === undefined ? {} : { selected }), ...(checked === undefined ? {} : { checked }) }}
+        disabled={blocked}
+        hitSlop={hitSlop}
+        style={place}
+      >
         <Animated.View collapsable={false} style={[face, look]}>
           {shades ? <Animated.View testID="pressShade" pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: shadeColor, borderRadius: face.borderRadius ?? 0 }, shade]} /> : null}
           {children}
         </Animated.View>
-      </GestureDetector>
-    </Pressable>
+      </Pressable>
+    </GestureDetector>
   );
 }

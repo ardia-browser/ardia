@@ -12,7 +12,7 @@ import type { Rect } from "../../lib/menuPlace";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { DeckPark } from "@ardia/phone-native";
 import Animated, { cancelAnimation, Easing, ReduceMotion, runOnJS, runOnUI, useAnimatedProps, useAnimatedReaction, useAnimatedStyle, useDerivedValue, useSharedValue, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
-import { countUsage } from "../../state/telemetry/telemetry";
+import { countUsage, usageCountingWindow } from "../../state/telemetry/telemetry";
 import { haptics } from "../../state/app/haptics";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { labTrace, markShownFrame, traceSlice } from "../../platform/lab";
@@ -80,12 +80,12 @@ import {
 } from "../../state/browse/store";
 import { menuOpenedHaptic } from "../../state/browse/tabMenus";
 import { useCanReopen, useHasArchivedTabs, useIncognito, usePrivateCount, useShownSpace } from "../../state/tabs/hooks";
-import { archiveCardLayout, chromeLayout, ConfirmSheet, deckChromeLayout, DeckLookBackdrop, iPhoneOr, DeckLookBackdropBase, FrostSource, GlassSource, measureAnchor, Menu, menuExitMs, MenuFloorProvider, moveTo, pointPlacer, Portal, ScrollActions, Shade, space, tabsCurve, tabsLayout, tabsMotion, type Confirmation, type MenuItem, useDesign, useFocusReturn, useReduceMotion, usesGlass, useTheme } from "../ui";
+import { archiveCardLayout, chromeLayout, ConfirmSheet, deckChromeLayout, DeckLookBackdrop, DeckLookBackdropBase, FrostSource, GlassSource, measureAnchor, Menu, menuExitMs, MenuFloorProvider, moveTo, pointPlacer, Portal, ScrollActions, Shade, space, tabsCurve, tabsLayout, tabsMotion, type Confirmation, type MenuItem, useDesign, useFocusReturn, useReduceMotion, usesGlass, useTheme } from "../ui";
 import { openSettings } from "../../state/settings/hooks";
 import { confirmInSheet, nativeMenus } from "../ui/MenuTrigger";
 import { useSyncEnabled } from "../../state/sync/hooks";
 import { isTabPinned, sendTargetsFor, spaceMoveTargets } from "../../state/sync/actions";
-import { currentTabs, moveTabBefore } from "../../state/tabs/store";
+import { currentTabs, moveTabBefore, useTabs } from "../../state/tabs/store";
 import { plusMenuCloses, tabMatchesQuery, type BrowserTab } from "../../state/tabs/tabModels";
 import { findTab, gridOrder } from "../../state/tabs/tabsState";
 import { DeckBar } from "./DeckBar";
@@ -958,9 +958,20 @@ export const TabDeck = memo(function TabDeck() {
     setMenu(null);
     const chosen = cardOpen();
     const path = pulls && chosen !== "coveringCard" ? "pulledCard" : chosen;
-    const pullFrom = tileFrame ? pullTarget(id, g.width, g.height, tileFrame, tileFrame.corner, g.screenCorner) : stackPullTarget(g, id, index, scroll.value, 0);
-    if (path === "pulledCard" && !growDeckPull(pullFrom, barBackWithPage, handOver, reduceMotion)) return;
-    if (tileFrame) setGrowingTile(tabs.get(id) ?? null);
+    if (path === "pulledCard") {
+      const pullFrom = tileFrame ? pullTarget(id, g.width, g.height, tileFrame, tileFrame.corner, g.screenCorner) : stackPullTarget(g, id, index, scroll.value, 0);
+      const count = !side && !incognito && tabs.get(id)?.isPrivate === false ? usageCountingWindow() : null;
+      const land = (opened: string, interrupted: boolean) => {
+        if (interrupted && count) {
+          const { surface, opening } = useBrowse.getState();
+          const now = useTabs.getState();
+          if (surface === "deck" && opening === opened && !now.incognito && findTab(now, opened)?.isPrivate === false) count("deck_opens_finished_by_touch");
+        }
+        handOver(opened);
+      };
+      if (!growDeckPull(pullFrom, barBackWithPage, land, reduceMotion)) return;
+      if (tileFrame) setGrowingTile(tabs.get(id) ?? null);
+    }
     openPath.current = path;
     if (path === "coveringCard") {
       coverPending.current = id;
@@ -1057,7 +1068,7 @@ export const TabDeck = memo(function TabDeck() {
       state.ready = true;
       labTrace(`PAGELAB card open page ${inPlace ? "in place" : "waited out the cap"}`);
       if (!inPlace && openPath.current !== "coveringCard" && !tabs.get(id)?.isPrivate) countUsage("card_opens_waited");
-      if (openPath.current === "pulledCard" && !state.landed && !reduceMotion) {
+      if (inPlace && openPath.current === "pulledCard" && !state.landed && !reduceMotion) {
         showGrowingPageLive(id);
         markTiming("page touchable");
       }
@@ -1905,7 +1916,7 @@ const COVER_LOST_MS = DRAWN_CAP_MS + 300;
 const HANDED_OVER_AWAY = 100_000;
 const ParkedDeck = Animated.createAnimatedComponent(DeckPark);
 const CARD_LANDED = 0.02;
-const DECK_SCREEN_CORNER = iPhoneOr(() => DECK.displayCornerRadius, () => screenCornerRadius(DECK.displayCornerRadius));
+const DECK_SCREEN_CORNER = () => screenCornerRadius(DECK.displayCornerRadius);
 const CHROME_BACK: MotionCurve = { type: "timing", durationMs: 0 };
 const CHROME_GLASS_MS = glassFadeMs;
 const PAGE_MOUNT_AFTER_GROWTH_MS = 34;

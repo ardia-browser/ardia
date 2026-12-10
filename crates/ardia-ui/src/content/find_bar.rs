@@ -69,7 +69,7 @@ fn counter(find: &FindState, c: &Chrome) -> Option<AnyElement> {
                 .mr(px(6.))
                 .text_size(px(crate::primitives::tokens::type_size::small()))
                 .text_color(p.destructive)
-                .child("No results")
+                .child(crate::i18n::t("No results"))
                 .into_any_element(),
         ),
         MatchCount::Counted { active, count } => Some(
@@ -398,7 +398,6 @@ pub fn find_bar(
     .flex_col()
     .overflow_hidden()
     .text_color(p.text)
-    .child(crate::content::web_slot::page_hole(FIND_RADIUS))
     .child(search)
     .when_some(replace.filter(|_| find.replace), |this, row| {
         this.child(div().w_full().h(px(1.)).bg(p.divider))

@@ -48,7 +48,7 @@ pub(crate) fn site_clear_note(outcome: Option<&Value>) -> (String, bool) {
             ),
             true,
         ),
-        (Some(_), true) => ("Cleared site data".to_owned(), true),
+        (_, true) => ("Cleared site data".to_owned(), true),
         (Some(count), false) if count > 0 => (
             format!(
                 "Cleared {count} cookie{}, but some site data couldn't be cleared",
@@ -633,8 +633,17 @@ impl AppCoordinator {
             let Some(me) = me.upgrade() else {
                 return;
             };
-            let reply = me.clear_one_site(engine, dir, carry_profile, origin.clone());
-            let outcome = reply.await.ok().and_then(Result::ok);
+            let container = current.container_id.as_ref().map(ToString::to_string);
+            let outcome = me
+                .clear_site_of(
+                    engine,
+                    &current.profile_id,
+                    container.as_deref(),
+                    dir,
+                    carry_profile,
+                    &origin,
+                )
+                .await;
             let (note, _) = site_clear_note(outcome.as_ref());
             let still_there = me
                 .store
@@ -646,6 +655,52 @@ impl AppCoordinator {
                 me.note_site_cleared(&tab, note);
             }
         });
+    }
+
+    pub(crate) async fn clear_site_of(
+        &self,
+        engine: Arc<dyn ardia_engine::BrowserEngine>,
+        profile: &ardia_state::ProfileId,
+        container: Option<&str>,
+        dir: String,
+        carry_profile: String,
+        origin: &str,
+    ) -> Option<Value> {
+        let cleared = match container {
+            Some(container) => {
+                let engine_profile = self.engine_profile(profile)?;
+                engine
+                    .clear_container(
+                        engine_profile,
+                        container,
+                        &[
+                            ardia_engine::BrowsingDataKind::SiteData,
+                            ardia_engine::BrowsingDataKind::Cache,
+                        ],
+                        None,
+                        Some(origin),
+                    )
+                    .await
+                    .map(|()| serde_json::json!({ "storage": true }))
+            }
+            None => self
+                .clear_one_site(
+                    engine,
+                    dir,
+                    carry_profile,
+                    origin.to_owned(),
+                    crate::webkit::site_data::SiteReach::OwnStorage,
+                )
+                .await
+                .unwrap_or_else(|_| {
+                    Err(ardia_engine::EngineError::failed(
+                        "the site data clear didn't finish",
+                    ))
+                }),
+        };
+        cleared
+            .map_err(|problem| log::warn!("site data for {origin} wasn't cleared: {problem}"))
+            .ok()
     }
 
     pub(crate) fn note_site_cleared(&self, tab: &TabId, note: String) {

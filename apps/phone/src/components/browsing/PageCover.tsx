@@ -2,8 +2,8 @@ import { memo, useEffect, useState, type ReactNode } from "react";
 import { countRender } from "../../state/app/interactionPerf";
 import { Dimensions, Image, Platform, StyleSheet, useWindowDimensions, View, type LayoutChangeEvent } from "react-native";
 import Animated, { runOnJS, useAnimatedProps, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
-import { PAGE_COVER, pageAtRest, pageCoverNeeded } from "../../lib/pageCover";
-import { usePageTone } from "../../state/browse/hooks";
+import { PAGE_COVER, pageAtRest, pageCoverNeeded, pageCoverPointerEvents } from "../../lib/pageCover";
+import { useDeckOpeningPage, usePageTone } from "../../state/browse/hooks";
 import { arrivalCovers, documentWasDrawn, takeCutCardWidth, listenForPageDrawn, useBrowse } from "../../state/browse/store";
 import { holdTone, pageNavigation, releaseTone, usePages } from "../../state/pages/store";
 import { display } from "../../state/search/omnibox";
@@ -18,7 +18,7 @@ import { pageReportsDrawn } from "@ardia/phone-native";
 import { PageLoadingPlaceholder } from "./PageLoadingPlaceholder";
 import { pageWords } from "../../lib/sharedWords";
 import { destination, destinationCovers, destinationFaceShows } from "../../state/browse/destination";
-import { deckPullGrowing, pageBarShown } from "../../state/browse/deckPull";
+import { deckPullGrowing, growingPageIsLive, pageBarShown } from "../../state/browse/deckPull";
 import { UiFrameMark, uiFrameMarkStyle } from "../ui/UiFrameMark";
 
 export type CoverFace = { kind: "card"; picture: string | null; title: string; host: string; cardWidth: number | null } | { kind: "placeholder" };
@@ -65,8 +65,22 @@ export const PageCover = memo(function PageCover({ tab }: { tab: BrowserTab }) {
   const [atRest] = useState(() => pageAtRest(pageNavigation(tab.id)));
   const [cutsOnDraw] = useState(() => !WAITS_FOR_PAINT && tabSwitchCuts() && pageReportsDrawn());
   const waitsForPaint = WAITS_FOR_PAINT || cutsOnDraw;
-  const [face] = useState(() => coverFace(tab, frozen ? null : picture, openingCardOf(tab.id), cutsOnDraw));
+  const openingWidth = useBrowse((s) => s.opening === tab.id ? s.openingCardWidth : undefined);
+  const [capturedFace, setCapturedFace] = useState(() => {
+    const card = openingCardOf(tab.id);
+    return { width: card?.cardWidth, face: coverFace(tab, frozen ? null : picture, card, cutsOnDraw) };
+  });
+  if (openingWidth !== undefined && openingWidth !== capturedFace.width) {
+    setCapturedFace({ width: openingWidth, face: coverFace(tab, frozen ? null : picture, { cardWidth: openingWidth }, cutsOnDraw) });
+  }
+  const { face } = capturedFace;
   const warm = useWarmPicture(findTab(currentTabs(), tab.id) ?? tab, Dimensions.get("window"), cutsOnDraw && face.kind === "card");
+  const deckOpening = useDeckOpeningPage(tab.id) && !frozen;
+  const blocksTouches = WAITS_FOR_PAINT && !warm;
+  const id = tab.id;
+  const touches = useAnimatedProps(() => ({
+    pointerEvents: pageCoverPointerEvents(blocksTouches, deckOpening, growingPageIsLive(id)),
+  }), [blocksTouches, deckOpening, id]);
   const window = useWindowDimensions();
   const [box, setBox] = useState<Box>(() => ({ width: window.width, height: window.height }));
   const laidOut = ({ nativeEvent: { layout } }: LayoutChangeEvent) => setBox((was) => (was.width === layout.width && was.height === layout.height ? was : { width: layout.width, height: layout.height }));
@@ -164,7 +178,8 @@ export const PageCover = memo(function PageCover({ tab }: { tab: BrowserTab }) {
         }, PAGE_COVER.settleMs);
     };
     const touched = () => {
-      if ((useBrowse.getState().surface === "browsing" || deckPullGrowing() === tab.id) && documentWasDrawn(tab.id)) cut();
+      const { surface, opening } = useBrowse.getState();
+      if (surface === "deck" && opening === tab.id && deckPullGrowing() === tab.id && documentWasDrawn(tab.id)) cut();
     };
     touchedPages.set(tab.id, touched);
     const stopDrawn = waitsForPaint ? listenForPageDrawn(tab.id, check) : null;
@@ -192,7 +207,7 @@ export const PageCover = memo(function PageCover({ tab }: { tab: BrowserTab }) {
     <Animated.View
       testID="pageCover"
       needsOffscreenAlphaCompositing
-      pointerEvents="none"
+      animatedProps={touches}
       collapsable={false}
       importantForAccessibility={"no-hide-descendants"}
       accessibilityElementsHidden={!spoken}
@@ -212,9 +227,9 @@ export const PageCover = memo(function PageCover({ tab }: { tab: BrowserTab }) {
   );
 });
 
-type DestinationFaceProps = { tab: BrowserTab; cover: string | undefined; cardWidth: number | null; statusHeight: number; statusOver: boolean };
+type DestinationFaceProps = { tab: BrowserTab; cover: string | undefined; cardWidth: number | null; statusHeight: number; statusOver: boolean; softEdges?: boolean };
 
-export const DestinationFace = memo(function DestinationFace({ tab, cover, cardWidth, statusHeight, statusOver }: DestinationFaceProps) {
+export const DestinationFace = memo(function DestinationFace({ tab, cover, cardWidth, statusHeight, statusOver, softEdges = false }: DestinationFaceProps) {
   const theme = usePageTheme();
   const deckTheme = useTheme();
   const tone = usePageTone(tab.id);
@@ -273,7 +288,7 @@ export const DestinationFace = memo(function DestinationFace({ tab, cover, cardW
       ) : fallbackUri ? (
         <Image testID="destinationPicture" source={{ uri: fallbackUri }} resizeMethod="scale" resizeMode="cover" fadeDuration={0} onLoad={() => pictureDecoded(fallbackUri)} style={[StyleSheet.absoluteFill, { opacity: pictured ? 1 : 0 }]} />
       ) : null}
-      {statusOver ? <View style={[styles.statusOver, { height: statusHeight, backgroundColor: titleFill ?? top ?? theme.pageSurface }]} /> : null}
+      {statusOver && (!softEdges || !pictured) ? <View testID="destinationStatusStrip" style={[styles.statusOver, { height: statusHeight, backgroundColor: titleFill ?? top ?? theme.pageSurface }]} /> : null}
       <UiFrameMark testID="destinationFaceMark" style={[uiFrameMarkStyle, faceMark]} markWhenShown={`dest-face:${id}`} />
       <UiFrameMark testID="destinationBarMark" style={[uiFrameMarkStyle, barMark]} markWhenShown={`dest-bar:${id}`} />
     </Animated.View>

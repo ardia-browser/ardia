@@ -146,6 +146,8 @@ export function resetDeckPull() {
   deckPull.cutsAtLanding.value = false;
   deckPull.previewsAtCut.value = false;
   deckPull.stage.value = PULL_STAGE.idle;
+  deckPull.landsNow.value = false;
+  deckPull.touchPending.value = false;
   deckPull.id.value = "";
   deckPull.shrink.value = 0;
   deckPull.reveal.value = 0;
@@ -428,11 +430,13 @@ export function pullCanGrow(stage: number): boolean {
 
 const traceGrow = (line: string) => labTrace(`PAGELAB card grow ${line}`);
 
-function growDeckPullOnUI(target: PullTarget, steady: boolean, seq: number, grown: (id: string, seq: number) => void) {
+type GrowLanded = (id: string, interrupted: boolean) => void;
+
+function growDeckPullOnUI(target: PullTarget, steady: boolean, seq: number, grown: (id: string, seq: number, interrupted: boolean) => void) {
   "worklet";
   if (!pullCanGrow(deckPull.stage.value)) {
     runOnJS(traceGrow)(`refused at stage ${deckPull.stage.value}`);
-    runOnJS(grown)(target.id, seq);
+    runOnJS(grown)(target.id, seq, false);
     return;
   }
   deckPull.target.value = target;
@@ -450,20 +454,26 @@ function growDeckPullOnUI(target: PullTarget, steady: boolean, seq: number, grow
   deckPull.touchPending.value = true;
   deckPull.stage.value = PULL_STAGE.growing;
   if (steady) {
-    runOnJS(grown)(target.id, seq);
+    runOnJS(grown)(target.id, seq, false);
     return;
   }
   deckPull.reveal.value = withSpring(0, { ...DECK_PULL_SPRING.grow, ...MOVES });
   deckPull.shrink.value = withSpring(0, { ...DECK_PULL_SPRING.grow, ...MOVES }, (finished) => {
     "worklet";
-    if ((finished || deckPull.landsNow.value) && deckPull.stage.value === PULL_STAGE.growing && deckPull.id.value === target.id) runOnJS(grown)(target.id, seq);
+    const interrupted = deckPull.landsNow.value;
+    if ((finished || interrupted) && deckPull.stage.value === PULL_STAGE.growing && deckPull.id.value === target.id) runOnJS(grown)(target.id, seq, interrupted);
     else runOnJS(traceGrow)(`ended without landing: finished ${finished}, stage ${deckPull.stage.value}`);
   });
 }
 
+export function growingPageIsLive(tabId: string): boolean {
+  "worklet";
+  return deckPull.stage.value === PULL_STAGE.growing && deckPull.id.value === tabId && deckPull.pageLive.value;
+}
+
 export function landGrowingPage(tabId: string): boolean {
   "worklet";
-  if (deckPull.stage.value !== PULL_STAGE.growing || deckPull.id.value !== tabId || !deckPull.pageLive.value || deckPull.landsNow.value) return false;
+  if (!growingPageIsLive(tabId) || deckPull.steady.value || deckPull.landsNow.value || deckPull.shrink.value === 0) return false;
   deckPull.landsNow.value = true;
   deckPull.reveal.value = 0;
   deckPull.shrink.value = 0;
@@ -479,17 +489,17 @@ export function showGrowingPageLive(id: string) {
 }
 
 let grownEnded: ((id: string) => void) | null = null;
-let grownLanded: ((id: string) => void) | null = null;
+let grownLanded: GrowLanded | null = null;
 let grownCap: ReturnType<typeof setTimeout> | undefined;
 
-function growLanded(id: string, seq: number) {
+function growLanded(id: string, seq: number, interrupted: boolean) {
   if (seq !== growSeq || growingId !== id) return;
   const landed = grownLanded;
   grownLanded = null;
-  landed?.(id);
+  landed?.(id, interrupted);
 }
 
-export function growDeckPull(target: PullTarget, ended: (id: string) => void, grown: (id: string) => void, steady = false): boolean {
+export function growDeckPull(target: PullTarget, ended: (id: string) => void, grown: GrowLanded, steady = false): boolean {
   if (growingId !== null) return false;
   growingId = target.id;
   growSeq += 1;

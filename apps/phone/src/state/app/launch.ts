@@ -3,7 +3,7 @@ import { deckSteps, LAUNCH_TIMING, TRUSTED_SITES_SAMPLE, type DeckStep, type Lau
 import { neighbourAt } from "../../lib/pagerPhysics";
 import { demoTheme } from "../../lib/themeEditor";
 import { sendDeckCommand } from "../browse/deckCommands";
-import { captureSnapshot, newTab, openArchive, openPage, openSpaces, openTab, showDeck, swipeOrder, switchToNeighbour, useBrowse } from "../browse/store";
+import { captureSnapshot, newTab, newTabFromPlus, openArchive, openPage, openSpaces, openTab, showDeck, swipeOrder, switchToNeighbour, useBrowse } from "../browse/store";
 import { openLibrary } from "../library/store";
 import { openPageMenu, showReader } from "../page/actions";
 import { dismissSearch, presentSearch } from "../search/store";
@@ -21,10 +21,12 @@ import { launchArguments } from "./launchFlags";
 import { isLabBuild } from "../../platform/lab";
 import { markTiming } from "./interactionPerf";
 import { runDeckPullScript } from "../browse/deckPullScript";
+import { usePages } from "../pages/store";
 import { DEMO_PRIVATE_URLS, launchSheetClosesSearch, manyTabTitle, sampleToast } from "./launchRules";
 
 
 const DEMO_WARM_BATCH = 3;
+const STALL_GAP_MS = 50;
 
 const wait = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 
@@ -65,7 +67,16 @@ async function warmDemoPictures() {
   }
 }
 
+function stallWhilePagesLoad(stallMs: number) {
+  setInterval(() => {
+    if (!Object.values(usePages.getState().navigation).some((page) => page?.isLoading)) return;
+    const until = Date.now() + stallMs;
+    while (Date.now() < until);
+  }, STALL_GAP_MS);
+}
+
 async function runDemoScenario(args: LaunchArguments) {
+  if (isLabBuild && args.jsStallMs !== null && args.jsStallMs > 0) stallWhilePagesLoad(args.jsStallMs);
   demoWarming = warmDemoPictures();
   if (args.browseIncognito && !setIncognito(true)) return;
   if (args.browseOpen) openPage(args.browseOpen, "typed");
@@ -89,7 +100,7 @@ async function runDemoScenario(args: LaunchArguments) {
   }
   if (args.browsePlus) {
     await wait(args.browseDelayMs);
-    newTab();
+    newTabFromPlus();
   }
   for (const step of args.browseSteps) {
     const id = neighbourAt(swipeOrder(), currentTabs().selectedId, step);

@@ -454,6 +454,51 @@ fn a_rewritten_link_that_opens_little_ardia_loads_the_rewrite_there() {
     assert_eq!(f.app.state_tab(link).as_ref(), Some(&f.active_in(&little)));
 }
 
+#[test]
+fn a_container_pages_link_in_little_ardia_keeps_the_container() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let f = Fixture::new("stray");
+    f.app
+        .dispatch_action(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("newTabLinksOpenIn", "littleArdia"),
+            from_sync: false,
+        })
+        .expect("settings");
+    let main = f.window_of(WindowKind::Main);
+    let opener = f.active_in(&main);
+    let state = f.app.store().snapshot();
+    let profile = state
+        .tab(opener.as_str())
+        .expect("opener")
+        .profile_id
+        .clone();
+    let work = state.profiles[&profile].containers[1].id.clone();
+    f.app
+        .dispatch_action(Action::MoveTabToContainer {
+            tab: opener.clone(),
+            container: Some(work.clone()),
+        })
+        .expect("move");
+    f.app
+        .dispatch_action(Action::Navigate {
+            tab: opener.clone(),
+            input: "https://a.example/page".into(),
+        })
+        .expect("navigate");
+    assert!(f.until(Duration::from_secs(2), || {
+        f.app.engine_tab(&opener).is_some()
+    }));
+    let link = f.click_link_from(&opener);
+    assert!(f.until(Duration::from_secs(2), || {
+        f.app.state_tab(link).is_some()
+    }));
+    let listed = f.app.state_tab(link).expect("the link's tab");
+    assert_eq!(
+        f.app.store().snapshot().tabs[&listed].container_id,
+        Some(work)
+    );
+}
+
 #[cfg(test)]
 fn link_counts() -> serde_json::Map<String, Value> {
     ardia_telemetry::counts::take(ardia_telemetry::consent_now().as_ref())

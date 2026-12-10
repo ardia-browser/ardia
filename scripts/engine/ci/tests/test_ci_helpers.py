@@ -1019,6 +1019,69 @@ class TreePlatformTest(Scratch):
         unknown = self.tree("warm", "--platform", "linux-riscv64", "--root", self.tmp / "x", "--generation", "g")
         self.assertEqual(unknown.returncode, 64)
 
+    def fake_repo(self):
+        repo = self.tmp / "repo"
+        shutil.copy(CI / "tree.sh", write(repo / "scripts/engine/ci/tree.sh", ""))
+        log = self.tmp / "calls.log"
+        logger = f'#!/bin/sh\necho "$(basename "$0") $*" >> {log}\n'
+        for rel in ("engine/patches/build/01-sync.sh", "engine/patches/build/04-series.sh",
+                    "engine/patches/build/02-gn-args.sh", "scripts/windows/engine/01-sync.sh",
+                    "scripts/windows/engine/toolchain.sh", "scripts/windows/engine/04-series.sh",
+                    "scripts/windows/engine/02-gn-args.sh", "scripts/ci/metal-toolchain.sh"):
+            write(repo / rel, logger, 0o755)
+        for rel in ("scripts/engine/run-step3.py", "scripts/engine/run-capture.py", "scripts/engine/ci/sync_tree.py",
+                    "scripts/windows/engine/03-helium.py", "scripts/engine/ci/sync_tree_win.py"):
+            write(repo / rel, f"import pathlib, sys\nwith open({str(log)!r}, 'a') as f:\n"
+                              "    f.write(pathlib.Path(sys.argv[0]).name + ' ' + ' '.join(sys.argv[1:]) + '\\n')\n")
+        write(repo / "scripts/agent/locked", '#!/bin/sh\nwhile [ "$1" != -- ]; do shift; done\nshift\nexec "$@"\n', 0o755)
+        helium = self.tmp / "helium-upstream"
+        subprocess.run(["git", "init", "-q", str(helium)], check=True)
+        subprocess.run(["git", "-C", str(helium), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false",
+                        "commit", "-q", "--allow-empty", "-m", "pin"], check=True)
+        commit = subprocess.run(["git", "-C", str(helium), "rev-parse", "HEAD"], capture_output=True, text=True,
+                                check=True).stdout.strip()
+        pins = "".join(f"[{s}]\nurl = {helium}\ncommit = {commit}\n" for s in
+                       ("helium-chromium", "helium-macos", "helium-linux", "helium-windows"))
+        write(repo / "engine/patches/build/helium-pins.ini", pins)
+        write(repo / "scripts/windows/engine/helium-pins.ini", pins)
+        return repo, log
+
+    def fake_root(self, name):
+        root = self.tmp / name
+        write(root / "depot_tools/gclient", "#!/bin/sh\n", 0o755)
+        write(root / "depot_tools/python3_bin_reldir.txt", "")
+        write(root / "depot_tools/.cipd_bin/luci-auth", "#!/bin/sh\n", 0o755)
+        write(root / "chromium_git/chromium/src/.git/HEAD", "")
+        return root
+
+    def seed(self, repo, platform, root):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("AC_")}
+        env["PATH"] = f"{self.tmp / 'bin'}:{env['PATH']}"
+        write(self.tmp / "bin/sudo", "#!/bin/sh\nexit 0\n", 0o755)
+        write(self.tmp / "bin/dpkg-query", "#!/bin/sh\necho 'install ok installed'\n", 0o755)
+        return subprocess.run([str(repo / "scripts/engine/ci/tree.sh"), "seed", "--platform", platform, "--root", str(root),
+                               "--generation", "g"], capture_output=True, text=True, env=env)
+
+    def test_a_seed_syncs_the_current_series_before_gn_gen_even_when_it_resumes(self):
+        repo, log = self.fake_repo()
+        for platform, sync, gn_args, steps in (("linux-x64", "sync_tree.py", "02-gn-args.sh", ("sync", "helium", "capture", "series")),
+                                                ("mac-arm64", "sync_tree.py", "02-gn-args.sh", ("sync", "helium", "capture", "series")),
+                                                ("win-x64", "sync_tree_win.py", "02-gn-args.sh", ("sync", "helium", "series"))):
+            for resumed in (False, True):
+                root = self.fake_root(f"{platform}-{resumed}")
+                if resumed:
+                    for step in steps:
+                        write(root / ".ardia-ci-seed" / step, "")
+                log.write_text("")
+                result = self.seed(repo, platform, root)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                calls = [line.split()[0] for line in log.read_text().splitlines()]
+                self.assertIn(sync, calls, (platform, resumed, calls))
+                self.assertIn(gn_args, calls, (platform, resumed, calls))
+                self.assertLess(calls.index(sync), len(calls) - 1 - calls[::-1].index(gn_args), (platform, resumed, calls))
+                self.assertEqual("04-series.sh" in calls, not resumed, (platform, resumed, calls))
+                self.assertTrue((root / ".ardia-ci-tree.json").is_file())
+
     def test_the_mac_runner_trees_know_their_out_dirs(self):
         import plan
         source = (CI / "mac_tree.sh").read_text()

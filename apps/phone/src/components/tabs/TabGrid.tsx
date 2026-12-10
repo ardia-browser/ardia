@@ -253,6 +253,7 @@ export function TabGrid({ tabs, selectedId, geometry: g, reduceMotion, shown = t
       <Animated.ScrollView
         bounces alwaysBounceVertical={false} overScrollMode="auto"
         testID="tabGridScroll"
+        scrollsToTop={shown}
         ref={scroll}
         contentOffset={{ x: 0, y: startOffset }}
         onLayout={(event) => {

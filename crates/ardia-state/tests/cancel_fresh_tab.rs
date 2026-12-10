@@ -3,7 +3,6 @@ mod common;
 use ardia_state::actions::{Action, NewTab, PageUpdate};
 use ardia_state::ids::{TabId, WindowId};
 use ardia_state::model::TabPin;
-use ardia_state::settings::SettingsPatch;
 use common::{World, check_invariants};
 
 fn blank_tab(w: &mut World, window: &WindowId) -> TabId {
@@ -163,35 +162,29 @@ fn a_previous_tab_that_closed_is_not_gone_back_to() {
 }
 
 #[test]
-fn cancelling_back_to_a_kept_running_top_app_opens_no_replacement_tab() {
-    for keep in [true, false] {
-        let mut w = World::new();
-        let window = w.open();
-        w.act(Action::UpdateSettings {
-            patch: SettingsPatch::new().set("keepTopAppsRunning", keep),
-            from_sync: false,
-        });
-        let top_app = w.active(&window);
-        w.act(Action::Navigate {
-            tab: top_app.clone(),
-            input: "https://top-app.test/".into(),
-        });
-        w.act(Action::SetPin {
-            tab: top_app.clone(),
-            pin: Some(TabPin::TILE),
-        });
-        assert_eq!(profile_tabs(&w, &window), vec![top_app.clone()]);
-        let blank = blank_tab(&mut w, &window);
-        assert!(cancel(&mut w, &blank, &top_app), "keep {keep}");
-        assert_eq!(w.active(&window), top_app, "keep {keep}");
-        assert_eq!(
-            profile_tabs(&w, &window),
-            vec![top_app.clone()],
-            "keep {keep}: no blank tab takes the cancelled one's place"
-        );
-        assert!(w.state.window(window.as_str()).is_some());
-        check_invariants(&w.state);
-    }
+fn cancelling_back_to_a_top_app_opens_no_replacement_tab() {
+    let mut w = World::new();
+    let window = w.open();
+    let top_app = w.active(&window);
+    w.act(Action::Navigate {
+        tab: top_app.clone(),
+        input: "https://top-app.test/".into(),
+    });
+    w.act(Action::SetPin {
+        tab: top_app.clone(),
+        pin: Some(TabPin::TILE),
+    });
+    assert_eq!(profile_tabs(&w, &window), vec![top_app.clone()]);
+    let blank = blank_tab(&mut w, &window);
+    assert!(cancel(&mut w, &blank, &top_app));
+    assert_eq!(w.active(&window), top_app);
+    assert_eq!(
+        profile_tabs(&w, &window),
+        vec![top_app.clone()],
+        "no blank tab takes the cancelled one's place"
+    );
+    assert!(w.state.window(window.as_str()).is_some());
+    check_invariants(&w.state);
 }
 
 #[test]

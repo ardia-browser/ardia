@@ -151,6 +151,7 @@ fn holds(s: &BrowserState, holder: Option<&Tab>, copy: &Tab) -> bool {
     };
     shares(s, Some(h))
         && h.id != copy.id
+        && h.container_id == copy.container_id
         && family_of(s, h, copy)
         && h.pin_key() == copy.pin_key()
         && has_page(h)
@@ -773,6 +774,16 @@ pub(crate) mod tests {
         assert!(holder_of(&s, &TabId::new("a")).is_none());
         assert!(holder_of(&s, &TabId::new("c")).is_none());
         assert!(!is_page_unloaded(&s, &TabId::new("b")));
+    }
+
+    #[test]
+    fn a_pinned_copy_in_another_container_never_borrows_the_page() {
+        let mut s = two_windows();
+        let copy = TabId::new("b");
+        Arc::make_mut(Arc::make_mut(&mut s.tabs).get_mut(&copy).unwrap()).container_id =
+            Some(crate::ContainerId::new("default-work"));
+        assert!(holder_of(&s, &copy).is_none());
+        assert!(is_page_unloaded(&s, &copy));
     }
 
     #[test]

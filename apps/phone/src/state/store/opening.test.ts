@@ -111,6 +111,32 @@ test("a database from a newer Ardia is left untouched on disk, and this session 
   assert.equal(files.setAsides, 0);
 });
 
+test("a newer database with renamed tabs is never probed as the current schema or quarantined", (t) => {
+  const { file, files } = folder(t);
+  const newer = nodeDatabase(file);
+  migrate(newer);
+  writePreference(newer, "hasFinishedOnboarding", "true");
+  newer.exec("ALTER TABLE tabs RENAME TO future_tabs");
+  newer.exec(`PRAGMA user_version = ${SCHEMA_VERSION + 1}`);
+  newer.close();
+  const store = openStore({
+    ...files,
+    open: () => {
+      const db = files.open();
+      const first = db.first;
+      db.first = (sql, params) => {
+        if (sql.includes("FROM tabs")) throw new Error("SQLITE_CORRUPT");
+        return first(sql, params);
+      };
+      return db;
+    },
+    prepare: () => assert.fail("Newer schema must be refused before setting writable pragmas"),
+  });
+  assert.equal(store.health, "newer");
+  assert.equal(readPreferences(store.db).hasFinishedOnboarding, "true");
+  assert.equal(files.setAsides, 0);
+});
+
 test("a failure that isn't corruption, like a full disk, never moves the file and runs this session in memory", (t) => {
   const { file, files } = folder(t);
   writeFileSync(file, "");

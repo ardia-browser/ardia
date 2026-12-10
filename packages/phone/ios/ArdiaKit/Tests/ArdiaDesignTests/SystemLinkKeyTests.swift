@@ -11,17 +11,23 @@ struct SystemLinkKeyTests {
     let first = try #require(SystemLinkKey.stored(in: directory))
     #expect(first.count == 64)
     #expect(SystemLinkKey.stored(in: directory) == first)
-    #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false)) == ["link-key"])
+    #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false)).sorted() == [".link-key.lock", "link-key"])
   }
 
-  @Test func `readers racing to make the key all end up with the stored one`() async throws {
+  @Test(arguments: [false, true])
+  func `racing readers agree on the key after creation or repair`(damaged: Bool) async throws {
     defer { try? FileManager.default.removeItem(at: directory) }
     let folder = directory
+    if damaged {
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      try Data("damaged".utf8).write(to: folder.appending(path: "link-key"))
+    }
     let keys = await withTaskGroup(of: String?.self) { group in
       for _ in 0..<16 { group.addTask { SystemLinkKey.stored(in: folder) } }
       return await group.reduce(into: Set<String?>()) { $0.insert($1) }
     }
-    #expect(keys == [SystemLinkKey.stored(in: folder)])
+    let stored = try #require(SystemLinkKey.stored(in: folder))
+    #expect(keys == [stored])
   }
 
   @Test func `a damaged key file is replaced instead of trusting it`() throws {
@@ -50,6 +56,26 @@ struct SystemLinkKeyTests {
   ])
   func `a link without the exact key once is not Ardia's own`(text: String) throws {
     #expect(!SystemLinkKey.isSigned(try #require(URL(string: text)), by: String(repeating: "ab", count: 32)))
+  }
+
+  @Test func `UTF-8 link bytes and UTF-16 text cutoffs keep whole scalars`() throws {
+    let prefix = "https://example.com/"
+    let full = prefix + String(repeating: "a", count: SystemInputLimits.longestLink - prefix.utf8.count - 7) + "界🦦"
+    #expect(SystemInputLimits.fitsLink(full))
+    #expect(!SystemInputLimits.fitsLink(full + "a"))
+    #expect(!SystemInputLimits.fitsLink(prefix + String(repeating: "界", count: 12_000)))
+    #expect(SystemInputLimits.pageTitle(String(repeating: "a", count: 1025)).utf16.count == 1024)
+    let title = String(repeating: "界", count: 1023)
+    #expect(SystemInputLimits.pageTitle(title + "🦦") == title)
+    #expect(SystemInputLimits.pageTitle(String(repeating: "🦦", count: 513)).utf16.count == 1024)
+
+    let query = String(repeating: "界", count: SystemInputLimits.longestQuery - 1)
+    let link = SystemInputLimits.sharedSearch(query + String(repeating: "🦦", count: 4000))
+    let key = String(repeating: "ab", count: 32)
+    let signed = link.url(signedWith: key)
+    #expect(SystemInputLimits.fitsLink(signed.absoluteString))
+    #expect(SystemLink(signed) == .search(query: query))
+    #expect(SystemLinkKey.isSigned(signed, by: key))
   }
 
   @Test func `no key on this device means no link is trusted`() throws {

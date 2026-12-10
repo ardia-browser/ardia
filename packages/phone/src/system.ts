@@ -1,7 +1,7 @@
 import { requireOptionalNativeModule } from "expo-modules-core";
 import type { Subscription } from "./pageTypes";
 
-export type SystemLinkSource = "web" | "system" | "shortcut" | "share" | "handoff" | "intent" | "held" | "notification";
+export type SystemLinkSource = "web" | "system" | "extension" | "spotlight" | "shortcut" | "share" | "handoff" | "intent" | "held" | "notification";
 
 export type SystemLink = (
   | { kind: "open"; url: string }
@@ -12,7 +12,7 @@ export type SystemLink = (
   | { kind: "macTabs" }
   | { kind: "inbox" }
   | { kind: "downloadFile"; id: string }
-) & { source: SystemLinkSource };
+) & { source: SystemLinkSource; replayed?: boolean };
 
 type NativeLink = Omit<SystemLink, "query"> & { query?: string };
 

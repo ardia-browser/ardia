@@ -2,6 +2,7 @@ package com.ardia.phone
 
 import android.content.Context
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
@@ -15,11 +16,21 @@ object LinkKey {
     @Volatile
     private var cached: String? = null
 
-    fun of(context: Context): String = cached ?: synchronized(this) {
-        cached ?: stored(context.noBackupFilesDir).also { cached = it }
+    fun of(context: Context): String? = cached ?: synchronized(this) {
+        cached ?: keyOrNull { readOrCreate(context.noBackupFilesDir) }.also { cached = it }
     }
 
-    fun stored(directory: File): String {
+    fun stored(directory: File): String? = keyOrNull { readOrCreate(directory) }
+
+    private inline fun keyOrNull(load: () -> String?): String? = try {
+        load()
+    } catch (_: IOException) {
+        null
+    } catch (_: SecurityException) {
+        null
+    }
+
+    private fun readOrCreate(directory: File): String? {
         val file = File(directory, FILE_NAME)
         read(file)?.let { return it }
         directory.mkdirs()
@@ -31,7 +42,7 @@ object LinkKey {
         } finally {
             staged.delete()
         }
-        return read(file) ?: fresh
+        return read(file)
     }
 
     fun matches(given: String?, key: String?): Boolean {

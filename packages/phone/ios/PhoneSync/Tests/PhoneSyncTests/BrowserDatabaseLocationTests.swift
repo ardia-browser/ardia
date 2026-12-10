@@ -26,10 +26,11 @@ struct BrowserDatabaseLocationTests {
       FileManager.default.fileExists(atPath: folder.path(percentEncoded: false))
     }
 
-    func writeCrashedDatabase(titles: [String]) throws {
+    func writeCrashedDatabase(titles: [String], to folder: URL? = nil) throws {
+      let target = folder ?? documents
       let live = root.appending(path: "live-\(UUID().uuidString)", directoryHint: .isDirectory)
       try FileManager.default.createDirectory(at: live, withIntermediateDirectories: true)
-      try FileManager.default.createDirectory(at: documents, withIntermediateDirectories: true)
+      try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
       var handle: OpaquePointer?
       #expect(sqlite3_open(live.appending(path: "browser.db").path(percentEncoded: false), &handle) == SQLITE_OK)
       defer { sqlite3_close(handle) }
@@ -38,8 +39,13 @@ struct BrowserDatabaseLocationTests {
         #expect(sqlite3_exec(handle, "INSERT INTO tabs VALUES ('\(title)')", nil, nil, nil) == SQLITE_OK)
       }
       for name in ["browser.db", "browser.db-wal", "browser.db-shm"] {
-        try FileManager.default.copyItem(at: live.appending(path: name), to: documents.appending(path: name))
+        try FileManager.default.copyItem(at: live.appending(path: name), to: target.appending(path: name))
       }
+    }
+
+    func copies(named prefix: String) -> [URL] {
+      let parent = support.deletingLastPathComponent()
+      return names(parent).filter { $0.hasPrefix(prefix) }.map { parent.appending(path: $0) }
     }
 
     func titles(in folder: URL) -> [String] {
@@ -81,7 +87,7 @@ struct BrowserDatabaseLocationTests {
     #expect(container.titles(in: container.support) == ["Red Pandas", "Otters"])
   }
 
-  @Test(arguments: 0...6)
+  @Test(arguments: 0...2)
   func `a move stopped after any step finishes on the next launch without losing a write`(stepsBeforeCrash: Int) throws {
     let container = try Container()
     try container.writeCrashedDatabase(titles: ["Red Pandas", "Otters"])
@@ -98,7 +104,7 @@ struct BrowserDatabaseLocationTests {
     #expect(container.names(container.support) == ["browser.db", "browser.db-shm", "browser.db-wal"])
     #expect(container.titles(in: container.support) == ["Red Pandas", "Otters"])
     #expect(!container.exists(container.documents))
-    #expect(!container.exists(container.root.appending(path: "Library/Application Support/SQLite-moving")))
+    #expect(!container.exists(container.root.appending(path: "Library/Application Support/SQLite-migrating")))
   }
 
   @Test func `a first launch has nothing to move and opens in Application Support`() throws {
@@ -135,29 +141,58 @@ struct BrowserDatabaseLocationTests {
     #expect(container.titles(in: container.support) == ["Red Pandas"])
   }
 
-  @Test func `a corrupt database is set aside with its log, log first, and nothing named outside the folder is touched`() throws {
+  @Test(arguments: [false, true])
+  func `a downgrade recreating a WAL during staging leaves both committed states readable`(archiving: Bool) throws {
+    let container = try Container()
+    if archiving {
+      try container.writeCrashedDatabase(titles: ["Active"])
+      try container.location.settle()
+    }
+    try container.writeCrashedDatabase(titles: ["First family"])
+    #expect(throws: Crash.self) {
+      try container.location.settle(move: Self.crashing(after: 1))
+    }
+    try container.writeCrashedDatabase(titles: ["Recreated WAL", "Second commit"])
+    try container.location.settle()
+
+    #expect(container.titles(in: container.support) == [archiving ? "Active" : "First family"])
+    let copies = container.copies(named: "SQLite-left-in-documents-").map { container.titles(in: $0) }
+    #expect(copies.contains(["Recreated WAL", "Second commit"]))
+    #expect(copies.count == (archiving ? 2 : 1))
+    #expect(copies.contains(["First family"]) == archiving)
+  }
+
+  @Test func `a corrupt database is set aside with its log and unrelated files stay put`() throws {
     let container = try Container()
     try container.writeCrashedDatabase(titles: ["Red Pandas"])
     try container.location.settle()
+    try Data("lab".utf8).write(to: container.support.appending(path: "page-lab.db"))
 
     #expect(try BrowserDatabaseLocation.setAside("browser.db", in: container.support, stamp: "42"))
-    #expect(container.names(container.support) == ["browser.db.corrupt-42", "browser.db.corrupt-42-shm", "browser.db.corrupt-42-wal"])
+    let kept = try #require(container.copies(named: "browser.db.corrupt-42").first)
+    #expect(container.names(kept) == ["browser.db", "browser.db-shm", "browser.db-wal"])
+    #expect(container.titles(in: kept) == ["Red Pandas"])
+    #expect(container.names(container.support) == ["page-lab.db"])
 
     #expect(try !BrowserDatabaseLocation.setAside("../Documents/browser.db", in: container.support, stamp: "43"))
     #expect(try !BrowserDatabaseLocation.setAside("browser.db", in: container.support, stamp: "../43"))
     #expect(try !BrowserDatabaseLocation.setAside("browser.db", in: container.support, stamp: "44"))
   }
 
-  @Test(arguments: 0...2)
-  func `setting aside stopped midway never leaves a fresh database beside the old log`(stepsBeforeCrash: Int) throws {
+  @Test func `a quarantine interrupted before publication survives reopening with a fresh database`() throws {
     let container = try Container()
-    try container.writeCrashedDatabase(titles: ["Red Pandas"])
+    try container.writeCrashedDatabase(titles: ["Kept for recovery"])
+    try container.location.settle()
+    #expect(throws: Crash.self) {
+      _ = try BrowserDatabaseLocation.setAside("browser.db", in: container.support, stamp: "7", move: Self.crashing(after: 1))
+    }
+    #expect(container.names(container.support).isEmpty)
+    try container.writeCrashedDatabase(titles: ["Fresh"], to: container.support)
     try container.location.settle()
 
-    do {
-      _ = try BrowserDatabaseLocation.setAside("browser.db", in: container.support, stamp: "7", move: Self.crashing(after: stepsBeforeCrash))
-    } catch is Crash {}
-    let left = container.names(container.support).filter { $0.hasPrefix("browser.db-") }
-    #expect(left.isEmpty || container.exists(container.support.appending(path: "browser.db")))
+    let kept = try #require(container.copies(named: "browser.db.corrupt-").first)
+    #expect(container.titles(in: kept) == ["Kept for recovery"])
+    #expect(container.titles(in: container.support) == ["Fresh"])
+    #expect(container.copies(named: "SQLite-quarantining").isEmpty)
   }
 }

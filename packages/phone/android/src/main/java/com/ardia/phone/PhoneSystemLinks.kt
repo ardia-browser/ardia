@@ -9,11 +9,13 @@ import com.ardia.browser.BrowserUrl
 object PhoneSystemLinks {
     const val SOURCE_EXTRA = "com.ardia.SOURCE"
     private const val HANDLED_EXTRA = "com.ardia.phone.LINK_HANDLED"
-    private const val HELD_SOURCE = "held"
     private const val INBOX_HOST = "inbox"
     private const val QUEUE_LIMIT = 20
     const val LONGEST_LINK = 32 * 1024
     private const val LONGEST_TEXT = 64 * 1024
+    private const val LONGEST_QUERY = 2048
+
+    fun fitsLink(link: String): Boolean = link.length <= LONGEST_LINK && link.toByteArray(Charsets.UTF_8).size <= LONGEST_LINK
 
     private val sharedLink = Regex("(?i)\\bhttps?://[^\\s<>\"]+")
     private const val TRAILING = ".,;:!?)]}'\""
@@ -25,7 +27,7 @@ object PhoneSystemLinks {
     @Volatile
     private var linkKey: String? = null
 
-    fun trustLinksSignedWith(key: String) {
+    fun trustLinksSignedWith(key: String?) {
         linkKey = key
     }
 
@@ -38,7 +40,7 @@ object PhoneSystemLinks {
     fun keepHeldIn(file: java.io.File) = synchronized(lock) {
         heldFile = file
         held.clear()
-        held.addAll(HeldLinks.read(file).takeLast(QUEUE_LIMIT).map { it + ("source" to HELD_SOURCE) })
+        held.addAll(HeldLinks.read(file).takeLast(QUEUE_LIMIT).map { it + ("replayed" to true) })
     }
 
     private fun persistHeld() {
@@ -127,7 +129,7 @@ object PhoneSystemLinks {
             listener?.takeUnless { holding() } ?: run {
                 if (holding()) {
                     if (held.size >= QUEUE_LIMIT) held.removeFirst()
-                    held.addLast(payload + ("source" to HELD_SOURCE))
+                    held.addLast(payload + ("replayed" to true))
                     persistHeld()
                 } else {
                     if (queued.size >= QUEUE_LIMIT) queued.removeFirst()
@@ -141,7 +143,7 @@ object PhoneSystemLinks {
 
     private fun view(uri: Uri, declaredSource: String?, signed: Boolean): Map<String, Any?>? {
         val scheme = uri.scheme?.lowercase() ?: return null
-        if (uri.toString().length > LONGEST_LINK) return null
+        if (!fitsLink(uri.toString())) return null
         if (scheme == "http" || scheme == "https") return mapOf("kind" to "open", "url" to uri.toString(), "source" to "web")
         if (scheme != SystemLink.SCHEME) return null
         val source = when {
@@ -156,7 +158,7 @@ object PhoneSystemLinks {
     private fun words(text: String?, source: String): Map<String, Any?>? {
         val trimmed = text?.take(LONGEST_TEXT)?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         if (!trimmed.contains(' ') && BrowserUrl.isWeb(trimmed)) return mapOf("kind" to "open", "url" to trimmed, "source" to source)
-        return payload(SystemLink.Search(trimmed), source)
+        return payload(SystemLink.Search(PagePayloads.clampText(trimmed, LONGEST_QUERY)), source)
     }
 
     private fun shared(text: String?): Map<String, Any?>? {

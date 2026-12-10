@@ -14,22 +14,21 @@ public enum SystemLinkKey {
   public static func stored(in directory: URL) -> String? {
     let file = directory.appending(path: fileName)
     if let existing = read(file) { return existing }
-    guard let fresh = generate() else { return nil }
     do {
       try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-      let staged = directory.appending(path: ".\(fileName)-\(UUID().uuidString)")
-      try Data(fresh.utf8).write(to: staged, options: .withoutOverwriting)
-      defer { try? FileManager.default.removeItem(at: staged) }
-      let claimed = staged.withUnsafeFileSystemRepresentation { source in
-        file.withUnsafeFileSystemRepresentation { target in
-          guard let source, let target else { return false }
-          return link(source, target) == 0
-        }
+      let lock = directory.appending(path: ".link-key.lock")
+      let fd = lock.withUnsafeFileSystemRepresentation { path in
+        path.map { Darwin.open($0, O_CREAT | O_RDWR | O_CLOEXEC, 0o600) } ?? -1
       }
-      if claimed { return fresh }
-      if let winner = read(file) { return winner }
-      try FileManager.default.replaceItemAt(file, withItemAt: staged)
-      return read(file)
+      guard fd >= 0 else { return nil }
+      defer { Darwin.close(fd) }
+      while flock(fd, LOCK_EX) != 0 {
+        guard errno == EINTR else { return nil }
+      }
+      if let existing = read(file) { return existing }
+      guard let fresh = generate() else { return nil }
+      try Data(fresh.utf8).write(to: file, options: .atomic)
+      return fresh
     } catch {
       return nil
     }

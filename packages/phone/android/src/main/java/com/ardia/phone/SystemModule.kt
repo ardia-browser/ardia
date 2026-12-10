@@ -41,6 +41,11 @@ class SystemModule : Module() {
 
         Function("syncOffered") { SyncOffer.isOffered }
 
+        Function("databaseDirectory") {
+            val context = appContext.reactContext ?: return@Function null
+            BrowserDatabaseFiles.settle(java.io.File(context.filesDir.canonicalPath, "SQLite"))
+        }
+
         Function("setAsideDatabase") { name: String, stamp: String ->
             val context = appContext.reactContext ?: return@Function false
             BrowserDatabaseFiles.setAside(java.io.File(context.filesDir.canonicalPath, "SQLite"), name, stamp)

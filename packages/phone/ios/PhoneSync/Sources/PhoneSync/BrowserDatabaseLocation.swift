@@ -37,8 +37,6 @@ public struct BrowserDatabaseLocation: Sendable {
 
   public static var settledFile: URL? { settledFolder?.appending(path: fileName) }
 
-  var movingFolder: URL { privateFolder.deletingLastPathComponent().appending(path: "SQLite-moving", directoryHint: .isDirectory) }
-
   public static let rename: Move = { from, to in
     let failure: Int32 = from.withUnsafeFileSystemRepresentation { source in
       to.withUnsafeFileSystemRepresentation { target in
@@ -51,78 +49,87 @@ public struct BrowserDatabaseLocation: Sendable {
 
   @discardableResult
   public func settle(now: Date = .now, move: Move = BrowserDatabaseLocation.rename) throws -> URL {
-    let manager = FileManager.default
-    if exists(privateFolder.appending(path: Self.fileName)) {
-      try keepStrayCopies(now: now, move: move)
-      removeIfEmpty(filesVisibleFolder)
-      return privateFolder
+    let parent = privateFolder.deletingLastPathComponent()
+    let stamp = String(Int(now.timeIntervalSince1970 * 1000))
+    let resumingQuarantine = Self.exists(Self.quarantineFolder(for: privateFolder))
+    try Self.finishQuarantine(Self.fileName, in: privateFolder, stamp: stamp, move: move)
+    let migration = parent.appending(path: "SQLite-migrating", directoryHint: .isDirectory)
+    if !resumingQuarantine, !Self.exists(privateFolder.appending(path: Self.fileName)) {
+      if !Self.exists(migration), Self.exists(filesVisibleFolder.appending(path: Self.fileName)) {
+        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+        try move(filesVisibleFolder, migration)
+      }
+      if Self.exists(migration) {
+        try Self.restoreOtherFiles(from: migration, to: filesVisibleFolder, move: move)
+        if Self.exists(privateFolder) {
+          try move(privateFolder, Self.aside(in: parent, named: "SQLite-stale-\(stamp)"))
+        }
+        try move(migration, privateFolder)
+      }
     }
-    let leftBehind = family(in: filesVisibleFolder)
-    guard !leftBehind.isEmpty || exists(movingFolder) else {
-      removeIfEmpty(filesVisibleFolder)
-      return privateFolder
+    let archive = parent.appending(path: "SQLite-archiving", directoryHint: .isDirectory)
+    while Self.exists(archive) || Self.hasFamily(in: filesVisibleFolder) {
+      if !Self.exists(archive) {
+        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+        try move(filesVisibleFolder, archive)
+      }
+      try Self.restoreOtherFiles(from: archive, to: filesVisibleFolder, move: move)
+      try move(archive, Self.aside(in: parent, named: "SQLite-left-in-documents-\(stamp)"))
     }
-    try manager.createDirectory(at: movingFolder, withIntermediateDirectories: true)
-    for name in leftBehind where !exists(movingFolder.appending(path: name)) {
-      try move(filesVisibleFolder.appending(path: name), movingFolder.appending(path: name))
-    }
-    if exists(privateFolder) {
-      try move(privateFolder, aside(privateFolder, label: "stale", now: now))
-    }
-    try move(movingFolder, privateFolder)
-    try keepStrayCopies(now: now, move: move)
-    removeIfEmpty(filesVisibleFolder)
+    _ = filesVisibleFolder.withUnsafeFileSystemRepresentation { path in path.map { rmdir($0) } }
     return privateFolder
   }
 
-  private func keepStrayCopies(now: Date, move: Move) throws {
-    let strays = family(in: filesVisibleFolder)
-    guard !strays.isEmpty else { return }
-    let kept = aside(privateFolder, label: "left-in-documents", now: now)
-    try FileManager.default.createDirectory(at: kept, withIntermediateDirectories: true)
-    for name in strays {
-      try move(filesVisibleFolder.appending(path: name), kept.appending(path: name))
+  public static func setAside(_ name: String, in folder: URL, stamp: String, move: Move = BrowserDatabaseLocation.rename) throws -> Bool {
+    guard name == fileName, isPlainName(stamp) else { return false }
+    let staging = quarantineFolder(for: folder)
+    if !exists(staging) {
+      guard exists(folder.appending(path: name)) else { return false }
+      try move(folder, staging)
     }
+    try finishQuarantine(name, in: folder, stamp: stamp, move: move)
+    return true
   }
 
-  public static func setAside(_ name: String, in folder: URL, stamp: String, move: Move = BrowserDatabaseLocation.rename) throws -> Bool {
-    guard isPlainName(name), isPlainName(stamp) else { return false }
+  private static func quarantineFolder(for folder: URL) -> URL {
+    folder.deletingLastPathComponent().appending(path: "\(folder.lastPathComponent)-quarantining", directoryHint: .isDirectory)
+  }
+
+  private static func finishQuarantine(_ name: String, in folder: URL, stamp: String, move: Move) throws {
+    let staging = quarantineFolder(for: folder)
+    guard exists(staging) else { return }
+    try restoreOtherFiles(from: staging, to: folder, move: move)
+    let target = aside(in: folder.deletingLastPathComponent(), named: "\(name).corrupt-\(stamp)")
+    try move(staging, target)
+  }
+
+  private static func restoreOtherFiles(from staging: URL, to original: URL, move: Move) throws {
     let manager = FileManager.default
-    let database = folder.appending(path: name)
-    guard manager.fileExists(atPath: database.path(percentEncoded: false)) else { return false }
-    for suffix in sidecarSuffixes {
-      let sidecar = folder.appending(path: name + suffix)
-      if manager.fileExists(atPath: sidecar.path(percentEncoded: false)) {
-        try move(sidecar, folder.appending(path: "\(name).corrupt-\(stamp)\(suffix)"))
-      }
+    let files = try manager.contentsOfDirectory(at: staging, includingPropertiesForKeys: nil)
+    for file in files where !familyNames.contains(file.lastPathComponent) {
+      try manager.createDirectory(at: original, withIntermediateDirectories: true)
+      try move(file, aside(in: original, named: file.lastPathComponent))
     }
-    try move(database, folder.appending(path: "\(name).corrupt-\(stamp)"))
-    return true
   }
 
   static func isPlainName(_ name: String) -> Bool {
     !name.isEmpty && name.count <= 128 && !name.hasPrefix(".") && name.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "." || $0 == "-" || $0 == "_") }
   }
 
-  private func family(in folder: URL) -> [String] {
-    Self.familyNames.filter { exists(folder.appending(path: $0)) }
+  private static func hasFamily(in folder: URL) -> Bool {
+    familyNames.contains { exists(folder.appending(path: $0)) }
   }
 
-  private func exists(_ url: URL) -> Bool {
+  private static func exists(_ url: URL) -> Bool {
     FileManager.default.fileExists(atPath: url.path(percentEncoded: false))
   }
 
-  private func removeIfEmpty(_ folder: URL) {
-    _ = folder.withUnsafeFileSystemRepresentation { path in path.map { rmdir($0) } }
-  }
-
-  private func aside(_ folder: URL, label: String, now: Date) -> URL {
-    let stamp = Int(now.timeIntervalSince1970 * 1000)
-    var candidate = folder.deletingLastPathComponent().appending(path: "SQLite-\(label)-\(stamp)", directoryHint: .isDirectory)
+  private static func aside(in folder: URL, named name: String) -> URL {
+    var candidate = folder.appending(path: name)
     var attempt = 1
     while exists(candidate) {
       attempt += 1
-      candidate = folder.deletingLastPathComponent().appending(path: "SQLite-\(label)-\(stamp)-\(attempt)", directoryHint: .isDirectory)
+      candidate = folder.appending(path: "\(name)-\(attempt)")
     }
     return candidate
   }

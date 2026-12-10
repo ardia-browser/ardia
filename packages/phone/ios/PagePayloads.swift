@@ -1,12 +1,11 @@
 import ArdiaBrowser
+import ArdiaDesign
 import ExpoModulesCore
 import UIKit
 
 enum PagePayloads {
-  static let longestTitle = 1024
-
   static func pageTitle(_ title: String) -> String {
-    title.utf16.count <= longestTitle ? title : String(String.UnicodeScalarView(title.unicodeScalars.prefix(longestTitle / 2)))
+    SystemInputLimits.pageTitle(title)
   }
 
   static func error(_ code: String, _ message: String) -> Exception {

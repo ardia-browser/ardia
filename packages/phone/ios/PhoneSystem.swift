@@ -24,11 +24,9 @@ public final class PhoneSystemLinks {
 
   private var queued: [[String: Any]] = []
 
-  public static let longestLink = 32 * 1024
-
   @discardableResult
   public func receive(url: URL) -> Bool {
-    guard url.absoluteString.utf8.count <= Self.longestLink else { return false }
+    guard SystemInputLimits.fitsLink(url.absoluteString) else { return false }
     if let link = SystemLink(url) {
       deliver(Self.payload(link, source: SystemLinkKey.isSigned(url, by: SystemLinkKey.shared) ? "extension" : "system"))
       return true
@@ -55,7 +53,7 @@ public final class PhoneSystemLinks {
       return true
     }
     guard userActivity.activityType == NSUserActivityTypeBrowsingWeb, let url = userActivity.webpageURL,
-          url.absoluteString.utf8.count <= Self.longestLink, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return false }
+          SystemInputLimits.fitsLink(url.absoluteString), let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return false }
     deliver(["kind": "open", "url": url.absoluteString, "source": "handoff"])
     return true
   }

@@ -20,15 +20,7 @@ function bind(native: SQLiteDatabase): ClosableDatabase {
 }
 
 export function openSqlDatabase(name: string): ClosableDatabase {
-  const native = openDatabaseSync(name, { useNewConnection: true }, system.databaseDirectory() ?? undefined);
-  try {
-    native.execSync("PRAGMA journal_mode = WAL");
-    native.execSync(SYNCED_COMMITS);
-  } catch (error) {
-    native.closeSync();
-    throw error;
-  }
-  return bind(native);
+  return bind(openDatabaseSync(name, { useNewConnection: true }, system.databaseDirectory() ?? undefined));
 }
 
 export const setAsideDatabase = (name: string, stamp: string): boolean => system.setAsideDatabase(name, stamp);

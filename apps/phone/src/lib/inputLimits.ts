@@ -19,6 +19,17 @@ export function clampText(text: string, longest: number): string {
 
 export const flatText = (text: string, longest: number) => clampText(text.replace(CONTROLS, " "), longest);
 
-export const isCleanUrl = (url: string) => url.length <= LONGEST_URL && !CONTROL.test(url);
+export function fitsUrl(url: string): boolean {
+  if (url.length > LONGEST_URL) return false;
+  let bytes = 0;
+  for (const character of url) {
+    const point = character.codePointAt(0)!;
+    bytes += point <= 0x7f ? 1 : point <= 0x7ff ? 2 : point <= 0xffff ? 3 : 4;
+    if (bytes > LONGEST_URL) return false;
+  }
+  return true;
+}
+
+export const isCleanUrl = (url: string) => fitsUrl(url) && !CONTROL.test(url);
 
 export const isCleanId = (id: string) => id.length > 0 && id.length <= LONGEST_ID && !CONTROL.test(id);

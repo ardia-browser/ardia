@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { clampText, flatText, isCleanId, isCleanUrl, LONGEST_TITLE, LONGEST_URL } from "./inputLimits.ts";
+import { clampText, flatText, isCleanId, isCleanUrl, LONGEST_QUERY, LONGEST_TITLE, LONGEST_URL } from "./inputLimits.ts";
 
 test("a long title is cut to the limit without splitting an emoji in half", () => {
   assert.equal(clampText("x".repeat(LONGEST_TITLE * 4), LONGEST_TITLE).length, LONGEST_TITLE);
@@ -21,4 +21,13 @@ test("an address over the limit or with control characters is refused, an ordina
   assert.equal(isCleanId("6f9619ff-8b86-d011-b42d-00c04fc964ff"), true);
   assert.equal(isCleanId(""), false);
   assert.equal(isCleanId("a".repeat(129)), false);
+});
+
+test("address bytes and query code units agree at the Unicode boundary", () => {
+  const prefix = "https://example.com/";
+  const full = prefix + "a".repeat(LONGEST_URL - prefix.length - 7) + "界🦦";
+  assert.equal(isCleanUrl(full), true);
+  assert.equal(isCleanUrl(full + "a"), false);
+  assert.equal(isCleanUrl(prefix + "界".repeat(12_000)), false);
+  assert.equal(flatText("界".repeat(LONGEST_QUERY - 1) + "🦦".repeat(4000), LONGEST_QUERY), "界".repeat(LONGEST_QUERY - 1));
 });

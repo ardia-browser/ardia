@@ -15,13 +15,13 @@ export const replayed = (link: IncomingLink): IncomingLink => ({ ...link, replay
 
 export type TabKind = "open" | "private" | "archived";
 
-export type LinkState = { onboarding: boolean; syncEnabled: boolean; canSearchByVoice: boolean; sharesAsShare: boolean; tabKind: (id: string) => TabKind | null };
+export type LinkState = { onboarding: boolean; syncEnabled: boolean; canSearchByVoice: boolean; incognito?: boolean; sharesAsShare: boolean; tabKind: (id: string) => TabKind | null };
 
 export type LinkAction =
   | { kind: "hold" }
   | { kind: "openUrl"; url: string; origin: "link" | "share"; fromAnotherApp: boolean }
   | { kind: "searchNow"; query: string }
-  | { kind: "tray"; query: string; incognito: boolean }
+  | { kind: "tray"; query: string; incognito?: boolean }
   | { kind: "voice" }
   | { kind: "switchTab"; id: string }
   | { kind: "restoreTab"; id: string }
@@ -54,15 +54,15 @@ export function linkAction(link: IncomingLink, state: LinkState): LinkAction {
       };
     case "search": {
       const query = flatText(link.query ?? "", LONGEST_QUERY).trim();
-      if (!query) return { kind: "tray", query: "", incognito: false };
-      return searchesRightAway(link) ? { kind: "searchNow", query } : { kind: "tray", query, incognito: false };
+      if (!query) return { kind: "tray", query: "" };
+      return searchesRightAway(link) ? { kind: "searchNow", query } : { kind: "tray", query };
     }
     case "voiceSearch":
-      return state.canSearchByVoice && actsForThePerson(link) ? { kind: "voice" } : { kind: "tray", query: "", incognito: false };
+      return state.canSearchByVoice && actsForThePerson(link) ? { kind: "voice" } : { kind: "tray", query: "" };
     case "incognito":
-      return { kind: "tray", query: "", incognito: actsForThePerson(link) };
+      return actsForThePerson(link) ? { kind: "tray", query: "", incognito: true } : { kind: "tray", query: "" };
     case "tab":
-      if (!isCleanId(link.id)) return { kind: "none" };
+      if (!isCleanId(link.id) || (state.incognito && !actsForThePerson(link) && link.source !== "spotlight")) return { kind: "none" };
       switch (state.tabKind(link.id)) {
         case "open":
           return { kind: "switchTab", id: link.id };

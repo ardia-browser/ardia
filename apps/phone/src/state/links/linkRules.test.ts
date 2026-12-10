@@ -45,11 +45,11 @@ test("every kind of link survives being kept across a failed start", () => {
 test("Ardia's own widgets, shortcuts and intents search, listen and go incognito right away", () => {
   for (const source of ["extension", "shortcut", "intent"]) {
     assert.deepEqual(linkAction({ kind: "search", query: "otters ", source }, browsing), { kind: "searchNow", query: "otters" });
-    assert.deepEqual(linkAction({ kind: "search", query: null, source }, browsing), { kind: "tray", query: "", incognito: false });
+    assert.deepEqual(linkAction({ kind: "search", query: null, source }, browsing), { kind: "tray", query: "" });
     assert.deepEqual(linkAction({ kind: "voiceSearch", source }, { ...browsing, canSearchByVoice: true }), { kind: "voice" });
     assert.deepEqual(linkAction({ kind: "incognito", source }, browsing), { kind: "tray", query: "", incognito: true });
   }
-  assert.deepEqual(linkAction({ kind: "voiceSearch", source: "shortcut" }, browsing), { kind: "tray", query: "", incognito: false });
+  assert.deepEqual(linkAction({ kind: "voiceSearch", source: "shortcut" }, browsing), { kind: "tray", query: "" });
   assert.deepEqual(linkAction({ kind: "voiceSearch", source: "shortcut" }, { ...browsing, onboarding: true, canSearchByVoice: true }), { kind: "hold" });
 });
 
@@ -58,11 +58,25 @@ test("text someone shared to Ardia is searched right away, as they asked", () =>
 });
 
 test("an ardia link from a web page or another app never starts the microphone, runs a search or switches to incognito", () => {
-  const canListen = { ...browsing, canSearchByVoice: true };
+  const canListen = { ...browsing, canSearchByVoice: true, incognito: true };
   for (const source of ["system", "web", "held", "handoff", "share-forged", undefined]) {
-    assert.deepEqual(linkAction({ kind: "voiceSearch", source }, canListen), { kind: "tray", query: "", incognito: false });
-    assert.deepEqual(linkAction({ kind: "search", query: "buy now", source }, canListen), { kind: "tray", query: "buy now", incognito: false });
-    assert.deepEqual(linkAction({ kind: "incognito", source }, canListen), { kind: "tray", query: "", incognito: false });
+    assert.deepEqual(linkAction({ kind: "voiceSearch", source }, canListen), { kind: "tray", query: "" });
+    assert.deepEqual(linkAction({ kind: "search", query: "buy now", source }, canListen), { kind: "tray", query: "buy now" });
+    assert.deepEqual(linkAction({ kind: "incognito", source }, canListen), { kind: "tray", query: "" });
+  }
+});
+
+test("replay keeps verified shortcut provenance without giving it to unsigned links", () => {
+  const onboarding = { ...browsing, onboarding: true, incognito: true };
+  for (const source of ["shortcut", "system", "held"] as const) {
+    const link = { kind: "incognito", source } as const;
+    assert.deepEqual(linkAction(link, onboarding), { kind: "hold" });
+    const [restored] = restoredLinks(keptLinks([link]));
+    const action = linkAction(replayed(restored!), { ...onboarding, onboarding: false });
+    assert.deepEqual(action, source === "shortcut" ? { kind: "tray", query: "", incognito: true } : { kind: "tray", query: "" });
+  }
+  for (const id of ["t1", "a1", "p1"]) {
+    assert.deepEqual(linkAction({ kind: "tab", id, source: "system" }, { ...browsing, incognito: true }), { kind: "none" });
   }
 });
 
@@ -145,7 +159,7 @@ test("an empty search link keeps the tray it reopens, voice keeps its screen, an
 });
 
 test("a blank search link opens an empty tray, a page shared on iPhone keeps the share origin, and a tab link restores an archived tab but never opens a private one", () => {
-  assert.deepEqual(linkAction({ kind: "search", query: "   " }, browsing), { kind: "tray", query: "", incognito: false });
+  assert.deepEqual(linkAction({ kind: "search", query: "   " }, browsing), { kind: "tray", query: "" });
   assert.deepEqual(linkAction({ kind: "open", url: "https://example.com/", source: "share" }, { ...browsing, sharesAsShare: true }), { kind: "openUrl", url: "https://example.com/", origin: "share", fromAnotherApp: true });
   assert.deepEqual(linkAction({ kind: "open", url: "https://example.com/", source: "share" }, browsing), { kind: "openUrl", url: "https://example.com/", origin: "link", fromAnotherApp: true });
   assert.deepEqual(linkAction({ kind: "tab", id: "a1" }, browsing), { kind: "restoreTab", id: "a1" });

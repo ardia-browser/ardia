@@ -7136,24 +7136,26 @@ replays the swipe into the deck n times in a lab build ("The swipe into the deck
 - **The database is private.** iPhone keeps `browser.db` (with `-wal` and `-shm`) in `Library/Application
   Support/SQLite`, which the Files app never shows. `UIFileSharingEnabled` stays on only so `Documents/Downloads`
   appears in Files. Builds before this kept it in `Documents/SQLite`, where Files listed and could edit it.
-  `BrowserDatabaseLocation` (PhoneSync) moves it once, the first time anything asks where it is: every file of
-  the database goes into `Application Support/SQLite-moving` by `rename(2)`, then that folder becomes
-  `Application Support/SQLite` in one more rename, so a crash at any point leaves either the old layout, a
-  half-filled moving folder the next launch finishes, or the finished move, never a database apart from its log.
-  If the move can't finish, JavaScript runs that session in memory and says so; nothing opens a half-moved file.
-  A copy an older build leaves in Documents later is moved to `Application Support/SQLite-left-in-documents-<ms>`.
-  Android's database is already in the app's private `files/SQLite`.
-- **A database that can't be read.** `openStore` (state/store/opening.ts) opens, migrates and reads the tabs table.
-  SQLite's own corruption errors ("file is not a database", "database disk image is malformed") set the file and
-  its log aside as `browser.db.corrupt-<ms>` (log first) and start fresh, with one toast. A database from a newer
-  build is left untouched; the session runs in memory with that database's tabs, tab state and preferences copied
-  in, and a toast says to update. Any other failure (a full disk) runs in memory without moving anything.
+  `BrowserDatabaseLocation` (PhoneSync) renames the entire Documents SQLite directory into a stable staging
+  directory under Application Support. It returns unrelated files to Documents and publishes the family with
+  one more rename. A retry finishes the staged family. If an older build recreated its database in Documents
+  meanwhile, its complete copy is moved separately to `Application Support/SQLite-left-in-documents-<ms>`.
+  If the move can't finish, the session runs in memory. Android already stores the database in private `files/SQLite`.
+- **A database that can't be read.** `openStore` checks the schema version before configuring writes, migrating or
+  probing the current tabs table. For SQLite corruption, both platforms rename the entire SQLite directory into a
+  stable staging directory, return unrelated files, and publish a recovery directory called `browser.db.corrupt-<ms>`.
+  The next open finishes any pending quarantine before opening the database. Ardia starts fresh and shows a toast.
+  A database from a newer build stays on disk while the session runs in memory with compatible tabs, tab state and
+  preferences. Other open failures also run in memory.
 - **Links from outside.** Widgets, Lock Screen widgets, Control Center controls, quick actions, App Intents and
   Android's widgets, tiles and shortcuts are Ardia's own. Their `ardia://` links carry this install's key
   (`SystemLinkKey`: 32 random bytes in the app group's `System/link-key`; Android: `LinkKey` in
   `noBackupFilesDir`), which no other app or page can read. Only a signed link (source `extension` or
   `shortcut`) or an intent can start the microphone, run a search at once or switch to incognito; an unsigned
-  `ardia://voice`, `ardia://search?q=` or `ardia://incognito` only opens the search field (filled with the query).
+  `ardia://voice`, `ardia://search?q=` or `ardia://incognito` only opens the search field in the current browsing mode.
+  Replay after an upgrade or onboarding keeps the original source. URL limits count 32 KiB of UTF-8 in the address
+  received at each boundary. Titles and queries keep up to 1,024 and 2,048 UTF-16 units without splitting a
+  surrogate pair. The iOS Share extension cuts text to the query limit before it signs the link.
   Try it: `xcrun simctl openurl <udid> ardia://voice` shows the field and never the microphone.
 
 #### Sync on iPhone

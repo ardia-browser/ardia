@@ -136,8 +136,7 @@ pub fn link_action(key: &str, peek: &str, split: &str) -> Option<LinkAction> {
 }
 
 pub fn peeks_other_sites(state: &BrowserState, tab: &TabId) -> bool {
-    state.settings.peek_links_to_other_sites
-        && state.tab(tab.as_str()).is_some_and(|t| t.pin.is_some())
+    state.settings.peek_links_to_other_sites && state.in_pinned_container(tab.as_str())
 }
 
 pub fn peek_test_hooks() -> bool {
@@ -340,6 +339,10 @@ impl AppCoordinator {
                 if let (Some(tab), Some(engine)) = (self.state_tab(engine_tab), self.engine()) {
                     let config = peek_config(&state, &tab);
                     let sent = if message.main_frame {
+                        self.bridge
+                            .lock()
+                            .pages_peeking_other_sites
+                            .insert(engine_tab, peeks_other_sites(&state, &tab));
                         engine.call_page(engine_tab, "peekConfig", &config)
                     } else {
                         engine.call_frame(engine_tab, &message.frame_id, "peekConfig", &config)
@@ -402,6 +405,41 @@ impl AppCoordinator {
                 self.bridge.lock().link_keys_applied = Some(keys);
             }
             Err(problem) => log::debug!("the engine didn't take the link peek keys: {problem}"),
+        }
+    }
+
+    pub(crate) fn tell_pages_other_site_peeks(
+        &self,
+        state: &BrowserState,
+        engine: &Arc<dyn BrowserEngine>,
+    ) {
+        let changed: Vec<(EngineTabId, TabId, bool)> = {
+            let mut bridge = self.bridge.lock();
+            let crate::coordinator::Bridge {
+                tabs,
+                pages_peeking_other_sites,
+                ..
+            } = &mut *bridge;
+            pages_peeking_other_sites.retain(|engine_tab, _| tabs.by_right(engine_tab).is_some());
+            pages_peeking_other_sites
+                .iter()
+                .filter_map(|(engine_tab, told)| {
+                    let tab = tabs.by_right(engine_tab)?.clone();
+                    let wanted = peeks_other_sites(state, &tab);
+                    (wanted != *told).then_some((*engine_tab, tab, wanted))
+                })
+                .collect()
+        };
+        for (engine_tab, tab, wanted) in changed {
+            self.bridge
+                .lock()
+                .pages_peeking_other_sites
+                .insert(engine_tab, wanted);
+            if let Err(problem) =
+                engine.call_page(engine_tab, "peekConfig", &peek_config(state, &tab))
+            {
+                log::debug!("peek config didn't reach the page: {problem}");
+            }
         }
     }
 
@@ -1030,6 +1068,104 @@ mod tests {
             first,
             Some(("alt".to_owned(), "altShift".to_owned(), 0)),
             "the saved keys reach the engine before its first page"
+        );
+    }
+
+    fn page_says_hello(live: &Live) {
+        let engine_tab = live.app.engine_tab(&live.tab).expect("the tab is live");
+        live.engine.emit(ardia_engine::EngineEvent::PageMessage {
+            tab: engine_tab,
+            message: ardia_engine::PageMessage {
+                kind: "hello".into(),
+                json: "{}".into(),
+                frame_id: String::new(),
+                main_frame: true,
+                origin: None,
+            },
+        });
+        live.pump();
+    }
+
+    fn other_sites_told_to_page(live: &Live) -> Vec<Value> {
+        let engine_tab = live.app.engine_tab(&live.tab).expect("the tab is live");
+        live.engine
+            .page_calls(engine_tab)
+            .into_iter()
+            .filter(|(kind, frame, _)| kind == "peekConfig" && frame.is_empty())
+            .map(|(_, _, config)| {
+                serde_json::from_str::<Value>(&config).expect("json")["otherSites"].clone()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn an_open_page_learns_its_tab_was_pinned_or_unpinned_without_reloading() {
+        let live = Live::new("pin-other-sites");
+        page_says_hello(&live);
+        assert_eq!(other_sites_told_to_page(&live), vec![json!(false)]);
+
+        live.open(Action::SetPin {
+            tab: live.tab.clone(),
+            pin: Some(ardia_state::model::TabPin::Row),
+        });
+        assert_eq!(
+            other_sites_told_to_page(&live),
+            vec![json!(false), json!(true)],
+            "a link to another site in the page just pinned opens in Peek"
+        );
+
+        live.open(Action::SetPin {
+            tab: live.tab.clone(),
+            pin: None,
+        });
+        assert_eq!(
+            other_sites_told_to_page(&live),
+            vec![json!(false), json!(true), json!(false)],
+            "once unpinned the page follows its links again instead of asking for a Peek the app refuses"
+        );
+        live.open(Action::SetPin {
+            tab: live.tab.clone(),
+            pin: None,
+        });
+        assert_eq!(other_sites_told_to_page(&live).len(), 3);
+    }
+
+    #[test]
+    fn a_tab_in_a_pinned_folder_peeks_links_to_other_sites() {
+        let live = Live::new("pinned-folder-other-sites");
+        live.open(Action::GroupTabs {
+            tabs: vec![live.tab.clone()],
+            name: "Work".into(),
+            pinned: true,
+        });
+        let state = live.app.store().snapshot();
+        assert!(state.in_pinned_container(live.tab.as_str()));
+        assert!(peeks_other_sites(&state, &live.tab));
+        page_says_hello(&live);
+        assert_eq!(other_sites_told_to_page(&live), vec![json!(true)]);
+    }
+
+    #[test]
+    fn an_open_pinned_page_learns_the_other_sites_setting_changed() {
+        let live = Live::new("setting-other-sites");
+        live.open(Action::SetPin {
+            tab: live.tab.clone(),
+            pin: Some(ardia_state::model::TabPin::TILE),
+        });
+        page_says_hello(&live);
+        assert_eq!(other_sites_told_to_page(&live), vec![json!(true)]);
+
+        live.app
+            .dispatch_action(Action::UpdateSettings {
+                patch: ardia_state::settings::SettingsPatch::new()
+                    .set("peekLinksToOtherSites", false),
+                from_sync: false,
+            })
+            .expect("settings");
+        live.pump();
+        assert_eq!(
+            other_sites_told_to_page(&live),
+            vec![json!(true), json!(false)]
         );
     }
 

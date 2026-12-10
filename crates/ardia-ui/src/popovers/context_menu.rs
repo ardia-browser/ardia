@@ -2035,6 +2035,7 @@ fn item_row(
     if let Some(glyph) = item.icon {
         row = row.icon(glyph);
     }
+    row = row.swatch(item.swatch);
     if let Some(shortcut) = &item.shortcut {
         row = row.trailing(shortcut.clone());
     }
@@ -2063,7 +2064,7 @@ fn item_row(
     )
     .child(row)
     .when_some(
-        item.swatch.filter(|_| !item.checked || item.icon.is_some()),
+        item.swatch.filter(|_| item.icon.is_some()),
         |this, swatch| this.child(swatch_dot(swatch, p)),
     )
 }

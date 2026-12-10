@@ -88,8 +88,8 @@ nonisolated public struct ReaderArticle: Hashable, Sendable {
       }
     }
     var title = clean(fields["title"], limit: 300)
-    if case .heading(let first, _) = blocks.first, title.isEmpty || first.caseInsensitiveCompare(title) == .orderedSame {
-      if title.isEmpty { title = first }
+    if case .heading(let first, _) = blocks.first, title.isEmpty || Self.heading(first, repeats: title) {
+      title = first
       blocks.removeFirst()
     }
     let article = ReaderArticle(
@@ -100,6 +100,18 @@ nonisolated public struct ReaderArticle: Hashable, Sendable {
       blocks: blocks
     )
     return article.wordCount >= minimumWords ? article : nil
+  }
+
+  static let titleSeparators = [" - ", " | ", " \u{2013} ", " \u{2014} ", " \u{00B7} ", ": "]
+
+  static func heading(_ heading: String, repeats title: String) -> Bool {
+    let heading = heading.lowercased()
+    let title = title.lowercased()
+    guard !heading.isEmpty else { return false }
+    if heading == title { return true }
+    return titleSeparators.contains { separator in
+      title.hasPrefix(heading + separator) || title.hasSuffix(separator + heading)
+    }
   }
 
   static func imageURL(_ value: Any?, base: URL?) -> URL? {

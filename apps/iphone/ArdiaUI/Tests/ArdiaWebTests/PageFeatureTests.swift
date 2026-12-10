@@ -49,6 +49,22 @@ import Testing
     #expect(article.blocks.last == .image(URL(string: "https://example.com/b.jpg")!, caption: "Cap"))
   }
 
+  @Test(arguments: ["Lisbon - Wikipedia", "Lisbon | Wikipedia", "Wikipedia: Lisbon", "LISBON"])
+  func `the page heading is shown once when the title only adds the site name`(title: String) throws {
+    let body: [String: Any] = ["title": title, "blocks": [["k": "h1", "t": "Lisbon"], ["k": "p", "t": Self.paragraph + Self.paragraph]]]
+    let article = try #require(ReaderArticle.parse(body, pageURL: nil, allowsImages: false))
+    #expect(article.title == "Lisbon")
+    #expect(article.blocks.count == 1)
+    #expect(article.blocks.allSatisfy { if case .paragraph = $0 { true } else { false } })
+  }
+
+  @Test func `a heading that differs from the title stays in the article`() throws {
+    let body: [String: Any] = ["title": "Lisbon travel guide", "blocks": [["k": "h1", "t": "Lisbon"], ["k": "p", "t": Self.paragraph + Self.paragraph]]]
+    let article = try #require(ReaderArticle.parse(body, pageURL: nil, allowsImages: false))
+    #expect(article.title == "Lisbon travel guide")
+    #expect(article.blocks.count == 2)
+  }
+
   @Test func `short pages are not articles`() {
     #expect(ReaderArticle.parse(["blocks": [["k": "p", "t": "Too short."]]], pageURL: nil, allowsImages: true) == nil)
   }

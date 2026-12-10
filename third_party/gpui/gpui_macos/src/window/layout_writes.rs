@@ -19,20 +19,22 @@ use objc2::{
 };
 use objc2_app_kit::{NSView, NSWindow};
 use objc2_foundation::NSString;
-use parking_lot::Mutex;
 use std::{
     cell::{Cell, RefCell},
-    collections::HashSet,
     ffi::c_void,
     mem, ptr,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Once,
+        atomic::{AtomicU64, Ordering},
+    },
+    thread::LocalKey,
 };
 
 type BurstObserver = fn(Writer);
 type ReportException = unsafe extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject);
 
 static TURN: AtomicU64 = AtomicU64::new(0);
-static HOOKED_APP_CLASSES: Mutex<Option<HashSet<usize>>> = Mutex::new(None);
+static EXCEPTION_HOOK: Once = Once::new();
 
 const MAX_WINDOWS_TO_SCAN: usize = 16;
 const MAX_VIEWS_PER_WINDOW: usize = 512;
@@ -45,65 +47,47 @@ thread_local! {
     static DISPLAY_CALLBACK_DEPTH: Cell<u32> = const { Cell::new(0) };
 }
 
-pub(super) struct LayoutCallbackGuard {
+pub(super) struct CallbackGuard {
+    depth: &'static LocalKey<Cell<u32>>,
     nested: bool,
 }
 
-impl LayoutCallbackGuard {
-    pub(super) fn record_callback_in_window(&self, writer: Writer, window: &NSWindow) {
+impl CallbackGuard {
+    fn enter(depth: &'static LocalKey<Cell<u32>>) -> Self {
+        let nested = in_layout_or_display_callback();
+        depth.with(|depth| depth.set(depth.get().saturating_add(1)));
+        Self { depth, nested }
+    }
+
+    pub(super) fn is_nested(&self) -> bool {
+        self.nested
+    }
+
+    pub(super) fn record(&self, writer: Writer, window: &NSWindow) {
         record_with_reentrant(writer, ptr::from_ref(window) as usize, self.nested);
     }
-
-    #[cfg(test)]
-    fn record_callback_for_test(&self, writer: Writer, window: usize) {
-        note_in_ledger(writer, window, self.nested);
-    }
 }
 
-impl Drop for LayoutCallbackGuard {
+impl Drop for CallbackGuard {
     fn drop(&mut self) {
-        LAYOUT_CALLBACK_DEPTH.with(|depth| depth.set(depth.get().saturating_sub(1)));
+        self.depth
+            .with(|depth| depth.set(depth.get().saturating_sub(1)));
     }
 }
 
-pub(super) fn enter_layout_callback() -> LayoutCallbackGuard {
-    let nested = in_layout_or_display_callback();
-    LAYOUT_CALLBACK_DEPTH.with(|depth| depth.set(depth.get().saturating_add(1)));
-    LayoutCallbackGuard { nested }
+pub(super) fn enter_layout_callback() -> CallbackGuard {
+    CallbackGuard::enter(&LAYOUT_CALLBACK_DEPTH)
+}
+
+pub(super) fn enter_display_callback() -> CallbackGuard {
+    CallbackGuard::enter(&DISPLAY_CALLBACK_DEPTH)
 }
 
 pub(super) fn in_layout_callback() -> bool {
     LAYOUT_CALLBACK_DEPTH.with(Cell::get) > 0
 }
 
-pub(super) struct DisplayCallbackGuard {
-    nested: bool,
-}
-
-impl DisplayCallbackGuard {
-    pub(super) fn record_callback_in_window(&self, writer: Writer, window: &NSWindow) {
-        record_with_reentrant(writer, ptr::from_ref(window) as usize, self.nested);
-    }
-
-    #[cfg(test)]
-    fn record_callback_for_test(&self, writer: Writer, window: usize) {
-        note_in_ledger(writer, window, self.nested);
-    }
-}
-
-impl Drop for DisplayCallbackGuard {
-    fn drop(&mut self) {
-        DISPLAY_CALLBACK_DEPTH.with(|depth| depth.set(depth.get().saturating_sub(1)));
-    }
-}
-
-pub(super) fn enter_display_callback() -> DisplayCallbackGuard {
-    let nested = in_layout_or_display_callback();
-    DISPLAY_CALLBACK_DEPTH.with(|depth| depth.set(depth.get().saturating_add(1)));
-    DisplayCallbackGuard { nested }
-}
-
-pub(super) fn in_layout_or_display_callback() -> bool {
+fn in_layout_or_display_callback() -> bool {
     in_layout_callback() || DISPLAY_CALLBACK_DEPTH.with(Cell::get) > 0
 }
 
@@ -178,7 +162,7 @@ fn watching_turns() -> bool {
     };
     WATCHING_TURNS.set(Some(watching));
     if watching {
-        install_exception_hook();
+        EXCEPTION_HOOK.call_once(install_exception_hook);
     }
     watching
 }
@@ -359,12 +343,6 @@ fn install_exception_hook() {
         return;
     }
     let class: &'static AnyClass = unsafe { msg_send![app, class] };
-    let key = class as *const AnyClass as usize;
-    let mut hooked = HOOKED_APP_CLASSES.lock();
-    let hooked = hooked.get_or_insert_with(HashSet::new);
-    if hooked.contains(&key) {
-        return;
-    }
     let selector = sel!(reportException:);
     let Some(method) = class.instance_method(selector) else {
         return;
@@ -399,18 +377,19 @@ fn install_exception_hook() {
     if inherited {
         let types = unsafe { ffi::method_getTypeEncoding(method) };
         let class_mut = class as *const AnyClass as *mut AnyClass;
-        if !unsafe { ffi::class_addMethod(class_mut, selector, ours, types) }.as_bool() {
-            return;
-        }
+        unsafe { ffi::class_addMethod(class_mut, selector, ours, types) };
     } else {
         unsafe { method.set_implementation(ours) };
     }
-    hooked.insert(key);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn note_in_ledger_from(guard: &CallbackGuard, writer: Writer, window: usize) {
+        note_in_ledger(writer, window, guard.is_nested());
+    }
 
     #[test]
     fn classifies_appkit_layout_loop_exception_reasons() {
@@ -509,7 +488,7 @@ mod tests {
         let window = 0x7651usize;
         {
             let layout = enter_layout_callback();
-            layout.record_callback_for_test(Writer::Callback, window);
+            note_in_ledger_from(&layout, Writer::Callback, window);
         }
         assert_eq!(
             crash_note::published().as_deref(),
@@ -520,7 +499,7 @@ mod tests {
 
         {
             let layout = enter_layout_callback();
-            layout.record_callback_for_test(Writer::AppearanceNotice, window);
+            note_in_ledger_from(&layout, Writer::AppearanceNotice, window);
         }
         assert_eq!(
             crash_note::published().as_deref(),
@@ -531,7 +510,7 @@ mod tests {
 
         {
             let display = enter_display_callback();
-            display.record_callback_for_test(Writer::Callback, window);
+            note_in_ledger_from(&display, Writer::Callback, window);
         }
         assert_eq!(
             crash_note::published().as_deref(),
@@ -556,11 +535,11 @@ mod tests {
             let _outer = enter_layout_callback();
             {
                 let inner = enter_layout_callback();
-                inner.record_callback_for_test(Writer::AppearanceNotice, window);
+                note_in_ledger_from(&inner, Writer::AppearanceNotice, window);
             }
             {
                 let inner_display = enter_display_callback();
-                inner_display.record_callback_for_test(Writer::Callback, window);
+                note_in_ledger_from(&inner_display, Writer::Callback, window);
             }
             note_in_ledger(
                 Writer::TrafficLights,
@@ -579,7 +558,7 @@ mod tests {
             let _outer = enter_display_callback();
             {
                 let inner_layout = enter_layout_callback();
-                inner_layout.record_callback_for_test(Writer::Callback, window);
+                note_in_ledger_from(&inner_layout, Writer::Callback, window);
             }
             note_in_ledger(Writer::Appearance, window, in_layout_or_display_callback());
         }

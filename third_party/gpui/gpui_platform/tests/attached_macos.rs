@@ -112,7 +112,7 @@ mod macos {
         a11y_window_teardown_preserves_kvo_observers();
         appearance_change_defers_traffic_light_layout();
         appearance_change_defers_callback_and_coalesces_repeated_notices();
-        resize_notification_defers_traffic_light_layout();
+        resize_places_traffic_lights_before_the_pass_commits();
         attached_application_runs_embedded();
         windows_keep_key_appearance_while_the_app_is_inactive();
         hosted_window_composites_glass_in_paint_order();
@@ -5462,7 +5462,7 @@ mod macos {
         run_main_queue(0.1);
     }
 
-    fn resize_notification_defers_traffic_light_layout() {
+    fn resize_places_traffic_lights_before_the_pass_commits() {
         let platform = MacPlatform::new_attached();
         let mut params = window_params(None);
         params.titlebar = Some(gpui::TitlebarOptions {
@@ -5480,22 +5480,25 @@ mod macos {
         let close_button: *mut AnyObject =
             unsafe { msg_send![ns_window, standardWindowButton: 0usize] };
         assert!(!close_button.is_null(), "close button exists");
-
-        unsafe {
-            let _: () = msg_send![close_button, setFrameOrigin: Point { x: 7., y: 7. }];
-            let _: () = msg_send![ns_window, windowDidResize: std::ptr::null_mut::<AnyObject>()];
-            let immediate: Rect = msg_send![close_button, frame];
-            assert_eq!(
-                (immediate.x, immediate.y),
-                (7., 7.),
-                "windowDidResize defers traffic light layout instead of mutating synchronously"
-            );
-        }
-
         run_main_queue(0.1);
-        unsafe {
-            let settled: Rect = msg_send![close_button, frame];
-            assert_eq!((settled.x, settled.y), (22., 18.));
+
+        for _ in 0..3 {
+            unsafe {
+                let frame: Rect = msg_send![ns_window, frame];
+                let grown = Rect {
+                    width: frame.width + 37.,
+                    height: frame.height + 23.,
+                    ..frame
+                };
+                let _: () = msg_send![ns_window, setFrame: grown, display: Bool::YES];
+                let _: () = msg_send![ns_window, layoutIfNeeded];
+                let placed: Rect = msg_send![close_button, frame];
+                assert_eq!(
+                    (placed.x, placed.y),
+                    (22., 18.),
+                    "AppKit re-tiles the buttons inside setFrame:, so the move must land before the pass commits"
+                );
+            }
         }
         drop(window);
         run_main_queue(0.1);

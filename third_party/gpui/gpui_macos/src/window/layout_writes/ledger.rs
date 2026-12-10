@@ -51,16 +51,8 @@ pub(super) struct Writes {
 }
 
 impl Writes {
-    fn count(&self, writer: Writer) -> u32 {
-        match writer {
-            Writer::TrafficLights => self.traffic,
-            Writer::LiquidGlass => self.glass,
-            Writer::VisualEffect => self.effect,
-            Writer::PageView => self.page,
-            Writer::Appearance => self.appearance,
-            Writer::AppearanceNotice => self.appearance_changes,
-            Writer::Callback => self.callbacks,
-        }
+    fn count(mut self, writer: Writer) -> u32 {
+        *self.count_mut(writer)
     }
 
     fn count_mut(&mut self, writer: Writer) -> &mut u32 {
@@ -76,13 +68,9 @@ impl Writes {
     }
 
     pub(super) fn total(&self) -> u32 {
-        self.traffic
-            .saturating_add(self.glass)
-            .saturating_add(self.effect)
-            .saturating_add(self.page)
-            .saturating_add(self.appearance)
-            .saturating_add(self.appearance_changes)
-            .saturating_add(self.callbacks)
+        Writer::ALL
+            .iter()
+            .fold(0, |total, writer| total.saturating_add(self.count(*writer)))
     }
 
     pub(super) fn busiest_writer(&self, fallback: Writer) -> Writer {

@@ -231,34 +231,28 @@ fn layout_write_count(digits: &str) -> Option<i64> {
     digits.parse().ok()
 }
 
-fn layout_exception_token(value: &str) -> Option<&'static str> {
-    match value {
-        "layout_loop" => Some("layout_loop"),
-        "constraints_loop" => Some("constraints_loop"),
-        "reentrant_layout" => Some("reentrant_layout"),
-        _ => None,
-    }
-}
+const LAYOUT_EXCEPTIONS: [&str; 3] = ["layout_loop", "constraints_loop", "reentrant_layout"];
 
-fn layout_dirty_view_token(value: &str) -> Option<&'static str> {
-    match value {
-        "liquid_glass" => Some("liquid_glass"),
-        "glass_group" => Some("glass_group"),
-        "visual_effect" => Some("visual_effect"),
-        "backdrop" => Some("backdrop"),
-        "gpui_view" => Some("gpui_view"),
-        "titlebar" => Some("titlebar"),
-        "traffic_light" => Some("traffic_light"),
-        "page_container" => Some("page_container"),
-        "render_widget" => Some("render_widget"),
-        "bridged_content" => Some("bridged_content"),
-        "pip" => Some("pip"),
-        "webkit" => Some("webkit"),
-        "appkit_other" => Some("appkit_other"),
-        "other" => Some("other"),
-        "none" => Some("none"),
-        _ => None,
-    }
+const LAYOUT_DIRTY_VIEWS: [&str; 15] = [
+    "liquid_glass",
+    "glass_group",
+    "visual_effect",
+    "backdrop",
+    "gpui_view",
+    "titlebar",
+    "traffic_light",
+    "page_container",
+    "render_widget",
+    "bridged_content",
+    "pip",
+    "webkit",
+    "appkit_other",
+    "other",
+    "none",
+];
+
+fn allowlisted(value: &str, allowed: &[&'static str]) -> Option<&'static str> {
+    allowed.iter().copied().find(|token| *token == value)
 }
 
 fn classify_asi_layout_exception(line: &str) -> Option<&'static str> {
@@ -296,29 +290,27 @@ pub fn layout_writes_note(body: &Value) -> LayoutWrites {
                 };
                 match key {
                     "exc" => {
-                        if let Some(token) = layout_exception_token(value) {
-                            writes.exception_kind = Some(token);
-                        }
+                        writes.exception_kind =
+                            allowlisted(value, &LAYOUT_EXCEPTIONS).or(writes.exception_kind);
                     }
                     "dirty" => {
-                        if let Some(token) = layout_dirty_view_token(value) {
-                            writes.dirty_view = Some(token);
-                        }
+                        writes.dirty_view =
+                            allowlisted(value, &LAYOUT_DIRTY_VIEWS).or(writes.dirty_view);
                     }
                     _ => {
-                        let Some(count) = layout_write_count(value) else {
-                            continue;
+                        let slot = match key {
+                            "traffic" => &mut writes.traffic,
+                            "glass" => &mut writes.glass,
+                            "effect" => &mut writes.effect,
+                            "page" => &mut writes.page,
+                            "appearance" => &mut writes.appearance,
+                            "appearance_changes" => &mut writes.appearance_changes,
+                            "callbacks" => &mut writes.callbacks,
+                            "reentrant" => &mut writes.reentrant,
+                            _ => continue,
                         };
-                        match key {
-                            "traffic" => writes.traffic = Some(count),
-                            "glass" => writes.glass = Some(count),
-                            "effect" => writes.effect = Some(count),
-                            "page" => writes.page = Some(count),
-                            "appearance" => writes.appearance = Some(count),
-                            "appearance_changes" => writes.appearance_changes = Some(count),
-                            "callbacks" => writes.callbacks = Some(count),
-                            "reentrant" => writes.reentrant = Some(count),
-                            _ => {}
+                        if let Some(count) = layout_write_count(value) {
+                            *slot = Some(count);
                         }
                     }
                 }
@@ -651,11 +643,11 @@ pub fn crash_details(report: &Report) -> Map<String, Value> {
             json!(report.layout_writes.appearance),
         ),
         (
-            "crash_appearance_changes".to_owned(),
+            "crash_layout_writes_appearance_changes".to_owned(),
             json!(report.layout_writes.appearance_changes),
         ),
         (
-            "crash_layout_callbacks".to_owned(),
+            "crash_layout_writes_callbacks".to_owned(),
             json!(report.layout_writes.callbacks),
         ),
         (
@@ -1487,8 +1479,8 @@ mod tests {
         assert_eq!(props["crash_layout_writes_effect"], 0);
         assert_eq!(props["crash_layout_writes_page"], 1);
         assert_eq!(props["crash_layout_writes_appearance"], 2);
-        assert_eq!(props["crash_appearance_changes"], 5);
-        assert_eq!(props["crash_layout_callbacks"], 4);
+        assert_eq!(props["crash_layout_writes_appearance_changes"], 5);
+        assert_eq!(props["crash_layout_writes_callbacks"], 4);
         assert_eq!(props["crash_layout_writes_reentrant"], 1);
         assert_eq!(props["crash_layout_exception"], "layout_loop");
         assert_eq!(props["crash_layout_dirty_view"], "titlebar");
@@ -1526,8 +1518,8 @@ mod tests {
             "crash_layout_writes_effect",
             "crash_layout_writes_page",
             "crash_layout_writes_appearance",
-            "crash_appearance_changes",
-            "crash_layout_callbacks",
+            "crash_layout_writes_appearance_changes",
+            "crash_layout_writes_callbacks",
             "crash_layout_writes_reentrant",
             "crash_layout_exception",
             "crash_layout_dirty_view",

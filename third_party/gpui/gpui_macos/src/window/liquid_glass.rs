@@ -1468,15 +1468,7 @@ pub(super) fn same_appearance(
 ) -> bool {
     match (current, target) {
         (None, None) => true,
-        (Some(current), Some(target)) => {
-            let current_name: Option<Retained<NSString>> = unsafe { msg_send![current, name] };
-            let target_name: Option<Retained<NSString>> = unsafe { msg_send![target, name] };
-            match (current_name, target_name) {
-                (Some(a), Some(b)) => a.isEqualToString(&b),
-                (None, None) => true,
-                _ => false,
-            }
-        }
+        (Some(current), Some(target)) => current.name().isEqualToString(&target.name()),
         _ => false,
     }
 }

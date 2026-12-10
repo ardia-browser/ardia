@@ -1,5 +1,5 @@
 import ArdiaShell
-@preconcurrency import BackgroundTasks
+import BackgroundTasks
 import Foundation
 import UIKit
 import UniformTypeIdentifiers
@@ -27,13 +27,26 @@ public enum SyncBackground {
       return
     }
     let runtime = coordinator.runtime
+    let completion = RefreshCompletion(task)
     let refresh = BackgroundRefreshRun.start(
       work: { await coordinator.backgroundRefresh(deadline: budget) },
       flush: { try? await runtime.checkpoint() },
       cancel: { Task { @MainActor in coordinator.cancelCycle() } },
-      complete: { task.setTaskCompleted(success: $0) }
+      complete: { success in Task { @MainActor in completion.finish(success: success) } }
     )
     task.expirationHandler = { refresh.expire() }
+  }
+}
+
+final class RefreshCompletion {
+  private let task: BGTask
+
+  init(_ task: BGTask) {
+    self.task = task
+  }
+
+  func finish(success: Bool) {
+    task.setTaskCompleted(success: success)
   }
 }
 

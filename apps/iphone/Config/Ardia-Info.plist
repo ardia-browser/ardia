@@ -13,7 +13,6 @@
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
 		<string>com.ardia.browser.ios.sync</string>
-		<string>com.ardia.browser.ios.share-outbox</string>
 		<string>com.ardia.browser.ios.download.*</string>
 	</array>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
@@ -100,7 +99,6 @@
 	<array>
 		<string>audio</string>
 		<string>fetch</string>
-		<string>processing</string>
 	</array>
 	<key>UIFileSharingEnabled</key>
 	<true/>

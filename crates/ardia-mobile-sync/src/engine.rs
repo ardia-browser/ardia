@@ -1,4 +1,4 @@
-use crate::cancel::CancelToken;
+use crate::cancel::{CancelToken, CycleTicket};
 use crate::companion::adapters::{LocalTab, LocalVisit};
 use crate::companion::cycle::Mutation;
 use crate::companion::{
@@ -626,8 +626,22 @@ impl SyncEngine {
         retiring: bool,
         deadline: Option<Instant>,
     ) -> Result<CycleOutcome, SyncError> {
+        let ticket = self.cancel.ticket();
+        self.cycle_since(ticket, local, retiring, deadline)
+    }
+
+    pub fn cycle_since(
+        &mut self,
+        ticket: CycleTicket,
+        local: &LocalBrowsing,
+        retiring: bool,
+        deadline: Option<Instant>,
+    ) -> Result<CycleOutcome, SyncError> {
         self.check_live()?;
-        self.cancel.resume(deadline);
+        self.cancel.begin(ticket, deadline);
+        if self.cancel.is_requested() {
+            return Err(SyncError::Cancelled);
+        }
         self.load()?;
         let input = CycleInput {
             name: local.device_name.clone(),
@@ -895,9 +909,19 @@ impl SyncEngine {
         self.companion.forget_view();
     }
 
-    pub fn stop(&mut self, local: &LocalBrowsing) -> Result<bool, SyncError> {
+    pub fn stop(
+        &mut self,
+        local: &LocalBrowsing,
+        deadline: Option<Instant>,
+    ) -> Result<bool, SyncError> {
         self.check_live()?;
-        let outcome = self.cycle(local, true, None)?;
+        let outcome = match self.cycle(local, true, deadline) {
+            Err(SyncError::Cancelled) => {
+                self.retire();
+                return Ok(false);
+            }
+            other => other?,
+        };
         if outcome.status == ChainStatus::Unavailable {
             self.retire();
             return Ok(false);
@@ -969,7 +993,8 @@ impl AsyncSyncEngine {
         local: LocalBrowsing,
         deadline: Option<Instant>,
     ) -> Result<CycleOutcome, SyncError> {
-        self.run(move |engine| engine.cycle(&local, false, deadline))
+        let ticket = self.cancel.ticket();
+        self.run(move |engine| engine.cycle_since(ticket, &local, false, deadline))
             .await
     }
 }

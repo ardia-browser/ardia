@@ -558,3 +558,100 @@ async fn content_rules_come_back_as_named_versioned_chunks() {
     );
     core.close().await.unwrap();
 }
+
+struct GatedFolder {
+    inner: Arc<dyn SyncFolder>,
+    entered: Mutex<Option<std::sync::mpsc::Sender<()>>>,
+    release: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+}
+
+impl SyncFolder for GatedFolder {
+    fn list(&self, path: String) -> Result<Vec<ardia_mobile_sync::FolderEntry>, SyncFolderError> {
+        if let Some(entered) = self.entered.lock().take() {
+            entered.send(()).unwrap();
+            let release = self.release.lock().take().unwrap();
+            release.recv().unwrap();
+        }
+        self.inner.list(path)
+    }
+
+    fn read(&self, path: String, max_bytes: u64) -> Result<Vec<u8>, SyncFolderError> {
+        self.inner.read(path, max_bytes)
+    }
+
+    fn write(&self, path: String, bytes: Vec<u8>) -> Result<(), SyncFolderError> {
+        self.inner.write(path, bytes)
+    }
+
+    fn create_directory(&self, path: String) -> Result<(), SyncFolderError> {
+        self.inner.create_directory(path)
+    }
+
+    fn remove(&self, path: String) -> Result<(), SyncFolderError> {
+        self.inner.remove(path)
+    }
+
+    fn start_download(&self, path: String) {
+        self.inner.start_download(path);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cancel_that_lands_while_a_cycle_waits_its_turn_stops_that_cycle() {
+    let dir = tempfile::tempdir().unwrap();
+    let shared = dir.path().join("Shared");
+    let local = dir.path().join("Local");
+    for d in [&shared, &local] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let entropy = sync_entropy(11);
+    mac_folder(&shared, &entropy);
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let folder: Arc<dyn SyncFolder> = Arc::new(GatedFolder {
+        inner: sync_folder_at(path_text(&shared)).unwrap(),
+        entered: Mutex::new(Some(entered_tx)),
+        release: Mutex::new(Some(release_rx)),
+    });
+    let store = sync_store_at(path_text(&local)).unwrap();
+    sync_prepare_fresh(
+        Arc::clone(&store),
+        "cancelphoneaaaaaaaaaaaaaa".to_owned(),
+        Vec::new(),
+    )
+    .unwrap();
+    let core = Core::open(config(dir.path(), None)).await.unwrap();
+    let start = SyncStart {
+        device_id: "cancelphoneaaaaaaaaaaaaaa".to_owned(),
+        entropy,
+        folder_identity: "file:///shared/".to_owned(),
+        chain_seen: false,
+    };
+    let session = core.start_sync(start, folder, store).unwrap();
+    let running = {
+        let session = Arc::clone(&session);
+        tokio::spawn(async move { session.cycle(phone_browsing(), false, None).await })
+    };
+    tokio::task::spawn_blocking(move || entered_rx.recv().unwrap())
+        .await
+        .unwrap();
+    let queued = session.cycle(phone_browsing(), false, None);
+    tokio::pin!(queued);
+    tokio::select! {
+        biased;
+        _ = &mut queued => panic!("the queued cycle cannot finish while the first holds the engine"),
+        () = std::future::ready(()) => {}
+    }
+    session.cancel();
+    release_tx.send(()).unwrap();
+    let first = running.await.unwrap();
+    assert!(
+        !matches!(&first, Ok(cycle) if cycle.status == ardia_mobile_sync::ChainStatus::Ok),
+        "the running cycle stops: {first:?}"
+    );
+    assert_eq!(queued.await, Err(CoreError::Cancelled));
+    let later = session.cycle(phone_browsing(), false, None).await.unwrap();
+    assert_eq!(later.status, ardia_mobile_sync::ChainStatus::Ok);
+    session.retire().await.unwrap();
+    core.close().await.unwrap();
+}

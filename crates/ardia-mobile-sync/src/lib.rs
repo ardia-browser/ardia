@@ -13,7 +13,7 @@ pub mod keys;
 pub mod store;
 pub mod vault;
 
-pub use cancel::CancelToken;
+pub use cancel::{CancelToken, CycleTicket};
 pub use engine::{
     AsyncSyncEngine, CachedSnapshot, CycleOutcome, EngineOptions, FolderCheck, HistoryRemoval,
     LocalBrowsing, LocalTabRecord, LocalVisitRecord, ReceivedTab, Snapshot, SyncEngine,

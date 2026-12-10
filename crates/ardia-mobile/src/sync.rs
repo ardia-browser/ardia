@@ -22,6 +22,7 @@ use crate::omnibox::CustomEngine;
 const LONGEST_SYNC_TEXT: usize = 8 * 1024;
 const LONGEST_ASIDE_REASON: usize = 32;
 const LONGEST_DEADLINE_MS: u32 = 10 * 60 * 1000;
+const FOREGROUND_DEADLINE_MS: u32 = 2 * 60 * 1000;
 const MOST_GHOSTS: usize = 64;
 const ENTROPY_BYTES: usize = 32;
 
@@ -375,6 +376,11 @@ pub(crate) fn checked_text(text: &str, field: &str) -> CoreResult<()> {
     Ok(())
 }
 
+fn cycle_deadline(deadline_ms: Option<u32>) -> Instant {
+    let ms = deadline_ms.map_or(FOREGROUND_DEADLINE_MS, |ms| ms.min(LONGEST_DEADLINE_MS));
+    Instant::now() + Duration::from_millis(u64::from(ms))
+}
+
 fn checked_entropy(entropy: &[u8]) -> CoreResult<()> {
     if entropy.len() == ENTROPY_BYTES {
         Ok(())
@@ -498,15 +504,14 @@ impl SyncSession {
         retiring: bool,
         deadline_ms: Option<u32>,
     ) -> CoreResult<SyncCycle> {
+        let ticket = self.cancel.ticket();
         checked_text(&local.device_name, "device name")?;
-        let deadline = deadline_ms.map(|ms| {
-            Instant::now() + Duration::from_millis(u64::from(ms.min(LONGEST_DEADLINE_MS)))
-        });
+        let deadline = cycle_deadline(deadline_ms);
         let desk = self.inner.desk.clone();
         let outcome = self
             .with_engine(move |engine| {
                 desk.drain_quietly(engine, now_ms());
-                let outcome = engine.cycle(&local, retiring, deadline);
+                let outcome = engine.cycle_since(ticket, &local, retiring, Some(deadline));
                 desk.drain_quietly(engine, now_ms());
                 Ok(outcome)
             })
@@ -672,7 +677,8 @@ impl SyncSession {
 
     pub async fn stop(&self, local: LocalBrowsing) -> CoreResult<bool> {
         self.cancel.cancel();
-        self.with_engine(move |engine| Ok(engine.stop(&local)?))
+        let deadline = cycle_deadline(None);
+        self.with_engine(move |engine| Ok(engine.stop(&local, Some(deadline))?))
             .await
     }
 

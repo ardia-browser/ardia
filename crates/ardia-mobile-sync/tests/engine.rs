@@ -716,7 +716,7 @@ fn stop_retires_and_forgets() {
         't',
     );
     engine.cycle(&browsing("iPhone"), false, None).unwrap();
-    assert!(engine.stop(&browsing("iPhone")).unwrap());
+    assert!(engine.stop(&browsing("iPhone"), None).unwrap());
     assert!(
         store.names().is_empty(),
         "stopping removes this device's sync files"

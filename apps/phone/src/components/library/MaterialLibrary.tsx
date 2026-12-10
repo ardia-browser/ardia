@@ -22,7 +22,6 @@ import {
   closeLibrary,
   deleteAllDownloads,
   deleteDownload,
-  deleteHistoryEntry,
   LIBRARY_NAMES,
   LIBRARY_SEARCH_PROMPTS,
   LIBRARY_SECTIONS,
@@ -374,12 +373,12 @@ const pageFavicon = (url: string) => <Favicon iconUrl={null} pageUrl={url} size=
 type DaySection = { key: string; title: string; data: HistoryEntry[] };
 
 function HistoryList({ open, query, showMenu }: { open: boolean; query: string; showMenu: ShowMenu }) {
-  const { entries, loaded, failed, query: searched, retry } = useHistoryList(query);
+  const { entries, loaded, failed, query: searched, retry, remove } = useHistoryList(query);
   const sections = useMemo<DaySection[]>(() => {
     const now = Date.now();
     return historyDays(entries).map((day) => ({ key: String(day.day), title: historyDayTitle(day.day, now), data: day.entries }));
   }, [entries]);
-  const renderItem = useCallback(({ item }: { item: HistoryEntry }) => <HistoryRow entry={item} showMenu={showMenu} />, [showMenu]);
+  const renderItem = useCallback(({ item }: { item: HistoryEntry }) => <HistoryRow entry={item} showMenu={showMenu} onDelete={() => remove([item])} />, [remove, showMenu]);
   const renderHeader = useCallback(({ section }: { section: DaySection }) => <SectionHeader title={section.title} />, []);
   const { scheme } = useMaterialTheme();
   const ripple = useMaterialRipple();
@@ -419,10 +418,10 @@ function HistoryList({ open, query, showMenu }: { open: boolean; query: string; 
   );
 }
 
-function HistoryRow({ entry, showMenu }: { entry: HistoryEntry; showMenu: ShowMenu }) {
+function HistoryRow({ entry, showMenu, onDelete }: { entry: HistoryEntry; showMenu: ShowMenu; onDelete: () => void }) {
   const host = historyHost(entry.url);
   const time = clockTime(entry.visitedAt);
-  const items: MenuItem[] = [...(shareable(entry.url) ? [{ label: actionWords.copyLink, icon: iconRoles.copyLink, onPress: () => copyLink(entry.url) }] : []), { label: "Delete", icon: "trash", destructive: true, onPress: () => deleteHistoryEntry(entry) }];
+  const items: MenuItem[] = [...(shareable(entry.url) ? [{ label: actionWords.copyLink, icon: iconRoles.copyLink, onPress: () => copyLink(entry.url) }] : []), { label: "Delete", icon: "trash", destructive: true, onPress: onDelete }];
   return (
     <ListItem
       testID="materialLibraryHistoryRow"

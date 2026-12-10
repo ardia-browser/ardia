@@ -14,7 +14,6 @@ import {
   closeLibrary,
   deleteAllDownloads,
   deleteDownload,
-  deleteHistoryEntry,
   LIBRARY_CLEAR_DATA,
   LIBRARY_NAMES,
   LIBRARY_SEARCH_PROMPTS,
@@ -256,7 +255,7 @@ function SectionHeader({ title }: { title: string }) {
 
 function HistoryList({ query, bottom, onMenu }: { query: string; bottom: number; onMenu: MenuOpener }) {
   const frame = useSheetFrame();
-  const { entries, loaded, failed, query: searched, retry } = useHistoryList(query);
+  const { entries, loaded, failed, query: searched, retry, remove } = useHistoryList(query);
   const now = Date.now();
   const sections = useMemo(() => historyDays(entries).map((day) => ({ key: String(day.day), title: historyDayTitle(day.day, now), data: day.entries })), [entries]);
   const iconSize = useRowIcon();
@@ -285,7 +284,7 @@ function HistoryList({ query, bottom, onMenu }: { query: string; bottom: number;
         {...frame?.list(false)}
         contentContainerStyle={{ paddingBottom: bottom }}
         renderSectionHeader={({ section }) => <SectionHeader title={section.title} />}
-        renderItem={({ item }) => <HistoryRow entry={item} iconSize={iconSize} onMenu={onMenu} />}
+        renderItem={({ item }) => <HistoryRow entry={item} iconSize={iconSize} onMenu={onMenu} onDelete={() => remove([item])} />}
         onEndReached={failed ? undefined : loadMoreHistory}
         onEndReachedThreshold={2}
       />
@@ -293,20 +292,19 @@ function HistoryList({ query, bottom, onMenu }: { query: string; bottom: number;
   );
 }
 
-function HistoryRow({ entry, iconSize, onMenu }: { entry: HistoryEntry; iconSize: number; onMenu: MenuOpener }) {
+function HistoryRow({ entry, iconSize, onMenu, onDelete }: { entry: HistoryEntry; iconSize: number; onMenu: MenuOpener; onDelete: () => void }) {
   const theme = useTheme();
   const host = historyHost(entry.url);
   const time = clockTime(entry.visitedAt);
   const thisDevice = entry.source === "thisDevice";
-  const remove = () => deleteHistoryEntry(entry);
   return (
-    <SwipeToDelete onDelete={remove}>
+    <SwipeToDelete onDelete={onDelete}>
       <LibraryRow
         title={entry.title || entry.url}
         label={`${entry.title || entry.url}, ${host}, ${time}, ${thisDevice ? "This phone" : "Another device"}`}
         icon={<Favicon iconUrl={null} pageUrl={entry.url} size={iconSize} />}
         onPress={() => openRow(entry.url, entry.title)}
-        onLongPress={(at) => onMenu([...linkItems(entry.url, entry.title), "divider", { label: "Delete", icon: "trash", destructive: true, onPress: remove }], at)}
+        onLongPress={(at) => onMenu([...linkItems(entry.url, entry.title), "divider", { label: "Delete", icon: "trash", destructive: true, onPress: onDelete }], at)}
       >
         <View style={styles.subtitle}>
           <Symbol name={thisDevice ? "iphone" : "laptop"} size={DEVICE_GLYPH} color={theme.secondaryLabel} />

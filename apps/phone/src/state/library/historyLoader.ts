@@ -10,7 +10,7 @@ type HistorySource = {
   deleteEntry(entry: HistoryEntry): void;
 };
 
-type HistoryView = HistorySource & { query: string };
+type HistoryView = HistorySource & { query: string; entries: readonly HistoryEntry[] };
 
 type HistoryFailure = { kind: "load"; query: string } | { kind: "page"; target: number };
 
@@ -24,7 +24,7 @@ type PublishedHistory = {
 
 type HistoryLoaderSource = {
   open(words: readonly string[]): HistorySource;
-  publish(state: PublishedHistory | { historyFailed: true }): void;
+  publish(state: Partial<PublishedHistory>): void;
   onFailure(): () => void;
 };
 
@@ -36,8 +36,9 @@ export function createHistoryLoader(source: HistoryLoaderSource) {
   let generation = 0;
 
   const publish = (view: HistoryView) => {
+    view.entries = view.feed.entries();
     source.publish({
-      history: view.feed.entries(),
+      history: view.entries,
       historyLoaded: true,
       historyQuery: view.query,
       historyComplete: view.feed.exhausted(),
@@ -61,8 +62,8 @@ export function createHistoryLoader(source: HistoryLoaderSource) {
     const words = historyWords(query);
     const onFailure = source.onFailure();
     try {
-      const next = { ...source.open(words), query };
-      const keep = shown?.query === query ? shown.feed.entries().length : 0;
+      const next: HistoryView = { ...source.open(words), query, entries: [] };
+      const keep = shown?.query === query ? shown.entries.length : 0;
       await next.feed.fill(words.length ? Infinity : Math.max(FIRST_ROWS, keep), current);
       if (!current()) return;
       shown = next;
@@ -112,13 +113,24 @@ export function createHistoryLoader(source: HistoryLoaderSource) {
       if (failure.kind === "load") return load(failure.query);
       if (shown) return page(shown, failure.target);
     },
-    remove(entry: HistoryEntry) {
-      if (!shown) return;
-      shown.deleteEntry(entry);
-      shown.feed.remove(entry.url);
-      const query = pending?.query;
-      if (query !== undefined) void load(query);
-      publish(shown);
+    remove(entries: readonly HistoryEntry[]) {
+      const view = shown;
+      if (!view || !entries.length) return;
+      const removed = new Set<string>();
+      let loading: Promise<void>;
+      try {
+        for (const entry of entries) {
+          view.deleteEntry(entry);
+          removed.add(entry.url);
+        }
+      } finally {
+        const query = currentQuery();
+        view.entries = view.entries.filter((entry) => !removed.has(entry.url));
+        failure = null;
+        loading = load(query);
+        source.publish({ history: view.entries, historyFailed: failure !== null });
+      }
+      return loading;
     },
   };
 }

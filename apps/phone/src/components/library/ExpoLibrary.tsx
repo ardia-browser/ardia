@@ -45,7 +45,6 @@ import {
   closeLibrary,
   deleteAllDownloads,
   deleteDownload,
-  deleteHistoryEntry,
   followLibraryPath,
   LIBRARY_CLEAR_DATA,
   LIBRARY_NAMES,
@@ -187,7 +186,7 @@ const noResults = (query: string, page: PageModifiers) => <ListNoResults query={
 
 function HistoryContent({ query, page }: { query: string; page: PageModifiers }) {
   const open = useLibrary((s) => s.open);
-  const { entries, loaded, complete, failed, query: searched, retry } = useHistoryList(query);
+  const { entries, loaded, complete, failed, query: searched, retry, remove } = useHistoryList(query);
   const days = useMemo(() => historyDays(entries), [entries]);
   const sizes = useMemo(() => days.map((day) => day.entries.length), [days]);
   const eager = useMemo(() => eagerSections(sizes), [sizes]);
@@ -232,25 +231,25 @@ function HistoryContent({ query, page }: { query: string; page: PageModifiers })
       {error}
       <List modifiers={listModifiers(modifierList(bouncesWhenLong()))}>
         {days.slice(0, listed).map((day, index) => (
-          <HistoryDaySection key={day.day} title={historyDayTitle(day.day, now)} entries={day.entries} eager={eager[index] ?? false} onLast={index === tailSection && (listed < days.length || (!complete && !failed)) ? more : undefined} />
+          <HistoryDaySection key={day.day} title={historyDayTitle(day.day, now)} entries={day.entries} onDelete={remove} eager={eager[index] ?? false} onLast={index === tailSection && (listed < days.length || (!complete && !failed)) ? more : undefined} />
         ))}
       </List>
     </VStack>
   );
 }
 
-function HistoryDaySection({ title, entries, eager, onLast }: { title: string; entries: HistoryEntry[]; eager: boolean; onLast?: () => void }) {
+function HistoryDaySection({ title, entries, eager, onDelete, onLast }: { title: string; entries: HistoryEntry[]; eager: boolean; onDelete: (entries: readonly HistoryEntry[]) => void; onLast?: () => void }) {
   const tail = Math.max(0, entries.length - 10);
   const row = useCallback(({ item, index }: { item: HistoryEntry; index: number }) => (
-    <HistoryRow entry={item} onAppear={index === tail ? onLast : undefined} />
-  ), [onLast, tail]);
+    <HistoryRow entry={item} onDelete={() => onDelete([item])} onAppear={index === tail ? onLast : undefined} />
+  ), [onDelete, onLast, tail]);
   const [seen, setSeen] = useState(false);
   const near = eager || seen;
   const wake = useCallback(() => setSeen(true), []);
   return (
     <>
       <LibrarySectionHeader title={title} onAppear={near ? undefined : wake} />
-      <List.ForEach data={entries} keyExtractor={(entry) => entry.url} onDelete={(indices) => indices.forEach((index) => entries[index] && deleteHistoryEntry(entries[index]))} estimatedItemSize={64} overscanCount={sectionOverscan(near)}>
+      <List.ForEach data={entries} keyExtractor={(entry) => entry.url} onDelete={(indices) => onDelete(indices.map((index) => entries[index]).filter((entry) => entry !== undefined))} estimatedItemSize={64} overscanCount={sectionOverscan(near)}>
         {row}
       </List.ForEach>
     </>
@@ -261,7 +260,7 @@ function LibrarySectionHeader({ title, onAppear: appeared }: { title: string; on
   return <Text modifiers={[font({ textStyle: "headline" }), foregroundStyle(SECONDARY), frame({ maxWidth: FILL, alignment: "leading" }), padding({ top: L.headerTop, bottom: L.tight }), ...HEADER_ROW, ...(appeared ? [onAppear(appeared)] : [])]}>{title}</Text>;
 }
 
-function HistoryRow({ entry, onAppear: appeared }: { entry: HistoryEntry; onAppear?: () => void }) {
+function HistoryRow({ entry, onDelete, onAppear: appeared }: { entry: HistoryEntry; onDelete: () => void; onAppear?: () => void }) {
   const host = historyHost(entry.url);
   const time = clockTime(entry.visitedAt);
   const thisDevice = entry.source === "thisDevice";
@@ -278,7 +277,7 @@ function HistoryRow({ entry, onAppear: appeared }: { entry: HistoryEntry; onAppe
       </ContextMenu.Trigger>
       <ContextMenu.Items>
         {shareable(entry.url) ? <LinkMenuItems url={entry.url} onCopy={() => copyLink(entry.url)} /> : null}
-        <Button label="Delete" systemImage="trash" role="destructive" onPress={() => deleteHistoryEntry(entry)} />
+        <Button label="Delete" systemImage="trash" role="destructive" onPress={onDelete} />
       </ContextMenu.Items>
     </ContextMenu>
   );

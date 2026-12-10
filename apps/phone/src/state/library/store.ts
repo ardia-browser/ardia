@@ -122,10 +122,14 @@ function saveHidden(hidden: HiddenHistory, space: string | null) {
 
 export function clearHistory(since: number | null) {
   history().clear(since);
-  const query = historyLoader.invalidate();
-  useLibrary.setState(emptyHistory);
   const spaces = storedHidden();
   writeHidden(Object.fromEntries(Object.entries(spaces).map(([space, hidden]) => [space, forgettingHidden(hidden, since)])));
+  invalidateHistory();
+}
+
+function invalidateHistory() {
+  const query = historyLoader.invalidate();
+  useLibrary.setState(emptyHistory);
   const { open, section } = useLibrary.getState();
   if (open && section === "history") void loadHistory(query);
 }
@@ -179,7 +183,10 @@ useTabs.subscribe((state, previous) => {
 });
 
 useSync.subscribe((state, previous) => {
-  if (shownSpace(state)?.syncId !== shownSpace(previous)?.syncId) invalidateHistoryScope();
+  const profile = shownSpace(state);
+  const before = shownSpace(previous);
+  if (profile?.syncId !== before?.syncId) invalidateHistoryScope();
+  else if (profile?.history !== before?.history || state.historyRemovalRevision !== previous.historyRemovalRevision) invalidateHistory();
 });
 
 export const loadHistory = historyLoader.load;
@@ -188,7 +195,9 @@ export const loadMoreHistory = historyLoader.more;
 
 export const retryHistory = historyLoader.retry;
 
-export const deleteHistoryEntry = historyLoader.remove;
+export function deleteHistoryEntries(scope: number, entries: readonly HistoryEntry[]) {
+  if (scope === useLibrary.getState().historyScope) return historyLoader.remove(entries);
+}
 
 export async function loadDownloads() {
   const files = await settled(() => downloads.files(), [] as DownloadedFile[]);

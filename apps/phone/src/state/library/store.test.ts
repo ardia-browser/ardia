@@ -1,21 +1,30 @@
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import test from "node:test";
+import type { PhoneInbox, SyncedProfile, SyncedView } from "../../platform/sync.ts";
 import type { TabSpaces } from "../tabs/spaces.ts";
 import type { FeedVisit } from "./historyFeed.ts";
 
 const dependency = `data:text/javascript,${encodeURIComponent(`
   import { createStore } from ${JSON.stringify(import.meta.resolve("zustand/vanilla"))};
-  export const state = { counts: [], read: null, visits: [], reads: 0 };
+  export const state = { counts: [], read: null, visits: [], reads: 0, inbox: [], applied: [], view: null };
   export const useTabs = createStore(() => ({ incognito: false, spaces: { current: null, defaultId: null, known: [] } }));
-  export const useSync = createStore(() => ({ profile: null, status: { isSyncing: false } }));
-  export const syncData = useSync.getState;
-  export const shownSpace = (sync) => sync.profile;
-  export const selectedProfile = () => shownSpace(syncData());
+  export const sync = {
+    deviceId: () => null,
+    inbox: async () => state.inbox,
+    inboxApplied: async (ids) => { state.applied.push(...ids); },
+    view: async () => state.view,
+  };
   export const history = () => ({
     readBefore: () => {
       state.reads++;
       return state.read ?? Promise.resolve(state.visits);
+    },
+    removeVisits: (urls, profile) => {
+      state.visits = state.visits.filter((visit) => visit.profileSyncId !== profile || !urls.includes(visit.url));
+    },
+    removeVisitsInSpace: (url, belongs) => {
+      state.visits = state.visits.filter((visit) => visit.url !== url || !belongs(visit.profileSyncId));
     },
     clear: (since) => {
       state.visits = state.visits.filter((visit) => since !== null && visit.visitedAt < since);
@@ -34,34 +43,51 @@ const dependency = `data:text/javascript,${encodeURIComponent(`
     nightShadeDefaultChanged = () => {}, openExternal = () => {}, shareLinkList = () => {}, openPage = () => {},
     applySearchEngine = () => {}, showToast = () => {}, clearArchivedTabs = () => {}, currentTabs = () => {},
     setAutoArchiveInterval = () => {}, refreshAppIcon = () => {}, closeSettings = () => {}, currentPreferences = () => {},
-    savePreference = () => {}, setPreference = () => {}, showPreference = () => {};
+    savePreference = () => {}, setPreference = () => {}, showPreference = () => {},
+    applyTabSpaces = () => {}, setTabProfile = () => {}, showDeck = () => {}, useBrowse = {},
+    isDemoSession = () => false, pasteText = () => {}, useOnboarding = {}, feedSources = () => {},
+    noteStopSyncing = () => {}, labTrace = () => {}, receiveSentTabs = () => [], setIncognito = () => {},
+    updateTabById = () => {}, TOAST_LONG_DURATION_MS = 0, updateToast = () => {};
 `)}`;
 
 const stubbed = new Set([
-  "../../platform/downloads", "../browse/store", "../history/store", "../pages/store", "../search/store", "../sync/actions",
-  "../store/browserDatabase", "../store/database", "../sync/store", "../tabs/store", "../telemetry/telemetry", "../downloads/outcomes",
+  "../../platform/downloads", "../browse/store", "../history/store", "../pages/store", "../search/store",
+  "../store/browserDatabase", "../store/database", "../tabs/store", "../telemetry/telemetry", "../downloads/outcomes",
+  "../app/launchFlags", "../../platform/sync", "../onboarding/store", "../settings/passwords", "../../platform/lab",
   "../page/actions", "../../platform/appInfo", "../app/haptics", "../../platform/blocking", "../../platform/pages",
   "../../platform/system", "../search/omnibox", "../toasts/store", "../settings/appIcon", "../settings/nav", "../settings/store",
 ].map((path) => new URL(path, import.meta.url).href));
 
 const storeUrl = new URL("./store.ts", import.meta.url).href;
 const settingsUrl = new URL("../settings/actions.ts", import.meta.url).href;
+const syncActionsUrl = new URL("../sync/actions.ts", import.meta.url).href;
+const syncStoreUrl = new URL("../sync/store.ts", import.meta.url).href;
+const hookedParents = new Set([storeUrl, settingsUrl, syncActionsUrl, syncStoreUrl]);
 const hook = registerHooks({
   resolve(specifier, context, nextResolve) {
     const parent = context.parentURL;
-    if ((parent !== storeUrl && parent !== settingsUrl) || !specifier.startsWith(".")) return nextResolve(specifier, context);
+    if (!parent || !hookedParents.has(parent) || !specifier.startsWith(".") || specifier.endsWith(".ts")) return nextResolve(specifier, context);
     if (stubbed.has(new URL(specifier, parent).href)) return { url: dependency, shortCircuit: true };
     return nextResolve(`${specifier}.ts`, context);
   },
 });
 
-const { state, useTabs, useSync } = await import(dependency) as {
-  state: { counts: string[]; visits: FeedVisit[]; read: Promise<readonly FeedVisit[]> | null; reads: number };
+const { state, useTabs } = await import(dependency) as {
+  state: {
+    counts: string[];
+    visits: FeedVisit[];
+    read: Promise<readonly FeedVisit[]> | null;
+    reads: number;
+    inbox: PhoneInbox[];
+    applied: number[];
+    view: SyncedView | null;
+  };
   useTabs: { setState(patch: { incognito?: boolean; spaces?: TabSpaces }): void };
-  useSync: { setState(patch: { profile: { syncId: string } | null }): void };
 };
-const { closeLibrary, loadHistory, openLibrary, useLibrary } = await import("./store.ts");
+const { closeLibrary, deleteHistoryEntries, loadHistory, openLibrary, useLibrary } = await import("./store.ts");
 const { clearBrowsingData } = await import("../settings/actions.ts");
+const { applyInbox } = await import("../sync/actions.ts");
+const { EMPTY_VIEW, OFF_STATUS, useSync } = await import("../sync/store.ts");
 hook.deregister();
 
 const urls = () => useLibrary.getState().history.map((entry) => entry.url);
@@ -73,6 +99,14 @@ const visit = (id: number, profileSyncId: string | null): FeedVisit => ({
   visitedAt: id,
 });
 
+function syncedView(syncId: string, history: SyncedProfile["history"] = []): SyncedView {
+  return {
+    ...EMPTY_VIEW,
+    selectedProfileId: syncId,
+    profiles: [{ syncId, name: syncId, color: null, icon: null, isDefault: true, theme: null, deviceTabs: [], pinned: { tiles: [], sections: [] }, bookmarks: [], history, sendTargets: null }],
+  };
+}
+
 function deferred<T>() {
   let resolve: (value: T) => void = () => {};
   let reject: (error: Error) => void = () => {};
@@ -83,8 +117,20 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+function whenHistoryLoads() {
+  const loaded = deferred<void>();
+  const unsubscribe = useLibrary.subscribe((next) => {
+    if (next.historyLoaded) {
+      unsubscribe();
+      loaded.resolve();
+    }
+  });
+  return loaded.promise;
+}
+
 test.beforeEach(() => {
   state.read = null;
+  useSync.setState({ view: EMPTY_VIEW, status: OFF_STATUS });
 });
 
 test("a history read that fails after entering Incognito does not count usage", async () => {
@@ -194,7 +240,117 @@ test("switching Spaces or changing membership drops cached History before the ne
   state.read = null;
   await loadHistory("");
   assert.deepEqual(urls(), [local.url, b.url]);
-  useSync.setState({ profile: { syncId: "a" } });
+  useSync.setState({ view: syncedView("a"), status: { ...OFF_STATUS, isEnabled: true } });
+  assert.deepEqual(urls(), []);
+  closeLibrary();
+});
+
+test("Mac History inbox removals drop open and closed caches and discard reads started before deletion", async () => {
+  const removed = visit(4, "a");
+  const unassigned = { ...removed, id: 3, profileSyncId: null };
+  const otherSpace = { ...removed, id: 2, profileSyncId: "b" };
+  const remaining = visit(1, "a");
+  useTabs.setState({ spaces: { current: "a", defaultId: "a", known: ["a", "b"] } });
+  const view = syncedView("a");
+  useSync.setState({ view, status: { ...OFF_STATUS, isEnabled: true } });
+  state.view = view;
+  for (const open of [true, false]) {
+    state.visits = [removed, unassigned, otherSpace, remaining];
+    openLibrary("history");
+    await loadHistory();
+    assert.deepEqual(urls(), [removed.url, remaining.url]);
+    if (!open) closeLibrary();
+
+    const stale = deferred<readonly FeedVisit[]>();
+    state.read = stale.promise;
+    const loading = loadHistory("site");
+    const replacement = deferred<readonly FeedVisit[]>();
+    state.read = replacement.promise;
+    const reloaded = open ? whenHistoryLoads() : null;
+    const reads = state.reads;
+    const id = Number(open) + 1;
+    state.inbox = [{ id, received: [], removals: [{ profileSyncId: "a", urls: [removed.url], includesUnassigned: true }] }];
+    await applyInbox();
+    assert.equal(state.applied.at(-1), id);
+    assert.deepEqual(state.visits, [otherSpace, remaining]);
+    assert.equal(state.reads, reads + Number(open));
+    assert.deepEqual(urls(), []);
+
+    stale.resolve([removed, unassigned, otherSpace, remaining]);
+    await loading;
+    assert.deepEqual(urls(), []);
+
+    state.read = null;
+    if (open) {
+      replacement.resolve([otherSpace, remaining]);
+      await reloaded;
+    } else {
+      openLibrary("history");
+      await loadHistory();
+    }
+    assert.deepEqual(urls(), [remaining.url]);
+    closeLibrary();
+  }
+});
+
+test("Mac-only rows follow sync snapshots even when no local visits changed", async () => {
+  const mac = visit(1, "a");
+  const previous = syncedView("a", [{ url: mac.url, title: mac.title, lastVisit: mac.visitedAt, visits: 1 }]);
+  const removed = syncedView("a");
+  state.visits = [];
+  useSync.setState({ view: previous, status: { ...OFF_STATUS, isEnabled: true } });
+  openLibrary("history");
+  await loadHistory();
+  assert.deepEqual(urls(), [mac.url]);
+  closeLibrary();
+
+  const stale = deferred<readonly FeedVisit[]>();
+  state.read = stale.promise;
+  const loading = loadHistory();
+  useSync.setState({ view: removed });
+  assert.deepEqual(urls(), []);
+  stale.resolve([]);
+  await loading;
+  assert.deepEqual(urls(), []);
+
+  state.read = null;
+  useSync.setState({ view: previous });
+  openLibrary("history");
+  await loadHistory();
+  assert.deepEqual(urls(), [mac.url]);
+  state.view = removed;
+  state.inbox = [{ id: 100, received: [], removals: [{ profileSyncId: "a", urls: [mac.url], includesUnassigned: false }] }];
+  const reloaded = whenHistoryLoads();
+  const reads = state.reads;
+  await applyInbox();
+  await reloaded;
+  assert.equal(state.reads, reads + 1);
+  assert.deepEqual(urls(), []);
+  closeLibrary();
+});
+
+test("a History Delete callback from another Space leaves both Spaces' visits alone", async () => {
+  const a = visit(1, "a");
+  const b = { ...a, id: 2, profileSyncId: "b" };
+  const spaces = { current: "a", defaultId: "a", known: ["a", "b"] };
+  useTabs.setState({ spaces });
+  state.visits = [b, a];
+  openLibrary("history");
+  await loadHistory();
+  const { history: rows, historyScope: scope } = useLibrary.getState();
+  const deleteFromA = () => deleteHistoryEntries(scope, rows);
+  assert.deepEqual(urls(), [a.url]);
+
+  useTabs.setState({ spaces: { ...spaces, current: "b" } });
+  await loadHistory();
+  assert.deepEqual(urls(), [b.url]);
+  await deleteFromA();
+  assert.deepEqual(state.visits, [b, a]);
+  assert.deepEqual(urls(), [b.url]);
+
+  const bFeed = useLibrary.getState();
+  await deleteHistoryEntries(bFeed.historyScope, bFeed.history);
+  assert.deepEqual(state.visits, [a]);
   assert.deepEqual(urls(), []);
   closeLibrary();
 });

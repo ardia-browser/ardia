@@ -223,11 +223,11 @@ test("deleting while a replacement search reads cannot restore the entry or lose
   });
   await loader.load();
   const searching = loader.load("news");
-  loader.remove(loader.state().history[0]!);
+  const deleting = loader.remove([loader.state().history[0]!]);
   assert.deepEqual(loader.state().history, []);
   await restarted;
   releaseStale();
-  await searching;
+  await Promise.all([searching, deleting]);
   assert.equal(loader.state().historyQuery, "news");
   assert.deepEqual(loader.state().history, []);
 });
@@ -243,15 +243,19 @@ test("deleting a synced entry removes unread local visits within the selected sp
   ]);
   const spaces: TabSpaces = { current: "work", defaultId: "work", known: ["work", "home"] };
   const belongs = (profile: string | null) => belongsToSpace(spaces, profile);
+  let hidden: HiddenHistory = {};
   const loader = library(() => ({
-    feed: feed(synced, {}, { page: 122, belongs }),
-    deleteEntry: (entry) => log.removeVisitsInSpace(entry.url, belongs),
+    feed: feed(synced, hidden, { page: 122, belongs }),
+    deleteEntry(entry) {
+      hidden = hidingEntry(entry, hidden);
+      log.removeVisitsInSpace(entry.url, belongs);
+    },
   }));
   await loader.load();
   assert.equal(reads(), 1);
   const entry = loader.state().history[0]!;
   assert.equal(entry.source, "otherDevice");
-  loader.remove(entry);
+  await loader.remove([entry]);
   assert.deepEqual(log.search(url).map((row) => row.profileSyncId), ["home"]);
   await loader.more();
   assert.equal(loader.state().history.some((row) => row.url === url), false);
@@ -316,4 +320,48 @@ test("reloading with changed space membership reassigns visits even when the sel
   spaces = { ...spaces, defaultId: "B" };
   await loader.load();
   assert.deepEqual(loader.state().history, []);
+});
+
+test("row and group deletion clear page errors and rebuild the cursor while an old retry is outstanding", async () => {
+  const visits = Array.from({ length: 430 }, (_, index) => visit(`https://site${index}.example/`, "Page", at(0) - index * 3000));
+  for (const count of [1, 2]) {
+    const { feed, log } = world(visits);
+    const cursors: (VisitCursor | null)[] = [];
+    let release = () => {};
+    const stale = new Promise<void>((resolve) => { release = resolve; });
+    const loader = library(() => ({
+      feed: feed([], {}, { page: 150, read: async (before, limit) => {
+        cursors.push(before);
+        if (cursors.length === 2) throw new Error("Page read failed");
+        const rows = await log.readBefore(before, limit);
+        if (cursors.length === 3) await stale;
+        return rows;
+      } }),
+      deleteEntry: (entry) => log.removeVisitsInSpace(entry.url, () => true),
+    }));
+    await loader.load();
+    await loader.more();
+    assert.equal(loader.state().historyFailed, true);
+    const retrying = loader.retry();
+    assert.deepEqual(cursors[2], cursors[1]);
+
+    const selected = loader.state().history.slice(-count);
+    const remaining = visits.filter((row) => selected.every((entry) => entry.url !== row.url));
+    const deleting = loader.remove(selected);
+    assert.equal(loader.state().historyFailed, false);
+    assert.ok(selected.every((entry) => !loader.state().history.some((row) => row.url === entry.url)));
+    assert.equal(cursors[3], null);
+    await deleting;
+    const rebuilt = loader.state();
+    assert.deepEqual(rebuilt.history.map(({ url }) => url), remaining.slice(0, 149).map(({ url }) => url));
+
+    release();
+    await retrying;
+    assert.equal(loader.state(), rebuilt);
+    await loader.retry();
+    assert.equal(cursors.length, 4);
+    await loader.more();
+    assert.equal(loader.state().historyComplete, true);
+    assert.deepEqual(loader.state().history.map(({ url }) => url), remaining.map(({ url }) => url));
+  }
 });

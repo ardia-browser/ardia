@@ -18,7 +18,6 @@ export type HistoryFeed = {
   entries(): readonly HistoryEntry[];
   exhausted(): boolean;
   fill(atLeast: number, current?: () => boolean): Promise<readonly HistoryEntry[]>;
-  remove(url: string): void;
 };
 
 export const FEED_PAGE_VISITS = 500;
@@ -50,8 +49,7 @@ export function createHistoryFeed(source: HistoryFeedSource, pageVisits: number 
   const local = new Map<string, HistoryVisitInput>();
   const waiting = new Set<string>();
   const shownAt = new Map<string, number>();
-  const removed = new Set<string>();
-  let shown: HistoryEntry[] = [];
+  const shown: HistoryEntry[] = [];
   let snapshot: readonly HistoryEntry[] | undefined;
   const entries = () => snapshot ??= shown.slice();
   let syncedNext = 0;
@@ -72,7 +70,7 @@ export function createHistoryFeed(source: HistoryFeedSource, pageVisits: number 
 
   const take = (visit: FeedVisit) => {
     if (!source.belongs(visit.profileSyncId)) return;
-    if (removed.has(visit.url) || !visible(visit, source.hidden)) return;
+    if (!visible(visit, source.hidden)) return;
     const known = local.get(visit.url);
     if (known) {
       if (known.title || !visit.title) return;
@@ -96,7 +94,7 @@ export function createHistoryFeed(source: HistoryFeedSource, pageVisits: number 
     }
     while (syncedNext < syncedOrder.length && syncedOrder[syncedNext]!.visitedAt > edge) {
       const visit = syncedOrder[syncedNext++]!;
-      if (removed.has(visit.url) || shownAt.has(visit.url) || local.has(visit.url)) continue;
+      if (shownAt.has(visit.url) || local.has(visit.url)) continue;
       const entry = merged(undefined, visit);
       if (!searching || matchesWords(entry, words)) batch.push(entry);
     }
@@ -132,16 +130,5 @@ export function createHistoryFeed(source: HistoryFeedSource, pageVisits: number 
     entries,
     exhausted: () => done,
     fill,
-    remove(url) {
-      removed.add(url);
-      local.delete(url);
-      waiting.delete(url);
-      if (shownAt.has(url)) {
-        snapshot = undefined;
-        shown = shown.filter((entry) => entry.url !== url);
-        shownAt.clear();
-        shown.forEach((entry, index) => shownAt.set(entry.url, index));
-      }
-    },
   };
 }

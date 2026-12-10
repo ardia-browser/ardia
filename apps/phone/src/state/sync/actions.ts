@@ -23,7 +23,7 @@ import { findTab } from "../tabs/tabsState";
 import { moveTargets } from "../tabs/spaces";
 import { showToast, TOAST_LONG_DURATION_MS, updateToast } from "../toasts/store";
 import { isPinnedOnMac, pinsOnTheirWay } from "./spaces";
-import { noteLocalChange, notePinSent, pickSpace, selectedProfile, selectedProfileId, startSyncSources, syncData, useSync } from "./store";
+import { applyInboxHistoryRemovals, noteLocalChange, notePinSent, pickSpace, selectedProfile, selectedProfileId, startSyncSources, syncData, useSync } from "./store";
 import { copy } from "../../lib/platformCopy";
 import { countUsage, usageCountingWindow } from "../telemetry/telemetry";
 import {
@@ -90,8 +90,11 @@ export async function applyInbox(): Promise<number> {
       );
       for (const tab of own) labTrace(`PAGELAB tab dropped as the phone's own: received key ${tab.key} from device ${tab.fromDeviceId}`);
       const opened = receiveSentTabs(kept);
-      for (const removal of entries.flatMap((entry) => entry.removals)) {
-        for (const cut of historyCuts(removal)) history().removeVisits(cut.urls, cut.profileSyncId);
+      const cuts = entries.flatMap((entry) => entry.removals.flatMap(historyCuts));
+      if (cuts.length) {
+        await applyInboxHistoryRemovals(() => {
+          for (const cut of cuts) history().removeVisits(cut.urls, cut.profileSyncId);
+        });
       }
       await settled(() => sync.inboxApplied(entries.map((entry) => entry.id)), undefined);
       feedSources();

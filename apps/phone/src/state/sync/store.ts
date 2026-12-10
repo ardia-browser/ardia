@@ -38,6 +38,7 @@ type SyncData = {
   status: SyncStatus;
   view: SyncedView;
   revision: number;
+  historyRemovalRevision: number;
   pinsOnTheirWay: string[];
   pickedProfileId: string | null;
 };
@@ -48,6 +49,7 @@ export const useSync = create<SyncData>()(() => ({
   status: OFF_STATUS,
   view: EMPTY_VIEW,
   revision: 0,
+  historyRemovalRevision: 0,
   pinsOnTheirWay: [],
   pickedProfileId: null,
 }));
@@ -104,18 +106,35 @@ function publish(patch: Partial<SyncData>) {
   useSync.setState({ ...kept, revision: state.revision + 1 });
 }
 
+function publishView(view: SyncedView, historyRemovalRevision = syncData().historyRemovalRevision) {
+  seen.view = true;
+  publish({
+    view,
+    historyRemovalRevision,
+    pinsOnTheirWay: pinsStillOnTheirWay(syncData().pinsOnTheirWay, view),
+    pickedProfileId: pickAfterView(syncData().pickedProfileId, view),
+    loaded: fetched && syncViewLoaded(view, true),
+  });
+}
+
+export async function applyInboxHistoryRemovals(apply: () => void) {
+  const before = syncData().view;
+  const view = await settled(() => sync.view(), null);
+  try {
+    apply();
+  } finally {
+    const historyRemovalRevision = syncData().historyRemovalRevision + 1;
+    if (view && syncData().view === before) publishView(view, historyRemovalRevision);
+    else useSync.setState({ historyRemovalRevision });
+  }
+}
+
 function onEvent(event: SyncEvent) {
   if (event.name === "sync.status") {
     seen.status = true;
     publish({ status: event.status });
   } else if (event.name === "sync.view") {
-    seen.view = true;
-    publish({
-      view: event.view,
-      pinsOnTheirWay: pinsStillOnTheirWay(syncData().pinsOnTheirWay, event.view),
-      pickedProfileId: pickAfterView(syncData().pickedProfileId, event.view),
-      loaded: fetched && syncViewLoaded(event.view, true),
-    });
+    publishView(event.view);
   }
   else if (event.name === "sync.inbox" && event.count > 0) for (const listener of inboxListeners) listener();
 }

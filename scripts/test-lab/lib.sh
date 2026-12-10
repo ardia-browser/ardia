@@ -74,8 +74,8 @@ lock, command = sys.argv[1], sys.argv[2:]
 name = os.path.basename(lock)
 limit = os.environ.get("ARDIA_LAB_LOCK_TIMEOUT_SECONDS", "600")
 timeout = int(limit) if limit.isascii() and limit.isdigit() else 0
-if not 0 < timeout < 2**31:
-    sys.exit(f"error: ARDIA_LAB_LOCK_TIMEOUT_SECONDS must be whole seconds from 1 to {2**31 - 1}, got {limit!r}")
+if not 0 < timeout <= 100_000_000:
+    sys.exit(f"error: ARDIA_LAB_LOCK_TIMEOUT_SECONDS must be whole seconds from 1 to 100000000, got {limit!r}")
 fd = os.open(lock, os.O_CREAT | os.O_RDWR, 0o600)
 try:
     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)

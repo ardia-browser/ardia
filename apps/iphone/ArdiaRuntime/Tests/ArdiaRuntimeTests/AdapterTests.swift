@@ -213,6 +213,34 @@ struct AdapterRuleTests {
     try await Task.sleep(for: .milliseconds(100))
     #expect(await written.states == [.running, .running, .finished])
   }
+
+  @Test("Copy Link from the page menu keeps a private page on this device and confirms only in the menu")
+  func pageMenuCopyLink() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let suite = "ardia-page-menu-\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let model = AppModel(core: runtime)
+    let sites = SiteStore(defaults: defaults)
+    var copied: [(url: URL, isPrivate: Bool)] = []
+    let source = LivePageMenuSource(
+      model: model, runtime: runtime, sync: SyncCoordinator(runtime: runtime, paths: scratch.paths, deviceName: "iPhone"),
+      currentSpace: { nil }, web: WebSession(), sites: sites,
+      nightShade: NightShadeController(sites: sites, globalMode: { .disabled }, webViews: { [] }),
+      translation: TranslationPreferences(runtime: nil, defaults: defaults),
+      copyLink: { copied.append(($0, $1)) })
+    for (url, isPrivate) in [("https://open.example/", false), ("https://private.example/", true)] {
+      try runtime.apply(.open(url: url, isPrivate: isPrivate, fromAnotherApp: false), nowMs: Date().unixMilliseconds)
+      model.refreshTabs()
+      source.perform(.copyLink)
+    }
+    #expect(copied.map(\.url.absoluteString) == ["https://open.example/", "https://private.example/"])
+    #expect(copied.map(\.isPrivate) == [false, true])
+    #expect(model.toasts.current == nil)
+    await runtime.close()
+  }
 }
 
 actor WrittenDownloads {

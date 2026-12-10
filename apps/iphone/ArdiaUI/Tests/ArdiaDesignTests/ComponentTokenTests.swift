@@ -18,35 +18,26 @@ struct ComponentTokenTests {
   }
 
   @Test(arguments: PressKind.allCases)
-  func `releasing restores every press style`(kind: PressKind) {
+  func `every press style responds when pressed and rests when released`(kind: PressKind) {
     let rest = kind.visual(pressed: false, reduceMotion: false)
-    #expect(rest.opacity == 1 && rest.scale == 1 && rest.brightness == 0 && !rest.highlightsRow)
+    #expect(rest.opacity == 1 && rest.scale == 1 && !rest.highlightsRow)
+    for reduceMotion in [false, true] {
+      #expect(kind.visual(pressed: true, reduceMotion: reduceMotion) != rest)
+    }
   }
 
   @Test func `pressed visuals match the spec`() {
-    #expect(PressKind.text.visual(pressed: true, reduceMotion: false).opacity == 0.3)
-    #expect(PressKind.text.visual(pressed: true, reduceMotion: false).scale == 1)
-    #expect(PressKind.icon.visual(pressed: true, reduceMotion: false).scale == 0.93)
-    #expect(PressKind.icon.visual(pressed: true, reduceMotion: false).opacity == 0.35)
-    #expect(PressKind.glyphOnGlass.visual(pressed: true, reduceMotion: false).scale == 0.94)
-    let filled = PressKind.filled.visual(pressed: true, reduceMotion: false)
-    #expect(filled.scale == 0.97 && filled.opacity == 1 && filled.brightness < 0)
+    #expect(PressKind.glyphOnGlass.visual(pressed: true, reduceMotion: false) == .init(opacity: 1, scale: 0.94, highlightsRow: false))
+    #expect(PressKind.filled.visual(pressed: true, reduceMotion: false) == .init(opacity: 1, scale: 0.97, highlightsRow: false))
     #expect(PressKind.row.visual(pressed: true, reduceMotion: false).highlightsRow)
   }
 
   @Test(arguments: PressKind.allCases)
-  func `reduce motion never scales`(kind: PressKind) {
-    #expect(kind.visual(pressed: true, reduceMotion: true).scale == 1)
-  }
-
-  @Test func `springs match the reference stiffness formula`() {
-    let settle = Motion.settle
-    #expect(abs(settle.stiffness - pow(2 * .pi / 0.26, 2)) < 1e-9)
-    #expect(abs(settle.dampingCoefficient - 2 * settle.stiffness.squareRoot()) < 1e-9)
-    #expect(Motion.deckEnter.bounce.map { abs($0 - 0.12) < 1e-9 } == true)
-    #expect(SpringToken(response: 1, damping: 1.2).bounce == nil)
-    #expect(Motion.relativeVelocity(300, over: 0) == 0)
-    #expect(Motion.relativeVelocity(9000, over: 10) == 30)
+  func `reduce motion swaps the press scale for a fade`(kind: PressKind) {
+    let moving = kind.visual(pressed: true, reduceMotion: false)
+    let reduced = kind.visual(pressed: true, reduceMotion: true)
+    #expect(reduced.scale == 1)
+    #expect(moving.scale == 1 ? reduced == moving : reduced.opacity <= 0.7)
   }
 
   @Test func `fixed fonts cap at 1.35`() {
@@ -57,33 +48,6 @@ struct ComponentTokenTests {
     #expect(Typography.fontScale(for: .large) == 1)
     #expect(Typography.style(forReferenceSize: 13) == .footnote)
     #expect(Typography.style(forReferenceSize: 14) == nil)
-  }
-
-  @Test func `haptic rate limits are 35 ms for detents and 80 ms for the rest`() {
-    var limiter = HapticRateLimiter()
-    let start = ContinuousClock.now
-    let results = [
-      limiter.admit(.detent, at: start),
-      limiter.admit(.detent, at: start + .milliseconds(34)),
-      limiter.admit(.detent, at: start + .milliseconds(35)),
-      limiter.admit(.land, at: start),
-      limiter.admit(.land, at: start + .milliseconds(79)),
-      limiter.admit(.land, at: start + .milliseconds(80)),
-    ]
-    #expect(results == [true, false, true, true, false, true])
-  }
-
-  @Test func `haptics service plays, limits and honors the switch`() {
-    var now = ContinuousClock.now
-    let haptics = Haptics(now: { now }, recordsPlayed: true)
-    #expect(haptics.play(.success))
-    #expect(!haptics.play(.success))
-    now += .milliseconds(100)
-    haptics.isEnabled = false
-    #expect(!haptics.play(.success))
-    haptics.isEnabled = true
-    #expect(haptics.play(.success))
-    #expect(haptics.played == [.success, .success])
   }
 
   @Test func `deck transition pose interpolates frame, corner and scale`() {

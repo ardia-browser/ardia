@@ -181,7 +181,7 @@ extension WebTab {
       _ = try? await webView.callAsyncJavaScript(
         PasswordScripts.fill, arguments: ["username": login.username, "secret": secret], in: nil, contentWorld: .world(name: PasswordScripts.worldName)
       )
-      _ = self.session?.haptics?.play(.land)
+      _ = self.session?.haptics?.play(.success)
     }
   }
 

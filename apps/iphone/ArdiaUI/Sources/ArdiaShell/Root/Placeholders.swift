@@ -65,7 +65,7 @@ public struct PlaceholderStart: View {
           .frame(width: BarInsets.control, height: BarInsets.control)
           .glassEffect(.regular.interactive(), in: .circle)
         Button("New Tab", systemImage: "plus") {
-          withAnimation(Motion.cardMove.animation) {
+          withAnimation(Motion.layout.animation) {
             model.send(.openSearch(SearchSession(anchor: .startPlus)))
           }
         }

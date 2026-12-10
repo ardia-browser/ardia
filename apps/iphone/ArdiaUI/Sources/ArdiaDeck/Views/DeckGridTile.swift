@@ -96,14 +96,14 @@ struct DeckGridTile: View {
     case .ended:
       let dx = event.translation.width
       if DeckGridLayout.swipeCloses(dx: dx, velocity: event.velocity.width, width: layout.columnWidth) {
-        app.haptics.play(.land)
+        app.haptics.play(.commit)
         swipe = dx
         onClose()
       } else {
-        withAnimation(Motion.gridReflow.animation) { swipe = 0 }
+        withAnimation(Motion.snap.animation) { swipe = 0 }
       }
     case .cancelled:
-      withAnimation(Motion.gridReflow.animation) { swipe = 0 }
+      withAnimation(Motion.snap.animation) { swipe = 0 }
     }
   }
 }

@@ -8,8 +8,8 @@ import Observation
 public final class DeckModel {
   public let source: any DeckSource
   @ObservationIgnored public let app: AppModel
-  public let scroll: DeckAnimator
-  public let spaceShift: DeckAnimator
+  public let scroll: SpringAnimator
+  public let spaceShift: SpringAnimator
   public private(set) var snapshot: DeckSnapshot
   public private(set) var tabs: [DeckTab] = []
   public private(set) var side: DeckSide = .normal
@@ -18,7 +18,7 @@ public final class DeckModel {
   public var confirmation: DeckConfirmation?
   public private(set) var liftedID: String?
   public private(set) var flying: DeckFlying?
-  public let liftOffset: DeckAnimator
+  public let liftOffset: SpringAnimator
   public private(set) var isSpacePaging = false
   public private(set) var aimedSpaceIndex: Int?
   public private(set) var gridSelectionAnchor: String?
@@ -29,9 +29,9 @@ public final class DeckModel {
     self.source = source
     self.app = app
     self.layout = layout
-    scroll = DeckAnimator(scale: 1, now: now)
-    spaceShift = DeckAnimator(scale: 100, now: now)
-    liftOffset = DeckAnimator(0, scale: 100, now: now)
+    scroll = SpringAnimator(scale: 1, now: now)
+    spaceShift = SpringAnimator(scale: 100, now: now)
+    liftOffset = SpringAnimator(0, scale: 100, now: now)
     snapshot = source.snapshot
     tabs = filtered()
   }
@@ -59,7 +59,7 @@ public final class DeckModel {
     if wasIDs != nextIDs, !isSearching {
       let target = DeckGeometry.scrollAfterChange(was: wasIDs, next: nextIDs, scroll: CGFloat(scroll.target))
       if scroll.isAnimating {
-        scroll.animate(to: Double(target), token: Motion.settle)
+        scroll.animate(to: Double(target), token: Motion.layout)
       } else {
         scroll.set(Double(target))
       }
@@ -78,7 +78,7 @@ public final class DeckModel {
     let start = wasScroll - CGFloat(oldIndex) + CGFloat(target)
     guard abs(start - CGFloat(target)) > 0.001 else { return }
     scroll.set(Double(start))
-    scroll.animate(to: target, token: Motion.settle)
+    scroll.animate(to: target, token: Motion.layout)
   }
 
   private func filtered() -> [DeckTab] {
@@ -156,12 +156,12 @@ public final class DeckModel {
     guard let id = liftedID else { return }
     let lift = DeckGeometry.lift(dy)
     guard DeckGeometry.shouldClose(translation: lift, velocity: velocity, cardHeight: geometry.cardHeight) else {
-      liftOffset.animate(to: 0, velocity: Double(velocity), token: Motion.settle) { [weak self] in
+      liftOffset.animate(to: 0, velocity: Double(velocity), token: Motion.handoff) { [weak self] in
         if self?.liftedID == id { self?.liftedID = nil }
       }
       return
     }
-    app.haptics.play(.land)
+    app.haptics.play(.commit)
     liftedID = nil
     guard !reduceMotion, let index = tabs.firstIndex(where: { $0.id == id }) else {
       liftOffset.set(0)
@@ -170,7 +170,7 @@ public final class DeckModel {
     }
     flying = DeckFlying(tab: tabs[index], relative: CGFloat(index) - CGFloat(scroll.value))
     close(id, settling: true)
-    liftOffset.animate(to: Double(geometry.flyAway), velocity: Double(velocity), token: Motion.cardFlyAway) { [weak self] in
+    liftOffset.animate(to: Double(geometry.flyAway), velocity: Double(velocity), token: Motion.handoff) { [weak self] in
       self?.flying = nil
       self?.liftOffset.set(0)
     }
@@ -217,7 +217,7 @@ public final class DeckModel {
       closeAll()
     case .closeIncognito:
       guard source.perform(.closeAllPrivate) else { return }
-      app.haptics.play(.lift)
+      app.haptics.play(.impact)
       refresh()
     }
   }
@@ -259,7 +259,7 @@ public final class DeckModel {
   public func moveToSpace(_ tab: DeckTab, to space: DeckSpace) {
     let from = tab.spaceId ?? snapshot.currentSpace?.id
     guard let from, from != space.id, source.perform(.moveToSpace(id: tab.id, spaceId: space.id)) else { return }
-    app.haptics.play(.land)
+    app.haptics.play(.commit)
     refresh()
     app.toasts.show(Toast(
       key: "deckMoved:" + tab.id,
@@ -273,7 +273,7 @@ public final class DeckModel {
     guard source.perform(.moveToSpace(id: tabID, spaceId: spaceId)) else { return }
     refresh()
     if let index = tabs.firstIndex(where: { $0.id == tabID }) {
-      scroll.animate(to: Double(index), token: Motion.settle)
+      scroll.animate(to: Double(index), token: Motion.layout)
     }
   }
 
@@ -288,7 +288,7 @@ public final class DeckModel {
     savedScroll[.normal] = nil
     guard source.perform(.selectSpace(id: space.id)) else { return }
     app.spaceLook = space.look
-    app.haptics.play(.detent)
+    app.haptics.play(.selection)
     snapshot = source.snapshot
     tabs = filtered()
     scroll.set(Double(DeckGeometry.initialScroll(count: tabs.count)))
@@ -314,7 +314,7 @@ public final class DeckModel {
     let aimed = SpacePaging.aimed(dx: dx, index: index, count: count, width: width)
     if aimed != aimedSpaceIndex {
       aimedSpaceIndex = aimed
-      app.haptics.play(.detent)
+      app.haptics.play(.selection)
     }
   }
 
@@ -325,7 +325,7 @@ public final class DeckModel {
     let target = SpacePaging.target(dx: dx, velocity: velocity, index: index, count: count, width: width)
     aimedSpaceIndex = nil
     guard target != index else {
-      spaceShift.animate(to: 0, velocity: Double(velocity), token: SpringToken(response: 0.35, damping: 1)) { [weak self] in
+      spaceShift.animate(to: 0, velocity: Double(velocity), token: Motion.handoff) { [weak self] in
         self?.isSpacePaging = false
       }
       return
@@ -338,11 +338,11 @@ public final class DeckModel {
       isSpacePaging = false
       return
     }
-    spaceShift.animate(to: outgoing, velocity: Double(velocity), token: SpringToken(response: 0.26, damping: 1)) { [weak self] in
+    spaceShift.animate(to: outgoing, velocity: Double(velocity), token: Motion.handoff) { [weak self] in
       guard let self else { return }
       self.selectSpace(space)
       self.spaceShift.set(-outgoing * 0.25)
-      self.spaceShift.animate(to: 0, token: SpringToken(response: 0.35, damping: 1)) { [weak self] in
+      self.spaceShift.animate(to: 0, token: Motion.layout) { [weak self] in
         self?.isSpacePaging = false
       }
     }
@@ -350,7 +350,7 @@ public final class DeckModel {
 
   public func cancelSpacePaging() {
     aimedSpaceIndex = nil
-    spaceShift.animate(to: 0, token: SpringToken(response: 0.35, damping: 1)) { [weak self] in
+    spaceShift.animate(to: 0, token: Motion.layout) { [weak self] in
       self?.isSpacePaging = false
     }
   }

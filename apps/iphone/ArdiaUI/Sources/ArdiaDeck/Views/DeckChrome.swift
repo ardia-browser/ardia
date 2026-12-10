@@ -35,9 +35,9 @@ struct DeckChrome: View {
     .ignoresSafeArea(.container)
     .onChange(of: deck.isSpacePaging) { _, paging in
       if paging {
-        withAnimation(.easeIn(duration: 0.12)) { dotsShown = true }
+        withAnimation(Motion.fade) { dotsShown = true }
       } else {
-        withAnimation(.easeOut(duration: 0.22).delay(0.7)) { dotsShown = false }
+        withAnimation(Motion.fade.delay(0.7)) { dotsShown = false }
       }
     }
   }

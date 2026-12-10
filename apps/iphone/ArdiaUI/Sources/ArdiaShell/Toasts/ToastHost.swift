@@ -40,8 +40,8 @@ public struct ToastHost: View {
           .id(toast.key)
       }
     }
-    .animation(reduceMotion ? Motion.reducedFade : Motion.toast.animation, value: center.current?.key)
-    .animation(Motion.toast.animation, value: placement)
+    .animation(Motion.layout.animation(reduceMotion: reduceMotion), value: center.current?.key)
+    .animation(Motion.layout.animation, value: placement)
     .onChange(of: center.generation) { _, _ in
       keyboardWasUpOnArrival = keyboardHeight > 0
       if let toast = center.current {
@@ -142,7 +142,7 @@ struct ToastCard: View {
   }
 
   private var pressAndTap: some Gesture {
-    LongPressGesture(minimumDuration: 0, maximumDistance: PressTiming.cancelDrift)
+    LongPressGesture(minimumDuration: 0, maximumDistance: Motion.pressSlop)
       .updating($isPressed) { value, state, _ in state = value }
       .sequenced(before: TapGesture())
       .onEnded { _ in center.runAction() }
@@ -162,7 +162,7 @@ struct ToastCard: View {
           center.dismiss()
           drag = 0
         } else {
-          withAnimation(Motion.settle.animation) { drag = 0 }
+          withAnimation(Motion.handoff.animation) { drag = 0 }
           center.release()
         }
       }

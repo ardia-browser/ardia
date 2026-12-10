@@ -31,7 +31,7 @@ public struct StartRoot: View {
           .padding(.bottom, insets.barTopFromBottom)
           .opacity(searching ? 0 : 1)
           .scaleEffect(searching && !reduceMotion ? 0.96 : 1)
-          .animation(reduceMotion ? Motion.reducedLongFade : Motion.startContentHide.animation, value: searching)
+          .animation(reduceMotion ? Motion.fade : Motion.contentHide.animation, value: searching)
           .allowsHitTesting(!searching)
           .accessibilityHidden(searching)
         StartBar(

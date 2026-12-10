@@ -50,7 +50,7 @@ private struct TileButton: View {
       }
       .contentShape(.rect)
     }
-    .buttonStyle(.ardiaIcon)
+    .buttonStyle(.plain)
     .disabled(!isEnabled)
     .accessibilityLabel(Text(tile.title))
   }

@@ -39,8 +39,8 @@ public struct RootView: View {
           .zIndex(3)
       }
     }
-    .animation(reduceMotion ? Motion.reducedFade : Motion.crossfade.animation, value: model.shell.surface)
-    .animation(reduceMotion ? Motion.reducedLongFade : Motion.cardMove.animation, value: model.shell.search)
+    .animation(Motion.fade, value: model.shell.surface)
+    .animation(Motion.layout.animation(reduceMotion: reduceMotion), value: model.shell.search)
     .overlayPreferenceValue(SearchAnchorPreferenceKey.self) { sources in
       GeometryReader { proxy in
         let resolved = sources.mapValues { $0.resolved(in: proxy) }

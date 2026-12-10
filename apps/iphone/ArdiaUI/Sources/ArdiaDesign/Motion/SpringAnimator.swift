@@ -1,13 +1,8 @@
-import ArdiaDesign
 import Foundation
 import Observation
-#if canImport(UIKit)
-import QuartzCore
-import UIKit
-#endif
 
 @Observable
-public final class DeckAnimator {
+public final class SpringAnimator {
   public private(set) var value: Double
   @ObservationIgnored private var spring: SpringValue?
   @ObservationIgnored private var started: Double = 0
@@ -32,6 +27,16 @@ public final class DeckAnimator {
     return spring.velocity(at: now() - started)
   }
 
+  public var presented: Double {
+    if let spring { return spring.value(at: now() - started) }
+    if let fade {
+      let t = min(max((now() - started) / fade.duration, 0), 1)
+      let eased = 1 - pow(1 - t, 3)
+      return fade.from + (fade.to - fade.from) * eased
+    }
+    return value
+  }
+
   public func set(_ value: Double) {
     stop()
     self.value = value
@@ -39,7 +44,7 @@ public final class DeckAnimator {
 
   @discardableResult
   public func stop() -> Double {
-    if let spring { value = spring.value(at: now() - started) }
+    if isAnimating { value = presented }
     spring = nil
     fade = nil
     completion = nil
@@ -47,9 +52,10 @@ public final class DeckAnimator {
     return value
   }
 
-  public func animate(to target: Double, velocity: Double = 0, token: SpringToken, completion: (() -> Void)? = nil) {
+  public func animate(to target: Double, velocity: Double? = nil, token: SpringToken, completion: (() -> Void)? = nil) {
     let current = presented
-    spring = SpringValue(from: current, target: target, velocity: velocity, token: token)
+    let carried = velocity ?? self.velocity
+    spring = SpringValue(from: current, target: target, velocity: carried, token: token)
     fade = nil
     started = now()
     self.completion = completion
@@ -63,16 +69,6 @@ public final class DeckAnimator {
     started = now()
     self.completion = completion
     run()
-  }
-
-  public var presented: Double {
-    if let spring { return spring.value(at: now() - started) }
-    if let fade {
-      let t = min(max((now() - started) / fade.duration, 0), 1)
-      let eased = 1 - pow(1 - t, 3)
-      return fade.from + (fade.to - fade.from) * eased
-    }
-    return value
   }
 
   public func tick() {
@@ -107,61 +103,3 @@ public final class DeckAnimator {
     driver?.start()
   }
 }
-
-nonisolated public enum MediaClock {
-  public static func now() -> Double {
-    #if canImport(UIKit)
-    CACurrentMediaTime()
-    #else
-    ProcessInfo.processInfo.systemUptime
-    #endif
-  }
-}
-
-@MainActor
-final class FrameDriver {
-  private let step: () -> Void
-  #if canImport(UIKit)
-  private var link: CADisplayLink?
-  private var proxy: FrameProxy?
-  #endif
-
-  init(step: @escaping () -> Void) {
-    self.step = step
-  }
-
-  func start() {
-    #if canImport(UIKit)
-    guard link == nil else { return }
-    let proxy = FrameProxy(step: step)
-    let link = CADisplayLink(target: proxy, selector: #selector(FrameProxy.fire))
-    link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
-    link.add(to: .main, forMode: .common)
-    self.proxy = proxy
-    self.link = link
-    #endif
-  }
-
-  func stop() {
-    #if canImport(UIKit)
-    link?.invalidate()
-    link = nil
-    proxy = nil
-    #endif
-  }
-}
-
-#if canImport(UIKit)
-@MainActor
-final class FrameProxy: NSObject {
-  let step: () -> Void
-
-  init(step: @escaping () -> Void) {
-    self.step = step
-  }
-
-  @objc func fire() {
-    step()
-  }
-}
-#endif

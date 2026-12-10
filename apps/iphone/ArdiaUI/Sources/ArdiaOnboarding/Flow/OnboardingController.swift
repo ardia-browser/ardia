@@ -23,7 +23,7 @@ public final class OnboardingController {
 
   public func start() {
     model.onboardingStep = step.rawValue
-    haptics?.prepare(.detent)
+    haptics?.prepare(.selection)
   }
 
   public func restoreFromModel() {
@@ -37,14 +37,14 @@ public final class OnboardingController {
       return
     }
     move(to: next, forward: true)
-    _ = haptics?.play(.detent)
+    _ = haptics?.play(.selection)
   }
 
   public func back() {
     switch OnboardingFlow.back(from: step, offer: settings.offer, startedFromSettings: settings.startedFromSettings) {
     case .step(let previous):
       move(to: previous, forward: false)
-      _ = haptics?.play(.detent)
+      _ = haptics?.play(.selection)
     case .returnToSettings:
       close()
       model.send(.present(.settings(page: nil)))
@@ -87,7 +87,7 @@ public final class OnboardingController {
 
   private func close() {
     model.onboardingStep = nil
-    withAnimation(Motion.surfaceFade) {
+    withAnimation(Motion.fade) {
       model.send(.finishOnboarding)
     }
   }

@@ -46,7 +46,7 @@ public struct DeckRoot: View {
       presenting: controller.deck.confirmation
     ) { confirmation in
       Button(confirmation.button, role: .destructive) {
-        withAnimation(Motion.animation(Motion.settle, reduceMotion: reduceMotion)) { controller.deck.confirm(confirmation) }
+        withAnimation(Motion.layout.animation(reduceMotion: reduceMotion)) { controller.deck.confirm(confirmation) }
       }
       Button("Cancel", role: .cancel) {}
     } message: { confirmation in
@@ -102,13 +102,13 @@ public struct DeckRoot: View {
   }
 
   private func close(_ tab: DeckTab) {
-    withAnimation(Motion.animation(controller.deck.layout == .grid ? Motion.gridReflow : Motion.settle, reduceMotion: reduceMotion)) {
+    withAnimation((controller.deck.layout == .grid ? Motion.snap : Motion.layout).animation(reduceMotion: reduceMotion)) {
       controller.deck.close(tab.id)
     }
   }
 
   private func toggleSide() {
-    withAnimation(reduceMotion ? Motion.reducedFade : .easeOut(duration: 0.15)) {
+    withAnimation(Motion.fade) {
       controller.deck.switchSide()
     }
     app.isIncognito = controller.deck.side.isIncognito

@@ -153,7 +153,7 @@ struct SpacePageView: View {
               ForEach(device.shown(expanded: expanded.contains(device.id))) { link in row(link) }
               if device.needsShowAll, !expanded.contains(device.id) {
                 Button("Show All \(device.links.count)") {
-                  withAnimation(Motion.settle.animation) { _ = expanded.insert(device.id) }
+                  withAnimation(Motion.layout.animation) { _ = expanded.insert(device.id) }
                 }
                 .font(.subheadline.weight(.medium))
                 .padding(.vertical, 10)

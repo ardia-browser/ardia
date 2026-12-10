@@ -57,7 +57,7 @@ public final class DeckStackDriver {
       return
     }
     focused = deck.focusedIndex
-    deck.app.haptics.prepare(.detent)
+    deck.app.haptics.prepare(.selection)
     mode = .scroll(start: scroll + event.translation.width / geometry.spacing)
     change(event, deck: deck, geometry: geometry)
   }
@@ -77,7 +77,7 @@ public final class DeckStackDriver {
       let now = deck.focusedIndex
       if now != focused {
         focused = now
-        deck.app.haptics.play(.detent)
+        deck.app.haptics.play(.selection)
       }
     case .lift:
       deck.updateLift(event.translation.height)
@@ -98,7 +98,7 @@ public final class DeckStackDriver {
       if reduceMotion {
         deck.scroll.ease(to: Double(target), duration: 0.15)
       } else {
-        deck.scroll.animate(to: Double(target), velocity: Double(-velocity / geometry.spacing), token: Motion.settle)
+        deck.scroll.animate(to: Double(target), velocity: Double(-velocity / geometry.spacing), token: Motion.handoff)
       }
     case .lift:
       deck.endLift(dy: event.translation.height, velocity: event.velocity.height, geometry: geometry, reduceMotion: reduceMotion)

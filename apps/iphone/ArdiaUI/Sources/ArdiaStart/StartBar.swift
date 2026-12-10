@@ -22,7 +22,7 @@ struct StartBar: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private var glyphFade: Animation {
-    reduceMotion ? Motion.reducedLongFade : Motion.startContentHide.animation
+    reduceMotion ? Motion.fade : Motion.contentHide.animation
   }
 
   var body: some View {

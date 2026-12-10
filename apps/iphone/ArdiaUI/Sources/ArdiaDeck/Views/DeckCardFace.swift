@@ -36,7 +36,7 @@ struct DeckCardFace: View {
       let image = await thumbnails.load(id, maxPixel: width)
       guard !Task.isCancelled, let image else { return }
       snapshot = image
-      withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) { shown = true }
+      withAnimation(reduceMotion ? nil : Motion.fade) { shown = true }
     }
   }
 }

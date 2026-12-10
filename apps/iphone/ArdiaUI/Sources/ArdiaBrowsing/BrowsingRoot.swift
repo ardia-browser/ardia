@@ -75,7 +75,7 @@ public struct BrowsingRoot: View {
       Color.black
       pageStack(tab: tab, page: page, geometry: geometry, safeTop: safeTop, bottomInset: bottomInset)
         .blur(radius: model.shell.search != nil && !reduceTransparency ? 22 : 0, opaque: true)
-        .animation(reduceMotion ? Motion.reducedFade : .smooth(duration: 0.34), value: model.shell.search != nil)
+        .animation(reduceMotion ? Motion.fade : .smooth(duration: 0.34), value: model.shell.search != nil)
       SoftEdgeFade(color: fadeColor(page))
         .frame(height: geometry.screen.height - fadeTop(geometry: geometry, presentation: presentation))
         .frame(maxHeight: .infinity, alignment: .bottom)
@@ -199,7 +199,7 @@ public struct BrowsingRoot: View {
       let fold = presentation == .folded ? 1.0 : 0.0
       let goTo = { if playing.id != model.selectedTab?.id { model.selectTab(id: playing.id) } else { playing.expandBar() } }
       MiniPlayer(tab: playing, media: media, geometry: geometry, fold: fold, goToTab: goTo)
-        .animation(reduceMotion ? Motion.reducedFade : .smooth(duration: 0.3), value: fold)
+        .animation(reduceMotion ? Motion.fade : .smooth(duration: 0.3), value: fold)
       if presentation == .folded {
         let pill = geometry.pill(width: 0)
         MiniPlayerBeside(tab: playing, media: media)
@@ -318,11 +318,11 @@ public struct BrowsingRoot: View {
           if let deckTransition {
             if deckTransition.endPull(travel: travel, velocity: upward) == .deck { model.send(.openDeck) }
           } else if DeckPullRules.lands(travel: travel, upwardVelocity: upward) {
-            model.haptics.play(.land)
-            withAnimation(Motion.pullLand.animation) { pullTravel = 0 }
+            model.haptics.play(.commit)
+            withAnimation(Motion.handoff.animation) { pullTravel = 0 }
             model.send(.openDeck)
           } else {
-            withAnimation(Motion.animation(Motion.cardMove, reduceMotion: reduceMotion)) { pullTravel = 0 }
+            withAnimation(Motion.layout.animation(reduceMotion: reduceMotion)) { pullTravel = 0 }
           }
         case .undecided, .none:
           break
@@ -335,12 +335,12 @@ public struct BrowsingRoot: View {
     guard let target = neighbour(of: core.id, forward: forward),
       PagerPhysics.commits(offset: pagerOffset, velocity: velocity, span: span)
     else {
-      withAnimation(Motion.animation(Motion.settle, reduceMotion: reduceMotion)) { pagerOffset = 0 }
+      withAnimation(Motion.handoff.animation(reduceMotion: reduceMotion)) { pagerOffset = 0 }
       return
     }
-    model.haptics.play(.land)
+    model.haptics.play(.commit)
     let relative = Motion.relativeVelocity(Double(velocity), over: Double(width - abs(pagerOffset)))
-    withAnimation(reduceMotion ? Motion.reducedLongFade : Motion.settle.animation(initialVelocity: relative)) {
+    withAnimation(reduceMotion ? Motion.fade : Motion.handoff.animation(initialVelocity: relative)) {
       pagerOffset = forward ? -width : width
     } completion: {
       var instant = Transaction()

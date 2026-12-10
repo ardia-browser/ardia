@@ -19,7 +19,7 @@ struct PagePlaceholder: View {
           .opacity(contentShown ? 1 : 0)
           .task {
             try? await Task.sleep(for: .milliseconds(250))
-            withAnimation(.easeOut(duration: 0.15)) { contentShown = true }
+            withAnimation(Motion.fade) { contentShown = true }
           }
       }
     }

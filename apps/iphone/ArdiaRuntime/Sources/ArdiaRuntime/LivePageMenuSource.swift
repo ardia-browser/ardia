@@ -201,7 +201,7 @@ public final class LivePageMenuSource: PageMenuSource {
       }
       guard let model else { return }
       if pinned {
-        _ = model.haptics.play(.land)
+        _ = model.haptics.play(.success)
       } else {
         self?.pinsOnTheirWay.remove(key)
         model.toasts.show(Toast(key: "pin-failed", title: String(localized: "Couldn’t Pin to Your Mac"), tone: .warning, outcome: .error))

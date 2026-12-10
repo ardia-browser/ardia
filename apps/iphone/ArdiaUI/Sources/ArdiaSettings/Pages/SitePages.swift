@@ -359,7 +359,7 @@ struct ClearDataPage: View {
       } footer: {
         Text(ClearDataCopy.footer(choice, range: range, syncs: services.sync.isEnabled))
           .contentTransition(.opacity)
-          .animation(.easeInOut(duration: 0.15), value: choice)
+          .animation(Motion.fade, value: choice)
       }
       Section {
         BusyButton(title: String(localized: "Clear Data…"), busyTitle: nil, isBusy: services.isBusy.contains(.clearing), role: .destructive) { confirming = true }

@@ -7,6 +7,7 @@ struct IncognitoToggle: View {
   let toggle: () -> Void
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.haptics) private var haptics
 
   var body: some View {
     HStack(spacing: 2) {
@@ -16,22 +17,27 @@ struct IncognitoToggle: View {
           .foregroundStyle(Color(red: 235 / 255, green: 235 / 255, blue: 245 / 255).opacity(0.55))
           .lineLimit(1)
           .fixedSize()
-          .onTapGesture(perform: toggle)
+          .onTapGesture(perform: flip)
           .accessibilityHidden(true)
           .transition(.opacity.combined(with: .offset(x: reduceMotion ? 0 : 25)))
       }
-      Button(action: toggle) {
+      Button(action: flip) {
         IncognitoEyes(isOpen: !isOn, size: IncognitoEyes.Size.searchToggle)
           .foregroundStyle(isOn ? .primary : .tertiary)
           .frame(width: HitTarget.minimum, height: HitTarget.minimum)
           .contentShape(.rect)
       }
-      .buttonStyle(.ardiaIcon)
+      .buttonStyle(.plain)
       .accessibilityLabel("Incognito")
       .accessibilityValue(isOn ? "On" : "Off")
       .accessibilityAddTraits(.isToggle)
     }
-    .animation(.easeOut(duration: 0.2), value: isOn)
+    .animation(Motion.fade, value: isOn)
+  }
+
+  private func flip() {
+    haptics?.play(.selection)
+    toggle()
   }
 }
 

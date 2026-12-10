@@ -6,7 +6,7 @@ import Observation
 public final class DeckPullTransition: DeckTransition {
   public private(set) var phase: DeckTransitionPhase = .idle
   public private(set) var pose: DeckTransitionPose?
-  let animator = DeckAnimator(0, scale: 0.01)
+  let animator = SpringAnimator(0, scale: 0.01)
   @ObservationIgnored private var target: DeckPull.Target?
   @ObservationIgnored private var basePose: DeckTransitionPose?
   @ObservationIgnored var cardFrameFor: (String) -> CGRect? = { _ in nil }
@@ -60,14 +60,14 @@ public final class DeckPullTransition: DeckTransition {
     if lands {
       phase = .landingInDeck(tabID: id)
       if reduceMotion {
-        animator.ease(to: 1, duration: 0.15) { [weak self] in self?.finish() }
+        animator.ease(to: 1, duration: Motion.fadeDuration) { [weak self] in self?.finish() }
       } else {
-        animator.animate(to: 1, velocity: speed, token: Motion.pullLand) { [weak self] in self?.finish() }
+        animator.animate(to: 1, velocity: Motion.handoff.landingVelocity(speed, from: animator.presented, to: 1), token: Motion.handoff) { [weak self] in self?.finish() }
       }
       return .deck
     }
     phase = .returningToPage(tabID: id)
-    animator.animate(to: 0, velocity: speed, token: SpringToken(response: 0.28, damping: 1)) { [weak self] in self?.finish() }
+    animator.animate(to: 0, velocity: speed, token: Motion.handoff) { [weak self] in self?.finish() }
     return .page
   }
 
@@ -80,7 +80,7 @@ public final class DeckPullTransition: DeckTransition {
     guard case .pulling(let id) = phase else { return }
     phase = .returningToPage(tabID: id)
     pose = basePose
-    animator.animate(to: 0, token: SpringToken(response: 0.28, damping: 1)) { [weak self] in self?.finish() }
+    animator.animate(to: 0, token: Motion.handoff) { [weak self] in self?.finish() }
   }
 
   public func openCard(tabID: String, cardFrame: CGRect, cardCorner: CGFloat) {
@@ -97,9 +97,9 @@ public final class DeckPullTransition: DeckTransition {
       self?.finish()
     }
     if reduceMotion {
-      animator.ease(to: 0, duration: 0.15, completion: done)
+      animator.ease(to: 0, duration: Motion.fadeDuration, completion: done)
     } else {
-      animator.animate(to: 0, token: Motion.cardMove, completion: done)
+      animator.animate(to: 0, token: Motion.layout, completion: done)
     }
   }
 

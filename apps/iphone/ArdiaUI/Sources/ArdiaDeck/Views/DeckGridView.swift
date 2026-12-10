@@ -71,7 +71,7 @@ struct DeckGridView: View {
     }
   }
 
-  private var reflow: Animation { Motion.animation(Motion.gridReflow, reduceMotion: reduceMotion) }
+  private var reflow: Animation { Motion.snap.animation(reduceMotion: reduceMotion) }
 
   private func provider(for tab: DeckTab) -> NSItemProvider {
     let provider = NSItemProvider()
@@ -102,7 +102,7 @@ struct DeckGridDrop: DropDelegate {
     guard let from = ids.firstIndex(of: dragging), let to = ids.firstIndex(of: target) else { return }
     let before: String? = to > from ? (ids.indices.contains(to + 1) ? ids[to + 1] : nil) : target
     withAnimation(reflow) { _ = deck.move(dragging, before: before) }
-    haptics.play(.detent)
+    haptics.play(.selection)
   }
 
   func dropUpdated(info: DropInfo) -> DropProposal? {
@@ -111,7 +111,7 @@ struct DeckGridDrop: DropDelegate {
 
   func performDrop(info: DropInfo) -> Bool {
     dragging = nil
-    haptics.play(.land)
+    haptics.play(.snap)
     return true
   }
 }

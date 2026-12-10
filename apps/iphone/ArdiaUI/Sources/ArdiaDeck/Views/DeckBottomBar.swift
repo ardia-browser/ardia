@@ -69,7 +69,7 @@ struct DeckSearchField: View {
             .frame(width: HitTarget.minimum, height: HitTarget.minimum)
             .contentShape(.rect)
         }
-        .buttonStyle(.ardiaIcon)
+        .buttonStyle(.plain)
         .accessibilityLabel("Clear Text")
       }
     }

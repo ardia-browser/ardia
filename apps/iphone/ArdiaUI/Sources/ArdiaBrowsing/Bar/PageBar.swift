@@ -61,7 +61,7 @@ struct PageBar: View {
     .opacity(hidden ? 0 : 1)
     .allowsHitTesting(!hidden)
     .accessibilityHidden(hidden)
-    .animation(Motion.animation(Motion.settle, reduceMotion: reduceMotion), value: presentation)
+    .animation(Motion.layout.animation(reduceMotion: reduceMotion), value: presentation)
     .incognitoGlassScheme(incognito)
   }
 
@@ -141,7 +141,7 @@ struct PageBar: View {
         .frame(maxWidth: .infinity, minHeight: geometry.control, alignment: .leading)
         .contentShape(.rect)
       }
-      .buttonStyle(.ardiaText)
+      .buttonStyle(.plain)
       .accessibilityLabel(String(localized: "Address"))
       .accessibilityValue(page.spokenAddress)
       .accessibilityHint(String(localized: "Opens search with this page’s address. Touch and hold for link options."))
@@ -263,7 +263,7 @@ struct PageBar: View {
       .frame(height: BarGeometry.pillHitHeight)
       .contentShape(.rect)
     }
-    .buttonStyle(.ardiaText)
+    .buttonStyle(.plain)
     .contentShape(.contextMenuPreview, Capsule())
     .contextMenu { addressMenu }
     .scaleEffect(scale)

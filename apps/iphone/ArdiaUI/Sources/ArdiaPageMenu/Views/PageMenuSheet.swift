@@ -11,7 +11,6 @@ enum PageMenuPage: Hashable {
 struct PageMenuSheet: View {
   let source: any PageMenuSource
   @Environment(AppModel.self) private var model
-  @Environment(\.haptics) private var haptics
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @State private var path: [PageMenuPage]
   @State private var height: CGFloat? = PageMenuHeight.last
@@ -109,7 +108,6 @@ struct PageMenuSheet: View {
     case .share: run(.share)
     case .copyLink:
       run(.copyLink)
-      _ = haptics?.play(.success)
       show(PageMenuLayout.copiedFeedback)
     }
   }
@@ -146,11 +144,11 @@ struct PageMenuSheet: View {
 
   private func show(_ text: String) {
     feedbackTask?.cancel()
-    withAnimation(.easeInOut(duration: 0.15)) { feedback = text }
+    withAnimation(Motion.fade) { feedback = text }
     feedbackTask = Task {
       try? await Task.sleep(for: PageMenuLayout.feedbackDuration)
       guard !Task.isCancelled else { return }
-      withAnimation(.easeInOut(duration: 0.15)) { feedback = nil }
+      withAnimation(Motion.fade) { feedback = nil }
     }
   }
 }

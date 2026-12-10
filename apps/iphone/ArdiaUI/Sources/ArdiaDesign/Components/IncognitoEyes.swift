@@ -11,7 +11,6 @@ public struct IncognitoEyes: View {
   let size: CGFloat
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @Environment(\.haptics) private var haptics
   @State private var squash: CGFloat = 1
   @State private var lidsShown = false
 
@@ -43,21 +42,11 @@ public struct IncognitoEyes: View {
 
   private func animate(open: Bool) {
     if reduceMotion {
-      withAnimation(Motion.reducedFade) { settle(open: open) }
-      if !open { haptics?.play(.land) }
+      withAnimation(Motion.fade) { settle(open: open) }
       return
     }
-    if open {
-      withAnimation(.linear(duration: 0.06)) { lidsShown = false }
-      withAnimation(.spring(duration: 0.2, bounce: 0)) { squash = 1 }
-    } else {
-      withAnimation(.easeIn(duration: 0.14)) { squash = 0.08 }
-      withAnimation(.linear(duration: 0.06).delay(0.08)) { lidsShown = true }
-      Task {
-        try? await Task.sleep(for: .milliseconds(140))
-        if !isOpen { haptics?.play(.land) }
-      }
-    }
+    withAnimation(Motion.snap.animation) { squash = open ? 1 : 0.08 }
+    withAnimation(Motion.fade.delay(open ? 0 : Motion.fadeDuration / 2)) { lidsShown = !open }
   }
 }
 

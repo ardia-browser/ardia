@@ -1,4 +1,3 @@
-import ArdiaDesign
 import Foundation
 
 nonisolated public struct SpringValue: Hashable, Sendable {

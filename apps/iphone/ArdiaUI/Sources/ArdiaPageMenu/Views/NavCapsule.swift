@@ -70,7 +70,7 @@ struct NavCapsule: View {
       .padding(.horizontal, Spacing.hairline)
       .contentShape(.rect)
     }
-    .buttonStyle(.ardiaText)
+    .buttonStyle(.plain)
     .foregroundStyle(.primary)
     .accessibilityHint(Text("Edits the search"))
   }
@@ -91,7 +91,7 @@ struct NavCapsule: View {
         .frame(width: 44, height: 46)
         .contentShape(.rect)
     }
-    .buttonStyle(.ardiaIcon)
+    .buttonStyle(.plain)
     .disabled(!enabled)
     .accessibilityLabel(Text(label))
   }

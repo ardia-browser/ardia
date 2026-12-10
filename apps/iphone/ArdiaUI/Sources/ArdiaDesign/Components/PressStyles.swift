@@ -1,8 +1,6 @@
 import SwiftUI
 
 public enum PressKind: String, CaseIterable, Sendable {
-  case text
-  case icon
   case glyphOnGlass
   case filled
   case row
@@ -10,105 +8,94 @@ public enum PressKind: String, CaseIterable, Sendable {
   public struct Visual: Equatable, Sendable {
     public let opacity: Double
     public let scale: CGFloat
-    public let brightness: Double
     public let highlightsRow: Bool
+
+    static let rest = Visual(opacity: 1, scale: 1, highlightsRow: false)
   }
 
   public func visual(pressed: Bool, reduceMotion: Bool) -> Visual {
-    guard pressed else { return Visual(opacity: 1, scale: 1, brightness: 0, highlightsRow: false) }
+    guard pressed else { return .rest }
     let visual: Visual =
       switch self {
-      case .text: Visual(opacity: 0.3, scale: 1, brightness: 0, highlightsRow: false)
-      case .icon: Visual(opacity: 0.35, scale: 0.93, brightness: 0, highlightsRow: false)
-      case .glyphOnGlass: Visual(opacity: 1, scale: 0.94, brightness: 0, highlightsRow: false)
-      case .filled: Visual(opacity: 1, scale: 0.97, brightness: -0.08, highlightsRow: false)
-      case .row: Visual(opacity: 1, scale: 1, brightness: 0, highlightsRow: true)
+      case .glyphOnGlass: Visual(opacity: 1, scale: 0.94, highlightsRow: false)
+      case .filled: Visual(opacity: 1, scale: 0.97, highlightsRow: false)
+      case .row: Visual(opacity: 1, scale: 1, highlightsRow: true)
       }
-    guard reduceMotion else { return visual }
-    return Visual(opacity: visual.opacity, scale: 1, brightness: visual.brightness, highlightsRow: visual.highlightsRow)
+    guard reduceMotion, visual.scale != 1 else { return visual }
+    return Visual(opacity: min(visual.opacity, 0.7), scale: 1, highlightsRow: visual.highlightsRow)
   }
 }
 
 public struct ArdiaPressStyle: ButtonStyle {
   let kind: PressKind
+  let highlighted: Bool
 
-  public init(_ kind: PressKind) {
+  public init(_ kind: PressKind, highlighted: Bool = false) {
     self.kind = kind
+    self.highlighted = highlighted
   }
 
   public func makeBody(configuration: Configuration) -> some View {
-    PressBody(kind: kind, label: configuration.label, isPressed: configuration.isPressed)
+    configuration.label.pressEffect(kind, isPressed: configuration.isPressed, highlighted: highlighted)
   }
 }
 
-private struct PressBody<Label: View>: View {
+extension View {
+  public func pressEffect(_ kind: PressKind, isPressed: Bool, highlighted: Bool = false) -> some View {
+    modifier(PressEffect(kind: kind, isPressed: isPressed, highlighted: highlighted))
+  }
+}
+
+private struct PressEffect: ViewModifier {
   let kind: PressKind
-  let label: Label
   let isPressed: Bool
+  let highlighted: Bool
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @State private var shownPressed = false
-  @State private var pressedAt: ContinuousClock.Instant?
+  @Environment(\.isEnabled) private var isEnabled
+  @State private var holding = false
+  @State private var generation = 0
 
-  var body: some View {
-    let visual = kind.visual(pressed: shownPressed, reduceMotion: reduceMotion)
-    label
-      .opacity(visual.opacity)
-      .scaleEffect(visual.scale)
-      .brightness(visual.brightness)
+  func body(content: Content) -> some View {
+    let pressed = isEnabled && (isPressed || holding)
+    let visual = kind.visual(pressed: pressed, reduceMotion: reduceMotion)
+    let curve = pressed ? Motion.press.animation : Motion.pressRelease.animation
+    content
+      .animation(curve) { view in
+        view
+          .opacity(visual.opacity)
+          .scaleEffect(visual.scale)
+      }
       .background {
         if kind == .row {
-          Rectangle()
-            .fill(Color.primary.opacity(visual.highlightsRow ? 0.12 : 0))
+          ContainerRelativeShape()
+            .fill(.fill.tertiary)
+            .opacity(visual.highlightsRow || highlighted ? 1 : 0)
+            .animation(curve, value: visual.highlightsRow)
         }
       }
       .contentShape(.rect)
-      .onChange(of: isPressed, initial: true) { _, pressed in
-        if pressed {
-          pressedAt = .now
-          withAnimation(PressTiming.down.animation) { shownPressed = true }
-        } else {
-          release()
-        }
+      .onChange(of: isPressed) { _, pressed in
+        guard pressed else { return }
+        generation += 1
+        hold(generation)
       }
   }
 
-  private func release() {
-    let held = pressedAt.map { ContinuousClock.now - $0 } ?? PressTiming.minimumHold
-    let wait = PressTiming.minimumHold - held
-    guard wait > .zero else {
-      withAnimation(PressTiming.up.animation) { shownPressed = false }
-      return
-    }
+  private func hold(_ press: Int) {
+    holding = true
     Task {
-      try? await Task.sleep(for: wait)
-      guard !isPressed else { return }
-      withAnimation(PressTiming.up.animation) { shownPressed = false }
+      try? await Task.sleep(for: Motion.pressMinimumHold)
+      guard press == generation else { return }
+      holding = false
     }
   }
 }
 
 extension ButtonStyle where Self == ArdiaPressStyle {
-  public static var ardiaText: ArdiaPressStyle { ArdiaPressStyle(.text) }
-  public static var ardiaIcon: ArdiaPressStyle { ArdiaPressStyle(.icon) }
   public static var ardiaGlyphOnGlass: ArdiaPressStyle { ArdiaPressStyle(.glyphOnGlass) }
   public static var ardiaFilled: ArdiaPressStyle { ArdiaPressStyle(.filled) }
   public static var ardiaRow: ArdiaPressStyle { ArdiaPressStyle(.row) }
-}
-
-#Preview("Text") {
-  Button("Edit") {}
-    .buttonStyle(.ardiaText)
-    .padding()
-}
-
-#Preview("Icon") {
-  Button("Share", systemImage: "square.and.arrow.up") {}
-    .labelStyle(.iconOnly)
-    .font(.title2)
-    .frame(width: HitTarget.minimum, height: HitTarget.minimum)
-    .buttonStyle(.ardiaIcon)
-    .padding()
 }
 
 #Preview("Glyph on Glass") {

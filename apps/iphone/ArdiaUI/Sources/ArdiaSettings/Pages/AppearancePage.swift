@@ -134,7 +134,7 @@ struct Swatch: View {
       }
       .frame(minHeight: 44)
       .contentShape(.rect)
-      .animation(.spring(response: 0.2, dampingFraction: 1), value: isSelected)
+      .animation(Motion.snap.animation, value: isSelected)
   }
 }
 

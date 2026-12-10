@@ -210,7 +210,7 @@ struct SearchStage: View {
         }
       }
       .labelStyle(.iconOnly)
-      .buttonStyle(.ardiaIcon)
+      .buttonStyle(.plain)
       .frame(width: HitTarget.minimum, height: HitTarget.minimum)
       IncognitoToggle(isOn: incognito, showsWord: fontScale <= LargeTextThreshold.hidesVoiceButton) {
         let next = !incognito
@@ -321,7 +321,7 @@ struct SearchStage: View {
         if SearchDismiss.shouldDismiss(translation: height, velocity: value.velocity.height, height: 874) {
           close(fromDrag: true)
         } else {
-          withAnimation(reduceMotion ? Motion.reducedLongFade : Motion.settle.animation) { drag = 0 }
+          withAnimation(Motion.handoff.animation(reduceMotion: reduceMotion)) { drag = 0 }
           wantsFocus = true
         }
       }
@@ -336,12 +336,12 @@ struct SearchStage: View {
     backdropShown = true
     if reduceMotion {
       phase = .open
-      withAnimation(Motion.reducedLongFade) { contentShown = true }
+      withAnimation(Motion.fade) { contentShown = true }
       return
     }
     Task { @MainActor in
       await Task.yield()
-      withAnimation(Motion.cardMove.animation) { phase = .open }
+      withAnimation(Motion.layout.animation) { phase = .open }
       withAnimation(.easeOut(duration: 0.2).delay(0.12)) { contentShown = true }
     }
   }
@@ -351,9 +351,9 @@ struct SearchStage: View {
     query.cancel()
     wantsFocus = false
     backdropShown = false
-    if fromDrag { model.haptics.play(.land) }
+    if fromDrag { model.haptics.play(.commit) }
     if reduceMotion {
-      withAnimation(Motion.reducedLongFade) {
+      withAnimation(Motion.fade) {
         contentShown = false
         drag = 0
       } completion: {
@@ -362,7 +362,7 @@ struct SearchStage: View {
       return
     }
     withAnimation(.easeOut(duration: 0.1)) { contentShown = false }
-    withAnimation(Motion.settle.animation) {
+    withAnimation(Motion.layout.animation) {
       phase = .closing
       drag = 0
     }
@@ -408,7 +408,7 @@ struct SearchStage: View {
     query.cancel()
     wantsFocus = false
     backdropShown = false
-    withAnimation(reduceMotion ? Motion.reducedLongFade : Motion.depart.animation) {
+    withAnimation(reduceMotion ? Motion.fade : Motion.depart.animation) {
       departing = true
     } completion: {
       action()

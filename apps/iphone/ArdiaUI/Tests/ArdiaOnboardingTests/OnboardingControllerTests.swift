@@ -33,7 +33,7 @@ struct OnboardingControllerTests {
       #expect(controller.isForward)
     }
     #expect(seen == [.welcome, .blocking, .defaultBrowser, .sync, .allSet])
-    #expect(haptics.played == Array(repeating: .detent, count: 4))
+    #expect(haptics.played == Array(repeating: .selection, count: 4))
   }
 
   @Test func `back moves to the previous step`() {

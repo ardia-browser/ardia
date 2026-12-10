@@ -30,10 +30,10 @@ struct DownloadIndicator: View {
             .frame(width: size.slot, height: size.slot)
             .contentShape(.rect.inset(by: -7))
         }
-        .buttonStyle(.ardiaIcon)
+        .buttonStyle(.plain)
         .accessibilityLabel(DownloadIndicatorRules.label(for: state, running: downloads.running.count))
         .accessibilityHint(String(localized: "Opens Downloads."))
-        .transition(.opacity.animation(.linear(duration: 0.15)))
+        .transition(.opacity.animation(Motion.fade))
       }
     }
     .task(id: TickKey(state: state, items: downloads.items.count, lastFinished: downloads.lastFinishedAt)) {
@@ -68,7 +68,7 @@ struct DownloadIndicator: View {
         .foregroundStyle(.white)
         .frame(width: size.ring, height: size.ring)
         .background(accent, in: .circle)
-        .transition(.scale(scale: 0.7).combined(with: .opacity).animation(.easeOut(duration: 0.15)))
+        .transition(.scale(scale: 0.8).combined(with: .opacity).animation(Motion.fade))
     case .warning:
       Image(systemName: "exclamationmark")
         .font(.system(size: size.ring * 0.55, weight: .bold))

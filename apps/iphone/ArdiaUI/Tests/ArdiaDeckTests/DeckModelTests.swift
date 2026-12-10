@@ -134,7 +134,7 @@ struct DeckModelTests {
     #expect(deck.confirmation == .closeIncognito)
     deck.confirm(.closeIncognito)
     #expect(!deck.hasIncognitoTabs)
-    #expect(app.haptics.played.contains(.lift))
+    #expect(app.haptics.played.contains(.impact))
     #expect(app.toasts.current == nil)
   }
 
@@ -149,7 +149,7 @@ struct DeckModelTests {
     let tab = try #require(deck.tabs.first { $0.id == "t4" })
     deck.moveToSpace(tab, to: Self.work)
     #expect(!deck.tabs.contains { $0.id == "t4" })
-    #expect(app.haptics.played.contains(.land))
+    #expect(app.haptics.played.contains(.commit))
     #expect(app.toasts.current?.title == "Moved to Work")
     #expect(deck.tabs(inSpaceAt: 1).map(\.id) == ["t4"])
     app.toasts.runAction()
@@ -193,7 +193,7 @@ struct DeckModelTests {
     deck.selectSpace(Self.work)
     #expect(deck.tabs.isEmpty)
     #expect(app.spaceLook == Self.work.look)
-    #expect(app.haptics.played.contains(.detent))
+    #expect(app.haptics.played.contains(.selection))
   }
 
   @Test func `space paging commits one space per gesture`() {

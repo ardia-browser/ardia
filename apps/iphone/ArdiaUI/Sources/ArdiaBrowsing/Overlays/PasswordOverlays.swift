@@ -38,7 +38,7 @@ struct PasswordSaveBanner: View {
         .buttonStyle(.plain)
         Spacer(minLength: 0)
         Button {
-          _ = haptics?.play(.land)
+          _ = haptics?.play(.commit)
           answer(true)
         } label: {
           Text(offer.confirm).font(.system(size: 14, weight: .semibold)).foregroundStyle(.white).padding(.horizontal, 16).frame(height: 32)

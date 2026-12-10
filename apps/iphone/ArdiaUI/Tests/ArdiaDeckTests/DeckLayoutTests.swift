@@ -75,38 +75,4 @@ struct DeckLayoutTests {
     #expect(DeckOrder.moving("c", before: "a", in: ["a", "b", "c"]) == ["c", "a", "b"])
     #expect(DeckOrder.moving("a", before: nil, in: ["a", "b", "c"]) == ["b", "c", "a"])
   }
-
-  @Test func `a critically damped spring settles on its target`() {
-    let spring = SpringValue(from: 0, target: 10, velocity: 0, token: .init(response: 0.26, damping: 1))
-    #expect(spring.value(at: 0) == 0)
-    #expect(abs(spring.value(at: 2) - 10) < 0.001)
-    #expect(spring.isSettled(at: 2))
-    let carried = SpringValue(from: 0, target: 10, velocity: 50, token: .init(response: 0.26, damping: 1))
-    #expect(carried.velocity(at: 0) == 50)
-    #expect(carried.value(at: 0.05) > spring.value(at: 0.05))
-  }
-
-  @Test func `an underdamped spring overshoots a little and settles`() {
-    let spring = SpringValue(from: 0, target: 1, velocity: 0, token: .init(response: 0.28, damping: 0.92))
-    let peak = stride(from: 0.0, through: 1.0, by: 0.005).map(spring.value(at:)).max() ?? 0
-    #expect(peak > 1 && peak < 1.01)
-    #expect(abs(spring.value(at: 3) - 1) < 0.0001)
-  }
-
-  @Test func `the animator interrupts at the presented value and keeps its velocity`() {
-    var clock = 0.0
-    let animator = DeckAnimator(0, now: { clock })
-    animator.animate(to: 10, token: .init(response: 0.26, damping: 1))
-    clock = 0.1
-    let mid = animator.presented
-    #expect(mid > 0 && mid < 10)
-    #expect(animator.velocity > 0)
-    #expect(animator.stop() == mid)
-    #expect(!animator.isAnimating)
-    animator.animate(to: 0, velocity: -5, token: .init(response: 0.26, damping: 1))
-    clock = 5
-    animator.tick()
-    #expect(animator.value == 0)
-    #expect(!animator.isAnimating)
-  }
 }

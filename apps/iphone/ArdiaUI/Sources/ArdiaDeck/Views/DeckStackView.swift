@@ -97,13 +97,13 @@ struct DeckStackView: View {
   }
 
   private func move(_ tab: DeckTab, to space: DeckSpace) {
-    withAnimation(Motion.settle.animation) { deck.moveToSpace(tab, to: space) }
+    withAnimation(Motion.layout.animation) { deck.moveToSpace(tab, to: space) }
   }
 
   private func scrollOne(_ edge: Edge) {
     let target = deck.focusedIndex + (edge == .trailing ? 1 : -1)
     guard deck.tabs.indices.contains(target) else { return }
-    deck.scroll.animate(to: Double(target), token: Motion.settle)
+    deck.scroll.animate(to: Double(target), token: Motion.layout)
   }
 }
 #endif

@@ -34,8 +34,8 @@ struct SearchRowView: View {
 
   var body: some View {
     HStack(spacing: 0) {
-      Button { actions.open(row) } label: { content }
-        .buttonStyle(SearchRowPressStyle(highlighted: highlighted))
+      Button { actions.open(row) } label: { content.containerShape(.rect(cornerRadius: RowMetrics.corner)) }
+        .buttonStyle(ArdiaPressStyle(.row, highlighted: highlighted))
         .contextMenu { menu }
         .accessibilityHint(hint)
       if case .currentPage(let url, _) = row.kind {
@@ -45,7 +45,7 @@ struct SearchRowView: View {
           .foregroundStyle(.secondary)
           .frame(width: HitTarget.minimum, height: HitTarget.minimum)
           .contentShape(.rect)
-          .buttonStyle(.ardiaIcon)
+          .buttonStyle(.plain)
       }
     }
   }
@@ -153,19 +153,5 @@ struct SearchRowView: View {
     case .paste, .browseForMe:
       EmptyView()
     }
-  }
-}
-
-struct SearchRowPressStyle: ButtonStyle {
-  let highlighted: Bool
-  @Environment(\.colorScheme) private var scheme
-
-  func makeBody(configuration: Configuration) -> some View {
-    configuration.label
-      .background {
-        RoundedRectangle(cornerRadius: RowMetrics.corner, style: .continuous)
-          .fill(scheme == .dark ? Color.white.opacity(0.1) : Color.black.opacity(0.06))
-          .opacity(configuration.isPressed || highlighted ? 1 : 0)
-      }
   }
 }

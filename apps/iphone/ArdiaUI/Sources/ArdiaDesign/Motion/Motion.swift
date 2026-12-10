@@ -13,18 +13,27 @@ nonisolated public struct SpringToken: Hashable, Sendable {
 
   public var animation: Animation { .spring(response: response, dampingFraction: damping) }
 
+  public func animation(reduceMotion: Bool) -> Animation {
+    reduceMotion ? Motion.fade : animation
+  }
+
   public func animation(initialVelocity: Double) -> Animation {
     .interpolatingSpring(spring, initialVelocity: initialVelocity)
   }
 
-  public var stiffness: Double {
-    let omega = 2 * Double.pi / response
-    return omega * omega
+  public func animation(velocity: Double, over distance: Double) -> Animation {
+    animation(initialVelocity: Motion.relativeVelocity(velocity, over: distance))
   }
 
-  public var dampingCoefficient: Double { 2 * damping * stiffness.squareRoot() }
+  public var angularFrequency: Double { 2 * Double.pi / max(response, 0.001) }
 
-  public var bounce: Double? { damping <= 1 ? 1 - damping : nil }
+  public func landingVelocity(_ velocity: Double, from: Double, to target: Double) -> Double {
+    guard velocity.isFinite else { return 0 }
+    let distance = target - from
+    guard damping >= 1, abs(distance) > 0, velocity * distance > 0 else { return velocity }
+    let limit = angularFrequency * abs(distance)
+    return min(max(velocity, -limit), limit)
+  }
 }
 
 nonisolated public struct CurveToken: Hashable, Sendable {
@@ -43,47 +52,26 @@ nonisolated public struct CurveToken: Hashable, Sendable {
   }
 
   public var animation: Animation { .timingCurve(x1, y1, x2, y2, duration: duration) }
-
-  public func with(duration: Double) -> CurveToken { CurveToken(x1, y1, x2, y2, duration: duration) }
 }
 
 nonisolated public enum Motion {
-  public static let settle = SpringToken(response: 0.26, damping: 1)
-  public static let cardMove = SpringToken(response: 0.28, damping: 1)
-  public static let deckEnter = SpringToken(response: 0.32, damping: 0.88)
-  public static let pullLand = SpringToken(response: 0.28, damping: 0.92)
-  public static let pullFollow = SpringToken(response: 0.12, damping: 1)
-  public static let cardFlyAway = SpringToken(response: 0.32, damping: 1)
-  public static let gridReflow = SpringToken(response: 0.22, damping: 1)
-  public static let crossfade = SpringToken(response: 0.18, damping: 1)
-  public static let sheetIn = SpringToken(response: 0.39, damping: 1)
-  public static let sheetOut = SpringToken(response: 0.32, damping: 1)
-  public static let toast = SpringToken(response: 0.3, damping: 1)
+  public static let handoff = SpringToken(response: 0.3, damping: 1)
+  public static let layout = SpringToken(response: 0.26, damping: 1)
+  public static let snap = SpringToken(response: 0.2, damping: 1)
+  public static let press = SpringToken(response: 0.1, damping: 1)
+  public static let pressRelease = SpringToken(response: 0.24, damping: 1)
 
-  public static let glassMaterializeDuration = 0.3
-  public static let glassMaterialize = Animation.spring(duration: glassMaterializeDuration, bounce: 0)
-  public static let glassFade = Animation.linear(duration: 0.15)
-  public static let surfaceFade = Animation.easeOut(duration: 0.15)
-  public static let barCollapseReduced = CurveToken(0, 0, 0.58, 1, duration: 0.2)
+  public static let pressMinimumHold: Duration = .milliseconds(90)
+  public static let pressSlop: CGFloat = 10
+
+  public static let fadeDuration = 0.15
+  public static let fade = Animation.easeOut(duration: fadeDuration)
   public static let depart = CurveToken(0.2, 0, 0, 1, duration: 0.2)
-  public static let startContentHide = CurveToken(0.2, 0, 0, 1, duration: 0.36)
-
-  public static let reducedFade = Animation.easeOut(duration: 0.15)
-  public static let reducedLongFade = Animation.easeOut(duration: 0.2)
-
-  public static func animation(_ token: SpringToken, reduceMotion: Bool) -> Animation {
-    reduceMotion ? reducedFade : token.animation
-  }
+  public static let contentHide = CurveToken(0.2, 0, 0, 1, duration: 0.36)
+  public static let glassMaterialize = Animation.spring(duration: 0.3, bounce: 0)
 
   public static func relativeVelocity(_ velocity: Double, over distance: Double) -> Double {
     guard distance.isFinite, velocity.isFinite, abs(distance) > 0.001 else { return 0 }
     return min(max(velocity / distance, -30), 30)
   }
-}
-
-nonisolated public enum PressTiming {
-  public static let down = CurveToken(0.23, 1, 0.32, 1, duration: 0.09)
-  public static let up = CurveToken(0.23, 1, 0.32, 1, duration: 0.14)
-  public static let minimumHold: Duration = .milliseconds(90)
-  public static let cancelDrift: CGFloat = 10
 }

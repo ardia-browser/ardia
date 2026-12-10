@@ -40,7 +40,7 @@ struct SearchPinsRow: View {
     switch pin.kind {
     case .link(let url):
       Button { open(url) } label: { face(pin) }
-        .buttonStyle(.ardiaIcon)
+        .buttonStyle(.plain)
         .contextMenu {
           Button("Open", systemImage: "arrow.up.forward") { open(url) }
           Button("Copy Link", systemImage: "link") { copyLink(url) }
@@ -55,7 +55,7 @@ struct SearchPinsRow: View {
       } label: {
         face(pin)
       }
-      .buttonStyle(.ardiaIcon)
+      .buttonStyle(.plain)
       .accessibilityLabel(pin.title)
       .accessibilityHint("Shows the tabs in this folder.")
     }

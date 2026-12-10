@@ -141,7 +141,7 @@ struct DeckMoreMenu: View {
     Binding(
       get: { deck.layout },
       set: { mode in
-        withAnimation(Motion.animation(Motion.settle, reduceMotion: reduceMotion)) { deck.layout = mode }
+        withAnimation(Motion.layout.animation(reduceMotion: reduceMotion)) { deck.layout = mode }
       }
     )
   }

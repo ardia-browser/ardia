@@ -4260,6 +4260,11 @@ impl Window {
     }
 
     #[allow(missing_docs)]
+    pub fn set_traffic_lights_opacity(&self, opacity: f32) {
+        self.platform_window.set_traffic_lights_opacity(opacity);
+    }
+
+    #[allow(missing_docs)]
     pub fn set_deep_color(&self, deep_color: bool) {
         self.platform_window.set_deep_color(deep_color);
     }

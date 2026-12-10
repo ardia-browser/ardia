@@ -7,6 +7,90 @@ pub const ARC_FIELD_ROW: f32 = 34.0;
 pub const ARC_FIELD_GAP: f32 = 6.0;
 pub const PEEK_OVERRUN: f32 = 12.0;
 pub const RESIZE_HANDLE: f32 = 8.0;
+pub const PARKED_LIGHTS_Y: f32 = 10.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LightsPlace {
+    pub center: [f32; 2],
+    pub opacity: f32,
+}
+
+pub fn parked_lights(width: f32) -> [f32; 2] {
+    [
+        (width / 2.0 - lights::SPACING).max(lights::X),
+        PARKED_LIGHTS_Y,
+    ]
+}
+
+const BADGE_LEAD: f32 = 10.0;
+const BADGE_TRAIL: f32 = 2.0 * lights::SPACING + BADGE_LEAD;
+
+fn hold_on_window(x: f32, width: f32) -> f32 {
+    x.clamp(BADGE_LEAD, (width - BADGE_TRAIL).max(BADGE_LEAD))
+}
+
+fn smoothstep(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LightsMove {
+    Together,
+    FadeThenGlide,
+    GlideThenFade,
+}
+
+pub fn blend_lights(
+    from: LightsPlace,
+    to: LightsPlace,
+    progress: f32,
+    how: LightsMove,
+) -> LightsPlace {
+    let (fade, glide) = match how {
+        LightsMove::Together => (progress, progress),
+        LightsMove::FadeThenGlide => (progress * 2.0, progress * 2.0 - 1.0),
+        LightsMove::GlideThenFade => (progress * 2.0 - 1.0, progress * 2.0),
+    };
+    let (fade, glide) = (smoothstep(fade), smoothstep(glide));
+    LightsPlace {
+        center: [
+            from.center[0] + (to.center[0] - from.center[0]) * glide,
+            from.center[1] + (to.center[1] - from.center[1]) * glide,
+        ],
+        opacity: from.opacity + (to.opacity - from.opacity) * fade,
+    }
+}
+
+impl ChromeLayout {
+    pub fn docked_lights_place(&self) -> LightsPlace {
+        self.docked_lights
+            .map_or(self.lights_place, |center| LightsPlace {
+                center,
+                opacity: 1.0,
+            })
+    }
+}
+
+fn place_lights(spot: Option<[f32; 2]>, shown: f32, width: f32) -> LightsPlace {
+    let park = parked_lights(width);
+    let Some(spot) = spot else {
+        return LightsPlace {
+            center: park,
+            opacity: 0.0,
+        };
+    };
+    let shown = shown.clamp(0.0, 1.0);
+    let held = [hold_on_window(spot[0], width), spot[1]];
+    let stay = smoothstep(shown * 2.0);
+    LightsPlace {
+        center: [
+            park[0] + (held[0] - park[0]) * stay,
+            park[1] + (held[1] - park[1]) * stay,
+        ],
+        opacity: smoothstep(shown * 2.0 - 1.0),
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rect {
@@ -75,6 +159,8 @@ pub struct ChromeLayout {
     pub page_full_screen: bool,
     pub strip: Option<Rect>,
     pub lights: Option<[f32; 2]>,
+    pub lights_place: LightsPlace,
+    pub(crate) docked_lights: Option<[f32; 2]>,
     pub controls: Option<[f32; 2]>,
     pub caption_corner: Option<[f32; 2]>,
     pub peek: Option<Rect>,
@@ -317,6 +403,8 @@ pub fn chrome_layout(input: LayoutInput) -> ChromeLayout {
     out.strip = None;
     out.sidebar = None;
     out.lights = None;
+    out.lights_place = place_lights(None, 0.0, out.width);
+    out.docked_lights = None;
     out.controls = None;
     out.caption_corner = None;
     out
@@ -381,6 +469,8 @@ fn docked_layout(input: LayoutInput) -> ChromeLayout {
             lights: strip
                 .filter(|_| !input.full_screen)
                 .map(|_| lights::TOP_STRIP_CENTER),
+            docked_lights: None,
+            lights_place: place_lights(strip.map(|_| lights::TOP_STRIP_CENTER), 1.0, width),
             controls: strip.map(|_| lights::TOP_STRIP_CENTER),
             caption_corner: wants_corner(
                 if strip.is_some() {
@@ -431,6 +521,7 @@ fn docked_layout(input: LayoutInput) -> ChromeLayout {
         lights::center(inset, input.compact)
     };
     let mut light_spot = sidebar_rect.map(|rect| [rect.x + lights_center[0], lights_center[1]]);
+    let mut lights_shown = dock;
     let peek_rect = (dock < 1.0 && peek > 0.0).then(|| {
         let rest = resting_peek(frame, width, height, sidebar_width, input.trailing);
         let shift = (1.0 - peek) * (sidebar_width + PEEK_OVERRUN);
@@ -447,6 +538,7 @@ fn docked_layout(input: LayoutInput) -> ChromeLayout {
         && light_spot.is_none()
     {
         light_spot = Some([rect.x + lights_center[0], rect.y + lights_center[1]]);
+        lights_shown = peek;
     }
     let resize = sidebar_rect
         .filter(|_| dock >= 1.0)
@@ -496,6 +588,15 @@ fn docked_layout(input: LayoutInput) -> ChromeLayout {
         page_full_screen: false,
         strip: None,
         lights: visible_lights,
+        lights_place: place_lights(light_spot, lights_shown, width),
+        docked_lights: Some([
+            if input.trailing {
+                width - sidebar_width
+            } else {
+                0.0
+            } + lights_center[0],
+            lights_center[1],
+        ]),
         controls: on_screen_spot,
         caption_corner: wants_corner(
             match on_screen_spot {
@@ -886,6 +987,196 @@ mod tests {
         hidden.peek = 0.0001;
         let tucked = chrome_layout(hidden);
         assert!(tucked.peek.expect("a peek").right() < 0.0);
+    }
+
+    #[test]
+    fn hidden_lights_park_on_the_top_edge_so_the_sharing_badge_stays_on_the_window() {
+        let parked = LightsPlace {
+            center: [1512.0 / 2.0 - lights::SPACING, PARKED_LIGHTS_Y],
+            opacity: 0.0,
+        };
+        for layout in [EffectiveLayout::Sidebar, EffectiveLayout::ArcSidebar] {
+            for trailing in [false, true] {
+                let mut hidden = input(layout, 9.0);
+                hidden.trailing = trailing;
+                hidden.dock = 0.0;
+                assert_eq!(chrome_layout(hidden).lights_place, parked);
+                hidden.dock = 1.0;
+                let docked = chrome_layout(hidden);
+                assert_eq!(
+                    Some((docked.lights_place.center, docked.lights_place.opacity)),
+                    docked.lights.map(|spot| (spot, 1.0)),
+                    "docked lights show where they always did"
+                );
+            }
+        }
+        let pill_top = PARKED_LIGHTS_Y - BADGE_LEAD;
+        let pill_bottom = PARKED_LIGHTS_Y + BADGE_LEAD;
+        assert!(pill_top >= 0.0);
+        for inset in [0.0, 6.0, 9.0, 18.0] {
+            for compact in [false, true] {
+                let mut hidden = input(EffectiveLayout::Sidebar, inset);
+                hidden.compact = compact;
+                hidden.dock = 0.0;
+                let page_top = chrome_layout(hidden).page().y;
+                assert!(pill_bottom <= page_top, "{inset} {compact}: {page_top}");
+            }
+        }
+        let mut bare = input(EffectiveLayout::Sidebar, 9.0);
+        bare.has_sidebar = false;
+        assert_eq!(chrome_layout(bare).lights_place, parked);
+        let mut page = input(EffectiveLayout::Sidebar, 9.0);
+        page.page_full_screen = true;
+        assert_eq!(chrome_layout(page).lights_place, parked);
+        let mut full = input(EffectiveLayout::Sidebar, 9.0);
+        full.full_screen = true;
+        full.dock = 0.0;
+        assert_eq!(
+            chrome_layout(full).lights_place,
+            parked,
+            "full screen keeps placing them, ready for the exit"
+        );
+        let mut strip = input(EffectiveLayout::TopStrip, 9.0);
+        strip.full_screen = false;
+        assert_eq!(
+            chrome_layout(strip).lights_place,
+            LightsPlace {
+                center: lights::TOP_STRIP_CENTER,
+                opacity: 1.0
+            }
+        );
+        assert_eq!(
+            parked_lights(40.0)[0],
+            lights::X,
+            "a tiny window keeps them on it"
+        );
+    }
+
+    #[test]
+    fn the_lights_fade_inside_the_window_then_glide_to_their_parked_spot() {
+        for trailing in [false, true] {
+            for (dock, peek) in [(true, false), (false, true)] {
+                let mut slide = input(EffectiveLayout::Sidebar, 9.0);
+                slide.trailing = trailing;
+                let mut last: Option<LightsPlace> = None;
+                for step in 0..=200 {
+                    let t = 1.0 - step as f32 / 200.0;
+                    slide.dock = if dock { t } else { 0.0 };
+                    slide.peek = if peek { t } else { 0.0 };
+                    let place = chrome_layout(slide).lights_place;
+                    let [x, y] = place.center;
+                    assert!(x >= BADGE_LEAD && x + BADGE_TRAIL <= 1512.0);
+                    assert!(y >= PARKED_LIGHTS_Y);
+                    if place.opacity > 0.0 {
+                        let laid = chrome_layout(slide);
+                        let edge = laid.sidebar.or(laid.peek).expect("a sliding panel").x;
+                        let held = hold_on_window(edge + lights::X, 1512.0);
+                        assert!(
+                            (x - held).abs() < 1e-3,
+                            "visible lights stay with the sidebar"
+                        );
+                    }
+                    if let Some(last) = last {
+                        assert!(place.opacity <= last.opacity, "{trailing} {dock} {t}");
+                        let moved = (x - last.center[0]).hypot(y - last.center[1]);
+                        assert!(moved < 20.0, "a smooth glide, not a jump: {moved} at {t}");
+                    }
+                    last = Some(place);
+                }
+                let parked = last.expect("ran");
+                assert_eq!(parked.opacity, 0.0);
+                assert_eq!(parked.center, parked_lights(1512.0));
+            }
+        }
+    }
+
+    #[test]
+    fn docking_from_a_peek_carries_the_lights_from_the_peek_corner_to_the_docked_one() {
+        for trailing in [false, true] {
+            let mut peeking = input(EffectiveLayout::Sidebar, 9.0);
+            peeking.trailing = trailing;
+            peeking.dock = 0.0;
+            peeking.peek = 1.0;
+            let from = chrome_layout(peeking).lights_place;
+            assert_eq!(from.opacity, 1.0);
+            let mut docking = peeking;
+            docking.peek = 0.0;
+            let mut last = from;
+            for step in 0..=100 {
+                docking.dock = step as f32 / 100.0;
+                let laid = chrome_layout(docking);
+                let place = blend_lights(
+                    from,
+                    laid.docked_lights_place(),
+                    docking.dock,
+                    LightsMove::Together,
+                );
+                assert_eq!(place.opacity, 1.0, "no pop while docking from a peek");
+                let moved =
+                    (place.center[0] - last.center[0]).hypot(place.center[1] - last.center[1]);
+                assert!(moved < 2.0, "{trailing}: {moved} at {}", docking.dock);
+                last = place;
+            }
+            docking.dock = 1.0;
+            assert_eq!(
+                Some(last.center),
+                chrome_layout(docking).lights,
+                "ends where docked lights sit"
+            );
+        }
+    }
+
+    #[test]
+    fn interrupted_handoffs_never_move_visible_lights_across_the_window() {
+        let mut peeking = input(EffectiveLayout::Sidebar, 9.0);
+        peeking.dock = 0.0;
+        peeking.peek = 1.0;
+        let peek_place = chrome_layout(peeking).lights_place;
+        let mut docking = peeking;
+        docking.peek = 0.0;
+        docking.dock = 0.3;
+        let from = blend_lights(
+            peek_place,
+            chrome_layout(docking).docked_lights_place(),
+            0.3,
+            LightsMove::Together,
+        );
+        assert!(from.opacity > 0.5);
+        let mut hiding = docking;
+        let mut last = from;
+        for step in 0..=100 {
+            let progress = step as f32 / 100.0;
+            hiding.dock = 0.3 * (1.0 - progress);
+            let place = blend_lights(
+                from,
+                chrome_layout(hiding).lights_place,
+                progress,
+                LightsMove::FadeThenGlide,
+            );
+            if place.opacity > 0.01 {
+                let drift =
+                    (place.center[0] - from.center[0]).hypot(place.center[1] - from.center[1]);
+                assert!(drift < 1.0, "visible lights drifted {drift} at {progress}");
+            }
+            assert!(place.opacity <= last.opacity + 1e-6);
+            last = place;
+        }
+        assert_eq!(last, chrome_layout(hiding).lights_place);
+        let parked = last;
+        let mut showing = hiding;
+        for step in 0..=100 {
+            let progress = step as f32 / 100.0;
+            showing.dock = progress;
+            let to = chrome_layout(showing).docked_lights_place();
+            let place = blend_lights(parked, to, progress, LightsMove::GlideThenFade);
+            if place.opacity > 0.01 {
+                let off = (place.center[0] - to.center[0]).hypot(place.center[1] - to.center[1]);
+                assert!(
+                    off < 1.0,
+                    "lights showed {off} from their corner at {progress}"
+                );
+            }
+        }
     }
 
     #[test]

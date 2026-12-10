@@ -1,0 +1,146 @@
+#!/usr/bin/env bash
+
+ardia_ls_usage() {
+  cat <<'EOF'
+usage: scripts/lib/launchservices.sh forget <app or dir>... | sweep [--dry-run] | reclaim
+
+Keeps scratch Ardia.app copies out of macOS LaunchServices, so an https link or OAuth callback opens the installed
+/Applications/Ardia.app instead of a test copy a script unpacked, signed, mounted or launched.
+
+  forget <path>...   unregister every .app at or under each path (never one in /Applications), then re-register
+                     the installed app; call it from a script's EXIT trap before it deletes its scratch folder
+  sweep [--dry-run]  unregister every com.ardia.browser bundle LaunchServices knows under ~/ardia-scratch, /tmp,
+                     /private/tmp, the per-user temp folders or a target/ folder, then re-register the installed app;
+                     --dry-run only lists them
+  reclaim            re-register the installed app when it exists
+
+Source it to call ardia_ls_forget, ardia_ls_sweep and ardia_ls_reclaim from a script. Without lsregister (not macOS)
+every command does nothing. Overrides: ARDIA_LSREGISTER (the lsregister tool), ARDIA_INSTALLED_APP (default
+/Applications/Ardia.app), ARDIA_LS_HOME (default $HOME, for ~/ardia-scratch).
+EOF
+}
+
+ardia_ls_tool() {
+  printf '%s\n' "${ARDIA_LSREGISTER:-/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister}"
+}
+
+ardia_ls_installed() {
+  printf '%s\n' "${ARDIA_INSTALLED_APP:-/Applications/Ardia.app}"
+}
+
+ardia_ls_real() {
+  (cd -P "$1" 2>/dev/null && pwd) || printf '%s\n' "$1"
+}
+
+ardia_ls_protected() {
+  local real installed
+  real="$(ardia_ls_real "$1")"
+  installed="$(ardia_ls_real "$(ardia_ls_installed)")"
+  [ "$real" = "$installed" ] && return 0
+  case "$(printf '%s' "$real" | tr '[:upper:]' '[:lower:]')" in
+    /applications/*) return 0 ;;
+  esac
+  return 1
+}
+
+ardia_ls_bundles() {
+  local path="$1"
+  [ -d "$path" ] && [ ! -L "$path" ] || return 0
+  case "$path" in
+    *.app | *.app/) printf '%s\n' "${path%/}" ;;
+    *) find "$path" -type d -name '*.app' -prune -print 2>/dev/null || true ;;
+  esac
+}
+
+ardia_ls_reclaim() {
+  local tool installed
+  tool="$(ardia_ls_tool)"
+  installed="$(ardia_ls_installed)"
+  [ -x "$tool" ] && [ -d "$installed" ] || return 0
+  "$tool" -f "$installed" >/dev/null 2>&1 || true
+}
+
+ardia_ls_forget() {
+  local tool path app
+  tool="$(ardia_ls_tool)"
+  [ -x "$tool" ] || return 0
+  for path in "$@"; do
+    [ -n "$path" ] || continue
+    while IFS= read -r app; do
+      [ -n "$app" ] || continue
+      ardia_ls_protected "$app" && continue
+      "$tool" -u "$app" >/dev/null 2>&1 || true
+    done < <(ardia_ls_bundles "$path")
+  done
+  ardia_ls_reclaim
+}
+
+ardia_ls_scratch_path() {
+  local home="${ARDIA_LS_HOME:-$HOME}"
+  case "$1" in
+    "$home"/ardia-scratch/* | /tmp/* | /private/tmp/* | /var/folders/* | /private/var/folders/* | */target/*) return 0 ;;
+  esac
+  return 1
+}
+
+ardia_ls_registered_ardia() {
+  "$(ardia_ls_tool)" -dump 2>/dev/null | awk '
+    /^-----/ { path = ""; next }
+    /^path:/ { path = $0; sub(/^path:[ \t]*/, "", path); sub(/ \(0x[0-9a-fA-F]+\)$/, "", path); next }
+    /^identifier:/ {
+      id = $0; sub(/^identifier:[ \t]*/, "", id); sub(/[ \t]+$/, "", id)
+      if (id == "com.ardia.browser" && path != "" && path !~ /\/Contents\//) print path
+    }
+  ' | sort -u
+}
+
+ardia_ls_sweep() {
+  local dry=0 tool app found=0
+  case "${1:-}" in
+    "") ;;
+    --dry-run) dry=1 ;;
+    *) ardia_ls_usage >&2; return 2 ;;
+  esac
+  tool="$(ardia_ls_tool)"
+  if [ ! -x "$tool" ]; then
+    echo "no lsregister at $tool; nothing to sweep"
+    return 0
+  fi
+  while IFS= read -r app; do
+    [ -n "$app" ] || continue
+    ardia_ls_scratch_path "$app" || continue
+    ardia_ls_protected "$app" && continue
+    found=$((found + 1))
+    if [ ! -d "$app" ]; then
+      printf '%-17s %s\n' stale "$app"
+    elif [ "$dry" = 1 ]; then
+      printf '%-17s %s\n' would-unregister "$app"
+    elif "$tool" -u "$app" >/dev/null 2>&1; then
+      printf '%-17s %s\n' unregistered "$app"
+    else
+      printf '%-17s %s\n' failed "$app"
+    fi
+  done < <(ardia_ls_registered_ardia)
+  [ "$found" -gt 0 ] || echo "no scratch com.ardia.browser bundles registered"
+  if [ -d "$(ardia_ls_installed)" ]; then
+    if [ "$dry" = 1 ]; then
+      printf '%-17s %s\n' would-register "$(ardia_ls_installed)"
+    else
+      ardia_ls_reclaim
+      printf '%-17s %s\n' registered "$(ardia_ls_installed)"
+    fi
+  fi
+}
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  set -euo pipefail
+  command="${1:-}"
+  [ $# -eq 0 ] || shift
+  case "$command" in
+    forget) ardia_ls_forget "$@" ;;
+    sweep) ardia_ls_sweep "$@" ;;
+    reclaim) ardia_ls_reclaim ;;
+    -h | --help) ardia_ls_usage ;;
+    *) ardia_ls_usage >&2; exit 2 ;;
+  esac
+fi

@@ -10,6 +10,8 @@ import { prepareApp } from "../lib/app-copy.mjs";
 import { launch } from "../lib/instance.mjs";
 import { CLAIM_FILE, checkAppPath, checkDataDir, claimScratch, frontPid, MAX_DATA_DIR_BYTES, P_TRANSLATED, parseArgs, processArch, sliceArchs } from "./macos-check.mjs";
 
+process.env.ARDIA_LSREGISTER = "/nonexistent/ardia-test-lsregister";
+
 const here = dirname(fileURLToPath(import.meta.url));
 const scratch = mkdtempSync(join(tmpdir(), "test-lab-test-"));
 test.after(() => rmSync(scratch, { recursive: true, force: true }));

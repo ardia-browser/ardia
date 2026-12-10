@@ -4,6 +4,7 @@ set -euo pipefail
 usage="usage: [ARDIA_ARCH=arm64|x86_64] scripts/release/launch-check.sh <exported Ardia.app>  (an x86_64 app on an Apple Silicon Mac runs under Rosetta 2; without Rosetta the check is skipped once the executable is shown to have the x86_64 slice)"
 app="${1:?$usage}"
 . "$(dirname "$0")/lib.sh"
+. "$root/scripts/lib/launchservices.sh"
 arch="$(mac_arch)" || exit 1
 
 echo "==> Launch check"
@@ -27,6 +28,7 @@ import { pathToFileURL } from "node:url";
 const { attach } = await import(pathToFileURL(process.argv[1]).href);
 try { await attach(process.argv[2]).quit({ graceful: false }); } catch {}
 ' "$root/scripts/lib/instance.mjs" "$check_data" >/dev/null 2>&1 || true
+  ardia_ls_forget "$app"
   rm -rf "$check_data"
 }
 trap cleanup EXIT

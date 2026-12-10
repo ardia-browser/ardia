@@ -1,5 +1,7 @@
 #!/bin/bash
-lsr=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+. "$(cd "$(dirname "$0")/../lib" && pwd)/launchservices.sh"
+lsr="$(ardia_ls_tool)"
+[ -x "$lsr" ] || exit 0
 "$lsr" -dump 2>/dev/null | sed -n 's/^path: *\(.*\/Ardia[^/]*\.app\) (0x.*/\1/p' | grep -v '/Contents/' | sort -u |
   while IFS= read -r app; do
     case "$app" in
@@ -7,3 +9,4 @@ lsr=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.
       *) "$lsr" -u "$app" 2>/dev/null ;;
     esac
   done
+ardia_ls_reclaim

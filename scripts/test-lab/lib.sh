@@ -3,6 +3,7 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH" COPYFILE_DISABLE=1
 
 test_lab_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 repo_root="$(cd "$test_lab_dir/../.." && pwd -P)"
+. "$repo_root/scripts/lib/launchservices.sh"
 lab_root="${ARDIA_LAB_ROOT:-$HOME/test-lab}"
 lab_remote_root="${ARDIA_LAB_REMOTE_ROOT:-test-lab}"
 linux_vm="${ARDIA_LAB_LINUX_VM:-ardia-linux-test}"

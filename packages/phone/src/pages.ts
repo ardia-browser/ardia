@@ -115,6 +115,8 @@ type PagesNative = {
   siteOpensLinksInApps?(host: string): Promise<boolean | null>;
   appLinksDefault?(): Promise<boolean>;
   setAppLinksDefault?(opens: boolean): Promise<void>;
+  canOpenInApp?(url: string): Promise<boolean>;
+  openInApp?(url: string): Promise<boolean>;
   clearWebsiteData(kinds: WebsiteDataKind[]): Promise<void>;
   clearWebsiteDataSince?(kinds: WebsiteDataKind[], since: number): Promise<void>;
   setInspectable(inspectable: boolean): Promise<void>;
@@ -244,6 +246,8 @@ export const pages = {
   setAppLinksDefault: async (opens: boolean): Promise<void> => {
     await native().setAppLinksDefault?.(opens);
   },
+  canOpenInApp: (url: string): Promise<boolean> => native().canOpenInApp?.(url) ?? Promise.resolve(false),
+  openInApp: (url: string): Promise<boolean> => native().openInApp?.(url) ?? Promise.resolve(false),
   clearWebsiteData: (kinds: WebsiteDataKind[], since?: number | null): Promise<void> => {
     const bounded = native().clearWebsiteDataSince;
     return since != null && bounded ? bounded(kinds, since) : native().clearWebsiteData(kinds);

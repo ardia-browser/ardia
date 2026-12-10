@@ -17,6 +17,7 @@ import {
   menuForward,
   menuReload,
   menuStop,
+  openCurrentInApp,
   openInDefaultBrowser,
   openSiteSettings,
   pinCurrentToMac,
@@ -105,8 +106,9 @@ export function PageMenuWords({ tabId, model, onTranslate, systemSheet = false, 
   const prints = canPrintPages() && !shareOffersPrint();
   const addsToHomeScreen = model.isWebPage && !isPrivate && canAddPagesToHomeScreen();
   const siteSettings = model.isWebPage;
+  const openInApp = model.pageRows && model.offersOpenInApp;
   const defaultBrowser = model.pageRows && model.offersDefaultBrowser;
-  const lastGroup = defaultBrowser ? "defaultBrowser" : translates || prints || addsToHomeScreen || siteSettings ? "page" : "actions";
+  const lastGroup = openInApp || defaultBrowser ? "external" : translates || prints || addsToHomeScreen || siteSettings ? "page" : "actions";
   const lastBottom = (group: typeof lastGroup) => (group === lastGroup ? edges?.bottom : undefined);
   return (
     <MenuScroll scrollRef={scrollRef} showing={showing} testID="pageMenuWords" style={styles.scroll} contentContainerStyle={[styles.column, large ? styles.largeBottom : null]} bounces={false} onContentSizeChange={onContentHeight ? (width, height) => (width > pageMenuCards.padding * 2 + 1 ? onContentHeight(height) : undefined) : undefined}>
@@ -134,9 +136,10 @@ export function PageMenuWords({ tabId, model, onTranslate, systemSheet = false, 
         {addsToHomeScreen ? <Row icon="addToHomeScreen" title="Add to Home screen" enabled={model.addToHomeScreen} onPress={addCurrentToHomeScreen} /> : null}
         {siteSettings ? <Row icon="gearshape" title="Site Settings" enabled onPress={openSiteSettings} /> : null}
       </Group>
-      {defaultBrowser ? (
-        <Group bottomRadius={lastBottom("defaultBrowser")}>
-          <Row icon="arrowUpForwardAppFill" title="Open in Default Browser" enabled onPress={openInDefaultBrowser} />
+      {openInApp || defaultBrowser ? (
+        <Group bottomRadius={lastBottom("external")}>
+          {openInApp ? <Row icon="arrowUpForwardAppFill" title="Open in App" enabled onPress={openCurrentInApp} /> : null}
+          {defaultBrowser ? <Row icon="arrowUpForwardAppFill" title="Open in Default Browser" enabled onPress={openInDefaultBrowser} /> : null}
         </Group>
       ) : null}
     </MenuScroll>

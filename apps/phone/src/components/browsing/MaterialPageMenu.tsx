@@ -19,6 +19,7 @@ import {
   menuForward,
   menuReload,
   menuStop,
+  openCurrentInApp,
   openInDefaultBrowser,
   openSiteSettings,
   pinCurrentToMac,
@@ -140,9 +141,10 @@ export function MaterialPageMenuItems({ tabId, model, onTranslate, onFind = show
           ) : null}
           {model.isWebPage ? <ListRow icon="gearshape" title="Site Settings" enabled onPress={openSiteSettings} /> : null}
         </Group>
-        {model.pageRows && model.offersDefaultBrowser ? (
+        {model.pageRows && (model.offersOpenInApp || model.offersDefaultBrowser) ? (
           <Group>
-            <ListRow icon="safariFill" title="Open in Default Browser" enabled onPress={openInDefaultBrowser} />
+            {model.offersOpenInApp ? <ListRow icon="arrowUpForwardAppFill" title="Open in App" enabled onPress={openCurrentInApp} /> : null}
+            {model.offersDefaultBrowser ? <ListRow icon="safariFill" title="Open in Default Browser" enabled onPress={openInDefaultBrowser} /> : null}
           </Group>
         ) : null}
       </Groups>

@@ -180,32 +180,33 @@ internal object ExternalLauncher {
         .addCategory(Intent.CATEGORY_BROWSABLE)
         .addFlags(Intent.FLAG_ACTIVITY_REQUIRE_NON_BROWSER)
 
-    fun firstNonBrowserPackage(targetPackages: Iterable<String>, browserPackages: Set<String>, ownPackage: String): String? =
-        targetPackages.firstOrNull { it.isNotEmpty() && it != ownPackage && it !in browserPackages }
+    fun nonBrowserPackages(targetPackages: Iterable<String>, browserPackages: Set<String>, ownPackage: String): List<String> =
+        targetPackages.filter { it.isNotEmpty() && it != ownPackage && it !in browserPackages }.distinct()
 
-    fun canOpenInApp(context: Context, url: String): Boolean = nonBrowserPackage(context, url) != null
+    fun canOpenInApp(context: Context, url: String): Boolean = nonBrowserPackages(context, url).isNotEmpty()
 
     fun openInApp(context: Context, activity: Activity?, url: String): Boolean {
         if (!BrowserUrl.isWeb(url)) return false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && start(context, activity, appLinkIntent(url))) return true
-        val target = nonBrowserPackage(context, url) ?: return false
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-            .addCategory(Intent.CATEGORY_BROWSABLE)
-            .setPackage(target)
-        return start(context, activity, intent)
+        return nonBrowserPackages(context, url).any { target ->
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                .addCategory(Intent.CATEGORY_BROWSABLE)
+                .setPackage(target)
+            start(context, activity, intent)
+        }
     }
 
-    private fun nonBrowserPackage(context: Context, url: String): String? {
-        val scheme = BrowserUrl.scheme(url)?.takeIf { it == "http" || it == "https" } ?: return null
+    private fun nonBrowserPackages(context: Context, url: String): List<String> {
+        val scheme = BrowserUrl.scheme(url)?.takeIf { it == "http" || it == "https" } ?: return emptyList()
         val pm = context.packageManager
         val targets = queryActivities(pm, discoveryIntent(url))
             .filter { it.activityInfo?.exported == true }
             .mapNotNull { it.activityInfo?.packageName }
-        if (targets.isEmpty()) return null
+        if (targets.isEmpty()) return emptyList()
         val browsers = queryActivities(pm, discoveryIntent("$scheme://example.invalid/"))
             .filter { it.activityInfo?.exported == true }
             .mapNotNullTo(HashSet()) { it.activityInfo?.packageName }
-        return firstNonBrowserPackage(targets, browsers, context.packageName)
+        return nonBrowserPackages(targets, browsers, context.packageName)
     }
 
     private fun discoveryIntent(url: String): Intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))

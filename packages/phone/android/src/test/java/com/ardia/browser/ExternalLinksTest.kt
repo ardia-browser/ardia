@@ -78,23 +78,24 @@ class ExternalLinksTest {
     }
 
     @Test
-    fun firstNonBrowserPackageSkipsBrowsersAndArdia() {
+    fun nonBrowserPackagesSkipsBrowsersAndArdiaInOrder() {
         val browsers = setOf("com.android.chrome", "org.mozilla.firefox")
         assertEquals(
-            "com.google.android.youtube",
-            ExternalLauncher.firstNonBrowserPackage(
-                listOf("com.android.chrome", "com.ardia.browser", "com.google.android.youtube"),
+            listOf("com.google.android.youtube", "org.schabi.newpipe"),
+            ExternalLauncher.nonBrowserPackages(
+                listOf("com.android.chrome", "com.ardia.browser", "com.google.android.youtube", "com.google.android.youtube", "org.schabi.newpipe"),
                 browsers,
                 "com.ardia.browser",
             ),
         )
-        assertNull(
-            ExternalLauncher.firstNonBrowserPackage(
+        assertEquals(
+            emptyList<String>(),
+            ExternalLauncher.nonBrowserPackages(
                 listOf("com.android.chrome", "com.ardia.browser", "org.mozilla.firefox"),
                 browsers,
                 "com.ardia.browser",
             ),
         )
-        assertNull(ExternalLauncher.firstNonBrowserPackage(listOf(""), browsers, "com.ardia.browser"))
+        assertEquals(emptyList<String>(), ExternalLauncher.nonBrowserPackages(listOf(""), browsers, "com.ardia.browser"))
     }
 }

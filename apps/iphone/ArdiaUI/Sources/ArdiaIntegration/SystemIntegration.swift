@@ -26,7 +26,7 @@ public final class SystemIntegration {
     indexed = tabsIndexed
     router = IntentRouter(model: model, signer: signer)
     spotlight = indexesSpotlight
-      ? SpotlightTabIndexer(tabs: { [weak model] in model.map { IntentRouter.intentTabs($0.tabs) } ?? [] }, indexed: tabsIndexed)
+      ? SpotlightTabIndexer(tabs: Self.tabFeed(model), indexed: tabsIndexed)
       : nil
   }
 
@@ -41,12 +41,14 @@ public final class SystemIntegration {
     current = integration
     let router = integration.router
     let icons = integration.icons
-    SystemLinkCenter.shared.install(handler: router.route) { [weak model] in
-      model.map { IntentRouter.intentTabs($0.tabs) } ?? []
-    }
+    SystemLinkCenter.shared.install(handler: router.route, tabs: tabFeed(model))
     SystemLinkCenter.shared.installIcons { icons.icon(for: $0) }
     integration.donateTabSwitches()
     return integration
+  }
+
+  static func tabFeed(_ model: AppModel) -> () -> [IntentTab] {
+    { [weak model] in model.map { IntentRouter.intentTabs($0.tabs) } ?? [] }
   }
 
   public func installBookmarks(children: @escaping BookmarkCatalog.Children) {

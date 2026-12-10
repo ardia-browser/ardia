@@ -1,6 +1,6 @@
 import AppIntents
 import ArdiaShell
-import ArdiaSystem
+@testable import ArdiaSystem
 import Foundation
 import Testing
 
@@ -92,6 +92,22 @@ struct IntentActionTests {
     #expect(model.tabs.tabs.map(\.id) == ["pub", "priv"])
     #expect(integration.closeTabs(ids: ["pub", "pub"]) == 1)
     #expect(model.tabs.tabs.map(\.id) == ["priv"])
+  }
+
+  @Test func siriSeesTabsInTheOrderTheyWereLastUsedNotOpened() async throws {
+    let tabs = [
+      CoreTab(id: "first", url: "https://first.example/", title: "First", isPrivate: false, lastActiveMs: 900),
+      CoreTab(id: "second", url: "https://second.example/", title: "Second", isPrivate: false, lastActiveMs: 200),
+      CoreTab(id: "hidden", url: "https://hidden.example/", title: "Hidden", isPrivate: true, lastActiveMs: 1_000),
+      CoreTab(id: "third", url: "https://third.example/", title: "Third", isPrivate: false, lastActiveMs: 500),
+    ]
+    let model = AppModel(core: PreviewCoreServices(tabs: tabs, selectedId: "first"))
+    let center = SystemLinkCenter()
+    center.install(handler: { _ in }, tabs: SystemIntegration.tabFeed(model))
+    let query = TabEntityQuery(center: center)
+    #expect(try await query.suggestedEntities().map(\.id) == ["first", "third", "second"])
+    #expect(try await query.entities(matching: "example").map(\.id) == ["first", "third", "second"])
+    #expect(try await query.entities(for: ["hidden", "second"]).map(\.id) == ["second"])
   }
 
   @Test func theVisibleTabIsOnlyAnnotatedForANormalPageOnScreen() throws {

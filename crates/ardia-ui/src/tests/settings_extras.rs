@@ -532,6 +532,37 @@ fn every_installed_plugin_row_carries_the_same_on_off_switch(cx: &mut TestAppCon
 }
 
 #[gpui::test]
+fn why_control_stopped_shows_on_the_command_line_plugin(cx: &mut TestAppContext) {
+    let host = MockUiHost::fresh();
+    host.stage(|staged| {
+        staged.program_control_note = Some("the engine sent a reply that couldn't be read".into());
+    });
+    host.set_official_plugins(Some(vec![installed_cli(None)]), None);
+    host.set_plugin_details(details());
+    let handle = settings(cx, host);
+    click(cx, handle.into(), "settings-pane:Plugins");
+    assert!(shown(cx, handle.into(), "official:cli"));
+    let notes = handle
+        .read_with(cx, |view, _| {
+            [
+                crate::settings::extras::control_note(view, "cli", true),
+                crate::settings::extras::control_note(view, "cli", false),
+                crate::settings::extras::control_note(view, "ai", true),
+            ]
+        })
+        .expect("open");
+    assert_eq!(
+        notes,
+        [
+            Some("the engine sent a reply that couldn't be read".to_owned()),
+            None,
+            None
+        ],
+        "the reason control stopped shows on the installed Command Line row and page only"
+    );
+}
+
+#[gpui::test]
 fn the_plugins_pane_has_no_second_access_switch_but_keeps_the_inspector(cx: &mut TestAppContext) {
     let (_, handle) = plugins_pane(cx);
     assert!(!shown(cx, handle.into(), "plugins-access"));

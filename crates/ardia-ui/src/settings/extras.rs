@@ -32,6 +32,7 @@ use crate::settings::subpages::{self, Detail};
 pub const COMMAND: &str = "settings:extras:";
 pub const SETUP_CODE_HINT: &str = "Paste the code from the demo on ardia.dev to bring over the layout, look and pinned apps you picked there.";
 pub const FULL_CONTROL_SUMMARY: &str = "Can fully control Ardia";
+pub const CONTROL_PLUGIN: &str = "cli";
 pub const NO_ACCESS_SYMBOL: &str = "checkmark.shield";
 pub const NO_ACCESS_LINE: &str = "No special access: it only keeps its own data";
 pub const UNSAVED: &str = "plugins.json couldn't be saved. Try again.";
@@ -477,10 +478,12 @@ fn official_row(view: &SettingsWindowView, plugin: &OfficialPlugin) -> AnyElemen
     let progress = view.host.official_install_progress(name.clone());
     let shown = official_view(plugin, programs.as_ref(), busy, failure, progress);
     let full_control = detail.as_ref().is_some_and(|d| d.full_control);
+    let control_note = control_note(view, &name, shown.installed);
     let line: Vec<String> = full_control
         .then(|| FULL_CONTROL_SUMMARY.to_owned())
         .into_iter()
         .chain(shown.status.clone().or_else(|| Some(plugin.blurb.clone())))
+        .chain(control_note)
         .filter(|text| !text.is_empty())
         .collect();
     let title = div()
@@ -574,6 +577,12 @@ fn official_row(view: &SettingsWindowView, plugin: &OfficialPlugin) -> AnyElemen
             |this, detail| this.child(plugin_toggle(view, detail)),
         );
     tagged(format!("official:{name}"), built.child(controls))
+}
+
+pub fn control_note(view: &SettingsWindowView, name: &str, installed: bool) -> Option<String> {
+    (installed && name == CONTROL_PLUGIN)
+        .then(|| view.host.program_control_note())
+        .flatten()
 }
 
 fn official_action(view: &SettingsWindowView, name: &str, action: &'static str) -> AnyElement {
@@ -880,9 +889,13 @@ pub fn plugin_page(view: &SettingsWindowView, name: &str) -> AnyElement {
     } else {
         "Off"
     };
-    let state_line: Vec<String> = [origin_text(&detail), Some(status_of(&detail, false))]
-        .into_iter()
-        .flatten()
+    let state_line: Vec<String> = [
+        origin_text(&detail),
+        Some(status_of(&detail, false)),
+        control_note(view, name, detail.official),
+    ]
+    .into_iter()
+    .flatten()
         .filter(|text| !text.is_empty())
         .collect();
     let mut state_row = row("plugin-state", &p).title(state_title);

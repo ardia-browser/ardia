@@ -306,6 +306,7 @@ pub struct Staged {
     pub ntp_extras: Option<ardia_state::ntp_extras::NtpExtras>,
     pub navigation: HashMap<TabId, Vec<crate::window::page_overlays::NavigationStep>>,
     pub program_control: Option<crate::window::page_overlays::ProgramControl>,
+    pub program_control_note: Option<String>,
     pub open_at_login: Option<crate::host::LoginItemState>,
     pub app_icons: Vec<crate::host::AppIconChoice>,
     pub app_icon_note: Option<&'static str>,
@@ -1294,6 +1295,10 @@ impl UiHost for MockUiHost {
 
     fn program_control(&self) -> crate::window::page_overlays::ProgramControl {
         self.staged().program_control.unwrap_or_default()
+    }
+
+    fn program_control_note(&self) -> Option<String> {
+        self.staged().program_control_note
     }
 
     fn stop_program_control(&self) {

@@ -36,7 +36,7 @@ let package = Package(
     .target(name: "ArdiaDesign", swiftSettings: strict),
     .target(name: "ArdiaShell", dependencies: ["ArdiaDesign"], swiftSettings: strict),
     .target(name: "ArdiaSystem", swiftSettings: strict),
-    .target(name: "ArdiaIntegration", dependencies: ["ArdiaShell", "ArdiaSystem"], swiftSettings: strict),
+    .target(name: "ArdiaIntegration", dependencies: ["ArdiaDesign", "ArdiaShell", "ArdiaSystem"], swiftSettings: strict),
   ]
     + features.map {
       .target(name: $0, dependencies: ["ArdiaDesign", "ArdiaShell"] + featureDependencies[$0, default: []], swiftSettings: strict)

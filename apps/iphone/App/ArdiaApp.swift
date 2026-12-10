@@ -10,6 +10,8 @@ import ArdiaSearch
 import ArdiaSettings
 import ArdiaShell
 import ArdiaStart
+import ArdiaSystem
+import ArdiaWeb
 import SwiftUI
 import UIKit
 
@@ -48,7 +50,14 @@ struct ArdiaApp: App {
     model.canSearchByVoice = { VoiceAvailability.isAvailable }
     live?.start()
     model.apply(launch)
-    SystemIntegration.install(model: model, signer: signer, indexesSpotlight: !launch.demo) { ArdiaShortcuts.refresh() }
+    let integration = SystemIntegration.install(model: model, signer: signer, indexesSpotlight: !launch.demo) { ArdiaShortcuts.refresh() }
+    if let library = live?.library {
+      integration.installBookmarks { parent in
+        try await library.bookmarks(parent: parent).map { BookmarkWalkNode(id: $0.id, title: $0.title, url: $0.url) }
+      }
+    }
+    integration.summarizePage = { id in await WebSession.shared.existingTab(id)?.summaryForIntent() ?? .notLoaded }
+    if BuildFlags.isTestBuild, arguments.contains(SpotlightProbe.argument) { SpotlightProbe.run() }
     systemScreen = BuildFlags.isTestBuild ? SystemIntegration.debugScreen(arguments: ProcessInfo.processInfo.arguments) : nil
     self.launch = launch
     self.live = live
@@ -71,6 +80,7 @@ struct ArdiaApp: App {
             .environment(\.settingsServices, live?.settings)
             .environment(\.onboardingSettings, live?.onboarding)
             .environment(\.pageMenuSource, live?.pageMenu)
+            .modifier(VisibleTabEntity(model: model))
         }
       }
       .preferredColorScheme(launch.scheme.map { $0 == .dark ? .dark : .light })

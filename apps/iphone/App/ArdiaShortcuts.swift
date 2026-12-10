@@ -1,4 +1,5 @@
 import AppIntents
+import ArdiaIntegration
 import ArdiaSystem
 
 nonisolated struct ArdiaShortcuts: AppShortcutsProvider {
@@ -13,8 +14,8 @@ nonisolated struct ArdiaShortcuts: AppShortcutsProvider {
       intent: SearchWithArdiaIntent(),
       phrases: [
         "Search with \(.applicationName)",
-        "Start a Search with \(.applicationName)",
         "Search the web with \(.applicationName)",
+        "Start a search in \(.applicationName)",
       ],
       shortTitle: "Search",
       systemImageName: "magnifyingglass"
@@ -22,38 +23,58 @@ nonisolated struct ArdiaShortcuts: AppShortcutsProvider {
     AppShortcut(
       intent: VoiceSearchIntent(),
       phrases: [
-        "Voice Search with \(.applicationName)",
-        "Start a Voice Search with \(.applicationName)",
+        "Voice search with \(.applicationName)",
+        "Search by voice in \(.applicationName)",
       ],
       shortTitle: "Voice Search",
-      systemImageName: "waveform.badge.magnifyingglass"
-    )
-    AppShortcut(
-      intent: OpenMacTabsIntent(),
-      phrases: [
-        "Show my synced tabs in \(.applicationName)",
-        "Open my synced tabs in \(.applicationName)",
-      ],
-      shortTitle: "Synced Tabs",
-      systemImageName: "laptopcomputer"
+      systemImageName: "mic"
     )
     AppShortcut(
       intent: OpenTabIntent(),
       phrases: [
         "Open \(\.$target) in \(.applicationName)",
         "Switch to \(\.$target) in \(.applicationName)",
+        "Go to my \(\.$target) tab in \(.applicationName)",
       ],
       shortTitle: "Open Tab",
       systemImageName: "square.on.square"
     )
     AppShortcut(
+      intent: SummarizePageIntent(),
+      phrases: [
+        "Summarize this page in \(.applicationName)",
+        "Summarize \(\.$target) in \(.applicationName)",
+        "What’s this page about in \(.applicationName)",
+      ],
+      shortTitle: "Summarize Page",
+      systemImageName: "text.line.magnify"
+    )
+    AppShortcut(
+      intent: OpenBookmarkIntent(),
+      phrases: [
+        "Open \(\.$target) bookmark in \(.applicationName)",
+        "Open my \(\.$target) bookmark in \(.applicationName)",
+      ],
+      shortTitle: "Open Bookmark",
+      systemImageName: "book"
+    )
+    AppShortcut(
       intent: NewIncognitoTabIntent(),
       phrases: [
-        "Open an Incognito tab in \(.applicationName)",
         "New Incognito tab in \(.applicationName)",
+        "Open an Incognito tab in \(.applicationName)",
       ],
       shortTitle: "Incognito Tab",
       systemImageName: "eyes"
+    )
+    AppShortcut(
+      intent: OpenMacTabsIntent(),
+      phrases: [
+        "Show my Mac tabs in \(.applicationName)",
+        "Open my Mac tabs in \(.applicationName)",
+      ],
+      shortTitle: "Mac Tabs",
+      systemImageName: "laptopcomputer"
     )
   }
 }

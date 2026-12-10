@@ -4477,12 +4477,7 @@ extern "C" fn window_did_resize(this: &AnyObject, _: Sel, _: *mut AnyObject) {
     let window_state = unsafe { get_window_state(this) };
     let mut lock = window_state.lock();
     layout_guard.record(Writer::Callback, lock.native_window());
-    if layout_guard.is_nested() {
-        drop(lock);
-        schedule_traffic_light_layout(&window_state);
-    } else {
-        lock.move_traffic_light();
-    }
+    lock.move_traffic_light();
 }
 
 extern "C" fn window_will_enter_fullscreen(this: &AnyObject, _: Sel, _: *mut AnyObject) {

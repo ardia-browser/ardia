@@ -59,10 +59,6 @@ impl CallbackGuard {
         Self { depth, nested }
     }
 
-    pub(super) fn is_nested(&self) -> bool {
-        self.nested
-    }
-
     pub(super) fn record(&self, writer: Writer, window: &NSWindow) {
         record_with_reentrant(writer, ptr::from_ref(window) as usize, self.nested);
     }
@@ -390,7 +386,7 @@ mod tests {
     use super::*;
 
     fn note_in_ledger_from(guard: &CallbackGuard, writer: Writer, window: usize) {
-        note_in_ledger(writer, window, guard.is_nested());
+        note_in_ledger(writer, window, guard.nested);
     }
 
     #[test]

@@ -153,8 +153,11 @@ struct SettingsHome: View {
 struct SyncCard: View {
   let line: StatusLine
 
+  @Environment(\.dynamicTypeSize) private var typeSize
+
   var body: some View {
-    HStack(spacing: 14) {
+    let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: Spacing.tight)) : AnyLayout(HStackLayout(spacing: 14))
+    layout {
       SettingsIconTile(systemImage: "macbook.and.iphone", tint: SettingsTint.blue, baseSide: 56)
       VStack(alignment: .leading, spacing: 2) {
         Text("Sync").font(.headline)

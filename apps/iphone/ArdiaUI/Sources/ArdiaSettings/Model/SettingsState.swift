@@ -219,7 +219,7 @@ nonisolated public enum SettingsCommand: Hashable, Sendable {
   case clearNeverSaved
   case exportTabs
   case openDefaultBrowserSettings
-  case setAppIcon(String?)
+  case setAppIcon(AppIcon)
   case openInNewTab(String)
   case setUpAgain
 }

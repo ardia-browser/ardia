@@ -11,11 +11,9 @@ nonisolated public struct StatusLine: Hashable, Sendable {
 }
 
 nonisolated public enum SettingsCopy {
-  public static let tabsStyleFooter = String(localized: "How your open tabs are laid out. Swipe up on the bottom bar to see them.")
-  public static let archiveFooter = String(localized: "Moves tabs you haven’t used in this long to the Archive.")
   public static let linksFooter = String(localized: "Links to apps you have, like YouTube or Maps.")
-  public static let clearOnExitDetail = String(localized: "Closes all tabs and clears history, archived tabs, cookies and cached files when you leave Ardia.")
-  public static let syncOffSubtitle = String(localized: "Every tab, anywhere.")
+  public static let clearOnExitDetail = String(localized: "Clear Data on Exit closes every tab and clears history, archived tabs, cookies and cached files when you leave Ardia.")
+  public static let syncOffSubtitle = String(localized: "Not Connected")
   public static let enterRecoveryPhrase = String(localized: "Enter Recovery Phrase")
 
   public static func syncRow(_ sync: SyncSummary) -> StatusLine {
@@ -92,10 +90,6 @@ nonisolated public enum SettingsCopy {
 
   public static func clarityValue(_ choice: ClarityChoice) -> String {
     choice.title
-  }
-
-  public static func schemeFooter(syncs: Bool) -> String {
-    syncs ? String(localized: "Match My Mac follows your Mac. System follows this device.") : String(localized: "System follows this device.")
   }
 
   public static func searchEngineName(_ id: String, engines: [SearchEngineRow]) -> String {

@@ -14,7 +14,7 @@ public protocol SettingsServices: SettingsStorage {
   var sitePermissions: [SitePermissionRow] { get }
   var engines: [SearchEngineRow] { get }
   var syncedEngine: String? { get }
-  var appIconName: String { get }
+  var appIcon: AppIcon { get }
   var appVersion: String { get }
   var isBusy: Set<SettingsBusy> { get }
   var listRefusal: String? { get }

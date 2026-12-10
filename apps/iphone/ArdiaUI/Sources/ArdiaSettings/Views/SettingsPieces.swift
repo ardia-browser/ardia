@@ -25,11 +25,21 @@ struct TileLabel: View {
   let systemImage: String
   let tint: RGB
 
+  @Environment(\.dynamicTypeSize) private var typeSize
+
   var body: some View {
-    Label {
-      Text(title)
-    } icon: {
-      SettingsIconTile(systemImage: systemImage, tint: tint)
+    if typeSize.isAccessibilitySize {
+      VStack(alignment: .leading, spacing: Spacing.tight) {
+        SettingsIconTile(systemImage: systemImage, tint: tint)
+        Text(title)
+      }
+      .accessibilityElement(children: .combine)
+    } else {
+      Label {
+        Text(title)
+      } icon: {
+        SettingsIconTile(systemImage: systemImage, tint: tint)
+      }
     }
   }
 }
@@ -255,7 +265,7 @@ struct AppIconImage: View {
 
   var body: some View {
     Group {
-      if let icon = UIImage(named: "AppIcon") ?? Self.primaryIcon {
+      if let icon = UIImage(named: AppIcon(alternateName: UIApplication.shared.alternateIconName).previewName) {
         Image(uiImage: icon).resizable()
       } else {
         RoundedRectangle(cornerRadius: side * 0.225, style: .continuous)
@@ -266,15 +276,6 @@ struct AppIconImage: View {
     .frame(width: side, height: side)
     .clipShape(.rect(cornerRadius: side * 0.225, style: .continuous))
     .accessibilityHidden(true)
-  }
-
-  static var primaryIcon: UIImage? {
-    guard let icons = Bundle.main.object(forInfoDictionaryKey: "CFBundleIcons") as? [String: Any],
-      let primary = icons["CFBundlePrimaryIcon"] as? [String: Any],
-      let files = primary["CFBundleIconFiles"] as? [String],
-      let last = files.last
-    else { return nil }
-    return UIImage(named: last)
   }
 }
 #endif

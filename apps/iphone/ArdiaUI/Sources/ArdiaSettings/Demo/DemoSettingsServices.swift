@@ -14,7 +14,7 @@ public final class DemoSettingsServices: SettingsServices {
   public var sitePermissions = [SitePermissionRow(host: "meet.google.com", kinds: ["camera", "microphone"]), SitePermissionRow(host: "maps.apple.com", kinds: ["location"])]
   public var engines = DemoSettingsServices.builtInEngines
   public var syncedEngine: String?
-  public var appIconName = String(localized: "Default")
+  public var appIcon = AppIcon.standard
   public var appVersion = "1.0 (100)"
   public var isBusy: Set<SettingsBusy> = []
   public var listRefusal: String?
@@ -41,6 +41,8 @@ public final class DemoSettingsServices: SettingsServices {
   public func run(_ command: SettingsCommand) async -> Bool {
     commands.append(command)
     switch command {
+    case .setAppIcon(let icon):
+      appIcon = icon
     case .setList(let id, let on):
       if let index = filterLists.firstIndex(where: { $0.id == id }) { filterLists[index].isOn = on }
     case .untrust(let host):

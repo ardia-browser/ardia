@@ -13,12 +13,12 @@ nonisolated public enum TabArchiveInterval: String, SettingsChoice {
 
   public var title: String {
     switch self {
-    case .oneHour: String(localized: "After 1 hour")
-    case .fourHours: String(localized: "After 4 hours")
-    case .twelveHours: String(localized: "After 12 hours")
-    case .day: String(localized: "After 1 day")
-    case .threeDays: String(localized: "After 3 days")
-    case .week: String(localized: "After 1 week")
+    case .oneHour: String(localized: "After 1 Hour")
+    case .fourHours: String(localized: "After 4 Hours")
+    case .twelveHours: String(localized: "After 12 Hours")
+    case .day: String(localized: "After 1 Day")
+    case .threeDays: String(localized: "After 3 Days")
+    case .week: String(localized: "After 1 Week")
     case .never: String(localized: "Never")
     }
   }
@@ -93,6 +93,14 @@ nonisolated public enum SchemeChoice: String, SettingsChoice {
     case .dark: String(localized: "Dark")
     }
   }
+
+  public static func offered(syncs: Bool) -> [SchemeChoice] {
+    syncs ? allCases : allCases.filter { $0 != .matchMac }
+  }
+
+  public static func shown(_ stored: SchemeChoice, syncs: Bool) -> SchemeChoice {
+    offered(syncs: syncs).contains(stored) ? stored : .system
+  }
 }
 
 nonisolated public enum ClarityChoice: String, SettingsChoice {
@@ -125,7 +133,7 @@ nonisolated public enum SkipLength: Int, CaseIterable, Hashable, Sendable, Ident
   public var id: Int { rawValue }
 
   public var title: String {
-    String(localized: "\(rawValue) seconds")
+    String(localized: "\(rawValue) Seconds")
   }
 }
 

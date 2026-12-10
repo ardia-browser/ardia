@@ -33,6 +33,7 @@ const targets = [
     runtimePackages: ["ArdiaRuntime"],
     checksCore: true,
     settings: {
+      ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: "AppIcon-midnight AppIcon-daylight AppIcon-plum AppIcon-ocean AppIcon-mono AppIcon-noir AppIcon-default-flat AppIcon-midnight-flat AppIcon-daylight-flat AppIcon-plum-flat AppIcon-ocean-flat AppIcon-mono-flat AppIcon-noir-flat",
       ASSETCATALOG_COMPILER_APPICON_NAME: "AppIcon",
       ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: "AccentColor",
       CODE_SIGN_ENTITLEMENTS: "Config/Ardia$(ARDIA_ENTITLEMENTS_$(ARDIA_DEFAULT_BROWSER)).entitlements",

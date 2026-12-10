@@ -38,7 +38,7 @@ import Testing
 
 @Suite struct StatusWordsTests {
   @Test func syncRowWordsPerState() {
-    #expect(SettingsCopy.syncRow(.off) == StatusLine("Every tab, anywhere."))
+    #expect(SettingsCopy.syncRow(.off) == StatusLine("Not Connected"))
     #expect(SettingsCopy.syncRow(SyncSummary(isEnabled: true, attention: .folder)) == StatusLine("Choose Your Sync Folder Again", isWarning: true))
     #expect(SettingsCopy.syncRow(SyncSummary(isEnabled: true, attention: .phrase)).text == "Enter Recovery Phrase")
     #expect(SettingsCopy.syncRow(SyncSummary(isEnabled: true, attention: .reset)).text == "Out of Sync")

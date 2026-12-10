@@ -248,7 +248,7 @@ public final class LiveSettings: SettingsServices {
     return engines.first { $0.id == id }?.name
   }
 
-  public var appIconName: String { UIApplication.shared.alternateIconName ?? String(localized: "Default") }
+  public private(set) var appIcon = AppIcon(alternateName: UIApplication.shared.alternateIconName)
 
   public var appVersion: String {
     let info = Bundle.main.infoDictionary
@@ -340,9 +340,11 @@ public final class LiveSettings: SettingsServices {
     case .openDefaultBrowserSettings:
       guard let url = URL(string: UIApplication.openDefaultApplicationsSettingsURLString) else { return false }
       return await UIApplication.shared.open(url)
-    case .setAppIcon(let name):
+    case .setAppIcon(let icon):
       guard UIApplication.shared.supportsAlternateIcons else { return false }
-      return (try? await UIApplication.shared.setAlternateIconName(name)) != nil
+      guard (try? await UIApplication.shared.setAlternateIconName(icon.alternateName)) != nil else { return false }
+      appIcon = icon
+      return true
     case .openInNewTab(let url):
       hooks.openPage(url)
       return true

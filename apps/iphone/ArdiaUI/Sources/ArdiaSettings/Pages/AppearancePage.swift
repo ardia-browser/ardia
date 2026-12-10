@@ -18,11 +18,8 @@ struct AppearancePage: View {
         AppearancePreview(look: SpaceLook(preset: color ?? .plum), style: style, clarity: clarity, matchesPage: services.bool(.barMatchesPage))
           .padding(.vertical, 4)
       }
-      Section {
-        Text("Color")
-          .listRowSeparator(.hidden, edges: .bottom)
+      Section(String(localized: "Color")) {
         SwatchGrid(selected: color) { services.set(.color, to: .text($0.rawValue)) }
-          .listRowSeparator(.hidden, edges: .top)
         if services.offers.sync {
           Toggle(String(localized: "Match My Mac"), isOn: Binding(get: { services.value(.color) == .unset }, set: { on in
             services.set(.color, to: on ? .unset : .text((color ?? .plum).rawValue))
@@ -32,9 +29,9 @@ struct AppearancePage: View {
       Section {
         StylePictures(selected: style, look: SpaceLook(preset: color ?? .plum)) { services.setChoice(.interfaceStyle, $0) }
       } header: {
-        Text("Interface style")
+        Text("Interface Style")
       } footer: {
-        Text("With Reduce Transparency on, the bar is opaque.")
+        if reduceTransparency { Text("Reduce Transparency makes the bar opaque.") }
       }
       if style == .glass {
         Section {
@@ -45,39 +42,33 @@ struct AppearancePage: View {
           .disabled(reduceTransparency)
         } header: {
           Text("Glass")
-        } footer: {
-          Text("Frosted blurs the page behind the bar. Clear lets more of it through.")
         }
       }
       Section {
         Toggle(String(localized: "Match Bar to Page"), isOn: services.binding(.barMatchesPage))
-      } footer: {
-        Text("When off, the bar stays light or dark with the app.")
-      }
-      Section {
         Picker(String(localized: "Bar Tint"), selection: services.choiceBinding(.barTint, as: BarTint.self)) {
           ForEach(BarTint.allCases) { Text($0.title).tag($0) }
         }
         .pickerStyle(.menu)
         .tint(.secondary)
         Toggle(String(localized: "Tint New Tab Menu"), isOn: services.binding(.tintNewTabMenu))
-      } footer: {
-        Text("Gives the bar’s glass the current Space’s color. The start page stays clear, since its background already has the color.")
       }
       Section {
-        let scheme = services.choice(.schemeChoice, as: SchemeChoice.self)
-        ForEach(SchemeChoice.allCases.filter { services.offers.sync || $0 != .matchMac }) { choice in
-          CheckRow(title: choice.title, isChecked: scheme == choice || (!services.offers.sync && scheme == .matchMac && choice == .system)) { services.setChoice(.schemeChoice, choice) }
+        Picker(String(localized: "Light or Dark"), selection: Binding(
+          get: { SchemeChoice.shown(services.choice(.schemeChoice, as: SchemeChoice.self), syncs: services.offers.sync) },
+          set: { services.setChoice(.schemeChoice, $0) }
+        )) {
+          ForEach(SchemeChoice.offered(syncs: services.offers.sync)) { Text($0.title).tag($0) }
         }
+        .pickerStyle(.inline)
+        .labelsHidden()
       } header: {
-        Text("Light or dark")
-      } footer: {
-        Text(SettingsCopy.schemeFooter(syncs: services.offers.sync))
+        Text("Light or Dark")
       }
       if services.offers.appIcons {
         Section {
           NavigationLink(value: SettingsPage.appIcon) {
-            LabeledContent(String(localized: "App Icon"), value: services.appIconName)
+            LabeledContent(String(localized: "App Icon"), value: services.appIcon.summary)
           }
         }
       }
@@ -90,8 +81,6 @@ struct SwatchGrid: View {
   let selected: SpacePreset?
   let pick: (SpacePreset) -> Void
 
-  private static let rainbow = AngularGradient(colors: [.red, .orange, .yellow, .green, .cyan, .blue, .purple, .red], center: .center)
-
   var body: some View {
     let presets = SpacePreset.allCases
     Grid(horizontalSpacing: 0, verticalSpacing: 4) {
@@ -100,12 +89,10 @@ struct SwatchGrid: View {
       }
       GridRow {
         ForEach(presets.dropFirst(5), id: \.self) { swatch($0) }
-        Swatch(fill: AnyShapeStyle(Self.rainbow), ring: .purple, isSelected: false)
-          .frame(maxWidth: .infinity)
-          .accessibilityLabel(Text("Custom"))
       }
     }
     .padding(.vertical, 4)
+    .sensoryFeedback(.selection, trigger: selected)
   }
 
   private func swatch(_ preset: SpacePreset) -> some View {
@@ -163,7 +150,7 @@ struct StylePictures: View {
             Text(style.title).font(.subheadline)
             ZStack {
               if selected == style {
-                Circle().fill(.blue)
+                Circle().fill(.tint)
                 Image(systemName: "checkmark").font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
               } else {
                 Circle().strokeBorder(.tertiary, lineWidth: 1.5)
@@ -180,6 +167,7 @@ struct StylePictures: View {
       }
     }
     .padding(.vertical, 8)
+    .sensoryFeedback(.selection, trigger: selected)
   }
 }
 
@@ -298,53 +286,84 @@ struct AppIconPage: View {
   let services: any SettingsServices
   @Environment(\.settingsActions) private var actions
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-  @State private var minimal = false
-  @State private var selected = "default"
-
-  private static let icons = ["default", "midnight", "daylight", "plum", "ocean", "mono", "noir"]
+  @State private var style: AppIcon.Style?
+  @State private var chosen: AppIcon?
 
   var body: some View {
-    let columns = Typography.fontScale(for: dynamicTypeSize) >= LargeTextThreshold.appIconGridTwoPerRow ? 2 : 4
+    let current = chosen ?? services.appIcon
+    let shownStyle = style ?? current.style
+    let columns = dynamicTypeSize.isAccessibilitySize ? 2 : 4
     Form {
       Section {
-        Picker(String(localized: "Style"), selection: $minimal) {
-          Text("Paint").tag(false)
-          Text("Minimal").tag(true)
+        Picker(String(localized: "Style"), selection: Binding(get: { shownStyle }, set: { style = $0 })) {
+          ForEach(AppIcon.Style.allCases) { Text($0.title).tag($0) }
         }
         .pickerStyle(.segmented)
+        .labelsHidden()
         .listRowBackground(Color.clear)
         .listRowInsets(EdgeInsets())
       }
       Section {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: columns), spacing: 12) {
-          ForEach(Self.icons, id: \.self) { icon in
-            let id = minimal ? icon + "-flat" : icon
-            Button {
-              selected = id
-              actions.run(.setAppIcon(id == "default" ? nil : id))
-            } label: {
-              VStack(spacing: 6) {
-                AppIconImage(side: 60)
-                  .padding(3)
-                  .overlay {
-                    if selected == id {
-                      RoundedRectangle(cornerRadius: 60 * 0.225 + 3, style: .continuous).strokeBorder(.blue, lineWidth: 2)
-                    }
-                  }
-                Text(icon.capitalized)
-                  .font(.footnote.weight(selected == id ? .semibold : .regular))
-                  .minimumScaleFactor(0.7)
-                  .lineLimit(1)
-              }
-            }
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(selected == id ? .isSelected : [])
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Spacing.small, alignment: .top), count: columns), spacing: Spacing.medium) {
+          ForEach(AppIcon.choices(in: shownStyle)) { icon in
+            AppIconChoiceButton(icon: icon, isSelected: icon == current) { choose(icon) }
           }
         }
-        .padding(.vertical, 8)
+        .padding(.vertical, Spacing.small)
       }
     }
+    .sensoryFeedback(.selection, trigger: current)
     .settingsChrome(SettingsPage.appIcon.title)
+  }
+
+  private func choose(_ icon: AppIcon) {
+    guard icon != (chosen ?? services.appIcon) else { return }
+    let previous = chosen
+    chosen = icon
+    Task {
+      if !(await actions.runAndWait(.setAppIcon(icon))) { chosen = previous }
+    }
+  }
+}
+
+struct AppIconChoiceButton: View {
+  let icon: AppIcon
+  let isSelected: Bool
+  let action: () -> Void
+  @ScaledMetric(relativeTo: .body) private var side: CGFloat = 60
+
+  private static let ringGap: CGFloat = 4
+
+  private func artwork(tile: CGFloat) -> some View {
+    let inner = RoundedRectangle(cornerRadius: tile * 0.225, style: .continuous)
+    let outer = RoundedRectangle(cornerRadius: tile * 0.225 + Self.ringGap, style: .continuous)
+    return Image(icon.previewName)
+      .resizable()
+      .interpolation(.high)
+      .frame(width: tile, height: tile)
+      .clipShape(inner)
+      .overlay { inner.strokeBorder(.separator, lineWidth: 0.5) }
+      .padding(Self.ringGap)
+      .overlay { outer.strokeBorder(.tint, lineWidth: 2.5).opacity(isSelected ? 1 : 0) }
+      .animation(.snappy(duration: 0.2), value: isSelected)
+  }
+
+  var body: some View {
+    let tile = min(side, 96)
+    Button(action: action) {
+      VStack(spacing: Spacing.tight) {
+        artwork(tile: tile)
+        Text(icon.artwork.title)
+          .font(.footnote)
+          .foregroundStyle(isSelected ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+          .multilineTextAlignment(.center)
+      }
+      .frame(maxWidth: .infinity)
+      .contentShape(.rect)
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(Text(icon.summary))
+    .accessibilityAddTraits(isSelected ? .isSelected : [])
   }
 }
 #endif

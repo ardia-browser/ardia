@@ -1577,6 +1577,62 @@ fn deck_picture_range(
     start..end
 }
 
+fn switcher_panel(
+    c: &Chrome,
+    panel_width: f32,
+    panel_height: f32,
+) -> crate::primitives::controls::PagePanel {
+    if c.p.glass {
+        return crate::primitives::controls::glass_panel("tab-switcher", true, PANEL_RADIUS, c.p);
+    }
+    let vibrancy = crate::primitives::theme_bridge::vibrancy_under(c.look.dark);
+    let fill = crate::primitives::theme_bridge::themed_fill(
+        &c.look.treatment,
+        [panel_width, panel_height],
+        vibrancy,
+    );
+    let tint: Hsla = crate::primitives::theme_bridge::rgba(c.look.treatment.base_tint).into();
+    let shell = div()
+        .id("tab-switcher")
+        .relative()
+        .occlude()
+        .rounded(px(PANEL_RADIUS))
+        .shadow(crate::primitives::controls::panel_shadows(c.p))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(px(PANEL_RADIUS))
+                .overflow_hidden()
+                .bg(vibrancy)
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(px(PANEL_RADIUS))
+                        .bg(tint),
+                )
+                .children(fill.layers.iter().map(|layer| {
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(px(PANEL_RADIUS))
+                        .bg(layer.background())
+                }))
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(px(PANEL_RADIUS))
+                        .border(px(crate::primitives::controls::POPOVER_BORDER))
+                        .border_color(c.p.panel_border),
+                ),
+        );
+    crate::content::web_slot::page_hole_shell(shell, PANEL_RADIUS)
+}
+
 pub fn overlay(c: &Chrome) -> Option<AnyElement> {
     let key = c.window.id.as_str().to_owned();
     sync_tabs(c.state, &key);
@@ -1620,7 +1676,12 @@ pub fn overlay(c: &Chrome) -> Option<AnyElement> {
             ardia_telemetry::counts::count("tab_switcher_overflow_opens");
         }
     }
-    let colors = switcher_colors(c.look.dark);
+    let panel_dark = if c.p.glass {
+        c.look.dark
+    } else {
+        c.look.ink().dark
+    };
+    let colors = switcher_colors(panel_dark);
     let reduced_motion = crate::sidebar::motion_clock::still();
     let start = if open.offset.is_nan() {
         0.0
@@ -1695,7 +1756,7 @@ pub fn overlay(c: &Chrome) -> Option<AnyElement> {
         let scale = motion::entrance_scale(frame.open_t, reduced_motion);
         let lift = motion::entrance_offset_y(frame.open_t, reduced_motion);
         return Some(
-            crate::primitives::controls::glass_panel("tab-switcher", c.p.glass, PANEL_RADIUS, c.p)
+            switcher_panel(c, size.width, size.height)
                 .debug_selector(|| "tab-switcher".into())
                 .absolute()
                 .left(px((width - size.width) / 2.0))
@@ -1705,7 +1766,6 @@ pub fn overlay(c: &Chrome) -> Option<AnyElement> {
                 .opacity(frame.open_t)
                 .opacity_group()
                 .scale(scale)
-                .when(!c.p.glass, |this| this.bg(rgba(colors.fill)))
                 .occlude()
                 .on_mouse_down_out({
                     let key = key.clone();
@@ -1773,6 +1833,7 @@ pub fn overlay(c: &Chrome) -> Option<AnyElement> {
         ids: &open.ids,
         index: open.index,
         frame,
+        panel_dark,
         colors: &colors,
         pictures: &pictures,
         overflows,
@@ -1784,7 +1845,7 @@ pub fn overlay(c: &Chrome) -> Option<AnyElement> {
     let lift = motion::entrance_offset_y(frame.open_t, reduced_motion);
 
     Some(
-        crate::primitives::controls::glass_panel("tab-switcher", c.p.glass, PANEL_RADIUS, c.p)
+        switcher_panel(c, layout.panel_width, layout.panel_height)
             .debug_selector(|| "tab-switcher".into())
             .absolute()
             .left(px((width - layout.panel_width) / 2.0))
@@ -1794,7 +1855,6 @@ pub fn overlay(c: &Chrome) -> Option<AnyElement> {
             .opacity(frame.open_t)
             .opacity_group()
             .scale(scale)
-            .when(!c.p.glass, |this| this.bg(rgba(colors.fill)))
             .occlude()
             .on_mouse_down_out({
                 let key = key.clone();

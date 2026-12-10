@@ -684,3 +684,187 @@ fn a_click_on_the_page_before_the_panel_is_drawn_cancels_the_switch(cx: &mut Tes
         "a press on the page before the panel is drawn cancels, so releasing ⌃ doesn't switch"
     );
 }
+
+#[gpui::test]
+fn tab_switcher_pill_matches_active_card_width(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    for idx in 0..7 {
+        browser.new_tab(cx, &format!("https://tab-{idx}.example/"));
+    }
+    browser.redraw(cx);
+
+    let key = browser.window.as_str().to_owned();
+    let active_before = browser.active();
+    cx.update_window(browser.handle.into(), |_, window, cx| {
+        window.dispatch_keystroke(gpui::Keystroke::parse("ctrl-tab").expect("keystroke"), cx);
+    })
+    .expect("window open");
+    assert!(crate::sidebar::tab_switcher::is_open(&key));
+    std::thread::sleep(
+        crate::sidebar::tab_switcher::SHOW_AFTER + std::time::Duration::from_millis(20),
+    );
+    browser.redraw(cx);
+    let chosen = crate::sidebar::tab_switcher::peek(&key)
+        .and_then(|open| open.chosen().cloned())
+        .unwrap_or(active_before);
+    let card_selector: &'static str = Box::leak(format!("switcher-card:{chosen}").into_boxed_str());
+    let card = browser.bounds(cx, card_selector).expect("active deck card");
+    let pill = browser.bounds(cx, "switcher-pill").expect("capsule pill");
+    assert!(
+        (f32::from(pill.size.width) - f32::from(card.size.width)).abs() < 0.5,
+        "pill width {:?} should match active card width {:?}",
+        pill.size.width,
+        card.size.width
+    );
+    assert!(
+        (f32::from(pill.origin.x) - f32::from(card.origin.x)).abs() < 0.5,
+        "pill origin {:?} should align with centered active card {:?}",
+        pill.origin.x,
+        card.origin.x
+    );
+    crate::sidebar::tab_switcher::cancel(&key);
+    crate::sidebar::motion_clock::run_freely();
+}
+
+#[gpui::test]
+fn tab_switcher_background_follows_theme_and_becomes_liquid_glass_in_glass_mode(
+    cx: &mut TestAppContext,
+) {
+    use super::support::MacGlass;
+    use ardia_state::Action;
+    use ardia_state::settings::SettingsPatch;
+
+    let browser = Browser::open(cx);
+    browser.new_tab(cx, "https://a.example/");
+    browser.new_tab(cx, "https://b.example/");
+    let profile = browser
+        .state()
+        .profile_order
+        .first()
+        .cloned()
+        .expect("default profile");
+    let custom_theme: std::sync::Arc<ardia_theme::ProfileTheme> = std::sync::Arc::new(
+        serde_json::from_value(serde_json::json!({
+            "angle": 135,
+            "grain": 0,
+            "intensity": 0.7,
+            "mode": "auto",
+            "texture": "grain",
+            "translucency": 1,
+            "stops": [
+                {"color": {"a": 1, "r": 0.48, "g": 0.14, "b": 0.62}, "x": 0.2, "y": 0.3},
+                {"color": {"a": 1, "r": 0.24, "g": 0.12, "b": 0.46}, "x": 0.8, "y": 0.7}
+            ]
+        }))
+        .expect("profile theme"),
+    );
+    browser.act(
+        cx,
+        Action::UpdateProfile {
+            profile,
+            patch: ardia_state::actions::ProfilePatch {
+                theme: Some(Some(custom_theme)),
+                ..Default::default()
+            },
+        },
+    );
+    browser.act(
+        cx,
+        Action::UpdateSettings {
+            patch: SettingsPatch::new().set("interfaceStyle", "classic"),
+            from_sync: false,
+        },
+    );
+    VisualTestContext::from_window(browser.handle.into(), cx).composite_mac_glass(true);
+    crate::look::note_liquid_glass_available(true);
+    browser.redraw(cx);
+
+    crate::sidebar::motion_clock::step_by_hand();
+    let key = browser.window.as_str().to_owned();
+    cx.update_window(browser.handle.into(), |_, window, cx| {
+        window.dispatch_keystroke(gpui::Keystroke::parse("ctrl-tab").expect("keystroke"), cx);
+    })
+    .expect("window open");
+    std::thread::sleep(
+        crate::sidebar::tab_switcher::SHOW_AFTER + std::time::Duration::from_millis(20),
+    );
+    for _ in 0..30 {
+        crate::sidebar::motion_clock::advance(std::time::Duration::from_millis(16));
+        browser.redraw(cx);
+    }
+
+    let panel = browser.bounds(cx, "tab-switcher").expect("switcher panel");
+    let (classic_glass_matches, themed_quad_matches) = cx
+        .update_window(browser.handle.into(), |_, window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+            let scale = window.scale_factor();
+            let scene = window.rendered_scene();
+            let same_panel = |bounds: gpui::Bounds<gpui::ScaledPixels>| {
+                (bounds.size.width.0 / scale - f32::from(panel.size.width)).abs() < 2.0
+                    && (bounds.size.height.0 / scale - f32::from(panel.size.height)).abs() < 2.0
+            };
+            let glass_matches = scene
+                .liquid_glass_regions
+                .iter()
+                .filter(|region| same_panel(region.bounds))
+                .count();
+            let themed_quads = scene
+                .quads
+                .iter()
+                .filter(|quad| same_panel(quad.bounds))
+                .filter(|quad| match quad.background.as_solid() {
+                    None => true,
+                    Some(solid) => {
+                        let rgb = gpui::Rgba::from(solid);
+                        (rgb.r - rgb.g).abs() > 0.05 || (rgb.b - rgb.g).abs() > 0.05
+                    }
+                })
+                .count();
+            (glass_matches, themed_quads)
+        })
+        .expect("window open");
+    assert_eq!(
+        classic_glass_matches, 0,
+        "classic mode should use the theme background, not Liquid Glass"
+    );
+    assert!(
+        themed_quad_matches > 0,
+        "classic mode should paint themed gradient/color quads matching the profile theme"
+    );
+
+    browser.act(
+        cx,
+        Action::UpdateSettings {
+            patch: SettingsPatch::new().set("interfaceStyle", "glass"),
+            from_sync: false,
+        },
+    );
+    browser.redraw(cx);
+
+    let glass_panel_regions = cx
+        .update_window(browser.handle.into(), |_, window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+            let scale = window.scale_factor();
+            let scene = window.rendered_scene();
+            scene
+                .liquid_glass_regions
+                .iter()
+                .filter(|region| {
+                    (region.bounds.size.width.0 / scale - f32::from(panel.size.width)).abs() < 2.0
+                        && (region.bounds.size.height.0 / scale - f32::from(panel.size.height))
+                            .abs()
+                            < 2.0
+                })
+                .count()
+        })
+        .expect("window open");
+    assert_eq!(
+        glass_panel_regions, 1,
+        "glass mode should render the switcher panel with Liquid Glass"
+    );
+
+    crate::sidebar::tab_switcher::cancel(&key);
+    crate::sidebar::motion_clock::run_freely();
+}

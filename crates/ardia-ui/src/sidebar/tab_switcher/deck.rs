@@ -32,9 +32,8 @@ pub const STAGE_HEIGHT: f32 = STAGE_TOP_PAD + CARD_HEIGHT + STAGE_BOTTOM_PAD;
 pub const PILL_GAP: f32 = 6.0;
 pub const PILL_HEIGHT: f32 = 36.0;
 pub const PILL_RADIUS: f32 = 18.0;
-pub const PILL_MIN_WIDTH: f32 = 220.0;
-pub const PILL_MAX_WIDTH: f32 = 420.0;
-pub const PILL_ICON: f32 = 15.0;
+pub const PILL_WIDTH: f32 = CARD_WIDTH;
+pub const PILL_ICON: f32 = 14.0;
 pub const SHOULDER_BADGE_SIDE: f32 = 22.0;
 pub const SHOULDER_BADGE_INSET: f32 = 7.0;
 pub const SHOULDER_BADGE_ICON: f32 = 13.0;
@@ -44,7 +43,7 @@ pub const STAGE_WIDTH_PAIR: f32 = 400.0;
 pub const STAGE_WIDTH_TRIPLE: f32 = 592.0;
 pub const STAGE_WIDTH_FULL: f32 = 688.0;
 pub const PAIR_STEP: f32 = 148.0;
-pub const MAX_DOTS: usize = 7;
+pub const MAX_DOTS: usize = 5;
 
 const DEPTH_KNOTS: [f32; 5] = [0.0, 1.0, 2.0, 3.0, MAX_VISIBLE_DIST];
 const SCALE_VALUES: [f32; 5] = [1.0, 0.88, 0.78, 0.70, 0.65];
@@ -84,11 +83,16 @@ pub struct DeckRenderArgs<'a> {
     pub ids: &'a [TabId],
     pub index: usize,
     pub frame: FrameSample,
+    pub panel_dark: bool,
     pub colors: &'a SwitcherColors,
     pub pictures: &'a HashMap<TabId, Arc<RenderImage>>,
     pub overflows: bool,
     pub scroll_content: f32,
     pub scroll_viewport: f32,
+}
+
+pub fn pill_width(viewport_width: f32) -> f32 {
+    PILL_WIDTH.min(viewport_width)
 }
 
 fn hermite(a: f32, ys: &[f32; 5], ms: &[f32; 5]) -> f32 {
@@ -261,7 +265,7 @@ fn render_deck_card(
     is_center: bool,
 ) -> AnyElement {
     let c = args.chrome;
-    let dark = c.look.dark;
+    let dark = args.panel_dark;
     let split = panes.len() > 1;
     let preview_w = CARD_WIDTH - 2.0 * CARD_INSET;
     let preview_h = if split {
@@ -499,10 +503,8 @@ fn render_capsule_pill(args: &DeckRenderArgs<'_>, viewport_width: f32) -> Option
     let active_id = &args.ids[active_idx];
     let active_tab = args.chrome.state.tab(active_id.as_str())?;
     let c = args.chrome;
-    let dark = c.look.dark;
-    let pill_w = (viewport_width - 24.0)
-        .clamp(PILL_MIN_WIDTH.min(viewport_width), PILL_MAX_WIDTH)
-        .min(viewport_width);
+    let dark = args.panel_dark;
+    let pill_w = pill_width(viewport_width);
     let pill_x = (viewport_width - pill_w) * 0.5;
     let glint = (1.0 - args.frame.pulse_t).clamp(0.0, 1.0);
 
@@ -515,29 +517,37 @@ fn render_capsule_pill(args: &DeckRenderArgs<'_>, viewport_width: f32) -> Option
             .min(count - MAX_DOTS)
     };
     let idle_dot = if dark { 0xFFFFFF44 } else { 0x00000038 };
-    let dots = (0..max_dots).map(|slot| {
-        let idx = start_dot + slot;
-        let is_active = idx == active_idx;
-        let edge_shrink = count > MAX_DOTS
-            && ((slot == 0 && start_dot > 0)
-                || (slot + 1 == max_dots && start_dot + max_dots < count));
-        let dot_w = if is_active {
-            12.0
-        } else if edge_shrink {
-            3.0
-        } else {
-            4.0
-        };
-        let dot_h = if edge_shrink { 3.0 } else { 4.0 };
-        div()
-            .w(px(dot_w))
-            .h(px(dot_h))
-            .rounded(px(999.0))
-            .bg(if is_active {
-                c.p.accent
+    let dots = (count > 1).then(|| {
+        let items = (0..max_dots).map(|slot| {
+            let idx = start_dot + slot;
+            let is_active = idx == active_idx;
+            let edge_shrink = count > MAX_DOTS
+                && ((slot == 0 && start_dot > 0)
+                    || (slot + 1 == max_dots && start_dot + max_dots < count));
+            let dot_w = if is_active {
+                9.0
+            } else if edge_shrink {
+                2.5
             } else {
-                rgba(idle_dot).into()
-            })
+                3.5
+            };
+            let dot_h = if edge_shrink { 2.5 } else { 3.5 };
+            div()
+                .w(px(dot_w))
+                .h(px(dot_h))
+                .rounded(px(999.0))
+                .bg(if is_active {
+                    c.p.accent
+                } else {
+                    rgba(idle_dot).into()
+                })
+        });
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(2.5))
+            .children(items)
     });
 
     let pill_fill = if dark {
@@ -554,6 +564,7 @@ fn render_capsule_pill(args: &DeckRenderArgs<'_>, viewport_width: f32) -> Option
     let counter_text = format!("{} / {}", active_idx + 1, count);
 
     let mut shell = div()
+        .debug_selector(|| "switcher-pill".into())
         .absolute()
         .left(px(pill_x))
         .top(px(STAGE_HEIGHT + PILL_GAP))
@@ -602,16 +613,16 @@ fn render_capsule_pill(args: &DeckRenderArgs<'_>, viewport_width: f32) -> Option
                 div()
                     .relative()
                     .size_full()
-                    .px(px(12.0))
+                    .px(px(10.0))
                     .flex()
                     .items_center()
-                    .gap(px(8.0))
-                    .child(tab_switcher::render_tab_glyph(
+                    .gap(px(6.0))
+                    .child(div().flex_none().child(tab_switcher::render_tab_glyph(
                         c,
                         active_tab,
                         PILL_ICON,
                         rgba(args.colors.on_panel).into(),
-                    ))
+                    )))
                     .child(
                         div()
                             .flex_1()
@@ -624,10 +635,11 @@ fn render_capsule_pill(args: &DeckRenderArgs<'_>, viewport_width: f32) -> Option
                                 active_tab,
                             ))),
                     )
-                    .child(div().flex().items_center().gap(px(3.0)).children(dots))
+                    .children(dots)
                     .child(
                         div()
-                            .text_size(px(11.0))
+                            .flex_none()
+                            .text_size(px(10.5))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rgba(args.colors.on_panel))
                             .child(counter_text),
@@ -744,5 +756,13 @@ mod tests {
         assert!(layout.cards.len() <= 9, "rendered {}", layout.cards.len());
         assert!(layout.panel_width <= STAGE_WIDTH_FULL + 2.0 * PAD + 0.5);
         assert!(layout.cards.iter().any(|c| c.index == 200));
+    }
+
+    #[test]
+    fn capsule_pill_matches_active_card_width_across_tab_counts() {
+        for count in [1usize, 2, 5, 8, 16] {
+            let layout = layout_for(count, 0.0, 1440.0);
+            assert!((pill_width(layout.viewport_width) - CARD_WIDTH).abs() < 1e-4);
+        }
     }
 }

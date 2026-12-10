@@ -2974,39 +2974,47 @@ extern "C" fn become_first_responder(this: &AnyObject, _: Sel) -> Bool {
         if !accepted.as_bool() || lock.native_views.views.is_empty() {
             return accepted;
         }
-        // A native first responder consumes modifier changes, so GPUI may have missed
-        // some. GPUI can be in the middle of an update here, so report them afterwards.
-        let executor = lock.foreground_executor.clone();
         drop(lock);
         update_accessibility_focus(&window_state, true);
-        executor
-            .spawn(async move {
-                let event = PlatformInput::ModifiersChanged(ModifiersChangedEvent {
-                    modifiers: current_modifiers(),
-                    capslock: current_capslock(),
-                });
-                let mut lock = window_state.lock();
-                let unchanged = matches!(
-                    (&lock.previous_modifiers_changed_event, &event),
-                    (
-                        Some(PlatformInput::ModifiersChanged(previous)),
-                        PlatformInput::ModifiersChanged(current),
-                    ) if previous.modifiers == current.modifiers
-                        && previous.capslock == current.capslock
-                );
-                if unchanged {
-                    return;
-                }
-                lock.previous_modifiers_changed_event = Some(event.clone());
-                if let Some(mut callback) = lock.event_callback.take() {
-                    drop(lock);
-                    callback(event);
-                    window_state.lock().event_callback = Some(callback);
-                }
-            })
-            .detach();
+        report_held_modifiers_later(window_state);
         accepted
     }
+}
+
+pub(super) fn report_held_modifiers_later(window_state: Rc<Mutex<MacWindowState>>) {
+    let Some(executor) = window_state
+        .try_lock()
+        .map(|lock| lock.foreground_executor.clone())
+    else {
+        return;
+    };
+    executor
+        .spawn(async move {
+            let event = PlatformInput::ModifiersChanged(ModifiersChangedEvent {
+                modifiers: current_modifiers(),
+                capslock: current_capslock(),
+            });
+            let mut lock = window_state.lock();
+            let unchanged = matches!(
+                (&lock.previous_modifiers_changed_event, &event),
+                (
+                    Some(PlatformInput::ModifiersChanged(previous)),
+                    PlatformInput::ModifiersChanged(current),
+                ) if previous.modifiers == current.modifiers
+                    && previous.capslock == current.capslock
+            );
+            if unchanged {
+                return;
+            }
+            let Some(mut callback) = lock.event_callback.take() else {
+                return;
+            };
+            lock.previous_modifiers_changed_event = Some(event.clone());
+            drop(lock);
+            callback(event);
+            window_state.lock().event_callback = Some(callback);
+        })
+        .detach();
 }
 
 extern "C" fn resign_first_responder(this: &AnyObject, _: Sel) -> Bool {

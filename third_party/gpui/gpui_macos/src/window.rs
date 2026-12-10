@@ -4619,6 +4619,7 @@ extern "C" fn window_did_change_key_status(this: &AnyObject, selector: Sel, _: *
     queue_a11y_focus_update(&window_state, is_focused);
 
     if selector == sel!(windowDidBecomeKey:) && is_active {
+        native_views::report_held_modifiers_later(window_state.clone());
         let mut lock = window_state.lock();
         if lock.closed.load(Ordering::Acquire) {
             return;

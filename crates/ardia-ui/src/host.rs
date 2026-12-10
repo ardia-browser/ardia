@@ -1850,6 +1850,7 @@ pub struct PluginDetail {
     pub plugins_folder: String,
     pub unsaved: bool,
     pub auto_update: Option<(String, String)>,
+    pub removable: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

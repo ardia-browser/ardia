@@ -1017,6 +1017,44 @@ mod tests {
     }
 
     #[test]
+    fn the_command_line_plugin_switch_is_the_control_switch() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, engine, _data) = coordinator_with_control_engine("plugin-switch");
+        engine.set_service_handler("ac_cli_control", |_, args| {
+            let on = args.get("on").and_then(Value::as_bool) == Some(true);
+            Ok(json!({ "state": if on { "on" } else { "off" }, "connections": 0, "generation": 1 }))
+        });
+        pump(&app);
+        assert!(!app.program_control_on());
+        let host: &dyn ardia_ui::UiHost = app.as_ref();
+        host.turn_plugin_on("another".into());
+        pump(&app);
+        assert!(
+            !app.program_control_on(),
+            "another plugin never turns control on"
+        );
+        host.turn_plugin_on(crate::plugins::v3::CONTROL_PLUGIN.into());
+        pump(&app);
+        assert!(
+            app.program_control_on(),
+            "turning Command Line on lets the ardia command in without a second switch"
+        );
+        assert!(
+            app.store()
+                .snapshot()
+                .settings_meta
+                .chosen_here(CONTROL_KEY),
+            "the plugin switch is the person's choice"
+        );
+        host.turn_plugin_off(crate::plugins::v3::CONTROL_PLUGIN.into());
+        pump(&app);
+        assert!(
+            !app.program_control_on(),
+            "turning Command Line off shuts control"
+        );
+    }
+
+    #[test]
     fn an_unanswered_start_keeps_its_reason_in_the_note_after_the_automatic_off() {
         let _scope = crate::control_scope::ControlScope::isolated();
         let (app, engine, data) = coordinator_with_control_engine("no-answer");

@@ -92,6 +92,8 @@ pub use manager::{Manager, ManagerConfig};
 
 use crate::coordinator::AppCoordinator;
 
+pub const CONTROL_PLUGIN: &str = "cli";
+
 pub struct ThemeBell {
     rung: AtomicBool,
     waker: AtomicWaker,
@@ -219,6 +221,7 @@ pub fn start_in_background(manager: &Arc<Manager>, safe_mode: Option<safe_mode::
 pub fn deliver_official_in_background(
     manager: &Arc<Manager>,
     name: &str,
+    turn_on: bool,
 ) -> futures::channel::oneshot::Receiver<Result<(), String>> {
     let (answer, reply) = futures::channel::oneshot::channel();
     let cancel = manager.begin_official_install(name);
@@ -236,6 +239,9 @@ pub fn deliver_official_in_background(
                     Arc::clone(&cancel_for_thread),
                 )
                 .map(|_| ());
+            if delivered.is_ok() && turn_on {
+                worker.turn_on_installed_official(&plugin);
+            }
             worker.end_official_install(&plugin, &cancel_for_thread);
             worker.notify_changed();
             let _ = answer.send(delivered);

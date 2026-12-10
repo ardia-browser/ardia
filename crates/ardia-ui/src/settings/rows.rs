@@ -250,6 +250,7 @@ pub enum When {
     Updater,
     OfficialPlugins,
     OfficialCli,
+    NoOfficialCli,
     OfficialAi,
     GlobalShortcut,
 }
@@ -330,6 +331,7 @@ impl Row {
             When::Updater => system.updater,
             When::OfficialPlugins => system.official_plugins,
             When::OfficialCli => system.official_cli,
+            When::NoOfficialCli => !system.official_cli,
             When::OfficialAi => system.official_ai,
             When::GlobalShortcut => system.global_shortcut,
             When::Always
@@ -380,6 +382,7 @@ impl Row {
             | When::Updater
             | When::OfficialPlugins
             | When::OfficialCli
+            | When::NoOfficialCli
             | When::OfficialAi
             | When::GlobalShortcut => true,
             When::Sidebar => !top,
@@ -1141,7 +1144,7 @@ pub const ROWS: &[Row] = &[
         .when(When::OfficialPlugins, ""),
     row("plugins.cli", Plugins, "Official", "Command Line", Control::Custom(C::OfficialPlugins))
         .says("Drive Ardia from your terminal or an agent.")
-        .keys("official plugin built in plugin command line commandline")
+        .keys("official plugin built in plugin command line commandline control let programs control ardia ardia command cli automation agent terminal")
         .when(When::OfficialCli, ""),
     row("plugins.ai", Plugins, "Official", "AI", Control::Custom(C::OfficialPlugins))
         .says("Chat that can use your tabs, on your Claude plan.")
@@ -1234,7 +1237,8 @@ pub const ROWS: &[Row] = &[
         .when(When::WebKitInUse, NEEDS_WEBKIT),
     row("advanced.programControl", Advanced, "Command line and automation", "Let programs control Ardia", Toggle("cliControl"))
         .explains("Programs like the ardia command can act in your signed-in pages.")
-        .keys("control cli automation agent stop turn control back on devtools remote debugging control pill let the ardia command control ardia programs you run open read logins ardia command"),
+        .keys("control cli automation agent stop turn control back on devtools remote debugging control pill let the ardia command control ardia programs you run open read logins ardia command")
+        .when(When::NoOfficialCli, ""),
     row("advanced.allowedPrograms", Advanced, "Command line and automation", "Programs you let in", Control::Custom(C::AllowedPrograms))
         .explains("A program that isn't part of Ardia asks before it can control Ardia. The ones you allowed for 30 minutes or always are listed here.")
         .keys("control socket allow always allow doorbell revoke programs agent script python cli permission"),
@@ -1917,6 +1921,25 @@ mod tests {
                 "{query}"
             );
         }
+    }
+
+    #[test]
+    fn the_control_switch_only_shows_where_the_command_line_plugin_is_not_offered() {
+        let settings = Settings::default();
+        let control = row("advanced.programControl");
+        let linux = linux_system();
+        assert!(linux.official_cli);
+        assert!(!control.shown_in(&settings, &linux));
+        assert!(!found_by_title(control, &settings, &linux));
+        let windows = windows_system();
+        assert!(!windows.official_cli);
+        assert!(control.shown_in(&settings, &windows));
+        assert!(
+            search_in("let programs control ardia", &settings, &linux)
+                .iter()
+                .any(|hit| hit.id == "plugins.cli"),
+            "searching for the old switch finds the Command Line plugin"
+        );
     }
 
     #[test]

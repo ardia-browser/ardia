@@ -2898,7 +2898,7 @@ fn plugin_list(view: &SettingsWindowView, row: &'static Row) -> AnyElement {
                 ),
         )
         .child(group(&p, rows))
-        .children(crate::settings::extras::access_cards(view))
+        .children(crate::settings::extras::inspector_link(view))
         .into_any_element()
 }
 

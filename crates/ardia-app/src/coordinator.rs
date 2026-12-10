@@ -5416,15 +5416,39 @@ impl UiHost for AppCoordinator {
         }
     }
 
+    fn plugin_rows(&self) -> Vec<ardia_ui::host::PluginRow> {
+        let v3 = self.plugins_v3();
+        let route = plugin_route(v3.as_ref());
+        route
+            .user_plugins()
+            .into_iter()
+            .filter_map(|name| route.detail(&name))
+            .map(|detail| ardia_ui::host::PluginRow {
+                name: detail.name,
+                active: detail.active,
+                problems: detail.problems,
+            })
+            .collect()
+    }
+
     fn turn_plugin_off(&self, name: String) {
         let v3 = self.plugins_v3();
         plugin_route(v3.as_ref()).turn_off(&name);
+        if name == crate::plugins::v3::CONTROL_PLUGIN {
+            self.stop_program_control_now();
+        }
         self.signal.emit(ardia_ui::host_data::HostTopics::PLUGINS);
     }
 
     fn turn_plugin_on(&self, name: String) {
         let v3 = self.plugins_v3();
-        plugin_route(v3.as_ref()).turn_on(&name);
+        let route = plugin_route(v3.as_ref());
+        route.turn_on(&name);
+        if name == crate::plugins::v3::CONTROL_PLUGIN
+            && (v3.is_none() || route.detail(&name).is_some_and(|detail| detail.enabled))
+        {
+            self.set_control_by_user(true);
+        }
         self.signal.emit(ardia_ui::host_data::HostTopics::PLUGINS);
     }
 
@@ -6269,7 +6293,13 @@ impl UiHost for AppCoordinator {
 
     fn plugin_detail(&self, name: &str) -> Option<ardia_ui::host::PluginDetail> {
         let v3 = self.plugins_v3();
-        plugin_route(v3.as_ref()).detail(name)
+        let mut detail = plugin_route(v3.as_ref()).detail(name)?;
+        if name == crate::plugins::v3::CONTROL_PLUGIN && detail.official {
+            let control = self.program_control_on();
+            detail.enabled &= control;
+            detail.active = detail.enabled;
+        }
+        Some(detail)
     }
 
     fn plugin_removal_identity(
@@ -6287,6 +6317,9 @@ impl UiHost for AppCoordinator {
     ) -> ardia_ui::plugins::model::PluginRemoval {
         let v3 = self.plugins_v3();
         let removal = plugin_route(v3.as_ref()).remove(name, confirmed);
+        if removal.removed && name == crate::plugins::v3::CONTROL_PLUGIN {
+            self.stop_program_control_now();
+        }
         self.signal.emit(ardia_ui::host_data::HostTopics::PLUGINS);
         removal
     }
@@ -6316,9 +6349,23 @@ impl UiHost for AppCoordinator {
         let manager = self
             .plugins_v3()
             .filter(|manager| manager.serves_official(&name))?;
-        Some(crate::plugins::v3::deliver_official_in_background(
-            &manager, &name,
-        ))
+        let fresh = !manager.owns_official(&name);
+        let delivered = crate::plugins::v3::deliver_official_in_background(&manager, &name, fresh);
+        if !fresh || name != crate::plugins::v3::CONTROL_PLUGIN {
+            return Some(delivered);
+        }
+        let (answer, reply) = futures::channel::oneshot::channel();
+        let weak = self.weak();
+        self.spawn(async move {
+            let outcome = delivered.await.unwrap_or_else(|_| Err(String::new()));
+            if outcome.is_ok()
+                && let Some(coordinator) = weak.upgrade()
+            {
+                coordinator.set_control_by_user(true);
+            }
+            let _ = answer.send(outcome);
+        });
+        Some(reply)
     }
 
     fn cancel_official_install(&self, name: String) {

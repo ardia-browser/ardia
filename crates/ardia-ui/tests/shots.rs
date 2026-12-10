@@ -1551,6 +1551,157 @@ mod mac {
         }
     }
 
+    fn plugins_host(host: &MockUiHost) {
+        use ardia_ui::host::{OfficialPlugin, OfficialPluginState, PluginDetail, PluginLine};
+        use ardia_ui::plugins::disclosure::{
+            AccessDisclosure, AccessItem, AccessToggle, Blast, ToggleState,
+        };
+        let path_line = "Puts the ardia command on your PATH so terminals, scripts and agents can run it even while Ardia is closed";
+        host.set_official_plugins(
+            Some(vec![OfficialPlugin {
+                name: "cli".into(),
+                title: "Command Line".into(),
+                blurb: "Drive Ardia from your terminal or an agent.".into(),
+                icon: "terminal.fill".into(),
+                state: OfficialPluginState::Installed,
+                version: Some("0.9.0".into()),
+                update: None,
+                example: Some("ardia tabs".into()),
+            }]),
+            None,
+        );
+        host.set_plugin_details(vec![
+            PluginDetail {
+                name: "cli".into(),
+                title: "Command Line".into(),
+                version: Some("0.9.0".into()),
+                description: "Drive Ardia from your terminal or an agent.".into(),
+                loads: true,
+                official: true,
+                programs: vec!["ardia".into()],
+                consent: vec![
+                    PluginLine {
+                        icon: "terminal".into(),
+                        text: "Ardia control: the ardia command and programs you let in can use every tab and page, your signed-in sites, and uploads and downloads".into(),
+                    },
+                    PluginLine {
+                        icon: "terminal".into(),
+                        text: format!("Subprocesses: {path_line}"),
+                    },
+                ],
+                removable: true,
+                ..PluginDetail::default()
+            },
+            PluginDetail {
+                name: "tab-notes".into(),
+                title: "Tab Notes".into(),
+                version: Some("1.2.0".into()),
+                description: "Notes for each tab, in a side panel.".into(),
+                loads: true,
+                active: true,
+                enabled: true,
+                status: Some("Running".into()),
+                consent: vec![PluginLine {
+                    icon: "macwindow".into(),
+                    text: "Browser & Tabs: Tabs, layouts and live tab events".into(),
+                }],
+                removable: true,
+                ..PluginDetail::default()
+            },
+        ]);
+        host.set_plugin_programs(vec![ardia_ui::plugins::model::PluginPrograms {
+            plugin: "cli".into(),
+            title: "Command Line".into(),
+            programs: vec!["ardia".into()],
+            status: ardia_ui::plugins::model::ProgramsStatus::Linked {
+                linked: vec!["ardia".into()],
+                refused: vec![],
+                bin_dir: "~/.local/bin".into(),
+            },
+        }]);
+        host.set_access_disclosures(vec![AccessDisclosure {
+            id: "cli".into(),
+            title: "Command Line".into(),
+            version: "0.9.0".into(),
+            description: "Drive Ardia from your terminal or an agent.".into(),
+            items: vec![AccessItem {
+                blast: Blast::Subprocesses,
+                detail: path_line.into(),
+            }],
+            toggles: vec![ToggleState {
+                toggle: AccessToggle::Enabled,
+                on: false,
+                available: true,
+            }],
+            ..AccessDisclosure::default()
+        }]);
+    }
+
+    fn shoot_the_plugins_settings() {
+        use ardia_ui::settings::rows::Pane;
+        let open = |pane: Pane| {
+            let platform = gpui_platform::current_platform(true);
+            let mut cx = HeadlessAppContext::with_platform(
+                platform.text_system(),
+                Arc::new(()),
+                gpui_platform::current_headless_renderer,
+            );
+            cx.update(bind_global_keybindings);
+            let host = MockUiHost::fresh();
+            host.open_window(WindowKind::Main, Some("https://example.com/docs/start"))
+                .expect("a window");
+            host.dispatch(Action::UpdateSettings {
+                patch: SettingsPatch::new().set("appearance", "light"),
+                from_sync: false,
+            });
+            plugins_host(&host);
+            let shared: Arc<dyn UiHost> = host.clone();
+            let handle = cx
+                .update(|cx| {
+                    ardia_ui::settings::request_pane(pane, cx);
+                    ardia_ui::open_settings_window(shared, cx)
+                })
+                .expect("settings open");
+            let mut shot = Shot {
+                cx,
+                host,
+                window: WindowId::new("settings"),
+                handle,
+            };
+            shot.settle();
+            shot
+        };
+        let mut list = open(Pane::Plugins);
+        list.save("settings-plugins-list", 0, 2000);
+        let row = list
+            .cx
+            .update_window(list.handle, |_, window, _| {
+                window.debug_bounds("official:cli")
+            })
+            .expect("the window is open")
+            .expect("the Command Line row");
+        press(
+            &mut list,
+            Point {
+                x: row.origin.x + Pixels::from(120.0),
+                y: row.center().y,
+            },
+        );
+        list.save("settings-plugins-command-line", 0, 2000);
+        let mut advanced = open(Pane::Advanced);
+        advanced
+            .cx
+            .update_window(advanced.handle, |root, _, cx| {
+                let view = root
+                    .downcast::<ardia_ui::settings::SettingsWindowView>()
+                    .expect("the settings view");
+                view.update(cx, |view, cx| view.reveal("advanced.allowedPrograms", cx));
+            })
+            .expect("the window is open");
+        advanced.settle();
+        advanced.save("settings-advanced-command-line", 0, 2000);
+    }
+
     fn shoot_settings_in_each_language() {
         use ardia_ui::settings::rows::Pane;
         for (language, query) in [("en", "downloads"), ("zh-Hans", "下载")] {
@@ -2887,6 +3038,7 @@ mod mac {
                 "settings-theme-hex",
                 shoot_the_theme_editor_hex_field_in_settings,
             ),
+            ("settings-plugins", shoot_the_plugins_settings),
             ("tab-containers", shoot_tab_containers),
             (
                 "new-tab-insert",

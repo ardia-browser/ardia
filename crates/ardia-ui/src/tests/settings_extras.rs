@@ -426,7 +426,7 @@ fn details() -> Vec<PluginDetail> {
             loads: true,
             official: true,
             active: true,
-            full_control: true,
+            removable: true,
             ..PluginDetail::default()
         },
         PluginDetail {
@@ -435,6 +435,7 @@ fn details() -> Vec<PluginDetail> {
             version: Some("1.0".into()),
             description: "Does things".into(),
             loads: true,
+            removable: true,
             ..PluginDetail::default()
         },
     ]
@@ -479,6 +480,94 @@ fn the_plugins_pane_lists_official_plugins_apart_from_yours(cx: &mut TestAppCont
         "demo".into(),
         PluginCommand::Restart
     )));
+}
+
+fn installed_cli(example: Option<&str>) -> OfficialPlugin {
+    OfficialPlugin {
+        name: "cli".into(),
+        title: "Command Line".into(),
+        blurb: "Drive Ardia from your terminal or an agent.".into(),
+        icon: "terminal.fill".into(),
+        state: OfficialPluginState::Installed,
+        version: Some("0.9.0".into()),
+        update: None,
+        example: example.map(str::to_owned),
+    }
+}
+
+fn plugins_pane(cx: &mut TestAppContext) -> (Arc<MockUiHost>, WindowHandle<SettingsWindowView>) {
+    let host = MockUiHost::fresh();
+    host.set_official_plugins(Some(vec![installed_cli(Some("ardia tabs"))]), None);
+    host.set_plugin_details(details());
+    host.set_access_disclosures(vec![crate::plugins::disclosure::AccessDisclosure {
+        id: "cli".into(),
+        title: "Command Line".into(),
+        version: "0.9.0".into(),
+        toggles: vec![crate::plugins::disclosure::ToggleState {
+            toggle: crate::plugins::disclosure::AccessToggle::Enabled,
+            on: false,
+            available: true,
+        }],
+        ..Default::default()
+    }]);
+    let handle = settings(cx, host.clone());
+    click(cx, handle.into(), "settings-pane:Plugins");
+    (host, handle)
+}
+
+#[gpui::test]
+fn every_installed_plugin_row_carries_the_same_on_off_switch(cx: &mut TestAppContext) {
+    let (host, handle) = plugins_pane(cx);
+    assert!(shown(cx, handle.into(), "official:cli"));
+    assert!(shown(cx, handle.into(), "toggle:plugin:cli"));
+    assert!(shown(cx, handle.into(), "toggle:plugin:demo"));
+    host.take_calls();
+    send(cx, handle, "settings:extras:off:cli");
+    assert!(
+        host.calls()
+            .contains(&HostCall::TurnPluginOff("cli".into()))
+    );
+    send(cx, handle, "settings:extras:on:cli");
+    assert!(host.calls().contains(&HostCall::TurnPluginOn("cli".into())));
+}
+
+#[gpui::test]
+fn the_plugins_pane_has_no_second_access_switch_but_keeps_the_inspector(cx: &mut TestAppContext) {
+    let (_, handle) = plugins_pane(cx);
+    assert!(!shown(cx, handle.into(), "plugins-access"));
+    assert!(!shown(cx, handle.into(), "access-card:cli"));
+    assert!(shown(cx, handle.into(), "plugins-inspector"));
+}
+
+#[gpui::test]
+fn what_it_gets_always_lists_the_plugins_access(cx: &mut TestAppContext) {
+    let (host, handle) = plugins_pane(cx);
+    click(cx, handle.into(), "official:cli");
+    assert_eq!(
+        handle
+            .read_with(cx, |view, _| view.detail().cloned())
+            .expect("open"),
+        Some(Detail::Plugin("cli".into()))
+    );
+    assert!(
+        shown(cx, handle.into(), "plugin-gets:0"),
+        "an empty list still says what it gets"
+    );
+    let mut listed = details();
+    listed[0].consent = vec![
+        crate::host::PluginLine {
+            icon: "terminal".into(),
+            text: "Ardia control: every tab".into(),
+        },
+        crate::host::PluginLine {
+            icon: "terminal".into(),
+            text: "Subprocesses: Puts the ardia command on your PATH".into(),
+        },
+    ];
+    host.set_plugin_details(listed);
+    handle.update(cx, |_, _, cx| cx.notify()).expect("open");
+    assert!(shown(cx, handle.into(), "plugin-gets:0"));
+    assert!(shown(cx, handle.into(), "plugin-gets:1"));
 }
 
 fn setup_field_focused(cx: &mut TestAppContext, handle: WindowHandle<SettingsWindowView>) -> bool {

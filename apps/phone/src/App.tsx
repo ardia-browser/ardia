@@ -46,7 +46,7 @@ import { useBaseSystemBars, useSystemBars } from "./state/app/systemBars";
 import { useSearchFromDockedMenu, useSearchOpen, useSearchOrigin } from "./state/search/hooks";
 import { useLeavingTab, useOpeningTab, usePrimedTab, useSheet, useSurface } from "./state/browse/hooks";
 import { reportShownPage, startShownPage } from "./state/browse/shownPageSource";
-import { appBecameActive, appWillResignActive, closeArchive, deckPullInFlight, goBackToStartIfEmpty, keepFrontPictureCurrent, startBrowser, type Surface } from "./state/browse/store";
+import { appBecameActive, appWillResignActive, closeArchive, deckPullInFlight, goBackToStartIfEmpty, keepFrontPictureCurrent, startBrowser, tellStoreHealth, type Surface } from "./state/browse/store";
 import { refreshHiddenDeck, resizeRoot } from "./state/browse/deckHold";
 import { useDeckStandbyWanted } from "./state/browse/deckStandby";
 import { deckPullGrowing } from "./state/browse/deckPull";
@@ -116,6 +116,7 @@ export default function App() {
   useEffect(() => {
     if (!ready) return;
     const frame = requestAnimationFrame(() => {
+      tellStoreHealth();
       if (Platform.OS === "android") followDynamicScheme();
       void reportLaunch(Date.now());
       startUpdateChecks();

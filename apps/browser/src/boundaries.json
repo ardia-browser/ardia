@@ -3481,7 +3481,7 @@
       "id": "phone-intents:parameters",
       "source": "phone-other-app",
       "detected": false,
-      "guard": "App Intent parameters from Siri and Shortcuts: OpenURLInArdiaIntent refuses a non http(s) URL, SearchWithArdiaIntent's query is trimmed and then cut to 2,048 characters with control characters flattened by linkRules; Android's ACTION_WEB_SEARCH, ACTION_SEARCH and ACTION_PROCESS_TEXT text is cut to 64 KiB before it is read",
+      "guard": "App Intent parameters from Siri and Shortcuts: OpenURLInArdiaIntent refuses a non http(s) URL, SearchWithArdiaIntent's query is trimmed and then cut to 2,048 UTF-16 units with control characters flattened by linkRules; Android reads the full ACTION_WEB_SEARCH, ACTION_SEARCH and ACTION_PROCESS_TEXT extra before words() limits it to 65,536 UTF-16 units",
       "checks": [
         "apps/phone/ios/Ardia/Intents.swift#notWebPage",
         "apps/phone/src/lib/inputLimits.ts#flatText",
@@ -3533,7 +3533,7 @@
       "id": "phone-page:title",
       "source": "page",
       "detected": false,
-      "guard": "the page title in browser state and visit payloads crosses the bridge cut to 1,024 UTF-16 units (PagePayloads.pageTitle on both phones), and tab and history titles are cut again to 1,024 before SQLite stores or sync sends them; a history visit whose address uses more than 32 KiB of UTF-8 is dropped",
+      "guard": "the page title in browser state and visit payloads crosses the bridge cut to 1,024 UTF-16 units (PagePayloads.pageTitle on both phones). New tab and history writes cut titles to 1,024 UTF-16 units before SQLite stores them. Sync can still export longer titles from existing rows. A history visit whose address uses more than 32 KiB of UTF-8 is dropped",
       "checks": [
         "packages/phone/ios/PagePayloads.swift#pageTitle",
         "packages/phone/android/src/main/java/com/ardia/phone/PagePayloads.kt#pageTitle",

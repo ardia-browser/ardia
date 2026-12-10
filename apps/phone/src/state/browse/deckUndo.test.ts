@@ -287,7 +287,7 @@ const nullValue = () => null;
 const appearance = () => ({ dark: false, canvas: "#fff" });
 const styleSheet = { create: <T,>(styles: T) => styles };
 
-test("startup quarantines a damaged visits index and shows the recovery warning", (t) => {
+test("startup quarantines a damaged visits index and reports recovery when the UI is ready", (t) => {
   t.mock.timers.enable({ apis: ["setInterval"] });
   const directory = mkdtempSync(join(tmpdir(), "ardia-visits-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
@@ -328,6 +328,9 @@ test("startup quarantines a damaged visits index and shows the recovery warning"
   browse.startBrowser();
   assert.deepEqual(readFileSync(quarantined), damaged);
   assert.equal(store.health, "recovered");
+  assert.deepEqual(warnings, []);
+  assert.equal(acknowledged, false);
+  browse.tellStoreHealth();
   assert.deepEqual(warnings, [[STORE_HEALTH_WORDS.recovered, "warning"]]);
   assert.ok(acknowledged);
   assert.equal(createHistoryLog(store.db).record("https://new.example/", "New", "link", null, 2)?.id, 1);

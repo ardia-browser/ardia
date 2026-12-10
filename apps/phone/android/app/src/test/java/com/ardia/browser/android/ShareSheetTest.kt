@@ -106,6 +106,20 @@ class ShareSheetTest {
     }
 
     @Test
+    fun aPageWhoseEncodedLinkExceedsTheIntakeLimitCannotOpen() {
+        val context = RuntimeEnvironment.getApplication()
+        val url = "https://example.com/?x=" + "&".repeat(12_000) + "z"
+        assertTrue(PhoneSystemLinks.fitsLink(url))
+        val model = ShareSheetModel(
+            SharedPage.from(url, null), synced, TestScope(),
+            { PhoneShareActivity.openInMain(context, it) }, { _, _ -> true }, {}, {},
+        )
+        model.openInArdia()
+        assertEquals(ShareSheetModel.Phase.Done(ShareSheetModel.Message.CouldNotOpen, false), model.phase)
+        assertNull(shadowOf(context).nextStartedActivity)
+    }
+
+    @Test
     fun sendTargetsAppearOnlyWithSyncOnAndAPage() {
         val page = SharedPage.from("https://example.com", null)
         assertEquals(listOf(mac), model(page, synced).sendTargets)

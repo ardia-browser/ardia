@@ -124,12 +124,11 @@ export function startBrowser(beforeOpening: () => void = () => undefined, afterT
   archiveTimer = setInterval(archiveDueTabs, AUTO_ARCHIVE_CHECK_MS);
   listenToPages(pageEvent);
   onTabWritesStalled(() => showToast(tabWords.notSaved, "warning"));
-  tellStoreHealth();
   if (!SCROLL_REST_IS_REPORTED) watchFrontScroll(frontPageId, pictureScrolledOrQuietPage);
   if (!currentPreferences().hasFinishedOnboarding) showOnboarding();
 }
 
-function tellStoreHealth() {
+export function tellStoreHealth() {
   const health = browserDatabaseHealth();
   if (health !== "durable") showToast(STORE_HEALTH_WORDS[health], "warning", TOAST_ACTION_DURATION_MS);
   if (health === "recovered") acknowledgeBrowserDatabaseRecovery();

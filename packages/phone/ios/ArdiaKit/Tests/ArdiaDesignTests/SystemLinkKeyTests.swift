@@ -89,4 +89,10 @@ struct SystemLinkKeyTests {
   @Test func `no key on this device means no link is trusted`() throws {
     #expect(!SystemLinkKey.isSigned(SystemLink.voiceSearch.url(signedWith: "abc"), by: nil))
   }
+
+  @Test func `encoding a shared page can exceed the URL intake limit`() throws {
+    let url = try #require(URL(string: "https://example.com/?x=" + String(repeating: "&", count: 12_000) + "z"))
+    #expect(SystemInputLimits.fitsLink(url.absoluteString))
+    #expect(!SystemInputLimits.fitsLink(SystemLink.open(url).url.absoluteString))
+  }
 }

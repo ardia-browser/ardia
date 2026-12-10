@@ -16,6 +16,7 @@ import com.ardia.browser.android.system.SystemDevice
 import com.ardia.browser.android.system.SystemStore
 import com.ardia.design.ArdiaTheme
 import com.ardia.phone.PhoneBrowsingSource
+import com.ardia.phone.PhoneSystemLinks
 import com.ardia.phone.ShareSends
 import com.ardia.phone.SyncOffer
 import com.ardia.phone.UsageConsent
@@ -60,11 +61,14 @@ class PhoneShareActivity : ComponentActivity() {
         private const val TEXT_LIMIT = 16 * 1024
         private const val SUBJECT_LIMIT = 1024
 
-        internal fun openInMain(context: Context, link: String): Boolean = try {
-            context.startActivity(SystemIntents.main(context, link))
-            true
-        } catch (missing: ActivityNotFoundException) {
-            false
+        internal fun openInMain(context: Context, link: String): Boolean {
+            if (!PhoneSystemLinks.fitsLink(link)) return false
+            return try {
+                context.startActivity(SystemIntents.main(context, link))
+                true
+            } catch (missing: ActivityNotFoundException) {
+                false
+            }
         }
 
         fun sharedPage(intent: Intent?): SharedPage {

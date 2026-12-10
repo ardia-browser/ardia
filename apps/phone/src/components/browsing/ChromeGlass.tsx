@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { StyleSheet } from "react-native";
-import Animated, { cancelAnimation, Easing, runOnJS, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
+import Animated, { cancelAnimation, Easing, ReduceMotion, runOnJS, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
 import { usePreferences } from "../../state/settings/store";
 import { SystemGlass, systemGlassIsNative } from "../../platform/systemGlass";
 import { barGlassDarkOverride, barGlassTint, inkOnGlass } from "./barGlassRules";
@@ -62,29 +62,40 @@ export function ChromeGlass({ tint, nativeID, followsPage = false, ...props }: C
 }
 
 function useShownProgress(shown: boolean, shownMs: number | undefined, fadesWithReduceMotion: boolean, onShownEnd?: ShownEnd) {
-  const progress = useSharedValue(shown ? 1 : 0);
+  const progress = useSharedValue(0);
   const reduced = useReducedMotion();
   const settled = useRef(onShownEnd);
   settled.current = onShownEnd;
-  const previous = useRef(shown);
+  const previous = useRef<boolean | null>(null);
+  const transitioned = useRef(false);
+  const running = useRef(false);
   useEffect(() => {
-    if (previous.current === shown) return;
+    const mounted = previous.current === null;
+    if (previous.current === shown && !running.current) return;
+    if (!mounted && previous.current !== shown) transitioned.current = true;
     previous.current = shown;
+    if (mounted && !shown) return;
+    const notifyOnEnd = transitioned.current;
     const duration = carriedFadeMs(shownMs, reduced, fadesWithReduceMotion);
     const target = shown ? 1 : 0;
     if (duration <= 0) {
+      running.current = false;
       cancelAnimation(progress);
       progress.value = target;
-      settled.current?.({ nativeEvent: { shown } });
+      if (notifyOnEnd) settled.current?.({ nativeEvent: { shown } });
       return;
     }
-    const notify = () => settled.current?.({ nativeEvent: { shown } });
-    progress.value = withTiming(target, { duration, easing: shown ? Easing.out(Easing.quad) : Easing.in(Easing.quad) }, (finished) => {
+    running.current = true;
+    const notify = () => {
+      running.current = false;
+      if (notifyOnEnd) settled.current?.({ nativeEvent: { shown } });
+    };
+    progress.value = withTiming(target, { duration, reduceMotion: ReduceMotion.Never, easing: shown ? Easing.out(Easing.quad) : Easing.in(Easing.quad) }, (finished) => {
       "worklet";
       if (finished) runOnJS(notify)();
     });
     return () => cancelAnimation(progress);
-  }, [shown, shownMs, reduced, fadesWithReduceMotion]);
+  }, [shown]);
   return progress;
 }
 

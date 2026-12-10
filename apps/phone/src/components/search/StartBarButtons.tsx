@@ -21,7 +21,11 @@ export function StartCircleButton({ icon, label, testID, diameter = controlSize.
           </PressedGlyph>
         </FadingGlyphs>
       </BarGlass>
-      {dot ? <NoticeDot style={dotBesideGlyph(diameter)} /> : null}
+      {dot ? (
+        <FadingGlyphs testID={`${testID}DotFade`} pointerEvents="none" fade={glyphFade} style={styles.dotLayer}>
+          <NoticeDot style={dotBesideGlyph(diameter)} />
+        </FadingGlyphs>
+      ) : null}
     </PressInPlace>
   );
 }
@@ -33,4 +37,5 @@ function pressIn(prepare: () => void) {
 
 const styles = StyleSheet.create({
   centered: { alignItems: "center", justifyContent: "center" },
+  dotLayer: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 },
 });

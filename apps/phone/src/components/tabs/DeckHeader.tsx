@@ -17,11 +17,11 @@ import { MenuTrigger, spaceSystemImage, type MenuOpener } from "../ui/MenuTrigge
 import { PressedGlyph } from "../ui/PressInPlace";
 import { SpaceTitle, spaceMenuSymbol } from "../search/StartSpaces";
 import { FadingGlyphs, GlassCircleButton, type ChromeFade } from "./ChromeButtons";
-import { DeckHitTarget } from "./DeckHitTarget";
+import { DeckHitTarget, useGroupHitOrigin } from "./DeckHitTarget";
 import { IncognitoSwitchMenu, SPACES_HINT } from "./DeckBottomBar";
 import { useUpdateDot } from "../../state/appUpdate/store";
 import { ChromeGlass } from "../browsing/ChromeGlass";
-import { BarGlassGroup } from "../browsing/BarGlass";
+import { BarGlassGroup, useBarGlassGroup } from "../browsing/BarGlass";
 import type { BarSpan } from "../../lib/bottomBarSpan";
 
 type Props = {
@@ -109,6 +109,7 @@ type SwitcherProps = ChromeFade & {
   place: ViewStyle;
   drawn?: boolean;
   live: boolean;
+  originX?: number;
   originY: number;
   hitStyle?: StyleProp<ViewStyle>;
   fade?: FadeStyle;
@@ -122,7 +123,7 @@ type SwitcherProps = ChromeFade & {
 
 type FadeStyle = ComponentProps<typeof Animated.View>["style"];
 
-export function DeckSpacesSwitcher({ opener, height, place, drawn = false, live, originY, hitStyle, fade, covered = false, onWidth, truncates = false, underlay = false, menusShown, onMenu, glassShown, glassShownMs, glyphFade }: SwitcherProps) {
+export function DeckSpacesSwitcher({ opener, height, place, drawn = false, live, originX = 0, originY, hitStyle, fade, covered = false, onWidth, truncates = false, underlay = false, menusShown, onMenu, glassShown, glassShownMs, glyphFade }: SwitcherProps) {
   const incognito = useIncognito();
   const deckDark = useBackdropDark("deck", incognito);
   const { current, spaceItems } = useDeckSpaces();
@@ -144,7 +145,7 @@ export function DeckSpacesSwitcher({ opener, height, place, drawn = false, live,
     </MenuTrigger>
   );
   return (
-    <DeckHitTarget control="spaces" live={live} originY={originY} style={hitStyle}>
+    <DeckHitTarget control="spaces" live={live} originX={originX} originY={originY} style={hitStyle}>
       {onWidth || fade ? (
         <Animated.View testID="deckSwitcherFade" collapsable={false} onLayout={(event) => onWidth?.(event.nativeEvent.layout.width)} pointerEvents={covered ? "none" : "box-none"} importantForAccessibility={covered ? "no-hide-descendants" : "auto"} accessibilityElementsHidden={covered} style={fade}>
           {trigger}
@@ -162,17 +163,20 @@ export function DeckHeader({ safeTop, sides, menusShown = true, onMenu, moreOpen
   const { spaces, current } = useDeckSpaces();
   const below = safeTop + deckHeaderBottom() + deckChromeLayout.menuGap;
   const rowTop = safeTop + deckChromeLayout.headerCenter - browseLayout.hitTarget / 2;
+  const groupNative = useBarGlassGroup();
+  const groupOrigin = useGroupHitOrigin(groupNative, sides.left, rowTop);
   const padding = sides.left === sides.right ? { paddingHorizontal: sides.left } : { paddingLeft: sides.left, paddingRight: sides.right };
   return (
     <View testID="deckHeader" pointerEvents="box-none" style={[styles.row, { top: rowTop }, padding]}>
-      <BarGlassGroup incognito={incognito} dark={deckDark} followsPage={false} style={styles.group}>
+      <BarGlassGroup incognito={incognito} dark={deckDark} followsPage={false} onLayout={groupOrigin.onGroupLayout} style={styles.group}>
       {current && spaces.length > 1 ? (
         <DeckSpacesSwitcher
           opener={spacesOpener}
           height={deckLook.switcherHeight}
           place={{ top: below, left: sides.left, width: tabsLayout.menuWidth }}
           live={hits}
-          originY={rowTop}
+          originX={groupOrigin.originX}
+          originY={groupOrigin.originY}
           hitStyle={styles.switcher}
           truncates={privacy !== undefined}
           underlay={underlay}
@@ -210,7 +214,8 @@ export function DeckHeader({ safeTop, sides, menusShown = true, onMenu, moreOpen
           onMenu={onMenu}
           place={{ top: below, right: sides.right, width: tabsLayout.menuWidth }}
           hits={hits}
-          originY={rowTop}
+          originX={groupOrigin.originX}
+          originY={groupOrigin.originY}
           diameter={deckChromeLayout.headerCircle}
           underlay={underlay}
           glassShown={glassShown}
@@ -224,7 +229,8 @@ export function DeckHeader({ safeTop, sides, menusShown = true, onMenu, moreOpen
         diameter={deckChromeLayout.headerCircle}
         testID="deckHeaderMore"
         live={hits}
-        originY={rowTop}
+        originX={groupOrigin.originX}
+        originY={groupOrigin.originY}
         dark={deckDark}
         underlay={underlay}
         menusShown={menusShown}

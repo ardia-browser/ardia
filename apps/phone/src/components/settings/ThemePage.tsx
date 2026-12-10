@@ -1,12 +1,12 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { GestureHandlerRootView, LegacyScrollView } from "react-native-gesture-handler";
-import { lookAngle, MAX_THEME_STOPS, THEME_TEXTURES, withAddedStop, withAngle, withoutStop, withTexture, type ProfileTheme, type ThemeMode, type ThemeTexture } from "@ardia/core/src/theme.ts";
+import { lookAngle, MAX_THEME_STOPS, startingTheme, THEME_TEXTURES, withAddedStop, withAngle, withoutStop, withTexture, type ProfileTheme, type ThemeMode, type ThemeTexture } from "@ardia/core/src/theme.ts";
 import { customLook, shownTheme, type ProfileLook } from "../../lib/profileLook";
 import { editedLook, keptReadable, TEXTURE_NAMES, THEME_MODES } from "../../lib/themeEditor";
 import { dropThemeDraft, editCustomTheme, editedChoice, startingCustomTheme, stopMatchingToEdit } from "../../state/settings/customTheme";
 import { popSettings } from "../../state/settings/nav";
-import { useCustomTheme } from "../../state/settings/themeDraft";
+import { chosenOwnTheme } from "../../state/settings/themeDraft";
 import { capsule, CustomLookBackdrop, font, press, settingsLayout, slotAround, space, Symbol, themeEditorLayout as L, useProfileLook, useTheme } from "../ui";
 import { ButtonRow, Divider, Group, PickerRow, SettingsHostedContext, SettingsPage } from "./SettingsKit";
 import { themeStepperLayout } from "./settingsTokens";
@@ -74,13 +74,16 @@ const MATCHING_MAC = "matchMac";
 
 export function ThemePage() {
   const look = useProfileLook();
-  const stored = useCustomTheme();
+  const stored = usePreferences(chosenOwnTheme);
   const colorChoice = usePreferences((p) => p.colorChoice);
   const syncEnabled = useSyncEnabled();
   const matchingMac = syncEnabled && colorChoice === null;
   const target = matchingMac ? null : editedChoice(colorChoice, look);
   const saved = stored !== null;
-  const fallback = useMemo(() => (saved ? null : startingCustomTheme(look)), [target, saved, look]);
+  const fallback = useMemo(() => {
+    if (saved) return null;
+    return look.custom?.source === "own" ? startingTheme(look.swatch) : startingCustomTheme(look);
+  }, [saved, look]);
   return <ThemeEditor key={target ?? MATCHING_MAC} stored={stored ?? fallback!} target={target} look={look} onStopMatching={() => stopMatchingToEdit(look)} />;
 }
 
@@ -147,7 +150,7 @@ function ThemeEditor({ stored, target, look, onStopMatching }: { stored: Profile
             <Divider />
             <Row title="Direction">
               <Text style={[font.body, styles.degrees, { color: ui.secondaryLabel }]}>{Math.round(lookAngle(theme))}°</Text>
-              <DirectionDial angle={lookAngle(theme)} onChange={(angle, settle) => change(withAngle(theme, angle), settle)} onCancel={cancel} blocks={blocks} />
+              <DirectionDial angle={lookAngle(theme)} committedAngle={lookAngle(editing)} onChange={(angle, settle) => change(withAngle(theme, angle), settle)} onCancel={cancel} blocks={blocks} />
             </Row>
           </Group>
           <Group header="Effects">

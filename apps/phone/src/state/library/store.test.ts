@@ -2,18 +2,21 @@ import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import test from "node:test";
 import type { PhoneInbox, SyncedProfile, SyncedView } from "../../platform/sync.ts";
-import { dismissToast, useToasts } from "../toasts/store.ts";
+import { dismissToast, useToasts, watchToastOutcomes } from "../toasts/store.ts";
 import { launchTabs, openTab } from "../tabs/tabsState.ts";
 import type { TabSpaces } from "../tabs/spaces.ts";
 import type { FeedVisit } from "./historyFeed.ts";
 
 const dependency = `data:text/javascript,${encodeURIComponent(`
   import { createStore } from ${JSON.stringify(import.meta.resolve("zustand/vanilla"))};
-  export const state = { counts: [], read: null, visits: [], reads: 0, inbox: [], applied: [], view: null, preferences: {}, preferenceError: null, deleteError: null, clearWebsiteError: null, hapticEvents: [] };
+  export const state = { counts: [], read: null, visits: [], reads: 0, inbox: [], applied: [], view: null, preferences: {}, preferenceError: null, deleteError: null, clearWebsiteError: null, hapticEvents: [], sendResult: null };
   export const useTabs = createStore(() => ({ incognito: false, spaces: { current: null, defaultId: null, known: [] } }));
   export const sync = {
     deviceId: () => null,
-    send: async () => false,
+    send: async () => state.sendResult !== null,
+    status: async () => ({ phase: "updated", isDemo: false }),
+    syncNow: async () => {},
+    sendState: async () => state.sendResult,
     inbox: async () => state.inbox,
     inboxApplied: async (ids) => { state.applied.push(...ids); },
     view: async () => state.view,
@@ -102,6 +105,7 @@ const { state, useTabs } = await import(dependency) as {
     deleteError: Error | null;
     clearWebsiteError: Error | null;
     hapticEvents: string[];
+    sendResult: "oversized" | null;
   };
   useTabs: { setState(patch: { incognito?: boolean; spaces?: TabSpaces }): void };
 };
@@ -574,6 +578,32 @@ test("a failed send retried while its toast is visible gets a fresh error toast"
     assert.equal(retry?.title, first?.title);
     assert.notEqual(retry?.id, first?.id);
   } finally {
+    dismissToast();
+  }
+});
+
+test("an oversized send fires error feedback when its sending toast updates in place", async () => {
+  const { tab } = openTab(launchTabs([], 0), { url: "https://example.com/oversized", origin: "typed", isPrivate: false }, 0, "oversized");
+  const mac = { id: "mac", name: "Mac", kind: "mac", lastSeen: null, isCurrent: false, canReceiveTabs: true };
+  const feedback: string[] = [];
+  const stages: string[] = [];
+  const stopFeedback = watchToastOutcomes((event) => feedback.push(event));
+  const stopStages = useToasts.subscribe(({ toast }) => { if (toast) stages.push(toast.stage); });
+  state.sendResult = "oversized";
+  try {
+    await sendTab(tab, mac);
+    assert.equal(useToasts.getState().toast?.stage, "sending");
+    const sendingId = useToasts.getState().toast?.id;
+    assert.deepEqual(feedback, []);
+
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.deepEqual(stages, ["sending", "failed"]);
+    assert.equal(useToasts.getState().toast?.id, sendingId);
+    assert.deepEqual(feedback, ["error"]);
+  } finally {
+    stopFeedback();
+    stopStages();
+    state.sendResult = null;
     dismissToast();
   }
 });

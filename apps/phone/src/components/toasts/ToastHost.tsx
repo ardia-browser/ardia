@@ -14,7 +14,7 @@ import { floatingBarClearance, floatingPillClearance, materialPillClearance, pag
 import { IDLE_TOAST_TOUCH, toastTouchDown, toastTouchDrag, toastTouchMove, toastTouchUp, type ToastTouch } from "../../state/toasts/touch";
 import { FLOATING_BAR_PLACE, floatingBarCenter } from "../../lib/deckGeometry";
 import { activatesToast, dismissesToast, toastAnnouncement, toastDragReturn, toastSemantics } from "../../state/toasts/semantics";
-import { dismissToast, holdToast, noteToastRoom, tapToast, type Toast, type ToastAction, type ToastIcon, type ToastTile } from "../../state/toasts/store";
+import { dismissToast, holdToast, noteToastRoom, tapToast, watchToastOutcomes, type Toast, type ToastAction, type ToastIcon, type ToastTile } from "../../state/toasts/store";
 import { browseLayout, chromeLayout, concentricRadius, font, PlateSymbol, PlateText, press, space, stroke, SurfaceInkProvider, Symbol, tabsMotion, toastLayout, toastMotion, useDesign, useSurfaceInk, useTheme, type SymbolName, useReduceMotion } from "../ui";
 import { toastGesture, toastTileInk } from "./toastTokens";
 import { materialBarPill, materialBottomBar } from "../ui/materialTokens";
@@ -133,12 +133,12 @@ function useShownToast(reduceMotion: boolean) {
   const appear = useSharedValue(0);
   const departing = useSharedValue(0);
   const shownId = toast?.id ?? null;
+  useLayoutEffect(() => watchToastOutcomes(haptic), []);
   useLayoutEffect(() => {
     if (toast) last.current = toast;
   }, [toast]);
   useLayoutEffect(() => {
     if (toast) {
-      if (toast.outcome) haptic(toast.outcome);
       last.current = toast;
       setLeaving(null);
       departing.value = 0;

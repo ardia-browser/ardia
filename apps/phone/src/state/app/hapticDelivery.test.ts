@@ -56,29 +56,38 @@ test("a missing shared-object voice falls back for one event and retries on the 
   assert.equal(lookups, 2);
 });
 
-test("the dial fires on notch entry before queued React Native updates run", () => {
+test("the dial rotates with each detent and restores its angle and notch tracking on cancel", () => {
   type Point = { x: number; y: number };
   const callbacks = new Map<string, (event: Point, success?: boolean) => void>();
   const queue: (() => void)[] = [];
-  const strikes: string[] = [];
+  const strikes: [string, string][] = [];
   const changes: [number, boolean][] = [];
+  const sharedValues: { value: unknown }[] = [];
+  let sharedIndex = 0;
+  let rotation: () => { transform: [{ rotate: string }] };
+  let cancellations = 0;
+  const handStyle = {};
+  const angleOnUI = () => rotation().transform[0].rotate;
   const gesture = {
     withTestId: () => gesture,
     minDistance: () => gesture,
     onBegin: (fn: (p: Point) => void) => { callbacks.set("begin", fn); return gesture; },
     onUpdate: (fn: (p: Point) => void) => { callbacks.set("update", fn); return gesture; },
     onEnd: (fn: (p: Point, ok?: boolean) => void) => { callbacks.set("end", fn); return gesture; },
-    onFinalize: () => gesture,
+    onFinalize: (fn: (p: Point, ok?: boolean) => void) => { callbacks.set("finalize", fn); return gesture; },
   };
   const { DirectionDial } = load<typeof import("../../components/settings/ThemeControls")>("../../components/settings/ThemeControls.tsx", {
-    react: { useMemo: (make: () => unknown) => make(), useRef: (current: unknown) => ({ current }) },
+    react: { useLayoutEffect: (effect: () => void) => effect(), useMemo: (make: () => unknown) => make(), useRef: (current: unknown) => ({ current }) },
     "react-native": { StyleSheet: { create: (styles: unknown) => styles } },
     "react-native-gesture-handler": { Gesture: { Pan: () => gesture } },
     "react-native-reanimated": {
-      useSharedValue: (value: unknown) => ({ value }),
+      default: { View: "animated" },
+      useSharedValue: (value: unknown) => sharedValues[sharedIndex++] ??= { value },
+      useAnimatedStyle: (style: typeof rotation) => { rotation = style; return handStyle; },
       runOnJS: (fn: (...args: unknown[]) => void) => (...args: unknown[]) => queue.push(() => fn(...args)),
+      runOnUI: (fn: (angle: number) => void) => fn,
     },
-    "../../state/app/haptics": { haptic: (event: string) => strikes.push(event) },
+    "../../state/app/haptics": { haptic: (event: string) => strikes.push([event, angleOnUI()]) },
     "react-native-svg": {},
     "@ardia/core/src/theme.ts": {},
     "../../lib/themeEditor": { ...themeEditor, padWedges: () => [], padCentre: () => "" },
@@ -87,29 +96,51 @@ test("the dial fires on notch entry before queued React Native updates run", () 
       themeEditorLayout: { dial: 100, dialSnap: 4, dialNotch: 45 }, useTheme: () => ({}),
     },
     "./SettingsKit": {},
-  }, { createElement: () => null });
+  }, {
+    createElement: (type: string, props: { style?: unknown[] }) => {
+      if (type === "animated") assert.equal(props.style?.[1], handStyle);
+      return null;
+    },
+  });
 
-  DirectionDial({ angle: 0, onChange: (...args) => changes.push(args), onCancel: () => {} });
+  const render = (angle: number, committedAngle = angle) => {
+    sharedIndex = 0;
+    DirectionDial({ angle, committedAngle, onChange: (...args) => changes.push(args), onCancel: () => cancellations++ });
+  };
+  const right = { x: 100, y: 50 };
+  render(0);
   callbacks.get("begin")!({ x: 50, y: 0 });
   callbacks.get("update")!({ x: 50, y: 5 });
   callbacks.get("update")!({ x: 65, y: 0 });
-  callbacks.get("update")!({ x: 100, y: 50 });
-  callbacks.get("end")!({ x: 100, y: 50 }, true);
+  assert.equal(angleOnUI(), "17deg");
+  callbacks.get("update")!(right);
+  render(17, 0);
+  assert.equal(angleOnUI(), "90deg");
+  callbacks.get("finalize")!(right, false);
+  assert.equal(angleOnUI(), "0deg");
+  callbacks.get("begin")!(right);
+  callbacks.get("end")!(right, true);
+  callbacks.get("finalize")!(right, true);
+  assert.equal(angleOnUI(), "90deg");
 
-  assert.deepEqual(strikes, ["detent", "detent"]);
+  assert.deepEqual(strikes, [["detent", "0deg"], ["detent", "90deg"], ["detent", "90deg"]]);
   assert.deepEqual(changes, []);
   for (const report of queue) report();
-  assert.deepEqual(changes, [[0, false], [0, false], [17, false], [90, false], [90, true]]);
+  assert.deepEqual(changes, [[0, false], [0, false], [17, false], [90, false], [90, false], [90, true]]);
+  assert.equal(cancellations, 1);
+  render(135);
+  assert.equal(angleOnUI(), "135deg");
 });
 
-test("a camera callback captured before Cancel cannot play a scan haptic or submit a phrase", () => {
+function mountScan() {
   const elements = new Map<string, { onCode?: (text: string) => void; onPress?: () => void }>();
-  const pending: (() => void)[] = [];
+  const pending = new Set<() => void>();
   const events: string[] = [];
+  let unmount: (() => void) | undefined;
   const { SyncScan } = load<typeof import("../../components/sync/SyncScan")>("../../components/sync/SyncScan.tsx", {
     react: {
       useEffect: () => {},
-      useLayoutEffect: (effect: () => unknown) => effect(),
+      useLayoutEffect: (effect: () => () => void) => { unmount = effect(); },
       useRef: (current: unknown) => ({ current }),
       useState: (value: unknown) => [value === "checking" ? "granted" : value, () => {}],
     },
@@ -127,14 +158,33 @@ test("a camera callback captured before Cancel cannot play a scan haptic or subm
   }, {
     Fragment: "fragment",
     createElement: (type: string, props: { onCode?: (text: string) => void; onPress?: () => void }) => elements.set(type, props),
-    setTimeout: (callback: () => void) => pending.push(callback),
+    setTimeout: (callback: () => void) => { pending.add(callback); return callback; },
+    clearTimeout: (callback: () => void) => pending.delete(callback),
   });
 
   SyncScan({ onScan: () => events.push("scan"), onEnterWords: () => {}, onCancel: () => events.push("cancel") });
-  const read = elements.get("camera")!.onCode!;
-  elements.get("cancel")!.onPress!();
+  return { read: elements.get("camera")!.onCode!, cancel: elements.get("cancel")!.onPress!, unmount: unmount!, pending, events };
+}
+
+test("a camera callback captured before Cancel cannot play a scan haptic or submit a phrase", () => {
+  const { read, cancel, pending, events } = mountScan();
+  cancel();
   read("phrase");
   read("invalid");
   for (const callback of pending) callback();
   assert.deepEqual(events, ["cancel"]);
+});
+
+test("Cancel or unmount clears a scan accepted during the camera shutdown delay", () => {
+  for (const close of ["cancel", "unmount"] as const) {
+    const scanner = mountScan();
+    scanner.read("phrase");
+    const [scan] = scanner.pending;
+    assert.ok(scan);
+    scanner[close]();
+    assert.equal(scanner.pending.has(scan), false);
+    scan();
+    for (const callback of scanner.pending) callback();
+    assert.deepEqual(scanner.events, close === "cancel" ? ["detent", "cancel"] : ["detent"]);
+  }
 });

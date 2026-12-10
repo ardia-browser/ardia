@@ -1,7 +1,7 @@
-import { useContext, useMemo, useRef, useState, type ReactNode } from "react";
+import { useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
-import { runOnJS, useSharedValue } from "react-native-reanimated";
+import Animated, { runOnJS, runOnUI, useAnimatedStyle, useSharedValue } from "react-native-reanimated";
 import { haptic } from "../../state/app/haptics";
 import Svg, { Circle, Defs, Path, RadialGradient, Stop } from "react-native-svg";
 import { colorHex, stopLightness, withStopAt, withStopLightness, type ProfileTheme } from "@ardia/core/src/theme.ts";
@@ -241,28 +241,41 @@ export function ThemeSlider({
   );
 }
 
-export function DirectionDial({ angle, onChange, onCancel, blocks }: { angle: number; onChange: (angle: number, settle: boolean) => void } & Cancels & Blocks) {
+export function DirectionDial({ angle, committedAngle, onChange, onCancel, blocks }: { angle: number; committedAngle: number; onChange: (angle: number, settle: boolean) => void } & Cancels & Blocks) {
   const theme = useTheme();
   const latest = useRef({ onChange, onCancel });
   latest.current = { onChange, onCancel };
   const caughtNotch = useSharedValue<number | null>(null);
+  const handAngle = useSharedValue(committedAngle);
+  const restingAngle = useSharedValue(committedAngle);
+  const dragging = useSharedValue(false);
+  const rotation = useAnimatedStyle(() => ({ transform: [{ rotate: `${handAngle.value}deg` }] }));
+  useLayoutEffect(() => {
+    runOnUI((next: number) => {
+      "worklet";
+      restingAngle.value = next;
+      if (!dragging.value) handAngle.value = next;
+    })(committedAngle);
+  }, [committedAngle, dragging, handAngle, restingAngle]);
   const pan = useMemo(() => {
     const report = (next: number, settle: boolean) => latest.current.onChange(next, settle);
+    const cancel = () => latest.current.onCancel();
     const move = (x: number, y: number, settle: boolean) => {
       "worklet";
       const next = dialAngle(x - L.dial / 2, y - L.dial / 2, L.dialSnap, L.dialNotch);
       const notch = next % L.dialNotch === 0 ? next : null;
+      handAngle.value = next;
+      if (settle) restingAngle.value = next;
       if (notch !== null && notch !== caughtNotch.value) haptic("detent");
       caughtNotch.value = notch;
       runOnJS(report)(next, settle);
-    };
-    const cancel = (success: boolean) => {
-      if (!success) latest.current.onCancel();
     };
     const gesture = Gesture.Pan()
       .withTestId("themeDial")
       .minDistance(0)
       .onBegin((e) => {
+        dragging.value = true;
+        caughtNotch.value = null;
         move(e.x, e.y, false);
       })
       .onUpdate((e) => {
@@ -272,10 +285,15 @@ export function DirectionDial({ angle, onChange, onCancel, blocks }: { angle: nu
         if (success) move(e.x, e.y, true);
       })
       .onFinalize((_e, success) => {
-        runOnJS(cancel)(success);
+        dragging.value = false;
+        caughtNotch.value = null;
+        if (!success) {
+          handAngle.value = restingAngle.value;
+          runOnJS(cancel)();
+        }
       });
     return blocks ? gesture.blocksExternalGesture(blocks) : gesture;
-  }, [blocks, caughtNotch]);
+  }, [blocks, caughtNotch, dragging, handAngle, restingAngle]);
   const step = (by: number) => onChange((Math.round(angle / L.dialNotch) + by) * L.dialNotch, true);
   return (
     <GestureDetector gesture={pan}>
@@ -289,9 +307,9 @@ export function DirectionDial({ angle, onChange, onCancel, blocks }: { angle: nu
         onAccessibilityAction={(event) => step(event.nativeEvent.actionName === "increment" ? 1 : -1)}
         style={[styles.dial, { backgroundColor: theme.groupFill, borderColor: theme.separator }]}
       >
-        <View pointerEvents="none" style={[StyleSheet.absoluteFill, { transform: [{ rotate: `${angle}deg` }] }]}>
+        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, rotation]}>
           <View style={[styles.hand, { backgroundColor: theme.formAccent }]} />
-        </View>
+        </Animated.View>
         <View pointerEvents="none" style={[styles.hub, { backgroundColor: theme.formAccent }]} />
       </View>
     </GestureDetector>

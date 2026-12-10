@@ -20,30 +20,43 @@ export function SyncScan({ onScan, onEnterWords, onCancel, inline = false, retur
   const [access, setAccess] = useState<CameraAccess | "checking">("checking");
   const [rejected, setRejected] = useState(false);
   const judge = useRef(makeScanJudge()).current;
-  const done = useRef(false);
+  const exit = useRef<"open" | "leaving" | "cancelled" | "closed">("open");
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [leaving, setLeaving] = useState(false);
-  const leave = (then: () => void) => {
-    if (done.current) return;
-    done.current = true;
+  const leave = (then: () => void, reason: "leaving" | "cancelled" = "leaving") => {
+    const current = exit.current;
+    if (current !== "open" && !(current === "leaving" && reason === "cancelled")) return;
+    if (timer.current !== null) clearTimeout(timer.current);
+    exit.current = reason;
     setLeaving(true);
-    setTimeout(then, scanMotion.cameraStopMs);
+    timer.current = setTimeout(() => {
+      if (exit.current !== reason) return;
+      timer.current = null;
+      exit.current = "closed";
+      then();
+    }, scanMotion.cameraStopMs);
   };
+  const cancel = () => leave(onCancel, "cancelled");
   useLayoutEffect(() => {
-    done.current = false;
-    return () => { done.current = true; };
+    exit.current = "open";
+    return () => {
+      exit.current = "closed";
+      if (timer.current !== null) clearTimeout(timer.current);
+      timer.current = null;
+    };
   }, []);
   useEffect(() => {
     void prepareCamera().then(setAccess);
   }, []);
   useEffect(() => {
     const back = BackHandler.addEventListener("hardwareBackPress", () => {
-      leave(onCancel);
+      cancel();
       return true;
     });
     return () => back.remove();
   }, [onCancel, leaving]);
   const read = (text: string) => {
-    if (done.current) return;
+    if (exit.current !== "open") return;
     const verdict = judge(text);
     if (verdict.kind === "accept") {
       const phrase = verdict.phrase;
@@ -55,7 +68,6 @@ export function SyncScan({ onScan, onEnterWords, onCancel, inline = false, retur
     }
   };
   const cancelButton = useRef<ViewInstance>(null);
-  const cancel = () => leave(onCancel);
   const screen = (
       <ModalOverlay open closing={leaving} onDismiss={cancel} focus={cancelButton} returnFocusTo={returnFocusTo} testID="syncScanner" style={styles.screen}>
         {access === "checking" ? <ActivityIndicator style={styles.center} color={ink.white} /> : null}

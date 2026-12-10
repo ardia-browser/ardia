@@ -246,7 +246,7 @@ export async function sendTab(tab: BrowserTab, device: SyncedDevice) {
           if (disposition === "sent") {
             updateToast(toastId, { key: toastKey, stage: "sent", title: sentToast(device.name), detail, icon: "sent" });
           } else if (disposition === "failed") {
-            updateToast(toastId, { key: toastKey, stage: "failed", title: couldNotSendToast(device.name), detail: couldNotSendDetail(status.phase, state), icon: "warning" });
+            updateToast(toastId, { key: toastKey, stage: "failed", title: couldNotSendToast(device.name), detail: couldNotSendDetail(status.phase, state), icon: "warning", outcome: "error" });
           } else if (!queuedInitially || status.phase !== afterEnqueue.phase) {
             updateToast(toastId, { key: toastKey, stage: "queued", title: queuedSendToast(device.name), detail: queuedSendDetail(status.phase), icon: "sent" });
           }

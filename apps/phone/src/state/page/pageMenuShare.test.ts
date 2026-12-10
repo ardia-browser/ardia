@@ -5,6 +5,8 @@ import { dirname, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import type { PageEngineEvent } from "../../platform/pages.ts";
+import { dismissToast, showToast, useToasts, watchToastOutcomes } from "../toasts/store.ts";
 
 const PAGE_DIR = dirname(fileURLToPath(import.meta.url));
 const ACTIONS_PATH = resolve(PAGE_DIR, "actions.ts");
@@ -55,6 +57,7 @@ function loadActions({ os, sharesWithPrint }: { os: "ios" | "android"; sharesWit
 
   const sharePageCalls: Array<{ pageId: string; url: string; title: string }> = [];
   const shareLinkCalls: Array<{ url: string; title: string }> = [];
+  let pageListener: ((event: PageEngineEvent) => void) | undefined;
 
   const mocks: Record<string, unknown> = {
     "react-native": { Platform: { OS: os } },
@@ -103,7 +106,10 @@ function loadActions({ os, sharesWithPrint }: { os: "ios" | "android"; sharesWit
     "../search/store": { prepareSearch: () => undefined, presentSearch: () => undefined, searchState: () => ({}) },
     "../settings/store": { setPreference: () => undefined },
     "../pages/store": {
-      listenToPages: () => () => undefined,
+      listenToPages: (listener: (event: PageEngineEvent) => void) => {
+        pageListener = listener;
+        return () => { pageListener = undefined; };
+      },
       openPageInBackground: () => undefined,
       pageHandle: () => null,
       pageIsFullscreen: () => false,
@@ -159,7 +165,7 @@ function loadActions({ os, sharesWithPrint }: { os: "ios" | "android"; sharesWit
     "../../platform/launch": { launchValues: () => ({}) },
     "../sync/store": { syncData: () => ({}) },
     "../library/store": { libraryBack: () => false, useLibrary: libraryStore, closeLibrary: () => undefined },
-    "../toasts/store": { showToast: () => undefined },
+    "../toasts/store": { showToast },
   };
 
   const source = readFileSync(ACTIONS_PATH, "utf8");
@@ -177,6 +183,7 @@ function loadActions({ os, sharesWithPrint }: { os: "ios" | "android"; sharesWit
     actions: moduleObj.exports as {
       openPageMenu: () => Promise<void>;
       shareCurrentPage: () => void;
+      startPageUi: () => void;
       pageMenuPresentation: (event: { phase: "appear" | "disappear" | "release" | "dismiss"; token: number }) => void;
       pageMenuHidden: (token?: number | null) => void;
       shareOverPageMenu?: unknown;
@@ -184,9 +191,29 @@ function loadActions({ os, sharesWithPrint }: { os: "ios" | "android"; sharesWit
     pageUiStore,
     sharePageCalls,
     shareLinkCalls,
+    emitPageEvent: (event: PageEngineEvent) => pageListener?.(event),
     tab,
   };
 }
+
+test("two external app launch failures each fire error feedback on the same visible toast", () => {
+  const { actions, emitPageEvent, tab } = loadActions({ os: "ios", sharesWithPrint: true });
+  actions.startPageUi();
+  const feedback: string[] = [];
+  const stopFeedback = watchToastOutcomes((event) => feedback.push(event));
+  const failure: PageEngineEvent = { name: "page.externalAppMissing", pageId: tab.id, url: "example-app:open" };
+  try {
+    emitPageEvent(failure);
+    const first = useToasts.getState().toast;
+    assert.ok(first);
+    emitPageEvent(failure);
+    assert.equal(useToasts.getState().toast?.id, first.id);
+    assert.deepEqual(feedback, ["error", "error"]);
+  } finally {
+    stopFeedback();
+    dismissToast();
+  }
+});
 
 test("iPhone sharing from the page menu dismisses the menu first, then opens the share sheet once hidden", async () => {
   const { actions, pageUiStore, sharePageCalls, tab } = loadActions({ os: "ios", sharesWithPrint: true });

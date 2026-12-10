@@ -582,7 +582,7 @@ fn a_window_with_tabs_stays_open_while_its_warning_is_unanswered() {
     h.pump();
     assert!(
         h.state().window(second.as_str()).is_some(),
-        "a warning that can't be shown never closes the window"
+        "an unanswered warning never closes the window"
     );
     h.app
         .dispatch_action(Action::UpdateSettings {

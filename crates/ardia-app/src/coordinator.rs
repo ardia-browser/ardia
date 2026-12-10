@@ -6589,7 +6589,9 @@ impl UiHost for AppCoordinator {
                 && !coordinator.is_shutting_down()
                 && coordinator.gpui_window(&window_id).is_none()
             {
-                coordinator.dispatch(Action::CloseWindow { window: window_id });
+                crate::close_warnings::without_warnings(|| {
+                    coordinator.dispatch(Action::CloseWindow { window: window_id })
+                });
             }
         });
     }
@@ -6669,6 +6671,45 @@ mod tests {
         app.pump();
         app.take_effects();
         (app, mock)
+    }
+
+    struct BlankWindow;
+
+    impl gpui::Render for BlankWindow {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            gpui::div()
+        }
+    }
+
+    #[gpui::test]
+    fn a_window_whose_gpui_window_is_gone_leaves_without_asking(cx: &mut gpui::TestAppContext) {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let warnings = crate::close_warnings::WarningCaptureGuard::new();
+        let (app, _mock) = plain_app();
+        let gone = open_window(&app, WindowKind::Main, None, Some("https://a.example"));
+        app.dispatch_action(Action::NewTab {
+            window: gone.clone(),
+            tab: ardia_state::NewTab {
+                url: Some("https://b.example".into()),
+                ..ardia_state::NewTab::default()
+            },
+        })
+        .expect("a second tab");
+        app.pump();
+        assert!(app.store().snapshot().windows.len() >= 2);
+        let handle: gpui::AnyWindowHandle = cx.add_window(|_, _| BlankWindow).into();
+        app.register_gpui_window(gone.clone(), handle);
+        app.unregister_gpui_window(gone.clone());
+        app.pump();
+        assert!(
+            warnings.take_reply().is_none(),
+            "nobody is asked about a window that is already gone"
+        );
+        assert!(app.store().snapshot().window(gone.as_str()).is_none());
     }
 
     fn open_window(

@@ -10,7 +10,7 @@ public final class PhoneSyncHost {
   public static let shared = PhoneSyncHost()
 
   nonisolated static var folder: URL { URL.applicationSupportDirectory.appending(path: "PhoneSync", directoryHint: .isDirectory) }
-  static var database: URL { URL.documentsDirectory.appending(path: "SQLite/browser.db") }
+  static var database: URL? { BrowserDatabaseLocation.settledFile }
 
   public static var legacyGate: LegacyImportGate { LegacyPaths.gate }
 
@@ -59,7 +59,14 @@ public final class PhoneSyncHost {
     var values = URLResourceValues()
     values.isExcludedFromBackup = true
     try? folder.setResourceValues(values)
-    source = PhoneBrowsingSource(database: Self.database, inbox: Self.inboxStore, engine: .expoSQLite, isReady: { !PhoneSyncHost.legacyGate.holdsSync })
+    let database = Self.database
+    source = PhoneBrowsingSource(
+      database: database ?? BrowserDatabaseLocation.app.privateFolder.appending(path: BrowserDatabaseLocation.fileName),
+      inbox: Self.inboxStore,
+      engine: .expoSQLite,
+      location: BrowserDatabaseLocation.app,
+      isReady: { database != nil && !PhoneSyncHost.legacyGate.holdsSync }
+    )
     service = SyncService()
     service.source = source
     source.onReceived = { [weak self] tabs in self?.announce(tabs) }

@@ -418,6 +418,7 @@ class PageView(context: Context, appContext: AppContext) : ExpoView(context, app
             return
         }
         page = opened
+        sentState = null
         document = PageDocument()
         toneSampledSinceBind = false
         gestures.page = opened
@@ -655,9 +656,15 @@ class PageView(context: Context, appContext: AppContext) : ExpoView(context, app
         }
     }
 
+    private var sentState: Map<String, Any>? = null
+
     private fun sendState(state: PageState) {
         documentChanged(document.saw(state.url, state.isLoading))
-        onPageEvent(present(mapOf("name" to "state") + PagePayloads.state(context, state, page?.isPrivate ?: isPrivate) + ("document" to document.generation.toDouble())))
+        val payload = present(mapOf("name" to "state") + PagePayloads.state(context, state, page?.isPrivate ?: isPrivate) + ("document" to document.generation.toDouble()))
+        if (payload != sentState) {
+            sentState = payload
+            onPageEvent(payload)
+        }
         sendTone(state)
     }
 

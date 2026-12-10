@@ -23,9 +23,9 @@ final class Scratch {
 final class Writer {
   private var handle: OpaquePointer?
 
-  init(_ file: URL, version: Int32 = PhoneBrowsingSource.schemaVersion) throws {
+  init(_ file: URL, version: Int32 = PhoneBrowsingSource.schemaVersion, journalMode: String = "WAL") throws {
     guard sqlite3_open(file.path(percentEncoded: false), &handle) == SQLITE_OK else { throw CocoaError(.fileWriteUnknown) }
-    try run("PRAGMA journal_mode = WAL")
+    try run("PRAGMA journal_mode = \(journalMode)")
     try run("""
       CREATE TABLE IF NOT EXISTS tabs (id TEXT PRIMARY KEY NOT NULL, url TEXT NOT NULL, title TEXT NOT NULL, created INTEGER NOT NULL,
         lastActive INTEGER NOT NULL, archivedAt INTEGER, position REAL NOT NULL, profileSyncId TEXT, faviconUrl TEXT,
@@ -190,6 +190,26 @@ func received(_ key: String, url: String = "https://sent.example/", sentAt: Date
     #expect(!FileManager.default.fileExists(atPath: scratch.database.path(percentEncoded: false)))
   }
 
+  @Test func syncReadsTheTabsFromWhereTheUpgradeMovedTheDatabase() throws {
+    let scratch = try Scratch()
+    let writer = try Writer(scratch.database)
+    try writer.tab("https://moved.example/", at: .now)
+    writer.close()
+    let location = BrowserDatabaseLocation(
+      filesVisibleFolder: scratch.root.appending(path: "SQLite", directoryHint: .isDirectory),
+      privateFolder: scratch.root.appending(path: "Application Support/SQLite", directoryHint: .isDirectory)
+    )
+    let moved = try location.settle().appending(path: BrowserDatabaseLocation.fileName)
+    let source = PhoneBrowsingSource(database: moved, inbox: PhoneInbox(file: scratch.inboxFile), engine: .system)
+    try source.beginRead()
+    #expect(try source.syncedTabs().map(\.url) == ["https://moved.example/"])
+    source.endRead()
+    let oldPath = PhoneBrowsingSource(database: scratch.database, inbox: PhoneInbox(file: scratch.inboxFile), engine: .system)
+    try oldPath.beginRead()
+    #expect(try oldPath.syncedTabs().isEmpty)
+    oldPath.endRead()
+  }
+
   @Test func aNewerSchemaFailsTheReadInsteadOfGuessing() throws {
     let scratch = try Scratch()
     let writer = try Writer(scratch.database, version: PhoneBrowsingSource.schemaVersion + 1)
@@ -216,14 +236,11 @@ func received(_ key: String, url: String = "https://sent.example/", sentAt: Date
     source.endRead()
   }
 
-  @Test func aCleanlyClosedDatabaseIsStillReadable() throws {
+  @Test func aCleanlyClosedRollbackJournalDatabaseIsStillReadable() throws {
     let scratch = try Scratch()
-    let writer = try Writer(scratch.database)
+    let writer = try Writer(scratch.database, journalMode: "DELETE")
     try writer.tab("https://closed.example/", at: .now)
     writer.close()
-    for name in ["browser.db-wal", "browser.db-shm"] {
-      try? FileManager.default.removeItem(at: scratch.root.appending(path: "SQLite/\(name)"))
-    }
     #expect(scratch.names("SQLite") == ["browser.db"])
     let source = PhoneBrowsingSource(database: scratch.database, inbox: PhoneInbox(file: scratch.inboxFile), engine: .system)
     try source.beginRead()

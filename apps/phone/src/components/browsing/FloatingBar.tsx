@@ -401,14 +401,14 @@ const PLUS_GLYPH_LIFT = 0.92;
 
 export function plusLiftScale(held: number, reduceMotion: boolean, systemPress = false): number {
   "worklet";
-  if (systemPress) return 1 / pressedScale("glyph", held);
   if (reduceMotion) return 1;
+  if (systemPress) return 1 / pressedScale("glyph", held);
   return (1 + (PLUS_LIFT - 1) * held) / pressedScale("glyph", held);
 }
 
-export function plusGlyphLiftScale(held: number, reduceMotion: boolean): number {
+export function plusGlyphLiftScale(held: number, reduceMotion: boolean, systemPress = false): number {
   "worklet";
-  if (reduceMotion) return 1;
+  if (reduceMotion || systemPress) return 1;
   return 1 - (1 - PLUS_GLYPH_LIFT / PLUS_LIFT) * held;
 }
 
@@ -519,7 +519,7 @@ export function FloatingPlusButton({ tab, dark, testID, glass, glyphs, fold = nu
   const lift = usePressTouch(`${testID}Lift`, hidden, reduceMotion);
   const systemPress = usePlusSystemGlass();
   const lifted = useAnimatedStyle(() => ({ transform: [{ scale: plusLiftScale(lift.held.value, reduceMotion, systemPress) }] }), [reduceMotion, systemPress]);
-  const liftedGlyph = useAnimatedStyle(() => ({ transform: [{ scale: plusGlyphLiftScale(lift.held.value, reduceMotion) }] }), [reduceMotion]);
+  const liftedGlyph = useAnimatedStyle(() => ({ transform: [{ scale: plusGlyphLiftScale(lift.held.value, reduceMotion, systemPress) }] }), [reduceMotion, systemPress]);
   const plusNow = useRef(onPlus);
   plusNow.current = onPlus;
   const pressAccepted = useCallback((reveal: EarlyReveal) => pressWithReveal(reveal, () => plusNow.current()), []);

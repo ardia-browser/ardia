@@ -42,7 +42,7 @@ extension SearchStageView {
 
   @objc func contentTick() {
     if backdrop.isShown, !backdrop.isAttached { attachBackdrop() }
-    if travelling, let glass = panelGlass, glass.alpha != 0 { UIView.performWithoutAnimation { glass.alpha = 0 } }
+    if travelling, let face = panelFace, face.alpha != 0 { UIView.performWithoutAnimation { face.alpha = 0 } }
     startIfLaidOut()
     focusField()
     revealIfReady()

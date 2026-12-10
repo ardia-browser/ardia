@@ -54,6 +54,7 @@ final class SystemGlassView: ExpoView {
     guard shown != effectShown else { return }
     effectShown = shown
     guard shownMs > 0 else {
+      materializesOnWindow = false
       UIView.performWithoutAnimation { glass.effect = shown ? makeEffect() : nil }
       return
     }

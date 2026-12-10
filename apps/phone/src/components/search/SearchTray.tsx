@@ -21,7 +21,7 @@ import { activateRow, cancelSearch, pageCovered, submitSearch, toggleTrayIncogni
 import { copyLink, menuOpenedHaptic, trayRowActions, trayRowHoldAction, type RowAction } from "../../state/browse/tabMenus";
 import { rowMenuItems, useRowConfirm } from "./rowConfirm";
 import { useSearchEditsPage, useSearchFieldVersion, useSearchFrom, useSearchInitialText, useSearchOpen, useSearchOrigin, useSearchRows, useSearchSession, useSearchText, useSearchToneCoverage } from "../../state/search/hooks";
-import { BACKDROP_TAP_SLOP, backdropTapCloses, SEARCH_BACKDROP_ID, SEARCH_FIELD_ID, SEARCH_REVEAL_ID, SEARCH_ROWS_REVEAL_ID, setStageMorphs, stageAnchorIds, stageExit, stageOpened, stagePresented, stageSettled, useStageBar } from "../../state/search/stageBar";
+import { BACKDROP_TAP_SLOP, backdropTapCloses, SEARCH_BACKDROP_ID, SEARCH_FIELD_ID, SEARCH_PANEL_FACE_ID, SEARCH_REVEAL_ID, SEARCH_ROWS_REVEAL_ID, setStageMorphs, stageAnchorIds, stageExit, stageOpened, stagePresented, stageSettled, useStageBar } from "../../state/search/stageBar";
 import { SystemGlass, systemGlassIsNative } from "../../platform/systemGlass";
 import { SearchStage, SearchStagePanel, searchStageIsNative, type SearchStageHandle, type SearchStageLift } from "../../platform/searchStage";
 import { useScreenLayout } from "../../state/app/screenLayout";
@@ -110,15 +110,15 @@ export const searchPanelMorphLook = (incognito: boolean, dark: boolean, material
 
 export const searchPanelSolidFace = (incognito: boolean, dark: boolean) => ({ backgroundColor: panelFill(incognito, dark, true), borderWidth: chromeLayout.edge, borderColor: (searchPanelDark(incognito, dark) ? chromeInk.dark : chromeInk.light).edge });
 
-function SearchPanelFace({ incognito, dark, panelRadius, corners, waiting = false, frostHeight, systemGlass = false }: { incognito: boolean; dark: boolean; panelRadius: number; corners: SearchPanelCorners; waiting?: boolean; frostHeight?: number; systemGlass?: boolean }) {
+function SearchPanelFace({ incognito, dark, panelRadius, corners, waiting = false, frostHeight, systemGlass = false, nativeID }: { incognito: boolean; dark: boolean; panelRadius: number; corners: SearchPanelCorners; waiting?: boolean; frostHeight?: number; systemGlass?: boolean; nativeID?: string }) {
   const solid = plateMaterial(SEARCH_PANEL_FACE, useSolidChrome(), usesGlass()) === "solid";
   const fill = panelFill(incognito, dark, solid);
   const place = [StyleSheet.absoluteFill, panelCornerStyle(panelRadius, corners)];
-  if (solid || waiting) return <View testID="searchPanelFace" pointerEvents="none" style={[place, searchPanelSolidFace(incognito, dark)]} />;
-  if (systemGlass) return <SystemGlass testID="searchPanelFace" style={StyleSheet.absoluteFill} radius={panelRadius} squareBottom={corners === "top"} incognito={incognito} />;
+  if (solid || waiting) return <View testID="searchPanelFace" nativeID={nativeID} collapsable={false} pointerEvents="none" style={[place, searchPanelSolidFace(incognito, dark)]} />;
+  if (systemGlass) return <SystemGlass testID="searchPanelFace" nativeID={nativeID} style={StyleSheet.absoluteFill} radius={panelRadius} squareBottom={corners === "top"} incognito={incognito} />;
   const frosted = frostHeight === undefined ? StyleSheet.absoluteFill : [styles.faceTop, { height: frostHeight }];
   return (
-    <View testID="searchPanelFace" pointerEvents="none" style={[place, styles.clip]}>
+    <View testID="searchPanelFace" nativeID={nativeID} collapsable={false} pointerEvents="none" style={[place, styles.clip]}>
       <LookFrost source={SURFACES_FROST} variant="thin" cornerRadius={0} fill={ink.clear} dark={searchPanelDark(incognito, dark)} incognito={incognito} style={frosted} />
       <View style={[frosted, { backgroundColor: fill }]} />
       {frostHeight === undefined ? null : <View testID="searchPanelFaceBelow" style={[styles.faceBelow, { top: frostHeight, backgroundColor: panelFill(incognito, dark, true) }]} />}
@@ -1200,6 +1200,7 @@ function StagedTray() {
       landsDirectly={landsDirectly}
       docked={wouldDock}
       backdropNativeId={wouldDock && nativeBackdrop ? SEARCH_BACKDROP_ID : null}
+      panelFaceNativeId={wouldDock ? SEARCH_PANEL_FACE_ID : null}
       morphLook={morphLook}
       morphCorners={morphCorners}
       morphClarity={incognito ? undefined : clarity}
@@ -1258,7 +1259,7 @@ function StagedTray() {
               {...closingGate(closing)}
             >
               <View testID="traySurface" style={[panelCornerStyle(panelRadius, corners), { height: trayHeight + underKeyboard, boxShadow: docked || (Platform.OS === "android" && !solid) ? undefined : shadowCss("floating", incognito) }]}>
-                <SearchPanelFace incognito={incognito} dark={theme.dark} panelRadius={panelRadius} corners={corners} systemGlass={usesGlass() && systemGlassIsNative()} />
+                <SearchPanelFace incognito={incognito} dark={theme.dark} panelRadius={panelRadius} corners={corners} systemGlass={usesGlass() && systemGlassIsNative()} nativeID={docked ? SEARCH_PANEL_FACE_ID : undefined} />
                 <View style={[styles.clip, panelCornerStyle(panelRadius, corners), { height: trayHeight + underKeyboard }]}>
                   <TrayContentContext.Provider value={measuredRows}>
                   <SearchPanelContext.Provider value={arcPanel}>
@@ -1641,6 +1642,16 @@ const TrayRows = memo(function TrayRows({ dismissDrag }: { dismissDrag: GestureT
     rows.map((_row, index) => bottoms[index] ?? 0),
     room,
   );
+  if (caption && docked) {
+    return (
+      <Animated.View key="caption" testID="searchPanelCaption" pointerEvents="box-none" entering={resultsIn} exiting={resultsOut} style={styles.rows}>
+        {currentPage ? <View style={styles.searchPanelRowsContent}>{currentPage}</View> : null}
+        <View pointerEvents="none" style={[styles.rows, styles.incognitoNote]}>
+          <Text style={[styles.searchPanelCaption, styles.centered, { color: searchPanel.incognito.caption }]}>You’re browsing Incognito</Text>
+        </View>
+      </Animated.View>
+    );
+  }
   if (caption && arc) {
     return (
       <GestureDetector gesture={dismissDrag}>
@@ -1665,6 +1676,7 @@ const TrayRows = memo(function TrayRows({ dismissDrag }: { dismissDrag: GestureT
     );
   }
   if (!rows.length && !currentPage) {
+    if (docked) return null;
     return (
       <GestureDetector gesture={dismissDrag}>
         <Animated.View key="empty" entering={resultsIn} exiting={resultsOut} style={styles.rows} collapsable={false} />

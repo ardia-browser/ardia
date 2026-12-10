@@ -17,9 +17,15 @@ extension SearchStageView {
 
   var panelGlass: SystemGlassView? { panel?.firstSystemGlass() }
 
+  var panelFace: UIView? {
+    if let glass = panelGlass { return glass }
+    guard let id = panelFaceNativeId, let panel else { return nil }
+    return Self.find(nativeId: id, in: panel)
+  }
+
   var panelField: CGRect? {
-    guard let panel, let glass = panelGlass, glass.bounds.width > 0, let at = Self.restingOrigin(of: glass, in: panel) else { return nil }
-    let local = CGRect(origin: at, size: glass.bounds.size)
+    guard let panel, let face = panelFace, face.bounds.width > 0, let at = Self.restingOrigin(of: face, in: panel) else { return nil }
+    let local = CGRect(origin: at, size: face.bounds.size)
     let origin = CGPoint(x: panel.center.x - panel.bounds.width / 2, y: panel.center.y - panel.bounds.height / 2)
     return local.offsetBy(dx: origin.x, dy: origin.y)
   }
@@ -86,7 +92,11 @@ extension SearchStageView {
   }
 
   func hideAnchor() {
-    guard hiddenAnchor == nil, let id = anchorNativeId, let root = window, let view = Self.find(nativeId: id, in: root) else { return }
+    guard let id = anchorNativeId, let root = window, let view = Self.find(nativeId: id, in: root) else { return }
+    if let hidden = hiddenAnchor {
+      if hidden.view === view { return }
+      showAnchor()
+    }
     hiddenAnchor = (view, view.alpha)
     UIView.performWithoutAnimation { view.alpha = 0 }
   }
@@ -110,7 +120,7 @@ extension SearchStageView {
 
   func placeLead(offset: CGFloat) {
     guard travelling, let lead else { return }
-    if let glass = panelGlass, glass.alpha != 0 { UIView.performWithoutAnimation { glass.alpha = 0 } }
+    if let face = panelFace, face.alpha != 0 { UIView.performWithoutAnimation { face.alpha = 0 } }
     guard let field = panelField else { return }
     lead.grow(to: field, radius: corners.field(height: field.height))
     lead.lift(to: field.midY + offset)
@@ -118,7 +128,7 @@ extension SearchStageView {
   }
 
   func wordsLanding(in fieldFrame: CGRect) -> StageWordsLanding? {
-    guard let lead, let words = lead.wordsText, let glass = panelGlass, let view = stageField else { return nil }
+    guard let lead, let words = lead.wordsText, let face = panelFace, let view = stageField else { return nil }
     let field = view.field
     let text = field.text ?? ""
     guard let range = text.range(of: words) else { return nil }
@@ -126,8 +136,8 @@ extension SearchStageView {
     let prefix = (String(text[..<range.lowerBound]) as NSString).size(withAttributes: [.font: font]).width
     let rect = field.textRect(forBounds: view.bounds)
     let area = rect.minX.isFinite && rect.width.isFinite ? rect : view.bounds
-    guard view.bounds.height > 0, let panel, let fieldAt = Self.restingOrigin(of: view, in: panel), let glassAt = Self.restingOrigin(of: glass, in: panel) else { return nil }
-    let point = CGPoint(x: fieldAt.x + area.minX + prefix - glassAt.x, y: fieldAt.y + area.midY - glassAt.y)
+    guard view.bounds.height > 0, let panel, let fieldAt = Self.restingOrigin(of: view, in: panel), let faceAt = Self.restingOrigin(of: face, in: panel) else { return nil }
+    let point = CGPoint(x: fieldAt.x + area.minX + prefix - faceAt.x, y: fieldAt.y + area.midY - faceAt.y)
     return StageWordsLanding(leading: fieldFrame.minX + point.x, midY: lead.anchorMidY - fieldFrame.height / 2 + point.y, pointSize: font.pointSize)
   }
 
@@ -186,7 +196,7 @@ extension SearchStageView {
     guard travelling, isShown, !isClosing, let lead else { return }
     travelling = false
     travelFallback?.cancel()
-    if let glass = panelGlass { UIView.performWithoutAnimation { glass.alpha = 1 } }
+    if let face = panelFace { UIView.performWithoutAnimation { face.alpha = 1 } }
     place()
     guard lead.wordsText != nil else {
       lead.end()
@@ -210,7 +220,8 @@ extension SearchStageView {
     travelFallback = nil
     earlyLeadTimeout?.cancel()
     ledEarly = false
+    stageField?.cancelHeldSelection()
     endLead()
-    if let glass = panelGlass, glass.alpha == 0 { UIView.performWithoutAnimation { glass.alpha = 1 } }
+    if let face = panelFace, face.alpha == 0 { UIView.performWithoutAnimation { face.alpha = 1 } }
   }
 }

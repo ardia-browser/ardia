@@ -35,6 +35,7 @@ final class StageLead: UIView {
   private var growth: UIViewPropertyAnimator?
   private var aim: UIViewPropertyAnimator?
   private var restFade: UIViewPropertyAnimator?
+  private var handOffFade: UIViewPropertyAnimator?
   private(set) var target: CGRect
   private var targetRadius: CGFloat
   private(set) var aimed = false
@@ -124,10 +125,12 @@ final class StageLead: UIView {
       return
     }
     let fade = wordsFade.stageAnimator { words.alpha = 0 }
-    fade.addCompletion { [weak self] _ in
+    fade.addCompletion { [weak self] position in
+      guard position == .end else { return }
       self?.end()
       done()
     }
+    handOffFade = fade
     fade.startAnimation()
   }
 
@@ -135,6 +138,8 @@ final class StageLead: UIView {
     growth?.stopAnimation(true)
     aim?.stopAnimation(true)
     restFade?.stopAnimation(true)
+    handOffFade?.stopAnimation(true)
+    handOffFade = nil
     removeFromSuperview()
   }
 }

@@ -75,6 +75,7 @@ public final class SearchStageModule: Module {
       Prop("fieldTop") { (view: SearchStageView, value: Double?) in view.cardPlace.fieldTop = value.map { CGFloat($0) } ?? BrowseLayout.panelFieldInset }
       Prop("docked") { (view: SearchStageView, value: Bool?) in view.docked = value ?? false }
       Prop("backdropNativeId") { (view: SearchStageView, value: String?) in view.backdropNativeId = value }
+      Prop("panelFaceNativeId") { (view: SearchStageView, value: String?) in view.panelFaceNativeId = value }
       Prop("landsDirectly") { (view: SearchStageView, value: Bool?) in view.landsDirectly = value ?? false }
       Prop("morphUsesGlass") { (view: SearchStageView, value: Bool?) in view.look.usesGlass = value ?? true }
       Prop("morphFrosted") { (view: SearchStageView, value: Bool?) in view.look.frosted = value ?? false }
@@ -88,10 +89,8 @@ public final class SearchStageModule: Module {
       }
       AsyncFunction("present") { (view: SearchStageView, anchorId: String?, faceId: String?, promise: Promise) in
         MainActor.assumeIsolated {
-          if let anchorId {
-            view.anchorNativeId = anchorId
-            view.faceNativeId = faceId
-          }
+          view.anchorNativeId = anchorId
+          view.faceNativeId = faceId
           view.present { promise.resolve(nil) }
         }
       }.runOnQueue(.main)

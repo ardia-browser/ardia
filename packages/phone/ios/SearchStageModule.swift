@@ -36,6 +36,7 @@ final class SearchStageView: ExpoView {
   var landsDirectly = false
   var docked = false
   var backdropNativeId: String?
+  var panelFaceNativeId: String?
   let backdrop = StageBackdrop()
   var travelling = false
   var ledEarly = false
@@ -190,6 +191,7 @@ final class SearchStageView: ExpoView {
     } else if turnedOff, isShown {
       finish()
     } else {
+      if isShown, backdrop.isShown { attachBackdrop() }
       place()
     }
   }
@@ -556,7 +558,7 @@ final class SearchStageView: ExpoView {
     panel.takesTouches = isShown && !isClosing && !isUnrevealed
     panel.accessibilityElementsHidden = isUnrevealed
     accessibilityViewIsModal = isShown
-    panel.accessibilityViewIsModal = isShown
+    panel.accessibilityViewIsModal = false
     let up = isShown && isUp
     let predicted = anticipatedLift != nil && !keyboardUp
     if reportedLift?.lift != lift || reportedLift?.up != up || reportedLift?.predicted != predicted {

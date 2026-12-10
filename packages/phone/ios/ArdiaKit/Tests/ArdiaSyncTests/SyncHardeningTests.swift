@@ -657,6 +657,43 @@ import Testing
     await j.service.stopSyncing()
   }
 
+  @Test(arguments: [false, true])
+  func resignActiveFlushesAfterCancellingTheForegroundRead(cancelFlush: Bool) async throws {
+    let j = try await joined()
+    let tick = Gate()
+    let read = Gate()
+    defer {
+      tick.open()
+      read.open()
+      j.sandbox.remove()
+    }
+    j.service.sleepBeforeForegroundCycle = { _ in await tick.wait() }
+    let initialReads = j.source.reads
+    j.service.appBecameActive()
+    try #require(await Checkpoint.reached("the activation read") { j.source.reads > initialReads })
+    await j.service.untilIdle()
+
+    j.source.beforeReturningRead = {
+      await read.wait()
+      if Task.isCancelled { throw LocalBrowsingBusy() }
+    }
+    tick.open()
+    try #require(await Checkpoint.reached("the foreground database read") { read.arrived == 1 })
+    let reads = j.source.reads
+    j.source.tabs = [LocalTabRecord(url: "https://flush.example/", title: "Flush", lastActive: j.clock.now, profileSyncId: nil)]
+    j.service.localDidChange()
+    let flush = try #require(j.service.appWillResignActive())
+    try #require(await Checkpoint.reached("the background flush waiting for the foreground read") { j.service.again })
+    if cancelFlush { flush.cancel() }
+    read.open()
+    await flush.value
+
+    #expect(j.service.busyRetryTask == nil)
+    #expect((j.source.reads > reads) == !cancelFlush)
+    #expect(j.mac.logs(Self.scope, device: j.device).contains { $0.json.contains("flush.example") } == !cancelFlush)
+    await j.service.stopSyncing()
+  }
+
   @Test func stopSyncingDropsAReadThatWasSuspendedBeforeItCouldPublish() async throws {
     let j = try await joined()
     defer { j.sandbox.remove() }

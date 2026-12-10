@@ -250,8 +250,8 @@ public final class SyncService {
     }
   }
   @ObservationIgnored private var running = false
-  @ObservationIgnored private var again = false
-  @ObservationIgnored private var idle: [CheckedContinuation<Void, Never>] = []
+  @ObservationIgnored private(set) var again = false
+  @ObservationIgnored private var idle: [CheckedContinuation<CycleCompletion, Never>] = []
   @ObservationIgnored private var visitsDue = true
   @ObservationIgnored private var visitGeneration = 0
   @ObservationIgnored private var dueVisits: Set<String> = []
@@ -275,6 +275,7 @@ public final class SyncService {
   @ObservationIgnored private var backgrounded = false
   @ObservationIgnored private var missingSince: Date?
   @ObservationIgnored private var foregroundLoop: Task<Void, Never>?
+  @ObservationIgnored var sleepBeforeForegroundCycle: @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
   @ObservationIgnored private var debounce: Task<Void, Never>?
   @ObservationIgnored private var retiring: Task<Void, Never>?
   @ObservationIgnored private let now: @Sendable () -> Date
@@ -345,6 +346,11 @@ public final class SyncService {
   private enum Recovery {
     case startOver(SyncEngine)
     case reset(SyncEngine, serial: Int)
+  }
+
+  private enum CycleCompletion {
+    case finished
+    case cancelled
   }
 
   @discardableResult
@@ -653,15 +659,19 @@ public final class SyncService {
   public func syncNow() async {
     for _ in 0..<3 {
       await transitionsSettled()
+      guard !Task.isCancelled else { return }
       let before = transitionsRun
+      let completion: CycleCompletion
       if running {
         again = true
-        await withCheckedContinuation { idle.append($0) }
+        completion = await waitForRunningCycle()
       } else {
         await runCycle()
+        completion = .finished
       }
+      guard !Task.isCancelled else { return }
       await transitionsSettled()
-      guard transitionsRun != before else { return }
+      guard completion == .cancelled || transitionsRun != before else { return }
     }
   }
 
@@ -710,8 +720,9 @@ public final class SyncService {
     Task { await runCycle() }
   }
 
-  public func appWillResignActive() {
-    guard !isDemo else { return }
+  @discardableResult
+  public func appWillResignActive() -> Task<Void, Never>? {
+    guard !isDemo else { return nil }
     foreground = false
     backgrounded = true
     missingSince = nil
@@ -719,22 +730,24 @@ public final class SyncService {
     foregroundLoop = nil
     meta.lastSyncedAt = lastSynced
     saveMeta()
-    guard isEnabled, let engine else { return }
+    guard isEnabled, let engine else { return nil }
     scheduleBackgroundRefresh()
     let flush = localDirty || debounce != nil || busyRetryTask != nil
-    guard running || flush else { return }
+    guard running || flush else { return nil }
     cancelScheduledCycles()
     #if canImport(UIKit)
     let assertion = BackgroundAssertion()
-    assertion.begin {
-      engine.cancelCoordination()
-    }
-    Task {
+    let work = Task {
       if flush { await syncNow() } else { await untilIdle() }
       assertion.end()
     }
+    assertion.begin {
+      engine.cancelCoordination()
+      work.cancel()
+    }
+    return work
     #else
-    Task { if flush { await syncNow() } }
+    return Task { if flush { await syncNow() } }
     #endif
   }
 
@@ -757,6 +770,10 @@ public final class SyncService {
 
   func untilIdle() async {
     guard running else { return }
+    _ = await waitForRunningCycle()
+  }
+
+  private func waitForRunningCycle() async -> CycleCompletion {
     await withCheckedContinuation { idle.append($0) }
   }
 
@@ -915,7 +932,7 @@ public final class SyncService {
   private func nextCompletedCycle() async {
     if running {
       again = true
-      await withCheckedContinuation { idle.append($0) }
+      _ = await waitForRunningCycle()
     } else {
       await runCycle()
     }
@@ -982,10 +999,10 @@ public final class SyncService {
 
   private func startForegroundLoop() {
     guard foregroundLoop == nil else { return }
-    foregroundLoop = Task { [weak self] in
+    foregroundLoop = Task { [weak self, sleepBeforeForegroundCycle] in
       await SyncLease.$current.withValue(nil) {
         while !Task.isCancelled {
-          try? await Task.sleep(for: Self.cycleInterval)
+          try? await sleepBeforeForegroundCycle(Self.cycleInterval)
           guard !Task.isCancelled, let self else { return }
           await self.runCycle()
         }
@@ -1012,7 +1029,8 @@ public final class SyncService {
       }
       let waiting = idle
       idle = []
-      for continuation in waiting { continuation.resume() }
+      let completion: CycleCompletion = Task.isCancelled ? .cancelled : .finished
+      for continuation in waiting { continuation.resume(returning: completion) }
     }
     repeat {
       again = false

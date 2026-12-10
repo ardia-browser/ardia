@@ -1,5 +1,5 @@
 use ardia_shell::{NativeWidget, WidgetContext};
-use ardia_state::settings::MinimalismPinnedIcons;
+use ardia_state::settings::{MinimalismPinnedIcons, Settings};
 use ardia_state::unread::Unread;
 use ardia_theme::IconTheme;
 use ardia_theme::layout::sidebar;
@@ -75,6 +75,12 @@ impl TabFace {
                 .and_then(|count| ardia_state::unread::unread_count(count as u64, false)),
             hoverable: flag("hoverable").unwrap_or(true),
         }
+    }
+
+    fn shown_unread(&self, settings: &Settings) -> Option<&Unread> {
+        self.unread.as_ref().filter(|_| {
+            !self.url.is_empty() && ardia_state::unread::is_unread_shown(settings, &self.url)
+        })
     }
 
     fn speaker(&self) -> Option<Icon> {
@@ -188,8 +194,7 @@ impl NativeWidget for PinnedTileWidget {
 fn tile_status(face: &TabFace, look: &Look, kit: &ChromeLook) -> Option<AnyElement> {
     let speaker = face.speaker();
     let unread = face
-        .unread
-        .as_ref()
+        .shown_unread(&kit.settings)
         .filter(|_| kit.settings.show_top_app_badges);
     if speaker.is_none() && unread.is_none() {
         return None;
@@ -262,6 +267,7 @@ impl NativeWidget for TabRowWidget {
         };
         let title_ink = marks.title_ink(row_look::title_color_for(look, quiet, face.active));
         let side = row_look::icon_size_for(look, quiet);
+        let unread = face.shown_unread(&kit.settings);
         let row = tab_row::paint_row(
             tab_row::row_frame(cx.id.clone(), depth * sidebar::GROUP_INDENT),
             fill,
@@ -301,7 +307,7 @@ impl NativeWidget for TabRowWidget {
             look,
             quiet,
         ))
-        .when(face.loading || face.unread.is_some(), |row| {
+        .when(face.loading || unread.is_some(), |row| {
             row.child(
                 div()
                     .flex_none()
@@ -316,7 +322,7 @@ impl NativeWidget for TabRowWidget {
                                 .child(spinner(sidebar::SPINNER_SIZE, look.p.text_secondary)),
                         )
                     })
-                    .when_some(face.unread.as_ref(), |this, unread| {
+                    .when_some(unread, |this, unread| {
                         this.child(
                             div()
                                 .flex_none()
@@ -447,6 +453,28 @@ mod tests {
             assert_eq!(TabFace::of(&json!({ "unreadCount": none })).unread, None);
         }
         assert!(!TabFace::of(&json!({ "hoverable": false })).hoverable);
+    }
+
+    #[test]
+    fn a_face_hides_unread_counts_wherever_the_sidebar_would() {
+        let mut settings = Settings::default();
+        let face = TabFace::of(&json!({ "url": "https://mail.example/", "unreadCount": 2 }));
+        settings.show_unread_counts = false;
+        assert_eq!(
+            face.shown_unread(&settings),
+            None,
+            "counts are switched off"
+        );
+        settings.show_unread_counts = true;
+        assert_eq!(
+            face.shown_unread(&settings),
+            Some(&Unread::Count("2".to_owned()))
+        );
+        settings.unread_hidden_sites = vec!["mail.example".to_owned()];
+        assert_eq!(face.shown_unread(&settings), None, "the site is hidden");
+        settings.unread_hidden_sites.clear();
+        let nowhere = TabFace::of(&json!({ "unreadCount": 2 }));
+        assert_eq!(nowhere.shown_unread(&settings), None, "a face with no page");
     }
 
     #[test]

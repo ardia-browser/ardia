@@ -85,7 +85,7 @@ import { openSettings } from "../../state/settings/hooks";
 import { confirmInSheet, nativeMenus } from "../ui/MenuTrigger";
 import { useSyncEnabled } from "../../state/sync/hooks";
 import { isTabPinned, sendTargetsFor, spaceMoveTargets } from "../../state/sync/actions";
-import { currentTabs } from "../../state/tabs/store";
+import { currentTabs, useTabs } from "../../state/tabs/store";
 import { plusMenuCloses, tabMatchesQuery, type BrowserTab } from "../../state/tabs/tabModels";
 import { findTab } from "../../state/tabs/tabsState";
 import { DeckBar } from "./DeckBar";
@@ -957,9 +957,11 @@ export const TabDeck = memo(function TabDeck() {
     if (path === "pulledCard") {
       const count = !side && !incognito && tabs.get(id)?.isPrivate === false ? usageCountingWindow() : null;
       const land = (opened: string, interrupted: boolean) => {
-        const browse = useBrowse.getState();
-        const now = currentTabs();
-        if (interrupted && browse.surface === "deck" && browse.opening === opened && !now.incognito && findTab(now, opened)?.isPrivate === false) count?.("deck_opens_finished_by_touch");
+        if (interrupted && count) {
+          const { surface, opening } = useBrowse.getState();
+          const now = useTabs.getState();
+          if (surface === "deck" && opening === opened && !now.incognito && findTab(now, opened)?.isPrivate === false) count("deck_opens_finished_by_touch");
+        }
         handOver(opened);
       };
       if (!growDeckPull(stackPullTarget(g, id, index, scroll.value, 0), barBackWithPage, land, reduceMotion)) return;

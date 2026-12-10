@@ -22,7 +22,7 @@ export function companionSendPublished(input: { key: string; profile?: string })
   if (queued) {
     const state = c.scopes[queued.scope];
     const publication = recordPublication(state, key);
-    if (publication === "published") return { published: true, state: publication };
+    if (publication) return { published: publication === "published", state: publication };
     const record = state?.records[key];
     if (record && state?.skippedOversized?.[key] === record.h) {
       return { published: false, state: "oversized" };
@@ -32,7 +32,7 @@ export function companionSendPublished(input: { key: string; profile?: string })
     if (profileId && c.pulled[APP] && appScope && pullSettled(appScope) && !liveProfiles(appScope).has(profileId)) {
       return { published: false, state: "missingSpace" };
     }
-    return { published: false, state: publication ?? "queued" };
+    return { published: false, state: "queued" };
   }
   const scopes = Object.values(c.scopes);
   const publications = scopes.map((state) => recordPublication(state, key));
@@ -40,13 +40,13 @@ export function companionSendPublished(input: { key: string; profile?: string })
   if (publications.includes("pendingRecovery")) return { published: false, state: "pendingRecovery" };
   if (scopes.some((state) => state.records[key])) return { published: false, state: "queued" };
   const app = c.scopes[APP];
-  if (!c.pulled[APP] || !app?.joined || !pullSettled(app)) return { published: false, state: "queued" };
+  if (!c.pulled[APP] || !app?.joined || !pullSettled(app)) return { published: false, state: "pendingRecovery" };
   const profiles = liveProfiles(app);
   const destination = input.profile;
   for (const profile of destination && profiles.has(destination) ? [destination] : profiles.keys()) {
     const scope = `p:${profile}`;
     const state = c.scopes[scope];
-    if (!c.pulled[scope] || !state?.joined || !pullSettled(state)) return { published: false, state: "queued" };
+    if (!c.pulled[scope] || !state?.joined || !pullSettled(state)) return { published: false, state: "pendingRecovery" };
   }
   return { published: false, state: "missing" };
 }

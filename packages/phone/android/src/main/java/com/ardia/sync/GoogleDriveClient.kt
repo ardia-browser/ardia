@@ -100,7 +100,7 @@ internal class GoogleDriveClient(
         return reply.bytes.takeIf { reply.status == 200 && it.size.toLong() == entry.size }
     }
 
-    fun create(name: String, data: ByteArray) {
+    fun create(name: String, data: ByteArray, beforePublish: () -> Unit = {}) {
         require(validName(name))
         if (data.size > MAX_MEDIA_BYTES) throw SyncStorageUnavailable("This sync file is too large for Google Drive sync.")
         val generated = json(request(endpoint("drive/v3/files/generateIds", "count" to "1", "space" to "appDataFolder")))
@@ -117,7 +117,14 @@ internal class GoogleDriveClient(
             .build()
         val upload = endpoint("upload/drive/v3/files", "uploadType" to "multipart", "fields" to "id")
         val response = try {
-            request(upload, allowed = setOf(409), retryNetwork = true) { post(body) }
+            request(upload, allowed = setOf(409), retryNetwork = true, beforeAttempt = { retry ->
+                try {
+                    beforePublish()
+                } catch (expired: RuntimeException) {
+                    if (!retry) throw expired
+                    throw SyncStorageUnavailable("Google Drive couldn't retry the sync upload before it expired.")
+                }
+            }) { post(body) }
         } catch (problem: DriveAccessRequired) {
             throw problem
         } catch (problem: SyncStorageUnavailable) {
@@ -150,6 +157,7 @@ internal class GoogleDriveClient(
         allowed: Set<Int> = emptySet(),
         media: Boolean = false,
         retryNetwork: Boolean = false,
+        beforeAttempt: (Boolean) -> Unit = {},
         configure: Request.Builder.() -> Unit = {},
     ): Reply {
         check(url.host == origin.host && url.port == origin.port && url.scheme == origin.scheme)
@@ -159,6 +167,7 @@ internal class GoogleDriveClient(
         val request = Request.Builder().url(url).header("Authorization", "Bearer $bearer").apply(configure).build()
         var attempt = 0
         while (true) {
+            beforeAttempt(attempt > 0)
             val reply = try {
                 execute(request, cap, media)
             } catch (error: IOException) {

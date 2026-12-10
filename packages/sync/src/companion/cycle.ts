@@ -1,4 +1,6 @@
 import { Clock } from "../hlc.ts";
+import { pullSettled } from "../fileHealth.ts";
+import { recoverRemovedOutgoing } from "../outgoing.ts";
 import { syncScope, visible } from "../scope.ts";
 import { emptyScope, type Adapter, type Listing, type LogFile, type ScopeOptions, type ScopeState, type Transport } from "../scopeState.ts";
 import {
@@ -130,6 +132,7 @@ export async function runCompanionCycle(input: CycleInput): Promise<CycleOutput>
   let changed = 0;
   let pending = 0;
   let oversized = 0;
+  let recovered = false;
   const checkpointOutgoing = input.drivePayloadBytes === undefined ? undefined : () => {
     c.clock = clock.last;
     if (!save(true)) throw new Error("couldn't checkpoint the Google Drive sync journal");
@@ -246,6 +249,14 @@ export async function runCompanionCycle(input: CycleInput): Promise<CycleOutput>
       if (!Object.keys(floors).length) delete c.floors[scope];
       if (!Object.keys(mine).length) delete visited[scope];
     }
+    if (app.joined && pullSettled(app)) {
+      for (const [scope, state] of Object.entries(c.scopes)) {
+        if (!state.journal?.length || !scope.startsWith("p:") || ids.has(scope.slice(2))) continue;
+        const recovery = await recoverRemovedOutgoing(state, transport, scope, now(), (key) => key.startsWith("send:"));
+        recovered ||= recovery.settled;
+        if (recovery.pending) pending++;
+      }
+    }
     const fetched = new Set(input.fetchedDue ?? []);
     for (const [scope, urls] of Object.entries(c.due ?? {})) {
       for (const url of Object.keys(urls)) if (fetched.has(url) || !(url in (visited[scope] ?? {}))) delete urls[url];
@@ -289,7 +300,7 @@ export async function runCompanionCycle(input: CycleInput): Promise<CycleOutput>
     pending,
     ...(oversized ? { oversized } : {}),
     ...(skippedOversized && Object.keys(skippedOversized).length ? { skippedOversized } : {}),
-    saved: save(published > 0 || changed > 0),
+    saved: save(recovered || published > 0 || changed > 0),
   };
   if (!retiring) {
     const view = buildView(c.scopes, device);

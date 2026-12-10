@@ -7,15 +7,28 @@ type Notice = NonNullable<Awaited<ReturnType<Notices["nextShareFailure"]>>>;
 
 export function watchShareFailures(notices: Notices, active: () => boolean) {
   let loading = false;
+  let refreshPending = false;
+  let stopped = false;
   let showing: { toastId: number; notice: Notice } | undefined;
 
   function canShow() {
     const { visible, settingsToken } = useToastHost.getState();
-    return visible && settingsToken === null && active();
+    return !stopped && visible && settingsToken === null && active();
+  }
+
+  function finishLoading() {
+    loading = false;
+    if (!refreshPending) return;
+    refreshPending = false;
+    void showNext();
   }
 
   async function showNext() {
-    if (loading || !canShow() || useToasts.getState().toast) return;
+    if (!canShow() || useToasts.getState().toast) return;
+    if (loading) {
+      refreshPending = true;
+      return;
+    }
     loading = true;
     try {
       const notice = await notices.nextShareFailure();
@@ -28,7 +41,7 @@ export function watchShareFailures(notices: Notices, active: () => boolean) {
       });
       showing = { toastId, notice };
     } catch {} finally {
-      loading = false;
+      finishLoading();
     }
   }
 
@@ -36,12 +49,10 @@ export function watchShareFailures(notices: Notices, active: () => boolean) {
     loading = true;
     try {
       await notices.acknowledgeShareFailure(notice);
-    } catch {
-      return;
-    } finally {
-      loading = false;
+      refreshPending = true;
+    } catch {} finally {
+      finishLoading();
     }
-    void showNext();
   }
 
   function refresh() {
@@ -67,6 +78,7 @@ export function watchShareFailures(notices: Notices, active: () => boolean) {
   return {
     refresh,
     stop() {
+      stopped = true;
       unsubscribeHost();
       unsubscribeToasts();
     },

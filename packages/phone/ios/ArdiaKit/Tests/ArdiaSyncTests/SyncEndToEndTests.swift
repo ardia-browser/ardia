@@ -345,7 +345,8 @@ import Testing
     #expect(service.pendingDownloads == staged.count)
     #expect(await service.sendState(key: key, profileSyncId: requested) == "missing")
     let publication = ShareDelivery.publication(await service.sendState(key: key, profileSyncId: pending.sendStateSpaceId))
-    #expect(publication == .pending)
+    #expect(publication == .pendingRecovery)
+    #expect(publication.afterExpiry == .pendingRecovery)
     #expect(!ShareDelivery.needsSubmission(pending, publication: publication))
 
     for (file, holding, placeholder) in staged {

@@ -692,7 +692,7 @@ test("a carrier write that crosses a share deadline retries only the remaining l
   assert.equal(mac.store[s1]?.has("send:still-live"), true);
 });
 
-test("an unrelated damaged carrier file does not stall an expired share retry or its normal pull", async () => {
+test("an unrelated malformed carrier file does not stall an expired share retry or a new share", async () => {
   const { folder, mac, phone } = await joined();
   await phone.cycle();
   const key = "retry-with-damaged-file";
@@ -704,7 +704,7 @@ test("an unrelated damaged carrier file does not stall an expired share retry or
   phone.failWrite = null;
   phone.launch();
   folder.now += 7 * DAY;
-  const damaged = folder.add(s1, "{}", true);
+  const damaged = folder.add(s1, "{}");
   assert.equal((await phone.cycle()).saved, true);
   assert.equal(phone.journal[s1], undefined);
   assert.equal(phone.state().scopes[s1]?.damaged[damaged], folder.now);
@@ -716,6 +716,10 @@ test("an unrelated damaged carrier file does not stall an expired share retry or
   assert.equal(folder.logs(PHONE).some((file) => file.ops.some((op) => op.k === `send:${key}`)), false);
   await mac.sync([s1]);
   assert.equal(mac.store[s1]?.has(`send:${key}`), false);
+
+  assert.equal(companionSend({ profile: P1, key: "new-share", u: "https://new.example/", t: "New", to: MAC, at: folder.now }).saved, true);
+  await phone.cycle();
+  assert.equal(companionSendPublished({ key: "new-share", profile: P1 }).state, "published");
 });
 
 test("an expired share whose batch reached the carrier before a crash keeps the original batch", async () => {
@@ -744,17 +748,26 @@ test("an expired share whose batch reached the carrier before a crash keeps the 
   await mac.sync([s1]);
   assert.ok(mac.store[s1]?.has(sendKey));
   mac.remove(s1, sendKey);
-  await mac.sync([s1]);
+  mac.put("app", `prof:${P2}`, { n: "Work", c: "green", i: null });
+  mac.put(s2, "bm:other-space", { k: "u", p: "other", t: "Work", u: "https://work.example/", a: folder.now });
+  await mac.sync(["app", s1, s2]);
 
   folder.now += 2000;
   landed.downloading = true;
   phone.launch();
   const filesBeforeRecovery = [...folder.scope(s1).keys()];
-  await assert.rejects(phone.cycle(), /waiting to check whether an expired batch was written/);
+  assert.equal((await phone.cycle()).pending, 1);
   assert.deepEqual(companionSendPublished({ key, profile: P1 }), { published: false, state: "pendingRecovery" });
   assert.deepEqual([...folder.scope(s1).keys()], filesBeforeRecovery);
+  assert.ok(phone.state().scopes[s2]?.records["bm:other-space"]);
 
   landed.downloading = false;
+  landed.partial = true;
+  await phone.cycle();
+  assert.equal(companionSendPublished({ key, profile: P1 }).state, "pendingRecovery");
+  assert.deepEqual([...folder.scope(s1).keys()], filesBeforeRecovery);
+
+  landed.partial = false;
   await phone.cycle();
   const attempts = [...folder.scope(s1).values()].map((entry) => entry.payload).filter((payload) => {
     const file = JSON.parse(payload) as LogFile;
@@ -1913,6 +1926,7 @@ test("companionSendPublished distinguishes queued, deleted-space, published, and
 
   assert.equal(companionSend({ profile: P2, key: "send-deleted-space", u: "https://work.example/", t: "Work", to: MAC, at: folder.now }).saved, true);
   assert.deepEqual(companionSendPublished({ key: "send-deleted-space" }), { published: false, state: "queued" });
+  phone.tabs = [{ p: P2, u: "https://retained.example/", t: "Retained", at: folder.now }];
   phone.failWrite = "before";
   await assert.rejects(phone.cycle(), /disk full/);
   assert.deepEqual(companionSendPublished({ key: "send-deleted-space" }), { published: false, state: "pendingRecovery" });
@@ -1923,6 +1937,7 @@ test("companionSendPublished distinguishes queued, deleted-space, published, and
   const afterDelete = await phone.cycle();
   assert.equal(afterDelete.status, "ok");
   assert.deepEqual(companionSendPublished({ key: "send-deleted-space" }), { published: false, state: "missingSpace" });
+  assert.ok(phone.state().scopes[s2]?.journal?.some((file) => file.ops.some((op) => op.k === `tabs:${PHONE}`)));
 
   assert.equal(companionSend({ profile: P1, key: "send-live-space", u: "https://live.example/", t: "Live", to: MAC, at: folder.now }).saved, true);
   assert.deepEqual(companionSendPublished({ key: "send-live-space" }), { published: false, state: "queued" });
@@ -1942,6 +1957,32 @@ test("companionSendPublished distinguishes queued, deleted-space, published, and
   await mac.sync([s1]);
   await phone.cycle();
   assert.deepEqual(companionSendPublished({ key: "send-live-space" }), { published: true, state: "published" });
+});
+
+test("a removed Space's journal confirms a landed send without writing to the Space", async () => {
+  const { folder, mac, phone } = await joined();
+  mac.put("app", `prof:${P2}`, { n: "Work", c: "green", i: null });
+  await mac.sync(["app"]);
+  await phone.cycle();
+  const key = "crashed-deleted-space";
+  assert.equal(companionSend({ profile: P2, key, u: "https://sent.example/", t: "Sent", to: MAC, at: folder.now }).saved, true);
+  phone.failWrite = "after";
+  await assert.rejects(phone.cycle(), /crashed after the move/);
+  const landed = [...folder.scope(s2).values()].find((entry) => entry.payload.includes(`send:${key}`));
+  assert.ok(landed);
+  landed.downloading = true;
+  phone.failWrite = null;
+  phone.launch();
+  folder.now += 1000;
+  mac.remove("app", `prof:${P2}`);
+  await mac.sync(["app"]);
+  const files = [...folder.scope(s2).keys()];
+  await phone.cycle();
+  assert.equal(companionSendPublished({ key }).state, "pendingRecovery");
+  landed.downloading = false;
+  await phone.cycle();
+  assert.equal(companionSendPublished({ key }).state, "published");
+  assert.deepEqual([...folder.scope(s2).keys()], files);
 });
 
 test("companionSendPublished keeps a send queued while app files are still downloading and publishes once they arrive", async () => {
@@ -1994,7 +2035,7 @@ test("a fresh phone waits for the fallback Space before recovering an acknowledg
   await mac.sync([s1]);
 
   const fresh = new Phone(folder, "fresh00000000000000000000").launch();
-  assert.equal(companionSendPublished({ key, profile: routed }).state, "queued");
+  assert.equal(companionSendPublished({ key, profile: routed }).state, "pendingRecovery");
   const baseHost = fresh.host();
   (globalThis as { __host?: Host }).__host = {
     ...baseHost,
@@ -2010,8 +2051,8 @@ test("a fresh phone waits for the fallback Space before recovering an acknowledg
   const downloading = await runCompanionCycle({ name: fresh.name });
   assert.ok(downloading.pending > 0);
   assert.equal(companionSendPublished({ key, profile: requested }).state, "missing");
-  assert.equal(companionSendPublished({ key, profile: routed }).state, "queued");
-  assert.equal(companionSendPublished({ key }).state, "queued");
+  assert.equal(companionSendPublished({ key, profile: routed }).state, "pendingRecovery");
+  assert.equal(companionSendPublished({ key }).state, "pendingRecovery");
 
   await fresh.cycle();
   assert.equal(companionSendPublished({ key, profile: routed }).state, "published");

@@ -1017,6 +1017,7 @@ __define("packages/sync/src/outgoing.ts", function (exports, __require) {
   __export(exports, "settleDurable", () => settleDurable);
   __export(exports, "utf8Size", () => utf8Size);
   __export(exports, "discardUnsent", () => discardUnsent);
+  __export(exports, "recoverRemovedOutgoing", () => recoverRemovedOutgoing);
   __export(exports, "flush", () => flush);
 const { dropBase, dropRecord, putRecord } = __require("packages/sync/src/scopeKeys.ts");
 const { markApplied } = __require("packages/sync/src/applied.ts");
@@ -1115,8 +1116,42 @@ async function findOutgoing(state            , transport           , scope      
   const listing = await transport.read(scope, known.map(([id]) => id));
   const match = listing.files.find((entry) => entry.payload === payload);
   if (match) return match.id;
-  if (listing.pending.length) throw new Error("[sync] waiting to check whether an expired batch was written");
-  return undefined;
+  return listing.pending.length || listing.damaged.length ? null : undefined;
+}
+
+function finishOutgoing(state            , file         , payload        , id        , now        ) {
+  state.files[id] = { d: file.device, k: "log", s: file.seq, at: file.at, b: payload.length };
+  markApplied(state, file.device, file.seq);
+  see(state, file.device, now);
+}
+
+async function recoverRemovedOutgoing(state            , transport           , scope        , now        , discard                          ) {
+  const remaining            = [];
+  let pending = false;
+  let settled = false;
+  for (const file of state.journal ?? []) {
+    const dropped = file.ops.filter((op) => discard(op.k));
+    if (!dropped.length) {
+      remaining.push(file);
+      continue;
+    }
+    const payload = JSON.stringify(file);
+    const id = await findOutgoing(state, transport, scope, file, payload);
+    if (id === null) {
+      pending = true;
+      remaining.push(file);
+      continue;
+    }
+    settled = true;
+    if (id === undefined) {
+      discardUnsent(state, dropped);
+      const ops = file.ops.filter((op) => !discard(op.k));
+      if (ops.length) remaining.push({ ...file, ops });
+    } else finishOutgoing(state, file, payload, id, now);
+  }
+  if (remaining.length) state.journal = remaining;
+  else delete state.journal;
+  return { pending, settled };
 }
 
 async function flush(state            , transport           , scope        , device        , time                         , options               = {}) {
@@ -1150,7 +1185,9 @@ async function flush(state            , transport           , scope        , dev
       }
       if (expired.size) {
         if (!checkedCarrier) {
-          id = (await findOutgoing(state, transport, scope, file, payload)) ?? null;
+          const landed = await findOutgoing(state, transport, scope, file, payload);
+          if (landed === null) return;
+          id = landed ?? null;
           checkedCarrier = true;
           continue;
         }
@@ -1167,10 +1204,8 @@ async function flush(state            , transport           , scope        , dev
         rejectedAt = notAfter;
       }
     }
-    state.files[id] = { d: file.device, k: "log", s: file.seq, at: file.at, b: payload.length };
+    finishOutgoing(state, file, payload, id, now());
     state.journal.shift();
-    markApplied(state, file.device, file.seq);
-    see(state, file.device, now());
     if (state.journal.length) options.checkpointOutgoing?.();
   }
   delete state.journal;
@@ -1858,6 +1893,8 @@ __define("packages/sync/src/companion/cycle.ts", function (exports, __require) {
   __export(exports, "companionAddBookmark", () => companionAddBookmark);
   __export(exports, "companionRemoveBookmark", () => companionRemoveBookmark);
 const { Clock } = __require("packages/sync/src/hlc.ts");
+const { pullSettled } = __require("packages/sync/src/fileHealth.ts");
+const { recoverRemovedOutgoing } = __require("packages/sync/src/outgoing.ts");
 const { syncScope, visible } = __require("packages/sync/src/scope.ts");
 const { emptyScope } = __require("packages/sync/src/scopeState.ts");
 const { bookmarksAdapter, deviceAdapter, deviceTabsAdapter, historyAdapter, historyExpired, HISTORY_WINDOW_MS, isWebUrl, sendsAdapter, sendDeadline, SEND_LIFETIME_MS, DAY_MS } = __require("packages/sync/src/companion/adapters.ts");
@@ -1973,6 +2010,7 @@ async function runCompanionCycle(input            )                       {
   let changed = 0;
   let pending = 0;
   let oversized = 0;
+  let recovered = false;
   const checkpointOutgoing = input.drivePayloadBytes === undefined ? undefined : () => {
     c.clock = clock.last;
     if (!save(true)) throw new Error("couldn't checkpoint the Google Drive sync journal");
@@ -2089,6 +2127,14 @@ async function runCompanionCycle(input            )                       {
       if (!Object.keys(floors).length) delete c.floors[scope];
       if (!Object.keys(mine).length) delete visited[scope];
     }
+    if (app.joined && pullSettled(app)) {
+      for (const [scope, state] of Object.entries(c.scopes)) {
+        if (!state.journal?.length || !scope.startsWith("p:") || ids.has(scope.slice(2))) continue;
+        const recovery = await recoverRemovedOutgoing(state, transport, scope, now(), (key) => key.startsWith("send:"));
+        recovered ||= recovery.settled;
+        if (recovery.pending) pending++;
+      }
+    }
     const fetched = new Set(input.fetchedDue ?? []);
     for (const [scope, urls] of Object.entries(c.due ?? {})) {
       for (const url of Object.keys(urls)) if (fetched.has(url) || !(url in (visited[scope] ?? {}))) delete urls[url];
@@ -2132,7 +2178,7 @@ async function runCompanionCycle(input            )                       {
     pending,
     ...(oversized ? { oversized } : {}),
     ...(skippedOversized && Object.keys(skippedOversized).length ? { skippedOversized } : {}),
-    saved: save(published > 0 || changed > 0),
+    saved: save(recovered || published > 0 || changed > 0),
   };
   if (!retiring) {
     const view = buildView(c.scopes, device);
@@ -3284,7 +3330,7 @@ function companionSendPublished(input                                   )       
   if (queued) {
     const state = c.scopes[queued.scope];
     const publication = recordPublication(state, key);
-    if (publication === "published") return { published: true, state: publication };
+    if (publication) return { published: publication === "published", state: publication };
     const record = state?.records[key];
     if (record && state?.skippedOversized?.[key] === record.h) {
       return { published: false, state: "oversized" };
@@ -3294,7 +3340,7 @@ function companionSendPublished(input                                   )       
     if (profileId && c.pulled[APP] && appScope && pullSettled(appScope) && !liveProfiles(appScope).has(profileId)) {
       return { published: false, state: "missingSpace" };
     }
-    return { published: false, state: publication ?? "queued" };
+    return { published: false, state: "queued" };
   }
   const scopes = Object.values(c.scopes);
   const publications = scopes.map((state) => recordPublication(state, key));
@@ -3302,13 +3348,13 @@ function companionSendPublished(input                                   )       
   if (publications.includes("pendingRecovery")) return { published: false, state: "pendingRecovery" };
   if (scopes.some((state) => state.records[key])) return { published: false, state: "queued" };
   const app = c.scopes[APP];
-  if (!c.pulled[APP] || !app?.joined || !pullSettled(app)) return { published: false, state: "queued" };
+  if (!c.pulled[APP] || !app?.joined || !pullSettled(app)) return { published: false, state: "pendingRecovery" };
   const profiles = liveProfiles(app);
   const destination = input.profile;
   for (const profile of destination && profiles.has(destination) ? [destination] : profiles.keys()) {
     const scope = `p:${profile}`;
     const state = c.scopes[scope];
-    if (!c.pulled[scope] || !state?.joined || !pullSettled(state)) return { published: false, state: "queued" };
+    if (!c.pulled[scope] || !state?.joined || !pullSettled(state)) return { published: false, state: "pendingRecovery" };
   }
   return { published: false, state: "missing" };
 }

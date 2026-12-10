@@ -59,6 +59,27 @@ class GoogleDriveSyncStorageTest {
         assertEquals(listOf("GET", "POST", "POST", "GET"), fake.methods)
     }
 
+    @Test fun blocksAnExpiredFirstUploadAndChecksForPublicationBeforeFailingAnExpiredRetry() {
+        val name = "ardia-sync-v1.root.aaaaaaaaaaaaaaaaaaaaaaaaaa.chain"
+        for (allowFirstAttempt in listOf(false, true)) server { fake ->
+            fake.answer(200, """{"ids":["object1"]}""")
+            if (allowFirstAttempt) {
+                fake.answer(503, "")
+                fake.answer(404, "")
+            }
+            val allowedRequests = if (allowFirstAttempt) 2 else 1
+            val uploadDeadline = IllegalStateException("expired")
+            val create = {
+                fake.client().create(name, "abc".toByteArray()) {
+                    if (fake.methods.size >= allowedRequests) throw uploadDeadline
+                }
+            }
+            if (allowFirstAttempt) assertThrows(SyncStorageUnavailable::class.java) { create() }
+            else assertEquals(uploadDeadline, assertThrows(IllegalStateException::class.java) { create() })
+            assertEquals(if (allowFirstAttempt) listOf("GET", "POST", "GET") else listOf("GET"), fake.methods)
+        }
+    }
+
     @Test fun throttlingWaitsBetweenCyclesAndHardPermissionIsDistinct() = server { fake ->
         fake.answer(403, """{"error":{"errors":[{"reason":"userRateLimitExceeded"}]}}""", "2")
         fake.answer(429, "", "3")

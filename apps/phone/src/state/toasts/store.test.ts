@@ -189,3 +189,28 @@ test("share failures wait for a mounted toast host and a fully dismissed Setting
     mock.timers.reset();
   }
 });
+
+test("refreshes received during a share failure read queue one follow-up read", async () => {
+  let finishRead: (value: null) => void = () => {};
+  const first = new Promise<null>((resolve) => { finishRead = resolve; });
+  const notice = { id: "late", device: "MacBook Pro", reason: "expired" } as const;
+  let reads = 0;
+  noteToastHostVisible(true);
+  const watcher = watchShareFailures({
+    nextShareFailure: async () => ++reads === 1 ? first : notice,
+    acknowledgeShareFailure: async () => {},
+  }, () => true);
+  try {
+    watcher.refresh();
+    watcher.refresh();
+    assert.equal(reads, 1);
+    finishRead(null);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(reads, 2);
+    assert.equal(useToasts.getState().toast?.key, "share-failure-late-expired");
+  } finally {
+    watcher.stop();
+    noteToastHostVisible(false);
+    dismissToast();
+  }
+});

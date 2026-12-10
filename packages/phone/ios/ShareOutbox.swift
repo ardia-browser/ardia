@@ -86,7 +86,7 @@ final class ShareOutbox {
       var submitted: [SystemInboxItem] = []
       var needsCycle = false
       for item in sends where !Task.isCancelled && store.contains(item.id) {
-        let publication = ShareDelivery.publication(await service.sendState(key: item.id, profileSyncId: item.sendStateSpaceId))
+        let publication = await publication(for: item, service: service)
         if finishPublication(publication, item: item, store: store, window: window) { continue }
         if SystemStore.isExpired(item, now: .now) {
           await finishExpired(item, service: service, store: store, window: window)
@@ -102,7 +102,7 @@ final class ShareOutbox {
       }
       if needsCycle { await service.syncNow() }
       for item in submitted where !Task.isCancelled {
-        let publication = ShareDelivery.publication(await service.sendState(key: item.id, profileSyncId: item.sendStateSpaceId))
+        let publication = await publication(for: item, service: service)
         if finishPublication(publication, item: item, store: store, window: window) { continue }
         if SystemStore.isExpired(item, now: .now) {
           await finishExpired(item, service: service, store: store, window: window)
@@ -145,10 +145,16 @@ final class ShareOutbox {
     }
   }
 
+  private func publication(for item: SystemInboxItem, service: SyncService, afterCurrentCycle: Bool = false) async -> ShareDelivery.Publication {
+    guard item.submitted == true || item.submittedSpaceId != nil else { return .missing }
+    let status = await service.sendState(key: item.id, profileSyncId: item.sendStateSpaceId, afterCurrentCycle: afterCurrentCycle)
+    return ShareDelivery.publication(status)
+  }
+
   private func finishExpired(_ item: SystemInboxItem, service: SyncService, store: SystemStore, window: Int?) async {
-    let status = await service.sendState(key: item.id, profileSyncId: item.sendStateSpaceId, afterCurrentCycle: true)
+    let publication = await publication(for: item, service: service, afterCurrentCycle: true)
     guard !Task.isCancelled else { return }
-    _ = finishPublication(ShareDelivery.publication(status).afterExpiry, item: item, store: store, window: window)
+    _ = finishPublication(publication.afterExpiry, item: item, store: store, window: window)
   }
 
   private func finishPublication(_ publication: ShareDelivery.Publication, item: SystemInboxItem, store: SystemStore, window: Int?) -> Bool {
@@ -265,7 +271,7 @@ final class ShareOutbox {
   private func waitForSync(_ sends: [SystemInboxItem], service: SyncService) async {
     var pending: [SystemInboxItem] = []
     for item in sends {
-      let publication = item.submitted == true ? ShareDelivery.publication(await service.sendState(key: item.id, profileSyncId: item.sendStateSpaceId)) : .missing
+      let publication = await publication(for: item, service: service)
       if ShareDelivery.needsSubmission(item, publication: publication) { pending.append(item) }
     }
     let deadline = ContinuousClock.now + Self.syncWait

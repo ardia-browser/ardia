@@ -95,8 +95,42 @@ async function findOutgoing(state: ScopeState, transport: Transport, scope: stri
   const listing = await transport.read(scope, known.map(([id]) => id));
   const match = listing.files.find((entry) => entry.payload === payload);
   if (match) return match.id;
-  if (listing.pending.length) throw new Error("[sync] waiting to check whether an expired batch was written");
-  return undefined;
+  return listing.pending.length || listing.damaged.length ? null : undefined;
+}
+
+function finishOutgoing(state: ScopeState, file: LogFile, payload: string, id: string, now: number) {
+  state.files[id] = { d: file.device, k: "log", s: file.seq, at: file.at, b: payload.length };
+  markApplied(state, file.device, file.seq);
+  see(state, file.device, now);
+}
+
+export async function recoverRemovedOutgoing(state: ScopeState, transport: Transport, scope: string, now: number, discard: (key: string) => boolean) {
+  const remaining: LogFile[] = [];
+  let pending = false;
+  let settled = false;
+  for (const file of state.journal ?? []) {
+    const dropped = file.ops.filter((op) => discard(op.k));
+    if (!dropped.length) {
+      remaining.push(file);
+      continue;
+    }
+    const payload = JSON.stringify(file);
+    const id = await findOutgoing(state, transport, scope, file, payload);
+    if (id === null) {
+      pending = true;
+      remaining.push(file);
+      continue;
+    }
+    settled = true;
+    if (id === undefined) {
+      discardUnsent(state, dropped);
+      const ops = file.ops.filter((op) => !discard(op.k));
+      if (ops.length) remaining.push({ ...file, ops });
+    } else finishOutgoing(state, file, payload, id, now);
+  }
+  if (remaining.length) state.journal = remaining;
+  else delete state.journal;
+  return { pending, settled };
 }
 
 export async function flush(state: ScopeState, transport: Transport, scope: string, device: string, time: number | (() => number), options: ScopeOptions = {}) {
@@ -130,7 +164,9 @@ export async function flush(state: ScopeState, transport: Transport, scope: stri
       }
       if (expired.size) {
         if (!checkedCarrier) {
-          id = (await findOutgoing(state, transport, scope, file, payload)) ?? null;
+          const landed = await findOutgoing(state, transport, scope, file, payload);
+          if (landed === null) return;
+          id = landed ?? null;
           checkedCarrier = true;
           continue;
         }
@@ -147,10 +183,8 @@ export async function flush(state: ScopeState, transport: Transport, scope: stri
         rejectedAt = notAfter;
       }
     }
-    state.files[id] = { d: file.device, k: "log", s: file.seq, at: file.at, b: payload.length };
+    finishOutgoing(state, file, payload, id, now());
     state.journal.shift();
-    markApplied(state, file.device, file.seq);
-    see(state, file.device, now());
     if (state.journal.length) options.checkpointOutgoing?.();
   }
   delete state.journal;

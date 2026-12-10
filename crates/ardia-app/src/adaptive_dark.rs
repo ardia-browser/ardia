@@ -21,9 +21,7 @@ impl Plan {
         Plan {
             dark: state.app_dark(system_dark),
             everywhere: state.settings.adaptive_dark_mode,
-            sites: ardia_state::adaptive_dark::engine_sites(
-                &state.settings.adaptive_dark_mode_sites,
-            ),
+            sites: state.settings.adaptive_dark_mode_sites.clone(),
         }
     }
 

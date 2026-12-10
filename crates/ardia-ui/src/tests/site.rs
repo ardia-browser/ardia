@@ -889,8 +889,8 @@ fn set_appearance(browser: &Browser, cx: &mut TestAppContext, appearance: &str) 
     send(
         browser,
         cx,
-        Msg::Store(ardia_state::Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set("appearance", appearance),
+        Msg::Store(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("appearance", appearance),
             from_sync: false,
         }),
     );

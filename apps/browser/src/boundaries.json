@@ -1931,11 +1931,12 @@
     {
       "id": "adaptive-dark:engine-sites",
       "source": "sync",
-      "guard": "Adaptive Dark Mode's per-site choices (adaptiveDarkModeSites, synced and settable from config.json) reach the engine only as host names: engine_sites drops every key valid_site refuses (empty, over 253 bytes, or any byte outside letters, digits and . - _ : [ ]) and keeps at most 4096; the engine's ac_adaptive_dark_set takes only boolean values, applies the same length and count caps (TakesSite), and the hook compares a site only with the committed page's own host, so a hostile list can turn darkening on or off for a host and nothing else. The call carries no URL, title or page content back",
+      "guard": "Adaptive Dark Mode's per-site choices (adaptiveDarkModeSites, synced and settable from config.json) reach the engine only as host names: every settings write (session load, sync, config.json, control socket) runs normalize_sites, which drops every key valid_site refuses (empty, over 253 bytes, or any byte outside letters, digits and . - _ : [ ]), lowercases the rest and keeps at most 4096; the engine's ac_adaptive_dark_set takes only boolean values, applies the same length and count caps (TakesSite), and the hook compares a site only with the committed page's own host, so a hostile list can turn darkening on or off for a host and nothing else. The call carries no URL, title or page content back",
       "checks": [
         "crates/ardia-state/src/adaptive_dark.rs#pub fn valid_site",
-        "crates/ardia-state/src/adaptive_dark.rs#pub fn engine_sites",
-        "crates/ardia-state/src/adaptive_dark.rs#fn the_engine_gets_only_valid_hosts",
+        "crates/ardia-state/src/adaptive_dark.rs#pub(crate) fn normalize_sites",
+        "crates/ardia-state/src/settings.rs#crate::adaptive_dark::SITES_KEY =>",
+        "crates/ardia-state/src/adaptive_dark.rs#fn saved_and_synced_site_lists_are_normalized_before_use",
         "engine/chromium/src/chrome/browser/ardia/ac_adaptive_dark_policy.h#inline bool TakesSite",
         "engine/chromium/src/chrome/browser/ardia/ac_adaptive_dark.cc#value.is_bool() && adaptive_dark::TakesSite"
       ],

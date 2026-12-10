@@ -124,15 +124,6 @@ pub(crate) fn normalize_sites(sites: IndexMap<String, bool>) -> IndexMap<String,
     normalized
 }
 
-pub fn engine_sites(sites: &IndexMap<String, bool>) -> IndexMap<String, bool> {
-    sites
-        .iter()
-        .filter(|(site, _)| valid_site(site))
-        .take(MAX_SITES)
-        .map(|(site, on)| (site.clone(), *on))
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -247,21 +238,10 @@ mod tests {
         );
         let sites = &loaded.adaptive_dark_mode_sites;
         assert_eq!(sites, &patched.adaptive_dark_mode_sites);
-        assert_eq!(sites, &engine_sites(sites));
         assert_eq!(sites.len(), MAX_SITES);
+        assert!(!sites.contains_key("bad host/"));
         assert_eq!(sites.get("upper.example"), Some(&true));
         assert!(!sites.contains_key("UPPER.EXAMPLE"));
         assert!(!sites.contains_key("overflow.example"));
-    }
-
-    #[test]
-    fn the_engine_gets_only_valid_hosts() {
-        let mut sites = IndexMap::new();
-        sites.insert("good.example".to_owned(), true);
-        sites.insert("bad host/".to_owned(), true);
-        sites.insert(String::new(), false);
-        let sent = engine_sites(&sites);
-        assert_eq!(sent.len(), 1);
-        assert_eq!(sent.get("good.example"), Some(&true));
     }
 }

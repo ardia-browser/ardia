@@ -1013,24 +1013,39 @@ mod macos {
                 && counts.perform_key_equivalent.get() >= 1,
             "every override went through the routes",
         )?;
+        let control_states = || -> Vec<bool> {
+            inputs
+                .borrow()
+                .iter()
+                .filter_map(|input| match input {
+                    PlatformInput::ModifiersChanged(event) => Some(event.control),
+                    _ => None,
+                })
+                .collect()
+        };
         let control = u64::from(ardia_engine::Modifiers::CONTROL.0);
-        for (flags, down) in [(control, true), (0, false)] {
-            let event = cg_keyboard_event(59, flags, down);
-            unsafe {
-                let _: () = msg_send![&*host, sendEvent: &*event];
-            }
+        unsafe {
+            let _: () = msg_send![&*host, sendEvent: &*cg_keyboard_event(59, control, true)];
         }
-        let control_states: Vec<_> = inputs
-            .borrow()
-            .iter()
-            .filter_map(|input| match input {
-                PlatformInput::ModifiersChanged(event) => Some(event.control),
-                _ => None,
-            })
-            .collect();
         ensure(
-            control_states == [true, false],
-            format!("GPUI hears both changes while the page has focus, got {control_states:?}"),
+            control_states() == [true],
+            format!(
+                "GPUI hears Control while the page has focus, got {:?}",
+                control_states()
+            ),
+        )?;
+        window.set_focused_native_view(None);
+        ensure(
+            ptr::eq(first_responder(), gpui_view),
+            "GPUI takes the keyboard back",
+        )?;
+        run_main_queue(0.2);
+        ensure(
+            control_states() == [true, false],
+            format!(
+                "GPUI catches up to the modifiers actually held, got {:?}",
+                control_states()
+            ),
         )?;
         drop(attachment);
         drop(window);

@@ -23,7 +23,7 @@
           Image(systemName: "checkmark")
             .font(.body.weight(.semibold))
             .foregroundStyle(.tint)
-            .transition(.scale(scale: 0.5).combined(with: .opacity))
+            .transition(.symbolEffect)
             .accessibilityLabel(Text("Done"))
         }
       }

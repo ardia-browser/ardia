@@ -185,7 +185,7 @@ struct SetupStep<Content: View>: View {
           Image(systemName: "checkmark")
             .font(.caption.weight(.bold))
             .foregroundStyle(.white)
-            .transition(.scale.combined(with: .opacity))
+            .transition(.symbolEffect)
         } else {
           Text(number.formatted())
             .font(.subheadline.weight(.semibold))
@@ -194,7 +194,7 @@ struct SetupStep<Content: View>: View {
         }
       }
       .frame(width: badge, height: badge)
-      .animation(.snappy, value: progress)
+      .animation(Motion.snap.animation, value: progress)
       .accessibilityHidden(true)
       VStack(alignment: .leading, spacing: Spacing.hairline) {
         Text(title)

@@ -58,8 +58,8 @@ ardia_ls_bundles() {
   local path="$1"
   [ -d "$path" ] && [ ! -L "$path" ] || return 0
   case "$path" in
-    *.app | *.app/) printf '%s\n' "${path%/}" ;;
-    *) find "$path" -type d -name '*.app' -prune -print 2>/dev/null || true ;;
+    *.app | *.app/) printf '%s\0' "${path%/}" ;;
+    *) find "$path" -type d -name '*.app' -prune -print0 2>/dev/null || true ;;
   esac
 }
 
@@ -68,7 +68,7 @@ ardia_ls_reclaim() {
   tool="$(ardia_ls_tool)"
   installed="$(ardia_ls_installed)"
   [ -x "$tool" ] && [ -d "$installed" ] || return 0
-  "$tool" -f "$installed" >/dev/null 2>&1 || true
+  "$tool" -f "$installed" >/dev/null 2>&1
 }
 
 ardia_ls_forget() {
@@ -77,13 +77,13 @@ ardia_ls_forget() {
   [ -x "$tool" ] || return 0
   for path in "$@"; do
     [ -n "$path" ] || continue
-    while IFS= read -r app; do
+    while IFS= read -r -d '' app; do
       [ -n "$app" ] || continue
       ardia_ls_protected "$app" && continue
       "$tool" -u "$app" >/dev/null 2>&1 || true
     done < <(ardia_ls_bundles "$path")
   done
-  ardia_ls_reclaim
+  ardia_ls_reclaim || true
 }
 
 ardia_ls_scratch_path() {
@@ -106,7 +106,7 @@ ardia_ls_registered_ardia() {
 }
 
 ardia_ls_sweep() {
-  local dry=0 tool app found=0
+  local dry=0 tool app found=0 status=0
   case "${1:-}" in
     "") ;;
     --dry-run) dry=1 ;;
@@ -136,11 +136,14 @@ ardia_ls_sweep() {
   if [ -d "$(ardia_ls_installed)" ]; then
     if [ "$dry" = 1 ]; then
       printf '%-17s %s\n' would-register "$(ardia_ls_installed)"
-    else
-      ardia_ls_reclaim
+    elif ardia_ls_reclaim; then
       printf '%-17s %s\n' registered "$(ardia_ls_installed)"
+    else
+      printf '%-17s %s\n' register-failed "$(ardia_ls_installed)"
+      status=1
     fi
   fi
+  return "$status"
 }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then

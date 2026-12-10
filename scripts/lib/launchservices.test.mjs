@@ -18,12 +18,12 @@ function fixture() {
   const tool = join(dir, "lsregister");
   writeFileSync(log, "");
   writeFileSync(dump, "");
-  writeFileSync(tool, `#!/usr/bin/env bash\n[ "$1" = -dump ] && { cat ${JSON.stringify(dump)}; exit 0; }\nprintf '%s\\n' "$*" >> ${JSON.stringify(log)}\n`);
+  writeFileSync(tool, `#!/usr/bin/env bash\n[ "$1" = -dump ] && { cat ${JSON.stringify(dump)}; exit 0; }\nprintf '%s\\0' "$*" >> ${JSON.stringify(log)}\n[ "$1" = -f ] && [ -n "\${ARDIA_TEST_FAIL_REGISTER:-}" ] && exit 1\nexit 0\n`);
   chmodSync(tool, 0o755);
   const installed = join(dir, "Installed/Ardia.app");
   mkdirSync(join(installed, "Contents"), { recursive: true });
   const env = { ...process.env, ARDIA_LSREGISTER: tool, ARDIA_INSTALLED_APP: installed, ARDIA_LS_HOME: join(dir, "home") };
-  const calls = () => readFileSync(log, "utf8").split("\n").filter(Boolean);
+  const calls = () => readFileSync(log, "utf8").split("\0").filter(Boolean);
   const run = (args, extraEnv = {}) => spawnSync("bash", [helper, ...args], { encoding: "utf8", env: { ...env, ...extraEnv } });
   const app = (path) => {
     mkdirSync(join(path, "Contents/Frameworks/Helper.app/Contents"), { recursive: true });
@@ -125,6 +125,42 @@ test("unregister-builds re-registers the installed app after unregistering agent
   const f = fixture();
   const build = f.app(join(f.dir, "target/gpui-app/Ardia.app"));
   writeFileSync(f.dump, f.record(build, "com.ardia.browser"));
+  const res = spawnSync(join(root, "scripts/agent/unregister-builds"), [], { encoding: "utf8", env: f.env });
+  assert.equal(res.status, 0, res.stderr);
+  assert.deepEqual(f.calls(), [`-u ${build}`, `-f ${f.installed}`]);
+});
+
+test("forget unregisters an app whose path holds a newline as one bundle", () => {
+  const f = fixture();
+  const work = join(f.dir, "nl-work");
+  const odd = f.app(join(work, "line one\nline two/Ardia.app"));
+  const direct = f.app(join(f.dir, "nl-direct\n/Ardia.app"));
+  const res = f.run(["forget", work, direct]);
+  assert.equal(res.status, 0, res.stderr);
+  assert.deepEqual(f.calls(), [`-u ${odd}`, `-u ${direct}`, `-f ${f.installed}`]);
+});
+
+test("reclaim and sweep report a failed re-registration while forget stays best-effort", () => {
+  const f = sweepFixture();
+  const fail = { ARDIA_TEST_FAIL_REGISTER: "1" };
+  assert.notEqual(f.run(["reclaim"], fail).status, 0);
+  const sweep = f.run(["sweep"], fail);
+  assert.equal(sweep.status, 1, sweep.stderr);
+  assert.match(sweep.stdout, new RegExp(`^register-failed +${f.installed}$`, "m"));
+  assert.doesNotMatch(sweep.stdout, /^registered /m);
+  const copy = f.app(join(f.dir, "fail-work/Ardia.app"));
+  const forget = f.run(["forget", join(f.dir, "fail-work")], fail);
+  assert.equal(forget.status, 0, forget.stderr);
+  assert.ok(f.calls().includes(`-u ${copy}`));
+  assert.equal(f.run(["reclaim"]).status, 0);
+});
+
+test("unregister-builds never unregisters the installed app or an app the owner keeps in ~/Applications", () => {
+  const f = fixture();
+  const build = f.app(join(f.dir, "target/gpui-app/Ardia.app"));
+  const owned = f.app(join(f.dir, "home/Applications/Ardia Main.app"));
+  const candidate = f.app(join(f.dir, "dist/v1-rc/export/Ardia.app"));
+  writeFileSync(f.dump, [build, owned, f.installed, candidate].map((path) => f.record(path, "com.ardia.browser")).join("\n"));
   const res = spawnSync(join(root, "scripts/agent/unregister-builds"), [], { encoding: "utf8", env: f.env });
   assert.equal(res.status, 0, res.stderr);
   assert.deepEqual(f.calls(), [`-u ${build}`, `-f ${f.installed}`]);

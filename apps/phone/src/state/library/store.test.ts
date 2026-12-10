@@ -561,7 +561,7 @@ test("a native website clear failure shows an error and skips the success haptic
 });
 
 test("a failed send retried while its toast is visible gets a fresh error toast", async () => {
-  const { tab } = openTab(launchTabs([], 0), { url: "https://example.com/", origin: "typed" }, 0, "retry");
+  const { tab } = openTab(launchTabs([], 0), { url: "https://example.com/", origin: "typed", isPrivate: false }, 0, "retry");
   const mac = { id: "mac", name: "Mac", kind: "mac", lastSeen: null, isCurrent: false, canReceiveTabs: true };
   try {
     await sendTab(tab, mac);

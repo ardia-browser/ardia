@@ -5227,6 +5227,20 @@ mod tests {
                 "{effects:?}"
             );
         }
+        let release = KeyEvent {
+            kind: KeyEventKind::Up,
+            ..event("\t", Modifiers::CONTROL)
+        };
+        for (left_to_page, what) in [
+            (release, "the Tab release"),
+            (
+                event("\t", Modifiers::CONTROL | Modifiers::OPTION),
+                "Control+Option+Tab",
+            ),
+            (event("\t", Modifiers::NONE), "a plain Tab"),
+        ] {
+            assert!(!pre_handle(left_to_page), "{what} stays with the page");
+        }
         h.app
             .dispatch_action(Action::SetShortcut {
                 id: SWITCHER_BACKWARD.to_owned(),
@@ -5234,6 +5248,7 @@ mod tests {
             })
             .expect("the shortcut can be disabled");
         assert!(!pre_handle(event("\u{19}", backtab)));
+        assert!(h.app.take_effects().is_empty());
     }
 
     #[test]

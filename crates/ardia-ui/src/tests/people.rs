@@ -214,7 +214,7 @@ fn the_active_profile_keeps_its_icon_when_the_others_fall_back_to_dots(cx: &mut 
     );
     browser.redraw(cx);
     let icon_cell = crate::sidebar::footer::switcher_cell(true);
-    let dot_cell = crate::sidebar::footer::switcher_cell(false);
+    let dot_cell = crate::sidebar::footer::ICON_ROW_DOT_CELL;
     assert_eq!(
         switcher_cell_width(&browser, cx, &active),
         icon_cell,

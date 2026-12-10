@@ -23,6 +23,9 @@ use crate::window::chrome::Chrome;
 
 pub const SWITCHER_ICON_CELL: f32 = 26.0;
 pub const SWITCHER_ICON: f32 = 11.0;
+pub const SWITCHER_ICON_MARK: f32 = 14.0;
+pub const ICON_ROW_GAP: f32 = SWITCHER_ICON_CELL - SWITCHER_ICON_MARK;
+pub const ICON_ROW_DOT_CELL: f32 = sidebar::SWITCHER_DOT + ICON_ROW_GAP;
 pub const FOOTER_BOTTOM_GAP: f32 = 3.0;
 pub const DOT_TOOLTIP_LIFT: f32 = 18.25;
 pub const TOOLTIP_DELAY: Duration = Duration::from_millis(500);
@@ -74,6 +77,21 @@ pub fn switcher_cell(icon: bool) -> f32 {
     }
 }
 
+pub fn switcher_cells(marks: &[Option<String>], pixel: f32) -> Vec<f32> {
+    let icon_row = marks.iter().any(Option::is_some);
+    marks
+        .iter()
+        .map(|mark| {
+            let cell = match (mark.is_some(), icon_row) {
+                (true, _) => SWITCHER_ICON_CELL,
+                (false, true) => ICON_ROW_DOT_CELL,
+                (false, false) => sidebar::SWITCHER_ITEM,
+            };
+            on_pixel_grid(cell, pixel)
+        })
+        .collect()
+}
+
 pub fn switcher_band_top() -> f32 {
     (sidebar::FOOTER_HEIGHT - FOOTER_BOTTOM_GAP - sidebar::SWITCHER_BAND_HEIGHT) / 2.0
 }
@@ -89,11 +107,7 @@ pub fn switcher_icons(
     pixel: f32,
 ) -> Vec<Option<String>> {
     let fits = |marks: &[Option<String>]| -> bool {
-        marks
-            .iter()
-            .map(|i| on_pixel_grid(switcher_cell(i.is_some()), pixel))
-            .sum::<f32>()
-            <= room
+        switcher_cells(marks, pixel).iter().sum::<f32>() <= room
     };
     if fits(&icons) {
         return icons;
@@ -119,10 +133,7 @@ pub fn dots_row_room(width: f32, side_room: f32) -> f32 {
 }
 
 pub fn fitted_cells(icons: &[Option<String>], room: f32, pixel: f32) -> Option<Vec<f32>> {
-    let natural: Vec<f32> = icons
-        .iter()
-        .map(|i| on_pixel_grid(switcher_cell(i.is_some()), pixel))
-        .collect();
+    let natural = switcher_cells(icons, pixel);
     if natural.iter().sum::<f32>() <= room || icons.iter().any(Option::is_some) {
         return Some(natural);
     }
@@ -141,6 +152,7 @@ pub fn dot_size(cell: f32) -> f32 {
     sidebar::SWITCHER_DOT
         .min(cell - SQUEEZED_DOT_GAP)
         .max(cell / 2.0)
+        .min(sidebar::SWITCHER_DOT)
 }
 
 pub fn dots_row_left_inset(width: f32, row: f32, side_room: f32) -> f32 {
@@ -831,6 +843,21 @@ mod tests {
     }
 
     #[test]
+    fn dots_beside_icons_sit_as_far_apart_as_the_icons() {
+        let house = || Some("🏠".to_owned());
+        assert_eq!(
+            switcher_cells(&[house(), None, None, house()], 1.0),
+            vec![26.0, 18.0, 18.0, 26.0]
+        );
+        assert_eq!(switcher_cells(&[None, None, None], 1.0), vec![12.0; 3]);
+        assert_eq!(
+            ICON_ROW_DOT_CELL - sidebar::SWITCHER_DOT,
+            SWITCHER_ICON_CELL - SWITCHER_ICON_MARK
+        );
+        assert_eq!(dot_size(ICON_ROW_DOT_CELL), sidebar::SWITCHER_DOT);
+    }
+
+    #[test]
     fn a_dot_brightens_as_its_page_comes_into_view() {
         let dots = switcher_levels(false);
         assert_eq!(dots.at(0.0, 0.2), 0.85);
@@ -853,7 +880,7 @@ mod tests {
             vec![None, None]
         );
         assert_eq!(
-            switcher_icons(icons, None, 38.0, 1.0 / 0.85),
+            switcher_icons(icons, None, 44.0, 1.0 / 0.85),
             vec![None, None]
         );
     }
@@ -888,7 +915,7 @@ mod tests {
     fn the_active_profile_keeps_its_icon_when_the_others_fall_back_to_dots() {
         let default_room = ardia_theme::layout::DEFAULT_SIDEBAR_WIDTH - 2.0 * sidebar::INSET;
         assert_eq!(default_room, 172.0);
-        for count in [7, 11] {
+        for count in [7, 9] {
             let wide = SWITCHER_ICON_CELL * count as f32;
             assert!(
                 wide > default_room,
@@ -911,8 +938,8 @@ mod tests {
 
     #[test]
     fn the_row_is_as_wide_as_dots_plus_one_icon_and_no_wider() {
-        let n = 11;
-        let needed = switcher_cell(false) * (n - 1) as f32 + switcher_cell(true);
+        let n = 9;
+        let needed = ICON_ROW_DOT_CELL * (n - 1) as f32 + switcher_cell(true);
         assert_eq!(
             switcher_icons(emoji(n), Some(4), needed, 1.0),
             only_icon_at(n, 4)

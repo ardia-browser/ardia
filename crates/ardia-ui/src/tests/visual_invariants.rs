@@ -176,7 +176,8 @@ fn check_active_switcher_icon(
 ) -> Result<(), String> {
     let icon_cell = crate::sidebar::footer::switcher_cell(true);
     let dot_cell = crate::sidebar::footer::switcher_cell(false);
-    let total_needed = dot_cell * inactive_widths.len() as f32 + icon_cell;
+    let icon_row_dot_cell = crate::sidebar::footer::ICON_ROW_DOT_CELL;
+    let total_needed = icon_row_dot_cell * inactive_widths.len() as f32 + icon_cell;
     if total_needed <= room + 0.5 && (active_width - icon_cell).abs() > 0.5 {
         return Err(format!(
             "active profile fell back to {active_width:.1}pt instead of icon cell {icon_cell:.1}pt (room={room:.1}pt, needed={total_needed:.1}pt)"
@@ -184,10 +185,15 @@ fn check_active_switcher_icon(
     }
     let all_icons_needed = icon_cell * (inactive_widths.len() + 1) as f32;
     if all_icons_needed > room + 0.5 {
+        let expected = if (active_width - icon_cell).abs() <= 0.5 {
+            icon_row_dot_cell
+        } else {
+            dot_cell
+        };
         for (idx, width) in inactive_widths.iter().enumerate() {
-            if (*width - dot_cell).abs() > 0.5 {
+            if (*width - expected).abs() > 0.5 {
                 return Err(format!(
-                    "inactive profile {idx} stayed {width:.1}pt instead of compacting to dot {dot_cell:.1}pt"
+                    "inactive profile {idx} stayed {width:.1}pt instead of compacting to dot {expected:.1}pt"
                 ));
             }
         }

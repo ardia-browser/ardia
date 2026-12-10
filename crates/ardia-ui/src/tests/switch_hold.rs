@@ -631,11 +631,22 @@ fn a_cold_page_with_no_page_to_keep_up_is_shown_once_the_hold_runs_out(cx: &mut 
         .set_native_views(live.clone(), Some(handle_of(0x4100_0500)), None);
     browser.act(cx, Action::ActivateTab { tab: blank });
     browser.redraw(cx);
+    let _ = browser.host.take_finished_tab_switches();
     browser.host.set_page_frame(live.clone(), cold(51));
     browser.act(cx, Action::ActivateTab { tab: live.clone() });
     let live_view = view_id(&browser, cx, &live);
     assert_eq!(painted(&browser, cx), [(live_view, 0.0)]);
+    assert_eq!(
+        browser.host.take_finished_tab_switches(),
+        vec![(browser.window.clone(), live.clone())],
+        "the engine shows the page at once while Ardia keeps it out of sight"
+    );
     crate::sidebar::motion_clock::advance(SWITCH_HOLD_MAX);
     assert_eq!(painted(&browser, cx), [(live_view, 1.0)]);
+    assert_eq!(
+        browser.host.take_finished_tab_switches(),
+        Vec::new(),
+        "the timed-out hold never tells the engine twice"
+    );
     crate::sidebar::motion_clock::run_freely();
 }

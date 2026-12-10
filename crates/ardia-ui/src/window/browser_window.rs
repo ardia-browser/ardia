@@ -6445,7 +6445,6 @@ impl BrowserWindowView {
                 this.child(floating_sidebar(
                     &chrome,
                     rect,
-                    crate::window::looks_active_in(window, cx),
                     self.holds_key_appearance(cx),
                     peek_controls,
                     self.backdrop.panel_fallback(window),

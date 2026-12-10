@@ -3137,10 +3137,7 @@ fn strip_body(c: &Chrome, frame: StripFrame) -> AnyElement {
         .size_full()
         .relative()
         .child(body)
-        .children(crate::sidebar::strip_hover::overlay(
-            &c.surface(),
-            strip_bottom,
-        ))
+        .children(crate::sidebar::strip_hover::overlay(c, strip_bottom))
         .into_any_element()
 }
 

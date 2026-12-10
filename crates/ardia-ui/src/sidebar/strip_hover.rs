@@ -77,6 +77,7 @@ pub struct StripHover {
     pub anchors: HashMap<TabId, Bounds<Pixels>>,
     pub show_when_placed: Option<u64>,
     pub pointed_other_profile: bool,
+    pub card: Option<Bounds<Pixels>>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -539,9 +540,23 @@ pub fn overlay(c: &Chrome, strip_bottom: f32) -> Option<AnyElement> {
         c.p,
     )
     .body();
-    let panel = div()
-        .id(("strip-hover-card", card.generation as usize))
-        .child(body);
+    let panel_frame = crate::sidebar::peek_backdrop::measured_panel(
+        with(key, |s| s.card),
+        [left, top],
+        CARD_WIDTH,
+    );
+    let probe_key = key.to_owned();
+    let panel = crate::sidebar::hover_card::sidebar_surface(
+        div()
+            .id(("strip-hover-card", card.generation as usize))
+            .debug_selector(|| "strip-hover-card".into())
+            .child(crate::sidebar::hover_card::bounds_probe(move |bounds| {
+                with(&probe_key, |s| s.card = Some(bounds))
+            })),
+        c,
+        panel_frame,
+        body,
+    );
     let animated = FadingStripCard {
         window_key: key.to_owned(),
         panel,

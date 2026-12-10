@@ -191,11 +191,13 @@ export function deckRubberBand(scroll: number, count: number): number {
   return scroll;
 }
 
+export const DECK_PAGING = { projection: 0.48, maxCards: 8 } as const;
+
 export function deckSettleTarget(g: DeckGeometry, scroll: number, velocity: number, count: number): number {
   "worklet";
   if (count <= 0) return 0;
-  const projected = scroll - (velocity / g.spacing) * 0.22;
-  return Math.min(Math.max(swiftRound(projected), 0), count - 1);
+  const travel = Math.min(Math.max((velocity / g.spacing) * DECK_PAGING.projection, -DECK_PAGING.maxCards), DECK_PAGING.maxCards);
+  return Math.min(Math.max(swiftRound(scroll - travel), 0), count - 1);
 }
 
 export function deckShouldClose(translation: number, velocity: number, cardHeight: number): boolean {

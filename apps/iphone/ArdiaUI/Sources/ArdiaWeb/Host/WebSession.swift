@@ -34,6 +34,8 @@ public final class WebSession {
   @ObservationIgnored private var pendingSaves: [UUID: PendingSave] = [:]
   @ObservationIgnored public var background: any BackgroundWork = ImmediateBackgroundWork()
   @ObservationIgnored private var keptTabIDs: Set<String>?
+  @ObservationIgnored private var warmView: WKWebView?
+  @ObservationIgnored private var warming: Task<Void, Never>?
   #if canImport(ActivityKit)
   @ObservationIgnored private let liveActivities = DownloadLiveActivities()
   #endif
@@ -136,6 +138,8 @@ public final class WebSession {
     for tab in tabs.values where tab.id != liveTabID && tab.webView != nil {
       tab.unload()
     }
+    warming?.cancel()
+    warmView = nil
     snapshots.trimMemory(keeping: Set([liveTabID].compactMap(\.self)))
   }
 
@@ -144,6 +148,25 @@ public final class WebSession {
     liveTab?.captureSnapshot()
     let sessions = sessions
     background.run(named: "ardia.web.sessions") { await sessions.flushed() }
+  }
+
+  public func prewarm(after delay: Duration = .milliseconds(800)) {
+    guard warming == nil, warmView == nil else { return }
+    warming = Task { [weak self] in
+      try? await Task.sleep(for: delay)
+      guard let self, !Task.isCancelled else { return }
+      self.warming = nil
+      guard self.warmView == nil, !self.tabs.values.contains(where: { $0.webView != nil }) else { return }
+      self.warmView = WKWebView(frame: .zero, configuration: self.configuration(isPrivate: false))
+    }
+  }
+
+  func takeWarmView(isPrivate: Bool) -> WKWebView? {
+    warming?.cancel()
+    warming = nil
+    guard !isPrivate, let view = warmView else { return nil }
+    warmView = nil
+    return view
   }
 
   public func setInsets(top: CGFloat, bottom: CGFloat) {

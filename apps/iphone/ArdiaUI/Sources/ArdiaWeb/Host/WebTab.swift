@@ -248,7 +248,8 @@ public final class WebTab: NSObject {
   private func ensureWebView() -> WKWebView? {
     if let webView { return webView }
     guard let session else { return nil }
-    let configuration = session.configuration(isPrivate: isPrivate)
+    let warm = session.takeWarmView(isPrivate: isPrivate)
+    let configuration = warm?.configuration ?? session.configuration(isPrivate: isPrivate)
     let controller = configuration.userContentController
     let world = WKContentWorld.world(name: PageScripts.mediaWorldName)
     controller.addUserScript(WKUserScript(source: PageScripts.mediaReporter, injectionTime: .atDocumentEnd, forMainFrameOnly: false, in: world))
@@ -261,7 +262,7 @@ public final class WebTab: NSObject {
       controller.add(loginProxy, contentWorld: passwords, name: PasswordScripts.handler)
     }
     session.blocker.prepare(controller, forHost: state.url?.host(), isPrivate: isPrivate)
-    let view = WKWebView(frame: .zero, configuration: configuration)
+    let view = warm ?? WKWebView(frame: .zero, configuration: configuration)
     view.navigationDelegate = self
     view.uiDelegate = self
     view.allowsBackForwardNavigationGestures = true

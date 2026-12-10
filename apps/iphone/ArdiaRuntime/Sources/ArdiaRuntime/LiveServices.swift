@@ -100,6 +100,7 @@ public final class LiveServices {
     web.loginVault = vault
     web.sites = sites
     web.background = SystemBackgroundWork()
+    web.prewarm()
     web.blocker.source = rules
     settings.ruleCount = { [weak rules] id in rules?.ruleCount(for: id) }
     nightShade.watch(web)

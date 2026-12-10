@@ -6,7 +6,7 @@ import Animated, { cancelAnimation, interpolateColor, runOnJS, useAnimatedStyle,
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { predictiveBack, TRAY_BACK_TRAVEL } from "@ardia/phone-native";
 import { withAlpha } from "../../lib/color";
-import { expandingSheetFrame, materialSheetLayout } from "../../lib/sheetFrame";
+import { androidSheetLayout, expandingSheetFrame } from "../../lib/sheetFrame";
 import { clampedProgress, trayDragDismisses, trayDragOffset, trayExpansionTarget } from "../../lib/trayMotion";
 import { useReduceMotion } from "./contrast";
 import { useCoverFocus } from "./coverFocus";
@@ -147,13 +147,15 @@ export type MaterialSheetSearch = {
   incognito: boolean;
   onBackSwipe: () => void;
 };
-type SheetProps = { open: boolean; onDismiss: () => void; onTapAway?: () => void; onBack?: () => void; onHidden: () => void; expandableList?: ExpandableList; dockedBar?: (spread: SharedValue<number>) => ReactNode; dockedBarReserved?: boolean; dockedBarColor?: string; dockOnWideWindows?: boolean; search?: MaterialSheetSearch; children: ReactNode };
+type SheetProps = { open: boolean; onDismiss: () => void; onTapAway?: () => void; onBack?: () => void; onHidden: () => void; expandableList?: ExpandableList; dockedBar?: (spread: SharedValue<number>) => ReactNode; dockedBarReserved?: boolean; dockedBarColor?: string; adaptOnWideWindows?: boolean; search?: MaterialSheetSearch; children: ReactNode };
 
-export function MaterialSheet({ open, onDismiss, onTapAway, onBack, onHidden, expandableList, dockedBar, dockedBarReserved = true, dockedBarColor, dockOnWideWindows = false, search, children }: SheetProps) {
+export function MaterialSheet({ open, onDismiss, onTapAway, onBack, onHidden, expandableList, dockedBar, dockedBarReserved = true, dockedBarColor, adaptOnWideWindows = true, search, children }: SheetProps) {
   const { scheme } = useMaterialTheme(search?.incognito);
   const insets = useSafeAreaInsets();
   const { height, width } = useWindowDimensions();
-  const { docked, compactFrame } = materialSheetLayout(width, insets.left, insets.right, dockOnWideWindows);
+  const layout = androidSheetLayout(width, insets.left, insets.right, adaptOnWideWindows ? undefined : 0);
+  const { compactFrame } = layout;
+  const docked = adaptOnWideWindows && layout.docked;
   const maxHeight = Math.max(0, Math.min(height - insets.top - SHEET_TOP_GAP, expandableList?.compactMaxHeight ?? height));
   const expandable = expandableList !== undefined;
   const listScrollY = expandableList?.scrollY;

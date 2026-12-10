@@ -1,6 +1,7 @@
 const BOTTOM_SHEET_MAX_WIDTH = 640;
 const MEDIUM_WINDOW_WIDTH = 600;
 const DOCKED_SHEET_MARGIN = 16;
+export const GLASS_SHEET_TOP_GAP = 28;
 
 export type SheetFrame = { left: number; width: number };
 
@@ -10,10 +11,14 @@ export function centeredSheetFrame(windowWidth: number, leftInset: number, right
   return { left: leftInset + (available - width) / 2, width };
 }
 
-export function materialSheetLayout(windowWidth: number, leftInset: number, rightInset: number, dockOnWideWindows: boolean) {
-  const docked = dockOnWideWindows && windowWidth >= MEDIUM_WINDOW_WIDTH;
-  const margin = docked ? DOCKED_SHEET_MARGIN : 0;
+export function androidSheetLayout(windowWidth: number, leftInset: number, rightInset: number, wideMargin = DOCKED_SHEET_MARGIN) {
+  const docked = windowWidth >= MEDIUM_WINDOW_WIDTH;
+  const margin = docked ? wideMargin : 0;
   return { docked, compactFrame: centeredSheetFrame(windowWidth, leftInset + margin, rightInset + margin) };
+}
+
+export function sheetSideInsets(windowWidth: number, frame: SheetFrame) {
+  return { left: frame.left, right: windowWidth - frame.left - frame.width };
 }
 
 export function expandingSheetFrame(compact: SheetFrame, windowWidth: number, expansion: number): SheetFrame {

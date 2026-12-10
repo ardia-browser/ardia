@@ -179,10 +179,14 @@ pub struct Core {
     inner: Arc<Inner>,
 }
 
-#[uniffi::export]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Damaged {
+    Report,
+    SetAside,
+}
+
 impl Core {
-    #[uniffi::constructor]
-    pub async fn open(config: CoreConfig) -> CoreResult<Arc<Self>> {
+    async fn start(config: CoreConfig, damaged: Damaged) -> CoreResult<Arc<Self>> {
         let data_dir = checked_dir(&config.data_dir, "data dir")?;
         let app_group_dir = config
             .app_group_dir
@@ -204,7 +208,19 @@ impl Core {
                 std::fs::create_dir_all(&data_dir).map_err(|error| {
                     CoreError::from(ardia_mobile_store::StoreError::from(error))
                 })?;
-                Ok(Arc::new(Store::open(&data_dir, check, on_event)?))
+                match Store::open(&data_dir, check, Arc::clone(&on_event)) {
+                    Err(ardia_mobile_store::StoreError::Corrupt)
+                        if damaged == Damaged::SetAside =>
+                    {
+                        ardia_mobile_store::set_aside_damaged(
+                            &data_dir.join(ardia_mobile_store::DATABASE_FILE),
+                            now_ms(),
+                        )?;
+                        log(LogLevel::Error, "core.set_aside", None);
+                        Ok(Arc::new(Store::open(&data_dir, check, on_event)?))
+                    }
+                    opened => Ok(Arc::new(opened?)),
+                }
             })
             .await?;
         log(LogLevel::Info, "core.open", None);
@@ -220,6 +236,18 @@ impl Core {
                 legacy_expo_db,
             }),
         }))
+    }
+}
+
+#[uniffi::export]
+impl Core {
+    #[uniffi::constructor]
+    pub async fn open(config: CoreConfig) -> CoreResult<Arc<Self>> {
+        Self::start(config, Damaged::Report).await
+    }
+    #[uniffi::constructor]
+    pub async fn set_aside_and_reopen(config: CoreConfig) -> CoreResult<Arc<Self>> {
+        Self::start(config, Damaged::SetAside).await
     }
 
     #[must_use]

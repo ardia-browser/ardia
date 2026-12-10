@@ -786,3 +786,89 @@ fn a_sync_start_never_prints_its_key() {
     assert!(printed.contains(PHONE));
     assert!(printed.contains("entropy: \"<redacted>\""), "{printed}");
 }
+
+fn database_in(dir: &Path) -> std::path::PathBuf {
+    dir.join("Core").join(ardia_mobile_store::DATABASE_FILE)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_damaged_database_is_set_aside_on_request_and_the_core_starts_fresh() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("Core")).unwrap();
+    std::fs::write(database_in(dir.path()), vec![0x5a; 8192]).unwrap();
+    assert_eq!(
+        Core::open(config(dir.path(), None)).await.err(),
+        Some(CoreError::Storage {
+            code: StorageCode::Corrupt
+        })
+    );
+    let core = Core::set_aside_and_reopen(config(dir.path(), None))
+        .await
+        .unwrap();
+    assert_eq!(core.tabs().snapshot().open.len(), 0);
+    core.close().await.unwrap();
+    let kept = std::fs::read_dir(dir.path().join("Core"))
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|e| e.file_name().to_string_lossy().contains(".damaged-"))
+        .count();
+    assert_eq!(kept, 1, "the damaged file is kept beside the new one");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_healthy_database_is_never_set_aside() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::open(config(dir.path(), None)).await.unwrap();
+    core.tabs()
+        .apply(open_request("https://kept.example/"), 1)
+        .unwrap();
+    core.close().await.unwrap();
+    let again = Core::set_aside_and_reopen(config(dir.path(), None))
+        .await
+        .unwrap();
+    assert_eq!(again.tabs().snapshot().open.len(), 1);
+    again.close().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_newer_database_is_named_and_left_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::open(config(dir.path(), None)).await.unwrap();
+    core.close().await.unwrap();
+    rusqlite::Connection::open(database_in(dir.path()))
+        .unwrap()
+        .execute_batch("PRAGMA user_version = 9999;")
+        .unwrap();
+    let newer = Some(CoreError::Storage {
+        code: StorageCode::NewerSchema,
+    });
+    assert_eq!(Core::open(config(dir.path(), None)).await.err(), newer);
+    assert_eq!(
+        Core::set_aside_and_reopen(config(dir.path(), None))
+            .await
+            .err(),
+        newer
+    );
+    assert!(database_in(dir.path()).exists());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_locked_database_reads_as_protected_data_unavailable() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::open(config(dir.path(), None)).await.unwrap();
+    core.close().await.unwrap();
+    let path = database_in(dir.path());
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let locked = Some(CoreError::Storage {
+        code: StorageCode::ProtectedDataUnavailable,
+    });
+    let opened = Core::open(config(dir.path(), None)).await.err();
+    let recovered = Core::set_aside_and_reopen(config(dir.path(), None))
+        .await
+        .err();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(opened, locked);
+    assert_eq!(recovered, locked);
+    assert!(path.exists());
+}

@@ -25,6 +25,11 @@ public final class CoreClient: Sendable {
         return CoreClient(core: core)
     }
 
+    public static func setAsideAndReopen(_ config: CoreConfig) async throws(CoreError) -> CoreClient {
+        let core = try await coreCall { try await Core.setAsideAndReopen(config: config) }
+        return CoreClient(core: core)
+    }
+
     public func events() -> CoreEvents {
         CoreEvents(stream: core.events())
     }

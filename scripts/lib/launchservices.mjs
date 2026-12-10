@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
-import { resolve } from "node:path";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 
 export const LSREGISTER = process.env.ARDIA_LSREGISTER || "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
 export const INSTALLED_APP = process.env.ARDIA_INSTALLED_APP || "/Applications/Ardia.app";
@@ -13,16 +14,17 @@ const realOrResolved = (path) => {
   }
 };
 
-export function installedCopy(app, installed = INSTALLED_APP) {
+export function installedCopy(app, installed = INSTALLED_APP, home = process.env.ARDIA_LS_HOME || homedir()) {
   const real = realOrResolved(app);
-  return real === realOrResolved(installed) || real.toLowerCase().startsWith("/applications/");
+  const lower = real.toLowerCase();
+  return real === realOrResolved(installed) || lower.startsWith("/applications/") || lower.startsWith(`${join(home, "Applications").toLowerCase()}/`);
 }
 
-export function forgetApps(apps, { tool = LSREGISTER, installed = INSTALLED_APP, run = spawnSync, timeout = 15_000 } = {}) {
+export function forgetApps(apps, { tool = LSREGISTER, installed = INSTALLED_APP, home, run = spawnSync, timeout = 15_000 } = {}) {
   if (!existsSync(tool)) return [];
   const forgotten = [];
   for (const app of apps) {
-    if (!app || installedCopy(app, installed)) continue;
+    if (!app || installedCopy(app, installed, home)) continue;
     run(tool, ["-u", app], { stdio: "ignore", timeout });
     forgotten.push(app);
   }

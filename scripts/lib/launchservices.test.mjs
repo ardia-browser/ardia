@@ -38,7 +38,8 @@ test("forget unregisters each scratch app bundle, never a nested helper or the i
   const work = join(f.dir, "work");
   const fresh = f.app(join(work, "new/Ardia.app"));
   const old = f.app(join(work, "old/Ardia Old.app"));
-  const res = f.run(["forget", work, f.installed]);
+  const owned = f.app(join(f.dir, "home/Applications/Ardia Main.app"));
+  const res = f.run(["forget", work, f.installed, owned]);
   assert.equal(res.status, 0, res.stderr);
   assert.deepEqual(f.calls().sort(), [`-f ${f.installed}`, `-u ${fresh}`, `-u ${old}`].sort());
   assert.equal(f.calls().at(-1), `-f ${f.installed}`);
@@ -133,10 +134,11 @@ test("forgetApps unregisters copies, protects installed apps and re-registers th
   const f = fixture();
   const calls = [];
   const copy = f.app(join(f.dir, "copy/Ardia.app"));
-  const forgotten = forgetApps([copy, f.installed, "/Applications/Other.app", ""], { tool: f.tool, installed: f.installed, run: (tool, args) => calls.push(args.join(" ")) });
+  const owned = f.app(join(f.dir, "home/Applications/Ardia Main.app"));
+  const forgotten = forgetApps([copy, f.installed, owned, "/Applications/Other.app", ""], { tool: f.tool, installed: f.installed, home: join(f.dir, "home"), run: (tool, args) => calls.push(args.join(" ")) });
   assert.deepEqual(forgotten, [copy]);
   assert.deepEqual(calls, [`-u ${copy}`, `-f ${f.installed}`]);
   assert.deepEqual(forgetApps([copy], { tool: join(f.dir, "missing"), installed: f.installed, run: () => assert.fail("ran") }), []);
   assert.equal(installedCopy("/applications/Ardia.app", f.installed), true);
-  assert.equal(installedCopy(copy, f.installed), false);
+  assert.equal(installedCopy(copy, f.installed, join(f.dir, "home")), false);
 });

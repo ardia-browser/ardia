@@ -7,8 +7,9 @@ usage: scripts/lib/launchservices.sh forget <app or dir>... | sweep [--dry-run] 
 Keeps scratch Ardia.app copies out of macOS LaunchServices, so an https link or OAuth callback opens the installed
 /Applications/Ardia.app instead of a test copy a script unpacked, signed, mounted or launched.
 
-  forget <path>...   unregister every .app at or under each path (never one in /Applications), then re-register
-                     the installed app; call it from a script's EXIT trap before it deletes its scratch folder
+  forget <path>...   unregister every .app at or under each path (never one in /Applications or ~/Applications),
+                     then re-register the installed app; call it from a script's EXIT trap before it deletes
+                     its scratch folder
   sweep [--dry-run]  unregister every com.ardia.browser bundle LaunchServices knows under ~/ardia-scratch, /tmp,
                      /private/tmp, the per-user temp folders or a target/ folder, then re-register the installed app;
                      --dry-run only lists them
@@ -16,7 +17,7 @@ Keeps scratch Ardia.app copies out of macOS LaunchServices, so an https link or 
 
 Source it to call ardia_ls_forget, ardia_ls_sweep and ardia_ls_reclaim from a script. Without lsregister (not macOS)
 every command does nothing. Overrides: ARDIA_LSREGISTER (the lsregister tool), ARDIA_INSTALLED_APP (default
-/Applications/Ardia.app), ARDIA_LS_HOME (default $HOME, for ~/ardia-scratch).
+/Applications/Ardia.app), ARDIA_LS_HOME (default $HOME, for ~/ardia-scratch and ~/Applications).
 EOF
 }
 
@@ -32,13 +33,18 @@ ardia_ls_real() {
   (cd -P "$1" 2>/dev/null && pwd) || printf '%s\n' "$1"
 }
 
+ardia_ls_lower() {
+  printf '%s' "$1" | tr '[:upper:]' '[:lower:]'
+}
+
 ardia_ls_protected() {
-  local real installed
+  local real installed user_apps
   real="$(ardia_ls_real "$1")"
   installed="$(ardia_ls_real "$(ardia_ls_installed)")"
   [ "$real" = "$installed" ] && return 0
-  case "$(printf '%s' "$real" | tr '[:upper:]' '[:lower:]')" in
-    /applications/*) return 0 ;;
+  user_apps="$(ardia_ls_lower "${ARDIA_LS_HOME:-$HOME}/Applications/")"
+  case "$(ardia_ls_lower "$real")" in
+    /applications/* | "$user_apps"*) return 0 ;;
   esac
   return 1
 }

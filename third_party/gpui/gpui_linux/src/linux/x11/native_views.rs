@@ -257,17 +257,32 @@ enum HostInput {
 fn host_input(steps: &[NativeViewInputStep], container: [i32; 4], scale: f32) -> Vec<HostInput> {
     let [left, top, width, height] = container;
     let whole_pixel_drift = scale.ceil() as i32 / 2;
-    let snap = |edge: i32, host_edge: i32| {
-        if (edge - host_edge).abs() <= whole_pixel_drift {
-            host_edge
+    let host_edges = [0, 0, width, height];
+    let outward = [-1, -1, 1, 1];
+    let edges_in_host = |[x, y, w, h]: [i32; 4]| [x - left, y - top, x + w - left, y + h - top];
+    let page_edges: Vec<[i32; 4]> = steps
+        .iter()
+        .filter_map(|step| match *step {
+            NativeViewInputStep::ToView(bounds) => {
+                Some(edges_in_host(device_rect(bounds.scale(scale))))
+            }
+            _ => None,
+        })
+        .collect();
+    let snap = |side: usize, edge: i32| {
+        let reaches_drifted_page_edge = page_edges.iter().any(|page| {
+            (page[side] - host_edges[side]).abs() <= whole_pixel_drift
+                && (edge - page[side]) * outward[side] >= 0
+        });
+        if reaches_drifted_page_edge {
+            host_edges[side]
         } else {
             edge
         }
     };
-    let in_host = |[x, y, w, h]: [i32; 4]| {
-        let (near_x, near_y) = (snap(x - left, 0), snap(y - top, 0));
-        let far_x = snap(x + w - left, width);
-        let far_y = snap(y + h - top, height);
+    let in_host = |rect: [i32; 4]| {
+        let edges = edges_in_host(rect);
+        let [near_x, near_y, far_x, far_y] = std::array::from_fn(|side| snap(side, edges[side]));
         clip_band(
             [near_x, near_y, far_x - near_x, far_y - near_y],
             width,
@@ -1677,6 +1692,18 @@ mod tests {
             )[1],
             HostInput::ToWindow([399, 239, 20, 20]),
             "a catcher inside the page keeps its own pixels"
+        );
+        assert_eq!(
+            host_input(
+                &[
+                    NativeViewInputStep::ToView(logical(100., 80., 400., 300.)),
+                    NativeViewInputStep::ToWindow(logical(100., 80., 399.5, 300.)),
+                ],
+                [200, 160, 800, 600],
+                2.
+            )[1],
+            HostInput::ToWindow([0, 0, 799, 600]),
+            "a catcher that stops short of the page edge leaves the page its last column"
         );
     }
 }

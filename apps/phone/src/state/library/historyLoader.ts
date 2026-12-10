@@ -102,18 +102,18 @@ export function createHistoryLoader(source: HistoryLoaderSource) {
     failure = null;
   };
 
-  const prune = (removed: (entry: HistoryEntry) => boolean, reload: boolean) => {
+  const refresh = (reload: boolean, removed?: (entry: HistoryEntry) => boolean) => {
     const query = currentQuery();
     cancel();
     needsRefresh = true;
-    if (shown) shown.entries = shown.entries.filter((entry) => !removed(entry));
+    if (shown && removed) shown.entries = shown.entries.filter((entry) => !removed(entry));
     source.publish({ history: shown?.entries ?? [], historyFailed: false, historyPending: false });
     if (reload) return load(query);
   };
 
   return {
     load,
-    prune,
+    refresh,
     invalidate() {
       const query = currentQuery();
       cancel();
@@ -130,16 +130,16 @@ export function createHistoryLoader(source: HistoryLoaderSource) {
     },
     remove(entries: readonly HistoryEntry[]) {
       if (!entries.length) return;
-      const deleteEntry = source.deletion();
-      const removed = new Set<string>();
+      const attempted = new Set<string>();
       let loading: Promise<void> | undefined;
       try {
+        const deleteEntry = source.deletion();
         for (const entry of entries) {
+          attempted.add(entry.url);
           deleteEntry(entry);
-          removed.add(entry.url);
         }
       } finally {
-        if (removed.size) loading = prune((entry) => removed.has(entry.url), true);
+        loading = refresh(true, (entry) => attempted.has(entry.url));
       }
       return loading;
     },

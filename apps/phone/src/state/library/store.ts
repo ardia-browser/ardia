@@ -206,11 +206,14 @@ useSync.subscribe((state, previous) => {
     }
     const synced = profile && state.historyRemovals.get(profile.syncId);
     if (local.size || synced?.size) {
-      void historyLoader.prune((entry) => entry.source === "thisDevice" ? local.has(entry.url) : synced?.has(entry.url) === true, historyIsOpen());
+      void historyLoader.refresh(historyIsOpen(), (entry) => entry.source === "thisDevice" ? local.has(entry.url) : synced?.has(entry.url) === true);
       return;
     }
   }
-  if (profile?.history !== before?.history) invalidateHistory();
+  if (profile?.history === before?.history) return;
+  const urls = new Set(profile?.history.map((entry) => entry.url));
+  if (before?.history.some((entry) => !urls.has(entry.url))) invalidateHistory();
+  else void historyLoader.refresh(historyIsOpen());
 });
 
 export const loadHistory = historyLoader.load;
@@ -219,10 +222,8 @@ export const loadMoreHistory = historyLoader.more;
 
 export const retryHistory = historyLoader.retry;
 
-export const currentHistorySpace = () => useTabs.getState().spaces.current ?? selectedProfile()?.syncId ?? null;
-
-export function deleteHistoryEntries(space: string | null, entries: readonly HistoryEntry[]) {
-  if (space === currentHistorySpace()) return historyLoader.remove(entries);
+export function deleteHistoryEntries(scope: number, entries: readonly HistoryEntry[]) {
+  if (scope === useLibrary.getState().historyScope) return historyLoader.remove(entries);
 }
 
 export async function loadDownloads() {

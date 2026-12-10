@@ -7,7 +7,7 @@ import type { FeedVisit } from "./historyFeed.ts";
 
 const dependency = `data:text/javascript,${encodeURIComponent(`
   import { createStore } from ${JSON.stringify(import.meta.resolve("zustand/vanilla"))};
-  export const state = { counts: [], read: null, visits: [], reads: 0, inbox: [], applied: [], view: null, preferenceError: null };
+  export const state = { counts: [], read: null, visits: [], reads: 0, inbox: [], applied: [], view: null, preferences: {}, preferenceError: null, deleteError: null };
   export const useTabs = createStore(() => ({ incognito: false, spaces: { current: null, defaultId: null, known: [] } }));
   export const sync = {
     deviceId: () => null,
@@ -26,6 +26,7 @@ const dependency = `data:text/javascript,${encodeURIComponent(`
       state.visits = state.visits.filter((visit) => visit.profileSyncId !== profile || !urls.includes(visit.url));
     },
     removeVisitsInSpace: (url, belongs) => {
+      if (state.deleteError) throw state.deleteError;
       state.visits = state.visits.filter((visit) => visit.url !== url || !belongs(visit.profileSyncId));
     },
     clear: (since) => {
@@ -34,14 +35,18 @@ const dependency = `data:text/javascript,${encodeURIComponent(`
   });
   export const usageCountingWindow = () => (event) => state.counts.push(event);
   export const browserDatabase = () => null;
-  export const readPreferences = () => ({});
+  export const readPreferences = () => state.preferences;
+  export const writePreference = (_db, key, value) => {
+    if (state.preferenceError) throw state.preferenceError;
+    if (value === null) delete state.preferences[key];
+    else state.preferences[key] = value;
+  };
   export const settled = async (call, fallback) => {
     try { return await call(); } catch { return fallback; }
   };
   export const pages = { forgetNightShadeVerdicts: async () => {}, clearsWebsiteDataSince: () => true };
   export const downloads = {}, blocking = {}, haptics = {}, searchEngines = [];
   export const appVersion = () => "", openTab = () => {}, dismissSearch = () => {}, openRemote = () => {},
-    writePreference = () => { if (state.preferenceError) throw state.preferenceError; },
     openNewTab = () => {}, countUsage = () => {}, markFailuresSeen = () => {},
     nightShadeDefaultChanged = () => {}, openExternal = () => {}, shareLinkList = () => {}, openPage = () => {},
     applySearchEngine = () => {}, showToast = () => {}, clearArchivedTabs = () => {}, currentTabs = () => {},
@@ -84,11 +89,13 @@ const { state, useTabs } = await import(dependency) as {
     inbox: PhoneInbox[];
     applied: number[];
     view: SyncedView | Promise<SyncedView> | null;
+    preferences: Record<string, string>;
     preferenceError: Error | null;
+    deleteError: Error | null;
   };
   useTabs: { setState(patch: { incognito?: boolean; spaces?: TabSpaces }): void };
 };
-const { closeLibrary, currentHistorySpace, deleteHistoryEntries, loadHistory, loadMoreHistory, openLibrary, useLibrary } = await import("./store.ts");
+const { closeLibrary, deleteHistoryEntries, HIDDEN_HISTORY_KEY, loadHistory, loadMoreHistory, openLibrary, useLibrary } = await import("./store.ts");
 const { clearBrowsingData } = await import("../settings/actions.ts");
 const { applyInbox } = await import("../sync/actions.ts");
 const { EMPTY_VIEW, OFF_STATUS, useSync } = await import("../sync/store.ts");
@@ -134,7 +141,9 @@ function whenHistoryLoads(query: string) {
 
 test.beforeEach(() => {
   state.read = null;
+  state.preferences = {};
   state.preferenceError = null;
+  state.deleteError = null;
   useSync.setState({ view: EMPTY_VIEW, status: OFF_STATUS });
 });
 
@@ -400,7 +409,7 @@ test("a History Delete callback survives a refresh in its Space and is rejected 
   state.visits = [b, a];
   openLibrary("history");
   await loadHistory("");
-  const scope = currentHistorySpace();
+  const { historyScope: scope } = useLibrary.getState();
   const rows = useLibrary.getState().history;
   const deleteFromA = () => deleteHistoryEntries(scope, rows);
   assert.deepEqual(urls(), [a.url]);
@@ -409,7 +418,7 @@ test("a History Delete callback survives a refresh in its Space and is rejected 
   state.read = refreshing.promise;
   const mac = visit(3, "a");
   useSync.setState({ view: syncedView("a", [{ url: mac.url, title: mac.title, lastVisit: mac.visitedAt, visits: 1 }]) });
-  assert.deepEqual(urls(), []);
+  assert.deepEqual(urls(), [a.url]);
   state.read = null;
   await deleteFromA();
   assert.deepEqual(state.visits, [b]);
@@ -426,8 +435,98 @@ test("a History Delete callback survives a refresh in its Space and is rejected 
   assert.deepEqual(state.visits, [b, a]);
   assert.deepEqual(urls(), [b.url]);
 
-  await deleteHistoryEntries(currentHistorySpace(), useLibrary.getState().history);
+  await deleteHistoryEntries(useLibrary.getState().historyScope, useLibrary.getState().history);
   assert.deepEqual(state.visits, [a]);
   assert.deepEqual(urls(), []);
+  closeLibrary();
+});
+
+test("making the selected Space the default invalidates an existing History Delete callback", async () => {
+  const a = visit(1, "a");
+  const unassigned = { ...a, id: 2, profileSyncId: null };
+  const spaces = { current: "a", defaultId: "b", known: ["a", "b"] };
+  useTabs.setState({ spaces });
+  useSync.setState({ view: syncedView("a"), status: { ...OFF_STATUS, isEnabled: true } });
+  state.visits = [unassigned, a];
+  openLibrary("history");
+  await loadHistory("");
+  const { historyScope: scope } = useLibrary.getState();
+  const rows = useLibrary.getState().history;
+  const remove = () => deleteHistoryEntries(scope, rows);
+  assert.deepEqual(urls(), [a.url]);
+
+  useTabs.setState({ spaces: { ...spaces, defaultId: "a" } });
+  await loadHistory("");
+  await remove();
+  assert.deepEqual(state.visits, [unassigned, a]);
+  await deleteHistoryEntries(useLibrary.getState().historyScope, useLibrary.getState().history);
+  assert.deepEqual(state.visits, []);
+  closeLibrary();
+});
+
+test("a failed local History delete drops the hidden row and fences pending reads", async () => {
+  const removed = visit(2, "a");
+  const remaining = visit(1, "a");
+  useTabs.setState({ spaces: { current: "a", defaultId: "a", known: ["a"] } });
+  const view = syncedView("a", [{ url: removed.url, title: removed.title, lastVisit: removed.visitedAt, visits: 1 }]);
+  useSync.setState({ view, status: { ...OFF_STATUS, isEnabled: true } });
+  state.visits = [removed, remaining];
+  openLibrary("history");
+  await loadHistory("");
+  const rows = useLibrary.getState().history.filter((entry) => entry.url === removed.url);
+  assert.deepEqual(urls(), [removed.url, remaining.url]);
+
+  const stale = deferred<readonly FeedVisit[]>();
+  state.read = stale.promise;
+  const loading = loadHistory("site");
+  const replacement = deferred<readonly FeedVisit[]>();
+  state.read = replacement.promise;
+  const reloaded = whenHistoryLoads("site");
+  state.deleteError = new Error("SQLite delete failed");
+  assert.throws(() => deleteHistoryEntries(useLibrary.getState().historyScope, rows), state.deleteError);
+  assert.deepEqual(JSON.parse(state.preferences[HIDDEN_HISTORY_KEY]!), { a: { [removed.url]: removed.visitedAt } });
+  assert.deepEqual(state.visits, [removed, remaining]);
+  assert.deepEqual(urls(), [remaining.url]);
+
+  stale.resolve(state.visits);
+  await loading;
+  assert.deepEqual(urls(), [remaining.url]);
+  replacement.resolve(state.visits);
+  await reloaded;
+  assert.deepEqual(urls(), [remaining.url]);
+  closeLibrary();
+});
+
+test("same-Space History additions replace the page without clearing its visible rows", async () => {
+  const rows = Array.from({ length: 1600 }, (_, index) => {
+    const id = 1600 - index;
+    return { ...visit(id, "a"), visitedAt: id * 3000 };
+  });
+  const added = { ...visit(1601, "a"), visitedAt: 1601 * 3000 };
+  useTabs.setState({ spaces: { current: "a", defaultId: "a", known: ["a"] } });
+  useSync.setState({ view: syncedView("a"), status: { ...OFF_STATUS, isEnabled: true } });
+  state.visits = rows;
+  openLibrary("history");
+  await loadHistory("");
+  await loadMoreHistory();
+  const shown = useLibrary.getState().history;
+  assert.equal(shown.length, 999);
+
+  const stale = deferred<readonly FeedVisit[]>();
+  state.read = stale.promise;
+  const paging = loadMoreHistory();
+  const replacement = deferred<readonly FeedVisit[]>();
+  state.read = replacement.promise;
+  useSync.setState({ view: syncedView("a", [{ url: added.url, title: added.title, lastVisit: added.visitedAt, visits: 1 }]) });
+  assert.equal(useLibrary.getState().history, shown);
+  stale.resolve(rows.slice(1000, 1500));
+  await paging;
+  assert.equal(useLibrary.getState().history, shown);
+
+  const reloaded = whenHistoryLoads("");
+  state.read = null;
+  replacement.resolve(rows.slice(0, 500));
+  await reloaded;
+  assert.deepEqual(urls(), [added.url, ...rows.slice(0, shown.length).map((row) => row.url)]);
   closeLibrary();
 });

@@ -383,6 +383,7 @@ settings! {
     pinned_tabs_reopen_at_pinned_url: "pinnedTabsReopenAtPinnedUrl" => bool = true, any, true;
     tab_reorder_haptics: "tabReorderHaptics" => bool = true, any, true;
     swipe_between_tabs: "swipeBetweenTabs" => bool = true, any, true;
+    number_keys_skip_collapsed_folders: "numberKeysSkipCollapsedFolders" => bool = false, any, true;
     undo_reopens_closed_tab: "undoReopensClosedTab" => bool = false, any, true;
     warn_before_moving_tabs_to_profile: "warnBeforeMovingTabsToProfile" => bool = true, any, true;
     share_tabs_across_windows: "shareTabsAcrossWindows" => bool = false, any, false;

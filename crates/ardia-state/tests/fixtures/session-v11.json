@@ -779,6 +779,7 @@
   "newTabOpens": "page",
   "newTabPosition": "bottom",
   "newTabUrl": "",
+  "numberKeysSkipCollapsedFolders": false,
   "offerWebKitForProtectedVideo": true,
   "omniboxProviders": [],
   "openLinksInLittleArdia": true,

@@ -47,6 +47,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("shareTabsAcrossWindows", "must be true or false"),
     ("tabReorderHaptics", "must be true or false"),
     ("swipeBetweenTabs", "must be true or false"),
+    ("numberKeysSkipCollapsedFolders", "must be true or false"),
     ("extendWebsiteColor", "must be true or false"),
     ("cmdClickCreatesTabGroup", "must be true or false"),
     ("optShiftClickOpensInGroup", "must be true or false"),

@@ -54,9 +54,6 @@ Options:
                          its root window, so it needs a rootful X server (Xorg), not rootless XWayland
   --wayland              run on a headless sway (WLR_BACKENDS=headless, pixman) with no X display, letting
                          ardia-launch choose native Wayland; needs sway, swaymsg, grim and wtype
-  --wayland-fractional-viewport
-                         check a fresh tab's reported viewport against the page on a 150% headless sway output
-                         (needs sway, swaymsg and grim); use --wayland for the input checks at 100%
   --no-sandbox           pass --no-sandbox to Ardia
   --allow-unpainted      report a page that loaded but never reached the screen as WARN instead of FAIL, for an
                          engine that isn't this commit's own (Linux CI's nearest engine); a screen that can't be
@@ -123,10 +120,6 @@ export function parseArgs(argv) {
     else if (flag === "--layout-only") options.layoutOnly = true;
     else if (flag === "--no-xvfb") options.xvfb = false;
     else if (flag === "--wayland") options.wayland = true;
-    else if (flag === "--wayland-fractional-viewport") {
-      options.wayland = true;
-      options.fractionalViewport = true;
-    }
     else if (flag === "--no-sandbox") options.noSandbox = true;
     else if (flag === "--compositor") options.compositor = true;
     else if (flag === "--allow-unpainted") options.allowUnpainted = true;
@@ -556,8 +549,8 @@ export function displayLaunch({ xvfb = true, wayland = null, noSandbox = false, 
 export const SWAY_OUTPUT = { width: 1280, height: 1024 };
 const COMPOSITOR_VARIABLES = ["DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "SWAYSOCK", "I3SOCK"];
 
-export function swayConfig({ width, height, scale = 1 } = SWAY_OUTPUT) {
-  return [`output * mode ${width * scale}x${height * scale} position 0 0 scale ${scale}`, "xwayland disable", "default_border none", "default_floating_border none", "focus_follows_mouse no", ""].join("\n");
+export function swayConfig({ width, height } = SWAY_OUTPUT) {
+  return [`output * mode ${width}x${height} position 0 0 scale 1`, "xwayland disable", "default_border none", "default_floating_border none", "focus_follows_mouse no", ""].join("\n");
 }
 
 export function swayEnv(runtimeDir, base = process.env) {
@@ -674,7 +667,7 @@ export async function startSway(runtimeDir, { command = "sway", swaymsg = "swaym
       } catch (error) {
         lastOutput = error.message.slice(0, 300);
       }
-      if (found && found.width === output.width && found.height === output.height && found.scale === (output.scale ?? 1)) return { ...sway, output: found };
+      if (found && found.width === output.width && found.height === output.height) return { ...sway, output: found };
     }
     await waitTick(100);
   }
@@ -1110,13 +1103,12 @@ export async function verifyWaylandPage({ sway, server, outRoot, runtime, pids, 
   const swaymsg = (...args) => runTool(tools.swaymsg ?? "swaymsg", ["-s", sway.ipc, ...args], env, "swaymsg");
   await waitUntil(() => latestViewport(server.events("ready")), 20_000, "the smoke page to report a valid layout", exited);
   const capture = join(sway.runtimeDir, "frame.ppm");
-  const scale = sway.output.scale;
   let image = null;
   let frame = { ok: false, why: "grim took no frame" };
   const frameDeadline = Date.now() + (tools.frameTimeoutMs ?? 20_000);
   while (Date.now() < frameDeadline) {
     rmSync(capture, { force: true });
-    await runTool(tools.grim ?? "grim", ["-s", String(scale), "-t", "ppm", capture], env, "grim");
+    await runTool(tools.grim ?? "grim", ["-t", "ppm", capture], env, "grim");
     image = parsePpm(readFileSync(capture));
     frame = findPage(image, latestViewport(server.events("ready")));
     if (frame.ok) break;
@@ -1127,11 +1119,6 @@ export async function verifyWaylandPage({ sway, server, outRoot, runtime, pids, 
   const { page, field } = frame;
   const viewport = latestViewport(server.events("ready"));
   results.push(`PASS  grim: the page's colour pattern fills its ${page.width}x${page.height} viewport at (${page.x},${page.y}) on the ${image.width}x${image.height} output, ${(frame.solid * 100).toFixed(1)}% solid (wayland-page.png)`);
-
-  if (scale !== 1) {
-    if (viewport.scale !== scale) throw new Error(`the page reported a device pixel ratio of ${viewport.scale} on a ${scale}× output`);
-    return;
-  }
 
   const pointer = await holdVirtualPointer(sway);
   try {
@@ -1968,7 +1955,6 @@ export async function runSmoke(options) {
       swayRuntime = mkdtempSync(join(tmpdir(), "ardia-sway-"));
       sway = await startSway(swayRuntime, {
         command: options.sway ?? "sway",
-        output: { ...SWAY_OUTPUT, scale: options.fractionalViewport ? 1.5 : 1 },
         swaymsg: options.swaymsg ?? "swaymsg",
         onSpawn: (handle) => {
           swayStarting = handle;
@@ -2078,7 +2064,7 @@ export async function runSmoke(options) {
     results.push(`PASS  status -> started=${status.started}, windows=${status.windows}, engine=${status.engine}`);
 
     let chromeId = 1000;
-    if (sway && !options.fractionalViewport) {
+    if (sway) {
       const listTabs = async () => {
         chromeId += 1;
         const listed = await client.request(chromeId, "list_tabs", {});

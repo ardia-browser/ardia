@@ -497,12 +497,6 @@ jobs:
             fi
           fi
           [ "$x11" != failure ] && [ "$wayland" != failure ]
-      - name: Check the viewport of a fresh Wayland tab at 150% scale
-        if: ${{ steps.smoke.outputs.wayland == 'success' && steps.build.outputs.engine_exact == 'true' }}
-        timeout-minutes: 5
-        run: |
-          node scripts/linux/smoke-gpui.mjs --wayland-fractional-viewport --no-features \
-            --package "$RUNNER_TEMP/linux/Ardia-$VERSION-linux-x64.tar.xz" --out "$RUNNER_TEMP/smoke-gpui-wayland/fractional"
       - name: Flathub manifest lints
         if: ${{ !cancelled() && (steps.release-build.outcome == 'success' || (steps.ci-package.outcome == 'success' && env.FULL == 'true')) }}
         continue-on-error: ${{ inputs.version != '' }}

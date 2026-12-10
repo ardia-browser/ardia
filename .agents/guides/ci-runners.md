@@ -43,7 +43,8 @@ runner change. Issue #8413 tracks moving the rest.
 anything but a free GitHub label, unless `BLACKSMITH_ALLOWED` names that workflow, that job and that exact Blacksmith
 label. A runner picked by an expression counts as every label it can pick; one it can't read (`${{ inputs.runner }}`, a
 matrix with no listed runner, a runner group, `self-hosted`) fails. An allowlist entry whose job is gone or has moved
-fails too, so the list only shrinks. Moving a job onto Blacksmith means adding it there with the reason in the commit.
+fails too, so the list only shrinks. Every job that calls `vouch.gate` (one per gated workflow, `engine-ci.yml`'s `vouch` included) must run
+on `ubuntu-24.04`, so an unvouched fork PR starts no paid job. Moving a job onto Blacksmith means adding it there with the reason in the commit.
 
 The privileged workflows (`land.yml`, `vouch-*.yml`, `cla.yml`, `stale.yml`, `engine-command.yml`, `engine-store.yml`)
 run only on `ubuntu-24.04`: `.github/land/gate.test.cjs` (`REVIEWED_RUNNERS`) flags any other runner as a changed
@@ -59,11 +60,12 @@ execution environment.
 - The GPUI jobs keep their Cargo registry and `target` through `.github/actions/rust-env` and `rust-cache-save`, keyed
   `<prefix>-rust-<toolchain>-{main-<lockfiles hash>-<UTC day or commit> | pr-<N>-<lockfiles hash>}`. A run restores
   main's cache of its own lockfile first and then main's newest cache of the same toolchain (`<prefix>-rust-<toolchain>-main-`,
-  never a pull request's), so a `Cargo.lock` bump rebuilds only the crates it changed. Blacksmith's Linux cache is its
-  own, so Blacksmith jobs save on every `main` push (keyed by commit) and on pull requests that change the lockfile.
-  GitHub's runners and Blacksmith's macOS runners share GitHub's 10 GB cache, so there pull requests only restore, and
-  `main` saves one cache per UTC day and lockfile (keyed by day, so concurrent `main` runs race for one entry and the
-  loser skips). The `Caches` workflow keeps only `main`'s newest copy of each, one prefix per architecture
+  never a pull request's), so a `Cargo.lock` bump rebuilds only the crates it changed. `rust-env` picks the save policy
+  from `RUNNER_ENVIRONMENT`. Blacksmith runners (Linux and macOS) don't report `github-hosted`, so they save on every
+  `main` push (keyed by commit) and on pull requests that change the lockfile. Blacksmith's Linux runners keep those in
+  Blacksmith's own cache, and its macOS runners keep them in GitHub's 10 GB one. GitHub-hosted runners (the Windows
+  jobs) share that 10 GB cache, so there pull requests only restore, and `main` saves one cache per UTC day and
+  lockfile (keyed by day, so concurrent `main` runs race for one entry and the loser skips). The `Caches` workflow keeps only `main`'s newest copy of each, one prefix per architecture
   (`--main-only` and `--newest-only` in `caches.yml`, checked by `scripts/ci/prune-caches.test.mjs`). The job log's
   `Cargo cache:` line says what was restored and why the run saves or not.
 - `scripts/agent/run` on CI restores the Cargo cache the GPUI workflow saved on `main` for the same runner. The GPUI

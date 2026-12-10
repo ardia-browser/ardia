@@ -51,8 +51,10 @@ function workflows() {
 function expressionLabels(value) {
   const text = String(value).trim();
   if (!text.startsWith("${{")) return [text];
-  const chosen = [...text.matchAll(/(?:&&|\|\|)\s*'([^']+)'/g)].map(([, label]) => label);
-  return chosen.length ? chosen : [text];
+  const body = text.replace(/^\$\{\{/, "").replace(/\}\}$/, "");
+  if (/[()]/.test(body)) return [text];
+  const results = body.split("||").map((choice) => choice.split("&&").pop().trim());
+  return results.every((result) => /^'[^']+'$/.test(result)) ? results.map((result) => result.slice(1, -1)) : [text];
 }
 
 function matrixLabels(job) {
@@ -113,13 +115,22 @@ test("the policy flags paid, self-hosted, unpinned and unreadable runners and al
       group: job({ group: "large" }),
       latest: job("macos-latest"),
       input: job("${{ inputs.runner }}"),
+      fallback: job("${{ inputs.runner || 'ubuntu-24.04' }}"),
       picked: job("${{ inputs.big && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-latest' }}"),
       matrix: job("${{ matrix.runner }}", { strategy: { matrix: { include: [{ runner: "ubuntu-latest" }, { runner: "blacksmith-4vcpu-ubuntu-2404" }] } } }),
     },
   };
   const flagged = new Set(policyProblems([{ name: "x.yml", doc }], { "x.yml": { heavy: "blacksmith-32vcpu-ubuntu-2404", bigger: "blacksmith-32vcpu-ubuntu-2404" } }).map((problem) => problem.split(" ")[2]));
-  assert.deepEqual([...flagged].sort(), ["bigger", "group", "hosted", "input", "labels", "latest", "matrix", "paid", "picked"]);
+  assert.deepEqual([...flagged].sort(), ["bigger", "fallback", "group", "hosted", "input", "labels", "latest", "matrix", "paid", "picked"]);
   assert.equal(policyProblems([{ name: "y.yml", doc: { jobs: { heavy: job("blacksmith-32vcpu-ubuntu-2404") } } }], { "x.yml": { heavy: "blacksmith-32vcpu-ubuntu-2404" } }).length, 1);
+});
+
+const VOUCH_GATE_RUNNER = "ubuntu-24.04";
+
+test("every vouch gate runs on GitHub's free runner, so an unvouched fork PR starts no paid job", () => {
+  const gates = workflows().flatMap(({ name, doc }) => jobsOf(doc).filter(([, job]) => JSON.stringify(job.steps || []).includes("vouch.gate(")).map(([id, job]) => ({ name, id, job })));
+  assert.ok(gates.length >= 12, `the scan finds every vouch gate (found ${gates.length})`);
+  for (const { name, id, job } of gates) assert.deepEqual(runnerLabels(job), [VOUCH_GATE_RUNNER], `${name} job ${id} is a vouch gate and runs on ${VOUCH_GATE_RUNNER}`);
 });
 
 test("every Blacksmith allowlist entry names a job that still runs on that label", () => {
@@ -146,6 +157,9 @@ test("a runner chosen by an expression is read as each label it can pick", () =>
   assert.deepEqual(labels("${{ inputs.runner == 'ubuntu' && 'ubuntu-latest' || 'macos-26' }}"), ["ubuntu-latest", "macos-26"]);
   assert.deepEqual(labels("${{ inputs.runner == 'mac' && 'macos-latest' || 'blacksmith-2vcpu-ubuntu-2404' }}"), ["macos-latest", "blacksmith-2vcpu-ubuntu-2404"]);
   assert.deepEqual(labels("${{ inputs.runner }}"), ["${{ inputs.runner }}"]);
+  assert.deepEqual(labels("${{ inputs.runner || 'ubuntu-24.04' }}"), ["${{ inputs.runner || 'ubuntu-24.04' }}"]);
+  assert.deepEqual(labels("${{ inputs.big && inputs.runner || 'ubuntu-24.04' }}"), ["${{ inputs.big && inputs.runner || 'ubuntu-24.04' }}"]);
+  assert.deepEqual(labels("${{ (inputs.big && 'blacksmith-8vcpu-ubuntu-2404') || 'ubuntu-24.04' }}"), ["${{ (inputs.big && 'blacksmith-8vcpu-ubuntu-2404') || 'ubuntu-24.04' }}"]);
   assert.deepEqual(labels(["self-hosted", "linux"]), ["self-hosted", "linux"]);
   assert.deepEqual(labels({ group: "large" }), ['{"group":"large"}']);
   assert.deepEqual(labels("${{ matrix.runner }}", { strategy: { matrix: { runner: ["ubuntu-latest"], include: [{ runner: "blacksmith-4vcpu-ubuntu-2404" }] } } }), ["ubuntu-latest", "blacksmith-4vcpu-ubuntu-2404"]);

@@ -32,6 +32,8 @@ jobs:
         run: node --test scripts/benchmarks/desktop/byte-ledger.test.mjs
       - name: Scripts run their main through symlinked paths
         run: node --test scripts/lib/entry-guards.test.mjs
+      - name: Scratch Ardia.app copies leave LaunchServices and the installed app is re-registered
+        run: node --test scripts/lib/launchservices.test.mjs
       - name: The Homebrew tap's casks gain and drop the Intel DMG with the release
         run: node --test scripts/release/update-tap.test.mjs
       - name: Pre-main libraries and the quick perf gate's launch → before main() row

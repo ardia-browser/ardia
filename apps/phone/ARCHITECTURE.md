@@ -7330,7 +7330,21 @@ active and resigns. Keys, the phrase's entropy and sealed bytes stay in Swift; o
   written `Application Support/PhoneSync/legacy-imported.json`, the source refuses to read and no cycle runs, in
   the foreground or in the background task; status says it is waiting. `legacy.imported()` reads the marker.
 - **Widgets.** The host writes the Mac tabs widget's app-group snapshot with ArdiaDesign's `WidgetExporter`, the
-  SwiftUI app's code, whenever the synced view changes.
+  SwiftUI app's code, whenever the synced view changes. The snapshot also lists every Space (id, name, color,
+  icon, default, the phone's selected one) with the Macs that receive tabs in it, and those Macs with when they were
+  last seen, for the share sheet. Older snapshots still decode. The writer trims widget tabs to the same 512 KiB
+  limit the reader enforces, keeping the share targets. Test builds can export demo snapshots for the share sheet.
+- **Pages shared to a Mac.** The app owns the sync key and folder. The iOS extension writes a send with the chosen
+  device and selected Space to `System/Inbox/<id>.json` and posts `com.ardia.browser.ios.share-outbox`. The app
+  checks the outbox when it becomes active, when it receives the signal while running, and during background
+  refresh or processing. It schedules and re-arms a network processing task while sync is enabled, even if the
+  queue is empty. iOS decides when background work runs. An extension signal cannot start an app the system
+  suspended or the user force-quit.
+- **Send outcomes.** The outbox uses one UUID through retries and waits for sync to report publication. A cached
+  list missing the requested Space waits for a settled sync view before falling back to the same device’s first
+  Space. Sync can report a Space removed after acceptance or a send too large to publish. Final failures, including
+  seven-day expiry, stay in the outbox until a notification arrives or the user sees an in-app toast. An earlier
+  warning does not clear a later final failure.
 - **Test build.** `ARDIA_TEST_BUILD=YES` on the xcodebuild line sets `ArdiaTestBuild` in Info.plist and
   `EXPO_PUBLIC_ARDIA_LAB=true` in the JS bundle phase; it is `NO` in the project, so a store build has no lab, no
   demo and no logging hooks. In a test build, `-ArdiaSyncDemo YES` swaps in `SyncService.demo` unless sync is set up,

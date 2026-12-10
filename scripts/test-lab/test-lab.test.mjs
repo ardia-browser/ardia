@@ -10,6 +10,8 @@ import { prepareApp } from "../lib/app-copy.mjs";
 import { launch } from "../lib/instance.mjs";
 import { CLAIM_FILE, checkAppPath, checkDataDir, claimScratch, frontPid, MAX_DATA_DIR_BYTES, P_TRANSLATED, parseArgs, processArch, sliceArchs } from "./macos-check.mjs";
 
+process.env.ARDIA_LSREGISTER = "/nonexistent/ardia-test-lsregister";
+
 const here = dirname(fileURLToPath(import.meta.url));
 const scratch = mkdtempSync(join(tmpdir(), "test-lab-test-"));
 test.after(() => rmSync(scratch, { recursive: true, force: true }));
@@ -255,6 +257,32 @@ test("run-linux.sh syncs the smoke scripts to the lab host and forwards the rele
   }
   assert.ok(args.includes("--require-ubo"));
   assert.ok(!args.includes("--host"));
+});
+
+test("every subset of scripts/ a lab script ships to a remote host can source test-lab/lib.sh", () => {
+  const repo = join(here, "../..");
+  const shipped = readdirSync(here)
+    .filter((name) => name.endsWith(".sh"))
+    .flatMap((name) => [...readFileSync(join(here, name), "utf8").matchAll(/tar -C "\$repo_root" -cf - ([^|]+)\|/g)].map((match) => ({ name, paths: match[1].trim().split(/\s+/) })))
+    .filter(({ paths }) => paths.some((path) => path === "scripts" || path === "scripts/test-lab"));
+  assert.ok(shipped.length >= 3, JSON.stringify(shipped));
+  for (const { name, paths } of shipped) {
+    const remote = mkdtempSync(join(scratch, "shipped-"));
+    const pack = spawnSync("bash", ["-c", 'tar -C "$1" -cf - "${@:3}" | tar -C "$2" -xf -', "_", repo, remote, ...paths], { encoding: "utf8" });
+    assert.equal(pack.status, 0, pack.stderr);
+    const source = spawnSync("bash", ["-euc", '. "$1/scripts/test-lab/lib.sh"; echo sourced', "_", remote], { encoding: "utf8" });
+    assert.equal(source.stdout.trim(), "sourced", `${name} ships ${paths.join(" ")}: ${source.stderr}`);
+  }
+});
+
+test("status.sh reports a remote host from the scripts it ships there", () => {
+  const bin = mkdtempSync(join(scratch, "status-ssh-"));
+  writeFileSync(join(bin, "ssh"), '#!/bin/bash\ncd "$(dirname "$0")" && HOME="$PWD" exec bash -c "${@: -1}"\n');
+  chmodSync(join(bin, "ssh"), 0o755);
+  const res = run("status.sh", ["lab-mac"], { PATH: `${bin}:${process.env.PATH}` });
+  assert.equal(res.status, 0, res.stderr);
+  assert.doesNotMatch(res.stdout, /"reachable":false/);
+  assert.ok(JSON.parse(res.stdout.trim().split("\n").at(-1)).host);
 });
 
 test("a hostile package name never reaches a remote shell as code", () => {

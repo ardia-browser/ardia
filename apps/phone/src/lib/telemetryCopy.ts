@@ -132,6 +132,11 @@ export const PHONE_WHATS_SENT: { title: string; items: SentItem[] }[] = [
         fields: ["system_links_rejected", "system_links_untrusted"],
       },
       {
+        text: "In the same daily counts on iPhone: how many Share to Mac sends sync published, how often a send needed a retry, how many sends expired, and how many reached a delivery error that Ardia could report. Counts only, without links, titles, device names, Space names, or other text. Private browsing and demo mode are excluded",
+        fields: ["share_sends_delivered", "share_sends_retried", "share_sends_expired", "share_sends_failed"],
+        os: "ios",
+      },
+      {
         text: "In the same daily counts: how often Undo restored tabs after Close All, and how often Undo moved a tab back to its previous space. Counts only, never which tabs or spaces, and never while browsing privately",
         fields: ["close_all_undone", "move_to_space_undone"],
       },

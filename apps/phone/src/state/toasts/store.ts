@@ -52,6 +52,15 @@ export const TOAST_LONG_DURATION_MS = 3200;
 export const TOAST_ACTION_DURATION_MS = 5000;
 export const TOAST_TITLE_LINES = 3;
 
+export const useToastHost = create<{ visible: boolean; settingsToken: number | null }>()(() => ({ visible: false, settingsToken: null }));
+
+export const noteToastHostVisible = (visible: boolean) => useToastHost.setState({ visible });
+
+export function noteToastHostSettings(phase: "appear" | "dismiss", token: number) {
+  if (phase === "appear") useToastHost.setState({ settingsToken: token });
+  else if (useToastHost.getState().settingsToken === token) useToastHost.setState({ settingsToken: null });
+}
+
 export const useToasts = create<{ toast: Toast | null; barTopY: number | null; pageBar: PageBarShown; pageBarDark: boolean | null }>()(() => ({ toast: null, barTopY: null, pageBar: "full", pageBarDark: null }));
 
 export function watchToastOutcomes(onOutcome: (outcome: ToastOutcome) => void) {

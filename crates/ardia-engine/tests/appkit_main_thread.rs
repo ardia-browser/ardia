@@ -178,8 +178,8 @@ mod appkit {
             field["singleLine"] == json!(true)
                 && field["scrollable"] == json!(true)
                 && field["wraps"] == json!(false)
-                && field["width"].as_f64().is_some_and(|width| width >= 320.0),
-            format!("expected a wide, horizontally scrolling single-line field, got {field}"),
+                && field["width"].as_f64() == Some(340.0),
+            format!("expected a 340 pt horizontally scrolling single-line field, got {field}"),
         )
     }
 

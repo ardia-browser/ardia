@@ -562,7 +562,7 @@ impl Manager {
                 reason: None,
             },
             Err(problem) => PluginRemoval {
-                removed: false,
+                removed: !self.ids().iter().any(|known| known == id),
                 reason: Some(problem),
             },
         }

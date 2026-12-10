@@ -613,14 +613,19 @@ fn official_status_row(view: &SettingsWindowView, name: &str) -> Option<AnyEleme
         failure,
         view.host.official_install_progress(name.to_owned()),
     );
-    let action = shown.action.filter(|_| shown.installed)?;
-    let mut status = row("plugin-official-status", &p)
-        .title(if action == "update" {
-            "Update"
-        } else {
-            "Needs attention"
-        })
-        .child(official_action(view, name, action));
+    let action = shown.action.filter(|_| shown.installed);
+    let pending = shown.installed && shown.busy && shown.status.is_some();
+    if action.is_none() && !pending {
+        return None;
+    }
+    let mut status = row("plugin-official-status", &p).title(match action {
+        Some("again") => "Needs attention",
+        _ => "Update",
+    });
+    status = match action.filter(|_| !shown.busy) {
+        Some(action) => status.child(official_action(view, name, action)),
+        None => status.child(spinner(14., p.text_secondary)),
+    };
     if let Some(line) = shown.status {
         status = status.description(line);
     }
@@ -658,6 +663,15 @@ pub fn status_of(detail: &PluginDetail, describe: bool) -> String {
     }
     if detail.unsaved && !detail.active {
         return UNSAVED.to_owned();
+    }
+    if !detail.active && !detail.problems.is_empty() {
+        return detail
+            .problems
+            .iter()
+            .take(2)
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join("; ");
     }
     if detail.needs_review {
         return "Its plugin.json changed. Review it to turn it back on.".to_owned();
@@ -697,7 +711,7 @@ fn plugin_toggle(view: &SettingsWindowView, detail: &PluginDetail) -> AnyElement
         .child(
             Toggle::new(
                 SharedString::from(format!("toggle:plugin:{name}")),
-                detail.active,
+                detail.enabled,
                 &view.look.p,
             )
             .label(format!(
@@ -710,7 +724,7 @@ fn plugin_toggle(view: &SettingsWindowView, detail: &PluginDetail) -> AnyElement
             ))
             .native(true)
             .disabled(!detail.loads)
-            .asks_first(!detail.active)
+            .asks_first(!detail.enabled)
             .on_toggle(move |on, window, cx| {
                 let action = if on { "on" } else { "off" };
                 emit.send(cmd(format!("{action}:{name}")), window, cx)
@@ -882,7 +896,7 @@ pub fn plugin_page(view: &SettingsWindowView, name: &str) -> AnyElement {
         ));
     }
     let mut top: Vec<AnyElement> = Vec::new();
-    let state_title = if detail.active {
+    let state_title = if detail.enabled {
         "On"
     } else if detail.needs_review {
         "Changed since you turned it on"
@@ -896,8 +910,8 @@ pub fn plugin_page(view: &SettingsWindowView, name: &str) -> AnyElement {
     ]
     .into_iter()
     .flatten()
-        .filter(|text| !text.is_empty())
-        .collect();
+    .filter(|text| !text.is_empty())
+    .collect();
     let mut state_row = row("plugin-state", &p).title(state_title);
     if !state_line.is_empty() {
         state_row = state_row.description(state_line.join(" · "));
@@ -1022,7 +1036,8 @@ pub fn plugin_page(view: &SettingsWindowView, name: &str) -> AnyElement {
             })
             .collect();
         blocks.push(rows_group(&p, lines));
-    } else {
+    }
+    if !detail.loads || !detail.problems.is_empty() {
         blocks.push(section(&p, "Problems"));
         let lines = detail
             .problems

@@ -563,6 +563,48 @@ fn why_control_stopped_shows_on_the_command_line_plugin(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+fn a_plugin_that_failed_to_start_reads_on_can_be_turned_off_and_says_why(cx: &mut TestAppContext) {
+    let host = MockUiHost::fresh();
+    host.set_plugin_details(vec![PluginDetail {
+        name: "demo".into(),
+        title: "Demo".into(),
+        loads: true,
+        enabled: true,
+        active: false,
+        problems: vec!["main.ts threw: boom".into()],
+        removable: true,
+        ..PluginDetail::default()
+    }]);
+    let handle = settings(cx, host.clone());
+    click(cx, handle.into(), "settings-pane:Plugins");
+    let line = handle
+        .read_with(cx, |view, _| {
+            view.host
+                .plugin_detail("demo")
+                .map(|detail| crate::settings::extras::plugin_row_line(&detail))
+        })
+        .expect("open");
+    assert!(
+        line.as_deref()
+            .is_some_and(|line| line.contains("main.ts threw: boom")),
+        "{line:?}"
+    );
+    click(cx, handle.into(), "plugin:demo");
+    assert!(shown(cx, handle.into(), "plugin-gets:0"));
+    assert!(
+        shown(cx, handle.into(), "plugin-problem:0"),
+        "a startup error stays on the page even though the manifest loads"
+    );
+    host.take_calls();
+    click(cx, handle.into(), "toggle:plugin:demo");
+    assert!(
+        host.calls()
+            .contains(&HostCall::TurnPluginOff("demo".into())),
+        "the switch reads the saved On, so pressing it turns the plugin off"
+    );
+}
+
+#[gpui::test]
 fn the_plugins_pane_has_no_second_access_switch_but_keeps_the_inspector(cx: &mut TestAppContext) {
     let (_, handle) = plugins_pane(cx);
     assert!(!shown(cx, handle.into(), "plugins-access"));

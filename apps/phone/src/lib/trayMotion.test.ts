@@ -170,3 +170,16 @@ test("scrolling a docked list to the top starts pull at zero and avoids flick di
   assert.equal(topFlick, 900);
   assert.equal(trayDragDismisses(atTopStep.pulled, topFlick, 300), true);
 });
+
+test("catching a returning tray and flicking upward preserves cancellation velocity", () => {
+  const grabbed = 140;
+  const state = beginListPull(true, true, grabbed);
+  const step = stepListPull(state, -10, true, true, grabbed);
+  assert.equal(step.pulled, -10);
+
+  const upwardSpeed = listPullDismissSpeed(step.pulled, -900, step.state.startedScrolled);
+  assert.equal(upwardSpeed, -900);
+  assert.equal(trayDragDismisses(grabbed + step.pulled, upwardSpeed, 300), false);
+  assert.equal(listPullDismissSpeed(step.pulled, 900, step.state.startedScrolled), 0);
+  assert.equal(listPullDismissSpeed(0, 900, false), 0);
+});

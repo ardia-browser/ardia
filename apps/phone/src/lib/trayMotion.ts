@@ -149,6 +149,7 @@ export function stepListPull(
 
 export function listPullDismissSpeed(pulled: number, velocityY: number, startedScrolled: boolean): number {
   "worklet";
-  if (pulled <= 0) return 0;
-  return startedScrolled ? 0 : velocityY;
+  if (velocityY < 0) return velocityY;
+  if (pulled <= 0 || startedScrolled) return 0;
+  return velocityY;
 }

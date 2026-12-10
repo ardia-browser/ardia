@@ -210,13 +210,35 @@ if (args.includes("button3")) {
 `);
 }
 
-function fakeWtype(dir, { times = 1, lateClick = false, deafChrome = false } = {}) {
+function fakeWtype(dir, { times = 1, lateClick = false, deafChrome = false, fullScreen = "fills", stuckFullScreen = false } = {}) {
   return script(join(dir, "wtype"), `import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 const args = process.argv.slice(2);
 appendFileSync(${JSON.stringify(join(dir, "wtype.log"))}, JSON.stringify({ args, wayland: process.env.WAYLAND_DISPLAY, runtime: process.env.XDG_RUNTIME_DIR }) + "\\n");
+const fullScreenMark = ${JSON.stringify(join(dir, "full-screen"))};
+const pageEvent = (query) => fetch(readFileSync(${JSON.stringify(join(dir, "page-origin"))}, "utf8") + "/event?" + query);
+if (args.includes("Return")) {
+  const mode = ${JSON.stringify(fullScreen)};
+  if (mode === "refused") await pageEvent("type=fullscreen&on=refused&reason=TypeError&seq=500");
+  if (mode === "dropped") {
+    await pageEvent("type=fullscreen&on=true&seq=500");
+    await pageEvent("type=fullscreen&on=false&seq=502");
+  }
+  if (mode === "fills" || mode === "windowed") {
+    writeFileSync(fullScreenMark, "on");
+    await pageEvent("type=fullscreen&on=true&seq=500");
+    const [width, height] = mode === "fills" ? [${OUTPUT.width}, ${OUTPUT.height}] : [${PAGE_RECT.width}, ${PAGE_RECT.height}];
+    await pageEvent("type=ready&width=" + width + "&height=" + height + "&scale=1&seq=501");
+  }
+  process.exit(0);
+}
 if (args.includes("Escape")) {
   rmSync(${JSON.stringify(join(dir, "menu-open"))}, { force: true });
   rmSync(${JSON.stringify(join(dir, "bar-open"))}, { force: true });
+  if (existsSync(fullScreenMark) && !${stuckFullScreen}) {
+    rmSync(fullScreenMark);
+    await pageEvent("type=fullscreen&on=false&seq=600");
+    await pageEvent("type=ready&width=${PAGE_RECT.width}&height=${PAGE_RECT.height}&scale=1&seq=601");
+  }
   process.exit(0);
 }
 if (args.includes("-M") && existsSync(${JSON.stringify(join(dir, "settings.json"))})) {
@@ -236,7 +258,7 @@ if (${lateClick}) setTimeout(() => fetch(origin + "/event?type=click&count=2&seq
 `);
 }
 
-function fakeGrim(dir, { blank = false, resizesPage = false, menuUnderPage = false, menuStays = false, barUnderPage = false } = {}) {
+function fakeGrim(dir, { blank = false, resizesPage = false, menuUnderPage = false, menuStays = false, barUnderPage = false, dropsGrain = false, keepsGrain = false } = {}) {
   return script(join(dir, "grim"), `import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 const args = process.argv.slice(2);
 const secondCapture = existsSync(${JSON.stringify(join(dir, "grim.log"))}) && readFileSync(${JSON.stringify(join(dir, "grim.log"))}, "utf8").trim().split("\\n").length === 1;
@@ -262,6 +284,10 @@ if (existsSync(menu) || (${menuStays} && existsSync(menu + ".seen"))) {
   fill({ x, y, width, height: 300 }, [250, 250, 250]);
 }
 if (!${barUnderPage} && existsSync(${JSON.stringify(join(dir, "bar-open"))})) fill({ x: ${PAGE_RECT.x + 150}, y: ${PAGE_RECT.y + 180}, width: 600, height: 110 }, [252, 252, 252]);
+const look = ${JSON.stringify(join(dir, "look.json"))};
+if (!${dropsGrain} && existsSync(look) && (${keepsGrain} || JSON.parse(readFileSync(look, "utf8")).grain > 0)) {
+  for (let y = 0; y < height; y += 1) for (let x = 0; x < ${PAGE_RECT.x}; x += 1) if ((x * 7 + y * 13) % 5 === 0) pixels.set([12, 12, 12], (y * width + x) * 3);
+}
 writeFileSync(args.at(-1), Buffer.concat([Buffer.from("P6\\n" + width + " " + height + "\\n255\\n"), pixels]));
 `);
 }
@@ -294,6 +320,9 @@ const tabs = [];`,
       `} else if (req.method === "settings.set") {
         writeFileSync(${JSON.stringify(join(dir, "settings.json"))}, JSON.stringify(req.params.values));
         socket.write(JSON.stringify({ id: req.id, result: { changed: Object.keys(req.params.values), values: req.params.values } }) + "\\n");
+      } else if (req.method === "profiles.setLook") {
+        writeFileSync(${JSON.stringify(join(dir, "look.json"))}, JSON.stringify(req.params.theme));
+        socket.write(JSON.stringify({ id: req.id, result: { profile: req.params.profile } }) + "\\n");
       } else if (req.method === "quit") {`,
     )
     .replace(

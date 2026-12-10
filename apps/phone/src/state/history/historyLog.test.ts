@@ -197,3 +197,25 @@ test("repeating a title that is already stored writes nothing and keeps the summ
   assert.equal(rereads(), 0);
   assert.deepEqual(log.summary(), fresh());
 });
+
+test("pruning when no visit is old enough keeps the summary without re-reading history, and pruning old visits drops them", () => {
+  const { log, fresh, rereads } = world({ summaryLimit: 50, summaryScan: 200 });
+  log.record("https://old.example/", "Old", "link", null, 100);
+  log.record("https://new.example/", "New", "link", null, 500);
+  const before = log.summary();
+  const revision = log.revision();
+  const notices: (readonly string[] | null)[] = [];
+  log.subscribe((urls) => notices.push(urls));
+  log.pruneBefore(50);
+  assert.equal(log.revision(), revision);
+  assert.equal(log.summary(), before);
+  assert.deepEqual(notices, []);
+  log.pruneBefore(200);
+  assert.deepEqual(notices, [null]);
+  assert.deepEqual(
+    log.summary().map((row) => row.url),
+    ["https://new.example/"],
+  );
+  assert.deepEqual(log.summary(), fresh());
+  assert.equal(rereads(), 1);
+});

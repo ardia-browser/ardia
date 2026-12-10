@@ -362,6 +362,56 @@ object ArdiaSymbols {
     }
     val stopFill by lazy { symbol("stop.fill") { fill { roundRect(5.5f, 5.5f, 13f, 13f, 2.8f) } } }
     val pauseFill by lazy { symbol("pause.fill") { fill { roundRect(6f, 4.5f, 4.2f, 15f, 1.4f); roundRect(13.8f, 4.5f, 4.2f, 15f, 1.4f) } } }
+    val playFill by lazy { symbol("play.fill") { fill { svg("M7.5 4.6c0-.9 1-1.5 1.8-1l10.2 6.9c.7.5.7 1.5 0 2l-10.2 6.9c-.8.5-1.8-.1-1.8-1z") } } }
+    val backwardFill by lazy {
+        symbol("backward.fill") { fill { svg("M11.2 6.1v11.8L2.6 12z"); svg("M20.4 6.1v11.8L11.8 12z") } }
+    }
+    val forwardFill by lazy {
+        symbol("forward.fill") { fill { svg("M12.8 6.1v11.8L21.4 12z"); svg("M3.6 6.1v11.8L12.2 12z") } }
+    }
+    val lockFill by lazy {
+        symbol("lock.fill") { fill { roundRect(5f, 10.5f, 14f, 10f, 2.2f) }; stroke(BOLD) { svg("M8 10.5V7.8a4 4 0 0 1 8 0v2.7") } }
+    }
+    val lockOpenFill by lazy {
+        symbol("lock.open.fill") { fill { roundRect(5f, 10.5f, 14f, 10f, 2.2f) }; stroke(BOLD) { svg("M8 10.5V7.8a4 4 0 0 1 7.7-1.5") } }
+    }
+    val sunMaxFill by lazy {
+        symbol("sun.max.fill") {
+            fill { circle(12f, 12f, 4.3f) }
+            stroke(BOLD) {
+                line(12f, 2.6f, 12f, 4.4f); line(12f, 19.6f, 12f, 21.4f); line(2.6f, 12f, 4.4f, 12f); line(19.6f, 12f, 21.4f, 12f)
+                line(5.4f, 5.4f, 6.6f, 6.6f); line(17.4f, 17.4f, 18.6f, 18.6f); line(5.4f, 18.6f, 6.6f, 17.4f); line(17.4f, 6.6f, 18.6f, 5.4f)
+            }
+        }
+    }
+    val speakerSlashFill by lazy {
+        symbol("speaker.slash.fill") {
+            fill { svg("M3 9.2h3.6L11.4 5v14l-4.8-4.2H3z") }
+            stroke(1.7f) { line(14.6f, 9.2f, 20.2f, 14.8f); line(20.2f, 9.2f, 14.6f, 14.8f) }
+        }
+    }
+    val rotateRight by lazy {
+        symbol("rotate.right") {
+            stroke { roundRect(4.5f, 9.5f, 10f, 10f, 1.8f) }
+            stroke { svg("M12 4.5h2.5a5 5 0 0 1 5 5v1.5"); polyline(17.5f, 9f, 19.5f, 11f, 21.5f, 9f) }
+        }
+    }
+    val arrowUpLeftAndArrowDownRight by lazy {
+        symbol("arrow.up.left.and.arrow.down.right") {
+            stroke(BOLD) { polyline(4.5f, 10f, 4.5f, 4.5f, 10f, 4.5f); line(4.5f, 4.5f, 10.5f, 10.5f); polyline(19.5f, 14f, 19.5f, 19.5f, 14f, 19.5f); line(19.5f, 19.5f, 13.5f, 13.5f) }
+        }
+    }
+    val arrowDownRightAndArrowUpLeft by lazy {
+        symbol("arrow.down.right.and.arrow.up.left") {
+            stroke(BOLD) { polyline(4.5f, 10.5f, 10.5f, 10.5f, 10.5f, 4.5f); line(10.5f, 10.5f, 4f, 4f); polyline(19.5f, 13.5f, 13.5f, 13.5f, 13.5f, 19.5f); line(13.5f, 13.5f, 20f, 20f) }
+        }
+    }
+    val pipEnter by lazy {
+        symbol("pip.enter") {
+            stroke { roundRect(2.5f, 4.5f, 19f, 15f, 2.5f) }
+            fill { roundRect(12f, 12f, 7f, 5f, 1.2f) }
+        }
+    }
     val speakerWave2Fill by lazy {
         symbol("speaker.wave.2.fill") {
             fill { svg("M3 9.2h3.6L11.4 5v14l-4.8-4.2H3z") }
@@ -675,6 +725,17 @@ object ArdiaSymbols {
         "sparkles" to { sparkles },
         "link" to { link },
         "paintpalette.fill" to { paintpaletteFill },
+        "play.fill" to { playFill },
+        "backward.fill" to { backwardFill },
+        "forward.fill" to { forwardFill },
+        "lock.fill" to { lockFill },
+        "lock.open.fill" to { lockOpenFill },
+        "sun.max.fill" to { sunMaxFill },
+        "speaker.slash.fill" to { speakerSlashFill },
+        "rotate.right" to { rotateRight },
+        "arrow.up.left.and.arrow.down.right" to { arrowUpLeftAndArrowDownRight },
+        "arrow.down.right.and.arrow.up.left" to { arrowDownRightAndArrowUpLeft },
+        "pip.enter" to { pipEnter },
     )
 
     val names: Set<String> get() = byName.keys

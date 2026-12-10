@@ -44,7 +44,7 @@ public final class PhoneBrowsingSource: LocalBrowsingSource {
   @concurrent
   nonisolated static func readApart(_ request: LocalBrowsingRequest, database: URL, inbox: PhoneInbox, engine: SQLiteEngine, now: Date) async throws -> LocalBrowsingRead {
     let reader = BrowsingReader(database: database, inbox: inbox, engine: engine, now: now)
-    try reader.begin()
+    try reader.begin(snapshotRemovals: request.visitsSince != nil || !request.dueUrls.isEmpty)
     defer { reader.end() }
     var visits = try request.visitsSince.map { try reader.syncedVisits(since: $0) }
     if !request.dueUrls.isEmpty { visits = (visits ?? []) + (try reader.syncedVisits(urls: request.dueUrls)) }
@@ -121,6 +121,7 @@ final class BrowsingReader {
   private var connection: OpaquePointer?
   private var reading = false
   private var empty = false
+  private var pendingRemovals: [String?: Set<String>]?
 
   init(database: URL, inbox: PhoneInbox, engine: SQLiteEngine, now: Date) {
     self.database = database
@@ -131,12 +132,13 @@ final class BrowsingReader {
 
   deinit { end() }
 
-  func begin() throws {
+  func begin(snapshotRemovals: Bool = false) throws {
     guard FileManager.default.fileExists(atPath: database.path(percentEncoded: false)) else {
       empty = true
       reading = true
       return
     }
+    if snapshotRemovals { pendingRemovals = inbox.pendingRemovalUrls() }
     let handle = try open(database.path(percentEncoded: false))
     connection = handle
     do {
@@ -161,6 +163,7 @@ final class BrowsingReader {
     connection = nil
     reading = false
     empty = false
+    pendingRemovals = nil
   }
 
   func syncedTabs() throws -> [LocalTabRecord] {
@@ -204,7 +207,7 @@ final class BrowsingReader {
   }
 
   private func visits(_ sql: String, _ arguments: [Any]) throws -> [LocalVisitRecord] {
-    var removed: [String?: Set<String>] = [:]
+    let removed = pendingRemovals ?? inbox.pendingRemovalUrls()
     var order: [String] = []
     var records: [String: LocalVisitRecord] = [:]
     for row in try rows(sql, arguments) {
@@ -212,7 +215,6 @@ final class BrowsingReader {
       let title = row[1] as? String ?? ""
       let at = Self.date(row[2])
       let profile = row[3] as? String
-      if removed[profile] == nil { removed[profile] = inbox.removedUrls(profileSyncId: profile) }
       if removed[profile]?.contains(url) == true { continue }
       let key = "\(profile ?? "")\u{0}\(profile == nil ? "n" : "p")\u{0}\(url)"
       if var record = records[key] {

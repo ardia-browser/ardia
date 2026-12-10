@@ -222,11 +222,13 @@ class DevelopmentWebViewEngine(
         })
     }
 
-    override fun open(id: String, setup: PageSetup): Page {
+    override fun open(id: String, setup: PageSetup): Page = open(id, setup, primed = false)
+
+    fun open(id: String, setup: PageSetup, primed: Boolean): Page {
         val existing = roster.page(id)
         if (existing == null && setup.isPrivate && !separatesPrivatePages) throw PrivatePagesUnavailableException()
         val page = existing ?: WebViewPage(id, setup.isPrivate, this, setup, popup = null).also { roster.register(it, id) }
-        roster.activate(id)
+        if (primed) roster.prime(id) else roster.activate(id)
         return page
     }
 

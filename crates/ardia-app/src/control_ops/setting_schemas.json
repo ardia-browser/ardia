@@ -376,15 +376,6 @@
   "synced": true
  },
  {
-  "key": "keepTopAppsRunning",
-  "schema": {
-   "type": "boolean"
-  },
-  "default": false,
-  "writable": true,
-  "synced": true
- },
- {
   "key": "pinnedTabsReopenAtPinnedUrl",
   "schema": {
    "type": "boolean"
@@ -846,13 +837,36 @@
   "synced": false
  },
  {
-  "key": "sidebarTextSize",
+  "key": "language",
   "schema": {
    "type": "string",
    "enum": [
-    "default",
-    "large",
-    "larger"
+    "system",
+    "en",
+    "zh-Hans"
+   ]
+  },
+  "default": "system",
+  "writable": true,
+  "synced": false
+ },
+ {
+  "key": "sidebarTextSize",
+  "schema": {
+   "anyOf": [
+    {
+     "type": "string",
+     "enum": [
+      "default",
+      "large",
+      "larger"
+     ]
+    },
+    {
+     "type": "integer",
+     "minimum": 11,
+     "maximum": 20
+    }
    ]
   },
   "default": "default",

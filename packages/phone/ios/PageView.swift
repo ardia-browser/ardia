@@ -36,7 +36,10 @@ final class PageView: ExpoView {
   var parked = false {
     didSet { if parked != oldValue { MainActor.assumeIsolated { parkedChanged() } } }
   }
-  var swipeNavigation: PageGestures.Swipe = .anywhere
+  var primed = false {
+    didSet { if oldValue && !primed { MainActor.assumeIsolated { parkedChanged() } } }
+  }
+  var swipeNavigation: PageGestures.Swipe = .edges
   var closesOnSwipeBack = false
   var reopensOnSwipeForward = false
   var pullToRefresh = true
@@ -200,7 +203,7 @@ final class PageView: ExpoView {
       guard !parked, window != nil, hostedWebView != nil else { return }
       scheduleToneSample(after: .milliseconds(120))
       if !drawnSent, drawnTask == nil { reportDrawnSoon() }
-      page?.resumePendingDesktopRefreshIfNeeded()
+      if !primed { page?.resumePendingDesktopRefreshIfNeeded() }
     }
   }
 
@@ -221,9 +224,8 @@ final class PageView: ExpoView {
     unbind()
     let opened: WebTab
     do {
-      try PhonePages.shared.open(pageID, url: initialURL, title: title, isPrivate: isPrivate, savedState: savedState)
-      guard let live = PhonePages.shared.activate(pageID) else { throw PagePayloads.error("ERR_NO_PAGE", "The page \(pageID) could not be opened") }
-      opened = live
+      opened = try PhonePages.shared.open(pageID, url: initialURL, title: title, isPrivate: isPrivate, savedState: savedState, primed: primed)
+      if !primed, !parked { _ = PhonePages.shared.activate(pageID) }
     } catch {
       failedID = pageID
       let exception = error as? Exception
@@ -238,7 +240,6 @@ final class PageView: ExpoView {
     observing += 1
     observe(opened, generation: observing)
   }
-
   @MainActor
   private func parkedChanged() {
     if parked {
@@ -255,8 +256,8 @@ final class PageView: ExpoView {
       PhoneHandoff.withdraw(self)
       return
     }
-    guard window != nil, let page else { return }
-    if !isPrivate { PhoneHandoff.offer(page.url, title: page.title, from: self) }
+    PhonePages.shared.activateHost(self)
+    guard window != nil, page != nil else { return }
     scheduleToneSample(after: .milliseconds(120))
     reportDrawnSoon()
   }
@@ -324,7 +325,7 @@ final class PageView: ExpoView {
     addSubview(webView)
     bringPasswordChromeToFront()
     hostedAt = CACurrentMediaTime()
-    Task { @MainActor [weak page] in page?.pageShown() }
+    if !primed { Task { @MainActor [weak page] in page?.pageShown() } }
     showLastFrame(of: webView)
     if PhoneTestBuild.isOn { NSLog("PAGELAB time page hosted %.0f", Date().timeIntervalSince1970 * 1000) }
     onPageEvent(["name": "hosted"])
@@ -376,8 +377,8 @@ final class PageView: ExpoView {
     let state = PhonePages.shared.state(page)
     let comparable = state as NSDictionary
     if comparable != sentState {
+      var payload = PagePayloads.changes(since: sentState, in: state)
       sentState = comparable
-      var payload = state
       payload["name"] = "state"
       onPageEvent(payload)
     }
@@ -387,7 +388,7 @@ final class PageView: ExpoView {
     if let passwordOffer, !passwordOffer.matches(page, in: self) { clearPasswordOffer() }
     if let session = summarySession, !session.isCurrent(for: page) { dismissSummary(animated: false) }
     if summarySession == nil, pinchIsPending, pinchNavigation != page.navigationGeneration { endPinchNow() }
-    if window != nil, !isPrivate, !parked { PhoneHandoff.offer(page.url, title: page.title, from: self) } else { PhoneHandoff.withdraw(self) }
+    PhoneHandoff.refresh(self)
     if let drawnDocument, drawnDocument != page.navigationGeneration {
       drawnSent = false
       drawnDelivered = false
@@ -547,8 +548,7 @@ final class PageView: ExpoView {
       return
     }
     MainActor.assumeIsolated {
-      if let page, !isPrivate, !parked { PhoneHandoff.offer(page.url, title: page.title, from: self) }
-      if let pageID, page != nil { _ = PhonePages.shared.activate(pageID) }
+      PhonePages.shared.activateHost(self)
       scheduleToneSample(after: .milliseconds(120))
       reportDrawnSoon()
     }

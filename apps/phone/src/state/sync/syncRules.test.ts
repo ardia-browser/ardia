@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative, sep } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { NOW, status, view } from "../../../test/syncFixture.ts";
+import { tabSpacesFor, tabsInSpace } from "../tabs/spaces.ts";
 import { idleMacTabs, isPinnedOnMac, macTabIndex, pinKey, pinsOnTheirWay, pinsStillOnTheirWay, mergeSyncedHistory, spaceGroupColor, spaceRows, syncedBookmarks } from "./spaces.ts";
 import {
   syncNowFeedback,
@@ -34,6 +38,7 @@ import {
   launchSpace,
   startupPatch,
   pickAfterView,
+  pinRequest,
   scanJudge,
   syncedEngineName,
   syncHeroSubtitle,
@@ -273,6 +278,8 @@ test("a picked space is let go once sync's view shows it", () => {
   assert.equal(pickAfterView("personal", view({ selectedProfileId: "work" })), "personal");
   assert.equal(pickAfterView("personal", view({ selectedProfileId: "personal" })), null);
   assert.equal(pickAfterView(null, view()), null);
+  assert.equal(pickAfterView("personal", view({ selectedProfileId: "personal", shownProfileId: "work" })), "personal");
+  assert.equal(pickAfterView("personal", view({ selectedProfileId: "work", shownProfileId: "personal" })), null);
 });
 
 test("sync's view counts as loaded only once a real view has come and native has read its cached spaces", () => {
@@ -410,4 +417,40 @@ test("each way a page shared to the Mac can fail has one short line", () => {
     assert.ok(!line.includes("—"), line);
   }
   assert.equal(shareFailureDetail("syncOff"), "Turn on Sync to send pages to your Mac.");
+});
+
+test("the deck shows the Space just picked, not the one native has yet to leave", () => {
+  const before = view({ selectedProfileId: "work", shownProfileId: "work" });
+  const picked = launchSpace(before, status({ selectedProfileId: "work" }), "personal");
+  const spaces = tabSpacesFor("redesigned", true, before.profiles, picked?.syncId ?? null);
+  const tabs = [{ profileSyncId: "personal" }, { profileSyncId: "work" }, { profileSyncId: null }];
+  assert.deepEqual(tabsInSpace(tabs, spaces), [tabs[0], tabs[2]]);
+  const waiting = tabSpacesFor("redesigned", true, before.profiles, shownProfile(before, status({ selectedProfileId: "work" }))?.syncId ?? null);
+  assert.deepEqual(tabsInSpace(tabs, waiting), [tabs[1]]);
+});
+
+test("Pin to Mac files a tab with no Space of its own under the Space in front, even while native still shows the one before", () => {
+  const before = view({ selectedProfileId: "work", shownProfileId: "work" });
+  const inFront = launchSpace(before, status({ selectedProfileId: "work" }), "personal")?.syncId ?? null;
+  const loose = { url: "https://a.example/", title: "A", profileSyncId: null };
+  assert.deepEqual(pinRequest(loose, inFront), { ...loose, profileSyncId: "personal" });
+  assert.equal(pinRequest({ ...loose, profileSyncId: "work" }, inFront).profileSyncId, "work");
+  assert.equal(pinRequest(loose, null).profileSyncId, null);
+});
+
+const SRC = fileURLToPath(new URL("../..", import.meta.url));
+
+const shippingSources = (dir: string): string[] =>
+  readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) return shippingSources(path);
+    return /\.tsx?$/.test(name) && !/\.test\./.test(name) ? [path] : [];
+  });
+
+test("only sync's own rules and the two Sync pages read shownProfile: every other screen reads the Space in front, picked or not", () => {
+  const readers = shippingSources(SRC)
+    .filter((path) => /\bshownProfile\(/.test(readFileSync(path, "utf8")))
+    .map((path) => relative(SRC, path).split(sep).join("/"))
+    .sort();
+  assert.deepEqual(readers, ["components/settings/ExpoSyncPage.tsx", "components/sync/SyncPage.tsx", "state/sync/syncRules.ts"]);
 });

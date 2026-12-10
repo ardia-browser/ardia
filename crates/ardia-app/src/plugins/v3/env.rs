@@ -2,7 +2,7 @@ use std::any::Any;
 use std::sync::{Arc, Weak};
 
 use ardia_state::windows::{Toast, ToastKind};
-use ardia_state::{Action, BrowserState, TabId};
+use ardia_state::{Action, BrowserState, ProfileId, TabId};
 use serde_json::{Value, json};
 
 use ardia_ui::UiHost as _;
@@ -12,6 +12,14 @@ use crate::coordinator::AppCoordinator;
 pub type Done = Box<dyn FnOnce(Result<Value, String>) + Send>;
 pub type Guard = Box<dyn Any + Send>;
 pub type Watcher = Box<dyn Fn(Arc<BrowserState>) + Send + Sync>;
+
+#[derive(Clone, Debug)]
+pub struct StateUpdate {
+    pub state: Arc<BrowserState>,
+    pub history_deleted_profiles: Vec<ProfileId>,
+}
+
+pub type UpdateWatcher = Box<dyn Fn(StateUpdate) + Send + Sync>;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum DevtoolsOp {
@@ -38,6 +46,15 @@ pub trait V3Env: Send + Sync {
     fn state(&self) -> Option<Arc<BrowserState>>;
 
     fn watch(&self, changed: Watcher) -> Option<Guard>;
+
+    fn watch_updates(&self, changed: UpdateWatcher) -> Option<Guard> {
+        self.watch(Box::new(move |state| {
+            changed(StateUpdate {
+                state,
+                history_deleted_profiles: Vec::new(),
+            });
+        }))
+    }
 
     fn dispatch(&self, action: Action) -> Result<Option<TabId>, String>;
 
@@ -243,6 +260,21 @@ impl V3Env for CoordinatorV3Env {
         })
     }
 
+    fn watch_updates(&self, changed: UpdateWatcher) -> Option<Guard> {
+        self.with(|c| {
+            let subscription = c.store().subscribe(
+                ardia_state::Interest::Topics(ardia_state::Topics::ALL),
+                move |update| {
+                    changed(StateUpdate {
+                        state: Arc::clone(&update.state),
+                        history_deleted_profiles: update.changes.history_deleted_profiles.clone(),
+                    });
+                },
+            );
+            Box::new(subscription) as Guard
+        })
+    }
+
     fn dispatch(&self, action: Action) -> Result<Option<TabId>, String> {
         self.with(|c| {
             c.store()
@@ -356,7 +388,18 @@ impl V3Env for CoordinatorV3Env {
             let Some(engine) = c.engine() else {
                 return done(Err(NO_ENGINE.into()));
             };
-            let reply = engine.call_service(&service, &profile, &args.to_string());
+            let state = c.store().snapshot();
+            let directory = state
+                .profile_order
+                .iter()
+                .filter(|id| !id.is_incognito() && state.profiles.contains_key(*id))
+                .filter(|id| c.engine_profile(id).is_some())
+                .find(|id| crate::reconcile::canonical_profile_folder(&state, id) == profile)
+                .and_then(|id| c.service_profile_dir(id));
+            let Some(directory) = directory else {
+                return done(Err("the extension's profile is no longer loaded".into()));
+            };
+            let reply = engine.call_service(&service, &directory, &args.to_string());
             c.spawn(async move { done(reply.await.map_err(|error| error.to_string())) });
         });
     }

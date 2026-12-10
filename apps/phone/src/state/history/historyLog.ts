@@ -9,9 +9,12 @@ import {
   insertVisit,
   maxVisitId,
   newestVisits,
+  readVisitsBefore,
   searchVisits,
   updateVisit,
+  visitProfiles,
   type Visit,
+  type VisitCursor,
   type VisitTransition,
 } from "../store/browserDatabase.ts";
 import { summarizeVisits, SUMMARY_LIMIT, SUMMARY_SCAN, type HistoryRow } from "./historySummary.ts";
@@ -24,9 +27,11 @@ export type HistoryLog = {
   amend(visit: Visit, patch: { url?: string; title?: string }): Visit;
   summary(limit?: number, scan?: number): HistoryRow[];
   search(text: string, limit?: number): Visit[];
+  readBefore(before: VisitCursor | null, limit: number): Promise<Visit[]>;
   pruneBefore(cutoff: number): void;
   clear(since: number | null): void;
   removeVisits(urls: readonly string[], profileSyncId: string | null): void;
+  removeVisitsInSpace(url: string, belongs: (profileSyncId: string | null) => boolean): void;
   forget(matches: (url: string) => boolean): number;
 };
 
@@ -109,9 +114,9 @@ export function createHistoryLog(db: SqlDatabase, limits: HistoryLogLimits = {})
       const query = text.trim();
       return query ? searchVisits(db, query, limit) : newestVisits(db, limit);
     },
+    readBefore: (before, limit) => readVisitsBefore(db, before, limit),
     pruneBefore(cutoff) {
-      deleteVisitsBefore(db, cutoff);
-      resetAfterDelete();
+      if (deleteVisitsBefore(db, cutoff) > 0) resetAfterDelete();
     },
     clear(since) {
       deleteVisitsSince(db, since);
@@ -120,6 +125,14 @@ export function createHistoryLog(db: SqlDatabase, limits: HistoryLogLimits = {})
     removeVisits(urls, profileSyncId) {
       if (!urls.length) return;
       deleteVisitsFor(db, urls, profileSyncId);
+      resetAfterDelete();
+    },
+    removeVisitsInSpace(url, belongs) {
+      const profiles = visitProfiles(db, url).filter(belongs);
+      if (!profiles.length) return;
+      db.transaction(() => {
+        for (const profile of profiles) deleteVisitsFor(db, [url], profile);
+      });
       resetAfterDelete();
     },
     forget(matches) {

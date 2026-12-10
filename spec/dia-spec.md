@@ -329,9 +329,10 @@ screen capture (frames 8–33 ms apart, most 17), so timings are ±1 frame. Edge
   narrower in one frame (a 2 pt settle over three frames after).
 - Hiding the docked sidebar (its button): the sidebar and the card's left edge slide out together, the page laid out at
   every step, much quicker than Dia: ease-out cubic, 100 ms (two hides, rms 1.3 %; Dia's spring misses it by 10 %).
-- Showing from hidden without the peek (⌘S) isn't in the recording: ours uses Dia's spring.
-- Ours (`tokens.ts`: `PEEK_IN_MS`, `ARC_PEEK_OUT_MS`, `ARC_HIDE_MS`; `dockMotion.test.mjs` holds the traced
-  points), behind `sidebarSlide`.
+- Showing from hidden without the peek (⌘S) isn't in the recording: ours mirrors the hide, ease-out cubic over 100 ms
+  (#3586, 2026-12-09: it was the toolbar layout's 200 ms ease-in-out, so the same key took twice as long one way).
+- Ours (`ardia_theme::motion`: `PEEK_IN_MS`, `ARC_PEEK_OUT_MS`, `ARC_DOCK_MS`; the legacy `dockMotion.test.mjs` holds
+  the traced points), behind `sidebarSlide`.
 
 #### Arc note: Clear above the unpinned tabs (Arc's bundle and a user's screenshot, 2026-10-16)
 
@@ -790,6 +791,39 @@ than ours at the same cap height.
   preference (`0x1055326f0`) and the checkmark is `!pref` (`0x10552eb90`), unchecked by default. A nav-bar click target
   `toggleDisplayPageTitleInURLBarPreferenceEnabled` does the same, but nothing sends it (dead).
 - Nothing else gates it: no rebrand flag, width or title check.
+
+### Website colour (1.60.1, from ArcCore's binary and live captures on 2026-12-10)
+- Blink-side `arc::TopBandColorTracker` (`top_band_color_tracker.cc`, runtime feature `TopBandColorSampling`, Dia
+  preference `enableTopBandColorSampling`) runs after each rendering lifecycle update of the main frame, throttled by a
+  100 ms one-shot timer; the browser side gets `webContents:didSampleTopBandColor:shouldCrossfade:`.
+- `<meta name="theme-color">` is never used (GitHub's `#1e2327`, Linear's and Discord's are ignored); filters,
+  box-shadows, borders and text are ignored too: the colour is the computed CSS `background-color`, not pixels.
+- At scroll top: list-based, penetrating hit tests at y = 1 and x = 0, W/4, W/2, 3W/4. An element counts when it is at
+  least 11 device px tall (5 CSS px at 110% on a 2x screen counts, 4 doesn't), at least W/3 wide and touches the left
+  or right edge (a middle column never counts: 25/50/25 gives the page background). Front to back, transparent
+  backgrounds are skipped, a translucent one is blended over what lies beneath, the first opaque one ends the probe.
+  Votes are tallied with the document background as a candidate; ties are broken at random between runs (a 50/50
+  split gave each side on different loads).
+- Once scrolled (1 px is enough) only fixed or sticky elements count, otherwise the root background: an 8000 px red
+  block shows red at y = 0 and white at y = 1; stripe.com stays white over its indigo sections; GitHub goes
+  `#010409` → `#0d1117`, Wikipedia `#ffffff` → `#f8f9fa`; an opaque sticky header holds (`#6200ee`); a translucent
+  fixed header with content is blended over the section behind it (white 60% over `#e53935` gives `#f5b0ae`).
+- A gradient or picture at the top needs pixels: a fresh page gets no colour, and an empty gradient hero keeps the
+  previous page's colour. Canvas is not read; an inner scroller's content is ignored.
+- Timing: the first change comes 90–120 ms into a scroll. The fill snaps on navigation and when leaving the top, and
+  crossfades over about 100–150 ms otherwise; text and icons crossfade over about 230–240 ms.
+- Ink, an sRGB mix `bg + α·(T − bg)` (65 colours, within 2/255 on text and icons):
+
+| regime | condition | T | host, icons | title, " / " | disabled | Chat pill | hairline |
+|---|---|---|---|---|---|---|---|
+| default light | HSL L ≥ 0.97 | black | .80 | .30 | .40 | bg − 13 | = pill |
+| default dark | L ≤ 0.05 | white | .80 | .30 | .40 | bg + 25 | = pill |
+| tinted, dark ink | relative luminance ≥ ≈ .56 | HSL(h, s, L − .75) | .70 | .25 | .35 | L − .05 | L − .03 |
+| tinted, light ink | luminance < ≈ .56 | HSL(h, s, L + .75) | .70 | .25 | .35 | L + .05 | L + .03 |
+
+  The luminance line is the binary's contrast(white) + 10.5 ≥ contrast(black): `#c4c4c4` (.552) gets light ink,
+  `#c6c6c6` (.565) dark. Examples: `#ddddfa` → host `#4a4a81`, title `#a9a9cf`; `#0d1117` → `#8d96a2`, `#3b4149`;
+  `#3f51b5` → `#c6cbe9`, `#6f7dc8`.
 
 ### Sidebar rows (1.50.1, from the binary)
 - `TabListCollectionViewLayout` (`0x105383360`): items full width, 37 tall, no gap; the list has a symmetric horizontal

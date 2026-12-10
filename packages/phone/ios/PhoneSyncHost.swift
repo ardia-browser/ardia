@@ -86,7 +86,6 @@ public final class PhoneSyncHost {
 
   public func sceneBecameActive() {
     service.appBecameActive()
-    PhoneLogins.shared.takeExtensionCounts()
     PhoneLogins.shared.refresh()
   }
 

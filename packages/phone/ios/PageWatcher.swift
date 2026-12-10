@@ -73,8 +73,9 @@ final class PageWatcher {
     let state = pages.state(page)
     let comparable = state as NSDictionary
     if comparable != sentState {
+      let changed = PagePayloads.changes(since: sentState, in: state)
       sentState = comparable
-      send("page.state", ["state": state])
+      send("page.state", ["state": changed])
     }
     let request = page.request.flatMap { $0.isAnswered ? nil : $0 }
     if request?.id != sentRequest {

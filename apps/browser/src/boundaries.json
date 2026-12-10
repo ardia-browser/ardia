@@ -3554,6 +3554,16 @@
         "packages/phone/ios/PhoneSync/Sources/PhoneSync/PhoneBrowsingSource.swift#isSyncable",
         "apps/phone/src/state/store/browserDatabase.ts#LONGEST_TITLE"
       ]
+    },
+    {
+      "id": "phone-page:elementFullscreen",
+      "source": "page",
+      "guard": "On iPhone a page's requestFullscreen() is honoured because WKPreferences.isElementFullscreenEnabled is on; WebKit itself requires a user gesture, draws its own exit control and Swipe down to exit banner, and the app reads only WKWebView.fullscreenState (entering or in full screen) to hide its bar, never anything the page sends",
+      "checks": [
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/WebTab.swift#configuration.preferences.isElementFullscreenEnabled = true",
+        "packages/phone/ios/PageWatcher.swift#let now = state == .enteringFullscreen || state == .inFullscreen"
+      ],
+      "detected": false
     }
   ]
 }

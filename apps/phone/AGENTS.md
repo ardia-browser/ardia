@@ -34,6 +34,8 @@ On iPhone, missing on Android:
 | Search opening from the address bar morphs the bar's pill into the panel (#7240) | the panel springs up from 36pt below at 94% scale, like the unanchored open, without growing out of the pill |
 | Search opened with + grows out of the + button and folds back into it on every cancel, reopening from wherever the fold is (#8345) | the same unanchored open; the + only lifts on touch-down. The shape can ship in Reanimated in `TrayLayer` (a childless glass backdrop springing `left`, `top`, `width`, `height` and `borderRadius` from the measured + to the panel), no Kotlin |
 | The search field's Incognito eyes close with a blink when Incognito turns on and open again when it turns off, with a light haptic as they close | in the default Android design, `IncognitoMark` swaps to its closed state with no animation (an AnimatedVectorDrawable from the open to the closed mark would match; Material You's `MaterialSearchTray` already animates the eyelids in `MaterialSearchBarView.kt`); neither Android design plays the light haptic as they close |
+| The page runs under the status bar and the bottom bar, with UIKit's soft scroll edge under each and no tone strip | the page stops at the bars and the page view paints the bands they cover in the bars' colours (`obscuredColors`); WebView has no `obscuredContentInsets` and no scroll edge effect |
+| Pull to refresh ends when the reload commits, with the system's grey spinner | the spinner waits for the load to finish, with an 8 s fallback (`pull_refresh_timeouts`), in the accent blue |
 
 On Android, missing on iPhone:
 

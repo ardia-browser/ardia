@@ -101,3 +101,19 @@ test("What’s Sent discloses touch-finished deck opens without tab, page or tou
   assert.match(item.text, /without the tab, page or touch location/);
   assert.match(item.text, /Private browsing is excluded/);
 });
+
+test("What’s Sent discloses iPhone pull-to-refresh start timeouts and element fullscreen entries only on iOS and excludes private browsing", () => {
+  const items = PHONE_WHATS_SENT.flatMap((section) => section.items);
+  const refresh = items.find((entry) => entry.fields.includes("pull_refresh_start_timeouts"))!;
+  const fullscreen = items.find((entry) => entry.fields.includes("page_element_fullscreen_entered"))!;
+  assert.deepEqual(refresh.fields, ["pull_refresh_start_timeouts"]);
+  assert.equal(refresh.os, "ios");
+  assert.match(refresh.text, /on iPhone: how often a pull to refresh ended after two seconds because no reload started/);
+  assert.match(refresh.text, /never which page/);
+  assert.match(refresh.text, /never while browsing privately/);
+  assert.deepEqual(fullscreen.fields, ["page_element_fullscreen_entered"]);
+  assert.equal(fullscreen.os, "ios");
+  assert.match(fullscreen.text, /on iPhone: how often a page entered full screen for an element/);
+  assert.match(fullscreen.text, /never which page or element/);
+  assert.match(fullscreen.text, /never while browsing privately/);
+});

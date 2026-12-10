@@ -56,7 +56,7 @@ const selectedTab = () => {
 };
 const hostOf = (url: string | null) => (url ? display(url).host || null : null);
 
-type MenuOpening = { id: number; tabId: string; host: string | null; isPrivate: boolean };
+type MenuOpening = { id: number; tabId: string; host: string | null; url: string; isPrivate: boolean };
 type MenuDocument = { opening: number; tabId: string; url: string };
 type AfterMenu = MenuDocument & { run: () => void; sameDocument: boolean };
 
@@ -132,11 +132,11 @@ function followOpenMenuHost() {
   if (!now || !pageUi().menuOpen || !tab || tab.id !== now.tabId) return;
   const url = tabUrl(tab);
   const host = hostOf(url);
-  if (host === now.host) return;
-  const moved: MenuOpening = { ...now, host };
+  if (url === now.url && host === now.host) return;
+  const moved: MenuOpening = { ...now, host, url };
   opening = moved;
-  void readOpeningSite(moved, url).catch(() => undefined);
-  void readOpenInApp(tab.id, url).catch(() => undefined);
+  if (url !== now.url) void readOpenInApp(tab.id, url).catch(() => undefined);
+  if (host !== now.host) void readOpeningSite(moved, url).catch(() => undefined);
 }
 
 function writeSite(site: MenuSite): number {
@@ -193,7 +193,7 @@ async function showPageMenu(menuDocked: boolean) {
   afterMenu = null;
   const url = tabUrl(tab);
   const host = hostOf(url);
-  const thisOpening: MenuOpening = { id: ++openings, tabId: tab.id, host, isPrivate: tab.isPrivate };
+  const thisOpening: MenuOpening = { id: ++openings, tabId: tab.id, host, url, isPrivate: tab.isPrivate };
   opening = thisOpening;
   const shown = pageUi().menuSite;
   const known = tab.isPrivate || !host ? null : (knownSites.get(host) ?? null);

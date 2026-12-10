@@ -199,19 +199,21 @@ internal object ExternalLauncher {
         val scheme = BrowserUrl.scheme(url)?.takeIf { it == "http" || it == "https" } ?: return null
         val pm = context.packageManager
         val targets = queryActivities(pm, Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
+            .filter { it.activityInfo?.exported == true }
             .mapNotNull { it.activityInfo?.packageName }
         if (targets.isEmpty()) return null
         val browsers = queryActivities(pm, Intent(Intent.ACTION_VIEW, Uri.parse("$scheme://example.invalid/")).addCategory(Intent.CATEGORY_BROWSABLE))
+            .filter { it.activityInfo?.exported == true }
             .mapNotNullTo(HashSet()) { it.activityInfo?.packageName }
         return firstNonBrowserPackage(targets, browsers, context.packageName)
     }
 
     private fun queryActivities(pm: PackageManager, intent: Intent): List<ResolveInfo> =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong()))
+            pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_ALL.toLong()))
         } else {
             @Suppress("DEPRECATION")
-            pm.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+            pm.queryIntentActivities(intent, PackageManager.MATCH_ALL)
         }
 
     private fun start(context: Context, activity: Activity?, intent: Intent): Boolean =

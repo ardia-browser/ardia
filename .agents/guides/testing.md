@@ -77,8 +77,8 @@ holds the rest.
   by every suite too. Check a change with the whole ArdiaKit suite under that variable and
   `--maximum-repetitions 20 --repeat-until fail`; `sample` of the `swiftpm-testing-helper` shows which test holds a
   thread.
-- CI runs on Blacksmith's Linux and macOS runners; only the Windows jobs stay on GitHub's
-  ([ci-runners.md](ci-runners.md)).
+- CI runs on GitHub's free hosted runners; only the heavy GPUI, Xcode 27, engine and release builds on the
+  allowlist in [ci-runners.md](ci-runners.md) run on Blacksmith.
 - `linux.yml` starts on what the Linux fixture suites read (the shared UI and the desktop
   packages' sources, the engine sources, its scripts, and the few Mac files the parity fixtures compare against,
   which `workflow-paths.test.mjs` finds in the suites and checks), not on the rest of the Mac, iPhone, Android or
@@ -93,7 +93,7 @@ holds the rest.
   group and are never cancelled.
 - Jobs on Blacksmith keep their `actions/cache` entries in Blacksmith's cache (25 GB per repo, least recently used
   entries over 7 days old evicted; `blacksmith cache list` or the Blacksmith dashboard shows them). GitHub's cache
-  REST API doesn't see those, so `caches.yml` prunes only what GitHub's runners save (the Windows jobs). Caches that
+  REST API doesn't see those, so `caches.yml` prunes only what GitHub's runners and Blacksmith's macOS runners save. Caches that
   would fill a limit are saved on pushes to `main` only, and `caches.yml`'s sweep covers Gradle (`gradle-phone-`,
   which `--main-only` also deletes from every other branch), Xcode compilation caches (`xcode-cas-`), Pods (`phone-pods-`).
 

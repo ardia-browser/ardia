@@ -81,7 +81,7 @@ jobs:
     name: GPUI test scope
     needs: gate
     if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       crates: ${{ steps.scope.outputs.crates }}
@@ -451,7 +451,7 @@ jobs:
     name: GPUI Windows shards
     needs: [plan, windows]
     if: ${{ always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.desktop == 'true' }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Every shard succeeded
@@ -475,7 +475,7 @@ jobs:
     name: GPUI crates
     needs: [plan, lint, linux, macos, bundle]
     if: ${{ always() && !cancelled() && needs.plan.result == 'success' }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Upstream GPUI jobs succeeded

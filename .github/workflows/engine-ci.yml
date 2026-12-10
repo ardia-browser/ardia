@@ -63,7 +63,7 @@ jobs:
       ${{ !cancelled() && (needs.vouch.result == 'skipped' || (needs.vouch.result == 'success' && needs.vouch.outputs.run == 'true')) &&
       ((github.event_name == 'pull_request' && (github.event.action != 'edited' || github.event.changes.base)) ||
       github.event_name == 'push') }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -81,7 +81,7 @@ jobs:
 
   gate:
     if: vars.ENGINE_CI_ENABLED == 'true' && github.event_name == 'pull_request' && (github.event.action != 'edited' || github.event.changes.base)
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
@@ -117,7 +117,7 @@ jobs:
       (github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.ENGINE_MAIN_PUBLISH == 'true')) &&
       (github.event_name != 'pull_request' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) &&
       (github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
       tree: ${{ steps.plan.outputs.tree }}
@@ -398,7 +398,7 @@ jobs:
   main-tree-verdict:
     needs: [plan, main-tree]
     if: ${{ always() && needs.main-tree.result != 'skipped' }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - env:
@@ -518,7 +518,7 @@ jobs:
   tables:
     needs: [main-tree, main-mac]
     if: ${{ always() && github.event_name != 'pull_request' && contains(toJSON(needs.*.outputs), '"row-') }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: engine-publish
     concurrency:

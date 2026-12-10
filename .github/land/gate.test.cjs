@@ -240,8 +240,18 @@ test("the Land workflow never checks out or runs pull request code", () => {
 
 test("the gate re-runs when a check starts or restarts, not only when it finishes", () => {
   const land = fs.readFileSync(path.join(WORKFLOWS, "land.yml"), "utf8");
-  assert.match(land, /workflow_run:\n {4}types: \[requested, in_progress, completed\]/);
+  assert.match(land, /workflow_run:\n {4}types: \[requested, completed\]/);
   assert.match(land, /check_run:\n {4}types: \[created, rerequested, completed\]/);
+});
+
+test("a workflow moving from queued to running leaves a pending verdict pending, so the gate needs no in_progress run", () => {
+  const suite = (status) => ({ id: 77, status, conclusion: status === "COMPLETED" ? "SUCCESS" : null, app: "github-actions", workflow: "Linux", event: "pull_request", hasRun: true });
+  const linux = (status) => run("Linux", "Linux GPUI (x64)", { suiteId: 77, status, conclusion: status === "COMPLETED" ? "SUCCESS" : "" });
+  const requested = evalGate({ contexts: green(), suites: [suite("QUEUED")] });
+  const started = evalGate({ contexts: [...green(), linux("IN_PROGRESS")], suites: [suite("IN_PROGRESS")] });
+  assert.equal(requested.state, "pending");
+  assert.equal(started.state, "pending");
+  assert.equal(evalGate({ contexts: [...green(), linux("COMPLETED")], suites: [suite("COMPLETED")] }).state, "success");
 });
 
 test("the labels the gate reads are the ones that re-run it", () => {
@@ -733,7 +743,7 @@ test("checking the closing issue costs a PR into the default branch no extra que
 });
 
 const PRIVILEGED_TRIGGERS = ["pull_request_target", "workflow_run", "issue_comment", "issues", "check_run", "check_suite", "pull_request_review", "pull_request_review_comment", "discussion", "discussion_comment", "status", "watch", "fork", "gollum"];
-const REVIEWED_RUNNERS = ["blacksmith-2vcpu-ubuntu-2404"];
+const REVIEWED_RUNNERS = ["ubuntu-latest"];
 const isPrivileged = (doc) => triggersOf(doc).some((trigger) => PRIVILEGED_TRIGGERS.includes(trigger));
 const ACTION_PINS = {
   "actions/checkout": "3d3c42e5aac5ba805825da76410c181273ba90b1",
@@ -879,7 +889,7 @@ test("every job an event from a pull request, comment, issue, check or another r
 });
 
 test("the privilege check catches a head checkout, an unpinned or unknown action, a module from the PR, a downloaded artifact and undeclared permissions", () => {
-  const job = (steps, extra = {}) => ({ "runs-on": "blacksmith-2vcpu-ubuntu-2404", permissions: { contents: "read" }, steps, ...extra });
+  const job = (steps, extra = {}) => ({ "runs-on": "ubuntu-latest", permissions: { contents: "read" }, steps, ...extra });
   const checkout = (inputs = {}) => ({ uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", with: { ref: DEFAULT_BRANCH_REF, "persist-credentials": false, "sparse-checkout": ".github", ...inputs } });
   const script = (text) => ({ uses: "actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd", with: { script: text } });
   const call = script("const gate = require(`${process.env.GITHUB_WORKSPACE}/.github/land/gate.cjs`);\nawait gate.run({ github, context, core });");
@@ -900,11 +910,12 @@ test("the privilege check catches a head checkout, an unpinned or unknown action
       injected: job([checkout(), { run: "echo ${{ github.event.pull_request.title }}" }]),
       broad: job([checkout()], { permissions: "write-all" }),
       runner: job([checkout(), call], { "runs-on": "self-hosted" }),
-      labels: job([checkout(), call], { "runs-on": ["self-hosted", "blacksmith-2vcpu-ubuntu-2404"] }),
+      labels: job([checkout(), call], { "runs-on": ["self-hosted", "ubuntu-latest"] }),
+      paid: job([checkout(), call], { "runs-on": "blacksmith-2vcpu-ubuntu-2404" }),
     },
   };
   const flagged = new Set(Object.entries(doc.jobs).filter(([, job]) => privilegeProblems("land.yml", { permissions: doc.permissions, jobs: { sweep: job } }).length).map(([name]) => name));
-  assert.deepEqual([...flagged].sort(), ["artifact", "broad", "early", "env", "head", "injected", "labels", "module", "newPin", "runner", "skipped", "unknown", "unpinned", "unsafe"]);
+  assert.deepEqual([...flagged].sort(), ["artifact", "broad", "early", "env", "head", "injected", "labels", "module", "newPin", "paid", "runner", "skipped", "unknown", "unpinned", "unsafe"]);
   for (const trigger of ["pull_request_target", "discussion", "issues", "fork"]) assert.ok(isPrivileged({ on: { [trigger]: {} } }) && isPrivileged({ on: [trigger] }) && isPrivileged({ on: trigger }), trigger);
   assert.ok(!isPrivileged({ on: { pull_request: {}, push: {} } }));
   assert.match(privilegeProblems("x.yml", { permissions: "read-all", jobs: {} }).join("\n"), /top-level permissions/);
@@ -931,7 +942,7 @@ test("the privilege check catches a head checkout, an unpinned or unknown action
     assert.match(privilegeProblems("land.yml", changed).join("\n"), /nudge.*unreviewed shell command/);
   }
   const boardStep = YAML.parse(fs.readFileSync(path.join(WORKFLOWS, "land.yml"), "utf8")).jobs.nudge.steps.find(({ id }) => id === "board");
-  assert.match(privilegeProblems("land.yml", { permissions: {}, jobs: { sweep: { "runs-on": "blacksmith-2vcpu-ubuntu-2404", steps: [boardStep] } } }).join("\n"), /sweep.*unreviewed shell command/);
+  assert.match(privilegeProblems("land.yml", { permissions: {}, jobs: { sweep: { "runs-on": "ubuntu-latest", steps: [boardStep] } } }).join("\n"), /sweep.*unreviewed shell command/);
   const moved = YAML.parse(fs.readFileSync(path.join(WORKFLOWS, "vouch-manage.yml"), "utf8"));
   assert.match(privilegeProblems("land.yml", { permissions: {}, jobs: { sweep: moved.jobs.manage } }).join("\n"), /list writer outside/);
 });

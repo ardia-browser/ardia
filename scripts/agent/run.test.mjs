@@ -841,8 +841,8 @@ test("the Agent check workflow maps windows to windows-latest and windows-arm to
   };
   assert.equal(pick("windows"), "windows-latest");
   assert.equal(pick("windows-arm"), "windows-11-arm");
-  assert.equal(pick("ubuntu"), "blacksmith-8vcpu-ubuntu-2404");
-  assert.equal(pick("macos"), "blacksmith-12vcpu-macos-27");
+  assert.equal(pick("ubuntu"), "ubuntu-latest");
+  assert.equal(pick("macos"), "macos-26");
 });
 
 test("on Windows the Agent check workflow checks out committed line endings and runs everything under Git Bash", () => {

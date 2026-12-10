@@ -198,15 +198,19 @@ internal object ExternalLauncher {
     private fun nonBrowserPackage(context: Context, url: String): String? {
         val scheme = BrowserUrl.scheme(url)?.takeIf { it == "http" || it == "https" } ?: return null
         val pm = context.packageManager
-        val targets = queryActivities(pm, Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
+        val targets = queryActivities(pm, discoveryIntent(url))
             .filter { it.activityInfo?.exported == true }
             .mapNotNull { it.activityInfo?.packageName }
         if (targets.isEmpty()) return null
-        val browsers = queryActivities(pm, Intent(Intent.ACTION_VIEW, Uri.parse("$scheme://example.invalid/")).addCategory(Intent.CATEGORY_BROWSABLE))
+        val browsers = queryActivities(pm, discoveryIntent("$scheme://example.invalid/"))
             .filter { it.activityInfo?.exported == true }
             .mapNotNullTo(HashSet()) { it.activityInfo?.packageName }
         return firstNonBrowserPackage(targets, browsers, context.packageName)
     }
+
+    private fun discoveryIntent(url: String): Intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+        .addCategory(Intent.CATEGORY_BROWSABLE)
+        .addCategory(Intent.CATEGORY_DEFAULT)
 
     private fun queryActivities(pm: PackageManager, intent: Intent): List<ResolveInfo> =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

@@ -3,6 +3,7 @@ import { Platform, Pressable, StyleSheet, Text } from "react-native";
 import Animated, { runOnJS, useAnimatedReaction, useAnimatedStyle, useSharedValue, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
 import { isLabBuild } from "../../platform/lab";
 import { launchArguments } from "../../state/app/launchFlags";
+import { usePageInsecure } from "../../state/browse/hooks";
 import { usePageBusy } from "../../state/page/hooks";
 import type { BrowserTab } from "../../state/tabs/tabModels";
 import { capsule, chromeLayout, ChromeSurface, controlSize, Favicon, floatingBarLayout, LoadWash, motionAliases, PlateInk, pressedLook, screenReaderActions, slopToReach, Symbol, tabsMotion, useReduceMotion, useTheme, useWashTint, type LoadWashValues } from "../ui";
@@ -26,7 +27,8 @@ export function HostPill({ tab, dark, wash = null, shown, anchors = false, sampl
   const { rowPressed } = useTheme();
   const reduceMotion = useReduceMotion();
   const washTint = useWashTint(tab.isPrivate, dark);
-  const address = barAddress(tab);
+  const insecure = usePageInsecure(tab.id, tab.url);
+  const address = barAddress(tab, insecure);
   const busy = usePageBusy(address.tabId);
   const back = useBarReturn();
   const [pressed, setPressed] = useState(false);

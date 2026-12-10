@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { importPreferences } from "../state/legacy/importRules.ts";
 import { createGate, DAILY_KEY, INSTALL_KEY, SHARING_KEY, type GateDeps } from "./telemetryGate.ts";
-import { parseDaily, recordProblems, usageProps, type PhoneRecord } from "./telemetrySchema.ts";
+import { parseDaily, pendingUsage, recordProblems, usageProps, type PhoneRecord } from "./telemetrySchema.ts";
 import type { AccessibilityActionEvent } from "react-native";
 import { gesturePressableActionWiring, onGestureAccessibilityLongPress } from "../components/ui/gesturePressableActions.ts";
 import { shownWhatsSent } from "./shownWhatsSent.ts";
@@ -10,7 +10,7 @@ import { shownWhatsSent } from "./shownWhatsSent.ts";
 const DAY = 86_400_000;
 const START = Date.parse("2026-11-14T10:00:00.000Z");
 
-function harness(initial: Record<string, string> = {}, dailyFacts?: GateDeps["dailyFacts"]) {
+function harness(initial: Record<string, string> = {}, dailyFacts?: GateDeps["dailyFacts"], platform: "android" | "ios" = "android") {
   const stored = new Map(Object.entries(initial));
   const posts: string[] = [];
   const writes: string[] = [];
@@ -33,7 +33,7 @@ function harness(initial: Record<string, string> = {}, dailyFacts?: GateDeps["da
     },
     canPost: () => true,
     newId: () => `00000000-0000-4000-8000-${String(++ids).padStart(12, "0")}`,
-    device: () => ({ platform: "android", appVersion: "1.0.0", osVersion: "15", environment: "production" }),
+    device: () => ({ platform, appVersion: "1.0.0", osVersion: platform === "ios" ? "26.0" : "15", environment: "production" }),
     now: () => clock,
     setTimer: (run) => {
       timers.push(run);
@@ -421,5 +421,36 @@ test("system back strip yields require sharing, roll into one daily record, and 
   gate.setSharing(false, "settings");
   assert.equal(stored.get(DAILY_KEY), undefined);
   gate.count("page_swipes_system_back_yielded");
+  assert.equal(stored.get(DAILY_KEY), undefined);
+});
+
+test("iOS pull-to-refresh start timeouts and element fullscreen entries require consent, drain into one iOS daily record, and erase on opt-out", async () => {
+  const { gate, stored, writes, advance, runTimers, sent } = harness({}, undefined, "ios");
+  const fields = ["pull_refresh_start_timeouts", "page_element_fullscreen_entered"] as const;
+  writes.length = 0;
+  for (const field of pendingUsage({ pull_refresh_start_timeouts: 1, page_element_fullscreen_entered: 2 })) gate.count(field);
+  assert.deepEqual(writes, []);
+  assert.equal(stored.get(DAILY_KEY), undefined);
+
+  gate.setSharing(true, "settings");
+  for (const field of pendingUsage({ pull_refresh_start_timeouts: 1, page_element_fullscreen_entered: 2 })) gate.count(field);
+  const daily = JSON.parse(stored.get(DAILY_KEY)!);
+  assert.equal(daily.pull_refresh_start_timeouts, 1);
+  assert.equal(daily.page_element_fullscreen_entered, 2);
+
+  advance(DAY);
+  gate.rollDaily();
+  gate.rollDaily();
+  await runTimers();
+  const usage = sent().filter((record) => record.event === "usage_counts");
+  assert.equal(usage.length, 1);
+  assert.equal(usage[0]!.properties.pull_refresh_start_timeouts, 1);
+  assert.equal(usage[0]!.properties.page_element_fullscreen_entered, 2);
+  assert.deepEqual(recordProblems(usage[0]!), []);
+
+  for (const field of fields) gate.count(field);
+  gate.setSharing(false, "settings");
+  assert.equal(stored.get(DAILY_KEY), undefined);
+  for (const field of fields) gate.count(field);
   assert.equal(stored.get(DAILY_KEY), undefined);
 });

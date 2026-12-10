@@ -124,19 +124,14 @@ final class PageView: ExpoView {
 
   @MainActor
   static func dismissAllSummaries() {
-    for view in hosts.objectEnumerator()?.allObjects.compactMap({ $0 as? PageView }) ?? [] {
+    for view in allHosts() {
       view.madePinchWatcher?.reset()
       view.dismissSummary(animated: true)
     }
   }
 
   @MainActor
-  static func stopAllSummaries() {
-    for view in hosts.objectEnumerator()?.allObjects.compactMap({ $0 as? PageView }) ?? [] {
-      view.madePinchWatcher?.reset()
-      view.dismissSummary(animated: true)
-    }
-  }
+  static func stopAllSummaries() { dismissAllSummaries() }
 
   @MainActor
   private var gestures: PageGestures {
@@ -253,10 +248,12 @@ final class PageView: ExpoView {
       drawnTask?.cancel()
       drawnTask = nil
       hostedWebView?.endEditing(true)
+      detachScrollEdges()
       PhoneHandoff.withdraw(self)
       return
     }
     PhonePages.shared.activateHost(self)
+    applyScrollEdges()
     guard window != nil, page != nil else { return }
     scheduleToneSample(after: .milliseconds(120))
     reportDrawnSoon()
@@ -344,6 +341,7 @@ final class PageView: ExpoView {
 
   @MainActor
   private func forgetHostedWebView() {
+    detachScrollEdges()
     glassBarDark = nil
     removeLastFrame()
     drawnTask?.cancel()
@@ -382,7 +380,7 @@ final class PageView: ExpoView {
       payload["name"] = "state"
       onPageEvent(payload)
     }
-    if !page.isLoading { madeGestures?.pageStoppedLoading() }
+    madeGestures?.pageLoadChanged(page)
     applyFittedViewport()
     if let passwordFill, !passwordFill.matches(page) { cancelPasswordFill() }
     if let passwordOffer, !passwordOffer.matches(page, in: self) { clearPasswordOffer() }
@@ -549,6 +547,7 @@ final class PageView: ExpoView {
     }
     MainActor.assumeIsolated {
       PhonePages.shared.activateHost(self)
+      applyScrollEdges()
       scheduleToneSample(after: .milliseconds(120))
       reportDrawnSoon()
     }
@@ -570,7 +569,7 @@ final class PageView: ExpoView {
       syncPinTransformObserver()
       applyObscuredInsets()
     }
-    MainActor.assumeIsolated { reportDrawnSoon() }
+    MainActor.assumeIsolated { syncScrollEdgesIfNeeded(); reportDrawnSoon() }
   }
 
   override func safeAreaInsetsDidChange() {

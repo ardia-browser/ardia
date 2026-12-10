@@ -37,6 +37,8 @@ mod gpui_chaos_lifecycle;
 mod gpui_chaos_native_contracts;
 
 #[cfg(unix)]
+mod challenge;
+#[cfg(unix)]
 mod control_areas;
 #[cfg(unix)]
 mod control_doorbell;

@@ -605,9 +605,9 @@ function appBases(kinds) {
   return { live: [...items.map((entry) => entry.item), ...published.slice(kinds.length)], fixtures: Object.fromEntries(items.map((entry) => [entry.name, entry.zip])) };
 }
 
-function deltaHarness(kinds, { newKind = "gpui", binaryDelta = true } = {}) {
+function deltaHarness(kinds, { newKind = "gpui", binaryDelta = true, version = "0.3.1-nightly.3" } = {}) {
   const { live, fixtures } = appBases(kinds);
-  return harness({ version: "0.3.1-nightly.3", build: 25, base: feed(live), fixtures, newZip: appZip(25, { kind: newKind }), newKind, binaryDelta });
+  return harness({ version, build: 25, base: feed(live), fixtures, newZip: appZip(25, { kind: newKind }), newKind, binaryDelta });
 }
 
 function deltaRuns(h) {
@@ -669,6 +669,39 @@ test("appcast.sh: a delta from the other Mac app is built by default, and APPCAS
   assert.match(quiet.out, /note: 0\.3\.1-nightly\.3 ships without deltas: every earlier build is the other Mac app/);
   assert.doesNotMatch(quiet.out, /::warning::/);
   assert.notEqual(none.run({ APPCAST_CROSS_APP_DELTAS: "sometimes" }).status, 0);
+});
+
+test("appcast.sh: a GPUI stable over React Native builds serves the whole zip on the stable channel when the cross-app deltas are skipped or don't apply", () => {
+  const stableOverReactNative = () => {
+    const fixtures = {};
+    const live = published.map((entry) => {
+      if (entry.channel || !entry.url.startsWith(releases)) return entry;
+      const zip = appZip(entry.build, { kind: "react-native" });
+      fixtures[entry.url.split("/").pop()] = zip;
+      return { ...entry, length: zip.length, signature: sig(zip) };
+    });
+    return harness({ version: "0.3.1", build: 25, base: feed(live), fixtures, newZip: appZip(25, { kind: "gpui" }), newKind: "gpui", binaryDelta: true });
+  };
+  const skipping = stableOverReactNative();
+  const skipped = skipping.run({ APPCAST_CROSS_APP_DELTAS: "skip", GITHUB_ACTIONS: "true" });
+  assert.equal(skipped.status, 0, skipped.out);
+  for (const from of [22, 20]) assert.match(skipped.out, new RegExp(`no delta: build ${from} is the react-native app and this release the gpui app`));
+  assert.match(skipped.out, /note: 0\.3\.1 ships without deltas: every earlier build is the other Mac app/);
+  assert.doesNotMatch(skipped.out, /::warning::/);
+  assert.deepEqual(zipsIn(skipping.dist), ["Ardia-0.3.1.zip", "appcast.xml"]);
+  const xml = join(skipping.dist, "appcast.xml");
+  assert.equal(py("channel", xml, "0.3.1").out.trim(), "stable");
+  assert.equal(py("deltas", xml, "0.3.1").out.trim(), "");
+  assert.match(py("enclosure", xml, "0.3.1").out, /^\S+ \d+$/m);
+  assert.match(readFileSync(xml, "utf8"), new RegExp(`url="${releases}/v0\\.3\\.1/Ardia-0\\.3\\.1\\.zip"`));
+
+  const failing = stableOverReactNative();
+  const warned = failing.run({ STUB_APPLY_FAIL: "Ardia25-22.delta", GITHUB_ACTIONS: "true" });
+  assert.equal(warned.status, 0, warned.out);
+  assert.match(warned.out, /delta from build 22 \(react-native → gpui\): started/);
+  assert.match(warned.out, /^::warning::no delta from build 22: the delta doesn.t apply to build 22/m);
+  assert.deepEqual(zipsIn(failing.dist), ["Ardia-0.3.1.zip", "Ardia25-20.delta", "appcast.xml"]);
+  assert.equal(py("channel", join(failing.dist, "appcast.xml"), "0.3.1").out.trim(), "stable");
 });
 
 test("appcast.sh: a delta that doesn't build or doesn't apply drops only its build, with a warning", () => {

@@ -158,8 +158,27 @@ To recreate the mix, run `python3 scripts/music/shared-folders.py --check`. It w
 
 Every release's before-and-after film (`fixes-<id>`) is `src/lib/fixes-film/Film.tsx` fed with data: the composition's
 `index.tsx` names the release, the build before it and the channel, and `segments.json` holds the clips.
-`scripts/fixes` films and builds that data (`run.mjs`, `gen.py <id>`, `sessions-lib.mjs`); the release skill's
+`scripts/fixes` films and builds that data (`gpui-run.mjs`, `gen.py <id>`, `sessions-lib.mjs`); the release skill's
 step 6b has the steps.
+
+`gpui-run.mjs` films the GPUI Mac app (0.2.51 and later); `run.mjs` is the React Native app's runner, kept for
+re-rendering older films. A GPUI scene (`scenes/<name>.mjs`, `fixes-0251n5`'s are the model) names a session file and
+exports `act(ctx)`: `ctx.call` speaks the control socket, `ctx.move`, `ctx.glide`, `ctx.click`, `ctx.drag` and
+`ctx.key` send window input and record the pointer the film draws, `ctx.mark("go")` is the sync point and
+`ctx.callout` adds a caption pill. What to know:
+
+- **Footage comes from the frame tap.** `ARDIA_FRAME_TAP` films each window from inside the app, so it needs no
+  Screen Recording permission and works over ssh, but it holds only GPUI's layer: page content, native traffic
+  lights and Liquid Glass are missing. Film sidebar, switcher and other GPUI surfaces; tab switcher previews do show.
+- **Released builds run as ad hoc copies.** A Developer ID build lets no same-user program into its control socket,
+  so the runner signs a scratch copy ad hoc with `disable-library-validation` (`prepareApp` with
+  `INJECTION_ENTITLEMENTS`). Without that entitlement the copy can't load Chromium Framework and quietly runs the
+  mock engine; the runner refuses a mock-engine launch.
+- **Chromium switches go on argv** (`open --args`), not `ARDIA_INSTANCE chromiumSwitches`, which the GPUI app ignores.
+- **Sharpness.** On a 1x display the tap films at 1x, so the sessions set `interfaceScale` 1.25 to 1.5 and the
+  cameras stay at most about 1.7x the footage.
+- **Stand-in sites** come from `stand-ins.mjs`, served on `*.example` with generated favicons, artwork and quiet
+  tones for media sessions.
 
 ## Recreating the media (not in git)
 

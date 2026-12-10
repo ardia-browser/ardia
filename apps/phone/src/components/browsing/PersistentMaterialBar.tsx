@@ -18,6 +18,7 @@ import { barAddress, spokenAddress } from "./FloatingBar";
 import { NotSecureLock } from "./NotSecureLock";
 import { DownloadIndicator } from "./DownloadIndicator";
 import { useMaterialTheme } from "../ui/materialTheme";
+import { FabricCatchUp } from "../ui/FabricCatchUp";
 import { materialBarPill, materialBottomBar, materialShape, materialType } from "../ui/materialTokens";
 
 type BarCollapse = {
@@ -131,6 +132,12 @@ function MaterialBarHost({ store, enabled }: { store: ReturnType<typeof makeStor
     const scale = 1 + (shrink - 1) * folding;
     return { opacity: (1 - progress) * (1 - folding), transform: [{ translateY: progress * travelValue.value + (materialBottomBar.height / 2) * (1 - scale) }, { scale }] };
   }, [collapseProgress, foldProgress, shrink]);
+  const barMotionNow = () => {
+    "worklet";
+    const collapsing = collapseActive.value && collapseProgress ? collapseProgress.value : 0;
+    const folding = foldActive.value && foldProgress ? foldProgress.value : 0;
+    return hiddenValue.value + collapseRevision.value + travelValue.value * collapsing + collapsing + folding;
+  };
   const blockedValue = useSharedValue(Boolean(blocked));
   useLayoutEffect(() => {
     blockedValue.value = Boolean(blocked);
@@ -169,6 +176,7 @@ function MaterialBarHost({ store, enabled }: { store: ReturnType<typeof makeStor
   ];
   return (
     <>
+      {hidden ? null : <FabricCatchUp motion={barMotionNow} testID="materialBarFabricCatchUp" />}
       <GestureDetector gesture={!blocked && !isTabOverview && !isStart && entry?.gesture ? entry.gesture : inertGesture}>
         <MaterialBottomBar
           {...bar}

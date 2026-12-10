@@ -451,12 +451,22 @@ impl AppCoordinator {
         } else {
             listed.profile_id.clone()
         };
-        if let Err(problem) = self.dispatch_action(Action::OpenWindow {
-            kind,
-            profile: Some(profile),
-            url: Some(url),
-            frame: None,
-        }) {
+        let action = match listed.container_id.clone() {
+            Some(container) if kind == WindowKind::Main => Action::OpenInContainer {
+                profile,
+                container: Some(container),
+                window: None,
+                url: Some(url),
+                new_window: true,
+            },
+            _ => Action::OpenWindow {
+                kind,
+                profile: Some(profile),
+                url: Some(url),
+                frame: None,
+            },
+        };
+        if let Err(problem) = self.dispatch_action(action) {
             log::debug!("a link didn't open in a new window: {problem}");
         }
     }

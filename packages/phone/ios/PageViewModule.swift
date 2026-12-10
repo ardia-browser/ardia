@@ -478,9 +478,9 @@ public final class PageViewModule: Module {
         view.isPrivate = isPrivate == true
       }
 
-      Prop("parked") { (view: PageView, parked: Bool?) in
-        view.parked = parked == true
-      }
+      Prop("parked") { (view: PageView, parked: Bool?) in view.parked = parked == true }
+
+      Prop("primed") { (view: PageView, primed: Bool?) in view.primed = primed == true }
 
       Prop("savedState") { (view: PageView, savedState: String?) in
         view.savedState = savedState
@@ -523,7 +523,7 @@ public final class PageViewModule: Module {
       }
 
       Prop("swipeNavigation") { (view: PageView, mode: String?) in
-        view.swipeNavigation = mode.flatMap(PageGestures.Swipe.init(rawValue:)) ?? .anywhere
+        view.swipeNavigation = mode.flatMap(PageGestures.Swipe.init(rawValue:)) ?? .edges
       }
 
       Prop("closesOnSwipeBack") { (view: PageView, closes: Bool?) in

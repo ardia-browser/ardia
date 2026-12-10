@@ -124,8 +124,29 @@ export const PHONE_WHATS_SENT: { title: string; items: SentItem[] }[] = [
         fields: ["usage_counts", "tabs_opened", "searches", "pins_to_mac", "tabs_sent", "page_processes_gone", "links_given_up", "pages_reloaded_online", "failure_screens_unstuck", "find_opened_system", "find_opened_bar", "find_closed_bar", "spaces_swiped", "tray_hidden_rows_opened", "deck_pictures_late", "deck_pictures_at_press", "deck_opens_while_landing", "bar_taps_unanswered", "tray_back_swiped", "search_tabs_opened", "spaces_picked", "tabs_moved_to_space", "pages_printed", "pages_translated", "pinned_tabs_refound", "site_permissions_revoked", "card_opens_waited", "native_menus_opened", "drawn_menus_opened", "library_opened", "deck_grid_shown", "landscape_shown", "duo_layout_shown", "list_sheets_late", "settings_opened_cold", "list_pages_added", "search_reveals_late", "address_field_scrolled", "deck_bar_swipes", "tabs_swiped_closed", "tabs_swiped_reopened", "tabs_returned_to_app", "page_menu_tapped_away", "new_tab_search_opened", "new_tab_pins_opened", "deck_incognito_switches", "deck_bar_swipes_returned", "tabs_bar_swiped", "tab_swipe_hints_shown", "deck_pulls_hitched", "bottom_bar_collapses"],
       },
       {
+        text: "Once per launch with sharing on: counts of moves into private storage, database schema updates, copies set aside, fresh databases opened after corruption, databases left untouched because a newer Ardia wrote them, and databases that could not be opened. Counts only, without file names or paths. Private browsing and demo sessions are excluded",
+        fields: ["database_open", "location_migrations", "schema_migrations", "quarantines", "recovered", "newer", "unreadable"],
+      },
+      {
+        text: "In the same daily counts, how many system links Ardia declined after receiving them, and how many unsigned Ardia links it received. Counts only, without addresses or search text. Private browsing and demo sessions are excluded",
+        fields: ["system_links_rejected", "system_links_untrusted"],
+      },
+      {
+        text: "In the same daily counts: how often Undo restored tabs after Close All, and how often Undo moved a tab back to its previous space. Counts only, never which tabs or spaces, and never while browsing privately",
+        fields: ["close_all_undone", "move_to_space_undone"],
+      },
+      {
+        text: "In the same daily counts, how often a touch finished the zoom early after you opened a tab from the tab switcher. A count only, without the tab, page or touch location. Private browsing is excluded",
+        fields: ["deck_opens_finished_by_touch"],
+      },
+      {
         text: "In the same daily counts, how often you connected Google Drive sync, how often Ardia lost access, and how many records exceeded the sync size limit",
         fields: ["sync_drive_connected", "sync_drive_access_lost", "sync_drive_oversized_records"],
+      },
+      {
+        text: "In the same daily counts on Android: how often an accessibility action invoked a touch-and-hold menu on a gesture control. A count only, never which control, its label or the page, and never while browsing privately",
+        fields: ["accessibility_longpress_actions"],
+        os: "android",
       },
       {
         text: "With the same daily counts: whether pages in Ardia are set up to use passkeys on this phone, which on Android means its Android System WebView lets Ardia hand a page’s passkey request on. It doesn’t say whether your password manager accepts it. Yes or no only, never which site or which passkey",
@@ -190,6 +211,10 @@ export const PHONE_WHATS_SENT: { title: string; items: SentItem[] }[] = [
         fields: ["history_rereads"],
       },
       {
+        text: "In the same daily counts: how often the History list could not load results. A count only, never what you visited or searched for, and never while browsing privately",
+        fields: ["history_load_failures"],
+      },
+      {
         text: "In the same daily counts, on Android with Material You: how often the tab switcher offered its Archive suggestion again when you came back from your Incognito tabs. Counts only",
         fields: ["archive_card_reoffers"],
       },
@@ -246,6 +271,10 @@ export const PHONE_WHATS_SENT: { title: string; items: SentItem[] }[] = [
         fields: ["page_swipes_overlapped"],
       },
       {
+        text: "In the same daily counts, on Android: how often a sideways drag on a page was left to the system because it started in a system back gesture strip, never while browsing privately. Counts only, never which page, where you touched or which direction you swiped",
+        fields: ["page_swipes_system_back_yielded"],
+      },
+      {
         text: "In the same daily counts, on Android: how often a system screenshot’s Capture more scrolled a page for a longer picture, and whether that ended with every part drawn, was cut short, or couldn’t draw the page, never while browsing privately. Counts only, never which page or what it showed",
         fields: ["scroll_capture_started", "scroll_capture_ended_complete", "scroll_capture_ended_cancelled", "scroll_capture_failed"],
       },
@@ -278,6 +307,10 @@ export const PHONE_WHATS_SENT: { title: string; items: SentItem[] }[] = [
         text: "In the same daily counts, on Android: how often a web video went into Picture in Picture, how often it floated by itself as you left Ardia or Android didn’t float it, and how often expanding its window brought you back to its tab. Counts only, never which video or page, and never while browsing privately",
         fields: ["web_videos_floated", "auto_pip_started", "auto_pip_refused", "pip_returned_to_tab"],
         os: "android",
+      },
+      {
+        text: "In the same daily counts: how often full-screen video gestures became available, how many brightness, volume, seek or double-tap skip gestures you completed, and how often you used Ardia’s full-screen video controls. Counts only, never which video or page, playback positions, brightness or volume levels, and never while browsing privately",
+        fields: ["video_assistant_opened", "video_assistant_gestures", "video_assistant_controls"],
       },
       {
         text: "In the same daily counts: how often the mini player appeared for a tab playing off screen (once each time something starts playing), and how often you tapped it to go back to the tab, closed it or used its buttons. Counts only, never which video, song or page, and never while browsing privately",

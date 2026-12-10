@@ -189,6 +189,26 @@ fn dir_identity_match(a: &std::path::Path, b: &std::path::Path) -> Option<bool> 
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ContainerWork {
+    Clear,
+    Delete,
+}
+
+pub(crate) fn folder_known_missing(engine: &dyn ardia_engine::BrowserEngine, folder: &str) -> bool {
+    engine
+        .default_profile()
+        .ok()
+        .and_then(|id| engine.profile_info(id).ok())
+        .and_then(|info| {
+            std::path::Path::new(&info.path)
+                .parent()
+                .filter(|dir| dir.is_absolute())
+                .map(|dir| dir.join(folder))
+        })
+        .is_some_and(|path| matches!(path.try_exists(), Ok(false)))
+}
+
 pub(crate) fn same_folder(
     a: &str,
     b: &str,
@@ -578,6 +598,130 @@ impl AppCoordinator {
             });
         }
         self.mark_dirty();
+    }
+
+    pub(crate) fn container_data(
+        &self,
+        state: &BrowserState,
+        profile: &ProfileId,
+        container: &ardia_state::ContainerId,
+    ) -> crate::coordinator::ContainerData {
+        crate::coordinator::ContainerData {
+            folder: crate::reconcile::canonical_profile_folder(state, profile),
+            engine_profile: self.engine_profile(profile),
+            container: container.clone(),
+            tabs: state
+                .tabs
+                .values()
+                .filter(|tab| {
+                    tab.profile_id == *profile && tab.container_id.as_ref() == Some(container)
+                })
+                .map(|tab| tab.id.clone())
+                .collect(),
+        }
+    }
+
+    pub(crate) fn delete_container_data(&self, container: crate::coordinator::ContainerData) {
+        let crate::coordinator::ContainerData {
+            container,
+            folder,
+            engine_profile,
+            tabs,
+        } = container;
+        if let (Some(engine), true) = (self.engine(), !tabs.is_empty()) {
+            for tab in tabs {
+                if let Some(engine_tab) = self.engine_tab(&tab) {
+                    self.retire_engine_tab(&tab, engine_tab, &engine);
+                }
+            }
+        }
+        drop(self.container_work(ContainerWork::Delete, folder, engine_profile, container));
+    }
+
+    pub(crate) fn container_work(
+        &self,
+        work: ContainerWork,
+        folder: String,
+        engine_profile: Option<EngineProfileId>,
+        container: ardia_state::ContainerId,
+    ) -> futures::channel::oneshot::Receiver<bool> {
+        let (answer, reply) = futures::channel::oneshot::channel();
+        let Some(engine) = self.engine() else {
+            let _ = answer.send(false);
+            return reply;
+        };
+        if engine_profile.is_none() && folder_known_missing(engine.as_ref(), &folder) {
+            let _ = answer.send(true);
+            return reply;
+        }
+        let me = self.weak();
+        self.spawn(async move {
+            let cleanup_only = engine_profile.is_none();
+            let loaded = match engine_profile {
+                Some(profile) => Ok(profile),
+                None => engine.load_profile(&folder).await,
+            };
+            let engine_profile = match loaded {
+                Ok(engine_profile) => engine_profile,
+                Err(problem) => {
+                    log::warn!("a container's profile couldn't be opened: {problem}");
+                    let _ = answer.send(false);
+                    return;
+                }
+            };
+            let done = match work {
+                ContainerWork::Clear => {
+                    engine
+                        .clear_container(
+                            engine_profile,
+                            container.as_str(),
+                            &[
+                                ardia_engine::BrowsingDataKind::SiteData,
+                                ardia_engine::BrowsingDataKind::Cache,
+                            ],
+                            None,
+                            None,
+                        )
+                        .await
+                }
+                ContainerWork::Delete => {
+                    engine
+                        .delete_container(engine_profile, container.as_str())
+                        .await
+                }
+            };
+            if let Err(problem) = &done {
+                log::warn!("container {work:?} failed: {problem}");
+            }
+            if cleanup_only && let Some(me) = me.upgrade() {
+                me.leave_to_idle_sweep(folder, engine_profile);
+            }
+            let _ = answer.send(done.is_ok());
+        });
+        reply
+    }
+
+    pub(crate) fn leave_to_idle_sweep(&self, folder: String, engine_profile: EngineProfileId) {
+        if !unloadable(&folder) {
+            return;
+        }
+        let orphaned = {
+            let mut bridge = self.bridge.lock();
+            if bridge.profiles.iter().any(|(_, id)| id == engine_profile) {
+                false
+            } else {
+                bridge
+                    .lifecycle
+                    .profiles
+                    .orphaned
+                    .insert(folder.clone(), engine_profile);
+                bridge.lifecycle.profiles.had_pages.insert(folder);
+                true
+            }
+        };
+        if orphaned {
+            self.wake_lifecycle();
+        }
     }
 
     pub(crate) fn delete_engine_profile(&self, engine_profile: EngineProfileId) {

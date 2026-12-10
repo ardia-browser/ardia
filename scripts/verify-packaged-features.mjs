@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import net from "node:net";
 import { homedir, tmpdir } from "node:os";
@@ -26,7 +26,9 @@ features.md and a screenshot of any page check that failed to --out:
 A check named in KNOWN_GAPS for the platform (an open issue) that fails while the probe got an answer is reported
 as XFAIL and doesn't fail the run; a probe that got no answer (a closed socket, a timeout, no DevTools) is a FAIL
 even then. A known gap that passes is XPASS and fails the run until it leaves KNOWN_GAPS, so a fix can't go
-unnoticed. Every probe shares one deadline (--timeout-seconds) and retries transient DevTools errors within it.
+unnoticed. Every probe shares one deadline (--timeout-seconds) and retries transient DevTools and control errors
+within it; a control error that can't change (unknown_method, bad_request, refused, a closed connection) ends the
+probe at once.
 
 Launch mode starts a hidden scratch instance of --app (ARDIA_BACKGROUND=1, a scratch ARDIA_DATA_DIR, and on Linux a
 scratch HOME and XDG folders so no launcher can open the real profile; the debugging port is ARDIA_REMOTE_DEBUGGING_PORT
@@ -46,6 +48,10 @@ Options:
                          Windows a free control pipe slot from DIR/ardia.pipes)
   --attach-socket PATH   attach to a running instance's control socket (macOS and Linux)
   --cdp-port N           the running instance's remote debugging port (with --attach-*)
+  --check-client         macOS, attached to a scratch instance: build a client that can only reach that instance's
+                         socket and only ask hello, status, features.status and extensions.list, record the approval a
+                         person would give it in the instance's data folder and make every control call through it,
+                         so a build signed for distribution, which never remembers node, lets the check in
   --expect-updates E     auto (default), configured or off: whether this build should carry update config.
                          auto expects it on macOS and Linux, and on Windows only for an installed copy
                          (unins000.exe beside Ardia.exe)
@@ -69,11 +75,7 @@ export const CHECKS = [
 export const KNOWN_GAPS = {
   macos: {},
   windows: {},
-  linux: {
-    "adblock.settings": { issue: "#7376", symptom: "blocker-unavailable" },
-    "adblock.blocks": { issue: "#7376", symptom: "ubo-missing" },
-    "extensions.listed": { issue: "#7376", symptom: "ubo-missing" },
-  },
+  linux: {},
 };
 
 export const FORBIDDEN_COPY = ["iCloud Drive", "this Mac", "Open iCloud Settings"];
@@ -102,6 +104,7 @@ export function parseArgs(argv) {
     attachData: null,
     attachSocket: null,
     cdpPort: null,
+    checkClient: false,
     expectUpdates: "auto",
     expectedVersion: "",
     only: null,
@@ -125,6 +128,7 @@ export function parseArgs(argv) {
     else if (flag === "--attach-data") options.attachData = resolve(value());
     else if (flag === "--attach-socket") options.attachSocket = resolve(value());
     else if (flag === "--cdp-port") options.cdpPort = port(value());
+    else if (flag === "--check-client") options.checkClient = true;
     else if (flag === "--expect-updates") options.expectUpdates = value();
     else if (flag === "--expected-version") options.expectedVersion = value();
     else if (flag === "--only") options.only = value().split(",").map((id) => id.trim()).filter(Boolean);
@@ -146,6 +150,7 @@ export function parseArgs(argv) {
   const attached = Boolean(options.attachData || options.attachSocket);
   if (attached && !options.cdpPort) throw new Error("--cdp-port is required with --attach-data or --attach-socket");
   if (!attached && !options.app) throw new Error("--app is required unless attaching");
+  if (options.checkClient && (!attached || options.platform !== "macos")) throw new Error("--check-client needs --attach-data or --attach-socket on macOS");
   const ids = CHECKS.map((check) => check.id);
   for (const id of [...(options.only ?? []), ...options.known]) {
     if (!ids.includes(id)) throw new Error(`no check ${id} (${ids.join(", ")})`);
@@ -300,8 +305,14 @@ export function fixturePage() {
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
-export async function pollUntil(read, { timeoutMs, everyMs = 250, settled = (value) => Boolean(value) }) {
-  const deadline = Date.now() + timeoutMs;
+const PERMANENT_CONTROL_ERRORS = new Set(["unknown_method", "bad_request", "refused", "closed"]);
+
+export const permanentControlError = (error) => PERMANENT_CONTROL_ERRORS.has(error?.code);
+
+const codedError = (message, code) => Object.assign(new Error(message), { code });
+
+export async function pollUntil(read, { timeoutMs, everyMs = 250, settled = (value) => Boolean(value), fatal = () => false, now = Date.now, wait = sleep }) {
+  const deadline = now() + timeoutMs;
   let last;
   let error;
   for (;;) {
@@ -311,10 +322,11 @@ export async function pollUntil(read, { timeoutMs, everyMs = 250, settled = (val
       if (settled(last)) return { value: last, settled: true };
     } catch (problem) {
       last = undefined;
-      error = problem;
+      if (fatal(problem)) return { value: last, settled: false, error: problem };
+      if (!(error && problem?.code === "timeout")) error = problem;
     }
-    if (Date.now() + everyMs > deadline) return { value: last, settled: false, error };
-    await sleep(everyMs);
+    if (now() + everyMs > deadline) return { value: last, settled: false, error };
+    await wait(everyMs);
   }
 }
 
@@ -347,6 +359,7 @@ export function connectControl(path, { connectTimeoutMs = 10_000 } = {}) {
     }, connectTimeoutMs);
     let buffer = "";
     let nextId = 1;
+    let closed = false;
     const pending = new Map();
     socket.setEncoding("utf8");
     socket.on("data", (chunk) => {
@@ -369,6 +382,7 @@ export function connectControl(path, { connectTimeoutMs = 10_000 } = {}) {
       }
     });
     socket.on("close", () => {
+      closed = true;
       for (const waiter of pending.values()) waiter({ error: { code: "closed", message: "the control connection closed" } });
       pending.clear();
     });
@@ -379,22 +393,29 @@ export function connectControl(path, { connectTimeoutMs = 10_000 } = {}) {
     socket.once("connect", () => {
       clearTimeout(timer);
       const call = (method, params = {}, timeoutMs = 20_000) => {
+        if (closed) return Promise.reject(codedError(`${method}: closed - the control connection closed`, "closed"));
         const id = nextId;
         nextId += 1;
         return new Promise((done, fail) => {
           const expiry = setTimeout(() => {
             pending.delete(id);
-            fail(new Error(`${method} got no answer within ${timeoutMs / 1000} s`));
+            fail(codedError(`${method} got no answer within ${timeoutMs / 1000} s`, "timeout"));
           }, timeoutMs);
           pending.set(id, (reply) => {
             clearTimeout(expiry);
-            if (reply.error) fail(new Error(`${method}: ${reply.error.code} - ${reply.error.message}`));
+            if (reply.error) fail(codedError(`${method}: ${reply.error.code} - ${reply.error.message}`, reply.error.code));
             else done(reply.result);
           });
           socket.write(`${JSON.stringify({ id, method, params })}\n`);
         });
       };
-      resolveClient({ call, close: () => socket.destroy() });
+      resolveClient({
+        call,
+        close: () => {
+          closed = true;
+          socket.destroy();
+        },
+      });
     });
   });
 }
@@ -634,7 +655,7 @@ async function checkExtensionsListed({ control, cdpPort, deadline }) {
     const list = await control.call("extensions.list", {}, left(deadline, 30_000));
     const targets = await cdpTargets(cdpPort, deadline).catch(() => null);
     return { list, targets };
-  }, { timeoutMs: left(deadline), everyMs: 1000, settled: (value) => value.targets !== null && judgeExtensionsList(value.list, value.targets).ok });
+  }, { timeoutMs: left(deadline), everyMs: 1000, settled: (value) => value.targets !== null && judgeExtensionsList(value.list, value.targets).ok, fatal: permanentControlError });
   if (!seen.value) return unanswered(`extensions.list didn't answer: ${seen.error?.message ?? "no reply"}`);
   if (seen.value.targets === null) return unanswered(`DevTools' target list didn't answer with a list, so the extensions on the instance couldn't be confirmed (${judgeExtensionsList(seen.value.list, []).detail})`);
   return judgeExtensionsList(seen.value.list, seen.value.targets);
@@ -660,7 +681,7 @@ export async function runFeatureChecks({ control, cdpPort, platform, out, app = 
   try {
     const statusIds = ["adblock.settings", "updates.configured", "copy.platform"];
     const status = statusIds.some(wanted)
-      ? pollUntil(() => control.call("features.status", {}, left(deadline, 20_000)), { timeoutMs: left(deadline), everyMs: 500, settled: statusSettled }).then((settings) => {
+      ? pollUntil(() => control.call("features.status", {}, left(deadline, 20_000)), { timeoutMs: left(deadline), everyMs: 500, settled: statusSettled, fatal: permanentControlError }).then((settings) => {
         if (settings.value) writeFileSync(join(out, "features-status.json"), `${JSON.stringify(settings.value, null, 2)}\n`);
         return settings;
       })
@@ -703,6 +724,124 @@ export async function runFeatureChecks({ control, cdpPort, platform, out, app = 
   writeFileSync(join(out, "features.json"), `${JSON.stringify(report, null, 2)}\n`);
   writeFileSync(join(out, "features.md"), markdown(report));
   return report;
+}
+
+export const APPROVALS_NAME = "ArdiaControlApprovals.json";
+
+export function controlApprovalKey({ identifier, team, cdhash, path, teamAnchored, appleAnchored }) {
+  if (team && teamAnchored) return identifier ? `team:${team}:${identifier}` : null;
+  if (appleAnchored) return identifier ? `apple:${identifier}` : null;
+  return cdhash && path ? `code:${cdhash.toLowerCase()}:${path}` : null;
+}
+
+export function inspectExecutable(path, run = spawnSync) {
+  const details = run("codesign", ["-dvvv", path], { encoding: "utf8" });
+  const text = `${details.stdout ?? ""}${details.stderr ?? ""}`;
+  const field = (name) => text.match(new RegExp(`^${name}=(.+)$`, "m"))?.[1].trim() ?? null;
+  const teamField = field("TeamIdentifier");
+  const team = teamField && teamField !== "not set" ? teamField : null;
+  const satisfies = (requirement) => run("codesign", ["--verify", `-R=${requirement}`, path], { encoding: "utf8" }).status === 0;
+  return {
+    identifier: field("Identifier"),
+    team,
+    cdhash: field("CDHash"),
+    path,
+    teamAnchored: Boolean(team) && satisfies(`anchor apple generic and certificate leaf[subject.OU] = "${team}"`),
+    appleAnchored: satisfies("anchor apple"),
+  };
+}
+
+export function seedControlApproval(dataDir, executable, { inspect = inspectExecutable, now = Date.now } = {}) {
+  const peer = inspect(executable);
+  const key = controlApprovalKey(peer);
+  if (!key) throw new Error(`can't name ${executable} the way Ardia's control socket does, so it can't be approved`);
+  const approval = { key, name: basename(executable), signedBy: peer.team ?? (peer.appleAnchored ? "Apple" : "not signed by a developer"), path: executable, added: now() / 1000 };
+  const file = join(dataDir, APPROVALS_NAME);
+  writeFileSync(file, `${JSON.stringify([approval])}\n`, { mode: 0o600 });
+  chmodSync(file, 0o600);
+  return approval;
+}
+
+export const CHECK_CLIENT_SOURCE = fileURLToPath(new URL("./verify-packaged-features-client.c", import.meta.url));
+export const CHECK_CLIENT_NAME = "ardia-feature-check";
+export const CHECK_CLIENT_METHODS = ["hello", "status", "features.status", "extensions.list"];
+
+export function buildCheckClient(socketPath, dir, run = spawnSync) {
+  if (!/^[\x20-\x7e]+$/.test(socketPath)) throw new Error(`the check client can't be built for the socket ${JSON.stringify(socketPath)}`);
+  const client = join(dir, CHECK_CLIENT_NAME);
+  const steps = [
+    ["cc", ["-O2", "-Wall", "-Werror", `-DCONTROL_SOCKET=${JSON.stringify(socketPath)}`, `-DCONTROL_PROTOCOL=${CONTROL_PROTOCOL}`, "-o", client, CHECK_CLIENT_SOURCE]],
+    ["codesign", ["--force", "--sign", "-", client]],
+  ];
+  for (const [command, args] of steps) {
+    const done = run(command, args, { encoding: "utf8" });
+    if (done.status !== 0) throw new Error(`${command} couldn't make the check client: ${`${done.stderr ?? ""}${done.error?.message ?? ""}`.trim() || `status ${done.status}`}`);
+  }
+  return client;
+}
+
+export function clientControl(client, { start = (method) => spawn(client, [method], { stdio: ["ignore", "pipe", "ignore"] }) } = {}) {
+  let closed = false;
+  const running = new Set();
+  const call = (method, params = {}, timeoutMs = 20_000) => {
+    if (closed) return Promise.reject(codedError(`${method}: closed - the control connection closed`, "closed"));
+    const fixed = method === "hello" ? { protocol: CONTROL_PROTOCOL } : {};
+    if (!CHECK_CLIENT_METHODS.includes(method) || JSON.stringify(params) !== JSON.stringify(fixed)) {
+      return Promise.reject(codedError(`${method}: bad_request - the check client asks only ${CHECK_CLIENT_METHODS.join(", ")}, with their fixed params`, "bad_request"));
+    }
+    const wanted = method === "hello" ? 1 : 2;
+    return new Promise((done, fail) => {
+      const child = start(method);
+      running.add(child);
+      let settled = false;
+      let buffer = "";
+      const finish = (outcome) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(expiry);
+        running.delete(child);
+        child.kill();
+        outcome();
+      };
+      const expiry = setTimeout(() => finish(() => fail(codedError(`${method} got no answer within ${timeoutMs / 1000} s`, "timeout"))), timeoutMs);
+      child.stdout.setEncoding("utf8");
+      child.stdout.on("data", (chunk) => {
+        buffer += chunk;
+        let at;
+        while ((at = buffer.indexOf("\n")) >= 0) {
+          const line = buffer.slice(0, at).trim();
+          buffer = buffer.slice(at + 1);
+          let reply;
+          try {
+            reply = JSON.parse(line);
+          } catch {
+            continue;
+          }
+          const failing = reply?.id === 1 && reply.error ? reply : null;
+          const answer = failing ?? (reply?.id === wanted ? reply : null);
+          if (!answer) continue;
+          if (answer.error) finish(() => fail(codedError(`${method}: ${answer.error.code} - ${answer.error.message}`, answer.error.code)));
+          else finish(() => done(answer.result));
+          return;
+        }
+      });
+      child.once("error", (error) => finish(() => fail(codedError(`${method}: the check client didn't run (${error.message})`, "closed"))));
+      child.once("close", (code) => finish(() => fail(codedError(`${method}: closed - the control connection closed${code ? ` (check client exit ${code})` : ""}`, "closed"))));
+    });
+  };
+  return {
+    call,
+    close: () => {
+      closed = true;
+      for (const child of running) child.kill();
+      running.clear();
+    },
+  };
+}
+
+export async function waitForSocket(path, { timeoutMs = 90_000, exists = existsSync, wait = sleep, now = Date.now } = {}) {
+  const found = await pollUntil(() => exists(path), { timeoutMs, wait, now });
+  if (!found.settled) throw new Error(`no control socket at ${path} within ${timeoutMs / 1000} s`);
 }
 
 export function seedSession(dataDir) {
@@ -888,15 +1027,15 @@ async function launchScratch(options, scratch) {
     if (exited) throw new Error(`${launcher} exited before opening its control endpoint (${exited.error?.message ?? `code ${exited.code}, signal ${exited.signal}`})`);
     const found = controlEndpoints({ platform: options.platform, attachData: dataDir });
     return options.platform === "windows" ? (found.length ? found : null) : (existsSync(found[0]) ? found : null);
-  }, { timeoutMs: 90_000, everyMs: 250 });
+  }, { timeoutMs: 90_000, everyMs: 250, fatal: () => Boolean(exited) });
   if (!endpoints.settled) throw new Error(endpoints.error?.message ?? `${launcher} opened no control endpoint within 90 s`);
   return endpoints.value;
 }
 
 async function waitStarted(control) {
   await control.call("hello", { protocol: CONTROL_PROTOCOL });
-  const started = await pollUntil(() => control.call("status", {}), { timeoutMs: 60_000, everyMs: 250, settled: (status) => status?.started && status.windows >= 1 });
-  if (!started.settled) throw new Error(`Ardia never reported a started window: ${JSON.stringify(started.value)}`);
+  const started = await pollUntil(() => control.call("status", {}), { timeoutMs: 60_000, everyMs: 250, settled: (status) => status?.started && status.windows >= 1, fatal: permanentControlError });
+  if (!started.settled) throw new Error(`Ardia never reported a started window: ${started.error?.message ?? JSON.stringify(started.value)}`);
 }
 
 export async function main(argv = process.argv.slice(2)) {
@@ -915,18 +1054,26 @@ export async function main(argv = process.argv.slice(2)) {
   const attached = Boolean(options.attachData || options.attachSocket);
   let scratch = null;
   let control = null;
+  let clientDir = null;
+  let client = null;
   let code = 1;
   try {
     let endpoints;
     let cdpPort = options.cdpPort;
     if (attached) {
       endpoints = controlEndpoints(options);
+      if (options.checkClient) {
+        clientDir = realpathSync(mkdtempSync(join(tmpdir(), "ardia-check-client-")));
+        client = buildCheckClient(endpoints[0], clientDir);
+        seedControlApproval(options.attachData ?? dirname(options.attachSocket), client);
+      }
+      if (options.attachSocket) await waitForSocket(options.attachSocket);
     } else {
       cdpPort = await freePort();
       scratch = { dataDir: mkdtempSync(join(tmpdir(), "ardia-features-")), marker: randomUUID(), cdpPort };
       endpoints = await launchScratch(options, scratch);
     }
-    control = await connectFirst(endpoints);
+    control = client ? clientControl(client) : await connectFirst(endpoints);
     await waitStarted(control);
     const report = await runFeatureChecks({
       control,
@@ -959,6 +1106,7 @@ export async function main(argv = process.argv.slice(2)) {
       if (scratch.child && scratch.child.exitCode === null && !control) scratch.child.kill();
     }
     control?.close();
+    if (clientDir) rmSync(clientDir, { recursive: true, force: true });
     if (scratch) {
       const child = scratch.child;
       const family = (platform, marker, dataDir) => {

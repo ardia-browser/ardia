@@ -162,10 +162,10 @@ public final class WebSession {
   }
 
   private func endPrivateSession() {
+    sites?.endPrivateBrowsing()
     guard privateStore != nil else { return }
     privateStore = nil
     certificateExceptions.forgetPrivate()
-    sites?.endPrivateBrowsing()
     snapshots.forgetPrivate()
     downloads.forgetPrivate()
   }

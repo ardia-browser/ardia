@@ -30,6 +30,7 @@ public final class LiveServices {
   private let web: WebSession
   private var started = false
   private var widgetWrite: Task<Void, Never>?
+  private var privateBrowsingWatch: Task<Void, Never>?
 
   static weak var current: LiveServices?
 
@@ -101,6 +102,7 @@ public final class LiveServices {
     web.blocker.source = rules
     settings.ruleCount = { [weak rules] id in rules?.ruleCount(for: id) }
     nightShade.watch(web)
+    watchPrivateBrowsingEnd()
     web.downloads.observer = DownloadRecorder(runtime: runtime, forwardingTo: web.downloads.observer)
     settings.hooks = SettingsHooks(
       refreshBlocking: { [weak web] in
@@ -134,6 +136,16 @@ public final class LiveServices {
       }
       await sync.start()
       SyncBackground.schedule()
+    }
+  }
+
+  private func watchPrivateBrowsingEnd() {
+    guard let model else { return }
+    let web = web
+    privateBrowsingWatch = Task {
+      for await hasPrivate in Observations({ model.tabs.tabs.contains(where: \.isPrivate) }) where !hasPrivate {
+        web.sync(with: model.tabs)
+      }
     }
   }
 

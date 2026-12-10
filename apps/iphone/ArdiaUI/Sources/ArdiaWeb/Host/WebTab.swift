@@ -35,6 +35,8 @@ public final class WebTab: NSObject {
   private var isProvisional = false
   private var lastCommittedURL: URL?
   private var restoring: Task<Void, Never>?
+  private var progressGate = ProgressGate()
+  private var progressFlush: Task<Void, Never>?
   private var mediaAnchor: (report: MediaReport, at: Double)?
   private(set) var reportedMedia: MediaReport?
 
@@ -200,6 +202,7 @@ public final class WebTab: NSObject {
     snapshotTask?.cancel()
     refreshTimeout?.cancel()
     restoring?.cancel()
+    progressFlush?.cancel()
     if let webView { teardown(webView) }
   }
 
@@ -312,10 +315,7 @@ public final class WebTab: NSObject {
       })
     }
     watch(\.isLoading) { tab, view in tab.loadingChanged(view.isLoading) }
-    watch(\.estimatedProgress) { tab, view in
-      let progress = PageLoadingMotion.unit(view.estimatedProgress)
-      if tab.state.progress != progress { tab.state.progress = progress }
-    }
+    watch(\.estimatedProgress) { tab, view in tab.progressChanged(view.estimatedProgress) }
     watch(\.url) { tab, view in tab.urlChanged(view.url) }
     watch(\.title) { tab, view in
       let title = PageRequestCopy.clean(view.title ?? "", limit: 300)
@@ -337,6 +337,25 @@ public final class WebTab: NSObject {
     watch(\.fullscreenState) { tab, view in
       let fullscreen = view.fullscreenState != .notInFullscreen
       if tab.state.isFullscreen != fullscreen { tab.state.isFullscreen = fullscreen }
+    }
+  }
+
+  private func progressChanged(_ value: Double) {
+    switch progressGate.offer(value, at: ProcessInfo.processInfo.systemUptime) {
+    case .show(let shown):
+      progressFlush?.cancel()
+      progressFlush = nil
+      if state.progress != shown { state.progress = shown }
+    case .hold(let delay):
+      progressFlush?.cancel()
+      progressFlush = Task { [weak self] in
+        try? await Task.sleep(for: .seconds(delay))
+        guard let self, !Task.isCancelled else { return }
+        self.progressFlush = nil
+        if let shown = self.progressGate.flush(at: ProcessInfo.processInfo.systemUptime), self.state.progress != shown { self.state.progress = shown }
+      }
+    case .skip:
+      break
     }
   }
 

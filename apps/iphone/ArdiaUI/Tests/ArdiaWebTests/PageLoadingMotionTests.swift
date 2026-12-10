@@ -84,3 +84,25 @@ private func creep(_ target: Double) -> Double { PageLoadingMotion.creep(from: t
     #expect(motion.progressed(7, reduced: false) == .advance(to: 1, creep: 1))
   }
 }
+
+@Suite struct ProgressGateTests {
+  @Test func `progress reaches the page in whole percents at most 30 times a second, and the last value is never lost`() {
+    var gate = ProgressGate()
+    #expect(gate.offer(0.1, at: 0) == .show(0.1))
+    #expect(gate.offer(0.1004, at: 0.001) == .skip)
+    let hold = gate.offer(0.123, at: 0.01)
+    #expect(hold == .hold(after: ProgressGate.interval - 0.01))
+    #expect(gate.offer(0.2, at: 0.02) == .skip)
+    #expect(gate.flush(at: 0.034) == 0.2)
+    #expect(gate.flush(at: 0.04) == nil)
+    #expect(gate.offer(0.3, at: 0.1) == .show(0.3))
+  }
+
+  @Test func `a finished load and a new load show at once`() {
+    var gate = ProgressGate()
+    #expect(gate.offer(0.5, at: 0) == .show(0.5))
+    #expect(gate.offer(1, at: 0.001) == .show(1))
+    #expect(gate.offer(0.1, at: 0.002) == .show(0.1))
+    #expect(gate.offer(.nan, at: 0.003) == .show(0))
+  }
+}

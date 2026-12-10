@@ -208,7 +208,7 @@ impl LittleArdiaWindowView {
             menu: None,
             toast_timers: Default::default(),
             toast_hold: Default::default(),
-            toast_stack: crate::popovers::toast::ToastStack::bottom(),
+            toast_stack: crate::popovers::toast::ToastStack::default(),
             _store: store,
             _page_swipes: page_swipes,
             full_screen_counts: Default::default(),
@@ -1463,10 +1463,9 @@ impl LittleArdiaWindowView {
                 crate::window::layout::Rect::new(card.x, card.y, card.w, card.h),
             )
         });
-        let toast_layer = crate::popovers::toast::toasts_bottom(
+        let toast_layer = crate::popovers::toast::toasts(
             &chrome,
             crate::window::layout::Rect::new(card.x, card.y, card.w, card.h),
-            height,
             &self.toast_stack,
         );
         let history_menu = self.history_menu.render_history_under(

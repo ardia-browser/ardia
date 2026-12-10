@@ -186,8 +186,8 @@ fn copy_url_in_little_ardia_shows_a_toast_that_expires(cx: &mut TestAppContext) 
     let bounds = visual.debug_bounds("toasts").expect("toasts layer");
     let viewport = visual.update(|window, _| window.viewport_size());
     assert!(
-        f32::from(bounds.top()) > f32::from(viewport.height) * 0.5,
-        "toasts should anchor at the bottom of the card, got top={:?} in height={:?}",
+        f32::from(bounds.top()) < f32::from(viewport.height) * 0.5,
+        "toasts should sit at the top of the card as in the main window, got top={:?} in height={:?}",
         bounds.top(),
         viewport.height
     );
@@ -683,7 +683,7 @@ fn clicking_calc_and_command_rows_in_little_ardias_dropdown_uses_panel_outcomes(
 }
 
 #[gpui::test]
-fn little_ardia_toast_reflow_slides_upper_toast_down_on_stepped_clock(cx: &mut TestAppContext) {
+fn little_ardia_toast_reflow_slides_lower_toast_up_on_stepped_clock(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
     crate::sidebar::motion_clock::advance(std::time::Duration::from_secs(2));
     let host = MockUiHost::fresh();
@@ -698,13 +698,13 @@ fn little_ardia_toast_reflow_slides_upper_toast_down_on_stepped_clock(cx: &mut T
         None,
         now_ms,
     );
+    let first_id = first.id;
     let second = crate::popovers::toast::toast(
         "Second toast",
         ardia_state::windows::ToastKind::Info,
         None,
         now_ms,
     );
-    let second_id = second.id;
     host.dispatch(Action::PushToast {
         window: window.clone(),
         toast: first,
@@ -732,7 +732,7 @@ fn little_ardia_toast_reflow_slides_upper_toast_down_on_stepped_clock(cx: &mut T
     );
     host.dispatch(Action::DismissToast {
         window,
-        id: second_id,
+        id: first_id,
     });
     visual.update(|window, _| window.refresh());
     visual.run_until_parked();
@@ -742,8 +742,8 @@ fn little_ardia_toast_reflow_slides_upper_toast_down_on_stepped_clock(cx: &mut T
         .origin
         .y;
     assert!(
-        (start_y - upper_before).abs() < gpui::px(0.5),
-        "surviving upper toast should start at its old position ({upper_before:?}), not jump to {start_y:?}"
+        (start_y - lower_before).abs() < gpui::px(0.5),
+        "surviving lower toast should start at its old position ({lower_before:?}), not jump to {start_y:?}"
     );
     crate::sidebar::motion_clock::advance(std::time::Duration::from_millis(100));
     visual.update(|window, _| window.refresh());
@@ -755,7 +755,7 @@ fn little_ardia_toast_reflow_slides_upper_toast_down_on_stepped_clock(cx: &mut T
         .y;
     assert!(
         mid_y > upper_before && mid_y < lower_before,
-        "surviving upper toast should slide down toward bottom ({upper_before:?} < {mid_y:?} < {lower_before:?})"
+        "surviving lower toast should slide up toward the top ({upper_before:?} < {mid_y:?} < {lower_before:?})"
     );
     crate::sidebar::motion_clock::advance(std::time::Duration::from_millis(250));
     visual.update(|window, _| window.refresh());
@@ -766,8 +766,8 @@ fn little_ardia_toast_reflow_slides_upper_toast_down_on_stepped_clock(cx: &mut T
         .origin
         .y;
     assert!(
-        (settled_y - lower_before).abs() < gpui::px(0.5),
-        "surviving upper toast should settle at bottom slot ({lower_before:?}), got {settled_y:?}"
+        (settled_y - upper_before).abs() < gpui::px(0.5),
+        "surviving lower toast should settle at the top slot ({upper_before:?}), got {settled_y:?}"
     );
 }
 

@@ -1065,16 +1065,8 @@ impl Shift {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum StackAnchor {
-    #[default]
-    Top,
-    Bottom,
-}
-
 #[derive(Debug, Default)]
 pub struct ToastStack {
-    anchor: StackAnchor,
     shown: Vec<u64>,
     shifts: HashMap<u64, Shift>,
     clocks: HashMap<u64, MotionClock>,
@@ -1107,13 +1099,6 @@ struct MotionClock {
 pub const MAX_FRAME_STEP_MS: i64 = 34;
 
 impl ToastStack {
-    pub fn bottom() -> Self {
-        Self {
-            anchor: StackAnchor::Bottom,
-            ..Self::default()
-        }
-    }
-
     pub fn note_painted(&mut self, shown: &[&Toast], now_ms: i64, still: bool) -> Vec<u64> {
         self.frame_ms = now_ms;
         self.clocks.retain(|id, clock| {
@@ -1302,30 +1287,14 @@ impl ToastStack {
     ) -> bool {
         if ids != self.shown.as_slice() {
             let mut lifts = Vec::new();
-            match self.anchor {
-                StackAnchor::Top => {
-                    let mut lift = 0.0;
-                    for id in &self.shown {
-                        if ids.contains(id) {
-                            if lift > 0.0 {
-                                lifts.push((*id, lift));
-                            }
-                        } else {
-                            lift += height(*id).map_or(0.0, |h| h + toast_layout::STACK_GAP);
-                        }
+            let mut lift = 0.0;
+            for id in &self.shown {
+                if ids.contains(id) {
+                    if lift > 0.0 {
+                        lifts.push((*id, lift));
                     }
-                }
-                StackAnchor::Bottom => {
-                    let mut drop = 0.0;
-                    for id in self.shown.iter().rev() {
-                        if ids.contains(id) {
-                            if drop > 0.0 {
-                                lifts.push((*id, -drop));
-                            }
-                        } else {
-                            drop += height(*id).map_or(0.0, |h| h + toast_layout::STACK_GAP);
-                        }
-                    }
+                } else {
+                    lift += height(*id).map_or(0.0, |h| h + toast_layout::STACK_GAP);
                 }
             }
             if !still {
@@ -1333,18 +1302,16 @@ impl ToastStack {
                     let from = self.offset(id, now) + delta;
                     self.shifts.insert(id, Shift { from, at: now });
                 }
-                if self.anchor == StackAnchor::Top {
-                    let sliding = ids
-                        .iter()
-                        .rev()
-                        .find(|id| self.shown.contains(id))
-                        .and_then(|id| self.shifts.get(id))
-                        .filter(|shift| shift.running(now))
-                        .copied();
-                    if let Some(shift) = sliding {
-                        for id in ids.iter().filter(|id| !self.shown.contains(id)) {
-                            self.shifts.insert(*id, shift);
-                        }
+                let sliding = ids
+                    .iter()
+                    .rev()
+                    .find(|id| self.shown.contains(id))
+                    .and_then(|id| self.shifts.get(id))
+                    .filter(|shift| shift.running(now))
+                    .copied();
+                if let Some(shift) = sliding {
+                    for id in ids.iter().filter(|id| !self.shown.contains(id)) {
+                        self.shifts.insert(*id, shift);
                     }
                 }
             }
@@ -1361,25 +1328,6 @@ impl ToastStack {
 }
 
 pub fn toasts(c: &Chrome, page: Rect, stack: &ToastStack) -> Option<AnyElement> {
-    toasts_anchored(c, page, None, stack)
-}
-
-pub fn toasts_bottom(
-    c: &Chrome,
-    page: Rect,
-    viewport_height: f32,
-    stack: &ToastStack,
-) -> Option<AnyElement> {
-    let bottom_inset = (viewport_height - (page.y + page.h)).max(0.0) + panel::POPOVER_MARGIN;
-    toasts_anchored(c, page, Some(bottom_inset), stack)
-}
-
-fn toasts_anchored(
-    c: &Chrome,
-    page: Rect,
-    bottom_inset: Option<f32>,
-    stack: &ToastStack,
-) -> Option<AnyElement> {
     let shown: Vec<&Toast> = shown_toasts(c.state, c.window).collect();
     if shown.is_empty() {
         return None;
@@ -1395,10 +1343,7 @@ fn toasts_anchored(
             .absolute()
             .left(px(page.x))
             .w(px(page.w))
-            .when_some(bottom_inset, |this, inset| this.bottom(px(inset)))
-            .when(bottom_inset.is_none(), |this| {
-                this.top(px(page.y + panel::POPOVER_MARGIN))
-            })
+            .top(px(page.y + panel::POPOVER_MARGIN))
             .flex()
             .flex_col()
             .items_center()
@@ -1828,50 +1773,6 @@ mod tests {
         stack.sync_with(&[1, 2], true, start, |_| Some(32.0));
         assert!(!stack.sync_with(&[2], true, start, |_| Some(32.0)));
         assert_eq!(stack.offset(2, start), 0.0);
-    }
-
-    #[test]
-    fn a_bottom_anchored_toast_that_leaves_lets_the_ones_above_slide_down() {
-        let start = Instant::now();
-        let mut stack = ToastStack::bottom();
-        let height = |_| Some(32.0);
-        let slot = 32.0 + toast_layout::STACK_GAP;
-        assert!(!stack.sync_with(&[1, 2, 3], false, start, height));
-        assert!(stack.sync_with(&[1, 3], false, start, height));
-        assert_eq!(stack.offset(3, start), 0.0, "the one below stays put");
-        assert_eq!(stack.offset(1, start), -slot, "the one above slides down");
-        let mid = start + STACK_SLIDE / 2;
-        assert!(stack.offset(1, mid) < 0.0 && stack.offset(1, mid) > -slot);
-        let settled = start + STACK_SLIDE;
-        assert!(!stack.sync_with(&[1, 3], false, settled, height));
-        assert_eq!(stack.offset(1, settled), 0.0);
-
-        let mut bottom_removed = ToastStack::bottom();
-        bottom_removed.sync_with(&[1, 2, 3], false, start, height);
-        assert!(bottom_removed.sync_with(&[1, 2], false, start, height));
-        assert_eq!(bottom_removed.offset(1, start), -slot);
-        assert_eq!(bottom_removed.offset(2, start), -slot);
-
-        let mut top_removed = ToastStack::bottom();
-        top_removed.sync_with(&[1, 2, 3], false, start, height);
-        assert!(!top_removed.sync_with(&[2, 3], false, start, height));
-        assert_eq!(top_removed.offset(2, start), 0.0);
-        assert_eq!(top_removed.offset(3, start), 0.0);
-
-        let mut newcomer = ToastStack::bottom();
-        newcomer.sync_with(&[1, 2], false, start, height);
-        assert!(newcomer.sync_with(&[1], false, start, height));
-        assert!(newcomer.sync_with(&[1, 3], false, mid, height));
-        assert_eq!(
-            newcomer.offset(3, mid),
-            0.0,
-            "a newcomer at the bottom stays anchored at the bottom"
-        );
-
-        let mut reduced = ToastStack::bottom();
-        reduced.sync_with(&[1, 2], true, start, height);
-        assert!(!reduced.sync_with(&[1], true, start, height));
-        assert_eq!(reduced.offset(1, start), 0.0);
     }
 
     #[test]

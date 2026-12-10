@@ -16,6 +16,7 @@ import {
   type RefusedSnapshot,
 } from "../../platform/pages";
 import { callNow } from "../../lib/callNow";
+import { keepUnchanged } from "../../lib/keepUnchanged";
 
 export type { FindResult, PageEngineEvent, PageNavigationState, PageProcessOutcome, PageRequest, PageScrollPosition, PageSnapshot, PageState, PageTone, PageViewHandle, RefusedSnapshot };
 export { isRefusedSnapshot };
@@ -45,8 +46,11 @@ export const pageNavigation = (id: string | null) => (id ? usePages.getState().n
 
 export const pageTone = (id: string) => usePages.getState().tones[id] ?? null;
 
-export const storeNavigation = (id: string, navigation: PageState) =>
-  usePages.setState((s) => ({ navigation: { ...s.navigation, [id]: navigation } }));
+export function storeNavigation(id: string, navigation: PageState) {
+  const before = usePages.getState().navigation[id];
+  const kept = before ? keepUnchanged(before, navigation) : navigation;
+  if (kept !== before) usePages.setState((s) => ({ navigation: { ...s.navigation, [id]: kept } }));
+}
 
 export function storeTone(id: string, tone: PageTone) {
   usePages.setState((s) => ({ tones: { ...s.tones, [id]: tone }, lastTones: { ...s.lastTones, [id]: tone } }));

@@ -1,11 +1,11 @@
 import type { CleanedTitle, CleanedUrl } from "@ardia/core/src/cleanUrl.ts";
 import { requireNativeModule } from "expo-modules-core";
 import { normalizeState } from "./normalize";
+import { createPageEvents, type NativePageEvent } from "./pageEvents";
 import type {
   NightShade,
   NightShadeMode,
   PageEngineCapabilities,
-  PageEngineEvent,
   PageMediaCommand,
   PageMediaSettings,
   PageRequestAnswer,
@@ -50,7 +50,7 @@ type PagesNative = {
   remembersSitePermissions?: boolean;
   sitePermissions?(): Promise<SitePermissionGrant[]>;
   revokeSitePermission?(origin: string, permission: SitePermissionKind | null): Promise<boolean>;
-  addListener(eventName: "onPageEngineEvent", listener: (event: PageEngineEvent) => void): Subscription;
+  addListener(eventName: "onPageEngineEvent", listener: (event: NativePageEvent) => void): Subscription;
   capabilities(): PageEngineCapabilities;
   launchOptions(): { pageLab: boolean; syncDemo?: boolean; lab?: boolean; arguments?: Record<string, LaunchArgumentValue> } | null;
   appRelease?(): AppRelease | null;
@@ -126,7 +126,13 @@ type PagesNative = {
 };
 
 let loaded: PagesNative | undefined;
+
 const native = () => (loaded ??= requireNativeModule<PagesNative>("ArdiaPhonePageView"));
+
+const pageEvents = createPageEvents({
+  subscribe: (listener) => native().addListener("onPageEngineEvent", listener),
+  read: (pageId) => native().pageState(pageId),
+});
 
 export const pages = {
   capabilities: (): PageEngineCapabilities => {
@@ -156,8 +162,11 @@ export const pages = {
     return options ? { pageLab: options.pageLab, syncDemo: options.syncDemo ?? false, lab: options.lab ?? false, arguments: options.arguments ?? {} } : null;
   },
   prepareNewPage: () => native().prepareNewPage?.(),
-  open: (pageId: string, setup: PageSetup = {}) => native().openPage(pageId, setup),
-  close: (pageId: string) => native().closePage(pageId),
+  open: (pageId: string, setup: PageSetup = {}) => {
+    pageEvents.forget(pageId);
+    return native().openPage(pageId, setup);
+  },
+  close: (pageId: string) => pageEvents.close(pageId, () => native().closePage(pageId)),
   ids: () => native().pageIds(),
   state: async (pageId: string) => {
     const state = await native().pageState(pageId);
@@ -279,8 +288,5 @@ export const pages = {
   setMediaSettings: async (settings: PageMediaSettings): Promise<void> => {
     await native().setMediaSettings?.(settings);
   },
-  addListener: (listener: (event: PageEngineEvent) => void): Subscription =>
-    native().addListener("onPageEngineEvent", (event) =>
-      listener(event.name === "page.state" ? { ...event, state: normalizeState(event.state, false) } : event),
-    ),
+  addListener: pageEvents.addListener,
 };

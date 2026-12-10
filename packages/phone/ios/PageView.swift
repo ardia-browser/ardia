@@ -39,7 +39,7 @@ final class PageView: ExpoView {
   var primed = false {
     didSet { if oldValue && !primed { MainActor.assumeIsolated { parkedChanged() } } }
   }
-  var swipeNavigation: PageGestures.Swipe = .anywhere
+  var swipeNavigation: PageGestures.Swipe = .edges
   var closesOnSwipeBack = false
   var reopensOnSwipeForward = false
   var pullToRefresh = true
@@ -375,8 +375,8 @@ final class PageView: ExpoView {
     let state = PhonePages.shared.state(page)
     let comparable = state as NSDictionary
     if comparable != sentState {
+      var payload = PagePayloads.changes(since: sentState, in: state)
       sentState = comparable
-      var payload = state
       payload["name"] = "state"
       onPageEvent(payload)
     }

@@ -22,7 +22,6 @@ struct SpacesSheet: View {
         .ignoresSafeArea()
     }
     .presentationDetents([.large])
-    .presentationCornerRadius(38)
     .presentationDragIndicator(.visible)
     .task {
       let next = await store.source.spaces()
@@ -76,9 +75,9 @@ struct SpacesSheet: View {
       switch state.sync {
       case .off:
         ContentUnavailableView {
-          Label("Sync with Your Mac", systemImage: "laptopcomputer.and.iphone")
+          Label("Sync With Your Mac", systemImage: "laptopcomputer.and.iphone")
         } description: {
-          Text("Turn on sync to see your Mac’s spaces, pinned tabs and open tabs here.")
+          Text("See your Mac’s Spaces, pinned tabs and open tabs.")
         } actions: {
           Button("Set Up Sync") { app.send(.present(.settings(page: "sync"))) }
             .buttonStyle(.glassProminent)
@@ -88,7 +87,7 @@ struct SpacesSheet: View {
           .frame(maxHeight: .infinity)
       case .on:
         if state.pages.isEmpty {
-          ContentUnavailableView("No Spaces Yet", systemImage: "square.stack", description: Text("Spaces you make on your Mac show up here."))
+          ContentUnavailableView("No Spaces", systemImage: "square.stack")
         } else {
           TabView(selection: $page) {
             ForEach(state.pages) { space in
@@ -133,9 +132,8 @@ struct SpacePageView: View {
           .font(.title2.weight(.semibold))
           .accessibilityAddTraits(.isHeader)
         if space.isEmpty {
-          Text("Nothing in this space yet.")
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, minHeight: 200)
+          ContentUnavailableView("Empty Space", systemImage: "square.dashed")
+            .frame(minHeight: 200)
         }
         if !space.pinned.isEmpty {
           SpacesSection(title: "Pinned", symbol: "pin") {
@@ -178,14 +176,8 @@ struct SpacePageView: View {
         .padding(.vertical, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
-    .buttonStyle(.plain)
-    .accessibilityHint("Opens the page.")
-    .contextMenu {
-      Button("Copy Link", systemImage: "link") { LibraryPasteboard.copy(link.url, app: app) }
-      if let url = URL(string: link.url) {
-        ShareLink(item: url) { Label("Share", systemImage: "square.and.arrow.up") }
-      }
-    }
+    .buttonStyle(.ardiaRow)
+    .linkMenu(title: link.displayTitle, url: link.url, host: link.host)
   }
 }
 

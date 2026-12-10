@@ -14,28 +14,25 @@ struct HistoryList: View {
       if let visits {
         if visits.isEmpty {
           if query.isEmpty {
-            ContentUnavailableView("No History", systemImage: "clock", description: Text("Pages you visit here and on your Mac show up here."))
+            ContentUnavailableView("No History", systemImage: "clock")
           } else {
-            ContentUnavailableView("No Results", systemImage: "magnifyingglass", description: Text("Check the spelling or try a new search for “\(query)”."))
+            ContentUnavailableView.search(text: query)
           }
         } else {
           List {
             ForEach(store.historySections(visits)) { section in
-              Section {
+              Section(section.title) {
                 ForEach(section.items) { visit in
                   HistoryRow(visit: visit, onOpen: { store.open(visit.url, app: app) }, onDelete: { delete([visit.id]) })
-                    .modifier(LibraryRowStyle())
                 }
                 .onDelete { offsets in delete(offsets.map { section.items[$0].id }) }
-              } header: {
-                LibrarySectionHeader(title: section.title)
               }
             }
           }
           .modifier(LibraryListStyle())
         }
       } else {
-        ProgressView("Loading…")
+        Color.clear
       }
     }
     .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search History")
@@ -61,30 +58,22 @@ struct HistoryRow: View {
   let onOpen: () -> Void
   let onDelete: () -> Void
 
-  @Environment(AppModel.self) private var app
-
   var body: some View {
     let time = visit.visitedAt.formatted(date: .omitted, time: .shortened)
     Button(action: onOpen) {
       LinkRow(title: visit.displayTitle, url: visit.url) {
-        HStack(spacing: 4) {
+        HStack(spacing: Spacing.hairline) {
           Image(systemName: visit.fromThisDevice ? "iphone" : "laptopcomputer")
-            .font(.system(size: 13))
-          Text(visit.host + " · " + time)
+            .imageScale(.small)
+          Text(visit.host.isEmpty ? time : "\(visit.host) · \(time)")
         }
       }
-      .padding(.vertical, 6)
     }
-    .buttonStyle(.plain)
+    .tint(.primary)
     .accessibilityElement(children: .ignore)
-    .accessibilityLabel("\(visit.displayTitle), \(visit.host), \(time), \(visit.fromThisDevice ? "This iPhone" : "Another device")")
-    .accessibilityHint("Opens the page.")
+    .accessibilityLabel(Text("\(visit.displayTitle), \(visit.host), \(time), \(visit.fromThisDevice ? String(localized: "This iPhone") : String(localized: "Another Device"))"))
     .accessibilityAddTraits(.isButton)
-    .contextMenu {
-      Button("Copy Link", systemImage: "link") { LibraryPasteboard.copy(visit.url, app: app) }
-      if let url = URL(string: visit.url) {
-        ShareLink(item: url) { Label("Share", systemImage: "square.and.arrow.up") }
-      }
+    .linkMenu(title: visit.displayTitle, url: visit.url, host: visit.host, open: onOpen) {
       Divider()
       Button("Delete", systemImage: "trash", role: .destructive, action: onDelete)
     }

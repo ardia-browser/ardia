@@ -1,6 +1,7 @@
 #if os(iOS)
 import ArdiaDesign
 import ArdiaShell
+import QuickLook
 import SwiftUI
 
 struct DownloadsList: View {
@@ -9,6 +10,7 @@ struct DownloadsList: View {
   @Environment(LibraryStore.self) private var store
   @State private var items: [DownloadItem]?
   @State private var query = ""
+  @State private var previewing: URL?
 
   var body: some View {
     Group {
@@ -16,31 +18,31 @@ struct DownloadsList: View {
         let filtered = items.filter { query.isEmpty || $0.fileName.localizedStandardContains(query) }
         if filtered.isEmpty {
           if query.isEmpty {
-            ContentUnavailableView("No Downloads", systemImage: "arrow.down.circle", description: Text("Files you download show up here."))
+            ContentUnavailableView("No Downloads", systemImage: "arrow.down.circle")
           } else {
-            ContentUnavailableView("No Results", systemImage: "magnifyingglass", description: Text("Check the spelling or try a new search for “\(query)”."))
+            ContentUnavailableView.search(text: query)
           }
         } else {
           List {
             ForEach(DownloadSection.group(filtered)) { section in
               Section {
                 ForEach(section.items) { item in
-                  DownloadRow(item: item, onCancel: { cancel(item) }, onRetry: { retry(item) }, onDelete: { delete([item.id]) })
-                    .modifier(LibraryRowStyle())
+                  DownloadRow(item: item, onOpen: { previewing = item.fileURL }, onCancel: { cancel(item) }, onRetry: { retry(item) }, onDelete: { delete([item.id]) })
                 }
                 .onDelete { offsets in delete(offsets.map { section.items[$0].id }) }
               } header: {
-                if let title = section.title { LibrarySectionHeader(title: title) }
+                if let title = section.title { Text(title) }
               }
             }
           }
           .modifier(LibraryListStyle())
         }
       } else {
-        ProgressView("Loading…")
+        Color.clear
       }
     }
     .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search Downloads")
+    .quickLookPreview($previewing)
     .task(id: version) { await load() }
   }
 
@@ -75,21 +77,72 @@ struct DownloadsList: View {
 
 struct DownloadRow: View {
   let item: DownloadItem
+  let onOpen: () -> Void
   let onCancel: () -> Void
   let onRetry: () -> Void
   let onDelete: () -> Void
 
+  @ScaledMetric(relativeTo: .title2) private var glyph: CGFloat = 32
+
+  private var finishedFile: URL? { item.state == .finished ? item.fileURL : nil }
+
   var body: some View {
+    Group {
+      if finishedFile != nil {
+        Button(action: onOpen) { content }
+          .tint(.primary)
+          .accessibilityHint("Opens a preview.")
+      } else {
+        content
+      }
+    }
+    .draggableLink(finishedFile)
+    .contextMenu {
+      if let url = finishedFile {
+        Button("Open", systemImage: "eye", action: onOpen)
+        ShareLink(item: url) { Label("Share", systemImage: "square.and.arrow.up") }
+        Divider()
+      }
+      Button("Delete", systemImage: "trash", role: .destructive, action: onDelete)
+    }
+  }
+
+  private var content: some View {
+    HStack(spacing: Spacing.small) {
+      summary
+      switch item.state {
+      case .running, .waiting:
+        Button("Cancel Download", systemImage: "xmark.circle.fill", action: onCancel)
+          .labelStyle(.iconOnly)
+          .font(.title2)
+          .foregroundStyle(.secondary)
+          .frame(minWidth: HitTarget.minimum, minHeight: HitTarget.minimum)
+          .buttonStyle(.borderless)
+      case .failed:
+        Button("Retry Download", systemImage: "arrow.clockwise.circle.fill", action: onRetry)
+          .labelStyle(.iconOnly)
+          .font(.title2)
+          .frame(minWidth: HitTarget.minimum, minHeight: HitTarget.minimum)
+          .buttonStyle(.borderless)
+      case .finished:
+        EmptyView()
+      }
+    }
+    .padding(.vertical, Spacing.hairline)
+  }
+
+  private var summary: some View {
     HStack(spacing: Spacing.small) {
       Image(systemName: DownloadText.symbol(item))
-        .font(.system(size: 22))
+        .font(.title2)
         .foregroundStyle(.secondary)
-        .frame(width: 32)
+        .frame(width: glyph)
         .accessibilityHidden(true)
-      VStack(alignment: .leading, spacing: 4) {
+      VStack(alignment: .leading, spacing: Spacing.hairline) {
         Text(item.fileName)
           .font(.body)
-          .lineLimit(1)
+          .foregroundStyle(.primary)
+          .lineLimit(2)
           .truncationMode(.middle)
         if let progress = DownloadText.progress(item) {
           ProgressView(value: progress)
@@ -99,41 +152,10 @@ struct DownloadRow: View {
           .font(.footnote)
           .foregroundStyle(item.state == .failed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
           .monospacedDigit()
-          .lineLimit(1)
       }
-      Spacer(minLength: 0)
-      switch item.state {
-      case .running, .waiting:
-        Button(action: onCancel) {
-          Image(systemName: "xmark.circle.fill")
-            .font(.system(size: 22))
-            .foregroundStyle(.secondary)
-            .frame(width: HitTarget.minimum, height: HitTarget.minimum)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Cancel Download")
-      case .failed:
-        Button(action: onRetry) {
-          Image(systemName: "arrow.clockwise.circle.fill")
-            .font(.system(size: 22))
-            .foregroundStyle(.tint)
-            .frame(width: HitTarget.minimum, height: HitTarget.minimum)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Retry Download")
-      case .finished:
-        EmptyView()
-      }
+      .frame(maxWidth: .infinity, alignment: .leading)
     }
-    .padding(.vertical, 8)
     .accessibilityElement(children: .combine)
-    .contextMenu {
-      if let url = item.fileURL, item.state == .finished {
-        ShareLink(item: url) { Label("Share", systemImage: "square.and.arrow.up") }
-        Divider()
-      }
-      Button("Delete", systemImage: "trash", role: .destructive, action: onDelete)
-    }
   }
 }
 #endif

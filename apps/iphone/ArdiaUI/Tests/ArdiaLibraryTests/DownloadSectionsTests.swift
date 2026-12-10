@@ -20,7 +20,7 @@ nonisolated struct DownloadSectionsTests {
     #expect(sections.map(\.kind) == [.inProgress, .failed, .downloaded])
     #expect(sections.allSatisfy { $0.title != nil })
     let alone = DownloadSection.group([Self.item("b", .running)])
-    #expect(alone.first?.title == "In progress")
+    #expect(alone.first?.title == "In Progress")
   }
 
   @Test func `running detail shows a clamped percentage`() {

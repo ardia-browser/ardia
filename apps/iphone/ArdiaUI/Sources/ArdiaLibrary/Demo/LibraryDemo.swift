@@ -1,4 +1,5 @@
 import ArdiaDesign
+import CoreGraphics
 import Foundation
 
 public enum LibraryDemo {
@@ -11,6 +12,23 @@ public enum LibraryDemo {
       return LibraryStore(source: PreviewLibrarySource(spaces: SpacesState(sync: steps.contains("sync") ? .on(attention: nil) : .off)))
     }
     return LibraryStore(source: source(now: now, syncOff: steps.contains("nosync")))
+  }
+
+  static func demoPDF(named name: String) -> URL? {
+    let url = FileManager.default.temporaryDirectory.appending(path: name)
+    if FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) { return url }
+    var page = CGRect(x: 0, y: 0, width: 300, height: 420)
+    guard let context = CGContext(url as CFURL, mediaBox: &page, nil) else { return nil }
+    context.beginPDFPage(nil)
+    context.setFillColor(CGColor(red: 0.71, green: 0.36, blue: 0.45, alpha: 1))
+    context.fill(CGRect(x: 24, y: 300, width: 252, height: 96))
+    context.setFillColor(CGColor(gray: 0.85, alpha: 1))
+    for row in 0..<4 {
+      context.fill(CGRect(x: 24, y: 240 - CGFloat(row) * 36, width: row.isMultiple(of: 2) ? 252 : 180, height: 14))
+    }
+    context.endPDFPage()
+    context.closePDF()
+    return url
   }
 
   static func source(now: Date, syncOff: Bool) -> PreviewLibrarySource {
@@ -50,7 +68,7 @@ public enum LibraryDemo {
     let downloads = [
       DownloadItem(id: "dl-0", fileName: "Ardia-Design-Review.pdf", mimeType: "application/pdf", expectedBytes: 8_400_000, receivedBytes: 5_100_000, state: .running, startedAt: now.addingTimeInterval(-40)),
       DownloadItem(id: "dl-1", fileName: "holiday-photos.zip", expectedBytes: 240_000_000, receivedBytes: 12_000_000, state: .failed, failure: "Network connection lost", startedAt: now.addingTimeInterval(-hour)),
-      DownloadItem(id: "dl-2", fileName: "boarding-pass.pdf", mimeType: "application/pdf", expectedBytes: 182_000, receivedBytes: 182_000, state: .finished, startedAt: now.addingTimeInterval(-3 * hour), finishedAt: now.addingTimeInterval(-3 * hour)),
+      DownloadItem(id: "dl-2", fileName: "boarding-pass.pdf", mimeType: "application/pdf", expectedBytes: 182_000, receivedBytes: 182_000, state: .finished, startedAt: now.addingTimeInterval(-3 * hour), finishedAt: now.addingTimeInterval(-3 * hour), fileURL: demoPDF(named: "boarding-pass.pdf")),
       DownloadItem(id: "dl-3", fileName: "IMG_2041.heic", mimeType: "image/heic", expectedBytes: 2_900_000, receivedBytes: 2_900_000, state: .finished, startedAt: now.addingTimeInterval(-28 * hour), finishedAt: now.addingTimeInterval(-28 * hour)),
     ]
     let links = sites.enumerated().map { index, site in SpaceLink(id: "link-\(index)", url: site.0, title: site.1, host: host(site.0)) }

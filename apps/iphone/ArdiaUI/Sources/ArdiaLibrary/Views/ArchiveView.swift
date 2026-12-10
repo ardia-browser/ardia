@@ -67,9 +67,9 @@ struct ArchiveView: View {
       let searching = !query.trimmingCharacters(in: .whitespaces).isEmpty
       if items.isEmpty {
         if searching {
-          ContentUnavailableView("No Results", systemImage: "magnifyingglass", description: Text("Check the spelling or try a new search for “\(query)”."))
+          ContentUnavailableView.search(text: query)
         } else {
-          ContentUnavailableView("No Archived Tabs", systemImage: "archivebox.fill", description: Text("Closed and inactive tabs show up here."))
+          ContentUnavailableView("No Archived Tabs", systemImage: "archivebox")
         }
       } else {
         List {
@@ -84,10 +84,10 @@ struct ArchiveView: View {
             }
           }
         }
-        .listStyle(.insetGrouped)
+        .modifier(LibraryListStyle())
       }
     } else {
-      ProgressView("Loading…")
+      Color.clear
     }
   }
 
@@ -127,23 +127,15 @@ struct ArchiveRow: View {
   let onOpen: () -> Void
   let onDelete: () -> Void
 
-  @Environment(AppModel.self) private var app
-
   var body: some View {
     Button(action: onOpen) {
       LinkRow(title: tab.displayTitle, url: tab.url) {
         Text(tab.host.isEmpty ? tab.url : tab.host)
       }
     }
-    .buttonStyle(.plain)
-    .listRowInsets(EdgeInsets(top: 5, leading: 14, bottom: 5, trailing: 14))
+    .tint(.primary)
     .accessibilityHint("Reopens the tab.")
-    .contextMenu {
-      Button("Open", systemImage: "arrow.up.forward.square", action: onOpen)
-      Button("Copy Link", systemImage: "link") { LibraryPasteboard.copy(tab.url, app: app) }
-      if let url = URL(string: tab.url) {
-        ShareLink(item: url) { Label("Share", systemImage: "square.and.arrow.up") }
-      }
+    .linkMenu(title: tab.displayTitle, url: tab.url, host: tab.host, open: onOpen) {
       Divider()
       Button("Delete", systemImage: "trash", role: .destructive, action: onDelete)
     }

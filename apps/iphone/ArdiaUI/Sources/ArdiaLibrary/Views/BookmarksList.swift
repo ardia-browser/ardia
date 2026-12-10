@@ -18,15 +18,20 @@ struct BookmarksList: View {
       if let nodes {
         if nodes.isEmpty {
           if !query.isEmpty {
-            ContentUnavailableView("No Results", systemImage: "magnifyingglass", description: Text("Check the spelling or try a new search for “\(query)”."))
+            ContentUnavailableView.search(text: query)
           } else if parent != nil {
             ContentUnavailableView("Empty Folder", systemImage: "folder")
+          } else if syncOn {
+            ContentUnavailableView("No Bookmarks", systemImage: "book")
           } else {
-            ContentUnavailableView(
-              "No Bookmarks",
-              systemImage: "book",
-              description: Text(syncOn ? "Bookmarks you save on your Mac show up here." : "Sync with your Mac to see its bookmarks here.")
-            )
+            ContentUnavailableView {
+              Label("No Bookmarks", systemImage: "book")
+            } description: {
+              Text("Sync with your Mac to see its bookmarks.")
+            } actions: {
+              Button("Set Up Sync") { app.send(.present(.settings(page: "sync"))) }
+                .buttonStyle(.glassProminent)
+            }
           }
         } else {
           List {
@@ -36,35 +41,35 @@ struct BookmarksList: View {
               Section {
                 ForEach(folders) { folder in
                   NavigationLink(value: folder) {
-                    HStack {
-                      Label(folder.displayTitle, systemImage: "folder")
-                      Spacer()
+                    LabeledContent {
                       Text(folder.childCount, format: .number)
-                        .foregroundStyle(.secondary)
+                    } label: {
+                      Label(folder.displayTitle, systemImage: "folder")
                     }
-                    .padding(.vertical, 10)
                   }
-                  .modifier(LibraryRowStyle())
                 }
               }
             }
-            Section {
-              ForEach(links) { bookmark in
-                BookmarkRow(bookmark: bookmark) { if let url = bookmark.url { store.open(url, app: app) } }
-                  .modifier(LibraryRowStyle())
+            if !links.isEmpty {
+              Section {
+                ForEach(links) { bookmark in
+                  BookmarkRow(bookmark: bookmark) { if let url = bookmark.url { store.open(url, app: app) } }
+                }
               }
             }
           }
           .modifier(LibraryListStyle())
         }
       } else {
-        ProgressView("Loading…")
+        Color.clear
       }
     }
     .navigationTitle(title ?? LibrarySection.bookmarks.title)
     .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search Bookmarks")
-    .task(id: query) {
+    .task {
       if case .off = await store.source.spaces().sync { syncOn = false }
+    }
+    .task(id: query) {
       let source = store.source
       let result: [BookmarkNode]
       if query.isEmpty {
@@ -83,25 +88,14 @@ struct BookmarkRow: View {
   let bookmark: BookmarkNode
   let onOpen: () -> Void
 
-  @Environment(AppModel.self) private var app
-
   var body: some View {
     Button(action: onOpen) {
       LinkRow(title: bookmark.displayTitle, url: bookmark.url) {
         Text(bookmark.host)
       }
-      .padding(.vertical, 6)
     }
-    .buttonStyle(.plain)
-    .accessibilityHint("Opens the page.")
-    .contextMenu {
-      if let link = bookmark.url {
-        Button("Copy Link", systemImage: "link") { LibraryPasteboard.copy(link, app: app) }
-        if let url = URL(string: link) {
-          ShareLink(item: url) { Label("Share", systemImage: "square.and.arrow.up") }
-        }
-      }
-    }
+    .tint(.primary)
+    .linkMenu(title: bookmark.displayTitle, url: bookmark.url ?? "", host: bookmark.host, open: onOpen)
   }
 }
 #endif

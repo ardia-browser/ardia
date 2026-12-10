@@ -8,7 +8,7 @@ nonisolated public struct DownloadSection: Identifiable, Hashable, Sendable {
 
     public var title: String {
       switch self {
-      case .inProgress: "In progress"
+      case .inProgress: "In Progress"
       case .failed: "Failed"
       case .downloaded: "Downloaded"
       }

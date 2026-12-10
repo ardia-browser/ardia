@@ -18,11 +18,13 @@ pub const PLATFORM_ARTIFACT: &str = "linux-arm64";
 pub const PLATFORM_ARTIFACT: &str = "windows-x64";
 #[cfg(all(windows, target_arch = "aarch64"))]
 pub const PLATFORM_ARTIFACT: &str = "windows-arm64";
-const TRUSTED_HISTORY: [&str; 4] = [
+const TRUSTED_HISTORY: [&str; 6] = [
     "076c2139d35b59acc826ea4db8dbce4526f6406bc8e3b2ef5de440d0d28be022",
     "5f6442242c0a7d42d9ec592c599a167faa3675dbbc18999ef2cf34fc2336339e",
     "ca438f2159460804a8e8f1eef50cfb6a3d0149ada247cc463b04586df39feadb",
     "e59c2ac4c30d950cd39fbfe1023921fc12d3ef045b3e53c4c635554db388b9d9",
+    "3d7b5617e192eca50149a556abf106514527e73e53bc870b24ee6df20faf6282",
+    "2b67d8785feb7237a85811007dc511fa5135f24c8eb377c28dad081345ae24c7",
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -411,6 +413,53 @@ mod tests {
         assert!(cli.trusts(&cli.sha256));
         assert!(cli.trusts(TRUSTED_HISTORY[2]));
         assert!(!cli.trusts(&"0".repeat(64)));
+    }
+
+    #[test]
+    fn an_intact_cli_0_8_0_install_stays_trusted_after_the_pin_moves_past_it() {
+        use std::collections::BTreeMap;
+
+        use crate::plugins::official::tree_pinned;
+        use crate::plugins::v3::official::{Receipt, trusted_copy};
+
+        let installed_0_8_0 = [
+            (
+                "macos-arm64",
+                "3d7b5617e192eca50149a556abf106514527e73e53bc870b24ee6df20faf6282",
+            ),
+            (
+                "linux-x64",
+                "2b67d8785feb7237a85811007dc511fa5135f24c8eb377c28dad081345ae24c7",
+            ),
+        ];
+        for (platform, artifact) in installed_0_8_0 {
+            let catalog = parse_pin_for(PIN_TEXT, platform);
+            let home = tempfile::tempdir().unwrap();
+            let dir = home.path().join("cli");
+            std::fs::create_dir(&dir).unwrap();
+            std::fs::write(
+                dir.join("plugin.json"),
+                r#"{"manifest":3,"id":"cli","version":"0.8.0"}"#,
+            )
+            .unwrap();
+            let digest = tree_pinned(&dir).unwrap().payload().to_owned();
+            let receipts = BTreeMap::from([(
+                "cli".to_owned(),
+                Receipt {
+                    sha256: artifact.to_owned(),
+                    version: "0.8.0".to_owned(),
+                    digest,
+                },
+            )]);
+            assert!(
+                trusted_copy(&catalog, &receipts, "cli", &dir).is_some(),
+                "an intact {platform} Command Line 0.8.0 install is refused as tampered under the pinned {}",
+                catalog
+                    .iter()
+                    .find(|entry| entry.name == "cli")
+                    .map_or("nothing", |entry| entry.version.as_str())
+            );
+        }
     }
 
     #[test]

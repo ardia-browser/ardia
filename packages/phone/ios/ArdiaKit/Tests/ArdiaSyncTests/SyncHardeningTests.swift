@@ -6,6 +6,7 @@ import Testing
 @MainActor
 @Suite struct SyncHardeningTests {
   static let scope = SyncEndToEndTests.scope
+  @TaskLocal private static var isManualSync = false
 
   struct Joined {
     let sandbox: Sandbox
@@ -782,29 +783,40 @@ import Testing
     try FileManager.default.removeItem(at: second.folder)
     try FileManager.default.copyItem(at: j.sandbox.folder, to: second.folder)
     j.service.holdFolderCheck = { await checking.wait() }
+    var manualSyncOwnsNewRead = false
     j.source.beforeReturningRead = {
-      if oldRead.arrived == 0 { await oldRead.wait() } else { await newRead.wait() }
+      if oldRead.arrived == 0 {
+        await oldRead.wait()
+      } else {
+        manualSyncOwnsNewRead = Self.isManualSync
+        await newRead.wait()
+      }
     }
 
+    j.service.appBecameActive()
+    try #require(await Checkpoint.reached("the old folder read") { oldRead.arrived == 1 })
     let changing = Task { await j.service.changeFolder(second.root) }
+    try #require(await Checkpoint.reached("the new folder check") { checking.arrived == 1 })
+    var started = false
     var returned = false
     let syncing = Task {
-      await j.service.syncNow()
+      await Self.$isManualSync.withValue(true) {
+        started = true
+        await j.service.syncNow()
+      }
       returned = true
     }
-    j.service.appBecameActive()
-    try #require(await Checkpoint.reached("the old read and the new folder check") {
-      oldRead.arrived == 1 && checking.arrived == 1
-    })
+    try #require(await Checkpoint.reached("syncNow during the folder check") { started })
     oldRead.open()
     await j.service.untilIdle()
     checking.open()
     try #require(await changing.value == .connected)
     try #require(await Checkpoint.reached("syncNow at the new folder read") {
-      newRead.arrived == 1 && (returned || j.service.cycleWaiterCount == 1)
+      newRead.arrived == 1 && (returned || manualSyncOwnsNewRead || j.service.cycleWaiterCount == 1)
     })
     #expect(!returned)
     newRead.open()
+    try #require(await Checkpoint.reached("syncNow after the new folder read") { returned })
     await syncing.value
     #expect(j.service.phase == .updated)
     await j.service.stopSyncing()

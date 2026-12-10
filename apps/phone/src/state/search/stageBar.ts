@@ -13,6 +13,7 @@ export const SEARCH_FIELD_ID = "searchStageField";
 export const SEARCH_REVEAL_ID = "searchStageReveal";
 export const SEARCH_ROWS_REVEAL_ID = "searchStageRowsReveal";
 export const SEARCH_BACKDROP_ID = "searchStageBackdrop";
+export const SEARCH_PANEL_FACE_ID = "searchStagePanelFace";
 
 export type StageExit = "morph" | "depart" | "drop";
 
@@ -37,6 +38,8 @@ export const stageAnchorIds = (from: SearchFrom) => STAGE_ANCHOR_IDS[from];
 export const START_PLUS_MORPH_IDS = STAGE_ANCHOR_IDS.startPlus;
 
 export const DECK_PLUS_MORPH_IDS = STAGE_ANCHOR_IDS.deckPlus;
+
+export const stagePanelSystemGlass = (solid: boolean, nativeGlass: boolean, barSystemGlass: boolean) => !solid && nativeGlass && barSystemGlass;
 
 export const stageLeadMaterial = <Material extends string>(solid: boolean, panelIsSystemGlass: boolean, plate: Material): Material | "solid" | "glass" => (solid ? "solid" : panelIsSystemGlass ? "glass" : plate);
 

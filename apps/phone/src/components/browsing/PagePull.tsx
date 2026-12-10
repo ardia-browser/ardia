@@ -4,10 +4,13 @@ import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { runOnJS, useAnimatedReaction, useAnimatedStyle, useDerivedValue } from "react-native-reanimated";
 import { DECK, DECK_REDESIGN } from "../../lib/deckGeometry";
 import { pullBarGhosts, pullBarGlyphs, pullBarShift, pullClearsBar, pullPagePose, pullRise } from "../../lib/deckPull";
-import { deckLivePreview, deckLivePreviewShrink, deckPull, hurryDeckPull, liveDeckPreview, PULL_STAGE, pullFades, reportDeckOwnsBar } from "../../state/browse/deckPull";
+import { deckLivePreview, deckLivePreviewShrink, deckPull, growingPageIsLive, hurryDeckPull, landGrowingPage, liveDeckPreview, PULL_STAGE, pullFades, reportDeckOwnsBar } from "../../state/browse/deckPull";
+import { useDeckOpeningPage } from "../../state/browse/hooks";
 import { deckLive } from "../../state/browse/deckTurn";
 import { deckPullSettled, noteDeckTapWhileLanding } from "../../state/browse/store";
 import { tabsInk, usesGlass, useTheme } from "../ui";
+import { markTiming } from "../../state/app/interactionPerf";
+import { notePageTouched } from "./PageCover";
 
 const PULL_OFFSTAGE = 100_000;
 const OTHER_PAGE_POSE = { dx: 0, dy: 0, scale: 1, corner: 0, shadow: 0, seen: 0 };
@@ -72,6 +75,31 @@ export function PagePull({ tabId, barTop, children }: { tabId: string; barTop: n
         {children}
       </Animated.View>
     </>
+  );
+}
+
+function growingPageTouched(tabId: string, at: number) {
+  markTiming("page touch", at);
+  notePageTouched(tabId);
+}
+
+export function usePageTouch(tabId: string) {
+  const opening = useDeckOpeningPage(tabId);
+  return useMemo(
+    () =>
+      Gesture.Manual()
+        .withTestId("pageTouch")
+        .onTouchesDown((_event, manager) => {
+          if (opening && growingPageIsLive(tabId)) {
+            if (deckPull.touchPending.value) {
+              deckPull.touchPending.value = false;
+              runOnJS(growingPageTouched)(tabId, Date.now());
+            }
+            landGrowingPage(tabId);
+          }
+          manager.fail();
+        }),
+    [opening, tabId],
   );
 }
 

@@ -17,9 +17,15 @@ extension SearchStageView {
 
   var panelGlass: SystemGlassView? { panel?.firstSystemGlass() }
 
+  var panelFace: UIView? {
+    if let glass = panelGlass { return glass }
+    guard let id = panelFaceNativeId, let panel else { return nil }
+    return Self.find(nativeId: id, in: panel)
+  }
+
   var panelField: CGRect? {
-    guard let panel, let glass = panelGlass, glass.bounds.width > 0, let at = Self.restingOrigin(of: glass, in: panel) else { return nil }
-    let local = CGRect(origin: at, size: glass.bounds.size)
+    guard let panel, let face = panelFace, face.bounds.width > 0, let at = Self.restingOrigin(of: face, in: panel) else { return nil }
+    let local = CGRect(origin: at, size: face.bounds.size)
     let origin = CGPoint(x: panel.center.x - panel.bounds.width / 2, y: panel.center.y - panel.bounds.height / 2)
     return local.offsetBy(dx: origin.x, dy: origin.y)
   }
@@ -34,9 +40,10 @@ extension SearchStageView {
     beginTravel(from: anchor, resumed: nil)
     hideAnchor()
     showBackdrop(true)
+    let generation = travelGeneration
     earlyLeadTimeout = Task { [weak self] in
       try? await Task.sleep(for: Self.earlyLeadWait)
-      guard let self, !Task.isCancelled, self.ledEarly, !self.isShown else { return }
+      guard let self, !Task.isCancelled, self.travelGeneration == generation, self.ledEarly, !self.isShown else { return }
       self.ledEarly = false
       self.endTravel()
       self.showAnchor()
@@ -45,6 +52,7 @@ extension SearchStageView {
   }
 
   func beginTravel(from anchor: StageAnchor, resumed: StageMorph.Start?) {
+    travelGeneration &+= 1
     if let resumed {
       startLead(from: resumed.frame, radius: resumed.radius, tint: nil, rest: nil, words: nil)
     } else {
@@ -64,6 +72,7 @@ extension SearchStageView {
   }
 
   func riseFromBar() {
+    travelGeneration &+= 1
     let field = estimatedField(from: CGRect(x: 0, y: 0, width: 0, height: fieldCenter * 2))
     let height = field.height
     let width = field.width * Self.barRiseWidthShare
@@ -79,7 +88,11 @@ extension SearchStageView {
     return view.firstSystemGlass()
   }
 
-  var anchorTint: UIColor? { anchorGlass?.tint }
+  var anchorTint: UIColor? {
+    guard let glass = anchorGlass else { return nil }
+    if let tint = glass.tint { return tint }
+    return SystemGlassRules.usesIncognitoFallbackTint(incognito: glass.incognito, hasExplicitTint: false, backdrop: glass.backdrop) ? StageMorphView.incognitoGlassTint : nil
+  }
 
   func dropMorphKeepingLead() {
     cancelPendingFlight()
@@ -90,7 +103,11 @@ extension SearchStageView {
   }
 
   func hideAnchor() {
-    guard hiddenAnchor == nil, let id = anchorNativeId, let root = window, let view = Self.find(nativeId: id, in: root) else { return }
+    guard let id = anchorNativeId, let root = window, let view = Self.find(nativeId: id, in: root) else { return }
+    if let hidden = hiddenAnchor {
+      if hidden.view === view { return }
+      showAnchor()
+    }
     hiddenAnchor = (view, view.alpha)
     UIView.performWithoutAnimation { view.alpha = 0 }
   }
@@ -107,22 +124,25 @@ extension SearchStageView {
   }
 
   func showBackdrop(_ shown: Bool) {
-    guard backdropNativeId != nil else { return }
+    guard backdropNativeId != nil else {
+      backdrop.clear()
+      return
+    }
     attachBackdrop()
     backdrop.show(shown, on: StageLead.travel, reduced: reduceMotion)
   }
 
   func placeLead(offset: CGFloat) {
     guard travelling, let lead else { return }
-    if let glass = panelGlass, glass.alpha != 0 { UIView.performWithoutAnimation { glass.alpha = 0 } }
+    if let face = panelFace, face.alpha != 0 { UIView.performWithoutAnimation { face.alpha = 0 } }
     guard let field = panelField else { return }
     lead.grow(to: field, radius: corners.field(height: field.height))
     lead.lift(to: field.midY + offset)
-    if !lead.aimed, let landing = wordsLanding(in: field) { lead.aimWords(at: landing) }
+    if !lead.aimed, lead.hasActiveWords, let landing = wordsLanding(in: field) { lead.aimWords(at: landing) }
   }
 
   func wordsLanding(in fieldFrame: CGRect) -> StageWordsLanding? {
-    guard let lead, let words = lead.wordsText, let glass = panelGlass, let view = stageField else { return nil }
+    guard let lead, lead.hasActiveWords, let words = lead.wordsText, let face = panelFace, let view = stageField else { return nil }
     let field = view.field
     let text = field.text ?? ""
     guard let range = text.range(of: words) else { return nil }
@@ -130,8 +150,8 @@ extension SearchStageView {
     let prefix = (String(text[..<range.lowerBound]) as NSString).size(withAttributes: [.font: font]).width
     let rect = field.textRect(forBounds: view.bounds)
     let area = rect.minX.isFinite && rect.width.isFinite ? rect : view.bounds
-    guard view.bounds.height > 0, let panel, let fieldAt = Self.restingOrigin(of: view, in: panel), let glassAt = Self.restingOrigin(of: glass, in: panel) else { return nil }
-    let point = CGPoint(x: fieldAt.x + area.minX + prefix - glassAt.x, y: fieldAt.y + area.midY - glassAt.y)
+    guard view.bounds.height > 0, let panel, let fieldAt = Self.restingOrigin(of: view, in: panel), let faceAt = Self.restingOrigin(of: face, in: panel) else { return nil }
+    let point = CGPoint(x: fieldAt.x + area.minX + prefix - faceAt.x, y: fieldAt.y + area.midY - faceAt.y)
     return StageWordsLanding(leading: fieldFrame.minX + point.x, midY: lead.anchorMidY - fieldFrame.height / 2 + point.y, pointSize: font.pointSize)
   }
 
@@ -151,38 +171,81 @@ extension SearchStageView {
 
   func armTravelFallback() {
     travelFallback?.cancel()
+    let generation = travelGeneration
     let wait: Duration = GCKeyboard.coalesced == nil ? Self.keyboardAnticipation : .zero
     travelFallback = Task { [weak self] in
       try? await Task.sleep(for: wait)
-      guard let self, !Task.isCancelled, self.travelling, self.isShown, !self.isClosing, !self.keyboardUp else { return }
+      guard let self, !Task.isCancelled, self.travelGeneration == generation, self.travelling, self.isShown, !self.isClosing, !self.keyboardUp else { return }
       self.stopAnticipating()
       self.unglueLead("fallback")
       self.move(.spring(Motion.smoothSpring, velocity: 0)) { self.hasLanded = true }
       let duration = Motion.smoothSpring.settlingDuration
-      self.revealTravel(after: duration * Self.travelRevealShare, over: duration * Self.travelRevealShare)
-      self.watchLanding(after: duration * Self.travelLandsAt)
+      let arrival = self.travelStartup.fallbackArrived(duration: duration, revealShare: Self.travelRevealShare, landsAt: Self.travelLandsAt)
+      self.revealTravel(after: arrival.revealDelay, over: arrival.revealDuration, emitsReveal: arrival.emitsReveal)
+      self.watchLanding(after: arrival.landAfter)
     }
   }
 
-  func revealTravel(after delay: TimeInterval, over duration: TimeInterval) {
-    guard !hasRevealed else { return }
+  func watchFieldEdit(on field: CompletingFieldView) {
+    clearFieldEditWatch()
+    watchedField = field
+    field.onEditAccepted = { [weak self] in self?.endWordsHandoffForEdit() }
+  }
+
+  func clearFieldEditWatch() {
+    watchedField?.onEditAccepted = nil
+    watchedField = nil
+  }
+
+  func endWordsHandoffForEdit() {
+    guard travelling, travelReveal.acceptEdit() else { return }
+    clearFieldEditWatch()
+    lead?.dropWords()
+    if let id = revealNativeId, let reveal = Self.find(nativeId: id, in: self) {
+      UIView.performWithoutAnimation {
+        reveal.layer.removeAllAnimations()
+        reveal.layer.opacity = 1
+      }
+    }
+  }
+
+  func revealTravel(after delay: TimeInterval, over duration: TimeInterval, emitsReveal: Bool = true) {
+    let shouldEmit = emitsReveal && !hasRevealed
     hasRevealed = true
     revealsContents = true
     stopWaitingForContent()
     let base = CACurrentMediaTime()
     let curve = ArdiaDesign.MotionCurve.easeOut(duration: duration)
-    let ids: [String?] = lead?.wordsText == nil ? [revealNativeId, rowsRevealNativeId] : [rowsRevealNativeId]
+    let ids: [String?] = travelReveal.revealsFieldWithRows ? [revealNativeId, rowsRevealNativeId] : [rowsRevealNativeId]
     for id in ids.compactMap({ $0 }) {
       Self.find(nativeId: id, in: self)?.restartStageOpacityFade(to: 1, after: delay, from: base, curve: curve)
     }
-    onReveal(["late": false])
+    if shouldEmit { onReveal(["late": false]) }
+  }
+
+  func arriveTravel(_ arrival: StageTravelStartup.Arrival) {
+    travelFallback?.cancel()
+    if !leadRidesKeyboard { glueLeadToKeyboard() }
+    revealTravel(after: arrival.revealDelay, over: arrival.revealDuration, emitsReveal: arrival.emitsReveal)
+    watchLanding(after: arrival.landAfter)
+  }
+
+  func settleForReduceMotion() {
+    if travelling, isShown, !isClosing {
+      land()
+    } else if ledEarly, !isShown {
+      endTravel()
+      showAnchor()
+      backdrop.clear()
+    }
   }
 
   func watchLanding(after duration: TimeInterval) {
     landingWatch?.cancel()
+    let generation = travelGeneration
     landingWatch = Task { [weak self] in
       try? await Task.sleep(for: .seconds(duration))
-      guard let self, !Task.isCancelled else { return }
+      guard let self, !Task.isCancelled, self.travelGeneration == generation else { return }
       self.land()
     }
   }
@@ -192,12 +255,20 @@ extension SearchStageView {
     travelling = false
     unglueLead("land")
     travelFallback?.cancel()
+    travelFallback = nil
     landingWatch?.cancel()
+    landingWatch = nil
+    clearFieldEditWatch()
     place()
-    if let glass = panelGlass { UIView.performWithoutAnimation { glass.alpha = 1 } }
-    let field = lead.wordsText == nil ? nil : stageField
+    if let face = panelFace { UIView.performWithoutAnimation { face.alpha = 1 } }
+    guard travelReveal.handsOffWordsOnLanding, lead.hasActiveWords else {
+      lead.end()
+      if PhoneTestBuild.isOn { NSLog("PAGELAB time stage landed %.0f", Date().timeIntervalSince1970 * 1000) }
+      return
+    }
+    let field = stageField
     field?.showStart()
-    if field != nil, let id = revealNativeId, let reveal = Self.find(nativeId: id, in: self) {
+    if let id = revealNativeId, let reveal = Self.find(nativeId: id, in: self) {
       reveal.restartStageOpacityFade(to: 1, after: 0, from: CACurrentMediaTime(), curve: Self.landingFade)
     }
     lead.handOff(wordsFade: Self.landingFade) { field?.releaseSelection() }
@@ -206,14 +277,20 @@ extension SearchStageView {
 
   func endTravel() {
     travelling = false
+    travelGeneration &+= 1
     unglueLead("end")
+    travelStartup.reset()
+    travelReveal = StageTravelReveal()
+    clearFieldEditWatch()
     landingWatch?.cancel()
     landingWatch = nil
     travelFallback?.cancel()
     travelFallback = nil
     earlyLeadTimeout?.cancel()
+    earlyLeadTimeout = nil
     ledEarly = false
+    stageField?.cancelHeldSelection()
     endLead()
-    if let glass = panelGlass, glass.alpha == 0 { UIView.performWithoutAnimation { glass.alpha = 1 } }
+    if let face = panelFace, face.alpha == 0 { UIView.performWithoutAnimation { face.alpha = 1 } }
   }
 }

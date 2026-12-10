@@ -46,7 +46,7 @@ const tileColumns = (width: number) => Math.max(1, Math.floor((width - space.l *
 
 export type TileLook = { spacing: number; faceRadius?: number; fill?: string; icon?: number };
 
-const iconColumns = (width: number, look: TileLook & { icon: number }) => Math.max(1, Math.floor((width - look.spacing * 2 + look.spacing) / (Math.max(look.icon, TILE_ICON_SLOT) + look.spacing)));
+export const iconColumns = (width: number, look: TileLook & { icon: number }) => Math.max(1, Math.floor((width - look.spacing * 2 + look.spacing) / (Math.max(look.icon, TILE_ICON_SLOT) + look.spacing)));
 
 export function tilesHeight(count: number, width: number, fontScale: number, spacing: number = space.s): number {
   if (count <= 0) return 0;
@@ -62,6 +62,26 @@ export function Tiles({ tiles, profileId, onFolder, onLink, open = opensRemote(p
   const titled = fontScale < SPACES_LARGE_TEXT;
   const icon = spacing?.icon;
   const columns = icon ? iconColumns(width, { ...spacing!, icon }) : tileColumns(width);
+  if (icon && tiles.length > columns) {
+    const slotWidth = Math.max(icon, TILE_ICON_SLOT);
+    return (
+      <ScrollView
+        horizontal
+        testID="spaceTilesScroll"
+        bounces={false}
+        overScrollMode="never"
+        showsHorizontalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="none"
+        style={styles.tileScroll}
+        contentContainerStyle={[styles.tileScrollContent, { gap: spacing!.spacing, paddingHorizontal: spacing!.spacing }]}
+      >
+        {tiles.map((tile) => (
+          <TileButton key={tile.key} tile={tile} height={height} titled={titled} faceRadius={spacing?.faceRadius} faceFill={spacing?.fill} icon={icon} tileWidth={slotWidth} onFolder={onFolder} onLink={onLink} open={open} />
+        ))}
+      </ScrollView>
+    );
+  }
   const rows: PinnedTile[][] = [];
   if (icon) rows.push(tiles.slice(0, columns));
   else for (let i = 0; i < tiles.length; i += columns) rows.push(tiles.slice(i, i + columns));
@@ -88,6 +108,7 @@ function TileButton({
   faceRadius,
   faceFill,
   icon,
+  tileWidth,
   onFolder,
   onLink,
   open,
@@ -98,13 +119,14 @@ function TileButton({
   faceRadius?: number;
   faceFill?: string;
   icon?: number;
+  tileWidth?: number;
   onFolder: (tile: PinnedTile, anchor: RefObject<ViewInstance | null>) => void;
   onLink: (url: string, title: string, at: Point | null, pinnedKey: string | null, from?: RefObject<ViewInstance | null>) => void;
   open: PinOpener;
 }) {
   const theme = useTheme();
   const anchor = useRef<ViewInstance>(null);
-  const tileStyle = usePressStyle("icon", { style: styles.tile });
+  const tileStyle = usePressStyle("icon", { style: tileWidth === undefined ? styles.tile : [styles.tileFixed, { width: tileWidth }] });
   const folder = tile.folder?.length ? tile.folder : null;
   const label = tile.title.trim() || remoteTitle("", tile.url);
   return (
@@ -196,8 +218,11 @@ const styles = StyleSheet.create({
   medium: { fontWeight: "500" },
   centered: { textAlign: "center" },
   tiles: { gap: space.s, paddingHorizontal: space.l, paddingTop: space.xs, paddingBottom: space.s },
+  tileScroll: { flexGrow: 0 },
+  tileScrollContent: { flexDirection: "row", paddingTop: space.xs, paddingBottom: space.s },
   tileRow: { flexDirection: "row", gap: space.s },
   tile: { flex: 1, alignItems: "center", gap: spacesLayout.tileGap },
+  tileFixed: { alignItems: "center", gap: spacesLayout.tileGap },
   iconFace: { alignSelf: "center", overflow: "hidden", borderCurve: "continuous" },
   iconFaceClear: { backgroundColor: ink.clear },
   tileFace: { alignSelf: "stretch", borderRadius: spacesLayout.tileFaceRadius, alignItems: "center", justifyContent: "center" },

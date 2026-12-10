@@ -2,15 +2,15 @@ import { useRef, type ReactNode, type Ref } from "react";
 import { StyleSheet, Text, View, type StyleProp, type ViewInstance, type ViewStyle } from "react-native";
 import Animated, { useAnimatedStyle, type SharedValue } from "react-native-reanimated";
 import { actionWords } from "../../lib/sharedWords";
-import { haptics } from "../../state/app/haptics";
 import { newTab } from "../../state/browse/store";
-import { useNavigation, usePageTone } from "../../state/browse/hooks";
+import { useNavigation, usePageInsecure, usePageTone } from "../../state/browse/hooks";
 import { editPageQuery, menuBack, menuForward, menuReload, menuStop, openPageMenu, shareCurrentPage } from "../../state/page/actions";
 import { useIncognito, useSelectedTab } from "../../state/tabs/hooks";
 import { isSyncableUrl, type BrowserTab } from "../../state/tabs/tabModels";
 import { shownTone, toolbarIsDark } from "../../lib/pageTone";
 import { usePreferences } from "../../state/settings/hooks";
 import { capsule, controlRadius, floatingBarLayout, iconRoles, isDarkColor, PlateSymbol, PressInPlace, smoothCorners, Symbol, Tappable, useDesign, useSurfaceInk, useTheme, type SymbolName } from "../ui";
+import { PressedGlyph } from "../ui/PressInPlace";
 import { ChromeGlass } from "../browsing/ChromeGlass";
 import { AddressFace } from "../browsing/AddressFace";
 import { barAddress } from "../browsing/FloatingBar";
@@ -74,10 +74,12 @@ export function DuoToolbar({ showsAddress, sidebarShown, sidebar, onToggleSideba
 
 function RoundButton({ icon, label, dark, incognito, enabled, onPress, buttonRef }: { icon: SymbolName; label: string; dark: boolean; incognito: boolean; enabled: boolean; onPress: () => void; buttonRef?: Ref<ViewInstance> }) {
   return (
-    <PressInPlace ref={buttonRef} label={label} disabled={!enabled} onPress={onPress} onPressIn={haptics.barPress} style={styles.round}>
+    <PressInPlace ref={buttonRef} label={label} disabled={!enabled} onPress={onPress} dims="glyph" scales={false} round style={styles.round}>
       <ChromeGlass testID={`duoToolbar:${label}`} shape="circle" cornerRadius={capsule(DUO.toolbarButton)} incognito={incognito} dark={dark} style={styles.round}>
         <View pointerEvents="none">
-          <PlateSymbol name={icon} size={DUO.toolbarGlyph} role={enabled ? "foregroundPrimary" : "foregroundTertiary"} />
+          <PressedGlyph>
+            <PlateSymbol name={icon} size={DUO.toolbarGlyph} role={enabled ? "foregroundPrimary" : "foregroundTertiary"} />
+          </PressedGlyph>
         </View>
       </ChromeGlass>
     </PressInPlace>
@@ -86,7 +88,7 @@ function RoundButton({ icon, label, dark, incognito, enabled, onPress, buttonRef
 
 function AddressCapsule({ tab, dark, sidebarShown, onToggleSidebar }: { tab: BrowserTab | null; dark: boolean; sidebarShown: boolean; onToggleSidebar: () => void }) {
   const toggle = (
-    <Tappable kind="icon" label={sidebarShown ? "Hide Sidebar" : "Show Sidebar"} onPress={onToggleSidebar} style={styles.sidebarButton}>
+    <Tappable kind="icon" scales={false} label={sidebarShown ? "Hide Sidebar" : "Show Sidebar"} onPress={onToggleSidebar} style={styles.sidebarButton}>
       <PlateSymbol name={iconRoles.sidebar} size={DUO.sidebarGlyph} role="foregroundPrimary" />
     </Tappable>
   );
@@ -103,11 +105,12 @@ const ADDRESS_FACES = {
 export function DuoAddressField({ layout, tab, dark, leading, onPress }: { layout: DuoAddressLayout; tab: BrowserTab | null; dark: boolean; leading?: ReactNode; onPress: () => void }) {
   const face = ADDRESS_FACES[layout];
   const incognito = useTabPrivate(tab);
+  const insecure = usePageInsecure(tab?.id ?? null, tab?.url ?? null);
   const hit = layout === "toolbar" ? styles.hostButton : styles.sidebarFieldHit;
   return (
     <ChromeGlass testID={face.testID} shape={face.shape} cornerRadius={face.corner} incognito={incognito} dark={dark} style={[layout === "toolbar" ? styles.address : styles.sidebarField, smoothCorners]}>
       {leading}
-      {tab ? <AddressFace address={barAddress(tab)} testIDPrefix="duo" style={hit} onPress={onPress} /> : <NewTabFace style={hit} onPress={onPress} />}
+      {tab ? <AddressFace address={barAddress(tab, insecure)} testIDPrefix="duo" style={hit} onPress={onPress} /> : <NewTabFace style={hit} onPress={onPress} />}
     </ChromeGlass>
   );
 }
@@ -115,7 +118,7 @@ export function DuoAddressField({ layout, tab, dark, leading, onPress }: { layou
 function NewTabFace({ style, onPress }: { style: StyleProp<ViewStyle>; onPress: () => void }) {
   const ink = useSurfaceInk().chrome;
   return (
-    <Tappable testID="duoNewTab" kind="text" label={actionWords.newTab} onPress={onPress} style={style}>
+    <Tappable testID="duoNewTab" kind="text" scales={false} label={actionWords.newTab} onPress={onPress} style={style}>
       <Symbol name={iconRoles.newTab} size={floatingBarLayout.siteIcon} color={ink.secondary} />
       <Text testID="duoHost" maxFontSizeMultiplier={floatingBarLayout.maxTextScale} numberOfLines={1} style={[styles.newTabLabel, { color: ink.secondary }]}>
         {actionWords.newTab}

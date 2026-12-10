@@ -178,7 +178,13 @@ fn clear_data(c: &AppCoordinator, _: u64, p: Value, done: Done) {
         return;
     };
     let carry_profile = c.store().snapshot().engine_profile(&t.profile);
-    let reply = c.clear_one_site(t.engine, t.dir, carry_profile, format!("https://{site}"));
+    let reply = c.clear_one_site(
+        t.engine,
+        t.dir,
+        carry_profile,
+        format!("https://{site}"),
+        crate::webkit::site_data::SiteReach::EveryContainer,
+    );
     later(c, done, async move {
         let cleared = reply
             .await

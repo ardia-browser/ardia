@@ -21,7 +21,7 @@
 #include "ui/gfx/geometry/rect_f.h"
 #include "ui/gfx/geometry/size.h"
 
-class GURL;
+#include "url/gurl.h"
 
 namespace base {
 struct UnguessableToken {
@@ -130,12 +130,57 @@ enum class CopyFromSurfaceError {
   kUnknown,
 };
 
+struct StubImageInfo {
+  int w = 0;
+  int h = 0;
+};
+
 struct StubBitmap {
   int w = 0;
   int h = 0;
+  std::vector<uint32_t> pixels;
+
+  StubBitmap() = default;
+  StubBitmap(int width, int height) : w(width), h(height) {
+    if (w > 0 && h > 0) {
+      pixels.assign(static_cast<size_t>(w) * h, 0xFF204060u);
+    }
+  }
+
   bool drawsNothing() const { return w <= 0 || h <= 0; }
   int width() const { return w; }
   int height() const { return h; }
+  size_t bytesPerPixel() const { return 4; }
+  size_t rowBytes() const { return static_cast<size_t>(std::max(0, w)) * 4; }
+  StubImageInfo info() const { return {w, h}; }
+  void* getPixels() { return pixels.empty() ? nullptr : pixels.data(); }
+  const void* getPixels() const {
+    return pixels.empty() ? nullptr : pixels.data();
+  }
+  bool tryAllocPixels(const StubImageInfo& i) {
+    if (i.w <= 0 || i.h <= 0) return false;
+    w = i.w;
+    h = i.h;
+    pixels.assign(static_cast<size_t>(w) * h, 0);
+    return true;
+  }
+  bool readPixels(const StubImageInfo& dst_info,
+                  void* dst,
+                  size_t dst_row_bytes,
+                  int,
+                  int) const {
+    if (!dst || dst_info.w != w || dst_info.h != h || pixels.empty()) {
+      return false;
+    }
+    const size_t row_bytes = static_cast<size_t>(w) * 4;
+    auto* out = static_cast<uint8_t*>(dst);
+    const auto* src = reinterpret_cast<const uint8_t*>(pixels.data());
+    for (int y = 0; y < h; ++y) {
+      std::copy_n(src + static_cast<size_t>(y) * row_bytes, row_bytes,
+                  out + static_cast<size_t>(y) * dst_row_bytes);
+    }
+    return true;
+  }
 };
 
 struct CopyFromSurfaceSuccess {
@@ -182,11 +227,13 @@ class NavigationHandle {
   bool same_doc = false;
   bool committed = true;
   bool primary_main = true;
+  GURL url;
   RenderFrameHost* frame = nullptr;
   int64_t GetNavigationId() const { return id; }
   bool IsSameDocument() const { return same_doc; }
   bool HasCommitted() const { return committed; }
   bool IsInPrimaryMainFrame() const { return primary_main; }
+  const GURL& GetURL() const { return url; }
   RenderFrameHost* GetRenderFrameHost() const { return frame; }
 };
 
@@ -205,6 +252,8 @@ class WebContents {
   bool destroyed = false;
   bool loading = false;
   Visibility visibility = Visibility::VISIBLE;
+  GURL visible_url;
+  GURL committed_url;
   std::vector<WebContentsObserver*> observers;
   std::map<std::type_index, std::unique_ptr<UserDataHolder>> user_data;
 
@@ -219,6 +268,8 @@ class WebContents {
   }
   RenderFrameHost* GetPrimaryMainFrame() { return main_frame; }
   RenderWidgetHostView* GetRenderWidgetHostView() { return &view; }
+  const GURL& GetVisibleURL() const { return visible_url; }
+  const GURL& GetLastCommittedURL() const { return committed_url; }
   bool IsBeingDestroyed() const { return destroyed; }
   bool IsLoading() const { return loading; }
   Visibility GetVisibility() const { return visibility; }
@@ -247,6 +298,7 @@ class WebContentsObserver {
     if (contents_) contents_->AddObserver(this);
   }
   virtual void DidStartNavigation(NavigationHandle*) {}
+  virtual void ReadyToCommitNavigation(NavigationHandle*) {}
   virtual void DidFinishNavigation(NavigationHandle*) {}
   virtual void PrimaryPageChanged(Page&) {}
   virtual void RenderFrameCreated(RenderFrameHost*) {}

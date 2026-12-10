@@ -106,7 +106,6 @@ test("desktop settings panes, sections and deep-link targets have a native count
   requireParity(baseline.settingsPanes, sections);
   const nativeSections = new Set([...rows.matchAll(/\brow\(\s*"([a-z]+)\.[^"]+"\s*,\s*\w+\s*,\s*"([^"]+)"/g)].map(([, pane, title]) => `${pane}/${title}`));
   requireParity(baseline.settingsSections, nativeSections, {
-    "appearance/Window buttons": "Desktop compositor-specific title bar controls",
     "profiles/For all profiles": "GPUI places the shared profile controls in their feature sections",
   });
   for (const section of baseline.settingsLinks) assert.ok(settingsTargets().has(section.toLowerCase()), `Settings destination ${section}`);
@@ -251,14 +250,6 @@ test("app and UI timers and loops never add a dedicated worker thread", () => {
     "intro_music.rs#play": 1,
     "native_messaging.rs#resync_after_activation": 1,
     "plugins/official.rs#download": 1,
-    "plugins/service.rs#call_plugin_from": 1,
-    "plugins/service.rs#process_exited": 1,
-    "plugins/service.rs#query_omnibox_provider": 1,
-    "plugins/service.rs#schedule_flush": 1,
-    "plugins/service.rs#stop_process_if": 1,
-    "plugins/service/hooks.rs#poll_ready": 1,
-    "plugins/service/official_updates.rs#retry_later": 1,
-    "plugins/service/program_links.rs#settle_adoption": 1,
     "report.rs#save_draft": 1,
     "report.rs#send": 1,
     "scripting.rs#ticks": 1,
@@ -315,10 +306,6 @@ test("app and UI files that spawn threads keep their thread::sleep budget", () =
     "ipc.rs": 1,
     "native_messaging.rs": 1,
     "plugins/official.rs": 1,
-    "plugins/service.rs": 5,
-    "plugins/service/hooks.rs": 1,
-    "plugins/service/official_updates.rs": 1,
-    "plugins/service/program_links.rs": 1,
     "program_control_recovery.rs": 1,
     "report.rs": 1,
     "scripting.rs": 1,

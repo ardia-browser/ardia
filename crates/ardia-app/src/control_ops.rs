@@ -1,13 +1,17 @@
 pub mod air_traffic;
 pub mod bookmarks;
 pub mod cascade;
+pub mod challenge;
 pub mod devtools;
 pub mod devtools_inspect;
 pub mod downloads;
 pub mod extensions;
 pub mod favicons;
+pub mod features;
 pub mod files;
+pub mod handoff;
 pub mod history;
+pub mod interceptors;
 pub mod issues;
 pub mod kit;
 pub mod live;
@@ -16,6 +20,7 @@ pub mod media;
 pub mod menus;
 pub mod offscreen;
 pub mod old;
+pub mod page_window_drag;
 #[cfg(test)]
 mod parity;
 pub mod peek;

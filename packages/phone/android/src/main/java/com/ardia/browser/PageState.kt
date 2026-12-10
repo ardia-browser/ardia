@@ -47,7 +47,32 @@ data class FindResult(val query: String, val activeIndex: Int, val total: Int, v
     val hasMatches: Boolean get() = total > 0
 }
 
-class FullscreenVideo internal constructor(val view: View, private val onExit: () -> Unit) {
+data class VideoClock(
+    val position: Double,
+    val duration: Double?,
+    val playing: Boolean,
+    val rate: Double = 1.0,
+    val inPlayer: Boolean = false,
+    val popOut: Boolean = false,
+    val title: String = "",
+    val aspect: Double = 0.0,
+)
+
+interface FullscreenPlayback {
+    fun clock(): VideoClock?
+
+    fun seek(seconds: Double): Boolean
+
+    fun skip(seconds: Double): Boolean
+
+    fun play(): Boolean = false
+
+    fun pause(): Boolean = false
+
+    fun setRate(rate: Double): Boolean = false
+}
+
+class FullscreenVideo internal constructor(val view: View, val playback: FullscreenPlayback? = null, private val onExit: () -> Unit) {
     private var watcher: ((Boolean) -> Unit)? = null
 
     var held = false

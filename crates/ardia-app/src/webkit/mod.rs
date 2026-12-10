@@ -20,6 +20,8 @@ pub mod page_file;
 pub mod page_text;
 pub mod passkeys;
 pub mod permissions;
+#[cfg(target_os = "macos")]
+pub mod plugin_scripts;
 pub mod retiring;
 pub mod services;
 pub mod site_answers;
@@ -104,6 +106,7 @@ pub enum WebKitEvent {
     Message(services::PageMessage),
     Menu(context_menu::MenuCommand),
     UnclaimedEscape,
+    PersonInput,
 }
 
 pub type WebKitSink = Arc<dyn Fn(TabId, WebKitEvent) + Send + Sync>;

@@ -26,6 +26,7 @@ final class CompletingFieldView: ExpoView {
 
   let field = CompletingTextField()
   let editing = CompletingFieldEditing()
+  var onEditAccepted: (() -> Void)?
   private var eventCount = 0
   private var focusedOnce = false
 
@@ -60,6 +61,7 @@ final class CompletingFieldView: ExpoView {
       self.field.wantsFocus = false
       self.onFocusChange(["focused": focused])
     }
+    editing.onEdit = { [weak self] in self?.onEditAccepted?() }
     field.onSuffixChange = { [weak self] suffix in self?.onSuffixChange(["suffix": suffix]) }
     field.onTextScrolled = { [weak self] in self?.onFieldScroll([:]) }
     addSubview(field)
@@ -77,6 +79,7 @@ final class CompletingFieldView: ExpoView {
       NSAttributedString(string: text, attributes: placeholderColor.map { [.foregroundColor: $0] } ?? [:])
     }
     if textCountProp >= eventCount, field.markedTextRange == nil, textProp != field.editor.typed {
+      editing.noteExternalReset()
       field.reset(to: textProp)
     }
     editing.offer(offerProp, to: field)
@@ -99,13 +102,17 @@ final class CompletingFieldView: ExpoView {
 
   @MainActor
   func showStart() {
-    guard field.isFirstResponder else { return }
-    field.caretAtStart()
+    editing.showStart(in: field)
   }
 
   @MainActor
   func releaseSelection() {
     editing.releaseSelection(in: field)
+  }
+
+  @MainActor
+  func cancelHeldSelection() {
+    editing.cancelHeldSelection()
   }
 
   @MainActor
@@ -118,7 +125,9 @@ final class CompletingFieldView: ExpoView {
   func replace(_ text: String, selectsAll: Bool) {
     field.reset(to: text)
     if selectsAll, !text.isEmpty {
-      DispatchQueue.main.async { [weak self] in self?.field.selectAllShowingStart() }
+      editing.requestReplaceSelection(in: field)
+    } else {
+      editing.noteExternalReset()
     }
   }
 

@@ -85,8 +85,8 @@ export function ReaderView({ tabId, closing = false, onHidden }: { tabId: string
   const leaving = onHidden !== undefined && closing;
   const done = useRef<ViewInstance>(null);
   const { ref: overlayRef, ...overlay } = useModalOverlay({ open: true, closing, onDismiss: closeReader, focus: material ? undefined : done, returnFocusTo: pageMenuOpener });
-  const donePress = usePressStyle("text");
-  const appearancePress = usePressStyle("icon");
+  const donePress = usePressStyle("text", { scales: false });
+  const appearancePress = usePressStyle("icon", { scales: false });
   const readsPrivately = useTab(tabId)?.isPrivate === true;
   const dark = useDarkScheme();
   const settings = useReaderSettings();

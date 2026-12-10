@@ -35,8 +35,17 @@ final class IncognitoEyesView: ExpoView {
     lids.lineJoin = .round
     lidView.layer.addSublayer(lids)
     addSubview(lidView)
+    registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in self.paint() }
     refresh()
     show(animated: false)
+  }
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    if window == nil {
+      closingHaptic?.cancel()
+      closingHaptic = nil
+    }
   }
 
   private func refresh() {

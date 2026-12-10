@@ -2,8 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } fro
 import { Platform, Pressable, StyleSheet, Text } from "react-native";
 import Animated, { runOnJS, useAnimatedReaction, useAnimatedStyle, useSharedValue, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
 import { isLabBuild } from "../../platform/lab";
-import { haptics } from "../../state/app/haptics";
 import { launchArguments } from "../../state/app/launchFlags";
+import { usePageInsecure } from "../../state/browse/hooks";
 import { usePageBusy } from "../../state/page/hooks";
 import type { BrowserTab } from "../../state/tabs/tabModels";
 import { capsule, chromeLayout, controlSize, Favicon, floatingBarLayout, LoadWash, motionAliases, PlateInk, pressedLook, screenReaderActions, slopToReach, Symbol, tabsMotion, useReduceMotion, useTheme, useWashTint, type LoadWashValues } from "../ui";
@@ -28,13 +28,13 @@ export function HostPill({ tab, dark, wash = null, shown, anchors = false, sampl
   const { rowPressed } = useTheme();
   const reduceMotion = useReduceMotion();
   const washTint = useWashTint(tab.isPrivate, dark);
-  const address = barAddress(tab);
+  const insecure = usePageInsecure(tab.id, tab.url);
+  const address = barAddress(tab, insecure);
   const busy = usePageBusy(address.tabId);
   const back = useBarReturn();
   const [pressed, setPressed] = useState(false);
   const pressIn = () => {
     setPressed(true);
-    haptics.barPress();
   };
   const pressOut = () => setPressed(false);
   const glassShown = shown && back.centreGlass.shown;
@@ -51,9 +51,9 @@ export function HostPill({ tab, dark, wash = null, shown, anchors = false, sampl
       <Animated.View testID="hostPillCentreGlyphs" collapsable={false} style={[styles.content, back.centreGlyphs]}>
       <Animated.View testID="hostPillContent" nativeID={ids?.face} collapsable={false} style={[styles.content, styles.contentRow, contentStyle]}>
       {wash ? <LoadWash testID="hostPillLoadWash" values={wash} tint={washTint} cornerRadius={capsule(hostPillLayout.height)} /> : null}
-      <AddressMenuTrigger tab={tab} onMore={onMore}>
+      <AddressMenuTrigger tab={tab} onMore={onMore} style={styles.trigger}>
         {({ onLongPress, screenReaderActions: menuActions }) => (
-          <Pressable testID="hostPillButton" accessibilityRole="button" accessibilityLabel="Show Toolbar" accessibilityValue={{ text: spokenAddress(address) }} accessibilityState={{ busy }} accessibilityHint="Touch and hold for link options." {...screenReaderActions([{ name: "activate", run: onExpand }, ...menuActions])} onPress={onExpand} onLongPress={onLongPress} onPressIn={pressIn} onPressOut={pressOut} style={[styles.hit, pressedLook("text", pressed, false, rowPressed, reduceMotion)]}>
+          <Pressable testID="hostPillButton" accessibilityRole="button" accessibilityLabel="Show Toolbar" accessibilityValue={{ text: spokenAddress(address) }} accessibilityState={{ busy }} accessibilityHint="Touch and hold for link options." {...screenReaderActions([{ name: "activate", run: onExpand }, ...menuActions])} onPress={onExpand} onLongPress={onLongPress} onPressIn={pressIn} onPressOut={pressOut} style={[styles.hit, pressedLook("text", pressed, false, rowPressed, reduceMotion, false)]}>
             <PlateInk>
               {({ chrome: ink }) => (
                 <>
@@ -138,7 +138,8 @@ const styles = StyleSheet.create({
   pill: { maxWidth: hostPillLayout.maxWidth, height: hostPillLayout.height },
   reach: { position: "absolute", left: -REACH.left, right: -REACH.right, top: -REACH.top, bottom: -REACH.bottom },
   content: { flex: 1 },
-  contentRow: { flexDirection: "row", alignItems: "center" },
-  hit: { height: hostPillLayout.height, flexDirection: "row", alignItems: "center", gap: hostPillLayout.spacing, paddingHorizontal: hostPillLayout.sideInset },
-  host: { flexShrink: 1, fontSize: hostPillLayout.hostText, fontWeight: hostPillLayout.hostWeight },
+  contentRow: { flexDirection: "row", alignItems: "center", borderRadius: capsule(hostPillLayout.height), overflow: "hidden" },
+  trigger: { flexDirection: "row", flexShrink: 1, minWidth: 0 },
+  hit: { flexShrink: 1, minWidth: 0, height: hostPillLayout.height, flexDirection: "row", alignItems: "center", gap: hostPillLayout.spacing, paddingHorizontal: hostPillLayout.sideInset },
+  host: { flexShrink: 1, minWidth: 0, fontSize: hostPillLayout.hostText, fontWeight: hostPillLayout.hostWeight },
 });

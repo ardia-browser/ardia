@@ -207,7 +207,7 @@ object PhonePages {
         if (hostIsResumed()) shared?.prepareNewWebView()
     }
 
-    fun open(context: Context, pageId: String, url: String?, title: String?, isPrivate: Boolean, savedState: String?, waitForSavedState: Boolean = false): Page? {
+    fun open(context: Context, pageId: String, url: String?, title: String?, isPrivate: Boolean, savedState: String?, waitForSavedState: Boolean = false, primed: Boolean = false): Page? {
         val engine = engine(context)
         val existing = engine.existing(pageId)
         val setup = when {
@@ -216,7 +216,7 @@ object PhonePages {
             else -> setup(url, title, isPrivate, savedState)
         }
         val page = try {
-            engine.open(pageId, setup)
+            engine.open(pageId, setup, primed)
         } catch (refused: PrivatePagesUnavailableException) {
             throw privatePagesUnavailable()
         }
@@ -522,7 +522,7 @@ object PhonePages {
         val activity = host?.get() as? androidx.lifecycle.LifecycleOwner ?: return false
         if (!activity.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return false
         val view = views[pageId]?.get() ?: return false
-        if (!view.isAttachedToWindow || !view.isShown || view.width <= 0 || view.height <= 0) return false
+        if (view.primed || !view.isAttachedToWindow || !view.isShown || view.width <= 0 || view.height <= 0) return false
         if (!view.getGlobalVisibleRect(onScreenRect)) return false
         return onScreenRect.width().toLong() * onScreenRect.height() * 2 >= view.width.toLong() * view.height
     }

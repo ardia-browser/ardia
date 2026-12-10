@@ -23,6 +23,10 @@ export const useFrozenOrder = () => useBrowse((s) => s.frozenOrder);
 
 export const useOpeningTab = () => useBrowse((s) => s.opening);
 
+export const useDeckOpeningPage = (id: string) => useBrowse((s) => s.surface === "deck" && s.opening === id);
+
+export const usePrimedTab = () => useBrowse((s) => s.primed);
+
 export const usePageVeiled = (id: string) => useBrowse((s) => s.veiled === id);
 
 export const usePageCovered = (id: string) => useBrowse((s) => s.covered === id);

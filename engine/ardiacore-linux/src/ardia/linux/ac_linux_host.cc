@@ -302,7 +302,6 @@
 #include "ui/views/view_observer.h"
 #include "ui/views/view_targeter.h"
 #include "ui/views/view_targeter_delegate.h"
-#include "ui/views/view_constants_aura.h"
 #include "ui/views/view_tracker.h"
 #include "ui/views/view_utils.h"
 #include "ui/views/widget/widget.h"
@@ -1232,8 +1231,7 @@ bool HoldsNativeView(views::WebView* view, content::WebContents* contents) {
   views::NativeViewHost* holder = view->holder();
   gfx::NativeView native = contents->GetNativeView();
   if (!native || holder->native_view() != native) return false;
-  if (holder->layer_managed_by_views()) return holder->layer() && native->layer()->parent() == holder->layer();
-  return native->GetProperty(views::kHostViewKey) == holder;
+  return holder->layer() && native->layer()->parent() == holder->layer();
 }
 
 class DevToolsFrontendWatch : public content::WebContentsObserver {

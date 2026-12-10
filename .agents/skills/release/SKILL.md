@@ -653,9 +653,11 @@ Each release gets a Remotion film of its fixes: the same clicks on the previous 
 instances, captured by pid). A film is data, never a copied folder. In `apps/videos/scripts/fixes`:
 
 1. `sessions-<id>.mjs` writes the sessions the scenes start from, with `writeSession` and the shared tabs, profiles and
-   titles from `sessions-lib.mjs`.
+   titles from `sessions-lib.mjs` and the stand-in sites in `stand-ins.mjs`.
 2. `fixes-<id>.json` lists the segments (scene, title, body, cam, lead, tail; `dropEvents` for recorded event kinds the
-   film shouldn't draw). Scenes are `scenes/<name>.mjs`; `run.mjs <scene>…` films them on both builds.
+   film shouldn't draw). Scenes are `scenes/<name>.mjs`; `gpui-run.mjs <scene>…` films them on both GPUI builds
+   (`BEFORE_APP`, `AFTER_APP`, the DMGs' apps) with the frame tap, and `film-<id>.sh` runs the whole film
+   (`film-0251n5.sh` is the model; `apps/videos/README.md` › Release films has the runner's traps).
 3. `python3 gen.py fixes-<id>` writes `src/videos/fixes-<id>/segments.json`. A film that needs more than the shared
    overlays adds `hooks/fixes-<id>.py` with `clip(seg, side, clip, video_id)`.
 4. `src/videos/fixes-<id>/index.tsx` is six lines: `fixesFilm({ id, release, before, channel, segments })` from

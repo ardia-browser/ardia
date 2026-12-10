@@ -5,9 +5,16 @@ import { dirname } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import type { ReactElement } from "react";
 import { createStore } from "zustand/vanilla";
 import * as tabsState from "../tabs/tabsState.ts";
 import * as spaces from "../tabs/spaces.ts";
+import { deckGeometry } from "../../lib/deckGeometry.ts";
+import * as pullGeometry from "../../lib/deckPull.ts";
+import * as coverRules from "../../lib/pageCover.ts";
+import * as tabModels from "../tabs/tabModels.ts";
+import { neighboursToWarm } from "./neighbourWarmth.ts";
+import type { PageEngineEvent, PageState } from "../pages/store.ts";
 import * as words from "../../lib/sharedWords.ts";
 import { drawnPages } from "./drawnPages.ts";
 import type { ToastCard } from "../toasts/store.ts";
@@ -16,13 +23,13 @@ function load<T>(relative: string, modules: Record<string, unknown>): T {
   const path = fileURLToPath(new URL(relative, import.meta.url));
   const source = ts.transpileModule(readFileSync(path, "utf8"), {
     fileName: path,
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
   }).outputText;
   const module = { exports: {} };
   const require = createRequire(path);
   new Function("exports", "require", "module", "__filename", "__dirname", source)(
     module.exports,
-    (name: string) => name in modules ? modules[name] : name === "zustand" ? require(name) : {},
+    (name: string) => name in modules ? modules[name] : ["zustand", "react/jsx-runtime"].includes(name) ? require(name) : {},
     module, path, dirname(path),
   );
   return module.exports as T;
@@ -32,6 +39,9 @@ function harness(os: "ios" | "android") {
   const noop = () => undefined;
   let toast: ToastCard | null = null;
   const counts: string[] = [];
+  const visits: string[] = [];
+  let onPageEvent: ((event: PageEngineEvent) => void) | undefined;
+  let idle: (() => Promise<void>) | undefined;
   const search = { open: false, incognitoOnCancel: null as boolean | null };
   const database = {};
   const rows = new Map<string, tabsState.TabsData["open"][number]>();
@@ -52,10 +62,12 @@ function harness(os: "ios" | "android") {
         return [];
       },
       readArchivedTab: (_db: unknown, id: string) => rows.get(id) ?? null,
+      readTabState: () => null,
     },
     "./pictures": { forTheDatabase: (tab: unknown) => tab, forgetPictures: noop },
     "./warmPictures": { forgetWarmPictures: noop },
     "./privatePages": { privatePagesRefused: () => false },
+    "../settings/store": { currentPreferences: () => ({ autoArchiveDays: 30 }) },
     "../pages/store": { endPages: noop, deletePageSnapshots: noop, snapshotsCommitted: noop, savePageState: async () => null },
     "../../platform/lab": { labTrace: noop },
   });
@@ -74,6 +86,7 @@ function harness(os: "ios" | "android") {
     "../toasts/store": { showToast: (card: ToastCard) => { toast = card; } },
     "../search/store": {
       searchState: () => search,
+      applySearchEngine: noop,
       dismissSearch: () => { search.open = false; search.incognitoOnCancel = null; },
       presentSearch: (_origin: string, _query: string, was: boolean) => { search.open = true; search.incognitoOnCancel = was; },
     },
@@ -84,12 +97,26 @@ function harness(os: "ios" | "android") {
     "../library/store": { useLibrary: createStore(() => ({ open: false })) },
     "../onboarding/store": { useOnboarding: createStore(() => ({ showing: false })) },
     "../settings/nav": { settingsNav: () => ({ open: false }) },
+    "../settings/store": { loadPreferences: noop, currentPreferences: () => ({ hasFinishedOnboarding: true }) },
+    "../settings/widgetColor": { followColorInWidgets: noop },
+    "../history/store": { history: () => ({ pruneBefore: noop, record: (url: string) => { visits.push(url); } }) },
+    "../tabs/tabModels": tabModels,
+    "../pages/toneMemory": { rememberPageTones: noop, restorePageTones: noop },
+    "../../lib/whenIdle": { whenIdle: (callback: () => Promise<void>) => { idle = callback; return noop; } },
+    "./neighbourWarmth": { neighboursToWarm },
     "../page/store": { pageUi: () => ({ menuOpen: false, readerTabId: null, press: null }) },
     "./deckPull": { deckPull: { stage: { value: 0 } }, PULL_STAGE: { idle: 0 }, deckPullGrowing: () => null, deckPullArmed: () => null, showPulledPage: noop },
     "./deckTurn": { deckRevisionOf: () => "", noteDeckRevision: noop },
     "./drawnPages": { drawnPages },
     "../app/screenLayout": { useScreenLayout: createStore(() => ({ layout: { name: "phone" } })) },
-    "../pages/store": { settled: async (run: () => unknown) => run() },
+    "../pages/store": {
+      settled: async (run: () => unknown) => run(),
+      storeNavigation: noop,
+      pageNavigation: () => null,
+      livePageIds: async () => [],
+      warmPageInBackground: async () => true,
+      listenToPages: (receive: typeof onPageEvent) => { onPageEvent = receive; },
+    },
     "../../platform/links": { setHidesFromRecents: noop },
     "../../platform/lab": { labTrace: noop },
     "../app/interactionPerf": { markTiming: noop },
@@ -101,7 +128,7 @@ function harness(os: "ios" | "android") {
     return toast.action.run;
   };
   const visible = () => tabsState.deckOrder(tabs.currentTabs()).filter((tab) => tab.isPrivate === tabs.useTabs.getState().incognito).map((tab) => tab.id);
-  return { tabs, browse, counts, search, undo, visible, rows };
+  return { tabs, browse, counts, search, undo, visible, rows, visits, waitForIdle: () => idle?.(), sendPageEvent: (event: PageEngineEvent) => onPageEvent?.(event) };
 }
 
 test("Close All Undo returns the manually restored front tab and persists every member's final rank", () => {
@@ -246,4 +273,213 @@ test("deleting part of the archive preserves eligible Close All Undo and the sur
   assert.deepEqual(h.visible(), ["d", "c", "b"]);
   assert.equal(h.tabs.currentTabs().selectedId, "b");
   assert.deepEqual(h.counts, ["close_all_undone"]);
+});
+
+const noop = () => undefined;
+const nullValue = () => null;
+const appearance = () => ({ dark: false, canvas: "#fff" });
+const styleSheet = { create: <T,>(styles: T) => styles };
+
+test("a primed deck page defers requests and warm visits until the card opens", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+  const h = harness("ios");
+  const { browse, tabs } = h;
+  t.mock.method(tabs, "loadTabs", noop);
+  t.mock.method(tabs, "onTabWritesStalled", noop);
+  browse.startBrowser();
+  browse.useBrowse.setState({ surface: "browsing" });
+  const selected = tabs.currentTabs().selectedId;
+  assert.equal(selected, "b");
+  browse.pageStateChanged("b", { title: "", isLoading: false } as PageState);
+  h.waitForIdle();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.ok(h.counts.includes("tab_neighbours_warmed"));
+  const visit = "https://c.example/visited";
+  h.sendPageEvent({ name: "page.visited", pageId: "c", url: visit, title: "A held visit", kind: "link" });
+
+  const { PageSurface } = load<typeof import("../../components/browsing/PageSurface.tsx")>("../../components/browsing/PageSurface.tsx", {
+    react: {
+      useCallback: <T,>(value: T) => value,
+      useEffect: noop,
+      useLayoutEffect: (effect: () => void) => effect(),
+      useMemo: <T,>(factory: () => T) => factory(),
+      useRef: <T,>(current: T) => ({ current }),
+      useState: <T,>(initialize: () => T) => [initialize(), noop],
+    },
+    "react-native": { Platform: { OS: "ios" }, StyleSheet: styleSheet },
+    "../../state/browse/store": browse,
+    "../../state/browse/hooks": {
+      useArrivalCover: nullValue, useNavigation: nullValue, useOpeningCover: nullValue, usePageArriving: nullValue,
+      usePageCovered: nullValue, usePageTone: nullValue, usePageVeiled: nullValue,
+    },
+    "../../lib/pageTone": { shownTone: nullValue },
+    "../../state/browse/destination": { useDestinationCover: nullValue },
+    "../../state/tabs/store": tabs,
+    "../../state/media/store": { useMiniPlayerRoom: () => 0 },
+    "../../state/toasts/store": { useToastRoom: () => 0 },
+    "../../state/tabs/hooks": { useCanReopen: () => false },
+    "../../state/settings/hooks": { usePreferences: nullValue },
+    "../../state/settings/settingsRules": { pageSwipe: nullValue },
+    "../../lib/profileLook": { nativeLookColors: nullValue },
+    "../ui": { PageView: "PageView", usePageTheme: appearance, useProfileLook: appearance, useTheme: appearance },
+  });
+  const prompts: string[] = [];
+  const { PageRequestHost } = load<typeof import("../../components/browsing/PageRequests.tsx")>("../../components/browsing/PageRequests.tsx", {
+    react: { useState: (value: unknown) => [value], useEffect: (effect: () => void) => effect() },
+    "react-native": { Platform: { OS: "ios" }, StyleSheet: styleSheet },
+    "../../state/page/hooks": { usePageRequest: () => ({ id: "alert" }) },
+    "../../state/page/pagePrompts": { requestPlan: () => ({ kind: "dialog", dialog: {} }) },
+    "./systemRequest": { presentSystemRequest: (request: { id: string }) => prompts.push(request.id) },
+    "../ui": { useTheme: appearance, dialogLayout: {}, font: {}, radius: {}, space: {} },
+  });
+  const tab = tabsState.findTab(tabs.currentTabs(), "c")!;
+  browse.useBrowse.setState({ surface: "deck" });
+  const renderPage = () => {
+    const primed = browse.useBrowse.getState().primed === tab.id;
+    const native = PageSurface({ tab, toneBottom: 0, primed });
+    const dialog = PageRequestHost({ tabId: tab.id, suspended: native.props.primed });
+    if (dialog) dialog.type(dialog.props);
+  };
+
+  browse.primePage(tab.id);
+  renderPage();
+  assert.deepEqual(prompts, []);
+  assert.deepEqual(h.visits, []);
+  assert.equal(h.counts.includes("tab_switches_warm"), false);
+  browse.unprimePage();
+  assert.equal(tabs.currentTabs().selectedId, selected);
+  assert.equal(browse.useBrowse.getState().opening, null);
+  assert.deepEqual(h.visits, []);
+  assert.deepEqual(prompts, []);
+
+  browse.primePage(tab.id);
+  renderPage();
+  browse.beginOpeningTab(tab.id);
+  renderPage();
+  assert.equal(tabs.currentTabs().selectedId, tab.id);
+  assert.equal(browse.useBrowse.getState().primed, null);
+  assert.equal(h.counts.filter((field) => field === "tab_switches_warm").length, 1);
+  assert.deepEqual(h.visits, [visit]);
+  assert.deepEqual(prompts, ["alert"]);
+});
+
+test("the same cover replaces its placeholder with the opening card face and keeps its width", () => {
+  const { browse, tabs } = harness("ios");
+  const tab = tabsState.findTab(tabs.currentTabs(), "c")!;
+  const slots: unknown[] = [];
+  let cursor = 0;
+  let changed = false;
+  const { PageCover } = load<typeof import("../../components/browsing/PageCover.tsx")>("../../components/browsing/PageCover.tsx", {
+    react: {
+      memo: <T,>(component: T) => component,
+      useEffect: noop,
+      useState: <T,>(initial: T | (() => T)) => {
+        const index = cursor++;
+        if (!(index in slots)) slots[index] = typeof initial === "function" ? (initial as () => T)() : initial;
+        return [slots[index], (value: T) => { slots[index] = value; changed = true; }];
+      },
+    },
+    "react-native": { Platform: { OS: "ios" }, Dimensions: { get: () => ({ width: 400, height: 800 }) }, useWindowDimensions: () => ({ width: 400, height: 800 }), StyleSheet: styleSheet },
+    "react-native-reanimated": { default: { View: "AnimatedView" }, useAnimatedProps: nullValue, useAnimatedStyle: nullValue, useSharedValue: (value: number) => ({ value }) },
+    "../../lib/pageCover": coverRules,
+    "../../state/app/interactionPerf": { countRender: noop },
+    "../../state/browse/hooks": { useDeckOpeningPage: () => browse.useBrowse.getState().opening === tab.id, usePageTone: nullValue },
+    "../../state/browse/store": {
+      ...browse,
+      useBrowse: Object.assign((select: (state: ReturnType<typeof browse.useBrowse.getState>) => unknown) => select(browse.useBrowse.getState()), browse.useBrowse),
+    },
+    "../../state/pages/store": { pageNavigation: nullValue },
+    "../../state/search/omnibox": { display: (url: string) => new URL(url) },
+    "../../state/app/launchFlags": { launchArguments: () => ({ loadFreeze: null }) },
+    "../../state/tabs/store": tabs,
+    "../../state/tabs/tabsState": tabsState,
+    "../../state/tabs/warmPictures": { useWarmPicture: nullValue },
+    "../ui": { usePageTheme: appearance, TabFace: "TabFace" },
+    "./PageLoadingPlaceholder": { PageLoadingPlaceholder: "Placeholder" },
+    "../../state/browse/destination": { destinationCovers: () => false },
+    "../../lib/sharedWords": words,
+  });
+  const face = () => {
+    let tree: ReturnType<typeof PageCover>;
+    do {
+      cursor = 0;
+      changed = false;
+      tree = PageCover({ tab });
+    } while (changed);
+    return (tree as ReactElement<{ children: ReactElement<{ cardWidth?: number; children: ReactElement }> }>).props.children;
+  };
+  browse.primePage(tab.id);
+  assert.equal(face().type, "Placeholder");
+  browse.beginOpeningTab(tab.id, false, 196);
+  const opening = face();
+  assert.equal(opening.props.cardWidth, 196);
+  assert.equal(opening.props.children.type, "TabFace");
+  browse.useBrowse.setState({ opening: null, openingCardWidth: null });
+  assert.equal(face().props.cardWidth, 196);
+});
+
+function growthHarness() {
+  const springs: Array<(finished: boolean) => void> = [];
+  const identity = (value: unknown) => value;
+  const motion = load<typeof import("./deckPull.ts")>("./deckPull.ts", {
+    "react-native": { Platform: { OS: "ios" } },
+    "react-native-reanimated": {
+      makeMutable: (value: unknown) => ({ value }),
+      ReduceMotion: { Never: "never" },
+      runOnJS: identity,
+      runOnUI: identity,
+      withSpring: (to: number, _config: unknown, finish?: (finished: boolean) => void) => {
+        if (finish) springs.push(finish);
+        return 1 - to;
+      },
+      withTiming: identity,
+    },
+    "../../lib/deckPull": pullGeometry,
+    "../../platform/lab": { labTrace: () => undefined },
+  });
+  const geometry = deckGeometry(440, 956, 62, 34, 0, "ios", "redesigned", 48, 55);
+  const target = pullGeometry.stackPullTarget(geometry, "a", 0, 0, 0);
+  const landings: Array<{ id: string; interrupted: boolean }> = [];
+  const grow = (steady = false) =>
+    motion.growDeckPull(target, () => undefined, (id, interrupted) => landings.push({ id, interrupted }), steady);
+  return { motion, springs, landings, grow };
+}
+
+test("only the live growing page can interrupt the spring and its matching completion runs once", () => {
+  const { motion, springs, landings, grow } = growthHarness();
+  assert.equal(grow(), true);
+  assert.equal(motion.landGrowingPage("a"), false);
+  motion.showGrowingPageLive("a");
+  assert.equal(motion.landGrowingPage("b"), false);
+  assert.equal(motion.landGrowingPage("a"), true);
+  assert.equal(motion.deckPull.shrink.value, 0);
+  assert.equal(motion.deckPull.reveal.value, 0);
+  springs[0]!(false);
+  assert.equal(motion.landGrowingPage("a"), false);
+  springs[0]!(false);
+  assert.deepEqual(landings, [{ id: "a", interrupted: true }]);
+
+  motion.endDeckPull();
+  assert.equal(grow(), true);
+  motion.showGrowingPageLive("a");
+  springs[0]!(true);
+  assert.equal(landings.length, 1);
+  motion.deckPull.shrink.value = 0;
+  springs[1]!(true);
+  assert.equal(motion.landGrowingPage("a"), false);
+  assert.deepEqual(landings, [{ id: "a", interrupted: true }, { id: "a", interrupted: false }]);
+  motion.endDeckPull();
+});
+
+test("Reduce Motion allows touches when its live fade begins without interrupting a spring", () => {
+  const { motion, springs, landings, grow } = growthHarness();
+  assert.equal(grow(true), true);
+  assert.deepEqual(springs, []);
+  motion.showGrowingPageLive("a");
+  assert.equal(motion.growingPageIsLive("a"), false);
+  motion.showGrowingPage("a");
+  assert.equal(motion.growingPageIsLive("a"), true);
+  assert.equal(motion.landGrowingPage("a"), false);
+  assert.deepEqual(landings, [{ id: "a", interrupted: false }]);
+  motion.endDeckPull();
 });

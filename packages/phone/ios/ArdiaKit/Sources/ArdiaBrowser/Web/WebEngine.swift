@@ -75,7 +75,7 @@ public final class WebEngine {
     observeSystem()
   }
 
-  public func webTab(for id: UUID) -> WebTab? {
+  public func webTab(for id: UUID, primed: Bool = false) -> WebTab? {
     guard let tab = tabs.tab(id), !tab.isArchived else { return nil }
     let page = roster.page(id) ?? {
       let page = WebTab(id: id, engine: self, url: URL(string: tab.url))
@@ -83,7 +83,7 @@ public final class WebEngine {
       return page
     }()
     roster.activate(id)
-    page.pageShown()
+    if !primed { page.pageShown() }
     return page
   }
 

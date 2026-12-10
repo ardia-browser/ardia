@@ -264,20 +264,25 @@ test("the schema refuses free text, unknown fields and identifiers it doesn't kn
   }
 });
 
-test("a send or pin that began while sharing was off, or before it was turned off and on again, is never counted", () => {
+test("a send, pin or deck open that began without current consent is never counted", () => {
   const { gate, stored } = harness();
   const beganWhileOff = gate.countingWindow();
   gate.setSharing(true, "settings");
   beganWhileOff("tabs_sent");
+  beganWhileOff("deck_opens_finished_by_touch");
   assert.equal(stored.get(DAILY_KEY), undefined);
   const beganBeforeOff = gate.countingWindow();
   gate.setSharing(false, "settings");
   gate.setSharing(true, "settings");
   beganBeforeOff("pins_to_mac");
+  beganBeforeOff("deck_opens_finished_by_touch");
   assert.equal(stored.get(DAILY_KEY), undefined);
   const beganWhileOn = gate.countingWindow();
   beganWhileOn("tabs_sent");
-  assert.equal(JSON.parse(stored.get(DAILY_KEY)!).tabs_sent, 1);
+  beganWhileOn("deck_opens_finished_by_touch");
+  const counts = JSON.parse(stored.get(DAILY_KEY)!);
+  assert.equal(counts.tabs_sent, 1);
+  assert.equal(counts.deck_opens_finished_by_touch, 1);
 });
 
 test("a measurement taken while sharing was off, or before sharing was turned off and on again, is never sent", async () => {

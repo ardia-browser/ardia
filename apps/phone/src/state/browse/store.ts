@@ -93,9 +93,9 @@ import { syncOffered } from "../../platform/system";
 export type Surface = "start" | "browsing" | "deck";
 export type Sheet = "archive" | "spaces" | null;
 
-type BrowseState = { surface: Surface; sheet: Sheet; deckEntrance: string | null; frozenOrder: string[] | null; opening: string | null; openingCardWidth: number | null; veiled: string | null; covered: string | null; arriving: string | null; arrivalCover: string | null; openingCover: string | null; leaving: string | null };
+type BrowseState = { surface: Surface; sheet: Sheet; deckEntrance: string | null; frozenOrder: string[] | null; opening: string | null; openingCardWidth: number | null; veiled: string | null; covered: string | null; arriving: string | null; arrivalCover: string | null; openingCover: string | null; leaving: string | null; primed: string | null };
 
-export const useBrowse = create<BrowseState>()(() => ({ surface: "start", sheet: null, deckEntrance: null, frozenOrder: null, opening: null, openingCardWidth: null, veiled: null, covered: null, arriving: null, arrivalCover: null, openingCover: null, leaving: null }));
+export const useBrowse = create<BrowseState>()(() => ({ surface: "start", sheet: null, deckEntrance: null, frozenOrder: null, opening: null, openingCardWidth: null, veiled: null, covered: null, arriving: null, arrivalCover: null, openingCover: null, leaving: null, primed: null }));
 
 const lastVisits = new Map<string, Visit>();
 
@@ -321,7 +321,18 @@ export function beginOpeningTab(id: string, veiled = false, cardWidth: number | 
   cancelArrivalWait();
   openingSeq += 1;
   earlyCoverHides.delete(id);
-  useBrowse.setState({ opening: id, openingCardWidth: cardWidth, veiled: veiled ? id : null, covered: veiled ? id : null, openingCover: veiled ? `${OPENING_COVER_ID}-${openingSeq}` : null, arriving: null, leaving: null });
+  useBrowse.setState({ primed: null, opening: id, openingCardWidth: cardWidth, veiled: veiled ? id : null, covered: veiled ? id : null, openingCover: veiled ? `${OPENING_COVER_ID}-${openingSeq}` : null, arriving: null, leaving: null });
+}
+
+export function primePage(id: string) {
+  const now = useBrowse.getState();
+  if (now.surface !== "deck" || now.opening !== null || now.primed === id || !findTab(currentTabs(), id)) return;
+  markTiming("page primed");
+  useBrowse.setState({ primed: id });
+}
+
+export function unprimePage() {
+  if (useBrowse.getState().primed !== null) useBrowse.setState({ primed: null });
 }
 
 export function unveilOpeningPage(id: string) {
@@ -334,10 +345,14 @@ const drawnDocuments = drawnPages((id) => pageNavigation(id)?.document);
 
 export function notePageHosted(id: string) {
   drawnDocuments.hosted(id);
+  if (useBrowse.getState().primed === id && !heldVisits.has(id)) heldVisits.set(id, []);
+}
+
+export function notePageActivated(id: string) {
   if (loading.get(id) === false && !pageNavigation(id)?.failure && currentTabs().selectedId === id) warmNeighboursSoon(id);
-  if (!warmedPages.delete(id)) return;
-  countUsage("tab_switches_warm");
-  const held = heldVisits.get(id) ?? [];
+  if (warmedPages.delete(id)) countUsage("tab_switches_warm");
+  const held = heldVisits.get(id);
+  if (!held) return;
   heldVisits.delete(id);
   const tab = findTab(currentTabs(), id);
   if (tab) for (const visit of held) recordVisit(id, tab, visit.url, visit.title, visit.transition);
@@ -630,11 +645,11 @@ export function openTab(id: string) {
   pickSpaceOf(id);
   if (!setIncognito(isPrivateTab(currentTabs(), id))) {
     closePrivateTabs();
-    useBrowse.setState({ surface: "start", sheet: null, opening: null, veiled: null, covered: null });
+    useBrowse.setState({ surface: "start", sheet: null, opening: null, veiled: null, covered: null, primed: null });
     return;
   }
   if (currentTabs().selectedId !== id) selectTabById(id);
-  useBrowse.setState({ surface: "browsing", sheet: null, opening: null, veiled: null, covered: null, leaving: null });
+  useBrowse.setState({ surface: "browsing", sheet: null, opening: null, veiled: null, covered: null, leaving: null, primed: null });
   const tab = findTab(currentTabs(), id);
   if (tab && !tab.snapshotFileName && loading.get(id) === false) scheduleSnapshot(id);
 }
@@ -751,7 +766,7 @@ function enterDeck() {
   }
   const leaving = surface === "browsing" ? selected : null;
   labTrace(`PAGELAB deck shown with ${currentTabs().open.length} tabs, ${currentTabs().privates.length} private`);
-  useBrowse.setState({ surface: "deck", deckEntrance: leaving, frozenOrder: null, opening: null, veiled: null, covered: null, leaving });
+  useBrowse.setState({ surface: "deck", deckEntrance: leaving, frozenOrder: null, opening: null, veiled: null, covered: null, leaving, primed: null });
 }
 
 type DeckCapture = { id: string; pageTop: number | null; done: Promise<string | null> | null };
@@ -1014,7 +1029,7 @@ function enterDeckOnTurn(id: string, turn: number): boolean {
   noteDeckPullEntrance({ id, turn, phone: currentPhoneGeneration() });
   labTrace(`PAGELAB deck shown with ${currentTabs().open.length} tabs, ${currentTabs().privates.length} private`);
   markTiming("deck taps");
-  useBrowse.setState({ surface: "deck", deckEntrance: null, frozenOrder: null, opening: null, veiled: null, covered: null, leaving: null });
+  useBrowse.setState({ surface: "deck", deckEntrance: null, frozenOrder: null, opening: null, veiled: null, covered: null, leaving: null, primed: null });
   if (Platform.OS === "android") {
     if (turn !== 0) finishLiveDeckPreview(id, turn, capture);
     else if (capture) void takeDeckCapture(capture);
@@ -1323,7 +1338,7 @@ function pageVisited(id: string, url: string, reported: string, kind: VisitKind)
   if (isSyncableUrl(url)) updateTabById(id, { url: url === tab.url ? undefined : url, title: title.trim() ? title : undefined });
   const transition = transitions[kind];
   if (!transition || tab.isPrivate) return;
-  if (warmedPages.has(id) && currentTabs().selectedId !== id) {
+  if (heldVisits.has(id) || (warmedPages.has(id) && currentTabs().selectedId !== id)) {
     heldVisits.set(id, [...(heldVisits.get(id) ?? []), { url, title, transition }]);
     return;
   }
@@ -1561,7 +1576,8 @@ useTabs.subscribe((tabs) => {
     clearTimeout(snapshotTimers.get(id));
     snapshotTimers.delete(id);
   }
-  for (const id of [...warmedPages]) if (!findTab(tabs, id)) forgetWarmPage(id);
+  for (const id of warmedPages) if (!findTab(tabs, id)) forgetWarmPage(id);
+  for (const id of heldVisits.keys()) if (!findTab(tabs, id)) heldVisits.delete(id);
   const shown = tabs.selectedId;
   if (shown && loading.get(shown) === false && !pageNavigation(shown)?.failure && useBrowse.getState().surface === "browsing") warmNeighboursSoon(shown);
 });

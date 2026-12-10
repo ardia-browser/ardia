@@ -758,7 +758,7 @@ fn star_opens_the_dialog_under_the_field(
     cx: &mut TestAppContext,
     case: &str,
 ) -> gpui::Bounds<gpui::Pixels> {
-    point_at(browser, cx, "arc-address");
+    point_at(browser, cx, "arc-address-actions");
     browser.click(cx, "field-bookmark");
     browser.redraw(cx);
     let field = browser

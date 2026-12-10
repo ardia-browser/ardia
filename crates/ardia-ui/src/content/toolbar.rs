@@ -1314,6 +1314,22 @@ pub fn sidebar_field_extensions_shown(c: &Chrome, hovered: bool) -> bool {
         || crate::content::toolbar_extensions::drag_of(&c.window.id).is_some()
 }
 
+pub fn sidebar_field_has_accessories(c: &Chrome, room: f32) -> bool {
+    let Some(tab) = c.active else {
+        return false;
+    };
+    let feed = crate::content::toolbar_extensions::feed_from_host(
+        c.host.as_ref(),
+        &c.window.id,
+        Some(&tab.id),
+    );
+    let actions = feed.actions_of(&c.window.profile_id);
+    let casting = feed.casting.contains(&tab.id);
+    let row = &sidebar_field_row();
+    let limit = items_fitting(row, room);
+    trailing_items(casting && limit > 0, actions.len(), limit).count() > 0
+}
+
 pub fn sidebar_field_accessories(
     c: &Chrome,
     shown: bool,

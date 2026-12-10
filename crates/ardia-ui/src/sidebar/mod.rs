@@ -95,7 +95,13 @@ pub const FIELD_TEXT_GAP: f32 = 6.0;
 pub const FIELD_TEXT_ALONE: f32 = 10.0;
 pub const FIELD_TRAIL_FADE: f32 = 14.0;
 const FIELD_EMPTY_LEFT: f32 = 12.0;
-const FIELD_ADDRESS_MIN: f32 = 26.0;
+const FIELD_ADDRESS_MIN: f32 = 82.0;
+const FIELD_ADDRESS_SHARE: f32 = 0.48;
+pub const FIELD_ACTIONS_TRIGGER_WIDTH: f32 = FIELD_CONTROL_BOX + FIELD_CONTROL_INSET;
+
+pub(crate) fn field_address_reserve(field_width: f32) -> f32 {
+    (field_width * FIELD_ADDRESS_SHARE).max(FIELD_ADDRESS_MIN)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FieldButtons {
@@ -485,7 +491,32 @@ fn address_field(c: &Chrome) -> AnyElement {
                 )
             });
             if empty {
+                let always = c.state.settings.address_bar_buttons
+                    == ardia_state::settings::AddressBarButtons::Always;
+                let actions_hovered = crate::window::hover_hold::address_field_buttons_hovered(c);
+                let room = field_accessory_room(c.layout.sidebar_width, None);
+                let has_accessories =
+                    crate::content::toolbar::sidebar_field_has_accessories(c, room);
+                let accessories = has_accessories.then(|| {
+                    let shown_row = field_accessories(
+                        c,
+                        actions_hovered,
+                        None,
+                        (!extension_new_tab).then_some("empty_tab_sidebar_extension_presses"),
+                    );
+                    field_actions_container(
+                        c,
+                        field_hovered,
+                        always,
+                        FIELD_CONTROL_INSET,
+                        shown_row.into_iter().collect(),
+                    )
+                });
+                if !has_accessories {
+                    crate::window::hover_hold::clear_sidebar_field_actions(c.window.id.as_str());
+                }
                 this.when(!show_incognito, |this| this.pl(px(FIELD_EMPTY_LEFT)))
+                    .when(!has_accessories, |this| this.pr(px(FIELD_CONTROL_INSET)))
                     .on_hover({
                         let emit = c.emit.clone();
                         move |hovered, window, cx| emit.send(Msg::UrlHover(*hovered), window, cx)
@@ -504,44 +535,27 @@ fn address_field(c: &Chrome) -> AnyElement {
                             .text_color(p.placeholder)
                             .child(SharedString::new_static(FIELD_PLACEHOLDER)),
                     )
-                    .children(
-                        field_accessories(
-                            c,
-                            field_hovered,
-                            None,
-                            (!extension_new_tab).then_some("empty_tab_sidebar_extension_presses"),
-                        )
-                        .map(|row| {
-                            div()
-                                .flex_none()
-                                .pr(px(ardia_theme::tokens::space::XS))
-                                .child(row)
-                        }),
-                    )
+                    .children(accessories)
             } else {
-                this.pr(px(FIELD_CONTROL_INSET))
-                    .on_hover({
-                        let emit = c.emit.clone();
-                        move |hovered, window, cx| emit.send(Msg::UrlHover(*hovered), window, cx)
-                    })
-                    .on_mouse_down(MouseButton::Right, {
-                        let emit = c.emit.clone();
-                        let tab = c.active.map(|t| t.id.clone());
-                        move |event, window, cx| {
-                            cx.stop_propagation();
-                            if let Some(tab) = tab.clone() {
-                                emit.send(
-                                    Msg::Menu(Some((
-                                        MenuTarget::UrlBar(tab, None),
-                                        event.position,
-                                    ))),
-                                    window,
-                                    cx,
-                                );
-                            }
+                this.on_hover({
+                    let emit = c.emit.clone();
+                    move |hovered, window, cx| emit.send(Msg::UrlHover(*hovered), window, cx)
+                })
+                .on_mouse_down(MouseButton::Right, {
+                    let emit = c.emit.clone();
+                    let tab = c.active.map(|t| t.id.clone());
+                    move |event, window, cx| {
+                        cx.stop_propagation();
+                        if let Some(tab) = tab.clone() {
+                            emit.send(
+                                Msg::Menu(Some((MenuTarget::UrlBar(tab, None), event.position))),
+                                window,
+                                cx,
+                            );
                         }
-                    })
-                    .children(field_page(c, show_incognito))
+                    }
+                })
+                .children(field_page(c, show_incognito))
             }
         })
         .children(drag::pin_field_zone(c))
@@ -574,7 +588,7 @@ fn field_accessories(
 
 pub(crate) fn field_accessory_room(sidebar_width: f32, buttons: Option<FieldButtons>) -> f32 {
     let chrome = match buttons {
-        None => FIELD_EMPTY_LEFT + ardia_theme::tokens::space::XS,
+        None => FIELD_EMPTY_LEFT + FIELD_CONTROL_INSET,
         Some(buttons) => {
             let text = if buttons.leading {
                 FIELD_CONTROL_INSET + FIELD_TEXT_GAP
@@ -588,7 +602,77 @@ pub(crate) fn field_accessory_room(sidebar_width: f32, buttons: Option<FieldButt
             FIELD_CONTROL_INSET + text + controls as f32 * FIELD_CONTROL_BOX
         }
     };
-    (field_load_width(sidebar_width) - 2.0 * FIELD_BORDER - chrome - FIELD_ADDRESS_MIN).max(0.0)
+    let field_width = field_load_width(sidebar_width);
+    (field_width - 2.0 * FIELD_BORDER - chrome - field_address_reserve(field_width)).max(0.0)
+}
+
+fn field_actions_container(
+    c: &Chrome,
+    field_hovered: bool,
+    always: bool,
+    right_inset: f32,
+    actions: Vec<AnyElement>,
+) -> AnyElement {
+    let p = *c.p;
+    let probe =
+        crate::window::hover_hold::sidebar_field_actions_probe(c.window.id.as_str().to_owned());
+    let hover = {
+        let emit = c.emit.clone();
+        move |hovered: &bool, window: &mut Window, cx: &mut App| {
+            emit.send(Msg::UrlButtonsHover(*hovered), window, cx)
+        }
+    };
+    let base = div()
+        .id("arc-address-actions")
+        .debug_selector(|| "arc-address-actions".into())
+        .on_hover(hover)
+        .child(probe);
+    if !actions.is_empty() {
+        base.relative()
+            .flex_none()
+            .h_full()
+            .pr(px(right_inset))
+            .flex()
+            .items_center()
+            .children(actions)
+            .into_any_element()
+    } else if !always && field_hovered {
+        use crate::primitives::a11y::Accessible;
+        let trigger_radius = row_look::concentric(row_look::chrome_radius(), FIELD_CONTROL_INSET);
+        base.relative()
+            .flex_none()
+            .h_full()
+            .pr(px(right_inset))
+            .flex()
+            .items_center()
+            .child(
+                div()
+                    .id("field-actions-hint")
+                    .a11y_button("Address Bar Actions")
+                    .debug_selector(|| "field-actions-hint".into())
+                    .size(px(FIELD_CONTROL_BOX))
+                    .rounded(px(trigger_radius))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(c.emit.click(Msg::UrlButtonsHover(true)))
+                    .child(crate::primitives::icons::icon(
+                        Icon::Ellipsis,
+                        13.0,
+                        p.text_secondary.opacity(0.65),
+                    )),
+            )
+            .into_any_element()
+    } else {
+        base.absolute()
+            .right_0()
+            .top_0()
+            .bottom_0()
+            .w(px(FIELD_ACTIONS_TRIGGER_WIDTH))
+            .into_any_element()
+    }
 }
 
 fn field_load(c: &Chrome, tab: &ardia_state::tabs::Tab) -> AnyElement {
@@ -657,19 +741,20 @@ fn field_page(c: &Chrome, show_incognito: bool) -> Vec<AnyElement> {
         c.window.chrome.popover,
         Some(ardia_state::windows::Popover::SiteControls)
     );
-    let hovered = crate::window::hover_hold::address_field_hovered(c);
+    let field_hovered = crate::window::hover_hold::address_field_hovered(c);
+    let actions_hovered = crate::window::hover_hold::address_field_buttons_hovered(c);
     let insecure = matches!(
         tab.live.security,
         ardia_state::tabs::SecurityState::Insecure | ardia_state::tabs::SecurityState::Dangerous
     );
     let always =
         c.state.settings.address_bar_buttons == ardia_state::settings::AddressBarButtons::Always;
-    let shown = field_buttons(always, hovered, insecure);
+    let shown = field_buttons(always, actions_hovered, insecure);
     let host = crate::content::toolbar::page_host_label(&tab.url);
     let trail = crate::content::toolbar::url_trail(
         &tab.url,
         &tab.display_title(),
-        hovered,
+        field_hovered,
         c.state.settings.show_full_url,
     );
     let site = Msg::TogglePopover(ardia_state::windows::Popover::SiteControls);
@@ -699,6 +784,7 @@ fn field_page(c: &Chrome, show_incognito: bool) -> Vec<AnyElement> {
     }
     out.push(
         div()
+            .debug_selector(|| "arc-address-text".into())
             .flex_1()
             .min_w_0()
             .pl(px(if shown.leading || show_incognito {
@@ -706,6 +792,9 @@ fn field_page(c: &Chrome, show_incognito: bool) -> Vec<AnyElement> {
             } else {
                 FIELD_TEXT_ALONE
             }))
+            .when(!always && !field_hovered && !actions_hovered, |this| {
+                this.pr(px(FIELD_TEXT_ALONE))
+            })
             .flex()
             .items_center()
             .child(
@@ -735,10 +824,11 @@ fn field_page(c: &Chrome, show_incognito: bool) -> Vec<AnyElement> {
             )
             .into_any_element(),
     );
+    let mut trailing = Vec::new();
     if shown.page {
         let bookmarks = c.state.settings.show_bookmarks;
         let bookmarked = bookmarks && crate::bookmarks_bar::tab_is_bookmarked(c.state, tab);
-        out.push(if bookmarks {
+        trailing.push(if bookmarks {
             field_control(
                 c,
                 "field-bookmark",
@@ -773,7 +863,7 @@ fn field_page(c: &Chrome, show_incognito: bool) -> Vec<AnyElement> {
         });
     }
     if shown.site_controls {
-        out.push(field_control(
+        trailing.push(field_control(
             c,
             "field-site-trailing",
             Icon::Sliders,
@@ -782,9 +872,16 @@ fn field_page(c: &Chrome, show_incognito: bool) -> Vec<AnyElement> {
             site,
         ));
     }
-    if let Some(row) = field_accessories(c, hovered, Some(shown), None) {
-        out.push(row);
+    if let Some(row) = field_accessories(c, actions_hovered, Some(shown), None) {
+        trailing.push(row);
     }
+    out.push(field_actions_container(
+        c,
+        field_hovered,
+        always,
+        FIELD_CONTROL_INSET,
+        trailing,
+    ));
     out
 }
 
@@ -2236,5 +2333,16 @@ mod tests {
         assert_eq!(visible_slots(1.0, 4), vec![1]);
         assert_eq!(visible_slots(1.5, 4), vec![1, 2]);
         assert_eq!(visible_slots(-0.2, 4), vec![0]);
+
+        let shown = field_buttons(false, true, false);
+        let row = crate::content::toolbar::sidebar_field_row();
+        let fit = |width: f32, buttons: Option<FieldButtons>| {
+            crate::content::toolbar::items_fitting(&row, field_accessory_room(width, buttons))
+        };
+        assert_eq!(fit(160.0, Some(shown)), 0);
+        assert_eq!(fit(190.0, Some(shown)), 1);
+        assert_eq!(fit(250.0, Some(shown)), 2);
+        assert_eq!(fit(300.0, Some(shown)), 3);
+        assert_eq!(fit(190.0, None), 2);
     }
 }

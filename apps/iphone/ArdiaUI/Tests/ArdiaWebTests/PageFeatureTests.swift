@@ -1,0 +1,191 @@
+import ArdiaDesign
+import Foundation
+import Testing
+@testable import ArdiaWeb
+
+@Suite struct AddressFitTests {
+  @Test func `the registrable host is kept whole`() {
+    #expect(PageHost.registrable("expired.badssl.com") == "badssl.com")
+    #expect(PageHost.registrable("news.bbc.co.uk") == "bbc.co.uk")
+    #expect(PageHost.registrable("example.com") == "example.com")
+    #expect(PageHost.registrable("127.0.0.1") == "127.0.0.1")
+  }
+
+  @Test func `candidates drop leading subdomains one at a time and never the registrable host`() {
+    #expect(PageHost.fittingCandidates("a.b.example.co.uk") == ["a.b.example.co.uk", "…b.example.co.uk", "…example.co.uk"])
+    #expect(PageHost.fittingCandidates("expired.badssl.com") == ["expired.badssl.com", "…badssl.com"])
+    #expect(PageHost.fittingCandidates("badssl.com") == ["badssl.com"])
+    #expect(PageHost.fittingCandidates("New Tab") == ["New Tab"])
+  }
+}
+
+@Suite struct PageZoomTests {
+  @Test func `zoom steps clamp at both ends and reset to 100 percent`() {
+    var zoom = PageZoom.standard
+    #expect(zoom.percent == 100)
+    for _ in 0..<20 { zoom = zoom.applying(.zoomIn) }
+    #expect(!zoom.canZoomIn)
+    #expect(zoom.percent == 300)
+    for _ in 0..<20 { zoom = zoom.applying(.zoomOut) }
+    #expect(!zoom.canZoomOut)
+    #expect(zoom.percent == 50)
+    #expect(zoom.applying(.reset) == .standard)
+  }
+}
+
+@Suite struct ReaderArticleTests {
+  private static let paragraph = String(repeating: "word ", count: 70)
+
+  @Test func `a long article parses into blocks with reading time`() throws {
+    let body: [String: Any] = [
+      "title": "Notes", "byline": "Ada", "site": "Field Notes", "lead": "https://example.com/a.jpg",
+      "blocks": [["k": "h2", "t": "Start"], ["k": "p", "t": Self.paragraph], ["k": "p", "t": Self.paragraph], ["k": "img", "src": "/b.jpg", "t": "Cap"]],
+    ]
+    let article = try #require(ReaderArticle.parse(body, pageURL: URL(string: "https://example.com/post"), allowsImages: true))
+    #expect(article.blocks.count == 4)
+    #expect(article.source == "Field Notes · Ada")
+    #expect(article.minutes == 1)
+    #expect(article.blocks.last == .image(URL(string: "https://example.com/b.jpg")!, caption: "Cap"))
+  }
+
+  @Test func `short pages are not articles`() {
+    #expect(ReaderArticle.parse(["blocks": [["k": "p", "t": "Too short."]]], pageURL: nil, allowsImages: true) == nil)
+  }
+
+  @Test func `images are dropped when not allowed or not https`() throws {
+    let body: [String: Any] = ["blocks": [["k": "p", "t": Self.paragraph + Self.paragraph], ["k": "img", "src": "http://x.test/a.png"], ["k": "img", "src": "https://x.test/a.png"]]]
+    let private_ = try #require(ReaderArticle.parse(body, pageURL: nil, allowsImages: false))
+    #expect(private_.blocks.count == 1)
+    let open = try #require(ReaderArticle.parse(body, pageURL: nil, allowsImages: true))
+    #expect(open.blocks.count == 2)
+  }
+
+  @Test func `text is cleaned of control and bidi characters`() {
+    #expect(ReaderArticle.clean("a\u{202E}b\u{0000}  c\n d", limit: 100) == "a b c d")
+  }
+}
+
+@Suite struct ReaderPreferencesTests {
+  @Test func `text size steps clamp`() {
+    var preferences = ReaderPreferences()
+    #expect(preferences.bodySize == 19)
+    for _ in 0..<10 { preferences = preferences.grown() }
+    #expect(!preferences.canGrow)
+    #expect(abs(preferences.bodySize - 30.4) < 0.001)
+    #expect(ReaderPreferences(step: -4).step == 0)
+  }
+}
+
+@Suite struct LoginReportTests {
+  private static let token = String(repeating: "ab", count: 16)
+
+  @Test func `well formed reports parse`() {
+    #expect(LoginReport.parse(["kind": "focus"]) == .focus)
+    #expect(LoginReport.parse(["kind": "submit", "armed": Self.token, "field": Self.token, "username": "sam", "password": "pw"])
+      == .submit(armed: Self.token, field: Self.token, username: "sam", password: "pw"))
+  }
+
+  @Test func `extra keys, bad tokens and oversized fields are refused`() {
+    #expect(LoginReport.parse(["kind": "focus", "x": 1]) == nil)
+    #expect(LoginReport.parse(["kind": "submit", "armed": "ABC", "field": Self.token, "username": "", "password": "pw"]) == nil)
+    #expect(LoginReport.parse(["kind": "submit", "armed": Self.token, "field": Self.token, "username": "", "password": String(repeating: "p", count: 4097)]) == nil)
+    #expect(LoginReport.parse(["kind": "submit", "armed": Self.token, "field": Self.token, "username": "", "password": ""]) == nil)
+  }
+
+  @Test func `origins are https only and keep non default ports`() {
+    #expect(LoginOrigin(url: URL(string: "http://example.com")) == nil)
+    #expect(LoginOrigin(url: URL(string: "https://www.Example.com/login"))?.value == "https://www.example.com")
+    #expect(LoginOrigin(url: URL(string: "https://example.com:8443/"))?.value == "https://example.com:8443")
+    #expect(LoginOrigin(url: URL(string: "https://www.example.com"))?.host == "example.com")
+  }
+
+  @Test func `arming refuses foreign tokens and floods`() {
+    var arming = LoginArming(token: Self.token)
+    let other = String(repeating: "cd", count: 16)
+    let mine = LoginReport.submit(armed: Self.token, field: Self.token, username: "", password: "p")
+    let foreign = arming.accepts(.submit(armed: other, field: other, username: "", password: "p"), at: 0)
+    #expect(!foreign)
+    let firstFive = (0..<5).map { arming.accepts(mine, at: Double($0)) }
+    #expect(firstFive == [true, true, true, true, true])
+    let sixth = arming.accepts(mine, at: 5)
+    #expect(!sixth)
+    let later = arming.accepts(mine, at: 11)
+    #expect(later)
+    #expect(LoginArming.freshToken().count == 32)
+  }
+
+  @Test func `the never list keeps the newest 500 origins`() throws {
+    var list = NeverSaveList()
+    for index in 0..<510 { list.add(try #require(LoginOrigin(url: URL(string: "https://site\(index).test")))) }
+    #expect(list.origins.count == 500)
+    #expect(list.contains(try #require(LoginOrigin(url: URL(string: "https://site509.test")))))
+    #expect(!list.contains(try #require(LoginOrigin(url: URL(string: "https://site0.test")))))
+  }
+}
+
+@Suite struct PastHistorySwipeRulesTests {
+  @Test func `only edge starts with a mostly horizontal move become a swipe`() {
+    #expect(PastHistorySwipeRules.startsAtEdge(x: 20))
+    #expect(!PastHistorySwipeRules.startsAtEdge(x: 30))
+    #expect(PastHistorySwipeRules.decide(dx: 5, dy: 1) == .undecided)
+    #expect(PastHistorySwipeRules.decide(dx: 17, dy: 10) == .swipe)
+    #expect(PastHistorySwipeRules.decide(dx: 15, dy: 10) == .refuse)
+    #expect(PastHistorySwipeRules.decide(dx: -20, dy: 0) == .refuse)
+  }
+
+  @Test func `commit uses hysteresis and flicks`() {
+    #expect(!PastHistorySwipeRules.isArmed(distance: 70, wasArmed: false))
+    #expect(PastHistorySwipeRules.isArmed(distance: 70, wasArmed: true))
+    #expect(PastHistorySwipeRules.commits(distance: 80, velocity: 0, wasArmed: true))
+    #expect(!PastHistorySwipeRules.commits(distance: 80, velocity: -100, wasArmed: true))
+    #expect(PastHistorySwipeRules.commits(distance: 55, velocity: 700, wasArmed: false))
+    #expect(!PastHistorySwipeRules.commits(distance: 40, velocity: 900, wasArmed: false))
+  }
+}
+
+@Suite struct DownloadActivityPacingTests {
+  @Test func `small downloads never start an activity`() {
+    #expect(!DownloadActivityPacing.wanted(expected: 500_000, received: 0))
+    #expect(DownloadActivityPacing.wanted(expected: 5_000_000, received: 0))
+    #expect(DownloadActivityPacing.wanted(expected: nil, received: 2_000_000))
+  }
+
+  @Test func `updates wait a second and a five percent step`() {
+    var pacing = DownloadActivityPacing()
+    let results = [
+      pacing.shouldUpdate(received: 0, expected: 100, at: 0),
+      pacing.shouldUpdate(received: 50, expected: 100, at: 0.5),
+      pacing.shouldUpdate(received: 3, expected: 100, at: 2),
+      pacing.shouldUpdate(received: 10, expected: 100, at: 2),
+      pacing.shouldUpdate(received: 100, expected: 100, at: 3.1),
+    ]
+    #expect(results == [true, false, false, true, true])
+  }
+}
+
+@Suite struct SummaryInputTests {
+  @Test func `pages need enough words and long ones are capped`() {
+    #expect(SummaryInput.prepare("too few words") == nil)
+    let long = String(repeating: "lorem ", count: 5000)
+    let prepared = SummaryInput.prepare(long)
+    #expect(prepared.map { $0.count <= SummaryInput.longestCharacters } == true)
+  }
+}
+
+@Suite struct ReaderTitleTests {
+  private static let paragraph = String(repeating: "word ", count: 140)
+
+  @Test func `a leading heading that repeats the title is dropped`() throws {
+    let body: [String: Any] = ["title": "Notes", "blocks": [["k": "h1", "t": "notes"], ["k": "p", "t": Self.paragraph]]]
+    let article = try #require(ReaderArticle.parse(body, pageURL: nil, allowsImages: false))
+    #expect(article.title == "Notes")
+    #expect(article.blocks.count == 1)
+  }
+
+  @Test func `a missing title comes from the leading heading`() throws {
+    let body: [String: Any] = ["blocks": [["k": "h2", "t": "Estuary"], ["k": "p", "t": Self.paragraph]]]
+    let article = try #require(ReaderArticle.parse(body, pageURL: nil, allowsImages: false))
+    #expect(article.title == "Estuary")
+    #expect(article.blocks.count == 1)
+  }
+}

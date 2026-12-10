@@ -12,6 +12,7 @@ public struct BrowsingRoot: View {
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.deckTransition) private var deckTransition
+  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
   private let session: WebSession
   @State private var pillTapped = false
@@ -51,6 +52,9 @@ public struct BrowsingRoot: View {
       session.didReceiveMemoryWarning()
     }
     .onDisappear { session.parkLive() }
+    .onChange(of: session.mediaTab?.state.media != nil, initial: true) { _, showing in
+      if model.isMiniPlayerShowing != showing { model.isMiniPlayerShowing = showing }
+    }
     .task { await runLaunchScript() }
   }
 
@@ -70,6 +74,15 @@ public struct BrowsingRoot: View {
     ZStack {
       Color.black
       pageStack(tab: tab, page: page, geometry: geometry, safeTop: safeTop, bottomInset: bottomInset)
+        .blur(radius: model.shell.search != nil && !reduceTransparency ? 22 : 0, opaque: true)
+        .animation(reduceMotion ? Motion.reducedFade : .smooth(duration: 0.34), value: model.shell.search != nil)
+      SoftEdgeFade(color: fadeColor(page))
+        .frame(height: geometry.screen.height - fadeTop(geometry: geometry, presentation: presentation))
+        .frame(maxHeight: .infinity, alignment: .bottom)
+        .opacity(presentation == .hidden || page.failure != nil || !page.hasPainted || model.shell.search != nil ? 0 : 1)
+        .animation(.easeOut(duration: 0.2), value: presentation)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
       ScrollEdgeAnchor(scrollView: tab.webView?.scrollView)
         .frame(width: geometry.row.width, height: geometry.control)
         .position(x: geometry.row.midX, y: geometry.row.midY)
@@ -92,6 +105,33 @@ public struct BrowsingRoot: View {
       .environment(\.colorScheme, barScheme(page))
       .offset(y: pullTravel > 0 ? min(pullTravel, geometry.insets.barTopFromBottom + 4) * 0.6 : 0)
       .simultaneousGesture(barDrag(core: core, geometry: geometry), including: presentation == .expanded ? .all : .subviews)
+      miniPlayer(geometry: geometry, presentation: presentation)
+      if let offer = page.saveOffer {
+        PasswordSaveBanner(offer: offer) { choice in
+          withAnimation(.easeIn(duration: 0.16)) { tab.answerSave(offer, save: choice ?? false) }
+        }
+        .frame(maxHeight: .infinity, alignment: .top)
+        .padding(.top, safeTop + 8)
+        .transition(.opacity.combined(with: .offset(y: -18)))
+      }
+      if let summary = page.summary {
+        SummaryStage(
+          phase: summary, title: page.title, host: page.barHost, isPrivate: page.isPrivate,
+          share: { text in TextShare.present(text) },
+          close: { withAnimation(.smooth(duration: 0.45)) { tab.closeSummary() } }
+        )
+        .transition(.opacity.combined(with: .scale(scale: 0.96)))
+        .zIndex(5)
+      }
+    }
+    .animation(.easeOut(duration: 0.22), value: page.saveOffer)
+    .animation(.smooth(duration: 0.5), value: page.summary == nil)
+    .overlay(alignment: .bottom) {
+      if let offer = page.loginOffer {
+        PasswordFillPill(offer: offer, fill: { tab.fill($0) }, dismiss: { tab.dismissLoginOffer() })
+          .padding(.bottom, geometry.screen.height - geometry.row.minY + 10)
+          .transition(.opacity)
+      }
     }
     .modifier(PageRequestPresenter(page: page))
     .userActivity(NSUserActivityTypeBrowsingWeb, isActive: !page.isPrivate && page.shareableURL != nil) { activity in
@@ -102,10 +142,14 @@ public struct BrowsingRoot: View {
     .onChange(of: page.scrollDirection) { _, direction in
       if direction == .down { pillTapped = false }
     }
-    .onChange(of: core.id, initial: true) {
+    .onChange(of: core.id) {
       pillTapped = false
       pagerOffset = 0
       session.show(core)
+    }
+    .task {
+      await Task.yield()
+      if session.liveTabID != model.selectedTab?.id, let selected = model.selectedTab { session.show(selected) }
     }
     .onChange(of: presentation, initial: true) { _, presentation in
       model.toastAnchor = presentation == .hidden ? .none : .barTop(fromBottom: presentation == .folded
@@ -147,6 +191,31 @@ public struct BrowsingRoot: View {
       .allowsHitTesting(model.shell.sheet == nil && pagerOffset == 0)
       .accessibilityHidden(model.shell.sheet != nil)
     }
+  }
+
+  @ViewBuilder
+  private func miniPlayer(geometry: BarGeometry, presentation: BarPresentation) -> some View {
+    if let playing = session.mediaTab, let media = playing.state.media, presentation != .hidden, model.shell.search == nil {
+      let fold = presentation == .folded ? 1.0 : 0.0
+      let goTo = { if playing.id != model.selectedTab?.id { model.selectTab(id: playing.id) } else { playing.expandBar() } }
+      MiniPlayer(tab: playing, media: media, geometry: geometry, fold: fold, goToTab: goTo)
+        .animation(reduceMotion ? Motion.reducedFade : .smooth(duration: 0.3), value: fold)
+      if presentation == .folded {
+        let pill = geometry.pill(width: 0)
+        MiniPlayerBeside(tab: playing, media: media)
+          .position(x: geometry.row.maxX - 32, y: pill.midY)
+          .transition(.opacity)
+      }
+    }
+  }
+
+  private func fadeTop(geometry: BarGeometry, presentation: BarPresentation) -> CGFloat {
+    presentation == .folded ? geometry.pill(width: 0).minY - SoftEdgeFade.lead : geometry.row.minY - SoftEdgeFade.lead
+  }
+
+  private func fadeColor(_ page: PageState) -> Color {
+    if let background = page.backgroundColor ?? page.themeColor { return Color(rgb: background) }
+    return barScheme(page) == .dark ? Color(white: 0.07) : .white
   }
 
   private var pullScale: CGFloat {
@@ -339,9 +408,10 @@ public struct BrowsingRoot: View {
     if let text = launch.pageURL, let validated = try? model.core.validateExternalUrl(text, source: .deepLinkUnsigned) {
       model.openPage(validated)
     }
-    guard let query = launch.findQuery else { return }
+    guard launch.findQuery != nil || launch.overlay != nil else { return }
     try? await Task.sleep(for: launch.delay)
-    session.liveTab?.presentFind(query: query)
+    if let query = launch.findQuery { session.liveTab?.presentFind(query: query) }
+    if let overlay = launch.overlay.flatMap(PageOverlayPreview.init(rawValue:)) { session.liveTab?.showOverlayPreview(overlay) }
   }
 }
 

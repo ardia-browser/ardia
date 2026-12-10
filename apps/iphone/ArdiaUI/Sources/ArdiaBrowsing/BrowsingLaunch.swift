@@ -3,6 +3,7 @@ import Foundation
 nonisolated struct BrowsingLaunch: Hashable, Sendable {
   var pageURL: String?
   var findQuery: String?
+  var overlay: String?
   var delay: Duration = .seconds(3)
 
   static let current = BrowsingLaunch(bundle: .main, arguments: ProcessInfo.processInfo.arguments)
@@ -21,6 +22,7 @@ nonisolated struct BrowsingLaunch: Hashable, Sendable {
     guard isTestBuild else { return }
     pageURL = Self.value(after: "-ArdiaPageURL", in: arguments)
     findQuery = Self.value(after: "-ArdiaFind", in: arguments)
+    overlay = Self.value(after: "-ArdiaPageOverlay", in: arguments)
     if let seconds = Self.value(after: "-ArdiaBrowseDelay", in: arguments).flatMap(Double.init), seconds.isFinite, seconds >= 0, seconds <= 60 {
       delay = .milliseconds(Int(seconds * 1000))
     }

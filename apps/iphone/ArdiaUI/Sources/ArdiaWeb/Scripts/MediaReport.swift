@@ -74,4 +74,5 @@ nonisolated public enum MediaCommand: String, Hashable, Sendable {
   case pause
   case skipBack
   case skipForward
+  case pictureInPicture
 }

@@ -121,3 +121,35 @@ public nonisolated final class PreviewCoreServices: CoreServices {
     return stream
   }
 }
+
+extension PreviewCoreServices: CoreNavigationServices {
+  public func commitNavigation(_ commit: CoreNavigationCommit) async throws(CoreError) -> CoreNavigationOutcome {
+    let result: Result<(CoreNavigationOutcome, [AsyncStream<CoreEvent>.Continuation]), CoreError> = state.withLock { state in
+      guard !state.isClosed else { return .failure(.closed) }
+      guard let index = state.snapshot.tabs.firstIndex(where: { $0.id == commit.tabId }) else {
+        return .failure(.invalidInput(field: "tabId", reason: .notAllowed))
+      }
+      var tab = state.snapshot.tabs[index]
+      let title = commit.title.isEmpty ? tab.title : commit.title
+      guard tab.url != commit.url || tab.title != title else {
+        return .success((CoreNavigationOutcome(revision: state.snapshot.revision, tabChanged: false), []))
+      }
+      tab.url = commit.url
+      tab.title = title
+      state.snapshot.tabs[index] = tab
+      state.snapshot.revision += 1
+      return .success((CoreNavigationOutcome(revision: state.snapshot.revision, tabChanged: true), Array(state.continuations.values)))
+    }
+    switch result {
+    case .failure(let error):
+      throw error
+    case .success(let (outcome, listeners)):
+      for listener in listeners { listener.yield(.tabsChanged(revision: outcome.revision)) }
+      return outcome
+    }
+  }
+
+  public func contentRules(bundledDir: String?, lists: [CoreFilterList]) async throws(CoreError) -> (any CoreContentRules)? {
+    nil
+  }
+}

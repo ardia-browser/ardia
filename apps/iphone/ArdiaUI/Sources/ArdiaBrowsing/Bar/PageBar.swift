@@ -134,10 +134,7 @@ struct PageBar: View {
               .frame(width: 28, height: 28)
           }
           leadingMark(size: FaviconSize.bar, lockSize: 14.72)
-          Text(page.barHost)
-            .font(.system(size: 15))
-            .lineLimit(1)
-            .truncationMode(.middle)
+          HostText(host: page.barHost, font: .system(size: 15))
             .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         }
         .padding(.leading, 13)
@@ -225,11 +222,12 @@ struct PageBar: View {
 
   @ViewBuilder
   private func leadingMark(size: CGFloat, lockSize: CGFloat) -> some View {
-    if page.security.isNotSecure {
+    if page.shownSecurity.isNotSecure {
       Image(systemName: "lock.open.fill")
         .font(.system(size: lockSize))
         .foregroundStyle(.red)
-        .frame(width: size + 2, height: size + 2)
+        .frame(width: lockSize + 4, height: size + 2)
+        .accessibilityHidden(true)
     } else if !incognito {
       Favicon(image: nil, pageURL: page.url?.absoluteString, size: size)
     }
@@ -248,7 +246,7 @@ struct PageBar: View {
         Text(page.barHost)
           .font(.system(size: 13.5, weight: .medium))
           .lineLimit(1)
-          .truncationMode(.middle)
+          .truncationMode(.head)
           .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         DownloadIndicator(downloads: downloads, size: .pill, accent: Color(rgb: lineColor), open: actions.openDownloads)
       }
@@ -294,6 +292,22 @@ private struct MorphID: ViewModifier {
 extension Color {
   init(rgb: RGB) {
     self = RGBA(rgb).color
+  }
+}
+
+struct HostText: View {
+  let host: String
+  let font: Font
+
+  var body: some View {
+    let candidates = PageHost.fittingCandidates(host)
+    ViewThatFits(in: .horizontal) {
+      ForEach(candidates, id: \.self) { candidate in
+        Text(candidate).font(font).lineLimit(1).fixedSize()
+      }
+      Text(candidates.last ?? host).font(font).lineLimit(1).truncationMode(.head)
+    }
+    .accessibilityLabel(host)
   }
 }
 #endif

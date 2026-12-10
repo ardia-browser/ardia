@@ -16,6 +16,7 @@ public final class WebSession {
   public let downloads: DownloadCenter
   public private(set) var liveTabID: String?
   public private(set) var revision = 0
+  public private(set) var mediaRevision = 0
 
   @ObservationIgnored public let blocker: ContentBlocker
   @ObservationIgnored let sessions: SessionStateStore
@@ -26,6 +27,13 @@ public final class WebSession {
   @ObservationIgnored private var tabs: [String: WebTab] = [:]
   @ObservationIgnored private var privateStore: WKWebsiteDataStore?
   @ObservationIgnored private var nowPlaying: NowPlayingBridge?
+  @ObservationIgnored public var loginVault: any LoginVault = UnconnectedLoginVault()
+  @ObservationIgnored public var summarizer: (any PageSummarizing)?
+  @ObservationIgnored public internal(set) var neverSave = NeverSaveList()
+  @ObservationIgnored private var pendingSaves: [UUID: PendingSave] = [:]
+  #if canImport(ActivityKit)
+  @ObservationIgnored private let liveActivities = DownloadLiveActivities()
+  #endif
 
   public init(
     snapshots: TabSnapshotStore = TabSnapshotStore(),
@@ -40,6 +48,9 @@ public final class WebSession {
     downloads.onFailure = { [weak self] name, reason in
       self?.model?.toasts.show(.downloadFailed(file: name, detail: reason.detail))
     }
+    #if canImport(ActivityKit)
+    downloads.observer = liveActivities
+    #endif
   }
 
   public func attach(_ model: AppModel) {
@@ -51,7 +62,14 @@ public final class WebSession {
       self.tab(for: selected).load(url)
       return true
     }
-    nowPlaying = NowPlayingBridge(session: self)
+    model.pageCommands = self
+    #if canImport(FoundationModels)
+    if summarizer == nil { summarizer = OnDeviceSummarizer() }
+    #endif
+    if blocker.source is NoContentRules {
+      let bundled = Bundle.main.url(forResource: "ContentRules", withExtension: nil)
+      blocker.source = CoreContentRuleSource(core: model.core, bundledDirectory: bundled) { Self.bundledLists(in: bundled) }
+    }
     Task { await blocker.refresh(isPrivate: false) }
   }
 
@@ -65,6 +83,8 @@ public final class WebSession {
   }
 
   public func existingTab(_ id: String) -> WebTab? { tabs[id] }
+
+  fileprivate func tabs(_ id: String) -> WebTab? { tabs[id] }
 
   public var liveTab: WebTab? { liveTabID.flatMap { tabs[$0] } }
 
@@ -168,7 +188,14 @@ public final class WebSession {
   }
 
   func mediaChanged(_ tab: WebTab) {
+    mediaRevision &+= 1
+    if nowPlaying == nil, tab.state.media != nil, !tab.isPrivate { nowPlaying = NowPlayingBridge(session: self) }
     nowPlaying?.update()
+  }
+
+  public var mediaTab: WebTab? {
+    _ = mediaRevision
+    return playingTab ?? tabs.values.filter { $0.state.media != nil }.max { $0.lastShown < $1.lastShown }
   }
 
   var playingTab: WebTab? {
@@ -178,7 +205,7 @@ public final class WebSession {
   func openInNewTab(_ url: URL, from tab: WebTab, background: Bool) {
     guard let model, NavigationPolicy.isWebPage(url) else { return }
     do {
-      let validated = try model.core.validateExternalUrl(url.absoluteString, source: .sync)
+      let validated = try model.core.validateExternalUrl(url.absoluteString, source: .page)
       let previous = model.selectedTab?.id
       model.openPage(validated, isPrivate: tab.isPrivate)
       if background, let previous { model.selectTab(id: previous) }
@@ -205,5 +232,96 @@ public final class WebSession {
   func share(_ url: URL) {
     model?.send(.present(.share(url: url.absoluteString)))
   }
+}
+
+struct PendingSave {
+  let origin: LoginOrigin
+  let username: String
+  let password: String
+  let heldAt: TimeInterval
+}
+
+
+extension WebSession {
+  nonisolated static func bundledLists(in directory: URL?) -> [CoreFilterList] {
+    guard let directory, let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false)) else { return [] }
+    return names.filter { $0.hasSuffix(".rules") }.sorted().prefix(64).map { CoreFilterList(id: String($0.dropLast(6)), source: .bundled) }
+  }
+
+  func commitNavigation(_ tab: WebTab, navigationId: UInt64, transition: CoreTransition) {
+    guard let model, let navigation = model.core.navigation, let url = tab.state.url, NavigationPolicy.isWebPage(url) else { return }
+    let commit = CoreNavigationCommit(
+      tabId: tab.id,
+      navigationId: navigationId,
+      url: url.absoluteString,
+      title: tab.state.title,
+      faviconUrl: nil,
+      transition: transition,
+      canGoBack: tab.state.canGoBack,
+      canGoForward: tab.state.canGoForward,
+      committedMs: Int64(Date().timeIntervalSince1970 * 1000)
+    )
+    Task { _ = try? await navigation.commitNavigation(commit) }
+  }
+
+  func holdPendingSave(_ offer: SaveOffer, password: String) {
+    let now = ProcessInfo.processInfo.systemUptime
+    pendingSaves = pendingSaves.filter { now - $0.value.heldAt < LoginArming.keptFor }
+    pendingSaves[offer.id] = PendingSave(origin: offer.origin, username: offer.username, password: password, heldAt: now)
+  }
+
+  func commitPendingSave(_ offer: SaveOffer) {
+    guard let pending = pendingSaves.removeValue(forKey: offer.id),
+      ProcessInfo.processInfo.systemUptime - pending.heldAt < LoginArming.keptFor
+    else { return }
+    let vault = loginVault
+    Task { [weak self] in
+      let saved = await vault.save(origin: pending.origin, username: pending.username, password: pending.password)
+      if !saved { self?.model?.toasts.show(Toast(key: "password-save-failed", title: "Ardia couldn’t save this password.", tone: .warning, outcome: .error)) }
+    }
+  }
+
+  func declinePendingSave(_ offer: SaveOffer) {
+    pendingSaves[offer.id] = nil
+    if !offer.isUpdate { neverSave.add(offer.origin) }
+  }
+
+  func forgetPendingSaves() {
+    pendingSaves.removeAll()
+  }
+}
+
+extension WebSession: PageCommands {
+  private var selected: WebTab? {
+    guard let id = model?.selectedTab?.id else { return liveTab }
+    return tabs(id)
+  }
+
+  public var pageInfo: PageInfo? { selected?.pageInfo }
+  public func find() { selected?.presentFind() }
+  public func reload() { selected?.reload() }
+  public func stop() { selected?.stopLoading() }
+  public func goBack() { selected?.goBack() }
+  public func goForward() { selected?.goForward() }
+
+  public func share() {
+    guard let url = selected?.state.shareableURL else { return }
+    share(url)
+  }
+
+  public func toggleReader() {
+    guard let tab = selected, let model else { return }
+    if tab.state.reader == nil, tab.state.isReadable {
+      tab.showReader()
+      model.send(.presentCover(.reader))
+    } else if model.shell.cover == .reader {
+      model.send(.dismissCover)
+    }
+  }
+
+  public func zoom(_ change: PageZoomChange) { selected?.zoom(change) }
+  public func setDesktopSite(_ enabled: Bool) { selected?.setDesktopSite(enabled) }
+  public func print() { selected?.printPage() }
+  public func summarize() { selected?.summarize() }
 }
 #endif

@@ -3,7 +3,7 @@ import Foundation
 import WebKit
 
 public final class ContentBlocker {
-  public let source: any ContentRuleSource
+  public var source: any ContentRuleSource
   private var compiled: [String: WKContentRuleList] = [:]
   private var current: [ContentRuleListSpec] = []
   private var installedOn: [ObjectIdentifier: (controller: WKUserContentController, enabled: Bool)] = [:]
@@ -21,8 +21,16 @@ public final class ContentBlocker {
         lists[spec.storeIdentifier] = ready
       } else if let found = try? await store.contentRuleList(forIdentifier: spec.storeIdentifier) {
         lists[spec.storeIdentifier] = found
-      } else if let made = try? await store.compileContentRuleList(forIdentifier: spec.storeIdentifier, encodedContentRuleList: spec.json) {
+      } else if let json = spec.json.isEmpty ? await source.json(for: spec.identifier) : spec.json,
+        json.utf8.count <= ContentRuleListSpec.longestJSON,
+        let made = try? await store.compileContentRuleList(forIdentifier: spec.storeIdentifier, encodedContentRuleList: json)
+      {
         lists[spec.storeIdentifier] = made
+      }
+    }
+    if let prefix = source.storePrefix, !prefix.isEmpty, let stored = await store.availableIdentifiers() {
+      for stale in stored where stale.hasPrefix(prefix) && lists[stale] == nil {
+        try? await store.removeContentRuleList(forIdentifier: stale)
       }
     }
     compiled = lists

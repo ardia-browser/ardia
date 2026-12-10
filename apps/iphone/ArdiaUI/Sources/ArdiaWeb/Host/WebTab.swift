@@ -1,5 +1,6 @@
 #if canImport(UIKit) && canImport(WebKit)
 import ArdiaDesign
+import ArdiaShell
 import Foundation
 import UIKit
 import WebKit
@@ -24,6 +25,15 @@ public final class WebTab: NSObject {
   private var committedGeneration = 0
   private var startedGeneration = 0
   private let mediaProxy = ScriptMessageProxy()
+  let loginProxy = ScriptMessageProxy()
+  var loginArmed = LoginArming()
+  var readerTask: Task<Void, Never>?
+  var summaryTask: Task<Void, Never>?
+  var edgeSwipe: PastHistorySwipe?
+  private var navigationCounter: UInt64 = 0
+  private var pendingTransition: CoreTransition?
+  private var isProvisional = false
+  private var lastCommittedURL: URL?
 
   init(id: String, isPrivate: Bool, url: URL?, title: String, savedState: Data?, session: WebSession) {
     state = PageState(tabID: id, isPrivate: isPrivate, url: url, title: title)
@@ -32,6 +42,7 @@ public final class WebTab: NSObject {
     self.session = session
     super.init()
     mediaProxy.receive = { [weak self] message in self?.receiveMedia(message) }
+    loginProxy.receive = { [weak self] message in self?.receiveLogin(message) }
   }
 
   public var id: String { state.tabID }
@@ -43,6 +54,7 @@ public final class WebTab: NSObject {
     guard let view = ensureWebView() else { return }
     if let restore = pendingState {
       pendingState = nil
+      pendingTransition = .restored
       view.interactionState = restore
       if view.url == nil, let pendingURL { view.load(URLRequest(url: pendingURL)) }
       pendingURL = nil
@@ -63,6 +75,7 @@ public final class WebTab: NSObject {
   public func load(_ url: URL) {
     guard NavigationPolicy.isWebPage(url) else { return }
     state.failure = nil
+    pendingTransition = .typed
     if let webView {
       webView.load(URLRequest(url: url))
     } else {
@@ -155,6 +168,8 @@ public final class WebTab: NSObject {
 
   func discard() {
     findWatch?.cancel()
+    readerTask?.cancel()
+    summaryTask?.cancel()
     state.cancelRequests()
     snapshotTask?.cancel()
     refreshTimeout?.cancel()
@@ -207,6 +222,13 @@ public final class WebTab: NSObject {
     let world = WKContentWorld.world(name: PageScripts.mediaWorldName)
     controller.addUserScript(WKUserScript(source: PageScripts.mediaReporter, injectionTime: .atDocumentEnd, forMainFrameOnly: false, in: world))
     controller.add(mediaProxy, contentWorld: world, name: PageScripts.mediaHandler)
+    if !isPrivate {
+      let passwords = WKContentWorld.world(name: PasswordScripts.worldName)
+      controller.addUserScript(
+        WKUserScript(source: PasswordScripts.tracker(armed: loginArmed.token), injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: passwords)
+      )
+      controller.add(loginProxy, contentWorld: passwords, name: PasswordScripts.handler)
+    }
     session.blocker.prepare(controller, forHost: state.url?.host(), isPrivate: isPrivate)
     let view = WKWebView(frame: .zero, configuration: configuration)
     view.navigationDelegate = self
@@ -218,7 +240,6 @@ public final class WebTab: NSObject {
     view.scrollView.contentInsetAdjustmentBehavior = .never
     view.scrollView.topEdgeEffect.style = .soft
     view.scrollView.bottomEdgeEffect.style = .soft
-    view.underPageBackgroundColor = .systemBackground
     view.isOpaque = false
     view.backgroundColor = .systemBackground
     #if DEBUG
@@ -228,6 +249,7 @@ public final class WebTab: NSObject {
     refresh.addTarget(self, action: #selector(pulledToRefresh(_:)), for: .valueChanged)
     view.scrollView.refreshControl = refresh
     apply(insets, to: view, previousTop: 0)
+    edgeSwipe = PastHistorySwipe(tab: self, view: view)
     webView = view
     state.isLoaded = true
     observe(view)
@@ -242,6 +264,11 @@ public final class WebTab: NSObject {
     view.uiDelegate = nil
     view.scrollView.delegate = nil
     view.configuration.userContentController.removeScriptMessageHandler(forName: PageScripts.mediaHandler, contentWorld: .world(name: PageScripts.mediaWorldName))
+    if !isPrivate {
+      view.configuration.userContentController.removeScriptMessageHandler(forName: PasswordScripts.handler, contentWorld: .world(name: PasswordScripts.worldName))
+    }
+    edgeSwipe?.detach()
+    edgeSwipe = nil
     session?.blocker.forget(view.configuration.userContentController)
     view.removeFromSuperview()
     webView = nil
@@ -264,12 +291,21 @@ public final class WebTab: NSObject {
     watch(\.url) { tab, view in tab.urlChanged(view.url) }
     watch(\.title) { tab, view in
       let title = PageRequestCopy.clean(view.title ?? "", limit: 300)
-      if tab.state.title != title, !title.isEmpty || view.url != nil { tab.state.title = title }
+      if tab.state.title != title, !title.isEmpty || view.url != nil {
+        tab.state.title = title
+        if tab.navigationCounter > 0, !title.isEmpty {
+          tab.session?.commitNavigation(tab, navigationId: tab.navigationCounter, transition: .other)
+        }
+      }
     }
     watch(\.hasOnlySecureContent) { tab, _ in tab.securityChanged() }
     watch(\.canGoBack) { tab, view in tab.state.canGoBack = view.canGoBack }
     watch(\.canGoForward) { tab, view in tab.state.canGoForward = view.canGoForward }
     watch(\.themeColor) { tab, view in tab.themeChanged(view.themeColor) }
+    watch(\.underPageBackgroundColor) { tab, view in
+      let rgb = Self.rgb(view.underPageBackgroundColor.resolvedColor(with: view.traitCollection))
+      if tab.state.backgroundColor != rgb { tab.state.backgroundColor = rgb }
+    }
     watch(\.fullscreenState) { tab, view in
       let fullscreen = view.fullscreenState != .notInFullscreen
       if tab.state.isFullscreen != fullscreen { tab.state.isFullscreen = fullscreen }
@@ -291,6 +327,11 @@ public final class WebTab: NSObject {
       state.url = url
       session?.pageMoved(self)
     }
+    if navigationCounter > 0, !isProvisional, url != lastCommittedURL {
+      navigationCounter &+= 1
+      lastCommittedURL = url
+      session?.commitNavigation(self, navigationId: navigationCounter, transition: .link)
+    }
     securityChanged()
   }
 
@@ -299,6 +340,15 @@ public final class WebTab: NSObject {
     let exception = session?.certificateExceptions.covers(webView.url, isPrivate: isPrivate) ?? false
     let security = PageSecurity.of(url: webView.url, hasOnlySecureContent: webView.hasOnlySecureContent, hasCertificateException: exception)
     if state.security != security { state.security = security }
+  }
+
+  static func rgb(_ color: UIColor) -> RGB? {
+    var red: CGFloat = 0
+    var green: CGFloat = 0
+    var blue: CGFloat = 0
+    var alpha: CGFloat = 0
+    guard color.getRed(&red, green: &green, blue: &blue, alpha: &alpha), alpha > 0.5 else { return nil }
+    return RGB(red: Double(red), green: Double(green), blue: Double(blue)).clamped
   }
 
   private func themeChanged(_ color: UIColor?) {
@@ -318,7 +368,7 @@ public final class WebTab: NSObject {
   }
 
   private func receiveMedia(_ message: WKScriptMessage) {
-    guard message.webView === webView, let report = MediaReport.parse(message.body) else { return }
+    guard message.webView === webView, message.world.name == PageScripts.mediaWorldName, let report = MediaReport.parse(message.body) else { return }
     state.media = report.state == .ended ? nil : report
     session?.mediaChanged(self)
   }
@@ -369,6 +419,17 @@ public final class WebTab: NSObject {
     state.enqueue(request)
   }
 
+  static func transition(for type: WKNavigationType, previous: CoreTransition?) -> CoreTransition {
+    switch type {
+    case .linkActivated: .link
+    case .formSubmitted, .formResubmitted: .formSubmit
+    case .backForward: previous == .restored ? .restored : .backForward
+    case .reload: .other
+    case .other: previous ?? .other
+    @unknown default: .other
+    }
+  }
+
   static func trust(in value: Any?) -> SecTrust? {
     guard let value else { return nil }
     let object = value as CFTypeRef
@@ -388,6 +449,9 @@ extension WebTab: WKNavigationDelegate {
   ) async -> (WKNavigationActionPolicy, WKWebpagePreferences) {
     guard webView === self.webView else { return (.cancel, preferences) }
     let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
+    if isMainFrame, pendingTransition != .typed || navigationAction.navigationType != .other {
+      pendingTransition = Self.transition(for: navigationAction.navigationType, previous: pendingTransition)
+    }
     let request = NavigationRequest(
       url: navigationAction.request.url,
       isMainFrame: isMainFrame,
@@ -410,6 +474,7 @@ extension WebTab: WKNavigationDelegate {
       if isMainFrame, let session {
         session.blocker.prepare(webView.configuration.userContentController, forHost: request.url?.host(), isPrivate: isPrivate)
       }
+      preferences.preferredContentMode = state.isDesktopSite ? .desktop : .mobile
       return (.allow, preferences)
     }
   }
@@ -434,6 +499,7 @@ extension WebTab: WKNavigationDelegate {
   public func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
     guard webView === self.webView else { return }
     startedGeneration &+= 1
+    isProvisional = true
     state.failure = nil
     refusedSite = nil
     snapshotTask?.cancel()
@@ -442,14 +508,21 @@ extension WebTab: WKNavigationDelegate {
   public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
     guard webView === self.webView else { return }
     committedGeneration = startedGeneration
+    isProvisional = false
+    navigationCounter &+= 1
+    lastCommittedURL = webView.url
+    let transition = pendingTransition ?? .other
+    pendingTransition = nil
     recovery.pageCommitted(host: webView.url?.host())
     state.hasPainted = true
     state.media = nil
     state.cancelRequests()
+    pageChangedForFeatures()
     expandBar()
     securityChanged()
     endRefreshIfDue()
     session?.pageCommitted(self)
+    session?.commitNavigation(self, navigationId: navigationCounter, transition: transition)
   }
 
   public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -470,6 +543,7 @@ extension WebTab: WKNavigationDelegate {
   private func failed(_ webView: WKWebView, _ error: any Error, provisional: Bool) {
     guard webView === self.webView else { return }
     let error = error as NSError
+    isProvisional = false
     recovery.loadFailed()
     state.isRetrying = false
     endRefresh()
@@ -494,11 +568,11 @@ extension WebTab: WKNavigationDelegate {
   }
 
   public func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
-    session?.downloads.track(download, isPrivate: isPrivate)
+    session?.downloads.track(download, isPrivate: isPrivate, site: isPrivate ? nil : state.barHost)
   }
 
   public func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
-    session?.downloads.track(download, isPrivate: isPrivate)
+    session?.downloads.track(download, isPrivate: isPrivate, site: isPrivate ? nil : state.barHost)
   }
 
   public func webView(
@@ -662,7 +736,7 @@ extension WebTab: WKUIDelegate {
       guard case .accepted = answer, let webView, let self else { return }
       webView.startDownload(using: URLRequest(url: url)) { [weak self] download in
         guard let self else { return }
-        self.session?.downloads.track(download, isPrivate: self.isPrivate)
+        self.session?.downloads.track(download, isPrivate: self.isPrivate, site: self.isPrivate ? nil : self.state.barHost)
       }
     })
   }

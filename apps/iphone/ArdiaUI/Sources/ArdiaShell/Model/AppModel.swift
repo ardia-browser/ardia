@@ -30,6 +30,7 @@ public final class AppModel {
   @ObservationIgnored private let wallClockMs: () -> Int64
   @ObservationIgnored private var recentOpens = RecentOpens()
   @ObservationIgnored public var selectedTabLoader: ((ValidatedUrl) -> Bool)?
+  @ObservationIgnored public var pageCommands: (any PageCommands)?
 
   public init(
     core: any CoreServices,

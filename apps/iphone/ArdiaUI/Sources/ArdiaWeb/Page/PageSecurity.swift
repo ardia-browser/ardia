@@ -45,6 +45,29 @@ nonisolated public enum PageHost {
     return trimmed.isEmpty ? String(localized: "New Tab") : String(trimmed.prefix(200))
   }
 
+  public static let secondLevelSuffixes: Set<String> = ["co", "com", "net", "org", "gov", "edu", "ac", "or", "ne", "go", "gob", "nic", "ltd", "plc"]
+
+  public static func registrable(_ host: String) -> String {
+    let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+    guard labels.count > 2, !host.contains(":"), Double(labels.last ?? "") == nil else { return host }
+    let tld = labels[labels.count - 1]
+    let second = labels[labels.count - 2]
+    let keep = tld.count == 2 && secondLevelSuffixes.contains(String(second)) ? 3 : 2
+    return labels.suffix(keep).joined(separator: ".")
+  }
+
+  public static func fittingCandidates(_ host: String) -> [String] {
+    let labels = host.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+    let base = registrable(host)
+    let baseCount = base.split(separator: ".", omittingEmptySubsequences: false).count
+    guard labels.count > baseCount else { return [host] }
+    var candidates = [host]
+    for dropped in 1...(labels.count - baseCount) {
+      candidates.append("…" + labels.dropFirst(dropped).joined(separator: "."))
+    }
+    return candidates
+  }
+
   public static func spoken(host: String, incognito: Bool, notSecure: Bool) -> String {
     var parts: [String] = []
     if incognito { parts.append(String(localized: "Incognito")) }

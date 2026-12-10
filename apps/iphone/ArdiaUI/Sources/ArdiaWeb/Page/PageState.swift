@@ -21,12 +21,19 @@ public final class PageState {
   public internal(set) var scrollDirection: ScrollDirection = .up
   public internal(set) var tone: PageTone?
   public internal(set) var themeColor: RGB?
+  public internal(set) var backgroundColor: RGB?
   public internal(set) var hasPainted = false
   public internal(set) var isFindPresented = false
   public internal(set) var media: MediaReport?
   public internal(set) var isLive = false
   public internal(set) var isLoaded = false
   public internal(set) var requests: [PageRequest] = []
+  public internal(set) var reader: ReaderPhase?
+  public internal(set) var zoom = PageZoom.standard
+  public internal(set) var isDesktopSite = false
+  public internal(set) var loginOffer: LoginOffer?
+  public internal(set) var saveOffer: SaveOffer?
+  public internal(set) var summary: SummaryPhase?
 
   public init(tabID: String, isPrivate: Bool, url: URL? = nil, title: String = "") {
     self.tabID = tabID
@@ -38,7 +45,7 @@ public final class PageState {
   public var barHost: String { PageHost.barText(url: failure?.failingURL ?? url, title: title) }
 
   public var spokenAddress: String {
-    PageHost.spoken(host: barHost, incognito: isPrivate, notSecure: security.isNotSecure)
+    PageHost.spoken(host: barHost, incognito: isPrivate, notSecure: shownSecurity.isNotSecure)
   }
 
   public var request: PageRequest? { isLive ? requests.first : nil }
@@ -48,7 +55,14 @@ public final class PageState {
     return url
   }
 
-  public var barTone: PageTone? { failure == nil ? tone : nil }
+  public var barTone: PageTone? {
+    guard failure == nil else { return nil }
+    return tone ?? backgroundColor.map { PageTone.of(red: $0.red, green: $0.green, blue: $0.blue) }
+  }
+
+  public var shownSecurity: PageSecurity { failure == nil ? security : .notSecure }
+
+  public var isReadable: Bool { failure == nil && hasPainted && shareableURL != nil }
 
   func enqueue(_ request: PageRequest) {
     guard requests.count < PageRequestLimits.queued else {

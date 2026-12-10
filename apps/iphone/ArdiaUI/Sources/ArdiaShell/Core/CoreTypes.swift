@@ -13,11 +13,12 @@ public nonisolated enum UrlSource: Hashable, Sendable, CaseIterable {
   case handoff
   case sync
   case outbox
+  case page
 
   public var isFromAnotherApp: Bool {
     switch self {
     case .deepLinkUnsigned, .defaultBrowser, .shareExtension, .actionExtension, .intent, .handoff, .outbox: true
-    case .typed, .pasted, .deepLinkSigned, .widget, .sync: false
+    case .typed, .pasted, .deepLinkSigned, .widget, .sync, .page: false
     }
   }
 

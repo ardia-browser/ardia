@@ -46,6 +46,7 @@ nonisolated public enum PageScripts {
     case .pause: "element.pause();"
     case .skipBack: "element.currentTime = Math.max(0, element.currentTime - \(skip));"
     case .skipForward: "element.currentTime = Math.min(element.duration || Infinity, element.currentTime + \(skip));"
+    case .pictureInPicture: "if (element.webkitSupportsPresentationMode && element.webkitSupportsPresentationMode('picture-in-picture')) { element.webkitSetPresentationMode(element.webkitPresentationMode === 'picture-in-picture' ? 'inline' : 'picture-in-picture'); }"
     }
     return """
     const elements = Array.from(document.querySelectorAll('video, audio'));

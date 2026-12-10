@@ -24,8 +24,15 @@ nonisolated public struct ContentRuleListSpec: Hashable, Sendable {
 }
 
 public protocol ContentRuleSource: AnyObject {
+  var storePrefix: String? { get }
   func ruleLists(isPrivate: Bool) async -> [ContentRuleListSpec]
+  func json(for identifier: String) async -> String?
   func blockersEnabled(forHost host: String?, isPrivate: Bool) -> Bool
+}
+
+extension ContentRuleSource {
+  public var storePrefix: String? { nil }
+  public func json(for identifier: String) async -> String? { nil }
 }
 
 public final class NoContentRules: ContentRuleSource {

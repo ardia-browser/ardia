@@ -19,12 +19,14 @@ public final class DownloadCenter: NSObject {
     public var received: Int64 = 0
     public var expected: Int64?
     public var phase: Phase = .running
+    public var site: String?
   }
 
   public private(set) var items: [Item] = []
   public private(set) var unseenFailures = 0
   public private(set) var lastFinishedAt: TimeInterval?
   @ObservationIgnored public var onFailure: ((String, DownloadFailureReason) -> Void)?
+  @ObservationIgnored public var observer: (any DownloadObserving)?
   @ObservationIgnored private var downloads: [ObjectIdentifier: (id: UUID, download: WKDownload)] = [:]
   @ObservationIgnored private var progressWatches: [UUID: [NSKeyValueObservation]] = [:]
   @ObservationIgnored private let directory: URL?
@@ -60,11 +62,11 @@ public final class DownloadCenter: NSObject {
     unseenFailures = 0
   }
 
-  public func track(_ download: WKDownload, isPrivate: Bool) {
+  public func track(_ download: WKDownload, isPrivate: Bool, site: String? = nil) {
     let id = UUID()
     download.delegate = self
     downloads[ObjectIdentifier(download)] = (id, download)
-    items.append(Item(id: id, name: DownloadName.fallback, isPrivate: isPrivate, startedAt: now()))
+    items.append(Item(id: id, name: DownloadName.fallback, isPrivate: isPrivate, startedAt: now(), site: site))
     let progress = download.progress
     progressWatches[id] = [
       progress.observe(\.completedUnitCount, options: [.new]) { [weak self] observed, _ in
@@ -73,6 +75,11 @@ public final class DownloadCenter: NSObject {
         Task { @MainActor in self?.update(id, received: received, expected: total > 0 ? total : nil) }
       }
     ]
+  }
+
+  public func cancel(activityID: String) {
+    guard let id = UUID(uuidString: activityID) else { return }
+    cancel(id)
   }
 
   public func cancel(_ id: UUID) {
@@ -92,6 +99,7 @@ public final class DownloadCenter: NSObject {
     guard let index = items.firstIndex(where: { $0.id == id }), items[index].phase == .running else { return }
     items[index].received = max(received, 0)
     items[index].expected = expected
+    observer?.downloadChanged(items[index])
   }
 
   private func item(for download: WKDownload) -> UUID? {
@@ -104,6 +112,7 @@ public final class DownloadCenter: NSObject {
     downloads = downloads.filter { $0.value.id != id }
     guard let index = items.firstIndex(where: { $0.id == id }), items[index].phase == .running else { return }
     items[index].phase = phase
+    observer?.downloadChanged(items[index])
     switch phase {
     case .finished:
       lastFinishedAt = now()
@@ -134,6 +143,10 @@ public final class DownloadCenter: NSObject {
   }
 }
 
+@MainActor public protocol DownloadObserving: AnyObject {
+  func downloadChanged(_ item: DownloadCenter.Item)
+}
+
 extension DownloadCenter: WKDownloadDelegate {
   public func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String) async -> URL? {
     guard let id = item(for: download) else { return nil }
@@ -146,7 +159,10 @@ extension DownloadCenter: WKDownloadDelegate {
       finish(id, phase: .failed(.cannotWrite))
       return nil
     }
-    if let index = items.firstIndex(where: { $0.id == id }) { items[index].name = url.lastPathComponent }
+    if let index = items.firstIndex(where: { $0.id == id }) {
+      items[index].name = url.lastPathComponent
+      observer?.downloadChanged(items[index])
+    }
     return url
   }
 

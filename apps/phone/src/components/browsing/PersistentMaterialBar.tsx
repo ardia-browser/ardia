@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { haptics } from "../../state/app/haptics";
-import { useSurface } from "../../state/browse/hooks";
+import { usePageInsecure, useSurface } from "../../state/browse/hooks";
 import { useSearchOpen } from "../../state/search/hooks";
 import { useSelectedTab } from "../../state/tabs/hooks";
 import { noteDeckBarTop, watchDeckBar } from "../../state/toasts/store";
@@ -236,7 +236,8 @@ export function useMaterialPillFold(progress: SharedValue<number> | null) {
 }
 
 export function MaterialBarPill({ tab, scheme, wash = null, onExpand, onMore }: { tab: BrowserTab; scheme: MaterialScheme; wash?: LoadWashValues | null; onExpand: () => void; onMore?: () => void }) {
-  const address = barAddress(tab);
+  const insecure = usePageInsecure(tab.id, tab.url);
+  const address = barAddress(tab, insecure);
   return (
     <AddressMenuTrigger tab={tab} onMore={onMore}>
       {({ onLongPress, screenReaderActions: menuActions }) => (
@@ -254,11 +255,10 @@ export function MaterialBarPill({ tab, scheme, wash = null, onExpand, onMore }: 
           style={[styles.pill, { backgroundColor: scheme.surfaceContainer }]}
         >
           {wash ? <LoadWash testID="materialBarPillLoadWash" values={wash} tint={materialWashTint(scheme, tab.isPrivate)} cornerRadius={materialShape.full} /> : null}
-          {address.isPrivate ? (
-            <Symbol name="eyes" size={materialBarPill.siteIcon} color={scheme.onSurfaceVariant} />
-          ) : address.insecure ? (
+          {address.isPrivate ? <Symbol name="eyes" size={materialBarPill.siteIcon} color={scheme.onSurfaceVariant} /> : null}
+          {address.insecure ? (
             <NotSecureLock testID="materialBarPillNotSecure" size={materialBarPill.siteIcon} color={scheme.error} />
-          ) : address.pageUrl ? (
+          ) : address.isPrivate ? null : address.pageUrl ? (
             <Favicon iconUrl={address.iconUrl} pageUrl={address.pageUrl} size={materialBarPill.siteIcon} />
           ) : null}
           <Text testID="materialBarPillHost" numberOfLines={1} ellipsizeMode="middle" style={[materialType.labelLarge, styles.pillHost, { color: scheme.onSurface }]}>

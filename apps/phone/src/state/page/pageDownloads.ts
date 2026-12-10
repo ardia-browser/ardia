@@ -75,6 +75,7 @@ export function cancelDownload(id: string) {
   const row = useRunningDownloads.getState().running.find((item) => item.id === id);
   cancelled.add(id);
   tracked.delete(id);
+  notificationsAsk.ended(id);
   noteDownloadEnded(id);
   noteDownloadStopped();
   const isPrivate = download ? download.isPrivate : row?.isPrivate !== false;
@@ -85,6 +86,7 @@ export function cancelDownload(id: string) {
 export function downloadCancelledElsewhere(id: string) {
   cancelled.add(id);
   tracked.delete(id);
+  notificationsAsk.ended(id);
   noteDownloadEnded(id);
   noteDownloadStopped();
 }
@@ -173,7 +175,7 @@ export function downloadStarted(event: PageDownload) {
     total: event.contentLength !== null && event.contentLength > 0 ? event.contentLength : null,
   };
   tracked.set(id, download);
-  notificationsAsk.started(id);
+  if (Platform.OS !== "ios" || !download.isPrivate) notificationsAsk.started(id);
   noteDownloadStarted(id, download.fileName, download.isPrivate, download.total);
 }
 
@@ -187,9 +189,13 @@ export function downloadsProgressed(list: readonly DownloadProgress[]) {
 
 function claim(event: Finished): Tracked | null {
   const found = event.id ? (tracked.get(event.id) ?? null) : ([...tracked.values()].find((download) => download.fileName === event.fileName) ?? null);
-  if (event.id) noteDownloadEnded(event.id);
+  if (event.id) {
+    notificationsAsk.ended(event.id);
+    noteDownloadEnded(event.id);
+  }
   if (!found) return null;
   tracked.delete(found.id);
+  notificationsAsk.ended(found.id);
   noteDownloadEnded(found.id);
   return found;
 }

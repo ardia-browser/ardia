@@ -1,4 +1,5 @@
 import { countUsage } from "../../state/telemetry/telemetry";
+import { usePageInsecure } from "../../state/browse/hooks";
 import { Activity, memo, useCallback, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -243,7 +244,8 @@ function DockedMainPageMenuBar({ tab, model, spread }: { tab: BrowserTab; model:
   const { scheme: tabScheme } = useMaterialTheme(tab.isPrivate);
   const scheme = !sheetDark && tab.isPrivate ? sheetScheme : tabScheme;
   const ripple = useMaterialRipple(true);
-  const address = barAddress(tab);
+  const insecure = usePageInsecure(tab.id, tab.url);
+  const address = barAddress(tab, insecure);
   const title = useMenuAddress(tab.id);
   const feedback = useTitleFeedback();
   const pinned = useIsPinned(tab.id);

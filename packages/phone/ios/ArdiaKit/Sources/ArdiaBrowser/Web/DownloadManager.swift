@@ -208,11 +208,10 @@ public final class DownloadManager {
   }
 
   nonisolated static func uniqueURL(in directory: URL, for suggested: String) -> URL {
-    let cleaned = suggested
-      .replacingOccurrences(of: "/", with: "-")
-      .replacingOccurrences(of: ":", with: "-")
+    let sanitized = ResponseDownload.sanitizedFileName(suggested)
       .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
-    let name = cleaned.isEmpty ? String(localized: "Download") : cleaned
+    let bounded = Self.boundedFileName(sanitized, maxBytes: 200)
+    let name = bounded.isEmpty ? String(localized: "Download") : bounded
     let base = (name as NSString).deletingPathExtension
     let ext = (name as NSString).pathExtension
     var candidate = directory.appending(path: name)
@@ -223,6 +222,23 @@ public final class DownloadManager {
       counter += 1
     }
     return candidate
+  }
+
+  private nonisolated static func boundedFileName(_ name: String, maxBytes: Int) -> String {
+    let byteCount: (String) -> Int = { max($0.utf8.count, $0.decomposedStringWithCanonicalMapping.utf8.count) }
+    guard byteCount(name) > maxBytes else { return name }
+    let ext = (name as NSString).pathExtension
+    let suffix = !ext.isEmpty && byteCount(ext) <= 16 && !ext.contains(where: \.isWhitespace) ? ".\(ext)" : ""
+    let stem = suffix.isEmpty ? name : (name as NSString).deletingPathExtension
+    let limit = max(1, maxBytes - byteCount(suffix))
+    var kept = ""
+    for character in stem {
+      let next = kept + String(character)
+      if byteCount(next) > limit { break }
+      kept = next
+    }
+    let trimmed = kept.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
+    return trimmed.isEmpty ? "" : trimmed + suffix
   }
 }
 

@@ -1417,9 +1417,13 @@
     {
       "id": "phone-page:downloadPrompt",
       "source": "page",
-      "guard": "iPhone's download prompt (Download \u201cname\u201d?) shows a file name the server or the link chose. The name is cut of whitespace, line breaks and every Unicode control and format character (Cc and Cf, so a right-to-left override can't disguise an extension), falls back to the link's last path part and then its host, and is shortened to 80 characters keeping a short extension (ResponseDownload.shownName). It is shown only as dialog text; the file itself is still named by WKDownload and DownloadManager. View is offered only for a main-frame response the page can show, and nothing downloads until the person taps Download; a superseded navigation's answer is dropped.",
+      "guard": "iPhone's download prompt (Download \u201cname\u201d?) shows a file name the server or the link chose. Both suggested names and percent-decoded URL path parts go through ResponseDownload.sanitizedFileName, which takes the basename past slash and backslash separators, strips every Unicode control, format, line/paragraph separator, surrogate, private-use and unassigned scalar (so a right-to-left override or newline can't disguise an extension or spoof the dialog), rejects dot segments, skips data: URL paths, falls back to host or a generic label, and shortens to 80 characters keeping a short extension. DownloadManager.uniqueURL runs the same sanitization and caps saved filenames to 200 UTF-8 bytes. Action downloads are restricted to http, https, blob and data schemes (ResponseDownload.allowsScheme). View is offered only for a main-frame response the page can show, nothing downloads until the person taps Download, and a superseded, cancelled, discarded or navigated prompt always cancels (ResponseDownload.responseDecision and navigationGeneration checks).",
       "checks": [
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/ResponseDownload.swift#static func sanitizedFileName",
         "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/ResponseDownload.swift#static func shownName",
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/ResponseDownload.swift#static func responseDecision",
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/ResponseDownload.swift#static func allowsScheme",
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/DownloadManager.swift#nonisolated static func uniqueURL",
         "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/WebTab.swift#fileprivate func askToDownload",
         "packages/phone/ios/ArdiaKit/Tests/ArdiaBrowserTests/ResponseDownloadTests.swift#a site can't put line breaks, control characters or a right-to-left override in the prompt"
       ],
@@ -1428,21 +1432,24 @@
     {
       "id": "phone-page:linkPreview",
       "source": "page",
-      "guard": "iPhone's link preview (a long press on a page link) loads the link in a separate WKWebView with the pressing tab's own data store, so an Incognito preview stays in the Incognito store, and the content blocker prepared for the link's host. It has no UI delegate (no alerts, prompts or new windows), takes no touches, plays no media without a tap, offers no Picture in Picture or AirPlay, refuses downloads, and allows only web routes (ExternalLinks.route), so a preview can't open another app. Opening the preview loads the same checked web link in the tab.",
+      "guard": "iPhone's link preview (a long press on a page link) loads only http and https web links (LinkPreviewPolicy.allowsInitial, refusing file:, data:, blob:, javascript:, vbscript:, ardia-browse: and external app routes) in a separate WKWebView with the pressing tab's non-persistent Incognito or normal data store, re-preparing the content blocker across redirects without polluting ContentBlocker's tracked-controller cache. It has no UI delegate, takes no touches, blocks inline playback, autoplay, Picture in Picture, AirPlay, popups, downloads, Content-Disposition attachments, HTTP auth prompts and TLS certificate bypasses, restricts subframes to http/https/about:blank/about:srcdoc, and tears down its web view on disappear and deinit. Opening the preview loads the same checked link in the tab.",
       "checks": [
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/LinkPreview.swift#enum LinkPreviewPolicy",
         "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/LinkPreview.swift#final class LinkPreviewController",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/LinkPreview.swift#ExternalLinks.route(target"
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/LinkPreview.swift#ExternalLinks.route(url",
+        "packages/phone/ios/ArdiaKit/Tests/ArdiaBrowserTests/LinkPreviewPolicyTests.swift#initial previews allow only http and https web links"
       ],
       "detected": false
     },
     {
       "id": "phone-page:certificateException",
       "source": "page",
-      "guard": "iPhone's Visit Website on a This Connection Is Not Private page. It is offered only after a main-frame https load failed provisionally with a certificate error and WebKit handed over the server's trust, and only after Show Details and a confirmation. The exception is kept in memory only (never written to disk), for that exact host, port and leaf certificate, and for the tab's side (normal or Incognito); Incognito exceptions end with the Incognito session. A server-trust challenge is answered with the server's own trust only when all of those match; any other certificate, host or port gets WebKit's default handling. While a page is on an excepted host and port its security reads insecure (Not Secure), never secure.",
+      "guard": "iPhone's Visit Website on a This Connection Is Not Private page. It is offered only after a main-frame https load failed provisionally with a certificate error whose own error URL and server trust were reported by WebKit (never falling back to the previous committed page), and only after Show Details and a confirmation. The exception is kept in memory only (never written to disk), for that exact normalized host, port and leaf certificate, and for the tab's side (normal or Incognito); Incognito exceptions end with the Incognito session. A server-trust challenge is answered with the server's own trust only when all of those match; any other certificate, host or port gets WebKit's default handling. While a page is on an excepted host and port its native security reads insecure and the address bar marks it Not Secure, clearing immediately on navigation to another origin (pageIsInsecure).",
       "checks": [
         "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/CertificateExceptions.swift#public func allows",
         "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/WebTab.swift#public func visitDespiteCertificate",
         "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/WebTab.swift#if method == NSURLAuthenticationMethodServerTrust",
+        "apps/phone/src/lib/addressSecurity.ts#export function pageIsInsecure",
         "packages/phone/ios/ArdiaKit/Tests/ArdiaBrowserTests/CertificateExceptionsTests.swift#a site is let through only with the certificate it was refused with"
       ],
       "detected": false

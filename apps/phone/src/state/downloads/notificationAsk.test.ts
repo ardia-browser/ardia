@@ -64,3 +64,13 @@ test("it waits for a later download when Ardia was in the background at the mome
   time.advance(NOTIFICATION_ASK_AFTER_MS);
   assert.equal(asks, 1);
 });
+
+test("ending a download cancels its pending timer right away", () => {
+  const time = clock();
+  let asks = 0;
+  const ask = notificationAsk(() => true, () => true, () => (asks += 1), time.schedule);
+  ask.started("a");
+  ask.ended("a");
+  time.advance(NOTIFICATION_ASK_AFTER_MS);
+  assert.equal(asks, 0);
+});

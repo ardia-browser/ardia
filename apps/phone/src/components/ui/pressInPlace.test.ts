@@ -619,7 +619,8 @@ test("all glass bar button consumers wire round={true} to PressInPlace and activ
     "../../state/search/searchTiming": { useGlassTrace: () => undefined },
     "./BottomBar": { TabStack: Stub("TabStack") },
     "../ui/FabricCatchUp": { FabricCatchUp: Stub("FabricCatchUp") },
-    "../../state/browse/hooks": { useDeckOwnsBar: () => false },
+    "../../lib/addressSecurity": { pageIsInsecure: () => false },
+    "../../state/browse/hooks": { useDeckOwnsBar: () => false, usePageInsecure: () => false },
     "../../state/page/hooks": { usePageBusy: () => false },
     "./PagePull": { PullGhost: Stub("PullGhost"), PullGlyphs: Stub("PullGlyphs") },
     "../tabs/DeckBarGlyphs": {

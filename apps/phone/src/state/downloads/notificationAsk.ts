@@ -2,6 +2,7 @@ export const NOTIFICATION_ASK_AFTER_MS = 8000;
 
 export type NotificationAsk = {
   started: (id: string) => void;
+  ended: (id: string) => void;
   forget: () => void;
 };
 
@@ -27,6 +28,12 @@ export function notificationAsk(
           ask();
         }, NOTIFICATION_ASK_AFTER_MS),
       );
+    },
+    ended(id) {
+      const cancel = waiting.get(id);
+      if (!cancel) return;
+      waiting.delete(id);
+      cancel();
     },
     forget() {
       for (const cancel of waiting.values()) cancel();

@@ -1,10 +1,9 @@
 import { useEffect, useState } from "react";
 import { Alert, StyleSheet, Text, View } from "react-native";
-import { actionWords } from "../../lib/sharedWords";
+import { actionWords, dismissWords } from "../../lib/sharedWords";
 import { useNavigation, watchPageFailure } from "../../state/browse/hooks";
-import { retryPage, retryWhenOnline, visitDespiteCertificate } from "../../state/page/actions";
+import { retryPageByPerson, retryWhenOnline, visitDespiteCertificate } from "../../state/page/actions";
 import { failureIcon, offersVisitAnyway, retriesWhenOnline, UNTRUSTED_DETAILS, VISIT_ANYWAY, type FailureIcon } from "../../state/page/pageFailure";
-import { dismissWords } from "../../lib/sharedWords";
 import { ActionButton, failureLayout, font, space, Symbol, useTheme, type SymbolName } from "../ui";
 import { failureRetry } from "./pageStateTokens";
 
@@ -38,7 +37,7 @@ export function PageFailureView({ tabId }: { tabId: string }) {
       </Text>
       <Text style={[font.subheadline, styles.text, { color: theme.secondaryLabel }]}>{failure.message}</Text>
       <View style={styles.retry}>
-        <ActionButton testID="pageFailureRetry" title={actionWords.tryAgain} variant={failureRetry.variant} tone="neutral" size={failureRetry.size} capsule busy={isLoading} onPress={() => retryPage(tabId)} />
+        <ActionButton testID="pageFailureRetry" title={actionWords.tryAgain} variant={failureRetry.variant} tone="neutral" size={failureRetry.size} capsule busy={isLoading} onPress={() => retryPageByPerson(tabId)} />
       </View>
       {offersVisitAnyway(failure) ? (
         details ? (

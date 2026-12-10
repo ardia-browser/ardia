@@ -4429,13 +4429,21 @@ Not audited at all: Compose's `SyncSetupContent` internals inside onboarding.
     “host” to steal your personal or financial information. You should go back to the previous page." Show Details
     adds why it happens and Visit Website, which asks first and then lets that exact host, port and certificate
     through for the session (`CertificateExceptions`, memory only, Incognito kept apart and forgotten with its
-    session). The page then reads Not Secure.
+    session). The page's native `security` reads `insecure` and the address bar marks it Not Secure (`pageIsInsecure`),
+    clearing immediately when the tab navigates to another origin.
   - **Downloads ask first**, as Safari does: `Download “name”?`, with View and Download when the page could show the
-    file itself, and Cancel and Download otherwise. The name is cleaned of control and format characters and
-    shortened to 80 characters (`ResponseDownload.shownName`). Download Linked File from a link's menu doesn't ask.
-  - **Link previews:** a long press on a link shows the page live above its menu, in a separate web view on the tab's
-    own data store with the content blocker, no dialogs, no touches, no sound and no other apps. Tapping the preview
-    opens the link in the tab.
+    file itself, and Cancel and Download otherwise. Both suggested names and URL path segments are cleaned of path
+    separators, dot segments, control and format characters (`ResponseDownload.sanitizedFileName`) and shortened to 80
+    characters (`ResponseDownload.shownName`), and `DownloadManager.uniqueURL` applies the same sanitization with a
+    200-byte cap. Action downloads allow only `http`, `https`, `blob` and `data` schemes, and superseded, navigated or
+    discarded prompts always cancel. Download Linked File from a link's menu doesn't ask.
+  - **Link previews:** a long press on an `http` or `https` web link (`LinkPreviewPolicy`) shows the page live above
+    its menu, in a separate web view on the tab's own data store with the content blocker updated across redirects, no
+    dialogs, no touches, no inline media or autoplay, no attachments or downloads, no auth prompts or TLS bypasses, and
+    no other apps. Tapping the preview opens the link in the tab.
+  - **Telemetry:** Watch `usage_counts.pages_retried` (manual Try Again taps on both phones) and, on iPhone,
+    `certificate_warnings_bypassed`, `download_prompts_accepted`, and `download_prompts_dismissed` — all consent-gated
+    counts only, never in Incognito and never with URLs, sites or file names.
 
 - Collapse Bottom Bar on Android is enabled when no valid saved choice exists. Explicit on and off values,
   including imported values, win. iPhone keeps its existing default and spring. Android keeps the 30 dp host pill

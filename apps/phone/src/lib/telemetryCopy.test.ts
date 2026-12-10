@@ -101,3 +101,18 @@ test("What’s Sent discloses touch-finished deck opens without tab, page or tou
   assert.match(item.text, /without the tab, page or touch location/);
   assert.match(item.text, /Private browsing is excluded/);
 });
+
+test("What’s Sent discloses page retries, certificate bypasses and download prompt counts without site or file details", () => {
+  const items = PHONE_WHATS_SENT.flatMap((section) => section.items);
+  const retries = items.find((entry) => entry.fields.includes("pages_retried"))!;
+  assert.deepEqual(retries.fields, ["pages_retried"]);
+  assert.match(retries.text, /Try Again/);
+  assert.match(retries.text, /never while browsing privately/);
+  const prompts = items.find((entry) => entry.fields.includes("certificate_warnings_bypassed"))!;
+  assert.deepEqual(prompts.fields, ["certificate_warnings_bypassed", "download_prompts_accepted", "download_prompts_dismissed"]);
+  assert.equal(prompts.os, "ios");
+  assert.match(prompts.text, /Visit Website/);
+  assert.match(prompts.text, /download prompt/);
+  assert.match(prompts.text, /never which site, file or name/);
+  assert.match(prompts.text, /never while browsing privately/);
+});

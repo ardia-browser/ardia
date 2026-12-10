@@ -440,7 +440,18 @@ export const menuReload = () => {
 
 export const retryPage = (tabId: string) => void pageHandle(tabId)?.reload();
 
-export const visitDespiteCertificate = (tabId: string) => quietly(() => pages.visitDespiteCertificate(tabId));
+export function retryPageByPerson(tabId: string) {
+  if (!findTab(currentTabs(), tabId)?.isPrivate) countUsage("pages_retried");
+  retryPage(tabId);
+}
+
+export function visitDespiteCertificate(tabId: string) {
+  const isPrivate = findTab(currentTabs(), tabId)?.isPrivate ?? true;
+  const count = isPrivate ? null : usageCountingWindow();
+  quietly(async () => {
+    if (await pages.visitDespiteCertificate(tabId)) count?.("certificate_warnings_bypassed");
+  });
+}
 
 export function retryWhenOnline(tabId: string): () => void {
   const subscription = addOnlineAgainListener(() => {
@@ -694,8 +705,14 @@ export function setBlockersOn(on: boolean) {
 }
 
 export function answerRequest(pageId: string, request: Request, answer: PageRequestAnswer) {
-  storeRequest(pageId, null);
-  quietly(() => whileAwayForPage(request, answer, () => pages.answerRequest(pageId, request.id, answer)));
+  if (pageRequest(pageId)?.id === request.id) storeRequest(pageId, null);
+  const isPrivate = findTab(currentTabs(), pageId)?.isPrivate ?? true;
+  const downloadField = request.kind === "download" && !isPrivate ? (answer.type === "accept" ? "download_prompts_accepted" : "download_prompts_dismissed") : null;
+  const count = downloadField ? usageCountingWindow() : null;
+  quietly(async () => {
+    const answered = await whileAwayForPage(request, answer, () => pages.answerRequest(pageId, request.id, answer));
+    if (answered && downloadField) count?.(downloadField);
+  });
 }
 
 export const dismissPress = () => usePageUi.setState({ press: null });

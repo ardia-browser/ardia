@@ -1,6 +1,12 @@
 import Foundation
 
 enum ResponseDownload {
+  enum ResponseDecision: Equatable {
+    case download
+    case view
+    case cancel
+  }
+
   static func wanted(canShow: Bool, mainFrame: Bool, disposition: String?, response: URL?, page: URL?) -> Bool {
     if !canShow { return true }
     guard let disposition, disposition.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("attachment") else { return false }
@@ -8,18 +14,64 @@ enum ResponseDownload {
     guard let host = PageHost.key(response) else { return false }
     return host == PageHost.key(page)
   }
+
+  static func responseDecision(answer: PageRequest.Answer, canView: Bool, superseded: Bool) -> ResponseDecision {
+    guard !superseded else { return .cancel }
+    switch answer {
+    case .accepted:
+      return .download
+    case .dismissed:
+      return canView ? .view : .cancel
+    case .cancelled, .text, .credential:
+      return .cancel
+    }
+  }
+
+  static func allowsActionDownload(answer: PageRequest.Answer, superseded: Bool) -> Bool {
+    guard !superseded else { return false }
+    if case .accepted = answer { return true }
+    return false
+  }
 }
 
 extension ResponseDownload {
   static let longestShownName = 80
+  static let downloadSchemes: Set<String> = ["http", "https", "blob", "data"]
+
+  static func allowsScheme(_ url: URL) -> Bool {
+    guard let scheme = url.scheme?.lowercased() else { return false }
+    return downloadSchemes.contains(scheme)
+  }
+
+  static func sanitizedFileName(_ raw: String) -> String {
+    let base = raw.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? ""
+    var scalars = String.UnicodeScalarView()
+    for scalar in base.unicodeScalars {
+      switch scalar.properties.generalCategory {
+      case .control, .format, .lineSeparator, .paragraphSeparator, .surrogate, .privateUse, .unassigned:
+        continue
+      default:
+        scalars.append(scalar == ":" ? "-" : scalar)
+      }
+    }
+    let cleaned = String(scalars).trimmingCharacters(in: .whitespacesAndNewlines)
+    if cleaned.isEmpty || cleaned == "." || cleaned == ".." || cleaned.allSatisfy({ $0 == "." || $0.isWhitespace }) { return "" }
+    return cleaned
+  }
 
   static func shownName(suggested: String?, url: URL?) -> String {
-    let named = suggested?.trimmingCharacters(in: .whitespacesAndNewlines).filter { !$0.isNewline && $0.unicodeScalars.allSatisfy { !CharacterSet.controlCharacters.contains($0) } } ?? ""
-    let fromPath = url.map { $0.lastPathComponent }.flatMap { $0 == "/" ? nil : $0.removingPercentEncoding ?? $0 } ?? ""
-    let name = !named.isEmpty ? named : !fromPath.isEmpty ? fromPath : (url.flatMap { PageHost.key($0) } ?? String(localized: "this file"))
+    let named = suggested.map(sanitizedFileName) ?? ""
+    let fromPath: String = if let url, url.scheme?.lowercased() != "data" {
+      url.lastPathComponent == "/" ? "" : sanitizedFileName(url.lastPathComponent.removingPercentEncoding ?? url.lastPathComponent)
+    } else {
+      ""
+    }
+    let fromHost = url.flatMap { PageHost.key($0) }.map(sanitizedFileName) ?? ""
+    let name = !named.isEmpty ? named : !fromPath.isEmpty ? fromPath : !fromHost.isEmpty ? fromHost : String(localized: "this file")
     guard name.count > longestShownName else { return name }
     let ext = (name as NSString).pathExtension
     let keep = longestShownName - ext.count - 2
-    return ext.isEmpty || ext.count > 8 ? String(name.prefix(longestShownName - 1)) + "…" : String(name.prefix(keep)) + "…." + ext
+    let safeExt = !ext.isEmpty && ext.count <= 8 && keep > 0 && !ext.contains(where: \.isWhitespace)
+    return safeExt ? String(name.prefix(keep)) + "…." + ext : String(name.prefix(longestShownName - 1)) + "…"
   }
 }

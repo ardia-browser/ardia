@@ -23,6 +23,7 @@ public final class PageRequest: Identifiable {
 
   public enum Answer: Sendable {
     case dismissed
+    case cancelled
     case accepted
     case text(String)
     case credential(user: String, password: String)
@@ -91,7 +92,11 @@ public final class PageRequest: Identifiable {
     answer(.dismissed)
   }
 
+  public func cancel() {
+    answer(.cancelled)
+  }
+
   isolated deinit {
-    completion?(.dismissed)
+    completion?(.cancelled)
   }
 }

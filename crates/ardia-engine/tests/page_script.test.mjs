@@ -1466,6 +1466,16 @@ test("a translucent fixed header is blended over what is painted beneath it, ign
   assert.deepEqual(page.resample(), { color: "#FFFFFF", source: "background" }, "an opacity: 0 ancestor hides its opaque child");
   hidden._style = { ...hidden._style, opacity: "1" };
   assert.deepEqual(page.resample(), { color: "#F5B0AE", source: "header" });
+
+  const bodyHidden = bandPage({ scrollY: 0 });
+  bodyHidden.env.document.body._style = { ...bodyHidden.env.document.body._style, backgroundColor: "rgb(255, 255, 255)", opacity: "0" };
+  bodyHidden.band({ height: 64, background: "rgb(229, 57, 53)", parent: bodyHidden.env.document.body });
+  assert.deepEqual(bodyHidden.resample(), { color: "#FFFFFF", source: "background" }, "opacity: 0 on document.body hides its descendants too");
+
+  const group = bandPage({ scrollY: 400 });
+  const parent = group.band({ height: 60, background: "rgb(0, 0, 0)", position: "fixed", opacity: "0.5" });
+  group.band({ height: 60, background: "rgb(255, 255, 255)", parent, front: true });
+  assert.deepEqual(group.resample(), { color: "#FFFFFF", source: "background" }, "an opaque child occludes its semi-transparent parent instead of double-blending");
 });
 
 test("at the top four probes across the width vote, and thin, narrow or inset elements don't count", () => {

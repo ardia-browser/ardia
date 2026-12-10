@@ -2385,18 +2385,11 @@
     }
     return false;
   };
-  const effectiveOpacity = (el, cs) => {
-    const own = +cs.opacity;
-    let value = own >= 0 && own < 1 ? own : 1;
-    if (value === 0) return 0;
-    for (let node = el.parentElement; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
-      const o = +getComputedStyle(node).opacity;
-      if (o >= 0 && o < 1) {
-        value *= o;
-        if (value === 0) return 0;
-      }
+  const hasZeroOpacityAncestor = (el) => {
+    for (let node = el.parentElement; node; node = node.parentElement) {
+      if (+getComputedStyle(node).opacity === 0) return true;
     }
-    return value;
+    return false;
   };
   let sampledBandElements = new Set();
   const bandAt = (x, width, page, pinnedOnly, sampled) => {
@@ -2406,16 +2399,15 @@
       if (el === document.body || el === document.documentElement) break;
       if (!isBand(el, width)) continue;
       const cs = getComputedStyle(el);
-      if (cs.visibility === "hidden" || cs.visibility === "collapse") continue;
-      const opacity = effectiveOpacity(el, cs);
-      if (opacity === 0) continue;
+      const opacity = +cs.opacity;
+      if (cs.visibility === "hidden" || cs.visibility === "collapse" || opacity === 0 || hasZeroOpacityAncestor(el)) continue;
       const replaced = PICTURE_ELEMENTS.has(el.localName);
       const c = replaced ? null : parse(cs.backgroundColor);
       const painted = !!c && c.a > 0;
       const picture = !painted && (replaced || (!!cs.backgroundImage && cs.backgroundImage !== "none"));
       if (!painted && !picture) continue;
       if (picture) break;
-      const a = c.a * opacity;
+      const a = c.a * (opacity >= 0 && opacity < 1 ? opacity : 1);
       const pinned = !layers.length && (pinnedOnly || a < 1) && isPinned(el);
       if (pinnedOnly && !layers.length && !pinned) break;
       if (pinned && a < 1) translucentPinned = true;

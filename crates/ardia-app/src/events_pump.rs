@@ -614,6 +614,7 @@ impl AppCoordinator {
                     bridge.icon_urls.remove(tab);
                     bridge.favicon_pages.remove(tab);
                     bridge.icon_themes.remove(tab);
+                    bridge.theme_stale.remove(tab);
                 }
             }
             self.dispatch_quietly(Action::UpdatePage {
@@ -654,6 +655,7 @@ impl AppCoordinator {
             bridge.icon_urls.remove(tab);
             bridge.favicon_pages.remove(tab);
             bridge.icon_themes.remove(tab);
+            bridge.theme_stale.remove(tab);
         }
         let page = ardia_ui::InternalPage::NewTab;
         self.dispatch_quietly(Action::UpdatePage {
@@ -751,10 +753,11 @@ impl AppCoordinator {
             _ => return None,
         };
         let tab = self.state_tab(event.tab()?)?;
-        if matches!(event, EngineEvent::ThemeColorChanged { .. })
-            && self.page_script_tints(&tab, batch)
-        {
-            return None;
+        if matches!(event, EngineEvent::ThemeColorChanged { .. }) {
+            if self.page_script_tints(&tab, batch) {
+                return None;
+            }
+            self.bridge.lock().theme_stale.remove(&tab);
         }
         let blank = matches!(event,
             EngineEvent::UrlChanged { url, .. } | EngineEvent::TitleChanged { title: url, .. }
@@ -781,6 +784,12 @@ impl AppCoordinator {
             bridge.icon_urls.remove(&tab);
             bridge.favicon_pages.remove(&tab);
             bridge.icon_themes.remove(&tab);
+        }
+        if matches!(event, EngineEvent::LoadingChanged { loading: false, .. })
+            && cfg!(target_os = "macos")
+            && self.bridge.lock().theme_stale.remove(&tab)
+        {
+            update.theme_color = Some(None);
         }
         if let EngineEvent::TitleChanged { title, .. } = event {
             let waiting = batch.waiting_url(&tab);
@@ -1399,7 +1408,7 @@ impl AppCoordinator {
                 let tab = self.state_tab(page);
                 self.drop_app_link_asks_of_left_document(tab.as_ref(), Some(page));
                 if let Some(tab) = tab {
-                    self.clear_page_theme_on_commit(&tab);
+                    self.mark_page_theme_stale(&tab);
                     self.capture_document_committed(&tab);
                     self.ask_to_refocus_page(&tab);
                 }
@@ -2848,7 +2857,7 @@ impl AppCoordinator {
             .is_some_and(|listed| crate::scroll_zoom::runs_page_script(&listed.url))
     }
 
-    fn clear_page_theme_on_commit(&self, tab: &TabId) {
+    fn mark_page_theme_stale(&self, tab: &TabId) {
         if !cfg!(target_os = "macos") {
             return;
         }
@@ -2858,13 +2867,7 @@ impl AppCoordinator {
             .tab(tab.as_str())
             .is_some_and(|listed| listed.live.theme_color.is_some());
         if had_theme {
-            self.dispatch_quietly(Action::UpdatePage {
-                tab: tab.clone(),
-                update: PageUpdate {
-                    theme_color: Some(None),
-                    ..PageUpdate::default()
-                },
-            });
+            self.bridge.lock().theme_stale.insert(tab.clone());
         }
     }
 
@@ -2875,6 +2878,7 @@ impl AppCoordinator {
         let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
             return;
         };
+        self.bridge.lock().theme_stale.remove(&state_tab);
         let color = value
             .get("color")
             .and_then(serde_json::Value::as_str)

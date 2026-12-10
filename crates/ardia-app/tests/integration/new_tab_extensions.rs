@@ -831,9 +831,25 @@ fn back_forward_history_and_batch_flags_across_chromiums_new_tab_page() {
     h.settle();
     if cfg!(target_os = "macos") {
         assert_eq!(
+            h.live(&tinted)
+                .live
+                .theme_color
+                .map(|c| c.to_hex_rgb())
+                .as_deref(),
+            Some("#010409"),
+            "commit holds the previous tint while the next page loads instead of flashing to the profile colour"
+        );
+    }
+    h.engine.emit(EngineEvent::LoadingChanged {
+        tab: tinted_et,
+        loading: false,
+    });
+    h.settle();
+    if cfg!(target_os = "macos") {
+        assert_eq!(
             h.live(&tinted).live.theme_color,
             None,
-            "a cross-document commit clears the previous site's tint even when the next page runs no page script"
+            "when the next page finishes loading with no page-script sample, the stale tint is cleared"
         );
     }
 

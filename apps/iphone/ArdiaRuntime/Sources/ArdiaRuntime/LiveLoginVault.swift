@@ -4,10 +4,25 @@ import Foundation
 import LocalAuthentication
 import Observation
 import Security
+import UIKit
 
 nonisolated struct VaultState: Codable, Hashable, Sendable {
   var enabled: Bool
   var offerToSave: Bool
+
+  private struct ExpoState: Decodable {
+    var activation: String?
+    var denied: Bool?
+  }
+
+  static func decode(_ data: Data) -> VaultState? {
+    guard data.count <= 4096 else { return nil }
+    if let state = try? JSONDecoder().decode(VaultState.self, from: data) { return state }
+    guard let expo = try? JSONDecoder().decode(ExpoState.self, from: data) else { return nil }
+    if expo.denied == true { return VaultState(enabled: false, offerToSave: true) }
+    guard let activation = expo.activation, UUID(uuidString: activation) != nil else { return nil }
+    return VaultState(enabled: true, offerToSave: true)
+  }
 }
 
 @Observable
@@ -19,15 +34,50 @@ public final class LiveLoginVault: LoginVault {
 
   @ObservationIgnored private let sync: SyncCoordinator
   @ObservationIgnored private let currentSpace: () -> String?
+  @ObservationIgnored private let readState: () throws(KeychainProblem) -> Data
+  @ObservationIgnored private let writeState: (Data) throws(KeychainProblem) -> Void
+  @ObservationIgnored private(set) var stateKnown = false
+  @ObservationIgnored private var unlockObserver: (any NSObjectProtocol)?
   @ObservationIgnored private var sealed: [String: (owner: String, origin: String, username: String, sealed: String)] = [:]
 
-  public init(sync: SyncCoordinator, currentSpace: @escaping () -> String?) {
+  public convenience init(sync: SyncCoordinator, currentSpace: @escaping () -> String?) {
+    self.init(
+      sync: sync, currentSpace: currentSpace,
+      readState: { () throws(KeychainProblem) -> Data in try KeychainItem.loginsState.read() },
+      writeState: { data throws(KeychainProblem) in try KeychainItem.loginsState.write(data) })
+    unlockObserver = NotificationCenter.default.addObserver(
+      forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil, queue: .main
+    ) { [weak self] _ in
+      MainActor.assumeIsolated { _ = self?.loadState() }
+    }
+  }
+
+  init(
+    sync: SyncCoordinator, currentSpace: @escaping () -> String?, readState: @escaping () throws(KeychainProblem) -> Data,
+    writeState: @escaping (Data) throws(KeychainProblem) -> Void
+  ) {
     self.sync = sync
     self.currentSpace = currentSpace
-    if let data = try? KeychainItem.loginsState.read(), let state = try? JSONDecoder().decode(VaultState.self, from: data) {
-      enabled = state.enabled
-      offerToSave = state.offerToSave
+    self.readState = readState
+    self.writeState = writeState
+    loadState()
+  }
+
+  @discardableResult
+  func loadState() -> Bool {
+    guard !stateKnown else { return true }
+    let state: VaultState
+    do {
+      state = VaultState.decode(try readState()) ?? VaultState(enabled: false, offerToSave: true)
+    } catch .missing {
+      state = VaultState(enabled: false, offerToSave: true)
+    } catch {
+      return false
     }
+    enabled = state.enabled
+    offerToSave = state.offerToSave
+    stateKnown = true
+    return true
   }
 
   public var count: Int {
@@ -37,28 +87,39 @@ public final class LiveLoginVault: LoginVault {
   public var offersToSave: Bool { enabled && offerToSave && sync.session != nil }
 
   private func profile() -> ViewProfile? {
-    guard let view = sync.view else { return nil }
-    let space = currentSpace()
-    return view.profiles.first { $0.syncId == space } ?? view.profiles.first(where: \.isDefault) ?? view.profiles.first
+    sync.view.flatMap { Self.profile(in: $0, space: currentSpace()) }
+  }
+
+  nonisolated static func profile(in view: SyncView, space: String?) -> ViewProfile? {
+    view.profiles.first { $0.syncId == space } ?? view.profiles.first(where: \.isDefault) ?? view.profiles.first
+  }
+
+  nonisolated static func logins(in view: SyncView, space: String?, origin: String) -> [(owner: String, login: ViewLogin)] {
+    guard let owner = profile(in: view, space: space)?.loginsOwner else { return [] }
+    return view.logins.filter { $0.owner == owner }.flatMap { group in
+      group.logins.filter { $0.origin == origin }.map { (group.owner, $0) }
+    }
   }
 
   public func logins(for origin: LoginOrigin) async -> [SavedLogin] {
+    loadState()
     guard enabled, let view = sync.view else { return [] }
     var found: [SavedLogin] = []
-    for owner in view.logins {
-      for login in owner.logins where login.origin == origin.value {
-        let id = UUID().uuidString.lowercased()
-        sealed[id] = (owner.owner, login.origin, login.username, login.sealed)
-        found.append(SavedLogin(id: id, username: login.username, profile: owner.owner))
-      }
+    for (owner, login) in Self.logins(in: view, space: currentSpace(), origin: origin.value) {
+      let id = UUID().uuidString.lowercased()
+      sealed[id] = (owner, login.origin, login.username, login.sealed)
+      found.append(SavedLogin(id: id, username: login.username, profile: owner))
     }
     if sealed.count > 512 { sealed = sealed.filter { entry in found.contains { $0.id == entry.key } } }
     return Array(found.prefix(LoginOffer.menuRows * 4))
   }
 
   public func decide(origin: LoginOrigin, username: String, password: String) async -> SaveDecision {
+    loadState()
     guard offersToSave else { return .none }
-    let existing = sync.view?.logins.contains { $0.logins.contains { $0.origin == origin.value && $0.username == username } } ?? false
+    let owner = profile()?.loginsOwner
+    let existing =
+      sync.view?.logins.contains { $0.owner == owner && $0.logins.contains { $0.origin == origin.value && $0.username == username } } ?? false
     return existing ? .update : .save
   }
 
@@ -103,6 +164,7 @@ public final class LiveLoginVault: LoginVault {
   }
 
   public func setEnabled(_ on: Bool) -> Bool {
+    guard loadState() else { return false }
     if on {
       do {
         try KeychainItem.loginsKey.write(Self.randomKey())
@@ -117,6 +179,7 @@ public final class LiveLoginVault: LoginVault {
   }
 
   public func setOfferToSave(_ on: Bool) -> Bool {
+    guard loadState() else { return false }
     offerToSave = on
     return persist()
   }
@@ -124,14 +187,15 @@ public final class LiveLoginVault: LoginVault {
   public func removeFromPhone() -> Bool {
     sealed.removeAll()
     enabled = false
+    stateKnown = true
     KeychainItem.loginsKey.delete()
     return KeychainItem.loginsState.delete()
   }
 
   private func persist() -> Bool {
-    guard let data = try? JSONEncoder().encode(VaultState(enabled: enabled, offerToSave: offerToSave)) else { return false }
+    guard stateKnown, let data = try? JSONEncoder().encode(VaultState(enabled: enabled, offerToSave: offerToSave)) else { return false }
     do {
-      try KeychainItem.loginsState.write(data)
+      try writeState(data)
       return true
     } catch {
       return false

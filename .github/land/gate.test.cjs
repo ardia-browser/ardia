@@ -486,6 +486,33 @@ test("a skipped Conventions run never stands in for one that passed", () => {
   assert.match(verdict.reasons.join("\n"), /Conventions didn't run/);
 });
 
+test("a Conventions vouch gate that passed never stands in for the conventions it held back", () => {
+  const vouchGate = (conclusion) => run("Conventions", gate.ANCHOR_VOUCH_JOB, { conclusion });
+  const heldBack = [vouchGate("SUCCESS"), conventions({ conclusion: "SKIPPED" }), run("Conventions", "Cloud Vault plugin and service", { conclusion: "SKIPPED" }), greptile()];
+  const unvouched = evalGate({ trusted: false, labels: ["vouch:unvouched"], contexts: heldBack });
+  assert.equal(unvouched.state, "failure");
+  assert.match(unvouched.reasons.join("\n"), /An unvouched author's PR lands only by a maintainer's hand/);
+  assert.match(unvouched.reasons.join("\n"), /Conventions didn't run on this head/);
+  const vouchedLater = evalGate({ contexts: heldBack });
+  assert.equal(vouchedLater.state, "failure");
+  assert.match(vouchedLater.reasons.join("\n"), /Conventions didn't run on this head/);
+  const gateOnly = evalGate({ contexts: [vouchGate("SUCCESS"), greptile()] });
+  assert.equal(gateOnly.state, "pending");
+  assert.match(gateOnly.reasons.join("\n"), /Conventions hasn't started/);
+  assert.deepEqual(evalGate({ contexts: [vouchGate("SKIPPED"), ...green()] }), { state: "success", reasons: [] });
+  assert.deepEqual(evalGate({ contexts: [vouchGate("SUCCESS"), ...green()] }), { state: "success", reasons: [] });
+});
+
+test("the anchor's vouch job is the gate job conventions.yml declares", () => {
+  const jobs = YAML.parse(fs.readFileSync(path.join(WORKFLOWS, "conventions.yml"), "utf8")).jobs;
+  assert.ok(jobs[gate.ANCHOR_VOUCH_JOB], "conventions.yml has the vouch gate job");
+  assert.ok(jobs[gate.ANCHOR_VOUCH_JOB].steps.some((step) => String((step.with && step.with.script) || "").includes("vouch.gate(")));
+  assert.equal(jobs[gate.ANCHOR_VOUCH_JOB].name, undefined, "the gate's check run is named by its job id");
+  for (const [id, job] of Object.entries(jobs)) {
+    if (id !== gate.ANCHOR_VOUCH_JOB) assert.notEqual(job.name || id, gate.ANCHOR_VOUCH_JOB, `${id} would be mistaken for the vouch gate`);
+  }
+});
+
 test("a workflow that failed before any job ran fails the gate, and a startup failure points at its run and the two things that cause one", () => {
   const suites = [{ id: 77, status: "COMPLETED", conclusion: "STARTUP_FAILURE", app: "github-actions", workflow: "Vouch", event: "pull_request_target", hasRun: true, runId: 4242 }];
   const verdict = evalGate({ contexts: green(), suites });

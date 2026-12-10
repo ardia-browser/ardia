@@ -56,10 +56,24 @@ const REVIEW_BOT_BLOCKS = [
   /<!--\s*This is an auto-generated comment\b[^>]*-->[\s\S]*?(?:<!--\s*end of auto-generated comment\b[^>]*-->|$)/gi,
 ];
 const CLOSING_REFERENCE = /(?:^|[^A-Za-z0-9_])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[^\S\n]+#(\d+)/gim;
-const GATED_WORKFLOWS = ["ios.yml", "android.yml", "linux.yml", "linux-engine-fixtures.yml", "windows.yml", "rust.yml", "gpui.yml", "engine-series.yml"];
+const GATED_WORKFLOWS = [
+  "ios.yml",
+  "android.yml",
+  "linux.yml",
+  "linux-engine-fixtures.yml",
+  "windows.yml",
+  "rust.yml",
+  "gpui.yml",
+  "engine-series.yml",
+  "checks.yml",
+  "conventions.yml",
+  "windows-engine-inputs.yml",
+  "engine-ci.yml",
+];
 const GATE_JOB = "gate";
+const GATE_JOB_BY_WORKFLOW = { "engine-ci.yml": "vouch" };
 const ROUTE_JOB = "route";
-const NOT_BUILD_JOBS = [GATE_JOB, ROUTE_JOB];
+const NOT_BUILD_JOBS = [GATE_JOB, ROUTE_JOB, ...Object.values(GATE_JOB_BY_WORKFLOW)];
 const TRUSTED_STATUSES = ["bot", "team", "collaborator", "vouched"];
 const WRITE_PERMISSIONS = ["admin", "write"];
 const COLLABORATOR_ASSOCIATIONS = ["OWNER", "MEMBER", "COLLABORATOR"];
@@ -69,6 +83,10 @@ const SWEEP_WRITE_INTERVAL_MS = 1000;
 const RUN_SETTLE_INTERVAL_MS = 15000;
 const RUN_SETTLE_ATTEMPTS = 6;
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
+
+function gateJobOf(workflow) {
+  return GATE_JOB_BY_WORKFLOW[workflow] || GATE_JOB;
+}
 
 function loadRepoFiles(root = REPO_ROOT) {
   const read = (relative) => fs.readFileSync(path.join(root, relative), "utf8");
@@ -534,9 +552,10 @@ async function rerunSkippedBuilds(session, pr, { waitForCompletion = false } = {
       filter: "latest",
       per_page: 100,
     });
+    const gateJob = gateJobOf(workflow);
     const buildJobs = jobs.filter((job) => !NOT_BUILD_JOBS.includes(job.name));
     const gateSkippedTheBuild =
-      jobs.some((job) => job.name === GATE_JOB && job.conclusion === "success") &&
+      jobs.some((job) => job.name === gateJob && job.conclusion === "success") &&
       buildJobs.length > 0 &&
       buildJobs.every((job) => job.conclusion === "skipped");
     if (!gateSkippedTheBuild) continue;
@@ -1454,6 +1473,7 @@ module.exports = {
   DENOUNCED,
   RUN_CI,
   GATED_WORKFLOWS,
+  gateJobOf,
   LABEL_SPECS,
   NOT_A_BUG_FIX,
   OVER_LIMIT,

@@ -191,7 +191,6 @@ fn keep_folds(cx: &CycleContext, profile: &ProfileId, state: &mut ScopeState) {
 
 pub const PIN_TAB: &str = "pin:t:";
 pub const PIN_GROUP: &str = "pin:g:";
-pub const PIN_NEST: &str = "pinn:";
 pub const PIN_NEST_GROUP: &str = "pinn:g:";
 pub const PIN_NEST_TAB: &str = "pinn:t:";
 pub const GROUP_LOOK: &str = "pgc:";

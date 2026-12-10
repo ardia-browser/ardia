@@ -34,8 +34,6 @@ use crate::sidebar::row_look;
 use crate::sidebar::tab_row::{drag_payload, row_id};
 use crate::window::chrome::{Chrome, TabDrag};
 
-pub const PINNED_GROUP_ID: u64 = 0x5049_4e4e_4544;
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TileLook {
     pub fill: Hsla,

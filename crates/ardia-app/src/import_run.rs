@@ -1249,8 +1249,6 @@ impl std::fmt::Debug for UnlockedKeys {
     }
 }
 
-pub const UNLOCK_DENIED: &str = "macOS didn't allow access to the keychain item";
-
 fn main_window_for(
     state: &ardia_state::BrowserState,
     profile: &ProfileId,

@@ -2337,16 +2337,6 @@ fn radix36(mut n: u64) -> String {
 static ENGINE_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static SITE_SEARCH_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-pub fn engine_patch(
-    view: &SettingsWindowView,
-    id: Option<&str>,
-    name: &str,
-    keyword: &str,
-    url: &str,
-) -> Result<ardia_state::settings::SettingsPatch, String> {
-    engine_patch_for(&view.state.settings, id, name, keyword, url)
-}
-
 pub fn engine_patch_for(
     settings: &ardia_state::settings::Settings,
     id: Option<&str>,

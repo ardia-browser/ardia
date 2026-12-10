@@ -591,13 +591,6 @@ pub fn send_line(connection: u64, line: String) -> bool {
     })
 }
 
-pub fn deliver_now(connection: u64, name: &'static str, data: Value) {
-    with_book(|book| {
-        let time = ardia_state::store::now_ms();
-        deliver_to(book, connection, name, &data, time);
-    });
-}
-
 fn shown_url(url: &str) -> String {
     if url.starts_with("ardia://") {
         return url.split(['?', '#']).next().unwrap_or_default().to_owned();

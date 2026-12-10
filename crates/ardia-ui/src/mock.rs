@@ -828,10 +828,6 @@ impl MockUiHost {
         std::mem::take(&mut self.recorded.lock().calls)
     }
 
-    pub fn set_find_matches(&self, count: u32) {
-        self.recorded.lock().find_matches = count;
-    }
-
     pub fn set_icon_theme(&self, tab: TabId, theme: IconTheme) {
         self.recorded.lock().icon_themes.insert(tab, theme);
     }
@@ -1140,10 +1136,6 @@ impl MockUiHost {
 
     pub fn set_prompt_answer(&self, answer: Option<Option<String>>) {
         self.recorded.lock().prompt_answer = answer;
-    }
-
-    pub fn set_arc_themes(&self, themes: Vec<crate::host::ArcThemeChoice>) {
-        self.recorded.lock().arc_themes = themes;
     }
 
     pub fn set_confirm_answer(&self, answer: bool) {

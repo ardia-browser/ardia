@@ -64,10 +64,6 @@ pub use window::browser_window::BrowserWindowView;
 #[cfg(target_os = "macos")]
 use gpui_macos as _;
 
-pub fn ui_version() -> &'static str {
-    env!("CARGO_PKG_VERSION")
-}
-
 pub fn open_browser_window(
     host: Arc<dyn UiHost>,
     target: OpenWindowTarget,

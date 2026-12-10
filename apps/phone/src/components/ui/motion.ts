@@ -18,6 +18,13 @@ export const spring = (response: number, dampingFraction: number) => {
   return { stiffness, damping: 2 * dampingFraction * Math.sqrt(stiffness), mass: 1 };
 };
 
+const clampedSpring = (response: number) => ({ ...spring(response, 1), overshootClamping: true });
+
+export function velocityTowards(from: number, to: number, velocity: number): number {
+  "worklet";
+  return (to - from) * velocity > 0 ? velocity : 0;
+}
+
 export const COMPOSE_PROGRESS_SETTLE = 1e-4;
 
 export const progressSpring = (response: number, dampingFraction: number) => ({ ...spring(response, dampingFraction), energyThreshold: COMPOSE_PROGRESS_SETTLE });
@@ -38,8 +45,7 @@ const pressEase = WorkletEasing.bezier(0.23, 1, 0.32, 1);
 export const pressMotion = {
   down: { duration: 90, easing: pressEase },
   up: { duration: 140, easing: pressEase },
-  downSpring: spring(0.1, 1),
-  upSpring: spring(0.25, 1),
+  upSpring: clampedSpring(0.25),
   shortestHoldMs: 90,
   cancelDistance: 10,
 } as const;
@@ -92,12 +98,12 @@ export const tabsMotion = {
   barTone: 200,
   menu: 160,
   longPress: 400,
-  sheetIn: spring(0.39, 1),
-  sheetOut: spring(0.32, 1),
+  sheetIn: clampedSpring(0.39),
+  sheetOut: clampedSpring(0.32),
   surfaceFade: 150,
   barCollapse: settleSpring,
-  sheetRise: spring(0.42, 0.9),
-  sheetDismiss: spring(0.32, 1),
+  sheetRise: clampedSpring(0.42),
+  sheetDismiss: clampedSpring(0.32),
   sheetReduced: 200,
   toneFade: 300,
   barCollapseReduced: 200,
@@ -142,7 +148,7 @@ export const pageMenuMotion = { titleFade: 150 } as const;
 
 export const scanMotion = { cameraStopMs: 120 } as const;
 
-export const toastMotion = { snappy: spring(0.3, 1) } as const;
+export const toastMotion = { snappy: clampedSpring(0.3) } as const;
 
 export const snapSpring = { stiffness: 1500, damping: 2 * Math.sqrt(1500), mass: 1 } as const;
 

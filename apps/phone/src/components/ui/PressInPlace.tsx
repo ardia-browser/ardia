@@ -1,7 +1,7 @@
 import { createContext, useContext, useMemo, useState, type ComponentProps, type ReactNode, type Ref } from "react";
 import { Platform, Pressable, StyleSheet, View, type StyleProp, type ViewInstance, type ViewStyle } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
-import Animated, { useAnimatedStyle, useSharedValue, withDelay, withSpring, type SharedValue } from "react-native-reanimated";
+import Animated, { ReduceMotion, useAnimatedStyle, useSharedValue, withDelay, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
 import { prepareHaptic, type HapticEvent } from "../../state/app/haptics";
 import { useReduceMotion } from "./contrast";
 import { pressMotion } from "./motion";
@@ -78,12 +78,11 @@ export function usePressTouch(testID: string, disabled: boolean, reduceMotion = 
       "worklet";
       if (!pressing.value) return;
       pressing.value = false;
-      if (reduceMotion) {
-        held.value = 0;
-        return;
-      }
       const wait = late ? releaseDelayMs(downAt.value, Date.now()) : 0;
-      held.value = wait > 0 ? withDelay(wait, withSpring(0, pressMotion.upSpring)) : withSpring(0, pressMotion.upSpring);
+      const release = reduceMotion
+        ? (wait > 0 ? withTiming(0, { duration: 0, reduceMotion: ReduceMotion.Never }) : 0)
+        : withSpring(0, pressMotion.upSpring);
+      held.value = wait > 0 ? withDelay(wait, release, ReduceMotion.Never) : release;
     };
     return Gesture.Manual()
       .withTestId(testID)
@@ -95,7 +94,7 @@ export function usePressTouch(testID: string, disabled: boolean, reduceMotion = 
         origin.value = { x: point?.absoluteX ?? 0, y: point?.absoluteY ?? 0 };
         downAt.value = Date.now();
         pressing.value = true;
-        held.value = reduceMotion ? 1 : withSpring(1, pressMotion.downSpring);
+        held.value = 1;
       })
       .onTouchesMove((event) => {
         const point = event.changedTouches[0];

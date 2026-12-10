@@ -5,6 +5,11 @@ import { dirname, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import * as sharedMotion from "../../lib/sharedMotion.ts";
+import * as trayMotion from "../../lib/trayMotion.ts";
+import * as sheetDrag from "../../lib/sheetDrag.ts";
+import * as sheetPresence from "../../lib/sheetPresence.ts";
+import * as pressStyleSplit from "./pressStyleSplit.ts";
 
 const UI_DIR = dirname(fileURLToPath(import.meta.url));
 const COMPONENTS_DIR = resolve(UI_DIR, "..");
@@ -15,6 +20,7 @@ const FLOATING_BAR_PATH = resolve(COMPONENTS_DIR, "browsing/FloatingBar.tsx");
 
 const ABSOLUTE_FILL = { position: "absolute", left: 0, right: 0, top: 0, bottom: 0 } as const;
 const SYSTEM_SQUARE_FOCUS_OFF = { color: "transparent", foreground: true } as const;
+const EASING_STUB = { bezier: () => (value: number) => value, out: (fn: unknown) => fn };
 
 type ElementNode = {
   type: unknown;
@@ -195,6 +201,28 @@ function loadTsxModule(filePath: string, mocks: Record<string, unknown>): Record
 
 function loadScreenReaderActions(reactNativeStub: Record<string, unknown>) {
   return loadTsxModule(resolve(UI_DIR, "screenReaderActions.ts"), { "react-native": reactNativeStub });
+}
+
+function motionUnderTest(reanimated = {}) {
+  return loadTsxModule(resolve(UI_DIR, "motion.ts"), {
+    "react-native": { Platform: { OS: "android" }, Easing: EASING_STUB },
+    "react-native-reanimated": { Easing: EASING_STUB, ReduceMotion: { Never: "never" }, ...reanimated },
+    "../../lib/sharedMotion": sharedMotion,
+    "../../lib/trayMotion": trayMotion,
+  });
+}
+
+function pressTokensUnderTest() {
+  return loadTsxModule(resolve(UI_DIR, "tokens.ts"), {
+    "react-native": { ...createReactNativeStub("android"), Dimensions: { get: () => ({}) } },
+    "../../lib/barInsets": {},
+    "../../lib/deckGeometry": { FLOATING_BAR_PLACE: { control: 48, bottomGap: 8, gap: 8 } },
+    "../../lib/color": {},
+    "../../lib/menuPlace": {},
+    "./paletteTokens": { neutralFills: { light: {}, dark: {} } },
+    "./materialTokens": { materialSize: { touchTarget: 48 } },
+    "./targetTokens": {},
+  });
 }
 
 function isElement(node: unknown): node is ElementNode {
@@ -791,4 +819,230 @@ test("PressInPlace with scales={false} and pressedLook with scales=false never s
   const pressedLook = feedback.pressedLook as (kind: string, pressed: boolean, disabled: boolean, rowPressed: string, reduceMotion?: boolean, scales?: boolean) => Record<string, unknown> | null;
   assert.deepEqual(pressedLook("text", true, false, "rgba(0,0,0,0.06)", false, false), { opacity: 0.35 });
   assert.deepEqual(pressedLook("icon", true, false, "rgba(0,0,0,0.06)", false, false), { opacity: 0.35 });
+});
+
+test("high-frequency press tokens preserve size and the retained filled look dims with Reduce Motion", () => {
+  const tokens = pressTokensUnderTest();
+  const press = tokens.press as Record<string, number>;
+  for (const control of ["textScale", "iconScale", "filledScale", "glyphScale"]) assert.equal(press[control], 1, control);
+  const feedback = loadTsxModule(resolve(UI_DIR, "pressFeedback.tsx"), {
+    react: {},
+    "react-native": createReactNativeStub("android"),
+    "./contrast": {},
+    "./theme": {},
+    "./tokens": tokens,
+  });
+  const pressedLook = feedback.pressedLook as (kind: string, pressed: boolean, disabled: boolean, rowPressed: string, reduceMotion: boolean) => unknown;
+  assert.deepEqual(pressedLook("filled", true, false, "", true), { opacity: 0.8 });
+});
+
+test("Press keeps a dimmed Space mark distinct at rest and when pressed", () => {
+  const runtime = createHookRuntime();
+  const held = { value: 0 };
+  const { Press } = loadTsxModule(resolve(UI_DIR, "Press.tsx"), {
+    react: runtime.react,
+    "react-native": createReactNativeStub("ios"),
+    "react-native-gesture-handler": createGestureHandlerStub(),
+    "react-native-reanimated": createReanimatedStub(),
+    "./contrast": { useReduceMotion: () => true },
+    "./PressInPlace": { pressedOpacity: (_kind: string, down: number) => down ? 0.35 : 1, usePressTouch: () => ({ held, touch: {} }) },
+    "./pressStyleSplit": pressStyleSplit,
+    "./theme": { useTheme: () => ({}) },
+    "./tokens": pressTokensUnderTest(),
+  }) as { Press: (props: Record<string, unknown>) => unknown };
+  const props = { kind: "icon", style: { opacity: 0.35 }, children: "mark" };
+  const faceOpacity = () => {
+    const [face] = findElements(runtime.render(Press, props), (element) => element.props.collapsable === false);
+    assert.ok(face);
+    return flattenStyle(face.props.style).opacity;
+  };
+  assert.equal(faceOpacity(), 0.35);
+  held.value = 1;
+  assert.equal(faceOpacity(), 0.35 * 0.35);
+});
+
+test("a twenty millisecond reduced-motion tap holds feedback for seventy more milliseconds", (t) => {
+  const callbacks = new Map<string, (event: unknown, manager?: unknown) => void>();
+  const gesture = chainableGesture();
+  for (const name of ["onTouchesDown", "onTouchesUp"]) {
+    gesture[name] = (callback: (event: unknown, manager?: unknown) => void) => {
+      callbacks.set(name, callback);
+      return gesture;
+    };
+  }
+  const delayed: unknown[][] = [];
+  const rn = createReactNativeStub("android");
+  const runtime = createHookRuntime();
+  const reanimated = {
+    ...createReanimatedStub(),
+    ReduceMotion: { Never: "never" },
+    withTiming: (to: number, config: unknown) => ({ to, config }),
+    withDelay: (...args: unknown[]) => {
+      delayed.push(args);
+      return 1;
+    },
+  };
+  const { usePressTouch } = loadTsxModule(PRESS_IN_PLACE_PATH, {
+    react: runtime.react,
+    "react-native": rn,
+    "react-native-gesture-handler": { Gesture: { Manual: () => gesture } },
+    "react-native-reanimated": reanimated,
+    "../../state/app/haptics": {},
+    "./contrast": {},
+    "./motion": motionUnderTest(),
+    "./screenReaderActions": {},
+    "./theme": {},
+    "./tokens": pressTokensUnderTest(),
+  }) as { usePressTouch: (id: string, disabled: boolean, reduced: boolean) => { held: { value: number } } };
+  const now = t.mock.method(Date, "now", () => 100);
+  const { held } = usePressTouch("test", false, true);
+  callbacks.get("onTouchesDown")!({ changedTouches: [{ absoluteX: 0, absoluteY: 0 }] });
+  assert.equal(held.value, 1);
+  now.mock.mockImplementation(() => 120);
+  callbacks.get("onTouchesUp")!({}, { fail: () => undefined });
+  assert.equal(held.value, 1);
+  assert.deepEqual(delayed, [[70, { to: 0, config: { duration: 0, reduceMotion: "never" } }, "never"]]);
+});
+
+test("the classic reduced-motion toggle switches the knob position while the fill is still fading", () => {
+  const rn = createReactNativeStub("android");
+  const reanimated = { ...createReanimatedStub(), useSharedValue: () => ({ value: 0.4 }) };
+  const runtime = createHookRuntime();
+  const { ToggleTrack } = loadTsxModule(resolve(UI_DIR, "Toggle.tsx"), {
+    react: runtime.react,
+    "react-native": rn,
+    "react-native-reanimated": reanimated,
+    "./contrast": { useReduceMotion: () => true },
+    "./design": { useDesign: () => "classic" },
+    "./MaterialSurfaces": {},
+    "./motion": motionUnderTest(),
+    "./Press": {},
+    "./theme": { useTheme: () => ({ switchOn: "green", switchOff: "grey" }) },
+    "./tokens": pressTokensUnderTest(),
+  }) as { ToggleTrack: (props: { value: boolean }) => ElementNode };
+  for (const value of [false, true]) {
+    const track = ToggleTrack({ value });
+    const render = track.type as (props: typeof track.props) => ElementNode;
+    const [fill, knob] = directChildrenOf(runtime.render(render, track.props) as ElementNode) as ElementNode[];
+    assert.ok(fill && knob);
+    assert.equal(flattenStyle(fill.props.style).opacity, 0.4);
+    assert.deepEqual(flattenStyle(knob.props.style).transform, [{ translateX: value ? 20 : 0 }]);
+  }
+});
+
+test("an Android Material full sheet keeps a drag release's velocity for both dismissal and return", () => {
+  const runtime = createHookRuntime();
+  const values: { value: unknown }[] = [];
+  const effects: (() => (() => void) | void)[] = [];
+  const callbacks = new Map<string, (...args: never[]) => void>();
+  const gesture = chainableGesture();
+  for (const name of ["onStart", "onUpdate", "onEnd"]) {
+    gesture[name] = (callback: (...args: never[]) => void) => {
+      callbacks.set(name, callback);
+      return gesture;
+    };
+  }
+  gesture.manualActivation = () => gesture;
+  const springs: { to: number; config: { velocity: number } }[] = [];
+  let cursor = 0;
+  const reanimated = {
+    ...createReanimatedStub(),
+    cancelAnimation: () => undefined,
+    useAnimatedReaction: () => undefined,
+    useAnimatedScrollHandler: () => undefined,
+    useSharedValue: (initial: unknown) => (values[cursor++] ??= { value: initial }),
+    withSpring: (to: number, config: { velocity: number }) => {
+      springs.push({ to, config });
+      return to;
+    },
+  };
+  const { FullSheet } = loadTsxModule(resolve(UI_DIR, "FullSheet.tsx"), {
+    react: { ...runtime.react, useEffect: (effect: () => void) => effects.push(effect) },
+    "react-native": { ...createReactNativeStub("android"), useWindowDimensions: () => ({ height: 812 }) },
+    "react-native-gesture-handler": { Gesture: { Pan: () => gesture } },
+    "react-native-reanimated": reanimated,
+    "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 0 }) },
+    "../../lib/sheetDrag": sheetDrag,
+    "../../lib/sheetPresence": sheetPresence,
+    "../../lib/color": { withAlpha: () => "" },
+    "../../state/app/displayCorner": {},
+    "../../state/app/interactionPerf": { interactionPerfEnabled: () => false },
+    "./motion": motionUnderTest(),
+    "./coverFocus": { useCoverFocus: () => undefined },
+    "./contrast": { useReduceMotion: () => false },
+    "./design": { useDesign: () => "material" },
+    "./materialRoles": { MATERIAL_STATE: {} },
+    "./materialTheme": { useMaterialTheme: () => ({ scheme: {} }) },
+    "./materialTokens": { materialShape: {}, materialMotion: { sheetEnter: {}, sheetExit: {} }, materialMove: (to: number) => to },
+    "./FabricCatchUp": {},
+    "./Menu": { MenuFrostProvider: {} },
+    "./theme": {},
+    "./tokens": { sheetInk: {}, sheetLayout: {} },
+  }) as { FullSheet: (props: Record<string, unknown>) => unknown };
+  let dismissed = 0;
+  const render = (sheet: string | null) => {
+    cursor = 0;
+    effects.length = 0;
+    runtime.render(FullSheet, { sheet, onDismiss: () => dismissed++, progress: { value: 0 }, children: () => null });
+    return effects.flatMap((effect) => effect() ?? []);
+  };
+  render("library");
+  const pan = (distance: number, velocity: number) => {
+    (callbacks.get("onStart") as () => void)();
+    (callbacks.get("onUpdate") as (event: { translationY: number }) => void)({ translationY: distance });
+    (callbacks.get("onEnd") as (event: { velocityY: number }, success: boolean) => void)({ velocityY: velocity }, true);
+  };
+  pan(90, -432);
+  assert.equal(springs.at(-1)?.to, 0);
+  assert.equal(springs.at(-1)?.config.velocity, -432);
+  pan(200, 1400);
+  assert.equal(dismissed, 1);
+  for (const cleanup of render(null)) cleanup();
+  assert.equal(springs.at(-1)?.to, 812);
+  assert.equal(springs.at(-1)?.config.velocity, 1400);
+});
+
+test("velocity-seeded toast and sheet springs settle monotonically at their targets", () => {
+  const native = createRequire(import.meta.url);
+  const root = dirname(native.resolve("react-native-reanimated/package.json"));
+  const springPath = (file: string) => resolve(root, "src/animation/spring", file);
+  type SpringAnimation = {
+    current: number;
+    velocity: number;
+    zeta: number;
+    onStart: (animation: SpringAnimation, from: number, time: number) => void;
+    onFrame: (animation: SpringAnimation, time: number) => boolean;
+  };
+  type SpringConfig = { stiffness: number; damping: number; mass: number; overshootClamping: boolean };
+  const { withSpring } = loadTsxModule(springPath("spring.ts"), {
+    "../util": { defineAnimation: (_to: number, factory: () => unknown) => factory(), getReduceMotionForAnimation: () => false },
+    "./springConfigs": loadTsxModule(springPath("springConfigs.ts"), {}),
+    "./springUtils": loadTsxModule(springPath("springUtils.ts"), { "../../common": { logger: { warn: assert.fail } } }),
+  }) as { withSpring: (to: number, config: SpringConfig & { velocity: number }) => SpringAnimation };
+  const motion = motionUnderTest();
+  const toast = (motion.toastMotion as { snappy: SpringConfig }).snappy;
+  const sheet = motion.tabsMotion as Record<"sheetIn" | "sheetOut" | "sheetDismiss" | "sheetRise", SpringConfig>;
+  for (const [config, from, to, speed] of [
+    [toast, 15, 55, 2800],
+    [toast, 15, 0, -1200],
+    [sheet.sheetIn, 0, 1, 0],
+    [sheet.sheetOut, 1, 0, -24],
+    [sheet.sheetDismiss, 700, 812, 4500],
+    [sheet.sheetRise, 24, 0, -1400],
+  ] as const) {
+    const animation = withSpring(to, { ...config, velocity: speed });
+    animation.onStart(animation, from, 1);
+    assert.equal(animation.velocity, speed);
+    assert.ok(Math.abs(animation.zeta - 1) < 1e-12);
+    let previous: number = from;
+    for (let time = 2; time <= 1500; time++) {
+      const done = animation.onFrame(animation, time);
+      assert.ok(Math.abs(to - animation.current) <= Math.abs(to - previous) + 1e-10);
+      assert.ok(animation.current >= Math.min(from, to) && animation.current <= Math.max(from, to));
+      previous = animation.current;
+      if (done) break;
+    }
+    assert.equal(animation.current, to);
+    assert.equal(animation.velocity, 0);
+  }
 });

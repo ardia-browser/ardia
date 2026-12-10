@@ -125,6 +125,6 @@ export function SwipeToDelete({ onDelete, revealsOnly = false, children }: { onD
 
 const styles = StyleSheet.create({
   under: { alignItems: "flex-end", justifyContent: "center", paddingHorizontal: space.xl },
-  reveal: { position: "absolute", right: 0, top: 0, bottom: 0, width: swipeDeleteLayout.revealWidth, alignItems: "center", justifyContent: "center" },
+  reveal: { position: "absolute", right: 0, top: 0, bottom: 0, height: "100%", width: swipeDeleteLayout.revealWidth, alignItems: "center", justifyContent: "center" },
   revealText: { ...font.body, color: ink.white, fontWeight: "600" },
 });

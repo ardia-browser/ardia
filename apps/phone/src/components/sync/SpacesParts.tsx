@@ -93,7 +93,7 @@ export function Tiles({ tiles, profileId, onFolder, onLink, open = opensRemote(p
             <TileButton key={tile.key} tile={tile} height={height} titled={titled} faceRadius={spacing?.faceRadius} faceFill={spacing?.fill} icon={icon} onFolder={onFolder} onLink={onLink} open={open} />
           ))}
           {Array.from({ length: columns - row.length }, (_, i) => (
-            <View key={`gap${i}`} style={tileWidth === undefined ? styles.tile : [styles.tileFixed, { width: tileWidth }]} />
+            <View key={`gap${i}`} style={styles.tile} />
           ))}
         </View>
       ))}

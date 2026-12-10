@@ -5,7 +5,7 @@ import test from "node:test";
 
 const SRC = new URL("../..", import.meta.url).pathname;
 
-const OWNED_ELSEWHERE = ["components/search/", "components/tabs/", "components/browsing/HostPill", "components/browsing/TabPager", "components/browsing/BrowsingScreen", "components/browsing/ReaderView", "components/browsing/MaterialPageMenu"];
+const OWNED_ELSEWHERE = ["components/search/", "components/tabs/", "components/browsing/HostPill", "components/browsing/TabPager", "components/browsing/BrowsingScreen", "components/browsing/FindBar", "components/browsing/ReaderView", "components/browsing/MaterialPageMenu"];
 
 function sources(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {

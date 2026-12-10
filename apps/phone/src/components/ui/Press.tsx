@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, type Insets, type PressableProps, type StyleProp
 import { GestureDetector } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle } from "react-native-reanimated";
 import { useReduceMotion } from "./contrast";
-import { pressedOpacity, pressedScale, usePressTouch } from "./PressInPlace";
+import { pressedOpacity, usePressTouch } from "./PressInPlace";
 import { type PressKind, type TappableRole } from "./pressFeedback";
 import { splitPressStyle } from "./pressStyleSplit";
 import { useTheme } from "./theme";
@@ -32,13 +32,13 @@ export function Press({ kind, label, hint, role, selected, checked, value, disab
   const blocked = disabled || busy;
   const { held, touch } = usePressTouch(`press:${label ?? rest.testID ?? kind}`, blocked, reduceMotion, rest.onLongPress ? "lift" : null);
   const { place, face } = splitPressStyle(StyleSheet.flatten(style));
+  const restingOpacity = face.opacity ?? 1;
   const look = useAnimatedStyle(() => {
     const down = blocked ? 0 : held.value;
     const opacity = disabled ? press.disabledOpacity : kind === "text" || kind === "icon" ? pressedOpacity(kind, down) : 1;
-    const scale = kind === "row" ? 1 : pressedScale(kind, down, reduceMotion);
-    return { opacity, transform: [{ scale }] };
-  }, [kind, reduceMotion, disabled, blocked]);
-  const shade = useAnimatedStyle(() => ({ opacity: held.value }));
+    return { opacity: restingOpacity * opacity };
+  });
+  const shade = useAnimatedStyle(() => ({ opacity: blocked ? 0 : held.value }));
   const shadeColor = kind === "row" ? rowPressed : dark ? press.filledLightenDark : press.filledDarken;
   const shades = wantsShade && (kind === "row" || kind === "filled");
   return (

@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { backgroundScale, draggedOffset, ROW_STRETCH_LIMIT, rowDeletes, rowOffset, sheetDismisses, sheetProgress } from "./sheetDrag.ts";
+import { backgroundScale, draggedOffset, fullSheetStyle, ROW_STRETCH_LIMIT, rowDeletes, rowOffset, sheetDismisses, sheetProgress } from "./sheetDrag.ts";
+
+test("a reduced-motion full sheet fades from its dragged position and can be caught during entry", () => {
+  assert.deepEqual(fullSheetStyle(0, 812, 0.4, false, true), { opacity: 0.4, transform: [{ translateY: 0 }] });
+  const offset = draggedOffset(0, 200, 812);
+  assert.deepEqual(fullSheetStyle(offset, 812, 0.4, false, true), { opacity: 0.4, transform: [{ translateY: 200 }] });
+  assert.deepEqual(fullSheetStyle(offset, 812, 0.1, false, true), { opacity: 0.1, transform: [{ translateY: 200 }] });
+  assert.deepEqual(fullSheetStyle(offset, 812, 0.1, false, false), { opacity: 1, transform: [{ translateY: 200 }] });
+});
 
 test("the sheet's progress runs from 1 when up to 0 when pulled off the screen", () => {
   assert.equal(sheetProgress(0, 800), 1);

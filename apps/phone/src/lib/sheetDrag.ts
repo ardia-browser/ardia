@@ -10,6 +10,14 @@ export function sheetProgress(offset: number, height: number): number {
   return Math.min(1, Math.max(0, 1 - offset / height));
 }
 
+export function fullSheetStyle(offset: number, height: number, fade: number, fullScreen: boolean, reduceMotion: boolean) {
+  "worklet";
+  return {
+    opacity: reduceMotion ? fade : fullScreen ? sheetProgress(offset, height) : 1,
+    transform: [{ translateY: fullScreen ? 0 : offset }],
+  };
+}
+
 export function draggedOffset(start: number, translation: number, height: number): number {
   "worklet";
   return Math.min(Math.max(start + translation, 0), Math.max(height, 0));

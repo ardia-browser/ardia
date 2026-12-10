@@ -21,12 +21,12 @@ export const stroke = { chrome: 0.5, hairline: StyleSheet.hairlineWidth, field: 
 export const press = {
   textOpacity: 0.3,
   iconOpacity: 0.35,
-  filledOpacity: 1,
+  filledOpacity: 0.8,
   disabledOpacity: 0.4,
   textScale: 1,
-  iconScale: 0.93,
-  filledScale: 0.97,
-  glyphScale: 0.94,
+  iconScale: 1,
+  filledScale: 1,
+  glyphScale: 1,
   filledDarken: "rgba(0,0,0,0.12)",
   filledLightenDark: "rgba(255,255,255,0.14)",
 } as const;

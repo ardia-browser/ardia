@@ -201,7 +201,7 @@ same compositor commit; a page already at that size is reported on a posted task
    }
  
    # TODO(crbug.com/362674381) Convert to testonly.
-@@ -349,10 +455,12 @@
+@@ -357,10 +463,12 @@
  executable("wayland_scanner") {
    sources = [ "src/src/scanner.c" ]
  
@@ -403,7 +403,7 @@ same compositor commit; a page already at that size is reported on a posted task
  const SkColorType kColorType = kBGRA_8888_SkColorType;
  
  }  // namespace
-@@ -270,8 +272,19 @@
+@@ -271,8 +273,19 @@
    return result;
  }
  
@@ -1249,16 +1249,18 @@ new file mode 100644
 +#endif
 --- a/ui/ozone/platform/wayland/host/wayland_keyboard.cc
 +++ b/ui/ozone/platform/wayland/host/wayland_keyboard.cc
-@@ -8,13 +8,17 @@
+@@ -8,15 +8,19 @@
  #include <keyboard-shortcuts-inhibit-unstable-v1-client-protocol.h>
  #include <sys/mman.h>
  
 +#include <algorithm>
  #include <cstddef>
- #include <cstring>
+ #include <string_view>
  #include <utility>
 +#include <vector>
  
+ #include "base/compiler_specific.h"
+ #include "base/containers/span.h"
  #include "base/files/scoped_file.h"
  #include "base/logging.h"
  #include "base/memory/raw_ptr.h"
@@ -1266,8 +1268,8 @@ new file mode 100644
 +#include "base/no_destructor.h"
  #include "base/memory/ref_counted_memory.h"
  #include "base/notimplemented.h"
- #include "base/unguessable_token.h"
-@@ -31,9 +35,11 @@
+ #include "base/strings/string_view_util.h"
+@@ -34,9 +38,11 @@
  #include "ui/events/types/event_type.h"
  #include "ui/ozone/platform/wayland/common/wayland_util.h"
  #include "ui/ozone/platform/wayland/host/wayland_connection.h"
@@ -1279,11 +1281,10 @@ new file mode 100644
  #include "ui/ozone/public/platform_keyboard_hook.h"
  
  #if BUILDFLAG(USE_XKBCOMMON)
-@@ -43,6 +49,96 @@
- namespace ui {
+@@ -47,6 +53,96 @@
  
  namespace {
-+
+ 
 +enum class ArdiaHeldKind { kKey, kModifiers, kEnter, kLeave };
 +
 +struct ArdiaHeldEvent {
@@ -1373,10 +1374,11 @@ new file mode 100644
 +  });
 +  ArdiaForgetDroppedPresses(keyboard);
 +}
- 
++
  bool IsModifierKey(int key) {
    auto dom_code = KeycodeConverter::EvdevCodeToDomCode(key);
-@@ -171,6 +267,7 @@
+   switch (dom_code) {
+@@ -174,6 +270,7 @@
  }
  
  WaylandKeyboard::~WaylandKeyboard() {
@@ -1384,12 +1386,10 @@ new file mode 100644
    // Reset keyboard modifiers on destruction.
    delegate_->OnKeyboardModifiersChanged(0);
  }
-@@ -274,9 +371,31 @@
+@@ -280,9 +377,31 @@
                                wl_surface* surface,
                                wl_array* keys) {
    // wl_surface might have been destroyed by this time.
--  if (auto* window = wl::RootWindowFromWlSurface(surface)) {
--    auto* self = static_cast<WaylandKeyboard*>(data);
 +  auto* self = static_cast<WaylandKeyboard*>(data);
 +  if (ArdiaHolds(self)) {
 +    WaylandWindow* window = wl::RootWindowFromWlSurface(surface);
@@ -1405,7 +1405,8 @@ new file mode 100644
 +        .serial = serial});
 +    return;
 +  }
-+  if (auto* window = wl::RootWindowFromWlSurface(surface)) {
+   if (auto* window = wl::RootWindowFromWlSurface(surface)) {
+-    auto* self = static_cast<WaylandKeyboard*>(data);
 -    self->delegate_->OnKeyboardFocusChanged(window, /*focused=*/true);
 +    if (auto* hosted = window->AsWaylandHostedWindow()) {
 +      WaylandHostedWindow::OnHostedKeyboardFocus(self->connection_, hosted,
@@ -1419,11 +1420,12 @@ new file mode 100644
    }
  }
  
-@@ -287,8 +406,31 @@
+@@ -293,8 +412,31 @@
                                wl_surface* surface) {
    // wl_surface might have been destroyed by this time.
    auto* self = static_cast<WaylandKeyboard*>(data);
 -  if (auto* window = wl::RootWindowFromWlSurface(surface))
+-    self->delegate_->OnKeyboardFocusChanged(window, /*focused=*/false);
 +  if (ArdiaHolds(self)) {
 +    WaylandWindow* window = wl::RootWindowFromWlSurface(surface);
 +    const bool is_hosted = window && window->AsWaylandHostedWindow();
@@ -1439,7 +1441,6 @@ new file mode 100644
 +    return;
 +  }
 +  if (auto* window = wl::RootWindowFromWlSurface(surface)) {
--    self->delegate_->OnKeyboardFocusChanged(window, /*focused=*/false);
 +    if (auto* hosted = window->AsWaylandHostedWindow()) {
 +      WaylandHostedWindow::OnHostedKeyboardFocus(self->connection_, hosted,
 +                                                 surface, false);
@@ -1453,10 +1454,10 @@ new file mode 100644
  
    // Upon window focus lose, reset modifier state.
    self->delegate_->OnKeyboardModifiersChanged(0);
-@@ -305,6 +447,103 @@
+@@ -311,6 +453,103 @@
                              uint32_t state) {
    auto* self = static_cast<WaylandKeyboard*>(data);
-   DCHECK(self);
+   CHECK(self, base::NotFatalUntil::M163);
 +  static void (*const replay_held_events)() = +[]() {
 +    std::vector<ArdiaHeldEvent> held = std::move(ArdiaHeldEvents());
 +    ArdiaHeldEvents().clear();
@@ -1557,10 +1558,10 @@ new file mode 100644
    self->ProcessKey(serial, time, key, state, KeyEventKind::kKey);
  }
  
-@@ -319,6 +558,17 @@
+@@ -325,6 +564,17 @@
  #if BUILDFLAG(USE_XKBCOMMON)
    auto* self = static_cast<WaylandKeyboard*>(data);
-   DCHECK(self);
+   CHECK(self, base::NotFatalUntil::M163);
 +  if (ArdiaHolds(self)) {
 +    ArdiaHeldEvents().push_back(
 +        ArdiaHeldEvent{.kind = ArdiaHeldKind::kModifiers,
@@ -1585,7 +1586,7 @@ new file mode 100644
  #include "ui/ozone/platform/wayland/host/dump_util.h"
  #include "ui/ozone/platform/wayland/host/wayland_connection.h"
  #include "ui/ozone/platform/wayland/host/wayland_output_manager.h"
-@@ -150,6 +151,7 @@
+@@ -144,6 +145,7 @@
        .description = &OnDescription,
    };
    wl_output_add_listener(output_.get(), &kOutputListener, this);
@@ -1603,7 +1604,7 @@ new file mode 100644
  #include "ui/ozone/platform/wayland/host/wayland_window.h"
  #include "ui/ozone/platform/wayland/host/wayland_wp_color_management_surface.h"
  #include "ui/ozone/platform/wayland/host/wayland_wp_color_manager.h"
-@@ -118,6 +119,8 @@
+@@ -116,6 +117,8 @@
  bool WaylandSurface::Initialize() {
    if (!surface_)
      return false;
@@ -1612,7 +1613,7 @@ new file mode 100644
  
    static constexpr wl_surface_listener kSurfaceListener = {
        .enter = &OnEnter,
-@@ -670,6 +673,12 @@
+@@ -683,6 +686,12 @@
      }
    }
  
@@ -1625,7 +1626,7 @@ new file mode 100644
    if (viewport_px.IsEmpty() && use_viewporter_surface_scaling_) {
      // Force usage of viewporter when needed for fractional scaling.
      viewport_px = bounds;
-@@ -853,6 +862,10 @@
+@@ -866,6 +875,10 @@
      return;
    }
  
@@ -1636,7 +1637,7 @@ new file mode 100644
    auto* wayland_output =
        static_cast<WaylandOutput*>(wl_output_get_user_data(output));
  
-@@ -884,6 +897,10 @@
+@@ -897,6 +910,10 @@
      return;
    }
  
@@ -1649,7 +1650,7 @@ new file mode 100644
    self->RemoveEnteredOutput(wayland_output->output_id());
 --- a/ui/ozone/platform/wayland/host/wayland_window.cc
 +++ b/ui/ozone/platform/wayland/host/wayland_window.cc
-@@ -1104,7 +1104,8 @@
+@@ -1189,7 +1189,8 @@
  WaylandWindow* WaylandWindow::GetXdgParentWindow() {
    auto* xdg_parent_window = parent_window();
    while (xdg_parent_window && !xdg_parent_window->AsWaylandToplevelWindow() &&
@@ -1659,7 +1660,7 @@ new file mode 100644
      xdg_parent_window = xdg_parent_window->parent_window();
    }
    return xdg_parent_window;
-@@ -1151,6 +1152,10 @@
+@@ -1236,6 +1237,10 @@
    return nullptr;
  }
  
@@ -1680,7 +1681,7 @@ new file mode 100644
  
  using WidgetSubsurfaceSet = base::flat_set<std::unique_ptr<WaylandSubsurface>>;
  
-@@ -345,7 +346,7 @@
+@@ -359,7 +360,7 @@
    virtual void SetWindowGeometry(const PlatformWindowDelegate::State& state);
  
    // Returns the offset of the window geometry within the window surface.
@@ -1689,7 +1690,7 @@ new file mode 100644
  
    // Returns a root parent window within the same hierarchy.
    WaylandWindow* GetRootParentWindow();
-@@ -387,6 +388,7 @@
+@@ -401,6 +402,7 @@
    virtual WaylandBubble* AsWaylandBubble();
    virtual WaylandPopup* AsWaylandPopup();
    virtual WaylandToplevelWindow* AsWaylandToplevelWindow();
@@ -1833,7 +1834,7 @@ new file mode 100644
  #include "ui/ozone/platform/wayland/host/wayland_input_method_context.h"
  #include "ui/ozone/platform/wayland/host/wayland_menu_utils.h"
  #include "ui/ozone/platform/wayland/host/wayland_output_manager.h"
-@@ -284,10 +285,17 @@
+@@ -286,10 +287,17 @@
        use_threaded_polling = drm_node_path.empty();
      }
  #endif
@@ -1851,7 +1852,7 @@ new file mode 100644
  
      if (drm_render_node_fd.is_valid()) {
        connection_->buffer_manager_host()->SetDrmSyncobjWrapper(
-@@ -320,6 +328,10 @@
+@@ -322,6 +330,10 @@
          base::Unretained(connection_.get()),
          base::Unretained(connection_->event_source()));
  
@@ -1870,10 +1871,10 @@ new file mode 100644
  
 +#include <xdg-shell-client-protocol.h>
 +
+ #include <algorithm>
  #include <string>
- 
- #include "base/logging.h"
-@@ -28,6 +30,7 @@
+ #include <vector>
+@@ -30,6 +32,7 @@
  #include "ui/ozone/platform/wayland/host/wayland_data_drag_controller.h"
  #include "ui/ozone/platform/wayland/host/wayland_event_source.h"
  #include "ui/ozone/platform/wayland/host/wayland_frame_manager.h"
@@ -1881,7 +1882,7 @@ new file mode 100644
  #include "ui/ozone/platform/wayland/host/wayland_output.h"
  #include "ui/ozone/platform/wayland/host/wayland_output_manager.h"
  #include "ui/ozone/platform/wayland/host/wayland_popup.h"
-@@ -157,6 +160,14 @@
+@@ -161,6 +164,14 @@
    if (!CreateXdgToplevel()) {
      Close();
      return;
@@ -1896,7 +1897,7 @@ new file mode 100644
    }
  
    UpdateWindowScale(false);
-@@ -449,6 +460,11 @@
+@@ -461,6 +472,11 @@
    SetSizeConstraints();
  }
  
@@ -1910,7 +1911,7 @@ new file mode 100644
    // Consider complete removal of that.
 --- a/ui/ozone/platform/wayland/host/wayland_toplevel_window.h
 +++ b/ui/ozone/platform/wayland/host/wayland_toplevel_window.h
-@@ -152,6 +152,8 @@
+@@ -156,6 +156,8 @@
  
    // XdgSession::Observer:
    void OnSessionDestroying() override;
@@ -1919,7 +1920,7 @@ new file mode 100644
  
   private:
    // XdgToplevelSession instances are owned by toplevel windows, given their
-@@ -235,6 +237,8 @@
+@@ -263,6 +265,8 @@
  
    std::unique_ptr<XdgToplevel> xdg_toplevel_;
  

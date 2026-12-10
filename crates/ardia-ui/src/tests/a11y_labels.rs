@@ -181,7 +181,7 @@ fn pressing_a_row_through_assistive_technology_selects_its_tab(cx: &mut TestAppC
     let browser = Browser::open(cx);
     let first = titled(&browser, cx, "https://one.example", "First Page");
     titled(&browser, cx, "https://two.example", "Second Page");
-    browser.redraw(cx);
+    browser.settle_rows(cx);
     let tree = spoken(cx, browser.handle.into());
     let row = find(&tree, Role::Button, "First Page").node;
     press(cx, browser.handle.into(), row);

@@ -712,7 +712,9 @@ pub(crate) struct MacWindowState {
     input_handler: Option<PlatformInputHandler>,
     last_key_equivalent: Option<SeenKeyEquivalent>,
     last_left_mouse_down_event: Option<Retained<AnyObject>>,
-    synthetic_drag_counter: usize,
+    pub(crate) handed_window_move: Option<crate::fast::composition::HandedWindowMove>,
+    pub(crate) window_move_serial: u64,
+    pub(crate) synthetic_drag_counter: usize,
     traffic_light_position: Option<Point<Pixels>>,
     native_titlebar_visible: bool,
     traffic_light_frames: Option<TrafficLightFrames>,
@@ -773,10 +775,14 @@ impl MacWindowState {
         }
     }
 
-    fn glass_appearance(&self) -> Option<gpui::BackdropAppearance> {
-        self.backdrop_spec
+    fn glass_appearance(&self) -> gpui::BackdropAppearance {
+        let chosen = self
+            .backdrop_spec
             .filter(|_| self.background_appearance == WindowBackgroundAppearance::LiquidGlass)
-            .map(|spec| spec.appearance)
+            .map(|spec| spec.appearance);
+        liquid_glass::pinned_side(chosen, || {
+            liquid_glass::window_side(unsafe { &*self.native_window })
+        })
     }
 
     fn back_layers(&self) -> Vec<*const NSView> {
@@ -1099,6 +1105,22 @@ impl MacWindowState {
 
     fn unpark_drawables(&mut self) -> bool {
         drawable_parking::unpark_layer(&mut self.drawable_parking, &mut self.renderer)
+    }
+
+    fn update_can_draw(
+        &mut self,
+        drawable: &objc2::runtime::ProtocolObject<dyn objc2_quartz_core::CAMetalDrawable>,
+    ) -> bool {
+        let texture = objc2_quartz_core::CAMetalDrawable::texture(drawable);
+        let drawable_size = size(
+            DevicePixels(objc2_metal::MTLTexture::width(&*texture) as i32),
+            DevicePixels(objc2_metal::MTLTexture::height(&*texture) as i32),
+        );
+        drawable_parking::update_can_draw(
+            &mut self.drawable_parking,
+            &mut self.renderer,
+            drawable_size,
+        )
     }
 
     fn note_frame_activity(&mut self) {
@@ -1452,6 +1474,8 @@ impl MacWindow {
                 input_handler: None,
                 last_key_equivalent: None,
                 last_left_mouse_down_event: None,
+                handed_window_move: None,
+                window_move_serial: 0,
                 synthetic_drag_counter: 0,
                 traffic_light_position: titlebar
                     .as_ref()
@@ -4165,6 +4189,9 @@ extern "C" fn handle_key_event(
 
 pub(crate) extern "C" fn handle_view_event(this: &AnyObject, _: Sel, native_event: *mut AnyObject) {
     let window_state = unsafe { get_window_state(this) };
+    if crate::fast::composition::follow_handed_window_move(&window_state, native_event) {
+        return;
+    }
     let weak_window_state = Rc::downgrade(&window_state);
     let mut lock = window_state.as_ref().lock();
     if crate::fast::composition::native_event_observed(&lock, native_event) {
@@ -5083,8 +5110,7 @@ fn metal_frame(
         return;
     };
     let metal_frames = metal_frames.clone();
-    if lock.drawable_parking.is_idle_parked() {
-        lock.unpark_drawables();
+    if !lock.update_can_draw(&update.drawable()) {
         drop(lock);
         metal_frames.wake();
         return;

@@ -140,6 +140,30 @@ func received(_ key: String, url: String = "https://sent.example/", sentAt: Date
     #expect(inbox.entries().flatMap(\.received).count == PhoneInbox.receivedLimit)
   }
 
+  @Test func appliedKeysForgetTheOldestPastTheLimitAndSurviveARelaunch() throws {
+    let scratch = try Scratch()
+    let inbox = PhoneInbox(file: scratch.inboxFile)
+    let total = PhoneInbox.appliedMemory + 500
+    let keys = (0..<total).map { "send:\($0)" }
+    for batch in stride(from: 0, to: total, by: PhoneInbox.receivedLimit) {
+      #expect(inbox.receive(keys[batch..<min(batch + PhoneInbox.receivedLimit, total)].map { received($0) }))
+      try inbox.applied(Set(inbox.entries().map(\.id)))
+    }
+    let relaunched = PhoneInbox(file: scratch.inboxFile)
+    #expect(relaunched.receive([received("send:\(total - 1)"), received("send:0")]))
+    #expect(relaunched.entries().flatMap(\.received).map(\.key) == ["send:0"])
+  }
+
+  @Test func appliedKeysKeepFirstSeenOrder() {
+    var applied = PhoneInbox.AppliedKeys(["a", "b"])
+    applied.remember(["b", "c", "a", "d"])
+    #expect(applied.order == ["a", "b", "c", "d"])
+    applied.remember((0..<PhoneInbox.appliedMemory).map { "n\($0)" })
+    #expect(applied.count == PhoneInbox.appliedMemory)
+    #expect(!applied.contains("d"))
+    #expect(applied.contains("n0"))
+  }
+
   @Test func onChangeReportsTheCountOutsideTheLock() throws {
     let scratch = try Scratch()
     let inbox = PhoneInbox(file: scratch.inboxFile)
@@ -391,6 +415,116 @@ func received(_ key: String, url: String = "https://sent.example/", sentAt: Date
     #expect(gate.markerState == .valid(LegacyImportGate.Marker(version: 2, outcome: .imported, recordedAt: 3_000_000, settingsApplied: true, receipt: receipt)))
     try gate.startFresh()
     #expect(gate.imported)
+  }
+}
+
+final class ThreadLog: @unchecked Sendable {
+  private let lock = NSLock()
+  private var opens: [Bool] = []
+
+  func record(onMain: Bool) { lock.withLock { opens.append(onMain) } }
+  var recorded: [Bool] { lock.withLock { opens } }
+}
+
+@MainActor
+@Suite struct PhoneBrowsingSourceOffMainTests {
+  @Test func aSyncReadOpensTheDatabaseOffTheMainThreadAndMatchesTheSynchronousRead() async throws {
+    let scratch = try Scratch()
+    let writer = try Writer(scratch.database)
+    let at = Date(timeIntervalSince1970: 1_700_000_000)
+    try writer.tab("https://a.example/", at: at, profile: "p")
+    try writer.visit("https://a.example/", at: at, title: "A", profile: "p")
+    let log = ThreadLog()
+    var engine = SQLiteEngine.system
+    let open = engine.open
+    engine.open = { path, flags in
+      log.record(onMain: Thread.isMainThread)
+      return open(path, flags)
+    }
+    let source = PhoneBrowsingSource(database: scratch.database, inbox: PhoneInbox(file: scratch.inboxFile), engine: engine, now: { at })
+    let read = try await source.read(LocalBrowsingRequest(visitsSince: at.addingTimeInterval(-60), dueUrls: ["https://a.example/"]))
+    #expect(!log.recorded.isEmpty)
+    #expect(log.recorded.allSatisfy { !$0 })
+    try source.beginRead()
+    defer { source.endRead() }
+    #expect(read.tabs == (try source.syncedTabs()))
+    let since = try source.syncedVisits(since: at.addingTimeInterval(-60))
+    let due = try source.syncedVisits(urls: ["https://a.example/"])
+    #expect(read.visits == since + due)
+  }
+
+  @Test func aLockedDatabaseSkipsThePassQuicklyInsteadOfWaiting() async throws {
+    let scratch = try Scratch()
+    let writer = try Writer(scratch.database)
+    try writer.tab("https://a.example/", at: .now)
+    try writer.run("PRAGMA journal_mode = DELETE")
+    try writer.run("BEGIN EXCLUSIVE")
+    defer { try? writer.run("ROLLBACK") }
+    let source = PhoneBrowsingSource(database: scratch.database, inbox: PhoneInbox(file: scratch.inboxFile), engine: .system)
+    let clock = ContinuousClock()
+    let started = clock.now
+    await #expect(throws: LocalBrowsingBusy.self) {
+      try await source.read(LocalBrowsingRequest(visitsSince: nil, dueUrls: []))
+    }
+    #expect(clock.now - started < .seconds(2))
+  }
+
+  @Test func anAcknowledgementDuringAWALReadKeepsTheDeletedVisitOutOfThatSnapshot() async throws {
+    let scratch = try Scratch()
+    let database = scratch.database
+    let writer = try Writer(database)
+    defer { writer.close() }
+    let at = Date(timeIntervalSince1970: 1_700_000_000)
+    let url = "https://deleted.example/"
+    let fresh = "https://fresh.example/"
+    try writer.visit(url, at: at, profile: "work")
+    try writer.visit(url, at: at, profile: "personal")
+    let inbox = PhoneInbox(file: scratch.inboxFile)
+    let tab = received("send:a")
+    #expect(inbox.receive([tab]))
+    #expect(inbox.remove(PhoneInbox.Removal(profileSyncId: "work", urls: [url])))
+    let entry = try #require(inbox.entries().first)
+    let request = LocalBrowsingRequest(visitsSince: at, dueUrls: [url])
+
+    try await confirmation { acknowledged in
+      var engine = SQLiteEngine.system
+      let finalize = engine.finalize
+      engine.finalize = { statement in
+        let sql = sqlite3_sql(statement).map { String(cString: $0) }
+        finalize(statement)
+        guard sql == "PRAGMA user_version" else { return }
+        do {
+          let otherWriter = try Writer(database)
+          try otherWriter.run("DELETE FROM visits WHERE profileSyncId = 'work'")
+          try otherWriter.visit(fresh, at: at, profile: "work")
+          try inbox.applied([entry.id])
+          acknowledged()
+        } catch {
+          Issue.record("Could not apply and acknowledge the inbox entry: \(error)")
+        }
+      }
+      let source = PhoneBrowsingSource(database: database, inbox: inbox, engine: engine, now: { at })
+      let read = try await source.read(request)
+      #expect(read.visits?.map(\.url) == [url, url])
+      #expect(read.visits?.compactMap(\.profileSyncId) == ["personal", "personal"])
+    }
+
+    let reopened = PhoneInbox(file: scratch.inboxFile)
+    #expect(reopened.removedUrls(profileSyncId: "work").isEmpty)
+    #expect(reopened.receive([tab]))
+    #expect(reopened.entries().isEmpty)
+    try writer.visit(url, at: at, profile: "work")
+    let source = PhoneBrowsingSource(database: database, inbox: reopened, engine: .system)
+    let next = try await source.read(LocalBrowsingRequest(visitsSince: at, dueUrls: []))
+    #expect(Set(next.visits?.filter { $0.profileSyncId == "work" }.map(\.url) ?? []) == [fresh, url])
+  }
+
+  @Test func aSourceThatIsNotReadyRefusesTheAsyncRead() async throws {
+    let scratch = try Scratch()
+    let source = PhoneBrowsingSource(database: scratch.database, inbox: PhoneInbox(file: scratch.inboxFile), engine: .system, isReady: { false })
+    await #expect(throws: LocalBrowsingNotReady.self) {
+      try await source.read(LocalBrowsingRequest(visitsSince: .distantPast, dueUrls: []))
+    }
   }
 }
 

@@ -274,6 +274,25 @@ pub const PHRASES: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "profiles.containers",
+        &[
+            "container",
+            "isolated site data",
+            "separate cookies",
+            "sign-ins",
+        ],
+    ),
+    (
+        "profiles.containerIndicator",
+        &[
+            "tab indicator",
+            "container indicator",
+            "tint",
+            "lines",
+            "glossy",
+        ],
+    ),
+    (
         "profiles.themeColor",
         &[
             "theme",
@@ -696,23 +715,6 @@ pub const PHRASES: &[(&str, &[&str])] = &[
             "strike through sleeping tabs",
             "fade",
             "strike through",
-        ],
-    ),
-    (
-        "tabs.keepTopAppsRunning",
-        &[
-            "top apps",
-            "pinned tiles",
-            "favorites",
-            "essentials",
-            "cmd w",
-            "close",
-            "unload",
-            "keep loaded",
-            "keep running",
-            "background",
-            "arc",
-            "notifications still arrive",
         ],
     ),
     (

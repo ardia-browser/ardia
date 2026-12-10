@@ -29,6 +29,7 @@ type NativeProps = ViewProps & {
   obscuresSafeTop?: boolean;
   pinsSafeArea?: boolean;
   parked?: boolean;
+  primed?: boolean;
   surfaceColor?: NativeColor;
   coverNativeId?: string;
   onPageEvent?: (event: NativeSyntheticEvent<PageEventPayload>) => void;
@@ -38,9 +39,11 @@ const NativePageView = requireNativeViewManager<NativeProps>("ArdiaPhonePageView
 
 export const closePage = (pageId: string) => pages.close(pageId);
 
-const pageModule = requireOptionalNativeModule<{ obscuresInsets?: boolean; reportsDrawn?: boolean; reportsHosted?: boolean }>("ArdiaPhonePageView");
+const pageModule = requireOptionalNativeModule<{ obscuresInsets?: boolean; softScrollEdges?: boolean; reportsDrawn?: boolean; reportsHosted?: boolean }>("ArdiaPhonePageView");
 
 const obscuresInsets = pageModule?.obscuresInsets === true;
+
+const softScrollEdges = pageModule?.softScrollEdges === true;
 
 const reportsDrawn = pageModule?.reportsDrawn === true;
 
@@ -48,12 +51,14 @@ const reportsHosted = pageModule?.reportsHosted === true;
 
 export const pageObscuresInsets = () => obscuresInsets;
 
+export const pageSoftScrollEdges = () => softScrollEdges;
+
 export const pageReportsDrawn = () => reportsDrawn;
 
 export const pageReportsHosted = () => reportsHosted;
 
 export const PageView = forwardRef<PageViewHandle, PageViewProps>(function PageView(props, ref) {
-  const { onPageState, onPageTone, onPageError, onPageDrawn, onPageHosted, onSavedStateNeeded, waitForSavedState, onPageCoverHidden, onSwipedPastHistory, coverNativeId, toneInsets, toneSamplingPaused, bottomInsetTransitionMs, summaryBottomInset, floatingBottomRoom, summaryLook, obscuredInsets, fittedBottomInset, obscuredColors, surfaceColor, ...rest } = props;
+  const { onPageState, onPageTone, onPageError, onPageDrawn, onPageHosted, onSavedStateNeeded, waitForSavedState, onPageCoverHidden, onSwipedPastHistory, onSystemBackStripYielded, coverNativeId, toneInsets, toneSamplingPaused, bottomInsetTransitionMs, summaryBottomInset, floatingBottomRoom, summaryLook, obscuredInsets, fittedBottomInset, obscuredColors, surfaceColor, ...rest } = props;
   const native = useRef<NativeHandle>(null);
   useImperativeHandle(
     ref,
@@ -80,6 +85,8 @@ export const PageView = forwardRef<PageViewHandle, PageViewProps>(function PageV
       onSavedStateNeeded?.(nativeEvent.pageId);
     } else if (nativeEvent.name === "coverHidden") {
       onPageCoverHidden?.(nativeEvent.reason, nativeEvent.found, typeof nativeEvent.cover === "string" ? nativeEvent.cover : undefined, typeof nativeEvent.document === "number" ? nativeEvent.document : undefined);
+    } else if (nativeEvent.name === "systemBackStripYielded") {
+      onSystemBackStripYielded?.();
     } else if (nativeEvent.name === "swipedPastHistory") {
       onSwipedPastHistory?.(nativeEvent.direction);
     } else {

@@ -25,9 +25,16 @@ fn each_setting_is_checked_with_the_old_apps_words() {
         "tabLayout": "diagonal",
         "searchEngine": "altavista",
         "profileSwitcherIcons": true,
+        "keepTopAppsRunning": true,
         "warnBeforeQuitting": true
     }}));
     assert_eq!(read.problems.len(), 5, "{:?}", read.problems);
+    assert!(
+        read.values
+            .iter()
+            .all(|(key, _)| key != "keepTopAppsRunning"),
+        "a retired setting is skipped quietly"
+    );
     for expected in [
         "config.json: cliControl can't be set from a file".to_owned(),
         "config.json: nope isn't a setting".to_owned(),

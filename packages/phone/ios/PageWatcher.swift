@@ -33,6 +33,13 @@ final class PageWatcher {
     generation += 1
     fullscreen = nil
     visualWatch = []
+    clearFullscreen()
+  }
+
+  func clearFullscreen() {
+    guard isFullscreen else { return }
+    isFullscreen = false
+    send("page.fullscreen", ["isFullscreen": false])
   }
 
   func resend() {
@@ -61,13 +68,14 @@ final class PageWatcher {
       if let webView {
         pages.applyUserAgent(page)
         webView.isInspectable = pages.engine.isInspectable
-        fullscreen = webView.observe(\.fullscreenState, options: [.new]) { [weak self] view, _ in
+        fullscreen = webView.observe(\.fullscreenState, options: [.initial, .new]) { [weak self] view, _ in
           MainActor.assumeIsolated { self?.fullscreenChanged(view.fullscreenState) }
         }
         watchVisuals(webView)
       } else {
         fullscreen = nil
         visualWatch = []
+        clearFullscreen()
       }
     }
     let state = pages.state(page)

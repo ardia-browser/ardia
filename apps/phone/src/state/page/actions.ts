@@ -1,3 +1,4 @@
+import { countVideoAssistant } from "../telemetry/videoAssistant.ts";
 import { blocking } from "../../platform/blocking";
 import { returnToMediaTab, startMediaSettings, takeMediaEvent, webVideoCount } from "../media/store";
 import { downloads, type DownloadEvent } from "../../platform/downloads";
@@ -791,6 +792,9 @@ function pageEvent(event: PageEngineEvent) {
       return;
     case "pages.dark":
       notePageDark(event.dark);
+      return;
+    case "pages.videoAssistant":
+      countVideoAssistant(event, countUsage);
       return;
     case "pages.webVideo": {
       const field = webVideoCount(event.outcome);

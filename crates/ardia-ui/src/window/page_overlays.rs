@@ -37,7 +37,22 @@ pub struct PageOverlay {
     pub status_at_top: bool,
     pub crashed: bool,
     pub unresponsive: bool,
+    pub handoff: Option<HandoffCard>,
+    pub agent: bool,
+    pub cursor: Option<(i32, i32)>,
 }
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HandoffCard {
+    pub id: String,
+    pub site: String,
+    pub reason: String,
+    pub hint: Option<String>,
+    pub collapsed: bool,
+}
+
+pub const AGENT_CURSOR: f32 = 14.0;
+pub const AGENT_EDGE: f32 = 2.0;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ControlCaller {
@@ -171,6 +186,15 @@ pub enum PaneOverlayMsg {
     },
     StopProgramControl,
     DismissControlPill,
+    AnswerHandoff {
+        tab: TabId,
+        id: String,
+        done: bool,
+    },
+    TakeOverHandoff {
+        tab: TabId,
+        id: String,
+    },
     Pager {
         phase: TouchPhase,
         dx: f32,
@@ -211,6 +235,8 @@ pub const NOTICE_HEIGHT: f32 = 28.0;
 pub const TAB_SWIPE_DISTANCE: f32 = 16.0;
 pub const HAIRLINE: f32 = 0.5;
 const UNRESPONSIVE_WIDTH: f32 = 320.0;
+const HANDOFF_WIDTH: f32 = 320.0;
+const HANDOFF_PILL_WIDTH: f32 = 300.0;
 const SAD_TAB_TEXT_WIDTH: f32 = 340.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -993,6 +1019,8 @@ impl PaneOverlays {
                 self.control.dismissed(now);
                 host.dismiss_control_pill();
             }
+            PaneOverlayMsg::AnswerHandoff { tab, id, done } => host.answer_handoff(tab, id, done),
+            PaneOverlayMsg::TakeOverHandoff { tab, id } => host.take_over_handoff(tab, id),
             PaneOverlayMsg::Pager { .. } => {}
             PaneOverlayMsg::Unresponsive { tab, exit } => host.resolve_unresponsive(tab, exit),
             PaneOverlayMsg::DropOnNewTab { tab, inputs } => {
@@ -1096,6 +1124,7 @@ impl PaneOverlays {
                 ));
             }
         }
+        out.extend(pane_marks(c, page, tab, overlay));
         out
     }
 
@@ -1270,6 +1299,257 @@ fn crashed_page(c: &Chrome, page: Rect, tab: &TabId) -> AnyElement {
                 c.emit
                     .click(Msg::PaneOverlay(PaneOverlayMsg::Reload(tab.clone()))),
             ),
+    )
+    .into_any_element()
+}
+
+fn handoff_card(c: &Chrome, page: Rect, tab: &TabId, card: &HandoffCard) -> AnyElement {
+    let p = c.p;
+    let answer = |done: bool| {
+        Msg::PaneOverlay(PaneOverlayMsg::AnswerHandoff {
+            tab: tab.clone(),
+            id: card.id.clone(),
+            done,
+        })
+    };
+    let cancel =
+        PushButton::new("handoff-cancel", "Cancel", p).on_click(c.emit.click(answer(false)));
+    let done = PushButton::new("handoff-done", "Done", p)
+        .kind(ButtonKind::Primary)
+        .on_click(c.emit.click(answer(true)));
+    let take_over = PushButton::new("handoff-take-over", "Take over", p).on_click(c.emit.click(
+        Msg::PaneOverlay(PaneOverlayMsg::TakeOverHandoff {
+            tab: tab.clone(),
+            id: card.id.clone(),
+        }),
+    ));
+    let width = HANDOFF_WIDTH.min((page.w - 2.0 * space::L).max(0.0));
+    let left = (page.x + page.w - width - space::L).max(page.x);
+    div()
+        .id("handoff-card")
+        .debug_selector(|| "handoff-card".into())
+        .a11y(
+            Role::Alert,
+            format!("Your turn in {}: {}", card.site, card.reason),
+        )
+        .absolute()
+        .left(px(left))
+        .top(px(page.y + space::L))
+        .w(px(width))
+        .occlude()
+        .p(px(space::L))
+        .rounded(px(radius::sheet()))
+        .bg(p.popover_fill)
+        .border(px(HAIRLINE))
+        .border_color(p.popover_border)
+        .shadow(vec![shadow(p.shadow, 10.0, 48.0)])
+        .flex()
+        .flex_col()
+        .child(crate::content::web_slot::page_hole(radius::sheet()))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(space::S))
+                .child(icon(Icon::Shield, 14.0, p.text_secondary))
+                .child(
+                    div()
+                        .debug_selector(|| "handoff-site".into())
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .text_size(px(crate::primitives::tokens::type_size::title()))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.text)
+                        .child(SharedString::from(format!("Your turn in {}", card.site))),
+                ),
+        )
+        .child(
+            div()
+                .debug_selector(|| "handoff-reason".into())
+                .mt(px(space::S))
+                .text_size(px(crate::primitives::tokens::type_size::small()))
+                .text_color(p.text)
+                .child(SharedString::from(card.reason.clone())),
+        )
+        .when_some(card.hint.clone(), |this, hint| {
+            this.child(
+                div()
+                    .debug_selector(|| "handoff-hint".into())
+                    .mt(px(space::XS))
+                    .text_size(px(crate::primitives::tokens::type_size::caption()))
+                    .text_color(p.text_secondary)
+                    .child(SharedString::from(hint)),
+            )
+        })
+        .child(
+            div()
+                .mt(px(space::L))
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(space::M))
+                .child(
+                    div()
+                        .debug_selector(|| "handoff-take-over".into())
+                        .child(take_over),
+                )
+                .child(
+                    div()
+                        .ml_auto()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(space::M))
+                        .child(
+                            div()
+                                .debug_selector(|| "handoff-cancel".into())
+                                .child(cancel),
+                        )
+                        .child(div().debug_selector(|| "handoff-done".into()).child(done)),
+                ),
+        )
+        .into_any_element()
+}
+
+fn handoff_pill(c: &Chrome, page: Rect, tab: &TabId, card: &HandoffCard) -> AnyElement {
+    let p = c.p;
+    let answer = |done: bool| {
+        Msg::PaneOverlay(PaneOverlayMsg::AnswerHandoff {
+            tab: tab.clone(),
+            id: card.id.clone(),
+            done,
+        })
+    };
+    let cancel = PillButton::new("handoff-pill-cancel", "Cancel", p)
+        .chip()
+        .keyboard()
+        .height(CONTROL_STOP_HEIGHT)
+        .on_click(c.emit.click(answer(false)));
+    let done = PillButton::new("handoff-pill-done", "Done", p)
+        .chip()
+        .keyboard()
+        .height(CONTROL_STOP_HEIGHT)
+        .on_click(c.emit.click(answer(true)));
+    let width = HANDOFF_PILL_WIDTH.min((page.w - 2.0 * space::L).max(0.0));
+    let left = (page.x + page.w - width - space::L).max(page.x);
+    div()
+        .id("handoff-pill")
+        .debug_selector(|| "handoff-pill".into())
+        .a11y(
+            Role::Alert,
+            format!("Waiting for you in {}: {}", card.site, card.reason),
+        )
+        .absolute()
+        .left(px(left))
+        .top(px(page.y + space::L))
+        .w(px(width))
+        .h(px(CONTROL_PILL_HEIGHT))
+        .occlude()
+        .pl(px(space::M))
+        .pr(px(space::XS))
+        .rounded(px(CONTROL_PILL_HEIGHT / 2.0))
+        .bg(p.popover_fill)
+        .border(px(HAIRLINE))
+        .border_color(p.popover_border)
+        .shadow(vec![shadow(p.shadow, 6.0, 24.0)])
+        .flex()
+        .items_center()
+        .gap(px(space::S))
+        .child(crate::content::web_slot::page_hole(
+            CONTROL_PILL_HEIGHT / 2.0,
+        ))
+        .child(icon(Icon::Shield, 12.0, p.text_secondary))
+        .child(
+            div()
+                .debug_selector(|| "handoff-pill-site".into())
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .text_size(px(crate::primitives::tokens::type_size::small()))
+                .text_color(p.text_secondary)
+                .child(SharedString::from(format!("Your turn in {}", card.site))),
+        )
+        .child(
+            div()
+                .debug_selector(|| "handoff-pill-cancel".into())
+                .flex_none()
+                .child(cancel),
+        )
+        .child(
+            div()
+                .debug_selector(|| "handoff-pill-done".into())
+                .flex_none()
+                .child(done),
+        )
+        .into_any_element()
+}
+
+pub fn pane_marks(c: &Chrome, page: Rect, tab: &TabId, overlay: &PageOverlay) -> Vec<AnyElement> {
+    let mut out = Vec::new();
+    if overlay.agent {
+        out.push(agent_edge(c, page));
+    }
+    if let Some(point) = overlay.cursor {
+        out.push(agent_cursor(c, page, point));
+    }
+    if let Some(card) = overlay.handoff.as_ref() {
+        out.push(if card.collapsed {
+            handoff_pill(c, page, tab, card)
+        } else {
+            handoff_card(c, page, tab, card)
+        });
+    }
+    out
+}
+
+fn agent_edge(c: &Chrome, page: Rect) -> AnyElement {
+    div()
+        .debug_selector(|| "agent-edge".into())
+        .absolute()
+        .left(px(page.x))
+        .top(px(page.y))
+        .w(px(page.w))
+        .h(px(page.h))
+        .child(pane_corners(
+            div()
+                .absolute()
+                .inset_0()
+                .border(px(AGENT_EDGE))
+                .border_color(c.p.accent.opacity(0.45)),
+            c,
+        ))
+        .child(edge_hole().top_0().left_0().w_full().h(px(AGENT_EDGE)))
+        .child(edge_hole().bottom_0().left_0().w_full().h(px(AGENT_EDGE)))
+        .child(edge_hole().top_0().left_0().h_full().w(px(AGENT_EDGE)))
+        .child(edge_hole().top_0().right_0().h_full().w(px(AGENT_EDGE)))
+        .into_any_element()
+}
+
+fn edge_hole() -> gpui::Div {
+    div()
+        .absolute()
+        .child(crate::content::web_slot::page_hole(0.0))
+}
+
+fn agent_cursor(c: &Chrome, page: Rect, point: (i32, i32)) -> AnyElement {
+    let x = (point.0 as f32).clamp(0.0, page.w.max(0.0));
+    let y = (point.1 as f32).clamp(0.0, page.h.max(0.0));
+    crate::content::web_slot::page_hole_shell(
+        div()
+            .debug_selector(|| "agent-cursor".into())
+            .absolute()
+            .left(px(page.x + x - AGENT_CURSOR / 2.0))
+            .top(px(page.y + y - AGENT_CURSOR / 2.0))
+            .size(px(AGENT_CURSOR))
+            .rounded_full()
+            .border(px(AGENT_EDGE))
+            .border_color(c.p.accent)
+            .bg(c.p.accent.opacity(0.25)),
+        AGENT_CURSOR / 2.0,
     )
     .into_any_element()
 }

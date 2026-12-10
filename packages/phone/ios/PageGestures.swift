@@ -70,8 +70,9 @@ final class PageGestures: NSObject, UIGestureRecognizerDelegate {
   }
 
   func attach(_ webView: WKWebView?, page: WebTab?) {
-    if webView !== self.webView {
+    if webView !== self.webView || page !== self.page {
       cancel()
+      endRefreshing()
       if let old = self.webView, old.scrollView.refreshControl === refreshControl { old.scrollView.refreshControl = nil }
     }
     self.webView = webView
@@ -88,8 +89,11 @@ final class PageGestures: NSObject, UIGestureRecognizerDelegate {
   }
 
   func pageLoadChanged(_ page: WebTab) {
-    guard refreshHold.isHolding else { return }
-    if refreshHold.ends(loading: page.isLoading, committed: page.hasCommittedLoad, generation: page.navigationGeneration) { endRefreshing() }
+    let loading = page.isLoading
+    let started = page.startedNavigations
+    let committed = page.committedDocuments
+    guard refreshHold.isHolding, page === self.page else { return }
+    if refreshHold.ends(loading: loading, started: started, committed: committed) { endRefreshing() }
   }
 
   private func apply() {
@@ -114,13 +118,16 @@ final class PageGestures: NSObject, UIGestureRecognizerDelegate {
   @objc private func refreshPulled() {
     guard let page else { return endRefreshing() }
     refreshFeedback.impactOccurred()
-    refreshHold.pulled(generation: page.navigationGeneration)
-    page.reload()
     refreshStartWatch?.cancel()
-    refreshStartWatch = Task { @MainActor [weak self, weak page] in
+    refreshStartWatch = nil
+    let token = refreshHold.pulled(started: page.startedNavigations, committed: page.committedDocuments, loading: page.isLoading)
+    page.reload()
+    pageLoadChanged(page)
+    guard refreshHold.isHolding else { return }
+    refreshStartWatch = Task { @MainActor [weak self] in
       try? await Task.sleep(for: PullRefreshHold.startGrace)
-      guard !Task.isCancelled, let self, let page else { return }
-      if self.refreshHold.endsUnstarted(generation: page.navigationGeneration) { self.endRefreshing() }
+      guard !Task.isCancelled, let self else { return }
+      if self.refreshHold.endsUnstarted(token: token) { self.endRefreshing() }
     }
   }
 

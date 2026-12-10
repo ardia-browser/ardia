@@ -32,6 +32,10 @@ jobs:
         run: node --test scripts/benchmarks/desktop/byte-ledger.test.mjs
       - name: Scripts run their main through symlinked paths
         run: node --test scripts/lib/entry-guards.test.mjs
+      - name: The Homebrew tap's casks gain and drop the Intel DMG with the release
+        run: node --test scripts/release/update-tap.test.mjs
+      - name: Pre-main libraries and the quick perf gate's launch → before main() row
+        run: node --test scripts/release/gpui-premain-dylibs.test.mjs scripts/benchmarks/desktop/premain.test.mjs scripts/benchmarks/desktop/quick-verdict.test.mjs
       - name: OpenCode Side Chat stops a send that hasn't spawned yet
         run: node --test extras/plugins/opencode-sidechat/test/session.test.ts
       - name: Zen Tiling Shell tiles, focuses and closes panes

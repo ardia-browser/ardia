@@ -1,6 +1,7 @@
 use ardia_mobile_store::bookmarks::{Bookmark, BookmarkKind};
 use ardia_mobile_store::downloads::{DownloadRecord, DownloadState};
 use ardia_mobile_store::history::{HistoryRow, Transition, Visit, VisitCursor, VisitInput};
+use ardia_mobile_store::navigation::{NavigationCommit, NavigationOutcome, TabNavigation};
 use ardia_mobile_store::outbox::OutboxAction;
 use ardia_mobile_store::rows::ArchiveCursor;
 use ardia_mobile_store::tabs::Received;
@@ -221,6 +222,33 @@ pub enum Transition {
     FormSubmit,
     Restored,
     Other,
+}
+
+#[uniffi::remote(Record)]
+pub struct NavigationCommit {
+    pub tab_id: String,
+    pub navigation_id: u64,
+    pub url: String,
+    pub title: String,
+    pub favicon_url: Option<String>,
+    pub transition: Transition,
+    pub can_go_back: bool,
+    pub can_go_forward: bool,
+    pub committed_ms: i64,
+}
+
+#[uniffi::remote(Record)]
+pub struct TabNavigation {
+    pub can_go_back: bool,
+    pub can_go_forward: bool,
+}
+
+#[uniffi::remote(Record)]
+pub struct NavigationOutcome {
+    pub revision: u64,
+    pub tab_changed: bool,
+    pub visit_id: Option<i64>,
+    pub navigation: TabNavigation,
 }
 
 #[uniffi::remote(Record)]

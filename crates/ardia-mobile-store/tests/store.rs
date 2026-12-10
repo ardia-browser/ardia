@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use ardia_mobile_store::history::{Transition, VisitInput};
 use ardia_mobile_store::legacy::ImportOutcome;
+use ardia_mobile_store::navigation::NavigationCommit;
 use ardia_mobile_store::outbox::{self, OutboxAction};
 use ardia_mobile_store::{
     DATABASE_FILE, OpenRequest, SettingKey, SettingValue, Store, StoreError, StoreEvent, TabAction,
@@ -396,4 +397,146 @@ fn outbox_items_apply_once_across_a_crash() {
     store.close().unwrap();
     let store = open_store(dir.path());
     assert!(store.outbox_was_applied(id).unwrap());
+}
+
+fn commit(tab_id: &str, navigation_id: u64, url: &str, title: &str) -> NavigationCommit {
+    NavigationCommit {
+        tab_id: tab_id.to_owned(),
+        navigation_id,
+        url: url.to_owned(),
+        title: title.to_owned(),
+        favicon_url: None,
+        transition: Transition::Link,
+        can_go_back: navigation_id > 1,
+        can_go_forward: false,
+        committed_ms: 2_000 + i64::try_from(navigation_id).unwrap(),
+    }
+}
+
+fn visits(store: &Store) -> Vec<(String, String)> {
+    store
+        .history_page(None, "", 100)
+        .unwrap()
+        .into_iter()
+        .map(|v| (v.url, v.title))
+        .collect()
+}
+
+#[test]
+fn a_commit_updates_the_tab_and_records_one_visit_however_often_it_repeats() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open_store(dir.path());
+    let tab = open_tab(&store, "https://start.example/", false);
+    let mut first = commit(&tab, 1, "https://a.example/", "");
+    first.favicon_url = Some("https://a.example/icon.png".into());
+    let made = store.commit_navigation(first.clone()).unwrap();
+    assert!(made.tab_changed);
+    let visit = made.visit_id.unwrap();
+    let again = store.commit_navigation(first.clone()).unwrap();
+    assert!(!again.tab_changed);
+    assert_eq!(again.revision, made.revision);
+    assert_eq!(again.visit_id, Some(visit));
+    let titled = store
+        .commit_navigation(NavigationCommit {
+            title: "  A page ".into(),
+            ..first
+        })
+        .unwrap();
+    assert!(titled.tab_changed);
+    assert_eq!(titled.visit_id, Some(visit));
+    assert_eq!(
+        visits(&store),
+        vec![("https://a.example/".into(), "A page".into())]
+    );
+    let shown = store
+        .snapshot()
+        .open
+        .into_iter()
+        .find(|t| t.id == tab)
+        .unwrap();
+    assert_eq!(shown.url, "https://a.example/");
+    assert_eq!(shown.title, "A page");
+    assert_eq!(
+        shown.favicon_url.as_deref(),
+        Some("https://a.example/icon.png")
+    );
+
+    let reload = store
+        .commit_navigation(commit(&tab, 2, "https://a.example/", ""))
+        .unwrap();
+    assert_eq!(reload.visit_id, Some(visit));
+    assert_eq!(visits(&store).len(), 1);
+    let next = store
+        .commit_navigation(commit(&tab, 3, "https://b.example/", "B"))
+        .unwrap();
+    assert_ne!(next.visit_id, Some(visit));
+    assert!(next.navigation.can_go_back);
+    assert_eq!(store.navigation_of(&tab), Some(next.navigation));
+    assert_eq!(visits(&store).len(), 2);
+}
+
+#[test]
+fn private_restored_and_hostile_commits_leave_history_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open_store(dir.path());
+    let private = open_tab(&store, "https://start.example/", true);
+    let hidden = store
+        .commit_navigation(commit(&private, 1, "https://secret.example/", "Secret"))
+        .unwrap();
+    assert!(hidden.tab_changed);
+    assert_eq!(hidden.visit_id, None);
+    assert!(
+        store
+            .snapshot()
+            .privates
+            .iter()
+            .any(|t| t.url == "https://secret.example/")
+    );
+
+    let tab = open_tab(&store, "https://start.example/", false);
+    let restored = store
+        .commit_navigation(NavigationCommit {
+            transition: Transition::Restored,
+            ..commit(&tab, 1, "https://restored.example/", "R")
+        })
+        .unwrap();
+    assert_eq!(restored.visit_id, None);
+    let odd_icon = store
+        .commit_navigation(NavigationCommit {
+            favicon_url: Some("javascript:alert(1)".into()),
+            ..commit(&tab, 2, "https://c.example/", "C")
+        })
+        .unwrap();
+    assert!(odd_icon.visit_id.is_some());
+    assert!(
+        store
+            .snapshot()
+            .open
+            .iter()
+            .all(|t| t.favicon_url.as_deref() != Some("javascript:alert(1)"))
+    );
+    assert!(
+        visits(&store)
+            .iter()
+            .all(|(url, _)| url != "https://secret.example/")
+    );
+    assert!(
+        store
+            .commit_navigation(commit("missingtab", 1, "https://x.example/", ""))
+            .is_err()
+    );
+    assert!(store.commit_navigation(commit(&tab, 3, "", "")).is_err());
+    assert!(
+        store
+            .commit_navigation(commit(&tab, 3, "https://x.example/\u{0}", ""))
+            .is_err()
+    );
+    for n in 0..80u64 {
+        let id = open_tab(&store, "https://many.example/", false);
+        store
+            .commit_navigation(commit(&id, n, "https://many.example/n", ""))
+            .unwrap();
+        store.apply(TabAction::Close { id }, 3_000).unwrap();
+    }
+    assert!(store.navigation_of(&tab).is_some());
 }

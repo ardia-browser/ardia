@@ -5,6 +5,7 @@ use ardia_mobile_store::bookmarks::Bookmark;
 use ardia_mobile_store::downloads::DownloadRecord;
 use ardia_mobile_store::history::{HistoryRow, Visit, VisitCursor, VisitInput};
 use ardia_mobile_store::legacy::ImportOutcome;
+use ardia_mobile_store::navigation::{NavigationCommit, NavigationOutcome, TabNavigation};
 use ardia_mobile_store::rows::ArchiveCursor;
 use ardia_mobile_store::{
     SettingKey, SettingValue, Store, StoreEvent, Tab, TabAction, TabSpaces, TabsOutcome,
@@ -343,6 +344,22 @@ impl Tabs {
 
     pub fn apply(&self, action: TabAction, now_ms: i64) -> CoreResult<TabsChange> {
         Ok(self.inner.store.apply(action, now_ms)?.into())
+    }
+
+    pub async fn commit_navigation(
+        &self,
+        commit: NavigationCommit,
+    ) -> CoreResult<NavigationOutcome> {
+        let store = Arc::clone(&self.inner.store);
+        self.inner
+            .worker
+            .run(move || Ok(store.commit_navigation(commit)?))
+            .await
+    }
+
+    #[must_use]
+    pub fn navigation(&self, tab_id: String) -> Option<TabNavigation> {
+        self.inner.store.navigation_of(&tab_id)
     }
 
     pub fn set_spaces(&self, spaces: TabSpaces) -> CoreResult<u64> {

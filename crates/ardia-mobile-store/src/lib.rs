@@ -28,6 +28,7 @@ pub mod error;
 pub mod history;
 pub mod ids;
 pub mod legacy;
+pub mod navigation;
 pub mod outbox;
 pub mod rows;
 pub mod schema;
@@ -140,6 +141,7 @@ pub struct Store {
     tabs: Mutex<TabsData>,
     settings: RwLock<settings::Settings>,
     revision: AtomicU64,
+    commits: Mutex<navigation::Commits>,
     listener: Listener,
 }
 
@@ -244,6 +246,7 @@ impl Store {
             tabs: Mutex::new(TabsData::launch(open, archived)),
             settings: RwLock::new(loaded),
             revision: AtomicU64::new(1),
+            commits: Mutex::new(navigation::Commits::default()),
             listener,
         })
     }
@@ -394,6 +397,98 @@ impl Store {
             }
         }
         self.finish(&data, delta, opened, reopened)
+    }
+
+    pub fn commit_navigation(
+        &self,
+        commit: navigation::NavigationCommit,
+    ) -> StoreResult<navigation::NavigationOutcome> {
+        check_id(&commit.tab_id)?;
+        check_url(&commit.url)?;
+        let commit = navigation::NavigationCommit {
+            title: clamp_text(commit.title.trim(), LONGEST_TITLE),
+            favicon_url: commit
+                .favicon_url
+                .filter(|url| tabs::is_syncable_url(url) && is_clean_url(url)),
+            ..commit
+        };
+        let (outcome, tab_changed, tab) = {
+            let mut data = self.tabs.lock();
+            let Some(tab) = data
+                .open
+                .iter()
+                .chain(data.privates.iter())
+                .find(|t| t.id == commit.tab_id)
+                .cloned()
+            else {
+                return Err(StoreError::Invalid("tab"));
+            };
+            let patch = TabPatch {
+                url: Some(commit.url.clone()),
+                title: (!commit.title.is_empty()).then(|| commit.title.clone()),
+                favicon_url: commit.favicon_url.clone(),
+                ..TabPatch::default()
+            };
+            let mut delta = Delta::default();
+            let changed = data.update(&commit.tab_id, &patch, &mut delta);
+            let mut outcome = self.finish(&data, delta, None, Vec::new())?;
+            if changed && outcome.delta.is_empty() {
+                outcome.revision = self
+                    .revision
+                    .fetch_add(1, Ordering::AcqRel)
+                    .saturating_add(1);
+                self.emit(StoreEvent::TabsChanged {
+                    revision: outcome.revision,
+                });
+            }
+            (outcome, changed, tab)
+        };
+        let mut commits = self.commits.lock();
+        let keeps_history = !tab.is_private && history::keeps_url(&commit.url);
+        let visit_id = match commits.step(&commit, keeps_history) {
+            navigation::VisitStep::Record => self
+                .record_visit(&history::VisitInput {
+                    url: commit.url.clone(),
+                    title: commit.title.clone(),
+                    transition: commit.transition,
+                    space_id: tab.space_id,
+                    visited_ms: commit.committed_ms,
+                    is_private: false,
+                })?
+                .map(|visit| visit.id),
+            navigation::VisitStep::Amend { id, url, title } => {
+                self.amend_visit(
+                    id,
+                    url.then(|| commit.url.clone()),
+                    title.then(|| commit.title.clone()),
+                )?;
+                Some(id)
+            }
+            navigation::VisitStep::Nothing => None,
+        };
+        commits.remember(&commit, visit_id, || {
+            let data = self.tabs.lock();
+            data.open
+                .iter()
+                .chain(data.privates.iter())
+                .map(|t| t.id.clone())
+                .collect()
+        });
+        let visit_id = commits.get(&commit.tab_id).and_then(|c| c.visit_id);
+        Ok(navigation::NavigationOutcome {
+            revision: outcome.revision,
+            tab_changed,
+            visit_id,
+            navigation: navigation::TabNavigation {
+                can_go_back: commit.can_go_back,
+                can_go_forward: commit.can_go_forward,
+            },
+        })
+    }
+
+    #[must_use]
+    pub fn navigation_of(&self, tab_id: &str) -> Option<navigation::TabNavigation> {
+        self.commits.lock().get(tab_id).map(|c| c.navigation)
     }
 
     pub fn set_spaces(&self, spaces: TabSpaces) -> StoreResult<u64> {

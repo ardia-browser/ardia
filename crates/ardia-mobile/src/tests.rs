@@ -478,3 +478,41 @@ fn a_folder_that_returns_more_than_asked_is_refused() {
         Err(ardia_mobile_sync::FolderError::Io("unavailable".to_owned()))
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_navigation_commit_reaches_the_tab_and_history_through_the_core() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::open(config(dir.path(), None)).await.unwrap();
+    let tab = core
+        .tabs()
+        .apply(open_request("https://start.example/"), 10)
+        .unwrap()
+        .opened
+        .unwrap();
+    let commit = ardia_mobile_store::navigation::NavigationCommit {
+        tab_id: tab.id.clone(),
+        navigation_id: 1,
+        url: "https://committed.example/".to_owned(),
+        title: "Committed".to_owned(),
+        favicon_url: None,
+        transition: Transition::Link,
+        can_go_back: true,
+        can_go_forward: false,
+        committed_ms: 20,
+    };
+    let first = core.tabs().commit_navigation(commit.clone()).await.unwrap();
+    assert!(first.tab_changed && first.visit_id.is_some());
+    let second = core.tabs().commit_navigation(commit).await.unwrap();
+    assert_eq!(
+        (second.tab_changed, second.visit_id),
+        (false, first.visit_id)
+    );
+    assert_eq!(core.tabs().navigation(tab.id), Some(first.navigation));
+    let visits = core
+        .history()
+        .page(None, String::new(), 10, None)
+        .await
+        .unwrap();
+    assert_eq!(visits.len(), 1);
+    core.close().await.unwrap();
+}

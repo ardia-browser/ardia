@@ -203,7 +203,8 @@ nonisolated public enum SettingsCommand: Hashable, Sendable {
   case removePasswordsFromPhone
   case chooseFolder
   case setDeviceName(String)
-  case usePhrase
+  case usePhrase(String)
+  case scannedCode(String)
   case clearData(ClearChoice, ClearRange)
   case updateLists
   case setList(id: String, on: Bool)

@@ -4,17 +4,20 @@ import Observation
 
 @Observable
 public final class DeckController {
-  public let source: ShellDeckSource
+  public let source: any DeckSource
   public let deck: DeckModel
   public let transition: DeckPullTransition
   public let thumbnails: TabThumbnails
 
-  public init(app: AppModel, spaces: [DeckSpace] = [], syncOn: Bool = false, devices: [String] = [], thumbnails: TabThumbnails = TabThumbnails()) {
-    let source = ShellDeckSource(model: app, spaces: spaces, syncOn: syncOn, devices: devices)
+  public convenience init(app: AppModel, spaces: [DeckSpace] = [], syncOn: Bool = false, devices: [String] = [], thumbnails: TabThumbnails = TabThumbnails()) {
+    self.init(app: app, source: ShellDeckSource(model: app, spaces: spaces, syncOn: syncOn, devices: devices), thumbnails: thumbnails)
+  }
+
+  public init(app: AppModel, source: any DeckSource, thumbnails: TabThumbnails = TabThumbnails()) {
     self.source = source
     deck = DeckModel(source: source, app: app)
     transition = DeckPullTransition()
     self.thumbnails = thumbnails
-    if let look = spaces.first?.look { app.spaceLook = look }
+    if let look = source.snapshot.currentSpace?.look { app.spaceLook = look }
   }
 }

@@ -29,6 +29,8 @@ public final class AppModel {
   @ObservationIgnored private let now: () -> ContinuousClock.Instant
   @ObservationIgnored private let wallClockMs: () -> Int64
   @ObservationIgnored private var recentOpens = RecentOpens()
+  @ObservationIgnored private var awaitingHydration = true
+  @ObservationIgnored private var restoredSurface: Surface?
   @ObservationIgnored public var selectedTabLoader: ((ValidatedUrl) -> Bool)?
   @ObservationIgnored public var pageCommands: (any PageCommands)?
 
@@ -210,7 +212,9 @@ public final class AppModel {
 
   public func handle(_ event: CoreEvent) {
     switch event {
-    case .tabsChanged, .resync:
+    case .resync:
+      hydrate()
+    case .tabsChanged:
       refreshTabs()
     case .storageProblem:
       toasts.show(.unsavedChanges())
@@ -221,6 +225,20 @@ public final class AppModel {
     }
   }
 
+  private func hydrate() {
+    refreshTabs()
+    guard awaitingHydration, tabs.revision > 0 || !tabs.tabs.isEmpty else { return }
+    awaitingHydration = false
+    let wanted = restoredSurface ?? (tabs.selected?.hasPage == true ? .browsing : .start)
+    restoredSurface = nil
+    guard shell.surface == .start, shell.search == nil, !shell.isOnboarding else { return }
+    switch wanted {
+    case .deck: send(.openDeck)
+    case .browsing: send(.showSelectedTab(hasPage: tabs.selected?.hasPage == true))
+    case .start: break
+    }
+  }
+
   public var restoration: ShellRestoration {
     ShellRestoration(surface: shell.surface, sheet: shell.sheet, onboardingStep: onboardingStep)
   }
@@ -228,6 +246,7 @@ public final class AppModel {
   public func restore(_ restoration: ShellRestoration?) {
     guard let restoration else { return }
     onboardingStep = restoration.onboardingStep
+    restoredSurface = restoration.surface
     let hasPage = tabs.selected?.hasPage == true
     switch restoration.surface {
     case .deck: send(.openDeck)

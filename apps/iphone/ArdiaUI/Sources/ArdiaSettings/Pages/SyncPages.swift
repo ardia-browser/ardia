@@ -230,6 +230,10 @@ struct SyncConnectPage: View {
       ScannerCover(state: services.scanner, enterPhrase: {
         scanning = false
         path.append(.syncWords)
+      }, onCode: { code in
+        Task {
+          if await actions.runAndWait(.scannedCode(code)) { scanning = false }
+        }
       })
     }
   }
@@ -279,7 +283,8 @@ struct PhrasePage: View {
     .toolbar {
       ToolbarItem(placement: .confirmationAction) {
         Button(String(localized: "Use Phrase")) {
-          actions.run(.usePhrase)
+          actions.run(.usePhrase(text))
+          text = ""
           if !path.isEmpty { path.removeLast() }
         }
         .disabled(!status.isValid)
@@ -289,13 +294,25 @@ struct PhrasePage: View {
 }
 
 struct ScannerCover: View {
-  let state: ScannerState
+  let reported: ScannerState
   let enterPhrase: () -> Void
+  let onCode: (String) -> Void
   @Environment(\.dismiss) private var dismiss
+
+  init(state: ScannerState, enterPhrase: @escaping () -> Void, onCode: @escaping (String) -> Void = { _ in }) {
+    reported = state
+    self.enterPhrase = enterPhrase
+    self.onCode = onCode
+  }
+
+  private var state: ScannerState { PhraseScanner.state(reported: reported) }
 
   var body: some View {
     ZStack {
       Color.black.ignoresSafeArea()
+      if state == .scanning || state == .rejected, PhraseScanner.isAvailable {
+        PhraseScanner(onCode: onCode).ignoresSafeArea()
+      }
       switch state {
       case .scanning, .rejected:
         VStack(spacing: Spacing.page) {

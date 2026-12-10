@@ -57,7 +57,7 @@ public final class DemoSettingsServices: SettingsServices {
     case .clearNeverSaved: passwords.neverSaved = 0
     case .setDeviceName(let name): sync.deviceName = name
     case .stopSyncing: sync = .off
-    case .usePhrase: connect.phraseAdded = true
+    case .usePhrase, .scannedCode: connect.phraseAdded = true
     default: break
     }
     return true

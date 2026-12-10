@@ -16,8 +16,9 @@ public enum DeckDemo {
       return FileManager.default.fileExists(atPath: file.path) ? file : nil
     }
     let spaces = plan.spaces ? demoSpaces : []
-    let controller = DeckController(app: app, spaces: spaces, syncOn: plan.spaces, devices: plan.spaces ? ["Luke’s MacBook Pro"] : [], thumbnails: thumbnails)
-    seed(plan, app: app, source: controller.source, folder: folder, files: files)
+    let source = ShellDeckSource(model: app, spaces: spaces, syncOn: plan.spaces, devices: plan.spaces ? ["Luke’s MacBook Pro"] : [])
+    let controller = DeckController(app: app, source: source, thumbnails: thumbnails)
+    seed(plan, app: app, source: source, folder: folder, files: files)
     if plan.grid { controller.deck.layout = .grid }
     controller.deck.refresh()
     return controller

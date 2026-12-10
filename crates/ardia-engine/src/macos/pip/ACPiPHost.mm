@@ -1,5 +1,6 @@
 #import "ArdiaPictureInPictureInternal.h"
 #include "ArdiaAutoPictureInPictureHold.h"
+#include "ArdiaWindowSight.h"
 
 #include <os/lock.h>
 
@@ -39,9 +40,15 @@ NSHashTable<ACPiPSource *> *LiveSources() {
 }
 
 BOOL WindowSeen(NSWindow *window) {
-  if (!window || !window.visible || window.miniaturized) return NO;
-  if (ardia_host::Background()) return YES;
-  return (window.occlusionState & NSWindowOcclusionStateVisible) != 0;
+  if (!window) return NO;
+  ardia_window_sight::Facts facts;
+  facts.visible = window.visible;
+  facts.miniaturized = window.miniaturized;
+  facts.background = ardia_host::Background();
+  facts.occlusionVisible = (window.occlusionState & NSWindowOcclusionStateVisible) != 0;
+  facts.nativeFullScreen = (window.styleMask & NSWindowStyleMaskFullScreen) != 0;
+  facts.onActiveSpace = window.onActiveSpace;
+  return ardia_window_sight::Seen(facts);
 }
 
 void WatchSight();
@@ -276,6 +283,10 @@ void WatchSight() {
     [center addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *) {
       ReconsiderAll();
     }];
+  [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceActiveSpaceDidChangeNotification
+                                                              object:nil
+                                                               queue:nil
+                                                          usingBlock:^(NSNotification *) { ReconsiderAll(); }];
 }
 
 }

@@ -16,8 +16,8 @@ export type HistoryFeedSource = {
 export type HistoryFeed = {
   entries(): readonly HistoryEntry[];
   exhausted(): boolean;
-  fill(atLeast: number): Promise<readonly HistoryEntry[]>;
-  remove(url: string): ReadonlySet<string | null>;
+  fill(atLeast: number, current?: () => boolean): Promise<readonly HistoryEntry[]>;
+  remove(url: string): void;
 };
 
 export const FEED_PAGE_VISITS = 500;
@@ -44,7 +44,6 @@ export function createHistoryFeed(source: HistoryFeedSource, pageVisits: number 
   }
   const syncedOrder = [...synced.values()].sort((a, b) => b.visitedAt - a.visitedAt);
   const local = new Map<string, HistoryVisitInput>();
-  const spaces = new Map<string, Set<string | null>>();
   const waiting = new Set<string>();
   const shownAt = new Map<string, number>();
   const removed = new Set<string>();
@@ -67,9 +66,6 @@ export function createHistoryFeed(source: HistoryFeedSource, pageVisits: number 
 
   const take = (visit: FeedVisit) => {
     if (!source.belongs(visit.profileSyncId)) return;
-    const ids = spaces.get(visit.url) ?? new Set<string | null>();
-    ids.add(visit.profileSyncId);
-    spaces.set(visit.url, ids);
     if (removed.has(visit.url) || !visible(visit, source.hidden)) return;
     const known = local.get(visit.url);
     if (known) {
@@ -113,8 +109,8 @@ export function createHistoryFeed(source: HistoryFeedSource, pageVisits: number 
     settle();
   };
 
-  const fill = async (atLeast: number) => {
-    while (!done && shown.length < atLeast) {
+  const fill = async (atLeast: number, current = () => true) => {
+    while (!done && shown.length < atLeast && current()) {
       reading ??= readPage().finally(() => {
         reading = null;
       });
@@ -136,7 +132,6 @@ export function createHistoryFeed(source: HistoryFeedSource, pageVisits: number 
         shownAt.clear();
         shown.forEach((entry, index) => shownAt.set(entry.url, index));
       }
-      return spaces.get(url) ?? new Set();
     },
   };
 }

@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { ARCHIVE_SEARCH_DELAY_MS } from "../../lib/archiveDay";
-import { useSync } from "../sync/store";
-import { shownProfile } from "../sync/syncRules";
+import { shownSpace, useSync } from "../sync/store";
 import { useTabs } from "../tabs/store";
 import { loadHistory, useLibrary } from "./store";
 
@@ -25,11 +24,13 @@ export function useHistoryList(query: string) {
   const loaded = useLibrary((s) => s.historyLoaded);
   const shownQuery = useLibrary((s) => s.historyQuery);
   const complete = useLibrary((s) => s.historyComplete);
-  const space = useTabs((s) => s.spaces.current);
-  const synced = useSync((s) => shownProfile(s.view, s.status)?.history ?? null);
+  const failed = useLibrary((s) => s.historyFailed);
+  const spaces = useTabs((s) => s.spaces);
+  const syncedSpace = useSync((s) => shownSpace(s)?.syncId ?? null);
+  const synced = useSync((s) => shownSpace(s)?.history ?? null);
   const settled = useSettledQuery(query);
   useEffect(() => {
     if (open) void loadHistory(settled);
-  }, [open, space, synced, settled]);
-  return { entries, loaded, complete, query: shownQuery };
+  }, [open, spaces, syncedSpace, synced, settled]);
+  return { entries, loaded, complete, failed, query: shownQuery, retry: () => loadHistory(settled) };
 }

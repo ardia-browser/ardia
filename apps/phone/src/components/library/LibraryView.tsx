@@ -43,7 +43,7 @@ import { EmptyState } from "../settings/SettingsKit";
 import { MenuTrigger, confirmInSheet } from "../ui/MenuTrigger";
 import { actionWords, dismissWords } from "../../lib/sharedWords";
 import { listSheetWords } from "./listSheetWords";
-import { ConfirmSheet, Favicon, iconRoles, LoadingState, NoResultsState, FloatingMenu, font, LookBackdrop, radius, space, SwipeToDelete, Symbol, tabsLayout, tabsMotion, useSheetFrame, useTheme, type Confirmation, type MenuItem, type SymbolName, Tappable, FieldAccessory, controlSize, smoothCorners } from "../ui";
+import { ConfirmSheet, EmptyState as ListEmptyState, Favicon, iconRoles, LoadingState, NoResultsState, FloatingMenu, font, LookBackdrop, radius, space, SwipeToDelete, Symbol, tabsLayout, tabsMotion, useSheetFrame, useTheme, type Confirmation, type MenuItem, type SymbolName, Tappable, FieldAccessory, controlSize, smoothCorners } from "../ui";
 import { libraryLayout, listRowLayout } from "./listSheetTokens";
 
 const AnimatedSectionList = Animated.createAnimatedComponent(SectionList) as unknown as typeof SectionList;
@@ -256,11 +256,13 @@ function SectionHeader({ title }: { title: string }) {
 
 function HistoryList({ query, bottom, onMenu }: { query: string; bottom: number; onMenu: MenuOpener }) {
   const frame = useSheetFrame();
-  const { entries, loaded, query: searched } = useHistoryList(query);
+  const { entries, loaded, failed, query: searched, retry } = useHistoryList(query);
   const now = Date.now();
   const sections = useMemo(() => historyDays(entries).map((day) => ({ key: String(day.day), title: historyDayTitle(day.day, now), data: day.entries })), [entries]);
   const iconSize = useRowIcon();
-  if (!loaded) return <LoadingState testID="libraryLoading" />;
+  if (!loaded) return failed
+    ? <ListEmptyState title="Couldn't load History" glyph="clockArrow" action={{ title: actionWords.retry, onPress: retry }} />
+    : <LoadingState testID="libraryLoading" />;
   if (!entries.length) return searched ? noResults(searched) : <EmptyState title="No History" message="Pages you visit here and on your Mac show up here." icon="clockArrow" />;
   return (
     <AnimatedSectionList bounces={false} overScrollMode="never"

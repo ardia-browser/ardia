@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { keepUnchanged } from "../../lib/keepUnchanged.ts";
 import { spacesByName } from "./spaces.ts";
-import { shownProfile } from "./syncRules.ts";
+import { launchSpace } from "./syncRules.ts";
 import { status, view } from "../../../test/syncFixture.ts";
 
 const withMacTab = (before: ReturnType<typeof view>, title: string) => {
@@ -34,12 +34,15 @@ test("renaming a space or changing its icon gives the cards the new spaces", () 
 });
 
 test("a Mac tab change keeps the shown space's colour and theme, so the app's look is not rebuilt", () => {
-  const first = view();
+  const first = view({ shownProfileId: "work" });
   first.profiles[0]!.theme = { colors: ["#123456"], darkColors: null };
   const changed = withMacTab(first, "Changed");
-  const showing = status({ selectedProfileId: first.profiles[0]!.syncId });
-  const before = shownProfile(first, showing)!;
-  const after = shownProfile(changed, showing)!;
+  const showing = status({ selectedProfileId: "work" });
+  const picked = first.profiles[0]!.syncId;
+  const before = launchSpace(first, showing, picked)!;
+  const after = launchSpace(changed, showing, picked)!;
+  assert.equal(before.syncId, picked);
+  assert.equal(after.syncId, picked);
   assert.notEqual(after, before);
   assert.equal(after.theme, before.theme);
   assert.equal(after.color, before.color);

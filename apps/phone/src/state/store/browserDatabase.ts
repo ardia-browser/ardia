@@ -170,20 +170,12 @@ export const searchVisits = (db: SqlDatabase, text: string, limit: number) => {
 
 export type VisitCursor = Pick<Visit, "visitedAt" | "id">;
 
-export function readVisitsBefore(db: SqlDatabase, before: VisitCursor | null, limit: number, words: readonly string[] = []): Promise<Visit[]> {
-  const where: string[] = [];
-  const values: SqlValue[] = [];
-  if (before) {
-    where.push("visitedAt <= ? AND (visitedAt < ? OR id < ?)");
-    values.push(before.visitedAt, before.visitedAt, before.id);
-  }
-  for (const word of words) {
-    const pattern = escapeLike(word);
-    where.push("(title LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\')");
-    values.push(pattern, pattern);
-  }
-  const filter = where.length ? ` WHERE ${where.join(" AND ")}` : "";
-  return db.read<Visit>(`SELECT ${VISIT_COLUMNS} FROM visits${filter} ORDER BY visitedAt DESC, id DESC LIMIT ?`, [...values, limit]);
+export function readVisitsBefore(db: SqlDatabase, before: VisitCursor | null, limit: number): Promise<Visit[]> {
+  if (!before) return db.read<Visit>(`SELECT ${VISIT_COLUMNS} FROM visits ORDER BY visitedAt DESC, id DESC LIMIT ?`, [limit]);
+  return db.read<Visit>(
+    `SELECT ${VISIT_COLUMNS} FROM visits WHERE visitedAt <= ? AND (visitedAt < ? OR id < ?) ORDER BY visitedAt DESC, id DESC LIMIT ?`,
+    [before.visitedAt, before.visitedAt, before.id, limit],
+  );
 }
 
 export function deleteVisitsBefore(db: SqlDatabase, cutoff: number): number {
@@ -206,6 +198,9 @@ export function deleteVisitsFor(db: SqlDatabase, urls: readonly string[], profil
   if (profileSyncId === null) db.run(`DELETE FROM visits WHERE url IN (${marks}) AND profileSyncId IS NULL`, [...urls]);
   else db.run(`DELETE FROM visits WHERE url IN (${marks}) AND profileSyncId = ?`, [...urls, profileSyncId]);
 }
+
+export const visitProfiles = (db: SqlDatabase, url: string) =>
+  db.all<Pick<Visit, "profileSyncId">>("SELECT DISTINCT profileSyncId FROM visits WHERE url = ?", [url]).map((row) => row.profileSyncId);
 
 export const distinctVisitUrls = (db: SqlDatabase) => db.all<{ url: string }>("SELECT DISTINCT url FROM visits").map((row) => row.url);
 

@@ -4,8 +4,10 @@ import { nodeDatabase } from "../../../test/nodeDatabase.ts";
 import { insertVisit, type Visit } from "../store/browserDatabase.ts";
 import { migrate } from "../store/schema.ts";
 import { createHistoryLog } from "../history/historyLog.ts";
-import { createHistoryFeed, type HistoryFeedSource } from "./historyFeed.ts";
-import { hidingEntry, historyWords, matchesWords, SAME_VISIT_TOLERANCE_MS, type HiddenHistory, type HistoryEntry, type HistoryVisitInput } from "./historyTimeline.ts";
+import { createHistoryFeed, type HistoryFeedSource, type ReadVisits } from "./historyFeed.ts";
+import { createHistoryLoader } from "./historyLoader.ts";
+import { belongsToSpace, type TabSpaces } from "../tabs/spaces.ts";
+import { hidingEntry, SAME_VISIT_TOLERANCE_MS, type HiddenHistory, type HistoryEntry, type HistoryVisitInput } from "./historyTimeline.ts";
 
 const at = (daysAgo: number, hour = 10) => new Date(2026, 10, 16 - daysAgo, hour, 0).getTime();
 
@@ -37,12 +39,12 @@ function world(visits: readonly Omit<Visit, "id" | "transition">[]) {
   visits.forEach((visit, index) => insertVisit(db, { ...visit, id: index + 1, transition: "link" }));
   const log = createHistoryLog(db);
   let reads = 0;
-  const feed = (synced: readonly HistoryVisitInput[] = [], hidden: HiddenHistory = {}, options: { page?: number; words?: string[]; belongs?: HistoryFeedSource["belongs"] } = {}) =>
+  const feed = (synced: readonly HistoryVisitInput[] = [], hidden: HiddenHistory = {}, options: { page?: number; read?: ReadVisits; belongs?: HistoryFeedSource["belongs"] } = {}) =>
     createHistoryFeed(
       {
         read: (before, limit) => {
           reads += 1;
-          return log.readBefore(before, limit, options.words ?? []);
+          return (options.read ?? log.readBefore)(before, limit);
         },
         synced,
         hidden,
@@ -126,20 +128,132 @@ test("opening history reads only the newest page, not every visit", async () => 
   assert.equal(reads(), 1);
 });
 
-test("search finds visits with every word in the title or address, in SQLite and in the Mac's history alike", async () => {
-  const { feed } = world([visit("https://news.example/today", "Morning News", at(0)), visit("https://docs.example/", "Docs", at(3)), visit("https://morning.example/", "Coffee", at(4)), visit("https://50%.example/", "Half_off", at(5))]);
-  const words = historyWords("NEWS  morning");
-  const synced = [{ url: "https://mac.example/", title: "Morning news on the Mac", visitedAt: at(1) }, { url: "https://other.example/", title: "Morning", visitedAt: at(2) }];
-  const found = await feed(synced.filter((item) => matchesWords(item, words)), {}, { words }).fill(Infinity);
-  assert.deepEqual(found.map((entry) => entry.url), ["https://news.example/today", "https://mac.example/"]);
-  assert.deepEqual((await feed([], {}, { words: historyWords("50%") }).fill(Infinity)).map((entry) => entry.url), ["https://50%.example/"]);
-  assert.deepEqual((await feed([], {}, { words: historyWords("h_lf") }).fill(Infinity)).map((entry) => entry.url), []);
+function library(open: Parameters<typeof createHistoryLoader>[0]["open"]) {
+  let state = { history: [] as readonly HistoryEntry[], historyLoaded: false, historyQuery: "", historyComplete: false, historyFailed: false };
+  let failures = 0;
+  const loader = createHistoryLoader({
+    open,
+    publish: (update) => { state = { ...state, ...update }; },
+    onFailure: () => () => { failures += 1; },
+  });
+  return { ...loader, state: () => state, failures: () => failures };
+}
+
+test("search matches the canonical merged title and preserves the winner's date and source", async () => {
+  const news = "https://example.com/";
+  const cafe = "https://example.net/";
+  const accent = "https://example.org/";
+  const { feed } = world([
+    visit(news, "Morning News", at(2)),
+    visit(cafe, "", at(1)),
+    visit(cafe, "CAFE", at(3)),
+    visit(accent, "CAFÉ", at(4)),
+    visit("https://50%.example/", "Half_off", at(5)),
+  ]);
+  const synced = [{ url: news, title: "Other", visitedAt: at(0) }];
+  const loader = library(() => ({ feed: feed(synced, {}, { page: 1 }), deleteEntry() {} }));
+  await loader.load("Morning NEWS");
+  assert.deepEqual(loader.state().history, []);
+  await loader.load("OTHER");
+  assert.deepEqual(loader.state().history, [{ ...synced[0], source: "otherDevice" }]);
+  await loader.load("cafe");
+  assert.deepEqual(loader.state().history, [{ url: cafe, title: "CAFE", visitedAt: at(1), source: "thisDevice" }]);
+  await loader.load("café");
+  assert.deepEqual(loader.state().history, [{ url: accent, title: "CAFÉ", visitedAt: at(4), source: "thisDevice" }]);
+  await loader.load("50% h_lf");
+  assert.deepEqual(loader.state().history, []);
+  await loader.load("50% half_off");
+  assert.equal(loader.state().history.length, 1);
 });
 
-test("a deleted address leaves the list and never comes back from older pages, and the spaces it was visited in are returned to delete", async () => {
-  const { feed } = world([visit("https://a.example/", "A", at(3), "home"), visit("https://b.example/", "B", at(1)), visit("https://a.example/", "A", at(0), "work")]);
-  const paged = feed([], {}, { page: 1 });
-  await paged.fill(1);
-  assert.deepEqual([...paged.remove("https://a.example/")], ["work"]);
-  assert.deepEqual((await paged.fill(Infinity)).map((entry) => entry.url), ["https://b.example/"]);
+test("deleting while a replacement search reads cannot restore the entry or lose the pending query", async () => {
+  const synced = [{ url: "https://news.example/", title: "News", visitedAt: at(0) }];
+  const { feed, log } = world([visit(synced[0]!.url, "News", at(2))]);
+  const stale = Promise.withResolvers<void>();
+  const restarted = Promise.withResolvers<void>();
+  let hidden: HiddenHistory = {};
+  let opens = 0;
+  const loader = library(() => {
+    const loading = ++opens;
+    return {
+      feed: feed(synced, hidden, { read: async (before, limit) => {
+        const rows = await log.readBefore(before, limit);
+        if (loading === 2) await stale.promise;
+        if (loading === 3) restarted.resolve();
+        return rows;
+      } }),
+      deleteEntry(entry) {
+        hidden = hidingEntry(entry, hidden);
+        log.removeVisitsInSpace(entry.url, () => true);
+      },
+    };
+  });
+  await loader.load();
+  const searching = loader.load("news");
+  loader.remove(loader.state().history[0]!);
+  assert.deepEqual(loader.state().history, []);
+  await restarted.promise;
+  stale.resolve();
+  await searching;
+  assert.equal(loader.state().historyQuery, "news");
+  assert.deepEqual(loader.state().history, []);
+});
+
+test("deleting a synced entry removes unread local visits within the selected space", async () => {
+  const url = "https://news.example/";
+  const synced = [{ url, title: "News", visitedAt: at(0) }];
+  const { feed, log, reads } = world([
+    visit(url, "This Space", at(4), "work"),
+    visit(url, "Unassigned", at(4)),
+    visit(url, "Other Space", at(4), "home"),
+    ...Array.from({ length: 122 }, (_, index) => visit(`https://page${index}.example/`, "Filler", at(1) - index * 3000, "work")),
+  ]);
+  const spaces: TabSpaces = { current: "work", defaultId: "work", known: ["work", "home"] };
+  const belongs = (profile: string | null) => belongsToSpace(spaces, profile);
+  const loader = library(() => ({
+    feed: feed(synced, {}, { page: 122, belongs }),
+    deleteEntry: (entry) => log.removeVisitsInSpace(entry.url, belongs),
+  }));
+  await loader.load();
+  assert.equal(reads(), 1);
+  const entry = loader.state().history[0]!;
+  assert.equal(entry.source, "otherDevice");
+  loader.remove(entry);
+  assert.deepEqual(log.search(url).map((row) => row.profileSyncId), ["home"]);
+  await loader.more();
+  assert.equal(loader.state().history.some((row) => row.url === url), false);
+});
+
+test("a failed search keeps the displayed query and rows together and can be retried", async () => {
+  const { feed, log } = world([visit("https://cats.example/", "Cats", at(1)), visit("https://dogs.example/", "Dogs", at(0))]);
+  let fail = false;
+  const loader = library(() => ({ feed: feed([], {}, { read: (before, limit) => fail ? Promise.reject(new Error("read failed")) : log.readBefore(before, limit) }), deleteEntry() {} }));
+  await loader.load("cats");
+  const cats = loader.state();
+  fail = true;
+  await loader.load("dogs");
+  assert.deepEqual(loader.state(), { ...cats, historyFailed: true });
+  assert.equal(loader.failures(), 1);
+  fail = false;
+  await loader.load("dogs");
+  assert.equal(loader.state().historyQuery, "dogs");
+  assert.deepEqual(loader.state().history.map((row) => row.title), ["Dogs"]);
+  assert.equal(loader.state().historyFailed, false);
+});
+
+test("reloading with changed space membership reassigns visits even when the selected Space is unchanged", async () => {
+  const { feed } = world([visit("https://b.example/", "Other Space", at(0), "B"), visit("https://local.example/", "Unassigned", at(1))]);
+  let spaces: TabSpaces = { current: "A", defaultId: "A", known: ["A"] };
+  const loader = library(() => {
+    const scoped = spaces;
+    return { feed: feed([], {}, { belongs: (profile) => belongsToSpace(scoped, profile) }), deleteEntry() {} };
+  });
+  await loader.load();
+  assert.equal(loader.state().history.length, 2);
+  spaces = { ...spaces, known: ["A", "B"] };
+  await loader.load();
+  assert.deepEqual(loader.state().history.map((row) => row.title), ["Unassigned"]);
+  spaces = { ...spaces, defaultId: "B" };
+  await loader.load();
+  assert.deepEqual(loader.state().history, []);
 });

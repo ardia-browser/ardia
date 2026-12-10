@@ -40,7 +40,7 @@ import {
 } from "../../state/library/store";
 import { useSelectedProfile, useSyncEnabled } from "../../state/sync/hooks";
 import { useTabs } from "../../state/tabs/store";
-import { ConfirmDialog, Favicon, FloatingMenu, MaterialIconButton, Symbol, type Confirmation, type MenuItem, type SymbolName } from "../ui";
+import { ActionButton, ConfirmDialog, Favicon, FloatingMenu, MaterialIconButton, Symbol, type Confirmation, type MenuItem, type SymbolName } from "../ui";
 import { useReduceMotion } from "../ui/contrast";
 import { backSwipe, countMaterialBackSwipe, useMaterialRipple } from "../ui/MaterialSurfaces";
 import { useMaterialTheme } from "../ui/materialTheme";
@@ -355,13 +355,14 @@ function SectionHeader({ title }: { title: string }) {
   );
 }
 
-function EmptyState({ icon, title, message }: { icon: SymbolName; title: string; message?: string }) {
+function EmptyState({ icon, title, message, action }: { icon: SymbolName; title: string; message?: string; action?: ReactNode }) {
   const { scheme } = useMaterialTheme();
   return (
     <View testID="materialLibraryEmpty" style={styles.empty}>
       <Symbol name={icon} size={EMPTY_ICON} color={scheme.onSurfaceVariant} />
       <Text style={[materialType.titleMedium, styles.emptyText, { color: scheme.onSurfaceVariant }]}>{title}</Text>
       {message ? <Text style={[materialType.bodyMedium, styles.emptyText, { color: scheme.onSurfaceVariant }]}>{message}</Text> : null}
+      {action}
     </View>
   );
 }
@@ -373,14 +374,18 @@ const pageFavicon = (url: string) => <Favicon iconUrl={null} pageUrl={url} size=
 type DaySection = { key: string; title: string; data: HistoryEntry[] };
 
 function HistoryList({ open, query, showMenu }: { open: boolean; query: string; showMenu: ShowMenu }) {
-  const { entries, loaded, query: searched } = useHistoryList(query);
+  const { entries, loaded, failed, query: searched, retry } = useHistoryList(query);
   const sections = useMemo<DaySection[]>(() => {
     const now = Date.now();
     return historyDays(entries).map((day) => ({ key: String(day.day), title: historyDayTitle(day.day, now), data: day.entries }));
   }, [entries]);
   const renderItem = useCallback(({ item }: { item: HistoryEntry }) => <HistoryRow entry={item} showMenu={showMenu} />, [showMenu]);
   const renderHeader = useCallback(({ section }: { section: DaySection }) => <SectionHeader title={section.title} />, []);
-  if (!loaded) return null;
+  if (!loaded) return failed ? (
+    <EmptyState icon="clockArrow" title="Couldn't load History" action={
+      <ActionButton title={actionWords.retry} onPress={retry} variant="plain" tone="accent" size="compact" />
+    } />
+  ) : null;
   if (!entries.length) return searched ? noResults(searched) : <EmptyState icon="clockArrow" title="No History" message="Pages you visit here and on your Mac show up here." />;
   return (
     <SectionList bounces={false} overScrollMode="never"

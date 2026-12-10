@@ -187,18 +187,22 @@ const noResults = (query: string, page: PageModifiers) => <ListNoResults query={
 
 function HistoryContent({ query, page }: { query: string; page: PageModifiers }) {
   const open = useLibrary((s) => s.open);
-  const { entries, loaded, complete, query: searched } = useHistoryList(query);
+  const { entries, loaded, complete, failed, query: searched, retry } = useHistoryList(query);
   const days = useMemo(() => historyDays(entries), [entries]);
   const sizes = useMemo(() => days.map((day) => day.entries.length), [days]);
   const eager = useMemo(() => eagerSections(sizes), [sizes]);
   const [pageRows, setPageRows] = useState(LIST_PAGE_ROWS);
   const listed = sectionsWithin(sizes, pageRows);
-  const loadedRows = entries.length;
+  const tailSection = listed - 1;
   const more = useCallback(() => {
-    countUsage("list_pages_added");
-    setPageRows((rows) => rows + LIST_PAGE_ROWS);
-    if (!complete && loadedRows < pageRows + LIST_PAGE_ROWS * 2) void loadMoreHistory();
-  }, [complete, loadedRows, pageRows]);
+    const shownRows = sizes.slice(0, listed).reduce((sum, size) => sum + size, 0);
+    const nextRows = shownRows + LIST_PAGE_ROWS;
+    if (nextRows > pageRows) {
+      countUsage("list_pages_added");
+      setPageRows(nextRows);
+    }
+    if (listed === days.length && !complete) void loadMoreHistory();
+  }, [complete, days.length, listed, pageRows, sizes]);
   const requestedAt = useRef<number | null>(null);
   if (!open) requestedAt.current = null;
   else requestedAt.current ??= Date.now();
@@ -211,28 +215,33 @@ function HistoryContent({ query, page }: { query: string; page: PageModifiers })
     return () => cancelAnimationFrame(frame);
   }, [loaded]);
   const now = Date.now();
-  if (!loaded) return <ListLoading modifiers={page} />;
+  if (!loaded) return failed ? (
+    <VStack modifiers={page}>
+      <Text>Couldn't load History</Text>
+      <Button label={actionWords.retry} onPress={retry} />
+    </VStack>
+  ) : <ListLoading modifiers={page} />;
   if (!entries.length) return searched ? noResults(searched, page) : <ContentUnavailableView title="No History" systemImage="clock" description="Pages you visit here and on your Mac show up here." modifiers={page} />;
   return (
     <List modifiers={listModifiers(page)}>
       {days.slice(0, listed).map((day, index) => (
-        <HistoryDaySection key={day.day} title={historyDayTitle(day.day, now)} entries={day.entries} eager={eager[index] ?? false} onLast={index === listed - 1 && (listed < days.length || !complete) ? more : undefined} />
+        <HistoryDaySection key={day.day} title={historyDayTitle(day.day, now)} entries={day.entries} eager={eager[index] ?? false} onLast={index === tailSection && (listed < days.length || !complete) ? more : undefined} />
       ))}
     </List>
   );
 }
 
 function HistoryDaySection({ title, entries, eager, onLast }: { title: string; entries: HistoryEntry[]; eager: boolean; onLast?: () => void }) {
-  const row = useCallback(({ item }: { item: HistoryEntry }) => <HistoryRow entry={item} />, []);
+  const tail = Math.max(0, entries.length - 10);
+  const row = useCallback(({ item, index }: { item: HistoryEntry; index: number }) => (
+    <HistoryRow entry={item} onAppear={index === tail ? onLast : undefined} />
+  ), [onLast, tail]);
   const [seen, setSeen] = useState(false);
   const near = eager || seen;
   const wake = useCallback(() => setSeen(true), []);
   return (
     <>
-      <LibrarySectionHeader title={title} onAppear={near && !onLast ? undefined : () => {
-        wake();
-        onLast?.();
-      }} />
+      <LibrarySectionHeader title={title} onAppear={near ? undefined : wake} />
       <List.ForEach data={entries} keyExtractor={(entry) => entry.url} onDelete={(indices) => indices.forEach((index) => entries[index] && deleteHistoryEntry(entries[index]))} estimatedItemSize={64} overscanCount={sectionOverscan(near)}>
         {row}
       </List.ForEach>
@@ -244,7 +253,7 @@ function LibrarySectionHeader({ title, onAppear: appeared }: { title: string; on
   return <Text modifiers={[font({ textStyle: "headline" }), foregroundStyle(SECONDARY), frame({ maxWidth: FILL, alignment: "leading" }), padding({ top: L.headerTop, bottom: L.tight }), ...HEADER_ROW, ...(appeared ? [onAppear(appeared)] : [])]}>{title}</Text>;
 }
 
-function HistoryRow({ entry }: { entry: HistoryEntry }) {
+function HistoryRow({ entry, onAppear: appeared }: { entry: HistoryEntry; onAppear?: () => void }) {
   const host = historyHost(entry.url);
   const time = clockTime(entry.visitedAt);
   const thisDevice = entry.source === "thisDevice";
@@ -255,7 +264,7 @@ function HistoryRow({ entry }: { entry: HistoryEntry }) {
     </HStack>
   );
   return (
-    <ContextMenu modifiers={ROW_CHROME}>
+    <ContextMenu modifiers={appeared ? [...ROW_CHROME, onAppear(appeared)] : ROW_CHROME}>
       <ContextMenu.Trigger>
         <LibraryRow title={entry.title} url={entry.url} subtitle={subtitle} label={`${entry.title || entry.url}, ${host}, ${time}, ${thisDevice ? "This iPhone" : "Another device"}`} />
       </ContextMenu.Trigger>

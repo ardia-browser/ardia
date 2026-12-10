@@ -10,10 +10,11 @@ import { browserDatabase } from "../store/database";
 import { selectedProfile, syncData } from "../sync/store";
 import { belongsToSpace } from "../tabs/spaces";
 import { openNewTab, useTabs } from "../tabs/store";
-import { countUsage } from "../telemetry/telemetry";
+import { countUsage, usageCountingWindow } from "../telemetry/telemetry";
 import { markFailuresSeen } from "../downloads/outcomes";
-import { forgettingHidden, hidingEntry, historyWords, keepingHidden, matchesWords, type HiddenHistory, type HistoryEntry, type HistoryVisitInput } from "./historyTimeline";
-import { createHistoryFeed, type HistoryFeed } from "./historyFeed";
+import { forgettingHidden, hidingEntry, keepingHidden, type HiddenHistory, type HistoryVisitInput } from "./historyTimeline";
+import { createHistoryFeed } from "./historyFeed";
+import { createHistoryLoader } from "./historyLoader";
 import { destinationWords } from "../../lib/sharedWords";
 
 export type DownloadedFile = Awaited<ReturnType<typeof downloads.files>>[number];
@@ -31,10 +32,6 @@ export const LIBRARY_CLEAR_DATA = "clearData";
 
 export const HIDDEN_HISTORY_KEY = "library.hiddenHistory";
 
-export const HISTORY_FIRST_ROWS = 120;
-
-export const HISTORY_MORE_ROWS = 400;
-
 type LibraryState = {
   open: boolean;
   section: LibrarySection;
@@ -44,11 +41,12 @@ type LibraryState = {
   historyLoaded: boolean;
   historyQuery: string;
   historyComplete: boolean;
+  historyFailed: boolean;
   files: DownloadedFile[];
   filesLoaded: boolean;
 };
 
-export const useLibrary = create<LibraryState>()(() => ({ open: false, section: "history", alone: false, path: [], history: [], historyLoaded: false, historyQuery: "", historyComplete: false, files: [], filesLoaded: false }));
+export const useLibrary = create<LibraryState>()(() => ({ open: false, section: "history", alone: false, path: [], history: [], historyLoaded: false, historyQuery: "", historyComplete: false, historyFailed: false, files: [], filesLoaded: false }));
 
 export function openLibrary(section: LibrarySection, { alone = false }: { alone?: boolean } = {}) {
   useLibrary.setState({ open: true, section, alone, path: [] });
@@ -148,61 +146,36 @@ function historyInputs(): HistoryInputs {
   return { space, synced, hidden };
 }
 
-let feed: HistoryFeed | null = null;
-let feedRun = 0;
+const historyLoader = createHistoryLoader({
+  open() {
+    const { space, synced, hidden } = historyInputs();
+    const spaces = useTabs.getState().spaces;
+    const log = history();
+    const belongs = (profileSyncId: string | null) => belongsToSpace(spaces, profileSyncId);
+    return {
+      feed: createHistoryFeed({ read: log.readBefore, synced, hidden, belongs }),
+      deleteEntry(entry) {
+        const nextHidden = settledHidden(hidingEntry(entry, loadHidden(space)), synced);
+        saveHidden(nextHidden, space);
+        log.removeVisitsInSpace(entry.url, belongs);
+      },
+    };
+  },
+  publish: (state) => useLibrary.setState(state),
+  onFailure() {
+    const count = usageCountingWindow();
+    const privateTab = useTabs.getState().incognito;
+    return () => {
+      if (!privateTab) count("history_load_failures");
+    };
+  },
+});
 
-let feedQuery = "";
+export const loadHistory = historyLoader.load;
 
-function publishFeed(run: number, shown: HistoryFeed) {
-  if (run !== feedRun || feed !== shown) return;
-  useLibrary.setState({ history: shown.entries(), historyLoaded: true, historyQuery: feedQuery, historyComplete: shown.exhausted() });
-}
+export const loadMoreHistory = historyLoader.more;
 
-export async function loadHistory(query: string = useLibrary.getState().historyQuery) {
-  const run = ++feedRun;
-  const words = historyWords(query);
-  const shown = useLibrary.getState();
-  const keep = shown.historyQuery === query && shown.historyLoaded ? shown.history.length : 0;
-  const { synced, hidden } = historyInputs();
-  const spaces = useTabs.getState().spaces;
-  const next = createHistoryFeed({
-    read: (before, limit) => history().readBefore(before, limit, words),
-    synced: words.length ? synced.filter((visit) => matchesWords(visit, words)) : synced,
-    hidden,
-    belongs: (profileSyncId) => belongsToSpace(spaces, profileSyncId),
-  });
-  try {
-    await next.fill(Math.max(HISTORY_FIRST_ROWS, keep));
-  } catch {
-    if (run === feedRun) useLibrary.setState({ historyLoaded: true, historyQuery: query, historyComplete: true });
-    return;
-  }
-  if (run !== feedRun) return;
-  feed = next;
-  feedQuery = query;
-  publishFeed(run, next);
-}
-
-export async function loadMoreHistory() {
-  const shown = feed;
-  if (!shown || shown.exhausted()) return;
-  const run = feedRun;
-  try {
-    await shown.fill(shown.entries().length + HISTORY_MORE_ROWS);
-  } catch {
-    return;
-  }
-  publishFeed(run, shown);
-}
-
-export function deleteHistoryEntry(entry: HistoryEntry) {
-  const space = syncedSpace()?.syncId ?? null;
-  const hidden = settledHidden(hidingEntry(entry, loadHidden(space)), syncedVisits());
-  saveHidden(hidden, space);
-  useLibrary.setState((state) => ({ history: state.history.filter((shown) => shown.url !== entry.url) }));
-  const profiles = feed?.remove(entry.url) ?? new Set<string | null>();
-  for (const profileSyncId of profiles) history().removeVisits([entry.url], profileSyncId);
-}
+export const deleteHistoryEntry = historyLoader.remove;
 
 export async function loadDownloads() {
   const files = await settled(() => downloads.files(), [] as DownloadedFile[]);

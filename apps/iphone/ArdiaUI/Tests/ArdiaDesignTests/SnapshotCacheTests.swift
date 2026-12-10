@@ -75,4 +75,32 @@ import UniformTypeIdentifiers
     #expect(thumbnails.cached("a", version: TabThumbnails.version(of: try #require(files["a"]))) == nil)
     #expect(thumbnails.cached("b", version: TabThumbnails.version(of: try #require(files["b"]))) != nil)
   }
+
+  @Test func `a card that asks while its tab is being captured gets the capture, not a stale or missing file`() async throws {
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let stale = try page("stale.jpg", width: 100, height: 200)
+    let fresh = try #require(CGImageSourceCreateWithURL(try page("fresh.jpg", width: 60, height: 120) as CFURL, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) })
+    let thumbnails = TabThumbnails { _ in stale }
+    thumbnails.expect("a")
+    async let waited = thumbnails.load("a", maxPixel: 100)
+    try await Task.sleep(for: .milliseconds(50))
+    thumbnails.provide(fresh, for: "a")
+    #expect(await waited?.width == 60)
+    #expect(await thumbnails.load("a", maxPixel: 100)?.width == 60)
+    thumbnails.forget("a")
+    #expect(await thumbnails.load("a", maxPixel: 100)?.width == 100)
+  }
+
+  @Test func `a capture that never arrives holds a card back only briefly, and a fallback folder fills in for missing files`() async throws {
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let demo = try page("demo.jpg", width: 80, height: 160)
+    let thumbnails = TabThumbnails { _ in directory.appending(path: "missing.jpg") }
+    #expect(await thumbnails.load("a", maxPixel: 80) == nil)
+    thumbnails.fallBack { $0 == "a" ? demo : nil }
+    thumbnails.expect("a")
+    let started = ContinuousClock.now
+    #expect(await thumbnails.load("a", maxPixel: 80)?.width == 80)
+    #expect(ContinuousClock.now - started < TabThumbnails.freshWait + .milliseconds(300))
+    #expect(await thumbnails.load("b", maxPixel: 80) == nil)
+  }
 }

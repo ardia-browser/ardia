@@ -6,11 +6,13 @@ import SwiftUI
 import UIKit
 
 public enum DeckDemo {
-  public static func controller(app: AppModel, arguments: [String]) -> DeckController {
-    guard let plan = DeckDemoPlan(arguments: arguments) else { return DeckController(app: app) }
+  public static func controller(
+    app: AppModel, arguments: [String], thumbnails share: (@escaping TabThumbnails.Locate) -> TabThumbnails = { TabThumbnails(locate: $0) }
+  ) -> DeckController {
+    guard let plan = DeckDemoPlan(arguments: arguments) else { return DeckController(app: app, thumbnails: share { _ in nil }) }
     let folder = FileManager.default.temporaryDirectory.appending(path: "deck-demo", directoryHint: .isDirectory)
     let files = DeckDemoFiles()
-    let thumbnails = TabThumbnails { id in
+    let thumbnails = share { id in
       guard let name = files.name(for: id) else { return nil }
       let file = folder.appending(path: name)
       return FileManager.default.fileExists(atPath: file.path) ? file : nil

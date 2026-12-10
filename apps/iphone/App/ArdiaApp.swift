@@ -10,6 +10,7 @@ import ArdiaSearch
 import ArdiaSettings
 import ArdiaShell
 import ArdiaStart
+import ArdiaWeb
 import SwiftUI
 import UIKit
 
@@ -39,7 +40,12 @@ struct ArdiaApp: App {
         runtime: runtime, paths: paths, model: model, deviceName: UIDevice.current.name,
         offersDefaultBrowser: BuildFlags.defaultBrowserEntitled)
     }
-    let deck = live?.makeDeck(app: model) ?? (BuildFlags.isTestBuild ? DeckDemo.controller(app: model, arguments: arguments) : DeckController(app: model))
+    let snapshots = WebSession.shared.snapshots
+    let deck =
+      live?.makeDeck(app: model)
+      ?? (BuildFlags.isTestBuild
+        ? DeckDemo.controller(app: model, arguments: arguments) { snapshots.sharedThumbnails(fallingBackTo: $0) }
+        : DeckController(app: model, thumbnails: snapshots.thumbnails))
     let library = live.map { LibraryStore(source: $0.library) } ?? (BuildFlags.isTestBuild ? LibraryDemo.store(arguments: arguments) : LibraryStore(source: PreviewLibrarySource()))
     if let live {
       model.isSyncEnabled = { [weak sync = live.sync] in sync?.isEnabled ?? false }

@@ -217,9 +217,14 @@ public final class WebTab: NSObject {
     let scale = webView.traitCollection.displayScale > 0 ? webView.traitCollection.displayScale : 3
     configuration.snapshotWidth = NSNumber(value: Double(min(webView.bounds.width, CGFloat(TabSnapshotStore.pixelWidth) / scale)))
     configuration.afterScreenUpdates = false
+    let id = id
+    session?.snapshots.expectCapture(for: id)
     webView.takeSnapshot(with: configuration) { [weak self] image, _ in
-      guard let self, let image else { return }
-      self.session?.snapshots.store(image, for: self.id, isPrivate: self.isPrivate)
+      guard let self, let image else {
+        self?.session?.snapshots.captureFailed(for: id)
+        return
+      }
+      self.session?.snapshots.store(image, for: id, isPrivate: self.isPrivate)
     }
   }
 

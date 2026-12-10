@@ -52,15 +52,27 @@ public final class TabSnapshotStore: TabSnapshotProviding {
     remember(image, for: tabID)
     if isPrivate {
       privateIDs.insert(tabID)
-    } else if let file = file(for: tabID), let directory {
+      thumbnails.provide(nil, for: tabID)
+    } else {
       privateIDs.remove(tabID)
-      let thumbnails = thumbnails
-      Task {
-        await Self.write(image, to: file, in: directory)
-        thumbnails.forget(tabID)
-      }
+      thumbnails.provide(image.cgImage, for: tabID)
+      if let file = file(for: tabID), let directory { Task { await Self.write(image, to: file, in: directory) } }
     }
     revision &+= 1
+  }
+
+  public func expectCapture(for tabID: String) {
+    thumbnails.expect(tabID)
+  }
+
+  public func captureFailed(for tabID: String) {
+    thumbnails.provide(nil, for: tabID)
+  }
+
+  public func sharedThumbnails(fallingBackTo locate: @escaping TabThumbnails.Locate) -> TabThumbnails {
+    thumbnails.fallBack(to: locate)
+    missing.removeAll()
+    return thumbnails
   }
 
   public func remove(_ tabID: String) {

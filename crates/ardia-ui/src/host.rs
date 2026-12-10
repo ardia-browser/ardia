@@ -706,6 +706,17 @@ pub trait UiHost: Send + Sync + 'static {
         reply
     }
 
+    fn clear_container_data(
+        &self,
+        profile_id: ProfileId,
+        container: ardia_state::ContainerId,
+    ) -> futures::channel::oneshot::Receiver<bool> {
+        let _ = (profile_id, container);
+        let (answer, reply) = futures::channel::oneshot::channel();
+        let _ = answer.send(false);
+        reply
+    }
+
     fn show_menu(
         &self,
         items: Vec<NativeMenuItem>,

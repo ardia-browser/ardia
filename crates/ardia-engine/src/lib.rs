@@ -131,6 +131,21 @@ pub trait BrowserEngine {
         kinds: &[BrowsingDataKind],
         since_ms: Option<f64>,
     ) -> Reply<()>;
+    fn clear_container(
+        &self,
+        profile: EngineProfileId,
+        container: &str,
+        kinds: &[BrowsingDataKind],
+        since_ms: Option<f64>,
+        origin: Option<&str>,
+    ) -> Reply<()> {
+        let _ = (profile, container, kinds, since_ms, origin);
+        Reply::err(EngineError::Unsupported("clear container data"))
+    }
+    fn delete_container(&self, profile: EngineProfileId, container: &str) -> Reply<()> {
+        let _ = (profile, container);
+        Reply::err(EngineError::Unsupported("delete a container"))
+    }
 
     fn create_window(&self, frame: Rect) -> EngineResult<EngineWindowId>;
     fn app_owns_windows(&self) -> bool {
@@ -178,6 +193,7 @@ pub trait BrowserEngine {
         state: Option<&str>,
         profile: EngineProfileId,
         foreground: bool,
+        container: Option<&str>,
     ) -> EngineResult<Option<EngineTabId>>;
     fn duplicate_tab(
         &self,
@@ -185,6 +201,7 @@ pub trait BrowserEngine {
         source: EngineTabId,
         profile: EngineProfileId,
         foreground: bool,
+        container: Option<&str>,
     ) -> EngineResult<Option<EngineTabId>>;
     fn adopt_tab(&self, window: EngineWindowId, tab: EngineTabId) -> EngineResult<Adoption>;
     fn can_adopt_tab(&self, window: EngineWindowId, tab: EngineTabId) -> EngineResult<Adoption>;

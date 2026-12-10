@@ -2045,6 +2045,15 @@ pub(crate) fn swipe_handler(
         if wheel && lines {
             ardia_telemetry::counts::count("profile_wheel_line_pages");
         }
+        crate::press_telemetry::note_pager_switch(
+            window_id.as_str(),
+            profile.as_str(),
+            match (wheel, lines) {
+                (false, _) => crate::press_telemetry::SwitchVia::Swipe,
+                (true, true) => crate::press_telemetry::SwitchVia::WheelLines,
+                (true, false) => crate::press_telemetry::SwitchVia::WheelPixels,
+            },
+        );
         with_pager(window_id.as_str(), |pager| {
             if wheel {
                 pager.page_to(profile, target, now, true);

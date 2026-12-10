@@ -16,6 +16,7 @@ use crate::primitives::favicon::{Favicon, render_favicon};
 use crate::primitives::icons::{Icon, icon};
 use crate::scale::px;
 use crate::sidebar::motion_clock;
+use crate::sidebar::row_look::{self, ContainerMark};
 
 pub const SLIDE_MS: u64 = 140;
 pub const CLOSE_FADE_MS: u64 = 100;
@@ -34,6 +35,7 @@ pub struct RowSnap {
     pub title_size: f32,
     pub icon_ink: Hsla,
     pub palette: crate::look::Palette,
+    pub container: Option<ContainerMark>,
 }
 
 #[derive(Clone, Debug)]
@@ -886,6 +888,12 @@ pub fn ghosts_under(window: &str, anchor: &TabId) -> Option<AnyElement> {
                     .flex()
                     .items_center()
                     .gap(px(crate::sidebar::tab_row::TITLE_GAP))
+                    .when_some(snap.container, |d, mark| {
+                        d.child(row_look::container_wash(
+                            mark,
+                            sidebar::row_radius(row_height),
+                        ))
+                    })
                     .child(render_favicon(&snap.favicon, snap.icon_size, &snap.palette))
                     .child(fade_label(snap.title.clone(), snap.ink, snap.title_size))
                     .when(snap.hovered, |d| {

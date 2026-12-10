@@ -125,6 +125,7 @@ fn list_may_differ(s: &BrowserState, prev: &BrowserState) -> bool {
                 || a.custom_title != b.custom_title
                 || a.custom_icon != b.custom_icon
                 || a.tile_letters != b.tile_letters
+                || a.container_id != b.container_id
                 || a.live_item != b.live_item
                 || crate::pin_share::holder_of_page(Some(a))
                     != crate::pin_share::holder_of_page(Some(b))
@@ -163,6 +164,7 @@ fn by_profile(s: &BrowserState) -> IndexMap<ProfileId, Vec<WindowId>> {
 impl Tx<'_> {
     fn list_copy(&mut self, src: &Tab, window: &WindowId, profile: &ProfileId) -> TabId {
         let id = self.ids.tab();
+        let container = self.owned_container(profile, src.container_id.clone());
         let mut t = Tab::new(
             id.clone(),
             window.clone(),
@@ -170,6 +172,7 @@ impl Tx<'_> {
             src.url.clone(),
             self.now,
         );
+        t.container_id = container;
         t.zoom = self.s.settings.page_zoom();
         t.title = src.title.clone();
         t.favicon = src.favicon.clone();
@@ -515,7 +518,9 @@ impl Tx<'_> {
                 None => self.list_copy(src, window, profile),
                 Some(t) => {
                     let follows = !has_own_or_shared_page(&t);
+                    let container = self.owned_container(&t.profile_id, src.container_id.clone());
                     let differs = key_field(t.id.as_str(), &key) != t.pin_key
+                        || t.container_id != container
                         || t.custom_title != src.custom_title
                         || t.custom_icon != src.custom_icon
                         || t.tile_letters != src.tile_letters
@@ -525,6 +530,7 @@ impl Tx<'_> {
                                 || t.favicon != src.favicon));
                     if differs {
                         let _ = self.edit_tab(&t.id, Topics::TABS, false, |e| {
+                            e.container_id = container;
                             e.pin_key = key_field(e.id.as_str(), &key);
                             e.custom_title = src.custom_title.clone();
                             e.custom_icon = src.custom_icon.clone();

@@ -10,6 +10,25 @@ use crate::popovers::menu_items::{
     group_menu, multi_tab_menu, profile_menu, sidebar_menu, tab_or_selection,
 };
 
+fn remove_default_containers(browser: &Browser, cx: &mut TestAppContext) {
+    let profile = browser.state().profile_order[0].clone();
+    let containers = browser
+        .state()
+        .profile(profile.as_str())
+        .expect("profile")
+        .containers
+        .clone();
+    for container in containers {
+        browser.act(
+            cx,
+            Action::DeleteContainer {
+                profile: profile.clone(),
+                container: container.id,
+            },
+        );
+    }
+}
+
 fn window_of(browser: &Browser, state: &BrowserState) -> ardia_state::windows::BrowserWindow {
     state
         .window(browser.window.as_str())
@@ -32,6 +51,7 @@ fn submenu_titles(entries: &[MenuEntry], path: &[&str]) -> Vec<String> {
 #[gpui::test]
 fn the_tab_menu_matches_the_old_sections(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
+    remove_default_containers(&browser, cx);
     let tab = browser.active();
     assert_eq!(
         tab_titles(&browser, &tab),
@@ -300,6 +320,7 @@ fn match_site_color_picks_the_group_colour_nearest_its_page(cx: &mut TestAppCont
 #[gpui::test]
 fn the_sidebar_and_profile_menus_match_the_old_ones(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
+    remove_default_containers(&browser, cx);
     let state = browser.state();
     let window = window_of(&browser, &state);
     let sidebar = sidebar_menu(&state, &window);

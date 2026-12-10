@@ -2283,5 +2283,9 @@
  "⌘Z reopens closed tabs": "⌘Z 重新打开已关闭的标签页",
  "⌥-click": "按住 ⌥ 点按",
  "⌥⇧-click": "按住 ⌥⇧ 点按",
- "⌥⇧-click opens tab in group": "按住 ⌥⇧ 点按可在标签页组中打开标签页"
+ "⌥⇧-click opens tab in group": "按住 ⌥⇧ 点按可在标签页组中打开标签页",
+ "Containers": "容器",
+ "Containers keep site data separate within this profile. Tabs in a container share its cookies and sign-ins.": "容器会在此个人资料中隔离网站数据。同一容器中的标签页会共享 Cookie 和登录状态。",
+ "How a tab shows which container it belongs to.": "显示标签页所属容器的方式。",
+ "Tab indicator": "标签页指示器"
 }

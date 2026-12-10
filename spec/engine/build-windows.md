@@ -470,6 +470,7 @@ a Windows build needs.
 | `chromium-agent-tab-interceptors.patch` | applies | OS-neutral | Shared; hooks `BrowserWebContentsDelegate` and `WebContentsImpl::RunFileChooser` for `ac_cli_tab_interceptors.cc`, which Windows builds and registers in `ardia/win/main.cc` |
 | `chromium-lean-mode-loader-hook.patch` | applies | OS-neutral | Shared; hooks `ChromeContentBrowserClient::WillCreateURLLoaderFactory` for `kDocumentSubResource` so `ardia/win/main.cc` installs `ardia::MaybeProxyLeanURLLoaderFactory` for `Ardia.setLeanMode` |
 | `chromium-page-window-drag-listeners.patch` | left out (`mac`) | OS-neutral | The macOS GPUI shell uses this Blink listener check to classify blank page-header presses |
+| `chromium-ardia-container-partitions.patch` | applies | OS-neutral | Shared; Windows refuses container tabs (`Unsupported`), so no `ardia-container-*` partition exists there and every check this patch adds is false |
 
 The plan (`series_win.py`) is the 113 shared lines above marked "applies", in the series' order, then the 20
 Windows-only patches (`series-win`, [below](#windows-only-patches)): 133 in all. `test_patch_docs.py` fails when a

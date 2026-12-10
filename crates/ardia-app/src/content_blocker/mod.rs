@@ -561,6 +561,7 @@ impl AppCoordinator {
                 url: format!("{}{}", scripts::origin_of(extension), scripts::PAGE_FILE),
                 profile,
                 foreground: true,
+                container: None,
             },
         );
         let tab = opened.map_err(|problem| problem.to_string())?;

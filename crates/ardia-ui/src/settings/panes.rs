@@ -81,6 +81,12 @@ pub fn note_settings_picks(patch: &SettingsPatch) {
                 "field" => "command_bar_picks_field",
                 _ => "command_bar_picks_centred",
             },
+            "containerIndicator" => match text(key)? {
+                "tint" => "container_indicator_picks_tint",
+                "lines" => "container_indicator_picks_lines",
+                "glossy" => "container_indicator_picks_glossy",
+                _ => return None,
+            },
             "tabStripMode" => match text(key)? {
                 "simple" => "tab_strip_mode_picks_simple",
                 "genius" => "tab_strip_mode_picks_genius",
@@ -1786,6 +1792,52 @@ fn tab_strip_mode(view: &SettingsWindowView, row: &'static Row) -> AnyElement {
     form_field(view, row, body)
 }
 
+pub const CONTAINER_INDICATORS: [(&str, &str, &str); 3] = [
+    ("tint", "Tint", "The tab takes on the container colour."),
+    ("lines", "Lines", "A coloured line marks the tab."),
+    ("glossy", "Glossy", "A colour sheen fades down the tab."),
+];
+
+fn tab_indicator(view: &SettingsWindowView, row: &'static Row) -> AnyElement {
+    let current = match text_value(&view.state.settings, "containerIndicator").as_str() {
+        "lines" => "lines",
+        "glossy" => "glossy",
+        _ => "tint",
+    };
+    let body = div()
+        .flex()
+        .gap(px(16.))
+        .children(
+            CONTAINER_INDICATORS
+                .into_iter()
+                .map(|(value, title, caption)| {
+                    let msg = if value == current {
+                        Msg::Noop
+                    } else {
+                        set("containerIndicator", value)
+                    };
+                    picture_card(
+                        view,
+                        Card {
+                            id: SharedString::from(format!("card:{}:{value}", row.id)),
+                            title,
+                            caption: caption.into(),
+                            selected: value == current,
+                            height: PICTURE_MEDIUM,
+                            picture: crate::settings::indicator_previews::preview(
+                                &view.look.p,
+                                ardia_state::settings::ContainerIndicator::from_key(value)
+                                    .unwrap_or_default(),
+                            ),
+                            msg,
+                        },
+                    )
+                }),
+        )
+        .into_any_element();
+    form_field(view, row, body)
+}
+
 fn command_bar_placement(view: &SettingsWindowView, row: &'static Row) -> AnyElement {
     let settings = &view.state.settings;
     let current = if text_value(settings, "commandBarPlacement") == "field" {
@@ -3347,6 +3399,8 @@ fn custom_control(view: &SettingsWindowView, row: &'static Row, which: Custom) -
         | Custom::SyncSectionPart
         | Custom::ProfileBar
         | Custom::ProfileColour
+        | Custom::Containers
+        | Custom::TabIndicator
         | Custom::TabLayout
         | Custom::Buttons
         | Custom::AfterClosing
@@ -3781,6 +3835,8 @@ fn standalone(view: &SettingsWindowView, row: &'static Row) -> AnyElement {
             .into_any_element(),
         Control::Custom(Custom::ProfileBar) => profile_bar(view),
         Control::Custom(Custom::ProfileColour) => profile_colour(view, row),
+        Control::Custom(Custom::Containers) => crate::settings::containers::section(view, row),
+        Control::Custom(Custom::TabIndicator) => tab_indicator(view, row),
         Control::Custom(Custom::TabLayout) => tab_layout(view, row),
         Control::Custom(Custom::AfterClosing) => after_closing(view, row),
         Control::Custom(Custom::TabStripMode) => tab_strip_mode(view, row),

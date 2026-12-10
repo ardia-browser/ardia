@@ -630,15 +630,22 @@ impl<E: BrowserEngine + ?Sized> Sites<'_, E> {
     }
 
     pub fn clear_data(&self, origin: &str) -> Reply<Value> {
-        self.clear_data_in(origin, false)
+        self.clear_data_in(origin, false, false)
     }
 
-    pub fn clear_data_in(&self, origin: &str, off_the_record: bool) -> Reply<Value> {
-        let args = if off_the_record {
-            json!({ "origin": origin, "offTheRecord": true })
-        } else {
-            json!({ "origin": origin })
-        };
+    pub fn clear_data_in(
+        &self,
+        origin: &str,
+        off_the_record: bool,
+        every_container: bool,
+    ) -> Reply<Value> {
+        let mut args = json!({ "origin": origin });
+        if off_the_record {
+            args["offTheRecord"] = json!(true);
+        }
+        if every_container {
+            args["containers"] = json!(true);
+        }
         self.0.call("ac_site_data_clear", args)
     }
 

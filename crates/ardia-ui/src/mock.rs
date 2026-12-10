@@ -200,6 +200,10 @@ pub enum HostCall {
         profile: ProfileId,
         request: ClearBrowsingData,
     },
+    ClearContainerData {
+        profile: ProfileId,
+        container: ardia_state::ContainerId,
+    },
     ShowMenu(Vec<NativeMenuItem>),
     SetDownloads {
         profiles: Vec<ProfileId>,
@@ -2552,6 +2556,20 @@ impl UiHost for MockUiHost {
                 until: request.started_at,
             });
         }
+        let (answer, reply) = futures::channel::oneshot::channel();
+        let _ = answer.send(true);
+        reply
+    }
+
+    fn clear_container_data(
+        &self,
+        profile_id: ProfileId,
+        container: ardia_state::ContainerId,
+    ) -> futures::channel::oneshot::Receiver<bool> {
+        self.record(HostCall::ClearContainerData {
+            profile: profile_id,
+            container,
+        });
         let (answer, reply) = futures::channel::oneshot::channel();
         let _ = answer.send(true);
         reply

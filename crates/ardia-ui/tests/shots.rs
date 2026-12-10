@@ -1148,6 +1148,128 @@ mod mac {
         shot
     }
 
+    fn reveal(shot: &mut Shot, selector: &str) -> (u32, u32) {
+        let bounds = |shot: &mut Shot, selector: &str| {
+            shot.cx
+                .update_window(shot.handle, |_, window, _| window.debug_bounds(selector))
+                .expect("the window is open")
+        };
+        for _ in 0..16 {
+            let viewport = bounds(shot, "settings-card").expect("the settings card");
+            let target = bounds(shot, selector);
+            if target.is_some_and(|t| {
+                t.origin.y >= viewport.origin.y
+                    && t.origin.y + t.size.height <= viewport.origin.y + viewport.size.height
+            }) {
+                break;
+            }
+            let center = viewport.center();
+            shot.cx
+                .update_window(shot.handle, |_, window, cx| {
+                    window.dispatch_event(
+                        PlatformInput::Scroll(gpui::ScrollEvent {
+                            position: center,
+                            delta: gpui::ScrollDelta::Pixels(Point {
+                                x: Pixels::from(0.0),
+                                y: Pixels::from(-300.0),
+                            }),
+                            ..Default::default()
+                        }),
+                        cx,
+                    );
+                })
+                .expect("the window is open");
+            shot.settle();
+        }
+        let target = bounds(shot, selector).expect("the row is drawn");
+        let top = (f32::from(target.origin.y) - 90.0).max(0.0) as u32;
+        (top, f32::from(target.size.height) as u32 + 240)
+    }
+
+    const CONTAINER_PAGES: [(&str, &str, Option<usize>); 5] = [
+        ("https://mail.example.com/", "Work Inbox", Some(1)),
+        ("https://bank.example.com/", "Checking Account", Some(2)),
+        ("https://shop.example.com/", "Shopping Cart", Some(3)),
+        ("https://docs.example.com/", "Team Docs", None),
+        ("https://home.example.com/", "Family Photos", Some(0)),
+    ];
+
+    fn container_tabs(host: &MockUiHost, window: &WindowId) {
+        let snapshot = host.store().snapshot();
+        let profile = snapshot
+            .window(window.as_str())
+            .map(|w| w.profile_id.clone())
+            .expect("the window's profile");
+        let containers: Vec<ardia_state::ContainerId> = snapshot
+            .profile(profile.as_str())
+            .map(|p| p.containers.iter().map(|c| c.id.clone()).collect())
+            .unwrap_or_default();
+        for (url, title, container) in CONTAINER_PAGES {
+            let tab = host
+                .store()
+                .dispatch(Action::NewTab {
+                    window: window.clone(),
+                    tab: NewTab {
+                        url: Some(url.into()),
+                        ..NewTab::default()
+                    },
+                })
+                .expect("a new tab")
+                .tab
+                .expect("its id");
+            host.dispatch(Action::UpdatePage {
+                tab: tab.clone(),
+                update: ardia_state::actions::PageUpdate {
+                    title: Some(title.into()),
+                    ..Default::default()
+                },
+            });
+            if let Some(index) = container {
+                host.dispatch(Action::MoveTabToContainer {
+                    tab,
+                    container: containers.get(index).cloned(),
+                });
+            }
+        }
+    }
+
+    fn shoot_tab_containers() {
+        for appearance in ["light", "dark"] {
+            for indicator in ["tint", "lines", "glossy"] {
+                for (layout, name, height) in [
+                    (TabLayout::Sidebar, "vertical", 420),
+                    (TabLayout::Top, "horizontal", 60),
+                ] {
+                    let mut shot = Shot::open(|host, window| {
+                        host.dispatch(Action::UpdateSettings {
+                            patch: SettingsPatch::new()
+                                .set("appearance", appearance)
+                                .set("containerIndicator", indicator),
+                            from_sync: false,
+                        });
+                        host.dispatch(Action::SetTabLayout {
+                            window: Some(window.clone()),
+                            layout,
+                        });
+                        container_tabs(host, window);
+                    });
+                    shot.save(
+                        &format!("tab-containers-{name}-{appearance}-{indicator}"),
+                        0,
+                        height,
+                    );
+                }
+            }
+            let mut shot = settings_shot("en", ardia_ui::settings::rows::Pane::Profiles);
+            shot.act(Action::UpdateSettings {
+                patch: SettingsPatch::new().set("appearance", appearance),
+                from_sync: false,
+            });
+            let (top, height) = reveal(&mut shot, "setting:profiles.containers");
+            shot.save(&format!("settings-containers-{appearance}"), top, height);
+        }
+    }
+
     fn shoot_the_save_passwords_note_in_settings() {
         use ardia_ui::settings::data::SettingsQuery;
         use ardia_ui::settings::rows::Pane;
@@ -2462,6 +2584,7 @@ mod mac {
                 "settings-theme-hex",
                 shoot_the_theme_editor_hex_field_in_settings,
             ),
+            ("tab-containers", shoot_tab_containers),
             (
                 "new-tab-insert",
                 film_a_new_tab_opening_next_to_the_current_one,

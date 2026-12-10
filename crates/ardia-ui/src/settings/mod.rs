@@ -1,9 +1,11 @@
 pub mod automations;
+pub mod containers;
 pub mod data;
 pub mod destination;
 pub mod engines;
 pub mod extras;
 pub mod general_subpages;
+pub mod indicator_previews;
 pub mod keyword_phrases;
 pub(crate) mod memo;
 pub mod mini_window;
@@ -240,6 +242,8 @@ pub struct SettingsWindowView {
     blocker_outage_noted: bool,
     pub(crate) rename_input: Entity<TextInput>,
     pub(crate) rename_sheet: Option<ardia_state::ProfileId>,
+    pub(crate) container_name: Entity<TextInput>,
+    pub(crate) container_sheet: Option<containers::ContainerSheet>,
     pub(crate) people: Entity<crate::profiles::layer::PeopleLayer>,
     pub(crate) new_tab_url: Entity<TextInput>,
     pub(crate) new_tab_typed: String,
@@ -297,6 +301,7 @@ impl SettingsWindowView {
         });
         let new_tab_url = cx.new(|cx| TextInput::new("New Tab page", cx).tab_to_next());
         let rename_input = cx.new(|cx| TextInput::new("Profile name", cx).tab_to_next());
+        let container_name = cx.new(|cx| TextInput::new("Container name", cx).tab_to_next());
         let site_input = cx.new(|cx| TextInput::new("youtube.com", cx).tab_to_next());
         let style = Self::input_style(&look);
         search.update(cx, |input, cx| input.set_style(style, cx));
@@ -305,6 +310,7 @@ impl SettingsWindowView {
         sheet_amount.update(cx, |input, cx| input.set_style(style, cx));
         new_tab_url.update(cx, |input, cx| input.set_style(style, cx));
         rename_input.update(cx, |input, cx| input.set_style(style, cx));
+        container_name.update(cx, |input, cx| input.set_style(style, cx));
         site_input.update(cx, |input, cx| input.set_style(style, cx));
         let automations = automations::Automations::new(style, window, cx);
         let extras = extras::Extras::new(style, window, cx);
@@ -338,6 +344,7 @@ impl SettingsWindowView {
             cx.subscribe_in(&sheet_amount, window, Self::on_sheet_amount),
             cx.subscribe_in(&new_tab_url, window, Self::on_new_tab_url),
             cx.subscribe_in(&rename_input, window, Self::on_rename_input),
+            cx.subscribe_in(&container_name, window, Self::on_container_name),
             cx.subscribe_in(&site_input, window, Self::on_site_input),
             cx.observe_window_appearance(window, |this, window, cx| {
                 this.sync(Topics::ALL, window, cx)
@@ -431,6 +438,8 @@ impl SettingsWindowView {
             blocker_outage_noted: false,
             rename_input,
             rename_sheet: None,
+            container_name,
+            container_sheet: None,
             people,
             new_tab_url,
             new_tab_typed: String::new(),
@@ -506,7 +515,10 @@ impl SettingsWindowView {
             automations::close_sheet(self, cx);
             window.focus(&self.focus, cx);
         }
-        if self.rename_sheet.is_some() || self.site_sheet.is_open() || self.clean_up_sheet.is_some()
+        if self.rename_sheet.is_some()
+            || self.container_sheet.is_some()
+            || self.site_sheet.is_open()
+            || self.clean_up_sheet.is_some()
         {
             self.close_sheets(window, cx);
         }
@@ -885,6 +897,8 @@ impl SettingsWindowView {
             .update(cx, |input, cx| input.set_style(style, cx));
         self.rename_input
             .update(cx, |input, cx| input.set_style(style, cx));
+        self.container_name
+            .update(cx, |input, cx| input.set_style(style, cx));
         self.site_input
             .update(cx, |input, cx| input.set_style(style, cx));
         self.automations.set_style(style, cx);
@@ -1178,6 +1192,7 @@ impl SettingsWindowView {
     fn close_sheets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.rename_sheet = None;
         self.site_sheet = SiteSheet::Closed;
+        self.container_sheet = None;
         self.clean_up_sheet = None;
         window.focus(&self.focus, cx);
         cx.notify();
@@ -1861,6 +1876,9 @@ impl SettingsWindowView {
                     cx.notify();
                 }
             }
+            other if other.starts_with(containers::COMMAND_PREFIX) => {
+                self.run_container_command(other, window, cx)
+            }
             "settings:cleanUpCustom" => self.open_clean_up_sheet(window, cx),
             "settings:cleanUpSave" => self.save_clean_up(window, cx),
             "settings:sheetClose" => self.close_sheets(window, cx),
@@ -2223,7 +2241,8 @@ impl SettingsWindowView {
             automations::close_sheet(self, cx);
         } else if (self.clean_up_sheet.is_some()
             || self.site_sheet.is_open()
-            || self.rename_sheet.is_some())
+            || self.rename_sheet.is_some()
+            || self.container_sheet.is_some())
             && self.menu.is_none()
             && !self.scale_menu
         {
@@ -2751,6 +2770,7 @@ impl SettingsWindowView {
             .when(self.rename_sheet.is_some(), |this| {
                 this.child(panes::rename_sheet(self))
             })
+            .children(containers::sheet(self))
             .children(crate::window::caption_buttons::caption_buttons(
                 ardia_theme::layout::lights::SETTINGS_CENTER,
                 &p,

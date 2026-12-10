@@ -850,6 +850,7 @@ impl AppCoordinator {
                             dir.clone(),
                             carry_profile,
                             origin,
+                            crate::webkit::site_data::SiteReach::EveryContainer,
                         )
                         .await
                         .map_err(|_| "the clear did not finish".to_owned())

@@ -309,6 +309,7 @@ fn drag_payload_with(c: &Chrome, tab: &Tab, favicon: Favicon) -> TabDrag {
         favicon,
         p: *c.p,
         whole: None,
+        container: row_look::container_mark(c.state, tab),
     }
 }
 
@@ -827,6 +828,7 @@ struct GhostKey {
     palette: crate::look::Palette,
     tint: ardia_theme::RgbaColor,
     sizes: (u32, u32),
+    container: Option<row_look::ContainerMark>,
 }
 
 thread_local! {
@@ -849,6 +851,7 @@ impl GhostKey {
             palette: *c.p,
             tint: c.look.theme.window_tint[0],
             sizes,
+            container: row_look::container_mark(c.state, tab),
         }
     }
 
@@ -863,6 +866,7 @@ impl GhostKey {
             && self.layout == *c.layout
             && self.palette == *c.p
             && self.tint == c.look.theme.window_tint[0]
+            && self.container == row_look::container_mark(c.state, tab)
     }
 }
 
@@ -1093,6 +1097,7 @@ pub fn tab_row(c: &Chrome, tab: &Arc<Tab>, depth: usize) -> AnyElement {
     let indent = depth as f32 * sidebar::GROUP_INDENT;
     let title = SharedString::from(shown_title(c, tab));
     let favicon = c.favicon(tab);
+    let container = row_look::container_mark(c.state, tab);
     list_motion::note_row(
         c.window.id.as_str(),
         &tab.id,
@@ -1107,6 +1112,7 @@ pub fn tab_row(c: &Chrome, tab: &Arc<Tab>, depth: usize) -> AnyElement {
             title_size: row_look::title_size(c),
             icon_ink: c.p.icon,
             palette: *c.p,
+            container,
         },
     );
     let drops = DropContext::new(c);
@@ -1166,6 +1172,14 @@ pub fn tab_row(c: &Chrome, tab: &Arc<Tab>, depth: usize) -> AnyElement {
         fill.glow = false;
     }
     let row = painted_with(row, c, fill, !renaming, Some(fade))
+        .when_some(container, |this, mark| {
+            this.child(
+                row_look::container_wash(mark, row_look::chrome_radius()).debug_selector({
+                    let id = tab.id.clone();
+                    move || format!("tab-container:{}", id.as_str())
+                }),
+            )
+        })
         .when(fading, |this| this.child(frame_pump()))
         .on_mouse_down(MouseButton::Left, pick(c, tab, defer_pick))
         .on_mouse_up(MouseButton::Left, |_, _, _| {

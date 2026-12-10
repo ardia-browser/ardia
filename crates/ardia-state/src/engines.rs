@@ -269,7 +269,7 @@ pub fn driven_by_chrome(state: &BrowserState, tab: &Tab, depth: usize) -> bool {
 fn engine_of(state: &BrowserState, tab: &Tab, depth: usize) -> PageEngine {
     let settings = &state.settings;
     let url = page_url(tab);
-    if needs_chromium(url) {
+    if tab.container_id.is_some() || needs_chromium(url) {
         return PageEngine::Chromium;
     }
     let only = single_engine(settings);
@@ -306,6 +306,9 @@ pub fn tab_engine(state: &BrowserState, tab_id: &str) -> PageEngine {
 }
 
 pub fn engine_under_mode(state: &BrowserState, settings: &Settings, tab: &Tab) -> PageEngine {
+    if tab.container_id.is_some() {
+        return PageEngine::Chromium;
+    }
     let url = page_url(tab);
     match single_engine(settings) {
         Some(only) => {
@@ -322,6 +325,9 @@ pub fn engine_under_mode(state: &BrowserState, settings: &Settings, tab: &Tab) -
 }
 
 fn own_engine(state: &BrowserState, settings: &Settings, tab: &Tab, depth: usize) -> PageEngine {
+    if tab.container_id.is_some() {
+        return PageEngine::Chromium;
+    }
     let url = page_url(tab);
     if needs_chromium(url) || driven_by_chrome(state, tab, 0) {
         return PageEngine::Chromium;
@@ -339,6 +345,9 @@ fn own_engine(state: &BrowserState, settings: &Settings, tab: &Tab, depth: usize
 }
 
 pub fn mode_engine_for(state: &BrowserState, tab: &Tab, url: &str) -> Option<PageEngine> {
+    if tab.container_id.is_some() {
+        return Some(PageEngine::Chromium);
+    }
     let only = single_engine(&state.settings)?;
     if needs_chromium(url) {
         return Some(PageEngine::Chromium);
@@ -378,7 +387,8 @@ pub fn engine_mark(state: &BrowserState, tab_id: &str) -> Option<PageEngine> {
 pub fn toggle_title(state: &BrowserState, tab_id: Option<&str>) -> (&'static str, bool) {
     let tab = tab_id.and_then(|id| state.tab(id));
     let webkit = tab.is_some_and(|t| tab_engine(state, t.id.as_str()) == PageEngine::Webkit);
-    let enabled = tab.is_some_and(|t| switchable_engine(&state.settings, &t.url));
+    let enabled =
+        tab.is_some_and(|t| t.container_id.is_none() && switchable_engine(&state.settings, &t.url));
     (
         if webkit {
             "Open Page in Chromium"
@@ -390,7 +400,7 @@ pub fn toggle_title(state: &BrowserState, tab_id: Option<&str>) -> (&'static str
 }
 
 pub fn tab_menu_engine_item(state: &BrowserState, tab: &Tab) -> Option<String> {
-    switchable_engine(&state.settings, &tab.url).then(|| {
+    (tab.container_id.is_none() && switchable_engine(&state.settings, &tab.url)).then(|| {
         format!(
             "Open in {}",
             engine_name(other_engine(tab_engine(state, tab.id.as_str())))

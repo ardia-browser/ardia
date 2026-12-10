@@ -14,7 +14,9 @@ use gpui::{Hsla, SharedString};
 use crate::keybindings::hint;
 use crate::msg::{Msg, RenameTarget};
 use crate::popovers::context_menu::{MenuEntry, MenuItem, sections};
-use crate::popovers::tab_menu_extras::{TabExtras, pip_entries, unread_entries};
+use crate::popovers::tab_menu_extras::{
+    TabExtras, container_entries, new_tab_container_entries, pip_entries, unread_entries,
+};
 use crate::primitives::icons::Icon;
 use crate::primitives::theme_bridge::hsla;
 use crate::sidebar::group_list::group_tint;
@@ -376,6 +378,7 @@ pub const TAB_SYMBOLS: &[(&str, &str)] = &[
     ("moveToGroup", "folder"),
     ("moveToProfile", "person"),
     ("moveToWindow", "macwindow"),
+    ("moveToContainer", "square.stack.3d.up"),
     ("exitPip", "pip.exit"),
     ("unbookmark", "minus.circle"),
     ("customize", "slider.horizontal.3"),
@@ -438,6 +441,7 @@ pub const GROUP_SYMBOLS: &[(&str, &str)] = &[
 pub const SIDEBAR_SYMBOLS: &[(&str, &str)] = &[
     ("newTab", "plus.app"),
     ("newTabInSplit", "rectangle.split.2x1"),
+    ("newTabInContainer", "square.stack.3d.up"),
     ("reopen", "clock.arrow.circlepath"),
     ("newGroup", "folder.badge.plus"),
     ("addShared", "person.2"),
@@ -1097,6 +1101,7 @@ pub fn tab_menu_full(
     quick.extend(pip_entries(tab, extras.pip_open));
     let mut places = pin_items(state, tab, &f);
     places.push(move_to(state, window, tab, &f));
+    places.extend(container_entries(state, tab));
     places.extend(bookmark_items(state, tab, &f));
     if !f.incognito {
         places.extend(send_tab_entry(tab, targets));
@@ -1943,6 +1948,7 @@ pub fn sidebar_menu_with(
                 }))
                 .entry(),
         ],
+        new_tab_container_entries(state, &window.id, &window.profile_id),
         vec![
             MenuItem::new("newGroup", "New Group")
                 .icon(Icon::Folder)

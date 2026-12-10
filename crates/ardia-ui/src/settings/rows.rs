@@ -163,6 +163,8 @@ pub enum Custom {
     DefaultPageZoom,
     ProfileBar,
     ProfileColour,
+    Containers,
+    TabIndicator,
     SearchEngine,
     DefaultProfile,
     TabLayout,
@@ -296,6 +298,8 @@ impl Row {
                     Custom::SyncSection
                         | Custom::ProfileBar
                         | Custom::ProfileColour
+                        | Custom::Containers
+                        | Custom::TabIndicator
                         | Custom::TabLayout
                         | Custom::AfterClosing
                         | Custom::TabStripMode
@@ -794,6 +798,12 @@ pub const ROWS: &[Row] = &[
     row("profiles.themeColor", Profiles, "This profile", "Colour", Control::Custom(C::ProfileColour))
         .says("Pick a theme colour and edit it: colours, intensity, blur, noise and direction.")
         .keys("theme theme colour theme color color gradient custom theme custom colour edit theme reset theme intensity pass-through blur noise grain direction tint"),
+    row("profiles.containers", Profiles, "Containers", "Containers", Control::Custom(C::Containers))
+        .explains("Containers keep site data separate within this profile. Tabs in a container share its cookies and sign-ins.")
+        .keys("container containers isolated site data separate cookies sign-ins accounts banking shopping work personal"),
+    row("profiles.containerIndicator", Profiles, "Containers", "Tab indicator", Control::Custom(C::TabIndicator))
+        .says("How a tab shows which container it belongs to.")
+        .keys("tab indicator container indicator tint lines glossy container color isolated site data"),
     row("profiles.searchControlled", Profiles, "Search", "An extension is controlling this setting", Control::Custom(C::SearchControlled))
         .says("To change your default search engine, disable the extension or manage its settings.")
         .when(When::ExtensionSearch, ""),

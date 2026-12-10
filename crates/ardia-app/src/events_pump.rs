@@ -130,11 +130,17 @@ impl EngineFeed {
     }
 }
 
+struct LinkSpace {
+    profile: Option<ProfileId>,
+    container: Option<ardia_state::ContainerId>,
+}
+
 pub(crate) struct PendingLink {
     window: WindowId,
     opener: TabId,
     opener_engine: Option<EngineTabId>,
     profile: Option<ProfileId>,
+    container: Option<ardia_state::ContainerId>,
     disposition: String,
 }
 
@@ -1922,11 +1928,19 @@ impl AppCoordinator {
         let placeholder = self.bridge.lock().placeholders.remove(&state_window);
         let state_tab = match placeholder {
             Some(placeholder) if self.store.snapshot().tab(placeholder.as_str()).is_some() => {
+                let opener = opener.and_then(|opener| self.state_tab(opener));
+                self.give_opener_container(&placeholder, opener.as_ref());
                 placeholder
             }
             _ => {
                 let opener_engine = opener;
                 let opener = opener.and_then(|opener| self.state_tab(opener));
+                let container = opener.as_ref().and_then(|opener| {
+                    self.store
+                        .snapshot()
+                        .tab(opener.as_str())
+                        .and_then(|listed| listed.container_id.clone())
+                });
                 if let Some(engine) = opener_engine.filter(|_| {
                     opener.is_some() && crate::link_clicks::waits_for_click(disposition)
                 }) {
@@ -1949,6 +1963,7 @@ impl AppCoordinator {
                         opener,
                         opener_engine,
                         profile: profile.clone(),
+                        container: container.clone(),
                         disposition: disposition.to_owned(),
                     };
                     if crate::control_decide::is_gated_url(&info.url) {
@@ -1995,7 +2010,7 @@ impl AppCoordinator {
                 let by_page = opener.is_some();
                 match self.list_engine_tab(
                     &state_window,
-                    profile,
+                    LinkSpace { profile, container },
                     opener,
                     disposition,
                     None,
@@ -2273,15 +2288,31 @@ impl AppCoordinator {
         });
     }
 
+    pub(crate) fn give_opener_container(&self, tab: &TabId, opener: Option<&TabId>) {
+        let container = opener
+            .and_then(|opener| self.store.snapshot().tab(opener.as_str()).cloned())
+            .and_then(|opener| opener.container_id.clone());
+        if container.is_none() {
+            return;
+        }
+        if let Err(problem) = self.store.dispatch(Action::MoveTabToContainer {
+            tab: tab.clone(),
+            container,
+        }) {
+            log::warn!("{tab} opened from a container page but can't carry it: {problem}");
+        }
+    }
+
     fn list_engine_tab(
         &self,
         window: &WindowId,
-        profile: Option<ProfileId>,
+        space: LinkSpace,
         opener: Option<TabId>,
         disposition: &str,
         url: Option<String>,
         by_page: bool,
     ) -> Option<TabId> {
+        let LinkSpace { profile, container } = space;
         let splits = disposition == "split_view";
         let split_from = opener.clone().filter(|_| splits);
         let opener = match opener {
@@ -2298,12 +2329,27 @@ impl AppCoordinator {
                 url: url.filter(|url| !is_blank_link(url)),
                 profile,
                 opener,
+                container: container.clone(),
                 background: opened_behind(disposition) || splits,
                 opens_split: splits,
                 ..NewTab::default()
             },
         });
         let created = outcome.ok().and_then(|outcome| outcome.tab)?;
+        let listed_container = self
+            .store
+            .snapshot()
+            .tab(created.as_str())
+            .and_then(|listed| listed.container_id.clone());
+        if by_page
+            && listed_container != container
+            && let Err(problem) = self.store.dispatch(Action::MoveTabToContainer {
+                tab: created.clone(),
+                container,
+            })
+        {
+            log::warn!("{created} can't be listed in its page's container: {problem}");
+        }
         if by_page {
             self.note_page_made_tab(&created, ardia_state::model::PageEngine::Chromium);
             self.note_link_tab_in_front(window, &created, disposition);
@@ -2348,6 +2394,7 @@ impl AppCoordinator {
             window,
             opener,
             profile,
+            container,
             disposition,
             ..
         } = pending;
@@ -2414,7 +2461,7 @@ impl AppCoordinator {
         }
         let Some(created) = self.list_engine_tab(
             window,
-            profile,
+            LinkSpace { profile, container },
             opener,
             disposition,
             Some(original.clone()),

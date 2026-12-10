@@ -243,6 +243,7 @@ impl Harness {
                     url: url.into(),
                     profile,
                     foreground,
+                    container: None,
                 },
             )
             .expect("opened");

@@ -203,6 +203,15 @@ pub(crate) fn take_text(text: *mut c_char) -> Option<String> {
     copied
 }
 
+fn checked_container(container: Option<&str>) -> EngineResult<()> {
+    match container {
+        Some(container) if !crate::types::valid_container_id(container) => {
+            Err(EngineError::bad_argument("that is not a container id"))
+        }
+        _ => Ok(()),
+    }
+}
+
 pub(crate) fn status_error(status: ffi::Status, gone: impl FnOnce() -> EngineError) -> EngineError {
     status_error_with(status, |_| gone())
 }
@@ -1097,6 +1106,40 @@ impl BrowserEngine for MacEngine {
         )
     }
 
+    fn clear_container(
+        &self,
+        profile: EngineProfileId,
+        container: &str,
+        kinds: &[BrowsingDataKind],
+        since_ms: Option<f64>,
+        origin: Option<&str>,
+    ) -> Reply<()> {
+        if since_ms.is_some_and(|since| !since.is_finite()) {
+            return Reply::err(EngineError::bad_argument(
+                "the start time must be a finite number",
+            ));
+        }
+        if let Err(problem) = checked_container(Some(container)) {
+            return Reply::err(problem);
+        }
+        self.profile_async(
+            profile,
+            &json!({ "op": "container_clear", "container": container, "types": kinds, "since": since_ms, "origin": origin }),
+            |completion| payload(completion).map(|_| ()),
+        )
+    }
+
+    fn delete_container(&self, profile: EngineProfileId, container: &str) -> Reply<()> {
+        if let Err(problem) = checked_container(Some(container)) {
+            return Reply::err(problem);
+        }
+        self.profile_async(
+            profile,
+            &json!({ "op": "container_delete", "container": container }),
+            |completion| payload(completion).map(|_| ()),
+        )
+    }
+
     fn create_window(&self, frame: Rect) -> EngineResult<EngineWindowId> {
         if !frame.is_valid() {
             return Err(EngineError::bad_argument(
@@ -1153,10 +1196,11 @@ impl BrowserEngine for MacEngine {
     }
 
     fn open_tab(&self, window: EngineWindowId, request: OpenTab) -> EngineResult<EngineTabId> {
+        checked_container(request.container.as_deref())?;
         let value = self.window_profile_call(
             window,
             request.profile,
-            &json!({ "op": "openTab", "url": request.url, "profile": request.profile, "foreground": request.foreground }),
+            &json!({ "op": "openTab", "url": request.url, "profile": request.profile, "foreground": request.foreground, "container": request.container }),
         )?;
         tab_id(value)?.ok_or_else(|| EngineError::failed("the engine opened no tab"))
     }
@@ -1181,8 +1225,10 @@ impl BrowserEngine for MacEngine {
         state: Option<&str>,
         profile: EngineProfileId,
         foreground: bool,
+        container: Option<&str>,
     ) -> EngineResult<Option<EngineTabId>> {
-        tab_id(self.window_profile_call(window, profile, &json!({ "op": "restoreTab", "state": state, "profile": profile, "foreground": foreground }))?)
+        checked_container(container)?;
+        tab_id(self.window_profile_call(window, profile, &json!({ "op": "restoreTab", "state": state, "profile": profile, "foreground": foreground, "container": container }))?)
     }
 
     fn duplicate_tab(
@@ -1191,8 +1237,10 @@ impl BrowserEngine for MacEngine {
         source: EngineTabId,
         profile: EngineProfileId,
         foreground: bool,
+        container: Option<&str>,
     ) -> EngineResult<Option<EngineTabId>> {
-        tab_id(self.window_profile_call(window, profile, &json!({ "op": "duplicateTab", "source": source, "profile": profile, "foreground": foreground }))?)
+        checked_container(container)?;
+        tab_id(self.window_profile_call(window, profile, &json!({ "op": "duplicateTab", "source": source, "profile": profile, "foreground": foreground, "container": container }))?)
     }
 
     fn adopt_tab(&self, window: EngineWindowId, tab: EngineTabId) -> EngineResult<Adoption> {

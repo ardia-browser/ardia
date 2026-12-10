@@ -4519,6 +4519,7 @@ extern "C" fn window_did_exit_fullscreen(this: &AnyObject, _: Sel, _: *mut AnyOb
     // WINDOW_STATE_IVAR with an Rc<Mutex<MacWindowState>> during window creation.
     let window_state = unsafe { get_window_state(this) };
     let mut lock = window_state.as_ref().lock();
+    lock.is_entering_fullscreen = false;
     lock.is_exiting_fullscreen = false;
     // Moving the buttons during the transition captures their fullscreen frames.
     // Keep using the native windowed frames when restoring them on the next entry.

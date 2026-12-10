@@ -102,8 +102,7 @@ object ShareSends {
         val connected = PhoneSync.connectedOnDisk(app)
         val destination = withTimeoutOrNull(WAIT_MILLIS) {
             while (true) {
-                val state = sync.state.value
-                val snapshot = sync.snapshot.value
+                val (state, snapshot) = sync.shareObservation()
                 val settled = state.phase == SyncPhase.Updated && !state.isSyncing && state.pendingDownloads == 0
                 val requested = item.spaceId ?: state.selectedProfileId ?: snapshot.defaultProfile?.syncId
                 val route = ShareWait.destination(snapshot, item.deviceId, requested, settled)

@@ -79,10 +79,28 @@ struct SystemStoreTests {
       SyncedProfile(syncId: "space-\(index)", name: "\(index)", color: nil, icon: nil, isDefault: index == 0, theme: nil, deviceTabs: [], pinned: .init(), bookmarks: [], history: [])
     }
     let selected = profiles[SystemSnapshot.spaceLimit].syncId
-    let exported = SystemSnapshot.shareProfiles(profiles, selected: selected)
+    let mac = SyncedDevice(id: "mac", name: "Mac", kind: .mac, lastSeen: .now, isCurrent: false, canReceiveTabs: true)
+    let exported = SystemSnapshot.shareProfiles(profiles, selected: selected) { _ in [mac] }
     #expect(exported.count == SystemSnapshot.spaceLimit)
-    #expect(exported.last?.syncId == selected)
-    #expect(exported.first?.syncId == profiles.first?.syncId)
+    #expect(exported.last?.profile.syncId == selected)
+    #expect(exported.first?.profile.syncId == profiles.first?.syncId)
+
+    let first = profiles[0].syncId
+    let eligible = SystemSnapshot.shareProfiles(profiles, selected: first) { $0 == selected ? [mac] : [] }
+    #expect(eligible.map { $0.profile.syncId } == [first, selected])
+    #expect(eligible.first?.receivers.isEmpty == true)
+  }
+
+  @Test func `the Mac cap keeps the selected Space receiver`() {
+    let recent = (0..<SystemSnapshot.macLimit).map { index in
+      SyncedDevice(id: "mac-\(index)", name: "Mac \(index)", kind: .mac, lastSeen: .now, isCurrent: false, canReceiveTabs: true)
+    }
+    let selected = SyncedDevice(id: "selected", name: "Selected Mac", kind: .mac, lastSeen: .distantPast, isCurrent: false, canReceiveTabs: true)
+    let full = SystemSnapshot.shareMacs(recent + [selected], selectedReceivers: [selected.id])
+    #expect(full.count == SystemSnapshot.macLimit)
+    #expect(full.first?.id == selected.id)
+    let withinCap = SystemSnapshot.shareMacs([selected, recent[0]], selectedReceivers: [selected.id])
+    #expect(withinCap.map(\.id) == [recent[0].id, selected.id])
   }
 
   @Test func `a retry rewrites the same file under the same id instead of adding one`() throws {

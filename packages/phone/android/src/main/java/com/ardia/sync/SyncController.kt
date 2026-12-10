@@ -264,6 +264,10 @@ class SyncController(
         current.sendState(key)
     }
 
+    internal fun shareObservation(): Pair<SyncState, SyncSnapshot> = synchronized(lock) {
+        state.value to snapshot.value
+    }
+
     suspend fun pinToMac(url: String, title: String, profileSyncId: String? = null, fromPrivateTab: Boolean = false): Boolean = onSyncThread { current ->
         val pinned = current.addBookmark(url, title, profileSyncId, fromPrivateTab)
         if (pinned) requestCycle()
@@ -440,9 +444,9 @@ class SyncController(
                 deviceName = current.deviceName,
                 selectedProfileId = selected,
             )
+            mutableSnapshot.value = fresh
             emit()
         }
-        mutableSnapshot.value = fresh
         mutableSelectedProfile.value = if (fresh.profiles.isEmpty()) null else fresh.profile(selected)
         mutableReceivers.value = fresh.devicesThatReceiveTabs(selected)
         runCatching(loginsMoved)

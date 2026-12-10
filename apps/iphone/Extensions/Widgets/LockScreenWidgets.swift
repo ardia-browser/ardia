@@ -17,7 +17,8 @@ nonisolated struct LockScreenProvider: TimelineProvider {
   }
 
   func getTimeline(in context: Context, completion: @escaping (Timeline<LockScreenEntry>) -> Void) {
-    completion(Timeline(entries: [LockScreenEntry(date: .now, key: WidgetLinkKey.current())], policy: .never))
+    let key = WidgetLinkKey.current()
+    completion(Timeline(entries: [LockScreenEntry(date: .now, key: key)], policy: WidgetLinkKey.policy(for: key)))
   }
 }
 

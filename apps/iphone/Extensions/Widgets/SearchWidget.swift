@@ -20,7 +20,8 @@ nonisolated struct SearchProvider: AppIntentTimelineProvider {
   }
 
   func timeline(for configuration: SearchWidgetConfiguration, in context: Context) async -> Timeline<SearchEntry> {
-    Timeline(entries: [entry(for: configuration)], policy: .never)
+    let entry = entry(for: configuration)
+    return Timeline(entries: [entry], policy: WidgetLinkKey.policy(for: entry.key))
   }
 
   private func entry(for configuration: SearchWidgetConfiguration) -> SearchEntry {

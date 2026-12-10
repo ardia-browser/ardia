@@ -21,7 +21,7 @@ nonisolated struct MacTabsProvider: TimelineProvider {
 
   func getTimeline(in context: Context, completion: @escaping (Timeline<MacTabsEntry>) -> Void) {
     let entry = MacTabsEntry(date: .now, snapshot: SnapshotStore.shared?.load() ?? .empty, key: WidgetLinkKey.current())
-    completion(Timeline(entries: [entry], policy: .never))
+    completion(Timeline(entries: [entry], policy: WidgetLinkKey.policy(for: entry.key)))
   }
 }
 

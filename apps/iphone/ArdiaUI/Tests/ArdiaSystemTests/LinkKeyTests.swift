@@ -103,4 +103,17 @@ struct LinkKeyTests {
     #expect(validated.url == "https://example.com/a?b=1&c=2#frag")
     #expect(validated.fromAnotherApp)
   }
+
+  @Test func anExistingKeyThatCantBeReadIsNeverReplaced() throws {
+    let scratch = try ScratchDirectory()
+    let store = LinkKeyStore(directory: scratch.url.appending(path: "System"))
+    let original = try #require(store.loadOrCreate())
+    let path = store.file.path(percentEncoded: false)
+    try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: path)
+    #expect(store.loadOrCreate { LinkKey.generate() } == nil)
+    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path)
+    #expect(store.load() == original)
+    let names = try FileManager.default.contentsOfDirectory(atPath: store.directory.path(percentEncoded: false))
+    #expect(names == [LinkKeyStore.fileName])
+  }
 }

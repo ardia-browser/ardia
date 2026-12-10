@@ -124,6 +124,7 @@ public final class LiveServices {
     }
     sync.onReceivedTabs = { [weak model] in model?.refreshTabs() }
     OutboxObserver.install { [weak model] in model?.ingestOutbox() }
+    WidgetRefresh.install()
     Task {
       guard await runtime.openedClient() != nil else { return }
       await settings.start()

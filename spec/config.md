@@ -73,6 +73,10 @@ Ardia never creates the folder. `ardia config init` does, or the user does.
   `newLittleArdia:<profile id>` (ids from `ardia call profiles.list`); the file takes them for any id, so a profile
   made later picks its key up, while `settings.set` refuses an id no profile has. Each entry stands alone: a bad one
   is reported and skipped, the others apply.
+- `cycleTabsSkipUnloaded` (`false`) makes Next Tab and Previous Tab skip unloaded and sleeping tabs,
+  including closed pins and restored tabs that have not loaded. They keep sidebar order and wrap around
+  without opening the tab switcher. Empty New Tab pages remain reachable. This does not change ⌃Tab
+  or the numbered tab shortcuts. Set `"settings": { "cycleTabsSkipUnloaded": true }` to opt in.
 - `mouseShortcuts` maps a command id to a mouse button in its stored form: `["mouse:middle"]`, `["mouse:4"]` or
   `["mouse:5"]`, optionally followed by `"control"`, `"option"`, `"shift"`, `"command"`. It sits beside the command's
   key shortcut (setting one never takes the other), runs only on the Mac for now, and is what Settings › Shortcuts

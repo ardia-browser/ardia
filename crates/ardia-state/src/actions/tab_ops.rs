@@ -1221,7 +1221,9 @@ impl Tx<'_> {
                     .get(split)
                     .map(|split| crate::tidy::split_row_panes_of(self.s, split))
                     .unwrap_or_default();
-                if let Some(active) = active.filter(|a| panes.contains(a)) {
+                if let Some(active) = active.filter(|a| {
+                    panes.contains(a) && self.s.tabs.get(*a).is_some_and(|t| eligible(t))
+                }) {
                     out.push(active.clone());
                 } else if let Some(last) = self.latest_of(&panes, eligible) {
                     out.push(last);
@@ -1273,11 +1275,18 @@ impl Tx<'_> {
     pub(super) fn cycle(&mut self, window: &WindowId, delta: i32) -> Result<(), ActionError> {
         let w = self.require_window(window)?;
         let active = w.active_tab().cloned();
-        let eligible = |_: &Tab| true;
+        let skip = self.s.settings.cycle_tabs_skip_unloaded;
+        let eligible = |tab: &Tab| {
+            !skip
+                || (!tab.page.is_asleep()
+                    && (tab.url.is_empty()
+                        || tab.page.has_page()
+                        || matches!(tab.page.kind, PageKind::Frozen { .. })))
+        };
         let rows: Vec<TabId> = self
             .numbered_tabs(window, &eligible)
             .into_iter()
-            .filter(|t| self.s.tabs.contains_key(t))
+            .filter(|t| self.s.tabs.get(t).is_some_and(|t| eligible(t)))
             .collect();
         let owners = self.collapsed_owners(window);
         let newest = |group: &GroupId| {
@@ -1309,7 +1318,9 @@ impl Tx<'_> {
             }
             let stop = active
                 .clone()
-                .filter(|a| owners.get(a) == Some(owner))
+                .filter(|a| {
+                    owners.get(a) == Some(owner) && self.s.tabs.get(a).is_some_and(|t| eligible(t))
+                })
                 .or_else(|| newest(owner));
             if let Some(stop) = stop
                 && stops_seen.insert(stop.clone())

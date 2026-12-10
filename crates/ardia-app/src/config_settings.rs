@@ -40,6 +40,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
         "afterClosingTab",
         "must be previouslyActive, tabAbove or tabBelow",
     ),
+    ("cycleTabsSkipUnloaded", "must be true or false"),
     ("tabSwitcherOrder", "must be recent or inOrder"),
     ("tabSwitcherView", "must be thumbnails, compactList or none"),
     ("undoReopensClosedTab", "must be true or false"),

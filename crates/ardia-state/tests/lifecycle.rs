@@ -1227,6 +1227,47 @@ fn cycling_and_shortcuts_handle_splits_sleeping_tabs_and_tiles() {
     assert_eq!(e.active(), a);
     assert!(e.cycle(1).counts.is_empty());
     e.check();
+
+    for delta in [-1, 1] {
+        let mut e = Env::new();
+        let first = e.order()[0].clone();
+        let [pin, restored, sleeping, a, b] =
+            e.tabs(["pin.com", "restored.com", "sleeping.com", "a.com", "b.com"]);
+        e.pin(&pin, TabPin::TILE);
+        e.act(Action::ForgetPages {
+            tabs: ids(&[&pin, &restored]),
+        });
+        e.sleep(&[&sleeping]);
+        e.activate(&first);
+        e.set("cycleTabsSkipUnloaded", true);
+        let expected = if delta > 0 {
+            [&a, &b, &first]
+        } else {
+            [&b, &a, &first]
+        };
+        for tab in expected {
+            assert_eq!(e.step(delta), *tab);
+        }
+        assert!(!e.tab_of(&pin).page.has_page());
+        assert!(!e.tab_of(&restored).page.has_page());
+        assert!(e.tab_of(&sleeping).page.is_asleep());
+        e.check();
+    }
+
+    let (mut e, first, a, b, c) = split_env();
+    e.sleep(&[&b]);
+    e.activate(&first);
+    e.set("cycleTabsSkipUnloaded", true);
+    assert_eq!(e.step(1), a);
+    assert_eq!(e.step(1), c);
+    e.check();
+
+    e.set_url(&first, "first.com");
+    let tabs = e.order();
+    e.act(Action::ForgetPages { tabs });
+    assert_eq!(e.step(1), c);
+    assert!(!e.tab_of(&c).page.has_page());
+    e.check();
 }
 
 #[test]
@@ -1238,11 +1279,16 @@ fn cycling_and_shortcuts_handle_collapsed_groups_and_live_folders() {
     e.collapse(&group);
     e.activate(&first);
     let visited: Vec<TabId> = (0..4).map(|_| e.step(1)).collect();
-    assert_eq!(visited, [a, c.clone(), d.clone(), first]);
+    assert_eq!(visited, [a.clone(), c.clone(), d.clone(), first]);
     e.activate(&c);
     e.cycle(-1);
     assert_eq!(e.step(1), c);
     e.activate(&b);
+    assert_eq!(e.step(1), d);
+    e.activate(&a);
+    e.sleep(&[&c]);
+    e.set("cycleTabsSkipUnloaded", true);
+    assert_eq!(e.step(1), b);
     assert_eq!(e.step(1), d);
     e.check();
 

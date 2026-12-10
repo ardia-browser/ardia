@@ -24,6 +24,7 @@ pub const CONFIG_SETTING_KEYS: &[&str] = &[
     "newTabOpens",
     "warnBeforeClosingLastTab",
     "afterClosingTab",
+    "cycleTabsSkipUnloaded",
     "tabSwitcherOrder",
     "tabSwitcherView",
     "undoReopensClosedTab",

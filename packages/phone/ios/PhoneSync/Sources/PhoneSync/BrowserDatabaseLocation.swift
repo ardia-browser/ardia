@@ -26,14 +26,17 @@ public struct BrowserDatabaseLocation: Sendable {
     privateFolder: URL.applicationSupportDirectory.appending(path: "SQLite", directoryHint: .isDirectory)
   )
 
-  public static let settledFolder: URL? = {
+  private static let settled: (folder: URL, moved: Bool)? = {
     do {
-      return try app.settle()
+      return try app.settleDetails(now: .now, move: rename)
     } catch {
       Logger(subsystem: "com.ardia.browser.ios", category: "database").error("browser database move did not finish: \(String(describing: error), privacy: .public)")
       return nil
     }
   }()
+
+  public static var settledFolder: URL? { settled?.folder }
+  public static var movedAtLaunch: Bool { settled?.moved ?? false }
 
   public static var settledFile: URL? { settledFolder?.appending(path: fileName) }
 
@@ -49,7 +52,12 @@ public struct BrowserDatabaseLocation: Sendable {
 
   @discardableResult
   public func settle(now: Date = .now, move: Move = BrowserDatabaseLocation.rename) throws -> URL {
+    try settleDetails(now: now, move: move).folder
+  }
+
+  func settleDetails(now: Date, move: Move) throws -> (folder: URL, moved: Bool) {
     let parent = privateFolder.deletingLastPathComponent()
+    var moved = false
     let stamp = String(Int(now.timeIntervalSince1970 * 1000))
     let resumingQuarantine = Self.exists(Self.quarantineFolder(for: privateFolder))
     try Self.finishQuarantine(Self.fileName, in: privateFolder, stamp: stamp, move: move)
@@ -65,6 +73,7 @@ public struct BrowserDatabaseLocation: Sendable {
           try move(privateFolder, Self.aside(in: parent, named: "SQLite-stale-\(stamp)"))
         }
         try move(migration, privateFolder)
+        moved = true
       }
     }
     let archive = parent.appending(path: "SQLite-archiving", directoryHint: .isDirectory)
@@ -77,7 +86,7 @@ public struct BrowserDatabaseLocation: Sendable {
       try move(archive, Self.aside(in: parent, named: "SQLite-left-in-documents-\(stamp)"))
     }
     _ = filesVisibleFolder.withUnsafeFileSystemRepresentation { path in path.map { rmdir($0) } }
-    return privateFolder
+    return (privateFolder, moved)
   }
 
   public static func setAside(_ name: String, in folder: URL, stamp: String, move: Move = BrowserDatabaseLocation.rename) throws -> Bool {

@@ -163,6 +163,8 @@ public final class SystemModule: Module {
       return folder.path(percentEncoded: false)
     }
 
+    Function("browserDatabaseMoved") { BrowserDatabaseLocation.movedAtLaunch }
+
     Function("setAsideDatabase") { (name: String, stamp: String) throws -> Bool in
       guard let folder = BrowserDatabaseLocation.settledFolder else { return false }
       return try BrowserDatabaseLocation.setAside(name, in: folder, stamp: stamp)

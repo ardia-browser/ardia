@@ -123,6 +123,7 @@ export const EVENT_FIELDS = {
     setting_app_icon: { kind: "enum", values: APP_ICON_IDS, onlyWhereOffered: true },
   },
   database_open: {
+    location_migrations: { kind: "count" },
     schema_migrations: { kind: "count" },
     quarantines: { kind: "count" },
     recovered: { kind: "count" },

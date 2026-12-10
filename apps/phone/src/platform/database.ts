@@ -23,6 +23,8 @@ export function openSqlDatabase(name: string): ClosableDatabase {
   return bind(openDatabaseSync(name, { useNewConnection: true }, system.databaseDirectory() ?? undefined));
 }
 
+export const browserDatabaseMoved = (): boolean => system.browserDatabaseMoved();
+
 export const setAsideDatabase = (name: string, stamp: string): boolean => system.setAsideDatabase(name, stamp);
 
 export const openMemoryDatabase = (): SqlDatabase => bind(openDatabaseSync(":memory:"));

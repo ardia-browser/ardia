@@ -80,7 +80,10 @@ struct BrowserDatabaseLocationTests {
     try container.writeCrashedDatabase(titles: ["Red Pandas", "Otters"])
     #expect(container.names(container.documents).contains("browser.db-wal"))
 
-    #expect(try container.location.settle() == container.support)
+    let result = try container.location.settleDetails(now: .now, move: BrowserDatabaseLocation.rename)
+    #expect(result.folder == container.support)
+    #expect(result.moved)
+    #expect(try !container.location.settleDetails(now: .now, move: BrowserDatabaseLocation.rename).moved)
 
     #expect(!container.exists(container.documents))
     #expect(container.names(container.support) == ["browser.db", "browser.db-shm", "browser.db-wal"])

@@ -17,6 +17,7 @@ import { readPreference, writePreference } from "../store/browserDatabase";
 import { browserDatabase, browserDatabaseStatus } from "../store/database";
 import { useTabs } from "../tabs/store";
 import { selectedTab } from "../tabs/tabsState";
+import { browserDatabaseMoved } from "../../platform/database";
 import { syncOffered } from "../../platform/system";
 import { pages } from "../../platform/pages";
 import { appIcon } from "../../platform/appIcon";
@@ -48,6 +49,7 @@ const gate = createGate({
     setUsageConsent(sharing);
     if (!sharing) writePreference(browserDatabase(), PENDING_CRASH_KEY, null);
     markSession(AppState.currentState === "active");
+    reportDatabaseOpen();
   },
 });
 
@@ -109,18 +111,7 @@ export function startTelemetry() {
   if (started) return;
   started = true;
   gate.load();
-  if (gate.isSharing() && !isDemoSession() && !browsingPrivately()) {
-    const { health, migrated, quarantined } = browserDatabaseStatus();
-    if (health !== "durable" || migrated) {
-      gate.capture("database_open", {
-        schema_migrations: Number(!!migrated),
-        quarantines: Number(!!quarantined),
-        recovered: Number(health === "recovered"),
-        newer: Number(health === "newer"),
-        unreadable: Number(health === "unreadable"),
-      });
-    }
-  }
+  reportDatabaseOpen();
   useUsageSharing.setState({ sharing: gate.isSharing() });
   setUsageConsent(gate.isSharing());
   launchPrevious = previousSession(readPreference(browserDatabase(), SESSION_KEY));
@@ -141,6 +132,24 @@ export function startTelemetry() {
 }
 
 export const setUsageSharing = (on: boolean, source: SharingSource) => gate.setSharing(on, source);
+
+let databaseOpenReported = false;
+
+function reportDatabaseOpen() {
+  if (databaseOpenReported || !gate.isSharing() || isDemoSession() || browsingPrivately()) return;
+  databaseOpenReported = true;
+  const { health, migrated, quarantined } = browserDatabaseStatus();
+  const moved = browserDatabaseMoved();
+  if (health === "durable" && !migrated && !moved) return;
+  gate.capture("database_open", {
+    location_migrations: Number(moved),
+    schema_migrations: Number(!!migrated),
+    quarantines: Number(!!quarantined),
+    recovered: Number(health === "recovered"),
+    newer: Number(health === "newer"),
+    unreadable: Number(health === "unreadable"),
+  });
+}
 
 function browsingPrivately() {
   const tabs = useTabs.getState();

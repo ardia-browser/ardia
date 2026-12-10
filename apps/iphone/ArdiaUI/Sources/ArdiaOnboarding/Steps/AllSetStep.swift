@@ -8,7 +8,7 @@ struct AllSetStep: View {
 
   var body: some View {
     let tips = AllSetTips.tips(archive: controller.settings.archiveInterval)
-    OnboardingPage(title: Text("You’re all set!"), subtitle: "Happy browsing.", isLive: isLive) {
+    OnboardingPage(title: Text("You’re All Set"), subtitle: nil, isLive: isLive) {
       OnboardingCard {
         ForEach(tips, id: \.self) { tip in
           Text(tip)
@@ -22,8 +22,7 @@ struct AllSetStep: View {
       }
     } actions: {
       SharingChoice()
-      Button("Start Browsing", action: controller.finish)
-        .buttonStyle(.onboardingPrimary)
+      OnboardingPrimaryButton(title: "Start Browsing", action: controller.finish)
     }
   }
 }

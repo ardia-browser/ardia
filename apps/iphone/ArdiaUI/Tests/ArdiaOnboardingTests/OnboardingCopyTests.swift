@@ -31,7 +31,7 @@ struct OnboardingCopyTests {
   }
 
   @Test func `default browser steps are numbered`() {
-    #expect(DefaultBrowserCopy.numbered() == ["1. Open Ardia in Settings", "2. Tap on “Default Browser App”", "3. Select Ardia"])
+    #expect(DefaultBrowserCopy.numbered() == ["1. Open Ardia in Settings", "2. Tap Default Browser App", "3. Select Ardia"])
   }
 
   @Test func `user facing copy has no em dashes or straight apostrophes`() {

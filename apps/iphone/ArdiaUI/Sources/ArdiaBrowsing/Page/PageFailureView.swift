@@ -14,9 +14,9 @@ struct PageFailureView: View {
   var body: some View {
     VStack(spacing: 8) {
       Image(systemName: failure.symbol)
-        .font(.system(size: 43.2 * 36 / 43.2))
+        .font(.largeTitle)
+        .imageScale(.large)
         .foregroundStyle(.secondary)
-        .frame(width: 36, height: 36)
         .padding(.bottom, 4)
         .accessibilityHidden(true)
       Text(failure.title)
@@ -35,11 +35,8 @@ struct PageFailureView: View {
         }
         .font(.body.weight(.semibold))
       }
-      .buttonStyle(.bordered)
-      .buttonBorderShape(.capsule)
+      .buttonStyle(.glass)
       .controlSize(.large)
-      .tint(.secondary)
-      .foregroundStyle(.primary)
       .disabled(isRetrying)
       .padding(.top, 12)
       if failure.canVisitAnyway {

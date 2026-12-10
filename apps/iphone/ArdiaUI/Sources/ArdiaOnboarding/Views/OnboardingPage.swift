@@ -3,7 +3,7 @@ import SwiftUI
 
 struct OnboardingPage<Illustration: View, Actions: View>: View {
   let title: Text
-  let subtitle: String
+  let subtitle: String?
   var hero: String?
   let isLive: Bool
   @ViewBuilder let illustration: Illustration
@@ -26,13 +26,15 @@ struct OnboardingPage<Illustration: View, Actions: View>: View {
           .multilineTextAlignment(.center)
           .fixedSize(horizontal: false, vertical: true)
           .onboardingHeading(isLive: isLive)
-        Text(subtitle)
-          .font(.body)
-          .multilineTextAlignment(.center)
-          .fixedSize(horizontal: false, vertical: true)
-          .foregroundStyle(OnboardingInk.subtitle.style)
-          .contentTransition(.opacity)
-          .animation(OnboardingMotion.stepReduced.animation, value: subtitle)
+        if let subtitle {
+          Text(subtitle)
+            .font(.body)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .foregroundStyle(OnboardingInk.subtitle.style)
+            .contentTransition(.opacity)
+            .animation(OnboardingMotion.stepReduced.animation, value: subtitle)
+        }
       }
       .frame(maxWidth: .infinity)
       .padding(.top, OnboardingLayout.wordsTop)

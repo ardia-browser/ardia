@@ -53,6 +53,15 @@ public final class OnboardingController {
     }
   }
 
+  public var canSwipeBack: Bool {
+    if case .step = OnboardingFlow.back(from: step, offer: settings.offer, startedFromSettings: settings.startedFromSettings) { return true }
+    return false
+  }
+
+  public var canSwipeForward: Bool {
+    OnboardingFlow.next(after: step, offer: settings.offer) != nil
+  }
+
   public func finish() {
     settings.set(.finishedOnboarding, to: true)
     _ = haptics?.play(.success)

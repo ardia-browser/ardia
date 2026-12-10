@@ -22,11 +22,9 @@ struct SyncStep: View {
         )
     } actions: {
       if connected {
-        Button("Continue", action: controller.advance)
-          .buttonStyle(.onboardingPrimary)
+        OnboardingPrimaryButton(title: "Continue", action: controller.advance)
       } else {
-        Button("Connect to Your Mac", action: controller.connectToMac)
-          .buttonStyle(.onboardingPrimary)
+        OnboardingPrimaryButton(title: "Connect to Your Mac", action: controller.connectToMac)
         OnboardingSecondaryButton(title: "Not Now", action: controller.advance)
       }
     }

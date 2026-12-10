@@ -7,6 +7,7 @@ struct OnboardingStage: View {
 
   @State private var controller: OnboardingController
   @State private var layers: [StepLayer]
+  @GestureState private var drag: CGFloat = 0
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.colorScheme) private var colorScheme
 
@@ -28,6 +29,11 @@ struct OnboardingStage: View {
           .transition(layer.isLeaving ? .identity : .asymmetric(insertion: .offset(x: layer.enterOffset).combined(with: .opacity), removal: .identity))
       }
     }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .contentShape(.rect)
+    .offset(x: reduceMotion ? 0 : drag)
+    .animation(OnboardingMotion.step(reduceMotion: reduceMotion), value: drag == 0)
+    .gesture(swipe)
     .background {
       Rectangle()
         .fill(OnboardingInk.background(for: controller.step).style)
@@ -41,6 +47,27 @@ struct OnboardingStage: View {
     .onChange(of: controller.step) { _, step in show(step) }
     .onChange(of: model.onboardingStep) { controller.restoreFromModel() }
     .onChange(of: model.shell.isPresenting) { _, presenting in controller.presentationChanged(isPresenting: presenting) }
+  }
+
+  private var swipe: some Gesture {
+    DragGesture(minimumDistance: OnboardingMotion.swipeSlop)
+      .updating($drag) { value, state, _ in
+        let width = value.translation.width
+        guard abs(width) > abs(value.translation.height) else { return }
+        let allowed = width > 0 ? controller.canSwipeBack : controller.canSwipeForward
+        state = width * (allowed ? OnboardingMotion.swipeFollow : OnboardingMotion.swipeResist)
+      }
+      .onEnded { value in
+        let width = value.translation.width
+        guard abs(width) > abs(value.translation.height) else { return }
+        let reach = abs(value.predictedEndTranslation.width) > OnboardingMotion.swipeCommit || abs(width) > OnboardingMotion.swipeCommit / 2
+        guard reach else { return }
+        if width > 0, controller.canSwipeBack {
+          controller.back()
+        } else if width < 0, controller.canSwipeForward {
+          controller.advance()
+        }
+      }
   }
 
   private func show(_ step: OnboardingStep) {

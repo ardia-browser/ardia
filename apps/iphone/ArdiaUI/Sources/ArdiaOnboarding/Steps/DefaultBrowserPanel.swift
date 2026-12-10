@@ -38,8 +38,7 @@ struct DefaultBrowserPanel: View {
         DefaultBrowserStepsCard()
       }
       VStack(spacing: OnboardingLayout.actionsGap) {
-        Button(DefaultBrowserCopy.action, action: openSettings)
-          .buttonStyle(.onboardingPrimary)
+        OnboardingPrimaryButton(title: DefaultBrowserCopy.action, action: openSettings)
         OnboardingSecondaryButton(title: DefaultBrowserCopy.later, tone: .neutral, action: controller.advance)
       }
     }

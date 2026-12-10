@@ -14,6 +14,10 @@ nonisolated enum OnboardingMotion {
   static let wordsRise: CGFloat = 16
   static let headingFocusDelay = Duration.milliseconds(350)
   static let sketchSwap = SpringToken(response: 0.42, damping: 0.9)
+  static let swipeSlop: CGFloat = 16
+  static let swipeCommit: CGFloat = 140
+  static let swipeFollow: CGFloat = 0.35
+  static let swipeResist: CGFloat = 0.08
 
   static func step(reduceMotion: Bool) -> Animation {
     (reduceMotion ? stepReduced : step).animation

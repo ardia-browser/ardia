@@ -29,8 +29,7 @@ struct BlockingStep: View {
         }
       }
     } actions: {
-      Button("Continue", action: controller.advance)
-        .buttonStyle(.onboardingPrimary)
+      OnboardingPrimaryButton(title: "Continue", action: controller.advance)
     }
   }
 }

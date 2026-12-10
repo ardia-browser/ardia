@@ -29,7 +29,7 @@ nonisolated enum ViewMapping {
   static func spaces(view: SyncView?, health: SyncHealth, currentSpace: String?) -> SpacesState {
     let sync: SpacesSync =
       switch health {
-      case .off: .off
+      case .off, .pairingLost: .off
       case .connecting: .connecting
       case .ok: .on(attention: nil)
       case .offline: .on(attention: .offline)

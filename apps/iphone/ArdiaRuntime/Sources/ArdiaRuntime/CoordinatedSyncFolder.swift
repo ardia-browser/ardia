@@ -3,15 +3,17 @@ import Foundation
 
 nonisolated public final class CoordinatedSyncFolder: SyncFolder {
   public let root: URL
+  private let scope: URL
   private let accessing: Bool
 
-  public init(root: URL, securityScoped: Bool = true) {
-    self.root = root.standardizedFileURL
+  public init(root: URL, subfolder: String? = nil, securityScoped: Bool = true) {
+    scope = root
+    self.root = (subfolder.map { root.appending(path: $0, directoryHint: .isDirectory) } ?? root).standardizedFileURL
     accessing = securityScoped && root.startAccessingSecurityScopedResource()
   }
 
   deinit {
-    if accessing { root.stopAccessingSecurityScopedResource() }
+    if accessing { scope.stopAccessingSecurityScopedResource() }
   }
 
   public static func isSafe(_ path: String) -> Bool {

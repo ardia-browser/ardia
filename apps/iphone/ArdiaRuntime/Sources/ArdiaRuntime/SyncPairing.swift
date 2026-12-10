@@ -11,16 +11,18 @@ nonisolated public struct SyncPairing: Codable, Hashable, Sendable {
   public var folderBookmark: Data
   public var folderName: String
   public var folderIdentity: String
+  public var folderSubfolder: String?
   public var chainSeen: Bool
   public var ghosts: [String]
 
-  public init(deviceId: String, deviceName: String, folderBookmark: Data, folderName: String, folderIdentity: String, chainSeen: Bool = false, ghosts: [String] = []) {
+  public init(deviceId: String, deviceName: String, folderBookmark: Data, folderName: String, folderIdentity: String, folderSubfolder: String? = nil, chainSeen: Bool = false, ghosts: [String] = []) {
     version = Self.currentVersion
     self.deviceId = deviceId
     self.deviceName = deviceName
     self.folderBookmark = folderBookmark
     self.folderName = folderName
     self.folderIdentity = folderIdentity
+    self.folderSubfolder = folderSubfolder
     self.chainSeen = chainSeen
     self.ghosts = Array(ghosts.suffix(16))
   }
@@ -28,6 +30,11 @@ nonisolated public struct SyncPairing: Codable, Hashable, Sendable {
   public static func identity(of folder: URL) -> String {
     let digest = SHA256.hash(data: Data(folder.standardizedFileURL.path(percentEncoded: false).utf8))
     return digest.prefix(16).map { String(format: "%02x", $0) }.joined()
+  }
+
+  public static func resolveBookmark(_ bookmark: Data) -> URL? {
+    var stale = false
+    return try? URL(resolvingBookmarkData: bookmark, options: [.withoutUI], relativeTo: nil, bookmarkDataIsStale: &stale)
   }
 
   public static func cleanDeviceName(_ name: String) -> String {

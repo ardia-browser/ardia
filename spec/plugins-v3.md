@@ -147,7 +147,17 @@ The other declared slots are accepted but not rendered yet (#8079).
   images are checked to at most 8192×8192 / 16 MP decoded and share a 128 MiB per-plugin decoded
   raster budget.
 - Standard native widgets in `ardia/widgets`: `TextInput`, `LiquidGlass`, `VirtualList`, `Markdown`,
-  `TabViewport`, `NativeSlot`, `DockArea`, `WebView`, `Canvas`, `Favicon`, `Modal`, and `Animated`.
+  `TabViewport`, `NativeSlot`, `DockArea`, `WebView`, `Canvas`, `Favicon`, `Modal`, `Animated`,
+  `PinnedTile`, `TabRow`, and `StripTab`.
+- `PinnedTile`, `TabRow`, and `StripTab` draw a tab exactly as the sidebar's pinned grid, the
+  vertical tab list, and the horizontal tab strip do, from plain data instead of a live tab id, so
+  a plugin can show tabs that are closed, archived, saved, remote, or made up. They take the
+  `ardia/tabs` tab fields (`url`, `title`, `favicon`, `active`, `discarded`, `audible`, `muted`,
+  `unreadCount`), so a tab from `list()` or `active()` spreads straight in, plus `icon`, `selected`,
+  `hoverable`, and `width` (`TabRow` also takes `depth` and `loading`). Each render draws with the
+  window's current theme, glass, Minimalism mode, interface scale, and appearance settings, through
+  the same face code as the stock chrome. They carry no behaviour of their own: wrap one in an
+  element with `onClick`, `onHover` or drag handlers to make it act.
 - `<Animated>` interpolates `x`, `y`, `width`, `height`, `opacity`, and `radius` (`linear`,
   `ease-out`, `ease-in-out`, or `spring`) directly on GPUI's render thread at native frame rate
   around its children without per-frame JS turns.

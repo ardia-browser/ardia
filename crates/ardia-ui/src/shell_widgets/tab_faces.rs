@@ -1,0 +1,485 @@
+use ardia_shell::{NativeWidget, WidgetContext};
+use ardia_state::settings::MinimalismPinnedIcons;
+use ardia_state::unread::Unread;
+use ardia_theme::IconTheme;
+use ardia_theme::layout::sidebar;
+use gpui::{
+    AnyElement, App, IntoElement, ParentElement, SharedString, Styled, Window, div, prelude::*,
+};
+
+use crate::look::Look;
+use crate::primitives::controls::spinner;
+use crate::primitives::favicon::{Favicon, favicon_of};
+use crate::primitives::icons::{Icon, icon};
+use crate::primitives::unread::{tile_unread, unread_count};
+use crate::scale::px;
+use crate::sidebar::{pinned_grid, row_look, strip_layout, tab_row, tab_strip, tile_letters};
+use crate::window::chrome_look::{self, ChromeLook};
+
+use super::{clip, favicon_element, finite, styled};
+
+pub const MAX_FACE_URL_BYTES: usize = 8 * 1024;
+pub const MAX_FACE_TITLE_BYTES: usize = 1024;
+pub const MAX_FACE_DEPTH: f32 = 8.0;
+pub const FACE_WIDTH_RANGE: (f32, f32) = (16.0, 2048.0);
+pub(super) const SHELL_TILE_GLASS_GROUP: u64 = 0x5049_4e4e_4544;
+
+macro_rules! tab_face_props {
+    ($($extra:literal),*) => {
+        concat!(
+            "{ url?: string; title?: string; favicon?: string | null; icon?: string | null; active?: boolean; discarded?: boolean; audible?: boolean; muted?: boolean; unreadCount?: number; hoverable?: boolean; width?: number",
+            $("; ", $extra,)*
+            " }"
+        )
+    };
+}
+
+struct TabFace {
+    url: SharedString,
+    title: SharedString,
+    favicon: Favicon,
+    custom_icon: bool,
+    active: bool,
+    selected: bool,
+    discarded: bool,
+    audible: bool,
+    muted: bool,
+    loading: bool,
+    unread: Option<Unread>,
+    hoverable: bool,
+}
+
+impl TabFace {
+    fn of(props: &serde_json::Value) -> TabFace {
+        let text = |name: &str| props.get(name).and_then(serde_json::Value::as_str);
+        let flag = |name: &str| props.get(name).and_then(serde_json::Value::as_bool);
+        let url = clip(text("url").unwrap_or(""), MAX_FACE_URL_BYTES);
+        let title = clip(text("title").unwrap_or("").trim(), MAX_FACE_TITLE_BYTES);
+        let title = if title.is_empty() { url } else { title };
+        let icon = text("icon");
+        TabFace {
+            url: SharedString::from(url.to_owned()),
+            title: SharedString::from(title.to_owned()),
+            favicon: favicon_of(url, text("favicon"), icon, title),
+            custom_icon: icon.is_some_and(|icon| !icon.trim().is_empty()),
+            active: flag("active").unwrap_or(false),
+            selected: flag("selected").unwrap_or(false),
+            discarded: flag("discarded").unwrap_or(false),
+            audible: flag("audible").unwrap_or(false),
+            muted: flag("muted").unwrap_or(false),
+            loading: flag("loading").unwrap_or(false),
+            unread: props
+                .get("unreadCount")
+                .and_then(serde_json::Value::as_f64)
+                .filter(|count| count.is_finite() && *count >= 1.0)
+                .and_then(|count| ardia_state::unread::unread_count(count as u64, false)),
+            hoverable: flag("hoverable").unwrap_or(true),
+        }
+    }
+
+    fn speaker(&self) -> Option<Icon> {
+        if self.muted {
+            Some(Icon::SpeakerSlash)
+        } else if self.audible {
+            Some(Icon::Speaker)
+        } else {
+            None
+        }
+    }
+}
+
+fn face_width(cx: &WidgetContext<'_>, fallback: f32) -> f32 {
+    let (low, high) = FACE_WIDTH_RANGE;
+    finite(cx.prop_f64("width"), low, high, fallback)
+}
+
+fn window_look(window: &Window) -> Option<ChromeLook> {
+    chrome_look::of(window.window_handle().window_id())
+}
+
+fn unstyled(cx: &WidgetContext<'_>) -> AnyElement {
+    styled(div(), cx.style).into_any_element()
+}
+
+fn face_glyph(face: &TabFace, look: &Look, side: f32, cx: &WidgetContext<'_>) -> AnyElement {
+    favicon_element(&face.favicon, side, &look.p, cx.image_loader)
+}
+
+pub struct PinnedTileWidget;
+
+impl NativeWidget for PinnedTileWidget {
+    fn props_type(&self) -> &str {
+        tab_face_props!("selected?: boolean")
+    }
+
+    fn doc(&self) -> Option<&str> {
+        Some(
+            "Draws a pinned tab tile exactly as the sidebar's pinned grid does, in the window's current theme, from plain tab data. Pass a tab from `ardia/tabs` straight in. `width` is in sidebar points and defaults to the grid's minimum tile width.",
+        )
+    }
+
+    fn render(&self, cx: WidgetContext<'_>, window: &mut Window, _: &mut App) -> AnyElement {
+        let Some(kit) = window_look(window) else {
+            return unstyled(&cx);
+        };
+        let face = TabFace::of(cx.props);
+        let width = face_width(&cx, pinned_grid::MIN_TILE);
+        let look = kit.look.ink();
+        let style = pinned_grid::TileStyle {
+            quiet: kit.minimalism,
+            tokens: row_look::tokens_for(look),
+            mode: kit.settings.shown_selected_top_app(),
+        };
+        let theme = IconTheme::Default;
+        let selection = (face.active && !style.quiet)
+            .then(|| pinned_grid::selected_face(theme, look, style.mode));
+        let bare = !kit.settings.closed_top_app_tiles && face.discarded;
+        let marks = row_look::marks_for(&kit.settings, face.discarded, face.discarded, bare);
+        let glyph = if style.quiet
+            && kit.settings.minimalism_pinned_icons != MinimalismPinnedIcons::Logos
+        {
+            pinned_grid::letter_face(
+                look,
+                style.tokens,
+                tile_letters::tile_letter_of(&face.url, &face.title),
+                width,
+                face.active,
+                face.discarded,
+            )
+        } else {
+            pinned_grid::tile_glyph(
+                look,
+                width,
+                pinned_grid::TileGlyph {
+                    favicon: &face.favicon,
+                    selection,
+                    custom_icon: face.custom_icon,
+                    dimmed: marks.icon_dimmed(),
+                    tab: None,
+                },
+                face_glyph(&face, look, look.icon_points(16.), &cx),
+                None,
+            )
+        };
+        let tile = pinned_grid::tile_face(
+            cx.id.clone(),
+            width,
+            look,
+            style,
+            pinned_grid::TileState {
+                seat: None,
+                active: face.active,
+                selected: face.selected && !face.active,
+                bare,
+                hover: if face.hoverable { None } else { Some(0.0) },
+                selection,
+                theme,
+                glass_group: SHELL_TILE_GLASS_GROUP,
+                backdrop: None,
+            },
+        )
+        .debug_selector(|| "shell-pinned-tile".to_owned())
+        .child(glyph)
+        .children(tile_status(&face, look, &kit));
+        styled(tile, cx.style).into_any_element()
+    }
+}
+
+fn tile_status(face: &TabFace, look: &Look, kit: &ChromeLook) -> Option<AnyElement> {
+    let speaker = face.speaker();
+    let unread = face
+        .unread
+        .as_ref()
+        .filter(|_| kit.settings.show_top_app_badges);
+    if speaker.is_none() && unread.is_none() {
+        return None;
+    }
+    let (box_w, box_h) = row_look::TILE_STATUS_BOX;
+    let (inset_x, inset_y) = row_look::TILE_STATUS_INSET;
+    Some(
+        div()
+            .absolute()
+            .inset_0()
+            .when_some(speaker, |this, glyph| {
+                this.child(
+                    div()
+                        .absolute()
+                        .bottom(px(inset_y))
+                        .right(px(inset_x))
+                        .w(px(box_w))
+                        .h(px(box_h))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(icon(
+                            glyph,
+                            row_look::TILE_STATUS_SPEAKER,
+                            look.p.text_secondary,
+                        )),
+                )
+            })
+            .when_some(unread, |this, unread| {
+                this.child(tile_unread(unread, look.p.dark))
+            })
+            .into_any_element(),
+    )
+}
+
+pub struct TabRowWidget;
+
+impl NativeWidget for TabRowWidget {
+    fn props_type(&self) -> &str {
+        tab_face_props!("selected?: boolean", "loading?: boolean", "depth?: number")
+    }
+
+    fn doc(&self) -> Option<&str> {
+        Some(
+            "Draws a sidebar tab row exactly as the vertical tab list does, in the window's current theme, from plain tab data. Pass a tab from `ardia/tabs` straight in. `depth` indents the row like a nested group. Without `width` the row fills its container.",
+        )
+    }
+
+    fn render(&self, cx: WidgetContext<'_>, window: &mut Window, _: &mut App) -> AnyElement {
+        let Some(kit) = window_look(window) else {
+            return unstyled(&cx);
+        };
+        let face = TabFace::of(cx.props);
+        let look = kit.look.ink();
+        let quiet = kit.minimalism;
+        let depth = finite(cx.prop_f64("depth"), 0.0, MAX_FACE_DEPTH, 0.0).floor();
+        let selected = face.selected && !face.active;
+        let fill = row_look::row_fill_for(look, quiet, face.active, selected);
+        let glow = if fill.glow {
+            row_look::selected_glow_for(look, &kit.settings, quiet)
+        } else {
+            Vec::new()
+        };
+        let marks = row_look::marks_for(&kit.settings, face.discarded, face.discarded, false)
+            .lifted(face.active);
+        let ink = if face.active {
+            look.p.text_selected
+        } else {
+            look.p.text_tab
+        };
+        let title_ink = marks.title_ink(row_look::title_color_for(look, quiet, face.active));
+        let side = row_look::icon_size_for(look, quiet);
+        let row = tab_row::paint_row(
+            tab_row::row_frame(cx.id.clone(), depth * sidebar::GROUP_INDENT),
+            fill,
+            glow,
+            face.hoverable,
+            None,
+        )
+        .debug_selector(|| "shell-tab-row".to_owned())
+        .map(|row| match cx.prop_f64("width") {
+            Some(_) => row.w(px(face_width(&cx, 0.0))),
+            None => row.w_full(),
+        })
+        .child(
+            div()
+                .flex_none()
+                .relative()
+                .when(marks.icon_dimmed(), |this| {
+                    this.opacity(marks.icon_opacity())
+                })
+                .child(face_glyph(&face, look, side, &cx)),
+        )
+        .children(face.speaker().map(|glyph| {
+            let (w, h) = tab_row::STATUS_GLYPH_FRAME;
+            div()
+                .flex_none()
+                .ml(px(-tab_row::TITLE_GAP + tab_row::STATUS_GAP))
+                .w(px(look.points(w)))
+                .h(px(look.icon_points(h)))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon(glyph, look.points(12.), look.p.text_tab))
+        }))
+        .child(tab_row::row_title_label(
+            face.title.clone(),
+            title_ink,
+            look,
+            quiet,
+        ))
+        .when(face.loading || face.unread.is_some(), |row| {
+            row.child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .when(face.loading, |this| {
+                        this.child(
+                            div()
+                                .flex_none()
+                                .mr(px(row_look::SPACE_XXS))
+                                .child(spinner(sidebar::SPINNER_SIZE, look.p.text_secondary)),
+                        )
+                    })
+                    .when_some(face.unread.as_ref(), |this, unread| {
+                        this.child(
+                            div()
+                                .flex_none()
+                                .ml(px(crate::primitives::unread::UNREAD_INLINE_GAP))
+                                .child(unread_count(unread, Some(ink), look.p.dark)),
+                        )
+                    }),
+            )
+        });
+        styled(row, cx.style).into_any_element()
+    }
+}
+
+pub struct StripTabWidget;
+
+impl NativeWidget for StripTabWidget {
+    fn props_type(&self) -> &str {
+        tab_face_props!()
+    }
+
+    fn doc(&self) -> Option<&str> {
+        Some(
+            "Draws a horizontal tab strip chip exactly as the top tab bar does, in the window's current theme, from plain tab data. Pass a tab from `ardia/tabs` straight in. `width` is in strip points and defaults to the widest chip; narrow inactive chips show only the favicon.",
+        )
+    }
+
+    fn render(&self, cx: WidgetContext<'_>, window: &mut Window, _: &mut App) -> AnyElement {
+        let Some(kit) = window_look(window) else {
+            return unstyled(&cx);
+        };
+        let face = TabFace::of(cx.props);
+        let width = face_width(&cx, strip_layout::MAX_CHIP);
+        let look = if face.active {
+            kit.look.surface()
+        } else {
+            kit.look.ink()
+        };
+        let p = &look.p;
+        let compact = tab_strip::chip_compact(face.active, width);
+        let marks = row_look::marks_for(&kit.settings, face.discarded, face.discarded, false)
+            .lifted(face.active);
+        let ink = marks.title_ink(if face.active {
+            p.tab_selected_text
+        } else {
+            p.text_tab
+        });
+        let chip = tab_strip::chip_row(
+            p,
+            SharedString::from(format!("{:?}-chip", cx.id)),
+            !face.active && face.hoverable,
+            compact.then(|| (width - strip_layout::FAVICON) / 2.0),
+        )
+        .child(
+            div()
+                .flex_none()
+                .relative()
+                .when(marks.icon_dimmed(), |this| {
+                    this.opacity(marks.icon_opacity())
+                })
+                .child(face_glyph(&face, look, strip_layout::FAVICON, &cx)),
+        )
+        .when_some(face.speaker().filter(|_| !compact), |this, glyph| {
+            this.child(
+                div()
+                    .flex_none()
+                    .ml(px(strip_layout::CHIP_LABEL_GAP))
+                    .size(px(strip_layout::FAVICON))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(icon(glyph, 11., p.text_tab)),
+            )
+        })
+        .when(!compact, |this| {
+            this.child(tab_strip::chip_title(face.title.clone(), ink, width))
+        });
+        let shell = tab_strip::chip_shell(cx.id.clone(), width)
+            .debug_selector(|| "shell-strip-tab".to_owned())
+            .when(face.active, |this| {
+                this.child(tab_strip::selected_chip_shape(p, width, None, None))
+            })
+            .child(chip);
+        styled(shell, cx.style).into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_plugin_tab_spreads_straight_into_a_face() {
+        let face = TabFace::of(&json!({
+            "id": "t1",
+            "windowId": "w1",
+            "url": "https://example.com/inbox",
+            "title": "Inbox",
+            "favicon": null,
+            "active": true,
+            "audible": true,
+            "muted": false,
+            "discarded": false,
+            "unreadCount": 4,
+            "lastActiveAt": 1
+        }));
+        assert_eq!(face.title.as_ref(), "Inbox");
+        assert!(face.active);
+        assert!(!face.selected);
+        assert!(face.hoverable);
+        assert_eq!(face.unread, Some(Unread::Count("4".to_owned())));
+        assert!(matches!(face.speaker(), Some(Icon::Speaker)));
+    }
+
+    #[test]
+    fn faces_read_the_same_state_the_sidebar_shows() {
+        let muted = TabFace::of(&json!({ "audible": false, "muted": true }));
+        assert!(
+            matches!(muted.speaker(), Some(Icon::SpeakerSlash)),
+            "a muted tab shows the slashed speaker even when silent"
+        );
+        assert!(TabFace::of(&json!({})).speaker().is_none());
+        assert_eq!(
+            TabFace::of(&json!({ "unreadCount": 250 })).unread,
+            Some(Unread::Count("99+".to_owned()))
+        );
+        for none in [json!(0), json!(0.5), json!(-3), json!("7")] {
+            assert_eq!(TabFace::of(&json!({ "unreadCount": none })).unread, None);
+        }
+        assert!(!TabFace::of(&json!({ "hoverable": false })).hoverable);
+    }
+
+    #[test]
+    fn an_untitled_face_names_itself_by_its_url_and_long_text_is_clipped() {
+        let untitled = TabFace::of(&json!({ "url": "https://example.com/a", "title": "  " }));
+        assert_eq!(untitled.title.as_ref(), "https://example.com/a");
+        let long = "é".repeat(MAX_FACE_TITLE_BYTES);
+        let clipped = TabFace::of(&json!({ "title": long }));
+        assert!(clipped.title.len() <= MAX_FACE_TITLE_BYTES);
+        assert!(clipped.title.chars().all(|c| c == 'é'));
+        let huge = format!("https://example.com/{}", "a".repeat(MAX_FACE_URL_BYTES));
+        assert!(TabFace::of(&json!({ "url": huge })).url.len() <= MAX_FACE_URL_BYTES);
+    }
+
+    #[test]
+    fn every_face_declares_the_shared_tab_props() {
+        let faces: [&dyn NativeWidget; 3] = [&PinnedTileWidget, &TabRowWidget, &StripTabWidget];
+        for face in faces {
+            let props = face.props_type();
+            for field in [
+                "url?: string",
+                "title?: string",
+                "favicon?: string | null",
+                "active?: boolean",
+                "unreadCount?: number",
+                "width?: number",
+            ] {
+                assert!(props.contains(field), "{props} declares {field}");
+            }
+            assert!(props.starts_with("{ ") && props.ends_with(" }"), "{props}");
+            assert!(face.events().is_empty());
+            assert!(!face.accepts_children());
+        }
+        assert!(TabRowWidget.props_type().contains("depth?: number"));
+    }
+}

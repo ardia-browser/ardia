@@ -22,6 +22,8 @@ use crate::primitives::text_input::{InputEvent, InputStyle, TextInput};
 use crate::primitives::virtual_list::{self, VirtualItem};
 use crate::window::viewports::tab_viewport;
 
+mod tab_faces;
+
 pub const MAX_MARKDOWN_BYTES: usize = 256 * 1024;
 pub const MAX_LIST_ITEMS: usize = 100_000;
 pub const MAX_INPUT_BYTES: usize = 64 * 1024;
@@ -1186,29 +1188,7 @@ impl NativeWidget for FaviconWidget {
         let side = finite(cx.prop_f64("size"), 8.0, 128.0, 16.0);
         let palette = crate::alert::default_palette(window.appearance());
         let resolved = crate::primitives::favicon::favicon_of(url, favicon, icon, title);
-        let rendered = match (&resolved, cx.image_loader) {
-            (crate::primitives::favicon::Favicon::Remote { url: icon_url, .. }, Some(loader)) => {
-                match loader(ardia_shell::ImageKind::Uri(gpui::SharedUri::from(
-                    icon_url.clone(),
-                ))) {
-                    Some(source) => {
-                        let fallback = resolved.clone();
-                        gpui::img(source)
-                            .size(px(side))
-                            .rounded(px((side * 0.2).clamp(2.0, 4.0)))
-                            .object_fit(gpui::ObjectFit::Contain)
-                            .with_fallback(move || {
-                                crate::primitives::favicon::render_favicon(
-                                    &fallback, side, &palette,
-                                )
-                            })
-                            .into_any_element()
-                    }
-                    None => crate::primitives::favicon::render_favicon(&resolved, side, &palette),
-                }
-            }
-            _ => crate::primitives::favicon::render_favicon(&resolved, side, &palette),
-        };
+        let rendered = favicon_element(&resolved, side, &palette, cx.image_loader);
         styled(
             div()
                 .debug_selector(|| "shell-favicon".to_owned())
@@ -1219,6 +1199,35 @@ impl NativeWidget for FaviconWidget {
             cx.style,
         )
         .into_any_element()
+    }
+}
+
+fn favicon_element(
+    resolved: &crate::primitives::favicon::Favicon,
+    side: f32,
+    palette: &crate::look::Palette,
+    loader: Option<&ardia_shell::ImageLoader>,
+) -> AnyElement {
+    let remote = match (resolved, loader) {
+        (crate::primitives::favicon::Favicon::Remote { url, .. }, Some(loader)) => loader(
+            ardia_shell::ImageKind::Uri(gpui::SharedUri::from(url.clone())),
+        ),
+        _ => None,
+    };
+    match remote {
+        Some(source) => {
+            let fallback = resolved.clone();
+            let palette = *palette;
+            gpui::img(source)
+                .size(px(side))
+                .rounded(px((side * 0.2).clamp(2.0, 4.0)))
+                .object_fit(gpui::ObjectFit::Contain)
+                .with_fallback(move || {
+                    crate::primitives::favicon::render_favicon(&fallback, side, &palette)
+                })
+                .into_any_element()
+        }
+        None => crate::primitives::favicon::render_favicon(resolved, side, palette),
     }
 }
 
@@ -1694,6 +1703,9 @@ fn register_widgets(
     registry.register("Favicon", Arc::new(FaviconWidget))?;
     registry.register("Modal", Arc::new(ModalWidget))?;
     registry.register("Animated", Arc::new(AnimatedWidget))?;
+    registry.register("PinnedTile", Arc::new(tab_faces::PinnedTileWidget))?;
+    registry.register("TabRow", Arc::new(tab_faces::TabRowWidget))?;
+    registry.register("StripTab", Arc::new(tab_faces::StripTabWidget))?;
     for slot in SlotId::ALL {
         registry.register_slot(slot.as_str(), Arc::new(SlotContent(*slot)))?;
     }

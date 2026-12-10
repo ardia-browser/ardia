@@ -29,7 +29,7 @@ public struct SettingsRoot: View {
     case .passwordsPicker:
       NavigationStack {
         ContentUnavailableView(String(localized: "No Passwords for This Site"), systemImage: "key", description: Text(SettingsCopy.passwordsReady(services.passwords)))
-          .toolbar { doneButton }
+          .toolbar { closeButton }
           .navigationTitle(String(localized: "Passwords"))
           .navigationBarTitleDisplayMode(.inline)
       }
@@ -43,7 +43,7 @@ public struct SettingsRoot: View {
             SettingsHome(services: services)
           }
         }
-        .toolbar { doneButton }
+        .toolbar { closeButton }
         .navigationDestination(for: SettingsPage.self) { page in
           SettingsPageView(page: page, services: services, path: $path)
         }
@@ -52,9 +52,9 @@ public struct SettingsRoot: View {
     }
   }
 
-  private var doneButton: some ToolbarContent {
-    ToolbarItem(placement: .confirmationAction) {
-      Button(String(localized: "Done")) { model.send(.dismissSheet) }
+  private var closeButton: some ToolbarContent {
+    ToolbarItem(placement: .topBarTrailing) {
+      Button(role: .close) { model.send(.dismissSheet) }
     }
   }
 }

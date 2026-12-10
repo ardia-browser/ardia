@@ -84,6 +84,7 @@ pub fn forget_window(window: &WindowId, cx: &mut App) {
     crate::media::sidebar_player::forget_window(key);
     crate::media::share::forget_window(key);
     crate::media::mini_player::forget_window(key);
+    crate::media::volume::forget_window(key);
     crate::bookmarks_bar::forget_window(window, cx);
     crate::chrome_slots::forget_window_views(key);
     if cx.has_global::<crate::omnibox::key_loss::BarKeyLoss>() {
@@ -142,6 +143,7 @@ pub(crate) fn kept_for(window: &WindowId, cx: &App) -> Vec<(&'static str, usize)
         crate::media::sidebar_player::kept_for(key),
         crate::media::share::kept_for(key),
         crate::media::mini_player::kept_for(key),
+        crate::media::volume::kept_for(key),
         crate::bookmarks_bar::kept_for(window, cx),
         crate::chrome_slots::kept_window_views(key),
     ]

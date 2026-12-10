@@ -240,16 +240,9 @@ fn escape_keeps_a_new_tab_whose_navigation_reached_the_store_first(cx: &mut Test
 }
 
 #[gpui::test]
-fn escape_back_to_a_kept_running_top_app_opens_no_replacement_tab(cx: &mut TestAppContext) {
+fn escape_back_to_a_top_app_opens_no_replacement_tab(cx: &mut TestAppContext) {
     for layout in LAYOUTS {
         let browser = open_in(cx, layout);
-        browser.act(
-            cx,
-            Action::UpdateSettings {
-                patch: SettingsPatch::new().set("keepTopAppsRunning", true),
-                from_sync: false,
-            },
-        );
         let top_app = browser.active();
         browser.act(
             cx,

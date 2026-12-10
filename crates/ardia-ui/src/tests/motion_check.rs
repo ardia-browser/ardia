@@ -734,27 +734,17 @@ fn spans_minus(base: (f32, f32), cut: &[(f32, f32)]) -> Vec<(f32, f32)> {
     left
 }
 
-fn bare_spans(frame: &Frame, row: &Painted, fresh: &HashSet<String>) -> Vec<(f32, f32)> {
+fn bare_spans(frame: &Frame, row: &Painted) -> Vec<(f32, f32)> {
     let Some(inside) = frame.view_span(row) else {
         return Vec::new();
     };
     if row.stand_in || h_of(row.clip) < 1.0 || inside.1 - inside.0 <= SLOP {
         return Vec::new();
     }
-    let hidden = spans_minus(inside, &[vertical(row.clip)]);
-    let covers: Vec<_> = frame
-        .rows
-        .iter()
-        .filter(|r| fresh.contains(r.key.as_ref()) && r.key != row.key)
-        .map(|r| vertical(r.bounds))
-        .collect();
-    hidden
-        .into_iter()
-        .flat_map(|s| spans_minus(s, &covers))
-        .collect()
+    spans_minus(inside, &[vertical(row.clip)])
 }
 
-fn present(frame: &Frame, key: &str, fresh: &HashSet<String>) -> bool {
+fn present(frame: &Frame, key: &str) -> bool {
     let Some(row) = frame.row(key).filter(|r| !r.stand_in) else {
         return false;
     };
@@ -762,10 +752,7 @@ fn present(frame: &Frame, key: &str, fresh: &HashSet<String>) -> bool {
     if full <= 0.0 || h_of(row.clip) < 1.0 {
         return false;
     }
-    let bare: f32 = bare_spans(frame, row, fresh)
-        .iter()
-        .map(|(a, b)| b - a)
-        .sum();
+    let bare: f32 = bare_spans(frame, row).iter().map(|(a, b)| b - a).sum();
     frame
         .view_span(row)
         .is_some_and(|(a, b)| b - a > full * 0.5)
@@ -785,7 +772,7 @@ fn curtain(film: &Film, n: usize, row: &Painted, span: (f32, f32)) -> bool {
             .and_then(|f| f.row(&row.key))
             .is_some_and(|r| (pxf(r.clip.bottom()) - here).abs() > SLOP)
     };
-    moved(n.checked_sub(1)) || moved(Some(n + 1))
+    moved(n.checked_sub(1)) || moved(Some(n + 1)) || moved(Some(n + 2))
 }
 
 pub fn no_placeholders(film: &Film) -> Vec<Violation> {
@@ -794,7 +781,7 @@ pub fn no_placeholders(film: &Film) -> Vec<Violation> {
         let n = frame.n;
         for row in &frame.rows {
             let (k, t) = (&row.key, &row.text);
-            let hidden: f32 = bare_spans(frame, row, &film.fresh)
+            let hidden: f32 = bare_spans(frame, row)
                 .into_iter()
                 .filter(|s| !curtain(film, ix, row, *s))
                 .map(|(a, b)| b - a)
@@ -815,7 +802,7 @@ pub fn no_placeholders(film: &Film) -> Vec<Violation> {
 pub fn no_flicker(film: &Film) -> Vec<Violation> {
     let mut c = Check::new(film, "no flicker");
     for key in film.uniq(|f| f.rows.iter().map(|r| r.key.to_string())) {
-        let seen = film.map(|f| present(f, &key, &film.fresh));
+        let seen = film.map(|f| present(f, &key));
         for (n, w) in seen.windows(3).enumerate() {
             if w[0] && !w[1] && w[2] {
                 let msg = format!("row {key:?} flickers out for one frame");
@@ -1863,7 +1850,7 @@ fn the_checker_catches_a_row_clipped_to_a_sliver() {
 }
 
 #[test]
-fn a_row_hidden_only_under_the_new_row_is_fine() {
+fn the_checker_catches_a_row_hidden_under_a_new_row_that_is_still_fading_in() {
     let v = rect(0., 0., 200., 400.);
     let r = |k, y, c| synth_row(k, rect(0., y, 200., 30.), c);
     let rows = vec![
@@ -1878,7 +1865,93 @@ fn a_row_hidden_only_under_the_new_row_is_fine() {
         &["new"],
     );
     let found = no_placeholders(&film);
-    assert!(found.is_empty(), "{found:?}");
+    assert!(found.iter().any(|v| v.what.contains("\"b\"")), "{found:?}");
+}
+
+fn rows_cut_short(film: &Film) -> Vec<String> {
+    let Some(before) = film.frames.first() else {
+        return vec![format!("[{}] no frames", film.name)];
+    };
+    let mut found = Vec::new();
+    for row in before.rows.iter().filter(|r| !r.stand_in) {
+        let full = h_of(row.bounds);
+        if before
+            .view_span(row)
+            .is_none_or(|(a, b)| b - a < full - SLOP)
+        {
+            continue;
+        }
+        for frame in &film.frames[1..] {
+            let Some(now) = frame.row(&row.key).filter(|r| !r.stand_in) else {
+                found.push(format!(
+                    "frame {}: row {:?} is not painted",
+                    frame.n, row.key
+                ));
+                continue;
+            };
+            let in_view = frame.view_span(now).map_or(0.0, |(a, b)| (b - a).max(0.0));
+            let shown = h_of(now.bounds.intersect(&now.clip));
+            if shown < in_view - SLOP {
+                let k = &row.key;
+                found.push(format!(
+                    "frame {}: row {k:?} shows {shown:.1} of {in_view:.1}pt",
+                    frame.n
+                ));
+            }
+        }
+    }
+    found
+}
+
+#[gpui::test]
+fn rows_below_a_new_tab_stay_whole_on_every_frame_while_it_opens(cx: &mut TestAppContext) {
+    for name in [
+        "new tab with cmd-t",
+        "new tab from the + row",
+        "new tab next to the current one with cmd-t",
+        "new tab at the top from the + row",
+    ] {
+        let film = film_of(cx, name);
+        let found = rows_cut_short(&film);
+        assert!(found.is_empty(), "[{name}]\n{}", found.join("\n"));
+    }
+}
+
+#[gpui::test]
+fn the_new_tab_row_stays_painted_and_slides_down_on_every_frame(cx: &mut TestAppContext) {
+    let key = crate::sidebar::tab_row::NEW_TAB_ROW_KEY;
+    let pitch = f32::from(crate::scale::px(ardia_theme::layout::sidebar::row_pitch()));
+    for name in ["new tab with cmd-t", "new tab from the + row"] {
+        let film = film_of(cx, name);
+        let frames = film.frames.len() - 1;
+        let slide = list_motion::SLIDE_MS as f32 / (FRAME.as_secs_f32() * 1000.0);
+        assert!(
+            frames as f32 >= slide,
+            "[{name}] {frames} frames cover the slide"
+        );
+        let mut tops = Vec::new();
+        for frame in &film.frames {
+            let row = frame
+                .row(key)
+                .unwrap_or_else(|| panic!("[{name}] frame {}: + New Tab not painted", frame.n));
+            let (full, shown) = (h_of(row.bounds), h_of(row.bounds.intersect(&row.clip)));
+            assert!(
+                shown >= full - SLOP,
+                "[{name}] frame {}: + New Tab shows {shown:.1} of {full:.1}pt",
+                frame.n
+            );
+            tops.push(pxf(row.bounds.top()));
+        }
+        assert!(
+            tops.windows(2).all(|w| w[1] >= w[0] - SLOP),
+            "[{name}] + New Tab moves only down: {tops:?}"
+        );
+        let (first, last) = (tops[0], tops[tops.len() - 1]);
+        assert!(
+            (last - first - pitch).abs() <= SLOP,
+            "[{name}] + New Tab ends one row lower: {tops:?}"
+        );
+    }
 }
 
 #[test]

@@ -34,6 +34,7 @@ pub(crate) fn strip_verbatim_path(path: PathBuf) -> PathBuf {
 
 pub const START_SLACK_SECS: u64 = 1;
 
+#[derive(Debug)]
 pub struct FileLock(File);
 
 pub enum TryLock {
@@ -54,6 +55,13 @@ impl FileLock {
             Err(TryLockError::WouldBlock) => TryLock::Busy(file),
             Err(TryLockError::Error(_)) => TryLock::Failed(file),
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+impl std::os::fd::AsFd for FileLock {
+    fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
+        self.0.as_fd()
     }
 }
 

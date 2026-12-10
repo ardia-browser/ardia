@@ -56,6 +56,8 @@ pub const EVENTS: &[&str] = &[
     "permission.prompted",
     "password.prompted",
     "menu.opened",
+    "challenge.shown",
+    "challenge.cleared",
 ];
 
 const NAMED_ONLY: &[&str] = &[
@@ -67,6 +69,8 @@ const NAMED_ONLY: &[&str] = &[
     "system.wake",
     "user.idle",
     "user.active",
+    "challenge.shown",
+    "challenge.cleared",
 ];
 
 const MIN_IDLE_SECONDS: i64 = 60;
@@ -534,6 +538,22 @@ fn broadcast(book: &mut Book, events: Vec<(&'static str, Value)>) {
             deliver_to(book, *connection, name, data, time);
         }
     }
+}
+
+pub fn note_challenge(tab: &TabId, name: &'static str, extra: Value) {
+    with_book(|book| {
+        if !wants(book, name) {
+            return;
+        }
+        let Some(state) = book.prev.clone() else {
+            return;
+        };
+        if !eligible_tab(&state, tab.as_str()) {
+            return;
+        }
+        let data = merged(tab_data(&state, tab.as_str()), extra);
+        broadcast(book, vec![(name, data)]);
+    });
 }
 
 pub fn emit(name: &'static str, data: Value) {
@@ -1779,6 +1799,7 @@ impl AppCoordinator {
         if with_book(|book| !book.idle.is_empty()) {
             start_idle_thread(self);
         }
+        crate::control_ops::challenge::watch(self);
         if SYSTEM_SIGNALS.iter().any(|name| sub.events.contains(name)) {
             crate::control_signals::start();
         }
@@ -1943,6 +1964,9 @@ impl AppCoordinator {
                 }
             }
             EngineEvent::DocumentCommitted { tab } => {
+                if let Some(state_tab) = self.state_tab(*tab) {
+                    crate::control_ops::challenge::navigated(&state_tab);
+                }
                 if !wanted("tab.navigated") && !wanted("page.error") {
                     return;
                 }

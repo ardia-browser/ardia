@@ -1,4 +1,4 @@
-use ardia_state::{BrowserState, TabId};
+use ardia_state::{Action, BrowserState, TabId};
 use gpui::{TestAppContext, point, px};
 
 use super::support::Browser;
@@ -8,6 +8,25 @@ use crate::msg::{MenuTarget, Msg};
 use crate::popovers::context_menu::{MenuEntry, MenuItem, key_equivalent, native_menu};
 use crate::popovers::menu_items::tab_or_selection;
 use crate::sidebar::overflow_menu::overflow_menu;
+
+fn remove_default_containers(browser: &Browser, cx: &mut TestAppContext) {
+    let profile = browser.state().profile_order[0].clone();
+    let containers = browser
+        .state()
+        .profile(profile.as_str())
+        .expect("profile")
+        .containers
+        .clone();
+    for container in containers {
+        browser.act(
+            cx,
+            Action::DeleteContainer {
+                profile: profile.clone(),
+                container: container.id,
+            },
+        );
+    }
+}
 
 fn window_of(browser: &Browser, state: &BrowserState) -> ardia_state::windows::BrowserWindow {
     state
@@ -129,6 +148,7 @@ fn the_tab_menu_carries_the_old_symbols_and_shortcuts(cx: &mut TestAppContext) {
         "Duplicate [plus.square.on.square]",
         "Move to [arrow.up.forward.square]",
         "Customize [slider.horizontal.3]",
+        "Sleep Other Tabs [moon.zzz]",
         "Close Tab [xmark]",
         "Close Tabs [xmark.square]",
     ] {
@@ -290,6 +310,7 @@ fn render(items: &[NativeMenuItem], depth: usize, out: &mut Vec<String>) {
 #[cfg(target_os = "macos")]
 fn the_shown_tabs_native_menu_matches_the_old_reference_dump(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
+    remove_default_containers(&browser, cx);
     browser.new_tab(cx, "https://b.com/");
     let shown = browser.new_tab(cx, "https://c.com/");
     let state = browser.state();
@@ -339,6 +360,7 @@ fn the_shown_tabs_native_menu_matches_the_old_reference_dump(cx: &mut TestAppCon
     }
     expected.extend(
         [
+            "Sleep Other Tabs [moon.zzz] (off)",
             "---",
             "Close Tab [xmark] ⌘W",
             "Close Tabs [xmark.square] ›",
@@ -513,6 +535,7 @@ fn clear_recently_closed_is_offered_and_empties_the_list(cx: &mut TestAppContext
 fn a_top_apps_tile_matches_the_old_reference_dump(cx: &mut TestAppContext) {
     use ardia_state::model::TabPin;
     let browser = Browser::open(cx);
+    remove_default_containers(&browser, cx);
     let a = browser.new_tab(cx, "https://a.com/");
     browser.new_tab(cx, "https://b.com/");
     browser.act(

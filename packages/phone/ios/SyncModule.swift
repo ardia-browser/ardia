@@ -158,12 +158,12 @@ public final class SyncModule: Module {
     }
 
     AsyncFunction("inbox") { () -> [[String: Any]] in
-      MainActor.assumeIsolated { SyncPayloads.inbox(PhoneSyncHost.shared.inbox.entries()) }
-    }.runOnQueue(.main)
+      SyncPayloads.inbox(PhoneSyncHost.inboxStore.entries())
+    }
 
     AsyncFunction("inboxApplied") { (ids: [Double]) in
-      try MainActor.assumeIsolated { try PhoneSyncHost.shared.inbox.applied(Set(ids.map { Int64($0) })) }
-    }.runOnQueue(.main)
+      try PhoneSyncHost.inboxStore.applied(Set(ids.compactMap { Int64(exactly: $0) }))
+    }
   }
 
   @MainActor

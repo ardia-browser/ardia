@@ -204,14 +204,16 @@ function loadBarGlass(runtime: HookRuntime, options: { nativeGroup: boolean }, G
   const mocks: Record<string, unknown> = {
     react: runtime.react,
     "react-native": {},
-    "../../state/settings/store": { usePreferences: (selector: (p: { interfaceStyle: string; glassClarity: number; barMatchesPage: boolean; tintsNewTabButton: boolean }) => unknown) => selector({ interfaceStyle: "glass", glassClarity: 0.5, barMatchesPage: false, tintsNewTabButton: false }) },
+    "../../state/settings/store": { usePreferences: (selector: (p: { interfaceStyle: string; glassClarity: number; barMatchesPage: boolean; barTint: string }) => unknown) => selector({ interfaceStyle: "glass", glassClarity: 0.5, barMatchesPage: false, barTint: "none" }) },
     "../../platform/systemGlass": { GlassGroup, glassGroupIsNative: () => options.nativeGroup, SystemGlass: Symbol("SystemGlass"), systemGlassIsNative: () => options.nativeGroup },
     "./barGlassRules": {
       barGlassDarkOverride: () => false,
       barGlassTint: () => undefined,
       barUsesSystemGlass: (native: boolean) => native,
       inkOnGlass: () => false,
-      plusTint: () => ({ glass: null, glyph: null }),
+    },
+    "./barTint": {
+      useBarTint: () => ({ glass: null }),
     },
     "../ui": {
       ChromeSurface: Symbol("ChromeSurface"),
@@ -330,6 +332,7 @@ test("DeckBottomBar registers screen hit bounds accurately in native BarGlassGro
       "../ui/FabricCatchUp": { FabricCatchUp: Stub("FabricCatchUp") },
       "../browsing/ChromeGlass": { ChromeGlass: Stub("ChromeGlass") },
       "../browsing/BarGlass": barGlassMod,
+      "../browsing/barTint": { TintedBar: ({ children }: { children: unknown }) => children },
       "./deckLook": { deckLook: { fieldCorner: 24, clearTrail: 8 } },
       "../search/useKeyboardHeight": { useKeyboardTopFromBottom: () => 0 },
       "./ChromeButtons": { FadingGlyphs: Stub("FadingGlyphs"), GlassCircleButton: Stub("GlassCircleButton"), PlusMenuButton: Stub("PlusMenuButton") },
@@ -475,6 +478,7 @@ test("DeckHeader registers screen hit bounds accurately in native BarGlassGroup 
       "../../state/appUpdate/store": { useUpdateDot: () => false },
       "../browsing/ChromeGlass": { ChromeGlass: Stub("ChromeGlass") },
       "../browsing/BarGlass": barGlassMod,
+      "../browsing/barTint": { TintedBar: ({ children }: { children: unknown }) => children },
     };
     new Function("require", "module", "exports", "React", code)((s: string) => (s in mocks ? mocks[s] : baseRequire(s)), mod, mod.exports, runtime.react);
     const DeckHeader = mod.exports.DeckHeader as (props: Record<string, unknown>) => RenderedNode;

@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { compositeOver, inkContrastOverGray, PLATE_INK, READABLE_GLYPH, READABLE_TEXT } from "../../lib/readableInk.ts";
-import { barGlassDarkOverride, barGlassTint, barUsesSystemGlass, INCOGNITO_GLASS_TINT, inkOnGlass } from "./barGlassRules.ts";
+import { barGlassDarkOverride, barGlassTint, barTintFor, barUsesSystemGlass, INCOGNITO_GLASS_TINT, inkOnGlass, UNTINTED } from "./barGlassRules.ts";
 import { CARRIED_FADE_MS, carriedFadeMs, carriedFadesTogether, carriedTravel, chromeUsesSystemGlass, systemGlassRadius } from "./chromeGlassRules.ts";
 import { nativePlateShown, plateLatchAfter, plateLatchAfterFade } from "../ui/fadePlate.ts";
 
@@ -103,8 +103,8 @@ test("ChromeGlass enforces Incognito WCAG contrast, locks light/dark appearance,
   const baseRequire = createRequire(chromeGlassPath);
 
   const loadChromeGlass = (
-    prefs: { interfaceStyle: "glass" | "classic"; glassClarity: number; barMatchesPage: boolean },
-    options: { native: boolean; design?: "redesigned" | "material" | "original"; themeDark: boolean; reducedMotion?: boolean; profileTint?: string; deferTiming?: boolean },
+    prefs: { interfaceStyle: "glass" | "classic"; glassClarity: number; barMatchesPage: boolean; barTint?: "bar" | "plus" | "none" },
+    options: { native: boolean; design?: "redesigned" | "material" | "original"; themeDark: boolean; reducedMotion?: boolean; profileTint?: string; deferTiming?: boolean; tintScope?: "bar" | "untinted" | null },
   ) => {
     const SystemGlass = Symbol("SystemGlass");
     const ChromeSurface = Symbol("ChromeSurface");
@@ -180,6 +180,13 @@ test("ChromeGlass enforces Incognito WCAG contrast, locks light/dark appearance,
       "../../state/settings/store": { usePreferences: (selector: (p: typeof prefs) => unknown) => selector(prefs) },
       "../../platform/systemGlass": { SystemGlass, systemGlassIsNative: () => options.native },
       "./barGlassRules": { barGlassDarkOverride, barGlassTint, inkOnGlass },
+      "./barTint": {
+        useBarTintScope: () => options.tintScope ?? null,
+        useBarTint: (part: "plus" | "side", incognito: boolean) =>
+          incognito || options.tintScope === "untinted"
+            ? UNTINTED
+            : barTintFor(prefs.barTint ?? "none", part, !options.profileTint, options.profileTint ?? "#000000", options.themeDark),
+      },
       "./chromeGlassRules": { carriedFadeMs, carriedFadesTogether, carriedTravel, chromeUsesSystemGlass, systemGlassRadius },
       "../ui": {
         ChromeSurface,
@@ -254,6 +261,17 @@ test("ChromeGlass enforces Incognito WCAG contrast, locks light/dark appearance,
   assert.equal(findNodes(incognitoNullInSpace, (el) => el.type === tintedSpace.SystemGlass)[0]!.props.tint, INCOGNITO_GLASS_TINT, "Incognito overrides explicit null tint");
   const neutralOmittedTree = nativeLightSystem.ChromeGlass({ testID: "duoAddress", shape: "capsule", cornerRadius: 20, dark: false });
   assert.equal(findNodes(neutralOmittedTree, (el) => el.type === nativeLightSystem.SystemGlass)[0]!.props.tint, undefined, "neutral Space stays untinted when tint is omitted");
+
+  const deckNone = loadChromeGlass({ interfaceStyle: "glass", glassClarity: 0.5, barMatchesPage: true, barTint: "none" }, { native: true, themeDark: false, profileTint: "#B059EE", tintScope: "bar" });
+  assert.equal(findNodes(deckNone.ChromeGlass({ testID: "deckSearchTabs", shape: "capsule", cornerRadius: 20, dark: false }), (el) => el.type === deckNone.SystemGlass)[0]!.props.tint, undefined, "DeckBottomBar inside TintedBar stays untinted when Bar Tint is None");
+  const deckPlusOnly = loadChromeGlass({ interfaceStyle: "glass", glassClarity: 0.5, barMatchesPage: true, barTint: "plus" }, { native: true, themeDark: false, profileTint: "#B059EE", tintScope: "bar" });
+  assert.equal(findNodes(deckPlusOnly.ChromeGlass({ testID: "deckSearchTabs", shape: "capsule", cornerRadius: 20, dark: false }), (el) => el.type === deckPlusOnly.SystemGlass)[0]!.props.tint, undefined, "DeckBottomBar side controls stay untinted when Bar Tint is New Tab Button");
+  const deckWholeBar = loadChromeGlass({ interfaceStyle: "glass", glassClarity: 0.5, barMatchesPage: true, barTint: "bar" }, { native: true, themeDark: false, profileTint: "#B059EE", tintScope: "bar" });
+  assert.equal(findNodes(deckWholeBar.ChromeGlass({ testID: "deckSearchTabs", shape: "capsule", cornerRadius: 20, dark: false }), (el) => el.type === deckWholeBar.SystemGlass)[0]!.props.tint, barTintFor("bar", "side", false, "#B059EE", false).glass, "DeckBottomBar side controls take Space tint when Bar Tint is Whole Bar");
+  const deckDrawnNone = loadChromeGlass({ interfaceStyle: "glass", glassClarity: 0.2, barMatchesPage: true, barTint: "none" }, { native: true, themeDark: false, profileTint: "#B059EE", tintScope: "bar" });
+  assert.equal(findNodes(deckDrawnNone.ChromeGlass({ testID: "deckSearchTabs", shape: "capsule", cornerRadius: 20, dark: false }), (el) => el.type === deckDrawnNone.ChromeSurface)[0]!.props.glassTint, null, "drawn DeckBottomBar stays untinted when Bar Tint is None");
+  const startUntinted = loadChromeGlass({ interfaceStyle: "glass", glassClarity: 0.5, barMatchesPage: true, barTint: "bar" }, { native: true, themeDark: false, profileTint: "#B059EE", tintScope: "untinted" });
+  assert.equal(findNodes(startUntinted.ChromeGlass({ testID: "startCircle", shape: "circle", cornerRadius: 20, dark: false }), (el) => el.type === startUntinted.SystemGlass)[0]!.props.tint, undefined, "UntintedBar keeps ChromeGlass untinted even under Whole Bar");
 
   const readerDarkOnLightSystem = nativeLightSystem.ChromeGlass({ testID: "readerDone", shape: "capsule", cornerRadius: 20, dark: true });
   const readerGlass = findNodes(readerDarkOnLightSystem, (el) => el.type === nativeLightSystem.SystemGlass)[0]!;
@@ -716,7 +734,8 @@ test("high-frequency deck, start, Reader, mini player and Duo chrome controls di
     "../ui/PressInPlace": { PressedGlyph },
     "../browsing/ChromeGlass": { ChromeGlass },
     "../browsing/PlusSurface": { PlusSurface },
-    "../browsing/BarGlass": { usePlusTint: () => ({ glass: null, glyph: null }) },
+    "../browsing/BarGlass": { usePlusTint: () => ({ glass: null }) },
+    "../browsing/barTint": { usePlusMenuSpace: () => null },
   });
   const glassCircleTree = expandTree((chromeButtons.GlassCircleButton as (p: Record<string, unknown>) => RenderedNode)({ icon: "ellipsis", label: "More", testID: "deckMore", dark: false, onPress: () => undefined }));
   const glassCirclePress = findNodes(glassCircleTree, (el) => el.type === PressInPlace)[0]!;
@@ -762,6 +781,7 @@ test("high-frequency deck, start, Reader, mini player and Duo chrome controls di
     "../ui/FabricCatchUp": { FabricCatchUp: Stub("FabricCatchUp") },
     "../browsing/ChromeGlass": { ChromeGlass },
     "../browsing/BarGlass": { BarGlassGroup: Stub("BarGlassGroup"), useBarGlassGroup: () => true },
+    "../browsing/barTint": { TintedBar: ({ children }: { children: unknown }) => children },
     "./deckLook": { deckLook: { fieldCorner: 24, clearTrail: 32 } },
     "../search/useKeyboardHeight": { useKeyboardTopFromBottom: () => ({ value: 0 }) },
     "./ChromeButtons": { FadingGlyphs: chromeButtons.FadingGlyphs, GlassCircleButton: Stub("GlassCircleButton"), PlusMenuButton: Stub("PlusMenuButton") },
@@ -798,6 +818,7 @@ test("high-frequency deck, start, Reader, mini player and Duo chrome controls di
     "../../state/appUpdate/store": { useUpdateDot: () => false },
     "../browsing/ChromeGlass": { ChromeGlass },
     "../browsing/BarGlass": { BarGlassGroup: Stub("BarGlassGroup"), useBarGlassGroup: () => true },
+    "../browsing/barTint": { TintedBar: ({ children }: { children: unknown }) => children },
   });
   const spacesSwitcherTree = expandTree((deckHeader.DeckSpacesSwitcher as (p: Record<string, unknown>) => RenderedNode)({ height: 40, place: {}, live: true, originY: 0, menusShown: true }));
   assert.equal(findNodes(spacesSwitcherTree, (el) => el.type === PressInPlace)[0]!.props.scales, false, "DeckSpacesSwitcher disables press scale squish");
@@ -1027,7 +1048,8 @@ test("StartCircleButton fades NoticeDot with glyphFade in native glass mode whil
       "../ui/PressInPlace": { PressedGlyph },
       "../browsing/ChromeGlass": { ChromeGlass: Symbol("ChromeGlass") },
       "../browsing/PlusSurface": { PlusSurface: Symbol("PlusSurface") },
-      "../browsing/BarGlass": { usePlusTint: () => ({ glass: null, glyph: null }) },
+      "../browsing/BarGlass": { usePlusTint: () => ({ glass: null }) },
+      "../browsing/barTint": { usePlusMenuSpace: () => null },
     };
     const req = (spec: string) => (spec in mocks ? mocks[spec] : baseRequire(spec));
     new Function("require", "module", "exports", "React", chromeButtonsCode)(req, mod, mod.exports, react);
@@ -1089,6 +1111,7 @@ test("StartCircleButton fades NoticeDot with glyphFade in native glass mode whil
       "../../lib/sharedWords": { actionWords: { newTab: "New Tab", newIncognitoTab: "New Incognito Tab" }, destinationWords: { settings: "Settings", spaces: "Spaces", archive: "Archive" } },
       "../ui": { chromeLayout: { barSideInset: 24 }, controlSize: { bar: 48 }, floatingBarLayout: { gap: 12 }, FrostSource: Symbol("FrostSource"), GlassSource: Symbol("GlassSource"), iPhoneOr: <T,>(a: T) => a, space: { s: 8, l: 16 }, START_FROST: "start", startLayout: { barGap: 12, barPlus: { width: 120 } }, startMotion: { reduced: 100, rise: 200, trayScale: 0.96 }, tabsCurve: { easeOut: () => 0, depart: () => 0 }, tabsLayout: { menuWidth: 220 }, useBackdropDark: () => false, useReduceMotion: () => false },
       "../browsing/BarGlass": { BarGlassGroup, useBarSystemGlass: () => systemGlass },
+      "../browsing/barTint": { UntintedBar: ({ children }: { children: unknown }) => children },
       "./StartBarButtons": { StartCircleButton },
       "../../state/appUpdate/store": { useUpdateDot: () => true },
       "../tabs/ChromeButtons": { PlusMenuButton: Symbol("PlusMenuButton") },

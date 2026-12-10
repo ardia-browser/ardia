@@ -1,13 +1,13 @@
 import { useEffect, useMemo } from "react";
 import { PlatformColor } from "react-native";
 import { themeAccent, themePalette } from "@ardia/core/src/theme.ts";
-import { Button, Form, HStack, LabeledContent, NavigationLink, RNHostView, Section, Slider, Text, Toggle, VStack } from "@expo/ui/swift-ui";
-import { accessibilityAddTraits, accessibilityHidden, accessibilityLabel, accessibilityValue, buttonStyle, disabled, font, foregroundStyle, frame, monospacedDigit, navigationBarTitleDisplayMode, navigationTitle, padding, tint } from "@expo/ui/swift-ui/modifiers";
+import { Button, Form, HStack, LabeledContent, NavigationLink, Picker, RNHostView, Section, Slider, Text, Toggle, VStack } from "@expo/ui/swift-ui";
+import { accessibilityAddTraits, accessibilityHidden, accessibilityLabel, accessibilityValue, buttonStyle, disabled, font, foregroundStyle, frame, monospacedDigit, navigationBarTitleDisplayMode, navigationTitle, padding, pickerStyle, tag, tint } from "@expo/ui/swift-ui/modifiers";
 import { actionWords } from "../../lib/sharedWords";
 import { rainbow } from "../../lib/themeEditor";
-import { BAR_MATCH_WORDS, barMatchOffered, PLUS_TINT_WORDS, offeredScheme, SCHEME_CHOICES, SCHEME_NAMES } from "../../lib/appearance";
+import { BAR_MATCH_WORDS, BAR_TINT_NAMES, BAR_TINT_WORDS, BAR_TINTS, barMatchOffered, PLUS_MENU_TINT_WORDS, offeredScheme, type BarTint, SCHEME_CHOICES, SCHEME_NAMES } from "../../lib/appearance";
 import { useScreenLayout } from "../../state/app/screenLayout";
-import { beginGlassClarityDrag, setBarMatchesPage, setColorChoice, setGlassClarity, setPageBorder, setPageCornerRadius, setSchemeChoice, setTintsNewTabButton, settleGlassClarity, beginPageCornerRadiusDrag, settlePageCornerRadius } from "../../state/settings/actions";
+import { beginGlassClarityDrag, setBarMatchesPage, setColorChoice, setGlassClarity, setPageBorder, setPageCornerRadius, setBarTint, setSchemeChoice, setTintsNewTabMenu, settleGlassClarity, beginPageCornerRadiusDrag, settlePageCornerRadius } from "../../state/settings/actions";
 import { usePreferences } from "../../state/settings/hooks";
 import { chooseCustomTheme, resetPresetTheme } from "../../state/settings/customTheme";
 import { selectedSwatch } from "../../state/settings/themeDraft";
@@ -90,7 +90,7 @@ export function ExpoAppearancePage() {
       </Section>
       {glass === "hidden" ? null : <GlassSection reduced={glass === "reduced"} />}
       {barMatch ? <BarMatchSection /> : null}
-      {barMatch ? <PlusTintSection /> : null}
+      {barMatch ? <BarTintSection /> : null}
       <Section title="Light or dark" footer={<Text>{offersSync ? "Match My Mac follows your Mac. System follows this device." : "System follows this device."}</Text>}>
         {schemeChoices.map((choice) => (
           <ExpoChoiceRow key={choice} title={SCHEME_NAMES[choice]} checked={scheme === choice} onPress={() => setSchemeChoice(choice)} />
@@ -135,12 +135,20 @@ function BarMatchSection() {
   );
 }
 
-function PlusTintSection() {
-  const tints = usePreferences((p) => p.tintsNewTabButton);
+function BarTintSection() {
+  const choice = usePreferences((p) => p.barTint);
+  const tintsMenu = usePreferences((p) => p.tintsNewTabMenu);
   return (
-    <Section footer={<Text>{PLUS_TINT_WORDS.footer}</Text>}>
-      <Toggle isOn={tints} onIsOnChange={setTintsNewTabButton} modifiers={modifierList(settingsSwitchStyle())}>
-        <Text>{PLUS_TINT_WORDS.title}</Text>
+    <Section footer={<Text>{BAR_TINT_WORDS.footer}</Text>}>
+      <Picker label={BAR_TINT_WORDS.title} selection={choice} onSelectionChange={(next: BarTint) => setBarTint(next)} modifiers={[pickerStyle("menu"), tint("secondary")]}>
+        {BAR_TINTS.map((option) => (
+          <Text key={option} modifiers={[tag(option)]}>
+            {BAR_TINT_NAMES[option]}
+          </Text>
+        ))}
+      </Picker>
+      <Toggle isOn={tintsMenu} onIsOnChange={setTintsNewTabMenu} modifiers={modifierList(settingsSwitchStyle())}>
+        <Text>{PLUS_MENU_TINT_WORDS.title}</Text>
       </Toggle>
     </Section>
   );

@@ -15,7 +15,7 @@ export type MenuItem = {
   children?: MenuItem[];
 };
 
-export type MenuAppearance = LookColors & { dark?: boolean };
+export type MenuAppearance = LookColors & { dark?: boolean; accent?: string; wash?: string };
 
 export type ContextMenuHandle = { show(pressX?: number, pressY?: number): Promise<void> };
 

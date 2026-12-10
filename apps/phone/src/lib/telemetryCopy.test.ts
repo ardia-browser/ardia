@@ -156,3 +156,12 @@ test("What’s Sent discloses iPhone pull-to-refresh start timeouts and element 
   assert.match(fullscreen.text, /never which page or element/);
   assert.match(fullscreen.text, /never while browsing privately/);
 });
+
+test("What’s Sent discloses Bar Tint, Tint New Tab Menu and legacy pre-upgrade Tint New Tab Button counts without private browsing", () => {
+  const item = PHONE_WHATS_SENT.flatMap((section) => section.items).find((entry) => entry.fields.includes("bar_tint_whole_bar"))!;
+  assert.deepEqual(item.fields, ["bar_tint_whole_bar", "bar_tint_new_tab_button", "bar_tint_none", "tint_new_tab_menu_turned_on", "tint_new_tab_menu_turned_off", "tint_new_tab_button_turned_on", "tint_new_tab_button_turned_off"]);
+  assert.match(item.text, /Bar Tint/);
+  assert.match(item.text, /Tint New Tab Menu/);
+  assert.match(item.text, /Tint New Tab Button/);
+  assert.match(item.text, /never while browsing privately/);
+});

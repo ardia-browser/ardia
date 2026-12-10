@@ -5,18 +5,20 @@ import { dirname, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
-import { contrastBetween } from "../../lib/color.ts";
+import { contrastBetween, parseColor, toHex } from "../../lib/color.ts";
+import { menuTint } from "../../lib/menuTint.ts";
 import { compositeOver, inkContrastOverGray, PLATE_INK, READABLE_GLYPH, READABLE_TEXT } from "../../lib/readableInk.ts";
 import {
   barGlassDarkOverride,
   barGlassTint,
+  barTintCovers,
+  barTintFor,
   barUsesSystemGlass,
-  DARK_BAR_GLASS,
   INCOGNITO_GLASS_TINT,
   inkOnGlass,
   isStandardGlassClarity,
-  PLUS_GLYPH_CONTRAST,
   plusTint,
+  UNTINTED,
 } from "./barGlassRules.ts";
 
 const BROWSING_DIR = dirname(fileURLToPath(import.meta.url));
@@ -56,34 +58,68 @@ test("Incognito native glass carries a dark translucent tint that keeps white gl
   assert.equal(barGlassTint(false, "rgba(176,89,238,0.15)"), "rgba(176,89,238,0.15)");
 });
 
-test("in light mode + tints its glass with the Space's color while Tint New Tab Button is on", () => {
-  const light = plusTint(true, false, "#B059EE", false, true);
-  assert.ok(light.glass);
-  assert.equal(light.glyph, null);
-  assert.deepEqual(plusTint(false, false, "#B059EE", false, true), { glass: null, glyph: null }, "off is plain glass like the rest of the bar");
-  assert.deepEqual(plusTint(true, true, "#B059EE", false, true), { glass: null, glyph: null }, "a neutral Space has no color to lend");
+const hue = (degrees: number) => {
+  const channel = (offset: number) => {
+    const k = (offset + degrees / 30) % 12;
+    return 255 * (0.5 - 0.45 * Math.max(-1, Math.min(k - 3, 9 - k, 1)));
+  };
+  return toHex([channel(0), channel(8), channel(4)]);
+};
+const SWEEP = [...Array.from({ length: 24 }, (_, step) => hue(step * 15)), "#FFD60A", "#F7F5F0", "#000000", "#39FF14", "#0A84FF", "#8E8E93", "#B059EE", "#3B1F8C", "#0A3D2A", "#FF5A5F", "#FFFFFF"];
+const LABEL = { light: "#000000", dark: "#FFFFFF" } as const;
+
+const solid = (tint: string) => (tint.startsWith("#") ? tint.slice(0, 7) : tint);
+const over = (tint: string, backdrop: string) => {
+  const rgba = tint.startsWith("rgba") ? tint.slice(5, -1).split(",").map(Number) : [...parseColor(tint.slice(0, 7)).slice(0, 3), parseInt(tint.slice(7, 9), 16) / 255];
+  const [r = 0, g = 0, b = 0, a = 1] = rgba;
+  const [br, bg, bb] = parseColor(backdrop);
+  return toHex([r * a + br * (1 - a), g * a + bg * (1 - a), b * a + bb * (1 - a)]);
+};
+
+test("+ tints only its glass: the Space's color at 15% in light, a deep, muted wash of it in dark", () => {
+  const light = plusTint(true, false, "#B059EE", false);
+  assert.ok(light.glass?.startsWith("rgba("));
+  const dark = plusTint(true, false, "#B059EE", true);
+  assert.match(dark.glass ?? "", /^#[0-9A-F]{8}$/i);
+  assert.deepEqual(plusTint(false, false, "#B059EE", false), UNTINTED, "off is plain glass like the rest of the bar");
+  assert.deepEqual(plusTint(true, true, "#B059EE", true), UNTINTED, "a neutral Space has no color to lend");
 });
 
-test("on native iOS glass in dark mode the glass stays neutral and the + glyph takes the Space's color, lifted to clear 3:1", () => {
-  for (const color of ["#B059EE", "#3B1F8C", "#0A3D2A", "#FF5A5F"]) {
-    const dark = plusTint(true, false, color, true, true);
-    assert.equal(dark.glass, null);
-    assert.ok(dark.glyph);
-    assert.ok(contrastBetween(DARK_BAR_GLASS, dark.glyph) >= PLUS_GLYPH_CONTRAST, `${color} -> ${dark.glyph}`);
-  }
-  assert.deepEqual(plusTint(false, false, "#B059EE", true, true), { glass: null, glyph: null });
+test("the glyph ink never depends on the tint: a tint is glass only, for every choice, part, mode and Space", () => {
+  for (const choice of ["bar", "plus", "none"] as const)
+    for (const part of ["plus", "side"] as const)
+      for (const dark of [false, true])
+        for (const color of SWEEP) assert.deepEqual(Object.keys(barTintFor(choice, part, false, color, dark)), ["glass"], `${choice} ${part} ${dark} ${color}`);
 });
 
-test("on Android and drawn-glass fallback toggling dark mode keeps the + Space glass tint instead of dropping it", () => {
-  for (const color of ["#B059EE", "#3B1F8C", "#0A3D2A", "#FF5A5F"]) {
-    const light = plusTint(true, false, color, false, false);
-    const dark = plusTint(true, false, color, true, false);
-    assert.ok(light.glass, `${color} light glass tint`);
-    assert.equal(dark.glass, light.glass, `${color} dark mode preserves glass tint on Android Glass`);
-    assert.equal(dark.glyph, null);
+test("the bar's own label ink stays at 4.5:1 or better on the tinted glass across hues and extremes", () => {
+  for (const color of SWEEP) {
+    const light = plusTint(true, false, color, false).glass;
+    const dark = plusTint(true, false, color, true).glass;
+    assert.ok(light && dark);
+    assert.ok(contrastBetween(LABEL.light, over(light, "#FFFFFF")) >= 4.5, `light ${color}`);
+    assert.ok(contrastBetween(LABEL.dark, solid(dark)) >= 4.5, `dark ${color} -> ${dark}`);
+    assert.ok(contrastBetween(LABEL.dark, over(dark, "#2C2C2E")) >= 4.5, `dark over glass ${color}`);
   }
-  assert.deepEqual(plusTint(false, false, "#B059EE", true, false), { glass: null, glyph: null });
-  assert.deepEqual(plusTint(true, true, "#B059EE", true, false), { glass: null, glyph: null });
+});
+
+test("Bar Tint: Whole Bar tints every control, New Tab Button only +, None nothing", () => {
+  assert.equal(barTintCovers("bar", "plus"), true);
+  assert.equal(barTintCovers("bar", "side"), true);
+  assert.equal(barTintCovers("plus", "plus"), true);
+  assert.equal(barTintCovers("plus", "side"), false);
+  assert.equal(barTintCovers("none", "plus"), false);
+  assert.equal(barTintCovers("none", "side"), false);
+});
+
+test("a tinted side control follows the + rule, and nothing is tinted outside the choice or for a neutral Space", () => {
+  for (const dark of [false, true]) {
+    for (const part of ["plus", "side"] as const) assert.deepEqual(barTintFor("bar", part, false, "#B059EE", dark), plusTint(true, false, "#B059EE", dark), `${part} ${dark}`);
+    assert.deepEqual(barTintFor("plus", "plus", false, "#B059EE", dark), plusTint(true, false, "#B059EE", dark));
+    assert.deepEqual(barTintFor("plus", "side", false, "#B059EE", dark), UNTINTED);
+    assert.deepEqual(barTintFor("none", "plus", false, "#B059EE", dark), UNTINTED);
+    assert.deepEqual(barTintFor("bar", "side", true, "#B059EE", dark), UNTINTED);
+  }
 });
 
 test("Match Bar to Page off locks native glass and ink to light or dark; on adapts via glassDark; Incognito always stays dark", () => {
@@ -107,7 +143,7 @@ test("BarGlass wires Match Bar to Page, Glass Clarity fallback, Incognito tint, 
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 },
   });
   const baseRequire = createRequire(resolve(BROWSING_DIR, "BarGlass.tsx"));
-  const load = (prefs: { interfaceStyle: "glass" | "classic"; glassClarity: number; barMatchesPage: boolean; tintsNewTabButton: boolean }, options: { native: boolean; themeDark: boolean }) => {
+  const load = (prefs: { interfaceStyle: "glass" | "classic"; glassClarity: number; barMatchesPage: boolean; barTint: "bar" | "plus" | "none" }, options: { native: boolean; themeDark: boolean; scope?: "bar" | "untinted" | null }) => {
     const SystemGlass = Symbol("SystemGlass");
     const GlassGroup = Symbol("GlassGroup");
     const ChromeSurface = Symbol("ChromeSurface");
@@ -125,13 +161,16 @@ test("BarGlass wires Match Bar to Page, Glass Clarity fallback, Incognito tint, 
       react,
       "../../state/settings/store": { usePreferences: (selector: (p: typeof prefs) => unknown) => selector(prefs) },
       "../../platform/systemGlass": { GlassGroup, glassGroupIsNative: () => options.native, SystemGlass, systemGlassIsNative: () => options.native },
-      "./barGlassRules": { barGlassDarkOverride, barGlassTint, barUsesSystemGlass, inkOnGlass, plusTint },
+      "./barGlassRules": { barGlassDarkOverride, barGlassTint, barUsesSystemGlass, inkOnGlass },
+      "./barTint": {
+        useBarTint: (part: "plus" | "side", incognito: boolean) =>
+          incognito || options.scope === "untinted" ? UNTINTED : barTintFor(prefs.barTint, part, false, "#B059EE", options.themeDark),
+      },
       "../ui": {
         ChromeSurface,
         floatingBarLayout: { control: 48, gap: 12 },
         SurfaceInkProvider,
         useDesign: () => "redesigned",
-        useProfileLook: () => ({ isNeutral: false, tint: "#B059EE" }),
         useTheme: () => ({ dark: options.themeDark }),
       },
     };
@@ -141,7 +180,7 @@ test("BarGlass wires Match Bar to Page, Glass Clarity fallback, Incognito tint, 
     return { mod: module.exports, SystemGlass, GlassGroup, ChromeSurface, SurfaceInkProvider };
   };
 
-  const standard = load({ interfaceStyle: "glass", glassClarity: 0.5, barMatchesPage: true, tintsNewTabButton: true }, { native: true, themeDark: false });
+  const standard = load({ interfaceStyle: "glass", glassClarity: 0.5, barMatchesPage: true, barTint: "none" }, { native: true, themeDark: false });
   const barMergeTravel = standard.mod.barMergeTravel as (progress: number, reduceMotion?: boolean) => number;
   assert.equal(barMergeTravel(0, false), 0);
   assert.equal(barMergeTravel(1, false), 60);
@@ -153,12 +192,23 @@ test("BarGlass wires Match Bar to Page, Glass Clarity fallback, Incognito tint, 
   const BarGlass = standard.mod.BarGlass as (p: Record<string, unknown>) => { type: unknown; props: Record<string, unknown> };
   const BarGlassGroup = standard.mod.BarGlassGroup as (p: Record<string, unknown>) => { type: unknown; props: Record<string, unknown> };
 
+  const untintedByDefault = BarGlass({ testID: "floatingBarAddress", incognito: false, dark: false });
+  assert.equal(untintedByDefault.props.tint, undefined, "None leaves BarGlass untinted");
+
+  const wholeBar = load({ interfaceStyle: "glass", glassClarity: 0.5, barMatchesPage: true, barTint: "bar" }, { native: true, themeDark: false });
+  const tintedAddress = (wholeBar.mod.BarGlass as (p: Record<string, unknown>) => { type: unknown; props: Record<string, unknown> })({ testID: "floatingBarAddress", incognito: false, dark: false });
+  assert.equal(tintedAddress.props.tint, barTintFor("bar", "side", false, "#B059EE", false).glass, "Whole Bar tints BarGlass");
+
+  const startUntinted = load({ interfaceStyle: "glass", glassClarity: 0.5, barMatchesPage: true, barTint: "bar" }, { native: true, themeDark: false, scope: "untinted" });
+  const startCircle = (startUntinted.mod.BarGlass as (p: Record<string, unknown>) => { type: unknown; props: Record<string, unknown> })({ testID: "startBarSettings", incognito: false, dark: false });
+  assert.equal(startCircle.props.tint, undefined, "StartPage UntintedBar keeps BarGlass untinted even under Whole Bar");
+
   const incognitoEl = BarGlass({ testID: "floatingBarAddress", incognito: true, dark: false });
   assert.equal(incognitoEl.type, standard.SystemGlass);
   assert.equal(incognitoEl.props.tint, INCOGNITO_GLASS_TINT);
   assert.equal(incognitoEl.props.dark, true);
 
-  const matchOff = load({ interfaceStyle: "glass", glassClarity: 0.5, barMatchesPage: false, tintsNewTabButton: true }, { native: true, themeDark: true });
+  const matchOff = load({ interfaceStyle: "glass", glassClarity: 0.5, barMatchesPage: false, barTint: "none" }, { native: true, themeDark: true });
   const lockedBar = (matchOff.mod.BarGlass as (p: Record<string, unknown>) => { type: unknown; props: Record<string, unknown> })({ testID: "floatingBarTabs", incognito: false, dark: true });
   assert.equal(lockedBar.type, matchOff.SystemGlass);
   assert.equal(lockedBar.props.dark, true);
@@ -170,14 +220,19 @@ test("BarGlass wires Match Bar to Page, Glass Clarity fallback, Incognito tint, 
   assert.equal(adaptiveGroup.type, standard.GlassGroup);
   assert.equal(adaptiveGroup.props.dark, undefined);
 
-  const customClarity = load({ interfaceStyle: "glass", glassClarity: 0.2, barMatchesPage: true, tintsNewTabButton: true }, { native: true, themeDark: false });
+  const customClarity = load({ interfaceStyle: "glass", glassClarity: 0.2, barMatchesPage: true, barTint: "none" }, { native: true, themeDark: false });
   const fallbackEl = (customClarity.mod.BarGlass as (p: Record<string, unknown>) => { type: unknown; props: Record<string, unknown> })({ testID: "floatingBarTabs", incognito: false, dark: false });
   assert.equal(fallbackEl.type, customClarity.ChromeSurface);
+  assert.equal(fallbackEl.props.glassTint, null, "custom clarity BarGlass stays untinted under Bar Tint None");
 
-  const androidDark = load({ interfaceStyle: "glass", glassClarity: 0.5, barMatchesPage: true, tintsNewTabButton: true }, { native: false, themeDark: true });
-  const androidPlusTint = (androidDark.mod.usePlusTint as (incognito: boolean, dark?: boolean) => { glass: string | null; glyph: string | null })(false, true);
-  assert.ok(androidPlusTint.glass, "Android dark mode keeps glass tint on +");
-  assert.equal(androidPlusTint.glyph, null);
+  const customClarityBar = load({ interfaceStyle: "glass", glassClarity: 0.2, barMatchesPage: true, barTint: "bar" }, { native: true, themeDark: false });
+  const fallbackBarEl = (customClarityBar.mod.BarGlass as (p: Record<string, unknown>) => { type: unknown; props: Record<string, unknown> })({ testID: "floatingBarTabs", incognito: false, dark: false });
+  assert.equal(fallbackBarEl.props.glassTint, barTintFor("bar", "side", false, "#B059EE", false).glass, "custom clarity BarGlass takes Space tint under Whole Bar");
+
+  const androidDark = load({ interfaceStyle: "glass", glassClarity: 0.5, barMatchesPage: true, barTint: "plus" }, { native: false, themeDark: true });
+  const androidPlusTint = (androidDark.mod.usePlusTint as (incognito: boolean) => { glass: string | null })(false);
+  assert.equal(androidPlusTint.glass, barTintFor("plus", "plus", false, "#B059EE", true).glass, "Android dark mode keeps dark wash glass tint on +");
+  assert.deepEqual(Object.keys(androidPlusTint), ["glass"]);
 });
 
 type RenderedNode = { type: unknown; props: Record<string, unknown> };
@@ -352,7 +407,7 @@ test("FloatingBar separates collapse merge travel and search return travel onto 
         BarGlass: Stub("BarGlass"),
         barMergeTravel: (progress: number, reduced = false) => (reduced ? 0 : Math.min(Math.max(progress, 0), 1) * 60),
         useBarSystemGlass: () => true,
-        usePlusTint: () => ({ glass: null, glyph: null }),
+        usePlusTint: () => ({ glass: null }),
       },
     };
     const module = { exports: {} as Record<string, unknown> };
@@ -400,7 +455,7 @@ test("FloatingBar separates collapse merge travel and search return travel onto 
   assert.equal(translateXOf(reducedTrailingMerge.props.style), 0);
 });
 
-test("PlusMenuButton on StartPage and DeckBottomBar applies the Tint New Tab Button preference through usePlusTint and PlusSurface", () => {
+test("PlusMenuButton on StartPage and DeckBottomBar applies Bar Tint through usePlusTint and PlusSurface and keeps the + glyph untinted", () => {
   const chromeButtonsPath = resolve(BROWSING_DIR, "../tabs/ChromeButtons.tsx");
   const barGlassPath = resolve(BROWSING_DIR, "BarGlass.tsx");
   const plusSurfacePath = resolve(BROWSING_DIR, "PlusSurface.tsx");
@@ -411,7 +466,7 @@ test("PlusMenuButton on StartPage and DeckBottomBar applies the Tint New Tab But
   const barGlassRequire = createRequire(barGlassPath);
   const plusSurfaceRequire = createRequire(plusSurfacePath);
 
-  const renderPlusMenu = (options: { tintsNewTabButton: boolean; dark: boolean; native: boolean; incognito?: boolean; width: number; testID: string; isNeutral?: boolean; glassClarity?: number; barMatchesPage?: boolean }) => {
+  const renderPlusMenu = (options: { barTint: "bar" | "plus" | "none"; dark: boolean; native: boolean; incognito?: boolean; width: number; testID: string; isNeutral?: boolean; glassClarity?: number; barMatchesPage?: boolean; scope?: "bar" | "untinted" | null }) => {
     const react = createTestReact();
     const Stub = (name: string) => Symbol(name);
     const ChromeSurface = Stub("ChromeSurface");
@@ -425,19 +480,24 @@ test("PlusMenuButton on StartPage and DeckBottomBar applies the Tint New Tab But
     const PressedGlyph = (p: { children: unknown }) => ({ type: Stub("PressedGlyph"), props: p });
 
     const barGlassModule = { exports: {} as Record<string, unknown> };
-    const prefs = { interfaceStyle: "glass" as const, glassClarity: options.glassClarity ?? 0.5, barMatchesPage: options.barMatchesPage ?? true, tintsNewTabButton: options.tintsNewTabButton };
+    const prefs = { interfaceStyle: "glass" as const, glassClarity: options.glassClarity ?? 0.5, barMatchesPage: options.barMatchesPage ?? true, barTint: options.barTint };
     const profileLook = { isNeutral: options.isNeutral ?? false, tint: "#B059EE" };
+    const barTintMocks = {
+      useBarTint: (part: "plus" | "side", incognito: boolean) =>
+        incognito || options.scope === "untinted" ? UNTINTED : barTintFor(options.barTint, part, profileLook.isNeutral, profileLook.tint, options.dark),
+      usePlusMenuSpace: () => null,
+    };
     const barGlassMocks: Record<string, unknown> = {
       react,
       "../../state/settings/store": { usePreferences: (selector: (p: typeof prefs) => unknown) => selector(prefs) },
       "../../platform/systemGlass": { GlassGroup: Stub("GlassGroup"), glassGroupIsNative: () => options.native, SystemGlass, systemGlassIsNative: () => options.native },
-      "./barGlassRules": { barGlassDarkOverride, barGlassTint, barUsesSystemGlass, inkOnGlass, plusTint },
+      "./barGlassRules": { barGlassDarkOverride, barGlassTint, barUsesSystemGlass, inkOnGlass },
+      "./barTint": barTintMocks,
       "../ui": {
         ChromeSurface,
         floatingBarLayout: { control: 48, gap: 12 },
         SurfaceInkProvider,
         useDesign: () => "redesigned",
-        useProfileLook: () => profileLook,
         useTheme: () => ({ dark: options.dark }),
       },
     };
@@ -492,6 +552,7 @@ test("PlusMenuButton on StartPage and DeckBottomBar applies the Tint New Tab But
       "../browsing/ChromeGlass": { ChromeGlass: Stub("ChromeGlass") },
       "../browsing/PlusSurface": plusSurfaceModule.exports,
       "../browsing/BarGlass": barGlassModule.exports,
+      "../browsing/barTint": barTintMocks,
     };
     new Function("require", "module", "exports", "React", chromeCode)(
       (specifier: string) => (specifier in chromeMocks ? chromeMocks[specifier] : chromeRequire(specifier)),
@@ -514,43 +575,339 @@ test("PlusMenuButton on StartPage and DeckBottomBar applies the Tint New Tab But
     return { press, surface, glyph, SystemGlass, ChromeSurface };
   };
 
-  for (const site of [{ testID: "startBarPlus", width: 120 }, { testID: "deckBarPlus", width: 44 }]) {
-    const offLight = renderPlusMenu({ ...site, tintsNewTabButton: false, dark: false, native: true });
+  for (const site of [{ testID: "startBarPlus", width: 120, scope: "untinted" as const }, { testID: "deckBarPlus", width: 44, scope: "bar" as const }]) {
+    const offLight = renderPlusMenu({ ...site, barTint: "none", dark: false, native: true });
     assert.equal(offLight.press.props.scales, false, `${site.testID} disables press scale squish on PlusMenuButton`);
     assert.equal(offLight.surface.type, offLight.SystemGlass);
-    assert.equal(offLight.surface.props.tint, undefined, `${site.testID} off light leaves native glass untinted`);
+    assert.equal(offLight.surface.props.tint, undefined, `${site.testID} None leaves native glass untinted`);
     assert.equal(offLight.surface.props.dark, false, `${site.testID} locks light appearance on Start/Deck`);
     assert.equal(offLight.glyph.props.color, "#ECECEE");
 
-    const offDark = renderPlusMenu({ ...site, tintsNewTabButton: false, dark: true, native: true });
+    const offDark = renderPlusMenu({ ...site, barTint: "none", dark: true, native: true });
     assert.equal(offDark.surface.type, offDark.SystemGlass);
-    assert.equal(offDark.surface.props.tint, undefined, `${site.testID} off dark leaves native glass untinted`);
+    assert.equal(offDark.surface.props.tint, undefined, `${site.testID} None dark leaves native glass untinted`);
     assert.equal(offDark.surface.props.dark, true, `${site.testID} locks dark appearance on Start/Deck`);
     assert.equal(offDark.glyph.props.color, "#ECECEE");
 
-    const onLight = renderPlusMenu({ ...site, tintsNewTabButton: true, dark: false, native: true });
+    const expectedLightTint = site.scope === "untinted" ? undefined : plusTint(true, false, "#B059EE", false).glass;
+    const expectedDarkTint = site.scope === "untinted" ? undefined : plusTint(true, false, "#B059EE", true).glass;
+
+    const onLight = renderPlusMenu({ ...site, barTint: "plus", dark: false, native: true });
     assert.equal(onLight.surface.type, onLight.SystemGlass);
-    assert.equal(onLight.surface.props.tint, plusTint(true, false, "#B059EE", false, true).glass);
+    assert.equal(onLight.surface.props.tint, expectedLightTint);
     assert.equal(onLight.glyph.props.color, "#ECECEE");
 
-    const onDarkNative = renderPlusMenu({ ...site, tintsNewTabButton: true, dark: true, native: true });
+    const onDarkNative = renderPlusMenu({ ...site, barTint: "bar", dark: true, native: true });
     assert.equal(onDarkNative.surface.type, onDarkNative.SystemGlass);
-    assert.equal(onDarkNative.surface.props.tint, undefined);
-    assert.equal(onDarkNative.glyph.props.color, plusTint(true, false, "#B059EE", true, true).glyph);
+    assert.equal(onDarkNative.surface.props.tint, expectedDarkTint);
+    assert.equal(onDarkNative.glyph.props.color, "#ECECEE", `${site.testID} dark mode never tints the + glyph`);
 
-    const onDarkDrawn = renderPlusMenu({ ...site, tintsNewTabButton: true, dark: true, native: false });
+    const onDarkDrawn = renderPlusMenu({ ...site, barTint: "plus", dark: true, native: false });
     assert.equal(onDarkDrawn.surface.type, onDarkDrawn.ChromeSurface);
-    assert.equal(onDarkDrawn.surface.props.glassTint, plusTint(true, false, "#B059EE", true, false).glass);
+    assert.equal(onDarkDrawn.surface.props.glassTint, site.scope === "untinted" ? null : plusTint(true, false, "#B059EE", true).glass);
     assert.equal(onDarkDrawn.glyph.props.color, "#ECECEE");
 
-    const customClarity = renderPlusMenu({ ...site, tintsNewTabButton: true, dark: false, native: true, glassClarity: 0.2 });
+    const customClarity = renderPlusMenu({ ...site, barTint: "plus", dark: false, native: true, glassClarity: 0.2 });
     assert.equal(customClarity.surface.type, customClarity.ChromeSurface, `${site.testID} falls back to ChromeSurface at custom glass clarity`);
-    assert.equal(customClarity.surface.props.glassTint, plusTint(true, false, "#B059EE", false, false).glass);
+    assert.equal(customClarity.surface.props.glassTint, site.scope === "untinted" ? null : plusTint(true, false, "#B059EE", false).glass);
 
-    const incognito = renderPlusMenu({ ...site, tintsNewTabButton: true, dark: true, native: true, incognito: true });
+    const incognito = renderPlusMenu({ ...site, barTint: "bar", dark: true, native: true, incognito: true });
     assert.equal(incognito.surface.type, incognito.SystemGlass);
     assert.equal(incognito.surface.props.tint, INCOGNITO_GLASS_TINT);
     assert.equal(incognito.surface.props.dark, true);
     assert.equal(incognito.glyph.props.color, "#ECECEE");
   }
+});
+
+test("MenuTrigger NativeTrigger aligns the lifted + wash with previewDark even for a near-white Space whose app theme reads light", () => {
+  const triggerPath = resolve(BROWSING_DIR, "../ui/MenuTrigger.tsx");
+  const code = transpileCjs(triggerPath);
+  const baseRequire = createRequire(triggerPath);
+  const ContextMenuView = Symbol("ContextMenuView");
+  const react = createTestReact();
+  const mocks: Record<string, unknown> = {
+    react,
+    "react-native": { findNodeHandle: () => null, Platform: { OS: "ios" }, useColorScheme: () => "light", View: Symbol("View") },
+    "@ardia/phone-native": { actionSheet: async () => null, ContextMenuView, nativeMenusAvailable: () => ({ contextMenu: true, actionSheet: true }), settingsUI: { spaceMenuSymbol: () => null } },
+    "./sfSymbolNames": { menuSfName: () => undefined },
+    "./coverFocus": { handFocusOver: () => undefined },
+    "./focusReturn": { useFocusReturn: () => () => () => undefined },
+    "./Menu": { FloatingMenu: Symbol("FloatingMenu"), isSubmenu: () => false, useMenuFloor: () => null, useMenuFrost: () => null },
+    "./theme": { useTheme: () => ({ dark: false }) },
+    "../../lib/menuTint": { menuTint },
+    "../../lib/sharedWords": { dismissWords: { cancel: "Cancel" } },
+  };
+  const mod = { exports: {} as Record<string, unknown> };
+  new Function("require", "module", "exports", "React", code)((s: string) => (s in mocks ? mocks[s] : baseRequire(s)), mod, mod.exports, react);
+  const MenuTrigger = mod.exports.MenuTrigger as (p: Record<string, unknown>) => RenderedNode;
+  const expand = (node: unknown): unknown => {
+    if (!node || typeof node !== "object") return node;
+    const el = node as RenderedNode;
+    if (typeof el.type === "function") return expand((el.type as (p: Record<string, unknown>) => unknown)(el.props));
+    return el;
+  };
+
+  const nearWhiteDarkGlass = expand(MenuTrigger({ items: [{ label: "New Incognito Tab", onPress: () => undefined }], spaceTint: "#F7F5F0", previewDark: true, children: () => null })) as RenderedNode;
+  assert.equal(nearWhiteDarkGlass.type, ContextMenuView);
+  const appearance = nearWhiteDarkGlass.props.appearance as { dark: boolean; accent?: string; wash?: string };
+  assert.equal(appearance.wash, menuTint("#F7F5F0", true).wash, "white + glyph over dark glass gets the dark wash instead of a light wash");
+  assert.ok(contrastBetween("#FFFFFF", solid(appearance.wash!)) >= 4.5, "white + glyph clears 4.5:1 against the dark wash for a near-white Space");
+
+  const incognito = expand(MenuTrigger({ items: [{ label: "New Tab", onPress: () => undefined }], privately: true, spaceTint: "#B059EE", previewDark: true, children: () => null })) as RenderedNode;
+  const incognitoAppearance = incognito.props.appearance as { accent?: string; wash?: string };
+  assert.equal(incognitoAppearance.accent, undefined, "Incognito never passes a Space accent");
+  assert.equal(incognitoAppearance.wash, undefined, "Incognito never passes a Space wash");
+});
+
+test("ChromeSurface solid fallback composites glassTint cleanly with distinct readable fills", async () => {
+  const lookViewsPath = resolve(BROWSING_DIR, "../ui/LookViews.tsx");
+  const code = transpileCjs(lookViewsPath);
+  const baseRequire = createRequire(lookViewsPath);
+  const readableInk = await import("../../lib/readableInk.ts");
+  const react = createTestReact();
+  const View = Symbol("View");
+  const SurfaceInkProvider = Symbol("SurfaceInkProvider");
+  const Stub = (name: string) => Symbol(name);
+  let currentTheme = { dark: false, canvas: "#E8D5FA", backdrop: ["#FFFFFF", "#F2F2F7"], start: { colors: ["#FFFFFF", "#F2F2F7"], diagonal: false } };
+  const mocks: Record<string, unknown> = {
+    react: {
+      ...react,
+      createContext: <T,>(value: T) => ({ Provider: Symbol("Provider"), _value: value }),
+      useContext: <T,>(ctx: { _value: T }) => ctx._value,
+    },
+    "@ardia/phone-native": {
+      DeckBackdrop: Stub("DeckBackdrop"),
+      Frost: Stub("Frost"),
+      FrostSource: Stub("FrostSource"),
+      Glass: Stub("Glass"),
+      GlassBackdrop: Stub("GlassBackdrop"),
+      glassIsNative: () => false,
+      INCOGNITO_LOOK: "incognito",
+      lookIsNative: () => false,
+      ProfileBackdrop: Stub("ProfileBackdrop"),
+    },
+    "react-native-reanimated": {
+      __esModule: true,
+      default: { createAnimatedComponent: (c: unknown) => c, View: Stub("Animated.View") },
+      Easing: { out: () => () => 0, in: () => () => 0, quad: () => 0 },
+      runOnJS: (fn: unknown) => fn,
+      useAnimatedStyle: (fn: () => unknown) => fn(),
+      useReducedMotion: () => false,
+      useSharedValue: <T,>(value: T) => ({ value }),
+      withTiming: (to: number) => to,
+    },
+    "react-native": {
+      Platform: { OS: "ios" },
+      Pressable: Stub("Pressable"),
+      StyleSheet: { absoluteFill: { position: "absolute" }, create: <T,>(s: T) => s },
+      View,
+    },
+    "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }) },
+    "../../lib/profileLook": { backdropStops: () => ["#FFFFFF", "#FFFFFF"], lookGlassTint: () => "rgba(176,89,238,0.15)", nativeLookColors: () => ({}), windowTintStops: () => ["#FFFFFF", "#FFFFFF"] },
+    "./Backdrop": { Backdrop: Stub("Backdrop") },
+    "./fadePlate": { nativePlateShown: (s: boolean) => s, plateLatchAfter: (was: boolean) => was, plateLatchAfterFade: (s: boolean) => s },
+    "../../state/settings/appearance": { useChromeStyle: () => "classic", useGlassClarity: () => 0.5 },
+    "../../state/tabs/hooks": { useBrowsingPrivately: () => false },
+    "./contrast": { useReduceMotion: () => false, useReduceTransparency: () => false },
+    "./theme": {
+      useIncognitoLook: () => false,
+      useProfileLook: () => ({ preset: "purple", swatch: "#B059EE", tint: "#B059EE", isNeutral: false, theme: [], darkTheme: null, custom: null }),
+      useTheme: () => currentTheme,
+    },
+    "./pressFeedback": { usePressStyle: () => ({}) },
+    "./PlateGlyphs": { PlateSymbol: Stub("PlateSymbol") },
+    "./tokens": {
+      capsule: (n: number) => n / 2,
+      chromeInk: {
+        light: { surface: "#FFFFFF", edge: "rgba(0,0,0,0.12)" },
+        dark: { surface: "#2C2C2E", edge: "rgba(255,255,255,0.12)" },
+      },
+      chromeLayout: { edge: 0.5 },
+      nativeClassicChrome: {},
+      overlayInk: { glass: "rgba(255,255,255,0.18)", solidGlass: "#3A3A3C" },
+      shadowCss: () => "0px 2px 20px rgba(0,0,0,0.12)",
+      smoothCorners: {},
+      space: { s: 8, l: 16 },
+      startInk: { veil: "rgba(255,255,255,0.34)" },
+      tabsInk: { incognitoBackdrop: ["#1A1A1E", "#0E0E10"] },
+      voiceLayout: { cancel: 44, icon: 17 },
+    },
+    "./design": { useDesign: () => "redesigned" },
+    "./surfaceInk": { SurfaceInkProvider, surfaceInkFor: () => ({}) },
+    "../../lib/readableInk": readableInk,
+    "../../platform/systemGlass": { SystemGlass: Stub("SystemGlass"), systemGlassIsNative: () => false },
+    "../../state/settings/store": { usePreferences: () => "classic" },
+    "../browsing/barGlassRules": { barUsesSystemGlass, INCOGNITO_GLASS_TINT },
+  };
+  const mod = { exports: {} as Record<string, unknown> };
+  new Function("require", "module", "exports", "React", code)((s: string) => (s in mocks ? mocks[s] : baseRequire(s)), mod, mod.exports, react);
+  const ChromeSurface = mod.exports.ChromeSurface as (p: Record<string, unknown>) => RenderedNode;
+  const fillOf = (node: RenderedNode) => styleEntries(node.props.style).find((entry) => "backgroundColor" in entry)?.backgroundColor as string;
+
+  currentTheme = { ...currentTheme, dark: false };
+  const lightUntinted = ChromeSurface({ shape: "circle", cornerRadius: 24, dark: false, glassTint: null });
+  const lightSpace = ChromeSurface({ shape: "circle", cornerRadius: 24, dark: false, glassTint: "rgba(176, 89, 238, 0.15)" });
+  const lightDarkWash = ChromeSurface({ shape: "circle", cornerRadius: 24, dark: false, glassTint: "#222F3FA6" });
+  assert.equal(lightUntinted.type, View);
+  assert.equal(fillOf(lightUntinted), "#FFFFFF");
+  assert.equal(fillOf(lightSpace), "#F3E6FC");
+  assert.match(fillOf(lightDarkWash), /^#[0-9A-F]{6}$/);
+  assert.notEqual(fillOf(lightSpace), fillOf(lightUntinted));
+  assert.notEqual(fillOf(lightDarkWash), fillOf(lightUntinted));
+  assert.notEqual(fillOf(lightDarkWash), fillOf(lightSpace));
+  for (const fill of [fillOf(lightUntinted), fillOf(lightSpace), fillOf(lightDarkWash)]) {
+    assert.ok(contrastOnBackdrop(fill, PLATE_INK.onLight, "#FFFFFF") >= 5, `light solid fill ${fill} keeps readable dark ink`);
+  }
+
+  currentTheme = { ...currentTheme, dark: true };
+  const darkUntinted = ChromeSurface({ shape: "circle", cornerRadius: 24, dark: true, glassTint: null });
+  const darkSpace = ChromeSurface({ shape: "circle", cornerRadius: 24, dark: true, glassTint: "rgba(176, 89, 238, 0.15)" });
+  const darkWash = ChromeSurface({ shape: "circle", cornerRadius: 24, dark: true, glassTint: "#222F3FA6" });
+  assert.equal(fillOf(darkUntinted), "#2C2C2E");
+  assert.equal(fillOf(darkSpace), "#40334B");
+  assert.equal(fillOf(darkWash), "#252E39");
+  assert.notEqual(fillOf(darkSpace), fillOf(darkUntinted));
+  assert.notEqual(fillOf(darkWash), fillOf(darkUntinted));
+  assert.notEqual(fillOf(darkWash), fillOf(darkSpace));
+  for (const fill of [fillOf(darkUntinted), fillOf(darkSpace), fillOf(darkWash)]) {
+    assert.ok(contrastOnBackdrop(fill, PLATE_INK.onDark, "#000000") >= 5, `dark solid fill ${fill} keeps readable light ink`);
+  }
+
+  const incognitoSolid = ChromeSurface({ shape: "circle", cornerRadius: 24, dark: true, incognito: true, glassTint: "rgba(176, 89, 238, 0.15)" });
+  assert.equal(fillOf(incognitoSolid), "#2C2C2E", "Incognito solid fallback ignores Space tint");
+  const tintedSolid = ChromeSurface({ shape: "circle", cornerRadius: 24, dark: false, tinted: true, glassTint: "#222F3FA6" });
+  assert.equal(fillOf(tintedSolid), "#E8D5FA", "tinted solid surface keeps theme.canvas");
+});
+
+test("drawn glass resolves bar tint darkness from the bar dark prop under Match Bar to Page while native system glass stays unchanged", async () => {
+  const barTintPath = resolve(BROWSING_DIR, "barTint.tsx");
+  const barGlassPath = resolve(BROWSING_DIR, "BarGlass.tsx");
+  const chromeGlassPath = resolve(BROWSING_DIR, "ChromeGlass.tsx");
+  const barTintCode = transpileCjs(barTintPath);
+  const barGlassCode = transpileCjs(barGlassPath);
+  const chromeGlassCode = transpileCjs(chromeGlassPath);
+  const barTintRequire = createRequire(barTintPath);
+  const barGlassRequire = createRequire(barGlassPath);
+  const chromeGlassRequire = createRequire(chromeGlassPath);
+  const chromeGlassRules = await import("./chromeGlassRules.ts");
+  const fadePlate = await import("../ui/fadePlate.ts");
+
+  const loadDrawnStack = (options: { glassClarity: number; barTint: "bar" | "plus" | "none"; themeDark: boolean; native: boolean; scope?: "bar" | "untinted" | null; isNeutral?: boolean }) => {
+    const react = createTestReact();
+    const SystemGlass = Symbol("SystemGlass");
+    const GlassGroup = Symbol("GlassGroup");
+    const ChromeSurface = Symbol("ChromeSurface");
+    const SurfaceInkProvider = Symbol("SurfaceInkProvider");
+    const prefs = { interfaceStyle: "glass" as const, glassClarity: options.glassClarity, barMatchesPage: true, barTint: options.barTint, tintsNewTabMenu: false };
+    const profileLook = { isNeutral: options.isNeutral ?? false, tint: "#B059EE", swatch: "#B059EE" };
+    const reactWithCtx = {
+      ...react,
+      createContext: <T,>(initial: T) => ({ Provider: Symbol("Provider"), _value: options.scope !== undefined ? options.scope : initial }),
+      useContext: <T,>(ctx: { _value: T }) => ctx._value,
+    };
+
+    const barTintMod = { exports: {} as Record<string, unknown> };
+    const barTintMocks: Record<string, unknown> = {
+      react: reactWithCtx,
+      "../../state/settings/store": { usePreferences: (selector: (p: typeof prefs) => unknown) => selector(prefs) },
+      "./barGlassRules": { barTintFor, UNTINTED },
+      "../../lib/menuTint": { plusMenuSpace: () => null },
+      "../ui": { useProfileLook: () => profileLook, useTheme: () => ({ dark: options.themeDark }) },
+    };
+    new Function("require", "module", "exports", "React", barTintCode)(
+      (s: string) => (s in barTintMocks ? barTintMocks[s] : barTintRequire(s)),
+      barTintMod,
+      barTintMod.exports,
+      reactWithCtx,
+    );
+
+    const barGlassMod = { exports: {} as Record<string, unknown> };
+    const barGlassMocks: Record<string, unknown> = {
+      react: reactWithCtx,
+      "../../state/settings/store": { usePreferences: (selector: (p: typeof prefs) => unknown) => selector(prefs) },
+      "../../platform/systemGlass": { GlassGroup, glassGroupIsNative: () => options.native, SystemGlass, systemGlassIsNative: () => options.native },
+      "./barGlassRules": { barGlassDarkOverride, barGlassTint, barUsesSystemGlass, inkOnGlass },
+      "./barTint": barTintMod.exports,
+      "../ui": { ChromeSurface, floatingBarLayout: { control: 48, gap: 12 }, SurfaceInkProvider, useDesign: () => "redesigned", useTheme: () => ({ dark: options.themeDark }) },
+    };
+    new Function("require", "module", "exports", "React", barGlassCode)(
+      (s: string) => (s in barGlassMocks ? barGlassMocks[s] : barGlassRequire(s)),
+      barGlassMod,
+      barGlassMod.exports,
+      reactWithCtx,
+    );
+
+    const chromeGlassMod = { exports: {} as Record<string, unknown> };
+    const chromeGlassMocks: Record<string, unknown> = {
+      react: reactWithCtx,
+      "react-native": { StyleSheet: { create: <T,>(s: T) => s } },
+      "react-native-reanimated": {
+        __esModule: true,
+        default: { View: Symbol("Animated.View") },
+        cancelAnimation: () => undefined,
+        Easing: { out: () => () => 0, in: () => () => 0, quad: () => 0 },
+        ReduceMotion: { Never: "never" },
+        runOnJS: (fn: unknown) => fn,
+        useAnimatedStyle: (fn: () => unknown) => fn(),
+        useReducedMotion: () => false,
+        useSharedValue: <T,>(value: T) => ({ value }),
+        withTiming: (to: number) => to,
+      },
+      "../../lib/profileLook": { lookGlassTint: () => "rgba(176,89,238,0.15)" },
+      "../../state/settings/store": { usePreferences: (selector: (p: typeof prefs) => unknown) => selector(prefs) },
+      "../../platform/systemGlass": { SystemGlass, systemGlassIsNative: () => options.native },
+      "./barGlassRules": { barGlassDarkOverride, barGlassTint, inkOnGlass },
+      "./barTint": barTintMod.exports,
+      "./chromeGlassRules": chromeGlassRules,
+      "../ui": { ChromeSurface, SurfaceInkProvider, useDesign: () => "redesigned", useProfileLook: () => profileLook, useTheme: () => ({ dark: options.themeDark }) },
+      "../ui/fadePlate": fadePlate,
+    };
+    new Function("require", "module", "exports", "React", chromeGlassCode)(
+      (s: string) => (s in chromeGlassMocks ? chromeGlassMocks[s] : chromeGlassRequire(s)),
+      chromeGlassMod,
+      chromeGlassMod.exports,
+      reactWithCtx,
+    );
+
+    return {
+      usePlusTint: barGlassMod.exports.usePlusTint as (incognito: boolean, dark?: boolean) => { glass: string | null },
+      BarGlass: barGlassMod.exports.BarGlass as (p: Record<string, unknown>) => RenderedNode,
+      ChromeGlass: chromeGlassMod.exports.ChromeGlass as (p: Record<string, unknown>) => RenderedNode,
+      SystemGlass,
+      ChromeSurface,
+    };
+  };
+
+  const lightTint = barTintFor("bar", "plus", false, "#B059EE", false).glass;
+  const darkTint = barTintFor("bar", "plus", false, "#B059EE", true).glass;
+  assert.notEqual(lightTint, darkTint);
+
+  const customClarityDarkTheme = loadDrawnStack({ glassClarity: 0.2, barTint: "bar", themeDark: true, native: true, scope: "bar" });
+  const drawnPlus = customClarityDarkTheme.usePlusTint(false, false);
+  assert.deepEqual(Object.keys(drawnPlus), ["glass"], "glyph ink remains independent of tint");
+  assert.equal(drawnPlus.glass, lightTint, "light page on dark app with custom clarity uses light tint on drawn +");
+  assert.ok(contrastOnBackdrop(drawnPlus.glass!, PLATE_INK.onLight, "#FFFFFF") >= 5, "dark glyph on light drawn + stays WCAG-readable");
+
+  const drawnBar = customClarityDarkTheme.BarGlass({ testID: "floatingBarAddress", shape: "capsule", cornerRadius: 24, dark: false, incognito: false });
+  assert.equal(drawnBar.type, customClarityDarkTheme.ChromeSurface);
+  assert.equal(drawnBar.props.glassTint, lightTint, "drawn BarGlass follows bar dark=false instead of theme.dark=true");
+
+  const drawnChrome = customClarityDarkTheme.ChromeGlass({ testID: "deckBarTabs", shape: "circle", cornerRadius: 22, dark: false, incognito: false });
+  assert.equal(drawnChrome.type, customClarityDarkTheme.ChromeSurface);
+  assert.equal(drawnChrome.props.glassTint, lightTint, "drawn ChromeGlass follows bar dark=false instead of theme.dark=true");
+
+  const standardClarityDarkTheme = loadDrawnStack({ glassClarity: 0.5, barTint: "bar", themeDark: true, native: true, scope: "bar" });
+  assert.equal(standardClarityDarkTheme.usePlusTint(false, false).glass, darkTint, "native system glass keeps theme.dark wash");
+  const nativeBar = standardClarityDarkTheme.BarGlass({ testID: "floatingBarAddress", shape: "capsule", cornerRadius: 24, dark: false, incognito: false });
+  assert.equal(nativeBar.type, standardClarityDarkTheme.SystemGlass);
+  assert.equal(nativeBar.props.tint, darkTint, "native BarGlass path stays unchanged");
+  const nativeChrome = standardClarityDarkTheme.ChromeGlass({ testID: "deckBarTabs", shape: "circle", cornerRadius: 22, dark: false, incognito: false });
+  assert.equal(nativeChrome.type, standardClarityDarkTheme.SystemGlass);
+  assert.equal(nativeChrome.props.tint, darkTint, "native ChromeGlass path stays unchanged");
+
+  assert.equal(customClarityDarkTheme.usePlusTint(true, false).glass, null, "Incognito stays untinted on drawn path");
+  const untintedScope = loadDrawnStack({ glassClarity: 0.2, barTint: "bar", themeDark: true, native: true, scope: "untinted" });
+  assert.equal(untintedScope.usePlusTint(false, false).glass, null, "start-page UntintedBar stays untinted on drawn path");
+  const neutralSpace = loadDrawnStack({ glassClarity: 0.2, barTint: "bar", themeDark: true, native: true, scope: "bar", isNeutral: true });
+  assert.equal(neutralSpace.usePlusTint(false, false).glass, null, "neutral Space stays untinted on drawn path");
 });

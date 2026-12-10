@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { nightShadeDefaultChanged } from "../page/actions";
-import type { InterfaceStyleChoice, SchemeChoice } from "../../lib/appearance";
+import type { BarTint, InterfaceStyleChoice, SchemeChoice } from "../../lib/appearance";
 import { appVersion } from "../../platform/appInfo";
 import { haptic } from "../app/haptics";
 import { blocking, type BlockingCategory, type BlockingState, type MyFiltersResult } from "../../platform/blocking";
@@ -91,10 +91,21 @@ export function setBarMatchesPage(on: boolean) {
   setPreference("barMatchesPage", on);
   countUsage(on ? "bar_matches_page_turned_on" : "bar_matches_page_turned_off");
 }
-export function setTintsNewTabButton(on: boolean) {
-  if (currentPreferences().tintsNewTabButton === on) return;
-  setPreference("tintsNewTabButton", on);
-  countPublicUsage(on ? "tint_new_tab_button_turned_on" : "tint_new_tab_button_turned_off");
+const BAR_TINT_USAGE: Record<BarTint, "bar_tint_whole_bar" | "bar_tint_new_tab_button" | "bar_tint_none"> = {
+  bar: "bar_tint_whole_bar",
+  plus: "bar_tint_new_tab_button",
+  none: "bar_tint_none",
+};
+
+export function setBarTint(choice: BarTint) {
+  if (currentPreferences().barTint === choice) return;
+  setPreference("barTint", choice);
+  countPublicUsage(BAR_TINT_USAGE[choice]);
+}
+export function setTintsNewTabMenu(on: boolean) {
+  if (currentPreferences().tintsNewTabMenu === on) return;
+  setPreference("tintsNewTabMenu", on);
+  countPublicUsage(on ? "tint_new_tab_menu_turned_on" : "tint_new_tab_menu_turned_off");
 }
 export const setInterfaceStyle = (choice: InterfaceStyleChoice) => setPreference("interfaceStyle", choice);
 export const setSchemeChoice = (choice: SchemeChoice) => setPreference("schemeChoice", choice);

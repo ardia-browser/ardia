@@ -7260,8 +7260,8 @@ checklist). `-ArdiaDemo YES` runs on an in-memory store with the demo Macs and n
 starts in that space. Captures without touch: `-BrowseQuery <text>`, `-BrowseSurface browsing`, `-BrowseTab <n>`,
 `-BrowseToolbar`, `-BrowseReader`, `-BrowseIncognito`, `-BrowseDelay <s>`, `-ArdiaDeck <script>`,
 `-ArdiaOnboarding YES`, `-ArdiaOpenSheet archive|spaces|history|bookmarks|downloads`, `-BrowsePlus`,
-`-BrowseOverlay <text>`, `-BrowseCollapsed`, `-BrowseOpen <url>`, `-ArdiaRestingStart`, `-ArdiaColor <name>`,
-`-ArdiaInterfaceStyle glass|classic`, `-ArdiaTintNewTabButton true|false`, `-ArdiaColorScheme light|dark`, `-ArdiaSettingsPage <route>`, `-ArdiaDemo YES -ArdiaNowPlaying YES` (a sample track playing on a tab that isn't shown, so the mini player is up),
+`-BrowseOverlay <text>`, `-BrowseCollapsed`, `-BrowseOpen <url>`, `-ArdiaRestingStart`, and (requiring `-ArdiaDemo YES`) `-ArdiaColor <name>|#rrggbb` (a hex color makes a solid custom Space),
+`-ArdiaInterfaceStyle glass|classic`, `-ArdiaBarTint bar|plus|none` (none by default), `-ArdiaTintNewTabMenu true|false`, `-ArdiaColorScheme light|dark`, plus `-ArdiaSettingsPage <route>`, `-ArdiaDemo YES -ArdiaNowPlaying YES` (a sample track playing on a tab that isn't shown, so the mini player is up),
 `-ArdiaNoSitePermissions`, `-ArdiaDeckQuery <text>`, `-ArdiaDuoCanvas open|half` and, with `-ArdiaDemo`, `-ArdiaKeyboardWarmDelay <s>` (when the keyboard warm-up first tries; for testing it against a focused page form). Browse for Me's: `-BrowseResearch <query>`,
 `-ArdiaChatGPTIssuer <url>`,
 `-ArdiaChatGPTAPI <url>` and `-ArdiaVoiceHeard <text>` ("Browse for Me (iPhone only)" above). Motion captures:

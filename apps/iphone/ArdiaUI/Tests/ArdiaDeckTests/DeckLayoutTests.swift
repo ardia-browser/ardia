@@ -31,6 +31,14 @@ struct DeckLayoutTests {
     #expect(DeckGridLayout.swipeCloses(dx: dx, velocity: velocity, width: 165) == closes)
   }
 
+  @Test(arguments: [CGFloat(120), -120, 30, -5])
+  func `a released tile departs from under the finger to the fly distance`(dx: CGFloat) {
+    let departure = DeckGridLayout.swipeDepartureOffset(dx: dx, width: 165)
+    #expect(dx + departure == DeckGridLayout.swipeFlyDistance(dx: dx, width: 165))
+    #expect(departure.sign == dx.sign)
+    #expect(abs(dx + departure) >= 2 * 165)
+  }
+
   @Test func `the pull lands past 90 points or on an upward flick`() {
     #expect(DeckPull.lands(travel: 90, velocityY: 0))
     #expect(!DeckPull.lands(travel: 89, velocityY: 0))

@@ -19,7 +19,6 @@ struct DeckGridTile: View {
   @Environment(\.displayScale) private var displayScale
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var swipe: CGFloat = 0
-  @State private var closing = false
   @State private var faceFrame: CGRect = .zero
 
   var body: some View {
@@ -63,8 +62,8 @@ struct DeckGridTile: View {
         .onTapGesture { onOpen(faceFrame) }
     }
     .offset(x: swipe)
-    .opacity((isHidden ? 0 : 1) * DeckGridLayout.swipeOpacity(dx: swipe, width: layout.columnWidth) * (closing ? 0 : 1))
-    .scaleEffect(closing ? 0.94 : 1)
+    .opacity((isHidden ? 0 : 1) * DeckGridLayout.swipeOpacity(dx: swipe, width: layout.columnWidth))
+    .transition(.asymmetric(insertion: .opacity, removal: departure))
     .gesture(DeckPanGesture(rule: .horizontal(activation: DeckGridLayout.swipeActivation)) { event in handleSwipe(event) })
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(tab.displayTitle)
@@ -80,12 +79,14 @@ struct DeckGridTile: View {
     app.toasts.show(.copiedLink())
   }
 
+  private var departure: AnyTransition {
+    if reduceMotion { return .opacity }
+    guard swipe != 0 else { return .opacity.combined(with: .scale(scale: 0.94)) }
+    return .offset(x: DeckGridLayout.swipeDepartureOffset(dx: swipe, width: layout.columnWidth)).combined(with: .opacity)
+  }
+
   private func closeTapped() {
-    withAnimation(reduceMotion ? Motion.reducedFade : .easeOut(duration: 0.15)) {
-      closing = true
-    } completion: {
-      onClose()
-    }
+    onClose()
   }
 
   private func handleSwipe(_ event: DeckPanEvent) {
@@ -96,11 +97,8 @@ struct DeckGridTile: View {
       let dx = event.translation.width
       if DeckGridLayout.swipeCloses(dx: dx, velocity: event.velocity.width, width: layout.columnWidth) {
         app.haptics.play(.land)
-        withAnimation(.interpolatingSpring(Spring(response: 0.3, dampingRatio: 1), initialVelocity: 0)) {
-          swipe = DeckGridLayout.swipeFlyDistance(dx: dx, width: layout.columnWidth)
-        } completion: {
-          onClose()
-        }
+        swipe = dx
+        onClose()
       } else {
         withAnimation(Motion.gridReflow.animation) { swipe = 0 }
       }

@@ -73,4 +73,8 @@ nonisolated public struct DeckGridLayout: Hashable, Sendable {
   public static func swipeFlyDistance(dx: CGFloat, width: CGFloat) -> CGFloat {
     (dx >= 0 ? 1 : -1) * (2 * width + abs(dx))
   }
+
+  public static func swipeDepartureOffset(dx: CGFloat, width: CGFloat) -> CGFloat {
+    swipeFlyDistance(dx: dx, width: width) - dx
+  }
 }

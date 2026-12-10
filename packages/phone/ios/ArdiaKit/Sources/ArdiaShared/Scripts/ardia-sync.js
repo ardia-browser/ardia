@@ -219,7 +219,6 @@ __define("packages/sync/src/scope.ts", function (exports, __require) {
   __export(exports, "startRebase", () => startRebase);
   __export(exports, "rebasing", () => rebasing);
   __export(exports, "takeSessionBaseWrites", () => takeSessionBaseWrites);
-  __export(exports, "flush", () => flush);
   __export(exports, "restoreJournal", () => restoreJournal);
   __export(exports, "writtenSeq", () => writtenSeq);
   __export(exports, "pull", () => pull);
@@ -227,6 +226,7 @@ __define("packages/sync/src/scope.ts", function (exports, __require) {
   __export(exports, "syncScope", () => syncScope);
   __exportAll(exports, __require("packages/sync/src/scopeKeys.ts"));
   __export(exports, "compactionDue", () => __require("packages/sync/src/compaction.ts")["compactionDue"]);
+  __export(exports, "flush", () => __require("packages/sync/src/outgoing.ts")["flush"]);
   __export(exports, "parseSyncFile", () => __require("packages/sync/src/syncFile.ts")["parseSyncFile"]);
 const { canonical } = __require("packages/sync/src/canon.ts");
 const { hlcWall } = __require("packages/sync/src/hlc.ts");
@@ -237,17 +237,13 @@ const { covered, isApplied, markApplied, raiseApplied } = __require("packages/sy
 const { awaitsRecovery, cancelIfRaced, countReapplied, failedTargets, finishWriteAhead, settleOwedRetirements, startApplying, takeReapplied, writeAhead } = __require("packages/sync/src/applyBatches.ts");
 const { recoverBatches } = __require("packages/sync/src/applyRecovery.ts");
 const { ingestOrder, parseSyncFile } = __require("packages/sync/src/syncFile.ts");
-const { queueOutgoing, settleDurable, settleWhenDurable, utf8Size } = __require("packages/sync/src/outgoing.ts");
+const { discardUnsent, flush, settleWhenDurable, utf8Size } = __require("packages/sync/src/outgoing.ts");
 const { DEFAULTS, newestSnapshot, prune, retiredBy, compactionDue } = __require("packages/sync/src/compaction.ts");
 
 
-const { has, own, putOwn } = __require("packages/sync/src/scopeState.ts");
 
+const { has, own, putOwn, see } = __require("packages/sync/src/scopeState.ts");
 
-function see(state            , device        , at        ) {
-  const known = own(state.seen, device);
-  if (known === undefined || at > known) putOwn(state.seen, device, at);
-}
 
 function mergeRecord(state            , key        , record            , clock       )          {
   clock.observe(record.h);
@@ -403,30 +399,16 @@ async function publishAdapter(state            , adapter         , clock       ,
   return published;
 }
 
-async function flush(state            , transport           , scope        , device        , now        , options               = {}) {
-  const skipped = queueOutgoing(state, device, now, options);
-  if (skipped) options.countOversized?.(skipped);
-  if (!state.journal?.length) return;
-  if (options.persist) {
-    await options.persist(state.journal);
-    settleDurable(state);
-  }
-  while (state.journal.length) {
-    const file = state.journal[0] ;
-    const payload = JSON.stringify(file);
-    const id = await transport.write(scope, payload);
-    state.files[id] = { d: file.device, k: "log", s: file.seq, at: file.at, b: payload.length };
-    state.journal.shift();
-    markApplied(state, file.device, file.seq);
-    see(state, file.device, now);
-    if (state.journal.length) options.checkpointOutgoing?.();
-  }
-  delete state.journal;
-  settleDurable(state);
-}
-
 function restoreJournal(state            , batches           , clock       , written = 0) {
   for (const file of [...batches].sort((a, b) => a.seq - b.seq)) {
+    const pending = state.journal?.findIndex((batch) => batch.seq === file.seq) ?? -1;
+    if (pending >= 0) {
+      const previous = state.journal [pending] ;
+      const kept = new Map(file.ops.map((op) => [op.k, op.h]));
+      discardUnsent(state, previous.ops.filter((op) => kept.get(op.k) !== op.h));
+      state.journal [pending] = file;
+      continue;
+    }
     if (file.seq <= state.seq) continue;
     if (state.outbox.length) {
       const replayed = new Map(file.ops.map((op) => [op.k, op.h]));
@@ -540,7 +522,7 @@ async function compact(state            , transport           , scope        , d
   const dropped                          = [];
   const tombstoneTTL = Object.keys(state.extra).length ? 2 * o.tombstoneTTL : o.tombstoneTTL;
   for (const [key, record] of Object.entries(state.records)) {
-    const drop = record.v === null ? now - hlcWall(record.h) > tombstoneTTL : o.expired(key, record.v, now);
+    const drop = record.v === null ? now - hlcWall(record.h) > tombstoneTTL : o.expired(key, record.v, now) || o.expiresBeforeWrite?.(key, record.v, now);
     if (drop) dropped.push([key, record.h]);
     else putOwn(records, key, record);
   }
@@ -581,7 +563,7 @@ async function syncScope(args
     if (publishesLate(state, adapter)) stamps.set(adapter, await candidateStamps(state, adapter, clock, now(), options));
     else published += (await publishAdapter(state, adapter, clock, device, now(), options)).size;
   }
-  await flush(state, transport, scope, device, now(), options);
+  await flush(state, transport, scope, device, now, options);
   const changed = await pull(state, transport, scope, clock, now(), options);
   const held = holdsBack(state, now(), options?.damagedGiveUp ?? DEFAULTS.damagedGiveUp);
   const keys = new Set([...state.unapplied, ...changed]);
@@ -621,7 +603,7 @@ async function syncScope(args
     delete state.awaitRemote;
     delete state.awaitSince;
   }
-  await flush(state, transport, scope, device, now(), options);
+  await flush(state, transport, scope, device, now, options);
   if (journalFailed) throw new Error("[sync] couldn't journal what this cycle was about to apply");
   const compacted = await compact(state, transport, scope, device, now(), options);
   const snapshotBytes = compacted ? (newestSnapshot(Object.entries(state.files), device)?.[1].b ?? 0) : 0;
@@ -757,6 +739,7 @@ __define("packages/sync/src/scopeState.ts", function (exports, __require) {
   __export(exports, "has", () => has);
   __export(exports, "putOwn", () => putOwn);
   __export(exports, "emptyScope", () => emptyScope);
+  __export(exports, "see", () => see);
                                     
 
                                                    
@@ -904,6 +887,11 @@ const emptyScope = ()             => ({
                            
   
 
+function see(state            , device        , at        ) {
+  const known = own(state.seen, device);
+  if (known === undefined || at > known) putOwn(state.seen, device, at);
+}
+
 });
 __define("packages/sync/src/compaction.ts", function (exports, __require) {
   __export(exports, "DEFAULTS", () => DEFAULTS);
@@ -1020,6 +1008,159 @@ function raiseApplied(state            , device        , seq        ) {
   const left = extra.slice(taken);
   if (left.length) putOwn(state.extra, device, left);
   else delete state.extra[device];
+}
+
+});
+__define("packages/sync/src/outgoing.ts", function (exports, __require) {
+  __export(exports, "settleWhenDurable", () => settleWhenDurable);
+  __export(exports, "settleDurable", () => settleDurable);
+  __export(exports, "utf8Size", () => utf8Size);
+  __export(exports, "discardUnsent", () => discardUnsent);
+  __export(exports, "flush", () => flush);
+const { dropBase, dropRecord, putRecord } = __require("packages/sync/src/scopeKeys.ts");
+const { markApplied } = __require("packages/sync/src/applied.ts");
+const { own, putOwn, see } = __require("packages/sync/src/scopeState.ts");
+
+const settling = new WeakMap                            ();
+
+function settleWhenDurable(state            , settle            ) {
+  const queue = settling.get(state);
+  if (queue) queue.push(settle);
+  else settling.set(state, [settle]);
+}
+
+function settleDurable(state            ) {
+  const queue = settling.get(state);
+  if (!queue) return;
+  settling.delete(state);
+  for (const settle of queue) settle();
+}
+
+function appendOutgoing(state            , device        , now        , ops                , updateOrigins         ) {
+  const seq = ++state.seq;
+  if (updateOrigins) {
+    for (const op of ops) {
+      const record = own(state.records, op.k);
+      if (record?.h === op.h) putRecord(state, op.k, { ...record, o: [device, seq] });
+    }
+  }
+  (state.journal ??= []).push({ v: 1, kind: "log", device, seq, at: now, ops });
+}
+
+function utf8Size(text        )         {
+  if (!/[^\x00-\x7f]/.test(text)) return text.length;
+  let bytes = 0;
+  for (const char of text) {
+    const code = char.codePointAt(0) ;
+    if (code <= 0x7f) bytes += 1;
+    else if (code <= 0x7ff) bytes += 2;
+    else bytes += char.length === 2 ? 4 : 3;
+  }
+  return bytes;
+}
+
+function discardUnsent(state            , ops                ) {
+  for (const op of ops) {
+    if (own(state.records, op.k)?.h !== op.h) continue;
+    dropRecord(state, op.k);
+    dropBase(state, op.k);
+  }
+}
+
+function queueOutgoing(state            , device        , now        , options              ) {
+  const { maxPayloadBytes, expiresBeforeWrite } = options;
+  if (expiresBeforeWrite) {
+    const expired = new Set(state.outbox.filter((op) => expiresBeforeWrite(op.k, op.v, now)));
+    discardUnsent(state, [...expired]);
+    state.outbox = state.outbox.filter((op) => !expired.has(op));
+  }
+  if (!state.outbox.length) return 0;
+  if (maxPayloadBytes === undefined) {
+    appendOutgoing(state, device, now, state.outbox, false);
+    state.outbox = [];
+    return 0;
+  }
+  const budget = maxPayloadBytes - 1024;
+  const sizes = state.outbox.map((op) => utf8Size(JSON.stringify(op)) + 1);
+  let ops                 = [];
+  let bytes = 0;
+  let skipped = 0;
+  for (const [index, op] of state.outbox.entries()) {
+    const size = sizes[index] ;
+    if (size > budget) {
+      if (own(state.records, op.k)?.h === op.h) {
+        putOwn((state.skippedOversized ??= Object.create(null)), op.k, op.h);
+        skipped++;
+      }
+      continue;
+    }
+    if (bytes + size > budget) {
+      appendOutgoing(state, device, now, ops, true);
+      ops = [];
+      bytes = 0;
+    }
+    ops.push(op);
+    bytes += size;
+  }
+  if (ops.length) appendOutgoing(state, device, now, ops, true);
+  state.outbox = [];
+  return skipped;
+}
+
+async function findOutgoing(state            , transport           , scope        , file         , payload        ) {
+  const known = Object.entries(state.files).filter(([, entry]) => entry.k !== "bad");
+  const landed = known.find(([, entry]) => entry.k === "log" && entry.d === file.device && entry.s === file.seq);
+  if (landed) return landed[0];
+  const listing = await transport.read(scope, known.map(([id]) => id));
+  const match = listing.files.find((entry) => entry.payload === payload);
+  if (match) return match.id;
+  if (listing.pending.length || listing.damaged.length) throw new Error("[sync] waiting to check whether an expired batch was written");
+  return undefined;
+}
+
+async function flush(state            , transport           , scope        , device        , time                         , options               = {}) {
+  const now = typeof time === "number" ? () => time : time;
+  const previousSeq = state.seq;
+  const skipped = queueOutgoing(state, device, now(), options);
+  if (skipped) options.countOversized?.(skipped);
+  if (!state.journal?.length) return;
+  if (options.persist) {
+    await options.persist(state.journal);
+    settleDurable(state);
+  }
+  const expires = options.expiresBeforeWrite;
+  while (state.journal.length) {
+    let file = state.journal[0] ;
+    let payload = JSON.stringify(file);
+    let id                    ;
+    if (expires) {
+      let checkedCarrier = file.seq > previousSeq;
+      while (true) {
+        const at = now();
+        const expired = file.ops.filter((op) => expires(op.k, op.v, at));
+        if (!expired.length) break;
+        if (!checkedCarrier) {
+          id = await findOutgoing(state, transport, scope, file, payload);
+          if (id !== undefined) break;
+          checkedCarrier = true;
+        }
+        const removed = new Set(expired);
+        file = { ...file, ops: file.ops.filter((op) => !removed.has(op)) };
+        state.journal[0] = file;
+        discardUnsent(state, expired);
+        await options.persist?.(state.journal);
+        payload = JSON.stringify(file);
+      }
+    }
+    id ??= await transport.write(scope, payload);
+    state.files[id] = { d: file.device, k: "log", s: file.seq, at: file.at, b: payload.length };
+    state.journal.shift();
+    markApplied(state, file.device, file.seq);
+    see(state, file.device, now());
+    if (state.journal.length) options.checkpointOutgoing?.();
+  }
+  delete state.journal;
+  settleDurable(state);
 }
 
 });
@@ -1484,101 +1625,6 @@ async function recoverBatches(state            , prefix        , first          
   keepUnresolved(state, batches, resolved);
   queueRecovered(state, queue);
   return extraction;
-}
-
-});
-__define("packages/sync/src/outgoing.ts", function (exports, __require) {
-  __export(exports, "settleWhenDurable", () => settleWhenDurable);
-  __export(exports, "settleDurable", () => settleDurable);
-  __export(exports, "utf8Size", () => utf8Size);
-  __export(exports, "queueOutgoing", () => queueOutgoing);
-const { dropBase, dropRecord, putRecord } = __require("packages/sync/src/scopeKeys.ts");
-const { own, putOwn } = __require("packages/sync/src/scopeState.ts");
-
-const settling = new WeakMap                            ();
-
-function settleWhenDurable(state            , settle            ) {
-  const queue = settling.get(state);
-  if (queue) queue.push(settle);
-  else settling.set(state, [settle]);
-}
-
-function settleDurable(state            ) {
-  const queue = settling.get(state);
-  if (!queue) return;
-  settling.delete(state);
-  for (const settle of queue) settle();
-}
-
-function appendOutgoing(state            , device        , now        , ops                , updateOrigins         ) {
-  const seq = ++state.seq;
-  if (updateOrigins) {
-    for (const op of ops) {
-      const record = own(state.records, op.k);
-      if (record?.h === op.h) putRecord(state, op.k, { ...record, o: [device, seq] });
-    }
-  }
-  (state.journal ??= []).push({ v: 1, kind: "log", device, seq, at: now, ops });
-}
-
-function utf8Size(text        )         {
-  if (!/[^\x00-\x7f]/.test(text)) return text.length;
-  let bytes = 0;
-  for (const char of text) {
-    const code = char.codePointAt(0) ;
-    if (code <= 0x7f) bytes += 1;
-    else if (code <= 0x7ff) bytes += 2;
-    else bytes += char.length === 2 ? 4 : 3;
-  }
-  return bytes;
-}
-
-function discardExpiredUnsent(state            , expired                                                 , now        ) {
-  const keep = (op                        ) => {
-    if (!expired(op.k, op.v, now)) return true;
-    if (own(state.records, op.k)?.h === op.h) {
-      dropRecord(state, op.k);
-      dropBase(state, op.k);
-    }
-    return false;
-  };
-  state.outbox = state.outbox.filter(keep);
-}
-
-function queueOutgoing(state            , device        , now        , options              ) {
-  const { maxPayloadBytes, expiresBeforeWrite } = options;
-  if (expiresBeforeWrite) discardExpiredUnsent(state, expiresBeforeWrite, now);
-  if (!state.outbox.length) return 0;
-  if (maxPayloadBytes === undefined) {
-    appendOutgoing(state, device, now, state.outbox, false);
-    state.outbox = [];
-    return 0;
-  }
-  const budget = maxPayloadBytes - 1024;
-  const sizes = state.outbox.map((op) => utf8Size(JSON.stringify(op)) + 1);
-  let ops                 = [];
-  let bytes = 0;
-  let skipped = 0;
-  for (const [index, op] of state.outbox.entries()) {
-    const size = sizes[index] ;
-    if (size > budget) {
-      if (own(state.records, op.k)?.h === op.h) {
-        putOwn((state.skippedOversized ??= Object.create(null)), op.k, op.h);
-        skipped++;
-      }
-      continue;
-    }
-    if (bytes + size > budget) {
-      appendOutgoing(state, device, now, ops, true);
-      ops = [];
-      bytes = 0;
-    }
-    ops.push(op);
-    bytes += size;
-  }
-  if (ops.length) appendOutgoing(state, device, now, ops, true);
-  state.outbox = [];
-  return skipped;
 }
 
 });
@@ -3243,8 +3289,8 @@ function companionSendPublished(input                                   )       
   const app = c.scopes[APP];
   if (!c.pulled[APP] || !app?.joined || !pullSettled(app)) return { published: false, state: "queued" };
   const profiles = liveProfiles(app);
-  for (const profile of input.profile ? [input.profile] : profiles.keys()) {
-    if (!profiles.has(profile)) continue;
+  const destination = input.profile;
+  for (const profile of destination && profiles.has(destination) ? [destination] : profiles.keys()) {
     const scope = `p:${profile}`;
     const state = c.scopes[scope];
     if (!c.pulled[scope] || !state?.joined || !pullSettled(state)) return { published: false, state: "queued" };

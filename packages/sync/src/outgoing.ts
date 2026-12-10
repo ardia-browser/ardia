@@ -1,5 +1,6 @@
 import { dropBase, dropRecord, putRecord } from "./scopeKeys.ts";
-import { own, putOwn, type LogFile, type ScopeOptions, type ScopeState } from "./scopeState.ts";
+import { markApplied } from "./applied.ts";
+import { own, putOwn, see, type LogFile, type ScopeOptions, type ScopeState, type Transport } from "./scopeState.ts";
 
 const settling = new WeakMap<ScopeState, (() => void)[]>();
 
@@ -39,21 +40,21 @@ export function utf8Size(text: string): number {
   return bytes;
 }
 
-function discardExpiredUnsent(state: ScopeState, expired: NonNullable<ScopeOptions["expiresBeforeWrite"]>, now: number) {
-  const keep = (op: LogFile["ops"][number]) => {
-    if (!expired(op.k, op.v, now)) return true;
-    if (own(state.records, op.k)?.h === op.h) {
-      dropRecord(state, op.k);
-      dropBase(state, op.k);
-    }
-    return false;
-  };
-  state.outbox = state.outbox.filter(keep);
+export function discardUnsent(state: ScopeState, ops: LogFile["ops"]) {
+  for (const op of ops) {
+    if (own(state.records, op.k)?.h !== op.h) continue;
+    dropRecord(state, op.k);
+    dropBase(state, op.k);
+  }
 }
 
-export function queueOutgoing(state: ScopeState, device: string, now: number, options: ScopeOptions) {
+function queueOutgoing(state: ScopeState, device: string, now: number, options: ScopeOptions) {
   const { maxPayloadBytes, expiresBeforeWrite } = options;
-  if (expiresBeforeWrite) discardExpiredUnsent(state, expiresBeforeWrite, now);
+  if (expiresBeforeWrite) {
+    const expired = new Set(state.outbox.filter((op) => expiresBeforeWrite(op.k, op.v, now)));
+    discardUnsent(state, [...expired]);
+    state.outbox = state.outbox.filter((op) => !expired.has(op));
+  }
   if (!state.outbox.length) return 0;
   if (maxPayloadBytes === undefined) {
     appendOutgoing(state, device, now, state.outbox, false);
@@ -85,4 +86,60 @@ export function queueOutgoing(state: ScopeState, device: string, now: number, op
   if (ops.length) appendOutgoing(state, device, now, ops, true);
   state.outbox = [];
   return skipped;
+}
+
+async function findOutgoing(state: ScopeState, transport: Transport, scope: string, file: LogFile, payload: string) {
+  const known = Object.entries(state.files).filter(([, entry]) => entry.k !== "bad");
+  const landed = known.find(([, entry]) => entry.k === "log" && entry.d === file.device && entry.s === file.seq);
+  if (landed) return landed[0];
+  const listing = await transport.read(scope, known.map(([id]) => id));
+  const match = listing.files.find((entry) => entry.payload === payload);
+  if (match) return match.id;
+  if (listing.pending.length || listing.damaged.length) throw new Error("[sync] waiting to check whether an expired batch was written");
+  return undefined;
+}
+
+export async function flush(state: ScopeState, transport: Transport, scope: string, device: string, time: number | (() => number), options: ScopeOptions = {}) {
+  const now = typeof time === "number" ? () => time : time;
+  const previousSeq = state.seq;
+  const skipped = queueOutgoing(state, device, now(), options);
+  if (skipped) options.countOversized?.(skipped);
+  if (!state.journal?.length) return;
+  if (options.persist) {
+    await options.persist(state.journal);
+    settleDurable(state);
+  }
+  const expires = options.expiresBeforeWrite;
+  while (state.journal.length) {
+    let file = state.journal[0]!;
+    let payload = JSON.stringify(file);
+    let id: string | undefined;
+    if (expires) {
+      let checkedCarrier = file.seq > previousSeq;
+      while (true) {
+        const at = now();
+        const expired = file.ops.filter((op) => expires(op.k, op.v, at));
+        if (!expired.length) break;
+        if (!checkedCarrier) {
+          id = await findOutgoing(state, transport, scope, file, payload);
+          if (id !== undefined) break;
+          checkedCarrier = true;
+        }
+        const removed = new Set(expired);
+        file = { ...file, ops: file.ops.filter((op) => !removed.has(op)) };
+        state.journal[0] = file;
+        discardUnsent(state, expired);
+        await options.persist?.(state.journal);
+        payload = JSON.stringify(file);
+      }
+    }
+    id ??= await transport.write(scope, payload);
+    state.files[id] = { d: file.device, k: "log", s: file.seq, at: file.at, b: payload.length };
+    state.journal.shift();
+    markApplied(state, file.device, file.seq);
+    see(state, file.device, now());
+    if (state.journal.length) options.checkpointOutgoing?.();
+  }
+  delete state.journal;
+  settleDurable(state);
 }

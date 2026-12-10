@@ -41,8 +41,8 @@ export function companionSendPublished(input: { key: string; profile?: string })
   const app = c.scopes[APP];
   if (!c.pulled[APP] || !app?.joined || !pullSettled(app)) return { published: false, state: "queued" };
   const profiles = liveProfiles(app);
-  for (const profile of input.profile ? [input.profile] : profiles.keys()) {
-    if (!profiles.has(profile)) continue;
+  const destination = input.profile;
+  for (const profile of destination && profiles.has(destination) ? [destination] : profiles.keys()) {
     const scope = `p:${profile}`;
     const state = c.scopes[scope];
     if (!c.pulled[scope] || !state?.joined || !pullSettled(state)) return { published: false, state: "queued" };

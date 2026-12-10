@@ -215,6 +215,9 @@ public struct SystemInboxItem: Codable, Equatable, Identifiable, Sendable {
   public var failure: ShareSendFailure?
   public var surfaced: Bool?
   public var submitted: Bool?
+  public var submittedSpaceId: String?
+
+  public var sendStateSpaceId: String? { submittedSpaceId ?? (submitted == true ? nil : spaceId) }
 
   public init(id: UUID = UUID(), action: Action, url: String?, title: String, created: Date = .now, spaceId: String? = nil) {
     self.id = id
@@ -373,7 +376,7 @@ public struct SystemStore: Sendable {
   static func validated(_ item: SystemInboxItem) -> SystemInboxItem? {
     var clean = item
     clean.title = SharedLink.title(item.title)
-    if let spaceId = item.spaceId {
+    for spaceId in [item.spaceId, item.submittedSpaceId].compactMap({ $0 }) {
       guard SystemText.identifier(spaceId, limit: SystemSpace.idLimit) != nil else { return nil }
     }
     switch item.action {

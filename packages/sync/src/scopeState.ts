@@ -144,3 +144,8 @@ export type ScopeOptions = {
   nativeSaveMs?: number;
   monotonic?: () => number;
 };
+
+export function see(state: ScopeState, device: string, at: number) {
+  const known = own(state.seen, device);
+  if (known === undefined || at > known) putOwn(state.seen, device, at);
+}

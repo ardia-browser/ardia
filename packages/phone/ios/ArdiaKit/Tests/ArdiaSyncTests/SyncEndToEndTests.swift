@@ -1,3 +1,4 @@
+import ArdiaDesign
 import ArdiaSyncCore
 import Foundation
 import Testing
@@ -235,12 +236,29 @@ import Testing
     #expect((sends.values.first as? [String: Any])?["t"] as? String == "Restored")
   }
 
-  @Test func aFreshEngineWaitsForAnAcknowledgedShareWhileTheSpaceDownloads() async throws {
+  @Test func aFreshEngineWaitsForAnAcknowledgedShareInItsFallbackSpace() async throws {
     let sandbox = try Sandbox()
     defer { sandbox.remove() }
     let entropy = RecoveryPhrase.generateEntropy()
     let mac = try await seededMac(sandbox, entropy: entropy)
-    let key = UUID()
+    let requested = "work0000000000000000000000"
+    try await mac.put("app", "prof:\(requested)", #"{"n":"Work","c":"green","i":null}"#)
+    try await mac.sync(["app"])
+    let device = SystemDevice(id: mac.device, name: "Mac", kind: .mac)
+    let store = SystemStore(directory: sandbox.root.appending(path: "share-outbox"))
+    var item = SystemInboxItem(action: .send(to: device), url: "https://delivered.example/", title: "Delivered", spaceId: requested)
+    try #require(store.enqueue(item))
+    let facts = ShareDeliveryFacts(syncEnabled: true, settled: true, spacesByMac: [device.id: [Self.profile]])
+    guard case .send(_, _, let routed) = ShareDelivery.decide(item, facts: facts, now: .now) else {
+      Issue.record("Expected a send to the fallback Space")
+      return
+    }
+    item.submittedSpaceId = routed
+    try #require(store.update(ShareDelivery.afterAcceptance(item)))
+    let pending = try #require(store.inboxItem(item.id))
+    #expect(pending.spaceId == requested)
+    #expect(pending.sendStateSpaceId == Self.profile)
+    let key = pending.id
     let record = "send:\(key.uuidString.lowercased())"
     try await mac.put(Self.scope, record, #"{"u":"https://delivered.example/","t":"Delivered","to":"\#(mac.device)","from":"previous-phone","at":\#(Int(Date.now.millisecondsSince1970))}"#)
     try await mac.sync([Self.scope])
@@ -264,7 +282,10 @@ import Testing
     await service.syncNow()
     #expect(service.snapshot.defaultProfile?.syncId == Self.profile)
     #expect(service.pendingDownloads == staged.count)
-    #expect(await service.sendState(key: key, profileSyncId: Self.profile) == "queued")
+    #expect(await service.sendState(key: key, profileSyncId: requested) == "missing")
+    let publication = ShareDelivery.publication(await service.sendState(key: key, profileSyncId: pending.sendStateSpaceId))
+    #expect(publication == .pending)
+    #expect(!ShareDelivery.needsSubmission(pending, publication: publication))
 
     for (file, holding, placeholder) in staged {
       try FileManager.default.removeItem(at: placeholder)
@@ -272,9 +293,9 @@ import Testing
     }
     await service.syncNow()
     #expect(service.pendingDownloads == 0)
-    #expect(await service.sendState(key: key, profileSyncId: Self.profile) == "published")
-    let device = try #require(service.snapshot.devices.first { $0.isCurrent })
-    #expect(!mac.logs(Self.scope, device: device.id).contains { $0.json.contains(record) })
+    #expect(await service.sendState(key: key, profileSyncId: pending.sendStateSpaceId) == "published")
+    let phone = try #require(service.snapshot.devices.first { $0.isCurrent })
+    #expect(!mac.logs(Self.scope, device: phone.id).contains { $0.json.contains(record) })
     await service.stopSyncing()
   }
 

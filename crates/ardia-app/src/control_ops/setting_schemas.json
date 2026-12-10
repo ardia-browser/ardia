@@ -376,15 +376,6 @@
   "synced": true
  },
  {
-  "key": "keepTopAppsRunning",
-  "schema": {
-   "type": "boolean"
-  },
-  "default": false,
-  "writable": true,
-  "synced": true
- },
- {
   "key": "pinnedTabsReopenAtPinnedUrl",
   "schema": {
    "type": "boolean"
@@ -862,11 +853,20 @@
  {
   "key": "sidebarTextSize",
   "schema": {
-   "type": "string",
-   "enum": [
-    "default",
-    "large",
-    "larger"
+   "anyOf": [
+    {
+     "type": "string",
+     "enum": [
+      "default",
+      "large",
+      "larger"
+     ]
+    },
+    {
+     "type": "integer",
+     "minimum": 11,
+     "maximum": 20
+    }
    ]
   },
   "default": "default",

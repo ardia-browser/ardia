@@ -106,6 +106,7 @@ pub enum WebKitEvent {
     Message(services::PageMessage),
     Menu(context_menu::MenuCommand),
     UnclaimedEscape,
+    PersonInput,
 }
 
 pub type WebKitSink = Arc<dyn Fn(TabId, WebKitEvent) + Send + Sync>;

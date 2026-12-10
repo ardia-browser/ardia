@@ -210,13 +210,35 @@ if (args.includes("button3")) {
 `);
 }
 
-function fakeWtype(dir, { times = 1, lateClick = false, deafChrome = false } = {}) {
+function fakeWtype(dir, { times = 1, lateClick = false, deafChrome = false, fullScreen = "fills", stuckFullScreen = false } = {}) {
   return script(join(dir, "wtype"), `import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 const args = process.argv.slice(2);
 appendFileSync(${JSON.stringify(join(dir, "wtype.log"))}, JSON.stringify({ args, wayland: process.env.WAYLAND_DISPLAY, runtime: process.env.XDG_RUNTIME_DIR }) + "\\n");
+const fullScreenMark = ${JSON.stringify(join(dir, "full-screen"))};
+const pageEvent = (query) => fetch(readFileSync(${JSON.stringify(join(dir, "page-origin"))}, "utf8") + "/event?" + query);
+if (args.includes("Return")) {
+  const mode = ${JSON.stringify(fullScreen)};
+  if (mode === "refused") await pageEvent("type=fullscreen&on=refused&reason=TypeError&seq=500");
+  if (mode === "dropped") {
+    await pageEvent("type=fullscreen&on=true&seq=500");
+    await pageEvent("type=fullscreen&on=false&seq=502");
+  }
+  if (mode === "fills" || mode === "windowed") {
+    writeFileSync(fullScreenMark, "on");
+    await pageEvent("type=fullscreen&on=true&seq=500");
+    const [width, height] = mode === "fills" ? [${OUTPUT.width}, ${OUTPUT.height}] : [${PAGE_RECT.width}, ${PAGE_RECT.height}];
+    await pageEvent("type=ready&width=" + width + "&height=" + height + "&scale=1&seq=501");
+  }
+  process.exit(0);
+}
 if (args.includes("Escape")) {
   rmSync(${JSON.stringify(join(dir, "menu-open"))}, { force: true });
   rmSync(${JSON.stringify(join(dir, "bar-open"))}, { force: true });
+  if (existsSync(fullScreenMark) && !${stuckFullScreen}) {
+    rmSync(fullScreenMark);
+    await pageEvent("type=fullscreen&on=false&seq=600");
+    await pageEvent("type=ready&width=${PAGE_RECT.width}&height=${PAGE_RECT.height}&scale=1&seq=601");
+  }
   process.exit(0);
 }
 if (args.includes("-M") && existsSync(${JSON.stringify(join(dir, "settings.json"))})) {

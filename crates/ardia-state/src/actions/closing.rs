@@ -149,12 +149,10 @@ impl Tx<'_> {
             })
             .collect();
         let pinned_closed = self.s.in_pinned_container(closed.as_str());
-        let keep = self.keep_top_apps();
         let left: Vec<&TabId> = order
             .iter()
             .copied()
             .filter(|t| !gone.contains(*t))
-            .filter(|t| !(keep && self.kept_with_top_app(t)))
             .filter(|t| !self.s.hidden_empty_card(&self.s.tabs[*t]))
             .collect();
         let regular: Vec<&TabId> = left
@@ -805,9 +803,7 @@ impl Tx<'_> {
         self.forget_returns_to(&left_top_apps);
         self.close_pinned(&pinned);
         let gone: HashSet<&TabId> = regular.iter().collect();
-        let keep = self.keep_top_apps();
         let mut emptied = Vec::new();
-        let mut closed_beside_top_apps = 0;
         for w in self.s.windows.values() {
             let view: Vec<&TabId> = w
                 .tab_ids
@@ -819,10 +815,6 @@ impl Tx<'_> {
                         .is_some_and(|t| t.profile_id == w.profile_id)
                 })
                 .collect();
-            let kept_running = keep
-                && view
-                    .iter()
-                    .any(|t| !gone.contains(t) && self.runs_kept_top_app(t));
             if view.iter().any(|t| gone.contains(t))
                 && view.iter().all(|t| {
                     gone.contains(t)
@@ -830,33 +822,22 @@ impl Tx<'_> {
                             .s
                             .tabs
                             .get(*t)
-                            .is_some_and(|t| self.s.ignored_on_close(t, keep))
+                            .is_some_and(|t| self.s.ignored_on_close(t))
                 })
             {
                 let closing_blank = view
                     .iter()
                     .filter(|t| gone.contains(*t))
                     .all(|t| self.is_empty_card(t));
-                let keeps_beside_top_apps = kept_running && !closing_blank;
-                let closes = !keeps_beside_top_apps
-                    && (last_closes_window || w.kind == WindowKind::LittleArdia);
+                let closes = last_closes_window || w.kind == WindowKind::LittleArdia;
                 let shows_next = closes
                     .then(|| {
                         self.s
                             .profile_shown_after_closing(w, |t| gone.contains(t), closing_blank)
                     })
                     .flatten();
-                if closes && kept_running && shows_next.is_none() {
-                    closed_beside_top_apps += 1;
-                }
                 emptied.push((w.id.clone(), closes, shows_next));
             }
-        }
-        if closed_beside_top_apps > 0 {
-            self.out.counts.push((
-                "top_app_windows_closed_from_new_tab",
-                closed_beside_top_apps,
-            ));
         }
         let mut switched = 0;
         for (window, closes, shows_next) in emptied {
@@ -972,21 +953,6 @@ impl Tx<'_> {
 
     pub(super) fn kept_with_top_app(&self, id: &TabId) -> bool {
         self.s.in_pinned_container(id.as_str()) && self.with_top_app(id)
-    }
-
-    fn runs_in_front(&self, id: &TabId) -> bool {
-        self.pinned_panes(std::slice::from_ref(id))
-            .iter()
-            .any(|pane| {
-                self.is_tile(pane) && self.s.tabs.get(pane).is_some_and(|t| t.page.has_page())
-            })
-    }
-
-    fn runs_kept_top_app(&self, id: &TabId) -> bool {
-        self.kept_with_top_app(id)
-            && self.s.tabs.get(id).is_some_and(|t| {
-                t.page.has_page() || matches!(t.page.kind, crate::model::PageKind::Frozen { .. })
-            })
     }
 
     fn is_empty_card(&self, id: &TabId) -> bool {
@@ -1106,7 +1072,6 @@ impl Tx<'_> {
         w: &BrowserWindow,
         id: &TabId,
         closing: &HashSet<TabId>,
-        skip_top_apps: bool,
     ) -> Option<TabId> {
         let above = match self.s.settings.after_closing_tab {
             AfterClosingTab::TabAbove => true,
@@ -1132,7 +1097,6 @@ impl Tx<'_> {
             !closing.contains(*t)
                 && self.s.tabs.get(*t).is_some_and(|tab| tab.holds_page())
                 && (!awake_only || !self.is_asleep(t))
-                && !(skip_top_apps && self.kept_with_top_app(t))
                 && !self.hidden_in_collapsed_group(t)
         };
         let pick = |awake_only: bool| {
@@ -1174,43 +1138,17 @@ impl Tx<'_> {
         if asked.is_empty() {
             return;
         }
-        let keep = self.keep_top_apps();
-        let switched_away: Vec<TabId> = if keep {
-            let tops: Vec<TabId> = asked
-                .iter()
-                .filter(|id| self.with_top_app(id))
-                .cloned()
-                .collect();
-            self.pinned_panes(&tops)
-        } else {
-            Vec::new()
-        };
-        let leaving: HashSet<TabId> = switched_away.iter().cloned().collect();
-        let rest: Vec<TabId> = asked
-            .iter()
-            .filter(|id| !leaving.contains(*id))
-            .cloned()
-            .collect();
         let unloading: Vec<TabId> =
-            crate::pin_share::with_shared_family(self.s, &self.pinned_panes(&rest))
+            crate::pin_share::with_shared_family(self.s, &self.pinned_panes(asked))
                 .into_iter()
-                .filter(|id| {
-                    self.s.in_pinned_container(id.as_str())
-                        && !leaving.contains(id)
-                        && !(keep && self.is_tile(id))
-                })
+                .filter(|id| self.s.in_pinned_container(id.as_str()))
                 .collect();
-        if unloading.is_empty() && switched_away.is_empty() {
+        if unloading.is_empty() {
             return;
         }
         let mut closing: HashSet<TabId> = asked.iter().cloned().collect();
         closing.extend(unloading.iter().cloned());
-        closing.extend(switched_away.iter().cloned());
-        let gone: HashSet<TabId> = unloading
-            .iter()
-            .chain(switched_away.iter())
-            .cloned()
-            .collect();
+        let gone: HashSet<TabId> = unloading.iter().cloned().collect();
         let windows: Vec<Arc<BrowserWindow>> = self.s.windows.values().cloned().collect();
         let mut unloaded = Vec::new();
         if unloading.len() > 1 {
@@ -1257,19 +1195,17 @@ impl Tx<'_> {
         if !unloaded.is_empty() {
             self.closed_mut().push_tabs(unloaded);
         }
-        let mut planned: Vec<(WindowId, ProfileId, bool, bool, Option<TabId>)> = Vec::new();
+        let mut planned: Vec<(WindowId, ProfileId, bool, Option<TabId>)> = Vec::new();
         for w in &windows {
             for (profile, active) in w.active_tab_ids.iter().filter(|(_, a)| gone.contains(*a)) {
                 let shown = *profile == w.profile_id;
-                let count_kept = shown && leaving.contains(active) && self.runs_in_front(active);
                 let top_app = self.with_top_app(active);
                 let inside_split = self
                     .s
                     .split_of(active.as_str())
                     .is_some_and(|s| s.tab_ids().iter().any(|p| !closing.contains(p)));
-                let directional = !inside_split && !(top_app && keep);
-                let beside = directional
-                    .then(|| self.beside_live_pinned_tab(w, active, &closing, keep))
+                let beside = (!inside_split)
+                    .then(|| self.beside_live_pinned_tab(w, active, &closing))
                     .flatten();
                 let row = (!top_app)
                     .then(|| {
@@ -1281,14 +1217,8 @@ impl Tx<'_> {
                     .or(beside);
                 let replacement = row
                     .or_else(|| self.last_regular_tab(w, active, &closing))
-                    .or_else(|| self.last_live_pinned_tab(w, active, &closing, keep));
-                planned.push((
-                    w.id.clone(),
-                    profile.clone(),
-                    shown,
-                    count_kept,
-                    replacement,
-                ));
+                    .or_else(|| self.last_live_pinned_tab(w, active, &closing, false));
+                planned.push((w.id.clone(), profile.clone(), shown, replacement));
             }
         }
         let leaving_splits: HashSet<TabId> = gone
@@ -1312,10 +1242,7 @@ impl Tx<'_> {
             let rest = self.s.splits[&split].without_panes(&leaving_splits);
             self.replace_split(&split, Some(rest));
         }
-        for (window, profile, shown, count_kept, replacement) in planned {
-            if count_kept {
-                self.out.counts.push(("top_app_closes_kept_running", 1));
-            }
+        for (window, profile, shown, replacement) in planned {
             let replacement = match replacement {
                 Some(tab) => tab,
                 None => match self.new_tab(

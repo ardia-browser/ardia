@@ -78,6 +78,7 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
       this._path = init.path ?? [];
       this._target = init.target ?? null;
       this._eventPhase = init.eventPhase ?? 2;
+      if (init.propertyName !== undefined) this.propertyName = init.propertyName;
     }
     get timeStamp() {
       return this._timeStamp;
@@ -322,7 +323,7 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
     }
     querySelectorAll(selector) {
       if (selector === "*") return pageHosts;
-      return selector === "video, audio" || selector === "video" ? pageMedia : [];
+      return selector === "video, audio" || selector === "video,audio" || selector === "video" ? pageMedia : [];
     }
     getSelection() {
       return new Selection();
@@ -336,6 +337,10 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
     elementFromPoint() {
       layoutReads++;
       return null;
+    }
+    elementsFromPoint() {
+      layoutReads++;
+      return [];
     }
   }
 
@@ -981,6 +986,198 @@ test("a Widevine probe refused without a click stays quiet", async () => {
   assert.deepEqual(drmReports(env), []);
 });
 
+const playingVideo = (env, { poster, posterAttribute } = {}) => {
+  const video = shownVideo(env);
+  video.tagName = "VIDEO";
+  video.muted = false;
+  video.volume = 1;
+  video.ended = false;
+  video.duration = 120;
+  if (poster !== undefined) video.poster = poster;
+  if (posterAttribute !== undefined) video.setAttribute("poster", posterAttribute);
+  video._paused = false;
+  env.setPageMedia([video]);
+  env.dispatchAlong([env.sandbox, env.document, video], mediaEvent("playing", video));
+  env.flushTimers();
+  return video;
+};
+
+const nowPlayingReports = (env) => env.messages.filter((m) => m.kind === "nowPlaying" && m.data).map((m) => m.data);
+
+test("a playing video without Media Session artwork offers its poster as the artwork", () => {
+  const env = loadPageScript({ overrides: { MediaStream: class MediaStream {} } });
+  playingVideo(env, { poster: "/thumbs/clip.jpg" });
+  const reports = nowPlayingReports(env);
+  assert.ok(reports.length > 0, "the playing video is reported");
+  assert.equal(reports.at(-1).artwork, "https://site.example/thumbs/clip.jpg");
+});
+
+test("a data or oversized poster is never offered as artwork, so the report stays small", () => {
+  for (const poster of [`data:image/png;base64,${"A".repeat(80 * 1024)}`, `https://site.example/${"p".repeat(4096)}.jpg`, "blob:https://site.example/1"]) {
+    const env = loadPageScript({ overrides: { MediaStream: class MediaStream {} } });
+    playingVideo(env, { poster });
+    const reports = nowPlayingReports(env);
+    assert.ok(reports.length > 0, "the playing video is reported");
+    assert.equal(reports.at(-1).artwork, null, poster.slice(0, 32));
+  }
+});
+
+test("a playing video with no poster reports no artwork, so the site icon stands in", () => {
+  const env = loadPageScript({ overrides: { MediaStream: class MediaStream {} } });
+  playingVideo(env, { poster: "" });
+  const reports = nowPlayingReports(env);
+  assert.ok(reports.length > 0, "the playing video is reported");
+  assert.equal(reports.at(-1).artwork, null);
+});
+
+const withSessionArtwork = (src) => withSessionArtworks([{ src, sizes: "512x512" }]);
+
+const withSessionArtworks = (artwork) => {
+  class MediaSession {
+    setActionHandler() {}
+    setPositionState() {}
+  }
+  const mediaSession = new MediaSession();
+  mediaSession.playbackState = "playing";
+  mediaSession.metadata = { title: "Clip", artist: "", album: "", artwork };
+  return { MediaStream: class MediaStream {}, navigator: { mediaSession, userActivation: { isActive: true, hasBeenActive: true } } };
+};
+
+test("Media Session artwork that can't be fetched gives way to the video's poster", () => {
+  for (const named of ["blob:https://site.example/1", "data:image/png;base64,AAAA"]) {
+    const env = loadPageScript({ overrides: withSessionArtwork(named) });
+    playingVideo(env, { poster: "/thumbs/clip.jpg" });
+    const reports = nowPlayingReports(env);
+    assert.ok(reports.length > 0, named);
+    assert.equal(reports.at(-1).artwork, "https://site.example/thumbs/clip.jpg", named);
+  }
+  const env = loadPageScript({ overrides: withSessionArtwork("blob:https://site.example/1") });
+  playingVideo(env, { poster: "" });
+  assert.equal(nowPlayingReports(env).at(-1).artwork, "blob:https://site.example/1", "with no poster the page's own artwork is still reported");
+});
+
+test("Media Session artwork on the web still wins over the poster", () => {
+  const env = loadPageScript({ overrides: withSessionArtwork("https://cdn.example/cover.jpg") });
+  playingVideo(env, { poster: "/thumbs/clip.jpg" });
+  assert.equal(nowPlayingReports(env).at(-1).artwork, "https://cdn.example/cover.jpg");
+});
+
+const MIXED_ARTWORK = [
+  { src: "https://cdn.example/cover-256.jpg", sizes: "256x256" },
+  { src: "data:image/png;base64,AAAA", sizes: "512x512" },
+];
+
+test("smaller Media Session artwork on the web wins over a larger data image and the poster", () => {
+  for (const override of ["", ...REGEXP_EXEC_OVERRIDES]) {
+    const env = loadPageScript({ overrides: withSessionArtworks(MIXED_ARTWORK) });
+    if (override) vm.runInContext(override, env.context);
+    playingVideo(env, { poster: "/thumbs/clip.jpg" });
+    const reports = nowPlayingReports(env);
+    assert.ok(reports.length > 0, override);
+    assert.equal(reports.at(-1).artwork, "https://cdn.example/cover-256.jpg", override);
+  }
+  const env = loadPageScript({ overrides: withSessionArtworks(MIXED_ARTWORK.slice(1)) });
+  playingVideo(env, { poster: "" });
+  assert.equal(nowPlayingReports(env).at(-1).artwork, "data:image/png;base64,AAAA", "with nothing on the web and no poster the largest artwork is still reported");
+});
+
+const OVERSIZED_ARTWORK = { src: `https://cdn.example/${"a".repeat(2048)}.jpg`, sizes: "1024x1024" };
+
+test("Media Session artwork over 2048 characters never beats a short cover or hides the poster", () => {
+  const env = loadPageScript({ overrides: withSessionArtworks([OVERSIZED_ARTWORK, { src: "https://cdn.example/cover-96.jpg", sizes: "96x96" }]) });
+  playingVideo(env, { poster: "/thumbs/clip.jpg" });
+  assert.equal(nowPlayingReports(env).at(-1).artwork, "https://cdn.example/cover-96.jpg");
+  const alone = loadPageScript({ overrides: withSessionArtworks([OVERSIZED_ARTWORK]) });
+  playingVideo(alone, { poster: "/thumbs/clip.jpg" });
+  assert.equal(nowPlayingReports(alone).at(-1).artwork, "https://site.example/thumbs/clip.jpg");
+});
+
+test("the largest fetchable Media Session artwork wins whatever its place in the list", () => {
+  const env = loadPageScript({ overrides: withSessionArtworks([{ src: "https://cdn.example/cover-512.jpg", sizes: "512x512" }, { src: "https://cdn.example/cover-96.jpg", sizes: "96x96" }]) });
+  playingVideo(env, { poster: "/thumbs/clip.jpg" });
+  assert.equal(nowPlayingReports(env).at(-1).artwork, "https://cdn.example/cover-512.jpg");
+});
+
+test("Media Session artwork sizes split on any ASCII whitespace, even when the page overrides RegExp.prototype.exec", () => {
+  for (const gap of ["\t", "\n", "\r", "\f"]) {
+    for (const override of ["", ...REGEXP_EXEC_OVERRIDES]) {
+      const env = loadPageScript({
+        overrides: withSessionArtworks([
+          { src: "https://cdn.example/cover-512.jpg", sizes: `16x16${gap}512x512` },
+          { src: "https://cdn.example/cover-256.jpg", sizes: "256x256" },
+        ]),
+      });
+      if (override) vm.runInContext(override, env.context);
+      playingVideo(env, { poster: "" });
+      assert.equal(nowPlayingReports(env).at(-1).artwork, "https://cdn.example/cover-512.jpg", JSON.stringify(gap) + override);
+    }
+  }
+});
+
+test("an empty or blank poster attribute is no artwork, though the reflected poster is the page's own address", () => {
+  for (const posterAttribute of ["", "   ", "\t\n"]) {
+    const env = loadPageScript({ overrides: { MediaStream: class MediaStream {} } });
+    playingVideo(env, { poster: "https://site.example/dir/page", posterAttribute });
+    const reports = nowPlayingReports(env);
+    assert.ok(reports.length > 0, JSON.stringify(posterAttribute));
+    assert.equal(reports.at(-1).artwork, null, JSON.stringify(posterAttribute));
+  }
+  const env = loadPageScript({ overrides: { MediaStream: class MediaStream {} } });
+  playingVideo(env, { poster: "https://site.example/dir/thumb.jpg", posterAttribute: "thumb.jpg" });
+  assert.equal(nowPlayingReports(env).at(-1).artwork, "https://site.example/dir/thumb.jpg", "a relative poster still stands in");
+});
+
+test("a video poster still stands in as artwork when the page overrides RegExp.prototype.exec", () => {
+  for (const override of REGEXP_EXEC_OVERRIDES) {
+    const env = loadPageScript({ overrides: { MediaStream: class MediaStream {} } });
+    vm.runInContext(override, env.context);
+    playingVideo(env, { poster: "/thumbs/clip.jpg" });
+    const reports = nowPlayingReports(env);
+    assert.ok(reports.length > 0, override);
+    assert.equal(reports.at(-1).artwork, "https://site.example/thumbs/clip.jpg", override);
+  }
+});
+
+test("the playing element's volume rides along with now playing, and a page's own volume change is reported", () => {
+  const env = loadPageScript({ overrides: { MediaStream: class MediaStream {} } });
+  const video = playingVideo(env);
+  assert.equal(nowPlayingReports(env).at(-1).volume, 1);
+  video.volume = 0.3;
+  env.dispatchAlong([env.sandbox, env.document, video], mediaEvent("volumechange", video));
+  env.flushTimers();
+  assert.equal(nowPlayingReports(env).at(-1).volume, 0.3, "an in-page volume change reaches the sidebar");
+  video.muted = true;
+  env.dispatchAlong([env.sandbox, env.document, video], mediaEvent("volumechange", video));
+  env.flushTimers();
+  assert.equal(nowPlayingReports(env).at(-1).volume, 0, "a page-muted element reports silence");
+  for (const hostile of [NaN, 7, -1, "0.5"]) {
+    video.muted = false;
+    video.volume = hostile;
+    env.dispatchAlong([env.sandbox, env.document, video], mediaEvent("volumechange", video));
+    env.flushTimers();
+    assert.equal(nowPlayingReports(env).at(-1).volume, null, String(hostile));
+  }
+});
+
+test("the sidebar's volume command sets the playing element's volume and unmutes it, and refuses anything outside 0 to 1", () => {
+  const env = loadPageScript({ overrides: { MediaStream: class MediaStream {} } });
+  const video = playingVideo(env);
+  video.muted = true;
+  env.receive("media", JSON.stringify({ action: "volume", seconds: 0.25 }));
+  env.flushTimers();
+  assert.equal(video.volume, 0.25);
+  assert.equal(video.muted, false, "a level above 0 unmutes the element");
+  assert.equal(nowPlayingReports(env).at(-1).volume, 0.25, "the page reports back at once");
+  for (const hostile of [-0.5, 1.5, null, "0.9", 1e309]) {
+    env.receive("media", JSON.stringify({ action: "volume", seconds: hostile }));
+    assert.equal(video.volume, 0.25, String(hostile));
+  }
+  video.muted = true;
+  env.receive("media", JSON.stringify({ action: "volume", seconds: 0 }));
+  assert.equal(video.volume, 0);
+  assert.equal(video.muted, true, "0 never unmutes");
+});
+
 const TOP_FRAME_ONLY_MESSAGES = ["theme", "scroll", "selection", "pinch"];
 
 test("a subframe runs none of the top frame's theme, scroll, selection or pinch work", () => {
@@ -1008,7 +1205,7 @@ test("the top frame reports its theme at once and watches the page for changes",
     [{ color: "#FFFFFF", source: "background" }],
   );
   assert.ok(env.layoutReads() > 0);
-  assert.ok(env.observed.some((o) => o.target === env.document.head && o.options.childList));
+  assert.equal(env.observed.some((o) => o.target === env.document.head), false, "theme-color is not watched");
   assert.ok(env.observed.some((o) => o.target === env.document.body && o.options.attributes));
   assert.ok(env.listenerTypes(env.document).includes("selectionchange"));
 });
@@ -1065,7 +1262,7 @@ function scrollingPage() {
   let nextTimer = 0;
   const timers = new Map();
   const frames = [];
-  const reads = { style: 0, hits: 0 };
+  const reads = { style: 0, hits: 0, xs: [] };
   const env = loadPageScript({ overrides: {
     performance: { now: () => now, timeOrigin: 0 },
     setTimeout: (fn, ms = 0) => {
@@ -1082,9 +1279,10 @@ function scrollingPage() {
   const scroller = { scrollHeight: 20000, clientHeight: 800, clientWidth: 1280 };
   Object.defineProperty(scroller, "scrollTop", { get: () => y });
   env.document.scrollingElement = scroller;
-  env.document.elementFromPoint = () => {
+  env.document.elementsFromPoint = (x) => {
     reads.hits++;
-    return null;
+    reads.xs.push(x);
+    return [];
   };
   Object.defineProperty(env.sandbox, "scrollY", { get: () => y, configurable: true });
   const settle = (ms) => {
@@ -1120,6 +1318,7 @@ function scrollingPage() {
   settle(4000);
   reads.style = 0;
   reads.hits = 0;
+  reads.xs = [];
   const scrollStates = () => env.messages.filter((m) => m.kind === "scroll").map((m) => m.data.state);
   const page = { env, reads, gesture, settle, scrollStates, framesAsked: 0 };
   return page;
@@ -1128,11 +1327,13 @@ function scrollingPage() {
 test("a scroll gesture costs one theme sample when it leaves the top and one when it settles, and no direction work by default", () => {
   const page = scrollingPage();
   page.gesture(60, 40);
-  assert.equal(page.reads.hits, 3, "elementFromPoint calls during the gesture");
+  assert.equal(page.reads.hits, 4, "four probes for one band sample when leaving the top");
+  assert.deepEqual(page.reads.xs, [0, 320, 640, 960], "probes left edge, a quarter, half and three quarters across");
+  assert.equal(page.framesAsked, 1, "one frame for the top-crossing sample, never mid-page");
   assert.ok(page.reads.style <= 2, `${page.reads.style} computed-style reads during the gesture`);
   assert.deepEqual(page.scrollStates(), []);
   page.settle(400);
-  assert.equal(page.reads.hits, 6, "one more sample once the gesture settles");
+  assert.equal(page.reads.hits, 8, "one more sample once the gesture settles");
   assert.deepEqual(page.scrollStates(), []);
 });
 
@@ -1159,7 +1360,8 @@ test("scrolling an inner scroller asks for no frame per scroll and samples the t
   assert.equal(page.framesAsked, 0);
   assert.equal(page.reads.hits, 0);
   page.settle(400);
-  assert.equal(page.reads.hits, 3);
+  assert.deepEqual(page.reads.xs, [0, 320, 640, 960]);
+  assert.equal(page.reads.hits, 4);
 });
 
 test("a page back from the cache or out of a prerender asks for the scroll direction setting and follows the answer", () => {
@@ -1183,19 +1385,218 @@ test("a page back from the cache or out of a prerender asks for the scroll direc
   assert.deepEqual(page.scrollStates(), ["down"]);
 });
 
-test("the toolbar tint is sampled at once when the page returns to the top and never mid-page", () => {
+test("the toolbar tint is sampled at once when the page returns to the top and never mid-page without a translucent header", () => {
   const page = scrollingPage();
   page.gesture(60, 40);
   page.settle(400);
   page.reads.hits = 0;
+  page.reads.xs = [];
   page.framesAsked = 0;
   page.gesture(30, -20);
   assert.equal(page.reads.hits, 0, "mid-page scrolling samples nothing");
   assert.equal(page.framesAsked, 0, "mid-page scrolling asks for no frame");
   page.gesture(90, -20);
-  assert.equal(page.reads.hits, 3, "returning to the top samples before the gesture settles");
+  assert.equal(page.reads.hits, 4, "returning to the top samples before the gesture settles");
   page.settle(400);
-  assert.equal(page.reads.hits, 6);
+  assert.equal(page.reads.hits, 4, "already sampled at the final position, so settle skips a redundant pass");
+  assert.deepEqual(page.reads.xs.slice(-4), [0, 320, 640, 960], "back at the top the four top probes decide again");
+});
+
+test("a translucent fixed header keeps sampling at most every 100 ms while scrolling mid-page", () => {
+  const page = scrollingPage();
+  const glass = new page.env.sandbox.HTMLElement({ localName: "header" });
+  glass.getBoundingClientRect = () => ({ left: 0, right: 1280, top: 0, bottom: 60, width: 1280, height: 60 });
+  const section = new page.env.sandbox.HTMLElement({ localName: "section" });
+  section.getBoundingClientRect = () => ({ left: 0, right: 1280, top: 0, bottom: 800, width: 1280, height: 800 });
+  page.env.sandbox.getComputedStyle = (el) => {
+    page.reads.style++;
+    if (el === glass) return { backgroundColor: "rgba(255, 255, 255, 0.6)", backgroundImage: "none", position: "fixed", opacity: "1", visibility: "visible" };
+    if (el === section) return { backgroundColor: "rgb(229, 57, 53)", backgroundImage: "none", position: "static", opacity: "1", visibility: "visible" };
+    return { backgroundColor: "rgb(255, 255, 255)", position: "static", colorScheme: "normal", scrollSnapType: "none", writingMode: "horizontal-tb" };
+  };
+  page.env.document.elementsFromPoint = (x) => {
+    page.reads.hits++;
+    page.reads.xs.push(x);
+    return [glass, section, page.env.document.body, page.env.document.documentElement];
+  };
+  page.gesture(60, 40);
+  assert.equal(page.framesAsked, 5, "translucent pinned header samples at most every 100 ms during a 480 ms gesture");
+  assert.equal(page.reads.hits, 20);
+  page.settle(400);
+  assert.equal(page.reads.hits, 24);
+  page.reads.hits = 0;
+  page.framesAsked = 0;
+  page.gesture(1, 40);
+  page.gesture(1, 40);
+  assert.equal(page.framesAsked, 1, "the second mid-page scroll waits behind the 100 ms gap");
+  page.gesture(1, -2480);
+  assert.equal(page.framesAsked, 2, "returning to the top promotes the pending delayed sample instead of waiting 100 ms");
+  assert.equal(page.reads.hits, 8);
+});
+
+function bandPage({ scrollY = 0, page = "rgb(255, 255, 255)" } = {}) {
+  const env = loadPageScript();
+  env.setPageColor(page);
+  let y = scrollY;
+  const bands = [];
+  const band = ({ left = 0, width = 1280, top = 0, height = 64, background = "rgba(0, 0, 0, 0)", position = "static", opacity = "1", image = "none", tag = "div", parent = null, front = false }) => {
+    const el = new env.sandbox.HTMLElement({ localName: tag, parentElement: parent });
+    el._style = { backgroundColor: background, backgroundImage: image, position, opacity, visibility: "visible" };
+    el.getBoundingClientRect = () => ({ left, right: left + width, top, bottom: top + height, width, height });
+    if (front) bands.unshift(el);
+    else bands.push(el);
+    return el;
+  };
+  env.document.elementsFromPoint = (x, py) => {
+    const hit = bands.filter((el) => {
+      const box = el.getBoundingClientRect();
+      return x >= box.left && x < box.right && py >= box.top && py < box.bottom;
+    });
+    return [...hit, env.document.body, env.document.documentElement];
+  };
+  Object.defineProperty(env.sandbox, "scrollY", { get: () => y, configurable: true });
+  const themes = () => env.messages.filter((m) => m.kind === "theme").map((m) => m.data);
+  const resample = () => {
+    env.sandbox.dispatchEvent(new env.sandbox.Event("resize"));
+    env.runFrames();
+    return themes().at(-1);
+  };
+  const scrollTo = (next) => {
+    y = next;
+    return resample();
+  };
+  const fresh = () => {
+    env.sandbox.dispatchEvent(new env.sandbox.PageTransitionEvent("pageshow", { persisted: true }));
+    return themes().at(-1);
+  };
+  return { env, band, themes, resample, scrollTo, fresh };
+}
+
+test("the toolbar takes the header painted under it and ignores the page's theme-color, as Dia 1.60 does", () => {
+  const page = bandPage({ page: "rgb(13, 17, 23)" });
+  const meta = new page.env.sandbox.HTMLElement({ localName: "meta", attrs: { name: "theme-color", content: "#1e2327" } });
+  page.env.document.querySelectorAll = (selector) => (String(selector).includes("theme-color") ? [meta] : []);
+  page.band({ height: 64, background: "rgb(1, 4, 9)" });
+  assert.deepEqual(page.resample(), { color: "#010409", source: "header" });
+  assert.deepEqual(page.scrollTo(300), { color: "#0D1117", source: "background" }, "scrolled past a header that doesn't stick, the page's own background shows");
+  assert.deepEqual(page.scrollTo(0), { color: "#010409", source: "header" });
+});
+
+test("once the page is scrolled only a fixed or sticky band colours the toolbar, never the sections passing under it", () => {
+  const page = bandPage({ scrollY: 1450 });
+  page.band({ height: 700, background: "rgb(26, 35, 126)" });
+  assert.deepEqual(page.resample(), { color: "#FFFFFF", source: "background" });
+  const header = page.band({ height: 56, position: "sticky", front: true });
+  page.band({ height: 56, background: "rgb(98, 0, 238)", parent: header, front: true });
+  assert.deepEqual(page.resample(), { color: "#6200EE", source: "header" });
+});
+
+test("a scrolled sticky header beside a narrow left sidebar still colours the toolbar, including fractional right edges", () => {
+  const page = bandPage({ scrollY: 400 });
+  page.band({ left: 0, width: 260, height: 800, position: "fixed", background: "rgb(20, 20, 20)" });
+  page.band({ left: 260, width: 1019.6, height: 56, position: "sticky", background: "rgb(98, 0, 238)" });
+  assert.deepEqual(page.resample(), { color: "#6200EE", source: "header" });
+});
+
+test("a translucent fixed header is blended over what is painted beneath it, ignoring invisible ancestors", () => {
+  const page = bandPage({ scrollY: 1360 });
+  const hidden = page.band({ height: 700, opacity: "0" });
+  page.band({ height: 700, background: "rgb(229, 57, 53)", parent: hidden });
+  page.band({ height: 60, background: "rgba(255, 255, 255, 0.6)", position: "fixed", front: true });
+  assert.deepEqual(page.resample(), { color: "#FFFFFF", source: "background" }, "an opacity: 0 ancestor hides its opaque child");
+  hidden._style = { ...hidden._style, opacity: "1" };
+  assert.deepEqual(page.resample(), { color: "#F5B0AE", source: "header" });
+
+  const bodyHidden = bandPage({ scrollY: 0 });
+  bodyHidden.env.document.body._style = { ...bodyHidden.env.document.body._style, backgroundColor: "rgb(255, 255, 255)", opacity: "0" };
+  bodyHidden.band({ height: 64, background: "rgb(229, 57, 53)", parent: bodyHidden.env.document.body });
+  assert.deepEqual(bodyHidden.resample(), { color: "#FFFFFF", source: "background" }, "opacity: 0 on document.body hides its descendants too");
+
+  const group = bandPage({ scrollY: 400 });
+  const parent = group.band({ height: 60, background: "rgb(0, 0, 0)", position: "fixed", opacity: "0.5" });
+  group.band({ height: 60, background: "rgb(255, 255, 255)", parent, front: true });
+  assert.deepEqual(group.resample(), { color: "#FFFFFF", source: "background" }, "an opaque child occludes its semi-transparent parent instead of double-blending");
+});
+
+test("at the top four probes across the width vote, and thin, narrow or inset elements don't count", () => {
+  const columns = (widths, colors) => {
+    const page = bandPage({ page: "rgb(240, 235, 227)" });
+    let left = 0;
+    widths.forEach((share, i) => {
+      const width = i === widths.length - 1 ? 1280 - left : Math.round(share * 1280);
+      page.band({ left, width, height: 400, background: colors[i] });
+      left += width;
+    });
+    return page.resample();
+  };
+  const red = "rgb(229, 57, 53)";
+  const green = "rgb(67, 160, 71)";
+  const blue = "rgb(30, 136, 229)";
+  assert.deepEqual(columns([0.5, 0.5], [red, blue]), { color: "#E53935", source: "header" }, "a tie Dia breaks at random goes to the leftmost colour");
+  assert.deepEqual(columns([0.47, 0.06, 0.47], [red, green, blue]), { color: "#E53935", source: "header" });
+  assert.deepEqual(columns([0.2, 0.8], [red, green]), { color: "#43A047", source: "header" });
+  assert.deepEqual(columns([0.25, 0.5, 0.25], [green, blue, green]), { color: "#F0EBE3", source: "background" }, "a middle column touches neither edge");
+  for (const box of [{ height: 4 }, { left: 160, width: 960, height: 400 }, { left: 0, width: 300, height: 400 }]) {
+    const page = bandPage({ page: "rgb(240, 235, 227)" });
+    page.band({ ...box, background: "rgb(255, 0, 0)" });
+    page.band({ top: 4, height: 400, background: "rgb(33, 150, 243)" });
+    assert.deepEqual(page.resample(), { color: "#F0EBE3", source: "background" }, JSON.stringify(box));
+  }
+  for (const [height, color] of [[5, "#F0EBE3"], [6, "#FF0000"]]) {
+    const page = bandPage({ page: "rgb(240, 235, 227)" });
+    page.band({ height, background: "rgb(255, 0, 0)" });
+    assert.equal(page.resample().color, color, `a ${height} px stripe on a 2x screen is ${height * 2} device pixels`);
+  }
+});
+
+test("a sticky header that changes colour as the page scrolls is followed once its transition ends, while unrelated transitions skip hit tests", () => {
+  const page = bandPage({ scrollY: 400 });
+  const header = page.band({ height: 56, position: "sticky", background: "rgb(3, 4, 31)" });
+  const button = new page.env.sandbox.HTMLElement({ localName: "button" });
+  button.getBoundingClientRect = () => ({ left: 20, right: 120, top: 300, bottom: 332, width: 100, height: 32 });
+  assert.deepEqual(page.resample(), { color: "#03041F", source: "header" });
+  page.env.flushTimers();
+  page.env.runIdle();
+  page.env.runFrames();
+  const baseHits = page.env.layoutReads();
+  const prevElementsFromPoint = page.env.document.elementsFromPoint;
+  let hits = 0;
+  page.env.document.elementsFromPoint = (x, py) => {
+    hits++;
+    return prevElementsFromPoint(x, py);
+  };
+  header._style = { ...header._style, backgroundColor: "rgb(26, 32, 129)" };
+  page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("transitionend", { target: header, propertyName: "color" }));
+  page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("transitionend", { target: button, propertyName: "background-color" }));
+  page.env.flushTimers();
+  page.env.runFrames();
+  page.env.flushTimers();
+  assert.equal(hits, 0, "irrelevant property or small off-band element never triggers elementsFromPoint");
+  assert.deepEqual(page.themes().at(-1), { color: "#03041F", source: "header" }, "nothing else looks again");
+  page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("transitionend", { target: header, propertyName: "background-color" }));
+  page.env.flushTimers();
+  page.env.runFrames();
+  page.env.flushTimers();
+  assert.ok(hits > 0 && page.env.layoutReads() >= baseHits);
+  assert.deepEqual(page.themes().at(-1), { color: "#1A2081", source: "header" });
+  header.getBoundingClientRect = () => ({ left: 0, right: 1280, top: -80, bottom: -24, width: 1280, height: 56 });
+  page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("transitionend", { target: header, propertyName: "transform" }));
+  page.env.flushTimers();
+  page.env.runFrames();
+  page.env.flushTimers();
+  assert.deepEqual(page.themes().at(-1), { color: "#FFFFFF", source: "background" }, "a previously sampled header that slides above the viewport resamples");
+});
+
+test("a picture or gradient at the top shows the page background, and a coloured band under an image keeps its colour", () => {
+  const page = bandPage({ page: "rgb(26, 32, 129)" });
+  const hero = page.band({ height: 500, image: "url(https://cdn.example/hero.webp)" });
+  assert.deepEqual(page.fresh(), { color: "#1A2081", source: "background" }, "Dia reads the hero's pixels; without them the page shows through");
+  hero._style = { ...hero._style, backgroundImage: "linear-gradient(90deg, rgb(255, 107, 107), rgb(78, 205, 196))" };
+  assert.deepEqual(page.resample(), { color: "#1A2081", source: "background" });
+  page.band({ height: 64, background: "rgb(46, 125, 50)", image: "url(logo.svg)", front: true });
+  assert.deepEqual(page.resample(), { color: "#2E7D32", source: "header" });
+  page.band({ height: 500, tag: "video", front: true });
+  assert.deepEqual(page.resample(), { color: "#1A2081", source: "background" });
 });
 
 test("switching scroll direction off and on starts from where the page is", () => {

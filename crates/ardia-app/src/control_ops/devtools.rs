@@ -108,6 +108,10 @@ pub fn owner_of(connection: u64) -> String {
     format!("s{}c{connection}", epoch())
 }
 
+pub fn attached_tabs() -> Vec<String> {
+    with_sessions(|sessions| sessions.values().map(|owned| owned.tab.clone()).collect())
+}
+
 pub fn live_sessions() -> usize {
     with_sessions(|sessions| sessions.len())
 }

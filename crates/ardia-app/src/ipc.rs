@@ -1588,13 +1588,22 @@ pub mod socket {
 
         fn answer(&self, request: u64, line: &[u8], peer: Option<&UnixStream>) -> bool {
             let _counting = crate::counted::carried().enter();
-            let peer_left = || peer.is_some_and(crate::control_doorbell::peer_left);
+            let peer_state = || match peer {
+                Some(stream) if crate::control_doorbell::peer_left(stream) => {
+                    if crate::control_doorbell::peer_hung_up(stream) {
+                        super::wire::Peer::Gone
+                    } else {
+                        super::wire::Peer::DoneWriting
+                    }
+                }
+                _ => super::wire::Peer::Here,
+            };
             let answer = answer_wire_line_with(
                 self.connection,
                 request,
                 line,
                 &self.coordinator,
-                Some(&peer_left),
+                Some(&peer_state),
             );
             if !self.live()
                 || !crate::control_events::write_permitted(&self.writer, &*self.permit, &answer)

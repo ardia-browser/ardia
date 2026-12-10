@@ -13,10 +13,10 @@ use crate::policy::AppPolicy;
 use crate::shell::{self, ShellMode};
 
 pub fn run(args: impl IntoIterator<Item = OsString>) -> i32 {
+    crate::telemetry_events::mark_main_entry();
     if cli::prewarm_only(&|name| std::env::var(name).ok()) {
         return 0;
     }
-    crate::telemetry_events::mark_main();
     crate::launch_journey::watch_appkit();
     crate::logging::init();
     #[cfg(target_os = "macos")]

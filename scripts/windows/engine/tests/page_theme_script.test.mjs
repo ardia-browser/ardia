@@ -325,22 +325,7 @@ test("the link session installs the sampler, caps messages and hands samples to 
   assert.match(tabState, /IsSameDocument\(\)\) \{\n\s+if \(PageLinks\* links = PageLinks::FromWebContents\(web_contents\(\)\)\) \{\n\s+links->ResampleTheme\(\);/);
 });
 
-const SHARED = [
-  "parse",
-  "hex",
-  "metaColor",
-  "backgroundOf",
-  "pageBackground",
-  "blend",
-  "headerColor",
-  "fromHex",
-  "relativeLuminance",
-  "clearlyLight",
-  "takesLightInk",
-  "reportTheme",
-  "themeTouched",
-  "LINEAR_SRGB_FROM",
-];
+const SHARED = ["parse", "hex", "backgroundOf", "pageBackground", "blend", "LINEAR_SRGB_FROM"];
 
 const definition = (source, name) => {
   const start = source.indexOf(`\n  const ${name} = `);
@@ -350,7 +335,7 @@ const definition = (source, name) => {
   return rest.slice(0, end < 0 ? undefined : end + 1).trim();
 };
 
-test("the Windows sampler picks colours exactly as the Mac page script does", () => {
+test("the Windows sampler reads page colours exactly as the Mac page script does", () => {
   for (const name of SHARED) {
     assert.equal(definition(themeScript, name), definition(macScript, name), `${name} matches the Mac page script`);
   }

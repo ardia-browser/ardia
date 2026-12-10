@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { haptics } from "../../state/app/haptics";
 import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { appVersion, clearBrowsingData, openFromSettings, websiteDataClearsByTime } from "../../state/settings/actions";
 import { popSettings, pushSettings } from "../../state/settings/nav";
@@ -24,7 +23,6 @@ export function ClearDataPage({ onBack = popSettings }: { onBack?: () => void })
   const choice = clearChoice(history, cache, cookies, archive, range);
   const [byTime] = useState(websiteDataClearsByTime);
   const clear = async () => {
-    haptics.warning();
     setClearing(true);
     await clearBrowsingData(choice, range);
     setClearing(false);

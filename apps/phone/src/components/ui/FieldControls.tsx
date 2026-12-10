@@ -56,14 +56,15 @@ type ToggleIconButtonProps = SlotProps & {
   longPressLabel?: string;
   screenReaderLongPress?: () => void;
   dims?: PressDims;
+  scales?: boolean;
   children: ReactNode;
 };
 
-export function ToggleIconButton({ checked, onChange, label, hint, role = "switch", disabled = false, visual = glyphSlot.icon, layout = "slot", style, testID, onPressIn, onLongPress, longPressLabel, screenReaderLongPress, dims = "button", children }: ToggleIconButtonProps) {
+export function ToggleIconButton({ checked, onChange, label, hint, role = "switch", disabled = false, visual = glyphSlot.icon, layout = "slot", style, testID, onPressIn, onLongPress, longPressLabel, screenReaderLongPress, dims = "button", scales = true, children }: ToggleIconButtonProps) {
   const { box, slop } = slotPlacement(visual, layout);
   const longPressAction = onLongPress ? screenReaderActions([{ name: "longpress", label: longPressLabel, run: screenReaderLongPress ?? onLongPress }]) : {};
   const dimsButton = dims === "button";
-  const pressStyle = usePressStyle("icon", { disabled, style: [box, style] });
+  const pressStyle = usePressStyle("icon", { disabled, scales, style: [box, style] });
   return (
     <Pressable
       testID={testID}
@@ -79,7 +80,7 @@ export function ToggleIconButton({ checked, onChange, label, hint, role = "switc
       onLongPress={onLongPress}
       style={dimsButton ? pressStyle : [box, style]}
     >
-      {dimsButton ? children : <GlyphPressFace testID={`toggleIconButton:${label}`} disabled={disabled}>{children}</GlyphPressFace>}
+      {dimsButton ? children : <GlyphPressFace testID={`toggleIconButton:${label}`} disabled={disabled} scales={scales}>{children}</GlyphPressFace>}
     </Pressable>
   );
 }

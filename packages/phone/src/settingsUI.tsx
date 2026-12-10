@@ -108,11 +108,30 @@ type SpaceFunctions = {
 
 const spaceFunctions = () => requireOptionalNativeModule<SpaceFunctions>(SETTINGS_UI_MODULE);
 
-export const spaceMenuSymbol = (name: string, icon?: string | null): string | null => spaceFunctions()?.spaceMenuSymbol(name, icon ?? null) ?? null;
+function remembered<T>(answer: (key: string) => T): (key: string) => T {
+  const answers = new Map<string, T>();
+  return (key) => {
+    if (answers.has(key)) return answers.get(key)!;
+    const found = answer(key);
+    answers.set(key, found);
+    return found;
+  };
+}
 
-export const spaceSymbol = (icon?: string | null): string | null => spaceFunctions()?.spaceSymbol(icon ?? null) ?? null;
+const menuSymbols = remembered((key) => {
+  const [name, icon] = JSON.parse(key) as [string, string | null];
+  return spaceFunctions()?.spaceMenuSymbol(name, icon) ?? null;
+});
 
-export const spaceColor = (name?: string | null): { light: string; dark: string } | null => spaceFunctions()?.spaceColor(name ?? null) ?? null;
+const symbols = remembered((key) => spaceFunctions()?.spaceSymbol(JSON.parse(key) as string | null) ?? null);
+
+const colors = remembered((key) => spaceFunctions()?.spaceColor(JSON.parse(key) as string | null) ?? null);
+
+export const spaceMenuSymbol = (name: string, icon?: string | null): string | null => menuSymbols(JSON.stringify([name, icon ?? null]));
+
+export const spaceSymbol = (icon?: string | null): string | null => symbols(JSON.stringify(icon ?? null));
+
+export const spaceColor = (name?: string | null): { light: string; dark: string } | null => colors(JSON.stringify(name ?? null));
 
 const ardia = (name: string, params: Record<string, unknown> = {}): ModifierConfig | null => (settingsUIAvailable() ? modifierHelpers().createModifier(`ardia.${name}`, params) : null);
 

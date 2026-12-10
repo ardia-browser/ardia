@@ -975,6 +975,11 @@ impl AppCoordinator {
                             tab,
                             bridge.tab_profiles.get(*tab).copied(),
                         )
+                        || bridge.tab_containers.get(*tab).is_some_and(|bound| {
+                            current
+                                .tab(tab.as_str())
+                                .is_some_and(|listed| listed.container_id != *bound)
+                        })
                 })
                 .map(|(tab, engine_tab)| (tab.clone(), *engine_tab))
                 .collect()
@@ -1009,6 +1014,7 @@ impl AppCoordinator {
             .translate
             .forget_missing(|tab| state.tab(tab.as_str()).is_some());
         drop(bridge);
+        crate::control_ops::challenge::forget_closed(state);
         if !ended.is_empty() {
             self.cancel_translations(ended);
         }
@@ -1278,14 +1284,28 @@ impl AppCoordinator {
                 WindowTabs::Waiting
             };
         };
-        let set = self.bridge.lock().window_profiles.get(&window.id) != Some(&window.profile_id);
+        let shown_profile = self.bridge.lock().window_profiles.get(&window.id).cloned();
+        let set = shown_profile.as_ref() != Some(&window.profile_id);
         if set {
             match engine.set_active_profile(engine_window, Some(profile)) {
                 Ok(()) => {
-                    self.bridge
-                        .lock()
+                    let mut bridge = self.bridge.lock();
+                    bridge
                         .window_profiles
                         .insert(window.id.clone(), window.profile_id.clone());
+                    let switched =
+                        shown_profile.is_some() && window.kind != WindowKind::LittleArdia;
+                    match window.active_tab().filter(|_| switched) {
+                        Some(tab) => {
+                            bridge.profile_switch_refocus.insert(
+                                window.id.clone(),
+                                (window.profile_id.clone(), tab.clone()),
+                            );
+                        }
+                        None => {
+                            bridge.profile_switch_refocus.remove(&window.id);
+                        }
+                    }
                 }
                 Err(problem) => {
                     log::warn!("{} couldn't show its profile: {problem}", window.id);
@@ -1348,6 +1368,7 @@ impl AppCoordinator {
                 WindowTabs::Waiting
             };
         self.drop_stale_deferral(&window.id, window.active_tab());
+        let mut profile_page_shown = false;
         if let Some(engine_tab) = active {
             let (current, already_deferred) = {
                 let bridge = self.bridge.lock();
@@ -1360,6 +1381,7 @@ impl AppCoordinator {
                 )
             };
             if current == Some(engine_tab) {
+                profile_page_shown = true;
                 let latest = self.latest_active_tab(&window.id);
                 let mut bridge = self.bridge.lock();
                 bridge.deferred_activate.remove(&window.id);
@@ -1394,7 +1416,7 @@ impl AppCoordinator {
                     );
                 } else {
                     self.bridge.lock().deferred_activate.remove(&window.id);
-                    self.activate_engine_tab(
+                    let shown = self.activate_engine_tab(
                         &window.id,
                         engine,
                         engine_window,
@@ -1403,6 +1425,7 @@ impl AppCoordinator {
                         current,
                         now,
                     );
+                    profile_page_shown = shown;
                 }
             }
         }
@@ -1413,6 +1436,12 @@ impl AppCoordinator {
             .shown
             .insert(window.id.clone(), shown_now.clone())
             .unwrap_or_default();
+        if profile_page_shown
+            && let Some(tab) = window.active_tab()
+            && self.take_profile_switch_refocus(window)
+        {
+            self.ask_to_refocus_page(tab);
+        }
         for (tab, engine_tab) in &live {
             if !before.contains(tab) {
                 let _ = engine.note_shown(*engine_tab, true);
@@ -1596,6 +1625,16 @@ impl AppCoordinator {
         }
     }
 
+    fn take_profile_switch_refocus(&self, window: &BrowserWindow) -> bool {
+        self.bridge
+            .lock()
+            .profile_switch_refocus
+            .remove(&window.id)
+            .is_some_and(|(profile, tab)| {
+                profile == window.profile_id && window.active_tab() == Some(&tab)
+            })
+    }
+
     pub(crate) fn flush_deferred_activate(&self, window_id: &WindowId, expected_seq: Option<u64>) {
         if self.is_shutting_down() {
             return;
@@ -1647,6 +1686,7 @@ impl AppCoordinator {
             std::time::Instant::now(),
         );
         if shown {
+            self.bridge.lock().profile_switch_refocus.remove(window_id);
             self.ask_to_refocus_page(&pending.2);
         }
     }
@@ -2388,6 +2428,7 @@ impl AppCoordinator {
                 url,
                 profile,
                 foreground: false,
+                container: listed.container_id.as_ref().map(ToString::to_string),
             },
         ) {
             Ok(engine_tab) => {
@@ -2493,7 +2534,13 @@ impl AppCoordinator {
         let into_empty_strip = self.strip_is_empty(&state, &listed.window_id, &listed.profile_id);
         let reopening = listed.page.pending_restore().is_some();
         let restored = match state_text {
-            Some(text) => match engine.restore_tab(engine_window, Some(text), profile, false) {
+            Some(text) => match engine.restore_tab(
+                engine_window,
+                Some(text),
+                profile,
+                false,
+                listed.container_id.as_ref().map(|id| id.as_str()),
+            ) {
                 Ok(tab) => tab,
                 Err(problem) => {
                     log::warn!("{tab} couldn't restore its saved page: {problem}");
@@ -2546,6 +2593,7 @@ impl AppCoordinator {
                     },
                     profile,
                     foreground: false,
+                    container: listed.container_id.as_ref().map(ToString::to_string),
                 },
             ) {
                 Ok(engine_tab) => Some(engine_tab),
@@ -2687,6 +2735,12 @@ impl AppCoordinator {
             let prev = bridge.tabs.by_left(tab).copied();
             bridge.tabs.insert(tab.clone(), engine_tab);
             bridge.tab_homes.insert(tab.clone(), window.clone());
+            if prev != Some(engine_tab) || !bridge.tab_containers.contains_key(tab) {
+                bridge.tab_containers.insert(
+                    tab.clone(),
+                    listed.and_then(|listed| listed.container_id.clone()),
+                );
+            }
             match profile {
                 Some(profile) => {
                     bridge.tab_profiles.insert(tab.clone(), profile);
@@ -2835,12 +2889,14 @@ impl AppCoordinator {
             bridge.engine_new_tabs.remove(tab);
             bridge.tab_homes.remove(tab);
             bridge.tab_profiles.remove(tab);
+            bridge.tab_containers.remove(tab);
             bridge.tab_engine_profiles.remove(tab);
             bridge.applied.remove(tab);
             bridge.media.waiting_for_wake.remove(tab);
             bridge.icon_themes.remove(tab);
             bridge.icon_urls.remove(tab);
             bridge.favicon_pages.remove(tab);
+            bridge.theme_stale.remove(tab);
             bridge.readers.remove(tab);
             bridge.devtools_open.remove(tab);
             bridge.pending_restores.remove(tab);
@@ -2926,7 +2982,13 @@ impl AppCoordinator {
         ) else {
             return;
         };
-        match engine.duplicate_tab(engine_window, source_tab, profile, false) {
+        match engine.duplicate_tab(
+            engine_window,
+            source_tab,
+            profile,
+            false,
+            listed.container_id.as_ref().map(|id| id.as_str()),
+        ) {
             Ok(Some(engine_tab)) => {
                 self.bind_tab_in(copy, engine_tab, &listed.window_id, Some(profile))
             }
@@ -3027,6 +3089,7 @@ impl AppCoordinator {
         bridge.snapshots_pending.remove(window);
         bridge.pin_dialogs.remove(window);
         bridge.pages_to_refocus.remove(window);
+        bridge.profile_switch_refocus.remove(window);
     }
 }
 
@@ -3609,6 +3672,230 @@ mod little_frame_tests {
     }
 
     #[test]
+    fn switching_profiles_queues_a_refocus_for_the_newly_activated_profiles_page() {
+        let (app, _engine) = coordinator_with_backend(EngineBackend::Mac);
+        let window = app.store().snapshot().window_order[0].clone();
+        let home = app
+            .store()
+            .snapshot()
+            .window(window.as_str())
+            .expect("window")
+            .profile_id
+            .clone();
+        pump_settled(&app);
+        let pending = |app: &AppCoordinator| {
+            app.bridge
+                .lock()
+                .profile_switch_refocus
+                .get(&window)
+                .cloned()
+        };
+        assert!(
+            ardia_ui::UiHost::take_pages_to_refocus(app.as_ref(), &window).is_empty()
+                && pending(&app).is_none(),
+            "a window getting its first profile is not a profile switch"
+        );
+        let work = create_profile(&app, "Work");
+        let home_tab = new_tab(&app, &window, "https://home.example/", Some(home.clone()));
+        pump_settled(&app);
+        switch_profile(&app, &window, &work);
+        let work_tab = new_tab(&app, &window, "https://work.example/", Some(work.clone()));
+        pump_settled(&app);
+        assert_eq!(
+            pending(&app),
+            None,
+            "showing the switched profile's page spends its refocus"
+        );
+        switch_profile(&app, &window, &home);
+        let _ = ardia_ui::UiHost::take_pages_to_refocus(app.as_ref(), &window);
+
+        switch_profile(&app, &window, &work);
+        assert_eq!(
+            ardia_ui::UiHost::take_pages_to_refocus(app.as_ref(), &window),
+            vec![work_tab],
+            "switching profiles queues an engine focus request for the new profile's active page"
+        );
+        assert!(
+            ardia_ui::UiHost::take_pages_to_refocus(app.as_ref(), &window).is_empty(),
+            "the queued refocus request is consumed once"
+        );
+
+        switch_profile(&app, &window, &home);
+        assert_eq!(
+            ardia_ui::UiHost::take_pages_to_refocus(app.as_ref(), &window),
+            vec![home_tab],
+            "switching back queues a refocus for the previous profile's active page"
+        );
+    }
+
+    #[test]
+    fn a_profile_switch_whose_page_wakes_later_refocuses_it_once_the_deferred_activation_lands() {
+        let (app, _engine) = coordinator_with_backend(EngineBackend::Mac);
+        let window = app.store().snapshot().window_order[0].clone();
+        let home = app
+            .store()
+            .snapshot()
+            .window(window.as_str())
+            .expect("window")
+            .profile_id
+            .clone();
+        let work = create_profile(&app, "Work");
+        let home_tab = new_tab(&app, &window, "https://home.example/", Some(home.clone()));
+        pump_settled(&app);
+        switch_profile(&app, &window, &work);
+        let work_tab = new_tab(&app, &window, "https://work.example/", Some(work.clone()));
+        pump_settled(&app);
+        switch_profile(&app, &window, &home);
+        let take = |app: &AppCoordinator| ardia_ui::UiHost::take_pages_to_refocus(app, &window);
+        let pending = |app: &AppCoordinator| {
+            app.bridge
+                .lock()
+                .profile_switch_refocus
+                .get(&window)
+                .cloned()
+        };
+        let shown = |app: &AppCoordinator| app.bridge.lock().engine_active.get(&window).copied();
+        let _ = take(&app);
+        assert_eq!(shown(&app), app.engine_tab(&home_tab));
+        WAKES_SWITCHES_WITHOUT_A_WINDOW.with(|wakes| wakes.set(true));
+
+        app.dispatch_action(Action::SwitchProfile {
+            window: window.clone(),
+            profile: work.clone(),
+        })
+        .unwrap();
+        app.reconcile();
+        let (waiting, ticket) = app
+            .bridge
+            .lock()
+            .deferred_activate
+            .get(&window)
+            .map(|(_, _, tab, generation)| (tab.clone(), *generation))
+            .expect("the switched profile's page waits to wake before it shows");
+        assert_eq!(waiting, work_tab);
+        assert_eq!(shown(&app), app.engine_tab(&home_tab));
+        assert_eq!(
+            pending(&app),
+            Some((work, work_tab.clone())),
+            "the switch keeps its refocus while its page waits to wake"
+        );
+        assert!(
+            take(&app).is_empty(),
+            "nothing asks for focus before the switched profile's page shows"
+        );
+        app.reconcile();
+        assert!(take(&app).is_empty());
+
+        app.release_tab_switch(&window, &work_tab, ticket);
+        assert_eq!(shown(&app), app.engine_tab(&work_tab));
+        assert_eq!(
+            take(&app),
+            vec![work_tab],
+            "the deferred activation asks to refocus the switched profile's page"
+        );
+        assert_eq!(
+            pending(&app),
+            None,
+            "the deferred activation spends the switch's refocus"
+        );
+        pump_settled(&app);
+        app.reconcile();
+        assert!(
+            take(&app).is_empty(),
+            "reconcile never asks again for a switch the deferred activation already refocused"
+        );
+    }
+
+    #[test]
+    fn a_switch_whose_page_never_shows_leaves_no_refocus_for_a_later_tab() {
+        let (app, _engine) = coordinator_with_backend(EngineBackend::Mac);
+        let window = app.store().snapshot().window_order[0].clone();
+        let home = app
+            .store()
+            .snapshot()
+            .window(window.as_str())
+            .expect("window")
+            .profile_id
+            .clone();
+        let work = create_profile(&app, "Work");
+        new_tab(&app, &window, "https://home.example/", Some(home.clone()));
+        pump_settled(&app);
+        switch_profile(&app, &window, &work);
+        let work_tab = new_tab(&app, &window, "https://work.example/", Some(work.clone()));
+        pump_settled(&app);
+        let restoring = app
+            .store()
+            .dispatch(Action::NewTab {
+                window: window.clone(),
+                tab: ardia_state::actions::NewTab {
+                    url: Some("https://restoring.example/".into()),
+                    ..Default::default()
+                },
+            })
+            .unwrap()
+            .tab
+            .unwrap();
+        app.bridge
+            .lock()
+            .pending_restores
+            .insert(restoring.clone(), 1);
+        app.store()
+            .dispatch(Action::ActivateTab {
+                tab: restoring.clone(),
+            })
+            .unwrap();
+        app.reconcile();
+        assert_eq!(app.engine_tab(&restoring), None);
+        app.store()
+            .dispatch(Action::SwitchProfile {
+                window: window.clone(),
+                profile: home,
+            })
+            .unwrap();
+        app.reconcile();
+        let take = |app: &AppCoordinator| ardia_ui::UiHost::take_pages_to_refocus(app, &window);
+        let _ = take(&app);
+
+        app.store()
+            .dispatch(Action::SwitchProfile {
+                window: window.clone(),
+                profile: work.clone(),
+            })
+            .unwrap();
+        app.reconcile();
+        assert_eq!(
+            app.bridge
+                .lock()
+                .profile_switch_refocus
+                .get(&window)
+                .cloned(),
+            Some((work, restoring)),
+            "the switch waits for the page it switched to"
+        );
+        assert!(take(&app).is_empty());
+
+        app.store()
+            .dispatch(Action::ActivateTab {
+                tab: work_tab.clone(),
+            })
+            .unwrap();
+        app.reconcile();
+        let shown = app.bridge.lock().engine_active.get(&window).copied();
+        assert_eq!(shown, app.engine_tab(&work_tab));
+        assert!(
+            take(&app).is_empty(),
+            "a tab activated after the switch never spends the switch's refocus"
+        );
+        assert!(
+            !app.bridge
+                .lock()
+                .profile_switch_refocus
+                .contains_key(&window),
+            "a refocus for a page that never showed is dropped once another page shows"
+        );
+    }
+
+    #[test]
     fn refocus_requests_go_with_an_engine_closed_window_and_never_queue_for_little_ardia() {
         let world = SwitchWorld::new();
         world.engine.emit(EngineEvent::DocumentCommitted {
@@ -3989,6 +4276,7 @@ mod little_frame_tests {
                     url: "https://pending-link.example/".into(),
                     profile: old_work_engine,
                     foreground: false,
+                    container: None,
                 },
             )
             .expect("pre-share tab");
@@ -4009,6 +4297,234 @@ mod little_frame_tests {
             engine.tab_info(replacement).unwrap().profile,
             Some(default_engine)
         );
+    }
+
+    fn first_container_of(app: &AppCoordinator, profile: &ProfileId) -> ardia_state::ContainerId {
+        app.store().snapshot().profiles[profile].containers[1]
+            .id
+            .clone()
+    }
+
+    fn engine_profile_of_tab(
+        app: &AppCoordinator,
+        engine: &ardia_engine::MockBrowserEngine,
+        tab: &TabId,
+    ) -> Option<EngineProfileId> {
+        engine.tab_info(app.engine_tab(tab)?).ok()?.profile
+    }
+
+    #[test]
+    fn a_container_tab_keeps_its_profile_and_requests_its_storage_partition() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, engine) = coordinator_with_mock();
+        let window = app.store().snapshot().window_order[0].clone();
+        let home = app.store().snapshot().profile_order[0].clone();
+        let home_engine = app.engine_profile(&home).expect("home loaded");
+        let container = first_container_of(&app, &home);
+        let plain = new_tab(&app, &window, "https://plain.example/", None);
+        pump_settled(&app);
+        assert_eq!(
+            engine_profile_of_tab(&app, &engine, &plain),
+            Some(home_engine)
+        );
+        let walled = new_tab(&app, &window, "https://walled.example/", None);
+        app.dispatch_action(Action::MoveTabToContainer {
+            tab: walled.clone(),
+            container: Some(container.clone()),
+        })
+        .unwrap();
+        pump_settled(&app);
+        let walled_engine =
+            engine_profile_of_tab(&app, &engine, &walled).expect("container tab bound");
+        assert_eq!(walled_engine, home_engine);
+        assert!(engine.calls().contains(&MockCall::OpenContainerTab(
+            home_engine,
+            Some(container.to_string()),
+        )));
+        assert_eq!(
+            engine_profile_of_tab(&app, &engine, &plain),
+            Some(home_engine)
+        );
+    }
+
+    #[test]
+    fn moving_a_tab_out_of_its_container_recreates_it_in_the_profile_engine() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, engine) = coordinator_with_mock();
+        let window = app.store().snapshot().window_order[0].clone();
+        let home = app.store().snapshot().profile_order[0].clone();
+        let home_engine = app.engine_profile(&home).expect("home loaded");
+        let container = first_container_of(&app, &home);
+        let tab = new_tab(&app, &window, "https://moving.example/", None);
+        app.dispatch_action(Action::MoveTabToContainer {
+            tab: tab.clone(),
+            container: Some(container.clone()),
+        })
+        .unwrap();
+        pump_settled(&app);
+        assert_eq!(
+            engine_profile_of_tab(&app, &engine, &tab),
+            Some(home_engine)
+        );
+        assert!(engine.calls().contains(&MockCall::OpenContainerTab(
+            home_engine,
+            Some(container.to_string()),
+        )));
+        let walled_page = app.engine_tab(&tab).expect("container page");
+        app.dispatch_action(Action::MoveTabToContainer {
+            tab: tab.clone(),
+            container: None,
+        })
+        .unwrap();
+        pump_settled(&app);
+        let plain_page = app.engine_tab(&tab).expect("default page");
+        assert_ne!(
+            plain_page, walled_page,
+            "the page reopened outside the container"
+        );
+        assert!(
+            engine.tab_info(walled_page).is_ok_and(|info| info.closed)
+                || engine.tab_info(walled_page).is_err()
+        );
+        assert_eq!(
+            engine_profile_of_tab(&app, &engine, &tab),
+            Some(home_engine)
+        );
+    }
+
+    #[test]
+    fn deleting_a_container_removes_its_partition_and_leaves_the_profile_alone() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, engine) = coordinator_with_mock();
+        let window = app.store().snapshot().window_order[0].clone();
+        let home = app.store().snapshot().profile_order[0].clone();
+        let home_engine = app.engine_profile(&home).expect("home loaded");
+        let container = first_container_of(&app, &home);
+        let tab = new_tab(&app, &window, "https://doomed.example/", None);
+        app.dispatch_action(Action::MoveTabToContainer {
+            tab: tab.clone(),
+            container: Some(container.clone()),
+        })
+        .unwrap();
+        pump_settled(&app);
+        assert_eq!(
+            engine_profile_of_tab(&app, &engine, &tab),
+            Some(home_engine)
+        );
+        let walled_page = app.engine_tab(&tab).expect("container page");
+        let container_opens = |engine: &ardia_engine::MockBrowserEngine| {
+            engine
+                .calls()
+                .iter()
+                .filter(|call| {
+                    matches!(call, MockCall::OpenContainerTab(_, Some(id)) if *id == container.to_string())
+                })
+                .count()
+        };
+        let opened_before = container_opens(&engine);
+        app.dispatch_action(Action::DeleteContainer {
+            profile: home,
+            container: container.clone(),
+        })
+        .unwrap();
+        pump_settled(&app);
+        assert!(engine.calls().contains(&MockCall::ContainerDelete(
+            home_engine,
+            container.to_string(),
+        )));
+        assert!(!engine.profile_info(home_engine).unwrap().destroyed);
+        let page = app.engine_tab(&tab).expect("the tab reopens");
+        assert_ne!(page, walled_page, "the container's page is retired");
+        assert_eq!(container_opens(&engine), opened_before);
+        assert_eq!(
+            engine_profile_of_tab(&app, &engine, &tab),
+            Some(home_engine)
+        );
+    }
+
+    #[test]
+    fn clearing_a_container_of_a_never_opened_profile_succeeds_and_a_foreign_one_is_refused() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, engine) = coordinator_with_mock();
+        let side = app
+            .dispatch_action(Action::CreateProfile {
+                name: "Side".into(),
+                color: None,
+                icon: None,
+            })
+            .unwrap()
+            .profile
+            .expect("a profile");
+        assert!(app.engine_profile(&side).is_none());
+        let banking = first_container_of(&app, &side);
+        let answer = app.clear_container_data_for(side, banking);
+        pump_settled(&app);
+        assert_eq!(futures::executor::block_on(answer), Ok(true));
+        let home = app.store().snapshot().profile_order[0].clone();
+        let foreign = first_container_of(&app, &home);
+        let other = app
+            .store()
+            .snapshot()
+            .profile_order
+            .iter()
+            .find(|p| **p != home)
+            .cloned()
+            .expect("the side profile");
+        let clears = |engine: &ardia_engine::MockBrowserEngine| {
+            engine
+                .calls()
+                .iter()
+                .filter(|call| matches!(call, MockCall::ContainerClear(..)))
+                .count()
+        };
+        let before = clears(&engine);
+        let refused = app.clear_container_data_for(other, foreign);
+        assert_eq!(futures::executor::block_on(refused), Ok(false));
+        assert_eq!(
+            clears(&engine),
+            before,
+            "a foreign container is never cleared"
+        );
+    }
+
+    #[test]
+    fn clearing_profile_data_asks_the_engine_once_for_the_profile_itself() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, engine) = coordinator_with_mock();
+        let window = app.store().snapshot().window_order[0].clone();
+        let home = app.store().snapshot().profile_order[0].clone();
+        let home_engine = app.engine_profile(&home).expect("home loaded");
+        let container = first_container_of(&app, &home);
+        let tab = new_tab(&app, &window, "https://cookies.example/", None);
+        app.dispatch_action(Action::MoveTabToContainer {
+            tab: tab.clone(),
+            container: Some(container),
+        })
+        .unwrap();
+        pump_settled(&app);
+        assert_eq!(
+            engine_profile_of_tab(&app, &engine, &tab),
+            Some(home_engine)
+        );
+        let request = ardia_ui::ClearBrowsingData {
+            history: false,
+            site_data: true,
+            since: None,
+            started_at: 0,
+        };
+        let answer = app.clear_browsing_data_for(home, request);
+        pump_settled(&app);
+        assert_eq!(futures::executor::block_on(answer), Ok(true));
+        let cleared: Vec<EngineProfileId> = engine
+            .calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                MockCall::ClearBrowsingData(profile, _) => Some(profile),
+                _ => None,
+            })
+            .collect();
+        assert!(cleared.contains(&home_engine));
+        assert_eq!(cleared, vec![home_engine]);
     }
 }
 
@@ -5714,6 +6230,7 @@ mod tests {
                     url: "https://example.com/bg-bind".into(),
                     profile: ep,
                     foreground: false,
+                    container: None,
                 },
             )
             .unwrap();

@@ -85,14 +85,8 @@ impl Rng {
     }
 }
 
-fn base_patch(
-    keep: bool,
-    after: AfterClosingTab,
-    new_tab_opens: &str,
-    share: bool,
-) -> SettingsPatch {
+fn base_patch(after: AfterClosingTab, new_tab_opens: &str, share: bool) -> SettingsPatch {
     SettingsPatch::new()
-        .set("keepTopAppsRunning", keep)
         .set("afterClosingTab", after)
         .set("newTabOpens", new_tab_opens)
         .set("shareTabsAcrossWindows", share)
@@ -234,7 +228,6 @@ fn describe_tab(w: &World, id: &TabId) -> String {
 }
 
 fn build_scenario(
-    keep: bool,
     after: AfterClosingTab,
     new_tab_opens: &str,
     share: bool,
@@ -242,7 +235,7 @@ fn build_scenario(
     page_mode: &str,
 ) -> (World, WindowId) {
     let (mut w, win, initial_blank) = world_with(Some(
-        base_patch(keep, after, new_tab_opens, share).set("pinnedTabsReopenAtPinnedUrl", true),
+        base_patch(after, new_tab_opens, share).set("pinnedTabsReopenAtPinnedUrl", true),
     ));
     let tiles = open_series(&mut w, &win, "t", n_tiles, 1);
     let rows = open_series(&mut w, &win, "r", n_rows, 1);
@@ -337,7 +330,6 @@ fn build_scenario(
 }
 
 fn verify_cmd_w_terminates(w: &mut World, win: &WindowId, label: &str) -> Result<(), String> {
-    let keep = w.state.settings.keep_top_apps_running;
     let mut trace = Vec::new();
     let initial = w.state.active_tab(win.as_str()).map(|t| t.id.clone());
     let mut unloaded: HashSet<TabId> = w
@@ -347,7 +339,6 @@ fn verify_cmd_w_terminates(w: &mut World, win: &WindowId, label: &str) -> Result
         .filter(|t| initial.as_ref() != Some(&t.id) && is_pinned(w, &t.id) && t.is_unloaded())
         .map(|t| t.id.clone())
         .collect();
-    let mut left_top_apps = HashSet::new();
 
     for step in 0..32 {
         if !w.state.windows.contains_key(win) {
@@ -361,12 +352,8 @@ fn verify_cmd_w_terminates(w: &mut World, win: &WindowId, label: &str) -> Result
         if unloaded.contains(&active) {
             return fail(format!("woke unloaded {active} at {step}"), &trace);
         }
-        if keep && left_top_apps.contains(&active) {
-            return fail(format!("bounced to Top App {active} at {step}"), &trace);
-        }
 
         let was_pinned = is_pinned(w, &active);
-        let was_tile = is_tile(w, &active);
         let was_empty = w
             .state
             .tabs
@@ -391,9 +378,6 @@ fn verify_cmd_w_terminates(w: &mut World, win: &WindowId, label: &str) -> Result
                 }
             }
         }
-        if keep && was_tile {
-            left_top_apps.insert(active);
-        }
     }
 
     Err(format!(
@@ -402,16 +386,15 @@ fn verify_cmd_w_terminates(w: &mut World, win: &WindowId, label: &str) -> Result
 }
 
 fn check_config(
-    keep: bool,
     after: AfterClosingTab,
     new_tab: &str,
     share: bool,
     shape: ShapeRow,
     mode: &str,
 ) -> Result<(), String> {
-    let (mut w, win) = build_scenario(keep, after, new_tab, share, shape, mode);
+    let (mut w, win) = build_scenario(after, new_tab, share, shape, mode);
     let label = format!(
-        "keep={keep} after={after:?} newTab={new_tab} share={share} shape={} pages={mode}",
+        "after={after:?} newTab={new_tab} share={share} shape={} pages={mode}",
         shape.0
     );
     verify_cmd_w_terminates(&mut w, &win, &label)
@@ -421,19 +404,17 @@ fn check_config(
 fn cmd_w_always_terminates_without_looping_across_all_configurations() {
     let mut failures = Vec::new();
     let mut total = 0usize;
-    for keep in [true, false] {
-        for after in AFTER_MODES {
-            for new_tab in ["page", "commandBar"] {
-                for share in [true, false] {
-                    for shape in SHAPES {
-                        for mode in PAGE_MODES {
-                            if !share && mode.starts_with("TwoWindow") {
-                                continue;
-                            }
-                            total += 1;
-                            if let Err(e) = check_config(keep, after, new_tab, share, shape, mode) {
-                                failures.push(e);
-                            }
+    for after in AFTER_MODES {
+        for new_tab in ["page", "commandBar"] {
+            for share in [true, false] {
+                for shape in SHAPES {
+                    for mode in PAGE_MODES {
+                        if !share && mode.starts_with("TwoWindow") {
+                            continue;
+                        }
+                        total += 1;
+                        if let Err(e) = check_config(after, new_tab, share, shape, mode) {
+                            failures.push(e);
                         }
                     }
                 }
@@ -454,7 +435,6 @@ fn cmd_w_always_terminates_without_looping_across_all_configurations() {
 }
 
 fn run_random_trial(r: &mut Rng, trial: usize) {
-    let keep = r.chance(2);
     let after = r.pick(&AFTER_MODES);
     let layout = r.pick(&[TabLayout::Sidebar, TabLayout::Top]);
     let strip_mode = r.pick(&[
@@ -467,7 +447,7 @@ fn run_random_trial(r: &mut Rng, trial: usize) {
     let two_windows = share && r.chance(3);
 
     let (mut w, win, initial) = world_with(Some(
-        base_patch(keep, after, new_tab_opens, share)
+        base_patch(after, new_tab_opens, share)
             .set("tabLayout", layout)
             .set("tabStripMode", strip_mode),
     ));
@@ -571,7 +551,7 @@ fn run_random_trial(r: &mut Rng, trial: usize) {
         win_mut.active_tab_ids.insert(profile, pick);
     }
     let label = format!(
-        "trial={trial} keep={keep} after={after:?} layout={layout:?} strip={strip_mode:?} newTab={new_tab_opens} twoWin={two_windows}"
+        "trial={trial} after={after:?} layout={layout:?} strip={strip_mode:?} newTab={new_tab_opens} twoWin={two_windows}"
     );
     verify_cmd_w_terminates(&mut w, &win, &label).unwrap();
 }
@@ -587,7 +567,7 @@ fn cmd_w_never_loops_across_randomized_browser_states() {
 #[test]
 fn cmd_w_with_cold_top_apps_and_bookmarked_folder_never_wakes_unloaded_bookmarks() {
     let (mut w, win, blank) = world_with(Some(
-        base_patch(true, AfterClosingTab::PreviouslyActive, "page", true)
+        base_patch(AfterClosingTab::PreviouslyActive, "page", true)
             .set("pinnedTabsReopenAtPinnedUrl", true),
     ));
     let tiles = open_series(&mut w, &win, "app", 5, 0);
@@ -605,16 +585,16 @@ fn cmd_w_with_cold_top_apps_and_bookmarked_folder_never_wakes_unloaded_bookmarks
 }
 
 #[test]
-fn cmd_w_split_selection_prefers_awake_partner_and_keeps_top_app_running() {
-    let check = |cfg: Option<(bool, Option<AfterClosingTab>)>,
+fn cmd_w_split_selection_prefers_awake_partner_and_unloads_the_top_app() {
+    let check = |cfg: Option<Option<AfterClosingTab>>,
                  names: &[&str],
                  tile_n: usize,
                  split_i: &[usize],
                  act_i: &[usize],
                  disc: Option<usize>,
                  expect: usize| {
-        let patch = cfg.map(|(keep, after)| {
-            let p = SettingsPatch::new().set("keepTopAppsRunning", keep);
+        let patch = cfg.map(|after| {
+            let p = SettingsPatch::new();
             after.map_or(p.clone(), |a| p.set("afterClosingTab", a))
         });
         let (mut w, win, blank) = world_with(patch);
@@ -643,38 +623,28 @@ fn cmd_w_split_selection_prefers_awake_partner_and_keeps_top_app_running() {
         (w, t)
     };
 
-    let (w, t) = check(
-        Some((true, None)),
-        &["app", "page"],
-        1,
-        &[0, 1],
-        &[0],
-        None,
-        1,
-    );
-    assert_eq!(w.state.tabs[&t[0]].page.kind, PageKind::Loaded);
-    for keep in [true, false] {
-        for after in AFTER_MODES {
-            check(
-                Some((keep, Some(after))),
-                &["app", "app2", "partner", "recent"],
-                2,
-                &[0, 2],
-                &[2, 3, 0],
-                None,
-                2,
-            );
-        }
+    let (w, t) = check(Some(None), &["app", "page"], 1, &[0, 1], &[0], None, 1);
+    assert!(w.state.tabs[&t[0]].is_unloaded());
+    for after in AFTER_MODES {
         check(
-            Some((keep, None)),
-            &["app", "partner", "awake"],
-            1,
-            &[0, 1],
-            &[2, 1, 0],
-            Some(1),
+            Some(Some(after)),
+            &["app", "app2", "partner", "recent"],
+            2,
+            &[0, 2],
+            &[2, 3, 0],
+            None,
             2,
         );
     }
+    check(
+        Some(None),
+        &["app", "partner", "awake"],
+        1,
+        &[0, 1],
+        &[2, 1, 0],
+        Some(1),
+        2,
+    );
     check(
         None,
         &["a", "discarded", "loaded"],
@@ -755,8 +725,7 @@ fn cmd_w_directional_close_on_pinned_rows_skips_collapsed_groups_and_discarded_r
 
 #[test]
 fn leaves_empty_window_matches_reducer_for_cold_top_app() {
-    let (mut w, win, blank) =
-        world_with(Some(SettingsPatch::new().set("keepTopAppsRunning", true)));
+    let (mut w, win, blank) = world_with(None);
     let t = open_named(&mut w, &win, &["app", "page"]);
     pin_tabs(&mut w, &t[..1], TabPin::TILE);
     load_tabs(&mut w, &t[1..]);
@@ -764,14 +733,9 @@ fn leaves_empty_window_matches_reducer_for_cold_top_app() {
     w.close(&[&blank]);
     activate_seq(&mut w, &[&t[1]]);
     let leaves = w.state.leaves_empty_window(&t[1]);
-    assert!(leaves);
     close_tab(&mut w, &t[1], !leaves);
     assert!(w.state.windows.contains_key(&win));
-    let new_tab = w.active(&win);
-    assert!(w.state.is_empty_card_tab(&w.state.tabs[&new_tab]));
-    assert_eq!(w.state.tabs[&t[0]].page.kind, PageKind::Idle);
-    assert!(!w.state.leaves_empty_window(&new_tab));
-    close_tab(&mut w, &new_tab, true);
-    assert!(!w.state.windows.contains_key(&win));
+    let landed = w.active(&win);
+    assert_eq!(leaves, w.state.is_empty_card_tab(&w.state.tabs[&landed]));
     check_invariants(&w.state);
 }

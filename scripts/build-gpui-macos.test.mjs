@@ -209,6 +209,35 @@ test("real Intel packaging bundles x86_64 binaries and refuses arm64 ones", onMa
   assert.match(wrong.stderr, /ardia has no x86_64 slice \(arm64\)/);
 });
 
+test("a binary that loads a library from the bundle before main() is refused before it is bundled", onMac, (t) => {
+  const work = mkdtempSync(join(tmpdir(), "gpui-premain-"));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const binDir = join(work, "bin");
+  const debugDir = join(work, "target", "debug");
+  mkdirSync(binDir, { recursive: true });
+  mkdirSync(debugDir, { recursive: true });
+  writeFileSync(join(debugDir, "ardia"), "stub-ardia");
+  chmodSync(join(debugDir, "ardia"), 0o755);
+  makeFakeTools(binDir);
+  const otool = (loads) =>
+    writeFileSync(join(binDir, "otool"), `#!/usr/bin/env bash\ncat <<'EOF'\n${loads}          cmd LC_RPATH\n         path @executable_path/../Frameworks (offset 12)\nEOF\n`);
+  const pack = () =>
+    spawnSync("bash", [bundler, "--no-framework", "--skip-build", "--out", join(work, "out")], {
+      cwd: root,
+      encoding: "utf8",
+      env: { ...process.env, CARGO_TARGET_DIR: join(work, "target"), PATH: `${binDir}:${process.env.PATH}` },
+    });
+  otool("          cmd LC_LOAD_DYLIB\n         name /usr/lib/libSystem.B.dylib (offset 24)\n          cmd LC_LOAD_WEAK_DYLIB\n         name @executable_path/../Frameworks/Big.framework/Versions/A/Big (offset 24)\n");
+  const refused = pack();
+  assert.notEqual(refused.status, 0);
+  assert.match(refused.stderr, /LC_LOAD_WEAK_DYLIB @executable_path\/\.\.\/Frameworks\/Big\.framework/);
+  assert.match(refused.stderr, /loads a library from outside the OS before main\(\)/);
+  assert.equal(existsSync(join(work, "out", "Ardia.app")), false);
+  otool("          cmd LC_LOAD_DYLIB\n         name /usr/lib/libSystem.B.dylib (offset 24)\n");
+  const clean = pack();
+  assert.equal(clean.status, 0, clean.stderr);
+});
+
 test("an Apple Silicon build on an Intel Mac targets aarch64-apple-darwin, and a build without --arch stays the host's", onMac, (t) => {
   const arm = planBuild(t, { ARDIA_HOST_ARCH: "x86_64" }, "--arch", "arm64");
   assert.equal(arm.status, 0, arm.stderr);

@@ -7,8 +7,9 @@ import { BAR_MATCH_WORDS, barMatchOffered, INTERFACE_STYLE_NAMES, INTERFACE_STYL
 import { setInterfaceStyle } from "../../state/settings/actions";
 import { useChromeStyle } from "../../state/settings/appearance";
 import { usePreferences } from "../../state/settings/hooks";
-import { capsule, ChromeSurface, font, FrostSource, GlassPrivacy, GlassSource, PlateInk, smoothCorners, Symbol, useDesign, useProfileLook, useTheme } from "../ui";
+import { capsule, font, FrostSource, GlassPrivacy, GlassSource, PlateInk, smoothCorners, Symbol, useDesign, useProfileLook, useTheme } from "../ui";
 import { APPEARANCE_PREVIEW_FROST, APPEARANCE_PREVIEW_WORDS, appearancePreviewInk, appearancePreviewLayout as L, stylePictureInk, stylePictureLayout as P } from "./appearancePreviewTokens";
+import { ChromeGlass } from "../browsing/ChromeGlass";
 import { GLASS_CLARITY_WORDS, glassClarityText, useGlassClarityOffer } from "./glassClarity";
 
 const usePreviewPage = () => {
@@ -66,10 +67,10 @@ export function AppearancePreview({ radius = L.radius }: { radius?: number }) {
       <GlassPrivacy value={false}>
         <GlassSource name={APPEARANCE_PREVIEW_FROST}>
           <View style={styles.bar} pointerEvents="none">
-            <ChromeSurface shape="circle" cornerRadius={capsule(L.control)} incognito={false} dark={dark} barShadow interactive={false} tellsTone={false} style={styles.circle}>
+            <ChromeGlass shape="circle" cornerRadius={capsule(L.control)} incognito={false} dark={dark} barShadow interactive={false} tellsTone={false} style={styles.circle}>
               <PlateInk>{(plate) => <Symbol name="chevronLeft" size={L.glyph} color={plate.chrome.foreground} />}</PlateInk>
-            </ChromeSurface>
-            <ChromeSurface shape="capsule" cornerRadius={capsule(L.control)} incognito={false} dark={dark} barShadow interactive={false} tellsTone={false} style={styles.address}>
+            </ChromeGlass>
+            <ChromeGlass shape="capsule" cornerRadius={capsule(L.control)} incognito={false} dark={dark} barShadow interactive={false} tellsTone={false} style={styles.address}>
               <PlateInk>
                 {(plate) => (
                   <>
@@ -81,10 +82,10 @@ export function AppearancePreview({ radius = L.radius }: { radius?: number }) {
                   </>
                 )}
               </PlateInk>
-            </ChromeSurface>
-            <ChromeSurface shape="circle" cornerRadius={capsule(L.control)} incognito={false} dark={dark} barShadow interactive={false} tellsTone={false} style={styles.circle}>
+            </ChromeGlass>
+            <ChromeGlass shape="circle" cornerRadius={capsule(L.control)} incognito={false} dark={dark} barShadow interactive={false} tellsTone={false} style={styles.circle}>
               <PlateInk>{(plate) => <Symbol name="plus" size={L.glyph} color={plate.chrome.foreground} />}</PlateInk>
-            </ChromeSurface>
+            </ChromeGlass>
           </View>
         </GlassSource>
       </GlassPrivacy>

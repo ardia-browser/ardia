@@ -22,6 +22,9 @@ pub const STANDARD_WIDGETS: &[&str] = &[
     "Favicon",
     "Modal",
     "Animated",
+    "PinnedTile",
+    "TabRow",
+    "StripTab",
 ];
 
 #[derive(Clone)]

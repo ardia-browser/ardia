@@ -65,7 +65,12 @@ fn painted(
     fill: RowFill,
     hoverable: bool,
 ) -> gpui::Stateful<gpui::Div> {
-    painted_with(row, c, fill, hoverable, None)
+    let glow = if fill.glow {
+        row_look::selected_glow(c)
+    } else {
+        Vec::new()
+    };
+    paint_row(row, fill, glow, hoverable, None)
 }
 
 pub fn frame_pump() -> AnyElement {
@@ -78,18 +83,13 @@ pub fn frame_pump() -> AnyElement {
     .into_any_element()
 }
 
-fn painted_with(
+pub(crate) fn paint_row(
     row: gpui::Stateful<gpui::Div>,
-    c: &Chrome,
     fill: RowFill,
+    glow: Vec<gpui::BoxShadow>,
     hoverable: bool,
     fade: Option<f32>,
 ) -> gpui::Stateful<gpui::Div> {
-    let glow = if fill.glow {
-        row_look::selected_glow(c)
-    } else {
-        Vec::new()
-    };
     let faded_hover = match (fade, fill.hover, hoverable) {
         (Some(level), Some(hover), true) if level > 0.0 => Some(hover.opacity(level)),
         _ => None,
@@ -140,7 +140,16 @@ pub fn row_base(
     indent: f32,
     hoverable: bool,
 ) -> gpui::Stateful<gpui::Div> {
-    let row = div()
+    painted(
+        row_frame(id, indent),
+        c,
+        row_look::row_fill(c, selected, secondary && !selected),
+        hoverable,
+    )
+}
+
+pub(crate) fn row_frame(id: ElementId, indent: f32) -> gpui::Stateful<gpui::Div> {
+    div()
         .id(id)
         .group(ROW_GROUP)
         .relative()
@@ -151,13 +160,19 @@ pub fn row_base(
         .rounded(px(row_look::chrome_radius()))
         .flex()
         .items_center()
-        .gap(px(TITLE_GAP));
-    painted(
-        row,
-        c,
-        row_look::row_fill(c, selected, secondary && !selected),
-        hoverable,
-    )
+        .gap(px(TITLE_GAP))
+}
+
+pub(crate) fn row_title_label(
+    title: SharedString,
+    ink: gpui::Hsla,
+    look: &crate::look::Look,
+    quiet: bool,
+) -> AnyElement {
+    fade_label(title, ink, row_look::title_size_for(look, quiet))
+        .weight(FontWeight::NORMAL)
+        .line_height(row_look::title_line_height_for(look, quiet))
+        .into_any_element()
 }
 
 pub fn holds_selection(c: &Chrome, tab: &TabId) -> bool {
@@ -343,7 +358,7 @@ fn title_element_with(c: &Chrome, tab: &Tab, active: bool, title: SharedString) 
         row_look::is_hovered(c.window.id.as_str(), tab.id.as_str()),
     );
     let size = row_look::title_size(c);
-    let height = c.points(if row_look::quiet(c) { 17. } else { 18. });
+    let height = row_look::title_line_height_for(c.look, row_look::quiet(c));
     let resettable = !matches!(&tab.pin, Some(pin) if pin.is_tile());
     if let Some(away) = resettable
         .then(|| away_title::row_away_title(tab))
@@ -367,10 +382,7 @@ fn title_element_with(c: &Chrome, tab: &Tab, active: bool, title: SharedString) 
             },
         );
     }
-    fade_label(title, marks.title_ink(color), size)
-        .weight(FontWeight::NORMAL)
-        .line_height(height)
-        .into_any_element()
+    row_title_label(title, marks.title_ink(color), c.look, row_look::quiet(c))
 }
 
 fn icon_slot(c: &Chrome, tab: &Tab, active: bool, favicon: &Favicon) -> AnyElement {
@@ -1171,7 +1183,12 @@ pub fn tab_row(c: &Chrome, tab: &Arc<Tab>, depth: usize) -> AnyElement {
         fill.border = None;
         fill.glow = false;
     }
-    let row = painted_with(row, c, fill, !renaming, Some(fade))
+    let glow = if fill.glow {
+        row_look::selected_glow(c)
+    } else {
+        Vec::new()
+    };
+    let row = paint_row(row, fill, glow, !renaming, Some(fade))
         .when_some(container, |this, mark| {
             this.child(
                 row_look::container_wash(mark, row_look::chrome_radius()).debug_selector({

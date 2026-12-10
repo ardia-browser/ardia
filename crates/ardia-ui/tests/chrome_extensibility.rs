@@ -784,6 +784,117 @@ fn ardia_widgets_render_inside_a_shell_view_that_replaces_window_root(cx: &mut T
     assert!(runtime.shutdown(SHELL_TIMEOUT));
 }
 
+const FACES_SHELL: &str = r##"
+import { NativeSlot, PinnedTile, StripTab, TabRow } from "ardia/widgets";
+export default function Faces(_props: any, _cx: any) {
+  const tab = {
+    id: "plugin-tab",
+    windowId: "plugin-window",
+    url: "https://example.com/docs",
+    title: "Docs",
+    favicon: null,
+    active: false,
+    audible: true,
+    muted: false,
+    discarded: false,
+    loading: false,
+    unreadCount: 3,
+  };
+  return (
+    <div class="flex flex-row size-full">
+      <div class="w-64 h-full relative"><NativeSlot name="sidebar.root" /></div>
+      <div class="w-64 h-full flex flex-col">
+        <PinnedTile {...tab} active width={60} />
+        <TabRow {...tab} depth={1} loading />
+        <StripTab {...tab} active width={150} />
+      </div>
+    </div>
+  );
+}
+"##;
+
+#[gpui::test]
+fn tab_face_widgets_draw_chrome_sized_faces_from_plain_tab_data(cx: &mut TestAppContext) {
+    let opened = Opened::open(cx, |_| {});
+    let first = opened.active();
+    let source = MemorySource::new();
+    source.insert("faces.tsx", FACES_SHELL);
+    let runtime =
+        ShellRuntime::spawn(RuntimeConfig::memory(source).widgets(Arc::new(ardia_widgets())))
+            .expect("the shell runtime starts");
+    let shell = cx.update(|cx| {
+        cx.new(|cx| ShellView::manual(runtime.clone(), MountSpec::new("faces.tsx"), cx))
+    });
+    let root = cx.update(|cx| {
+        chrome_slots::register(
+            view_contribution(
+                "faces",
+                SlotId::WindowRoot,
+                Composition::Replace,
+                shell.clone().into(),
+            ),
+            cx,
+        )
+    });
+    let deadline = Instant::now() + SHELL_TIMEOUT;
+    loop {
+        let live = cx.update(|cx| {
+            shell.update(cx, |view, cx| {
+                view.flush(SHELL_TIMEOUT, cx);
+                view.snapshot().is_some() || view.failure().is_some()
+            })
+        });
+        opened.settle(cx);
+        if live {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the shell view never rendered");
+    }
+    let failure = cx.read(|cx| shell.read(cx).failure().map(|f| f.error.message.clone()));
+    assert_eq!(failure, None);
+    let close = |a: Pixels, b: f32| (f32::from(a) - b).abs() < 0.5;
+    let tile = opened
+        .bounds(cx, "shell-pinned-tile")
+        .expect("the pinned tile face renders");
+    assert!(close(tile.size.width, 60.0), "{tile:?}");
+    assert!(
+        close(
+            tile.size.height,
+            ardia_theme::layout::sidebar::pinned_tile_height()
+        ),
+        "{tile:?}"
+    );
+    let live_row = opened
+        .bounds(cx, &format!("tab-row:{first}"))
+        .expect("the stock sidebar still renders in the slot");
+    let row = opened
+        .bounds(cx, "shell-tab-row")
+        .expect("the tab row face renders");
+    assert!(
+        close(row.size.height, f32::from(live_row.size.height)),
+        "{row:?} matches {live_row:?}"
+    );
+    assert!(
+        row.size.width > live_row.size.width * 0.5,
+        "a row without a width fills its container: {row:?}"
+    );
+    let chip = opened
+        .bounds(cx, "shell-strip-tab")
+        .expect("the strip tab face renders");
+    assert!(close(chip.size.width, 150.0), "{chip:?}");
+    assert!(
+        close(
+            chip.size.height,
+            ardia_ui::sidebar::strip_layout::STRIP_HEIGHT
+        ),
+        "{chip:?}"
+    );
+    cx.update(|cx| assert!(root.dispose(cx)));
+    opened.settle(cx);
+    assert!(opened.bounds(cx, "shell-tab-row").is_none());
+    assert!(runtime.shutdown(SHELL_TIMEOUT));
+}
+
 const LIST_SHELL: &str = r##"
 import { VirtualList } from "ardia/widgets";
 export default function Lists(_props: any, _cx: any) {
@@ -863,6 +974,8 @@ fn generated_types_declare_every_ardia_widget() {
     assert!(dts.contains("tabId: string"));
     assert!(dts.contains("onChange?: Handler<string>"));
     assert!(dts.contains("edge: \"left\" | \"right\" | \"top\" | \"bottom\""));
+    assert!(dts.contains("unreadCount?: number"));
+    assert!(dts.contains("depth?: number"));
 }
 
 fn feed(

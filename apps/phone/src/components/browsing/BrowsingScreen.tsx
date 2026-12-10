@@ -96,9 +96,9 @@ import { notePageBarDark } from "../../state/toasts/store";
 import { noteBarFold, useMiniPlayerBeside } from "../../state/media/store";
 import { MINI_PLAYER_BESIDE } from "../media/miniPlayerTokens";
 
-export function BrowsingScreen({ tabId }: { tabId: string }) {
+export function BrowsingScreen({ tabId, primed = false }: { tabId: string; primed?: boolean }) {
   const tab = useChromeTab(tabId);
-  return tab ? <BrowsingPage tab={tab} /> : null;
+  return tab ? <BrowsingPage tab={tab} primed={primed} /> : null;
 }
 
 function PageSystemBars({ kept, lightStatus, lightNavigation }: { kept: boolean; lightStatus: boolean; lightNavigation: boolean }) {
@@ -214,7 +214,7 @@ function KeptBarSlot({ tab, kept, pageDark, children }: KeptBarProps) {
 
 const BODY_UNDER_DECK = 100_000;
 
-const BrowsingPage = memo(function BrowsingPage({ tab }: { tab: BrowserTab }) {
+const BrowsingPage = memo(function BrowsingPage({ tab, primed }: { tab: BrowserTab; primed: boolean }) {
   countRender("BrowsingScreen");
   const theme = useTheme();
   const pageTheme = usePageTheme();
@@ -467,7 +467,7 @@ const BrowsingPage = memo(function BrowsingPage({ tab }: { tab: BrowserTab }) {
           {underBar ? null : <Animated.View testID="pageStatusStrip" style={[{ height: insets.top }, statusStyle]} />}
           <GestureDetector gesture={pageTouch}>
             <View testID="pageArea" style={[styles.page, { marginBottom: layout.pageBottom }]} collapsable={false}>
-              <PageSurface key={tab.id} tab={tab} toneBottom={layout.toneBottom} toneSamplingPaused={toneSamplingPaused} obscured={obscured} fittedBottom={pageFitRoom} summaryBottomInset={summaryBottomInset} pinsSafeArea={pulls ? true : undefined} parked={parked || undefined} onLaidOut={() => pageLaidOut(tab.id)} />
+              <PageSurface key={tab.id} tab={tab} toneBottom={layout.toneBottom} toneSamplingPaused={toneSamplingPaused} obscured={obscured} fittedBottom={pageFitRoom} summaryBottomInset={summaryBottomInset} pinsSafeArea={pulls ? true : undefined} parked={parked || undefined} primed={primed} onLaidOut={() => pageLaidOut(tab.id)} />
               <PageCover key={`${tab.id}:cover`} tab={tab} />
               <PageFailureView key={`${tab.id}:failure`} tabId={tab.id} />
             </View>
@@ -596,7 +596,7 @@ const BrowsingPage = memo(function BrowsingPage({ tab }: { tab: BrowserTab }) {
       <PressMenu width={width} height={height} glassSource={PAGE_FROST} />
       {materialBarHosted && siteSettingsSheet ? null : pageMenu}
       {reader.shown ? <ReaderView key={reader.onHidden ? reader.shown : undefined} tabId={reader.shown} closing={reader.closing} onHidden={reader.onHidden} /> : null}
-      <PageRequestHost tabId={tab.id} parked={parked} />
+      <PageRequestHost tabId={tab.id} suspended={parked || primed} />
       <PageBodyOwner kept={barKept} />
       <PageSystemBars kept={barKept} lightStatus={isDarkColor(top)} lightNavigation={barDark} />
       {Platform.OS === "android" ? <TabSwipeHint pager={pager} toward={right ? 1 : left ? -1 : 0} tabId={tab.id} calm={!searching && !menuOpen && !finding && !tabsMenu && !fullscreen && readerId !== tab.id && !collapse.hidden && !pressing} /> : null}

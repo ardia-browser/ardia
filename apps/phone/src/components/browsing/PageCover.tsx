@@ -65,7 +65,15 @@ export const PageCover = memo(function PageCover({ tab }: { tab: BrowserTab }) {
   const [atRest] = useState(() => pageAtRest(pageNavigation(tab.id)));
   const [cutsOnDraw] = useState(() => !WAITS_FOR_PAINT && tabSwitchCuts() && pageReportsDrawn());
   const waitsForPaint = WAITS_FOR_PAINT || cutsOnDraw;
-  const [face] = useState(() => coverFace(tab, frozen ? null : picture, openingCardOf(tab.id), cutsOnDraw));
+  const openingWidth = useBrowse((s) => s.opening === tab.id ? s.openingCardWidth : undefined);
+  const [capturedFace, setCapturedFace] = useState(() => {
+    const card = openingCardOf(tab.id);
+    return { width: card?.cardWidth, face: coverFace(tab, frozen ? null : picture, card, cutsOnDraw) };
+  });
+  if (openingWidth !== undefined && openingWidth !== capturedFace.width) {
+    setCapturedFace({ width: openingWidth, face: coverFace(tab, frozen ? null : picture, { cardWidth: openingWidth }, cutsOnDraw) });
+  }
+  const { face } = capturedFace;
   const warm = useWarmPicture(findTab(currentTabs(), tab.id) ?? tab, Dimensions.get("window"), cutsOnDraw && face.kind === "card");
   const deckOpening = useDeckOpeningPage(tab.id) && !frozen;
   const blocksTouches = WAITS_FOR_PAINT && !warm;

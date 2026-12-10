@@ -259,7 +259,7 @@ export function Surfaces() {
   const keptOnly = keepsPage && !keepsBar && !pageUnderDeck;
   const primedPage = !duo && !keepsBar && surface === "deck" && opening === null && primed !== null && primed !== tabId ? primed : null;
   const pageTab = primedPage ?? tabId;
-  const page = !duo && (surface === "browsing" || pageUnderDeck || keepsBar || keepsPage || primedPage !== null) && pageTab ? <BrowsingScreen tabId={pageTab} /> : null;
+  const page = !duo && (surface === "browsing" || pageUnderDeck || keepsBar || keepsPage || primedPage !== null) && pageTab ? <BrowsingScreen tabId={pageTab} primed={primedPage !== null} /> : null;
   const deck = !duo && deckMounted ? <TabDeck key="deck" /> : null;
   const pageLayer = page && pageTab ? (
     <PageLayer key="page" away={surface === "deck" && !keepsBar && !(tabId === opening && deckPullGrowing() === tabId)} parked={keptOnly && primedPage === null} unseen={primedPage !== null || keptOnly || (!keepsBar && pageOverDeck && surface === "deck" && tabId === opening && deckPullGrowing() !== tabId)}>

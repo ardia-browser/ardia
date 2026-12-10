@@ -337,10 +337,14 @@ const drawnDocuments = drawnPages((id) => pageNavigation(id)?.document);
 
 export function notePageHosted(id: string) {
   drawnDocuments.hosted(id);
+  if (useBrowse.getState().primed === id && !heldVisits.has(id)) heldVisits.set(id, []);
+}
+
+export function notePageActivated(id: string) {
   if (loading.get(id) === false && !pageNavigation(id)?.failure && currentTabs().selectedId === id) warmNeighboursSoon(id);
-  if (!warmedPages.delete(id)) return;
-  countUsage("tab_switches_warm");
-  const held = heldVisits.get(id) ?? [];
+  if (warmedPages.delete(id)) countUsage("tab_switches_warm");
+  const held = heldVisits.get(id);
+  if (!held) return;
   heldVisits.delete(id);
   const tab = findTab(currentTabs(), id);
   if (tab) for (const visit of held) recordVisit(id, tab, visit.url, visit.title, visit.transition);
@@ -1326,7 +1330,7 @@ function pageVisited(id: string, url: string, reported: string, kind: VisitKind)
   if (isSyncableUrl(url)) updateTabById(id, { url: url === tab.url ? undefined : url, title: title.trim() ? title : undefined });
   const transition = transitions[kind];
   if (!transition || tab.isPrivate) return;
-  if (warmedPages.has(id) && currentTabs().selectedId !== id) {
+  if (heldVisits.has(id) || (warmedPages.has(id) && currentTabs().selectedId !== id)) {
     heldVisits.set(id, [...(heldVisits.get(id) ?? []), { url, title, transition }]);
     return;
   }
@@ -1564,7 +1568,8 @@ useTabs.subscribe((tabs) => {
     clearTimeout(snapshotTimers.get(id));
     snapshotTimers.delete(id);
   }
-  for (const id of [...warmedPages]) if (!findTab(tabs, id)) forgetWarmPage(id);
+  for (const id of warmedPages) if (!findTab(tabs, id)) forgetWarmPage(id);
+  for (const id of heldVisits.keys()) if (!findTab(tabs, id)) heldVisits.delete(id);
   const shown = tabs.selectedId;
   if (shown && loading.get(shown) === false && !pageNavigation(shown)?.failure && useBrowse.getState().surface === "browsing") warmNeighboursSoon(shown);
 });

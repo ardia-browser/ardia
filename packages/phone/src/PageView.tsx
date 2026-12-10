@@ -29,6 +29,7 @@ type NativeProps = ViewProps & {
   obscuresSafeTop?: boolean;
   pinsSafeArea?: boolean;
   parked?: boolean;
+  primed?: boolean;
   surfaceColor?: NativeColor;
   coverNativeId?: string;
   onPageEvent?: (event: NativeSyntheticEvent<PageEventPayload>) => void;

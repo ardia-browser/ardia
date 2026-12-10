@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  beginListPull,
   clampedProgress,
   keyboardIsUp,
   keyboardProgress,
+  listPullDismissSpeed,
   liveLift,
+  stepListPull,
   TRAY_ARRIVAL,
   trayArrivalOrigin,
   trayArrivalPose,
@@ -134,4 +137,36 @@ test("the tray's arrival scale is anchored at its bottom edge like the iPhone st
   const { scale } = trayArrivalPose(0, false);
   const bottomShift = (trayHeight - y) * (1 - scale);
   assert.equal(bottomShift, 0);
+});
+
+test("scrolling a docked list to the top starts pull at zero and avoids flick dismissal from scroll momentum", () => {
+  let state = beginListPull(true, false, 0);
+  let step = stepListPull(state, 100, true, false, 0);
+  state = step.state;
+  assert.equal(step.pulled, 0);
+
+  step = stepListPull(state, 180, true, true, 0);
+  state = step.state;
+  assert.equal(step.pulled, 0);
+
+  step = stepListPull(state, 185, true, true, 0);
+  state = step.state;
+  assert.equal(step.pulled, 5);
+
+  const releaseSpeed = listPullDismissSpeed(step.pulled, 900, state.startedScrolled);
+  assert.equal(releaseSpeed, 0);
+  assert.equal(trayDragDismisses(step.pulled, releaseSpeed, 300), false);
+
+  step = stepListPull(state, 320, true, true, 0);
+  state = step.state;
+  assert.equal(step.pulled, 140);
+  assert.equal(trayDragDismisses(step.pulled, listPullDismissSpeed(step.pulled, 200, state.startedScrolled), 300), true);
+
+  let atTopState = beginListPull(true, true, 0);
+  const atTopStep = stepListPull(atTopState, 20, true, true, 0);
+  atTopState = atTopStep.state;
+  assert.equal(atTopStep.pulled, 20);
+  const topFlick = listPullDismissSpeed(atTopStep.pulled, 900, atTopState.startedScrolled);
+  assert.equal(topFlick, 900);
+  assert.equal(trayDragDismisses(atTopStep.pulled, topFlick, 300), true);
 });

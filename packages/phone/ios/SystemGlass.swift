@@ -15,11 +15,10 @@ struct SystemGlassShape: Equatable {
 }
 
 final class SystemGlassView: ExpoView {
-  static let materialize: TimeInterval = 0.3
-
   let glass = UIVisualEffectView(effect: nil)
   var shape = SystemGlassShape() { didSet { if shape != oldValue { setNeedsLayout() } } }
   var incognito = false { didSet { if incognito != oldValue { restyle() } } }
+  var dark: Bool? { didSet { if dark != oldValue { restyle() } } }
   var tint: UIColor? { didSet { if tint != oldValue { restyle() } } }
   var interactive = false { didSet { if interactive != oldValue { restyle() } } }
   var backdrop = false { didSet { if backdrop != oldValue { restyle() } } }
@@ -74,7 +73,11 @@ final class SystemGlassView: ExpoView {
 
   private func materialize() {
     let effect = effectShown ? makeEffect() : nil
-    UIView.animate(springDuration: Self.materialize, bounce: 0) { [glass] in glass.effect = effect }
+    guard shownMs > 0 else {
+      UIView.performWithoutAnimation { glass.effect = effect }
+      return
+    }
+    UIView.animate(springDuration: shownMs / 1000, bounce: 0) { [glass] in glass.effect = effect }
   }
 
   func hold(at frame: CGRect, radius: CGFloat) {
@@ -113,7 +116,7 @@ final class SystemGlassView: ExpoView {
   }
 
   private func restyle() {
-    glass.overrideUserInterfaceStyle = incognito ? .dark : .unspecified
+    glass.overrideUserInterfaceStyle = incognito ? .dark : dark.map { $0 ? .dark : .light } ?? .unspecified
     glass.isUserInteractionEnabled = interactive
     guard effectShown else { return }
     glass.effect = makeEffect()
@@ -135,6 +138,7 @@ public final class SystemGlassModule: Module {
     View(SystemGlassView.self) {
       ViewName("SystemGlass")
       Prop("incognito") { (view: SystemGlassView, value: Bool?) in view.incognito = value ?? false }
+      Prop("dark") { (view: SystemGlassView, value: Bool?) in view.dark = value }
       Prop("tint") { (view: SystemGlassView, value: UIColor?) in view.tint = value }
       Prop("interactive") { (view: SystemGlassView, value: Bool?) in view.interactive = value ?? false }
       Prop("backdrop") { (view: SystemGlassView, value: Bool?) in view.backdrop = value ?? false }

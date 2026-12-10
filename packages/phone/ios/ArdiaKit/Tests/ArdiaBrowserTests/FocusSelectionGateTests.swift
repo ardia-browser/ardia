@@ -157,4 +157,55 @@ struct FocusSelectionGateTests {
     #expect(emptyPlan == .none)
     #expect(!gate.didSelectAllOnFocus)
   }
+
+  @Test("Early keystroke during the address handoff fade replaces the URL instead of prepending")
+  func earlyKeystrokeDuringHandoffReplacesWholeUrl() {
+    var gate = FocusSelectionGate()
+    gate.hold()
+    let plan = gate.beginEditing(selectsAllOnFocus: true, text: "https://example.com")
+    #expect(plan == .hold)
+    #expect(gate.canShowStart(isFirstResponder: true, text: "https://example.com", hasMarkedText: false))
+
+    let first = gate.consumeHeldReplacement(isFirstResponder: true, text: "https://example.com", hasMarkedText: false, replacement: "a", maxLength: nil)
+    #expect(first == .replace("a"))
+    #expect(!gate.holdsSelection)
+    #expect(!gate.canShowStart(isFirstResponder: true, text: "a", hasMarkedText: false))
+    let released = gate.releaseSelection(isFirstResponder: true, text: "a", hasMarkedText: false)
+    #expect(!released)
+
+    let second = gate.consumeHeldReplacement(isFirstResponder: true, text: "a", hasMarkedText: false, replacement: "b", maxLength: nil)
+    #expect(second == .passthrough)
+  }
+
+  @Test("Early backspace during held selection clears the full URL and maxLength checks replacement length")
+  func earlyBackspaceAndMaxLengthDuringHeldSelection() {
+    var gate = FocusSelectionGate()
+    gate.hold()
+    let gatePlan = gate.beginEditing(selectsAllOnFocus: true, text: "https://example.com")
+    #expect(gatePlan == .hold)
+    let backspace = gate.consumeHeldReplacement(isFirstResponder: true, text: "https://example.com", hasMarkedText: false, replacement: "", maxLength: 19)
+    #expect(backspace == .replace(""))
+
+    var limited = FocusSelectionGate()
+    limited.hold()
+    let limitedPlan = limited.beginEditing(selectsAllOnFocus: true, text: "https://example.com")
+    #expect(limitedPlan == .hold)
+    let tooLong = limited.consumeHeldReplacement(isFirstResponder: true, text: "https://example.com", hasMarkedText: false, replacement: "12345678901234567890", maxLength: 19)
+    #expect(tooLong == .reject)
+    #expect(limited.holdsSelection)
+    let fits = limited.consumeHeldReplacement(isFirstResponder: true, text: "https://example.com", hasMarkedText: false, replacement: "a", maxLength: 19)
+    #expect(fits == .replace("a"))
+    #expect(!limited.holdsSelection)
+
+    var guarded = FocusSelectionGate()
+    guarded.hold()
+    let guardedPlan = guarded.beginEditing(selectsAllOnFocus: true, text: "https://example.com")
+    #expect(guardedPlan == .hold)
+    let notResponder = guarded.consumeHeldReplacement(isFirstResponder: false, text: "https://example.com", hasMarkedText: false, replacement: "a", maxLength: nil)
+    let marked = guarded.consumeHeldReplacement(isFirstResponder: true, text: "https://example.com", hasMarkedText: true, replacement: "a", maxLength: nil)
+    let mismatched = guarded.consumeHeldReplacement(isFirstResponder: true, text: "other", hasMarkedText: false, replacement: "a", maxLength: nil)
+    #expect(notResponder == .passthrough)
+    #expect(marked == .passthrough)
+    #expect(mismatched == .passthrough)
+  }
 }

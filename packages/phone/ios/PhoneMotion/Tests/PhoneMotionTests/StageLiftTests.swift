@@ -66,3 +66,57 @@ private func state(keyboard: CGFloat = 0, anticipated: CGFloat? = nil, landed: B
   #expect(state(keyboard: 300, landed: true, closing: false, reduceMotion: true).releasesHeldLiftOnKeyboardMatch)
   #expect(state(keyboard: 300, landed: true, closing: true, reduceMotion: false).releasesHeldLiftOnKeyboardMatch)
 }
+
+@Test func keyboardRisingBeforeStartDefersRevealUntilStartAndKeepsLandingWatch() {
+  var startup = StageTravelStartup()
+  let early = startup.keyboardMoved(up: true, travelling: true, isShown: true, isClosing: false, isStarted: false, now: 10.0, duration: 0.4, revealShare: 0.5, landsAt: 0.85)
+  #expect(early == nil)
+  let action = startup.stageStarted(travelling: true, keyboardUp: true, now: 10.05, fallbackDuration: 0.3, revealShare: 0.5, landsAt: 0.85)
+  guard case .arrive(let arrival) = action else {
+    Issue.record("Expected start to schedule arrival after early keyboard, got \(action)")
+    return
+  }
+  #expect(abs(arrival.revealDelay - 0.15) < 0.0001)
+  #expect(abs(arrival.revealDuration - 0.2) < 0.0001)
+  #expect(abs(arrival.landAfter - 0.29) < 0.0001)
+}
+
+@Test func normalOrderArmsFallbackThenArrivesWhenKeyboardRises() {
+  var startup = StageTravelStartup()
+  let started = startup.stageStarted(travelling: true, keyboardUp: false, now: 10.0, fallbackDuration: 0.3, revealShare: 0.5, landsAt: 0.85)
+  #expect(started == .armFallback)
+  let arrival = startup.keyboardMoved(up: true, travelling: true, isShown: true, isClosing: false, isStarted: true, now: 10.02, duration: 0.4, revealShare: 0.5, landsAt: 0.85)
+  #expect(arrival == StageTravelStartup.Arrival(revealDelay: 0.2, revealDuration: 0.2, landAfter: 0.34))
+}
+
+@Test func earlyKeyboardThatDropsBeforeStartFallsBackCleanly() {
+  var startup = StageTravelStartup()
+  let rose = startup.keyboardMoved(up: true, travelling: true, isShown: true, isClosing: false, isStarted: false, now: 10.0, duration: 0.4, revealShare: 0.5, landsAt: 0.85)
+  let dropped = startup.keyboardMoved(up: false, travelling: true, isShown: true, isClosing: false, isStarted: false, now: 10.03, duration: 0.25, revealShare: 0.5, landsAt: 0.85)
+  let started = startup.stageStarted(travelling: true, keyboardUp: false, now: 10.05, fallbackDuration: 0.3, revealShare: 0.5, landsAt: 0.85)
+  #expect(rose == nil)
+  #expect(dropped == nil)
+  #expect(started == .armFallback)
+}
+
+@Test func keyboardAlreadyUpAtStartWithoutPriorMoveStillCompletesTravelAndClampsElapsed() {
+  var immediate = StageTravelStartup()
+  let direct = immediate.stageStarted(travelling: true, keyboardUp: true, now: 20.0, fallbackDuration: 0.3, revealShare: 0.5, landsAt: 0.85)
+  guard case .arrive(let directArrival) = direct else {
+    Issue.record("Expected arrival when keyboard is already up, got \(direct)")
+    return
+  }
+  #expect(abs(directArrival.revealDelay - 0.15) < 0.0001)
+  #expect(abs(directArrival.landAfter - 0.255) < 0.0001)
+
+  var delayed = StageTravelStartup()
+  let early = delayed.keyboardMoved(up: true, travelling: true, isShown: true, isClosing: false, isStarted: false, now: 20.0, duration: 0.4, revealShare: 0.5, landsAt: 0.85)
+  #expect(early == nil)
+  let late = delayed.stageStarted(travelling: true, keyboardUp: true, now: 21.0, fallbackDuration: 0.3, revealShare: 0.5, landsAt: 0.85)
+  guard case .arrive(let lateArrival) = late else {
+    Issue.record("Expected clamped arrival after long delay, got \(late)")
+    return
+  }
+  #expect(lateArrival.revealDelay == 0)
+  #expect(lateArrival.landAfter == 0)
+}

@@ -12,6 +12,8 @@ const TRAY_INPUT_PATH = resolve(SEARCH_DIR, "TrayInput.tsx");
 const NEW_TAB_PINS_PATH = resolve(SEARCH_DIR, "NewTabPins.tsx");
 const SEARCH_TRAY_PATH = resolve(SEARCH_DIR, "SearchTray.tsx");
 const FLOATING_BAR_PATH = resolve(SEARCH_DIR, "../browsing/FloatingBar.tsx");
+const BROWSING_DIR = resolve(SEARCH_DIR, "../browsing");
+const SEARCH_STATE_DIR = resolve(SEARCH_DIR, "../../state/search");
 const SEARCH_STAGE_SWIFT_PATH = resolve(REPO_ROOT, "packages/phone/ios/SearchStageModule.swift");
 
 type ElementNode = {
@@ -482,7 +484,7 @@ test("NewTabPins preserves Material You spacing while PanelPins and DockedPins p
 });
 
 test("StagedTray exposes Close Search, docked pins/rows, and solid panel face without modal child flags, and passes Incognito/empty backdrop taps through", () => {
-  const renderStaged = (options: { incognito: boolean; rows: unknown[]; solid: boolean; open: boolean }) => {
+  const renderStaged = (options: { incognito: boolean; rows: unknown[]; solid: boolean; open: boolean; nativeGlass?: boolean }) => {
     const runtime = createHookRuntime();
     const usageCalls: string[] = [];
     const presentCalls: unknown[] = [];
@@ -527,7 +529,7 @@ test("StagedTray exposes Close Search, docked pins/rows, and solid panel face wi
         "../../lib/trayRows": { rowFade: () => 1, rowsFadeEdge: () => 0, rowsOverflow: () => false, wholeRowsHeight: () => 0 },
         "../../lib/readableInk": { readableVeil: (c: string) => c },
         "../../platform/lab": { labLog: () => undefined, labTrace: () => undefined, markShownFrame: () => undefined, traceSlice: () => undefined },
-        "../../platform/systemGlass": { SystemGlass: Stub("SystemGlass"), systemGlassIsNative: () => !options.solid },
+        "../../platform/systemGlass": { SystemGlass: Stub("SystemGlass"), systemGlassIsNative: () => options.nativeGlass ?? !options.solid },
         "../../platform/searchStage": { SearchStage, SearchStagePanel: Stub("SearchStagePanel"), searchStageIsNative: () => true },
         "../../platform/completingField": { completingFieldIsNative: () => true },
         "../../state/app/interactionPerf": { countRender: () => undefined },
@@ -606,7 +608,7 @@ test("StagedTray exposes Close Search, docked pins/rows, and solid panel face wi
         "../../state/telemetry/telemetry": { countUsage: (name: string) => usageCalls.push(name), reportLaunchTray: () => undefined },
         "../../state/voice/store": { canSearchByVoice: () => false, useVoice: (sel: (s: { presented: boolean }) => unknown) => sel({ presented: false }) },
         "../../lib/bottomBarSpan": { isOpenDuo: () => false },
-        "../../lib/trayMotion": { TRAY_LIFT: { keyboardThreshold: 120 }, clampedProgress: () => 0, keyboardIsUp: () => true, keyboardProgress: () => 1, liveLift: () => 300, trayArrivalOrigin: () => "50%", trayArrivalPose: () => ({ opacity: 1, rise: 0, scale: 1 }), trayDragDismisses: () => false, trayDragOffset: () => 0, trayDragReleasesKeyboard: () => false, trayDragTranslation: () => 0, trayOffset: () => 0, trayVelocity: () => 0 },
+        "../../lib/trayMotion": { TRAY_LIFT: { keyboardThreshold: 120 }, beginListPull: () => ({ origin: 0, startedScrolled: false }), stepListPull: () => ({ state: { origin: 0, startedScrolled: false }, pulled: 0 }), listPullDismissSpeed: () => 0, clampedProgress: () => 0, keyboardIsUp: () => true, keyboardProgress: () => 1, liveLift: () => 300, trayArrivalOrigin: () => "50%", trayArrivalPose: () => ({ opacity: 1, rise: 0, scale: 1 }), trayDragDismisses: () => false, trayDragOffset: () => 0, trayDragReleasesKeyboard: () => false, trayDragTranslation: () => 0, trayOffset: () => 0, trayVelocity: () => 0 },
         "../../lib/sharedWords": { actionWords: { cancel: "Cancel" } },
         "../ui": {
           browseLayout: { searchFieldHeight: 48, suggestionPitch: 52 },
@@ -753,7 +755,13 @@ test("StagedTray exposes Close Search, docked pins/rows, and solid panel face wi
   assert.equal(findByTestID(standard.expanded, "searchPanelRows").length, 1);
   assert.deepEqual(standard.usageCalls, ["new_tab_search_opened"]);
 
-  const solid = renderStaged({ incognito: false, rows: [], solid: true, open: true });
+  const solid = renderStaged({ incognito: false, rows: [], solid: true, open: true, nativeGlass: true });
+  const solidStage = requireTestID(solid.tree, "trayStage");
+  assert.equal(solidStage.props.backdropNativeId, null);
+  assert.equal(findByTestID(solid.expanded, "trayBackdrop").length, 0);
+  const solidDim = requireTestID(solid.tree, "trayDim");
+  const solidDimStyles = Array.isArray(solidDim.props.style) ? solidDim.props.style : [solidDim.props.style];
+  assert.ok(solidDimStyles.some((s: unknown) => s && typeof s === "object" && (s as { backgroundColor?: string }).backgroundColor === "rgba(0,0,0,0.2)"));
   const solidFace = requireTestID(solid.expanded, "searchPanelFace");
   assert.equal(solidFace.props.nativeID, "searchStagePanelFace");
   assert.equal(findByTestID(solid.expanded, "searchPanelRows").length, 0);
@@ -766,4 +774,224 @@ test("StagedTray exposes Close Search, docked pins/rows, and solid panel face wi
     (child) => child && typeof child === "object" && (child as ElementNode).props?.pointerEvents === "none",
   ) as ElementNode | undefined;
   assert.ok(noteChild, "Incognito docked caption note must pass touches through to Close Search backdrop");
+});
+
+test("FloatingBar separates anchor visual from reopen touch target during closing and restores fallback plus haptics", () => {
+  const renderBar = (options: { centreShown: boolean; sidesShown: boolean; systemPress: boolean }) => {
+    const runtime = createHookRuntime();
+    const hapticsPress = () => undefined;
+    const onAddressCalls: number[] = [];
+    const PressInPlace = Stub("PressInPlace");
+    const mod = loadTsxModule(
+      FLOATING_BAR_PATH,
+      {
+        "react-native": { Platform: { OS: "ios" }, Pressable: Stub("Pressable"), StyleSheet: { create: <T,>(s: T) => s, absoluteFill: { position: "absolute" } }, Text: Stub("Text"), View: Stub("View") },
+        "react-native-gesture-handler": createGestureMock(),
+        "react-native-reanimated": createReanimatedMock(),
+        "../../state/app/haptics": { haptics: { barPress: hapticsPress } },
+        "../../state/tabs/store": { currentTabs: () => ({ order: [], selectedId: "t1" }) },
+        "../../state/search/standbyReveal": { IDLE_PLUS_TOUCH: {}, isTouchRelease: () => false, NO_EARLY_REVEAL: {}, plusTouchDown: () => ({}), plusTouchUp: () => ({}), pressWithReveal: () => undefined, revealStandbyOnPress: () => ({}), useStandbyLayout: () => ({}) },
+        "../../state/search/searchTiming": { useGlassTrace: () => undefined },
+        "../../state/search/store": { searchState: () => ({ open: false }) },
+        "../../platform/lab": { labLog: () => undefined, labTrace: () => undefined, markShownFrame: () => undefined, traceSlice: () => undefined },
+        "../../state/search/omnibox": { display: () => ({ host: "example.com" }) },
+        "../../state/browse/store": { canCutDeckFromTap: () => false, cutDeckFromTabsTap: () => undefined, tabsPressedOnPhone: () => undefined, useBrowse: { getState: () => ({ surface: "browsing" }) } },
+        "../../state/browse/hooks": { useDeckOwnsBar: () => false },
+        "../../state/browse/tabSwitch": { tabSwitchCuts: () => false },
+        "../../state/browse/destination": { destination: { id: { value: "" } }, destinationAddresses: { value: {} }, destinationLeafShows: () => false, destinationStandsIn: () => false },
+        "../../state/browse/deckPull": { barReturnedToPage: () => undefined, deckPull: { warm: { value: false }, cut: { value: false } }, pageBarPreviewShown: { value: 0 } },
+        "../../state/browse/deckTurn": { deckTurn: { phone: { value: 0 } } },
+        "../../state/page/hooks": { usePageBusy: () => false },
+        "../../lib/bottomBarSpan": { DUO_PLUS_ABOVE: 0 },
+        "../../lib/sharedWords": { pageWords: { untitledTab: "Untitled" } },
+        "../ui": { BarPlusGlyph: Stub("BarPlusGlyph"), capsule: (n: number) => n / 2, chromeLayout: { barCastsShadow: true, barSideInset: 16 }, ChromeSurface: Stub("ChromeSurface"), floatingBarLayout: { control: 44, gap: 10, menuSymbol: 18, siteIcon: 14, addressSpacing: 8, addressLead: 14 }, LoadWash: Stub("LoadWash"), PlateInk: Stub("PlateInk"), PressInPlace, Symbol: Stub("Symbol"), useReduceMotion: () => false, useWashTint: () => "rgba(0,0,0,0.08)" },
+        "../ui/PressInPlace": { PressedGlyph: Stub("PressedGlyph"), pressedScale: (_k: string, held: number, reduced = false) => (reduced ? 1 : 1 - 0.06 * held), usePressTouch: () => ({ held: { value: 0 }, touch: {} }) },
+        "../ui/motion": { glassFadeMs: 150 },
+        "../ui/coverFocus": { focusForScreenReader: () => () => undefined },
+        "../ui/IncognitoSpecs": { privateMark: {} },
+        "../ui/FabricCatchUp": { FabricCatchUp: Stub("FabricCatchUp") },
+        "../ui/UiFrameMark": { UiFrameMark: Stub("UiFrameMark"), uiFrameMarkStyle: {} },
+        "../tabs/DeckBarGlyphs": { DeckLeadingGlyph: Stub("DeckLeadingGlyph"), PlusGlyph: Stub("PlusGlyph"), SearchTabsGlyph: Stub("SearchTabsGlyph"), SearchTabsGlyphs: Stub("SearchTabsGlyphs") },
+        "./BottomBar": { TabStack: Stub("TabStack") },
+        "./PagePull": { PullGhost: Stub("PullGhost"), PullGlyphs: Stub("PullGlyphs") },
+        "./NotSecureLock": { NotSecureLock: Stub("NotSecureLock") },
+        "./barReturn": {
+          useBarReturn: () => ({
+            ids: { anchor: "searchStageAnchor", face: "searchStageFace", plusAnchor: "searchStagePlus", plusFace: "searchStagePlusFace" },
+            centreShown: options.centreShown,
+            sidesShown: options.sidesShown,
+            plusShown: options.sidesShown,
+            centreGlass: { shown: options.centreShown, shownMs: 0 },
+            sidesGlass: { shown: options.sidesShown, shownMs: 0 },
+            plusGlass: { shown: options.sidesShown, shownMs: 0 },
+            centreGlyphs: { opacity: options.centreShown ? 1 : 0 },
+            leadingGlyphs: {},
+            trailingGlyphs: {},
+            leading: {},
+            trailing: {},
+          }),
+        },
+        "./PlusSurface": { PlusSurface: Stub("PlusSurface"), usePlusSystemGlass: () => options.systemPress },
+        "./AddressFace": { AddressFace: Stub("AddressFace"), AddressLeaf: Stub("AddressLeaf"), DestinationFallbackLeaf: Stub("DestinationFallbackLeaf") },
+        "./DownloadIndicator": { DownloadIndicator: Stub("DownloadIndicator") },
+        "./tabsMenu": { TabsMenuTrigger: Stub("TabsMenuTrigger") },
+        "./addressMenu": {
+          AddressMenuTrigger: Stub("AddressMenuTrigger"),
+          BrowsingPlusMenuTrigger: (p: { children: (arg: { onLongPress: () => void }) => unknown }) => p.children({ onLongPress: () => undefined }),
+        },
+        "./barWords": { newTabLabel: () => "New Tab" },
+        "./pageMenuOpener": { openPageMenuFrom: () => undefined },
+        "./HostPill": { useFoldGlyphs: () => ({}) },
+      },
+      runtime.react,
+    );
+    const FloatingBar = mod.FloatingBar as (p: Record<string, unknown>) => ElementNode;
+    const FloatingPlusButton = mod.FloatingPlusButton as (p: Record<string, unknown>) => ElementNode;
+    const tab = { id: "t1", url: "https://example.com", title: "Example", isPrivate: false, faviconUrl: null };
+    const tree = runtime.render(FloatingBar, {
+      tab,
+      order: [tab],
+      roles: {},
+      dark: false,
+      showsPlus: true,
+      onTabs: () => undefined,
+      onTabsMenu: () => undefined,
+      onStep: () => undefined,
+      onAddress: () => onAddressCalls.push(1),
+      onPlus: () => undefined,
+      onMore: () => undefined,
+    });
+    const plusRuntime = createHookRuntime();
+    const plusTree = plusRuntime.render(FloatingPlusButton, {
+      tab,
+      dark: false,
+      testID: "floatingBarPlus",
+      onPlus: () => undefined,
+    });
+    return { tree, plusTree, onAddressCalls, hapticsPress, PressInPlace };
+  };
+
+  const closing = renderBar({ centreShown: false, sidesShown: true, systemPress: false });
+  const centre = findByTestID(closing.tree, "floatingBarCentre")[0]!;
+  assert.equal(centre.props.nativeID, undefined);
+  assert.equal(centre.props.pointerEvents, "box-none");
+  const visual = findByTestID(centre, "floatingBarAddressVisual")[0]!;
+  assert.equal(visual.props.nativeID, "searchStageAnchor");
+  const reopen = findByTestID(centre, "floatingBarReopen")[0]!;
+  assert.equal(findByTestID(visual, "floatingBarReopen").length, 0);
+  (reopen.props.onPress as () => void)();
+  assert.equal(closing.onAddressCalls.length, 1);
+
+  const atRest = renderBar({ centreShown: true, sidesShown: true, systemPress: true });
+  assert.equal(findByTestID(atRest.tree, "floatingBarReopen").length, 0);
+
+  const findPressInPlace = (root: unknown, target: unknown): ElementNode | undefined => {
+    if (!root || typeof root !== "object") return undefined;
+    if (Array.isArray(root)) {
+      for (const item of root) {
+        const hit = findPressInPlace(item, target);
+        if (hit) return hit;
+      }
+      return undefined;
+    }
+    const el = root as ElementNode;
+    if (el.type === target) return el;
+    if (typeof el.type === "function") return findPressInPlace((el.type as (p: Record<string, unknown>) => unknown)(el.props), target);
+    return findPressInPlace(el.props?.children, target);
+  };
+  const fallbackPlus = findPressInPlace(closing.plusTree, closing.PressInPlace);
+  assert.equal(fallbackPlus?.props.onPressIn, closing.hapticsPress);
+  const systemPlus = findPressInPlace(atRest.plusTree, atRest.PressInPlace);
+  assert.equal(systemPlus?.props.onPressIn, undefined);
+});
+
+test("PlusSurface native branch preserves requested dark appearance for both SystemGlass and SurfaceInkProvider", () => {
+  const renderPlus = (options: { themeDark: boolean; dark?: boolean; incognito?: boolean }) => {
+    const runtime = createHookRuntime();
+    const SystemGlass = Stub("SystemGlass");
+    const SurfaceInkProvider = Stub("SurfaceInkProvider");
+    const mod = loadTsxModule(
+      resolve(BROWSING_DIR, "PlusSurface.tsx"),
+      {
+        "react-native": { StyleSheet: { absoluteFill: {} }, View: Stub("View") },
+        "../../lib/profileLook": { lookGlassTint: () => undefined, plusGlassTint: () => undefined },
+        "../../platform/systemGlass": { SystemGlass, systemGlassIsNative: () => true },
+        "../ui": { ChromeSurface: Stub("ChromeSurface"), SurfaceInkProvider, useProfileLook: () => ({}), usesGlass: () => true, useTheme: () => ({ dark: options.themeDark }) },
+        "../ui/LookViews": { useSolidChrome: () => false },
+      },
+      runtime.react,
+    );
+    const PlusSurface = mod.PlusSurface as (p: Record<string, unknown>) => ElementNode;
+    const tree = runtime.render(PlusSurface, { testID: "floatingBarPlus", dark: options.dark, incognito: options.incognito }) as ElementNode;
+    const glass = findByTestID(tree, "floatingBarPlusSystemGlass")[0]!;
+    const ink = (Array.isArray(tree.props.children) ? tree.props.children : [tree.props.children]).find((c: unknown) => (c as ElementNode)?.type === SurfaceInkProvider) as ElementNode;
+    return { glass, ink };
+  };
+
+  const darkPageOnLightTheme = renderPlus({ themeDark: false, dark: true, incognito: false });
+  assert.equal(darkPageOnLightTheme.glass.props.dark, true);
+  assert.equal(darkPageOnLightTheme.ink.props.dark, true);
+
+  const lightPageOnDarkTheme = renderPlus({ themeDark: true, dark: false, incognito: false });
+  assert.equal(lightPageOnDarkTheme.glass.props.dark, false);
+  assert.equal(lightPageOnDarkTheme.ink.props.dark, false);
+
+  const incognito = renderPlus({ themeDark: false, dark: false, incognito: true });
+  assert.equal(incognito.glass.props.incognito, true);
+  assert.equal(incognito.ink.props.dark, true);
+});
+
+test("barReturn anchorGlassFor fades under Reduce Motion and snaps otherwise", () => {
+  const runtime = createHookRuntime();
+  const mod = loadTsxModule(
+    resolve(BROWSING_DIR, "barReturn.ts"),
+    {
+      "react-native-reanimated": createReanimatedMock(),
+      "../../platform/searchStage": { searchStageIsNative: () => true },
+      "../../state/search/hooks": { useSearchEnding: () => "cancelled", useSearchOpen: () => false },
+      "../../state/search/stageBar": { barCentreShown: () => true, SEARCH_ANCHOR_ID: "a", SEARCH_FACE_ID: "f", SEARCH_PLUS_ANCHOR_ID: "pa", SEARCH_PLUS_FACE_ID: "pf", useStageBar: () => false },
+      "../ui": { barReturnMotion: { fadeMs: 150, leaveMs: 100, shift: 12 }, tabsCurve: { easeOut: () => 0 }, useReduceMotion: () => false },
+    },
+    runtime.react,
+  );
+  const anchorGlassFor = mod.anchorGlassFor as (shown: boolean, reduceMotion: boolean) => { shown: boolean; shownMs: number };
+  assert.deepEqual(anchorGlassFor(false, true), { shown: false, shownMs: 150 });
+  assert.deepEqual(anchorGlassFor(false, false), { shown: false, shownMs: 0 });
+});
+
+test("search store retains full URL for address-origin page editing and preserves active presentation origin", () => {
+  const runtime = createHookRuntime();
+  const mod = loadTsxModule(
+    resolve(SEARCH_STATE_DIR, "store.ts"),
+    {
+      zustand: { create: () => () => ({ getState: () => ({}), setState: () => undefined }) },
+      "../app/interactionPerf": { beginInteraction: () => undefined, INTERACTION_WINDOW_MS: { trayOpen: 0 } },
+      "../history/store": { history: () => ({ revision: () => 0, summary: () => [] }) },
+      "../settings/store": { currentPreferences: () => ({ searchEngineId: "google", searchSuggestions: false }) },
+      "../tabs/store": { currentTabs: () => ({}), useTabs: { getState: () => ({ incognito: false, listing: [], spaces: { current: "" } }), subscribe: () => () => undefined } },
+      "../sync/spaces": { idleMacTabs: () => [], macTabIndex: () => new Map(), mergeSyncedHistory: () => [], syncedBookmarks: () => [] },
+      "../sync/store": { selectedProfile: () => null, syncData: () => ({ revision: 0, status: { isEnabled: false }, view: { devices: [] } }), useSync: { subscribe: () => () => undefined } },
+      "./omnibox": { idleRows: () => [], remoteSuggestions: () => Promise.resolve([]), searchEngineRevision: () => 0, setSearchEngine: () => undefined, setSources: () => undefined, setSyncedSearch: () => undefined, suggest: () => ({ rows: [], completion: "" }), whenSearchEngineChanges: () => () => undefined },
+      "./idleRowsCache": { createIdleRowsCache: () => ({ isCurrent: () => true, rows: () => [], preparedRows: () => [], preparedKey: () => "", subscribe: () => () => undefined, cachedRows: () => [], hasScope: () => true, searchesRevision: () => 0 }) },
+      "./pasteRow": { withPasteRow: (r: unknown[]) => r },
+      "./remoteSuggester": { carriedValues: () => [], createRemoteSuggester: () => ({ shown: () => [], reset: () => undefined, prune: () => undefined, ask: () => undefined, forget: () => undefined }) },
+      "../../platform/system": { clipboardOffer: () => Promise.resolve(null) },
+      "../pages/store": { settled: () => Promise.resolve(null) },
+      "./sources": { buildSources: () => ({}), recentSearches: () => [], searchKey: () => null, searchesByQuery: () => new Map(), sourcesKey: () => "" },
+      "../tabs/tabsState": { spaceTabs: () => [] },
+      "../browseForMe/offer": { browseForMeOffered: () => false },
+      "./searchTiming": { markSearchClosing: () => undefined, markSearchLocalRows: () => undefined, markSearchPhase: () => undefined, markSearchPressed: () => undefined, markSearchRemoteRows: () => undefined, markSearchTyped: () => undefined },
+      "../telemetry/telemetry": { countUsage: () => undefined },
+    },
+    runtime.react,
+  );
+  const initialSearchText = mod.initialSearchText as (text: string, page: { currentUrl: string | null; currentTabId: string | null } | null, from: "address" | "plus") => string;
+  const nextSearchFrom = mod.nextSearchFrom as (wasOpen: boolean, current: "address" | "plus", requested: "address" | "plus") => "address" | "plus";
+
+  assert.equal(initialSearchText("cats", { currentUrl: "https://www.google.com/search?q=cats", currentTabId: "t1" }, "address"), "https://www.google.com/search?q=cats");
+  assert.equal(initialSearchText("cats", null, "address"), "cats");
+  assert.equal(initialSearchText("", { currentUrl: "https://www.google.com/search?q=cats", currentTabId: "t1" }, "plus"), "");
+  assert.equal(nextSearchFrom(true, "plus", "address"), "plus");
+  assert.equal(nextSearchFrom(false, "plus", "address"), "address");
+  assert.equal(nextSearchFrom(false, "address", "plus"), "plus");
 });

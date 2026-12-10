@@ -113,7 +113,10 @@ extension SearchStageView {
   }
 
   func showBackdrop(_ shown: Bool) {
-    guard backdropNativeId != nil else { return }
+    guard backdropNativeId != nil else {
+      backdrop.clear()
+      return
+    }
     attachBackdrop()
     backdrop.show(shown, on: StageLead.travel, reduced: reduceMotion)
   }
@@ -214,6 +217,7 @@ extension SearchStageView {
 
   func endTravel() {
     travelling = false
+    travelStartup.reset()
     landingWatch?.cancel()
     landingWatch = nil
     travelFallback?.cancel()

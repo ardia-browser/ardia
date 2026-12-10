@@ -12,7 +12,7 @@ import { IncognitoMark } from "../ui/IncognitoMark";
 import { FabricCatchUp } from "../ui/FabricCatchUp";
 import { countRender } from "../../state/app/interactionPerf";
 import { AppState, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type ScrollViewInstance, type ViewInstance } from "react-native";
-import { SheetScrollContext, SheetScrollView, sheetPullTranslation, type SheetScroll } from "../ui/Sheet";
+import { SheetScrollContext, SheetScrollView, type SheetScroll } from "../ui/Sheet";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { cancelAnimation, FadeIn, FadeInLeft, FadeOut, FadeOutLeft, ReduceMotion, runOnJS, runOnUI, useAnimatedProps, useAnimatedReaction, useAnimatedStyle, useDerivedValue, useSharedValue, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
 import type { GestureType } from "react-native-gesture-handler";
@@ -27,7 +27,7 @@ import { SearchStage, SearchStagePanel, searchStageIsNative, type SearchStageHan
 import { useScreenLayout } from "../../state/app/screenLayout";
 import { isOpenDuo } from "../../lib/bottomBarSpan";
 import { initialPresence, presenceSettled, presenceShown, presenceTarget } from "../../lib/sheetPresence";
-import { clampedProgress, keyboardIsUp, keyboardProgress, liveLift, TRAY_LIFT, trayArrivalOrigin, trayArrivalPose, trayDragDismisses, trayDragOffset, trayDragReleasesKeyboard, trayDragTranslation, trayOffset, trayVelocity } from "../../lib/trayMotion";
+import { beginListPull, clampedProgress, keyboardIsUp, keyboardProgress, listPullDismissSpeed, liveLift, stepListPull, TRAY_LIFT, trayArrivalOrigin, trayArrivalPose, trayDragDismisses, trayDragOffset, trayDragReleasesKeyboard, trayDragTranslation, trayOffset, trayVelocity, type ListPullState } from "../../lib/trayMotion";
 import { useOnboarding } from "../../state/onboarding/store";
 import { useVoice } from "../../state/voice/store";
 import { idleScrub, SCRUB, scrubBegin, scrubEnd, scrubMove, type RowFrame, type ScrubState } from "../../lib/trayScrub";
@@ -1090,6 +1090,7 @@ function StagedTray() {
 
   const listAtTop = useSharedValue(true);
   const listScrolls = useSharedValue(false);
+  const listPull = useSharedValue<ListPullState>({ origin: 0, startedScrolled: false });
   const listNative = useMemo(() => Gesture.Native(), []);
   const dismissActive = useSharedValue(false);
   const listActive = useSharedValue(false);
@@ -1104,15 +1105,17 @@ function StagedTray() {
         active.value = true;
         cancelAnimation(drag);
         grabbed.value = trayDragTranslation(drag.value);
+        if (list) listPull.value = beginListPull(listScrolls.value, listAtTop.value, grabbed.value);
         released.value = false;
         runOnJS(onGrab)();
       })
       .onUpdate((event) => {
-        const pulled = list
-          ? listScrolls.value && grabbed.value > 0 && event.translationY < 0
-            ? Math.max(grabbed.value + event.translationY, 0) - grabbed.value
-            : sheetPullTranslation(event.translationY, listScrolls.value, listAtTop.value)
-          : event.translationY;
+        let pulled = event.translationY;
+        if (list) {
+          const step = stepListPull(listPull.value, event.translationY, listScrolls.value, listAtTop.value, grabbed.value);
+          listPull.value = step.state;
+          pulled = step.pulled;
+        }
         const translation = grabbed.value + pulled;
         if (!released.value && trayDragReleasesKeyboard(translation)) {
           released.value = true;
@@ -1126,12 +1129,14 @@ function StagedTray() {
         const wasReleased = released.value;
         released.value = false;
         const base = grabbed.value;
-        const pulled = list
-          ? listScrolls.value && base > 0 && event.translationY < 0
-            ? Math.max(base + event.translationY, 0) - base
-            : sheetPullTranslation(event.translationY, listScrolls.value, listAtTop.value)
-          : event.translationY;
-        const speed = pulled === 0 ? 0 : event.velocityY;
+        let pulled = event.translationY;
+        let speed = pulled === 0 ? 0 : event.velocityY;
+        if (list) {
+          const step = stepListPull(listPull.value, event.translationY, listScrolls.value, listAtTop.value, base);
+          listPull.value = { origin: 0, startedScrolled: false };
+          pulled = step.pulled;
+          speed = listPullDismissSpeed(pulled, event.velocityY, step.state.startedScrolled);
+        }
         const translation = base + pulled;
         grabbed.value = 0;
         const rawVelocity = trayVelocity(translation, speed);
@@ -1151,6 +1156,7 @@ function StagedTray() {
         const wasReleased = released.value;
         released.value = false;
         grabbed.value = 0;
+        if (list) listPull.value = { origin: 0, startedScrolled: false };
         if (drag.value !== 0) {
           drag.value = reducedNow.value ? withTiming(0, { duration: trayMotion.reduced, easing: tabsCurve.easeOut }) : withSpring(0, stageMotion.settle);
         }
@@ -1176,7 +1182,8 @@ function StagedTray() {
   const overPage = origin === "page";
   const dimTakesTouches = (arcPanel || lift.up) && !closing;
   const backdropTap = useBackdropTap(closeFromTouch, dimTakesTouches);
-  const nativeBackdrop = searchStageIsNative() && systemGlassIsNative();
+  const dockedBlur = !solid && systemGlassIsNative();
+  const nativeBackdrop = searchStageIsNative() && dockedBlur;
   const wouldDock = searchPanelShown(phoneLayout, command !== null);
   const field = useMemo<StagedField>(() => ({ holdsScroll, presented, onFieldHeight: measuredField }), [holdsScroll, presented, measuredField]);
 
@@ -1222,9 +1229,9 @@ function StagedTray() {
         pointerEvents={dimTakesTouches ? "auto" : "none"}
         importantForAccessibility={dimTakesTouches ? "auto" : "no-hide-descendants"}
         accessibilityElementsHidden={!dimTakesTouches}
-        style={[StyleSheet.absoluteFill, { backgroundColor: overPage && !wouldDock ? theme.trayDim : ink.clear }, wouldDock ? dragFade : dimStyle]}
+        style={[StyleSheet.absoluteFill, { backgroundColor: wouldDock ? (dockedBlur ? ink.clear : theme.trayDim) : overPage ? theme.trayDim : ink.clear }, wouldDock && dockedBlur ? dragFade : dimStyle]}
       >
-        {docked && !nativeBackdrop ? <SystemGlass testID="trayBackdrop" backdrop incognito={incognito} shown={dimUp} shownMs={stageMotion.dimMs} style={StyleSheet.absoluteFill} /> : null}
+        {docked && dockedBlur && !nativeBackdrop ? <SystemGlass testID="trayBackdrop" backdrop incognito={incognito} shown={dimUp} shownMs={stageMotion.dimMs} style={StyleSheet.absoluteFill} /> : null}
         {docked ? null : overPage && !solid && !(usesGlass() && systemGlassIsNative()) ? <LookFrost source={SURFACES_FROST} variant="thin" cornerRadius={0} fill={theme.trayDim} dark={incognito || theme.dark} style={StyleSheet.absoluteFill} /> : null}
         {arcPanel && !docked && !overPage && !incognito ? <DeckLookBackdrop /> : null}
       </Animated.View>
@@ -1633,11 +1640,17 @@ const TrayRows = memo(function TrayRows({ dismissDrag }: { dismissDrag: GestureT
   const caption = incognito && !typed.trim();
   const openedPage = useOpenedPage();
   const currentPage = arc && editsPage && openedPage && !typed.trim() ? <CurrentPageRow page={openedPage} /> : null;
+  const hasCurrentPage = currentPage !== null;
   const empty = !caption && !rows.length;
   useEffect(() => {
     if (caption) reportRows(INCOGNITO_CAPTION_ROWS * browseLayout.suggestionPitch * window.fontScale);
     else if (empty) reportRows(space.s);
   }, [caption, empty, window.fontScale]);
+  useEffect(() => {
+    if (!docked || caption || (!rows.length && !hasCurrentPage)) return;
+    dockedList.current?.scrollToEnd({ animated: false });
+    if (list) list.scroll.atTop.value = !(dockedFrame.current.content > dockedFrame.current.view + 1);
+  }, [docked, caption, rows, hasCurrentPage, list]);
   const shown = wholeRowsHeight(
     rows.map((_row, index) => bottoms[index] ?? 0),
     room,
@@ -1712,7 +1725,11 @@ const TrayRows = memo(function TrayRows({ dismissDrag }: { dismissDrag: GestureT
   if (docked) {
     const overflow = (view: number, content: number) => {
       dockedFrame.current = { view, content };
-      if (list) list.scroll.scrolls.value = content > view + 1;
+      const overflows = content > view + 1;
+      if (list) {
+        list.scroll.scrolls.value = overflows;
+        if (!overflows) list.scroll.atTop.value = true;
+      }
     };
     const dockedScroll = (
         <ScrollView
@@ -1725,12 +1742,13 @@ const TrayRows = memo(function TrayRows({ dismissDrag }: { dismissDrag: GestureT
           keyboardDismissMode="none"
           scrollEventThrottle={16}
           onScroll={(event) => {
-            if (list) list.scroll.atTop.value = event.nativeEvent.contentOffset.y <= 0;
+            if (list) list.scroll.atTop.value = event.nativeEvent.contentOffset.y <= 0.5;
           }}
           onLayout={(event) => overflow(event.nativeEvent.layout.height, dockedFrame.current.content)}
           onContentSizeChange={(_width, height) => {
             overflow(dockedFrame.current.view, height);
             dockedList.current?.scrollToEnd({ animated: false });
+            if (list) list.scroll.atTop.value = !(height > dockedFrame.current.view + 1);
           }}
         >
           {rowViews.map((view, index) => (

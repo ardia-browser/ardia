@@ -6,6 +6,12 @@ public enum FocusSelectionPlan: Equatable, Sendable {
   case selectAsync(UInt64)
 }
 
+public enum HeldReplacement: Equatable, Sendable {
+  case passthrough
+  case replace(String)
+  case reject
+}
+
 public struct FocusSelectionGate: Equatable, Sendable {
   private struct Pending: Equatable, Sendable {
     var expectedText: String
@@ -83,5 +89,12 @@ public struct FocusSelectionGate: Equatable, Sendable {
     pending = nil
     guard let waited, isFirstResponder, !hasMarkedText, !text.isEmpty else { return false }
     return waited.expectedText == text
+  }
+
+  public mutating func consumeHeldReplacement(isFirstResponder: Bool, text: String, hasMarkedText: Bool, replacement: String, maxLength: Int?) -> HeldReplacement {
+    guard holdsSelection, let pending, isFirstResponder, !hasMarkedText, !text.isEmpty, pending.expectedText == text else { return .passthrough }
+    if let maxLength, !replacement.isEmpty, replacement.utf16.count > maxLength { return .reject }
+    noteEdit()
+    return .replace(replacement)
   }
 }

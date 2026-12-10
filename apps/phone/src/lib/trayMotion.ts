@@ -121,3 +121,34 @@ export function trayMaxHeight(preferred: number, containerHeight: number, lift: 
   "worklet";
   return Math.max(Math.min(preferred, containerHeight - lift - gap), 0);
 }
+
+export type ListPullState = { origin: number | null; startedScrolled: boolean };
+
+export function beginListPull(scrolls: boolean, atTop: boolean, grabbed: number): ListPullState {
+  "worklet";
+  if (!scrolls || grabbed > 0) return { origin: 0, startedScrolled: false };
+  return atTop ? { origin: 0, startedScrolled: false } : { origin: null, startedScrolled: true };
+}
+
+export function stepListPull(
+  state: ListPullState,
+  translationY: number,
+  scrolls: boolean,
+  atTop: boolean,
+  grabbed: number,
+): { state: ListPullState; pulled: number } {
+  "worklet";
+  if (!scrolls) return { state: { origin: 0, startedScrolled: false }, pulled: translationY };
+  if (grabbed > 0 && translationY < 0) return { state, pulled: Math.max(grabbed + translationY, 0) - grabbed };
+  if (!atTop) return { state: { origin: null, startedScrolled: true }, pulled: 0 };
+  if (state.origin === null || translationY < state.origin) {
+    return { state: { origin: translationY, startedScrolled: state.startedScrolled }, pulled: 0 };
+  }
+  return { state, pulled: translationY - state.origin };
+}
+
+export function listPullDismissSpeed(pulled: number, velocityY: number, startedScrolled: boolean): number {
+  "worklet";
+  if (pulled <= 0) return 0;
+  return startedScrolled ? 0 : velocityY;
+}

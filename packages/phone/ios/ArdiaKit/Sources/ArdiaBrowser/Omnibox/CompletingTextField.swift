@@ -6,6 +6,8 @@ open class CompletingTextField: UITextField {
   public var editor = InlineCompletionEditor()
   public var completionColor = UIColor.systemBlue.withAlphaComponent(0.3)
   public var onSuffixChange: ((String) -> Void)?
+  public var onHeldDeleteBackward: (() -> Bool)?
+  public var onHeldMarkedText: (() -> Void)?
   public private(set) var isApplyingCompletion = false
   public var wantsFocus = false
   public var typedLength: Int { (editor.typed as NSString).length }
@@ -183,6 +185,16 @@ open class CompletingTextField: UITextField {
     return offset(from: beginningOfDocument, to: selection.start) == typedLength
   }
 
+  override open func deleteBackward() {
+    if onHeldDeleteBackward?() == true { return }
+    super.deleteBackward()
+  }
+
+  override open func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
+    if markedText != nil, markedTextRange == nil { onHeldMarkedText?() }
+    super.setMarkedText(markedText, selectedRange: selectedRange)
+  }
+
   public func reset(to value: String) {
     editor.reset(to: value)
     isApplyingCompletion = true
@@ -259,6 +271,14 @@ public final class CompletingFieldEditing: NSObject, UITextFieldDelegate {
   public func attach(_ field: CompletingTextField) {
     field.delegate = self
     field.addTarget(self, action: #selector(editingChanged(_:)), for: .editingChanged)
+    field.onHeldDeleteBackward = { [weak self, weak field] in
+      guard let self, let field else { return false }
+      return self.handleHeldDeleteBackward(in: field)
+    }
+    field.onHeldMarkedText = { [weak self, weak field] in
+      guard let self, let field else { return }
+      self.handleHeldMarkedText(in: field)
+    }
   }
 
   private func push(_ field: CompletingTextField) {
@@ -286,6 +306,17 @@ public final class CompletingFieldEditing: NSObject, UITextFieldDelegate {
 
   public func textField(_ textField: UITextField, shouldChangeCharactersIn range: NSRange, replacementString string: String) -> Bool {
     guard let field = textField as? CompletingTextField, !field.isApplyingCompletion else { return true }
+    switch selectionGate.consumeHeldReplacement(isFirstResponder: field.isFirstResponder, text: field.text ?? "", hasMarkedText: field.markedTextRange != nil, replacement: string, maxLength: maxLength) {
+    case .replace(let replaced):
+      field.reset(to: replaced)
+      field.render()
+      push(field)
+      return false
+    case .reject:
+      return false
+    case .passthrough:
+      break
+    }
     if let maxLength, !string.isEmpty, field.typedLength - min(range.length, field.typedLength) + (string as NSString).length > maxLength { return false }
     selectionGate.noteEdit()
     guard field.markedTextRange == nil, !field.usesComposingInput else { return true }
@@ -346,6 +377,21 @@ public final class CompletingFieldEditing: NSObject, UITextFieldDelegate {
 
   public func cancelHeldSelection() {
     selectionGate.cancelHold()
+  }
+
+  public func handleHeldDeleteBackward(in field: CompletingTextField) -> Bool {
+    guard !field.isApplyingCompletion else { return false }
+    guard case .replace(let replaced) = selectionGate.consumeHeldReplacement(isFirstResponder: field.isFirstResponder, text: field.text ?? "", hasMarkedText: field.markedTextRange != nil, replacement: "", maxLength: maxLength) else { return false }
+    field.reset(to: replaced)
+    field.render()
+    push(field)
+    return true
+  }
+
+  public func handleHeldMarkedText(in field: CompletingTextField) {
+    guard !field.isApplyingCompletion else { return }
+    guard case .replace = selectionGate.consumeHeldReplacement(isFirstResponder: field.isFirstResponder, text: field.text ?? "", hasMarkedText: field.markedTextRange != nil, replacement: "", maxLength: nil) else { return }
+    field.reset(to: "")
   }
 
   public func noteExternalReset() {

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ComponentProps, type RefObject } from "react";
 import { searchState } from "../../state/search/store";
 import { markShownFrame } from "../../platform/lab";
-import { Platform, StyleSheet, View, type GestureResponderEvent, type ViewInstance } from "react-native";
+import { Platform, Pressable, StyleSheet, View, type GestureResponderEvent, type ViewInstance } from "react-native";
 import Animated, { runOnJS, useAnimatedProps, useAnimatedStyle, useSharedValue, type SharedValue } from "react-native-reanimated";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { tabSwitchCuts } from "../../state/browse/tabSwitch";
@@ -311,7 +311,8 @@ export function FloatingBar({ tab, preview = null, standsIn = false, privateLook
     <>
     <View testID="floatingBar" style={styles.row} pointerEvents="box-none">
       {inStrip ? null : leading}
-      <Animated.View testID="floatingBarCentre" nativeID={ids?.anchor} collapsable={false} style={[styles.addressSlot, centreSqueeze]} pointerEvents={back.sidesShown ? "box-none" : "none"} importantForAccessibility={back.centreShown ? "auto" : "no-hide-descendants"} accessibilityElementsHidden={!back.centreShown}>
+      <Animated.View testID="floatingBarCentre" collapsable={false} style={[styles.addressSlot, centreSqueeze]} pointerEvents={back.sidesShown ? "box-none" : "none"} importantForAccessibility={back.centreShown ? "auto" : "no-hide-descendants"} accessibilityElementsHidden={!back.centreShown}>
+      <View testID="floatingBarAddressVisual" nativeID={ids?.anchor} collapsable={false} style={styles.addressSlot}>
       <ChromeSurface testID="floatingBarAddress" shape="capsule" cornerRadius={capsule(floatingBarLayout.control)} incognito={looksPrivate} dark={dark} barShadow={chromeLayout.barCastsShadow} shown={back.centreGlass.shown} shownMs={back.centreGlass.shownMs} style={[styles.address, squeeze ? styles.squeezes : null]}>
         <Animated.View testID="floatingBarCentreGlyphs" nativeID={ids?.face} collapsable={false} style={[styles.addressRow, back.centreGlyphs]}>
         <Animated.View testID="floatingBarFoldGlyphs" collapsable={false} style={[styles.addressRow, centreFold]}>
@@ -359,6 +360,10 @@ export function FloatingBar({ tab, preview = null, standsIn = false, privateLook
           </PullGhost>
         )}
       </ChromeSurface>
+      </View>
+      {!back.centreShown && back.sidesShown && !squeezed ? (
+        <Pressable testID="floatingBarReopen" accessible={false} importantForAccessibility="no" onPress={onAddress} onPressIn={haptics.barPress} style={StyleSheet.absoluteFill} />
+      ) : null}
       </Animated.View>
       {inStrip ? null : trailing}
     </View>
@@ -583,7 +588,7 @@ export function FloatingPlusButton({ tab, dark, testID, glass, glyphs, fold = nu
         holdNow.current = onLongPress;
         return (
         <GestureDetector gesture={plusGesture}>
-        <PressInPlace label={newTabLabel(tab.isPrivate)} hint="Touch and hold for more options." onPress={pressFromButton} onLongPress={onLongPress ? pressHeld : undefined} dims="glyph" round style={styles.circleHit}>
+        <PressInPlace label={newTabLabel(tab.isPrivate)} hint="Touch and hold for more options." onPress={pressFromButton} onPressIn={systemPress ? undefined : haptics.barPress} onLongPress={onLongPress ? pressHeld : undefined} dims="glyph" round style={styles.circleHit}>
           <GestureDetector gesture={lift.touch}>
           <Animated.View testID={`${testID}Lift`} nativeID={anchorId} collapsable={false} style={[styles.circle, lifted]}>
           <PlusSurface testID={testID} shape="circle" cornerRadius={capsule(floatingBarLayout.control)} incognito={tab.isPrivate} dark={dark} barShadow={chromeLayout.barCastsShadow} shown={hidden ? false : glass?.shown} shownMs={glass?.shownMs} style={styles.circle}>

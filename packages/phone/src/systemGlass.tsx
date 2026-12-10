@@ -2,7 +2,7 @@ import { requireNativeViewManager, requireOptionalNativeModule } from "expo-modu
 import { createElement, type ComponentType } from "react";
 import { Platform, type ColorValue, type ViewProps } from "react-native";
 
-export type SystemGlassProps = ViewProps & { incognito?: boolean; tint?: ColorValue; interactive?: boolean; backdrop?: boolean; radius?: number; squareBottom?: boolean; shown?: boolean; shownMs?: number };
+export type SystemGlassProps = ViewProps & { incognito?: boolean; dark?: boolean; tint?: ColorValue; interactive?: boolean; backdrop?: boolean; radius?: number; squareBottom?: boolean; shown?: boolean; shownMs?: number };
 
 const hasNative = Platform.OS === "ios" && requireOptionalNativeModule("ArdiaPhoneSystemGlass") !== null;
 

@@ -14,6 +14,7 @@ struct StageFace {
 
   func fits(_ other: StageAnchor) -> Bool {
     anchor.id == other.id && anchor.style == other.style
+      && abs(anchor.frame.width - other.frame.width) < 1 && abs(anchor.frame.height - other.frame.height) < 1
   }
 
   @MainActor
@@ -86,7 +87,9 @@ extension SearchStageView {
     format.opaque = false
     format.scale = (window?.screen.scale ?? 3) * Self.wordsSharpness
     let single = NSMutableAttributedString(attributedString: text)
-    single.removeAttribute(.paragraphStyle, range: NSRange(location: 0, length: single.length))
+    let wordStyle = NSMutableParagraphStyle()
+    wordStyle.lineBreakMode = style?.lineBreakMode ?? .byWordWrapping
+    single.addAttribute(.paragraphStyle, value: wordStyle, range: NSRange(location: 0, length: single.length))
     let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in
       single.draw(with: CGRect(origin: .zero, size: CGSize(width: width + 1, height: bounds.height)), options: [.usesLineFragmentOrigin], context: nil)
     }

@@ -26,6 +26,7 @@ export function useSpacePager(spaces: readonly SyncedProfile[], current: string 
   const shift = useSharedValue(0);
   const dots = useSharedValue(0);
   const dragging = useSharedValue(false);
+  const handoff = useSharedValue(0);
   const ids = useMemo(() => spaces.map((space) => space.syncId), [spaces]);
   const index = ids.indexOf(current ?? "");
   const count = ids.length;
@@ -40,10 +41,11 @@ export function useSpacePager(spaces: readonly SyncedProfile[], current: string 
       live.current = false;
       entering.current = null;
       dragging.value = false;
+      handoff.value = 0;
       shift.value = 0;
       dots.value = 0;
     };
-  }, [dragging, shift, dots]);
+  }, [dragging, handoff, shift, dots]);
 
   useLayoutEffect(() => {
     canLand.current = canSwipe;
@@ -51,13 +53,26 @@ export function useSpacePager(spaces: readonly SyncedProfile[], current: string 
     if (!canSwipe) {
       entering.current = null;
       dragging.value = false;
+      handoff.value = 0;
       dots.value = 0;
     }
-  }, [canSwipe, slides, dragging, shift, dots]);
+  }, [canSwipe, slides, dragging, handoff, shift, dots]);
 
   const gesture = useMemo(() => {
-    const land = (from: string, id: string) => {
-      if (!live.current || !canLand.current || selectedProfileId() !== from || !syncData().view.profiles.some((space) => space.syncId === id)) return;
+    const land = (from: string, id: string, deadline: number) => {
+      if (!live.current || handoff.value !== deadline) return;
+      const accepted = Date.now() < deadline && canLand.current && selectedProfileId() === from && syncData().view.profiles.some((space) => space.syncId === id);
+      runOnUI((expected: number, keep: boolean) => {
+        "worklet";
+        if (handoff.value !== expected) return;
+        cancelAnimation(shift);
+        if (!keep) {
+          handoff.value = 0;
+          shift.value = withTiming(0, SETTLE);
+          dots.value = withTiming(0, DOTS_OUT);
+        }
+      })(deadline, accepted);
+      if (!accepted) return;
       entering.current = id;
       const countUsage = publicUsageCountingWindow();
       pickSpace(id, () => countUsage("spaces_swiped"));
@@ -72,9 +87,11 @@ export function useSpacePager(spaces: readonly SyncedProfile[], current: string 
         return;
       }
       dots.value = withDelay(SPACE_PAGING.dotsHoldMs, withTiming(0, DOTS_OUT));
-      if (slides) shift.value = withDelay(SETTLE.duration, withTiming(0, SETTLE));
+      const deadline = Date.now() + SPACE_PAGING.handoffMs;
+      handoff.value = deadline;
+      if (slides) shift.value = withDelay(SPACE_PAGING.handoffMs, withTiming(0, SETTLE));
       haptic("detent");
-      scheduleOnRN(land, ids[index]!, ids[target]!);
+      scheduleOnRN(land, ids[index]!, ids[target]!, deadline);
     };
     return Gesture.Pan()
       .withTestId("deckSpaceSwipe")
@@ -83,6 +100,8 @@ export function useSpacePager(spaces: readonly SyncedProfile[], current: string 
       .activeOffsetX([-SPACE_PAGING.activation, SPACE_PAGING.activation])
       .failOffsetY([-SPACE_PAGING.verticalFail, SPACE_PAGING.verticalFail])
       .onStart(() => {
+        if (Date.now() < handoff.value) return;
+        handoff.value = 0;
         dragging.value = true;
         shift.value = 0;
         dots.value = withTiming(1, DOTS_IN);
@@ -93,7 +112,7 @@ export function useSpacePager(spaces: readonly SyncedProfile[], current: string 
       .onEnd((event, success) => finish(success ? event : undefined))
       .onTouchesCancelled(() => finish())
       .onFinalize(() => finish());
-  }, [canSwipe, count, index, width, slides, ids, dots, dragging, shift]);
+  }, [canSwipe, count, index, width, slides, ids, dots, dragging, handoff, shift]);
 
   const entered = (from: string | null, to: string | null) => {
     const was = ids.indexOf(from ?? "");
@@ -103,6 +122,7 @@ export function useSpacePager(spaces: readonly SyncedProfile[], current: string 
     runOnUI((move: boolean, pageWidth: number, a: number, b: number) => {
       "worklet";
       dragging.value = false;
+      handoff.value = 0;
       cancelAnimation(shift);
       shift.value = move ? spaceShiftAfterEntering(shift.value, pageWidth, a, b) : 0;
       if (move) shift.value = withTiming(0, SETTLE);
@@ -121,7 +141,9 @@ export function spaceNeighbours(spaces: readonly SyncedProfile[], current: strin
 function useSpaceTabs(space: SyncedProfile | null): BrowserTab[] {
   const open = useTabs((s) => s.open);
   const spaces = useTabs((s) => s.spaces);
-  return useMemo(() => (space ? spacePreviewOrder(open, { ...spaces, current: space.syncId }) : []), [open, spaces, space]);
+  const privates = useTabs((s) => s.privates);
+  const selectedId = useTabs((s) => s.selectedId);
+  return useMemo(() => (space ? spacePreviewOrder({ open, privates, selectedId }, { ...spaces, current: space.syncId }) : []), [open, privates, selectedId, spaces, space]);
 }
 
 type PeekProps = { space: SyncedProfile | null; side: -1 | 1; shift: SharedValue<number>; width: number; geometry: DeckGeometry; motion: DeckMotion; Card: ComponentType<PeekCardProps>; empty: ReactNode };

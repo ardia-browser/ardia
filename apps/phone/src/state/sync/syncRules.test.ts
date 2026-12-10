@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
+import { registerHooks } from "node:module";
 import test, { mock } from "node:test";
 import { fileURLToPath } from "node:url";
+import type { SyncEvent } from "../../platform/sync.ts";
 import { NOW, status, view } from "../../../test/syncFixture.ts";
 import { tabSpacesFor, tabsInSpace } from "../tabs/spaces.ts";
 import { idleMacTabs, isPinnedOnMac, macTabIndex, pinKey, pinsOnTheirWay, pinsStillOnTheirWay, mergeSyncedHistory, spaceGroupColor, spaceRows, syncedBookmarks } from "./spaces.ts";
@@ -289,7 +291,7 @@ test("a Space swipe waits 900 ms for the native shown Space after the optimistic
     const pending = spaceSwipeConfirmation();
     const confirmed = mock.fn();
     const recover = mock.fn();
-    pending.wait("work", confirmed, recover);
+    pending.wait("work", 0, confirmed, recover);
     pending.observe(view({ selectedProfileId: "work", shownProfileId: "personal" }));
     mock.timers.tick(SPACE_SWIPE_CONFIRM_MS - 1);
     assert.equal(confirmed.mock.callCount(), 0);
@@ -310,9 +312,9 @@ test("a matching native view confirms only the latest swipe and clears its recov
     const next = mock.fn();
     const previous = mock.fn();
     const recover = mock.fn();
-    pending.wait("work", previous, recover);
+    pending.wait("work", 0, previous, recover);
     mock.timers.tick(100);
-    pending.wait("personal", next, recover);
+    pending.wait("personal", 0, next, recover);
     pending.observe(view({ selectedProfileId: "work", shownProfileId: "work" }));
     mock.timers.tick(SPACE_SWIPE_CONFIRM_MS - 1);
     assert.equal(previous.mock.callCount(), 0);
@@ -323,7 +325,7 @@ test("a matching native view confirms only the latest swipe and clears its recov
     assert.equal(next.mock.callCount(), 1);
     assert.equal(recover.mock.callCount(), 0);
 
-    pending.wait("work", next, recover);
+    pending.wait("work", 0, next, recover);
     pending.cancel();
     pending.observe(view({ shownProfileId: "work" }));
     mock.timers.tick(SPACE_SWIPE_CONFIRM_MS);
@@ -332,6 +334,67 @@ test("a matching native view confirms only the latest swipe and clears its recov
   } finally {
     mock.timers.reset();
   }
+});
+
+test("a rapid return to Personal awaits its own native confirmation and ignores delayed Work views", async (t) => {
+  const dependency = `data:text/javascript,${encodeURIComponent(`
+    export let emit;
+    export const picks = [];
+    export const sync = {
+      addListener: (listener) => { emit = listener; },
+      status: async () => null,
+      view: async () => null,
+      selectProfile: async (...pick) => { picks.push(pick); },
+    };
+    export const settled = (call, fallback) => Promise.resolve().then(call).catch(() => fallback);
+    export const setTabProfile = () => {}, applyTabSpaces = () => {}, history = () => {};
+  `)}`;
+  const storeUrl = new URL("./store.ts", import.meta.url).href;
+  const stubbed = new Set(["../../platform/sync", "../pages/store", "../history/store", "../tabs/store"]);
+  const hook = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (context.parentURL !== storeUrl || !specifier.startsWith(".")) return nextResolve(specifier, context);
+      if (stubbed.has(specifier)) return { url: dependency, shortCircuit: true };
+      return nextResolve(`${specifier}.ts`, context);
+    },
+  });
+  const { pickSpace, selectedProfileId, startSyncSources, syncData } = await import("./store.ts").finally(() => hook.deregister());
+  const native = await import(dependency) as { emit: (event: SyncEvent) => void; picks: [string, number][] };
+  const packet = (id: string, selectionSequence: number): SyncEvent => ({
+    name: "sync.view",
+    view: { ...view({ selectedProfileId: id, shownProfileId: id }), selectionSequence },
+  });
+  const count = t.mock.fn();
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const clearTimer = t.mock.method(globalThis, "clearTimeout");
+  startSyncSources(() => undefined);
+  native.emit({ name: "sync.status", status: status() });
+  native.emit(packet("personal", 0));
+
+  pickSpace("work", () => count("spaces_swiped"));
+  assert.equal(selectedProfileId(), "work");
+  pickSpace("personal", () => count("spaces_swiped"));
+  const clearedBeforeConfirmation = clearTimer.mock.callCount();
+  native.emit(packet("personal", 0));
+  native.emit(packet("work", 1));
+  t.mock.timers.tick(SPACE_SWIPE_CONFIRM_MS - 1);
+  assert.deepEqual({
+    shown: selectedProfileId(),
+    picked: syncData().pickedProfileId,
+    counts: count.mock.callCount(),
+    cleared: clearTimer.mock.callCount(),
+  }, { shown: "personal", picked: "personal", counts: 0, cleared: clearedBeforeConfirmation });
+
+  native.emit(packet("personal", 2));
+  assert.equal(syncData().pickedProfileId, null);
+  assert.deepEqual(count.mock.calls.map((call) => call.arguments), [["spaces_swiped"]]);
+  assert.equal(clearTimer.mock.callCount(), clearedBeforeConfirmation + 1);
+  native.emit(packet("work", 1));
+  t.mock.timers.tick(SPACE_SWIPE_CONFIRM_MS);
+  assert.equal(selectedProfileId(), "personal");
+  assert.equal(count.mock.callCount(), 1);
+  await Promise.resolve();
+  assert.deepEqual(native.picks, [["work", 1], ["personal", 2]]);
 });
 
 test("sync's view counts as loaded only once a real view has come and native has read its cached spaces", () => {

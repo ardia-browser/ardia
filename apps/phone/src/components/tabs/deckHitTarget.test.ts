@@ -527,7 +527,8 @@ test("DeckHeader registers screen hit bounds accurately in native BarGlassGroup 
   assert.equal(fallbackHeader.deckTurn.pressDeckControl("more", 384, 87), false, "double-shifted header tap fails");
 });
 
-test("the deck Space pan settles cancellation, commits once and clears on unmount", () => {
+test("the deck Space pan holds a commit through a delayed JS handoff and settles cancellation", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
   const file = resolve(TABS_DIR, "SpacePager.tsx");
   const runtime = createHookRuntime();
   const callbacks: Record<string, (...args: unknown[]) => void> = {};
@@ -541,11 +542,14 @@ test("the deck Space pan settles cancellation, commits once and clears on unmoun
     ]),
   );
   const { profiles } = view();
+  let shown = "personal";
   const picked: string[] = [];
   const haptics: string[] = [];
   const counts: string[] = [];
   const confirm: (() => void)[] = [];
   const onReactNative: (() => void)[] = [];
+  type DelayedValue = { delay: number; next: number };
+  const isDelayed = (value: unknown): value is DelayedValue => typeof value === "object" && value !== null && "delay" in value;
   const mocks: Record<string, unknown> = {
     react: runtime.react,
     "react-native": { StyleSheet: { create: <T,>(styles: T) => styles } },
@@ -553,15 +557,26 @@ test("the deck Space pan settles cancellation, commits once and clears on unmoun
     "react-native-reanimated": {
       Easing: { out: () => undefined },
       runOnUI: (fn: unknown) => fn,
-      cancelAnimation: () => undefined,
-      useSharedValue: <T,>(value: T) => ({ value }),
+      cancelAnimation: (animated: { value: number }) => { animated.value = animated.value; },
+      useSharedValue: <T,>(initial: T) => {
+        let value = initial;
+        let pending: ReturnType<typeof setTimeout> | undefined;
+        return {
+          get value() { return value; },
+          set value(next: T | DelayedValue) {
+            clearTimeout(pending);
+            if (isDelayed(next)) pending = setTimeout(() => { value = next.next as T; }, next.delay);
+            else value = next;
+          },
+        };
+      },
       withTiming: (value: number) => value,
-      withDelay: (_ms: number, value: number) => value,
+      withDelay: (delay: number, next: number): DelayedValue => ({ delay, next }),
     },
     "react-native-worklets": { scheduleOnRN: (fn: (...args: string[]) => void, ...args: string[]) => onReactNative.push(() => fn(...args)) },
     "../../state/app/haptics": { haptic: (event: string) => haptics.push(event) },
     "../../state/sync/hooks": {},
-    "../../state/sync/store": { selectedProfileId: () => "personal", syncData: () => ({ view: { profiles } }), pickSpace: (id: string, confirmed: () => void) => { picked.push(id); confirm.push(confirmed); } },
+    "../../state/sync/store": { selectedProfileId: () => shown, syncData: () => ({ view: { profiles } }), pickSpace: (id: string, confirmed: () => void) => { picked.push(id); confirm.push(confirmed); } },
     "../../state/telemetry/telemetry": { publicUsageCountingWindow: () => (field: string) => counts.push(field) },
     "../../state/tabs/store": {},
     "../../state/tabs/tabsState": {},
@@ -588,16 +603,38 @@ test("the deck Space pan settles cancellation, commits once and clears on unmoun
   assert.equal(onReactNative.length, 0);
 
   callbacks.onStart!();
+  callbacks.onUpdate!(event);
   callbacks.onEnd!(event, true);
   callbacks.onFinalize!();
+  t.mock.timers.tick(320);
+  assert.equal(shift.value, -240);
   assert.equal(onReactNative.length, 1);
   onReactNative.shift()!();
   assert.deepEqual(picked, ["work"]);
   assert.deepEqual(haptics, ["detent"]);
+  t.mock.timers.tick(600);
+  assert.equal(shift.value, -240);
   assert.ok(entered("personal", "work"));
   assert.deepEqual(counts, []);
   confirm.shift()!();
   assert.deepEqual(counts, ["spaces_swiped"]);
+
+  callbacks.onStart!();
+  callbacks.onUpdate!(event);
+  callbacks.onEnd!(event, true);
+  shown = "work";
+  onReactNative.shift()!();
+  assert.equal(shift.value, 0);
+  assert.deepEqual(picked, ["work"]);
+
+  shown = "personal";
+  callbacks.onStart!();
+  callbacks.onUpdate!(event);
+  callbacks.onEnd!(event, true);
+  t.mock.timers.tick(spacePaging.SPACE_PAGING.handoffMs);
+  assert.equal(shift.value, 0);
+  onReactNative.shift()!();
+  assert.deepEqual(picked, ["work"]);
 
   callbacks.onStart!();
   callbacks.onUpdate!(event);

@@ -170,26 +170,29 @@ export const pickAfterView = (picked: string | null, view: SyncedView) => (picke
 export const SPACE_SWIPE_CONFIRM_MS = 900;
 
 export function spaceSwipeConfirmation() {
-  let waiting: { id: string; timer: ReturnType<typeof setTimeout>; confirmed: () => void } | null = null;
+  let waiting: { id: string; sequence: number; timer: ReturnType<typeof setTimeout> | null; confirmed: (() => void) | undefined } | null = null;
   const cancel = () => {
-    if (waiting) clearTimeout(waiting.timer);
+    if (waiting?.timer != null) clearTimeout(waiting.timer);
     waiting = null;
   };
   return {
     cancel,
-    wait(id: string, confirmed: () => void, recover: () => void) {
+    accepts(view: SyncedView, current: SyncedView) {
+      return (view.selectionSequence ?? 0) >= Math.max(waiting?.sequence ?? 0, current.selectionSequence ?? 0);
+    },
+    wait(id: string, sequence: number, confirmed: (() => void) | undefined, recover: () => void) {
       cancel();
-      const timer = setTimeout(() => {
+      const timer = confirmed ? setTimeout(() => {
         waiting = null;
         recover();
-      }, SPACE_SWIPE_CONFIRM_MS);
-      waiting = { id, timer, confirmed };
+      }, SPACE_SWIPE_CONFIRM_MS) : null;
+      waiting = { id, sequence, timer, confirmed };
     },
     observe(view: SyncedView) {
-      if (!waiting || pickAfterView(waiting.id, view) !== null) return;
+      if (!waiting || (view.selectionSequence ?? 0) < waiting.sequence || pickAfterView(waiting.id, view) !== null) return;
       const { confirmed } = waiting;
       cancel();
-      confirmed();
+      confirmed?.();
     },
   };
 }

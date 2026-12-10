@@ -1,4 +1,4 @@
-export const SPACE_PAGING = { activation: 12, verticalFail: 14, projection: 0.2, dotsHoldMs: 700 } as const;
+export const SPACE_PAGING = { activation: 12, verticalFail: 14, projection: 0.2, dotsHoldMs: 700, handoffMs: 900 } as const;
 
 export function spacePageOffset(dx: number, index: number, count: number, width: number): number {
   "worklet";

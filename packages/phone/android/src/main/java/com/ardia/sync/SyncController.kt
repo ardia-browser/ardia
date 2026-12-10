@@ -29,6 +29,7 @@ data class SyncState(
     val folderName: String? = null,
     val deviceName: String = SyncMeta.DEFAULT_DEVICE_NAME,
     val selectedProfileId: String? = null,
+    val selectionSequence: Int = 0,
     val isSyncing: Boolean = false,
     val usesGoogleDrive: Boolean = false,
     val skippedOversized: Map<String, Int> = emptyMap(),
@@ -310,9 +311,10 @@ class SyncController(
         }
     }
 
-    fun selectProfile(profileSyncId: String?) = submit {
+    fun selectProfile(profileSyncId: String?, sequence: Int? = null) = submit {
+        if (sequence != null && sequence < state.value.selectionSequence) return@submit
         device.selectedProfileId = profileSyncId
-        publish()
+        publish(sequence)
     }
 
     fun check(phrase: String): PhraseCheck = SyncJoin.check(phrase)
@@ -421,7 +423,7 @@ class SyncController(
         }
     }
 
-    private fun publish() {
+    private fun publish(selectionSequence: Int? = null) {
         val current = device
         val fresh = current.snapshot
         val selected = current.selectedProfileId
@@ -439,6 +441,7 @@ class SyncController(
                 usesGoogleDrive = current.usesGoogleDrive,
                 deviceName = current.deviceName,
                 selectedProfileId = selected,
+                selectionSequence = selectionSequence ?: base.selectionSequence,
             )
             emit()
         }

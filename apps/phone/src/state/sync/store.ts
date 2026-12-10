@@ -98,16 +98,16 @@ const swipeConfirmation = spaceSwipeConfirmation();
 let latestPick = 0;
 
 export function pickSpace(profileSyncId: string, swipeConfirmed?: () => void) {
-  const pick = ++latestPick;
+  const pick = Math.max(latestPick, syncData().view.selectionSequence ?? 0) + 1;
+  latestPick = pick;
   const recover = () => {
     if (pick !== latestPick || syncData().pickedProfileId !== profileSyncId) return;
     swipeConfirmation.cancel();
     useSync.setState({ pickedProfileId: null });
   };
-  if (swipeConfirmed) swipeConfirmation.wait(profileSyncId, swipeConfirmed, recover);
-  else swipeConfirmation.cancel();
+  swipeConfirmation.wait(profileSyncId, pick, swipeConfirmed, recover);
   useSync.setState({ pickedProfileId: profileSyncId });
-  void settled(() => sync.selectProfile(profileSyncId).then(() => true), false).then((done) => {
+  void settled(() => sync.selectProfile(profileSyncId, pick).then(() => true), false).then((done) => {
     if (!done) recover();
   });
 }
@@ -120,11 +120,13 @@ function publish(patch: Partial<SyncData>) {
 }
 
 function publishView(view: SyncedView) {
+  const state = syncData();
+  if (!swipeConfirmation.accepts(view, state.view)) return;
   seen.view = true;
   publish({
     view,
-    pinsOnTheirWay: pinsStillOnTheirWay(syncData().pinsOnTheirWay, view),
-    pickedProfileId: pickAfterView(syncData().pickedProfileId, view),
+    pinsOnTheirWay: pinsStillOnTheirWay(state.pinsOnTheirWay, view),
+    pickedProfileId: pickAfterView(state.pickedProfileId, view),
     loaded: fetched && syncViewLoaded(view, true),
   });
   swipeConfirmation.observe(view);
@@ -181,8 +183,15 @@ export function startSyncSources(onInbox: () => void) {
   useSync.setState({ available: true });
   void Promise.all([settled(() => sync.status(), null), settled(() => sync.view(), null)]).then(([status, view]) => {
     fetched = true;
-    const patch = startupPatch(status, view, seen);
-    publish({ ...patch, loaded: syncViewLoaded(patch.view ?? syncData().view, seen.view || view !== null) });
+    const state = syncData();
+    const initial = view && swipeConfirmation.accepts(view, state.view) ? view : null;
+    const patch = startupPatch(status, initial, seen);
+    publish({
+      ...patch,
+      pickedProfileId: patch.view ? pickAfterView(state.pickedProfileId, patch.view) : state.pickedProfileId,
+      loaded: syncViewLoaded(patch.view ?? state.view, seen.view || patch.view !== undefined),
+    });
+    if (patch.view) swipeConfirmation.observe(patch.view);
     onInbox();
   });
 }

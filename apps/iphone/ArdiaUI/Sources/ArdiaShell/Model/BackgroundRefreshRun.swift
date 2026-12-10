@@ -18,17 +18,17 @@ public nonisolated final class BackgroundRefreshRun: Sendable {
 
   @discardableResult
   public static func start(
-    work: @escaping @Sendable () async -> Void,
+    work: @escaping @Sendable () async -> Bool,
     flush: @escaping @Sendable () async -> Void,
     cancel: @escaping @Sendable () -> Void,
     complete: @escaping @Sendable (Bool) -> Void
   ) -> BackgroundRefreshRun {
     let run = BackgroundRefreshRun(cancel: cancel, complete: complete)
     let task = Task {
-      await work()
+      let succeeded = await work()
       guard !Task.isCancelled else { return }
       await flush()
-      run.finish(success: !Task.isCancelled)
+      run.finish(success: succeeded && !Task.isCancelled)
     }
     let alreadyExpired = run.state.withLock { state in
       state.task = task

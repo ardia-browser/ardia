@@ -178,7 +178,10 @@ struct BackgroundLifecycleTests {
     let flags = Flags()
     let (done, finished) = AsyncStream.makeStream(of: Bool.self)
     BackgroundRefreshRun.start(
-      work: { flags.add("work") },
+      work: {
+        flags.add("work")
+        return true
+      },
       flush: { flags.add("flush") },
       cancel: { flags.add("cancel") },
       complete: { success in
@@ -203,6 +206,7 @@ struct BackgroundLifecycleTests {
       work: {
         await gate.wait()
         flags.add(Task.isCancelled ? "work cancelled" : "work finished")
+        return true
       },
       flush: { flags.add("flush") },
       cancel: { flags.add("cancel") },
@@ -218,5 +222,29 @@ struct BackgroundLifecycleTests {
     for _ in 0..<50 { await Task.yield() }
     #expect(flags.all == ["cancel", "work cancelled"])
     #expect(completions.withLock { $0 } == [false])
+  }
+
+  @Test func `a background refresh whose work didn't sync reports failure after flushing`() async {
+    let flags = Flags()
+    let (done, finished) = AsyncStream.makeStream(of: Bool.self)
+    BackgroundRefreshRun.start(
+      work: {
+        flags.add("work")
+        return false
+      },
+      flush: { flags.add("flush") },
+      cancel: { flags.add("cancel") },
+      complete: { success in
+        flags.add("complete \(success)")
+        finished.yield(success)
+      }
+    )
+    var results: [Bool] = []
+    for await success in done {
+      results.append(success)
+      break
+    }
+    #expect(results == [false])
+    #expect(flags.all == ["work", "flush", "complete false"])
   }
 }

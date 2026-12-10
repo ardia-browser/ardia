@@ -41,6 +41,8 @@ public final class SyncCoordinator {
   @ObservationIgnored private var pendingEntropy: Data?
   @ObservationIgnored private var cycleTask: Task<Void, Never>?
   @ObservationIgnored private var cycleAgain = false
+  @ObservationIgnored private var lastCycleSucceeded = false
+  @ObservationIgnored private var starting: Task<Void, Never>?
   @ObservationIgnored private var foregroundTimer: Task<Void, Never>?
   @ObservationIgnored private var fetchedDue: [String] = []
   @ObservationIgnored private var events: Task<Void, Never>?
@@ -59,6 +61,21 @@ public final class SyncCoordinator {
   public var deviceName: String { pairing?.deviceName ?? defaultDeviceName }
 
   public func start() async {
+    if let starting { return await starting.value }
+    let task = Task { await self.performStart() }
+    starting = task
+    await task.value
+    if session == nil { starting = nil }
+  }
+
+  public func backgroundRefresh(deadline: Duration) async -> Bool {
+    guard await runtime.openedClient() != nil, !Task.isCancelled else { return false }
+    if session == nil { await start() }
+    guard session != nil, !Task.isCancelled else { return false }
+    return await cycleNow(deadline: deadline)
+  }
+
+  private func performStart() async {
     events?.cancel()
     let stream = runtime.mobileEvents()
     events = Task { [weak self] in
@@ -175,12 +192,13 @@ public final class SyncCoordinator {
     cycleTask?.cancel()
   }
 
-  public func cycleNow(deadline: Duration? = nil) async {
-    guard session != nil else { return }
+  @discardableResult
+  public func cycleNow(deadline: Duration? = nil) async -> Bool {
+    guard session != nil else { return false }
     if let running = cycleTask {
       cycleAgain = true
       await running.value
-      return
+      return lastCycleSucceeded
     }
     let task = Task { [weak self] in
       guard let self else { return }
@@ -192,9 +210,11 @@ public final class SyncCoordinator {
     cycleTask = task
     await task.value
     cycleTask = nil
+    return lastCycleSucceeded
   }
 
   private func runCycle(deadline: Duration?) async {
+    lastCycleSucceeded = false
     guard let session, let client = runtime.client else { return }
     isCycling = true
     defer { isCycling = false }
@@ -214,6 +234,7 @@ public final class SyncCoordinator {
       case .ok:
         lastSyncedAtMs = Date().unixMilliseconds
         health = .ok(syncedAtMs: lastSyncedAtMs)
+        lastCycleSucceeded = true
       case .missing: health = .chainMissing
       case .unavailable: health = .offline
       }

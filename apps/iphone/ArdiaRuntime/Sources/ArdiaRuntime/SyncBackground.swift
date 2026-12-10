@@ -1,6 +1,6 @@
+import ArdiaShell
 @preconcurrency import BackgroundTasks
 import Foundation
-import Synchronization
 import UIKit
 import UniformTypeIdentifiers
 
@@ -22,27 +22,18 @@ public enum SyncBackground {
 
   private static func run(_ task: BGTask) {
     schedule()
-    guard let coordinator, coordinator.isEnabled else {
-      task.setTaskCompleted(success: true)
+    guard let coordinator else {
+      task.setTaskCompleted(success: false)
       return
     }
-    let finished = Mutex(false)
-    let complete: @Sendable (Bool) -> Void = { success in
-      let first = finished.withLock { done in
-        defer { done = true }
-        return !done
-      }
-      if first { task.setTaskCompleted(success: success) }
-    }
-    let work = Task {
-      await coordinator.cycleNow(deadline: budget)
-      complete(!Task.isCancelled)
-    }
-    task.expirationHandler = {
-      work.cancel()
-      Task { @MainActor in coordinator.cancelCycle() }
-      complete(false)
-    }
+    let runtime = coordinator.runtime
+    let refresh = BackgroundRefreshRun.start(
+      work: { await coordinator.backgroundRefresh(deadline: budget) },
+      flush: { try? await runtime.checkpoint() },
+      cancel: { Task { @MainActor in coordinator.cancelCycle() } },
+      complete: { task.setTaskCompleted(success: $0) }
+    )
+    task.expirationHandler = { refresh.expire() }
   }
 }
 

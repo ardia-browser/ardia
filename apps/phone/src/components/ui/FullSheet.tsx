@@ -71,7 +71,7 @@ export function FullSheet<T extends string>({ sheet, progress, onDismiss, fullSc
   const [, redraw] = useState(0);
   const initialHeight = Math.max(1, window.height - top);
   const height = useSharedValue(initialHeight);
-  const offset = useSharedValue(sheet || reduceMotion ? 0 : initialHeight);
+  const offset = useSharedValue(sheet ? 0 : initialHeight);
   const fade = useSharedValue(sheet ? 1 : 0);
   const dragFrom = useSharedValue(0);
   const panActive = useSharedValue(false);
@@ -84,7 +84,7 @@ export function FullSheet<T extends string>({ sheet, progress, onDismiss, fullSc
   const framedFullScreen = useRef(fullScreen);
   const resize = (next: number) => {
     height.value = next;
-    if (presence.current.mounted === null) offset.value = reduceMotion ? 0 : next;
+    if (presence.current.mounted === null) offset.value = next;
   };
   useEffect(() => {
     resize(Math.max(1, window.height - top));
@@ -101,8 +101,8 @@ export function FullSheet<T extends string>({ sheet, progress, onDismiss, fullSc
       framedFullScreen.current = fullScreen;
       releaseSpeed.value = null;
       if (reduceMotion) {
-        offset.value = 0;
-        if (step.fromHidden) fade.value = 0;
+        if (step.fromHidden) offset.value = 0;
+        else if (offset.value !== 0) offset.value = withTiming(0, reducedFade(SHEET_REDUCED_MS));
         fade.value = withTiming(1, reducedFade(SHEET_REDUCED_MS));
       } else {
         fade.value = 1;
@@ -119,6 +119,7 @@ export function FullSheet<T extends string>({ sheet, progress, onDismiss, fullSc
       const next = presenceSettled(presence.current, generation, finished);
       if (next === presence.current) return;
       presence.current = next;
+      fade.value = 0;
       redraw((count) => count + 1);
     };
     const settled = (finished?: boolean) => {
@@ -142,7 +143,7 @@ export function FullSheet<T extends string>({ sheet, progress, onDismiss, fullSc
   }, [fullScreen]);
 
   useAnimatedReaction(
-    () => sheetProgress(offset.value, height.value) * (reduceMotion ? fade.value : 1),
+    () => sheetProgress(offset.value, height.value) * fade.value,
     (now) => {
       progress.value = now;
     },
@@ -191,7 +192,7 @@ export function FullSheet<T extends string>({ sheet, progress, onDismiss, fullSc
             runOnJS(onDismiss)();
           } else {
             const velocity = velocityTowards(offset.value, 0, event.velocityY);
-            offset.value = reduceMotion ? 0 : withSpring(0, { ...tabsMotion.sheetRise, velocity });
+            offset.value = reduceMotion ? withTiming(0, reducedFade(SHEET_REDUCED_MS)) : withSpring(0, { ...tabsMotion.sheetRise, velocity });
           }
         })
         .onFinalize((_event, success) => {
@@ -199,7 +200,8 @@ export function FullSheet<T extends string>({ sheet, progress, onDismiss, fullSc
           panActive.value = false;
           if (closing.value) return;
           if (offset.value !== 0) {
-            offset.value = reduceMotion ? 0 : material ? materialMove(0, "standard", materialDuration.short4) : withSpring(0, tabsMotion.sheetRise);
+            if (reduceMotion) offset.value = withTiming(0, reducedFade(SHEET_REDUCED_MS));
+            else offset.value = material ? materialMove(0, "standard", materialDuration.short4) : withSpring(0, tabsMotion.sheetRise);
           }
         }),
     [onDismiss, top, material, fullScreen, dragEnabled, probesFrames, reduceMotion],

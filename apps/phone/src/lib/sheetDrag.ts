@@ -13,7 +13,7 @@ export function sheetProgress(offset: number, height: number): number {
 export function fullSheetStyle(offset: number, height: number, fade: number, fullScreen: boolean, reduceMotion: boolean) {
   "worklet";
   return {
-    opacity: reduceMotion ? fade : fullScreen ? sheetProgress(offset, height) : 1,
+    opacity: fade * (fullScreen && !reduceMotion ? sheetProgress(offset, height) : 1),
     transform: [{ translateY: fullScreen ? 0 : offset }],
   };
 }

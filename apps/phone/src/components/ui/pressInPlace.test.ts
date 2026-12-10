@@ -10,6 +10,7 @@ import * as trayMotion from "../../lib/trayMotion.ts";
 import * as sheetDrag from "../../lib/sheetDrag.ts";
 import * as sheetPresence from "../../lib/sheetPresence.ts";
 import * as pressStyleSplit from "./pressStyleSplit.ts";
+import * as toastTouch from "../../state/toasts/touch.ts";
 
 const UI_DIR = dirname(fileURLToPath(import.meta.url));
 const COMPONENTS_DIR = resolve(UI_DIR, "..");
@@ -32,12 +33,7 @@ type HookSlot =
   | { kind: "memo"; deps: readonly unknown[] | undefined; value: unknown }
   | { kind: "ref"; current: unknown };
 
-type HookRuntime = {
-  react: Record<string, unknown>;
-  render: <P>(component: (props: P) => unknown, props: P) => unknown;
-};
-
-function createHookRuntime(): HookRuntime {
+function createHookRuntime() {
   const slots: HookSlot[] = [];
   let cursor = 0;
   let dirty = false;
@@ -273,7 +269,7 @@ type PressInPlaceHarness = {
   PressInPlace: (props: Record<string, unknown>) => unknown;
   Pressable: symbol;
   View: symbol;
-  runtime: HookRuntime;
+  runtime: ReturnType<typeof createHookRuntime>;
   setRowPressed: (color: string) => void;
 };
 
@@ -930,76 +926,405 @@ test("the classic reduced-motion toggle switches the knob position while the fil
   }
 });
 
-test("an Android Material full sheet keeps a drag release's velocity for both dismissal and return", () => {
-  const runtime = createHookRuntime();
-  const values: { value: unknown }[] = [];
-  const effects: (() => (() => void) | void)[] = [];
-  const callbacks = new Map<string, (...args: never[]) => void>();
+function captureGesture(names: string[]) {
+  const callbacks = new Map<string, (...args: unknown[]) => void>();
   const gesture = chainableGesture();
-  for (const name of ["onStart", "onUpdate", "onEnd"]) {
-    gesture[name] = (callback: (...args: never[]) => void) => {
+  for (const name of names) {
+    gesture[name] = (callback: (...args: unknown[]) => void) => {
       callbacks.set(name, callback);
       return gesture;
     };
   }
-  gesture.manualActivation = () => gesture;
+  return {
+    gesture,
+    fire: (name: string, ...args: unknown[]) => {
+      const callback = callbacks.get(name);
+      assert.ok(callback, name);
+      callback(...args);
+    },
+  };
+}
+
+test("the live deck controls keep unit scale and dim immediately on touch-down", () => {
+  const runtime = createHookRuntime();
+  const deckPressed = { value: "" };
+  const tokens = pressTokensUnderTest();
+  const reanimated = createReanimatedStub();
+  const { DeckHitTarget } = loadTsxModule(resolve(COMPONENTS_DIR, "tabs/DeckHitTarget.tsx"), {
+    react: runtime.react,
+    "react-native-gesture-handler": createGestureHandlerStub(),
+    "react-native-reanimated": reanimated,
+    "../../state/browse/store": {},
+    "../../state/search/standbyReveal": {},
+    "../../state/browse/deckTurn": { deckPressed },
+    "../ui/tokens": tokens,
+  }) as { DeckHitTarget: (props: Record<string, unknown>) => unknown };
+  for (const control of ["search", "plus", "more", "spaces", "privacy", "sheet"]) {
+    const look = () => {
+      const tree = runtime.render(DeckHitTarget, { control, live: true, originY: 0 });
+      const [hit] = findElements(tree, (element) => element.props.testID === `deckHit-${control}`);
+      assert.ok(hit);
+      return flattenStyle(hit.props.style);
+    };
+    deckPressed.value = "";
+    assert.equal(look().opacity ?? 1, 1);
+    deckPressed.value = control;
+    const pressed = look();
+    assert.deepEqual(pressed.transform ?? [{ scale: 1 }], [{ scale: 1 }]);
+    assert.equal(pressed.opacity, (tokens.press as { filledOpacity: number }).filledOpacity);
+  }
+});
+
+type Timing = { target: number; duration: number; done?: (finished: boolean) => void };
+
+function createMotionHarness(reduceMotion: { value: boolean }) {
+  const runtime = createHookRuntime();
+  const effects: (() => void)[] = [];
+  const animations = new Map<object, (fraction: number) => void>();
   const springs: { to: number; config: { velocity: number } }[] = [];
-  let cursor = 0;
+  const react = {
+    ...runtime.react,
+    useEffect: (effect: () => (() => void) | void, deps: readonly unknown[]) => {
+      const cleanup = runtime.react.useRef<(() => void) | void>(undefined);
+      runtime.react.useMemo(() => {
+        effects.push(() => {
+          cleanup.current?.();
+          cleanup.current = effect();
+        });
+      }, deps);
+    },
+  };
   const reanimated = {
     ...createReanimatedStub(),
-    cancelAnimation: () => undefined,
-    useAnimatedReaction: () => undefined,
+    ReduceMotion: { Never: "never" },
+    cancelAnimation: (value: object) => { animations.delete(value); },
+    useAnimatedReaction: (read: () => number, apply: (value: number) => void) => apply(read()),
     useAnimatedScrollHandler: () => undefined,
-    useSharedValue: (initial: unknown) => (values[cursor++] ??= { value: initial }),
+    useDerivedValue: (read: () => unknown) => ({ get value() { return read(); } }),
+    useSharedValue: <T,>(initial: T) => runtime.react.useMemo(() => {
+      let value = initial;
+      const shared = {
+        get value() { return value; },
+        set value(next: T | Timing) {
+          animations.delete(shared);
+          if (typeof next === "object" && next !== null && "target" in next && "duration" in next) {
+            const animation = next as Timing;
+            const from = Number(value);
+            animations.set(shared, (fraction) => {
+              value = (from + (animation.target - from) * fraction) as T;
+              if (fraction === 1) {
+                animations.delete(shared);
+                animation.done?.(true);
+              }
+            });
+          } else value = next;
+        },
+      };
+      return shared;
+    }, []),
+    withTiming: (target: number, config: { duration: number; reduceMotion?: string }, done?: Timing["done"]) => {
+      if (config.duration > 0 && (!reduceMotion.value || config.reduceMotion === "never")) return { target, duration: config.duration, done };
+      done?.(true);
+      return target;
+    },
     withSpring: (to: number, config: { velocity: number }) => {
       springs.push({ to, config });
       return to;
     },
   };
-  const { FullSheet } = loadTsxModule(resolve(UI_DIR, "FullSheet.tsx"), {
-    react: { ...runtime.react, useEffect: (effect: () => void) => effects.push(effect) },
-    "react-native": { ...createReactNativeStub("android"), useWindowDimensions: () => ({ height: 812 }) },
-    "react-native-gesture-handler": { Gesture: { Pan: () => gesture } },
-    "react-native-reanimated": reanimated,
-    "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 0 }) },
+  return {
+    react,
+    reanimated,
+    springs,
+    render: (component: (props: Record<string, unknown>) => unknown, props: Record<string, unknown>) => {
+      const tree = runtime.render(component, props);
+      for (const effect of effects.splice(0)) effect();
+      return tree;
+    },
+    advance: (fraction: number) => {
+      for (const sample of [...animations.values()]) sample(fraction);
+    },
+  };
+}
+
+function sheetHarness(reduceMotion: { value: boolean }, material: boolean) {
+  const harness = createMotionHarness(reduceMotion);
+  const pan = captureGesture(["onStart", "onUpdate", "onEnd", "onFinalize"]);
+  pan.gesture.manualActivation = pan.gesture.activeOffsetY = pan.gesture.failOffsetX = () => pan.gesture;
+  const materialTokens = loadTsxModule(resolve(UI_DIR, "materialTokens.ts"), {
+    "react-native-reanimated": { ...harness.reanimated, Easing: EASING_STUB },
+    "../../lib/barPillLayout": { materialBottomBar: { inset: 0, height: 56, field: 36 } },
+  });
+  const mocks = {
+    react: harness.react,
+    "react-native": { ...createReactNativeStub("android"), useWindowDimensions: () => ({ height: 812, width: 400 }), BackHandler: { addEventListener: () => ({ remove: () => undefined }) } },
+    "react-native-gesture-handler": { Gesture: { Pan: () => pan.gesture } },
+    "react-native-reanimated": harness.reanimated,
+    "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 0, left: 0, right: 0, bottom: 0 }) },
     "../../lib/sheetDrag": sheetDrag,
     "../../lib/sheetPresence": sheetPresence,
+    "../../lib/trayMotion": trayMotion,
     "../../lib/color": { withAlpha: () => "" },
-    "../../state/app/displayCorner": {},
+    "../../state/app/displayCorner": { screenCornerRadius: () => 0 },
     "../../state/app/interactionPerf": { interactionPerfEnabled: () => false },
     "./motion": motionUnderTest(),
     "./coverFocus": { useCoverFocus: () => undefined },
-    "./contrast": { useReduceMotion: () => false },
-    "./design": { useDesign: () => "material" },
+    "./contrast": { useReduceMotion: () => reduceMotion.value },
+    "./design": { useDesign: () => material ? "material" : "classic" },
     "./materialRoles": { MATERIAL_STATE: {} },
     "./materialTheme": { useMaterialTheme: () => ({ scheme: {} }) },
-    "./materialTokens": { materialShape: {}, materialMotion: { sheetEnter: {}, sheetExit: {} }, materialMove: (to: number) => to },
+    "./materialTokens": materialTokens,
     "./FabricCatchUp": {},
     "./Menu": { MenuFrostProvider: {} },
     "./theme": {},
-    "./tokens": { sheetInk: {}, sheetLayout: {} },
-  }) as { FullSheet: (props: Record<string, unknown>) => unknown };
+    "./tokens": { sheetInk: {}, sheetLayout: { iPhoneTopGap: 0 }, tabsLayout: {} },
+    "./GesturePressable": {},
+    "./Overlay": {},
+    "./Symbol": {},
+    "../../lib/sharedWords": { dismissWords: {} },
+    "@ardia/phone-native": { predictiveBack: { isNative: () => false } },
+  };
+  return {
+    ...harness,
+    pan,
+    load: (file: string, name: string) => loadTsxModule(resolve(UI_DIR, file), mocks)[name] as (props: Record<string, unknown>) => unknown,
+  };
+}
+
+function fullSheetHarness(reduceMotion: { value: boolean }, material = false) {
+  const harness = sheetHarness(reduceMotion, material);
+  const FullSheet = harness.load("FullSheet.tsx", "FullSheet");
+  const progress = { value: 0 };
   let dismissed = 0;
-  const render = (sheet: string | null) => {
-    cursor = 0;
-    effects.length = 0;
-    runtime.render(FullSheet, { sheet, onDismiss: () => dismissed++, progress: { value: 0 }, children: () => null });
-    return effects.flatMap((effect) => effect() ?? []);
+  let sheet: string | null = "settings";
+  const render = (target: string | null = sheet) => {
+    sheet = target;
+    const tree = harness.render(FullSheet, { sheet, warm: "settings", onDismiss: () => dismissed++, progress, children: () => null });
+    const [surface] = findElements(tree, (element) => element.props.testID === "fullSheet");
+    assert.ok(surface);
+    return flattenStyle(surface.props.style);
   };
-  render("library");
-  const pan = (distance: number, velocity: number) => {
-    (callbacks.get("onStart") as () => void)();
-    (callbacks.get("onUpdate") as (event: { translationY: number }) => void)({ translationY: distance });
-    (callbacks.get("onEnd") as (event: { velocityY: number }, success: boolean) => void)({ velocityY: velocity }, true);
+  render();
+  harness.advance(1);
+  const pan = (distance: number) => {
+    harness.pan.fire("onStart");
+    harness.pan.fire("onUpdate", { translationY: distance });
   };
-  pan(90, -432);
-  assert.equal(springs.at(-1)?.to, 0);
-  assert.equal(springs.at(-1)?.config.velocity, -432);
-  pan(200, 1400);
-  assert.equal(dismissed, 1);
-  for (const cleanup of render(null)) cleanup();
-  assert.equal(springs.at(-1)?.to, 812);
-  assert.equal(springs.at(-1)?.config.velocity, 1400);
+  const end = (velocity: number, success = true) => harness.pan.fire("onEnd", { velocityY: velocity }, success);
+  return { ...harness, render, drag: pan, end, progress, dismissed: () => dismissed };
+}
+
+test("an Android Material full sheet keeps a drag release's velocity for both dismissal and return", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const sheet = fullSheetHarness({ value: false }, true);
+  sheet.drag(90);
+  sheet.end(-432);
+  assert.equal(sheet.springs.at(-1)?.to, 0);
+  assert.equal(sheet.springs.at(-1)?.config.velocity, -432);
+  sheet.drag(200);
+  sheet.end(1400);
+  assert.equal(sheet.dismissed(), 1);
+  sheet.render(null);
+  assert.equal(sheet.springs.at(-1)?.to, 812);
+  assert.equal(sheet.springs.at(-1)?.config.velocity, 1400);
+});
+
+test("a short or cancelled reduced-motion drag settles from the current offset", () => {
+  const sheet = fullSheetHarness({ value: true });
+  for (const cancelled of [false, true]) {
+    sheet.drag(100);
+    sheet.end(0, !cancelled);
+    sheet.pan.fire("onFinalize", {}, !cancelled);
+    assert.deepEqual(sheet.render().transform, [{ translateY: 100 }]);
+    sheet.advance(0.5);
+    assert.deepEqual(sheet.render().transform, [{ translateY: 50 }]);
+    sheet.advance(1);
+    assert.deepEqual(sheet.render().transform, [{ translateY: 0 }]);
+  }
+});
+
+test("reopening a reduced-motion sheet mid-fade keeps its offset until it begins settling", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const sheet = fullSheetHarness({ value: true });
+  sheet.drag(250);
+  sheet.end(0);
+  sheet.render(null);
+  sheet.advance(0.5);
+  assert.equal(sheet.render().opacity, 0.5);
+  sheet.render("settings");
+  assert.deepEqual(sheet.render().transform, [{ translateY: 250 }]);
+  assert.equal(sheet.render().opacity, 0.5);
+  sheet.advance(0.5);
+  assert.deepEqual(sheet.render().transform, [{ translateY: 125 }]);
+  assert.equal(sheet.render().opacity, 0.75);
+  sheet.advance(1);
+  assert.deepEqual(sheet.render().transform, [{ translateY: 0 }]);
+  assert.equal(sheet.render().opacity, 1);
+});
+
+test("a warm classic sheet closed with Reduce Motion stays hidden when the setting turns off", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const reduceMotion = { value: true };
+  const sheet = fullSheetHarness(reduceMotion);
+  sheet.render(null);
+  sheet.advance(1);
+  assert.equal(sheet.render().opacity, 0);
+  assert.equal(sheet.progress.value, 0);
+  reduceMotion.value = false;
+  assert.equal(sheet.render().opacity, 0);
+  assert.equal(sheet.progress.value, 0);
+  sheet.render("settings");
+  assert.equal(sheet.render().opacity, 1);
+  assert.equal(sheet.progress.value, 1);
+});
+
+test("the Android Material sheet fades in and out while system Reduce Motion is on", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const harness = sheetHarness({ value: true }, true);
+  const MaterialSheet = harness.load("MaterialSurfaces.tsx", "MaterialSheet");
+  let hidden = 0;
+  const render = (open: boolean) => {
+    const tree = harness.render(MaterialSheet, { open, onHidden: () => hidden++ });
+    const [surface] = findElements(tree, (element) => element.props.testID === "materialSheet");
+    assert.ok(surface);
+    return flattenStyle(surface.props.style);
+  };
+  render(true);
+  assert.equal(render(true).opacity, 0);
+  harness.advance(0.5);
+  const halfway = render(true);
+  assert.equal(halfway.opacity, 0.5);
+  assert.deepEqual(halfway.transform, [{ translateY: 0 }]);
+  harness.advance(1);
+  render(false);
+  assert.equal(render(false).opacity, 1);
+  harness.advance(0.5);
+  assert.equal(render(false).opacity, 0.5);
+  assert.equal(hidden, 0);
+  harness.advance(1);
+  assert.equal(render(false).opacity, 0);
+  assert.equal(hidden, 1);
+});
+
+test("archive reveal clamps a swipe release moving away from its target", () => {
+  const harness = createMotionHarness({ value: false });
+  const pan = captureGesture(["onStart", "onUpdate", "onEnd"]);
+  pan.gesture.activeOffsetX = pan.gesture.failOffsetY = () => pan.gesture;
+  const tokens = pressTokensUnderTest();
+  const { SwipeToDelete } = loadTsxModule(resolve(UI_DIR, "SwipeToDelete.tsx"), {
+    react: harness.react,
+    "react-native": createReactNativeStub("android"),
+    "react-native-gesture-handler": { Gesture: { Pan: () => pan.gesture } },
+    "react-native-reanimated": harness.reanimated,
+    "../../lib/sheetDrag": sheetDrag,
+    "../../state/app/haptics": {},
+    "./motion": motionUnderTest(),
+    "./contrast": { useReduceMotion: () => false },
+    "./tokens": tokens,
+    "./theme": { useTheme: () => ({}) },
+    "./Press": {},
+    "./Symbol": {},
+  }) as { SwipeToDelete: (props: Record<string, unknown>) => unknown };
+  harness.render(SwipeToDelete, { revealsOnly: true });
+  const width = (tokens.swipeDeleteLayout as { revealWidth: number }).revealWidth;
+  let from = 0;
+  for (const [offset, velocity, target, seeded] of [
+    [-width * 0.75, 400, -width, 0],
+    [-width * 0.25, -400, 0, 0],
+    [-width * 0.75, -400, -width, -400],
+    [-width * 0.25, 400, 0, 400],
+  ] as const) {
+    pan.fire("onStart");
+    pan.fire("onUpdate", { translationX: offset - from });
+    pan.fire("onEnd", { translationX: offset - from, velocityX: velocity }, true);
+    const spring = harness.springs.at(-1);
+    assert.equal(spring?.to, target);
+    assert.equal(spring?.config.velocity, seeded);
+    from = target;
+  }
+});
+
+test("a quick actionable toast tap holds dimming for the shared 90 ms", (t) => {
+  const touchGesture = captureGesture(["onTouchesDown", "onTouchesUp", "onTouchesCancelled"]);
+  const runtime = createHookRuntime();
+  const rn = createReactNativeStub("android");
+  const delayCalls: unknown[][] = [];
+  const timing = (to: number, config: unknown) => ({ to, config });
+  const reanimated = {
+    ...createReanimatedStub(),
+    ReduceMotion: { Never: "never" },
+    withTiming: timing,
+    withDelay: (...args: unknown[]) => {
+      delayCalls.push(args);
+      return 1;
+    },
+  };
+  const motion = motionUnderTest();
+  const pressInPlace = loadTsxModule(PRESS_IN_PLACE_PATH, {
+    react: runtime.react,
+    "react-native": rn,
+    "react-native-gesture-handler": {},
+    "react-native-reanimated": reanimated,
+    "../../state/app/haptics": {},
+    "./contrast": {},
+    "./motion": motion,
+    "./screenReaderActions": {},
+    "./theme": {},
+    "./tokens": pressTokensUnderTest(),
+  });
+  let tapped = 0;
+  const host = loadTsxModule(resolve(COMPONENTS_DIR, "toasts/ToastHost.tsx"), {
+    react: runtime.react,
+    "react-native": rn,
+    "react-native-gesture-handler": { Gesture: { Manual: () => touchGesture.gesture } },
+    "react-native-reanimated": reanimated,
+    "react-native-safe-area-context": {},
+    "../../lib/trayMotion": trayMotion,
+    "../../lib/readableInk": {},
+    "../../lib/deckGeometry": {},
+    "../../state/app/haptics": {},
+    "../../state/media/store": {},
+    "../../state/browse/hooks": {},
+    "../../state/tabs/hooks": {},
+    "../../state/toasts/hooks": {},
+    "../../state/toasts/placement": {},
+    "../../state/toasts/touch": toastTouch,
+    "../../state/toasts/semantics": {},
+    "../../state/toasts/store": { tapToast: () => tapped++ },
+    "../browsing/hostPillTokens": {},
+    "../search/useKeyboardHeight": {},
+    "../ui": pressTokensUnderTest(),
+    "../ui/motion": motion,
+    "../ui/PressInPlace": pressInPlace,
+    "../ui/materialTokens": {},
+    "../ui/theme": {},
+    "./toastTokens": { toastGesture: {} },
+    "../../state/app/displayCorner": {},
+  });
+  const createToastGesture = host.toastTouchGesture as (values: Record<string, unknown>) => unknown;
+  const pressed = { value: 0 };
+  const actionable = { value: true };
+  const now = t.mock.method(Date, "now", () => 100);
+  const event = { changedTouches: [{ absoluteX: 0, absoluteY: 0 }], numberOfTouches: 1 };
+  const manager = { end: () => undefined, fail: () => undefined };
+  for (const reduceMotion of [false, true]) {
+    delayCalls.length = 0;
+    createToastGesture({ touch: { value: toastTouch.IDLE_TOAST_TOUCH }, drag: { value: 0 }, pressed, actionable, departing: { value: 0 }, reduceMotion });
+    now.mock.mockImplementation(() => 100);
+    touchGesture.fire("onTouchesDown", event, manager);
+    assert.equal(pressed.value, 1);
+    now.mock.mockImplementation(() => 120);
+    touchGesture.fire("onTouchesUp", event, manager);
+    assert.equal(pressed.value, 1);
+    assert.deepEqual(delayCalls, [[70, { to: 0, config: (motion.reducedFade as (ms: number) => unknown)(0) }, "never"]]);
+    now.mock.mockImplementation(() => 200);
+    touchGesture.fire("onTouchesDown", event, manager);
+    now.mock.mockImplementation(() => 290);
+    touchGesture.fire("onTouchesUp", event, manager);
+    assert.equal(pressed.value, 0);
+    assert.equal(delayCalls.length, 1);
+  }
+  assert.equal(tapped, 4);
 });
 
 test("velocity-seeded toast and sheet springs settle monotonically at their targets", () => {

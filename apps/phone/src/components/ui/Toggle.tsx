@@ -20,7 +20,7 @@ type ToggleProps = { value: boolean; disabled?: boolean; onChange: (value: boole
 export function Toggle({ value, disabled, onChange, label, hint, testID, buttonRef }: ToggleProps) {
   return (
     <Press ref={buttonRef} testID={testID} kind="row" shades={false} role="switch" checked={value} label={label} hint={hint} disabled={disabled} hitSlop={KNOB_SLOP} onPress={() => onChange(!value)}>
-      <ToggleTrack value={value} disabled={disabled} />
+      <ToggleTrack value={value} />
     </Press>
   );
 }
@@ -46,7 +46,7 @@ export function ToggleRow({ value, disabled = false, onChange, label, hint, deta
   return (
     <Press ref={buttonRef} testID={testID} kind="row" role="switch" checked={value} label={detail ? `${label}, ${detail}` : label} hint={hint} disabled={disabled} onPress={() => onChange(!value)} style={[styles.row, style]}>
       {words}
-      <ToggleTrack value={value} disabled={disabled} />
+      <ToggleTrack value={value} />
     </Press>
   );
 }

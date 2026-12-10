@@ -7,7 +7,7 @@ test("a reduced-motion full sheet fades from its dragged position and can be cau
   const offset = draggedOffset(0, 200, 812);
   assert.deepEqual(fullSheetStyle(offset, 812, 0.4, false, true), { opacity: 0.4, transform: [{ translateY: 200 }] });
   assert.deepEqual(fullSheetStyle(offset, 812, 0.1, false, true), { opacity: 0.1, transform: [{ translateY: 200 }] });
-  assert.deepEqual(fullSheetStyle(offset, 812, 0.1, false, false), { opacity: 1, transform: [{ translateY: 200 }] });
+  assert.deepEqual(fullSheetStyle(offset, 812, 1, false, false), { opacity: 1, transform: [{ translateY: 200 }] });
 });
 
 test("the sheet's progress runs from 1 when up to 0 when pulled off the screen", () => {

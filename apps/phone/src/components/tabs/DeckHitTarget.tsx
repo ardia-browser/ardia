@@ -5,12 +5,11 @@ import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { deckHitAccepted } from "../../state/browse/store";
 import { revealStandbyFromDeck } from "../../state/search/standbyReveal";
 import { DECK_PRESS_SLOP, deckPressed, deckPressHolds, dropDeckPress, liftDeckControl, placeDeckControl, presentDeckControl, pressDeckControl, type DeckControl } from "../../state/browse/deckTurn";
+import { press } from "../ui/tokens";
 
 type Props = { control: DeckControl; live: boolean; originX?: number; originY: number; style?: StyleProp<ViewStyle>; children: ReactNode };
 
 type Laid = { x: number; y: number; width: number; height: number };
-
-export const DECK_PRESSED_SCALE = 0.94;
 
 const DECK_HIT_MS = 500;
 
@@ -62,7 +61,7 @@ export function DeckHitTarget({ control, live, originX = 0, originY, style, chil
         }),
     [control, live],
   );
-  const pressed = useAnimatedStyle(() => ({ transform: [{ scale: deckPressed.value === control ? DECK_PRESSED_SCALE : 1 }] }));
+  const pressed = useAnimatedStyle(() => ({ opacity: deckPressed.value === control ? press.filledOpacity : 1 }));
   return (
     <GestureDetector gesture={gesture}>
       <Animated.View testID={`deckHit-${control}`} collapsable={false} onLayout={laidOut} style={[style, pressed]}>

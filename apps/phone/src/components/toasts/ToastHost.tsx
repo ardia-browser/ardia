@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { useMiniPlayerRoom } from "../../state/media/store";
 import { AccessibilityInfo, Keyboard, Platform, StyleSheet, Text, useWindowDimensions, View, type AccessibilityActionEvent, type ViewInstance } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
-import Animated, { cancelAnimation, runOnJS, useAnimatedKeyboard, useAnimatedStyle, useSharedValue, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
+import Animated, { cancelAnimation, ReduceMotion, runOnJS, useAnimatedKeyboard, useAnimatedStyle, useSharedValue, withDelay, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { keyboardIsUp } from "../../lib/trayMotion";
 import { haptic } from "../../state/app/haptics";
@@ -19,6 +19,7 @@ import { browseLayout, chromeLayout, concentricRadius, font, PlateSymbol, PlateT
 import { toastGesture, toastTileInk } from "./toastTokens";
 import { screenCornerRadius } from "../../state/app/displayCorner";
 import { reducedFade, velocityTowards } from "../ui/motion";
+import { releaseDelayMs } from "../ui/PressInPlace";
 import { materialBarPill, materialBottomBar } from "../ui/materialTokens";
 import { IncognitoLook, rolesFor } from "../ui/theme";
 import { useIncognito } from "../../state/tabs/hooks";
@@ -273,9 +274,11 @@ export function toastTouchGesture({ touch, drag, pressed, actionable, departing,
     })
     .onTouchesUp((_event, manager) => {
       const released = touch.value;
-      const end = toastTouchUp(released, now());
+      const upAt = now();
+      const end = toastTouchUp(released, upAt);
       touch.value = IDLE_TOAST_TOUCH;
-      pressed.value = 0;
+      const wait = end === "tap" && actionable.value ? releaseDelayMs(released.startAt, upAt) : 0;
+      pressed.value = wait > 0 ? withDelay(wait, withTiming(0, reducedFade(0)), ReduceMotion.Never) : 0;
       if (end === "tap") {
         if (actionable.value) runOnJS(tapToast)();
         manager.end();

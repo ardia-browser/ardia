@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
-const SRC = new URL("../..", import.meta.url).pathname;
+const SRC = fileURLToPath(new URL("../..", import.meta.url));
 
 const OWNED_ELSEWHERE = ["components/search/", "components/tabs/", "components/browsing/HostPill", "components/browsing/TabPager", "components/browsing/BrowsingScreen", "components/browsing/FindBar", "components/browsing/ReaderView", "components/browsing/MaterialPageMenu"];
 

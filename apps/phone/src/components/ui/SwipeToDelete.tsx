@@ -6,7 +6,7 @@ import Animated, { cancelAnimation, runOnJS, useAnimatedStyle, useSharedValue, w
 import { rowDeletes, rowOffset } from "../../lib/sheetDrag";
 import { haptic, prepareHaptic } from "../../state/app/haptics";
 import { useReduceMotion } from "./contrast";
-import { motionTokens, tabsMotion } from "./motion";
+import { motionTokens, tabsMotion, velocityTowards } from "./motion";
 import { Symbol } from "./Symbol";
 import { useTheme } from "./theme";
 import { font, ink, space, swipeDeleteLayout } from "./tokens";
@@ -52,7 +52,7 @@ export function SwipeToDelete({ onDelete, revealsOnly = false, children }: { onD
           if (revealsOnly) {
             const target = offset < -swipeDeleteLayout.revealWidth / 2 ? -swipeDeleteLayout.revealWidth : 0;
             committedX.value = target;
-            const velocity = x.value === target ? 0 : event.velocityX;
+            const velocity = velocityTowards(x.value, target, event.velocityX);
             x.value = reduceMotion ? target : withSpring(target, { ...tabsMotion.settle, velocity, overshootClamping: true });
             return;
           }

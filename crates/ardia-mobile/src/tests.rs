@@ -772,3 +772,17 @@ async fn sync_calls_waiting_on_a_long_cycle_never_starve_the_rest_of_the_core() 
     session.retire().await.unwrap();
     core.close().await.unwrap();
 }
+
+#[test]
+fn a_sync_start_never_prints_its_key() {
+    let start = SyncStart {
+        device_id: PHONE.to_owned(),
+        entropy: vec![0xab; 32],
+        folder_identity: "file:///shared/".to_owned(),
+        chain_seen: true,
+    };
+    let printed = format!("{start:?}");
+    assert!(!printed.contains("171"), "{printed}");
+    assert!(printed.contains(PHONE));
+    assert!(printed.contains("entropy: \"<redacted>\""), "{printed}");
+}

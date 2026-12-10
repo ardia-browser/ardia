@@ -348,12 +348,23 @@ pub enum SyncAttention {
     ChainMissing,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, uniffi::Record)]
 pub struct SyncStart {
     pub device_id: String,
     pub entropy: Vec<u8>,
     pub folder_identity: String,
     pub chain_seen: bool,
+}
+
+impl std::fmt::Debug for SyncStart {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SyncStart")
+            .field("device_id", &self.device_id)
+            .field("entropy", &"<redacted>")
+            .field("folder_identity", &self.folder_identity)
+            .field("chain_seen", &self.chain_seen)
+            .finish()
+    }
 }
 
 impl From<SyncError> for CoreError {

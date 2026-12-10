@@ -44,21 +44,105 @@ function localImports(file: string, source: string): Map<string, string> {
 
 const requireFromHere = createRequire(import.meta.url);
 const APP = resolve(SRC, "..");
-const compiledFiles = new Map<string, string>();
 
-function compiled(file: string): string {
+type AstNode = {
+  type: string;
+  id?: { type: string; name?: string } | null;
+  declarations?: { id?: { type: string; name?: string } }[];
+  callee?: AstNode;
+  arguments?: AstNode[];
+  elements?: (AstNode | null)[];
+  body?: AstNode | AstNode[];
+  name?: string;
+  [key: string]: unknown;
+};
+
+type CompiledFile = { code: string; ast: { program: { body: AstNode[] } } | null };
+const compiledFiles = new Map<string, CompiledFile>();
+
+function compiledFile(file: string): CompiledFile {
   const known = compiledFiles.get(file);
   if (known !== undefined) return known;
-  const babel = requireFromHere("@babel/core") as { transformFileSync: (file: string, options: object) => { code: string } | null };
-  const code =
-    babel.transformFileSync(file, {
-      cwd: APP,
-      filename: file,
-      envName: "production",
-      caller: { name: "metro", bundler: "metro", platform: "android", isDev: false, isServer: false, engine: "hermes", supportsStaticESM: false },
-    })?.code ?? "";
-  compiledFiles.set(file, code);
-  return code;
+  const babel = requireFromHere("@babel/core") as {
+    transformFileSync: (file: string, options: object) => { code?: string | null; ast?: { program: { body: AstNode[] } } | null } | null;
+  };
+  const result = babel.transformFileSync(file, {
+    cwd: APP,
+    filename: file,
+    ast: true,
+    envName: "production",
+    caller: { name: "metro", bundler: "metro", platform: "android", isDev: false, isServer: false, engine: "hermes", supportsStaticESM: false },
+  });
+  const entry: CompiledFile = { code: result?.code ?? "", ast: result?.ast ?? null };
+  compiledFiles.set(file, entry);
+  return entry;
+}
+
+function compiled(file: string): string {
+  return compiledFile(file).code;
+}
+
+function forwardWorkletCaptures(stmts: AstNode[], where: string, problems: string[]): void {
+  const declIndex = new Map<string, number>();
+  for (let i = 0; i < stmts.length; i++) {
+    const stmt = stmts[i]!;
+    if (stmt.type === "FunctionDeclaration" && stmt.id?.name) {
+      declIndex.set(stmt.id.name, -1);
+    } else if (stmt.type === "VariableDeclaration" && stmt.declarations) {
+      for (const decl of stmt.declarations) {
+        if (decl.id?.type === "Identifier" && decl.id.name) declIndex.set(decl.id.name, i);
+      }
+    }
+  }
+
+  function visit(node: AstNode | null | undefined, stmtIdx: number, declaredName: string | null): void {
+    if (!node || typeof node !== "object") return;
+    if (
+      node.type === "CallExpression" &&
+      node.callee?.type === "FunctionExpression" &&
+      node.callee.id?.name &&
+      /Factory$/.test(node.callee.id.name) &&
+      node.arguments?.length === 1 &&
+      node.arguments[0]?.type === "ArrayExpression"
+    ) {
+      for (const el of node.arguments[0].elements ?? []) {
+        if (el?.type === "Identifier" && el.name) {
+          const targetIdx = declIndex.get(el.name);
+          if (targetIdx !== undefined && targetIdx >= stmtIdx) {
+            problems.push(`${where}: ${declaredName ?? node.callee.id.name} captures ${el.name} before ${el.name} is initialized`);
+          }
+        }
+      }
+      return;
+    }
+    if (node.type === "FunctionExpression" || node.type === "FunctionDeclaration" || node.type === "ArrowFunctionExpression") {
+      if (node.body && !Array.isArray(node.body) && node.body.type === "BlockStatement" && Array.isArray(node.body.body)) {
+        forwardWorkletCaptures(node.body.body, where, problems);
+      }
+      return;
+    }
+    for (const [key, value] of Object.entries(node)) {
+      if (key === "loc" || key === "start" || key === "end") continue;
+      if (Array.isArray(value)) {
+        for (const item of value) {
+          if (item && typeof item === "object" && "type" in item) visit(item as AstNode, stmtIdx, declaredName);
+        }
+      } else if (value && typeof value === "object" && "type" in value) {
+        visit(value as AstNode, stmtIdx, declaredName);
+      }
+    }
+  }
+
+  for (let i = 0; i < stmts.length; i++) {
+    const stmt = stmts[i]!;
+    const name =
+      stmt.type === "VariableDeclaration" && stmt.declarations?.[0]?.id?.type === "Identifier"
+        ? (stmt.declarations[0].id.name ?? null)
+        : stmt.type === "FunctionDeclaration"
+          ? (stmt.id?.name ?? null)
+          : null;
+    visit(stmt, i, name);
+  }
 }
 
 type CompiledWorklet = { name: string; params: string; captures: string[]; code: string };
@@ -93,10 +177,11 @@ function exportIsWorklet(file: string, name: string, seen = new Set<string>()): 
 }
 
 export function workletProblems(file: string): string[] {
-  const code = compiled(file);
+  const { code, ast } = compiledFile(file);
   const imports = localImports(file, readFileSync(file, "utf8"));
   const where = file.slice(SRC.length + 1);
   const problems: string[] = [];
+  if (ast) forwardWorkletCaptures(ast.program.body, where, problems);
   for (const worklet of compiledWorklets(code)) {
     for (const name of worklet.captures) {
       if (JS_ONLY_MODULES.test(`${name}.`)) problems.push(`${where}: ${worklet.name} reads ${name}, a JS-only module`);

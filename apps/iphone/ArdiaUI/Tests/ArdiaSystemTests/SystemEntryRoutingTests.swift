@@ -54,6 +54,13 @@ struct SystemEntryRoutingTests {
     }
   }
 
+  @Test func `voice search opens the search field when dictation is unavailable`() {
+    model.canSearchByVoice = { false }
+    router.route(QuickAction.voiceSearch.request)
+    #expect(model.shell.cover == nil)
+    #expect(model.shell.search == SearchSession(anchor: nil))
+  }
+
   @Test func `the search intent with words searches at once`() {
     router.route(.search(query: "  liquid glass \n"))
     #expect(model.shell.surface == .browsing)

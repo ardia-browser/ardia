@@ -8,6 +8,8 @@ final class RoutingCore: CoreServices {
   let searches: (any OmniboxServices)?
   let report: OutboxReport
   let ingests = Mutex(0)
+  let ingestTakes = Mutex(Duration.zero)
+  let clock = Mutex(ContinuousClock.now)
 
   init(report: OutboxReport, searches: Bool) {
     self.report = report
@@ -25,6 +27,8 @@ final class RoutingCore: CoreServices {
 
   func ingestOutboxReport() async throws(CoreError) -> OutboxReport {
     ingests.withLock { $0 += 1 }
+    let takes = ingestTakes.withLock { $0 }
+    clock.withLock { $0 += takes }
     return report
   }
 
@@ -45,7 +49,8 @@ struct DeepLinkRoutingTests {
     let (stream, continuation) = AsyncStream.makeStream(of: Void.self)
     finished = stream
     model = AppModel(
-      core: core, signer: SignedWith(key: "secret"), background: AwaitedBackgroundWork(finished: continuation), toastClock: ManualClock())
+      core: core, signer: SignedWith(key: "secret"), background: AwaitedBackgroundWork(finished: continuation),
+      now: { [core] in core.clock.withLock { $0 } }, toastClock: ManualClock())
   }
 
   init() {
@@ -172,6 +177,32 @@ struct DeepLinkRoutingTests {
     #expect(routing.core.ingests.withLock { $0 } == 1)
     #expect(routing.model.shell.surface == .deck)
     #expect(routing.model.shell.sheet == nil)
+  }
+
+  @Test func `an inbox that takes longer than the link deadline leaves the screen alone`() async throws {
+    let routing = DeepLinkRoutingTests(report: OutboxReport(applied: 2), searches: true)
+    routing.core.ingestTakes.withLock { $0 = AppModel.linkDeadline + .milliseconds(1) }
+    try routing.open("ardia://inbox")
+    await routing.backgroundWorkFinished()
+    #expect(routing.core.ingests.withLock { $0 } == 1)
+    #expect(routing.model.shell.surface == .start)
+  }
+
+  @Test func `an inbox that finishes inside the deadline still opens the deck`() async throws {
+    let routing = DeepLinkRoutingTests(report: OutboxReport(applied: 2), searches: true)
+    routing.core.ingestTakes.withLock { $0 = AppModel.linkDeadline }
+    try routing.open("ardia://inbox")
+    await routing.backgroundWorkFinished()
+    #expect(routing.model.shell.surface == .deck)
+  }
+
+  @Test func `a newer link wins over an inbox still being read`() async throws {
+    let routing = DeepLinkRoutingTests(report: OutboxReport(applied: 2), searches: true)
+    try routing.open("ardia://inbox")
+    try routing.open("ardia://search?q=later")
+    await routing.backgroundWorkFinished()
+    #expect(routing.core.ingests.withLock { $0 } == 1)
+    #expect(routing.model.shell.surface != .deck)
   }
 
   @Test func `an empty inbox stays where it is`() async throws {

@@ -45,6 +45,7 @@ struct ArdiaApp: App {
       model.isSyncEnabled = { [weak sync = live.sync] in sync?.isEnabled ?? false }
       model.restoreArchivedTab = { [weak source = live.deckSource] id in source?.restoreClosed(id: id) ?? false }
     }
+    model.canSearchByVoice = { VoiceAvailability.isAvailable }
     live?.start()
     model.apply(launch)
     SystemIntegration.install(model: model, signer: signer, indexesSpotlight: !launch.demo) { ArdiaShortcuts.refresh() }

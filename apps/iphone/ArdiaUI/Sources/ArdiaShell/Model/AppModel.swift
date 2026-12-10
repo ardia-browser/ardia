@@ -30,10 +30,12 @@ public final class AppModel {
   @ObservationIgnored private let wallClockMs: () -> Int64
   @ObservationIgnored private var recentOpens = RecentOpens()
   @ObservationIgnored private var awaitingHydration = true
+  @ObservationIgnored private var linkEpoch = 0
   @ObservationIgnored private var restoredSurface: Surface?
   @ObservationIgnored public var selectedTabLoader: ((ValidatedUrl) -> Bool)?
   @ObservationIgnored public var pageCommands: (any PageCommands)?
   @ObservationIgnored public var isSyncEnabled: () -> Bool = { false }
+  @ObservationIgnored public var canSearchByVoice: () -> Bool = { true }
   @ObservationIgnored public var restoreArchivedTab: (String) -> Bool = { _ in false }
 
   public init(
@@ -56,6 +58,8 @@ public final class AppModel {
     tabs = snapshot
     shell = ShellState(surface: snapshot.selected?.hasPage == true ? .browsing : .start)
   }
+
+  public static let linkDeadline: Duration = .seconds(8)
 
   public static func preview(surface: Surface = .start) -> AppModel {
     let model = AppModel(core: PreviewCoreServices.demo())
@@ -131,6 +135,7 @@ public final class AppModel {
         lastRefusal = .duplicate
         return .failure(.duplicate)
       }
+      linkEpoch += 1
       if received.origin == .defaultBrowser { openedAsDefaultBrowser = true }
       if shell.isOnboarding, !received.link.isInbox {
         heldLink = received
@@ -148,7 +153,11 @@ public final class AppModel {
       send(.openSearch(SearchSession(anchor: nil, query: query ?? "", incognito: isIncognito)))
     case .voiceSearch:
       isIncognito = false
-      send(.presentCover(.voiceSearch))
+      if canSearchByVoice() {
+        send(.presentCover(.voiceSearch))
+      } else {
+        send(.openSearch(SearchSession(anchor: nil, incognito: false)))
+      }
     case .incognito:
       isIncognito = true
       send(.openSearch(SearchSession(anchor: nil, incognito: true)))
@@ -161,12 +170,18 @@ public final class AppModel {
     case .macTabs:
       send(isSyncEnabled() ? .present(.spaces) : .present(.settings(page: "sync")))
     case .inbox:
+      let epoch = linkEpoch
+      let received = now()
       ingestOutbox { [weak self] report in
-        guard let self, report.applied > 0, !self.shell.isOnboarding else { return }
+        guard let self, report.applied > 0, !self.shell.isOnboarding, self.isStillCurrent(epoch: epoch, receivedAt: received) else { return }
         self.send(.dismissAll)
         self.send(.openDeck)
       }
     }
+  }
+
+  private func isStillCurrent(epoch: Int, receivedAt: ContinuousClock.Instant) -> Bool {
+    epoch == linkEpoch && now() - receivedAt <= Self.linkDeadline
   }
 
   private func searchNow(_ query: String) -> Bool {
@@ -213,6 +228,7 @@ public final class AppModel {
     scenePhase = phase
     switch phase {
     case .background:
+      linkEpoch += 1
       checkpoint(named: "ardia.checkpoint")
     case .active where previous == .background:
       refreshTabs()

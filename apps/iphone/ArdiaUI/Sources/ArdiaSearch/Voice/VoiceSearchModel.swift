@@ -5,8 +5,8 @@ import AVFoundation
 import Speech
 #endif
 
-nonisolated enum VoiceAvailability {
-  static var isAvailable: Bool {
+nonisolated public enum VoiceAvailability {
+  public static var isAvailable: Bool {
     #if canImport(Speech) && os(iOS)
     SFSpeechRecognizer()?.isAvailable == true
     #else

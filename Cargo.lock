@@ -484,6 +484,7 @@ dependencies = [
  "base64 0.22.1",
  "icu_normalizer",
  "icu_properties",
+ "libc",
  "parking_lot",
  "proptest",
  "rusqlite",

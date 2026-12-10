@@ -1,5 +1,6 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
@@ -16,6 +17,8 @@ pub const LONGEST_ITEM: u64 = 64 * 1024;
 pub const MOST_ITEMS: usize = 100;
 pub const ITEM_LIFETIME_MS: i64 = 7 * 24 * 3_600_000;
 const STALE_TEMP_MS: i64 = 3_600_000;
+pub const MOST_SET_ASIDE: usize = 50;
+pub const SET_ASIDE_LIFETIME_MS: i64 = 30 * 24 * 3_600_000;
 const FUTURE_SLACK_MS: i64 = 24 * 3_600_000;
 const TEMP_PREFIX: &str = ".tmp-";
 const EXTENSION: &str = ".json";
@@ -207,6 +210,39 @@ pub fn enqueue(app_group_dir: &Path, action: OutboxAction, now_ms: i64) -> Store
     Ok(id)
 }
 
+fn prune_set_aside(dir: &Path, now_ms: i64) {
+    let Ok(entries) = fs::read_dir(dir.join(SET_ASIDE_DIR)) else {
+        return;
+    };
+    let mut kept: Vec<(i64, PathBuf)> = Vec::new();
+    for entry in entries.filter_map(Result::ok) {
+        let path = entry.path();
+        let Ok(metadata) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if metadata.is_dir() {
+            continue;
+        }
+        let at = metadata
+            .modified()
+            .ok()
+            .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
+            .and_then(|d| i64::try_from(d.as_millis()).ok())
+            .unwrap_or(0);
+        if now_ms.saturating_sub(at) > SET_ASIDE_LIFETIME_MS {
+            let _ = fs::remove_file(&path);
+        } else {
+            kept.push((at, path));
+        }
+    }
+    if kept.len() > MOST_SET_ASIDE {
+        kept.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+        for (_, path) in kept.split_off(MOST_SET_ASIDE) {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
 fn set_aside(dir: &Path, path: &Path, name: &str) {
     let aside = dir.join(SET_ASIDE_DIR);
     if fs::create_dir_all(&aside).is_ok() && fs::rename(path, aside.join(name)).is_ok() {
@@ -221,8 +257,18 @@ enum Verdict {
     Expired,
 }
 
+fn open_item(path: &Path) -> Option<File> {
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .ok()?;
+    let metadata = file.metadata().ok()?;
+    (metadata.is_file() && metadata.len() <= LONGEST_ITEM).then_some(file)
+}
+
 fn judge(path: &Path, stem: &str, now_ms: i64) -> Verdict {
-    let Ok(file) = File::open(path) else {
+    let Some(file) = open_item(path) else {
         return Verdict::SetAside;
     };
     let mut bytes = Vec::new();
@@ -303,6 +349,7 @@ pub fn read_pending(app_group_dir: &Path, now_ms: i64) -> StoreResult<Drained> {
             }
         }
     }
+    prune_set_aside(&dir, now_ms);
     Ok(drained)
 }
 
@@ -340,4 +387,87 @@ pub fn mark_applied(tx: &Transaction<'_>, id: &str, now_ms: i64) -> StoreResult<
             now_ms.saturating_sub(ITEM_LIFETIME_MS.saturating_mul(2))
         ])?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    const NOW: i64 = 1_700_000_000_000;
+
+    fn stem() -> String {
+        format!("{NOW:013}-{}", uuid::Uuid::new_v4().hyphenated())
+    }
+
+    fn judged_within(path: PathBuf, stem: String) -> Option<bool> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let kept = matches!(judge(&path, &stem, NOW), Verdict::Keep(_));
+            let _ = tx.send(kept);
+        });
+        rx.recv_timeout(Duration::from_secs(5)).ok()
+    }
+
+    #[test]
+    fn a_fifo_swapped_in_after_listing_is_set_aside_without_blocking() {
+        let dir = tempfile::tempdir().unwrap();
+        let stem = stem();
+        let path = dir.path().join(format!("{stem}{EXTENSION}"));
+        let made = std::process::Command::new("mkfifo")
+            .arg(&path)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        assert_eq!(judged_within(path, stem), Some(false));
+    }
+
+    #[test]
+    fn a_symlink_swapped_in_after_listing_is_not_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let group = dir.path().join("group");
+        let id = enqueue(
+            &group,
+            OutboxAction::Open {
+                url: "https://a.example/".into(),
+            },
+            NOW,
+        )
+        .unwrap();
+        let real = outbox_dir(&group).join(format!("{id}{EXTENSION}"));
+        let link = dir.path().join(format!("{id}{EXTENSION}"));
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        assert_eq!(judged_within(real, id.clone()), Some(true));
+        assert_eq!(judged_within(link, id), Some(false));
+    }
+
+    #[test]
+    fn the_set_aside_folder_keeps_only_recent_and_bounded_items() {
+        let dir = tempfile::tempdir().unwrap();
+        let group = dir.path();
+        let outbox = outbox_dir(group);
+        fs::create_dir_all(&outbox).unwrap();
+        for n in 0..(MOST_SET_ASIDE + 10) {
+            fs::write(outbox.join(format!("junk-{n:03}")), b"x").unwrap();
+        }
+        let drained = read_pending(group, NOW).unwrap();
+        assert_eq!(
+            drained.set_aside,
+            u32::try_from(MOST_SET_ASIDE + 10).unwrap()
+        );
+        read_pending(group, NOW).unwrap();
+        let aside = outbox.join(SET_ASIDE_DIR);
+        assert_eq!(fs::read_dir(&aside).unwrap().count(), MOST_SET_ASIDE);
+        let later = NOW + 1_000 + SET_ASIDE_LIFETIME_MS;
+        let now_real = i64::try_from(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis(),
+        )
+        .unwrap();
+        read_pending(group, later.max(now_real + SET_ASIDE_LIFETIME_MS + 1_000)).unwrap();
+        assert_eq!(fs::read_dir(&aside).unwrap().count(), 0);
+    }
 }

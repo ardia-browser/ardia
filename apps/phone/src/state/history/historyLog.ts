@@ -1,4 +1,5 @@
 import type { SqlDatabase } from "../../lib/sqlDatabase.ts";
+import { clampText, fitsUrl, LONGEST_TITLE } from "../../lib/inputLimits.ts";
 import { isSyncableUrl } from "../tabs/tabModels.ts";
 import {
   deleteVisitsBefore,
@@ -46,6 +47,10 @@ const storedText = (text: string) => {
   return end < 0 ? text : text.slice(0, end);
 };
 
+const storedTitle = (title: string) => clampText(storedText(title), LONGEST_TITLE);
+
+const keepsUrl = (url: string) => isSyncableUrl(url) && fitsUrl(url);
+
 export function createHistoryLog(db: SqlDatabase, limits: HistoryLogLimits = {}): HistoryLog {
   const summaryLimit = limits.summaryLimit ?? SUMMARY_LIMIT;
   const summaryScan = limits.summaryScan ?? SUMMARY_SCAN;
@@ -86,9 +91,9 @@ export function createHistoryLog(db: SqlDatabase, limits: HistoryLogLimits = {})
       };
     },
     record(url, title, transition, profileSyncId, at) {
-      if (!isSyncableUrl(url)) return null;
+      if (!keepsUrl(url)) return null;
       nextId += 1;
-      const visit: Visit = { id: nextId, url: storedText(url), title: storedText(title), visitedAt: at, profileSyncId, transition };
+      const visit: Visit = { id: nextId, url: storedText(url), title: storedTitle(title), visitedAt: at, profileSyncId, transition };
       insertVisit(db, visit);
       applied(window?.record(visit) ?? null);
       return visit;
@@ -96,8 +101,8 @@ export function createHistoryLog(db: SqlDatabase, limits: HistoryLogLimits = {})
     amend(visit, patch) {
       const amended: Visit = {
         ...visit,
-        url: patch.url && isSyncableUrl(patch.url) ? storedText(patch.url) : visit.url,
-        title: patch.title ? storedText(patch.title) : visit.title,
+        url: patch.url && keepsUrl(patch.url) ? storedText(patch.url) : visit.url,
+        title: patch.title ? storedTitle(patch.title) : visit.title,
       };
       if (amended.url === visit.url && amended.title === visit.title) return visit;
       updateVisit(db, amended);

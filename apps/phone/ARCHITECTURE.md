@@ -752,9 +752,11 @@ and again only when that status changes.
 1. **Web link:** `adb shell am start -a android.intent.action.VIEW -d https://example.com/a -n $P`: open, web.
 2. **Ardia links:** the same with `-d ardia://search?q=otters` (search, query otters), `ardia://voice`
    (voiceSearch), `ardia://incognito`, `ardia://mac-tabs` (macTabs), `ardia://tab/t1` (tab, id t1),
-   `ardia://open?url=https%3A%2F%2Fexample.com%2F` (open), `ardia://inbox`: each with source system.
+   `ardia://open?url=https%3A%2F%2Fexample.com%2F` (open), `ardia://inbox`: each with source system. From
+   adb these are links from another app: voice shows the search field without the microphone, a query fills the
+   field without searching, and incognito opens a normal search (see "Links from outside" below).
 3. **Shortcuts:** long-press the app icon: Search, Voice Search, Incognito Tab, Synced Tabs each give their kind
-   with source shortcut.
+   with source shortcut. A widget or tile gives source extension.
 4. **Web search:** `adb shell am start -a android.intent.action.WEB_SEARCH --es query "red pandas" -n $P`:
    search, intent. With `--es query https://example.com/`: open.
 5. **Selected text:** select words in any app, choose Search in Ardia: search with the words, intent. Or
@@ -3182,7 +3184,7 @@ the whole page as a PDF, opened at the part that was on screen (#4706).
   `platform/fullPageCapture.ts` counts it as `full_page_pdf_provided`.
 - **Lab probe.** In a lab build the module listens for the Darwin notification
   `com.ardia.browser.ios.lab.fullPage` and then calls the scene's screenshot service delegate exactly as iOS does,
-  writes a PDF it gets to `Documents/FullPageProbe/probe-<n>.pdf` in the app's container and logs
+  writes a PDF it gets to `Library/Caches/FullPageProbe/probe-<n>.pdf` in the app's container and logs
   `PAGELAB fullpage probe <n>: delegate installed yes, answered … bytes, … pages of WxH, page 0 rect x,y WxH, written to …`,
   or `answered nil` after a `PAGELAB fullpage none: <reason>` line. Trigger it with
   `xcrun simctl --set ~/.simlock/devices/ios spawn <udid> notifyutil -p com.ardia.browser.ios.lab.fullPage`. The suffixes
@@ -7134,6 +7136,36 @@ starts in that space. Captures without touch: `-BrowseQuery <text>`, `-BrowseSur
 replays the swipe into the deck n times in a lab build ("The swipe into the deck" under Deck speed); it doesn't need
 `-ArdiaDemo`.
 
+#### Where the phone keeps its data, and links from outside
+
+- **The database is private.** iPhone keeps `browser.db` (with `-wal` and `-shm`) in `Library/Application
+  Support/SQLite`, which the Files app never shows. `UIFileSharingEnabled` stays on only so `Documents/Downloads`
+  appears in Files. Builds before this kept it in `Documents/SQLite`, where Files listed and could edit it.
+  `BrowserDatabaseLocation` (PhoneSync) renames the entire Documents SQLite directory into a stable staging
+  directory under Application Support after checking the source directory and each family member with `lstat`.
+  It returns unrelated files to Documents and publishes the family with
+  one more rename. A retry finishes the staged family. If an older build recreated its database in Documents
+  meanwhile, its complete copy is moved separately to `Application Support/SQLite-left-in-documents-<ms>`.
+  If the move can't finish, the session runs in memory. Android already stores the database in private `files/SQLite`.
+- **A database that can't be read.** `openStore` checks the schema version before configuring writes, migrating or
+  probing the current tabs table. The probe opens a read-only SQLite connection so refusing a newer schema cannot
+  checkpoint its WAL. For SQLite corruption, both platforms rename the entire SQLite directory into a
+  stable staging directory, return unrelated files, and publish a recovery directory called `browser.db.corrupt-<ms>`.
+  The next open finishes any pending quarantine before opening the database. A recovery receipt stays on disk
+  until startup queues the toast explaining the recovery.
+  A database from a newer build stays on disk while the session runs in memory with compatible tabs, tab state and
+  preferences. Other open failures also run in memory.
+- **Links from outside.** Widgets, Lock Screen widgets, Control Center controls, quick actions, App Intents and
+  Android's widgets, tiles and shortcuts are Ardia's own. iOS attaches a SHA-256 HMAC of the link, keyed with
+  32 random bytes stored in the app group's `System/link-signing-key`. Android attaches its install key from
+  `noBackupFilesDir` to the explicit intent. Only a signed link (source `extension` or
+  `shortcut`) or an intent can start the microphone, run a search at once or switch to incognito; an unsigned
+  `ardia://voice`, `ardia://search?q=` or `ardia://incognito` only opens the search field in the current browsing mode.
+  Replay after an upgrade or onboarding keeps the original source. URL limits count 32 KiB of UTF-8 in the address
+  received at each boundary. Titles and queries keep up to 1,024 and 2,048 UTF-16 units without splitting a
+  surrogate pair. The Share sheet on both platforms cuts text to the query limit before it signs the search link.
+  Try it: `xcrun simctl openurl <udid> ardia://voice` shows the field and never the microphone.
+
 #### Sync on iPhone
 
 `ArdiaPhoneSync` on iPhone wraps the SwiftUI app's `SyncService` (ArdiaKit's ArdiaSync) whole, behind the same
@@ -7147,10 +7179,11 @@ active and resigns. Keys, the phrase's entropy and sealed bytes stay in Swift; o
   Support/Sync` (`sync.json`, `sync-state.nns`, `sync-journal.nns`, `sync-snapshot.nns`) and the `Ardia Sync Key`
   Keychain item, so a tester's phone keeps its device id and folder with no new connect.
 - **The phone's data.** `packages/phone/ios/PhoneSync` (a Swift package the Podfile links into the pod) reads
-  `Documents/SQLite/browser.db` off the main actor, with one connection and one read transaction per cycle;
-  the same rules as Android (open web tabs, 30 newest per profile, visits by page and profile, a missing file is an
-  empty phone, a newer `user_version` fails the cycle). When the `-wal` and `-shm` files are gone it opens
-  read-write with `query_only` on, since a read-only open can't start then. A busy or locked read skips the cycle
+  `Library/Application Support/SQLite/browser.db` off the main actor, with one connection and one read transaction per cycle;
+  the same rules as Android (open web tabs, 30 newest per profile, visits by page and profile, a newer
+  `user_version` fails the cycle). The iOS reader holds the database location lock through close and skips the
+  cycle if the store is missing or has no schema. Quarantine holds the same lock through publication. A busy or
+  locked read skips the cycle
   and schedules up to three retries. The reader copies pending history removals before opening the SQLite snapshot
   so an acknowledgement during the read can't let a deleted visit back into sync.
 - **Sync's writes.** The inbox is `Application Support/PhoneSync/inbox.json` (excluded from backup), in Android's

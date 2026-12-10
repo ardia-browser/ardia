@@ -598,7 +598,7 @@ object PhonePages {
     private fun event(page: Page, event: PageEvent) {
         val id = page.id
         when (event) {
-            is PageEvent.Visited -> send(id, "page.visited", "url" to event.url, "title" to event.title, "kind" to PagePayloads.visitKind(event.kind))
+            is PageEvent.Visited -> send(id, "page.visited", "url" to event.url, "title" to PagePayloads.pageTitle(event.title), "kind" to PagePayloads.visitKind(event.kind))
             is PageEvent.OpenWindow -> {
                 val popupId = UUID.randomUUID().toString()
                 popups[popupId] = event.popup

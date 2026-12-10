@@ -18,9 +18,19 @@ import com.ardia.browser.VisitKind
 import expo.modules.kotlin.exception.CodedException
 
 object PagePayloads {
+    const val LONGEST_TITLE = 1024
+
+    fun pageTitle(title: String): String = clampText(title, LONGEST_TITLE)
+
+    internal fun clampText(text: String, limit: Int): String {
+        if (text.length <= limit) return text
+        val end = if (Character.isHighSurrogate(text[limit - 1])) limit - 1 else limit
+        return text.substring(0, end)
+    }
+
     fun state(context: Context, state: PageState, isPrivate: Boolean): Map<String, Any?> = mapOf(
         "url" to state.url,
-        "title" to state.title,
+        "title" to pageTitle(state.title),
         "progress" to shownProgress(state.progress),
         "isLoading" to state.isLoading,
         "canGoBack" to state.canGoBack,

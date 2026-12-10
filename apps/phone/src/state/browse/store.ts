@@ -1,3 +1,4 @@
+import { acknowledgeBrowserDatabaseRecovery } from "../../platform/database";
 import { Dimensions, Platform } from "react-native";
 import { create } from "zustand";
 import { history } from "../history/store";
@@ -72,7 +73,9 @@ import { anyPicturePainted, noteSnapshotPageTop, noteSnapshotShown, pictureKey, 
 import { DECK_PULL } from "../../lib/deckPull";
 import { actionWords, tabWords } from "../../lib/sharedWords";
 import { runOnJS, runOnUI } from "react-native-reanimated";
-import { showToast } from "../toasts/store";
+import { showToast, TOAST_ACTION_DURATION_MS } from "../toasts/store";
+import { browserDatabaseHealth } from "../store/database";
+import { STORE_HEALTH_WORDS } from "../store/opening";
 import { PRIVATE_PAGES_UNAVAILABLE, refuseIncognito } from "../tabs/privatePages";
 import { hideArchiveCard } from "./archiveCard";
 import { tabSwitchCuts } from "./tabSwitch";
@@ -124,6 +127,12 @@ export function startBrowser(beforeOpening: () => void = () => undefined, afterT
   onTabWritesStalled(() => showToast(tabWords.notSaved, "warning"));
   if (!SCROLL_REST_IS_REPORTED) watchFrontScroll(frontPageId, pictureScrolledOrQuietPage);
   if (!currentPreferences().hasFinishedOnboarding) showOnboarding();
+}
+
+export function tellStoreHealth() {
+  const health = browserDatabaseHealth();
+  if (health !== "durable") showToast(STORE_HEALTH_WORDS[health], "warning", TOAST_ACTION_DURATION_MS);
+  if (health === "recovered") acknowledgeBrowserDatabaseRecovery();
 }
 
 const LAUNCH_PRUNE_AFTER_MS = 1500;

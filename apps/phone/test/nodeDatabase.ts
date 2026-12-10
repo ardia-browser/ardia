@@ -1,8 +1,8 @@
 import { DatabaseSync } from "node:sqlite";
 import type { SqlDatabase, SqlValue } from "../src/lib/sqlDatabase.ts";
 
-export function nodeDatabase(path = ":memory:"): SqlDatabase & { close(): void } {
-  const db = new DatabaseSync(path);
+export function nodeDatabase(path = ":memory:", readOnly = false): SqlDatabase & { close(): void } {
+  const db = new DatabaseSync(path, { readOnly });
   const args = (values: readonly SqlValue[] | undefined) => [...(values ?? [])];
   return {
     exec: (sql) => db.exec(sql),

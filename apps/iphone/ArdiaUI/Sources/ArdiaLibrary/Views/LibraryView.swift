@@ -9,6 +9,7 @@ struct LibraryView: View {
   @State private var path = NavigationPath()
   @State private var confirmingDeleteDownloads = false
   @State private var downloadsVersion = 0
+  @State private var isEmpty = false
 
   @Environment(AppModel.self) private var app
   @Environment(LibraryStore.self) private var store
@@ -20,6 +21,7 @@ struct LibraryView: View {
   }
 
   var body: some View {
+    let empty = isEmpty && path.isEmpty
     NavigationStack(path: $path) {
       Group {
         switch section {
@@ -59,16 +61,18 @@ struct LibraryView: View {
             Label("More", systemImage: "ellipsis")
           }
         }
-        ToolbarItem(placement: .topBarTrailing) {
-          Button("Done") { dismiss() }
+        ToolbarItem(placement: .cancellationAction) {
+          Button(role: .close) { dismiss() }
         }
       }
+      .onPreferenceChange(LibraryEmptyKey.self) { isEmpty = $0 }
       .confirmationDialog("Delete All Downloads?", isPresented: $confirmingDeleteDownloads, titleVisibility: .visible) {
         Button("Delete All", role: .destructive, action: deleteAllDownloads)
       } message: {
         Text("The files are deleted from this iPhone.")
       }
     }
+    .presentationDetents(empty ? [.medium] : [.large])
   }
 
   private func deleteAllDownloads() {
@@ -96,6 +100,14 @@ extension LibrarySection {
     case .bookmarks: "book"
     case .downloads: "arrow.down.circle"
     }
+  }
+}
+
+struct LibraryEmptyKey: PreferenceKey {
+  static let defaultValue = false
+
+  static func reduce(value: inout Bool, nextValue: () -> Bool) {
+    value = value || nextValue()
   }
 }
 

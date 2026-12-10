@@ -15,6 +15,7 @@ struct HistoryList: View {
         if visits.isEmpty {
           if query.isEmpty {
             ContentUnavailableView("No History", systemImage: "clock")
+              .preference(key: LibraryEmptyKey.self, value: true)
           } else {
             ContentUnavailableView.search(text: query)
           }
@@ -58,14 +59,17 @@ struct HistoryRow: View {
   let onOpen: () -> Void
   let onDelete: () -> Void
 
+  @Environment(\.dynamicTypeSize) private var typeSize
+
   var body: some View {
     let time = visit.visitedAt.formatted(date: .omitted, time: .shortened)
+    let detail = visit.host.isEmpty ? time : typeSize.isAccessibilitySize ? visit.host : "\(visit.host) · \(time)"
     Button(action: onOpen) {
       LinkRow(title: visit.displayTitle, url: visit.url) {
         HStack(spacing: Spacing.hairline) {
           Image(systemName: visit.fromThisDevice ? "iphone" : "laptopcomputer")
             .imageScale(.small)
-          Text(visit.host.isEmpty ? time : "\(visit.host) · \(time)")
+          Text(detail)
         }
       }
     }

@@ -12,7 +12,8 @@ struct LinkRow<Subtitle: View>: View {
   @ScaledMetric(relativeTo: .body) private var icon: CGFloat = 20
 
   var body: some View {
-    HStack(spacing: Spacing.small) {
+    let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: Spacing.tight)) : AnyLayout(HStackLayout(spacing: Spacing.small))
+    layout {
       Favicon(image: nil, pageURL: url, size: min(icon, 40))
       VStack(alignment: .leading, spacing: 2) {
         Text(title)
@@ -22,7 +23,7 @@ struct LinkRow<Subtitle: View>: View {
         subtitle
           .font(.footnote)
           .foregroundStyle(.secondary)
-          .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+          .lineLimit(1)
       }
       .frame(maxWidth: .infinity, alignment: .leading)
     }

@@ -21,11 +21,16 @@ struct ArchiveView: View {
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search Archive")
         .environment(\.editMode, $editMode)
         .toolbar {
-          ToolbarItem(placement: .topBarLeading) {
-            Button(editMode.isEditing ? "Finish Editing" : "Edit") {
-              withAnimation { editMode = editMode.isEditing ? .inactive : .active }
+          ToolbarItem(placement: .cancellationAction) {
+            Button(role: .close) { dismiss() }
+          }
+          if !(items?.isEmpty ?? true) {
+            ToolbarItem(placement: .primaryAction) {
+              Button(editMode.isEditing ? "Done" : "Edit") {
+                withAnimation { editMode = editMode.isEditing ? .inactive : .active }
+              }
             }
-            .disabled(items?.isEmpty ?? true)
+            ToolbarSpacer(.fixed, placement: .primaryAction)
           }
           ToolbarItem(placement: .primaryAction) {
             Menu {
@@ -48,9 +53,7 @@ struct ArchiveView: View {
               Label("More", systemImage: "ellipsis")
             }
           }
-          ToolbarItem(placement: .topBarTrailing) {
-            Button("Done") { dismiss() }
-          }
+
         }
         .confirmationDialog("Delete All Archived Tabs?", isPresented: $confirmingDeleteAll, titleVisibility: .visible) {
           Button("Delete All", role: .destructive, action: deleteAll)
@@ -58,6 +61,7 @@ struct ArchiveView: View {
           Text("This can’t be undone.")
         }
     }
+    .presentationDetents(items?.isEmpty == true && query.isEmpty ? [.medium] : [.large])
     .task(id: query) { await load(debounced: !query.isEmpty) }
   }
 

@@ -23,6 +23,7 @@ struct BookmarksList: View {
             ContentUnavailableView("Empty Folder", systemImage: "folder")
           } else if syncOn {
             ContentUnavailableView("No Bookmarks", systemImage: "book")
+              .preference(key: LibraryEmptyKey.self, value: true)
           } else {
             ContentUnavailableView {
               Label("No Bookmarks", systemImage: "book")
@@ -31,7 +32,9 @@ struct BookmarksList: View {
             } actions: {
               Button("Set Up Sync") { app.send(.present(.settings(page: "sync"))) }
                 .buttonStyle(.glassProminent)
+                .controlSize(.large)
             }
+            .preference(key: LibraryEmptyKey.self, value: true)
           }
         } else {
           List {

@@ -21,13 +21,19 @@ struct SpacesSheet: View {
       SpacesBackdrop(look: currentLook)
         .ignoresSafeArea()
     }
-    .presentationDetents([.large])
+    .presentationDetents(isCompact ? [.medium] : [.large])
     .presentationDragIndicator(.visible)
     .task {
       let next = await store.source.spaces()
       state = next
       page = page ?? next.currentId ?? next.pages.first?.id
     }
+  }
+
+  private var isCompact: Bool {
+    guard let state else { return false }
+    if case .on = state.sync { return state.pages.isEmpty }
+    return true
   }
 
   private var currentLook: SpaceLook {
@@ -57,11 +63,11 @@ struct SpacesSheet: View {
         }
       }
       Spacer()
-      Button("Done") { dismiss() }
-        .font(.body.weight(.semibold))
-        .padding(.horizontal, Spacing.page)
-        .frame(height: HitTarget.minimum)
-        .glassEffect(.regular.interactive(), in: .capsule)
+      Button("Close", systemImage: "xmark") { dismiss() }
+        .labelStyle(.iconOnly)
+        .font(.system(size: 17, weight: .medium))
+        .frame(width: HitTarget.minimum, height: HitTarget.minimum)
+        .glassEffect(.regular.interactive(), in: .circle)
         .buttonStyle(.plain)
     }
     .padding(.horizontal, Spacing.page)
@@ -81,6 +87,7 @@ struct SpacesSheet: View {
         } actions: {
           Button("Set Up Sync") { app.send(.present(.settings(page: "sync"))) }
             .buttonStyle(.glassProminent)
+            .controlSize(.large)
         }
       case .connecting:
         ProgressView("Connecting to your Mac…")
@@ -91,7 +98,7 @@ struct SpacesSheet: View {
         } else {
           TabView(selection: $page) {
             ForEach(state.pages) { space in
-              SpacePageView(space: space)
+              SpacePageView(space: space, reservesPageDots: state.pages.count > 1)
                 .tag(Optional(space.id))
             }
           }
@@ -120,6 +127,7 @@ struct SpacesBackdrop: View {
 
 struct SpacePageView: View {
   let space: SpacePage
+  let reservesPageDots: Bool
 
   @Environment(AppModel.self) private var app
   @Environment(LibraryStore.self) private var store
@@ -162,9 +170,11 @@ struct SpacePageView: View {
         }
       }
       .padding(.horizontal, Spacing.page)
-      .padding(.bottom, 56)
+      .padding(.bottom, Spacing.large)
     }
     .scrollIndicators(.hidden)
+    .scrollEdgeEffectStyle(.soft, for: .bottom)
+    .padding(.bottom, reservesPageDots ? 36 : 0)
   }
 
   private func row(_ link: SpaceLink) -> some View {

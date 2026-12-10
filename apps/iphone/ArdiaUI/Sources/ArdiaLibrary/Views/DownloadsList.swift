@@ -19,6 +19,7 @@ struct DownloadsList: View {
         if filtered.isEmpty {
           if query.isEmpty {
             ContentUnavailableView("No Downloads", systemImage: "arrow.down.circle")
+              .preference(key: LibraryEmptyKey.self, value: true)
           } else {
             ContentUnavailableView.search(text: query)
           }

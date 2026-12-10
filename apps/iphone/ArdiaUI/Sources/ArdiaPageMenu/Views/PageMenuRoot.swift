@@ -11,7 +11,7 @@ public struct PageMenuRoot: View {
 
   public init(route: SheetRoute) {
     self.route = route
-    let name = PageMenuDemo.argument("ArdiaPageMenuDemo") ?? (PageMenuDemo.isDemo ? "sintra" : nil)
+    let name = PageMenuDemo.argument("ArdiaPageMenuDemo")
     _demo = State(initialValue: name.map { DemoPageMenuSource(facts: DemoPageMenuSource.facts(named: $0)) })
   }
 

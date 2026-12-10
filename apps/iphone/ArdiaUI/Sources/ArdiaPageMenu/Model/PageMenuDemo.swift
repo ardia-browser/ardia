@@ -12,6 +12,4 @@ nonisolated enum PageMenuDemo {
     let value = arguments[arguments.index(after: index)]
     return value.count <= 32 ? value : nil
   }
-
-  static var isDemo: Bool { argument("ArdiaDemo").map { $0.uppercased() == "YES" } ?? false }
 }

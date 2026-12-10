@@ -14,10 +14,8 @@ public struct LibraryRoot: View {
     switch route {
     case .archive:
       ArchiveView()
-        .presentationDetents([.large])
     case .library(let section):
       LibraryView(initial: section, showsPicker: true)
-        .presentationDetents([.large])
     case .spaces:
       SpacesSheet()
     default:

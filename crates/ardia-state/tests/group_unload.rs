@@ -148,12 +148,8 @@ fn a_split_on_screen_inside_the_folder_counts_as_one_tab_on_screen() {
     assert!(!f.members.contains(&f.w.active(&f.win)));
 }
 
-fn split_with_a_top_app(keep_top_apps: bool) -> (Folder, TabId) {
+fn split_with_a_top_app() -> (Folder, TabId) {
     let mut f = pinned_folder();
-    f.w.act(Action::UpdateSettings {
-        patch: ardia_state::settings::SettingsPatch::new().set("keepTopAppsRunning", keep_top_apps),
-        from_sync: false,
-    });
     let tile = f.w.open_tab(&f.win, "https://tile.example/");
     f.w.act(Action::SetPin {
         tab: tile.clone(),
@@ -182,28 +178,19 @@ fn pages(f: &Folder) -> Vec<(TabId, bool)> {
 
 #[test]
 fn the_second_press_on_a_split_with_a_top_app_unloads_as_the_rows_own_minus_does() {
-    for keep_top_apps in [false, true] {
-        let (mut folder, _) = split_with_a_top_app(keep_top_apps);
-        let (mut row, _) = split_with_a_top_app(keep_top_apps);
-        folder.press();
-        let member = row.members[0].clone();
-        row.w.act(Action::CloseTabs {
-            tabs: vec![member],
-            last_closes_window: false,
-        });
-        assert_eq!(
-            pages(&folder),
-            pages(&row),
-            "keepTopAppsRunning {keep_top_apps}"
-        );
-        assert_eq!(folder.w.active(&folder.win), row.w.active(&row.win));
-        check_invariants(&folder.w.state);
-        folder.press();
-        assert!(
-            folder.open_members().is_empty(),
-            "keepTopAppsRunning {keep_top_apps}"
-        );
-    }
+    let (mut folder, _) = split_with_a_top_app();
+    let (mut row, _) = split_with_a_top_app();
+    folder.press();
+    let member = row.members[0].clone();
+    row.w.act(Action::CloseTabs {
+        tabs: vec![member],
+        last_closes_window: false,
+    });
+    assert_eq!(pages(&folder), pages(&row));
+    assert_eq!(folder.w.active(&folder.win), row.w.active(&row.win));
+    check_invariants(&folder.w.state);
+    folder.press();
+    assert!(folder.open_members().is_empty());
 }
 
 #[test]

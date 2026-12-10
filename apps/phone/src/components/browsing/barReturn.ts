@@ -9,6 +9,8 @@ export type BarReturn = ReturnType<typeof useStageBarReturn>;
 
 const STAGE_BAR_IDS = { anchor: SEARCH_ANCHOR_ID, face: SEARCH_FACE_ID, plusAnchor: SEARCH_PLUS_ANCHOR_ID, plusFace: SEARCH_PLUS_FACE_ID } as const;
 
+export const anchorGlassFor = (shown: boolean, reduceMotion: boolean) => ({ shown, shownMs: reduceMotion ? barReturnMotion.fadeMs : 0 });
+
 export function useBarReturn() {
   return useStageBarReturn(searchStageIsNative());
 }
@@ -46,7 +48,7 @@ function useStageBarReturn(active: boolean) {
   const leading = useAnimatedStyle(() => sideMove(others.value, -barReturnMotion.shift, slides), [slides]);
   const trailing = useAnimatedStyle(() => sideMove(plus.value, barReturnMotion.shift, slides), [slides, fromPlus]);
   const othersGlass = { shown: othersShown, shownMs: othersShown || reduceMotion ? barReturnMotion.fadeMs : barReturnMotion.leaveMs };
-  const anchorGlass = { shown: anchorShown, shownMs: 0 };
+  const anchorGlass = anchorGlassFor(anchorShown, reduceMotion);
   return {
     ids: active ? STAGE_BAR_IDS : null,
     centreShown,

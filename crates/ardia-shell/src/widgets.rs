@@ -18,6 +18,10 @@ pub const STANDARD_WIDGETS: &[&str] = &[
     "NativeSlot",
     "DockArea",
     "WebView",
+    "Canvas",
+    "Favicon",
+    "Modal",
+    "Animated",
 ];
 
 #[derive(Clone)]
@@ -25,7 +29,6 @@ pub struct WidgetEmitter {
     sink: EventSink,
     generation: u64,
     event_seq: u64,
-    origin_seq: u64,
     events: Arc<[(SharedString, HandlerId)]>,
 }
 
@@ -34,14 +37,12 @@ impl WidgetEmitter {
         sink: EventSink,
         generation: u64,
         event_seq: u64,
-        origin_seq: u64,
         events: &[(SharedString, HandlerId)],
     ) -> Self {
         Self {
             sink,
             generation,
             event_seq,
-            origin_seq,
             events: events.into(),
         }
     }
@@ -52,10 +53,6 @@ impl WidgetEmitter {
 
     pub fn event_seq(&self) -> u64 {
         self.event_seq
-    }
-
-    pub fn origin_seq(&self) -> u64 {
-        self.origin_seq
     }
 
     pub fn listens(&self, event: &str) -> bool {
@@ -83,6 +80,8 @@ pub struct WidgetContext<'a> {
     pub style: Option<&'a CompiledStyle>,
     pub palette: &'a ThemePalette,
     pub emitter: WidgetEmitter,
+    pub children: Vec<AnyElement>,
+    pub image_loader: Option<&'a crate::materialize::ImageLoader>,
 }
 
 impl WidgetContext<'_> {
@@ -113,6 +112,10 @@ pub trait NativeWidget: Send + Sync + 'static {
 
     fn doc(&self) -> Option<&str> {
         None
+    }
+
+    fn accepts_children(&self) -> bool {
+        false
     }
 
     fn render(&self, cx: WidgetContext<'_>, window: &mut Window, app: &mut App) -> AnyElement;

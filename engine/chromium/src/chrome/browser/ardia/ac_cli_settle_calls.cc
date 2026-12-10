@@ -69,14 +69,15 @@ bool SettleRequests::Add(const std::string& session,
   if (!session.empty() && !parents_.contains(session)) {
     return false;
   }
-  if (Contains(session, request)) {
+  auto& requests = by_session_[session];
+  if (requests.contains(request)) {
     return false;
   }
   if (size_ >= kMaxSettleRequests) {
     overflowed_ = true;
     return false;
   }
-  by_session_[session][request] = now;
+  requests[request] = now;
   ++size_;
   return true;
 }
@@ -256,7 +257,25 @@ base::DictValue BuildSettleDict(const SettleSummary& summary) {
   }
   out.Set("idleMs", static_cast<double>(summary.idle_ms));
   out.Set("frameMs", static_cast<double>(summary.frame_ms));
+  if (!summary.allow_file_pages) {
+    out.Set("allowFilePages", false);
+  }
   return out;
+}
+
+void StartSettleOp(content::WebContents* contents, SettleArgs args, Reply out) {
+  std::ignore = StartSettleOpCallback(
+      contents, std::move(args),
+      base::BindOnce(
+          [](Reply out, base::expected<base::DictValue, std::string> outcome) {
+            if (outcome.has_value()) {
+              out.Send(std::move(outcome.value()));
+            } else {
+              out.Error(outcome.error());
+            }
+          },
+          std::move(out)))
+                    .Release();
 }
 
 }
@@ -300,5 +319,6 @@ AC_ARGS_CALL(ac_cli_wait_settled) {
   }
   args.idle = call.Bool("idle", true);
   args.frame = call.Bool("frame", true);
+  args.allow_file_pages = call.Bool("allowFilePages", true);
   ardia::StartSettleOp(contents, std::move(args), std::move(out));
 }

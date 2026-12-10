@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { haptics } from "../../state/app/haptics";
-import { useSurface } from "../../state/browse/hooks";
+import { usePageInsecure, useSurface } from "../../state/browse/hooks";
 import { useSearchOpen } from "../../state/search/hooks";
 import { useSelectedTab } from "../../state/tabs/hooks";
 import { noteDeckBarTop, watchDeckBar } from "../../state/toasts/store";
@@ -19,6 +19,7 @@ import { barAddress, spokenAddress } from "./FloatingBar";
 import { NotSecureLock } from "./NotSecureLock";
 import { DownloadIndicator } from "./DownloadIndicator";
 import { useMaterialTheme } from "../ui/materialTheme";
+import { FabricCatchUp } from "../ui/FabricCatchUp";
 import { materialBarPill, materialBottomBar, materialShape, materialType } from "../ui/materialTokens";
 
 type BarCollapse = {
@@ -132,6 +133,12 @@ function MaterialBarHost({ store, enabled }: { store: ReturnType<typeof makeStor
     const scale = 1 + (shrink - 1) * folding;
     return { opacity: (1 - progress) * (1 - folding), transform: [{ translateY: progress * travelValue.value + (materialBottomBar.height / 2) * (1 - scale) }, { scale }] };
   }, [collapseProgress, foldProgress, shrink]);
+  const barMotionNow = () => {
+    "worklet";
+    const collapsing = collapseActive.value && collapseProgress ? collapseProgress.value : 0;
+    const folding = foldActive.value && foldProgress ? foldProgress.value : 0;
+    return hiddenValue.value + collapseRevision.value + travelValue.value * collapsing + collapsing + folding;
+  };
   const blockedValue = useSharedValue(Boolean(blocked));
   useLayoutEffect(() => {
     blockedValue.value = Boolean(blocked);
@@ -170,6 +177,7 @@ function MaterialBarHost({ store, enabled }: { store: ReturnType<typeof makeStor
   ];
   return (
     <>
+      {hidden ? null : <FabricCatchUp motion={barMotionNow} testID="materialBarFabricCatchUp" />}
       <GestureDetector gesture={!blocked && !isTabOverview && !isStart && entry?.gesture ? entry.gesture : inertGesture}>
         <MaterialBottomBar
           {...bar}
@@ -228,7 +236,8 @@ export function useMaterialPillFold(progress: SharedValue<number> | null) {
 }
 
 export function MaterialBarPill({ tab, scheme, wash = null, onExpand, onMore }: { tab: BrowserTab; scheme: MaterialScheme; wash?: LoadWashValues | null; onExpand: () => void; onMore?: () => void }) {
-  const address = barAddress(tab);
+  const insecure = usePageInsecure(tab.id, tab.url);
+  const address = barAddress(tab, insecure);
   return (
     <AddressMenuTrigger tab={tab} onMore={onMore}>
       {({ onLongPress, screenReaderActions: menuActions }) => (
@@ -245,12 +254,11 @@ export function MaterialBarPill({ tab, scheme, wash = null, onExpand, onMore }: 
           onLongPress={onLongPress}
           style={[styles.pill, { backgroundColor: scheme.surfaceContainer }]}
         >
-          {wash ? <LoadWash testID="materialBarPillLoadWash" values={wash} tint={materialWashTint(scheme, tab.isPrivate)} cornerRadius={materialShape.full} /> : null}
-          {address.isPrivate ? (
-            <Symbol name="eyes" size={materialBarPill.siteIcon} color={scheme.onSurfaceVariant} />
-          ) : address.insecure ? (
+          {wash ? <LoadWash testID="materialBarPillLoadWash" values={wash} tint={materialWashTint(scheme, tab.isPrivate)} cornerRadius={materialShape.full} look="wash" /> : null}
+          {address.isPrivate ? <Symbol name="eyes" size={materialBarPill.siteIcon} color={scheme.onSurfaceVariant} /> : null}
+          {address.insecure ? (
             <NotSecureLock testID="materialBarPillNotSecure" size={materialBarPill.siteIcon} color={scheme.error} />
-          ) : address.pageUrl ? (
+          ) : address.isPrivate ? null : address.pageUrl ? (
             <Favicon iconUrl={address.iconUrl} pageUrl={address.pageUrl} size={materialBarPill.siteIcon} />
           ) : null}
           <Text testID="materialBarPillHost" numberOfLines={1} ellipsizeMode="middle" style={[materialType.labelLarge, styles.pillHost, { color: scheme.onSurface }]}>

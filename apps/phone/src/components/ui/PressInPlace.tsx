@@ -24,6 +24,7 @@ type Props = {
   grow?: boolean;
   kind?: PressKind;
   dims?: PressDims;
+  scales?: boolean;
   round?: boolean;
   ref?: Ref<ViewInstance>;
   style?: StyleProp<ViewStyle>;
@@ -83,7 +84,7 @@ export function usePressTouch(testID: string, disabled: boolean, reduceMotion = 
   return { held, touch };
 }
 
-export function PressInPlace({ label, hint, value, longPressLabel, actions, onPress, onLongPress, onPressIn, disabled = false, checked, busy, grow, kind = "icon", dims = "button", round = false, ref, style, children }: Props) {
+export function PressInPlace({ label, hint, value, longPressLabel, actions, onPress, onLongPress, onPressIn, disabled = false, checked, busy, grow, kind = "icon", dims = "button", scales = true, round = false, ref, style, children }: Props) {
   const { rowPressed } = useTheme();
   const reduceMotion = useReduceMotion();
   const drawsRoundFocus = round && Platform.OS === "android";
@@ -97,11 +98,11 @@ export function PressInPlace({ label, hint, value, longPressLabel, actions, onPr
   const buttonLook = useAnimatedStyle(() => {
     if (kind === "row") return {};
     const down = disabled ? 0 : held.value;
-    const scale = pressedScale(dimsButton ? kind : "glyph", down, reduceMotion);
+    const scale = scales ? pressedScale(dimsButton ? kind : "glyph", down, reduceMotion) : 1;
     const transform = Array.isArray(callerTransform) ? [...callerTransform, { scale }] : [{ scale }];
     if (!dimsButton) return { transform };
     return { opacity: pressedOpacity(kind, down), transform };
-  }, [disabled, dimsButton, kind, reduceMotion, callerTransform]);
+  }, [disabled, dimsButton, kind, scales, reduceMotion, callerTransform]);
   const exposed = actions
     ? screenReaderActions([{ name: "activate", run: onPress }, ...(onLongPress ? [{ name: "longpress", label: longPressLabel, run: onLongPress }] : []), ...actions])
     : {};

@@ -21,12 +21,13 @@ export {
   type LegacyVisit,
   type LegacyVisitPage,
 } from "./legacy";
-export { closePage, pageObscuresInsets, pageReportsDrawn, pageReportsHosted, PageView } from "./PageView";
+export { closePage, pageObscuresInsets, pageReportsDrawn, pageReportsHosted, pageSoftScrollEdges, PageView } from "./PageView";
 export { pages, type AppRelease, type OffscreenCapture, type LaunchArgumentValue, type LaunchOptions, type SitePermissionGrant, type SitePermissionKind } from "./pages";
 export { keyboard, type KeyboardDidChange, type KeyboardWillChange } from "./keyboard";
 export { CompletingField, completingFieldIsNative, type CompletingFieldHandle, type CompletingFieldProps, type CompletionOffer } from "./completingField";
 export { announceNatively, focusViewNatively, handOverFocusNatively, screenReaderFocusIsNative, screenReaderHandOverIsNative, ScrollActions, type ScrollActionDirection, type ScrollActionsProps } from "./accessibility";
 export { FadeView, fadeIsNative, type FadeEdge, type FadeViewProps } from "./fade";
+export { PageLoadingLine, pageLoadingIsNative, type PageLoadingLineProps } from "./pageLoading";
 export { PasteButton, pasteButtonIsNative, type PasteButtonProps } from "./pasteButton";
 export { IncognitoEyes as NativeIncognitoEyes, incognitoEyesAvailable, type IncognitoEyesProps } from "./incognitoEyes";
 export { NativeSymbol, nativeSymbolExists, nativeSymbolsAvailable, type NativeSymbolProps, type NativeSymbolWeight } from "./symbol";
@@ -165,3 +166,4 @@ export type {
 } from "./pageTypes";
 export { MATERIAL_ROLES, materialColors, type MaterialRole, type MaterialSchemeChange, type NativeMaterialScheme, type NativeMaterialSchemes } from "./material";
 export { MaterialSearchBar, materialSearchBarIsNative, type MaterialSearchAppearance, type MaterialSearchBarHandle, type MaterialSearchBarProps } from "./materialSearchBar";
+export { MaterialMenuView, materialMenuIsNative, type MaterialMenuAppearance, type MaterialMenuItem, type MaterialMenuProps } from "./materialMenu";

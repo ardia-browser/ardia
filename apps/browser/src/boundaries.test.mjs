@@ -301,3 +301,12 @@ test("Rust test-only modules are skipped without hiding production modules", () 
   });
   assert.deepEqual(unlisted(detectedEntries(added)).missing, []);
 });
+
+test("every row is its own object, so a row pasted into another can't overwrite it", () => {
+  const raw = readFromDisk("apps/browser/src/boundaries.json");
+  assert.equal(count(raw, /^ {6}"id": /gm), inventory.rows.length);
+  for (const row of raw.split(/^ {4}\},?$/m)) {
+    const keys = matches(row, /^ {6}"(\w+)":/gm);
+    assert.deepEqual(keys, unique(keys).length === keys.length ? keys : [], `a row repeats a key: ${keys.join(", ")}`);
+  }
+});

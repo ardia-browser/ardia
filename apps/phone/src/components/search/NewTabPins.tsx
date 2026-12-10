@@ -8,8 +8,7 @@ import { searchFieldText, searchState, settleSearchAsSubmitted, useSearch } from
 import { coverTray } from "../../state/search/trayBack";
 import { openRemote, opensRemotely } from "../../state/sync/actions";
 import { useSelectedProfile } from "../../state/sync/hooks";
-import { useSync, type PinnedTile } from "../../state/sync/store";
-import { shownProfile } from "../../state/sync/syncRules";
+import { shownSpace, useSync, type PinnedTile } from "../../state/sync/store";
 import { useIncognito } from "../../state/tabs/hooks";
 import { useTabs } from "../../state/tabs/store";
 import { countUsage } from "../../state/telemetry/telemetry";
@@ -41,8 +40,7 @@ export function pinEntry(tiles: readonly PinnedTile[], key: string | null): PinE
 function offeredPin(session: number, profileId: string, key: string | null): PinEntry | null {
   const search = searchState();
   if (!search.open || search.session !== session || search.editsPage || searchFieldText().trim() !== "" || useTabs.getState().incognito) return null;
-  const { view, status } = useSync.getState();
-  const profile = shownProfile(view, status);
+  const profile = shownSpace(useSync.getState());
   return profile?.syncId === profileId ? pinEntry(profile.pinned.tiles, key) : null;
 }
 
@@ -113,8 +111,6 @@ export function usePanelPins({ closing, room, standby = false }: { closing: bool
 
 function PinTiles({ pins, closing, standby, anchorShift, onLeave, look }: { pins: NewTabPinsShown; closing: boolean; standby: boolean; anchorShift: number; onLeave: () => void; look?: TileLook }) {
   countRender("PinTiles");
-  const incognito = useIncognito();
-  const theme = useTheme();
   const live = useSearchSession();
   const session = standby ? live + 1 : live;
   const window = useWindowDimensions();
@@ -146,8 +142,7 @@ function PinTiles({ pins, closing, standby, anchorShift, onLeave, look }: { pins
       () => {
         const now = searchState();
         if (!now.open || now.session !== session) return false;
-        const { view, status } = useSync.getState();
-        return (shownProfile(view, status)?.pinned.tiles ?? []).some((tile) => tile.key === pinKey);
+        return (shownSpace(useSync.getState())?.pinned.tiles ?? []).some((tile) => tile.key === pinKey);
       },
     );
   };
@@ -158,7 +153,7 @@ function PinTiles({ pins, closing, standby, anchorShift, onLeave, look }: { pins
         tiles={pins.tiles}
         profileId={pins.profileId}
         open={opener}
-        spacing={look ?? { ...PANEL_TILES, fill: searchPanelInk(incognito, theme.dark).field }}
+        spacing={look}
         onLink={(_url, _title, at, pinnedKey, from) => {
           if (standby) return;
           if (pinnedKey !== null) openMenu({ kind: "link", pinKey: pinnedKey, at, from: from ?? null });
@@ -213,6 +208,8 @@ export function DockedPins({ closing, onLeave = leavesNothing }: { closing: bool
 }
 
 export const PanelPins = memo(function PanelPins({ block, closing, standby = false, anchorShift = 0, onLeave = leavesNothing }: { block: PanelPinsBlock; closing: boolean; standby?: boolean; anchorShift?: number; onLeave?: () => void }) {
+  const incognito = useIncognito();
+  const theme = useTheme();
   if (!block.pins) return null;
   return (
     <Animated.View testID="newTabPins" entering={FadeIn.duration(trayMotion.resultsIn)} style={[styles.panel, { height: block.height }]} pointerEvents="box-none">
@@ -228,7 +225,7 @@ export const PanelPins = memo(function PanelPins({ block, closing, standby = fal
         keyboardDismissMode="none"
         onContentSizeChange={(_width, height) => block.onMeasured(height)}
       >
-        <PinTiles pins={block.pins} closing={closing} standby={standby} anchorShift={anchorShift} onLeave={onLeave} />
+        <PinTiles pins={block.pins} closing={closing} standby={standby} anchorShift={anchorShift} onLeave={onLeave} look={{ ...PANEL_TILES, fill: searchPanelInk(incognito, theme.dark).field }} />
       </ScrollView>
     </Animated.View>
   );

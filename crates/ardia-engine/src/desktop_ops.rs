@@ -435,6 +435,46 @@ impl<T: DesktopTransport> DesktopEngine<T> {
         })
     }
 
+    pub(super) fn clear_container_op(
+        &self,
+        profile: EngineProfileId,
+        container: &str,
+        kinds: &[BrowsingDataKind],
+        since_ms: Option<f64>,
+        origin: Option<&str>,
+    ) -> Reply<()> {
+        if since_ms.is_some_and(|since| !since.is_finite()) {
+            return Reply::err(EngineError::bad_argument(
+                "the start time must be a finite number",
+            ));
+        }
+        let payload = json!({
+            "op": "container_clear",
+            "container": container,
+            "types": kinds,
+            "since": since_ms,
+            "origin": origin,
+        });
+        self.later(
+            "profile.op",
+            self.profile_target(profile, payload),
+            |answer| super::acknowledged("container_clear", &answer),
+        )
+    }
+
+    pub(super) fn delete_container_op(
+        &self,
+        profile: EngineProfileId,
+        container: &str,
+    ) -> Reply<()> {
+        let payload = json!({ "op": "container_delete", "container": container });
+        self.later(
+            "profile.op",
+            self.profile_target(profile, payload),
+            |answer| super::acknowledged("container_delete", &answer),
+        )
+    }
+
     pub(super) fn window_op_command(
         &self,
         window: EngineWindowId,
@@ -519,8 +559,9 @@ impl<T: DesktopTransport> DesktopEngine<T> {
         state: Option<&str>,
         profile: EngineProfileId,
         foreground: bool,
+        container: Option<&str>,
     ) -> EngineResult<Option<EngineTabId>> {
-        let payload = json!({ "op": "restoreTab", "state": state, "profile": profile, "foreground": foreground });
+        let payload = json!({ "op": "restoreTab", "state": state, "profile": profile, "foreground": foreground, "container": container });
         self.open_by_op(window, profile, foreground, payload)
     }
 
@@ -530,8 +571,9 @@ impl<T: DesktopTransport> DesktopEngine<T> {
         source: EngineTabId,
         profile: EngineProfileId,
         foreground: bool,
+        container: Option<&str>,
     ) -> EngineResult<Option<EngineTabId>> {
-        let payload = json!({ "op": "duplicateTab", "source": source, "profile": profile, "foreground": foreground });
+        let payload = json!({ "op": "duplicateTab", "source": source, "profile": profile, "foreground": foreground, "container": container });
         self.open_by_op(window, profile, foreground, payload)
     }
 
@@ -592,6 +634,21 @@ impl<T: DesktopTransport> DesktopEngine<T> {
     ) -> EngineResult<R> {
         let name = payload["op"].as_str().unwrap_or("tab.op").to_owned();
         typed(&name, self.now("tab.op", self.tab_target(tab, payload))?)
+    }
+
+    pub(super) fn extension_tab_query<R: DeserializeOwned>(
+        &self,
+        tab: EngineTabId,
+        method: &str,
+        mut args: Value,
+    ) -> EngineResult<R> {
+        if self.transport.speaks_v2() {
+            args["op"] = json!(method);
+            return self.tab_query(tab, args);
+        }
+        self.require_host("run an extension's toolbar action")?;
+        let (args, native) = self.tab_call(tab, method, args)?;
+        field(method, &self.sync("tab.call", args, native)?, "result")
     }
 
     pub(super) fn prompt_op<R: DeserializeOwned>(
@@ -1027,6 +1084,7 @@ mod tests {
                     url: "https://a.test/".into(),
                     profile,
                     foreground: true,
+                    container: None,
                 },
             )
             .unwrap();
@@ -1118,6 +1176,40 @@ mod tests {
                 .block()
                 .is_err(),
             "an engine that predates the op says so instead of loading nothing quietly"
+        );
+    }
+
+    #[test]
+    fn a_windows_engine_older_than_the_extension_tab_calls_answers_unsupported() {
+        let s = setup(false);
+        answer(&s.host, "tab.call ", json!({ "error": "unknown method" }));
+        let id = "cjpalhdlnbpafiamejdnhcphjbkeiagm";
+        assert!(matches!(
+            s.engine.execute_extension_action(s.tab, id),
+            Err(EngineError::Unsupported(_))
+        ));
+        assert!(matches!(
+            s.engine.extension_action_states(s.tab, &[id.to_owned()]),
+            Err(EngineError::Unsupported(_))
+        ));
+        assert!(matches!(
+            s.engine.side_panel_url(s.tab, id),
+            Err(EngineError::Unsupported(_))
+        ));
+        let methods: Vec<_> = s
+            .host
+            .calls
+            .lock()
+            .iter()
+            .map(|(verb, args, _)| (verb.clone(), args["method"].clone()))
+            .collect();
+        assert_eq!(
+            methods,
+            [
+                ("tab.call".to_owned(), json!("executeExtensionAction")),
+                ("tab.call".to_owned(), json!("actionStates")),
+                ("tab.call".to_owned(), json!("sidePanelUrl")),
+            ]
         );
     }
 
@@ -1254,7 +1346,7 @@ mod tests {
         answer(&s.host, "window.op restoreTab", json!({ "tab": 42 }));
         let restored = s
             .engine
-            .restore_tab(s.window, Some("state"), s.profile, true)
+            .restore_tab(s.window, Some("state"), s.profile, true, None)
             .unwrap()
             .expect("a restored tab");
         let (verb, args, window) = last(&s.host);
@@ -1270,7 +1362,7 @@ mod tests {
         answer(&s.host, "window.op duplicateTab", Value::Null);
         assert_eq!(
             s.engine
-                .duplicate_tab(s.window, restored, s.profile, false)
+                .duplicate_tab(s.window, restored, s.profile, false, None)
                 .unwrap(),
             None
         );
@@ -1417,6 +1509,7 @@ mod tests {
                     url: "https://b.test/".into(),
                     profile: s.profile,
                     foreground: false,
+                    container: None,
                 },
             )
             .unwrap();
@@ -1447,7 +1540,7 @@ mod tests {
             answer(&s.host, "window.op restoreTab", reply.clone());
             assert!(
                 matches!(
-                    s.engine.restore_tab(s.window, None, s.profile, true),
+                    s.engine.restore_tab(s.window, None, s.profile, true, None),
                     Err(EngineError::BadReply(_))
                 ),
                 "{reply} was taken as a tab"
@@ -1466,7 +1559,7 @@ mod tests {
         answer(&s.host, "window.op restoreTab", json!({ "tab": null }));
         assert_eq!(
             s.engine
-                .restore_tab(s.window, None, s.profile, true)
+                .restore_tab(s.window, None, s.profile, true, None)
                 .unwrap(),
             None
         );

@@ -130,6 +130,12 @@ pub fn cookie_fingerprint(cookie: &PageCookie) -> String {
     format!("{}|{expiry}", fingerprint_of(&cookie.value))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SiteReach {
+    OwnStorage,
+    EveryContainer,
+}
+
 pub(super) fn merge_site_cookies(
     source: &[PageCookie],
     dest: &[PageCookie],
@@ -1911,6 +1917,7 @@ impl AppCoordinator {
         dir: String,
         carry_profile: String,
         origin: String,
+        reach: SiteReach,
     ) -> oneshot::Receiver<ardia_engine::EngineResult<Value>> {
         let (answer, reply) = oneshot::channel();
         let settled = begin_site_data_clear(&carry_profile);
@@ -1926,7 +1933,7 @@ impl AppCoordinator {
             let off_the_record = carry_profile.contains('@');
             let mut cleared = Services::new(engine.as_ref(), &dir)
                 .sites()
-                .clear_data_in(&origin, off_the_record)
+                .clear_data_in(&origin, off_the_record, reach == SiteReach::EveryContainer)
                 .await;
             let mut wk_cookies = 0u64;
             let mut local_ok = drained;
@@ -3674,8 +3681,13 @@ mod tests {
 
         fn clear_one(&self, p: &str, o: &str) -> ClearRx {
             let d = self.app.profile_dir_of(&self.profile).unwrap();
-            self.app
-                .clear_one_site(self.mock.clone(), d, p.into(), o.into())
+            self.app.clear_one_site(
+                self.mock.clone(),
+                d,
+                p.into(),
+                o.into(),
+                SiteReach::OwnStorage,
+            )
         }
 
         fn run_clear(&self, p: &str, o: &str) -> Value {
@@ -5191,6 +5203,41 @@ mod tests {
         };
         assert!(h.mock.calls().iter().any(is_otr));
         h.assert_keys(&[(c, true)], &[]);
+    }
+
+    #[test]
+    fn a_profile_wide_site_clear_asks_the_engine_to_sweep_every_container() {
+        let h = Harness::new("site-clear-containers");
+        h.mock_clear(0, true, Some("everywhere.test"));
+        let sweeps = |h: &Harness| {
+            h.mock
+                .calls()
+                .iter()
+                .filter(|x| {
+                    matches!(
+                        x, MockCall::Service { name, args, .. } if name == "ac_site_data_clear" && args["containers"] == true
+                    )
+                })
+                .count()
+        };
+        h.run_clear(&h.profile, "https://everywhere.test");
+        assert_eq!(
+            sweeps(&h),
+            0,
+            "a tab's own clear leaves containers to their tabs"
+        );
+        let d = h.app.profile_dir_of(&h.profile).unwrap();
+        let mut reply = h.app.clear_one_site(
+            h.mock.clone(),
+            d,
+            h.profile.clone(),
+            "https://everywhere.test".into(),
+            SiteReach::EveryContainer,
+        );
+        h.poll_until("clear timeout", || (&mut reply).now_or_never())
+            .unwrap()
+            .unwrap();
+        assert_eq!(sweeps(&h), 1);
     }
 
     #[test]

@@ -4,9 +4,9 @@ import { Platform, View, type ColorValue, type NativeSyntheticEvent, type ViewPr
 
 export type SystemGlassInk = { dark: boolean };
 
-export type SystemGlassProps = ViewProps & { incognito?: boolean; tint?: ColorValue; interactive?: boolean; backdrop?: boolean; clear?: boolean; radius?: number; squareBottom?: boolean; concentric?: boolean; shown?: boolean; shownMs?: number; onInkChange?: (event: NativeSyntheticEvent<SystemGlassInk>) => void; children?: ReactNode };
+export type SystemGlassProps = ViewProps & { incognito?: boolean; dark?: boolean; tint?: ColorValue; interactive?: boolean; backdrop?: boolean; clear?: boolean; radius?: number; squareBottom?: boolean; concentric?: boolean; shown?: boolean; shownMs?: number; onInkChange?: (event: NativeSyntheticEvent<SystemGlassInk>) => void; children?: ReactNode };
 
-export type GlassGroupProps = ViewProps & { spacing?: number; incognito?: boolean; followsPageEdge?: boolean; children?: ReactNode };
+export type GlassGroupProps = ViewProps & { spacing?: number; incognito?: boolean; dark?: boolean; followsPageEdge?: boolean; children?: ReactNode };
 
 const hasNative = Platform.OS === "ios" && requireOptionalNativeModule("ArdiaPhoneSystemGlass") !== null;
 const hasGroup = Platform.OS === "ios" && requireOptionalNativeModule("ArdiaPhoneGlassGroup") !== null;

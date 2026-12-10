@@ -9,6 +9,7 @@ export const SEARCH_FIELD_ID = "searchStageField";
 export const SEARCH_REVEAL_ID = "searchStageReveal";
 export const SEARCH_ROWS_REVEAL_ID = "searchStageRowsReveal";
 export const SEARCH_BACKDROP_ID = "searchStageBackdrop";
+export const SEARCH_PANEL_FACE_ID = "searchStagePanelFace";
 
 export type StageExit = "morph" | "depart" | "drop";
 

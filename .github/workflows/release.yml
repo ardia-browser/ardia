@@ -140,8 +140,8 @@ jobs:
 
   checks:
     needs: preflight
-    runs-on: blacksmith-8vcpu-ubuntu-2404
-    timeout-minutes: 20
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -308,7 +308,7 @@ jobs:
 
   sign:
     needs: [preflight, build]
-    runs-on: blacksmith-12vcpu-macos-27
+    runs-on: blacksmith-6vcpu-macos-27
     timeout-minutes: 150
     env:
       APPCAST_DELTAS: ${{ vars.APPCAST_DELTAS }}
@@ -697,7 +697,7 @@ jobs:
   intel-sign:
     needs: [preflight, intel-build]
     if: ${{ needs.intel-build.outputs.engine == 'true' }}
-    runs-on: blacksmith-12vcpu-macos-27
+    runs-on: blacksmith-6vcpu-macos-27
     timeout-minutes: 150
     env:
       ARDIA_ARCH: x86_64
@@ -852,7 +852,7 @@ jobs:
   linux-sign:
     needs: [linux]
     if: ${{ !cancelled() && needs.linux.result == 'success' }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -900,7 +900,7 @@ jobs:
   linux-rpm-sign:
     needs: [linux]
     if: ${{ !cancelled() && needs.linux.result == 'success' }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
       signed: ${{ steps.sign.outputs.signed }}
@@ -967,7 +967,7 @@ jobs:
   windows-sign:
     needs: [windows]
     if: ${{ !cancelled() && needs.windows.result == 'success' }}
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

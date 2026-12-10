@@ -8,7 +8,7 @@ still need more cores, Xcode 27 or a sticky disk.
 
 | Label | Machine | Used for |
 | - | - | - |
-| `ubuntu-24.04` | 4 vCPU, 16 GB | the Land gate, vouch, CLA, stale, the PR shepherd, caches, every `gate`, `plan`, `identity`, `coverage`, `tables` and verdict job, `checks.yml`, conventions, deploys, symbolication, the engine bots, `rust.yml`'s Linux jobs, the Android app and lab APK, Linux engine fixtures, the Windows source pack, the release's `preflight`, `publish`, `intel-publish` and `aur`, the iPhone release's App Store Connect jobs, `scripts/agent/run --runner ubuntu` |
+| `ubuntu-24.04` | 4 vCPU, 16 GB | the Land gate, vouch, CLA, stale, the PR shepherd, caches, every `gate`, `changes`, `plan`, `identity`, `coverage`, `tables` and verdict job, `checks.yml`, conventions, deploys, symbolication, the engine bots, `rust.yml`'s Linux jobs, the Android app and lab APK, Linux engine fixtures, the Windows source pack, the release's `preflight`, `checks`, `linux-sign`, `linux-rpm-sign`, `windows-sign`, `publish`, `intel-publish` and `aur`, the iPhone release's App Store Connect jobs, `scripts/agent/run --runner ubuntu` |
 | `macos-26` | M1, 3 vCPU, 7 GB | `core-rs (macos-latest)`, `scripts/agent/run` on CI (its default `macos` runner) |
 | `windows-latest` | 4 vCPU, 16 GB | the Windows GPUI, lint and `core-rs (windows-latest)` jobs, `scripts/agent/run --runner windows` |
 | `windows-11-arm` | 4 vCPU, 16 GB | the Windows Arm64 GPUI build, `scripts/agent/run --runner windows-arm` |
@@ -26,16 +26,13 @@ the lab APK job always has. Jobs that moved from bigger Blacksmith machines have
 | - | - |
 | `blacksmith-32vcpu-ubuntu-2404` | `gpui.yml` `linux`, `linux.yml` `gpui-x64`, `engine-ci.yml` `pr-tree` and `main-tree`, `engine-seed-tree.yml` `chunk` |
 | `blacksmith-16vcpu-ubuntu-2404` | `gpui.yml` `lint`, `android-release.yml` `release` |
-| `blacksmith-12vcpu-macos-27` | `gpui.yml` `macos` and `bundle`, `ios.yml` `app`, `ios-release.yml` `release`, `engine-ci.yml` `pr-mac` and `main-mac`, `engine-seed-mac.yml` `chunk`, `release.yml` `build`, `sign`, `intel-build` and `intel-sign` |
-| `blacksmith-6vcpu-macos-27` | `ios.yml` `packages`, `release.yml` `checks-macos` |
+| `blacksmith-12vcpu-macos-27` | `gpui.yml` `macos` and `bundle`, `ios-release.yml` `release`, `engine-ci.yml` `pr-mac` and `main-mac`, `engine-seed-mac.yml` `chunk`, `release.yml` `build` and `intel-build` |
+| `blacksmith-6vcpu-macos-27` | `ios.yml` `app` and `packages` (each only when `ios.yml`'s `changes` job, `scripts/ci/ios-changes.sh`, finds its inputs changed), `release.yml` `checks-macos`, `sign` and `intel-sign` (they mostly wait on `codesign` and `notarytool`) |
 | `blacksmith-6vcpu-macos-26` | `release.yml` `gpui-smoke` and `gpui-update-smoke` (an unlocked desktop session for Accessibility and ScreenCaptureKit; Blacksmith's `macos-27` image boots with `CGSSessionScreenIsLocked=1`) |
-| `blacksmith-8vcpu-ubuntu-2404` | `release.yml` `checks` |
-| `blacksmith-4vcpu-ubuntu-2404` | `release.yml` `windows-sign` |
-| `blacksmith-2vcpu-ubuntu-2404` | `release.yml` `linux-sign` and `linux-rpm-sign` |
 
 macOS 27 ships Xcode 27; the Mac and iPhone workflows pin Xcode 27.1 with `DEVELOPER_DIR`. The engine trees live on
 Blacksmith sticky disks (`spec/engine/ci.md`). The release jobs move in their own PRs so a release never rides on a
-runner change. Issue #8413 tracks moving the rest.
+runner change (#8419 moved `checks` and the Linux and Windows feed signing, and dropped `sign` and `intel-sign` to 6 vCPU). Issue #8413 tracks moving the rest.
 
 ## The check
 

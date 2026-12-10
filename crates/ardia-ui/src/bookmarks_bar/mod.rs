@@ -10,7 +10,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::primitives::a11y::Accessible;
+use crate::primitives::a11y::{Accessible, Role};
 use crate::scale::px;
 use ardia_state::bookmarks::{BookmarkNode, BookmarkTree};
 use ardia_state::settings::{BookmarksBar as BarMode, SettingsPatch};
@@ -29,7 +29,7 @@ use crate::look::Palette;
 use crate::msg::{Emit, Msg};
 use crate::pages::bookmarks::edits;
 use crate::pages::bookmarks::open::{self, OpenAll, OpenMode};
-use crate::primitives::controls::tooltip;
+use crate::primitives::controls::tooltip_raw;
 use crate::primitives::favicon::{Favicon, favicon_of, render_favicon, resolve_favicon};
 use crate::window::chrome::{Chrome, TabDrag};
 use crate::window::layout::{ChromeLayout, Rect};
@@ -856,7 +856,9 @@ pub fn site_scoped(p: &Palette, ink: &ToolbarInk) -> Palette {
         return *p;
     };
     let fill = gpui::Rgba::from(fill);
-    let light = ardia_theme::RgbaColor::new(fill.r, fill.g, fill.b, fill.a).is_light();
+    let light = !ardia_theme::tokens::site_toolbar_is_dark(ardia_theme::RgbaColor::new(
+        fill.r, fill.g, fill.b, fill.a,
+    ));
     let roles = if light {
         &ardia_theme::tokens::LIGHT
     } else {
@@ -1011,7 +1013,11 @@ impl RenderOnce for BarView {
         let spot = ui.spot.clone();
         let dragging = ui.dragging.clone();
         let other_width = if has_other {
-            1.0 + 12.0 + fit::chip_width(Some(text_width("Other Bookmarks", window)), fit::ICON_BOX)
+            1.0 + 12.0
+                + fit::chip_width(
+                    Some(text_width(crate::i18n::t("Other Bookmarks"), window)),
+                    fit::ICON_BOX,
+                )
         } else {
             0.0
         };
@@ -1210,6 +1216,7 @@ impl RenderOnce for BarView {
                     false,
                     &p,
                     Some("More bookmarks".into()),
+                    false,
                     move |_, _, cx| {
                         let Some(anchor) = opener.ui.read(cx).rect("overflow") else {
                             return;
@@ -1259,6 +1266,7 @@ impl RenderOnce for BarView {
                             ring,
                             &p,
                             None,
+                            false,
                             move |_, _, cx| {
                                 let Some(anchor) = opener.ui.read(cx).rect("other") else {
                                     return;
@@ -1367,13 +1375,25 @@ fn chip(
     ring: bool,
     p: &Palette,
     tip: Option<SharedString>,
+    verbatim: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> gpui::Stateful<gpui::Div> {
     let p = *p;
+    let title = if verbatim {
+        title
+    } else {
+        title.map(crate::i18n::shared)
+    };
+    let tip = if verbatim {
+        tip
+    } else {
+        tip.map(crate::i18n::shared)
+    };
     let titled = title.is_some();
+    let label = title.clone().or_else(|| tip.clone()).unwrap_or_default();
     let base = div()
         .id(id)
-        .a11y_button(title.clone().or_else(|| tip.clone()).unwrap_or_default())
+        .a11y_raw(Role::Button, label)
         .h(px(fit::ITEM))
         .flex_none()
         .max_w(px(fit::ITEM_MAX_WIDTH))
@@ -1418,7 +1438,7 @@ fn chip(
                     .child(title),
             )
         })
-        .when_some(tip, |this, tip| this.tooltip(tooltip(tip, &p)))
+        .when_some(tip, |this, tip| this.tooltip(tooltip_raw(tip, &p)))
         .on_click(on_click)
 }
 
@@ -1519,6 +1539,7 @@ fn bar_item(
                     ring,
                     &p,
                     Some(tip),
+                    true,
                     move |event, _, cx| {
                         if folder {
                             let Some(anchor) = clicker.ui.read(cx).rect(&format!("bar:{id}"))
@@ -1589,6 +1610,7 @@ fn import_button(ctx: &BarCtx, ink: ToolbarInk, window_handle: AnyWindowHandle) 
             false,
             &ctx.p,
             Some("Add bookmarks from another browser".into()),
+            false,
             move |_, _, _| host.open_utility_window(UtilityWindowKind::Import),
         ))
         .into_any_element()
@@ -1977,54 +1999,37 @@ pub fn bookmark_page(ctx: &BarCtx, window_ref: &mut Window, cx: &mut App) {
     if tab.url.is_empty() {
         return;
     }
-    let existing = state.bookmarks_of(&ctx.profile).and_then(|tree| {
-        tree.nodes()
-            .find(|n| {
-                matches!(n, BookmarkNode::Url { url, .. } if url == &tab.url)
-                    && within_roots(tree, n.id())
-            })
-            .map(|n| n.id().clone())
-    });
+    let existing = state
+        .bookmarks_of(&ctx.profile)
+        .and_then(|tree| page_bookmark(tree, &tab.url));
     let title = tab.display_title();
     let url = tab.url.clone();
+    let editing = existing.is_some();
     let id =
         existing.or_else(|| edits::add_url_to_bar(ctx.host.store(), &ctx.profile, &title, &url));
     if let Some(id) = id {
-        dialog::open_added(ctx, id, window_ref, cx);
+        dialog::open_added(ctx, id, editing, window_ref, cx);
     }
 }
 
-pub fn toggle_tab_bookmark(host: &Arc<dyn UiHost>, window: &WindowId) {
-    let state = host.store().snapshot();
-    let Some(shown) = state.window(window.as_str()) else {
-        return;
-    };
-    let profile = bookmark_profile(&shown.profile_id);
-    let Some(tab) = state.active_tab(window.as_str()).cloned() else {
-        return;
-    };
-    if tab.url.is_empty() {
-        return;
+pub fn page_bookmark(tree: &BookmarkTree, url: &str) -> Option<BookmarkId> {
+    let first = tree.find_url(url)?;
+    if within_roots(tree, first.id()) {
+        return Some(first.id().clone());
     }
-    let (url, title, favicon) = (tab.url.clone(), tab.display_title(), tab.favicon.clone());
-    let _ = favicon;
-    let found: Vec<BookmarkId> = state
-        .bookmarks_of(&profile)
-        .map(|tree| {
-            tree.nodes()
-                .filter(|n| {
-                    matches!(n, BookmarkNode::Url { url: u, .. } if u == &url)
-                        && within_roots(tree, n.id())
-                })
-                .map(|n| n.id().clone())
-                .collect()
+    tree.nodes()
+        .find(|n| {
+            matches!(n, BookmarkNode::Url { url: found, .. } if found == url)
+                && within_roots(tree, n.id())
         })
-        .unwrap_or_default();
-    if found.is_empty() {
-        edits::add_url_to_bar(host.store(), &profile, &title, &url);
-    } else {
-        edits::remove_many(host.store(), &profile, &found);
-    }
+        .map(|n| n.id().clone())
+}
+
+pub fn tab_is_bookmarked(state: &BrowserState, tab: &ardia_state::tabs::Tab) -> bool {
+    !tab.url.is_empty()
+        && state
+            .bookmarks_of(&bookmark_profile(&tab.profile_id))
+            .is_some_and(|tree| page_bookmark(tree, &tab.url).is_some())
 }
 
 fn within_roots(tree: &BookmarkTree, id: &BookmarkId) -> bool {
@@ -2052,27 +2057,6 @@ pub fn export_bookmarks(host: &Arc<dyn UiHost>, window: &WindowId) {
         return;
     };
     host.export_bookmarks(window.clone(), bookmark_profile(&shown.profile_id));
-}
-
-pub fn toggle_message(c: &Chrome, tab: &ardia_state::tabs::Tab) -> Msg {
-    let profile = bookmark_profile(&tab.profile_id);
-    let found = c.state.bookmarks_of(&profile).and_then(|tree| {
-        tree.nodes()
-            .find(|n| {
-                matches!(n, BookmarkNode::Url { url, .. } if url == &tab.url)
-                    && within_roots(tree, n.id())
-            })
-            .map(|n| n.id().clone())
-    });
-    match found {
-        Some(id) => Msg::Store(Action::RemoveBookmark { profile, id }),
-        None => Msg::Store(Action::AddBookmark {
-            profile,
-            parent: None,
-            title: tab.display_title(),
-            url: tab.url.clone(),
-        }),
-    }
 }
 
 pub fn run_command(

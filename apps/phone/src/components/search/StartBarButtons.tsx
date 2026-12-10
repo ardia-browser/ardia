@@ -13,8 +13,8 @@ export function StartCircleButton({ icon, label, testID, diameter = controlSize.
   const size = { width: diameter, height: diameter };
   const { pointSize, weight, side } = barGlyphLayout.circle;
   return (
-    <PressInPlace label={withUpdateWords(label, dot)} onPress={onPress} onPressIn={onPressIn ? () => pressIn(onPressIn) : haptics.barPress} dims="glyph" round style={[styles.centered, size]}>
-      <BarGlass testID={testID} shape="circle" cornerRadius={capsule(diameter)} incognito={incognito} dark={dark} shown={glassShown} shownMs={glassShownMs} style={[styles.centered, size]}>
+    <PressInPlace label={withUpdateWords(label, dot)} onPress={onPress} onPressIn={onPressIn ? () => pressIn(onPressIn) : haptics.barPress} dims="glyph" scales={false} round style={[styles.centered, size]}>
+      <BarGlass testID={testID} shape="circle" cornerRadius={capsule(diameter)} incognito={incognito} dark={dark} followsPage={false} shown={glassShown} shownMs={glassShownMs} style={[styles.centered, size]}>
         <FadingGlyphs pointerEvents="none" fade={glyphFade} style={styles.centered}>
           <PressedGlyph style={styles.centered}>
             <PlateSystemGlyph testID={`${testID}Glyph`} systemName={SF_SYMBOL_NAMES[icon] ?? "circle"} pointSize={pointSize} weight={weight} name={icon} size={side} />

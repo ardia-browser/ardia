@@ -37,6 +37,7 @@ export type LaunchArguments = {
   pagerFreeze: number | null;
   pagerScript: boolean;
   loadFreeze: number | null;
+  jsStallMs: number | null;
   scrollProbe: string | null;
   demoScale: number;
   openingCard: boolean;
@@ -125,6 +126,7 @@ export function parseLaunchArguments(values: Record<string, LaunchValue>): Launc
     pagerFreeze: isDemo ? number(values, "BrowsePagerFreeze") : null,
     pagerScript: isDemo && flag(values, "BrowsePagerScript"),
     loadFreeze: isDemo ? number(values, "BrowseLoadFreeze") : null,
+    jsStallMs: isDemo ? number(values, "BrowseJsStall") : null,
     scrollProbe: isDemo ? text(values, "ScrollProbe") : null,
     demoScale: isDemo ? Math.max(0, whole(values, "ArdiaDemoScale") ?? 0) : 0,
     openingCard: flag(values, "ArdiaOpeningCard"),

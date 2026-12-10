@@ -6,7 +6,6 @@ import { choiceAfterMatchToggle, type ProfileLook } from "../../lib/profileLook"
 import { actionWords } from "../../lib/sharedWords";
 import { pasteText } from "../../platform/system";
 import { openTab, showDeck, useBrowse } from "../browse/store";
-import { history } from "../history/store";
 import { useOnboarding } from "../onboarding/store";
 import { settled } from "../pages/store";
 import { webHost } from "../../lib/url";
@@ -14,7 +13,7 @@ import { applySearchEngine, feedSources } from "../search/store";
 import type { ColorChoice } from "../settings/preferences";
 import { setPreference } from "../settings/store";
 import { noteStopSyncing } from "../settings/passwords";
-import { historyCuts, withoutOwnTabs } from "../tabs/received";
+import { withoutOwnTabs } from "../tabs/received";
 import { labTrace } from "../../platform/lab";
 import { currentTabs, openNewTab, receiveSentTabs, setIncognito, updateTabById, useTabs } from "../tabs/store";
 import { tabForRemote } from "../tabs/pinnedTabs";
@@ -23,7 +22,7 @@ import { findTab } from "../tabs/tabsState";
 import { moveTargets } from "../tabs/spaces";
 import { showToast, TOAST_LONG_DURATION_MS, updateToast } from "../toasts/store";
 import { isPinnedOnMac, pinsOnTheirWay } from "./spaces";
-import { noteLocalChange, notePinSent, pickSpace, selectedProfile, selectedProfileId, startSyncSources, syncData, useSync } from "./store";
+import { applyInboxHistoryRemovals, noteLocalChange, notePinSent, pickSpace, selectedProfile, selectedProfileId, startSyncSources, syncData, useSync } from "./store";
 import { copy } from "../../lib/platformCopy";
 import { countUsage, usageCountingWindow } from "../telemetry/telemetry";
 import {
@@ -33,6 +32,7 @@ import {
   createSendDedupe,
   createSendKey,
   pinAnnouncement,
+  pinRequest,
   type PinOutcome,
   queuedSendDetail,
   queuedSendToast,
@@ -89,9 +89,7 @@ export async function applyInbox(): Promise<number> {
       );
       for (const tab of own) labTrace(`PAGELAB tab dropped as the phone's own: received key ${tab.key} from device ${tab.fromDeviceId}`);
       const opened = receiveSentTabs(kept);
-      for (const removal of entries.flatMap((entry) => entry.removals)) {
-        for (const cut of historyCuts(removal)) history().removeVisits(cut.urls, cut.profileSyncId);
-      }
+      applyInboxHistoryRemovals(entries.flatMap((entry) => entry.removals));
       await settled(() => sync.inboxApplied(entries.map((entry) => entry.id)), undefined);
       feedSources();
       total += opened.length;
@@ -284,9 +282,10 @@ export async function pinToMac(tab: BrowserTab, onSetup: () => void, showInTitle
     return;
   }
   const countUsage = usageCountingWindow();
-  const pinned = await settled(() => sync.pinToMac({ url: tab.url, title: tab.title, profileSyncId: tab.profileSyncId }), false);
+  const request = pinRequest(tab, selectedProfileId());
+  const pinned = await settled(() => sync.pinToMac(request), false);
   if (pinned) {
-    notePinSent(tab.profileSyncId ?? selectedProfileId(), tab.url);
+    notePinSent(request.profileSyncId, request.url);
     countUsage("pins_to_mac");
   }
   announce(pinned ? "pinned" : "failed");

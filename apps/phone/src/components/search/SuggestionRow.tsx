@@ -76,7 +76,7 @@ export const SuggestionRow = memo(function SuggestionRow({ row, typed, roles, in
       accessibilityRole="button"
       android_ripple={material ? ripple : undefined}
       onPress={() => onActivate(row)}
-      onLongPress={(event: { nativeEvent: { pageX: number; pageY: number } }) => onMenu(row, { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY })}
+      onLongPress={menu.length ? (event: { nativeEvent: { pageX: number; pageY: number } }) => onMenu(row, { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY }) : undefined}
       delayLongPress={tabsMotion.longPress}
       {...screenReaderActions(menuActions)}
       style={({ pressed }) => [rowStyle, !material && pressed && highlightsPress ? { backgroundColor: roles.rowHighlight } : null]}

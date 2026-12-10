@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { liveTab } from "../../state/tabs/tabIndex";
 import { Image, Platform, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import Animated, { useAnimatedStyle, useSharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -112,7 +113,7 @@ function skipWords(control: SkipControl) {
 function MiniPlayerCard({ media, barDark, skipSeconds, plateWidth, fontScale, shows, onSettled }: { media: PlayingMedia; barDark: boolean | null; skipSeconds: number; plateWidth: number; fontScale: number; shows: boolean; onSettled: (shown: boolean) => void }) {
   const theme = useTheme();
   const dark = miniPlayerDark(media.isPrivate, barDark, theme.dark);
-  const tab = useTabs((s) => s.open.find((one) => one.id === media.pageId) ?? s.privates.find((one) => one.id === media.pageId) ?? null);
+  const tab = useTabs((s) => liveTab(s, media.pageId));
   const host = tab ? display(tab.url).host : "";
   const lines = miniPlayerLines(media, tab?.title ?? "", host);
   const { back, forward } = skipControls(media, skipSeconds);
@@ -162,7 +163,7 @@ function MiniPlayerCard({ media, barDark, skipSeconds, plateWidth, fontScale, sh
 function MiniPlayerBeside({ media, barDark, shows }: { media: PlayingMedia; barDark: boolean | null; shows: boolean }) {
   const theme = useTheme();
   const dark = miniPlayerDark(media.isPrivate, barDark, theme.dark);
-  const tab = useTabs((s) => s.open.find((one) => one.id === media.pageId) ?? s.privates.find((one) => one.id === media.pageId) ?? null);
+  const tab = useTabs((s) => liveTab(s, media.pageId));
   const lines = miniPlayerLines(media, tab?.title ?? "", tab ? display(tab.url).host : "");
   const playing = media.state === "playing";
   return (

@@ -25,7 +25,10 @@
 #include "chrome/browser/ardia/ac_cli_cdp.h"
 #include "chrome/browser/ardia/ac_cli_devtools_sessions.h"
 #include "chrome/browser/ardia/ac_cli_ops.h"
+#include "chrome/browser/ardia/ac_cli_page_delta.h"
+#include "chrome/browser/ardia/ac_cli_page_model.h"
 #include "chrome/browser/ardia/ac_cli_screenshot.h"
+#include "chrome/browser/ardia/ac_cli_screenshot_som.h"
 #include "chrome/browser/ardia/ac_cli_visible_tabs.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
@@ -80,7 +83,33 @@ int CancelAllCliOps() {
 std::optional<std::string> CliTabRefusal(content::WebContents*) { return std::nullopt; }
 bool CliFrameRefused(content::RenderFrameHost*) { return false; }
 bool CliAnyFrameRefused(content::WebContents*) { return g_any_frame_refused; }
-bool CliRefusedUrl(const GURL&) { return false; }
+bool CliShowsLocalFile(content::WebContents* contents) {
+  return contents && !contents->IsBeingDestroyed() &&
+         (contents->GetVisibleURL().SchemeIsFile() ||
+          contents->GetLastCommittedURL().SchemeIsFile());
+}
+bool CliRefusedUrl(const GURL& url) {
+  return url.SchemeIs("chrome") || url.SchemeIs("chrome-untrusted") ||
+         url.SchemeIs("devtools") || url.SchemeIs("chrome-search");
+}
+bool CliPluginRefusedUrl(const GURL& url) {
+  if (url.SchemeIs("blob") && url.spec().size() > 5) {
+    GURL inner(url.spec().substr(5));
+    return inner.SchemeIsFile() || CliPluginRefusedUrl(inner);
+  }
+  if (url.SchemeIs("filesystem") && url.spec().size() > 11) {
+    GURL inner(url.spec().substr(11));
+    return inner.SchemeIsFile() || CliPluginRefusedUrl(inner);
+  }
+  return CliRefusedUrl(url) || url.SchemeIs("ardia") ||
+         url.SchemeIs("chrome-native") || url.SchemeIs("chrome-extension") ||
+         url.SchemeIs("view-source");
+}
+bool CliShowsPluginRefusedUrl(content::WebContents* contents) {
+  return contents && !contents->IsBeingDestroyed() &&
+         (CliPluginRefusedUrl(contents->GetVisibleURL()) ||
+          CliPluginRefusedUrl(contents->GetLastCommittedURL()));
+}
 bool CliRemoteDebuggingAllowed() { return true; }
 bool ValidCliOwner(std::string_view) { return true; }
 CliPolicyWatch::CliPolicyWatch(content::WebContents*, base::RepeatingClosure changed)
@@ -101,6 +130,69 @@ void CliPolicyWatch::Settled() {
 
 base::ScopedClosureRunner KeepTabVisible(content::WebContents*) {
   return base::ScopedClosureRunner();
+}
+
+base::ScopedClosureRunner RefreshScreenshotGeometry(
+    content::WebContents* contents,
+    const ScreenshotOptions& options,
+    ScreenshotGeometryDone done) {
+  RefreshedScreenshotGeometry geo;
+  geo.main_nav_seq = RefStore::MainNavSeqOf(contents);
+  if (const PageDeltaCache* cache = PageDeltaCache::FromWebContents(contents)) {
+    if (const PageSnapshotRecord* latest = cache->latest()) {
+      geo.viewport = latest->viewport;
+    }
+  }
+  if (!options.ref.empty()) {
+    if (const RefStore* store = RefStore::FromWebContents(contents)) {
+      geo.ref_box = store->LookupBox(options.ref);
+    }
+    if (!geo.ref_box) {
+      std::move(done).Run(base::unexpected("unknown ref; take a new snapshot"));
+      return base::ScopedClosureRunner();
+    }
+  }
+  if (options.marks) {
+    geo.som_items = PageDeltaCache::LatestVisibleInteractiveOf(contents);
+  }
+  std::move(done).Run(std::move(geo));
+  return base::ScopedClosureRunner();
+}
+
+std::string ClippedUtf8(const std::string& text, size_t max_bytes) {
+  return text.size() <= max_bytes ? text : text.substr(0, max_bytes);
+}
+
+RefStore::RefStore(content::WebContents* contents)
+    : content::WebContentsUserData<RefStore>(*contents),
+      content::WebContentsObserver(contents) {}
+RefStore::~RefStore() = default;
+void RefStore::DidFinishNavigation(content::NavigationHandle*) {}
+std::optional<gfx::RectF> RefStore::LookupBox(std::string_view) const {
+  return std::nullopt;
+}
+uint64_t RefStore::MainNavSeqOf(content::WebContents*) { return 1; }
+WEB_CONTENTS_USER_DATA_KEY_IMPL(RefStore);
+
+PageDeltaHistory::PageDeltaHistory() = default;
+PageDeltaHistory::~PageDeltaHistory() = default;
+const PageSnapshotRecord* PageDeltaHistory::Latest() const { return nullptr; }
+const PageSnapshotRecord* PageDeltaHistory::LatestGeometry() const {
+  return nullptr;
+}
+PageDeltaCache::PageDeltaCache(content::WebContents* contents)
+    : content::WebContentsUserData<PageDeltaCache>(*contents),
+      content::WebContentsObserver(contents) {}
+PageDeltaCache::~PageDeltaCache() = default;
+void PageDeltaCache::DidFinishNavigation(content::NavigationHandle*) {}
+void PageDeltaCache::PrimaryPageChanged(content::Page&) {}
+void PageDeltaCache::RenderFrameHostChanged(content::RenderFrameHost*,
+                                            content::RenderFrameHost*) {}
+WEB_CONTENTS_USER_DATA_KEY_IMPL(PageDeltaCache);
+
+std::vector<PageSnapshotItem> PageDeltaCache::LatestVisibleInteractiveOf(
+    content::WebContents*) {
+  return {};
 }
 
 static void TriggerAllPolicyWatches() {
@@ -1332,6 +1424,210 @@ void TestFastWebpEncode() {
   base::OneShotTimer::ClearAll();
 }
 
+void TestPluginDevtoolsOpenChecksLiveUrls() {
+  content::RenderFrameHost main_rfh;
+  content::WebContents contents;
+  contents.main_frame = &main_rfh;
+  main_rfh.contents = &contents;
+  content::DevToolsAgentHost host;
+  host.contents = &contents;
+  content::DevToolsAgentHost::g_instance = &host;
+  ardia::StubTab() = &contents;
+  ardia::CdpSession::Forwarded().clear();
+
+  contents.visible_url =
+      GURL("chrome-extension://abcdefghijklmnopabcdefghijklmnop/bg.html");
+  contents.committed_url = GURL("https://example.com/");
+  {
+    std::optional<std::string> err;
+    ardia::ArgsCall open;
+    open.args_.Set("owner", std::string("plugin-owner"))
+        .Set("tab", 42)
+        .Set("scope", std::string("full"))
+        .Set("localFiles", false);
+    open.reply_.on_err = [&](std::string msg) { err = std::move(msg); };
+    ac_cli_devtools_open(open);
+    CHECK(err.has_value());
+  }
+
+  contents.visible_url = GURL("https://example.com/");
+  contents.committed_url = GURL("ardia://settings");
+  {
+    std::optional<std::string> err;
+    ardia::ArgsCall open;
+    open.args_.Set("owner", std::string("plugin-owner"))
+        .Set("tab", 42)
+        .Set("scope", std::string("full"))
+        .Set("localFiles", false);
+    open.reply_.on_err = [&](std::string msg) { err = std::move(msg); };
+    ac_cli_devtools_open(open);
+    CHECK(err.has_value());
+  }
+
+  contents.visible_url = GURL("https://example.com/a");
+  contents.committed_url = GURL("https://example.com/b");
+  std::optional<int> session;
+  {
+    std::optional<base::DictValue> ok;
+    ardia::ArgsCall open;
+    open.args_.Set("owner", std::string("plugin-owner"))
+        .Set("tab", 42)
+        .Set("scope", std::string("full"))
+        .Set("localFiles", false);
+    open.reply_.on_ok = [&](base::DictValue v) { ok = std::move(v); };
+    ac_cli_devtools_open(open);
+    CHECK(ok.has_value());
+    CHECK(*ok->FindString("visibleUrl") == "https://example.com/a");
+    CHECK(*ok->FindString("committedUrl") == "https://example.com/b");
+    CHECK(ok->FindBool("localFiles") == false);
+    session = ok->FindInt("session");
+    CHECK(session.has_value());
+  }
+
+  {
+    ardia::CdpSession::HoldNext() = true;
+    std::optional<base::DictValue> sent;
+    std::optional<std::string> failed;
+    ardia::ArgsCall call;
+    call.args_.Set("owner", std::string("plugin-owner"))
+        .Set("session", *session)
+        .Set("method", std::string("Runtime.evaluate"));
+    call.reply_.on_ok = [&](base::DictValue v) { sent = std::move(v); };
+    call.reply_.on_err = [&](std::string e) { failed = std::move(e); };
+    ac_cli_devtools_send(call);
+    CHECK(ardia::CdpSession::Held().has_value());
+
+    contents.visible_url =
+        GURL("chrome-extension://abcdefghijklmnopabcdefghijklmnop/bg.html");
+    auto done = std::exchange(ardia::CdpSession::Held(), std::nullopt);
+    std::move(*done).Run(base::DictValue().Set("value", std::string("secret")));
+    CHECK(!sent.has_value());
+    CHECK(failed.has_value());
+  }
+
+  ardia::CloseAllCliDevToolsSessions();
+  base::SequencedTaskRunner::GetCurrentDefault()->Drain();
+
+  contents.visible_url = GURL("https://example.com/a");
+  contents.committed_url = GURL("https://example.com/b");
+  std::optional<int> err_session;
+  {
+    ardia::ArgsCall open;
+    open.args_.Set("owner", std::string("plugin-owner"))
+        .Set("tab", 42)
+        .Set("scope", std::string("full"))
+        .Set("localFiles", false);
+    open.reply_.on_ok = [&](base::DictValue v) {
+      err_session = v.FindInt("session");
+    };
+    ac_cli_devtools_open(open);
+    CHECK(err_session.has_value());
+  }
+  {
+    ardia::CdpSession::HoldNext() = true;
+    std::optional<base::DictValue> sent;
+    std::optional<std::string> failed;
+    ardia::ArgsCall call;
+    call.args_.Set("owner", std::string("plugin-owner"))
+        .Set("session", *err_session)
+        .Set("method", std::string("Runtime.evaluate"));
+    call.reply_.on_ok = [&](base::DictValue v) { sent = std::move(v); };
+    call.reply_.on_err = [&](std::string e) { failed = std::move(e); };
+    ac_cli_devtools_send(call);
+    CHECK(ardia::CdpSession::Held().has_value());
+
+    contents.visible_url = GURL("ardia://settings");
+    auto done = std::exchange(ardia::CdpSession::Held(), std::nullopt);
+    std::move(*done).Run(base::unexpected(std::string("sensitive cdp error")));
+    CHECK(!sent.has_value());
+    CHECK(failed.has_value());
+    CHECK(*failed != "sensitive cdp error");
+  }
+
+  ardia::CloseAllCliDevToolsSessions();
+  base::SequencedTaskRunner::GetCurrentDefault()->Drain();
+
+  contents.visible_url = GURL("https://example.com/a");
+  contents.committed_url = GURL("https://example.com/a");
+  contents.visibility = content::Visibility::VISIBLE;
+  std::optional<int> shot_session;
+  {
+    ardia::ArgsCall open;
+    open.args_.Set("owner", std::string("shot-owner"))
+        .Set("tab", 42)
+        .Set("scope", std::string("full"));
+    open.reply_.on_ok = [&](base::DictValue v) {
+      shot_session = v.FindInt("session");
+    };
+    ac_cli_devtools_open(open);
+    CHECK(shot_session.has_value());
+  }
+  auto check_malformed = [&](base::DictValue params) {
+    ardia::CdpSession::HoldNext() = true;
+    std::optional<base::DictValue> sent;
+    std::optional<std::string> failed;
+    ardia::ArgsCall call;
+    call.args_.Set("owner", std::string("shot-owner"))
+        .Set("session", *shot_session)
+        .Set("method", std::string("Page.captureScreenshot"))
+        .Set("params", std::move(params));
+    call.reply_.on_ok = [&](base::DictValue v) { sent = std::move(v); };
+    call.reply_.on_err = [&](std::string e) { failed = std::move(e); };
+    ac_cli_devtools_send(call);
+    CHECK(!ardia::CdpSession::Held().has_value());
+    CHECK(!sent.has_value());
+    CHECK(failed.has_value());
+    ardia::CdpSession::HoldNext() = false;
+  };
+  check_malformed(base::DictValue().Set("ref", 123));
+  check_malformed(base::DictValue().Set("ifHashMatches", 42));
+  check_malformed(base::DictValue().Set("clip", std::string("bad")));
+
+  {
+    std::optional<base::DictValue> sent;
+    std::optional<std::string> failed;
+    ardia::ArgsCall call;
+    call.args_.Set("owner", std::string("shot-owner"))
+        .Set("session", *shot_session)
+        .Set("method", std::string("Page.captureScreenshot"))
+        .Set("timeoutMs", 50)
+        .Set("params", base::DictValue().Set("marks", true));
+    call.reply_.on_ok = [&](base::DictValue v) { sent = std::move(v); };
+    call.reply_.on_err = [&](std::string e) { failed = std::move(e); };
+    ac_cli_devtools_send(call);
+    base::OneShotTimer::AdvanceAndRun(base::Milliseconds(60));
+    base::SequencedTaskRunner::GetCurrentDefault()->Drain();
+    CHECK(!sent.has_value());
+    CHECK(failed.has_value());
+    CHECK(*failed == "timed out");
+    base::OneShotTimer::ClearAll();
+  }
+  {
+    std::optional<base::DictValue> sent;
+    std::optional<std::string> failed;
+    ardia::ArgsCall call;
+    call.args_.Set("owner", std::string("shot-owner"))
+        .Set("session", *shot_session)
+        .Set("method", std::string("Page.captureScreenshot"))
+        .Set("timeoutMs", 1.0)
+        .Set("params", base::DictValue().Set("marks", true));
+    call.reply_.on_ok = [&](base::DictValue v) { sent = std::move(v); };
+    call.reply_.on_err = [&](std::string e) { failed = std::move(e); };
+    ac_cli_devtools_send(call);
+    base::OneShotTimer::AdvanceAndRun(base::Milliseconds(2));
+    base::SequencedTaskRunner::GetCurrentDefault()->Drain();
+    CHECK(!sent.has_value());
+    CHECK(failed.has_value());
+    CHECK(*failed == "timed out");
+    base::OneShotTimer::ClearAll();
+  }
+
+  ardia::CloseAllCliDevToolsSessions();
+  base::SequencedTaskRunner::GetCurrentDefault()->Drain();
+  ardia::StubTab() = nullptr;
+  content::DevToolsAgentHost::g_instance = nullptr;
+}
+
 }
 
 void TestConcurrentMaxSizeScreenshotsShareOneBudget();
@@ -1342,6 +1638,7 @@ void TestAQueuedReuseThatWasResizedAsksForAFreshFrame();
 void TestADeadWaiterAtTheHeadNeverStallsTheQueue();
 
 int main() {
+  TestPluginDevtoolsOpenChecksLiveUrls();
   TestScreenshotMaxEdgeAndFreshFrame();
   TestScreenshotWebpQueueCapAndDeadline();
   TestFastWebpEncode();

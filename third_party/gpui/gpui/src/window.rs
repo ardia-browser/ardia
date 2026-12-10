@@ -76,13 +76,15 @@ mod liquid_glass;
 mod native_view;
 #[cfg(test)]
 mod paint_effects_tests;
+#[cfg(test)]
+mod press_style_tests;
 mod prompts;
 mod visual_effect;
 
 pub use a11y::A11ySubtreeBuilder;
 pub use liquid_glass::PaintLiquidGlass;
 use native_view::NativeViewState;
-pub use native_view::{NativeView, NativeViewId};
+pub use native_view::{ForeignWindowShade, NativeView, NativeViewId, NativeViewInputStep};
 pub use visual_effect::PaintVisualEffect;
 
 use self::a11y::A11y;
@@ -355,6 +357,18 @@ pub struct FocusOutEvent {
 slotmap::new_key_type! {
     /// A globally unique identifier for a focusable element.
     pub struct FocusId;
+}
+
+thread_local! {
+    static MOUSE_DOWN_SERIAL: Cell<u64> = const { Cell::new(0) };
+}
+
+#[allow(missing_docs)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PressMark {
+    pub serial: u64,
+    pub clicks: usize,
+    pub target: &'static str,
 }
 
 thread_local! {
@@ -1615,6 +1629,7 @@ pub struct Window {
     pub(crate) fast_layers: crate::fast::layers::WindowLayers,
     pub(crate) fast_composition: crate::fast::composition::WindowCompositionHandle,
     pub(crate) fast_popups: crate::fast::beyond_window::WindowPopups,
+    foreign_window_shades: Vec<ForeignWindowShade>,
     pub(crate) rendered_entity_stack: Vec<EntityId>,
     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
     pub(crate) element_opacity: f32,
@@ -1652,6 +1667,7 @@ pub struct Window {
     pub(crate) mouse_position: Point<Pixels>,
     pub(crate) mouse_hit_test: HitTest,
     pointer_exited: bool,
+    press_mark: Option<PressMark>,
     pointer_exits: u64,
     last_drag_move: Option<(Point<Pixels>, MouseButton, Modifiers)>,
     modifiers: Modifiers,
@@ -2302,58 +2318,52 @@ impl Window {
             // default empty `TreeUpdate`.
             //
             // So we force a new frame, which will then send a correct `TreeUpdate`.
-            let mut async_cx = cx.to_async();
-            cx.foreground_executor()
-                .spawn(async move {
-                    while activation_receiver.recv().await.is_ok() {
-                        handle
-                            .update(&mut async_cx, |_, window, _| window.refresh())
-                            .with_context(|| {
-                                format!(
-                                    "handling accessibility activation for window {:?}",
-                                    handle.window_id()
-                                )
-                            })
-                            .log_err();
-                    }
-                })
-                .detach();
+            cx.spawn(async move |cx| {
+                while activation_receiver.recv().await.is_ok() {
+                    handle
+                        .update(cx, |_, window, _| window.refresh())
+                        .with_context(|| {
+                            format!(
+                                "handling accessibility activation for window {:?}",
+                                handle.window_id()
+                            )
+                        })
+                        .log_err();
+                }
+            })
+            .detach();
 
-            let mut async_cx = cx.to_async();
-            cx.foreground_executor()
-                .spawn(async move {
-                    while deactivation_receiver.recv().await.is_ok() {
-                        handle
-                            .update(&mut async_cx, |_, window, _| window.refresh())
-                            .with_context(|| {
-                                format!(
-                                    "handling accessibility deactivation for window {:?}",
-                                    handle.window_id()
-                                )
-                            })
-                            .log_err();
-                    }
-                })
-                .detach();
+            cx.spawn(async move |cx| {
+                while deactivation_receiver.recv().await.is_ok() {
+                    handle
+                        .update(cx, |_, window, _| window.refresh())
+                        .with_context(|| {
+                            format!(
+                                "handling accessibility deactivation for window {:?}",
+                                handle.window_id()
+                            )
+                        })
+                        .log_err();
+                }
+            })
+            .detach();
 
-            let mut async_cx = cx.to_async();
-            cx.foreground_executor()
-                .spawn(async move {
-                    while let Ok(request) = action_receiver.recv().await {
-                        handle
-                            .update(&mut async_cx, |_, window, cx| {
-                                window.handle_a11y_action(request, cx);
-                            })
-                            .with_context(|| {
-                                format!(
-                                    "handling accessibility action for window {:?}",
-                                    handle.window_id()
-                                )
-                            })
-                            .log_err();
-                    }
-                })
-                .detach();
+            cx.spawn(async move |cx| {
+                while let Ok(request) = action_receiver.recv().await {
+                    handle
+                        .update(cx, |_, window, cx| {
+                            window.handle_a11y_action(request, cx);
+                        })
+                        .with_context(|| {
+                            format!(
+                                "handling accessibility action for window {:?}",
+                                handle.window_id()
+                            )
+                        })
+                        .log_err();
+                }
+            })
+            .detach();
         }
 
         platform_window.on_close(Box::new({
@@ -2690,24 +2700,21 @@ impl Window {
         }));
         platform_window.on_appearance_changed(Box::new({
             let cx = cx.to_async();
-            let foreground_executor = cx.foreground_executor().clone();
             move || {
-                let mut cx = cx.clone();
                 // Defer the update because changing the AppKit appearance may
                 // synchronously invoke this callback while App is already borrowed.
-                foreground_executor
-                    .spawn(async move {
-                        handle
-                            .update(&mut cx, |_, window, cx| window.appearance_changed(cx))
-                            .with_context(|| {
-                                format!(
-                                    "handling appearance change for window {:?}",
-                                    handle.window_id()
-                                )
-                            })
-                            .log_err();
-                    })
-                    .detach();
+                cx.spawn(async move |cx| {
+                    handle
+                        .update(cx, |_, window, cx| window.appearance_changed(cx))
+                        .with_context(|| {
+                            format!(
+                                "handling appearance change for window {:?}",
+                                handle.window_id()
+                            )
+                        })
+                        .log_err();
+                })
+                .detach();
             }
         }));
         platform_window.on_button_layout_changed(Box::new({
@@ -2952,6 +2959,7 @@ impl Window {
             },
             fast_composition: crate::fast::composition::WindowCompositionHandle::default(),
             fast_popups: Default::default(),
+            foreign_window_shades: Vec::new(),
             rendered_entity_stack: Vec::new(),
             element_offset_stack: Vec::new(),
             content_mask_stack: Vec::new(),
@@ -2983,6 +2991,7 @@ impl Window {
             mouse_position,
             mouse_hit_test: HitTest::default(),
             pointer_exited: false,
+            press_mark: None,
             pointer_exits: 0,
             last_drag_move: None,
             modifiers,
@@ -3738,6 +3747,30 @@ impl Window {
     }
 
     #[allow(missing_docs)]
+    pub fn shades_foreign_windows(&self) -> bool {
+        self.platform_window.shades_foreign_windows()
+    }
+
+    #[allow(missing_docs)]
+    pub fn set_foreign_window_shades(&mut self, shades: Vec<ForeignWindowShade>) {
+        if self.foreign_window_shades == shades {
+            return;
+        }
+        self.platform_window.set_foreign_window_shades(&shades);
+        self.foreign_window_shades = shades;
+    }
+
+    #[allow(missing_docs)]
+    pub fn foreign_window_shades(&self) -> &[ForeignWindowShade] {
+        &self.foreign_window_shades
+    }
+
+    #[allow(missing_docs)]
+    pub fn take_native_view_waits_gave_up(&self) -> u32 {
+        self.platform_window.take_native_view_waits_gave_up()
+    }
+
+    #[allow(missing_docs)]
     pub fn wake_native_view_behind(&self, view: &NativeView, behind: &NativeView) -> bool {
         self.platform_window
             .wake_native_view_behind(view.id(), behind.id())
@@ -4026,7 +4059,11 @@ impl Window {
     }
 
     pub(crate) fn appearance_changed(&mut self, cx: &mut App) {
-        self.appearance = self.platform_window.appearance();
+        let appearance = self.platform_window.appearance();
+        if self.appearance != appearance {
+            self.appearance = appearance;
+            self.refresh();
+        }
 
         self.appearance_observers
             .clone()
@@ -4646,6 +4683,21 @@ impl Window {
         self.modifiers
     }
 
+    #[allow(missing_docs)]
+    pub fn mouse_down_serial(&self) -> u64 {
+        MOUSE_DOWN_SERIAL.with(Cell::get)
+    }
+
+    #[allow(missing_docs)]
+    pub fn mark_press(&mut self, target: &'static str, clicks: usize) -> Option<PressMark> {
+        let mark = PressMark {
+            serial: self.mouse_down_serial(),
+            clicks,
+            target,
+        };
+        self.press_mark.replace(mark)
+    }
+
     /// Returns true if the last input event was keyboard-based (key press, tab navigation, etc.)
     /// This is used for focus-visible styling to show focus indicators only for keyboard navigation.
     pub fn last_input_was_keyboard(&self) -> bool {
@@ -4880,6 +4932,10 @@ impl Window {
         let _foreground_turn = profiler::journal::foreground_turn();
         #[cfg(feature = "profiler")]
         let present_start = Instant::now();
+        if self.platform_window.routes_native_view_input() {
+            self.platform_window
+                .set_native_view_input(&self.native_view_input_steps());
+        }
         let submitted = crate::fast::composition::present(self);
         #[cfg(feature = "profiler")]
         self.window_profiler.record_present(
@@ -8450,6 +8506,9 @@ impl Window {
     /// Dispatch a mouse, keyboard, or touch event on the window.
     #[profiling::function]
     pub fn dispatch_event(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
+        if matches!(event, PlatformInput::MouseDown(_)) {
+            MOUSE_DOWN_SERIAL.with(|serial| serial.set(serial.get().wrapping_add(1)));
+        }
         if let Some(result) = crate::fast::beyond_window::outside_press::dispatch(self, &event, cx)
         {
             return result;
@@ -8539,6 +8598,7 @@ impl Window {
                             cursor_offset: position,
                             cursor_style: None,
                             external_payload_source: None,
+                            external_payload_over_native_views: false,
                         });
                     }
                     PlatformInput::MouseMove(MouseMoveEvent {
@@ -8680,13 +8740,37 @@ impl Window {
         if mouse_move.pressed_button != Some(MouseButton::Left) {
             return;
         }
-        if Bounds::new(Point::default(), self.viewport_size).contains(&mouse_move.position) {
+        self.offer_drag_to_platform_at(mouse_move.position, cx);
+    }
+
+    /// Offers the active drag to the platform again where the pointer is now, as a mouse move
+    /// there would. A drag registered with
+    /// [`crate::Interactivity::external_file_drag_payload`] whose files weren't ready when the
+    /// pointer left the window or reached a native view calls this once they are, so it is handed
+    /// over without waiting for the pointer to move.
+    pub fn offer_active_drag_to_platform(&mut self, cx: &mut App) {
+        let position = self.mouse_position();
+        self.offer_drag_to_platform_at(position, cx);
+    }
+
+    fn offer_drag_to_platform_at(&mut self, position: Point<Pixels>, cx: &mut App) {
+        let Some(drag) = cx
+            .active_drag
+            .as_ref()
+            .filter(|drag| drag.external_payload_source.is_some())
+        else {
             return;
-        }
+        };
+        let leaves_over_native_views = drag.external_payload_over_native_views;
         if !self.platform_window.can_start_external_drag() {
             return;
         }
-        let Some(payload_source) = cx
+        if Bounds::new(Point::default(), self.viewport_size).contains(&position)
+            && !(leaves_over_native_views && self.hit_test_native_view(position).is_some())
+        {
+            return;
+        }
+        let Some(mut payload_source) = cx
             .active_drag
             .as_mut()
             .and_then(|drag| drag.external_payload_source.take())
@@ -8694,6 +8778,9 @@ impl Window {
             return;
         };
         let Some(payload) = payload_source(self, cx) else {
+            if leaves_over_native_views && let Some(drag) = cx.active_drag.as_mut() {
+                drag.external_payload_source = Some(payload_source);
+            }
             return;
         };
         if self.platform_window.start_external_drag(&payload)
@@ -12794,6 +12881,50 @@ mod tests {
         cx.run_until_parked();
 
         assert_eq!(observed_appearance.get(), Some(WindowAppearance::Dark));
+    }
+
+    #[gpui::test]
+    fn appearance_change_redraws_only_when_the_appearance_differs(cx: &mut TestAppContext) {
+        struct CountsRenders(Rc<Cell<usize>>);
+
+        impl Render for CountsRenders {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                self.0.set(self.0.get() + 1);
+                div()
+            }
+        }
+
+        let renders = Rc::new(Cell::new(0));
+        let window = cx.add_window({
+            let renders = renders.clone();
+            move |_, _| CountsRenders(renders)
+        });
+        let notices = Rc::new(Cell::new(0));
+        let _subscription = window
+            .update(cx, {
+                let notices = notices.clone();
+                move |_, window, _| {
+                    window.observe_window_appearance(move |_, _| notices.set(notices.get() + 1))
+                }
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let test_window = cx.test_window(window.into());
+        let change_to = |appearance, cx: &mut TestAppContext| {
+            let before = renders.get();
+            cx.update(|_| test_window.simulate_appearance_change(appearance));
+            cx.run_until_parked();
+            renders.get() - before
+        };
+
+        assert_eq!(change_to(WindowAppearance::Dark, cx), 1);
+        assert_eq!(change_to(WindowAppearance::Dark, cx), 0);
+        assert_eq!(change_to(WindowAppearance::Light, cx), 1);
+        assert_eq!(notices.get(), 3);
+        assert_eq!(
+            window.update(cx, |_, window, _| window.appearance()).unwrap(),
+            WindowAppearance::Light
+        );
     }
 
     #[gpui::test]

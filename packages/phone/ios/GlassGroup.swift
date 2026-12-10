@@ -6,7 +6,14 @@ final class GlassGroupView: ExpoView {
   private let edgeElements = UIScrollEdgeElementContainerInteraction()
   var spacing: CGFloat = 12 { didSet { if spacing != oldValue { restyle() } } }
   var incognito = false { didSet { if incognito != oldValue { restyle() } } }
-  var followsPageEdge = false { didSet { if followsPageEdge != oldValue { pageScrollViewChanged() } } }
+  var dark: Bool? { didSet { if dark != oldValue { restyle() } } }
+  var followsPageEdge = false {
+    didSet {
+      guard followsPageEdge != oldValue else { return }
+      pageScrollViewChanged()
+      PageScrollEdge.groupVisibilityChanged(in: window)
+    }
+  }
 
   required init(appContext: AppContext? = nil) {
     super.init(appContext: appContext)
@@ -30,6 +37,12 @@ final class GlassGroupView: ExpoView {
     container.frame = bounds
   }
 
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    pageScrollViewChanged()
+    PageScrollEdge.groupVisibilityChanged(in: window)
+  }
+
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
     guard !isHidden, alpha > 0.01, isUserInteractionEnabled else { return nil }
     for child in container.contentView.subviews.reversed() {
@@ -39,7 +52,7 @@ final class GlassGroupView: ExpoView {
   }
 
   func pageScrollViewChanged() {
-    let target = followsPageEdge ? PageScrollEdge.current : nil
+    let target = followsPageEdge && window != nil ? PageScrollEdge.current : nil
     edgeElements.scrollView = target
     if target != nil, edgeElements.view == nil {
       container.addInteraction(edgeElements)
@@ -52,7 +65,11 @@ final class GlassGroupView: ExpoView {
     let effect = UIGlassContainerEffect()
     effect.spacing = spacing
     container.effect = effect
-    container.overrideUserInterfaceStyle = incognito ? .dark : .unspecified
+    switch SystemGlassRules.appearance(incognito: incognito, dark: dark) {
+    case .unspecified: container.overrideUserInterfaceStyle = .unspecified
+    case .light: container.overrideUserInterfaceStyle = .light
+    case .dark: container.overrideUserInterfaceStyle = .dark
+    }
   }
 }
 
@@ -64,6 +81,7 @@ public final class GlassGroupModule: Module {
       ViewName("GlassGroup")
       Prop("spacing") { (view: GlassGroupView, value: Double?) in view.spacing = CGFloat(value ?? 12) }
       Prop("incognito") { (view: GlassGroupView, value: Bool?) in view.incognito = value ?? false }
+      Prop("dark") { (view: GlassGroupView, value: Bool?) in view.dark = value }
       Prop("followsPageEdge") { (view: GlassGroupView, value: Bool?) in view.followsPageEdge = value ?? false }
     }
   }

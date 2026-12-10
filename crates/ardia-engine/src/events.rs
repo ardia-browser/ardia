@@ -214,6 +214,10 @@ pub enum EngineEvent {
         tab: EngineTabId,
         size: Size,
     },
+    ResizeAcked {
+        tab: EngineTabId,
+        latency_ms: f64,
+    },
     ExternalAppRequest {
         tab: EngineTabId,
         request: Value,
@@ -300,9 +304,7 @@ pub enum EngineEvent {
     ContinuedActivity {
         url: String,
     },
-    DockReopen {
-        has_visible_windows: bool,
-    },
+    DockReopen,
     WindowRequested,
     MenuCommand {
         command: String,
@@ -319,6 +321,7 @@ enum CoalesceKey {
     NavigationState(EngineTabId),
     Zoom(EngineTabId),
     PreferredSize(EngineTabId),
+    ResizeAck(EngineTabId),
     MediaAccess(EngineTabId),
     Audio(EngineTabId),
     Find(EngineTabId),
@@ -368,6 +371,7 @@ impl EngineEvent {
             | ZoomChanged { tab, .. }
             | PopupBlocked { tab, .. }
             | PreferredSizeChanged { tab, .. }
+            | ResizeAcked { tab, .. }
             | ExternalAppRequest { tab, .. }
             | ActivationRequested { tab, .. }
             | PipActivity { tab, .. }
@@ -417,6 +421,7 @@ impl EngineEvent {
             NavigationStateChanged { tab, .. } => CoalesceKey::NavigationState(*tab),
             ZoomChanged { tab, .. } => CoalesceKey::Zoom(*tab),
             PreferredSizeChanged { tab, .. } => CoalesceKey::PreferredSize(*tab),
+            ResizeAcked { tab, .. } => CoalesceKey::ResizeAck(*tab),
             MediaAccessChanged { tab, .. } => CoalesceKey::MediaAccess(*tab),
             AudioChanged { tab, .. } => CoalesceKey::Audio(*tab),
             FindMatches { tab, .. } => CoalesceKey::Find(*tab),

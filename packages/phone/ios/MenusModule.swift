@@ -14,6 +14,21 @@ struct MenuItemRecord: Record {
   @Field var children: [MenuItemRecord]? = nil
 }
 
+struct TabDragRecord: Record {
+  @Field var id: String = ""
+  @Field var url: String = ""
+  @Field var title: String = ""
+  @Field var localOnly: Bool = false
+}
+
+final class TabDragToken: NSObject {
+  let id: String
+
+  init(id: String) {
+    self.id = id
+  }
+}
+
 struct MenuAppearanceRecord: Record {
   @Field var dark: Bool? = nil
 }
@@ -87,10 +102,15 @@ final class MenuButton: UIButton {
   }
 }
 
-final class ContextMenuView: ExpoView, UIContextMenuInteractionDelegate {
+final class ContextMenuView: ExpoView, UIContextMenuInteractionDelegate, UIDragInteractionDelegate {
   let onSelect = EventDispatcher()
   let onOpen = EventDispatcher()
   let onClose = EventDispatcher()
+  let onDragStart = EventDispatcher()
+  let onDragEnd = EventDispatcher()
+
+  var dragItem: TabDragRecord? { didSet { applyDrag() } }
+  private var dragInteraction: UIDragInteraction?
 
   var items: [MenuItemRecord] = [] { didSet { refreshMenu() } }
   var fixedOrder = false { didSet { refreshMenu() } }
@@ -147,6 +167,77 @@ final class ContextMenuView: ExpoView, UIContextMenuInteractionDelegate {
 
   private func applyStyle() {
     overrideUserInterfaceStyle = MenuBuilder.style(dark)
+  }
+
+  private func applyDrag() {
+    let wanted = dragItem.map { !$0.id.isEmpty && ($0.localOnly || Self.draggableURL($0.url) != nil) } ?? false
+    if wanted, dragInteraction == nil {
+      let made = UIDragInteraction(delegate: self)
+      made.isEnabled = true
+      addInteraction(made)
+      dragInteraction = made
+    } else if !wanted, let dragInteraction {
+      removeInteraction(dragInteraction)
+      self.dragInteraction = nil
+    }
+  }
+
+  static func draggableURL(_ text: String) -> URL? {
+    guard text.count <= 8192, let url = URL(string: text), let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" else { return nil }
+    return url
+  }
+
+  private func dragTokenId(in session: any UIDragSession) -> String? {
+    (session.items.first?.localObject as? TabDragToken)?.id ?? dragItem?.id
+  }
+
+  func dragInteraction(_ interaction: UIDragInteraction, itemsForBeginning session: any UIDragSession) -> [UIDragItem] {
+    guard let dragItem, !dragItem.id.isEmpty else { return [] }
+    let provider: NSItemProvider
+    if !dragItem.localOnly, let url = Self.draggableURL(dragItem.url) {
+      provider = NSItemProvider(object: url as NSURL)
+      let title = dragItem.title.trimmingCharacters(in: .whitespacesAndNewlines)
+      if !title.isEmpty { provider.suggestedName = String(title.prefix(200)) }
+    } else if dragItem.localOnly {
+      provider = NSItemProvider()
+    } else {
+      return []
+    }
+    let item = UIDragItem(itemProvider: provider)
+    item.localObject = TabDragToken(id: dragItem.id)
+    return [item]
+  }
+
+  func dragInteraction(_ interaction: UIDragInteraction, previewForLifting item: UIDragItem, session: any UIDragSession) -> UITargetedDragPreview? {
+    targetedDragPreview()
+  }
+
+  func dragInteraction(_ interaction: UIDragInteraction, previewForCancelling item: UIDragItem, withDefault defaultPreview: UITargetedDragPreview) -> UITargetedDragPreview? {
+    targetedDragPreview() ?? defaultPreview
+  }
+
+  func dragInteraction(_ interaction: UIDragInteraction, sessionWillBegin session: any UIDragSession) {
+    guard let id = dragTokenId(in: session) else { return }
+    onDragStart(["id": id])
+  }
+
+  func dragInteraction(_ interaction: UIDragInteraction, session: any UIDragSession, didEndWith operation: UIDropOperation) {
+    guard let id = dragTokenId(in: session) else { return }
+    onDragEnd(["id": id, "moved": operation == .move])
+  }
+
+  func dragInteraction(_ interaction: UIDragInteraction, sessionIsRestrictedToDraggingApplication session: any UIDragSession) -> Bool {
+    guard let dragItem else { return true }
+    return dragItem.localOnly || Self.draggableURL(dragItem.url) == nil
+  }
+
+  private func targetedDragPreview() -> UITargetedDragPreview? {
+    guard window != nil, bounds.width > 0, bounds.height > 0 else { return nil }
+    let parameters = UIDragPreviewParameters()
+    let radius = MenuPreviewShape.radius(given: previewRadius, own: layer.cornerRadius, child: subviews.first(where: { $0 !== tapButton })?.layer.cornerRadius ?? 0, size: bounds.size)
+    parameters.visiblePath = UIBezierPath(roundedRect: bounds, cornerRadius: radius)
+    parameters.backgroundColor = .clear
+    return UITargetedDragPreview(view: self, parameters: parameters)
   }
 
   private func select(_ id: String) {
@@ -234,7 +325,11 @@ public final class MenusModule: Module {
     }.runOnQueue(.main)
 
     View(ContextMenuView.self) {
-      Events("onSelect", "onOpen", "onClose")
+      Events("onSelect", "onOpen", "onClose", "onDragStart", "onDragEnd")
+
+      Prop("dragItem") { (view: ContextMenuView, item: TabDragRecord?) in
+        view.dragItem = item
+      }
 
       Prop("items") { (view: ContextMenuView, items: [MenuItemRecord]) in
         view.items = items

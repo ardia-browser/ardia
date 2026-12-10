@@ -48,7 +48,7 @@ const SITES: Record<string, Over[]> = {
   "tabs/ChromeButtons.tsx": ["frostable"],
   "tabs/ContainedDeck.tsx": ["frostable"],
   "tabs/DeckBottomBar.tsx": ["frostable", "frostable"],
-  "tabs/DeckCard.tsx": ["frostable", "frostable", "frostable"],
+  "tabs/DeckCard.tsx": ["frostable", "frostable", "frostable", "frostable"],
   "tabs/DeckHeader.tsx": ["frostable", "frostable"],
   "tabs/ExpoArchive.tsx": ["system", "system"],
   "tabs/MaterialDeckCard.tsx": ["frostable"],

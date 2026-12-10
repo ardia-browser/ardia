@@ -5,6 +5,7 @@ import Animated from "react-native-reanimated";
 import { withAlpha } from "../../lib/color";
 import type { MaterialScheme } from "../../lib/material/schemes";
 import { haptics } from "../../state/app/haptics";
+import { usePageInsecure } from "../../state/browse/hooks";
 import { newTab, switchDeckIncognito } from "../../state/browse/store";
 import { menuOpenedHaptic } from "../../state/browse/tabMenus";
 import type { BrowserTab } from "../../state/tabs/tabModels";
@@ -88,7 +89,8 @@ export function MaterialBottomBarSurface({ scheme, container, children }: { sche
 
 function PageControls({ scheme, tab, order, showsPlus, addressDocked, wash, onTabs, onTabsMenu, onStep, onAddress, onPlus, onMore, onSiteSettings }: MaterialPageBarProps & { scheme: MaterialScheme }) {
   const field = useMaterialRipple();
-  const address = barAddress(tab);
+  const insecure = usePageInsecure(tab.id, tab.url);
+  const address = barAddress(tab, insecure);
   const count = order.length;
   const addressField = useRef<ViewInstance>(null);
   const menuButton = useRef<ViewInstance>(null);
@@ -102,6 +104,7 @@ function PageControls({ scheme, tab, order, showsPlus, addressDocked, wash, onTa
             label="Tabs"
             value={{ text: `${count} ${count === 1 ? "tab" : "tabs"}` }}
             hint="Touch and hold for recent tabs."
+            longPressLabel={onLongPress ? "Recent Tabs" : undefined}
             scheme={scheme}
             {...screenReaderActions([
               { name: "activate", run: onTabs },
@@ -123,6 +126,7 @@ function PageControls({ scheme, tab, order, showsPlus, addressDocked, wash, onTa
           {({ onLongPress, screenReaderActions: addressActions }) => (
             <Pressable
               testID="materialAddressField"
+              longPressLabel={onLongPress ? "Link Options" : "Page Menu"}
               accessibilityRole="button"
               accessibilityLabel="Address"
               accessibilityValue={{ text: spokenAddress(address) }}
@@ -134,7 +138,7 @@ function PageControls({ scheme, tab, order, showsPlus, addressDocked, wash, onTa
               onLongPress={onLongPress ? () => onLongPress() : openMenuFromField}
               style={[styles.fieldContainer, styles.fieldPressable, { backgroundColor: scheme.surfaceContainerHigh }, addressDocked ? styles.docked : null]}
             >
-              {wash ? <LoadWash testID="materialBarLoadWash" values={wash} tint={materialWashTint(scheme, tab.isPrivate)} cornerRadius={materialShape.full} /> : null}
+              {wash ? <LoadWash testID="materialBarLoadWash" values={wash} tint={materialWashTint(scheme, tab.isPrivate)} cornerRadius={materialShape.full} look="wash" /> : null}
               <MaterialAddressContent address={address} scheme={scheme} testID="materialBarHost" />
               <DownloadIndicator testID="materialBarDownloads" ink={scheme.onSurfaceVariant} scheme={scheme} gesture />
               <MaterialIconButton
@@ -159,7 +163,8 @@ function PageControls({ scheme, tab, order, showsPlus, addressDocked, wash, onTa
               testID="materialBarPlus"
               icon="plus"
               label={tab.isPrivate ? actionWords.newIncognitoTab : actionWords.newTab}
-              hint="Touch and hold for more options."
+              hint={onLongPress ? "Touch and hold for more options." : undefined}
+              longPressLabel={onLongPress ? "More Options" : undefined}
               scheme={scheme}
               onPress={onPlus}
               onLongPress={onLongPress ? () => onLongPress() : undefined}
@@ -174,11 +179,10 @@ function PageControls({ scheme, tab, order, showsPlus, addressDocked, wash, onTa
 export function MaterialAddressContent({ address, scheme, testID }: { address: ReturnType<typeof barAddress>; scheme: MaterialScheme; testID: string }) {
   return (
     <>
-      {address.isPrivate ? (
-        <Symbol name="eyes" size={materialSize.icon} color={scheme.onSurfaceVariant} />
-      ) : address.insecure ? (
+      {address.isPrivate ? <Symbol name="eyes" size={materialSize.icon} color={scheme.onSurfaceVariant} /> : null}
+      {address.insecure ? (
         <NotSecureLock testID="materialBarNotSecure" size={FIELD_ICON} color={scheme.error} />
-      ) : address.pageUrl ? (
+      ) : address.isPrivate ? null : address.pageUrl ? (
         <Favicon iconUrl={address.iconUrl} pageUrl={address.pageUrl} size={FIELD_ICON} />
       ) : (
         <Symbol name="magnifyingglass" size={materialSize.icon} color={scheme.onSurfaceVariant} />
@@ -218,6 +222,7 @@ function OverviewControls({ scheme, search, incognito, privateCount = 0, onClose
             onPressIn={haptics.barPress}
             onPress={switchDeckIncognito}
             onLongPress={closesIncognito && onLongPress ? () => onLongPress() : undefined}
+            longPressLabel={closesIncognito ? incognitoWords.closeIncognitoTabs : undefined}
           >
             <IncognitoEyes incognito={incognito} size={materialSize.icon} color={scheme.onSurfaceVariant} />
           </MaterialIconButton>
@@ -264,11 +269,12 @@ function OverviewControls({ scheme, search, incognito, privateCount = 0, onClose
             testID="materialDeckFab"
             icon="plus"
             label={fabLabel}
-            hint="Touch and hold for more options."
+            hint={menusShown ? "Touch and hold for more options." : undefined}
+            longPressLabel={menusShown && onLongPress ? "More Options" : undefined}
             scheme={scheme}
             onPressIn={haptics.barPress}
             onPress={newTab}
-            onLongPress={onLongPress ? () => onLongPress() : undefined}
+            onLongPress={menusShown && onLongPress ? () => onLongPress() : undefined}
           />
         )}
       </MenuTrigger>

@@ -892,6 +892,26 @@ fn changing_the_default_page_zoom_sends_no_site_zoom_for_tabs_that_followed_it()
 }
 
 #[test]
+fn a_dock_click_reaches_the_shell_and_brings_back_a_minimized_browser_window() {
+    let h = Harness::new();
+    let window = h.window();
+    h.effects();
+    h.engine.emit(EngineEvent::DockReopen);
+    h.pump();
+    assert!(
+        h.effects().contains(&ShellEffect::DockReopened),
+        "the engine's Dock click goes to the shell, which knows which windows are minimized"
+    );
+    h.app.dock_clicked(false, || false);
+    assert!(
+        h.effects().contains(&ShellEffect::FocusWindow { window }),
+        "with no browser window shown, the minimized one comes back"
+    );
+    h.app.dock_clicked(true, || false);
+    assert!(h.effects().is_empty());
+}
+
+#[test]
 fn menu_commands_platform_focus_window_close_and_dock_profiles() {
     let h = Harness::new();
     let work = h.create_profile("Work");
@@ -1194,9 +1214,13 @@ fn prompts_resync_refusals_and_generation_guards() {
     for (refuse, expected) in [(true, 2), (false, 0)] {
         h.engine.refuse_prompt_answers(refuse);
         h.app
-            .resolve_autofill_prompt(shop.clone(), 3, "decline".into());
-        h.app
-            .resolve_password_prompt(shop.clone(), "save".into(), None, None);
+            .resolve_autofill_prompt(shop.clone(), 3, ardia_engine::AutofillPromptAction::Decline);
+        h.app.resolve_password_prompt(
+            shop.clone(),
+            ardia_engine::PasswordPromptAction::Save,
+            None,
+            None,
+        );
         h.pump();
         assert_eq!(shown(), expected);
     }
@@ -1218,13 +1242,23 @@ fn prompts_resync_refusals_and_generation_guards() {
     h.pump();
     h.engine.simulate_password_prompt(shop_et, pw(2)).unwrap();
     h.pump();
-    h.app
-        .resolve_shown_password_prompt(shop.clone(), 1, "save".into(), None, None);
+    h.app.resolve_shown_password_prompt(
+        shop.clone(),
+        1,
+        ardia_engine::PasswordPromptAction::Save,
+        None,
+        None,
+    );
     h.pump();
     assert_eq!(shown(), 1);
     assert!(h.engine.password_prompt(shop_et).unwrap().is_some());
-    h.app
-        .resolve_shown_password_prompt(shop.clone(), 2, "save".into(), None, None);
+    h.app.resolve_shown_password_prompt(
+        shop.clone(),
+        2,
+        ardia_engine::PasswordPromptAction::Save,
+        None,
+        None,
+    );
     h.pump();
     assert_eq!(shown(), 0);
 }
@@ -1546,6 +1580,7 @@ fn engine_opened_tabs_notifications_session_flush_and_imports() {
                 url: "https://child.example".into(),
                 profile,
                 foreground: false,
+                container: None,
             },
         )
         .unwrap();
@@ -1599,10 +1634,10 @@ fn engine_opened_tabs_notifications_session_flush_and_imports() {
         "<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<DL><p><DT><A HREF=\"https://imported.example/\">Imported</A></DL><p>",
     )
     .unwrap();
-    h.app.start_import(
-        format!("html:{}", file.display()),
-        ProfileId::default_profile(),
-    );
+    h.app.import_command(ardia_ui::host::ImportCommand::Start {
+        source: format!("html:{}", file.display()),
+        profile: ProfileId::default_profile(),
+    });
     let deadline = Instant::now() + Duration::from_secs(5);
     while !h.app.import_progress().is_some_and(|p| p.finished) && Instant::now() < deadline {
         h.pump();
@@ -1990,6 +2025,7 @@ fn private_windows_profiles_popups_and_isolation() {
                 url: "https://secret.example/".into(),
                 profile: private_profile,
                 foreground: true,
+                container: None,
             },
         )
         .unwrap();
@@ -2041,6 +2077,7 @@ fn private_windows_profiles_popups_and_isolation() {
                 url: "https://stray.example/".into(),
                 profile: private_profile,
                 foreground: false,
+                container: None,
             },
         )
         .unwrap();
@@ -2152,6 +2189,7 @@ fn private_windows_profiles_popups_and_isolation() {
                 url: "https://mixed.example/".into(),
                 profile: default_private,
                 foreground: false,
+                container: None,
             },
         )
         .unwrap();
@@ -2875,7 +2913,11 @@ fn popups_window_focus_and_extension_install_prompts() {
     );
     assert_eq!(view.permissions, vec!["Read and change all your data"]);
     assert!(theirs.is_none());
-    h.app.resolve_extension_install("install1".into(), true);
+    h.app
+        .extension_command(ardia_ui::host::ExtensionCommand::ResolveInstall {
+            request_id: "install1".into(),
+            accepted: true,
+        });
     assert!(h.app.extension_install(&window).is_none() && h.has_resolved_install("install1", true));
 
     h.app
@@ -2898,7 +2940,11 @@ fn popups_window_focus_and_extension_install_prompts() {
         ("install2", "Dropped Extension")
     );
     assert!(h.app.extension_install(&window).is_none());
-    h.app.resolve_extension_install("install2".into(), false);
+    h.app
+        .extension_command(ardia_ui::host::ExtensionCommand::ResolveInstall {
+            request_id: "install2".into(),
+            accepted: false,
+        });
     assert!(h.app.extension_install(&other).is_none());
 
     for (req, close_kind) in [
@@ -3038,11 +3084,8 @@ fn pinned_tab_closing_and_cold_top_app_window_survival() {
     let page = setup.open(&window, "https://page.example/");
     setup.pin(&app, TabPin::TILE);
     setup.close_tabs(vec![blank], false);
-    setup.patch_settings(
-        SettingsPatch::new()
-            .set("keepTopAppsRunning", true)
-            .set("warnBeforeClosingLastTab", true),
-    );
+    setup.close_tabs(vec![app.clone()], false);
+    setup.patch_settings(SettingsPatch::new().set("warnBeforeClosingLastTab", true));
     setup.activate(&page);
     let doc = setup
         .state()
@@ -3057,7 +3100,7 @@ fn pinned_tab_closing_and_cold_top_app_window_survival() {
         IdGen::with_launch("reloaded"),
     ));
     let h = Harness::build(reloaded, |_| {});
-    assert_eq!(h.state().tabs[&app].page.kind, PageKind::Idle);
+    assert!(h.state().tabs[&app].is_unloaded());
     let state = h.state();
     assert!(ardia_app::close_warnings::leaves_empty_window(
         &state, &page

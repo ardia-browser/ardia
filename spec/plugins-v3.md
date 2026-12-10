@@ -72,7 +72,9 @@ says it has no special access. Installing an official plugin turns it on.
   while a plugin runs, whatever its `plugin.json` now says.
 - The official Command Line plugin's switch is also the control switch: turning it on (or installing
   it) lets the `ardia` command and the programs you let in reach the control socket, and turning it
-  off or removing it shuts the socket. Settings › Advanced › Let programs control Ardia only shows
+  off or removing it shuts the socket. Its switch shows whether control is on, so control left on
+  while the plugin itself is off (turned off in the Plugin Inspector, or waiting on new access)
+  still has a switch that turns it off. Settings › Advanced › Let programs control Ardia only shows
   where Command Line isn't offered. Programs that aren't part of Ardia still ring the doorbell and
   are listed under Programs you let in.
 - A toggle saves first, then brings the runtime in line with the latest saved grants one plugin

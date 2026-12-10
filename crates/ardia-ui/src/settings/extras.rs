@@ -619,6 +619,7 @@ fn official_status_row(view: &SettingsWindowView, name: &str) -> Option<AnyEleme
         return None;
     }
     let mut status = row("plugin-official-status", &p).title(match action {
+        _ if pending => "Installing",
         Some("again") => "Needs attention",
         _ => "Update",
     });

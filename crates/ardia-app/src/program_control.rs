@@ -567,13 +567,20 @@ impl AppCoordinator {
         self.store().snapshot().settings.cli_control
     }
 
+    pub(crate) fn is_control_plugin(&self, name: &str) -> bool {
+        name == crate::plugins::v3::CONTROL_PLUGIN
+            && self
+                .plugins_v3()
+                .is_none_or(|manager| manager.owns_official(name))
+    }
+
     pub(crate) fn control_plugin_enabled(&self) -> bool {
         let v3 = self.plugins_v3();
         let route = crate::plugins::v3::settings_route::Route { v3: v3.as_ref() };
         v3.is_none()
             || route
                 .detail(crate::plugins::v3::CONTROL_PLUGIN)
-                .is_some_and(|detail| detail.enabled)
+                .is_some_and(|detail| detail.official && detail.enabled)
     }
 
     pub(crate) fn watch_control_writes(&self) {
@@ -1035,6 +1042,8 @@ mod tests {
         });
         pump(&app);
         assert!(!app.program_control_on());
+        assert!(app.is_control_plugin(crate::plugins::v3::CONTROL_PLUGIN));
+        assert!(!app.is_control_plugin("another"));
         let host: &dyn ardia_ui::UiHost = app.as_ref();
         host.turn_plugin_on("another".into());
         pump(&app);

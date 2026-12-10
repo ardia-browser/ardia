@@ -59,19 +59,10 @@ use std::{
 use strum::IntoEnumIterator as _;
 
 const MAC_PLATFORM_IVAR: &CStr = c"platform";
-static mut APP_CLASS: *const AnyClass = ptr::null();
 static mut APP_DELEGATE_CLASS: *const AnyClass = ptr::null();
 
 #[ctor(unsafe)]
 unsafe fn build_classes() {
-    unsafe {
-        APP_CLASS = {
-            let mut decl = ClassBuilder::new(c"GPUIApplication", class!(NSApplication))
-                .expect("failed to register GPUIApplication");
-            decl.add_ivar::<*mut c_void>(MAC_PLATFORM_IVAR);
-            decl.register()
-        }
-    };
     unsafe {
         APP_DELEGATE_CLASS = {
             let mut decl = ClassBuilder::new(c"GPUIApplicationDelegate", class!(NSResponder))
@@ -288,7 +279,7 @@ impl MacPlatform {
             return Retained::as_ptr(delegate).cast_mut();
         }
         unsafe {
-            let app: *mut AnyObject = msg_send![APP_CLASS, sharedApplication];
+            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
             msg_send![app, delegate]
         }
     }
@@ -362,7 +353,7 @@ impl MacPlatform {
                 application_menu.addItem(&menu_item);
 
                 if menu_config.is_windows_menu || menu_config.name == "Window" {
-                    let app: *mut AnyObject = msg_send![APP_CLASS, sharedApplication];
+                    let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
                     let _: () = msg_send![app, setWindowsMenu: &*menu];
                 }
             }
@@ -530,7 +521,8 @@ impl MacPlatform {
 
                     match menu_type {
                         SystemMenuType::Services => {
-                            let app: *mut AnyObject = msg_send![APP_CLASS, sharedApplication];
+                            let app: *mut AnyObject =
+                                msg_send![class!(NSApplication), sharedApplication];
                             let _: () = msg_send![app, setServicesMenu: &*item];
                         }
                     }
@@ -566,15 +558,7 @@ impl MacPlatform {
             return;
         }
 
-        // The shared application must be created through `APP_CLASS`, or `run`
-        // finds a plain `NSApplication` without the `platform` ivar; only the
-        // delegate lookup goes through the typed binding.
-        // SAFETY: APP_CLASS is registered during startup and `sharedApplication`
-        // returns a live NSApplication instance.
-        let delegate = unsafe {
-            let app: *mut AnyObject = msg_send![APP_CLASS, sharedApplication];
-            (*(app as *const NSApplication)).delegate()
-        };
+        let delegate = NSApplication::sharedApplication(self.1).delegate();
         if let Some(delegate) = delegate {
             register_system_power_observers(delegate.as_ref());
             self.0.lock().system_power_observers_registered = true;
@@ -641,7 +625,7 @@ impl Platform for MacPlatform {
         }
 
         unsafe {
-            let app: *mut AnyObject = msg_send![APP_CLASS, sharedApplication];
+            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
             // An accessory app must not register in the Dock during launch, so its
             // policy has to precede the run loop. `Regular` is applied in
             // `did_finish_launching` instead: setting it this early leaves the menu
@@ -657,22 +641,14 @@ impl Platform for MacPlatform {
             let app_delegate: *mut AnyObject = msg_send![APP_DELEGATE_CLASS, new];
             let _: () = msg_send![app, setDelegate: app_delegate];
 
-            let self_ptr = self as *const Self as *mut c_void;
-            mac_platform_ivar(&*app)
-                .load_ptr::<*mut c_void>(&*app)
-                .write(self_ptr);
             mac_platform_ivar(&*app_delegate)
                 .load_ptr::<*mut c_void>(&*app_delegate)
-                .write(self_ptr);
+                .write(self as *const Self as *mut c_void);
 
             autoreleasepool(|_| {
                 let _: () = msg_send![app, run];
             });
 
-            mac_platform_ivar(&*app)
-                .load_ptr::<*mut c_void>(&*app)
-                .write(ptr::null_mut());
-            let app_delegate: *mut AnyObject = msg_send![app, delegate];
             mac_platform_ivar(&*app_delegate)
                 .load_ptr::<*mut c_void>(&*app_delegate)
                 .write(ptr::null_mut());
@@ -751,7 +727,7 @@ impl Platform for MacPlatform {
         drop(state);
         if should_apply {
             unsafe {
-                let app: *mut AnyObject = msg_send![APP_CLASS, sharedApplication];
+                let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
                 let _: Bool = msg_send![app, setActivationPolicy: native_activation_policy(policy)];
             }
         }
@@ -875,7 +851,7 @@ impl Platform for MacPlatform {
 
     fn set_window_appearance(&self, appearance: Option<WindowAppearance>) {
         unsafe {
-            let app: *mut AnyObject = msg_send![APP_CLASS, sharedApplication];
+            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
             // `None` clears the override by setting a nil appearance, so the app
             // falls back to tracking the system-wide light/dark setting.
             let ns_appearance = appearance.and_then(|appearance| {
@@ -1266,7 +1242,7 @@ impl Platform for MacPlatform {
     fn set_menus(&self, menus: Vec<Menu>, keymap: &Keymap) {
         let delegate = self.app_delegate();
         unsafe {
-            let app: *mut AnyObject = msg_send![APP_CLASS, sharedApplication];
+            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
             let mut state = self.0.lock();
             let actions = &mut state.menu_actions;
             let menu = self.create_menu_bar(&menus, delegate, actions, keymap);
@@ -1451,7 +1427,7 @@ extern "C-unwind" fn will_finish_launching(_this: &AnyObject, _: Sel, _: *mut An
 
 extern "C-unwind" fn did_finish_launching(this: &AnyObject, _: Sel, _: *mut AnyObject) {
     unsafe {
-        let app: *mut AnyObject = msg_send![APP_CLASS, sharedApplication];
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
         let (policy, applies_policy) = {
             let state = get_mac_platform(this).0.lock();
             (

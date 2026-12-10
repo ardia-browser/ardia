@@ -301,4 +301,48 @@ mod tests {
         );
         assert!(off_again.settings.plugin_site_switches.is_empty());
     }
+
+    #[test]
+    fn one_bar_shows_per_page_and_the_lowest_plugin_id_wins() {
+        let bar = |plugin: &str, action: BarAction, private_windows: bool| PluginSiteControls {
+            plugin: plugin.into(),
+            switches: vec![SiteSwitch {
+                key: "on".into(),
+                title: plugin.into(),
+                icon: "hammer".into(),
+            }],
+            page_bar: Some(PageBar {
+                switch: "on".into(),
+                buttons: vec![BarButton::Action(action)],
+            }),
+            private_windows,
+        };
+        let book = SiteControlsBook::default();
+        for controls in [
+            bar("z-tools", BarAction::Network, true),
+            bar("a-tools", BarAction::Console, false),
+        ] {
+            book.register(controls);
+        }
+        let plugins = book.all();
+        let url = "http://localhost:3000/";
+        let mut state = BrowserState::default();
+        for plugin in ["z-tools", "a-tools"] {
+            state = after(&state, &set_switch(&state, plugin, "on", url, true));
+        }
+        assert_eq!(
+            page_bar(&plugins, &state, url, false),
+            Some(vec![BarButton::Action(BarAction::Console)])
+        );
+        assert_eq!(
+            page_bar(&plugins, &state, url, true),
+            Some(vec![BarButton::Action(BarAction::Network)])
+        );
+        state = after(&state, &set_switch(&state, "a-tools", "on", url, false));
+        assert_eq!(
+            page_bar(&plugins, &state, url, false),
+            Some(vec![BarButton::Action(BarAction::Network)])
+        );
+        assert_eq!(switch_rows(&plugins, &state, url).len(), 2);
+    }
 }

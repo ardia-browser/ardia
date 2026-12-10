@@ -144,7 +144,10 @@ where a switch is on. They need no capability and no `main`:
   The bar knows the panel only from its own clicks: after DevTools opens another way (⌥⌘J, the
   page menu's Inspect, the control socket) or the user picks a panel inside DevTools, a button can
   take an extra click or close DevTools instead of switching. On Linux and Windows `network` opens
-  the last panel.
+  the last panel. In a WebKit tab `network` toggles Web Inspector and `inspect` only turns the
+  picker on.
+- A page shows one bar. When several plugins' switches are on for a host, the plugin whose id
+  sorts first shows its bar; every switch still lists in Site Controls.
 - Site Controls never lists the switches in a private window, so a private visit never saves its
   host. The bar shows in a private window only when the plugin has the Private Windows grant and
   the site's switch was turned on in a normal window. Both go away while the plugin is off.

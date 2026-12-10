@@ -2313,6 +2313,8 @@ mod tests {
                 ..crate::coordinator::CoordinatorConfig::default()
             },
         );
+        let held = Instant::now();
+        app.set_clock(move || held);
         app.set_waker(|| {});
         app.start();
         for _ in 0..12 {
@@ -2619,6 +2621,8 @@ mod tests {
                 ..crate::coordinator::CoordinatorConfig::default()
             },
         );
+        let held = Instant::now();
+        app.set_clock(move || held);
         app.set_waker(|| {});
         app.start();
         for _ in 0..12 {
@@ -2719,6 +2723,8 @@ mod tests {
                 ..crate::coordinator::CoordinatorConfig::default()
             },
         );
+        let held = Instant::now();
+        app.set_clock(move || held);
         app.set_waker(|| {});
         app.start();
         for _ in 0..12 {

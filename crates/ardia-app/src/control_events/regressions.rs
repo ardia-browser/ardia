@@ -435,8 +435,13 @@ fn a_decide_request_that_cannot_be_sent_settles_at_once() {
     crate::control_decide::serve_hooks(f.connection, Some(&raws), &f.app.loaded_hooks())
         .expect("served");
     assert!(
-        crate::control_decide::request(&hook, "tab.opening", json!({"url": "https://ask.test/"}))
-            .is_none(),
+        crate::control_decide::request(
+            &f.app.clock(),
+            &hook,
+            "tab.opening",
+            json!({"url": "https://ask.test/"})
+        )
+        .is_none(),
         "nobody can hear it, so Ardia uses its default now"
     );
     crate::control_decide::drop_responder(f.connection);

@@ -10,6 +10,7 @@ use ardia_state::{BrowserState, ProfileId, TabId, WindowId};
 use futures::channel::oneshot;
 use serde_json::{Map, Value, json};
 
+use crate::clock::Clock;
 use crate::control_methods::{eligible_kind, eligible_tab};
 use crate::control_scope::{ControlScope, PerScope};
 use crate::coordinator::AppCoordinator;
@@ -356,6 +357,7 @@ struct Pending {
     hook: String,
     revision: String,
     deadline: std::time::Instant,
+    clock: Clock,
     reply: Option<oneshot::Sender<Option<Value>>>,
 }
 
@@ -512,8 +514,9 @@ pub struct Asked {
     pub answer: oneshot::Receiver<Option<Value>>,
 }
 
-pub fn request(hook: &HookSpec, event: &str, data: Value) -> Option<Asked> {
+pub fn request(clock: &Clock, hook: &HookSpec, event: &str, data: Value) -> Option<Asked> {
     let deadline = deadline_of(event);
+    let due = clock.now() + deadline;
     let prepared = with_desk(|desk| {
         let (connection, generation) = desk
             .responders
@@ -559,7 +562,8 @@ pub fn request(hook: &HookSpec, event: &str, data: Value) -> Option<Asked> {
                 generation,
                 hook: hook.name.clone(),
                 revision: hook.revision.clone(),
-                deadline: std::time::Instant::now() + deadline,
+                deadline: due,
+                clock: clock.clone(),
                 reply: Some(sender),
             },
         );
@@ -572,6 +576,7 @@ pub fn request(hook: &HookSpec, event: &str, data: Value) -> Option<Asked> {
         return None;
     }
     let timer = id.clone();
+    let clock = clock.clone();
     let scope = ControlScope::current();
     let carried = crate::counted::carried();
     let spawned = std::thread::Builder::new()
@@ -579,8 +584,14 @@ pub fn request(hook: &HookSpec, event: &str, data: Value) -> Option<Asked> {
         .spawn(move || {
             let _counting = carried.enter();
             let _scope = scope.enter();
-            std::thread::sleep(deadline);
-            finish(&timer, None, true);
+            while with_desk(|desk| desk.pending.contains_key(&timer)) {
+                let left = due.saturating_duration_since(clock.now());
+                if left.is_zero() {
+                    finish(&timer, None, true);
+                    break;
+                }
+                std::thread::sleep(left);
+            }
         });
     if spawned.is_err() {
         finish(&id, None, true);
@@ -610,8 +621,8 @@ pub fn answer(connection: u64, params: &Value) -> Result<Value, ControlError> {
         Some(_) => return Err(bad("answer: decide must be a string.")),
     };
     let taken = with_desk(|desk| {
-        let now = std::time::Instant::now();
         let entry = desk.pending.get(&id)?;
+        let now = entry.clock.now();
         let own = entry.connection == connection;
         let current = own
             && now < entry.deadline
@@ -1066,7 +1077,12 @@ impl AppCoordinator {
             }
             Some(Found::Program(hook)) => hook,
         };
-        let Some(asked) = request(&hook, "tab.opening", program_data(&hook, data)) else {
+        let Some(asked) = request(
+            &self.clock(),
+            &hook,
+            "tab.opening",
+            program_data(&hook, data),
+        ) else {
             return then(self, None);
         };
         if let Some(key) = &key {
@@ -1114,7 +1130,7 @@ impl AppCoordinator {
             Some(Found::Program(hook)) => hook,
         };
         let data = program_data(&hook, shown);
-        let Some(asked) = request(&hook, "link.opening", data) else {
+        let Some(asked) = request(&self.clock(), &hook, "link.opening", data) else {
             return then(self, None);
         };
         let me = self.weak();
@@ -1169,7 +1185,7 @@ impl AppCoordinator {
             None | Some(Found::Verdict(_)) => return then(self, PermissionVerdict::Ask),
             Some(Found::Program(hook)) => hook,
         };
-        let Some(asked) = request(&hook, "permission.requested", data) else {
+        let Some(asked) = request(&self.clock(), &hook, "permission.requested", data) else {
             return then(self, PermissionVerdict::Ask);
         };
         PERMISSIONS.with(|held| held.insert(request_id.to_owned(), asked.id.clone()));
@@ -1287,7 +1303,7 @@ impl AppCoordinator {
                 "text": utf16_prefix(text, HOOK_QUERY_TEXT_LIMIT),
                 "keyword": keyword,
             });
-            request(&hook, "omnibox.query", data)
+            request(&self.clock(), &hook, "omnibox.query", data)
         });
         let Some(asked) = asked else {
             let _ = reply.send(Vec::new());
@@ -1349,7 +1365,7 @@ impl AppCoordinator {
             Some(Found::Program(hook)) => hook,
         };
         let data = program_data(&hook, download_data(&ask));
-        let Some(asked) = request(&hook, "download.deciding", data) else {
+        let Some(asked) = request(&self.clock(), &hook, "download.deciding", data) else {
             return then(self, None);
         };
         let me = self.weak();
@@ -1684,6 +1700,7 @@ mod tests {
                     hook: "Mine".into(),
                     revision: "r1".into(),
                     deadline: std::time::Instant::now() + std::time::Duration::from_secs(60),
+                    clock: Clock::default(),
                     reply: Some(sender),
                 },
             );
@@ -1721,6 +1738,7 @@ mod tests {
                     hook: "Late".into(),
                     revision: "r1".into(),
                     deadline: std::time::Instant::now() + std::time::Duration::from_millis(150),
+                    clock: Clock::default(),
                     reply: Some(sender),
                 },
             );
@@ -1975,8 +1993,13 @@ mod tests {
             "hooks must be a list of at most 100 hooks from hooks.json"
         );
         assert_eq!(serving_connection(&loaded[0]), Some(9001));
-        let asked =
-            request(&loaded[0], "tab.opening", json!({"url": "https://a.test/"})).expect("asked");
+        let asked = request(
+            &Clock::default(),
+            &loaded[0],
+            "tab.opening",
+            json!({"url": "https://a.test/"}),
+        )
+        .expect("asked");
         let wrong =
             answer(9002, &json!({"decide": asked.id, "answer": {}})).expect_err("not theirs");
         assert!(
@@ -1995,7 +2018,7 @@ mod tests {
         assert_eq!(got, Some(json!({"cancel": true})));
         let late = answer(9001, &json!({"decide": asked.id, "answer": {}})).expect_err("late");
         assert_eq!(late.code, "bad_request");
-        let bad = request(&loaded[0], "tab.opening", json!({})).expect("asked");
+        let bad = request(&Clock::default(), &loaded[0], "tab.opening", json!({})).expect("asked");
         assert_eq!(
             answer(9001, &json!({"decide": bad.id, "answer": 3}))
                 .expect_err("bad")
@@ -2010,13 +2033,14 @@ mod tests {
             answer(9001, &json!({})).expect_err("no id").message,
             "answer: Decide is required."
         );
-        let dropped = request(&loaded[0], "tab.opening", json!({})).expect("asked");
+        let dropped =
+            request(&Clock::default(), &loaded[0], "tab.opening", json!({})).expect("asked");
         drop_responder(9001);
         assert_eq!(
             futures::executor::block_on(dropped.answer).expect("settled"),
             None
         );
-        assert!(request(&loaded[0], "tab.opening", json!({})).is_none());
+        assert!(request(&Clock::default(), &loaded[0], "tab.opening", json!({})).is_none());
         for connection in [9002, 9003] {
             drop_responder(connection);
         }
@@ -2031,7 +2055,8 @@ mod tests {
             hooks(json!({"hooks": [{"name": "Late", "on": "tab.opening", "run": ["/bin/cat"]}]}));
         let raws = json!([{"name": "Late", "on": "tab.opening", "run": ["/bin/cat"]}]);
         serve_hooks(9301, Some(&raws), &loaded).expect("served");
-        let asked = request(&loaded[0], "tab.opening", json!({})).expect("asked");
+        let asked =
+            request(&Clock::default(), &loaded[0], "tab.opening", json!({})).expect("asked");
         with_desk(|desk| {
             if let Some(pending) = desk.pending.get_mut(&asked.id) {
                 pending.deadline = std::time::Instant::now();
@@ -2058,7 +2083,8 @@ mod tests {
         let _serial = serial();
         listening(9101);
         serve_hooks(9101, Some(&raws), &loaded).expect("served");
-        let asked = request(&loaded[0], "tab.opening", json!({})).expect("asked");
+        let asked =
+            request(&Clock::default(), &loaded[0], "tab.opening", json!({})).expect("asked");
         assert_eq!(
             futures::executor::block_on(asked.answer).expect("settled"),
             None
@@ -2092,8 +2118,13 @@ mod tests {
         let raws = json!([{"name": "Hostile", "on": "tab.opening", "run": ["/bin/cat"]}]);
         serve_hooks(9201, Some(&raws), &loaded).expect("served");
         for raw in crate::control_ops::tests::shared_hostile_raw() {
-            let asked = request(&loaded[0], "tab.opening", json!({"url": "https://a.test/"}))
-                .expect("asked");
+            let asked = request(
+                &Clock::default(),
+                &loaded[0],
+                "tab.opening",
+                json!({"url": "https://a.test/"}),
+            )
+            .expect("asked");
             let line = format!(
                 r#"{{"id":1,"method":"answer","params":{{"decide":"{}","answer":{raw}}}}}"#,
                 asked.id

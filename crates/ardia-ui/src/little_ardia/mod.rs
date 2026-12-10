@@ -155,6 +155,9 @@ impl LittleArdiaWindowView {
                     .note_system_dark(crate::look::system_dark(window.appearance()));
                 this.sync(Topics::ALL, window, cx);
             }),
+            cx.observe_button_layout_changed(window, |this, _, cx| {
+                crate::scale::sync(&this.state, cx);
+            }),
             cx.observe_window_activation(window, |this, window, cx| {
                 this.sync(Topics::ALL, window, cx)
             }),

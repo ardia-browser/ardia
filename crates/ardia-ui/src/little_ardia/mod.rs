@@ -300,6 +300,7 @@ impl LittleArdiaWindowView {
             self.last_bar = None;
             if self.panel.is_open() {
                 self.panel.close();
+                self.hint_copy_url_after_bar();
                 self.refocus_page(window, cx);
             }
         }
@@ -386,8 +387,25 @@ impl LittleArdiaWindowView {
             window: self.window_id.clone(),
             state: CommandBarState::default(),
         });
+        self.hint_copy_url_after_bar();
         self.refocus_page(window, cx);
         self.sync(Topics::ALL, window, cx);
+    }
+
+    fn hint_copy_url_after_bar(&mut self) {
+        if !self.panel.take_page_url_copied() {
+            return;
+        }
+        let state = self.host.store().snapshot();
+        if let Some(hint) =
+            crate::popovers::toast::copy_url_hint(&state, ardia_state::store::now_ms())
+        {
+            ardia_telemetry::counts::count("copy_url_shortcut_hints");
+            self.host.dispatch(Action::PushToast {
+                window: self.window_id.clone(),
+                toast: hint,
+            });
+        }
     }
 
     fn return_focus_to_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -681,13 +699,8 @@ impl LittleArdiaWindowView {
                 if self
                     .panel
                     .copies_page_url(page.map(|tab| tab.url.as_str()), cx)
-                    && let Some(hint) = crate::popovers::toast::copy_url_hint(&state, now)
                 {
-                    ardia_telemetry::counts::count("copy_url_shortcut_hints");
-                    self.host.dispatch(Action::PushToast {
-                        window: self.window_id.clone(),
-                        toast: hint,
-                    });
+                    self.panel.note_page_url_copied();
                 }
                 Outcome::Stay
             }
@@ -1465,7 +1478,10 @@ impl LittleArdiaWindowView {
         });
         let toast_layer = crate::popovers::toast::toasts(
             &chrome,
-            crate::window::layout::Rect::new(card.x, card.y, card.w, card.h),
+            find::toast_room(
+                active.as_deref(),
+                crate::window::layout::Rect::new(card.x, card.y, card.w, card.h),
+            ),
             &self.toast_stack,
         );
         let history_menu = self.history_menu.render_history_under(
@@ -1580,14 +1596,14 @@ impl LittleArdiaWindowView {
                     .with_priority(1),
                 )
             })
+            .when_some(toast_layer, |this, toasts| {
+                this.child(deferred(toasts).with_priority(2))
+            })
             .when_some(history_menu, |this, menu| {
                 this.child(deferred(menu).with_priority(2))
             })
             .when_some(panel_layer, |this, layer| {
                 this.child(deferred(layer).with_priority(2))
-            })
-            .when_some(toast_layer, |this, toasts| {
-                this.child(deferred(toasts).with_priority(2))
             })
             .into_any_element()
     }

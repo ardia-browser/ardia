@@ -140,6 +140,18 @@ fn copying_the_address_in_little_ardia_teaches_the_copy_url_shortcut(cx: &mut Te
             .as_deref(),
         Some("https://news.example/story")
     );
+    let shown = |host: &MockUiHost| {
+        host.store()
+            .snapshot()
+            .window(window.as_str())
+            .expect("window")
+            .chrome
+            .toasts
+            .len()
+    };
+    assert_eq!(shown(&host), 0, "the hint waits until the bar closes");
+    cx.simulate_keystrokes(handle.into(), "escape");
+    cx.run_until_parked();
     let state = host.store().snapshot();
     let toasts = &state.window(window.as_str()).expect("window").chrome.toasts;
     assert_eq!(toasts.len(), 1);
@@ -279,6 +291,30 @@ fn copy_link_button_in_little_ardia_copies_the_clean_link_and_toasts(cx: &mut Te
         .collect();
     assert_eq!(toasts, ["Copied a clean link without trackers"]);
     assert_eq!(taken(&sharing)("little_ardia_url_copies"), 1);
+}
+
+#[gpui::test]
+fn a_little_ardia_toast_sits_below_an_open_find_bar(cx: &mut TestAppContext) {
+    let host = MockUiHost::fresh();
+    let (handle, _) = little_ardia(cx, &host, false);
+    cx.simulate_keystrokes(handle.into(), &crate::tests::support::chord("cmd-f"));
+    cx.run_until_parked();
+    cx.simulate_keystrokes(handle.into(), &crate::tests::support::chord("shift-cmd-c"));
+    cx.run_until_parked();
+    let mut visual = gpui::VisualTestContext::from_window(handle.into(), cx);
+    visual
+        .executor()
+        .advance_clock(crate::content::find_bar::FIND_APPEAR * 2);
+    visual.update(|window, _| window.refresh());
+    visual.run_until_parked();
+    let find = visual.debug_bounds("find-bar").expect("the find bar");
+    let toasts = visual.debug_bounds("toasts").expect("the toast");
+    assert!(
+        toasts.top() >= find.bottom(),
+        "the toast starts below the find bar ({:?}), got top={:?}",
+        find.bottom(),
+        toasts.top()
+    );
 }
 
 #[gpui::test]

@@ -235,7 +235,7 @@ const fn root_profile(mut definition: BrowserDefinition) -> BrowserDefinition {
     definition
 }
 
-pub const BROWSERS: [BrowserDefinition; 27] = [
+pub const BROWSERS: [BrowserDefinition; 28] = [
     linux(
         chromium(
             "chrome",
@@ -389,6 +389,13 @@ pub const BROWSERS: [BrowserDefinition; 27] = [
         &["net.imput.helium"],
         "net.imput.helium",
         ("Helium Storage Key", "Helium"),
+    ),
+    chromium(
+        "aside",
+        "Aside",
+        &["at.studio.AsideBrowser"],
+        "Aside",
+        ("Aside Safe Storage", "Aside"),
     ),
     root_profile(chromium(
         "opera",
@@ -1557,6 +1564,7 @@ mod tests {
             "brave",
             "braveBeta",
             "helium",
+            "aside",
             "opera",
         ] {
             assert!(ids.contains(&id), "{id} in {ids:?}");
@@ -1709,6 +1717,10 @@ mod tests {
             items("helium"),
             vec![("Helium Storage Key".to_owned(), "Helium".to_owned())]
         );
+        assert_eq!(
+            items("aside"),
+            vec![("Aside Safe Storage".to_owned(), "Aside".to_owned())]
+        );
         assert_eq!(items("arc").len(), 1);
         assert!(items("firefox").is_empty());
     }
@@ -1776,6 +1788,7 @@ mod tests {
             "/Applications/Microsoft Edge.app",
             "/Applications/Microsoft Edge Beta.app",
             "/Applications/Helium.app",
+            "/Applications/Aside.app",
         ];
         let mut ids = Vec::new();
         for app in apps {
@@ -1803,7 +1816,8 @@ mod tests {
                 "braveNightly",
                 "edge",
                 "edgeBeta",
-                "helium"
+                "helium",
+                "aside"
             ]
         );
         let names: Vec<String> = source_tiles_on(true, |_| false, &[])
@@ -1811,7 +1825,11 @@ mod tests {
             .map(|t| t.name)
             .collect();
         assert!(names.contains(&"Brave or Edge".to_owned()));
-        assert!(!names.iter().any(|n| n == "Helium" || n == "Chromium"));
+        assert!(
+            !names
+                .iter()
+                .any(|n| n == "Helium" || n == "Aside" || n == "Chromium")
+        );
     }
 
     fn mac_support(path: &str) -> PathBuf {

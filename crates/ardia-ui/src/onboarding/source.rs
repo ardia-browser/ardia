@@ -154,6 +154,7 @@ const GROUPS: &[&[Candidate]] = &[
         "Helium",
         "/Applications/Helium.app",
     )],
+    &[found_only(Source::Aside, "Aside", "/Applications/Aside.app")],
     &[listed(Source::Chromium, "Chromium")],
     &[listed(Source::Vivaldi, "Vivaldi")],
     &[listed(Source::Opera, "Opera")],
@@ -290,6 +291,7 @@ bundled! {
     Brave => "brave.png",
     Edge => "edge.png",
     Helium => "helium.png",
+    Aside => "aside.png",
 }
 
 fn bundled_image(source: Source) -> Option<Arc<Image>> {
@@ -1159,6 +1161,7 @@ mod tests {
             |path| {
                 path == "/Applications/Microsoft Edge Beta.app"
                     || path == "/Applications/Helium.app"
+                    || path == "/Applications/Aside.app"
             },
             &[],
         );
@@ -1171,6 +1174,7 @@ mod tests {
             ("Edge Beta", Some("edgeBeta"), true)
         );
         assert!(found.iter().any(|t| t.source == Source::Helium && t.found));
+        assert!(found.iter().any(|t| t.source == Source::Aside && t.found));
         assert!(!found.iter().any(|t| t.source == Source::Brave));
     }
 

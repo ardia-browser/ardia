@@ -218,6 +218,7 @@ pub enum Source {
     Brave,
     Edge,
     Helium,
+    Aside,
     Chromium,
     Vivaldi,
     Opera,
@@ -225,7 +226,7 @@ pub enum Source {
 }
 
 impl Source {
-    pub const ALL: [Source; 13] = [
+    pub const ALL: [Source; 14] = [
         Source::Arc,
         Source::Dia,
         Source::Chrome,
@@ -235,6 +236,7 @@ impl Source {
         Source::Brave,
         Source::Edge,
         Source::Helium,
+        Source::Aside,
         Source::Chromium,
         Source::Vivaldi,
         Source::Opera,
@@ -252,6 +254,7 @@ impl Source {
             Source::Brave => "brave",
             Source::Edge => "edge",
             Source::Helium => "helium",
+            Source::Aside => "aside",
             Source::Chromium => "chromium",
             Source::Vivaldi => "vivaldi",
             Source::Opera => "opera",
@@ -270,6 +273,7 @@ impl Source {
             Source::Brave => "Brave",
             Source::Edge => "Edge",
             Source::Helium => "Helium",
+            Source::Aside => "Aside",
             Source::Chromium => "Chromium",
             Source::Vivaldi => "Vivaldi",
             Source::Opera => "Opera",
@@ -373,6 +377,7 @@ impl Source {
             | Source::Brave
             | Source::Edge
             | Source::Helium
+            | Source::Aside
             | Source::Chromium
             | Source::Vivaldi
             | Source::Opera => classic_tabs(),

@@ -227,9 +227,9 @@ export const PageCover = memo(function PageCover({ tab }: { tab: BrowserTab }) {
   );
 });
 
-type DestinationFaceProps = { tab: BrowserTab; cover: string | undefined; cardWidth: number | null; statusHeight: number; statusOver: boolean };
+type DestinationFaceProps = { tab: BrowserTab; cover: string | undefined; cardWidth: number | null; statusHeight: number; statusOver: boolean; softEdges?: boolean };
 
-export const DestinationFace = memo(function DestinationFace({ tab, cover, cardWidth, statusHeight, statusOver }: DestinationFaceProps) {
+export const DestinationFace = memo(function DestinationFace({ tab, cover, cardWidth, statusHeight, statusOver, softEdges = false }: DestinationFaceProps) {
   const theme = usePageTheme();
   const deckTheme = useTheme();
   const tone = usePageTone(tab.id);
@@ -288,7 +288,7 @@ export const DestinationFace = memo(function DestinationFace({ tab, cover, cardW
       ) : fallbackUri ? (
         <Image testID="destinationPicture" source={{ uri: fallbackUri }} resizeMethod="scale" resizeMode="cover" fadeDuration={0} onLoad={() => pictureDecoded(fallbackUri)} style={[StyleSheet.absoluteFill, { opacity: pictured ? 1 : 0 }]} />
       ) : null}
-      {statusOver ? <View style={[styles.statusOver, { height: statusHeight, backgroundColor: titleFill ?? top ?? theme.pageSurface }]} /> : null}
+      {statusOver && (!softEdges || !pictured) ? <View testID="destinationStatusStrip" style={[styles.statusOver, { height: statusHeight, backgroundColor: titleFill ?? top ?? theme.pageSurface }]} /> : null}
       <UiFrameMark testID="destinationFaceMark" style={[uiFrameMarkStyle, faceMark]} markWhenShown={`dest-face:${id}`} />
       <UiFrameMark testID="destinationBarMark" style={[uiFrameMarkStyle, barMark]} markWhenShown={`dest-bar:${id}`} />
     </Animated.View>

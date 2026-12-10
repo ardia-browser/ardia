@@ -40,15 +40,19 @@ const NativePageView = requireNativeViewManager<NativeProps>("ArdiaPhonePageView
 
 export const closePage = (pageId: string) => pages.close(pageId);
 
-const pageModule = requireOptionalNativeModule<{ obscuresInsets?: boolean; reportsDrawn?: boolean; reportsHosted?: boolean }>("ArdiaPhonePageView");
+const pageModule = requireOptionalNativeModule<{ obscuresInsets?: boolean; softScrollEdges?: boolean; reportsDrawn?: boolean; reportsHosted?: boolean }>("ArdiaPhonePageView");
 
 const obscuresInsets = pageModule?.obscuresInsets === true;
+
+const softScrollEdges = pageModule?.softScrollEdges === true;
 
 const reportsDrawn = pageModule?.reportsDrawn === true;
 
 const reportsHosted = pageModule?.reportsHosted === true;
 
 export const pageObscuresInsets = () => obscuresInsets;
+
+export const pageSoftScrollEdges = () => softScrollEdges;
 
 export const pageReportsDrawn = () => reportsDrawn;
 

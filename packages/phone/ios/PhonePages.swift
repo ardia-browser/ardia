@@ -78,6 +78,7 @@ final class PhonePages {
     engine.onPageProcess = { [weak self] tabID, outcome, _ in
       guard let self, let pageID = self.pageIDs[tabID] else { return }
       self.media?.pageEnded(pageID)
+      self.watchers[pageID]?.processOutcome(outcome)
       self.send(pageID, "page.processEnded", ["outcome": outcome.rawValue])
     }
     engine.onPopup = { [weak self] opener, popup in self?.popupOpened(from: opener, popup: popup) }

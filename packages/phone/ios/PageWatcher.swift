@@ -19,7 +19,7 @@ final class PageWatcher {
   private var observedWebView: ObjectIdentifier?
   private var fullscreen: NSKeyValueObservation?
   private var visualWatch: [NSKeyValueObservation] = []
-  private var isFullscreen = false
+  private var fullscreenState = PageFullscreenState()
 
   init(page: WebTab, pages: PhonePages, send: @escaping (String, [String: Any?]) -> Void, visualChange: @escaping (PageVisuals.Change) -> Void) {
     self.page = page
@@ -33,6 +33,17 @@ final class PageWatcher {
     generation += 1
     fullscreen = nil
     visualWatch = []
+    clearFullscreen()
+  }
+
+  func clearFullscreen() {
+    guard fullscreenState.clear() else { return }
+    send("page.fullscreen", ["isFullscreen": false])
+  }
+
+  func processOutcome(_ outcome: PageProcessOutcome) {
+    guard fullscreenState.handleProcessOutcome(outcome) else { return }
+    send("page.fullscreen", ["isFullscreen": false])
   }
 
   func resend() {
@@ -61,13 +72,14 @@ final class PageWatcher {
       if let webView {
         pages.applyUserAgent(page)
         webView.isInspectable = pages.engine.isInspectable
-        fullscreen = webView.observe(\.fullscreenState, options: [.new]) { [weak self] view, _ in
+        fullscreen = webView.observe(\.fullscreenState, options: [.initial, .new]) { [weak self] view, _ in
           MainActor.assumeIsolated { self?.fullscreenChanged(view.fullscreenState) }
         }
         watchVisuals(webView)
       } else {
         fullscreen = nil
         visualWatch = []
+        clearFullscreen()
       }
     }
     let state = pages.state(page)
@@ -103,8 +115,8 @@ final class PageWatcher {
 
   private func fullscreenChanged(_ state: WKWebView.FullscreenState) {
     let now = state == .enteringFullscreen || state == .inFullscreen
-    guard now != isFullscreen else { return }
-    isFullscreen = now
-    send("page.fullscreen", ["isFullscreen": now])
+    guard let transition = fullscreenState.update(active: now, isPrivate: page.isPrivate) else { return }
+    if transition.countsEntry { PendingCounts.add(PendingCounts.pageElementFullscreenEntered) }
+    send("page.fullscreen", ["isFullscreen": transition.isFullscreen])
   }
 }

@@ -308,6 +308,36 @@ test("a batched dial and slider save preserves both edits and the dial cancel ta
   assert.equal(dial.angleOnUI(), "180deg");
 });
 
+test("saving intensity during a dial drag keeps the angle live until the dial settles", () => {
+  const bottom = { x: 50, y: 100 };
+  for (const settle of [false, true]) {
+    const { dial, render, saved, saveIntensity } = mountThemeEditor(90);
+    dial.callbacks.get("begin")!(bottom);
+    dial.flushReports();
+    render();
+
+    saveIntensity(0.35);
+    render();
+
+    assert.equal(saved().angle, 90);
+    assert.equal(saved().intensity, 0.35);
+    assert.equal(dial.spokenAngle(), "180°");
+    assert.equal(dial.angleOnUI(), "180deg");
+
+    dial.callbacks.get("end")!(bottom, settle);
+    dial.callbacks.get("finalize")!(bottom, settle);
+    const expected = settle ? 180 : 90;
+    assert.equal(dial.angleOnUI(), `${expected}deg`);
+    dial.flushReports();
+    render();
+
+    assert.equal(saved().angle, expected);
+    assert.equal(saved().intensity, 0.35);
+    assert.equal(dial.spokenAngle(), `${expected}°`);
+    assert.equal(dial.angleOnUI(), `${expected}deg`);
+  }
+});
+
 test("a delayed drag cannot overwrite a newer accessibility save", () => {
   const { dial, drag, render, saved } = mountThemeEditor(225);
   drag({ x: 50, y: 100 }, true);

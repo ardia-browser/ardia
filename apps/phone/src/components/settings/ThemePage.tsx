@@ -22,9 +22,10 @@ const STOP_MATCHING = "Stop matching to edit";
 function useLiveTheme(stored: ProfileTheme, target: ColorChoice | null) {
   const opened = useContext(SettingsPageOpenedContext) && target !== null;
   const [local, setLocal] = useState<ProfileTheme | null>(null);
-  const saved = useRef(stored);
+  const committedRef = useRef(stored);
   const frame = useRef<number | null>(null);
-  const pending = useRef<ProfileTheme | null>(null);
+  const previewRef = useRef<ProfileTheme | null>(null);
+  const dialPreview = useRef<number | null>(null);
   const dialCommits = useRef(new WeakSet<ProfileTheme>());
   const showing = useRef(opened);
   const targetNow = useRef(target);
@@ -32,13 +33,14 @@ function useLiveTheme(stored: ProfileTheme, target: ColorChoice | null) {
   const endDraft = useCallback(() => {
     if (frame.current !== null) cancelAnimationFrame(frame.current);
     frame.current = null;
-    pending.current = null;
+    previewRef.current = null;
+    dialPreview.current = null;
     dropThemeDraft();
   }, []);
   useLayoutEffect(() => {
-    const angleChanged = lookAngle(saved.current) !== lookAngle(stored);
-    saved.current = stored;
-    if (angleChanged && pending.current) {
+    const angleChanged = lookAngle(committedRef.current) !== lookAngle(stored);
+    committedRef.current = stored;
+    if (angleChanged && previewRef.current) {
       endDraft();
       setLocal(null);
     }
@@ -58,24 +60,32 @@ function useLiveTheme(stored: ProfileTheme, target: ColorChoice | null) {
   }, [opened, endDraft]);
   const change = useCallback((update: UpdateTheme, settle: boolean, fromDial = false) => {
     if (!showing.current) return;
-    const next = update(pending.current ?? saved.current);
     if (settle) {
-      if (fromDial || (dialCommits.current.has(saved.current) && lookAngle(next) === lookAngle(saved.current))) {
+      const committed = committedRef.current;
+      const next = update(committed);
+      if (fromDial || (dialCommits.current.has(committed) && lookAngle(next) === lookAngle(committed))) {
         dialCommits.current.add(next);
       }
-      saved.current = next;
+      committedRef.current = next;
+      if (fromDial) dialPreview.current = null;
+      const preview = dialPreview.current === null ? null : withAngle(next, dialPreview.current);
       if (frame.current !== null) cancelAnimationFrame(frame.current);
       frame.current = null;
-      pending.current = null;
-      setLocal(null);
-      if (targetNow.current) editCustomTheme(next, true, targetNow.current);
+      previewRef.current = preview;
+      setLocal(preview);
+      if (targetNow.current) {
+        editCustomTheme(next, true, targetNow.current);
+        if (preview) editCustomTheme(preview, false);
+      }
       return;
     }
+    const next = update(previewRef.current ?? committedRef.current);
+    if (fromDial) dialPreview.current = lookAngle(next);
     setLocal(next);
-    pending.current = next;
+    previewRef.current = next;
     frame.current ??= requestAnimationFrame(() => {
       frame.current = null;
-      if (pending.current && showing.current) editCustomTheme(pending.current, false);
+      if (previewRef.current && showing.current) editCustomTheme(previewRef.current, false);
     });
   }, []);
   const cancel = useCallback(() => {

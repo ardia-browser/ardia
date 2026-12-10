@@ -335,7 +335,7 @@ const BrowsingPage = memo(function BrowsingPage({ tab, primed }: { tab: BrowserT
     noteBarFold(squeeze === null && design === "redesigned" ? foldProgress : null);
     return () => noteBarFold(null);
   }, [squeeze === null, design, foldProgress]);
-  const wash = useBarLoadWash(tab.id, tab.isPrivate, design !== "original");
+  const wash = useBarLoadWash(tab.id, tab.isPrivate, design !== "original", !parked && !primed);
   const duoBar = useMemo(() => (duoStrip ? { stripLeft: duoStrip.centerX - DUO_BAR.button / 2 - controlsSpan.left, stripTop: duoStrip.plus, squeeze, progress: collapse.fold.progress, collapsed: collapse.collapsed } : null), [duoStrip?.centerX, duoStrip?.plus, controlsSpan.left, squeeze?.marginLeft, squeeze?.marginRight, collapse.fold.progress, collapse.collapsed]);
   const folds = squeeze === null;
   const staged = design === "redesigned" && searchStageIsNative();

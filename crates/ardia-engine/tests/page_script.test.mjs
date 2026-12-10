@@ -1384,6 +1384,14 @@ test("a translucent fixed header keeps sampling at most every 100 ms while scrol
   assert.equal(page.reads.hits, 20);
   page.settle(400);
   assert.equal(page.reads.hits, 24);
+  page.reads.hits = 0;
+  page.framesAsked = 0;
+  page.gesture(1, 40);
+  page.gesture(1, 40);
+  assert.equal(page.framesAsked, 1, "the second mid-page scroll waits behind the 100 ms gap");
+  page.gesture(1, -2480);
+  assert.equal(page.framesAsked, 2, "returning to the top promotes the pending delayed sample instead of waiting 100 ms");
+  assert.equal(page.reads.hits, 8);
 });
 
 function bandPage({ scrollY = 0, page = "rgb(255, 255, 255)" } = {}) {
@@ -1450,10 +1458,13 @@ test("a scrolled sticky header beside a narrow left sidebar still colours the to
   assert.deepEqual(page.resample(), { color: "#6200EE", source: "header" });
 });
 
-test("a translucent fixed header is blended over what is painted beneath it", () => {
+test("a translucent fixed header is blended over what is painted beneath it, ignoring invisible ancestors", () => {
   const page = bandPage({ scrollY: 1360 });
-  page.band({ height: 700, background: "rgb(229, 57, 53)" });
+  const hidden = page.band({ height: 700, opacity: "0" });
+  page.band({ height: 700, background: "rgb(229, 57, 53)", parent: hidden });
   page.band({ height: 60, background: "rgba(255, 255, 255, 0.6)", position: "fixed", front: true });
+  assert.deepEqual(page.resample(), { color: "#FFFFFF", source: "background" }, "an opacity: 0 ancestor hides its opaque child");
+  hidden._style = { ...hidden._style, opacity: "1" };
   assert.deepEqual(page.resample(), { color: "#F5B0AE", source: "header" });
 });
 
@@ -1518,6 +1529,12 @@ test("a sticky header that changes colour as the page scrolls is followed once i
   page.env.flushTimers();
   assert.ok(hits > 0 && page.env.layoutReads() >= baseHits);
   assert.deepEqual(page.themes().at(-1), { color: "#1A2081", source: "header" });
+  header.getBoundingClientRect = () => ({ left: 0, right: 1280, top: -80, bottom: -24, width: 1280, height: 56 });
+  page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("transitionend", { target: header, propertyName: "transform" }));
+  page.env.flushTimers();
+  page.env.runFrames();
+  page.env.flushTimers();
+  assert.deepEqual(page.themes().at(-1), { color: "#FFFFFF", source: "background" }, "a previously sampled header that slides above the viewport resamples");
 });
 
 test("a picture or gradient at the top shows the page background, and a coloured band under an image keeps its colour", () => {

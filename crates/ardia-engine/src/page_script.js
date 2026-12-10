@@ -2385,25 +2385,41 @@
     }
     return false;
   };
-  const bandAt = (x, width, page, pinnedOnly) => {
+  const effectiveOpacity = (el, cs) => {
+    const own = +cs.opacity;
+    let value = own >= 0 && own < 1 ? own : 1;
+    if (value === 0) return 0;
+    for (let node = el.parentElement; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
+      const o = +getComputedStyle(node).opacity;
+      if (o >= 0 && o < 1) {
+        value *= o;
+        if (value === 0) return 0;
+      }
+    }
+    return value;
+  };
+  let sampledBandElements = new Set();
+  const bandAt = (x, width, page, pinnedOnly, sampled) => {
     const layers = [];
     let translucentPinned = false;
     for (const el of document.elementsFromPoint(x, BAND_PROBE_Y)) {
       if (el === document.body || el === document.documentElement) break;
       if (!isBand(el, width)) continue;
       const cs = getComputedStyle(el);
-      const opacity = +cs.opacity;
-      if (cs.visibility === "hidden" || cs.visibility === "collapse" || opacity === 0) continue;
+      if (cs.visibility === "hidden" || cs.visibility === "collapse") continue;
+      const opacity = effectiveOpacity(el, cs);
+      if (opacity === 0) continue;
       const replaced = PICTURE_ELEMENTS.has(el.localName);
       const c = replaced ? null : parse(cs.backgroundColor);
       const painted = !!c && c.a > 0;
       const picture = !painted && (replaced || (!!cs.backgroundImage && cs.backgroundImage !== "none"));
       if (!painted && !picture) continue;
       if (picture) break;
-      const a = c.a * (opacity >= 0 && opacity < 1 ? opacity : 1);
+      const a = c.a * opacity;
       const pinned = !layers.length && (pinnedOnly || a < 1) && isPinned(el);
       if (pinnedOnly && !layers.length && !pinned) break;
       if (pinned && a < 1) translucentPinned = true;
+      sampled.add(el);
       layers.push({ r: c.r, g: c.g, b: c.b, a });
       if (a >= 1) break;
     }
@@ -2417,11 +2433,12 @@
     const scrolled = window.scrollY > 0;
     const xs = [0, width / 4, width / 2, (3 * width) / 4];
     const votes = new Map();
+    const sampled = new Set();
     let winner = null;
     let most = 0;
     let translucentPinned = false;
     for (const x of xs) {
-      const sample = bandAt(x, width, page, scrolled);
+      const sample = bandAt(x, width, page, scrolled, sampled);
       if (sample.translucentPinned) translucentPinned = true;
       const key = hex(sample.color);
       const count = (votes.get(key) || 0) + 1;
@@ -2431,6 +2448,7 @@
         most = count;
       }
     }
+    sampledBandElements = sampled;
     const root = hex(page);
     return { color: (votes.get(root) || 0) >= most ? root : winner, root, translucentPinned };
   };
@@ -2495,20 +2513,30 @@
   const bandClockNow = clock && clock.now;
   const bandNow = () => (bandClockNow ? apply(bandClockNow, clock, []) : 0);
   let bandSampleQueued = false;
+  let bandSampleDelay = 0;
   let lastBandSample = -Infinity;
   let scrollSettle = 0;
   const sampleBand = () => {
     bandSampleQueued = false;
+    bandSampleDelay = 0;
     apply(clearTimer, window, [scrollSettle]);
     lastBandSample = bandNow();
     reportTheme();
   };
   const queueBandSample = (throttled) => {
-    if (bandSampleQueued) return;
+    const run = () => {
+      bandSampleDelay = 0;
+      nextFrame(() => after(sampleBand, 0));
+    };
+    if (bandSampleQueued) {
+      if (throttled || !bandSampleDelay) return;
+      apply(clearTimer, window, [bandSampleDelay]);
+      run();
+      return;
+    }
     bandSampleQueued = true;
     const wait = throttled ? Math.max(0, lastBandSample + BAND_SAMPLE_GAP_MS - bandNow()) : 0;
-    const run = () => nextFrame(() => after(sampleBand, 0));
-    if (wait > 0) after(run, wait);
+    if (wait > 0) bandSampleDelay = after(run, wait);
     else run();
   };
   const scrollTheme = (e) => {
@@ -2525,6 +2553,9 @@
   let transitionSampleQueued = false;
   const transitionTouchesBand = (el, width) => {
     if (!el || el === document.documentElement || el === document.body) return true;
+    for (const sampled of sampledBandElements) {
+      if (sampled === el || (typeof el.contains === "function" && el.contains(sampled))) return true;
+    }
     if (typeof el.getBoundingClientRect !== "function") return false;
     const box = el.getBoundingClientRect();
     const wideEnough = box.width >= width / 3 && (box.left <= BAND_EDGE_SLOP || box.right >= width - BAND_EDGE_SLOP);

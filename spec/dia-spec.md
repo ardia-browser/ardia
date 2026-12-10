@@ -137,8 +137,7 @@ Measured materials (our own non-activating panels over solid backdrops; sRGB; ac
   A disabled action (React DevTools on x.com) is drawn dimmed, its translucent backdrop square (12, 11, 20) over the
   black toolbar. The binary has an "Overflow extensions button" in `PinnedExtensionsView`, for pinned ones that don't fit.
 - Breadcrumb at x 153: `host` (primary, medium) + ` / ` + the full page title (secondary, 50%).
-  The title is not split on `·`, `|` or `—`. **1.50.1: web pages show the host alone**, see "URL bar (1.50.1)";
-  **1.60.1 shows `host / title` again**, see "URL bar (1.60.1)".
+  The title is not split on `·`, `|` or `—`. **1.50.1: web pages show the host alone**, see "URL bar (1.50.1)".
 - URL hover: the breadcrumb morphs into a pill (white ~8%, radius 8) showing the full URL, with
   the host bright and the path dim. Actions appear on the right: `bookmark`, `rectangle.split.2x1`,
   `signature`, `slider.horizontal.3`.
@@ -792,14 +791,6 @@ than ours at the same cap height.
   preference (`0x1055326f0`) and the checkmark is `!pref` (`0x10552eb90`), unchecked by default. A nav-bar click target
   `toggleDisplayPageTitleInURLBarPreferenceEnabled` does the same, but nothing sends it (dead).
 - Nothing else gates it: no rebrand flag, width or title check.
-
-### URL bar (1.60.1, measured live on 2026-12-10)
-- Web pages show `host / title`: the host in the host ink, " / " and the title in the title ink, cut at the end with
-  "…" before the extension icons. https is hidden; http shows a dimmed `http://`.
-- The site's own name is dropped when it is a leading or trailing affix: "… · GitHub", "GitHub - …", "… - Wikipedia".
-- No title on youtube.com, apple.com, discord.com, tailwindcss.com or news.ycombinator.com, yet "Linear" on linear.app
-  and "Stripe Financial Infrastructure to Grow Your Revenue" on stripe.com: the rule for homepages is unknown. A title
-  equal to the host is shown (`127.0.0.1 / 127.0.0.1`).
 
 ### Website colour (1.60.1, from ArcCore's binary and live captures on 2026-12-10)
 - Blink-side `arc::TopBandColorTracker` (`top_band_color_tracker.cc`, runtime feature `TopBandColorSampling`, Dia

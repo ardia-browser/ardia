@@ -807,6 +807,36 @@ fn back_forward_history_and_batch_flags_across_chromiums_new_tab_page() {
     h.app.go_back(tab.clone());
     h.pump_until(|h| h.url(&tab) == NEW_TAB_ADDRESS);
 
+    let (tinted, tinted_et) = h.engine_opens("https://a.example/");
+    h.settle();
+    h.engine.emit(EngineEvent::PageMessage {
+        tab: tinted_et,
+        message: ardia_engine::PageMessage {
+            kind: "theme".into(),
+            json: serde_json::json!({ "color": "#010409", "source": "header" }).to_string(),
+            frame_id: "1:1".into(),
+            main_frame: true,
+            origin: Some("https://a.example".into()),
+        },
+    });
+    h.pump_until(|h| {
+        h.live(&tinted)
+            .live
+            .theme_color
+            .map(|c| c.to_hex_rgb())
+            .as_deref()
+            == Some("#010409")
+    });
+    h.commit(tinted_et, "https://b.example/doc.pdf");
+    h.settle();
+    if cfg!(target_os = "macos") {
+        assert_eq!(
+            h.live(&tinted).live.theme_color,
+            None,
+            "a cross-document commit clears the previous site's tint even when the next page runs no page script"
+        );
+    }
+
     let (hist, hist_et) = h.engine_opens("chrome://newtab/");
     h.settle();
     h.navigate(&hist, "ardia://history");

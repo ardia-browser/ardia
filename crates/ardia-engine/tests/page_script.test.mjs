@@ -78,6 +78,7 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
       this._path = init.path ?? [];
       this._target = init.target ?? null;
       this._eventPhase = init.eventPhase ?? 2;
+      if (init.propertyName !== undefined) this.propertyName = init.propertyName;
     }
     get timeStamp() {
       return this._timeStamp;
@@ -1283,16 +1284,16 @@ function scrollingPage() {
   return page;
 }
 
-test("a scroll gesture samples the toolbar band at most every 100 ms and once after it stops, and does no direction work by default", () => {
+test("a scroll gesture costs one theme sample when it leaves the top and one when it settles, and no direction work by default", () => {
   const page = scrollingPage();
   page.gesture(60, 40);
-  assert.equal(page.reads.hits, 5, "one band sample per 100 ms of a 480 ms gesture");
-  assert.deepEqual(page.reads.xs, [0, 0, 0, 0, 0], "a scrolled page probes one point for a pinned band");
-  assert.equal(page.framesAsked, 5, "one frame per sample, never one per scroll event");
-  assert.ok(page.reads.style <= page.reads.hits, `${page.reads.style} computed-style reads for ${page.reads.hits} samples`);
+  assert.equal(page.reads.hits, 4, "four probes for one band sample when leaving the top");
+  assert.deepEqual(page.reads.xs, [0, 320, 640, 960], "probes left edge, a quarter, half and three quarters across");
+  assert.equal(page.framesAsked, 1, "one frame for the top-crossing sample, never mid-page");
+  assert.ok(page.reads.style <= 2, `${page.reads.style} computed-style reads during the gesture`);
   assert.deepEqual(page.scrollStates(), []);
   page.settle(400);
-  assert.equal(page.reads.hits, 6, "one more sample where the gesture stopped");
+  assert.equal(page.reads.hits, 8, "one more sample once the gesture settles");
   assert.deepEqual(page.scrollStates(), []);
 });
 
@@ -1312,15 +1313,15 @@ test("scroll direction is measured only while the host asks for it", () => {
   assert.ok(page.reads.style - style <= 2, `${page.reads.style - style} computed-style reads once switched off`);
 });
 
-test("scrolling an inner scroller samples the band under the toolbar at most every 100 ms with four probes", () => {
+test("scrolling an inner scroller asks for no frame per scroll and samples the theme once it settles", () => {
   const page = scrollingPage();
   const inner = new page.env.sandbox.HTMLElement({ localName: "div" });
   page.gesture(60, 40, inner);
-  assert.equal(page.framesAsked, 5);
-  assert.deepEqual(page.reads.xs.slice(0, 4), [0, 320, 640, 960], "an unscrolled page probes its left edge, a quarter, half and three quarters across");
-  assert.equal(page.reads.hits, 20);
+  assert.equal(page.framesAsked, 0);
+  assert.equal(page.reads.hits, 0);
   page.settle(400);
-  assert.equal(page.reads.hits, 24);
+  assert.deepEqual(page.reads.xs, [0, 320, 640, 960]);
+  assert.equal(page.reads.hits, 4);
 });
 
 test("a page back from the cache or out of a prerender asks for the scroll direction setting and follows the answer", () => {
@@ -1344,7 +1345,7 @@ test("a page back from the cache or out of a prerender asks for the scroll direc
   assert.deepEqual(page.scrollStates(), ["down"]);
 });
 
-test("the toolbar band keeps following the page mid-page and back at the top", () => {
+test("the toolbar tint is sampled at once when the page returns to the top and never mid-page without a translucent header", () => {
   const page = scrollingPage();
   page.gesture(60, 40);
   page.settle(400);
@@ -1352,11 +1353,37 @@ test("the toolbar band keeps following the page mid-page and back at the top", (
   page.reads.xs = [];
   page.framesAsked = 0;
   page.gesture(30, -20);
-  assert.equal(page.reads.hits, 3, "mid-page scrolling keeps sampling, 100 ms apart");
-  assert.equal(page.framesAsked, 3);
+  assert.equal(page.reads.hits, 0, "mid-page scrolling samples nothing");
+  assert.equal(page.framesAsked, 0, "mid-page scrolling asks for no frame");
   page.gesture(90, -20);
+  assert.equal(page.reads.hits, 4, "returning to the top samples before the gesture settles");
   page.settle(400);
+  assert.equal(page.reads.hits, 4, "already sampled at the final position, so settle skips a redundant pass");
   assert.deepEqual(page.reads.xs.slice(-4), [0, 320, 640, 960], "back at the top the four top probes decide again");
+});
+
+test("a translucent fixed header keeps sampling at most every 100 ms while scrolling mid-page", () => {
+  const page = scrollingPage();
+  const glass = new page.env.sandbox.HTMLElement({ localName: "header" });
+  glass.getBoundingClientRect = () => ({ left: 0, right: 1280, top: 0, bottom: 60, width: 1280, height: 60 });
+  const section = new page.env.sandbox.HTMLElement({ localName: "section" });
+  section.getBoundingClientRect = () => ({ left: 0, right: 1280, top: 0, bottom: 800, width: 1280, height: 800 });
+  page.env.sandbox.getComputedStyle = (el) => {
+    page.reads.style++;
+    if (el === glass) return { backgroundColor: "rgba(255, 255, 255, 0.6)", backgroundImage: "none", position: "fixed", opacity: "1", visibility: "visible" };
+    if (el === section) return { backgroundColor: "rgb(229, 57, 53)", backgroundImage: "none", position: "static", opacity: "1", visibility: "visible" };
+    return { backgroundColor: "rgb(255, 255, 255)", position: "static", colorScheme: "normal", scrollSnapType: "none", writingMode: "horizontal-tb" };
+  };
+  page.env.document.elementsFromPoint = (x) => {
+    page.reads.hits++;
+    page.reads.xs.push(x);
+    return [glass, section, page.env.document.body, page.env.document.documentElement];
+  };
+  page.gesture(60, 40);
+  assert.equal(page.framesAsked, 5, "translucent pinned header samples at most every 100 ms during a 480 ms gesture");
+  assert.equal(page.reads.hits, 20);
+  page.settle(400);
+  assert.equal(page.reads.hits, 24);
 });
 
 function bandPage({ scrollY = 0, page = "rgb(255, 255, 255)" } = {}) {
@@ -1416,6 +1443,13 @@ test("once the page is scrolled only a fixed or sticky band colours the toolbar,
   assert.deepEqual(page.resample(), { color: "#6200EE", source: "header" });
 });
 
+test("a scrolled sticky header beside a narrow left sidebar still colours the toolbar, including fractional right edges", () => {
+  const page = bandPage({ scrollY: 400 });
+  page.band({ left: 0, width: 260, height: 800, position: "fixed", background: "rgb(20, 20, 20)" });
+  page.band({ left: 260, width: 1019.6, height: 56, position: "sticky", background: "rgb(98, 0, 238)" });
+  assert.deepEqual(page.resample(), { color: "#6200EE", source: "header" });
+});
+
 test("a translucent fixed header is blended over what is painted beneath it", () => {
   const page = bandPage({ scrollY: 1360 });
   page.band({ height: 700, background: "rgb(229, 57, 53)" });
@@ -1454,22 +1488,35 @@ test("at the top four probes across the width vote, and thin, narrow or inset el
   }
 });
 
-test("a sticky header that changes colour as the page scrolls is followed once its transition ends", () => {
+test("a sticky header that changes colour as the page scrolls is followed once its transition ends, while unrelated transitions skip hit tests", () => {
   const page = bandPage({ scrollY: 400 });
   const header = page.band({ height: 56, position: "sticky", background: "rgb(3, 4, 31)" });
+  const button = new page.env.sandbox.HTMLElement({ localName: "button" });
+  button.getBoundingClientRect = () => ({ left: 20, right: 120, top: 300, bottom: 332, width: 100, height: 32 });
   assert.deepEqual(page.resample(), { color: "#03041F", source: "header" });
   page.env.flushTimers();
   page.env.runIdle();
   page.env.runFrames();
+  const baseHits = page.env.layoutReads();
+  const prevElementsFromPoint = page.env.document.elementsFromPoint;
+  let hits = 0;
+  page.env.document.elementsFromPoint = (x, py) => {
+    hits++;
+    return prevElementsFromPoint(x, py);
+  };
   header._style = { ...header._style, backgroundColor: "rgb(26, 32, 129)" };
+  page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("transitionend", { target: header, propertyName: "color" }));
+  page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("transitionend", { target: button, propertyName: "background-color" }));
   page.env.flushTimers();
-  page.env.runIdle();
   page.env.runFrames();
+  page.env.flushTimers();
+  assert.equal(hits, 0, "irrelevant property or small off-band element never triggers elementsFromPoint");
   assert.deepEqual(page.themes().at(-1), { color: "#03041F", source: "header" }, "nothing else looks again");
-  page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("transitionend"));
+  page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("transitionend", { target: header, propertyName: "background-color" }));
   page.env.flushTimers();
   page.env.runFrames();
   page.env.flushTimers();
+  assert.ok(hits > 0 && page.env.layoutReads() >= baseHits);
   assert.deepEqual(page.themes().at(-1), { color: "#1A2081", source: "header" });
 });
 

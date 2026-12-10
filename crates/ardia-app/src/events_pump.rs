@@ -735,15 +735,10 @@ impl AppCoordinator {
                 can_go_forward: Some(*can_go_forward),
                 ..PageUpdate::default()
             },
-            EngineEvent::ThemeColorChanged { tab, color } => {
-                if self.page_script_tints(*tab) {
-                    return None;
-                }
-                PageUpdate {
-                    theme_color: Some(color.as_deref().and_then(RgbaColor::parse)),
-                    ..PageUpdate::default()
-                }
-            }
+            EngineEvent::ThemeColorChanged { color, .. } => PageUpdate {
+                theme_color: Some(color.as_deref().and_then(RgbaColor::parse)),
+                ..PageUpdate::default()
+            },
             EngineEvent::RequestsBlocked { count, .. } => PageUpdate {
                 blocked_requests: Some((*count).max(0) as u32),
                 ..PageUpdate::default()
@@ -756,6 +751,11 @@ impl AppCoordinator {
             _ => return None,
         };
         let tab = self.state_tab(event.tab()?)?;
+        if matches!(event, EngineEvent::ThemeColorChanged { .. })
+            && self.page_script_tints(&tab, batch)
+        {
+            return None;
+        }
         let blank = matches!(event,
             EngineEvent::UrlChanged { url, .. } | EngineEvent::TitleChanged { title: url, .. }
                 if url == "about:blank");
@@ -1399,6 +1399,7 @@ impl AppCoordinator {
                 let tab = self.state_tab(page);
                 self.drop_app_link_asks_of_left_document(tab.as_ref(), Some(page));
                 if let Some(tab) = tab {
+                    self.clear_page_theme_on_commit(&tab);
                     self.capture_document_committed(&tab);
                     self.ask_to_refocus_page(&tab);
                 }
@@ -2834,12 +2835,37 @@ impl AppCoordinator {
         None
     }
 
-    fn page_script_tints(&self, tab: EngineTabId) -> bool {
-        cfg!(target_os = "macos")
-            && self
-                .engine()
-                .and_then(|engine| engine.tab_info(tab).ok())
-                .is_some_and(|info| crate::scroll_zoom::runs_page_script(&info.url))
+    fn page_script_tints(&self, tab: &TabId, batch: &PageBatch) -> bool {
+        if !cfg!(target_os = "macos") {
+            return false;
+        }
+        if let Some(url) = batch.waiting_url(tab) {
+            return crate::scroll_zoom::runs_page_script(url);
+        }
+        self.store
+            .snapshot()
+            .tab(tab.as_str())
+            .is_some_and(|listed| crate::scroll_zoom::runs_page_script(&listed.url))
+    }
+
+    fn clear_page_theme_on_commit(&self, tab: &TabId) {
+        if !cfg!(target_os = "macos") {
+            return;
+        }
+        let had_theme = self
+            .store
+            .snapshot()
+            .tab(tab.as_str())
+            .is_some_and(|listed| listed.live.theme_color.is_some());
+        if had_theme {
+            self.dispatch_quietly(Action::UpdatePage {
+                tab: tab.clone(),
+                update: PageUpdate {
+                    theme_color: Some(None),
+                    ..PageUpdate::default()
+                },
+            });
+        }
     }
 
     fn note_page_theme(&self, tab: EngineTabId, json: &str) {

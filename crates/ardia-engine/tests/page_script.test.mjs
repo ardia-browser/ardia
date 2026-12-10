@@ -9,7 +9,7 @@ const XHTML_NS = "http://www.w3.org/1999/xhtml";
 const XLINK_NS = "http://www.w3.org/1999/xlink";
 const defaultScriptPath = new NativeURL("../src/page_script.js", import.meta.url);
 
-function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultScriptPath, top = true, idle = false, viewport = { width: 1280, height: 800 }, overrides = {} } = {}) {
+function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultScriptPath, top = true, idle = false, viewport = { width: 1280, height: 800 }, overrides = {}, origin, manualDate = false } = {}) {
   const source = readFileSync(scriptPath, "utf8");
   const messages = [];
   const frames = [];
@@ -21,8 +21,10 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
   const timers = new Map();
   let nextTimerId = 0;
   let nowMs = 1000;
+  let dateMs = 1_800_000_000_000;
   let userActive = true;
   const openCalls = [];
+  let openResult = null;
   let drmReject = null;
   let keysReject = null;
   let pageMedia = [];
@@ -483,7 +485,7 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
     open: {
       value: (...args) => {
         openCalls.push(args);
-        return null;
+        return openResult;
       },
       writable: true,
       configurable: true,
@@ -498,9 +500,11 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
   sandbox.top = top ? sandbox : { document: {} };
   sandbox.parent = sandbox.top;
   sandbox.self = sandbox;
+  if (origin !== undefined) sandbox.origin = origin;
 
   const context = vm.createContext(sandbox);
   contextGlobal = vm.runInContext("globalThis", context);
+  if (manualDate) vm.runInContext("Date", context).now = () => dateMs;
   const installer = vm.runInContext(source, context);
   const receive = installer((kind, json) => {
     messages.push({ kind, data: JSON.parse(json) });
@@ -579,9 +583,18 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
     setPageHosts: (hosts) => {
       pageHosts = hosts;
     },
-    createSvgLink: ({ href, xlinkHref, baseURI = "https://site.example/dir/page" } = {}) => {
-      const attrs = href !== undefined ? { href } : {};
-      const nsAttrs = xlinkHref !== undefined ? { [`${XLINK_NS}\0href`]: xlinkHref } : {};
+    setOpenResult: (value) => {
+      openResult = value;
+    },
+    advanceDate: (ms) => {
+      dateMs += ms;
+    },
+    createSvgLink: ({ href, xlinkHref, baseURI = "https://site.example/dir/page", plain = {} } = {}) => {
+      const attrs = { ...(href !== undefined ? { href } : {}), ...plain };
+      const nsAttrs = {
+        ...(xlinkHref !== undefined ? { [`${XLINK_NS}\0href`]: xlinkHref } : {}),
+        ...Object.fromEntries(Object.entries(plain).map(([name, value]) => [`null\0${name}`, value])),
+      };
       return new Element({ localName: "a", namespaceURI: SVG_NS, baseURI, attrs, nsAttrs });
     },
     createHtmlLink: ({ href, baseURI = "https://site.example/dir/page" } = {}) =>
@@ -1823,4 +1836,108 @@ test("a page's own capture listeners stopping submit or pagehide can't keep a re
   assert.equal(input.type, "text", "the eye revealed the password again");
   env.sandbox.dispatchEvent(new env.sandbox.Event("pagehide", { target: env.sandbox }));
   assert.equal(input.type, "password", "leaving the page hides it again");
+});
+
+test("a peek the app takes opens from the page itself, without an opener", () => {
+  const env = loadPageScript();
+  env.receive("peekConfig", JSON.stringify({ modifier: "alt" }));
+  const opened = { opener: env.sandbox };
+  env.setOpenResult(opened);
+
+  env.peekElement(env.createSvgLink({ href: "https://other.example/article" }));
+  const peek = env.messages.find((m) => m.kind === "peek");
+  assert.equal(peek.data.url, "https://other.example/article");
+
+  env.receive("peekOpen", JSON.stringify({ url: "https://other.example/article" }));
+
+  assert.deepEqual(env.openCalls, [["https://other.example/article", "_blank"]]);
+  assert.equal(opened.opener, null);
+  assert.equal(env.messages.filter((m) => m.kind === "peekOpenRefused").length, 0);
+  assert.deepEqual(
+    env.messages.filter((m) => m.kind === "newTabLink").map((m) => m.data),
+    [{ url: "https://other.example/article", peekHandoff: true }],
+    "the app matches the tab to its note at once and knows it is the tab it asked for",
+  );
+});
+
+test("the page opens a peek only once, and only for the link it sent", () => {
+  const env = loadPageScript();
+  env.receive("peekConfig", JSON.stringify({ modifier: "alt" }));
+  env.setOpenResult({ opener: env.sandbox });
+
+  env.receive("peekOpen", JSON.stringify({ url: "https://other.example/never-clicked" }));
+  env.peekElement(env.createSvgLink({ href: "https://other.example/article" }));
+  env.receive("peekOpen", JSON.stringify({ url: "https://other.example/elsewhere" }));
+  env.receive("peekOpen", JSON.stringify({ url: "https://other.example/article" }));
+  env.receive("peekOpen", JSON.stringify({ url: "https://other.example/article" }));
+
+  assert.deepEqual(env.openCalls, [["https://other.example/article", "_blank"]]);
+  assert.deepEqual(
+    env.messages.filter((m) => m.kind === "peekOpenRefused").map((m) => m.data.url),
+    ["https://other.example/never-clicked", "https://other.example/elsewhere", "https://other.example/article"],
+  );
+});
+
+test("a blocked open hands the peek back to the app", () => {
+  const env = loadPageScript();
+  env.receive("peekConfig", JSON.stringify({ modifier: "alt" }));
+  env.setOpenResult(null);
+
+  env.peekElement(env.createSvgLink({ href: "https://other.example/article" }));
+  env.receive("peekOpen", JSON.stringify({ url: "https://other.example/article" }));
+
+  assert.deepEqual(env.openCalls, [["https://other.example/article", "_blank"]]);
+  assert.deepEqual(
+    env.messages.filter((m) => m.kind === "peekOpenRefused").map((m) => m.data.url),
+    ["https://other.example/article"],
+  );
+});
+
+const handedBack = (env) => env.messages.filter((m) => m.kind === "peekOpenRefused").map((m) => m.data.url);
+
+test("a link that asks for no referrer is handed back to the app, which sends none", () => {
+  for (const plain of [{ rel: "nofollow noreferrer" }, { rel: "NoReferrer" }, { rel: "x\tnoreferrer" }, { referrerpolicy: "origin" }, { referrerpolicy: "" }]) {
+    const env = loadPageScript();
+    env.receive("peekConfig", JSON.stringify({ modifier: "alt" }));
+    env.setOpenResult({ opener: env.sandbox });
+    env.peekElement(env.createSvgLink({ href: "https://other.example/article", plain }));
+    env.receive("peekOpen", JSON.stringify({ url: "https://other.example/article" }));
+    assert.deepEqual(env.openCalls, [], JSON.stringify(plain));
+    assert.deepEqual(handedBack(env), ["https://other.example/article"], JSON.stringify(plain));
+    assert.equal(env.messages.filter((m) => m.kind === "newTabLink").length, 0, JSON.stringify(plain));
+  }
+  for (const plain of [{ rel: "noreferrerx" }, { rel: "noopener" }]) {
+    const env = loadPageScript();
+    env.receive("peekConfig", JSON.stringify({ modifier: "alt" }));
+    env.setOpenResult({ opener: env.sandbox });
+    env.peekElement(env.createSvgLink({ href: "https://other.example/article", plain }));
+    env.receive("peekOpen", JSON.stringify({ url: "https://other.example/article" }));
+    assert.deepEqual(env.openCalls, [["https://other.example/article", "_blank"]], JSON.stringify(plain));
+  }
+});
+
+test("a frame or a sandboxed page hands its peek back instead of passing on its sandbox", () => {
+  for (const options of [{ top: false }, { origin: "null" }]) {
+    const env = loadPageScript(options);
+    env.receive("peekConfig", JSON.stringify({ modifier: "alt" }));
+    env.setOpenResult({ opener: env.sandbox });
+    env.peekElement(env.createSvgLink({ href: "https://other.example/article" }));
+    assert.equal(env.messages.filter((m) => m.kind === "peek").length, 1, JSON.stringify(options));
+    env.receive("peekOpen", JSON.stringify({ url: "https://other.example/article" }));
+    assert.deepEqual(env.openCalls, [], JSON.stringify(options));
+    assert.deepEqual(handedBack(env), ["https://other.example/article"], JSON.stringify(options));
+  }
+});
+
+test("a peek asked for more than a second after its click is handed back, so no tab lands after Ardia opened it", () => {
+  for (const [waited, opens] of [[1000, true], [1001, false]]) {
+    const env = loadPageScript({ manualDate: true });
+    env.receive("peekConfig", JSON.stringify({ modifier: "alt" }));
+    env.setOpenResult({ opener: env.sandbox });
+    env.peekElement(env.createSvgLink({ href: "https://other.example/article" }));
+    env.advanceDate(waited);
+    env.receive("peekOpen", JSON.stringify({ url: "https://other.example/article" }));
+    assert.equal(env.openCalls.length, opens ? 1 : 0, `${waited} ms`);
+    assert.deepEqual(handedBack(env), opens ? [] : ["https://other.example/article"], `${waited} ms`);
+  }
 });

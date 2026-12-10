@@ -2160,6 +2160,7 @@ impl AppCoordinator {
                 self.forget_link_notes(*tab);
                 self.forget_stray_rewrite(*tab);
                 self.forget_unbound_commits(*tab);
+                self.forget_waiting_hellos(*tab);
                 return;
             }
             _ => return,

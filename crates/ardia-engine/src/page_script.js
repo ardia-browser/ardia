@@ -1750,6 +1750,27 @@
       apply(setAttribute, a, ["download", ""]);
       apply(clickElement, a, []);
     };
+    const openWindow = window.open;
+    const ownOrigin = window.origin;
+    const PEEK_OPENS_WITHIN = 1000;
+    const asksNoReferrer = (link) =>
+      apply(test, /(^|[\t\n\f\r ])noreferrer([\t\n\f\r ]|$)/i, [plainAttribute(link, "rel") || ""]) || plainAttribute(link, "referrerpolicy") !== null;
+    handlers.peekOpen = (request) => {
+      const gesture = sent;
+      const url = request && request.url;
+      if (!gesture || typeof url !== "string" || url !== gesture.url) return send("peekOpenRefused", { url });
+      sent = null;
+      if (!isTop || ownOrigin === "null" || now() - gesture.at > PEEK_OPENS_WITHIN || asksNoReferrer(gesture.link)) return send("peekOpenRefused", { url });
+      noteOpening(url, false, true);
+      let opened = null;
+      try {
+        opened = apply(openWindow, window, [url, "_blank"]);
+      } catch (e) {}
+      if (!opened) return send("peekOpenRefused", { url });
+      try {
+        opened.opener = null;
+      } catch (e) {}
+    };
     addEventListener(
       "mousedown",
       guard((e) => {
@@ -1819,9 +1840,9 @@
     const eventPhaseOf = getter(Event.prototype, "eventPhase");
     const weakHas = WeakSet.prototype.has;
     const weakAdd = WeakSet.prototype.add;
-    const noteOpening = (url, blankWindow) => {
+    const noteOpening = (url, blankWindow, peekHandoff) => {
       openingsNoted++;
-      send("newTabLink", blankWindow ? { url, blankWindow: true } : { url });
+      send("newTabLink", blankWindow ? { url, blankWindow: true } : peekHandoff ? { url, peekHandoff: true } : { url });
     };
     const leftEmpty = (opened) => {
       if (!opened) return false;

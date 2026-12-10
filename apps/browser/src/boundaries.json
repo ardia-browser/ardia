@@ -444,6 +444,16 @@
       ]
     },
     {
+      "id": "gpui-page-message:peekOpenRefused",
+      "source": "frame",
+      "guard": "Acts only on the main frame of the tab the app just asked to open a peek (peekOpen, after that tab's own peek message), only when the data is an object whose url is a string equal to the address the app handed over, and only while the app still waits: the app then opens that same peek itself, as it did before the page opened peeks. Anything else, a subframe's message, or a refusal after the peek opened, is dropped. The tab the page opens is matched by its opener, window and address and becomes the peek unless it was matched to an ordinary click's note (newTabLink without peekHandoff true, any frame) or opened as a background tab or window; once the app opened the peek itself, only a tab matched to the main frame's own newTabLink note with peekHandoff exactly true, for that opener, window and address, is closed as its duplicate, and every other tab stays open",
+      "detected": false,
+      "checks": [
+        "crates/ardia-app/src/peek_handoff.rs#refused_by",
+        "crates/ardia-app/src/link_clicks.rs#note_from"
+      ]
+    },
+    {
       "id": "gpui-page-message:fullscreenRefused",
       "source": "frame",
       "guard": "Counted only when the data is an object whose focused is a boolean; anything else is dropped before the per-tab once-a-second limit; counts only, no privilege",

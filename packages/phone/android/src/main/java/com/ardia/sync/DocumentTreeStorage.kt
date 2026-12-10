@@ -54,6 +54,9 @@ class DocumentTreeStorage(
         coordination?.cancelAll()
     }
 
+    override fun <T> recoveryRead(read: () -> T): T =
+        if (coordination == null) read() else coordination.recoveryRead(read)
+
     @Synchronized
     override fun names(path: List<String>): List<String>? = fresh {
         if (path.isEmpty()) forget()

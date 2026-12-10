@@ -1,8 +1,10 @@
 package com.ardia.sync
 
 import com.ardia.sync.core.Base32
+import com.ardia.sync.core.SyncReadTimedOut
 import com.ardia.sync.core.SyncStorageUnavailable
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.time.Instant
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
@@ -45,6 +47,8 @@ internal class GoogleDriveClient(
         cancelled = false
         deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(24)
     }
+
+    val isCancelled: Boolean get() = cancelled
 
     fun cancel() {
         cancelled = true
@@ -181,6 +185,7 @@ internal class GoogleDriveClient(
             } catch (error: IOException) {
                 if (error is SyncStorageUnavailable) throw error
                 if (retryNetwork && attempt++ == 0 && !cancelled) continue
+                if (error is InterruptedIOException) throw SyncReadTimedOut("Google Drive is unavailable.")
                 throw SyncStorageUnavailable("Google Drive is unavailable.")
             }
             val reasons = if (reply.status == 403) errorReasons(reply.bytes) else emptySet()
@@ -206,7 +211,7 @@ internal class GoogleDriveClient(
     private fun execute(request: Request, cap: Int, media: Boolean): Reply {
         if (cancelled) throw SyncStorageUnavailable("Google Drive sync was interrupted.")
         val left = (deadline - System.nanoTime()).nanoseconds.inWholeMilliseconds
-        if (left <= 0L) throw SyncStorageUnavailable("Google Drive took too long to respond.")
+        if (left <= 0L) throw SyncReadTimedOut("Google Drive took too long to respond.")
         val call = HTTP.newCall(request)
         call.timeout().timeout(minOf(12_000L, left), TimeUnit.MILLISECONDS)
         active = call

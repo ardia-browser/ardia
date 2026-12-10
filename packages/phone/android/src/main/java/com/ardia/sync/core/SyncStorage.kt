@@ -4,6 +4,8 @@ import java.io.IOException
 
 open class SyncStorageUnavailable(message: String) : IOException(message)
 
+class SyncReadTimedOut(message: String) : SyncStorageUnavailable(message)
+
 class SyncReadDeferred : IOException()
 
 interface SyncStorage {

@@ -10,6 +10,7 @@ final class SyncHost {
   private(set) var grant: SyncFolderGrant
   var journal = SyncJournal()
   var timedOut = false
+  var recoveryCancelled = false
   var chainSeen = false
   let device: String
 
@@ -60,13 +61,21 @@ final class SyncHost {
     script.register("read") { [unowned self] arguments in
       let recovering = arguments.dropFirst(2).first == "recovery"
       do {
-        return try read(scope: argument(arguments, 0), known: decode([String].self, argument(arguments, 1)))
-      } catch let error as SyncCoordination.TimedOut {
+        let listing: String
+        do {
+          listing = try read(scope: argument(arguments, 0), known: decode([String].self, argument(arguments, 1)))
+        } catch is SyncCoordination.TimedOut where recovering {
+          listing = #"{"error":"TimeoutError"}"#
+        }
         if recovering {
           try Task.checkCancellation()
           if coordination.isCancelled { throw CancellationError() }
-          throw HostError(description: "recovery read timed out")
         }
+        return listing
+      } catch is CancellationError where recovering {
+        recoveryCancelled = true
+        return #"{"error":"AbortError"}"#
+      } catch let error as SyncCoordination.TimedOut {
         timedOut = true
         throw error
       }

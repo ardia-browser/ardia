@@ -145,6 +145,7 @@ export async function runCompanionCycle(input: CycleInput): Promise<CycleOutput>
   };
   const run = async (scope: string, adapters: Adapter[], profile: boolean) => {
     const state = (c.scopes[scope] ??= emptyScope());
+    delete state.removedRecoveryInspected;
     const options = scopeOptions(scope, profile, driveOptions);
     const passes = retiring && !state.joined ? 2 : 1;
     let remaining = 0;
@@ -250,10 +251,11 @@ export async function runCompanionCycle(input: CycleInput): Promise<CycleOutput>
       if (!Object.keys(floors).length) delete c.floors[scope];
       if (!Object.keys(mine).length) delete visited[scope];
     }
-    if (app.joined && pullSettled(app)) {
+    if (app.joined) {
+      const discardAbsent = pullSettled(app);
       for (const [scope, state] of Object.entries(c.scopes)) {
         if (!state.journal?.length || !scope.startsWith("p:") || ids.has(scope.slice(2))) continue;
-        const settled = await recoverRemovedOutgoing(state, transport, scope, now(), (key) => key.startsWith("send:"), onOutgoingRecovery);
+        const settled = await recoverRemovedOutgoing(state, transport, scope, now(), (key) => key.startsWith("send:"), discardAbsent, onOutgoingRecovery);
         recovered ||= settled;
       }
     }

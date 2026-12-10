@@ -189,8 +189,7 @@ class SyncEngine(
     @Synchronized
     override fun cycle(local: LocalBrowsing, retiring: Boolean): CycleOutcome {
         checkLive()
-        host.coordination?.resume()
-        host.timedOut = false
+        host.beginCycle()
         load()
         val input = CycleInput(
             name = local.deviceName,
@@ -203,6 +202,7 @@ class SyncEngine(
         val json = try {
             script.callAsync(SharedScript.SYNC, "runCompanionCycle", listOf(syncJson.encodeToString(input)))
         } catch (error: Exception) {
+            host.recoveryCancellation?.let { throw it }
             if (host.timedOut || host.coordination?.timedOut == true) return CycleOutcome.offline
             throw error
         }

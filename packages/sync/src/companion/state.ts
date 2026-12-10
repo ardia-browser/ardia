@@ -47,15 +47,9 @@ export const host = (): Host => {
 };
 
 export async function readCarrier(scope: string, known: string[], mode?: "recovery"): Promise<Listing> {
-  try {
-    return JSON.parse(host().read(scope, JSON.stringify(known), mode)) as Listing;
-  } catch (error) {
-    if (mode === "recovery" && error instanceof Error) {
-      if (error.message === "recovery read timed out") error.name = "TimeoutError";
-      if (error.message === "CancellationError()") error.name = "AbortError";
-    }
-    throw error;
-  }
+  const listing = JSON.parse(host().read(scope, JSON.stringify(known), mode)) as Listing | { error: "TimeoutError" | "AbortError" };
+  if ("error" in listing) throw Object.assign(new Error(listing.error), { name: listing.error });
+  return listing;
 }
 
 export function loaded(): CompanionState {
@@ -180,7 +174,7 @@ function fingerprint(c: CompanionState): string {
     .sort()
     .map((name) => {
       const s = c.scopes[name]!;
-      return [name, s.seq, s.journal?.length ?? 0, s.outbox.length, Object.keys(s.files).length, s.pending, Object.keys(s.damaged).length, s.unapplied.length, s.joined, JSON.stringify(s.vv), JSON.stringify(s.extra), JSON.stringify(s.seen), JSON.stringify(s.skippedOversized)].join("|");
+      return [name, s.seq, s.journal?.length ?? 0, s.removedRecoveryInspected?.length ?? 0, s.outbox.length, Object.keys(s.files).length, s.pending, Object.keys(s.damaged).length, s.unapplied.length, s.joined, JSON.stringify(s.vv), JSON.stringify(s.extra), JSON.stringify(s.seen), JSON.stringify(s.skippedOversized)].join("|");
     });
   return JSON.stringify([c.folder, c.clock, scopes, c.sends, c.acks, c.bookmarks, c.logins, c.floors, c.pulled, c.visited, c.due, c.removals, c.ghosts, c.sent, c.publishedSends]);
 }

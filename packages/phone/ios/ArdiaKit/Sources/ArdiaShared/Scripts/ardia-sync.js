@@ -780,6 +780,7 @@ __define("packages/sync/src/scopeState.ts", function (exports, __require) {
                
                                          
                       
+                                      
                                
                   
                         
@@ -1121,7 +1122,8 @@ function outgoingLookup(state            , transport           , scope        , 
   const logs = new Map                ();
   const logKey = (device        , seq        ) => `${device}\n${seq}`;
   const snapshots = new Map                ();
-  const known           = [];
+  const inspected = new Set(removed ? state.removedRecoveryInspected : undefined);
+  const known = new Set(inspected);
   let read = false;
   let pending = false;
   const indexSnapshot = (vector                        ) => {
@@ -1131,7 +1133,7 @@ function outgoingLookup(state            , transport           , scope        , 
   };
   for (const [id, entry] of Object.entries(state.files)) {
     if (entry.k === "bad") continue;
-    known.push(id);
+    known.add(id);
     if (entry.k === "log" && entry.s !== undefined) logs.set(logKey(entry.d, entry.s), id);
     if (entry.k === "snapshot" && entry.vv) indexSnapshot(entry.vv);
   }
@@ -1146,13 +1148,24 @@ function outgoingLookup(state            , transport           , scope        , 
     if (!read) {
       read = true;
       try {
-        const listing = await transport.read(scope, known, "recovery");
-        pending = listing.pending.length > 0 || listing.damaged.length > 0;
+        const listing = await transport.read(scope, [...known], "recovery");
+        const unreadable = new Set([...listing.pending, ...listing.damaged.map(({ id }) => id)]);
+        pending = unreadable.size > 0;
         for (const { id, payload } of listing.files) {
           const entry = parseSyncFile(payload);
-          if (entry?.kind === "log") logs.set(logKey(entry.device, entry.seq), id);
-          else if (entry?.kind === "snapshot") indexSnapshot(entry.vv);
+          if (!entry) {
+            pending = true;
+            continue;
+          }
+          if (entry.kind === "log") logs.set(logKey(entry.device, entry.seq), id);
+          else indexSnapshot(entry.vv);
+          if (removed && !unreadable.has(id) && !state.journal?.some((batch) =>
+            entry.kind === "log"
+              ? entry.device === batch.device && entry.seq === batch.seq
+              : (own(entry.vv, batch.device) ?? 0) >= batch.seq
+          )) inspected.add(id);
         }
+        if (inspected.size > (state.removedRecoveryInspected?.length ?? 0)) state.removedRecoveryInspected = [...inspected];
       } catch (error) {
         if (!(error instanceof Error) || error.name === "AbortError" || (!removed && error.name !== "TimeoutError")) throw error;
         pending = true;
@@ -1170,7 +1183,7 @@ function finishOutgoing(state            , file         , { logId }             
   see(state, file.device, now);
 }
 
-async function recoverRemovedOutgoing(state            , transport           , scope        , now        , discard                          , onOutgoingRecovery                         ) {
+async function recoverRemovedOutgoing(state            , transport           , scope        , now        , discard                          , discardAbsent         , onOutgoingRecovery                         ) {
   const remaining            = [];
   const absent                 = [];
   const landed                                            = [];
@@ -1182,7 +1195,7 @@ async function recoverRemovedOutgoing(state            , transport           , s
       continue;
     }
     const match = await findOutgoing(file);
-    if (match === null) {
+    if (match === null || (match === undefined && !discardAbsent)) {
       remaining.push(file);
     } else if (match === undefined) {
       absent.push(...dropped);
@@ -1197,7 +1210,10 @@ async function recoverRemovedOutgoing(state            , transport           , s
     onOutgoingRecovery(file);
   }
   if (remaining.length) state.journal = remaining;
-  else delete state.journal;
+  else {
+    delete state.journal;
+    delete state.removedRecoveryInspected;
+  }
   return true;
 }
 
@@ -1212,6 +1228,7 @@ async function flush(state            , transport           , scope        , dev
     settleDurable(state);
   }
   const { writeDeadline, onOutgoingRecovery } = options;
+  let findOutgoing                                                = undefined;
   for (let index = 0; index < state.journal.length;) {
     let file = state.journal[index] ;
     let payload = JSON.stringify(file);
@@ -1232,7 +1249,7 @@ async function flush(state            , transport           , scope        , dev
       }
       if (expired.size) {
         if (!checkedCarrier) {
-          const landed = await outgoingLookup(state, transport, scope)(file);
+          const landed = await (findOutgoing ??= outgoingLookup(state, transport, scope))(file);
           if (landed === null) break;
           match = landed ?? null;
           if (landed) onOutgoingRecovery?.(file);
@@ -1792,15 +1809,9 @@ const host = ()       => {
 };
 
 async function readCarrier(scope        , known          , mode             )                   {
-  try {
-    return JSON.parse(host().read(scope, JSON.stringify(known), mode))           ;
-  } catch (error) {
-    if (mode === "recovery" && error instanceof Error) {
-      if (error.message === "recovery read timed out") error.name = "TimeoutError";
-      if (error.message === "CancellationError()") error.name = "AbortError";
-    }
-    throw error;
-  }
+  const listing = JSON.parse(host().read(scope, JSON.stringify(known), mode))                                                      ;
+  if ("error" in listing) throw Object.assign(new Error(listing.error), { name: listing.error });
+  return listing;
 }
 
 function loaded()                 {
@@ -1925,7 +1936,7 @@ function fingerprint(c                )         {
     .sort()
     .map((name) => {
       const s = c.scopes[name] ;
-      return [name, s.seq, s.journal?.length ?? 0, s.outbox.length, Object.keys(s.files).length, s.pending, Object.keys(s.damaged).length, s.unapplied.length, s.joined, JSON.stringify(s.vv), JSON.stringify(s.extra), JSON.stringify(s.seen), JSON.stringify(s.skippedOversized)].join("|");
+      return [name, s.seq, s.journal?.length ?? 0, s.removedRecoveryInspected?.length ?? 0, s.outbox.length, Object.keys(s.files).length, s.pending, Object.keys(s.damaged).length, s.unapplied.length, s.joined, JSON.stringify(s.vv), JSON.stringify(s.extra), JSON.stringify(s.seen), JSON.stringify(s.skippedOversized)].join("|");
     });
   return JSON.stringify([c.folder, c.clock, scopes, c.sends, c.acks, c.bookmarks, c.logins, c.floors, c.pulled, c.visited, c.due, c.removals, c.ghosts, c.sent, c.publishedSends]);
 }
@@ -2095,6 +2106,7 @@ async function runCompanionCycle(input            )                       {
   };
   const run = async (scope        , adapters           , profile         ) => {
     const state = (c.scopes[scope] ??= emptyScope());
+    delete state.removedRecoveryInspected;
     const options = scopeOptions(scope, profile, driveOptions);
     const passes = retiring && !state.joined ? 2 : 1;
     let remaining = 0;
@@ -2200,10 +2212,11 @@ async function runCompanionCycle(input            )                       {
       if (!Object.keys(floors).length) delete c.floors[scope];
       if (!Object.keys(mine).length) delete visited[scope];
     }
-    if (app.joined && pullSettled(app)) {
+    if (app.joined) {
+      const discardAbsent = pullSettled(app);
       for (const [scope, state] of Object.entries(c.scopes)) {
         if (!state.journal?.length || !scope.startsWith("p:") || ids.has(scope.slice(2))) continue;
-        const settled = await recoverRemovedOutgoing(state, transport, scope, now(), (key) => key.startsWith("send:"), onOutgoingRecovery);
+        const settled = await recoverRemovedOutgoing(state, transport, scope, now(), (key) => key.startsWith("send:"), discardAbsent, onOutgoingRecovery);
         recovered ||= settled;
       }
     }

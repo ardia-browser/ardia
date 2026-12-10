@@ -2,8 +2,10 @@ package com.ardia.sync
 
 import com.ardia.shared.ScriptEngine
 import com.ardia.sync.core.SyncKeys
+import com.ardia.sync.core.SyncReadTimedOut
 import com.ardia.sync.core.SyncStorage
 import com.ardia.sync.core.SyncVault
+import java.util.concurrent.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
@@ -23,6 +25,8 @@ class SyncHost(
     var journal = SyncJournal()
     var chainSeen = false
     var timedOut = false
+    var recoveryCancellation: CancellationException? = null
+        private set
 
     val coordination: CoordinatedStorage? get() = vault.storage as? CoordinatedStorage
 
@@ -40,9 +44,15 @@ class SyncHost(
         data class Damaged(val id: String, val age: Double)
     }
 
+    fun beginCycle() {
+        coordination?.resume()
+        timedOut = false
+        recoveryCancellation = null
+    }
+
     fun register(script: ScriptEngine) {
         script.register("chainStatus") { chainStatus() }
-        script.register("read") { args -> read(args.at(0), decodeList(args.at(1))) }
+        script.register("read") { args -> read(args.at(0), decodeList(args.at(1)), args.getOrNull(2) == "recovery") }
         script.register("write") { args ->
             vault.write(args.at(0), args.at(1).toByteArray(), args.getOrNull(2)?.toLongOrNull(), now).orEmpty()
         }
@@ -77,8 +87,19 @@ class SyncHost(
         return if (chainSeen || names.any { it != ".DS_Store" }) "missing" else "unavailable"
     }
 
-    private fun read(scope: String, known: List<String>): String {
-        val listing = vault.read(scope, known.toSet())
+    internal fun read(scope: String, known: List<String>, recovering: Boolean): String {
+        val storage = coordination
+        val listing = if (recovering) {
+            try {
+                val read = { vault.read(scope, known.toSet(), recovering = true) }
+                if (storage == null) read() else storage.recoveryRead(read)
+            } catch (cancelled: CancellationException) {
+                recoveryCancellation = cancelled
+                return """{"error":"AbortError"}"""
+            } catch (timeout: SyncReadTimedOut) {
+                return """{"error":"TimeoutError"}"""
+            }
+        } else vault.read(scope, known.toSet())
         if (coordination?.timedOut == true) {
             timedOut = true
             throw SyncStorageTimedOut()

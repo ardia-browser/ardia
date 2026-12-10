@@ -173,6 +173,7 @@ public actor SyncEngine {
     try Task.checkCancellation()
     coordination.resume()
     host.timedOut = false
+    host.recoveryCancelled = false
     try load()
     let input = CycleInput(
       name: local.deviceName,
@@ -185,6 +186,7 @@ public actor SyncEngine {
     do {
       json = try script().callAsync(.sync, "runCompanionCycle", json: [String(decoding: Self.encoder.encode(input), as: UTF8.self)])
     } catch {
+      if host.recoveryCancelled { throw CancellationError() }
       if host.timedOut { return .offline }
       throw error
     }

@@ -3,9 +3,11 @@ package com.ardia.sync
 import com.ardia.sync.core.Base32
 import com.ardia.sync.core.SyncKeys
 import com.ardia.sync.core.SyncReadDeferred
+import com.ardia.sync.core.SyncReadTimedOut
 import com.ardia.sync.core.SyncStorage
 import com.ardia.sync.core.SyncStorageUnavailable
 import java.io.IOException
+import java.util.concurrent.CancellationException
 
 internal class GoogleDriveSyncStorage(
     private val drive: GoogleDriveClient,
@@ -25,6 +27,18 @@ internal class GoogleDriveSyncStorage(
     private var preferredScope: List<String>? = null
     private var reads = 0
     private var bytes = 0L
+
+    private var recovering = false
+
+    override fun <T> recoveryRead(read: () -> T): T {
+        recovering = true
+        try {
+            if (drive.isCancelled) throw CancellationException()
+            return read().also { if (drive.isCancelled) throw CancellationException() }
+        } finally {
+            recovering = false
+        }
+    }
 
     override fun resume() {
         drive.resume()
@@ -227,7 +241,8 @@ internal class GoogleDriveSyncStorage(
     private inline fun <T> usingDrive(block: () -> T): T = try {
         block()
     } catch (problem: SyncStorageUnavailable) {
-        timedOut = true
+        if (recovering && drive.isCancelled) throw CancellationException().also { it.initCause(problem) }
+        if (!recovering || problem !is SyncReadTimedOut) timedOut = true
         throw problem
     }
 

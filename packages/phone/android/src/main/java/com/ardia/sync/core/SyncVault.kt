@@ -1,5 +1,7 @@
 package com.ardia.sync.core
 
+import java.util.concurrent.CancellationException
+
 class SyncVault(val storage: SyncStorage, val keys: SyncKeys) {
     data class File(val id: String, val payload: ByteArray)
 
@@ -68,7 +70,7 @@ class SyncVault(val storage: SyncStorage, val keys: SyncKeys) {
         first?.let { throw RemoveFailed(failed, it) }
     }
 
-    fun read(scope: String, known: Set<String>): Listing {
+    fun read(scope: String, known: Set<String>, recovering: Boolean = false): Listing {
         val listing = Listing()
         val directory = scopePath(scope)
         val names = storage.names(directory).orEmpty()
@@ -98,6 +100,7 @@ class SyncVault(val storage: SyncStorage, val keys: SyncKeys) {
             } catch (error: SyncStorageUnavailable) {
                 throw error
             } catch (error: Exception) {
+                if (recovering && error is CancellationException) throw error
                 listing.damaged += Damaged(id, storage.ageMillis(path) ?: 0L)
             }
         }

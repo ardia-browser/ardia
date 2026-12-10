@@ -501,7 +501,6 @@ fn blend_grain(
     to: &BackdropLayerSpec,
     t: f32,
 ) -> (f32, GrainTexture, u32) {
-    let t = t.clamp(0.0, 1.0);
     let same_appearance = from.appearance == to.appearance;
     let lerped = lerp(from.grain_intensity, to.grain_intensity, t);
     if grain_look(from) == grain_look(to) || (!shows_grain(from) && same_appearance) {

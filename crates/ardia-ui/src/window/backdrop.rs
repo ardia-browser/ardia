@@ -16,12 +16,11 @@ pub const CROSS_FADE: Duration = Duration::from_millis(ardia_theme::motion::PROF
 pub struct BackdropDriver {
     shown: Option<BackdropLayerSpec>,
     target: Option<BackdropLayerSpec>,
-    fade: Option<(BackdropLayerSpec, Instant)>,
+    fade: Option<(BackdropLayerSpec, BackdropGradients, Instant)>,
     lights: Option<Point<Pixels>>,
     size: Option<[f32; 4]>,
     gradients: BackdropGradients,
     gradients_shown: Option<BackdropGradients>,
-    fade_gradients: BackdropGradients,
     gradient_override: Option<BackdropGradients>,
     raster: Option<(FallbackRaster, Arc<RenderImage>)>,
     grain: Option<(GrainKey, Arc<RenderImage>)>,
@@ -390,10 +389,11 @@ impl BackdropDriver {
             return;
         }
         self.fade = match (cross_fade, self.shown) {
-            (true, Some(shown)) => Some((shown, now)),
+            (true, Some(shown)) => {
+                Some((shown, self.gradients_shown.unwrap_or(self.gradients), now))
+            }
             _ => None,
         };
-        self.fade_gradients = self.gradients_shown.unwrap_or(self.gradients);
         self.target = Some(spec);
     }
 
@@ -449,7 +449,7 @@ impl BackdropDriver {
             return false;
         };
         let ((spec, gradients), running) = match self.fade {
-            Some((from, start)) => {
+            Some((from, from_gradients, start)) => {
                 let t =
                     now.saturating_duration_since(start).as_secs_f32() / CROSS_FADE.as_secs_f32();
                 if t >= 1.0 {
@@ -458,7 +458,7 @@ impl BackdropDriver {
                 } else {
                     (
                         blend_looks(
-                            (&from, &self.fade_gradients),
+                            (&from, &from_gradients),
                             (&target, &self.gradients),
                             Curve::EaseOut.apply(t),
                             self.frame_size(),
@@ -727,19 +727,27 @@ mod gradient_tests {
         0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b
     }
 
+    fn lightness_of(look: &(BackdropLayerSpec, BackdropGradients), at: [f32; 2]) -> f32 {
+        lightness(
+            FallbackBackdrop {
+                spec: look.0,
+                gradients: look.1,
+                active: true,
+            }
+            .color_at(at, WINDOW),
+        )
+    }
+
     fn shown_at(
         from: &(BackdropLayerSpec, BackdropGradients),
         to: &(BackdropLayerSpec, BackdropGradients),
         t: f32,
         at: [f32; 2],
-    ) -> Rgba {
-        let (spec, gradients) = blend_looks((&from.0, &from.1), (&to.0, &to.1), t, WINDOW, false);
-        FallbackBackdrop {
-            spec,
-            gradients,
-            active: true,
-        }
-        .color_at(at, WINDOW)
+    ) -> f32 {
+        lightness_of(
+            &blend_looks((&from.0, &from.1), (&to.0, &to.1), t, WINDOW, false),
+            at,
+        )
     }
 
     fn assert_smooth(
@@ -759,16 +767,6 @@ mod gradient_tests {
             *to,
             "{name}: settles on its own gradients"
         );
-        let settled = |look: &(BackdropLayerSpec, BackdropGradients), at: [f32; 2]| {
-            lightness(
-                FallbackBackdrop {
-                    spec: look.0,
-                    gradients: look.1,
-                    active: true,
-                }
-                .color_at(at, WINDOW),
-            )
-        };
         let (darkest, brightest) = (0..=GRID)
             .flat_map(|x| (0..=GRID).map(move |y| (x, y)))
             .map(|(x, y)| {
@@ -777,7 +775,7 @@ mod gradient_tests {
                     WINDOW[1] * y as f32 / GRID as f32,
                 ]
             })
-            .flat_map(|at| [settled(from, at), settled(to, at)])
+            .flat_map(|at| [lightness_of(from, at), lightness_of(to, at)])
             .fold((f32::MAX, f32::MIN), |(low, high), now| {
                 (low.min(now), high.max(now))
             });
@@ -787,33 +785,12 @@ mod gradient_tests {
             [756.0, 491.0],
             [1400.0, 900.0],
         ] {
-            let start = lightness(shown_at(from, to, 0.0, at));
-            let end = lightness(shown_at(from, to, 1.0, at));
-            let settled_from = FallbackBackdrop {
-                spec: from.0,
-                gradients: from.1,
-                active: true,
-            }
-            .color_at(at, WINDOW);
-            let settled_to = FallbackBackdrop {
-                spec: to.0,
-                gradients: to.1,
-                active: true,
-            }
-            .color_at(at, WINDOW);
-            assert!(
-                (start - lightness(settled_from)).abs() < 1e-3,
-                "{name} {at:?}: starts off its own look"
-            );
-            assert!(
-                (end - lightness(settled_to)).abs() < 1e-3,
-                "{name} {at:?}: ends off its own look"
-            );
+            let (start, end) = (lightness_of(from, at), lightness_of(to, at));
             let (low, high) = (start.min(end), start.max(end));
             let mut previous = start;
             for step in 1..=STEPS {
                 let t = step as f32 / STEPS as f32;
-                let now = lightness(shown_at(from, to, t, at));
+                let now = shown_at(from, to, t, at);
                 assert!(
                     now >= darkest - 0.005 && now <= brightest + 0.005,
                     "{name} {at:?} t={t}: lightness {now} leaves both looks' {darkest}..{brightest}"

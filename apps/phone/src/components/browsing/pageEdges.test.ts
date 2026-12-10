@@ -628,18 +628,34 @@ test("TabGrid only enables scrollsToTop while shown", () => {
   const ScrollView = Symbol("ScrollView");
   const View = Symbol("View");
   const AnimatedView = Symbol("AnimatedView");
+  const AnimatedScrollView = Symbol("AnimatedScrollView");
+  const panStub = () => {
+    const chain: Record<string, (...args: unknown[]) => unknown> = {};
+    for (const method of ["withTestId", "enabled", "activeOffsetX", "failOffsetY", "onStart", "onUpdate", "onEnd", "onFinalize"]) chain[method] = () => chain;
+    return chain;
+  };
   const mod = loadTsModule(TAB_GRID_PATH, {
     react,
-    "../../state/app/haptics": { haptics: { barPress: () => undefined } },
-    "react-native": { Pressable: Symbol("Pressable"), ScrollView, StyleSheet: { create: <T,>(s: T) => s }, Text: Symbol("Text"), View },
+    "../../state/app/haptics": { haptics: { barPress: () => undefined, tap: () => undefined, tick: () => undefined } },
+    "react-native": { Platform: { OS: "ios" }, Pressable: Symbol("Pressable"), ScrollView, StyleSheet: { create: <T,>(s: T) => s }, Text: Symbol("Text"), View },
+    "react-native-gesture-handler": { Gesture: { Pan: panStub }, GestureDetector: Symbol("GestureDetector") },
     "react-native-reanimated": {
       __esModule: true,
-      default: { View: AnimatedView },
-      FadeOut: { duration: () => ({}) },
-      LinearTransition: { duration: () => ({}), springify: () => ({ stiffness: () => ({ damping: () => ({ mass: () => ({}) }) }) }) },
+      default: { View: AnimatedView, ScrollView: AnimatedScrollView },
+      cancelAnimation: () => undefined,
+      runOnJS: (fn: unknown) => fn,
       runOnUI: (fn: unknown) => fn,
+      scrollTo: () => undefined,
+      useAnimatedReaction: () => undefined,
+      useAnimatedRef: () => ({ current: null }),
+      useAnimatedScrollHandler: () => () => undefined,
       useAnimatedStyle: () => ({}),
+      useSharedValue: (v: unknown) => ({ value: v }),
+      withSpring: (v: unknown) => v,
+      withTiming: (v: unknown) => v,
     },
+    "@ardia/phone-native": { TabDropView: Symbol("TabDropView"), tabDragAvailable: () => false },
+    "../../lib/deckPull": { pullPagePose: () => ({ x: 0, y: 0, scale: 1, corner: 0 }) },
     "../../lib/pageTone": { shownTone: () => ({ top: "#fff", bottom: "#fff" }) },
     "../../state/browse/deckHold": { useHeldDeckPicture: () => null, useHeldPageTone: () => null },
     "../../state/browse/tabMenus": { menuOpenedHaptic: () => undefined },
@@ -649,7 +665,6 @@ test("TabGrid only enables scrollsToTop while shown", () => {
       capsule: () => 14,
       ChromeSurface: Symbol("ChromeSurface"),
       controlSize: { bar: 44 },
-      deckChromeLayout: { headerSide: 16 },
       FadeView: Symbol("FadeView"),
       font: { footnote: {} },
       shadowCss: () => "",
@@ -658,31 +673,37 @@ test("TabGrid only enables scrollsToTop while shown", () => {
       PlateSymbol: Symbol("PlateSymbol"),
       TabFace: Symbol("TabFace"),
       Tappable: Symbol("Tappable"),
-      tabsLayout: { cardRadius: 16 },
       tabsMotion: { fade: 150 },
       usePressStyle: () => ({}),
       useBackdropDark: () => false,
       useTheme: () => ({ canvas: "#fff", dark: false, headerText: "#000", spaceAccentGlyph: "#00f", cardEdge: "#ccc" }),
     },
+    "../ui/motion": { spring: () => ({ stiffness: 300, damping: 28, mass: 1 }) },
     "./DeckCard": { CardIcon: Symbol("CardIcon"), CardMenu: Symbol("CardMenu"), deckHeaderTitle: () => "Example", ReceivedBadge: Symbol("ReceivedBadge") },
     "./tabCard": { CLOSE_TAB: "Close Tab", tabCardAccess: () => ({}), tabCardTitle: () => "Example", tabCardTitleText: {} },
     "../ui/MenuTrigger": { nativeMenus: () => true },
     "./DeckHeader": { deckHeaderBottom: () => 56 },
     "./tabGridLayout": {
       centredGridOffset: () => 0,
+      tabGridCloseCenter: () => 24,
       tabGridCloseSlot: { side: 44, cellSpacing: 4, topPadding: 8, rowSpacing: 12, lead: 4 },
       tabGridColumns: () => ({ count: 2, width: 170 }),
-      tabGridInsets: () => ({ top: 100, bottom: 90, side: 16 }),
-      tabGridLayout: { topFade: 12, closeGlyph: 14, closePlate: 28, columnSpacing: 12, headerSpacing: 6, selectedEdge: 2 },
-      tabGridMotion: { reflow: { stiffness: 300, damping: 28, mass: 1 } },
-      tabGridRowHeight: () => 220,
+      tabGridCorner: () => 31,
+      tabGridInsets: () => ({ top: 100, bottom: 90, side: 24 }),
+      tabGridLayout: { topFade: 14, closeGlyph: 13.2, closePlate: 24, edge: 24, headerSpacing: 6, selectedEdge: 2.5 },
+      tabGridMotion: { reflow: { stiffness: 300, damping: 28, mass: 1, overshootClamping: true } },
       tabGridStartOffset: () => 0,
     },
-    "../../state/browse/deckPull": { releaseLiveDeckPreview: () => undefined },
+    "./tabGridPlace": loadTsModule(resolve(BROWSING_DIR, "../tabs/tabGridPlace.ts"), {}),
+    "../../state/browse/deckPull": {
+      deckPull: { stage: { value: 0 }, id: { value: "" }, target: { value: null }, shrink: { value: 0 }, pageLive: { value: false }, steady: { value: false } },
+      PULL_STAGE: { growing: 8 },
+      releaseLiveDeckPreview: () => undefined,
+    },
     "../../state/browse/deckTurn": { deckTurn: { live: { value: 0 } } },
   });
   const TabGrid = mod.TabGrid as (props: Record<string, unknown>) => unknown;
-  const geometry = { safeTop: 59, height: 852, width: 393, barCenterY: 790, safeSide: 0 };
+  const geometry = { safeTop: 59, height: 852, width: 393, barCenterY: 790, safeSide: 0, screenCorner: 55 };
 
   const visible = TabGrid({ tabs: [sampleTab], selectedId: "t1", geometry, reduceMotion: false, shown: true, onOpen: () => undefined, onClose: () => undefined });
   assert.equal(findElements(visible, (el) => el.props.testID === "tabGridScroll")[0]!.props.scrollsToTop, true);

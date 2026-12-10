@@ -25,9 +25,10 @@ struct DeckBottomBar: View {
               Image(systemName: "laptopcomputer")
                 .font(.system(size: 18, weight: .medium))
                 .foregroundStyle(.primary)
+                .frame(width: BarInsets.control, height: BarInsets.control)
+                .presentationSource(.spaces)
             }
           }
-          .presentationSource(.spaces)
           .buttonStyle(.plain)
           .accessibilityLabel("Spaces")
           .accessibilityHint("Shows your Mac’s spaces.")

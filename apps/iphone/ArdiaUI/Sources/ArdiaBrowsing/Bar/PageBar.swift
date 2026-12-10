@@ -173,11 +173,11 @@ struct PageBar: View {
     .frame(width: frame.width, height: height)
     .overlay(alignment: .bottom) { loadingLine }
     .clipShape(.capsule)
+    .presentationSource(.reader)
     .handedOff(hiddenAnchor == .address)
     .materializedGlass(true, glass, in: .capsule, handedOff: hiddenAnchor == .address)
     .searchAnchor(.address, shape: .capsule, glyph: .host(page.barHost))
     .modifier(MorphID(id: .address, namespace: morph))
-    .presentationSource(.reader)
     .contentShape(.contextMenuPreview, Capsule())
     .contextMenu { addressMenu }
     .frame(height: fold == 1 ? BarGeometry.pillHitHeight : geometry.control)

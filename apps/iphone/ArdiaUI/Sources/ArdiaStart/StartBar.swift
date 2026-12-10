@@ -31,14 +31,14 @@ struct StartBar: View {
         Button(leading.title, systemImage: leading.symbol, action: actions.leading)
           .frame(width: BarInsets.control, height: BarInsets.control)
           .contentShape(.circle)
-          .materializedGlass(!searching, .regular.interactive(), in: .circle)
           .presentationSource(.spaces)
+          .materializedGlass(!searching, .regular.interactive(), in: .circle)
         plus
         Button("Settings", systemImage: "gearshape", action: actions.settings)
           .frame(width: BarInsets.control, height: BarInsets.control)
           .contentShape(.circle)
-          .materializedGlass(!searching, .regular.interactive(), in: .circle)
           .presentationSource(.settings)
+          .materializedGlass(!searching, .regular.interactive(), in: .circle)
       }
       .labelStyle(.iconOnly)
       .font(.system(size: 16, weight: .medium))

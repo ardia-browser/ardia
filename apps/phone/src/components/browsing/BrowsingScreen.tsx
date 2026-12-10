@@ -6,6 +6,7 @@ import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { runOnJS, useAnimatedProps, useAnimatedStyle, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BAR_SHOWN, barShown, bottomBarCollapses, collapsedPillBottom, fittedBottom, followScroll, obscuredBottom, pageInsets, type BarCollapse } from "../../lib/barCollapse";
+import { pageIsInsecure } from "../../lib/addressSecurity";
 import type { Design } from "../../lib/design";
 import { neighbours, PAGER } from "../../lib/pagerPhysics";
 import { SystemBarsFor } from "../../state/app/systemBars";
@@ -131,16 +132,17 @@ function DeckAddresses() {
   const privates = useTabs((s) => s.privates);
   const theme = usePageTheme();
   const blank = usePageUnderBars() ? theme.pageSurface : theme.canvas;
+  const insecureKey = usePages((s) => [...open, ...privates].map((t) => (pageIsInsecure(t.url, s.navigation[t.id]) ? t.id : "")).join("|"));
   useEffect(() => {
     const table: Record<string, DestinationAddress> = {};
     const pages = usePages.getState();
     for (const tab of [...open, ...privates]) {
-      const address = barAddress(tab);
+      const address = barAddress(tab, pages.navigation[tab.id]);
       const fill = shownTone(shownPageTone(pages, tab.id), tab.themeColorHex)?.bottom ?? blank;
       table[tab.id] = { host: address.host, spoken: spokenAddress(address), isPrivate: address.isPrivate, insecure: address.insecure, fill };
     }
     publishDestinationAddresses(table);
-  }, [open, privates, blank]);
+  }, [open, privates, blank, insecureKey]);
   return null;
 }
 
@@ -270,7 +272,11 @@ const BrowsingPage = memo(function BrowsingPage({ tab, primed }: { tab: BrowserT
   const right = useTabWhile(around.right ?? "", around.right !== null);
   const cutsSwipe = tabSwitchCuts() && !probes("landed");
   const lineTabs = useLineTabs(cutsSwipe ? swipeLine : NO_LINE);
-  const spokenLine = useMemo(() => Object.fromEntries(lineTabs.flatMap((each) => (each ? [[each.id, spokenAddress(barAddress(each))]] : []))) as Record<string, string>, [lineTabs]);
+  const lineInsecureKey = usePages((s) => lineTabs.map((each) => (each && pageIsInsecure(each.url, s.navigation[each.id]) ? each.id : "")).join("|"));
+  const spokenLine = useMemo(() => {
+    const navigation = usePages.getState().navigation;
+    return Object.fromEntries(lineTabs.flatMap((each) => (each ? [[each.id, spokenAddress(barAddress(each, navigation[each.id]))]] : []))) as Record<string, string>;
+  }, [lineTabs, lineInsecureKey]);
   const [swiping, setSwiping] = useState(false);
   const aheadCards = useMemo(() => (swiping ? cardsAhead(swipeLine, lineTabs, tab.id) : NO_AHEAD), [swiping, swipeLine, lineTabs, tab.id]);
   const runHeldAction = useCallback((id: string, action: BarAction) => {

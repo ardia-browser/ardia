@@ -5,6 +5,7 @@ import { dirname, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import * as addressSecurity from "../../lib/addressSecurity.ts";
 import * as barCollapse from "../../lib/barCollapse.ts";
 
 const BROWSING_DIR = dirname(fileURLToPath(import.meta.url));
@@ -205,8 +206,9 @@ function renderBrowsingScreen(opts: { os: "ios" | "android"; design: "redesigned
     return gesture;
   };
   const pageBarNotes: string[] = [];
-  const pagesState: { fullscreen: Record<string, boolean>; tones: Record<string, unknown>; lastTones: Record<string, unknown>; heldTones: Record<string, unknown> } = {
+  const pagesState: { fullscreen: Record<string, boolean>; navigation: Record<string, unknown>; tones: Record<string, unknown>; lastTones: Record<string, unknown>; heldTones: Record<string, unknown> } = {
     fullscreen: opts.fullscreen ? { t1: true } : {},
+    navigation: {},
     tones: {},
     lastTones: {},
     heldTones: {},
@@ -234,6 +236,7 @@ function renderBrowsingScreen(opts: { os: "ios" | "android"; design: "redesigned
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 59, bottom: 34, left: 0, right: 0 }) },
     "../../state/app/launchFlags": { probes: () => false },
     "../../state/app/interactionPerf": { countRender: () => undefined },
+    "../../lib/addressSecurity": addressSecurity,
     "../../lib/barCollapse": barCollapse,
     "../../lib/pagerPhysics": { neighbours: () => ({ left: "t2", right: null }), PAGER: { minimumDistance: 8 } },
     "../../state/app/systemBars": { SystemBarsFor: Symbol("SystemBarsFor") },

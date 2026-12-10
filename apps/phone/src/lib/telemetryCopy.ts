@@ -412,6 +412,15 @@ export const PHONE_WHATS_SENT: { title: string; items: SentItem[] }[] = [
         text: "In the same daily counts: how often you opened a finished download from its notification and how often you cancelled a running download from outside Ardia, never for a private download. Counts only, never which file or site",
         fields: ["download_notifications_opened", "download_notification_cancels"],
       },
+      {
+        text: "In the same daily counts: how often you tapped Try Again on a page that couldn’t load, never while browsing privately. A count only, never which page",
+        fields: ["pages_retried"],
+      },
+      {
+        text: "In the same daily counts, on iPhone: how often you chose Visit Website after a certificate warning, and how often you confirmed or dismissed a download prompt. Counts only, never which site, file or name, and never while browsing privately",
+        fields: ["certificate_warnings_bypassed", "download_prompts_accepted", "download_prompts_dismissed"],
+        os: "ios",
+      },
     ],
   },
 ];

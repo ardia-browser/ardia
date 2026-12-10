@@ -91,11 +91,10 @@ use ardia_state::{BrowserState, BrowserStore, Interest, Subscription, Topics, Wi
 use futures::task::AtomicWaker;
 use gpui::WindowAppearance;
 
+pub use ardia_ui::settings::extras::CONTROL_PLUGIN;
 pub use manager::{Manager, ManagerConfig};
 
 use crate::coordinator::AppCoordinator;
-
-pub const CONTROL_PLUGIN: &str = "cli";
 
 pub struct ThemeBell {
     rung: AtomicBool,

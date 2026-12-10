@@ -580,17 +580,12 @@ impl AppCoordinator {
     }
 
     pub(crate) fn enable_control_after_install(&self, request: u64) {
-        let plugin = crate::plugins::v3::CONTROL_PLUGIN;
-        let Some(manager) = self
+        let plugin_on = self
             .plugins_v3()
             .filter(|manager| manager.safe_mode().is_none())
-        else {
-            return;
-        };
-        if !manager
-            .official_detail(plugin)
-            .is_some_and(|detail| detail.enabled)
-        {
+            .and_then(|manager| manager.official_detail(crate::plugins::v3::CONTROL_PLUGIN))
+            .is_some_and(|detail| detail.enabled);
+        if !plugin_on {
             return;
         }
         let writes = self.bridge.lock().program_control.writes();

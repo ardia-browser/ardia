@@ -465,18 +465,8 @@ pub fn official_rows(view: &SettingsWindowView) -> Vec<AnyElement> {
 fn official_row(view: &SettingsWindowView, plugin: &OfficialPlugin) -> AnyElement {
     let p = view.look.p;
     let name = plugin.name.clone();
-    let programs = programs_of(view, &name);
-    let busy = view.extras.official_busy.contains(&name);
     let detail = view.host.plugin_detail(&name);
-    let unsaved = detail.as_ref().is_some_and(|d| d.unsaved);
-    let failure = view
-        .extras
-        .official_failures
-        .get(&name)
-        .map(String::as_str)
-        .or(unsaved.then_some(UNSAVED));
-    let progress = view.host.official_install_progress(name.clone());
-    let shown = official_view(plugin, programs.as_ref(), busy, failure, progress);
+    let shown = official_shown(view, plugin, detail.as_ref());
     let full_control = detail.as_ref().is_some_and(|d| d.full_control);
     let problem = detail
         .as_ref()
@@ -608,33 +598,49 @@ fn official_action(view: &SettingsWindowView, name: &str, action: &'static str) 
     .into_any_element()
 }
 
-fn official_status_row(view: &SettingsWindowView, name: &str) -> Option<AnyElement> {
+fn official_shown(
+    view: &SettingsWindowView,
+    plugin: &OfficialPlugin,
+    detail: Option<&PluginDetail>,
+) -> OfficialView {
+    let name = &plugin.name;
+    let failure = view
+        .extras
+        .official_failures
+        .get(name)
+        .map(String::as_str)
+        .or(detail.is_some_and(|d| d.unsaved).then_some(UNSAVED));
+    official_view(
+        plugin,
+        programs_of(view, name).as_ref(),
+        view.extras.official_busy.contains(name),
+        failure,
+        view.host.official_install_progress(name.clone()),
+    )
+}
+
+fn official_status_row(view: &SettingsWindowView, detail: &PluginDetail) -> Option<AnyElement> {
     let p = view.look.p;
+    let name = detail.name.as_str();
     let plugin = official_plugins(view)
         .into_iter()
         .find(|plugin| plugin.name == name)?;
-    let failure = view.extras.official_failures.get(name).map(String::as_str);
-    let shown = official_view(
-        &plugin,
-        programs_of(view, name).as_ref(),
-        view.extras.official_busy.iter().any(|busy| busy == name),
-        failure,
-        view.host.official_install_progress(name.to_owned()),
-    );
-    let action = shown.action.filter(|_| shown.installed);
-    let pending = shown.installed && shown.busy && shown.status.is_some();
-    if action.is_none() && !pending {
+    let shown = official_shown(view, &plugin, Some(detail));
+    if !shown.installed {
         return None;
     }
-    let mut status = row("plugin-official-status", &p).title(match action {
-        _ if pending => "Installing",
-        Some("again") => "Needs attention",
-        _ => "Update",
-    });
-    status = match action.filter(|_| !shown.busy) {
-        Some(action) => status.child(official_action(view, name, action)),
-        None => status.child(spinner(14., p.text_secondary)),
+    let (title, control) = match shown.action {
+        Some("again") => ("Needs attention", official_action(view, name, "again")),
+        Some(action) => ("Update", official_action(view, name, action)),
+        None if shown.busy => (
+            "Installing",
+            spinner(14., p.text_secondary).into_any_element(),
+        ),
+        None => return None,
     };
+    let mut status = row("plugin-official-status", &p)
+        .title(title)
+        .child(control);
     if let Some(line) = shown.status {
         status = status.description(line);
     }
@@ -959,7 +965,7 @@ pub fn plugin_page(view: &SettingsWindowView, name: &str) -> AnyElement {
         ));
     }
     if detail.official
-        && let Some(status) = official_status_row(view, name)
+        && let Some(status) = official_status_row(view, &detail)
     {
         top.push(status);
     }

@@ -23,11 +23,11 @@ import { canShareTab, copyTabLink, shareTab } from "../../state/browse/tabMenus"
 import { actionWords } from "../../lib/sharedWords";
 import { CARD_MENU_ACTION, CLOSE_TAB, tabCardAccess, tabCardTitle, tabCardTitleText, useIsActiveTab } from "./tabCard";
 import { openSettings } from "../../state/settings/nav";
-import { useIsPinned, useSendTargets, useSyncEnabled, useSyncView } from "../../state/sync/hooks";
+import { useIsPinned, useSendTargets, useSyncEnabled, useMoveSpaces } from "../../state/sync/hooks";
 import { pinToMac, sendTab, type sendTargetsFor } from "../../state/sync/actions";
 import { useTabSpaces } from "../../state/tabs/hooks";
 import { moveTargets } from "../../state/tabs/spaces";
-import { moveToSpaceWithUndo } from "./deckUndo";
+import { moveTabToSpace } from "../../state/tabs/store";
 import type { SyncedProfile } from "../../state/sync/store";
 import { isLabBuild } from "../../platform/lab";
 import { launchArguments } from "../../state/app/launchFlags";
@@ -420,6 +420,7 @@ const CARD_MENU_ICONS: Record<string, { icon: SymbolName; systemImage: string }>
   [actionWords.copyLink]: { icon: iconRoles.copyLink, systemImage: "link" },
   [actionWords.share]: { icon: iconRoles.share, systemImage: "square.and.arrow.up" },
   "Pin to Mac": { icon: "star", systemImage: "star" },
+  "Pinned to Mac": { icon: "starFill", systemImage: "star.fill" },
   "Move to Space": { icon: "squareStack", systemImage: "square.stack" },
   [CLOSE_TAB]: { icon: "xmark", systemImage: "xmark" },
 };
@@ -441,9 +442,9 @@ function plainCardMenuItems(tab: BrowserTab, { devices, pinned, syncEnabled, spa
       : devices.length > 1
         ? [{ label: "Send to Device", children: devices.map((device): MenuItem => ({ label: device.name, icon: device.kind === "phone" ? "iphone" : "laptop", systemImage: deviceSystemImage(device), onPress: send(device) })) }]
         : [];
-  const pin: MenuItem[] = tab.isPrivate || !syncEnabled ? [] : [{ label: "Pin to Mac", checked: pinned, onPress: () => void pinToMac(tab, () => openSettings({ page: "sync" })) }];
+  const pin: MenuItem[] = tab.isPrivate || !syncEnabled ? [] : pinned ? [{ label: "Pinned to Mac", disabled: true, onPress: () => undefined }] : [{ label: "Pin to Mac", onPress: () => void pinToMac(tab, () => openSettings({ page: "sync" })) }];
   const others = tab.isPrivate ? [] : spaces;
-  const move: MenuItem[] = others.length ? [{ label: "Move to Space", children: others.map((space): MenuItem => ({ label: space.name, systemImage: spaceSystemImage(space.name, space.icon), onPress: () => moveToSpaceWithUndo(tab, space) })) }] : [];
+  const move: MenuItem[] = others.length ? [{ label: "Move to Space", children: others.map((space): MenuItem => ({ label: space.name, systemImage: spaceSystemImage(space.name, space.icon), onPress: () => moveTabToSpace(tab.id, space.syncId, space.name) })) }] : [];
   return [{ label: actionWords.copyLink, onPress: () => copyTabLink(tab) }, { label: actionWords.share, onPress: () => shareTab(tab) }, ...sends, ...pin, ...move, "divider", closing];
 }
 
@@ -451,14 +452,17 @@ export type CardDrag = { onStart: (id: string) => void; onEnd: (id: string, move
 
 type CardMenuProps = { tab: BrowserTab; close: () => void; testID: string; haptic?: () => void; style?: StyleProp<ViewStyle>; drag?: CardDrag; children: (handlers: MenuHandlers) => ReactNode };
 
-export const cardDragItem = (tab: BrowserTab): TabDragItem | null => (tab.isPrivate || !canShareTab(tab) ? null : { id: tab.id, url: tab.url, title: tab.title });
+export const cardDragItem = (tab: BrowserTab): TabDragItem =>
+  tab.isPrivate || !canShareTab(tab)
+    ? { id: tab.id, url: "", title: "", localOnly: true }
+    : { id: tab.id, url: tab.url, title: tab.title, localOnly: false };
 
 export function CardMenu({ tab, close, testID, haptic, style, drag, children }: CardMenuProps) {
   const devices = useSendTargets(tab.id);
   const pinned = useIsPinned(tab.id);
   const syncEnabled = useSyncEnabled();
   const tabSpaces = useTabSpaces();
-  const profiles = useSyncView().profiles;
+  const profiles = useMoveSpaces();
   const spaces = moveTargets(tabSpaces, profiles, tab);
   const items = cardMenuItems(tab, { devices, pinned, syncEnabled, spaces, icons: true }, close);
   if (drag && nativeMenus()) return <DraggableCardMenu testID={testID} tab={tab} items={items} drag={drag} style={style}>{children({})}</DraggableCardMenu>;
@@ -582,7 +586,7 @@ export function OpeningCard({ tab, geometry: g, centerX, centerY, growsAtMount =
   const host = display(tab.url).host;
   const title = tabCardTitle(tab, host);
   const start = { translateX: centerX - g.width / 2, translateY: centerY - g.height / 2, scale: frame.startScale, cornerRadius: g.cardCorner / frame.startScale };
-  const to = grown ? { translateX: 0, translateY: 0, scale: full, cornerRadius: endsSquare ? 0 : DECK.displayCornerRadius / full } : start;
+  const to = grown ? { translateX: 0, translateY: 0, scale: full, cornerRadius: endsSquare ? 0 : g.screenCorner / full } : start;
   return (
     <MotionView
       testID="openingCard"

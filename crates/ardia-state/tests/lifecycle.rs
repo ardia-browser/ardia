@@ -35,12 +35,11 @@ impl Env {
         Self { w, win }
     }
 
-    fn with_top_app(keep: bool) -> (Self, TabId) {
+    fn with_top_app() -> (Self, TabId) {
         let mut e = Self::new();
         let app = e.tab("app.com");
         e.pin(&app, TabPin::TILE);
         e.set_url(&app, "https://app.com/inbox");
-        e.set("keepTopAppsRunning", keep);
         (e, app)
     }
 
@@ -1112,53 +1111,38 @@ fn session_reload_handles_dock_reopen_cycles_and_collapsed_group_rows() {
 }
 
 #[test]
-fn top_apps_keep_running_switch_away_and_avoid_successor_landing() {
-    for keep in [true, false] {
-        let n = u64::from(keep);
-        let (mut e, app) = Env::with_top_app(keep);
-        let other = e.tab("other.com");
-        e.activate(&app);
-        let closed = e.s().closed.tabs.len();
-        let out = e.close(&[&app], false);
-        assert_eq!(e.active(), other);
-        assert_eq!(e.tab_of(&app).page.kind == PageKind::Asleep, !keep);
-        assert_eq!(e.s().closed.tabs.len(), closed + usize::from(!keep));
-        assert_eq!(counted(&out, "top_app_closes_kept_running"), n);
-        e.check();
+fn cmd_w_always_unloads_a_top_app_and_closing_beside_it_lands_on_it() {
+    let (mut e, app) = Env::with_top_app();
+    let other = e.tab("other.com");
+    e.activate(&app);
+    let closed = e.s().closed.tabs.len();
+    e.close(&[&app], false);
+    assert_eq!(e.active(), other);
+    assert_eq!(e.tab_of(&app).page.kind, PageKind::Asleep);
+    assert!(e.tab_of(&app).is_unloaded(), "the page is gone, not asleep");
+    assert_eq!(e.s().closed.tabs.len(), closed + 1);
+    e.check();
 
-        for last_closes in [false, true] {
-            if last_closes && !keep {
-                continue;
-            }
-            let (mut e, app) = Env::with_top_app(keep);
-            let blank = e.blank();
-            let page = e.tab("page.com");
-            e.close(&[&blank], false);
-            e.activate(&page);
-            assert!(e.tab_of(&app).page.has_page());
-            e.close(&[&page], last_closes);
-            assert!(e.s().windows.contains_key(&e.win));
-            if keep {
-                assert!(e.active() != app && e.w.active_url(&e.win).is_empty());
-            } else {
-                assert_eq!(e.active(), app);
-            }
-            e.check();
-        }
+    let (mut e, app) = Env::with_top_app();
+    let blank = e.blank();
+    let page = e.tab("page.com");
+    e.close(&[&blank], false);
+    e.activate(&page);
+    assert!(e.tab_of(&app).page.has_page());
+    e.close(&[&page], false);
+    assert!(e.s().windows.contains_key(&e.win));
+    assert_eq!(e.active(), app);
+    e.check();
 
-        let (mut e, app) = Env::with_top_app(keep);
-        let blank = e.blank();
-        e.activate(&blank);
-        let out = e.close(&[&blank], true);
-        assert_eq!(e.s().windows.contains_key(&e.win), !keep);
-        assert_eq!(counted(&out, "top_app_windows_closed_from_new_tab"), n);
-        if !keep {
-            assert_eq!(e.active(), app);
-        }
-        e.check();
-    }
+    let (mut e, app) = Env::with_top_app();
+    let blank = e.blank();
+    e.activate(&blank);
+    e.close(&[&blank], true);
+    assert!(e.s().windows.contains_key(&e.win));
+    assert_eq!(e.active(), app);
+    e.check();
 
-    let (mut e, app) = Env::with_top_app(true);
+    let (mut e, app) = Env::with_top_app();
     let other = e.tab("other.com");
     e.activate(&other);
     assert!(e.tab_of(&app).page.has_page());
@@ -1167,6 +1151,19 @@ fn top_apps_keep_running_switch_away_and_avoid_successor_landing() {
     assert_eq!(e.tab_of(&app).page.kind, PageKind::Asleep);
     assert!(e.tab_of(&app).is_pinned() && e.s().closed.tabs.len() == closed + 1);
     assert_eq!(e.active(), other);
+    e.check();
+}
+
+#[test]
+fn a_retired_keep_top_apps_running_setting_no_longer_keeps_a_top_app_loaded() {
+    let (mut e, app) = Env::with_top_app();
+    e.set("keepTopAppsRunning", true);
+    let other = e.tab("other.com");
+    e.activate(&app);
+    e.close(&[&app], false);
+    assert_eq!(e.active(), other);
+    assert!(e.tab_of(&app).is_unloaded());
+    assert!(!e.s().settings.extra.contains_key("keepTopAppsRunning"));
     e.check();
 }
 
@@ -1367,4 +1364,151 @@ fn a_pin_parked_at_the_old_default_page_zoom_comes_back_at_the_new_one() {
     });
     assert_eq!(parked_zooms(&w), [1.25, 1.5]);
     check_invariants(&w.state);
+}
+
+fn listed_in(e: &Env, profile: &ProfileId) -> Vec<TabId> {
+    e.order()
+        .into_iter()
+        .filter(|t| &e.tab_of(t).profile_id == profile)
+        .collect()
+}
+
+#[test]
+fn tabs_moved_to_another_profile_land_where_new_tabs_do() {
+    let positions = [
+        NewTabPosition::Top,
+        NewTabPosition::Bottom,
+        NewTabPosition::NextToCurrent,
+    ];
+    for personal_first in [false, true] {
+        for position in positions {
+            let mut e = Env::new();
+            let personal = e.w.default_profile();
+            let work = e.profile("Work");
+            let win = e.win.clone();
+            let fill = |e: &mut Env, profile: &ProfileId| {
+                e.switch(&win, profile);
+                if profile == &personal {
+                    e.tabs(["p1.com", "p2.com", "p3.com"]).to_vec()
+                } else {
+                    let made = e.tabs(["w1.com", "w2.com"]).to_vec();
+                    e.activate(&made[0]);
+                    made
+                }
+            };
+            let (moving, active_work) = if personal_first {
+                let moving = fill(&mut e, &personal);
+                (moving, fill(&mut e, &work)[0].clone())
+            } else {
+                let active_work = fill(&mut e, &work)[0].clone();
+                (fill(&mut e, &personal), active_work)
+            };
+            e.switch(&win, &personal);
+            e.set("newTabPosition", position);
+            let mut expected = listed_in(&e, &work);
+            let arriving = [moving[0].clone(), moving[1].clone()];
+            let at = match position {
+                NewTabPosition::Top => 0,
+                NewTabPosition::Bottom => expected.len(),
+                NewTabPosition::NextToCurrent => {
+                    expected.iter().position(|t| *t == active_work).unwrap() + 1
+                }
+            };
+            expected.splice(at..at, arriving.iter().cloned());
+            e.act(Action::MoveTabsToProfile {
+                tabs: arriving.to_vec(),
+                profile: work.clone(),
+                before: None,
+                background: false,
+            });
+            assert_eq!(
+                listed_in(&e, &work),
+                expected,
+                "{position:?} with personal tabs first: {personal_first}"
+            );
+            e.check();
+        }
+    }
+}
+
+#[test]
+fn a_little_ardia_page_opened_in_another_profile_lands_at_the_top() {
+    let mut e = Env::new();
+    let personal = e.w.default_profile();
+    let work = e.profile("Work");
+    let win = e.win.clone();
+    e.switch(&win, &work);
+    e.tabs(["w1.com", "w2.com"]);
+    e.switch(&win, &personal);
+    e.tabs(["p1.com", "p2.com"]);
+    e.set("newTabPosition", NewTabPosition::Top);
+    let little = e.open_win(WindowKind::LittleArdia, Some(personal.clone()), "link.com");
+    e.switch(&little, &work);
+    let page = e.w.active(&little);
+    e.promote_little(&little);
+    assert_eq!(e.win().profile_id, work);
+    assert_eq!(listed_in(&e, &work).first(), Some(&page));
+    let back = e.open_win(WindowKind::LittleArdia, Some(personal.clone()), "back.com");
+    let page = e.w.active(&back);
+    e.promote_little(&back);
+    assert_eq!(e.win().profile_id, personal);
+    assert_eq!(listed_in(&e, &personal).first(), Some(&page));
+    e.check();
+}
+
+fn regular_in(e: &Env, profile: &ProfileId) -> Vec<TabId> {
+    listed_in(e, profile)
+        .into_iter()
+        .filter(|t| !e.s().in_pinned_container(t.as_str()))
+        .collect()
+}
+
+#[test]
+fn a_pinned_tab_moved_first_doesnt_steer_where_the_regular_tabs_land() {
+    let mut e = Env::new();
+    let personal = e.w.default_profile();
+    let work = e.profile("Work");
+    let win = e.win.clone();
+    e.switch(&win, &work);
+    e.tabs(["w1.com", "w2.com"]);
+    e.switch(&win, &personal);
+    let [pinned, regular] = e.tabs(["pinned.com", "regular.com"]);
+    e.pin(&pinned, TabPin::Row);
+    e.set("newTabPosition", NewTabPosition::Bottom);
+    let mut expected = regular_in(&e, &work);
+    expected.push(regular.clone());
+    e.act(Action::MoveTabsToProfile {
+        tabs: vec![pinned.clone(), regular],
+        profile: work.clone(),
+        before: None,
+        background: false,
+    });
+    assert_eq!(e.tab_of(&pinned).profile_id, work);
+    assert!(e.s().in_pinned_container(pinned.as_str()));
+    assert_eq!(regular_in(&e, &work), expected);
+    e.check();
+}
+
+#[test]
+fn a_batch_from_two_windows_keeps_its_order_in_each_window() {
+    let mut e = Env::new();
+    let personal = e.w.default_profile();
+    let work = e.profile("Work");
+    let win = e.win.clone();
+    e.switch(&win, &work);
+    e.tabs(["w1.com", "w2.com"]);
+    e.switch(&win, &personal);
+    let [a1, a2] = e.tabs(["a1.com", "a2.com"]);
+    let other = e.open_win(WindowKind::Main, Some(personal.clone()), "b0.com");
+    let b1 = e.w.open_tab(&other, "b1.com");
+    e.set("newTabPosition", NewTabPosition::Top);
+    e.act(Action::MoveTabsToProfile {
+        tabs: vec![a1.clone(), b1.clone(), a2.clone()],
+        profile: work.clone(),
+        before: None,
+        background: true,
+    });
+    assert_eq!(e.tab_of(&b1).profile_id, work);
+    assert_eq!(regular_in(&e, &work)[..2], [a1, a2]);
+    e.check();
 }

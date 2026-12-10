@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { ARCHIVE_SEARCH_DELAY_MS, archiveDayTitle } from "../../lib/archiveDay";
+import { haptics } from "../../state/app/haptics";
 import { ArchiveTile } from "./ArchiveTile";
 import { BackHandler, Platform, Pressable, SectionList, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import Animated from "react-native-reanimated";
@@ -64,7 +65,10 @@ export function ArchiveView() {
       title: "Delete All Archived Tabs?",
       message: "This can’t be undone.",
       action: "Delete All",
-      run: clearArchivedTabs,
+      run: () => {
+        haptics.warning();
+        clearArchivedTabs();
+      },
     });
   const items: MenuItem[] = [
     {
@@ -162,7 +166,7 @@ export function ArchiveView() {
             {...frame?.list(false)}
             contentContainerStyle={{ paddingBottom: insets.bottom + space.l }}
             renderSectionHeader={({ section }) =>
-              section.title ? <Text style={[font.footnote, styles.section, { color: theme.secondaryLabel }]}>{section.title}</Text> : <View style={styles.sectionGap} />
+              section.title ? <Text style={[font.footnote, styles.section, { color: theme.secondaryLabel }]}>{section.title.toLocaleUpperCase()}</Text> : <View style={styles.sectionGap} />
             }
             renderItem={({ item, index, section }) => (
               <ArchiveRow
@@ -210,6 +214,7 @@ function rowMenuItems(tab: BrowserTab): MenuItem[] {
 }
 
 function restoreRow(tab: BrowserTab) {
+  haptics.selection();
   openArchivedTab(tab);
 }
 

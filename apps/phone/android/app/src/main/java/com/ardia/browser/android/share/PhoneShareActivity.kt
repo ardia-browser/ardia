@@ -4,7 +4,6 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -12,11 +11,14 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
-import com.ardia.browser.android.BrowserActivity
+import com.ardia.appmodel.SystemLink
+import com.ardia.browser.BrowserUrl
+import com.ardia.browser.android.SystemIntents
 import com.ardia.browser.android.system.SystemDevice
 import com.ardia.browser.android.system.SystemStore
 import com.ardia.design.ArdiaTheme
 import com.ardia.phone.PhoneBrowsingSource
+import com.ardia.phone.PhoneSystemLinks
 import com.ardia.phone.ShareSends
 import com.ardia.phone.SyncOffer
 import com.ardia.phone.UsageConsent
@@ -61,11 +63,20 @@ class PhoneShareActivity : ComponentActivity() {
         private const val TEXT_LIMIT = 16 * 1024
         private const val SUBJECT_LIMIT = 1024
 
-        private fun openInMain(activity: Activity, link: String): Boolean = try {
-            activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link), activity, BrowserActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            true
-        } catch (missing: ActivityNotFoundException) {
-            false
+        internal fun openInMain(context: Context, link: SystemLink): Boolean {
+            val uri = link.uri
+            val handoff = when {
+                PhoneSystemLinks.fitsLink(uri) -> SystemIntents.main(context, uri)
+                link is SystemLink.Open && BrowserUrl.isWeb(link.url) && PhoneSystemLinks.fitsLink(link.url) ->
+                    SystemIntents.main(context, link.url).putExtra(PhoneSystemLinks.SOURCE_EXTRA, "extension")
+                else -> return false
+            }
+            return try {
+                context.startActivity(handoff)
+                true
+            } catch (missing: ActivityNotFoundException) {
+                false
+            }
         }
 
         fun sharedPage(intent: Intent?): SharedPage {

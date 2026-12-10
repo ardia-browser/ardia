@@ -30,7 +30,7 @@ import {
 } from "@expo/ui/swift-ui/modifiers";
 import type { PinnedSection, PinnedTile, SyncedProfile } from "../../platform/sync";
 import { spaceTone } from "../../lib/profileLook";
-import { haptics } from "../../state/app/haptics";
+import { haptic } from "../../state/app/haptics";
 import { closeArchive, openArchive, useBrowse } from "../../state/browse/store";
 import { copyLink } from "../../state/browse/tabMenus";
 import { openSettings } from "../../state/settings/nav";
@@ -90,7 +90,7 @@ function SpacesSheetContent() {
   const switchTo = (id: string, swiped: boolean) => {
     if (!id || id === profile?.syncId) return;
     setSelection(id);
-    haptics.selection();
+    haptic("detent");
     if (swiped) countUsage("spaces_swiped");
     selectProfile(id);
   };
@@ -131,7 +131,7 @@ function SpacesSheetContent() {
 function SpacesFallback({ off, waiting }: { off: boolean; waiting: boolean }) {
   const action = <ExpoSettingsAction title={off ? syncWords.connect : destinationWords.sync} size="compact" onPress={() => openSettings({ page: off ? "syncConnect" : "sync" })} />;
   if (waiting) return <ListLoading label={WAITING_FOR_MAC} action={action} />;
-  return <ContentUnavailableView title="Your Mac’s Spaces" systemImage="macbook.and.iphone" description={off ? "Spaces come from Ardia on your Mac." : WAITING_FOR_MAC} modifiers={[frame({ maxHeight: FILL })]} actions={action} />;
+  return <ContentUnavailableView title="Your Mac’s Spaces" systemImage="macbook.and.iphone" description={off ? "Every tab, anywhere." : WAITING_FOR_MAC} modifiers={[frame({ maxHeight: FILL })]} actions={action} />;
 }
 
 function HeaderFace({ label, onPress, children }: { label: string; onPress: () => void; children: ReactElement }) {

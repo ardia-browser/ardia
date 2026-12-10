@@ -32,6 +32,7 @@ pub const RETRY_AFTER: Duration = Duration::from_millis(250);
 pub const PAGE_IDLE: Duration = Duration::from_secs(10);
 pub const SETTLE_AFTER_LAUNCH: Duration = Duration::from_millis(1500);
 pub const INHERIT_ATTEMPTS: u32 = 6;
+pub const LAUNCH_READS: u32 = 6;
 pub const PAGE_LOAD_LIMIT: Duration = Duration::from_secs(10);
 pub const MAX_HIDING_FILTER: usize = 1024;
 
@@ -69,6 +70,7 @@ pub struct BlockerBook {
     fail_next: bool,
     idle_after: Option<Duration>,
     menu_point: Option<menu_pick::MenuPoint>,
+    launch_reading: bool,
 }
 
 impl BlockerBook {
@@ -379,6 +381,16 @@ pub fn delay(duration: Duration) -> oneshot::Receiver<()> {
     crate::counted::sleep_under("ardia-blocker-timer", duration)
 }
 
+struct LaunchReading(Weak<AppCoordinator>);
+
+impl Drop for LaunchReading {
+    fn drop(&mut self) {
+        if let Some(me) = self.0.upgrade() {
+            me.bridge.lock().blocker.launch_reading = false;
+        }
+    }
+}
+
 enum BlockerLoad {
     Done(Result<String, String>),
     Asked(Reply<Option<String>>),
@@ -549,6 +561,7 @@ impl AppCoordinator {
                 url: format!("{}{}", scripts::origin_of(extension), scripts::PAGE_FILE),
                 profile,
                 foreground: true,
+                container: None,
             },
         );
         let tab = opened.map_err(|problem| problem.to_string())?;
@@ -893,7 +906,7 @@ impl AppCoordinator {
         for profile in waiting {
             self.inherit_default(profile, 0, false);
         }
-        self.refresh_content_blocker();
+        self.read_content_blocker_at_launch();
     }
 
     fn inherit_default(&self, profile: EngineProfileId, attempt: u32, held: bool) {
@@ -978,9 +991,61 @@ impl AppCoordinator {
     }
 
     pub fn refresh_content_blocker(&self) {
-        let Some(default) = self.blocker_default_profile() else {
-            return;
-        };
+        if let Some(read) = self.read_content_blocker() {
+            self.spawn(async move {
+                read.await;
+            });
+        }
+    }
+
+    fn read_content_blocker_at_launch(&self) {
+        let me = self.weak();
+        let clock = self.clock();
+        self.bridge.lock().blocker.launch_reading = true;
+        let reading = LaunchReading(me.clone());
+        self.spawn(async move {
+            let _reading = reading;
+            for attempt in 0..LAUNCH_READS {
+                if attempt > 0 {
+                    let backoff = Duration::from_secs(1 << (attempt - 1));
+                    if clock
+                        .sleep("ardia-blocker-launch-read", backoff)
+                        .await
+                        .is_err()
+                    {
+                        return;
+                    }
+                }
+                let Some(coordinator) = me.upgrade() else {
+                    return;
+                };
+                if coordinator.is_shutting_down() {
+                    return;
+                }
+                if attempt > 0 {
+                    if coordinator.blocker_extension().is_none()
+                        || coordinator
+                            .content_blocker_view()
+                            .is_some_and(|view| view.stats.error.is_none())
+                    {
+                        return;
+                    }
+                    ardia_telemetry::counts::count("content_blocker_launch_read_retried");
+                }
+                let Some(read) = coordinator.read_content_blocker() else {
+                    return;
+                };
+                drop(coordinator);
+                if read.await {
+                    return;
+                }
+            }
+            ardia_telemetry::counts::count("content_blocker_launch_read_gave_up");
+        });
+    }
+
+    fn read_content_blocker(&self) -> Option<impl std::future::Future<Output = bool> + 'static> {
+        let default = self.blocker_default_profile()?;
         let version = bundled_version(self.blocker_extension().as_deref());
         let read = self.blocker_call(default, scripts::STATE.into(), true);
         let user_filters = self.blocker_call(
@@ -989,7 +1054,7 @@ impl AppCoordinator {
             true,
         );
         let me = self.weak();
-        self.spawn(async move {
+        Some(async move {
             let view = match read.await {
                 Ok(read) => match parse_state(&read, version.clone()) {
                     Some(view) => {
@@ -1003,13 +1068,15 @@ impl AppCoordinator {
                 },
                 Err(error) => unavailable(version, error),
             };
+            let answered = view.stats.error.is_none();
             if let Some(me) = me.upgrade() {
                 let changed = me.bridge.lock().blocker.view.replace(view.clone()) != Some(view);
                 if changed {
                     me.signal.emit(HostTopics::SITE);
                 }
             }
-        });
+            answered
+        })
     }
 
     fn blocker_changed(&self, follow: bool) {
@@ -1614,6 +1681,10 @@ impl AppCoordinator {
 
     pub fn blocker_fail_next_message(&self) {
         self.bridge.lock().blocker.fail_next = true;
+    }
+
+    pub fn content_blocker_launch_reading(&self) -> bool {
+        self.bridge.lock().blocker.launch_reading
     }
 
     pub fn set_content_blocker_idle(&self, idle: Duration) {

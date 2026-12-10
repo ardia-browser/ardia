@@ -354,7 +354,10 @@ impl Tx<'_> {
                 .cloned()
                 .ok_or(ActionError::Invalid("Little Ardia has no page"))?;
             let snapshot = entry.tab.clone();
+            let container =
+                self.owned_container(&snapshot.profile_id, snapshot.container_id.clone());
             if let Some(t) = self.tab_mut(&first) {
+                t.container_id = container;
                 t.url = snapshot.url;
                 t.title = snapshot.title;
                 t.favicon = snapshot.favicon;

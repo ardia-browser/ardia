@@ -1,4 +1,5 @@
 import { startTransition, useDeferredValue, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { liveTab } from "./state/tabs/tabIndex";
 import { labTrace } from "./platform/lab";
 import { MiniPlayer } from "./components/media/MiniPlayer";
 import { FrameProbe, touchProbe } from "./components/perf/FrameProbe";
@@ -46,7 +47,7 @@ import { useBaseSystemBars, useSystemBars } from "./state/app/systemBars";
 import { useSearchFromDockedMenu, useSearchOpen, useSearchOrigin } from "./state/search/hooks";
 import { useLeavingTab, useOpeningTab, usePrimedTab, useSheet, useSurface } from "./state/browse/hooks";
 import { reportShownPage, startShownPage } from "./state/browse/shownPageSource";
-import { appBecameActive, appWillResignActive, closeArchive, deckPullInFlight, goBackToStartIfEmpty, keepFrontPictureCurrent, startBrowser, type Surface } from "./state/browse/store";
+import { appBecameActive, appWillResignActive, closeArchive, deckPullInFlight, goBackToStartIfEmpty, keepFrontPictureCurrent, startBrowser, tellStoreHealth, type Surface } from "./state/browse/store";
 import { refreshHiddenDeck, resizeRoot } from "./state/browse/deckHold";
 import { useDeckStandbyWanted } from "./state/browse/deckStandby";
 import { deckPullGrowing } from "./state/browse/deckPull";
@@ -71,7 +72,7 @@ import { countUsage, reportLaunch, startTelemetry } from "./state/telemetry/tele
 import { useIncognito, useShownTabId } from "./state/tabs/hooks";
 import { markInterfaceDrawn } from "./platform/launch";
 import { syncOffered } from "./state/sync/offer";
-import { countDrawnMenu, countDrawnMenuAction, countNativeMenu } from "./state/browse/menuCounts";
+import { browsingPrivately, countDrawnMenu, countDrawnMenuAction, countNativeMenu } from "./state/browse/menuCounts";
 import { browseForMeOffered } from "./state/browseForMe/offer";
 import { pageSummaryChoiceOffered } from "./state/pageSummary/store";
 import { listenForBrowseForMe } from "./state/browseForMe/events";
@@ -79,6 +80,7 @@ import { followDynamicScheme } from "./state/app/dynamicScheme";
 import { useMaterialTheme } from "./components/ui/materialTheme";
 import type { Design } from "./lib/design";
 import { onMaterialBackSwiped } from "./components/ui/MaterialSurfaces";
+import { onGestureAccessibilityLongPress } from "./components/ui/gesturePressableActions";
 import { useTabs } from "./state/tabs/store";
 import { startUpdateChecks } from "./state/appUpdate/store";
 import { afterLaunchClear, clearDataLeftFromLastSession, clearDataOnLeaving, exitClearBecameActive, listenForLeaving } from "./state/privacy/store";
@@ -115,6 +117,7 @@ export default function App() {
   useEffect(() => {
     if (!ready) return;
     const frame = requestAnimationFrame(() => {
+      tellStoreHealth();
       if (Platform.OS === "android") followDynamicScheme();
       void reportLaunch(Date.now());
       startUpdateChecks();
@@ -185,13 +188,17 @@ onNativeMenuOpened(countNativeMenu);
 onDrawnMenuOpened(countDrawnMenu);
 if (Platform.OS === "android") onDrawnMenuActionChosen(countDrawnMenuAction);
 
+onGestureAccessibilityLongPress(() => {
+  if (!browsingPrivately()) countUsage("accessibility_longpress_actions");
+});
+
 onMaterialBackSwiped(() => {
   if (!useTabs.getState().incognito) countUsage("material_back_swiped");
 });
 
 function useUnderStatusBar(surface: "start" | "deck" | "browsing", tabId: string | null, deck: string, incognito: boolean): string {
   const theme = useTheme();
-  const stored = useTabs((s) => (tabId ? ((s.open.find((t) => t.id === tabId) ?? s.privates.find((t) => t.id === tabId))?.themeColorHex ?? null) : null));
+  const stored = useTabs((s) => liveTab(s, tabId)?.themeColorHex ?? null);
   const pageTop = usePageTopTone(tabId, stored);
   const blankPage = usePageUnderBars() ? theme.pageSurface : theme.canvas;
   const start = incognito ? tabsInk.incognitoBackdrop[0] : (theme.start.colors[0] ?? theme.canvas);
@@ -254,7 +261,7 @@ export function Surfaces() {
   const keptOnly = keepsPage && !keepsBar && !pageUnderDeck;
   const primedPage = !duo && !keepsBar && surface === "deck" && opening === null && primed !== null && primed !== tabId ? primed : null;
   const pageTab = primedPage ?? tabId;
-  const page = !duo && (surface === "browsing" || pageUnderDeck || keepsBar || keepsPage || primedPage !== null) && pageTab ? <BrowsingScreen tabId={pageTab} /> : null;
+  const page = !duo && (surface === "browsing" || pageUnderDeck || keepsBar || keepsPage || primedPage !== null) && pageTab ? <BrowsingScreen tabId={pageTab} primed={primedPage !== null} /> : null;
   const deck = !duo && deckMounted ? <TabDeck key="deck" /> : null;
   const pageLayer = page && pageTab ? (
     <PageLayer key="page" away={surface === "deck" && !keepsBar && !(tabId === opening && deckPullGrowing() === tabId)} parked={keptOnly && primedPage === null} unseen={primedPage !== null || keptOnly || (!keepsBar && pageOverDeck && surface === "deck" && tabId === opening && deckPullGrowing() !== tabId)}>

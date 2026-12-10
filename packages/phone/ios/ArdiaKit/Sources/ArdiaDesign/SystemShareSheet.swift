@@ -55,7 +55,7 @@
       if let url = page.url {
         hand(SystemLink.open(url).url, fallback: SystemInboxItem(action: .open, url: url.absoluteString, title: page.title))
       } else if let text = page.text {
-        hand(SystemLink.search(query: text).url, fallback: nil)
+        hand(SystemInputLimits.sharedSearch(text).signedURL, fallback: nil)
       }
     }
 
@@ -185,7 +185,8 @@
             .foregroundStyle(BrowsePalette.foregroundSecondary)
             .frame(width: 30, height: 30)
         }
-        .buttonStyle(LiquidGlassButtonStyle(outline: .circle))
+        .buttonStyle(.glass)
+        .buttonBorderShape(.circle)
         .accessibilityLabel("Close")
       }
     }

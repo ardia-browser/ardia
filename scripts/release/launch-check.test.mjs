@@ -92,6 +92,11 @@ if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[
   process.exit(process.env.FAKE_FEATURES_FAIL === "1" ? 1 : 0);
 }
 `);
+  writeFileSync(join(fixture, "scripts/release/gpui-premain-dylibs.mjs"), `
+import { appendFileSync } from "node:fs";
+appendFileSync(${JSON.stringify(events)}, \`premain:\${process.argv[2]}\\n\`);
+process.exit(process.env.FAKE_PREMAIN_FAIL === "1" ? 1 : 0);
+`);
   const stub = (name, body) => {
     const file = join(fixture, "bin", name);
     writeFileSync(file, `#!/usr/bin/env bash\n${body}\n`);
@@ -108,7 +113,8 @@ if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[
   const ok = runCheck();
   assert.equal(ok.status, 0, ok.stdout + ok.stderr);
   const log = readFileSync(events, "utf8").trim().split("\n");
-  assert.deepEqual(log.slice(0, 6), [
+  assert.deepEqual(log.slice(0, 7), [
+    `premain:${join(fixture, "Ardia.app")}`,
     "seed",
     `launch:${join(fixture, "Ardia.app")}:none:false`,
     "features:49152:macos:90:true",
@@ -120,6 +126,12 @@ if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[
   const gone = runCheck({ FAKE_APP_GONE: "1" });
   assert.notEqual(gone.status, 0);
   assert.match(gone.stderr, /the app quit before the check ended/);
+
+  writeFileSync(events, "");
+  const premainFail = runCheck({ FAKE_PREMAIN_FAIL: "1" });
+  assert.notEqual(premainFail.status, 0);
+  assert.match(premainFail.stderr, /loads a library from outside the OS before main\(\)/);
+  assert.deepEqual(readFileSync(events, "utf8").trim().split("\n"), [`premain:${join(fixture, "Ardia.app")}`]);
 
   const featuresFail = runCheck({ FAKE_FEATURES_FAIL: "1" });
   assert.notEqual(featuresFail.status, 0);
@@ -140,6 +152,7 @@ export async function launch(app, opts) { appendFileSync(${JSON.stringify(events
 export function attach() { return { async quit() { appendFileSync(${JSON.stringify(events)}, "quit\\n"); } }; }
 `);
   writeFileSync(join(fixture, "scripts/verify-packaged-features.mjs"), "export function seedSession() {}\n");
+  writeFileSync(join(fixture, "scripts/release/gpui-premain-dylibs.mjs"), "");
   const stub = (name, body) => {
     writeFileSync(join(fixture, "bin", name), `#!/usr/bin/env bash\n${body}\n`);
     chmodSync(join(fixture, "bin", name), 0o755);

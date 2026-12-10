@@ -1,5 +1,6 @@
 import { destinationWords } from "../../lib/sharedWords";
 import { useEffect, useRef, type ComponentProps } from "react";
+import { haptics } from "../../state/app/haptics";
 import { StyleSheet, View, type ViewInstance } from "react-native";
 import { noteDeckBarTop, watchDeckBar } from "../../state/toasts/store";
 import type { FrostVariant } from "@ardia/phone-native";
@@ -54,7 +55,7 @@ export function DeckBar({ leading, plusLabel, frost, onPlus, onPlusMenu, onSetti
     <View ref={row} style={styles.row} onLayout={measure}>
       <View style={styles.side}>
         {leading ? (
-          <PressInPlace label={leading.label} onPress={leading.onPress} style={styles.hit}>
+          <PressInPlace label={leading.label} onPress={leading.onPress} onPressIn={haptics.barPress} style={styles.hit}>
             <Plate {...frost} dark={deckDark} shape="circle" cornerRadius={circleRadius} fill={theme.deckControl} style={[styles.circle, edge]}>
               <View pointerEvents="none">
                 <PlateSymbol name={leading.icon} size={sideSize(leading.icon)} role="secondaryLabel" />
@@ -68,7 +69,7 @@ export function DeckBar({ leading, plusLabel, frost, onPlus, onPlusMenu, onSetti
         hint="Touch and hold for more options."
         onPress={onPlus}
         onLongPress={onPlusMenu}
-       
+        onPressIn={haptics.barPress}
         style={{ width: plus.width, height: plus.height }}
       >
         <Plate {...frost} dark={deckDark} shape="capsule" cornerRadius={capsule(plus.height)} fill={theme.deckControl} style={[styles.plus, edge]}>
@@ -78,7 +79,7 @@ export function DeckBar({ leading, plusLabel, frost, onPlus, onPlusMenu, onSetti
         </Plate>
       </PressInPlace>
       <View style={[styles.side, styles.end]}>
-        <PressInPlace label={withUpdateWords(destinationWords.settings, updateDot)} onPress={onSettings} style={styles.hit}>
+        <PressInPlace label={withUpdateWords(destinationWords.settings, updateDot)} onPress={onSettings} onPressIn={haptics.barPress} style={styles.hit}>
           <Plate {...frost} dark={deckDark} shape="circle" cornerRadius={circleRadius} fill={theme.deckControl} style={[styles.circle, edge]}>
             <View pointerEvents="none">
               <PlateSymbol name="gearshape" size={sideSize("gearshape")} role="secondaryLabel" />

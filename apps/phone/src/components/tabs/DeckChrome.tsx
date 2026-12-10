@@ -1,9 +1,9 @@
 import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { controlRadius, controlSize, EmptyState, font, IncognitoSpecs, NoResultsState, smoothCorners, space, Tappable, tabsInk, tabsLayout } from "../ui";
 
-export function deckEmptyWords(incognito: boolean): { title: string; detail: string | undefined } {
+export function deckEmptyWords(incognito: boolean): { title: string; detail: string } {
   if (incognito) return { title: "No Incognito Tabs", detail: "Incognito tabs aren’t saved to your history or the Archive." };
-  return { title: "No Open Tabs", detail: undefined };
+  return { title: "No Open Tabs", detail: "Tabs you open appear here. Inactive tabs move to the Archive." };
 }
 
 export const DECK_OPEN_ARCHIVE = "Open Archive";

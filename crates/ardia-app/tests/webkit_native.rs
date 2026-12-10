@@ -745,11 +745,16 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
                 |event| matches!(event, WebKitEvent::Navigation(nav) if nav.theme_color.as_deref() == Some(expected)),
             )
         };
+        let loaded_with_theme = || {
+            any(
+                &seen,
+                |event| matches!(event, WebKitEvent::Navigation(nav) if !nav.loading && nav.theme_color.as_deref() == Some("#2E86DE")),
+            )
+        };
         run.check(
             "the theme fixture starts with its blue meta tint",
-            opened && window.is_some() && wait(20, || has_theme("#2E86DE")),
+            opened && window.is_some() && wait(20, loaded_with_theme),
         );
-        pump(Duration::from_millis(4000));
         for (name, script, expected) in [
             (
                 "removing the theme meta resamples the body tint",
@@ -809,6 +814,14 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
             }
         }
         page::close(&tab);
+    }
+
+    fn never_loaded(web: &AnyObject) -> bool {
+        unsafe {
+            let url: *mut AnyObject = msg_send![web, URL];
+            let loading: bool = msg_send![web, isLoading];
+            url.is_null() && !loading
+        }
     }
 
     fn titled<'a>(seen: &'a Seen, title: &'static str) -> impl FnMut() -> bool + 'a {
@@ -1203,11 +1216,12 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
                 |view| unsafe { objc2::rc::Retained::retain(view.0.cast::<AnyObject>()) },
             );
         page::close(&early_tab);
-        pump(Duration::from_millis(1500));
+        let first_load_decided = wait(5, || content_rules::loads_waiting() == 0);
         if rules_waiting {
             run.check(
                 "a tab closed before its first load never sends its request",
-                kept_view.is_some()
+                first_load_decided
+                    && kept_view.as_deref().is_some_and(never_loaded)
                     && !server
                         .requests
                         .lock()
@@ -2181,6 +2195,48 @@ true"#,
             run.check(
                 "ArdiaWKWebView emits UnclaimedEscape only for unmodified Escape, not Shift+Escape or Cmd+.",
                 esc_loaded && plain_emitted && shift_ignored && cmd_dot_ignored,
+            );
+            run.check(
+                "ArdiaWKWebView reports a key in the page as the person's own input",
+                esc_loaded && any(&esc_seen, |e| matches!(e, WebKitEvent::PersonInput)),
+            );
+
+            let mouse_seen: Seen = Arc::new(Mutex::new(Vec::new()));
+            let mouse_tab = TabId::new("mouse-native");
+            let mouse_handle = page::open(spec(&mouse_tab, format!("{base}/"), &mouse_seen));
+            let mouse_loaded = wait(5, || {
+                any(
+                    &mouse_seen,
+                    |e| matches!(e, WebKitEvent::Navigation(n) if !n.loading && n.title == "Native test"),
+                )
+            });
+            let clicked = if let Some(handle) = mouse_handle {
+                let web = handle.0.cast::<AnyObject>();
+                unsafe {
+                    let click: Retained<AnyObject> = msg_send![
+                        class!(NSEvent),
+                        mouseEventWithType: objc2_app_kit::NSEventType::LeftMouseDown,
+                        location: NSPoint::new(10.0, 10.0),
+                        modifierFlags: objc2_app_kit::NSEventModifierFlags::empty(),
+                        timestamp: 0.0f64,
+                        windowNumber: 0isize,
+                        context: std::ptr::null::<AnyObject>(),
+                        eventNumber: 0isize,
+                        clickCount: 1isize,
+                        pressure: 1.0f32
+                    ];
+                    let _: () = msg_send![web, mouseDown: &*click];
+                }
+                wait(2, || {
+                    any(&mouse_seen, |e| matches!(e, WebKitEvent::PersonInput))
+                })
+            } else {
+                false
+            };
+            page::close(&mouse_tab);
+            run.check(
+                "ArdiaWKWebView reports a click in the page as the person's own input",
+                mouse_loaded && clicked,
             );
         }
 

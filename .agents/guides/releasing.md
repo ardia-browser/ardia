@@ -4,11 +4,11 @@ Never cut or publish a nightly or stable release unless explicitly requested. Sc
 
 ## Two Channels: Nightly and Stable
 
-One app serves both channels (Settings > General picks the channel; nightly users also receive stable updates).
+One app serves both channels (Settings > General picks the channel; nightly users also receive stable updates). On the Mac that app is the GPUI app (`crates/ardia-app`) for nightly and, from `0.2.51`, stable alike.
 
 - **Nightly (`<ver>-nightly.<n>`)**: fast iteration. Reproduce, fix, verify, run adjacent tests, and run the quick 5-row perf gate against the previous nightly (`.agents/skills/release/scripts/nightly-gate.sh`, ~15 min alongside notarization; a FAIL holds publish unless overridden). Publishes as a GitHub prerelease and never reaches stable users.
-- **Stable**: full release verification (~1.5 h): smoke test, update test, perf ratchet, and perf gate compared against the previous *stable* release (never against a nightly).
-- **Desktop release branches**: the Release workflow on `main` packages GPUI on macOS; legacy `0.2.49.x` releases cut from `release/legacy-desktop`.
+- **Stable**: full release verification (~1.5 h): CI's GPUI smoke and update tests against the newest published *stable* (`gpui-smoke.sh`: appcast item on the stable channel, Sparkle update, delta or whole zip, data carry-over), then the GPUI stable perf gate against the previous *stable* release (`scripts/benchmarks/desktop/stable-gate.sh`, never against a nightly). The first GPUI stable, `0.2.51`, updates React Native `0.2.50` users: its carry-over is React Native to GPUI and its gate's control needs that release's own bench bundle (`--control-bundle`).
+- **Desktop release branches**: the Release workflow on `main` packages GPUI on macOS for both channels; a React Native rollback release (and its smoke test, ratchet and perf gate) is cut from `release/legacy-desktop`.
 
 ## Release Flow
 
@@ -17,7 +17,7 @@ Follow `.agents/skills/release/SKILL.md`:
 1. Write release notes (style guide in the release-notes folder).
 2. Bump `version.env`, commit, and push.
 3. Dispatch `.github/workflows/release.yml` with `dry_run=true` to build (`scripts/release.sh`), sign, and notarize a release candidate.
-4. Run the smoke test (and for stable, the full perf gate) on that candidate.
+4. Check CI's `gpui-smoke` and `gpui-update-smoke` jobs on that candidate (`gpui-smoke.sh`), and for a stable run `scripts/benchmarks/desktop/stable-gate.sh` on it.
 5. **Dispatch publish from the gated commit**: for stable releases, push a `release/<version>` branch at the exact commit whose candidate passed the gate and dispatch `release.yml` with `dry_run=false --ref release/<version>` — never `--ref main`, which may have gained untested PRs while the gate ran.
 6. Keep the perf-gate Mac clear of concurrent builds: the `perflab` lock blocks other timings, not cargo/xcodebuild runs. Check and log `sysctl -n vm.loadavg` every 30 s into the gate output dir so noisy runs are caught.
 7. Point the site at the new version (`.agents/skills/release/scripts/site-version.mjs <version>`).

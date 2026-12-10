@@ -51,7 +51,7 @@ final class TabDropView: ExpoView, UIDropInteractionDelegate {
   }
 
   func dropInteraction(_ interaction: UIDropInteraction, previewForDropping item: UIDragItem, withDefault defaultPreview: UITargetedDragPreview) -> UITargetedPreview? {
-    guard let landing, landing.width > 0, defaultPreview.size.width > 0 else { return nil }
+    guard window != nil, let landing, landing.x.isFinite, landing.y.isFinite, landing.width.isFinite, landing.width > 0, defaultPreview.size.width > 0 else { return nil }
     let scale = CGFloat(landing.width) / defaultPreview.size.width
     let target = UIDragPreviewTarget(container: self, center: CGPoint(x: landing.x, y: landing.y), transform: CGAffineTransform(scaleX: scale, y: scale))
     return defaultPreview.retargetedPreview(with: target)

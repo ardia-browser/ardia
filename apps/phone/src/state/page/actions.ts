@@ -1,3 +1,4 @@
+import { countVideoAssistant } from "../telemetry/videoAssistant.ts";
 import { blocking } from "../../platform/blocking";
 import { returnToMediaTab, startMediaSettings, takeMediaEvent, webVideoCount } from "../media/store";
 import { downloads, type DownloadEvent } from "../../platform/downloads";
@@ -6,7 +7,8 @@ import { whileAwayForPage } from "../privacy/pageTrips";
 
 export type { ReadableContent } from "../../platform/pages";
 import { cleanLinkTitle, cleanUrl } from "@ardia/core/src/cleanUrl.ts";
-import { copyLink, openExternal, preferredLanguage, pressHaptic, shareLink, sharePageWithPrint, successHaptic } from "../../platform/system";
+import { haptic } from "../app/haptics";
+import { copyLink, openExternal, preferredLanguage, shareLink, sharePageWithPrint } from "../../platform/system";
 import { cancelSearch, closeArchive, closeTabBackToOpeningApp, deckPullCommitted, openTab, showDeck, takeSheetFromSettings, useBrowse } from "../browse/store";
 import { display } from "../search/omnibox";
 import { prepareSearch, presentSearch, searchState } from "../search/store";
@@ -286,23 +288,14 @@ export function releaseTranslationAsk(asked: TranslationAsk | null) {
   }, 0);
 }
 
-export const shareOverPageMenu = () => {
-  const tab = selectedTab();
-  if (!tab || !isSyncableUrl(tab.url)) return;
-  const sharedFrom = opening;
-  void shareFrom(tab)
-    .catch(() => undefined)
-    .finally(() => {
-      if (opening === sharedFrom) closePageMenu();
-    });
-};
-
 async function shareFrom(tab: BrowserTab) {
+  const url = tabUrl(tab);
+  if (!isSyncableUrl(url)) return;
   if (!shareOffersPrint()) {
-    await shareLink(cleanUrl(tab.url), cleanLinkTitle(tab.title, tab.url));
+    await shareLink(cleanUrl(url), cleanLinkTitle(tab.title, url));
     return;
   }
-  const activity = await sharePageWithPrint(tab.id, cleanUrl(tab.url), cleanLinkTitle(tab.title, tab.url));
+  const activity = await sharePageWithPrint(tab.id, cleanUrl(url), cleanLinkTitle(tab.title, url));
   if (activity === PRINT_ACTIVITY && !tab.isPrivate) countUsage("pages_printed");
   if (activity === HOME_SCREEN_ACTIVITY && !tab.isPrivate) countUsage("pages_added_to_home_screen");
 }
@@ -342,7 +335,7 @@ export function addCurrentToHomeScreen() {
   quietly(async () => {
     const asked = await pages.addToHomeScreen(tab.id, cleanUrl(url)).catch(() => false);
     if (asked) countUsage("pages_added_to_home_screen");
-    else showToast(HOME_SCREEN_REFUSED, "warning");
+    else showToast({ title: HOME_SCREEN_REFUSED, icon: "warning", outcome: "error" });
   });
 }
 
@@ -448,9 +441,23 @@ export const menuReload = () => {
 
 export const retryPage = (tabId: string) => void pageHandle(tabId)?.reload();
 
+export function retryPageByPerson(tabId: string) {
+  if (findTab(currentTabs(), tabId)?.isPrivate === false) countUsage("pages_retried");
+  retryPage(tabId);
+}
+
+export function visitDespiteCertificate(tabId: string, token: string) {
+  if (!token) return;
+  const isPrivate = findTab(currentTabs(), tabId)?.isPrivate ?? true;
+  const count = isPrivate ? null : usageCountingWindow();
+  quietly(async () => {
+    if (await pages.visitDespiteCertificate(tabId, token)) count?.("certificate_warnings_bypassed");
+  });
+}
+
 export function retryWhenOnline(tabId: string): () => void {
   const subscription = addOnlineAgainListener(() => {
-    if (!findTab(currentTabs(), tabId)?.isPrivate) countUsage("pages_reloaded_online");
+    if (findTab(currentTabs(), tabId)?.isPrivate === false) countUsage("pages_reloaded_online");
     retryPage(tabId);
   });
   return () => subscription.remove();
@@ -485,7 +492,7 @@ export function copyCurrentLink() {
   if (!tab || !isSyncableUrl(tab.url)) return;
   const link = linkToCopy(tab.url);
   quietly(() => copyLink(link.text));
-  quietly(successHaptic);
+  haptic("success");
   showTitleFeedback(link.acknowledgement);
 }
 
@@ -509,9 +516,9 @@ export function shareOffersPrint(): boolean {
 
 export function shareCurrentPage() {
   const tab = selectedTab();
-  if (!tab || !isSyncableUrl(tab.url)) return;
-  closePageMenu();
-  quietly(() => shareFrom(tab));
+  const url = tab ? tabUrl(tab) : null;
+  if (!tab || !url || !isSyncableUrl(url)) return;
+  afterPageMenu(() => quietly(() => shareFrom(tab)));
 }
 
 export function showReader() {
@@ -700,8 +707,14 @@ export function setBlockersOn(on: boolean) {
 }
 
 export function answerRequest(pageId: string, request: Request, answer: PageRequestAnswer) {
-  storeRequest(pageId, null);
-  quietly(() => whileAwayForPage(request, answer, () => pages.answerRequest(pageId, request.id, answer)));
+  if (pageRequest(pageId)?.id === request.id) storeRequest(pageId, null);
+  const isPrivate = findTab(currentTabs(), pageId)?.isPrivate ?? true;
+  const downloadField = request.kind === "download" && !isPrivate ? (answer.type === "accept" ? "download_prompts_accepted" : "download_prompts_dismissed") : null;
+  const count = downloadField ? usageCountingWindow() : null;
+  quietly(async () => {
+    const answered = await whileAwayForPage(request, answer, () => pages.answerRequest(pageId, request.id, answer));
+    if (answered && downloadField) count?.(downloadField);
+  });
 }
 
 export const dismissPress = () => usePageUi.setState({ press: null });
@@ -720,7 +733,7 @@ export function pressAction(press: Press, action: PressAction) {
     case "copy": {
       const link = linkToCopy(plan.url);
       quietly(() => copyLink(link.text));
-      quietly(successHaptic);
+      haptic("success");
       showToast(link.acknowledgement, "link");
       return;
     }
@@ -781,11 +794,11 @@ function pageEvent(event: PageEngineEvent) {
       return;
     case "page.longPress":
       if (event.pageId !== selectedId()) return;
-      quietly(pressHaptic);
+      haptic("lift");
       usePageUi.setState({ press: { tabId: event.pageId, target: event.target, x: event.x, y: event.y } });
       return;
     case "page.externalAppMissing":
-      showToast(NO_APP_FOR_LINK, "warning");
+      showToast({ title: NO_APP_FOR_LINK, icon: "warning", outcome: "error" });
       return;
     case "page.summaryOpened": {
       const field = event.isPrivate ? null : pageSummaryOpenedCount(event.trigger);
@@ -800,6 +813,9 @@ function pageEvent(event: PageEngineEvent) {
       return;
     case "pages.dark":
       notePageDark(event.dark);
+      return;
+    case "pages.videoAssistant":
+      countVideoAssistant(event, countUsage);
       return;
     case "pages.webVideo": {
       const field = webVideoCount(event.outcome);

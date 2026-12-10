@@ -1,10 +1,10 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { FlatList, Platform, Pressable, ScrollView, StyleSheet, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { useShallow } from "zustand/react/shallow";
-import { haptics } from "../../state/app/haptics";
-import { closeTabFromDeck, leaveIncognito, newTab, openTab } from "../../state/browse/store";
+import { haptic } from "../../state/app/haptics";
+import { hideArchiveCard } from "../../state/browse/archiveCard";
+import { closeAllFromDeck, closeTabFromDeck, leaveIncognito, newTab, openTab } from "../../state/browse/store";
 import { deckMoreMenuItems } from "../tabs/DeckHeader";
-import { closeAllWithUndo } from "../tabs/deckUndo";
 import { PLUS_HINT, plusMenuItems } from "../tabs/ChromeButtons";
 import { menuOpenedHaptic, tabTitle } from "../../state/browse/tabMenus";
 import { editPageQuery } from "../../state/page/actions";
@@ -18,9 +18,9 @@ import { useTabs } from "../../state/tabs/store";
 import { plusMenuCloses, recencyOrder, type BrowserTab } from "../../state/tabs/tabModels";
 import { countUsage } from "../../state/telemetry/telemetry";
 import { actionWords, incognitoWords } from "../../lib/sharedWords";
-import { backdropShade, capsule, ChromeSurface, ConfirmSheet, Favicon, font, iconRoles, IncognitoSpecs, PlateInk, rolesFor, shadowCss, smoothCorners, startInk, startLayout, SurfaceInkProvider, surfaceInkFor, Symbol, Tappable, tabsInk, tabsLayout, useTheme, type Confirmation, usePressStyle } from "../ui";
+import { backdropShade, capsule, ConfirmSheet, Favicon, font, iconRoles, IncognitoSpecs, PlateInk, rolesFor, shadowCss, smoothCorners, startInk, startLayout, SurfaceInkProvider, surfaceInkFor, Symbol, Tappable, tabsInk, tabsLayout, useTheme, type Confirmation, usePressStyle } from "../ui";
+import { ChromeGlass } from "../browsing/ChromeGlass";
 import { legibleInk } from "../../lib/color";
-import { archiveDayTitle } from "../../lib/archiveDay";
 import { plateIsDark } from "../../lib/readableInk";
 import { confirmInSheet, MenuTrigger, spaceSystemImage } from "../ui/MenuTrigger";
 import { barAddress } from "../browsing/FloatingBar";
@@ -48,13 +48,15 @@ export function DuoSidebar({ variant, onClose }: Props) {
   const privateCount = usePrivateCount();
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const confirmCloseAll = () => {
-    if (!privateCount) return closeAllWithUndo();
     const count = order.length;
     const ask: Confirmation = {
       title: count === 1 ? "Close 1 Tab?" : `Close ${count} Tabs?`,
-      message: "Incognito tabs aren’t saved. Other tabs stay in your Archive.",
+      message: privateCount ? "Incognito tabs aren’t saved. Other tabs stay in your Archive." : "They’ll stay in your Archive.",
       action: count === 1 ? "Close Tab" : "Close All Tabs",
-      run: closeAllWithUndo,
+      run: () => {
+        hideArchiveCard();
+        closeAllFromDeck();
+      },
     };
     confirmInSheet(ask, () => setConfirmation(ask));
   };
@@ -64,7 +66,6 @@ export function DuoSidebar({ variant, onClose }: Props) {
       message: incognitoWords.closingClears,
       action: incognitoWords.closeIncognitoTabs,
       run: () => {
-        haptics.press();
         leaveIncognito();
       },
     };
@@ -74,7 +75,7 @@ export function DuoSidebar({ variant, onClose }: Props) {
   const closeFromPlus = closes === "incognito" ? confirmLeaveIncognito : closes === "all" ? confirmCloseAll : undefined;
   const choose = (id: string) => {
     if (id === current?.syncId) return;
-    haptics.selection();
+    haptic("detent");
     if (!incognito) countUsage("spaces_picked");
     selectProfile(id);
   };
@@ -219,33 +220,25 @@ function SpaceList({ space, isCurrent, showsTiles, dark, onClose, onCloseAll }: 
   const tabs = useSpaceTabs(space, isCurrent, order);
   const selected = useSelectedTab();
   const tiles = showsTiles ? (space?.pinned.tiles ?? []) : [];
-  const now = Date.now();
   return (
     <ScrollView bounces={false} overScrollMode="never" testID="duoSidebarList" style={styles.pages} contentContainerStyle={styles.list} showsVerticalScrollIndicator={false}>
       {tiles.length && space ? <SidebarTiles tiles={tiles} profileId={space.syncId} dark={dark} onClose={onClose} /> : null}
-      {tabs.map((tab, index) => {
-        const day = archiveDayTitle(tab.lastActive, now);
-        const startsDay = index === 0 || archiveDayTitle(tabs[index - 1]!.lastActive, now) !== day;
-        return (
-          <Fragment key={tab.id}>
-            {startsDay ? (
-              <Text accessibilityRole="header" style={[font.subheadline, styles.heading, { color: roles.secondaryLabel }]}>
-                {day}
-              </Text>
-            ) : null}
-            <TabRow
-              tab={tab}
-              dark={dark}
-              selected={tab.id === selected?.id}
-              onOpen={() => {
-                onClose();
-                openTab(tab.id);
-              }}
-              onCloseTab={() => closeTabFromDeck(tab.id)}
-            />
-          </Fragment>
-        );
-      })}
+      <Text accessibilityRole="header" style={[font.subheadline, styles.heading, { color: roles.secondaryLabel }]}>
+        Today
+      </Text>
+      {tabs.map((tab) => (
+        <TabRow
+          key={tab.id}
+          tab={tab}
+          dark={dark}
+          selected={tab.id === selected?.id}
+          onOpen={() => {
+            onClose();
+            openTab(tab.id);
+          }}
+          onCloseTab={() => closeTabFromDeck(tab.id)}
+        />
+      ))}
       <NewTabRow dark={dark} onClose={onClose} onCloseAll={onCloseAll} />
     </ScrollView>
   );
@@ -290,7 +283,7 @@ function TabRow({ tab, dark: listDark, selected, onOpen, onCloseTab }: { tab: Br
     <MenuTrigger frost={null} items={[{ label: CLOSE_TAB, icon: "xmark", destructive: true, onPress: onCloseTab }]} haptic={menuOpenedHaptic} dark={dark} place={{ width: tabsLayout.menuWidth }} style={styles.rowPitch}>
       {({ onLongPress }) => (
         <View testID={`duoSidebarRow:${tab.id}`} style={styles.row}>
-          {selected ? <ChromeSurface testID="duoSidebarRowGlass" shape="rounded" cornerRadius={DUO.sidebarRowRadius} interactive={false} incognito={tab.isPrivate} dark={dark} style={StyleSheet.absoluteFill} /> : null}
+          {selected ? <ChromeGlass testID="duoSidebarRowGlass" shape="rounded" cornerRadius={DUO.sidebarRowRadius} interactive={false} incognito={tab.isPrivate} dark={dark} style={StyleSheet.absoluteFill} /> : null}
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={title}
@@ -342,12 +335,12 @@ function SidebarTile({ tile, dark, onOpen }: { tile: PinnedTile; dark: boolean; 
   const label = remoteTitle(tile.title, tile.url);
   const incognito = useTabPrivate(useSelectedTab());
   const face = (onPress: () => void) => (
-    <Tappable kind="icon" label={label} hint={folder ? "Shows the folder’s tabs." : undefined} onPress={onPress} style={styles.tileSlot}>
-      <ChromeSurface testID="duoSidebarTile" shape="rounded" cornerRadius={startLayout.tileRadius} incognito={incognito} dark={dark} style={styles.tile}>
+    <Tappable kind="icon" scales={false} label={label} hint={folder ? "Shows the folder’s tabs." : undefined} onPress={onPress} style={styles.tileSlot}>
+      <ChromeGlass testID="duoSidebarTile" shape="rounded" cornerRadius={startLayout.tileRadius} incognito={incognito} dark={dark} style={styles.tile}>
         <View pointerEvents="none" style={folder ? styles.folderInk : null}>
           {folder ? <PlateInk>{(plate) => <Symbol name="folderFill" size={startLayout.tileIcon * startLayout.folderIconShare} color={legibleInk(plate.roles.formAccent, plate.dark)} />}</PlateInk> : <Favicon iconUrl={null} pageUrl={tile.url} size={startLayout.tileIcon} />}
         </View>
-      </ChromeSurface>
+      </ChromeGlass>
     </Tappable>
   );
   if (!folder) return face(() => onOpen(tile));

@@ -390,6 +390,8 @@ when the app didn't reach it:
 | Field | Stamped | Reads as |
 |---|---|---|
 | `main_ms` | first statement of `main.swift`, before `LaunchConfig` and `LegacyMigration` | the OS's time before our code runs |
+| `premain_ms` | GPUI: first line of `ardia_app::run` (`mark_main_entry`), read as now minus the OS's process start time (macOS `proc_pidinfo`, Linux `/proc/self/stat` on `CLOCK_BOOTTIME`, Windows `GetProcessTimes`); null in the engine-hosted app | the OS loading, mapping and signature-checking the app and every library it links before `main()` |
+| `premain_offcpu_ms` | same moment: `premain_ms` less the process's user + system CPU time then, never below 0 | of that, the time spent waiting (page-ins, `amfid`) rather than running; a cold stall like #8222's 1.9 to 3.1 s is almost all off-CPU |
 | `startup_ms` | after `ardia_host::PrepareStartup` in `runWithArgc` | `startup_ms - main_ms`: migration, launch config, data directory |
 | `chromium_ms` | just before `ArdiaCoreEngine runWithArgc:` | `chromium_ms - startup_ms`: the rest of our setup |
 | `appkit_will_finish_ms` | `NSApplicationWillFinishLaunching` | `appkit_will_finish_ms - chromium_ms`: Chromium reaching AppKit's launch |
@@ -406,3 +408,10 @@ How to read a slow launch once these ship (nightly first, since stable builds ca
 prewarm); when `startup_ms - main_ms`, `chromium_ms - startup_ms` or `engine_ms - chromium_ms` holds the 5 to 10 s, that
 stretch is the one to optimise. A high `load_1m` with `launched_hidden` true points at a Mac still busy logging in. In a
 lab release build run hidden, `main_ms` should be a few tens of ms and `engine_ms` ~150 ms, as in the table above.
+`premain_ms` with a large `premain_offcpu_ms` on a `cold` launch is the OS paging in and signature-checking the
+executable and what it loads before `main()`. On mini2 (#8222, a 155 MB dev-profile executable) a first launch from a
+new path took 1.7 to 2.1 s, nearly all off-CPU, with or without `-weak_library` Chromium Framework; that load added
+about 10 ms of CPU warm. Two checks stop that shipping: `scripts/release/gpui-premain-dylibs.mjs`
+(run by `build-gpui-macos.sh` and `launch-check.sh`) refuses an executable that makes dyld load anything outside the OS
+before `main()`, and the quick nightly gate judges `launch → before main()`, acmark's process start → libraries loaded
+(`native-bench --fresh-copy` measures it cold).

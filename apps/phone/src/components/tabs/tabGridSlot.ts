@@ -26,7 +26,11 @@ export function tabGridCloseSlotFor(hitTarget: number) {
   };
 }
 
-export const tabGridCorner = (screenCorner: number, edge: number) => Math.max(screenCorner - edge, 0);
+export const tabGridCorner = (screenCorner: number, edge: number, width?: number, height?: number) => {
+  const base = Math.max(screenCorner - edge, 0);
+  if (width === undefined || height === undefined) return base;
+  return Math.min(base, Math.max(Math.min(width, height) / 2, 0));
+};
 
 export function tabGridCloseCenter(corner: number, plate: number) {
   return Math.max(corner, plate / 2 + tabGridLayout.closeInsetLeast);

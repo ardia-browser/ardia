@@ -1150,6 +1150,8 @@ function outgoingLookup(state            , transport           , scope        , 
       read = true;
       try {
         const listing = await transport.read(scope, [...known], "recovery");
+        const present = new Set(listing.present);
+        for (const id of inspected) if (!present.has(id)) inspected.delete(id);
         const unreadable = new Set([...listing.pending, ...listing.damaged.map(({ id }) => id)]);
         pending = unreadable.size > 0;
         for (const { id, payload } of listing.files) {
@@ -1160,13 +1162,14 @@ function outgoingLookup(state            , transport           , scope        , 
           }
           if (entry.kind === "log") logs.set(logKey(entry.device, entry.seq), id);
           else indexSnapshot(entry.vv);
-          if (!unreadable.has(id) && !state.journal?.some((batch) =>
+          if (present.has(id) && !unreadable.has(id) && !state.journal?.some((batch) =>
             entry.kind === "log"
               ? entry.device === batch.device && entry.seq === batch.seq
               : (own(entry.vv, batch.device) ?? 0) >= batch.seq
           )) inspected.add(id);
         }
-        if (inspected.size > (state.recoveryInspected?.length ?? 0)) state.recoveryInspected = [...inspected];
+        if (inspected.size) state.recoveryInspected = [...inspected];
+        else delete state.recoveryInspected;
       } catch (error) {
         if (!(error instanceof Error) || error.name === "AbortError" || (!removed && error.name !== "TimeoutError")) throw error;
         pending = true;
@@ -1943,7 +1946,10 @@ function fingerprint(c                )         {
     .sort()
     .map((name) => {
       const s = c.scopes[name] ;
-      return [name, s.seq, s.journal?.length ?? 0, s.recoveryInspected?.length ?? 0, s.outbox.length, Object.keys(s.files).length, s.pending, Object.keys(s.damaged).length, s.unapplied.length, s.joined, JSON.stringify(s.vv), JSON.stringify(s.extra), JSON.stringify(s.seen), JSON.stringify(s.skippedOversized)].join("|");
+      return [
+        name, s.seq, s.journal, s.recoveryInspected, s.outbox.length, Object.keys(s.files).length,
+        s.pending, Object.keys(s.damaged).length, s.unapplied.length, s.joined, s.vv, s.extra, s.seen, s.skippedOversized,
+      ];
     });
   return JSON.stringify([c.folder, c.clock, scopes, c.sends, c.acks, c.bookmarks, c.logins, c.floors, c.pulled, c.visited, c.due, c.removals, c.ghosts, c.sent, c.publishedSends]);
 }

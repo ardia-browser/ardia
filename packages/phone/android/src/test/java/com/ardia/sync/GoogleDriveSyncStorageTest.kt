@@ -129,35 +129,149 @@ class GoogleDriveSyncStorageTest {
         val file = SyncKeys.newFileId()
         val prefix = "ardia-sync-v1.${keys.chainTag}.$scope."
         val payload = "{}".toByteArray()
-        val rows = listOfFiles(
-            entry("marker", "${prefix}scope", 0),
-            entry("existing", "$prefix$file.nns", keys.seal(payload, scope, file).size),
-        )
-        fake.answer(200, listOfFiles(entry("chain", "ardia-sync-v1.root.${keys.chainTag}.chain", 0)))
+        val sealed = keys.seal(payload, scope, file)
+        val rows = listOfFiles(entry("marker", "${prefix}scope", 0), entry("existing", "$prefix$file.nns", sealed.size))
+        fake.answer(200, chainListing(keys))
         fake.answer(200, """{"files":[],"nextPageToken":"next"}""")
         fake.answer(200, rows)
         fake.answer(200, """{"ids":["upload"]}""")
         fake.answer(200, """{"id":"upload"}""")
         fake.answer(200, rows)
+        fake.answer(200, sealed)
 
         var elapsed = 0L
-        var requests = 0
-        val drive = fake.client(nanoTime = { elapsed }, token = {
-            if (++requests == 3) elapsed += TimeUnit.SECONDS.toNanos(5)
+        var recoveryRequests = 0
+        val drive = fake.client(nanoTime = { elapsed }, cachedToken = {
+            if (++recoveryRequests == 2) elapsed += TimeUnit.SECONDS.toNanos(1)
             "test-token"
         })
         val storage = GoogleDriveSyncStorage(drive)
         val host = SyncHost("phone", SyncFiles(temp.root), keys, storage)
         host.beginCycle()
         assertEquals("ok", host.chainStatus())
-        elapsed = TimeUnit.SECONDS.toNanos(13)
+        elapsed = TimeUnit.SECONDS.toNanos(9)
 
-        assertEquals("""{"error":"TimeoutError"}""", host.read("app", listOf(file), recovering = true))
+        assertEquals("""{"error":"TimeoutError"}""", host.read("app", emptyList(), recovering = true))
         assertFalse(storage.timedOut)
         host.vault.write("app", payload)
-        val pull = JSONObject(host.read("app", listOf(file), recovering = false))
+        val pull = JSONObject(host.read("app", emptyList(), recovering = false))
         assertEquals(file, pull.getJSONArray("present").getString(0))
         assertEquals(0, pull.getJSONArray("pending").length())
+        assertEquals(payload.decodeToString(), pull.getJSONArray("files").getJSONObject(0).getString("payload"))
+        assertFalse(host.timedOut)
+    }
+
+    @Test fun aServiceErrorInOneRemovedSpaceLeavesTheNextRecoveryListingUsable() = server { fake ->
+        val keys = SyncKeys(ByteArray(32))
+        val scope = "p:removed-second"
+        val tag = keys.scopeTag(scope)
+        val id = SyncKeys.newFileId()
+        val payload = "{}".toByteArray()
+        val sealed = keys.seal(payload, tag, id)
+        fake.answer(503, "")
+        fake.answer(200, listOfFiles(entry("existing", "ardia-sync-v1.${keys.chainTag}.$tag.$id.nns", sealed.size)))
+        fake.answer(200, sealed)
+        val storage = GoogleDriveSyncStorage(fake.client())
+        val host = SyncHost("phone", SyncFiles(temp.root), keys, storage)
+        host.beginCycle()
+
+        assertThrows(SyncStorageUnavailable::class.java) { host.read("p:removed-first", emptyList(), recovering = true) }
+        val listing = JSONObject(host.read(scope, emptyList(), recovering = true))
+        assertEquals(id, listing.getJSONArray("files").getJSONObject(0).getString("id"))
+        assertFalse(storage.timedOut)
+        assertFalse(host.timedOut)
+    }
+
+    @Test fun malformedRecoveryPayloadsLeaveAllTwentyFourNormalDownloadsAvailable() = server { fake ->
+        val keys = SyncKeys(ByteArray(32))
+        val ids = List(24) { SyncKeys.newFileId() }.sorted()
+        val malformed = "{"
+        val payload = "{}"
+        fun answerScope(scope: String, text: String, downloads: Int) {
+            val tag = keys.scopeTag(scope)
+            val files = ids.map { keys.seal(text.toByteArray(), tag, it) }
+            val rows = ids.zip(files).mapIndexed { index, (id, sealed) ->
+                entry("file$index", "ardia-sync-v1.${keys.chainTag}.$tag.$id.nns", sealed.size)
+            }
+            fake.answer(200, listOfFiles(*rows.toTypedArray()))
+            files.take(downloads).forEach { fake.answer(200, it) }
+        }
+        answerScope("p:removed", malformed, 8)
+        answerScope("p:live", payload, 24)
+        val host = SyncHost("phone", SyncFiles(temp.root), keys, GoogleDriveSyncStorage(fake.client(nanoTime = { 0L })))
+        host.beginCycle()
+
+        val recovery = JSONObject(host.read("p:removed", emptyList(), recovering = true))
+        val inspected = recovery.getJSONArray("files")
+        assertEquals(8, inspected.length())
+        assertEquals(16, recovery.getJSONArray("pending").length())
+        for (index in 0 until inspected.length()) {
+            assertThrows(org.json.JSONException::class.java) { JSONObject(inspected.getJSONObject(index).getString("payload")) }
+        }
+        val pull = JSONObject(host.read("p:live", emptyList(), recovering = false))
+        assertEquals(24, pull.getJSONArray("files").length())
+        assertEquals(0, pull.getJSONArray("pending").length())
+    }
+
+    @Test fun recoveryLookupsShareOneTimeBudgetUntilTheNextCycle() = server { fake ->
+        repeat(2) { fake.answer(200, listOfFiles()) }
+        var elapsed = 0L
+        var recoveryRequests = 0
+        val drive = fake.client(nanoTime = { elapsed }, cachedToken = {
+            elapsed += TimeUnit.SECONDS.toNanos(if (++recoveryRequests == 2) 1 else 3)
+            "test-token"
+        })
+        val host = SyncHost("phone", SyncFiles(temp.root), SyncKeys(ByteArray(32)), GoogleDriveSyncStorage(drive))
+        val timeout = """{"error":"TimeoutError"}"""
+        host.beginCycle()
+
+        assertEquals(0, JSONObject(host.read("p:one", emptyList(), recovering = true)).getJSONArray("present").length())
+        assertEquals(timeout, host.read("p:two", emptyList(), recovering = true))
+        assertEquals(timeout, host.read("p:one", emptyList(), recovering = true))
+        assertEquals(2, recoveryRequests)
+        assertEquals(1, fake.paths.size)
+
+        host.beginCycle()
+        assertEquals(0, JSONObject(host.read("p:two", emptyList(), recovering = true)).getJSONArray("present").length())
+    }
+
+    @Test fun missingCachedCredentialsDeferRecoveryUntilNormalSyncRefreshesThem() = server { fake ->
+        val keys = SyncKeys(ByteArray(32))
+        val tag = keys.scopeTag("app")
+        val id = SyncKeys.newFileId()
+        val prefix = "ardia-sync-v1.${keys.chainTag}.$tag."
+        val payload = "{}".toByteArray()
+        val sealed = keys.seal(payload, tag, id)
+        val marker = entry("marker", "${prefix}scope", 0)
+        fake.answer(200, chainListing(keys))
+        fake.answer(200, listOfFiles(marker))
+        fake.answer(200, """{"ids":["upload"]}""")
+        fake.answer(200, """{"id":"upload"}""")
+        fake.answer(200, listOfFiles(marker, entry("existing", "$prefix$id.nns", sealed.size)))
+        fake.answer(200, sealed)
+
+        var elapsed = 0L
+        var refreshes = 0
+        var cached: String? = null
+        val drive = fake.client(nanoTime = { elapsed }, cachedToken = { cached }, token = {
+            cached ?: "test-token".also {
+                refreshes++
+                elapsed += TimeUnit.SECONDS.toNanos(8)
+                cached = it
+            }
+        })
+        val host = SyncHost("phone", SyncFiles(temp.root), keys, GoogleDriveSyncStorage(drive))
+        host.beginCycle()
+
+        assertEquals("""{"error":"TimeoutError"}""", host.read("p:removed", emptyList(), recovering = true))
+        assertEquals(0L, elapsed)
+        assertEquals(0, refreshes)
+        assertEquals(emptyList<String>(), fake.paths)
+
+        host.vault.write("app", payload)
+        val pull = JSONObject(host.read("app", emptyList(), recovering = false))
+        assertEquals(id, pull.getJSONArray("files").getJSONObject(0).getString("id"))
+        assertEquals(1, refreshes)
         assertFalse(host.timedOut)
     }
 
@@ -246,6 +360,9 @@ class GoogleDriveSyncStorageTest {
         assertEquals(1000L, storage.ageMillis(listOf(tag, tag, "$tag.nns")))
     }
 
+    private fun chainListing(keys: SyncKeys) =
+        listOfFiles(entry("chain", "ardia-sync-v1.root.${keys.chainTag}.chain", 0))
+
     private fun entry(id: String, name: String, size: Int) = JSONObject()
         .put("id", id).put("name", name).put("size", size.toString())
         .put("mimeType", "application/octet-stream").put("modifiedTime", "1970-01-01T00:00:01.000Z")
@@ -275,7 +392,11 @@ class GoogleDriveSyncStorageTest {
             nanoTime: () -> Long = System::nanoTime,
             token: () -> String = { "test-token" },
             refused: (Int) -> Unit = {},
-        ) = GoogleDriveClient(token, { status, _ -> refused(status) }, server.url("/"), clock, jitter = { 1000L }, nanoTime = nanoTime)
+            cachedToken: () -> String? = { "test-token" },
+        ) = GoogleDriveClient(
+            token, { status, _ -> refused(status) }, server.url("/"), clock,
+            jitter = { 1000L }, nanoTime = nanoTime, cachedToken = cachedToken,
+        )
 
         fun answer(status: Int, body: String, retryAfter: String? = null) = answer(status, body.toByteArray(), retryAfter)
 

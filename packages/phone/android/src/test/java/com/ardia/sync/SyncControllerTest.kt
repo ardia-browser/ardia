@@ -427,7 +427,7 @@ class SyncControllerTest {
         try {
             controller.start()
             withTimeoutBlocking { controller.syncNow() }
-            device.duringSync = {
+            device.duringBackgroundCycle = {
                 entered.countDown()
                 release.await(5, TimeUnit.SECONDS)
             }

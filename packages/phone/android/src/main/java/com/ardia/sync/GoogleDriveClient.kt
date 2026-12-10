@@ -33,6 +33,7 @@ internal class GoogleDriveClient(
     private val clock: () -> Long = System::currentTimeMillis,
     private val jitter: (Long) -> Long = { Random.nextLong(it / 2, it + 1) },
     private val nanoTime: () -> Long = System::nanoTime,
+    private val cachedToken: () -> String? = { null },
 ) {
     data class Entry(val id: String, val name: String, val size: Long, val modifiedAt: Long)
 
@@ -42,12 +43,14 @@ internal class GoogleDriveClient(
     @Volatile private var cancelled = false
     private var deadline = nanoTime() + CYCLE_BUDGET
     private var recoveryDeadline: Long? = null
+    private var recoveryTimeLeft = RECOVERY_BUDGET
     private var retryAt = 0L
     private var rateFailures = 0
 
     fun resume() {
         cancelled = false
         deadline = nanoTime() + CYCLE_BUDGET
+        recoveryTimeLeft = RECOVERY_BUDGET
     }
 
     val isCancelled: Boolean get() = cancelled
@@ -58,12 +61,15 @@ internal class GoogleDriveClient(
     }
 
     fun <T> recoveryRead(read: () -> T): T {
-        val previous = recoveryDeadline
-        recoveryDeadline = minOf(nanoTime() + RECOVERY_BUDGET, deadline - RECOVERY_HEADROOM)
+        val start = nanoTime()
+        val budget = minOf(recoveryTimeLeft, deadline - start - RECOVERY_HEADROOM)
+        if (budget <= 0L) throw recoveryTimeout()
+        recoveryDeadline = start + budget
         try {
             return read()
         } finally {
-            recoveryDeadline = previous
+            recoveryTimeLeft -= nanoTime() - start
+            recoveryDeadline = null
         }
     }
 
@@ -190,7 +196,11 @@ internal class GoogleDriveClient(
     ): Reply {
         check(url.host == origin.host && url.port == origin.port && url.scheme == origin.scheme)
         if (clock() < retryAt) throw rateLimited()
-        val bearer = token()
+        val recoveryLimit = recoveryDeadline
+        val bearer = if (recoveryLimit == null) token() else {
+            if (recoveryLimit - nanoTime() < TimeUnit.MILLISECONDS.toNanos(1)) throw recoveryTimeout()
+            cachedToken() ?: throw recoveryTimeout()
+        }
         if (bearer.isEmpty() || bearer.length > 8192 || bearer.any { it !in '!'..'~' }) throw DriveAccessRequired()
         val request = Request.Builder().url(url).header("Authorization", "Bearer $bearer").apply(configure).build()
         var attempt = 0
@@ -223,6 +233,8 @@ internal class GoogleDriveClient(
             throw SyncStorageUnavailable("Google Drive is unavailable.")
         }
     }
+
+    private fun recoveryTimeout() = SyncReadTimedOut("Google Drive recovery is deferred.")
 
     private fun execute(request: Request, cap: Int, media: Boolean): Reply {
         if (cancelled) throw SyncStorageUnavailable("Google Drive sync was interrupted.")
@@ -281,7 +293,7 @@ internal class GoogleDriveClient(
         const val MAX_MEDIA_BYTES = 4_000_000
         private val CYCLE_BUDGET = TimeUnit.SECONDS.toNanos(24)
         private val RECOVERY_BUDGET = TimeUnit.SECONDS.toNanos(4)
-        private val RECOVERY_HEADROOM = TimeUnit.SECONDS.toNanos(6)
+        private val RECOVERY_HEADROOM = TimeUnit.SECONDS.toNanos(14)
         private val RATE_REASONS = setOf("rateLimitExceeded", "userRateLimitExceeded")
         private val QUOTA_REASONS = setOf("storageQuotaExceeded", "dailyLimitExceeded", "activeItemCreationLimitExceeded")
         private const val MAX_METADATA_BYTES = 4 * 1024 * 1024

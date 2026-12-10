@@ -2134,7 +2134,85 @@ test("a removed Space finishes recovery across capped downloads and a relaunch",
   assert.deepEqual([...folder.scope(s2).keys()], files);
 });
 
-test("a live Space finishes expired recovery across a shared Drive download cap", async () => {
+test("a removed Space replaces retired recovery IDs even when the cache stays the same size", async () => {
+  const { folder, mac, phone } = await joined();
+  await phone.cycle();
+  const key = "removed-retired-ids";
+  companionSend({ profile: P2, key, u: "https://work.example/", t: "Work", to: MAC, at: folder.now });
+  phone.failWrite = "before";
+  await assert.rejects(phone.cycle(), /disk full/);
+  phone.failWrite = null;
+  mac.remove("app", `prof:${P2}`);
+  await mac.sync(["app"]);
+
+  const add = (seq: number) => folder.add(s2, JSON.stringify({ v: 1, kind: "log", device: MAC, seq, at: folder.now, ops: [] }));
+  const retired = add(100);
+  const retained = add(101);
+  folder.scope(s2).get(add(102))!.downloading = true;
+  await phone.cycle();
+  assert.deepEqual(phone.state().scopes[s2]?.recoveryInspected, [retired, retained]);
+
+  folder.scope(s2).delete(retired);
+  const replacement = add(103);
+  await phone.cycle();
+  assert.deepEqual(phone.state().scopes[s2]?.recoveryInspected, [retained, replacement]);
+  phone.launch();
+  assert.equal(companionSendPublished({ key }).state, "pendingRecovery");
+});
+
+test("a quiet cycle saves a removed Space's journal trim after a later recovery aborts", async () => {
+  const { folder, mac, phone } = await joined();
+  await phone.cycle();
+  mac.remove("app", `share:${P3}`);
+  await mac.sync(["app"]);
+  await phone.cycle();
+
+  phone.failWrite = "before";
+  const queue = (profile: string, key: string) => companionSend({ profile, key, u: "https://work.example/", t: "Work", to: MAC, at: folder.now });
+  assert.equal(queue(P3, "uncertain").saved, true);
+  await assert.rejects(phone.cycle(), /disk full/);
+  assert.equal(queue(P2, "trimmed").saved, true);
+  phone.tabs = [{ p: P2, u: "https://retained.example/", t: "Retained", at: folder.now }];
+  await assert.rejects(phone.cycle(), /disk full/);
+  phone.failWrite = null;
+  mac.remove("app", `prof:${P2}`);
+  mac.remove("app", `prof:${P3}`);
+  await mac.sync(["app"]);
+
+  let first = "TimeoutError";
+  let second = "TimeoutError";
+  const host = phone.host();
+  (globalThis as { __host?: Host }).__host = {
+    ...host,
+    read(scope, known, mode) {
+      const error = mode === "recovery" ? (scope === s2 ? first : scope === s3 ? second : "") : "";
+      return error ? JSON.stringify({ error }) : host.read(scope, known);
+    },
+  };
+  const run = () => runCompanionCycle({ name: phone.name, now: folder.now });
+  const savedOps = () => phone.state().scopes[s2]?.journal?.flatMap((file) => file.ops.map((op) => op.k)).sort();
+  await run();
+  assert.deepEqual(savedOps(), ["send:trimmed", `tabs:${PHONE}`]);
+
+  first = "";
+  second = "AbortError";
+  const before = phone.stateJSON;
+  await assert.rejects(run(), { name: "AbortError" });
+  assert.equal(phone.stateJSON, before);
+  assert.equal(companionSendPublished({ key: "trimmed" }).state, "missingSpace");
+
+  second = "TimeoutError";
+  const quiet = await run();
+  assert.equal(quiet.published, 0);
+  assert.equal(quiet.changed, 0);
+  assert.equal(quiet.saved, true);
+  assert.deepEqual(savedOps(), [`tabs:${PHONE}`]);
+  phone.launch();
+  assert.equal(companionSendPublished({ key: "trimmed" }).state, "missingSpace");
+  assert.equal(companionSendPublished({ key: "uncertain" }).state, "pendingRecovery");
+});
+
+test("a live Space finishes expired recovery across capped reads and a relaunch", async () => {
   const { folder, phone } = await joined();
   await phone.cycle();
   const key = "live-capped";

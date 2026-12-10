@@ -5443,9 +5443,12 @@ impl UiHost for AppCoordinator {
 
     fn turn_plugin_on(&self, name: String) {
         let v3 = self.plugins_v3();
-        plugin_route(v3.as_ref()).turn_on(&name);
-        if self.is_control_plugin(&name) && self.control_plugin_enabled() {
-            self.set_control_by_user(true);
+        if self.is_control_plugin(&name) {
+            if v3.is_some_and(|manager| manager.turn_on_installed_official(&name)) {
+                self.set_control_by_user(true);
+            }
+        } else {
+            plugin_route(v3.as_ref()).turn_on(&name);
         }
         self.signal.emit(ardia_ui::host_data::HostTopics::PLUGINS);
     }
@@ -6293,9 +6296,7 @@ impl UiHost for AppCoordinator {
         let v3 = self.plugins_v3();
         let mut detail = plugin_route(v3.as_ref()).detail(name)?;
         if name == crate::plugins::v3::CONTROL_PLUGIN && detail.official {
-            let control = self.program_control_on();
-            detail.active = detail.enabled && control;
-            detail.enabled = control;
+            detail.enabled = self.program_control_on();
         }
         Some(detail)
     }
@@ -6349,23 +6350,23 @@ impl UiHost for AppCoordinator {
             .plugins_v3()
             .filter(|manager| manager.serves_official(&name))?;
         let fresh = !manager.owns_official(&name);
+        let control_request = if fresh && name == crate::plugins::v3::CONTROL_PLUGIN {
+            self.control_install_request()
+        } else {
+            None
+        };
         let delivered = crate::plugins::v3::deliver_official_in_background(&manager, &name, fresh);
-        if !fresh || name != crate::plugins::v3::CONTROL_PLUGIN {
-            return Some(delivered);
-        }
-        let control_was_on = self.program_control_on();
         let (answer, reply) = futures::channel::oneshot::channel();
         let weak = self.weak();
         self.spawn(async move {
             let outcome = delivered.await.unwrap_or_else(|_| Err(String::new()));
-            if outcome.is_ok()
-                && !control_was_on
+            if outcome == Ok(true)
+                && let Some(request) = control_request
                 && let Some(coordinator) = weak.upgrade()
-                && coordinator.control_plugin_enabled()
             {
-                coordinator.set_control_by_user(true);
+                coordinator.enable_control_after_install(request);
             }
-            let _ = answer.send(outcome);
+            let _ = answer.send(outcome.map(|_| ()));
         });
         Some(reply)
     }

@@ -529,6 +529,15 @@ fn every_installed_plugin_row_carries_the_same_on_off_switch(cx: &mut TestAppCon
     );
     send(cx, handle, "settings:extras:on:cli");
     assert!(host.calls().contains(&HostCall::TurnPluginOn("cli".into())));
+    handle
+        .update(cx, |view, _, cx| {
+            view.extras.official_busy.push("cli".into());
+            cx.notify();
+        })
+        .expect("open");
+    assert!(shown(cx, handle.into(), "toggle:plugin:cli"));
+    send(cx, handle, "settings:extras:open:cli");
+    assert!(shown(cx, handle.into(), "plugin-official-status"));
 }
 
 #[gpui::test]

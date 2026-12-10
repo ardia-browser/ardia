@@ -478,10 +478,16 @@ fn official_row(view: &SettingsWindowView, plugin: &OfficialPlugin) -> AnyElemen
     let progress = view.host.official_install_progress(name.clone());
     let shown = official_view(plugin, programs.as_ref(), busy, failure, progress);
     let full_control = detail.as_ref().is_some_and(|d| d.full_control);
+    let problem = detail
+        .as_ref()
+        .filter(|detail| !detail.active && !detail.problems.is_empty())
+        .map(|detail| status_of(detail, false));
+    let failed = shown.failed || problem.is_some();
     let control_note = control_note(view, &name, shown.installed);
     let line: Vec<String> = full_control
         .then(|| FULL_CONTROL_SUMMARY.to_owned())
         .into_iter()
+        .chain(problem)
         .chain(shown.status.clone().or_else(|| Some(plugin.blurb.clone())))
         .chain(control_note)
         .filter(|text| !text.is_empty())
@@ -514,12 +520,12 @@ fn official_row(view: &SettingsWindowView, plugin: &OfficialPlugin) -> AnyElemen
             .mt(px(2.))
             .text_size(px(crate::primitives::tokens::type_size::caption()))
             .line_height(px(crate::primitives::tokens::line_height::caption()))
-            .text_color(if shown.failed {
+            .text_color(if failed {
                 p.destructive
             } else {
                 p.text_secondary
             })
-            .when(!shown.failed, |this| this.line_clamp(2))
+            .when(!failed, |this| this.line_clamp(2))
             .child(line.join(" · "))
     });
     let mut built = row(format!("official:{name}"), &p)
@@ -544,9 +550,10 @@ fn official_row(view: &SettingsWindowView, plugin: &OfficialPlugin) -> AnyElemen
         .flex()
         .items_center()
         .gap(px(12.))
-        .when(shown.busy && shown.status.is_some(), |this| {
-            this.child(spinner(14., p.text_secondary))
-        })
+        .when(
+            !shown.installed && shown.busy && shown.status.is_some(),
+            |this| this.child(spinner(14., p.text_secondary)),
+        )
         .when(shown.coming_soon, |this| {
             this.child(
                 div()
@@ -556,7 +563,8 @@ fn official_row(view: &SettingsWindowView, plugin: &OfficialPlugin) -> AnyElemen
             )
         })
         .when(
-            shown.action == Some("install") || (shown.busy && shown.status.is_none()),
+            !shown.installed
+                && (shown.action == Some("install") || (shown.busy && shown.status.is_none())),
             |this| {
                 this.child(
                     PushButton::new(
@@ -573,7 +581,7 @@ fn official_row(view: &SettingsWindowView, plugin: &OfficialPlugin) -> AnyElemen
             this.child(official_action(view, &name, "again"))
         })
         .when_some(
-            detail.as_ref().filter(|_| shown.installed && !shown.busy),
+            detail.as_ref().filter(|_| shown.installed),
             |this, detail| this.child(plugin_toggle(view, detail)),
         );
     tagged(format!("official:{name}"), built.child(controls))
@@ -724,7 +732,7 @@ fn plugin_toggle(view: &SettingsWindowView, detail: &PluginDetail) -> AnyElement
                 }
             ))
             .native(true)
-            .disabled(!detail.loads)
+            .disabled(!detail.loads && !detail.enabled)
             .asks_first(!detail.enabled)
             .on_toggle(move |on, window, cx| {
                 let action = if on { "on" } else { "off" };

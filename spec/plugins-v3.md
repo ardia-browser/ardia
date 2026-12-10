@@ -49,10 +49,10 @@ over a config folder with the same id. The id must equal the folder name.
 }
 ```
 
-`process`, `fs` and `net` take `true` or a list of what they use (shown on the card); the rest are
+`process`, `fs` and `net` take `true` or a list of what they use (shown under **What it gets**). The rest are
 `true`/`false`. `storage` and `theme` are always available. A plugin needs `main`, a dock or a slot.
 
-## Access Disclosure Card and grants
+## Plugin settings and grants
 
 Settings › Plugins lists every installed plugin (official and your own) as one row with one On/Off
 switch. Its page's **What it gets** lists everything it declares, grouped by blast radius
@@ -74,8 +74,9 @@ says it has no special access. Installing an official plugin turns it on.
   it) lets the `ardia` command and the programs you let in reach the control socket, and turning it
   off or removing it shuts the socket. Its switch shows whether control is on, so control left on
   while the plugin itself is off (turned off in the Plugin Inspector, or waiting on new access)
-  still has a switch that turns it off. Settings › Advanced › Let programs control Ardia only shows
-  where Command Line isn't offered. Programs that aren't part of Ardia still ring the doorbell and
+  still has a switch that turns it off. Settings › Advanced › Let programs control Ardia is available
+  where Command Line isn't offered. It also lets existing profiles turn off control when Command Line
+  is absent. Programs that aren't part of Ardia still ring the doorbell and
   are listed under Programs you let in.
 - A toggle saves first, then brings the runtime in line with the latest saved grants one plugin
   change at a time, so a quick off and on never leaves an enabled plugin stopped. A grant that

@@ -571,16 +571,39 @@ impl AppCoordinator {
         name == crate::plugins::v3::CONTROL_PLUGIN
             && self
                 .plugins_v3()
-                .is_none_or(|manager| manager.owns_official(name))
+                .is_some_and(|manager| manager.owns_official(name))
     }
 
-    pub(crate) fn control_plugin_enabled(&self) -> bool {
-        let v3 = self.plugins_v3();
-        let route = crate::plugins::v3::settings_route::Route { v3: v3.as_ref() };
-        v3.is_none()
-            || route
-                .detail(crate::plugins::v3::CONTROL_PLUGIN)
-                .is_some_and(|detail| detail.official && detail.enabled)
+    pub(crate) fn control_install_request(&self) -> Option<u64> {
+        let request = self.bridge.lock().program_control.latest_request();
+        (!self.program_control_on()).then_some(request)
+    }
+
+    pub(crate) fn enable_control_after_install(&self, request: u64) {
+        let plugin = crate::plugins::v3::CONTROL_PLUGIN;
+        let Some(manager) = self
+            .plugins_v3()
+            .filter(|manager| manager.safe_mode().is_none())
+        else {
+            return;
+        };
+        if !manager
+            .official_detail(plugin)
+            .is_some_and(|detail| detail.enabled)
+        {
+            return;
+        }
+        let writes = self.bridge.lock().program_control.writes();
+        let changed = self.store().dispatch_if(
+            ardia_state::Action::UpdateSettings {
+                patch: ardia_state::settings::SettingsPatch::new().set(CONTROL_KEY, true),
+                from_sync: false,
+            },
+            |state| !state.settings.cli_control && writes.lock().latest_request == request,
+        );
+        if changed.is_ok_and(|outcome| outcome.is_some()) {
+            self.sync_control_server();
+        }
     }
 
     pub(crate) fn watch_control_writes(&self) {
@@ -1032,26 +1055,51 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_command_line_plugin_switch_is_the_control_switch() {
+        use crate::plugins::v3::{
+            CONTROL_PLUGIN, command_line_archive, command_line_entry, create,
+            safe_mode::SafeModeReason,
+        };
+
         let _scope = crate::control_scope::ControlScope::isolated();
-        let (app, engine, _data) = coordinator_with_control_engine("plugin-switch");
+        let (app, engine, data) = coordinator_with_control_engine("plugin-switch");
         engine.set_service_handler("ac_cli_control", |_, args| {
             let on = args.get("on").and_then(Value::as_bool) == Some(true);
             Ok(json!({ "state": if on { "on" } else { "off" }, "connections": 0, "generation": 1 }))
         });
         pump(&app);
         assert!(!app.program_control_on());
-        assert!(app.is_control_plugin(crate::plugins::v3::CONTROL_PLUGIN));
-        assert!(!app.is_control_plugin("another"));
         let host: &dyn ardia_ui::UiHost = app.as_ref();
+        host.turn_plugin_on(CONTROL_PLUGIN.into());
+        assert!(!app.program_control_on());
+
+        let manager = create(&app, &data, true);
+        app.plugins_v3.lock().replace(Arc::clone(&manager));
+        let archive = command_line_archive("1.0.0", "");
+        manager.set_official_catalog(vec![command_line_entry(&archive, None)]);
+        let archive_path = data.join("cli.tar.gz");
+        std::fs::write(&archive_path, archive).unwrap();
+        manager
+            .install_official_archive(CONTROL_PLUGIN, &archive_path)
+            .unwrap();
+        assert!(app.is_control_plugin(CONTROL_PLUGIN));
+        assert!(!app.is_control_plugin("another"));
+
+        manager.enter_safe_mode(SafeModeReason::Inspector);
+        host.turn_plugin_on(CONTROL_PLUGIN.into());
+        assert!(!app.program_control_on());
+        manager.exit_safe_mode().unwrap();
+
+        let pending_install = app.control_install_request().unwrap();
         host.turn_plugin_on("another".into());
         pump(&app);
         assert!(
             !app.program_control_on(),
             "another plugin never turns control on"
         );
-        host.turn_plugin_on(crate::plugins::v3::CONTROL_PLUGIN.into());
+        host.turn_plugin_on(CONTROL_PLUGIN.into());
         pump(&app);
         assert!(
             app.program_control_on(),
@@ -1064,12 +1112,26 @@ mod tests {
                 .chosen_here(CONTROL_KEY),
             "the plugin switch is the person's choice"
         );
-        host.turn_plugin_off(crate::plugins::v3::CONTROL_PLUGIN.into());
+        app.stop_program_control_now();
+        app.enable_control_after_install(pending_install);
+        assert!(
+            !app.program_control_on(),
+            "a later Stop supersedes the install"
+        );
+
+        let request = app.control_install_request().unwrap();
+        app.enable_control_after_install(request);
+        pump(&app);
+        assert!(app.program_control_on());
+
+        host.turn_plugin_off(CONTROL_PLUGIN.into());
         pump(&app);
         assert!(
             !app.program_control_on(),
             "turning Command Line off shuts control"
         );
+        app.retire_plugins_v3();
+        let _ = std::fs::remove_dir_all(&data);
     }
 
     #[test]

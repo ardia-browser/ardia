@@ -339,7 +339,10 @@ fn your_own_plugin_gets_a_row_one_switch_grants_what_it_declares_and_remove_take
     let world = World::new();
     world.plugin(
         "notes",
-        manifest("notes", json!({ "process": ["git"], "privateWindows": true })),
+        manifest(
+            "notes",
+            json!({ "process": ["git"], "privateWindows": true }),
+        ),
         &[(
             "main.ts",
             r#"import { set } from "ardia/storage"; set("started", true);"#,
@@ -367,8 +370,14 @@ fn your_own_plugin_gets_a_row_one_switch_grants_what_it_declares_and_remove_take
         ctx.effective.subprocesses && ctx.effective.private_windows,
         "the one switch grants everything What it gets listed"
     );
-    assert!(route.detail("notes").is_some_and(|on| on.enabled && on.active));
-    let identity = route.removal_identity("notes").expect("Ardia can remove it");
+    assert!(
+        route
+            .detail("notes")
+            .is_some_and(|on| on.enabled && on.active)
+    );
+    let identity = route
+        .removal_identity("notes")
+        .expect("Ardia can remove it");
     assert!(!identity.official);
     assert!(route.remove("notes", &identity).removed);
     assert!(route.detail("notes").is_none());

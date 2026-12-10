@@ -448,10 +448,12 @@ impl Manager {
             Ok(true) => telemetry::note(Event::GrantChanged),
             Ok(false) => {}
         }
-        if saved.is_err() || (saved == Ok(false) && self.is_running(id)) {
+        if saved.is_err() {
             return false;
         }
-        self.apply_in_background(id);
+        if saved == Ok(true) || !self.is_running(id) {
+            self.apply_in_background(id);
+        }
         true
     }
 

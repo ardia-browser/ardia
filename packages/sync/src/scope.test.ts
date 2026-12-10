@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Clock } from "./hlc.ts";
-import { compact, restoreJournal, startRebase, syncScope } from "./scope.ts";
+import { Clock, hlcWall as hlcWallOf } from "./hlc.ts";
+import { compact, ingestSnapshot, restoreJournal, startRebase, syncScope } from "./scope.ts";
+import { putRecord } from "./scopeKeys.ts";
 import { emptyScope, type Adapter, type Listing, type LogFile, type ScopeOptions, type ScopeState, type Transport } from "./scopeState.ts";
 
 type Entry = { payload: string; hiddenFrom: Set<string>; partialFor: Set<string>; at: number };
@@ -665,7 +666,7 @@ test("Macs compacting and pruning at the same moment never empty the folder, wit
 
 test("a cycle whose apply is held keeps 200,000 pulled keys for later, where a call with one argument per key would overflow", async () => {
   const count = 200_000;
-  const ops = Array.from({ length: count }, (_, i) => ({ k: `h:${i}`, h: "000000000001000.0000.devB", v: i }));
+  const ops = Array.from({ length: count }, (_, i) => ({ k: `h:${i}`, h: "0000000rs.0000.devB", v: i }));
   const remote: LogFile = { v: 1, kind: "log", device: "devB", seq: 1, at: 1000, ops };
   const transport: Transport = {
     write: async () => "own",
@@ -1080,4 +1081,64 @@ test("compact preserves a record updated concurrently while snapshot write is in
   };
   assert.equal(await compact(a.state, racing, "s", "a", folder.now, {}, true), true);
   assert.equal(a.state.records["x:1"]?.v, "recreated");
+});
+
+const LEAD_NOW = 1_790_000_000_000;
+const leadStamp = (wall: number, device: string) => `${wall.toString(36).padStart(9, "0")}.0000.${device}`;
+
+test("a log stamped far ahead of this clock is refused and stays unapplied until real time catches up, like scope.rs", async () => {
+  const ahead: LogFile = { v: 1, kind: "log", device: "devB", seq: 1, at: LEAD_NOW, ops: [{ k: "x:k", h: leadStamp(LEAD_NOW + 31 * 86_400_000, "devB"), v: 1 }] };
+  const transport: Transport = {
+    write: async () => "own",
+    read: async () => ({ files: [{ id: "ahead", payload: JSON.stringify(ahead) }], pending: [], damaged: [], present: ["ahead"] }),
+    remove: async () => {},
+  };
+  const state = emptyScope();
+  let now = LEAD_NOW;
+  const clock = new Clock("devA", null, () => now);
+  const run = () => syncScope({ scope: "s", state, transport, adapters: [], clock, device: "devA", now: () => now });
+  await run();
+  assert.equal(state.records["x:k"], undefined);
+  assert.equal(state.vv.devB ?? 0, 0);
+  assert.equal(hlcWallOf(clock.tick()), LEAD_NOW);
+  state.files = {};
+  now = LEAD_NOW + 2 * 86_400_000;
+  await run();
+  assert.equal(state.records["x:k"]?.v, 1);
+  assert.equal(state.vv.devB, 1);
+});
+
+test("a snapshot record stamped far ahead holds its origin's applied range below it, like scope.rs", () => {
+  const state = emptyScope();
+  const clock = new Clock("devA", null, () => LEAD_NOW);
+  const changed = new Set<string>();
+  ingestSnapshot(state, {
+    v: 1,
+    kind: "snapshot",
+    device: "devB",
+    at: LEAD_NOW,
+    vv: { devB: 5 },
+    seen: {},
+    records: {
+      "x:near": { h: leadStamp(LEAD_NOW + 60_000, "devB"), v: 1, o: ["devB", 2] },
+      "x:far": { h: leadStamp(LEAD_NOW + 365 * 86_400_000, "devB"), v: 2, o: ["devB", 4] },
+    },
+  }, clock, changed);
+  assert.deepEqual([...changed], ["x:near"]);
+  assert.equal(state.records["x:far"], undefined);
+  assert.equal(state.vv.devB, 3);
+});
+
+test("compaction drops a tombstone stamped beyond the lead, like scope.rs", async () => {
+  const state = emptyScope();
+  putRecord(state, "t:future", { h: leadStamp(LEAD_NOW + 365 * 86_400_000, "peer"), v: null, o: ["peer", 1] });
+  putRecord(state, "t:fresh", { h: leadStamp(LEAD_NOW - 86_400_000, "peer"), v: null, o: ["peer", 1] });
+  const transport: Transport = {
+    write: async () => "snap",
+    read: async () => ({ files: [], pending: [], damaged: [], present: [] }),
+    remove: async () => {},
+  };
+  await compact(state, transport, "s", "me", LEAD_NOW, {}, true);
+  assert.equal(state.records["t:future"], undefined);
+  assert.equal(state.records["t:fresh"]?.v, null);
 });

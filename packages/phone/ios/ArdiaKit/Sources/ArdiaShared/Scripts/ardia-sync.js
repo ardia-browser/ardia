@@ -68,6 +68,7 @@ function write(value         )                     {
 
 });
 __define("packages/sync/src/hlc.ts", function (exports, __require) {
+  __export(exports, "MOST_CLOCK_LEAD", () => MOST_CLOCK_LEAD);
   __export(exports, "hlcWall", () => hlcWall);
   __export(exports, "Clock", () => Clock);
                          
@@ -77,6 +78,7 @@ const WALL_MAX = 36 ** WALL_DIGITS - 1;
 const COUNTER_DIGITS = 4;
 const COUNTER_MAX = 36 ** COUNTER_DIGITS - 1;
 const OLDEST_COUNTER_DIGITS = 12;
+const MOST_CLOCK_LEAD = 30 * 86_400_000;
 
 const clamp = (n        , max        ) => Math.min(Math.max(0, Math.floor(n)), max);
 
@@ -129,13 +131,22 @@ class Clock {
 
   observe(h     ) {
     const parsed = parseHLC(h);
-    if (!parsed) return;
+    if (!parsed || !this.withinLead(parsed.wall)) return;
     let { wall, counter } = parsed;
     if (counter > COUNTER_MAX) [wall, counter] = wall >= WALL_MAX ? [WALL_MAX, COUNTER_MAX] : [wall + 1, 0];
     if (wall > this.wall || (wall === this.wall && counter > this.counter)) {
       this.wall = wall;
       this.counter = counter;
     }
+  }
+
+  accepts(h     )          {
+    const parsed = parseHLC(h);
+    return parsed !== null && this.withinLead(parsed.wall);
+  }
+
+          withinLead(wall        )          {
+    return wall <= Math.max(this.now(), 0) + MOST_CLOCK_LEAD;
   }
 
   get last()      {
@@ -215,7 +226,6 @@ function assignPositions(existing                        )           {
 
 });
 __define("packages/sync/src/scope.ts", function (exports, __require) {
-  __export(exports, "ingestSnapshot", () => ingestSnapshot);
   __export(exports, "startRebase", () => startRebase);
   __export(exports, "rebasing", () => rebasing);
   __export(exports, "takeSessionBaseWrites", () => takeSessionBaseWrites);
@@ -228,12 +238,14 @@ __define("packages/sync/src/scope.ts", function (exports, __require) {
   __exportAll(exports, __require("packages/sync/src/scopeKeys.ts"));
   __export(exports, "compactionDue", () => __require("packages/sync/src/compaction.ts")["compactionDue"]);
   __export(exports, "parseSyncFile", () => __require("packages/sync/src/syncFile.ts")["parseSyncFile"]);
+  __export(exports, "ingestSnapshot", () => __require("packages/sync/src/ingest.ts")["ingestSnapshot"]);
 const { canonical } = __require("packages/sync/src/canon.ts");
-const { hlcWall } = __require("packages/sync/src/hlc.ts");
+const { MOST_CLOCK_LEAD, hlcWall } = __require("packages/sync/src/hlc.ts");
+const { ingestLog, ingestSnapshot, mergeRecord, see } = __require("packages/sync/src/ingest.ts");
 const { holdsBack, noteFileHealth } = __require("packages/sync/src/fileHealth.ts");
 const { baseKeysWith, baseWritesUnder, dropBase, dropRecord, putBase, putRecord, visible } = __require("packages/sync/src/scopeKeys.ts");
 
-const { covered, isApplied, markApplied, raiseApplied } = __require("packages/sync/src/applied.ts");
+const { markApplied } = __require("packages/sync/src/applied.ts");
 const { awaitsRecovery, cancelIfRaced, countReapplied, failedTargets, finishWriteAhead, settleOwedRetirements, startApplying, takeReapplied, writeAhead } = __require("packages/sync/src/applyBatches.ts");
 const { recoverBatches } = __require("packages/sync/src/applyRecovery.ts");
 const { ingestOrder, parseSyncFile } = __require("packages/sync/src/syncFile.ts");
@@ -241,48 +253,9 @@ const { queueOutgoing, settleDurable, settleWhenDurable, utf8Size } = __require(
 const { DEFAULTS, newestSnapshot, prune, retiredBy, compactionDue } = __require("packages/sync/src/compaction.ts");
 
 
+
 const { has, own, putOwn } = __require("packages/sync/src/scopeState.ts");
 
-
-function see(state            , device        , at        ) {
-  const known = own(state.seen, device);
-  if (known === undefined || at > known) putOwn(state.seen, device, at);
-}
-
-function mergeRecord(state            , key        , record            , clock       )          {
-  clock.observe(record.h);
-  const current = own(state.records, key);
-  if (current && current.h >= record.h) return false;
-  putRecord(state, key, record);
-  return true;
-}
-
-function ingestLog(state            , file         , clock       , changed             ) {
-  see(state, file.device, file.at);
-  if (isApplied(state, [file.device, file.seq])) return;
-  for (const op of file.ops) {
-    if (mergeRecord(state, op.k, { h: op.h, v: op.v, o: [file.device, file.seq] }, clock)) changed.add(op.k);
-  }
-  markApplied(state, file.device, file.seq);
-}
-
-function ingestSnapshot(state            , file              , clock       , changed             ) {
-  for (const [device, at] of Object.entries(file.seen)) see(state, device, at);
-  see(state, file.device, file.at);
-  for (const [key, record] of Object.entries(file.records)) {
-    if (isApplied(state, record.o)) continue;
-    if (mergeRecord(state, key, record, clock)) changed.add(key);
-  }
-  const unsent = new Map(state.outbox.map((op) => [op.k, op.h]));
-  for (const key in state.records) {
-    const record = state.records[key] ;
-    if (unsent.get(key) !== record.h && own(state.skippedOversized, key) !== record.h && !has(file.records, key) && covered(file.vv, record.o)) {
-      dropRecord(state, key);
-      changed.add(key);
-    }
-  }
-  for (const [device, seq] of Object.entries(file.vv)) raiseApplied(state, device, seq);
-}
 
 const parseBase = (json                    ) => (json === undefined ? undefined : (JSON.parse(json)           ));
 
@@ -540,7 +513,8 @@ async function compact(state            , transport           , scope        , d
   const dropped                          = [];
   const tombstoneTTL = Object.keys(state.extra).length ? 2 * o.tombstoneTTL : o.tombstoneTTL;
   for (const [key, record] of Object.entries(state.records)) {
-    const drop = record.v === null ? now - hlcWall(record.h) > tombstoneTTL : o.expired(key, record.v, now);
+    const wall = hlcWall(record.h);
+    const drop = record.v === null ? now - wall > tombstoneTTL || wall - now > MOST_CLOCK_LEAD : o.expired(key, record.v, now);
     if (drop) dropped.push([key, record.h]);
     else putOwn(records, key, record);
   }
@@ -1058,6 +1032,74 @@ function ingestOrder(a                                , b                       
   if (a.file.kind !== b.file.kind) return a.file.kind === "snapshot" ? -1 : 1;
   if (a.file.kind === "log" || b.file.kind === "log") return 0;
   return ascending(vvTotal(a.file.vv), vvTotal(b.file.vv)) || a.file.at - b.file.at || ascending(a.file.device, b.file.device) || ascending(a.id, b.id);
+}
+
+});
+__define("packages/sync/src/ingest.ts", function (exports, __require) {
+  __export(exports, "see", () => see);
+  __export(exports, "mergeRecord", () => mergeRecord);
+  __export(exports, "ingestLog", () => ingestLog);
+  __export(exports, "ingestSnapshot", () => ingestSnapshot);
+const { covered, isApplied, markApplied, raiseApplied } = __require("packages/sync/src/applied.ts");
+                                      
+const { dropRecord, putRecord } = __require("packages/sync/src/scopeKeys.ts");
+const { has, own, putOwn } = __require("packages/sync/src/scopeState.ts");
+
+function see(state            , device        , at        ) {
+  const known = own(state.seen, device);
+  if (known === undefined || at > known) putOwn(state.seen, device, at);
+}
+
+                                               
+
+function mergeRemote(state            , key        , record            , clock       )         {
+  if (!clock.accepts(record.h)) return "refused";
+  return mergeRecord(state, key, record, clock) ? "kept" : "unchanged";
+}
+
+function mergeRecord(state            , key        , record            , clock       )          {
+  clock.observe(record.h);
+  const current = own(state.records, key);
+  if (current && current.h >= record.h) return false;
+  putRecord(state, key, record);
+  return true;
+}
+
+function ingestLog(state            , file         , clock       , changed             ) {
+  see(state, file.device, file.at);
+  if (isApplied(state, [file.device, file.seq])) return;
+  let refused = false;
+  for (const op of file.ops) {
+    const merged = mergeRemote(state, op.k, { h: op.h, v: op.v, o: [file.device, file.seq] }, clock);
+    if (merged === "kept") changed.add(op.k);
+    else if (merged === "refused") refused = true;
+  }
+  if (!refused) markApplied(state, file.device, file.seq);
+}
+
+function ingestSnapshot(state            , file              , clock       , changed             ) {
+  for (const [device, at] of Object.entries(file.seen)) see(state, device, at);
+  see(state, file.device, file.at);
+  const heldBelow = new Map                ();
+  for (const [key, record] of Object.entries(file.records)) {
+    if (isApplied(state, record.o)) continue;
+    const merged = mergeRemote(state, key, record, clock);
+    if (merged === "kept") changed.add(key);
+    else if (merged === "refused") {
+      const [origin, seq] = record.o;
+      const below = Math.max(seq - 1, 0);
+      heldBelow.set(origin, Math.min(heldBelow.get(origin) ?? below, below));
+    }
+  }
+  const unsent = new Map(state.outbox.map((op) => [op.k, op.h]));
+  for (const key in state.records) {
+    const record = state.records[key] ;
+    if (unsent.get(key) !== record.h && own(state.skippedOversized, key) !== record.h && !has(file.records, key) && covered(file.vv, record.o)) {
+      dropRecord(state, key);
+      changed.add(key);
+    }
+  }
+  for (const [device, seq] of Object.entries(file.vv)) raiseApplied(state, device, Math.min(seq, heldBelow.get(device) ?? seq));
 }
 
 });

@@ -340,6 +340,7 @@ export function ChromeSurface({
   underlay = false,
   sampleHold = null,
   surface: surfaceOverride,
+  glassTint,
   testID,
   style,
   children,
@@ -362,6 +363,7 @@ export function ChromeSurface({
   underlay?: boolean;
   sampleHold?: string | null;
   surface?: ChromeStyle;
+  glassTint?: string | null;
   testID?: string;
   style?: StyleProp<ViewStyle>;
   children?: ReactNode;
@@ -390,7 +392,7 @@ export function ChromeSurface({
       setPlateLatched(plateLatchAfterFade(event.nativeEvent.shown));
       onShownEnd?.(event);
     };
-    const glassProps = { source, name: testID, shape, cornerRadius, tint: incognito ? undefined : lookGlassTint(look), interactive, tinted, surface, barShadow, shown: fadesTogether ? nativePlateShown(shown, plateLatchedNow) : shown, shownMs: fadesTogether ? 0 : shownMs, fadesWithReduceMotion, carriesContent, tellsTone, shownTravel, onShownEnd: fadesTogether ? undefined : onShownEnd, sampleHold, privately: privately || incognito || privateContext || browsingPrivately, classicChrome: nativeClassicChrome, clarity, ...lookColors(look, incognito, shade), dark: shade };
+    const glassProps = { source, name: testID, shape, cornerRadius, tint: incognito || glassTint === null ? undefined : (glassTint ?? lookGlassTint(look)), interactive, tinted, surface, barShadow, shown: fadesTogether ? nativePlateShown(shown, plateLatchedNow) : shown, shownMs: fadesTogether ? 0 : shownMs, fadesWithReduceMotion, carriesContent, tellsTone, shownTravel, onShownEnd: fadesTogether ? undefined : onShownEnd, sampleHold, privately: privately || incognito || privateContext || browsingPrivately, classicChrome: nativeClassicChrome, clarity, ...lookColors(look, incognito, shade), dark: shade };
     const split = splitsGlassFromFace(Platform.OS, true, branch);
     const glass = split ? (
       <View testID={testID ? `${testID}Face` : undefined} collapsable={false} style={[style, { borderRadius: cornerRadius }]} onLayout={underlay ? laidOut : undefined}>

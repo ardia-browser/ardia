@@ -63,7 +63,7 @@ object HapticChoices {
             sdk >= CONFIRM_LEVEL -> HapticFeedbackConstants.CONTEXT_CLICK
             else -> HapticFeedbackConstants.VIRTUAL_KEY
         }
-        "thresholdDisarm" -> if (sdk >= GESTURE_THRESHOLD_LEVEL) HapticFeedbackConstants.GESTURE_THRESHOLD_DEACTIVATE else null
+        "thresholdDisarm" -> if (sdk >= GESTURE_THRESHOLD_LEVEL) HapticFeedbackConstants.GESTURE_THRESHOLD_DEACTIVATE else HapticFeedbackConstants.CLOCK_TICK
         "land" -> if (sdk >= CONFIRM_LEVEL) HapticFeedbackConstants.GESTURE_END else HapticFeedbackConstants.VIRTUAL_KEY
         "lift" -> HapticFeedbackConstants.LONG_PRESS
         "success" -> if (sdk >= CONFIRM_LEVEL) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.VIRTUAL_KEY

@@ -636,17 +636,6 @@ impl BrowserWindowView {
             crate::sidebar::search_tabs::open(self, window, cx);
             return;
         }
-        if crate::plugins::bar_actions::parse_action_id(id).is_some() {
-            if let Some(plugins) = self.host.plugins() {
-                crate::plugins::bar_actions::run_action(
-                    plugins.as_ref(),
-                    &self.state,
-                    &self.window_id,
-                    id,
-                );
-            }
-            return;
-        }
         if let Some(run) = crate::omnibox::organize::run(&self.state, self.window_id.as_str(), id) {
             match run {
                 crate::omnibox::organize::Run::Msgs(msgs) => {
@@ -1546,6 +1535,25 @@ impl BrowserWindowView {
                 };
                 if let Some(tab) = tab {
                     self.host.page_command(tab, page_command);
+                }
+            }
+            Command::InstallPageAsApp => {
+                if let Some(tab) = arg
+                    .map(ardia_state::TabId::new)
+                    .filter(|tab| self.state.tab(tab.as_str()).is_some())
+                    .or(tab)
+                {
+                    self.host.page_command(tab, PageCommand::InstallPageAsApp);
+                }
+            }
+            Command::OpenInApp => {
+                let target = match arg {
+                    Some(asked) => Some(ardia_state::TabId::new(asked))
+                        .filter(|asked| self.state.tab(asked.as_str()).is_some()),
+                    None => tab,
+                };
+                if let Some(tab) = target {
+                    self.host.page_command(tab, PageCommand::OpenInApp);
                 }
             }
             Command::ToggleReader => {

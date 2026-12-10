@@ -6,9 +6,9 @@ import { contrastBetween } from "../../lib/color";
 import { linearGradientCss } from "../../lib/gradient";
 import { wallpaperColorsEnabled } from "../../lib/material/schemePick";
 import { rainbow } from "../../lib/themeEditor";
-import { ANDROID_INTERFACE_STYLES, androidInterfaceStyleChange, androidInterfaceStylesStack, appearanceColorSection, BAR_MATCH_WORDS, barMatchOffered, INTERFACE_STYLE_NAMES, offeredScheme, SCHEME_CHOICES, SCHEME_NAMES, selectedAndroidInterfaceStyle, type AndroidInterfaceStyle } from "../../lib/appearance";
+import { ANDROID_INTERFACE_STYLES, androidInterfaceStyleChange, androidInterfaceStylesStack, appearanceColorSection, BAR_MATCH_WORDS, barMatchOffered, PLUS_TINT_WORDS, INTERFACE_STYLE_NAMES, offeredScheme, SCHEME_CHOICES, SCHEME_NAMES, selectedAndroidInterfaceStyle, type AndroidInterfaceStyle } from "../../lib/appearance";
 import { syncOffered } from "../../state/sync/offer";
-import { setBarMatchesPage, setColorChoice, setDynamicColors, setGlassClarity, setInterfaceStyle, setSchemeChoice, settleGlassClarity } from "../../state/settings/actions";
+import { setBarMatchesPage, setColorChoice, setDynamicColors, setGlassClarity, setInterfaceStyle, setSchemeChoice, setTintsNewTabButton, settleGlassClarity } from "../../state/settings/actions";
 import { useAppearanceSummary } from "../../state/settings/appearance";
 import { chooseCustomTheme, resetPresetTheme } from "../../state/settings/customTheme";
 import { selectedSwatch } from "../../state/settings/themeDraft";
@@ -68,6 +68,7 @@ export function AppearancePage() {
       )}
       {glass === "hidden" ? null : <GlassGroup reduced={glass === "reduced"} />}
       {barMatch ? <BarMatchGroup /> : null}
+      {barMatch ? <PlusTintGroup /> : null}
       <Group header="Light or dark" footer={offersSync ? "Match My Mac follows your Mac. System follows this device." : "System follows this device."}>
         {schemeChoices.map((choice, index) => (
           <CheckRow key={choice} title={SCHEME_NAMES[choice]} checked={scheme === choice} divider={index < schemeChoices.length - 1} onPress={() => setSchemeChoice(choice)} />
@@ -131,6 +132,15 @@ function BarMatchGroup() {
   return (
     <Group footer={BAR_MATCH_WORDS.footer}>
       <ToggleRow title={BAR_MATCH_WORDS.title} value={matches} onChange={setBarMatchesPage} />
+    </Group>
+  );
+}
+
+function PlusTintGroup() {
+  const tints = usePreferences((p) => p.tintsNewTabButton);
+  return (
+    <Group footer={PLUS_TINT_WORDS.footer}>
+      <ToggleRow title={PLUS_TINT_WORDS.title} value={tints} onChange={setTintsNewTabButton} />
     </Group>
   );
 }

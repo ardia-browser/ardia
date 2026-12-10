@@ -29,6 +29,7 @@ export type Preferences = {
   dynamicColors: boolean | null;
   materialYou: boolean;
   barMatchesPage: boolean;
+  tintsNewTabButton: boolean;
   interfaceStyle: InterfaceStyleChoice;
   schemeChoice: SchemeChoice;
   readerStep: number;
@@ -64,7 +65,7 @@ export const clampGlassClarity = (clarity: number | null | undefined) =>
 export const DEFAULT_PREFERENCES: Preferences = {
   autoArchiveInterval: STANDARD_AUTO_ARCHIVE,
   nightShade: "disabled",
-  swipeNavigation: "anywhere",
+  swipeNavigation: "screenEdges",
   appLinks: "ardia",
   searchSuggestions: true,
   searchEngineId: "google",
@@ -79,6 +80,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   dynamicColors: null,
   materialYou: false,
   barMatchesPage: true,
+  tintsNewTabButton: true,
   interfaceStyle: "glass",
   schemeChoice: "matchMac",
   readerStep: 2,
@@ -114,6 +116,7 @@ export const PREFERENCE_KEYS: Record<keyof Preferences, string> = {
   dynamicColors: "settings.dynamicColors",
   materialYou: "settings.materialYou",
   barMatchesPage: "settings.barMatchesPage",
+  tintsNewTabButton: "settings.tintNewTabButton",
   interfaceStyle: "settings.interfaceStyle",
   schemeChoice: "settings.schemeChoice",
   readerStep: "reader.sizeStep",
@@ -159,12 +162,17 @@ function storedPresetThemes(raw: string): PresetThemes | undefined {
   }
 }
 
+const ANDROID_LEGACY_SWIPE: Record<string, SwipeNavigationMode | undefined> = { edges: "screenEdges", off: "disabled" };
+
 const flag = (raw: string) => (raw === "true" ? true : raw === "false" ? false : undefined);
 
 const PARSERS: { [K in keyof Preferences]: (raw: string) => Preferences[K] | undefined } = {
   autoArchiveInterval: (raw) => (isAutoArchiveInterval(raw) ? raw : undefined),
   nightShade: oneOf<NightShadeMode>(["disabled", "automatic", "always"]),
-  swipeNavigation: oneOf<SwipeNavigationMode>(["anywhere", "screenEdges", "disabled"]),
+  swipeNavigation: (raw) =>
+    Object.hasOwn(ANDROID_LEGACY_SWIPE, raw)
+      ? ANDROID_LEGACY_SWIPE[raw]
+      : oneOf<SwipeNavigationMode>(["anywhere", "screenEdges", "disabled"])(raw),
   appLinks: oneOf<AppLinkPreference>(["ardia", "app"]),
   searchSuggestions: flag,
   searchEngineId: (raw) => raw || undefined,
@@ -179,6 +187,7 @@ const PARSERS: { [K in keyof Preferences]: (raw: string) => Preferences[K] | und
   dynamicColors: flag,
   materialYou: flag,
   barMatchesPage: flag,
+  tintsNewTabButton: flag,
   interfaceStyle: oneOf<InterfaceStyleChoice>(["glass", "classic"]),
   schemeChoice: oneOf<SchemeChoice>(["matchMac", "system", "light", "dark"]),
   readerStep: (raw) => (/^\d$/.test(raw) && Number(raw) <= 6 ? Number(raw) : undefined),

@@ -54,6 +54,14 @@ export const TOAST_TITLE_LINES = 3;
 
 export const useToasts = create<{ toast: Toast | null; barTopY: number | null; pageBar: PageBarShown; pageBarDark: boolean | null }>()(() => ({ toast: null, barTopY: null, pageBar: "full", pageBarDark: null }));
 
+export function watchToastOutcomes(onOutcome: (outcome: ToastOutcome) => void) {
+  const initial = useToasts.getState().toast?.outcome;
+  if (initial) onOutcome(initial);
+  return useToasts.subscribe(({ toast }, previous) => {
+    if (toast !== previous.toast && toast?.outcome) onOutcome(toast.outcome);
+  });
+}
+
 export const notePageBarDark = (pageBarDark: boolean | null) => {
   if (useToasts.getState().pageBarDark !== pageBarDark) useToasts.setState({ pageBarDark });
 };

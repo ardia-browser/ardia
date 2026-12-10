@@ -389,14 +389,9 @@ proptest! {
     #[test]
     fn closing_last_tab_of_one_profile_keeps_window_and_other_profiles_tabs(
         other_profile_tabs in 1usize..5,
-        keep_top_apps in any::<bool>(),
     ) {
         let mut w = World::new();
         let win = w.open();
-        let _ = w.act(Action::UpdateSettings {
-            patch: SettingsPatch::new().set("keepTopAppsRunning", keep_top_apps),
-            from_sync: false,
-        });
         let p2 = w
             .act(Action::CreateProfile {
                 name: "Work".into(),
@@ -481,14 +476,9 @@ proptest! {
     fn repeated_cmd_w_always_terminates_without_looping(
         pins in proptest::collection::vec((0u8..3, any::<bool>()), 1..6),
         regulars in 0usize..4,
-        keep_top_apps in any::<bool>(),
     ) {
         let mut w = World::new();
         let win = w.open();
-        let _ = w.act(Action::UpdateSettings {
-            patch: SettingsPatch::new().set("keepTopAppsRunning", keep_top_apps),
-            from_sync: false,
-        });
         for (i, (kind, audible)) in pins.iter().enumerate() {
             let t = w.open_tab(&win, &format!("https://pin{i}.example/"));
             let _ = w.act(Action::UpdatePage {

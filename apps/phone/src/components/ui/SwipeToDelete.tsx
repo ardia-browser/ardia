@@ -85,7 +85,6 @@ export function SwipeToDelete({ onDelete, revealsOnly = false, children }: { onD
   );
   const row = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }] }));
   const under = useAnimatedStyle(() => ({ opacity: x.value < 0 ? 1 : 0 }));
-  const trash = useAnimatedStyle(() => ({ transform: [{ scale: reduceMotion ? 1 : withSpring(armed.value ? 1 : TRASH_RESTING_SCALE, tabsMotion.settle) }] }), [reduceMotion]);
   return (
     <GestureDetector gesture={swipe}>
       <View
@@ -115,9 +114,7 @@ export function SwipeToDelete({ onDelete, revealsOnly = false, children }: { onD
               <Text style={styles.revealText}>Delete</Text>
             </Press>
           ) : (
-            <Animated.View style={trash}>
-              <Symbol name="trash" size={swipeDeleteLayout.glyph} color={ink.white} />
-            </Animated.View>
+            <Symbol name="trash" size={swipeDeleteLayout.glyph} color={ink.white} />
           )}
         </Animated.View>
         <Animated.View style={row}>{children}</Animated.View>
@@ -125,8 +122,6 @@ export function SwipeToDelete({ onDelete, revealsOnly = false, children }: { onD
     </GestureDetector>
   );
 }
-
-const TRASH_RESTING_SCALE = 0.85;
 
 const styles = StyleSheet.create({
   under: { alignItems: "flex-end", justifyContent: "center", paddingHorizontal: space.xl },

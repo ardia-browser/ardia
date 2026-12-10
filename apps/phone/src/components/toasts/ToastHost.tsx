@@ -14,8 +14,8 @@ import { floatingBarClearance, floatingPillClearance, materialPillClearance, pag
 import { IDLE_TOAST_TOUCH, toastTouchDown, toastTouchDrag, toastTouchMove, toastTouchUp, type ToastTouch } from "../../state/toasts/touch";
 import { FLOATING_BAR_PLACE, floatingBarCenter } from "../../lib/deckGeometry";
 import { activatesToast, dismissesToast, toastAnnouncement, toastDragReturn, toastSemantics } from "../../state/toasts/semantics";
-import { dismissToast, holdToast, noteToastRoom, tapToast, type Toast, type ToastAction, type ToastIcon, type ToastTile } from "../../state/toasts/store";
-import { browseLayout, chromeLayout, font, PlateSymbol, PlateText, press, space, stroke, SurfaceInkProvider, Symbol, tabsMotion, toastLayout, toastMotion, useDesign, useSurfaceInk, useTheme, type SymbolName, tabsLayout, useReduceMotion } from "../ui";
+import { dismissToast, holdToast, noteToastRoom, tapToast, watchToastOutcomes, type Toast, type ToastAction, type ToastIcon, type ToastTile } from "../../state/toasts/store";
+import { browseLayout, chromeLayout, concentricRadius, font, PlateSymbol, PlateText, press, space, stroke, SurfaceInkProvider, Symbol, tabsMotion, toastLayout, toastMotion, useDesign, useSurfaceInk, useTheme, type SymbolName, tabsLayout, useReduceMotion } from "../ui";
 import { toastGesture, toastTileInk } from "./toastTokens";
 import { screenCornerRadius } from "../../state/app/displayCorner";
 import { reducedFade } from "../ui/motion";
@@ -60,7 +60,7 @@ function ToastLayer({ covered }: { covered: boolean }) {
   const gap = space.s;
   const floatingCenter = floatingBarCenter(insets.bottom, Platform.OS);
   const full = design === "redesigned" ? floatingBarClearance(floatingCenter, FLOATING_BAR_PLACE.control, gap, insets.bottom) : design === "material" ? pageBarClearance(materialBottomBar, 0, gap) : toastLayout.barClearance;
-  const pill = design === "redesigned" ? floatingPillClearance(floatingCenter, FLOATING_BAR_PLACE.control, hostPillLayout.height, gap, insets.bottom) : design === "material" ? materialPillClearance(materialBottomBar, materialBarPill.height, gap) : null;
+  const pill = design === "redesigned" ? floatingPillClearance(floatingCenter, FLOATING_BAR_PLACE.control, hostPillLayout.height, gap, insets.bottom, Platform.OS === "ios") : design === "material" ? materialPillClearance(materialBottomBar, materialBarPill.height, gap) : null;
   const browsing = surface === "browsing";
   const barSide = design === "redesigned" ? chromeLayout.barSideInset : design === "material" ? materialBottomBar.edge : browseLayout.barSideInset - 4;
   const side = toastSideInset(barSide, Math.max(insets.left, insets.right));
@@ -137,12 +137,12 @@ function useShownToast(reduceMotion: boolean) {
   const appear = useSharedValue(0);
   const departing = useSharedValue(0);
   const shownId = toast?.id ?? null;
+  useLayoutEffect(() => watchToastOutcomes(haptic), []);
   useLayoutEffect(() => {
     if (toast) last.current = toast;
   }, [toast]);
   useLayoutEffect(() => {
     if (toast) {
-      if (toast.outcome) haptic(toast.outcome);
       last.current = toast;
       setLeaving(null);
       departing.value = 0;

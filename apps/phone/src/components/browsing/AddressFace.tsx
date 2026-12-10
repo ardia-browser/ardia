@@ -33,7 +33,7 @@ const AnimatedPressable = Animated.createAnimatedComponent(PressableWithPressSty
 
 export function AddressFace({ address, testIDPrefix, style, onPress, onLongPress, onPressIn, actions, hasMenu = false, pressRef, spoken }: Props & { spoken?: SpokenValue }) {
   const ink = useSurfaceInk().chrome;
-  const pressStyle = usePressStyle("text", { style });
+  const pressStyle = usePressStyle("text", { style, scales: false });
   const busy = usePageBusy(address?.tabId ?? null);
   const exposed = actions && actions.length > 0 ? screenReaderActions([{ name: "activate", run: onPress }, ...actions]) : {};
   const hint = hasMenu ? "Opens search with this page’s address. Touch and hold for link options." : "Opens search with this page’s address.";
@@ -86,8 +86,9 @@ export function AddressLeaf({ address, testIDPrefix, style }: { address: Props["
 
 const styles = StyleSheet.create({
   leaf: { flexDirection: "row", alignItems: "center" },
+  fallbackLeaf: { gap: 0 },
   leafStack: { flex: 1, flexDirection: "row" },
-  privateGlyph: { overflow: "hidden" },
+  glyphSlot: { overflow: "hidden" },
   hostField: { padding: 0, margin: 0 },
   host: { flexShrink: 1, fontSize: floatingBarLayout.hostText },
 });
@@ -102,7 +103,21 @@ export function DestinationFallbackLeaf({ shownId, leafId, style }: { shownId: s
     return { opacity: destinationStandsIn(lifted, shownId, previewShown) && lifted !== leafId ? 1 : 0 };
   }, [shownId, leafId]);
   const privateGlyph = useAnimatedStyle(() => ({ opacity: destinationAddresses.value[destination.id.value]?.isPrivate ? 1 : 0 }));
-  const privateGlyphWidth = useAnimatedStyle(() => ({ width: destinationAddresses.value[destination.id.value]?.isPrivate ? floatingBarLayout.privateSymbol : 0 }));
+  const privateGlyphBox = useAnimatedStyle(() => {
+    const isPrivate = destinationAddresses.value[destination.id.value]?.isPrivate === true;
+    return {
+      width: isPrivate ? floatingBarLayout.privateSymbol : 0,
+      marginRight: isPrivate ? floatingBarLayout.addressSpacing : 0,
+    };
+  });
+  const insecureGlyph = useAnimatedStyle(() => ({ opacity: destinationAddresses.value[destination.id.value]?.insecure ? 1 : 0 }));
+  const insecureGlyphBox = useAnimatedStyle(() => {
+    const insecure = destinationAddresses.value[destination.id.value]?.insecure === true;
+    return {
+      width: insecure ? floatingBarLayout.siteIcon : 0,
+      marginRight: insecure ? floatingBarLayout.addressSpacing : 0,
+    };
+  });
   const host = useAnimatedProps(() => {
     const lifted = destination.id.value;
     const table = destinationAddresses.value;
@@ -110,9 +125,12 @@ export function DestinationFallbackLeaf({ shownId, leafId, style }: { shownId: s
   });
   return (
     <Animated.View testID="floatingBarDestinationLeaf" collapsable={false} pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden style={[StyleSheet.absoluteFill, styles.leafStack, shows]}>
-      <View style={[styles.leaf, style]} pointerEvents="none">
-        <Animated.View style={[styles.privateGlyph, privateGlyphWidth, privateGlyph]}>
+      <View style={[styles.leaf, style, styles.fallbackLeaf]} pointerEvents="none">
+        <Animated.View testID="floatingBarDestinationPrivateSlot" style={[styles.glyphSlot, privateGlyphBox, privateGlyph]}>
           <Symbol name={privateMark} size={floatingBarLayout.privateSymbol} color={ink.secondary} />
+        </Animated.View>
+        <Animated.View testID="floatingBarDestinationNotSecureSlot" style={[styles.glyphSlot, insecureGlyphBox, insecureGlyph]}>
+          <NotSecureLock testID="floatingBarDestinationNotSecure" size={floatingBarLayout.siteIcon} color={ink.notSecure} />
         </Animated.View>
         <AnimatedHost testID="floatingBarDestinationHost" editable={false} caretHidden underlineColorAndroid="transparent" maxFontSizeMultiplier={floatingBarLayout.maxTextScale} animatedProps={host} style={[styles.host, styles.hostField, { color: ink.foreground }]} />
       </View>

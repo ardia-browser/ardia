@@ -345,6 +345,18 @@ Log("stop_fn_(now)", 'x', 1'000);
         self.assertLess(early_return, guard_close)
         self.assertLess(guard_close, first_work)
 
+    def test_container_profile_ops_reach_the_container_engine_services(self):
+        host = (LINUX / 'ac_linux_app_host.cc').read_text()
+        dispatch = host[host.index('void DispatchProfileOp('):host.index('void DispatchWindowOp(')]
+        flat = re.sub(r'\s+', ' ', dispatch)
+        self.assertIn('op == "clearBrowsingData" || op == "container_clear" || op == "container_delete"', flat)
+        self.assertIn(
+            'op == "clearBrowsingData" ? "ac_browsing_data_clear" '
+            ': op == "container_clear" ? "ac_container_clear" : "ac_container_delete"',
+            flat,
+        )
+        self.assertIn('RunEngineServiceCall', dispatch)
+
     def test_a_shown_page_is_shown_to_chromium_without_taking_focus_whoever_placed_it(self):
         host = (LINUX / 'ac_linux_app_host.cc').read_text()
         show = host[host.index('base::DictValue ShowTab('):host.index('base::DictValue CloseTab(')]

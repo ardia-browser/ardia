@@ -313,6 +313,7 @@ impl BrowserWindowView {
         if outcome.crossed {
             self.ui.edge = false;
             self.ui.url_hover = false;
+            self.ui.url_buttons_hover = false;
         }
         self.apply_sidebar_edge(outcome, window, cx);
     }
@@ -372,6 +373,7 @@ impl BrowserWindowView {
         self.sidebar_edge.timer = None;
         if self.sidebar_edge.peek.due(at, held) {
             self.ui.url_hover = false;
+            self.ui.url_buttons_hover = false;
             self.update_peek(window, cx);
         }
     }
@@ -462,6 +464,11 @@ impl BrowserWindowView {
             && self.has_sidebar();
         let now = crate::sidebar::motion_clock::now();
         if wanted != (self.peek.target() > 0.5) {
+            if !wanted {
+                crate::sidebar::hover_card::interrupt(self.window_id.as_str(), window, cx);
+                crate::sidebar::strip_hover::interrupt(self.window_id.as_str(), window);
+                crate::sidebar::row_look::clear_hovered(self.window_id.as_str());
+            }
             let reduce = self.reduce_motion(cx);
             let arc =
                 self.state.effective_layout(self.window_id.as_str()) == EffectiveLayout::ArcSidebar;

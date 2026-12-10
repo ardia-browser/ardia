@@ -634,6 +634,16 @@ pub struct OpenTab {
     pub url: String,
     pub profile: EngineProfileId,
     pub foreground: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub container: Option<String>,
+}
+
+pub const MAX_CONTAINER_ID_BYTES: usize = 128;
+
+pub fn valid_container_id(container: &str) -> bool {
+    !container.is_empty()
+        && container.len() <= MAX_CONTAINER_ID_BYTES
+        && !container.chars().any(char::is_control)
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1007,6 +1017,7 @@ pub enum ServiceTopic {
     ExtensionInstalled,
     ExtensionInstallInvalidated,
     ExtensionsAction,
+    ExtensionGrants,
     ExtensionsSync,
     ContentBlockerChanged,
     TabsStrips,
@@ -1026,6 +1037,7 @@ impl ServiceEvent {
             "extensionInstalled" => ServiceTopic::ExtensionInstalled,
             "extensionInstallInvalidated" => ServiceTopic::ExtensionInstallInvalidated,
             "extensions.action" => ServiceTopic::ExtensionsAction,
+            "extensions.grants" => ServiceTopic::ExtensionGrants,
             "extensions.sync" => ServiceTopic::ExtensionsSync,
             "contentBlocker.changed" => ServiceTopic::ContentBlockerChanged,
             "tabs.strips" => ServiceTopic::TabsStrips,

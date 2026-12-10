@@ -21,9 +21,11 @@ class HapticChoicesTest {
     }
 
     @Test
-    fun aDisarmIsSilentWhereThePhoneHasNoReleaseConstantAndUnknownEventsAreIgnored() {
+    fun disarmUsesAClockTickOnOlderPhonesAndUnknownEventsAreIgnored() {
         assertEquals(HapticFeedbackConstants.GESTURE_THRESHOLD_DEACTIVATE, HapticChoices.constantFor("thresholdDisarm", 34))
-        assertNull(HapticChoices.constantFor("thresholdDisarm", 33))
+        for (sdk in 29..33) {
+            assertEquals(HapticFeedbackConstants.CLOCK_TICK, HapticChoices.constantFor("thresholdDisarm", sdk))
+        }
         assertNull(HapticChoices.constantFor("barPress", 34))
     }
 }

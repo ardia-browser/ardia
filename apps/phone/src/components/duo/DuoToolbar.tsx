@@ -3,7 +3,7 @@ import { StyleSheet, Text, View, type StyleProp, type ViewInstance, type ViewSty
 import Animated, { useAnimatedStyle, type SharedValue } from "react-native-reanimated";
 import { actionWords } from "../../lib/sharedWords";
 import { newTab } from "../../state/browse/store";
-import { useNavigation, usePageTone } from "../../state/browse/hooks";
+import { useNavigation, usePageInsecure, usePageTone } from "../../state/browse/hooks";
 import { editPageQuery, menuBack, menuForward, menuReload, menuStop, openPageMenu, shareCurrentPage } from "../../state/page/actions";
 import { useIncognito, useSelectedTab } from "../../state/tabs/hooks";
 import { isSyncableUrl, type BrowserTab } from "../../state/tabs/tabModels";
@@ -99,11 +99,12 @@ const ADDRESS_FACES = {
 export function DuoAddressField({ layout, tab, dark, leading, onPress }: { layout: DuoAddressLayout; tab: BrowserTab | null; dark: boolean; leading?: ReactNode; onPress: () => void }) {
   const face = ADDRESS_FACES[layout];
   const incognito = useTabPrivate(tab);
+  const insecure = usePageInsecure(tab?.id ?? null, tab?.url ?? null);
   const hit = layout === "toolbar" ? styles.hostButton : styles.sidebarFieldHit;
   return (
     <ChromeSurface testID={face.testID} shape={face.shape} cornerRadius={face.corner} incognito={incognito} dark={dark} style={[layout === "toolbar" ? styles.address : styles.sidebarField, smoothCorners]}>
       {leading}
-      {tab ? <AddressFace address={barAddress(tab)} testIDPrefix="duo" style={hit} onPress={onPress} /> : <NewTabFace style={hit} onPress={onPress} />}
+      {tab ? <AddressFace address={barAddress(tab, insecure)} testIDPrefix="duo" style={hit} onPress={onPress} /> : <NewTabFace style={hit} onPress={onPress} />}
     </ChromeSurface>
   );
 }

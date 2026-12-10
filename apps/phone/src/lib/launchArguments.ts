@@ -28,6 +28,7 @@ export type LaunchArguments = {
   collapseBar: boolean;
   color: string | null;
   interfaceStyle: string | null;
+  tintNewTabButton: string | null;
   colorScheme: string | null;
   glassClarity: string | null;
   toast: string | null;
@@ -35,6 +36,7 @@ export type LaunchArguments = {
   pagerFreeze: number | null;
   pagerScript: boolean;
   loadFreeze: number | null;
+  jsStallMs: number | null;
   scrollProbe: string | null;
   demoScale: number;
   openingCard: boolean;
@@ -114,6 +116,7 @@ export function parseLaunchArguments(values: Record<string, LaunchValue>): Launc
     collapseBar: flag(values, "ArdiaCollapseBar"),
     color: text(values, "ArdiaColor"),
     interfaceStyle: text(values, "ArdiaInterfaceStyle"),
+    tintNewTabButton: text(values, "ArdiaTintNewTabButton"),
     colorScheme: text(values, "ArdiaColorScheme"),
     glassClarity: text(values, "ArdiaGlassClarity"),
     toast: text(values, "ArdiaToast"),
@@ -121,6 +124,7 @@ export function parseLaunchArguments(values: Record<string, LaunchValue>): Launc
     pagerFreeze: isDemo ? number(values, "BrowsePagerFreeze") : null,
     pagerScript: isDemo && flag(values, "BrowsePagerScript"),
     loadFreeze: isDemo ? number(values, "BrowseLoadFreeze") : null,
+    jsStallMs: isDemo ? number(values, "BrowseJsStall") : null,
     scrollProbe: isDemo ? text(values, "ScrollProbe") : null,
     demoScale: isDemo ? Math.max(0, whole(values, "ArdiaDemoScale") ?? 0) : 0,
     openingCard: flag(values, "ArdiaOpeningCard"),

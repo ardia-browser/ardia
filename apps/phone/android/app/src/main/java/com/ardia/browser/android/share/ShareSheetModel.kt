@@ -9,6 +9,7 @@ import com.ardia.appmodel.SystemLink
 import com.ardia.browser.android.system.SystemDevice
 import com.ardia.browser.android.system.SystemSnapshot
 import com.ardia.browser.android.system.SystemTab
+import com.ardia.phone.PhoneSystemLinks
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -41,7 +42,7 @@ class ShareSheetModel(
     val page: SharedPage,
     val snapshot: SystemSnapshot,
     private val scope: CoroutineScope,
-    private val open: (String) -> Boolean,
+    private val open: (SystemLink) -> Boolean,
     private val send: suspend (SharedPage, SystemDevice) -> Boolean,
     private val finish: () -> Unit,
     val cancel: () -> Unit,
@@ -82,7 +83,7 @@ class ShareSheetModel(
     val sendsOnlyToMacs: Boolean get() = sendTargets.all { it.isMac }
 
     fun openInArdia() {
-        val link = page.url?.let { SystemLink.Open(it).uri } ?: page.text?.let { SystemLink.Search(it).uri } ?: return
+        val link = page.url?.let { SystemLink.Open(it) } ?: page.text?.let(PhoneSystemLinks::sharedSearch) ?: return
         if (open(link)) finish() else confirm(Message.CouldNotOpen, succeeded = false)
     }
 

@@ -119,6 +119,7 @@ mod macos {
         appearance_change_defers_traffic_light_layout();
         appearance_change_defers_callback_and_coalesces_repeated_notices();
         resize_places_traffic_lights_before_the_pass_commits();
+        traffic_lights_hold_still_while_a_sheet_is_attached();
         attached_application_runs_embedded();
         windows_keep_key_appearance_while_the_app_is_inactive();
         hosted_window_composites_glass_in_paint_order();
@@ -5606,6 +5607,99 @@ mod macos {
                 let _: () = msg_send![&*host, close];
             }
             run_main_queue(0.1);
+        }
+    }
+
+    fn traffic_lights_hold_still_while_a_sheet_is_attached() {
+        let platform = MacPlatform::new_attached();
+        let mut params = window_params(None);
+        params.titlebar = Some(gpui::TitlebarOptions {
+            appears_transparent: true,
+            traffic_light_position: Some(point(px(22.), px(18.))),
+            ..Default::default()
+        });
+        let own = platform
+            .open_window(
+                WindowHandle::<Blank>::new(WindowId::from(84)).into(),
+                params,
+            )
+            .expect("titled window");
+        let own_window = gpui_ns_window(&*own);
+        check_traffic_lights_hold_still_during_sheet("own window", &*own, unsafe { &*own_window });
+        drop(own);
+        run_main_queue(0.1);
+
+        let host = host_window(class!(NSWindow));
+        unsafe {
+            let _: () = msg_send![&*host, orderBack: ptr::null_mut::<AnyObject>()];
+        }
+        let (hosted, _) = open_hosted(&platform, 85, &host, None);
+        hosted.set_traffic_light_origin(point(px(22.), px(18.)));
+        check_traffic_lights_hold_still_during_sheet("hosted window", &*hosted, &host);
+        drop(hosted);
+        unsafe {
+            let _: () = msg_send![&*host, close];
+        }
+        run_main_queue(0.1);
+    }
+
+    fn run_main_queue_until(done: impl Fn() -> bool) -> bool {
+        for _ in 0..100 {
+            if done() {
+                return true;
+            }
+            run_main_queue(0.02);
+        }
+        done()
+    }
+
+    fn check_traffic_lights_hold_still_during_sheet(
+        label: &str,
+        window: &dyn PlatformWindow,
+        parent: &AnyObject,
+    ) {
+        let attached_sheet = || -> *mut AnyObject { unsafe { msg_send![parent, attachedSheet] } };
+        let origin = || {
+            let frame = close_button_frame(parent);
+            (frame.x, frame.y)
+        };
+        assert!(
+            run_main_queue_until(|| origin() == (22., 18.)),
+            "{label}: traffic lights start placed, at {:?}",
+            origin()
+        );
+
+        let sheet = host_window(class!(NSPanel));
+        unsafe {
+            let _: () = msg_send![parent, beginSheet: &*sheet, completionHandler: ptr::null_mut::<AnyObject>()];
+        }
+        assert!(
+            run_main_queue_until(|| !attached_sheet().is_null()),
+            "{label}: the sheet attaches to its parent"
+        );
+
+        window.set_traffic_light_origin(point(px(40.), px(30.)));
+        run_main_queue(0.05);
+        assert_eq!(
+            origin(),
+            (22., 18.),
+            "{label}: traffic lights hold still while a sheet is attached, as AppKit's sheet dimming view crashes rebuilding its mask when they move"
+        );
+
+        unsafe {
+            let _: () = msg_send![parent, endSheet: &*sheet];
+        }
+        assert!(
+            run_main_queue_until(|| attached_sheet().is_null()),
+            "{label}: the sheet ends"
+        );
+        assert!(
+            run_main_queue_until(|| origin() == (40., 30.)),
+            "{label}: traffic lights take the position requested during the sheet once it ends, at {:?}",
+            origin()
+        );
+        unsafe {
+            let _: () = msg_send![&*sheet, close];
         }
     }
 

@@ -464,6 +464,10 @@ unsafe fn build_window_class(name: &CStr, superclass: &AnyClass) -> *const AnyCl
             window_did_change_occlusion_state as extern "C" fn(_, Sel, *mut AnyObject),
         );
         decl.add_method(
+            sel!(windowDidEndSheet:),
+            window_did_end_sheet as extern "C" fn(_, Sel, *mut AnyObject),
+        );
+        decl.add_method(
             sel!(windowWillEnterFullScreen:),
             window_will_enter_fullscreen as extern "C" fn(_, Sel, *mut AnyObject),
         );
@@ -722,6 +726,7 @@ pub(crate) struct MacWindowState {
     traffic_light_position: Option<Point<Pixels>>,
     native_titlebar_visible: bool,
     traffic_light_frames: Option<TrafficLightFrames>,
+    traffic_lights_await_sheet_end: bool,
     pre_fullscreen_traffic_light_frames: Option<TrafficLightFrames>,
     transparent_titlebar: bool,
     previous_modifiers_changed_event: Option<PlatformInput>,
@@ -831,7 +836,16 @@ impl MacWindowState {
         }
     }
 
+    fn holds_traffic_lights_for_sheet(&mut self) -> bool {
+        let sheet: *mut AnyObject = unsafe { msg_send![self.native_window, attachedSheet] };
+        self.traffic_lights_await_sheet_end = !sheet.is_null();
+        self.traffic_lights_await_sheet_end
+    }
+
     pub(super) fn move_traffic_light(&mut self) {
+        if self.holds_traffic_lights_for_sheet() {
+            return;
+        }
         if !self.native_titlebar_visible {
             self.update_native_titlebar_visibility();
         }
@@ -1008,6 +1022,9 @@ impl MacWindowState {
     }
 
     fn restore_traffic_light(&mut self) {
+        if self.holds_traffic_lights_for_sheet() {
+            return;
+        }
         if let Some(frames) = self.traffic_light_frames.take() {
             if !finite_rect(frames.titlebar)
                 || !finite_rect(frames.close)
@@ -1494,6 +1511,7 @@ impl MacWindow {
                     .and_then(|titlebar| titlebar.traffic_light_position),
                 native_titlebar_visible: true,
                 traffic_light_frames: None,
+                traffic_lights_await_sheet_end: false,
                 pre_fullscreen_traffic_light_frames: None,
                 transparent_titlebar: host_window.is_none()
                     && titlebar
@@ -4493,6 +4511,27 @@ fn present_unparked_frame(window_state: &Rc<Mutex<MacWindowState>>) {
     let mut lock = window_state.lock();
     lock.request_frame_callback = Some(callback);
     lock.renderer.set_presents_with_transaction(false);
+}
+
+extern "C" fn window_did_end_sheet(this: &AnyObject, _: Sel, _: *mut AnyObject) {
+    let window_state = unsafe { get_window_state(this) };
+    let (executor, closed) = {
+        let lock = window_state.lock();
+        if !lock.traffic_lights_await_sheet_end {
+            return;
+        }
+        (lock.foreground_executor.clone(), lock.closed.clone())
+    };
+    let weak_state = Rc::downgrade(&window_state);
+    executor
+        .spawn(async move {
+            if_window_not_closed(closed, || {
+                if let Some(state) = weak_state.upgrade() {
+                    state.lock().move_traffic_light();
+                }
+            });
+        })
+        .detach();
 }
 
 extern "C" fn window_did_resize(this: &AnyObject, _: Sel, _: *mut AnyObject) {

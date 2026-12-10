@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { ARCHIVE_SEARCH_DELAY_MS } from "../../lib/archiveDay";
 import { shownSpace, useSync } from "../sync/store";
 import { useTabs } from "../tabs/store";
-import { loadHistory, useLibrary } from "./store";
+import { loadHistory, retryHistory, useLibrary } from "./store";
 
 function useSettledQuery(query: string) {
   const [settled, setSettled] = useState("");
@@ -32,5 +32,5 @@ export function useHistoryList(query: string) {
   useEffect(() => {
     if (open) void loadHistory(settled);
   }, [open, spaces, syncedSpace, synced, settled]);
-  return { entries, loaded, complete, failed, query: shownQuery, retry: () => loadHistory(settled) };
+  return { entries, loaded, complete, failed, query: shownQuery, retry: retryHistory };
 }

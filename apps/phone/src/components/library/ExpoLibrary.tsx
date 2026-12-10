@@ -116,7 +116,7 @@ export function LibraryNavigation() {
     navigationBarTitleDisplayMode("inline"),
     tint(PlatformColor("systemBlue")),
     settingsChrome(),
-    bouncesWhenLong(),
+    section === "history" ? null : bouncesWhenLong(),
     prompt ? searchable(searchText, { placement: "navigationBarDrawer", prompt, onChange: setQuery }) : null,
   );
   const content = section === "history" ? <HistoryContent query={query} page={page} /> : section === "bookmarks" ? <BookmarksContent query={query} page={page} /> : <DownloadsContent page={page} />;
@@ -201,8 +201,8 @@ function HistoryContent({ query, page }: { query: string; page: PageModifiers })
       countUsage("list_pages_added");
       setPageRows(nextRows);
     }
-    if (listed === days.length && !complete) void loadMoreHistory();
-  }, [complete, days.length, listed, pageRows, sizes]);
+    if (listed === days.length && !complete && !failed) void loadMoreHistory();
+  }, [complete, days.length, failed, listed, pageRows, sizes]);
   const requestedAt = useRef<number | null>(null);
   if (!open) requestedAt.current = null;
   else requestedAt.current ??= Date.now();
@@ -215,19 +215,27 @@ function HistoryContent({ query, page }: { query: string; page: PageModifiers })
     return () => cancelAnimationFrame(frame);
   }, [loaded]);
   const now = Date.now();
-  if (!loaded) return failed ? (
-    <VStack modifiers={page}>
+  const error = failed ? (
+    <HStack spacing={L.tight} modifiers={[padding({ leading: L.page, trailing: L.page, vertical: L.tight })]}>
       <Text>Couldn't load History</Text>
+      <Spacer />
       <Button label={actionWords.retry} onPress={retry} />
-    </VStack>
-  ) : <ListLoading modifiers={page} />;
-  if (!entries.length) return searched ? noResults(searched, page) : <ContentUnavailableView title="No History" systemImage="clock" description="Pages you visit here and on your Mac show up here." modifiers={page} />;
+    </HStack>
+  ) : null;
+  if (!entries.length) {
+    if (error) return <VStack modifiers={page}>{error}</VStack>;
+    if (!loaded) return <ListLoading modifiers={page} />;
+    return searched ? noResults(searched, page) : <ContentUnavailableView title="No History" systemImage="clock" description="Pages you visit here and on your Mac show up here." modifiers={page} />;
+  }
   return (
-    <List modifiers={listModifiers(page)}>
-      {days.slice(0, listed).map((day, index) => (
-        <HistoryDaySection key={day.day} title={historyDayTitle(day.day, now)} entries={day.entries} eager={eager[index] ?? false} onLast={index === tailSection && (listed < days.length || !complete) ? more : undefined} />
-      ))}
-    </List>
+    <VStack spacing={0} modifiers={page}>
+      {error}
+      <List modifiers={listModifiers(modifierList(bouncesWhenLong()))}>
+        {days.slice(0, listed).map((day, index) => (
+          <HistoryDaySection key={day.day} title={historyDayTitle(day.day, now)} entries={day.entries} eager={eager[index] ?? false} onLast={index === tailSection && (listed < days.length || (!complete && !failed)) ? more : undefined} />
+        ))}
+      </List>
+    </VStack>
   );
 }
 

@@ -144,13 +144,13 @@ function historyInputs(): HistoryInputs {
 }
 
 const historyLoader = createHistoryLoader({
-  open() {
+  open(words) {
     const { space, synced, hidden } = historyInputs();
     const spaces = useTabs.getState().spaces;
     const log = history();
     const belongs = (profileSyncId: string | null) => belongsToSpace(spaces, profileSyncId);
     return {
-      feed: createHistoryFeed({ read: log.readBefore, synced, hidden, belongs }),
+      feed: createHistoryFeed({ read: log.readBefore, synced, hidden, belongs, words }),
       deleteEntry(entry) {
         const nextHidden = settledHidden(hidingEntry(entry, loadHidden(space)), synced);
         saveHidden(nextHidden, space);
@@ -163,7 +163,7 @@ const historyLoader = createHistoryLoader({
     const count = usageCountingWindow();
     const privateTab = useTabs.getState().incognito;
     return () => {
-      if (!privateTab) count("history_load_failures");
+      if (!privateTab && !useTabs.getState().incognito) count("history_load_failures");
     };
   },
 });
@@ -171,6 +171,8 @@ const historyLoader = createHistoryLoader({
 export const loadHistory = historyLoader.load;
 
 export const loadMoreHistory = historyLoader.more;
+
+export const retryHistory = historyLoader.retry;
 
 export const deleteHistoryEntry = historyLoader.remove;
 

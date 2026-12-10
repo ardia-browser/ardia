@@ -4,7 +4,7 @@ import { nodeDatabase } from "../../../test/nodeDatabase.ts";
 import { insertVisit, type Visit } from "../store/browserDatabase.ts";
 import { migrate } from "../store/schema.ts";
 import { createHistoryLog } from "../history/historyLog.ts";
-import { createHistoryFeed, type HistoryFeedSource, type ReadVisits } from "./historyFeed.ts";
+import { createHistoryFeed, FEED_PAGE_VISITS, type HistoryFeedSource, type ReadVisits, type VisitCursor } from "./historyFeed.ts";
 import { createHistoryLoader } from "./historyLoader.ts";
 import { belongsToSpace, type TabSpaces } from "../tabs/spaces.ts";
 import { hidingEntry, SAME_VISIT_TOLERANCE_MS, type HiddenHistory, type HistoryEntry, type HistoryVisitInput } from "./historyTimeline.ts";
@@ -39,7 +39,7 @@ function world(visits: readonly Omit<Visit, "id" | "transition">[]) {
   visits.forEach((visit, index) => insertVisit(db, { ...visit, id: index + 1, transition: "link" }));
   const log = createHistoryLog(db);
   let reads = 0;
-  const feed = (synced: readonly HistoryVisitInput[] = [], hidden: HiddenHistory = {}, options: { page?: number; read?: ReadVisits; belongs?: HistoryFeedSource["belongs"] } = {}) =>
+  const feed = (synced: readonly HistoryVisitInput[] = [], hidden: HiddenHistory = {}, options: { page?: number; read?: ReadVisits; belongs?: HistoryFeedSource["belongs"]; words?: readonly string[] } = {}) =>
     createHistoryFeed(
       {
         read: (before, limit) => {
@@ -49,6 +49,7 @@ function world(visits: readonly Omit<Visit, "id" | "transition">[]) {
         synced,
         hidden,
         belongs: options.belongs ?? (() => true),
+        words: options.words,
       },
       options.page,
     );
@@ -151,7 +152,7 @@ test("search matches the canonical merged title and preserves the winner's date 
     visit("https://50%.example/", "Half_off", at(5)),
   ]);
   const synced = [{ url: news, title: "Other", visitedAt: at(0) }];
-  const loader = library(() => ({ feed: feed(synced, {}, { page: 1 }), deleteEntry() {} }));
+  const loader = library((words) => ({ feed: feed(synced, {}, { page: 1, words }), deleteEntry() {} }));
   await loader.load("Morning NEWS");
   assert.deepEqual(loader.state().history, []);
   await loader.load("OTHER");
@@ -166,6 +167,36 @@ test("search matches the canonical merged title and preserves the winner's date 
   assert.equal(loader.state().history.length, 1);
 });
 
+test("search fills older titles across 20,000 visits with bounded copying and matches the canonical Unicode title", async () => {
+  const unique = 10_000;
+  const newest = at(0);
+  const address = (index: number) => `https://site${index}.example/`;
+  const visits = Array.from({ length: unique * 2 }, (_, index) => {
+    const title = index < unique ? "" : index < unique + 2 ? "CAFÉ" : "Other";
+    return visit(address(index % unique), title, newest - index * 3000);
+  });
+  const mac = { url: address(1), title: "Mac title", visitedAt: newest + 3000 };
+  const { feed, reads } = world(visits);
+  const loader = library((words) => ({ feed: feed([mac], {}, { words }), deleteEntry() {} }));
+  let copied = 0;
+  const slice = Array.prototype.slice;
+  Array.prototype.slice = function (this: unknown[], start?: number, end?: number) {
+    const result = slice.call(this, start, end);
+    copied += result.length;
+    return result;
+  };
+  try {
+    await loader.load("café");
+  } finally {
+    Array.prototype.slice = slice;
+  }
+  assert.equal(reads(), visits.length / FEED_PAGE_VISITS + 1);
+  assert.ok(copied <= visits.length, `copied ${copied} array elements for ${visits.length} visits`);
+  assert.deepEqual(loader.state().history, [{ url: address(0), title: "CAFÉ", visitedAt: newest, source: "thisDevice" }]);
+  await loader.load("CAFÉ");
+  assert.deepEqual(loader.state().history, [{ url: address(0), title: "CAFÉ", visitedAt: newest, source: "thisDevice" }]);
+});
+
 test("deleting while a replacement search reads cannot restore the entry or lose the pending query", async () => {
   const synced = [{ url: "https://news.example/", title: "News", visitedAt: at(0) }];
   const { feed, log } = world([visit(synced[0]!.url, "News", at(2))]);
@@ -175,10 +206,10 @@ test("deleting while a replacement search reads cannot restore the entry or lose
   const restarted = new Promise<void>((resolve) => { signalRestarted = resolve; });
   let hidden: HiddenHistory = {};
   let opens = 0;
-  const loader = library(() => {
+  const loader = library((words) => {
     const loading = ++opens;
     return {
-      feed: feed(synced, hidden, { read: async (before, limit) => {
+      feed: feed(synced, hidden, { words, read: async (before, limit) => {
         const rows = await log.readBefore(before, limit);
         if (loading === 2) await stale;
         if (loading === 3) signalRestarted();
@@ -229,7 +260,7 @@ test("deleting a synced entry removes unread local visits within the selected sp
 test("a failed search keeps the displayed query and rows together and can be retried", async () => {
   const { feed, log } = world([visit("https://cats.example/", "Cats", at(1)), visit("https://dogs.example/", "Dogs", at(0))]);
   let fail = false;
-  const loader = library(() => ({ feed: feed([], {}, { read: (before, limit) => fail ? Promise.reject(new Error("read failed")) : log.readBefore(before, limit) }), deleteEntry() {} }));
+  const loader = library((words) => ({ feed: feed([], {}, { words, read: (before, limit) => fail ? Promise.reject(new Error("read failed")) : log.readBefore(before, limit) }), deleteEntry() {} }));
   await loader.load("cats");
   const cats = loader.state();
   fail = true;
@@ -237,10 +268,37 @@ test("a failed search keeps the displayed query and rows together and can be ret
   assert.deepEqual(loader.state(), { ...cats, historyFailed: true });
   assert.equal(loader.failures(), 1);
   fail = false;
-  await loader.load("dogs");
+  await loader.retry();
   assert.equal(loader.state().historyQuery, "dogs");
   assert.deepEqual(loader.state().history.map((row) => row.title), ["Dogs"]);
   assert.equal(loader.state().historyFailed, false);
+});
+
+test("a failed next page keeps the published rows and Retry resumes the same page target", async () => {
+  const visits = Array.from({ length: 750 }, (_, index) => visit(`https://site${index}.example/`, "Page", at(0) - index * 3000));
+  const { feed, log } = world(visits);
+  const cursors: (VisitCursor | null)[] = [];
+  const loader = library(() => ({
+    feed: feed([], {}, { page: 150, read: (before, limit) => {
+      cursors.push(before);
+      if (cursors.length === 3) return Promise.reject(new Error("read failed"));
+      return log.readBefore(before, limit);
+    } }),
+    deleteEntry() {},
+  }));
+  await loader.load();
+  const first = loader.state();
+  assert.equal(first.history.length, 149);
+  await loader.more();
+  assert.equal(loader.state().history.length, 149);
+  assert.deepEqual(loader.state(), { ...first, historyFailed: true });
+  assert.equal(loader.failures(), 1);
+  await loader.more();
+  assert.equal(cursors.length, 3);
+  await loader.retry();
+  assert.deepEqual(cursors[3], cursors[2]);
+  assert.equal(loader.state().historyFailed, false);
+  assert.deepEqual(loader.state().history.map(({ url }) => url), visits.slice(0, 599).map(({ url }) => url));
 });
 
 test("reloading with changed space membership reassigns visits even when the selected Space is unchanged", async () => {

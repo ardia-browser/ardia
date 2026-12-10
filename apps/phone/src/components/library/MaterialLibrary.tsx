@@ -381,29 +381,41 @@ function HistoryList({ open, query, showMenu }: { open: boolean; query: string; 
   }, [entries]);
   const renderItem = useCallback(({ item }: { item: HistoryEntry }) => <HistoryRow entry={item} showMenu={showMenu} />, [showMenu]);
   const renderHeader = useCallback(({ section }: { section: DaySection }) => <SectionHeader title={section.title} />, []);
-  if (!loaded) return failed ? (
-    <EmptyState icon="clockArrow" title="Couldn't load History" action={
-      <ActionButton title={actionWords.retry} onPress={retry} variant="plain" tone="accent" size="compact" />
-    } />
+  const { scheme } = useMaterialTheme();
+  const ripple = useMaterialRipple();
+  const error = failed ? (
+    <View style={styles.historyError}>
+      <Text accessibilityLiveRegion="polite" style={[materialType.bodyMedium, styles.itemText, { color: scheme.onSurface }]}>Couldn't load History</Text>
+      <Pressable accessibilityRole="button" android_ripple={ripple} onPress={retry} style={styles.historyRetry}>
+        <Text style={[materialType.labelLarge, { color: scheme.primary }]}>{actionWords.retry}</Text>
+      </Pressable>
+    </View>
   ) : null;
-  if (!entries.length) return searched ? noResults(searched) : <EmptyState icon="clockArrow" title="No History" message="Pages you visit here and on your Mac show up here." />;
+  if (!entries.length) {
+    if (error) return error;
+    if (!loaded) return null;
+    return searched ? noResults(searched) : <EmptyState icon="clockArrow" title="No History" message="Pages you visit here and on your Mac show up here." />;
+  }
   return (
-    <SectionList bounces={false} overScrollMode="never"
-      testID="materialLibraryHistory"
-      sections={sections}
-      onEndReached={loadMoreHistory}
-      onEndReachedThreshold={2}
-      keyExtractor={(entry) => entry.url}
-      renderItem={renderItem}
-      renderSectionHeader={renderHeader}
-      stickySectionHeadersEnabled={false}
-      keyboardShouldPersistTaps="handled"
-      keyboardDismissMode="on-drag"
-      initialNumToRender={14}
-      maxToRenderPerBatch={20}
-      windowSize={9}
-      removeClippedSubviews
-    />
+    <>
+      {error}
+      <SectionList bounces={false} overScrollMode="never"
+        testID="materialLibraryHistory"
+        sections={sections}
+        onEndReached={failed ? undefined : loadMoreHistory}
+        onEndReachedThreshold={2}
+        keyExtractor={(entry) => entry.url}
+        renderItem={renderItem}
+        renderSectionHeader={renderHeader}
+        stickySectionHeadersEnabled={false}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        initialNumToRender={14}
+        maxToRenderPerBatch={20}
+        windowSize={9}
+        removeClippedSubviews
+      />
+    </>
   );
 }
 
@@ -641,6 +653,8 @@ const styles = StyleSheet.create({
   tabContent: { height: materialSize.touchTarget, justifyContent: "center", minWidth: materialSize.icon },
   indicator: { position: "absolute", left: 0, right: 0, bottom: 0, height: INDICATOR, borderTopLeftRadius: INDICATOR, borderTopRightRadius: INDICATOR },
   content: { flex: 1 },
+  historyError: { flexDirection: "row", alignItems: "center", gap: materialSize.listIconGap, paddingHorizontal: materialSize.listInset },
+  historyRetry: { minHeight: materialSize.touchTarget, paddingHorizontal: materialSize.listInset, justifyContent: "center" },
   header: { height: HEADER_HEIGHT, justifyContent: "flex-end", paddingHorizontal: materialSize.listInset, paddingBottom: 8 },
   item: { flexDirection: "row", alignItems: "center", gap: materialSize.listIconGap, paddingHorizontal: materialSize.listInset, paddingVertical: 8 },
   leading: { width: materialSize.icon, height: materialSize.icon, alignItems: "center", justifyContent: "center" },

@@ -1,4 +1,4 @@
-import { SAME_VISIT_TOLERANCE_MS, type HiddenHistory, type HistoryEntry, type HistoryVisitInput } from "./historyTimeline.ts";
+import { matchesWords, SAME_VISIT_TOLERANCE_MS, type HiddenHistory, type HistoryEntry, type HistoryVisitInput } from "./historyTimeline.ts";
 
 export type FeedVisit = HistoryVisitInput & { id: number; profileSyncId: string | null };
 
@@ -9,6 +9,7 @@ export type ReadVisits = (before: VisitCursor | null, limit: number) => Promise<
 export type HistoryFeedSource = {
   read: ReadVisits;
   synced: readonly HistoryVisitInput[];
+  words?: readonly string[];
   hidden: HiddenHistory;
   belongs: (profileSyncId: string | null) => boolean;
 };
@@ -36,18 +37,23 @@ function merged(local: HistoryVisitInput | undefined, synced: HistoryVisitInput 
 }
 
 export function createHistoryFeed(source: HistoryFeedSource, pageVisits: number = FEED_PAGE_VISITS): HistoryFeed {
+  const words = source.words ?? [];
+  const searching = words.length > 0;
   const synced = new Map<string, HistoryVisitInput>();
   for (const visit of source.synced) {
     if (!visible(visit, source.hidden)) continue;
     const known = synced.get(visit.url);
     if (!known || visit.visitedAt > known.visitedAt) synced.set(visit.url, visit);
   }
-  const syncedOrder = [...synced.values()].sort((a, b) => b.visitedAt - a.visitedAt);
+  const syncedOrder = [...synced.values()];
+  if (!searching) syncedOrder.sort((a, b) => b.visitedAt - a.visitedAt);
   const local = new Map<string, HistoryVisitInput>();
   const waiting = new Set<string>();
   const shownAt = new Map<string, number>();
   const removed = new Set<string>();
   let shown: HistoryEntry[] = [];
+  let snapshot: readonly HistoryEntry[] | undefined;
+  const entries = () => snapshot ??= shown.slice();
   let syncedNext = 0;
   let cursor: VisitCursor | null = null;
   let done = false;
@@ -60,7 +66,7 @@ export function createHistoryFeed(source: HistoryFeedSource, pageVisits: number 
     if (at === undefined) return;
     const title = merged(local.get(url), synced.get(url)).title;
     if (title === shown[at]!.title) return;
-    shown = shown.slice();
+    snapshot = undefined;
     shown[at] = { ...shown[at]!, title };
   };
 
@@ -86,18 +92,21 @@ export function createHistoryFeed(source: HistoryFeedSource, pageVisits: number 
       const entry = merged(local.get(url), synced.get(url));
       if (entry.visitedAt <= edge) continue;
       waiting.delete(url);
-      batch.push(entry);
+      if (!searching || matchesWords(entry, words)) batch.push(entry);
     }
     while (syncedNext < syncedOrder.length && syncedOrder[syncedNext]!.visitedAt > edge) {
       const visit = syncedOrder[syncedNext++]!;
       if (removed.has(visit.url) || shownAt.has(visit.url) || local.has(visit.url)) continue;
-      batch.push(merged(undefined, visit));
+      const entry = merged(undefined, visit);
+      if (!searching || matchesWords(entry, words)) batch.push(entry);
     }
     if (!batch.length) return;
     batch.sort(newestFirst);
-    const start = shown.length;
-    batch.forEach((entry, index) => shownAt.set(entry.url, start + index));
-    shown = [...shown, ...batch];
+    snapshot = undefined;
+    for (const entry of batch) {
+      shownAt.set(entry.url, shown.length);
+      shown.push(entry);
+    }
   };
 
   const readPage = async () => {
@@ -106,7 +115,7 @@ export function createHistoryFeed(source: HistoryFeedSource, pageVisits: number 
     const last = rows[rows.length - 1];
     if (last) cursor = { visitedAt: last.visitedAt, id: last.id };
     if (rows.length < pageVisits) done = true;
-    settle();
+    if (!searching || done) settle();
   };
 
   const fill = async (atLeast: number, current = () => true) => {
@@ -116,11 +125,11 @@ export function createHistoryFeed(source: HistoryFeedSource, pageVisits: number 
       });
       await reading;
     }
-    return shown;
+    return entries();
   };
 
   return {
-    entries: () => shown,
+    entries,
     exhausted: () => done,
     fill,
     remove(url) {
@@ -128,6 +137,7 @@ export function createHistoryFeed(source: HistoryFeedSource, pageVisits: number 
       local.delete(url);
       waiting.delete(url);
       if (shownAt.has(url)) {
+        snapshot = undefined;
         shown = shown.filter((entry) => entry.url !== url);
         shownAt.clear();
         shown.forEach((entry, index) => shownAt.set(entry.url, index));

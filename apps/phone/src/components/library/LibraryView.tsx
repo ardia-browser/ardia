@@ -43,7 +43,7 @@ import { EmptyState } from "../settings/SettingsKit";
 import { MenuTrigger, confirmInSheet } from "../ui/MenuTrigger";
 import { actionWords, dismissWords } from "../../lib/sharedWords";
 import { listSheetWords } from "./listSheetWords";
-import { ConfirmSheet, EmptyState as ListEmptyState, Favicon, iconRoles, LoadingState, NoResultsState, FloatingMenu, font, LookBackdrop, radius, space, SwipeToDelete, Symbol, tabsLayout, tabsMotion, useSheetFrame, useTheme, type Confirmation, type MenuItem, type SymbolName, Tappable, FieldAccessory, controlSize, smoothCorners } from "../ui";
+import { ActionButton, ConfirmSheet, Favicon, iconRoles, LoadingState, NoResultsState, FloatingMenu, font, LookBackdrop, radius, space, SwipeToDelete, Symbol, tabsLayout, tabsMotion, useSheetFrame, useTheme, type Confirmation, type MenuItem, type SymbolName, Tappable, FieldAccessory, controlSize, smoothCorners } from "../ui";
 import { libraryLayout, listRowLayout } from "./listSheetTokens";
 
 const AnimatedSectionList = Animated.createAnimatedComponent(SectionList) as unknown as typeof SectionList;
@@ -260,25 +260,36 @@ function HistoryList({ query, bottom, onMenu }: { query: string; bottom: number;
   const now = Date.now();
   const sections = useMemo(() => historyDays(entries).map((day) => ({ key: String(day.day), title: historyDayTitle(day.day, now), data: day.entries })), [entries]);
   const iconSize = useRowIcon();
-  if (!loaded) return failed
-    ? <ListEmptyState title="Couldn't load History" glyph="clockArrow" action={{ title: actionWords.retry, onPress: retry }} />
-    : <LoadingState testID="libraryLoading" />;
-  if (!entries.length) return searched ? noResults(searched) : <EmptyState title="No History" message="Pages you visit here and on your Mac show up here." icon="clockArrow" />;
+  const theme = useTheme();
+  const error = failed ? (
+    <View style={styles.historyError}>
+      <Text accessibilityLiveRegion="polite" style={[font.subheadline, styles.shrink, { color: theme.label }]}>Couldn't load History</Text>
+      <ActionButton title={actionWords.retry} onPress={retry} variant="plain" size="compact" />
+    </View>
+  ) : null;
+  if (!entries.length) {
+    if (error) return error;
+    if (!loaded) return <LoadingState testID="libraryLoading" />;
+    return searched ? noResults(searched) : <EmptyState title="No History" message="Pages you visit here and on your Mac show up here." icon="clockArrow" />;
+  }
   return (
-    <AnimatedSectionList bounces={false} overScrollMode="never"
-      testID="libraryHistory"
-      sections={sections}
-      keyExtractor={(entry) => entry.url}
-      keyboardShouldPersistTaps="handled"
-      keyboardDismissMode="on-drag"
-      stickySectionHeadersEnabled
-      {...frame?.list(false)}
-      contentContainerStyle={{ paddingBottom: bottom }}
-      renderSectionHeader={({ section }) => <SectionHeader title={section.title} />}
-      renderItem={({ item }) => <HistoryRow entry={item} iconSize={iconSize} onMenu={onMenu} />}
-      onEndReached={loadMoreHistory}
-      onEndReachedThreshold={2}
-    />
+    <>
+      {error}
+      <AnimatedSectionList bounces={false} overScrollMode="never"
+        testID="libraryHistory"
+        sections={sections}
+        keyExtractor={(entry) => entry.url}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        stickySectionHeadersEnabled
+        {...frame?.list(false)}
+        contentContainerStyle={{ paddingBottom: bottom }}
+        renderSectionHeader={({ section }) => <SectionHeader title={section.title} />}
+        renderItem={({ item }) => <HistoryRow entry={item} iconSize={iconSize} onMenu={onMenu} />}
+        onEndReached={failed ? undefined : loadMoreHistory}
+        onEndReachedThreshold={2}
+      />
+    </>
   );
 }
 
@@ -579,6 +590,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.field - space.xs,
   },
   input: { flex: 1, paddingVertical: space.s },
+  historyError: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.s, paddingHorizontal: space.l },
   section: { paddingHorizontal: space.xl, paddingTop: space.l, paddingBottom: space.xs, fontWeight: "600" },
   row: { flexDirection: "row", alignItems: "flex-start", gap: space.m, paddingHorizontal: space.l, paddingVertical: space.s, marginHorizontal: space.s, borderRadius: radius.row },
   icon: { paddingTop: space.tight, alignSelf: "flex-start" },

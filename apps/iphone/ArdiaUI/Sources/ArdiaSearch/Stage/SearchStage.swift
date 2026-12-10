@@ -136,7 +136,6 @@ struct SearchStage: View {
       .matchedGeometryEffect(id: SearchGeometry.leadID, in: localMorph, properties: .frame, isSource: true)
       .position(x: frame.midX, y: frame.midY)
       .frame(width: container.width, height: container.height)
-      .ignoresSafeArea(.keyboard)
       .allowsHitTesting(false)
       .accessibilityHidden(true)
   }
@@ -200,7 +199,6 @@ struct SearchStage: View {
     .clipShape(.capsule)
     .contentShape(.capsule)
     .glassEffect(.regular, in: .capsule)
-    .glassEffectID(morphID, in: namespace)
     .matchedGeometryEffect(id: SearchGeometry.leadID, in: localMorph, properties: .frame, isSource: false)
     .frame(height: fieldHeight)
     .gesture(dismissDrag(height: height))

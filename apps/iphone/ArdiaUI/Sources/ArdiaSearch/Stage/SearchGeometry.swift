@@ -32,7 +32,9 @@ nonisolated enum SearchGeometry {
   }
 
   static func leadFrame(anchor: CGRect?, field: CGRect) -> CGRect {
-    if let anchor, anchor.width > 0, anchor.height > 0 { return anchor }
+    if let anchor, anchor.width > 0, anchor.height > 0 {
+      return CGRect(x: anchor.minX, y: min(anchor.minY, field.midY - anchor.height / 2), width: anchor.width, height: anchor.height)
+    }
     let width = field.width * noAnchorWidthShare
     return CGRect(x: field.midX - width / 2, y: field.minY + tuckDrop, width: width, height: field.height)
   }

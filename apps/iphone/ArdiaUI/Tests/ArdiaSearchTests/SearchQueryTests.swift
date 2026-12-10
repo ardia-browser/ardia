@@ -444,8 +444,14 @@ struct SearchGeometryTests {
     #expect(abs(lead.width - 222) < 0.001)
     #expect(lead.midX == field.midX)
     #expect(lead.minY == field.minY + 36)
-    let anchor = CGRect(x: 100, y: 800, width: 200, height: 48)
-    #expect(SearchGeometry.leadFrame(anchor: anchor, field: field) == anchor)
+  }
+
+  @Test func `an anchor under the keyboard rides up to the field's line and keeps its size`() {
+    let field = CGRect(x: 16, y: 500, width: 370, height: 47.5)
+    let low = CGRect(x: 100, y: 800, width: 200, height: 48)
+    #expect(SearchGeometry.leadFrame(anchor: low, field: field) == CGRect(x: 100, y: field.midY - 24, width: 200, height: 48))
+    let high = CGRect(x: 100, y: 200, width: 200, height: 48)
+    #expect(SearchGeometry.leadFrame(anchor: high, field: field) == high)
   }
 
   @Test func `pins fit four columns on a 402 point screen`() {

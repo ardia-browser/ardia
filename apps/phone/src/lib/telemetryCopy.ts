@@ -271,6 +271,11 @@ export const PHONE_WHATS_SENT: { title: string; items: SentItem[] }[] = [
         fields: ["page_swipes_overlapped"],
       },
       {
+        text: "In the same daily counts, on iPhone: how often you chained a swipe back or forward on a page while the last swipe was still settling or its preview was still visible, never while browsing privately. Counts only, never which page or direction",
+        fields: ["page_swipes_chained"],
+        os: "ios",
+      },
+      {
         text: "In the same daily counts, on Android: how often a sideways drag on a page was left to the system because it started in a system back gesture strip, never while browsing privately. Counts only, never which page, where you touched or which direction you swiped",
         fields: ["page_swipes_system_back_yielded"],
       },

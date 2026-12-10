@@ -14,13 +14,11 @@ struct Setup {
     regular: TabId,
 }
 
-fn top_app_in_front(keep_top_apps_running: bool) -> Setup {
+fn top_app_in_front() -> Setup {
     let mut w = World::new();
     let window = w.open();
     w.act(Action::UpdateSettings {
-        patch: SettingsPatch::new()
-            .set("afterClosingTab", AfterClosingTab::PreviouslyActive)
-            .set("keepTopAppsRunning", keep_top_apps_running),
+        patch: SettingsPatch::new().set("afterClosingTab", AfterClosingTab::PreviouslyActive),
         from_sync: false,
     });
     let top_app = w.open_tab(&window, "https://top-app.test/");
@@ -58,19 +56,17 @@ fn activate(w: &mut World, tab: &TabId) {
 
 #[test]
 fn closing_a_new_tab_opened_over_a_top_app_goes_back_to_the_top_app() {
-    for keep in [false, true] {
-        for url in [None, Some("https://typed.test/")] {
-            let Setup {
-                mut w,
-                window,
-                top_app,
-                ..
-            } = top_app_in_front(keep);
-            let opened = new_tab(&mut w, &window, url);
-            w.close(&[&opened]);
-            assert_eq!(w.active(&window), top_app, "keep={keep} url={url:?}");
-            check_invariants(&w.state);
-        }
+    for url in [None, Some("https://typed.test/")] {
+        let Setup {
+            mut w,
+            window,
+            top_app,
+            ..
+        } = top_app_in_front();
+        let opened = new_tab(&mut w, &window, url);
+        w.close(&[&opened]);
+        assert_eq!(w.active(&window), top_app, "url={url:?}");
+        check_invariants(&w.state);
     }
 }
 
@@ -83,23 +79,17 @@ fn put_to_sleep(w: &mut World, tab: &TabId, discarded: bool) {
 
 #[test]
 fn closing_a_new_tab_never_wakes_a_top_app_put_to_sleep_behind_it() {
-    for keep in [false, true] {
-        for discarded in [false, true] {
-            let Setup {
-                mut w,
-                window,
-                top_app,
-                regular,
-            } = top_app_in_front(keep);
-            let opened = new_tab(&mut w, &window, None);
-            put_to_sleep(&mut w, &top_app, discarded);
-            w.close(&[&opened]);
-            assert_eq!(
-                w.active(&window),
-                regular,
-                "keep={keep} discarded={discarded}"
-            );
-        }
+    for discarded in [false, true] {
+        let Setup {
+            mut w,
+            window,
+            top_app,
+            regular,
+        } = top_app_in_front();
+        let opened = new_tab(&mut w, &window, None);
+        put_to_sleep(&mut w, &top_app, discarded);
+        w.close(&[&opened]);
+        assert_eq!(w.active(&window), regular, "discarded={discarded}");
     }
 }
 
@@ -110,7 +100,7 @@ fn closing_a_link_opened_from_a_kept_top_app_goes_back_to_it() {
         window,
         top_app,
         ..
-    } = top_app_in_front(true);
+    } = top_app_in_front();
     let opened = w.open_child(&window, &top_app, "https://link.test/", false);
     w.close(&[&opened]);
     assert_eq!(w.active(&window), top_app);
@@ -123,7 +113,7 @@ fn closing_new_tabs_in_turn_walks_back_to_the_top_app() {
         window,
         top_app,
         ..
-    } = top_app_in_front(true);
+    } = top_app_in_front();
     let first = new_tab(&mut w, &window, None);
     let second = new_tab(&mut w, &window, Some("https://second.test/"));
     w.close(&[&second]);
@@ -139,7 +129,7 @@ fn a_tab_used_after_the_new_tab_was_opened_comes_back_instead() {
         window,
         regular,
         ..
-    } = top_app_in_front(true);
+    } = top_app_in_front();
     let opened = new_tab(&mut w, &window, None);
     activate(&mut w, &regular);
     activate(&mut w, &opened);
@@ -154,7 +144,7 @@ fn a_background_tab_opened_over_a_top_app_keeps_no_way_back() {
         window,
         top_app,
         ..
-    } = top_app_in_front(true);
+    } = top_app_in_front();
     let background = w.open_child(&window, &top_app, "https://later.test/", true);
     assert_eq!(w.state.tabs[&background].close_return_to, None);
 }
@@ -166,7 +156,7 @@ fn a_new_tab_opened_over_a_regular_tab_keeps_no_way_back() {
         window,
         regular,
         ..
-    } = top_app_in_front(true);
+    } = top_app_in_front();
     activate(&mut w, &regular);
     let opened = new_tab(&mut w, &window, None);
     assert_eq!(w.state.tabs[&opened].close_return_to, None);
@@ -180,7 +170,7 @@ fn other_closing_rules_ignore_the_top_app_behind_a_new_tab() {
             window,
             regular,
             ..
-        } = top_app_in_front(true);
+        } = top_app_in_front();
         w.act(Action::UpdateSettings {
             patch: SettingsPatch::new().set("afterClosingTab", after),
             from_sync: false,
@@ -198,7 +188,7 @@ fn a_closed_top_app_is_not_reopened_by_closing_an_older_tab_opened_over_it() {
         window,
         top_app,
         regular,
-    } = top_app_in_front(true);
+    } = top_app_in_front();
     let older = new_tab(&mut w, &window, Some("https://older.test/"));
     activate(&mut w, &top_app);
     let newer = new_tab(&mut w, &window, None);
@@ -215,33 +205,29 @@ fn a_closed_top_app_is_not_reopened_by_closing_an_older_tab_opened_over_it() {
 
 #[test]
 fn closing_a_new_tab_beside_a_top_app_and_a_blank_tab_goes_back_to_it() {
-    for keep in [false, true] {
-        for url in [None, Some("https://typed.test/")] {
-            let mut w = World::new();
-            let window = w.open();
-            let initial = w.order(&window)[0].clone();
-            w.act(Action::UpdateSettings {
-                patch: SettingsPatch::new()
-                    .set("afterClosingTab", AfterClosingTab::PreviouslyActive)
-                    .set("keepTopAppsRunning", keep),
-                from_sync: false,
-            });
-            let top_app = w.open_tab(&window, "https://top-app.test/");
-            w.act(Action::SetPin {
-                tab: top_app.clone(),
-                pin: Some(TabPin::TILE),
-            });
-            w.close(&[&initial]);
-            activate(&mut w, &top_app);
-            let opened = new_tab(&mut w, &window, url);
-            let leaves_empty = w.state.leaves_empty_window(&opened);
-            w.act(Action::CloseTabs {
-                tabs: vec![opened],
-                last_closes_window: !leaves_empty,
-            });
-            assert_eq!(w.active(&window), top_app, "keep={keep} url={url:?}");
-            check_invariants(&w.state);
-        }
+    for url in [None, Some("https://typed.test/")] {
+        let mut w = World::new();
+        let window = w.open();
+        let initial = w.order(&window)[0].clone();
+        w.act(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("afterClosingTab", AfterClosingTab::PreviouslyActive),
+            from_sync: false,
+        });
+        let top_app = w.open_tab(&window, "https://top-app.test/");
+        w.act(Action::SetPin {
+            tab: top_app.clone(),
+            pin: Some(TabPin::TILE),
+        });
+        w.close(&[&initial]);
+        activate(&mut w, &top_app);
+        let opened = new_tab(&mut w, &window, url);
+        let leaves_empty = w.state.leaves_empty_window(&opened);
+        w.act(Action::CloseTabs {
+            tabs: vec![opened],
+            last_closes_window: !leaves_empty,
+        });
+        assert_eq!(w.active(&window), top_app, "url={url:?}");
+        check_invariants(&w.state);
     }
 }
 
@@ -252,7 +238,7 @@ fn closing_a_top_app_split_through_its_other_pane_forgets_the_way_back() {
         window,
         top_app,
         regular,
-    } = top_app_in_front(true);
+    } = top_app_in_front();
     let row = w.open_tab(&window, "https://row.test/");
     w.act(Action::SetPin {
         tab: row.clone(),
@@ -279,7 +265,7 @@ fn a_shared_top_app_handoff_moves_the_way_back_to_this_windows_copy() {
         window,
         top_app,
         ..
-    } = top_app_in_front(true);
+    } = top_app_in_front();
     let opened = new_tab(&mut w, &window, Some("https://opened.test/"));
     let other = w.open();
     let mirrored = w
@@ -304,7 +290,7 @@ fn a_top_app_pinned_in_another_window_does_not_block_the_way_back() {
         window,
         top_app,
         ..
-    } = top_app_in_front(true);
+    } = top_app_in_front();
     let opened = new_tab(&mut w, &window, Some("https://opened.test/"));
     let other = w.open();
     let elsewhere = w.open_tab(&other, "https://elsewhere.test/");
@@ -326,7 +312,7 @@ fn closing_a_top_app_with_the_tab_opened_over_it_does_not_land_on_the_top_app() 
             window,
             top_app,
             ..
-        } = top_app_in_front(true);
+        } = top_app_in_front();
         let opened = new_tab(&mut w, &window, Some("https://opened.test/"));
         let tabs = if top_app_first {
             vec![top_app.clone(), opened]
@@ -349,7 +335,7 @@ fn closing_a_peek_opened_from_a_top_app_and_kept_as_a_tab_goes_back_to_it() {
         window,
         top_app,
         ..
-    } = top_app_in_front(true);
+    } = top_app_in_front();
     w.act(Action::OpenPeek {
         window: window.clone(),
         url: "https://peek.test/".into(),
@@ -372,7 +358,7 @@ fn closing_a_new_tab_never_takes_a_top_app_page_frozen_onto_another_window() {
         window,
         top_app,
         regular,
-    } = top_app_in_front(true);
+    } = top_app_in_front();
     let opened = new_tab(&mut w, &window, None);
     let tabs = Arc::make_mut(&mut w.state.tabs);
     Arc::make_mut(tabs.get_mut(&top_app).expect("the Top App"))
@@ -396,7 +382,7 @@ fn closing_a_new_tab_goes_back_to_a_top_app_still_loading_behind_it() {
         window,
         top_app,
         ..
-    } = top_app_in_front(true);
+    } = top_app_in_front();
     let opened = new_tab(&mut w, &window, None);
     set_page_kind(&mut w, &top_app, PageKind::Idle);
     w.close(&[&opened]);
@@ -410,7 +396,7 @@ fn a_frozen_tab_used_later_does_not_block_the_way_back() {
         window,
         top_app,
         regular,
-    } = top_app_in_front(true);
+    } = top_app_in_front();
     let opened = new_tab(&mut w, &window, None);
     let frozen = w.open_tab(&window, "https://frozen.test/");
     activate(&mut w, &opened);

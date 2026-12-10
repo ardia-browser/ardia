@@ -1,3 +1,4 @@
+import { countVideoAssistant } from "../telemetry/videoAssistant.ts";
 import { blocking } from "../../platform/blocking";
 import { returnToMediaTab, startMediaSettings, takeMediaEvent, webVideoCount } from "../media/store";
 import { downloads, type DownloadEvent } from "../../platform/downloads";
@@ -286,23 +287,14 @@ export function releaseTranslationAsk(asked: TranslationAsk | null) {
   }, 0);
 }
 
-export const shareOverPageMenu = () => {
-  const tab = selectedTab();
-  if (!tab || !isSyncableUrl(tab.url)) return;
-  const sharedFrom = opening;
-  void shareFrom(tab)
-    .catch(() => undefined)
-    .finally(() => {
-      if (opening === sharedFrom) closePageMenu();
-    });
-};
-
 async function shareFrom(tab: BrowserTab) {
+  const url = tabUrl(tab);
+  if (!isSyncableUrl(url)) return;
   if (!shareOffersPrint()) {
-    await shareLink(cleanUrl(tab.url), cleanLinkTitle(tab.title, tab.url));
+    await shareLink(cleanUrl(url), cleanLinkTitle(tab.title, url));
     return;
   }
-  const activity = await sharePageWithPrint(tab.id, cleanUrl(tab.url), cleanLinkTitle(tab.title, tab.url));
+  const activity = await sharePageWithPrint(tab.id, cleanUrl(url), cleanLinkTitle(tab.title, url));
   if (activity === PRINT_ACTIVITY && !tab.isPrivate) countUsage("pages_printed");
   if (activity === HOME_SCREEN_ACTIVITY && !tab.isPrivate) countUsage("pages_added_to_home_screen");
 }
@@ -509,9 +501,9 @@ export function shareOffersPrint(): boolean {
 
 export function shareCurrentPage() {
   const tab = selectedTab();
-  if (!tab || !isSyncableUrl(tab.url)) return;
-  closePageMenu();
-  quietly(() => shareFrom(tab));
+  const url = tab ? tabUrl(tab) : null;
+  if (!tab || !url || !isSyncableUrl(url)) return;
+  afterPageMenu(() => quietly(() => shareFrom(tab)));
 }
 
 export function showReader() {
@@ -800,6 +792,9 @@ function pageEvent(event: PageEngineEvent) {
       return;
     case "pages.dark":
       notePageDark(event.dark);
+      return;
+    case "pages.videoAssistant":
+      countVideoAssistant(event, countUsage);
       return;
     case "pages.webVideo": {
       const field = webVideoCount(event.outcome);

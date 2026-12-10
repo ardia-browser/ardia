@@ -892,6 +892,26 @@ fn changing_the_default_page_zoom_sends_no_site_zoom_for_tabs_that_followed_it()
 }
 
 #[test]
+fn a_dock_click_reaches_the_shell_and_brings_back_a_minimized_browser_window() {
+    let h = Harness::new();
+    let window = h.window();
+    h.effects();
+    h.engine.emit(EngineEvent::DockReopen);
+    h.pump();
+    assert!(
+        h.effects().contains(&ShellEffect::DockReopened),
+        "the engine's Dock click goes to the shell, which knows which windows are minimized"
+    );
+    h.app.dock_clicked(false, || false);
+    assert!(
+        h.effects().contains(&ShellEffect::FocusWindow { window }),
+        "with no browser window shown, the minimized one comes back"
+    );
+    h.app.dock_clicked(true, || false);
+    assert!(h.effects().is_empty());
+}
+
+#[test]
 fn menu_commands_platform_focus_window_close_and_dock_profiles() {
     let h = Harness::new();
     let work = h.create_profile("Work");
@@ -3060,11 +3080,8 @@ fn pinned_tab_closing_and_cold_top_app_window_survival() {
     let page = setup.open(&window, "https://page.example/");
     setup.pin(&app, TabPin::TILE);
     setup.close_tabs(vec![blank], false);
-    setup.patch_settings(
-        SettingsPatch::new()
-            .set("keepTopAppsRunning", true)
-            .set("warnBeforeClosingLastTab", true),
-    );
+    setup.close_tabs(vec![app.clone()], false);
+    setup.patch_settings(SettingsPatch::new().set("warnBeforeClosingLastTab", true));
     setup.activate(&page);
     let doc = setup
         .state()
@@ -3079,7 +3096,7 @@ fn pinned_tab_closing_and_cold_top_app_window_survival() {
         IdGen::with_launch("reloaded"),
     ));
     let h = Harness::build(reloaded, |_| {});
-    assert_eq!(h.state().tabs[&app].page.kind, PageKind::Idle);
+    assert!(h.state().tabs[&app].is_unloaded());
     let state = h.state();
     assert!(ardia_app::close_warnings::leaves_empty_window(
         &state, &page

@@ -265,9 +265,9 @@ pub fn allowed_redirect(target: &url::Url) -> bool {
             .is_some_and(|host| RELEASE_HOSTS.contains(&host))
 }
 
-fn fetch_following(
+pub fn fetch_following(
     transport: &dyn Transport,
-    feed: &Feed,
+    follows_redirects: bool,
     url: &str,
     deadline: Duration,
     sink: &mut dyn FnMut(&[u8]) -> std::io::Result<()>,
@@ -290,28 +290,34 @@ fn fetch_following(
         current = current
             .join(&location)
             .ok()
-            .filter(|target| feed.follows_redirects && allowed_redirect(target))
+            .filter(|target| follows_redirects && allowed_redirect(target))
             .ok_or(Failure::Redirect(location))?;
     }
     Err(Failure::Redirect("more than five redirects".to_owned()))
 }
 
-fn fetch_capped(
+pub fn fetch_capped(
     transport: &dyn Transport,
-    feed: &Feed,
+    follows_redirects: bool,
     url: &str,
     limit: usize,
 ) -> Result<(u16, Vec<u8>), Failure> {
     let mut body = Vec::new();
     let mut over = false;
-    let status = fetch_following(transport, feed, url, FEED_DEADLINE, &mut |chunk| {
-        if body.len() + chunk.len() > limit {
-            over = true;
-            return Err(std::io::Error::other("over its size limit"));
-        }
-        body.extend_from_slice(chunk);
-        Ok(())
-    })?;
+    let status = fetch_following(
+        transport,
+        follows_redirects,
+        url,
+        FEED_DEADLINE,
+        &mut |chunk| {
+            if body.len() + chunk.len() > limit {
+                over = true;
+                return Err(std::io::Error::other("over its size limit"));
+            }
+            body.extend_from_slice(chunk);
+            Ok(())
+        },
+    )?;
     if over {
         return Err(Failure::Refused(UpdateError::TooLarge));
     }
@@ -324,7 +330,12 @@ pub fn check(
     install: &Install,
     channel: UpdateChannel,
 ) -> Result<Checked, Failure> {
-    let (status, envelope) = fetch_capped(transport, feed, &feed.url(channel), MAX_ENVELOPE_BYTES)?;
+    let (status, envelope) = fetch_capped(
+        transport,
+        feed.follows_redirects,
+        &feed.url(channel),
+        MAX_ENVELOPE_BYTES,
+    )?;
     if status == 404 {
         return Ok(Checked::UpToDate);
     }
@@ -567,11 +578,154 @@ pub fn start_held(held: Held) -> Result<(), Failure> {
     started
 }
 
-pub fn run_held_installer(
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QuitInstall {
+    NothingHeld,
+    Started,
+    Refused,
+    SessionEnding,
+}
+
+pub fn install_at_quit(
     app: &crate::coordinator::AppCoordinator,
+    session_ending: impl FnOnce() -> bool,
     channel: UpdateChannel,
-) -> Option<Result<(), Failure>> {
-    Some(start_held(app.take_update_for_committed_quit(channel)?))
+) -> QuitInstall {
+    if session_ending() {
+        if app.disarm_held_update("Windows is ending the session") {
+            log::info!("[updater] the held update waits for the next quit");
+        }
+        return QuitInstall::SessionEnding;
+    }
+    match app.take_update_for_committed_quit(channel).map(start_held) {
+        Some(Ok(())) => QuitInstall::Started,
+        Some(Err(_)) => QuitInstall::Refused,
+        None => QuitInstall::NothingHeld,
+    }
+}
+
+pub fn reopens_after(install: QuitInstall, session_ending: impl FnOnce() -> bool) -> bool {
+    install == QuitInstall::Refused && !session_ending()
+}
+
+pub fn reopen_after_refused_install(install: QuitInstall, session_ending: impl FnOnce() -> bool) {
+    if !reopens_after(install, session_ending) {
+        return;
+    }
+    match reopen_after_exit() {
+        Ok(()) => {
+            ardia_telemetry::counts::count("windows_update_refused_reopens");
+            log::info!(
+                "[updater] Ardia reopens once it has quit, since the installer didn't start"
+            );
+        }
+        Err(problem) => {
+            ardia_telemetry::counts::count("windows_update_refused_reopen_failures");
+            log::warn!("[updater] Ardia won't reopen after the installer didn't start: {problem}");
+        }
+    }
+}
+
+pub const REOPEN_AFTER_ENV: &str = "ARDIA_REOPEN_AFTER_HANDLE";
+pub const REOPEN_PROGRAM_ENV: &str = "ARDIA_REOPEN_PROGRAM";
+pub const REOPEN_SCRIPT: &str = concat!(
+    "$ErrorActionPreference = 'Stop'; ",
+    "$exited = New-Object System.Threading.ManualResetEvent $false; ",
+    "$exited.SafeWaitHandle = New-Object Microsoft.Win32.SafeHandles.SafeWaitHandle ([IntPtr][long]$env:ARDIA_REOPEN_AFTER_HANDLE), $true; ",
+    "$program = $env:ARDIA_REOPEN_PROGRAM; ",
+    "Remove-Item Env:ARDIA_REOPEN_AFTER_HANDLE, Env:ARDIA_REOPEN_PROGRAM; ",
+    "try { [void]$exited.WaitOne() } finally { $exited.Dispose() }; ",
+    "Add-Type -Namespace ArdiaReopen -Name Session -MemberDefinition '[DllImport(\"user32.dll\")] public static extern int GetSystemMetrics(int index);'; ",
+    "if ([ArdiaReopen.Session]::GetSystemMetrics(0x2000) -ne 0) { exit 3 }; ",
+    "$start = New-Object System.Diagnostics.ProcessStartInfo; ",
+    "$start.FileName = $program; ",
+    "$start.UseShellExecute = $false; ",
+    "$start.WorkingDirectory = [System.IO.Path]::GetDirectoryName($program); ",
+    "[void][System.Diagnostics.Process]::Start($start)",
+);
+
+pub fn reopen_waiter(system_root: &Path, exited: u64, program: &Path) -> std::process::Command {
+    let mut command = std::process::Command::new(
+        system_root
+            .join("System32")
+            .join("WindowsPowerShell")
+            .join("v1.0")
+            .join("powershell.exe"),
+    );
+    command
+        .args([
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            REOPEN_SCRIPT,
+        ])
+        .env(REOPEN_AFTER_ENV, exited.to_string())
+        .env(REOPEN_PROGRAM_ENV, program)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    command
+}
+
+#[cfg(windows)]
+fn inheritable_exit_handle(
+    process: std::os::windows::io::BorrowedHandle<'_>,
+) -> std::io::Result<std::os::windows::io::OwnedHandle> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle};
+    use windows_sys::Win32::Foundation::DuplicateHandle;
+    use windows_sys::Win32::Storage::FileSystem::SYNCHRONIZE;
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    let mut duplicate = std::ptr::null_mut();
+    let copied = unsafe {
+        DuplicateHandle(
+            GetCurrentProcess(),
+            process.as_raw_handle(),
+            GetCurrentProcess(),
+            &mut duplicate,
+            SYNCHRONIZE,
+            1,
+            0,
+        )
+    } != 0;
+    if !copied {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(unsafe { std::os::windows::io::OwnedHandle::from_raw_handle(duplicate) })
+}
+
+#[cfg(windows)]
+fn reopen_after_exit() -> std::io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    use std::os::windows::process::CommandExt;
+    use windows_sys::Win32::System::Threading::{
+        CREATE_BREAKAWAY_FROM_JOB, CREATE_NO_WINDOW, GetCurrentProcess,
+    };
+    let system_root = std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "no SystemRoot"))?;
+    let program = std::env::current_exe()?;
+    let exited = inheritable_exit_handle(unsafe {
+        std::os::windows::io::BorrowedHandle::borrow_raw(GetCurrentProcess())
+    })?;
+    let start = |flags: u32| {
+        let mut waiter = reopen_waiter(&system_root, exited.as_raw_handle() as u64, &program);
+        waiter.creation_flags(flags);
+        crate::spawn::spawn(&mut waiter)
+    };
+    start(CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB)
+        .or_else(|_| start(CREATE_NO_WINDOW))
+        .map(drop)
+}
+
+#[cfg(not(windows))]
+fn reopen_after_exit() -> std::io::Result<()> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "Ardia reopens itself after a refused installer only on Windows",
+    ))
 }
 
 pub fn install_failure_notice() -> String {
@@ -650,37 +804,14 @@ pub fn download(
         .create_new(true)
         .open(&partial)
         .map_err(io)?;
-    let mut hasher = Sha256::new();
-    let mut written: u64 = 0;
-    let mut over = false;
-    let status = fetch_following(
+    let finished = fetch_signed_file(
         transport,
-        feed,
+        feed.follows_redirects,
         &offer.url,
-        DOWNLOAD_DEADLINE,
-        &mut |chunk| {
-            written += chunk.len() as u64;
-            if written > offer.bytes {
-                over = true;
-                return Err(std::io::Error::other("larger than the signed size"));
-            }
-            hasher.update(chunk);
-            file.write_all(chunk)
-        },
+        offer.bytes,
+        &offer.sha256,
+        &mut file,
     );
-    let finished = match status {
-        _ if over => Err(Failure::Checksum),
-        Err(failure) => Err(failure),
-        Ok(Ok(status)) if (200..300).contains(&status) => Ok(()),
-        Ok(Ok(status)) => Err(Failure::Download(format!("status {status}"))),
-        Ok(Err(error)) => Err(Failure::Download(describe_net(&error))),
-    }
-    .and_then(|()| {
-        (written == offer.bytes && hasher.finalize()[..] == offer.sha256)
-            .then_some(())
-            .ok_or(Failure::Checksum)
-    })
-    .and_then(|()| file.sync_all().map_err(io));
     drop(file);
     if let Err(failure) = finished {
         std::fs::remove_file(&partial).ok();
@@ -694,6 +825,50 @@ pub fn download(
     Ok(Ready {
         offer: offer.clone(),
         path,
+    })
+}
+
+pub fn fetch_signed_file(
+    transport: &dyn Transport,
+    follows_redirects: bool,
+    url: &str,
+    bytes: u64,
+    sha256: &[u8; SHA256_BYTES],
+    file: &mut File,
+) -> Result<(), Failure> {
+    let mut hasher = Sha256::new();
+    let mut written: u64 = 0;
+    let mut over = false;
+    let status = fetch_following(
+        transport,
+        follows_redirects,
+        url,
+        DOWNLOAD_DEADLINE,
+        &mut |chunk| {
+            written += chunk.len() as u64;
+            if written > bytes {
+                over = true;
+                return Err(std::io::Error::other("larger than the signed size"));
+            }
+            hasher.update(chunk);
+            file.write_all(chunk)
+        },
+    );
+    match status {
+        _ if over => Err(Failure::Checksum),
+        Err(failure) => Err(failure),
+        Ok(Ok(status)) if (200..300).contains(&status) => Ok(()),
+        Ok(Ok(status)) => Err(Failure::Download(format!("status {status}"))),
+        Ok(Err(error)) => Err(Failure::Download(describe_net(&error))),
+    }
+    .and_then(|()| {
+        (written == bytes && hasher.finalize()[..] == *sha256)
+            .then_some(())
+            .ok_or(Failure::Checksum)
+    })
+    .and_then(|()| {
+        file.sync_all()
+            .map_err(|error| Failure::Download(error.to_string()))
     })
 }
 
@@ -802,8 +977,11 @@ impl Backend {
             .map(|(_, ready)| ready.clone())
     }
 
-    pub fn forget_ready(&self) {
-        self.shared.lock().ready = None;
+    pub fn forget_ready_of(&self, channel: UpdateChannel, build: u64) {
+        self.shared
+            .lock()
+            .ready
+            .take_if(|(from, ready)| *from == channel && ready.offer.build == build);
     }
 
     pub fn feed_url(&self, channel: UpdateChannel) -> String {
@@ -911,8 +1089,8 @@ impl Prefs {
         }
     }
 
-    pub fn flush(&self) {
-        self.flush_within(PREFS_FLUSH_WAIT);
+    pub fn flush(&self) -> bool {
+        self.flush_within(PREFS_FLUSH_WAIT)
     }
 
     pub fn flush_within(&self, wait_at_most: Duration) -> bool {
@@ -925,15 +1103,27 @@ impl Prefs {
 }
 
 fn start_writer(path: PathBuf) -> Option<Sender<PrefWrite>> {
+    spawn_writer(move |text| save_atomically(&path, text))
+}
+
+fn spawn_writer(mut save: impl FnMut(&str) + Send + 'static) -> Option<Sender<PrefWrite>> {
     let (writer, writes) = std::sync::mpsc::channel::<PrefWrite>();
     let started =
         crate::counted::thread_under("update-settings", crate::counted::token(), move || {
-            for write in writes {
-                match write {
-                    PrefWrite::Save(text) => save_atomically(&path, &text),
-                    PrefWrite::Flush(done) => {
-                        done.send(()).ok();
+            while let Ok(first) = writes.recv() {
+                let mut newest = None;
+                let mut flushes = Vec::new();
+                for write in std::iter::once(first).chain(writes.try_iter()) {
+                    match write {
+                        PrefWrite::Save(text) => newest = Some(text),
+                        PrefWrite::Flush(done) => flushes.push(done),
                     }
+                }
+                if let Some(text) = newest {
+                    save(&text);
+                }
+                for done in flushes {
+                    done.send(()).ok();
                 }
             }
         });
@@ -1358,7 +1548,7 @@ mod tests {
         assert_eq!(
             fetch_following(
                 &*slow,
-                &test_feed(),
+                test_feed().follows_redirects,
                 &started,
                 Duration::from_millis(100),
                 &mut sink
@@ -1367,7 +1557,13 @@ mod tests {
             "two 60 ms hops overrun a 100 ms budget instead of each getting the whole of it"
         );
         assert_eq!(
-            fetch_following(&*slow, &test_feed(), &started, Duration::ZERO, &mut sink),
+            fetch_following(
+                &*slow,
+                test_feed().follows_redirects,
+                &started,
+                Duration::ZERO,
+                &mut sink
+            ),
             Ok(Err(NetError::TimedOut))
         );
     }
@@ -1601,6 +1797,130 @@ mod tests {
             None,
             "a nightly download is never offered on Stable"
         );
+        backend.forget_ready_of(UpdateChannel::Nightly, 7300);
+        backend.forget_ready_of(UpdateChannel::Stable, 7400);
+        assert_eq!(
+            backend
+                .ready(UpdateChannel::Nightly)
+                .map(|ready| ready.offer.build),
+            Some(7400),
+            "a failure for another build or channel keeps the newer download"
+        );
+        backend.forget_ready_of(UpdateChannel::Nightly, 7400);
+        assert_eq!(backend.ready(UpdateChannel::Nightly), None);
+    }
+
+    #[test]
+    fn the_reopen_waiter_hands_its_inputs_over_in_its_own_environment() {
+        let program = r#"C:\Program Files\Ardia [x64]'s "quoted" $(folder)\ardia.exe"#;
+        let waiter = reopen_waiter(Path::new(r"C:\Windows"), 4242, Path::new(program));
+        assert_eq!(
+            Path::new(waiter.get_program()),
+            Path::new(r"C:\Windows")
+                .join("System32")
+                .join("WindowsPowerShell")
+                .join("v1.0")
+                .join("powershell.exe")
+        );
+        assert_eq!(waiter.get_args().last(), Some(REOPEN_SCRIPT.as_ref()));
+        assert!(
+            !REOPEN_SCRIPT.contains("ardia.exe") && !REOPEN_SCRIPT.contains("4242"),
+            "the program and the process handle never become script text"
+        );
+        assert!(
+            !REOPEN_SCRIPT.contains("Start-Process") && !REOPEN_SCRIPT.contains("Wait-Process"),
+            "it waits on the inherited handle, not a reusable process id, and starts the program by its literal path"
+        );
+        let cleared = REOPEN_SCRIPT.find("Remove-Item Env:").unwrap();
+        let wait = REOPEN_SCRIPT.find("WaitOne").unwrap();
+        assert!(
+            cleared < wait,
+            "the waiter's inputs are gone from its environment before anything it starts could inherit them"
+        );
+        let closed = REOPEN_SCRIPT.find("$exited.Dispose()").unwrap();
+        let shutdown = REOPEN_SCRIPT.find("GetSystemMetrics(0x2000)").unwrap();
+        let launch = REOPEN_SCRIPT.find("Process]::Start").unwrap();
+        assert!(
+            wait < closed && closed < shutdown && shutdown < launch,
+            "the inherited handle is closed after the wait, so the reopened app never inherits it, and Windows ending the session is checked right before the launch"
+        );
+        let envs: Vec<_> = waiter.get_envs().collect();
+        assert!(envs.contains(&(REOPEN_AFTER_ENV.as_ref(), Some("4242".as_ref()))));
+        assert!(envs.contains(&(REOPEN_PROGRAM_ENV.as_ref(), Some(program.as_ref()))));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_reopen_waiter_starts_a_bracketed_program_once_the_process_it_holds_is_gone() {
+        use std::os::windows::io::{AsHandle, AsRawHandle};
+        let system_root = PathBuf::from(std::env::var_os("SystemRoot").unwrap());
+        let folder = tempfile::tempdir().unwrap();
+        let bracketed = folder.path().join("Ardia [x64]");
+        std::fs::create_dir(&bracketed).unwrap();
+        let program = bracketed.join("ardia.exe");
+        std::fs::copy(system_root.join("System32").join("where.exe"), &program).unwrap();
+        let mut gone = std::process::Command::new("cmd.exe")
+            .args(["/c", "exit"])
+            .spawn()
+            .unwrap();
+        gone.wait().unwrap();
+        let exited = inheritable_exit_handle(gone.as_handle()).unwrap();
+        let mut waiter = reopen_waiter(&system_root, exited.as_raw_handle() as u64, &program)
+            .spawn()
+            .unwrap();
+        drop(exited);
+        assert!(
+            waiter.wait().unwrap().success(),
+            "the waiter stops on any error, so it exits cleanly only once it started the program by its literal bracketed path"
+        );
+        let still_gone = inheritable_exit_handle(gone.as_handle()).unwrap();
+        let mut missing = reopen_waiter(
+            &system_root,
+            still_gone.as_raw_handle() as u64,
+            &bracketed.join("missing.exe"),
+        );
+        assert!(
+            !missing.status().unwrap().success(),
+            "a program that won't start fails the waiter"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_reopen_waiter_holds_the_launch_until_the_process_it_inherited_exits() {
+        use std::io::Write;
+        use std::os::windows::io::{AsHandle, AsRawHandle};
+        let system_root = PathBuf::from(std::env::var_os("SystemRoot").unwrap());
+        let folder = tempfile::tempdir().unwrap();
+        let program = folder.path().join("ardia.exe");
+        std::fs::copy(system_root.join("System32").join("where.exe"), &program).unwrap();
+        let mut alive = std::process::Command::new("cmd.exe")
+            .args(["/d", "/c", "set /p line="])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let exited = inheritable_exit_handle(alive.as_handle()).unwrap();
+        let mut waiter = reopen_waiter(&system_root, exited.as_raw_handle() as u64, &program)
+            .spawn()
+            .unwrap();
+        drop(exited);
+        let held_until = std::time::Instant::now() + Duration::from_secs(5);
+        while std::time::Instant::now() < held_until {
+            assert!(
+                waiter.try_wait().unwrap().is_none(),
+                "the waiter blocks on the inherited handle while that process lives, instead of failing on a handle it never got"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let mut input = alive.stdin.take().unwrap();
+        input.write_all(b"done\r\n").unwrap();
+        drop(input);
+        alive.wait().unwrap();
+        assert!(
+            waiter.wait().unwrap().success(),
+            "once that process exits the waiter starts the program and exits cleanly"
+        );
     }
 
     #[test]
@@ -1614,7 +1934,10 @@ mod tests {
         }
         prefs.set("ACUpdateChannel", Value::from("nightly"));
         prefs.set("SUEnableAutomaticChecks", Value::from(false));
-        prefs.flush();
+        assert!(
+            prefs.flush(),
+            "every queued setting is saved before the flush returns"
+        );
         let reopened = Prefs::open(Some(path.clone()));
         assert_eq!(
             reopened.string("ACUpdateChannel").as_deref(),
@@ -1638,5 +1961,41 @@ mod tests {
         );
         std::fs::write(&path, b"[1, 2]").unwrap();
         assert_eq!(Prefs::open(Some(path)).string("ACUpdateChannel"), None);
+    }
+
+    #[test]
+    fn a_backlog_of_update_settings_is_saved_once_as_its_newest_snapshot() {
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel::<()>();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let saved = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let seen = saved.clone();
+        let mut prefs = Prefs {
+            values: serde_json::Map::new(),
+            writer: spawn_writer(move |text| {
+                seen.lock().push(serde_json::from_str(text).unwrap());
+                entered_tx.send(()).ok();
+                release_rx.recv().ok();
+            }),
+        };
+        prefs.set("ACUpdateLastCheckMs", Value::from(0));
+        entered_rx.recv().unwrap();
+        for step in 1..50 {
+            prefs.set("ACUpdateLastCheckMs", Value::from(step));
+        }
+        prefs.set("ACUpdateChannel", Value::from("nightly"));
+        release_tx.send(()).unwrap();
+        release_tx.send(()).unwrap();
+        assert!(prefs.flush_within(Duration::from_secs(60)));
+        let saved = saved.lock();
+        assert_eq!(
+            saved.len(),
+            2,
+            "the writes queued behind a slow save collapse into one"
+        );
+        assert_eq!(
+            saved[1],
+            serde_json::json!({"ACUpdateLastCheckMs": 49, "ACUpdateChannel": "nightly"}),
+            "only the newest snapshot is written"
+        );
     }
 }

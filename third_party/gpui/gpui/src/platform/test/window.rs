@@ -41,6 +41,7 @@ pub(crate) struct TestWindowState {
     woken_native_views: Vec<(NativeViewId, NativeViewId)>,
     refuses_native_view_wakes: bool,
     native_view_placements_shown: bool,
+    shades_foreign_windows: bool,
     hit_test_native_view_callback: Option<Box<dyn FnMut(Point<Pixels>) -> Option<NativeViewId>>>,
     native_view_focused_callback: Option<Box<dyn FnMut(NativeViewId)>>,
     key_down_before_native_view_callback: Option<Box<dyn FnMut(KeyDownEvent) -> bool>>,
@@ -170,6 +171,7 @@ impl TestWindow {
             woken_native_views: Vec::new(),
             refuses_native_view_wakes: false,
             native_view_placements_shown: true,
+            shades_foreign_windows: true,
             hit_test_native_view_callback: None,
             native_view_focused_callback: None,
             key_down_before_native_view_callback: None,
@@ -256,6 +258,10 @@ impl TestWindow {
         self.0.lock().native_view_placements_shown = shown;
     }
 
+    pub fn set_shades_foreign_windows(&self, shades: bool) {
+        self.0.lock().shades_foreign_windows = shades;
+    }
+
     pub fn take_presents(&self) -> usize {
         std::mem::take(&mut self.0.lock().presents)
     }
@@ -319,6 +325,13 @@ impl TestWindow {
 
     pub fn titlebar_double_clicks(&self) -> usize {
         self.0.lock().titlebar_double_clicks
+    }
+
+    pub fn hit_test_window_control(&self) -> Option<WindowControlArea> {
+        let mut callback = self.0.lock().hit_test_window_control_callback.take()?;
+        let area = callback();
+        self.0.lock().hit_test_window_control_callback = Some(callback);
+        area
     }
 
     pub fn minimizes(&self) -> usize {
@@ -725,6 +738,10 @@ impl PlatformWindow for TestWindow {
 
     fn native_view_placements_shown(&self) -> bool {
         self.0.lock().native_view_placements_shown
+    }
+
+    fn shades_foreign_windows(&self) -> bool {
+        self.0.lock().shades_foreign_windows
     }
 
     fn wake_native_view_behind(&self, id: NativeViewId, behind: NativeViewId) -> bool {

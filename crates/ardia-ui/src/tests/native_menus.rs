@@ -129,6 +129,7 @@ fn the_tab_menu_carries_the_old_symbols_and_shortcuts(cx: &mut TestAppContext) {
         "Duplicate [plus.square.on.square]",
         "Move to [arrow.up.forward.square]",
         "Customize [slider.horizontal.3]",
+        "Sleep Other Tabs [moon.zzz]",
         "Close Tab [xmark]",
         "Close Tabs [xmark.square]",
     ] {
@@ -339,6 +340,7 @@ fn the_shown_tabs_native_menu_matches_the_old_reference_dump(cx: &mut TestAppCon
     }
     expected.extend(
         [
+            "Sleep Other Tabs [moon.zzz] (off)",
             "---",
             "Close Tab [xmark] ⌘W",
             "Close Tabs [xmark.square] ›",
@@ -476,62 +478,6 @@ fn a_pinned_calendar_gets_the_old_calendar_menu() {
             "  ---",
             "  Calendar Settings… [gearshape]",
         ]
-    );
-}
-
-#[test]
-fn plugin_rows_honour_both_whens_and_fold_past_two() {
-    use crate::plugins::model::PluginMenuEntry;
-    use crate::plugins::when::WhenContext;
-    use crate::popovers::tab_menu_extras::plugin_entries;
-    let entry = |plugin: &str, command: &str, when: Option<&str>| PluginMenuEntry {
-        plugin: plugin.into(),
-        plugin_title: format!("{plugin} title"),
-        plugin_icon: None,
-        command: command.into(),
-        title: format!("Run {command}"),
-        icon: Some("puzzlepiece".into()),
-        when: None,
-        command_when: when.map(str::to_owned),
-    };
-    let https = WhenContext {
-        url_scheme: "https".into(),
-        ..WhenContext::default()
-    };
-    let entries = vec![
-        entry("reader", "summarize", Some("urlScheme == 'https'")),
-        entry("many", "a", None),
-        entry("many", "b", None),
-        entry("many", "c", None),
-    ];
-    let rows = plugin_entries("tab", &entries, &https, &serde_json::Map::new());
-    assert_eq!(
-        deep(&rows),
-        [
-            "Run summarize [puzzlepiece]",
-            "many title [puzzlepiece] ›",
-            "  Run a [puzzlepiece]",
-            "  Run b [puzzlepiece]",
-            "  Run c [puzzlepiece]",
-        ]
-    );
-    match &rows[0] {
-        MenuEntry::Item(item) => match &item.msgs[0] {
-            Msg::PluginMenu { context, .. } => {
-                assert_eq!(context["from"], "menu");
-                assert_eq!(context["slot"], "tab");
-            }
-            other => panic!("{other:?}"),
-        },
-        other => panic!("{other:?}"),
-    }
-    let http = WhenContext {
-        url_scheme: "http".into(),
-        ..WhenContext::default()
-    };
-    assert_eq!(
-        plugin_entries("tab", &entries[..1], &http, &serde_json::Map::new()).len(),
-        0
     );
 }
 

@@ -856,7 +856,7 @@ mod mac {
 
             #[unsafe(method(ardiaSaveHistory))]
             fn save_history(&self) {
-                save_history_now(self);
+                run_scheduled_history_save(self);
             }
 
             #[unsafe(method(ardiaLoadUrl:))]
@@ -1132,6 +1132,7 @@ mod mac {
             if let Some(tab) = self.ivars().tab.borrow().as_ref() {
                 crate::webkit::services::forget_frames(tab);
                 drop_capture_requests(tab);
+                crate::control_ops::challenge::navigated(tab);
             }
             committed(self, web);
             self.emit(WebKitEvent::Committed {
@@ -1876,11 +1877,20 @@ mod mac {
                 became
             }
 
+            #[unsafe(method(mouseDown:))]
+            fn mouse_down(&self, event: &NSEvent) {
+                note_person_input(self);
+                unsafe {
+                    let _: () = msg_send![super(self), mouseDown: event];
+                }
+            }
+
             #[unsafe(method(keyDown:))]
             fn key_down(&self, event: &NSEvent) {
                 if dialog_takes_key(self, event) {
                     return;
                 }
+                note_person_input(self);
                 let key = self as *const Self as usize;
                 let plain = event_is_plain_escape(event);
                 PLAIN_ESCAPE_PENDING.with(|pending| {
@@ -1984,6 +1994,9 @@ mod mac {
         configuration: &WKWebViewConfiguration,
         profile: &str,
     ) -> Option<(String, Retained<WKWebView>)> {
+        if pump_closed() {
+            return None;
+        }
         unsafe {
             let preferences = WKPreferences::new(mtm);
             base_preferences(&preferences);
@@ -2095,6 +2108,12 @@ mod mac {
 
     fn with_page<R>(tab: &TabId, run: impl FnOnce(&Page) -> R) -> Option<R> {
         PAGES.with(|pages| pages.borrow().get(tab).map(run))
+    }
+
+    fn note_person_input(web: &WKWebView) {
+        if let Some((tab, sink)) = owner_of(web) {
+            sink(tab, crate::webkit::WebKitEvent::PersonInput);
+        }
     }
 
     pub fn owner_of(web: &WKWebView) -> Option<(TabId, crate::webkit::WebKitSink)> {
@@ -2316,6 +2335,9 @@ mod mac {
             return Some(handle);
         }
         let mtm = MainThreadMarker::new()?;
+        if pump_closed() {
+            return None;
+        }
         let config = configuration(mtm, &spec.profile, spec.private);
         let web = make_view(mtm, &config);
         if let Some(color) = spec.backdrop.filter(|_| !spec.url.is_empty()) {
@@ -2806,6 +2828,77 @@ mod mac {
         if let Some(page) = PAGES.with(|pages| pages.borrow_mut().remove(tab)) {
             retire(page);
         }
+    }
+
+    pub fn drain_on_exit() {
+        if MainThreadMarker::new().is_none() {
+            return;
+        }
+        let pending_popups: Vec<PopupDecision> = DECIDING
+            .try_with(|deciding| {
+                std::mem::take(&mut *deciding.borrow_mut())
+                    .into_values()
+                    .collect()
+            })
+            .unwrap_or_default();
+        for decision in pending_popups {
+            decision.answer.give(None);
+        }
+        let pages: Vec<Page> = PAGES
+            .try_with(|pages| {
+                std::mem::take(&mut *pages.borrow_mut())
+                    .into_values()
+                    .collect()
+            })
+            .unwrap_or_default();
+        let held: Vec<Page> = HELD
+            .try_with(|held| {
+                std::mem::take(&mut *held.borrow_mut())
+                    .into_values()
+                    .collect()
+            })
+            .unwrap_or_default();
+        let retiring: Vec<Page> = RETIRING
+            .try_with(|retiring| {
+                std::mem::take(&mut *retiring.borrow_mut())
+                    .into_values()
+                    .collect()
+            })
+            .unwrap_or_default();
+        for page in pages.into_iter().chain(held).chain(retiring) {
+            retire(page);
+        }
+        let leftover_safety: Vec<Safety> = SAFETY
+            .try_with(|safety| {
+                std::mem::take(&mut *safety.borrow_mut())
+                    .into_values()
+                    .collect()
+            })
+            .unwrap_or_default();
+        for mut entry in leftover_safety {
+            if let Some(panel) = entry.file_panel.take() {
+                panel.answer.give(None);
+                if let Some(dialog) = &panel.panel {
+                    crate::webkit::file_panel::mac::dismiss(dialog);
+                }
+            }
+            for request in entry.waiting.drain(..) {
+                (request.cancelled)();
+            }
+            if let Some(shown) = entry.shown.take() {
+                dismiss_shade(&shown.views.shade);
+                (shown.cancelled)();
+            }
+            drop(entry.retired_dialog.take());
+        }
+        let _ = PENDING_EXTERNAL.try_with(|pending| pending.borrow_mut().clear());
+        let _ = SCHEDULED_HISTORY_SAVES.try_with(|saves| saves.borrow_mut().clear());
+        let _ = PLAIN_ESCAPE_PENDING.try_with(|pending| pending.borrow_mut().clear());
+        let _ = COUNTED_OVERLAYS.try_with(|counted| counted.borrow_mut().clear());
+        crate::webkit::site_gate::drain_on_exit();
+        crate::webkit::site_settings::drain_on_exit();
+        crate::webkit::permissions::drain_on_exit();
+        crate::webkit::retiring::drain_on_exit();
     }
 
     pub fn hold_retiring(tab: &TabId) -> Option<NativeViewHandle> {
@@ -3660,8 +3753,9 @@ pub use stub::*;
 
 #[cfg(target_os = "macos")]
 pub use mac::{
-    capture_history, close_main_pump, copy_history, flush_history, forget_external_asks,
-    history_saved_by, keep_copied_history, open_blocked, resolve_external, set_history_dir,
+    capture_history, close_main_pump, copy_history, drain_on_exit, flush_history,
+    forget_external_asks, history_save_scheduled, history_saved_by, keep_copied_history,
+    open_blocked, resolve_external, set_history_dir,
 };
 
 #[cfg(all(test, target_os = "macos"))]
@@ -3697,6 +3791,11 @@ pub fn keep_copied_history(_: impl Fn(&TabId) -> bool) {}
 
 #[cfg(not(target_os = "macos"))]
 pub fn close_main_pump() {}
+
+#[cfg(not(target_os = "macos"))]
+pub fn history_save_scheduled(_: &TabId) -> bool {
+    false
+}
 
 #[cfg(not(target_os = "macos"))]
 pub fn history_saved_by(_: std::time::Instant) -> ardia_state::settled::Settled {

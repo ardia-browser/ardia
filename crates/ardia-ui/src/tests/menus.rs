@@ -46,11 +46,23 @@ fn the_tab_menu_matches_the_old_sections(cx: &mut TestAppContext) {
             "Bookmark Tab…",
             "-",
             "Customize",
+            "Sleep Other Tabs",
             "-",
             "Close Tab",
             "Close Tabs",
         ]
     );
+    match find(
+        &tab_or_selection(
+            &browser.state(),
+            &window_of(&browser, &browser.state()),
+            &tab,
+        ),
+        &["Sleep Other Tabs"],
+    ) {
+        Some(MenuEntry::Item(item)) => assert!(!item.enabled),
+        other => panic!("sleep others: {other:?}"),
+    }
     let state = browser.state();
     let entries = tab_or_selection(&state, &window_of(&browser, &state), &tab);
     assert_eq!(
@@ -87,6 +99,7 @@ fn a_top_app_offers_its_pinned_section_and_no_split(cx: &mut TestAppContext) {
     let list = tab_titles(&browser, &tab);
     assert!(list.contains(&"Unpin from Top Apps".to_owned()));
     assert!(!list.contains(&"Open in Split View".to_owned()));
+    assert!(!list.contains(&"Sleep Other Tabs".to_owned()));
     assert!(!list.contains(&"Close Tab".to_owned()));
     let state = browser.state();
     let entries = tab_or_selection(&state, &window_of(&browser, &state), &tab);
@@ -152,6 +165,9 @@ fn a_selection_gets_the_multi_tab_menu(cx: &mut TestAppContext) {
             "Pin 2 Tabs",
             "New Group with 2 Tabs",
             "Move to",
+            "-",
+            "Sleep Selected Tabs",
+            "Sleep Other Tabs",
             "-",
             "Close 2 Tabs",
             "Close Other Tabs",
@@ -295,6 +311,7 @@ fn the_sidebar_and_profile_menus_match_the_old_ones(cx: &mut TestAppContext) {
             "Reopen Closed Tab",
             "-",
             "New Group",
+            "New Live Folder",
             "Sort Tabs",
             "-",
             "Browser Layout",
@@ -309,11 +326,24 @@ fn the_sidebar_and_profile_menus_match_the_old_ones(cx: &mut TestAppContext) {
         ["Sidebar on Left", "Sidebar on Right", "Top Tab Bar"]
     );
     assert!(layout.contains(&"Minimalism Mode".to_owned()));
+    assert_eq!(
+        submenu_titles(&sidebar, &["New Live Folder"]),
+        ["Pull Requests", "Documents"]
+    );
     let profiles = titles(&profile_menu(&state, &window));
     assert_eq!(
         profiles[profiles.len() - 3..],
         ["-", "New Profile…", "Manage Profiles…"]
     );
+}
+
+#[gpui::test]
+fn the_incognito_sidebar_menu_has_no_live_folder(cx: &mut TestAppContext) {
+    let browser = Browser::open_kind(cx, ardia_state::windows::WindowKind::Incognito, |_| {});
+    let state = browser.state();
+    let window = window_of(&browser, &state);
+    let sidebar = sidebar_menu(&state, &window);
+    assert!(!titles(&sidebar).contains(&"New Live Folder".to_owned()));
 }
 
 #[gpui::test]
@@ -658,4 +688,97 @@ fn holding_option_in_the_profiles_menu_opens_a_profile_in_a_new_window(cx: &mut 
             .all(|entry| matches!(entry, MenuEntry::Item(item) if item.alternate.is_none())),
         "Little Ardia's profile menu has no new-window alternates, as before"
     );
+}
+
+#[gpui::test]
+fn sleep_other_and_selected_tabs_target_live_background_tabs(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let active = browser.active();
+    let other_a = browser.new_tab(cx, "https://example.org/a");
+    let other_b = browser.new_tab(cx, "https://example.net/b");
+    let pinned = browser.new_tab(cx, "https://example.com/pin");
+    browser.act(
+        cx,
+        Action::SetPin {
+            tab: pinned.clone(),
+            pin: Some(TabPin::Row),
+        },
+    );
+    browser.act(
+        cx,
+        Action::ActivateTab {
+            tab: active.clone(),
+        },
+    );
+    for (idx, tab) in [&active, &other_a, &other_b, &pinned].iter().enumerate() {
+        browser.act(
+            cx,
+            Action::UpdatePage {
+                tab: (*tab).clone(),
+                update: ardia_state::PageUpdate {
+                    engine_tab_id: Some(Some(format!("engine-{idx}"))),
+                    ..Default::default()
+                },
+            },
+        );
+    }
+
+    let sleep_targets = |entries: &[MenuEntry], title: &str| -> (bool, Vec<TabId>, bool) {
+        let Some(MenuEntry::Item(item)) = find(entries, &[title]) else {
+            panic!("{title} missing");
+        };
+        let targets = item
+            .msgs
+            .iter()
+            .find_map(|msg| match msg {
+                Msg::SleepFromMenu(tabs) => Some(tabs.clone()),
+                _ => None,
+            })
+            .unwrap_or_default();
+        let clears = item.msgs.iter().any(|msg| {
+            matches!(
+                msg,
+                Msg::Store(Action::SelectTabs { tabs, .. }) if tabs.is_empty()
+            )
+        });
+        (item.enabled, targets, clears)
+    };
+
+    let state = browser.state();
+    let window = window_of(&browser, &state);
+    let single = tab_or_selection(&state, &window, &active);
+    let (enabled, targets, _) = sleep_targets(&single, "Sleep Other Tabs");
+    assert!(enabled);
+    assert_eq!(targets, vec![other_a.clone(), other_b.clone()]);
+
+    let selected = vec![active.clone(), other_a.clone(), pinned.clone()];
+    let multi = multi_tab_menu(&state, &window, &selected);
+    let (sel_enabled, sel_targets, sel_clears) = sleep_targets(&multi, "Sleep Selected Tabs");
+    assert!(sel_enabled);
+    assert!(sel_clears);
+    assert_eq!(sel_targets, vec![other_a.clone(), pinned.clone()]);
+
+    let (other_enabled, other_targets, other_clears) = sleep_targets(&multi, "Sleep Other Tabs");
+    assert!(other_enabled);
+    assert!(other_clears);
+    assert_eq!(other_targets, vec![other_b.clone()]);
+
+    browser.act(
+        cx,
+        Action::SleepTabs {
+            tabs: vec![other_a, other_b, pinned],
+        },
+    );
+    let state = browser.state();
+    let window = window_of(&browser, &state);
+    assert!(
+        !sleep_targets(
+            &tab_or_selection(&state, &window, &active),
+            "Sleep Other Tabs"
+        )
+        .0
+    );
+    let multi = multi_tab_menu(&state, &window, &selected);
+    assert!(!sleep_targets(&multi, "Sleep Selected Tabs").0);
+    assert!(!sleep_targets(&multi, "Sleep Other Tabs").0);
 }

@@ -79,6 +79,7 @@ export type PageViewProps = ViewProps & {
   pullToRefresh?: boolean;
   surfaceColor?: ColorValue;
   onSwipedPastHistory?: (direction: PageSwipeDirection) => void;
+  onSystemBackStripYielded?: () => void;
   onPageState?: (state: PageState) => void;
   onPageTone?: (tone: PageTone) => void;
   onPageError?: (error: PageError) => void;
@@ -232,6 +233,7 @@ export type PageEngineEvent =
   | { name: "page.desktop"; pageId: string; line: string }
   | { name: "pages.privateSessionEnded" }
   | { name: "pages.dark"; dark: boolean }
+  | { name: "pages.videoAssistant"; action: "opened" | "gesture" | "control"; isPrivate: boolean }
   | { name: "pages.webVideo"; outcome: WebVideoOutcome; isPrivate: boolean }
   | PageMediaEvent
   | { name: "pages.mediaReturn"; pageId: string }
@@ -278,6 +280,7 @@ export type PageEventPayload =
   | { name: "savedStateNeeded"; pageId: string }
   | { name: "coverHidden"; reason: "drawn" | "cap"; found: boolean; cover?: string; document?: number }
   | { name: "swipedPastHistory"; direction: PageSwipeDirection }
+  | { name: "systemBackStripYielded" }
   | ({ name: "error" } & PageError);
 
 export type DownloadProgress = {

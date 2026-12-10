@@ -169,6 +169,9 @@ public final class AppModel {
       openTab(id: id)
     case .macTabs:
       send(isSyncEnabled() ? .present(.spaces) : .present(.settings(page: "sync")))
+    case .downloads:
+      send(.closeSearch)
+      send(.present(.library(.downloads)))
     case .inbox:
       let epoch = linkEpoch
       let received = now()

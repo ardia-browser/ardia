@@ -75,6 +75,8 @@ struct DeepLinkRoutingTests {
     ("ardia://incognito?key=secret", ReceivedLink(link: .incognito, origin: .signedDeepLink)),
     ("ardia://mac-tabs", ReceivedLink(link: .macTabs, origin: .unsignedDeepLink)),
     ("ardia://inbox", ReceivedLink(link: .inbox, origin: .unsignedDeepLink)),
+    ("ardia://downloads", ReceivedLink(link: .downloads, origin: .unsignedDeepLink)),
+    ("ardia://Downloads/?key=secret", ReceivedLink(link: .downloads, origin: .signedDeepLink)),
     ("ardia://tab/DEMO-2", ReceivedLink(link: .tab(id: "demo-2"), origin: .unsignedDeepLink)),
   ])
   func `every app host parses to the Expo route`(text: String, expected: ReceivedLink) throws {
@@ -158,6 +160,19 @@ struct DeepLinkRoutingTests {
     #expect(model.shell.surface == .start)
     #expect(model.toasts.current == nil)
     #expect(model.tabs.tabs.count == 2)
+  }
+
+  @Test(arguments: ["ardia://downloads/report.pdf", "ardia://downloads?url=https%3A%2F%2Fexample.com", "ardia://downloads?key=secret&open=1"])
+  func `a downloads link with anything extra is refused`(text: String) throws {
+    let intake = LinkIntake(core: PreviewCoreServices(), signer: SignedWith(key: "secret"))
+    #expect(throws: LinkRefusal.badParameter) { try intake.receive(url: #require(URL(string: text))).get() }
+  }
+
+  @Test func `a downloads link closes search and opens Downloads`() throws {
+    model.send(.openSearch(SearchSession(anchor: nil, query: "swift")))
+    try open("ardia://downloads")
+    #expect(model.shell.search == nil)
+    #expect(model.shell.sheet == .library(.downloads))
   }
 
   @Test func `mac tabs open Spaces when sync is on and sync settings when it is off`() throws {

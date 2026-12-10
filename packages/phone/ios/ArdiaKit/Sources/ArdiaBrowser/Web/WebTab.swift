@@ -82,6 +82,7 @@ public final class WebTab: DiscardablePage, Identifiable {
   public private(set) var pageZoom = 1.0
   public private(set) var isFindingInPage = false
   public private(set) var navigationGeneration = 0
+  public private(set) var startedNavigations = 0
   public private(set) var committedDocuments = 0
   public private(set) var isSyntheticDocument = false
   public private(set) var hasSyntheticHistory = false
@@ -475,6 +476,9 @@ public final class WebTab: DiscardablePage, Identifiable {
     saveState()
     dismissFindInPage()
     isFindingInPage = false
+    if webView.fullscreenState == .enteringFullscreen || webView.fullscreenState == .inFullscreen {
+      webView.closeAllMediaPresentations(completionHandler: nil)
+    }
     snapshotTask?.cancel()
     snapshotTask = nil
     desktopRefreshTask?.cancel()
@@ -521,6 +525,7 @@ public final class WebTab: DiscardablePage, Identifiable {
     configuration.upgradeKnownHostsToHTTPS = true
     configuration.preferences.isFraudulentWebsiteWarningEnabled = true
     configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
+    configuration.preferences.isElementFullscreenEnabled = true
     configuration.dataDetectorTypes = [.phoneNumber, .address, .calendarEvent, .trackingNumber, .flightNumber]
     return configuration
   }
@@ -679,6 +684,7 @@ public final class WebTab: DiscardablePage, Identifiable {
     cancelDownloadRequest()
     passwordDocumentFailed = false
     navigationGeneration += 1
+    startedNavigations += 1
     failure = nil
     failedAddress = nil
     refusedCertificate = nil

@@ -99,7 +99,14 @@ export const storeFind = (id: string, result: FindResult | null) => usePages.set
 
 export const storeRequest = (id: string, request: PageRequest | null) => usePages.setState((s) => ({ requests: { ...s.requests, [id]: request } }));
 
-export const storeFullscreen = (id: string, on: boolean) => usePages.setState((s) => ({ fullscreen: { ...s.fullscreen, [id]: on } }));
+export const storeFullscreen = (id: string, on: boolean) =>
+  usePages.setState((s) => {
+    if (on) return s.fullscreen[id] ? s : { fullscreen: { ...s.fullscreen, [id]: true } };
+    if (!(id in s.fullscreen)) return s;
+    const fullscreen = { ...s.fullscreen };
+    delete fullscreen[id];
+    return { fullscreen };
+  });
 
 export const pageRequest = (id: string | null) => (id ? usePages.getState().requests[id] ?? null : null);
 

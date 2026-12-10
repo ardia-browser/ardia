@@ -38,6 +38,8 @@ public final class PageViewModule: Module {
 
     Constant("obscuresInsets") { true }
 
+    Constant("softScrollEdges") { if #available(iOS 26.0, *) { return true }; return false }
+
     Constant("reportsDrawn") { true }
 
     Constant("reportsHosted") { true }

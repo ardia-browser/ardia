@@ -417,6 +417,10 @@ export const PHONE_WHATS_SENT: { title: string; items: SentItem[] }[] = [
         fields: ["pages_retried"],
       },
       {
+        text: "In the same daily counts: how often you reordered a tab in the tab grid and how often you swiped a tile away to close it. Counts only, never which tab, page or order, and never while browsing privately",
+        fields: ["grid_tabs_reordered", "grid_tabs_swiped_closed"],
+      },
+      {
         text: "In the same daily counts, on iPhone: how often you chose Visit Website after a certificate warning, and how often you confirmed or dismissed a download prompt. Counts only, never which site, file or name, and never while browsing privately",
         fields: ["certificate_warnings_bypassed", "download_prompts_accepted", "download_prompts_dismissed"],
         os: "ios",

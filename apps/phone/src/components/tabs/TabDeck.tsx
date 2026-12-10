@@ -1010,6 +1010,7 @@ export const TabDeck = memo(function TabDeck() {
   const grown = useRef<{ id: string; opened: boolean; steady: boolean } | null>(null);
   const endGrown = () => {
     grown.current = null;
+    setGrowingTile(null);
     scaleProgress.value = 0;
     positionProgress.value = 0;
     endDeckPull();
@@ -1157,7 +1158,7 @@ export const TabDeck = memo(function TabDeck() {
   };
 
   const close = (index: number, startLift: number, velocity = 0, liveLift = false) => {
-    if (deckPhase.value === DECK_PHASE.closing) return;
+    if (deckPhase.value === DECK_PHASE.closing || openingId.current !== null) return;
     const id = order[index];
     const tab = id ? tabs.get(id) : undefined;
     if (!id || !tab || leavingIds.current.has(id)) return;
@@ -1531,12 +1532,14 @@ export const TabDeck = memo(function TabDeck() {
       },
     });
 
-  const closeNow = (at: number) => {
-    if (deckPhase.value === DECK_PHASE.closing) return;
+  const closeNow = (at: number, swiped = false): boolean => {
+    if (deckPhase.value === DECK_PHASE.closing || openingId.current !== null) return false;
     const closing = order[at];
-    if (!closing) return;
+    if (!closing) return false;
+    if (swiped && !side && !incognito && tabs.get(closing)?.isPrivate === false) countUsage("grid_tabs_swiped_closed");
     runOnUI(releaseLiveDeckPreview)(deckTurn.live.value);
     remove(closing);
+    return true;
   };
   const latestActions = useRef({ open, close, closeNow, order, showCardMenu });
   useLayoutEffect(() => {
@@ -1571,9 +1574,9 @@ export const TabDeck = memo(function TabDeck() {
         const at = latestActions.current.order.indexOf(id);
         if (at >= 0) latestActions.current.open(at);
       },
-      closeTab: (id: string) => {
+      closeTab: (id: string, swiped = false): boolean => {
         const at = latestActions.current.order.indexOf(id);
-        if (at >= 0) latestActions.current.closeNow(at);
+        return at >= 0 ? latestActions.current.closeNow(at, swiped) : false;
       },
     }),
     [],
@@ -1584,10 +1587,18 @@ export const TabDeck = memo(function TabDeck() {
   if (privateLook && privateBackdrop === null) setPrivateBackdrop(shown ? "fade" : "instant");
   if (!privateLook && privateBackdrop !== null && !shown) setPrivateBackdrop(null);
   const glassPrivately = deckGlassPrivately(incognito, side, privateBackdrop);
-  const gridTabs = gridAvailable && (grid || gridLayer) ? gridOrder(order.flatMap((id) => {
-    const tab = tabs.get(id);
-    return tab && !hidden.current.has(id) ? [tab] : [];
-  })) : [];
+  const gridTabs = useMemo(
+    () =>
+      gridAvailable && (grid || gridLayer)
+        ? gridOrder(
+            order.flatMap((id) => {
+              const tab = tabs.get(id);
+              return tab && !hidden.current.has(id) ? [tab] : [];
+            }),
+          )
+        : [],
+    [gridAvailable, grid, gridLayer, order, tabs],
+  );
   const plusItems: MenuItem[] = incognito
     ? [
         { label: actionWords.newTab, icon: iconRoles.newTab, onPress: newRegularTab },

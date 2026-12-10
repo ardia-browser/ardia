@@ -10,7 +10,7 @@ export const tabGridCloseSlot = tabGridCloseSlotFor(controlSize.hitTarget);
 const crossfade: MotionCurve = { type: "spring", response: 0.18, dampingFraction: 1 };
 const crossfadeReduced: MotionCurve = { type: "timing", durationMs: 150, curve: [0, 0, 0.58, 1] };
 
-export const tabGridMotion = { reflow: spring(0.22, 1), crossfade, crossfadeReduced } as const;
+export const tabGridMotion = { reflow: { ...spring(0.22, 1), overshootClamping: true }, crossfade, crossfadeReduced } as const;
 
 export type TabGridInsets = { top: number; bottom: number; side: number };
 

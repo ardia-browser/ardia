@@ -18,6 +18,7 @@ struct TabDragRecord: Record {
   @Field var id: String = ""
   @Field var url: String = ""
   @Field var title: String = ""
+  @Field var localOnly: Bool = false
 }
 
 final class TabDragToken: NSObject {
@@ -169,7 +170,7 @@ final class ContextMenuView: ExpoView, UIContextMenuInteractionDelegate, UIDragI
   }
 
   private func applyDrag() {
-    let wanted = dragItem.map { !$0.id.isEmpty && Self.draggableURL($0.url) != nil } ?? false
+    let wanted = dragItem.map { !$0.id.isEmpty && ($0.localOnly || Self.draggableURL($0.url) != nil) } ?? false
     if wanted, dragInteraction == nil {
       let made = UIDragInteraction(delegate: self)
       made.isEnabled = true
@@ -186,11 +187,22 @@ final class ContextMenuView: ExpoView, UIContextMenuInteractionDelegate, UIDragI
     return url
   }
 
+  private func dragTokenId(in session: any UIDragSession) -> String? {
+    (session.items.first?.localObject as? TabDragToken)?.id ?? dragItem?.id
+  }
+
   func dragInteraction(_ interaction: UIDragInteraction, itemsForBeginning session: any UIDragSession) -> [UIDragItem] {
-    guard let dragItem, let url = Self.draggableURL(dragItem.url) else { return [] }
-    let provider = NSItemProvider(object: url as NSURL)
-    let title = dragItem.title.trimmingCharacters(in: .whitespacesAndNewlines)
-    if !title.isEmpty { provider.suggestedName = String(title.prefix(200)) }
+    guard let dragItem, !dragItem.id.isEmpty else { return [] }
+    let provider: NSItemProvider
+    if !dragItem.localOnly, let url = Self.draggableURL(dragItem.url) {
+      provider = NSItemProvider(object: url as NSURL)
+      let title = dragItem.title.trimmingCharacters(in: .whitespacesAndNewlines)
+      if !title.isEmpty { provider.suggestedName = String(title.prefix(200)) }
+    } else if dragItem.localOnly {
+      provider = NSItemProvider()
+    } else {
+      return []
+    }
     let item = UIDragItem(itemProvider: provider)
     item.localObject = TabDragToken(id: dragItem.id)
     return [item]
@@ -205,17 +217,18 @@ final class ContextMenuView: ExpoView, UIContextMenuInteractionDelegate, UIDragI
   }
 
   func dragInteraction(_ interaction: UIDragInteraction, sessionWillBegin session: any UIDragSession) {
-    guard let id = dragItem?.id else { return }
+    guard let id = dragTokenId(in: session) else { return }
     onDragStart(["id": id])
   }
 
   func dragInteraction(_ interaction: UIDragInteraction, session: any UIDragSession, didEndWith operation: UIDropOperation) {
-    guard let id = dragItem?.id else { return }
+    guard let id = dragTokenId(in: session) else { return }
     onDragEnd(["id": id, "moved": operation == .move])
   }
 
   func dragInteraction(_ interaction: UIDragInteraction, sessionIsRestrictedToDraggingApplication session: any UIDragSession) -> Bool {
-    false
+    guard let dragItem else { return true }
+    return dragItem.localOnly || Self.draggableURL(dragItem.url) == nil
   }
 
   private func targetedDragPreview() -> UITargetedDragPreview? {

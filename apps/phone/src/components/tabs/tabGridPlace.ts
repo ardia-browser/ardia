@@ -44,10 +44,12 @@ export function tabGridFaceCenter(index: number, m: TabGridMetrics): TabGridSpot
 export function tabGridRowsShown(offset: number, viewport: number, count: number, m: TabGridMetrics): TabGridRows {
   const rows = Math.ceil(count / Math.max(m.columns, 1));
   if (rows === 0) return { first: 0, last: -1 };
+  const maxOffset = Math.max(tabGridContentHeight(count, m) - viewport, 0);
+  const clamped = Math.min(Math.max(offset, 0), maxOffset);
   const stride = tabGridRowStride(m);
   const around = viewport * TAB_GRID_WINDOW.screensAround;
-  const first = Math.floor((offset - around - m.topPadding) / stride);
-  const last = Math.floor((offset + viewport + around - m.topPadding) / stride);
+  const first = Math.floor((clamped - around - m.topPadding) / stride);
+  const last = Math.floor((clamped + viewport + around - m.topPadding) / stride);
   return { first: Math.min(Math.max(first, 0), rows - 1), last: Math.min(Math.max(last, 0), rows - 1) };
 }
 
@@ -79,4 +81,21 @@ export function movedOrder<T>(items: readonly T[], from: number, to: number): T[
   const rest = items.filter((_, index) => index !== from);
   const at = Math.min(Math.max(to, 0), rest.length);
   return [...rest.slice(0, at), items[from]!, ...rest.slice(at)];
+}
+
+export function tabGridDropBefore(ids: readonly string[], id: string, to: number): string | null {
+  const rest = ids.filter((other) => other !== id);
+  const at = Math.min(Math.max(to, 0), rest.length);
+  return rest[at] ?? null;
+}
+
+export function tabGridDragEdgeSpeed(y: number, offset: number, viewport: number, edge: number, step: number): number {
+  const inView = y - offset;
+  if (inView < edge) return -step;
+  if (inView > viewport - edge) return step;
+  return 0;
+}
+
+export function tabGridFrameVisible(frame: { centerY: number; height: number }, screenHeight: number): boolean {
+  return frame.centerY + frame.height / 2 > 0 && frame.centerY - frame.height / 2 < screenHeight;
 }

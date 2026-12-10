@@ -102,6 +102,15 @@ test("What’s Sent discloses touch-finished deck opens without tab, page or tou
   assert.match(item.text, /Private browsing is excluded/);
 });
 
+test("What’s Sent discloses tab grid reorder and swipe-close counts without tab or order details", () => {
+  const item = PHONE_WHATS_SENT.flatMap((section) => section.items).find((entry) => entry.fields.includes("grid_tabs_reordered"))!;
+  assert.deepEqual(item.fields, ["grid_tabs_reordered", "grid_tabs_swiped_closed"]);
+  assert.match(item.text, /reordered a tab in the tab grid/);
+  assert.match(item.text, /swiped a tile away to close it/);
+  assert.match(item.text, /never which tab, page or order/);
+  assert.match(item.text, /never while browsing privately/);
+});
+
 test("What’s Sent discloses page retries, certificate bypasses and download prompt counts without site or file details", () => {
   const items = PHONE_WHATS_SENT.flatMap((section) => section.items);
   const retries = items.find((entry) => entry.fields.includes("pages_retried"))!;

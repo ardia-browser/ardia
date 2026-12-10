@@ -19,7 +19,7 @@ import { nativeMenus } from "../ui/MenuTrigger";
 import { spring } from "../ui/motion";
 import { deckHeaderBottom } from "./DeckHeader";
 import { centredGridOffset, tabGridCloseCenter, tabGridCloseSlot, tabGridColumns, tabGridCorner, tabGridInsets, tabGridLayout, tabGridMotion, tabGridStartOffset } from "./tabGridLayout";
-import { movedOrder, TAB_GRID_SWIPE, tabGridContentHeight, tabGridFaceCenter, tabGridIndexAt, tabGridRowsShown, tabGridSpot, tabGridSwipeCloses, tabGridSwipeFade, type TabGridMetrics, type TabGridRows } from "./tabGridPlace";
+import { movedOrder, TAB_GRID_SWIPE, tabGridContentHeight, tabGridDragEdgeSpeed, tabGridDropBefore, tabGridFaceCenter, tabGridFrameVisible, tabGridIndexAt, tabGridRowsShown, tabGridSpot, tabGridSwipeCloses, tabGridSwipeFade, type TabGridMetrics, type TabGridRows } from "./tabGridPlace";
 import { deckPull, PULL_STAGE, releaseLiveDeckPreview } from "../../state/browse/deckPull";
 import { deckTurn } from "../../state/browse/deckTurn";
 
@@ -37,7 +37,7 @@ type Props = {
   places?: MutableRefObject<GridPlaces | null>;
   onFocusFrame?: (id: string, frame: GridFrame) => void;
   onOpen: (id: string) => void;
-  onClose: (id: string) => void;
+  onClose: (id: string, swiped?: boolean) => boolean | void;
   onMove?: (id: string, before: string | null) => void;
 };
 
@@ -50,17 +50,19 @@ const NO_LEAVING: Leaving[] = [];
 export function TabGrid({ tabs, selectedId, geometry: g, reduceMotion, shown = true, covering, places, onFocusFrame, onOpen, onClose, onMove }: Props) {
   const insets = tabGridInsets(g.safeTop, deckHeaderBottom(), g.height, g.barCenterY, controlSize.bar, g.safeSide);
   const columns = tabGridColumns(g.width - insets.side * 2, tabGridLayout.edge);
-  const corner = tabGridCorner(g.screenCorner, tabGridLayout.edge);
   const aspect = g.width / Math.max(g.height, 1);
+  const faceHeight = columns.width / Math.max(aspect, 0.01);
+  const corner = tabGridCorner(g.screenCorner, tabGridLayout.edge, columns.width, faceHeight);
   const viewportTop = insets.top - tabGridLayout.topFade;
   const metrics = useMemo<TabGridMetrics>(
-    () => ({ columns: columns.count, columnWidth: columns.width, columnSpacing: tabGridLayout.edge, side: insets.side, topPadding: tabGridCloseSlot.topPadding, bottomInset: insets.bottom, headerHeight: tabGridCloseSlot.side, headerGap: tabGridCloseSlot.cellSpacing, faceHeight: columns.width / Math.max(aspect, 0.01), rowSpacing: tabGridCloseSlot.rowSpacing }),
-    [columns.count, columns.width, insets.side, insets.bottom, aspect],
+    () => ({ columns: columns.count, columnWidth: columns.width, columnSpacing: tabGridLayout.edge, side: insets.side, topPadding: tabGridCloseSlot.topPadding, bottomInset: insets.bottom, headerHeight: tabGridCloseSlot.side, headerGap: tabGridCloseSlot.cellSpacing, faceHeight, rowSpacing: tabGridCloseSlot.rowSpacing }),
+    [columns.count, columns.width, insets.side, insets.bottom, faceHeight],
   );
   const [drag, setDrag] = useState<Drag | null>(null);
   const [leaving, setLeaving] = useState<Leaving[]>(NO_LEAVING);
   const dragFrom = drag ? tabs.findIndex((tab) => tab.id === drag.id) : -1;
-  const shownTabs = useMemo(() => (drag && dragFrom >= 0 ? movedOrder(tabs, dragFrom, drag.to) : tabs), [tabs, drag, dragFrom]);
+  const dragTo = drag && dragFrom >= 0 ? Math.min(Math.max(drag.to, 0), Math.max(tabs.length - 1, 0)) : -1;
+  const shownTabs = useMemo(() => (drag && dragFrom >= 0 ? movedOrder(tabs, dragFrom, dragTo) : tabs), [tabs, drag, dragFrom, dragTo]);
   const wanted = selectedId && tabs.some((tab) => tab.id === selectedId) ? selectedId : (tabs[tabs.length - 1]?.id ?? null);
   const [focusId, setFocusId] = useState(wanted);
   if (!shown && focusId !== wanted) setFocusId(wanted);
@@ -108,14 +110,16 @@ export function TabGrid({ tabs, selectedId, geometry: g, reduceMotion, shown = t
     },
     [metrics, viewportTop, corner],
   );
-  const latest = useRef({ shownTabs, frameAt });
-  latest.current = { shownTabs, frameAt };
+  const latest = useRef({ tabs, shownTabs, frameAt, metrics, viewport, content, screenHeight: g.height, shown });
+  latest.current = { tabs, shownTabs, frameAt, metrics, viewport, content, screenHeight: g.height, shown };
   useLayoutEffect(() => {
     if (!places) return;
     places.current = {
       frameOf: (id) => {
         const index = latest.current.shownTabs.findIndex((tab) => tab.id === id);
-        return index < 0 ? null : latest.current.frameAt(index, offset.value);
+        if (index < 0) return null;
+        const frame = latest.current.frameAt(index, offset.value);
+        return tabGridFrameVisible(frame, latest.current.screenHeight) ? frame : null;
       },
     };
     return () => {
@@ -141,11 +145,12 @@ export function TabGrid({ tabs, selectedId, geometry: g, reduceMotion, shown = t
     onFocusFrame?.(focusId, frameAt(index, at));
   }, [shown, focusId, tabs, metrics, viewport, content]);
 
-  const leave = useCallback((tab: BrowserTab, swiped: boolean) => {
+  const leave = useCallback((tab: BrowserTab, swiped: boolean): boolean => {
     const index = latest.current.shownTabs.findIndex((other) => other.id === tab.id);
-    if (index < 0) return;
+    if (index < 0) return false;
+    if (onClose(tab.id, swiped) === false) return false;
     setLeaving((now) => (now.some((card) => card.tab.id === tab.id) ? now : [...now, { tab, index, swiped }]));
-    onClose(tab.id);
+    return true;
   }, [onClose]);
   const gone = useCallback((id: string) => setLeaving((now) => now.filter((card) => card.tab.id !== id)), []);
   useEffect(() => {
@@ -157,31 +162,67 @@ export function TabGrid({ tabs, selectedId, geometry: g, reduceMotion, shown = t
   const draggable = Platform.OS === "ios" && !!onMove && tabDragAvailable() && nativeMenus();
   const dragState = useRef<Drag | null>(null);
   dragState.current = drag;
-  const dropAt = (point: TabDropPoint) => {
-    const from = latest.current.shownTabs.length;
-    return tabGridIndexAt(point.x, point.y, from, metrics);
-  };
   const autoScroll = useRef<ReturnType<typeof setInterval> | null>(null);
-  const stopAutoScroll = () => {
+  const autoScrollState = useRef<{ x: number; inView: number; speed: number } | null>(null);
+  const stopAutoScroll = useCallback(() => {
     if (autoScroll.current !== null) clearInterval(autoScroll.current);
     autoScroll.current = null;
-  };
-  useEffect(() => stopAutoScroll, []);
-  const edgeScroll = (y: number) => {
-    const inView = y - offset.value;
-    const speed = inView < DRAG_EDGE ? -DRAG_EDGE_STEP : inView > viewport - DRAG_EDGE ? DRAG_EDGE_STEP : 0;
+    autoScrollState.current = null;
+  }, []);
+  useEffect(() => stopAutoScroll, [stopAutoScroll]);
+  useEffect(() => {
+    if (shown) return;
+    stopAutoScroll();
+    if (dragState.current !== null) {
+      dragState.current = null;
+      setDrag(null);
+    }
+    setLeaving((now) => (now.length ? NO_LEAVING : now));
+  }, [shown, stopAutoScroll]);
+  useEffect(() => {
+    if (!drag) return;
+    if (!draggable || dragFrom < 0) {
+      stopAutoScroll();
+      dragState.current = null;
+      setDrag(null);
+      return;
+    }
+    if (dragTo !== drag.to) {
+      const clamped = { id: drag.id, to: dragTo };
+      dragState.current = clamped;
+      setDrag(clamped);
+    }
+  }, [drag, draggable, dragFrom, dragTo, stopAutoScroll]);
+  const edgeScroll = (x: number, y: number) => {
+    const speed = tabGridDragEdgeSpeed(y, offset.value, latest.current.viewport, DRAG_EDGE, DRAG_EDGE_STEP);
     if (speed === 0) {
       stopAutoScroll();
       return;
     }
+    autoScrollState.current = { x, inView: y - offset.value, speed };
     if (autoScroll.current !== null) return;
     autoScroll.current = setInterval(() => {
-      const to = Math.min(Math.max(offset.value + speed, 0), Math.max(content - viewport, 0));
-      if (to === offset.value) return;
+      const state = autoScrollState.current;
+      const now = dragState.current;
+      if (!state || !now || state.speed === 0) {
+        stopAutoScroll();
+        return;
+      }
+      const maxOffset = Math.max(latest.current.content - latest.current.viewport, 0);
+      const nextOffset = Math.min(Math.max(offset.value + state.speed, 0), maxOffset);
+      if (Math.abs(nextOffset - offset.value) < 0.5) return;
       runOnUI((next: number) => {
         "worklet";
+        offset.value = next;
         scrollTo(scroll, 0, next, false);
-      })(to);
+      })(nextOffset);
+      const to = tabGridIndexAt(state.x, nextOffset + state.inView, latest.current.tabs.length, latest.current.metrics);
+      if (to >= 0 && to !== now.to) {
+        const updated = { id: now.id, to };
+        dragState.current = updated;
+        haptics.tick();
+        setDrag(updated);
+      }
     }, DRAG_EDGE_MS);
   };
   const dragHandlers = useMemo<CardDrag | undefined>(
@@ -189,41 +230,76 @@ export function TabGrid({ tabs, selectedId, geometry: g, reduceMotion, shown = t
       draggable
         ? {
             onStart: (id) => {
-              const at = latest.current.shownTabs.findIndex((tab) => tab.id === id);
-              if (at >= 0) setDrag({ id, to: at });
+              if (!latest.current.shown) return;
+              const at = latest.current.tabs.findIndex((tab) => tab.id === id);
+              if (at < 0) return;
+              const started = { id, to: at };
+              dragState.current = started;
+              setDrag(started);
             },
-            onEnd: () => {
+            onEnd: (id) => {
+              if (dragState.current?.id !== id) return;
               stopAutoScroll();
+              dragState.current = null;
               setDrag(null);
             },
           }
         : undefined,
-    [draggable],
+    [draggable, stopAutoScroll],
   );
   const dragMoved = (point: TabDropPoint) => {
     const now = dragState.current;
     if (!now || now.id !== point.id) return;
-    edgeScroll(point.y);
-    const to = dropAt(point);
+    edgeScroll(point.x, point.y);
+    const to = tabGridIndexAt(point.x, point.y, latest.current.tabs.length, latest.current.metrics);
     if (to < 0 || to === now.to) return;
+    const updated = { id: now.id, to };
+    dragState.current = updated;
     haptics.tick();
-    setDrag({ id: now.id, to });
+    setDrag(updated);
   };
   const dropped = (point: TabDropPoint) => {
     stopAutoScroll();
     const now = dragState.current;
     if (!now || now.id !== point.id) return;
-    const ids = latest.current.shownTabs.map((tab) => tab.id);
-    const rest = ids.filter((id) => id !== now.id);
-    const at = ids.indexOf(now.id);
+    const current = latest.current.tabs;
+    if (!current.some((tab) => tab.id === now.id)) {
+      dragState.current = null;
+      setDrag(null);
+      return;
+    }
+    const rawTo = tabGridIndexAt(point.x, point.y, current.length, latest.current.metrics);
+    const to = rawTo >= 0 ? rawTo : Math.min(Math.max(now.to, 0), Math.max(current.length - 1, 0));
+    const before = tabGridDropBefore(current.map((tab) => tab.id), now.id, to);
+    if (to !== now.to) {
+      const updated = { id: now.id, to };
+      dragState.current = updated;
+      setDrag(updated);
+    }
     haptics.tap();
-    onMove?.(now.id, rest[at] ?? null);
+    onMove?.(now.id, before);
   };
-  const landing = drag ? landingFor(drag.to, metrics) : null;
+  const moveStep = useCallback(
+    (id: string, delta: -1 | 1) => {
+      if (!onMove) return;
+      const current = latest.current.tabs;
+      const at = current.findIndex((tab) => tab.id === id);
+      if (at < 0) return;
+      const target = at + delta;
+      if (target < 0 || target >= current.length) return;
+      const before = tabGridDropBefore(current.map((tab) => tab.id), id, target);
+      haptics.tick();
+      onMove(id, before);
+    },
+    [onMove],
+  );
+  const landing = drag && dragTo >= 0 ? landingFor(dragTo, metrics) : null;
+  const dragging = drag !== null;
 
   const mounted: { tab: BrowserTab; index: number; leaving: Leaving | null }[] = [];
-  const firstIndex = rows.first * metrics.columns;
-  const lastIndex = (rows.last + 1) * metrics.columns - 1;
+  const shownRows = shownTabs.length > 0 && (rows.last < 0 || rows.first * metrics.columns >= shownTabs.length) ? tabGridRowsShown(offset.value, viewport, shownTabs.length, metrics) : rows;
+  const firstIndex = shownRows.first * metrics.columns;
+  const lastIndex = (shownRows.last + 1) * metrics.columns - 1;
   shownTabs.forEach((tab, index) => {
     if ((index >= firstIndex && index <= lastIndex) || tab.id === drag?.id) mounted.push({ tab, index, leaving: null });
   });
@@ -240,12 +316,16 @@ export function TabGrid({ tabs, selectedId, geometry: g, reduceMotion, shown = t
       aspect={aspect}
       reduceMotion={reduceMotion}
       lifted={tab.id === drag?.id}
+      dragging={dragging}
+      canMoveEarlier={!!onMove && index > 0}
+      canMoveLater={!!onMove && index < shownTabs.length - 1}
       leaving={going}
       covering={covering}
       drag={dragHandlers}
       onOpen={onOpen}
       onLeave={leave}
       onGone={gone}
+      onMoveStep={onMove ? moveStep : undefined}
     />
   ));
   return (
@@ -292,15 +372,19 @@ type TileProps = {
   aspect: number;
   reduceMotion: boolean;
   lifted: boolean;
+  dragging: boolean;
+  canMoveEarlier: boolean;
+  canMoveLater: boolean;
   leaving: Leaving | null;
   covering?: Reads<string>;
   drag?: CardDrag;
   onOpen: (id: string) => void;
-  onLeave: (tab: BrowserTab, swiped: boolean) => void;
+  onLeave: (tab: BrowserTab, swiped: boolean) => boolean;
   onGone: (id: string) => void;
+  onMoveStep?: (id: string, delta: -1 | 1) => void;
 };
 
-const TabGridTile = memo(function TabGridTile({ tab, selected, index, metrics, corner, aspect, reduceMotion, lifted, leaving, covering, drag, onOpen, onLeave, onGone }: TileProps) {
+const TabGridTile = memo(function TabGridTile({ tab, selected, index, metrics, corner, aspect, reduceMotion, lifted, dragging, canMoveEarlier, canMoveLater, leaving, covering, drag, onOpen, onLeave, onGone, onMoveStep }: TileProps) {
   const theme = useTheme();
   const tone = shownTone(useHeldPageTone(tab.id), tab.themeColorHex);
   const picture = useHeldDeckPicture(tab, selected);
@@ -328,22 +412,44 @@ const TabGridTile = memo(function TabGridTile({ tab, selected, index, metrics, c
   const leavingNow = leaving !== null;
   const fadesOut = leavingNow && !leaving.swiped;
   useEffect(() => {
+    if (!leavingNow) {
+      cancelAnimation(swipe);
+      cancelAnimation(fade);
+      swipe.value = 0;
+      fade.value = 1;
+      return;
+    }
     if (!leaving || leaving.swiped) return;
-    fade.value = withTiming(0, { duration: tabsMotion.fade }, (finished) => {
-      if (finished) runOnJS(onGone)(id);
+    fade.value = withTiming(0, { duration: tabsMotion.fade }, () => {
+      runOnJS(onGone)(id);
     });
-  }, [leavingNow]);
-  const leaveNow = () => onLeave(tab, false);
+  }, [leavingNow, leaving?.swiped]);
+  const leaveNow = () => {
+    if (leavingNow || lifted || dragging) return;
+    onLeave(tab, false);
+  };
+  const closeFromX = () => {
+    if (leavingNow || lifted || dragging) return;
+    if (onLeave(tab, false) === false) return;
+    haptics.barPress();
+  };
   const swiped = () => {
+    if (leavingNow || lifted || dragging) return;
+    if (onLeave(tab, true) === false) {
+      cancelAnimation(swipe);
+      cancelAnimation(fade);
+      swipe.value = 0;
+      fade.value = 1;
+      return;
+    }
     haptics.tap();
-    onLeave(tab, true);
   };
   const flown = () => onGone(id);
   const pan = useMemo(
     () =>
       Gesture.Pan()
         .withTestId("tabGridSwipe")
-        .enabled(!leavingNow)
+        .enabled(!leavingNow && !lifted && !dragging)
         .activeOffsetX([-TAB_GRID_SWIPE.activation, TAB_GRID_SWIPE.activation])
         .failOffsetY([-TAB_GRID_SWIPE.verticalFail, TAB_GRID_SWIPE.verticalFail])
         .onStart(() => {
@@ -354,38 +460,52 @@ const TabGridTile = memo(function TabGridTile({ tab, selected, index, metrics, c
           swipe.value = event.translationX;
         })
         .onEnd((event, success) => {
-          if (success && tabGridSwipeCloses(swipe.value, event.velocityX, width)) {
-            const away = Math.sign(swipe.value) * (width * 2 + Math.abs(swipe.value));
+          if (!success) return;
+          if (tabGridSwipeCloses(swipe.value, event.velocityX, width)) {
             runOnJS(swiped)();
-            swipe.value = reduceMotion
-              ? withTiming(away, { duration: tabsMotion.fade }, (finished) => {
-                  if (finished) runOnJS(flown)();
-                })
-              : withSpring(away, { ...TILE_FLY, velocity: event.velocityX, overshootClamping: true }, (finished) => {
-                  if (finished) runOnJS(flown)();
-                });
+            if (reduceMotion) {
+              fade.value = withTiming(0, { duration: tabsMotion.fade }, () => {
+                runOnJS(flown)();
+              });
+            } else {
+              const away = Math.sign(swipe.value) * (width * 2 + Math.abs(swipe.value));
+              swipe.value = withSpring(away, { ...TILE_FLY, velocity: event.velocityX, overshootClamping: true }, () => {
+                runOnJS(flown)();
+              });
+            }
             return;
           }
-          swipe.value = withSpring(0, { ...TILE_RETURN, velocity: event.velocityX });
+          swipe.value = reduceMotion
+            ? withTiming(0, { duration: tabsMotion.fade })
+            : withSpring(0, { ...TILE_RETURN, velocity: event.velocityX, overshootClamping: true });
         })
         .onFinalize((_event, success) => {
-          if (!success && swipe.value !== 0) swipe.value = withSpring(0, TILE_RETURN);
+          if (!success && swipe.value !== 0) {
+            swipe.value = reduceMotion
+              ? withTiming(0, { duration: tabsMotion.fade })
+              : withSpring(0, { ...TILE_RETURN, overshootClamping: true });
+          }
         }),
-    [leavingNow, width, reduceMotion],
+    [leavingNow, lifted, dragging, width, reduceMotion],
   );
   const tileStyle = useAnimatedStyle(() => ({
     opacity: lifted ? 0 : fade.value * tabGridSwipeFade(swipe.value, width),
-    transform: [{ translateX: x.value + swipe.value }, { translateY: y.value }, { scale: fadesOut ? 0.94 + 0.06 * fade.value : 1 }],
-  }), [width, fadesOut, lifted]);
+    transform: [{ translateX: x.value + swipe.value }, { translateY: y.value }, { scale: fadesOut && !reduceMotion ? 0.94 + 0.06 * fade.value : 1 }],
+  }), [width, fadesOut, lifted, reduceMotion]);
   const coverStyle = useAnimatedStyle(() => {
-    const growing = deckPull.stage.value === PULL_STAGE.growing && deckPull.id.value === id;
+    const growing = deckPull.stage.value === PULL_STAGE.growing && deckPull.id.value === id && !deckPull.steady.value;
     return { opacity: growing || (covering && covering.value === id) ? 0 : 1 };
   }, [covering, id]);
   const card = useRef<ViewInstance>(null);
   const cardPress = usePressStyle("icon");
   const fill = tone.top ?? theme.canvas;
   const deckDark = useBackdropDark("deck", false);
-  const open = () => onOpen(id);
+  const open = () => {
+    if (leavingNow || lifted || dragging) return;
+    onOpen(id);
+  };
+  const moveEarlier = onMoveStep && canMoveEarlier ? () => onMoveStep(id, -1) : undefined;
+  const moveLater = onMoveStep && canMoveLater ? () => onMoveStep(id, 1) : undefined;
   const closeAt = tabGridCloseCenter(corner, tabGridLayout.closePlate) - tabGridCloseSlot.side / 2;
   return (
     <GestureDetector gesture={pan}>
@@ -409,7 +529,7 @@ const TabGridTile = memo(function TabGridTile({ tab, selected, index, metrics, c
             <Pressable
               ref={card}
               testID="tabGridCard"
-              {...tabCardAccess({ tab, title, host, selected, open, close: leaveNow, menu: onLongPress && !nativeMenus() ? () => (openFor ? openFor(card.current) : onLongPress()) : undefined })}
+              {...tabCardAccess({ tab, title, host, selected, open, close: leaveNow, moveEarlier, moveLater, menu: onLongPress && !nativeMenus() ? () => (openFor ? openFor(card.current) : onLongPress()) : undefined })}
               onPress={open}
               onLongPress={onLongPress}
               style={cardPress}
@@ -426,7 +546,7 @@ const TabGridTile = memo(function TabGridTile({ tab, selected, index, metrics, c
             </Pressable>
           )}
         </CardMenu>
-        <Tappable testID="tabGridClose" kind="icon" label={CLOSE_TAB} onPress={leaveNow} style={[styles.closeSlot, { top: closeAt, right: closeAt }]}>
+        <Tappable testID="tabGridClose" kind="icon" label={CLOSE_TAB} onPress={closeFromX} style={[styles.closeSlot, { top: closeAt, right: closeAt }]}>
           <ChromeSurface testID="tabGridClosePlate" shape="circle" cornerRadius={CLOSE_CORNER} dark={deckDark} style={styles.closePlate}>
             <PlateSymbol name="xmark" size={tabGridLayout.closeGlyph} role="secondaryLabel" />
           </ChromeSurface>

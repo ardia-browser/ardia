@@ -19,7 +19,7 @@ export type MenuAppearance = LookColors & { dark?: boolean };
 
 export type ContextMenuHandle = { show(pressX?: number, pressY?: number): Promise<void> };
 
-export type TabDragItem = { id: string; url: string; title: string };
+export type TabDragItem = { id: string; url: string; title: string; localOnly?: boolean };
 
 export type ContextMenuProps = ViewProps & {
   ref?: Ref<ContextMenuHandle>;

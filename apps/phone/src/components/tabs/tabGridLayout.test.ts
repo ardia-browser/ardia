@@ -26,6 +26,13 @@ describe("concentric tiles", () => {
     assert.equal(tabGridCorner(10, tabGridLayout.edge), 0);
   });
 
+  it("keeps portrait concentricity while clamping extreme short landscape tiles so the radius never exceeds half the tile", () => {
+    assert.equal(tabGridCorner(55, tabGridLayout.edge, 165, 358), 31);
+    assert.equal(tabGridCorner(55, tabGridLayout.edge, 157, 72), 31);
+    assert.equal(tabGridCorner(55, tabGridLayout.edge, 157, 48), 24);
+    assert.equal(tabGridCorner(55, tabGridLayout.edge, 40, 200), 20);
+  });
+
   it("centres the close plate on the tile corner's own centre, and keeps it on the tile when the corner is tiny", () => {
     assert.equal(tabGridCloseCenter(31, tabGridLayout.closePlate), 31);
     assert.equal(tabGridCloseCenter(4, tabGridLayout.closePlate), tabGridLayout.closePlate / 2 + tabGridLayout.closeInsetLeast);

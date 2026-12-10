@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { movedOrder, tabGridContentHeight, tabGridFaceCenter, tabGridIndexAt, tabGridRowsShown, tabGridSpot, tabGridSwipeCloses, tabGridSwipeFade, type TabGridMetrics } from "./tabGridPlace.ts";
+import { movedOrder, tabGridContentHeight, tabGridDragEdgeSpeed, tabGridDropBefore, tabGridFaceCenter, tabGridFrameVisible, tabGridIndexAt, tabGridRowsShown, tabGridSpot, tabGridSwipeCloses, tabGridSwipeFade, type TabGridMetrics } from "./tabGridPlace.ts";
 
 const metrics: TabGridMetrics = { columns: 2, columnWidth: 170, columnSpacing: 14, side: 24, topPadding: 7, bottomInset: 100, headerHeight: 44, headerGap: 1, faceHeight: 370, rowSpacing: 11 };
 const stride = 44 + 1 + 370 + 11;
@@ -18,10 +18,11 @@ describe("tab grid places", () => {
     assert.deepEqual(tabGridFaceCenter(3, metrics), { x: 24 + 170 + 14 + 85, y: 7 + stride + 45 + 185 });
   });
 
-  it("mounts the rows on screen and one screen either side, never past the ends", () => {
+  it("mounts the rows on screen and one screen either side, never past the ends, and clamps stale offsets after shrinking", () => {
     assert.deepEqual(tabGridRowsShown(0, 800, 100, metrics), { first: 0, last: 3 });
     assert.deepEqual(tabGridRowsShown(stride * 20, 800, 100, metrics), { first: 18, last: 23 });
-    assert.deepEqual(tabGridRowsShown(stride * 60, 800, 100, metrics), { first: 49, last: 49 });
+    assert.deepEqual(tabGridRowsShown(stride * 60, 800, 100, metrics), { first: 46, last: 49 });
+    assert.deepEqual(tabGridRowsShown(stride * 20, 800, 3, metrics), { first: 0, last: 1 });
     assert.deepEqual(tabGridRowsShown(0, 800, 0, metrics), { first: 0, last: -1 });
   });
 
@@ -56,5 +57,28 @@ describe("moving a tile while dragging", () => {
     assert.deepEqual(movedOrder(["a", "b", "c", "d"], 0, 2), ["b", "c", "a", "d"]);
     assert.deepEqual(movedOrder(["a", "b", "c", "d"], 3, 0), ["d", "a", "b", "c"]);
     assert.deepEqual(movedOrder(["a", "b"], 5, 0), ["a", "b"]);
+  });
+
+  it("maps a drop slot to the tab id it lands before, or null at the end", () => {
+    assert.equal(tabGridDropBefore(["a", "b", "c", "d"], "a", 2), "d");
+    assert.equal(tabGridDropBefore(["a", "b", "c", "d"], "a", 3), null);
+    assert.equal(tabGridDropBefore(["a", "b", "c", "d"], "d", 0), "a");
+    assert.equal(tabGridDropBefore(["a"], "a", 0), null);
+    assert.equal(tabGridDropBefore(["a", "b", "c"], "a", 99), null);
+    assert.equal(tabGridDropBefore(["a", "b", "c"], "c", -5), "a");
+  });
+
+  it("auto-scrolls near the top and bottom viewport edges and stops in the middle", () => {
+    assert.equal(tabGridDragEdgeSpeed(200, 180, 600, 72, 14), -14);
+    assert.equal(tabGridDragEdgeSpeed(450, 180, 600, 72, 14), 0);
+    assert.equal(tabGridDragEdgeSpeed(750, 180, 600, 72, 14), 14);
+  });
+
+  it("reports whether a tile frame intersects the screen before zooming", () => {
+    assert.equal(tabGridFrameVisible({ centerY: 400, height: 300 }, 852), true);
+    assert.equal(tabGridFrameVisible({ centerY: -100, height: 300 }, 852), true);
+    assert.equal(tabGridFrameVisible({ centerY: 950, height: 300 }, 852), true);
+    assert.equal(tabGridFrameVisible({ centerY: -200, height: 300 }, 852), false);
+    assert.equal(tabGridFrameVisible({ centerY: 1100, height: 300 }, 852), false);
   });
 });

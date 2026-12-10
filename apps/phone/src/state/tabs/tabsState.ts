@@ -116,19 +116,20 @@ export function moveTab(data: TabsData, id: string, before: string | null): Tabs
   const tab = list.find((t) => t.id === id);
   if (!tab || before === id) return unchanged(data);
   const shownNow = gridOrder(privately ? data.privates : spaceTabs(data));
+  if (!shownNow.some((t) => t.id === id)) return unchanged(data);
   const shown = shownNow.filter((t) => t.id !== id);
   const at = before === null ? shown.length : shown.findIndex((t) => t.id === before);
   if (at < 0 || shownNow[at]?.id === id) return unchanged(data);
   const lower = shown[at - 1];
   const upper = shown[at];
-  const between = positionBetween(lower?.position, upper?.position);
+  const rest = gridOrder(list).filter((t) => t.id !== id);
+  const anchor = upper ? rest.indexOf(upper) : lower ? rest.indexOf(lower) + 1 : rest.length;
+  const between = positionBetween(rest[anchor - 1]?.position, rest[anchor]?.position);
   const store = (next: BrowserTab[], put: BrowserTab[]): TabsChange => ({ data: privately ? { ...data, privates: next } : { ...data, open: next }, put: privately ? [] : put, remove: [], endedPages: [] });
   if (between !== null) {
     const moved = { ...tab, position: between };
     return store(insertSorted(list, moved), [moved]);
   }
-  const rest = gridOrder(list).filter((t) => t.id !== id);
-  const anchor = upper ? rest.indexOf(upper) : lower ? rest.indexOf(lower) + 1 : rest.length;
   const fresh = renumbered([...rest.slice(0, anchor), tab, ...rest.slice(anchor)]);
   return store(fresh, fresh);
 }

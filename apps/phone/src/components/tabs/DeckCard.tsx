@@ -452,7 +452,10 @@ export type CardDrag = { onStart: (id: string) => void; onEnd: (id: string, move
 
 type CardMenuProps = { tab: BrowserTab; close: () => void; testID: string; haptic?: () => void; style?: StyleProp<ViewStyle>; drag?: CardDrag; children: (handlers: MenuHandlers) => ReactNode };
 
-export const cardDragItem = (tab: BrowserTab): TabDragItem | null => (tab.isPrivate || !canShareTab(tab) ? null : { id: tab.id, url: tab.url, title: tab.title });
+export const cardDragItem = (tab: BrowserTab): TabDragItem =>
+  tab.isPrivate || !canShareTab(tab)
+    ? { id: tab.id, url: "", title: "", localOnly: true }
+    : { id: tab.id, url: tab.url, title: tab.title, localOnly: false };
 
 export function CardMenu({ tab, close, testID, haptic, style, drag, children }: CardMenuProps) {
   const devices = useSendTargets(tab.id);

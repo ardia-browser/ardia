@@ -12,7 +12,6 @@ nonisolated public enum SearchOutcome: Hashable, Sendable {
 }
 
 nonisolated public enum SearchTiming {
-  static let closeHandoff = Duration.milliseconds(380)
   public static let localDebounce: Duration = .milliseconds(40)
   public static let remoteDebounce: Duration = .milliseconds(120)
   public static let remoteTimeout: Duration = .seconds(4)
@@ -29,6 +28,7 @@ nonisolated public enum SearchDismiss {
   public static let flingVelocity: CGFloat = 800
   public static let keepVelocity: CGFloat = -250
   public static let projection: CGFloat = 0.12
+  public static let foldDistance: CGFloat = 320
 
   public static func shouldDismiss(translation: CGFloat, velocity: CGFloat, height: CGFloat) -> Bool {
     if velocity >= flingVelocity { return true }

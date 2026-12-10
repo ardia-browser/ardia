@@ -96,6 +96,8 @@ struct MiniPlayer: View {
       Image(systemName: symbol)
         .font(.system(size: size, weight: size > 17 ? .medium : .semibold))
         .foregroundStyle(secondary ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
+        .contentTransition(.symbolEffect(.replace))
+        .animation(Motion.layout.animation, value: symbol)
         .frame(width: 26, height: 26)
         .frame(width: 44, height: Self.height)
         .contentShape(.rect)
@@ -119,8 +121,10 @@ struct MiniPlayerBeside: View {
       } label: {
         Image(systemName: playing ? "pause.fill" : "play.fill")
           .font(.system(size: 14, weight: .medium))
+          .contentTransition(.symbolEffect(.replace))
+          .animation(Motion.layout.animation, value: playing)
           .frame(width: 30, height: 30)
-          .contentShape(.rect)
+          .contentShape(.rect.inset(by: (30 - HitTarget.minimum) / 2))
       }
       .buttonStyle(.ardiaGlyphOnGlass)
       .accessibilityLabel(playing ? String(localized: "Pause") : String(localized: "Play"))

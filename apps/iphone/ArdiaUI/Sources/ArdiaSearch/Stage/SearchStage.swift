@@ -18,6 +18,7 @@ struct SearchStage: View {
   @State private var query: SearchQuery
   @State private var phase = MorphPhase.anchored
   @State private var contentShown = false
+  @State private var glyphShown = true
   @State private var backdropShown = false
   @State private var wantsFocus = true
   @State private var drag: CGFloat = 0
@@ -65,7 +66,7 @@ struct SearchStage: View {
             VStack(spacing: 0) {
               companion(width: proxy.size.width)
                 .opacity(contentShown ? companionOpacity(height: proxy.size.height) : 0)
-              fieldBar
+              fieldBar(height: proxy.size.height)
                 .padding(.horizontal, SearchGeometry.fieldSideInset)
                 .padding(.top, SearchGeometry.fieldKeyboardGap)
                 .padding(.bottom, SearchGeometry.fieldKeyboardGap)
@@ -130,13 +131,9 @@ struct SearchStage: View {
     let anchorFrame = session.anchor.flatMap { model.searchAnchors[$0]?.frame }
     let field = SearchGeometry.fieldFrame(container: container, height: fieldHeight, bottomInset: 0)
     let frame = SearchGeometry.leadFrame(anchor: anchorFrame, field: field)
-    let glyph = session.anchor.flatMap { model.searchAnchors[$0]?.glyph }
     return Color.clear
       .frame(width: frame.width, height: frame.height)
-      .overlay { leadGlyph(glyph).opacity(phase == .anchored ? 1 : 0) }
-      .glassEffect(.regular, in: .capsule)
-      .glassEffectID(morphID, in: namespace)
-      .scaleEffect(anchorFrame == nil && phase == .anchored ? SearchGeometry.tuckScale : 1)
+      .matchedGeometryEffect(id: SearchGeometry.leadID, in: localMorph, properties: .frame, isSource: true)
       .position(x: frame.midX, y: frame.midY)
       .frame(width: container.width, height: container.height)
       .ignoresSafeArea(.keyboard)
@@ -144,19 +141,29 @@ struct SearchStage: View {
       .accessibilityHidden(true)
   }
 
+  private var anchorGlyph: SearchAnchorGlyph? {
+    session.anchor.flatMap { model.searchAnchors[$0]?.glyph }
+  }
+
   @ViewBuilder
-  private func leadGlyph(_ glyph: SearchAnchorGlyph?) -> some View {
-    switch glyph {
+  private var leadGlyph: some View {
+    switch anchorGlyph {
     case .symbol(let name):
       Image(systemName: name).font(.system(size: 18, weight: .medium)).foregroundStyle(.primary)
     case .host(let host):
       Text(host).fixedFont(.barHost).foregroundStyle(.primary).lineLimit(1)
+        .padding(.horizontal, SearchGeometry.hostLeading)
     case .some(.none), nil:
       EmptyView()
     }
   }
 
-  private var fieldBar: some View {
+  private var glyphAlignment: Alignment {
+    if case .host = anchorGlyph { return .leading }
+    return .center
+  }
+
+  private func fieldBar(height: CGFloat) -> some View {
     HStack(spacing: SearchGeometry.accessorySpacing) {
       SearchTextField(
         text: query.text,
@@ -182,12 +189,21 @@ struct SearchStage: View {
     }
     .padding(.leading, SearchGeometry.fieldLeading)
     .padding(.trailing, SearchGeometry.fieldTrailing)
-    .frame(height: fieldHeight)
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
     .opacity(contentShown ? 1 : 0)
+    .overlay(alignment: glyphAlignment) {
+      leadGlyph
+        .opacity(glyphShown && !reduceMotion ? 1 : 0)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+    .clipShape(.capsule)
     .contentShape(.capsule)
-    .glassEffect(phase == .open || reduceMotion ? .regular : .identity, in: .capsule)
+    .glassEffect(.regular, in: .capsule)
     .glassEffectID(morphID, in: namespace)
-    .gesture(dismissDrag)
+    .matchedGeometryEffect(id: SearchGeometry.leadID, in: localMorph, properties: .frame, isSource: false)
+    .frame(height: fieldHeight)
+    .gesture(dismissDrag(height: height))
   }
 
   private var accessories: some View {
@@ -202,10 +218,11 @@ struct SearchStage: View {
           .foregroundStyle(.tertiary)
         } else if showsVoice {
           Button("Voice Search", systemImage: "mic") {
-            model.send(.presentCover(.voiceSearch))
+            model.present(.voiceSearch, from: .voice)
           }
           .font(.system(size: SearchGeometry.accessoryGlyph))
           .foregroundStyle(.tertiary)
+          .presentationSource(.voice)
           .transition(.opacity.combined(with: .offset(x: -8)).animation(.easeOut(duration: 0.2)))
         }
       }
@@ -309,7 +326,7 @@ struct SearchStage: View {
     )
   }
 
-  private var dismissDrag: some Gesture {
+  private func dismissDrag(height containerHeight: CGFloat) -> some Gesture {
     DragGesture(minimumDistance: SearchDismiss.activation)
       .onChanged { value in
         guard abs(value.translation.width) < SearchDismiss.horizontalFailure || abs(value.translation.height) > abs(value.translation.width) else { return }
@@ -318,8 +335,8 @@ struct SearchStage: View {
       }
       .onEnded { value in
         let height = value.translation.height
-        if SearchDismiss.shouldDismiss(translation: height, velocity: value.velocity.height, height: 874) {
-          close(fromDrag: true)
+        if SearchDismiss.shouldDismiss(translation: height, velocity: value.velocity.height, height: containerHeight) {
+          close(fromDrag: true, velocity: value.velocity.height)
         } else {
           withAnimation(Motion.handoff.animation(reduceMotion: reduceMotion)) { drag = 0 }
           wantsFocus = true
@@ -336,40 +353,50 @@ struct SearchStage: View {
     backdropShown = true
     if reduceMotion {
       phase = .open
+      glyphShown = false
       withAnimation(Motion.fade) { contentShown = true }
       return
     }
     Task { @MainActor in
       await Task.yield()
+      guard phase == .anchored else { return }
       withAnimation(Motion.layout.animation) { phase = .open }
-      withAnimation(.easeOut(duration: 0.2).delay(0.12)) { contentShown = true }
+      withAnimation(SearchMorph.glyphOut) { glyphShown = false }
+      withAnimation(Motion.fade) { contentShown = true }
     }
   }
 
-  private func close(fromDrag: Bool) {
-    guard phase == .open, !departing else { return }
+  private func close(fromDrag: Bool, velocity: CGFloat = 0) {
+    guard phase != .closing, !departing else { return }
     query.cancel()
     wantsFocus = false
     backdropShown = false
+    model.isSearchClosing = true
     if fromDrag { model.haptics.play(.commit) }
     if reduceMotion {
       withAnimation(Motion.fade) {
         contentShown = false
         drag = 0
       } completion: {
-        model.send(.closeSearch)
+        handBack()
       }
       return
     }
-    withAnimation(.easeOut(duration: 0.1)) { contentShown = false }
-    withAnimation(Motion.layout.animation) {
+    withAnimation(SearchMorph.contentOut) { contentShown = false }
+    withAnimation(SearchMorph.glyphIn) { glyphShown = true }
+    let fold = fromDrag ? Motion.handoff.animation(velocity: velocity, over: max(SearchDismiss.foldDistance - drag, 1)) : Motion.layout.animation
+    withAnimation(fold) {
       phase = .closing
       drag = 0
+    } completion: {
+      handBack()
     }
-    Task { @MainActor in
-      try? await Task.sleep(for: SearchTiming.closeHandoff)
-      model.send(.closeSearch)
-    }
+  }
+
+  private func handBack() {
+    var transaction = Transaction()
+    transaction.disablesAnimations = true
+    withTransaction(transaction) { model.send(.closeSearch) }
   }
 
   private func apply(_ outcome: SearchOutcome) {
@@ -386,7 +413,7 @@ struct SearchStage: View {
       depart { model.selectTab(id: id) }
     case .copy(let value):
       copy(value)
-      model.toasts.show(Toast(key: "copied", title: "Copied " + value, systemImage: "equal.circle", outcome: .success))
+      model.toasts.show(Toast(key: "copied", title: String(localized: "Copied \(value)"), systemImage: "equal.circle", outcome: .success))
     case .browseForMe:
       depart {
         model.send(.closeSearch)

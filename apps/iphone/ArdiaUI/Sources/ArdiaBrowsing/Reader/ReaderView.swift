@@ -23,9 +23,17 @@ struct ReaderView: View {
     ZStack(alignment: .top) {
       ReaderInk.background(theme).ignoresSafeArea()
       content
+        .animation(Motion.fade, value: arrived)
       topBand
     }
     .environment(\.colorScheme, theme == .dark ? .dark : .light)
+  }
+
+  private var arrived: Bool {
+    switch phase {
+    case .article, .notFound: true
+    case .loading, nil: false
+    }
   }
 
   @ViewBuilder
@@ -41,15 +49,18 @@ struct ReaderView: View {
           .frame(maxWidth: .infinity)
       }
       .scrollEdgeEffectStyle(.soft, for: .top)
+      .transition(.opacity)
     case .notFound:
       ContentUnavailableView(String(localized: "No Article Found"), systemImage: "doc.plaintext")
         .foregroundStyle(ink)
+        .transition(.opacity)
     case .loading, nil:
       VStack(spacing: 12) {
         ProgressView()
         Text(String(localized: "Loading Article…")).foregroundStyle(ink.opacity(0.6))
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .transition(.opacity)
     }
   }
 

@@ -40,8 +40,9 @@ public struct ToastHost: View {
           .id(toast.key)
       }
     }
-    .animation(Motion.layout.animation(reduceMotion: reduceMotion), value: center.current?.key)
-    .animation(Motion.layout.animation, value: placement)
+    .transaction(value: center.current?.key) { transaction in
+      if transaction.animation == nil { transaction.animation = Motion.layout.animation(reduceMotion: reduceMotion) }
+    }
     .onChange(of: center.generation) { _, _ in
       keyboardWasUpOnArrival = keyboardHeight > 0
       if let toast = center.current {
@@ -78,7 +79,7 @@ struct ToastCard: View {
   let center: ToastCenter
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @GestureState private var isPressed = false
+  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
   @State private var drag: CGFloat = 0
 
   var body: some View {
@@ -111,22 +112,18 @@ struct ToastCard: View {
           .padding(.horizontal, ToastTokens.actionHorizontalPadding)
           .frame(minHeight: ToastTokens.actionMinHeight)
           .background(Color.primary, in: .rect(cornerRadius: inner, style: .continuous))
+          .frame(minHeight: HitTarget.minimum)
+          .contentShape(.rect)
           .buttonStyle(.ardiaFilled)
       }
     }
-    .padding(ToastTokens.padding)
+    .padding(.horizontal, ToastTokens.padding)
+    .padding(.vertical, max(ToastTokens.padding - (toast.action == nil ? 0 : (HitTarget.minimum - ToastTokens.actionMinHeight) / 2), 0))
     .frame(minHeight: ToastTokens.minHeight)
-    .background(ToastTokens.plate.color, in: .rect(cornerRadius: corner, style: .continuous))
-    .overlay {
-      RoundedRectangle(cornerRadius: corner, style: .continuous)
-        .strokeBorder(ToastTokens.border.color, lineWidth: 1 / 3)
-    }
-    .shadow(color: ToastTokens.shadow.color, radius: ToastTokens.shadowRadius, y: ToastTokens.shadowY)
-    .scaleEffect(isPressed && !reduceMotion ? ToastTokens.pressedScale : 1)
+    .background { surface }
     .offset(y: drag)
     .contentShape(.rect(cornerRadius: corner, style: .continuous))
     .gesture(dragToDismiss)
-    .simultaneousGesture(pressAndTap)
     .accessibilityElement(children: .combine)
     .accessibilityAddTraits(.isStaticText)
     .accessibilityActions {
@@ -141,11 +138,17 @@ struct ToastCard: View {
     toast.tone == .warning ? ColorRoles.warningTile.color : ToastTokens.neutralTile.color
   }
 
-  private var pressAndTap: some Gesture {
-    LongPressGesture(minimumDuration: 0, maximumDistance: Motion.pressSlop)
-      .updating($isPressed) { value, state, _ in state = value }
-      .sequenced(before: TapGesture())
-      .onEnded { _ in center.runAction() }
+  @ViewBuilder
+  private var surface: some View {
+    let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
+    if reduceTransparency {
+      shape
+        .fill(ToastTokens.plate.color)
+        .overlay { shape.strokeBorder(ToastTokens.border.color, lineWidth: 1 / 3) }
+        .shadow(color: ToastTokens.shadow.color, radius: ToastTokens.shadowRadius, y: ToastTokens.shadowY)
+    } else {
+      Color.clear.glassEffect(.regular, in: shape)
+    }
   }
 
   private var dragToDismiss: some Gesture {
@@ -159,8 +162,10 @@ struct ToastCard: View {
         let y = value.translation.height
         let projected = value.velocity.height * ToastTokens.projectionFactor
         if ToastCard.dismisses(translation: y, projected: projected) {
-          center.dismiss()
-          drag = 0
+          let remaining = max(ToastTokens.minHeight + ToastTokens.exitDrop - y, 1)
+          withAnimation(reduceMotion ? Motion.fade : Motion.handoff.animation(velocity: value.velocity.height, over: remaining)) {
+            center.dismiss()
+          }
         } else {
           withAnimation(Motion.handoff.animation) { drag = 0 }
           center.release()

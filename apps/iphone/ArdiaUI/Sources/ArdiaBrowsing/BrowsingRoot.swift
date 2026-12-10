@@ -12,7 +12,6 @@ public struct BrowsingRoot: View {
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.deckTransition) private var deckTransition
-  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
   private let session: WebSession
   @State private var pillTapped = false
@@ -74,12 +73,10 @@ public struct BrowsingRoot: View {
     ZStack {
       Color.black
       pageStack(tab: tab, page: page, geometry: geometry, safeTop: safeTop, bottomInset: bottomInset)
-        .blur(radius: model.shell.search != nil && !reduceTransparency ? 22 : 0, opaque: true)
-        .animation(reduceMotion ? Motion.fade : .smooth(duration: 0.34), value: model.shell.search != nil)
       SoftEdgeFade(color: fadeColor(page))
         .frame(height: geometry.screen.height - fadeTop(geometry: geometry, presentation: presentation))
         .frame(maxHeight: .infinity, alignment: .bottom)
-        .opacity(presentation == .hidden || page.failure != nil || !page.hasPainted || model.shell.search != nil ? 0 : 1)
+        .opacity(presentation == .hidden || page.failure != nil || !page.hasPainted || (model.shell.search != nil && !model.isSearchClosing) ? 0 : 1)
         .animation(.easeOut(duration: 0.2), value: presentation)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
@@ -106,9 +103,10 @@ public struct BrowsingRoot: View {
       .offset(y: pullTravel > 0 ? min(pullTravel, geometry.insets.barTopFromBottom + 4) * 0.6 : 0)
       .simultaneousGesture(barDrag(core: core, geometry: geometry), including: presentation == .expanded ? .all : .subviews)
       miniPlayer(geometry: geometry, presentation: presentation)
+        .animation(Motion.layout.animation(reduceMotion: reduceMotion), value: miniPlayerState(presentation: presentation))
       if let offer = page.saveOffer {
         PasswordSaveBanner(offer: offer) { choice in
-          withAnimation(.easeIn(duration: 0.16)) { tab.answerSave(offer, save: choice ?? false) }
+          withAnimation(reduceMotion ? Motion.fade : Motion.depart.animation) { tab.answerSave(offer, save: choice ?? false) }
         }
         .frame(maxHeight: .infinity, alignment: .top)
         .padding(.top, safeTop + 8)
@@ -199,7 +197,8 @@ public struct BrowsingRoot: View {
       let fold = presentation == .folded ? 1.0 : 0.0
       let goTo = { if playing.id != model.selectedTab?.id { model.selectTab(id: playing.id) } else { playing.expandBar() } }
       MiniPlayer(tab: playing, media: media, geometry: geometry, fold: fold, goToTab: goTo)
-        .animation(reduceMotion ? Motion.fade : .smooth(duration: 0.3), value: fold)
+        .animation(Motion.layout.animation(reduceMotion: reduceMotion), value: fold)
+        .transition(reduceMotion ? .opacity : .asymmetric(insertion: .offset(y: 20).combined(with: .opacity), removal: .opacity))
       if presentation == .folded {
         let pill = geometry.pill(width: 0)
         MiniPlayerBeside(tab: playing, media: media)
@@ -207,6 +206,11 @@ public struct BrowsingRoot: View {
           .transition(.opacity)
       }
     }
+  }
+
+  private func miniPlayerState(presentation: BarPresentation) -> MiniPlayerState {
+    guard session.mediaTab?.state.media != nil, presentation != .hidden, model.shell.search == nil else { return .hidden }
+    return presentation == .folded ? .beside : .card
   }
 
   private func fadeTop(geometry: BarGeometry, presentation: BarPresentation) -> CGFloat {
@@ -359,7 +363,7 @@ public struct BrowsingRoot: View {
         model.send(.openSearch(SearchSession(anchor: .address, query: tab.state.url?.absoluteString ?? "", incognito: tab.isPrivate)))
       },
       newTabSearch: { model.send(.openSearch(SearchSession(anchor: .barPlus, incognito: tab.isPrivate))) },
-      pageMenu: { model.send(.present(.pageMenu)) },
+      pageMenu: { model.present(.pageMenu, from: .pageMenu) },
       expand: {
         pillTapped = true
         tab.expandBar()
@@ -380,7 +384,7 @@ public struct BrowsingRoot: View {
       newTab: { incognito in model.send(.openSearch(SearchSession(anchor: .barPlus, incognito: incognito))) },
       openDownloads: {
         session.downloads.markFailuresSeen()
-        model.send(.present(.library(.downloads)))
+        model.present(.library(.downloads), from: .downloads)
       },
       previousTab: { if let previous = neighbour(of: core.id, forward: false) { model.selectTab(id: previous.id) } },
       nextTab: { if let next = neighbour(of: core.id, forward: true) { model.selectTab(id: next.id) } }

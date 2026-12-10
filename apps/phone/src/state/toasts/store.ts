@@ -190,7 +190,10 @@ export function tapToast(id: number) {
 }
 
 export const dismissToast = (id?: number) => {
-  if (id !== undefined && useToasts.getState().toast?.id !== id) return;
+  if (id !== undefined && useToasts.getState().toast?.id !== id) {
+    if (expiredId === id) expiredId = null;
+    return;
+  }
   held = false;
   expiredId = null;
   if (timer) clearTimeout(timer);

@@ -91,6 +91,28 @@ test("a delayed tap leaves the replacement toast and its action alone", (t) => {
   assert.equal(useToasts.getState().toast, null);
 });
 
+test("a delayed swipe dismisses only its own expired toast", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => dismissToast());
+  const sendingId = showToast({ key: "send-tab:1", stage: "sending", title: "Sending to Mac…", icon: "sent" });
+  t.mock.timers.tick(TOAST_DURATION_MS);
+  assert.equal(useToasts.getState().toast, null);
+
+  dismissToast(sendingId);
+  assert.equal(updateToast(sendingId, { key: "send-tab:1", stage: "sent", title: "Sent to Mac", icon: "sent" }), false);
+  assert.equal(useToasts.getState().toast, null);
+
+  const replacementId = showToast({ key: "send-tab:2", stage: "sending", title: "Sending to Mac…", icon: "sent" });
+  dismissToast(sendingId);
+  assert.equal(useToasts.getState().toast?.id, replacementId);
+
+  t.mock.timers.tick(TOAST_DURATION_MS);
+  assert.equal(useToasts.getState().toast, null);
+  dismissToast(sendingId);
+  assert.equal(updateToast(replacementId, { key: "send-tab:2", stage: "sent", title: "Sent to Mac", icon: "sent" }), true);
+  assert.equal(useToasts.getState().toast?.id, replacementId);
+});
+
 test("an old single-string toast becomes a card whose title is the message, on a neutral icon tile, with no detail", () => {
   try {
     showToast("Copied Link", "link");

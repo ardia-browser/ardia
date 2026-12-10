@@ -65,7 +65,10 @@ nonisolated public struct KeychainItem: Hashable, Sendable {
   }
 
   public func write(_ data: Data) throws(KeychainProblem) {
-    delete()
+    try write(data, using: SystemKeychain())
+  }
+
+  func write(_ data: Data, using keychain: some KeychainOperations) throws(KeychainProblem) {
     var attributes = query
     attributes[kSecValueData as String] = data
     attributes[kSecAttrLabel as String] = service
@@ -79,8 +82,23 @@ nonisolated public struct KeychainItem: Hashable, Sendable {
         let control = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, .userPresence, nil)
       else { throw .unavailable }
       attributes[kSecAttrAccessControl as String] = control
+      let status = keychain.add(attributes)
+      if status == errSecDuplicateItem { return }
+      try Self.check(status)
+      return
     }
-    let status = SecItemAdd(attributes as CFDictionary, nil)
+    var changes = attributes
+    for key in query.keys { changes[key] = nil }
+    for _ in 0..<2 {
+      let updated = keychain.update(query, changes)
+      guard updated == errSecItemNotFound else { return try Self.check(updated) }
+      let added = keychain.add(attributes)
+      guard added == errSecDuplicateItem else { return try Self.check(added) }
+    }
+    throw .failed(errSecDuplicateItem)
+  }
+
+  private static func check(_ status: OSStatus) throws(KeychainProblem) {
     switch status {
     case errSecSuccess: return
     case errSecInteractionNotAllowed, errSecNotAvailable: throw .unavailable
@@ -90,7 +108,27 @@ nonisolated public struct KeychainItem: Hashable, Sendable {
 
   @discardableResult
   public func delete() -> Bool {
-    let status = SecItemDelete(query as CFDictionary)
+    let status = SystemKeychain().delete(query)
     return status == errSecSuccess || status == errSecItemNotFound
+  }
+}
+
+nonisolated protocol KeychainOperations {
+  func update(_ query: [String: Any], _ changes: [String: Any]) -> OSStatus
+  func add(_ attributes: [String: Any]) -> OSStatus
+  func delete(_ query: [String: Any]) -> OSStatus
+}
+
+nonisolated struct SystemKeychain: KeychainOperations {
+  func update(_ query: [String: Any], _ changes: [String: Any]) -> OSStatus {
+    SecItemUpdate(query as CFDictionary, changes as CFDictionary)
+  }
+
+  func add(_ attributes: [String: Any]) -> OSStatus {
+    SecItemAdd(attributes as CFDictionary, nil)
+  }
+
+  func delete(_ query: [String: Any]) -> OSStatus {
+    SecItemDelete(query as CFDictionary)
   }
 }

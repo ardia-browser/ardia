@@ -52,17 +52,20 @@ public struct RootView: View {
       .allowsHitTesting(false)
       .accessibilityHidden(true)
     }
+    .privacyCover(model)
     .environment(model)
     .environment(\.haptics, model.haptics)
     .environment(\.searchMorphNamespace, searchMorph)
     .sheet(item: sheetBinding, onDismiss: { model.send(.sheetDismissed) }) { route in
       features.sheet(route)
+        .privacyCover(model)
         .environment(model)
         .environment(\.haptics, model.haptics)
     }
     #if os(iOS)
     .fullScreenCover(item: coverBinding, onDismiss: { model.send(.coverDismissed) }) { route in
       features.cover(route)
+        .privacyCover(model)
         .environment(model)
         .environment(\.haptics, model.haptics)
     }

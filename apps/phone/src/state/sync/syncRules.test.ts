@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
-import test from "node:test";
+import test, { mock } from "node:test";
 import { fileURLToPath } from "node:url";
 import { NOW, status, view } from "../../../test/syncFixture.ts";
 import { tabSpacesFor, tabsInSpace } from "../tabs/spaces.ts";
@@ -37,6 +37,8 @@ import {
   launchSpace,
   startupPatch,
   pickAfterView,
+  spaceSwipeConfirmation,
+  SPACE_SWIPE_CONFIRM_MS,
   pinRequest,
   scanJudge,
   syncedEngineName,
@@ -279,6 +281,57 @@ test("a picked space is let go once sync's view shows it", () => {
   assert.equal(pickAfterView(null, view()), null);
   assert.equal(pickAfterView("personal", view({ selectedProfileId: "personal", shownProfileId: "work" })), "personal");
   assert.equal(pickAfterView("personal", view({ selectedProfileId: "work", shownProfileId: "personal" })), null);
+});
+
+test("a Space swipe waits 900 ms for the native shown Space after the optimistic change", () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const pending = spaceSwipeConfirmation();
+    const confirmed = mock.fn();
+    const recover = mock.fn();
+    pending.wait("work", confirmed, recover);
+    pending.observe(view({ selectedProfileId: "work", shownProfileId: "personal" }));
+    mock.timers.tick(SPACE_SWIPE_CONFIRM_MS - 1);
+    assert.equal(confirmed.mock.callCount(), 0);
+    assert.equal(recover.mock.callCount(), 0);
+    mock.timers.tick(1);
+    assert.equal(recover.mock.callCount(), 1);
+    pending.observe(view({ selectedProfileId: "work", shownProfileId: "work" }));
+    assert.equal(confirmed.mock.callCount(), 0);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("a matching native view confirms only the latest swipe and clears its recovery", () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const pending = spaceSwipeConfirmation();
+    const next = mock.fn();
+    const previous = mock.fn();
+    const recover = mock.fn();
+    pending.wait("work", previous, recover);
+    mock.timers.tick(100);
+    pending.wait("personal", next, recover);
+    pending.observe(view({ selectedProfileId: "work", shownProfileId: "work" }));
+    mock.timers.tick(SPACE_SWIPE_CONFIRM_MS - 1);
+    assert.equal(previous.mock.callCount(), 0);
+    assert.equal(recover.mock.callCount(), 0);
+    pending.observe(view({ selectedProfileId: "work", shownProfileId: "personal" }));
+    pending.observe(view({ selectedProfileId: "personal", shownProfileId: "personal" }));
+    mock.timers.tick(SPACE_SWIPE_CONFIRM_MS);
+    assert.equal(next.mock.callCount(), 1);
+    assert.equal(recover.mock.callCount(), 0);
+
+    pending.wait("work", next, recover);
+    pending.cancel();
+    pending.observe(view({ shownProfileId: "work" }));
+    mock.timers.tick(SPACE_SWIPE_CONFIRM_MS);
+    assert.equal(next.mock.callCount(), 1);
+    assert.equal(recover.mock.callCount(), 0);
+  } finally {
+    mock.timers.reset();
+  }
 });
 
 test("sync's view counts as loaded only once a real view has come and native has read its cached spaces", () => {

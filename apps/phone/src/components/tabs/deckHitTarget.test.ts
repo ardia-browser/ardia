@@ -5,6 +5,8 @@ import { dirname, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import { view } from "../../../test/syncFixture.ts";
+import * as spacePaging from "../../lib/spacePaging.ts";
 
 const TABS_DIR = dirname(fileURLToPath(import.meta.url));
 const DECK_TURN_PATH = resolve(TABS_DIR, "../../state/browse/deckTurn.ts");
@@ -273,8 +275,11 @@ test("DeckBottomBar registers screen hit bounds accurately in native BarGlassGro
     const mod = { exports: {} as Record<string, unknown> };
     const AnimatedView = Symbol("Animated.View");
     const Stub = (name: string) => Symbol(name);
+    const { GestureDetector } = createGestureMock();
+    const spaceSwipe = Symbol("spaceSwipe");
     const mocks: Record<string, unknown> = {
       react: runtime.react,
+      "react-native-gesture-handler": { GestureDetector },
       "../ui/IncognitoEyes": { IncognitoEyes: Stub("IncognitoEyes") },
       "../../lib/sharedWords": { actionWords: { newTab: "New Tab", newIncognitoTab: "New Incognito Tab", clearText: "Clear" }, destinationWords: { spaces: "Spaces" }, incognitoWords: { closeIncognitoTabs: "Close Incognito" } },
       "react-native": { Platform: { OS: "ios" }, Pressable: Stub("Pressable"), StyleSheet: { create: <T,>(s: T) => s }, TextInput: Stub("TextInput"), View },
@@ -350,6 +355,8 @@ test("DeckBottomBar registers screen hit bounds accurately in native BarGlassGro
       runtime.render(() =>
         (runtime.react.createElement as (t: unknown, p: Record<string, unknown>) => RenderedNode)(DeckBottomBar, {
           shown,
+          spaceSwipe,
+          spaceSwipeActive: true,
           barCenterY: 784,
           deckHeight: 874,
           width: 402,
@@ -360,11 +367,20 @@ test("DeckBottomBar registers screen hit bounds accurately in native BarGlassGro
         }),
       );
 
-    return { renderBar, deckTurn, GlassGroup };
+    const assertSpaceSwipeTarget = (tree: unknown) => {
+      const detector = findNodes(tree, (el) => el.type === GestureDetector && el.props.gesture === spaceSwipe)[0]!;
+      const row = findNodes(detector.props.children, (el) => el.props?.testID === "deckBottomBar")[0]!;
+      assert.equal(row.props.pointerEvents, "auto");
+      assert.equal(row.props.collapsable, false);
+      assert.equal(findNodes(tree, (el) => el.props?.testID === "deckBottomBar").length, 1);
+    };
+
+    return { renderBar, deckTurn, GlassGroup, assertSpaceSwipeTarget };
   };
 
   const nativeCase = runBottomBar(true);
   const nativeTree = nativeCase.renderBar();
+  nativeCase.assertSpaceSwipeTarget(nativeTree);
   const groupNode = findNodes(nativeTree, (el) => el.type === nativeCase.GlassGroup)[0]!;
   assert.ok(groupNode, "native mode wraps bottom bar controls in GlassGroup");
   const nativePlus = findNodes(nativeTree, (el) => el.props?.testID === "deckHit-plus")[0]!;
@@ -383,6 +399,7 @@ test("DeckBottomBar registers screen hit bounds accurately in native BarGlassGro
 
   const fallbackCase = runBottomBar(false);
   const fallbackTree = fallbackCase.renderBar();
+  fallbackCase.assertSpaceSwipeTarget(fallbackTree);
   assert.equal(findNodes(fallbackTree, (el) => el.type === fallbackCase.GlassGroup).length, 0, "fallback mode omits GlassGroup");
   const fallbackPlus = findNodes(fallbackTree, (el) => el.props?.testID === "deckHit-plus")[0]!;
   (fallbackPlus.props.onLayout as (e: { nativeEvent: { layout: { x: number; y: number; width: number; height: number } } }) => void)({
@@ -504,4 +521,86 @@ test("DeckHeader registers screen hit bounds accurately in native BarGlassGroup 
   assert.deepEqual(fallbackHeader.deckTurn.deckTurn.prepared.value?.controls.more, { left: 324, top: 67, right: 364, bottom: 107 });
   assert.equal(fallbackHeader.deckTurn.pressDeckControl("more", 344, 87), true, "fallback header center tap succeeds");
   assert.equal(fallbackHeader.deckTurn.pressDeckControl("more", 384, 87), false, "double-shifted header tap fails");
+});
+
+test("the deck Space pan settles cancellation, commits once and clears on unmount", () => {
+  const file = resolve(TABS_DIR, "SpacePager.tsx");
+  const runtime = createHookRuntime();
+  const callbacks: Record<string, (...args: unknown[]) => void> = {};
+  const gesture = Object.fromEntries(
+    ["withTestId", "enabled", "maxPointers", "activeOffsetX", "failOffsetY", "onStart", "onUpdate", "onEnd", "onTouchesCancelled", "onFinalize"].map((name) => [
+      name,
+      (fn: unknown) => {
+        if (typeof fn === "function") callbacks[name] = fn as (...args: unknown[]) => void;
+        return gesture;
+      },
+    ]),
+  );
+  const { profiles } = view();
+  const picked: string[] = [];
+  const haptics: string[] = [];
+  const counts: string[] = [];
+  const confirm: (() => void)[] = [];
+  const onReactNative: (() => void)[] = [];
+  const mocks: Record<string, unknown> = {
+    react: runtime.react,
+    "react-native": { StyleSheet: { create: <T,>(styles: T) => styles } },
+    "react-native-gesture-handler": { Gesture: { Pan: () => gesture } },
+    "react-native-reanimated": {
+      Easing: { out: () => undefined },
+      runOnUI: (fn: unknown) => fn,
+      cancelAnimation: () => undefined,
+      useSharedValue: <T,>(value: T) => ({ value }),
+      withTiming: (value: number) => value,
+      withDelay: (_ms: number, value: number) => value,
+    },
+    "react-native-worklets": { scheduleOnRN: (fn: (...args: string[]) => void, ...args: string[]) => onReactNative.push(() => fn(...args)) },
+    "../../state/app/haptics": { haptic: (event: string) => haptics.push(event) },
+    "../../state/sync/hooks": {},
+    "../../state/sync/store": { selectedProfileId: () => "personal", syncData: () => ({ view: { profiles } }), pickSpace: (id: string, confirmed: () => void) => { picked.push(id); confirm.push(confirmed); } },
+    "../../state/telemetry/telemetry": { publicUsageCountingWindow: () => (field: string) => counts.push(field) },
+    "../../state/tabs/store": {},
+    "../../state/tabs/tabModels": {},
+    "../../state/tabs/spaces": {},
+    "../../lib/deckGeometry": {},
+    "../../lib/spacePaging": spacePaging,
+    "../ui": {},
+  };
+  const mod = { exports: {} as Record<string, unknown> };
+  const require = createRequire(file);
+  new Function("require", "module", "exports", "React", transpileCjs(file))((specifier: string) => mocks[specifier] ?? require(specifier), mod, mod.exports, runtime.react);
+  const { useSpacePager } = mod.exports as typeof import("./SpacePager.tsx");
+  const { shift, dots, entered } = useSpacePager(profiles, "personal", 400, true, true);
+  runtime.flushEffects();
+
+  const event = { translationX: -240, velocityX: 0 };
+  callbacks.onStart!();
+  callbacks.onUpdate!(event);
+  assert.equal(shift.value, -240);
+  callbacks.onTouchesCancelled!();
+  callbacks.onEnd!(event, false);
+  callbacks.onFinalize!();
+  assert.equal(shift.value, 0);
+  assert.equal(dots.value, 0);
+  assert.equal(onReactNative.length, 0);
+
+  callbacks.onStart!();
+  callbacks.onEnd!(event, true);
+  callbacks.onFinalize!();
+  assert.equal(onReactNative.length, 1);
+  onReactNative.shift()!();
+  assert.deepEqual(picked, ["work"]);
+  assert.deepEqual(haptics, ["detent"]);
+  assert.ok(entered("personal", "work"));
+  assert.deepEqual(counts, []);
+  confirm.shift()!();
+  assert.deepEqual(counts, ["spaces_swiped"]);
+
+  callbacks.onStart!();
+  callbacks.onUpdate!(event);
+  runtime.cleanup();
+  assert.equal(shift.value, 0);
+  assert.equal(dots.value, 0);
+  callbacks.onEnd!(event, true);
+  assert.equal(onReactNative.length, 0);
 });

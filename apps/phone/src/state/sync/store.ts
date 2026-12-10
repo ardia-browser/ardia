@@ -10,7 +10,7 @@ import { tabSpacesFor } from "../tabs/spaces";
 import type { Design } from "../../lib/design";
 import { pinKey, pinsStillOnTheirWay } from "./spaces";
 import { keepUnchanged } from "../../lib/keepUnchanged";
-import { launchSpace, pickAfterView, startupPatch, syncViewLoaded } from "./syncRules";
+import { launchSpace, pickAfterView, spaceSwipeConfirmation, startupPatch, syncViewLoaded } from "./syncRules";
 
 export const notePinSent = (profileSyncId: string | null, url: string) =>
   useSync.setState((state) => ({ pinsOnTheirWay: [...state.pinsOnTheirWay, pinKey(profileSyncId, url)] }));
@@ -94,10 +94,21 @@ export function setSpacesDesign(design: Design) {
   followSpaces();
 }
 
-export function pickSpace(profileSyncId: string) {
+const swipeConfirmation = spaceSwipeConfirmation();
+let latestPick = 0;
+
+export function pickSpace(profileSyncId: string, swipeConfirmed?: () => void) {
+  const pick = ++latestPick;
+  const recover = () => {
+    if (pick !== latestPick || syncData().pickedProfileId !== profileSyncId) return;
+    swipeConfirmation.cancel();
+    useSync.setState({ pickedProfileId: null });
+  };
+  if (swipeConfirmed) swipeConfirmation.wait(profileSyncId, swipeConfirmed, recover);
+  else swipeConfirmation.cancel();
   useSync.setState({ pickedProfileId: profileSyncId });
   void settled(() => sync.selectProfile(profileSyncId).then(() => true), false).then((done) => {
-    if (!done && syncData().pickedProfileId === profileSyncId) useSync.setState({ pickedProfileId: null });
+    if (!done) recover();
   });
 }
 
@@ -116,6 +127,7 @@ function publishView(view: SyncedView) {
     pickedProfileId: pickAfterView(syncData().pickedProfileId, view),
     loaded: fetched && syncViewLoaded(view, true),
   });
+  swipeConfirmation.observe(view);
 }
 
 function publishHistoryRemovals(historyRemovals: ReadonlyMap<string | null, ReadonlySet<string>>) {

@@ -34,7 +34,7 @@ type BarFold = {
 
 type Registration = {
   bar: MaterialBottomBarProps;
-  gesture?: ReturnType<typeof Gesture.Race>;
+  gesture?: ReturnType<typeof Gesture.Race> | ReturnType<typeof Gesture.Pan>;
   hidden?: boolean;
   blocked?: boolean;
   fenced?: SharedValue<boolean>;
@@ -177,7 +177,7 @@ function MaterialBarHost({ store, enabled }: { store: ReturnType<typeof makeStor
   return (
     <>
       {hidden ? null : <FabricCatchUp motion={barMotionNow} testID="materialBarFabricCatchUp" />}
-      <GestureDetector gesture={!blocked && !isTabOverview && !isStart && entry?.gesture ? entry.gesture : inertGesture}>
+      <GestureDetector gesture={!blocked && !isStart && entry?.gesture ? entry.gesture : inertGesture}>
         <MaterialBottomBar
           {...bar}
           container={{

@@ -167,6 +167,33 @@ export function launchSpace(view: SyncedView, status: Pick<SyncStatus, "isEnable
 
 export const pickAfterView = (picked: string | null, view: SyncedView) => (picked !== null && (view.shownProfileId ?? view.selectedProfileId) === picked ? null : picked);
 
+export const SPACE_SWIPE_CONFIRM_MS = 900;
+
+export function spaceSwipeConfirmation() {
+  let waiting: { id: string; timer: ReturnType<typeof setTimeout>; confirmed: () => void } | null = null;
+  const cancel = () => {
+    if (waiting) clearTimeout(waiting.timer);
+    waiting = null;
+  };
+  return {
+    cancel,
+    wait(id: string, confirmed: () => void, recover: () => void) {
+      cancel();
+      const timer = setTimeout(() => {
+        waiting = null;
+        recover();
+      }, SPACE_SWIPE_CONFIRM_MS);
+      waiting = { id, timer, confirmed };
+    },
+    observe(view: SyncedView) {
+      if (!waiting || pickAfterView(waiting.id, view) !== null) return;
+      const { confirmed } = waiting;
+      cancel();
+      confirmed();
+    },
+  };
+}
+
 export const syncViewLoaded = (view: SyncedView, received: boolean) => received && view.cacheRead !== false;
 
 export function startupPatch(status: SyncStatus | null, view: SyncedView | null, seen: { status: boolean; view: boolean }): { status?: SyncStatus; view?: SyncedView } {

@@ -565,10 +565,15 @@ object PhonePages {
         val id = page.id
         watchers[id] = scope.launch {
             launch {
+                var sent: Map<String, Any?>? = null
                 page.state.collect {
                     translations?.remember(it.url, page.isPrivate)
                     visuals.changed(id, PageVisuals.Change.State)
-                    send(id, "page.state", "state" to PagePayloads.state(app, it, page.isPrivate))
+                    val payload = PagePayloads.state(app, it, page.isPrivate)
+                    if (payload != sent) {
+                        sent = payload
+                        send(id, "page.state", "state" to payload)
+                    }
                 }
             }
             launch { page.find.drop(1).filter { it == null || it.isDone }.collect { send(id, "page.find", "result" to PagePayloads.find(it)) } }

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { BackHandler, Pressable, RefreshControl, SectionList, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, BackHandler, Pressable, RefreshControl, SectionList, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import Animated from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { BookmarkItem } from "../../platform/sync";
@@ -7,19 +7,19 @@ import type { Point } from "../../lib/menuPlace";
 import { haptics } from "../../state/app/haptics";
 import { copyLink, menuOpenedHaptic, shareUrl } from "../../state/browse/tabMenus";
 import { bookmarkMatches, bookmarkSections } from "../../state/library/bookmarkSearch";
-import { filterHistory, historyDays, historyDayTitle, historyHost, type HistoryEntry } from "../../state/library/historyTimeline";
+import { historyDays, historyDayTitle, historyHost, type HistoryEntry } from "../../state/library/historyTimeline";
 import { clockTime, downloadSubtitle } from "../../state/library/libraryText";
+import { useHistoryList } from "../../state/library/hooks";
 import {
   closeLibrary,
   deleteAllDownloads,
   deleteDownload,
-  deleteHistoryEntry,
   LIBRARY_CLEAR_DATA,
   LIBRARY_NAMES,
   LIBRARY_SEARCH_PROMPTS,
   LIBRARY_SECTIONS,
   loadDownloads,
-  loadHistory,
+  loadMoreHistory,
   openFromLibrary,
   popLibraryPage,
   previewDownload,
@@ -37,14 +37,12 @@ import { useDownloadOutcomes } from "../../state/downloads/outcomes";
 import { cancelDownload, refreshRunningDownloads, removeFailedDownload, retryDownload, useFailedCanRetry } from "../../state/page/pageDownloads";
 import { downloadFailedTitle } from "../../state/page/pagePrompts";
 import { DownloadWarningGlyph } from "../browsing/DownloadIndicator";
-import { useSync } from "../../state/sync/store";
-import { useTabs } from "../../state/tabs/store";
 import { ClearDataPage } from "../settings/DataPages";
 import { EmptyState } from "../settings/SettingsKit";
 import { MenuTrigger, confirmInSheet } from "../ui/MenuTrigger";
-import { actionWords, dismissWords } from "../../lib/sharedWords";
+import { actionWords, dismissWords, listWords } from "../../lib/sharedWords";
 import { listSheetWords } from "./listSheetWords";
-import { ConfirmSheet, Favicon, iconRoles, LoadingState, NoResultsState, FloatingMenu, font, LookBackdrop, radius, space, SwipeToDelete, Symbol, tabsLayout, tabsMotion, useSheetFrame, useTheme, type Confirmation, type MenuItem, type SymbolName, Tappable, FieldAccessory, controlSize, smoothCorners } from "../ui";
+import { ActionButton, ConfirmSheet, Favicon, iconRoles, LoadingState, NoResultsState, FloatingMenu, font, LookBackdrop, radius, space, SwipeToDelete, Symbol, tabsLayout, tabsMotion, useSheetFrame, useTheme, type Confirmation, type MenuItem, type SymbolName, Tappable, FieldAccessory, controlSize, smoothCorners } from "../ui";
 import { libraryLayout, listRowLayout } from "./listSheetTokens";
 
 const AnimatedSectionList = Animated.createAnimatedComponent(SectionList) as unknown as typeof SectionList;
@@ -257,51 +255,57 @@ function SectionHeader({ title }: { title: string }) {
 
 function HistoryList({ query, bottom, onMenu }: { query: string; bottom: number; onMenu: MenuOpener }) {
   const frame = useSheetFrame();
-  const open = useLibrary((s) => s.open);
-  const entries = useLibrary((s) => s.history);
-  const loaded = useLibrary((s) => s.historyLoaded);
-  const syncRevision = useSync((s) => s.revision);
-  const space = useTabs((s) => s.spaces.current);
-  useEffect(() => {
-    if (open) loadHistory();
-  }, [open, syncRevision, space]);
-  const shown = useMemo(() => filterHistory(entries, query), [entries, query]);
+  const { entries, loaded, failed, pending, query: searched, retry, remove } = useHistoryList(query);
   const now = Date.now();
-  const sections = useMemo(() => historyDays(shown).map((day) => ({ key: String(day.day), title: historyDayTitle(day.day, now), data: day.entries })), [shown]);
+  const sections = useMemo(() => historyDays(entries).map((day) => ({ key: String(day.day), title: historyDayTitle(day.day, now), data: day.entries })), [entries]);
   const iconSize = useRowIcon();
-  if (!loaded) return <LoadingState testID="libraryLoading" />;
-  if (!entries.length) return <EmptyState title="No History" message="Pages you visit here and on your Mac show up here." icon="clockArrow" />;
-  if (!shown.length) return noResults(query);
+  const theme = useTheme();
+  const error = failed ? (
+    <View style={styles.historyError}>
+      <Text accessibilityLiveRegion="polite" style={[font.subheadline, styles.shrink, { color: theme.label }]}>Couldn't load History</Text>
+      <ActionButton title={actionWords.retry} onPress={retry} variant="plain" size="compact" />
+    </View>
+  ) : null;
+  if (!entries.length) {
+    if (error) return error;
+    if (!loaded || pending) return <LoadingState testID="libraryLoading" />;
+    return searched ? noResults(searched) : <EmptyState title="No History" message="Pages you visit here and on your Mac show up here." icon="clockArrow" />;
+  }
   return (
-    <AnimatedSectionList bounces={false} overScrollMode="never"
-      testID="libraryHistory"
-      sections={sections}
-      keyExtractor={(entry) => entry.url}
-      keyboardShouldPersistTaps="handled"
-      keyboardDismissMode="on-drag"
-      stickySectionHeadersEnabled
-      {...frame?.list(false)}
-      contentContainerStyle={{ paddingBottom: bottom }}
-      renderSectionHeader={({ section }) => <SectionHeader title={section.title} />}
-      renderItem={({ item }) => <HistoryRow entry={item} iconSize={iconSize} onMenu={onMenu} />}
-    />
+    <>
+      {error}
+      {pending ? <ActivityIndicator accessibilityLabel={listWords.loading} color={theme.secondaryLabel} /> : null}
+      <AnimatedSectionList bounces={false} overScrollMode="never"
+        testID="libraryHistory"
+        sections={sections}
+        keyExtractor={(entry) => entry.url}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        stickySectionHeadersEnabled
+        {...frame?.list(false)}
+        contentContainerStyle={{ paddingBottom: bottom }}
+        renderSectionHeader={({ section }) => <SectionHeader title={section.title} />}
+        renderItem={({ item }) => <HistoryRow entry={item} iconSize={iconSize} onMenu={onMenu} onDelete={() => remove([item])} />}
+        onEndReached={failed ? undefined : loadMoreHistory}
+        onEndReachedThreshold={2}
+      />
+    </>
   );
 }
 
-function HistoryRow({ entry, iconSize, onMenu }: { entry: HistoryEntry; iconSize: number; onMenu: MenuOpener }) {
+function HistoryRow({ entry, iconSize, onMenu, onDelete }: { entry: HistoryEntry; iconSize: number; onMenu: MenuOpener; onDelete: () => void }) {
   const theme = useTheme();
   const host = historyHost(entry.url);
   const time = clockTime(entry.visitedAt);
   const thisDevice = entry.source === "thisDevice";
-  const remove = () => deleteHistoryEntry(entry);
   return (
-    <SwipeToDelete onDelete={remove}>
+    <SwipeToDelete onDelete={onDelete}>
       <LibraryRow
         title={entry.title || entry.url}
         label={`${entry.title || entry.url}, ${host}, ${time}, ${thisDevice ? "This phone" : "Another device"}`}
         icon={<Favicon iconUrl={null} pageUrl={entry.url} size={iconSize} />}
         onPress={() => openRow(entry.url, entry.title)}
-        onLongPress={(at) => onMenu([...linkItems(entry.url, entry.title), "divider", { label: "Delete", icon: "trash", destructive: true, onPress: remove }], at)}
+        onLongPress={(at) => onMenu([...linkItems(entry.url, entry.title), "divider", { label: "Delete", icon: "trash", destructive: true, onPress: onDelete }], at)}
       >
         <View style={styles.subtitle}>
           <Symbol name={thisDevice ? "iphone" : "laptop"} size={DEVICE_GLYPH} color={theme.secondaryLabel} />
@@ -585,6 +589,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.field - space.xs,
   },
   input: { flex: 1, paddingVertical: space.s },
+  historyError: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.s, paddingHorizontal: space.l },
   section: { paddingHorizontal: space.xl, paddingTop: space.l, paddingBottom: space.xs, fontWeight: "600" },
   row: { flexDirection: "row", alignItems: "flex-start", gap: space.m, paddingHorizontal: space.l, paddingVertical: space.s, marginHorizontal: space.s, borderRadius: radius.row },
   icon: { paddingTop: space.tight, alignSelf: "flex-start" },

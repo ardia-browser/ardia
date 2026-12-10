@@ -813,7 +813,8 @@ and again only when that status changes.
 20. **Voice:** Voice section › Ask for mic, Start, speak: `PAGELAB voice partial "…"` lines and one `final`
     line; Stop ends it; a silent start ends with `failure nothing heard`. In airplane mode, note whether words
     still arrive (they do when the phone has an on-device recognizer).
-21. **Swipe and pull:** on the lab's page after two navigations, with Swipe anywhere: a drag right from mid-page
+21. **Swipe and pull:** on the lab's page after two navigations, with Swipe anywhere (an opt-in: Swipe to Navigate
+    defaults to Edges, which on iPhone is WebKit's own `allowsBackForwardNavigationGestures`): a drag right from mid-page
     goes back, left goes forward, short drags spring back; a horizontally scrolling area (a carousel) scrolls
     instead. Swipe edges: only drags from within a finger's width of the edge navigate. Pull on: at the top, a
     pull past the arrow's full turn taps a haptic and reloads with the spinner; scrolled down, a downward drag
@@ -3259,6 +3260,10 @@ start in a strip. The count is taken before Ardia checks history or whether the 
 so it includes drags Ardia couldn't have navigated or the page would have kept, and it is not a count of
 swipes the strip took from Ardia. It doesn't show that Android completed a back gesture either, and
 Android can consume the touch before the page sees it, so this is not a count of every system back gesture.
+
+The Edges default adds no settings telemetry. Watch the existing opt-in `page_swipes_system_back_yielded`
+count on Android and `page_swipes_overlapped` count on iOS for gesture conflicts after the change. Neither
+requires collecting a user's swipe preference, and these counts cannot break down usage by swipe mode.
 
 Off until the user chooses, in Settings (Share anonymous usage stats, with What's Sent) or on onboarding's last step. The consent model is the Mac's: nothing is sent, queued or counted while sharing is off, turning it off drops the queue, the day's counts and any request in flight at once, and an install ID is made only the first time sharing is turned on. Unlike the Mac, the phone sends no `daily_active` ping while sharing is off.
 

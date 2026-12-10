@@ -388,7 +388,6 @@ export function pruneExpiredArchive() {
 export function loadTabs() {
   flushTabWrites();
   const db = tabDatabase();
-  pruneExpiredArchive();
   const stored = readOpenTabs(db);
   const archivedCount = archivedCountThroughPending(db);
   useTabs.setState({ ...withSpaces(launchTabs(stored, archivedCount), data().spaces), incognito: false, listing: 0 });

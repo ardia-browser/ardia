@@ -211,6 +211,10 @@ export const PHONE_WHATS_SENT: { title: string; items: SentItem[] }[] = [
         fields: ["history_rereads"],
       },
       {
+        text: "In the same daily counts: how often the History list could not load results. A count only, never what you visited or searched for, and never while browsing privately",
+        fields: ["history_load_failures"],
+      },
+      {
         text: "In the same daily counts, on Android with Material You: how often the tab switcher offered its Archive suggestion again when you came back from your Incognito tabs. Counts only",
         fields: ["archive_card_reoffers"],
       },

@@ -120,6 +120,7 @@ export function startBrowser(beforeOpening: () => void = () => undefined, afterT
   restorePageTones(new Set(currentTabs().open.map((tab) => tab.id)));
   rememberPageTones(() => new Set(currentTabs().open.map((tab) => tab.id)));
   history().pruneBefore(Date.now() - HISTORY_RETENTION_MS);
+  whenIdle(pruneArchiveAfterLaunch, LAUNCH_PRUNE_AFTER_MS, LAUNCH_PRUNE_IDLE_MS);
   archiveDueTabs();
   archiveTimer = setInterval(archiveDueTabs, AUTO_ARCHIVE_CHECK_MS);
   listenToPages(pageEvent);
@@ -132,6 +133,13 @@ export function tellStoreHealth() {
   const health = browserDatabaseHealth();
   if (health !== "durable") showToast(STORE_HEALTH_WORDS[health], "warning", TOAST_ACTION_DURATION_MS);
   if (health === "recovered") acknowledgeBrowserDatabaseRecovery();
+}
+
+const LAUNCH_PRUNE_AFTER_MS = 1500;
+const LAUNCH_PRUNE_IDLE_MS = 1000;
+
+function pruneArchiveAfterLaunch() {
+  if (pruneExpiredArchive() > 0 && currentTabs().archive !== null) loadArchive();
 }
 
 let appActive = true;

@@ -31,7 +31,7 @@ object PagePayloads {
     fun state(context: Context, state: PageState, isPrivate: Boolean): Map<String, Any?> = mapOf(
         "url" to state.url,
         "title" to pageTitle(state.title),
-        "progress" to state.progress.toDouble(),
+        "progress" to shownProgress(state.progress),
         "isLoading" to state.isLoading,
         "canGoBack" to state.canGoBack,
         "canGoForward" to state.canGoForward,
@@ -48,6 +48,10 @@ object PagePayloads {
         "isLive" to state.isLive,
         "isPrivate" to isPrivate,
     )
+
+    const val PROGRESS_STEPS = 20.0
+
+    fun shownProgress(progress: Float): Double = if (progress >= 1f) 1.0 else (kotlin.math.floor(progress * PROGRESS_STEPS) / PROGRESS_STEPS).coerceAtLeast(0.0)
 
     fun security(security: PageSecurity): String = when (security) {
         PageSecurity.None -> "none"

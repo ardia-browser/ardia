@@ -141,7 +141,10 @@ impl Database {
         };
         let result = work(&conn);
         let mut readers = self.readers.lock();
-        if readers.len() < MAX_IDLE_READERS && !matches!(result, Err(StoreError::Corrupt)) {
+        if readers.len() < MAX_IDLE_READERS
+            && !self.writer.is_closed()
+            && !matches!(result, Err(StoreError::Corrupt))
+        {
             readers.push(conn);
         }
         result

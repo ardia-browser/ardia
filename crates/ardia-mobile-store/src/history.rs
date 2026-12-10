@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use rusqlite::{Connection, Row, Transaction, params};
 
 use ardia_omnibox::safety::{LONGEST_TITLE, LONGEST_URL, clamp_text};
@@ -10,7 +8,6 @@ use crate::tabs::is_syncable_url;
 
 pub const HISTORY_RETENTION_MS: i64 = 90 * 24 * 3_600_000;
 pub const SUMMARY_LIMIT: u32 = 5000;
-pub const SUMMARY_SCAN: u32 = 20_000;
 const LONGEST_PAGE: u32 = 1000;
 const MOST_WORDS: usize = 8;
 pub const MOST_DELETED_IDS: usize = 10_000;
@@ -96,7 +93,7 @@ pub struct HistoryDays {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HistoryChange {
     Added { visit: Visit },
-    Amended { visit: Visit },
+    Amended { visit: Visit, previous_url: String },
     RemovedVisits { ids: Vec<i64> },
     RemovedUrls { urls: Vec<String> },
     RemovedRange { from_ms: i64, to_ms: i64 },
@@ -160,18 +157,24 @@ pub fn amend(
     id: i64,
     url: Option<&str>,
     title: Option<&str>,
-) -> StoreResult<bool> {
+) -> StoreResult<Option<String>> {
     let url = url.map(stored_text).filter(|url| keeps_url(url));
     let title = title.map(stored_title).filter(|t| !t.is_empty());
     if url.is_none() && title.is_none() {
-        return Ok(false);
+        return Ok(None);
     }
-    let changed = tx
-        .prepare_cached(
+    let mut lookup = tx.prepare_cached("SELECT url FROM visits WHERE id = ?1")?;
+    let previous: Option<String> = lookup
+        .query_map(params![id], |row| row.get(0))?
+        .next()
+        .transpose()?;
+    if previous.is_some() {
+        tx.prepare_cached(
             "UPDATE visits SET url = coalesce(?2, url), title = coalesce(?3, title) WHERE id = ?1",
         )?
         .execute(params![id, url, title])?;
-    Ok(changed > 0)
+    }
+    Ok(previous)
 }
 
 pub fn by_id(conn: &Connection, id: i64) -> StoreResult<Option<Visit>> {
@@ -223,37 +226,37 @@ pub fn newest(conn: &Connection, limit: u32) -> StoreResult<Vec<Visit>> {
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
-#[must_use]
-pub fn summarize(newest_first: &[Visit], limit: usize) -> Vec<HistoryRow> {
-    let mut order: Vec<HistoryRow> = Vec::new();
-    let mut index: HashMap<&str, usize> = HashMap::new();
-    for visit in newest_first {
-        if let Some(&at) = index.get(visit.url.as_str()) {
-            if let Some(row) = order.get_mut(at) {
-                row.visits = row.visits.saturating_add(1);
-                if row.title.is_empty() {
-                    row.title.clone_from(&visit.title);
-                }
-            }
-        } else if order.len() < limit {
-            index.insert(&visit.url, order.len());
-            order.push(HistoryRow {
-                url: visit.url.clone(),
-                title: visit.title.clone(),
-                visits: 1,
-                last_visit_ms: visit.visited_ms,
-            });
-        }
-    }
-    order
+const NEWEST_TITLE: &str = "coalesce((SELECT t.title FROM visits t WHERE t.url = g.url AND t.title <> '' \
+     ORDER BY t.visited_ms DESC, t.id DESC LIMIT 1), '')";
+
+fn history_row(row: &Row<'_>) -> rusqlite::Result<HistoryRow> {
+    Ok(HistoryRow {
+        url: row.get(0)?,
+        visits: u32::try_from(row.get::<_, i64>(1)?).unwrap_or(u32::MAX),
+        last_visit_ms: row.get(2)?,
+        title: row.get(3)?,
+    })
 }
 
-pub fn summary(conn: &Connection, limit: u32, scan: u32) -> StoreResult<Vec<HistoryRow>> {
-    let visits = newest(conn, scan.min(SUMMARY_SCAN))?;
-    Ok(summarize(
-        &visits,
-        usize::try_from(limit.min(SUMMARY_LIMIT)).unwrap_or(0),
-    ))
+pub fn summary(conn: &Connection, limit: u32) -> StoreResult<Vec<HistoryRow>> {
+    let mut statement = conn.prepare_cached(&format!(
+        "SELECT g.url, g.visits, g.last_ms, {NEWEST_TITLE} FROM \
+         (SELECT url, count(*) AS visits, max(visited_ms) AS last_ms FROM visits \
+          GROUP BY url ORDER BY last_ms DESC, url ASC LIMIT ?1) g \
+         ORDER BY g.last_ms DESC, g.url ASC"
+    ))?;
+    let rows = statement.query_map(params![limit.min(SUMMARY_LIMIT)], history_row)?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+pub fn summary_of(conn: &Connection, url: &str) -> StoreResult<Option<HistoryRow>> {
+    let mut statement = conn.prepare_cached(&format!(
+        "SELECT g.url, g.visits, g.last_ms, {NEWEST_TITLE} FROM \
+         (SELECT url, count(*) AS visits, max(visited_ms) AS last_ms FROM visits WHERE url = ?1 \
+          GROUP BY url) g"
+    ))?;
+    let mut rows = statement.query_map(params![url], history_row)?;
+    Ok(rows.next().transpose()?)
 }
 
 #[must_use]
@@ -366,4 +369,82 @@ pub fn prune_before(tx: &Transaction<'_>, cutoff_ms: i64) -> StoreResult<u64> {
 pub fn count(conn: &Connection) -> StoreResult<u64> {
     let n: i64 = conn.query_row("SELECT count(*) FROM visits", [], |row| row.get(0))?;
     Ok(u64::try_from(n).unwrap_or(0))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use proptest::prelude::*;
+
+    use super::*;
+
+    fn store_of(visits: &[(u8, bool, i64)]) -> Connection {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::schema::migrate(&mut conn).unwrap();
+        let tx = conn.transaction().unwrap();
+        for (n, (page, titled, at)) in visits.iter().enumerate() {
+            let title = if *titled {
+                format!("Title {n}")
+            } else {
+                String::new()
+            };
+            record(
+                &tx,
+                &VisitInput {
+                    url: format!("https://p{page}.example/"),
+                    title,
+                    transition: Transition::Link,
+                    space_id: None,
+                    visited_ms: *at,
+                    is_private: false,
+                },
+            )
+            .unwrap();
+        }
+        tx.commit().unwrap();
+        conn
+    }
+
+    fn expected(conn: &Connection, limit: usize) -> Vec<HistoryRow> {
+        let mut by_url: BTreeMap<String, HistoryRow> = BTreeMap::new();
+        for visit in newest(conn, u32::MAX).unwrap() {
+            let row = by_url.entry(visit.url.clone()).or_insert(HistoryRow {
+                url: visit.url.clone(),
+                title: String::new(),
+                visits: 0,
+                last_visit_ms: visit.visited_ms,
+            });
+            row.visits += 1;
+            if row.title.is_empty() {
+                row.title.clone_from(&visit.title);
+            }
+        }
+        let mut rows: Vec<HistoryRow> = by_url.into_values().collect();
+        rows.sort_by(|a, b| {
+            b.last_visit_ms
+                .cmp(&a.last_visit_ms)
+                .then_with(|| a.url.cmp(&b.url))
+        });
+        rows.truncate(limit);
+        rows
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(128))]
+
+        #[test]
+        fn the_sql_summary_matches_a_walk_over_every_visit(
+            visits in prop::collection::vec((0u8..24, any::<bool>(), 0i64..40), 0..120),
+            limit in 0u32..30,
+        ) {
+            let conn = store_of(&visits);
+            let all = expected(&conn, usize::MAX);
+            prop_assert_eq!(summary(&conn, limit).unwrap(), expected(&conn, limit as usize));
+            for row in &all {
+                prop_assert_eq!(summary_of(&conn, &row.url).unwrap(), Some(row.clone()));
+            }
+            prop_assert_eq!(summary_of(&conn, "https://missing.example/").unwrap(), None);
+        }
+    }
 }

@@ -308,7 +308,7 @@ pub struct HistoryDays {
 #[uniffi::remote(Enum)]
 pub enum HistoryChange {
     Added { visit: Visit },
-    Amended { visit: Visit },
+    Amended { visit: Visit, previous_url: String },
     RemovedVisits { ids: Vec<i64> },
     RemovedUrls { urls: Vec<String> },
     RemovedRange { from_ms: i64, to_ms: i64 },

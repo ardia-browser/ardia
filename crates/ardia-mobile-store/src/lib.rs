@@ -692,18 +692,22 @@ impl Store {
         url: Option<String>,
         title: Option<String>,
     ) -> StoreResult<bool> {
-        let changed = self
+        let previous = self
             .db
             .write(move |tx| history::amend(tx, id, url.as_deref(), title.as_deref()))?;
-        if changed {
-            self.db.writer().flush()?;
-            let change = match self.db.read(|conn| history::by_id(conn, id))? {
-                Some(visit) => history::HistoryChange::Amended { visit },
-                None => history::HistoryChange::Reset,
-            };
-            self.emit(StoreEvent::HistoryChanged { change });
-        }
-        Ok(changed)
+        let Some(previous_url) = previous else {
+            return Ok(false);
+        };
+        self.db.writer().flush()?;
+        let change = match self.db.read(|conn| history::by_id(conn, id))? {
+            Some(visit) => history::HistoryChange::Amended {
+                visit,
+                previous_url,
+            },
+            None => history::HistoryChange::Reset,
+        };
+        self.emit(StoreEvent::HistoryChanged { change });
+        Ok(true)
     }
 
     pub fn history_page(
@@ -741,8 +745,11 @@ impl Store {
     }
 
     pub fn history_summary(&self, limit: u32) -> StoreResult<Vec<history::HistoryRow>> {
-        self.db
-            .read(|conn| history::summary(conn, limit, history::SUMMARY_SCAN))
+        self.db.read(|conn| history::summary(conn, limit))
+    }
+
+    pub fn history_summary_of(&self, url: &str) -> StoreResult<Option<history::HistoryRow>> {
+        self.db.read(|conn| history::summary_of(conn, url))
     }
 
     pub fn delete_history_urls(

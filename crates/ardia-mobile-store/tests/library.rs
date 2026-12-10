@@ -320,7 +320,11 @@ fn history_changes_carry_what_changed() {
         .unwrap()
         .unwrap();
     store
-        .amend_visit(first.id, None, Some("Renamed".to_owned()))
+        .amend_visit(
+            first.id,
+            Some("https://a.example/next".to_owned()),
+            Some("Renamed".to_owned()),
+        )
         .unwrap();
     assert_eq!(store.delete_visits(vec![second.id, 999_999]).unwrap(), 1);
     store.delete_history_range(0, 5).unwrap();
@@ -347,9 +351,14 @@ fn history_changes_carry_what_changed() {
         }
     );
     match &changes[2] {
-        HistoryChange::Amended { visit } => {
+        HistoryChange::Amended {
+            visit,
+            previous_url,
+        } => {
             assert_eq!(visit.id, first.id);
             assert_eq!(visit.title, "Renamed");
+            assert_eq!(visit.url, "https://a.example/next");
+            assert_eq!(previous_url, "https://a.example/");
         }
         other => panic!("expected an amendment, got {other:?}"),
     }

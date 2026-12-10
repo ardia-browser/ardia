@@ -102,15 +102,12 @@ pub const UNMEASURED_HEIGHT: f32 = 120.0;
 
 pub fn measured_panel(measured: Option<Bounds<Pixels>>, origin: [f32; 2], width: f32) -> Rect {
     match measured {
-        Some(bounds) => {
-            let (w, h) = crate::scale::logical_size(bounds.size);
-            Rect::new(
-                crate::scale::points(bounds.origin.x),
-                crate::scale::points(bounds.origin.y),
-                w,
-                h,
-            )
-        }
+        Some(bounds) => Rect::new(
+            crate::scale::points(bounds.origin.x),
+            crate::scale::points(bounds.origin.y),
+            width,
+            crate::scale::points(bounds.size.height),
+        ),
         None => Rect::new(origin[0], origin[1], width, UNMEASURED_HEIGHT),
     }
 }
@@ -240,8 +237,12 @@ mod tests {
             gpui::size(gpui::px(264. * scale), gpui::px(96. * scale)),
         );
         assert_eq!(
-            measured_panel(Some(measured), [0., 0.], 100.),
+            measured_panel(Some(measured), [0., 0.], 264.),
             Rect::new(40., 90., 264., 96.)
+        );
+        assert_eq!(
+            measured_panel(Some(measured), [0., 0.], 300.),
+            Rect::new(40., 90., 300., 96.)
         );
         assert_eq!(
             measured_panel(None, [12., 34.], 264.),

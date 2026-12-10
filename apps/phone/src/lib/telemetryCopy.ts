@@ -267,8 +267,13 @@ export const PHONE_WHATS_SENT: { title: string; items: SentItem[] }[] = [
         fields: ["full_page_pdf_provided"],
       },
       {
-        text: "In the same daily counts, on iPhone: how often you started a swipe back or forward on a page while the last swipe was still settling or its preview was still visible, never while browsing privately. Counts only, never which page or direction",
+        text: "In the same daily counts, on iPhone: how often a swipe back or forward on a page was ignored because the last swipe was still settling. Counts only, never which page",
         fields: ["page_swipes_overlapped"],
+      },
+      {
+        text: "In the same daily counts, on iPhone: how often you chained a swipe back or forward on a page while the last swipe was still settling or its preview was still visible, never while browsing privately. Counts only, never which page or direction",
+        fields: ["page_swipes_chained"],
+        os: "ios",
       },
       {
         text: "In the same daily counts, on Android: how often a sideways drag on a page was left to the system because it started in a system back gesture strip, never while browsing privately. Counts only, never which page, where you touched or which direction you swiped",
@@ -297,6 +302,16 @@ export const PHONE_WHATS_SENT: { title: string; items: SentItem[] }[] = [
       {
         text: "In the same daily counts, on Android: how often a pull to refresh waited eight seconds for the page to finish. Counts only, never which page, and never while browsing privately",
         fields: ["pull_refresh_timeouts"],
+      },
+      {
+        text: "In the same daily counts, on iPhone: how often a pull to refresh ended after two seconds because no reload started. Counts only, never which page, and never while browsing privately",
+        fields: ["pull_refresh_start_timeouts"],
+        os: "ios",
+      },
+      {
+        text: "In the same daily counts, on iPhone: how often a page entered full screen for an element. Counts only, never which page or element, and never while browsing privately",
+        fields: ["page_element_fullscreen_entered"],
+        os: "ios",
       },
       {
         text: "In the same daily counts, on iPhone: how often you left Ardia while a web video was in Picture in Picture or full screen, and how often it was still playing 5 seconds later with Ardia in the background. Counts only, never which video or page, and never while browsing privately",

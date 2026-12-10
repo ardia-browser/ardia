@@ -48,20 +48,19 @@ import Testing
     #expect(filteredBackPastHistory == .pastHistory)
   }
 
-  @Test func chainedBackSwipesStepPastStaleBackForwardList() {
+  @Test func chainedBackSwipesQueueDirectionalStepsUntilCurrentItemAdvances() {
     var chain = PageSwipeChain<String>()
     let items = ["A", "B", "C", "D"]
 
-    let first = chain.availability(
+    let firstAvailability = chain.availability(
       for: .back, items: items, currentIndex: 3,
       fallbackCanGoBack: true, fallbackCanGoForward: false,
       closesPastBack: false, reopensPastForward: false,
       committedDocuments: 1, sameDocumentNavigations: 0
     )
-    #expect(first == .directionalHistory)
+    #expect(firstAvailability == .directionalHistory)
 
-    chain.settling = .init(direction: .back, isPastHistory: false, target: nil)
-
+    chain.settling = .init(direction: .back, isPastHistory: false)
     let projectedSecond = chain.availability(
       for: .back, items: items, currentIndex: 3,
       fallbackCanGoBack: true, fallbackCanGoForward: false,
@@ -71,36 +70,52 @@ import Testing
     #expect(projectedSecond == .history(index: 1, item: "B"))
 
     chain.settling = nil
-    chain.recordNavigation(to: "C", from: "D", committedDocuments: 1, sameDocumentNavigations: 0)
+    let firstCommit = chain.resolveCommit(
+      direction: .back,
+      currentItem: "D",
+      committedDocuments: 1,
+      sameDocumentNavigations: 0,
+      isLoading: false
+    )
+    #expect(firstCommit == .navigate(.back))
+    chain.recordNavigation(direction: .back, from: "D", committedDocuments: 1, sameDocumentNavigations: 0)
 
-    let second = chain.availability(
+    let secondAvailability = chain.availability(
       for: .back, items: items, currentIndex: 3,
       fallbackCanGoBack: true, fallbackCanGoForward: false,
       closesPastBack: false, reopensPastForward: false,
       committedDocuments: 1, sameDocumentNavigations: 0
     )
-    #expect(second == .history(index: 1, item: "B"))
+    #expect(secondAvailability == .history(index: 1, item: "B"))
 
-    chain.settling = .init(direction: .back, isPastHistory: false, target: "B")
-    let projectedThird = chain.availability(
+    let secondCommitWhileUnmoved = chain.resolveCommit(
+      direction: .back,
+      currentItem: "D",
+      committedDocuments: 1,
+      sameDocumentNavigations: 0,
+      isLoading: true
+    )
+    #expect(secondCommitWhileUnmoved == .queued)
+    #expect(chain.queuedSteps == -1)
+
+    let thirdAvailability = chain.availability(
       for: .back, items: items, currentIndex: 3,
       fallbackCanGoBack: true, fallbackCanGoForward: false,
       closesPastBack: false, reopensPastForward: false,
       committedDocuments: 1, sameDocumentNavigations: 0
     )
-    #expect(projectedThird == .history(index: 0, item: "A"))
+    #expect(thirdAvailability == .history(index: 0, item: "A"))
 
-    chain.settling = nil
-    chain.recordNavigation(to: "B", from: "D", committedDocuments: 1, sameDocumentNavigations: 0)
-    let third = chain.availability(
-      for: .back, items: items, currentIndex: 3,
-      fallbackCanGoBack: true, fallbackCanGoForward: false,
-      closesPastBack: false, reopensPastForward: false,
-      committedDocuments: 1, sameDocumentNavigations: 0
+    let thirdCommitWhileUnmoved = chain.resolveCommit(
+      direction: .back,
+      currentItem: "D",
+      committedDocuments: 1,
+      sameDocumentNavigations: 0,
+      isLoading: true
     )
-    #expect(third == .history(index: 0, item: "A"))
+    #expect(thirdCommitWhileUnmoved == .queued)
+    #expect(chain.queuedSteps == -2)
 
-    chain.recordNavigation(to: "A", from: "D", committedDocuments: 1, sameDocumentNavigations: 0)
     let fourthBlocked = chain.availability(
       for: .back, items: items, currentIndex: 3,
       fallbackCanGoBack: true, fallbackCanGoForward: false,
@@ -108,12 +123,21 @@ import Testing
       committedDocuments: 1, sameDocumentNavigations: 0
     )
     #expect(fourthBlocked == .blocked)
+
+    #expect(chain.takeNextQueuedStep(currentItem: "D", committedDocuments: 1, sameDocumentNavigations: 0) == nil)
+    #expect(chain.takeNextQueuedStep(currentItem: "C", committedDocuments: 1, sameDocumentNavigations: 0) == .back)
+    #expect(chain.queuedSteps == -1)
+
+    chain.recordNavigation(direction: .back, from: "C", committedDocuments: 1, sameDocumentNavigations: 0)
+    #expect(chain.takeNextQueuedStep(currentItem: "C", committedDocuments: 1, sameDocumentNavigations: 0) == nil)
+    #expect(chain.takeNextQueuedStep(currentItem: "B", committedDocuments: 1, sameDocumentNavigations: 0) == .back)
+    #expect(chain.queuedSteps == 0)
   }
 
   @Test func chainedBackAtStartOfHistoryRespectsClosesPastBack() {
     var chain = PageSwipeChain<String>()
     let items = ["A", "B"]
-    chain.settling = .init(direction: .back, isPastHistory: false, target: "A")
+    chain.settling = .init(direction: .back, isPastHistory: false)
 
     let blocked = chain.availability(
       for: .back, items: items, currentIndex: 1,
@@ -132,10 +156,10 @@ import Testing
     #expect(past == .pastHistory)
   }
 
-  @Test func chainingForwardImmediatelyAfterBackTargetsOriginAndClearsPending() {
+  @Test func reversingWhileUnmovedOrProvisionalCancelsInFlightNavigation() {
     var chain = PageSwipeChain<String>()
     let items = ["A", "B", "C"]
-    chain.settling = .init(direction: .back, isPastHistory: false, target: "B")
+    chain.settling = .init(direction: .back, isPastHistory: false)
 
     let projectedForward = chain.availability(
       for: .forward, items: items, currentIndex: 2,
@@ -146,22 +170,90 @@ import Testing
     #expect(projectedForward == .history(index: 2, item: "C"))
 
     chain.settling = nil
-    chain.recordNavigation(to: "B", from: "C", committedDocuments: 2, sameDocumentNavigations: 0)
-    let forward = chain.availability(
-      for: .forward, items: items, currentIndex: 2,
-      fallbackCanGoBack: true, fallbackCanGoForward: false,
-      closesPastBack: false, reopensPastForward: false,
-      committedDocuments: 2, sameDocumentNavigations: 0
-    )
-    #expect(forward == .history(index: 2, item: "C"))
+    chain.recordNavigation(direction: .back, from: "C", committedDocuments: 2, sameDocumentNavigations: 0)
 
-    chain.recordNavigation(to: "C", from: "C", committedDocuments: 2, sameDocumentNavigations: 0)
+    let cancelUnmoved = chain.resolveCommit(
+      direction: .forward,
+      currentItem: "C",
+      committedDocuments: 2,
+      sameDocumentNavigations: 0,
+      isLoading: true
+    )
+    #expect(cancelUnmoved == .cancelInFlight)
+    #expect(chain.pending == nil)
+    #expect(chain.queuedSteps == 0)
+
+    chain.recordNavigation(direction: .back, from: "C", committedDocuments: 2, sameDocumentNavigations: 0)
+    let cancelMidProvisional = chain.resolveCommit(
+      direction: .forward,
+      currentItem: "B",
+      committedDocuments: 2,
+      sameDocumentNavigations: 0,
+      isLoading: true
+    )
+    #expect(cancelMidProvisional == .cancelInFlight)
+    #expect(chain.pending == nil)
+
+    chain.recordNavigation(direction: .back, from: "C", committedDocuments: 2, sameDocumentNavigations: 0)
+    let forwardAfterCommit = chain.resolveCommit(
+      direction: .forward,
+      currentItem: "B",
+      committedDocuments: 3,
+      sameDocumentNavigations: 0,
+      isLoading: true
+    )
+    #expect(forwardAfterCommit == .navigate(.forward))
+
+    chain.recordNavigation(direction: .back, from: "C", committedDocuments: 2, sameDocumentNavigations: 0)
+    let forwardAfterSameURLTraversal = chain.resolveCommit(
+      direction: .forward,
+      currentItem: "B",
+      committedDocuments: 2,
+      sameDocumentNavigations: 0,
+      isLoading: false
+    )
+    #expect(forwardAfterSameURLTraversal == .navigate(.forward))
+  }
+
+  @Test func reversingCancelsQueuedStepBeforeCancellingInFlight() {
+    var chain = PageSwipeChain<String>()
+    chain.recordNavigation(direction: .back, from: "D", committedDocuments: 1, sameDocumentNavigations: 0)
+    #expect(
+      chain.resolveCommit(
+        direction: .back,
+        currentItem: "D",
+        committedDocuments: 1,
+        sameDocumentNavigations: 0,
+        isLoading: true
+      ) == .queued
+    )
+    #expect(chain.queuedSteps == -1)
+
+    let cancelledQueue = chain.resolveCommit(
+      direction: .forward,
+      currentItem: "D",
+      committedDocuments: 1,
+      sameDocumentNavigations: 0,
+      isLoading: true
+    )
+    #expect(cancelledQueue == .cancelledQueuedStep)
+    #expect(chain.queuedSteps == 0)
+    #expect(chain.pending != nil)
+
+    let cancelledInFlight = chain.resolveCommit(
+      direction: .forward,
+      currentItem: "D",
+      committedDocuments: 1,
+      sameDocumentNavigations: 0,
+      isLoading: true
+    )
+    #expect(cancelledInFlight == .cancelInFlight)
     #expect(chain.pending == nil)
   }
 
   @Test func settlingPastHistoryBlocksAdditionalChainedSwipes() {
     var chain = PageSwipeChain<String>()
-    chain.settling = .init(direction: .back, isPastHistory: true, target: nil)
+    chain.settling = .init(direction: .back, isPastHistory: true)
     let result = chain.availability(
       for: .back, items: ["A"], currentIndex: 0,
       fallbackCanGoBack: false, fallbackCanGoForward: false,
@@ -174,13 +266,63 @@ import Testing
   @Test func pendingNavigationExpiresAfterCommitSameDocOrCurrentItemMove() {
     var chain = PageSwipeChain<String>()
     let items = ["A", "B", "C"]
-    chain.recordNavigation(to: "B", from: "C", committedDocuments: 4, sameDocumentNavigations: 1)
+    chain.recordNavigation(direction: .back, from: "C", committedDocuments: 4, sameDocumentNavigations: 1)
 
     #expect(chain.logicalIndex(in: items, currentIndex: 2, committedDocuments: 4, sameDocumentNavigations: 1) == 1)
     #expect(chain.logicalIndex(in: items, currentIndex: 2, committedDocuments: 5, sameDocumentNavigations: 1) == 2)
     #expect(chain.logicalIndex(in: items, currentIndex: 2, committedDocuments: 4, sameDocumentNavigations: 2) == 2)
     #expect(chain.logicalIndex(in: items, currentIndex: 1, committedDocuments: 4, sameDocumentNavigations: 1) == 1)
-    #expect(chain.logicalIndex(in: ["A", "C"], currentIndex: 1, committedDocuments: 4, sameDocumentNavigations: 1) == 1)
+  }
+
+  @Test func navigationArrivalDetectsSameURLTraversalWithoutTriggeringOnProvisionalLoads() {
+    #expect(
+      !PageSwipeChain<String>.hasNavigationArrived(
+        committedDocuments: 2, initialCommittedDocuments: 2,
+        sameDocumentNavigations: 0, initialSameDocumentNavigations: 0,
+        currentItemMoved: true, isLoading: true,
+        hasQueuedSteps: false, hasFailure: false
+      )
+    )
+    #expect(
+      PageSwipeChain<String>.hasNavigationArrived(
+        committedDocuments: 2, initialCommittedDocuments: 2,
+        sameDocumentNavigations: 0, initialSameDocumentNavigations: 0,
+        currentItemMoved: true, isLoading: false,
+        hasQueuedSteps: false, hasFailure: false
+      )
+    )
+    #expect(
+      PageSwipeChain<String>.hasNavigationArrived(
+        committedDocuments: 3, initialCommittedDocuments: 2,
+        sameDocumentNavigations: 0, initialSameDocumentNavigations: 0,
+        currentItemMoved: true, isLoading: true,
+        hasQueuedSteps: false, hasFailure: false
+      )
+    )
+    #expect(
+      PageSwipeChain<String>.hasNavigationArrived(
+        committedDocuments: 2, initialCommittedDocuments: 2,
+        sameDocumentNavigations: 1, initialSameDocumentNavigations: 0,
+        currentItemMoved: false, isLoading: true,
+        hasQueuedSteps: false, hasFailure: false
+      )
+    )
+    #expect(
+      !PageSwipeChain<String>.hasNavigationArrived(
+        committedDocuments: 3, initialCommittedDocuments: 2,
+        sameDocumentNavigations: 0, initialSameDocumentNavigations: 0,
+        currentItemMoved: true, isLoading: false,
+        hasQueuedSteps: true, hasFailure: false
+      )
+    )
+    #expect(
+      PageSwipeChain<String>.hasNavigationArrived(
+        committedDocuments: 2, initialCommittedDocuments: 2,
+        sameDocumentNavigations: 0, initialSameDocumentNavigations: 0,
+        currentItemMoved: false, isLoading: false,
+        hasQueuedSteps: false, hasFailure: true
+      )
+    )
   }
 
   @Test func unrestoredEmptyHistoryFallsBackWhenIdleAndBlocksWhileSettling() {
@@ -193,7 +335,7 @@ import Testing
         committedDocuments: 0, sameDocumentNavigations: 0
       ) == .directionalHistory
     )
-    chain.settling = .init(direction: .back, isPastHistory: false, target: nil)
+    chain.settling = .init(direction: .back, isPastHistory: false)
     #expect(
       chain.availability(
         for: .back, items: [], currentIndex: -1,

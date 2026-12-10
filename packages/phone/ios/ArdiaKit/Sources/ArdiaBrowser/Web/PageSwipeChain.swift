@@ -3,13 +3,18 @@ import Foundation
 
 public struct PageSwipeChain<Item: Equatable & Sendable>: Equatable, Sendable {
   public struct PendingNavigation: Equatable, Sendable {
-    public let target: Item
+    public let direction: SwipeNavigationDirection
     public let from: Item
     public let committedDocuments: Int
     public let sameDocumentNavigations: Int
 
-    public init(target: Item, from: Item, committedDocuments: Int, sameDocumentNavigations: Int) {
-      self.target = target
+    public init(
+      direction: SwipeNavigationDirection,
+      from: Item,
+      committedDocuments: Int,
+      sameDocumentNavigations: Int
+    ) {
+      self.direction = direction
       self.from = from
       self.committedDocuments = committedDocuments
       self.sameDocumentNavigations = sameDocumentNavigations
@@ -19,12 +24,10 @@ public struct PageSwipeChain<Item: Equatable & Sendable>: Equatable, Sendable {
   public struct SettlingCommit: Equatable, Sendable {
     public let direction: SwipeNavigationDirection
     public let isPastHistory: Bool
-    public let target: Item?
 
-    public init(direction: SwipeNavigationDirection, isPastHistory: Bool, target: Item?) {
+    public init(direction: SwipeNavigationDirection, isPastHistory: Bool) {
       self.direction = direction
       self.isPastHistory = isPastHistory
-      self.target = target
     }
   }
 
@@ -35,35 +38,62 @@ public struct PageSwipeChain<Item: Equatable & Sendable>: Equatable, Sendable {
     case blocked
   }
 
+  public enum CommitAction: Equatable, Sendable {
+    case navigate(SwipeNavigationDirection)
+    case queued
+    case cancelInFlight
+    case cancelledQueuedStep
+  }
+
   public var pending: PendingNavigation?
+  public var queuedSteps: Int
   public var settling: SettlingCommit?
 
-  public init(pending: PendingNavigation? = nil, settling: SettlingCommit? = nil) {
+  public var hasQueuedSteps: Bool { queuedSteps != 0 }
+
+  public init(
+    pending: PendingNavigation? = nil,
+    queuedSteps: Int = 0,
+    settling: SettlingCommit? = nil
+  ) {
     self.pending = pending
+    self.queuedSteps = queuedSteps
     self.settling = settling
   }
 
   public mutating func reset() {
     pending = nil
+    queuedSteps = 0
     settling = nil
   }
 
+  public mutating func clearQueue() {
+    queuedSteps = 0
+  }
+
   public mutating func recordNavigation(
-    to target: Item,
+    direction: SwipeNavigationDirection,
     from current: Item,
     committedDocuments: Int,
     sameDocumentNavigations: Int
   ) {
-    if target == current {
-      pending = nil
-    } else {
-      pending = PendingNavigation(
-        target: target,
-        from: current,
-        committedDocuments: committedDocuments,
-        sameDocumentNavigations: sameDocumentNavigations
-      )
-    }
+    pending = PendingNavigation(
+      direction: direction,
+      from: current,
+      committedDocuments: committedDocuments,
+      sameDocumentNavigations: sameDocumentNavigations
+    )
+  }
+
+  public func isPendingUnmoved(
+    currentItem: Item?,
+    committedDocuments: Int,
+    sameDocumentNavigations: Int
+  ) -> Bool {
+    guard let pending, let currentItem else { return false }
+    return pending.from == currentItem
+      && pending.committedDocuments == committedDocuments
+      && pending.sameDocumentNavigations == sameDocumentNavigations
   }
 
   public func logicalIndex(
@@ -73,16 +103,14 @@ public struct PageSwipeChain<Item: Equatable & Sendable>: Equatable, Sendable {
     sameDocumentNavigations: Int
   ) -> Int? {
     guard items.indices.contains(currentIndex) else { return nil }
-    let current = items[currentIndex]
-    if let pending,
-       pending.committedDocuments == committedDocuments,
-       pending.sameDocumentNavigations == sameDocumentNavigations,
-       pending.from == current,
-       pending.target != current,
-       let pendingIndex = items.firstIndex(of: pending.target) {
-      return pendingIndex
-    }
-    return currentIndex
+    let unmoved = isPendingUnmoved(
+      currentItem: items[currentIndex],
+      committedDocuments: committedDocuments,
+      sameDocumentNavigations: sameDocumentNavigations
+    )
+    let offset = (unmoved ? Self.step(for: pending!.direction) : 0) + queuedSteps
+    guard offset != 0 else { return currentIndex }
+    return min(max(currentIndex + offset, 0), items.count - 1)
   }
 
   public func availability(
@@ -99,37 +127,111 @@ public struct PageSwipeChain<Item: Equatable & Sendable>: Equatable, Sendable {
     if let settling, settling.isPastHistory { return .blocked }
     let allowsPast = direction == .back ? closesPastBack : reopensPastForward
     if items.indices.contains(currentIndex) {
-      let projected = logicalIndex(
-        in: items,
-        currentIndex: currentIndex,
+      let unmoved = isPendingUnmoved(
+        currentItem: items[currentIndex],
         committedDocuments: committedDocuments,
         sameDocumentNavigations: sameDocumentNavigations
-      ) ?? currentIndex
-      let isChaining = settling != nil || projected != currentIndex
+      )
+      let isChaining = settling != nil || unmoved || queuedSteps != 0
       guard isChaining else {
         let canStep = direction == .back ? fallbackCanGoBack : fallbackCanGoForward
         if canStep { return .directionalHistory }
         return allowsPast ? .pastHistory : .blocked
       }
-      var base = projected
-      if let settling {
-        if let target = settling.target, let targetIndex = items.firstIndex(of: target) {
-          base = targetIndex
-        } else {
-          let stepped = base + (settling.direction == .back ? -1 : 1)
-          if items.indices.contains(stepped) { base = stepped }
-        }
-      }
-      let next = base + (direction == .back ? -1 : 1)
+      let unappliedOffset = (unmoved ? Self.step(for: pending!.direction) : 0)
+        + queuedSteps
+        + (settling.map { Self.step(for: $0.direction) } ?? 0)
+      let next = currentIndex + unappliedOffset + Self.step(for: direction)
       if items.indices.contains(next) {
         return .history(index: next, item: items[next])
       }
       return allowsPast ? .pastHistory : .blocked
     }
-    if settling != nil { return .blocked }
+    if settling != nil || queuedSteps != 0 { return .blocked }
     let hasFallback = direction == .back ? fallbackCanGoBack : fallbackCanGoForward
     if hasFallback { return .directionalHistory }
     return allowsPast ? .pastHistory : .blocked
+  }
+
+  public mutating func resolveCommit(
+    direction: SwipeNavigationDirection,
+    currentItem: Item?,
+    committedDocuments: Int,
+    sameDocumentNavigations: Int,
+    isLoading: Bool
+  ) -> CommitAction {
+    let step = Self.step(for: direction)
+    if isPendingUnmoved(
+      currentItem: currentItem,
+      committedDocuments: committedDocuments,
+      sameDocumentNavigations: sameDocumentNavigations
+    ), let pending {
+      if direction == pending.direction {
+        queuedSteps += step
+        return .queued
+      }
+      if queuedSteps != 0 {
+        queuedSteps += step
+        return .cancelledQueuedStep
+      }
+      self.pending = nil
+      return .cancelInFlight
+    }
+    let provisionalReversal = pending != nil
+      && pending?.direction != direction
+      && pending?.committedDocuments == committedDocuments
+      && pending?.sameDocumentNavigations == sameDocumentNavigations
+      && isLoading
+    if provisionalReversal, queuedSteps == 0 {
+      pending = nil
+      return .cancelInFlight
+    }
+    pending = nil
+    if queuedSteps == 0 {
+      return .navigate(direction)
+    }
+    if (queuedSteps < 0 && step > 0) || (queuedSteps > 0 && step < 0) {
+      queuedSteps += step
+      return .cancelledQueuedStep
+    }
+    queuedSteps += step
+    return .queued
+  }
+
+  public mutating func takeNextQueuedStep(
+    currentItem: Item?,
+    committedDocuments: Int,
+    sameDocumentNavigations: Int
+  ) -> SwipeNavigationDirection? {
+    guard queuedSteps != 0 else { return nil }
+    if isPendingUnmoved(
+      currentItem: currentItem,
+      committedDocuments: committedDocuments,
+      sameDocumentNavigations: sameDocumentNavigations
+    ) {
+      return nil
+    }
+    pending = nil
+    let direction: SwipeNavigationDirection = queuedSteps < 0 ? .back : .forward
+    queuedSteps -= Self.step(for: direction)
+    return direction
+  }
+
+  public static func hasNavigationArrived(
+    committedDocuments: Int,
+    initialCommittedDocuments: Int,
+    sameDocumentNavigations: Int,
+    initialSameDocumentNavigations: Int,
+    currentItemMoved: Bool,
+    isLoading: Bool,
+    hasQueuedSteps: Bool,
+    hasFailure: Bool
+  ) -> Bool {
+    guard !hasQueuedSteps else { return false }
+    if hasFailure { return true }
+    if committedDocuments != initialCommittedDocuments { return true }
+    if sameDocumentNavigations != initialSameDocumentNavigations { return true }
+    return currentItemMoved && !isLoading
   }
 
   public static func direction(
@@ -175,5 +277,9 @@ public struct PageSwipeChain<Item: Equatable & Sendable>: Equatable, Sendable {
   public static func paintGrace(remaining: Duration, firstPaintGrace: Duration) -> Duration {
     guard remaining > .zero else { return .zero }
     return min(firstPaintGrace, remaining)
+  }
+
+  private static func step(for direction: SwipeNavigationDirection) -> Int {
+    direction == .back ? -1 : 1
   }
 }

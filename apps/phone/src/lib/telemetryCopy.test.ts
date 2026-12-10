@@ -102,12 +102,33 @@ test("What’s Sent discloses touch-finished deck opens without tab, page or tou
   assert.match(item.text, /Private browsing is excluded/);
 });
 
-test("What’s Sent discloses overlapped page swipes as taken while settling or previewing without page or direction", () => {
-  const item = PHONE_WHATS_SENT.flatMap((section) => section.items).find((entry) => entry.fields.includes("page_swipes_overlapped"))!;
-  assert.deepEqual(item.fields, ["page_swipes_overlapped"]);
-  assert.match(item.text, /on iPhone/);
-  assert.match(item.text, /started a swipe back or forward on a page while the last swipe was still settling or its preview was still visible/);
-  assert.doesNotMatch(item.text, /ignored/);
-  assert.match(item.text, /never while browsing privately/);
-  assert.match(item.text, /never which page or direction/);
+test("What’s Sent discloses chained page swipes distinctly from legacy overlapped refusals without page or direction", () => {
+  const items = PHONE_WHATS_SENT.flatMap((section) => section.items);
+  const chained = items.find((entry) => entry.fields.includes("page_swipes_chained"))!;
+  const overlapped = items.find((entry) => entry.fields.includes("page_swipes_overlapped"))!;
+  assert.deepEqual(chained.fields, ["page_swipes_chained"]);
+  assert.equal(chained.os, "ios");
+  assert.match(chained.text, /on iPhone/);
+  assert.match(chained.text, /chained a swipe back or forward on a page while the last swipe was still settling or its preview was still visible/);
+  assert.doesNotMatch(chained.text, /ignored/);
+  assert.match(chained.text, /never while browsing privately/);
+  assert.match(chained.text, /never which page or direction/);
+  assert.deepEqual(overlapped.fields, ["page_swipes_overlapped"]);
+  assert.match(overlapped.text, /ignored because the last swipe was still settling/);
+});
+
+test("What’s Sent discloses iPhone pull-to-refresh start timeouts and element fullscreen entries only on iOS and excludes private browsing", () => {
+  const items = PHONE_WHATS_SENT.flatMap((section) => section.items);
+  const refresh = items.find((entry) => entry.fields.includes("pull_refresh_start_timeouts"))!;
+  const fullscreen = items.find((entry) => entry.fields.includes("page_element_fullscreen_entered"))!;
+  assert.deepEqual(refresh.fields, ["pull_refresh_start_timeouts"]);
+  assert.equal(refresh.os, "ios");
+  assert.match(refresh.text, /on iPhone: how often a pull to refresh ended after two seconds because no reload started/);
+  assert.match(refresh.text, /never which page/);
+  assert.match(refresh.text, /never while browsing privately/);
+  assert.deepEqual(fullscreen.fields, ["page_element_fullscreen_entered"]);
+  assert.equal(fullscreen.os, "ios");
+  assert.match(fullscreen.text, /on iPhone: how often a page entered full screen for an element/);
+  assert.match(fullscreen.text, /never which page or element/);
+  assert.match(fullscreen.text, /never while browsing privately/);
 });

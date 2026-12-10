@@ -10,7 +10,7 @@ import { tabSpacesFor } from "../tabs/spaces";
 import type { Design } from "../../lib/design";
 import { pinKey, pinsStillOnTheirWay } from "./spaces";
 import { keepUnchanged } from "../../lib/keepUnchanged";
-import { launchSpace, pickAfterView, spaceSwipeConfirmation, startupPatch, syncViewLoaded } from "./syncRules";
+import { launchSpace, pickAfterView, spacePickSequence, spaceSwipeConfirmation, startupPatch, syncViewLoaded } from "./syncRules";
 
 export const notePinSent = (profileSyncId: string | null, url: string) =>
   useSync.setState((state) => ({ pinsOnTheirWay: [...state.pinsOnTheirWay, pinKey(profileSyncId, url)] }));
@@ -95,22 +95,19 @@ export function setSpacesDesign(design: Design) {
 }
 
 const swipeConfirmation = spaceSwipeConfirmation();
-let latestPick = 0;
-
-const acceptsView = (view: SyncedView, current: SyncedView) =>
-  (view.selectionSequence ?? 0) >= Math.max(latestPick, current.selectionSequence ?? 0);
+const pickSequence = spacePickSequence();
 
 export function pickSpace(profileSyncId: string, swipeConfirmed?: () => void) {
-  const pick = Math.max(latestPick, syncData().view.selectionSequence ?? 0) + 1;
-  latestPick = pick;
+  const pick = pickSequence.start(syncData().view);
   const recover = () => {
-    if (pick !== latestPick || syncData().pickedProfileId !== profileSyncId) return;
+    if (!pickSequence.isLatest(pick) || syncData().pickedProfileId !== profileSyncId) return;
     swipeConfirmation.cancel();
     useSync.setState({ pickedProfileId: null });
   };
   swipeConfirmation.wait(profileSyncId, pick, swipeConfirmed, recover);
   useSync.setState({ pickedProfileId: profileSyncId });
   void settled(() => sync.selectProfile(profileSyncId, pick).then(() => true), false).then((done) => {
+    pickSequence.settle(pick, done);
     if (!done) recover();
   });
 }
@@ -124,7 +121,7 @@ function publish(patch: Partial<SyncData>) {
 
 function publishView(view: SyncedView) {
   const state = syncData();
-  if (!acceptsView(view, state.view)) return;
+  if (!pickSequence.accepts(view, state.view)) return;
   seen.view = true;
   publish({
     view,
@@ -187,7 +184,7 @@ export function startSyncSources(onInbox: () => void) {
   void Promise.all([settled(() => sync.status(), null), settled(() => sync.view(), null)]).then(([status, view]) => {
     fetched = true;
     const state = syncData();
-    const initial = view && acceptsView(view, state.view) ? view : null;
+    const initial = view && pickSequence.accepts(view, state.view) ? view : null;
     const patch = startupPatch(status, initial, seen);
     publish({
       ...patch,

@@ -3,6 +3,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { registerHooks } from "node:module";
 import test, { mock } from "node:test";
+import { setImmediate } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { SyncEvent } from "../../platform/sync.ts";
 import { NOW, status, view } from "../../../test/syncFixture.ts";
@@ -340,12 +341,16 @@ async function loadSpaceSync(scenario: string) {
   const dependency = `data:text/javascript,${encodeURIComponent(`
     export let emit;
     export const picks = [];
+    export const selections = new Map();
     export const shown = [];
     export const sync = {
       addListener: (listener) => { emit = listener; },
       status: async () => null,
       view: async () => null,
-      selectProfile: async (...pick) => { picks.push(pick); },
+      selectProfile: async (id, sequence) => {
+        picks.push([id, sequence]);
+        await selections.get(sequence);
+      },
     };
     export const settled = (call, fallback) => Promise.resolve().then(call).catch(() => fallback);
     export const setTabProfile = (id) => shown.push(id), applyTabSpaces = () => {}, history = () => {};
@@ -360,14 +365,29 @@ async function loadSpaceSync(scenario: string) {
     },
   });
   const store: typeof import("./store.ts") = await import(storeUrl).finally(() => hook.deregister());
-  const native = await import(dependency) as { emit: (event: SyncEvent) => void; picks: [string, number][]; shown: (string | null)[] };
+  const native = await import(dependency) as {
+    emit: (event: SyncEvent) => void;
+    picks: [string, number][];
+    selections: Map<number, Promise<void>>;
+    shown: (string | null)[];
+  };
   return { ...store, native };
 }
 
-const spaceView = (id: string, selectionSequence: number): SyncEvent => ({
+const spaceView = (id: string, selectionSequence: number) => ({
   name: "sync.view",
   view: { ...view({ selectedProfileId: id, shownProfileId: id }), selectionSequence },
-});
+} satisfies SyncEvent);
+
+function deferredSelection() {
+  let resolve = () => {};
+  let reject: (error: Error) => void = () => {};
+  const promise = new Promise<void>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
 
 test("a rapid return to Personal awaits its own native confirmation and ignores delayed Work views", async (t) => {
   const { pickSpace, selectedProfileId, startSyncSources, syncData, native } = await loadSpaceSync("confirmed");
@@ -413,7 +433,7 @@ test("expired swipe recovery still keeps delayed Work views out of the deck", as
   native.emit(spaceView("personal", 0));
   pickSpace("work", confirmed);
   pickSpace("personal", confirmed);
-  await Promise.resolve();
+  await setImmediate();
   assert.deepEqual(native.picks, [["work", 1], ["personal", 2]]);
 
   t.mock.timers.tick(SPACE_SWIPE_CONFIRM_MS);
@@ -428,6 +448,61 @@ test("expired swipe recovery still keeps delayed Work views out of the deck", as
 
   native.emit(spaceView("work", 3));
   assert.equal(selectedProfileId(), "work");
+});
+
+test("a rejected Space pick accepts fresh views at the previous native sequence", async (t) => {
+  const { pickSpace, selectedProfileId, startSyncSources, syncData, native } = await loadSpaceSync("rejected");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const confirmed = t.mock.fn();
+  const selection = deferredSelection();
+  native.selections.set(1, selection.promise);
+  startSyncSources(() => undefined);
+  native.emit({ name: "sync.status", status: status() });
+  native.emit(spaceView("personal", 0));
+
+  pickSpace("work", confirmed);
+  assert.equal(selectedProfileId(), "work");
+  await setImmediate();
+  assert.deepEqual(native.picks, [["work", 1]]);
+  selection.reject(new Error("Native selection rejected"));
+  await setImmediate();
+  assert.equal(syncData().pickedProfileId, null);
+  assert.equal(selectedProfileId(), "personal");
+
+  const fresh = spaceView("personal", 0);
+  fresh.view.syncedAt = NOW;
+  native.emit(fresh);
+  assert.equal(syncData().view.syncedAt, NOW);
+  assert.equal(confirmed.mock.callCount(), 0);
+});
+
+test("an older rejected Space pick keeps the newer pick's sequence floor", async (t) => {
+  const { pickSpace, startSyncSources, syncData, native } = await loadSpaceSync("olderRejected");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const confirmed = t.mock.fn();
+  const older = deferredSelection();
+  const newer = deferredSelection();
+  native.selections.set(1, older.promise);
+  native.selections.set(2, newer.promise);
+  startSyncSources(() => undefined);
+  native.emit({ name: "sync.status", status: status() });
+  const initial = spaceView("personal", 0);
+  native.emit(initial);
+
+  pickSpace("work");
+  pickSpace("personal", confirmed);
+  await setImmediate();
+  assert.deepEqual(native.picks, [["work", 1], ["personal", 2]]);
+  older.reject(new Error("Native selection rejected"));
+  await setImmediate();
+  native.emit(spaceView("work", 1));
+  assert.deepEqual(syncData().view, initial.view);
+  assert.equal(syncData().pickedProfileId, "personal");
+
+  newer.resolve();
+  native.emit(spaceView("personal", 2));
+  assert.equal(syncData().pickedProfileId, null);
+  assert.equal(confirmed.mock.callCount(), 1);
 });
 
 test("sync's view counts as loaded only once a real view has come and native has read its cached spaces", () => {

@@ -167,6 +167,30 @@ export function launchSpace(view: SyncedView, status: Pick<SyncStatus, "isEnable
 
 export const pickAfterView = (picked: string | null, view: SyncedView) => (picked !== null && (view.shownProfileId ?? view.selectedProfileId) === picked ? null : picked);
 
+export function spacePickSequence() {
+  let issued = 0;
+  let accepted = 0;
+  const inFlight = new Set<number>();
+  return {
+    start(current: SyncedView) {
+      issued = Math.max(issued, current.selectionSequence ?? 0) + 1;
+      inFlight.add(issued);
+      return issued;
+    },
+    settle(sequence: number, succeeded: boolean) {
+      inFlight.delete(sequence);
+      if (succeeded) accepted = Math.max(accepted, sequence);
+    },
+    isLatest: (sequence: number) => sequence === issued,
+    accepts(view: SyncedView, current: SyncedView) {
+      const sequence = view.selectionSequence ?? 0;
+      if (sequence < Math.max(accepted, current.selectionSequence ?? 0)) return false;
+      for (const pending of inFlight) if (sequence < pending) return false;
+      return true;
+    },
+  };
+}
+
 export const SPACE_SWIPE_CONFIRM_MS = 900;
 
 export function spaceSwipeConfirmation() {

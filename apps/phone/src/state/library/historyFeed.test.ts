@@ -169,8 +169,10 @@ test("search matches the canonical merged title and preserves the winner's date 
 test("deleting while a replacement search reads cannot restore the entry or lose the pending query", async () => {
   const synced = [{ url: "https://news.example/", title: "News", visitedAt: at(0) }];
   const { feed, log } = world([visit(synced[0]!.url, "News", at(2))]);
-  const stale = Promise.withResolvers<void>();
-  const restarted = Promise.withResolvers<void>();
+  let releaseStale = () => {};
+  let signalRestarted = () => {};
+  const stale = new Promise<void>((resolve) => { releaseStale = resolve; });
+  const restarted = new Promise<void>((resolve) => { signalRestarted = resolve; });
   let hidden: HiddenHistory = {};
   let opens = 0;
   const loader = library(() => {
@@ -178,8 +180,8 @@ test("deleting while a replacement search reads cannot restore the entry or lose
     return {
       feed: feed(synced, hidden, { read: async (before, limit) => {
         const rows = await log.readBefore(before, limit);
-        if (loading === 2) await stale.promise;
-        if (loading === 3) restarted.resolve();
+        if (loading === 2) await stale;
+        if (loading === 3) signalRestarted();
         return rows;
       } }),
       deleteEntry(entry) {
@@ -192,8 +194,8 @@ test("deleting while a replacement search reads cannot restore the entry or lose
   const searching = loader.load("news");
   loader.remove(loader.state().history[0]!);
   assert.deepEqual(loader.state().history, []);
-  await restarted.promise;
-  stale.resolve();
+  await restarted;
+  releaseStale();
   await searching;
   assert.equal(loader.state().historyQuery, "news");
   assert.deepEqual(loader.state().history, []);

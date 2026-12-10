@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createPageEvents, type NativePageEvent } from "../../../../../packages/phone/src/pageEvents.ts";
-import type { NativeState } from "../../../../../packages/phone/src/normalize.ts";
-import type { PageEngineEvent } from "../../../../../packages/phone/src/pageTypes.ts";
+import { createPageEvents, type NativePageEvent } from "@ardia/phone-native/src/pageEvents.ts";
+import type { NativeState } from "@ardia/phone-native/src/normalize.ts";
+import type { PageEngineEvent } from "@ardia/phone-native/src/pageTypes.ts";
 import { mergeNativeState } from "../../../../../packages/phone/src/statePatch.ts";
 
 const full = { title: "News", progress: 0.3, isLoading: true, canGoBack: false, canGoForward: false, url: "https://news.example/", failure: { kind: "network", title: "Offline" } };
@@ -29,16 +29,22 @@ const oldPage = { title: "Old page", url: "https://a.example/", progress: 0.3, i
 const newPage = { ...oldPage, title: "New page", url: "https://b.example/", progress: 0.5 };
 const progressPatch = { patch: true, progress: 0.5 };
 
+function deferred<T>() {
+  let resolve: (value: T) => void = () => {};
+  const promise = new Promise<T>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
 function events() {
   let listener: ((event: NativePageEvent) => void) | null = null;
-  const reads: ReturnType<typeof Promise.withResolvers<NativeState | null>>[] = [];
+  const reads: ReturnType<typeof deferred<NativeState | null>>[] = [];
   const pageEvents = createPageEvents({
     subscribe(receive) {
       listener = receive;
       return { remove() { listener = null; } };
     },
     read() {
-      const request = Promise.withResolvers<NativeState | null>();
+      const request = deferred<NativeState | null>();
       reads.push(request);
       return request.promise;
     },
@@ -78,7 +84,7 @@ test("a fallback read cannot emit after close or after its subscription ends", a
   first.remove();
   const second = page.listen();
   page.send(progressPatch);
-  const closed = Promise.withResolvers<void>();
+  const closed = deferred<void>();
   const closing = page.events.close("page", () => closed.promise);
   page.send(progressPatch);
   assert.equal(page.reads.length, 2);

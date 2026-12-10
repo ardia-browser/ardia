@@ -21,7 +21,7 @@ struct Shared {
     store: Weak<BrowserStore>,
     plan: Mutex<Plan>,
     wake: Condvar,
-    prev: Mutex<Arc<BrowserState>>,
+    inactive_for: Mutex<Option<Millis>>,
     clock: Box<dyn Fn() -> Millis + Send + Sync>,
 }
 
@@ -52,8 +52,8 @@ impl Shared {
     }
 
     fn changed(&self, state: &Arc<BrowserState>) {
-        let prev = std::mem::replace(&mut *self.prev.lock(), Arc::clone(state));
-        if auto_clean_up::inactive_for(state) != auto_clean_up::inactive_for(&prev) {
+        let inactive_for = auto_clean_up::inactive_for(state);
+        if std::mem::replace(&mut *self.inactive_for.lock(), inactive_for) != inactive_for {
             self.schedule(None);
         }
     }
@@ -168,7 +168,7 @@ pub fn start_with(
         store: Arc::downgrade(store),
         plan: Mutex::new(Plan::default()),
         wake: Condvar::new(),
-        prev: Mutex::new(store.snapshot()),
+        inactive_for: Mutex::new(auto_clean_up::inactive_for(&store.snapshot())),
         clock,
     });
     let watched = Arc::downgrade(&shared);
@@ -198,6 +198,7 @@ mod tests {
     use std::sync::atomic::{AtomicI64, Ordering};
 
     use ardia_state::NewTab;
+    use ardia_state::history::{History, MAX_ENTRIES};
     use ardia_state::ids::IdGen;
     use ardia_state::settings::SettingsPatch;
     use ardia_state::windows::WindowKind;
@@ -421,6 +422,44 @@ mod tests {
             timer.shared.plan.lock().due,
             None,
             "no timer runs while it is off"
+        );
+    }
+
+    #[test]
+    fn the_timer_lets_superseded_history_go() {
+        let profile = ardia_state::ProfileId::new("default");
+        let mut state = BrowserState::default();
+        let engine_profile = state.engine_profile(&profile);
+        let mut history = History::default();
+        for i in 0..MAX_ENTRIES {
+            history.record_visit(&format!("https://example.test/{i}"), "Example", None, 1);
+        }
+        Arc::make_mut(&mut state.history).insert(engine_profile.clone(), Arc::new(history));
+        let store = Arc::new(BrowserStore::in_memory_with_clock(
+            state,
+            IdGen::with_launch("t"),
+            || 2,
+        ));
+        let _timer = start_with(&store, Box::new(|| 2)).expect("starts");
+        store
+            .dispatch(Action::UpdateSettings {
+                patch: SettingsPatch::new().set("cleanUpInactiveTabsAfterMinutes", 60.0),
+                from_sync: false,
+            })
+            .expect("settings");
+        let replaced = store.read(|s| Arc::downgrade(&s.history[&engine_profile]));
+        store
+            .dispatch(Action::RecordVisit {
+                profile,
+                url: "https://example.test/0".to_owned(),
+                title: "Visited again".to_owned(),
+                favicon: None,
+            })
+            .expect("visit");
+        assert_eq!(
+            replaced.upgrade().map_or(0, |old| old.len()),
+            0,
+            "the timer must not hold the history a visit replaced"
         );
     }
 }

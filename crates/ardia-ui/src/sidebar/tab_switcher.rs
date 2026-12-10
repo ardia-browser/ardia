@@ -1705,10 +1705,146 @@ impl Element for SwitcherGlassLayer {
     }
 }
 
+struct SwitcherThemeBackdrop {
+    id: ElementId,
+    radius: Pixels,
+    backdrop: crate::sidebar::peek_backdrop::PeekBackdrop,
+    vibrancy: gpui::Rgba,
+    tint: Hsla,
+    fill: crate::primitives::theme_bridge::ThemedFill,
+    grain: Option<crate::window::backdrop_fallback::GrainPaint>,
+    border_color: Hsla,
+}
+
+impl Element for SwitcherThemeBackdrop {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        Some(self.id.clone())
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let mut style = gpui::Style {
+            position: gpui::Position::Absolute,
+            ..gpui::Style::default()
+        };
+        style.inset.top = gpui::Length::Definite(gpui::DefiniteLength::Absolute(
+            gpui::AbsoluteLength::Pixels(gpui::px(0.0)),
+        ));
+        style.inset.right = style.inset.top;
+        style.inset.bottom = style.inset.top;
+        style.inset.left = style.inset.top;
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) -> Self::PrepaintState {
+    }
+
+    fn paint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        _prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        _cx: &mut App,
+    ) {
+        let corner_radii = gpui::Corners::all(self.radius).clamp_radii_for_quad_size(bounds.size);
+        let radius = corner_radii.top_left;
+        if window.composites_visual_effects() {
+            window.paint_visual_effect(gpui::PaintVisualEffect {
+                id: crate::primitives::glass_states::glass_id(id),
+                bounds,
+                corner_radii,
+                material: self.backdrop.material,
+                blending: gpui::VisualEffectBlending::WithinWindow,
+                state: gpui::VisualEffectState::Active,
+                emphasized: true,
+                appearance: self.backdrop.appearance,
+                layers: Some(std::sync::Arc::new(self.backdrop.layers)),
+                triangle: None,
+            });
+        } else {
+            window.paint_quad(
+                gpui::fill(bounds, Hsla::from(self.vibrancy)).corner_radii(corner_radii),
+            );
+            window.paint_quad(gpui::fill(bounds, self.tint).corner_radii(corner_radii));
+            let has_grain = self.grain.is_some();
+            for layer in &self.fill.layers {
+                let flat_darkening = has_grain
+                    && layer.from == layer.to
+                    && layer.from.r == 0.0
+                    && layer.from.g == 0.0
+                    && layer.from.b == 0.0;
+                if flat_darkening {
+                    continue;
+                }
+                window.paint_quad(gpui::quad(
+                    bounds,
+                    corner_radii,
+                    layer.background(),
+                    gpui::Edges::default(),
+                    gpui::transparent_black(),
+                    gpui::BorderStyle::Solid,
+                ));
+            }
+            if let Some(grain) = self.grain.as_ref() {
+                window.with_opacity(Some(grain.opacity), false, |window| {
+                    for tile in
+                        crate::window::backdrop_fallback::centered_grain_tiles(bounds, grain.points)
+                    {
+                        if let Err(error) = window.paint_image(
+                            bounds,
+                            tile,
+                            crate::window::backdrop_fallback::tile_corners(bounds, tile, radius),
+                            std::sync::Arc::clone(&grain.image),
+                            0,
+                            false,
+                        ) {
+                            log::warn!("tab switcher grain could not paint: {error:#}");
+                            return;
+                        }
+                    }
+                });
+            }
+        }
+        window.paint_quad(gpui::quad(
+            bounds,
+            corner_radii,
+            gpui::transparent_black(),
+            gpui::Edges::all(px(crate::primitives::controls::POPOVER_BORDER)),
+            self.border_color,
+            gpui::BorderStyle::Solid,
+        ));
+    }
+}
+
 fn switcher_panel(
     c: &Chrome,
     panel_width: f32,
     panel_height: f32,
+    window_active: bool,
+    painted_backdrop: Option<crate::window::backdrop_fallback::PanelFallback>,
 ) -> crate::primitives::controls::PagePanel {
     if c.p.glass {
         let shell = div()
@@ -1739,6 +1875,12 @@ fn switcher_panel(
         vibrancy,
     );
     let tint: Hsla = crate::primitives::theme_bridge::rgba(c.look.treatment.base_tint).into();
+    let backdrop = crate::sidebar::peek_backdrop::peek_backdrop(
+        &c.look.treatment,
+        window_active,
+        [panel_width, panel_height],
+        crate::window::layout::Rect::new(0.0, 0.0, panel_width, panel_height),
+    );
     let shell = div()
         .id("tab-switcher")
         .relative()
@@ -1747,40 +1889,28 @@ fn switcher_panel(
         .shadow(crate::primitives::controls::panel_shadows(c.p))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .rounded(px(PANEL_RADIUS))
-                .overflow_hidden()
-                .bg(vibrancy)
-                .child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .rounded(px(PANEL_RADIUS))
-                        .bg(tint),
-                )
-                .children(fill.layers.iter().map(|layer| {
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .rounded(px(PANEL_RADIUS))
-                        .bg(layer.background())
-                }))
-                .child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .rounded(px(PANEL_RADIUS))
-                        .border(px(crate::primitives::controls::POPOVER_BORDER))
-                        .border_color(c.p.panel_border),
-                ),
-        );
+        .child(SwitcherThemeBackdrop {
+            id: ElementId::Name(SharedString::new_static("tab-switcher-backdrop")),
+            radius: px(PANEL_RADIUS),
+            backdrop,
+            vibrancy,
+            tint,
+            fill,
+            grain: painted_backdrop.and_then(|painted| painted.grain),
+            border_color: c.p.panel_border,
+        });
     crate::content::web_slot::page_hole_shell(shell, PANEL_RADIUS)
 }
 
 pub fn overlay(c: &Chrome) -> Option<AnyElement> {
+    overlay_with_backdrop(c, true, None)
+}
+
+pub fn overlay_with_backdrop(
+    c: &Chrome,
+    window_active: bool,
+    painted_backdrop: Option<crate::window::backdrop_fallback::PanelFallback>,
+) -> Option<AnyElement> {
     let key = c.window.id.as_str().to_owned();
     sync_tabs(c.state, &key);
     let sweep = retired_picture_sweep(c);
@@ -1903,7 +2033,7 @@ pub fn overlay(c: &Chrome) -> Option<AnyElement> {
         let scale = motion::entrance_scale(frame.open_t, reduced_motion);
         let lift = motion::entrance_offset_y(frame.open_t, reduced_motion);
         return Some(
-            switcher_panel(c, size.width, size.height)
+            switcher_panel(c, size.width, size.height, window_active, painted_backdrop)
                 .debug_selector(|| "tab-switcher".into())
                 .absolute()
                 .left(px((width - size.width) / 2.0))
@@ -1992,42 +2122,48 @@ pub fn overlay(c: &Chrome) -> Option<AnyElement> {
     let lift = motion::entrance_offset_y(frame.open_t, reduced_motion);
 
     Some(
-        switcher_panel(c, layout.panel_width, layout.panel_height)
-            .debug_selector(|| "tab-switcher".into())
-            .absolute()
-            .left(px((width - layout.panel_width) / 2.0))
-            .top(px((height - layout.panel_height) / 2.0 + lift))
-            .w(px(layout.panel_width))
-            .h(px(layout.panel_height))
-            .opacity(frame.open_t)
-            .opacity_group()
-            .scale(scale)
-            .occlude()
-            .on_mouse_down_out({
-                let key = key.clone();
-                move |_, window, _| {
-                    if is_open(&key) {
-                        cancel(&key);
-                        ardia_telemetry::counts::count("tab_switcher_dismissed_by_click");
-                        window.refresh();
-                    }
+        switcher_panel(
+            c,
+            layout.panel_width,
+            layout.panel_height,
+            window_active,
+            painted_backdrop,
+        )
+        .debug_selector(|| "tab-switcher".into())
+        .absolute()
+        .left(px((width - layout.panel_width) / 2.0))
+        .top(px((height - layout.panel_height) / 2.0 + lift))
+        .w(px(layout.panel_width))
+        .h(px(layout.panel_height))
+        .opacity(frame.open_t)
+        .opacity_group()
+        .scale(scale)
+        .occlude()
+        .on_mouse_down_out({
+            let key = key.clone();
+            move |_, window, _| {
+                if is_open(&key) {
+                    cancel(&key);
+                    ardia_telemetry::counts::count("tab_switcher_dismissed_by_click");
+                    window.refresh();
                 }
-            })
-            .child(watcher)
-            .children(sweep)
-            .child(
-                div()
-                    .absolute()
-                    .left(px(PAD))
-                    .top(px(PAD))
-                    .w(px(layout.viewport_width))
-                    .h(px(layout.viewport_height))
-                    .when(overflows, |this| {
-                        this.on_scroll(wheel(key.clone(), false, content, size.viewport))
-                    })
-                    .child(body),
-            )
-            .into_any_element(),
+            }
+        })
+        .child(watcher)
+        .children(sweep)
+        .child(
+            div()
+                .absolute()
+                .left(px(PAD))
+                .top(px(PAD))
+                .w(px(layout.viewport_width))
+                .h(px(layout.viewport_height))
+                .when(overflows, |this| {
+                    this.on_scroll(wheel(key.clone(), false, content, size.viewport))
+                })
+                .child(body),
+        )
+        .into_any_element(),
     )
 }
 

@@ -746,7 +746,7 @@ fn tab_switcher_background_follows_theme_and_becomes_liquid_glass_in_glass_mode(
     let custom_theme: std::sync::Arc<ardia_theme::ProfileTheme> = std::sync::Arc::new(
         serde_json::from_value(serde_json::json!({
             "angle": 135,
-            "grain": 0,
+            "grain": 1.0,
             "intensity": 0.7,
             "mode": "auto",
             "texture": "grain",
@@ -794,7 +794,7 @@ fn tab_switcher_background_follows_theme_and_becomes_liquid_glass_in_glass_mode(
     }
 
     let panel = browser.bounds(cx, "tab-switcher").expect("switcher panel");
-    let (classic_glass_matches, themed_quad_matches) = cx
+    let (classic_glass_matches, themed_quad_matches, fallback_grain_sprites) = cx
         .update_window(browser.handle.into(), |_, window, cx| {
             window.refresh();
             window.draw(cx).clear(cx);
@@ -821,7 +821,30 @@ fn tab_switcher_background_follows_theme_and_becomes_liquid_glass_in_glass_mode(
                     }
                 })
                 .count();
-            (glass_matches, themed_quads)
+            let panel_min_quad_order = scene
+                .quads
+                .iter()
+                .filter(|quad| same_panel(quad.bounds))
+                .map(|quad| quad.order)
+                .min()
+                .unwrap_or(0);
+            let grain_side = ardia_theme::GrainTexture::Grain.points() * scale;
+            let grain_sprites = scene
+                .polychrome_sprites
+                .iter()
+                .filter(|sprite| {
+                    sprite.order > panel_min_quad_order
+                        && (sprite.bounds.size.width.0 - grain_side).abs() < 1.0
+                        && (sprite.bounds.size.height.0 - grain_side).abs() < 1.0
+                        && sprite.bounds.origin.x.0 / scale >= f32::from(panel.origin.x) - 1.0
+                        && sprite.bounds.origin.y.0 / scale >= f32::from(panel.origin.y) - 1.0
+                        && (sprite.bounds.origin.x.0 + sprite.bounds.size.width.0) / scale
+                            <= f32::from(panel.origin.x + panel.size.width) + 1.0
+                        && (sprite.bounds.origin.y.0 + sprite.bounds.size.height.0) / scale
+                            <= f32::from(panel.origin.y + panel.size.height) + 1.0
+                })
+                .count();
+            (glass_matches, themed_quads, grain_sprites)
         })
         .expect("window open");
     assert_eq!(
@@ -832,6 +855,42 @@ fn tab_switcher_background_follows_theme_and_becomes_liquid_glass_in_glass_mode(
         themed_quad_matches > 0,
         "classic mode should paint themed gradient/color quads matching the profile theme"
     );
+    assert!(
+        fallback_grain_sprites > 0,
+        "classic mode should paint tiled grain over the theme backdrop when visual effects are not composited"
+    );
+
+    VisualTestContext::from_window(browser.handle.into(), cx).set_composites_visual_effects(true);
+    let native_grain_regions = cx
+        .update_window(browser.handle.into(), |_, window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+            let scale = window.scale_factor();
+            let scene = window.rendered_scene();
+            scene
+                .visual_effect_regions
+                .iter()
+                .filter(|region| {
+                    (region.bounds.size.width.0 / scale - f32::from(panel.size.width)).abs() < 2.0
+                        && (region.bounds.size.height.0 / scale - f32::from(panel.size.height))
+                            .abs()
+                            < 2.0
+                        && region
+                            .layers
+                            .as_ref()
+                            .and_then(|layers| layers.grain)
+                            .is_some_and(|grain| {
+                                grain.intensity > 0.0 && grain.texture == gpui::GrainTexture::Grain
+                            })
+                })
+                .count()
+        })
+        .expect("window open");
+    assert_eq!(
+        native_grain_regions, 1,
+        "classic mode should attach the theme grain layer to the native visual effect on macOS"
+    );
+    VisualTestContext::from_window(browser.handle.into(), cx).set_composites_visual_effects(false);
 
     browser.act(
         cx,

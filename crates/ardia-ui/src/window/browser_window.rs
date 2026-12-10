@@ -6644,7 +6644,11 @@ impl BrowserWindowView {
                 this.child(deferred(toasts).with_priority(2))
             })
             .when_some(
-                crate::sidebar::tab_switcher::overlay(&chrome),
+                crate::sidebar::tab_switcher::overlay_with_backdrop(
+                    &chrome,
+                    crate::window::looks_active_in(window, cx),
+                    self.backdrop.panel_fallback(window),
+                ),
                 |this, switcher| this.child(deferred(switcher).with_priority(2)),
             )
             .when_some(

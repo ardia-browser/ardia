@@ -11,6 +11,7 @@ import * as sheetDrag from "../../lib/sheetDrag.ts";
 import * as sheetPresence from "../../lib/sheetPresence.ts";
 import * as hitTarget from "./hitTarget.ts";
 import * as pressStyleSplit from "./pressStyleSplit.ts";
+import * as toastStore from "../../state/toasts/store.ts";
 import * as toastTouch from "../../state/toasts/touch.ts";
 
 const UI_DIR = dirname(fileURLToPath(import.meta.url));
@@ -1323,39 +1324,11 @@ test("archive reveal clamps a swipe release moving away from its target", () => 
   }
 });
 
-test("a quick actionable toast tap holds dimming for the shared 90 ms", (t) => {
-  const touchGesture = captureGesture(["onTouchesDown", "onTouchesUp", "onTouchesCancelled"]);
-  const runtime = createHookRuntime();
-  const rn = createReactNativeStub("android");
-  const delayCalls: unknown[][] = [];
-  const timing = (to: number, config: unknown) => ({ to, config });
-  const reanimated = {
-    ...createReanimatedStub(),
-    ReduceMotion: { Never: "never" },
-    withTiming: timing,
-    withDelay: (...args: unknown[]) => {
-      delayCalls.push(args);
-      return 1;
-    },
-  };
-  const motion = motionUnderTest();
-  const pressInPlace = loadTsxModule(PRESS_IN_PLACE_PATH, {
-    react: runtime.react,
-    "react-native": rn,
-    "react-native-gesture-handler": {},
-    "react-native-reanimated": reanimated,
-    "../../state/app/haptics": {},
-    "./contrast": {},
-    "./motion": motion,
-    "./screenReaderActions": {},
-    "./theme": {},
-    "./tokens": pressTokensUnderTest(),
-  });
-  const tapped: number[] = [];
+function loadToastGesture(gesture: Record<string, unknown>, reanimated: Record<string, unknown>, store: Partial<typeof toastStore>, motion: Record<string, unknown>, pressInPlace: Record<string, unknown> = {}) {
   const host = loadTsxModule(resolve(COMPONENTS_DIR, "toasts/ToastHost.tsx"), {
-    react: runtime.react,
-    "react-native": rn,
-    "react-native-gesture-handler": { Gesture: { Manual: () => touchGesture.gesture } },
+    react: createHookRuntime().react,
+    "react-native": createReactNativeStub("android"),
+    "react-native-gesture-handler": { Gesture: { Manual: () => gesture } },
     "react-native-reanimated": reanimated,
     "react-native-safe-area-context": {},
     "../../lib/trayMotion": trayMotion,
@@ -1369,7 +1342,7 @@ test("a quick actionable toast tap holds dimming for the shared 90 ms", (t) => {
     "../../state/toasts/placement": {},
     "../../state/toasts/touch": toastTouch,
     "../../state/toasts/semantics": {},
-    "../../state/toasts/store": { tapToast: (id: number) => tapped.push(id) },
+    "../../state/toasts/store": store,
     "../browsing/hostPillTokens": {},
     "../search/useKeyboardHeight": {},
     "../ui": pressTokensUnderTest(),
@@ -1380,7 +1353,36 @@ test("a quick actionable toast tap holds dimming for the shared 90 ms", (t) => {
     "./toastTokens": { toastGesture: {} },
     "../../state/app/displayCorner": {},
   });
-  const createToastGesture = host.toastTouchGesture as (values: Record<string, unknown>) => unknown;
+  return host.toastTouchGesture as (values: Record<string, unknown>) => unknown;
+}
+
+test("a quick actionable toast tap holds dimming for the shared 90 ms", (t) => {
+  const touchGesture = captureGesture(["onTouchesDown", "onTouchesUp", "onTouchesCancelled"]);
+  const delayCalls: unknown[][] = [];
+  const reanimated = {
+    ...createReanimatedStub(),
+    ReduceMotion: { Never: "never" },
+    withTiming: (to: number, config: unknown) => ({ to, config }),
+    withDelay: (...args: unknown[]) => {
+      delayCalls.push(args);
+      return 1;
+    },
+  };
+  const motion = motionUnderTest();
+  const pressInPlace = loadTsxModule(PRESS_IN_PLACE_PATH, {
+    react: createHookRuntime().react,
+    "react-native": createReactNativeStub("android"),
+    "react-native-gesture-handler": {},
+    "react-native-reanimated": reanimated,
+    "../../state/app/haptics": {},
+    "./contrast": {},
+    "./motion": motion,
+    "./screenReaderActions": {},
+    "./theme": {},
+    "./tokens": pressTokensUnderTest(),
+  });
+  const tapped: number[] = [];
+  const createToastGesture = loadToastGesture(touchGesture.gesture, reanimated, { tapToast: (id) => tapped.push(id) }, motion, pressInPlace);
   const pressed = { value: 0 };
   const actionable = { value: true };
   const now = t.mock.method(Date, "now", () => 100);
@@ -1404,6 +1406,34 @@ test("a quick actionable toast tap holds dimming for the shared 90 ms", (t) => {
     assert.equal(delayCalls.length, 1);
   }
   assert.deepEqual(tapped, [42, 42, 42, 42]);
+});
+
+test("a swipe dismissal queued on the UI thread leaves a replacement toast visible", (t) => {
+  t.after(() => toastStore.dismissToast());
+  const queued: (() => void)[] = [];
+  const reanimated = {
+    ...createReanimatedStub(),
+    runOnJS: <Args extends unknown[]>(fn: (...args: Args) => void) => (...args: Args) => {
+      queued.push(() => fn(...args));
+    },
+  };
+  const gesture = captureGesture(["onTouchesDown", "onTouchesMove", "onTouchesUp"]);
+  const createToastGesture = loadToastGesture(gesture.gesture, reanimated, toastStore, motionUnderTest());
+  const id = toastStore.showToast({ title: "First" });
+  const touch = { value: toastTouch.IDLE_TOAST_TOUCH };
+  createToastGesture({ id, touch, drag: { value: 0 }, pressed: { value: 0 }, actionable: { value: false }, departing: { value: 0 }, reduceMotion: true });
+  const manager = { activate: () => undefined, end: () => undefined, fail: () => assert.fail("swipe failed") };
+
+  gesture.fire("onTouchesDown", { changedTouches: [{ absoluteX: 0, absoluteY: 0 }], numberOfTouches: 1 }, manager);
+  gesture.fire("onTouchesMove", { allTouches: [{ absoluteX: 0, absoluteY: 40 }] }, manager);
+  assert.equal(queued.length, 1);
+  queued.shift()!();
+  gesture.fire("onTouchesUp", {}, manager);
+  assert.equal(queued.length, 1);
+  const replacement = toastStore.showToast({ title: "Second" });
+
+  queued.shift()!();
+  assert.equal(toastStore.useToasts.getState().toast?.id, replacement);
 });
 
 test("velocity-seeded toast and sheet springs settle monotonically at their targets", () => {

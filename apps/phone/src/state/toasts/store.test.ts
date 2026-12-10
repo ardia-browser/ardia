@@ -27,11 +27,11 @@ test("the same message shown again keeps the toast and only extends its time, as
 test("a finger on the toast holds it, and letting go gives it 1.2 s more", () => {
   mock.timers.enable({ apis: ["setTimeout"] });
   try {
-    showToast("Tab from MacBook Pro", "laptop", 2400);
-    holdToast(true);
+    const id = showToast("Tab from MacBook Pro", "laptop", 2400);
+    holdToast(true, id);
     mock.timers.tick(10_000);
     assert.ok(useToasts.getState().toast);
-    holdToast(false);
+    holdToast(false, id);
     mock.timers.tick(TOAST_RELEASE_MS - 1);
     assert.ok(useToasts.getState().toast);
     mock.timers.tick(1);
@@ -42,8 +42,40 @@ test("a finger on the toast holds it, and letting go gives it 1.2 s more", () =>
   }
 });
 
+test("a replacement for a held toast dismisses on its own schedule", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => dismissToast());
+  const firstId = showToast({ title: "First" });
+  holdToast(true, firstId);
+  const currentId = showToast({ title: "Second" });
+
+  t.mock.timers.tick(TOAST_DURATION_MS - 1);
+  assert.equal(useToasts.getState().toast?.id, currentId);
+  t.mock.timers.tick(1);
+  assert.equal(useToasts.getState().toast, null);
+});
+
+test("a delayed release leaves the replacement toast held", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => dismissToast());
+  const firstId = showToast({ title: "First" });
+  holdToast(true, firstId);
+  const currentId = showToast({ title: "Second" });
+  holdToast(true, currentId);
+
+  holdToast(false, firstId);
+  t.mock.timers.tick(TOAST_DURATION_MS);
+  assert.equal(useToasts.getState().toast?.id, currentId);
+
+  holdToast(false, currentId);
+  t.mock.timers.tick(TOAST_RELEASE_MS - 1);
+  assert.equal(useToasts.getState().toast?.id, currentId);
+  t.mock.timers.tick(1);
+  assert.equal(useToasts.getState().toast, null);
+});
+
 test("a delayed tap leaves the replacement toast and its action alone", (t) => {
-  t.after(dismissToast);
+  t.after(() => dismissToast());
   const first = t.mock.fn();
   const second = t.mock.fn();
   const tappedId = showToast({ title: "First", action: { label: "Open", run: first } });

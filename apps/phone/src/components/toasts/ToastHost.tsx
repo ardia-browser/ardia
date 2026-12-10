@@ -199,12 +199,13 @@ function ToastView({ spot }: { spot: ToastSpot }) {
   const shown = useAnimatedStyle(() => toastMotionStyle(appear.value, drag.value, pressed.value ? press.filledOpacity : 1, departing.value === 1, reduceMotion));
   if (!card) return null;
   const live = toast !== null;
+  const dismiss = () => dismissToast(card.id);
   const onAccessibilityAction = (event: AccessibilityActionEvent) => {
     const name = event.nativeEvent.actionName;
-    if (dismissesToast(name)) dismissToast();
+    if (dismissesToast(name)) dismiss();
     else if (activatesToast(name) && semantics.pressable) tapToast(card.id);
   };
-  const escape = semantics.escapes ? dismissToast : undefined;
+  const escape = semantics.escapes ? dismiss : undefined;
   const spokenLabel = toastAnnouncement(card.spoken, card.action?.label ?? null);
   return (
     <ToastPlace spot={spot} toastId={card.id}>
@@ -239,6 +240,7 @@ function ToastView({ spot }: { spot: ToastSpot }) {
 type TouchValues = { id: number | undefined; touch: SharedValue<ToastTouch>; drag: SharedValue<number>; pressed: SharedValue<number>; actionable: SharedValue<boolean>; departing: SharedValue<number>; reduceMotion: boolean };
 
 export function toastTouchGesture({ id, touch, drag, pressed, actionable, departing, reduceMotion }: TouchValues) {
+  if (id === undefined) return Gesture.Manual();
   const now = () => {
     "worklet";
     return Date.now();
@@ -269,7 +271,7 @@ export function toastTouchGesture({ id, touch, drag, pressed, actionable, depart
       if (before !== "dragging") {
         pressed.value = 0;
         manager.activate();
-        runOnJS(holdToast)(true);
+        runOnJS(holdToast)(true, id);
       }
       drag.value = toastTouchDrag(next);
     })
@@ -281,25 +283,25 @@ export function toastTouchGesture({ id, touch, drag, pressed, actionable, depart
       const wait = end === "tap" && actionable.value ? releaseDelayMs(released.startAt, upAt) : 0;
       pressed.value = wait > 0 ? withDelay(wait, withTiming(0, reducedFade(0)), ReduceMotion.Never) : 0;
       if (end === "tap") {
-        if (actionable.value && id !== undefined) runOnJS(tapToast)(id);
+        if (actionable.value) runOnJS(tapToast)(id);
         manager.end();
         return;
       }
       if (end === "dismiss") {
         if (!reduceMotion) drag.value = withSpring(toastTouchDrag(released) + TOAST_MOTION.flingDistance, { ...toastMotion.snappy, velocity: Math.max(released.velocityY, 0) });
-        runOnJS(dismissToast)();
+        runOnJS(dismissToast)(id);
         manager.end();
         return;
       }
       if (end === "settle") {
-        runOnJS(holdToast)(false);
+        runOnJS(holdToast)(false, id);
         drag.value = toastDragReturn(reduceMotion) === "snap" ? 0 : withSpring(0, { ...toastMotion.snappy, velocity: velocityTowards(drag.value, 0, released.velocityY) });
       }
       manager.end();
     })
     .onTouchesCancelled((_event, manager) => {
       if (touch.value.phase === "dragging") {
-        runOnJS(holdToast)(false);
+        runOnJS(holdToast)(false, id);
         drag.value = toastDragReturn(reduceMotion) === "snap" ? 0 : withSpring(0, toastMotion.snappy);
       }
       touch.value = IDLE_TOAST_TOUCH;

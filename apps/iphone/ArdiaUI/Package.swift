@@ -23,6 +23,10 @@ let features = [
   "ArdiaOnboarding",
 ]
 
+let featureDependencies: [String: [Target.Dependency]] = [
+  "ArdiaBrowsing": ["ArdiaWeb"],
+]
+
 let package = Package(
   name: "ArdiaUI",
   platforms: [.iOS("26.0"), .macOS("27.0")],
@@ -31,11 +35,15 @@ let package = Package(
     .target(name: "ArdiaDesign", swiftSettings: strict),
     .target(name: "ArdiaShell", dependencies: ["ArdiaDesign"], swiftSettings: strict),
   ]
-    + features.map { .target(name: $0, dependencies: ["ArdiaDesign", "ArdiaShell"], swiftSettings: strict) }
+    + features.map {
+      .target(name: $0, dependencies: ["ArdiaDesign", "ArdiaShell"] + featureDependencies[$0, default: []], swiftSettings: strict)
+    }
     + [
       .testTarget(name: "ArdiaDesignTests", dependencies: ["ArdiaDesign"], swiftSettings: strict),
       .testTarget(name: "ArdiaShellTests", dependencies: ["ArdiaShell", "ArdiaDesign"], swiftSettings: strict),
       .testTarget(name: "ArdiaSearchTests", dependencies: ["ArdiaSearch", "ArdiaShell", "ArdiaDesign"], swiftSettings: strict),
       .testTarget(name: "ArdiaStartTests", dependencies: ["ArdiaStart", "ArdiaShell", "ArdiaDesign"], swiftSettings: strict),
+      .testTarget(name: "ArdiaWebTests", dependencies: ["ArdiaWeb"], swiftSettings: strict),
+      .testTarget(name: "ArdiaBrowsingTests", dependencies: ["ArdiaBrowsing", "ArdiaWeb", "ArdiaDesign"], swiftSettings: strict),
     ]
 )

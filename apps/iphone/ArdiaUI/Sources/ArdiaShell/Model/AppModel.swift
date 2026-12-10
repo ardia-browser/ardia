@@ -28,6 +28,7 @@ public final class AppModel {
   @ObservationIgnored private let now: () -> ContinuousClock.Instant
   @ObservationIgnored private let wallClockMs: () -> Int64
   @ObservationIgnored private var recentOpens = RecentOpens()
+  @ObservationIgnored public var selectedTabLoader: ((ValidatedUrl) -> Bool)?
 
   public init(
     core: any CoreServices,
@@ -93,6 +94,14 @@ public final class AppModel {
     } catch {
       reportStorage(error)
     }
+  }
+
+  public func loadInSelectedTab(_ url: ValidatedUrl, isPrivate: Bool = false) {
+    guard let selected = selectedTab, selected.isPrivate == isPrivate, selectedTabLoader?(url) == true else {
+      openPage(url, isPrivate: isPrivate)
+      return
+    }
+    send(.showSelectedTab(hasPage: true))
   }
 
   @discardableResult

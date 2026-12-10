@@ -373,7 +373,13 @@ struct SearchStage: View {
   private func apply(_ outcome: SearchOutcome) {
     switch outcome {
     case .open(let url, let incognito):
-      depart { model.openPage(url, isPrivate: incognito) }
+      depart {
+        if session.anchor == .address {
+          model.loadInSelectedTab(url, isPrivate: incognito)
+        } else {
+          model.openPage(url, isPrivate: incognito)
+        }
+      }
     case .switchTab(let id):
       depart { model.selectTab(id: id) }
     case .copy(let value):

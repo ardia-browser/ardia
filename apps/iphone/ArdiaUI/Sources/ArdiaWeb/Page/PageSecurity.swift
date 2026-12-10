@@ -1,0 +1,55 @@
+import Foundation
+
+nonisolated public enum PageSecurity: Hashable, Sendable {
+  case none
+  case secure
+  case notSecure
+
+  public static func of(url: URL?, hasOnlySecureContent: Bool, hasCertificateException: Bool) -> PageSecurity {
+    guard let scheme = url?.scheme?.lowercased() else { return .none }
+    switch scheme {
+    case "http": return .notSecure
+    case "https": return hasOnlySecureContent && !hasCertificateException ? .secure : .notSecure
+    default: return .none
+    }
+  }
+
+  public var isNotSecure: Bool { self == .notSecure }
+}
+
+nonisolated public enum PageTone: Hashable, Sendable {
+  case light
+  case dark
+
+  public static let darkBelow = 0.179
+
+  public static func of(red: Double, green: Double, blue: Double) -> PageTone {
+    luminance(red: red, green: green, blue: blue) < darkBelow ? .dark : .light
+  }
+
+  public static func luminance(red: Double, green: Double, blue: Double) -> Double {
+    func linear(_ channel: Double) -> Double {
+      let value = min(max(channel.isFinite ? channel : 0, 0), 1)
+      return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+    }
+    return 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
+  }
+}
+
+nonisolated public enum PageHost {
+  public static func barText(url: URL?, title: String) -> String {
+    if let host = url?.host(percentEncoded: false), !host.isEmpty {
+      return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+    }
+    let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    return trimmed.isEmpty ? String(localized: "New Tab") : String(trimmed.prefix(200))
+  }
+
+  public static func spoken(host: String, incognito: Bool, notSecure: Bool) -> String {
+    var parts: [String] = []
+    if incognito { parts.append(String(localized: "Incognito")) }
+    if notSecure { parts.append(String(localized: "Not Secure")) }
+    parts.append(host)
+    return parts.joined(separator: ", ")
+  }
+}

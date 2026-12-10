@@ -270,7 +270,9 @@ fn the_hover_cards_tiles_stay_native_glass_on_the_card_through_the_whole_fade(
     cx: &mut TestAppContext,
 ) {
     let browser = Browser::open(cx);
-    VisualTestContext::from_window(browser.handle.into(), cx).composite_mac_glass(true);
+    let mut mac = VisualTestContext::from_window(browser.handle.into(), cx);
+    mac.composite_mac_glass(true);
+    mac.set_composites_visual_effects(true);
     crate::look::note_liquid_glass_available(true);
     let first = browser.new_tab(cx, "https://example.org/");
     browser.new_tab(cx, "https://example.net/");

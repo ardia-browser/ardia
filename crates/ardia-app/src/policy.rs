@@ -267,22 +267,25 @@ impl AppCoordinator {
         event: &ardia_engine::KeyEvent,
     ) -> bool {
         use ardia_engine::{EngineBackend, KeyEventKind, Modifiers};
-        use ardia_state::ctrl_tab_keys::{SWITCHER_BACKWARD, SWITCHER_FORWARD, ctrl_tab_combos};
-        use ardia_state::shortcuts::Platform;
+        use ardia_state::ctrl_tab_keys::{SWITCHER_BACKWARD, SWITCHER_FORWARD};
+        use ardia_state::shortcuts::{Key, Platform, Shortcut};
 
-        if self.backend() != EngineBackend::Mac
-            || event.kind != KeyEventKind::Down
-            || event.key_code != 48
-        {
+        if self.backend() != EngineBackend::Mac || event.kind != KeyEventKind::Down {
             return false;
         }
         let chord = event.chord();
-        if chord.key != "\t"
-            || ![Modifiers::CONTROL, Modifiers::CONTROL | Modifiers::SHIFT]
-                .contains(&chord.modifiers)
-        {
+        let shift = chord.modifiers == Modifiers::CONTROL | Modifiers::SHIFT;
+        if chord.key != "\t" || !(shift || chord.modifiers == Modifiers::CONTROL) {
             return false;
         }
+        let pressed = Shortcut::new(
+            Key::Tab,
+            ardia_state::shortcuts::Modifiers {
+                control: true,
+                shift,
+                ..ardia_state::shortcuts::Modifiers::NONE
+            },
+        );
         let Some(window) = self
             .bridge
             .try_lock()
@@ -299,17 +302,11 @@ impl AppCoordinator {
             return false;
         }
         let map = state.shortcut_map(Platform::Mac);
-        let Some(combos) = ctrl_tab_combos(&map) else {
+        let Some(command @ (SWITCHER_FORWARD | SWITCHER_BACKWARD)) = map.command_for(&pressed)
+        else {
             return false;
         };
-        let combo = if chord.modifiers.contains(Modifiers::SHIFT) {
-            combos.backward
-        } else {
-            combos.forward
-        };
-        let Some(command @ (SWITCHER_FORWARD | SWITCHER_BACKWARD)) = map.command_for(&combo) else {
-            return false;
-        };
+        ardia_telemetry::counts::count("mac_page_tab_switcher_taken");
         self.effect(crate::coordinator::ShellEffect::RunCommand {
             window,
             window_number: None,

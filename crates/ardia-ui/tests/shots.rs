@@ -288,6 +288,90 @@ mod mac {
         shot.save("strip-hovered-tab", 0, 60);
     }
 
+    fn gradient_theme(host: &MockUiHost, appearance: &str) {
+        let theme: Arc<ardia_theme::ProfileTheme> = Arc::new(
+            serde_json::from_value(serde_json::json!({
+                "angle": 90, "grain": 0.4, "intensity": 1, "mode": appearance,
+                "texture": "grain", "translucency": 0,
+                "stops": [
+                    {"color": {"a": 1, "r": 0.18, "g": 0.62, "b": 0.36}, "x": 0.1, "y": 0.5},
+                    {"color": {"a": 1, "r": 0.22, "g": 0.38, "b": 0.86}, "x": 0.9, "y": 0.5}
+                ]
+            }))
+            .expect("a profile theme"),
+        );
+        let profiles: Vec<ardia_state::ProfileId> = host.store().snapshot().profile_order.to_vec();
+        for profile in profiles {
+            host.dispatch(Action::UpdateProfile {
+                profile,
+                patch: ardia_state::ProfilePatch {
+                    theme: Some(Some(Arc::clone(&theme))),
+                    ..Default::default()
+                },
+            });
+        }
+    }
+
+    fn hover_and_rest(shot: &mut Shot, at: Point<Pixels>) {
+        shot.pointer(at);
+        shot.pointer(gpui::point(at.x + gpui::px(2.), at.y));
+        for _ in 0..20 {
+            shot.cx.advance_clock(std::time::Duration::from_millis(100));
+            shot.settle();
+        }
+    }
+
+    fn shoot_the_tab_hover_cards() {
+        let variants: [(&str, &str, &str, bool, bool); 8] = [
+            ("dark-glass", "dark", "glass", false, false),
+            ("dark-classic", "dark", "classic", false, false),
+            ("light-glass", "light", "glass", false, false),
+            ("light-classic", "light", "classic", false, false),
+            ("gradient-dark-glass", "dark", "glass", false, true),
+            ("gradient-light-classic", "light", "classic", false, true),
+            ("minimalism-dark", "dark", "glass", true, false),
+            ("minimalism-light", "light", "classic", true, false),
+        ];
+        for (name, appearance, style, minimalism, gradient) in variants {
+            for strip in [false, true] {
+                let mut tabs: Vec<TabId> = Vec::new();
+                let mut shot = Shot::open(|host, window| {
+                    tabs = titled_tabs(host, window, 6);
+                    host.dispatch(Action::UpdateSettings {
+                        patch: SettingsPatch::new()
+                            .set("appearance", appearance)
+                            .set("spacesFollowAppearance", false)
+                            .set("interfaceStyle", style)
+                            .set("minimalismMode", minimalism),
+                        from_sync: false,
+                    });
+                    if gradient {
+                        gradient_theme(host, appearance);
+                    }
+                    if strip {
+                        host.dispatch(Action::SetTabLayout {
+                            window: Some(window.clone()),
+                            layout: TabLayout::Top,
+                        });
+                    }
+                });
+                let hovered = tabs[2].clone();
+                let at = if strip {
+                    ardia_ui::sidebar::strip_hover::with(shot.window.as_str(), |s| {
+                        s.anchors.get(&hovered).copied()
+                    })
+                    .expect("the chip is placed")
+                    .center()
+                } else {
+                    row_centre(&mut shot, hovered.as_str())
+                };
+                hover_and_rest(&mut shot, at);
+                let place = if strip { "strip" } else { "sidebar" };
+                shot.save(&format!("hover-card-{place}-{name}"), 0, 360);
+            }
+        }
+    }
+
     fn shoot_the_bookmarks_bar_on_a_light_site_in_a_dark_window() {
         let mut shot = Shot::open(|host, _| {
             host.dispatch(Action::UpdateSettings {
@@ -2852,6 +2936,7 @@ mod mac {
                 "selected-row-dark-green",
                 shoot_the_selected_row_resting_and_lifted_in_dark_green,
             ),
+            ("tab-hover-cards", shoot_the_tab_hover_cards),
             ("handoff-card", shoot_the_handoff_card),
             ("handoff-pill", shoot_the_handoff_pill),
             ("agent-mark", shoot_the_agent_mark),

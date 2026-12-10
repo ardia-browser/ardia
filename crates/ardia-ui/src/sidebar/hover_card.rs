@@ -19,6 +19,7 @@ use crate::primitives::glass_states::{
 };
 use crate::primitives::icons::{Icon, icon};
 use crate::sidebar::row_look;
+use crate::window::backdrop_fallback::PanelFallback;
 use crate::window::chrome::Chrome;
 
 pub const WIDTH: f32 = 264.0;
@@ -104,6 +105,25 @@ thread_local! {
     static CARDS: RefCell<HashMap<String, CardState>> = RefCell::new(HashMap::new());
     static LEAVE_HOOKS: RefCell<HashMap<String, (TabId, LeaveHook)>> = RefCell::new(HashMap::new());
     static PENDING_LEAVES: RefCell<HashMap<String, LeaveHook>> = RefCell::new(HashMap::new());
+    static PAINTED_BACKDROPS: RefCell<HashMap<String, PanelFallback>> = RefCell::new(HashMap::new());
+}
+
+pub fn note_painted_backdrop(window: &str, painted: Option<PanelFallback>) {
+    PAINTED_BACKDROPS.with(|backdrops| {
+        let mut backdrops = backdrops.borrow_mut();
+        match painted {
+            Some(painted) => {
+                backdrops.insert(window.to_owned(), painted);
+            }
+            None => {
+                backdrops.remove(window);
+            }
+        }
+    });
+}
+
+fn painted_backdrop(window: &str) -> Option<PanelFallback> {
+    PAINTED_BACKDROPS.with(|backdrops| backdrops.borrow().get(window).cloned())
 }
 
 pub(crate) fn forget_window(window: &str) {
@@ -112,6 +132,9 @@ pub(crate) fn forget_window(window: &str) {
         .with(|hooks| crate::window::forget::drop_window_keys(&mut hooks.borrow_mut(), window));
     PENDING_LEAVES
         .with(|hooks| crate::window::forget::drop_window_keys(&mut hooks.borrow_mut(), window));
+    PAINTED_BACKDROPS.with(|backdrops| {
+        crate::window::forget::drop_window_keys(&mut backdrops.borrow_mut(), window)
+    });
 }
 
 #[cfg(test)]
@@ -130,6 +153,12 @@ pub(crate) fn kept_for(window: &str) -> Vec<(&'static str, usize)> {
             "hover_card::PENDING_LEAVES",
             PENDING_LEAVES
                 .with(|hooks| crate::window::forget::count_window_keys(&hooks.borrow(), window)),
+        ),
+        (
+            "hover_card::PAINTED_BACKDROPS",
+            PAINTED_BACKDROPS.with(|backdrops| {
+                crate::window::forget::count_window_keys(&backdrops.borrow(), window)
+            }),
         ),
     ]
 }
@@ -763,13 +792,16 @@ pub fn sidebar_surface(
         .w(px(frame.w))
         .rounded(px(PANEL_RADIUS))
         .shadow(panel_shadow(c.look))
-        .child(SidebarBackdrop::new(
-            "hover-card-backdrop",
-            c.look,
-            [c.layout.width, c.layout.height],
-            frame,
-            PANEL_RADIUS,
-        ))
+        .child(
+            SidebarBackdrop::new(
+                "hover-card-backdrop",
+                c.look,
+                [c.layout.width, c.layout.height],
+                frame,
+                PANEL_RADIUS,
+            )
+            .painted(painted_backdrop(c.window.id.as_str())),
+        )
         .child(body)
         .child(panel_rim(c.look, PANEL_RADIUS))
 }

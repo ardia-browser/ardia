@@ -5849,6 +5849,10 @@ impl BrowserWindowView {
             toast_focus: Some(&self.toast_focus),
         };
         crate::sidebar::hover_card::run_pending_leave(self.window_id.as_str(), window, cx);
+        crate::sidebar::hover_card::note_painted_backdrop(
+            self.window_id.as_str(),
+            self.backdrop.panel_fallback(window),
+        );
         if crate::window::hover_hold::note(&chrome) {
             crate::sidebar::hover_card::interrupt_now(self.window_id.as_str(), window, cx);
             crate::sidebar::strip_hover::interrupt_now(self.window_id.as_str());

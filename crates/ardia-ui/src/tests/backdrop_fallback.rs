@@ -880,3 +880,42 @@ fn the_docked_sidebar_shows_the_window_grain_without_native_materials(cx: &mut T
         );
     }
 }
+
+#[gpui::test]
+fn the_tab_hover_card_paints_the_theme_gradient_without_native_materials(cx: &mut TestAppContext) {
+    for appearance in ["light", "dark"] {
+        let browser = Browser::open_with(cx, |host| grainy_gradient_space(host, appearance, 0.0));
+        let tab = browser.new_tab(cx, "https://example.org/");
+        let row = super::support::tab_row(&browser, cx, &tab);
+        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        visual.simulate_mouse_move(row.center(), None, gpui::Modifiers::none());
+        visual.simulate_mouse_move(
+            row.center() + point(px(2.), px(0.)),
+            None,
+            gpui::Modifiers::none(),
+        );
+        visual.run_until_parked();
+        visual
+            .executor()
+            .advance_clock(std::time::Duration::from_millis(
+                ardia_theme::motion::HOVER_CARD_DELAY_MS
+                    + ardia_theme::motion::HOVER_CARD_FADE_MS
+                    + 100,
+            ));
+        visual.run_until_parked();
+        let scene = panel_scene(&browser, cx, "hover-card-backdrop");
+        let raster = scene
+            .window_raster
+            .unwrap_or_else(|| panic!("the {appearance} window paints its theme raster"));
+        assert!(
+            scene
+                .sprites
+                .iter()
+                .any(|sprite| near(sprite.bounds, scene.panel)
+                    && sprite.tile.tile_id == raster.tile.tile_id),
+            "the {appearance} hover card paints the window's theme gradient behind the sidebar ink, \
+             not a flat fill: {:?}",
+            scene.sprites.iter().map(|s| s.bounds).collect::<Vec<_>>()
+        );
+    }
+}

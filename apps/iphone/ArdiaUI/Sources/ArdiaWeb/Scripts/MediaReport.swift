@@ -76,3 +76,23 @@ nonisolated public enum MediaCommand: String, Hashable, Sendable {
   case skipForward
   case pictureInPicture
 }
+
+nonisolated public enum MediaChange: Hashable, Sendable {
+  case none
+  case seek
+  case presentation
+}
+
+extension MediaReport {
+  public static let seekTolerance = 1.5
+
+  public static func change(from anchor: MediaReport?, to next: MediaReport?, elapsed: Double) -> MediaChange {
+    guard let anchor, let next else { return anchor == nil && next == nil ? .none : .presentation }
+    var comparable = next
+    comparable.position = anchor.position
+    guard comparable == anchor else { return .presentation }
+    let travelled = anchor.state == .playing ? anchor.rate * max(elapsed, 0) : 0
+    let expected = min(anchor.position + travelled, anchor.duration ?? .infinity)
+    return abs(next.position - expected) > seekTolerance ? .seek : .none
+  }
+}

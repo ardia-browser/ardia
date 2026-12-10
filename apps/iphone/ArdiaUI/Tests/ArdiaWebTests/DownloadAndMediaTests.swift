@@ -75,6 +75,26 @@ import Testing
     #expect(report.duration == nil)
   }
 
+  @Test func `only a change a person can see counts, and the playhead counts only when it jumps`() throws {
+    let playing = MediaReport(state: .playing, title: "Song", artist: "A", duration: 200, position: 10, rate: 1, isVideo: false)
+    var later = playing
+    later.position = 14
+    #expect(MediaReport.change(from: playing, to: later, elapsed: 4) == .none)
+    #expect(MediaReport.change(from: playing, to: later, elapsed: 0.5) == .seek)
+    var paused = later
+    paused.state = .paused
+    #expect(MediaReport.change(from: playing, to: paused, elapsed: 4) == .presentation)
+    var stillPaused = paused
+    stillPaused.position = 14
+    #expect(MediaReport.change(from: paused, to: stillPaused, elapsed: 30) == .none)
+    var retitled = later
+    retitled.title = "Next"
+    #expect(MediaReport.change(from: playing, to: retitled, elapsed: 4) == .presentation)
+    #expect(MediaReport.change(from: nil, to: playing, elapsed: 0) == .presentation)
+    #expect(MediaReport.change(from: playing, to: nil, elapsed: 0) == .presentation)
+    #expect(MediaReport.change(from: nil, to: nil, elapsed: 0) == .none)
+  }
+
   @Test func `media commands clamp the skip length and run only in the isolated world`() {
     #expect(PageScripts.mediaCommand(.skipBack, skipSeconds: 1000).contains("- 120"))
     #expect(PageScripts.mediaCommand(.skipForward, skipSeconds: .nan).contains("+ 15"))

@@ -210,6 +210,10 @@ public final class WebSession {
     nowPlaying?.update()
   }
 
+  func mediaSeeked(_ tab: WebTab) {
+    nowPlaying?.update()
+  }
+
   public var mediaTab: WebTab? {
     _ = mediaRevision
     return playingTab ?? tabs.values.filter { $0.state.media != nil }.max { $0.lastShown < $1.lastShown }

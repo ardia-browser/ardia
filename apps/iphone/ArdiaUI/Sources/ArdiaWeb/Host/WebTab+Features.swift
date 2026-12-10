@@ -131,7 +131,7 @@ extension WebTab {
 
   public func closeMiniPlayer() {
     send(.pause)
-    state.media = nil
+    resetMedia()
     session?.mediaChanged(self)
   }
 

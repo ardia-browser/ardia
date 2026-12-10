@@ -23,7 +23,7 @@ final class NowPlayingBridge {
 
   func update() {
     let info = MPNowPlayingInfoCenter.default()
-    guard let tab = session?.playingTab ?? session?.liveTab, !tab.isPrivate, let media = tab.state.media else {
+    guard let tab = session?.playingTab ?? session?.liveTab, !tab.isPrivate, tab.state.media != nil, let media = tab.reportedMedia ?? tab.state.media else {
       info.nowPlayingInfo = nil
       return
     }

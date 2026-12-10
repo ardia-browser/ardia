@@ -35,6 +35,8 @@ public final class WebTab: NSObject {
   private var isProvisional = false
   private var lastCommittedURL: URL?
   private var restoring: Task<Void, Never>?
+  private var mediaAnchor: (report: MediaReport, at: Double)?
+  private(set) var reportedMedia: MediaReport?
 
   init(id: String, isPrivate: Bool, url: URL?, title: String, session: WebSession) {
     state = PageState(tabID: id, isPrivate: isPrivate, url: url, title: title)
@@ -395,8 +397,26 @@ public final class WebTab: NSObject {
 
   private func receiveMedia(_ message: WKScriptMessage) {
     guard message.webView === webView, message.world.name == PageScripts.mediaWorldName, let report = MediaReport.parse(message.body) else { return }
-    state.media = report.state == .ended ? nil : report
-    session?.mediaChanged(self)
+    let next = report.state == .ended ? nil : report
+    reportedMedia = next
+    let now = ProcessInfo.processInfo.systemUptime
+    switch MediaReport.change(from: mediaAnchor?.report, to: next, elapsed: now - (mediaAnchor?.at ?? now)) {
+    case .none:
+      return
+    case .seek:
+      mediaAnchor = next.map { ($0, now) }
+      session?.mediaSeeked(self)
+    case .presentation:
+      mediaAnchor = next.map { ($0, now) }
+      state.media = next
+      session?.mediaChanged(self)
+    }
+  }
+
+  func resetMedia() {
+    mediaAnchor = nil
+    reportedMedia = nil
+    state.media = nil
   }
 
   @objc private func pulledToRefresh(_ control: UIRefreshControl) {
@@ -542,7 +562,7 @@ extension WebTab: WKNavigationDelegate {
     pendingTransition = nil
     recovery.pageCommitted(host: webView.url?.host())
     state.hasPainted = true
-    state.media = nil
+    resetMedia()
     state.cancelRequests()
     pageChangedForFeatures()
     expandBar()

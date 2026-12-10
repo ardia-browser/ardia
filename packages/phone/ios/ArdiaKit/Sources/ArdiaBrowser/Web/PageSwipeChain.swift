@@ -29,8 +29,8 @@ public struct PageSwipeChain<Item: Equatable & Sendable>: Equatable, Sendable {
   }
 
   public enum Availability: Equatable, Sendable {
+    case directionalHistory
     case history(index: Int, item: Item)
-    case fallbackHistory
     case pastHistory
     case blocked
   }
@@ -99,12 +99,19 @@ public struct PageSwipeChain<Item: Equatable & Sendable>: Equatable, Sendable {
     if let settling, settling.isPastHistory { return .blocked }
     let allowsPast = direction == .back ? closesPastBack : reopensPastForward
     if items.indices.contains(currentIndex) {
-      var base = logicalIndex(
+      let projected = logicalIndex(
         in: items,
         currentIndex: currentIndex,
         committedDocuments: committedDocuments,
         sameDocumentNavigations: sameDocumentNavigations
       ) ?? currentIndex
+      let isChaining = settling != nil || projected != currentIndex
+      guard isChaining else {
+        let canStep = direction == .back ? fallbackCanGoBack : fallbackCanGoForward
+        if canStep { return .directionalHistory }
+        return allowsPast ? .pastHistory : .blocked
+      }
+      var base = projected
       if let settling {
         if let target = settling.target, let targetIndex = items.firstIndex(of: target) {
           base = targetIndex
@@ -121,7 +128,7 @@ public struct PageSwipeChain<Item: Equatable & Sendable>: Equatable, Sendable {
     }
     if settling != nil { return .blocked }
     let hasFallback = direction == .back ? fallbackCanGoBack : fallbackCanGoForward
-    if hasFallback { return .fallbackHistory }
+    if hasFallback { return .directionalHistory }
     return allowsPast ? .pastHistory : .blocked
   }
 
@@ -163,5 +170,10 @@ public struct PageSwipeChain<Item: Equatable & Sendable>: Equatable, Sendable {
     let clampedWidth = max(width, 1)
     let remaining = max((commit ? 1 - clampedProgress : clampedProgress) * clampedWidth, 1)
     return min(abs(velocity) / remaining, maxVelocity)
+  }
+
+  public static func paintGrace(remaining: Duration, firstPaintGrace: Duration) -> Duration {
+    guard remaining > .zero else { return .zero }
+    return min(firstPaintGrace, remaining)
   }
 }

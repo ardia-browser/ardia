@@ -71,6 +71,7 @@ final class PageGestures: NSObject, UIGestureRecognizerDelegate {
   private var settlingToken = 0
   private var animator: UIViewPropertyAnimator?
   private var fadingTarget: UIView?
+  private var awaitingDestinationCommit = false
   private var commitWatch: Task<Void, Never>? {
     didSet { oldValue?.cancel() }
   }
@@ -107,8 +108,11 @@ final class PageGestures: NSObject, UIGestureRecognizerDelegate {
     page = nil
   }
 
-  func pageStoppedLoading() {
+  func pageStoppedLoading(finishedLoad: Bool = false) {
     endRefreshing()
+    if finishedLoad, page?.webView?.isLoading != true {
+      chain.pending = nil
+    }
   }
 
   private func apply() {
@@ -188,7 +192,7 @@ final class PageGestures: NSObject, UIGestureRecognizerDelegate {
       return (back ? startX <= Self.edgeWidth : startX >= container.bounds.width - Self.edgeWidth) ? direction : nil
     }
     if case .blocked = resolved.availability { return nil }
-    let leavingCurrentPage = settling?.commit == true || fadingTarget != nil
+    let leavingCurrentPage = settling?.commit == true || awaitingDestinationCommit
     if !leavingCurrentPage {
       let point = untransformedLocation(in: webView, container: container)
       if Self.scrollerUnder(point, in: webView, canScrollBack: back) { return nil }
@@ -399,10 +403,12 @@ final class PageGestures: NSObject, UIGestureRecognizerDelegate {
     swipeState.shade.removeFromSuperview()
     guard settling.commit, let page = settling.origin, page === self.page, let container else {
       swipeState.target.removeFromSuperview()
+      if !awaitingDestinationCommit, self.page?.webView?.isLoading != true {
+        chain.pending = nil
+      }
       return
     }
     let committed = page.committedDocuments
-    let address = page.url
     let sameDoc = page.sameDocumentNavigations
     if keepSnapshot {
       container.bringSubviewToFront(swipeState.target)
@@ -417,7 +423,7 @@ final class PageGestures: NSObject, UIGestureRecognizerDelegate {
     }
     let waitsForLoad = performCommittedNavigation(for: swipeState, on: page, committed: committed, sameDoc: sameDoc)
     if keepSnapshot {
-      fadeWhenDrawn(swipeState.target, page: page, committed: committed, address: address, sameDoc: sameDoc, waitsForLoad: waitsForLoad)
+      fadeWhenDrawn(swipeState.target, page: page, committed: committed, sameDoc: sameDoc, waitsForLoad: waitsForLoad)
     }
   }
 
@@ -434,42 +440,55 @@ final class PageGestures: NSObject, UIGestureRecognizerDelegate {
     }
     if let targetItem = swipeState.targetItem, let webView = page.webView, let currentItem = webView.backForwardList.currentItem {
       let list = webView.backForwardList
-      let inList = list.currentItem === targetItem || list.backList.contains { $0 === targetItem } || list.forwardList.contains { $0 === targetItem }
-      if inList {
-        let navigated = page.goToHistoryItem(targetItem)
-        if navigated {
-          chain.recordNavigation(
-            to: ObjectIdentifier(targetItem),
-            from: ObjectIdentifier(currentItem),
-            committedDocuments: committed,
-            sameDocumentNavigations: sameDoc
-          )
-        } else {
-          chain.pending = nil
+      let adjacent = swipeState.direction == .back ? list.backItem : list.forwardItem
+      if targetItem === currentItem {
+        if chain.pending?.from == ObjectIdentifier(currentItem) {
+          _ = page.goToHistoryItem(targetItem)
         }
-        return navigated
+        chain.pending = nil
+        return false
+      }
+      if targetItem !== adjacent {
+        let inDirection = swipeState.direction == .back
+          ? list.backList.contains { $0 === targetItem }
+          : list.forwardList.contains { $0 === targetItem }
+        if inDirection {
+          let navigated = page.goToHistoryItem(targetItem)
+          if navigated, webView.backForwardList.currentItem === currentItem {
+            chain.recordNavigation(
+              to: ObjectIdentifier(targetItem),
+              from: ObjectIdentifier(currentItem),
+              committedDocuments: committed,
+              sameDocumentNavigations: sameDoc
+            )
+          } else {
+            chain.pending = nil
+          }
+          return navigated
+        }
       }
     }
     let canStep = swipeState.direction == .back ? page.canGoBack : page.canGoForward
     if canStep {
-      if swipeState.direction == .back {
-        page.goBack()
-      } else {
-        page.goForward()
-      }
-      if let list = page.webView?.backForwardList,
-         let currentItem = list.currentItem,
-         let stepTarget = swipeState.direction == .back ? list.backItem : list.forwardItem {
+      let priorCurrent = page.webView?.backForwardList.currentItem
+      let expectedTarget = swipeState.direction == .back
+        ? page.webView?.backForwardList.backItem
+        : page.webView?.backForwardList.forwardItem
+      let navigated = swipeState.direction == .back ? page.goBack() : page.goForward()
+      if navigated,
+         let priorCurrent,
+         let expectedTarget,
+         page.webView?.backForwardList.currentItem === priorCurrent {
         chain.recordNavigation(
-          to: ObjectIdentifier(stepTarget),
-          from: ObjectIdentifier(currentItem),
+          to: ObjectIdentifier(expectedTarget),
+          from: ObjectIdentifier(priorCurrent),
           committedDocuments: committed,
           sameDocumentNavigations: sameDoc
         )
       } else {
         chain.pending = nil
       }
-      return true
+      return navigated
     }
     return false
   }
@@ -478,13 +497,13 @@ final class PageGestures: NSObject, UIGestureRecognizerDelegate {
     _ target: UIView,
     page: WebTab,
     committed: Int,
-    address: URL?,
     sameDoc: Int,
     waitsForLoad: Bool
   ) {
     let fade = { [weak self, weak target, weak page] in
       guard let self, let target, self.fadingTarget === target else { return }
       self.commitWatch = nil
+      self.awaitingDestinationCommit = false
       UIView.animate(withDuration: Self.snapshotFade, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
         target.alpha = 0
       } completion: { [weak self] _ in
@@ -496,20 +515,29 @@ final class PageGestures: NSObject, UIGestureRecognizerDelegate {
       }
     }
     guard waitsForLoad else {
+      awaitingDestinationCommit = false
       fade()
       return
     }
-    commitWatch = Task { @MainActor [weak page] in
+    awaitingDestinationCommit = true
+    commitWatch = Task { @MainActor [weak self, weak page] in
       let deadline = ContinuousClock.now + Self.snapshotHoldLimit
       while ContinuousClock.now < deadline, !Task.isCancelled, let page,
             page.committedDocuments == committed,
-            page.url == address,
             page.sameDocumentNavigations == sameDoc {
         try? await Task.sleep(for: .milliseconds(16))
       }
       guard !Task.isCancelled else { return }
-      try? await Task.sleep(for: Self.firstPaintGrace)
-      guard !Task.isCancelled else { return }
+      self?.awaitingDestinationCommit = false
+      if page?.webView?.isLoading != true { self?.chain.pending = nil }
+      let grace = PageSwipeChain<ObjectIdentifier>.paintGrace(
+        remaining: ContinuousClock.now.duration(to: deadline),
+        firstPaintGrace: Self.firstPaintGrace
+      )
+      if grace > .zero {
+        try? await Task.sleep(for: grace)
+        guard !Task.isCancelled else { return }
+      }
       fade()
     }
   }
@@ -529,10 +557,15 @@ final class PageGestures: NSObject, UIGestureRecognizerDelegate {
   }
 
   private func clearFadingTarget() {
+    let hadCover = fadingTarget != nil
     commitWatch = nil
+    awaitingDestinationCommit = false
     fadingTarget?.layer.removeAllAnimations()
     fadingTarget?.removeFromSuperview()
     fadingTarget = nil
+    if hadCover, page?.webView?.isLoading != true {
+      chain.pending = nil
+    }
   }
 
   func cancel() {

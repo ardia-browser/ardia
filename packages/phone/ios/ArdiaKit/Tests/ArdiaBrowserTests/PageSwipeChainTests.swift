@@ -19,6 +19,35 @@ import Testing
     #expect(PageSwipeChain<String>.direction(translation: CGPoint(x: 4, y: 0), velocity: .zero) == nil)
   }
 
+  @Test func ordinarySwipePreservesDirectionalNavigationAndRespectsWebKitAvailability() {
+    let chain = PageSwipeChain<String>()
+    let items = ["A", "B", "C"]
+
+    let directionalBack = chain.availability(
+      for: .back, items: items, currentIndex: 2,
+      fallbackCanGoBack: true, fallbackCanGoForward: false,
+      closesPastBack: false, reopensPastForward: false,
+      committedDocuments: 1, sameDocumentNavigations: 0
+    )
+    #expect(directionalBack == .directionalHistory)
+
+    let filteredBackBlocked = chain.availability(
+      for: .back, items: items, currentIndex: 2,
+      fallbackCanGoBack: false, fallbackCanGoForward: false,
+      closesPastBack: false, reopensPastForward: false,
+      committedDocuments: 1, sameDocumentNavigations: 0
+    )
+    #expect(filteredBackBlocked == .blocked)
+
+    let filteredBackPastHistory = chain.availability(
+      for: .back, items: items, currentIndex: 2,
+      fallbackCanGoBack: false, fallbackCanGoForward: false,
+      closesPastBack: true, reopensPastForward: false,
+      committedDocuments: 1, sameDocumentNavigations: 0
+    )
+    #expect(filteredBackPastHistory == .pastHistory)
+  }
+
   @Test func chainedBackSwipesStepPastStaleBackForwardList() {
     var chain = PageSwipeChain<String>()
     let items = ["A", "B", "C", "D"]
@@ -29,9 +58,9 @@ import Testing
       closesPastBack: false, reopensPastForward: false,
       committedDocuments: 1, sameDocumentNavigations: 0
     )
-    #expect(first == .history(index: 2, item: "C"))
+    #expect(first == .directionalHistory)
 
-    chain.settling = .init(direction: .back, isPastHistory: false, target: "C")
+    chain.settling = .init(direction: .back, isPastHistory: false, target: nil)
 
     let projectedSecond = chain.availability(
       for: .back, items: items, currentIndex: 3,
@@ -162,7 +191,7 @@ import Testing
         fallbackCanGoBack: true, fallbackCanGoForward: false,
         closesPastBack: false, reopensPastForward: false,
         committedDocuments: 0, sameDocumentNavigations: 0
-      ) == .fallbackHistory
+      ) == .directionalHistory
     )
     chain.settling = .init(direction: .back, isPastHistory: false, target: nil)
     #expect(
@@ -188,5 +217,12 @@ import Testing
     #expect(capped == 6)
     let snapBack = PageSwipeChain<String>.settleInitialVelocity(velocity: 200, progress: 0.25, width: 400, commit: false, maxVelocity: 6)
     #expect(snapBack == 2)
+  }
+
+  @Test func paintGraceStaysWithinHoldDeadline() {
+    #expect(PageSwipeChain<String>.paintGrace(remaining: .milliseconds(400), firstPaintGrace: .milliseconds(50)) == .milliseconds(50))
+    #expect(PageSwipeChain<String>.paintGrace(remaining: .milliseconds(20), firstPaintGrace: .milliseconds(50)) == .milliseconds(20))
+    #expect(PageSwipeChain<String>.paintGrace(remaining: .zero, firstPaintGrace: .milliseconds(50)) == .zero)
+    #expect(PageSwipeChain<String>.paintGrace(remaining: .milliseconds(-10), firstPaintGrace: .milliseconds(50)) == .zero)
   }
 }

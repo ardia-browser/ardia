@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { Platform, StyleSheet, Text, TextInput, View, type TextInputInstance } from "react-native";
-import Animated, { Easing, FadeIn, useAnimatedKeyboard, useAnimatedStyle, withTiming } from "react-native-reanimated";
+import Animated, { Easing, FadeIn, useAnimatedKeyboard, useAnimatedReaction, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { closeFind, findNext, findPrevious, typeFind } from "../../state/page/actions";
 import { useFindQuery, useFindResult } from "../../state/page/hooks";
@@ -13,9 +13,18 @@ const FIELD_HEIGHT = 40;
 
 export const findBarEntrance = { rise: 8, ms: 220, curve: [0.23, 1, 0.32, 1] as const } as const;
 
-export const findBarKeyboardLift = (keyboardHeight: number, bottomInset: number, fallbackKeyboard = 0): number => {
+export const findBarKeyboardLift = (
+  keyboardHeight: number,
+  bottomInset: number,
+  fallbackKeyboard = 0,
+  animatedTrackingActive = false,
+): number => {
   "worklet";
-  const lift = Math.max(0, keyboardHeight - bottomInset, fallbackKeyboard);
+  if (animatedTrackingActive || keyboardHeight > 0) {
+    const lift = Math.max(0, keyboardHeight - bottomInset);
+    return lift > 0 ? -lift : 0;
+  }
+  const lift = Math.max(0, fallbackKeyboard);
   return lift > 0 ? -lift : 0;
 };
 
@@ -35,8 +44,17 @@ export function FindBar({ tabId }: { tabId: string }) {
   const bottomInset = useSafeAreaInsets().bottom;
   const androidFallback = useKeyboardHeight(Platform.OS === "android");
   const fallbackKeyboard = Platform.OS === "android" ? androidFallback : 0;
+  const animatedTracking = useSharedValue(keyboard.height.value > 0);
+  useAnimatedReaction(
+    () => keyboard.height.value > 0,
+    (active) => {
+      if (active) animatedTracking.value = true;
+    },
+  );
   const reduced = useReduceMotion();
-  const ride = useAnimatedStyle(() => ({ transform: [{ translateY: findBarKeyboardLift(keyboard.height.value, bottomInset, fallbackKeyboard) }] }));
+  const ride = useAnimatedStyle(() => ({
+    transform: [{ translateY: findBarKeyboardLift(keyboard.height.value, bottomInset, fallbackKeyboard, animatedTracking.value) }],
+  }));
   const query = useFindQuery();
   const result = useFindResult(tabId);
   const input = useRef<TextInputInstance>(null);

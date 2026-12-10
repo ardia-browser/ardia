@@ -62,6 +62,9 @@ function renderFindBar({
   const Text = Symbol("Text");
   const TextInput = Symbol("TextInput");
   const fadeToken = Symbol("FadeInDuration");
+  const keyboardHeightValue = { value: keyboardHeight };
+  const reactions: Array<() => void> = [];
+  let animatedStyleEvaluator: (() => Record<string, unknown>) | undefined;
   let keyboardConfig: unknown;
   let keyboardHookListening: boolean | undefined;
 
@@ -81,9 +84,25 @@ function renderFindBar({
       FadeIn: { duration: (ms: number) => ({ token: fadeToken, ms }) },
       useAnimatedKeyboard: (config?: unknown) => {
         keyboardConfig = config;
-        return { height: { value: keyboardHeight } };
+        return { height: keyboardHeightValue };
       },
-      useAnimatedStyle: (fn: () => Record<string, unknown>) => fn(),
+      useSharedValue: <T,>(initial: T) => ({ value: initial }),
+      useAnimatedReaction: <T,>(prepare: () => T, reactFn: (result: T, previous: T | null) => void) => {
+        let previous: T | null = null;
+        const step = () => {
+          const next = prepare();
+          if (next !== previous) {
+            reactFn(next, previous);
+            previous = next;
+          }
+        };
+        step();
+        reactions.push(step);
+      },
+      useAnimatedStyle: (fn: () => Record<string, unknown>) => {
+        animatedStyleEvaluator = fn;
+        return fn();
+      },
       withTiming: (toValue: number, config: unknown) => ({ toValue, config }),
     },
     "react-native-safe-area-context": {
@@ -137,7 +156,12 @@ function renderFindBar({
 
   const FindBar = mod.FindBar as (props: { tabId: string }) => ElementNode;
   const tree = FindBar({ tabId: "tab-1" });
-  return { tree, mod, AnimatedView, fadeToken, keyboardConfig, keyboardHookListening };
+  const setAnimatedKeyboardHeight = (next: number) => {
+    keyboardHeightValue.value = next;
+    for (const run of reactions) run();
+    return animatedStyleEvaluator?.() ?? {};
+  };
+  return { tree, mod, AnimatedView, fadeToken, keyboardConfig, keyboardHookListening, setAnimatedKeyboardHeight };
 }
 
 function flattenStyle(style: unknown): Record<string, unknown> {
@@ -187,9 +211,28 @@ test("FindBar keeps fade-only entrance under Reduce Motion and honors Android fa
   assert.equal(android.keyboardHookListening, true);
   assert.deepEqual(flattenStyle(android.tree.props.style).transform, [{ translateY: -280 }]);
 
-  const lift = android.mod.findBarKeyboardLift as (keyboardHeight: number, bottomInset: number, fallback?: number) => number;
+  const lift = android.mod.findBarKeyboardLift as (
+    keyboardHeight: number,
+    bottomInset: number,
+    fallback?: number,
+    animatedTrackingActive?: boolean,
+  ) => number;
   assert.equal(lift(0, 34), 0);
   assert.equal(lift(20, 34), 0);
   assert.equal(lift(336, 34), -302);
   assert.equal(lift(0, 24, 280), -280);
+  assert.equal(lift(0, 24, 280, true), 0);
+});
+
+test("FindBar follows a shrinking animated keyboard down on Android even while JS fallback lags", () => {
+  const android = renderFindBar({ os: "android", reduced: false, keyboardHeight: 0, bottomInset: 24, fallbackKeyboard: 280 });
+  assert.deepEqual(flattenStyle(android.tree.props.style).transform, [{ translateY: -280 }]);
+
+  const shrinkingHeights = [304, 240, 180, 100, 24, 0];
+  const lifts = shrinkingHeights.map((height) => {
+    const style = android.setAnimatedKeyboardHeight(height);
+    const transform = style.transform as Array<{ translateY: number }>;
+    return transform[0]?.translateY;
+  });
+  assert.deepEqual(lifts, [-280, -216, -156, -76, 0, 0]);
 });

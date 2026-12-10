@@ -102,11 +102,11 @@ test("What’s Sent discloses touch-finished deck opens without tab, page or tou
   assert.match(item.text, /Private browsing is excluded/);
 });
 
-test("What’s Sent discloses overlapped page swipes as taken while settling without page or direction", () => {
+test("What’s Sent discloses overlapped page swipes as taken while settling or previewing without page or direction", () => {
   const item = PHONE_WHATS_SENT.flatMap((section) => section.items).find((entry) => entry.fields.includes("page_swipes_overlapped"))!;
   assert.deepEqual(item.fields, ["page_swipes_overlapped"]);
   assert.match(item.text, /on iPhone/);
-  assert.match(item.text, /started a swipe back or forward on a page while the last swipe was still settling/);
+  assert.match(item.text, /started a swipe back or forward on a page while the last swipe was still settling or its preview was still visible/);
   assert.doesNotMatch(item.text, /ignored/);
   assert.match(item.text, /never while browsing privately/);
   assert.match(item.text, /never which page or direction/);

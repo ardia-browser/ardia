@@ -207,33 +207,35 @@ public final class WebTab: DiscardablePage, Identifiable {
     }
   }
 
-  public func goBack() {
+  @discardableResult
+  public func goBack() -> Bool {
     navigateHistory(by: -1)
   }
 
-  public func goForward() {
+  @discardableResult
+  public func goForward() -> Bool {
     navigateHistory(by: 1)
   }
 
   @discardableResult
   public func goToHistoryItem(_ item: WKBackForwardListItem) -> Bool {
-    failure = nil
-    processRecovery.personReloaded()
     guard let webView = webViewForNavigation() else { return false }
     if webView.backForwardList.currentItem === item {
       if webView.isLoading { webView.stopLoading() }
       return false
     }
     guard webView.go(to: item) != nil else { return false }
+    failure = nil
+    processRecovery.personReloaded()
     navigationGeneration += 1
     processRecovery.reloadStarted()
     return true
   }
 
-  private func navigateHistory(by step: Int) {
+  private func navigateHistory(by step: Int) -> Bool {
     failure = nil
     processRecovery.personReloaded()
-    guard let webView = webViewForNavigation() else { return }
+    guard let webView = webViewForNavigation() else { return false }
     let went: Bool
     if historyAwaitsRestore, let session = engine?.tabs.tab(id)?.interactionState {
       historyAwaitsRestore = false
@@ -241,9 +243,10 @@ public final class WebTab: DiscardablePage, Identifiable {
     } else {
       went = (step < 0 ? webView.goBack() : webView.goForward()) != nil
     }
-    guard went else { return }
+    guard went else { return false }
     navigationGeneration += 1
     processRecovery.reloadStarted()
+    return true
   }
 
   public func reload() {

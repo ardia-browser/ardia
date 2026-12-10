@@ -65,40 +65,59 @@ fn the_arrow_keys_move_the_open_switchers_pick(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_preview_highlight_follows_mouse_moves_across_card_gaps(cx: &mut TestAppContext) {
-    use crate::sidebar::tab_switcher::{CARD, GAP, PAD, peek};
+    use crate::sidebar::tab_switcher::peek;
 
     let browser = browser_with_tabs(cx);
     open(&browser, cx);
     let panel = browser.bounds(cx, "tab-switcher").expect("the switcher");
     let current = || peek(browser.window.as_str()).expect("the switcher");
-    let left = panel.origin.x + crate::scale::px(PAD) + px(0.5);
-    let card = crate::scale::px(CARD);
-    let gap = crate::scale::px(GAP);
     let initial = current().index;
-    let stride = card + gap;
     let first = (initial + 1) % current().ids.len();
     let second = if first == 0 { 1 } else { first - 1 };
-    let move_to = |cx: &mut TestAppContext, x| {
+    let card_bounds = |cx: &mut TestAppContext, index: usize| {
+        let id = current().ids[index].clone();
+        browser
+            .bounds(
+                cx,
+                Box::leak(format!("switcher-card:{id}").into_boxed_str()),
+            )
+            .expect("the card")
+    };
+    let exposed_point = |cx: &mut TestAppContext, index: usize| {
+        let b = card_bounds(cx, index);
+        let focus = current().index;
+        let x = if index > focus {
+            b.right() - px(18.0)
+        } else if index < focus {
+            b.left() + px(18.0)
+        } else {
+            b.center().x
+        };
+        point(x, b.center().y)
+    };
+    let move_to = |cx: &mut TestAppContext, pos| {
         let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
-        visual.simulate_mouse_move(point(x, panel.center().y), None, gpui::Modifiers::control());
+        visual.simulate_mouse_move(pos, None, gpui::Modifiers::control());
         visual.run_until_parked();
         browser.redraw(cx);
     };
-    let center = |index| left + stride * index as f32 + card / 2.0;
-    move_to(cx, center(first));
+    let first_pos = exposed_point(cx, first);
+    move_to(cx, first_pos);
     assert_eq!(current().index, first);
     move_to(
         cx,
-        left + stride * first.min(second) as f32 + card + gap / 2.0,
+        point(panel.origin.x + px(4.0), panel.origin.y + px(4.0)),
     );
     assert_eq!(current().index, first);
-    move_to(cx, center(second));
+    let second_pos = exposed_point(cx, second);
+    move_to(cx, second_pos);
     assert_eq!(current().index, second);
 
     browser.keys(cx, "ctrl-right");
     browser.redraw(cx);
     assert_ne!(current().index, second);
-    move_to(cx, center(second) + px(1.));
+    let second_again = exposed_point(cx, second);
+    move_to(cx, point(second_again.x + px(1.0), second_again.y));
     assert_eq!(current().index, second);
 
     let expected = current().ids[second].clone();
@@ -129,16 +148,21 @@ fn a_mouse_move_before_the_repaint_after_a_row_closes_picks_the_card_under_it(
         ids[closing + 1].clone(),
         ids[closing + 2].clone(),
     );
-    let center = |cx: &mut TestAppContext, id: &ardia_state::TabId| {
-        browser
+    let exposed_shoulder = |cx: &mut TestAppContext, id: &ardia_state::TabId, right_side: bool| {
+        let b = browser
             .bounds(
                 cx,
                 Box::leak(format!("switcher-card:{id}").into_boxed_str()),
             )
-            .expect("the card")
-            .center()
+            .expect("the card");
+        let x = if right_side {
+            b.right() - px(42.0)
+        } else {
+            b.center().x
+        };
+        point(x, b.center().y)
     };
-    let (closed_at, next_at) = (center(cx, &closed), center(cx, &next));
+    let closed_at = exposed_shoulder(cx, &closed, false);
     let pointer = |position| {
         gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
             position,
@@ -150,12 +174,14 @@ fn a_mouse_move_before_the_repaint_after_a_row_closes_picks_the_card_under_it(
     visual.simulate_mouse_move(closed_at, None, gpui::Modifiers::control());
     browser.redraw(cx);
     assert_eq!(selected(), closed);
+    let closed_centered = exposed_shoulder(cx, &closed, false);
+    let next_at = exposed_shoulder(cx, &next, true);
 
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     let (over_closed, over_next) = visual.update(|window, cx| {
         window.dispatch_keystroke(gpui::Keystroke::parse("ctrl-w").expect("a key"), cx);
         assert!(move_focus(&window_key, 1));
-        window.dispatch_event(pointer(closed_at), cx);
+        window.dispatch_event(pointer(closed_centered), cx);
         let over_closed = selected();
         window.dispatch_event(pointer(next_at), cx);
         (over_closed, selected())

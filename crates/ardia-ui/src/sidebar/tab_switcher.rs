@@ -2,6 +2,9 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
+pub mod deck;
+pub mod motion;
+
 use crate::scale::px;
 use crate::sidebar::motion_clock;
 use ardia_state::settings::{TabSwitcherOrder, TabSwitcherView};
@@ -535,6 +538,7 @@ pub struct Switcher {
     pub drawn: bool,
     pub revealed: Option<(usize, f32)>,
     pub wheeled: bool,
+    pub scrub_focus: Option<f32>,
     pub pictured: Option<HashSet<TabId>>,
     pub asked_at_show: HashSet<TabId>,
     pub late: HashSet<TabId>,
@@ -852,6 +856,7 @@ pub fn move_focus(window: &str, delta: i32) -> bool {
         };
         let n = open.ids.len().max(1) as i64;
         open.index = (open.index as i64 + i64::from(delta)).rem_euclid(n) as usize;
+        open.scrub_focus = None;
         true
     })
 }
@@ -910,6 +915,7 @@ pub fn step(state: &BrowserState, window: &str, backward: bool, now: Instant) ->
     CLOSING_ROWS.with(|rows| rows.borrow_mut().remove(window));
     let index = step_from(&ids, active.as_ref(), delta);
     let split_entries = split_entries_of(state, &ids);
+    motion::begin_track(window, index);
     SWITCHERS.with(|s| {
         s.borrow_mut().insert(
             window.to_owned(),
@@ -922,6 +928,7 @@ pub fn step(state: &BrowserState, window: &str, backward: bool, now: Instant) ->
                 drawn: false,
                 revealed: None,
                 wheeled: false,
+                scrub_focus: None,
                 pictured: None,
                 asked_at_show: HashSet::new(),
                 late: HashSet::new(),
@@ -958,6 +965,7 @@ fn note_opened(state: &BrowserState, window: &str, ids: &[TabId]) {
 
 pub fn commit(state: &BrowserState, window: &str, index: Option<usize>) -> Option<TabId> {
     let open = SWITCHERS.with(|s| s.borrow_mut().remove(window))?;
+    motion::clear_track(window);
     close_key_up(window);
     if !open.drawn && open.view != TabSwitcherView::None {
         ardia_telemetry::counts::count("tab_switcher_quick_switches");
@@ -977,6 +985,7 @@ pub fn commit(state: &BrowserState, window: &str, index: Option<usize>) -> Optio
 
 pub fn cancel(window: &str) {
     SWITCHERS.with(|s| s.borrow_mut().remove(window));
+    motion::clear_track(window);
     close_key_up(window);
 }
 
@@ -1187,6 +1196,57 @@ fn backdrop(c: &Chrome, tab: &Tab, colors: &SwitcherColors) -> (Hsla, Hsla) {
     }
 }
 
+pub(crate) fn render_tab_glyph(c: &Chrome, tab: &Tab, side: f32, color: Hsla) -> AnyElement {
+    tab_glyph(c, tab, side, color)
+}
+
+pub(crate) fn highlight_on_move_handler(
+    window_key: String,
+    tab: TabId,
+) -> impl Fn(&MouseMoveEvent, &mut Window, &mut App) + 'static {
+    highlight_on_move(window_key, tab)
+}
+
+pub(crate) fn pick_on_click_handler(
+    window_key: String,
+    tab: TabId,
+    overflows: bool,
+    emit: Emit,
+) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static {
+    pick_on_click(window_key, tab, overflows, emit)
+}
+
+pub(crate) fn deck_wheel_handler(
+    key: String,
+    content: f32,
+    viewport: f32,
+) -> impl Fn(&ScrollEvent, &mut Window, &mut App) + 'static {
+    wheel(key, false, content, viewport)
+}
+
+pub(crate) fn render_pane_shot(
+    c: &Chrome,
+    tab: &Tab,
+    colors: &SwitcherColors,
+    picture: Option<std::sync::Arc<gpui::RenderImage>>,
+    radius: f32,
+) -> gpui::Div {
+    pane_shot(c, tab, colors, picture, radius)
+}
+
+pub(crate) fn pane_label_ink(tab: &Tab, entry: &TabId, colors: &SwitcherColors) -> Hsla {
+    pane_ink(tab, entry, colors)
+}
+
+pub(crate) fn render_pane_label(
+    c: &Chrome,
+    tab: &Tab,
+    ink: Hsla,
+    colors: &SwitcherColors,
+) -> AnyElement {
+    pane_label(c, tab, ink, colors)
+}
+
 fn tab_glyph(c: &Chrome, tab: &Tab, side: f32, color: Hsla) -> AnyElement {
     if tab.url.is_empty() && tab.custom_icon.is_none() {
         return div()
@@ -1222,6 +1282,7 @@ fn highlight_on_move(
                 return false;
             };
             open.index = index;
+            open.scrub_focus = None;
             open.revealed = open.revealed.map(|(_, viewport)| (index, viewport));
             true
         });
@@ -1300,6 +1361,15 @@ fn wheel(
                 open.offset
             };
             open.offset = scrolled_offset(start, moved, content, viewport);
+            if list {
+                motion::snap_scroll(&key, open.offset);
+            } else if open.ids.len() > 1 {
+                let max_index = (open.ids.len() - 1) as f32;
+                let scrub = (open.offset / (CARD + GAP)).clamp(0.0, max_index);
+                open.index = scrub.round() as usize;
+                open.scrub_focus = Some(scrub);
+                motion::snap_focus(&key, scrub);
+            }
             open.revealed = Some((open.index, viewport));
             let first = open.visible(now) && !open.wheeled;
             open.wheeled |= first;
@@ -1385,83 +1455,6 @@ fn pane_label(c: &Chrome, tab: &Tab, ink: Hsla, colors: &SwitcherColors) -> AnyE
                 .child(SharedString::from(crate::window::chrome::display_title(
                     tab,
                 ))),
-        )
-        .into_any_element()
-}
-
-fn card(
-    c: &Chrome,
-    panes: &[&Tab],
-    entry: &TabId,
-    pick: Pick,
-    colors: &SwitcherColors,
-    pictures: &HashMap<TabId, std::sync::Arc<gpui::RenderImage>>,
-) -> AnyElement {
-    let Pick { focused, overflows } = pick;
-    let ring = if focused {
-        c.p.accent
-    } else {
-        rgba(colors.rest_ring).into()
-    };
-    let split = panes.len() > 1;
-    let emit = c.emit.clone();
-    let key = c.window.id.as_str().to_owned();
-    let debug_id = entry.clone();
-    let shots = panes.iter().map(|pane| {
-        let picture = pictures.get(&pane.id).cloned();
-        let radius = if split { PANE_RADIUS } else { PREVIEW_RADIUS };
-        let pane_id = pane.id.clone();
-        pane_shot(c, pane, colors, picture, radius)
-            .when(split, |this| {
-                this.debug_selector(move || format!("switcher-pane:{pane_id}"))
-            })
-            .into_any_element()
-    });
-    div()
-        .id(SharedString::from(format!("switcher-card:{entry}")))
-        .debug_selector(move || format!("switcher-card:{debug_id}"))
-        .flex_none()
-        .w(px(CARD))
-        .p(px(CARD_INSET))
-        .rounded(px(CARD_RADIUS))
-        .when(focused, |this| this.bg(rgba(colors.focus_fill)))
-        .on_mouse_move(highlight_on_move(key.clone(), entry.clone()))
-        .on_mouse_down(
-            MouseButton::Left,
-            pick_on_click(key, entry.clone(), overflows, emit),
-        )
-        .child(
-            div()
-                .relative()
-                .w(px(CARD - 2.0 * CARD_INSET))
-                .h(px(shot_height()))
-                .rounded(px(PREVIEW_RADIUS))
-                .overflow_hidden()
-                .flex()
-                .flex_row()
-                .gap(px(PANE_GAP))
-                .children(shots)
-                .child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .rounded(px(PREVIEW_RADIUS))
-                        .border(px(if focused { RING_FOCUSED } else { RING_REST }))
-                        .border_color(ring),
-                ),
-        )
-        .child(
-            div()
-                .h(px(LABEL))
-                .px(px(LABEL_INSET))
-                .flex()
-                .items_center()
-                .gap(px(if split { PANE_LABEL_GAP } else { LABEL_GAP }))
-                .children(
-                    panes
-                        .iter()
-                        .map(|pane| pane_label(c, pane, pane_ink(pane, entry, colors), colors)),
-                ),
         )
         .into_any_element()
 }
@@ -1555,6 +1548,35 @@ fn list_row(
         .into_any_element()
 }
 
+fn deck_picture_range(
+    count: usize,
+    focus: usize,
+    layout: &deck::DeckLayout,
+) -> std::ops::Range<usize> {
+    if count == 0 {
+        return 0..0;
+    }
+    let clamped = focus.min(count - 1);
+    let mut min_i = clamped;
+    let mut max_i = clamped;
+    for pose in &layout.cards {
+        if pose.index < count {
+            min_i = min_i.min(pose.index);
+            max_i = max_i.max(pose.index);
+        }
+    }
+    let span = max_i - min_i + 1;
+    if span <= MAX_ASKED_CARDS {
+        return min_i..(max_i + 1);
+    }
+    let half = MAX_ASKED_CARDS / 2;
+    let start = clamped
+        .saturating_sub(half)
+        .min(count.saturating_sub(MAX_ASKED_CARDS));
+    let end = (start + MAX_ASKED_CARDS).min(count);
+    start..end
+}
+
 pub fn overlay(c: &Chrome) -> Option<AnyElement> {
     let key = c.window.id.as_str().to_owned();
     sync_tabs(c.state, &key);
@@ -1564,23 +1586,18 @@ pub fn overlay(c: &Chrome) -> Option<AnyElement> {
         return sweep;
     };
     let visible = open.visible(now);
-    let watcher = Watcher {
-        window: key.clone(),
-        emit: c.emit.clone(),
-        animate: !visible && open.view != TabSwitcherView::None,
-    };
     let list = open.view == TabSwitcherView::CompactList;
     let (width, height) = (c.layout.width, c.layout.height);
     let size = panel_size(list, open.ids.len(), width, height);
     if !visible {
+        let watcher = Watcher {
+            window: key.clone(),
+            emit: c.emit.clone(),
+            animate: open.view != TabSwitcherView::None,
+        };
         if open.view == TabSwitcherView::Thumbnails {
-            let start = if open.offset.is_nan() {
-                0.0
-            } else {
-                open.offset
-            };
-            let offset = revealed_offset(open.index, start, size.viewport, CARD, CARD + GAP);
-            let early = pictured_range(open.ids.len(), offset, size.viewport, CARD + GAP);
+            let preview_layout = deck::layout_for(open.ids.len(), open.index as f32, width);
+            let early = deck_picture_range(open.ids.len(), open.index, &preview_layout);
             let early: Vec<TabId> = open.ids[early]
                 .iter()
                 .flat_map(|id| pictured_panes(c.state, &key, id))
@@ -1604,19 +1621,126 @@ pub fn overlay(c: &Chrome) -> Option<AnyElement> {
         }
     }
     let colors = switcher_colors(c.look.dark);
-    let stride = if list { LIST_ROW } else { CARD + GAP };
-    let item = if list { LIST_ROW } else { CARD };
+    let reduced_motion = crate::sidebar::motion_clock::still();
     let start = if open.offset.is_nan() {
         0.0
     } else {
         open.offset
     };
     let content = open.content();
+
+    if list {
+        let shown = Some((open.index, size.viewport));
+        let offset = if open.revealed == shown {
+            scrolled_offset(start, 0.0, content, size.viewport)
+        } else {
+            revealed_offset(open.index, start, size.viewport, LIST_ROW, LIST_ROW)
+        };
+        if (offset - start).abs() > f32::EPSILON || open.offset.is_nan() || open.revealed != shown {
+            SWITCHERS.with(|s| {
+                if let Some(o) = s.borrow_mut().get_mut(&key) {
+                    o.offset = offset;
+                    o.revealed = Some((o.index, size.viewport));
+                }
+            });
+        }
+        let frame =
+            motion::sample_frame(&key, open.index, open.index as f32, offset, reduced_motion);
+        let watcher = Watcher {
+            window: key.clone(),
+            emit: c.emit.clone(),
+            animate: frame.animating,
+        };
+        let slice = visible_slice(
+            open.ids.len(),
+            frame.scroll_offset,
+            size.viewport,
+            LIST_ROW,
+            0.0,
+        );
+        let shown_panes: Vec<Vec<TabId>> = open.ids[slice.range.clone()]
+            .iter()
+            .map(|id| entry_panes(c.state, &key, id))
+            .collect();
+        let mut items: Vec<AnyElement> = Vec::with_capacity(slice.range.len() + 2);
+        if slice.leading > 0.0 {
+            items.push(div().flex_none().h(px(slice.leading)).into_any_element());
+        }
+        for (i, panes) in slice.range.clone().zip(&shown_panes) {
+            let id = &open.ids[i];
+            let tabs: Vec<&Tab> = panes
+                .iter()
+                .filter_map(|pane| c.state.tab(pane.as_str()).map(|tab| tab.as_ref()))
+                .collect();
+            if tabs.is_empty() {
+                continue;
+            }
+            let pick = Pick {
+                focused: i == open.index,
+                overflows,
+            };
+            items.push(list_row(c, &tabs, id, pick, &colors));
+        }
+        if slice.trailing > 0.0 {
+            items.push(div().flex_none().h(px(slice.trailing)).into_any_element());
+        }
+        let strip = div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .top(px(-frame.scroll_offset))
+            .flex()
+            .flex_col()
+            .children(items);
+        let scale = motion::entrance_scale(frame.open_t, reduced_motion);
+        let lift = motion::entrance_offset_y(frame.open_t, reduced_motion);
+        return Some(
+            crate::primitives::controls::glass_panel("tab-switcher", c.p.glass, PANEL_RADIUS, c.p)
+                .debug_selector(|| "tab-switcher".into())
+                .absolute()
+                .left(px((width - size.width) / 2.0))
+                .top(px((height - size.height) / 2.0 + lift))
+                .w(px(size.width))
+                .h(px(size.height))
+                .opacity(frame.open_t)
+                .opacity_group()
+                .scale(scale)
+                .when(!c.p.glass, |this| this.bg(rgba(colors.fill)))
+                .occlude()
+                .on_mouse_down_out({
+                    let key = key.clone();
+                    move |_, window, _| {
+                        if is_open(&key) {
+                            cancel(&key);
+                            ardia_telemetry::counts::count("tab_switcher_dismissed_by_click");
+                            window.refresh();
+                        }
+                    }
+                })
+                .child(watcher)
+                .children(sweep)
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(PAD))
+                        .top(px(PAD))
+                        .w(px(size.width - 2.0 * PAD))
+                        .h(px(size.viewport))
+                        .overflow_hidden()
+                        .when(overflows, |this| {
+                            this.on_scroll(wheel(key.clone(), true, content, size.viewport))
+                        })
+                        .child(strip),
+                )
+                .into_any_element(),
+        );
+    }
+
     let shown = Some((open.index, size.viewport));
     let offset = if open.revealed == shown {
         scrolled_offset(start, 0.0, content, size.viewport)
     } else {
-        revealed_offset(open.index, start, size.viewport, item, stride)
+        revealed_offset(open.index, start, size.viewport, CARD, CARD + GAP)
     };
     if (offset - start).abs() > f32::EPSILON || open.offset.is_nan() || open.revealed != shown {
         SWITCHERS.with(|s| {
@@ -1626,79 +1750,50 @@ pub fn overlay(c: &Chrome) -> Option<AnyElement> {
             }
         });
     }
-    let slice = visible_slice(
-        open.ids.len(),
-        offset,
-        size.viewport,
-        stride,
-        if list { 0.0 } else { GAP },
-    );
-    let shown_panes: Vec<Vec<TabId>> = open.ids[slice.range.clone()]
+
+    let target_focus = open.scrub_focus.unwrap_or(open.index as f32);
+    let frame = motion::sample_frame(&key, open.index, target_focus, offset, reduced_motion);
+    let layout = deck::layout_for(open.ids.len(), frame.focus_pos, width);
+    let pic_range = deck_picture_range(open.ids.len(), open.index, &layout);
+    let asked: Vec<TabId> = open.ids[pic_range]
         .iter()
-        .map(|id| entry_panes(c.state, &key, id))
+        .flat_map(|id| pictured_panes(c.state, &key, id))
         .collect();
-    let asked: Vec<TabId> = if list {
-        Vec::new()
-    } else {
-        open.ids[slice.range.clone()]
-            .iter()
-            .flat_map(|id| pictured_panes(c.state, &key, id))
-            .collect()
-    };
     let pictures = pictures_for(c, &asked);
     note_late_pictures(&key, &asked, pictures.keys().cloned());
-    let mut items: Vec<AnyElement> = Vec::with_capacity(slice.range.len() + 2);
-    if slice.leading > 0.0 {
-        items.push(
-            div()
-                .flex_none()
-                .when(list, |this| this.h(px(slice.leading)))
-                .when(!list, |this| this.w(px(slice.leading)))
-                .into_any_element(),
-        );
-    }
-    for (i, panes) in slice.range.clone().zip(&shown_panes) {
-        let id = &open.ids[i];
-        let tabs: Vec<&Tab> = panes
-            .iter()
-            .filter_map(|pane| c.state.tab(pane.as_str()).map(|tab| tab.as_ref()))
-            .collect();
-        if tabs.is_empty() {
-            continue;
-        }
-        let focused = i == open.index;
-        let pick = Pick { focused, overflows };
-        items.push(if list {
-            list_row(c, &tabs, id, pick, &colors)
-        } else {
-            card(c, &tabs, id, pick, &colors, &pictures)
-        });
-    }
-    if slice.trailing > 0.0 {
-        items.push(
-            div()
-                .flex_none()
-                .when(list, |this| this.h(px(slice.trailing)))
-                .when(!list, |this| this.w(px(slice.trailing)))
-                .into_any_element(),
-        );
-    }
-    let strip = div()
-        .absolute()
-        .when(list, |this| this.left_0().right_0().top(px(-offset)))
-        .when(!list, |this| this.top_0().bottom_0().left(px(-offset)))
-        .flex()
-        .when(list, |this| this.flex_col())
-        .when(!list, |this| this.flex_row().gap(px(GAP)))
-        .children(items);
+
+    let watcher = Watcher {
+        window: key.clone(),
+        emit: c.emit.clone(),
+        animate: frame.animating,
+    };
+    let args = deck::DeckRenderArgs {
+        chrome: c,
+        window_key: &key,
+        ids: &open.ids,
+        index: open.index,
+        frame,
+        colors: &colors,
+        pictures: &pictures,
+        overflows,
+        scroll_content: content,
+        scroll_viewport: size.viewport,
+    };
+    let body = deck::render_body(&args, &layout);
+    let scale = motion::entrance_scale(frame.open_t, reduced_motion);
+    let lift = motion::entrance_offset_y(frame.open_t, reduced_motion);
+
     Some(
         crate::primitives::controls::glass_panel("tab-switcher", c.p.glass, PANEL_RADIUS, c.p)
             .debug_selector(|| "tab-switcher".into())
             .absolute()
-            .left(px((width - size.width) / 2.0))
-            .top(px((height - size.height) / 2.0))
-            .w(px(size.width))
-            .h(px(size.height))
+            .left(px((width - layout.panel_width) / 2.0))
+            .top(px((height - layout.panel_height) / 2.0 + lift))
+            .w(px(layout.panel_width))
+            .h(px(layout.panel_height))
+            .opacity(frame.open_t)
+            .opacity_group()
+            .scale(scale)
             .when(!c.p.glass, |this| this.bg(rgba(colors.fill)))
             .occlude()
             .on_mouse_down_out({
@@ -1718,17 +1813,12 @@ pub fn overlay(c: &Chrome) -> Option<AnyElement> {
                     .absolute()
                     .left(px(PAD))
                     .top(px(PAD))
-                    .w(px(if list {
-                        size.width - 2.0 * PAD
-                    } else {
-                        size.viewport
-                    }))
-                    .h(px(if list { size.viewport } else { row_height() }))
-                    .overflow_hidden()
+                    .w(px(layout.viewport_width))
+                    .h(px(layout.viewport_height))
                     .when(overflows, |this| {
-                        this.on_scroll(wheel(key.clone(), list, content, size.viewport))
+                        this.on_scroll(wheel(key.clone(), false, content, size.viewport))
                     })
-                    .child(strip),
+                    .child(body),
             )
             .into_any_element(),
     )

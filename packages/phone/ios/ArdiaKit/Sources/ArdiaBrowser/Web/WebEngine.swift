@@ -56,6 +56,9 @@ public final class WebEngine {
     self.preferences = preferences
     self.downloads = downloads
     self.snapshots = snapshots
+    self.downloads.resolveChallenge = { [weak self] challenge, isPrivate in
+      self?.certificateExceptions.serverTrustDecision(for: challenge, isPrivate: isPrivate) ?? (.performDefaultHandling, nil)
+    }
     preferences.onNightShadeChange = { [weak self] in self?.broadcastNightShade() }
     preferences.onSwipeNavigationChange = { [weak self] in self?.applySwipeNavigationPreference() }
     preferences.onPageSchemeChange = { [weak self] in self?.applyPageStyle() }
@@ -107,9 +110,10 @@ public final class WebEngine {
   }
 
   public func download(_ url: URL, from tabID: UUID) {
-    guard let webView = roster.page(tabID)?.webView else { return }
+    guard let tab = roster.page(tabID), let webView = tab.webView else { return }
+    let isPrivate = tab.isPrivate
     webView.startDownload(using: URLRequest(url: url)) { [weak self] download in
-      self?.downloads.track(download)
+      self?.downloads.track(download, isPrivate: isPrivate)
     }
   }
 

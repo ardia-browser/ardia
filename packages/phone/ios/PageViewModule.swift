@@ -113,8 +113,8 @@ public final class PageViewModule: Module {
       try MainActor.assumeIsolated { try PhonePages.shared.require(pageID).stopLoading() }
     }.runOnQueue(.main)
 
-    AsyncFunction("visitDespiteCertificate") { (pageID: String) -> Bool in
-      try MainActor.assumeIsolated { try PhonePages.shared.require(pageID).visitDespiteCertificate() }
+    AsyncFunction("visitDespiteCertificate") { (pageID: String, token: String) -> Bool in
+      try MainActor.assumeIsolated { try PhonePages.shared.require(pageID).visitDespiteCertificate(token: token) }
     }.runOnQueue(.main)
 
     AsyncFunction("goBack") { (pageID: String) -> Bool in

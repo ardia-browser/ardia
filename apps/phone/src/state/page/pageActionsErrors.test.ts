@@ -23,6 +23,8 @@ function loadActions({
   const counts: string[] = [];
   const storedRequests: Array<{ pageId: string; request: unknown }> = [];
   const reloads: string[] = [];
+  const visitCalls: Array<{ pageId: string; token: string }> = [];
+  let onlineListener: (() => void) | null = null;
   let activeRequest: { id: string } | null = initialRequest ?? null;
 
   const mocks: Record<string, unknown> = {
@@ -33,7 +35,10 @@ function loadActions({
     "../../platform/downloads": { downloads: {} },
     "../../platform/pages": {
       pages: {
-        visitDespiteCertificate: async () => visitResult,
+        visitDespiteCertificate: async (pageId: string, token: string) => {
+          visitCalls.push({ pageId, token });
+          return visitResult;
+        },
         answerRequest: async () => answerResult,
       },
     },
@@ -134,7 +139,12 @@ function loadActions({
       pageSummaryOpenedCount: () => null,
       pageSummarySettledCounts: () => [],
     },
-    "../../platform/network": { addOnlineAgainListener: () => ({ remove: () => undefined }) },
+    "../../platform/network": {
+      addOnlineAgainListener: (listener: () => void) => {
+        onlineListener = listener;
+        return { remove: () => undefined };
+      },
+    },
     "./pageDownloads": {
       downloadCancelledElsewhere: () => undefined,
       downloadDropped: () => undefined,
@@ -161,12 +171,15 @@ function loadActions({
   return {
     actions: mod.exports as {
       answerRequest: (pageId: string, request: { id: string; kind: string; fileName?: string; canView?: boolean; host: string; title: string; message: string | null }, answer: { type: "accept" | "dismiss" }) => void;
-      visitDespiteCertificate: (tabId: string) => void;
+      visitDespiteCertificate: (tabId: string, token: string) => void;
       retryPageByPerson: (tabId: string) => void;
+      retryWhenOnline: (tabId: string) => () => void;
     },
     counts,
     storedRequests,
     reloads,
+    visitCalls,
+    triggerOnline: () => onlineListener?.(),
     getActiveRequest: () => activeRequest,
   };
 }
@@ -207,20 +220,29 @@ test("answerRequest drops stale answers without wiping a newer pending request, 
   assert.deepEqual(privateHarness.counts, []);
 });
 
-test("visitDespiteCertificate and retryPageByPerson count only non-private accepted actions", async () => {
+test("visitDespiteCertificate and retryPageByPerson count only non-private accepted actions and ignore removed tabs", async () => {
   const normal = { id: "t1", url: "https://bad.example:8443/", title: "Bad", isPrivate: false };
   const priv = { id: "p1", url: "https://bad.example:8443/", title: "Bad", isPrivate: true };
   const ok = loadActions({ tabs: [normal, priv], visitResult: true });
-  ok.actions.visitDespiteCertificate(normal.id);
-  ok.actions.visitDespiteCertificate(priv.id);
+  ok.actions.visitDespiteCertificate(normal.id, "tok-normal");
+  ok.actions.visitDespiteCertificate(priv.id, "tok-private");
+  ok.actions.visitDespiteCertificate(normal.id, "");
   ok.actions.retryPageByPerson(normal.id);
   ok.actions.retryPageByPerson(priv.id);
+  ok.actions.retryPageByPerson("removed-tab");
+  ok.actions.retryWhenOnline("removed-tab");
+  ok.triggerOnline();
   await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(ok.visitCalls, [
+    { pageId: normal.id, token: "tok-normal" },
+    { pageId: priv.id, token: "tok-private" },
+  ]);
   assert.deepEqual(ok.counts, ["pages_retried", "certificate_warnings_bypassed"]);
-  assert.deepEqual(ok.reloads, [normal.id, priv.id]);
+  assert.deepEqual(ok.reloads, [normal.id, priv.id, "removed-tab", "removed-tab"]);
 
   const refused = loadActions({ tabs: [normal], visitResult: false });
-  refused.actions.visitDespiteCertificate(normal.id);
+  refused.actions.visitDespiteCertificate(normal.id, "tok-stale");
   await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(refused.visitCalls, [{ pageId: normal.id, token: "tok-stale" }]);
   assert.deepEqual(refused.counts, []);
 });

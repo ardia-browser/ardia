@@ -18,7 +18,10 @@ export const VISIT_ANYWAY = {
   confirm: "Visit Website",
 } as const;
 
-export const offersVisitAnyway = (failure: PageFailure) => failure.kind === "network" && failure.reason === "notPrivate" && failure.canVisit === true;
+export const certificateVisitToken = (failure: PageFailure): string | null =>
+  failure.kind === "network" && failure.reason === "notPrivate" && typeof failure.visitToken === "string" && failure.visitToken.length > 0 ? failure.visitToken : null;
+
+export const offersVisitAnyway = (failure: PageFailure) => certificateVisitToken(failure) !== null;
 
 export const retriesWhenOnline = (failure: PageFailure) => failure.kind === "network" && failure.reason !== "notPrivate";
 

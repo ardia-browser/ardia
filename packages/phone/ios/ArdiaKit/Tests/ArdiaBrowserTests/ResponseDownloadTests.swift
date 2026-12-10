@@ -95,6 +95,31 @@ import Testing
     #expect(long.hasSuffix(".pdf"))
     #expect(!long.hasPrefix("."))
   }
+
+  @Test func `separators followed by joining or combining scalars never escape the downloads directory`() {
+    let dir = URL(fileURLWithPath: "/tmp/ardia-download-name-test", isDirectory: true)
+    let variants = [
+      "../\u{200D}../\u{200D}outside.pdf",
+      "../\u{0301}../\u{0301}outside.pdf",
+      "..\\\u{0301}..\\\u{0301}outside.pdf",
+      "..\\\u{200D}..\\\u{200D}outside.pdf",
+      "a/\u{0301}b.pdf",
+      "a\\\u{0301}b.pdf",
+      "../\u{200D}..",
+      "../\u{0301}",
+      "dir/sub/file.pdf/",
+    ]
+    #expect(ResponseDownload.sanitizedFileName("../\u{200D}../\u{200D}outside.pdf") == "outside.pdf")
+    #expect(ResponseDownload.sanitizedFileName("../\u{200D}..") == "")
+    #expect(ResponseDownload.sanitizedFileName("dir/sub/file.pdf/") == "")
+    for raw in variants {
+      let sanitized = ResponseDownload.sanitizedFileName(raw)
+      #expect(!sanitized.unicodeScalars.contains("/"), "slash remained for \(raw)")
+      #expect(!sanitized.unicodeScalars.contains("\\"), "backslash remained for \(raw)")
+      let dest = DownloadManager.uniqueURL(in: dir, for: raw)
+      #expect(dest.standardizedFileURL.deletingLastPathComponent() == dir.standardizedFileURL, "escaped dir for \(raw)")
+    }
+  }
 }
 
 @Suite struct FailedLoadTests {

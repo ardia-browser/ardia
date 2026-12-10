@@ -19,7 +19,7 @@ export type PageLoadFailure = {
   reason: PageNetworkFailure | null;
   title: string;
   message: string;
-  canVisit?: boolean;
+  visitToken?: string;
 };
 
 export type PageState = PageNavigationState & {

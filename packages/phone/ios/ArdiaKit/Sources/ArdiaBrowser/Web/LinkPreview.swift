@@ -17,7 +17,7 @@ enum LinkPreviewPolicy {
   }
 
   static func allowsResponse(canShow: Bool, mainFrame: Bool, disposition: String?, response: URL?, page: URL?) -> Bool {
-    canShow && !ResponseDownload.wanted(canShow: canShow, mainFrame: mainFrame, disposition: disposition, response: response, page: page)
+    canShow && !ResponseDownload.isAttachment(disposition)
   }
 }
 
@@ -30,10 +30,17 @@ final class LinkPreviewController: UIViewController, WKNavigationDelegate {
   private let link: URL
   private let configuration: WKWebViewConfiguration
   private let pageStyle: UIUserInterfaceStyle
+  private let blockedResources = BlockedResourceCounter()
   private let prepare: (WKUserContentController, String?) -> Void
   private var webView: WKWebView?
 
-  init(link: URL, dataStore: WKWebsiteDataStore, pageStyle: UIUserInterfaceStyle = .unspecified, prepare: @escaping (WKUserContentController, String?) -> Void) {
+  init(
+    link: URL,
+    dataStore: WKWebsiteDataStore,
+    pageStyle: UIUserInterfaceStyle = .unspecified,
+    install: (WKUserContentController, BlockedResourceCounter) -> Void,
+    prepare: @escaping (WKUserContentController, String?) -> Void
+  ) {
     self.link = link
     self.pageStyle = pageStyle
     self.prepare = prepare
@@ -43,6 +50,7 @@ final class LinkPreviewController: UIViewController, WKNavigationDelegate {
     configuration.allowsPictureInPictureMediaPlayback = false
     configuration.allowsAirPlayForMediaPlayback = false
     configuration.dataDetectorTypes = []
+    install(configuration.userContentController, blockedResources)
     prepare(configuration.userContentController, BrowserURL.host(of: link.absoluteString))
     super.init(nibName: nil, bundle: nil)
   }
@@ -101,8 +109,9 @@ final class LinkPreviewController: UIViewController, WKNavigationDelegate {
   isolated deinit {
     webView?.stopLoading()
     webView?.navigationDelegate = nil
-    webView?.configuration.userContentController.removeAllContentRuleLists()
-    webView?.configuration.userContentController.removeAllUserScripts()
+    configuration.userContentController.removeAllContentRuleLists()
+    configuration.userContentController.removeAllUserScripts()
+    configuration.userContentController.removeScriptMessageHandler(forName: BlockingScripts.handlerName, contentWorld: ContentBlocker.world)
   }
 }
 #endif

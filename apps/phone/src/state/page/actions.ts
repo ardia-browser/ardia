@@ -441,21 +441,22 @@ export const menuReload = () => {
 export const retryPage = (tabId: string) => void pageHandle(tabId)?.reload();
 
 export function retryPageByPerson(tabId: string) {
-  if (!findTab(currentTabs(), tabId)?.isPrivate) countUsage("pages_retried");
+  if (findTab(currentTabs(), tabId)?.isPrivate === false) countUsage("pages_retried");
   retryPage(tabId);
 }
 
-export function visitDespiteCertificate(tabId: string) {
+export function visitDespiteCertificate(tabId: string, token: string) {
+  if (!token) return;
   const isPrivate = findTab(currentTabs(), tabId)?.isPrivate ?? true;
   const count = isPrivate ? null : usageCountingWindow();
   quietly(async () => {
-    if (await pages.visitDespiteCertificate(tabId)) count?.("certificate_warnings_bypassed");
+    if (await pages.visitDespiteCertificate(tabId, token)) count?.("certificate_warnings_bypassed");
   });
 }
 
 export function retryWhenOnline(tabId: string): () => void {
   const subscription = addOnlineAgainListener(() => {
-    if (!findTab(currentTabs(), tabId)?.isPrivate) countUsage("pages_reloaded_online");
+    if (findTab(currentTabs(), tabId)?.isPrivate === false) countUsage("pages_reloaded_online");
     retryPage(tabId);
   });
   return () => subscription.remove();

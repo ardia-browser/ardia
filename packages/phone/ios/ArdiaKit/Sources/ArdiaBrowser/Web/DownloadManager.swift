@@ -87,10 +87,12 @@ public final class DownloadManager {
   public var onOutcome: (@MainActor (DownloadOutcome, UUID) -> Void)?
   public var onStart: (@MainActor (DownloadStart, WKWebView?) -> Void)?
   public var onProgress: (@MainActor ([DownloadProgressInfo]) -> Void)?
+  var resolveChallenge: (@MainActor (URLAuthenticationChallenge, Bool) -> (URLSession.AuthChallengeDisposition, URLCredential?))?
 
   private struct Active {
     let id: UUID
     let download: WKDownload
+    let isPrivate: Bool
     var fileName: String
     var destination: URL?
     var observation: NSKeyValueObservation?
@@ -124,13 +126,20 @@ public final class DownloadManager {
     failed(entry.download, reason: .network)
   }
 
-  func track(_ download: WKDownload) {
+  func track(_ download: WKDownload, isPrivate: Bool = false) {
     if delegate == nil { delegate = DownloadDelegate(manager: self) }
     download.delegate = delegate
     let key = ObjectIdentifier(download)
-    active[key] = Active(id: UUID(), download: download, fileName: download.originalRequest?.url?.lastPathComponent ?? "")
+    active[key] = Active(id: UUID(), download: download, isPrivate: isPrivate, fileName: download.originalRequest?.url?.lastPathComponent ?? "")
     order.append(key)
     reportProgress()
+  }
+
+  func challengeDisposition(for download: WKDownload, challenge: URLAuthenticationChallenge) -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+    guard let entry = active[ObjectIdentifier(download)], let resolveChallenge else {
+      return (.performDefaultHandling, nil)
+    }
+    return resolveChallenge(challenge, entry.isPrivate)
   }
 
   func destination(for download: WKDownload, response: URLResponse, suggestedFilename: String) -> URL? {
@@ -214,11 +223,11 @@ public final class DownloadManager {
     let name = bounded.isEmpty ? String(localized: "Download") : bounded
     let base = (name as NSString).deletingPathExtension
     let ext = (name as NSString).pathExtension
-    var candidate = directory.appending(path: name)
+    var candidate = directory.appending(component: name, directoryHint: .notDirectory)
     var counter = 2
     while FileManager.default.fileExists(atPath: candidate.path(percentEncoded: false)) {
       let numbered = "\(base) \(counter)"
-      candidate = directory.appending(path: ext.isEmpty ? numbered : "\(numbered).\(ext)")
+      candidate = directory.appending(component: ext.isEmpty ? numbered : "\(numbered).\(ext)", directoryHint: .notDirectory)
       counter += 1
     }
     return candidate
@@ -252,6 +261,10 @@ final class DownloadDelegate: NSObject, WKDownloadDelegate {
 
   func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String) async -> URL? {
     manager?.destination(for: download, response: response, suggestedFilename: suggestedFilename)
+  }
+
+  func download(_ download: WKDownload, respondTo challenge: URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+    manager?.challengeDisposition(for: download, challenge: challenge) ?? (.performDefaultHandling, nil)
   }
 
   func downloadDidFinish(_ download: WKDownload) {

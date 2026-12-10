@@ -65,4 +65,58 @@ import Testing
     exceptions.forgetPrivate()
     #expect(!exceptions.covers(page, isPrivate: true))
   }
+
+  @Test func `approve authorizes only the exact refusal token and navigation generation`() throws {
+    var exceptions = CertificateExceptions()
+    let siteA = URL(string: "https://site-a.example:8443/login")!
+    let siteB = URL(string: "https://site-b.example:8443/pay")!
+    let refusalA = try #require(CertificateRefusal(url: siteA, certificate: leaf, navigationGeneration: 3, token: "tok-a"))
+    let replacement = try #require(CertificateRefusal(url: siteB, certificate: other, navigationGeneration: 4, token: "tok-b"))
+
+    #expect(exceptions.approve(replacement, token: refusalA.token, navigationGeneration: 4, isPrivate: false) == nil)
+    #expect(!exceptions.allows(host: "site-b.example", port: 8443, certificate: other, isPrivate: false))
+    #expect(!exceptions.allows(host: "site-a.example", port: 8443, certificate: leaf, isPrivate: false))
+
+    let sameHostReplacement = try #require(CertificateRefusal(url: siteA, certificate: other, navigationGeneration: 3, token: "tok-a2"))
+    #expect(exceptions.approve(sameHostReplacement, token: refusalA.token, navigationGeneration: 3, isPrivate: false) == nil)
+    #expect(!exceptions.allows(host: "site-a.example", port: 8443, certificate: other, isPrivate: false))
+
+    #expect(exceptions.approve(refusalA, token: refusalA.token, navigationGeneration: 4, isPrivate: false) == nil)
+    #expect(exceptions.approve(refusalA, token: "", navigationGeneration: 3, isPrivate: false) == nil)
+    #expect(exceptions.approve(nil, token: refusalA.token, navigationGeneration: 3, isPrivate: false) == nil)
+    #expect(!exceptions.allows(host: "site-a.example", port: 8443, certificate: leaf, isPrivate: false))
+
+    let approved = exceptions.approve(refusalA, token: refusalA.token, navigationGeneration: 3, isPrivate: false)
+    #expect(approved == siteA)
+    #expect(exceptions.allows(host: "site-a.example", port: 8443, certificate: leaf, isPrivate: false))
+    #expect(!exceptions.allows(host: "site-a.example", port: 8443, certificate: leaf, isPrivate: true))
+  }
+
+  @Test func `non server-trust challenges fall back to default handling`() throws {
+    var exceptions = CertificateExceptions()
+    exceptions.allow(try #require(UntrustedSite(url: page, certificate: leaf)), isPrivate: false)
+    let space = URLProtectionSpace(
+      host: "self-signed.example",
+      port: 8443,
+      protocol: NSURLProtectionSpaceHTTPS,
+      realm: "auth",
+      authenticationMethod: NSURLAuthenticationMethodHTTPBasic
+    )
+    final class DummySender: NSObject, URLAuthenticationChallengeSender {
+      func use(_ credential: URLCredential, for challenge: URLAuthenticationChallenge) {}
+      func continueWithoutCredential(for challenge: URLAuthenticationChallenge) {}
+      func cancel(_ challenge: URLAuthenticationChallenge) {}
+    }
+    let challenge = URLAuthenticationChallenge(
+      protectionSpace: space,
+      proposedCredential: nil,
+      previousFailureCount: 0,
+      failureResponse: nil,
+      error: nil,
+      sender: DummySender()
+    )
+    let decision = exceptions.serverTrustDecision(for: challenge, isPrivate: false)
+    #expect(decision.0 == .performDefaultHandling)
+    #expect(decision.1 == nil)
+  }
 }

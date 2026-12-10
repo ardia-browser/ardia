@@ -7,9 +7,14 @@ enum ResponseDownload {
     case cancel
   }
 
+  static func isAttachment(_ disposition: String?) -> Bool {
+    guard let disposition else { return false }
+    return disposition.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("attachment")
+  }
+
   static func wanted(canShow: Bool, mainFrame: Bool, disposition: String?, response: URL?, page: URL?) -> Bool {
     if !canShow { return true }
-    guard let disposition, disposition.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("attachment") else { return false }
+    guard isAttachment(disposition) else { return false }
     if mainFrame { return true }
     guard let host = PageHost.key(response) else { return false }
     return host == PageHost.key(page)
@@ -44,9 +49,12 @@ extension ResponseDownload {
   }
 
   static func sanitizedFileName(_ raw: String) -> String {
-    let base = raw.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? ""
     var scalars = String.UnicodeScalarView()
-    for scalar in base.unicodeScalars {
+    for scalar in raw.unicodeScalars {
+      if scalar == "/" || scalar == "\\" {
+        scalars.removeAll()
+        continue
+      }
       switch scalar.properties.generalCategory {
       case .control, .format, .lineSeparator, .paragraphSeparator, .surrogate, .privateUse, .unassigned:
         continue

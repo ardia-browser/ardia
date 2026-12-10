@@ -40,7 +40,7 @@ enum PagePayloads {
     if let background = ToneColor(page.underPageBackgroundColor) { state["backgroundColor"] = background.hex }
     if let failure = page.failure {
       var payload = Self.failure(failure, reason: page.failureReason)
-      if page.canVisitDespiteCertificate { payload["canVisit"] = true }
+      if let token = page.certificateVisitToken { payload["visitToken"] = token }
       state["failure"] = payload
     }
     return state

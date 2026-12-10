@@ -743,6 +743,7 @@ pub(crate) struct MacWindowState {
     closed: Arc<AtomicBool>,
     in_display_layer: bool,
     pending_appearance_change: bool,
+    delivered_appearance: Option<String>,
     pending_traffic_light_layout: bool,
     accesskit_adapter: Option<Rc<RefCell<A11yAdapter>>>,
     pending_a11y_updates: VecDeque<accesskit::TreeUpdate>,
@@ -1507,6 +1508,7 @@ impl MacWindow {
                 closed: Arc::new(AtomicBool::new(false)),
                 in_display_layer: false,
                 pending_appearance_change: false,
+                delivered_appearance: None,
                 pending_traffic_light_layout: false,
                 accesskit_adapter: None,
                 pending_a11y_updates: VecDeque::new(),
@@ -5475,7 +5477,17 @@ extern "C" fn view_did_change_effective_appearance(this: &AnyObject, _: Sel) {
                         if lock.closed.load(Ordering::Acquire) {
                             return;
                         }
-                        lock.appearance_changed_callback.take()
+                        let effective: Option<Retained<NSAppearance>> =
+                            msg_send![lock.native_window, effectiveAppearance];
+                        let name = effective
+                            .map(|appearance| appearance.name().to_string())
+                            .unwrap_or_default();
+                        if lock.delivered_appearance.as_deref() == Some(name.as_str()) {
+                            None
+                        } else {
+                            lock.delivered_appearance = Some(name);
+                            lock.appearance_changed_callback.take()
+                        }
                     };
 
                     if let Some(mut callback) = appearance_changed_callback {

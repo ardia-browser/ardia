@@ -5458,6 +5458,38 @@ mod macos {
             1,
             "repeated appearance notices in one pass coalesce into one callback"
         );
+
+        unsafe {
+            let _: () = msg_send![gpui_view, viewDidChangeEffectiveAppearance];
+        }
+        run_main_queue(0.1);
+        assert_eq!(
+            calls.get(),
+            1,
+            "a notice whose effective appearance did not change must not restyle again"
+        );
+
+        let ns_window = gpui_ns_window(&*window);
+        unsafe {
+            let effective: *mut AnyObject = msg_send![ns_window, effectiveAppearance];
+            let name: *mut AnyObject = msg_send![effective, name];
+            let dark: Bool = msg_send![name, containsString: &*ns_string(c"Dark")];
+            let flipped = ns_string(if dark.as_bool() {
+                c"NSAppearanceNameAqua"
+            } else {
+                c"NSAppearanceNameDarkAqua"
+            });
+            let appearance: *mut AnyObject =
+                msg_send![class!(NSAppearance), appearanceNamed: &*flipped];
+            let _: () = msg_send![ns_window, setAppearance: appearance];
+            let _: () = msg_send![gpui_view, viewDidChangeEffectiveAppearance];
+        }
+        run_main_queue(0.1);
+        assert_eq!(
+            calls.get(),
+            2,
+            "a real appearance change still reaches the callback"
+        );
         drop(window);
         run_main_queue(0.1);
     }

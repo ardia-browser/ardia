@@ -360,7 +360,9 @@ fn install_exception_hook() {
         NextReport::Own(method.implementation())
     };
     let block = RcBlock::new(move |this: *mut AnyObject, exception: *mut AnyObject| {
-        note_exception_object(exception);
+        if main_thread_marker().is_some() {
+            note_exception_object(exception);
+        }
         let Some(this) = (unsafe { this.as_ref() }) else {
             return;
         };

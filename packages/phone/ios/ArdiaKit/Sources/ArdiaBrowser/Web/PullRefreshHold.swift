@@ -54,4 +54,8 @@ public struct PullRefreshHold: Equatable, Sendable {
     phase = .idle
     return true
   }
+
+  public static func consentWindow(isPrivate: Bool, sharing: Bool, generation: Int) -> Int? {
+    !isPrivate && sharing ? generation : nil
+  }
 }

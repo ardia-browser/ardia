@@ -121,13 +121,18 @@ final class PageGestures: NSObject, UIGestureRecognizerDelegate {
     refreshStartWatch?.cancel()
     refreshStartWatch = nil
     let token = refreshHold.pulled(started: page.startedNavigations, committed: page.committedDocuments, loading: page.isLoading)
+    let consent = UsageConsent.state()
+    let sampledWindow = PullRefreshHold.consentWindow(isPrivate: page.isPrivate, sharing: consent.sharing, generation: consent.generation)
     page.reload()
     pageLoadChanged(page)
     guard refreshHold.isHolding else { return }
     refreshStartWatch = Task { @MainActor [weak self] in
       try? await Task.sleep(for: PullRefreshHold.startGrace)
       guard !Task.isCancelled, let self else { return }
-      if self.refreshHold.endsUnstarted(token: token) { self.endRefreshing() }
+      if self.refreshHold.endsUnstarted(token: token) {
+        if let sampledWindow { PendingCounts.add(PendingCounts.pullRefreshStartTimeouts, sampledWindow: sampledWindow) }
+        self.endRefreshing()
+      }
     }
   }
 

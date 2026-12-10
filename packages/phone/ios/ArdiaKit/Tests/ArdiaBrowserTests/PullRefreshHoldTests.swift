@@ -114,4 +114,11 @@ import Testing
     #expect(!stalled.isHolding)
     #expect(!releasedEnds)
   }
+
+  @Test func `start timeout consent window excludes private tabs and disabled sharing`() {
+    #expect(PullRefreshHold.consentWindow(isPrivate: false, sharing: true, generation: 7) == 7)
+    #expect(PullRefreshHold.consentWindow(isPrivate: true, sharing: true, generation: 7) == nil)
+    #expect(PullRefreshHold.consentWindow(isPrivate: false, sharing: false, generation: 7) == nil)
+    #expect(PullRefreshHold.consentWindow(isPrivate: true, sharing: false, generation: 7) == nil)
+  }
 }

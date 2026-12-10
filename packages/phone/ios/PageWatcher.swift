@@ -19,7 +19,7 @@ final class PageWatcher {
   private var observedWebView: ObjectIdentifier?
   private var fullscreen: NSKeyValueObservation?
   private var visualWatch: [NSKeyValueObservation] = []
-  private var isFullscreen = false
+  private var fullscreenState = PageFullscreenState()
 
   init(page: WebTab, pages: PhonePages, send: @escaping (String, [String: Any?]) -> Void, visualChange: @escaping (PageVisuals.Change) -> Void) {
     self.page = page
@@ -37,8 +37,12 @@ final class PageWatcher {
   }
 
   func clearFullscreen() {
-    guard isFullscreen else { return }
-    isFullscreen = false
+    guard fullscreenState.clear() else { return }
+    send("page.fullscreen", ["isFullscreen": false])
+  }
+
+  func processOutcome(_ outcome: PageProcessOutcome) {
+    guard fullscreenState.handleProcessOutcome(outcome) else { return }
     send("page.fullscreen", ["isFullscreen": false])
   }
 
@@ -111,8 +115,8 @@ final class PageWatcher {
 
   private func fullscreenChanged(_ state: WKWebView.FullscreenState) {
     let now = state == .enteringFullscreen || state == .inFullscreen
-    guard now != isFullscreen else { return }
-    isFullscreen = now
-    send("page.fullscreen", ["isFullscreen": now])
+    guard let transition = fullscreenState.update(active: now, isPrivate: page.isPrivate) else { return }
+    if transition.countsEntry { PendingCounts.add(PendingCounts.pageElementFullscreenEntered) }
+    send("page.fullscreen", ["isFullscreen": transition.isFullscreen])
   }
 }

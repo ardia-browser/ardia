@@ -90,8 +90,85 @@ const sampleTab = {
   faviconUrl: null,
 };
 
+function createStatefulReactStub() {
+  const Fragment = Symbol("Fragment");
+  const slots: unknown[] = [];
+  const effects: { deps: unknown[] | undefined; cleanup?: (() => void) | void; run: () => (() => void) | void }[] = [];
+  let cursor = 0;
+  let pendingEffects: { index: number; deps: unknown[] | undefined; run: () => (() => void) | void }[] = [];
+
+  const depsChanged = (prev: unknown[] | undefined, next: unknown[] | undefined) => {
+    if (!prev || !next || prev.length !== next.length) return true;
+    return prev.some((value, index) => !Object.is(value, next[index]));
+  };
+
+  const createElement = (type: unknown, props: Record<string, unknown> | null, ...children: unknown[]): ElementNode => ({
+    type,
+    props: {
+      ...(props ?? {}),
+      ...(children.length === 0 ? {} : { children: children.length === 1 ? children[0] : children }),
+    },
+  });
+
+  const stub = {
+    Fragment,
+    createElement,
+    memo: <T,>(component: T) => component,
+    createContext: <T,>(value: T) => ({ current: value, Provider: Symbol("Provider") }),
+    useContext: <T,>(ctx: { current: T }) => ctx.current,
+    useState: <T,>(initial: T | (() => T)) => {
+      const index = cursor++;
+      if (!(index in slots)) slots[index] = typeof initial === "function" ? (initial as () => T)() : initial;
+      const setState = (next: T | ((prev: T) => T)) => {
+        slots[index] = typeof next === "function" ? (next as (prev: T) => T)(slots[index] as T) : next;
+      };
+      return [slots[index] as T, setState] as const;
+    },
+    useMemo: <T,>(factory: () => T, deps?: unknown[]) => {
+      const index = cursor++;
+      const prev = slots[index] as { value: T; deps?: unknown[] } | undefined;
+      if (!prev || depsChanged(prev.deps, deps)) {
+        const value = factory();
+        slots[index] = { value, deps };
+        return value;
+      }
+      return prev.value;
+    },
+    useCallback: <T,>(fn: T, deps?: unknown[]) => stub.useMemo(() => fn, deps),
+    useRef: <T,>(current: T) => {
+      const index = cursor++;
+      if (!(index in slots)) slots[index] = { current };
+      return slots[index] as { current: T };
+    },
+    useEffect: (run: () => (() => void) | void, deps?: unknown[]) => {
+      const index = cursor++;
+      pendingEffects.push({ index, deps, run });
+    },
+    useLayoutEffect: () => undefined,
+  };
+
+  const beginRender = () => {
+    cursor = 0;
+    pendingEffects = [];
+  };
+
+  const flushEffects = () => {
+    for (const pending of pendingEffects) {
+      const prev = effects[pending.index];
+      if (!prev || depsChanged(prev.deps, pending.deps)) {
+        if (typeof prev?.cleanup === "function") prev.cleanup();
+        const cleanup = pending.run();
+        effects[pending.index] = { deps: pending.deps, cleanup, run: pending.run };
+      }
+    }
+    pendingEffects = [];
+  };
+
+  return { stub, beginRender, flushEffects };
+}
+
 function renderBrowsingScreen(opts: { os: "ios" | "android"; design: "redesigned" | "material" | "original"; underBar: boolean; softEdges: boolean; fullscreen?: boolean }) {
-  const react = createReactStub();
+  const { stub: react, beginRender, flushEffects } = createStatefulReactStub();
   const View = Symbol("View");
   const AnimatedView = Symbol("AnimatedView");
   const PagerNeighbour = Symbol("PagerNeighbour");
@@ -104,31 +181,52 @@ function renderBrowsingScreen(opts: { os: "ios" | "android"; design: "redesigned
     useWindowDimensions: () => ({ width: 393, height: 852 }),
     View,
   };
-  const gesture = {
-    withTestId() { return this; },
-    enabled() { return this; },
-    activeOffsetY() { return this; },
-    failOffsetY() { return this; },
-    failOffsetX() { return this; },
-    onBegin() { return this; },
-    onStart() { return this; },
-    onUpdate() { return this; },
-    onFinalize() { return this; },
+  let barSwipeEnabled: boolean | null = null;
+  const makeGesture = () => {
+    let testId: string | null = null;
+    const gesture = {
+      withTestId(id: string) {
+        testId = id;
+        return this;
+      },
+      enabled(on: boolean) {
+        if (testId === "barSwipeUp") barSwipeEnabled = on;
+        return this;
+      },
+      activeOffsetY() { return this; },
+      failOffsetY() { return this; },
+      failOffsetX() { return this; },
+      onBegin() { return this; },
+      onStart() { return this; },
+      onUpdate() { return this; },
+      onFinalize() { return this; },
+    };
+    return gesture;
   };
-  const pagesState = { fullscreen: opts.fullscreen ? { t1: true } : {}, tones: {}, lastTones: {}, heldTones: {} };
+  const pageBarNotes: string[] = [];
+  const pagesState: { fullscreen: Record<string, boolean>; tones: Record<string, unknown>; lastTones: Record<string, unknown>; heldTones: Record<string, unknown> } = {
+    fullscreen: opts.fullscreen ? { t1: true } : {},
+    tones: {},
+    lastTones: {},
+    heldTones: {},
+  };
   const browseState = { surface: "browsing", arriving: null, covered: null, arrivalCover: null };
   const destinationState = { cards: [{ id: "t2", index: 1 }], arriving: null, prepared: null, cover: null, cardWidth: null, spent: {} };
   const mod = loadTsModule(BROWSING_SCREEN_PATH, {
     react,
     "react-native": rn,
-    "react-native-gesture-handler": { Gesture: { Race: () => ({}), Pan: () => gesture }, GestureDetector: Symbol("GestureDetector") },
+    "react-native-gesture-handler": { Gesture: { Race: () => ({}), Pan: () => makeGesture() }, GestureDetector: Symbol("GestureDetector") },
     "react-native-reanimated": {
       __esModule: true,
       default: { View: AnimatedView },
       runOnJS: (fn: unknown) => fn,
       useAnimatedProps: () => ({}),
-      useAnimatedStyle: () => ({}),
-      useSharedValue: (value: unknown) => ({ value }),
+      useAnimatedStyle: (factory: () => Record<string, unknown>) => ({ __readAnimatedStyle: factory }),
+      useSharedValue: (value: unknown) => {
+        const ref = react.useRef<{ value: unknown } | null>(null);
+        ref.current ??= { value };
+        return ref.current;
+      },
       withSpring: (value: unknown) => value,
       withTiming: (value: unknown) => value,
     },
@@ -140,14 +238,14 @@ function renderBrowsingScreen(opts: { os: "ios" | "android"; design: "redesigned
       barShown: (s: unknown) => s,
       bottomBarCollapses: () => false,
       collapsedPillBottom: () => 56,
-      fittedBottom: () => 75,
+      fittedBottom: ({ bar, cleared }: { bar: number; cleared: boolean }) => (cleared ? 0 : bar),
       followScroll: (s: unknown) => s,
-      obscuredBottom: () => 75,
+      obscuredBottom: ({ bar, cleared }: { bar: number; cleared: boolean }) => (cleared ? 0 : bar),
       pageInsets: () => ({ pageBottom: 75, toneBottom: 12 }),
     },
     "../../lib/pagerPhysics": { neighbours: () => ({ left: "t2", right: null }), PAGER: { minimumDistance: 8 } },
     "../../state/app/systemBars": { SystemBarsFor: Symbol("SystemBarsFor") },
-    "../../state/toasts/store": { notePageBar: () => undefined, notePageBarDark: () => undefined },
+    "../../state/toasts/store": { notePageBar: (state: string) => { pageBarNotes.push(state); }, notePageBarDark: () => undefined },
     "../../state/browse/hooks": { useNavigation: () => null, usePageTone: () => ({ top: "#112233", bottom: "#112233" }) },
     "../../state/browse/deckPull": {
       armDeckPull: () => undefined,
@@ -307,8 +405,27 @@ function renderBrowsingScreen(opts: { os: "ios" | "android"; design: "redesigned
     "../media/miniPlayerTokens": { MINI_PLAYER_BESIDE: { width: 120, gap: 8 } },
   });
   const BrowsingScreen = mod.BrowsingScreen as (props: { tabId: string }) => unknown;
-  const tree = expandComponents(BrowsingScreen({ tabId: "t1" }));
-  return { tree, PagerNeighbour, PagerAhead, DestinationFace, PageSurface };
+  const render = () => {
+    beginRender();
+    const tree = expandComponents(BrowsingScreen({ tabId: "t1" }));
+    flushEffects();
+    return tree;
+  };
+  const setFullscreen = (on: boolean) => {
+    pagesState.fullscreen = on ? { t1: true } : {};
+    return render();
+  };
+  const tree = render();
+  return {
+    tree,
+    setFullscreen,
+    pageBarNotes,
+    barSwipeEnabled: () => barSwipeEnabled,
+    PagerNeighbour,
+    PagerAhead,
+    DestinationFace,
+    PageSurface,
+  };
 }
 
 test("BrowsingScreen keeps pageStatusStrip on Android and older iOS, and omits it only when soft scroll edges are active", () => {
@@ -337,17 +454,49 @@ test("BrowsingScreen keeps pageStatusStrip on Android and older iOS, and omits i
   assert.equal(findElements(original.tree, (el) => el.props.testID === "pageStatusStrip").length, 1);
 });
 
-test("BrowsingScreen hides and blocks pageBar while element fullscreen is active on iPhone", () => {
-  const normal = renderBrowsingScreen({ os: "ios", design: "redesigned", underBar: true, softEdges: true, fullscreen: false });
-  const normalBar = findElements(normal.tree, (el) => el.props.testID === "pageBar")[0]!;
-  assert.equal(normalBar.props.pointerEvents, "box-none");
-  assert.equal(normalBar.props.accessibilityElementsHidden, false);
+test("BrowsingScreen hides and collapses pageBar while element fullscreen is active on iPhone and restores it on exit", () => {
+  const screen = renderBrowsingScreen({ os: "ios", design: "redesigned", underBar: true, softEdges: true, fullscreen: false });
+  const readBarCollapseStyle = (bar: ElementNode) => {
+    const styles = Array.isArray(bar.props.style) ? bar.props.style : [bar.props.style];
+    const animated = styles.find((entry) => typeof entry === "object" && entry !== null && "__readAnimatedStyle" in entry) as { __readAnimatedStyle: () => Record<string, unknown> } | undefined;
+    assert.ok(animated, "pageBar must include its collapse animated style");
+    return animated.__readAnimatedStyle();
+  };
 
-  const full = renderBrowsingScreen({ os: "ios", design: "redesigned", underBar: true, softEdges: true, fullscreen: true });
-  const fullBar = findElements(full.tree, (el) => el.props.testID === "pageBar")[0]!;
+  const initialBar = findElements(screen.tree, (el) => el.props.testID === "pageBar")[0]!;
+  const initialPage = findElements(screen.tree, (el) => el.type === screen.PageSurface)[0]!;
+  assert.equal(initialBar.props.pointerEvents, "box-none");
+  assert.equal(initialBar.props.accessibilityElementsHidden, false);
+  assert.equal(initialBar.props.importantForAccessibility, "auto");
+  assert.deepEqual(readBarCollapseStyle(initialBar), { opacity: 1, transform: [{ translateY: 0 }] });
+  assert.equal(screen.pageBarNotes.at(-1), "full");
+  assert.equal(screen.barSwipeEnabled(), true);
+  assert.deepEqual(initialPage.props.obscured, { top: 59, bottom: 75 });
+  assert.equal(initialPage.props.fittedBottom, 75);
+
+  const fullTree = screen.setFullscreen(true);
+  const fullBar = findElements(fullTree, (el) => el.props.testID === "pageBar")[0]!;
+  const fullPage = findElements(fullTree, (el) => el.type === screen.PageSurface)[0]!;
   assert.equal(fullBar.props.pointerEvents, "none");
   assert.equal(fullBar.props.accessibilityElementsHidden, true);
   assert.equal(fullBar.props.importantForAccessibility, "no-hide-descendants");
+  assert.deepEqual(readBarCollapseStyle(fullBar), { opacity: 0, transform: [{ translateY: 75 }] });
+  assert.equal(screen.pageBarNotes.at(-1), "gone");
+  assert.equal(screen.barSwipeEnabled(), false);
+  assert.deepEqual(fullPage.props.obscured, { top: 59, bottom: 0 });
+  assert.equal(fullPage.props.fittedBottom, 0);
+
+  const restoredTree = screen.setFullscreen(false);
+  const restoredBar = findElements(restoredTree, (el) => el.props.testID === "pageBar")[0]!;
+  const restoredPage = findElements(restoredTree, (el) => el.type === screen.PageSurface)[0]!;
+  assert.equal(restoredBar.props.pointerEvents, "box-none");
+  assert.equal(restoredBar.props.accessibilityElementsHidden, false);
+  assert.equal(restoredBar.props.importantForAccessibility, "auto");
+  assert.deepEqual(readBarCollapseStyle(restoredBar), { opacity: 1, transform: [{ translateY: 0 }] });
+  assert.equal(screen.pageBarNotes.at(-1), "full");
+  assert.equal(screen.barSwipeEnabled(), true);
+  assert.deepEqual(restoredPage.props.obscured, { top: 59, bottom: 75 });
+  assert.equal(restoredPage.props.fittedBottom, 75);
 });
 
 test("PagerNeighbour and PagerAhead keep pagerStatusStrip without soft scroll edges and drop it with soft scroll edges", () => {
@@ -540,6 +689,7 @@ test("storeFullscreen removes entries on exit instead of leaking closed tab ids"
   const storeMod = loadTsModule(PAGES_STORE_PATH, {
     "../../platform/pages": { closePage: () => Promise.resolve(), isRefusedSnapshot: () => false, pages: {} },
     "../../lib/callNow": { callNow: (fn: () => unknown) => fn() },
+    "../../lib/keepUnchanged": loadTsModule(resolve(BROWSING_DIR, "../../lib/keepUnchanged.ts"), {}),
   });
   const usePages = storeMod.usePages as { getState: () => { fullscreen: Record<string, boolean> } };
   const storeFullscreen = storeMod.storeFullscreen as (id: string, on: boolean) => void;

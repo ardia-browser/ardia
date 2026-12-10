@@ -421,7 +421,7 @@
     {
       "id": "gpui-webkit-menu:saveVideoFrame",
       "source": "page",
-      "guard": "Save Video Frame As… takes the video's address from WebKit's hit test and the frame from a canvas script in Ardia's isolated world: the suggested name keeps only the address's last path segment, percent-decoded, with separators, colons and control characters replaced, leading dots trimmed and its length capped, falling back to Video Frame; only a data:image/png;base64 answer is decoded and written, and only to the file the user picks in the save sheet",
+      "guard": "Save Video Frame As\u2026 takes the video's address from WebKit's hit test and the frame from a canvas script in Ardia's isolated world: the suggested name keeps only the address's last path segment, percent-decoded, with separators, colons and control characters replaced, leading dots trimmed and its length capped, falling back to Video Frame; only a data:image/png;base64 answer is decoded and written, and only to the file the user picks in the save sheet",
       "detected": false,
       "checks": [
         "crates/ardia-app/src/context_menu_share.rs#pub fn file_stem",
@@ -1325,7 +1325,7 @@
     {
       "id": "socket-native:tabs.input",
       "source": "socket",
-      "guard": "tabs.input params pass the method's closed schema, then Rust input validation (crates/ardia-app/src/control_ops/tab_engine.rs): one of eight actions with only that action's fields (clickCount on down and up only), finite coordinates within 0-100000, left or middle buttons (a right click or control-click would open Ardia's own menu), known modifiers (no control or meta on the wheel, which zooms), wheel deltas within ±10000, a key that is one printable character or a key name other than ContextMenu (or Shift+F10) and a code that is a key code, and well-formed NUL-free text of at most 4096 units; private and ineligible tabs are refused. crates/ardia-app/src/control_ops/tab_engine.rs tests exercise the validator and hostile fields; the engine checks again on its own (Dispatch, KeyEvent, KeyOf, PointOf, Takes, TakesInput, Text) and packages/ardiacore/scripts/tab-tools-check.mjs exercises live socket delivery",
+      "guard": "tabs.input params pass the method's closed schema, then Rust input validation (crates/ardia-app/src/control_ops/tab_engine.rs): one of eight actions with only that action's fields (clickCount on down and up only), finite coordinates within 0-100000, left or middle buttons (a right click or control-click would open Ardia's own menu), known modifiers (no control or meta on the wheel, which zooms), wheel deltas within \u00b110000, a key that is one printable character or a key name other than ContextMenu (or Shift+F10) and a code that is a key code, and well-formed NUL-free text of at most 4096 units; private and ineligible tabs are refused. crates/ardia-app/src/control_ops/tab_engine.rs tests exercise the validator and hostile fields; the engine checks again on its own (Dispatch, KeyEvent, KeyOf, PointOf, Takes, TakesInput, Text) and packages/ardiacore/scripts/tab-tools-check.mjs exercises live socket delivery",
       "checks": [
         "crates/ardia-app/src/control_ops/tab_engine.rs#input",
         "crates/ardia-app/src/control_ops/tab_engine.rs#input_is_checked_like_the_old_app",
@@ -3424,7 +3424,7 @@
     {
       "id": "phone-share:outbox",
       "source": "phone-app-group",
-      "guard": "The app reads System/Inbox/<uuid>.json only when the file name is a UUID that matches the decoded id, the file is at most 64 KiB and decodes as SystemInboxItem; anything else is deleted unread (SystemStore.pendingInbox). Writers go through SystemStore.enqueue, which keeps only http and https links with a host, at most 32 KiB, with user and password stripped (SharedLink.check), titles cut to 300 characters with control characters removed, device and Space ids of at most 128 ASCII characters without slashes, and at most 100 items; files are written atomically with completeUntilFirstUserAuthentication protection. Before sending, the app checks the link again (ShareDelivery.decide), sends only to a Mac and Space the current sync view says receives tabs (falling back to that Mac's first Space), and uses the item id as the engine's idempotency key so a retry never adds a second tab. An item is removed only after the engine accepted it, or after one notice when it expired (7 days) or its link is unsupported.",
+      "guard": "SystemStore.pendingInbox reads regular UUID-named files up to 64 KiB. It keeps unreadable files for retry and quarantines files with invalid names, sizes, JSON or mismatched IDs. SystemStore.enqueue accepts only http and https links with a host, strips credentials, and caps titles, identifiers and queue size. ShareDelivery validates the link and target again. It falls back to the Mac's first Space after the Space list settles. The queue uses the same UUID across attempts and only clears a successful send when sync reports publication. Final failures stay on disk until Ardia confirms a notification or the app acknowledges the notice.",
       "checks": [
         "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/SystemShared.swift#public func pendingInbox",
         "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/SystemShared.swift#static func validated",
@@ -3438,7 +3438,7 @@
     {
       "id": "phone-share:snapshot",
       "source": "phone-app-group",
-      "guard": "The share extension and widgets read System/snapshot.json only when it is at most 512 KiB, decodes with version 1 and every newer field optional; SystemSnapshot.sanitized keeps at most 8 Macs and 64 Spaces with unique ids of at most 128 ASCII characters without slashes, names cut to 64 characters with control characters removed, colors only as #RRGGBB or a short letter name, gradients only as #RRGGBB, and a Space's receivers only among the listed Macs. Anything else reads as an empty snapshot.",
+      "guard": "The share extension and widgets read a version 1 snapshot of at most 512 KiB. SystemStore.save bounds and sanitizes the device and Space lists and trims widget tabs to the same byte limit before replacing the file. SystemSnapshot.sanitized limits the share list to 8 devices and 64 Spaces and keeps only valid IDs, bounded labels, recognized colors and receivers listed in the snapshot.",
       "checks": [
         "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/SystemShared.swift#public func loadSnapshot",
         "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/SystemShared.swift#public func sanitized",

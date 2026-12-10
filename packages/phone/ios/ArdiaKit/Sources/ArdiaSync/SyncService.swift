@@ -99,6 +99,7 @@ public final class SyncService {
 
   public var selectedProfile: SyncedProfile? { snapshot.profile(selectedProfileId) }
 
+  @ObservationIgnored public var afterBackgroundRefresh: (@MainActor () async -> Void)?
   @ObservationIgnored public var loginsRevoker: (@MainActor (Int) async -> Bool)?
   @ObservationIgnored var afterLoginsRevoked: (@MainActor () async -> Void)?
   @ObservationIgnored var cycleReturned: (@MainActor () async -> Void)?
@@ -867,7 +868,7 @@ public final class SyncService {
   }
 
   @discardableResult
-  public func send(url: URL, title: String, to device: SyncedDevice, profileSyncId: String? = nil, key: UUID = UUID()) async -> Bool {
+  public func send(url: URL, title: String, to device: SyncedDevice, profileSyncId: String? = nil, key: UUID = UUID(), syncImmediately: Bool = true) async -> Bool {
     guard !isDemo else { return true }
     guard let engine, let profile = profileSyncId ?? selectedProfile?.syncId,
           devicesThatReceiveTabs(in: profile).contains(where: { $0.id == device.id })
@@ -877,7 +878,7 @@ public final class SyncService {
     } catch {
       return false
     }
-    Task { await runCycle() }
+    if syncImmediately { Task { await runCycle() } }
     return true
   }
 
@@ -967,7 +968,12 @@ public final class SyncService {
           return
         }
         let completion = BackgroundCompletion(task)
-        let work = Task { @MainActor in await SyncService.active?.backgroundCycle() ?? true }
+        let work = Task { @MainActor in
+          guard let service = SyncService.active else { return true }
+          let success = await service.backgroundCycle()
+          if !Task.isCancelled { await service.afterBackgroundRefresh?() }
+          return success
+        }
         task.expirationHandler = {
           Task { @MainActor in
             SyncService.active?.cancelCoordination()

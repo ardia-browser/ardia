@@ -408,7 +408,7 @@ test("sendDisposition distinguishes published, queued, missingSpace, oversized, 
 });
 
 test("each way a page shared to the Mac can fail has one short line", () => {
-  const reasons = ["syncOff", "macGone", "notSent", "expired", "unsupported"] as const;
+  const reasons = ["syncOff", "macGone", "notSent", "expired", "unsupported", "missingSpace", "oversized"] as const;
   const lines = reasons.map(shareFailureDetail);
   assert.equal(new Set(lines).size, reasons.length);
   for (const line of lines) {

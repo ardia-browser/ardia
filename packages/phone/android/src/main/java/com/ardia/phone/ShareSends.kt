@@ -48,7 +48,7 @@ object ShareSends {
                 deviceId = item.optString("deviceId").takeIf { it.isNotEmpty() } ?: return@mapNotNull null,
                 at = item.optLong("at"),
                 window = if (item.has("window")) item.optLong("window") else null,
-                spaceId = item.optString("spaceId").takeIf { it.isNotEmpty() },
+                spaceId = (item.opt("spaceId") as? String)?.takeIf { it.isNotBlank() },
             )
         }
     }

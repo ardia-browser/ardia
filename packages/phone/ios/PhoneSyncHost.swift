@@ -19,7 +19,7 @@ public final class PhoneSyncHost {
     case view
     case incoming
     case inbox(Int)
-    case shareFailed(device: String, failure: ShareSendFailure)
+    case shareFailed
   }
 
   nonisolated static let inboxStore = PhoneInbox(file: folder.appending(path: "inbox.json"))
@@ -28,6 +28,7 @@ public final class PhoneSyncHost {
   private(set) var service: SyncService
   private(set) var isDemo = false
   private var launched = false
+  var shareTelemetryPrivate = false
   private var replacing: Task<Void, Never>?
   private var generation = 0
   private var announced = Set<String>()
@@ -62,7 +63,7 @@ public final class PhoneSyncHost {
     source = PhoneBrowsingSource(database: Self.database, inbox: Self.inboxStore, engine: .expoSQLite, isReady: { !PhoneSyncHost.legacyGate.holdsSync })
     service = SyncService()
     service.source = source
-    service.backgroundWork = { await PhoneSyncHost.shared.drainOutbox() }
+    service.afterBackgroundRefresh = { [weak self] in await self?.drainOutbox() }
     source.onReceived = { [weak self] tabs in self?.announce(tabs) }
     inbox.onChange = { [weak self] count in
       Task { @MainActor in self?.listener?(.inbox(count)) }
@@ -81,34 +82,32 @@ public final class PhoneSyncHost {
     outbox.observeSignal()
     inbox.load()
     service.start()
+    scheduleShareProcessing()
     track()
   }
 
   public func sceneBecameActive() {
     service.appBecameActive()
     PhoneLogins.shared.refresh()
+    Task { await drainOutbox() }
   }
 
   public func sceneWillResignActive() {
     service.appWillResignActive()
-    ShareOutbox.scheduleProcessingIfNeeded()
+    scheduleShareProcessing()
   }
 
-  @discardableResult
-  func drainOutbox() async -> Bool {
+  func scheduleShareProcessing() {
+    guard !PhoneTestBuild.isDemo, !isDemo, service.isEnabled || SystemStore.shared?.hasPendingSends == true else { return }
+    ShareOutbox.scheduleProcessing()
+  }
+
+  func drainOutbox() async {
     await outbox.drain()
   }
 
-  func drainOutboxInBackground() async -> Bool {
-    _ = await service.backgroundPass()
-    if !service.isEnabled || isDemo { await outbox.drain() }
-    return !(SystemStore.shared?.hasPendingSends ?? false)
-  }
-
-  func showsShareFailure(device: String, failure: ShareSendFailure) -> Bool {
-    guard let listener else { return false }
-    listener(.shareFailed(device: device, failure: failure))
-    return true
+  func shareFailuresChanged() {
+    listener?(.shareFailed)
   }
 
   func ready() async -> SyncService {
@@ -230,6 +229,7 @@ public final class PhoneSyncHost {
 
   private func trackStatus(_ current: Int) {
     let service = service
+    let lastSynced = service.lastSynced
     withObservationTracking {
       _ = (service.phase, service.isEnabled, service.pendingDownloads, service.lastSynced, service.folderName, service.deviceName, service.selectedProfileId)
     } onChange: { [weak self] in
@@ -237,6 +237,9 @@ public final class PhoneSyncHost {
         guard let self, self.generation == current else { return }
         self.listener?(.status)
         self.trackStatus(current)
+        if !self.outbox.draining, service.lastSynced != lastSynced, SystemStore.shared?.hasPendingSends == true {
+          await self.drainOutbox()
+        }
       }
     }
   }

@@ -45,6 +45,7 @@ object SystemSnapshots {
             gradient = if (colorChoice == null) profile.theme?.colors.orEmpty() else emptyList(),
             darkGradient = if (colorChoice == null) profile.theme?.darkColors else null,
             color = colorChoice ?: profile.color,
+            selectedSpaceId = profile.syncId,
         )
     }
 }

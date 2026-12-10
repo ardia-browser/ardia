@@ -32,7 +32,7 @@ On iPhone, missing on Android:
 |---|---|
 | Sync with the Mac: synced tabs, Spaces, Send to Your Mac, the Mac's tabs widget (#5710) | built, but off in release builds (`SyncOffer.kt`, lab builds only) |
 | Search opening from the address bar morphs the bar's pill into the panel (#7240) | the panel springs up from 36pt below at 94% scale, like the unanchored open, without growing out of the pill |
-| Share sheet sends to a chosen Space on a chosen Mac, and a send that can't go is reported once | `ShareSends.Pending` carries a Space id, but the sheet has no Space list and sends to the selected Space; `ShareResumeWorker` drops a send after 24 h without telling |
+| Durable Share to Mac delivery with a notice for expired or rejected sends | Android saves the chosen device and selected Space. `ShareResumeWorker` still drops interrupted sends after 24 hours without a notice. |
 
 On Android, missing on iPhone:
 

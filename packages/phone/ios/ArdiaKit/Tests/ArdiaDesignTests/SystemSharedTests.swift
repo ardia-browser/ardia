@@ -65,6 +65,7 @@ struct SystemStoreTests {
     var send = SystemInboxItem(action: .send(to: mac), url: "https://b.example", title: "B")
     #expect(store.enqueue(send))
     #expect(store.enqueue(send))
+    send.submitted = true
     send = ShareDelivery.afterFailedSend(send)
     #expect(store.update(send))
     #expect(store.pendingInbox() == [send])
@@ -118,6 +119,57 @@ struct SystemStoreTests {
     try Data(count: SystemStore.inboxItemSizeLimit + 1).write(to: inbox.appending(path: "\(UUID().uuidString).json"))
     #expect(store.pendingInbox().count == SystemStore.inboxCapacity)
     #expect(try FileManager.default.contentsOfDirectory(atPath: inbox.path(percentEncoded: false)).count == SystemStore.inboxCapacity)
+  }
+
+  @Test func `an unreadable inbox file stays available for the next drain`() throws {
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = SystemStore(directory: directory)
+    let item = SystemInboxItem(action: .open, url: "https://a.example", title: "A")
+    #expect(store.enqueue(item))
+    #expect(store.pendingInbox(read: { _ in throw CocoaError(.fileReadNoPermission) }).isEmpty)
+    #expect(store.pendingInbox() == [item])
+  }
+
+  @Test func `a decoded attempt count at Int max cannot overflow on retry`() throws {
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = SystemStore(directory: directory)
+    let mac = SystemDevice(id: "mac", name: "Mac", kind: .mac)
+    var item = SystemInboxItem(action: .send(to: mac), url: "https://a.example", title: "")
+    item.attempts = Int.max
+    #expect(store.enqueue(item))
+    let decoded = try #require(store.pendingInbox().first)
+    let retry = ShareDelivery.afterFailedSend(decoded)
+    #expect(retry.id == item.id)
+    #expect(retry.attempts == Int.max)
+    #expect(retry.failure == .notSent)
+  }
+
+  @MainActor
+  @Test(arguments: [false, true])
+  func `expiry stays pending if a notification was denied or failed`(throwsOnDelivery: Bool) async throws {
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = SystemStore(directory: directory)
+    let mac = SystemDevice(id: "mac", name: "Mac", kind: .mac)
+    var item = SystemInboxItem(action: .send(to: mac), url: "https://a.example", title: "")
+    item.failure = .notSent
+    item.surfaced = true
+    #expect(store.enqueue(item))
+    let expiry = ShareDelivery.withFailure(.expired, on: try #require(store.pendingInbox().first))
+    #expect(store.update(expiry))
+    #expect(ShareDelivery.needsSurfacing(expiry))
+    #expect(!store.hasPendingSends)
+    await store.presentFailure(expiry) {
+      if throwsOnDelivery { throw CocoaError(.fileWriteUnknown) }
+      return false
+    }
+    #expect(store.pendingInbox() == [expiry])
+    #expect(!store.acknowledgeFailure(item.id, failure: .notSent))
+    if throwsOnDelivery {
+      #expect(store.acknowledgeFailure(item.id, failure: .expired))
+    } else {
+      await store.presentFailure(expiry) { true }
+    }
+    #expect(store.pendingInbox().isEmpty)
   }
 
   @Test func `an item written by the older share sheet still decodes`() throws {
@@ -185,6 +237,30 @@ struct SystemStoreTests {
     #expect(store.loadSnapshot() == .empty)
   }
 
+  @Test func `the writer trims oversized widget data and keeps share targets`() throws {
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = SystemStore(directory: directory)
+    let devices = (0..<SystemSnapshot.macLimit).map { SystemDevice(id: "mac\($0)", name: "Mac \($0)", kind: .mac) }
+    let tabs = (0..<SystemSnapshot.tabLimitPerDevice).map {
+      SystemTab(title: "Tab \($0)", url: "https://a.example/\($0)/" + String(repeating: "x", count: 30_000))
+    }
+    let space = SystemSpace(id: "work", name: "Work", receivers: devices.map(\.id))
+    let snapshot = SystemSnapshot(
+      isSyncEnabled: true,
+      macTabs: devices.map { SystemDeviceTabs(device: $0, tabs: tabs) },
+      sendTargets: devices,
+      spaces: [space],
+      macs: devices.map { SystemMac(id: $0.id, name: $0.name) }
+    )
+    #expect(try JSONEncoder().encode(snapshot).count > SystemStore.snapshotSizeLimit)
+    #expect(store.save(snapshot))
+    #expect(try Data(contentsOf: store.snapshotURL).count <= SystemStore.snapshotSizeLimit)
+    let written = store.loadSnapshot()
+    #expect(written.sendTargets == devices)
+    #expect(written.spaces == [space])
+    #expect(written.macTabs.allSatisfy { !$0.tabs.isEmpty })
+  }
+
   @Test func `a missing or unreadable snapshot reads as empty`() throws {
     defer { try? FileManager.default.removeItem(at: directory) }
     let store = SystemStore(directory: directory)
@@ -218,6 +294,17 @@ struct ShareDeliveryTests {
 
   @Test func `nothing is decided before sync has caught up`() {
     #expect(ShareDelivery.decide(item(), facts: facts(spaces: [:]).with(settled: false), now: now) == .wait)
+    #expect(ShareDelivery.decide(item(), facts: facts(settled: false, spaces: ["mac": ["home"]]), now: now) == .wait)
+    #expect(ShareDelivery.decide(item(), facts: facts(settled: false), now: now) == .send(url: URL(string: "https://a.example/")!, deviceId: "mac", spaceId: "work"))
+  }
+
+  @Test(arguments: [ShareSendFailure.missingSpace, .oversized])
+  func `terminal engine states are surfaced after acceptance instead of counting as delivery`(failure: ShareSendFailure) {
+    #expect(ShareDelivery.publication("queued") == .pending)
+    #expect(ShareDelivery.publication(nil) == .pending)
+    #expect(ShareDelivery.publication("published") == .delivered)
+    #expect(ShareDelivery.publication(failure.rawValue) == .failed(failure))
+    #expect(failure.removesItem)
   }
 
   @Test func `sync off, a missing Mac, an old item and a non-web link each fail with their reason`() {

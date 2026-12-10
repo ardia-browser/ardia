@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { sync, type ShareSendFailure, type SyncedView, type SyncEvent, type SyncStatus } from "../../platform/sync";
+import { sync, type SyncedView, type SyncEvent, type SyncStatus } from "../../platform/sync";
 
 export type { PinnedTile, SyncedProfile } from "../../platform/sync";
 import { settled } from "../pages/store";
@@ -65,7 +65,7 @@ let fetched = false;
 const seen = { status: false, view: false };
 let localTimer: ReturnType<typeof setTimeout> | null = null;
 const inboxListeners = new Set<() => void>();
-const shareFailureListeners = new Set<(device: string, reason: ShareSendFailure) => void>();
+const shareFailureListeners = new Set<() => void>();
 
 export const shownSpace = (state: Pick<SyncData, "view" | "status" | "pickedProfileId">) => launchSpace(state.view, state.status, state.pickedProfileId);
 
@@ -155,10 +155,10 @@ function onEvent(event: SyncEvent) {
     publishView(event.view);
   }
   else if (event.name === "sync.inbox" && event.count > 0) for (const listener of inboxListeners) listener();
-  else if (event.name === "sync.shareFailed") for (const listener of shareFailureListeners) listener(event.device, event.reason);
+  else if (event.name === "sync.shareFailed") for (const listener of shareFailureListeners) listener();
 }
 
-export function startSyncSources(onInbox: () => void, onShareFailed?: (device: string, reason: ShareSendFailure) => void) {
+export function startSyncSources(onInbox: () => void, onShareFailed?: () => void) {
   inboxListeners.add(onInbox);
   if (onShareFailed) shareFailureListeners.add(onShareFailed);
   if (started) return;

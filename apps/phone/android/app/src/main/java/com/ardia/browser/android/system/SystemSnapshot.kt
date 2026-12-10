@@ -32,6 +32,7 @@ data class SystemSnapshot(
     val darkGradient: List<String>? = null,
     val color: String? = null,
     val version: Int = CURRENT_VERSION,
+    val selectedSpaceId: String? = null,
 ) {
     val look: ProfileLook get() = ProfileLook.of(color, gradient, darkGradient)
 
@@ -47,6 +48,7 @@ data class SystemSnapshot(
         put("gradient", JSONArray(gradient))
         darkGradient?.let { put("darkGradient", JSONArray(it)) }
         color?.let { put("color", it) }
+        selectedSpaceId?.let { put("selectedSpaceId", it) }
     }.toString()
 
     companion object {
@@ -67,6 +69,7 @@ data class SystemSnapshot(
                 gradient = json.optJSONArray("gradient").strings(),
                 darkGradient = json.optJSONArray("darkGradient")?.strings(),
                 color = json.optString("color").ifEmpty { null },
+                selectedSpaceId = (json.opt("selectedSpaceId") as? String)?.takeIf { it.isNotBlank() },
             )
         }.getOrNull()
 

@@ -148,14 +148,20 @@ import Testing
     await service.syncNow()
     let target = try #require(service.devicesThatReceiveTabs.first)
     let shareKey = UUID()
-    #expect(await service.send(url: URL(string: "https://to-mac.example/")!, title: "To Mac", to: target, key: shareKey))
+    #expect(await service.send(url: URL(string: "https://to-mac.example/")!, title: "To Mac", to: target, key: shareKey, syncImmediately: false))
+    #expect(await service.sendState(key: shareKey) == "queued")
     await service.syncNow()
+    #expect(await service.sendState(key: shareKey) == "published")
+    #expect(await service.send(url: URL(string: "https://to-mac.example/")!, title: "Retry", to: target, key: shareKey))
+    await service.syncNow()
+    #expect(await service.sendState(key: shareKey) == "published")
     try await mac.sync([Self.scope])
     let sendRecords = try await mac.store(Self.scope).filter { $0.key.hasPrefix("send:") }
     #expect(sendRecords.map(\.key) == ["send:\(shareKey.uuidString.lowercased())"])
     let sent = sendRecords.compactMap { $0.value as? [String: Any] }
     #expect(sent.map { $0["u"] as? String } == ["https://to-mac.example/"])
     #expect(sent.first?["to"] as? String == mac.device)
+    #expect(sent.first?["t"] as? String == "To Mac")
 
     await service.stopSyncing()
     #expect(service.phase == .off)

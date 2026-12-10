@@ -238,8 +238,10 @@ export function shareFailureDetail(reason: ShareSendFailure): string {
     case "syncOff": return "Turn on Sync to send pages to your Mac.";
     case "macGone": return "This Mac isn’t syncing with this iPhone.";
     case "notSent": return "Ardia will keep trying.";
-    case "expired": return "It waited a week and was removed.";
+    case "expired": return "The send expired after a week.";
     case "unsupported": return "Ardia only sends web pages.";
+    case "missingSpace": return "This Space is no longer synced to your Mac.";
+    case "oversized": return "This link is too large to sync.";
   }
 }
 

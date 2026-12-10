@@ -1,5 +1,23 @@
 import Foundation
 
+struct PageLoadingStripLayout: Equatable {
+  let x: Double
+  let width: Double
+
+  static func visible(width: Double, height: Double, cornerRadius: Double, thickness: Double) -> PageLoadingStripLayout {
+    guard width.isFinite, width > 0 else { return PageLoadingStripLayout(x: 0, width: 0) }
+    let validHeight = height.isFinite ? max(height, 0) : 0
+    let validRadius = cornerRadius.isFinite ? max(cornerRadius, 0) : 0
+    let validThickness = thickness.isFinite ? max(thickness, 0) : 0
+    let radius = min(validRadius, min(width, validHeight) / 2)
+    guard validThickness > 0, validThickness < radius else {
+      return PageLoadingStripLayout(x: 0, width: width)
+    }
+    let inset = radius - sqrt(max(0, 2 * radius * validThickness - validThickness * validThickness))
+    return PageLoadingStripLayout(x: inset, width: max(0, width - 2 * inset))
+  }
+}
+
 struct PageLoadingTiming: Equatable {
   var start: Double = 0.22
   var advance: Double = 0.35
@@ -87,6 +105,12 @@ struct PageLoadingMotion: Equatable {
     case finish
   }
 
+  enum ReduceMotionStep: Equatable {
+    case settle(fill: Double)
+    case resumeCreep(from: Double, creep: Double)
+    case settleFinish
+  }
+
   static let startShare = 0.08
   static let creepCeiling = 0.9
   static let creepReach = 0.3
@@ -157,6 +181,23 @@ struct PageLoadingMotion: Equatable {
     guard phase == .finishing else { return }
     phase = .idle
     target = 0
+  }
+
+  mutating func reduceMotionChanged(reduced: Bool, presented: Double) -> ReduceMotionStep? {
+    let shown = Self.unit(presented)
+    switch phase {
+    case .idle:
+      return nil
+    case .loading:
+      if reduced {
+        let settled = max(target, shown)
+        target = settled
+        return .settle(fill: settled)
+      }
+      return .resumeCreep(from: shown, creep: Self.creep(from: shown, reduced: false))
+    case .finishing:
+      return reduced ? .settleFinish : nil
+    }
   }
 }
 

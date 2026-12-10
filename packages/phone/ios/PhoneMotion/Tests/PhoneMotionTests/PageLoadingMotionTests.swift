@@ -198,4 +198,43 @@ private func creep(_ target: Double) -> Double { PageLoadingMotion.creep(from: t
     )
     #expect(binding.source === second)
   }
+
+  @Test func `visible strip layout starts past the corner clip so the 8 percent sliver stays visible on narrow folded pills`() {
+    let thickness = 8.0 / 3.0
+    let narrowPill = PageLoadingStripLayout.visible(width: 70, height: 30, cornerRadius: 15, thickness: thickness)
+    let cornerClip = 15 - (2 * 15 * thickness - thickness * thickness).squareRoot()
+    #expect(abs(narrowPill.x - cornerClip) < 1e-6)
+    #expect(abs(narrowPill.width - (70 - 2 * cornerClip)) < 1e-6)
+    let startRightEdge = narrowPill.x + narrowPill.width * PageLoadingMotion.startShare
+    #expect(startRightEdge > cornerClip + 4)
+    #expect(abs((narrowPill.x + narrowPill.width) - (70 - cornerClip)) < 1e-6)
+
+    let square = PageLoadingStripLayout.visible(width: 70, height: 30, cornerRadius: 0, thickness: thickness)
+    #expect(square == PageLoadingStripLayout(x: 0, width: 70))
+
+    let shallowCorner = PageLoadingStripLayout.visible(width: 70, height: 30, cornerRadius: 2, thickness: thickness)
+    #expect(shallowCorner == PageLoadingStripLayout(x: 0, width: 70))
+
+    let empty = PageLoadingStripLayout.visible(width: 0, height: 30, cornerRadius: 15, thickness: thickness)
+    #expect(empty == PageLoadingStripLayout(x: 0, width: 0))
+  }
+
+  @Test func `toggling Reduce Motion settles a running finish sweep immediately and toggles loading creep cleanly`() {
+    var motion = PageLoadingMotion()
+    #expect(motion.reduceMotionChanged(reduced: true, presented: 0) == nil)
+
+    _ = motion.began(progress: 0.2, reduced: false)
+    _ = motion.progressed(0.4, reduced: false)
+    #expect(motion.reduceMotionChanged(reduced: true, presented: 0.52) == .settle(fill: 0.52))
+    #expect(motion.target == 0.52)
+    #expect(motion.reduceMotionChanged(reduced: false, presented: 0.52) == .resumeCreep(from: 0.52, creep: creep(0.52)))
+
+    _ = motion.ended()
+    #expect(motion.phase == .finishing)
+    #expect(motion.reduceMotionChanged(reduced: false, presented: 0.7) == nil)
+    #expect(motion.reduceMotionChanged(reduced: true, presented: 0.7) == .settleFinish)
+    #expect(motion.phase == .finishing)
+    motion.faded()
+    #expect(motion.phase == .idle)
+  }
 }

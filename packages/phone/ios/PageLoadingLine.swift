@@ -61,11 +61,18 @@ final class PageLoadingLineView: ExpoView {
 
   override func layoutSubviews() {
     super.layoutSubviews()
+    let radius = min(cornerRadius, min(bounds.width, bounds.height) / 2)
+    let strip = PageLoadingStripLayout.visible(
+      width: Double(bounds.width),
+      height: Double(bounds.height),
+      cornerRadius: Double(radius),
+      thickness: Double(Self.thickness)
+    )
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    layer.cornerRadius = min(cornerRadius, bounds.height / 2)
-    bar.bounds = CGRect(x: 0, y: 0, width: bounds.width, height: Self.thickness)
-    bar.position = CGPoint(x: 0, y: bounds.height - Self.thickness / 2)
+    layer.cornerRadius = radius
+    bar.bounds = CGRect(x: 0, y: 0, width: CGFloat(strip.width), height: Self.thickness)
+    bar.position = CGPoint(x: CGFloat(strip.x), y: bounds.height - Self.thickness / 2)
     CATransaction.commit()
   }
 
@@ -163,19 +170,25 @@ final class PageLoadingLineView: ExpoView {
 
   @MainActor
   private func reduceMotionChanged() {
-    guard binding.motion.phase == .loading else { return }
     let now = CACurrentMediaTime()
     let shown = track.fill(at: now)
-    if reduced {
-      let settled = max(binding.motion.target, shown)
-      binding.motion.syncTarget(to: settled)
-      bar.removeAnimation(forKey: Self.fillKey)
-      setModel(fill: settled, opacity: 1)
-      track = .rest(settled)
+    switch binding.motion.reduceMotionChanged(reduced: reduced, presented: shown) {
+    case nil:
       return
+    case .settle(let fill):
+      bar.removeAnimation(forKey: Self.fillKey)
+      setModel(fill: fill, opacity: 1)
+      track = .rest(fill)
+    case .resumeCreep(let from, let creep):
+      fill(from: from, to: from, creep: creep, lead: 0, at: now)
+    case .settleFinish:
+      bar.removeAnimation(forKey: Self.fillKey)
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      bar.transform = CATransform3DMakeScale(1, 1, 1)
+      CATransaction.commit()
+      track = .rest(1)
     }
-    let creep = PageLoadingMotion.creep(from: shown, reduced: false)
-    fill(from: shown, to: shown, creep: creep, lead: 0, at: now)
   }
 
   private var reduced: Bool { UIAccessibility.isReduceMotionEnabled }

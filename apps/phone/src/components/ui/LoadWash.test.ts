@@ -145,7 +145,17 @@ test("materialWashTint uses primary for normal tabs and onSurface for Incognito 
 test("useBarLoadWash on iPhone counts normal loads past 120 ms once across re-subscribes and never counts Incognito, parked, or hidden tabs", () => {
   const listeners = new Map<string, NativeLoadRevealShow>();
   const counted: string[] = [];
-  const pendingTimers: (() => void)[] = [];
+  let now = 0;
+  const pendingTimers: { due: number; run: () => void }[] = [];
+  const advance = (ms: number) => {
+    now += ms;
+    while (true) {
+      const next = pendingTimers.findIndex((entry) => entry.due <= now);
+      if (next < 0) break;
+      const [entry] = pendingTimers.splice(next, 1);
+      entry!.run();
+    }
+  };
   const tracker = createNativeLoadRevealTracker();
   const harness = createReactHarness();
   const mod = loadModule(
@@ -169,12 +179,13 @@ test("useBarLoadWash on iPhone counts normal loads past 120 ms once across re-su
             subscribe,
             onReveal,
             {
-              schedule: (run) => {
-                pendingTimers.push(run);
-                return run;
+              schedule: (run, ms) => {
+                const entry = { due: now + ms, run };
+                pendingTimers.push(entry);
+                return entry;
               },
               cancel: (handle) => {
-                const index = pendingTimers.indexOf(handle as () => void);
+                const index = pendingTimers.indexOf(handle as { due: number; run: () => void });
                 if (index >= 0) pendingTimers.splice(index, 1);
               },
             },
@@ -207,7 +218,9 @@ test("useBarLoadWash on iPhone counts normal loads past 120 ms once across re-su
   assert.equal(listeners.has("normal-tab"), true);
   assert.equal(pendingTimers.length, 1);
 
-  pendingTimers.shift()!();
+  advance(119);
+  assert.deepEqual(counted, []);
+  advance(1);
   assert.deepEqual(counted, ["bar_load_washes"]);
   harness.cleanup();
   assert.equal(listeners.size, 0);

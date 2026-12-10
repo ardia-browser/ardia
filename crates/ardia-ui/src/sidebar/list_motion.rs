@@ -16,6 +16,7 @@ use crate::primitives::favicon::{Favicon, render_favicon};
 use crate::primitives::icons::{Icon, icon};
 use crate::scale::px;
 use crate::sidebar::motion_clock;
+use crate::sidebar::row_look::{self, ContainerMark};
 
 pub const SLIDE_MS: u64 = 140;
 pub const CLOSE_FADE_MS: u64 = 100;
@@ -34,6 +35,7 @@ pub struct RowSnap {
     pub title_size: f32,
     pub icon_ink: Hsla,
     pub palette: crate::look::Palette,
+    pub container: Option<ContainerMark>,
 }
 
 #[derive(Clone, Debug)]
@@ -68,7 +70,7 @@ thread_local! {
     static SECTION_EDGES: RefCell<HashMap<(String, String, SectionEdge), f32>> = RefCell::new(HashMap::new());
     static APPEARS: RefCell<HashMap<(String, TabId), Instant>> = RefCell::new(HashMap::new());
     static LIST_CHANGES: RefCell<HashMap<String, ListChange>> = RefCell::new(HashMap::new());
-    static EMERGING: RefCell<HashMap<(String, TabId), Instant>> = RefCell::new(HashMap::new());
+    static OPENING: RefCell<HashMap<(String, TabId), Instant>> = RefCell::new(HashMap::new());
     static JUMPS: RefCell<HashMap<(String, TabId), Instant>> = RefCell::new(HashMap::new());
 }
 
@@ -76,7 +78,7 @@ pub(crate) fn forget_window(window: &str) {
     SNAPS.with(|m| crate::window::forget::drop_window_pairs(&mut m.borrow_mut(), window));
     PLACES.with(|m| crate::window::forget::drop_window_pairs(&mut m.borrow_mut(), window));
     APPEARS.with(|m| crate::window::forget::drop_window_pairs(&mut m.borrow_mut(), window));
-    EMERGING.with(|m| crate::window::forget::drop_window_pairs(&mut m.borrow_mut(), window));
+    OPENING.with(|m| crate::window::forget::drop_window_pairs(&mut m.borrow_mut(), window));
     JUMPS.with(|m| crate::window::forget::drop_window_pairs(&mut m.borrow_mut(), window));
     ORIGINS.with(|m| crate::window::forget::drop_window_pairs(&mut m.borrow_mut(), window));
     GHOSTS.with(|m| crate::window::forget::drop_window_keys(&mut m.borrow_mut(), window));
@@ -101,8 +103,8 @@ pub(crate) fn kept_for(window: &str) -> Vec<(&'static str, usize)> {
             APPEARS.with(|m| crate::window::forget::count_window_pairs(&m.borrow(), window)),
         ),
         (
-            "list_motion::EMERGING",
-            EMERGING.with(|m| crate::window::forget::count_window_pairs(&m.borrow(), window)),
+            "list_motion::OPENING",
+            OPENING.with(|m| crate::window::forget::count_window_pairs(&m.borrow(), window)),
         ),
         (
             "list_motion::JUMPS",
@@ -152,6 +154,15 @@ fn jumping(key: &(String, TabId)) -> bool {
     let reach = Duration::from_millis(SLIDE_MS + EMERGE_SLACK_MS);
     JUMPS.with(|j| {
         j.borrow()
+            .get(key)
+            .is_some_and(|at| motion_clock::since(*at) < reach)
+    })
+}
+
+fn opening(key: &(String, TabId)) -> bool {
+    let reach = Duration::from_millis(SLIDE_MS + EMERGE_SLACK_MS);
+    OPENING.with(|o| {
+        o.borrow()
             .get(key)
             .is_some_and(|at| motion_clock::since(*at) < reach)
     })
@@ -215,7 +226,7 @@ impl Element for Revealing {
         window: &mut Window,
         cx: &mut App,
     ) {
-        if !jumping(&self.key) {
+        if !jumping(&self.key) && !opening(&self.key) {
             self.child.paint(window, cx);
             return;
         }
@@ -230,10 +241,7 @@ impl Element for Revealing {
             return;
         }
         window.request_animation_frame();
-        let shown = f32::from(bounds.size.height) + push;
-        if shown < 1.0 {
-            return;
-        }
+        let shown = (f32::from(bounds.size.height) + push).max(0.0);
         let reach = Pixels::from(REVEAL_MASK_REACH);
         let mask = Bounds::new(
             point(bounds.origin.x - reach, bounds.origin.y - reach),
@@ -434,7 +442,7 @@ pub fn order_changed<T: PartialEq>(before: (&[TabId], &T), after: (&[TabId], &T)
     before.0 != after.0 || before.1 != after.1
 }
 
-pub fn note_opens(window: &str, opened: &[TabId], order: &[TabId]) {
+pub fn note_opens(window: &str, opened: &[TabId]) {
     if opened.is_empty() {
         return;
     }
@@ -448,43 +456,16 @@ pub fn note_opens(window: &str, opened: &[TabId], order: &[TabId]) {
         }
     });
     let reach = Duration::from_millis(SLIDE_MS + EMERGE_SLACK_MS);
-    EMERGING.with(|e| {
-        let mut e = e.borrow_mut();
-        e.retain(|_, at| motion_clock::since(*at) < reach);
-        for id in emerging_rows(order, opened) {
-            e.insert((window.to_owned(), id), now);
+    OPENING.with(|o| {
+        let mut o = o.borrow_mut();
+        o.retain(|_, at| motion_clock::since(*at) < reach);
+        for id in opened {
+            o.insert((window.to_owned(), id.clone()), now);
         }
     });
 }
 
 pub const EMERGE_SLACK_MS: u64 = 50;
-
-pub fn tail_key() -> TabId {
-    TabId::from(crate::sidebar::tab_row::NEW_TAB_ROW_KEY)
-}
-
-pub fn emerging_rows(order: &[TabId], opened: &[TabId]) -> Vec<TabId> {
-    let fresh: std::collections::HashSet<&TabId> = opened.iter().collect();
-    let mut out: Vec<TabId> = order
-        .iter()
-        .enumerate()
-        .filter(|(_, id)| fresh.contains(id))
-        .filter_map(|(ix, _)| match order.get(ix + 1) {
-            None => Some(tail_key()),
-            Some(next) if fresh.contains(next) => None,
-            Some(next) => Some(next.clone()),
-        })
-        .collect();
-    out.dedup();
-    out
-}
-
-pub fn emerging(window: &str, tab: &TabId) -> bool {
-    let started = EMERGING.with(|e| e.borrow().get(&(window.to_owned(), tab.clone())).copied());
-    started.is_some_and(|at| {
-        motion_clock::since(at) < Duration::from_millis(SLIDE_MS + EMERGE_SLACK_MS)
-    })
-}
 
 pub fn appear_progress(elapsed: Duration) -> f32 {
     let t = elapsed.as_secs_f64() / Duration::from_millis(APPEAR_MS).as_secs_f64();
@@ -560,8 +541,8 @@ pub fn row_frames(window: &str) -> Vec<(TabId, f32, f32, f32)> {
 
 pub fn push_above(window: &str, left: f32, right: f32, bottom: f32) -> f32 {
     PLACES.with(|places| {
-        places
-            .borrow()
+        let places = places.borrow();
+        let below = places
             .iter()
             .filter(|((w, _), p)| {
                 w == window
@@ -570,9 +551,16 @@ pub fn push_above(window: &str, left: f32, right: f32, bottom: f32) -> f32 {
                     && p.left < right
                     && p.top >= bottom - 0.5
             })
-            .min_by(|a, b| a.1.top.total_cmp(&b.1.top))
-            .and_then(|(_, p)| offset_of(p))
-            .map_or(0.0, |offset| offset.min(0.0))
+            .map(|(_, p)| (p.top, p.top + offset_of(p).unwrap_or(0.0).min(0.0)));
+        let (nearest, highest) = below.fold(
+            (f32::INFINITY, f32::INFINITY),
+            |(nearest, highest), (top, drawn)| (nearest.min(top), highest.min(drawn)),
+        );
+        if nearest.is_finite() {
+            (highest - nearest).min(0.0)
+        } else {
+            0.0
+        }
     })
 }
 
@@ -900,6 +888,12 @@ pub fn ghosts_under(window: &str, anchor: &TabId) -> Option<AnyElement> {
                     .flex()
                     .items_center()
                     .gap(px(crate::sidebar::tab_row::TITLE_GAP))
+                    .when_some(snap.container, |d, mark| {
+                        d.child(row_look::container_wash(
+                            mark,
+                            sidebar::row_radius(row_height),
+                        ))
+                    })
                     .child(render_favicon(&snap.favicon, snap.icon_size, &snap.palette))
                     .child(fade_label(snap.title.clone(), snap.ink, snap.title_size))
                     .when(snap.hovered, |d| {
@@ -1027,8 +1021,8 @@ mod tests {
         let sharing = crate::tests::sharing::on("list-motion-counts");
         let window = "list-motion-counts";
         let id = |s: &str| TabId::from(s);
-        note_opens(window, &[id("a"), id("b")], &[id("a"), id("b"), id("c")]);
-        note_opens(window, &[], &[id("a"), id("b"), id("c")]);
+        note_opens(window, &[id("a"), id("b")]);
+        note_opens(window, &[]);
         note_list_change(window);
         PLACES.with(|places| {
             places.borrow_mut().insert(
@@ -1051,6 +1045,60 @@ mod tests {
         };
         assert_eq!(field("sidebar_tab_open_motions"), 2, "{counts:?}");
         assert_eq!(field("sidebar_tab_motion_interrupts"), 1, "{counts:?}");
+    }
+
+    struct FrozenRows(&'static str);
+
+    impl FrozenRows {
+        fn at_pass(window: &'static str, pass: u64) -> Self {
+            motion_clock::step_by_hand();
+            PASSES.with(|passes| passes.borrow_mut().insert(window.to_owned(), pass));
+            Self(window)
+        }
+    }
+
+    impl Drop for FrozenRows {
+        fn drop(&mut self) {
+            motion_clock::run_freely();
+            PLACES.with(|places| places.borrow_mut().retain(|(w, _), _| w != self.0));
+            PASSES.with(|passes| passes.borrow_mut().remove(self.0));
+        }
+    }
+
+    #[test]
+    fn rows_opened_together_are_revealed_above_the_highest_row_sliding_under_them() {
+        let window = "reveal-under";
+        let _frozen = FrozenRows::at_pass(window, 3);
+        let place = |top: f32, left: f32, slide_from: f32| RowPlace {
+            pass: 3,
+            top,
+            left,
+            width: 200.0,
+            slide_from,
+            since: (slide_from != 0.0).then(motion_clock::now),
+            ..RowPlace::default()
+        };
+        PLACES.with(|places| {
+            let mut places = places.borrow_mut();
+            places.insert(
+                (window.to_owned(), TabId::from("second")),
+                place(34.0, 0.0, 0.0),
+            );
+            places.insert((window.to_owned(), tail()), place(68.0, 0.0, -68.0));
+            places.insert(
+                (window.to_owned(), TabId::from("aside")),
+                place(34.0, 300.0, -200.0),
+            );
+        });
+        assert_eq!(push_above(window, 0.0, 200.0, 30.0), -34.0);
+        assert_eq!(push_above(window, 0.0, 200.0, 64.0), -68.0);
+        assert_eq!(push_above(window, 0.0, 200.0, 98.0), 0.0);
+        motion_clock::advance(Duration::from_millis(SLIDE_MS));
+        assert_eq!(push_above(window, 0.0, 200.0, 30.0), 0.0);
+    }
+
+    fn tail() -> TabId {
+        TabId::from(crate::sidebar::tab_row::NEW_TAB_ROW_KEY)
     }
 
     #[test]

@@ -214,6 +214,7 @@ impl AppCoordinator {
                     return false;
                 };
                 log::info!("a new-tab link from {opener} opens in Little Ardia");
+                self.give_opener_container(&placeholder, Some(opener));
                 {
                     let mut bridge = self.bridge.lock();
                     bridge

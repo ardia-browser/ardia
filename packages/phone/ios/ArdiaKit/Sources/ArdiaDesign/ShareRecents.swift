@@ -1,3 +1,5 @@
+import CryptoKit
+import Darwin
 import Foundation
 
 public struct ShareRecents: Codable, Equatable, Sendable {
@@ -8,41 +10,63 @@ public struct ShareRecents: Codable, Equatable, Sendable {
   public struct Use: Codable, Equatable, Sendable {
     public var spaceId: String
     public var macId: String
-    public var at: Date
   }
 
-  public struct LastSend: Codable, Equatable, Sendable {
-    public var key: String
-    public var at: Date
+  enum EnqueueResult {
+    case queued
+    case duplicate
+    case failed
   }
 
-  public var uses: [Use]
-  public var lastSend: LastSend?
-  public var macId: String?
+  struct Send: Codable, Equatable, Sendable {
+    var key: String
+    var at: Date
+  }
 
-  public init(uses: [Use] = [], lastSend: LastSend? = nil, macId: String? = nil) {
-    self.uses = uses
-    self.lastSend = lastSend
+  public private(set) var uses: [Use] = []
+  private var sends: [Send] = []
+  public private(set) var macId: String?
+
+  public init(macId: String? = nil) {
     self.macId = macId
   }
 
-  public static func key(url: URL, macId: String, spaceId: String) -> String {
-    "\(macId)\n\(spaceId)\n\(url.absoluteString)"
+  static func key(url: URL, macId: String, spaceId: String?) -> String {
+    let input = "\(macId)\n\(spaceId ?? "")\n\(url.absoluteString)"
+    return Data(SHA256.hash(data: Data(input.utf8))).base64EncodedString()
   }
 
-  public func isRepeat(_ key: String, now: Date) -> Bool {
-    guard let lastSend, lastSend.key == key else { return false }
-    return now.timeIntervalSince(lastSend.at) < Self.repeatWindow
+  private static func isCurrent(_ at: Date, now: Date) -> Bool {
+    at <= now && now.timeIntervalSince(at) < repeatWindow
   }
 
-  public func noting(spaceId: String, macId: String, key: String, at: Date) -> ShareRecents {
+  func isRepeat(_ key: String, now: Date) -> Bool {
+    sends.contains { $0.key == key && Self.isCurrent($0.at, now: now) }
+  }
+
+  func noting(spaceId: String?, macId: String, key: String, at: Date) -> ShareRecents {
     var next = self
-    next.uses.removeAll { $0.spaceId == spaceId && $0.macId == macId }
-    next.uses.insert(Use(spaceId: spaceId, macId: macId, at: at), at: 0)
-    next.uses = Array(next.uses.prefix(Self.limit))
-    next.lastSend = LastSend(key: key, at: at)
+    if let spaceId {
+      next.uses.removeAll { $0.spaceId == spaceId && $0.macId == macId }
+      next.uses.insert(Use(spaceId: spaceId, macId: macId), at: 0)
+      next.uses = Array(next.uses.prefix(Self.limit))
+    }
+    next.sends.removeAll { $0.key == key || !Self.isCurrent($0.at, now: at) }
+    next.sends.insert(Send(key: key, at: at), at: 0)
+    next.sends = Array(next.sends.prefix(Self.limit))
     next.macId = macId
     return next
+  }
+
+  func encoded() throws -> Data {
+    var bounded = self
+    let encoder = JSONEncoder()
+    var data = try encoder.encode(bounded)
+    while data.count > Self.fileSizeLimit && !bounded.uses.isEmpty {
+      bounded.uses.removeLast()
+      data = try encoder.encode(bounded)
+    }
+    return data
   }
 
   public func rank(of spaceId: String, on macId: String) -> Int? {
@@ -55,21 +79,37 @@ extension SystemStore {
 
   public func loadShareRecents() -> ShareRecents {
     guard Self.size(of: shareRecentsURL).map({ $0 <= ShareRecents.fileSizeLimit }) == true,
-      let data = try? Data(contentsOf: shareRecentsURL),
+      let data = try? Data(contentsOf: shareRecentsURL), data.count <= ShareRecents.fileSizeLimit,
       let recents = try? JSONDecoder().decode(ShareRecents.self, from: data)
     else { return ShareRecents() }
     return recents
   }
 
-  @discardableResult
-  public func save(_ recents: ShareRecents) -> Bool {
-    guard let data = try? JSONEncoder().encode(recents), data.count <= ShareRecents.fileSizeLimit else { return false }
+  func enqueueShareSend(_ item: SystemInboxItem, now: () -> Date = { .now }) -> ShareRecents.EnqueueResult {
+    guard let device = item.device, let url = SharedLink.sendable(item.url) else { return .failed }
     do {
       try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-      try data.write(to: shareRecentsURL, options: [.atomic, Self.fileProtection])
-      return true
+      let lock = directory.appending(path: ".share-recents.lock")
+      let fd = lock.withUnsafeFileSystemRepresentation { path in
+        path.map { Darwin.open($0, O_CREAT | O_RDWR | O_CLOEXEC, 0o600) } ?? -1
+      }
+      guard fd >= 0 else { return .failed }
+      defer { Darwin.close(fd) }
+      while flock(fd, LOCK_EX) != 0 {
+        guard errno == EINTR else { return .failed }
+      }
+      let recents = loadShareRecents()
+      let key = ShareRecents.key(url: url, macId: device.id, spaceId: item.spaceId)
+      let at = now()
+      if recents.isRepeat(key, now: at) { return .duplicate }
+      guard enqueue(item) else { return .failed }
+      let next = recents.noting(spaceId: item.spaceId, macId: device.id, key: key, at: at)
+      if let data = try? next.encoded() {
+        try? data.write(to: shareRecentsURL, options: [.atomic, Self.fileProtection])
+      }
+      return .queued
     } catch {
-      return false
+      return .failed
     }
   }
 }

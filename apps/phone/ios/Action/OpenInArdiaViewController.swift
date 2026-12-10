@@ -25,14 +25,16 @@ final class OpenInArdiaViewController: UIViewController {
       return
     }
     let queued = SystemInboxItem(action: .open, url: url.absoluteString, title: item.title)
-    let saved = SystemStore.shared?.enqueue(queued) == true
-    ContainingApp.open(SystemLink.open(url).url, from: self) { [weak self] handed in
+    ShareOpenHandoff.open(queued, store: SystemStore.shared, using: { url, done in
+      ContainingApp.open(url, from: self, done: done)
+    }) { [weak self] result in
       guard let self else { return }
-      if handed {
-        if saved { SystemStore.shared?.removeFromInbox(queued.id) }
-        finish()
-      } else {
-        show(OpenFallbackView(message: saved ? String(localized: "This page opens the next time you open Ardia.") : String(localized: "Couldn’t open Ardia."), done: finish))
+      switch result {
+      case .opened: finish()
+      case .queued:
+        show(OpenFallbackView(message: String(localized: "This page opens the next time you open Ardia."), done: finish))
+      case .failed:
+        show(OpenFallbackView(message: String(localized: "Couldn’t open Ardia."), done: finish))
       }
     }
   }

@@ -216,6 +216,9 @@ pub trait UiHost: Send + Sync + 'static {
     fn share_tab(&self, tab_id: TabId);
     fn copy_screenshot(&self, tab_id: TabId);
     fn tab_native_views(&self, tab_id: TabId) -> Option<HostTabView>;
+    fn resize_ack_latency(&self, _tab_id: &TabId) -> Option<std::time::Duration> {
+        None
+    }
     fn tracks_page_slots(&self) -> bool {
         false
     }
@@ -385,6 +388,18 @@ pub trait UiHost: Send + Sync + 'static {
         None
     }
 
+    fn sidebar_player_tabs(&self, window_id: &WindowId, profile_id: &ProfileId) -> Vec<TabId> {
+        self.sidebar_player_tab(window_id, profile_id)
+            .into_iter()
+            .collect()
+    }
+
+    fn choose_sidebar_player(&self, _window_id: &WindowId, _profile_id: &ProfileId, _tab: TabId) {}
+
+    fn media_artwork(&self, _profile: &ProfileId, _url: &str) -> Option<Arc<Image>> {
+        None
+    }
+
     fn media_pip_open(&self, _tab_id: &TabId) -> bool {
         false
     }
@@ -400,6 +415,10 @@ pub trait UiHost: Send + Sync + 'static {
     }
 
     fn screen_recording_allowed(&self) -> bool {
+        false
+    }
+
+    fn native_display_picker(&self, _tab_id: &TabId) -> bool {
         false
     }
 
@@ -687,6 +706,17 @@ pub trait UiHost: Send + Sync + 'static {
         reply
     }
 
+    fn clear_container_data(
+        &self,
+        profile_id: ProfileId,
+        container: ardia_state::ContainerId,
+    ) -> futures::channel::oneshot::Receiver<bool> {
+        let _ = (profile_id, container);
+        let (answer, reply) = futures::channel::oneshot::channel();
+        let _ = answer.send(false);
+        reply
+    }
+
     fn show_menu(
         &self,
         items: Vec<NativeMenuItem>,
@@ -815,16 +845,17 @@ pub trait UiHost: Send + Sync + 'static {
         ReaderStatus::default()
     }
 
+    fn installed_app(&self, tab_id: &TabId) -> Option<String> {
+        let _ = tab_id;
+        None
+    }
+
     fn toggle_reader(&self, tab_id: TabId) {
         let _ = tab_id;
     }
 
     fn note_system_dark(&self, dark: bool) {
         let _ = dark;
-    }
-
-    fn plugins(&self) -> Option<Arc<dyn crate::plugins::PluginHost>> {
-        None
     }
 
     fn live(&self) -> Option<Arc<ardia_state::live::LiveState>> {
@@ -919,6 +950,14 @@ pub trait UiHost: Send + Sync + 'static {
         false
     }
 
+    fn take_pages_to_refocus(&self, _window: &WindowId) -> Vec<TabId> {
+        Vec::new()
+    }
+
+    fn native_menu_open(&self) -> bool {
+        false
+    }
+
     fn set_page_inert(&self, _window: WindowId, _inert: bool) {}
 
     fn take_retired_tab_pictures(&self) -> Vec<Arc<gpui::RenderImage>> {
@@ -991,6 +1030,17 @@ pub trait UiHost: Send + Sync + 'static {
     }
 
     fn dismiss_control_pill(&self) {}
+
+    fn answer_handoff(&self, tab: TabId, id: String, done: bool);
+
+    fn take_over_handoff(&self, tab: TabId, id: String) {
+        let _ = (tab, id);
+    }
+
+    fn agent_holds(&self, tab_id: &TabId) -> bool {
+        let _ = tab_id;
+        false
+    }
 
     fn focus_page(&self, tab_id: TabId) -> Option<bool> {
         let _ = tab_id;
@@ -1081,7 +1131,8 @@ pub trait UiHost: Send + Sync + 'static {
         &self,
         name: &str,
     ) -> Option<crate::plugins::model::RemovalIdentity> {
-        self.plugins()?.removal_identity(name)
+        let _ = name;
+        None
     }
 
     fn remove_confirmed_plugin(
@@ -1089,9 +1140,8 @@ pub trait UiHost: Send + Sync + 'static {
         name: &str,
         confirmed: &crate::plugins::model::RemovalIdentity,
     ) -> crate::plugins::model::PluginRemoval {
-        self.plugins()
-            .map(|plugins| plugins.remove_plugin(name, confirmed))
-            .unwrap_or_default()
+        let _ = (name, confirmed);
+        crate::plugins::model::PluginRemoval::default()
     }
 
     fn install_official_plugin(
@@ -1288,24 +1338,16 @@ pub trait UiHost: Send + Sync + 'static {
     }
 
     fn turn_plugin_on(&self, name: String) {
-        if let Some(plugins) = self.plugins()
-            && !plugins.turn_on_approved(&name)
-        {
-            plugins.ask_consent(&name, crate::plugins::model::ConsentOwner::Settings);
-        }
+        let _ = name;
     }
 
     fn plugin_programs(&self) -> Vec<crate::plugins::model::PluginPrograms> {
-        self.plugins()
-            .map(|plugins| plugins.plugin_programs())
-            .unwrap_or_default()
+        Vec::new()
     }
 
     fn relink_programs(&self, plugin: &str) -> Result<(), String> {
-        self.plugins().map_or_else(
-            || Err("This plugin has no programs.".to_owned()),
-            |plugins| plugins.relink_programs(plugin),
-        )
+        let _ = plugin;
+        Err("This plugin has no programs.".to_owned())
     }
 
     fn download_settings(&self, profile: &ProfileId) -> Option<DownloadSettings> {
@@ -1645,6 +1687,8 @@ pub enum PageCommand {
     Print,
     PrintWithSystemDialog,
     SavePage,
+    InstallPageAsApp,
+    OpenInApp,
     ViewSource,
 }
 

@@ -3,6 +3,7 @@ import Darwin
 import ArdiaDesign
 import CoreSpotlight
 import ExpoModulesCore
+import PhoneSync
 import UIKit
 
 @MainActor
@@ -25,8 +26,12 @@ public final class PhoneSystemLinks {
   private var recentOpens = RecentOpens()
 
   @discardableResult
-  public func receive(url: URL, source: String = "system") -> Bool {
+  public func receive(url: URL) -> Bool {
+    guard SystemInputLimits.fitsLink(url.absoluteString) else { return false }
     if let link = SystemLink(url) {
+      let key = SystemLinkKey.shared
+      let signed = SystemLinkKey.isSigned(url, by: key)
+      let source = signed ? (ShareOpenHandoff.isShareOpen(url) ? "share" : "extension") : "system"
       deliver(Self.payload(link, source: source))
       return true
     }
@@ -52,7 +57,7 @@ public final class PhoneSystemLinks {
       return true
     }
     guard userActivity.activityType == NSUserActivityTypeBrowsingWeb, let url = userActivity.webpageURL,
-          let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return false }
+          SystemInputLimits.fitsLink(url.absoluteString), let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return false }
     deliver(["kind": "open", "url": url.absoluteString, "source": "handoff"])
     return true
   }
@@ -90,28 +95,21 @@ public final class PhoneSystemLinks {
 
   private func drainInbox() {
     guard let store = SystemStore.shared else { return }
-    var hasSends = false
-    for item in store.pendingInbox() {
-      switch item.action {
-      case .open:
-        store.removeFromInbox(item.id)
-        if let url = SharedLink.sendable(item.url) { deliver(["kind": "open", "url": url.absoluteString, "source": "share"]) }
-      case .add:
-        store.removeFromInbox(item.id)
-        if let url = SharedLink.sendable(item.url) {
-          var payload: [String: Any] = ["kind": "add", "url": url.absoluteString, "title": item.title, "key": item.id.uuidString, "source": "share"]
-          if let space = item.spaceId { payload["space"] = space }
-          deliver(payload)
-        }
-      case .send:
-        hasSends = true
-      }
+    for url in store.takeOpenInbox() {
+      deliver(["kind": "open", "url": url.absoluteString, "source": "share"])
     }
-    if hasSends { Task { await PhoneSyncHost.shared.drainOutbox() } }
+    for item in store.pendingShareAdds() {
+      guard let url = item.url else { continue }
+      if queued.contains(where: { $0["key"] as? String == item.id.uuidString }) { continue }
+      var payload: [String: Any] = ["kind": "add", "url": url, "title": item.title, "key": item.id.uuidString, "source": "share"]
+      if let space = item.spaceId { payload["space"] = space }
+      deliver(payload)
+    }
   }
 
   private func deliver(_ payload: [String: Any]) {
-    if payload["kind"] as? String == "open", let url = payload["url"] as? String, !recentOpens.admit(url, now: .now) { return }
+    if payload["kind"] as? String == "open", let url = payload["url"] as? String,
+      !recentOpens.admit(url, source: payload["source"] as? String, now: .now) { return }
     if PhoneTestBuild.flag("ArdiaLogSystemLinks"),
        let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]) {
       NSLog("ARDIA_SYSTEM_LINK %@", String(decoding: data, as: UTF8.self))
@@ -147,7 +145,12 @@ public final class SystemModule: Module {
 
     OnCreate {
       PhoneExits.shared.follow(sharing: UsageConsent.state().sharing)
-      DispatchQueue.main.async { MainActor.assumeIsolated { KeyboardWarmUp.watchTouches() } }
+      DispatchQueue.main.async {
+        MainActor.assumeIsolated {
+          KeyboardWarmUp.watchTouches()
+          PhoneDisplayCorner.warm(in: nil)
+        }
+      }
     }
 
     Events("onSystemLink")
@@ -162,12 +165,37 @@ public final class SystemModule: Module {
       onMain { PhoneSystemLinks.shared.sink = nil }
     }
 
+    Function("databaseDirectory") { () throws -> String in
+      guard let folder = BrowserDatabaseLocation.settledFolder else { throw BrowserDatabaseUnsettled() }
+      return folder.path(percentEncoded: false)
+    }
+
+    Function("browserDatabaseExists") { () throws -> Bool in
+      guard BrowserDatabaseLocation.settledFolder != nil else { throw BrowserDatabaseUnsettled() }
+      return try BrowserDatabaseLocation.app.databaseExists()
+    }
+
+    Function("browserDatabaseRecoveryPending") { BrowserDatabaseLocation.app.recoveryPending }
+
+    Function("acknowledgeBrowserDatabaseRecovery") { BrowserDatabaseLocation.app.acknowledgeRecovery() }
+
+    Function("browserDatabaseMoved") { BrowserDatabaseLocation.movedAtLaunch }
+
+    Function("setAsideDatabase") { (name: String, stamp: String) throws -> Bool in
+      guard BrowserDatabaseLocation.settledFolder != nil else { return false }
+      return try BrowserDatabaseLocation.app.setAside(name, stamp: stamp)
+    }
+
     Function("labLog") { (line: String) in
       if PhoneTestBuild.isOn { NSLog("%@", line) }
     }
 
     Function("setWidgetColorChoice") { (choice: String?) in
       DispatchQueue.main.async { MainActor.assumeIsolated { PhoneSyncHost.shared.widgetColorChoice = choice } }
+    }
+
+    Function("displayCornerRadius") { () -> Double? in
+      DisplayCorner.current().map(Double.init)
     }
 
     Function("usageConsent") { () -> [String: Any] in
@@ -204,6 +232,11 @@ public final class SystemModule: Module {
       DispatchQueue.main.async { MainActor.assumeIsolated { LaunchBackdrop.interfaceDrawn() } }
     }
 
+    Function("acknowledgeShareAdd") { (id: String) in
+      guard let id = UUID(uuidString: id) else { return }
+      SystemStore.shared?.acknowledgeShareAdd(id)
+    }
+
     AsyncFunction("initialLink") { () -> [String: Any]? in
       MainActor.assumeIsolated { PhoneSystemLinks.shared.takeInitial() }
     }.runOnQueue(.main)
@@ -221,6 +254,8 @@ public final class SystemModule: Module {
     }.runOnQueue(.main)
   }
 }
+
+struct BrowserDatabaseUnsettled: Error {}
 
 public final class DefaultBrowserModule: Module {
   public func definition() -> ModuleDefinition {
@@ -256,5 +291,16 @@ enum ProcessStart {
     let start = record.kp_proc.p_un.__p_starttime
     let milliseconds = Double(start.tv_sec) * 1000 + Double(start.tv_usec) / 1000
     return milliseconds > 0 ? milliseconds.rounded() : nil
+  }
+}
+
+@MainActor
+public enum PhoneDisplayCorner {
+  public static func warm(in window: UIWindow?) {
+    let measured = DisplayCorner.warm(in: window)
+    if PhoneTestBuild.isOn {
+      let current = DisplayCorner.current()
+      NSLog("ARDIA_DISPLAY_CORNER measured=%.2f current=%.2f model=%@", measured ?? -1, current ?? -1, DisplayCorner.hardwareModel() ?? "nil")
+    }
   }
 }

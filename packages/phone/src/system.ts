@@ -1,7 +1,7 @@
 import { requireOptionalNativeModule } from "expo-modules-core";
 import type { Subscription } from "./pageTypes";
 
-export type SystemLinkSource = "web" | "system" | "shortcut" | "share" | "handoff" | "intent" | "held" | "notification";
+export type SystemLinkSource = "web" | "system" | "extension" | "spotlight" | "shortcut" | "share" | "handoff" | "intent" | "held" | "notification";
 
 export type SystemLink = (
   | { kind: "open"; url: string }
@@ -13,7 +13,7 @@ export type SystemLink = (
   | { kind: "macTabs" }
   | { kind: "inbox" }
   | { kind: "downloadFile"; id: string }
-) & { source: SystemLinkSource };
+) & { source: SystemLinkSource; replayed?: boolean };
 
 type NativeLink = Omit<SystemLink, "query"> & { query?: string };
 
@@ -27,6 +27,7 @@ type SystemNative = {
   addListener(eventName: "onSystemLink", listener: (link: NativeLink) => void): Subscription;
   addListener(eventName: "onHardwareKeyboardChange", listener: () => void): Subscription;
   initialLink(): Promise<NativeLink | null>;
+  acknowledgeShareAdd?(id: string): void;
   setHidesFromRecents?(hidden: boolean): Promise<boolean>;
   processStartedAt?(): number;
   launchBackdropShownAt?(): number | null;
@@ -48,6 +49,12 @@ type SystemNative = {
   setSystemBarIcons?(lightStatus: boolean, lightNavigation: boolean): Promise<void>;
   usageConsent?(): { sharing: boolean; generation: number } | null;
   setUsageConsent?(sharing: boolean): void;
+  databaseDirectory?(): string | null;
+  browserDatabaseExists?(): boolean | null;
+  browserDatabaseMoved?(): boolean;
+  browserDatabaseRecoveryPending?(): boolean;
+  acknowledgeBrowserDatabaseRecovery?(): void;
+  setAsideDatabase?(name: string, stamp: string): boolean;
 };
 
 const native = requireOptionalNativeModule<SystemNative>("ArdiaPhoneSystem");
@@ -55,6 +62,7 @@ const native = requireOptionalNativeModule<SystemNative>("ArdiaPhoneSystem");
 const normalize = (link: NativeLink): SystemLink => (link.kind === "search" ? { ...link, query: link.query ?? null } : link) as SystemLink;
 
 export const system = {
+  acknowledgeShareAdd: (id: string) => native?.acknowledgeShareAdd?.(id),
   initialLink: async (): Promise<SystemLink | null> => {
     const link = native ? await native.initialLink() : null;
     return link ? normalize(link) : null;
@@ -96,6 +104,16 @@ export const system = {
   setSystemBarIcons: (lightStatus: boolean, lightNavigation: boolean): void => void native?.setSystemBarIcons?.(lightStatus, lightNavigation)?.catch(() => undefined),
   usageConsent: (): { sharing: boolean; generation: number } | null => native?.usageConsent?.() ?? null,
   setUsageConsent: (sharing: boolean): void => native?.setUsageConsent?.(sharing),
+  browserDatabaseExists: (): boolean => {
+    const exists = native?.browserDatabaseExists?.();
+    if (typeof exists !== "boolean") throw new Error("Browser database file could not be checked");
+    return exists;
+  },
+  browserDatabaseMoved: (): boolean => native?.browserDatabaseMoved?.() ?? false,
+  databaseDirectory: (): string | null => native?.databaseDirectory?.() ?? null,
+  browserDatabaseRecoveryPending: (): boolean => native?.browserDatabaseRecoveryPending?.() ?? false,
+  acknowledgeBrowserDatabaseRecovery: (): void => native?.acknowledgeBrowserDatabaseRecovery?.(),
+  setAsideDatabase: (name: string, stamp: string): boolean => native?.setAsideDatabase?.(name, stamp) ?? false,
   setHidesFromRecents: async (hidden: boolean): Promise<boolean> => (native?.setHidesFromRecents ? native.setHidesFromRecents(hidden) : false),
   addLinkListener: (listener: (link: SystemLink) => void): Subscription =>
     native ? native.addListener("onSystemLink", (link) => listener(normalize(link))) : { remove() {} },

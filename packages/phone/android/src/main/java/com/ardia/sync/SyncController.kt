@@ -89,8 +89,6 @@ class SyncController(
         private set
 
     @Volatile
-    private var ready: SyncDevice? = null
-    @Volatile
     private var made: SyncDevice? = null
     private val announced = HashSet<String>()
     private var backgroundWanted: Boolean? = null
@@ -133,7 +131,6 @@ class SyncController(
         get() = made ?: makeDevice().also { created ->
             created.source = source
             made = created
-            ready = created
         }
 
     fun start() = submit {
@@ -174,7 +171,7 @@ class SyncController(
     }
 
     fun localDidChange() {
-        val current = ready ?: return
+        val current = made ?: return
         if (current.isDemo || !current.isEnabled) return
         current.localDidChange()
         if (!backgrounded) return scheduleDebounce()
@@ -191,9 +188,8 @@ class SyncController(
 
     suspend fun syncNow() = onSyncThread { cycle() }
 
-    suspend fun connect(phrase: String, pick: SyncFolderPick): ConnectResult {
-        return onSyncThread { current -> connected(current, phrase, pick) }
-    }
+    suspend fun connect(phrase: String, pick: SyncFolderPick): ConnectResult =
+        onSyncThread { current -> connected(current, phrase, pick) }
 
     private fun connected(current: SyncDevice, phrase: String, pick: SyncFolderPick): ConnectResult {
         val result = current.connect(phrase, pick)
@@ -207,9 +203,8 @@ class SyncController(
         return result
     }
 
-    suspend fun changeFolder(pick: SyncFolderPick): ConnectResult {
-        return onSyncThread { current -> folderChanged(current, pick) }
-    }
+    suspend fun changeFolder(pick: SyncFolderPick): ConnectResult =
+        onSyncThread { current -> folderChanged(current, pick) }
 
     private fun folderChanged(current: SyncDevice, pick: SyncFolderPick): ConnectResult {
         val result = current.changeFolder(pick)
@@ -264,13 +259,17 @@ class SyncController(
         current.sendState(key)
     }
 
+    internal fun shareObservation(): Pair<SyncState, SyncSnapshot> = synchronized(lock) {
+        state.value to snapshot.value
+    }
+
     suspend fun pinToMac(url: String, title: String, profileSyncId: String? = null, fromPrivateTab: Boolean = false): Boolean = onSyncThread { current ->
         val pinned = current.addBookmark(url, title, profileSyncId, fromPrivateTab)
         if (pinned) requestCycle()
         pinned
     }
 
-    suspend fun backgroundCycle(): Boolean = onSyncThread(onCancel = ::cancelCoordination) { current ->
+    suspend fun backgroundCycle(): Boolean = onSyncThread(onCancel = SyncDevice::cancelCoordination) { current ->
         val updated = running { current.backgroundCycle() }
         announce(current.takeReceived())
         publish()
@@ -322,10 +321,6 @@ class SyncController(
 
     fun clearIncoming() {
         mutableIncoming.value = emptyList()
-    }
-
-    fun cancelCoordination() {
-        ready?.cancelCoordination()
     }
 
     fun close() {
@@ -381,17 +376,17 @@ class SyncController(
         val slow = timers.after(SLOW_CYCLE_MS) { showUpdating(token) }
         try {
             running { current.syncNow() }
+            announce(current.takeReceived())
         } finally {
             slow.cancel()
             synchronized(lock) {
                 cycling = false
                 updatingShown = false
             }
+            if (current.isEnabled) rescheduleLoop() else stopLoop()
+            publish()
+            updateBackground()
         }
-        announce(current.takeReceived())
-        publish()
-        if (current.isEnabled) rescheduleLoop() else stopLoop()
-        updateBackground()
     }
 
     private inline fun <T> running(work: () -> T): T {
@@ -440,9 +435,9 @@ class SyncController(
                 deviceName = current.deviceName,
                 selectedProfileId = selected,
             )
+            mutableSnapshot.value = fresh
             emit()
         }
-        mutableSnapshot.value = fresh
         mutableSelectedProfile.value = if (fresh.profiles.isEmpty()) null else fresh.profile(selected)
         mutableReceivers.value = fresh.devicesThatReceiveTabs(selected)
         runCatching(loginsMoved)
@@ -529,15 +524,28 @@ class SyncController(
         }
     }
 
-    private suspend fun <T> onSyncThread(onCancel: (() -> Unit)? = null, block: (SyncDevice) -> T): T =
+    private suspend fun <T> onSyncThread(onCancel: ((SyncDevice) -> Unit)? = null, block: (SyncDevice) -> T): T =
         suspendCancellableCoroutine { continuation ->
-            if (onCancel != null) continuation.invokeOnCancellation { onCancel() }
+            val ownership = Any()
+            var runningDevice: SyncDevice? = null
+            if (onCancel != null) continuation.invokeOnCancellation {
+                synchronized(ownership) { runningDevice?.let(onCancel) }
+            }
             val task = Runnable {
-                if (closed) {
-                    continuation.resumeWith(Result.failure(IllegalStateException("sync is closed")))
-                    return@Runnable
+                val outcome = runCatching {
+                    check(!closed) { "sync is closed" }
+                    val current = device
+                    if (onCancel != null) synchronized(ownership) {
+                        if (!continuation.isActive) return@Runnable
+                        runningDevice = current
+                    }
+                    try {
+                        block(current)
+                    } finally {
+                        if (onCancel != null) synchronized(ownership) { runningDevice = null }
+                    }
                 }
-                continuation.resumeWith(runCatching { block(device) })
+                continuation.resumeWith(outcome)
             }
             try {
                 executor.execute(task)

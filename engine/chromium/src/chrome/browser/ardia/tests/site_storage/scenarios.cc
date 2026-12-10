@@ -5,8 +5,21 @@
 #include <vector>
 
 #include "chrome/browser/ardia/ac_engine.h"
+#include "chrome/browser/ardia/ac_container_partitions.h"
 #include "chrome/browser/ardia/ac_storage_clears.h"
 #include "site_storage_tasks.h"
+
+namespace {
+std::vector<std::string> swept_container_sites;
+}
+
+namespace ardia {
+void ClearContainerPartitions(Profile*, uint64_t, base::Time,
+                              const std::string& domain, base::OnceClosure done) {
+  swept_container_sites.push_back(domain);
+  std::move(done).Run();
+}
+}
 
 void ac_local_storage_write(ardia::Call& call);
 void ac_browsing_data_clear(ardia::Call& call);
@@ -305,8 +318,29 @@ void RegistrableDomainsCanonicalizeHosts() {
 
 }
 
+void ASiteClearSweepsContainersOnlyWhenAsked() {
+  const std::string scenario = "a site clear and container partitions";
+  swept_container_sites.clear();
+  Profile profile;
+  ardia::Outcome plain;
+  ClearSiteData(profile, "https://www.example.com/page", &plain);
+  test::RunAll();
+  Expect(plain.ok, scenario, "a plain site clear answers");
+  Expect(swept_container_sites.empty(), scenario, "a tab's site clear leaves containers alone");
+  ardia::Outcome everywhere;
+  ardia::Call call(&profile,
+                   base::DictValue().Set("origin", std::string("https://www.example.com/page")).Set("containers", true),
+                   &everywhere);
+  ac_site_data_clear(call);
+  test::RunAll();
+  Expect(everywhere.ok, scenario, "a profile-wide site clear answers");
+  Expect(swept_container_sites == std::vector<std::string>{"example.com"}, scenario,
+         "a profile-wide site clear sweeps the site's registrable domain in every container");
+}
+
 int main() {
   AWriteWithNoClearLandsWhole();
+  ASiteClearSweepsContainersOnlyWhenAsked();
   ClearBrowsingDataStopsARunningWrite();
   APutAlreadySentWhenTheClearRunsIsTheLast();
   APutAlreadySentWhenClearSiteDataRunsIsRemovedByTheClear();

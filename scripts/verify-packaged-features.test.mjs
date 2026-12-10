@@ -1,14 +1,26 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { EventEmitter } from "node:events";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import test from "node:test";
 import vm from "node:vm";
 
 import {
+  APPROVALS_NAME,
+  CHECK_CLIENT_METHODS,
+  CONTROL_PROTOCOL,
+  buildCheckClient,
+  clientControl,
+  controlApprovalKey,
+  inspectExecutable,
+  seedControlApproval,
+  waitForSocket,
   CHECKS,
   KNOWN_GAPS,
   NOT_SET_UP,
@@ -36,6 +48,7 @@ import {
   linuxFamily,
   markdown,
   parseArgs,
+  permanentControlError,
   pollUntil,
   runFeatureChecks,
   seedSession,
@@ -49,6 +62,7 @@ import {
   windowsPipes,
   wrongPlatformCopy,
 } from "./verify-packaged-features.mjs";
+import { devtools as cdpSession, uboReady } from "./lib/instance.mjs";
 
 const MAC_SYNC_COPY = [
   "iCloud Drive is off on this Mac",
@@ -227,6 +241,7 @@ test("known gaps turn a failure showing the known symptom into XFAIL, never an u
   assert.deepEqual(knownGaps("macos", { extra: ["extensions.page"] }), { "extensions.page": "--known" });
   assert.deepEqual(knownGaps("windows"), {}, "Windows enforces every check: #7450 is fixed and chrome://extensions renders");
   assert.equal(knownGaps("linux")["copy.platform"], undefined, "#7450 is fixed, so Sync copy is enforced on Linux");
+  assert.equal(knownGaps("linux")["adblock.settings"], undefined, "#7842 is fixed, so Content Blocking settings are enforced on Linux");
 });
 
 test("a known gap that names its symptom excuses only that symptom", () => {
@@ -241,7 +256,7 @@ test("a known gap that names its symptom excuses only that symptom", () => {
   assert.equal(judgeBlockerSettings({ ...READY_BLOCKER, ready: false, error: "unavailable" }).symptom, "blocker-unavailable");
   assert.equal(judgeBlockerSettings({ ...READY_BLOCKER, enabled: false }).symptom, "blocker-off");
   assert.deepEqual(gapOf("#7450"), { issue: "#7450", symptom: null });
-  assert.deepEqual(gapOf(KNOWN_GAPS.linux["adblock.blocks"]), { issue: "#7376", symptom: "ubo-missing" });
+  assert.deepEqual(gapOf(gaps["adblock.settings"]), { issue: "#7376", symptom: "blocker-unavailable" });
 });
 
 test("markdown lists every check and says what is enforced", () => {
@@ -409,6 +424,61 @@ test("pollUntil returns the settled value or the last one at the deadline", asyn
   assert.match(timedOut.error.message, /not yet/);
 });
 
+const fakeClock = ({ step }) => {
+  let at = 0;
+  const waits = [];
+  return {
+    waits,
+    now: () => at,
+    wait: async (ms) => {
+      waits.push(ms);
+      at += step(ms);
+    },
+  };
+};
+
+const coded = (message, code) => Object.assign(new Error(message), { code });
+
+test("pollUntil stops at the first permanent error instead of retrying it until the deadline", async () => {
+  const clock = fakeClock({ step: (ms) => ms });
+  let reads = 0;
+  const result = await pollUntil(async () => {
+    reads += 1;
+    throw coded("features.status: unknown_method - features.status", "unknown_method");
+  }, { timeoutMs: 1000, everyMs: 500, fatal: permanentControlError, now: clock.now, wait: clock.wait });
+  assert.equal(reads, 1, "a permanent error is read once");
+  assert.deepEqual(clock.waits, [], "nothing waits on an answer that can't change");
+  assert.equal(result.settled, false);
+  assert.match(result.error.message, /unknown_method/);
+});
+
+test("a timeout squeezed into the deadline's tail never hides the error the poll actually got", async () => {
+  const clock = fakeClock({ step: (ms) => ms - 0.5 });
+  let reads = 0;
+  const result = await pollUntil(async () => {
+    reads += 1;
+    if (reads === 1) throw coded("features.status: failed - not ready", "failed");
+    throw coded("features.status got no answer within 0.001 s", "timeout");
+  }, { timeoutMs: 1000, everyMs: 500, now: clock.now, wait: clock.wait });
+  assert.match(result.error.message, /failed - not ready/);
+  assert.equal(result.settled, false);
+  assert.equal(reads, 3, "an early-firing timer leaves room for a tail read");
+});
+
+test("pollUntil still reports a timeout when that is the only thing it got", async () => {
+  const clock = fakeClock({ step: (ms) => ms });
+  const result = await pollUntil(async () => {
+    throw coded("status got no answer within 0.25 s", "timeout");
+  }, { timeoutMs: 1000, everyMs: 500, now: clock.now, wait: clock.wait });
+  assert.match(result.error.message, /no answer within 0.25 s/);
+});
+
+test("permanentControlError tells protocol refusals from errors worth retrying", () => {
+  for (const code of ["unknown_method", "bad_request", "refused", "closed"]) assert.equal(permanentControlError(coded(code, code)), true, code);
+  for (const code of ["timeout", "failed", "no_window", "ECONNRESET", undefined]) assert.equal(permanentControlError(coded("x", code)), false, String(code));
+  assert.equal(permanentControlError(undefined), false);
+});
+
 test("the fixture serves a page and counts first-party requests", async () => {
   const fixture = await startFixture();
   try {
@@ -465,7 +535,35 @@ test("connectControl answers results and turns error replies into errors", async
   const control = await connectControl(ardia.path);
   try {
     assert.deepEqual(await control.call("hello", { protocol: 4 }), { app: "Ardia", protocol: 4 });
-    await assert.rejects(control.call("nope"), /nope: unknown_method/);
+    await assert.rejects(control.call("nope"), { message: /nope: unknown_method/, code: "unknown_method" });
+  } finally {
+    control.close();
+    await ardia.close();
+  }
+});
+
+test("a control call nobody answers fails with the timeout code, so a poll can tell it from a refusal", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "features-control-"));
+  const path = socketPath(dir);
+  const server = net.createServer((socket) => socket.on("error", () => {}).resume());
+  await new Promise((done) => server.listen(path, done));
+  const control = await connectControl(path);
+  try {
+    await assert.rejects(control.call("status", {}, 20), { message: /status got no answer within 0.02 s/, code: "timeout" });
+  } finally {
+    control.close();
+    await new Promise((done) => server.close(done));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a control call after the connection closed fails at once with the closed code instead of waiting out its budget", async () => {
+  const ardia = await fakeArdia({ hello: { app: "Ardia" } });
+  const control = await connectControl(ardia.path);
+  try {
+    assert.deepEqual(await control.call("hello"), { app: "Ardia" });
+    control.close();
+    await assert.rejects(control.call("features.status", {}, 60_000), { message: /features.status: closed/, code: "closed" });
   } finally {
     control.close();
     await ardia.close();
@@ -579,14 +677,14 @@ function readFrames(buffer) {
   return { messages, rest: buffer.subarray(at) };
 }
 
-async function silentDevtools() {
+async function silentDevtools({ targets = [{ id: "t1", type: "page", url: "about:blank" }], answers = {} } = {}) {
   const seen = [];
   const sockets = new Set();
   const server = http.createServer((req, res) => {
     const { port } = server.address();
     const body = req.url === "/json/version"
       ? { Browser: "Mock/1", webSocketDebuggerUrl: `ws://127.0.0.1:${port}/browser` }
-      : [{ id: "t1", type: "page", url: "about:blank", webSocketDebuggerUrl: `ws://127.0.0.1:${port}/page` }];
+      : targets.map((target) => ({ ...target, webSocketDebuggerUrl: `ws://127.0.0.1:${port}/${target.id}` }));
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify(body));
   });
@@ -602,7 +700,7 @@ async function silentDevtools() {
       for (const text of messages) {
         const { id, method } = JSON.parse(text);
         seen.push(method);
-        const results = { "Target.createTarget": { targetId: "t1" }, "Target.closeTarget": { success: true }, "Page.enable": {}, "Page.navigate": { frameId: "f1" } };
+        const results = { "Target.createTarget": { targetId: "t1" }, "Target.closeTarget": { success: true }, "Page.enable": {}, "Page.navigate": { frameId: "f1" }, ...answers };
         if (method in results) socket.write(frame(JSON.stringify({ id, result: results[method] })));
       }
     });
@@ -774,6 +872,27 @@ test("a malformed /json/list fails extensions.listed even when the control socke
   }
 });
 
+const liveTimers = () => process.getActiveResourcesInfo().filter((kind) => kind === "Timeout").length;
+
+test("uboReady and DevTools sends leave no timer holding Node open until their deadline once they answer", async () => {
+  const devtools = await silentDevtools({
+    targets: [{ id: "ubo", ...UBO_TARGET }],
+    answers: { "Runtime.evaluate": { result: { type: "string", value: "2730 ms" } } },
+  });
+  const before = liveTimers();
+  try {
+    assert.equal(await uboReady(devtools.port, { seconds: 20 }), "2730 ms");
+    const [target] = await (await fetch(`http://127.0.0.1:${devtools.port}/json/list`)).json();
+    const session = await cdpSession(target, { connectTimeout: 20_000 });
+    await session.send("Page.enable", {}, { timeout: 20_000 });
+    session.close();
+  } finally {
+    await devtools.close();
+  }
+  assert.ok(devtools.seen.includes("Runtime.evaluate"), `uboReady asked uBlock Origin (${devtools.seen.join(", ")})`);
+  assert.equal(liveTimers(), before, `uboReady and send left ${liveTimers() - before} timers running, so a smoke that awaits them lingers until their 20 s deadline`);
+});
+
 test("a connected DevTools page that stops answering Runtime.evaluate can't hold a probe past the shared deadline", async () => {
   const devtools = await silentDevtools();
   const out = mkdtempSync(join(tmpdir(), "features-out-"));
@@ -803,18 +922,185 @@ test("the extensions page probe ends at the shared deadline with no extra floor"
   }
 });
 
+test("extensions.listed asks once when Ardia answers unknown_method, not until the deadline", async () => {
+  const ardia = await fakeArdia({});
+  const control = await connectControl(ardia.path);
+  const out = mkdtempSync(join(tmpdir(), "features-out-"));
+  try {
+    const report = await runFeatureChecks({ control, cdpPort: 1, platform: "macos", out, only: ["extensions.listed"], timeoutSeconds: 30 });
+    assert.deepEqual(report.results.map((result) => [result.id, result.status]), [["extensions.listed", "FAIL"]]);
+    assert.match(report.results[0].detail, /extensions.list didn't answer: .*unknown_method/);
+    assert.deepEqual(ardia.calls, ["extensions.list"]);
+  } finally {
+    control.close();
+    await ardia.close();
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
 test("runFeatureChecks reports a status it never got as a failure, not a pass", async () => {
   const ardia = await fakeArdia({});
   const control = await connectControl(ardia.path);
   const out = mkdtempSync(join(tmpdir(), "features-out-"));
   try {
-    const report = await runFeatureChecks({ control, cdpPort: 1, platform: "macos", out, only: ["adblock.settings", "updates.configured"], timeoutSeconds: 1 });
+    const report = await runFeatureChecks({ control, cdpPort: 1, platform: "macos", out, only: ["adblock.settings", "updates.configured"], timeoutSeconds: 30 });
     assert.deepEqual(report.results.map((result) => result.status), ["FAIL", "FAIL"]);
     assert.match(report.results[0].detail, /features.status didn't answer: .*unknown_method/);
+    assert.deepEqual(ardia.calls, ["features.status"], "unknown_method is asked once, not retried until the deadline");
     assert.equal(report.ok, false);
   } finally {
     control.close();
     await ardia.close();
     rmSync(out, { recursive: true, force: true });
   }
+});
+
+test("controlApprovalKey names a program the way the Mac control socket keys its approvals", () => {
+  const peer = { identifier: "node", team: "HX7739G8FX", cdhash: "8A6A5F", path: "/opt/node/bin/node", teamAnchored: true, appleAnchored: false };
+  assert.equal(controlApprovalKey(peer), "team:HX7739G8FX:node");
+  assert.equal(controlApprovalKey({ ...peer, team: null, teamAnchored: false, appleAnchored: true }), "apple:node");
+  assert.equal(controlApprovalKey({ ...peer, teamAnchored: false }), "code:8a6a5f:/opt/node/bin/node");
+  assert.equal(controlApprovalKey({ ...peer, team: null, teamAnchored: false, cdhash: null }), null);
+});
+
+test("inspectExecutable reads codesign's identity and checks the anchors the app checks", () => {
+  const calls = [];
+  const run = (command, args) => {
+    calls.push(args.join(" "));
+    if (args[0] === "-dvvv") return { status: 0, stdout: "", stderr: "Executable=/x/node\nIdentifier=node-1a2b\nCDHash=ABCDEF\nTeamIdentifier=not set\n" };
+    return { status: 1 };
+  };
+  const peer = inspectExecutable("/x/node", run);
+  assert.deepEqual(peer, { identifier: "node-1a2b", team: null, cdhash: "ABCDEF", path: "/x/node", teamAnchored: false, appleAnchored: false });
+  assert.equal(controlApprovalKey(peer), "code:abcdef:/x/node");
+  assert.deepEqual(calls, ["-dvvv /x/node", "--verify -R=anchor apple /x/node"]);
+});
+
+test("seedControlApproval writes a private approvals file the app accepts", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ac-approve-"));
+  try {
+    const inspect = () => ({ identifier: "ardia-feature-check", team: null, cdhash: "C0FFEE", path: "/x/ardia-feature-check", teamAnchored: false, appleAnchored: false });
+    const approval = seedControlApproval(dir, "/x/ardia-feature-check", { inspect, now: () => 1_700_000_000_000 });
+    const file = join(dir, APPROVALS_NAME);
+    assert.equal(statSync(file).mode & 0o777, 0o600);
+    assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), [approval]);
+    assert.deepEqual(approval, { key: "code:c0ffee:/x/ardia-feature-check", name: "ardia-feature-check", signedBy: "not signed by a developer", path: "/x/ardia-feature-check", added: 1_700_000_000 });
+    assert.throws(() => seedControlApproval(dir, "/x/ardia-feature-check", { inspect: () => ({ path: "/x/ardia-feature-check" }) }), /can't name/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("--check-client is refused unless attached on macOS", () => {
+  assert.throws(() => parseArgs(["--out", "/tmp/o", "--app", "/x/Ardia.app", "--platform", "macos", "--check-client"]), /--check-client needs/);
+  assert.throws(() => parseArgs(["--out", "/tmp/o", "--attach-socket", "/tmp/s", "--cdp-port", "9222", "--platform", "linux", "--check-client"]), /--check-client needs/);
+  assert.equal(parseArgs(["--out", "/tmp/o", "--attach-socket", "/tmp/s", "--cdp-port", "9222", "--platform", "macos", "--check-client"]).checkClient, true);
+  assert.throws(() => parseArgs(["--out", "/tmp/o", "--attach-socket", "/tmp/s", "--cdp-port", "9222", "--platform", "macos", "--approve-self"]), /unknown argument --approve-self/);
+});
+
+test("buildCheckClient bakes the one socket into an ad hoc signed client and refuses a socket it can't spell", () => {
+  const calls = [];
+  const run = (command, args) => {
+    calls.push([command, ...args]);
+    return { status: 0 };
+  };
+  assert.equal(buildCheckClient("/tmp/ac-release.x/ArdiaControl.sock", "/c", run), "/c/ardia-feature-check");
+  assert.deepEqual(calls[0].slice(0, 6), ["cc", "-O2", "-Wall", "-Werror", '-DCONTROL_SOCKET="/tmp/ac-release.x/ArdiaControl.sock"', `-DCONTROL_PROTOCOL=${CONTROL_PROTOCOL}`]);
+  assert.deepEqual(calls[1], ["codesign", "--force", "--sign", "-", "/c/ardia-feature-check"]);
+  assert.throws(() => buildCheckClient("/tmp/a\nb.sock", "/c", run), /can't be built/);
+  assert.throws(() => buildCheckClient("/s", "/c", () => ({ status: 1, stderr: "no cc" })), /cc couldn't make the check client: no cc/);
+});
+
+function fakeClient(lines, { exit = 0 } = {}) {
+  const started = [];
+  const start = (method) => {
+    const child = new EventEmitter();
+    child.stdout = new PassThrough();
+    child.killed = false;
+    child.kill = () => { child.killed = true; };
+    started.push({ method, child });
+    setImmediate(() => {
+      for (const line of lines(method)) child.stdout.write(`${line}\n`);
+      child.stdout.end();
+      child.stdout.once("end", () => setImmediate(() => child.emit("close", exit)));
+    });
+    return child;
+  };
+  return { start, started };
+}
+
+test("clientControl answers the allowed reads, refuses anything else unasked, and maps a refusal to closed", async () => {
+  const replies = (method) => [
+    JSON.stringify({ id: 1, result: { protocol: CONTROL_PROTOCOL } }),
+    ...(method === "hello" ? [] : [JSON.stringify({ id: 2, result: { method } })]),
+  ];
+  const { start, started } = fakeClient(replies);
+  const control = clientControl("/c/ardia-feature-check", { start });
+  assert.deepEqual(await control.call("hello", { protocol: CONTROL_PROTOCOL }), { protocol: CONTROL_PROTOCOL });
+  assert.deepEqual(await control.call("features.status", {}), { method: "features.status" });
+  assert.deepEqual(started.map((s) => s.method), ["hello", "features.status"]);
+  assert.ok(started.every((s) => s.child.killed));
+  for (const [method, params] of [["quit", {}], ["tabs.open", { url: "https://example.com" }], ["status", { all: true }], ["hello", { protocol: 1 }]]) {
+    await assert.rejects(control.call(method, params), (error) => error.code === "bad_request");
+  }
+  assert.equal(started.length, 2, "a refused request never starts the client");
+  assert.deepEqual(CHECK_CLIENT_METHODS, ["hello", "status", "features.status", "extensions.list"]);
+  const refused = clientControl("/c/ardia-feature-check", { start: fakeClient(() => []).start });
+  await assert.rejects(refused.call("hello", { protocol: CONTROL_PROTOCOL }), (error) => error.code === "closed" && /hello: closed - the control connection closed/.test(error.message));
+  const failing = clientControl("/c/ardia-feature-check", { start: fakeClient(() => [JSON.stringify({ id: 1, error: { code: "protocol", message: "too old" } })]).start });
+  await assert.rejects(failing.call("status", {}), (error) => error.code === "protocol");
+  const hung = Object.assign(new EventEmitter(), { stdout: new PassThrough(), killed: false, kill() { this.killed = true; } });
+  const quiet = clientControl("/c/ardia-feature-check", { start: () => hung });
+  await assert.rejects(quiet.call("status", {}, 20), (error) => error.code === "timeout" && /status got no answer within 0.02 s/.test(error.message));
+  assert.ok(hung.killed, "a client that never answers is killed at the deadline");
+  control.close();
+  await assert.rejects(control.call("status", {}), (error) => error.code === "closed");
+});
+
+test("the built check client sends only hello and the one read it was asked, to the socket it was built for", { skip: process.platform !== "darwin" }, async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "ac-client-")));
+  const socket = join(dir, "s.sock");
+  const received = [];
+  const server = net.createServer((connection) => {
+    let buffer = "";
+    connection.setEncoding("utf8");
+    connection.on("data", (chunk) => {
+      buffer += chunk;
+      let at;
+      while ((at = buffer.indexOf("\n")) >= 0) {
+        const request = JSON.parse(buffer.slice(0, at));
+        buffer = buffer.slice(at + 1);
+        received.push(request);
+        connection.write(`${JSON.stringify({ event: "noise" })}\n${JSON.stringify({ id: request.id, result: { echoed: request.method } })}\n`);
+      }
+    });
+  });
+  await new Promise((done) => server.listen(socket, done));
+  try {
+    const client = buildCheckClient(socket, dir);
+    const control = clientControl(client);
+    assert.deepEqual(await control.call("extensions.list", {}), { echoed: "extensions.list" });
+    assert.deepEqual(received, [
+      { id: 1, method: "hello", params: { protocol: CONTROL_PROTOCOL } },
+      { id: 2, method: "extensions.list", params: {} },
+    ]);
+    const unknown = spawnSync(client, ["tabs.open"]);
+    assert.equal(unknown.status, 64);
+    assert.equal(spawnSync(client, ["status", "extra"]).status, 64);
+    assert.equal(received.length, 2, "an unknown method never reaches the socket");
+    assert.match(spawnSync("codesign", ["-dvvv", client], { encoding: "utf8" }).stderr, /CDHash=/);
+    control.close();
+  } finally {
+    await new Promise((done) => server.close(done));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("waitForSocket waits for a socket that appears late and gives up on one that never does", async () => {
+  let clock = 0;
+  const now = () => clock;
+  const wait = async (ms) => { clock += ms; };
+  await waitForSocket("/s", { timeoutMs: 5000, exists: () => clock >= 3000, wait, now });
+  clock = 0;
+  await assert.rejects(waitForSocket("/s", { timeoutMs: 1000, exists: () => false, wait, now }), /no control socket at \/s within 1 s/);
 });

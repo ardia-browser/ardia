@@ -69,7 +69,7 @@ public struct SystemMac: Codable, Equatable, Hashable, Identifiable, Sendable {
 
 enum SystemText {
   static func label(_ text: String, limit: Int) -> String {
-    let visible = text.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) && !CharacterSet.illegalCharacters.contains($0) }
+    let visible = text.unicodeScalars.prefix(limit * 4).filter { !CharacterSet.controlCharacters.contains($0) && !CharacterSet.illegalCharacters.contains($0) }
     let joined = String(String.UnicodeScalarView(visible)).trimmingCharacters(in: .whitespacesAndNewlines)
     return String(joined.prefix(limit))
   }

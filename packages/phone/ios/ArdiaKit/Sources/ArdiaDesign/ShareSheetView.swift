@@ -68,6 +68,13 @@
           } header: {
             Text("Choose a Link")
           }
+        case .search:
+          if model.couldNotSave { Section { ShareNoteRow(note: .couldNotSave) } }
+          Section {
+            Button(action: model.openInArdia) {
+              ShareTargetRow(title: Text("Search in Ardia"), done: false) { Image(systemName: "magnifyingglass") }
+            }
+          }
         case .refused:
           Section { ShareNoteRow(note: .refused) }
         case .nothing:
@@ -78,7 +85,6 @@
       .listSectionSpacing(Spacing.page)
       .contentMargins(.top, Spacing.tight, for: .scrollContent)
       .allowsHitTesting(!model.isFinished)
-      .animation(Motion.snappy, value: model.done)
     }
 
     @ViewBuilder
@@ -211,7 +217,6 @@
           Image(systemName: "checkmark")
             .font(.body.weight(.semibold))
             .foregroundStyle(.tint)
-            .transition(.scale(scale: 0.5).combined(with: .opacity))
             .accessibilityLabel(Text("Done"))
         }
       }

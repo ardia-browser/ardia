@@ -7,6 +7,7 @@ bwfront
 fedyalight
 harshitruwali
 itsomsarraf
+kaanarici
 kshitijk4poor
 luangjokaj
 maciekzygmunt
@@ -16,6 +17,7 @@ narasaka
 neel2107
 neved4
 nogi2027
+prshv1
 pruthvirajcodes
 sai0x20charan
 shivamhwp

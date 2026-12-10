@@ -929,6 +929,29 @@ impl AppCoordinator {
         alert.show(parent.as_ref())
     }
 
+    pub fn clear_container_data_for(
+        &self,
+        profile: ProfileId,
+        container: ardia_state::ContainerId,
+    ) -> oneshot::Receiver<bool> {
+        let state = self.store().snapshot();
+        let owned = state
+            .profiles
+            .get(&profile)
+            .is_some_and(|owner| owner.container(&container).is_some());
+        if !owned {
+            let (answer, reply) = oneshot::channel();
+            let _ = answer.send(false);
+            return reply;
+        }
+        self.container_work(
+            crate::idle_profiles::ContainerWork::Clear,
+            crate::reconcile::canonical_profile_folder(&state, &profile),
+            self.engine_profile(&profile),
+            container,
+        )
+    }
+
     pub fn clear_browsing_data_for(
         &self,
         profile: ProfileId,

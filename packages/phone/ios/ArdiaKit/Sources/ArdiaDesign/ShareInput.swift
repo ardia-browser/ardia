@@ -6,6 +6,7 @@ public struct SharedItem: Equatable, Sendable {
   public enum Content: Equatable, Sendable {
     case page(URL)
     case links([URL])
+    case search(String)
     case refused(String)
     case nothing
   }
@@ -90,8 +91,10 @@ public enum ShareInput {
     for item in loaded {
       switch item {
       case .page(let url, let pageTitle):
-        if let parsed = URL(string: url) { take(parsed) }
-        if title.isEmpty { title = pageTitle }
+        if let parsed = URL(string: url) {
+          take(parsed)
+          if title.isEmpty, SharedLink.sendable(url) != nil { title = pageTitle }
+        }
       case .url(let url):
         take(url)
       case .text(let text):
@@ -109,15 +112,32 @@ public enum ShareInput {
       let stripped = text.replacingOccurrences(of: web[0].absoluteString, with: "")
       title = stripped
     }
-    let cleanTitle = SharedLink.title(title)
+    let cleanTitle = sanitizedTitle(title)
     switch web.count {
     case 0:
-      return SharedItem(content: refused.map { .refused($0) } ?? .nothing)
+      if let refused { return SharedItem(content: .refused(refused)) }
+      if let query = texts.lazy.map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) }).first(where: { !$0.isEmpty }) {
+        return SharedItem(content: .search(query))
+      }
+      return SharedItem(content: .nothing)
     case 1:
       return SharedItem(content: .page(web[0]), title: cleanTitle == web[0].absoluteString ? "" : cleanTitle)
     default:
       return SharedItem(content: .links(Array(web.prefix(linkLimit))))
     }
+  }
+
+  static func sanitizedTitle(_ title: String) -> String {
+    guard title.utf8.count <= textLimit else { return "" }
+    if var url = URLComponents(string: title.trimmingCharacters(in: .whitespacesAndNewlines)),
+      url.host != nil, url.user != nil || url.password != nil
+    {
+      url.user = nil
+      url.password = nil
+      return SharedLink.title(url.string ?? "")
+    }
+    let pattern = #"([a-zA-Z][a-zA-Z0-9+.-]*://)[^\s/?#<>"\p{Cc}]+@"#
+    return SharedLink.title(title.replacingOccurrences(of: pattern, with: "$1", options: .regularExpression))
   }
 
   static func links(in text: String) -> [URL] {
@@ -155,25 +175,33 @@ public enum ShareInput {
   }
 
   static func loadOne(_ provider: NSItemProvider, done: @escaping @Sendable (Loaded?) -> Void) {
-    if provider.hasItemConformingToTypeIdentifier(UTType.propertyList.identifier) {
-      provider.loadItem(forTypeIdentifier: UTType.propertyList.identifier, options: nil) { item, _ in
-        done(page(from: item))
+    nonisolated(unsafe) let provider = provider
+    let loadURL: @Sendable () -> Void = {
+      guard provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) else { return done(nil) }
+      _ = provider.loadObject(ofClass: URL.self) { url, error in
+        done(error == nil ? url.map(Loaded.url) : nil)
       }
-    } else if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
-      _ = provider.loadObject(ofClass: String.self) { text, _ in done(text.flatMap(Self.text(from:))) }
-    } else if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
-      _ = provider.loadObject(ofClass: URL.self) { url, _ in done(url.map(Loaded.url)) }
-    } else {
-      done(nil)
+    }
+    let loadText: @Sendable () -> Void = {
+      guard provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) else { return loadURL() }
+      _ = provider.loadObject(ofClass: String.self) { text, error in
+        if error == nil, let loaded = text.flatMap(Self.text(from:)) { done(loaded) }
+        else { loadURL() }
+      }
+    }
+    guard provider.hasItemConformingToTypeIdentifier(UTType.propertyList.identifier) else { return loadText() }
+    provider.loadItem(forTypeIdentifier: UTType.propertyList.identifier, options: nil) { item, error in
+      if error == nil, let page = page(from: item) { done(page) }
+      else { loadText() }
     }
   }
 
   static func page(from item: (any NSSecureCoding)?) -> Loaded? {
     guard let dictionary = item as? [String: Any],
       let results = dictionary[preprocessingKey] as? [String: Any],
-      let url = results["url"] as? String, url.utf8.count <= SharedLink.urlLimit
+      let url = results["url"] as? String, url.utf8.count <= SharedLink.urlLimit, URL(string: url)?.scheme != nil
     else { return nil }
-    let title = (results["title"] as? String).map { String($0.prefix(SharedLink.titleLimit * 2)) } ?? ""
+    let title = sanitizedTitle(results["title"] as? String ?? "")
     return .page(url: url, title: title)
   }
 

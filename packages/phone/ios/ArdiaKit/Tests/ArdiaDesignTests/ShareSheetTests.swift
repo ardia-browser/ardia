@@ -64,6 +64,28 @@ struct ShareInputTests {
     #expect(item.title.count == SharedLink.titleLimit)
   }
 
+  @Test func `plain text is still searchable in Ardia`() async {
+    let item = await ShareInput.read(.init(providers: [provider(text: "  coffee near work  ")], contextTitle: ""))
+    #expect(item.content == .search("coffee near work"))
+    #expect(item.url == nil)
+  }
+
+  @Test func `a failed or malformed representation falls back to another representation or provider`() async {
+    let fallback = provider(url: "https://swift.org/")
+    fallback.registerItem(forTypeIdentifier: UTType.propertyList.identifier) { complete, _, _ in
+      complete?(nil, NSError(domain: "ShareInputTests", code: 1))
+    }
+    fallback.registerItem(forTypeIdentifier: UTType.plainText.identifier) { complete, _, _ in
+      complete?(nil, NSError(domain: "ShareInputTests", code: 2))
+    }
+    let failed = NSItemProvider()
+    failed.registerItem(forTypeIdentifier: UTType.propertyList.identifier) { complete, _, _ in
+      complete?([:] as NSDictionary, nil)
+    }
+    let item = await ShareInput.read(.init(providers: [failed, fallback], contextTitle: ""))
+    #expect(item.url == URL(string: "https://swift.org/"))
+  }
+
   @Test func `a provider that never answers can't hold the sheet past the deadline`() async {
     let stuck = NSItemProvider()
     stuck.registerItem(forTypeIdentifier: UTType.url.identifier) { _, _, _ in }
@@ -137,6 +159,17 @@ struct ShareTitleTests {
     #expect(short == "Studio Offic\u{2026}Pro 16 inch")
   }
 
+  @Test func `a title containing a credentialed URL drops the username and password`() {
+    let raw = "https://alice:secret@example.com/path"
+    let expected = "https://example.com/path"
+    let page = ShareInput.resolve([.page(url: raw, title: raw)], contextTitle: "")
+    let context = ShareInput.resolve([.url(URL(string: raw)!)], contextTitle: "Read \(raw) today")
+    #expect(page.url?.absoluteString == expected)
+    #expect(page.title.isEmpty)
+    #expect(context.url?.absoluteString == expected)
+    #expect(context.title == "Read \(expected) today")
+  }
+
   @Test func `a Space without an icon shows its initial`() {
     #expect(ShareTargets.initial(of: " personal") == "P")
     #expect(ShareTargets.initial(of: "  ") == nil)
@@ -144,43 +177,106 @@ struct ShareTitleTests {
 }
 
 struct ShareRecentsTests {
-  @Test func `the same page to the same Space within ten seconds is one send`() {
-    let at = Date(timeIntervalSince1970: 1_800_000_000)
-    let key = ShareRecents.key(url: URL(string: "https://swift.org/")!, macId: "mac-1", spaceId: "work")
-    let recents = ShareRecents().noting(spaceId: "work", macId: "mac-1", key: key, at: at)
-    #expect(recents.isRepeat(key, now: at.addingTimeInterval(9)))
-    #expect(!recents.isRepeat(key, now: at.addingTimeInterval(11)))
-    #expect(!recents.isRepeat(ShareRecents.key(url: URL(string: "https://swift.org/")!, macId: "mac-1", spaceId: "home"), now: at))
+  private let at = Date(timeIntervalSince1970: 1_800_000_000)
+
+  private func send(_ page: String, to space: String? = "work") -> SystemInboxItem {
+    SystemInboxItem(action: .send(to: SystemDevice(id: "mac-1", name: "Mac", kind: .mac)), url: "https://swift.org/\(page)", title: "", created: at, spaceId: space)
+  }
+
+  @Test func `A B A sends the same page to the same destination only once per window`() {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = SystemStore(directory: directory)
+    let first = send("A")
+    let sameSpace = send("B")
+    let otherSpace = send("A", to: nil)
+    #expect(store.enqueueShareSend(first) { at } == .queued)
+    #expect(store.enqueueShareSend(sameSpace) { at.addingTimeInterval(1) } == .queued)
+    #expect(store.enqueueShareSend(send("A")) { at.addingTimeInterval(9) } == .duplicate)
+    #expect(store.enqueueShareSend(otherSpace) { at.addingTimeInterval(9) } == .queued)
+    #expect(store.enqueueShareSend(send("A", to: nil)) { at.addingTimeInterval(9) } == .duplicate)
+    #expect(Set(store.pendingInbox().map(\.id)) == [first.id, sameSpace.id, otherSpace.id])
+    #expect(store.enqueueShareSend(send("A")) { at.addingTimeInterval(10) } == .queued)
+    #expect(store.pendingInbox().count == 4)
+  }
+
+  @Test func `a timestamp in the future cannot suppress a send`() {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = SystemStore(directory: directory)
+    #expect(store.enqueueShareSend(send("A")) { at.addingTimeInterval(60) } == .queued)
+    #expect(store.enqueueShareSend(send("A")) { at } == .queued)
+    #expect(store.enqueueShareSend(send("A")) { at.addingTimeInterval(1) } == .duplicate)
+    #expect(store.pendingInbox().count == 2)
   }
 
   @Test func `recents keep one entry per Space and stay bounded`() {
     var recents = ShareRecents()
-    for index in 0..<50 { recents = recents.noting(spaceId: "s\(index % 40)", macId: "mac-1", key: "k", at: .now) }
+    for index in 0..<50 { recents = recents.noting(spaceId: "s\(index % 40)", macId: "mac-1", key: "k", at: at) }
     #expect(recents.uses.count == ShareRecents.limit)
     #expect(Set(recents.uses.map(\.spaceId)).count == recents.uses.count)
   }
 
-  @Test func `recents round trip through the app group and ignore a hostile file`() throws {
+  @Test func `concurrent extensions preserve distinct sends and suppress duplicate sends`() async throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
     let store = SystemStore(directory: directory)
-    let recents = ShareRecents().noting(spaceId: "work", macId: "mac-1", key: "k", at: Date(timeIntervalSince1970: 1_800_000_000))
-    #expect(store.save(recents))
-    #expect(store.loadShareRecents() == recents)
+    let sends = (0..<16).flatMap { index in (0..<3).map { _ in send("page-\(index)", to: "space-\(index)") } }
+    let outcomes = await withTaskGroup(of: Bool.self, returning: [Bool].self) { group in
+      for item in sends { group.addTask { store.enqueueShareSend(item) { at } != .failed } }
+      var results: [Bool] = []
+      for await result in group { results.append(result) }
+      return results
+    }
+    #expect(outcomes.allSatisfy { $0 })
+    #expect(store.pendingInbox().count == 16)
+    #expect(Set(store.loadShareRecents().uses.map(\.spaceId)) == Set((0..<16).map { "space-\($0)" }))
     try Data(count: ShareRecents.fileSizeLimit + 1).write(to: store.shareRecentsURL)
     #expect(store.loadShareRecents() == ShareRecents())
   }
 }
 
 struct RecentOpensTests {
-  @Test func `a page opened by link and again from the inbox opens once`() {
+  @Test func `share handoffs deduplicate without suppressing default browser or Handoff launches`() {
     var opens = RecentOpens()
     let at = Date(timeIntervalSince1970: 1_800_000_000)
-    let first = opens.admit("https://swift.org/", now: at)
-    let repeated = opens.admit("https://swift.org/", now: at.addingTimeInterval(2))
-    let other = opens.admit("https://example.com/", now: at.addingTimeInterval(2))
-    let later = opens.admit("https://swift.org/", now: at.addingTimeInterval(11))
-    #expect(first && !repeated && other && later)
+    let page = "https://swift.org/"
+    func admit(_ source: String, after seconds: TimeInterval = 0) -> Bool {
+      opens.admit(page, source: source, now: at.addingTimeInterval(seconds))
+    }
+    #expect(admit("web"))
+    #expect(admit("share"))
+    #expect(admit("web"))
+    #expect(admit("handoff"))
+    #expect(!admit("share", after: 2))
+    #expect(admit("share", after: 10))
+  }
+}
+
+struct ShareOpenHandoffTests {
+  @MainActor
+  @Test(arguments: [false, true])
+  func `the open inbox file is removed only after the system confirms the handoff`(succeeded: Bool) throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = SystemStore(directory: directory)
+    let url = try #require(URL(string: "https://swift.org/"))
+    let item = SystemInboxItem(action: .open, url: url.absoluteString, title: "")
+    var finishOpen: (@MainActor (Bool) -> Void)?
+    var outcome: ShareOpenHandoff.Result?
+    ShareOpenHandoff.open(item, store: store, using: { link, complete in
+      #expect(SystemLink(link) == .open(url))
+      #expect(ShareOpenHandoff.isShareOpen(link))
+      #expect(SystemLinkKey.isSigned(link, by: SystemLinkKey.stored(in: directory)))
+      #expect(!ShareOpenHandoff.isShareOpen(SystemLink.open(url).url))
+      finishOpen = complete
+    }, done: { outcome = $0 })
+    #expect(store.contains(item.id))
+    #expect(outcome == nil)
+    let complete = try #require(finishOpen)
+    complete(succeeded)
+    #expect(store.contains(item.id) == !succeeded)
+    #expect(outcome == (succeeded ? .opened : .queued))
   }
 }
 
@@ -191,7 +287,13 @@ struct InboxAddTests {
     let store = SystemStore(directory: directory)
     let added = SystemInboxItem(action: .add, url: "https://swift.org/", title: "Swift", spaceId: "work")
     #expect(store.enqueue(added))
-    #expect(store.pendingInbox() == [added])
+    #expect(store.takeOpenInbox().isEmpty)
+    #expect(store.pendingShareAdds() == [added])
+    #expect(store.pendingShareAdds() == [added])
+    #expect(store.contains(added.id))
+    #expect(store.acknowledgeShareAdd(added.id))
+    #expect(store.acknowledgeShareAdd(added.id))
+    #expect(!store.contains(added.id))
     #expect(!store.hasPendingSends)
     #expect(!store.enqueue(SystemInboxItem(action: .add, url: "https://swift.org/", title: "", spaceId: "../x")))
     #expect(!store.enqueue(SystemInboxItem(action: .add, url: "javascript:alert(1)", title: "")))

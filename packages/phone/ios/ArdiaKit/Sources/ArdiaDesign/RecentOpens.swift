@@ -8,7 +8,8 @@ public struct RecentOpens: Equatable, Sendable {
 
   public init() {}
 
-  public mutating func admit(_ url: String, now: Date) -> Bool {
+  public mutating func admit(_ url: String, source: String?, now: Date) -> Bool {
+    guard source == "share" else { return true }
     opened.removeAll { now.timeIntervalSince($0.at) >= Self.window || $0.at > now }
     if opened.contains(where: { $0.url == url }) { return false }
     opened.append((url, now))

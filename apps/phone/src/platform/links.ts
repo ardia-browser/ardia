@@ -2,6 +2,8 @@ import { system, type SystemLink } from "@ardia/phone-native";
 
 export type { SystemLink };
 
+export const acknowledgeShareAdd = system.acknowledgeShareAdd;
+
 export const initialLink = () => system.initialLink();
 
 export const setHidesFromRecents = (hidden: boolean) => system.setHidesFromRecents(hidden);

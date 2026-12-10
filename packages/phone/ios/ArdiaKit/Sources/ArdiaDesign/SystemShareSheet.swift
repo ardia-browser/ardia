@@ -39,7 +39,7 @@
     public var query = ""
 
     @ObservationIgnored private let store: SystemStore?
-    @ObservationIgnored private let open: @MainActor (URL, @escaping @MainActor (Bool) -> Void) -> Void
+    @ObservationIgnored private let open: ShareOpenHandoff.Open
     @ObservationIgnored private let finish: () -> Void
     @ObservationIgnored public let cancel: () -> Void
     @ObservationIgnored private let now: () -> Date
@@ -48,7 +48,7 @@
 
     public init(
       store: SystemStore?,
-      open: @escaping @MainActor (URL, @escaping @MainActor (Bool) -> Void) -> Void,
+      open: @escaping ShareOpenHandoff.Open,
       finish: @escaping () -> Void,
       cancel: @escaping () -> Void,
       now: @escaping () -> Date = { .now }
@@ -116,15 +116,11 @@
       guard !isFinished, let url = item.url, let mac else { return }
       let spaceId = space?.id ?? spaces.first?.id
       let row: Row = space.map { .space($0.id) } ?? .mac(mac.id)
-      let key = ShareRecents.key(url: url, macId: mac.id, spaceId: spaceId ?? "")
-      let at = now()
-      if !recents.isRepeat(key, now: at) {
-        let sent = SystemInboxItem(action: .send(to: mac.device), url: url.absoluteString, title: item.title, created: at, spaceId: spaceId)
-        guard store?.enqueue(sent) == true else { return fail() }
-        OutboxSignal.post()
-      }
-      if let spaceId {
-        store?.save(recents.noting(spaceId: spaceId, macId: mac.id, key: key, at: at))
+      let sent = SystemInboxItem(action: .send(to: mac.device), url: url.absoluteString, title: item.title, created: now(), spaceId: spaceId)
+      switch store?.enqueueShareSend(sent, now: now) {
+      case .queued: OutboxSignal.post()
+      case .duplicate: break
+      case .failed, nil: return fail()
       }
       complete(row)
     }
@@ -137,22 +133,31 @@
     }
 
     public func openInArdia() {
-      guard !isFinished, let url = item.url else { return }
-      let opened = SystemInboxItem(action: .open, url: url.absoluteString, title: item.title, created: now())
-      let saved = store?.enqueue(opened) == true
-      let store = store
-      done = .open
-      open(SystemLink.open(url).url) { [weak self] handed in
-        guard let self else { return }
-        if handed {
-          if saved { store?.removeFromInbox(opened.id) }
-          finish()
-        } else if saved {
-          opensLater = true
-          complete(.open)
-        } else {
-          done = nil
-          fail()
+      guard !isFinished else { return }
+      if let url = item.url {
+        let opened = SystemInboxItem(action: .open, url: url.absoluteString, title: item.title, created: now())
+        done = .open
+        ShareOpenHandoff.open(opened, store: store, using: open) { [weak self] result in
+          guard let self else { return }
+          switch result {
+          case .opened: finish()
+          case .queued:
+            opensLater = true
+            complete(.open)
+          case .failed:
+            done = nil
+            fail()
+          }
+        }
+      } else if case .search(let query) = item.content {
+        done = .open
+        open(SystemInputLimits.sharedSearch(query).signedURL) { [weak self] succeeded in
+          guard let self else { return }
+          if succeeded { finish() }
+          else {
+            done = nil
+            fail()
+          }
         }
       }
     }

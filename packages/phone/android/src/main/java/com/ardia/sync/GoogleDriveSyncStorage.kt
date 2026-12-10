@@ -154,9 +154,12 @@ internal class GoogleDriveSyncStorage(
 
     private fun damagedFile() = IOException("The sealed Google Drive file couldn't be opened.")
 
-    override fun write(path: List<String>, bytes: ByteArray) = usingDrive {
+    override fun write(path: List<String>, bytes: ByteArray) = write(path, bytes) {}
+
+    override fun write(path: List<String>, bytes: ByteArray, beforePublish: () -> Unit) = usingDrive {
         val name = fileKey(path)
         if (!isDirectory(path.take(1))) throw unavailableChain()
+        beforePublish()
         drive.create(name, bytes)
         scopes.remove(path.dropLast(1))
         Unit

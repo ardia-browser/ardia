@@ -292,7 +292,7 @@ export async function compact(state: ScopeState, transport: Transport, scope: st
   const dropped: Array<[string, string]> = [];
   const tombstoneTTL = Object.keys(state.extra).length ? 2 * o.tombstoneTTL : o.tombstoneTTL;
   for (const [key, record] of Object.entries(state.records)) {
-    const drop = record.v === null ? now - hlcWall(record.h) > tombstoneTTL : o.expired(key, record.v, now) || o.expiresBeforeWrite?.(key, record.v, now);
+    const drop = record.v === null ? now - hlcWall(record.h) > tombstoneTTL : o.expired(key, record.v, now) || (o.writeDeadline?.(key, record.v) ?? Infinity) <= now;
     if (drop) dropped.push([key, record.h]);
     else putOwn(records, key, record);
   }
@@ -302,6 +302,7 @@ export async function compact(state: ScopeState, transport: Transport, scope: st
   if (state.skippedOversized && Object.keys(state.skippedOversized).length) return false;
   if (options.maxPayloadBytes !== undefined && utf8Size(payload) > options.maxPayloadBytes) return false;
   const id = await transport.write(scope, payload);
+  if (id === null) return false;
   for (const [key, h] of dropped) if (own(state.records, key)?.h === h) dropRecord(state, key);
   state.files[id] = { d: device, k: "snapshot", vv, at: now, b: payload.length };
   state.snapshotAt = now;

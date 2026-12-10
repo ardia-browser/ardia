@@ -656,6 +656,67 @@ test("a newly staged share expires if its deadline passes before the journal is 
   assert.equal(companionSendPublished({ key, profile: P1 }).state, "missing");
 });
 
+test("a carrier write that crosses a share deadline retries only the remaining live operations", async () => {
+  const { folder, mac, phone } = await joined();
+  await phone.cycle();
+  const at = folder.now;
+  const deadline = at + 7 * DAY;
+  const send = (key: string, at: number) => companionSend({ profile: P1, key, u: "https://share.example/", t: "Share", to: MAC, at });
+  assert.equal(send("expires-during-write", at).saved, true);
+  folder.now = deadline - 1;
+  assert.equal(send("still-live", folder.now).saved, true);
+  const baseHost = phone.host();
+  let rejected = false;
+  (globalThis as { __host?: Host }).__host = {
+    ...baseHost,
+    write: (scope, payload, notAfterMs) => {
+      const file = JSON.parse(payload) as LogFile;
+      if (scope === s1 && file.ops.some((op) => op.k === "send:expires-during-write")) {
+        assert.equal(notAfterMs, deadline);
+        folder.now = deadline + 1999;
+        rejected = true;
+        return "";
+      }
+      return baseHost.write(scope, payload);
+    },
+  };
+
+  await runCompanionCycle({ name: phone.name });
+  assert.equal(rejected, true);
+  assert.equal(companionSendPublished({ key: "expires-during-write", profile: P1 }).state, "missing");
+  assert.equal(companionSendPublished({ key: "still-live", profile: P1 }).state, "published");
+  assert.equal(folder.logs(PHONE).some((file) => file.ops.some((op) => op.k === "send:expires-during-write")), false);
+  await mac.sync([s1]);
+  assert.equal(mac.store[s1]?.has("send:expires-during-write"), false);
+  assert.equal(mac.store[s1]?.has("send:still-live"), true);
+});
+
+test("an unrelated damaged carrier file does not stall an expired share retry or its normal pull", async () => {
+  const { folder, mac, phone } = await joined();
+  await phone.cycle();
+  const key = "retry-with-damaged-file";
+  assert.equal(companionSend({ profile: P1, key, u: "https://retry.example/", t: "Retry", to: MAC, at: folder.now }).saved, true);
+  phone.failWrite = "before";
+  await assert.rejects(phone.cycle(), /disk full/);
+  assert.ok(phone.journal[s1]?.some((file) => file.ops.some((op) => op.k === `send:${key}`)));
+
+  phone.failWrite = null;
+  phone.launch();
+  folder.now += 7 * DAY;
+  const damaged = folder.add(s1, "{}", true);
+  assert.equal((await phone.cycle()).saved, true);
+  assert.equal(phone.journal[s1], undefined);
+  assert.equal(phone.state().scopes[s1]?.damaged[damaged], folder.now);
+
+  folder.now += DAY + 1;
+  assert.equal((await phone.cycle()).saved, true);
+  assert.equal(phone.state().scopes[s1]?.damaged[damaged], undefined);
+  assert.equal(phone.state().scopes[s1]?.files[damaged]?.k, "bad");
+  assert.equal(folder.logs(PHONE).some((file) => file.ops.some((op) => op.k === `send:${key}`)), false);
+  await mac.sync([s1]);
+  assert.equal(mac.store[s1]?.has(`send:${key}`), false);
+});
+
 test("an expired share whose batch reached the carrier before a crash keeps the original batch", async () => {
   const { folder, mac, phone } = await joined();
   await phone.cycle();

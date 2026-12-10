@@ -55,13 +55,14 @@ final class SyncHost {
     var present: [String]
   }
 
-  func register(on script: ScriptEngine) {
+  func register(on script: ScriptEngine, now: @escaping () -> Date) {
     script.register("chainStatus") { [unowned self] _ in chainStatus() }
     script.register("read") { [unowned self] arguments in
       try read(scope: argument(arguments, 0), known: decode([String].self, argument(arguments, 1)))
     }
     script.register("write") { [unowned self] arguments in
-      try timing { try vault.write(scope: argument(arguments, 0), payload: Data(argument(arguments, 1).utf8)) }
+      let notAfterMs = arguments.dropFirst(2).first.flatMap(Double.init)
+      return try timing { try vault.write(scope: argument(arguments, 0), payload: Data(argument(arguments, 1).utf8), notAfterMs: notAfterMs, now: now) ?? "" }
     }
     script.register("remove") { [unowned self] arguments in
       try vault.remove(scope: argument(arguments, 0), ids: decode([String].self, argument(arguments, 1)))

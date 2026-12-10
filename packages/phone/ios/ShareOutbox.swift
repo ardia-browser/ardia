@@ -88,6 +88,10 @@ final class ShareOutbox {
       for item in sends where !Task.isCancelled && store.contains(item.id) {
         let publication = ShareDelivery.publication(await service.sendState(key: item.id, profileSyncId: item.sendStateSpaceId))
         if finishPublication(publication, item: item, store: store, window: window) { continue }
+        if SystemStore.isExpired(item, now: .now) {
+          await finishExpired(item, service: service, store: store, window: window)
+          continue
+        }
         if ShareDelivery.needsSubmission(item, publication: publication) {
           guard let accepted = await submit(item, service: service, store: store, window: window) else { continue }
           submitted.append(accepted)
@@ -101,7 +105,7 @@ final class ShareOutbox {
         let publication = ShareDelivery.publication(await service.sendState(key: item.id, profileSyncId: item.sendStateSpaceId))
         if finishPublication(publication, item: item, store: store, window: window) { continue }
         if SystemStore.isExpired(item, now: .now) {
-          fail(item, .expired, store: store, window: window)
+          await finishExpired(item, service: service, store: store, window: window)
         } else if !service.isEnabled {
           fail(item, .syncOff, store: store, window: window)
         } else if needsCycle || publicationStalled(service) {
@@ -117,6 +121,9 @@ final class ShareOutbox {
   private func submit(_ item: SystemInboxItem, service: SyncService, store: SystemStore, window: Int?) async -> SystemInboxItem? {
     switch ShareDelivery.decide(item, facts: facts(service), now: .now) {
     case .wait:
+      return nil
+    case .fail(.expired):
+      await finishExpired(item, service: service, store: store, window: window)
       return nil
     case .fail(let failure):
       fail(item, failure, store: store, window: window)
@@ -135,6 +142,14 @@ final class ShareOutbox {
       let accepted = ShareDelivery.afterAcceptance(current)
       store.update(accepted)
       return accepted
+    }
+  }
+
+  private func finishExpired(_ item: SystemInboxItem, service: SyncService, store: SystemStore, window: Int?) async {
+    let status = await service.sendState(key: item.id, profileSyncId: item.sendStateSpaceId, afterCurrentCycle: true)
+    guard !Task.isCancelled else { return }
+    if !finishPublication(ShareDelivery.publication(status), item: item, store: store, window: window) {
+      fail(item, .expired, store: store, window: window)
     }
   }
 

@@ -28,8 +28,8 @@ export type PendingLogin = { profile: string; scope: string; key: string; value:
 
 export const isWebUrl = (url: string) => /^https?:\/\//i.test(url);
 
-export const sendExpired = (key: string, value: unknown, now: number) =>
-  key.startsWith("send:") && value !== null && now - (value as SendRecord).at >= SEND_LIFETIME_MS;
+export const sendDeadline = (key: string, value: unknown) =>
+  key.startsWith("send:") && value !== null ? (value as SendRecord).at + SEND_LIFETIME_MS : undefined;
 
 export const historyExpired = (key: string, value: unknown, now: number) =>
   key.startsWith("h:") && lastVisitOf(value as HistoryValue) < now - HISTORY_WINDOW_MS;
@@ -187,7 +187,7 @@ export function sendsAdapter(ctx: SendContext): Adapter {
         if (s.scope !== ctx.scope) continue;
         const record = remote(s.key);
         if (record === null) gone.add(s.key);
-        else if (sendExpired(s.key, s.value, now)) {
+        else if (now >= s.value.at + SEND_LIFETIME_MS) {
           if (record === undefined) gone.add(s.key);
           else if (!queued(s.key)) tombstones.add(s.key);
         } else values.set(s.key, s.value);

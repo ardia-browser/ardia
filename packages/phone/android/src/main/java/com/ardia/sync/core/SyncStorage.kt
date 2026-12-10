@@ -27,6 +27,11 @@ interface SyncStorage {
 
     fun write(path: List<String>, bytes: ByteArray)
 
+    fun write(path: List<String>, bytes: ByteArray, beforePublish: () -> Unit) {
+        beforePublish()
+        write(path, bytes)
+    }
+
     fun remove(path: List<String>): Boolean
 
     fun ageMillis(path: List<String>): Long?

@@ -522,7 +522,7 @@ async function compact(state            , transport           , scope        , d
   const dropped                          = [];
   const tombstoneTTL = Object.keys(state.extra).length ? 2 * o.tombstoneTTL : o.tombstoneTTL;
   for (const [key, record] of Object.entries(state.records)) {
-    const drop = record.v === null ? now - hlcWall(record.h) > tombstoneTTL : o.expired(key, record.v, now) || o.expiresBeforeWrite?.(key, record.v, now);
+    const drop = record.v === null ? now - hlcWall(record.h) > tombstoneTTL : o.expired(key, record.v, now) || (o.writeDeadline?.(key, record.v) ?? Infinity) <= now;
     if (drop) dropped.push([key, record.h]);
     else putOwn(records, key, record);
   }
@@ -532,6 +532,7 @@ async function compact(state            , transport           , scope        , d
   if (state.skippedOversized && Object.keys(state.skippedOversized).length) return false;
   if (options.maxPayloadBytes !== undefined && utf8Size(payload) > options.maxPayloadBytes) return false;
   const id = await transport.write(scope, payload);
+  if (id === null) return false;
   for (const [key, h] of dropped) if (own(state.records, key)?.h === h) dropRecord(state, key);
   state.files[id] = { d: device, k: "snapshot", vv, at: now, b: payload.length };
   state.snapshotAt = now;
@@ -813,7 +814,7 @@ const emptyScope = ()             => ({
 });
 
                             
-                                                         
+                                                                                     
                                                          
                                                       
  
@@ -870,7 +871,7 @@ const emptyScope = ()             => ({
                            
                                   
                                            
-                                                                             
+                                                                      
                                                                   
                         
                              
@@ -902,7 +903,7 @@ __define("packages/sync/src/compaction.ts", function (exports, __require) {
 const { covered } = __require("packages/sync/src/applied.ts");
 const { own } = __require("packages/sync/src/scopeState.ts");
 
-const DEFAULTS                                                                                                                                                                                                           = {
+const DEFAULTS                                                                                                                                                                                                      = {
   expired: () => false,
   tombstoneTTL: 45 * 86_400_000,
   compactAfterFiles: 40,
@@ -1068,9 +1069,9 @@ function discardUnsent(state            , ops                ) {
 }
 
 function queueOutgoing(state            , device        , now        , options              ) {
-  const { maxPayloadBytes, expiresBeforeWrite } = options;
-  if (expiresBeforeWrite) {
-    const expired = new Set(state.outbox.filter((op) => expiresBeforeWrite(op.k, op.v, now)));
+  const { maxPayloadBytes, writeDeadline } = options;
+  if (writeDeadline) {
+    const expired = new Set(state.outbox.filter((op) => (writeDeadline(op.k, op.v) ?? Infinity) <= now));
     discardUnsent(state, [...expired]);
     state.outbox = state.outbox.filter((op) => !expired.has(op));
   }
@@ -1114,7 +1115,7 @@ async function findOutgoing(state            , transport           , scope      
   const listing = await transport.read(scope, known.map(([id]) => id));
   const match = listing.files.find((entry) => entry.payload === payload);
   if (match) return match.id;
-  if (listing.pending.length || listing.damaged.length) throw new Error("[sync] waiting to check whether an expired batch was written");
+  if (listing.pending.length) throw new Error("[sync] waiting to check whether an expired batch was written");
   return undefined;
 }
 
@@ -1128,31 +1129,44 @@ async function flush(state            , transport           , scope        , dev
     await options.persist(state.journal);
     settleDurable(state);
   }
-  const expires = options.expiresBeforeWrite;
+  const { writeDeadline } = options;
   while (state.journal.length) {
     let file = state.journal[0] ;
     let payload = JSON.stringify(file);
-    let id                    ;
-    if (expires) {
-      let checkedCarrier = file.seq > previousSeq;
-      while (true) {
-        const at = now();
-        const expired = file.ops.filter((op) => expires(op.k, op.v, at));
-        if (!expired.length) break;
-        if (!checkedCarrier) {
-          id = await findOutgoing(state, transport, scope, file, payload);
-          if (id !== undefined) break;
-          checkedCarrier = true;
+    let id                = null;
+    let checkedCarrier = file.seq > previousSeq;
+    let rejectedAt = -Infinity;
+    while (id === null) {
+      const at = Math.max(now(), rejectedAt);
+      const expired = new Set                        ();
+      let notAfter = Infinity;
+      if (writeDeadline) {
+        for (const op of file.ops) {
+          const deadline = writeDeadline(op.k, op.v);
+          if (deadline === undefined) continue;
+          if (deadline <= at) expired.add(op);
+          else if (deadline < notAfter) notAfter = deadline;
         }
-        const removed = new Set(expired);
-        file = { ...file, ops: file.ops.filter((op) => !removed.has(op)) };
+      }
+      if (expired.size) {
+        if (!checkedCarrier) {
+          id = (await findOutgoing(state, transport, scope, file, payload)) ?? null;
+          checkedCarrier = true;
+          continue;
+        }
+        file = { ...file, ops: file.ops.filter((op) => !expired.has(op)) };
         state.journal[0] = file;
-        discardUnsent(state, expired);
+        discardUnsent(state, [...expired]);
         await options.persist?.(state.journal);
         payload = JSON.stringify(file);
+        continue;
+      }
+      id = await transport.write(scope, payload, Number.isFinite(notAfter) ? notAfter : undefined);
+      if (id === null) {
+        if (!Number.isFinite(notAfter)) throw new Error("[sync] carrier write returned no file ID");
+        rejectedAt = notAfter;
       }
     }
-    id ??= await transport.write(scope, payload);
     state.files[id] = { d: file.device, k: "log", s: file.seq, at: file.at, b: payload.length };
     state.journal.shift();
     markApplied(state, file.device, file.seq);
@@ -1649,7 +1663,7 @@ const { emptyScope } = __require("packages/sync/src/scopeState.ts");
                  
                         
                                                  
-                                                
+                                                                     
                                                  
                                                              
                                                          
@@ -1846,7 +1860,7 @@ __define("packages/sync/src/companion/cycle.ts", function (exports, __require) {
 const { Clock } = __require("packages/sync/src/hlc.ts");
 const { syncScope, visible } = __require("packages/sync/src/scope.ts");
 const { emptyScope } = __require("packages/sync/src/scopeState.ts");
-const { bookmarksAdapter, deviceAdapter, deviceTabsAdapter, historyAdapter, historyExpired, HISTORY_WINDOW_MS, isWebUrl, sendsAdapter, sendExpired, SEND_LIFETIME_MS, DAY_MS } = __require("packages/sync/src/companion/adapters.ts");
+const { bookmarksAdapter, deviceAdapter, deviceTabsAdapter, historyAdapter, historyExpired, HISTORY_WINDOW_MS, isWebUrl, sendsAdapter, sendDeadline, SEND_LIFETIME_MS, DAY_MS } = __require("packages/sync/src/companion/adapters.ts");
 const { fromLegacyUrl } = __require("packages/sync/src/companion/legacy.ts");
 const { pruneQueuedLogins, queuedLogins } = __require("packages/sync/src/companion/saves.ts");
 const { buildView, dataOwner, defaultProfileId, liveProfiles } = __require("packages/sync/src/companion/view.ts");
@@ -1918,7 +1932,7 @@ const profileScope = (syncId        ) => `p:${syncId}`;
 
 const transport            = {
   read: async (scope, known) => JSON.parse(host().read(scope, JSON.stringify(known)))           ,
-  write: async (scope, payload) => host().write(scope, payload),
+  write: async (scope, payload, notAfterMs) => host().write(scope, payload, notAfterMs) || null,
   remove: async (scope, ids) => {
     host().remove(scope, JSON.stringify(ids));
   },
@@ -1934,7 +1948,7 @@ const scopeOptions = (scope        , profile         , driveOptions             
   ...driveOptions,
   persist: persistJournal(scope),
   compactAfterFiles: Infinity,
-  ...(profile ? { expired: historyExpired, expiresBeforeWrite: sendExpired } : {}),
+  ...(profile ? { expired: historyExpired, writeDeadline: sendDeadline } : {}),
 });
 
 function dropFrom                                          (list     , scope        , keys             )      {
@@ -2218,7 +2232,7 @@ __define("packages/sync/src/companion/adapters.ts", function (exports, __require
   __export(exports, "MAX_DEVICE_TABS", () => MAX_DEVICE_TABS);
   __export(exports, "MAX_VISIT_TIMES", () => MAX_VISIT_TIMES);
   __export(exports, "isWebUrl", () => isWebUrl);
-  __export(exports, "sendExpired", () => sendExpired);
+  __export(exports, "sendDeadline", () => sendDeadline);
   __export(exports, "historyExpired", () => historyExpired);
   __export(exports, "lastVisitOf", () => lastVisitOf);
   __export(exports, "dayOf", () => dayOf);
@@ -2258,8 +2272,8 @@ const SAME_VISIT_MS = 1;
 
 const isWebUrl = (url        ) => /^https?:\/\//i.test(url);
 
-const sendExpired = (key        , value         , now        ) =>
-  key.startsWith("send:") && value !== null && now - (value              ).at >= SEND_LIFETIME_MS;
+const sendDeadline = (key        , value         ) =>
+  key.startsWith("send:") && value !== null ? (value              ).at + SEND_LIFETIME_MS : undefined;
 
 const historyExpired = (key        , value         , now        ) =>
   key.startsWith("h:") && lastVisitOf(value                ) < now - HISTORY_WINDOW_MS;
@@ -2417,7 +2431,7 @@ function sendsAdapter(ctx             )          {
         if (s.scope !== ctx.scope) continue;
         const record = remote(s.key);
         if (record === null) gone.add(s.key);
-        else if (sendExpired(s.key, s.value, now)) {
+        else if (now >= s.value.at + SEND_LIFETIME_MS) {
           if (record === undefined) gone.add(s.key);
           else if (!queued(s.key)) tombstones.add(s.key);
         } else values.set(s.key, s.value);

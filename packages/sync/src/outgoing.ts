@@ -49,9 +49,9 @@ export function discardUnsent(state: ScopeState, ops: LogFile["ops"]) {
 }
 
 function queueOutgoing(state: ScopeState, device: string, now: number, options: ScopeOptions) {
-  const { maxPayloadBytes, expiresBeforeWrite } = options;
-  if (expiresBeforeWrite) {
-    const expired = new Set(state.outbox.filter((op) => expiresBeforeWrite(op.k, op.v, now)));
+  const { maxPayloadBytes, writeDeadline } = options;
+  if (writeDeadline) {
+    const expired = new Set(state.outbox.filter((op) => (writeDeadline(op.k, op.v) ?? Infinity) <= now));
     discardUnsent(state, [...expired]);
     state.outbox = state.outbox.filter((op) => !expired.has(op));
   }
@@ -95,7 +95,7 @@ async function findOutgoing(state: ScopeState, transport: Transport, scope: stri
   const listing = await transport.read(scope, known.map(([id]) => id));
   const match = listing.files.find((entry) => entry.payload === payload);
   if (match) return match.id;
-  if (listing.pending.length || listing.damaged.length) throw new Error("[sync] waiting to check whether an expired batch was written");
+  if (listing.pending.length) throw new Error("[sync] waiting to check whether an expired batch was written");
   return undefined;
 }
 
@@ -109,31 +109,44 @@ export async function flush(state: ScopeState, transport: Transport, scope: stri
     await options.persist(state.journal);
     settleDurable(state);
   }
-  const expires = options.expiresBeforeWrite;
+  const { writeDeadline } = options;
   while (state.journal.length) {
     let file = state.journal[0]!;
     let payload = JSON.stringify(file);
-    let id: string | undefined;
-    if (expires) {
-      let checkedCarrier = file.seq > previousSeq;
-      while (true) {
-        const at = now();
-        const expired = file.ops.filter((op) => expires(op.k, op.v, at));
-        if (!expired.length) break;
-        if (!checkedCarrier) {
-          id = await findOutgoing(state, transport, scope, file, payload);
-          if (id !== undefined) break;
-          checkedCarrier = true;
+    let id: string | null = null;
+    let checkedCarrier = file.seq > previousSeq;
+    let rejectedAt = -Infinity;
+    while (id === null) {
+      const at = Math.max(now(), rejectedAt);
+      const expired = new Set<LogFile["ops"][number]>();
+      let notAfter = Infinity;
+      if (writeDeadline) {
+        for (const op of file.ops) {
+          const deadline = writeDeadline(op.k, op.v);
+          if (deadline === undefined) continue;
+          if (deadline <= at) expired.add(op);
+          else if (deadline < notAfter) notAfter = deadline;
         }
-        const removed = new Set(expired);
-        file = { ...file, ops: file.ops.filter((op) => !removed.has(op)) };
+      }
+      if (expired.size) {
+        if (!checkedCarrier) {
+          id = (await findOutgoing(state, transport, scope, file, payload)) ?? null;
+          checkedCarrier = true;
+          continue;
+        }
+        file = { ...file, ops: file.ops.filter((op) => !expired.has(op)) };
         state.journal[0] = file;
-        discardUnsent(state, expired);
+        discardUnsent(state, [...expired]);
         await options.persist?.(state.journal);
         payload = JSON.stringify(file);
+        continue;
+      }
+      id = await transport.write(scope, payload, Number.isFinite(notAfter) ? notAfter : undefined);
+      if (id === null) {
+        if (!Number.isFinite(notAfter)) throw new Error("[sync] carrier write returned no file ID");
+        rejectedAt = notAfter;
       }
     }
-    id ??= await transport.write(scope, payload);
     state.files[id] = { d: file.device, k: "log", s: file.seq, at: file.at, b: payload.length };
     state.journal.shift();
     markApplied(state, file.device, file.seq);

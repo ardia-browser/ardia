@@ -9,7 +9,7 @@ export type Host = {
   now?(): string;
   chainStatus(): string;
   read(scope: string, knownJSON: string): string;
-  write(scope: string, payload: string): string;
+  write(scope: string, payload: string, notAfterMs?: number): string;
   remove(scope: string, idsJSON: string): string;
   persistJournal(scope: string, batchesJSON: string): string;
   saveState(stateJSON: string, seqsJSON: string): string;

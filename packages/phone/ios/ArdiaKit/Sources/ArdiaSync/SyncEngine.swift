@@ -129,7 +129,7 @@ public actor SyncEngine {
   private func script() throws -> ScriptEngine {
     if let loadedScript { return loadedScript }
     let made = try ScriptEngine(scripts: [.sync])
-    host.register(on: made)
+    host.register(on: made, now: now)
     made.register("now") { [now] _ in String(now().millisecondsSince1970) }
     loadedScript = made
     return made

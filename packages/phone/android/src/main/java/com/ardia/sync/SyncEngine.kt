@@ -122,7 +122,7 @@ class SyncEngine(
             live[deviceId] = token
         }
         try {
-            host = SyncHost(deviceId, SyncFiles(directory), SyncKeys(entropy), storage)
+            host = SyncHost(deviceId, SyncFiles(directory), SyncKeys(entropy), storage, now)
             host.chainSeen = chainSeen
             script = ScriptEngine(assets, listOf(SharedScript.SYNC))
             host.register(script)

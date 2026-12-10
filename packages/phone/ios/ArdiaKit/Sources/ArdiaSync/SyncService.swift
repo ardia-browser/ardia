@@ -882,7 +882,8 @@ public final class SyncService {
     return true
   }
 
-  public func sendState(key: UUID, profileSyncId: String? = nil) async -> String? {
+  public func sendState(key: UUID, profileSyncId: String? = nil, afterCurrentCycle: Bool = false) async -> String? {
+    if afterCurrentCycle { await untilIdle() }
     guard !isDemo else { return "published" }
     guard let engine else { return nil }
     return try? await engine.sendState(key: key, profileSyncId: profileSyncId)

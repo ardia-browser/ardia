@@ -15,6 +15,7 @@ class SyncHost(
     val files: SyncFiles,
     val keys: SyncKeys,
     storage: SyncStorage,
+    private val now: () -> Long = System::currentTimeMillis,
 ) {
     @Volatile
     var vault = SyncVault(storage, keys)
@@ -42,7 +43,9 @@ class SyncHost(
     fun register(script: ScriptEngine) {
         script.register("chainStatus") { chainStatus() }
         script.register("read") { args -> read(args.at(0), decodeList(args.at(1))) }
-        script.register("write") { args -> vault.write(args.at(0), args.at(1).toByteArray()) }
+        script.register("write") { args ->
+            vault.write(args.at(0), args.at(1).toByteArray(), args.getOrNull(2)?.toLongOrNull(), now).orEmpty()
+        }
         script.register("remove") { args ->
             vault.remove(args.at(0), decodeList(args.at(1)))
             ""

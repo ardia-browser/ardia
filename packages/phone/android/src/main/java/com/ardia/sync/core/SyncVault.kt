@@ -28,11 +28,25 @@ class SyncVault(val storage: SyncStorage, val keys: SyncKeys) {
 
     fun write(scope: String, payload: ByteArray): String = SyncKeys.newFileId().also { write(scope, payload, it, SyncKeys.newNonce()) }
 
-    internal fun write(scope: String, payload: ByteArray, id: String, nonce: ByteArray) {
+    fun write(scope: String, payload: ByteArray, notAfterMs: Long?, now: () -> Long): String? {
+        val id = SyncKeys.newFileId()
+        return try {
+            write(scope, payload, id, SyncKeys.newNonce()) {
+                if (notAfterMs != null && now() >= notAfterMs) throw WriteExpired()
+            }
+            id
+        } catch (_: WriteExpired) {
+            null
+        }
+    }
+
+    private class WriteExpired : RuntimeException()
+
+    internal fun write(scope: String, payload: ByteArray, id: String, nonce: ByteArray, beforePublish: () -> Unit = {}) {
         val sealed = keys.seal(payload, keys.scopeTag(scope), id, nonce)
         val directory = scopePath(scope)
         storage.makeDirectory(directory)
-        storage.write(directory + "$id.$EXTENSION", sealed)
+        storage.write(directory + "$id.$EXTENSION", sealed, beforePublish)
     }
 
     fun remove(scope: String, ids: List<String>) {

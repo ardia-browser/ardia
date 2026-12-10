@@ -10,7 +10,7 @@ import {
   HISTORY_WINDOW_MS,
   isWebUrl,
   sendsAdapter,
-  sendExpired,
+  sendDeadline,
   SEND_LIFETIME_MS,
   DAY_MS,
   type LocalTab,
@@ -89,7 +89,7 @@ const profileScope = (syncId: string) => `p:${syncId}`;
 
 const transport: Transport = {
   read: async (scope, known) => JSON.parse(host().read(scope, JSON.stringify(known))) as Listing,
-  write: async (scope, payload) => host().write(scope, payload),
+  write: async (scope, payload, notAfterMs) => host().write(scope, payload, notAfterMs) || null,
   remove: async (scope, ids) => {
     host().remove(scope, JSON.stringify(ids));
   },
@@ -105,7 +105,7 @@ const scopeOptions = (scope: string, profile: boolean, driveOptions: ScopeOption
   ...driveOptions,
   persist: persistJournal(scope),
   compactAfterFiles: Infinity,
-  ...(profile ? { expired: historyExpired, expiresBeforeWrite: sendExpired } : {}),
+  ...(profile ? { expired: historyExpired, writeDeadline: sendDeadline } : {}),
 });
 
 function dropFrom<T extends { scope: string; key: string }>(list: T[], scope: string, keys: Set<string>): T[] {

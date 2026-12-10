@@ -33,8 +33,10 @@ nonisolated public struct KeychainItem: Hashable, Sendable {
     KeychainItem(service: syncService, account: deviceId, access: .afterFirstUnlock)
   }
 
-  public static let loginsState = KeychainItem(service: loginsService, account: "state", access: .passcodeSet)
-  public static let loginsKey = KeychainItem(service: loginsService, account: "key", access: .passcodeSetWithPresence)
+  public static let loginsState = KeychainItem(service: loginsService, account: "native-state", access: .passcodeSet)
+  public static let loginsKey = KeychainItem(service: loginsService, account: "native-key", access: .passcodeSetWithPresence)
+  public static let expoLoginsState = KeychainItem(service: loginsService, account: "state", access: .passcodeSet)
+  public static let expoAccounts: Set<String> = ["state", "key", "key-tag"]
 
   private var query: [String: Any] {
     [

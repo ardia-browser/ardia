@@ -74,6 +74,45 @@ struct LiveLoginVaultTests {
     #expect(!vault.enabled)
   }
 
+  @Test("The Expo app's state is read only when the native state has never been written")
+  func expoStateIsAFallback() throws {
+    let native = FakeState()
+    let expo = FakeState()
+    expo.stored = Data(Self.expoState.utf8)
+    let read = { () throws(KeychainProblem) -> Data in
+      try LiveLoginVault.readState(
+        native: { () throws(KeychainProblem) -> Data in try native.read() }, expo: { () throws(KeychainProblem) -> Data in try expo.read() })
+    }
+    #expect(try read() == Data(Self.expoState.utf8))
+    native.stored = try JSONEncoder().encode(VaultState(enabled: false, offerToSave: true))
+    #expect(try read() == native.stored)
+    native.stored = nil
+    native.locked = true
+    #expect(throws: KeychainProblem.unavailable) { try read() }
+    #expect(expo.writes.isEmpty)
+  }
+
+  @Test("Turning passwords off or removing them writes only the native state and never the Expo app's items")
+  func writesStayNative() throws {
+    let state = FakeState()
+    state.stored = Data(Self.expoState.utf8)
+    let vault = vault(state)
+    #expect(vault.enabled)
+    #expect(vault.setOfferToSave(false))
+    #expect(vault.removeFromPhone())
+    #expect(try JSONDecoder().decode(VaultState.self, from: try #require(state.stored)) == VaultState(enabled: false, offerToSave: false))
+    #expect(state.writes.count == 2)
+  }
+
+  @Test("The native app's Keychain items never share an account with the Expo app's")
+  func itemsAreSeparate() {
+    for item in [KeychainItem.loginsState, .loginsKey] {
+      #expect(item.service == KeychainItem.loginsService)
+      #expect(!KeychainItem.expoAccounts.contains(item.account))
+    }
+    #expect(KeychainItem.expoLoginsState.account == "state")
+  }
+
   @Test("Suggestions come only from the current Space's logins")
   func suggestionsFollowTheSpace() {
     func profile(_ id: String, owner: String, isDefault: Bool) -> ViewProfile {

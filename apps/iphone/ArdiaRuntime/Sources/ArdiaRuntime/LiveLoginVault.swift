@@ -43,7 +43,11 @@ public final class LiveLoginVault: LoginVault {
   public convenience init(sync: SyncCoordinator, currentSpace: @escaping () -> String?) {
     self.init(
       sync: sync, currentSpace: currentSpace,
-      readState: { () throws(KeychainProblem) -> Data in try KeychainItem.loginsState.read() },
+      readState: { () throws(KeychainProblem) -> Data in
+        try LiveLoginVault.readState(
+          native: { () throws(KeychainProblem) -> Data in try KeychainItem.loginsState.read() },
+          expo: { () throws(KeychainProblem) -> Data in try KeychainItem.expoLoginsState.read() })
+      },
       writeState: { data throws(KeychainProblem) in try KeychainItem.loginsState.write(data) })
     unlockObserver = NotificationCenter.default.addObserver(
       forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil, queue: .main
@@ -61,6 +65,16 @@ public final class LiveLoginVault: LoginVault {
     self.readState = readState
     self.writeState = writeState
     loadState()
+  }
+
+  nonisolated static func readState(
+    native: () throws(KeychainProblem) -> Data, expo: () throws(KeychainProblem) -> Data
+  ) throws(KeychainProblem) -> Data {
+    do {
+      return try native()
+    } catch .missing {
+      return try expo()
+    }
   }
 
   @discardableResult
@@ -189,7 +203,7 @@ public final class LiveLoginVault: LoginVault {
     enabled = false
     stateKnown = true
     KeychainItem.loginsKey.delete()
-    return KeychainItem.loginsState.delete()
+    return persist()
   }
 
   private func persist() -> Bool {

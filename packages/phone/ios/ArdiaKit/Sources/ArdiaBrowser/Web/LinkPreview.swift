@@ -1,6 +1,17 @@
 import Foundation
 
+enum LinkContextMenuDecision: Equatable, Sendable {
+  case none
+  case menuOnly
+  case menuWithPreview
+}
+
 enum LinkPreviewPolicy {
+  static func contextMenu(for url: URL) -> LinkContextMenuDecision {
+    guard ExternalLinks.route(url, isMainFrame: true) == .web else { return .none }
+    return allowsInitial(url) ? .menuWithPreview : .menuOnly
+  }
+
   static func allowsInitial(_ url: URL) -> Bool {
     guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return false }
     return ExternalLinks.route(url, isMainFrame: true) == .web

@@ -555,6 +555,7 @@ public final class WebTab: DiscardablePage, Identifiable {
     watch(\.themeColor) { tab, view in tab.colorsChanged(theme: view.themeColor, underPage: view.underPageBackgroundColor) }
     watch(\.underPageBackgroundColor) { tab, view in tab.colorsChanged(theme: view.themeColor, underPage: view.underPageBackgroundColor) }
     watch(\.hasOnlySecureContent) { tab, view in tab.securityChanged(view) }
+    watch(\.serverTrust) { tab, view in tab.securityChanged(view) }
   }
 
   private func urlChanged(_ newURL: URL?) {
@@ -605,7 +606,7 @@ public final class WebTab: DiscardablePage, Identifiable {
   private func securityChanged(_ webView: WKWebView) {
     let next: PageSecurity
     switch webView.url?.scheme?.lowercased() {
-    case "https": next = engine?.certificateExceptions.covers(webView.url, isPrivate: isPrivate) == true ? .insecure : webView.hasOnlySecureContent ? .secure : .mixed
+    case "https": next = engine?.certificateExceptions.covers(webView.url, certificate: UntrustedSite.leafCertificate(of: webView.serverTrust), isPrivate: isPrivate) == true ? .insecure : webView.hasOnlySecureContent ? .secure : .mixed
     case "http": next = .insecure
     default: next = .none
     }
@@ -1083,25 +1084,32 @@ final class WebTabCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, UIS
   }
 
   func webView(_ webView: WKWebView, contextMenuConfigurationFor elementInfo: WKContextMenuElementInfo) async -> UIContextMenuConfiguration? {
-    guard let tab = current(webView), let engine = tab.engine, let link = elementInfo.linkURL, LinkPreviewPolicy.allowsInitial(link) else { return nil }
+    guard let tab = current(webView), let engine = tab.engine, let link = elementInfo.linkURL else { return nil }
+    let menuMode = LinkPreviewPolicy.contextMenu(for: link)
+    guard menuMode != .none else { return nil }
     let tabID = tab.id
-    let isPrivate = tab.isPrivate
-    let dataStore = isPrivate && webView.configuration.websiteDataStore.isPersistent ? engine.privateDataStore() : webView.configuration.websiteDataStore
-    let pageStyle = engine.pageStyle
-    let preview: UIContextMenuContentPreviewProvider = { [weak engine] in
-      LinkPreviewController(
-        link: link,
-        dataStore: dataStore,
-        pageStyle: pageStyle,
-        install: { controller, counter in
-          engine?.blocker.install(on: controller, counter: counter)
-        },
-        prepare: { controller, targetHost in
-          engine?.blocker.prepareNavigation(of: controller, toHost: targetHost, isPrivate: isPrivate)
-        }
-      )
+    let preview: UIContextMenuContentPreviewProvider?
+    if menuMode == .menuWithPreview {
+      let isPrivate = tab.isPrivate
+      let dataStore = isPrivate && webView.configuration.websiteDataStore.isPersistent ? engine.privateDataStore() : webView.configuration.websiteDataStore
+      let pageStyle = engine.pageStyle
+      preview = { [weak engine] in
+        LinkPreviewController(
+          link: link,
+          dataStore: dataStore,
+          pageStyle: pageStyle,
+          install: { controller, counter in
+            engine?.blocker.install(on: controller, counter: counter)
+          },
+          prepare: { controller, targetHost in
+            engine?.blocker.prepareNavigation(of: controller, toHost: targetHost, isPrivate: isPrivate)
+          }
+        )
+      }
+    } else {
+      preview = nil
     }
-    return UIContextMenuConfiguration(identifier: link as NSURL, previewProvider: preview) { [weak engine] suggested in
+    return UIContextMenuConfiguration(identifier: preview == nil ? nil : link as NSURL, previewProvider: preview) { [weak engine] suggested in
       let open = UIMenu(options: .displayInline, children: [
         UIAction(title: String(localized: "Open in New Tab"), image: UIImage(systemName: "plus.square.on.square")) { _ in
           engine?.openLink(link, from: tabID, inBackground: false)

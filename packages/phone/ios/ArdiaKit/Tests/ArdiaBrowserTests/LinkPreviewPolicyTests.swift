@@ -19,6 +19,22 @@ import WebKit
     #expect(!LinkPreviewPolicy.allowsInitial(URL(string: "https://apps.apple.com/us/app/id123")!))
   }
 
+  @Test func `context menu preserves blob and data links without live previews while hiding blocked and external links`() {
+    #expect(LinkPreviewPolicy.contextMenu(for: URL(string: "https://example.com/article")!) == .menuWithPreview)
+    #expect(LinkPreviewPolicy.contextMenu(for: URL(string: "http://example.com/")!) == .menuWithPreview)
+    #expect(LinkPreviewPolicy.contextMenu(for: URL(string: "blob:https://example.com/1234")!) == .menuOnly)
+    #expect(LinkPreviewPolicy.contextMenu(for: URL(string: "data:text/html,<h1>hi</h1>")!) == .menuOnly)
+    #expect(LinkPreviewPolicy.contextMenu(for: URL(string: "about:blank")!) == .menuOnly)
+    #expect(LinkPreviewPolicy.contextMenu(for: URL(string: "file:///etc/passwd")!) == .menuOnly)
+    #expect(LinkPreviewPolicy.contextMenu(for: URL(string: "\(BrowserURL.browseScheme)://settings")!) == .menuOnly)
+    #expect(LinkPreviewPolicy.contextMenu(for: URL(string: "ardia-browse://settings")!) == .none)
+    #expect(LinkPreviewPolicy.contextMenu(for: URL(string: "javascript:alert(1)")!) == .none)
+    #expect(LinkPreviewPolicy.contextMenu(for: URL(string: "vbscript:msgbox(1)")!) == .none)
+    #expect(LinkPreviewPolicy.contextMenu(for: URL(string: "tel:5551234")!) == .none)
+    #expect(LinkPreviewPolicy.contextMenu(for: URL(string: "mailto:a@example.com")!) == .none)
+    #expect(LinkPreviewPolicy.contextMenu(for: URL(string: "https://apps.apple.com/us/app/id123")!) == .none)
+  }
+
   @Test func `preview navigations block unsafe redirects, downloads, popups and non-web subframes`() {
     #expect(LinkPreviewPolicy.allowsNavigation(URL(string: "https://redirect.example/target")!, isMainFrame: true, hasTargetFrame: true, isDownload: false))
     #expect(!LinkPreviewPolicy.allowsNavigation(URL(string: "https://redirect.example/target")!, isMainFrame: true, hasTargetFrame: false, isDownload: false))

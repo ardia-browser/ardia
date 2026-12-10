@@ -89,9 +89,12 @@ public struct CertificateExceptions: Sendable {
     return (.useCredential, URLCredential(trust: trust))
   }
 
-  public func covers(_ url: URL?, isPrivate: Bool) -> Bool {
+  public func covers(_ url: URL?, certificate: Data?, isPrivate: Bool) -> Bool {
     guard let url, url.scheme?.lowercased() == "https", let rawHost = url.host(), let host = UntrustedSite.normalizedHost(rawHost) else { return false }
     let port = UntrustedSite.normalizedPort(url.port)
+    if let certificate {
+      return allows(host: host, port: port, certificate: certificate, isPrivate: isPrivate)
+    }
     return allowed.contains { $0.isPrivate == isPrivate && $0.site.host == host && $0.site.port == port }
   }
 

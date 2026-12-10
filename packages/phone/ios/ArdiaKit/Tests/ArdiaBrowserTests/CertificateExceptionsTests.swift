@@ -20,8 +20,8 @@ import Testing
     exceptions.allow(try #require(UntrustedSite(url: page, certificate: leaf)), isPrivate: false)
     #expect(!exceptions.allows(host: "self-signed.example", port: 443, certificate: leaf, isPrivate: false))
     #expect(!exceptions.allows(host: "www.self-signed.example", port: 8443, certificate: leaf, isPrivate: false))
-    #expect(exceptions.covers(page, isPrivate: false))
-    #expect(!exceptions.covers(URL(string: "https://self-signed.example/a"), isPrivate: false))
+    #expect(exceptions.covers(page, certificate: leaf, isPrivate: false))
+    #expect(!exceptions.covers(URL(string: "https://self-signed.example/a"), certificate: leaf, isPrivate: false))
   }
 
   @Test func `an Incognito exception never reaches normal tabs, and goes with the Incognito session`() throws {
@@ -43,8 +43,8 @@ import Testing
     exceptions.allow(UntrustedSite(url: URL(string: "https://[::1]:8443/a"), certificate: leaf)!, isPrivate: false)
     #expect(exceptions.allows(host: "::1", port: 8443, certificate: leaf, isPrivate: false))
     #expect(exceptions.allows(host: "[::1]", port: 8443, certificate: leaf, isPrivate: false))
-    #expect(exceptions.covers(URL(string: "https://[::1]:8443/b"), isPrivate: false))
-    #expect(!exceptions.covers(URL(string: "https://[::1]/a"), isPrivate: false))
+    #expect(exceptions.covers(URL(string: "https://[::1]:8443/b"), certificate: leaf, isPrivate: false))
+    #expect(!exceptions.covers(URL(string: "https://[::1]/a"), certificate: leaf, isPrivate: false))
   }
 
   @Test func `default port and non-positive protection-space port normalize to 443`() throws {
@@ -53,17 +53,31 @@ import Testing
     #expect(exceptions.allows(host: "default-port.example", port: 443, certificate: leaf, isPrivate: false))
     #expect(exceptions.allows(host: "default-port.example", port: 0, certificate: leaf, isPrivate: false))
     #expect(!exceptions.allows(host: "default-port.example", port: 8443, certificate: leaf, isPrivate: false))
-    #expect(exceptions.covers(URL(string: "https://default-port.example:443/b"), isPrivate: false))
-    #expect(!exceptions.covers(URL(string: "https://default-port.example:8443/b"), isPrivate: false))
+    #expect(exceptions.covers(URL(string: "https://default-port.example:443/b"), certificate: leaf, isPrivate: false))
+    #expect(!exceptions.covers(URL(string: "https://default-port.example:8443/b"), certificate: leaf, isPrivate: false))
   }
 
   @Test func `covers keeps Incognito and normal exceptions apart`() throws {
     var exceptions = CertificateExceptions()
     exceptions.allow(try #require(UntrustedSite(url: page, certificate: leaf)), isPrivate: true)
-    #expect(!exceptions.covers(page, isPrivate: false))
-    #expect(exceptions.covers(page, isPrivate: true))
+    #expect(!exceptions.covers(page, certificate: leaf, isPrivate: false))
+    #expect(exceptions.covers(page, certificate: leaf, isPrivate: true))
+    #expect(!exceptions.covers(page, certificate: nil, isPrivate: false))
+    #expect(exceptions.covers(page, certificate: nil, isPrivate: true))
     exceptions.forgetPrivate()
-    #expect(!exceptions.covers(page, isPrivate: true))
+    #expect(!exceptions.covers(page, certificate: leaf, isPrivate: true))
+    #expect(!exceptions.covers(page, certificate: nil, isPrivate: true))
+  }
+
+  @Test func `covers matches only the approved leaf certificate when trust is available`() throws {
+    var exceptions = CertificateExceptions()
+    exceptions.allow(try #require(UntrustedSite(url: page, certificate: leaf)), isPrivate: false)
+    #expect(exceptions.covers(page, certificate: leaf, isPrivate: false))
+    #expect(!exceptions.covers(page, certificate: other, isPrivate: false))
+    #expect(!exceptions.covers(page, certificate: Data(), isPrivate: false))
+    #expect(exceptions.covers(page, certificate: nil, isPrivate: false))
+    #expect(!exceptions.covers(URL(string: "https://self-signed.example/a"), certificate: nil, isPrivate: false))
+    #expect(!exceptions.covers(URL(string: "http://self-signed.example:8443/a"), certificate: leaf, isPrivate: false))
   }
 
   @Test func `approve authorizes only the exact refusal token and navigation generation`() throws {

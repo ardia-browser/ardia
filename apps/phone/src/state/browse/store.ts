@@ -124,7 +124,7 @@ export function startBrowser(beforeOpening: () => void = () => undefined, afterT
   archiveDueTabs();
   archiveTimer = setInterval(archiveDueTabs, AUTO_ARCHIVE_CHECK_MS);
   listenToPages(pageEvent);
-  onTabWritesStalled(() => showToast(tabWords.notSaved, "warning"));
+  onTabWritesStalled(() => showToast({ title: tabWords.notSaved, icon: "warning", outcome: "warning" }));
   if (!SCROLL_REST_IS_REPORTED) watchFrontScroll(frontPageId, pictureScrolledOrQuietPage);
   if (!currentPreferences().hasFinishedOnboarding) showOnboarding();
 }

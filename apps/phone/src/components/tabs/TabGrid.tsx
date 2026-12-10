@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
-import { haptics } from "../../state/app/haptics";
+import { haptic, haptics } from "../../state/app/haptics";
 import { Platform, Pressable, StyleSheet, Text, View, type ViewInstance } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { cancelAnimation, runOnJS, runOnUI, scrollTo, useAnimatedReaction, useAnimatedRef, useAnimatedScrollHandler, useAnimatedStyle, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
@@ -431,7 +431,7 @@ const TabGridTile = memo(function TabGridTile({ tab, selected, index, metrics, c
   const closeFromX = () => {
     if (leavingNow || lifted || dragging) return;
     if (onLeave(tab, false) === false) return;
-    haptics.barPress();
+    haptic("land");
   };
   const swiped = () => {
     if (leavingNow || lifted || dragging) return;

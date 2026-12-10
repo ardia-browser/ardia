@@ -4,7 +4,6 @@ import { GesturePressable as Pressable } from "./GesturePressable";
 import Animated from "react-native-reanimated";
 import { withAlpha } from "../../lib/color";
 import type { MaterialScheme } from "../../lib/material/schemes";
-import { haptics } from "../../state/app/haptics";
 import { usePageInsecure } from "../../state/browse/hooks";
 import { newTab, switchDeckIncognito } from "../../state/browse/store";
 import { menuOpenedHaptic } from "../../state/browse/tabMenus";
@@ -219,7 +218,6 @@ function OverviewControls({ scheme, search, incognito, privateCount = 0, onClose
             value={{ text: incognito ? "On" : "Off" }}
             hint={incognito ? "Shows your tabs." : "Shows your Incognito tabs."}
             scheme={scheme}
-            onPressIn={haptics.barPress}
             onPress={switchDeckIncognito}
             onLongPress={closesIncognito && onLongPress ? () => onLongPress() : undefined}
             longPressLabel={closesIncognito ? incognitoWords.closeIncognitoTabs : undefined}
@@ -272,7 +270,6 @@ function OverviewControls({ scheme, search, incognito, privateCount = 0, onClose
             hint={menusShown ? "Touch and hold for more options." : undefined}
             longPressLabel={menusShown && onLongPress ? "More Options" : undefined}
             scheme={scheme}
-            onPressIn={haptics.barPress}
             onPress={newTab}
             onLongPress={menusShown && onLongPress ? () => onLongPress() : undefined}
           />
@@ -305,7 +302,7 @@ function StartControls({ scheme, incognito, onSearch }: MaterialStartBarProps & 
 }
 
 export function MaterialBarIconButton({ testID, icon, label, hint, scheme, turned = false, onPress }: { testID: string; icon: SymbolName; label: string; hint?: string; scheme: MaterialScheme; turned?: boolean; onPress: () => void }) {
-  return <MaterialIconButton testID={testID} icon={icon} label={label} hint={hint} scheme={scheme} turned={turned} onPressIn={haptics.barPress} onPress={onPress} />;
+  return <MaterialIconButton testID={testID} icon={icon} label={label} hint={hint} scheme={scheme} turned={turned} onPress={onPress} />;
 }
 
 const styles = StyleSheet.create({

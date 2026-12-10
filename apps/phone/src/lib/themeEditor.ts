@@ -32,6 +32,7 @@ export function stopAt(theme: ThemeLook, x: number, y: number, side: number, rea
 }
 
 export function dialAngle(dx: number, dy: number, snap: number, notch: number): number {
+  "worklet";
   const degrees = ((Math.atan2(dx, -dy) * 180) / Math.PI + 360) % 360;
   const nearest = Math.round(degrees / notch) * notch;
   return (Math.abs(degrees - nearest) <= snap ? nearest : Math.round(degrees)) % 360;

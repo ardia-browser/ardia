@@ -2,6 +2,7 @@ import { createContext, useContext, useMemo, useState, type ComponentProps, type
 import { Platform, Pressable, StyleSheet, View, type StyleProp, type ViewInstance, type ViewStyle } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle, useSharedValue, withTiming, type SharedValue } from "react-native-reanimated";
+import { prepareHaptic, type HapticEvent } from "../../state/app/haptics";
 import { useReduceMotion } from "./contrast";
 import { pressMotion } from "./motion";
 import { type PressKind } from "./pressFeedback";
@@ -57,7 +58,7 @@ export function pressedScale(kind: Exclude<PressKind, "row"> | "glyph", held: nu
   return 1 - (1 - PRESSED_SCALE[kind]) * held;
 }
 
-export function usePressTouch(testID: string, disabled: boolean, reduceMotion = false) {
+export function usePressTouch(testID: string, disabled: boolean, reduceMotion = false, prepares: HapticEvent | null = null) {
   const held = useSharedValue(0);
   const touch = useMemo(
     () =>
@@ -66,6 +67,7 @@ export function usePressTouch(testID: string, disabled: boolean, reduceMotion = 
         .enabled(!disabled)
         .shouldCancelWhenOutside(true)
         .onTouchesDown(() => {
+          if (prepares) prepareHaptic(prepares);
           held.value = reduceMotion ? 1 : withTiming(1, pressMotion.down);
         })
         .onTouchesUp((_event, manager) => {
@@ -79,7 +81,7 @@ export function usePressTouch(testID: string, disabled: boolean, reduceMotion = 
         .onFinalize(() => {
           held.value = reduceMotion ? 0 : withTiming(0, pressMotion.up);
         }),
-    [held, testID, disabled, reduceMotion],
+    [held, testID, disabled, reduceMotion, prepares],
   );
   return { held, touch };
 }
@@ -91,7 +93,7 @@ export function PressInPlace({ label, hint, value, longPressLabel, actions, onPr
   const tracksRoundFocus = drawsRoundFocus && !disabled;
   const [keyboardFocused, setKeyboardFocused] = useState(false);
   if (keyboardFocused && !tracksRoundFocus) setKeyboardFocused(false);
-  const { held, touch } = usePressTouch(`pressInPlace:${label}`, disabled, reduceMotion);
+  const { held, touch } = usePressTouch(`pressInPlace:${label}`, disabled, reduceMotion, onLongPress ? "lift" : null);
   const dimsButton = dims === "button";
   const callerTransform = StyleSheet.flatten(style)?.transform;
   const rowLook = useAnimatedStyle(() => (dimsButton && kind === "row" ? { backgroundColor: !disabled && held.value > 0 ? rowPressed : ink.clear } : {}), [disabled, dimsButton, kind, rowPressed]);

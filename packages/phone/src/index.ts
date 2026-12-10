@@ -1,4 +1,5 @@
 export { appIcon } from "./appIcon";
+export { HAPTICS_MODULE, nativeHaptics, type HapticsNative, type HapticVoice } from "./haptics";
 export { blocking } from "./blocking";
 export { browseForMe, BrowseForMeSettings, type BrowseForMeEvent, type BrowseForMeOutcome, type ChatGPTAccountState, type ChatGPTModelChoice, type TalkToMeDownload, type TalkToMeState } from "./browseForMe";
 export { defaultBrowser, type DefaultBrowserStatus } from "./defaultBrowser";

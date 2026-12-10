@@ -47,10 +47,8 @@ function loadActions({
       copyLink: async () => undefined,
       openExternal: async () => true,
       preferredLanguage: () => "en",
-      pressHaptic: () => undefined,
       shareLink: async () => undefined,
       sharePageWithPrint: async () => null,
-      successHaptic: () => undefined,
       supportsNativePageMenu: () => false,
       supportsHomeScreenPinning: () => false,
     },
@@ -58,6 +56,7 @@ function loadActions({
       actionWords: {},
       blockingWords: { enabledToast: () => "", disabledToast: () => "" },
     },
+    "../app/haptics": { haptic: () => undefined },
     "../app/launchFlags": { launchValues: () => ({}) },
     "../browse/store": {
       cancelSearch: () => undefined,

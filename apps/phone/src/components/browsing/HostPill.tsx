@@ -2,7 +2,6 @@ import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } fro
 import { Platform, Pressable, StyleSheet, Text } from "react-native";
 import Animated, { runOnJS, useAnimatedReaction, useAnimatedStyle, useSharedValue, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
 import { isLabBuild } from "../../platform/lab";
-import { haptics } from "../../state/app/haptics";
 import { launchArguments } from "../../state/app/launchFlags";
 import { usePageInsecure } from "../../state/browse/hooks";
 import { usePageBusy } from "../../state/page/hooks";
@@ -36,7 +35,6 @@ export function HostPill({ tab, dark, wash = null, shown, anchors = false, sampl
   const [pressed, setPressed] = useState(false);
   const pressIn = () => {
     setPressed(true);
-    haptics.barPress();
   };
   const pressOut = () => setPressed(false);
   const glassShown = shown && back.centreGlass.shown;

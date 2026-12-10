@@ -2,7 +2,6 @@ import { useRef, type ReactNode, type Ref } from "react";
 import { StyleSheet, Text, View, type StyleProp, type ViewInstance, type ViewStyle } from "react-native";
 import Animated, { useAnimatedStyle, type SharedValue } from "react-native-reanimated";
 import { actionWords } from "../../lib/sharedWords";
-import { haptics } from "../../state/app/haptics";
 import { newTab } from "../../state/browse/store";
 import { useNavigation, usePageInsecure, usePageTone } from "../../state/browse/hooks";
 import { editPageQuery, menuBack, menuForward, menuReload, menuStop, openPageMenu, shareCurrentPage } from "../../state/page/actions";
@@ -73,7 +72,7 @@ export function DuoToolbar({ showsAddress, sidebarShown, sidebar, onToggleSideba
 
 function RoundButton({ icon, label, dark, incognito, enabled, onPress, buttonRef }: { icon: SymbolName; label: string; dark: boolean; incognito: boolean; enabled: boolean; onPress: () => void; buttonRef?: Ref<ViewInstance> }) {
   return (
-    <PressInPlace ref={buttonRef} label={label} disabled={!enabled} onPress={onPress} onPressIn={haptics.barPress} style={styles.round}>
+    <PressInPlace ref={buttonRef} label={label} disabled={!enabled} onPress={onPress} style={styles.round}>
       <ChromeSurface testID={`duoToolbar:${label}`} shape="circle" cornerRadius={capsule(DUO.toolbarButton)} incognito={incognito} dark={dark} style={styles.round}>
         <PlateSymbol name={icon} size={DUO.toolbarGlyph} role={enabled ? "foregroundPrimary" : "foregroundTertiary"} />
       </ChromeSurface>

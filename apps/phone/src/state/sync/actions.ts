@@ -1,7 +1,7 @@
 import { AppState, Platform } from "react-native";
 import { createConnectSession } from "./connectSession";
 import { watchShareFailures } from "./shareFailures";
-import { haptics } from "../app/haptics";
+import { haptic } from "../app/haptics";
 import { isDemoSession } from "../app/launchFlags";
 import { sync, type ConnectResult, type PhraseCheck, type SyncedDevice } from "../../platform/sync";
 import { choiceAfterMatchToggle, type ProfileLook } from "../../lib/profileLook";
@@ -233,19 +233,16 @@ export async function sendTab(tab: BrowserTab, device: SyncedDevice) {
   if (!isSyncableUrl(tab.url)) return;
   const profileSyncId = tab.profileSyncId ?? selectedProfileId();
   const key = sendDedupeKey(tab.id, device.id, profileSyncId, tab.url);
-  if (!sendDedupe.tryStart(key, Date.now())) {
-    haptics.selection();
-    return;
-  }
+  if (!sendDedupe.tryStart(key, Date.now())) return;
   let sent = false;
   try {
     const countUsage = usageCountingWindow();
     const sendKey = createSendKey();
+    const toastKey = `send-tab:${sendKey}`;
     sent = await settled(() => sync.send({ url: tab.url, title: tab.title, deviceId: device.id, profileSyncId, fromPrivateTab: tab.isPrivate, key: sendKey }), false);
     const afterEnqueue = (await settled(() => sync.status(), null)) ?? syncData().status;
     if (sent) {
       if (!tab.isPrivate) countUsage("tabs_sent");
-      const toastKey = `send-tab:${sendKey}`;
       const detail = sentDetail(webHost(tab.url), tab.isPrivate);
       if (afterEnqueue.isDemo) {
         showToast({ key: toastKey, stage: "sent", title: sentToast(device.name), detail, icon: "sent" });
@@ -264,13 +261,13 @@ export async function sendTab(tab: BrowserTab, device: SyncedDevice) {
           if (disposition === "sent") {
             updateToast(toastId, { key: toastKey, stage: "sent", title: sentToast(device.name), detail, icon: "sent" });
           } else if (disposition === "failed") {
-            updateToast(toastId, { key: toastKey, stage: "failed", title: couldNotSendToast(device.name), detail: couldNotSendDetail(status.phase, state), icon: "warning" });
+            updateToast(toastId, { key: toastKey, stage: "failed", title: couldNotSendToast(device.name), detail: couldNotSendDetail(status.phase, state), icon: "warning", outcome: "error" });
           } else if (!queuedInitially || status.phase !== afterEnqueue.phase) {
             updateToast(toastId, { key: toastKey, stage: "queued", title: queuedSendToast(device.name), detail: queuedSendDetail(status.phase), icon: "sent" });
           }
         });
       }
-    } else showToast({ title: couldNotSendToast(device.name), detail: couldNotSendDetail(afterEnqueue.phase), icon: "warning" });
+    } else showToast({ key: toastKey, title: couldNotSendToast(device.name), detail: couldNotSendDetail(afterEnqueue.phase), icon: "warning", outcome: "error" });
   } finally {
     sendDedupe.finish(key, sent, Date.now());
   }
@@ -286,10 +283,8 @@ export async function pinToMac(tab: BrowserTab, onSetup: () => void, showInTitle
   }
   const announce = (outcome: PinOutcome) => {
     const said = pinAnnouncement(outcome, showInTitle !== null, copy());
-    if (said.where === "title") {
-      showInTitle?.(said.text);
-      if (outcome === "pinned") haptics.success();
-    }
+    if (outcome === "pinned") haptic("land");
+    if (said.where === "title") showInTitle?.(said.text);
     else showToast(said.text, said.icon);
   };
   if (isTabPinned(tab)) {

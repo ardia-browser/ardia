@@ -5,7 +5,6 @@ import Animated, { useAnimatedProps, useAnimatedStyle, useSharedValue, type Shar
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
-import { haptics } from "../../state/app/haptics";
 import { usePageInsecure, useSurface } from "../../state/browse/hooks";
 import { useSearchOpen } from "../../state/search/hooks";
 import { useSelectedTab } from "../../state/tabs/hooks";
@@ -249,7 +248,6 @@ export function MaterialBarPill({ tab, scheme, wash = null, onExpand, onMore }: 
           accessibilityHint="Touch and hold for link options."
           {...screenReaderActions([{ name: "activate", run: onExpand }, ...menuActions])}
           android_ripple={{ color: scheme.onSurface, borderless: false, foreground: true }}
-          onPressIn={haptics.barPress}
           onPress={onExpand}
           onLongPress={onLongPress}
           style={[styles.pill, { backgroundColor: scheme.surfaceContainer }]}

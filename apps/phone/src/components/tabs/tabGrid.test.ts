@@ -376,8 +376,8 @@ function setupTabGrid(options: { platform?: "ios" | "android"; dragAvailable?: b
     const tileMod = loadTsModule(TAB_GRID_PATH, {
       react: tileHost.react,
       "../../state/app/haptics": {
+        haptic: (event: string) => tileHaptics.push(event),
         haptics: {
-          barPress: () => tileHaptics.push("barPress"),
           tap: () => tileHaptics.push("tap"),
           tick: () => tileHaptics.push("tick"),
         },
@@ -613,6 +613,13 @@ test("TabGrid blocks taps and swipes while dragging, and handles single-tab and 
   (closeEl.props.onPress as () => void)();
   assert.deepEqual(opened, []);
   assert.deepEqual(closed, []);
+  assert.deepEqual(tile.tileHaptics, []);
+
+  const ready = ctx.renderTile(soloTileEl);
+  const readyClose = findElements(ready.initial, (el) => el.props.testID === "tabGridClose")[0]!;
+  (readyClose.props.onPress as () => void)();
+  assert.deepEqual(closed, ["solo"]);
+  assert.deepEqual(ready.tileHaptics, ["land"]);
   ctx.host.unmount();
 });
 

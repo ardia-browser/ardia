@@ -25,7 +25,11 @@ import Testing
     return service
   }
 
-  func joined(timeout: TimeInterval = 20, schedule: SyncCoordination.Schedule? = nil) async throws -> Joined {
+  func joined(
+    timeout: TimeInterval = 20,
+    schedule: SyncCoordination.Schedule? = nil,
+    sleepBeforeForegroundCycle: (@MainActor (Duration) async throws -> Void)? = nil
+  ) async throws -> Joined {
     let sandbox = try Sandbox()
     let entropy = RecoveryPhrase.generateEntropy()
     let mac = try await SyncEndToEndTests().seededMac(sandbox, entropy: entropy)
@@ -33,6 +37,7 @@ import Testing
     source.tabs = [LocalTabRecord(url: "https://phone.example/", title: "Phone", lastActive: .now, profileSyncId: nil)]
     let clock = TestClock()
     let service = makeService(sandbox, source: source, clock: clock, timeout: timeout, schedule: schedule)
+    if let sleepBeforeForegroundCycle { service.sleepBeforeForegroundCycle = sleepBeforeForegroundCycle }
     let result = await service.connect(phrase: RecoveryPhrase.words(for: entropy).joined(separator: " "), folder: sandbox.root)
     try #require(result == .connected)
     await service.syncNow()
@@ -659,15 +664,14 @@ import Testing
 
   @Test(arguments: [false, true])
   func resignActiveFlushesAfterCancellingTheForegroundRead(cancelFlush: Bool) async throws {
-    let j = try await joined()
     let tick = Gate()
+    let j = try await joined(sleepBeforeForegroundCycle: { _ in await tick.wait() })
     let read = Gate()
     defer {
       tick.open()
       read.open()
       j.sandbox.remove()
     }
-    j.service.sleepBeforeForegroundCycle = { _ in await tick.wait() }
     let initialReads = j.source.reads
     j.service.appBecameActive()
     try #require(await Checkpoint.reached("the activation read") { j.source.reads > initialReads })
@@ -695,15 +699,14 @@ import Testing
   }
 
   @Test func expiredFlushDoesNotRepeatTheActivationRead() async throws {
-    let j = try await joined()
     let tick = Gate()
+    let j = try await joined(sleepBeforeForegroundCycle: { _ in await tick.wait() })
     let read = Gate()
     defer {
       tick.open()
       read.open()
       j.sandbox.remove()
     }
-    j.service.sleepBeforeForegroundCycle = { _ in await tick.wait() }
     j.source.beforeReturningRead = { await read.wait() }
     let initialReads = j.source.reads
     j.service.appBecameActive()
@@ -760,6 +763,50 @@ import Testing
 
     for waiter in waiters { #expect(await waiter.value) }
     #expect(j.source.reads == initialReads + 2)
+    await j.service.stopSyncing()
+  }
+
+  @Test func syncNowWaitsForTheNewFolderAfterAnOldFolderReadFinishes() async throws {
+    let j = try await joined()
+    let second = try Sandbox()
+    let checking = Gate()
+    let oldRead = Gate()
+    let newRead = Gate()
+    defer {
+      checking.open()
+      oldRead.open()
+      newRead.open()
+      j.sandbox.remove()
+      second.remove()
+    }
+    try FileManager.default.removeItem(at: second.folder)
+    try FileManager.default.copyItem(at: j.sandbox.folder, to: second.folder)
+    j.service.holdFolderCheck = { await checking.wait() }
+    j.source.beforeReturningRead = {
+      if oldRead.arrived == 0 { await oldRead.wait() } else { await newRead.wait() }
+    }
+
+    let changing = Task { await j.service.changeFolder(second.root) }
+    var returned = false
+    let syncing = Task {
+      await j.service.syncNow()
+      returned = true
+    }
+    j.service.appBecameActive()
+    try #require(await Checkpoint.reached("the old read and the new folder check") {
+      oldRead.arrived == 1 && checking.arrived == 1
+    })
+    oldRead.open()
+    await j.service.untilIdle()
+    checking.open()
+    try #require(await changing.value == .connected)
+    try #require(await Checkpoint.reached("syncNow at the new folder read") {
+      newRead.arrived == 1 && (returned || j.service.cycleWaiterCount == 1)
+    })
+    #expect(!returned)
+    newRead.open()
+    await syncing.value
+    #expect(j.service.phase == .updated)
     await j.service.stopSyncing()
   }
 

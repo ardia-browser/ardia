@@ -665,9 +665,9 @@ public final class SyncService {
   }
 
   public func syncNow() async {
+    await transitionsSettled()
     var requestSerial = cycleStartSerial
     for _ in 0..<3 {
-      await transitionsSettled()
       guard !Task.isCancelled, finishedCycleSerial <= requestSerial else { return }
       let before = transitionsRun
       let completion: CycleCompletion

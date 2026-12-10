@@ -99,6 +99,7 @@ public final class LiveServices {
     SyncBackground.coordinator = sync
     web.loginVault = vault
     web.sites = sites
+    web.background = SystemBackgroundWork()
     web.blocker.source = rules
     settings.ruleCount = { [weak rules] id in rules?.ruleCount(for: id) }
     nightShade.watch(web)

@@ -92,21 +92,45 @@ import Testing
     #expect(TabFileName.make(String(repeating: "a", count: 200), extension: "jpg") == nil)
   }
 
-  @Test func `session state round trips, refuses oversized blobs and prunes closed tabs`() throws {
+  @Test func `session state round trips through the disk, refuses oversized blobs and prunes closed tabs`() async throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: "ardia-web-tests-" + UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
     let store = SessionStateStore(directory: directory)
     store.save(Data([1, 2, 3]), for: "a")
     store.save(Data([4]), for: "b")
     store.save(Data([5]), for: "../c")
-    #expect(store.load("a") == Data([1, 2, 3]))
+    #expect(await store.load("a") == Data([1, 2, 3]))
     store.save(Data(count: SessionStateStore.longest + 1), for: "a")
-    #expect(store.load("a") == Data([1, 2, 3]))
+    await store.flushed()
+    let reopened = SessionStateStore(directory: directory)
+    #expect(await reopened.load("a") == Data([1, 2, 3]))
+    #expect(await reopened.load("b") == Data([4]))
     store.prune(keeping: ["a"])
-    #expect(store.load("b") == nil)
-    #expect(store.load("a") != nil)
+    await store.flushed()
+    #expect(await reopened.load("b") == nil)
+    #expect(await reopened.load("a") != nil)
     store.remove("a")
-    #expect(store.load("a") == nil)
+    #expect(await store.load("a") == nil)
+    await store.flushed()
+    #expect(await reopened.load("a") == nil)
+  }
+
+  @Test func `a burst of saves for one tab lands as the last one, and a later close wins over an earlier save`() async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: "ardia-web-tests-" + UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = SessionStateStore(directory: directory)
+    for step in 0..<200 {
+      store.save(Data([UInt8(step % 256), 7]), for: "a")
+      store.save(Data([UInt8(step % 256)]), for: "closed")
+      #expect(await store.load("a") == Data([UInt8(step % 256), 7]))
+    }
+    store.remove("closed")
+    await store.flushed()
+    let reopened = SessionStateStore(directory: directory)
+    #expect(await reopened.load("a") == Data([199, 7]))
+    #expect(await reopened.load("closed") == nil)
+    let files = try FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false))
+    #expect(files == ["a.session"])
   }
 
   @Test func `content rule list specs refuse unsafe identifiers and huge lists`() {

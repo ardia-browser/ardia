@@ -34,15 +34,28 @@ public final class WebTab: NSObject {
   private var pendingTransition: CoreTransition?
   private var isProvisional = false
   private var lastCommittedURL: URL?
+  private var restoring: Task<Void, Never>?
 
-  init(id: String, isPrivate: Bool, url: URL?, title: String, savedState: Data?, session: WebSession) {
+  init(id: String, isPrivate: Bool, url: URL?, title: String, session: WebSession) {
     state = PageState(tabID: id, isPrivate: isPrivate, url: url, title: title)
     pendingURL = url
-    pendingState = savedState
     self.session = session
     super.init()
     mediaProxy.receive = { [weak self] message in self?.receiveMedia(message) }
     loginProxy.receive = { [weak self] message in self?.receiveLogin(message) }
+    if !isPrivate { restoreState(from: session.sessions) }
+  }
+
+  private func restoreState(from sessions: SessionStateStore) {
+    let id = id
+    restoring = Task { [weak self] in
+      let saved = await sessions.load(id)
+      guard !Task.isCancelled, let self else { return }
+      self.restoring = nil
+      guard self.webView?.url == nil else { return }
+      if let saved, self.pendingState == nil { self.pendingState = saved }
+      if self.state.isLive, let view = self.webView { self.startPending(in: view) }
+    }
   }
 
   public var id: String { state.tabID }
@@ -51,7 +64,7 @@ public final class WebTab: NSObject {
   public func makeLive() {
     lastShown = .now
     state.isLive = true
-    guard let view = ensureWebView() else { return }
+    guard let view = ensureWebView(), restoring == nil else { return }
     guard !startPending(in: view) else { return }
     if recovery.pageShown() == .reload { restartAfterProcessEnded(in: view) }
   }
@@ -82,7 +95,11 @@ public final class WebTab: NSObject {
     guard NavigationPolicy.isWebPage(url) else { return }
     state.failure = nil
     pendingTransition = .typed
+    restoring?.cancel()
+    restoring = nil
     if let webView {
+      pendingURL = nil
+      pendingState = nil
       webView.load(URLRequest(url: url))
     } else {
       pendingURL = url
@@ -99,6 +116,7 @@ public final class WebTab: NSObject {
       return
     }
     state.failure = nil
+    guard restoring == nil else { return }
     guard let webView else { return makeLive() }
     if webView.url == nil, let url = state.url {
       webView.load(URLRequest(url: url))
@@ -179,6 +197,7 @@ public final class WebTab: NSObject {
     state.cancelRequests()
     snapshotTask?.cancel()
     refreshTimeout?.cancel()
+    restoring?.cancel()
     if let webView { teardown(webView) }
   }
 

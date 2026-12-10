@@ -32,6 +32,8 @@ public final class WebSession {
   @ObservationIgnored public var sites: SiteStore?
   @ObservationIgnored public internal(set) var neverSave = NeverSaveList()
   @ObservationIgnored private var pendingSaves: [UUID: PendingSave] = [:]
+  @ObservationIgnored public var background: any BackgroundWork = ImmediateBackgroundWork()
+  @ObservationIgnored private var keptTabIDs: Set<String>?
   #if canImport(ActivityKit)
   @ObservationIgnored private let liveActivities = DownloadLiveActivities()
   #endif
@@ -77,8 +79,7 @@ public final class WebSession {
   public func tab(for core: CoreTab) -> WebTab {
     if let existing = tabs[core.id] { return existing }
     let url = NavigationPolicy.pageLink(core.url)
-    let saved = core.isPrivate ? nil : sessions.load(core.id)
-    let tab = WebTab(id: core.id, isPrivate: core.isPrivate, url: url, title: core.title, savedState: saved, session: self)
+    let tab = WebTab(id: core.id, isPrivate: core.isPrivate, url: url, title: core.title, session: self)
     tabs[core.id] = tab
     return tab
   }
@@ -123,8 +124,12 @@ public final class WebSession {
       if liveTabID == id { liveTabID = nil }
     }
     if !snapshot.tabs.contains(where: \.isPrivate) { endPrivateSession() }
-    sessions.prune(keeping: Set(snapshot.tabs.filter { !$0.isPrivate }.map(\.id)))
-    snapshots.pruneDisk(keeping: Set(snapshot.tabs.filter { !$0.isPrivate }.map(\.id)))
+    guard snapshot.revision > 0 else { return }
+    let kept = Set(snapshot.tabs.filter { !$0.isPrivate }.map(\.id))
+    guard kept != keptTabIDs else { return }
+    keptTabIDs = kept
+    sessions.prune(keeping: kept)
+    snapshots.pruneDisk(keeping: kept)
   }
 
   public func didReceiveMemoryWarning() {
@@ -137,6 +142,8 @@ public final class WebSession {
   public func sceneDidEnterBackground() {
     for tab in tabs.values { tab.saveState() }
     liveTab?.captureSnapshot()
+    let sessions = sessions
+    background.run(named: "ardia.web.sessions") { await sessions.flushed() }
   }
 
   public func setInsets(top: CGFloat, bottom: CGFloat) {

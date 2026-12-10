@@ -267,6 +267,7 @@ pub struct System {
     pub updater: bool,
     pub official_plugins: bool,
     pub official_cli: bool,
+    pub official_cli_installed: bool,
     pub official_ai: bool,
     pub global_shortcut: bool,
     pub top_tabs: Option<bool>,
@@ -331,7 +332,7 @@ impl Row {
             When::Updater => system.updater,
             When::OfficialPlugins => system.official_plugins,
             When::OfficialCli => system.official_cli,
-            When::NoOfficialCli => !system.official_cli,
+            When::NoOfficialCli => !system.official_cli_installed,
             When::OfficialAi => system.official_ai,
             When::GlobalShortcut => system.global_shortcut,
             When::Always
@@ -382,9 +383,9 @@ impl Row {
             | When::Updater
             | When::OfficialPlugins
             | When::OfficialCli
-            | When::NoOfficialCli
             | When::OfficialAi
             | When::GlobalShortcut => true,
+            When::NoOfficialCli => !system.official_cli || settings.cli_control,
             When::Sidebar => !top,
             When::TopTabs => top,
             When::Glass => settings.interface_style == InterfaceStyle::Glass,
@@ -1736,6 +1737,7 @@ mod tests {
             updater: true,
             official_plugins: true,
             official_cli: true,
+            official_cli_installed: false,
             official_ai: true,
             global_shortcut: true,
             top_tabs: None,
@@ -1934,6 +1936,20 @@ mod tests {
         let windows = windows_system();
         assert!(!windows.official_cli);
         assert!(control.shown_in(&settings, &windows));
+        let on = Settings {
+            cli_control: true,
+            ..Settings::default()
+        };
+        assert!(
+            control.shown_in(&on, &linux),
+            "control left on without Command Line keeps its switch so it can be turned off"
+        );
+        let installed = System {
+            official_cli_installed: true,
+            ..linux
+        };
+        assert!(!control.shown_in(&on, &installed));
+        assert!(!control.shown_in(&settings, &installed));
         assert!(
             search_in("let programs control ardia", &settings, &linux)
                 .iter()

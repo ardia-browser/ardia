@@ -5442,11 +5442,8 @@ impl UiHost for AppCoordinator {
 
     fn turn_plugin_on(&self, name: String) {
         let v3 = self.plugins_v3();
-        let route = plugin_route(v3.as_ref());
-        route.turn_on(&name);
-        if name == crate::plugins::v3::CONTROL_PLUGIN
-            && (v3.is_none() || route.detail(&name).is_some_and(|detail| detail.enabled))
-        {
+        plugin_route(v3.as_ref()).turn_on(&name);
+        if name == crate::plugins::v3::CONTROL_PLUGIN && self.control_plugin_enabled() {
             self.set_control_by_user(true);
         }
         self.signal.emit(ardia_ui::host_data::HostTopics::PLUGINS);
@@ -6354,12 +6351,15 @@ impl UiHost for AppCoordinator {
         if !fresh || name != crate::plugins::v3::CONTROL_PLUGIN {
             return Some(delivered);
         }
+        let control_was_on = self.program_control_on();
         let (answer, reply) = futures::channel::oneshot::channel();
         let weak = self.weak();
         self.spawn(async move {
             let outcome = delivered.await.unwrap_or_else(|_| Err(String::new()));
             if outcome.is_ok()
+                && !control_was_on
                 && let Some(coordinator) = weak.upgrade()
+                && coordinator.control_plugin_enabled()
             {
                 coordinator.set_control_by_user(true);
             }

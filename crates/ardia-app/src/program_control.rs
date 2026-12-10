@@ -567,6 +567,15 @@ impl AppCoordinator {
         self.store().snapshot().settings.cli_control
     }
 
+    pub(crate) fn control_plugin_enabled(&self) -> bool {
+        let v3 = self.plugins_v3();
+        let route = crate::plugins::v3::settings_route::Route { v3: v3.as_ref() };
+        v3.is_none()
+            || route
+                .detail(crate::plugins::v3::CONTROL_PLUGIN)
+                .is_some_and(|detail| detail.enabled)
+    }
+
     pub(crate) fn watch_control_writes(&self) {
         let writes = self.bridge.lock().program_control.writes();
         self.store().on_commit(move |state| {

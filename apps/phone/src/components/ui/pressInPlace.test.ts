@@ -477,6 +477,7 @@ function createConsumerHarness() {
     floatingBarLayout: { control: 44, gap: 10, menuSymbol: 18, siteIcon: 14, addressSpacing: 8, addressLead: 14 },
     iconRoles: { newTab: "plus" },
     startLayout: { circleGlyph: 18 },
+    useReduceMotion: () => false,
     useWashTint: () => "rgba(0,0,0,0.08)",
   };
 
@@ -489,7 +490,7 @@ function createConsumerHarness() {
       "react-native-gesture-handler": gestureHandler,
       "../../state/app/haptics": { haptics },
       "../ui": uiBarrel,
-      "../ui/PressInPlace": { PressedGlyph: Stub("PressedGlyph") },
+      "../ui/PressInPlace": { PressedGlyph: Stub("PressedGlyph"), pressedScale: () => 1, usePressTouch: () => ({ held: { value: 0 }, touch: {} }) },
       ...extraMocks,
     });
     const component = mod[exportName] as (p: Record<string, unknown>) => unknown;
@@ -583,7 +584,9 @@ test("all glass bar button consumers wire round={true} to PressInPlace and activ
       useBarReturn: () => ({
         centreGlass: { shown: true, shownMs: 0 },
         sidesGlass: { shown: true, shownMs: 0 },
-        ids: { anchor: "a", face: "f" },
+        plusGlass: { shown: true, shownMs: 0 },
+        plusShown: true,
+        ids: { anchor: "a", face: "f", plusAnchor: "p", plusFace: "pf" },
         leading: {},
         trailing: {},
         sidesShown: true,
@@ -593,6 +596,7 @@ test("all glass bar button consumers wire round={true} to PressInPlace and activ
         centreGlyphs: {},
       }),
     },
+    "./PlusSurface": { PlusSurface: Stub("PlusSurface"), usePlusSystemGlass: () => false },
     "./AddressFace": { AddressFace: Stub("AddressFace"), AddressLeaf: Stub("AddressLeaf"), DestinationFallbackLeaf: Stub("DestinationFallbackLeaf") },
     "./DownloadIndicator": { DownloadIndicator: Stub("DownloadIndicator") },
     "../../state/browse/destination": {

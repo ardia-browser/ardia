@@ -17,7 +17,7 @@ import { deckLive } from "../../state/browse/deckTurn";
 import { refreshHiddenDeck } from "../../state/browse/deckHold";
 import { closePageMenu, editPageQuery, openDockedSiteSettings, openPageMenu } from "../../state/page/actions";
 import { useDrawnMenuOpen, useFindOpen, useMenuDocked, usePressOpen, useReaderTabId } from "../../state/page/hooks";
-import { ARRIVAL_COVER_ID, arriveAtNeighbour, holdBarAction, type BarAction, takeCommittedBarAction, captureCurrentCover, deckPullBegan, deckPullReleased, deckPullSettled, newTab, pageLaidOut, pageLayoutLeft, showDeck, swipeOrder, swipeToNeighbour, switchToNeighbour, useBrowse } from "../../state/browse/store";
+import { ARRIVAL_COVER_ID, arriveAtNeighbour, holdBarAction, type BarAction, takeCommittedBarAction, captureCurrentCover, deckPullBegan, deckPullReleased, deckPullSettled, newTab, newTabFromPlus, pageLaidOut, pageLayoutLeft, showDeck, swipeOrder, swipeToNeighbour, switchToNeighbour, useBrowse } from "../../state/browse/store";
 import { useSearchCoversTone, useSearchFromDockedMenu, useSearchOpen } from "../../state/search/hooks";
 import { shownPageTone, usePages } from "../../state/pages/store";
 import { reportBarPill } from "../../state/search/stageBar";
@@ -400,7 +400,7 @@ const BrowsingPage = memo(function BrowsingPage({ tab, primed }: { tab: BrowserT
     now();
   }, [barKept]);
   const tabsOrHeld = useMemo(() => heldOr("tabs", showDeck), [heldOr]);
-  const plusOrHeld = useMemo(() => heldOr("plus", newTab), [heldOr]);
+  const plusOrHeld = useMemo(() => heldOr("plus", newTabFromPlus), [heldOr]);
   const pageMenuOrHeld = useCallback(() => {
     if (barKept && routeBarToDestination(shownTab.current, "more")) return;
     const landed = heldFor();
@@ -622,7 +622,7 @@ const NO_AHEAD: { card: BrowserTab; side: -1 | 1; inner: string }[] = [];
 function runBarAction(action: BarAction) {
   if (action === "address") editPageQuery();
   else if (action === "more") openPageMenu();
-  else if (action === "plus") newTab();
+  else if (action === "plus") newTabFromPlus();
   else if (action === "tabs") void showDeck();
 }
 

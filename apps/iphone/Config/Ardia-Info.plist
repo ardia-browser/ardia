@@ -14,6 +14,7 @@
 	<array>
 		<string>com.ardia.browser.ios.sync</string>
 		<string>com.ardia.browser.ios.share-outbox</string>
+		<string>com.ardia.browser.ios.download.*</string>
 	</array>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>

@@ -35,12 +35,10 @@ public nonisolated struct DownloadActivityAttributes: Codable, Hashable, Sendabl
   public var downloadID: String
   public var title: String
   public var site: String?
-  public var isPrivate: Bool
 
-  public init(downloadID: String, title: String, site: String?, isPrivate: Bool) {
+  public init(downloadID: String, title: String, site: String?) {
     self.downloadID = downloadID
     self.title = title
     self.site = site
-    self.isPrivate = isPrivate
   }
 }

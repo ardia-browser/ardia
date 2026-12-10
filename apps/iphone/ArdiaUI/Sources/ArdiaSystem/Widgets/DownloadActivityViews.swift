@@ -48,7 +48,6 @@
 
     private var caption: Text? {
       if isStale { return Text("Open Ardia to see its progress") }
-      if attributes.isPrivate { return state.fraction == nil ? Text("Downloading…") : nil }
       return Text(verbatim: state.progressText)
     }
 
@@ -69,7 +68,7 @@
             Text("Cancel")
           }
           .buttonStyle(.bordered)
-          .accessibilityLabel(attributes.isPrivate ? Text("Cancel Download") : Text("Cancel Download \(attributes.title)"))
+          .accessibilityLabel(Text("Cancel Download \(attributes.title)"))
         }
       }
     }

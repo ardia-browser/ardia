@@ -179,6 +179,15 @@ import Testing
     #expect(results == [true, false, false, true, true])
   }
 
+  @Test func `a slow download still refreshes before the activity goes stale`() {
+    var pacing = DownloadActivityPacing()
+    let results = [
+      pacing.shouldUpdate(received: 0, expected: 1000, at: 0),
+      pacing.shouldUpdate(received: 10, expected: 1000, at: 14),
+      pacing.shouldUpdate(received: 11, expected: 1000, at: 15),
+    ]
+    #expect(results == [true, false, true])
+    #expect(DownloadActivityPacing.refresh < DownloadActivityPacing.staleAfter)
   }
 }
 

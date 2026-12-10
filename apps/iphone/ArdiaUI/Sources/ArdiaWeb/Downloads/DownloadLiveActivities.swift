@@ -6,6 +6,7 @@ import Foundation
 final class DownloadLiveActivities: DownloadObserving {
   private var activities: [UUID: String] = [:]
   private var pacing: [UUID: DownloadActivityPacing] = [:]
+  private let continuation = DownloadContinuation()
   private let now: () -> TimeInterval
 
   init(now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
@@ -13,13 +14,17 @@ final class DownloadLiveActivities: DownloadObserving {
   }
 
   func downloadChanged(_ item: DownloadCenter.Item) {
-    guard !item.isPrivate else { return }
     switch item.phase {
     case .running:
+      if item.name != DownloadName.fallback || item.received > 0 { continuation.begin(item) }
+      continuation.update(item)
+      guard !item.isPrivate, !continuation.isContinued(item.id) else { return }
       progressed(item)
     case .finished:
+      continuation.finish(item)
       end(item, state: .init(bytes: item.received, total: item.expected ?? item.received, phase: .done))
     case .failed(let reason):
+      continuation.finish(item)
       end(item, state: .init(bytes: item.received, total: item.expected, phase: .failed, detail: reason == .cancelled ? nil : reason.detail))
     }
   }
@@ -30,16 +35,15 @@ final class DownloadLiveActivities: DownloadObserving {
       var pace = pacing[item.id] ?? DownloadActivityPacing()
       guard pace.shouldUpdate(received: item.received, expected: item.expected, at: now()) else { return }
       pacing[item.id] = pace
-      Task { await Self.find(activityID)?.update(ActivityContent(state: state, staleDate: nil)) }
+      let content = ActivityContent(state: state, staleDate: .now.addingTimeInterval(DownloadActivityPacing.staleAfter))
+      Task { await Self.find(activityID)?.update(content) }
       return
     }
-    guard item.name != DownloadName.fallback || item.received > 0,
-      DownloadActivityPacing.wanted(expected: item.expected, received: item.received),
-      ActivityAuthorizationInfo().areActivitiesEnabled
-    else { return }
-    let attributes = DownloadActivityAttributes(downloadID: item.id.uuidString, title: item.name, site: item.site, isPrivate: false)
+    guard DownloadActivityPacing.wanted(expected: item.expected, received: item.received), ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+    let attributes = DownloadActivityAttributes(downloadID: item.id.uuidString, title: item.name, site: item.site)
     do {
-      activities[item.id] = try Activity.request(attributes: attributes, content: ActivityContent(state: state, staleDate: nil)).id
+      let content = ActivityContent(state: state, staleDate: .now.addingTimeInterval(DownloadActivityPacing.staleAfter))
+      activities[item.id] = try Activity.request(attributes: attributes, content: content).id
       var pace = DownloadActivityPacing()
       _ = pace.shouldUpdate(received: item.received, expected: item.expected, at: now())
       pacing[item.id] = pace

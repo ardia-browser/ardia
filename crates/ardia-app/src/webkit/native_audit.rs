@@ -150,9 +150,8 @@ fn message_sends(a: &mut Audit) {
     inst!(a, c"NSAlert", "setMessageText:", (&NSString) -> ());
     inst!(a, c"NSAlert", "setInformativeText:", (&NSString) -> ());
     inst!(a, c"NSAlert", "addButtonWithTitle:", (&NSString) -> Got);
-    class!(a, c"NSTextField", "new", () -> Got);
+    class!(a, c"NSTextField", "textFieldWithString:", (&NSString) -> Got);
     inst!(a, c"NSTextField", "setFrame:", (NSRect) -> ());
-    inst!(a, c"NSTextField", "setStringValue:", (&NSString) -> ());
     inst!(a, c"NSAlert", "setAccessoryView:", (Object) -> ());
     inst!(a, c"NSAlert", "window", () -> Got);
     inst!(a, c"NSAlert", "setShowsSuppressionButton:", (Bool) -> ());

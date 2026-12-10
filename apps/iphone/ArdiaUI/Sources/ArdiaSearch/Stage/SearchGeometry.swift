@@ -15,6 +15,7 @@ nonisolated enum SearchGeometry {
   static let tuckDrop: CGFloat = 36
   static let hostLeading: CGFloat = 13
   static let leadID = "searchLead"
+  static let fieldID = "searchField"
   static let noAnchorWidthShare: CGFloat = 0.6
   static let departLift: CGFloat = 120
 

@@ -112,7 +112,7 @@ struct DeckPlusButton: View {
       handedOff: app.shell.search?.anchor == .deckPlus
     )
     .modifier(MorphID(id: SearchAnchorID.deckPlus.rawValue, namespace: morph))
-    .searchAnchor(.deckPlus, shape: .circle, glyph: .symbol("plus"))
+    .searchAnchor(.deckPlus, shape: .circle, glyph: .symbol("plus"), tint: SpaceInk.glassTint(for: app.spaceLook, incognito: incognito))
     .contextMenu { menu }
     .roundMenuPreview()
     .accessibilityLabel("New Tab")

@@ -44,6 +44,8 @@ struct PageBar: View {
   @Environment(\.searchMorphNamespace) private var morph
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var pillWidth: CGFloat = 120
+  @State private var labelWidth: CGFloat = 100
+  @State private var labelSlot: CGFloat = 200
 
   private var fold: CGFloat { presentation == .folded ? 1 : 0 }
   private var hidden: Bool { presentation == .hidden }
@@ -53,7 +55,13 @@ struct PageBar: View {
     GlassEffectContainer(spacing: GlassTokens.barMergeSpacing) {
       ZStack {
         row
-        addressShape
+        if reduceMotion {
+          addressShape
+            .id(presentation == .folded)
+            .transition(.opacity)
+        } else {
+          addressShape
+        }
       }
     }
     .frame(width: geometry.screen.width, height: geometry.screen.height, alignment: .topLeading)
@@ -64,6 +72,8 @@ struct PageBar: View {
     .animation(Motion.layout.animation(reduceMotion: reduceMotion), value: presentation)
     .incognitoGlassScheme(incognito)
   }
+
+  private var anchorTint: RGBA? { incognito ? nil : tint }
 
   private var glass: Glass {
     GlassTokens.glass(interactive: true, tint: tint, incognito: incognito)
@@ -82,7 +92,7 @@ struct PageBar: View {
         .handedOff(hiddenAnchor == .barPlus)
         .frame(width: geometry.control, height: geometry.control)
         .materializedGlass(shown, glass, in: .circle, handedOff: hiddenAnchor == .barPlus)
-        .searchAnchor(.barPlus, shape: .circle, glyph: .symbol("plus"))
+        .searchAnchor(.barPlus, shape: .circle, glyph: .symbol("plus"), tint: anchorTint)
         .modifier(MorphID(id: .barPlus, namespace: morph))
         .position(x: geometry.plusButton.midX - slide, y: geometry.plusButton.midY)
     }
@@ -120,19 +130,11 @@ struct PageBar: View {
   private var addressCapsule: some View {
     HStack(spacing: 0) {
       Button(action: actions.editAddress) {
-        HStack(spacing: 6) {
-          if incognito {
-            IncognitoEyes(size: IncognitoEyes.Size.bar)
-              .foregroundStyle(.secondary)
-              .frame(width: 28, height: 28)
-          }
-          leadingMark(size: FaviconSize.bar, lockSize: 14.72)
-          HostText(host: page.barHost, font: .system(size: 15))
-            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-        }
-        .padding(.leading, 13)
-        .frame(maxWidth: .infinity, minHeight: geometry.control, alignment: .leading)
-        .contentShape(.rect)
+        Color.clear
+          .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { labelSlot = $0 }
+          .padding(.leading, BarLabel.barLeading)
+          .frame(maxWidth: .infinity, minHeight: geometry.control)
+          .contentShape(.rect)
       }
       .buttonStyle(.plain)
       .accessibilityLabel(String(localized: "Address"))
@@ -171,12 +173,14 @@ struct PageBar: View {
         .accessibilityHidden(true)
     }
     .frame(width: frame.width, height: height)
+    .overlay(alignment: .leading) { sharedLabel }
+    .background { measuredLabel }
     .overlay(alignment: .bottom) { loadingLine }
     .clipShape(.capsule)
     .presentationSource(.reader)
     .handedOff(hiddenAnchor == .address)
     .materializedGlass(true, glass, in: .capsule, handedOff: hiddenAnchor == .address)
-    .searchAnchor(.address, shape: .capsule, glyph: .host(page.barHost))
+    .searchAnchor(.address, shape: .capsule, glyph: .host(page.barHost), tint: anchorTint)
     .modifier(MorphID(id: .address, namespace: morph))
     .contentShape(.contextMenuPreview, Capsule())
     .contextMenu { addressMenu }
@@ -263,25 +267,53 @@ struct PageBar: View {
     }
   }
 
-  private var pillContent: some View {
+  private func addressLabel<Host: View>(@ViewBuilder host: () -> Host) -> some View {
     HStack(spacing: 6) {
       if incognito {
-        IncognitoEyes(size: IncognitoEyes.Size.pill).foregroundStyle(.secondary)
+        IncognitoEyes(size: IncognitoEyes.Size.bar)
+          .foregroundStyle(.secondary)
+          .frame(width: 28, height: 28)
       }
-      leadingMark(size: FaviconSize.pill, lockSize: 13)
-      Text(page.barHost)
-        .font(.system(size: 13.5, weight: .medium))
-        .lineLimit(1)
-        .truncationMode(.head)
-        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+      leadingMark(size: FaviconSize.bar, lockSize: 14.72)
+      host()
+    }
+    .foregroundStyle(.primary)
+    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+  }
+
+  private var sharedLabel: some View {
+    addressLabel { HostText(host: page.barHost, font: .system(size: 15)) }
+      .frame(width: fold == 1 ? labelWidth : labelSlot, alignment: .leading)
+      .scaleEffect(fold == 1 ? BarLabel.pillScale : 1, anchor: .leading)
+      .padding(.leading, fold == 1 ? BarLabel.pillLeading : BarLabel.barLeading)
+      .allowsHitTesting(false)
+      .accessibilityHidden(true)
+  }
+
+  private var measuredLabel: some View {
+    addressLabel { Text(page.barHost).font(.system(size: 15)).lineLimit(1) }
+      .fixedSize()
+      .hidden()
+      .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { labelWidth = $0 }
+  }
+
+  private var pillContent: some View {
+    HStack(spacing: 6) {
+      Color.clear.frame(width: labelWidth * BarLabel.pillScale, height: 1)
       DownloadIndicator(downloads: downloads, size: .pill, accent: Color(rgb: lineColor), visible: fold == 1 && hiddenAnchor != .address, open: actions.openDownloads)
     }
-    .padding(.horizontal, 12)
+    .padding(.horizontal, BarLabel.pillLeading)
     .frame(height: BarGeometry.pillHeight)
     .fixedSize()
     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pillWidth = $0 }
     .foregroundStyle(.primary)
   }
+}
+
+private enum BarLabel {
+  static let barLeading: CGFloat = 13
+  static let pillLeading: CGFloat = 12
+  static let pillScale: CGFloat = 13.5 / 15
 }
 
 private struct MorphID: ViewModifier {

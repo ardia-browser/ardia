@@ -19,9 +19,12 @@ struct SearchStage: View {
   @State private var phase = MorphPhase.anchored
   @State private var contentShown = false
   @State private var glyphShown = true
+  @State private var tintShown = true
   @State private var backdropShown = false
   @State private var wantsFocus = true
   @State private var drag: CGFloat = 0
+  @State private var keyboardOverlap: CGFloat = 0
+  @State private var pinnedRaise: CGFloat?
   @State private var departing = false
   @State private var selectAllToken = 0
   @State private var pendingDelete: String?
@@ -60,22 +63,29 @@ struct SearchStage: View {
         backdrop
         GlassEffectContainer(spacing: GlassTokens.barMergeSpacing) {
           ZStack(alignment: .bottom) {
-            if phase != .open, !reduceMotion {
-              lead(container: proxy.size)
+            if !reduceMotion {
+              lead(container: proxy.size, raise: raise(proxy))
             }
             VStack(spacing: 0) {
               companion(width: proxy.size.width)
                 .opacity(contentShown ? companionOpacity(height: proxy.size.height) : 0)
-              fieldBar(height: proxy.size.height)
+              fieldBar(height: proxy.size.height, raise: raise(proxy))
                 .padding(.horizontal, SearchGeometry.fieldSideInset)
                 .padding(.top, SearchGeometry.fieldKeyboardGap)
-                .padding(.bottom, SearchGeometry.fieldKeyboardGap)
+                .padding(.bottom, SearchGeometry.fieldKeyboardGap + raise(proxy))
             }
             .offset(y: departing ? -SearchGeometry.departLift : SearchDismiss.offset(for: drag))
             .opacity(departing ? 0 : 1)
           }
           .incognitoGlassScheme(incognito)
         }
+      }
+    }
+    .ignoresSafeArea(.keyboard)
+    .onKeyboardOverlapChange { overlap, animated in
+      withAnimation(animated && !reduceMotion ? KeyboardCurve.animation : nil) {
+        keyboardOverlap = overlap
+        if overlap > 0, drag == 0 { pinnedRaise = nil }
       }
     }
     .accessibilityAddTraits(.isModal)
@@ -127,9 +137,13 @@ struct SearchStage: View {
     return max(1 - drag / (height + SearchDismiss.upwardLimit), 0)
   }
 
-  private func lead(container: CGSize) -> some View {
+  private func raise(_ proxy: GeometryProxy) -> CGFloat {
+    pinnedRaise ?? max(keyboardOverlap - proxy.safeAreaInsets.bottom, 0)
+  }
+
+  private func lead(container: CGSize, raise: CGFloat) -> some View {
     let anchorFrame = session.anchor.flatMap { model.searchAnchors[$0]?.frame }
-    let field = SearchGeometry.fieldFrame(container: container, height: fieldHeight, bottomInset: 0)
+    let field = SearchGeometry.fieldFrame(container: container, height: fieldHeight, bottomInset: raise)
     let frame = SearchGeometry.leadFrame(anchor: anchorFrame, field: field)
     return Color.clear
       .frame(width: frame.width, height: frame.height)
@@ -138,6 +152,15 @@ struct SearchStage: View {
       .frame(width: container.width, height: container.height)
       .allowsHitTesting(false)
       .accessibilityHidden(true)
+  }
+
+  private var anchorTint: RGBA? {
+    session.anchor.flatMap { model.searchAnchors[$0]?.tint }
+  }
+
+  private var fieldGlass: Glass {
+    guard let anchorTint, !incognito else { return .regular }
+    return .regular.tint(anchorTint.color.opacity(tintShown ? 1 : 0))
   }
 
   private var anchorGlyph: SearchAnchorGlyph? {
@@ -162,7 +185,7 @@ struct SearchStage: View {
     return .center
   }
 
-  private func fieldBar(height: CGFloat) -> some View {
+  private func fieldBar(height: CGFloat, raise: CGFloat) -> some View {
     HStack(spacing: SearchGeometry.accessorySpacing) {
       SearchTextField(
         text: query.text,
@@ -198,10 +221,10 @@ struct SearchStage: View {
     }
     .clipShape(.capsule)
     .contentShape(.capsule)
-    .glassEffect(.regular, in: .capsule)
-    .matchedGeometryEffect(id: SearchGeometry.leadID, in: localMorph, properties: .frame, isSource: false)
+    .glassEffect(fieldGlass, in: .capsule)
+    .matchedGeometryEffect(id: phase == .open ? SearchGeometry.fieldID : SearchGeometry.leadID, in: localMorph, properties: .frame, isSource: false)
     .frame(height: fieldHeight)
-    .gesture(dismissDrag(height: height))
+    .simultaneousGesture(dismissDrag(height: height, raise: raise))
   }
 
   private var accessories: some View {
@@ -323,10 +346,11 @@ struct SearchStage: View {
     )
   }
 
-  private func dismissDrag(height containerHeight: CGFloat) -> some Gesture {
-    DragGesture(minimumDistance: SearchDismiss.activation)
+  private func dismissDrag(height containerHeight: CGFloat, raise: CGFloat) -> some Gesture {
+    DragGesture(minimumDistance: SearchDismiss.activation, coordinateSpace: .global)
       .onChanged { value in
         guard abs(value.translation.width) < SearchDismiss.horizontalFailure || abs(value.translation.height) > abs(value.translation.width) else { return }
+        if pinnedRaise == nil { pinnedRaise = raise }
         drag = value.translation.height
         if drag > SearchDismiss.keyboardRelease, wantsFocus { wantsFocus = false }
       }
@@ -351,13 +375,17 @@ struct SearchStage: View {
     if reduceMotion {
       phase = .open
       glyphShown = false
+      tintShown = false
       withAnimation(Motion.fade) { contentShown = true }
       return
     }
     Task { @MainActor in
       await Task.yield()
       guard phase == .anchored else { return }
-      withAnimation(Motion.layout.animation) { phase = .open }
+      withAnimation(Motion.layout.animation) {
+        phase = .open
+        tintShown = false
+      }
       withAnimation(SearchMorph.glyphOut) { glyphShown = false }
       withAnimation(Motion.fade) { contentShown = true }
     }
@@ -384,6 +412,8 @@ struct SearchStage: View {
     let fold = fromDrag ? Motion.handoff.animation(velocity: velocity, over: max(SearchDismiss.foldDistance - drag, 1)) : Motion.layout.animation
     withAnimation(fold) {
       phase = .closing
+      tintShown = true
+      pinnedRaise = nil
       drag = 0
     } completion: {
       handBack()

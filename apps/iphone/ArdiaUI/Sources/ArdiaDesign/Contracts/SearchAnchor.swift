@@ -25,6 +25,7 @@ nonisolated public protocol SearchAnchor: Sendable {
   var frame: CGRect { get }
   var shape: SearchAnchorShape { get }
   var glyph: SearchAnchorGlyph { get }
+  var tint: RGBA? { get }
 }
 
 nonisolated public struct ResolvedSearchAnchor: SearchAnchor, Hashable {
@@ -32,12 +33,14 @@ nonisolated public struct ResolvedSearchAnchor: SearchAnchor, Hashable {
   public let frame: CGRect
   public let shape: SearchAnchorShape
   public let glyph: SearchAnchorGlyph
+  public let tint: RGBA?
 
-  public init(id: SearchAnchorID, frame: CGRect, shape: SearchAnchorShape, glyph: SearchAnchorGlyph) {
+  public init(id: SearchAnchorID, frame: CGRect, shape: SearchAnchorShape, glyph: SearchAnchorGlyph, tint: RGBA? = nil) {
     self.id = id
     self.frame = frame
     self.shape = shape
     self.glyph = glyph
+    self.tint = tint
   }
 }
 
@@ -46,9 +49,10 @@ nonisolated public struct SearchAnchorSource {
   public let bounds: Anchor<CGRect>
   public let shape: SearchAnchorShape
   public let glyph: SearchAnchorGlyph
+  public let tint: RGBA?
 
   public func resolved(in proxy: GeometryProxy) -> ResolvedSearchAnchor {
-    ResolvedSearchAnchor(id: id, frame: proxy[bounds], shape: shape, glyph: glyph)
+    ResolvedSearchAnchor(id: id, frame: proxy[bounds], shape: shape, glyph: glyph, tint: tint)
   }
 }
 
@@ -65,9 +69,9 @@ nonisolated extension EnvironmentValues {
 }
 
 extension View {
-  public func searchAnchor(_ id: SearchAnchorID, shape: SearchAnchorShape, glyph: SearchAnchorGlyph) -> some View {
+  public func searchAnchor(_ id: SearchAnchorID, shape: SearchAnchorShape, glyph: SearchAnchorGlyph, tint: RGBA? = nil) -> some View {
     anchorPreference(key: SearchAnchorPreferenceKey.self, value: .bounds) { bounds in
-      [id: SearchAnchorSource(id: id, bounds: bounds, shape: shape, glyph: glyph)]
+      [id: SearchAnchorSource(id: id, bounds: bounds, shape: shape, glyph: glyph, tint: tint)]
     }
   }
 }

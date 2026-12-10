@@ -110,6 +110,8 @@ public nonisolated enum CoreEvent: Hashable, Sendable {
   case downloadsChanged
   case settingsChanged
   case outboxIngested(count: UInt32)
+  case outboxWaiting(count: UInt32)
+  case outboxDropped(refused: UInt32, expired: UInt32)
   case storageProblem(code: StorageCode)
   case resync
 }

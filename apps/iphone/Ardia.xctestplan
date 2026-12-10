@@ -25,6 +25,38 @@
         "identifier": "ArdiaShellTests",
         "name": "ArdiaShellTests"
       }
+    },
+    {
+      "parallelizable": true,
+      "target": {
+        "containerPath": "container:ArdiaUI",
+        "identifier": "ArdiaPageMenuTests",
+        "name": "ArdiaPageMenuTests"
+      }
+    },
+    {
+      "parallelizable": true,
+      "target": {
+        "containerPath": "container:ArdiaUI",
+        "identifier": "ArdiaSettingsTests",
+        "name": "ArdiaSettingsTests"
+      }
+    },
+    {
+      "parallelizable": true,
+      "target": {
+        "containerPath": "container:ArdiaUI",
+        "identifier": "ArdiaOnboardingTests",
+        "name": "ArdiaOnboardingTests"
+      }
+    },
+    {
+      "parallelizable": true,
+      "target": {
+        "containerPath": "container:ArdiaUI",
+        "identifier": "ArdiaSystemTests",
+        "name": "ArdiaSystemTests"
+      }
     }
   ],
   "version": 1

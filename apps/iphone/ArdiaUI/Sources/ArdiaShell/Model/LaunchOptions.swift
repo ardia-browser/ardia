@@ -59,8 +59,15 @@ public struct LaunchOptions: Hashable, Sendable {
     case "history": .library(.history)
     case "bookmarks": .library(.bookmarks)
     case "downloads": .library(.downloads)
+    case "pageMenu": .pageMenu
+    case let name where name.hasPrefix("settings:"): settingsPage(String(name.dropFirst("settings:".count)))
     default: nil
     }
+  }
+
+  static func settingsPage(_ page: String) -> SheetRoute? {
+    guard !page.isEmpty, page.count <= 32, page.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else { return nil }
+    return .settings(page: page)
   }
 
   static func searchAnchor(named name: String) -> SearchAnchorID? {

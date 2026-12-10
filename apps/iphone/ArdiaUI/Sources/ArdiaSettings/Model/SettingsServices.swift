@@ -1,0 +1,34 @@
+import Foundation
+import Observation
+import SwiftUI
+
+public protocol SettingsServices: SettingsStorage {
+  var offers: SettingsOffers { get }
+  var sync: SyncSummary { get }
+  var connect: ConnectProgress { get }
+  var scanner: ScannerState { get }
+  var passwords: PasswordsState { get }
+  var filterLists: [FilterListRow] { get }
+  var myFilters: String { get }
+  var trustedHosts: [String] { get }
+  var sitePermissions: [SitePermissionRow] { get }
+  var engines: [SearchEngineRow] { get }
+  var syncedEngine: String? { get }
+  var appIconName: String { get }
+  var appVersion: String { get }
+  var isBusy: Set<SettingsBusy> { get }
+  func checkPhrase(_ text: String) -> PhraseStatus
+  func run(_ command: SettingsCommand) async -> Bool
+}
+
+nonisolated public enum SettingsBusy: Hashable, Sendable {
+  case syncing
+  case stopping
+  case updatingLists
+  case clearing
+  case connecting
+}
+
+nonisolated extension EnvironmentValues {
+  @Entry public var settingsServices: (any SettingsServices)?
+}

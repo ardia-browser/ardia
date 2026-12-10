@@ -1,34 +1,75 @@
-import ArdiaDesign
+import ArdiaSystem
+import Network
 import SwiftUI
 import UIKit
 
 final class ShareViewController: UIViewController {
+  private var model: ShareSheetModel?
+  private var pathMonitor: NWPathMonitor?
+  private var loading: Task<Void, Never>?
+
   override func viewDidLoad() {
     super.viewDidLoad()
-    let host = UIHostingController(rootView: SharePlaceholder { [weak self] in self?.finish() })
+    let model = ShareSheetModel(
+      outbox: CoreOutboxWriter(),
+      recentsStore: DefaultsShareRecentsStore(),
+      open: { [weak self] url in
+        guard let self else { return false }
+        return await ContainingAppOpener.open(url, context: extensionContext, from: self)
+      },
+      finish: { [weak self] in self?.extensionContext?.completeRequest(returningItems: nil) },
+      cancel: { [weak self] in
+        self?.extensionContext?.cancelRequest(withError: NSError(domain: NSCocoaErrorDomain, code: NSUserCancelledError))
+      }
+    )
+    self.model = model
+    let request = ShareInputLoader.Request(items: extensionContext?.inputItems.compactMap { $0 as? NSExtensionItem } ?? [])
+    let host = UIHostingController(rootView: ShareSheetHost(model: model))
     addChild(host)
     host.view.frame = view.bounds
     host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     view.addSubview(host.view)
     host.didMove(toParent: self)
+    watchNetwork(model)
+    loading = Task {
+      async let snapshot = Self.loadSnapshot()
+      let item = await ShareInputLoader.read(request, source: .shareExtension, gate: CoreLinkGate())
+      model.show(item, snapshot: await snapshot)
+    }
   }
 
-  private func finish() {
-    extensionContext?.completeRequest(returningItems: nil)
+  override func viewDidDisappear(_ animated: Bool) {
+    super.viewDidDisappear(animated)
+    pathMonitor?.cancel()
+    loading?.cancel()
+  }
+
+  @concurrent
+  private static func loadSnapshot() async -> SystemSnapshot {
+    SnapshotStore.shared?.load() ?? .empty
+  }
+
+  private func watchNetwork(_ model: ShareSheetModel) {
+    let monitor = NWPathMonitor()
+    monitor.pathUpdateHandler = { path in
+      let offline = path.status != .satisfied
+      Task { @MainActor in model.setOffline(offline) }
+    }
+    monitor.start(queue: .global(qos: .utility))
+    pathMonitor = monitor
   }
 }
 
-struct SharePlaceholder: View {
-  let done: () -> Void
+struct ShareSheetHost: View {
+  let model: ShareSheetModel
+  @State private var icon: UIImage?
 
   var body: some View {
-    NavigationStack {
-      ContentUnavailableView("Send to Mac", systemImage: "laptopcomputer")
-        .toolbar {
-          ToolbarItem(placement: .cancellationAction) {
-            Button("Cancel", systemImage: "xmark", action: done)
-          }
-        }
-    }
+    ShareSheetView(model: model, icon: icon.map { Image(uiImage: $0) })
+      .task(id: model.item.link) {
+        icon = nil
+        guard let link = model.item.link else { return }
+        icon = await FaviconFetcher.icon(for: link)
+      }
   }
 }

@@ -22,6 +22,7 @@ public final class AppModel {
   public var spaceLook: SpaceLook = .defaultLook
   public var isIncognito = false
   public var onboardingStep: Int?
+  public private(set) var outboxWaiting: UInt32 = 0
 
   @ObservationIgnored private let intake: LinkIntake
   @ObservationIgnored private let background: any BackgroundWork
@@ -155,10 +156,21 @@ public final class AppModel {
     case .macTabs:
       send(.present(.spaces))
     case .inbox:
-      background.run(named: "ardia.inbox") { [weak self] in
-        _ = try? await self?.core.ingestOutbox()
-      }
+      ingestOutbox()
       send(.openDeck)
+    }
+  }
+
+  public func ingestOutbox() {
+    let core = core
+    background.run(named: "ardia.inbox") { [weak self] in
+      do throws(CoreError) {
+        let report = try await core.ingestOutboxReport()
+        self?.outboxWaiting = report.waiting
+        if report.needsSyncCycle { await core.runSyncCycle() }
+      } catch {
+        self?.reportStorage(error)
+      }
     }
   }
 
@@ -201,7 +213,9 @@ public final class AppModel {
       refreshTabs()
     case .storageProblem:
       toasts.show(.unsavedChanges())
-    case .historyChanged, .bookmarksChanged, .downloadsChanged, .settingsChanged, .outboxIngested:
+    case .outboxWaiting(let count):
+      outboxWaiting = count
+    case .historyChanged, .bookmarksChanged, .downloadsChanged, .settingsChanged, .outboxIngested, .outboxDropped:
       break
     }
   }

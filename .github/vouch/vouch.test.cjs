@@ -741,6 +741,29 @@ test("Engine CI re-runs when its vouch job let nothing through, whatever its eng
   assert.equal(vouch.gateJobOf("checks.yml"), "gate");
 });
 
+test("a newer run that ran nothing, such as Engine CI's run for a title edit, doesn't hide the build its gate held back", async () => {
+  const nothingRan = [{ name: "gate", conclusion: "skipped" }, { name: "vouch", conclusion: "skipped" }, { name: "checks", conclusion: "skipped" }];
+  const held = [{ name: "gate", conclusion: "success" }, { name: "vouch", conclusion: "success" }, { name: "checks", conclusion: "skipped" }];
+  const built = [{ name: "gate", conclusion: "success" }, { name: "vouch", conclusion: "success" }, { name: "checks", conclusion: "success" }];
+  const github = fakeGithub({
+    engineRuns: {
+      s9: [runOf(9, 942), runOf(9, 941, "completed", "skipped"), runOf(9, 940)],
+      s10: [runOf(10, 952), runOf(10, 951)],
+      s11: [runOf(11, 962, "in_progress"), runOf(11, 961)],
+    },
+    jobs: { 942: nothingRan, 940: held, 952: nothingRan, 951: built, 961: held },
+  });
+  for (const [number, sha] of [[9, "s9"], [10, "s10"], [11, "s11"]]) {
+    await invoke("run", {
+      github,
+      eventName: "pull_request_target",
+      payload: { action: "labeled", label: { name: "run-ci" }, pull_request: pr(number, "stranger", { sha }) },
+    });
+  }
+  assert.deepEqual(github.named("actions.reRunWorkflow").map((call) => call.params.run_id), [940]);
+  assert.ok(!github.named("actions.listJobsForWorkflowRun").some((call) => call.params.run_id === 941), "a skipped run's jobs are never read");
+});
+
 test("every gated workflow has a gate job that only fork pull requests run, and builds when it is skipped", () => {
   const workflows = path.join(__dirname, "..", "workflows");
   const forkOnly = "if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository";

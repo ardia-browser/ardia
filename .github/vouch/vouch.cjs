@@ -521,7 +521,7 @@ function runBelongsTo(pr) {
     run.head_repository.full_name === headRepository;
 }
 
-async function newestRun(session, workflow, pr, { waitForCompletion }) {
+async function runsNewestFirst(session, workflow, pr, { waitForCompletion }) {
   const { github, repo } = session;
   for (let attempt = 1; ; attempt += 1) {
     const { data } = await github.rest.actions.listWorkflowRuns({
@@ -531,11 +531,35 @@ async function newestRun(session, workflow, pr, { waitForCompletion }) {
       head_sha: pr.head.sha,
       per_page: 100,
     });
-    const newest = data.workflow_runs.find(runBelongsTo(pr)) || null;
-    const settled = !newest || newest.status === "completed";
-    if (settled || !waitForCompletion || attempt === RUN_SETTLE_ATTEMPTS) return newest;
+    const runs = data.workflow_runs.filter(runBelongsTo(pr)).sort((a, b) => b.id - a.id);
+    const settled = !runs.length || runs[0].status === "completed";
+    if (settled || !waitForCompletion || attempt === RUN_SETTLE_ATTEMPTS) return runs;
     await session.settle();
   }
+}
+
+async function skippedBuildRun(session, workflow, pr, { waitForCompletion }) {
+  const { github, repo } = session;
+  const gateJob = gateJobOf(workflow);
+  for (const run of await runsNewestFirst(session, workflow, pr, { waitForCompletion })) {
+    if (run.status !== "completed") return null;
+    if (run.conclusion === "skipped") continue;
+    if (run.conclusion !== "success") return null;
+    const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
+      ...repo,
+      run_id: run.id,
+      filter: "latest",
+      per_page: 100,
+    });
+    if (jobs.length > 0 && jobs.every((job) => job.conclusion === "skipped")) continue;
+    const buildJobs = jobs.filter((job) => !NOT_BUILD_JOBS.includes(job.name));
+    const gateSkippedTheBuild =
+      jobs.some((job) => job.name === gateJob && job.conclusion === "success") &&
+      buildJobs.length > 0 &&
+      buildJobs.every((job) => job.conclusion === "skipped");
+    return gateSkippedTheBuild ? run : null;
+  }
+  return null;
 }
 
 async function rerunSkippedBuilds(session, pr, { waitForCompletion = false } = {}) {
@@ -544,27 +568,14 @@ async function rerunSkippedBuilds(session, pr, { waitForCompletion = false } = {
   const started = [];
   if (!headSha) return started;
   for (const workflow of GATED_WORKFLOWS) {
-    const newest = await newestRun(session, workflow, pr, { waitForCompletion });
-    if (!newest || newest.status !== "completed" || newest.conclusion !== "success") continue;
-    const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
-      ...repo,
-      run_id: newest.id,
-      filter: "latest",
-      per_page: 100,
-    });
-    const gateJob = gateJobOf(workflow);
-    const buildJobs = jobs.filter((job) => !NOT_BUILD_JOBS.includes(job.name));
-    const gateSkippedTheBuild =
-      jobs.some((job) => job.name === gateJob && job.conclusion === "success") &&
-      buildJobs.length > 0 &&
-      buildJobs.every((job) => job.conclusion === "skipped");
-    if (!gateSkippedTheBuild) continue;
+    const run = await skippedBuildRun(session, workflow, pr, { waitForCompletion });
+    if (!run) continue;
     try {
-      await write(session, () => github.rest.actions.reRunWorkflow({ ...repo, run_id: newest.id }));
-      started.push({ workflow, runId: newest.id, number: pr.number });
-      core.info(`Re-ran ${workflow} run ${newest.id} for #${pr.number}`);
+      await write(session, () => github.rest.actions.reRunWorkflow({ ...repo, run_id: run.id }));
+      started.push({ workflow, runId: run.id, number: pr.number });
+      core.info(`Re-ran ${workflow} run ${run.id} for #${pr.number}`);
     } catch (error) {
-      core.warning(`Could not re-run ${workflow} run ${newest.id} for #${pr.number}: ${error.message}`);
+      core.warning(`Could not re-run ${workflow} run ${run.id} for #${pr.number}: ${error.message}`);
     }
   }
   return started;

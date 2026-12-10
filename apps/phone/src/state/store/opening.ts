@@ -1,5 +1,5 @@
 import type { ClosableDatabase, SqlDatabase, SqlValue } from "../../lib/sqlDatabase.ts";
-import { readOpenTabs, readPreferences } from "./browserDatabase.ts";
+import { newestVisits, readOpenTabs, readPreferences } from "./browserDatabase.ts";
 import { migrate, SCHEMA_VERSION } from "./schema.ts";
 
 export type StoreFiles = {
@@ -37,8 +37,16 @@ function probe(files: StoreFiles): Probe {
     const integrity = db.first<{ integrity_check: string }>("PRAGMA integrity_check(1)");
     if (!integrity) throw new Error("Browser database integrity check returned no result");
     if (integrity.integrity_check !== "ok") throw new Error(`SQLITE_CORRUPT: ${integrity.integrity_check}`);
-    readOpenTabs(db);
-    readPreferences(db);
+    try {
+      readOpenTabs(db);
+      readPreferences(db);
+      newestVisits(db, 0);
+    } catch (error) {
+      if (error instanceof Error && /no such (?:column|table):/i.test(`${error.message} ${String(error.cause ?? "")}`)) {
+        throw new Error("SQLITE_CORRUPT: Browser database is missing a required table or column", { cause: error });
+      }
+      throw error;
+    }
     return { db, migrated: migration.from > 0 && migration.from < migration.to };
   } catch (failure) {
     try {

@@ -1,6 +1,7 @@
 package com.ardia.browser.android
 
 import android.content.Intent
+import com.ardia.appmodel.SystemLink
 import com.ardia.browser.android.share.PhoneShareActivity
 import com.ardia.browser.android.share.ShareSheetModel
 import com.ardia.browser.android.share.SharedPage
@@ -64,7 +65,7 @@ class ShareSheetTest {
     @Test
     fun theShareActivitySendsATrustedSearchToArdia() {
         val words = "best tapas in lisbon"
-        val intent = shareSearch(words)
+        val intent = shareText(words)
         val key = LinkKey.of(RuntimeEnvironment.getApplication())
         assertTrue(LinkKey.matches(intent.getStringExtra(LinkKey.EXTRA), key))
         assertEquals(mapOf("kind" to "search", "query" to words, "source" to "extension"), trustedLink(intent, key))
@@ -72,7 +73,7 @@ class ShareSheetTest {
 
     @Test
     fun aLongSharedSearchFitsTheIntakeLimitAfterEncodingAndSigning() {
-        val intent = shareSearch("界".repeat(4_000))
+        val intent = shareText("界".repeat(4_000))
         val uri = requireNotNull(intent.dataString)
         assertTrue(uri.toByteArray(Charsets.UTF_8).size < PhoneSystemLinks.LONGEST_LINK)
         val result = trustedLink(intent, LinkKey.of(RuntimeEnvironment.getApplication()))
@@ -80,10 +81,11 @@ class ShareSheetTest {
         assertEquals("界".repeat(2_048), result?.get("query"))
     }
 
-    private fun shareSearch(text: String): Intent {
+    private fun shareText(text: String): Intent {
         val context = RuntimeEnvironment.getApplication()
+        val shared = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
         ShareSheetModel(
-            SharedPage.from(text, null), synced, TestScope(),
+            PhoneShareActivity.sharedPage(shared), synced, TestScope(),
             { PhoneShareActivity.openInMain(context, it) }, { _, _ -> true }, {}, {},
         ).openInArdia()
         return requireNotNull(shadowOf(context).nextStartedActivity)
@@ -106,17 +108,19 @@ class ShareSheetTest {
     }
 
     @Test
-    fun aPageWhoseEncodedLinkExceedsTheIntakeLimitCannotOpen() {
+    fun aPageWhoseEncodedLinkExceedsTheIntakeLimitOpensWithItsRawUrl() {
         val context = RuntimeEnvironment.getApplication()
         val url = "https://example.com/?x=" + "&".repeat(12_000) + "z"
         assertTrue(PhoneSystemLinks.fitsLink(url))
-        val model = ShareSheetModel(
-            SharedPage.from(url, null), synced, TestScope(),
-            { PhoneShareActivity.openInMain(context, it) }, { _, _ -> true }, {}, {},
-        )
-        model.openInArdia()
-        assertEquals(ShareSheetModel.Phase.Done(ShareSheetModel.Message.CouldNotOpen, false), model.phase)
-        assertNull(shadowOf(context).nextStartedActivity)
+        assertFalse(PhoneSystemLinks.fitsLink(SystemLink.Open(url).uri))
+
+        val intent = shareText(url)
+        val key = LinkKey.of(context)
+        assertEquals(url, intent.dataString)
+        assertTrue(LinkKey.matches(intent.getStringExtra(LinkKey.EXTRA), key))
+        assertEquals(mapOf("kind" to "open", "url" to url, "source" to "extension"), trustedLink(intent, key))
+        val unsigned = Intent(intent).apply { removeExtra(LinkKey.EXTRA) }
+        assertEquals(mapOf("kind" to "open", "url" to url, "source" to "web"), trustedLink(unsigned, key))
     }
 
     @Test
@@ -170,5 +174,5 @@ class ShareSheetTest {
     }
 
     private fun model(page: SharedPage, snapshot: SystemSnapshot, opened: MutableList<String> = ArrayList()) =
-        ShareSheetModel(page, snapshot, TestScope(), { opened.add(it); true }, { _, _ -> true }, {}, {})
+        ShareSheetModel(page, snapshot, TestScope(), { opened.add(it.uri); true }, { _, _ -> true }, {}, {})
 }

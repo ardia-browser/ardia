@@ -11,6 +11,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import com.ardia.appmodel.SystemLink
+import com.ardia.browser.BrowserUrl
 import com.ardia.browser.android.SystemIntents
 import com.ardia.browser.android.system.SystemDevice
 import com.ardia.browser.android.system.SystemStore
@@ -61,10 +63,16 @@ class PhoneShareActivity : ComponentActivity() {
         private const val TEXT_LIMIT = 16 * 1024
         private const val SUBJECT_LIMIT = 1024
 
-        internal fun openInMain(context: Context, link: String): Boolean {
-            if (!PhoneSystemLinks.fitsLink(link)) return false
+        internal fun openInMain(context: Context, link: SystemLink): Boolean {
+            val uri = link.uri
+            val handoff = when {
+                PhoneSystemLinks.fitsLink(uri) -> SystemIntents.main(context, uri)
+                link is SystemLink.Open && BrowserUrl.isWeb(link.url) && PhoneSystemLinks.fitsLink(link.url) ->
+                    SystemIntents.main(context, link.url).putExtra(PhoneSystemLinks.SOURCE_EXTRA, "extension")
+                else -> return false
+            }
             return try {
-                context.startActivity(SystemIntents.main(context, link))
+                context.startActivity(handoff)
                 true
             } catch (missing: ActivityNotFoundException) {
                 false

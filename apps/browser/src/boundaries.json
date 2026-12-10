@@ -3442,7 +3442,7 @@
       "id": "phone-links:webLinks",
       "source": "phone-other-app",
       "detected": false,
-      "guard": "an http(s) link handed to Ardia as the default browser (openURLContexts, ACTION_VIEW) is taken only with an http or https scheme, dropped over 32 KiB of UTF-8 natively, and linkRules refuses one with control characters or over 32 KiB of UTF-8; it opens as a new tab in the current mode and is marked fromAnotherApp unless replayed",
+      "guard": "an http(s) link handed to Ardia as the default browser (openURLContexts, ACTION_VIEW) is taken only with an http or https scheme, dropped over 32 KiB of UTF-8 natively, and linkRules refuses one with control characters or over 32 KiB of UTF-8. Default browser links open a new tab in the current mode and are marked fromAnotherApp unless replayed. Android assigns the extension source to a raw share handoff only if the intent carries the install key",
       "checks": [
         "packages/phone/ios/PhoneSystem.swift#receive(url: URL)",
         "apps/phone/src/lib/inputLimits.ts#isCleanUrl",
@@ -3492,11 +3492,13 @@
       "id": "phone-share:extensionInput",
       "source": "phone-other-app",
       "detected": false,
-      "guard": "the Share and Open in Ardia extensions take only an http(s) URL, or the first http(s) link found in shared text; Android's share target takes the first http(s) link in at most 64 KiB of EXTRA_TEXT. What they hand the app goes through the app group inbox or a link and the guards below. Both share sheets cut search text to 2,048 UTF-16 units before encoding and signing the handoff",
+      "guard": "the Share and Open in Ardia extensions take only an http(s) URL, or the first http(s) link found in shared text; Android's share activity looks for the first http(s) link in the first 16,384 UTF-16 units of EXTRA_TEXT. Both share sheets cut search text to 2,048 UTF-16 units before encoding and signing the handoff. When a shared URL would exceed the 32 KiB wrapper limit, iOS can queue it in the app group inbox and Android can send it in a signed explicit ACTION_VIEW intent if the raw http(s) URL fits 32 KiB",
       "checks": [
         "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/SystemExtensionSupport.swift#firstLink",
         "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/SystemInputLimits.swift#sharedSearch",
         "packages/phone/android/src/main/java/com/ardia/phone/PhoneSystemLinks.kt#sharedSearch",
+        "apps/phone/android/app/src/main/java/com/ardia/browser/android/share/PhoneShareActivity.kt#TEXT_LIMIT",
+        "apps/phone/android/app/src/main/java/com/ardia/browser/android/share/PhoneShareActivity.kt#openInMain",
         "apps/phone/android/app/src/test/java/com/ardia/browser/android/ShareSheetTest.kt#aLongSharedSearchFitsTheIntakeLimitAfterEncodingAndSigning"
       ]
     },
@@ -3533,12 +3535,13 @@
       "id": "phone-page:title",
       "source": "page",
       "detected": false,
-      "guard": "the page title in browser state and visit payloads crosses the bridge cut to 1,024 UTF-16 units (PagePayloads.pageTitle on both phones). New tab and history writes cut titles to 1,024 UTF-16 units before SQLite stores them. Sync can still export longer titles from existing rows. A history visit whose address uses more than 32 KiB of UTF-8 is dropped",
+      "guard": "the page title in browser state and visit payloads crosses the bridge cut to 1,024 UTF-16 units (PagePayloads.pageTitle on both phones). Tab writes cut titles to 1,024 UTF-16 units before SQLite stores them. New and imported history visits use the same title limit and drop URLs over 32 KiB of UTF-8. Sync can still export longer titles from existing rows",
       "checks": [
         "packages/phone/ios/PagePayloads.swift#pageTitle",
         "packages/phone/android/src/main/java/com/ardia/phone/PagePayloads.kt#pageTitle",
         "apps/phone/src/state/history/historyLog.ts#storedTitle",
         "apps/phone/src/state/store/browserDatabase.ts#clampText",
+        "apps/phone/src/state/legacy/importRules.ts#planVisit",
         "apps/phone/src/state/history/historyLog.test.ts#a page can't store a megabyte title"
       ]
     },

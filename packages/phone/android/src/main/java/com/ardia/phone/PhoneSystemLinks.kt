@@ -146,7 +146,10 @@ object PhoneSystemLinks {
     private fun view(uri: Uri, declaredSource: String?, signed: Boolean): Map<String, Any?>? {
         val scheme = uri.scheme?.lowercase() ?: return null
         if (!fitsLink(uri.toString())) return null
-        if (scheme == "http" || scheme == "https") return mapOf("kind" to "open", "url" to uri.toString(), "source" to "web")
+        if (scheme == "http" || scheme == "https") {
+            val source = if (signed && declaredSource == "extension") "extension" else "web"
+            return mapOf("kind" to "open", "url" to uri.toString(), "source" to source)
+        }
         if (scheme != SystemLink.SCHEME) return null
         val source = when {
             !signed -> "system"

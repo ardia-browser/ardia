@@ -287,54 +287,65 @@ const nullValue = () => null;
 const appearance = () => ({ dark: false, canvas: "#fff" });
 const styleSheet = { create: <T,>(styles: T) => styles };
 
-test("startup quarantines a damaged visits index and reports recovery when the UI is ready", (t) => {
-  t.mock.timers.enable({ apis: ["setInterval"] });
-  const directory = mkdtempSync(join(tmpdir(), "ardia-visits-"));
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
-  const file = join(directory, "browser.db");
-  const quarantined = join(directory, "browser.db.corrupt-1700");
-  const seeded = nodeDatabase(file);
-  seeded.exec("PRAGMA page_size = 1024");
-  migrate(seeded);
-  seeded.run("INSERT INTO visits (url, title, visitedAt, transition) VALUES (?, ?, 1, 'link')", ["https://old.example/", "Old"]);
-  const index = seeded.first<{ rootpage: number }>("SELECT rootpage FROM sqlite_schema WHERE name = 'visits_visitedAt'");
-  seeded.close();
-  assert.ok(index);
-  const damaged = readFileSync(file);
-  damaged[(index.rootpage - 1) * 1024] = 0xff;
-  writeFileSync(file, damaged);
+for (const damage of ["a damaged visits index", "a renamed visits column"]) {
+  test(`startup quarantines a database with ${damage} and reports recovery when the UI is ready`, (t) => {
+    t.mock.timers.enable({ apis: ["setInterval"] });
+    const directory = mkdtempSync(join(tmpdir(), "ardia-visits-"));
+    t.after(() => rmSync(directory, { recursive: true, force: true }));
+    const file = join(directory, "browser.db");
+    const quarantined = join(directory, "browser.db.corrupt-1700");
+    const seeded = nodeDatabase(file);
+    seeded.exec("PRAGMA page_size = 1024");
+    migrate(seeded);
+    seeded.run("INSERT INTO visits (url, title, visitedAt, transition) VALUES (?, ?, 1, 'link')", ["https://old.example/", "Old"]);
+    if (damage === "a renamed visits column") {
+      seeded.exec("ALTER TABLE visits RENAME COLUMN visitedAt TO oldVisitedAt");
+      assert.equal(seeded.first<{ user_version: number }>("PRAGMA user_version")?.user_version, 2);
+      assert.equal(seeded.first<{ integrity_check: string }>("PRAGMA integrity_check(1)")?.integrity_check, "ok");
+      seeded.close();
+    } else {
+      const index = seeded.first<{ rootpage: number }>("SELECT rootpage FROM sqlite_schema WHERE name = 'visits_visitedAt'");
+      seeded.close();
+      assert.ok(index);
+      const bytes = readFileSync(file);
+      bytes[(index.rootpage - 1) * 1024] = 0xff;
+      writeFileSync(file, bytes);
+    }
+    const damaged = readFileSync(file);
 
-  const store = openStore({
-    open: () => nodeDatabase(file),
-    openReadOnly: () => existsSync(file) ? nodeDatabase(file, true) : null,
-    openMemory: () => nodeDatabase(),
-    setAside: (stamp) => {
-      renameSync(file, join(directory, `browser.db.corrupt-${stamp}`));
-      return true;
-    },
-  }, () => 1700);
-  const warnings: string[][] = [];
-  let acknowledged = false;
-  const { browse, tabs } = harness("ios", {
-    "../history/store": { history: () => createHistoryLog(store.db) },
-    "../store/database": { browserDatabaseHealth: () => store.health },
-    "../store/opening": { STORE_HEALTH_WORDS },
-    "../../platform/database": { acknowledgeBrowserDatabaseRecovery: () => { acknowledged = true; } },
-    "../toasts/store": { showToast: (message: string, icon: string) => warnings.push([message, icon]) },
+    const store = openStore({
+      open: () => nodeDatabase(file),
+      openReadOnly: () => existsSync(file) ? nodeDatabase(file, true) : null,
+      openMemory: () => nodeDatabase(),
+      setAside: (stamp) => {
+        renameSync(file, join(directory, `browser.db.corrupt-${stamp}`));
+        return true;
+      },
+    }, () => 1700);
+    const warnings: string[][] = [];
+    let acknowledged = false;
+    const { browse, tabs } = harness("ios", {
+      "../history/store": { history: () => createHistoryLog(store.db) },
+      "../store/database": { browserDatabaseHealth: () => store.health },
+      "../store/opening": { STORE_HEALTH_WORDS },
+      "../../platform/database": { acknowledgeBrowserDatabaseRecovery: () => { acknowledged = true; } },
+      "../toasts/store": { showToast: (message: string, icon: string) => warnings.push([message, icon]) },
+    });
+    t.mock.method(tabs, "loadTabs", noop);
+    t.mock.method(tabs, "archiveDueTabs", noop);
+    t.mock.method(tabs, "onTabWritesStalled", noop);
+    browse.startBrowser();
+    assert.deepEqual(readFileSync(quarantined), damaged);
+    assert.equal(store.health, "recovered");
+    assert.equal(store.quarantined, true);
+    assert.deepEqual(warnings, []);
+    assert.equal(acknowledged, false);
+    browse.tellStoreHealth();
+    assert.deepEqual(warnings, [[STORE_HEALTH_WORDS.recovered, "warning"]]);
+    assert.ok(acknowledged);
+    assert.equal(createHistoryLog(store.db).record("https://new.example/", "New", "link", null, 2)?.id, 1);
   });
-  t.mock.method(tabs, "loadTabs", noop);
-  t.mock.method(tabs, "archiveDueTabs", noop);
-  t.mock.method(tabs, "onTabWritesStalled", noop);
-  browse.startBrowser();
-  assert.deepEqual(readFileSync(quarantined), damaged);
-  assert.equal(store.health, "recovered");
-  assert.deepEqual(warnings, []);
-  assert.equal(acknowledged, false);
-  browse.tellStoreHealth();
-  assert.deepEqual(warnings, [[STORE_HEALTH_WORDS.recovered, "warning"]]);
-  assert.ok(acknowledged);
-  assert.equal(createHistoryLog(store.db).record("https://new.example/", "New", "link", null, 2)?.id, 1);
-});
+}
 
 test("a primed deck page defers requests and warm visits until the card opens", async (t) => {
   t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });

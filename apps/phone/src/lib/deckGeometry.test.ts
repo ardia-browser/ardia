@@ -92,6 +92,9 @@ test("a horizontal drag scrolls a card per spacing, rubber-bands past the ends a
   assert.equal(deckSettleTarget(pixel7, 1.2, -2000, 4), 3);
   assert.equal(deckSettleTarget(pixel7, 1.2, 2000, 4), 0);
   assert.equal(deckSettleTarget(pixel7, 9, 0, 4), 3);
+  assert.ok(deckSettleTarget(pixel7, 10, -3000, 40) - 10 >= 6, "a hard flick carries as far as a scroll view's deceleration would");
+  assert.equal(deckSettleTarget(pixel7, 10, -40000, 40), 18, "a flick never carries more than eight cards");
+  assert.equal(deckSettleTarget(pixel7, 10, 40000, 40), 2);
   assert.equal(deckSettleVelocity(pixel7, 2, 2, -500), 0);
   assert.ok(deckSettleVelocity(pixel7, 1.5, 2, -500) > 0);
 });

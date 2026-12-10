@@ -248,7 +248,7 @@ shared document names). The GPUI app keeps its documents in `${XDG_DATA_HOME:-~/
   - **Who blurs what.** The native layers blur the pages, side panels and DevTools below the shell. Shell content
     behind a panel is blurred by the panel's own CSS backdrop filter. Native extension popups sit above everything
     and are never blurred.
-  - **When it's off.** Glass needs `kNativeViewHostManagesLayers` and GPU compositing, as content's own compositing
+  - **When it's off.** Glass needs GPU compositing, as content's own compositing
     state says (`--disable-gpu-compositing` and a runtime fallback to software both count; Chromium 158 dropped
     the per-compositor software switch).
     Software compositing, SwiftShader and llvmpipe advertise `glassPanels: false`, and a runtime fallback turns glass
@@ -2860,7 +2860,7 @@ notifications, such as a meeting reminder, through Chromium's Linux notification
   is cut at 1 KiB and the body at 4 KiB, on character boundaries; `data` is at most 16 KiB. `icon` and `origin` are
   ignored. At most 64 are tracked, and the oldest is closed to make room.
 - **Type.** Chromium sends its generic notification type to its own in-app popups, not to the desktop. Ardia's
-  notifications use `NotificationHandler::Type::NEARBY_SHARE`, which has no handler on Linux, and register Ardia's
+  notifications use `NotificationHandler::Type::EXTENSION_REQUEST`, which has no handler on Linux, and register Ardia's
   handler for it on the app profile's display service.
 - **Responses.** A click sends `ArdiaApp`/`onNotificationResponse` (`{id, action: "click", tabId, windowId, data}`),
   closes the notification and activates the window. A close is reported (`action: "close"`) only for a `dismissible`

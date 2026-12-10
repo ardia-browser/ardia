@@ -103,7 +103,7 @@ pub fn inline_incognito_pill(c: &Chrome, ink: ToolbarInk) -> AnyElement {
             c.p,
         ))
         .child(icon(Icon::Incognito, 12., ink.secondary))
-        .child(SharedString::new_static("Incognito"))
+        .child(crate::i18n::t("Incognito"))
         .into_any_element()
 }
 
@@ -141,7 +141,7 @@ pub fn floating_incognito_overlay(c: &Chrome, card: Rect) -> Option<AnyElement> 
             ))
             .child(crate::content::web_slot::page_hole(11.))
             .child(icon(Icon::Incognito, 12., c.p.text_secondary))
-            .child(SharedString::new_static("Incognito"))
+            .child(crate::i18n::t("Incognito"))
             .into_any_element(),
     )
 }
@@ -406,9 +406,11 @@ pub struct FieldButtons {
     pub translate: bool,
     pub zoom: bool,
     pub popups: bool,
+    pub open_in_app: bool,
     pub lock: bool,
 }
 
+#[derive(Clone)]
 pub struct FieldInputs {
     pub mode: AddressBarButtons,
     pub hovered: bool,
@@ -420,6 +422,7 @@ pub struct FieldInputs {
     pub zoomed: bool,
     pub zoom_open: bool,
     pub popups: usize,
+    pub installed_app: Option<SharedString>,
     pub insecure: bool,
 }
 
@@ -434,6 +437,7 @@ pub fn field_buttons(inputs: &FieldInputs) -> FieldButtons {
         translate: inputs.translated || (inputs.translate_offered && !quiet),
         zoom: (inputs.zoomed && !quiet) || inputs.zoom_open,
         popups: inputs.popups > 0,
+        open_in_app: inputs.installed_app.is_some(),
         lock: inputs.insecure,
     }
 }
@@ -834,6 +838,7 @@ fn address(
     );
     let reader = c.host.reader_status(&tab.id);
     let translate = c.host.translate_view(&tab.id);
+    let installed_app = c.host.installed_app(&tab.id);
     let shown = field_buttons(&FieldInputs {
         mode: c.state.settings.address_bar_buttons,
         hovered,
@@ -845,11 +850,10 @@ fn address(
         zoomed: (tab.zoom - c.state.settings.page_zoom()).abs() > 0.001,
         zoom_open: popover_is(c, &Popover::Zoom),
         popups: tab.live.blocked_popups.len(),
+        installed_app: installed_app.clone().map(SharedString::from),
         insecure,
     });
-    let plugin_bar = crate::plugins::page_bar::matched(c, tab);
-    let developer = plugin_bar.is_none()
-        && crate::content::developer_bar::developer_mode_shown(c.state, &tab.url);
+    let developer = crate::content::developer_bar::developer_mode_shown(c.state, &tab.url);
     let capture = c.host.media_access(&tab.id);
     let emit = c.emit.clone();
     let window = c.window.id.clone();
@@ -1052,16 +1056,6 @@ fn address(
                         focus_first(Msg::TogglePopover(Popover::SiteControls)),
                     ))
                 })
-                .when_some(plugin_bar, |this, plugin_bar| {
-                    this.child(crate::plugins::page_bar::field_buttons_row(
-                        c,
-                        tab,
-                        &plugin_bar,
-                        bar.ink,
-                        row.field_button,
-                        row.field_button_radius,
-                    ))
-                })
                 .when(developer, |this| {
                     this.children(crate::content::developer_bar::tools_buttons(
                         c,
@@ -1127,6 +1121,32 @@ fn address(
                         popover_is(c, &Popover::BlockedPopups),
                         focus_first(Msg::TogglePopover(Popover::BlockedPopups)),
                     ))
+                })
+                .when_some(installed_app.filter(|_| shown.open_in_app), |this, app| {
+                    let title = crate::i18n::tf("Open in {app}", &[("app", &app)]);
+                    let activate = (!c.is_active(&tab.id)).then(|| {
+                        Msg::Store(ardia_state::Action::ActivateTab {
+                            tab: tab.id.clone(),
+                        })
+                    });
+                    let msgs = activate
+                        .into_iter()
+                        .chain([Msg::Command(SharedString::from(format!(
+                            "openInApp:{}",
+                            tab.id
+                        )))])
+                        .collect::<Vec<_>>();
+                    this.child(
+                        IconButton::new("url-open-in-app", Icon::ArrowUpRight, c.p)
+                            .selector("toolbar-open-in-app")
+                            .square(row.field_button, row.field_button_radius)
+                            .glyph(FIELD_GLYPH)
+                            .color(ink.icon)
+                            .fills(ink.hover, ink.pressed)
+                            .tooltip(title.clone(), c.p)
+                            .label(title)
+                            .on_click(send_all(c.emit, msgs)),
+                    )
                 }),
         )
         .into_any_element()
@@ -1163,7 +1183,7 @@ fn action_button(
     div()
         .id(SharedString::from(action_selector.clone()))
         .debug_selector(move || action_selector)
-        .a11y_button(action.title.clone())
+        .a11y_raw(crate::primitives::a11y::Role::Button, action.title.clone())
         .aria_disabled(!action.enabled)
         .relative()
         .flex_none()
@@ -1213,7 +1233,7 @@ fn action_button(
                 );
             }
         })
-        .tooltip(crate::primitives::controls::tooltip(
+        .tooltip(crate::primitives::controls::tooltip_raw(
             action.title.clone(),
             c.p,
         ))
@@ -1294,12 +1314,28 @@ pub fn sidebar_field_extensions_shown(c: &Chrome, hovered: bool) -> bool {
         || crate::content::toolbar_extensions::drag_of(&c.window.id).is_some()
 }
 
+pub fn sidebar_field_has_accessories(c: &Chrome, room: f32) -> bool {
+    let Some(tab) = c.active else {
+        return false;
+    };
+    let feed = crate::content::toolbar_extensions::feed_from_host(
+        c.host.as_ref(),
+        &c.window.id,
+        Some(&tab.id),
+    );
+    let actions = feed.actions_of(&c.window.profile_id);
+    let casting = feed.casting.contains(&tab.id);
+    let row = &sidebar_field_row();
+    let limit = items_fitting(row, room);
+    trailing_items(casting && limit > 0, actions.len(), limit).count() > 0
+}
+
 pub fn sidebar_field_accessories(
     c: &Chrome,
     shown: bool,
     room: f32,
     pressed: Option<&'static str>,
-) -> (Option<AnyElement>, Option<AnyElement>) {
+) -> Option<AnyElement> {
     let tab = c.active.filter(|_| shown);
     let feed = tab.map(|tab| {
         crate::content::toolbar_extensions::feed_from_host(
@@ -1316,16 +1352,9 @@ pub fn sidebar_field_accessories(
         .zip(tab)
         .is_some_and(|(feed, tab)| feed.casting.contains(&tab.id));
     let row = &sidebar_field_row();
-    let reserved_slots =
-        (usize::from(casting) + usize::from(!actions.is_empty())).min(items_fitting(row, room));
-    let reserved = reserved_slots as f32 * (row.extension_button + toolbar::ITEM_GAP);
-    let plugins = crate::plugins::toolbar_items::mount_sidebar(c, shown, room - reserved);
-    let occupied = plugins
-        .as_ref()
-        .map_or(0.0, |(_, width)| width + toolbar::ITEM_GAP);
-    let limit = items_fitting(row, room - occupied);
+    let limit = items_fitting(row, room);
     let items = trailing_items(casting && limit > 0, actions.len(), limit);
-    let extensions = tab.filter(|_| items.count() > 0).map(|tab| {
+    tab.filter(|_| items.count() > 0).map(|tab| {
         let bar = Bar {
             c,
             ink: ink_for(c, None),
@@ -1335,8 +1364,7 @@ pub fn sidebar_field_accessories(
         trailing_row(&bar, tab, actions, items, "sidebar-field-extensions")
             .flex_none()
             .into_any_element()
-    });
-    (plugins.map(|(element, _)| element), extensions)
+    })
 }
 
 fn trailing_row(
@@ -1721,26 +1749,6 @@ fn pane_bar(c: &Chrome, pane: PaneBar, feed: &ToolbarFeed) -> AnyElement {
         plan.field_width =
             (plan.field_width + plan.trailing.field_right - split_room.field_right).max(0.0);
     }
-    let plugin_items = (!pane.in_split)
-        .then(|| {
-            crate::plugins::toolbar_items::mount(
-                c,
-                bar.row,
-                &bar.ink,
-                plan.trailing.items_right
-                    + plan.trailing.items_width
-                    + if plan.trailing.items_width > 0.0 {
-                        toolbar::ITEM_GAP
-                    } else {
-                        0.0
-                    },
-                pane.left + width,
-            )
-        })
-        .flatten();
-    if let Some((_, width)) = &plugin_items {
-        plan.field_width = (plan.field_width - width).max(0.0);
-    }
     let extension_new_tab = c.shows_extension_new_tab_page(tab);
     let tabs_shown = c.layout.sidebar.is_some() || c.layout.strip.is_some();
     let update_fit = toolbar_update_fit(
@@ -1875,7 +1883,7 @@ fn pane_bar(c: &Chrome, pane: PaneBar, feed: &ToolbarFeed) -> AnyElement {
                     c.p,
                 ))
                 .child(icon(Icon::Incognito, 12., bar.ink.secondary))
-                .child(SharedString::new_static("Incognito")),
+                .child(crate::i18n::t("Incognito")),
         );
     }
     if let Some(shown) = tab.filter(|_| plan.items.count() > 0) {
@@ -1883,9 +1891,6 @@ fn pane_bar(c: &Chrome, pane: PaneBar, feed: &ToolbarFeed) -> AnyElement {
     }
     if let Some(shown) = tab.filter(|_| pane.in_split) {
         controls = controls.child(pane_buttons(&bar, shown, split_room.buttons_right));
-    }
-    if let Some((items, _)) = plugin_items {
-        controls = controls.child(items);
     }
     if let (Some(button), Some(left)) = (update, update_left) {
         controls = controls.child(
@@ -2372,14 +2377,22 @@ mod tests {
             zoomed: true,
             zoom_open: false,
             popups: 0,
+            installed_app: None,
             insecure: false,
         };
         let rest = field_buttons(&base);
         assert!(!rest.page && !rest.split && !rest.site_controls);
-        assert!(!rest.reader && !rest.translate && !rest.zoom && !rest.popups && !rest.lock);
+        assert!(
+            !rest.reader
+                && !rest.translate
+                && !rest.zoom
+                && !rest.popups
+                && !rest.open_in_app
+                && !rest.lock
+        );
         let hovered = field_buttons(&FieldInputs {
             hovered: true,
-            ..base
+            ..base.clone()
         });
         assert!(hovered.page && hovered.split && hovered.site_controls);
         assert!(hovered.reader && hovered.translate && hovered.zoom);
@@ -2388,27 +2401,35 @@ mod tests {
             in_split: true,
             popups: 2,
             insecure: true,
-            ..base
+            ..base.clone()
         });
         assert!(always.page && !always.split && always.popups && always.lock);
         let reading = field_buttons(&FieldInputs {
             reader_active: true,
             reader_available: false,
-            ..base
+            ..base.clone()
         });
         assert!(reading.reader);
         let translated = field_buttons(&FieldInputs {
             translate_offered: false,
             translated: true,
-            ..base
+            ..base.clone()
         });
         assert!(translated.translate);
         let plain_page = field_buttons(&FieldInputs {
             hovered: true,
             translate_offered: false,
-            ..base
+            ..base.clone()
         });
         assert!(!plain_page.translate);
+        let with_app = field_buttons(&FieldInputs {
+            installed_app: Some("YouTube".into()),
+            ..base
+        });
+        assert!(
+            with_app.open_in_app,
+            "the Open in App arrow shows without hover, like the popups chip"
+        );
         assert_eq!(
             translate_tooltip(&crate::site::model::TranslateView::default()),
             "Translate this page"

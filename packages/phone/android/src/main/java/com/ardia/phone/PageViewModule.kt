@@ -448,6 +448,8 @@ class PageViewModule : Module() {
 
             Prop("waitForSavedState") { view: PageView, wait: Boolean? -> view.waitForSavedState = wait == true }
 
+            Prop("primed") { view: PageView, primed: Boolean? -> view.primed = primed == true }
+
             Prop("toneInsets") { view: PageView, insets: List<Double>? ->
                 view.toneInsets = insets?.takeIf { it.size == 2 }?.let { it[0] to it[1] } ?: (0.0 to 0.0)
             }

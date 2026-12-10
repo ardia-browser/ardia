@@ -150,8 +150,9 @@ impl Manager {
     pub fn install_from(self: &Arc<Self>, source: &Path) -> Result<String, String> {
         let text = discovery::read_manifest_text(source)
             .ok_or_else(|| format!("{} has no readable {MANIFEST_FILE}", source.display()))?;
-        let manifest =
+        let mut manifest =
             super::super::manifest::parse(&text).map_err(|problems| problems.join("; "))?;
+        super::super::extension_access::load(source, &mut manifest)?;
         let target = self.roots()[0].0.join(&manifest.id);
         let _serial = self.lifecycle.lock();
         self.stop_locked(&manifest.id, false);
@@ -188,12 +189,14 @@ impl Manager {
 
     pub fn shutdown(&self) -> usize {
         self.stopped.store(true, Ordering::Release);
+        let deadline = Instant::now() + SHUTDOWN_BUDGET;
         self.stop_hot_reload();
+        let _ = self.journal_watch.lock().take();
+        self.journal.flush_until(deadline);
         super::super::crash_guard::mark_healthy(
             &super::super::crash_guard::path(&self.config.data_dir),
             ardia_shell::diagnostics::now_ms(),
         );
-        let deadline = Instant::now() + SHUTDOWN_BUDGET;
         let watcher = self.folder_watch.lock().take();
         let (stopped, waiting) = std::sync::mpsc::channel();
         let mut stopping = 0;

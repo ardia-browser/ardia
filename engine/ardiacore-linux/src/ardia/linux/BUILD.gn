@@ -32,7 +32,7 @@ action("page_script") {
 
 mojom("page_mojom") {
   sources = [ "mojom/page.mojom" ]
-  deps = [ "//third_party/blink/public/mojom:tokens" ]
+  deps = [ "//third_party/blink/public/mojom/tokens" ]
 }
 
 source_set("page_agent") {
@@ -137,6 +137,9 @@ source_set("linux") {
     "ac_linux_app_host.h",
     "ac_linux_app_launch_policy.h",
     "ac_linux_component_extension_policy.h",
+    "ac_linux_main_world_evaluation.cc",
+    "ac_linux_main_world_evaluation.h",
+    "ac_linux_main_world_evaluation_script.h",
     "ac_linux_auto_pip.h",
     "ac_linux_autofill_prompts.cc",
     "ac_linux_autofill_trigger.cc",

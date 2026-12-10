@@ -13,7 +13,6 @@ on:
       - "crates/ardia-theme/**"
       - "crates/ardia-ui/**"
       - "third_party/gpui/**"
-      - "packages/plugin-broker/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - "rust-toolchain.toml"
@@ -33,6 +32,7 @@ on:
       - "scripts/linux/**"
       - "scripts/verify-packaged-features.mjs"
       - "scripts/verify-packaged-features.test.mjs"
+      - "scripts/verify-packaged-features-client.c"
       - "scripts/lib/instance.mjs"
       - "scripts/ci/gpui-linux-dev-packages.sh"
       - "scripts/release/official-plugins.py"
@@ -226,7 +226,7 @@ jobs:
             libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxrandr2 libxkbcommon0 \
             libgbm1 libdrm2 libexpat1 libcairo2 libpango-1.0-0 libudev1 libasound2t64 libglib2.0-0t64 \
             libgtk-3-0t64 libsecret-1-0 binutils dpkg fakeroot xz-utils zstd curl openssl dbus-x11 \
-            desktop-file-utils rpm cpio gdb xcompmgr
+            desktop-file-utils rpm cpio gdb xcompmgr ffmpeg sway grim wtype wf-recorder
           if [ "$RELEASE_MODE" = true ] || [ "$FULL" = true ]; then
             scripts/linux/apt-install.sh flatpak flatpak-builder elfutils shared-mime-info hicolor-icon-theme gtk-update-icon-cache || true
           fi
@@ -264,25 +264,13 @@ jobs:
           ) >"$work/app.log" 2>&1 &
           app_pid=$!
           builds=("app:$app_pid")
-          if [ -f packages/plugin-broker/crates/host/Cargo.toml ]; then
-            (
-              plugin_host=$(scripts/linux/build-gpui.sh plugin-host --target-dir target/plugin-host)
-              printf '%s\n' "$plugin_host" >"$work/plugin-host.path"
-            ) >"$work/host.log" 2>&1 &
-            builds+=("host:$!")
-          fi
-          (
-            launcher=$(scripts/linux/build-gpui.sh plugin-launcher)
-            printf '%s\n' "$launcher" >"$work/plugin-launcher.path"
-          ) >"$work/launcher.log" 2>&1 &
-          launcher_pid=$!
           (
             verify=$(scripts/linux/update-verify.sh)
             printf '%s\n' "$verify" >"$work/update-verify.path"
           ) >"$work/verify.log" 2>&1 &
           verify_pid=$!
           (
-            node --test scripts/linux/ardia-launch.test.mjs scripts/linux/ardia-update.test.mjs scripts/linux/sign-update.test.mjs scripts/linux/smoke-gpui.test.mjs scripts/linux/smoke-gpui-wayland.test.mjs scripts/linux/smoke-gpui-wayland-input.test.mjs scripts/linux/smoke.test.mjs scripts/linux/drm-check.test.mjs scripts/linux/release-assets.test.mjs scripts/verify-packaged-features.test.mjs
+            node --test scripts/linux/ardia-launch.test.mjs scripts/linux/ardia-update.test.mjs scripts/linux/sign-update.test.mjs scripts/linux/smoke-gpui.test.mjs scripts/linux/smoke-gpui-wayland.test.mjs scripts/linux/smoke-gpui-wayland-input.test.mjs scripts/linux/smoke-gpui-record.test.mjs scripts/linux/smoke.test.mjs scripts/linux/drm-check.test.mjs scripts/linux/release-assets.test.mjs scripts/verify-packaged-features.test.mjs
             ARDIA_REQUIRE_HOST_TOOLS=1 python3 -m unittest discover -s scripts/linux -p 'test_*.py' -v
             python3 -m unittest discover -s engine/patches/build/tests -p 'test_linux_distro_packages.py' -v
           ) >"$work/tests.log" 2>&1 &
@@ -324,7 +312,7 @@ jobs:
             done
           fi
           failed=0
-          for entry in "${builds[@]}" "launcher:$launcher_pid" "verify:$verify_pid" "tests:$tests_pid" "engine:$engine_pid"; do
+          for entry in "${builds[@]}" "verify:$verify_pid" "tests:$tests_pid" "engine:$engine_pid"; do
             name=${entry%%:*}
             pid=${entry#*:}
             rc=0
@@ -339,8 +327,6 @@ jobs:
           done
           [ "$failed" = 0 ] || exit 1
           app_lib=$(cat "$work/app-lib.path")
-          plugin_host=$(cat "$work/plugin-host.path" 2>/dev/null || true)
-          plugin_launcher=$(cat "$work/plugin-launcher.path")
           update_verify=$(cat "$work/update-verify.path")
           engine_dir=$(cat "$work/engine.dir")
           has_loader=$(cat "$work/engine.loader")
@@ -353,8 +339,6 @@ jobs:
           fi
           {
             echo "app_lib=$app_lib"
-            echo "plugin_host=$plugin_host"
-            echo "plugin_launcher=$plugin_launcher"
             echo "update_verify=$update_verify"
             echo "engine_dir=$engine_dir"
             echo "has_loader=$has_loader"
@@ -377,14 +361,10 @@ jobs:
             "$VERSION"
             --engine "${{ steps.build.outputs.engine_dir }}"
             --app-lib "${{ steps.build.outputs.app_lib }}"
-            --plugin-launcher "${{ steps.build.outputs.plugin_launcher }}"
             --ubo-dir "${{ steps.ubo.outputs.ext_dir }}"
             --update-verify "${{ steps.build.outputs.update_verify }}"
             --out "$RUNNER_TEMP/linux"
           )
-          if [ -n "${{ steps.build.outputs.plugin_host }}" ]; then
-            args+=(--plugin-host "${{ steps.build.outputs.plugin_host }}")
-          fi
           scripts/linux/release.sh "${args[@]}"
           if [ -f "$RUNNER_TEMP/linux/smoke/smoke-gpui.md" ]; then
             cat "$RUNNER_TEMP/linux/smoke/smoke-gpui.md" >> "$GITHUB_STEP_SUMMARY"
@@ -399,7 +379,6 @@ jobs:
           args=(
             --out "${{ steps.build.outputs.engine_dir }}"
             --app-lib "${{ steps.build.outputs.app_lib }}"
-            --plugin-launcher "${{ steps.build.outputs.plugin_launcher }}"
             --content-blocker "${{ steps.ubo.outputs.ext_dir }}"
             --version "$VERSION"
             --update-verify "${{ steps.build.outputs.update_verify }}"
@@ -408,9 +387,6 @@ jobs:
             --appimage "$out/Ardia-$VERSION-linux-x64.AppImage"
             --fast
           )
-          if [ -n "${{ steps.build.outputs.plugin_host }}" ]; then
-            args+=(--plugin-host "${{ steps.build.outputs.plugin_host }}")
-          fi
           if [ "$FULL" = true ] && command -v rpmbuild >/dev/null; then
             args+=(--rpm "$out/Ardia-$VERSION-linux-x64.rpm")
           fi
@@ -440,6 +416,8 @@ jobs:
             if [ "$HAS_LOADER" != true ]; then
               echo "::notice::the nearest published Linux engine lacks ArdiaAppStart (#6205); running layout-only smoke verification, and no Flatpak build or install test, until the #6205 engine is published"
               smoke_args+=(--layout-only)
+            else
+              smoke_args+=(--record)
             fi
             if [ "$ENGINE_EXACT" != true ]; then
               echo "::notice::the Linux engine is the nearest published one, not this commit's own, so a page that loads but never paints is a warning here; it fails the smoke once this commit's engine is published and on every release"
@@ -466,8 +444,7 @@ jobs:
               touch "$logs/wayland.skipped"
               return 0
             fi
-            timeout -k 30s 4m scripts/linux/apt-install.sh sway grim wtype
-            wayland_args=(--wayland --package "$package" --out "$RUNNER_TEMP/smoke-gpui-wayland" --expected-version "$VERSION" --require-ubo)
+            wayland_args=(--wayland --record --package "$package" --out "$RUNNER_TEMP/smoke-gpui-wayland" --expected-version "$VERSION" --require-ubo)
             if [ "$ENGINE_EXACT" != true ]; then
               echo "::notice::the Linux engine is the nearest published one, not this commit's own, so Ardia ignoring input while no web page is open (#7284) is a warning here; it fails the smoke once this commit's engine is published and on every release"
               wayland_args+=(--allow-chrome-input-gap)
@@ -698,6 +675,8 @@ jobs:
             ${{ runner.temp }}/smoke-gpui/stdout.log
             ${{ runner.temp }}/smoke-gpui/stderr.log
             ${{ runner.temp }}/smoke-gpui/crash-backtrace.log
+            ${{ runner.temp }}/smoke-gpui/x11-smoke.mp4
+            ${{ runner.temp }}/smoke-gpui/recorder.log
             ${{ runner.temp }}/smoke-gpui-wayland
             ${{ runner.temp }}/smoke-logs
             ${{ runner.temp }}/smoke-gpui/scratch-data/logs

@@ -304,6 +304,15 @@ pub fn paging(window: &str) -> bool {
     PAGERS.with(|pagers| pagers.borrow().get(window).is_some_and(Pager::moving))
 }
 
+pub fn active(window: &str) -> bool {
+    PAGERS.with(|pagers| {
+        pagers
+            .borrow()
+            .get(window)
+            .is_some_and(|pager| pager.moving() || pager.engaged())
+    })
+}
+
 pub fn pager_position(window: &str, now: Instant) -> Option<f32> {
     PAGERS.with(|pagers| {
         pagers

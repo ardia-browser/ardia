@@ -22,7 +22,6 @@ chromium chromium-side-panel-hook.patch
 chromium chromium-page-prompt-hooks.patch
 chromium chromium-ntp-promo-without-side-panel.patch
 chromium chromium-storage-pressure-bubble-without-browser-view.patch
-chromium chromium-remoting-dialog-without-browser-view.patch
 chromium chromium-action-open-popup-without-active-tab.patch
 chromium chromium-initial-document-access.patch
 chromium chromium-hidden-window-current-window.patch
@@ -71,6 +70,7 @@ chromium chromium-helium-rlz-for-cdm-storage-id.patch
 chromium chromium-helium-ntp-third-party.patch
 chromium chromium-helium-context-menu-cast.patch
 chromium chromium-helium-devtools-inspect-shortcut.patch
+chromium chromium-helium-canvas-noise-keeps-channel-limits.patch
 chromium chromium-neterror-game.patch
 chromium chromium-branding.patch
 # Load-bearing for every user's data: the Safe Storage item ("Ardia Safe Storage" / "Ardia") holds the key to
@@ -87,13 +87,13 @@ chromium chromium-os-crypt-decrypt-erase.patch
 chromium chromium-window-docked-devtools.patch
 chromium chromium-window-hosted.patch
 chromium chromium-window-hosted-mac.patch mac
-chromium chromium-mac-secure-input-window-focus.patch mac
 chromium chromium-linux-document-close.patch linux,win
 chromium chromium-linux-devtools-authority.patch linux,win
 chromium chromium-extension-installed-bubble.patch
 chromium chromium-pip-overlay-window.patch
 chromium chromium-tab-sharing-capturer.patch
 chromium chromium-desktop-capture-window-audio.patch
+chromium chromium-desktop-capture-native-picker.patch mac
 chromium chromium-video-super-resolution.patch mac,win
 chromium chromium-keep-old-frame-on-swap.patch mac
 chromium chromium-keep-compositor-on-occlusion.patch mac
@@ -164,6 +164,7 @@ chromium chromium-blink-page-snapshot.patch
 chromium chromium-agent-tab-interceptors.patch
 chromium chromium-lean-mode-loader-hook.patch
 chromium chromium-page-window-drag-listeners.patch mac
+chromium chromium-ardia-container-partitions.patch
 
 layer engine/chromium
 layer engine/ardiacore mac

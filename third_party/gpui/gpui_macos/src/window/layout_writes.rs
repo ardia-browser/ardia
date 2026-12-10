@@ -207,8 +207,7 @@ pub(crate) fn classify_view_class(name: &str) -> &'static str {
         {
             "titlebar"
         }
-        _ if name.contains("ThemeCloseWidget")
-            || name.contains("ThemeWidget")
+        _ if (name.starts_with("_NSTheme") && name.ends_with("Widget"))
             || name.contains("WindowButton") =>
         {
             "traffic_light"
@@ -217,6 +216,7 @@ pub(crate) fn classify_view_class(name: &str) -> &'static str {
         _ if name.contains("BridgedContentView") => "bridged_content",
         _ if name.starts_with("ArdiaPiP") => "pip",
         _ if name.starts_with("WK")
+            || name.starts_with("ArdiaWK")
             || name.starts_with("ArdiaWebKit")
             || name.starts_with("ArdiaGpuiAutofill") =>
         {
@@ -437,6 +437,8 @@ mod tests {
             "titlebar"
         );
         assert_eq!(classify_view_class("_NSThemeCloseWidget"), "traffic_light");
+        assert_eq!(classify_view_class("_NSThemeWidget"), "traffic_light");
+        assert_eq!(classify_view_class("_NSThemeZoomWidget"), "traffic_light");
         assert_eq!(
             classify_view_class("GPUINativeViewContainer"),
             "page_container"
@@ -448,6 +450,7 @@ mod tests {
         assert_eq!(classify_view_class("BridgedContentView"), "bridged_content");
         assert_eq!(classify_view_class("ArdiaPiPHandle"), "pip");
         assert_eq!(classify_view_class("WKWebView"), "webkit");
+        assert_eq!(classify_view_class("ArdiaWKWebView"), "webkit");
         assert_eq!(classify_view_class("NSView"), "appkit_other");
         assert_eq!(classify_view_class("SomeCustomClass"), "other");
     }

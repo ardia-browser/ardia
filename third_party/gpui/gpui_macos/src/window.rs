@@ -4431,20 +4431,20 @@ extern "C" fn window_did_change_occlusion_state(this: &AnyObject, _: Sel, _: *mu
     let mut lock = window_state.lock();
     if lock.is_occlusion_visible() {
         lock.last_frame_at = std::time::Instant::now();
+        lock.move_traffic_light();
         let was_occlusion_parked = lock.drawable_parking.is_occlusion_parked();
-        let unparked = lock.unpark_drawables() && was_occlusion_parked;
-        drop(lock);
-        schedule_traffic_light_layout(&window_state);
-        if unparked {
+        if lock.unpark_drawables() && was_occlusion_parked {
+            drop(lock);
             present_unparked_frame(&window_state);
+            lock = window_state.lock();
         }
-        window_state.lock().start_display_link(&window_state);
+        lock.start_display_link(&window_state);
     } else {
         lock.exit_gesture_mode();
         lock.stop_display_link();
         lock.park_drawables();
-        drop(lock);
     }
+    drop(lock);
     report_visibility(&window_state);
 }
 
@@ -5458,7 +5458,15 @@ extern "C" fn view_did_change_effective_appearance(this: &AnyObject, _: Sel) {
         let (executor, closed) = {
             let mut lock = state.lock();
             layout_guard.record(Writer::AppearanceNotice, lock.native_window());
-            if lock.closed.load(Ordering::Acquire) || lock.pending_appearance_change {
+            if lock.closed.load(Ordering::Acquire) {
+                return;
+            }
+            let looks_key = backdrop_looks_key_window(lock.native_window());
+            if let Some(backdrop) = &lock.backdrop {
+                backdrop.sync_backing(looks_key);
+            }
+            sync_effect_backings(&mut lock, looks_key);
+            if lock.pending_appearance_change {
                 return;
             }
             lock.pending_appearance_change = true;
@@ -5496,15 +5504,9 @@ extern "C" fn view_did_change_effective_appearance(this: &AnyObject, _: Sel) {
                     }
 
                     let mut lock = state.lock();
-                    if lock.closed.load(Ordering::Acquire) {
-                        return;
+                    if !lock.closed.load(Ordering::Acquire) {
+                        lock.move_traffic_light();
                     }
-                    let looks_key = backdrop_looks_key_window(lock.native_window());
-                    if let Some(backdrop) = &lock.backdrop {
-                        backdrop.sync_backing(looks_key);
-                    }
-                    sync_effect_backings(&mut lock, looks_key);
-                    lock.move_traffic_light();
                 });
             })
             .detach();

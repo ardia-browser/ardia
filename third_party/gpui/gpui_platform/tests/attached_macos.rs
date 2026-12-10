@@ -5456,7 +5456,7 @@ mod macos {
         assert_eq!(
             calls.get(),
             1,
-            "repeated appearance notices in one pass coalesce into one callback"
+            "repeated appearance notices in one pass deliver one callback"
         );
 
         unsafe {

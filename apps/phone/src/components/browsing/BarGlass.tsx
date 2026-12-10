@@ -1,0 +1,77 @@
+import { useState, type ComponentProps, type ReactNode } from "react";
+import type { StyleProp, ViewStyle } from "react-native";
+import { usePreferences } from "../../state/settings/store";
+import { GlassGroup, glassGroupIsNative, SystemGlass, systemGlassIsNative } from "../../platform/systemGlass";
+import { barGlassDarkOverride, barGlassTint, barUsesSystemGlass, inkOnGlass, plusTint, type PlusTint } from "./barGlassRules";
+import { ChromeSurface, floatingBarLayout, SurfaceInkProvider, useDesign, useProfileLook, useTheme } from "../ui";
+
+export const BAR_GLASS_MERGE = 12;
+
+export const barMergeTravel = (progress: number, reduceMotion = false) => {
+  "worklet";
+  if (reduceMotion) return 0;
+  return Math.min(Math.max(progress, 0), 1) * (floatingBarLayout.control + floatingBarLayout.gap);
+};
+
+export function useBarSystemGlass() {
+  const design = useDesign();
+  const interfaceStyle = usePreferences((p) => p.interfaceStyle);
+  const clarity = usePreferences((p) => p.glassClarity);
+  return barUsesSystemGlass(systemGlassIsNative(), design, interfaceStyle, clarity);
+}
+
+const UNTINTED: PlusTint = { glass: null, glyph: null };
+
+export function usePlusTint(incognito: boolean, dark?: boolean): PlusTint {
+  const look = useProfileLook();
+  const theme = useTheme();
+  const native = useBarSystemGlass();
+  const enabled = usePreferences((p) => p.tintsNewTabButton);
+  if (incognito) return UNTINTED;
+  return plusTint(enabled, look.isNeutral, look.tint, dark ?? theme.dark, native);
+}
+
+type BarGlassProps = Omit<ComponentProps<typeof ChromeSurface>, "children" | "glassTint"> & {
+  tint?: string | null;
+  followsPage?: boolean;
+  children?: ReactNode;
+};
+
+export function BarGlass({ tint, followsPage, ...props }: BarGlassProps) {
+  const theme = useTheme();
+  const native = useBarSystemGlass();
+  const barMatchesPage = usePreferences((p) => p.barMatchesPage);
+  const [glassDark, setGlassDark] = useState<boolean | null>(null);
+  if (!native) return <ChromeSurface {...props} glassTint={tint} />;
+  const incognito = props.incognito ?? false;
+  const lockedDark = barGlassDarkOverride(incognito, followsPage ?? barMatchesPage, props.dark, theme.dark);
+  return (
+    <SystemGlass
+      testID={props.testID}
+      collapsable={false}
+      style={props.style}
+      interactive={props.interactive ?? true}
+      incognito={incognito}
+      dark={lockedDark}
+      tint={barGlassTint(incognito, tint)}
+      shown={props.shown ?? true}
+      shownMs={props.shownMs ?? 0}
+      onInkChange={(event) => setGlassDark(event.nativeEvent.dark)}
+    >
+      <SurfaceInkProvider dark={inkOnGlass(incognito, glassDark, props.dark ?? theme.dark, lockedDark)}>{props.children}</SurfaceInkProvider>
+    </SystemGlass>
+  );
+}
+
+export function BarGlassGroup({ incognito = false, dark, followsPageEdge = false, followsPage, style, children }: { incognito?: boolean; dark?: boolean; followsPageEdge?: boolean; followsPage?: boolean; style?: StyleProp<ViewStyle>; children: ReactNode }) {
+  const theme = useTheme();
+  const barMatchesPage = usePreferences((p) => p.barMatchesPage);
+  const native = useBarSystemGlass() && glassGroupIsNative();
+  if (!native) return <>{children}</>;
+  const lockedDark = barGlassDarkOverride(incognito, followsPage ?? barMatchesPage, dark, theme.dark);
+  return (
+    <GlassGroup testID="barGlassGroup" collapsable={false} spacing={BAR_GLASS_MERGE} incognito={incognito} dark={lockedDark} followsPageEdge={followsPageEdge} style={style}>
+      {children}
+    </GlassGroup>
+  );
+}

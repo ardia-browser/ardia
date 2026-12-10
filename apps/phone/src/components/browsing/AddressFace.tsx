@@ -33,7 +33,7 @@ const AnimatedPressable = Animated.createAnimatedComponent(PressableWithPressSty
 
 export function AddressFace({ address, testIDPrefix, style, onPress, onLongPress, onPressIn, actions, hasMenu = false, pressRef, spoken }: Props & { spoken?: SpokenValue }) {
   const ink = useSurfaceInk().chrome;
-  const pressStyle = usePressStyle("text", { style });
+  const pressStyle = usePressStyle("text", { style, scales: false });
   const busy = usePageBusy(address?.tabId ?? null);
   const exposed = actions && actions.length > 0 ? screenReaderActions([{ name: "activate", run: onPress }, ...actions]) : {};
   const hint = hasMenu ? "Opens search with this page’s address. Touch and hold for link options." : "Opens search with this page’s address.";

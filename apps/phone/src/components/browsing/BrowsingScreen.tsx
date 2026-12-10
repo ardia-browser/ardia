@@ -69,6 +69,7 @@ import { MaterialBarPill, useMaterialBarFold, useMaterialBarRegistration, useMat
 import { useMaterialTheme } from "../ui/materialTheme";
 import { HostPill, pillHoldAsked, pillSampleHold, useBarFold } from "./HostPill";
 import { hostPillLayout } from "./hostPillTokens";
+import { BarGlassGroup } from "./BarGlass";
 import { FindBar } from "./FindBar";
 import { MaterialFindBar } from "./MaterialFindBar";
 import { PageMenu, usesWarmPageMenu, WarmPageMenuHost } from "./PageMenu";
@@ -506,6 +507,7 @@ const BrowsingPage = memo(function BrowsingPage({ tab, primed }: { tab: BrowserT
           >
             {design === "redesigned" ? (
               <Animated.View style={[styles.controls, { bottom: barCenterFromBottom(insets.bottom, design) - floatingBarLayout.control / 2, ...controlsSpan }, pulls ? barShift : null]} pointerEvents="box-none">
+                <BarGlassGroup incognito={tab.isPrivate} dark={barDark} followsPageEdge>
                 <Animated.View
                   testID="floatingBarFold"
                   collapsable={false}
@@ -563,6 +565,7 @@ const BrowsingPage = memo(function BrowsingPage({ tab, primed }: { tab: BrowserT
                     </GlassBranch>
                   </Animated.View>
                 ) : null}
+                </BarGlassGroup>
               </Animated.View>
             ) : design === "material" ? (
               <>
@@ -778,7 +781,7 @@ const styles = StyleSheet.create({
   replacedBar: { opacity: 0 },
   controls: { position: "absolute", left: 0, right: 0 },
   materialPillPlace: { position: "absolute", height: materialBarPill.height + materialBarPill.shadowRoom * 2, paddingVertical: materialBarPill.shadowRoom, alignItems: "center", justifyContent: "flex-end" },
-  pillPlace: { position: "absolute", left: 0, right: 0, bottom: 0, height: hostPillLayout.height, alignItems: "center", justifyContent: "flex-end" },
+  pillPlace: { position: "absolute", left: 0, right: 0, bottom: Platform.OS === "ios" ? (floatingBarLayout.control - hostPillLayout.height) / 2 : 0, height: hostPillLayout.height, alignItems: "center", justifyContent: "flex-end" },
   pillLayer: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0, alignItems: "center", justifyContent: "flex-end" },
 });
 

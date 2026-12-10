@@ -1,30 +1,46 @@
-import type { ComponentProps } from "react";
-import { StyleSheet, View } from "react-native";
-import { lookGlassTint, plusGlassTint } from "../../lib/profileLook";
-import { SystemGlass, systemGlassIsNative } from "../../platform/systemGlass";
-import { ChromeSurface, SurfaceInkProvider, useProfileLook, usesGlass, useTheme } from "../ui";
-import { useSolidChrome } from "../ui/LookViews";
+import { useState, type ComponentProps } from "react";
+import { lookGlassTint } from "../../lib/profileLook";
+import { SystemGlass } from "../../platform/systemGlass";
+import { usePreferences } from "../../state/settings/store";
+import { ChromeSurface, SurfaceInkProvider, useProfileLook, useTheme } from "../ui";
+import { useBarSystemGlass } from "./BarGlass";
+import { barGlassDarkOverride, barGlassTint, inkOnGlass, isStandardGlassClarity } from "./barGlassRules";
+import { GLASS_CLARITY_STANDARD } from "../../state/settings/preferences";
 
-export const plusUsesSystemGlass = (systemGlass: boolean, glass: boolean, solid: boolean) => systemGlass && glass && !solid;
+export const plusUsesSystemGlass = (systemGlass: boolean, glass: boolean, solid: boolean, clarity: number = GLASS_CLARITY_STANDARD) =>
+  systemGlass && glass && !solid && isStandardGlassClarity(clarity);
 
 export function usePlusSystemGlass() {
-  return plusUsesSystemGlass(systemGlassIsNative(), usesGlass(), useSolidChrome());
+  return useBarSystemGlass();
 }
 
-export type PlusSurfaceProps = ComponentProps<typeof ChromeSurface> & { tint?: string | null };
+export type PlusSurfaceProps = ComponentProps<typeof ChromeSurface> & { tint?: string | null; followsPage?: boolean };
 
 export const plusSurfaceDark = (requested: boolean | undefined, incognito: boolean, themeDark: boolean) => incognito || (requested ?? themeDark);
 
-export function PlusSurface({ tint, ...props }: PlusSurfaceProps) {
+export function PlusSurface({ tint, followsPage, ...props }: PlusSurfaceProps) {
   const theme = useTheme();
   const look = useProfileLook();
+  const native = usePlusSystemGlass();
+  const barMatchesPage = usePreferences((p) => p.barMatchesPage);
+  const [glassDark, setGlassDark] = useState<boolean | null>(null);
   const incognito = props.incognito ?? false;
-  if (!usePlusSystemGlass()) return <ChromeSurface {...props} />;
-  const dark = plusSurfaceDark(props.dark, incognito, theme.dark);
+  if (!native) return <ChromeSurface {...props} glassTint={tint} />;
+  const lockedDark = barGlassDarkOverride(incognito, followsPage ?? barMatchesPage, props.dark, theme.dark);
   return (
-    <View testID={props.testID} collapsable={false} style={props.style}>
-      <SystemGlass testID={props.testID ? `${props.testID}SystemGlass` : undefined} style={StyleSheet.absoluteFill} interactive incognito={incognito} dark={props.dark} tint={plusGlassTint(incognito, tint, lookGlassTint(look))} shown={props.shown ?? true} shownMs={props.shownMs ?? 0} />
-      <SurfaceInkProvider dark={dark}>{props.children}</SurfaceInkProvider>
-    </View>
+    <SystemGlass
+      testID={props.testID}
+      collapsable={false}
+      style={props.style}
+      interactive
+      incognito={incognito}
+      dark={lockedDark}
+      tint={barGlassTint(incognito, tint, lookGlassTint(look))}
+      shown={props.shown ?? true}
+      shownMs={props.shownMs ?? 0}
+      onInkChange={(event) => setGlassDark(event.nativeEvent.dark)}
+    >
+      <SurfaceInkProvider dark={inkOnGlass(incognito, glassDark, props.dark ?? theme.dark, lockedDark)}>{props.children}</SurfaceInkProvider>
+    </SystemGlass>
   );
 }

@@ -34,7 +34,7 @@ export { NativeSymbol, nativeSymbolExists, nativeSymbolsAvailable, type NativeSy
 export { actionSheet, ContextMenuView, nativeMenusAvailable, type ActionSheetAction, type ActionSheetOptions, type ContextMenuHandle, type ContextMenuProps, type MenuAppearance, type MenuItem, type TabDragItem } from "./menus";
 export { TabDropView, tabDragAvailable, type TabDropPoint, type TabDropViewProps } from "./tabDrag";
 export { SearchStage, SearchStagePanel, searchStageIsNative, type SearchStageExit, type SearchStageHandle, type SearchStageCorners, type SearchStageLift, type SearchStageMorphLook, type SearchStageProps } from "./searchStage";
-export { SystemGlass, systemGlassIsNative, type SystemGlassProps } from "./systemGlass";
+export { GlassGroup, glassGroupIsNative, SystemGlass, systemGlassIsNative, systemGlassPointerEvents, type GlassGroupProps, type SystemGlassInk, type SystemGlassProps } from "./systemGlass";
 export { MotionView, motionReportsNearEnd, motionRunsInRenderServer, type MotionCurve, type MotionTarget, type MotionViewProps } from "./motion";
 export { forcedDuoCanvas, ScreenLayoutProbe, screenLayoutIsNative, type DuoCanvasMode, type ScreenLayoutName, type ScreenLayoutReport, type ScreenSpaceReport } from "./screenLayout";
 export * as settingsUI from "./settingsUI";

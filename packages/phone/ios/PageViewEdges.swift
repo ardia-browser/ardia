@@ -33,6 +33,7 @@ final class PageBarEdge {
 
   func needsReattach(for scrollView: UIScrollView, in window: UIWindow) -> Bool {
     guard #available(iOS 26.0, *) else { return false }
+    if PageScrollEdge.hasActiveGroup(in: window) { return PageScrollEdge.current !== scrollView }
     if let bar, bar.window === window {
       guard let interaction = bar.interactions.lazy.compactMap({ $0 as? UIScrollEdgeElementContainerInteraction }).first else { return true }
       return interaction.scrollView !== scrollView
@@ -82,6 +83,7 @@ extension PageView {
   @MainActor
   func detachScrollEdges() {
     PageBarEdge.shared.cancelRetry(for: self)
+    PageScrollEdge.withdraw(self)
     if let scrollView = hostedWebView?.scrollView { PageBarEdge.shared.detach(scrollView) }
   }
 
@@ -106,8 +108,14 @@ extension PageView {
     let soft = UIScrollEdgeEffect.Style.soft
     if scrollView.topEdgeEffect.style !== soft { scrollView.topEdgeEffect.style = soft }
     if scrollView.bottomEdgeEffect.style !== soft { scrollView.bottomEdgeEffect.style = soft }
-    guard !parked, !primed, window != nil else {
+    guard !parked, !primed, let window else {
       detachScrollEdges()
+      return
+    }
+    PageScrollEdge.offer(scrollView, from: self)
+    if PageScrollEdge.hasActiveGroup(in: window) {
+      PageBarEdge.shared.cancelRetry(for: self)
+      PageBarEdge.shared.detach(scrollView)
       return
     }
     guard let bar = PageBarEdge.shared.bar(near: self, force: !allowRetry) else {

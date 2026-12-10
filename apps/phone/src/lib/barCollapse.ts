@@ -29,7 +29,10 @@ export function pageInsets(collapses: boolean, barHeight: number, overlap: numbe
 
 export function collapsedPillBottom(navigationInset: number, design: Design, os: string): number {
   if (design === "material") return navigationInset + materialBottomBar.inset + materialBarPill.height;
-  if (design === "redesigned") return floatingBarCenter(navigationInset, os) - FLOATING_BAR_PLACE.control / 2 + HOST_PILL_HEIGHT;
+  if (design === "redesigned") {
+    const center = floatingBarCenter(navigationInset, os);
+    return os === "ios" ? center + HOST_PILL_HEIGHT / 2 : center - FLOATING_BAR_PLACE.control / 2 + HOST_PILL_HEIGHT;
+  }
   return HOST_PILL_HEIGHT;
 }
 

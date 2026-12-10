@@ -48,7 +48,7 @@ const dependency = `data:text/javascript,${encodeURIComponent(`
   export const pages = { forgetNightShadeVerdicts: async () => {}, clearsWebsiteDataSince: () => true };
   export const downloads = {}, blocking = {}, haptics = {}, searchEngines = [];
   export const appVersion = () => "", openTab = () => {}, dismissSearch = () => {}, openRemote = () => {},
-    openNewTab = () => {}, countUsage = () => {}, markFailuresSeen = () => {},
+    openNewTab = () => {}, countUsage = () => {}, countPublicUsage = () => {}, markFailuresSeen = () => {},
     nightShadeDefaultChanged = () => {}, openExternal = () => {}, shareLinkList = () => {}, openPage = () => {},
     applySearchEngine = () => {}, showToast = () => {}, clearArchivedTabs = () => {}, currentTabs = () => {},
     setAutoArchiveInterval = () => {}, refreshAppIcon = () => {}, closeSettings = () => {}, currentPreferences = () => {},

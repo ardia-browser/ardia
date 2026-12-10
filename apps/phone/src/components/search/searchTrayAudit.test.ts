@@ -404,6 +404,7 @@ test("FloatingBar + lift honors Reduce Motion and avoids glyph squish under syst
       "./NotSecureLock": { NotSecureLock: Stub("NotSecureLock") },
       "./barReturn": { useBarReturn: () => ({}) },
       "./PlusSurface": { PlusSurface: Stub("PlusSurface"), usePlusSystemGlass: () => false },
+      "./BarGlass": { BarGlass: Stub("BarGlass"), barMergeTravel: () => 0, useBarSystemGlass: () => false, usePlusTint: () => ({ glass: null, glyph: null }) },
       "./AddressFace": { AddressFace: Stub("AddressFace"), AddressLeaf: Stub("AddressLeaf"), DestinationFallbackLeaf: Stub("DestinationFallbackLeaf") },
       "./DownloadIndicator": { DownloadIndicator: Stub("DownloadIndicator") },
       "./tabsMenu": { TabsMenuTrigger: Stub("TabsMenuTrigger") },
@@ -417,14 +418,14 @@ test("FloatingBar + lift honors Reduce Motion and avoids glyph squish under syst
   const plusLiftScale = mod.plusLiftScale as (held: number, reduceMotion: boolean, systemPress?: boolean) => number;
   const plusGlyphLiftScale = mod.plusGlyphLiftScale as (held: number, reduceMotion: boolean, systemPress?: boolean) => number;
 
-  assert.equal(plusLiftScale(1, true, true), 1);
-  assert.equal(plusLiftScale(1, true, false), 1);
-  assert.equal(plusLiftScale(0, false, true), 1);
-  assert.ok(Math.abs(plusLiftScale(1, false, true) - 1 / 0.94) < 1e-6);
-  assert.equal(plusGlyphLiftScale(1, true, false), 1);
-  assert.equal(plusGlyphLiftScale(1, true, true), 1);
-  assert.equal(plusGlyphLiftScale(1, false, true), 1);
-  assert.ok(plusGlyphLiftScale(1, false, false) < 1);
+  for (const held of [0, 0.5, 1]) {
+    for (const reduceMotion of [false, true]) {
+      for (const systemPress of [false, true]) {
+        assert.equal(plusLiftScale(held, reduceMotion, systemPress), 1);
+        assert.equal(plusGlyphLiftScale(held, reduceMotion, systemPress), 1);
+      }
+    }
+  }
 });
 
 test("NewTabPins preserves Material You spacing while PanelPins and DockedPins pass their own tile looks", () => {
@@ -834,6 +835,7 @@ test("FloatingBar separates anchor visual from reopen touch target during closin
           }),
         },
         "./PlusSurface": { PlusSurface: Stub("PlusSurface"), usePlusSystemGlass: () => options.systemPress },
+        "./BarGlass": { BarGlass: Stub("BarGlass"), barMergeTravel: () => 0, useBarSystemGlass: () => options.systemPress, usePlusTint: () => ({ glass: null, glyph: null }) },
         "./AddressFace": { AddressFace: Stub("AddressFace"), AddressLeaf: Stub("AddressLeaf"), DestinationFallbackLeaf: Stub("DestinationFallbackLeaf") },
         "./DownloadIndicator": { DownloadIndicator: Stub("DownloadIndicator") },
         "./tabsMenu": { TabsMenuTrigger: Stub("TabsMenuTrigger") },
@@ -908,40 +910,64 @@ test("FloatingBar separates anchor visual from reopen touch target during closin
   assert.equal(systemPlus.props.onPressIn, undefined);
 });
 
-test("PlusSurface native branch preserves requested dark appearance for both SystemGlass and SurfaceInkProvider", () => {
-  const renderPlus = (options: { themeDark: boolean; dark?: boolean; incognito?: boolean }) => {
+test("PlusSurface native branch respects Match Bar to Page, Glass Clarity, and WCAG-compliant Incognito tint", () => {
+  const renderPlus = (options: { themeDark: boolean; dark?: boolean; incognito?: boolean; barMatchesPage?: boolean; clarity?: number }) => {
     const runtime = createHookRuntime();
     const SystemGlass = Stub("SystemGlass");
+    const ChromeSurface = Stub("ChromeSurface");
     const SurfaceInkProvider = Stub("SurfaceInkProvider");
+    const clarity = options.clarity ?? 0.5;
+    const barMatchesPage = options.barMatchesPage ?? false;
     const mod = loadTsxModule(
       resolve(BROWSING_DIR, "PlusSurface.tsx"),
       {
-        "react-native": { StyleSheet: { absoluteFill: {} }, View: Stub("View") },
-        "../../lib/profileLook": { lookGlassTint: () => undefined, plusGlassTint: () => undefined },
-        "../../platform/systemGlass": { SystemGlass, systemGlassIsNative: () => true },
-        "../ui": { ChromeSurface: Stub("ChromeSurface"), SurfaceInkProvider, useProfileLook: () => ({}), usesGlass: () => true, useTheme: () => ({ dark: options.themeDark }) },
-        "../ui/LookViews": { useSolidChrome: () => false },
+        "../../lib/profileLook": { lookGlassTint: () => undefined },
+        "../../platform/systemGlass": { SystemGlass },
+        "../../state/settings/store": {
+          usePreferences: (selector: (p: { barMatchesPage: boolean; glassClarity: number }) => unknown) => selector({ barMatchesPage, glassClarity: clarity }),
+        },
+        "../../state/settings/preferences": { GLASS_CLARITY_STANDARD: 0.5 },
+        "../ui": { ChromeSurface, SurfaceInkProvider, useProfileLook: () => ({}), useTheme: () => ({ dark: options.themeDark }) },
+        "./BarGlass": { useBarSystemGlass: () => Math.abs(clarity - 0.5) < 0.001 },
+        "./barGlassRules": {
+          barGlassDarkOverride: (incognito: boolean, followsPage: boolean, requestedDark: boolean | undefined, themeDark: boolean) =>
+            incognito ? true : followsPage ? undefined : (requestedDark ?? themeDark),
+          barGlassTint: (incognito: boolean, tint: string | null | undefined, fallbackTint?: string) =>
+            incognito ? "rgba(28,29,34,0.72)" : tint === null ? undefined : (tint ?? fallbackTint),
+          inkOnGlass: (incognito: boolean, glassDark: boolean | null, fallbackDark: boolean, lockedDark?: boolean) =>
+            incognito ? true : lockedDark !== undefined ? lockedDark : (glassDark ?? fallbackDark),
+          isStandardGlassClarity: (value: number) => Math.abs(value - 0.5) < 0.001,
+        },
       },
       runtime.react,
     );
     const PlusSurface = mod.PlusSurface as (p: Record<string, unknown>) => ElementNode;
     const tree = runtime.render(PlusSurface, { testID: "floatingBarPlus", dark: options.dark, incognito: options.incognito }) as ElementNode;
-    const glass = findByTestID(tree, "floatingBarPlusSystemGlass")[0]!;
-    const ink = (Array.isArray(tree.props.children) ? tree.props.children : [tree.props.children]).find((c: unknown) => (c as ElementNode)?.type === SurfaceInkProvider) as ElementNode;
-    return { glass, ink };
+    const ink = (Array.isArray(tree.props.children) ? tree.props.children : [tree.props.children]).find((c: unknown) => (c as ElementNode)?.type === SurfaceInkProvider) as ElementNode | undefined;
+    return { tree, ink, SystemGlass, ChromeSurface };
   };
 
-  const darkPageOnLightTheme = renderPlus({ themeDark: false, dark: true, incognito: false });
-  assert.equal(darkPageOnLightTheme.glass.props.dark, true);
-  assert.equal(darkPageOnLightTheme.ink.props.dark, true);
+  const darkPageOnLightTheme = renderPlus({ themeDark: false, dark: true, incognito: false, barMatchesPage: false });
+  assert.equal(darkPageOnLightTheme.tree.type, darkPageOnLightTheme.SystemGlass);
+  assert.equal(darkPageOnLightTheme.tree.props.dark, true);
+  assert.equal(darkPageOnLightTheme.ink?.props.dark, true);
 
-  const lightPageOnDarkTheme = renderPlus({ themeDark: true, dark: false, incognito: false });
-  assert.equal(lightPageOnDarkTheme.glass.props.dark, false);
-  assert.equal(lightPageOnDarkTheme.ink.props.dark, false);
+  const lightPageOnDarkTheme = renderPlus({ themeDark: true, dark: false, incognito: false, barMatchesPage: false });
+  assert.equal(lightPageOnDarkTheme.tree.props.dark, false);
+  assert.equal(lightPageOnDarkTheme.ink?.props.dark, false);
 
-  const incognito = renderPlus({ themeDark: false, dark: false, incognito: true });
-  assert.equal(incognito.glass.props.incognito, true);
-  assert.equal(incognito.ink.props.dark, true);
+  const adaptive = renderPlus({ themeDark: false, dark: true, incognito: false, barMatchesPage: true });
+  assert.equal(adaptive.tree.props.dark, undefined);
+  assert.equal(adaptive.ink?.props.dark, true);
+
+  const incognito = renderPlus({ themeDark: false, dark: false, incognito: true, barMatchesPage: true });
+  assert.equal(incognito.tree.props.incognito, true);
+  assert.equal(incognito.tree.props.dark, true);
+  assert.equal(incognito.tree.props.tint, "rgba(28,29,34,0.72)");
+  assert.equal(incognito.ink?.props.dark, true);
+
+  const customClarity = renderPlus({ themeDark: false, dark: false, incognito: false, clarity: 0.2 });
+  assert.equal(customClarity.tree.type, customClarity.ChromeSurface);
 });
 
 test("barReturn anchorGlassFor fades under Reduce Motion and snaps otherwise", () => {

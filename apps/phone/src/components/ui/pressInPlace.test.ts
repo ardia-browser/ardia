@@ -478,6 +478,7 @@ function createConsumerHarness() {
     iconRoles: { newTab: "plus" },
     startLayout: { circleGlyph: 18 },
     useReduceMotion: () => false,
+    useProfileLook: () => ({}),
     useWashTint: () => "rgba(0,0,0,0.08)",
   };
 
@@ -518,6 +519,7 @@ test("all glass bar button consumers wire round={true} to PressInPlace and activ
     {
       "../ui/sfSymbolNames": { SF_SYMBOL_NAMES: { gearshape: "gearshape" } },
       "../settings/UpdateDot": { NoticeDot: Stub("NoticeDot"), dotBesideGlyph: () => ({}), withUpdateWords: (label: string) => label },
+      "../browsing/BarGlass": { BarGlass: Stub("BarGlass") },
     },
     { icon: "gearshape", label: "Settings", testID: "startSettings", dark: false, incognito: false, onPress: () => { startPressed++; } },
   );
@@ -534,6 +536,7 @@ test("all glass bar button consumers wire round={true} to PressInPlace and activ
     "../../state/tabs/hooks": { useCanReopen: () => false, useIncognito: () => false },
     "../../lib/sharedWords": { actionWords: { newTab: "New Tab", newIncognitoTab: "New Incognito Tab" } },
     "../ui/MenuTrigger": { MenuTrigger: Stub("MenuTrigger") },
+    "../browsing/BarGlass": { usePlusTint: () => ({ glass: null, glyph: null }) },
   };
 
   const glassCircleButtons = renderComponent(
@@ -620,6 +623,7 @@ test("all glass bar button consumers wire round={true} to PressInPlace and activ
     "../ui/IncognitoSpecs": { privateMark: {} },
     "../ui/motion": { glassFadeMs: 180 },
     "./HostPill": { useFoldGlyphs: () => ({}) },
+    "./BarGlass": { BarGlass: Stub("BarGlass"), barMergeTravel: () => 0, useBarSystemGlass: () => false, usePlusTint: () => ({ glass: null, glyph: null }) },
     "../../state/search/searchTiming": { useGlassTrace: () => undefined },
     "./BottomBar": { TabStack: Stub("TabStack") },
     "../ui/FabricCatchUp": { FabricCatchUp: Stub("FabricCatchUp") },
@@ -704,6 +708,7 @@ test("all glass bar button consumers wire round={true} to PressInPlace and activ
 
   for (const consumer of consumers) {
     assert.equal(consumer.element.props.round, true, `${consumer.name} must pass round to PressInPlace`);
+    assert.equal(consumer.element.props.scales, false, `${consumer.name} must not squish high-frequency bar controls on press`);
     const harness = createPressInPlaceHarness("android");
     const unfocused = harness.runtime.render(harness.PressInPlace, consumer.element.props);
     const pressable = findElements(unfocused, (el) => el.type === harness.Pressable)[0]!;
@@ -739,4 +744,47 @@ test("PressInPlace composes caller transforms with press scale instead of replac
   assert.ok(face, "renders pressInPlaceFace");
   const flat = flattenStyle(face.props.style);
   assert.deepEqual(flat.transform, [{ translateX: 12 }, { rotate: "90deg" }, { scale: 1 }]);
+});
+
+test("PressInPlace with scales={false} and pressedLook with scales=false never squish high-frequency controls", () => {
+  const runtime = createHookRuntime();
+  const rn = createReactNativeStub("ios");
+  const animatedStyles: Record<string, unknown>[] = [];
+  const reanimated = {
+    ...createReanimatedStub(),
+    useSharedValue: () => ({ value: 1 }),
+    useAnimatedStyle: (fn: () => Record<string, unknown>) => {
+      const style = fn();
+      animatedStyles.push(style);
+      return style;
+    },
+  };
+  const mod = loadTsxModule(PRESS_IN_PLACE_PATH, {
+    react: runtime.react,
+    "react-native": rn,
+    "react-native-gesture-handler": createGestureHandlerStub(),
+    "react-native-reanimated": reanimated,
+    "./contrast": { useReduceMotion: () => false },
+    "./motion": { pressMotion: { down: { duration: 80 }, up: { duration: 150 } } },
+    "./pressFeedback": {},
+    "./screenReaderActions": loadScreenReaderActions(rn),
+    "./theme": { useTheme: () => ({ rowPressed: "rgba(0,0,0,0.06)" }) },
+    "./tokens": { ink: { clear: "#00000000" }, press: { textOpacity: 0.35, iconOpacity: 0.35, filledOpacity: 0.8, textScale: 0.97, iconScale: 0.93, filledScale: 0.97, glyphScale: 0.94 } },
+  });
+  const PressInPlace = mod.PressInPlace as (props: Record<string, unknown>) => unknown;
+  runtime.render(PressInPlace, { label: "Tabs", scales: false, dims: "glyph", round: true, onPress: () => undefined, children: "icon" });
+  assert.deepEqual(animatedStyles.at(-1)!.transform, [{ scale: 1 }]);
+  runtime.render(PressInPlace, { label: "Page Menu", scales: false, dims: "button", round: true, onPress: () => undefined, children: "icon" });
+  assert.deepEqual(animatedStyles.at(-1)!.transform, [{ scale: 1 }]);
+
+  const feedback = loadTsxModule(resolve(UI_DIR, "pressFeedback.tsx"), {
+    react: runtime.react,
+    "react-native": rn,
+    "./contrast": { useReduceMotion: () => false },
+    "./theme": { useTheme: () => ({ rowPressed: "rgba(0,0,0,0.06)" }) },
+    "./tokens": { press: { textOpacity: 0.35, iconOpacity: 0.35, filledOpacity: 0.8, disabledOpacity: 0.4, textScale: 0.97, iconScale: 0.93, filledScale: 0.97 } },
+  });
+  const pressedLook = feedback.pressedLook as (kind: string, pressed: boolean, disabled: boolean, rowPressed: string, reduceMotion?: boolean, scales?: boolean) => Record<string, unknown> | null;
+  assert.deepEqual(pressedLook("text", true, false, "rgba(0,0,0,0.06)", false, false), { opacity: 0.35 });
+  assert.deepEqual(pressedLook("icon", true, false, "rgba(0,0,0,0.06)", false, false), { opacity: 0.35 });
 });

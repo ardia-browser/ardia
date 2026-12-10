@@ -81,7 +81,9 @@ public final class LiveServices {
   }
 
   public func makeDeck(app: AppModel) -> DeckController {
-    let deck = DeckController(app: app, source: deckSource)
+    let directory = web.snapshots.directory
+    let thumbnails = TabThumbnails { id in TabSnapshotStore.file(for: id, in: directory) }
+    let deck = DeckController(app: app, source: deckSource, thumbnails: thumbnails)
     self.deck = deck
     return deck
   }

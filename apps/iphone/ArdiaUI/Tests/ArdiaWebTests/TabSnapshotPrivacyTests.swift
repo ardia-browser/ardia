@@ -24,6 +24,9 @@ import UIKit
     }
     let files = (try? FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false))) ?? []
     #expect(files == ["normal-tab.jpg"])
+    let located = try #require(TabSnapshotStore.file(for: "normal-tab", in: store.directory))
+    #expect(FileManager.default.fileExists(atPath: located.path(percentEncoded: false)))
+    #expect(TabSnapshotStore.file(for: "private-tab", in: store.directory).map { FileManager.default.fileExists(atPath: $0.path(percentEncoded: false)) } == false)
     store.forgetPrivate()
     #expect(store.image(for: "private-tab") == nil)
   }

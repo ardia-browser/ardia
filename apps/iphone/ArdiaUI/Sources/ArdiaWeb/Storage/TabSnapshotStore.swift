@@ -14,7 +14,7 @@ public final class TabSnapshotStore: TabSnapshotProviding {
   @ObservationIgnored private var images: [String: UIImage] = [:]
   @ObservationIgnored private var order: [String] = []
   @ObservationIgnored private var privateIDs: Set<String> = []
-  @ObservationIgnored private let directory: URL?
+  @ObservationIgnored public nonisolated let directory: URL?
 
   public init(directory: URL? = TabSnapshotStore.standardDirectory()) {
     self.directory = directory
@@ -90,6 +90,10 @@ public final class TabSnapshotStore: TabSnapshotProviding {
   }
 
   private func file(for tabID: String) -> URL? {
+    Self.file(for: tabID, in: directory)
+  }
+
+  public nonisolated static func file(for tabID: String, in directory: URL?) -> URL? {
     guard let directory, let name = TabFileName.make(tabID, extension: "jpg") else { return nil }
     return directory.appending(path: name)
   }

@@ -45,4 +45,15 @@ struct StartGeometryTests {
     #expect(far.height >= -180 && far.height < -179)
     #expect(abs(StartIconToy.tilt(for: CGSize(width: 90, height: 0)) - 5) < 0.001)
   }
+
+  @Test func `the icon keeps flying the way it was flicked before springing home`() {
+    let offset = StartIconToy.offset(for: CGSize(width: 60, height: 0))
+    let translation = CGSize(width: 60, height: 0)
+    let outward = StartIconToy.returnVelocity(offset: offset, translation: translation, velocity: CGSize(width: 400, height: 0))
+    let inward = StartIconToy.returnVelocity(offset: offset, translation: translation, velocity: CGSize(width: -400, height: 0))
+    let across = StartIconToy.returnVelocity(offset: offset, translation: translation, velocity: CGSize(width: 0, height: 400))
+    #expect(outward < 0 && inward > 0 && abs(outward + inward) < 1e-9)
+    #expect(abs(across) < 1e-9)
+    #expect(StartIconToy.returnVelocity(offset: .zero, translation: .zero, velocity: CGSize(width: 900, height: 0)) == 0)
+  }
 }

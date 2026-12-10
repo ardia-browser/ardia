@@ -17,7 +17,8 @@ struct StartAppIcon: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var offset = CGSize.zero
   @State private var lifted = false
-  @GestureState private var pressed = false
+  @State private var slop: CGSize?
+  @GestureState private var touching = false
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: StartIconMetrics.corner, style: .continuous)
@@ -26,13 +27,15 @@ struct StartAppIcon: View {
       .background(StartIconMetrics.fill, in: shape)
       .clipShape(shape)
       .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
-      .opacity(pressed ? 0.85 : 1)
+      .pressEffect(.filled, isPressed: touching && !lifted)
       .scaleEffect(lifted && !reduceMotion ? StartIconToy.liftScale : 1)
       .rotationEffect(.degrees(reduceMotion ? 0 : StartIconToy.tilt(for: offset)))
       .offset(offset)
       .contentShape(shape)
       .gesture(drag)
-      .simultaneousGesture(TapGesture().onEnded(open))
+      .onChange(of: touching) { _, touching in
+        if !touching, slop != nil { release(translation: .zero, velocity: .zero) }
+      }
       .accessibilityElement()
       .accessibilityLabel(incognito ? "New Incognito Tab" : "New Tab")
       .accessibilityAddTraits(.isButton)
@@ -53,28 +56,39 @@ struct StartAppIcon: View {
   }
 
   private var drag: some Gesture {
-    DragGesture(minimumDistance: StartIconToy.minimumDrag)
-      .updating($pressed) { _, state, _ in state = true }
+    DragGesture(minimumDistance: 0)
+      .updating($touching) { _, state, _ in state = true }
       .onChanged { value in
-        if !lifted, !reduceMotion {
-          withAnimation(.spring(response: 0.18, dampingFraction: 1)) { lifted = true }
+        if slop == nil, hypot(value.translation.width, value.translation.height) >= StartIconToy.minimumDrag {
+          slop = value.translation
+          if !reduceMotion { withAnimation(Motion.snap.animation) { lifted = true } }
         }
-        offset = StartIconToy.offset(for: value.translation)
+        guard let slop else { return }
+        offset = StartIconToy.offset(for: value.translation - slop)
       }
       .onEnded { value in
-        if reduceMotion {
-          withAnimation(.easeOut(duration: 0.2)) {
-            offset = .zero
-            lifted = false
-          }
+        guard let slop else {
+          open()
           return
         }
-        let speed = hypot(value.velocity.width, value.velocity.height) * StartIconToy.give
-        let distance = max(hypot(offset.width, offset.height), 1)
-        withAnimation(.interpolatingSpring(mass: 1, stiffness: pow(2 * .pi / 0.55, 2), damping: 2 * 0.5 * (2 * .pi / 0.55), initialVelocity: speed / distance)) {
-          offset = .zero
-          lifted = false
-        }
+        release(translation: value.translation - slop, velocity: value.velocity)
       }
+  }
+
+  private func release(translation: CGSize, velocity: CGSize) {
+    slop = nil
+    let toy = reduceMotion ? Motion.fade : StartIconToy.release.animation(
+      initialVelocity: StartIconToy.returnVelocity(offset: offset, translation: translation, velocity: velocity)
+    )
+    withAnimation(toy) {
+      offset = .zero
+      lifted = false
+    }
+  }
+}
+
+extension CGSize {
+  fileprivate static func - (lhs: CGSize, rhs: CGSize) -> CGSize {
+    CGSize(width: lhs.width - rhs.width, height: lhs.height - rhs.height)
   }
 }

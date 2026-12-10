@@ -12,7 +12,7 @@ import { belongsToSpace } from "../tabs/spaces";
 import { openNewTab, useTabs } from "../tabs/store";
 import { countUsage, usageCountingWindow } from "../telemetry/telemetry";
 import { markFailuresSeen } from "../downloads/outcomes";
-import { forgettingHidden, hidingEntry, keepingHidden, type HiddenHistory, type HistoryVisitInput } from "./historyTimeline";
+import { forgettingHidden, hidingEntry, keepingHidden, type HiddenHistory, type HistoryEntry, type HistoryVisitInput } from "./historyTimeline";
 import { createHistoryFeed } from "./historyFeed";
 import { createHistoryLoader } from "./historyLoader";
 import { destinationWords } from "../../lib/sharedWords";
@@ -129,17 +129,14 @@ export function forgetHiddenHistory(since: number | null) {
   if (useLibrary.getState().open) reloadLibrary();
 }
 
-const syncedSpace = () => (syncData().status.isEnabled ? selectedProfile() : null);
-
-const syncedVisits = (): HistoryVisitInput[] => (syncedSpace()?.history ?? []).map((item) => ({ url: item.url, title: item.title, visitedAt: item.lastVisit }));
-
 const settledHidden = (hidden: HiddenHistory, synced: readonly HistoryVisitInput[]) => (syncData().status.isSyncing ? hidden : keepingHidden(hidden, synced));
 
 type HistoryInputs = { space: string | null; synced: readonly HistoryVisitInput[]; hidden: HiddenHistory };
 
 function historyInputs(): HistoryInputs {
-  const space = syncedSpace()?.syncId ?? null;
-  const synced = syncedVisits();
+  const profile = selectedProfile();
+  const space = profile?.syncId ?? null;
+  const synced = (profile?.history ?? []).map((item) => ({ url: item.url, title: item.title, visitedAt: item.lastVisit }));
   const stored = loadHidden(space);
   const hidden = settledHidden(stored, synced);
   if (JSON.stringify(hidden) !== JSON.stringify(stored)) saveHidden(hidden, space);

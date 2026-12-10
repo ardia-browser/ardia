@@ -841,7 +841,7 @@ test("the Agent check workflow maps windows to windows-latest and windows-arm to
   };
   assert.equal(pick("windows"), "windows-latest");
   assert.equal(pick("windows-arm"), "windows-11-arm");
-  assert.equal(pick("ubuntu"), "ubuntu-latest");
+  assert.equal(pick("ubuntu"), "ubuntu-24.04");
   assert.equal(pick("macos"), "macos-26");
 });
 

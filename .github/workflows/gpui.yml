@@ -56,7 +56,7 @@ concurrency:
 jobs:
   gate:
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
@@ -81,7 +81,7 @@ jobs:
     name: GPUI test scope
     needs: gate
     if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       crates: ${{ steps.scope.outputs.crates }}
@@ -451,7 +451,7 @@ jobs:
     name: GPUI Windows shards
     needs: [plan, windows]
     if: ${{ always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.desktop == 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Every shard succeeded
@@ -475,7 +475,7 @@ jobs:
     name: GPUI crates
     needs: [plan, lint, linux, macos, bundle]
     if: ${{ always() && !cancelled() && needs.plan.result == 'success' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Upstream GPUI jobs succeeded

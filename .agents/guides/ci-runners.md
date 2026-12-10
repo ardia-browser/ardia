@@ -8,12 +8,14 @@ still need more cores, Xcode 27 or a sticky disk.
 
 | Label | Machine | Used for |
 | - | - | - |
-| `ubuntu-latest` | 4 vCPU, 16 GB | the Land gate, vouch, CLA, stale, the PR shepherd, caches, every `gate`, `plan`, `identity`, `coverage`, `tables` and verdict job, `checks.yml`, conventions, deploys, symbolication, the engine bots, `rust.yml`'s Linux jobs, the Android app and lab APK, Linux engine fixtures, the Windows source pack, the release's `preflight`, `publish`, `intel-publish` and `aur`, the iPhone release's App Store Connect jobs, `scripts/agent/run --runner ubuntu` |
+| `ubuntu-24.04` | 4 vCPU, 16 GB | the Land gate, vouch, CLA, stale, the PR shepherd, caches, every `gate`, `plan`, `identity`, `coverage`, `tables` and verdict job, `checks.yml`, conventions, deploys, symbolication, the engine bots, `rust.yml`'s Linux jobs, the Android app and lab APK, Linux engine fixtures, the Windows source pack, the release's `preflight`, `publish`, `intel-publish` and `aur`, the iPhone release's App Store Connect jobs, `scripts/agent/run --runner ubuntu` |
 | `macos-26` | M1, 3 vCPU, 7 GB | `core-rs (macos-latest)`, `scripts/agent/run` on CI (its default `macos` runner) |
 | `windows-latest` | 4 vCPU, 16 GB | the Windows GPUI, lint and `core-rs (windows-latest)` jobs, `scripts/agent/run --runner windows` |
 | `windows-11-arm` | 4 vCPU, 16 GB | the Windows Arm64 GPUI build, `scripts/agent/run --runner windows-arm` |
 
-`ubuntu-24.04` and `macos-15` are allowed too, for a job that must pin its image.
+Linux jobs pin `ubuntu-24.04`, the release Blacksmith's `ubuntu-2404` image mirrors. `ubuntu-latest` is Ubuntu
+26.04 now, whose system binaries link libraries the Linux packaging tests don't map (`libselinux.so.1`,
+`libsystemd.so.0`). `ubuntu-latest` and `macos-15` stay allowed for a job that has been checked on them.
 
 Android's Gradle runs take the runner's core count (no fixed `--max-workers`), and the Android jobs free disk first as
 the lab APK job always has. Jobs that moved from bigger Blacksmith machines have longer `timeout-minutes` to match.
@@ -44,7 +46,7 @@ matrix with no listed runner, a runner group, `self-hosted`) fails. An allowlist
 fails too, so the list only shrinks. Moving a job onto Blacksmith means adding it there with the reason in the commit.
 
 The privileged workflows (`land.yml`, `vouch-*.yml`, `cla.yml`, `stale.yml`, `engine-command.yml`, `engine-store.yml`)
-run only on `ubuntu-latest`: `.github/land/gate.test.cjs` (`REVIEWED_RUNNERS`) flags any other runner as a changed
+run only on `ubuntu-24.04`: `.github/land/gate.test.cjs` (`REVIEWED_RUNNERS`) flags any other runner as a changed
 execution environment.
 
 ## Caches that make it fast
@@ -65,7 +67,7 @@ execution environment.
   (`--main-only` and `--newest-only` in `caches.yml`, checked by `scripts/ci/prune-caches.test.mjs`). The job log's
   `Cargo cache:` line says what was restored and why the run saves or not.
 - `scripts/agent/run` on CI restores the Cargo cache the GPUI workflow saved on `main` for the same runner. The GPUI
-  Linux cache is in Blacksmith's store, and the Mac one is keyed by Xcode build, so on `ubuntu-latest` and `macos-26`
+  Linux cache is in Blacksmith's store, and the Mac one is keyed by Xcode build, so on `ubuntu-24.04` and `macos-26`
   a run builds from scratch until those GPUI jobs move too.
 
 ## Cost

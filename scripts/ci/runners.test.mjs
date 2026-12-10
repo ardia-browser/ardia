@@ -95,7 +95,7 @@ test("every job runs on a free GitHub runner unless it is on the Blacksmith allo
   const entries = workflows();
   assert.deepEqual(policyProblems(entries), []);
   const seen = new Set(entries.flatMap(({ doc }) => jobsOf(doc).flatMap(([, job]) => runnerLabels(job))));
-  for (const label of ["ubuntu-latest", "macos-26", "windows-latest", "windows-11-arm"]) assert.ok(seen.has(label), `the scan finds ${label}`);
+  for (const label of ["ubuntu-24.04", "macos-26", "windows-latest", "windows-11-arm"]) assert.ok(seen.has(label), `the scan finds ${label}`);
 });
 
 test("the policy flags paid, self-hosted, unpinned and unreadable runners and allows only the exact allowlisted label", () => {

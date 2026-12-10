@@ -19,7 +19,7 @@
 # that cache it builds tests with the GPUI jobs' test profile: no debug info, so backtraces carry no line numbers.
 #   --local          never go to CI: wait for a slot up to --wait (default 500 with --local).
 #   --ci             go straight to CI.
-#   --runner ubuntu  run it on GitHub's ubuntu-latest instead; this always goes to CI and can't take --local.
+#   --runner ubuntu  run it on GitHub's ubuntu-24.04 instead; this always goes to CI and can't take --local.
 #   --runner windows|windows-arm  run it under Git Bash on GitHub's windows-latest (x64) or windows-11-arm (Arm64) with
 #                    the MSVC Rust toolchain; these always go to CI. Windows clippy and tests, then attached-window captures:
 #                    scripts/agent/run --runner windows -- scripts/gpui-checks.sh --touched clippy test

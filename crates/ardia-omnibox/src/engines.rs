@@ -149,6 +149,7 @@ const BUILT_IN: [(&str, &str, &str, &str, Option<&str>); 13] = [
 pub const MAX_SUGGEST_QUERY: usize = 200;
 const MAX_SUGGEST_URL: usize = 2048;
 
+#[must_use]
 pub fn built_in_engines() -> Vec<SearchEngine> {
     BUILT_IN
         .iter()
@@ -206,6 +207,7 @@ fn template_site(url: &str, probe: &str) -> Option<TemplateSite> {
     })
 }
 
+#[must_use]
 pub fn search_template_error(url: &str) -> Option<&'static str> {
     if !web_prefix(url) {
         return Some("Enter a URL that starts with http:// or https://.");
@@ -246,6 +248,7 @@ pub fn template_host(template: &str) -> String {
     host.strip_prefix("www.").map(str::to_owned).unwrap_or(host)
 }
 
+#[must_use]
 pub fn valid_search_template(url: &str) -> bool {
     search_template_error(url).is_none()
 }
@@ -275,6 +278,7 @@ pub fn normalize_brand_color(raw: &str) -> Result<Option<String>, String> {
     }
 }
 
+#[must_use]
 pub fn custom_engines_from(engines: &[CustomSearchEngine]) -> Vec<CustomSearchEngine> {
     engines
         .iter()
@@ -292,10 +296,12 @@ pub fn custom_engines_from(engines: &[CustomSearchEngine]) -> Vec<CustomSearchEn
         .collect()
 }
 
+#[must_use]
 pub fn extension_engine_id(extension_id: &str) -> String {
     format!("extension:{extension_id}")
 }
 
+#[must_use]
 pub fn all_engines(
     custom: &[CustomSearchEngine],
     extension: &[ExtensionSearchEngine],
@@ -347,6 +353,7 @@ pub fn all_engines(
     engines
 }
 
+#[must_use]
 pub fn engine_by_id(engines: &[SearchEngine], id: &str) -> SearchEngine {
     engines
         .iter()
@@ -357,14 +364,17 @@ pub fn engine_by_id(engines: &[SearchEngine], id: &str) -> SearchEngine {
 }
 
 impl SearchEngine {
+    #[must_use]
     pub fn search_url(&self, query: &str) -> String {
         search_url_for(&self.url, query)
     }
 
+    #[must_use]
     pub fn host(&self) -> String {
         template_host(&self.url)
     }
 
+    #[must_use]
     pub fn suggest_request(&self, query: &str) -> Option<String> {
         let trimmed = query.trim();
         let template = self.suggest_url.as_deref().filter(|_| {

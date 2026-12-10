@@ -70,6 +70,7 @@ pub enum Suggestion {
 }
 
 impl Suggestion {
+    #[must_use]
     pub fn key(&self) -> String {
         match self {
             Suggestion::Page {
@@ -94,6 +95,7 @@ impl Suggestion {
         }
     }
 
+    #[must_use]
     pub fn url(&self) -> Option<&str> {
         match self {
             Suggestion::Page { url, .. }
@@ -126,6 +128,7 @@ pub enum SuggestionVia {
 }
 
 impl SuggestionVia {
+    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             SuggestionVia::Literal => "literal",
@@ -142,6 +145,7 @@ impl SuggestionVia {
 }
 
 impl SuggestionResult {
+    #[must_use]
     pub fn via_of(&self, chosen: &Suggestion) -> Option<SuggestionVia> {
         let key = chosen.key();
         self.via
@@ -194,11 +198,13 @@ pub struct OpenTabRow<'a> {
     pub favicon: Option<&'a str>,
 }
 
+#[must_use]
 pub fn document_key(url: &str) -> &str {
     let doc = url.split('#').next().unwrap_or(url);
     doc.strip_suffix('/').unwrap_or(doc)
 }
 
+#[must_use]
 pub fn route_of(url: &str) -> &str {
     match url.find('#') {
         Some(at) if url[at..].starts_with("#/") || url[at..].starts_with("#!/") => &url[at..],
@@ -206,10 +212,12 @@ pub fn route_of(url: &str) -> &str {
     }
 }
 
+#[must_use]
 pub fn page_key(url: &str) -> String {
     format!("{}{}", document_key(url), route_of(url))
 }
 
+#[must_use]
 pub fn with_root_slash(url: &str) -> String {
     let lower = url.get(..8).unwrap_or(url).to_ascii_lowercase();
     let after = if lower.starts_with("https://") {
@@ -262,6 +270,7 @@ fn log_visits(visits: u32) -> f64 {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+#[expect(clippy::struct_excessive_bools)]
 struct Candidate {
     url: String,
     title: String,
@@ -581,6 +590,7 @@ impl SuggestionIndex {
         }
     }
 
+    #[must_use]
     pub fn history_len(&self) -> usize {
         self.history.len()
     }
@@ -592,10 +602,12 @@ impl SuggestionIndex {
             .filter(|h| !h.is_empty())
     }
 
+    #[must_use]
     pub fn len(&self) -> usize {
         self.pages.len()
     }
 
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.pages.is_empty()
     }
@@ -621,6 +633,7 @@ pub struct SuggestOptions<'a> {
 }
 
 impl<'a> SuggestOptions<'a> {
+    #[must_use]
     pub fn new(engine: &'a SearchEngine, now: Millis) -> Self {
         SuggestOptions {
             limit: 8,
@@ -680,8 +693,7 @@ impl Query {
         let needle = tokens
             .iter()
             .max_by_key(|t| t.raw.len())
-            .map(|t| t.raw.clone())
-            .unwrap_or_default();
+            .map_or_default(|t| t.raw.clone());
         Query {
             segment_starts: (!q.contains(['.', '/'])).then(|| [format!(".{q}"), format!("/{q}")]),
             word: is_word(q),
@@ -932,6 +944,7 @@ fn dedupe_remote<'r>(remote: &'r [String], query: &str) -> Vec<&'r str> {
         .collect()
 }
 
+#[expect(clippy::cast_precision_loss)]
 fn fuzzy_score(q: &str, tokens: &[&str], text: &str) -> f64 {
     let t = text.to_lowercase();
     if t == q {
@@ -962,6 +975,7 @@ fn is_subsequence(needle: &str, haystack: &str) -> bool {
     needle.chars().all(|n| rest.any(|h| h == n))
 }
 
+#[must_use]
 pub fn match_actions<'a>(
     query: &str,
     actions: &'a [CommandAction],
@@ -1024,6 +1038,7 @@ fn strip_web_scheme(query: &str) -> &str {
     }
 }
 
+#[expect(clippy::too_many_lines, clippy::cast_precision_loss)]
 pub fn build_suggestions(
     raw: &str,
     index: &SuggestionIndex,

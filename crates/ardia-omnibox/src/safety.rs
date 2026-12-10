@@ -306,7 +306,7 @@ fn internal_url(
     from_another_app: bool,
 ) -> Result<ValidatedUrl, UrlRefusal> {
     let is_blank = candidate.eq_ignore_ascii_case("about:blank");
-    if !source.is_typed_by_person() && !(source == UrlSource::Page && is_blank) {
+    if !source.is_typed_by_person() && (source != UrlSource::Page || !is_blank) {
         return Err(UrlRefusal::InternalPageFromOutside);
     }
     let url = if is_blank {

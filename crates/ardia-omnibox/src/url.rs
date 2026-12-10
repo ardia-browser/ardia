@@ -168,6 +168,7 @@ fn starts_with_ci(text: &str, prefix: &str) -> bool {
         && text[..prefix.len()].eq_ignore_ascii_case(prefix)
 }
 
+#[must_use]
 pub fn scheme_of(input: &str) -> Option<&str> {
     let colon = input.find(':')?;
     let scheme = &input[..colon];
@@ -181,6 +182,7 @@ fn is_known_scheme(scheme: &str) -> bool {
     KNOWN_SCHEMES.iter().any(|s| s.eq_ignore_ascii_case(scheme))
 }
 
+#[must_use]
 pub fn has_known_scheme(input: &str) -> bool {
     let Some(scheme) = scheme_of(input) else {
         return false;
@@ -192,6 +194,7 @@ pub fn has_known_scheme(input: &str) -> bool {
             .any(|s| s.eq_ignore_ascii_case(scheme))
 }
 
+#[must_use]
 pub fn is_ipv4(host: &str) -> bool {
     let parts: Vec<&str> = host.split('.').collect();
     parts.len() == 4
@@ -428,6 +431,7 @@ fn fixup(raw: &str) -> Option<String> {
         .then(|| format!("{proto}://{input}"))
 }
 
+#[must_use]
 pub fn is_javascript_url(url: &str) -> bool {
     let cleaned: String = url
         .chars()
@@ -457,16 +461,19 @@ fn strip_javascript_scheme(text: &str) -> (&str, bool) {
     }
 }
 
+#[must_use]
 pub fn without_javascript_scheme(text: &str) -> &str {
     strip_javascript_scheme(text).0
 }
 
+#[must_use]
 pub fn fixup_url(raw: &str) -> Option<String> {
     fixup(raw)
         .filter(|url| !is_javascript_url(url))
         .map(|url| crate::new_tab::app_new_tab_address(to_app_url(&url)))
 }
 
+#[must_use]
 pub fn preserve_chrome_scheme(input: &str, url: String) -> String {
     let trimmed = input.trim();
     let chrome_page = starts_with_ci(trimmed, "chrome:") || about_page(trimmed).is_some();
@@ -477,16 +484,19 @@ pub fn preserve_chrome_scheme(input: &str, url: String) -> String {
     }
 }
 
+#[must_use]
 pub fn spaced_address_guess(raw: &str) -> Option<String> {
     spaced_address(raw.trim())
         .filter(|s| !s.certain)
         .and_then(|s| fixup_url(&s.escaped))
 }
 
+#[must_use]
 pub fn encode_uri_component(text: &str) -> String {
     utf8_percent_encode(text, URI_COMPONENT).to_string()
 }
 
+#[must_use]
 pub fn search_url_for(template: &str, query: &str) -> String {
     let q = encode_uri_component(query.trim());
     if template.contains("%s") {
@@ -553,6 +563,7 @@ fn canonical_email_host(domain: &str) -> Option<String> {
     .then(|| host.to_owned())
 }
 
+#[must_use]
 pub fn email_domain_url(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     let address = trimmed
@@ -570,6 +581,7 @@ fn address_url(input: &str) -> Option<String> {
     fixup_url(input).or_else(|| email_domain_url(input))
 }
 
+#[must_use]
 pub fn resolve_input(raw: &str, search_template: &str) -> String {
     let input = raw.trim();
     if input.is_empty() {
@@ -620,6 +632,7 @@ fn split_app<'a>(url: &'a str, scheme: &str) -> Option<(&'a str, String, &'a str
     ))
 }
 
+#[must_use]
 pub fn to_app_url(url: &str) -> String {
     match split_webui(url) {
         Some((view_source, host, rest)) => format!("{view_source}{APP_SCHEME}://{host}{rest}"),
@@ -635,6 +648,7 @@ fn split_webui(url: &str) -> Option<(&str, String, &str)> {
     Some(("", host.to_ascii_lowercase(), tail))
 }
 
+#[must_use]
 pub fn about_page(url: &str) -> Option<(&str, &str)> {
     if !starts_with_ci(url, "about:") {
         return None;
@@ -651,6 +665,7 @@ pub fn about_page(url: &str) -> Option<(&str, &str)> {
     Some((name, &page[name_end..]))
 }
 
+#[must_use]
 pub fn to_engine_url(url: &str) -> String {
     match split_app(url, APP_SCHEME) {
         Some((view_source, host, rest)) if !host.is_empty() => {
@@ -663,6 +678,7 @@ pub fn to_engine_url(url: &str) -> String {
     }
 }
 
+#[must_use]
 pub fn app_url_origin(url: &str) -> Option<String> {
     let (view_source, host, _) = split_webui(url)?;
     Some(format!("{view_source}{APP_SCHEME}://{host}"))
@@ -720,6 +736,7 @@ pub fn host_of(url: &str) -> String {
     host.strip_prefix("www.").map(str::to_owned).unwrap_or(host)
 }
 
+#[must_use]
 pub fn display_host(host: &str) -> String {
     crate::host_idn::display_host(host)
 }
@@ -734,6 +751,7 @@ fn app_url_for_display(url: &str) -> Option<String> {
     Some(format!("{view_source}{APP_SCHEME}://{host}{tail}"))
 }
 
+#[must_use]
 pub fn url_for_display(url: &str) -> String {
     if let Some(app) = app_url_for_display(url) {
         return app;
@@ -763,6 +781,7 @@ pub fn display_url(url: &str) -> String {
     shown.strip_suffix('/').map(str::to_owned).unwrap_or(shown)
 }
 
+#[must_use]
 pub fn breadcrumb_host(url: &str) -> String {
     if let Some(app) = app_url_origin(url) {
         return app;
@@ -939,6 +958,7 @@ fn tracks(name: &str, host: &str) -> bool {
     })
 }
 
+#[must_use]
 pub fn clean_url(url: &str) -> String {
     let Some(q) = url
         .find('?')
@@ -1008,15 +1028,14 @@ pub fn classify_paste(text: &str) -> Option<PasteAction> {
     }
 }
 
+#[must_use]
 pub fn same_address(a: &str, b: &str) -> bool {
-    let key = |u: &str| {
-        url::Url::parse(u.trim())
-            .map(|p| p.to_string())
-            .unwrap_or_else(|_| u.trim().to_owned())
-    };
+    let key =
+        |u: &str| url::Url::parse(u.trim()).map_or_else(|_| u.trim().to_owned(), |p| p.to_string());
     key(a) == key(b)
 }
 
+#[must_use]
 pub fn same_page(a: &str, b: &str) -> bool {
     let a = a.split_once('#').map_or(a, |(page, _)| page);
     let b = b.split_once('#').map_or(b, |(page, _)| page);

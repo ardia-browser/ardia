@@ -35,6 +35,7 @@ pub struct RedirectVisit<'a> {
     pub counts_visit: bool,
 }
 
+#[must_use]
 pub fn normalized_url(url: &str) -> String {
     let head = url.get(..8).unwrap_or(url).to_ascii_lowercase();
     let after = if head.starts_with("https://") {
@@ -52,6 +53,7 @@ pub fn normalized_url(url: &str) -> String {
     }
 }
 
+#[must_use]
 pub fn is_http_url(url: &str) -> bool {
     let head = url.get(..8).unwrap_or(url).to_ascii_lowercase();
     let after = if head.starts_with("https://") {
@@ -89,10 +91,12 @@ fn on_search_results(url: &str, engines: &[SearchEngine]) -> bool {
     })
 }
 
+#[must_use]
 pub fn starts_a_typed_watch(url: &str, engines: &[SearchEngine]) -> bool {
     is_http_url(url) && !carries_query(url) && !on_search_results(url, engines)
 }
 
+#[must_use]
 pub fn leaves_the_site(url: &str, target_url: &str) -> bool {
     if !is_http_url(url) || !is_http_url(target_url) {
         return false;
@@ -119,6 +123,7 @@ fn positive(value: Option<&Value>) -> Option<f64> {
 }
 
 impl TypedRedirect {
+    #[must_use]
     pub fn row(&self) -> PageRow<'_> {
         PageRow {
             url: &self.url,
@@ -129,6 +134,11 @@ impl TypedRedirect {
         }
     }
 
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss
+    )]
     fn parse(raw: &Value) -> Option<TypedRedirect> {
         let raw = raw.as_object()?;
         let url = normalized_url(bounded_url(raw.get("url"))?);
@@ -139,8 +149,7 @@ impl TypedRedirect {
         let title = raw
             .get("title")
             .and_then(Value::as_str)
-            .map(bounded_title)
-            .unwrap_or_default();
+            .map_or_default(bounded_title);
         let favicon = bounded_url(raw.get("favicon"))
             .filter(|icon| is_http_url(icon))
             .map(str::to_owned);
@@ -202,6 +211,7 @@ impl TypedRedirects {
         TypedRedirects { profiles }
     }
 
+    #[must_use]
     pub fn to_value(&self) -> Value {
         let profiles: Map<String, Value> = self
             .profiles
@@ -216,6 +226,7 @@ impl TypedRedirects {
         json!({ "profiles": profiles })
     }
 
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.profiles.is_empty()
     }
@@ -230,6 +241,7 @@ impl TypedRedirects {
         self.profiles.get(engine).map_or(&[], Vec::as_slice)
     }
 
+    #[must_use]
     pub fn has(&self, engine: &str, url: &str) -> bool {
         let key = page_key(&normalized_url(url));
         self.of(engine).iter().any(|row| page_key(&row.url) == key)
@@ -249,9 +261,7 @@ impl TypedRedirects {
         let existing = at.map(|at| &rows[at]);
         let same_landing = existing.filter(|row| row.target_url == visit.target_url);
         let title = if visit.title.is_empty() {
-            same_landing
-                .map(|row| row.title.clone())
-                .unwrap_or_default()
+            same_landing.map_or_default(|row| row.title.clone())
         } else {
             bounded_title(visit.title)
         };

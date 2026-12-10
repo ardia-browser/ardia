@@ -1,3 +1,5 @@
+#![allow(clippy::missing_errors_doc)]
+
 pub mod bangs;
 pub mod bar_keywords;
 pub mod calc;

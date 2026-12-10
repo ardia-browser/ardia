@@ -158,6 +158,7 @@ pub const BAR_KEYWORDS: &[(&str, &[&str])] = &[
     ),
 ];
 
+#[must_use]
 pub fn command_bar_keywords(id: &str) -> &'static [&'static str] {
     BAR_KEYWORDS
         .iter()
@@ -165,6 +166,7 @@ pub fn command_bar_keywords(id: &str) -> &'static [&'static str] {
         .map_or(&[], |(_, words)| words)
 }
 
+#[must_use]
 pub fn keyword_strings(id: &str) -> Vec<String> {
     command_bar_keywords(id)
         .iter()

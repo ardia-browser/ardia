@@ -316,6 +316,7 @@ impl Parser {
     }
 }
 
+#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn factorial(n: f64) -> f64 {
     if n.fract() != 0.0 || !(0.0..=170.0).contains(&n) {
         return f64::NAN;
@@ -348,6 +349,7 @@ fn calls_function(expression: &str) -> bool {
     })
 }
 
+#[must_use]
 pub fn evaluate(expression: &str) -> Option<f64> {
     let source = if calls_function(expression) {
         expression.to_owned()
@@ -384,6 +386,7 @@ fn exponential(v: f64) -> String {
     }
 }
 
+#[must_use]
 pub fn format_number(value: f64, digits: usize) -> String {
     if value == 0.0 {
         return "0".to_owned();

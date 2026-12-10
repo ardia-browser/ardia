@@ -13,7 +13,7 @@ const SKEW: u64 = 38;
 const DAMP: u64 = 700;
 const INITIAL_BIAS: u64 = 72;
 const INITIAL_N: u64 = 128;
-const MAX_CODE_POINT: u64 = 0x10ffff;
+const MAX_CODE_POINT: u64 = 0x0010_ffff;
 
 fn adapt(delta: u64, points: u64, first: bool) -> u64 {
     let mut delta = if first { delta / DAMP } else { delta >> 1 };
@@ -45,6 +45,7 @@ fn digit_value(c: u8) -> u64 {
     }
 }
 
+#[expect(clippy::cast_possible_truncation)]
 fn digit_char(d: u64) -> char {
     if d < 26 {
         char::from(b'a' + d as u8)
@@ -53,6 +54,7 @@ fn digit_char(d: u64) -> char {
     }
 }
 
+#[expect(clippy::cast_possible_truncation, clippy::many_single_char_names)]
 fn punycode_decode(input: &str) -> Option<String> {
     if !input.is_ascii() {
         return None;
@@ -104,6 +106,7 @@ fn punycode_decode(input: &str) -> Option<String> {
         .collect()
 }
 
+#[expect(clippy::cast_possible_truncation, clippy::many_single_char_names)]
 pub fn punycode_encode(input: &str) -> String {
     let points: Vec<u64> = input.chars().map(|c| u64::from(c as u32)).collect();
     let mut output: String = input.chars().filter(char::is_ascii).collect();
@@ -689,6 +692,7 @@ const TOP_DOMAINS: &str = concat!(
     "irs.gov ssa.gov gov.uk"
 );
 
+#[expect(clippy::match_same_arms)]
 fn confusable(c: char) -> Option<&'static str> {
     Some(match c {
         'ø' => "o",
@@ -808,6 +812,7 @@ fn tld_of<'a>(labels: &[&'a str]) -> &'a str {
         .unwrap_or("")
 }
 
+#[must_use]
 pub fn display_host(host: &str) -> String {
     if host.len() > MAX_HOST_BYTES + 1 {
         return host.to_owned();
@@ -843,6 +848,7 @@ pub fn display_host(host: &str) -> String {
     result
 }
 
+#[must_use]
 pub fn host_spoof_reason(host: &str) -> Option<SpoofReason> {
     let lower = host.to_lowercase();
     let labels: Vec<&str> = lower.split('.').collect();

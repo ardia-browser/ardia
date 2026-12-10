@@ -95,7 +95,9 @@ fn index_lines(text: &str) -> HashMap<Box<str>, u32> {
     for line in text.split('\n') {
         if let Some((triggers, _)) = line.split_once('\t') {
             for trigger in triggers.split(' ').filter(|t| !t.is_empty()) {
-                lines.entry(Box::from(trigger)).or_insert(at as u32);
+                lines
+                    .entry(Box::from(trigger))
+                    .or_insert(u32::try_from(at).unwrap_or(u32::MAX));
             }
         }
         at += line.len() + 1;
@@ -110,6 +112,7 @@ impl BangTable {
         BangTable(Arc::new(Source::Slim { text, lines }))
     }
 
+    #[must_use]
     pub fn checked(slim: &str) -> Option<BangTable> {
         if slim.len() > MAX_BANG_LIST_BYTES {
             return None;
@@ -140,6 +143,7 @@ impl BangTable {
             .then_some(table)
     }
 
+    #[must_use]
     pub fn custom(engines: &[CustomSearchEngine]) -> BangTable {
         let bangs = engines
             .iter()
@@ -164,6 +168,7 @@ impl BangTable {
         BangTable(Arc::new(Source::Custom(bangs)))
     }
 
+    #[must_use]
     pub fn len(&self) -> usize {
         match self.0.as_ref() {
             Source::Slim { lines, .. } => lines.len(),
@@ -171,10 +176,12 @@ impl BangTable {
         }
     }
 
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
+    #[must_use]
     pub fn get(&self, trigger: &str) -> Option<Bang> {
         let key = trigger.to_lowercase();
         match self.0.as_ref() {
@@ -215,6 +222,7 @@ fn template_literal(source: &str, name: &str) -> Option<String> {
 }
 
 impl Bangs {
+    #[must_use]
     pub fn new(tables: Vec<BangTable>) -> Self {
         Bangs(tables)
     }
@@ -250,10 +258,12 @@ impl Bangs {
         ))
     }
 
+    #[must_use]
     pub fn document(etag: Option<&str>, slim: &str) -> String {
         format!("{DOCUMENT_MAGIC}\t{}\n{slim}", etag.unwrap_or(""))
     }
 
+    #[must_use]
     pub fn with_custom(&self, engines: &[CustomSearchEngine]) -> Bangs {
         if engines.is_empty() {
             return self.clone();
@@ -272,14 +282,17 @@ impl Bangs {
         self.0.iter().map(BangTable::len).sum()
     }
 
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
+    #[must_use]
     pub fn get(&self, trigger: &str) -> Option<Bang> {
         self.0.iter().find_map(|t| t.get(trigger))
     }
 
+    #[must_use]
     pub fn find(&self, text: &str) -> Option<BangMatch> {
         if !text.contains('!') || text.trim_start().starts_with('?') {
             return None;
@@ -315,6 +328,7 @@ impl Bangs {
     }
 }
 
+#[must_use]
 pub fn might_be_bang(text: &str) -> bool {
     let trimmed = text.trim();
     if !trimmed.contains('!') || trimmed.starts_with('?') {
@@ -340,6 +354,7 @@ fn origin(url: &str) -> Option<(String, String)> {
     Some((scheme.to_ascii_lowercase(), host.to_ascii_lowercase()))
 }
 
+#[must_use]
 pub fn stays_on_site(url: &str, template: &str) -> bool {
     if url.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return false;
@@ -350,6 +365,7 @@ pub fn stays_on_site(url: &str, template: &str) -> bool {
     }
 }
 
+#[must_use]
 pub fn escape_search_terms(terms: &str, in_query: bool) -> String {
     if in_query {
         return encode_uri_component(terms).replace("%20", "+");
@@ -378,6 +394,7 @@ pub fn escape_search_terms(terms: &str, in_query: bool) -> String {
     out
 }
 
+#[must_use]
 pub fn fill_template(template: &str, terms: &str) -> String {
     let Some(at) = template.find(PLACEHOLDER) else {
         return template.to_owned();

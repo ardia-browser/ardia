@@ -153,6 +153,7 @@ pub struct CustomSiteSearch {
 }
 
 impl CustomSiteSearch {
+    #[must_use]
     pub fn host(&self) -> String {
         super::engines::template_host(&self.url)
     }
@@ -178,6 +179,7 @@ fn keyword_key(keyword: &str) -> String {
     }
 }
 
+#[must_use]
 pub fn same_shortcut(a: &str, b: &str) -> bool {
     keyword_key(a) == keyword_key(b)
 }
@@ -215,6 +217,7 @@ fn shortcut_error(keyword: &str) -> Option<String> {
     None
 }
 
+#[must_use]
 pub fn custom_site_searches_from(sites: &[CustomSiteSearch]) -> Vec<CustomSiteSearch> {
     let mut ids = std::collections::HashSet::new();
     let mut keywords = std::collections::HashSet::new();
@@ -591,6 +594,7 @@ pub fn find_scope(text: &str, sources: &ScopeSources<'_>) -> Option<SearchScope>
     None
 }
 
+#[must_use]
 pub fn scoped_search_url(
     scope: &SearchScope,
     query: &str,
@@ -652,6 +656,7 @@ pub fn keyword_by_space(typed: &str, next: &str) -> Option<KeywordBySpace> {
     })
 }
 
+#[must_use]
 pub fn keyword_scope(text: &str, sources: &ScopeSources<'_>) -> Option<SearchScope> {
     let trimmed = text.trim();
     let bare = match trimmed.find("://") {
@@ -696,6 +701,7 @@ pub enum ScopeKey {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[expect(clippy::struct_excessive_bools)]
 pub struct KeyModifiers {
     pub shift: bool,
     pub alt: bool,
@@ -718,6 +724,7 @@ pub enum SiteSearchKey {
     Accept { text: String },
 }
 
+#[must_use]
 pub fn site_search_key(
     key: ScopeKey,
     modifiers: KeyModifiers,

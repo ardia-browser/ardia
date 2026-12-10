@@ -1,3 +1,5 @@
+use std::fmt::Write as _;
+
 use serde_json::Value;
 
 use super::suggest::{CommandAction, Suggestion, match_actions, page_key};
@@ -52,6 +54,7 @@ pub struct ProviderConfig {
 }
 
 impl ProviderConfig {
+    #[must_use]
     pub fn needs_approval(&self) -> bool {
         self.global || self.suggest.is_some()
     }
@@ -82,10 +85,14 @@ fn canonical(value: &Value) -> String {
     }
 }
 
+#[must_use]
 pub fn provider_approval_key(definition: &Value) -> String {
     use sha2::Digest;
     let digest = sha2::Sha256::digest(canonical(definition).as_bytes());
-    let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    let hex = digest.iter().fold(String::with_capacity(64), |mut hex, b| {
+        let _ = write!(hex, "{b:02x}");
+        hex
+    });
     format!("omnibox-provider:{hex}")
 }
 
@@ -100,6 +107,7 @@ const PRIVATE_SUFFIXES: [&str; 8] = [
     ".onion",
 ];
 
+#[must_use]
 pub fn is_public_host(host: &str) -> bool {
     let h = host.to_ascii_lowercase();
     let bare = h.trim_end_matches('.');
@@ -118,6 +126,7 @@ pub fn is_public_host(host: &str) -> bool {
     dns && bare != "localhost" && !PRIVATE_SUFFIXES.iter().any(|s| bare.ends_with(s))
 }
 
+#[must_use]
 pub fn remote_request_allowed(url: &str) -> bool {
     if provider_url(Some(url)).is_none() || url.chars().any(|c| (c as u32) <= 0x20 || c == '\\') {
         return false;
@@ -208,6 +217,7 @@ fn hidden(c: char) -> bool {
         | 0x2028..=0x202e | 0x2060..=0x206f | 0xfeff | 0xfff9..=0xfffb)
 }
 
+#[must_use]
 pub fn provider_text(value: Option<&str>, max: usize) -> String {
     let Some(value) = value else {
         return String::new();
@@ -253,6 +263,7 @@ fn authority_ok(authority: &str) -> bool {
         && port.is_none_or(|p| (1..=5).contains(&p.len()) && p.chars().all(|c| c.is_ascii_digit()))
 }
 
+#[must_use]
 pub fn provider_url(value: Option<&str>) -> Option<String> {
     let url = value?.trim();
     if url.is_empty()
@@ -271,6 +282,7 @@ pub fn provider_url(value: Option<&str>) -> Option<String> {
     authority_ok(authority).then(|| url.to_owned())
 }
 
+#[must_use]
 pub fn provider_icon(value: Option<&str>) -> Option<String> {
     let value = value.filter(|v| !v.is_empty())?;
     let lower = value.to_ascii_lowercase();
@@ -291,6 +303,7 @@ pub fn provider_icon(value: Option<&str>) -> Option<String> {
     None
 }
 
+#[must_use]
 pub fn is_provider_keyword(value: &str) -> bool {
     let count = value.chars().count();
     (1..=32).contains(&count)
@@ -480,6 +493,7 @@ pub fn provider_configs(value: &Value) -> Vec<ProviderConfig> {
     out
 }
 
+#[must_use]
 pub fn match_provider_rows(rows: &[ProviderRow], text: &str) -> Vec<ProviderRow> {
     let lower = text.trim().to_lowercase();
     let tokens: Vec<&str> = lower.split_whitespace().collect();
@@ -518,6 +532,7 @@ pub fn match_provider_rows(rows: &[ProviderRow], text: &str) -> Vec<ProviderRow>
     scored.into_iter().map(|(row, _, _)| row.clone()).collect()
 }
 
+#[must_use]
 pub fn safe_provider_rows(
     id: &str,
     title: &str,
@@ -590,6 +605,7 @@ pub fn global_provider_rows(sections: &[ProviderSection], shown: &[Suggestion]) 
     out
 }
 
+#[must_use]
 pub fn fill_provider_template(template: &str, query: &str) -> Option<String> {
     let q = query.trim();
     if q.is_empty() {
@@ -600,6 +616,7 @@ pub fn fill_provider_template(template: &str, query: &str) -> Option<String> {
     ))
 }
 
+#[must_use]
 pub fn provider_scope_rows(
     query: &str,
     provider_id: &str,
@@ -635,6 +652,7 @@ pub fn provider_scope_rows(
     items
 }
 
+#[must_use]
 pub fn config_sections(
     configs: &[ProviderConfig],
     text: &str,
@@ -677,6 +695,7 @@ pub enum ExtensionOpen {
 const EXTENSION_MIN_PARTIAL: usize = 3;
 const EXTENSION_MIN_SCORE: f64 = 50.0;
 
+#[must_use]
 pub fn extension_suggestions(
     query: &str,
     extensions: &[ExtensionCandidate],

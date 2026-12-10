@@ -160,6 +160,10 @@ public final class WebTab: DiscardablePage, Identifiable {
     return item.flatMap { swipeSnapshots[ObjectIdentifier($0)] }
   }
 
+  public func snapshotForSwipe(to item: WKBackForwardListItem) -> UIImage? {
+    swipeSnapshots[ObjectIdentifier(item)]
+  }
+
   public var blockersEnabled: Bool {
     !(engine?.blocker.settings.isExempt(host, isPrivate: isPrivate) ?? false)
   }
@@ -209,6 +213,21 @@ public final class WebTab: DiscardablePage, Identifiable {
 
   public func goForward() {
     navigateHistory(by: 1)
+  }
+
+  @discardableResult
+  public func goToHistoryItem(_ item: WKBackForwardListItem) -> Bool {
+    failure = nil
+    processRecovery.personReloaded()
+    guard let webView = webViewForNavigation() else { return false }
+    if webView.backForwardList.currentItem === item {
+      if webView.isLoading { webView.stopLoading() }
+      return false
+    }
+    guard webView.go(to: item) != nil else { return false }
+    navigationGeneration += 1
+    processRecovery.reloadStarted()
+    return true
   }
 
   private func navigateHistory(by step: Int) {

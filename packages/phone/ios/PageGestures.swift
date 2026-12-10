@@ -15,9 +15,17 @@ final class PageGestures: NSObject, UIGestureRecognizerDelegate {
   private struct SwipeState {
     var direction: SwipeNavigationDirection
     var isPastHistory: Bool
+    var targetItem: WKBackForwardListItem?
     var target: UIView
     var shade: UIView
     var isPastCommit = false
+  }
+
+  private struct SettlingSwipe {
+    let token: Int
+    let state: SwipeState
+    let commit: Bool
+    let origin: WebTab?
   }
 
   static let commitDistance = Layout.swipeCommit
@@ -59,11 +67,15 @@ final class PageGestures: NSObject, UIGestureRecognizerDelegate {
   private lazy var pan = UIPanGestureRecognizer(target: self, action: #selector(handleSwipe(_:)))
   private let refreshControl = UIRefreshControl()
   private var state: SwipeState?
+  private var settling: SettlingSwipe?
+  private var settlingToken = 0
   private var animator: UIViewPropertyAnimator?
   private var fadingTarget: UIView?
   private var commitWatch: Task<Void, Never>? {
     didSet { oldValue?.cancel() }
   }
+  private var chain = PageSwipeChain<ObjectIdentifier>()
+  private var plannedDirection: SwipeNavigationDirection?
   private var refreshTimeout: Task<Void, Never>?
   private lazy var refreshFeedback = UIImpactFeedbackGenerator(style: .light, view: container ?? UIView())
 
@@ -135,46 +147,95 @@ final class PageGestures: NSObject, UIGestureRecognizerDelegate {
 
   func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
     guard recognizer === pan, let page else { return false }
+    guard let direction = acceptedSwipeDirection(on: page) else { return false }
+    plannedDirection = direction
     if isSettling {
       if !page.isPrivate { PendingCounts.add(PendingCounts.pageSwipesOverlapped) }
       settleNow()
     }
-    return wantsSwipe(on: page)
-  }
-
-  private func swipeVector() -> CGPoint {
-    guard let container else { return .zero }
-    let moved = pan.translation(in: container)
-    return hypot(moved.x, moved.y) >= Self.decideDistance ? moved : pan.velocity(in: container)
+    return true
   }
 
   private func settleNow() {
-    if let animator, animator.state == .active {
-      animator.stopAnimation(false)
-      animator.finishAnimation(at: .end)
+    if let animator {
+      animator.stopAnimation(true)
+      self.animator = nil
     }
-    fadingTarget?.layer.removeAllAnimations()
-    fadingTarget?.removeFromSuperview()
-    fadingTarget = nil
-    commitWatch = nil
+    if let settling {
+      completeSettle(token: settling.token, keepSnapshot: false)
+    } else if let state {
+      clearSwipeViews(state)
+      self.state = nil
+      chain.settling = nil
+    }
+    clearFadingTarget()
   }
 
-  private var isSettling: Bool { animator != nil || state != nil || fadingTarget != nil }
+  private var isSettling: Bool { animator != nil || settling != nil || state != nil || fadingTarget != nil }
 
-  private func wantsSwipe(on page: WebTab) -> Bool {
-    guard swipe != .off, let container, let webView, webView.superview === container else { return false }
-    let vector = swipeVector()
-    guard abs(vector.x) > abs(vector.y) * 1.6, vector.x != 0 else { return false }
-    let back = vector.x > 0
-    let hasHistory = back ? page.canGoBack : page.canGoForward
-    let passesHistory = !hasHistory && (back ? closesPastBack : reopensPastForward)
+  private func acceptedSwipeDirection(on page: WebTab) -> SwipeNavigationDirection? {
+    guard swipe != .off, let container, let webView, webView.superview === container else { return nil }
+    guard let direction = PageSwipeChain<ObjectIdentifier>.direction(
+      translation: pan.translation(in: container),
+      velocity: pan.velocity(in: container),
+      decideDistance: Self.decideDistance
+    ) else { return nil }
+    let back = direction == .back
+    let resolved = evaluateHistory(for: direction, on: page, in: webView)
     if swipe == .edges {
-      guard passesHistory else { return false }
+      guard case .pastHistory = resolved.availability else { return nil }
       let startX = pan.location(in: container).x - pan.translation(in: container).x
-      return back ? startX <= Self.edgeWidth : startX >= container.bounds.width - Self.edgeWidth
+      return (back ? startX <= Self.edgeWidth : startX >= container.bounds.width - Self.edgeWidth) ? direction : nil
     }
-    guard hasHistory || passesHistory else { return false }
-    return !Self.scrollerUnder(pan.location(in: webView), in: webView, canScrollBack: back)
+    if case .blocked = resolved.availability { return nil }
+    let leavingCurrentPage = settling?.commit == true || fadingTarget != nil
+    if !leavingCurrentPage {
+      let point = untransformedLocation(in: webView, container: container)
+      if Self.scrollerUnder(point, in: webView, canScrollBack: back) { return nil }
+    }
+    return direction
+  }
+
+  private func untransformedLocation(in webView: WKWebView, container: UIView) -> CGPoint {
+    if webView.transform.isIdentity { return pan.location(in: webView) }
+    let location = pan.location(in: container)
+    let originX = webView.center.x - webView.bounds.width * webView.layer.anchorPoint.x
+    let originY = webView.center.y - webView.bounds.height * webView.layer.anchorPoint.y
+    return CGPoint(x: location.x - originX, y: location.y - originY)
+  }
+
+  private func historyItems(in webView: WKWebView) -> (items: [WKBackForwardListItem], ids: [ObjectIdentifier], currentIndex: Int) {
+    let list = webView.backForwardList
+    guard let current = list.currentItem else { return ([], [], -1) }
+    let items = list.backList + [current] + list.forwardList
+    return (items, items.map(ObjectIdentifier.init), list.backList.count)
+  }
+
+  private func evaluateHistory(
+    for direction: SwipeNavigationDirection,
+    on page: WebTab,
+    in webView: WKWebView
+  ) -> (availability: PageSwipeChain<ObjectIdentifier>.Availability, targetItem: WKBackForwardListItem?) {
+    if page.failure != nil { chain.pending = nil }
+    let snapshot = historyItems(in: webView)
+    let availability = chain.availability(
+      for: direction,
+      items: snapshot.ids,
+      currentIndex: snapshot.currentIndex,
+      fallbackCanGoBack: page.canGoBack,
+      fallbackCanGoForward: page.canGoForward,
+      closesPastBack: closesPastBack,
+      reopensPastForward: reopensPastForward,
+      committedDocuments: page.committedDocuments,
+      sameDocumentNavigations: page.sameDocumentNavigations
+    )
+    let targetItem: WKBackForwardListItem?
+    if case .history(let index, _) = availability, snapshot.items.indices.contains(index) {
+      targetItem = snapshot.items[index]
+    } else {
+      targetItem = nil
+    }
+    return (availability, targetItem)
   }
 
   static func scrollerUnder(_ point: CGPoint, in webView: WKWebView, canScrollBack back: Bool) -> Bool {
@@ -198,13 +259,34 @@ final class PageGestures: NSObject, UIGestureRecognizerDelegate {
     let width = container.bounds.width
     switch recognizer.state {
     case .began:
-      let direction: SwipeNavigationDirection = swipeVector().x > 0 ? .back : .forward
-      let isPastHistory = direction == .back ? !page.canGoBack : !page.canGoForward
+      let direction = plannedDirection ?? PageSwipeChain<ObjectIdentifier>.direction(
+        translation: recognizer.translation(in: container),
+        velocity: recognizer.velocity(in: container),
+        decideDistance: Self.decideDistance
+      ) ?? (recognizer.velocity(in: container).x > 0 ? .back : .forward)
+      plannedDirection = nil
+      let resolved = evaluateHistory(for: direction, on: page, in: webView)
+      if case .blocked = resolved.availability { return }
+      let isPastHistory: Bool
+      if case .pastHistory = resolved.availability {
+        isPastHistory = true
+      } else {
+        isPastHistory = false
+      }
+      let targetItem = resolved.targetItem
       let scrollPan = webView.scrollView.panGestureRecognizer
       scrollPan.isEnabled = false
       scrollPan.isEnabled = true
+      let snapshotImage: UIImage?
+      if isPastHistory {
+        snapshotImage = nil
+      } else if let targetItem {
+        snapshotImage = page.snapshotForSwipe(to: targetItem)
+      } else {
+        snapshotImage = page.snapshotForSwipe(direction)
+      }
       let target: UIView
-      if !isPastHistory, let image = page.snapshotForSwipe(direction) {
+      if let image = snapshotImage {
         let imageView = UIImageView(image: image)
         imageView.contentMode = .scaleAspectFill
         imageView.clipsToBounds = true
@@ -236,7 +318,7 @@ final class PageGestures: NSObject, UIGestureRecognizerDelegate {
       webView.layer.shadowOpacity = direction == .back ? 0.18 : 0
       webView.layer.shadowRadius = 12
       webView.layer.shadowPath = UIBezierPath(rect: webView.bounds).cgPath
-      state = SwipeState(direction: direction, isPastHistory: isPastHistory, target: target, shade: shade)
+      state = SwipeState(direction: direction, isPastHistory: isPastHistory, targetItem: targetItem, target: target, shade: shade)
     case .changed:
       guard var state else { return }
       let raw = recognizer.translation(in: container).x
@@ -248,12 +330,18 @@ final class PageGestures: NSObject, UIGestureRecognizerDelegate {
         self.state = state
       }
     case .ended, .cancelled, .failed:
+      plannedDirection = nil
       guard let state else { return }
       let raw = recognizer.translation(in: container).x
       let velocity = recognizer.velocity(in: container).x
-      let signed = state.direction == .back ? raw : -raw
-      let signedVelocity = state.direction == .back ? velocity : -velocity
-      let commits = recognizer.state == .ended && (signed > Self.commitDistance && signedVelocity > -50 || signed > Self.flickDistance && signedVelocity > 600)
+      let commits = PageSwipeChain<ObjectIdentifier>.shouldCommit(
+        translation: raw,
+        velocity: velocity,
+        direction: state.direction,
+        ended: recognizer.state == .ended,
+        commitDistance: Self.commitDistance,
+        flickDistance: Self.flickDistance
+      )
       finish(state, commit: commits, velocity: abs(velocity), progress: progress(raw, state.direction))
     default:
       break
@@ -280,61 +368,143 @@ final class PageGestures: NSObject, UIGestureRecognizerDelegate {
   }
 
   private func finish(_ state: SwipeState, commit: Bool, velocity: CGFloat, progress: CGFloat) {
-    let width = max(container?.bounds.width ?? 1, 1)
-    let remaining = max((commit ? 1 - progress : progress) * width, 1)
-    let initial = min(velocity / remaining, Self.maxSettleVelocity)
+    let initial = PageSwipeChain<ObjectIdentifier>.settleInitialVelocity(
+      velocity: velocity,
+      progress: progress,
+      width: container?.bounds.width ?? 1,
+      commit: commit,
+      maxVelocity: Self.maxSettleVelocity
+    )
     let animator = UIViewPropertyAnimator(duration: 0.22, timingParameters: UISpringTimingParameters(dampingRatio: 1, initialVelocity: CGVector(dx: initial, dy: 0)))
     animator.addAnimations { [self] in layout(state, progress: commit ? 1 : 0) }
-    let origin = page
+    settlingToken += 1
+    let token = settlingToken
+    settling = SettlingSwipe(token: token, state: state, commit: commit, origin: page)
+    chain.settling = commit ? .init(direction: state.direction, isPastHistory: state.isPastHistory, target: state.targetItem.map(ObjectIdentifier.init)) : nil
     animator.addCompletion { [weak self] _ in
-      guard let self else { return }
-      guard self.state?.target === state.target else {
-        state.shade.removeFromSuperview()
-        state.target.removeFromSuperview()
-        return
-      }
-      self.animator = nil
-      self.webView?.transform = .identity
-      self.webView?.layer.shadowOpacity = 0
-      state.shade.removeFromSuperview()
-      self.state = nil
-      guard commit, let page = origin, page === self.page, let container = self.container else {
-        state.target.removeFromSuperview()
-        return
-      }
-      container.bringSubviewToFront(state.target)
-      state.target.transform = .identity
-      state.target.layer.shadowOpacity = 0
-      self.fadingTarget = state.target
-      if state.direction == .back ? !page.canGoBack : !page.canGoForward {
-        self.onSwipedPastHistory?(state.direction)
-      } else if state.direction == .back {
-        page.goBack()
-      } else {
-        page.goForward()
-      }
-      self.fadeWhenDrawn(state.target, page: page)
+      self?.completeSettle(token: token, keepSnapshot: true)
     }
     self.animator = animator
     animator.startAnimation()
   }
 
-  private func fadeWhenDrawn(_ target: UIView, page: WebTab) {
+  private func completeSettle(token: Int, keepSnapshot: Bool) {
+    guard let settling, settling.token == token else { return }
+    self.settling = nil
+    chain.settling = nil
+    animator = nil
+    let swipeState = settling.state
+    if state?.target === swipeState.target { state = nil }
+    clearWebViewTransformAndShadow()
+    swipeState.shade.removeFromSuperview()
+    guard settling.commit, let page = settling.origin, page === self.page, let container else {
+      swipeState.target.removeFromSuperview()
+      return
+    }
     let committed = page.committedDocuments
     let address = page.url
-    let fade = { [weak self, weak target] in
+    let sameDoc = page.sameDocumentNavigations
+    if keepSnapshot {
+      container.bringSubviewToFront(swipeState.target)
+      swipeState.target.transform = .identity
+      swipeState.target.layer.shadowOpacity = 0
+      swipeState.target.layer.shadowRadius = 0
+      swipeState.target.layer.shadowPath = nil
+      swipeState.target.layer.shadowColor = nil
+      fadingTarget = swipeState.target
+    } else {
+      swipeState.target.removeFromSuperview()
+    }
+    let waitsForLoad = performCommittedNavigation(for: swipeState, on: page, committed: committed, sameDoc: sameDoc)
+    if keepSnapshot {
+      fadeWhenDrawn(swipeState.target, page: page, committed: committed, address: address, sameDoc: sameDoc, waitsForLoad: waitsForLoad)
+    }
+  }
+
+  private func performCommittedNavigation(
+    for swipeState: SwipeState,
+    on page: WebTab,
+    committed: Int,
+    sameDoc: Int
+  ) -> Bool {
+    if swipeState.isPastHistory {
+      let allowed = swipeState.direction == .back ? closesPastBack : reopensPastForward
+      if allowed { onSwipedPastHistory?(swipeState.direction) }
+      return false
+    }
+    if let targetItem = swipeState.targetItem, let webView = page.webView, let currentItem = webView.backForwardList.currentItem {
+      let list = webView.backForwardList
+      let inList = list.currentItem === targetItem || list.backList.contains { $0 === targetItem } || list.forwardList.contains { $0 === targetItem }
+      if inList {
+        let navigated = page.goToHistoryItem(targetItem)
+        if navigated {
+          chain.recordNavigation(
+            to: ObjectIdentifier(targetItem),
+            from: ObjectIdentifier(currentItem),
+            committedDocuments: committed,
+            sameDocumentNavigations: sameDoc
+          )
+        } else {
+          chain.pending = nil
+        }
+        return navigated
+      }
+    }
+    let canStep = swipeState.direction == .back ? page.canGoBack : page.canGoForward
+    if canStep {
+      if swipeState.direction == .back {
+        page.goBack()
+      } else {
+        page.goForward()
+      }
+      if let list = page.webView?.backForwardList,
+         let currentItem = list.currentItem,
+         let stepTarget = swipeState.direction == .back ? list.backItem : list.forwardItem {
+        chain.recordNavigation(
+          to: ObjectIdentifier(stepTarget),
+          from: ObjectIdentifier(currentItem),
+          committedDocuments: committed,
+          sameDocumentNavigations: sameDoc
+        )
+      } else {
+        chain.pending = nil
+      }
+      return true
+    }
+    return false
+  }
+
+  private func fadeWhenDrawn(
+    _ target: UIView,
+    page: WebTab,
+    committed: Int,
+    address: URL?,
+    sameDoc: Int,
+    waitsForLoad: Bool
+  ) {
+    let fade = { [weak self, weak target, weak page] in
       guard let self, let target, self.fadingTarget === target else { return }
       self.commitWatch = nil
       UIView.animate(withDuration: Self.snapshotFade, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
         target.alpha = 0
       } completion: { [weak self] _ in
         target.removeFromSuperview()
-        if self?.fadingTarget === target { self?.fadingTarget = nil }
+        if self?.fadingTarget === target {
+          self?.fadingTarget = nil
+          if page?.webView?.isLoading != true { self?.chain.pending = nil }
+        }
       }
+    }
+    guard waitsForLoad else {
+      fade()
+      return
     }
     commitWatch = Task { @MainActor [weak page] in
       let deadline = ContinuousClock.now + Self.snapshotHoldLimit
-      while ContinuousClock.now < deadline, !Task.isCancelled, let page, page.committedDocuments == committed, page.url == address {
+      while ContinuousClock.now < deadline, !Task.isCancelled, let page,
+            page.committedDocuments == committed,
+            page.url == address,
+            page.sameDocumentNavigations == sameDoc {
         try? await Task.sleep(for: .milliseconds(16))
       }
       guard !Task.isCancelled else { return }
@@ -344,17 +514,36 @@ final class PageGestures: NSObject, UIGestureRecognizerDelegate {
     }
   }
 
+  private func clearWebViewTransformAndShadow() {
+    webView?.transform = .identity
+    webView?.layer.shadowOpacity = 0
+    webView?.layer.shadowRadius = 0
+    webView?.layer.shadowPath = nil
+    webView?.layer.shadowColor = nil
+  }
+
+  private func clearSwipeViews(_ state: SwipeState) {
+    state.target.removeFromSuperview()
+    state.shade.removeFromSuperview()
+    clearWebViewTransformAndShadow()
+  }
+
+  private func clearFadingTarget() {
+    commitWatch = nil
+    fadingTarget?.layer.removeAllAnimations()
+    fadingTarget?.removeFromSuperview()
+    fadingTarget = nil
+  }
+
   func cancel() {
     animator?.stopAnimation(true)
     animator = nil
-    commitWatch = nil
-    fadingTarget?.removeFromSuperview()
-    fadingTarget = nil
+    settling = nil
+    plannedDirection = nil
+    chain.reset()
+    clearFadingTarget()
     guard let state else { return }
-    state.target.removeFromSuperview()
-    state.shade.removeFromSuperview()
-    webView?.transform = .identity
-    webView?.layer.shadowOpacity = 0
+    clearSwipeViews(state)
     self.state = nil
   }
 }

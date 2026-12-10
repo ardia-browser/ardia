@@ -1,10 +1,11 @@
 import { useEffect, useRef } from "react";
-import { StyleSheet, Text, TextInput, View, type TextInputInstance } from "react-native";
+import { Platform, StyleSheet, Text, TextInput, View, type TextInputInstance } from "react-native";
 import Animated, { Easing, FadeIn, useAnimatedKeyboard, useAnimatedStyle, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { closeFind, findNext, findPrevious, typeFind } from "../../state/page/actions";
 import { useFindQuery, useFindResult } from "../../state/page/hooks";
 import { findCount, findHasMatches } from "../../state/page/pagePrompts";
+import { useKeyboardHeight } from "../search/useKeyboardHeight";
 import { browseLayout, font, pageInk, space, Symbol, useReduceMotion, useTheme, type SymbolName, Tappable, slopToReach, controlRadius, smoothCorners } from "../ui";
 import { dismissWords } from "../../lib/sharedWords";
 
@@ -12,7 +13,13 @@ const FIELD_HEIGHT = 40;
 
 export const findBarEntrance = { rise: 8, ms: 220, curve: [0.23, 1, 0.32, 1] as const } as const;
 
-const riseIn = () => {
+export const findBarKeyboardLift = (keyboardHeight: number, bottomInset: number, fallbackKeyboard = 0): number => {
+  "worklet";
+  const lift = Math.max(0, keyboardHeight - bottomInset, fallbackKeyboard);
+  return lift > 0 ? -lift : 0;
+};
+
+export const riseIn = () => {
   "worklet";
   const [x1, y1, x2, y2] = findBarEntrance.curve;
   const easing = Easing.bezier(x1, y1, x2, y2);
@@ -24,10 +31,12 @@ const riseIn = () => {
 
 export function FindBar({ tabId }: { tabId: string }) {
   const theme = useTheme();
-  const keyboard = useAnimatedKeyboard();
+  const keyboard = useAnimatedKeyboard({ isStatusBarTranslucentAndroid: true, isNavigationBarTranslucentAndroid: true });
   const bottomInset = useSafeAreaInsets().bottom;
+  const androidFallback = useKeyboardHeight(Platform.OS === "android");
+  const fallbackKeyboard = Platform.OS === "android" ? androidFallback : 0;
   const reduced = useReduceMotion();
-  const ride = useAnimatedStyle(() => ({ transform: [{ translateY: -Math.max(keyboard.height.value - bottomInset, 0) }] }));
+  const ride = useAnimatedStyle(() => ({ transform: [{ translateY: findBarKeyboardLift(keyboard.height.value, bottomInset, fallbackKeyboard) }] }));
   const query = useFindQuery();
   const result = useFindResult(tabId);
   const input = useRef<TextInputInstance>(null);
@@ -38,43 +47,45 @@ export function FindBar({ tabId }: { tabId: string }) {
   const count = findCount(result, query);
   const matches = findHasMatches(result, query);
   return (
-    <Animated.View entering={reduced ? FadeIn.duration(findBarEntrance.ms) : riseIn} style={[styles.bar, { bottom: 0, paddingBottom: bottomInset, backgroundColor: theme.canvas }, ride]}>
-      <View style={[styles.divider, { backgroundColor: theme.separator }]} />
-      <View style={styles.row}>
-        <View style={[styles.field, { backgroundColor: theme.fieldFill, borderColor: theme.fieldStroke, borderRadius: controlRadius(FIELD_HEIGHT) }, smoothCorners]}>
-          <Symbol name="magnifyingglass" size={16} color={theme.foregroundSecondary} />
-          <TextInput
-            ref={input}
-            accessibilityLabel="Find on Page"
-            value={query}
-            onChangeText={typeFind}
-            onSubmitEditing={() => matches && findNext()}
-            placeholder="Find on Page"
-            placeholderTextColor={theme.foregroundTertiary}
-            selectionColor={theme.spaceAccentInk}
-            style={[font.body, styles.input, { color: theme.label }]}
-            autoCapitalize="none"
-            autoCorrect={false}
-            returnKeyType="search"
-            submitBehavior="submit"
-            disableFullscreenUI
-          />
-          {count ? (
-            <Text
-              accessibilityLiveRegion="polite"
-              style={[font.subheadline, styles.digits, { color: count.kind === "match" ? theme.foregroundSecondary : pageInk.findError }]}
-              numberOfLines={1}
-            >
-              {count.label}
-            </Text>
-          ) : null}
+    <Animated.View style={[styles.bar, { bottom: 0 }, ride]}>
+      <Animated.View entering={reduced ? FadeIn.duration(findBarEntrance.ms) : riseIn} style={{ paddingBottom: bottomInset, backgroundColor: theme.canvas }}>
+        <View style={[styles.divider, { backgroundColor: theme.separator }]} />
+        <View style={styles.row}>
+          <View style={[styles.field, { backgroundColor: theme.fieldFill, borderColor: theme.fieldStroke, borderRadius: controlRadius(FIELD_HEIGHT) }, smoothCorners]}>
+            <Symbol name="magnifyingglass" size={16} color={theme.foregroundSecondary} />
+            <TextInput
+              ref={input}
+              accessibilityLabel="Find on Page"
+              value={query}
+              onChangeText={typeFind}
+              onSubmitEditing={() => matches && findNext()}
+              placeholder="Find on Page"
+              placeholderTextColor={theme.foregroundTertiary}
+              selectionColor={theme.spaceAccentInk}
+              style={[font.body, styles.input, { color: theme.label }]}
+              autoCapitalize="none"
+              autoCorrect={false}
+              returnKeyType="search"
+              submitBehavior="submit"
+              disableFullscreenUI
+            />
+            {count ? (
+              <Text
+                accessibilityLiveRegion="polite"
+                style={[font.subheadline, styles.digits, { color: count.kind === "match" ? theme.foregroundSecondary : pageInk.findError }]}
+                numberOfLines={1}
+              >
+                {count.label}
+              </Text>
+            ) : null}
+          </View>
+          <FindButton icon="chevronUp" label="Previous Match" enabled={matches} onPress={findPrevious} />
+          <FindButton icon="chevronDown" label="Next Match" enabled={matches} onPress={findNext} />
+          <Tappable kind="text" label={dismissWords.done} onPress={closeFind} style={styles.done}>
+            <Text style={[font.body, styles.bold, { color: theme.spaceAccentInk }]}>{dismissWords.done}</Text>
+          </Tappable>
         </View>
-        <FindButton icon="chevronUp" label="Previous Match" enabled={matches} onPress={findPrevious} />
-        <FindButton icon="chevronDown" label="Next Match" enabled={matches} onPress={findNext} />
-        <Tappable kind="text" label={dismissWords.done} onPress={closeFind} style={styles.done}>
-          <Text style={[font.body, styles.bold, { color: theme.spaceAccentInk }]}>{dismissWords.done}</Text>
-        </Tappable>
-      </View>
+      </Animated.View>
     </Animated.View>
   );
 }

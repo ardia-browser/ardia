@@ -683,7 +683,7 @@ import Testing
     j.source.tabs = [LocalTabRecord(url: "https://flush.example/", title: "Flush", lastActive: j.clock.now, profileSyncId: nil)]
     j.service.localDidChange()
     let flush = try #require(j.service.appWillResignActive())
-    try #require(await Checkpoint.reached("the background flush waiting for the foreground read") { j.service.again })
+    try #require(await Checkpoint.reached("the background flush waiting for the foreground read") { j.service.cycleWaiterCount == 1 })
     if cancelFlush { flush.cancel() }
     read.open()
     await flush.value
@@ -691,6 +691,75 @@ import Testing
     #expect(j.service.busyRetryTask == nil)
     #expect((j.source.reads > reads) == !cancelFlush)
     #expect(j.mac.logs(Self.scope, device: j.device).contains { $0.json.contains("flush.example") } == !cancelFlush)
+    await j.service.stopSyncing()
+  }
+
+  @Test func expiredFlushDoesNotRepeatTheActivationRead() async throws {
+    let j = try await joined()
+    let tick = Gate()
+    let read = Gate()
+    defer {
+      tick.open()
+      read.open()
+      j.sandbox.remove()
+    }
+    j.service.sleepBeforeForegroundCycle = { _ in await tick.wait() }
+    j.source.beforeReturningRead = { await read.wait() }
+    let initialReads = j.source.reads
+    j.service.appBecameActive()
+    try #require(await Checkpoint.reached("the activation read") { read.arrived == 1 })
+
+    j.service.localDidChange()
+    let flush = try #require(j.service.appWillResignActive())
+    try #require(await Checkpoint.reached("the flush waiting for the activation read") { j.service.cycleWaiterCount == 1 })
+    j.service.cancelCoordination()
+    flush.cancel()
+    read.open()
+    await flush.value
+    await j.service.untilIdle()
+
+    #expect(j.source.reads == initialReads + 1)
+    await j.service.stopSyncing()
+  }
+
+  @Test func liveWaitersShareOneReplacementForACancelledRead() async throws {
+    let j = try await joined()
+    let read = Gate()
+    let replacement = Gate()
+    defer {
+      read.open()
+      replacement.open()
+      j.sandbox.remove()
+    }
+    let initialReads = j.source.reads
+    j.source.beforeReturningRead = {
+      if read.arrived == 0 {
+        await read.wait()
+      } else if replacement.arrived == 0 {
+        await replacement.wait()
+      }
+    }
+    let owner = Task { await j.service.backgroundCycle() }
+    try #require(await Checkpoint.reached("the original read") { read.arrived == 1 })
+
+    j.source.tabs = [LocalTabRecord(url: "https://replacement.example/", title: "Replacement", lastActive: j.clock.now, profileSyncId: nil)]
+    let waiters = (0..<2).map { _ in
+      Task {
+        await j.service.syncNow()
+        return j.mac.logs(Self.scope, device: j.device).contains { $0.json.contains("replacement.example") }
+      }
+    }
+    try #require(await Checkpoint.reached("both waiters on the original read") { j.service.cycleWaiterCount == 2 })
+    owner.cancel()
+    read.open()
+    _ = await owner.value
+    try #require(await Checkpoint.reached("the replacement read and its waiter") {
+      replacement.arrived == 1 && j.service.cycleWaiterCount == 1
+    })
+    replacement.open()
+
+    for waiter in waiters { #expect(await waiter.value) }
+    #expect(j.source.reads == initialReads + 2)
     await j.service.stopSyncing()
   }
 

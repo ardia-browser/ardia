@@ -250,8 +250,10 @@ public final class SyncService {
     }
   }
   @ObservationIgnored private var running = false
-  @ObservationIgnored private(set) var again = false
-  @ObservationIgnored private var idle: [CheckedContinuation<CycleCompletion, Never>] = []
+  @ObservationIgnored private var again = false
+  @ObservationIgnored private var cycleStartSerial = 0
+  @ObservationIgnored private var finishedCycleSerial = 0
+  @ObservationIgnored private var idle: [CycleWaiter] = []
   @ObservationIgnored private var visitsDue = true
   @ObservationIgnored private var visitGeneration = 0
   @ObservationIgnored private var dueVisits: Set<String> = []
@@ -351,6 +353,12 @@ public final class SyncService {
   private enum CycleCompletion {
     case finished
     case cancelled
+  }
+
+  private struct CycleWaiter {
+    let continuation: CheckedContinuation<CycleCompletion, Never>
+    let requestSerial: Int?
+    let lifetime: SyncLease
   }
 
   @discardableResult
@@ -657,21 +665,25 @@ public final class SyncService {
   }
 
   public func syncNow() async {
+    var requestSerial = cycleStartSerial
     for _ in 0..<3 {
       await transitionsSettled()
-      guard !Task.isCancelled else { return }
+      guard !Task.isCancelled, finishedCycleSerial <= requestSerial else { return }
       let before = transitionsRun
       let completion: CycleCompletion
       if running {
-        again = true
-        completion = await waitForRunningCycle()
+        completion = await waitForRunningCycle(requestSerial: requestSerial)
       } else {
         await runCycle()
         completion = .finished
       }
       guard !Task.isCancelled else { return }
       await transitionsSettled()
-      guard completion == .cancelled || transitionsRun != before else { return }
+      if transitionsRun != before {
+        requestSerial = cycleStartSerial
+      } else if completion == .finished {
+        return
+      }
     }
   }
 
@@ -767,14 +779,22 @@ public final class SyncService {
   }
 
   var engineIdentity: ObjectIdentifier? { engine.map(ObjectIdentifier.init) }
+  var cycleWaiterCount: Int { idle.count }
 
   func untilIdle() async {
     guard running else { return }
     _ = await waitForRunningCycle()
   }
 
-  private func waitForRunningCycle() async -> CycleCompletion {
-    await withCheckedContinuation { idle.append($0) }
+  private func waitForRunningCycle(requestSerial: Int? = nil) async -> CycleCompletion {
+    let lifetime = SyncLease()
+    return await withTaskCancellationHandler {
+      await withCheckedContinuation {
+        idle.append(CycleWaiter(continuation: $0, requestSerial: requestSerial, lifetime: lifetime))
+      }
+    } onCancel: {
+      lifetime.revoke()
+    }
   }
 
   @discardableResult
@@ -1030,11 +1050,13 @@ public final class SyncService {
       let waiting = idle
       idle = []
       let completion: CycleCompletion = Task.isCancelled ? .cancelled : .finished
-      for continuation in waiting { continuation.resume(returning: completion) }
+      if completion == .finished { finishedCycleSerial = cycleStartSerial }
+      for waiter in waiting { waiter.continuation.resume(returning: completion) }
     }
     repeat {
       again = false
       guard let engine, isEnabled, !Task.isCancelled else { break }
+      cycleStartSerial += 1
       cancelScheduledCycles()
       let fetchedAt = now()
       let generation = visitGeneration
@@ -1122,7 +1144,9 @@ public final class SyncService {
         set(\.phase, .stalled(Self.stalledMessage))
       }
       slow.cancel()
-    } while again && isEnabled && !transitioning
+    } while isEnabled && !transitioning && (again || idle.contains {
+      $0.requestSerial == cycleStartSerial && $0.lifetime.isOwned
+    })
     if again, transitioning { cycleOwed = true }
   }
 

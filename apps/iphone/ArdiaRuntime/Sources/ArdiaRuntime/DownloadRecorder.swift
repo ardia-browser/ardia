@@ -9,23 +9,44 @@ public final class DownloadRecorder: DownloadObserving {
   private let forward: (any DownloadObserving)?
   private let uptime: () -> TimeInterval
   private let wallClock: () -> Date
-  private var lastWrite: [UUID: (at: TimeInterval, running: Bool)] = [:]
+  private var lastWrite: [UUID: TimeInterval] = [:]
+  private var settled: Set<UUID> = []
+  private let writes: AsyncStream<DownloadRecord>.Continuation
 
-  public init(
+  public convenience init(
     runtime: CoreRuntime, forwardingTo forward: (any DownloadObserving)?, uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
     wallClock: @escaping () -> Date = { .now }
+  ) {
+    self.init(
+      runtime: runtime, forwardingTo: forward, uptime: uptime, wallClock: wallClock,
+      write: { record in _ = try? await runtime.openedClient()?.downloads.put(record: record) })
+  }
+
+  init(
+    runtime: CoreRuntime, forwardingTo forward: (any DownloadObserving)?, uptime: @escaping () -> TimeInterval, wallClock: @escaping () -> Date,
+    write: @escaping @Sendable (DownloadRecord) async -> Void
   ) {
     self.runtime = runtime
     self.forward = forward
     self.uptime = uptime
     self.wallClock = wallClock
+    let (stream, continuation) = AsyncStream.makeStream(of: DownloadRecord.self, bufferingPolicy: .unbounded)
+    writes = continuation
+    Task {
+      for await record in stream {
+        await write(record)
+      }
+    }
+  }
+
+  deinit {
+    writes.finish()
   }
 
   public func downloadChanged(_ item: DownloadCenter.Item) {
     forward?.downloadChanged(item)
     guard let record = record(for: item) else { return }
-    let runtime = runtime
-    Task { _ = try? await runtime.openedClient()?.downloads.put(record: record) }
+    writes.yield(record)
   }
 
   func record(for item: DownloadCenter.Item) -> DownloadRecord? {
@@ -38,11 +59,15 @@ public final class DownloadRecorder: DownloadObserving {
     id: UUID, name: String, isPrivate: Bool, startedAt: TimeInterval, received: Int64, expected: Int64?, phase: DownloadCenter.Item.Phase,
     site: String?
   ) -> DownloadRecord? {
-    guard !isPrivate else { return nil }
+    guard !isPrivate, !settled.contains(id) else { return nil }
     let now = uptime()
-    let running = phase == .running
-    if running, let last = lastWrite[id], last.running, now - last.at < Self.progressInterval { return nil }
-    if running { lastWrite[id] = (now, true) } else { lastWrite[id] = nil }
+    if phase == .running {
+      if let last = lastWrite[id], now - last < Self.progressInterval { return nil }
+      lastWrite[id] = now
+    } else {
+      lastWrite[id] = nil
+      settled.insert(id)
+    }
     let started = wallClock().addingTimeInterval(startedAt - now)
     let state: DownloadState
     var failure: String?

@@ -3,7 +3,7 @@ import ArdiaDeck
 import ArdiaLibrary
 import ArdiaSettings
 import ArdiaShell
-import ArdiaWeb
+@testable import ArdiaWeb
 import Foundation
 import Testing
 @testable import ArdiaRuntime
@@ -179,6 +179,46 @@ struct AdapterRuleTests {
     #expect(record(isPrivate: false) == nil)
     #expect(record(isPrivate: false, phase: .failed(.cancelled))?.state == .cancelled)
     uptime += 3
-    #expect(record(isPrivate: false) != nil)
+    #expect(record(isPrivate: false) == nil)
+  }
+
+  @Test("A late progress write never lands after the download finished")
+  func downloadWritesKeepTheirOrder() async throws {
+    let written = WrittenDownloads()
+    var uptime: TimeInterval = 100
+    let recorder = DownloadRecorder(
+      runtime: CoreRuntime(), forwardingTo: nil, uptime: { uptime }, wallClock: { .now },
+      write: { record in
+        if record.state == .running { try? await Task.sleep(for: .milliseconds(50)) }
+        await written.append(record.state)
+      })
+    let id = UUID()
+    let destination = URL(filePath: "/tmp/report.pdf")
+    func item(_ phase: DownloadCenter.Item.Phase, received: Int64) -> DownloadCenter.Item {
+      var item = DownloadCenter.Item(id: id, name: "report.pdf", isPrivate: false, startedAt: 90, site: "https://example.com/")
+      item.received = received
+      item.expected = 100
+      item.phase = phase
+      return item
+    }
+    recorder.downloadChanged(item(.running, received: 10))
+    uptime += 3
+    recorder.downloadChanged(item(.running, received: 90))
+    recorder.downloadChanged(item(.finished(destination), received: 100))
+    uptime += 3
+    recorder.downloadChanged(item(.running, received: 100))
+    for _ in 0..<100 where await written.states.count < 3 {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(await written.states == [.running, .running, .finished])
+  }
+}
+
+actor WrittenDownloads {
+  var states: [ArdiaMobile.DownloadState] = []
+
+  func append(_ state: ArdiaMobile.DownloadState) {
+    states.append(state)
   }
 }

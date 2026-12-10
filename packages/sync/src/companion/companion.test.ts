@@ -1913,6 +1913,10 @@ test("companionSendPublished distinguishes queued, deleted-space, published, and
 
   assert.equal(companionSend({ profile: P2, key: "send-deleted-space", u: "https://work.example/", t: "Work", to: MAC, at: folder.now }).saved, true);
   assert.deepEqual(companionSendPublished({ key: "send-deleted-space" }), { published: false, state: "queued" });
+  phone.failWrite = "before";
+  await assert.rejects(phone.cycle(), /disk full/);
+  assert.deepEqual(companionSendPublished({ key: "send-deleted-space" }), { published: false, state: "pendingRecovery" });
+  phone.failWrite = null;
   folder.now += 1000;
   mac.remove("app", `prof:${P2}`);
   await mac.sync(["app"]);

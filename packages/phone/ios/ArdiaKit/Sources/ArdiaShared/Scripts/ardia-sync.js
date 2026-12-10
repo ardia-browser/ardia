@@ -3284,7 +3284,7 @@ function companionSendPublished(input                                   )       
   if (queued) {
     const state = c.scopes[queued.scope];
     const publication = recordPublication(state, key);
-    if (publication) return { published: publication === "published", state: publication };
+    if (publication === "published") return { published: true, state: publication };
     const record = state?.records[key];
     if (record && state?.skippedOversized?.[key] === record.h) {
       return { published: false, state: "oversized" };
@@ -3294,7 +3294,7 @@ function companionSendPublished(input                                   )       
     if (profileId && c.pulled[APP] && appScope && pullSettled(appScope) && !liveProfiles(appScope).has(profileId)) {
       return { published: false, state: "missingSpace" };
     }
-    return { published: false, state: "queued" };
+    return { published: false, state: publication ?? "queued" };
   }
   const scopes = Object.values(c.scopes);
   const publications = scopes.map((state) => recordPublication(state, key));

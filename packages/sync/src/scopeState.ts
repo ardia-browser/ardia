@@ -12,13 +12,21 @@ export type SnapshotFile = {
   at: number;
   vv: Record<string, number>;
   seen: Record<string, number>;
+  omittedPrefixes?: string[];
+  omittedPrefixSources?: Record<string, string[]>;
+  omissionPolicies?: Record<string, OmissionPolicy>;
+  omittedKeys?: string[];
+  disabledPrefixes?: string[];
+  disabledPolicy?: DisabledPolicy;
   records: Record<string, SyncRecord>;
 };
+export type DisabledPolicy = { device: string; at: number; seq: number; prefixes: string[] };
+export type OmissionPolicy = { device: string; seq: number; prefixes: string[] };
 export type SyncFile = LogFile | SnapshotFile;
 
 export type ApplyBatch = { id: number; p: string; l: string; at: number; done?: number; r?: 1; f?: 1; ok?: 1; cut?: string[]; k: Record<string, [from: string | null, to: string | null]> };
 
-type FileMeta = { d: string; k: "log" | "snapshot" | "bad"; s?: number; vv?: Record<string, number>; at: number; b?: number };
+type FileMeta = { d: string; k: "log" | "snapshot" | "bad"; s?: number; vv?: Record<string, number>; at: number; b?: number; disabledPolicy?: DisabledPolicy };
 
 export type ScopeState = {
   records: Record<string, SyncRecord>;
@@ -34,6 +42,15 @@ export type ScopeState = {
   skippedOversized?: Record<string, HLC>;
   journal?: LogFile[];
   seen: Record<string, number>;
+  disabledPrefixes?: string[];
+  disabledPolicy?: DisabledPolicy;
+  omittedPrefixSources?: Record<string, string[]>;
+  omissionPolicies?: Record<string, OmissionPolicy>;
+  omittedKeys?: string[];
+  omittedKeyVv?: Record<string, Record<string, number>>;
+  omittedKeyAt?: Record<string, number>;
+  omittedPrefixVv?: Record<string, Record<string, number>>;
+  omittedPrefixAt?: Record<string, number>;
   joined: boolean;
   awaitRemote?: boolean;
   awaitSince?: number;
@@ -129,6 +146,14 @@ export type ScopeOptions = {
   checkpointOutgoing?: () => void;
   countOversized?: (count: number) => void;
   expired?: (key: string, value: unknown, now: number) => boolean;
+  omittedPrefixes?: string[];
+  snapshotOmittedPrefixes?: string[];
+  allowOmittedCoverage?: boolean;
+  disabledPrefixes?: string[];
+  disabledPolicy?: DisabledPolicy;
+  dropPrefixes?: string[];
+  preservePrefixes?: string[];
+  allowOmittedDeletes?: string[];
   tombstoneTTL?: number;
   compactAfterFiles?: number;
   compactAfterLogs?: number;

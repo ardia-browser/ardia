@@ -60,6 +60,10 @@ function countBaseWrite(state: ScopeState, key: string) {
 export function putRecord(state: ScopeState, key: string, record: SyncRecord) {
   if (own(state.skippedOversized, key) !== record.h) delete state.skippedOversized?.[key];
   putOwn(state.records, key, record);
+  if (state.omittedKeys?.includes(key)) {
+    state.omittedKeys = state.omittedKeys.filter((omitted) => omitted !== key);
+    if (!state.omittedKeys.length) delete state.omittedKeys;
+  }
   touch(state, "records", key);
 }
 

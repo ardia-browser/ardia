@@ -435,6 +435,12 @@ proptest! {
             at,
             vv: BTreeMap::from([("DEV".into(), seq)]),
             seen: BTreeMap::from([("DEV".into(), at)]),
+            omitted_prefixes: None,
+            omitted_prefix_sources: None,
+            omission_policies: None,
+            disabled_prefixes: None,
+            disabled_policy: None,
+        omitted_keys: None,
             records,
         };
         let snap_encoded = snapshot_payload(&snap);
@@ -612,6 +618,12 @@ proptest! {
             at: 1_789_000_000_000,
             vv: BTreeMap::from([("OLD".into(), 1)]),
             seen: BTreeMap::from([("OLD".into(), 1_789_000_000_000)]),
+            omitted_prefixes: None,
+            omitted_prefix_sources: None,
+            omission_policies: None,
+            disabled_prefixes: None,
+            disabled_policy: None,
+        omitted_keys: None,
             records: old_snap_records,
         };
         prop_assert!(!s1.records.contains_key("k:snap-only"));

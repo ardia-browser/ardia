@@ -70,6 +70,7 @@ function bundle({ entry, global }) {
     });
     if (/^export\s/m.test(code)) throw new Error(`${path}: an export form the bundler doesn't know`);
     if (/^import\s/m.test(code)) throw new Error(`${path}: an import form the bundler doesn't know`);
+    if (global === "ArdiaSync") code = code.replace(/[ \t]+(?=\n)/g, "");
     code = code.replace(/\u0000(\d+)\u0000/g, (_, index) => templates[Number(index)]);
     modules.set(path, { code, exported, reexports });
     deps.forEach(visit);

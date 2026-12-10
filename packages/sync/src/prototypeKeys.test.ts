@@ -45,6 +45,16 @@ test("snapshot records and devices named after Object.prototype members are kept
   assert.deepEqual([...changed].sort(), [...NAMES].sort());
 });
 
+test("omission sources named after Object.prototype members are ingested as own keys", () => {
+  const state = emptyScope();
+  const file: SnapshotFile = {
+    v: 1, kind: "snapshot", device: "A", at: NOW, vv: {}, seen: {}, omittedPrefixes: ["constructor"],
+    omittedPrefixSources: JSON.parse('{"constructor":["A"]}'), records: {},
+  };
+  ingestSnapshot(state, file, new Clock("B", null, () => NOW), new Set());
+  assert.deepEqual(Object.fromEntries(Object.entries(state.omittedPrefixSources ?? {})), { constructor: ["A"] });
+});
+
 function folder(): Transport {
   const files = new Map<string, string>();
   let n = 0;

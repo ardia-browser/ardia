@@ -1,8 +1,270 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { canonical } from "./canon.ts";
 import { Clock } from "./hlc.ts";
-import { compact, restoreJournal, startRebase, syncScope } from "./scope.ts";
-import { emptyScope, type Adapter, type Listing, type LogFile, type ScopeOptions, type ScopeState, type Transport } from "./scopeState.ts";
+import { compact, ingestSnapshot, restoreJournal, startRebase, syncScope } from "./scope.ts";
+import { putRecord } from "./scopeKeys.ts";
+import { snapshotPrefixes } from "./snapshotMetadata.ts";
+import { emptyScope, type Adapter, type Listing, type LogFile, type ScopeOptions, type ScopeState, type SnapshotFile, type Transport } from "./scopeState.ts";
+
+test("legacy snapshots preserve disabled types until coverage is declared", () => {
+  const state = emptyScope();
+  state.records["bm:kept"] = { h: "00g4ruo00.0000.A", v: "url", o: ["A", 1] };
+  const legacy: SnapshotFile = { v: 1, kind: "snapshot", device: "B", at: 1_790_000_010_000, vv: { A: 1 }, seen: {}, records: {} };
+  const clock = new Clock("C", null, () => 1_790_000_010_000);
+  ingestSnapshot(state, legacy, clock, new Set(), ["bm:"]);
+  assert.ok(state.records["bm:kept"]);
+  ingestSnapshot(state, { ...legacy, omittedPrefixes: [] }, clock, new Set(), ["bm:"]);
+  assert.equal(state.records["bm:kept"], undefined);
+});
+
+test("expired records do not remove disabled-prefix coverage", () => {
+  const state = emptyScope();
+  assert.deepEqual(snapshotPrefixes(state, { disabledPrefixes: ["bm:"], expired: () => true }).localOmissions, ["bm:"]);
+});
+
+test("relayed snapshots preserve inherited coverage holes until the original writer is complete", async () => {
+  const state = emptyScope();
+  const clock = new Clock("B", null, () => 1_790_000_010_000);
+  const omitted: SnapshotFile = {
+    v: 1, kind: "snapshot", device: "A", at: 1_790_000_010_000, vv: { A: 1 }, seen: {},
+    omittedPrefixes: ["bm:"], omittedPrefixSources: { "bm:": ["A"] }, records: {},
+  };
+  ingestSnapshot(state, omitted, clock, new Set());
+  const folder = new Folder();
+  await compact(state, folder.transport("B"), "s", "B", folder.now, {
+    omittedPrefixes: [], snapshotOmittedPrefixes: [], disabledPrefixes: [],
+  }, true);
+  const relayed = JSON.parse([...folder.scope("s").values()][0]!.payload) as SnapshotFile;
+  assert.deepEqual(relayed.omittedPrefixes, ["bm:"]);
+  assert.deepEqual(relayed.omittedPrefixSources, { "bm:": ["A"] });
+  const receiver = emptyScope();
+  ingestSnapshot(receiver, relayed, new Clock("C", null, () => 1_790_000_010_000), new Set());
+  assert.deepEqual(Object.fromEntries(Object.entries(receiver.omittedPrefixSources ?? {})), { "bm:": ["A"] });
+
+  const complete: SnapshotFile = {
+    ...omitted, at: omitted.at + 1, vv: { A: 2 }, omittedPrefixes: [], omittedPrefixSources: undefined,
+  };
+  ingestSnapshot(state, complete, clock, new Set());
+  await compact(state, folder.transport("B"), "s", "B", folder.now, {
+    omittedPrefixes: [], snapshotOmittedPrefixes: [], disabledPrefixes: [],
+  }, true);
+  const snapshots = [...folder.scope("s").values()].map(({ payload }) => JSON.parse(payload) as SnapshotFile);
+  assert.deepEqual(snapshots.at(-1)?.omittedPrefixes, []);
+});
+
+test("versioned omission policies relay withdrawals and reject stale updates", async () => {
+  const b = emptyScope();
+  const clock = new Clock("B", null, () => 1_790_000_010_000);
+  const omitted: SnapshotFile = {
+    v: 1, kind: "snapshot", device: "A", at: 1_790_000_010_000, vv: { A: 1 }, seen: {},
+    omittedPrefixes: ["bm:"], omittedPrefixSources: { "bm:": ["A"] },
+    omissionPolicies: { A: { device: "A", seq: 2, prefixes: ["bm:"] } }, records: {},
+  };
+  ingestSnapshot(b, omitted, clock, new Set());
+  const folder = new Folder();
+  await compact(b, folder.transport("B"), "s", "B", folder.now, { omittedPrefixes: [], snapshotOmittedPrefixes: [], disabledPrefixes: [] }, true);
+  const relayed = JSON.parse([...folder.scope("s").values()][0]!.payload) as SnapshotFile;
+  assert.equal(relayed.omissionPolicies?.A?.seq, 2);
+
+  const c = emptyScope();
+  const cClock = new Clock("C", null, () => 1_790_000_010_000);
+  ingestSnapshot(c, relayed, cClock, new Set());
+  const withdrawn: SnapshotFile = {
+    ...omitted, at: omitted.at + 1, vv: { A: 2 }, omittedPrefixes: [], omittedPrefixSources: undefined,
+    omissionPolicies: { A: { device: "A", seq: 3, prefixes: [] } },
+  };
+  ingestSnapshot(b, withdrawn, clock, new Set());
+  ingestSnapshot(b, omitted, clock, new Set());
+  await compact(b, folder.transport("B"), "s", "B", folder.now, { omittedPrefixes: [], snapshotOmittedPrefixes: [], disabledPrefixes: [] }, true);
+  const latest = JSON.parse([...folder.scope("s").values()].at(-1)!.payload) as SnapshotFile;
+  assert.equal(latest.omittedPrefixSources?.["bm:"], undefined);
+  assert.equal(latest.omissionPolicies?.A?.seq, 3);
+  ingestSnapshot(c, latest, cClock, new Set());
+  assert.equal(c.omittedPrefixSources?.["bm:"], undefined);
+});
+
+test("per-key omission coverage survives later compactions until the key is replaced", async () => {
+  const folder = new Folder();
+  const state = emptyScope();
+  state.records["h:old"] = { h: "00g4ruo00.0000.A", v: { vt: [1] }, o: ["A", 1] };
+  const options = { expired: () => true, snapshotOmittedPrefixes: [], disabledPrefixes: [] };
+  await compact(state, folder.transport("B"), "s", "B", folder.now, options, true);
+  await compact(state, folder.transport("B"), "s", "B", folder.now, options, true);
+  const latest = JSON.parse([...folder.scope("s").values()].at(-1)!.payload) as SnapshotFile;
+  assert.deepEqual(latest.omittedKeys, ["h:old"]);
+  assert.deepEqual(state.omittedKeys, ["h:old"]);
+  putRecord(state, "h:old", { h: "00g4ruo01.0000.C", v: { vt: [2] }, o: ["C", 1] });
+  await compact(state, folder.transport("B"), "s", "B", folder.now, { ...options, expired: () => false }, true);
+  assert.equal(state.omittedKeys?.includes("h:old") ?? false, false);
+});
+
+test("an older-time observation extends an open exact-key frontier", () => {
+  const state = emptyScope();
+  const clock = new Clock("C", null, () => 40);
+  ingestSnapshot(state, { v: 1, kind: "snapshot", device: "A", at: 30, vv: { A: 1 }, seen: {}, omittedPrefixes: [], omittedKeys: ["k"], records: {} }, clock, new Set());
+  ingestSnapshot(state, { v: 1, kind: "snapshot", device: "B", at: 20, vv: { B: 1 }, seen: {}, omittedPrefixes: [], omittedKeys: ["k"], records: {} }, clock, new Set());
+  assert.deepEqual(state.omittedKeyVv?.k, { A: 1, B: 1 });
+  assert.equal(state.omittedKeyAt?.k, 30);
+  ingestSnapshot(state, { v: 1, kind: "snapshot", device: "A", at: 40, vv: { A: 1 }, seen: {}, omittedPrefixes: [], omittedKeys: [], records: {} }, clock, new Set());
+  assert.deepEqual(state.omittedKeys, ["k"]);
+});
+
+test("an older legacy snapshot cannot reopen a closed prefix at the same time", () => {
+  const state = emptyScope();
+  state.omittedPrefixVv = { "bm:": { A: 1, B: 1 } };
+  state.omittedPrefixAt = { "bm:": 200 };
+  ingestSnapshot(state, { v: 1, kind: "snapshot", device: "A", at: 200, vv: { A: 1 }, seen: {}, records: {} }, new Clock("C", null, () => 300), new Set(), ["bm:"]);
+  assert.equal(state.omittedPrefixSources?.["bm:"], undefined);
+});
+
+test("applied rows first declared under an omission prefix still materialize", () => {
+  const state = emptyScope();
+  state.vv.A = 1;
+  ingestSnapshot(state, {
+    v: 1, kind: "snapshot", device: "B", at: 200, vv: { A: 1 }, seen: {},
+    omittedPrefixes: ["bm:"], omittedPrefixSources: { "bm:": ["A"] }, records: { "bm:x": { h: "00g4ruo00.0001.A", v: "bookmark", o: ["A", 1] } },
+  }, new Clock("C", null, () => 200), new Set());
+  assert.equal(state.records["bm:x"]?.v, "bookmark");
+});
+
+test("stale records and absences cannot pass an omission frontier", () => {
+  const state = emptyScope();
+  const clock = new Clock("C", null, () => 300);
+  const original = { h: "00g4ruo00.0001.A", v: "bookmark", o: ["A", 1] as [string, number] };
+  state.records["bm:x"] = original;
+  ingestSnapshot(state, {
+    v: 1, kind: "snapshot", device: "A", at: 200, vv: { A: 2, B: 1 }, seen: {},
+    omittedPrefixes: ["bm:"], omittedPrefixSources: { "bm:": ["A"] }, records: {},
+  }, clock, new Set());
+  ingestSnapshot(state, {
+    v: 1, kind: "snapshot", device: "B", at: 150, vv: { A: 1 }, seen: {}, omittedPrefixes: ["other:"], records: {},
+  }, clock, new Set());
+  assert.equal(state.records["bm:x"]?.v, "bookmark");
+  ingestSnapshot(state, {
+    v: 1, kind: "snapshot", device: "A", at: 250, vv: { A: 2 }, seen: {}, omittedPrefixes: ["bm:"], omittedPrefixSources: { "bm:": ["A"] },
+    records: { "bm:x": { ...original, v: "stale" } },
+  }, clock, new Set());
+  assert.equal(state.records["bm:x"]?.v, "bookmark");
+});
+
+test("failed snapshot writes leave compaction records intact", async () => {
+  const state = emptyScope();
+  state.records["bm:old"] = { h: "00g4ruo00.0001.A", v: "old", o: ["A", 1] };
+  const folder = new Folder();
+  const transport = folder.transport("C");
+  transport.write = async () => { throw new Error("offline"); };
+  await assert.rejects(compact(state, transport, "s", "C", 500, { expired: () => true }, true));
+  assert.ok(state.records["bm:old"]);
+});
+
+test("snapshot version vectors do not roll back a newer disabled-prefix policy", () => {
+  const state = emptyScope();
+  const clock = new Clock("B", null, () => 1_790_000_010_000);
+  ingestSnapshot(state, {
+    v: 1, kind: "snapshot", device: "A", at: 1_790_000_020_000, vv: { A: 2 }, seen: {},
+    disabledPrefixes: [], disabledPolicy: { device: "A", at: 1_790_000_020_000, seq: 2, prefixes: [] }, records: {},
+  }, clock, new Set());
+  ingestSnapshot(state, {
+    v: 1, kind: "snapshot", device: "A", at: 1_790_000_010_000, vv: { A: 100 }, seen: {},
+    disabledPrefixes: ["bm:"], disabledPolicy: { device: "A", at: 1_790_000_010_000, seq: 1, prefixes: ["bm:"] }, records: {},
+  }, clock, new Set());
+  assert.deepEqual(state.disabledPrefixes, []);
+  assert.equal(state.disabledPolicy?.seq, 2);
+});
+
+test("relayed snapshots keep the original disabled-policy writer and age", async () => {
+  const state = emptyScope();
+  const policy = { device: "A", at: 1_790_000_020_000, seq: 2, prefixes: ["bm:"] };
+  ingestSnapshot(state, {
+    v: 1, kind: "snapshot", device: "A", at: policy.at, vv: { A: 2 }, seen: {},
+    disabledPrefixes: policy.prefixes, disabledPolicy: policy, records: {},
+  }, new Clock("B", null, () => policy.at), new Set());
+  const folder = new Folder();
+  await compact(state, folder.transport("B"), "s", "B", folder.now, {
+    disabledPrefixes: policy.prefixes, disabledPolicy: state.disabledPolicy,
+  }, true);
+  const relayed = JSON.parse([...folder.scope("s").values()][0]!.payload) as SnapshotFile;
+  assert.deepEqual(relayed.disabledPolicy, policy);
+});
+
+test("re-enabling a type republishes unchanged data after compaction", async () => {
+  const folder = new Folder();
+  const state = emptyScope();
+  const store = new Map<string, unknown>([["x:kept", "value"]]);
+  const adapter: Adapter = {
+    prefix: "x:",
+    extract: () => ({ values: new Map(store) }),
+    extractsOnlyFrom: () => store,
+    apply: () => true,
+  };
+  const clock = new Clock("devA", null, () => folder.now);
+  const sync = (options: ScopeOptions) => syncScope({
+    scope: "s", state, transport: folder.transport("devA"), adapters: [adapter], clock, device: "devA", now: () => folder.now, options,
+  });
+  await sync({});
+  assert.ok(state.base["x:kept"]);
+  await compact(state, folder.transport("devA"), "s", "devA", folder.now, {
+    omittedPrefixes: ["x:"], dropPrefixes: ["x:"], snapshotOmittedPrefixes: ["x:"], disabledPrefixes: ["x:"],
+  }, true);
+  assert.equal(state.records["x:kept"], undefined);
+  assert.equal(state.base["x:kept"], undefined);
+  await sync({ omittedPrefixes: [], dropPrefixes: [], snapshotOmittedPrefixes: [], disabledPrefixes: [] });
+  assert.equal(Object.entries(state.records).find(([key]) => key === "x:kept")?.[1].v, "value");
+});
+
+test("re-enabling a type invalidates an extraction cached while it was omitted", async () => {
+  const folder = new Folder();
+  const state = emptyScope();
+  const store = new Map<string, unknown>([["x:kept", "value"]]);
+  const adapter: Adapter = {
+    prefix: "x:",
+    extract: () => ({ values: new Map(store) }),
+    extractsOnlyFrom: () => store,
+    apply: () => true,
+  };
+  const clock = new Clock("devA", null, () => folder.now);
+  const sync = (omittedPrefixes: string[]) => syncScope({
+    scope: "s", state, transport: folder.transport("devA"), adapters: [adapter], clock, device: "devA", now: () => folder.now,
+    options: { omittedPrefixes },
+  });
+  await sync(["x:"]);
+  assert.equal(state.records["x:kept"], undefined);
+  await sync([]);
+  assert.equal(Object.entries(state.records).find(([key]) => key === "x:kept")?.[1].v, "value");
+});
+
+test("an oversized expired-key list leaves records and bases untouched", async () => {
+  const folder = new Folder();
+  const state = emptyScope();
+  for (let i = 0; i < 20; i++) {
+    const key = `h:expired-${String(i).padStart(3, "0")}`;
+    state.records[key] = { h: "00g4ruo00.0000.A", v: key, o: ["A", i + 1] };
+    state.base[key] = canonical(key);
+  }
+  const compacted = await compact(state, folder.transport("devA"), "s", "devA", folder.now, {
+    expired: () => true,
+    snapshotOmittedPrefixes: [],
+    disabledPrefixes: [],
+    maxPayloadBytes: 200,
+  }, true);
+  assert.equal(compacted, false);
+  assert.equal(Object.keys(state.records).length, 20);
+  assert.equal(Object.keys(state.base).length, 20);
+  assert.equal(folder.fileCount(), 0);
+});
+
+test("compaction keeps the reconciliation base for a deletion that still needs application", async () => {
+  const folder = new Folder();
+  folder.now = 2_000_000_000_000;
+  const state = emptyScope();
+  state.records["x:deleted"] = { h: "00g4ruo00.0000.devB", v: null, o: ["devB", 1] };
+  state.base["x:deleted"] = canonical("still present locally");
+  state.unapplied.push("x:deleted");
+  await compact(state, folder.transport("devA"), "s", "devA", folder.now, {}, true);
+  assert.equal(state.records["x:deleted"], undefined);
+  assert.equal(state.base["x:deleted"], canonical("still present locally"));
+});
 
 type Entry = { payload: string; hiddenFrom: Set<string>; partialFor: Set<string>; at: number };
 class Folder {

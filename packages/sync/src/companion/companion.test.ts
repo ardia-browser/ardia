@@ -4,7 +4,7 @@ import { canonical } from "../canon.ts";
 import { Clock } from "../hlc.ts";
 import { compact, syncScope, visible } from "../scope.ts";
 import { emptyScope, type Adapter, type SyncRecord, type Listing, type LogFile, type ScopeState, type Transport } from "../scopeState.ts";
-import { companionAcknowledge, companionAddBookmark, companionRemoveBookmark, companionRemovalsDone, companionSend, runCompanionCycle, type CycleInput } from "./cycle.ts";
+import { companionAcknowledge, companionAddBookmark, companionRemoveBookmark, companionRemovalsDone, companionSend, peersSupportSnapshotCoverage, runCompanionCycle, type CycleInput } from "./cycle.ts";
 import { companionSendPublished } from "./sendState.ts";
 import { companionSaveLogin } from "./saves.ts";
 import { companionChangeFolder, companionForgetView, companionLoad, companionUnload, loaded, type CompanionState, type Host } from "./state.ts";
@@ -16,6 +16,17 @@ const DAY = 86_400_000;
 const START = Date.UTC(2026, 9, 1);
 const PHONE = "phone0000000000000000000000";
 const MAC = "mac00000000000000000000000";
+
+test("the phone waits for every known device to advertise snapshot coverage", () => {
+  const state = emptyScope();
+  state.records["dev:old"] = { h: "00g4ruo00.0000.A", v: { n: "old Mac" }, o: ["A", 1] };
+  state.records[`dev:${PHONE}`] = { h: "00g4ruo00.0000.B", v: { n: "iPhone", snapshotCoverage: 1 }, o: ["B", 1] };
+  assert.equal(peersSupportSnapshotCoverage(state), false);
+  state.records["dev:old"]!.v = { n: "old Mac", snapshotCoverage: 1 };
+  state.records["dev:retired"] = { h: "00g4ruo00.0000.R", v: null, o: ["R", 2] };
+  assert.equal(peersSupportSnapshotCoverage(state), true);
+  assert.equal(peersSupportSnapshotCoverage(emptyScope()), false);
+});
 
 type Entry = { payload: string; partial?: boolean };
 
@@ -478,7 +489,7 @@ test("the tabs record holds the 30 most recently active web tabs", async () => {
   assert.equal(tabs.tabs[0]!.u, "https://site39.example/");
   assert.equal(tabs.tabs.at(-1)!.u, "https://site10.example/");
   assert.deepEqual((mac.scopes[s2]!.records[`tabs:${PHONE}`]!.v as { tabs: unknown[] }).tabs, [{ u: "https://work-phone.example/", t: "Work on phone" }]);
-  assert.deepEqual(mac.scopes.app!.records[`dev:${PHONE}`]!.v, { n: "iPhone", k: "phone", f: ["send"], s: new Date(START + 1000).toISOString().slice(0, 10).replaceAll("-", "") });
+  assert.deepEqual(mac.scopes.app!.records[`dev:${PHONE}`]!.v, { n: "iPhone", k: "phone", f: ["send"], s: new Date(START + 1000).toISOString().slice(0, 10).replaceAll("-", ""), snapshotCoverage: 1 });
 });
 
 test("history is the union both ways, and a deletion made on the Mac sticks", async () => {
@@ -976,6 +987,52 @@ test("stopping removes the iPhone's device and tabs from the Mac's view", async 
   assert.ok(mac.store[s1]!.has("bm:f1"));
 });
 
+test("retirement tombstones the phone's own tabs record while tabs are disabled", async () => {
+  const { folder, mac, phone } = await joined();
+  phone.tabs = [{ u: "https://phone.example/", t: "Phone", at: START }];
+  await phone.cycle();
+  const state = phone.state();
+  state.scopes.app!.disabledPrefixes = ["tabs:"];
+  state.scopes[s1]!.disabledPrefixes = ["tabs:"];
+  phone.stateJSON = JSON.stringify(state);
+  phone.launch();
+
+  folder.now += 1000;
+  await phone.cycle({ retiring: true });
+  const ops = folder.logs(PHONE).flatMap((file) => file.ops);
+  assert.ok(ops.some((op) => op.k === `tabs:${PHONE}` && op.v === null));
+  assert.ok(ops.every((op) => op.k === `tabs:${PHONE}` || op.k === `dev:${PHONE}` || op.k.startsWith("send:")));
+  assert.ok(mac.store[s1]!.has(`tabs:${MAC}`), "another device's disabled tabs stay untouched");
+});
+
+test("the app's re-enabled sync policy overrides a stale profile snapshot policy", async () => {
+  const { phone } = await joined();
+  await phone.cycle();
+  const state = phone.state();
+  state.scopes.app!.disabledPrefixes = [];
+  state.scopes[s1]!.disabledPrefixes = ["bm:"];
+  phone.stateJSON = JSON.stringify(state);
+  phone.launch();
+  companionAddBookmark({ profile: P1, key: "re-enabled", u: "https://enabled.example/", t: "Enabled", at: START });
+  await phone.cycle();
+  assert.ok(phone.state().scopes[s1]!.records["bm:re-enabled"]);
+});
+
+test("a newer profile sync policy overrides an older app snapshot policy", async () => {
+  const { phone } = await joined();
+  await phone.cycle();
+  const state = phone.state();
+  state.scopes.app!.disabledPrefixes = ["bm:"];
+  state.scopes.app!.disabledPolicy = { device: PHONE, at: START, seq: 1, prefixes: ["bm:"] };
+  state.scopes[s1]!.disabledPrefixes = [];
+  state.scopes[s1]!.disabledPolicy = { device: MAC, at: START + 1, seq: 1, prefixes: [] };
+  phone.stateJSON = JSON.stringify(state);
+  phone.launch();
+  companionAddBookmark({ profile: P1, key: "newer-profile-policy", u: "https://enabled.example/", t: "Enabled", at: START });
+  await phone.cycle();
+  assert.ok(phone.state().scopes[s1]!.records["bm:newer-profile-policy"]);
+});
+
 test("a chain that disappeared reports a reset and writes nothing", async () => {
   const { folder, phone } = await joined();
   await phone.cycle();
@@ -1116,7 +1173,9 @@ test("a record that only aged out of a snapshot is not a deletion, and a Mac clo
   await phone.cycle({ visits: [{ u: old, t: "Old", vt: [START - 80 * DAY], p: P1 }] });
   await mac.sync();
   folder.now += 11 * DAY;
-  await compact(mac.scopes[s1]!, folder.transport(), s1, MAC, folder.now, { expired: (k, v, now) => k.startsWith("h:") && Math.max(...(v as { vt: number[] }).vt) < now - 90 * DAY }, true);
+  await compact(mac.scopes[s1]!, folder.transport(), s1, MAC, folder.now, { expired: (k, v, now) => k.startsWith("h:") && Math.max(...(v as { vt: number[] }).vt) < now - 90 * DAY, snapshotOmittedPrefixes: [], disabledPrefixes: [] }, true);
+  const snapshots = [...folder.scope(s1).values()].map(({ payload }) => JSON.parse(payload) as { kind?: string; omittedKeys?: string[] }).filter((file) => file.kind === "snapshot");
+  assert.ok(snapshots.some((file) => file.omittedKeys?.includes(`h:${old}`)), "the snapshot declares the aged history key omitted");
   const out = await phone.cycle({ visits: null });
   assert.deepEqual(out.historyRemoved, []);
   assert.equal(phone.state().floors[s1]?.[old], undefined);
@@ -1139,7 +1198,7 @@ test("the phone's device record carries the day, so an idle phone still says it'
   await phone.cycle();
   const day = (at: number) => new Date(at).toISOString().slice(0, 10).replaceAll("-", "");
   const records = () => folder.logs(PHONE).flatMap((f) => f.ops).filter((op) => op.k === `dev:${PHONE}`);
-  assert.deepEqual(records().map((op) => op.v), [{ n: "iPhone", k: "phone", f: ["send"], s: day(folder.now) }]);
+  assert.deepEqual(records().map((op) => op.v), [{ n: "iPhone", k: "phone", f: ["send"], s: day(folder.now), snapshotCoverage: 1 }]);
   for (let i = 0; i < 4; i++) {
     folder.now += 3_600_000;
     await phone.cycle();

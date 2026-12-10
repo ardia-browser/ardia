@@ -1298,6 +1298,16 @@ fn windows_folder_matching_folds_unicode_case_and_keeps_root_meaning() {
     );
 }
 
+fn scope_files(vault: &Vault, scope: &str) -> Vec<ardia_state::sync_engine::SyncFile> {
+    vault
+        .read_scope(scope, &std::collections::HashSet::new())
+        .expect("the scope reads")
+        .files
+        .iter()
+        .filter_map(|(_, payload)| ardia_state::sync_engine::parse_sync_file(payload))
+        .collect()
+}
+
 #[test]
 #[cfg(unix)]
 fn an_enabled_sync_reports_its_deleted_legacy_icloud_folder_as_missing() {
@@ -1359,4 +1369,146 @@ fn a_legacy_icloud_folder_counts_as_chosen_only_when_it_holds_sync_data() {
         assert_eq!(populated.path, path, "{name}");
         assert!(populated.has_sync_data, "{name}");
     }
+}
+
+#[test]
+fn a_snapshot_leaves_out_the_bookmarks_of_a_type_turned_off() {
+    use ardia_state::sync_engine::SyncFile;
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().to_string_lossy().into_owned();
+    let a = mac("Snapshot Mac");
+    a.engine.turn_on(&path).unwrap();
+    cycle(&[&a]);
+    let words = a.engine.recovery_words().unwrap();
+    let vault = Vault::new(
+        folder.path(),
+        Arc::new(SyncKeys::new(
+            &ardia_state::sync_engine::sync_core::phrase::entropy(&words.join(" ")).unwrap()[..],
+        )),
+        Arc::new(PlainFolders),
+    );
+    a.store
+        .dispatch(Action::AddBookmark {
+            profile: ProfileId::new("default"),
+            parent: None,
+            title: "Stays on this Mac".into(),
+            url: "https://example.com/stays".into(),
+        })
+        .unwrap();
+    cycle(&[&a]);
+    let scope = a
+        .engine
+        .inner
+        .lock()
+        .scopes
+        .keys()
+        .find(|name| name.starts_with("p:"))
+        .cloned()
+        .expect("the default profile has a scope");
+    let logged: Vec<String> = scope_files(&vault, &scope)
+        .into_iter()
+        .flat_map(|file| match file {
+            SyncFile::Log(log) => log.ops.into_iter().map(|op| op.k).collect(),
+            SyncFile::Snapshot(_) => Vec::new(),
+        })
+        .collect();
+    assert!(
+        logged.iter().any(|k| k.starts_with("bm:")),
+        "the bookmark was never published: {logged:?}"
+    );
+    assert!(a.engine.set_type_synced("bookmarks", false));
+    cycle(&[&a]);
+    for n in 0..60 {
+        add_tab(&a, &format!("https://example.com/tab-{n}"));
+        cycle(&[&a]);
+    }
+    let snapshots: Vec<Vec<String>> = scope_files(&vault, &scope)
+        .into_iter()
+        .filter_map(|file| match file {
+            SyncFile::Snapshot(snapshot) => Some(snapshot.records.keys().cloned().collect()),
+            SyncFile::Log(_) => None,
+        })
+        .collect();
+    assert!(!snapshots.is_empty(), "no snapshot was written");
+    assert!(
+        snapshots
+            .iter()
+            .all(|keys| !keys.iter().any(|k| k.starts_with("bm:"))),
+        "a snapshot kept bookmarks of a type that is off: {snapshots:?}"
+    );
+
+    let before_reenable = scope_files(&vault, &scope)
+        .into_iter()
+        .filter_map(|file| match file {
+            SyncFile::Log(log) => Some(log.seq),
+            SyncFile::Snapshot(_) => None,
+        })
+        .max()
+        .unwrap_or_default();
+    assert!(a.engine.set_type_synced("bookmarks", true));
+    cycle(&[&a]);
+    let after_reenable = scope_files(&vault, &scope);
+    assert!(
+        after_reenable
+            .iter()
+            .any(|file| matches!(file, SyncFile::Log(log) if log.seq > before_reenable && log.ops.iter().any(|op| op.k.starts_with("bm:")))),
+        "an unchanged bookmark was not republished after re-enabling its type: {after_reenable:?}"
+    );
+}
+
+#[test]
+fn only_the_record_prefixes_of_turned_off_types_are_dropped() {
+    let doc: ardia_state::sync::SyncDoc = serde_json::from_value(serde_json::json!({
+        "types": { "bookmarks": false, "history": true, "extensions": false }
+    }))
+    .unwrap();
+    assert_eq!(
+        super::off_prefixes(&doc),
+        vec![
+            super::adapters::BOOKMARK,
+            super::adapters::extensions::EXTENSION
+        ]
+    );
+}
+
+#[test]
+fn snapshot_omissions_wait_until_every_device_supports_coverage() {
+    let mut doc = ardia_state::sync::SyncDoc::default();
+    doc.types.insert("settings".to_owned(), false);
+    let mut legacy = ardia_state::sync_engine::scope::ScopeState::default();
+    legacy.put_record(
+        "dev:old",
+        ardia_state::sync_engine::scope::SyncRecord {
+            h: "1:0:old".to_owned(),
+            v: serde_json::json!({"n": "old Mac"}),
+            o: ("old".to_owned(), 1),
+        },
+    );
+    assert!(super::safe_to_drop_prefixes(&doc, Some(&legacy)).is_empty());
+    assert_eq!(
+        super::coverage_holes(&doc),
+        vec![super::adapters::settings::SETTING.to_owned()]
+    );
+
+    let mut capable = ardia_state::sync_engine::scope::ScopeState::default();
+    capable.put_record(
+        "dev:new",
+        ardia_state::sync_engine::scope::SyncRecord {
+            h: "1:0:new".to_owned(),
+            v: serde_json::json!({"n": "new Mac", "snapshotCoverage": 1}),
+            o: ("new".to_owned(), 1),
+        },
+    );
+    capable.put_record(
+        "dev:retired",
+        ardia_state::sync_engine::scope::SyncRecord {
+            h: "1:0:retired".to_owned(),
+            v: Value::Null,
+            o: ("retired".to_owned(), 2),
+        },
+    );
+    assert_eq!(
+        super::safe_to_drop_prefixes(&doc, Some(&capable)),
+        vec![super::adapters::settings::SETTING.to_owned()]
+    );
 }

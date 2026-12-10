@@ -1,8 +1,15 @@
 import { covered } from "./applied.ts";
-import { own, type ScopeOptions, type ScopeState, type Transport } from "./scopeState.ts";
+import { own, type DisabledPolicy, type ScopeOptions, type ScopeState, type Transport } from "./scopeState.ts";
 
-export const DEFAULTS: Required<Omit<ScopeOptions, "persist" | "holdApply" | "persistApplying" | "launch" | "nativeSaveMs" | "monotonic" | "maxPayloadBytes" | "checkpointOutgoing" | "countOversized">> = {
+export const DEFAULTS: Required<Omit<ScopeOptions, "persist" | "holdApply" | "persistApplying" | "launch" | "nativeSaveMs" | "monotonic" | "maxPayloadBytes" | "checkpointOutgoing" | "countOversized" | "disabledPolicy">> = {
   expired: () => false,
+  omittedPrefixes: [],
+  snapshotOmittedPrefixes: [],
+  allowOmittedCoverage: true,
+  disabledPrefixes: [],
+  allowOmittedDeletes: [],
+  dropPrefixes: [],
+  preservePrefixes: [],
   tombstoneTTL: 45 * 86_400_000,
   compactAfterFiles: 40,
   compactAfterLogs: 400,
@@ -23,14 +30,19 @@ export function newestSnapshot(entries: FileEntry[], device?: string) {
 }
 
 export function retiredBy(entries: FileEntry[], snapshotId: string, vv: Record<string, number>, now: number, pruneGrace: number, kinds: "logs" | "logsAndSnapshots") {
+  const targetPolicy = entries.find(([fileId]) => fileId === snapshotId)?.[1].disabledPolicy;
   return entries
     .filter(([fileId, f]) => {
       if (fileId === snapshotId || now - f.at < pruneGrace) return false;
       if (f.k === "log") return covered(vv, [f.d, f.s ?? Infinity]);
-      if (f.k === "snapshot") return kinds === "logsAndSnapshots" && dominates(vv, f.vv ?? {});
+      if (f.k === "snapshot") return kinds === "logsAndSnapshots" && dominates(vv, f.vv ?? {}) && (!f.disabledPolicy || !!targetPolicy && !newerPolicy(f.disabledPolicy, targetPolicy));
       return false;
     })
     .map(([fileId]) => fileId);
+}
+
+function newerPolicy(incoming: DisabledPolicy, current: DisabledPolicy) {
+  return incoming.at > current.at || incoming.at === current.at && (incoming.device === current.device ? incoming.seq > current.seq : incoming.device > current.device);
 }
 
 export async function prune(state: ScopeState, transport: Transport, scope: string, ids: string[]) {

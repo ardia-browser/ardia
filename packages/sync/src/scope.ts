@@ -7,6 +7,9 @@ import { covered, isApplied, markApplied, raiseApplied } from "./applied.ts";
 import { awaitsRecovery, cancelIfRaced, countReapplied, failedTargets, finishWriteAhead, settleOwedRetirements, startApplying, takeReapplied, writeAhead, type WriteAhead } from "./applyBatches.ts";
 import { recoverBatches } from "./applyRecovery.ts";
 import { ingestOrder, parseSyncFile } from "./syncFile.ts";
+import { ingestSnapshot } from "./snapshotIngest.ts";
+export { ingestSnapshot } from "./snapshotIngest.ts";
+import { saveSnapshotMetadata, snapshotCoverage, snapshotDisabledPolicy, snapshotOmissionPolicies, snapshotPrefixes } from "./snapshotMetadata.ts";
 import { queueOutgoing, settleDurable, settleWhenDurable, utf8Size } from "./outgoing.ts";
 import { DEFAULTS, newestSnapshot, prune, retiredBy, compactionDue } from "./compaction.ts";
 export { compactionDue } from "./compaction.ts";
@@ -36,42 +39,24 @@ function ingestLog(state: ScopeState, file: LogFile, clock: Clock, changed: Set<
   markApplied(state, file.device, file.seq);
 }
 
-export function ingestSnapshot(state: ScopeState, file: SnapshotFile, clock: Clock, changed: Set<string>) {
-  for (const [device, at] of Object.entries(file.seen)) see(state, device, at);
-  see(state, file.device, file.at);
-  for (const [key, record] of Object.entries(file.records)) {
-    if (isApplied(state, record.o)) continue;
-    if (mergeRecord(state, key, record, clock)) changed.add(key);
-  }
-  const unsent = new Map(state.outbox.map((op) => [op.k, op.h]));
-  for (const key in state.records) {
-    const record = state.records[key]!;
-    if (unsent.get(key) !== record.h && own(state.skippedOversized, key) !== record.h && !has(file.records, key) && covered(file.vv, record.o)) {
-      dropRecord(state, key);
-      changed.add(key);
-    }
-  }
-  for (const [device, seq] of Object.entries(file.vv)) raiseApplied(state, device, seq);
-}
-
 const parseBase = (json: string | undefined) => (json === undefined ? undefined : (JSON.parse(json) as unknown));
 
 type Change = { key: string; value: unknown; json: string };
 type Stamps = Map<string, { json: string; h: HLC }>;
 
-type Extracted = { source: object; baseWrites: number; joined: boolean };
+type Extracted = { source: object; baseWrites: number; joined: boolean; omittedPrefixes: string[] };
 const extractedFrom = new WeakMap<ScopeState, Map<string, Extracted>>();
 
-function unchangedSinceExtracted(state: ScopeState, adapter: Adapter, source: object | undefined) {
+function unchangedSinceExtracted(state: ScopeState, adapter: Adapter, source: object | undefined, omittedPrefixes: string[]) {
   const last = source && extractedFrom.get(state)?.get(adapter.prefix);
-  return !!last && last.source === source && last.joined === state.joined && last.baseWrites === baseWritesUnder(state, adapter.prefix);
+  return !!last && last.source === source && last.joined === state.joined && last.baseWrites === baseWritesUnder(state, adapter.prefix) && last.omittedPrefixes.length === omittedPrefixes.length && last.omittedPrefixes.every((prefix, index) => prefix === omittedPrefixes[index]);
 }
 
-function noteExtracted(state: ScopeState, adapter: Adapter, source: object | undefined) {
+function noteExtracted(state: ScopeState, adapter: Adapter, source: object | undefined, omittedPrefixes: string[]) {
   if (!source) return;
   let byPrefix = extractedFrom.get(state);
   if (!byPrefix) extractedFrom.set(state, (byPrefix = new Map()));
-  byPrefix.set(adapter.prefix, { source, baseWrites: baseWritesUnder(state, adapter.prefix), joined: state.joined });
+  byPrefix.set(adapter.prefix, { source, baseWrites: baseWritesUnder(state, adapter.prefix), joined: state.joined, omittedPrefixes: [...omittedPrefixes] });
 }
 
 export function startRebase(state: ScopeState, id?: string) {
@@ -112,8 +97,10 @@ async function changesOf(state: ScopeState, adapter: Adapter, now: number, optio
   if (adapter.adoptRemoteOnJoin && !state.joined) return null;
   const adopting = rebasing(state, adapter);
   if (adopting && holdsBack(state, now, options.damagedGiveUp ?? DEFAULTS.damagedGiveUp)) return { changes: [], settle: undefined, source: undefined };
+  const omittedPrefixes = options.omittedPrefixes ?? state.disabledPrefixes ?? [];
+  const allowedOmittedDeletes = options.allowOmittedDeletes ?? [];
   const source = adapter.extractsOnlyFrom?.();
-  if (unchangedSinceExtracted(state, adapter, source)) return { changes: [], settle: undefined, source: undefined };
+  if (unchangedSinceExtracted(state, adapter, source, omittedPrefixes)) return { changes: [], settle: undefined, source: undefined };
   let pending: Set<string> | null = null;
   const queued = (key: string) => (pending ??= new Set([...state.outbox, ...(state.journal ?? []).flatMap((f) => f.ops)].map((op) => op.k))).has(key);
   const extractWith = (baseJson: (key: string) => string | undefined) =>
@@ -125,6 +112,7 @@ async function changesOf(state: ScopeState, adapter: Adapter, now: number, optio
   const { values, json: knownJson, republish, ignore, keepLocal } = extraction;
   const unsettled = failedTargets(state, adapter.prefix, options);
   values.forEach((value, key) => {
+    if (omittedPrefixes.some((prefix) => key.startsWith(prefix))) return;
     if (value === null || value === undefined) throw new Error(`[sync] ${key}: a live value can't be null`);
     const json = knownJson?.(key, value) ?? canonical(value);
     if (unsettled?.get(key)?.has(json)) return;
@@ -135,6 +123,7 @@ async function changesOf(state: ScopeState, adapter: Adapter, now: number, optio
   const keys = adopting ? [] : baseKeysWith(state, adapter.prefix);
   for (let i = 0; i < keys.length; i++) {
     const key = keys[i]!;
+    if (omittedPrefixes.some((prefix) => key.startsWith(prefix)) && !allowedOmittedDeletes.includes(key)) continue;
     if (!has(state.base, key) || values.has(key) || ignore?.(key) || unsettled?.get(key)?.has("null")) continue;
     changes.push({ key, value: null, json: "null" });
   }
@@ -167,7 +156,7 @@ async function publishAdapter(state: ScopeState, adapter: Adapter, clock: Clock,
     state.outbox.push({ k: key, h, v: value });
     published.add(key);
   }
-  noteExtracted(state, adapter, found.source);
+  noteExtracted(state, adapter, found.source, options?.omittedPrefixes ?? state.disabledPrefixes ?? []);
   const { settle } = found;
   if (settle && published.size) settleWhenDurable(state, () => settle(published));
   return published;
@@ -238,8 +227,8 @@ export async function pull(state: ScopeState, transport: Transport, scope: strin
   parsed.sort(ingestOrder);
   for (const { id, file, b } of parsed) {
     if (file.kind === "snapshot") {
-      ingestSnapshot(state, file, clock, changed);
-      state.files[id] = { d: file.device, k: "snapshot", vv: file.vv, at: file.at, b };
+      ingestSnapshot(state, file, clock, changed, options.preservePrefixes ?? options.omittedPrefixes ?? state.disabledPrefixes ?? []);
+      state.files[id] = { d: file.device, k: "snapshot", vv: file.vv, at: file.at, b, disabledPolicy: file.disabledPolicy ?? (file.disabledPrefixes ? { device: file.device, at: file.at, seq: file.vv[file.device] ?? 0, prefixes: file.disabledPrefixes } : undefined) };
     } else {
       ingestLog(state, file, clock, changed);
       state.files[id] = { d: file.device, k: "log", s: file.seq, at: file.at, b };
@@ -306,23 +295,35 @@ export async function compact(state: ScopeState, transport: Transport, scope: st
     return false;
   }
   await flush(state, transport, scope, device, now, options);
-  const records: Record<string, SyncRecord> = {};
-  const dropped: Array<[string, string]> = [];
+  const records: Record<string, SyncRecord> = {}, dropped: Array<[string, string]> = [], omittedKeys = new Set(state.omittedKeys ?? []);
+  const { disabled: disabledPrefixes, drop: dropPrefixes, localOmissions } = snapshotPrefixes(state, options);
+  const vv = { ...state.vv };
+  const omissionPolicies = snapshotOmissionPolicies(state, device, vv, localOmissions, options.allowOmittedCoverage !== false);
+  const { sources: omissionSources, prefixes: omittedPrefixes } = snapshotCoverage(state, omissionPolicies);
   const tombstoneTTL = Object.keys(state.extra).length ? 2 * o.tombstoneTTL : o.tombstoneTTL;
   for (const [key, record] of Object.entries(state.records)) {
-    const drop = record.v === null ? now - hlcWall(record.h) > tombstoneTTL : o.expired(key, record.v, now);
-    if (drop) dropped.push([key, record.h]);
-    else putOwn(records, key, record);
+    const disabled = dropPrefixes.some((prefix) => key.startsWith(prefix));
+    const expired = record.v !== null && o.expired(key, record.v, now);
+    const drop = record.v === null ? now - hlcWall(record.h) > tombstoneTTL : disabled || expired;
+    if (drop) {
+      dropped.push([key, record.h]);
+      if (record.v !== null && expired && !disabled) omittedKeys.add(key);
+    } else putOwn(records, key, record);
   }
-  const vv = { ...state.vv };
-  const file: SnapshotFile = { v: 1, kind: "snapshot", device, at: now, vv, seen: { ...state.seen }, records };
+  const disabledPolicy = snapshotDisabledPolicy(state, device, now, vv, disabledPrefixes, options.disabledPolicy);
+  const omittedKeyList = [...omittedKeys].sort();
+  const file: SnapshotFile = { v: 1, kind: "snapshot", device, at: now, vv, seen: { ...state.seen }, omittedPrefixes, ...(omittedPrefixes.length ? { omittedPrefixSources: omissionSources } : {}), ...(Object.keys(omissionPolicies).length ? { omissionPolicies } : {}), ...(disabledPrefixes ? { disabledPrefixes: [...disabledPrefixes] } : {}), ...(disabledPolicy ? { disabledPolicy } : {}), omittedKeys: omittedKeyList, records };
   const payload = JSON.stringify(file);
   if (state.skippedOversized && Object.keys(state.skippedOversized).length) return false;
   if (options.maxPayloadBytes !== undefined && utf8Size(payload) > options.maxPayloadBytes) return false;
   const id = await transport.write(scope, payload);
-  for (const [key, h] of dropped) if (own(state.records, key)?.h === h) dropRecord(state, key);
-  state.files[id] = { d: device, k: "snapshot", vv, at: now, b: payload.length };
-  state.snapshotAt = now;
+  for (const [key, h] of dropped) {
+    if (own(state.records, key)?.h !== h) continue;
+    dropRecord(state, key);
+    if (!state.unapplied.includes(key)) dropBase(state, key);
+  }
+  state.files[id] = { d: device, k: "snapshot", vv, at: now, b: payload.length, disabledPolicy };
+  saveSnapshotMetadata(state, omissionSources, omissionPolicies, omittedKeyList, now, vv, disabledPolicy);
   await prune(state, transport, scope, retiredBy(Object.entries(state.files), id, vv, now, o.pruneGrace, "logsAndSnapshots"));
   return true;
 }
@@ -394,7 +395,6 @@ export async function syncScope(args: {
   await flush(state, transport, scope, device, now(), options);
   if (journalFailed) throw new Error("[sync] couldn't journal what this cycle was about to apply");
   const compacted = await compact(state, transport, scope, device, now(), options);
-  const snapshotBytes = compacted ? (newestSnapshot(Object.entries(state.files), device)?.[1].b ?? 0) : 0;
-  const sessionBaseWrites = sessionBaseWritesSinceStart(state);
+  const snapshotBytes = compacted ? (newestSnapshot(Object.entries(state.files), device)?.[1].b ?? 0) : 0, sessionBaseWrites = sessionBaseWritesSinceStart(state);
   return { published, changed: changed.size, pending: state.pending, compacted, snapshotBytes, reapplied: takeReapplied(state), sessionBaseWrites };
 }

@@ -334,6 +334,7 @@ pub enum UrlSource {
     Handoff,
     Sync,
     Outbox,
+    Page,
 }
 
 #[uniffi::remote(Enum)]

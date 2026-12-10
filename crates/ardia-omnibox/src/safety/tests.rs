@@ -9,7 +9,7 @@ fn refused(text: &str, source: UrlSource) -> UrlRefusal {
     validate_external_url(text, source).expect_err(text)
 }
 
-const ALL_SOURCES: [UrlSource; 12] = [
+const ALL_SOURCES: [UrlSource; 13] = [
     UrlSource::Typed,
     UrlSource::Pasted,
     UrlSource::DeepLinkSigned,
@@ -22,6 +22,7 @@ const ALL_SOURCES: [UrlSource; 12] = [
     UrlSource::Handoff,
     UrlSource::Sync,
     UrlSource::Outbox,
+    UrlSource::Page,
 ];
 
 #[test]
@@ -71,6 +72,48 @@ fn typed_internal_pages_are_allowed_but_never_from_outside() {
             UrlRefusal::InternalPageFromOutside
         );
     }
+}
+
+#[test]
+fn pages_open_only_web_addresses_and_an_opener_less_blank() {
+    let opened = ok("https://example.com/next", UrlSource::Page);
+    assert_eq!(opened.kind, UrlKind::Web);
+    assert!(!opened.from_another_app);
+    let blank = ok("ABOUT:BLANK", UrlSource::Page);
+    assert_eq!(
+        (blank.url.as_str(), blank.kind),
+        ("about:blank", UrlKind::Internal)
+    );
+    for text in [
+        "about:srcdoc",
+        "about:blank#frag",
+        "ardia://settings",
+        "ardia://newtab",
+    ] {
+        assert!(
+            matches!(
+                refused(text, UrlSource::Page),
+                UrlRefusal::InternalPageFromOutside | UrlRefusal::UnsupportedScheme
+            ),
+            "{text}"
+        );
+    }
+    for text in [
+        "mailto:a@example.com",
+        "tel:123",
+        "ftp://example.com/",
+        "intent://x",
+    ] {
+        assert_eq!(
+            refused(text, UrlSource::Page),
+            UrlRefusal::UnsupportedScheme,
+            "{text}"
+        );
+    }
+    assert_eq!(
+        refused("example.com", UrlSource::Page),
+        UrlRefusal::Malformed
+    );
 }
 
 #[test]

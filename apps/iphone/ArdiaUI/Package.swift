@@ -41,6 +41,8 @@ let package = Package(
     + [
       .testTarget(name: "ArdiaDesignTests", dependencies: ["ArdiaDesign"], swiftSettings: strict),
       .testTarget(name: "ArdiaShellTests", dependencies: ["ArdiaShell", "ArdiaDesign"], swiftSettings: strict),
+      .testTarget(name: "ArdiaDeckTests", dependencies: ["ArdiaDeck", "ArdiaShell", "ArdiaDesign"], swiftSettings: strict),
+      .testTarget(name: "ArdiaLibraryTests", dependencies: ["ArdiaLibrary", "ArdiaShell", "ArdiaDesign"], swiftSettings: strict),
       .testTarget(name: "ArdiaSearchTests", dependencies: ["ArdiaSearch", "ArdiaShell", "ArdiaDesign"], swiftSettings: strict),
       .testTarget(name: "ArdiaStartTests", dependencies: ["ArdiaStart", "ArdiaShell", "ArdiaDesign"], swiftSettings: strict),
       .testTarget(name: "ArdiaWebTests", dependencies: ["ArdiaWeb"], swiftSettings: strict),

@@ -31,7 +31,7 @@ fn corpus() -> Vec<String> {
         .collect()
 }
 
-const SOURCES: [UrlSource; 12] = [
+const SOURCES: [UrlSource; 13] = [
     UrlSource::Typed,
     UrlSource::Pasted,
     UrlSource::DeepLinkSigned,
@@ -44,6 +44,7 @@ const SOURCES: [UrlSource; 12] = [
     UrlSource::Handoff,
     UrlSource::Sync,
     UrlSource::Outbox,
+    UrlSource::Page,
 ];
 
 #[test]

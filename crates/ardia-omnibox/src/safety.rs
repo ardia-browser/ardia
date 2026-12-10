@@ -26,6 +26,7 @@ pub enum UrlSource {
     Handoff,
     Sync,
     Outbox,
+    Page,
 }
 
 impl UrlSource {
@@ -304,10 +305,11 @@ fn internal_url(
     source: UrlSource,
     from_another_app: bool,
 ) -> Result<ValidatedUrl, UrlRefusal> {
-    if !source.is_typed_by_person() {
+    let is_blank = candidate.eq_ignore_ascii_case("about:blank");
+    if !source.is_typed_by_person() && !(source == UrlSource::Page && is_blank) {
         return Err(UrlRefusal::InternalPageFromOutside);
     }
-    let url = if candidate.eq_ignore_ascii_case("about:blank") {
+    let url = if is_blank {
         "about:blank".to_owned()
     } else if new_tab::is_new_tab_address(candidate) {
         new_tab::NEW_TAB_ADDRESS.to_owned()

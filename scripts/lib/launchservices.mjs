@@ -3,8 +3,10 @@ import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
-export const LSREGISTER = process.env.ARDIA_LSREGISTER || "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
-export const INSTALLED_APP = process.env.ARDIA_INSTALLED_APP || "/Applications/Ardia.app";
+const SYSTEM_LSREGISTER = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
+
+export const lsregisterTool = () => process.env.ARDIA_LSREGISTER || SYSTEM_LSREGISTER;
+export const installedApp = () => process.env.ARDIA_INSTALLED_APP || "/Applications/Ardia.app";
 
 const realOrResolved = (path) => {
   try {
@@ -14,13 +16,16 @@ const realOrResolved = (path) => {
   }
 };
 
-export function installedCopy(app, installed = INSTALLED_APP, home = process.env.ARDIA_LS_HOME || homedir()) {
+const inside = (path, folder) => path.toLowerCase().startsWith(`${folder.toLowerCase().replace(/\/+$/, "")}/`);
+
+export function installedCopy(app, installed = installedApp(), home = process.env.ARDIA_LS_HOME || homedir()) {
   const real = realOrResolved(app);
-  const lower = real.toLowerCase();
-  return real === realOrResolved(installed) || lower.startsWith("/applications/") || lower.startsWith(`${join(home, "Applications").toLowerCase()}/`);
+  if (real === realOrResolved(installed)) return true;
+  const folders = ["/Applications", join(home, "Applications")].flatMap((folder) => [folder, realOrResolved(folder)]);
+  return folders.some((folder) => inside(real, folder));
 }
 
-export function forgetApps(apps, { tool = LSREGISTER, installed = INSTALLED_APP, home, run = spawnSync, timeout = 15_000 } = {}) {
+export function forgetApps(apps, { tool = lsregisterTool(), installed = installedApp(), home, run = spawnSync, timeout = 15_000 } = {}) {
   if (!existsSync(tool)) return [];
   const forgotten = [];
   for (const app of apps) {

@@ -4,7 +4,6 @@ set -euo pipefail
 usage="usage: [ARDIA_ARCH=arm64|x86_64] scripts/release/launch-check.sh <exported Ardia.app>  (an x86_64 app on an Apple Silicon Mac runs under Rosetta 2; without Rosetta the check is skipped once the executable is shown to have the x86_64 slice)"
 app="${1:?$usage}"
 . "$(dirname "$0")/lib.sh"
-. "$root/scripts/lib/launchservices.sh"
 arch="$(mac_arch)" || exit 1
 
 echo "==> Launch check"

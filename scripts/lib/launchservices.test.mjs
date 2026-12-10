@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
@@ -141,4 +141,60 @@ test("forgetApps unregisters copies, protects installed apps and re-registers th
   assert.deepEqual(forgetApps([copy], { tool: join(f.dir, "missing"), installed: f.installed, run: () => assert.fail("ran") }), []);
   assert.equal(installedCopy("/applications/Ardia.app", f.installed), true);
   assert.equal(installedCopy(copy, f.installed, join(f.dir, "home")), false);
+});
+
+test("forget never unregisters an app in an Applications folder reached through a symlink", () => {
+  const f = fixture();
+  const volume = join(f.dir, "Volumes/Apps");
+  const owned = f.app(join(volume, "Ardia Main.app"));
+  mkdirSync(join(f.dir, "home"), { recursive: true });
+  symlinkSync(volume, join(f.dir, "home/Applications"));
+  const res = f.run(["forget", join(f.dir, "home/Applications/Ardia Main.app"), join(f.dir, "home/Applications/")]);
+  assert.equal(res.status, 0, res.stderr);
+  assert.deepEqual(f.calls(), [`-f ${f.installed}`]);
+  const home = join(f.dir, "home");
+  assert.equal(installedCopy(join(home, "Applications/Ardia Main.app"), f.installed, home), true);
+  assert.equal(installedCopy(owned, f.installed, home), true);
+  const calls = [];
+  assert.deepEqual(forgetApps([owned], { tool: f.tool, installed: f.installed, home, run: (tool, args) => calls.push(args.join(" ")) }), []);
+  assert.deepEqual(calls, [`-f ${f.installed}`]);
+});
+
+test("forgetApps reads ARDIA_LSREGISTER and ARDIA_INSTALLED_APP when it runs, not when it is imported", () => {
+  const f = fixture();
+  const copy = f.app(join(f.dir, "late/Ardia.app"));
+  const script = [
+    `import { forgetApps } from ${JSON.stringify(join(here, "launchservices.mjs"))};`,
+    `process.env.ARDIA_LSREGISTER = ${JSON.stringify(f.tool)};`,
+    `process.env.ARDIA_INSTALLED_APP = ${JSON.stringify(f.installed)};`,
+    `forgetApps([${JSON.stringify(copy)}]);`,
+  ].join("\n");
+  const env = { ...process.env, ARDIA_LSREGISTER: join(f.dir, "missing-lsregister"), ARDIA_INSTALLED_APP: join(f.dir, "missing.app") };
+  const res = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", env });
+  assert.equal(res.status, 0, res.stderr);
+  assert.deepEqual(f.calls(), [`-u ${copy}`, `-f ${f.installed}`]);
+});
+
+const DELETION = /\brm -rf "\$\{?(\w+)\}?"/g;
+const COPY_INTO = /^\s*(?:ditto(?: -x -k)?|cp -c?R)\s+\S+\s+"\$\{?(\w+)\}?[/"]/;
+
+function shellScripts() {
+  const dirs = [".agents/skills/release/scripts", "scripts/release", "scripts/test-lab"];
+  return dirs.flatMap((dir) => readdirSync(join(root, dir)).filter((name) => name.endsWith(".sh")).map((name) => join(dir, name)));
+}
+
+test("a script forgets every app copy it made before it deletes that copy, mid-run as well as at exit", () => {
+  const late = [];
+  for (const file of shellScripts()) {
+    const lines = readFileSync(join(root, file), "utf8").split("\n");
+    const copied = new Set(lines.map((line) => line.match(COPY_INTO)?.[1]).filter(Boolean));
+    lines.forEach((line, index) => {
+      for (const [, name] of line.matchAll(DELETION)) {
+        if (!copied.has(name)) continue;
+        const before = lines.slice(Math.max(0, index - 4), index + 1).join("\n");
+        if (!before.includes(`ardia_ls_forget "$${name}"`)) late.push(`${file}:${index + 1} ${name}`);
+      }
+    });
+  }
+  assert.deepEqual(late, []);
 });

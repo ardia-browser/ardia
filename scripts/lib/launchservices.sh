@@ -38,14 +38,19 @@ ardia_ls_lower() {
 }
 
 ardia_ls_protected() {
-  local real installed user_apps
+  local real installed folder spelling lowered
   real="$(ardia_ls_real "$1")"
   installed="$(ardia_ls_real "$(ardia_ls_installed)")"
   [ "$real" = "$installed" ] && return 0
-  user_apps="$(ardia_ls_lower "${ARDIA_LS_HOME:-$HOME}/Applications/")"
-  case "$(ardia_ls_lower "$real")" in
-    /applications/* | "$user_apps"*) return 0 ;;
-  esac
+  lowered="$(ardia_ls_lower "$real")"
+  for folder in /Applications "${ARDIA_LS_HOME:-$HOME}/Applications"; do
+    for spelling in "$folder" "$(ardia_ls_real "$folder")"; do
+      spelling="$(ardia_ls_lower "${spelling%/}")"
+      case "$lowered" in
+        "$spelling"/*) return 0 ;;
+      esac
+    done
+  done
   return 1
 }
 

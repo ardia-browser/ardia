@@ -69,15 +69,24 @@ with_file_lock() {
   local lock="$1"
   shift
   python3 -I -c '
-import fcntl, os, sys
-fd = os.open(sys.argv[1], os.O_CREAT | os.O_RDWR, 0o600)
+import fcntl, os, signal, sys
+lock, command = sys.argv[1], sys.argv[2:]
+name = os.path.basename(lock)
+limit = os.environ.get("ARDIA_LAB_LOCK_TIMEOUT_SECONDS", "600")
+timeout = int(limit) if limit.isascii() and limit.isdigit() else 0
+if not 0 < timeout <= 100_000_000:
+    sys.exit(f"error: ARDIA_LAB_LOCK_TIMEOUT_SECONDS must be whole seconds from 1 to 100000000, got {limit!r}")
+fd = os.open(lock, os.O_CREAT | os.O_RDWR, 0o600)
 try:
     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
 except BlockingIOError:
-    print(f"==> waiting for another run to finish with {os.path.basename(sys.argv[1])}", file=sys.stderr)
+    signal.signal(signal.SIGALRM, lambda *_: sys.exit(f"error: timed out after {timeout}s waiting for {name}"))
+    signal.alarm(timeout)
+    print(f"==> waiting up to {timeout}s for another run to finish with {name}", file=sys.stderr)
     fcntl.flock(fd, fcntl.LOCK_EX)
+    signal.alarm(0)
 os.set_inheritable(fd, True)
-os.execvp(sys.argv[2], sys.argv[2:])
+os.execvp(command[0], command)
 ' "$lock" "$@"
 }
 

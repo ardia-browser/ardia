@@ -783,6 +783,123 @@ mod mac {
         shot.save("tab-switcher-split", 0, 2000);
     }
 
+    fn key(shot: &mut Shot, keys: &'static str) {
+        shot.cx
+            .update_window(shot.handle, |_, window, cx| {
+                window.dispatch_event(
+                    PlatformInput::KeyDown(gpui::KeyDownEvent {
+                        keystroke: gpui::Keystroke::parse(keys).expect("a keystroke"),
+                        is_held: false,
+                        prefer_character_input: false,
+                    }),
+                    cx,
+                );
+            })
+            .expect("the window is open");
+        shot.settle();
+    }
+
+    fn shoot_the_copy_url_hint_after_copying_the_address() {
+        let layouts = [
+            ("toolbar", None, "toolbar"),
+            ("sidebar", None, "sidebar"),
+            ("sidebar-auto-hide", Some("autoHideTabs"), "sidebar"),
+            ("minimalism", Some("minimalismMode"), "toolbar"),
+        ];
+        for (layout, flag, address_bar) in layouts {
+            for look in ["light", "dark"] {
+                shoot_the_copy_url_hint_in(layout, flag, address_bar, look);
+            }
+        }
+    }
+
+    fn shoot_the_copy_url_hint_in(layout: &str, flag: Option<&str>, address_bar: &str, look: &str) {
+        let mut shot = Shot::open(|host, _| {
+            let mut patch = SettingsPatch::new()
+                .set("appearance", look)
+                .set("addressBar", address_bar);
+            if let Some(setting) = flag {
+                patch = patch.set(setting, true);
+            }
+            host.dispatch(Action::UpdateSettings {
+                patch,
+                from_sync: false,
+            });
+        });
+        key(&mut shot, "cmd-l");
+        key(&mut shot, "cmd-c");
+        key(&mut shot, "escape");
+        for _ in 0..10 {
+            shot.cx.advance_clock(std::time::Duration::from_millis(100));
+            shot.settle();
+        }
+        assert!(
+            shot.cx
+                .update_window(shot.handle, |_, window, _| window
+                    .debug_bounds("toast-keys")
+                    .is_some())
+                .expect("the window is open"),
+            "the hint's keycap is drawn in the {layout} layout"
+        );
+        shot.save(&format!("copy-url-hint-{layout}-{look}"), 0, 2000);
+    }
+
+    fn film_the_copy_url_hint_arriving() {
+        for look in ["light", "dark"] {
+            let mut shot = Shot::open(|host, _| {
+                host.dispatch(Action::UpdateSettings {
+                    patch: SettingsPatch::new().set("appearance", look),
+                    from_sync: false,
+                });
+            });
+            key(&mut shot, "cmd-l");
+            key(&mut shot, "cmd-c");
+            let frame = std::time::Duration::from_micros(16_667);
+            ardia_ui::sidebar::motion_clock::step_by_hand();
+            key(&mut shot, "escape");
+            for n in 0..48 {
+                save_toast_frame(&mut shot, &format!("copy-url-hint-film-{look}"), n);
+                ardia_ui::sidebar::motion_clock::advance(frame);
+            }
+            ardia_ui::sidebar::motion_clock::run_freely();
+        }
+    }
+
+    fn save_toast_frame(shot: &mut Shot, name: &str, n: usize) {
+        shot.cx
+            .update_window(shot.handle, |_, window, _| window.refresh())
+            .expect("the window is open");
+        shot.cx.run_until_parked();
+        let image = shot
+            .cx
+            .capture_screenshot(shot.handle)
+            .expect("an offscreen render");
+        let (viewport, toasts) = shot
+            .cx
+            .update_window(shot.handle, |_, window, _| {
+                (
+                    f32::from(window.viewport_size().width),
+                    window.debug_bounds("toasts"),
+                )
+            })
+            .expect("the window is open");
+        let toasts = toasts.expect("the hint's layer is drawn");
+        let scale = image.width() as f32 / viewport;
+        let centre = f32::from(toasts.center().x);
+        let (width, height) = (520.0, 90.0);
+        let left = ((centre - width / 2.0).max(0.0) * scale) as u32;
+        let top = ((f32::from(toasts.origin.y) - 20.0).max(0.0) * scale) as u32;
+        let w = ((width * scale) as u32).min(image.width() - left);
+        let h = ((height * scale) as u32).min(image.height() - top);
+        let crop = image::imageops::crop_imm(&image, left, top, w, h).to_image();
+        let dir = PathBuf::from(
+            std::env::var("ARDIA_SHOTS").unwrap_or_else(|_| "/tmp/ardia-shots".into()),
+        );
+        std::fs::create_dir_all(&dir).expect("the shots folder");
+        crop.save(dir.join(format!("{name}-{n:02}.png")))
+            .expect("the png is written");
+    }
+
     fn film_a_split_pane_reordered() {
         let (mut shot, _, split) = split_film_stage();
         let a = chip_centre(&mut shot, &split, 0, 2);
@@ -2567,6 +2684,11 @@ mod mac {
                 shoot_automatic_picture_in_picture_in_site_controls,
             ),
             ("sleeping-tabs", shoot_sleeping_and_live_tabs_side_by_side),
+            (
+                "copy-url-hint",
+                shoot_the_copy_url_hint_after_copying_the_address,
+            ),
+            ("copy-url-hint-film", film_the_copy_url_hint_arriving),
             ("tab-speakers", shoot_tab_speakers),
             (
                 "share-native-picker",

@@ -122,6 +122,36 @@ fn escape_with_nothing_focused_counts_an_unfocused_close(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn copying_the_address_in_little_ardia_teaches_the_copy_url_shortcut(cx: &mut TestAppContext) {
+    let sharing = sharing_on("little-copy-url-hint");
+    let host = MockUiHost::fresh();
+    let (handle, _) = little_ardia(cx, &host, false);
+    let window = handle
+        .read_with(cx, |view, _| view.window_id().clone())
+        .expect("open");
+    cx.simulate_keystrokes(handle.into(), &crate::tests::support::chord("cmd-l"));
+    cx.run_until_parked();
+    let _ = ardia_telemetry::counts::take(sharing.on.as_ref());
+    cx.simulate_keystrokes(handle.into(), &crate::tests::support::chord("cmd-c"));
+    cx.run_until_parked();
+    assert_eq!(
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some("https://news.example/story")
+    );
+    let state = host.store().snapshot();
+    let toasts = &state.window(window.as_str()).expect("window").chrome.toasts;
+    assert_eq!(toasts.len(), 1);
+    assert_eq!(toasts[0].message, crate::popovers::toast::COPY_URL_HINT);
+    assert_eq!(
+        crate::popovers::toast::hinted_keys(&toasts[0]).map(str::to_owned),
+        crate::keybindings::hint(&state, "copyUrl")
+    );
+    assert_eq!(taken(&sharing)("copy_url_shortcut_hints"), 1);
+}
+
+#[gpui::test]
 fn copy_url_in_little_ardia_shows_a_toast_that_expires(cx: &mut TestAppContext) {
     let sharing = sharing_on("little-copy-url-toast");
     let host = MockUiHost::fresh();

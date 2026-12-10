@@ -676,6 +676,21 @@ impl LittleArdiaWindowView {
                 ctrl,
             }) => self.panel.enter(meta, alt, shift, ctrl, &engine, cx),
             PanelMsg::Go => self.panel.submit(Disposition::Current, &engine, cx),
+            PanelMsg::Copying => {
+                let page = state.active_tab(self.window_id.as_str());
+                if self
+                    .panel
+                    .copies_page_url(page.map(|tab| tab.url.as_str()), cx)
+                    && let Some(hint) = crate::popovers::toast::copy_url_hint(&state, now)
+                {
+                    ardia_telemetry::counts::count("copy_url_shortcut_hints");
+                    self.host.dispatch(Action::PushToast {
+                        window: self.window_id.clone(),
+                        toast: hint,
+                    });
+                }
+                Outcome::Stay
+            }
             PanelMsg::AddMenu(_)
             | PanelMsg::SwitchTo(_)
             | PanelMsg::OpenFile

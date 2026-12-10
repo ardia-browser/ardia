@@ -1164,6 +1164,7 @@ impl BrowserWindowView {
             self.last_bar = None;
             if self.panel.is_open() && !self.panel.is_hero() {
                 self.panel.close();
+                self.hint_copy_url_after_bar(window, cx);
                 if self
                     .active_tab()
                     .is_some_and(|t| !is_new_tab_page(Some(&t)))
@@ -2421,8 +2422,22 @@ impl BrowserWindowView {
             window: self.window_id.clone(),
             state: CommandBarState::default(),
         });
+        self.hint_copy_url_after_bar(window, cx);
         self.refocus_page(window, cx);
         self.on_store(Topics::CHROME, window, cx);
+    }
+
+    fn hint_copy_url_after_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.panel.take_page_url_copied() {
+            return;
+        }
+        let state = self.host.store().snapshot();
+        if let Some(hint) =
+            crate::popovers::toast::copy_url_hint(&state, ardia_state::store::now_ms())
+        {
+            ardia_telemetry::counts::count("copy_url_shortcut_hints");
+            self.push_toast(hint, window, cx);
+        }
     }
 
     fn submit_panel(&mut self, alternate: bool, window: &mut Window, cx: &mut Context<Self>) {

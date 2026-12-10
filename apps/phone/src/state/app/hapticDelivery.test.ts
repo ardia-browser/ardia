@@ -172,10 +172,36 @@ test("delayed dial commits preserve the latest settled angle and external angles
   flushReports();
   assert.equal(cancellations(), 1);
 
-  render(90);
-  assert.equal(angleOnUI(), "90deg");
+  render(270);
+  assert.equal(angleOnUI(), "270deg");
   render(180, commits[1]!);
-  assert.equal(angleOnUI(), "90deg");
+  assert.equal(angleOnUI(), "270deg");
+});
+
+test("a sibling intensity edit preserves the pending dial commit and cancel angle", () => {
+  const { render, callbacks, angleOnUI, flushReports, commits } = mountDial();
+  const bottom = { x: 50, y: 100 };
+  const left = { x: 0, y: 50 };
+  render(90);
+  callbacks.get("begin")!(bottom);
+  callbacks.get("end")!(bottom, true);
+  callbacks.get("finalize")!(bottom, true);
+  assert.equal(angleOnUI(), "180deg");
+  assert.deepEqual(commits, []);
+
+  render(90, { angle: 90, fromDrag: false });
+  assert.equal(angleOnUI(), "180deg");
+  flushReports();
+  assert.deepEqual(commits, [{ angle: 180, fromDrag: true }]);
+  render(180, commits[0]!);
+  assert.equal(angleOnUI(), "180deg");
+
+  callbacks.get("begin")!(left);
+  assert.equal(angleOnUI(), "270deg");
+  callbacks.get("finalize")!(left, false);
+  assert.equal(angleOnUI(), "180deg");
+  render(270);
+  assert.equal(angleOnUI(), "270deg");
 });
 
 function mountScan() {

@@ -245,15 +245,15 @@ export function DirectionDial({ angle, committed, onChange, onCancel, blocks }: 
   const theme = useTheme();
   const latest = useRef({ onChange, onCancel });
   latest.current = { onChange, onCancel };
-  const lastCommit = useRef(committed);
+  const previousCommittedAngle = useRef(committed.angle);
   const caughtNotch = useSharedValue<number | null>(null);
   const handAngle = useSharedValue(committed.angle);
   const restingAngle = useSharedValue(committed.angle);
   const dragging = useSharedValue(false);
   const rotation = useAnimatedStyle(() => ({ transform: [{ rotate: `${handAngle.value}deg` }] }));
   useLayoutEffect(() => {
-    if (lastCommit.current === committed) return;
-    lastCommit.current = committed;
+    if (previousCommittedAngle.current === committed.angle) return;
+    previousCommittedAngle.current = committed.angle;
     if (committed.fromDrag) return;
     runOnUI((next: number) => {
       "worklet";

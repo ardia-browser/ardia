@@ -836,9 +836,28 @@ impl MacWindowState {
         }
     }
 
-    fn holds_traffic_lights_for_sheet(&mut self) -> bool {
+    fn has_attached_sheet(&self) -> bool {
         let sheet: *mut AnyObject = unsafe { msg_send![self.native_window, attachedSheet] };
-        self.traffic_lights_await_sheet_end = !sheet.is_null();
+        !sheet.is_null()
+    }
+
+    fn shows_sheet_dimming(&self) -> bool {
+        let Some(theme_frame) = self
+            .native_window()
+            .contentView()
+            .and_then(|content_view| unsafe { content_view.superview() })
+        else {
+            return false;
+        };
+        theme_frame.subviews().iter().any(|view| {
+            let object: &AnyObject = view.as_ref();
+            object.class().name() == SHEET_DIMMING_VIEW_CLASS
+        })
+    }
+
+    fn holds_traffic_lights_for_sheet(&mut self) -> bool {
+        self.traffic_lights_await_sheet_end =
+            self.has_attached_sheet() || self.shows_sheet_dimming();
         self.traffic_lights_await_sheet_end
     }
 
@@ -4513,23 +4532,43 @@ fn present_unparked_frame(window_state: &Rc<Mutex<MacWindowState>>) {
     lock.renderer.set_presents_with_transaction(false);
 }
 
+const SHEET_DIMMING_VIEW_CLASS: &CStr = c"NSSheetEffectDimmingView";
+const SHEET_DIMMING_RETRIES: usize = 30;
+
 extern "C" fn window_did_end_sheet(this: &AnyObject, _: Sel, _: *mut AnyObject) {
     let window_state = unsafe { get_window_state(this) };
-    let (executor, closed) = {
+    let (executor, background, closed) = {
         let lock = window_state.lock();
         if !lock.traffic_lights_await_sheet_end {
             return;
         }
-        (lock.foreground_executor.clone(), lock.closed.clone())
+        (
+            lock.foreground_executor.clone(),
+            lock.background_executor.clone(),
+            lock.closed.clone(),
+        )
     };
     let weak_state = Rc::downgrade(&window_state);
     executor
         .spawn(async move {
-            if_window_not_closed(closed, || {
-                if let Some(state) = weak_state.upgrade() {
-                    state.lock().move_traffic_light();
+            for _ in 0..SHEET_DIMMING_RETRIES {
+                if closed.load(Ordering::Acquire) {
+                    return;
                 }
-            });
+                let Some(state) = weak_state.upgrade() else {
+                    return;
+                };
+                let settled = {
+                    let mut lock = state.lock();
+                    lock.move_traffic_light();
+                    !lock.traffic_lights_await_sheet_end || lock.has_attached_sheet()
+                };
+                drop(state);
+                if settled {
+                    return;
+                }
+                background.timer(Duration::from_millis(16)).await;
+            }
         })
         .detach();
 }

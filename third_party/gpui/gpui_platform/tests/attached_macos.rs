@@ -78,6 +78,7 @@ mod macos {
         static DRAG_PASTEBOARD: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
         static PAGE_DROPS: Cell<usize> = const { Cell::new(0) };
         static PAGE_GESTURES: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
+        static SHEET_END_HOOK: RefCell<Option<Box<dyn FnMut()>>> = const { RefCell::new(None) };
         static TEST_FULLSCREEN: Cell<bool> = const { Cell::new(false) };
     }
 
@@ -5624,8 +5625,9 @@ mod macos {
                 params,
             )
             .expect("titled window");
-        let own_window = gpui_ns_window(&*own);
-        check_traffic_lights_hold_still_during_sheet("own window", &*own, unsafe { &*own_window });
+        let own: Rc<dyn PlatformWindow> = Rc::from(own);
+        let own_window = unsafe { Retained::retain(gpui_ns_window(&*own)) }.expect("an NSWindow");
+        check_traffic_lights_hold_still_during_sheet("own window", &own, &own_window);
         drop(own);
         run_main_queue(0.1);
 
@@ -5635,7 +5637,8 @@ mod macos {
         }
         let (hosted, _) = open_hosted(&platform, 85, &host, None);
         hosted.set_traffic_light_origin(point(px(22.), px(18.)));
-        check_traffic_lights_hold_still_during_sheet("hosted window", &*hosted, &host);
+        let hosted: Rc<dyn PlatformWindow> = Rc::from(hosted);
+        check_traffic_lights_hold_still_during_sheet("hosted window", &hosted, &host);
         drop(hosted);
         unsafe {
             let _: () = msg_send![&*host, close];
@@ -5655,8 +5658,8 @@ mod macos {
 
     fn check_traffic_lights_hold_still_during_sheet(
         label: &str,
-        window: &dyn PlatformWindow,
-        parent: &AnyObject,
+        window: &Rc<dyn PlatformWindow>,
+        parent: &Retained<AnyObject>,
     ) {
         let attached_sheet = || -> *mut AnyObject { unsafe { msg_send![parent, attachedSheet] } };
         let origin = || {
@@ -5686,6 +5689,18 @@ mod macos {
             "{label}: traffic lights hold still while a sheet is attached, as AppKit's sheet dimming view crashes rebuilding its mask when they move"
         );
 
+        let at_sheet_end = Rc::new(Cell::new(None));
+        let hook_window = window.clone();
+        let hook_parent = parent.clone();
+        let recorded = at_sheet_end.clone();
+        SHEET_END_HOOK.with_borrow_mut(|hook| {
+            *hook = Some(Box::new(move || {
+                hook_window.set_traffic_light_origin(point(px(50.), px(36.)));
+                let frame = close_button_frame(&hook_parent);
+                recorded.set(Some((frame.x, frame.y)));
+            }))
+        });
+        let observer = sheet_end_observer(parent);
         unsafe {
             let _: () = msg_send![parent, endSheet: &*sheet];
         }
@@ -5693,13 +5708,61 @@ mod macos {
             run_main_queue_until(|| attached_sheet().is_null()),
             "{label}: the sheet ends"
         );
+        unsafe {
+            let center: *mut AnyObject = msg_send![class!(NSNotificationCenter), defaultCenter];
+            let _: () = msg_send![center, removeObserver: &*observer];
+        }
+        SHEET_END_HOOK.with_borrow_mut(|hook| *hook = None);
+        assert_eq!(
+            at_sheet_end.get(),
+            Some((22., 18.)),
+            "{label}: a move asked for while the sheet ends holds too, as the dimming view outlives attachedSheet until endSheet: returns"
+        );
         assert!(
-            run_main_queue_until(|| origin() == (40., 30.)),
-            "{label}: traffic lights take the position requested during the sheet once it ends, at {:?}",
+            run_main_queue_until(|| origin() == (50., 36.)),
+            "{label}: traffic lights take the latest position once the sheet is gone, at {:?}",
             origin()
         );
         unsafe {
             let _: () = msg_send![&*sheet, close];
+        }
+    }
+
+    fn sheet_end_observer(parent: &AnyObject) -> Retained<AnyObject> {
+        extern "C" fn sheet_ended(_: &AnyObject, _: Sel, _: *mut AnyObject) {
+            SHEET_END_HOOK.with_borrow_mut(|hook| {
+                if let Some(hook) = hook {
+                    hook();
+                }
+            });
+        }
+        static CLASS: OnceLock<&'static AnyClass> = OnceLock::new();
+        let class = CLASS.get_or_init(|| {
+            let mut builder = ClassBuilder::new(c"GPUITestSheetEndObserver", class!(NSObject))
+                .expect("a fresh observer class");
+            unsafe {
+                builder.add_method(
+                    sel!(sheetEnded:),
+                    sheet_ended as extern "C" fn(_, Sel, *mut AnyObject),
+                );
+            }
+            builder.register()
+        });
+        unsafe {
+            let observer: Retained<AnyObject> = msg_send![*class, new];
+            let center: *mut AnyObject = msg_send![class!(NSNotificationCenter), defaultCenter];
+            let name: Retained<AnyObject> = msg_send![
+                class!(NSString),
+                stringWithUTF8String: c"NSWindowDidEndSheetNotification".as_ptr()
+            ];
+            let _: () = msg_send![
+                center,
+                addObserver: &*observer,
+                selector: sel!(sheetEnded:),
+                name: &*name,
+                object: parent
+            ];
+            observer
         }
     }
 

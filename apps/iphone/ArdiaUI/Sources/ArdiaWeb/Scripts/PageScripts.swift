@@ -12,7 +12,10 @@ nonisolated public enum PageScripts {
       try { window.webkit.messageHandlers.ardiaMedia.postMessage(body); } catch (error) {}
     };
     let last = 0;
+    const heard = new WeakSet();
     const report = (element, state, force) => {
+      if (!element.muted && element.volume > 0) { heard.add(element); }
+      if (!heard.has(element)) { return; }
       const now = Date.now();
       if (!force && now - last < 1000) { return; }
       last = now;
@@ -35,6 +38,7 @@ nonisolated public enum PageScripts {
     listen('playing', 'playing', true);
     listen('pause', 'paused', true);
     listen('ended', 'ended', true);
+    listen('volumechange', null, true);
     listen('timeupdate', null, false);
   })();
   """#

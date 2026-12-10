@@ -56,6 +56,11 @@ execution environment.
   GitHub's runners `pnpm typecheck` and the turbo test tasks run in full.
 - The Android job runs Gradle with `--build-cache`. Pushes to `main` save `~/.gradle` under the build files' hash plus
   the commit, and pull requests restore the newest one, so unchanged modules and their unit tests come from the cache.
+- Robolectric downloads its `android-all-instrumented` jars at test time, and `repo1.maven.org` answers GitHub-hosted
+  runners' shared IPs with HTTP 429. So the Android job points it at Google's Maven Central mirror
+  (`JAVA_TOOL_OPTIONS=-Drobolectric.dependency.repo.url=...`; Gradle doesn't pass `-D` to the forked test JVMs, but
+  they inherit the environment) and caches `~/.m2/repository/org/robolectric` under `robolectric-android-all-<build
+  files hash>`. Only pushes to `main` save it.
 - `core-rs` keeps its Cargo registry and `target` in the Actions cache, keyed by the toolchain and lockfiles.
 - The GPUI jobs keep their Cargo registry and `target` through `.github/actions/rust-env` and `rust-cache-save`, keyed
   `<prefix>-rust-<toolchain>-{main-<lockfiles hash>-<UTC day or commit> | pr-<N>-<lockfiles hash>}`. A run restores

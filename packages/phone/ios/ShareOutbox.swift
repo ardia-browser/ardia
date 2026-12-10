@@ -14,6 +14,7 @@ final class ShareOutbox {
   private let host: () -> PhoneSyncHost
   private(set) var draining = false
   private var drainAgain = false
+  private var drainWaiters: [CheckedContinuation<Void, Never>] = []
   private var signalObserved = false
 
   init(host: @escaping () -> PhoneSyncHost) {
@@ -35,13 +36,20 @@ final class ShareOutbox {
       MainActor.assumeIsolated {
         let host = PhoneSyncHost.shared
         host.scheduleShareProcessing()
+        let completion = BackgroundCompletion(task)
         let work = Task { @MainActor in
           if SystemStore.shared?.hasPendingSends == true { await host.ready().syncNow() }
           await host.drainOutbox()
           return !Task.isCancelled
         }
-        task.expirationHandler = { work.cancel() }
-        Task { @MainActor in task.setTaskCompleted(success: await work.value) }
+        task.expirationHandler = {
+          Task { @MainActor in
+            work.cancel()
+            host.service.cancelCoordination()
+            completion.finish(success: false)
+          }
+        }
+        Task { @MainActor in completion.finish(success: await work.value) }
       }
     }
   }
@@ -58,10 +66,16 @@ final class ShareOutbox {
     guard let store = SystemStore.shared else { return }
     if draining {
       drainAgain = true
+      await withCheckedContinuation { drainWaiters.append($0) }
       return
     }
     draining = true
-    defer { draining = false }
+    defer {
+      draining = false
+      let waiters = drainWaiters
+      drainWaiters.removeAll()
+      for waiter in waiters { waiter.resume() }
+    }
     repeat {
       drainAgain = false
       let host = host()
@@ -72,14 +86,20 @@ final class ShareOutbox {
       var submitted: [SystemInboxItem] = []
       var needsCycle = false
       for item in sends where !Task.isCancelled && store.contains(item.id) {
-        if let accepted = await submit(item, service: service, store: store, window: window) {
+        let publication = ShareDelivery.publication(await service.sendState(key: item.id))
+        if finishPublication(publication, item: item, store: store, window: window) { continue }
+        if ShareDelivery.needsSubmission(item, publication: publication) {
+          guard let accepted = await submit(item, service: service, store: store, window: window) else { continue }
           submitted.append(accepted)
-          needsCycle = needsCycle || item.submitted != true
+          needsCycle = true
+        } else {
+          submitted.append(item)
         }
       }
       if needsCycle { await service.syncNow() }
       for item in submitted where !Task.isCancelled {
-        if await finishPublication(item, service: service, store: store, window: window) { continue }
+        let publication = ShareDelivery.publication(await service.sendState(key: item.id))
+        if finishPublication(publication, item: item, store: store, window: window) { continue }
         if SystemStore.isExpired(item, now: .now) {
           fail(item, .expired, store: store, window: window)
         } else if !service.isEnabled {
@@ -95,8 +115,6 @@ final class ShareOutbox {
   }
 
   private func submit(_ item: SystemInboxItem, service: SyncService, store: SystemStore, window: Int?) async -> SystemInboxItem? {
-    if await finishPublication(item, service: service, store: store, window: window) { return nil }
-    if item.submitted == true { return item }
     switch ShareDelivery.decide(item, facts: facts(service), now: .now) {
     case .wait:
       return nil
@@ -105,26 +123,26 @@ final class ShareOutbox {
       return nil
     case .send(let url, let deviceId, let spaceId):
       guard let device = service.snapshot.devices.first(where: { $0.id == deviceId }) else { return nil }
-      guard await service.send(url: url, title: item.title, to: device, profileSyncId: spaceId, key: item.id, syncImmediately: false) else {
+      guard await service.send(url: url, title: item.title, to: device, profileSyncId: spaceId, key: item.id, createdAt: item.created, syncImmediately: false) else {
         retry(item, store: store, window: window)
         return nil
       }
-      var accepted = item
-      accepted.submitted = true
+      guard let current = store.inboxItem(item.id) else { return nil }
+      let accepted = ShareDelivery.afterAcceptance(current)
       store.update(accepted)
       return accepted
     }
   }
 
-  private func finishPublication(_ item: SystemInboxItem, service: SyncService, store: SystemStore, window: Int?) async -> Bool {
-    switch ShareDelivery.publication(await service.sendState(key: item.id)) {
+  private func finishPublication(_ publication: ShareDelivery.Publication, item: SystemInboxItem, store: SystemStore, window: Int?) -> Bool {
+    switch publication {
     case .delivered:
       if store.removeFromInbox(item.id) { count("share_sends_delivered", window: window) }
       return true
     case .failed(let failure):
       fail(item, failure, store: store, window: window)
       return true
-    case .pending:
+    case .missing, .pending, .unavailable:
       return false
     }
   }
@@ -137,6 +155,7 @@ final class ShareOutbox {
   }
 
   private func retry(_ item: SystemInboxItem, store: SystemStore, window: Int?) {
+    guard let item = store.inboxItem(item.id) else { return }
     let next = ShareDelivery.afterFailedSend(item)
     guard store.update(next) else { return }
     count("share_sends_retried", window: window)
@@ -144,6 +163,7 @@ final class ShareOutbox {
   }
 
   private func fail(_ item: SystemInboxItem, _ failure: ShareSendFailure, store: SystemStore, window: Int?) {
+    guard let item = store.inboxItem(item.id) else { return }
     let next = ShareDelivery.withFailure(failure, on: item)
     guard next != item, store.update(next) else { return }
     if failure == .expired { count("share_sends_expired", window: window) }
@@ -151,8 +171,8 @@ final class ShareOutbox {
   }
 
   private func count(_ field: String, window: Int?) {
-    guard !PhoneTestBuild.isDemo, !host().isDemo, !host().shareTelemetryPrivate else { return }
-    PendingCounts.add(field, sampledWindow: window)
+    guard !PhoneTestBuild.isDemo, !host().isDemo else { return }
+    ShareTelemetryPrivacy.shared.recordIfPublic { PendingCounts.add(field, sampledWindow: window) }
   }
 
   func nextFailure() async -> SystemInboxItem? {
@@ -226,7 +246,11 @@ final class ShareOutbox {
   }
 
   private func waitForSync(_ sends: [SystemInboxItem], service: SyncService) async {
-    let pending = sends.filter { $0.submitted != true }
+    var pending: [SystemInboxItem] = []
+    for item in sends {
+      let publication = item.submitted == true ? ShareDelivery.publication(await service.sendState(key: item.id)) : .missing
+      if ShareDelivery.needsSubmission(item, publication: publication) { pending.append(item) }
+    }
     let deadline = ContinuousClock.now + Self.syncWait
     while ContinuousClock.now < deadline, !Task.isCancelled {
       let facts = facts(service)

@@ -1,5 +1,6 @@
 import { AppState, Platform } from "react-native";
 import { createConnectSession } from "./connectSession";
+import { useBoot } from "../app/bootState";
 import { haptics } from "../app/haptics";
 import { isDemoSession } from "../app/launchFlags";
 import { sync, type ConnectResult, type PhraseCheck, type SyncedDevice } from "../../platform/sync";
@@ -19,7 +20,7 @@ import { labTrace } from "../../platform/lab";
 import { currentTabs, openNewTab, receiveSentTabs, setIncognito, updateTabById, useTabs } from "../tabs/store";
 import { tabForRemote } from "../tabs/pinnedTabs";
 import { isSyncableUrl, type BrowserTab } from "../tabs/tabModels";
-import { findTab } from "../tabs/tabsState";
+import { findTab, selectedTab } from "../tabs/tabsState";
 import { moveTargets } from "../tabs/spaces";
 import { showToast, TOAST_LONG_DURATION_MS, updateToast, useToasts } from "../toasts/store";
 import { isPinnedOnMac, pinsOnTheirWay } from "./spaces";
@@ -109,11 +110,11 @@ function watchShareFailures() {
   let showing: { toastId: number; notice: NonNullable<Awaited<ReturnType<typeof sync.nextShareFailure>>> } | undefined;
 
   async function showNext() {
-    if (loading || useToasts.getState().toast || AppState.currentState !== "active") return;
+    if (loading || !useBoot.getState().ready || useToasts.getState().toast || AppState.currentState !== "active") return;
     loading = true;
     try {
       const notice = await sync.nextShareFailure();
-      if (!notice || useToasts.getState().toast || AppState.currentState !== "active") return;
+      if (!notice || !useBoot.getState().ready || useToasts.getState().toast || AppState.currentState !== "active") return;
       const toastId = showToast({
         key: `share-failure-${notice.id}-${notice.reason}`,
         title: couldNotSendToast(notice.device),
@@ -139,6 +140,9 @@ function watchShareFailures() {
     if (state === "active") void showNext();
     else showing = undefined;
   });
+  useBoot.subscribe((state, before) => {
+    if (state.ready && !before.ready) void showNext();
+  });
   void showNext();
   return () => void showNext();
 }
@@ -146,12 +150,17 @@ function watchShareFailures() {
 export function startSync() {
   const shareFailuresChanged = watchShareFailures();
   startSyncSources(() => void applyInbox(), shareFailuresChanged);
-  let { listing, incognito } = useTabs.getState();
-  if (Platform.OS === "ios") sync.setShareTelemetryPrivate(incognito);
+  const initialTabs = useTabs.getState();
+  let { listing } = initialTabs;
+  let sharePrivate = initialTabs.incognito || selectedTab(initialTabs)?.isPrivate === true;
+  if (Platform.OS === "ios") sync.setShareTelemetryPrivate(sharePrivate);
   useTabs.subscribe((tabs) => {
-    if (Platform.OS === "ios" && tabs.incognito !== incognito) {
-      incognito = tabs.incognito;
-      sync.setShareTelemetryPrivate(incognito);
+    if (Platform.OS === "ios") {
+      const isPrivate = tabs.incognito || selectedTab(tabs)?.isPrivate === true;
+      if (isPrivate !== sharePrivate) {
+        sharePrivate = isPrivate;
+        sync.setShareTelemetryPrivate(isPrivate);
+      }
     }
     if (tabs.listing === listing) return;
     listing = tabs.listing;

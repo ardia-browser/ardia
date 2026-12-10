@@ -405,31 +405,43 @@ public struct SystemStore: Sendable {
   }
 
   func pendingInbox(read: (URL) throws -> Data) -> [SystemInboxItem] {
-    let manager = FileManager.default
-    let keys: Set<URLResourceKey> = [.fileSizeKey, .isRegularFileKey]
-    guard let files = try? manager.contentsOfDirectory(at: inboxDirectory, includingPropertiesForKeys: Array(keys)) else { return [] }
-    var items: [SystemInboxItem] = []
-    for file in files where file.pathExtension == "json" {
-      guard let values = try? file.resourceValues(forKeys: keys), values.isRegularFile == true, let size = values.fileSize else { continue }
-      guard let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent), size <= Self.inboxItemSizeLimit else {
-        quarantine(file)
-        continue
-      }
-      guard let data = try? read(file) else { continue }
-      guard data.count <= Self.inboxItemSizeLimit,
-        var item = try? JSONDecoder().decode(SystemInboxItem.self, from: data), item.id == id
-      else {
-        quarantine(file)
-        continue
-      }
-      item.attempts = item.attempts.map { max(0, $0) }
-      item.title = SharedLink.title(item.title)
-      if let device = item.device {
-        item.action = .send(to: SystemDevice(id: device.id, name: SystemText.label(device.name, limit: SystemMac.nameLimit), kind: device.kind))
-      }
-      items.append(item)
+    guard let files = try? FileManager.default.contentsOfDirectory(at: inboxDirectory, includingPropertiesForKeys: Array(Self.inboxFileKeys)) else { return [] }
+    return files.filter { $0.pathExtension == "json" }.compactMap { readInboxFile($0, read: read) }.sorted { $0.created < $1.created }
+  }
+
+  public func inboxItem(_ id: UUID) -> SystemInboxItem? {
+    readInboxFile(inboxFile(id), read: { try Data(contentsOf: $0, options: .mappedIfSafe) })
+  }
+
+  public func takeOpenInbox(now: Date = .now) -> [URL] {
+    pendingInbox().filter { $0.device == nil }.compactMap { item in
+      removeFromInbox(item.id)
+      guard !Self.isExpired(item, now: now) else { return nil }
+      return SharedLink.sendable(item.url)
     }
-    return items.sorted { $0.created < $1.created }
+  }
+
+  private static let inboxFileKeys: Set<URLResourceKey> = [.fileSizeKey, .isRegularFileKey]
+
+  private func readInboxFile(_ file: URL, read: (URL) throws -> Data) -> SystemInboxItem? {
+    guard let values = try? file.resourceValues(forKeys: Self.inboxFileKeys), values.isRegularFile == true, let size = values.fileSize else { return nil }
+    guard let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent), size <= Self.inboxItemSizeLimit else {
+      quarantine(file)
+      return nil
+    }
+    guard let data = try? read(file) else { return nil }
+    guard data.count <= Self.inboxItemSizeLimit,
+      var item = try? JSONDecoder().decode(SystemInboxItem.self, from: data), item.id == id
+    else {
+      quarantine(file)
+      return nil
+    }
+    item.attempts = item.attempts.map { max(0, $0) }
+    item.title = SharedLink.title(item.title)
+    if let device = item.device {
+      item.action = .send(to: SystemDevice(id: device.id, name: SystemText.label(device.name, limit: SystemMac.nameLimit), kind: device.kind))
+    }
+    return item
   }
 
   private func quarantine(_ file: URL) {
@@ -455,7 +467,7 @@ public struct SystemStore: Sendable {
 
   @discardableResult
   public func acknowledgeFailure(_ id: UUID, failure: ShareSendFailure) -> Bool {
-    guard var item = pendingInbox().first(where: { $0.id == id }), item.failure == failure, ShareDelivery.needsSurfacing(item) else { return false }
+    guard var item = inboxItem(id), item.failure == failure, ShareDelivery.needsSurfacing(item) else { return false }
     if failure.removesItem { return removeFromInbox(id) }
     item.surfaced = true
     return update(item)

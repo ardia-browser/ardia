@@ -22,6 +22,8 @@ data class SystemDevice(val id: String, val name: String, val kind: String) {
     }
 }
 
+data class SystemShareSpace(val id: String, val name: String, val targets: List<SystemDevice>)
+
 data class SystemDeviceTabs(val device: SystemDevice, val tabs: List<SystemTab>)
 
 data class SystemSnapshot(
@@ -33,6 +35,7 @@ data class SystemSnapshot(
     val color: String? = null,
     val version: Int = CURRENT_VERSION,
     val selectedSpaceId: String? = null,
+    val shareSpaces: List<SystemShareSpace> = emptyList(),
 ) {
     val look: ProfileLook get() = ProfileLook.of(color, gradient, darkGradient)
 
@@ -49,6 +52,9 @@ data class SystemSnapshot(
         darkGradient?.let { put("darkGradient", JSONArray(it)) }
         color?.let { put("color", it) }
         selectedSpaceId?.let { put("selectedSpaceId", it) }
+        put("shareSpaces", JSONArray(shareSpaces.map { space ->
+            JSONObject().put("id", space.id).put("name", space.name).put("targets", JSONArray(space.targets.map(::device)))
+        }))
     }.toString()
 
     companion object {
@@ -70,6 +76,9 @@ data class SystemSnapshot(
                 darkGradient = json.optJSONArray("darkGradient")?.strings(),
                 color = json.optString("color").ifEmpty { null },
                 selectedSpaceId = (json.opt("selectedSpaceId") as? String)?.takeIf { it.isNotBlank() },
+                shareSpaces = json.optJSONArray("shareSpaces").objects().map { space ->
+                    SystemShareSpace(space.getString("id"), space.getString("name"), space.optJSONArray("targets").objects().map(::device))
+                },
             )
         }.getOrNull()
 

@@ -1,5 +1,5 @@
-import { putRecord } from "./scopeKeys.ts";
-import { own, putOwn, type LogFile, type ScopeState } from "./scopeState.ts";
+import { dropBase, dropRecord, putRecord } from "./scopeKeys.ts";
+import { own, putOwn, type LogFile, type ScopeOptions, type ScopeState } from "./scopeState.ts";
 
 const settling = new WeakMap<ScopeState, (() => void)[]>();
 
@@ -39,7 +39,22 @@ export function utf8Size(text: string): number {
   return bytes;
 }
 
-export function queueOutgoing(state: ScopeState, device: string, now: number, maxPayloadBytes: number | undefined) {
+function discardExpiredOutgoing(state: ScopeState, expired: NonNullable<ScopeOptions["expiresBeforeWrite"]>, now: number) {
+  const keep = (op: LogFile["ops"][number]) => {
+    if (!expired(op.k, op.v, now)) return true;
+    if (own(state.records, op.k)?.h === op.h) {
+      dropRecord(state, op.k);
+      dropBase(state, op.k);
+    }
+    return false;
+  };
+  state.outbox = state.outbox.filter(keep);
+  for (const file of state.journal ?? []) file.ops = file.ops.filter(keep);
+}
+
+export function queueOutgoing(state: ScopeState, device: string, now: number, options: ScopeOptions) {
+  const { maxPayloadBytes, expiresBeforeWrite } = options;
+  if (expiresBeforeWrite) discardExpiredOutgoing(state, expiresBeforeWrite, now);
   if (!state.outbox.length) return 0;
   if (maxPayloadBytes === undefined) {
     appendOutgoing(state, device, now, state.outbox, false);

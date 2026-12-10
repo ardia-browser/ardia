@@ -5,7 +5,7 @@ import { liveProfiles } from "./view.ts";
 
 const APP = "app";
 
-export type SendState = "published" | "queued" | "missingSpace" | "oversized";
+export type SendState = "published" | "queued" | "missing" | "missingSpace" | "oversized";
 
 function recordPublished(state: ScopeState | undefined, key: string): boolean {
   if (!state) return false;
@@ -35,6 +35,7 @@ export function companionSendPublished(input: { key: string }): { published: boo
     }
     return { published: false, state: "queued" };
   }
-  const published = Object.values(c.scopes).some((state) => recordPublished(state, key));
-  return { published, state: published ? "published" : "queued" };
+  const scopes = Object.values(c.scopes);
+  if (scopes.some((state) => recordPublished(state, key))) return { published: true, state: "published" };
+  return { published: false, state: scopes.some((state) => state.records[key]) ? "queued" : "missing" };
 }

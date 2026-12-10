@@ -174,7 +174,7 @@ async function publishAdapter(state: ScopeState, adapter: Adapter, clock: Clock,
 }
 
 export async function flush(state: ScopeState, transport: Transport, scope: string, device: string, now: number, options: ScopeOptions = {}) {
-  const skipped = queueOutgoing(state, device, now, options.maxPayloadBytes);
+  const skipped = queueOutgoing(state, device, now, options);
   if (skipped) options.countOversized?.(skipped);
   if (!state.journal?.length) return;
   if (options.persist) {

@@ -173,6 +173,68 @@ import Testing
     #expect(try await mac.store(Self.scope)["pw:https://bank.example\nluke"] != nil)
   }
 
+  @Test func aShareAcceptedOnDaySixNeverPublishesAfterExpiry() async throws {
+    let sandbox = try Sandbox()
+    defer { sandbox.remove() }
+    let entropy = RecoveryPhrase.generateEntropy()
+    let mac = try await seededMac(sandbox, entropy: entropy)
+    try await mac.put("app", "dev:\(mac.device)", #"{"n":"MacBook Pro","k":"mac","f":["send"]}"#)
+    try await mac.sync(["app"])
+    let clock = TestClock()
+    let createdAt = clock.now
+    let source = FakeSource()
+    let service = SyncService(directory: sandbox.state, keyStore: FileKeyStore(directory: sandbox.keys), now: { clock.now })
+    service.withoutWallClockDeadline()
+    service.source = source
+    #expect(await service.connect(phrase: RecoveryPhrase.words(for: entropy).joined(separator: " "), folder: sandbox.root) == .connected)
+    await service.syncNow()
+    let target = try #require(service.devicesThatReceiveTabs.first)
+    let key = UUID()
+    clock.advance(6 * 86_400)
+    #expect(await service.send(url: URL(string: "https://late.example/")!, title: "Late", to: target, key: key, createdAt: createdAt, syncImmediately: false))
+    #expect(await service.sendState(key: key) == "queued")
+    clock.advance(86_400)
+    await service.syncNow()
+    #expect(await service.sendState(key: key) == "missing")
+    clock.advance(86_400)
+    await service.syncNow()
+    try await mac.sync([Self.scope])
+    #expect(try await mac.store(Self.scope)["send:\(key.uuidString.lowercased())"] == nil)
+  }
+
+  @Test func anUnpublishedShareCanBeResubmittedAfterReconnecting() async throws {
+    let sandbox = try Sandbox()
+    defer { sandbox.remove() }
+    let entropy = RecoveryPhrase.generateEntropy()
+    let mac = try await seededMac(sandbox, entropy: entropy)
+    try await mac.put("app", "dev:\(mac.device)", #"{"n":"MacBook Pro","k":"mac","f":["send"]}"#)
+    try await mac.sync(["app"])
+    let source = FakeSource()
+    let service = service(sandbox, source: source)
+    let phrase = RecoveryPhrase.words(for: entropy).joined(separator: " ")
+    #expect(await service.connect(phrase: phrase, folder: sandbox.root) == .connected)
+    await service.syncNow()
+    let target = try #require(service.devicesThatReceiveTabs.first)
+    let key = UUID()
+    let url = URL(string: "https://retry.example/")!
+    #expect(await service.send(url: url, title: "Original", to: target, key: key, syncImmediately: false))
+    #expect(await service.sendState(key: key) == "queued")
+    await service.stopSyncing()
+    #expect(await service.connect(phrase: phrase, folder: sandbox.root) == .connected)
+    await service.syncNow()
+    let restoredTarget = try #require(service.devicesThatReceiveTabs.first)
+    #expect(await service.sendState(key: key) == "missing")
+    #expect(await service.send(url: url, title: "Restored", to: restoredTarget, key: key, syncImmediately: false))
+    #expect(await service.sendState(key: key) == "queued")
+    #expect(await service.send(url: url, title: "Duplicate", to: restoredTarget, key: key, syncImmediately: false))
+    await service.syncNow()
+    #expect(await service.sendState(key: key) == "published")
+    try await mac.sync([Self.scope])
+    let sends = try await mac.store(Self.scope).filter { $0.key.hasPrefix("send:") }
+    #expect(sends.keys.sorted() == ["send:\(key.uuidString.lowercased())"])
+    #expect((sends.values.first as? [String: Any])?["t"] as? String == "Restored")
+  }
+
   @Test func damagedAndHalfWrittenFilesAreNotApplied() async throws {
     let sandbox = try Sandbox()
     defer { sandbox.remove() }

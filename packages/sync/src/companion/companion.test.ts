@@ -1687,6 +1687,63 @@ test("a phone visit within a millisecond of a remote record's newest visit isn't
   assert.ok(!out.visitsDue.includes(url), "the remote visit a millisecond away already covers it");
 });
 
+test("a share accepted on day six never publishes from the queue or journal after day seven", async () => {
+  const { folder, mac, phone } = await joined();
+  const at = folder.now;
+  const ids = ["journaled-share", "queued-share"];
+  const send = (key: string) => companionSend({ profile: P1, key, u: "https://expires.example/", t: "Expiry", to: MAC, at });
+
+  folder.now = at + 6 * DAY;
+  await phone.cycle();
+  assert.equal(send(ids[0]!).saved, true);
+  phone.failWrite = "before";
+  await assert.rejects(phone.cycle(), /disk full/);
+  assert.ok(phone.journal[s1]?.some((file) => file.ops.some((op) => op.k === "send:journaled-share")));
+  phone.launch();
+  assert.equal(send(ids[1]!).saved, true);
+
+  folder.now = at + 7 * DAY;
+  folder.chain = false;
+  await phone.cycle();
+  for (const key of ids) assert.equal(companionSendPublished({ key }).state, "queued");
+
+  folder.now = at + 8 * DAY;
+  phone.failWrite = null;
+  folder.chain = true;
+  phone.launch();
+  await phone.cycle();
+  await phone.cycle();
+  await mac.sync([s1]);
+  assert.equal(phone.state().sends.length, 0);
+  for (const key of ids) {
+    assert.equal(companionSendPublished({ key }).state, "missing");
+    assert.ok(!mac.store[s1]?.has(`send:${key}`));
+    assert.ok(!folder.logs(PHONE).some((file) => file.ops.some((op) => op.k === `send:${key}` && op.v !== null)));
+  }
+});
+
+test("a fresh companion resubmits a missing share once with its original key", async () => {
+  const { folder, mac, phone } = await joined();
+  await phone.cycle();
+  const key = "retained-outbox-key";
+  const at = folder.now;
+  const send = () => companionSend({ profile: P1, key, u: "https://resubmitted.example/", t: "Retained", to: MAC, at });
+  assert.equal(send().saved, true);
+  assert.equal(companionSendPublished({ key }).state, "queued");
+
+  const fresh = new Phone(folder, "fresh00000000000000000000").launch();
+  await fresh.cycle();
+  assert.equal(companionSendPublished({ key }).state, "missing");
+  assert.equal(send().saved, true);
+  assert.equal(companionSendPublished({ key }).state, "queued");
+  assert.equal(send().saved, true);
+  await fresh.cycle();
+  assert.equal(companionSendPublished({ key }).state, "published");
+  await mac.sync([s1]);
+  assert.ok(mac.store[s1]?.has(`send:${key}`));
+  assert.equal(folder.logs(fresh.id).flatMap((file) => file.ops).filter((op) => op.k === `send:${key}` && op.v !== null).length, 1);
+});
+
 test("companionSendPublished distinguishes queued, deleted-space, published, and acknowledged sends", async () => {
   const { folder, mac, phone } = await joined();
   mac.put("app", `prof:${P2}`, { n: "Work", c: "green", i: null });

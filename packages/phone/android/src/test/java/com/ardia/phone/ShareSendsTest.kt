@@ -1,6 +1,10 @@
 package com.ardia.phone
 
+import com.ardia.sync.SyncSnapshot
+import com.ardia.sync.SyncedDevice
+import com.ardia.sync.SyncedProfile
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -19,6 +23,20 @@ class ShareSendsTest {
         assertEquals(ShareWait.Next.Send, ShareWait.next(isEnabled = true, updated = false, deviceKnown = true, connectedOnDisk = true))
         assertEquals("updated and still no such device", ShareWait.Next.GiveUp, ShareWait.next(isEnabled = true, updated = true, deviceKnown = false, connectedOnDisk = true))
         assertEquals("sync really off", ShareWait.Next.GiveUp, ShareWait.next(isEnabled = false, updated = false, deviceKnown = false, connectedOnDisk = false))
+    }
+
+    @Test
+    fun routingWaitsBeforeFallingBackToAnotherSpaceOnTheSameMac() {
+        val mac = SyncedDevice(id = "mac", name = "Mac", kind = SyncedDevice.MAC, isCurrent = false, canReceiveTabs = true)
+        val home = SyncedProfile("home", "Home", isDefault = true, sendTargets = listOf(mac.id))
+        val work = SyncedProfile("work", "Work", isDefault = false)
+        val snapshot = SyncSnapshot(devices = listOf(mac), profiles = listOf(home, work))
+        for (requested in listOf(work.syncId, "deleted")) {
+            assertNull(ShareWait.destination(snapshot, mac.id, requested, settled = false))
+            assertEquals(mac to home.syncId, ShareWait.destination(snapshot, mac.id, requested, settled = true))
+        }
+        assertEquals(mac to home.syncId, ShareWait.destination(snapshot, mac.id, home.syncId, settled = false))
+        assertNull(ShareWait.destination(snapshot, "different-mac", work.syncId, settled = true))
     }
 
     @Test

@@ -404,7 +404,7 @@ async function publishAdapter(state            , adapter         , clock       ,
 }
 
 async function flush(state            , transport           , scope        , device        , now        , options               = {}) {
-  const skipped = queueOutgoing(state, device, now, options.maxPayloadBytes);
+  const skipped = queueOutgoing(state, device, now, options);
   if (skipped) options.countOversized?.(skipped);
   if (!state.journal?.length) return;
   if (options.persist) {
@@ -887,6 +887,7 @@ const emptyScope = ()             => ({
                            
                                   
                                            
+                                                                             
                                                                   
                         
                              
@@ -1491,7 +1492,7 @@ __define("packages/sync/src/outgoing.ts", function (exports, __require) {
   __export(exports, "settleDurable", () => settleDurable);
   __export(exports, "utf8Size", () => utf8Size);
   __export(exports, "queueOutgoing", () => queueOutgoing);
-const { putRecord } = __require("packages/sync/src/scopeKeys.ts");
+const { dropBase, dropRecord, putRecord } = __require("packages/sync/src/scopeKeys.ts");
 const { own, putOwn } = __require("packages/sync/src/scopeState.ts");
 
 const settling = new WeakMap                            ();
@@ -1532,7 +1533,22 @@ function utf8Size(text        )         {
   return bytes;
 }
 
-function queueOutgoing(state            , device        , now        , maxPayloadBytes                    ) {
+function discardExpiredOutgoing(state            , expired                                                 , now        ) {
+  const keep = (op                        ) => {
+    if (!expired(op.k, op.v, now)) return true;
+    if (own(state.records, op.k)?.h === op.h) {
+      dropRecord(state, op.k);
+      dropBase(state, op.k);
+    }
+    return false;
+  };
+  state.outbox = state.outbox.filter(keep);
+  for (const file of state.journal ?? []) file.ops = file.ops.filter(keep);
+}
+
+function queueOutgoing(state            , device        , now        , options              ) {
+  const { maxPayloadBytes, expiresBeforeWrite } = options;
+  if (expiresBeforeWrite) discardExpiredOutgoing(state, expiresBeforeWrite, now);
   if (!state.outbox.length) return 0;
   if (maxPayloadBytes === undefined) {
     appendOutgoing(state, device, now, state.outbox, false);
@@ -1784,7 +1800,7 @@ __define("packages/sync/src/companion/cycle.ts", function (exports, __require) {
 const { Clock } = __require("packages/sync/src/hlc.ts");
 const { syncScope, visible } = __require("packages/sync/src/scope.ts");
 const { emptyScope } = __require("packages/sync/src/scopeState.ts");
-const { bookmarksAdapter, deviceAdapter, deviceTabsAdapter, historyAdapter, historyExpired, HISTORY_WINDOW_MS, isWebUrl, sendsAdapter, SEND_LIFETIME_MS, DAY_MS } = __require("packages/sync/src/companion/adapters.ts");
+const { bookmarksAdapter, deviceAdapter, deviceTabsAdapter, historyAdapter, historyExpired, HISTORY_WINDOW_MS, isWebUrl, sendsAdapter, sendExpired, SEND_LIFETIME_MS, DAY_MS } = __require("packages/sync/src/companion/adapters.ts");
 const { fromLegacyUrl } = __require("packages/sync/src/companion/legacy.ts");
 const { pruneQueuedLogins, queuedLogins } = __require("packages/sync/src/companion/saves.ts");
 const { buildView, dataOwner, defaultProfileId, liveProfiles } = __require("packages/sync/src/companion/view.ts");
@@ -1872,7 +1888,7 @@ const scopeOptions = (scope        , profile         , driveOptions             
   ...driveOptions,
   persist: persistJournal(scope),
   compactAfterFiles: Infinity,
-  ...(profile ? { expired: historyExpired } : {}),
+  ...(profile ? { expired: historyExpired, expiresBeforeWrite: sendExpired } : {}),
 });
 
 function dropFrom                                          (list     , scope        , keys             )      {
@@ -2156,6 +2172,7 @@ __define("packages/sync/src/companion/adapters.ts", function (exports, __require
   __export(exports, "MAX_DEVICE_TABS", () => MAX_DEVICE_TABS);
   __export(exports, "MAX_VISIT_TIMES", () => MAX_VISIT_TIMES);
   __export(exports, "isWebUrl", () => isWebUrl);
+  __export(exports, "sendExpired", () => sendExpired);
   __export(exports, "historyExpired", () => historyExpired);
   __export(exports, "lastVisitOf", () => lastVisitOf);
   __export(exports, "dayOf", () => dayOf);
@@ -2194,6 +2211,9 @@ const SAME_VISIT_MS = 1;
                                                                                                                                
 
 const isWebUrl = (url        ) => /^https?:\/\//i.test(url);
+
+const sendExpired = (key        , value         , now        ) =>
+  key.startsWith("send:") && value !== null && now - (value              ).at >= SEND_LIFETIME_MS;
 
 const historyExpired = (key        , value         , now        ) =>
   key.startsWith("h:") && lastVisitOf(value                ) < now - HISTORY_WINDOW_MS;
@@ -2343,7 +2363,7 @@ function historyAdapter(ctx                )          {
 function sendsAdapter(ctx             )          {
   return {
     prefix: "send:",
-    extract: (_base, _queued, now, _known, remote) => {
+    extract: (_base, queued, now, _known, remote) => {
       const values = new Map                 ();
       const tombstones = new Set        ();
       const gone = new Set        ();
@@ -2351,8 +2371,8 @@ function sendsAdapter(ctx             )          {
         if (s.scope !== ctx.scope) continue;
         const record = remote(s.key);
         if (record === null) gone.add(s.key);
-        else if (now - s.value.at >= SEND_LIFETIME_MS) {
-          if (record === undefined) gone.add(s.key);
+        else if (sendExpired(s.key, s.value, now)) {
+          if (record === undefined || queued(s.key)) gone.add(s.key);
           else tombstones.add(s.key);
         } else values.set(s.key, s.value);
       }
@@ -3187,7 +3207,7 @@ const { liveProfiles } = __require("packages/sync/src/companion/view.ts");
 
 const APP = "app";
 
-                                                                              
+                                                                                          
 
 function recordPublished(state                        , key        )          {
   if (!state) return false;
@@ -3217,8 +3237,9 @@ function companionSendPublished(input                 )                         
     }
     return { published: false, state: "queued" };
   }
-  const published = Object.values(c.scopes).some((state) => recordPublished(state, key));
-  return { published, state: published ? "published" : "queued" };
+  const scopes = Object.values(c.scopes);
+  if (scopes.some((state) => recordPublished(state, key))) return { published: true, state: "published" };
+  return { published: false, state: scopes.some((state) => state.records[key]) ? "queued" : "missing" };
 }
 
 });

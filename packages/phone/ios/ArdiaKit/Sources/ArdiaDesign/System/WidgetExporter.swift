@@ -1,6 +1,7 @@
+import ArdiaSync
+
 #if canImport(UIKit)
 import ArdiaBrowser
-import ArdiaSync
 import Foundation
 import UIKit
 import WidgetKit
@@ -70,7 +71,7 @@ public final class WidgetExporter {
 
   static func shareTargets(sync: SyncService, selected: String) -> (spaces: [SystemSpace], macs: [SystemMac]) {
     var receivers: [String: SyncedDevice] = [:]
-    let spaces = sync.snapshot.profiles.prefix(SystemSnapshot.spaceLimit).map { profile in
+    let spaces = SystemSnapshot.shareProfiles(sync.snapshot.profiles, selected: selected).map { profile in
       let devices = sync.devicesThatReceiveTabs(in: profile.syncId)
       for device in devices { receivers[device.id] = device }
       return SystemSpace(
@@ -88,7 +89,7 @@ public final class WidgetExporter {
       .sorted { ($0.lastSeen ?? .distantPast, $1.name) > ($1.lastSeen ?? .distantPast, $0.name) }
       .prefix(SystemSnapshot.macLimit)
       .map { SystemMac(id: $0.id, name: $0.name, kind: $0.kind, lastSeen: $0.lastSeen) }
-    return (Array(spaces), Array(macs))
+    return (spaces, Array(macs))
   }
 
   private func fetchFavicons(for snapshot: SystemSnapshot, into store: SystemStore) {
@@ -139,3 +140,13 @@ nonisolated enum FaviconFetcher {
   }
 }
 #endif
+
+extension SystemSnapshot {
+  static func shareProfiles(_ profiles: [SyncedProfile], selected: String) -> [SyncedProfile] {
+    let first = profiles.prefix(spaceLimit)
+    guard !first.contains(where: { $0.syncId == selected }),
+      let chosen = profiles.dropFirst(spaceLimit).first(where: { $0.syncId == selected })
+    else { return Array(first) }
+    return Array(first.dropLast()) + [chosen]
+  }
+}

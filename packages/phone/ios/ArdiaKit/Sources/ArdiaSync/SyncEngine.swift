@@ -215,10 +215,10 @@ public actor SyncEngine {
     )
   }
 
-  public func send(url: String, title: String, to device: String, profileSyncId: String, key: UUID = UUID()) throws {
+  public func send(url: String, title: String, to device: String, profileSyncId: String, key: UUID = UUID(), createdAt: Date? = nil) throws {
     try checkLive()
     try load()
-    try mutate("companionSend", SendInput(profile: profileSyncId, key: key.uuidString.lowercased(), u: url, t: title, to: device, at: now().millisecondsSince1970))
+    try mutate("companionSend", SendInput(profile: profileSyncId, key: key.uuidString.lowercased(), u: url, t: title, to: device, at: (createdAt ?? now()).millisecondsSince1970))
   }
 
   public func sendState(key: UUID) throws -> String? {

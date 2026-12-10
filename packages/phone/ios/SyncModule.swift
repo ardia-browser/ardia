@@ -147,7 +147,7 @@ public final class SyncModule: Module {
     }
 
     Function("setShareTelemetryPrivate") { (isPrivate: Bool) in
-      onMain { PhoneSyncHost.shared.shareTelemetryPrivate = isPrivate }
+      ShareTelemetryPrivacy.shared.setPrivate(isPrivate)
     }
 
     AsyncFunction("sendState") { (key: String, promise: Promise) in

@@ -868,13 +868,13 @@ public final class SyncService {
   }
 
   @discardableResult
-  public func send(url: URL, title: String, to device: SyncedDevice, profileSyncId: String? = nil, key: UUID = UUID(), syncImmediately: Bool = true) async -> Bool {
+  public func send(url: URL, title: String, to device: SyncedDevice, profileSyncId: String? = nil, key: UUID = UUID(), createdAt: Date? = nil, syncImmediately: Bool = true) async -> Bool {
     guard !isDemo else { return true }
     guard let engine, let profile = profileSyncId ?? selectedProfile?.syncId,
           devicesThatReceiveTabs(in: profile).contains(where: { $0.id == device.id })
     else { return false }
     do {
-      try await engine.send(url: url.absoluteString, title: title, to: device.id, profileSyncId: profile, key: key)
+      try await engine.send(url: url.absoluteString, title: title, to: device.id, profileSyncId: profile, key: key, createdAt: createdAt)
     } catch {
       return false
     }
@@ -1000,7 +1000,7 @@ public final class SyncService {
     #endif
   }
 
-  func cancelCoordination() {
+  public func cancelCoordination() {
     engine?.cancelCoordination()
   }
 
@@ -1460,14 +1460,14 @@ private final class BackgroundAssertion {
 
 #if os(iOS)
 @MainActor
-private final class BackgroundCompletion {
+public final class BackgroundCompletion {
   private var task: BGTask?
 
-  init(_ task: BGTask) {
+  public init(_ task: BGTask) {
     self.task = task
   }
 
-  func finish(success: Bool) {
+  public func finish(success: Bool) {
     task?.setTaskCompleted(success: success)
     task = nil
   }

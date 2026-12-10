@@ -128,6 +128,7 @@ export type ScopeOptions = {
   maxPayloadBytes?: number;
   checkpointOutgoing?: () => void;
   countOversized?: (count: number) => void;
+  expiresBeforeWrite?: (key: string, value: unknown, now: number) => boolean;
   expired?: (key: string, value: unknown, now: number) => boolean;
   tombstoneTTL?: number;
   compactAfterFiles?: number;

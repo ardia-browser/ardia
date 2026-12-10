@@ -10,6 +10,7 @@ import {
   HISTORY_WINDOW_MS,
   isWebUrl,
   sendsAdapter,
+  sendExpired,
   SEND_LIFETIME_MS,
   DAY_MS,
   type LocalTab,
@@ -104,7 +105,7 @@ const scopeOptions = (scope: string, profile: boolean, driveOptions: ScopeOption
   ...driveOptions,
   persist: persistJournal(scope),
   compactAfterFiles: Infinity,
-  ...(profile ? { expired: historyExpired } : {}),
+  ...(profile ? { expired: historyExpired, expiresBeforeWrite: sendExpired } : {}),
 });
 
 function dropFrom<T extends { scope: string; key: string }>(list: T[], scope: string, keys: Set<string>): T[] {

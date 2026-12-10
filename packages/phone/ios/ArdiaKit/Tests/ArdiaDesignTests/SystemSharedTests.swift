@@ -1,3 +1,4 @@
+import ArdiaSync
 import Foundation
 import Testing
 
@@ -56,6 +57,32 @@ struct SystemStoreTests {
     store.removeFromInbox(old.id)
     #expect(store.pendingInbox() == [open])
     #expect(!store.hasPendingSends)
+  }
+
+  @Test func `opening queued pages prunes stale opens and leaves old sends for expiry notices`() {
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = SystemStore(directory: directory)
+    let now = Date.now
+    let old = now.addingTimeInterval(-SystemStore.inboxLifetime - 1)
+    let open = SystemInboxItem(action: .open, url: "https://fresh.example/", title: "Fresh", created: now)
+    let stale = SystemInboxItem(action: .open, url: "https://old.example/", title: "Stale", created: old)
+    let mac = SystemDevice(id: "mac", name: "Mac", kind: .mac)
+    let send = SystemInboxItem(action: .send(to: mac), url: "https://old.example/", title: "Send", created: old)
+    for item in [open, stale, send] { #expect(store.enqueue(item)) }
+    #expect(store.takeOpenInbox(now: now) == [open.url.flatMap(URL.init(string:))!])
+    #expect(!store.contains(stale.id))
+    #expect(store.pendingInbox() == [send])
+  }
+
+  @Test func `the exported Spaces include the selected profile beyond the cap`() {
+    let profiles = (0...SystemSnapshot.spaceLimit).map { index in
+      SyncedProfile(syncId: "space-\(index)", name: "\(index)", color: nil, icon: nil, isDefault: index == 0, theme: nil, deviceTabs: [], pinned: .init(), bookmarks: [], history: [])
+    }
+    let selected = profiles[SystemSnapshot.spaceLimit].syncId
+    let exported = SystemSnapshot.shareProfiles(profiles, selected: selected)
+    #expect(exported.count == SystemSnapshot.spaceLimit)
+    #expect(exported.last?.syncId == selected)
+    #expect(exported.first?.syncId == profiles.first?.syncId)
   }
 
   @Test func `a retry rewrites the same file under the same id instead of adding one`() throws {
@@ -150,13 +177,16 @@ struct SystemStoreTests {
     defer { try? FileManager.default.removeItem(at: directory) }
     let store = SystemStore(directory: directory)
     let mac = SystemDevice(id: "mac", name: "Mac", kind: .mac)
-    var item = SystemInboxItem(action: .send(to: mac), url: "https://a.example", title: "")
+    let created = Date.now.addingTimeInterval(-SystemStore.inboxLifetime)
+    var item = SystemInboxItem(action: .send(to: mac), url: "https://a.example", title: "", created: created)
+    item.submitted = true
     item.failure = .notSent
     item.surfaced = true
     #expect(store.enqueue(item))
     let expiry = ShareDelivery.withFailure(.expired, on: try #require(store.pendingInbox().first))
     #expect(store.update(expiry))
     #expect(ShareDelivery.needsSurfacing(expiry))
+    #expect(ShareDelivery.withFailure(.expired, on: expiry) == expiry)
     #expect(!store.hasPendingSends)
     await store.presentFailure(expiry) {
       if throwsOnDelivery { throw CocoaError(.fileWriteUnknown) }
@@ -170,6 +200,7 @@ struct SystemStoreTests {
       await store.presentFailure(expiry) { true }
     }
     #expect(store.pendingInbox().isEmpty)
+    #expect(!store.acknowledgeFailure(item.id, failure: .expired))
   }
 
   @Test func `an item written by the older share sheet still decodes`() throws {
@@ -283,6 +314,26 @@ struct ShareDeliveryTests {
     ShareDeliveryFacts(syncEnabled: enabled, settled: settled, spacesByMac: spaces)
   }
 
+  @Test func `missing accepted shares can resubmit but queued shares wait`() {
+    var accepted = item()
+    accepted.submitted = true
+    #expect(ShareDelivery.needsSubmission(accepted, publication: ShareDelivery.publication("missing")))
+    #expect(!ShareDelivery.needsSubmission(accepted, publication: ShareDelivery.publication("queued")))
+    #expect(!ShareDelivery.needsSubmission(accepted, publication: ShareDelivery.publication(nil)))
+  }
+
+  @Test func `share telemetry sees Incognito immediately after the setter returns`() async {
+    let privacy = ShareTelemetryPrivacy()
+    var recorded = 0
+    privacy.recordIfPublic { recorded += 1 }
+    await Task.detached { privacy.setPrivate(true) }.value
+    privacy.recordIfPublic { recorded += 1 }
+    #expect(recorded == 1)
+    privacy.setPrivate(false)
+    privacy.recordIfPublic { recorded += 1 }
+    #expect(recorded == 2)
+  }
+
   @Test func `a send goes to the chosen Space on the chosen Mac`() {
     #expect(ShareDelivery.decide(item(), facts: facts(), now: now) == .send(url: URL(string: "https://a.example/")!, deviceId: "mac", spaceId: "work"))
   }
@@ -301,7 +352,7 @@ struct ShareDeliveryTests {
   @Test(arguments: [ShareSendFailure.missingSpace, .oversized])
   func `terminal engine states are surfaced after acceptance instead of counting as delivery`(failure: ShareSendFailure) {
     #expect(ShareDelivery.publication("queued") == .pending)
-    #expect(ShareDelivery.publication(nil) == .pending)
+    #expect(ShareDelivery.publication(nil) == .unavailable)
     #expect(ShareDelivery.publication("published") == .delivered)
     #expect(ShareDelivery.publication(failure.rawValue) == .failed(failure))
     #expect(failure.removesItem)

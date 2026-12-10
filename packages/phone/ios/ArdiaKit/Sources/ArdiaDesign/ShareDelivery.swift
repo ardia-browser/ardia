@@ -1,4 +1,20 @@
 import Foundation
+import os
+
+public struct ShareTelemetryPrivacy: Sendable {
+  public static let shared = ShareTelemetryPrivacy()
+  private let state = OSAllocatedUnfairLock(initialState: false)
+
+  public func setPrivate(_ isPrivate: Bool) {
+    state.withLock { $0 = isPrivate }
+  }
+
+  public func recordIfPublic(_ record: () -> Void) {
+    state.withLockUnchecked {
+      if !$0 { record() }
+    }
+  }
+}
 
 public enum ShareSendFailure: String, Codable, Equatable, Sendable {
   case syncOff
@@ -52,17 +68,39 @@ public enum ShareDelivery {
 
   public enum Publication: Equatable, Sendable {
     case delivered
+    case missing
     case pending
+    case unavailable
     case failed(ShareSendFailure)
   }
 
   public static func publication(_ sendState: String?) -> Publication {
     switch sendState {
     case "published": .delivered
+    case "missing": .missing
     case "missingSpace": .failed(.missingSpace)
     case "oversized": .failed(.oversized)
-    default: .pending
+    case "queued": .pending
+    default: .unavailable
     }
+  }
+
+  public static func needsSubmission(_ item: SystemInboxItem, publication: Publication) -> Bool {
+    switch publication {
+    case .missing: true
+    case .unavailable: item.submitted != true
+    case .pending, .delivered, .failed: false
+    }
+  }
+
+  public static func afterAcceptance(_ item: SystemInboxItem) -> SystemInboxItem {
+    var next = item
+    next.submitted = true
+    if next.failure == .syncOff || next.failure == .macGone {
+      next.failure = nil
+      next.surfaced = nil
+    }
+    return next
   }
 
   public static func decide(_ item: SystemInboxItem, facts: ShareDeliveryFacts, now: Date) -> Decision {

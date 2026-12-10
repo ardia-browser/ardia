@@ -47,7 +47,7 @@ class PhoneShareActivity : ComponentActivity() {
             snapshot = snapshot,
             scope = PhoneShare.scope,
             open = { link -> session.shown?.get()?.let { openInMain(it, link) } ?: false },
-            send = { shared, device -> PhoneShare.send(app, session.key, shared, device, snapshot.selectedSpaceId) },
+            send = { shared, device, space -> PhoneShare.send(app, session.key, shared, device, space) },
             finish = { session.shown?.get()?.finish() },
             cancel = { session.shown?.get()?.finish() },
             syncOffered = SyncOffer.isOffered,

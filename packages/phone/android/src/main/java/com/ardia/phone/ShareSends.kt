@@ -7,6 +7,8 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.ardia.sync.SyncPhase
+import com.ardia.sync.SyncSnapshot
+import com.ardia.sync.SyncedDevice
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
@@ -15,6 +17,14 @@ import org.json.JSONObject
 
 object ShareWait {
     enum class Next { Send, Wait, GiveUp }
+
+    fun destination(snapshot: SyncSnapshot, deviceId: String, spaceId: String?, settled: Boolean): Pair<SyncedDevice, String>? {
+        val requested = snapshot.profiles.firstOrNull { it.syncId == spaceId }
+        val fallback = if (settled) listOfNotNull(snapshot.defaultProfile) + snapshot.profiles else emptyList()
+        return (listOfNotNull(requested) + fallback).firstNotNullOfOrNull { profile ->
+            snapshot.devicesThatReceiveTabs(profile.syncId).firstOrNull { it.id == deviceId }?.let { it to profile.syncId }
+        }
+    }
 
     fun next(isEnabled: Boolean, updated: Boolean, deviceKnown: Boolean, connectedOnDisk: Boolean): Next = when {
         isEnabled && deviceKnown -> Next.Send
@@ -90,12 +100,15 @@ object ShareSends {
         val app = context.applicationContext ?: context
         val sync = runCatching { PhoneSync.controller(app, demo = false) }.getOrNull() ?: return false
         val connected = PhoneSync.connectedOnDisk(app)
-        val target = withTimeoutOrNull(WAIT_MILLIS) {
+        val destination = withTimeoutOrNull(WAIT_MILLIS) {
             while (true) {
                 val state = sync.state.value
-                val device = sync.snapshot.value.devices.firstOrNull { it.id == item.deviceId }
-                when (ShareWait.next(state.isEnabled, state.phase == SyncPhase.Updated, device != null, connected)) {
-                    ShareWait.Next.Send -> return@withTimeoutOrNull device
+                val snapshot = sync.snapshot.value
+                val settled = state.phase == SyncPhase.Updated && !state.isSyncing && state.pendingDownloads == 0
+                val requested = item.spaceId ?: state.selectedProfileId ?: snapshot.defaultProfile?.syncId
+                val route = ShareWait.destination(snapshot, item.deviceId, requested, settled)
+                when (ShareWait.next(state.isEnabled, settled, route != null, connected)) {
+                    ShareWait.Next.Send -> return@withTimeoutOrNull route
                     ShareWait.Next.GiveUp -> return@withTimeoutOrNull null
                     ShareWait.Next.Wait -> delay(POLL_MILLIS)
                 }
@@ -103,7 +116,7 @@ object ShareSends {
             @Suppress("UNREACHABLE_CODE")
             null
         } ?: return false
-        val space = item.spaceId?.takeIf { id -> sync.snapshot.value.profiles.any { it.syncId == id } }
+        val (target, space) = destination
         val sent = runCatching { sync.send(item.url, item.title, target, profileSyncId = space, key = item.key) }.getOrDefault(false)
         if (sent) {
             remove(app, item.key)

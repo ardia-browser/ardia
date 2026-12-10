@@ -28,7 +28,6 @@ public final class PhoneSyncHost {
   private(set) var service: SyncService
   private(set) var isDemo = false
   private var launched = false
-  var shareTelemetryPrivate = false
   private var replacing: Task<Void, Never>?
   private var generation = 0
   private var announced = Set<String>()

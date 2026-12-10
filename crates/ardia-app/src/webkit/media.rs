@@ -2222,6 +2222,69 @@ process.stdout.write(JSON.stringify([
         );
     }
 
+    const VOLUME_HARNESS: &str = r#"
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
+const source = readFileSync(process.argv[1], "utf8");
+class MediaElement { addEventListener() {} }
+const timers = [], listeners = {}, posted = [];
+const video = Object.assign(new MediaElement(), { tagName: "VIDEO", isConnected: true, paused: false, ended: false, muted: false, volume: 0.8, currentTime: 30, duration: 120, playbackRate: 1, videoWidth: 640 });
+const document = { readyState: "complete", addEventListener: (name, run) => (listeners[name] ??= []).push(run), removeEventListener() {}, querySelectorAll: (s) => (s === "video" || s === "video, audio" ? [video] : []), body: null, documentElement: {} };
+const window = { document, addEventListener() {}, location: { protocol: "https:", hostname: "example.test", origin: "https://example.test" }, navigator: { mediaSession: { playbackState: "playing", metadata: { title: "Clip", artist: "", album: "", artwork: [] } } }, performance: { now: () => 0 }, setTimeout: (fn) => timers.push(fn), requestAnimationFrame() {}, EventTarget: class { addEventListener() {} }, HTMLMediaElement: MediaElement, HTMLVideoElement: MediaElement, webkit: { messageHandlers: { ardia: { postMessage: (m) => posted.push(m) } } } };
+window.window = window.parent = window.top = window;
+runInNewContext(source, window);
+const emit = (type) => { for (const run of listeners[type] || []) run({ type, target: video, isTrusted: true }); while (timers.length) timers.shift()(); };
+const last = () => posted.filter((m) => m.kind === "nowPlaying" && m.data).at(-1).data.volume;
+const out = [];
+emit("playing");
+out.push(last());
+video.volume = 0.3;
+emit("volumechange");
+out.push(last());
+video.muted = true;
+emit("volumechange");
+out.push(last());
+video.muted = false;
+window.__ardia.mute(true);
+out.push(video.muted, last());
+window.__ardia.media("volume", 0.6);
+out.push(video.volume, video.muted);
+window.__ardia.mute(false);
+out.push(video.muted);
+video.muted = true;
+window.__ardia.media("volume", 0.4);
+out.push(video.volume, video.muted);
+for (const hostile of [-0.5, 1.5, NaN, Infinity, "0.9", null]) window.__ardia.media("volume", hostile);
+out.push(video.volume);
+process.stdout.write(JSON.stringify(out));
+"#;
+
+    #[test]
+    fn the_world_script_reports_and_sets_the_playing_volume_without_undoing_the_tab_mute() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let script = dir.path().join("world.js");
+        std::fs::write(&script, crate::webkit::services::WORLD_SCRIPT).expect("script");
+        let output = std::process::Command::new("node")
+            .args(["--input-type=module", "-e", VOLUME_HARNESS])
+            .arg(&script)
+            .output()
+            .expect("node runs the world script");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let out: Value = serde_json::from_slice(&output.stdout).expect("json");
+        assert_eq!(
+            out,
+            json!([0.8, 0.3, 0, true, 0.3, 0.6, true, false, 0.4, false, 0.4])
+        );
+        assert_eq!(
+            media_script("volume", 0.6),
+            "window.__ardia && window.__ardia.media(\"volume\", 0.6)"
+        );
+    }
+
     #[test]
     fn hostile_pip_ended_and_unloaded_messages_do_not_mutate_state() {
         let (app, tab) = live_pip_tab("hostile-pip-tab");

@@ -421,6 +421,41 @@ mod mac {
         );
     }
 
+    fn film_a_new_tab_opening_above_the_new_tab_row() {
+        for appearance in ["dark", "light"] {
+            let mut tabs: Vec<TabId> = Vec::new();
+            let mut shot = Shot::open(|host, window| tabs = titled_tabs(host, window, 6));
+            shot.act(Action::UpdateSettings {
+                patch: SettingsPatch::new()
+                    .set("newTabPosition", "bottom")
+                    .set("appearance", appearance),
+                from_sync: false,
+            });
+            shot.act(Action::ActivateTab {
+                tab: tabs[5].clone(),
+            });
+            let window = shot.window.clone();
+            roll(
+                &mut shot,
+                Film {
+                    name: if appearance == "dark" {
+                        "new-tab-end-dark"
+                    } else {
+                        "new-tab-end-light"
+                    },
+                    lead: None,
+                    act: Action::NewTab {
+                        window,
+                        tab: NewTab::default(),
+                    },
+                    frames: 12,
+                    width: 220,
+                    height: 400,
+                },
+            );
+        }
+    }
+
     fn film_a_group_folding_right_after_a_new_tab() {
         let mut tabs: Vec<TabId> = Vec::new();
         let mut shot = Shot::open(|host, window| tabs = titled_tabs(host, window, 6));
@@ -1941,6 +1976,65 @@ mod mac {
         }
     }
 
+    fn shoot_the_sidebar_media_card() {
+        for dark in [false, true] {
+            for muted in [false, true] {
+                let mode = if dark { "dark" } else { "light" };
+                let state = if muted { "muted" } else { "playing" };
+                let mut shot = Shot::open(|host, window| {
+                    host.dispatch(Action::UpdateSettings {
+                        patch: SettingsPatch::new().set("appearance", mode),
+                        from_sync: false,
+                    });
+                    let first = host
+                        .store()
+                        .snapshot()
+                        .active_tab(window.as_str())
+                        .map(|t| t.id.clone())
+                        .expect("the first tab");
+                    let tab = host
+                        .store()
+                        .dispatch(Action::NewTab {
+                            window: window.clone(),
+                            tab: NewTab {
+                                url: Some("https://music.example/album".into()),
+                                ..NewTab::default()
+                            },
+                        })
+                        .expect("a new tab")
+                        .tab
+                        .expect("its id");
+                    let report =
+                        ardia_ui::media::session::NowPlaying::sanitized(&serde_json::json!({
+                            "title": "Northern Lights",
+                            "artist": "The Quiet Hours",
+                            "playbackState": "playing",
+                            "position": 72.0,
+                            "duration": 241.0,
+                            "playbackRate": 1.0,
+                            "timestamp": ardia_ui::media::mini_player::now_ms(),
+                            "actions": ["play", "pause", "nexttrack", "previoustrack"],
+                            "controllable": true,
+                            "volume": 0.6,
+                        }));
+                    host.set_now_playing(&tab, report, ardia_ui::media::mini_player::now_ms());
+                    if muted {
+                        host.dispatch(Action::SetMuted { tab, muted: true });
+                    }
+                    host.dispatch(Action::ActivateTab { tab: first });
+                });
+                shot.settle();
+                let card = bounds_of(&mut shot, "sidebar-player");
+                shot.pointer(card.center());
+                save_around(
+                    &mut shot,
+                    &format!("sidebar-media-card-{mode}-{state}"),
+                    &["sidebar-player-group"],
+                );
+            }
+        }
+    }
+
     struct HiddenFieldLook;
 
     impl HiddenFieldLook {
@@ -2231,6 +2325,7 @@ mod mac {
                 "new-tab-insert",
                 film_a_new_tab_opening_next_to_the_current_one,
             ),
+            ("new-tab-end", film_a_new_tab_opening_above_the_new_tab_row),
             (
                 "fold-after-new-tab",
                 film_a_group_folding_right_after_a_new_tab,
@@ -2279,6 +2374,7 @@ mod mac {
                 "arc-scrolled-hidden-field",
                 shoot_a_scrolled_arc_sidebar_with_its_field_hidden,
             ),
+            ("sidebar-media-card", shoot_the_sidebar_media_card),
         ];
         if let Ok(only) = std::env::var("ARDIA_SHOT_ONLY") {
             for &(name, film) in films {

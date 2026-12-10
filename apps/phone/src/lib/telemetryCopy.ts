@@ -132,6 +132,11 @@ export const PHONE_WHATS_SENT: { title: string; items: SentItem[] }[] = [
         fields: ["sync_drive_connected", "sync_drive_access_lost", "sync_drive_oversized_records"],
       },
       {
+        text: "In the same daily counts on Android: how often an accessibility action invoked a touch-and-hold menu on a gesture control. A count only, never which control, its label or the page, and never while browsing privately",
+        fields: ["accessibility_longpress_actions"],
+        os: "android",
+      },
+      {
         text: "With the same daily counts: whether pages in Ardia are set up to use passkeys on this phone, which on Android means its Android System WebView lets Ardia hand a page’s passkey request on. It doesn’t say whether your password manager accepts it. Yes or no only, never which site or which passkey",
         fields: ["passkey_entitled"],
       },
@@ -250,6 +255,10 @@ export const PHONE_WHATS_SENT: { title: string; items: SentItem[] }[] = [
         fields: ["page_swipes_overlapped"],
       },
       {
+        text: "In the same daily counts, on Android: how often a sideways drag on a page was left to the system because it started in a system back gesture strip, never while browsing privately. Counts only, never which page, where you touched or which direction you swiped",
+        fields: ["page_swipes_system_back_yielded"],
+      },
+      {
         text: "In the same daily counts, on Android: how often a system screenshot’s Capture more scrolled a page for a longer picture, and whether that ended with every part drawn, was cut short, or couldn’t draw the page, never while browsing privately. Counts only, never which page or what it showed",
         fields: ["scroll_capture_started", "scroll_capture_ended_complete", "scroll_capture_ended_cancelled", "scroll_capture_failed"],
       },
@@ -282,6 +291,10 @@ export const PHONE_WHATS_SENT: { title: string; items: SentItem[] }[] = [
         text: "In the same daily counts, on Android: how often a web video went into Picture in Picture, how often it floated by itself as you left Ardia or Android didn’t float it, and how often expanding its window brought you back to its tab. Counts only, never which video or page, and never while browsing privately",
         fields: ["web_videos_floated", "auto_pip_started", "auto_pip_refused", "pip_returned_to_tab"],
         os: "android",
+      },
+      {
+        text: "In the same daily counts: how often full-screen video gestures became available, how many brightness, volume, seek or double-tap skip gestures you completed, and how often you used Ardia’s full-screen video controls. Counts only, never which video or page, playback positions, brightness or volume levels, and never while browsing privately",
+        fields: ["video_assistant_opened", "video_assistant_gestures", "video_assistant_controls"],
       },
       {
         text: "In the same daily counts: how often the mini player appeared for a tab playing off screen (once each time something starts playing), and how often you tapped it to go back to the tab, closed it or used its buttons. Counts only, never which video, song or page, and never while browsing privately",

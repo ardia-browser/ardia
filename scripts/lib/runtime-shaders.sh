@@ -19,7 +19,7 @@ runtime_shaders_needed() {
 }
 
 runtime_shader_features() {
-  cargo metadata --locked --no-deps --format-version 1 | python3 -I -c '
+  "${CARGO:-cargo}" metadata --locked --no-deps --format-version 1 | python3 -I -c '
 import json, sys
 packages = {package["name"]: package for package in json.load(sys.stdin)["packages"]}
 selected = list(packages) if sys.argv[1:] == ["--workspace"] else sys.argv[1:]

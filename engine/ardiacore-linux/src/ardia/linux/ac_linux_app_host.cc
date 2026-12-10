@@ -30,6 +30,7 @@
 #include "ardia/linux/ac_linux_hosted_frame_view.h"
 #include "ardia/linux/ac_linux_launch_config.h"
 #include "ardia/linux/ac_linux_launch_urls.h"
+#include "ardia/linux/ac_linux_main_world_evaluation.h"
 #include "ardia/linux/ac_linux_page_holes.h"
 #include "ardia/linux/ac_linux_page_shortcuts.h"
 #include "ardia/linux/ac_linux_tab_sleep.h"
@@ -2956,20 +2957,19 @@ class LinuxAppHost : public BrowserCollectionObserver,
       reply.SendDict(std::move(result));
       return;
     }
-    frame->ExecuteJavaScriptInIsolatedWorld(
-        base::UTF8ToUTF16(code),
+    EvaluateInMainWorld(
+        contents, code,
         base::BindOnce(
-            [](bool use_v2, AppReply done, base::Value value) {
+            [](bool use_v2, AppReply done, std::optional<std::string> json) {
               base::DictValue out;
-              if (value.is_none()) {
-                out.Set(use_v2 ? "json" : "result", base::Value());
+              if (json) {
+                out.Set(use_v2 ? "json" : "result", std::move(*json));
               } else {
-                out.Set(use_v2 ? "json" : "result", SerializeJson(value));
+                out.Set(use_v2 ? "json" : "result", base::Value());
               }
               done.SendDict(std::move(out));
             },
-            v2_shape, std::move(reply)),
-        1);
+            v2_shape, std::move(reply)));
   }
 
   void DispatchTabOp(const base::DictValue& args, AppReply reply) {

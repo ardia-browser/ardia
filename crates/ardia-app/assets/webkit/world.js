@@ -101,6 +101,16 @@
     return typeof named === "string" && isBlank(named) ? null : m.poster;
   };
   const rankedArt = (artwork) => Array.from(artwork).filter(Boolean).sort((a, b) => largestSide(b.sizes) - largestSide(a.sizes)).map((a) => a.src);
+  const volumeOf = (m) => {
+    if (m.muted && !mutedByUs.has(m)) return 0;
+    const level = m.volume;
+    return typeof level === "number" && isFinite(level) && level >= 0 && level <= 1 ? ((level * 100 + 0.5) | 0) / 100 : null;
+  };
+  const setVolume = (m, level) => {
+    if (!m || typeof level !== "number" || !isFinite(level) || level < 0 || level > 1) return;
+    m.volume = level;
+    if (level > 0 && m.muted && !mutedByUs.has(m)) m.muted = false;
+  };
   let queued = false;
   const report = () => {
     queued = false;
@@ -131,6 +141,7 @@
         actions: pageActions,
         controllable: fromSession !== "none" || !(m.duration > 0 && m.duration <= 5),
         loop: !pagePosition && m.loop,
+        volume: volumeOf(m),
       });
     }
     const videos = list.filter((el) => el.tagName === "VIDEO");
@@ -1484,7 +1495,7 @@
       } else if (action === "seekTo" && !call("seekto", { seekTime: seconds }) && m) {
         m.currentTime = Math.max(0, seconds);
         movePagePosition(m, isPlaying ? "playing" : "paused", seconds);
-      }
+      } else if (action === "volume") setVolume(m, seconds);
       schedule();
       return !!m || pageActions.length > 0;
     },

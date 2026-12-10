@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import net from "node:net";
 import { tmpdir } from "node:os";
@@ -9,6 +9,11 @@ import test from "node:test";
 import vm from "node:vm";
 
 import {
+  APPROVALS_NAME,
+  controlApprovalKey,
+  inspectExecutable,
+  seedControlApproval,
+  waitForSocket,
   CHECKS,
   KNOWN_GAPS,
   NOT_SET_UP,
@@ -243,7 +248,7 @@ test("a known gap that names its symptom excuses only that symptom", () => {
   assert.equal(judgeBlockerSettings({ ...READY_BLOCKER, ready: false, error: "unavailable" }).symptom, "blocker-unavailable");
   assert.equal(judgeBlockerSettings({ ...READY_BLOCKER, enabled: false }).symptom, "blocker-off");
   assert.deepEqual(gapOf("#7450"), { issue: "#7450", symptom: null });
-  assert.deepEqual(gapOf(KNOWN_GAPS.linux["adblock.settings"]), { issue: "#7376", symptom: "blocker-unavailable" });
+  assert.deepEqual(gapOf(KNOWN_GAPS.linux["adblock.settings"]), { issue: "#7842", symptom: "blocker-unavailable" });
 });
 
 test("markdown lists every check and says what is enforced", () => {
@@ -940,4 +945,55 @@ test("runFeatureChecks reports a status it never got as a failure, not a pass", 
     await ardia.close();
     rmSync(out, { recursive: true, force: true });
   }
+});
+
+test("controlApprovalKey names a program the way the Mac control socket keys its approvals", () => {
+  const peer = { identifier: "node", team: "HX7739G8FX", cdhash: "8A6A5F", path: "/opt/node/bin/node", teamAnchored: true, appleAnchored: false };
+  assert.equal(controlApprovalKey(peer), "team:HX7739G8FX:node");
+  assert.equal(controlApprovalKey({ ...peer, team: null, teamAnchored: false, appleAnchored: true }), "apple:node");
+  assert.equal(controlApprovalKey({ ...peer, teamAnchored: false }), "code:8a6a5f:/opt/node/bin/node");
+  assert.equal(controlApprovalKey({ ...peer, team: null, teamAnchored: false, cdhash: null }), null);
+});
+
+test("inspectExecutable reads codesign's identity and checks the anchors the app checks", () => {
+  const calls = [];
+  const run = (command, args) => {
+    calls.push(args.join(" "));
+    if (args[0] === "-dvvv") return { status: 0, stdout: "", stderr: "Executable=/x/node\nIdentifier=node-1a2b\nCDHash=ABCDEF\nTeamIdentifier=not set\n" };
+    return { status: 1 };
+  };
+  const peer = inspectExecutable("/x/node", run);
+  assert.deepEqual(peer, { identifier: "node-1a2b", team: null, cdhash: "ABCDEF", path: "/x/node", teamAnchored: false, appleAnchored: false });
+  assert.equal(controlApprovalKey(peer), "code:abcdef:/x/node");
+  assert.deepEqual(calls, ["-dvvv /x/node", "--verify -R=anchor apple /x/node"]);
+});
+
+test("seedControlApproval writes a private approvals file the app accepts", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ac-approve-"));
+  try {
+    const inspect = () => ({ identifier: "node", team: "TEAM1", cdhash: null, path: "/x/node", teamAnchored: true, appleAnchored: false });
+    const approval = seedControlApproval(dir, { executable: "/x/node", inspect, now: () => 1_700_000_000_000 });
+    const file = join(dir, APPROVALS_NAME);
+    assert.equal(statSync(file).mode & 0o777, 0o600);
+    assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), [approval]);
+    assert.deepEqual(approval, { key: "team:TEAM1:node", name: "node", signedBy: "TEAM1", path: "/x/node", added: 1_700_000_000 });
+    assert.throws(() => seedControlApproval(dir, { executable: "/x/node", inspect: () => ({ path: "/x/node" }) }), /can't name/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("--approve-self is refused unless attached on macOS", () => {
+  assert.throws(() => parseArgs(["--out", "/tmp/o", "--app", "/x/Ardia.app", "--platform", "macos", "--approve-self"]), /--approve-self needs/);
+  assert.throws(() => parseArgs(["--out", "/tmp/o", "--attach-socket", "/tmp/s", "--cdp-port", "9222", "--platform", "linux", "--approve-self"]), /--approve-self needs/);
+  assert.equal(parseArgs(["--out", "/tmp/o", "--attach-socket", "/tmp/s", "--cdp-port", "9222", "--platform", "macos", "--approve-self"]).approveSelf, true);
+});
+
+test("waitForSocket waits for a socket that appears late and gives up on one that never does", async () => {
+  let clock = 0;
+  const now = () => clock;
+  const wait = async (ms) => { clock += ms; };
+  await waitForSocket("/s", { timeoutMs: 5000, exists: () => clock >= 3000, wait, now });
+  clock = 0;
+  await assert.rejects(waitForSocket("/s", { timeoutMs: 1000, exists: () => false, wait, now }), /no control socket at \/s within 1 s/);
 });

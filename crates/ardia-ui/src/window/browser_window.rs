@@ -5684,7 +5684,17 @@ impl BrowserWindowView {
             let background = gpui::white();
             self.popup_natives
                 .attach(&slot, false, handle, background, window, cx)
-                .map(|view| div().size_full().child(view).into_any_element())
+                .map(|view| {
+                    view.set_round_visible_clip(true);
+                    self.popup_natives.round(
+                        &slot,
+                        false,
+                        crate::popovers::extensions::popup_corners(),
+                        window,
+                        cx,
+                    );
+                    div().size_full().child(view).into_any_element()
+                })
         };
         let side_panel_body = {
             let slot = TabId::new("extension-side-panel");
@@ -5694,7 +5704,17 @@ impl BrowserWindowView {
                 .and_then(|panel| panel.view);
             self.popup_natives
                 .attach(&slot, false, handle, gpui::white(), window, cx)
-                .map(|view| div().size_full().child(view).into_any_element())
+                .map(|view| {
+                    view.set_round_visible_clip(true);
+                    self.popup_natives.round(
+                        &slot,
+                        false,
+                        crate::popovers::side_panel::body_corners(layout.frame.radius),
+                        window,
+                        cx,
+                    );
+                    div().size_full().child(view).into_any_element()
+                })
         };
         let active = state.active_tab(self.window_id.as_str()).cloned();
         let host = Arc::clone(&self.host);

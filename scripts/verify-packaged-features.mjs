@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import net from "node:net";
 import { homedir, tmpdir } from "node:os";
@@ -48,6 +48,8 @@ Options:
                          Windows a free control pipe slot from DIR/ardia.pipes)
   --attach-socket PATH   attach to a running instance's control socket (macOS and Linux)
   --cdp-port N           the running instance's remote debugging port (with --attach-*)
+  --approve-self         macOS, attached to a scratch instance: record the approval a person would give this node
+                         program in the instance's data folder, so a build signed for distribution lets the check in
   --expect-updates E     auto (default), configured or off: whether this build should carry update config.
                          auto expects it on macOS and Linux, and on Windows only for an installed copy
                          (unins000.exe beside Ardia.exe)
@@ -72,7 +74,7 @@ export const KNOWN_GAPS = {
   macos: {},
   windows: {},
   linux: {
-    "adblock.settings": { issue: "#7376", symptom: "blocker-unavailable" },
+    "adblock.settings": { issue: "#7842", symptom: "blocker-unavailable" },
   },
 };
 
@@ -102,6 +104,7 @@ export function parseArgs(argv) {
     attachData: null,
     attachSocket: null,
     cdpPort: null,
+    approveSelf: false,
     expectUpdates: "auto",
     expectedVersion: "",
     only: null,
@@ -125,6 +128,7 @@ export function parseArgs(argv) {
     else if (flag === "--attach-data") options.attachData = resolve(value());
     else if (flag === "--attach-socket") options.attachSocket = resolve(value());
     else if (flag === "--cdp-port") options.cdpPort = port(value());
+    else if (flag === "--approve-self") options.approveSelf = true;
     else if (flag === "--expect-updates") options.expectUpdates = value();
     else if (flag === "--expected-version") options.expectedVersion = value();
     else if (flag === "--only") options.only = value().split(",").map((id) => id.trim()).filter(Boolean);
@@ -146,6 +150,7 @@ export function parseArgs(argv) {
   const attached = Boolean(options.attachData || options.attachSocket);
   if (attached && !options.cdpPort) throw new Error("--cdp-port is required with --attach-data or --attach-socket");
   if (!attached && !options.app) throw new Error("--app is required unless attaching");
+  if (options.approveSelf && (!attached || options.platform !== "macos")) throw new Error("--approve-self needs --attach-data or --attach-socket on macOS");
   const ids = CHECKS.map((check) => check.id);
   for (const id of [...(options.only ?? []), ...options.known]) {
     if (!ids.includes(id)) throw new Error(`no check ${id} (${ids.join(", ")})`);
@@ -721,6 +726,47 @@ export async function runFeatureChecks({ control, cdpPort, platform, out, app = 
   return report;
 }
 
+export const APPROVALS_NAME = "ArdiaControlApprovals.json";
+
+export function controlApprovalKey({ identifier, team, cdhash, path, teamAnchored, appleAnchored }) {
+  if (team && teamAnchored) return identifier ? `team:${team}:${identifier}` : null;
+  if (appleAnchored) return identifier ? `apple:${identifier}` : null;
+  return cdhash && path ? `code:${cdhash.toLowerCase()}:${path}` : null;
+}
+
+export function inspectExecutable(path, run = spawnSync) {
+  const details = run("codesign", ["-dvvv", path], { encoding: "utf8" });
+  const text = `${details.stdout ?? ""}${details.stderr ?? ""}`;
+  const field = (name) => text.match(new RegExp(`^${name}=(.+)$`, "m"))?.[1].trim() ?? null;
+  const teamField = field("TeamIdentifier");
+  const team = teamField && teamField !== "not set" ? teamField : null;
+  const satisfies = (requirement) => run("codesign", ["--verify", `-R=${requirement}`, path], { encoding: "utf8" }).status === 0;
+  return {
+    identifier: field("Identifier"),
+    team,
+    cdhash: field("CDHash"),
+    path,
+    teamAnchored: Boolean(team) && satisfies(`anchor apple generic and certificate leaf[subject.OU] = "${team}"`),
+    appleAnchored: satisfies("anchor apple"),
+  };
+}
+
+export function seedControlApproval(dataDir, { executable = realpathSync(process.execPath), inspect = inspectExecutable, now = Date.now } = {}) {
+  const peer = inspect(executable);
+  const key = controlApprovalKey(peer);
+  if (!key) throw new Error(`can't name ${executable} the way Ardia's control socket does, so it can't be approved`);
+  const approval = { key, name: basename(executable), signedBy: peer.team ?? (peer.appleAnchored ? "Apple" : "not signed by a developer"), path: executable, added: now() / 1000 };
+  const file = join(dataDir, APPROVALS_NAME);
+  writeFileSync(file, `${JSON.stringify([approval])}\n`, { mode: 0o600 });
+  chmodSync(file, 0o600);
+  return approval;
+}
+
+export async function waitForSocket(path, { timeoutMs = 90_000, exists = existsSync, wait = sleep, now = Date.now } = {}) {
+  const found = await pollUntil(() => exists(path), { timeoutMs, wait, now });
+  if (!found.settled) throw new Error(`no control socket at ${path} within ${timeoutMs / 1000} s`);
+}
+
 export function seedSession(dataDir) {
   const session = {
     version: 2,
@@ -937,6 +983,8 @@ export async function main(argv = process.argv.slice(2)) {
     let cdpPort = options.cdpPort;
     if (attached) {
       endpoints = controlEndpoints(options);
+      if (options.approveSelf) seedControlApproval(options.attachData ?? dirname(options.attachSocket));
+      if (options.attachSocket) await waitForSocket(options.attachSocket);
     } else {
       cdpPort = await freePort();
       scratch = { dataDir: mkdtempSync(join(tmpdir(), "ardia-features-")), marker: randomUUID(), cdpPort };

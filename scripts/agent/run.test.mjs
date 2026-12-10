@@ -395,6 +395,39 @@ test("--artifact under target/ comes back from the slot's CARGO_TARGET_DIR on an
   rmSync(join(repo, "target"), { recursive: true, force: true });
 });
 
+test("--artifact under target/ comes back even when the command writes it in the same clock tick as the run's start", { skip: !canLock && "needs lockf or flock" }, () => {
+  const home = remoteMac("mini9");
+  const fakes = mkdtempSync(join(scratch, "remote-clock-"));
+  const ticks = join(fakes, "ticks");
+  mkdirSync(ticks);
+  const realFind = execFileSync("bash", ["-c", "command -v find"], { encoding: "utf8" }).trim();
+  writeFileSync(
+    join(fakes, "find"),
+    `#!/bin/bash
+[ $# = 3 ] && [ "$2" = -newer ] || exec "${realFind}" "$@"
+tick() {
+  local count=0 boundary
+  for boundary in "${ticks}"/*; do
+    [ -e "$boundary" ] && [ -n "$("${realFind}" "$1" -prune -newer "$boundary" 2>/dev/null)" ] && count=$((count + 1))
+  done
+  echo "$count"
+}
+ref=$(tick "$3")
+"${realFind}" "$1" -print 2>/dev/null | while IFS= read -r path; do [ "$(tick "$path")" -gt "$ref" ] && printf '%s\\n' "$path"; done
+mktemp "${ticks}/tick.XXXXXX" >/dev/null
+exit 0
+`,
+  );
+  chmodSync(join(fakes, "find"), 0o755);
+  rmSync(join(repo, "target", "app"), { recursive: true, force: true });
+  const result = spawnSync(runScript, ["--host", "mini9", "--artifact", "target/app", "--", "bash", "-c", 'mkdir -p "$CARGO_TARGET_DIR/app"; echo same-tick > "$CARGO_TARGET_DIR/app/bin"'], { cwd: repo, env: env({ FAKE_REMOTE_PATH: fakes }), encoding: "utf8", timeout: 60_000 });
+  assert.equal(result.status, 0, result.stderr);
+  assert.doesNotMatch(result.stderr, /made no target\/app/);
+  assert.equal(readFileSync(join(repo, "target", "app", "bin"), "utf8"), "same-tick\n");
+  assert.deepEqual(remoteLeftovers(home), { worktrees: 1, refs: "", runs: "" });
+  rmSync(join(repo, "target"), { recursive: true, force: true });
+});
+
 test("--host refuses an option-like host, a non-Mac runner, and --local or --ci beside it", () => {
   for (const args of [["--host", ""], ["--host", "-oProxyCommand=touch /tmp/x"], ["--host", "mini9", "--runner", "ubuntu"], ["--host", "mini9", "--ci"], ["--local", "--host", "mini9"]]) {
     const result = spawnSync(runScript, [...args, "--", "true"], { cwd: repo, env: env(), encoding: "utf8", timeout: 30_000 });

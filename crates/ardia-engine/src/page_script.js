@@ -321,6 +321,11 @@
     const art = artworkOf(metadata);
     return isFetchable(art) ? art : posterOf(m) || art;
   };
+  const volumeOf = (m) => {
+    if (!m || m.muted) return m ? 0 : null;
+    const level = m.volume;
+    return typeof level === "number" && isFinite(level) && level >= 0 && level <= 1 ? ((level * 100 + 0.5) | 0) / 100 : null;
+  };
   const NOW_PLAYING_DRIFT_S = 1;
   let lastNowPlaying = null;
   let reportedMedia = null;
@@ -348,6 +353,7 @@
         actions: [...actions.keys()],
         controllable: !!el && heard.has(el) && (sessionState !== "none" || !oneShot(el)),
         loop: !positionState && !!el && el.loop,
+        volume: volumeOf(el),
       };
       if (!state.title && !el) state = null;
     }
@@ -478,7 +484,7 @@
       if (joinedAt != null) restartTimelineClock(joinedAt);
     }
     noteHeard(m);
-    if (e.type !== "volumechange") reportNowPlaying();
+    reportNowPlaying();
   };
   const watched = new WeakSet();
   const watchRemoval = (m) => {
@@ -661,6 +667,12 @@
         break;
       case "enterpictureinpicture":
         call("enterpictureinpicture");
+        break;
+      case "volume":
+        if (el && typeof seconds === "number" && isFinite(seconds) && seconds >= 0 && seconds <= 1) {
+          el.volume = seconds;
+          if (seconds > 0 && el.muted) el.muted = false;
+        }
         break;
     }
     refreshNowPlaying();

@@ -1133,6 +1133,46 @@ test("a video poster still stands in as artwork when the page overrides RegExp.p
   }
 });
 
+test("the playing element's volume rides along with now playing, and a page's own volume change is reported", () => {
+  const env = loadPageScript({ overrides: { MediaStream: class MediaStream {} } });
+  const video = playingVideo(env);
+  assert.equal(nowPlayingReports(env).at(-1).volume, 1);
+  video.volume = 0.3;
+  env.dispatchAlong([env.sandbox, env.document, video], mediaEvent("volumechange", video));
+  env.flushTimers();
+  assert.equal(nowPlayingReports(env).at(-1).volume, 0.3, "an in-page volume change reaches the sidebar");
+  video.muted = true;
+  env.dispatchAlong([env.sandbox, env.document, video], mediaEvent("volumechange", video));
+  env.flushTimers();
+  assert.equal(nowPlayingReports(env).at(-1).volume, 0, "a page-muted element reports silence");
+  for (const hostile of [NaN, 7, -1, "0.5"]) {
+    video.muted = false;
+    video.volume = hostile;
+    env.dispatchAlong([env.sandbox, env.document, video], mediaEvent("volumechange", video));
+    env.flushTimers();
+    assert.equal(nowPlayingReports(env).at(-1).volume, null, String(hostile));
+  }
+});
+
+test("the sidebar's volume command sets the playing element's volume and unmutes it, and refuses anything outside 0 to 1", () => {
+  const env = loadPageScript({ overrides: { MediaStream: class MediaStream {} } });
+  const video = playingVideo(env);
+  video.muted = true;
+  env.receive("media", JSON.stringify({ action: "volume", seconds: 0.25 }));
+  env.flushTimers();
+  assert.equal(video.volume, 0.25);
+  assert.equal(video.muted, false, "a level above 0 unmutes the element");
+  assert.equal(nowPlayingReports(env).at(-1).volume, 0.25, "the page reports back at once");
+  for (const hostile of [-0.5, 1.5, null, "0.9", 1e309]) {
+    env.receive("media", JSON.stringify({ action: "volume", seconds: hostile }));
+    assert.equal(video.volume, 0.25, String(hostile));
+  }
+  video.muted = true;
+  env.receive("media", JSON.stringify({ action: "volume", seconds: 0 }));
+  assert.equal(video.volume, 0);
+  assert.equal(video.muted, true, "0 never unmutes");
+});
+
 const TOP_FRAME_ONLY_MESSAGES = ["theme", "scroll", "selection", "pinch"];
 
 test("a subframe runs none of the top frame's theme, scroll, selection or pinch work", () => {

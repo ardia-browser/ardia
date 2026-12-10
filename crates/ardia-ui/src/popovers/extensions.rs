@@ -4,8 +4,8 @@ use std::collections::HashMap;
 use ardia_state::WindowId;
 use ardia_theme::layout::panel;
 use gpui::{
-    AnyElement, Bounds, Hsla, IntoElement, ParentElement, Pixels, Styled, canvas, div, prelude::*,
-    rgba,
+    AnyElement, Bounds, Corners, Hsla, IntoElement, ParentElement, Pixels, Styled, canvas, div,
+    prelude::*, rgba,
 };
 
 use crate::host_data::ExtensionPopupView;
@@ -87,6 +87,10 @@ pub fn popup_size(popup: &ExtensionPopupView) -> (f32, f32) {
         clamp(width, POPUP_MIN.0, POPUP_MAX.0) + 1.0,
         clamp(height, POPUP_MIN.1, POPUP_MAX.1) + 1.0,
     )
+}
+
+pub fn popup_corners() -> Corners<Pixels> {
+    Corners::all(px(panel::RADIUS))
 }
 
 pub fn popup_origin(anchor: (f32, f32, f32, f32), width: f32, window_width: f32) -> (f32, f32) {

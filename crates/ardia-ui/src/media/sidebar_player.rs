@@ -20,6 +20,7 @@ use crate::media::mini_player::{
     tabular_label, ticker, time_bar, toggle_mute,
 };
 use crate::media::session::{MediaAction, Session, format_time, transport_icons};
+use crate::media::volume::{VOLUME_ROW, VolumeSlider, volume_dragging};
 use crate::msg::Msg;
 use crate::primitives::a11y::Accessible;
 use crate::primitives::controls::{focus_ring, keyboard_focus, keyboard_only, tooltip};
@@ -45,7 +46,8 @@ const CONTROLS_ROW: f32 = 32.0;
 const CONTROLS_GAP: f32 = space::S;
 const CONTROLS_LIFT: f32 = space::S;
 const EXPANDED_BOTTOM: f32 = space::XS;
-pub const EXPANDED_HEIGHT: f32 = ROW_HEIGHT + SEEK_ROW + CONTROLS_ROW + EXPANDED_BOTTOM;
+pub const EXPANDED_HEIGHT: f32 =
+    ROW_HEIGHT + SEEK_ROW + CONTROLS_ROW + VOLUME_ROW + EXPANDED_BOTTOM;
 pub const GROWTH: f32 = EXPANDED_HEIGHT - ROW_HEIGHT;
 const HOVER_SLOP: f32 = space::M;
 pub const EXPAND_MS: f32 = 220.0;
@@ -65,6 +67,7 @@ pub const MAX_STACK: usize = 3;
 const STACK_ART: f32 = 22.0;
 const CHIP_DRIFT: f32 = space::M;
 const OPENER_HOLD: usize = u8::BITS as usize - 1;
+const VOLUME_HOLD: usize = OPENER_HOLD - 1;
 pub const SWITCH_MS: f32 = 160.0;
 const SWITCH_FROM: f32 = 0.4;
 
@@ -276,7 +279,7 @@ impl Motion {
     }
 
     pub fn keep_rows(&mut self, rows: usize, opener: bool) {
-        for index in rows..OPENER_HOLD {
+        for index in rows..VOLUME_HOLD {
             self.hold_row(index, false);
         }
         if !opener {
@@ -1296,6 +1299,33 @@ fn controls(
         .into_any_element()
 }
 
+fn volume_slider(
+    c: &Chrome,
+    key: &str,
+    motion_key: &str,
+    tab: &Tab,
+    session: &Session,
+    enabled: bool,
+) -> AnyElement {
+    let tokens = media_tokens(c);
+    let motion_key = motion_key.to_owned();
+    VolumeSlider {
+        host: Arc::clone(c.host),
+        key: key.to_owned(),
+        tab: tab.id.clone(),
+        page_volume: session.now.volume,
+        silenced: muted(c, tab),
+        enabled,
+        tokens,
+        icon: tokens.secondary,
+        ring: c.p.form_accent,
+        hold: Box::new(move |focused| {
+            with_motion(&motion_key, |m| m.hold_row(VOLUME_HOLD, focused))
+        }),
+    }
+    .into_any_element()
+}
+
 fn row(c: &Chrome, key: &str, tab: &Tab, session: &Session, r: Reveal, want: bool) -> AnyElement {
     let tokens = media_tokens(c);
     let title = session_title(tab, session);
@@ -1466,6 +1496,7 @@ pub fn sidebar_player(c: &Chrome, profile: &ProfileId, docked: bool) -> Option<A
     let players = shown_players(c, profile);
     if players.is_empty() {
         end_seek(&format!("{key}:seek"));
+        crate::media::volume::end_drag(&key);
         forget_shown(c, profile, &motion_key);
         return None;
     }
@@ -1518,6 +1549,7 @@ pub fn shared_card(
     let players = shown_players(c, profile);
     if players.is_empty() {
         end_seek(&format!("{key}:seek"));
+        crate::media::volume::end_drag(&key);
         return None;
     }
     let docked = docked_of(profile);
@@ -1576,7 +1608,7 @@ struct Stepped {
 }
 
 fn stepped(key: &str, motion_key: &str, now: Instant) -> Stepped {
-    let seeking = seek_dragging(&format!("{key}:seek"));
+    let seeking = seek_dragging(&format!("{key}:seek")) || volume_dragging(key);
     with_motion(motion_key, |m| {
         let want = m.hovered || seeking || m.row_focused();
         m.step(want, now);
@@ -1833,6 +1865,19 @@ fn card(
                     }),
             )
     });
+    let volume_bottom =
+        height - (ROW_HEIGHT + r.controls_lift + SEEK_ROW + CONTROLS_ROW + VOLUME_ROW);
+    let volume = visible.then(|| {
+        div()
+            .absolute()
+            .left(px(ROW_INSET + 2.0))
+            .right(px(shrink + ROW_INSET + 2.0))
+            .bottom(px(volume_bottom))
+            .h(px(VOLUME_ROW))
+            .flex()
+            .opacity(r.controls * switch)
+            .child(volume_slider(c, key, &motion_key, &tab, &session, settled))
+    });
     let zone_right = if expanded || siblings.slots() == 0 {
         -HOVER_SLOP
     } else {
@@ -1866,6 +1911,7 @@ fn card(
         .children(stack.into_iter().flatten())
         .child(primary)
         .children(chips)
+        .children(volume)
         .into_any_element()
 }
 
@@ -2005,9 +2051,9 @@ mod tests {
     }
 
     #[test]
-    fn the_player_grows_by_the_seek_and_control_rows() {
-        assert_eq!(EXPANDED_HEIGHT, 94.0);
-        assert_eq!(GROWTH, 54.0);
+    fn the_player_grows_by_the_seek_control_and_volume_rows() {
+        assert_eq!(EXPANDED_HEIGHT, 114.0);
+        assert_eq!(GROWTH, 74.0);
         assert_eq!(SIDEBAR_PLAYER_HEIGHT, 48.0);
     }
 
@@ -2141,7 +2187,7 @@ mod tests {
         let rest = reveal(0.0, 0.0);
         assert_eq!(rest.trailing, 1.0);
         assert_eq!(rest.title_drop, 7.0);
-        assert_eq!(rest.controls_lift, -48.0);
+        assert_eq!(rest.controls_lift, -68.0);
         assert_eq!(rest.closing, 0.0);
         let open = reveal(1.0, 0.0);
         assert_eq!(open.trailing, 0.0);

@@ -168,6 +168,9 @@ impl StripHover {
             generation,
         };
         let changed = self.shown.as_ref() != Some(&next);
+        if changed {
+            self.card = None;
+        }
         self.leaving = None;
         self.shown = Some(next);
         changed
@@ -551,7 +554,7 @@ pub fn overlay(c: &Chrome, strip_bottom: f32) -> Option<AnyElement> {
             .id(("strip-hover-card", card.generation as usize))
             .debug_selector(|| "strip-hover-card".into())
             .child(crate::sidebar::hover_card::bounds_probe(move |bounds| {
-                with(&probe_key, |s| s.card = Some(bounds))
+                with(&probe_key, |s| s.card.replace(bounds))
             })),
         c,
         panel_frame,
@@ -605,10 +608,12 @@ mod tests {
         let generation = s.shown.as_ref().unwrap().generation;
         assert!(s.left(&tab("a")).is_some());
         assert_eq!(s.entered(&tab("b"), true), Next::ShowNow);
+        s.card = Some(bounds());
         assert!(s.show(None, false));
         let card = s.shown.clone().unwrap();
         assert_eq!(card.tab, tab("b"));
         assert_eq!(card.generation, generation);
+        assert_eq!(s.card, None);
     }
 
     #[test]

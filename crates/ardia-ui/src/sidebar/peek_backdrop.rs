@@ -232,6 +232,23 @@ mod tests {
     use ardia_theme::{ProfileColor, Theme, ThemeFamily};
     use gpui::Rgba;
 
+    #[test]
+    fn a_hover_card_backdrop_frames_its_measured_bounds_and_falls_back_to_its_origin() {
+        let scale = crate::scale::current();
+        let measured = Bounds::new(
+            gpui::point(gpui::px(40. * scale), gpui::px(90. * scale)),
+            gpui::size(gpui::px(264. * scale), gpui::px(96. * scale)),
+        );
+        assert_eq!(
+            measured_panel(Some(measured), [0., 0.], 100.),
+            Rect::new(40., 90., 264., 96.)
+        );
+        assert_eq!(
+            measured_panel(None, [12., 34.], 264.),
+            Rect::new(12., 34., 264., UNMEASURED_HEIGHT)
+        );
+    }
+
     fn t_at(gradient: &BackdropGradient, point: [f32; 2]) -> f32 {
         let [sx, sy] = gradient.start_point();
         let [ex, ey] = gradient.end_point();

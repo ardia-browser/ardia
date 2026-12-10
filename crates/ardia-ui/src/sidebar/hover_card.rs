@@ -732,14 +732,23 @@ fn card_hover(key: String, generation: u64) -> impl Fn(&bool, &mut Window, &mut 
 
 pub fn card_probe(window_key: &str) -> AnyElement {
     let key = window_key.to_owned();
-    bounds_probe(move |bounds| with_state(&key, |s| s.card = Some(bounds)))
+    bounds_probe(move |bounds| with_state(&key, |s| s.card.replace(bounds)))
 }
 
-pub fn bounds_probe(record: impl Fn(Bounds<Pixels>) + 'static) -> AnyElement {
-    canvas(move |bounds, _, _| record(bounds), |_, _, _, _| {})
-        .absolute()
-        .inset_0()
-        .into_any_element()
+pub fn bounds_probe(
+    record: impl Fn(Bounds<Pixels>) -> Option<Bounds<Pixels>> + 'static,
+) -> AnyElement {
+    canvas(
+        move |bounds, window, _| {
+            if record(bounds) != Some(bounds) {
+                window.request_animation_frame();
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
+    .into_any_element()
 }
 
 pub fn sidebar_surface(

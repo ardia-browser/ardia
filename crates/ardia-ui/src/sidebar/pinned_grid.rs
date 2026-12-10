@@ -96,8 +96,15 @@ pub struct TileInk {
 }
 
 pub fn tile_ink(c: &Chrome) -> TileInk {
-    if row_look::quiet(c) {
-        let tokens = row_look::tokens_of(c);
+    tile_ink_of(c.p, &row_look::tokens_of(c), row_look::quiet(c))
+}
+
+pub fn tile_ink_of(
+    p: &crate::look::Palette,
+    tokens: &row_look::SidebarTokens,
+    quiet: bool,
+) -> TileInk {
+    if quiet {
         TileInk {
             rest: tokens.quiet_tile,
             hover: tokens.quiet_wash,
@@ -106,10 +113,10 @@ pub fn tile_ink(c: &Chrome) -> TileInk {
         }
     } else {
         TileInk {
-            rest: c.p.pinned_resting,
-            hover: c.p.tab_hover,
-            pressed: c.p.tab_pressed,
-            stroke: Some(c.p.pinned_resting_stroke),
+            rest: p.pinned_resting,
+            hover: p.tab_hover,
+            pressed: p.tab_pressed,
+            stroke: Some(p.pinned_resting_stroke),
         }
     }
 }
@@ -1459,6 +1466,44 @@ pub fn pinned_grid(
 mod tests {
     use super::*;
     use ardia_theme::{RgbaColor, tokens};
+
+    fn palette(appearance: gpui::WindowAppearance) -> crate::look::Palette {
+        let state = ardia_state::BrowserState::from_session(
+            ardia_state::persistence::session::SessionData::fresh(
+                ardia_state::persistence::session::LoadOptions::default(),
+            ),
+            0,
+        );
+        crate::look::Look::new(&state, "missing", appearance).p
+    }
+
+    #[test]
+    fn tiles_and_hover_card_buttons_share_the_classic_fill_and_the_quiet_minimalism_fill() {
+        for appearance in [gpui::WindowAppearance::Dark, gpui::WindowAppearance::Light] {
+            let p = palette(appearance);
+            let tokens = row_look::sidebar_tokens(p.dark, false);
+            let classic = tile_ink_of(&p, &tokens, false);
+            assert_eq!(
+                classic,
+                TileInk {
+                    rest: p.pinned_resting,
+                    hover: p.tab_hover,
+                    pressed: p.tab_pressed,
+                    stroke: Some(p.pinned_resting_stroke),
+                }
+            );
+            let quiet = tile_ink_of(&p, &tokens, true);
+            assert_eq!(
+                quiet,
+                TileInk {
+                    rest: tokens.quiet_tile,
+                    hover: tokens.quiet_wash,
+                    pressed: tokens.quiet_pressed,
+                    stroke: None,
+                }
+            );
+        }
+    }
 
     #[test]
     fn template_icons_fill_with_their_colour_and_get_a_white_glyph() {

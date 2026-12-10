@@ -3968,6 +3968,10 @@ mod macos {
             notify(sel!(windowWillEnterFullScreen:));
             notify(sel!(windowDidFailToEnterFullScreen:));
             let failed_entry = sample();
+            notify(sel!(windowWillEnterFullScreen:));
+            notify(sel!(windowWillExitFullScreen:));
+            notify(sel!(windowDidExitFullScreen:));
+            let interrupted_entry = sample();
             println!(
                 "{name}\nFull screen: blur {}, backing {:?}\nAfter exit: blur {}, backing {:?}",
                 if fullscreen.0 { "visible" } else { "hidden" },
@@ -3985,6 +3989,7 @@ mod macos {
                 exiting,
                 restored,
                 failed_entry,
+                interrupted_entry,
             ));
         }
         for (
@@ -3997,6 +4002,7 @@ mod macos {
             exiting,
             restored,
             failed_entry,
+            interrupted_entry,
         ) in observed
         {
             assert!(
@@ -4014,6 +4020,7 @@ mod macos {
             assert_eq!(windowed, (true, None));
             assert_eq!(restored, windowed);
             assert_eq!(failed_entry, windowed);
+            assert_eq!(interrupted_entry, windowed);
         }
     }
 

@@ -2553,6 +2553,146 @@ mod mac {
         }
     }
 
+    const TAB_FACES_SHELL: &str = r##"
+import { NativeSlot, PinnedTile, StripTab, TabRow } from "ardia/widgets";
+export default function Faces(_props: any, _cx: any) {
+  const mail = { url: "https://mail.example/", title: "Mail", favicon: null, unreadCount: 3 };
+  const chat = { url: "https://chat.example/a", title: "Chat", favicon: null, audible: true };
+  const notes = { url: "https://notes.example/", title: "Notes", favicon: null, active: true };
+  const docs = { url: "https://docs.example/", title: "Docs", favicon: null, discarded: true };
+  return (
+    <div class="flex flex-row size-full">
+      <div class="w-64 h-full relative"><NativeSlot name="sidebar.root" /></div>
+      <div class="w-64 h-full flex flex-col gap-2 p-2">
+        <div class="flex flex-row gap-2">
+          <PinnedTile {...mail} width={56} />
+          <PinnedTile {...chat} width={56} />
+          <PinnedTile {...notes} width={56} />
+        </div>
+        <TabRow {...notes} />
+        <TabRow {...docs} />
+        <TabRow {...chat} depth={1} loading />
+        <div class="flex flex-row">
+          <StripTab {...notes} width={150} />
+          <StripTab {...mail} width={120} />
+          <StripTab {...docs} width={40} />
+        </div>
+      </div>
+    </div>
+  );
+}
+"##;
+
+    fn shoot_plugin_tab_faces() {
+        use ardia_shell::{MemorySource, MountSpec, RuntimeConfig, ShellRuntime, ShellView};
+        use ardia_ui::chrome_slots::{self, Composition, SlotId, view_contribution};
+        use gpui::AppContext;
+        let wait = std::time::Duration::from_secs(30);
+        for (appearance, minimalism) in [
+            ("light", false),
+            ("dark", false),
+            ("light", true),
+            ("dark", true),
+        ] {
+            let mut shot = Shot::open(|host, window| {
+                for (url, title) in [
+                    ("https://mail.example/", "Mail"),
+                    ("https://chat.example/a", "Chat"),
+                    ("https://notes.example/", "Notes"),
+                    ("https://docs.example/", "Docs"),
+                ] {
+                    let tab = host
+                        .store()
+                        .dispatch(Action::NewTab {
+                            window: window.clone(),
+                            tab: NewTab {
+                                url: Some(url.into()),
+                                ..NewTab::default()
+                            },
+                        })
+                        .expect("a new tab")
+                        .tab
+                        .expect("a tab id");
+                    host.dispatch(Action::UpdatePage {
+                        tab,
+                        update: ardia_state::actions::PageUpdate {
+                            title: Some(title.into()),
+                            ..Default::default()
+                        },
+                    });
+                }
+                host.dispatch(Action::UpdateSettings {
+                    patch: SettingsPatch::new()
+                        .set("appearance", appearance)
+                        .set("minimalismMode", minimalism),
+                    from_sync: false,
+                });
+            });
+            let state = shot.host.store().snapshot();
+            let find = |prefix: &str| {
+                state
+                    .tabs
+                    .values()
+                    .find(|tab| tab.url.starts_with(prefix))
+                    .map(|tab| tab.id.clone())
+                    .expect("a staged tab")
+            };
+            let (mail, chat, notes) = (
+                find("https://mail.example/"),
+                find("https://chat.example/"),
+                find("https://notes.example/"),
+            );
+            for tab in [mail, chat] {
+                shot.act(Action::SetPin {
+                    tab,
+                    pin: Some(ardia_state::model::TabPin::TILE),
+                });
+            }
+            shot.act(Action::ActivateTab { tab: notes });
+            let source = MemorySource::new();
+            source.insert("faces.tsx", TAB_FACES_SHELL);
+            let runtime = ShellRuntime::spawn(
+                RuntimeConfig::memory(source)
+                    .widgets(Arc::new(ardia_ui::shell_widgets::ardia_widgets())),
+            )
+            .expect("the shell runtime starts");
+            let shell = shot.cx.update(|cx| {
+                cx.new(|cx| ShellView::manual(runtime.clone(), MountSpec::new("faces.tsx"), cx))
+            });
+            let mount = shot.cx.update(|cx| {
+                chrome_slots::register(
+                    view_contribution(
+                        "shots",
+                        SlotId::WindowRoot,
+                        Composition::Replace,
+                        shell.clone().into(),
+                    ),
+                    cx,
+                )
+            });
+            let deadline = std::time::Instant::now() + wait;
+            loop {
+                let live = shot.cx.update(|cx| {
+                    shell.update(cx, |view, cx| {
+                        view.flush(wait, cx);
+                        view.snapshot().is_some() || view.failure().is_some()
+                    })
+                });
+                shot.settle();
+                if live || std::time::Instant::now() > deadline {
+                    break;
+                }
+            }
+            let mode = if minimalism { "-minimalism" } else { "" };
+            shot.save(&format!("plugin-tab-faces-{appearance}{mode}"), 0, 360);
+            shot.cx.update(|cx| {
+                mount.dispose(cx);
+            });
+            shot.settle();
+            runtime.shutdown(wait);
+        }
+    }
+
     fn save_around(shot: &mut Shot, name: &str, selectors: &[&str]) {
         for _ in 0..10 {
             shot.cx.advance_clock(std::time::Duration::from_millis(100));
@@ -3449,6 +3589,7 @@ mod mac {
                 shoot_the_sidebar_grain_without_native_materials,
             ),
             ("plugin-chrome", shoot_plugin_chrome_slots_and_docks),
+            ("plugin-tab-faces", shoot_plugin_tab_faces),
             (
                 "plugin-sidebar-footer",
                 shoot_a_plugin_in_the_sidebar_footer,

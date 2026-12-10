@@ -65,8 +65,12 @@ fn handoff(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
             }
             next = weak.upgrade().and_then(|c| pin_moving(&c, &params));
         }
-        if let Some(c) = weak.upgrade() {
-            hand_over(&c, connection, params, done);
+        let Some(c) = weak.upgrade() else {
+            return;
+        };
+        match c.control_admits(connection, "tabs.handoff") {
+            Ok(()) => hand_over(&c, connection, params, done),
+            Err(problem) => done(Err(problem)),
         }
     });
 }

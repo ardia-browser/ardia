@@ -3966,6 +3966,73 @@ fn a_handoff_waits_for_a_pinned_page_already_moving_and_puts_the_card_where_it_l
 }
 
 #[test]
+fn a_handoff_whose_control_ends_while_a_pinned_page_moves_never_shows_a_card() {
+    let (state, first, second) = super::pin_handoff::shared_pin_state();
+    let r = running_seeded(
+        MockBrowserEngine::started(),
+        CoordinatorConfig::default(),
+        state,
+    );
+    let queue = queued_runner(&r);
+    let live = TabId::new("pin-a");
+    let copy = TabId::new("pin-b");
+    r.app
+        .dispatch_action(Action::ActivateTab { tab: copy.clone() })
+        .unwrap();
+    pump(&r.app);
+    let staying = queued_and_staying(
+        &r,
+        "tabs.handoff",
+        json!({ "tab": "pin-a", "reason": "Approve the sign-in" }),
+    );
+    pump(&r.app);
+    assert!(
+        !r.app.handoff_held(&live) && !queue.borrow().is_empty(),
+        "the handoff waits for the pinned page to land"
+    );
+    let focus_before = r.app.store().snapshot().focus_order.clone();
+    r.app
+        .dispatch_action(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("cliControl", false),
+            from_sync: false,
+        })
+        .expect("control off");
+    let landed = || {
+        r.app
+            .store()
+            .snapshot()
+            .tab("pin-a")
+            .is_some_and(|t| t.window_id == second)
+    };
+    assert!(wait_pumping(
+        &r,
+        || {
+            run_queued(&queue);
+            landed()
+        },
+        Duration::from_secs(10)
+    ));
+    for _ in 0..3 {
+        run_queued(&queue);
+        pump(&r.app);
+    }
+    assert!(
+        !r.app.handoff_held(&live) && !r.app.handoff_held(&copy),
+        "no handoff starts after control ended"
+    );
+    assert!(r.app.handoff_card(&live).is_none());
+    assert!(r.app.handoff_card(&copy).is_none());
+    let state = r.app.store().snapshot();
+    assert_eq!(
+        state.focus_order, focus_before,
+        "no window is raised for a handoff nobody waits on"
+    );
+    assert_eq!(state.tab("pin-b").map(|t| t.window_id.clone()), Some(first));
+    let _ = staying.leave.send(());
+    let _ = staying.client.join();
+}
+
+#[test]
 fn a_little_ardia_tab_is_refused_without_moving_the_person() {
     let r = running();
     let main = r.main_window();

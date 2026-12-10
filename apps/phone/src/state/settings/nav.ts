@@ -111,6 +111,33 @@ export const pushSettings = (route: SettingsRoute) => {
   if (settingsRouteOffered(route)) useSettingsNav.setState((s) => ({ stack: [...s.stack, route], popping: false }));
 };
 
+const CATEGORY_BY_PAGE = {
+  sync: "sync", syncConnect: "sync", syncWords: "sync", syncScan: "sync",
+  passwords: "passwords",
+  general: "general", clearData: "general", defaultBrowser: "general", about: "general", licenses: "general", talkToMeNotices: "general", whatsSent: "general",
+  tabs: "tabs",
+  pictureInPicture: "pictureInPicture",
+  appearance: "appearance", theme: "appearance", appIcon: "appearance",
+  search: "search", searchEngine: "search",
+  siteSettings: "siteSettings", filterLists: "siteSettings", filterList: "siteSettings", myFilters: "siteSettings", trustedSites: "siteSettings",
+  experimental: "experimental", browseForMe: "experimental", pageSummary: "experimental",
+} as const satisfies Record<Exclude<SettingsRoute["page"], "root">, SettingsRoute["page"]>;
+
+export type SettingsCategory = (typeof CATEGORY_BY_PAGE)[keyof typeof CATEGORY_BY_PAGE];
+
+export function settingsCategoryFor(stack: readonly SettingsRoute[]): SettingsCategory | null {
+  const first = stack.find((route) => route.page !== "root");
+  return first ? CATEGORY_BY_PAGE[first.page] : null;
+}
+
+export function selectSettingsCategory(page: SettingsCategory) {
+  const route = { page };
+  if (!settingsRouteOffered(route)) return;
+  const { open, stack } = useSettingsNav.getState();
+  if (!open || (stack.length === 2 && stack[0]?.page === "root" && stack[1]?.page === page)) return;
+  useSettingsNav.setState({ stack: [{ page: "root" }, route], popping: false });
+}
+
 export function popSettings(): boolean {
   const { open, stack } = useSettingsNav.getState();
   if (!open) return false;

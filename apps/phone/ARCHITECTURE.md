@@ -3663,6 +3663,7 @@ and drawn-menu usage counts; no new telemetry fields are sent.
 
 - Android Settings subpages change instantly on push and Back. The top-level Settings sheet opens and dismisses
   with its own motion. With Material You on, Settings is full screen with a Close button in its medium top app bar.
+- At 840 dp of usable Android window width, Settings gives the category list 40% of the usable width from the leading safe-area edge. The selected page is centered in the remaining 60%, with a 960 dp cap on the detail content. The category list stays visible while nested pages open on the right, and choosing another category replaces the right-pane history. A narrower window shows the current destination in one centered column at most 640 dp wide. Widening the window again highlights the category for the current page.
 - The Material tab switcher header is transparent, including in Incognito. The Tabs title and Space name use Material's 16 sp title style. The tab switcher still uses the existing `tabs_opened` count for new tabs.
 - With no open tabs, both Android designs show the same Ardia app icon on Start. Tap it to open Search. Sync
   setup is available in Settings. Watch `start_logo_taps` in `usage_counts` for how often people use the logo to

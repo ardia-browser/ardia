@@ -17,6 +17,13 @@ public nonisolated enum IntentInput {
     LinkRules.isCleanID(id) ? id.lowercased() : nil
   }
 
+  public static func bookmarkID(_ id: String) -> String? {
+    guard !id.isEmpty, id.utf8.count <= LinkRules.longestID,
+      id.unicodeScalars.allSatisfy({ $0.isASCII && $0.value > 0x20 && $0.value < 0x7F })
+    else { return nil }
+    return id
+  }
+
   public static func downloadID(_ text: String) -> UUID? {
     guard text.utf8.count == 36 else { return nil }
     return UUID(uuidString: text)

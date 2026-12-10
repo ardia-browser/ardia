@@ -9,6 +9,7 @@ public final class SystemLinkCenter {
   private var handler: ((SystemRequest) -> Void)?
   private var canceler: ((UUID) -> Void)?
   private var tabSource: () -> [IntentTab] = { [] }
+  private var iconSource: (String) -> Data? = { _ in nil }
 
   public init() {}
 
@@ -20,6 +21,10 @@ public final class SystemLinkCenter {
     let waiting = pending
     pending = []
     waiting.forEach(handler)
+  }
+
+  public func installIcons(_ icons: @escaping (String) -> Data?) {
+    iconSource = icons
   }
 
   public func installDownloadCanceler(_ cancel: @escaping (UUID) -> Void) {
@@ -50,5 +55,9 @@ public final class SystemLinkCenter {
 
   public func openTabs() -> [IntentTab] {
     tabSource().filter { LinkRules.isCleanID($0.id) && WebLink.clean($0.url) != nil }
+  }
+
+  public func entity(_ tab: IntentTab) -> TabEntity {
+    TabEntity(tab, icon: iconSource(tab.url))
   }
 }

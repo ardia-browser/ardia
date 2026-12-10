@@ -40,7 +40,11 @@ public final class SpotlightTabIndexer {
       } else if !change.removed.isEmpty {
         try await index.deleteAppEntities(identifiedBy: change.removed, ofType: TabEntity.self)
       }
-      let entities = current.filter { indexed.contains($0.id) }.map(TabEntity.init)
+      var entities: [TabEntity] = []
+      for tab in current where indexed.contains(tab.id) {
+        entities.append(SystemLinkCenter.shared.entity(tab))
+        if entities.count.isMultiple(of: 24) { await Task.yield() }
+      }
       if !entities.isEmpty { try await index.indexAppEntities(entities) }
     } catch {
       return

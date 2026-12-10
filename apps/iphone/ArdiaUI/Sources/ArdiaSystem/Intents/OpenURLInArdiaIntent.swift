@@ -5,6 +5,7 @@ public struct OpenURLInArdiaIntent: AppIntent {
   public static let title: LocalizedStringResource = "Open in Ardia"
   public static let description = IntentDescription("Opens a web page in a new tab in Ardia.")
   public static let supportedModes: IntentModes = .foreground
+  public static let isDiscoverable = false
 
   @Parameter(title: "URL")
   public var url: URL

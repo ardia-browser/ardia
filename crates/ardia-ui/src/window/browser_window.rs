@@ -1195,7 +1195,7 @@ impl BrowserWindowView {
             ardia_telemetry::counts::count("page_focus_released_by_closed_page");
             self.focus_tab = None;
         }
-        self.drop_switch_hold_without_outgoing(cx);
+        self.drop_switch_hold_that_lost_its_outgoing(cx);
         self.warmed_pages
             .retain(|tab, _| state.tab(tab.as_str()).is_some_and(|t| t.window_id == own));
         let attached: Vec<usize> = self
@@ -4428,7 +4428,12 @@ impl BrowserWindowView {
                 crate::pages::InternalPage::of(&tab.url).is_none() && !is_new_tab_page(Some(tab))
             })
         };
-        if !shown_now.iter().all(native_page) {
+        let still_here = |tab: &TabId| {
+            self.state
+                .tab(tab.as_str())
+                .is_some_and(|tab| tab.window_id == self.window_id)
+        };
+        if !before.iter().all(still_here) || !shown_now.iter().all(native_page) {
             return None;
         }
         let outgoing_has_page = match before.as_slice() {
@@ -4467,7 +4472,7 @@ impl BrowserWindowView {
         }
     }
 
-    fn drop_switch_hold_without_outgoing(&mut self, cx: &App) {
+    fn drop_switch_hold_that_lost_its_outgoing(&mut self, cx: &App) {
         let Some(outgoing) = self
             .switch_hold
             .as_ref()
@@ -4808,7 +4813,7 @@ impl BrowserWindowView {
         for pointer in self.natives.release_retired(self.gpui_window, cx) {
             self.focus_watch.remove(&pointer);
         }
-        self.drop_switch_hold_without_outgoing(cx);
+        self.drop_switch_hold_that_lost_its_outgoing(cx);
         let held = self.settle_switch_hold(window);
         let mut out = HashMap::new();
         let background = self.look.p.card;
@@ -5367,7 +5372,11 @@ impl BrowserWindowView {
     }
 
     fn sync_window_title(&mut self, window: &mut Window) {
-        if self.switch_hold.is_some() {
+        if self
+            .switch_hold
+            .as_ref()
+            .is_some_and(|hold| hold.outgoing.is_some())
+        {
             return;
         }
         let title = self

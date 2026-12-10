@@ -605,6 +605,17 @@ fn switch_from_a_profile_with_no_page_onto_a_cold_page(
         vec![(browser.window.clone(), live.clone())],
         "with no page to keep up, the engine shows the incoming page at once"
     );
+    let live_title = browser
+        .host
+        .store()
+        .snapshot()
+        .tab(live.as_str())
+        .map(|tab| tab.display_title());
+    assert_eq!(
+        gpui::VisualTestContext::from_window(browser.handle.into(), cx).window_title(),
+        live_title,
+        "with no page left on screen the window title names the incoming page at once"
+    );
 
     browser.host.set_page_frame(live.clone(), drawn(41));
     assert_eq!(painted(&browser, cx), [(live_view, 0.0)]);
@@ -647,6 +658,35 @@ fn a_cold_page_with_no_page_to_keep_up_is_shown_once_the_hold_runs_out(cx: &mut 
         browser.host.take_finished_tab_switches(),
         Vec::new(),
         "the timed-out hold never tells the engine twice"
+    );
+    crate::sidebar::motion_clock::run_freely();
+}
+
+#[gpui::test]
+fn closing_the_shown_page_onto_a_cold_neighbour_shows_it_at_once(cx: &mut TestAppContext) {
+    let (browser, first, second) = two_pages(cx);
+    let second_view = view_id(&browser, cx, &second);
+    browser.act(cx, Action::ActivateTab { tab: first.clone() });
+    browser.redraw(cx);
+    let _ = browser.host.take_finished_tab_switches();
+
+    browser.host.set_page_frame(second.clone(), cold(96));
+    browser.act(
+        cx,
+        Action::CloseTabs {
+            tabs: vec![first],
+            last_closes_window: false,
+        },
+    );
+    assert_eq!(browser.active(), second);
+    assert_eq!(
+        painted(&browser, cx),
+        [(second_view, 1.0)],
+        "a page left on screen by closing the shown one is not held out of sight"
+    );
+    assert_eq!(
+        browser.host.take_finished_tab_switches(),
+        vec![(browser.window.clone(), second.clone())]
     );
     crate::sidebar::motion_clock::run_freely();
 }

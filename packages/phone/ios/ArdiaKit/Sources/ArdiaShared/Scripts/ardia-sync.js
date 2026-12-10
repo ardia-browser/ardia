@@ -3267,16 +3267,14 @@ const { liveProfiles } = __require("packages/sync/src/companion/view.ts");
 
 const APP = "app";
 
-                                                                                          
+                                                                                                              
 
-function recordPublished(state                        , key        )          {
-  if (!state) return false;
+function recordPublication(state                        , key        )                                              {
+  if (!state) return;
+  if (state.journal?.some((file) => file.ops.some((op) => op.k === key))) return "pendingRecovery";
   const record = state.records[key];
-  if (!record) return false;
-  if (state.outbox.some((op) => op.k === key)) return false;
-  if ((state.journal ?? []).some((file) => file.ops.some((op) => op.k === key))) return false;
-  if (state.skippedOversized?.[key] === record.h) return false;
-  return true;
+  if (!record || state.outbox.some((op) => op.k === key) || state.skippedOversized?.[key] === record.h) return;
+  return "published";
 }
 
 function companionSendPublished(input                                   )                                           {
@@ -3285,7 +3283,8 @@ function companionSendPublished(input                                   )       
   const queued = c.sends.find((s) => s.key === key);
   if (queued) {
     const state = c.scopes[queued.scope];
-    if (recordPublished(state, key)) return { published: true, state: "published" };
+    const publication = recordPublication(state, key);
+    if (publication) return { published: publication === "published", state: publication };
     const record = state?.records[key];
     if (record && state?.skippedOversized?.[key] === record.h) {
       return { published: false, state: "oversized" };
@@ -3298,7 +3297,9 @@ function companionSendPublished(input                                   )       
     return { published: false, state: "queued" };
   }
   const scopes = Object.values(c.scopes);
-  if (scopes.some((state) => recordPublished(state, key))) return { published: true, state: "published" };
+  const publications = scopes.map((state) => recordPublication(state, key));
+  if (publications.includes("published")) return { published: true, state: "published" };
+  if (publications.includes("pendingRecovery")) return { published: false, state: "pendingRecovery" };
   if (scopes.some((state) => state.records[key])) return { published: false, state: "queued" };
   const app = c.scopes[APP];
   if (!c.pulled[APP] || !app?.joined || !pullSettled(app)) return { published: false, state: "queued" };

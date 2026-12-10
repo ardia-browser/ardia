@@ -70,8 +70,16 @@ public enum ShareDelivery {
     case delivered
     case missing
     case pending
+    case pendingRecovery
     case unavailable
     case failed(ShareSendFailure)
+
+    public var afterExpiry: Self {
+      switch self {
+      case .missing, .pending, .unavailable: .failed(.expired)
+      case .delivered, .pendingRecovery, .failed: self
+      }
+    }
   }
 
   public static func publication(_ sendState: String?) -> Publication {
@@ -81,6 +89,7 @@ public enum ShareDelivery {
     case "missingSpace": .failed(.missingSpace)
     case "oversized": .failed(.oversized)
     case "queued": .pending
+    case "pendingRecovery": .pendingRecovery
     default: .unavailable
     }
   }
@@ -89,7 +98,7 @@ public enum ShareDelivery {
     switch publication {
     case .missing: true
     case .unavailable: item.submitted != true
-    case .pending, .delivered, .failed: false
+    case .pending, .pendingRecovery, .delivered, .failed: false
     }
   }
 

@@ -108,7 +108,7 @@ export type ShareSendFailure = "syncOff" | "macGone" | "notSent" | "expired" | "
 
 type ShareFailureNotice = { id: string; device: string; reason: ShareSendFailure };
 
-export type SendState = "published" | "queued" | "missing" | "missingSpace" | "oversized";
+export type SendState = "published" | "queued" | "pendingRecovery" | "missing" | "missingSpace" | "oversized";
 
 type SyncNative = {
   addListener(eventName: "onSyncEvent", listener: (event: SyncEvent) => void): Subscription;

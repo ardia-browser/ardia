@@ -203,6 +203,67 @@ import Testing
     #expect(try await mac.store(Self.scope)["send:\(key.uuidString.lowercased())"] == nil)
   }
 
+  @Test func aSharePastExpiryWaitsForItsPublishedBatchToDownloadAfterRelaunch() async throws {
+    let sandbox = try Sandbox()
+    defer { sandbox.remove() }
+    let entropy = RecoveryPhrase.generateEntropy()
+    let mac = try await seededMac(sandbox, entropy: entropy)
+    try await mac.put("app", "dev:\(mac.device)", #"{"n":"MacBook Pro","k":"mac","f":["send"]}"#)
+    try await mac.sync(["app"])
+    let clock = TestClock()
+    let createdAt = clock.now
+    let source = FakeSource()
+    let keys = FileKeyStore(directory: sandbox.keys)
+    let first = SyncService(directory: sandbox.state, keyStore: keys, now: { clock.now })
+    first.withoutWallClockDeadline()
+    first.source = source
+    let phrase = RecoveryPhrase.words(for: entropy).joined(separator: " ")
+    try #require(await first.connect(phrase: phrase, folder: sandbox.root) == .connected)
+    await first.syncNow()
+    let target = try #require(first.devicesThatReceiveTabs.first)
+    let phone = try #require(first.snapshot.devices.first { $0.isCurrent })
+    let key = UUID()
+    let record = "send:\(key.uuidString.lowercased())"
+    let scope = mac.scopeFolder(Self.scope)
+    first.appWillResignActive()
+    clock.advance(SystemStore.inboxLifetime - 1)
+    try #require(await first.send(url: URL(string: "https://delivered.example/")!, title: "Delivered", to: target, key: key, createdAt: createdAt, syncImmediately: false))
+    try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: scope.path)
+    await first.syncNow()
+    await first.close()
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scope.path)
+    let files = SyncFiles(directory: sandbox.state)
+    let saved = try #require(files.readSealed(files.journalURL, keys: SyncKeys(entropy: entropy), fileId: SyncFiles.journalFile))
+    let journal = try JSONDecoder().decode(SyncJournal.self, from: saved)
+    let batch = try #require(journal.entries.first { $0.scope == Self.scope && $0.batch.contains(record) })
+    let id = try mac.vault.write(scope: Self.scope, payload: Data(batch.batch.utf8))
+    let name = "\(id).nns"
+    let file = scope.appendingPathComponent(name)
+    let holding = sandbox.root.appendingPathComponent(name)
+    let placeholder = scope.appendingPathComponent(".\(name).icloud")
+    try FileManager.default.moveItem(at: file, to: holding)
+    try Data().write(to: placeholder)
+
+    clock.advance(2)
+    let relaunched = SyncService(directory: sandbox.state, keyStore: keys, now: { clock.now })
+    relaunched.withoutWallClockDeadline()
+    relaunched.source = source
+    relaunched.start()
+    await relaunched.syncNow()
+    let status = await relaunched.sendState(key: key, profileSyncId: Self.profile, afterCurrentCycle: true)
+    #expect(ShareDelivery.publication(status).afterExpiry == .pendingRecovery)
+    #expect(sandbox.contents(scope).contains(placeholder.lastPathComponent))
+    #expect(mac.logs(Self.scope, device: phone.id).allSatisfy { $0.seq != batch.seq })
+
+    try FileManager.default.removeItem(at: placeholder)
+    try FileManager.default.moveItem(at: holding, to: file)
+    await relaunched.syncNow()
+    let recovered = await relaunched.sendState(key: key, profileSyncId: Self.profile, afterCurrentCycle: true)
+    #expect(ShareDelivery.publication(recovered).afterExpiry == .delivered)
+    #expect(mac.logs(Self.scope, device: phone.id).filter { $0.seq == batch.seq }.map(\.json) == [batch.batch])
+    await relaunched.close()
+  }
+
   @Test func anUnpublishedShareCanBeResubmittedAfterReconnecting() async throws {
     let sandbox = try Sandbox()
     defer { sandbox.remove() }

@@ -17,7 +17,7 @@ const START = Date.UTC(2026, 9, 1);
 const PHONE = "phone0000000000000000000000";
 const MAC = "mac00000000000000000000000";
 
-type Entry = { payload: string; partial?: boolean };
+type Entry = { payload: string; partial?: boolean; downloading?: boolean };
 
 class Folder {
   scopes = new Map<string, Map<string, Entry>>();
@@ -34,7 +34,8 @@ class Folder {
     for (const [id, e] of this.scope(scope)) {
       listing.present.push(id);
       if (known.includes(id)) continue;
-      if (e.partial) listing.damaged.push({ id, age: 0 });
+      if (e.downloading) listing.pending.push(id);
+      else if (e.partial) listing.damaged.push({ id, age: 0 });
       else listing.files.push({ id, payload: e.payload });
     }
     return listing;
@@ -737,7 +738,8 @@ test("an expired share whose batch reached the carrier before a crash keeps the 
   const batch = phone.journal[s1]?.find((file) => file.ops.some((op) => op.k === sendKey));
   assert.ok(batch);
   const raw = JSON.stringify(batch);
-  assert.ok([...folder.scope(s1).values()].some((entry) => entry.payload === raw));
+  const landed = [...folder.scope(s1).values()].find((entry) => entry.payload === raw);
+  assert.ok(landed);
 
   await mac.sync([s1]);
   assert.ok(mac.store[s1]?.has(sendKey));
@@ -745,7 +747,14 @@ test("an expired share whose batch reached the carrier before a crash keeps the 
   await mac.sync([s1]);
 
   folder.now += 2000;
+  landed.downloading = true;
   phone.launch();
+  const filesBeforeRecovery = [...folder.scope(s1).keys()];
+  await assert.rejects(phone.cycle(), /waiting to check whether an expired batch was written/);
+  assert.deepEqual(companionSendPublished({ key, profile: P1 }), { published: false, state: "pendingRecovery" });
+  assert.deepEqual([...folder.scope(s1).keys()], filesBeforeRecovery);
+
+  landed.downloading = false;
   await phone.cycle();
   const attempts = [...folder.scope(s1).values()].map((entry) => entry.payload).filter((payload) => {
     const file = JSON.parse(payload) as LogFile;

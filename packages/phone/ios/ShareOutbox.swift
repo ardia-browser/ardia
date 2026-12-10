@@ -148,9 +148,7 @@ final class ShareOutbox {
   private func finishExpired(_ item: SystemInboxItem, service: SyncService, store: SystemStore, window: Int?) async {
     let status = await service.sendState(key: item.id, profileSyncId: item.sendStateSpaceId, afterCurrentCycle: true)
     guard !Task.isCancelled else { return }
-    if !finishPublication(ShareDelivery.publication(status), item: item, store: store, window: window) {
-      fail(item, .expired, store: store, window: window)
-    }
+    _ = finishPublication(ShareDelivery.publication(status).afterExpiry, item: item, store: store, window: window)
   }
 
   private func finishPublication(_ publication: ShareDelivery.Publication, item: SystemInboxItem, store: SystemStore, window: Int?) -> Bool {
@@ -161,7 +159,7 @@ final class ShareOutbox {
     case .failed(let failure):
       fail(item, failure, store: store, window: window)
       return true
-    case .missing, .pending, .unavailable:
+    case .missing, .pending, .pendingRecovery, .unavailable:
       return false
     }
   }

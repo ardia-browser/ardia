@@ -666,6 +666,21 @@
   "synced": true
  },
  {
+  "key": "pluginSiteSwitches",
+  "schema": {
+   "type": "object",
+   "additionalProperties": {
+    "type": "array",
+    "items": {
+     "type": "string"
+    }
+   }
+  },
+  "default": {},
+  "writable": true,
+  "synced": true
+ },
+ {
   "key": "autoPictureInPicture",
   "schema": {
    "type": "boolean"

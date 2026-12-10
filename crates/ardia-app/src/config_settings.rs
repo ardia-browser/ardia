@@ -72,6 +72,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("unreadHiddenSites", "must be a list of strings"),
     ("neverTranslateSites", "must be an object"),
     ("developerModeSites", "must be an object"),
+    ("pluginSiteSwitches", "must be an object"),
     ("pinnedTabsReopenAtPinnedUrl", "must be true or false"),
     ("autoPictureInPicture", "must be true or false"),
     ("playingNowAcrossProfiles", "must be true or false"),

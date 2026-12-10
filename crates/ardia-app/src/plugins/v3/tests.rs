@@ -477,6 +477,79 @@ spawn("definitely-not-a-program", [], {}).catch((error) => set("error", String(e
 }
 
 #[test]
+fn a_page_bar_plugin_without_main_sends_its_site_controls_to_the_ui() {
+    let world = World::new();
+    world.plugin(
+        "developer-mode",
+        json!({
+            "manifest": 3, "id": "developer-mode", "name": "Developer Mode",
+            "contributes": {
+                "siteSwitches": [{ "key": "on", "title": "Developer Mode", "icon": "hammer" }],
+                "pageBar": {
+                    "look": "stripes",
+                    "when": { "siteSwitch": "on" },
+                    "buttons": ["siteControls", "address", "copyLink", "|", "console", "network", "inspect"]
+                }
+            }
+        }),
+        &[],
+    );
+    world.approve("developer-mode");
+    let controls: Vec<_> = world
+        .sink
+        .take()
+        .into_iter()
+        .filter_map(|op| match op {
+            UiOp::SiteControls {
+                owner, controls, ..
+            } => Some((owner, *controls)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(controls.len(), 1, "{controls:?}");
+    let (owner, controls) = &controls[0];
+    assert_eq!(owner, "plugin:developer-mode");
+    assert_eq!(controls.plugin, "developer-mode");
+    assert_eq!(controls.switches[0].key, "on");
+    assert_eq!(
+        controls.page_bar.as_ref().map(|bar| bar.buttons.len()),
+        Some(7)
+    );
+    assert!(!controls.private_windows);
+}
+
+#[gpui::test]
+fn site_controls_live_in_the_book_until_their_plugin_is_released(cx: &mut TestAppContext) {
+    use ardia_ui::plugins::page_bars::{PluginSiteControls, SiteSwitch};
+    let state = std::rc::Rc::new(std::cell::RefCell::new(UiState::new(true)));
+    let book = state.borrow().site_controls();
+    let controls = PluginSiteControls {
+        plugin: "developer-mode".into(),
+        switches: vec![SiteSwitch {
+            key: "on".into(),
+            title: "Developer Mode".into(),
+            icon: "hammer".into(),
+        }],
+        page_bar: None,
+        private_windows: false,
+    };
+    cx.update(|cx| {
+        state.borrow_mut().apply(
+            UiOp::SiteControls {
+                owner: "plugin:developer-mode".into(),
+                controls: Box::new(controls.clone()),
+                live: None,
+            },
+            cx,
+        );
+        assert_eq!(book.all().len(), 1);
+        assert_eq!(state.borrow().registrations("plugin:developer-mode"), 1);
+        assert_eq!(state.borrow_mut().release("plugin:developer-mode", cx), 1);
+        assert!(book.all().is_empty());
+    });
+}
+
+#[test]
 fn shortcuts_and_commands_reach_the_plugin_that_owns_them() {
     let world = World::new();
     world.plugin(

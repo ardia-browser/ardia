@@ -51,7 +51,7 @@ use gpui::{AnyWindowHandle, App, AppContext, px, size};
 
 pub use host::{
     AboutInfo, AppIconChoice, ArcThemeChoice, ClearBrowsingData, Confirmation, DevToolsPanel,
-    DownloadSettings, HostTabView, LoginItemState, NativeMenuItem, OnboardingRecord,
+    DevToolsTool, DownloadSettings, HostTabView, LoginItemState, NativeMenuItem, OnboardingRecord,
     OnboardingSystem, OnboardingSystemChoice, OpenWindowTarget, PageCommand, PluginRow,
     ProfileFlagKind, ProfileFlags, TextPrompt, ThemePresetEvent, UiHost, UtilityWindowKind,
     WindowCorner, bind_global_keybindings, prompt_confirmation,

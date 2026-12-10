@@ -7,6 +7,7 @@ use ardia_shell::{MountSpec, Responder, ShellRuntime, ShellView};
 use ardia_state::docks::DockEdge;
 use ardia_ui::chrome_slots::{self, Composition, DockPanel, SlotHandle, SlotId, SlotPolicy};
 use ardia_ui::keybindings::plugins::{KeymapHandle, PluginBinding, PluginKeymapRegistry};
+use ardia_ui::plugins::page_bars::SiteControlsBook;
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use gpui::{App, AppContext as _, ClipboardItem, Entity};
@@ -78,6 +79,11 @@ pub enum UiOp {
     SafeMode {
         on: bool,
     },
+    SiteControls {
+        owner: String,
+        controls: Box<ardia_ui::plugins::page_bars::PluginSiteControls>,
+        live: Live,
+    },
 }
 
 pub trait UiSink: Send + Sync {
@@ -88,9 +94,14 @@ pub trait UiSink: Send + Sync {
 pub struct ChannelSink {
     tx: Mutex<Option<UnboundedSender<crate::counted::Counted<UiOp>>>>,
     queued: Mutex<Vec<crate::counted::Counted<UiOp>>>,
+    site_controls: SiteControlsBook,
 }
 
 impl ChannelSink {
+    pub fn site_controls(&self) -> SiteControlsBook {
+        self.site_controls.clone()
+    }
+
     pub(crate) fn connect(&self) -> UnboundedReceiver<crate::counted::Counted<UiOp>> {
         let (tx, rx) = unbounded();
         let mut tx_slot = self.tx.lock();
@@ -132,6 +143,7 @@ struct Owned {
     mounts: Vec<Mount>,
     keys: Vec<(String, KeymapHandle)>,
     private: bool,
+    site_controls: Option<String>,
 }
 
 #[derive(Default)]
@@ -139,6 +151,7 @@ pub struct UiState {
     owners: HashMap<String, Owned>,
     clipboard: Option<String>,
     isolated_clipboard: bool,
+    site_controls: SiteControlsBook,
 }
 
 impl UiState {
@@ -147,13 +160,18 @@ impl UiState {
             owners: HashMap::new(),
             clipboard: None,
             isolated_clipboard,
+            site_controls: SiteControlsBook::default(),
         }
     }
 
+    pub fn site_controls(&self) -> SiteControlsBook {
+        self.site_controls.clone()
+    }
+
     pub fn registrations(&self, owner: &str) -> usize {
-        self.owners
-            .get(owner)
-            .map_or(0, |owned| 2 * owned.mounts.len() + owned.keys.len())
+        self.owners.get(owner).map_or(0, |owned| {
+            2 * owned.mounts.len() + owned.keys.len() + usize::from(owned.site_controls.is_some())
+        })
     }
 
     #[cfg(test)]
@@ -352,6 +370,15 @@ impl UiState {
             UiOp::SafeMode { on } => {
                 chrome_slots::acknowledge_safe_mode(on, cx);
             }
+            UiOp::SiteControls { live, .. } if !alive(&live) => {}
+            UiOp::SiteControls {
+                owner, controls, ..
+            } => {
+                let plugin = controls.plugin.clone();
+                self.site_controls.register(*controls);
+                self.owners.entry(owner).or_default().site_controls = Some(plugin);
+                cx.refresh_windows();
+            }
         }
     }
 
@@ -373,6 +400,9 @@ impl UiState {
         registry.unregister_owner(owner);
         if owned.private {
             chrome_slots::allow_private_windows(owner, false, cx);
+        }
+        if let Some(plugin) = owned.site_controls {
+            released += usize::from(self.site_controls.release(&plugin));
         }
         cx.refresh_windows();
         released
@@ -451,7 +481,10 @@ pub fn install(
     isolated_clipboard: bool,
     fired: CommandFired,
 ) -> Rc<RefCell<UiState>> {
-    let state = Rc::new(RefCell::new(UiState::new(isolated_clipboard)));
+    let state = Rc::new(RefCell::new(UiState {
+        site_controls: sink.site_controls(),
+        ..UiState::new(isolated_clipboard)
+    }));
     let mut ops = sink.connect();
     ardia_ui::keybindings::plugins::set_command_sink(
         Some(Rc::new(move |owner: &str, command: &str, _: &mut App| {

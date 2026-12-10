@@ -22,6 +22,7 @@ pub mod manager;
 pub mod manifest;
 pub mod migrate;
 pub mod official;
+pub mod page_bar_decls;
 pub mod pillars;
 pub mod pillars_shared;
 pub mod program_decls;

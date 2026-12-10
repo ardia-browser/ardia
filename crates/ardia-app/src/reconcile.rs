@@ -2899,6 +2899,7 @@ impl AppCoordinator {
             bridge.theme_stale.remove(tab);
             bridge.readers.remove(tab);
             bridge.devtools_open.remove(tab);
+            bridge.devtools_tools.remove(tab);
             bridge.pending_restores.remove(tab);
             for shown in bridge.shown.values_mut() {
                 shown.retain(|known| known != tab);

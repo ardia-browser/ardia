@@ -672,14 +672,32 @@ pub fn new_tab_notice(cx: &mut TestAppContext) -> Vec<Node> {
 }
 
 pub fn developer_bar(cx: &mut TestAppContext) -> Vec<Node> {
+    use crate::plugins::page_bars::{
+        self, DEVELOPER_BUTTONS, PageBar, PluginSiteControls, SiteSwitch,
+    };
     let browser = Browser::open(cx);
+    browser
+        .host
+        .set_plugin_site_controls(vec![PluginSiteControls {
+            plugin: "a11y-developer-mode".into(),
+            switches: vec![SiteSwitch {
+                key: "on".into(),
+                title: "Developer Mode".into(),
+                icon: "hammer".into(),
+            }],
+            page_bar: Some(PageBar {
+                switch: "on".into(),
+                buttons: DEVELOPER_BUTTONS.to_vec(),
+            }),
+            private_windows: false,
+        }]);
     browser.new_tab(cx, "http://localhost:3000/");
     browser.act(
         cx,
         Action::UpdateSettings {
             patch: SettingsPatch::new().set(
-                "developerModeSites",
-                serde_json::json!({ "localhost:3000": true, "localhost": true }),
+                page_bars::SETTING,
+                serde_json::json!({ "a11y-developer-mode/on": ["localhost"] }),
             ),
             from_sync: false,
         },

@@ -705,6 +705,29 @@ pub fn site_controls_panel(
                 )),
             ));
         }
+        if !tab.profile_id.is_incognito() {
+            let plugins = c.host.plugin_site_controls();
+            for row in crate::plugins::page_bars::switch_rows(&plugins, c.state, url) {
+                body.push(setting_row(
+                    c,
+                    format!("site-switch:{}/{}", row.plugin, row.switch.key),
+                    &row.switch.icon,
+                    row.switch.title.clone(),
+                    if row.on { "On" } else { "Off" },
+                    row.on,
+                    Some(emit_click(
+                        c,
+                        crate::plugins::page_bars::set_switch(
+                            c.state,
+                            &row.plugin,
+                            &row.switch.key,
+                            url,
+                            !row.on,
+                        ),
+                    )),
+                ));
+            }
+        }
         if engine_choice && switchable {
             let choice = crate::site::menus::EngineChoice::of(c.state, tab);
             body.push(setting_row(

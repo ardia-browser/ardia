@@ -3,7 +3,7 @@ use ardia_state::commands::Command;
 use ardia_state::windows::WindowKind;
 use ardia_state::{TabId, WindowId};
 use ardia_ui::window::command_home::{CommandHome, home};
-use ardia_ui::{DevToolsPanel, UtilityWindowKind};
+use ardia_ui::{DevToolsPanel, DevToolsTool, UtilityWindowKind};
 
 use crate::coordinator::{AppCoordinator, ShellEffect};
 use crate::menu_bridge::{CommandOutcome, focused_window};
@@ -213,6 +213,24 @@ pub fn email_page_link(title: Option<&str>, url: &str) -> Option<String> {
         encode_component(&subject),
         encode_component(&clean)
     ))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolStep {
+    Close,
+    Show(&'static str),
+    TogglePicker,
+}
+
+pub fn devtools_tool_step(tool: DevToolsTool, open: bool, shown: Option<DevToolsTool>) -> ToolStep {
+    match tool {
+        DevToolsTool::Inspect => ToolStep::TogglePicker,
+        DevToolsTool::Console | DevToolsTool::Network if open && shown == Some(tool) => {
+            ToolStep::Close
+        }
+        DevToolsTool::Console => ToolStep::Show("console"),
+        DevToolsTool::Network => ToolStep::Show("network"),
+    }
 }
 
 pub fn show_web_inspector(tab: &TabId, panel: InspectorPanel) -> Result<(), String> {
@@ -542,6 +560,7 @@ impl AppCoordinator {
         let (Some(engine), Some(engine_tab)) = (self.engine(), self.engine_tab(tab)) else {
             return Err("the page isn't open in the engine".into());
         };
+        self.bridge.lock().devtools_tools.remove(tab);
         ardia_telemetry::counts::count(match panel {
             DevToolsPanel::Console => "devtools_console_opens",
             DevToolsPanel::Inspect => "devtools_inspect_opens",
@@ -564,6 +583,56 @@ impl AppCoordinator {
         engine
             .show_devtools_panel(engine_tab, name)
             .map_err(|e| e.to_string())
+    }
+
+    pub fn run_devtools_tool(&self, tab: &TabId, tool: DevToolsTool) -> Result<(), String> {
+        if self.runs_in_webkit(tab) {
+            return show_web_inspector(
+                tab,
+                match tool {
+                    DevToolsTool::Console => InspectorPanel::Console,
+                    DevToolsTool::Network => InspectorPanel::Toggle,
+                    DevToolsTool::Inspect => InspectorPanel::Inspect,
+                },
+            );
+        }
+        let (Some(engine), Some(engine_tab)) = (self.engine(), self.engine_tab(tab)) else {
+            return Err("the page isn't open in the engine".into());
+        };
+        let step = {
+            let bridge = self.bridge.lock();
+            devtools_tool_step(
+                tool,
+                bridge.devtools_open.contains(tab),
+                bridge.devtools_tools.get(tab).copied(),
+            )
+        };
+        let shown = match step {
+            ToolStep::Close => {
+                ardia_telemetry::counts::count("devtools_page_bar_closes");
+                engine
+                    .close_devtools(engine_tab)
+                    .map_err(|e| e.to_string())?;
+                None
+            }
+            ToolStep::Show(panel) => {
+                ardia_telemetry::counts::count("devtools_page_bar_panel_shows");
+                engine
+                    .show_devtools_panel(engine_tab, panel)
+                    .map_err(|e| e.to_string())?;
+                Some(tool)
+            }
+            ToolStep::TogglePicker => {
+                self.show_devtools_for(tab, DevToolsPanel::Inspect)?;
+                None
+            }
+        };
+        let mut bridge = self.bridge.lock();
+        match shown {
+            Some(tool) => bridge.devtools_tools.insert(tab.clone(), tool),
+            None => bridge.devtools_tools.remove(tab),
+        };
+        Ok(())
     }
 
     pub fn jump_to_selection_in(&self, tab: &TabId) {
@@ -982,6 +1051,44 @@ pub mod native {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn page_bar_devtools_buttons_switch_panels_and_close_only_their_own() {
+        use super::{ToolStep, devtools_tool_step};
+        use ardia_ui::DevToolsTool::{Console, Inspect, Network};
+        assert_eq!(
+            devtools_tool_step(Console, false, None),
+            ToolStep::Show("console")
+        );
+        assert_eq!(
+            devtools_tool_step(Console, true, Some(Console)),
+            ToolStep::Close
+        );
+        assert_eq!(
+            devtools_tool_step(Network, true, Some(Console)),
+            ToolStep::Show("network")
+        );
+        assert_eq!(
+            devtools_tool_step(Network, true, Some(Network)),
+            ToolStep::Close
+        );
+        assert_eq!(
+            devtools_tool_step(Console, true, Some(Network)),
+            ToolStep::Show("console")
+        );
+        assert_eq!(
+            devtools_tool_step(Console, false, Some(Console)),
+            ToolStep::Show("console")
+        );
+        assert_eq!(
+            devtools_tool_step(Network, true, Some(Inspect)),
+            ToolStep::Show("network")
+        );
+        assert_eq!(
+            devtools_tool_step(Inspect, true, Some(Console)),
+            ToolStep::TogglePicker
+        );
+    }
+
     use super::*;
 
     #[test]

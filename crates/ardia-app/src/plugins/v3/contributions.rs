@@ -114,6 +114,10 @@ pub struct Contributions {
     pub themes: Vec<ThemeDecl>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub programs: Vec<super::program_decls::ProgramDecl>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub site_switches: Vec<super::page_bar_decls::SiteSwitchDecl>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_bar: Option<super::page_bar_decls::PageBarDecl>,
 }
 
 impl Contributions {
@@ -524,12 +528,16 @@ fn read_themes(contributes: &Map<String, Value>, problems: &mut Vec<String>) -> 
 }
 
 pub fn read(contributes: &Map<String, Value>, problems: &mut Vec<String>) -> Contributions {
+    let site_switches = super::page_bar_decls::read_site_switches(contributes, problems);
+    let page_bar = super::page_bar_decls::read_page_bar(contributes, &site_switches, problems);
     Contributions {
         extensions: read_extensions(contributes, problems),
         scripts: read_scripts(contributes, problems),
         styles: read_styles(contributes, problems),
         themes: read_themes(contributes, problems),
         programs: super::program_decls::read_programs(contributes, problems),
+        site_switches,
+        page_bar,
     }
 }
 

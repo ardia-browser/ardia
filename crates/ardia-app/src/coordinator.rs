@@ -360,6 +360,7 @@ pub struct Bridge {
     pub translate: crate::translate::TranslateBook,
     pub blocker: crate::content_blocker::BlockerBook,
     pub devtools_open: HashSet<TabId>,
+    pub devtools_tools: HashMap<TabId, ardia_ui::DevToolsTool>,
     pub closing_windows: HashMap<EngineWindowId, crate::counted::Token>,
     pub closing_tabs: HashSet<EngineTabId>,
     pub reparenting_tabs: HashSet<EngineTabId>,
@@ -4719,6 +4720,16 @@ impl UiHost for AppCoordinator {
     fn show_devtools_panel(&self, tab: TabId, panel: ardia_ui::DevToolsPanel) {
         if let Err(problem) = self.show_devtools_for(&tab, panel) {
             log::debug!("DevTools didn't open its panel: {problem}");
+        }
+    }
+
+    fn plugin_site_controls(&self) -> Vec<Arc<ardia_ui::plugins::page_bars::PluginSiteControls>> {
+        self.plugin_ui.site_controls().all()
+    }
+
+    fn devtools_tool(&self, tab: TabId, tool: ardia_ui::DevToolsTool) {
+        if let Err(problem) = self.run_devtools_tool(&tab, tool) {
+            log::debug!("DevTools didn't follow its page bar button: {problem}");
         }
     }
 

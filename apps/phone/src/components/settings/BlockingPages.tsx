@@ -249,7 +249,7 @@ function AddListSheet({ open, onClose, onHidden }: { open: boolean; onClose: () 
       ? { text: check.message, ink: theme.secondaryLabel }
       : { text: FILTER_LIST_ADDRESS.footer, ink: theme.secondaryLabel };
   return (
-    <Sheet open={open} onDismiss={close} onHidden={onHidden}>
+    <Sheet open={open} onDismiss={close} onHidden={onHidden} adaptOnWideWindows={false}>
       <View style={styles.sheetBar}>
         <View style={styles.sheetSide}>
           <BarButton title={dismissWords.cancel} onPress={close} />

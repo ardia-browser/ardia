@@ -60,7 +60,7 @@ class WaylandHostTests(unittest.TestCase):
         body = source[source.index('bool ShowWaylandPageInParent('):]
         body = body[:body.index('\n}\n')]
         attach = body.index('ArdiaWaylandHostedAttach(')
-        bounds = body.index('SetBoundsInPixels(')
+        bounds = body.index('ArdiaWaylandHostedSetSize(')
         show = body.index('ShowInactiveIfHidden(browser)')
         self.assertLess(attach, bounds)
         self.assertLess(bounds, show)

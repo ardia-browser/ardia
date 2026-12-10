@@ -2736,7 +2736,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
         gfx::Rect(anchor_x, anchor_y, placement.width, placement.height),
         gfx::Rect(placement.clip_x, placement.clip_y, placement.clip_width,
                   placement.clip_height),
-        DeviceScaleForBrowser(browser), hosted.placement_seq);
+        hosted.placement_seq);
   }
 
   std::string KeyboardPage(uint64_t window_handle = 0) const {

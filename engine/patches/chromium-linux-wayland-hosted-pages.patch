@@ -440,7 +440,7 @@ diff --git a/ui/ozone/platform/wayland/host/wayland_hosted_window.cc b/ui/ozone/
 new file mode 100644
 --- /dev/null
 +++ b/ui/ozone/platform/wayland/host/wayland_hosted_window.cc
-@@ -0,0 +1,654 @@
+@@ -0,0 +1,665 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1007,6 +1007,17 @@ new file mode 100644
 +  }
 +}
 +
++void ArdiaWaylandHostedSetSize(gfx::AcceleratedWidget widget,
++                               const gfx::Size& logical_size) {
++  if (WaylandHostedWindow* hosted = WaylandHostedWindow::FromWidget(widget)) {
++    const gfx::Rect bounds = gfx::ScaleToEnclosingRectIgnoringError(
++        gfx::Rect(logical_size), 1.f / hosted->applied_state().ui_scale);
++    if (bounds != hosted->GetBoundsInDIP()) {
++      hosted->SetBoundsInDIP(bounds);
++    }
++  }
++}
++
 +void ArdiaWaylandHostedSetClip(gfx::AcceleratedWidget widget,
 +                               int x_dip,
 +                               int y_dip,
@@ -1097,7 +1108,7 @@ new file mode 100644
 +}
 --- /dev/null
 +++ b/ui/ozone/platform/wayland/host/wayland_hosted_window.h
-@@ -0,0 +1,149 @@
+@@ -0,0 +1,151 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1222,6 +1233,8 @@ new file mode 100644
 +void* ArdiaWaylandHostedHostSurface(gfx::AcceleratedWidget widget);
 +void ArdiaWaylandHostedExpectCommit(gfx::AcceleratedWidget widget,
 +                                    uint64_t seq);
++void ArdiaWaylandHostedSetSize(gfx::AcceleratedWidget widget,
++                               const gfx::Size& logical_size);
 +void ArdiaWaylandHostedSetClip(gfx::AcceleratedWidget widget,
 +                               int x_dip,
 +                               int y_dip,

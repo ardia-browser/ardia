@@ -89,6 +89,7 @@ mod macos {
         }
         if std::env::args().any(|arg| arg == "--fullscreen-backdrop") {
             a_native_fullscreen_window_uses_an_opaque_backdrop();
+            a_hosted_window_updates_its_backdrop_on_fullscreen_notifications();
             return;
         }
         if let Some(films) = std::env::args()
@@ -130,6 +131,7 @@ mod macos {
         hosted_window_scales_and_fades_the_page_beneath();
         hosted_window_leaves_a_full_screen_page_to_its_window();
         a_native_fullscreen_window_uses_an_opaque_backdrop();
+        a_hosted_window_updates_its_backdrop_on_fullscreen_notifications();
         a_full_screen_page_moved_to_another_window_moves_its_placeholder_registration();
         hosted_window_can_be_replaced_at_once();
         own_window_tears_down_with_its_glass();
@@ -3799,6 +3801,74 @@ mod macos {
             .unwrap();
         let mask: usize = unsafe { msg_send![super(this, superclass), styleMask] };
         mask | (usize::from(TEST_FULLSCREEN.get()) << 14)
+    }
+
+    extern "C" fn hosted_fullscreen_test_style_mask(this: &AnyObject, _: Sel) -> usize {
+        let mask: usize = unsafe { msg_send![super(this, class!(NSWindow)), styleMask] };
+        mask | (usize::from(TEST_FULLSCREEN.get()) << 14)
+    }
+
+    fn a_hosted_window_updates_its_backdrop_on_fullscreen_notifications() {
+        let platform = MacPlatform::new_attached();
+        let mut subclass =
+            ClassBuilder::new(c"GPUITestHostedFullscreenBackdropWindow", class!(NSWindow)).unwrap();
+        unsafe {
+            subclass.add_method(
+                sel!(styleMask),
+                hosted_fullscreen_test_style_mask as extern "C" fn(_, Sel) -> usize,
+            );
+        }
+        let host = host_window(subclass.register());
+        let delegate: Retained<AnyObject> = unsafe { msg_send![class!(NSObject), new] };
+        let content: *mut AnyObject = unsafe {
+            let _: () = msg_send![&*host, setDelegate: &*delegate];
+            msg_send![&*host, contentView]
+        };
+        let notify = |name: &CStr| unsafe {
+            let name = ns_string(name);
+            let center: *mut AnyObject = msg_send![class!(NSNotificationCenter), defaultCenter];
+            let _: () = msg_send![center, postNotificationName: &*name, object: &*host];
+        };
+        let blur_shown = || {
+            shown_classes(content)
+                .iter()
+                .any(|name| name == "GPUIBackdropBlurView")
+        };
+
+        TEST_FULLSCREEN.set(true);
+        let (window, _) = open_hosted(&platform, 97, &host, None);
+        window.set_background_appearance(WindowBackgroundAppearance::LiquidGlass);
+        window.set_backdrop_layer(Some(BackdropLayerSpec::treatment(
+            BackdropAppearance::Light,
+            gpui::rgba(0xb25b6b5c),
+        )));
+        assert!(window.is_fullscreen());
+        assert!(!blur_shown(), "attaching in full screen hides the blur");
+
+        TEST_FULLSCREEN.set(false);
+        notify(c"NSWindowDidExitFullScreenNotification");
+        assert!(
+            blur_shown(),
+            "the host's exit restores the blur without a backdrop update"
+        );
+        TEST_FULLSCREEN.set(true);
+        notify(c"NSWindowDidEnterFullScreenNotification");
+        assert!(!blur_shown(), "the host's next entry hides the blur");
+        TEST_FULLSCREEN.set(false);
+        notify(c"NSWindowDidExitFullScreenNotification");
+        assert!(blur_shown(), "the host's next exit restores the blur");
+
+        drop(window);
+        run_main_queue(0.05);
+        notify(c"NSWindowDidExitFullScreenNotification");
+        assert!(
+            subviews(content)
+                .iter()
+                .all(|view| !class_name(*view).starts_with("GPUIBackdrop"))
+        );
+        let current_delegate: *mut AnyObject = unsafe { msg_send![&*host, delegate] };
+        assert!(ptr::eq(current_delegate, &*delegate));
+        println!("attached_macos: hosted full-screen backdrop check passed");
     }
 
     fn a_native_fullscreen_window_uses_an_opaque_backdrop() {

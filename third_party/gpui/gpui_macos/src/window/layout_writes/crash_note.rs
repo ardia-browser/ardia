@@ -1,6 +1,6 @@
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
-const NOTE_CAPACITY: usize = 128;
+pub(super) const NOTE_CAPACITY: usize = 192;
 
 #[repr(C)]
 struct CrashReporterAnnotations {
@@ -67,15 +67,23 @@ mod tests {
     fn a_published_line_is_the_crash_reports_message_until_it_is_cleared() {
         let _guard = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
         assert_eq!(CRASH_INFO.version, 5);
-        publish("ardia-layout-writes traffic=3 glass=40 effect=0 page=1");
-        assert_eq!(
-            published().as_deref(),
-            Some("ardia-layout-writes traffic=3 glass=40 effect=0 page=1")
+        publish(
+            "ardia-layout-writes traffic=3 glass=40 effect=0 page=1 appearance=2 appearance_changes=9",
         );
-        publish("ardia-layout-writes traffic=0 glass=0 effect=0 page=0");
         assert_eq!(
             published().as_deref(),
-            Some("ardia-layout-writes traffic=0 glass=0 effect=0 page=0")
+            Some(
+                "ardia-layout-writes traffic=3 glass=40 effect=0 page=1 appearance=2 appearance_changes=9"
+            )
+        );
+        publish(
+            "ardia-layout-writes traffic=0 glass=0 effect=0 page=0 appearance=0 appearance_changes=0",
+        );
+        assert_eq!(
+            published().as_deref(),
+            Some(
+                "ardia-layout-writes traffic=0 glass=0 effect=0 page=0 appearance=0 appearance_changes=0"
+            )
         );
         clear();
         assert_eq!(published(), None);

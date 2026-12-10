@@ -213,6 +213,8 @@ pub struct LayoutWrites {
     pub glass: Option<i64>,
     pub effect: Option<i64>,
     pub page: Option<i64>,
+    pub appearance: Option<i64>,
+    pub appearance_changes: Option<i64>,
 }
 
 fn layout_write_count(digits: &str) -> Option<i64> {
@@ -250,6 +252,8 @@ pub fn layout_writes_note(body: &Value) -> LayoutWrites {
                 "glass" => writes.glass = Some(count),
                 "effect" => writes.effect = Some(count),
                 "page" => writes.page = Some(count),
+                "appearance" => writes.appearance = Some(count),
+                "appearance_changes" => writes.appearance_changes = Some(count),
                 _ => {}
             }
         }
@@ -570,6 +574,14 @@ pub fn crash_details(report: &Report) -> Map<String, Value> {
         (
             "crash_layout_writes_page".to_owned(),
             json!(report.layout_writes.page),
+        ),
+        (
+            "crash_layout_writes_appearance".to_owned(),
+            json!(report.layout_writes.appearance),
+        ),
+        (
+            "crash_appearance_changes".to_owned(),
+            json!(report.layout_writes.appearance_changes),
         ),
     ])
 }
@@ -1363,15 +1375,18 @@ mod tests {
 
     #[test]
     fn a_browser_crash_sends_how_often_each_part_moved_views_in_the_crashing_pass() {
-        let report =
-            browser_crash_with_note("ardia-layout-writes traffic=3 glass=40 effect=0 page=1");
+        let report = browser_crash_with_note(
+            "ardia-layout-writes traffic=3 glass=40 effect=0 page=1 appearance=12 appearance_changes=7",
+        );
         assert_eq!(
             report.layout_writes,
             LayoutWrites {
                 traffic: Some(3),
                 glass: Some(40),
                 effect: Some(0),
-                page: Some(1)
+                page: Some(1),
+                appearance: Some(12),
+                appearance_changes: Some(7)
             }
         );
         let (props, _) = properties(&report, 0);
@@ -1380,6 +1395,31 @@ mod tests {
         assert_eq!(props["crash_layout_writes_glass"], 40);
         assert_eq!(props["crash_layout_writes_effect"], 0);
         assert_eq!(props["crash_layout_writes_page"], 1);
+        assert_eq!(props["crash_layout_writes_appearance"], 12);
+        assert_eq!(props["crash_appearance_changes"], 7);
+    }
+
+    #[test]
+    fn a_note_with_no_appearance_writes_or_notices_sends_zero_not_missing() {
+        let report = browser_crash_with_note(
+            "ardia-layout-writes traffic=3 glass=40 effect=0 page=1 appearance=0 appearance_changes=0",
+        );
+        let (props, _) = properties(&report, 0);
+        let props = crate::sanitize::clean_properties(&props);
+        assert_eq!(props["crash_layout_writes_appearance"], 0);
+        assert_eq!(props["crash_appearance_changes"], 0);
+    }
+
+    #[test]
+    fn a_note_from_before_the_appearance_counts_sends_them_as_missing() {
+        let report =
+            browser_crash_with_note("ardia-layout-writes traffic=3 glass=40 effect=0 page=1");
+        assert_eq!(report.layout_writes.page, Some(1));
+        assert_eq!(report.layout_writes.appearance, None);
+        assert_eq!(report.layout_writes.appearance_changes, None);
+        let details = crash_details(&report);
+        assert_eq!(details["crash_layout_writes_appearance"], Value::Null);
+        assert_eq!(details["crash_appearance_changes"], Value::Null);
     }
 
     #[test]
@@ -1392,6 +1432,8 @@ mod tests {
             "crash_layout_writes_glass",
             "crash_layout_writes_effect",
             "crash_layout_writes_page",
+            "crash_layout_writes_appearance",
+            "crash_appearance_changes",
         ] {
             assert_eq!(details[key], Value::Null, "{key}");
         }
@@ -1401,34 +1443,47 @@ mod tests {
     fn the_layout_write_note_ignores_unknown_keys_and_anything_but_small_integers() {
         let counts = |lines: &[&str]| {
             let writes = layout_note_of(lines);
-            [writes.traffic, writes.glass, writes.effect, writes.page]
+            [
+                writes.traffic,
+                writes.glass,
+                writes.effect,
+                writes.page,
+                writes.appearance,
+                writes.appearance_changes,
+            ]
         };
         assert_eq!(
-            counts(&["ardia-layout-writes traffic=3 glass=40 effect=0 page=1 url=7 window=9"]),
-            [Some(3), Some(40), Some(0), Some(1)]
+            counts(&[
+                "ardia-layout-writes traffic=3 glass=40 effect=0 page=1 appearance=5 appearance_changes=2 url=7 window=9"
+            ]),
+            [Some(3), Some(40), Some(0), Some(1), Some(5), Some(2)]
         );
         assert_eq!(
-            counts(&["ardia-layout-writes traffic=-3 glass=4.5 effect=1e3 page=0x10"]),
-            [None; 4]
+            counts(&[
+                "ardia-layout-writes traffic=-3 glass=4.5 effect=1e3 page=0x10 appearance=-1 appearance_changes=2.5"
+            ]),
+            [None; 6]
         );
         assert_eq!(
-            counts(&["ardia-layout-writes traffic= glass=abc effect=999999 page=1000000"]),
-            [None, None, Some(999_999), None]
+            counts(&[
+                "ardia-layout-writes traffic= glass=abc effect=999999 page=1000000 appearance=1000000 appearance_changes=999999"
+            ]),
+            [None, None, Some(999_999), None, None, Some(999_999)]
         );
         assert_eq!(
             counts(&["ardia-layout-writes traffic=+5 glass=١٢ effect=1,2 page"]),
-            [None; 4]
+            [None; 6]
         );
         assert_eq!(
             counts(&["ardia-layout-writes https://example.com/?glass=1"]),
-            [None; 4]
+            [None; 6]
         );
         assert_eq!(
             counts(&[
                 "ardia-layout-writes-extra traffic=3",
                 " ardia-layout-writes traffic=3"
             ]),
-            [None; 4]
+            [None; 6]
         );
         assert_eq!(
             counts(&[
@@ -1436,7 +1491,7 @@ mod tests {
                 "ardia-layout-writes traffic=2",
                 "ardia-layout-writes traffic=5 page=1"
             ]),
-            [Some(5), None, None, Some(1)],
+            [Some(5), None, None, Some(1), None, None],
             "the last note's value wins, and keys it leaves out keep the earlier ones"
         );
         assert_eq!(layout_writes_note(&json!({})), LayoutWrites::default());

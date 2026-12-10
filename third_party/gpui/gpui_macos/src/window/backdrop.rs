@@ -1,5 +1,8 @@
-use super::liquid_glass::{
-    appearance, new_layer, ns_color, set_layer_color, transparent_class, with_disabled_actions,
+use super::{
+    layout_writes::{self, Writer},
+    liquid_glass::{
+        appearance, new_layer, ns_color, set_layer_color, transparent_class, with_disabled_actions,
+    },
 };
 use gpui::{
     BackdropAppearance, BackdropGradient, BackdropGradients, BackdropLayerSpec, DEFAULT_GRAIN_SEED,
@@ -247,11 +250,13 @@ fn configure_blur(blur: &NSVisualEffectView, spec: Option<&BackdropLayerSpec>) {
         Some(spec) => {
             blur.setMaterial(NSVisualEffectMaterial(backdrop_material(spec.appearance)));
             blur.setEmphasized(true);
+            layout_writes::record_in_view(Writer::Appearance, blur);
             blur.setAppearance(appearance(Some(spec.appearance)).as_deref());
         }
         None => {
             blur.setMaterial(NSVisualEffectMaterial::Sidebar);
             blur.setEmphasized(false);
+            layout_writes::record_in_view(Writer::Appearance, blur);
             blur.setAppearance(None);
         }
     }

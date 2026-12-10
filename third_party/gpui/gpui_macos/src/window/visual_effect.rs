@@ -663,6 +663,7 @@ impl PoolOps<EffectView, EffectPlacement> for EffectOps<'_> {
                 effect.setEmphasized(placement.emphasized);
             }
             if previous.is_none_or(|previous| previous.appearance != placement.appearance) {
+                layout_writes::record_in_view(Writer::Appearance, effect);
                 effect.setAppearance(appearance(Some(placement.appearance)).as_deref());
             }
         }

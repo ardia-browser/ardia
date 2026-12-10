@@ -1235,6 +1235,7 @@ impl PoolOps<Retained<NSView>, GlassPlacement> for GlassOps<'_> {
         if previous.is_none_or(|previous| previous.appearance != placement.appearance) {
             note("appearance");
             mutated = true;
+            layout_writes::record_in_view(Writer::Appearance, view);
             let side = pinned_side(Some(placement.appearance), || window_side(self.host));
             view.setAppearance(appearance(Some(side)).as_deref());
         }
@@ -1402,6 +1403,7 @@ impl PoolOps<GroupView, GroupPlacement> for GroupOps<'_> {
         if previous.is_none_or(|previous| previous.appearance != placement.appearance) {
             note("group appearance");
             mutated = true;
+            layout_writes::record_in_view(Writer::Appearance, &group.container);
             let side = pinned_side(Some(placement.appearance), || window_side(self.host));
             group
                 .container

@@ -9,14 +9,18 @@ pub enum Writer {
     LiquidGlass,
     VisualEffect,
     PageView,
+    Appearance,
+    AppearanceNotice,
 }
 
 impl Writer {
-    pub const ALL: [Writer; 4] = [
+    pub const ALL: [Writer; 6] = [
         Writer::TrafficLights,
         Writer::LiquidGlass,
         Writer::VisualEffect,
         Writer::PageView,
+        Writer::Appearance,
+        Writer::AppearanceNotice,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -25,6 +29,8 @@ impl Writer {
             Writer::LiquidGlass => "glass",
             Writer::VisualEffect => "effect",
             Writer::PageView => "page",
+            Writer::Appearance => "appearance",
+            Writer::AppearanceNotice => "appearance_changes",
         }
     }
 }
@@ -35,6 +41,8 @@ pub(super) struct Writes {
     pub(super) glass: u32,
     pub(super) effect: u32,
     pub(super) page: u32,
+    pub(super) appearance: u32,
+    pub(super) appearance_changes: u32,
 }
 
 impl Writes {
@@ -44,17 +52,29 @@ impl Writes {
             Writer::LiquidGlass => &mut self.glass,
             Writer::VisualEffect => &mut self.effect,
             Writer::PageView => &mut self.page,
+            Writer::Appearance => &mut self.appearance,
+            Writer::AppearanceNotice => &mut self.appearance_changes,
         }
     }
 
     pub(super) fn busiest(&self) -> u32 {
-        self.traffic.max(self.glass).max(self.effect).max(self.page)
+        self.traffic
+            .max(self.glass)
+            .max(self.effect)
+            .max(self.page)
+            .max(self.appearance)
+            .max(self.appearance_changes)
     }
 
     pub(super) fn line(&self) -> String {
         format!(
-            "ardia-layout-writes traffic={} glass={} effect={} page={}",
-            self.traffic, self.glass, self.effect, self.page
+            "ardia-layout-writes traffic={} glass={} effect={} page={} appearance={} appearance_changes={}",
+            self.traffic,
+            self.glass,
+            self.effect,
+            self.page,
+            self.appearance,
+            self.appearance_changes
         )
     }
 }
@@ -178,6 +198,8 @@ mod tests {
         write_many(&mut ledger, 1, 7, Writer::TrafficLights, 3);
         write_many(&mut ledger, 1, 7, Writer::VisualEffect, 2);
         write_many(&mut ledger, 1, 7, Writer::PageView, 1);
+        write_many(&mut ledger, 1, 7, Writer::Appearance, 4);
+        write_many(&mut ledger, 1, 7, Writer::AppearanceNotice, 5);
         write_many(&mut ledger, 1, 7, Writer::LiquidGlass, BURST_AFTER);
         let Outcome::Burst { writes, .. } = ledger.record(1, 7, Writer::LiquidGlass) else {
             panic!("the glass writes passed the limit");
@@ -185,7 +207,7 @@ mod tests {
         assert_eq!(
             writes.line(),
             format!(
-                "ardia-layout-writes traffic=3 glass={} effect=2 page=1",
+                "ardia-layout-writes traffic=3 glass={} effect=2 page=1 appearance=4 appearance_changes=5",
                 BURST_AFTER + 1
             )
         );
@@ -197,6 +219,8 @@ mod tests {
             Writer::TrafficLights,
             Writer::VisualEffect,
             Writer::PageView,
+            Writer::Appearance,
+            Writer::AppearanceNotice,
         ] {
             let mut ledger = Ledger::default();
             write_many(&mut ledger, 1, 7, writer, BURST_AFTER);
@@ -259,6 +283,8 @@ mod tests {
 
         note_many(&mut ledger, 1, 7, Writer::TrafficLights, 2);
         note_many(&mut ledger, 1, 7, Writer::PageView, 1);
+        note_many(&mut ledger, 1, 7, Writer::Appearance, 3);
+        note_many(&mut ledger, 1, 7, Writer::AppearanceNotice, 2);
         note_many(&mut ledger, 1, 7, Writer::LiquidGlass, BURST_AFTER);
         assert_eq!(crash_note::published(), None);
         assert_eq!(BURSTS_SEEN.load(Ordering::SeqCst), 0);
@@ -267,7 +293,7 @@ mod tests {
         assert_eq!(
             crash_note::published(),
             Some(format!(
-                "ardia-layout-writes traffic=2 glass={} effect=0 page=1",
+                "ardia-layout-writes traffic=2 glass={} effect=0 page=1 appearance=3 appearance_changes=2",
                 BURST_AFTER + 1
             ))
         );
@@ -282,7 +308,7 @@ mod tests {
         assert_eq!(
             crash_note::published(),
             Some(format!(
-                "ardia-layout-writes traffic=2 glass={} effect=0 page=1",
+                "ardia-layout-writes traffic=2 glass={} effect=0 page=1 appearance=3 appearance_changes=2",
                 BURST_AFTER + 31
             ))
         );
@@ -296,7 +322,7 @@ mod tests {
         assert_eq!(
             crash_note::published(),
             Some(format!(
-                "ardia-layout-writes traffic=0 glass=0 effect={} page=0",
+                "ardia-layout-writes traffic=0 glass=0 effect={} page=0 appearance=0 appearance_changes=0",
                 BURST_AFTER + 1
             ))
         );
@@ -308,9 +334,57 @@ mod tests {
     }
 
     #[test]
+    fn a_flood_of_appearance_changes_alone_publishes_the_crash_note() {
+        let _guard = crash_note::ONE_AT_A_TIME
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crash_note::clear();
+        BURSTS_SEEN.store(0, Ordering::SeqCst);
+        let mut ledger = Ledger::default();
+
+        note_many(&mut ledger, 1, 7, Writer::AppearanceNotice, BURST_AFTER);
+        assert_eq!(crash_note::published(), None);
+
+        note_many(&mut ledger, 1, 7, Writer::AppearanceNotice, 1);
+        assert_eq!(
+            crash_note::published(),
+            Some(format!(
+                "ardia-layout-writes traffic=0 glass=0 effect=0 page=0 appearance=0 appearance_changes={}",
+                BURST_AFTER + 1
+            ))
+        );
+        assert_eq!(BURSTS_SEEN.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            LAST_BURST_BY.load(Ordering::SeqCst),
+            Writer::AppearanceNotice as u32
+        );
+
+        note_many(&mut ledger, 1, 7, Writer::Appearance, 2);
+        assert_eq!(
+            crash_note::published(),
+            Some(format!(
+                "ardia-layout-writes traffic=0 glass=0 effect=0 page=0 appearance=2 appearance_changes={}",
+                BURST_AFTER + 1
+            ))
+        );
+        assert_eq!(BURSTS_SEEN.load(Ordering::SeqCst), 1);
+        crash_note::clear();
+    }
+
+    #[test]
     fn every_writer_has_its_own_crash_note_key() {
         let keys: Vec<&str> = Writer::ALL.iter().map(|writer| writer.name()).collect();
-        assert_eq!(keys, ["traffic", "glass", "effect", "page"]);
+        assert_eq!(
+            keys,
+            [
+                "traffic",
+                "glass",
+                "effect",
+                "page",
+                "appearance",
+                "appearance_changes"
+            ]
+        );
         let mut all = Writes::default();
         for writer in Writer::ALL {
             *all.count_mut(writer) += 1;
@@ -319,6 +393,16 @@ mod tests {
         for key in keys {
             assert!(line.contains(&format!(" {key}=1")), "{line}");
         }
+    }
+
+    #[test]
+    fn the_longest_burst_line_fits_the_crash_note_whole() {
+        let mut all = Writes::default();
+        for writer in Writer::ALL {
+            *all.count_mut(writer) = u32::MAX;
+        }
+        let line = all.line();
+        assert!(line.len() < crash_note::NOTE_CAPACITY, "{}", line.len());
     }
 
     #[test]
@@ -334,7 +418,7 @@ mod tests {
         assert_eq!(
             crash_note::published(),
             Some(format!(
-                "ardia-layout-writes traffic=0 glass=0 effect=0 page={}",
+                "ardia-layout-writes traffic=0 glass=0 effect=0 page={} appearance=0 appearance_changes=0",
                 BURST_AFTER + 1
             ))
         );

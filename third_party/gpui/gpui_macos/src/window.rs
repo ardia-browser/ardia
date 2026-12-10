@@ -5403,6 +5403,7 @@ extern "C" fn view_did_change_effective_appearance(this: &AnyObject, _: Sel) {
         let state = get_window_state(this);
         let appearance_changed_callback = {
             let mut lock = state.as_ref().lock();
+            layout_writes::record_in_window(Writer::AppearanceNotice, lock.native_window());
             lock.appearance_changed_callback.take()
         };
 

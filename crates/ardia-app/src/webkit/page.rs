@@ -69,29 +69,31 @@ pub struct PageSpec {
     pub sink: WebKitSink,
 }
 
+#[cfg(any(target_os = "macos", test))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PaintMark {
+pub(crate) struct PaintMark {
     showing: u64,
     painted: u64,
 }
 
+#[cfg(any(target_os = "macos", test))]
 impl PaintMark {
-    pub fn hidden(&mut self) {
+    pub(crate) fn hidden(&mut self) {
         self.showing += 1;
     }
 
-    pub fn shown(&mut self) -> u64 {
+    pub(crate) fn shown(&mut self) -> u64 {
         self.showing += 1;
         self.showing
     }
 
-    pub fn presented(&mut self, showing: u64) {
+    pub(crate) fn presented(&mut self, showing: u64) {
         if showing == self.showing {
             self.painted = showing;
         }
     }
 
-    pub fn frame(self, widget_hidden: bool) -> ardia_engine::PageFrame {
+    pub(crate) fn frame(self, widget_hidden: bool) -> ardia_engine::PageFrame {
         ardia_engine::PageFrame {
             mark: self.painted,
             widget_hidden,
@@ -1877,23 +1879,32 @@ mod mac {
         impl ArdiaWKWebView {
             #[unsafe(method(viewDidHide))]
             fn view_did_hide(&self) {
-                unsafe {
-                    let _: () = msg_send![super(self), viewDidHide];
-                }
                 let mut mark = self.ivars().get();
                 mark.hidden();
                 self.ivars().set(mark);
+                unsafe {
+                    let _: () = msg_send![super(self), viewDidHide];
+                }
             }
 
             #[unsafe(method(viewDidUnhide))]
             fn view_did_unhide(&self) {
+                let showing = self.next_showing();
                 unsafe {
                     let _: () = msg_send![super(self), viewDidUnhide];
                 }
-                let mut mark = self.ivars().get();
-                let showing = mark.shown();
-                self.ivars().set(mark);
                 self.mark_next_presentation(showing);
+            }
+
+            #[unsafe(method(viewDidMoveToWindow))]
+            fn view_did_move_to_window(&self) {
+                let showing = self.next_showing();
+                unsafe {
+                    let _: () = msg_send![super(self), viewDidMoveToWindow];
+                }
+                if self.window().is_some() && !self.isHiddenOrHasHiddenAncestor() {
+                    self.mark_next_presentation(showing);
+                }
             }
 
             #[unsafe(method(hitTest:))]
@@ -2043,13 +2054,21 @@ mod mac {
     }
 
     impl ArdiaWKWebView {
+        fn next_showing(&self) -> u64 {
+            let mut mark = self.ivars().get();
+            let showing = mark.shown();
+            self.ivars().set(mark);
+            showing
+        }
+
         fn mark_next_presentation(&self, showing: u64) {
             if !responds(self, sel!(_doAfterNextPresentationUpdate:)) {
-                self.presented(showing);
                 return;
             }
             let weak = Weak::new(self);
+            let carried = crate::counted::carried();
             let completion = RcBlock::new(move || {
+                let _counting = carried.enter();
                 if let Some(web) = weak.load() {
                     web.presented(showing);
                 }
@@ -2067,7 +2086,11 @@ mod mac {
     pub fn page_frame(tab: &TabId) -> Option<ardia_engine::PageFrame> {
         with_page(tab, |page| {
             let web = page.web.downcast_ref::<ArdiaWKWebView>()?;
-            Some(web.ivars().get().frame(web.isHiddenOrHasHiddenAncestor()))
+            if !responds(web, sel!(_doAfterNextPresentationUpdate:)) {
+                return None;
+            }
+            let hidden = web.window().is_none() || web.isHiddenOrHasHiddenAncestor();
+            Some(web.ivars().get().frame(hidden))
         })
         .flatten()
     }
@@ -4047,6 +4070,7 @@ mod tests {
                 ("hitTest:", "@@:{CGPoint=dd}"),
                 ("viewDidHide", "v@:"),
                 ("viewDidUnhide", "v@:"),
+                ("viewDidMoveToWindow", "v@:"),
             ],
         );
     }

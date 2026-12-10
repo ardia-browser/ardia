@@ -390,14 +390,20 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
         );
     }
 
+    const OFFSCREEN_SIZE: NSSize = NSSize::new(800.0, 600.0);
+
     fn host_in_window(tab: &TabId) -> Option<objc2::rc::Retained<AnyObject>> {
         let view = page::view(tab)?;
         unsafe {
-            let view: *mut AnyObject = view.0.cast();
-            let frame = objc2_foundation::NSRect::new(
-                objc2_foundation::NSPoint::new(-20000.0, -20000.0),
-                objc2_foundation::NSSize::new(800.0, 600.0),
-            );
+            let view = &*view.0.cast::<NSView>();
+            view.setFrame(NSRect::new(NSPoint::new(0.0, 0.0), OFFSCREEN_SIZE));
+            offscreen_window_showing(view)
+        }
+    }
+
+    fn offscreen_window_showing(view: &NSView) -> Option<Retained<AnyObject>> {
+        unsafe {
+            let frame = NSRect::new(NSPoint::new(-20000.0, -20000.0), OFFSCREEN_SIZE);
             let window: *mut AnyObject = msg_send![class!(NSWindow), alloc];
             let window: *mut AnyObject = msg_send![
                 window,
@@ -406,16 +412,130 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
                 backing: 2usize,
                 defer: objc2::runtime::Bool::YES
             ];
-            let window = objc2::rc::Retained::from_raw(window)?;
+            let window = Retained::from_raw(window)?;
             let _: () = msg_send![&*window, setReleasedWhenClosed: objc2::runtime::Bool::NO];
             let content: *mut AnyObject = msg_send![&*window, contentView];
             let _: () = msg_send![content, addSubview: view];
-            let view_frame =
-                objc2_foundation::NSRect::new(objc2_foundation::NSPoint::new(0.0, 0.0), frame.size);
-            let _: () = msg_send![view, setFrame: view_frame];
             let _: () = msg_send![&*window, orderBack: std::ptr::null::<AnyObject>()];
             Some(window)
         }
+    }
+
+    fn webkit_switch_frame_follows_native_visibility(run: &mut Run, base: &str) {
+        use ardia_app::coordinator::{AppCoordinator, CoordinatorConfig};
+        use ardia_state::{
+            BrowserState, BrowserStore, ids::IdGen, persistence::session::SessionData,
+        };
+        use ardia_ui::UiHost;
+
+        let _scope = ardia_app::control_scope::ControlScope::isolated();
+        let store = Arc::new(BrowserStore::in_memory(
+            BrowserState::from_session(SessionData::fresh(Default::default()), 0),
+            IdGen::with_launch("webkit-switch-frame"),
+        ));
+        let app = AppCoordinator::new(
+            store,
+            Arc::new(ardia_engine::MockBrowserEngine::started()),
+            CoordinatorConfig {
+                scratch: true,
+                ..Default::default()
+            },
+        );
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let tab = TabId::new("webkit-switch-frame");
+        page::open(spec(&tab, format!("{base}/theme"), &seen));
+        let frame = || app.page_frame(&tab);
+        let detached = frame();
+        run.check(
+            "the switch host reports a detached WebKit page as hidden",
+            detached.is_some_and(|frame| frame.widget_hidden),
+        );
+        let presents_after = |before: Option<ardia_engine::PageFrame>| {
+            wait(5, || {
+                before.zip(frame()).is_some_and(|(before, current)| {
+                    !current.widget_hidden && before.mark != current.mark
+                })
+            })
+        };
+        let Some((web, window, container)) = host_in_hidden_container(&tab) else {
+            page::close(&tab);
+            run.check(
+                "the WebKit switch test page mounts in a hidden native container",
+                false,
+            );
+            return;
+        };
+        unsafe {
+            let _: () = msg_send![&*web, _setWindowOcclusionDetectionEnabled: false];
+        }
+        let mounted = frame();
+        run.check(
+            "the switch host reports a WebKit page mounted in a hidden container as hidden",
+            mounted.is_some_and(|frame| frame.widget_hidden),
+        );
+        container.setHidden(false);
+        run.check(
+            "the switch host reports a WebKit page whose container is shown as visible",
+            frame().is_some_and(|frame| !frame.widget_hidden),
+        );
+        run.check(
+            "a WebKit page's first presentation after mounting advances the switch host's mark",
+            presents_after(mounted),
+        );
+        let drawn = frame();
+        container.setHidden(true);
+        let hidden = frame();
+        run.check(
+            "hiding the container keeps the drawn mark and reports the WebKit page as hidden",
+            drawn
+                .zip(hidden)
+                .is_some_and(|(drawn, hidden)| hidden.widget_hidden && hidden.mark == drawn.mark),
+        );
+        container.setHidden(false);
+        run.check(
+            "a WebKit page shown again advances the mark only after it presents again",
+            presents_after(hidden),
+        );
+        let before_move = frame();
+        web.removeFromSuperview();
+        let moved = host_in_window(&tab);
+        run.check(
+            "a WebKit page moved straight into a shown window advances the mark once it presents there",
+            moved.is_some() && presents_after(before_move),
+        );
+        container.setHidden(true);
+        container.addSubview(&web);
+        container.setHidden(false);
+        page::close(&tab);
+        web.removeFromSuperview();
+        unsafe {
+            let _: () = msg_send![&*window, close];
+            if let Some(moved) = moved {
+                let _: () = msg_send![&*moved, close];
+            }
+        }
+        pump(Duration::from_millis(500));
+        run.check(
+            "a WebKit page closed just after unhiding outlives its late presentation with no switch frame",
+            frame().is_none(),
+        );
+    }
+
+    fn host_in_hidden_container(
+        tab: &TabId,
+    ) -> Option<(Retained<WKWebView>, Retained<AnyObject>, Retained<NSView>)> {
+        let web = page::web_of(tab)?;
+        let bounds = NSRect::new(NSPoint::new(0.0, 0.0), OFFSCREEN_SIZE);
+        let container: Retained<NSView> = unsafe {
+            let container: objc2::rc::Allocated<NSView> =
+                msg_send![fake_native_view_container_class(), alloc];
+            msg_send![container, initWithFrame: bounds]
+        };
+        container.setHidden(true);
+        web.setFrame(bounds);
+        container.addSubview(&web);
+        let window = offscreen_window_showing(&container)?;
+        Some((web, window, container))
     }
 
     fn uploads_reach_the_page(run: &mut Run, tab: &TabId, dir: &Path, base: &str, seen: &Seen) {
@@ -2242,6 +2362,7 @@ true"#,
 
         theme_removals_resample_the_page(&mut run, &base);
         a_peek_page_waits_for_its_first_paint_on_ardias_backdrop(&mut run, &base, &server);
+        webkit_switch_frame_follows_native_visibility(&mut run, &base);
         let _ = std::fs::remove_dir_all(&scratch);
         eprintln!("{} passed, {} failed", run.passed, run.failures.len());
         if run.failures.is_empty() { 0 } else { 1 }

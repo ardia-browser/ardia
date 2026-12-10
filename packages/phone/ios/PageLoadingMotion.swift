@@ -159,3 +159,28 @@ struct PageLoadingMotion: Equatable {
     target = 0
   }
 }
+
+struct PageLoadingBinding {
+  enum Attachment: Equatable {
+    case unchanged
+    case detach(PageLoadingMotion.Step)
+    case attach(PageLoadingMotion.Step)
+  }
+
+  private(set) weak var source: AnyObject?
+  var motion = PageLoadingMotion()
+
+  mutating func detachSource() {
+    source = nil
+  }
+
+  mutating func attach(_ next: AnyObject?, hasObservers: Bool, loading: Bool, progress: Double, reduced: Bool = false) -> Attachment {
+    guard let next else {
+      source = nil
+      return .detach(motion.show(loading: false, progress: 0, reduced: reduced))
+    }
+    if source === next, hasObservers { return .unchanged }
+    source = next
+    return .attach(motion.show(loading: loading, progress: progress, reduced: reduced))
+  }
+}

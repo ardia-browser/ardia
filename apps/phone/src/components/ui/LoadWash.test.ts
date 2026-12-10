@@ -5,7 +5,7 @@ import { dirname, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
-import { watchNativeLoadReveal } from "../../lib/loadWash.ts";
+import { createNativeLoadRevealTracker, watchNativeLoadReveal, type NativeLoadRevealShow } from "../../lib/loadWash.ts";
 
 const UI_DIR = dirname(fileURLToPath(import.meta.url));
 const LOAD_WASH_PATH = resolve(UI_DIR, "LoadWash.tsx");
@@ -142,10 +142,11 @@ test("materialWashTint uses primary for normal tabs and onSurface for Incognito 
   assert.deepEqual(materialWashTint(scheme, true), { color: "scheme-surface", alpha: 0.1 });
 });
 
-test("useBarLoadWash on iPhone counts normal loads past 120 ms and never counts Incognito, parked, or hidden tabs", () => {
-  const listeners = new Map<string, (progress: number, loading: boolean) => void>();
+test("useBarLoadWash on iPhone counts normal loads past 120 ms once across re-subscribes and never counts Incognito, parked, or hidden tabs", () => {
+  const listeners = new Map<string, NativeLoadRevealShow>();
   const counted: string[] = [];
   const pendingTimers: (() => void)[] = [];
+  const tracker = createNativeLoadRevealTracker();
   const harness = createReactHarness();
   const mod = loadModule(
     BAR_LOAD_WASH_PATH,
@@ -162,23 +163,29 @@ test("useBarLoadWash on iPhone counts normal loads past 120 ms and never counts 
         IDLE_WASH_INPUT: {},
         stepWash: () => ({}),
         washRests: () => true,
-        watchNativeLoadReveal: (subscribe: (show: (progress: number, isLoading: boolean) => void) => () => void, onReveal: () => void) =>
-          watchNativeLoadReveal(subscribe, onReveal, {
-            schedule: (run) => {
-              pendingTimers.push(run);
-              return run;
+        watchNativeLoadReveal: (tabId: string, subscribe: (show: NativeLoadRevealShow) => () => void, onReveal: () => void) =>
+          watchNativeLoadReveal(
+            tabId,
+            subscribe,
+            onReveal,
+            {
+              schedule: (run) => {
+                pendingTimers.push(run);
+                return run;
+              },
+              cancel: (handle) => {
+                const index = pendingTimers.indexOf(handle as () => void);
+                if (index >= 0) pendingTimers.splice(index, 1);
+              },
             },
-            cancel: (handle) => {
-              const index = pendingTimers.indexOf(handle as () => void);
-              if (index >= 0) pendingTimers.splice(index, 1);
-            },
-          }),
+            tracker,
+          ),
       },
       "../../state/app/launchFlags": { launchArguments: () => ({ loadFreeze: null }) },
       "../../state/browse/hooks": {
-        watchPageLoad: (tabId: string, show: (progress: number, loading: boolean) => void) => {
+        watchPageLoad: (tabId: string, show: NativeLoadRevealShow) => {
           listeners.set(tabId, show);
-          show(0, true);
+          show(0.1, true, 0);
           return () => listeners.delete(tabId);
         },
       },
@@ -201,6 +208,12 @@ test("useBarLoadWash on iPhone counts normal loads past 120 ms and never counts 
   assert.equal(pendingTimers.length, 1);
 
   pendingTimers.shift()!();
+  assert.deepEqual(counted, ["bar_load_washes"]);
+  harness.cleanup();
+  assert.equal(listeners.size, 0);
+
+  useBarLoadWash("normal-tab", false, true, true);
+  assert.equal(pendingTimers.length, 0);
   assert.deepEqual(counted, ["bar_load_washes"]);
   harness.cleanup();
   assert.equal(listeners.size, 0);

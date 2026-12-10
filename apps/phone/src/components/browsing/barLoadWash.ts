@@ -68,6 +68,7 @@ export function useBarLoadWash(tabId: string, isPrivate: boolean, shown: boolean
   useEffect(() => {
     if (!shown || enabled || isPrivate || !counts) return;
     return watchNativeLoadReveal(
+      tabId,
       (show) => watchPageLoad(tabId, show),
       () => {
         if (countsNow.current) countUsage("bar_load_washes");

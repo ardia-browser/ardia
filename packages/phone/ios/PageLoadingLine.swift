@@ -25,10 +25,9 @@ final class PageLoadingLineView: ExpoView {
   }
 
   private let bar = CALayer()
-  private var motion = PageLoadingMotion()
+  private var binding = PageLoadingBinding()
   private var track: PageLoadingFillTrack = .rest(0)
   private weak var page: WebTab?
-  private weak var observedWebView: WKWebView?
   private var webViewWatch: [NSKeyValueObservation] = []
   private var watchGeneration = 0
   private var fadeGeneration = 0
@@ -86,18 +85,18 @@ final class PageLoadingLineView: ExpoView {
   private func rebind() {
     watchGeneration += 1
     webViewWatch = []
-    observedWebView = nil
+    binding.detachSource()
     page = nil
     if let openedWatch {
       NotificationCenter.default.removeObserver(openedWatch)
       self.openedWatch = nil
     }
     guard window != nil, let pageID else {
-      apply(motion.show(loading: false, progress: 0))
+      apply(binding.motion.show(loading: false, progress: 0, reduced: reduced))
       return
     }
     guard let page = PhonePages.shared.page(pageID) else {
-      apply(motion.show(loading: false, progress: 0))
+      apply(binding.motion.show(loading: false, progress: 0, reduced: reduced))
       openedWatch = NotificationCenter.default.addObserver(forName: .ardiaPageOpened, object: nil, queue: .main) { [weak self] note in
         guard (note.userInfo?["pageId"] as? String) == pageID else { return }
         MainActor.assumeIsolated { self?.rebind() }
@@ -123,44 +122,53 @@ final class PageLoadingLineView: ExpoView {
 
   @MainActor
   private func attach(_ webView: WKWebView?) {
-    if webView === observedWebView, webView == nil || !webViewWatch.isEmpty { return }
-    observedWebView = webView
-    webViewWatch = []
-    guard let webView else {
-      apply(motion.show(loading: false, progress: 0, reduced: reduced))
+    switch binding.attach(
+      webView,
+      hasObservers: !webViewWatch.isEmpty,
+      loading: webView?.isLoading ?? false,
+      progress: webView?.estimatedProgress ?? 0,
+      reduced: reduced
+    ) {
+    case .unchanged:
       return
+    case .detach(let step):
+      webViewWatch = []
+      apply(step)
+    case .attach(let step):
+      webViewWatch = []
+      apply(step)
+      guard let webView else { return }
+      webViewWatch = [
+        webView.observe(\.isLoading, options: [.new]) { [weak self] view, _ in
+          MainActor.assumeIsolated { self?.loadingChanged(view) }
+        },
+        webView.observe(\.estimatedProgress, options: [.new]) { [weak self] view, _ in
+          MainActor.assumeIsolated { self?.progressChanged(view) }
+        },
+      ]
     }
-    apply(motion.show(loading: webView.isLoading, progress: webView.estimatedProgress, reduced: reduced))
-    webViewWatch = [
-      webView.observe(\.isLoading, options: [.new]) { [weak self] view, _ in
-        MainActor.assumeIsolated { self?.loadingChanged(view) }
-      },
-      webView.observe(\.estimatedProgress, options: [.new]) { [weak self] view, _ in
-        MainActor.assumeIsolated { self?.progressChanged(view) }
-      },
-    ]
   }
 
   @MainActor
   private func loadingChanged(_ webView: WKWebView) {
-    guard webView === observedWebView else { return }
-    apply(webView.isLoading ? motion.began(progress: webView.estimatedProgress, reduced: reduced) : motion.ended())
+    guard binding.source === webView else { return }
+    apply(webView.isLoading ? binding.motion.began(progress: webView.estimatedProgress, reduced: reduced) : binding.motion.ended())
   }
 
   @MainActor
   private func progressChanged(_ webView: WKWebView) {
-    guard webView === observedWebView, webView.isLoading else { return }
-    apply(motion.progressed(webView.estimatedProgress, reduced: reduced))
+    guard binding.source === webView, webView.isLoading else { return }
+    apply(binding.motion.progressed(webView.estimatedProgress, reduced: reduced))
   }
 
   @MainActor
   private func reduceMotionChanged() {
-    guard motion.phase == .loading else { return }
+    guard binding.motion.phase == .loading else { return }
     let now = CACurrentMediaTime()
     let shown = track.fill(at: now)
     if reduced {
-      let settled = max(motion.target, shown)
-      motion.syncTarget(to: settled)
+      let settled = max(binding.motion.target, shown)
+      binding.motion.syncTarget(to: settled)
       bar.removeAnimation(forKey: Self.fillKey)
       setModel(fill: settled, opacity: 1)
       track = .rest(settled)
@@ -202,7 +210,7 @@ final class PageLoadingLineView: ExpoView {
       }
       fadeGeneration += 1
       bar.removeAnimation(forKey: Self.fadeKey)
-      motion.syncTarget(to: shown)
+      binding.motion.syncTarget(to: shown)
       setModel(fill: shown, opacity: 1)
       advance(to: to, creep: creep, timing, from: shown, at: now)
     case .finish:
@@ -268,7 +276,7 @@ final class PageLoadingLineView: ExpoView {
     CATransaction.setCompletionBlock { [weak self] in
       MainActor.assumeIsolated {
         guard let self, self.fadeGeneration == generation else { return }
-        self.motion.faded()
+        self.binding.motion.faded()
         self.setModel(fill: 0, opacity: 0)
         self.track = .rest(0)
       }

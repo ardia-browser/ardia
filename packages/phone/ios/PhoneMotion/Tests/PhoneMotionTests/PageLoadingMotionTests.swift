@@ -146,4 +146,56 @@ private func creep(_ target: Double) -> Double { PageLoadingMotion.creep(from: t
     #expect(midFinish > 0.4 && midFinish < 1)
     #expect(finishing.fill(at: 300.14) == 1)
   }
+
+  @Test func `rebinding from a loading live tab to a non-live page hides and resets the loading line immediately`() {
+    final class FakeWebView {}
+    let liveWebView = FakeWebView()
+    var binding = PageLoadingBinding()
+
+    #expect(
+      binding.attach(liveWebView, hasObservers: false, loading: true, progress: 0.35)
+        == .attach(.snap(fill: 0.35, creep: creep(0.35)))
+    )
+    #expect(binding.motion.phase == .loading)
+    #expect(binding.motion.target == 0.35)
+    #expect(binding.source === liveWebView)
+
+    binding.detachSource()
+    #expect(binding.attach(nil, hasObservers: false, loading: false, progress: 0) == .detach(.rest(fill: 0, shown: false)))
+    #expect(binding.motion.phase == .idle)
+    #expect(binding.motion.target == 0)
+    #expect(binding.source == nil)
+
+    _ = binding.attach(liveWebView, hasObservers: false, loading: true, progress: 0.5)
+    _ = binding.motion.ended()
+    #expect(binding.motion.phase == .finishing)
+    binding.detachSource()
+    #expect(binding.attach(nil, hasObservers: false, loading: false, progress: 0) == .detach(.rest(fill: 0, shown: false)))
+    #expect(binding.motion.phase == .idle)
+    #expect(binding.motion.target == 0)
+  }
+
+  @Test func `discarding a live tab webView resets the line while re-observing the same live webView stays unchanged`() {
+    final class FakeWebView {}
+    let first = FakeWebView()
+    let second = FakeWebView()
+    var binding = PageLoadingBinding()
+
+    #expect(
+      binding.attach(first, hasObservers: false, loading: true, progress: 0.25)
+        == .attach(.snap(fill: 0.25, creep: creep(0.25)))
+    )
+    #expect(binding.attach(first, hasObservers: true, loading: true, progress: 0.8) == .unchanged)
+    #expect(binding.motion.target == 0.25)
+
+    #expect(binding.attach(nil, hasObservers: true, loading: false, progress: 0) == .detach(.rest(fill: 0, shown: false)))
+    #expect(binding.motion.phase == .idle)
+    #expect(binding.source == nil)
+
+    #expect(
+      binding.attach(second, hasObservers: false, loading: false, progress: 1)
+        == .attach(.rest(fill: 0, shown: false))
+    )
+    #expect(binding.source === second)
+  }
 }

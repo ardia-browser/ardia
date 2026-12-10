@@ -679,6 +679,7 @@ test("TabGrid only enables scrollsToTop while shown", () => {
       useBackdropDark: () => false,
       useTheme: () => ({ canvas: "#fff", dark: false, headerText: "#000", spaceAccentGlyph: "#00f", cardEdge: "#ccc" }),
     },
+    "../browsing/ChromeGlass": { ChromeGlass: Symbol("ChromeGlass") },
     "../ui/motion": { spring: () => ({ stiffness: 300, damping: 28, mass: 1 }) },
     "./DeckCard": { CardIcon: Symbol("CardIcon"), CardMenu: Symbol("CardMenu"), deckHeaderTitle: () => "Example", ReceivedBadge: Symbol("ReceivedBadge") },
     "./tabCard": { CLOSE_TAB: "Close Tab", tabCardAccess: () => ({}), tabCardTitle: () => "Example", tabCardTitleText: {} },

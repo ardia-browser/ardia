@@ -471,7 +471,7 @@ export const deckChromeLayout = {
   pillSpacing: 8,
   pillSpecs: 20,
   barCircle: controlSize.bar,
-  barGap: 8,
+  barGap: Platform.OS === "ios" ? phoneBarInsets.gap : 8,
   searchLead: 13,
   searchTrail: 16,
   searchTrailFilled: 8,

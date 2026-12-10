@@ -521,6 +521,7 @@ test("all glass bar button consumers wire round={true} to PressInPlace and activ
       "../ui/sfSymbolNames": { SF_SYMBOL_NAMES: { gearshape: "gearshape" } },
       "../settings/UpdateDot": { NoticeDot: Stub("NoticeDot"), dotBesideGlyph: () => ({}), withUpdateWords: (label: string) => label },
       "../browsing/BarGlass": { BarGlass: Stub("BarGlass") },
+      "../tabs/ChromeButtons": { FadingGlyphs: Stub("FadingGlyphs") },
     },
     { icon: "gearshape", label: "Settings", testID: "startSettings", dark: false, incognito: false, onPress: () => { startPressed++; } },
   );
@@ -537,6 +538,8 @@ test("all glass bar button consumers wire round={true} to PressInPlace and activ
     "../../state/tabs/hooks": { useCanReopen: () => false, useIncognito: () => false },
     "../../lib/sharedWords": { actionWords: { newTab: "New Tab", newIncognitoTab: "New Incognito Tab" } },
     "../ui/MenuTrigger": { MenuTrigger: Stub("MenuTrigger") },
+    "../browsing/ChromeGlass": { ChromeGlass: Stub("ChromeGlass") },
+    "../browsing/PlusSurface": { PlusSurface: Stub("PlusSurface") },
     "../browsing/BarGlass": { usePlusTint: () => ({ glass: null, glyph: null }) },
   };
 

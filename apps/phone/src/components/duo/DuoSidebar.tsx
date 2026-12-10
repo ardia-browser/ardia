@@ -18,7 +18,8 @@ import { useTabs } from "../../state/tabs/store";
 import { plusMenuCloses, recencyOrder, type BrowserTab } from "../../state/tabs/tabModels";
 import { countUsage } from "../../state/telemetry/telemetry";
 import { actionWords, incognitoWords } from "../../lib/sharedWords";
-import { backdropShade, capsule, ChromeSurface, ConfirmSheet, Favicon, font, iconRoles, IncognitoSpecs, PlateInk, rolesFor, shadowCss, smoothCorners, startInk, startLayout, SurfaceInkProvider, surfaceInkFor, Symbol, Tappable, tabsInk, tabsLayout, useTheme, type Confirmation, usePressStyle } from "../ui";
+import { backdropShade, capsule, ConfirmSheet, Favicon, font, iconRoles, IncognitoSpecs, PlateInk, rolesFor, shadowCss, smoothCorners, startInk, startLayout, SurfaceInkProvider, surfaceInkFor, Symbol, Tappable, tabsInk, tabsLayout, useTheme, type Confirmation, usePressStyle } from "../ui";
+import { ChromeGlass } from "../browsing/ChromeGlass";
 import { legibleInk } from "../../lib/color";
 import { plateIsDark } from "../../lib/readableInk";
 import { confirmInSheet, MenuTrigger, spaceSystemImage } from "../ui/MenuTrigger";
@@ -282,7 +283,7 @@ function TabRow({ tab, dark: listDark, selected, onOpen, onCloseTab }: { tab: Br
     <MenuTrigger frost={null} items={[{ label: CLOSE_TAB, icon: "xmark", destructive: true, onPress: onCloseTab }]} haptic={menuOpenedHaptic} dark={dark} place={{ width: tabsLayout.menuWidth }} style={styles.rowPitch}>
       {({ onLongPress }) => (
         <View testID={`duoSidebarRow:${tab.id}`} style={styles.row}>
-          {selected ? <ChromeSurface testID="duoSidebarRowGlass" shape="rounded" cornerRadius={DUO.sidebarRowRadius} interactive={false} incognito={tab.isPrivate} dark={dark} style={StyleSheet.absoluteFill} /> : null}
+          {selected ? <ChromeGlass testID="duoSidebarRowGlass" shape="rounded" cornerRadius={DUO.sidebarRowRadius} interactive={false} incognito={tab.isPrivate} dark={dark} style={StyleSheet.absoluteFill} /> : null}
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={title}
@@ -334,12 +335,12 @@ function SidebarTile({ tile, dark, onOpen }: { tile: PinnedTile; dark: boolean; 
   const label = remoteTitle(tile.title, tile.url);
   const incognito = useTabPrivate(useSelectedTab());
   const face = (onPress: () => void) => (
-    <Tappable kind="icon" label={label} hint={folder ? "Shows the folder’s tabs." : undefined} onPress={onPress} style={styles.tileSlot}>
-      <ChromeSurface testID="duoSidebarTile" shape="rounded" cornerRadius={startLayout.tileRadius} incognito={incognito} dark={dark} style={styles.tile}>
+    <Tappable kind="icon" scales={false} label={label} hint={folder ? "Shows the folder’s tabs." : undefined} onPress={onPress} style={styles.tileSlot}>
+      <ChromeGlass testID="duoSidebarTile" shape="rounded" cornerRadius={startLayout.tileRadius} incognito={incognito} dark={dark} style={styles.tile}>
         <View pointerEvents="none" style={folder ? styles.folderInk : null}>
           {folder ? <PlateInk>{(plate) => <Symbol name="folderFill" size={startLayout.tileIcon * startLayout.folderIconShare} color={legibleInk(plate.roles.formAccent, plate.dark)} />}</PlateInk> : <Favicon iconUrl={null} pageUrl={tile.url} size={startLayout.tileIcon} />}
         </View>
-      </ChromeSurface>
+      </ChromeGlass>
     </Tappable>
   );
   if (!folder) return face(() => onOpen(tile));

@@ -1,13 +1,15 @@
-import { StyleSheet, type ViewProps, type ViewStyle } from "react-native";
+import { StyleSheet, View, type ViewProps, type ViewStyle } from "react-native";
 import { haptics } from "../../state/app/haptics";
 import Animated, { useAnimatedStyle, type SharedValue } from "react-native-reanimated";
 import { newIncognitoTab, newRegularTab, newTab, reopenLastClosed } from "../../state/browse/store";
 import { menuOpenedHaptic } from "../../state/browse/tabMenus";
 import { useCanReopen, useIncognito } from "../../state/tabs/hooks";
 import { actionWords, incognitoWords } from "../../lib/sharedWords";
-import { capsule, ChromeSurface, controlSize, iconRoles, PlatePlusGlyph, PlateSymbol, PlateSystemGlyph, PressInPlace, startLayout, type MenuItem, type SymbolName } from "../ui";
+import { BarPlusGlyph, capsule, controlSize, iconRoles, PlateInk, PlateSymbol, PlateSystemGlyph, PressInPlace, startLayout, type MenuItem, type SymbolName } from "../ui";
 import { MenuTrigger } from "../ui/MenuTrigger";
 import { PressedGlyph } from "../ui/PressInPlace";
+import { ChromeGlass } from "../browsing/ChromeGlass";
+import { PlusSurface } from "../browsing/PlusSurface";
 import { usePlusTint } from "../browsing/BarGlass";
 
 const CIRCLE_SYSTEM_NAMES: Partial<Record<SymbolName, string>> = {
@@ -62,7 +64,7 @@ export function GlassCircleButton({ icon, label, hint, testID, diameter = contro
   const size = { width: diameter, height: diameter };
   return (
     <PressInPlace label={label} hint={hint} onPress={onPress} onPressIn={haptics.barPress} dims="glyph" scales={false} round style={[styles.centered, size]}>
-      <ChromeSurface testID={testID} shape="circle" cornerRadius={capsule(diameter)} incognito={incognito} dark={dark} shown={glassShown} shownMs={glassShownMs} underlay={underlay} style={[styles.centered, size]}>
+      <ChromeGlass testID={testID} shape="circle" cornerRadius={capsule(diameter)} incognito={incognito} dark={dark} shown={glassShown} shownMs={glassShownMs} underlay={underlay} style={[styles.centered, size]}>
         <PressedFadingGlyphs testID={`${testID}Glyph`} pointerEvents="none" fade={glyphFade}>
           {CIRCLE_SYSTEM_NAMES[icon] ? (
             <PlateSystemGlyph systemName={CIRCLE_SYSTEM_NAMES[icon]} pointSize={CIRCLE_SYSTEM_GLYPH} weight="medium" name={icon} size={startLayout.circleGlyph} />
@@ -70,29 +72,33 @@ export function GlassCircleButton({ icon, label, hint, testID, diameter = contro
             <PlateSymbol name={icon} size={startLayout.circleGlyph} />
           )}
         </PressedFadingGlyphs>
-      </ChromeSurface>
+      </ChromeGlass>
     </PressInPlace>
   );
 }
 
 export const PLUS_HINT = "Touch and hold for more options.";
 
-export type PlusMenuButtonProps = Look & ChromeFade & { width: number; label: string; testID: string; place: ViewStyle; drawn?: boolean; menusShown?: boolean; frost?: string | null; onMenu?: (open: boolean) => void; onCloseAll?: () => void };
+export type PlusMorphIds = { anchor: string; face: string };
 
-export function PlusMenuButton({ width, label, testID, dark, incognito = false, place, drawn = false, menusShown = true, frost, onMenu, onCloseAll, glassShown, glassShownMs, glyphFade }: PlusMenuButtonProps) {
+export type PlusMenuButtonProps = Look & ChromeFade & { width: number; label: string; testID: string; place: ViewStyle; drawn?: boolean; menusShown?: boolean; frost?: string | null; morphIds?: PlusMorphIds; onPlus?: () => void; onMenu?: (open: boolean) => void; onCloseAll?: () => void };
+
+export function PlusMenuButton({ width, label, testID, dark, incognito = false, place, drawn = false, menusShown = true, frost, morphIds, onPlus = newTab, onMenu, onCloseAll, glassShown, glassShownMs, glyphFade }: PlusMenuButtonProps) {
   const tabIncognito = useIncognito();
   const canReopen = useCanReopen();
   const plusTint = usePlusTint(incognito, dark);
   const size = { width, height: controlSize.bar };
   return (
-    <MenuTrigger items={plusMenu(tabIncognito, canReopen, onCloseAll)} trigger="longPress" haptic={menuOpenedHaptic} disabled={!menusShown} frost={frost} onOpen={() => onMenu?.(true)} onClose={() => onMenu?.(false)} place={place} drawn={drawn} style={size}>
+    <MenuTrigger items={plusMenu(tabIncognito, canReopen, onCloseAll)} trigger="longPress" haptic={menuOpenedHaptic} disabled={!menusShown} frost={frost} onOpen={() => onMenu?.(true)} onClose={() => onMenu?.(false)} previewRadius={capsule(size.height)} place={place} drawn={drawn} style={size}>
       {({ onLongPress }) => (
-        <PressInPlace label={label} hint={PLUS_HINT} onPress={newTab} onLongPress={onLongPress ?? noop} onPressIn={haptics.barPress} dims="glyph" scales={false} round style={size}>
-          <ChromeSurface testID={testID} shape={width === size.height ? "circle" : "capsule"} cornerRadius={capsule(size.height)} incognito={incognito} dark={dark} shown={glassShown} shownMs={glassShownMs} glassTint={plusTint.glass} style={[styles.centered, size]}>
-            <PressedFadingGlyphs testID={`${testID}Glyph`} pointerEvents="none" fade={glyphFade}>
-              <PlatePlusGlyph color={plusTint.glyph} />
+        <PressInPlace label={label} hint={PLUS_HINT} onPress={onPlus} onLongPress={onLongPress ?? noop} onPressIn={haptics.barPress} dims="glyph" scales={false} round style={size}>
+          <View nativeID={morphIds?.anchor} style={size}>
+          <PlusSurface testID={testID} shape={width === size.height ? "circle" : "capsule"} cornerRadius={capsule(size.height)} incognito={incognito} dark={dark} followsPage={false} shown={glassShown} shownMs={glassShownMs} tint={plusTint.glass} style={[styles.centered, size]}>
+            <PressedFadingGlyphs testID={`${testID}Glyph`} nativeID={morphIds?.face} collapsable={false} pointerEvents="none" fade={glyphFade}>
+              <PlateInk>{(plate) => <BarPlusGlyph color={plusTint.glyph ?? plate.roles.label} />}</PlateInk>
             </PressedFadingGlyphs>
-          </ChromeSurface>
+          </PlusSurface>
+          </View>
         </PressInPlace>
       )}
     </MenuTrigger>

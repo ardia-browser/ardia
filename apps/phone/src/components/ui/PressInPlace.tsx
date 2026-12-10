@@ -136,10 +136,10 @@ export function PressInPlace({ label, hint, value, longPressLabel, actions, onPr
   );
 }
 
-export function GlyphPressFace({ testID, disabled = false, children }: { testID: string; disabled?: boolean; children: ReactNode }) {
+export function GlyphPressFace({ testID, disabled = false, scales = true, children }: { testID: string; disabled?: boolean; scales?: boolean; children: ReactNode }) {
   const reduceMotion = useReduceMotion();
   const { held, touch } = usePressTouch(testID, disabled, reduceMotion);
-  const scaleLook = useAnimatedStyle(() => ({ transform: [{ scale: pressedScale("glyph", disabled ? 0 : held.value, reduceMotion) }] }), [disabled, reduceMotion]);
+  const scaleLook = useAnimatedStyle(() => ({ transform: [{ scale: scales ? pressedScale("glyph", disabled ? 0 : held.value, reduceMotion) : 1 }] }), [disabled, reduceMotion, scales]);
   return (
     <GestureDetector gesture={touch}>
       <Animated.View testID="glyphPressFace" collapsable={false} style={scaleLook}>

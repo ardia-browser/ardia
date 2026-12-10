@@ -343,6 +343,7 @@ function setupTabGrid(options: { platform?: "ios" | "android"; dragAvailable?: b
       useBackdropDark: () => false,
       useTheme: () => ({ canvas: "#fff", dark: false, headerText: "#000", spaceAccentGlyph: "#00f", cardEdge: "#ccc" }),
     },
+    "../browsing/ChromeGlass": { ChromeGlass: Symbol("ChromeGlass") },
     "../ui/motion": motionMod,
     "./DeckCard": { CardIcon: Symbol("CardIcon"), CardMenu, deckHeaderTitle: (_t: unknown, title: string) => title, ReceivedBadge: Symbol("ReceivedBadge") },
     "./tabCard": tabCardMod,
@@ -472,6 +473,7 @@ function setupTabGrid(options: { platform?: "ios" | "android"; dragAvailable?: b
         useBackdropDark: () => false,
         useTheme: () => ({ canvas: "#fff", dark: false, headerText: "#000", spaceAccentGlyph: "#00f", cardEdge: "#ccc" }),
       },
+      "../browsing/ChromeGlass": { ChromeGlass: Symbol("ChromeGlass") },
       "../ui/motion": motionMod,
       "./DeckCard": { CardIcon: Symbol("CardIcon"), CardMenu, deckHeaderTitle: (_t: unknown, title: string) => title, ReceivedBadge: Symbol("ReceivedBadge") },
       "./tabCard": tabCardMod,
@@ -617,6 +619,7 @@ test("TabGrid blocks taps and swipes while dragging, and handles single-tab and 
 
   const ready = ctx.renderTile(soloTileEl);
   const readyClose = findElements(ready.initial, (el) => el.props.testID === "tabGridClose")[0]!;
+  assert.equal(readyClose.props.scales, false);
   (readyClose.props.onPress as () => void)();
   assert.deepEqual(closed, ["solo"]);
   assert.deepEqual(ready.tileHaptics, ["land"]);

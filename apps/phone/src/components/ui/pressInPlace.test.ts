@@ -7,7 +7,9 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import * as sharedMotion from "../../lib/sharedMotion.ts";
 import * as trayMotion from "../../lib/trayMotion.ts";
+import * as bottomBarSpan from "../../lib/bottomBarSpan.ts";
 import * as sheetDrag from "../../lib/sheetDrag.ts";
+import * as sheetFrame from "../../lib/sheetFrame.ts";
 import * as sheetPresence from "../../lib/sheetPresence.ts";
 import * as hitTarget from "./hitTarget.ts";
 import * as pressStyleSplit from "./pressStyleSplit.ts";
@@ -1078,7 +1080,9 @@ function sheetHarness(reduceMotion: { value: boolean }, material: boolean) {
     "react-native-gesture-handler": { Gesture: { Pan: () => pan.gesture } },
     "react-native-reanimated": harness.reanimated,
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 0, left: 0, right: 0, bottom: 0 }) },
+    "../../lib/bottomBarSpan": bottomBarSpan,
     "../../lib/sheetDrag": sheetDrag,
+    "../../lib/sheetFrame": sheetFrame,
     "../../lib/sheetPresence": sheetPresence,
     "../../lib/trayMotion": trayMotion,
     "../../lib/color": { withAlpha: () => "" },
@@ -1094,7 +1098,7 @@ function sheetHarness(reduceMotion: { value: boolean }, material: boolean) {
     "./FabricCatchUp": {},
     "./Menu": { MenuFrostProvider: {} },
     "./theme": {},
-    "./tokens": { sheetInk: {}, sheetLayout: { iPhoneTopGap: 0 }, tabsLayout: {} },
+    "./tokens": { floatingPanelLayout: { inset: 0 }, sheetInk: {}, sheetLayout: { iPhoneTopGap: 0 }, tabsLayout: {} },
     "./GesturePressable": {},
     "./Overlay": {},
     "./Symbol": {},

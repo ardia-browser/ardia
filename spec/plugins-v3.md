@@ -49,32 +49,49 @@ over a config folder with the same id. The id must equal the folder name.
 }
 ```
 
-`process`, `fs` and `net` take `true` or a list of what they use (shown on the card); the rest are
+`process`, `fs` and `net` take `true` or a list of what they use (shown under **What it gets**). The rest are
 `true`/`false`. `storage` and `theme` are always available. A plugin needs `main`, a dock or a slot.
 
-## Access Disclosure Card and grants
+## Plugin settings and grants
 
-Settings › Plugins › Plugin Access shows one card per manifest 3 plugin, grouped by blast radius
+Settings › Plugins lists every installed plugin (official and your own) as one row with one On/Off
+switch. Its page's **What it gets** lists everything it declares, grouped by blast radius
 (Subprocesses, Filesystem, Network, CDP DevTools, Engine & Browser State, Browser & Tabs, Chrome &
-Window Overrides, Extensions & Page Scripts, WebView Origins, Secrets & Clipboard), with toggles:
-Enabled, Private Windows, Subprocesses, Ardia Data & Config, Engine Services, UI Overrides, Replace
-the Whole Window, Show Tabs in Its Panels, Show Its Web Pages, Chrome Extensions, Page Scripts and
-Styles.
+Window Overrides, Extensions & Page Scripts, WebView Origins, Secrets & Clipboard, plus Private
+Windows and, for Command Line, Ardia control), and is never empty: a plugin that declares nothing
+says it has no special access. Installing an official plugin turns it on.
 
-- Nothing runs until the user turns **Enabled** on. Approval records a hash of the plugin's id,
+- Nothing runs until the user turns the plugin on. Your own plugins ask first, listing **What it
+  gets**; the switch sends the access it showed, and a `plugin.json` that changed since is refused
+  until it's turned on again. Turning it on grants everything **What it gets**
+  lists (the ledger still keeps Enabled, Private Windows, Subprocesses, Ardia Data & Config, Engine
+  Services, UI Overrides, Replace the Whole Window, Show Tabs in Its Panels, Show Its Web Pages,
+  Chrome Extensions and Page Scripts and Styles apart), and never a capability the manifest doesn't
+  declare. Approval records a hash of the plugin's id,
   name, description and declared capabilities; when a new version asks for more or renames itself,
-  the plugin stays off until reviewed again, and a runtime already going stops as soon as Ardia
+  the plugin stays off until it's turned on again, and a runtime already going stops as soon as Ardia
   rediscovers the changed, broken or deleted `plugin.json`. **Enabled** can always be turned off
   while a plugin runs, whatever its `plugin.json` now says.
+- The official Command Line plugin's switch is also the control switch: turning it on (or installing
+  it) lets the `ardia` command and the programs you let in reach the control socket, and turning it
+  off or removing it shuts the socket. Its switch shows whether control is on, so control left on
+  while the plugin itself is off (turned off in the Plugin Inspector, or waiting on new access)
+  still has a switch that turns it off. Settings › Advanced › Let programs control Ardia is available
+  where Command Line isn't offered. It also lets existing profiles turn off control when Command Line
+  is absent. Programs that aren't part of Ardia still ring the doorbell and
+  are listed under Programs you let in on Command Line's page, which also holds Show the control
+  pill. Settings › Advanced keeps only Automation rules for Command Line installs; Let programs
+  control Ardia and Show the control pill sit there only while Command Line isn't installed.
 - A toggle saves first, then brings the runtime in line with the latest saved grants one plugin
   change at a time, so a quick off and on never leaves an enabled plugin stopped. A grant that
-  can't be saved is shown on the card and never kept; turning off still stops the plugin and says
+  can't be saved is shown on the plugin's row and never kept; turning off still stops the plugin and says
   the change won't last past a restart.
 - `capabilities.fullAccess: true` is a shorthand that requests full browser access across state,
   engine, browser, tabs, filesystem, Ardia data/config, network, subprocesses, CDP, secrets,
   clipboard, workers, shortcuts, chrome, UI overrides, windowRoot, and tabViewport. High-blast-radius
-  toggles (Subprocesses, Ardia Data & Config, Engine Services, Window Root, Tab Viewport, WebView
-  Origins, Private Windows) always require their own explicit grant.
+  grants (Subprocesses, Ardia Data & Config, Engine Services, Window Root, Tab Viewport, WebView
+  Origins, Private Windows) are only ever granted when the manifest declares them, and are listed
+  under **What it gets** before the switch is turned on.
 - Grants live in `<data>/PluginsV3/grants.json` (the grant ledger stays write-protected from plugins
   even when Ardia Data & Config is granted).
 
@@ -130,7 +147,35 @@ The other declared slots are accepted but not rendered yet (#8079).
   images are checked to at most 8192×8192 / 16 MP decoded and share a 128 MiB per-plugin decoded
   raster budget.
 - Standard native widgets in `ardia/widgets`: `TextInput`, `LiquidGlass`, `VirtualList`, `Markdown`,
-  `TabViewport`, `NativeSlot`, `DockArea`, `WebView`, `Canvas`, `Favicon`, `Modal`, and `Animated`.
+  `TabViewport`, `NativeSlot`, `DockArea`, `WebView`, `Canvas`, `Favicon`, `Modal`, `Animated`,
+  `PinnedTile`, `TabRow`, `StripTab`, `PinnedFolder`, `TabGroup`, and `TabHoverCard`.
+- `PinnedTile`, `TabRow`, and `StripTab` draw a tab exactly as the sidebar's pinned grid, the
+  vertical tab list, and the horizontal tab strip do, from plain data instead of a live tab id, so
+  a plugin can show tabs that are closed, archived, saved, remote, or made up. They take the
+  `ardia/tabs` tab fields (`url`, `title`, `favicon`, `active`, `asleep`, `unloaded`, `discarded`,
+  `audible`, `muted`, `unreadCount`), so a tab from `list()` or `active()` spreads straight in, plus
+  `icon`, `selected`, `hoverable`, and `width` (`TabRow` also takes `depth` and `loading`). `asleep`
+  (or `discarded`) dims the face as the sidebar does for a sleeping tab, and `unloaded` as it does
+  for an unloaded pinned page, which also leaves a Top App tile bare. Each render draws with the
+  window's current theme, glass, Minimalism mode, interface scale, and appearance settings, through
+  the same face code as the stock chrome. They carry no behaviour of their own: wrap one in an
+  element with `onClick`, `onHover` or drag handlers to make it act.
+- `PinnedFolder` and `TabGroup` draw the sidebar's two containers the same way. `PinnedFolder`
+  takes `members` (an array of those tab fields), `open`, `hoverable`, and `width`: it draws the
+  mosaic of the first four members, or the active member's tile with a folder badge, as the pinned
+  grid does; `hoverable` holds for that standing-in tile too. `TabGroup` takes `title`, `color` (the `ardia/tabs` group colour keys), `icon`, `open`,
+  `hoverable`, and `width`, draws the box, folder or icon, title, and chevron, and lays its
+  children out as member rows inside the box. It draws whatever children it is given, so the
+  plugin decides which members a closed group still shows. Clicking its header emits `onToggle`
+  with the open state it asks for; the plugin owns that state.
+- `TabHoverCard` draws the tab hover card the same way: the sidebar's backdrop, shadow and rim, the
+  favicon (through the plugin's image loader), title and address, and the sleeping note for an
+  `asleep` or `discarded` tab. It takes the same tab fields plus `homeUrl`, so a pinned tab from
+  `ardia/tabs` that has moved away from its home shows the pinned line and away title as the stock
+  card does. `actions` is a row of up to eight buttons
+  drawn like the stock card's pinned-tile buttons, each `{ id, label, icon, active }` with `icon`
+  an SF Symbol name; pressing one emits `onAction` with its `id`. The card does not show, hide, or
+  place itself: the plugin puts it where it belongs and shows it from its own hover state.
 - `<Animated>` interpolates `x`, `y`, `width`, `height`, `opacity`, and `radius` (`linear`,
   `ease-out`, `ease-in-out`, or `spring`) directly on GPUI's render thread at native frame rate
   around its children without per-frame JS turns.

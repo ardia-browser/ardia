@@ -4,6 +4,7 @@ use gpui::AppContext as _;
 use gpui::TestAppContext;
 
 use super::support::MacGlass;
+use super::support::leaked;
 use crate::UiHost;
 use crate::media::session::{MediaAction, NowPlaying};
 use crate::mock::HostCall;
@@ -826,10 +827,6 @@ fn on_a_call(browser: &Browser, tab: &ardia_state::TabId) {
             screen: false,
         },
     );
-}
-
-fn leaked(text: String) -> &'static str {
-    Box::leak(text.into_boxed_str())
 }
 
 #[gpui::test]

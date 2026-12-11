@@ -17,32 +17,24 @@ FULL = (
     "third_party/*",
     ".github/workflows/*",
     ".github/actions/rust-*",
+    "scripts/ci/rustup.sh",
     "scripts/ci/gpui-*",
     "scripts/gpui-checks.sh",
     "scripts/lib/runtime-shaders.sh",
 )
-BUNDLE = (
-    "Cargo.toml",
-    "Cargo.lock",
-    "*/Cargo.toml",
-    "*/Cargo.lock",
-    "third_party/gpui/*",
-    "scripts/build-gpui-macos*",
-    "scripts/release/gpui-*",
-    "resources/*",
-    "*/resources/*",
-    "*/icons/*",
-    "*.icns",
-    "*.xcassets/*",
-)
 MAC_ONLY = (
-    "crates/ardia-app/src/webkit/*",
     "crates/ardia-app/swift/*",
     "crates/ardia-app/tests/macos_integration/*",
     "*.mm",
     "*.swift",
     "*_macos.rs",
     "scripts/build-gpui-macos*",
+)
+READ_ON_EVERY_PLATFORM = (
+    "crates/ardia-engine/src/macos/bridge.mm",
+    "crates/ardia-ui/tests/fixtures/WindowTreatmentView.swift",
+    "engine/chromium/src/chrome/browser/ardia/*.mm",
+    "engine/ardiacore/src/ardia/core/*.mm",
 )
 
 
@@ -59,6 +51,10 @@ def cargo_packages():
 
 def matches(path, patterns):
     return any(fnmatchcase(path, pattern) for pattern in patterns)
+
+
+def mac_only(path):
+    return matches(path, MAC_ONLY) and not matches(path, READ_ON_EVERY_PLATFORM)
 
 
 def reverse_closure(packages, touched):
@@ -88,8 +84,7 @@ def plan(packages, paths, full=False):
         selected = reverse_closure(packages, touched)
     names = sorted(packages[path]["name"] for path in selected)
     is_full = selected == set(packages)
-    bundle = full or any(matches(path, BUNDLE) for path in paths)
-    desktop = full or not paths or not all(matches(path, MAC_ONLY) for path in paths)
+    desktop = full or not paths or not all(mac_only(path) for path in paths)
     macos_attached = full or not paths or any(
         matches(path, FULL) or path.startswith("third_party/gpui/") for path in paths
     )
@@ -105,7 +100,6 @@ def plan(packages, paths, full=False):
         "crates_csv": ",".join(packages[path]["name"] for path in sorted(selected) if path.startswith("crates/")),
         "full": is_full,
         "desktop": desktop,
-        "bundle": bundle,
         "macos_visual": "ardia-ui" in names,
         "macos_attached": macos_attached,
     }

@@ -27,6 +27,7 @@ import { pathToFileURL } from "node:url";
 const { attach } = await import(pathToFileURL(process.argv[1]).href);
 try { await attach(process.argv[2]).quit({ graceful: false }); } catch {}
 ' "$root/scripts/lib/instance.mjs" "$check_data" >/dev/null 2>&1 || true
+  ardia_ls_forget "$app"
   rm -rf "$check_data"
 }
 trap cleanup EXIT

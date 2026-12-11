@@ -11,15 +11,11 @@ use gpui::{
     VisualTestContext, WindowAppearance, WindowHandle, point, px,
 };
 
+use super::support::bounds;
 use crate::mock::MockUiHost;
 use crate::settings::SettingsWindowView;
 use crate::tests::support::Browser;
 use crate::{UiHost, bind_global_keybindings, open_settings_window};
-
-fn bounds(v: &mut VisualTestContext, sel: &str) -> Bounds<Pixels> {
-    v.update(|w, _| w.debug_bounds(sel))
-        .unwrap_or_else(|| panic!("{sel}"))
-}
 
 fn click_at(v: &mut VisualTestContext, pos: Point<Pixels>) {
     v.simulate_click(pos, Modifiers::none());

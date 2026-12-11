@@ -336,7 +336,7 @@ fn clone_checked(from: &std::fs::File, file: &Path, limit: u64) -> Option<bool> 
     Some(fits)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn clone_checked(_: &std::fs::File, _: &Path, _: u64) -> Option<bool> {
     None
 }

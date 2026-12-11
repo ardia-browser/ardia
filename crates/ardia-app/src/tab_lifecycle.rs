@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use ardia_engine::{BrowserEngine, EngineTabId};
 use ardia_state::actions::{Action, PageUpdate};
 use ardia_state::model::{Millis, PageKind};
-use ardia_state::settings::{BatterySaverWhen, MemorySaverMode, NewTabOpens, Settings};
+use ardia_state::settings::{BatterySaverWhen, MemorySaverMode, NewTabOpens, OnLaunch, Settings};
 use ardia_state::store::{Interest, Subscription};
 use ardia_state::tabs::Tab;
 use ardia_state::windows::{BrowserWindow, Toast, ToastKind, WindowKind};
@@ -476,6 +476,9 @@ pub fn recent_tabs_to_reload(
     count: usize,
     now: Millis,
 ) -> Vec<TabId> {
+    if state.settings.on_launch() == OnLaunch::KeepTabsUnloaded {
+        return Vec::new();
+    }
     let since = now - RECENT_TABS_WITHIN_MS;
     let mut found: Vec<&Tab> = state
         .tabs
@@ -2446,6 +2449,16 @@ pub(crate) mod tests {
             recent_tabs_to_reload(&state, &shown, 4, now),
             vec![TabId::new("newest"), TabId::new("second")]
         );
+        assert_eq!(
+            recent_tabs_to_reload(&state, &shown, 1, now),
+            vec![TabId::new("newest")]
+        );
+        std::sync::Arc::make_mut(&mut state.settings).restore_tabs_unloaded = true;
+        assert!(
+            recent_tabs_to_reload(&state, &shown, 4, now).is_empty(),
+            "Keep tabs unloaded wakes no restored tab behind the user's back"
+        );
+        std::sync::Arc::make_mut(&mut state.settings).restore_session = false;
         assert_eq!(
             recent_tabs_to_reload(&state, &shown, 1, now),
             vec![TabId::new("newest")]

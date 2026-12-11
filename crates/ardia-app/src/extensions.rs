@@ -3237,8 +3237,10 @@ mod tests {
         );
     }
 
+    #[cfg(not(windows))]
     type SeenInstalls = Arc<parking_lot::Mutex<Vec<(String, Vec<u8>)>>>;
 
+    #[cfg(not(windows))]
     fn dropping_app(
         root: &std::path::Path,
     ) -> (
@@ -3276,6 +3278,7 @@ mod tests {
         (app, engine, seen)
     }
 
+    #[cfg(not(windows))]
     fn installs(engine: &ardia_engine::MockBrowserEngine) -> usize {
         engine
             .calls()
@@ -3290,6 +3293,7 @@ mod tests {
             .count()
     }
 
+    #[cfg(not(windows))]
     fn pump_until(app: &AppCoordinator, done: impl Fn() -> bool) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while !done() && std::time::Instant::now() < deadline {

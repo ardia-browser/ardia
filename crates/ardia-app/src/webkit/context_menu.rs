@@ -690,6 +690,7 @@ pub fn png_of_data_url(url: &str) -> Option<Vec<u8>> {
         .filter(|bytes| !bytes.is_empty())
 }
 
+#[cfg(any(test, target_os = "macos"))]
 pub(crate) fn finish_video_frame_capture(
     data_url: Option<&str>,
     on_frame: impl FnOnce(Vec<u8>),
@@ -706,6 +707,7 @@ pub(crate) fn finish_video_frame_capture(
     }
 }
 
+#[cfg(any(test, target_os = "macos"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SaveFrameOutcome {
     Canceled,
@@ -713,6 +715,7 @@ pub(crate) enum SaveFrameOutcome {
     Failed,
 }
 
+#[cfg(any(test, target_os = "macos"))]
 pub(crate) fn finish_video_frame_save<T, E>(
     confirmed_target: Option<T>,
     write: impl FnOnce(&T) -> Result<(), E>,

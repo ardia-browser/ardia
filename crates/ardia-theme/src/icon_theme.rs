@@ -1,5 +1,5 @@
 use crate::color::RgbaColor;
-use crate::tokens::{self, ColorRoles};
+use crate::tokens::ColorRoles;
 
 pub const MAX_THEME_SIDE: usize = 32;
 pub const OPAQUE_ALPHA: f32 = 0.975;
@@ -10,7 +10,6 @@ pub const RING_WIDTH: f32 = 3.0;
 pub const BLUR_RADIUS: f32 = 5.0;
 pub const BLUR_FILL_SCALE: f32 = 2.5;
 pub const BLUR_IMAGE_OPACITY: f32 = 0.22;
-pub const EMOJI_POINTS: f32 = 16.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum IconTheme {
@@ -264,25 +263,10 @@ pub fn dock_selection(
     }
 }
 
-pub fn dia_default_selection(dark: bool) -> DockSelection {
-    let dia = tokens::dia(dark);
-    DockSelection {
-        fill: DockFill::Solid(dia.tab_background_selected_primary),
-        ring: DockRing::Solid {
-            color: dia.dock_item_default_selection_stroke,
-            width: RING_WIDTH,
-        },
-        glyph: DockGlyph::Icon,
-    }
-}
-
-pub fn secondary_selection_fill(dark: bool) -> RgbaColor {
-    tokens::dia(dark).tab_background_selected_secondary
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tokens;
 
     fn solid(width: usize, height: usize, px: [u8; 4]) -> Vec<u8> {
         std::iter::repeat_n(px, width * height).flatten().collect()
@@ -400,10 +384,6 @@ mod tests {
         assert_eq!(
             selection.fill,
             DockFill::Solid(tokens::DARK.pinned_selected_fill)
-        );
-        assert_eq!(
-            dia_default_selection(true).fill,
-            DockFill::Solid(RgbaColor::BLACK)
         );
     }
 

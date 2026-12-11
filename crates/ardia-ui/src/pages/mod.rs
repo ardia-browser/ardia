@@ -184,9 +184,7 @@ pub fn plan_open(state: &BrowserState, window: &WindowId, kind: PageKind) -> Ope
         return OpenPlan::Activate(existing.clone());
     }
     match state.active_tab(window.as_str()) {
-        Some(active) if ardia_state::tabs::is_new_tab_url(&active.url) => {
-            OpenPlan::NavigateIn(active.id.clone())
-        }
+        Some(active) if active.shows_new_tab() => OpenPlan::NavigateIn(active.id.clone()),
         _ => OpenPlan::NewTab,
     }
 }

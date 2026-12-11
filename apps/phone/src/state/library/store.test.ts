@@ -9,6 +9,7 @@ import type { FeedVisit } from "./historyFeed.ts";
 
 const dependency = `data:text/javascript,${encodeURIComponent(`
   import { createStore } from ${JSON.stringify(import.meta.resolve("zustand/vanilla"))};
+  export const AppState = {}, Platform = { OS: "ios" };
   export const state = { counts: [], read: null, visits: [], reads: 0, inbox: [], applied: [], view: null, preferences: {}, preferenceError: null, deleteError: null, clearWebsiteError: null, hapticEvents: [], sendResult: null };
   export const useTabs = createStore(() => ({ incognito: false, spaces: { current: null, defaultId: null, known: [] } }));
   export const sync = {
@@ -85,6 +86,7 @@ const hookedParents = new Set([storeUrl, settingsUrl, syncActionsUrl, syncStoreU
 const hook = registerHooks({
   resolve(specifier, context, nextResolve) {
     const parent = context.parentURL;
+    if (parent === syncActionsUrl && specifier === "react-native") return { url: dependency, shortCircuit: true };
     if (!parent || !hookedParents.has(parent) || !specifier.startsWith(".") || specifier.endsWith(".ts")) return nextResolve(specifier, context);
     if (stubbed.has(new URL(specifier, parent).href)) return { url: dependency, shortCircuit: true };
     return nextResolve(`${specifier}.ts`, context);

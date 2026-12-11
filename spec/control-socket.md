@@ -3,9 +3,10 @@
 The `ardia` command (github.com/ardia-browser/plugins, `plugins/cli`) drives Ardia through one Unix socket,
 `<data dir>/ArdiaControl.sock`: newline-delimited JSON, one request per line (`{"id", "method", "params"}`), one reply
 per request (`{"id", "result"}` or `{"id", "error": {"code", "message"}}`), and events on subscribed connections
-(`{"event", "time", "data"}`). The socket exists only while **Let the ardia command control Ardia** (`cliControl`) is
-on; with it off every request answers `failed` "Control is off." (`state/automation/controlSocket.ts`). The contract
-with the command (protocol numbers, `hello`) is in `spec/cli.md` › The contract.
+(`{"event", "time", "data"}`). The `cliControl` setting gates the socket. The official **Command Line**
+switch in Settings › Plugins sets it. Where the plugin is unavailable, **Let programs control Ardia**
+in Settings › Advanced sets it. The contract with the command (protocol numbers, `hello`) is in
+`spec/cli.md` › The contract.
 
 On macOS a client that isn't the bundled `ardia` (or another hardened program signed with Ardia's Team ID) is held
 before its first line is read until the user allows it in the doorbell; a client that's refused reads one line,

@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use ardia_engine::{BrowserEngine, MockBrowserEngine};
 use ardia_state::persistence::documents;
-use ardia_state::persistence::session::{LoadOptions, SessionSource};
+use ardia_state::persistence::session::SessionSource;
 use ardia_state::{BrowserStore, DataDir};
 use futures::channel::mpsc::unbounded;
 
@@ -122,10 +122,7 @@ pub fn open_store(config: &LaunchConfig) -> anyhow::Result<(Arc<BrowserStore>, b
         );
         BrowserStore::open(
             dir,
-            LoadOptions {
-                restore_session: crate::config_settings::launch_restore_session(&config_dir),
-                ..LoadOptions::default()
-            },
+            crate::config_settings::launch_load_options(&config_dir),
         )?
     };
     if let SessionSource::Backup { age_days, .. } = &report.source {

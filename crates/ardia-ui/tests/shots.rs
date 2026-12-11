@@ -1437,6 +1437,160 @@ mod mac {
         drive(&mut shot, "pinned-folder-open", steps, 260, 420);
     }
 
+    fn stacked_pr(
+        number: u64,
+        title: &str,
+        section: ardia_state::live::PullRequestSection,
+        branches: (&str, &str),
+    ) -> ardia_state::live::LiveItem {
+        use ardia_state::live::{LiveItem, LiveSourceId, Mergeable, PullRequestInfo};
+        LiveItem {
+            id: format!("acme/app#{number}"),
+            source: LiveSourceId::Github,
+            url: format!("https://github.com/acme/app/pull/{number}"),
+            title: title.into(),
+            subtitle: String::new(),
+            icon: None,
+            updated_at: 0,
+            section: Some(section),
+            pr: Some(PullRequestInfo {
+                number,
+                repo: "acme/app".into(),
+                author: "sam".into(),
+                author_avatar: None,
+                draft: false,
+                head_ref: branches.0.into(),
+                base_ref: branches.1.into(),
+                review: None,
+                mergeable: Mergeable::Unknown,
+                checks: Vec::new(),
+                comments: 0,
+                comments_unknown: false,
+                unresolved_threads: 0,
+                additions: 0,
+                deletions: 0,
+                changed_files: 0,
+                labels: Vec::new(),
+                stack: None,
+            }),
+            doc: None,
+        }
+    }
+
+    fn film_a_cross_section_stack_in_a_live_folder() {
+        use ardia_state::live::github::with_stacks;
+        use ardia_state::live::{LiveFolderKind, LiveState, PullRequestSection};
+        use std::collections::{HashMap, HashSet};
+        const NAME: &str = "live-folder-cross-section-stack";
+        const SIZE: (u32, u32) = (300, 560);
+        let mut live = LiveState::default();
+        let mut shot = Shot::open(|host, window| {
+            let profile = host
+                .store()
+                .snapshot()
+                .window(window.as_str())
+                .expect("the window")
+                .profile_id
+                .clone();
+            let folder = live.create_folder(
+                "lf".into(),
+                profile.as_str(),
+                LiveFolderKind::PullRequests,
+                None,
+                0,
+            );
+            live.update_folder(&folder, |f| f.collapsed = true);
+            let fetched = with_stacks(vec![
+                stacked_pr(
+                    812,
+                    "Docs: refresh the setup guide",
+                    PullRequestSection::Authored,
+                    ("docs", "main"),
+                ),
+                stacked_pr(
+                    901,
+                    "Sessions: extract the store",
+                    PullRequestSection::Review,
+                    ("store", "main"),
+                ),
+                stacked_pr(
+                    902,
+                    "Sessions: move the API onto the store",
+                    PullRequestSection::Team,
+                    ("store-api", "store"),
+                ),
+                stacked_pr(
+                    903,
+                    "Sessions: rebuild the panel on the API",
+                    PullRequestSection::Team,
+                    ("store-ui", "store-api"),
+                ),
+                stacked_pr(
+                    870,
+                    "Uploads: deflake the resume test",
+                    PullRequestSection::Team,
+                    ("uploads", "main"),
+                ),
+            ]);
+            live.apply_fetch(
+                &folder,
+                fetched,
+                &HashMap::new(),
+                1,
+                &HashSet::new(),
+                &HashSet::new(),
+            );
+            host.set_live(live.clone());
+        });
+        let header = shot
+            .cx
+            .update_window(shot.handle, |_, window, _| {
+                window.debug_bounds("live-folder-header")
+            })
+            .expect("the window is open")
+            .expect("the live folder header is drawn");
+        let at = header.center();
+        let mut n = 0;
+        let mut roll_frames = |shot: &mut Shot, count: usize| {
+            for _ in 0..count {
+                shot.film_frame(NAME, n, SIZE.0, SIZE.1);
+                ardia_ui::sidebar::motion_clock::advance(FRAME);
+                n += 1;
+            }
+        };
+        roll_frames(&mut shot, 20);
+        mouse(
+            &mut shot,
+            PlatformInput::MouseDown(MouseDownEvent {
+                button: MouseButton::Left,
+                position: at,
+                modifiers: Modifiers::none(),
+                click_count: 1,
+                first_mouse: false,
+            }),
+        );
+        mouse(
+            &mut shot,
+            PlatformInput::MouseUp(MouseUpEvent {
+                button: MouseButton::Left,
+                position: at,
+                modifiers: Modifiers::none(),
+                click_count: 1,
+            }),
+        );
+        for call in shot.host.take_calls() {
+            if let ardia_ui::mock::HostCall::Live(command) = call {
+                live.apply_local(&command, 2);
+            }
+        }
+        assert!(
+            !live.folders["lf"].collapsed,
+            "the click on the header opens the folder"
+        );
+        shot.host.set_live(live);
+        roll_frames(&mut shot, 60);
+    }
+
     fn shoot_split_top_apps() {
         for appearance in ["light", "dark"] {
             let mut tabs: Vec<TabId> = Vec::new();
@@ -4588,6 +4742,10 @@ export default function Faces(_props: any, _cx: any) {
             ("tab-switcher-split", shoot_the_tab_switcher_over_a_split),
             ("split-top-apps", shoot_split_top_apps),
             ("pinned-folder-open", film_a_pinned_folder_opening),
+            (
+                "live-folder-cross-section-stack",
+                film_a_cross_section_stack_in_a_live_folder,
+            ),
             ("top-app-sign-in", film_a_top_app_sent_to_sign_in),
             ("top-app-split", film_a_top_app_dragged_into_split_view),
             (

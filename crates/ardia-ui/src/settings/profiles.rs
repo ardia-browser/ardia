@@ -1214,7 +1214,7 @@ impl RenderOnce for ProfileTray {
                             let raw = event.delta.pixel_delta(window.line_height());
                             let mut locked = raw;
                             if event.delta.precise() {
-                                let now = motion_clock::now_in(cx);
+                                let now = cx.background_executor().now();
                                 gesture.update(cx, |motion, _| {
                                     motion.gesture.filter(&mut locked, event.touch_phase, now)
                                 });

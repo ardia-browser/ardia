@@ -678,6 +678,10 @@ impl Tx<'_> {
             g.parent_id = src.parent.as_ref().and_then(|p| group_of.get(p).cloned());
             groups.insert(id, Arc::new(g));
         }
+        for id in group_of.values() {
+            let held = groups[id].tab_ids.clone();
+            groups::hold_in_ancestors(&mut groups, id, &held);
+        }
         let mut leftover: HashSet<GroupId> = HashSet::new();
         for g in &cur.own {
             if used_groups.contains(&g.id) {

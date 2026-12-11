@@ -239,3 +239,60 @@ fn shared_unpinned_tab_page_updates_propagate_to_frozen_mirror() {
     }
     check_invariants(&w.state);
 }
+
+#[test]
+fn a_folder_nested_in_another_window_brings_its_new_tab_into_the_outer_folder() {
+    let mut w = World::new();
+    let a = w.open();
+    share(&mut w, true);
+    let outer_page = w.open_tab(&a, "outer.com");
+    let inner_page = w.open_tab(&a, "inner.com");
+    let blank = w
+        .act(Action::NewTab {
+            window: a.clone(),
+            tab: ardia_state::actions::NewTab::default(),
+        })
+        .tab
+        .expect("a New Tab");
+    let outer = w
+        .act(Action::CreateGroup {
+            tabs: vec![outer_page],
+            name: "Outer".into(),
+        })
+        .group
+        .expect("the outer folder");
+    let inner = w
+        .act(Action::CreateGroup {
+            tabs: vec![inner_page, blank.clone()],
+            name: "Inner".into(),
+        })
+        .group
+        .expect("the inner folder");
+    let b = w.open();
+    let copy_group = |w: &World, page: &str| {
+        let copy = copy_of(w, &b, page).expect("a copy in the second window");
+        w.state
+            .group_of(copy.as_str())
+            .expect("a folder copy")
+            .id
+            .clone()
+    };
+    let outer_copy = copy_group(&w, "https://outer.com");
+    let inner_copy = copy_group(&w, "https://inner.com");
+    w.act(Action::MoveGroup {
+        group: inner_copy,
+        before: None,
+        pinned: false,
+        parent: Some(outer_copy),
+    });
+    check_invariants(&w.state);
+    assert_eq!(w.state.groups[&inner].parent_id.as_ref(), Some(&outer));
+    assert!(w.state.groups[&outer].tab_ids.contains(&blank));
+    w.act(Action::CloseGroup { group: outer });
+    assert!(
+        w.state.tab(blank.as_str()).is_none(),
+        "the New Tab closes with its folders"
+    );
+    assert!(!w.state.groups.contains_key(&inner));
+    check_invariants(&w.state);
+}

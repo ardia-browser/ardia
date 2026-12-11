@@ -201,11 +201,15 @@ mod mac {
             eprintln!("wrote {}", path.display());
         }
 
-        fn film_frame(&mut self, name: &str, n: usize, width: u32, height: u32) {
+        fn redraw(&mut self) {
             self.cx
                 .update_window(self.handle, |_, window, _| window.refresh())
                 .expect("the window is open");
             self.cx.run_until_parked();
+        }
+
+        fn film_frame(&mut self, name: &str, n: usize, width: u32, height: u32) {
+            self.redraw();
             let (image, scale) = self.capture();
             let w = ((width as f32 * scale) as u32).min(image.width());
             let h = ((height as f32 * scale) as u32).min(image.height());
@@ -3366,26 +3370,27 @@ export default function Faces(_props: any, _cx: any) {
 
     fn shoot_an_extension_popup_before_its_page_paints() {
         for look in ["light", "dark"] {
-            let mut shot = Shot::open(|host, window| {
+            let mut shot = Shot::open(|host, _| {
                 host.dispatch(Action::UpdateSettings {
                     patch: SettingsPatch::new().set("appearance", look),
                     from_sync: false,
                 });
-                host.set_extension_popup(
-                    window.clone(),
-                    Some(ardia_ui::host_data::ExtensionPopupView {
-                        extension_id: "popup".into(),
-                        name: "Popup".into(),
-                        view: None,
-                        size: (320.0, 400.0),
-                        sized: true,
-                    }),
-                );
             });
+            shot.host.set_extension_popup(
+                shot.window.clone(),
+                Some(ardia_ui::host_data::ExtensionPopupView {
+                    extension_id: "popup".into(),
+                    name: "Popup".into(),
+                    view: None,
+                    size: (320.0, 400.0),
+                    sized: true,
+                }),
+            );
+            shot.redraw();
             for (moment, step) in [("rising", 60), ("shown", 600)] {
-                shot.cx
-                    .advance_clock(std::time::Duration::from_millis(step));
-                shot.settle();
+                ardia_ui::sidebar::motion_clock::advance(std::time::Duration::from_millis(step));
+                shot.redraw();
+                drawn_now(&mut shot, "extension-popup").expect("the popup is drawn");
                 shot.save(&format!("extension-popup-{look}-{moment}"), 0, 480);
             }
         }

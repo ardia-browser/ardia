@@ -1169,6 +1169,9 @@ class ScopeTest(unittest.TestCase):
         scope = self.plan("crates/ardia-app/resources/logo.icns")
         self.assertTrue(scope["bundle"])
         self.assertTrue(scope["desktop"])
+        helper = self.plan("scripts/ci/rustup.sh")
+        self.assertTrue(helper["full"])
+        self.assertEqual(len(helper["crates"]), 3)
         for scope in (self.plan("Cargo.lock"), self.plan(full=True)):
             self.assertEqual(len(scope["crates"]), 3)
             self.assertTrue(scope["full"])

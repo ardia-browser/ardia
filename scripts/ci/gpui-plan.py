@@ -17,6 +17,7 @@ FULL = (
     "third_party/*",
     ".github/workflows/*",
     ".github/actions/rust-*",
+    "scripts/ci/rustup.sh",
     "scripts/ci/gpui-*",
     "scripts/gpui-checks.sh",
     "scripts/lib/runtime-shaders.sh",

@@ -259,6 +259,8 @@ test("the toolchain cache restores before rustup starts, and only a push to main
 
 const RAW_RUSTUP = /\brustup\s+(?:toolchain\s+install|component\s+add|target\s+add|install|update)\b|rustup-init|sh\.rustup\.rs/;
 
+const CI_BUILD_SCRIPTS = ["packages/core-rs/scripts/build-xcframework.sh", "apps/phone/scripts/build-phonon-android"];
+
 export function rawRustupInstalls(root) {
   const files = [
     ...readdirSync(join(root, ".github/workflows")).filter((name) => /\.ya?ml$/.test(name)).map((name) => `.github/workflows/${name}`),
@@ -266,6 +268,7 @@ export function rawRustupInstalls(root) {
       .filter((entry) => entry.isDirectory())
       .flatMap((entry) => readdirSync(join(root, ".github/actions", entry.name)).map((name) => `.github/actions/${entry.name}/${name}`))
       .filter((path) => /\.(?:ya?ml|sh)$/.test(path)),
+    ...CI_BUILD_SCRIPTS.filter((path) => existsSync(join(root, path))),
   ];
   return files.flatMap((path) =>
     readFileSync(join(root, path), "utf8")
@@ -274,7 +277,7 @@ export function rawRustupInstalls(root) {
   );
 }
 
-test("workflows and actions install Rust only through scripts/ci/rustup.sh or rust-env, which retry every download", () => {
+test("workflows, actions and the build scripts they run install Rust only through scripts/ci/rustup.sh or rust-env, which retry every download", () => {
   assert.deepEqual(rawRustupInstalls(REPO), [], "run scripts/ci/rustup.sh <rustup args> or use .github/actions/rust-env: a raw rustup download fails the job on the first static.rust-lang.org timeout");
 });
 
@@ -305,11 +308,14 @@ test("the checker catches each way a workflow can download Rust without retries"
     writeFileSync(join(dir, ".github/workflows/ci.yml"), `jobs:\n  build:\n    steps:\n${[...raw, ...retried].map((line) => `      - run: ${line}`).join("\n")}\n`);
     writeFileSync(join(dir, ".github/actions/setup/action.yml"), "runs:\n  steps:\n    - run: rustup target add wasm32-unknown-unknown\n");
     writeFileSync(join(dir, ".github/actions/setup/install.sh"), "with_retries rustup component add clippy\ncurl https://sh.rustup.rs | sh\n");
+    mkdirSync(join(dir, "packages/core-rs/scripts"), { recursive: true });
+    writeFileSync(join(dir, "packages/core-rs/scripts/build-xcframework.sh"), 'rustup target add "${missing[@]}"\n');
     const found = rawRustupInstalls(dir);
     assert.deepEqual(found.map((hit) => hit.split(":").slice(0, 2).join(":")), [
       ...raw.map((_, index) => `.github/workflows/ci.yml:${index + 4}`),
       ".github/actions/setup/action.yml:3",
       ".github/actions/setup/install.sh:2",
+      "packages/core-rs/scripts/build-xcframework.sh:1",
     ]);
   } finally {
     rmSync(dir, { recursive: true, force: true });

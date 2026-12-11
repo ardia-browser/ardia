@@ -26,6 +26,7 @@ xcframework=(
   packages/core-rs/crates/ardia-apple-ffi
   ":(exclude,glob)packages/core-rs/crates/*/tests/**"
   .github/actions/core-rs-xcframework
+  scripts/ci/rustup.sh
 )
 shared=(
   .github/workflows/ios.yml

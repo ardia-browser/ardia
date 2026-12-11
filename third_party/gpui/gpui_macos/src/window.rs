@@ -935,6 +935,8 @@ impl MacWindowState {
                     buttons.zoom.updateTrackingAreas();
                 }
             }
+        } else {
+            self.restore_traffic_light();
         }
     }
 

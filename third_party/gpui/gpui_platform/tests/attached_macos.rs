@@ -5747,6 +5747,35 @@ mod macos {
             original,
             "the replacement hands back the host's own frames, kept across the replacement"
         );
+
+        let (placing, _) = open_hosted(&platform, 89, &host, None);
+        placing.set_traffic_light_origin(point(px(22.), px(18.)));
+        assert!(
+            run_main_queue_until(|| origin() == (22., 18.)),
+            "another hosted window places the host's buttons, at {:?}",
+            origin()
+        );
+        unsafe {
+            let _: () = msg_send![&*host, beginSheet: &*sheet, completionHandler: ptr::null_mut::<AnyObject>()];
+        }
+        assert!(
+            run_main_queue_until(|| {
+                let attached: *mut AnyObject = unsafe { msg_send![&*host, attachedSheet] };
+                !attached.is_null()
+            }),
+            "the sheet attaches a third time"
+        );
+        drop(placing);
+        let (unplaced, _) = open_hosted(&platform, 90, &host, None);
+        unsafe {
+            let _: () = msg_send![&*host, endSheet: &*sheet];
+        }
+        assert!(
+            run_main_queue_until(|| close_button_frame(&host) == original),
+            "a replacement without its own button position gives the host its frames back once the sheet is gone, at {:?}",
+            close_button_frame(&host)
+        );
+        drop(unplaced);
         unsafe {
             let _: () = msg_send![&*sheet, close];
             let _: () = msg_send![&*host, close];

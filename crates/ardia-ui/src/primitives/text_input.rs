@@ -416,6 +416,8 @@ pub struct TextInput {
     secure_claim: Option<SecureInputClaim>,
     was_focused: bool,
     paste_session: u64,
+    paste_pending: bool,
+    held_submit: Option<SubmitKind>,
     text_drag: Option<TextDrag>,
     drop_caret: Option<usize>,
     substitutions: Substitutions,
@@ -1022,6 +1024,8 @@ impl TextInput {
             secure_claim: None,
             was_focused: false,
             paste_session: 0,
+            paste_pending: false,
+            held_submit: None,
             text_drag: None,
             drop_caret: None,
             substitutions: TextServices::get(cx)
@@ -1587,7 +1591,7 @@ impl TextInput {
         if self.marked.is_some() && text == self.text {
             return;
         }
-        self.paste_session += 1;
+        self.end_paste_session();
         if self.was_focused && text != self.text {
             self.history.record(self.snapshot(), EditKind::Discrete);
         } else if !self.was_focused {
@@ -2581,6 +2585,7 @@ impl TextInput {
             return;
         }
         self.paste_session += 1;
+        self.paste_pending = true;
         let session = self.paste_session;
         let text_before = self.text.clone();
         let selection_before = self.selection.clone();
@@ -2588,17 +2593,35 @@ impl TextInput {
             let answer = reading.await;
             input
                 .update_in(cx, |input, window, cx| {
-                    if input.paste_session == session
-                        && input.text == text_before
-                        && input.selection == selection_before
-                        && input.focus.is_focused(window)
-                    {
+                    if input.paste_session != session {
+                        return;
+                    }
+                    input.paste_pending = false;
+                    let focused = input.focus.is_focused(window);
+                    if focused && input.text == text_before && input.selection == selection_before {
                         input.paste_engine_answer(answer, cx);
+                    }
+                    if let Some(kind) = input.held_submit.take().filter(|_| focused) {
+                        cx.emit(InputEvent::Submit(kind));
                     }
                 })
                 .ok();
         })
         .detach();
+    }
+
+    fn end_paste_session(&mut self) {
+        self.paste_session += 1;
+        self.paste_pending = false;
+        self.held_submit = None;
+    }
+
+    fn emit_submit(&mut self, kind: SubmitKind, cx: &mut Context<Self>) {
+        if self.paste_pending {
+            self.held_submit = Some(kind);
+            return;
+        }
+        cx.emit(InputEvent::Submit(kind));
     }
 
     fn paste_engine_answer(&mut self, answer: Option<String>, cx: &mut Context<Self>) {
@@ -2620,11 +2643,11 @@ impl TextInput {
             self.insert_newline(cx);
             return;
         }
-        cx.emit(InputEvent::Submit(SubmitKind::Plain));
+        self.emit_submit(SubmitKind::Plain, cx);
     }
 
     fn submit_alternate(&mut self, _: &SubmitAlternate, _: &mut Window, cx: &mut Context<Self>) {
-        cx.emit(InputEvent::Submit(SubmitKind::Alternate));
+        self.emit_submit(SubmitKind::Alternate, cx);
     }
 
     fn submit_shift(&mut self, _: &SubmitShift, _: &mut Window, cx: &mut Context<Self>) {
@@ -2632,7 +2655,7 @@ impl TextInput {
             self.insert_newline(cx);
             return;
         }
-        cx.emit(InputEvent::Submit(SubmitKind::Shift));
+        self.emit_submit(SubmitKind::Shift, cx);
     }
 
     fn cancel(&mut self, _: &Cancel, _: &mut Window, cx: &mut Context<Self>) {
@@ -3583,7 +3606,7 @@ impl TextInput {
     fn publish_session(&mut self, focused: bool, window: &Window, cx: &mut Context<Self>) {
         let active = focused && window.is_window_active();
         if self.was_focused && !focused {
-            self.paste_session += 1;
+            self.end_paste_session();
             self.history.clear();
             self.text_drag = None;
             self.drop_caret = None;
@@ -4854,6 +4877,57 @@ mod tests {
         answer(&answers, "second");
         cx.run_until_parked();
         assert_eq!(text_of(&input, cx), "typedsecond");
+    }
+
+    #[gpui::test]
+    fn enter_during_a_pending_paste_submits_the_pasted_text(cx: &mut TestAppContext) {
+        let answers = std::rc::Rc::new(std::cell::RefCell::new(Vec::<
+            futures::channel::oneshot::Sender<Option<String>>,
+        >::new()));
+        let pending = answers.clone();
+        cx.update(|cx| {
+            cx.set_global(EngineClipboard(std::rc::Rc::new(move || {
+                let (send, receive) = futures::channel::oneshot::channel();
+                pending.borrow_mut().push(send);
+                futures::FutureExt::boxed_local(async move { receive.await.ok().flatten() })
+            })))
+        });
+        let (input, cx) = field(cx, false);
+        let submitted = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+        let seen = submitted.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(&input, move |input, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Submit(SubmitKind::Plain)) {
+                    seen.borrow_mut().push(input.read(cx).text().to_owned());
+                }
+            })
+            .detach()
+        });
+
+        input.update_in(cx, |i, window, cx| i.paste(&Paste, window, cx));
+        input.update_in(cx, |i, window, cx| i.submit(&Submit, window, cx));
+        cx.run_until_parked();
+        assert!(submitted.borrow().is_empty());
+        answers
+            .borrow_mut()
+            .remove(0)
+            .send(Some("https://ardia.dev/".to_owned()))
+            .ok();
+        cx.run_until_parked();
+        assert_eq!(*submitted.borrow(), vec!["https://ardia.dev/".to_owned()]);
+
+        input.update_in(cx, |i, window, cx| i.paste(&Paste, window, cx));
+        input.update_in(cx, |i, window, cx| i.submit(&Submit, window, cx));
+        input.update(cx, |i, cx| i.reset_text("", cx));
+        answers
+            .borrow_mut()
+            .remove(0)
+            .send(Some("late".to_owned()))
+            .ok();
+        cx.run_until_parked();
+        assert_eq!(submitted.borrow().len(), 1);
+        input.update_in(cx, |i, window, cx| i.submit(&Submit, window, cx));
+        assert_eq!(submitted.borrow().len(), 2);
     }
 
     struct HideableField {

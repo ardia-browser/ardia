@@ -97,4 +97,26 @@ mod tests {
         assert_eq!(current(), 1.0);
         set(1.0);
     }
+
+    #[gpui::test]
+    fn sync_replaces_a_stale_desktop_button_layout_with_the_one_the_platform_reports(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::window::caption_buttons::set_desktop_layout;
+        use gpui::{WindowButton, WindowButtonLayout};
+        let state = BrowserState::default();
+        cx.update(|cx| {
+            sync(&state, cx);
+            let reported = cx.button_layout();
+            let close_only = Some(WindowButtonLayout {
+                left: [None; 3],
+                right: [Some(WindowButton::Close), None, None],
+            });
+            assert_ne!(reported, close_only);
+            set_desktop_layout(close_only);
+            assert!(sync(&state, cx));
+            assert!(!set_desktop_layout(reported));
+            assert!(!sync(&state, cx));
+        });
+    }
 }

@@ -7,10 +7,9 @@ use futures::channel::mpsc;
 use gpui::{Context, Task, Window};
 
 pub(crate) fn snapshot_without_history(store: &BrowserStore) -> Arc<BrowserState> {
-    Arc::new(BrowserState {
-        history: Arc::default(),
-        ..(*store.snapshot()).clone()
-    })
+    let mut kept = (*store.snapshot()).clone();
+    kept.history = Arc::default();
+    Arc::new(kept)
 }
 
 pub struct StoreLink {

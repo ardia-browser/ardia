@@ -482,6 +482,38 @@ fn the_plugins_pane_lists_official_plugins_apart_from_yours(cx: &mut TestAppCont
     )));
 }
 
+#[gpui::test]
+fn your_plugin_keeps_its_switch_while_the_official_one_of_the_same_name_is_not_installed(
+    cx: &mut TestAppContext,
+) {
+    for state in [
+        OfficialPluginState::Available,
+        OfficialPluginState::ComingSoon,
+    ] {
+        let host = MockUiHost::fresh();
+        host.set_official_plugins(
+            Some(vec![OfficialPlugin {
+                state,
+                version: None,
+                ..installed_cli(None)
+            }]),
+            None,
+        );
+        host.set_plugin_details(vec![PluginDetail {
+            name: "cli".into(),
+            title: "My CLI".into(),
+            loads: true,
+            removable: true,
+            ..PluginDetail::default()
+        }]);
+        let handle = settings(cx, host);
+        click(cx, handle.into(), "settings-pane:Plugins");
+        assert!(shown(cx, handle.into(), "official:cli"), "{state:?}");
+        assert!(shown(cx, handle.into(), "plugin:cli"), "{state:?}");
+        assert!(shown(cx, handle.into(), "toggle:plugin:cli"), "{state:?}");
+    }
+}
+
 fn installed_cli(example: Option<&str>) -> OfficialPlugin {
     OfficialPlugin {
         name: "cli".into(),

@@ -648,12 +648,16 @@ fn official_status_row(view: &SettingsWindowView, detail: &PluginDetail) -> Opti
 }
 
 pub fn user_plugin_names(view: &SettingsWindowView) -> Vec<String> {
-    let official: Vec<String> = official_plugins(view).into_iter().map(|p| p.name).collect();
+    let installed_official: Vec<String> = official_plugins(view)
+        .into_iter()
+        .filter(|plugin| plugin.state == OfficialPluginState::Installed)
+        .map(|plugin| plugin.name)
+        .collect();
     view.host
         .plugin_rows()
         .into_iter()
         .map(|row| row.name)
-        .filter(|name| !official.contains(name))
+        .filter(|name| !installed_official.contains(name))
         .collect()
 }
 

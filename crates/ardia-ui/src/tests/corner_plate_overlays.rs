@@ -307,3 +307,91 @@ fn the_find_bar_keeps_the_page_corner_where_no_corner_plate_is_drawn(cx: &mut Te
         }
     }
 }
+
+#[gpui::test]
+fn with_the_sidebar_hidden_the_cast_picker_and_handoff_card_clear_the_corner_plate(
+    cx: &mut TestAppContext,
+) {
+    use crate::host_data::{CastDevice, CastPanel};
+    use crate::window::page_overlays::{HandoffCard, PageOverlay};
+    use ardia_theme::layout::panel::POPOVER_MARGIN;
+    use ardia_theme::tokens::space;
+    let [windows, linux, ..] = desktops();
+    for (desktop, platform, buttons) in [windows, linux, ("macOS", Platform::Mac, None)] {
+        let _drawn = Drawn::on(platform, buttons);
+        let browser = Browser::open(cx);
+        cx.update(|cx| cx.set_reduce_motion(true));
+        set(&browser, cx, "windowButtons", "native");
+        set(&browser, cx, "addressBar", "sidebar");
+        browser
+            .handle
+            .update(cx, |view, window, cx| {
+                view.handle(crate::msg::Msg::command("toggleSidebar"), window, cx);
+                view.dock.snap(0.0);
+            })
+            .expect("the window is open");
+        let tab = browser.active();
+        browser.host.set_cast_panel(
+            tab.clone(),
+            Some(CastPanel {
+                tab: Some(tab.clone()),
+                dialog_id: 7,
+                header: String::new(),
+                devices: vec![CastDevice {
+                    id: "tv".into(),
+                    name: "TV".into(),
+                    modes: 2,
+                    ..CastDevice::default()
+                }],
+                permission_rejected: false,
+                screen: false,
+            }),
+        );
+        browser.act(
+            cx,
+            Action::SetPopover {
+                window: browser.window.clone(),
+                popover: Some(ardia_state::windows::Popover::Cast(tab.clone(), 7)),
+            },
+        );
+        browser.host.set_page_overlay(
+            tab.clone(),
+            PageOverlay {
+                handoff: Some(HandoffCard {
+                    id: "corner".into(),
+                    site: "bank.example".into(),
+                    reason: "Solve the CAPTCHA".into(),
+                    hint: None,
+                    collapsed: false,
+                }),
+                ..Default::default()
+            },
+        );
+        browser.redraw(cx);
+        let plate = browser.bounds(cx, "caption-corner-plate");
+        assert_eq!(plate.is_some(), platform != Platform::Mac, "{desktop}");
+        let page_top = browser
+            .view(cx, |view| view.layout.map(|layout| layout.page().y))
+            .expect("the window is laid out");
+        let edge = plate.map_or(page_top, |plate| points(plate)[3]);
+        for (selector, margin) in [("cast-popover", POPOVER_MARGIN), ("handoff-card", space::L)] {
+            let drawn = browser
+                .bounds(cx, selector)
+                .unwrap_or_else(|| panic!("{desktop}: {selector} is drawn"));
+            let [left, top, right, bottom] = points(drawn);
+            if let Some(plate) = plate {
+                let [plate_left, plate_top, plate_right, plate_bottom] = points(plate);
+                let wide = right.min(plate_right) - left.max(plate_left);
+                let tall = bottom.min(plate_bottom) - top.max(plate_top);
+                assert!(
+                    wide <= 0.0 || tall <= 0.0,
+                    "{desktop}: {selector} {drawn:?} overlaps the corner plate {plate:?} by {wide:.1} x {tall:.1} pt"
+                );
+            }
+            assert!(
+                (top - edge - margin).abs() < 0.5,
+                "{desktop}: {selector} sits {margin} pt under {edge}: {drawn:?}"
+            );
+        }
+    }
+}

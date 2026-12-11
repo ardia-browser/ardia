@@ -23,9 +23,17 @@ function shippedManifests() {
   return trackedAndroidFiles().filter((path) => path.endsWith("/AndroidManifest.xml"));
 }
 
+function allPermissionTags(manifest) {
+  return manifest.match(/<uses-permission(?:-sdk-23)?\b[^>]*>/g) ?? [];
+}
+
 function permissionTags(manifest, name) {
-  const tags = manifest.match(/<uses-permission(?:-sdk-23)?\b[^>]*>/g) ?? [];
-  return tags.filter((tag) => tag.includes(`android:name="${name}"`));
+  return allPermissionTags(manifest).filter((tag) => tag.includes(`android:name="${name}"`));
+}
+
+function stripsPostNotifications(manifest) {
+  const removesEveryPermission = allPermissionTags(manifest).some((tag) => /tools:node=["']removeAll["']/.test(tag));
+  return removesEveryPermission || permissionTags(manifest, postNotifications).some((tag) => /tools:node=["']remove["']|android:maxSdkVersion/.test(tag));
 }
 
 function gradleProperty(name) {
@@ -50,8 +58,18 @@ test("no shipped manifest strips POST_NOTIFICATIONS from the merged app manifest
   const manifests = shippedManifests();
   assert.ok(manifests.includes(appManifest), `expected the app manifest, found ${manifests.join(", ")}`);
   assert.ok(manifests.includes(nativeModuleManifest), `expected the native module manifest, found ${manifests.join(", ")}`);
-  const stripping = manifests.filter((path) => permissionTags(read(path), postNotifications).some((tag) => /tools:node="(remove|removeAll)"|android:maxSdkVersion/.test(tag)));
+  const stripping = manifests.filter((path) => stripsPostNotifications(read(path)));
   assert.deepEqual(stripping, []);
+});
+
+test("a removeAll marker on uses-permission counts as stripping POST_NOTIFICATIONS, named or not", () => {
+  assert.equal(stripsPostNotifications('<manifest><uses-permission tools:node="removeAll" /></manifest>'), true);
+  assert.equal(stripsPostNotifications("<manifest><uses-permission tools:node='removeAll'/></manifest>"), true);
+  assert.equal(stripsPostNotifications('<manifest><uses-permission android:name="android.permission.CAMERA" tools:node="removeAll" /></manifest>'), true);
+  assert.equal(stripsPostNotifications(`<manifest><uses-permission android:name="${postNotifications}" tools:node="remove" /></manifest>`), true);
+  assert.equal(stripsPostNotifications(`<manifest><uses-permission android:name="${postNotifications}" android:maxSdkVersion="32" /></manifest>`), true);
+  assert.equal(stripsPostNotifications('<manifest><uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" tools:node="remove" /></manifest>'), false);
+  assert.equal(stripsPostNotifications(`<manifest><uses-permission android:name="${postNotifications}" /></manifest>`), false);
 });
 
 test("the Expo config never blocks POST_NOTIFICATIONS, so a prebuild keeps it", () => {

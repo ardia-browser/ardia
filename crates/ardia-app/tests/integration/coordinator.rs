@@ -769,6 +769,63 @@ fn undo_reaches_a_folders_older_moves_after_the_folder_closes_and_comes_back() {
 }
 
 #[test]
+fn undo_reaches_a_windows_older_moves_after_the_window_closes_and_comes_back() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
+    let h = Harness::new();
+    let first = h.window();
+    let pinned = h.open(&first, "https://p.example");
+    h.pin(&pinned, TabPin::Row);
+    h.patch_settings(SettingsPatch::new().set("undoReopensClosedTab", true));
+    let second = h.open_window(WindowKind::Main, Some("https://a.example"));
+    let a = h.active(&second);
+    h.open(&second, "https://b.example");
+    let c = h.open(&second, "https://c.example");
+    let window = || h.state().focus_order[0].clone();
+    let shown = || -> Vec<String> {
+        let state = h.state();
+        state
+            .window(window().as_str())
+            .unwrap()
+            .tab_ids
+            .iter()
+            .map(|id| &state.tab(id.as_str()).unwrap().url)
+            .filter(|url| !url.starts_with("https://p."))
+            .map(|url| url["https://".len()..][..1].to_owned())
+            .collect()
+    };
+    let undo = || {
+        h.app.undo_or_reopen_closed_tab();
+        h.pump();
+    };
+    assert_eq!(shown(), ["a", "b", "c"]);
+    h.app
+        .dispatch_action(Action::MoveTabs {
+            tabs: vec![c],
+            window: second.clone(),
+            before: Some(a),
+        })
+        .unwrap();
+    assert_eq!(shown(), ["c", "a", "b"]);
+    for round in 1..=2 {
+        h.app
+            .dispatch_action(Action::CloseWindow {
+                window: window(),
+            })
+            .unwrap();
+        h.pump();
+        assert_eq!(window(), first, "closed, round {round}");
+        undo();
+        assert_ne!(window(), first, "window back, round {round}");
+        assert_eq!(shown(), ["c", "a", "b"], "window back, round {round}");
+    }
+    undo();
+    assert_eq!(shown(), ["a", "b", "c"], "move undone");
+    h.app.redo_or_close_reopened_tab();
+    h.pump();
+    assert_eq!(shown(), ["c", "a", "b"], "move redone");
+}
+
+#[test]
 fn little_ardia_promotion_hooks_and_air_traffic_routing() {
     let h = Harness::new();
     let main = h.window();

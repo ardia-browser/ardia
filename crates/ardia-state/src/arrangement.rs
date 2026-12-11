@@ -124,6 +124,15 @@ impl Arrangement {
                 .all(|tab| other.tabs.iter().any(|t| t.id == tab.id))
     }
 
+    pub fn rename_window(&mut self, from: &WindowId, to: &WindowId) {
+        if self.window == *from {
+            self.window = to.clone();
+            self.groups
+                .iter_mut()
+                .for_each(|g| g.window_id = to.clone());
+        }
+    }
+
     pub fn rename_tab(&mut self, from: &TabId, to: &TabId) {
         let swap = |id: &mut TabId| {
             if id == from {

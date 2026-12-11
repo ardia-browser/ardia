@@ -322,6 +322,7 @@ impl Tx<'_> {
         Some(ClosedWindow {
             kind: crate::closed::ClosedKind::Window,
             id: self.ids.entry("cw"),
+            closed_window_id: Some(w.id.clone()),
             window: ClosedWindowFrame {
                 profile_id: Some(w.profile_id.clone()),
                 frame: w.frame,
@@ -339,6 +340,7 @@ impl Tx<'_> {
                     snapshot: t.snapshot(),
                     active: active.contains(&t.id),
                     tab_id: engine_id(t),
+                    closed_tab_id: Some(t.id.clone()),
                 })
                 .collect(),
             groups,

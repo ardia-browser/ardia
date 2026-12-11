@@ -602,6 +602,7 @@ impl Tx<'_> {
             .as_ref()
             .map_or_else(|| fallback.clone(), profile_ok);
         let id = self.ids.window();
+        self.out.reopened_window = entry.closed_window_id.clone().map(|old| (old, id.clone()));
         let mut w = BrowserWindow::new(id.clone(), WindowKind::Main, profile_id.clone(), self.now);
         w.frame = entry.window.frame;
         w.restored_frame = entry.window.restored_frame;
@@ -641,6 +642,9 @@ impl Tx<'_> {
                     .insert(tab.profile_id.clone(), tab.id.clone());
             }
             made.push(tab.id.clone());
+            self.out
+                .reopened_tabs
+                .extend(closed.closed_tab_id.clone().map(|old| (old, tab.id.clone())));
             tabs.insert(tab.id.clone(), Arc::new(tab));
         }
         for t in &made {

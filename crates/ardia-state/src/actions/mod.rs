@@ -95,6 +95,7 @@ pub struct Outcome {
     pub counts: Vec<(&'static str, u64)>,
     pub reopened: Option<Reopened>,
     pub reopened_tabs: Vec<(TabId, TabId)>,
+    pub reopened_window: Option<(WindowId, WindowId)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

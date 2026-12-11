@@ -141,12 +141,21 @@ impl KeyHistory {
         }
     }
 
-    fn reopened(&mut self, tabs: &[(TabId, TabId)], reopened: Reopened) {
+    fn reopened(
+        &mut self,
+        tabs: &[(TabId, TabId)],
+        window: Option<&(WindowId, WindowId)>,
+        reopened: Reopened,
+    ) {
         let redo = self.redo.iter_mut().filter_map(|step| match step {
             Redoable::Move(moved) => Some(moved),
             Redoable::Close(_) => None,
         });
         for moved in self.moves.iter_mut().chain(redo) {
+            if let Some((old, new)) = window {
+                moved.before.rename_window(old, new);
+                moved.after.rename_window(old, new);
+            }
             for (old, new) in tabs {
                 moved.before.rename_tab(old, new);
                 moved.after.rename_tab(old, new);
@@ -347,7 +356,11 @@ impl AppCoordinator {
                 if let Some(reopened) = outcome.reopened {
                     self.key_history
                         .lock()
-                        .reopened(&outcome.reopened_tabs, reopened);
+                        .reopened(
+                            &outcome.reopened_tabs,
+                            outcome.reopened_window.as_ref(),
+                            reopened,
+                        );
                     ardia_telemetry::counts::count("undo_key_reopens");
                 }
             }
@@ -553,7 +566,7 @@ mod tests {
         }
         let mut history = KeyHistory::default();
         for _ in 0..2 {
-            history.reopened(&[], reopen(&mut state, &ids));
+            history.reopened(&[], None, reopen(&mut state, &ids));
         }
         (state, ids, history)
     }
@@ -611,7 +624,7 @@ mod tests {
         );
         act(&mut state, &ids, close(&tab));
         let mut history = KeyHistory::default();
-        history.reopened(&[], reopen(&mut state, &ids));
+        history.reopened(&[], None, reopen(&mut state, &ids));
         assert!(history.next_redo(&state).is_some());
     }
 
@@ -701,6 +714,7 @@ mod tests {
         };
         history.reopened(
             &[(second.clone(), returned.clone())],
+            None,
             Reopened::Tab(returned.clone()),
         );
         for expected in shapes.iter().rev() {

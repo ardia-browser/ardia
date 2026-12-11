@@ -810,6 +810,7 @@ mod tests {
         closed.windows.push(ClosedWindow {
             kind: ClosedKind::Window,
             id: EntryId::new("cw-priv"),
+            closed_window_id: None,
             window: ClosedWindowFrame {
                 profile_id: Some(private_profile.clone()),
                 ..ClosedWindowFrame::default()
@@ -817,6 +818,7 @@ mod tests {
             tabs: vec![ClosedWindowTab {
                 snapshot: tab_snap(private_profile.as_str(), "https://secret-win.example"),
                 tab_id: None,
+                closed_tab_id: None,
                 active: false,
             }],
             groups: Vec::new(),

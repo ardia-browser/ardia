@@ -175,6 +175,8 @@ pub struct ClosedWindowTab {
         deserialize_with = "json::lenient"
     )]
     pub tab_id: Option<TabId>,
+    #[serde(skip)]
+    pub closed_tab_id: Option<TabId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -258,6 +260,8 @@ pub struct ClosedWindow {
     #[serde(default, deserialize_with = "window_kind")]
     pub kind: ClosedKind,
     pub id: EntryId,
+    #[serde(skip)]
+    pub closed_window_id: Option<WindowId>,
     #[serde(default, deserialize_with = "json::lenient")]
     pub window: ClosedWindowFrame,
     pub tabs: Vec<ClosedWindowTab>,

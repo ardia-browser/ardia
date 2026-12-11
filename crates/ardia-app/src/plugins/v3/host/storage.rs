@@ -128,7 +128,7 @@ pub(crate) fn set_private_dir(path: &Path) {
 }
 
 #[cfg(not(unix))]
-fn set_private_dir(_path: &Path) {}
+pub(crate) fn set_private_dir(_path: &Path) {}
 
 #[cfg(unix)]
 pub(crate) fn set_private_file(path: &Path) {
@@ -137,7 +137,7 @@ pub(crate) fn set_private_file(path: &Path) {
 }
 
 #[cfg(not(unix))]
-fn set_private_file(_path: &Path) {}
+pub(crate) fn set_private_file(_path: &Path) {}
 
 fn ensure_private_parent(path: &Path) -> Result<(), String> {
     if let Some(parent) = path.parent() {

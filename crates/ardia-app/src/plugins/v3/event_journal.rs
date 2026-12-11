@@ -130,12 +130,6 @@ fn non_private_window(state: &BrowserState, window: &ardia_state::WindowId) -> b
     })
 }
 
-#[cfg(not(unix))]
-fn set_private_file(_path: &Path) {}
-
-#[cfg(not(unix))]
-fn set_private_dir(_path: &Path) {}
-
 impl EventJournal {
     pub fn open(data_dir: &Path, persist: bool) -> Self {
         let path = persist.then(|| {

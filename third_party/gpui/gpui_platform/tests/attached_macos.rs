@@ -5631,10 +5631,19 @@ mod macos {
         drop(own);
         run_main_queue(0.1);
 
-        let host = host_window(class!(NSWindow));
-        unsafe {
-            let _: () = msg_send![&*host, orderBack: ptr::null_mut::<AnyObject>()];
-        }
+        let host = unsafe {
+            let window: *mut AnyObject = msg_send![class!(NSWindow), alloc];
+            let window: *mut AnyObject = msg_send![
+                window,
+                initWithContentRect: Rect { x: 0., y: 0., width: 800., height: 600. },
+                styleMask: 15usize,
+                backing: 2usize,
+                defer: Bool::NO
+            ];
+            let window = Retained::from_raw(window).expect("an NSWindow");
+            let _: () = msg_send![&*window, setReleasedWhenClosed: Bool::NO];
+            window
+        };
         let (hosted, _) = open_hosted(&platform, 85, &host, None);
         hosted.set_traffic_light_origin(point(px(22.), px(18.)));
         let hosted: Rc<dyn PlatformWindow> = Rc::from(hosted);

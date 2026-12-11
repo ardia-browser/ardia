@@ -1111,6 +1111,10 @@ mod tests {
                 layout: TabLayout::Top,
             },
         );
+        browser
+            .handle
+            .update(cx, |view, _, _| view.dock.snap(view.dock.target()))
+            .expect("the window is open");
         let top = frames(cx);
         assert_ne!(top, resized);
         let second = browser.new_tab(cx, "https://second.example/");

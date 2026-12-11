@@ -915,6 +915,74 @@ mod mac {
         );
     }
 
+    fn classic_grain_window() -> Shot {
+        Shot::open(|host, window| {
+            titled_tabs(host, window, 6);
+            host.dispatch(Action::UpdateSettings {
+                patch: SettingsPatch::new()
+                    .set("appearance", "dark")
+                    .set("spacesFollowAppearance", false),
+                from_sync: false,
+            });
+            gradient_theme(host, "dark");
+            host.dispatch(Action::SetTabLayout {
+                window: Some(window.clone()),
+                layout: TabLayout::Top,
+            });
+        })
+    }
+
+    const CLASSIC_FILM: (u32, u32) = (2000, 2000);
+
+    fn film_classic_tabs_hiding_and_showing() {
+        let mut shot = classic_grain_window();
+        let window = shot.window.clone();
+        for name in ["classic-tabs-hide", "classic-tabs-show"] {
+            roll(
+                &mut shot,
+                Film {
+                    name,
+                    lead: None,
+                    act: Action::ToggleSidebar {
+                        window: window.clone(),
+                    },
+                    frames: 24,
+                    width: CLASSIC_FILM.0,
+                    height: CLASSIC_FILM.1,
+                },
+            );
+        }
+    }
+
+    fn film_the_classic_strip_peeking_from_the_top_edge() {
+        let mut shot = classic_grain_window();
+        let window = shot.window.clone();
+        shot.act(Action::ToggleSidebar { window });
+        let name = "classic-strip-peek";
+        let frame = std::time::Duration::from_micros(16_667);
+        let away = gpui::point(gpui::px(480.), gpui::px(420.));
+        let edge = gpui::point(gpui::px(480.), gpui::px(2.));
+        let on_strip = gpui::point(gpui::px(480.), gpui::px(24.));
+        ardia_ui::sidebar::motion_clock::step_by_hand();
+        let mut n = 0;
+        for (at, frames) in [(away, 8), (edge, 2), (on_strip, 30), (away, 40)] {
+            mouse(
+                &mut shot,
+                PlatformInput::MouseMove(MouseMoveEvent {
+                    position: at,
+                    pressed_button: None,
+                    modifiers: Modifiers::none(),
+                }),
+            );
+            for _ in 0..frames {
+                shot.film_frame(name, n, CLASSIC_FILM.0, CLASSIC_FILM.1);
+                ardia_ui::sidebar::motion_clock::advance(frame);
+                n += 1;
+            }
+        }
+        ardia_ui::sidebar::motion_clock::run_freely();
+    }
+
     enum Step {
         Down(Point<Pixels>),
         Move(Point<Pixels>),
@@ -4021,6 +4089,11 @@ export default function Faces(_props: any, _cx: any) {
             (
                 "launch-tabs-unloaded",
                 shoot_a_launch_with_tabs_kept_unloaded,
+            ),
+            ("classic-tabs-toggle", film_classic_tabs_hiding_and_showing),
+            (
+                "classic-strip-peek",
+                film_the_classic_strip_peeking_from_the_top_edge,
             ),
         ];
         if let Ok(only) = std::env::var("ARDIA_SHOT_ONLY") {

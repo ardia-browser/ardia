@@ -2288,7 +2288,7 @@ mod tests {
                 "{kind:?}: a sliding sidebar hands the controls over without a gap or a double"
             );
         }
-        let strip = hidden_layout(EffectiveLayout::TopStrip, 0.0, 0.0, true);
+        let strip = hidden_layout(EffectiveLayout::TopStrip, 1.0, 0.0, true);
         assert!(strip.controls.is_some());
         assert_eq!(strip.caption_corner, None, "a shown tab strip holds them");
         let full_screen =
@@ -2601,7 +2601,7 @@ mod tests {
         use ardia_state::model::EffectiveLayout;
         let layout = hidden_layout(EffectiveLayout::TopStrip, 0.0, 0.0, false);
         let left = corner_left(&layout, Platform::Windows).expect("a corner");
-        let body_right = layout.width - 6.0;
+        let body_right = layout.resting_strip_peek().right();
         let pad = strip_body_right(&layout, Platform::Windows, body_right, 8.0);
         assert!(
             body_right - pad <= left - CORNER_GAP + 0.01,

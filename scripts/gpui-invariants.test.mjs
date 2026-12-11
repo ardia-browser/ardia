@@ -503,6 +503,49 @@ test("hard-coded white surfaces are caught however they reach the paint call", (
   assert.deepEqual(unthemedSurfaces("// div().bg(gpui::white())\n#[cfg(test)]\nmod tests {\n    fn t() { div().bg(gpui::white()); }\n}"), []);
 });
 
+function functionBody(code, name) {
+  const start = new RegExp(`\\bfn ${name}\\b`).exec(code);
+  if (!start) return null;
+  const open = code.indexOf("{", start.index);
+  for (let at = open, depth = 0; at < code.length; at++) {
+    if (code[at] === "{") depth++;
+    else if (code[at] === "}" && --depth === 0) return code.slice(open, at + 1);
+  }
+  return null;
+}
+
+const floatingCards = { [`${ui}/sidebar/mod.rs`]: "floating_sidebar", [`${ui}/sidebar/tab_strip.rs`]: "strip_peek" };
+
+function driftingFloatingCard(source, name) {
+  const body = functionBody(blankLiterals(withoutComments(source)), name);
+  if (!body) return [`${name} is missing`];
+  return [
+    ...(/\bfloating_card\s*\(/.test(body) ? [] : ["skips peek_backdrop::floating_card"]),
+    ...(/\.rounded\s*\(\s*px\s*\(\s*[\d.]+/.test(body) ? ["hard-codes its corner radius"] : []),
+    ...(/\b(?:left|top|right)\s*\(\s*px\s*\(\s*[\d.]+/.test(body) ? ["hard-codes its edge inset"] : []),
+    ...(/\bPEEK_(?:LEFT|TOP)\b/.test(body) ? ["places itself with a private inset constant"] : []),
+  ].map((problem) => `${name} ${problem}`);
+}
+
+test("floating sidebar and strip cards take their inset, corner and surface from PageFrame", () => {
+  const problems = Object.entries(floatingCards).flatMap(([path, name]) => driftingFloatingCard(read(path), name));
+  assert.deepEqual(problems, []);
+});
+
+test("the floating card rule rejects the drift it targets", () => {
+  const shared = "fn strip_peek(c: &Chrome) -> AnyElement { floating_card(div(), c.look, card, body) }";
+  assert.deepEqual(driftingFloatingCard(shared, "strip_peek"), []);
+  assert.deepEqual(driftingFloatingCard("fn strip_peek() { page_hole_shell(div(), 12.).left(px(PEEK_LEFT)).rounded(px(12.)) }", "strip_peek"), [
+    "strip_peek skips peek_backdrop::floating_card",
+    "strip_peek hard-codes its corner radius",
+    "strip_peek places itself with a private inset constant",
+  ]);
+  assert.deepEqual(driftingFloatingCard("fn strip_peek() { floating_card(div().top(px(4.0)), look, card, body) }", "strip_peek"), [
+    "strip_peek hard-codes its edge inset",
+  ]);
+  assert.deepEqual(driftingFloatingCard("fn other() {}", "strip_peek"), ["strip_peek is missing"]);
+});
+
 const releaseSmoke = ".claude/skills/release/scripts";
 const shell = (line) => line.replace(/(?:^|\s)#.*$/, "");
 const scriptFiles = () => [

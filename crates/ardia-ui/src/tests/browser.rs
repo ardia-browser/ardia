@@ -932,7 +932,7 @@ fn tab_layouts_swap_and_top_strip_hides_cleanly(cx: &mut TestAppContext) {
     let cy = |cx: &mut TestAppContext| b.rect(cx, "content-card").origin.y;
     b.keys(cx, "shift-cmd-s");
     assert!(b.shown(cx, "tab-strip") && !b.shown(cx, "sidebar") && cy(cx) == px(42.));
-    b.keys(cx, "cmd-s");
+    b.hide_sidebar(cx);
     assert!(!b.shown(cx, "tab-strip") && b.lights_hidden(cx) && cy(cx) == px(9.));
 
     let b = H::open(cx);

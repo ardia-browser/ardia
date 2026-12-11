@@ -316,6 +316,21 @@ test("app and UI files that spawn threads keep their thread::sleep budget", () =
   }, "use counted::schedule_under or counted::sleep_under instead of a sleeping thread");
 });
 
+const wallClock = /\bInstant\s*::\s*now\b|\.elapsed\s*\(\s*\)|\bSystemTime\s*::\s*now\b|\bthread\s*::\s*sleep\s*\(/;
+
+test("the wall-clock pattern catches sleeps, elapsed reads and Instant::now", () => {
+  for (const line of ["std::thread::sleep(t);", "let a = Instant::now();", "x.elapsed()", "SystemTime::now()", "s.get_or_insert_with(Instant::now)"]) {
+    assert.match(line, wallClock, line);
+  }
+  assert.doesNotMatch("let a = motion_clock::now(); motion_clock::since(a);", wallClock);
+});
+
+test("the tour and onboarding motion tests step the motion clock instead of the wall clock", () => {
+  const paths = [`${ui}/onboarding/tour.rs`, `${ui}/tests/tool_tour.rs`, `${ui}/tests/onboarding_swipe.rs`];
+  const offenders = paths.filter((path) => wallClock.test(withoutComments(read(path))));
+  assert.deepEqual(offenders, [], "use motion_clock::step_by_hand and motion_clock::advance so a loaded machine cannot move the card between a click's aim and its press");
+});
+
 test("UI window-rect hit tests never pick from an unordered HashMap", () => {
   const offenders = rust(ui).filter((path) => {
     const code = production(read(path)).replace(/\s+/g, "");

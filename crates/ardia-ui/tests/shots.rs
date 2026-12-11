@@ -1337,7 +1337,11 @@ mod mac {
 
     fn shoot_settings_in_each_language() {
         use ardia_ui::settings::rows::Pane;
-        for (language, query) in [("en", "downloads"), ("zh-Hans", "下载"), ("ja", "ダウンロード")] {
+        for (language, query) in [
+            ("en", "downloads"),
+            ("zh-Hans", "下载"),
+            ("ja", "ダウンロード"),
+        ] {
             for (pane, name) in [(Pane::General, "general"), (Pane::Tabs, "tabs")] {
                 let mut shot = settings_shot(language, pane);
                 shot.save(&format!("settings-{name}-{language}"), 0, 2000);

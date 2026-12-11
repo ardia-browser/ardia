@@ -261,8 +261,8 @@ fn open_side_panel(browser: &Browser, raw: usize) {
     );
 }
 
-fn side_panel_page_background(browser: &Browser, cx: &mut TestAppContext) -> Hsla {
-    let page = hosted(browser, cx, "extension-side-panel");
+fn page_background(browser: &Browser, cx: &mut TestAppContext, slot: &str) -> Hsla {
+    let page = hosted(browser, cx, slot);
     cx.update_window(browser.handle.into(), |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
@@ -273,7 +273,7 @@ fn side_panel_page_background(browser: &Browser, cx: &mut TestAppContext) -> Hsl
             .map(|painted| painted.background)
     })
     .expect("open")
-    .expect("the panel's page is painted")
+    .expect("the extension's page is painted")
 }
 
 #[gpui::test]
@@ -309,7 +309,7 @@ fn a_dark_side_panel_never_shows_white_behind_its_page_as_it_slides(cx: &mut Tes
         "the body has the same single card layer as the header, so it is never darker or white"
     );
     settle(&browser, cx);
-    let behind_page = side_panel_page_background(&browser, cx);
+    let behind_page = page_background(&browser, cx, "extension-side-panel");
     assert_eq!(
         behind_page, card,
         "the colour shown where the page lags is the card colour"
@@ -329,10 +329,137 @@ fn an_open_side_panel_follows_the_appearance_behind_its_page(cx: &mut TestAppCon
         !same_colour_whatever_the_fade(light, dark),
         "the light and dark cards differ"
     );
-    let behind_page = side_panel_page_background(&browser, cx);
+    let behind_page = page_background(&browser, cx, "extension-side-panel");
     assert_eq!(
         behind_page, light,
         "after switching to light with the panel open, the colour where its page lags is the light card"
+    );
+    motion_clock::run_freely();
+}
+
+fn popup_body_fills(
+    browser: &Browser,
+    cx: &mut TestAppContext,
+) -> Vec<(Hsla, Bounds<ScaledPixels>)> {
+    let card = browser
+        .bounds(cx, "extension-popup")
+        .expect("the popup shows");
+    let body = popup_body(browser, cx);
+    cx.update_window(browser.handle.into(), |_, window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        let scale = window.scale_factor();
+        let within = |a: ScaledPixels, inner: Pixels, outer: Pixels| {
+            let a = a.0 / scale;
+            let (low, high) = (
+                f32::from(inner).min(f32::from(outer)),
+                f32::from(inner).max(f32::from(outer)),
+            );
+            low - 1.0 <= a && a <= high + 1.0
+        };
+        window
+            .painted_quads()
+            .iter()
+            .filter(|quad| {
+                within(quad.bounds.origin.x, body.left(), card.left())
+                    && within(quad.bounds.origin.y, body.top(), card.top())
+                    && within(quad.bounds.size.width, body.size.width, card.size.width)
+                    && within(quad.bounds.size.height, body.size.height, card.size.height)
+            })
+            .filter_map(|quad| {
+                let fill = quad.background.as_solid().filter(|fill| fill.a > 0.0)?;
+                Some((fill, quad.bounds.intersect(&quad.content_mask.bounds)))
+            })
+            .collect()
+    })
+    .expect("open")
+}
+
+fn open_popup(browser: &Browser, raw: usize) {
+    browser.host.set_extension_popup(
+        browser.window.clone(),
+        Some(ExtensionPopupView {
+            view: Some(handle_of(raw)),
+            ..popup((320.0, 480.0))
+        }),
+    );
+}
+
+fn assert_one_card_layer(fills: &[(Hsla, Bounds<ScaledPixels>)], card: Hsla, case: &str) {
+    assert!(!fills.is_empty(), "{case}: the popup fills behind its page");
+    for (fill, _) in fills {
+        assert!(
+            same_colour_whatever_the_fade(*fill, card),
+            "{case}: the popup behind its page is the card colour, not {fill:?}"
+        );
+    }
+    for (at, (_, tile)) in fills.iter().enumerate() {
+        for (_, other) in &fills[at + 1..] {
+            let shared = tile.intersect(other).size;
+            assert!(
+                shared.width.0 * shared.height.0 < 1.0,
+                "{case}: no pixel behind the popup's page is filled twice, so a translucent card isn't stacked: {tile:?} overlaps {other:?}"
+            );
+        }
+    }
+}
+
+#[gpui::test]
+fn a_dark_extension_popup_never_shows_white_behind_its_page(cx: &mut TestAppContext) {
+    motion_clock::step_by_hand();
+    let browser = Browser::open(cx);
+    let card = set_appearance(&browser, cx, "dark");
+    assert!(
+        !same_colour_whatever_the_fade(card, gpui::white()),
+        "the dark palette's card isn't white"
+    );
+    open_popup(&browser, 0x9000);
+    browser.redraw(cx);
+    motion_clock::advance(Duration::from_millis(60));
+    cx.executor().advance_clock(Duration::from_millis(60));
+    browser.redraw(cx);
+    assert_one_card_layer(&popup_body_fills(&browser, cx), card, "rising");
+    settle(&browser, cx);
+    let fills = popup_body_fills(&browser, cx);
+    assert_one_card_layer(&fills, card, "settled");
+    assert!(
+        fills.iter().all(|(fill, _)| *fill == card),
+        "once shown, the popup paints the card itself, not {fills:?}"
+    );
+    assert_eq!(
+        page_background(&browser, cx, "extension-popup"),
+        card,
+        "the colour shown where the popup's page lags is the card colour"
+    );
+    motion_clock::run_freely();
+}
+
+#[gpui::test]
+fn an_open_extension_popup_follows_the_appearance_behind_its_page(cx: &mut TestAppContext) {
+    motion_clock::step_by_hand();
+    let browser = Browser::open(cx);
+    let dark = set_appearance(&browser, cx, "dark");
+    open_popup(&browser, 0xa000);
+    settle(&browser, cx);
+    assert_eq!(page_background(&browser, cx, "extension-popup"), dark);
+    let light = set_appearance(&browser, cx, "light");
+    assert!(
+        !same_colour_whatever_the_fade(light, dark),
+        "the light and dark cards differ"
+    );
+    assert_one_card_layer(&popup_body_fills(&browser, cx), light, "light");
+    assert_eq!(
+        page_background(&browser, cx, "extension-popup"),
+        light,
+        "after switching to light with the popup open, the colour where its page lags is the light card"
+    );
+    let dark_again = set_appearance(&browser, cx, "dark");
+    assert_eq!(dark_again, dark);
+    assert_one_card_layer(&popup_body_fills(&browser, cx), dark, "dark again");
+    assert_eq!(
+        page_background(&browser, cx, "extension-popup"),
+        dark,
+        "switching back to dark with the popup open brings the dark card back behind its page"
     );
     motion_clock::run_freely();
 }

@@ -146,7 +146,7 @@ pub fn extension_popup(
                 .size_full()
                 .rounded(px(panel::RADIUS))
                 .overflow_hidden()
-                .bg(gpui::white())
+                .bg(c.p.card)
                 .children(body),
         );
     let card = if sized {

@@ -356,6 +356,73 @@ test("sidebar and toolbar rows reserve width or clip horizontal overflow", () =>
   assert.deepEqual(violations, []);
 });
 
+const opaqueWhite = String.raw`(?:(?:::)?gpui::)?(?:white\(\)|rgba?\(\s*0x[fF]{6}(?:[fF]{2})?\s*\))`;
+const surfaceCalls = /\.(bg|attach|set_background)\s*\(/g;
+
+function topLevelArgs(call) {
+  const args = [];
+  let depth = 0;
+  let from = 1;
+  for (let at = 1; at < call.length - 1; at++) {
+    if ("([{".includes(call[at])) depth++;
+    else if (")]}".includes(call[at])) depth--;
+    else if (call[at] === "," && depth === 0) {
+      args.push(call.slice(from, at).trim());
+      from = at + 1;
+    }
+  }
+  args.push(call.slice(from, call.length - 1).trim());
+  return args;
+}
+
+function bindingScope(code, from, name) {
+  const rebound = new RegExp(String.raw`\blet\s+(?:mut\s+)?${name}\b`, "g");
+  rebound.lastIndex = from + 1;
+  const next = rebound.exec(code);
+  let depth = 0;
+  for (let at = from; at < code.length; at++) {
+    if (next && at === next.index) return at;
+    if (code[at] === "{") depth++;
+    else if (code[at] === "}" && --depth < 0) return at;
+  }
+  return code.length;
+}
+
+function unthemedSurfaces(source) {
+  const code = production(source);
+  const white = new RegExp(`^${opaqueWhite}$`);
+  const bindings = [...code.matchAll(new RegExp(String.raw`\blet\s+(?:mut\s+)?(\w+)\s*(?::\s*[\w:]+\s*)?=\s*${opaqueWhite}\s*;`, "g"))]
+    .map((match) => ({ name: match[1], from: match.index, to: bindingScope(code, match.index, match[1]) }));
+  const whiteAt = (arg, at) => white.test(arg) || bindings.some(({ name, from, to }) => name === arg && from < at && at < to);
+  return [...code.matchAll(surfaceCalls)].flatMap((match) => {
+    const call = expressionAt(code, match.index + match[0].length - 1);
+    const painted = topLevelArgs(call).some((arg) => whiteAt(arg, match.index));
+    return painted ? [code.slice(0, match.index).split("\n").length] : [];
+  });
+}
+
+test("popover and panel surfaces paint the theme, never a hard-coded white", () => {
+  const filesToCheck = [...rust(`${ui}/popovers`), `${ui}/window/browser_window.rs`];
+  const violations = filesToCheck.flatMap((path) => unthemedSurfaces(read(path)).map((line) => `${path}:${line}`));
+  assert.deepEqual(violations, []);
+});
+
+test("hard-coded white surfaces are caught however they reach the paint call", () => {
+  assert.deepEqual(unthemedSurfaces("div().size_full().bg(gpui::white()).children(body)"), [1]);
+  assert.deepEqual(unthemedSurfaces("div()\n    .bg(\n        white(),\n    )"), [2]);
+  assert.deepEqual(unthemedSurfaces("div().bg(rgb(0xFFFFFF))\ndiv().bg(gpui::rgba(0xffffffff))"), [1, 2]);
+  assert.deepEqual(unthemedSurfaces("natives.attach(&slot, false, handle, gpui::white(), window, cx)"), [1]);
+  assert.deepEqual(unthemedSurfaces("let background = gpui::white();\nnatives\n    .attach(&slot, false, handle, background, window, cx)"), [3]);
+  assert.deepEqual(unthemedSurfaces("let fill: Hsla = white();\nview.set_background(fill, cx);"), [2]);
+  assert.deepEqual(unthemedSurfaces("fn a() { let background = p.card; natives.attach(&t, false, h, background, w, cx); }\nfn b() { let background = gpui::white(); }\nfn c() { let background = p.card; natives.attach(&t, false, h, background, w, cx); }"), []);
+  assert.deepEqual(unthemedSurfaces("let background = gpui::white();\nlet background = p.card;\nview.set_background(background, cx);"), []);
+  assert.deepEqual(unthemedSurfaces("let body = {\n    let background = gpui::white();\n    natives.attach(&t, false, h, background, w, cx)\n};\nview.set_background(background, cx);"), [3]);
+  assert.deepEqual(unthemedSurfaces("div().bg(p.card)\nnatives.attach(&slot, false, handle, self.look.p.card, window, cx)"), []);
+  assert.deepEqual(unthemedSurfaces("Icon::new(glyph).color(if active { gpui::white() } else { p.icon })"), []);
+  assert.deepEqual(unthemedSurfaces("div().bg(rgba(0xFFFFFF14))\ndiv().bg(blend(gpui::white(), p.card))"), []);
+  assert.deepEqual(unthemedSurfaces("// div().bg(gpui::white())\n#[cfg(test)]\nmod tests {\n    fn t() { div().bg(gpui::white()); }\n}"), []);
+});
+
 const releaseSmoke = ".claude/skills/release/scripts";
 const shell = (line) => line.replace(/(?:^|\s)#.*$/, "");
 const scriptFiles = () => [

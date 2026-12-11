@@ -5721,10 +5721,11 @@ impl BrowserWindowView {
         let popup_body = {
             let slot = TabId::new("extension-popup");
             let handle = popup.as_ref().and_then(|popup| popup.view);
-            let background = gpui::white();
+            let background = self.look.p.card;
             self.popup_natives
                 .attach(&slot, false, handle, background, window, cx)
                 .map(|view| {
+                    view.set_background(background, cx);
                     view.set_round_visible_clip(true);
                     self.popup_natives.round(
                         &slot,

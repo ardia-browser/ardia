@@ -2184,6 +2184,33 @@ mod mac {
         eprintln!("wrote {}", path.display());
     }
 
+    fn shoot_an_extension_popup_before_its_page_paints() {
+        for look in ["light", "dark"] {
+            let mut shot = Shot::open(|host, window| {
+                host.dispatch(Action::UpdateSettings {
+                    patch: SettingsPatch::new().set("appearance", look),
+                    from_sync: false,
+                });
+                host.set_extension_popup(
+                    window.clone(),
+                    Some(ardia_ui::host_data::ExtensionPopupView {
+                        extension_id: "popup".into(),
+                        name: "Popup".into(),
+                        view: None,
+                        size: (320.0, 400.0),
+                        sized: true,
+                    }),
+                );
+            });
+            for (moment, step) in [("rising", 60), ("shown", 600)] {
+                shot.cx
+                    .advance_clock(std::time::Duration::from_millis(step));
+                shot.settle();
+                shot.save(&format!("extension-popup-{look}-{moment}"), 0, 480);
+            }
+        }
+    }
+
     fn shoot_adaptive_dark_mode_in_site_controls() {
         use ardia_ui::site::SitePanel;
         use ardia_ui::site::model::SiteBlocker;
@@ -2954,6 +2981,10 @@ mod mac {
             (
                 "adaptive-dark-settings",
                 shoot_adaptive_dark_mode_in_appearance_settings,
+            ),
+            (
+                "extension-popup",
+                shoot_an_extension_popup_before_its_page_paints,
             ),
         ];
         if let Ok(only) = std::env::var("ARDIA_SHOT_ONLY") {

@@ -1184,7 +1184,7 @@ fn linux_settings_and_little_ardia_leave_the_window_buttons_to_a_desktop_title_b
     let id = host
         .open_window(WindowKind::LittleArdia, Some("https://news.example/story"))
         .expect("a little window");
-    let shared: Arc<dyn UiHost> = host.clone();
+    let shared: Arc<dyn UiHost> = host;
     let little = cx
         .update(|cx| {
             crate::open_little_ardia_window(

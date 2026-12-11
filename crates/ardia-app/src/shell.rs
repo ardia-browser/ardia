@@ -2004,10 +2004,13 @@ impl AppCoordinator {
             ardia_telemetry::counts::count("dock_reopens_past_floating");
         }
         let state = self.store().snapshot();
+        let unshown = self.bridge.lock().engine_made_unshown.clone();
         let shown = state
             .focus_order
             .iter()
-            .find(|w| state.window(w.as_str()).is_some_and(|w| w.kind.has_tabs()))
+            .find(|w| {
+                !unshown.contains(*w) && state.window(w.as_str()).is_some_and(|w| w.kind.has_tabs())
+            })
             .cloned();
         match shown {
             Some(window) => self.effect(ShellEffect::FocusWindow { window }),

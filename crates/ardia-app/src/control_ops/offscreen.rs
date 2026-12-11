@@ -1,8 +1,8 @@
 use std::time::{Duration, Instant};
 
 use ardia_engine::{Adoption, EngineTabId, EngineWindowId, Rect, WindowCommand};
-use ardia_state::TabId;
 use ardia_state::actions::Action;
+use ardia_state::{TabId, WindowId};
 use serde_json::{Value, json};
 
 use super::table::{Done, Run, SocketMethod};
@@ -91,28 +91,50 @@ fn refused(message: &str) -> ControlError {
 
 fn shown(c: &AppCoordinator, tab: &TabId) -> bool {
     let state = c.store().snapshot();
-    let active = state.tab(tab.as_str()).is_some_and(|t| {
-        state
-            .active_tab(t.window_id.as_str())
-            .is_some_and(|front| front.id == *tab)
-    });
-    let in_split = state.split_of(tab.as_str()).is_some_and(|split| {
-        state
-            .tab(tab.as_str())
-            .and_then(|t| state.active_tab(t.window_id.as_str()))
-            .is_some_and(|front| {
-                state
-                    .split_of(front.id.as_str())
-                    .is_some_and(|other| other.id == split.id)
-            })
-    });
-    let hosted = c
+    let bridge = c.bridge.lock();
+    let unshown_window = state
+        .tab(tab.as_str())
+        .is_some_and(|t| bridge.engine_made_unshown.contains(&t.window_id));
+    let active = !unshown_window
+        && state.tab(tab.as_str()).is_some_and(|t| {
+            state
+                .active_tab(t.window_id.as_str())
+                .is_some_and(|front| front.id == *tab)
+        });
+    let in_split = !unshown_window
+        && state.split_of(tab.as_str()).is_some_and(|split| {
+            state
+                .tab(tab.as_str())
+                .and_then(|t| state.active_tab(t.window_id.as_str()))
+                .is_some_and(|front| {
+                    state
+                        .split_of(front.id.as_str())
+                        .is_some_and(|other| other.id == split.id)
+                })
+        });
+    let hosted = bridge.shown.values().any(|tabs| tabs.contains(tab));
+    active || in_split || hosted
+}
+
+fn empty_unshown_window(c: &AppCoordinator, tab: &TabId) -> Option<WindowId> {
+    let state = c.store().snapshot();
+    let listed = state.tab(tab.as_str())?;
+    if !c
         .bridge
         .lock()
-        .shown
-        .values()
-        .any(|tabs| tabs.contains(tab));
-    active || in_split || hosted
+        .engine_made_unshown
+        .contains(&listed.window_id)
+    {
+        return None;
+    }
+    let window = state.window(listed.window_id.as_str())?;
+    let has_other_regular = window.tab_ids.iter().any(|other| {
+        other != tab
+            && state
+                .tab(other.as_str())
+                .is_some_and(|t| !t.is_pinned() && !state.in_pinned_container(other.as_str()))
+    });
+    (!has_other_regular && window.chrome.peek.is_none()).then(|| window.id.clone())
 }
 
 async fn within<T>(
@@ -227,10 +249,14 @@ fn take_off_screen(
     if c.config.hosts_native_windows {
         host_page(&engine, window, engine_tab);
     }
+    let forget_window = empty_unshown_window(c, tab);
     c.dispatch_action(Action::ForgetTabs {
         tabs: vec![tab.clone()],
     })
     .map_err(|problem| ControlError::new("failed", problem.to_string()))?;
+    if let Some(window) = forget_window {
+        let _ = c.dispatch_action(Action::ForgetWindow { window });
+    }
     count("cli_offscreen_tabs");
     Ok(json!({ "ok": true }))
 }

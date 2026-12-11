@@ -4398,3 +4398,127 @@ fn track_b_socket_methods_forward_delta_network_som_and_act_cleanly() {
         assert_eq!(err.code, "refused", "{method}");
     }
 }
+
+#[test]
+fn offscreen_takes_a_cli_tab_opened_with_zero_windows_and_refuses_once_shown() {
+    let r = running();
+    let initial = r.main_window();
+    let profile = r
+        .app
+        .engine_profile(&ardia_state::ProfileId::default_profile())
+        .expect("default engine profile");
+    let pinned = r.open(&initial, "https://pinned.example");
+    r.app
+        .dispatch_action(Action::SetPin {
+            tab: pinned,
+            pin: Some(ardia_state::model::TabPin::Row),
+        })
+        .unwrap();
+    r.open(&initial, "https://user-before.example");
+    r.app
+        .dispatch_action(Action::CloseWindow { window: initial })
+        .unwrap();
+    pump(&r.app);
+    assert!(r.app.store().snapshot().windows.is_empty());
+    let closed_before = {
+        let s = r.app.store().snapshot();
+        (s.closed.tabs.len(), s.closed.windows.len())
+    };
+    owns_from_shown_slots(&r);
+
+    let tab_of = |page: ardia_engine::EngineTabId| {
+        r.app
+            .store()
+            .snapshot()
+            .tabs
+            .keys()
+            .find(|id| r.app.engine_tab(id) == Some(page))
+            .cloned()
+            .expect("tab in state")
+    };
+    let open_unshown = |url: &str| {
+        let made = r
+            .engine
+            .simulate_new_browser(Some(profile), ardia_engine::NewBrowserKind::Normal)
+            .expect("unshown engine window");
+        pump(&r.app);
+        let page = r
+            .engine
+            .open_tab(
+                made,
+                ardia_engine::OpenTab {
+                    url: url.into(),
+                    profile,
+                    foreground: true,
+                    container: None,
+                },
+            )
+            .expect("cli tab");
+        pump(&r.app);
+        let state = r.app.store().snapshot();
+        let window = state
+            .window_order
+            .iter()
+            .find(|id| r.app.engine_window(id) == Some(made))
+            .cloned()
+            .expect("adopted window");
+        (made, window, page, tab_of(page))
+    };
+
+    let (made, adopted_window, page, cli_tab) = open_unshown("https://x.com/i/bookmarks");
+    assert_eq!(
+        r.app.present_window(&adopted_window),
+        ardia_app::Presentation::KeepHidden
+    );
+    let calls = r.engine.calls();
+    assert!(!calls.contains(&MockCall::Tab(
+        page,
+        ardia_engine::TabCommand::NoteInShownSlot
+    )));
+    assert!(calls.contains(&MockCall::Tab(
+        page,
+        ardia_engine::TabCommand::NoteShown { shown: false }
+    )));
+
+    let id = cli_tab.to_string();
+    let reply = r.talk(move |c| c.call("offscreen", json!({ "tab": id })));
+    assert_eq!(reply["result"], json!({ "ok": true }), "{reply}");
+    pump(&r.app);
+
+    let after = r.app.store().snapshot();
+    assert!(after.windows.is_empty());
+    assert_eq!(
+        (after.closed.tabs.len(), after.closed.windows.len()),
+        closed_before
+    );
+    assert!(after.closed.windows.iter().any(|w| w.last_window));
+    assert!(!after.persisted.parked_pins.is_empty());
+    assert!(r.engine.live_tabs().contains(&page) && closes_of(&r.engine, page) == 0);
+    assert!(r.engine.window_info(made).is_err());
+
+    let (made_shown, _, shown_page, shown_tab) = open_unshown("https://shown-later.example");
+    r.engine.emit(EngineEvent::ShowRequested {
+        window: made_shown,
+        active: false,
+    });
+    pump(&r.app);
+    let calls = r.engine.calls();
+    assert!(calls.contains(&MockCall::Window(
+        made_shown,
+        ardia_engine::WindowCommand::ShowInactive
+    )));
+    assert!(calls.contains(&MockCall::Tab(
+        shown_page,
+        ardia_engine::TabCommand::NoteInShownSlot
+    )));
+    let id = shown_tab.to_string();
+    let refused = r.talk(move |c| c.call("offscreen", json!({ "tab": id })));
+    assert_eq!(
+        error(&refused),
+        (
+            "refused".into(),
+            "That tab is shown in a window, so it can't go off-screen.".into()
+        ),
+        "{refused}"
+    );
+}

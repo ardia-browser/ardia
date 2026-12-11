@@ -786,6 +786,203 @@ fn ardia_widgets_render_inside_a_shell_view_that_replaces_window_root(cx: &mut T
     assert!(runtime.shutdown(SHELL_TIMEOUT));
 }
 
+const FACES_SHELL: &str = r##"
+import { NativeSlot, PinnedFolder, PinnedTile, StripTab, TabGroup, TabHoverCard, TabRow } from "ardia/widgets";
+export default function Faces(_props: any, cx: any) {
+  const [open, setOpen] = cx.useState(true);
+  const [picked, setPicked] = cx.useState(null);
+  const tab = {
+    id: "plugin-tab",
+    windowId: "plugin-window",
+    url: "https://example.com/docs",
+    title: "Docs",
+    favicon: null,
+    active: false,
+    audible: true,
+    muted: false,
+    discarded: false,
+    loading: false,
+    unreadCount: 3,
+  };
+  const other = { ...tab, id: "plugin-other", url: "https://example.org/", title: "Other", audible: false };
+  return (
+    <div class="flex flex-row size-full">
+      <div class="w-64 h-full relative"><NativeSlot name="sidebar.root" /></div>
+      <div class="w-64 h-full flex flex-col">
+        <PinnedTile {...tab} active width={60} />
+        <TabRow {...tab} depth={1} loading />
+        <StripTab {...tab} active width={150} />
+        <PinnedFolder members={[tab, other]} width={60} />
+        <TabGroup title="Work" color="blue" open={open} onToggle={(next: boolean) => setOpen(next)}>
+          {open ? <TabRow {...other} /> : null}
+        </TabGroup>
+      </div>
+      <div class="w-72 h-full flex flex-col">
+        <TabHoverCard
+          {...tab}
+          homeUrl="https://example.com/"
+          discarded={picked === "sleep"}
+          actions={[
+            { id: "pin", icon: "pin", label: "Pin" },
+            { id: "sleep", icon: "moon.zzz", label: "Sleep", active: picked === "sleep" },
+          ]}
+          onAction={(id: string) => setPicked(id)}
+        />
+      </div>
+    </div>
+  );
+}
+"##;
+
+#[gpui::test]
+fn tab_face_widgets_draw_chrome_sized_faces_from_plain_tab_data(cx: &mut TestAppContext) {
+    let opened = Opened::open(cx, |_| {});
+    let first = opened.active();
+    let source = MemorySource::new();
+    source.insert("faces.tsx", FACES_SHELL);
+    let runtime =
+        ShellRuntime::spawn(RuntimeConfig::memory(source).widgets(Arc::new(ardia_widgets())))
+            .expect("the shell runtime starts");
+    let shell = cx.update(|cx| {
+        cx.new(|cx| ShellView::manual(runtime.clone(), MountSpec::new("faces.tsx"), cx))
+    });
+    let root = cx.update(|cx| {
+        chrome_slots::register(
+            view_contribution(
+                "faces",
+                SlotId::WindowRoot,
+                Composition::Replace,
+                shell.clone().into(),
+            ),
+            cx,
+        )
+    });
+    let deadline = Instant::now() + SHELL_TIMEOUT;
+    loop {
+        let live = cx.update(|cx| {
+            shell.update(cx, |view, cx| {
+                view.flush(SHELL_TIMEOUT, cx);
+                view.snapshot().is_some() || view.failure().is_some()
+            })
+        });
+        opened.settle(cx);
+        if live {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the shell view never rendered");
+    }
+    let failure = cx.read(|cx| shell.read(cx).failure().map(|f| f.error.message.clone()));
+    assert_eq!(failure, None);
+    let close = |a: Pixels, b: f32| (f32::from(a) - b).abs() < 0.5;
+    let tile = opened
+        .bounds(cx, "shell-pinned-tile")
+        .expect("the pinned tile face renders");
+    assert!(close(tile.size.width, 60.0), "{tile:?}");
+    assert!(
+        close(
+            tile.size.height,
+            ardia_theme::layout::sidebar::pinned_tile_height()
+        ),
+        "{tile:?}"
+    );
+    let live_row = opened
+        .bounds(cx, &format!("tab-row:{first}"))
+        .expect("the stock sidebar still renders in the slot");
+    let row = opened
+        .bounds(cx, "shell-tab-row")
+        .expect("the tab row face renders");
+    assert!(
+        close(row.size.height, f32::from(live_row.size.height)),
+        "{row:?} matches {live_row:?}"
+    );
+    assert!(
+        row.size.width > live_row.size.width * 0.5,
+        "a row without a width fills its container: {row:?}"
+    );
+    let chip = opened
+        .bounds(cx, "shell-strip-tab")
+        .expect("the strip tab face renders");
+    assert!(close(chip.size.width, 150.0), "{chip:?}");
+    assert!(
+        close(
+            chip.size.height,
+            ardia_ui::sidebar::strip_layout::STRIP_HEIGHT
+        ),
+        "{chip:?}"
+    );
+    let folder = opened
+        .bounds(cx, "shell-pinned-folder")
+        .expect("the pinned folder face renders");
+    assert!(close(folder.size.width, 60.0), "{folder:?}");
+    assert!(
+        close(folder.size.height, f32::from(tile.size.height)),
+        "{folder:?}"
+    );
+    use ardia_theme::layout::sidebar::{GROUP_BORDER, GROUP_INSET};
+    let row_height = f32::from(live_row.size.height);
+    let header = opened
+        .bounds(cx, "shell-tab-group-header")
+        .expect("the group header renders");
+    assert!(close(header.size.height, row_height), "{header:?}");
+    let group = opened
+        .bounds(cx, "shell-tab-group")
+        .expect("the tab group face renders");
+    assert!(
+        close(
+            group.size.height,
+            GROUP_BORDER + GROUP_INSET + 2.0 * row_height
+        ),
+        "an open group holds its header and member row like the sidebar: {group:?}"
+    );
+    click(&opened, cx, "shell-tab-group-header");
+    let deadline = Instant::now() + SHELL_TIMEOUT;
+    loop {
+        cx.update(|cx| shell.update(cx, |view, cx| view.flush(SHELL_TIMEOUT, cx)));
+        opened.settle(cx);
+        let closed = opened
+            .bounds(cx, "shell-tab-group")
+            .is_some_and(|group| close(group.size.height, 2.0 * GROUP_BORDER + row_height));
+        if closed {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "clicking the header asks the plugin to close the group"
+        );
+    }
+    use ardia_ui::sidebar::hover_card;
+    let card = opened
+        .bounds(cx, "shell-tab-hover-card")
+        .expect("the hover card face renders");
+    assert!(close(card.size.width, hover_card::WIDTH), "{card:?}");
+    let pin = opened
+        .bounds(cx, "shell-tab-hover-card-action:pin")
+        .expect("the card draws its buttons");
+    assert!(close(pin.size.height, hover_card::ACTION_HEIGHT), "{pin:?}");
+    click(&opened, cx, "shell-tab-hover-card-action:sleep");
+    let deadline = Instant::now() + SHELL_TIMEOUT;
+    loop {
+        cx.update(|cx| shell.update(cx, |view, cx| view.flush(SHELL_TIMEOUT, cx)));
+        opened.settle(cx);
+        let grown = opened
+            .bounds(cx, "shell-tab-hover-card")
+            .is_some_and(|asleep| {
+                f32::from(asleep.size.height) > f32::from(card.size.height) + 4.0
+            });
+        if grown {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "pressing a card button hands its id to the plugin, which adds the sleeping note"
+        );
+    }
+    cx.update(|cx| assert!(root.dispose(cx)));
+    opened.settle(cx);
+    assert!(opened.bounds(cx, "shell-tab-row").is_none());
+    assert!(runtime.shutdown(SHELL_TIMEOUT));
+}
+
 const LIST_SHELL: &str = r##"
 import { VirtualList } from "ardia/widgets";
 export default function Lists(_props: any, _cx: any) {
@@ -865,6 +1062,12 @@ fn generated_types_declare_every_ardia_widget() {
     assert!(dts.contains("tabId: string"));
     assert!(dts.contains("onChange?: Handler<string>"));
     assert!(dts.contains("edge: \"left\" | \"right\" | \"top\" | \"bottom\""));
+    assert!(dts.contains("unreadCount?: number"));
+    assert!(dts.contains("depth?: number"));
+    assert!(dts.contains("onToggle?: Handler<boolean>"));
+    assert!(dts.contains("members?: Array<{ url?: string;"));
+    assert!(dts.contains("onAction?: Handler<string>"));
+    assert!(dts.contains("homeUrl?: string | null"));
 }
 
 fn feed(

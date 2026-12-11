@@ -5,6 +5,7 @@ use ardia_state::tabs::Tab;
 use ardia_theme::layout::sidebar;
 use gpui::{BoxShadow, Div, Hsla, Rgba, div, linear_color_stop, linear_gradient, prelude::*};
 
+use crate::look::Look;
 use crate::primitives::a11y::Accessible;
 use crate::primitives::controls::shadow;
 use crate::primitives::theme_bridge::hsla;
@@ -136,10 +137,14 @@ pub fn sidebar_tokens(dark: bool, high_contrast: bool) -> SidebarTokens {
 }
 
 pub fn tokens_of(c: &Chrome) -> SidebarTokens {
-    let mut tokens = sidebar_tokens(c.p.dark, c.look.theme.high_contrast_text);
-    if c.look.theme.adaptive_ink && c.look.theme.custom.is_some() {
-        tokens.new_tab_label = c.p.text_secondary;
-        tokens.new_tab_icon = c.p.icon;
+    tokens_for(c.look)
+}
+
+pub fn tokens_for(look: &Look) -> SidebarTokens {
+    let mut tokens = sidebar_tokens(look.p.dark, look.theme.high_contrast_text);
+    if look.theme.adaptive_ink && look.theme.custom.is_some() {
+        tokens.new_tab_label = look.p.text_secondary;
+        tokens.new_tab_icon = look.p.icon;
     }
     tokens
 }
@@ -230,10 +235,22 @@ pub fn closed_top_app(state: &BrowserState, tab: &Tab) -> bool {
 }
 
 pub fn row_marks(state: &BrowserState, tab: &Tab) -> RowMarks {
-    let unloaded = ardia_state::pin_share::is_page_unloaded(state, &tab.id);
-    let faded = (state.settings.fade_unloaded_tabs && unloaded) || closed_top_app(state, tab);
-    let sleeping = tab.page.is_asleep();
-    let dim_title = faded || (state.settings.strike_sleeping_tabs && (sleeping || unloaded));
+    marks_for(
+        &state.settings,
+        ardia_state::pin_share::is_page_unloaded(state, &tab.id),
+        tab.page.is_asleep(),
+        closed_top_app(state, tab),
+    )
+}
+
+pub fn marks_for(
+    settings: &ardia_state::settings::Settings,
+    unloaded: bool,
+    sleeping: bool,
+    closed_tile: bool,
+) -> RowMarks {
+    let faded = (settings.fade_unloaded_tabs && unloaded) || closed_tile;
+    let dim_title = faded || (settings.strike_sleeping_tabs && (sleeping || unloaded));
     RowMarks {
         faded,
         sleeping,
@@ -272,9 +289,12 @@ impl Hairline {
 }
 
 pub fn row_fill(c: &Chrome, active: bool, selected: bool) -> RowFill {
-    let p = c.p;
-    let tokens = tokens_of(c);
-    let quiet = quiet(c);
+    row_fill_for(c.look, quiet(c), active, selected)
+}
+
+pub fn row_fill_for(look: &Look, quiet: bool, active: bool, selected: bool) -> RowFill {
+    let p = &look.p;
+    let tokens = tokens_for(look);
     let hover = if quiet {
         tokens.quiet_hover
     } else {
@@ -324,13 +344,20 @@ pub fn row_fill(c: &Chrome, active: bool, selected: bool) -> RowFill {
 }
 
 pub fn selected_glow(c: &Chrome) -> Vec<BoxShadow> {
-    if quiet(c) {
+    selected_glow_for(c.look, &c.state.settings, quiet(c))
+}
+
+pub fn selected_glow_for(
+    look: &Look,
+    settings: &ardia_state::settings::Settings,
+    quiet: bool,
+) -> Vec<BoxShadow> {
+    if quiet {
         return Vec::new();
     }
     glow_shadows(
-        c.look
-            .theme
-            .selected_tab_glow(c.state.settings.selected_tab_glow.glow()),
+        look.theme
+            .selected_tab_glow(settings.selected_tab_glow.glow()),
     )
 }
 
@@ -407,28 +434,43 @@ pub fn container_wash_inset(mark: ContainerMark, radius: f32, line_inset: f32) -
 }
 
 pub fn title_color(c: &Chrome, active: bool) -> Hsla {
-    if quiet(c) {
-        let tokens = tokens_of(c);
+    title_color_for(c.look, quiet(c), active)
+}
+
+pub fn title_color_for(look: &Look, quiet: bool, active: bool) -> Hsla {
+    if quiet {
+        let tokens = tokens_for(look);
         let alpha = if active {
             tokens.quiet_active_text
         } else {
             tokens.quiet_text
         };
-        c.p.text_tab.alpha(alpha)
+        look.p.text_tab.alpha(alpha)
     } else if active {
-        c.p.text_selected
+        look.p.text_selected
     } else {
-        c.p.text_tab
+        look.p.text_tab
     }
 }
 
 pub fn title_size(c: &Chrome) -> f32 {
-    c.points(if quiet(c) { 12.0 } else { 13.0 })
+    title_size_for(c.look, quiet(c))
+}
+
+pub fn title_size_for(look: &Look, quiet: bool) -> f32 {
+    look.points(if quiet { 12.0 } else { 13.0 })
+}
+
+pub fn title_line_height_for(look: &Look, quiet: bool) -> f32 {
+    look.points(if quiet { 17.0 } else { 18.0 })
 }
 
 pub fn icon_size(c: &Chrome) -> f32 {
-    c.look
-        .icon_points(if quiet(c) { 14.0 } else { sidebar::ROW_FAVICON })
+    icon_size_for(c.look, quiet(c))
+}
+
+pub fn icon_size_for(look: &Look, quiet: bool) -> f32 {
+    look.icon_points(if quiet { 14.0 } else { sidebar::ROW_FAVICON })
 }
 
 pub fn plain_tooltip(tab: &Tab) -> String {

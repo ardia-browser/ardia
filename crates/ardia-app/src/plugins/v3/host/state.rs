@@ -838,6 +838,7 @@ mod tests {
                 "https://secret-group.example",
             )],
             tab_ids: None,
+            closed_tab_ids: Vec::new(),
             nested: Vec::new(),
             window_id: WindowId::new("w2"),
             index: 0,

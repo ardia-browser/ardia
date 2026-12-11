@@ -407,6 +407,8 @@ pub struct ClosedGroup {
         deserialize_with = "json::lenient"
     )]
     pub tab_ids: Option<Vec<String>>,
+    #[serde(skip)]
+    pub closed_tab_ids: Vec<TabId>,
     #[serde(
         default,
         skip_serializing_if = "Vec::is_empty",

@@ -635,6 +635,92 @@ fn reopening_closed_tabs_and_pending_restore_navigation() {
 }
 
 #[test]
+fn undo_reaches_a_folders_older_moves_after_the_folder_closes_and_comes_back() {
+    for pinned in [false, true] {
+        let h = Harness::new();
+        let window = h.window();
+        let tabs: Vec<TabId> = [
+            "https://a.example",
+            "https://b.example",
+            "https://c.example",
+        ]
+        .map(|url| h.open(&window, url))
+        .into();
+        let folder = h
+            .app
+            .dispatch_action(Action::GroupTabs {
+                tabs: tabs.clone(),
+                name: "Folder".into(),
+                pinned,
+            })
+            .unwrap()
+            .group
+            .unwrap();
+        h.patch_settings(
+            SettingsPatch::new()
+                .set("undoReopensClosedTab", true)
+                .set("warnBeforeClosingTabGroup", false),
+        );
+        h.pump();
+        let shown = || -> Vec<String> {
+            let state = h.state();
+            let Some(group) = state.groups.get(&folder) else {
+                return Vec::new();
+            };
+            state
+                .window(window.as_str())
+                .unwrap()
+                .tab_ids
+                .iter()
+                .filter(|id| group.tab_ids.contains(id))
+                .map(|id| {
+                    let url = &state.tab(id.as_str()).unwrap().url;
+                    url["https://".len()..][..1].to_owned()
+                })
+                .collect()
+        };
+        let undo = || {
+            h.app.undo_or_reopen_closed_tab();
+            h.pump();
+        };
+        let redo = || {
+            h.app.redo_or_close_reopened_tab();
+            h.pump();
+        };
+        assert_eq!(shown(), ["a", "b", "c"]);
+        h.app
+            .dispatch_action(Action::MoveTabs {
+                tabs: vec![tabs[2].clone()],
+                window: window.clone(),
+                before: Some(tabs[0].clone()),
+            })
+            .unwrap();
+        assert_eq!(shown(), ["c", "a", "b"]);
+
+        for round in 1..=2 {
+            h.app
+                .dispatch_action(Action::CloseGroup {
+                    group: folder.clone(),
+                })
+                .unwrap();
+            h.pump();
+            assert!(shown().is_empty(), "closed, round {round}");
+            undo();
+            assert_eq!(shown(), ["c", "a", "b"], "folder back, round {round}");
+        }
+        undo();
+        assert_eq!(shown(), ["a", "b", "c"], "move undone, pinned {pinned}");
+        redo();
+        assert_eq!(shown(), ["c", "a", "b"], "move redone, pinned {pinned}");
+        redo();
+        assert!(shown().is_empty(), "folder closed again, pinned {pinned}");
+        undo();
+        undo();
+        assert_eq!(shown(), ["a", "b", "c"], "undone again, pinned {pinned}");
+    }
+}
+
+#[test]
 fn little_ardia_promotion_hooks_and_air_traffic_routing() {
     let h = Harness::new();
     let main = h.window();

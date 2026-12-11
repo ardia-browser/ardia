@@ -94,6 +94,7 @@ pub struct Outcome {
     pub ended_downloads: Vec<Download>,
     pub counts: Vec<(&'static str, u64)>,
     pub reopened: Option<Reopened>,
+    pub reopened_tabs: Vec<(TabId, TabId)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

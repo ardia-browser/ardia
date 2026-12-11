@@ -540,3 +540,113 @@ fn closing_others_leaves_the_window_s_other_profiles_alone() {
     assert!(w.state.tabs.contains_key(&elsewhere));
     check_invariants(&w.state);
 }
+
+fn folder_names(w: &World, window: &WindowId) -> Vec<(String, String)> {
+    w.order(window)
+        .iter()
+        .filter_map(|t| match &w.state.tabs[t].pin {
+            Some(TabPin::Tile {
+                folder: Some(folder),
+            }) => Some((folder.id.clone(), folder.name.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn restoring_a_folder_s_old_name_renames_the_whole_folder() {
+    let mut w = World::new();
+    let win = w.open();
+    let mut tile = |w: &mut World, site: &str| {
+        let tab = w.open_tab(&win, site);
+        w.act(Action::SetPin {
+            tab: tab.clone(),
+            pin: Some(TabPin::TILE),
+        });
+        tab
+    };
+    let tiles = [tile(&mut w, "a.example"), tile(&mut w, "b.example")];
+    w.act(Action::AddToTileFolder {
+        tabs: vec![tiles[1].clone()],
+        onto: tiles[0].clone(),
+        before: None,
+    });
+    let folder = folder_names(&w, &win)[0].0.clone();
+    w.act(Action::RenameTileFolder {
+        window: win.clone(),
+        folder: folder.clone(),
+        name: "Work".into(),
+    });
+    let saved = SavedLayout::of(&w.state, &win, None).expect("saved");
+    w.act(Action::RenameTileFolder {
+        window: win.clone(),
+        folder: folder.clone(),
+        name: "Jobs".into(),
+    });
+    let added_later = tile(&mut w, "c.example");
+    w.act(Action::AddToTileFolder {
+        tabs: vec![added_later],
+        onto: tiles[0].clone(),
+        before: None,
+    });
+    let stamp_before = w
+        .state
+        .tabs
+        .values()
+        .find_map(|t| match &t.pin {
+            Some(TabPin::Tile { folder: Some(f) }) if f.id == folder => f.renamed_at,
+            _ => None,
+        })
+        .expect("a stamp");
+    restore(&mut w, &win, saved, false);
+    check_invariants(&w.state);
+    let names = folder_names(&w, &win);
+    assert_eq!(names.len(), 3, "{names:?}");
+    assert!(
+        names
+            .iter()
+            .all(|(id, name)| *id == folder && name == "Work"),
+        "every tile of the folder takes the restored name: {names:?}"
+    );
+    assert!(w.state.tabs.values().all(|t| match &t.pin {
+        Some(TabPin::Tile { folder: Some(f) }) if f.id == folder =>
+            f.renamed_at > Some(stamp_before),
+        _ => true,
+    }));
+}
+
+#[test]
+fn a_restored_pinned_group_keeps_its_identity_in_every_window() {
+    let mut w = World::new();
+    let first = w.open();
+    let member = w.open_tab(&first, "a.example");
+    w.act(Action::SetPin {
+        tab: member.clone(),
+        pin: Some(TabPin::Row),
+    });
+    w.act(Action::CreateGroup {
+        tabs: vec![member.clone()],
+        name: "Pinned".into(),
+    });
+    w.open_tab(&first, "b.example");
+    let second = w.open();
+    let group_in = |w: &World, window: &WindowId| {
+        w.state
+            .groups
+            .values()
+            .find(|g| g.window_id == *window && g.pinned)
+            .map(|g| (g.id.clone(), g.pin_key().to_owned()))
+            .expect("a pinned group")
+    };
+    let (first_group, key) = group_in(&w, &first);
+    let (second_group, second_key) = group_in(&w, &second);
+    assert_eq!(key, second_key, "the mirror shares the key");
+    let saved = SavedLayout::of(&w.state, &first, None).expect("saved");
+    let made = restore(&mut w, &first, saved, true)
+        .layout
+        .expect("restored");
+    check_invariants(&w.state);
+    assert_eq!(made.groups, vec![Some(first_group.clone())]);
+    assert_eq!(group_in(&w, &first), (first_group, key.clone()));
+    assert_eq!(group_in(&w, &second), (second_group, key));
+}

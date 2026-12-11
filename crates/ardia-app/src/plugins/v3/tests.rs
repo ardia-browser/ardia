@@ -2227,3 +2227,54 @@ void run();
         );
     }
 }
+
+#[test]
+fn restore_layout_lands_in_a_main_window_when_a_little_ardia_window_has_focus() {
+    let world = World::new();
+    let store = Arc::clone(world.host.store());
+    let little = store
+        .dispatch(Action::OpenWindow {
+            kind: ardia_state::windows::WindowKind::LittleArdia,
+            profile: None,
+            url: Some("https://little.example/".into()),
+            frame: None,
+        })
+        .expect("a Little Ardia window")
+        .window
+        .expect("its id");
+    store
+        .dispatch(Action::FocusWindow {
+            window: little.clone(),
+        })
+        .unwrap();
+    world.plugin(
+        "layouts",
+        manifest("layouts", json!({ "tabs": true })),
+        &[(
+            "main.ts",
+            r#"
+import { restoreLayout } from "ardia/tabs";
+import { set } from "ardia/storage";
+async function run() {
+  const empty: any = await restoreLayout({ tabs: [], closeOthers: true });
+  const restored: any = await restoreLayout({ tabs: [{ url: "https://placed.example/" }] });
+  await set("result", { empty, restored });
+}
+void run();
+"#,
+        )],
+    );
+    world.approve("layouts");
+    let result = world.wait_for_storage("layouts", "result");
+    assert_eq!(result["empty"], json!({ "tabIds": [], "groupIds": [] }));
+    let placed: Vec<TabId> = result["restored"]["tabIds"]
+        .as_array()
+        .expect("tab ids")
+        .iter()
+        .map(|id| TabId::new(id.as_str().expect("an id")))
+        .collect();
+    assert_eq!(placed.len(), 1);
+    let state = store.snapshot();
+    assert_eq!(state.tabs[&placed[0]].window_id, world.window);
+    assert!(!state.windows[&little].tab_ids.contains(&placed[0]));
+}

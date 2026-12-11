@@ -6,7 +6,7 @@ use ardia_state::saved_layout::{
     LayoutFolder, LayoutGroup, LayoutPin, LayoutSlot, LayoutSplit, LayoutTab, MAX_LAYOUT_GROUPS,
     MAX_LAYOUT_TABS, SavedLayout,
 };
-use ardia_state::{ProfileId, TabId};
+use ardia_state::{GroupId, ProfileId, TabId};
 use serde_json::{Map, Value, json};
 
 use super::browser::MAX_URL_BYTES;
@@ -272,7 +272,7 @@ pub fn parse_restore(
         .enumerate()
         .map(|(i, fields)| {
             Ok(LayoutGroup {
-                id: None,
+                id: text(fields, "id").map(GroupId::new),
                 name: clip(text(fields, "title").unwrap_or(""), MAX_LAYOUT_NAME_BYTES),
                 icon: text(fields, "icon")
                     .filter(|icon| icon.len() <= MAX_LAYOUT_ICON_BYTES)
@@ -414,6 +414,14 @@ mod tests {
         assert_eq!(layout.groups[0].color, Some(GroupColor::Blue));
         assert_eq!(layout.folders[0].name, "Inbox");
         assert_eq!(layout.folders[0].id.as_deref(), Some("f"));
+        assert_eq!(
+            layout.groups[1]
+                .id
+                .as_ref()
+                .map(ToString::to_string)
+                .as_deref(),
+            Some("inner")
+        );
         assert_eq!(layout.splits[0].orientation, Orientation::Vertical);
         assert_eq!(
             layout.splits[0].slots[1],

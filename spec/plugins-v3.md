@@ -120,16 +120,23 @@ says it has no special access. Installing an official plugin turns it on.
 `layout({ windowId?, profile? })` in `ardia/tabs` reads one window's tabs in one profile (the
 window's shown profile by default) as `{ windowId, profile, tabs, groups, folders, splits }`.
 `restoreLayout(options)` takes the same shape, so `restoreLayout({ ...layout(), closeOthers: true })`
-puts a window back as it was.
+puts a window back as it was, as long as the plugin may open every tab's URL (see below).
 
+- `windowId` names the window to restore into: a main window, or a private one with the Private
+  Windows grant. Left out, it is the most recently focused such window, so a focused Little Ardia
+  window is passed over. A window that has closed is refused, so a layout kept for later (after a
+  restart, say) drops `windowId` or names a window that is open now.
 - Tabs come back in the order given, with their pins (`pinKind`, `homeUrl`) and pinned tile
   folders (`folderId`, naming an entry in `folders`).
 - Groups come back from `groups`, which tabs name by `groupId`. Each keeps its `title`, `color`,
   `icon`, `collapsed` and `pinned` state, and nests under `parentId`.
 - Splits come back from `splits`: `orientation` and `slots` of `{ tabId, size }` or
   `{ stack: [a, b], size, stackSizes }`.
-- Any `id` will do; ids only link entries within one call. The one exception is a folder `id`
-  from `layout()`: when that tile folder is still in the window, the folder is kept, not copied.
+- Any `id` will do; ids only link entries within one call. The exceptions are folder and group
+  ids from `layout()`. When that tile folder is still in the window it is kept, not copied, and
+  renamed as a whole if the saved name differs. When the restore takes every tab out of that group
+  (its pins are reused), the restored group keeps the group's id, so a pinned group stays the same
+  group in every window.
 - It is all or nothing. Every URL is checked as `open` checks it, so a plugin without the Browser
   capability restores only http, https, `about:blank`, new-tab and blank tabs. The whole layout is
   then placed in one state change. If any part can't be placed (a URL the plugin can't open, an id
@@ -142,10 +149,14 @@ puts a window back as it was.
 - Pins are shared by every window of the profile. A pinned entry whose `pinKey` (or `id`) names a
   pin already in the window reuses that pin instead of adding a copy, keeps its folder, and leaves
   a loaded page as it is. A pin inside a pinned group is reused only by an entry in a group, and a
-  plain pin only by an entry outside one, so a pinned group shared by every window stays whole. `restoreLayout` never deletes a pin.
+  plain pin only by an entry outside one, so a pinned group shared by every window stays whole.
+  `restoreLayout` never deletes a pin.
 - `closeOthers` closes the window's other tabs in the restored profiles into Recently Closed, as
   closing them by hand does, so pins it doesn't reuse go to sleep and stay.
-- It resolves with `{ tabIds, groupIds }`, the new ids in the order given.
+- It resolves with `{ tabIds, groupIds }`, the new ids in the order given. An empty `tabs` list
+  changes nothing and resolves with empty lists.
+- Unlike the old one-tab-at-a-time call, it refuses an entry without a string `url`, a `profile`
+  that doesn't exist, and a `homeUrl` the plugin can't open, instead of skipping or ignoring them.
 
 `windowLayout()` in `ardia/state` is the raw state view and needs the Ardia Data grant. `layout()`
 is the shape `restoreLayout` takes, and it needs only `tabs`.

@@ -34,6 +34,13 @@ impl Tx<'_> {
         let checked = self.check_layout(&w, layout)?;
         let reused = self.reusable_pins(&w, layout, &checked);
         let reused_set: HashSet<TabId> = reused.iter().flatten().cloned().collect();
+        let groups_before: HashMap<GroupId, Arc<TabGroup>> = self
+            .s
+            .groups
+            .values()
+            .filter(|g| g.window_id == *window)
+            .map(|g| (g.id.clone(), Arc::clone(g)))
+            .collect();
         self.release_reused(&reused_set);
         let existing: HashMap<String, TileFolder> = w
             .tab_ids
@@ -42,21 +49,21 @@ impl Tx<'_> {
             .filter_map(|t| tile_folders::folder_of(t))
             .map(|f| (f.id.clone(), f.clone()))
             .collect();
+        let mut renames: Vec<(String, String)> = Vec::new();
         let folders: Vec<TileFolder> = layout
             .folders
             .iter()
-            .map(|f| {
-                let name = f.name.trim().to_owned();
-                match f.id.as_ref().and_then(|id| existing.get(id)) {
-                    Some(kept) => TileFolder {
-                        renamed_at: if kept.name == name {
-                            kept.renamed_at
-                        } else {
-                            Some(self.now)
-                        },
-                        name,
-                        ..kept.clone()
-                    },
+            .enumerate()
+            .map(|(f, spec)| {
+                let name = spec.name.trim().to_owned();
+                match spec.id.as_ref().and_then(|id| existing.get(id)) {
+                    Some(kept) => {
+                        let used = layout.tabs.iter().any(|t| t.folder == Some(f));
+                        if used && kept.name != name {
+                            renames.push((kept.id.clone(), name));
+                        }
+                        kept.clone()
+                    }
                     None => TileFolder {
                         id: self.ids.tile_folder(),
                         renamed_at: (!name.is_empty()).then_some(self.now),
@@ -122,6 +129,9 @@ impl Tx<'_> {
             };
             placed.push(id);
         }
+        for (folder, name) in &renames {
+            self.rename_tile_folder(window, folder, name)?;
+        }
         let profiles: HashSet<&ProfileId> = checked.profiles.iter().collect();
         let others: Vec<TabId> = w
             .tab_ids
@@ -141,7 +151,7 @@ impl Tx<'_> {
                     .or_insert_with(|| id.clone());
             }
         }
-        let made = self.place_layout_groups(window, layout, &checked, &placed);
+        let made = self.place_layout_groups(window, layout, &checked, &placed, &groups_before);
         for spec in &layout.splits {
             let slots = spec
                 .slots
@@ -399,6 +409,7 @@ impl Tx<'_> {
         layout: &SavedLayout,
         checked: &Checked,
         placed: &[TabId],
+        groups_before: &HashMap<GroupId, Arc<TabGroup>>,
     ) -> Vec<Option<GroupId>> {
         let mut members: Vec<Vec<TabId>> = vec![Vec::new(); layout.groups.len()];
         for (i, spec) in layout.tabs.iter().enumerate() {
@@ -418,7 +429,12 @@ impl Tx<'_> {
             else {
                 continue;
             };
-            let id = self.ids.group();
+            let emptied = spec
+                .id
+                .as_ref()
+                .and_then(|id| groups_before.get(id))
+                .filter(|was| was.profile_id == profile && !next.contains_key(&was.id));
+            let id = emptied.map_or_else(|| self.ids.group(), |was| was.id.clone());
             let mut group = TabGroup::new(
                 id.clone(),
                 window.clone(),
@@ -426,6 +442,10 @@ impl Tx<'_> {
                 std::mem::take(&mut members[g]),
                 self.now,
             );
+            if let Some(was) = emptied {
+                group.pin_key = was.pin_key.clone();
+                group.created_at = was.created_at;
+            }
             group.name = spec.name.trim().to_owned();
             group.icon = spec.icon.clone().filter(|icon| !icon.trim().is_empty());
             group.color = spec.color;

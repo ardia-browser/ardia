@@ -4,6 +4,7 @@ use std::sync::{Arc, Weak};
 
 use ardia_shell::{HostModule, Signature};
 use ardia_state::model::TabPin;
+use ardia_state::windows::WindowKind;
 use ardia_state::{Action, BrowserState, NewTab, ProfileId, TabId, WindowId};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
@@ -551,6 +552,20 @@ fn parse_pin(value: Option<&Value>) -> Option<TabPin> {
     }
 }
 
+fn focused_layout_window(state: &BrowserState, private_windows: bool) -> Option<WindowId> {
+    state
+        .focus_order
+        .iter()
+        .chain(state.window_order.iter())
+        .filter(|window| {
+            state.window(window.as_str()).is_some_and(|listed| {
+                matches!(listed.kind, WindowKind::Main | WindowKind::Incognito)
+            })
+        })
+        .find(|window| window_visible(state, window, private_windows))
+        .cloned()
+}
+
 fn restore_layout(
     ctx: &PluginCtx,
     options: &serde_json::Map<String, Value>,
@@ -565,7 +580,8 @@ fn restore_layout(
             }
             window
         }
-        None => focused_window(&state, private_windows).ok_or("there's no browser window open")?,
+        None => focused_layout_window(&state, private_windows)
+            .ok_or("there's no browser window open")?,
     };
     let browser = ctx.manifest.capabilities.browser;
     let restore = super::layout::parse_restore(
@@ -582,6 +598,9 @@ fn restore_layout(
     let count = restore.layout.tabs.len();
     ctx.audit
         .record("tabs", &format!("restoreLayout ({count} tabs)"));
+    if count == 0 {
+        return Ok(json!({ "tabIds": [], "groupIds": [] }));
+    }
     let outcome = ctx.env.dispatch_outcome(Action::RestoreLayout {
         window,
         layout: Box::new(restore.layout),

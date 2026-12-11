@@ -1,5 +1,3 @@
-#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
-
 mod freeze;
 mod hist;
 mod names;

@@ -77,8 +77,8 @@ holds the rest.
   by every suite too. Check a change with the whole ArdiaKit suite under that variable and
   `--maximum-repetitions 20 --repeat-until fail`; `sample` of the `swiftpm-testing-helper` shows which test holds a
   thread.
-- CI runs on Blacksmith's Linux and macOS runners; only the Windows jobs stay on GitHub's
-  ([ci-runners.md](ci-runners.md)).
+- CI runs on GitHub's free hosted runners; only the GPUI macOS, Xcode 27, engine and release builds on the allowlist
+  in [ci-runners.md](ci-runners.md) run on Blacksmith.
 - `linux.yml` starts on what the Linux fixture suites read (the shared UI and the desktop
   packages' sources, the engine sources, its scripts, and the few Mac files the parity fixtures compare against,
   which `workflow-paths.test.mjs` finds in the suites and checks), not on the rest of the Mac, iPhone, Android or
@@ -93,7 +93,7 @@ holds the rest.
   group and are never cancelled.
 - Jobs on Blacksmith keep their `actions/cache` entries in Blacksmith's cache (25 GB per repo, least recently used
   entries over 7 days old evicted; `blacksmith cache list` or the Blacksmith dashboard shows them). GitHub's cache
-  REST API doesn't see those, so `caches.yml` prunes only what GitHub's runners save (the Windows jobs). Caches that
+  REST API doesn't see those, so `caches.yml` prunes only what GitHub's runners and Blacksmith's macOS runners save. Caches that
   would fill a limit are saved on pushes to `main` only, and `caches.yml`'s sweep covers Gradle (`gradle-phone-`,
   which `--main-only` also deletes from every other branch), Xcode compilation caches (`xcode-cas-`), Pods (`phone-pods-`).
 
@@ -366,8 +366,10 @@ opt-in push guard records the Rust inputs and directly changed crates that Clipp
 GPUI PR tests include changed crates and their workspace reverse dependents. Shared inputs such as
 the workspace manifest, lockfile, vendored GPUI or workflow trigger the full suite. Formatting,
 the pattern lint and Clippy run on each GPUI PR. The app bundle runs for packaging inputs. Linux and
-Windows attached checks are skipped when every changed path is macOS-only. Pushes to main and
-release tags run the full GPUI matrix. Release preflight requires a passing full run for the commit being built.
+Windows attached checks are skipped when every changed path is macOS-only. Pushes to main that touch
+`gpui.yml`'s paths, and every release tag, run the full GPUI matrix; a newer main push cancels the run before it.
+Release preflight requires a passing full run for the commit being built, or, when gpui.yml skipped that commit
+because it touches none of those paths, for the newest main commit before it with the same GPUI sources.
 
 Ubuntu and macOS jobs use nextest, one process per test. Windows lists each test binary and runs
 its tests in process, in small exact-name libtest chunks dealt round-robin to one worker per core,
@@ -381,12 +383,21 @@ shard builds the same test binaries with the same flags, lists the same chunks a
 and the last shard runs the attached harnesses. The `GPUI Windows shards` job then checks the shard reports:
 one report from every shard, one shared test inventory, and every listed test passed on exactly one shard.
 A chunk that takes a minute or more prints its test names.
+`GPUI Linux (x64)` shards the same way on the 4-vCPU `ubuntu-24.04` runner, with nextest's
+`--partition count:k/n` in place of chunks: every shard builds and lists the same tests, shard 1 runs the
+doctests and the full-run shadow knockout and saves the cache, and the last shard runs the attached harnesses.
+`GPUI Linux shards` checks the reports the way the Windows job does, and the GPUI crates job needs it and reads every
+shard's report.
 macOS runs `webkit_native`, `webkit_tab_stores` and each `scale` part (`ARDIA_SCALE_PART`: owner with
 4x, auto-hiding sidebar, tabs on top) in a lane of its own beside nextest, runs the
-other standalone harnesses after it one at a time, and runs Clippy beside the test build into
-`$RUNNER_TEMP/clippy-target`, cached under its own `-clippy-` key so the shared `target` cache stays
+other standalone harnesses after it one at a time, and runs Clippy beside the test build (after it on a runner
+with fewer than 6 cores, and stopped at once when the build fails) into
+`$RUNNER_TEMP/clippy-target`, cached under its own `gpui-macos-clippy-` key so the shared `target` cache stays
 lean. Add a harness to a parallel lane only when it uses its own scratch dir and port and never
 takes key focus. The GPUI crates
 job checks the inventories against the passing reports. Tests already marked ignored are counted
-separately. Same-repository PRs can warm their own test caches, and the Agent check workflow reads
-the macOS cache for its Xcode version.
+separately. The Linux and Windows GPUI jobs run on GitHub's free standard runners (`ubuntu-24.04`,
+`windows-latest`), whose pull requests only restore main's daily caches. `GPUI macOS (native)` runs on `blacksmith-12vcpu-macos-27`
+and the bundle on `blacksmith-6vcpu-macos-27`; both skip a draft pull request unless it's labelled `full-ci` or `land`; marking it
+ready for review runs them, and the Land gate refuses a draft. The Agent check workflow reads the macOS cache for
+its Xcode version.

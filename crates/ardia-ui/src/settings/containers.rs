@@ -209,11 +209,11 @@ pub fn sheet(view: &SettingsWindowView) -> Vec<AnyElement> {
             )
             .child(swatch(color, selected))
     });
-    let emit = view.emit.clone();
     let dialog = Dialog::sheet("container-sheet", SheetSize::M, &p)
-        .on_dismiss(move |window, cx| {
-            emit.send(Msg::Command(SharedString::new_static(CLOSE)), window, cx)
-        })
+        .on_dismiss(
+            view.emit
+                .dismiss(Msg::Command(SharedString::new_static(CLOSE))),
+        )
         .child(dialog_title(title, None, None, &p))
         .child(
             div()

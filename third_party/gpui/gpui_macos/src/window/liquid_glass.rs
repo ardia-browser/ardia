@@ -1061,7 +1061,10 @@ fn layout_layer(view: &NSView) {
 }
 
 fn layout_view(view: &NSView) {
-    if crate::main_thread_marker().is_none() || view.window().is_none() {
+    if crate::main_thread_marker().is_none()
+        || view.window().is_none()
+        || layout_writes::in_layout_callback()
+    {
         return;
     }
     view.layoutSubtreeIfNeeded();
@@ -1069,7 +1072,10 @@ fn layout_view(view: &NSView) {
 }
 
 fn layout_group(group: &GroupView) {
-    if crate::main_thread_marker().is_none() || group.clip.window().is_none() {
+    if crate::main_thread_marker().is_none()
+        || group.clip.window().is_none()
+        || layout_writes::in_layout_callback()
+    {
         return;
     }
     group.clip.layoutSubtreeIfNeeded();
@@ -1233,10 +1239,14 @@ impl PoolOps<Retained<NSView>, GlassPlacement> for GlassOps<'_> {
             }
         }
         if previous.is_none_or(|previous| previous.appearance != placement.appearance) {
-            note("appearance");
-            mutated = true;
             let side = pinned_side(Some(placement.appearance), || window_side(self.host));
-            view.setAppearance(appearance(Some(side)).as_deref());
+            let target = appearance(Some(side));
+            if !same_appearance(view.appearance().as_deref(), target.as_deref()) {
+                note("appearance");
+                mutated = true;
+                layout_writes::record_in_view(Writer::Appearance, view);
+                view.setAppearance(target.as_deref());
+            }
         }
         if previous.is_none_or(|previous| {
             previous.clip != placement.clip
@@ -1400,12 +1410,14 @@ impl PoolOps<GroupView, GroupPlacement> for GroupOps<'_> {
             }
         }
         if previous.is_none_or(|previous| previous.appearance != placement.appearance) {
-            note("group appearance");
-            mutated = true;
             let side = pinned_side(Some(placement.appearance), || window_side(self.host));
-            group
-                .container
-                .setAppearance(appearance(Some(side)).as_deref());
+            let target = appearance(Some(side));
+            if !same_appearance(group.container.appearance().as_deref(), target.as_deref()) {
+                note("group appearance");
+                mutated = true;
+                layout_writes::record_in_view(Writer::Appearance, &group.container);
+                group.container.setAppearance(target.as_deref());
+            }
         }
         if previous.is_none_or(|previous| previous.alpha != placement.alpha) {
             note("group alpha");
@@ -1448,6 +1460,17 @@ fn note(_: &'static str) {}
 
 fn rect([x, y, width, height]: [f64; 4]) -> NSRect {
     NSRect::new(NSPoint::new(x, y), NSSize::new(width, height))
+}
+
+pub(super) fn same_appearance(
+    current: Option<&NSAppearance>,
+    target: Option<&NSAppearance>,
+) -> bool {
+    match (current, target) {
+        (None, None) => true,
+        (Some(current), Some(target)) => current.name().isEqualToString(&target.name()),
+        _ => false,
+    }
 }
 
 pub(super) fn appearance(appearance: Option<BackdropAppearance>) -> Option<Retained<NSAppearance>> {

@@ -315,6 +315,7 @@ struct AttachedView {
     sent: Option<NativeViewFrame>,
     placement_unshown: Option<(u64, wl_callback::WlCallback)>,
     resize: ResizeWait,
+    positioned_by_next_parent_commit: bool,
 }
 
 pub(crate) const RESIZE_WAIT_CAP: std::time::Duration = std::time::Duration::from_millis(100);
@@ -616,6 +617,7 @@ impl WaylandNativeViews {
             sent: None,
             placement_unshown: None,
             resize: ResizeWait::default(),
+            positioned_by_next_parent_commit: false,
         });
         OWNERS.with_borrow_mut(|owners| {
             owners.insert(key, (Rc::downgrade(self), id));
@@ -635,11 +637,7 @@ impl WaylandNativeViews {
             self.subcompositor
                 .as_ref()?
                 .get_subsurface(surface, &self.parent, &self.qh, ());
-        if self.synchronized.get() {
-            subsurface.set_sync();
-        } else {
-            subsurface.set_desync();
-        }
+        subsurface.set_sync();
         Some(subsurface)
     }
 
@@ -930,6 +928,7 @@ impl WaylandNativeViews {
                 attached.subsurface = self.page_subsurface(&attached.surface);
                 if let Some(subsurface) = &attached.subsurface {
                     subsurface.set_position(placement.visible.origin.x, placement.visible.origin.y);
+                    attached.positioned_by_next_parent_commit = true;
                 }
                 mapped_a_page = true;
             }
@@ -1110,7 +1109,9 @@ impl WaylandNativeViews {
         if let Ok(mut views) = self.views.try_borrow_mut() {
             let synchronized = self.synchronized.get();
             for attached in views.iter_mut() {
-                if attached.resize.presented()
+                let presented = attached.resize.presented();
+                let positioned = std::mem::take(&mut attached.positioned_by_next_parent_commit);
+                if (presented || positioned)
                     && !synchronized
                     && let Some(subsurface) = &attached.subsurface
                 {
@@ -1664,6 +1665,7 @@ mod tests {
             sent: None,
             placement_unshown: None,
             resize: ResizeWait::default(),
+            positioned_by_next_parent_commit: false,
         });
         (views, id, server)
     }
@@ -1902,6 +1904,116 @@ mod tests {
             buffers,
             [true, false, true, false],
             "the backdrop drops its pixel while no page shows and takes it back after"
+        );
+    }
+
+    #[test]
+    fn a_page_shown_again_lands_in_its_slot_where_a_desync_subsurface_moves_only_when_it_commits() {
+        let (client, mut server) = std::os::unix::net::UnixStream::pair().unwrap();
+        let connection = Connection::from_socket(client).unwrap();
+        let registry_queue = connection.new_event_queue::<RegistryOnly>();
+        let queue = connection.new_event_queue::<WaylandClientStatePtr>();
+        let qh = queue.handle();
+        let registry = connection
+            .display()
+            .get_registry(&registry_queue.handle(), ());
+        let compositor: wl_compositor::WlCompositor = registry.bind(1, 4, &qh, ());
+        let subcompositor: wl_subcompositor::WlSubcompositor = registry.bind(2, 1, &qh, ());
+        let parent = compositor.create_surface(&qh, ());
+        let page_surface = compositor.create_surface(&qh, ());
+        let views = WaylandNativeViews::new(
+            connection.clone(),
+            parent.clone(),
+            Some(subcompositor.clone()),
+            qh,
+            None,
+            None,
+        );
+        let id = NativeViewId::for_test(1);
+        let attachment = views
+            .attach(id, NonNull::new(page_surface.id().as_ptr().cast()).unwrap())
+            .unwrap();
+        let slot = vec![(
+            id,
+            page(rect(190, 50, 800, 600), rect(190, 50, 800, 600)),
+            Hsla::default(),
+        )];
+        let present = |placed: Vec<(NativeViewId, NativeViewFrame, Hsla)>| {
+            views.place_pages(placed);
+            parent.commit();
+            views.after_commit();
+        };
+        for _ in 0..3 {
+            present(slot.clone());
+            present(Vec::new());
+        }
+        present(slot.clone());
+        present(Vec::new());
+        views.set_synchronized(true);
+        present(slot.clone());
+        connection.flush().unwrap();
+        let mut requests = requests_sent(&mut server);
+        let subcompositor = subcompositor.id().protocol_id();
+        let (parent, page_surface) = (parent.id().protocol_id(), page_surface.id().protocol_id());
+
+        #[derive(Default)]
+        struct SmithaySubsurface {
+            desync: bool,
+            pending: Option<(i32, i32)>,
+            shown_at: Option<(i32, i32)>,
+        }
+        let replay = |requests: &[(u32, u32, Vec<u32>)]| {
+            let mut mapped: Vec<(u32, SmithaySubsurface)> = Vec::new();
+            for (object, opcode, args) in requests {
+                if *object == subcompositor && *opcode == 1 && args[1] == page_surface {
+                    mapped.push((args[0], SmithaySubsurface::default()));
+                } else if *object == parent && *opcode == 6 {
+                    for (_, subsurface) in mapped.iter_mut().filter(|(_, s)| !s.desync) {
+                        if let Some(position) = subsurface.pending.take() {
+                            subsurface.shown_at = Some(position);
+                        }
+                    }
+                } else if let Some((_, subsurface)) = mapped.iter_mut().find(|(s, _)| s == object) {
+                    match opcode {
+                        1 => subsurface.pending = Some((args[0] as i32, args[1] as i32)),
+                        4 => subsurface.desync = false,
+                        5 => subsurface.desync = true,
+                        _ => {}
+                    }
+                }
+            }
+            mapped
+        };
+        let during_resize = replay(&requests);
+        views.set_synchronized(false);
+        connection.flush().unwrap();
+        requests.extend(requests_sent(&mut server));
+        let after_resize = replay(&requests);
+        drop(attachment);
+
+        assert_eq!(
+            during_resize.len(),
+            5,
+            "each switch back to the tab maps its page again"
+        );
+        for (_, subsurface) in &during_resize {
+            assert_eq!(
+                subsurface.shown_at,
+                Some((190, 50)),
+                "the window's commit puts the page in its slot without waiting for a page frame"
+            );
+        }
+        assert!(
+            during_resize[3].1.desync,
+            "once placed, the page draws on its own again instead of waiting for the window"
+        );
+        assert!(
+            !during_resize[4].1.desync,
+            "a page mapped during an interactive resize stays in step with the window"
+        );
+        assert!(
+            after_resize[4].1.desync,
+            "the page draws on its own again once the resize ends"
         );
     }
 

@@ -82,10 +82,6 @@ impl BlockerBook {
         self.view.as_ref()
     }
 
-    pub fn is_page(&self, tab: EngineTabId) -> bool {
-        self.pages.values().any(|(_, known)| *known == tab)
-    }
-
     fn keys(&mut self) -> Arc<PickerKeys> {
         Arc::clone(self.keys.get_or_insert_with(|| Arc::new(PickerKeys::new())))
     }
@@ -1677,10 +1673,6 @@ impl AppCoordinator {
 
     pub fn set_content_blocker_extension(&self, path: Option<PathBuf>) {
         self.bridge.lock().blocker.extension = ExtensionLookup::Resolved(path);
-    }
-
-    pub fn blocker_fail_next_message(&self) {
-        self.bridge.lock().blocker.fail_next = true;
     }
 
     pub fn content_blocker_launch_reading(&self) -> bool {

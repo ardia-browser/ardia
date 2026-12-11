@@ -24,7 +24,41 @@ fn swift_sources(dir: &Path) -> Vec<PathBuf> {
     sources
 }
 
+fn write_old_specs() {
+    println!("cargo:rerun-if-changed=src/control_ops/old_catalog.json");
+    let (Ok(manifest), Ok(out_dir)) = (env::var("CARGO_MANIFEST_DIR"), env::var("OUT_DIR")) else {
+        panic!("cargo sets CARGO_MANIFEST_DIR and OUT_DIR for build scripts");
+    };
+    let catalog = Path::new(&manifest).join("src/control_ops/old_catalog.json");
+    let text = std::fs::read_to_string(&catalog)
+        .unwrap_or_else(|error| panic!("{}: {error}", catalog.display()));
+    let rows: Vec<serde_json::Value> = serde_json::from_str(&text)
+        .unwrap_or_else(|error| panic!("{}: {error}", catalog.display()));
+    let mut specs = String::from("pub const OLD_SPECS: &[OldSpec] = &[\n");
+    for row in &rows {
+        let field = |key: &str| {
+            row[key]
+                .as_str()
+                .unwrap_or_else(|| panic!("{}: a method without a string {key}", catalog.display()))
+                .to_owned()
+        };
+        let mutates = row["mutates"]
+            .as_bool()
+            .unwrap_or_else(|| panic!("{}: a method without a boolean mutates", catalog.display()));
+        specs.push_str(&format!(
+            "    OldSpec {{ name: {:?}, mutates: {mutates}, description: {:?}, result: {:?} }},\n",
+            field("name"),
+            field("description"),
+            field("result"),
+        ));
+    }
+    specs.push_str("];\n");
+    let out = Path::new(&out_dir).join("old_specs.rs");
+    std::fs::write(&out, specs).unwrap_or_else(|error| panic!("{}: {error}", out.display()));
+}
+
 fn main() {
+    write_old_specs();
     println!("cargo:rustc-check-cfg=cfg(translate_shim)");
     println!("cargo:rerun-if-changed=swift/translate");
     println!("cargo:rerun-if-changed=build.rs");

@@ -755,10 +755,6 @@ pub fn pair_theme(
     note_theme_adoption(app, link);
 }
 
-pub fn theme_chosen_here(link: &mut ProfileLink) -> bool {
-    link.extra.shift_remove(THEME_ADOPTING).is_some()
-}
-
 pub fn settle_theme_adoption(doc: &mut SyncDoc, app: Option<&ScopeState>, after_pull: bool) {
     let Some(app) = app else { return };
     let clean = after_pull && pull_settled(app);

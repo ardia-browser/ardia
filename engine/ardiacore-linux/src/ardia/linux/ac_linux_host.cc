@@ -302,7 +302,6 @@
 #include "ui/views/view_observer.h"
 #include "ui/views/view_targeter.h"
 #include "ui/views/view_targeter_delegate.h"
-#include "ui/views/view_constants_aura.h"
 #include "ui/views/view_tracker.h"
 #include "ui/views/view_utils.h"
 #include "ui/views/widget/widget.h"
@@ -541,10 +540,8 @@ class ViewportView : public views::WebView {
 
  public:
   explicit ViewportView(Profile* profile) : views::WebView(profile) {
-    if (holder()->layer_managed_by_views()) {
-      SetPaintToLayer(ui::LAYER_NOT_DRAWN);
-      layer()->SetFillsBoundsOpaquely(false);
-    }
+    SetPaintToLayer(ui::LAYER_NOT_DRAWN);
+    layer()->SetFillsBoundsOpaquely(false);
   }
   ~ViewportView() override { SetWebContents(nullptr); }
 
@@ -572,30 +569,14 @@ class ViewportView : public views::WebView {
 
   void ApplyCornerRadii(const gfx::RoundedCornersF& radii) {
     if (ClipsContent()) {
-      if (holder()->layer_managed_by_views() && layer()) {
-        layer()->SetMasksToBounds(true);
-        layer()->SetRoundedCornerRadius(radii);
-        layer()->SetIsFastRoundedCorner(true);
-        holder()->SetNativeViewCornerRadii(gfx::RoundedCornersF());
-        return;
-      }
-      if (aura::Window* container = holder()->GetNativeViewContainer();
-          container && container != holder()->native_view() && container->layer()) {
-        container->layer()->SetRoundedCornerRadius(radii);
-        container->layer()->SetIsFastRoundedCorner(true);
-        holder()->SetNativeViewCornerRadii(gfx::RoundedCornersF());
-        return;
-      }
-      holder()->SetNativeViewCornerRadii(radii);
+      layer()->SetMasksToBounds(true);
+      layer()->SetRoundedCornerRadius(radii);
+      layer()->SetIsFastRoundedCorner(true);
+      holder()->SetNativeViewCornerRadii(gfx::RoundedCornersF());
       return;
     }
-    if (holder()->layer_managed_by_views() && layer()) {
-      layer()->SetMasksToBounds(false);
-      layer()->SetRoundedCornerRadius(gfx::RoundedCornersF());
-    } else if (aura::Window* container = holder()->GetNativeViewContainer();
-               container && container != holder()->native_view() && container->layer()) {
-      container->layer()->SetRoundedCornerRadius(gfx::RoundedCornersF());
-    }
+    layer()->SetMasksToBounds(false);
+    layer()->SetRoundedCornerRadius(gfx::RoundedCornersF());
     holder()->SetNativeViewCornerRadii(radii);
   }
 
@@ -1232,8 +1213,7 @@ bool HoldsNativeView(views::WebView* view, content::WebContents* contents) {
   views::NativeViewHost* holder = view->holder();
   gfx::NativeView native = contents->GetNativeView();
   if (!native || holder->native_view() != native) return false;
-  if (holder->layer_managed_by_views()) return holder->layer() && native->layer()->parent() == holder->layer();
-  return native->GetProperty(views::kHostViewKey) == holder;
+  return holder->layer() && native->layer()->parent() == holder->layer();
 }
 
 class DevToolsFrontendWatch : public content::WebContentsObserver {

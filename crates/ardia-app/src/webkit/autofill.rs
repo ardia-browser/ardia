@@ -47,11 +47,13 @@ impl Kind {
 struct Target {
     tab: TabId,
     frame: String,
+    #[cfg(target_os = "macos")]
     origin: String,
     token: String,
     kind: Kind,
     kind_type: String,
     typed: String,
+    #[cfg(target_os = "macos")]
     needs_number: bool,
 }
 
@@ -770,6 +772,7 @@ impl AppCoordinator {
         let target = Target {
             tab: tab.clone(),
             frame: frame.clone(),
+            #[cfg(target_os = "macos")]
             origin: origin.to_owned(),
             token: token.to_owned(),
             kind,
@@ -781,6 +784,7 @@ impl AppCoordinator {
                 .chars()
                 .take(100)
                 .collect(),
+            #[cfg(target_os = "macos")]
             needs_number: data.get("needsNumber").and_then(Value::as_bool) == Some(true),
         };
         let input = data.get("event").and_then(Value::as_str) == Some("input");
@@ -930,6 +934,7 @@ impl AppCoordinator {
         sync_target(&target, false, false);
     }
 
+    #[cfg(target_os = "macos")]
     fn webkit_autofill_picked(&self, tab: &TabId, row: Row) {
         if !row.enabled {
             return;
@@ -1013,6 +1018,7 @@ impl AppCoordinator {
         }
     }
 
+    #[cfg(target_os = "macos")]
     fn webkit_autofill_fill(
         &self,
         target: &Target,
@@ -1458,18 +1464,16 @@ fn sync_target(target: &Target, open: bool, picking: bool) {
     services::run(&target.tab, Some(&target.frame), &code, None);
 }
 
+#[cfg(target_os = "macos")]
 fn sync_autofill_page(tab: &TabId) {
     let Some(target) = with_book(|book| book.target.clone()).filter(|t| &t.tab == tab) else {
         return;
     };
-    #[cfg(target_os = "macos")]
-    let (open, picking) = (
+    sync_target(
+        &target,
         super::dropdown::is_shown(),
         super::dropdown::selected_row().is_some(),
     );
-    #[cfg(not(target_os = "macos"))]
-    let (open, picking) = (false, false);
-    sync_target(&target, open, picking);
 }
 
 #[cfg(test)]

@@ -1,33 +1,16 @@
 use ardia_state::model::{EffectiveLayout, Orientation};
-use ardia_state::settings::SettingsPatch;
 use ardia_state::{Action, TabId};
 use gpui::accesskit::Role;
 use gpui::{Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point};
 
 use super::a11y_scenes::tree;
-use super::support::{Browser, CLICK_REACH};
+use super::support::{Browser, CLICK_REACH, setting};
 use super::usage_sharing::{Sharing, sharing_on};
 use crate::content::pane_handle::USES;
 use crate::msg::MenuTarget;
 
 fn selector(prefix: &str, tab: &TabId) -> &'static str {
     Box::leak(format!("{prefix}:{tab}").into_boxed_str())
-}
-
-fn setting(
-    browser: &Browser,
-    cx: &mut TestAppContext,
-    key: &str,
-    value: impl Into<serde_json::Value>,
-) {
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set(key, value.into()),
-            from_sync: false,
-        },
-    );
-    browser.redraw(cx);
 }
 
 fn on_screen(browser: &Browser, cx: &mut TestAppContext, prefix: &str, tab: &TabId) -> bool {

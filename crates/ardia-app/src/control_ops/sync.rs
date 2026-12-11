@@ -5,9 +5,8 @@ use ardia_ui::sync_api::{DeviceKind, RemoteProfile, SyncAction, SyncAnswer, Sync
 use serde_json::{Map, Value, json};
 
 use super::kit::{didnt, failed, later, now, profile_arg, refused, tab_of};
-use super::old;
 use super::schema;
-use super::table::{Done, Run, SocketMethod};
+use super::table::{Done, Run, SocketMethod, old_method};
 use crate::coordinator::AppCoordinator;
 use crate::ipc::ControlError;
 use crate::sync_engine::ui_bridge;
@@ -594,51 +593,19 @@ fn sync_id_params() -> Value {
 }
 
 pub const METHODS: &[SocketMethod] = &[
-    SocketMethod {
-        name: "sync.status",
-        mutates: false,
-        description: "Sync: on or off, its folder, what syncs, devices and their tabs",
-        params: || old::params("sync.status"),
-        result: "{status, enabled, folder, types, profiles, devices, remoteTabs, …}",
-        run: Run::Now(status),
-        wait: None,
-    },
-    SocketMethod {
-        name: "sync.now",
-        mutates: true,
-        description: "Sync now, as Settings › General › Advanced › Sync Now does; answers when the cycle ends",
-        params: || old::params("sync.now"),
-        result: "{status, lastSyncedAt, pending, error, types, profiles}",
-        run: Run::Later(now_),
-        wait: None,
-    },
-    SocketMethod {
-        name: "sync.setType",
-        mutates: true,
-        description: "Choose whether a kind of data syncs, as the checklist in Settings › General does",
-        params: || old::params("sync.setType"),
-        result: "{status, types, profiles, …}",
-        run: Run::Later(set_type),
-        wait: Some(ACKNOWLEDGED_ANSWER),
-    },
-    SocketMethod {
-        name: "sync.setProfile",
-        mutates: true,
-        description: "Choose whether a profile syncs, as Settings › Profiles › Sync This Profile does",
-        params: || old::params("sync.setProfile"),
-        result: "{status, types, profiles, …}",
-        run: Run::Later(set_profile),
-        wait: Some(ACKNOWLEDGED_ANSWER),
-    },
-    SocketMethod {
-        name: "sync.setOpenTabs",
-        mutates: true,
-        description: "Sync every open tab of a profile, not just pinned ones",
-        params: || old::params("sync.setOpenTabs"),
-        result: "{status, types, profiles, …}",
-        run: Run::Later(set_open_tabs),
-        wait: Some(ACKNOWLEDGED_ANSWER),
-    },
+    old_method!("sync.status", Run::Now(status)),
+    old_method!("sync.now", Run::Later(now_)),
+    old_method!("sync.setType", Run::Later(set_type), ACKNOWLEDGED_ANSWER),
+    old_method!(
+        "sync.setProfile",
+        Run::Later(set_profile),
+        ACKNOWLEDGED_ANSWER
+    ),
+    old_method!(
+        "sync.setOpenTabs",
+        Run::Later(set_open_tabs),
+        ACKNOWLEDGED_ANSWER
+    ),
     SocketMethod {
         name: "sync.addRemoteProfile",
         mutates: true,
@@ -657,24 +624,8 @@ pub const METHODS: &[SocketMethod] = &[
         run: Run::Later(remove_remote),
         wait: Some(super::table::A_PERSON_ANSWERS),
     },
-    SocketMethod {
-        name: "sync.devices",
-        mutates: false,
-        description: "The devices a profile's tabs can be sent to",
-        params: || old::params("sync.devices"),
-        result: "[{id, name, kind}]",
-        run: Run::Now(devices),
-        wait: None,
-    },
-    SocketMethod {
-        name: "sync.sendTab",
-        mutates: true,
-        description: "Send a tab to another device, as the tab menu's Send to Device does",
-        params: || old::params("sync.sendTab"),
-        result: "{ok, device}",
-        run: Run::Later(send_tab),
-        wait: Some(ACKNOWLEDGED_ANSWER),
-    },
+    old_method!("sync.devices", Run::Now(devices)),
+    old_method!("sync.sendTab", Run::Later(send_tab), ACKNOWLEDGED_ANSWER),
 ];
 
 #[cfg(test)]

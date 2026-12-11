@@ -710,6 +710,60 @@ fn shift_ctrl_tab_leaves_a_split_backwards_too(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_reverse_step_while_control_is_held_keeps_one_mru_switcher(cx: &mut TestAppContext) {
+    use ardia_state::model::TabLayout;
+
+    for layout in [TabLayout::Sidebar, TabLayout::Top] {
+        let browser = switching(cx, "recent", "thumbnails");
+        browser.act(
+            cx,
+            ardia_state::Action::SetTabLayout {
+                window: Some(browser.window.clone()),
+                layout,
+            },
+        );
+        assert_eq!(browser.state().tab_layout(browser.window.as_str()), layout);
+        let initial = browser.active();
+        let first = browser.new_tab(cx, "https://first.example/");
+        let middle = browser.new_tab(cx, "https://middle.example/");
+        let last = browser.new_tab(cx, "https://last.example/");
+        let clock = Clock::new();
+        for tab in [&last, &initial, &first, &middle] {
+            clock.focus(&browser, cx, tab);
+        }
+
+        let mods = |cx: &mut TestAppContext, modifiers| {
+            let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+            visual.simulate_modifiers_change(modifiers);
+            visual.run_until_parked();
+        };
+        let selected = || {
+            let open = open_now(&browser).expect("the visual switcher stays open");
+            open.ids[open.index].clone()
+        };
+        let control = Modifiers::control();
+        let control_shift = Modifiers {
+            shift: true,
+            ..control
+        };
+        mods(cx, control);
+        browser.keys(cx, "ctrl-tab");
+        assert_eq!(selected(), first);
+        mods(cx, control_shift);
+        browser.keys(cx, "ctrl-shift-tab");
+        assert_eq!(selected(), middle);
+        browser.keys(cx, "ctrl-shift-tab");
+        assert_eq!(selected(), last);
+        assert_eq!(browser.active(), middle);
+        mods(cx, control);
+        assert_eq!(selected(), last);
+        mods(cx, Modifiers::none());
+        assert!(open_now(&browser).is_none());
+        assert_eq!(browser.active(), last);
+    }
+}
+
+#[gpui::test]
 fn ctrl_tab_treats_a_three_pane_split_and_a_second_split_as_one_entry_each(
     cx: &mut TestAppContext,
 ) {

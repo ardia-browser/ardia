@@ -12,7 +12,7 @@ use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use ed25519_dalek::{Signer, SigningKey};
 use parking_lot::Mutex;
 use reqwest::{Method, StatusCode};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tungstenite::Message;
@@ -143,30 +143,6 @@ pub struct PushReply {
     pub server_seq: i64,
     pub file_id: String,
     pub server_time_ms: i64,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct PairOpenReply {
-    pub slot_id: String,
-    pub code: String,
-    pub expires_at_ms: i64,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct PairJoinReply {
-    pub slot_id: String,
-    pub opener_payload: String,
-    pub expires_at_ms: i64,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct PairPollReply {
-    pub status: String,
-    pub chain_tag: Option<String>,
-    pub confirm_bundle: Option<String>,
-    pub joiner_device_name: Option<String>,
-    pub joiner_ed25519_pub: Option<String>,
-    pub joiner_payload: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -554,43 +530,6 @@ impl Relay {
             })
             .unwrap_or_default();
         Ok(children)
-    }
-
-    pub fn open_pairing(&self, opener_payload: &str) -> Result<PairOpenReply, RelayError> {
-        let body = serde_json::to_vec(&json!({
-            "chain_tag": self.chain_tag,
-            "opener_payload": opener_payload,
-        }))
-        .map_err(|_| RelayError::Invalid)?;
-        let resp = self.signed_request(Method::POST, "/v1/pair/open", "", body, &[], None)?;
-        if resp.status.is_success() {
-            serde_json::from_slice(&resp.body).map_err(|_| RelayError::Invalid)
-        } else {
-            Err(classify_error(resp.status, &resp.body, &resp.retry_after))
-        }
-    }
-
-    pub fn confirm_pairing(
-        &self,
-        slot_id: &str,
-        new_device_id: &str,
-        confirm_bundle: &str,
-        wrapped_cdk: Option<&str>,
-    ) -> Result<(), RelayError> {
-        let path = format!("/v1/pair/{slot_id}/confirm");
-        let body = serde_json::to_vec(&json!({
-            "chain_tag": self.chain_tag,
-            "new_device_id": new_device_id,
-            "confirm_bundle": confirm_bundle,
-            "wrapped_cdk": wrapped_cdk,
-        }))
-        .map_err(|_| RelayError::Invalid)?;
-        let resp = self.signed_request(Method::POST, &path, "", body, &[], None)?;
-        if resp.status.is_success() {
-            Ok(())
-        } else {
-            Err(classify_error(resp.status, &resp.body, &resp.retry_after))
-        }
     }
 
     pub fn spawn_stream(self: &Arc<Self>, on_wake: Arc<dyn Fn() + Send + Sync>) -> StreamGuard {
@@ -983,15 +922,6 @@ fn random_seed() -> Result<[u8; 32], RelayError> {
     let mut bytes = [0u8; 32];
     ardia_crypto::Backend::fill_random(&mut bytes).map_err(|_| RelayError::Unavailable)?;
     Ok(bytes)
-}
-
-#[derive(Serialize)]
-pub struct RelayCompactPayload {
-    pub expected_floor: i64,
-    pub new_floor: i64,
-    pub snapshot_file_id: String,
-    pub cutoff_hlc: Option<String>,
-    pub snapshot_b64: String,
 }
 
 #[cfg(test)]

@@ -1146,13 +1146,14 @@ class ScopeTest(unittest.TestCase):
         self.assertEqual(gpui.expected_macos_harnesses(["gpui", "gpui_platform"]), [])
 
     def test_app_only_and_macos_only(self):
-        scope = self.plan("crates/ardia-app/src/webkit/pane.rs")
+        scope = self.plan("crates/ardia-app/tests/macos_integration/main.rs")
         self.assertEqual(scope["crates"], ["ardia-app"])
         self.assertFalse(scope["full"])
         self.assertFalse(scope["desktop"])
         self.assertFalse(scope["bundle"])
         self.assertFalse(scope["macos_visual"])
         self.assertFalse(scope["macos_attached"])
+        self.assertTrue(self.plan("crates/ardia-app/src/webkit/telemetry.rs")["desktop"])
 
     def test_reverse_dependencies(self):
         self.assertEqual(self.plan("crates/ardia-ui/src/lib.rs")["crates"], ["ardia-app", "ardia-ui"])

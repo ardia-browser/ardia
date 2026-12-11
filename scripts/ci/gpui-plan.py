@@ -37,7 +37,6 @@ BUNDLE = (
     "*.xcassets/*",
 )
 MAC_ONLY = (
-    "crates/ardia-app/src/webkit/*",
     "crates/ardia-app/swift/*",
     "crates/ardia-app/tests/macos_integration/*",
     "*.mm",

@@ -1170,7 +1170,7 @@ function extensionTabHomeBreaks(sources) {
     "linux: StaysWhereOpened keeps a tab only in a hosted Browser of its window and profile":
       guardsBefore(linuxStays, "false", ["found == hosted_.end()", "found->second.parent != parent", "found->second.profile != Profile::FromBrowserContext(contents->GetBrowserContext())"], "GetTabStripModel()", "||"),
     "linux: PlaceTabInParent leaves a tab already in its window and profile's Browser":
-      guardsBefore(linuxPlace, "true", ["current->second.profile == profile", "current->second.parent == parent", "current->second.owner_key == key", "bound->key() == key"], "NewPage(parent, profile)"),
+      guardsBefore(linuxPlace, "true", ["current->second.profile == profile", "current->second.parent == parent", "(current->second.owner_key == key || (bound && bound->key() == key))"], "NewPage(parent, profile)"),
     "windows: PlaceTab leaves a tab already in its window and profile's Browser":
       guardsBefore(windowsPlace, "true", ["current->second.parent == parent", "current->second.profile == profile"], "BrowserFor(parent, profile)"),
     "windows: an adopted offer keeps the id Chromium gave it":
@@ -1213,6 +1213,9 @@ test("the extension tab home rule rejects every guard it targets when that guard
   }
   const either = sources.windows.replace(/current->second\.parent == parent &&/, "current->second.parent == parent ||");
   assert.deepEqual(extensionTabHomeBreaks({ ...sources, windows: either }), ["windows: PlaceTab leaves a tab already in its window and profile's Browser"]);
+  const bothKeys = sources.linux.replace(/current->second\.owner_key == key \|\| \(bound && bound->key\(\) == key\)/, "current->second.owner_key == key && (bound && bound->key() == key)");
+  assert.notEqual(bothKeys, sources.linux, "the PlaceTabInParent key choice moved; update its flip");
+  assert.deepEqual(extensionTabHomeBreaks({ ...sources, linux: bothKeys }), ["linux: PlaceTabInParent leaves a tab already in its window and profile's Browser"]);
   const anyMismatch = sources.linux.replace(/found->second\.parent != parent \|\|/, "found->second.parent != parent &&");
   assert.deepEqual(extensionTabHomeBreaks({ ...sources, linux: anyMismatch }), ["linux: StaysWhereOpened keeps a tab only in a hosted Browser of its window and profile"]);
   const commented = sources.windows.replace(/(if \(from == target\) \{\s*return true;\s*\})/, "/* $1 */");

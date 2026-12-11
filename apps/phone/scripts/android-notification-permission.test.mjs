@@ -1,0 +1,67 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const repository = fileURLToPath(new URL("../../../", import.meta.url));
+const postNotifications = "android.permission.POST_NOTIFICATIONS";
+const nativeModuleManifest = "packages/phone/android/src/main/AndroidManifest.xml";
+
+function read(path) {
+  return readFileSync(join(repository, path), "utf8");
+}
+
+function trackedAndroidFiles() {
+  const listed = execFileSync("git", ["ls-files", "-z", "-co", "--exclude-standard", "--", "apps/phone/android", "packages/phone/android"], { cwd: repository, encoding: "utf8" });
+  return listed.split("\0").filter((path) => path && !/\/src\/(test|androidTest)\//.test(path) && !path.includes("/build/") && !path.includes("/node_modules/"));
+}
+
+function shippedManifests() {
+  return trackedAndroidFiles().filter((path) => path.endsWith("/AndroidManifest.xml"));
+}
+
+function permissionTags(manifest, name) {
+  const tags = manifest.match(/<uses-permission(?:-sdk-23)?\b[^>]*>/g) ?? [];
+  return tags.filter((tag) => tag.includes(`android:name="${name}"`));
+}
+
+function gradleProperty(name) {
+  const match = read("apps/phone/android/gradle.properties").match(new RegExp(`^${name.replace(/\./g, "\\.")}=(\\d+)$`, "m"));
+  assert.ok(match, `apps/phone/android/gradle.properties has no ${name}`);
+  return Number(match[1]);
+}
+
+test("the app targets Android 13 or later, where notifications need POST_NOTIFICATIONS declared", () => {
+  assert.ok(gradleProperty("android.targetSdkVersion") >= 33);
+});
+
+test("the native module the app links declares POST_NOTIFICATIONS for every Android version", () => {
+  const tags = permissionTags(read(nativeModuleManifest), postNotifications);
+  assert.equal(tags.length, 1, `${nativeModuleManifest} must declare ${postNotifications} once, or Android greys out the app's notification switch in Settings (#8549)`);
+  assert.doesNotMatch(tags[0], /android:maxSdkVersion|tools:node/);
+});
+
+test("no shipped manifest strips POST_NOTIFICATIONS from the merged app manifest", () => {
+  const manifests = shippedManifests();
+  assert.ok(manifests.includes("apps/phone/android/app/src/main/AndroidManifest.xml"), `expected the app manifest, found ${manifests.join(", ")}`);
+  assert.ok(manifests.includes(nativeModuleManifest), `expected the native module manifest, found ${manifests.join(", ")}`);
+  const stripping = manifests.filter((path) => permissionTags(read(path), postNotifications).some((tag) => /tools:node="(remove|removeAll|replace)"|android:maxSdkVersion/.test(tag)));
+  assert.deepEqual(stripping, []);
+});
+
+test("the Expo config never blocks POST_NOTIFICATIONS, so a prebuild keeps it", () => {
+  const android = JSON.parse(read("apps/phone/app.json")).expo.android ?? {};
+  assert.ok(!(android.blockedPermissions ?? []).includes(postNotifications));
+  if (Array.isArray(android.permissions) && android.permissions.length > 0) assert.ok(android.permissions.includes(postNotifications));
+});
+
+test("every Android permission the phone's Kotlin asks for is declared in a manifest the app merges", () => {
+  const sources = trackedAndroidFiles().filter((path) => /\.(kt|java)$/.test(path));
+  assert.ok(sources.length > 50, `expected the phone's Android sources, found ${sources.length}`);
+  const used = new Set(sources.flatMap((path) => [...read(path).matchAll(/Manifest\.permission\.([A-Z_]+)/g)].map((match) => `android.permission.${match[1]}`)));
+  assert.ok(used.has(postNotifications));
+  const declared = new Set(shippedManifests().flatMap((path) => [...read(path).matchAll(/<uses-permission\b[^>]*android:name="([^"]+)"[^>]*>/g)].filter((match) => !match[0].includes("tools:node")).map((match) => match[1])));
+  assert.deepEqual([...used].filter((name) => !declared.has(name)).sort(), []);
+});

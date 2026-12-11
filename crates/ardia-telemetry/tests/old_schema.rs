@@ -56,35 +56,66 @@ fn names_in_port_sources() -> BTreeSet<String> {
         .collect()
 }
 
+fn without_test_modules(text: &str) -> &str {
+    let test_module =
+        regex::Regex::new(r"(?m)^#\[cfg\((?:test|all\([^\]\n]*\btest\b[^\]\n]*\))\)\]\n(?:pub(?:\([^)]*\))? )?mod \w+ \{")
+            .expect("regex");
+    test_module
+        .find(text)
+        .map_or(text, |at| &text[..at.start()])
+}
+
+fn uncalled_emitters(shipped: &[&str]) -> Vec<String> {
+    let definition =
+        regex::Regex::new(r"(?m)(^[ \t]*#\[cfg\([^\n]*\btest\b[^\n]*\)\]\n)?[^\n]*\bfn (note_\w+)")
+            .expect("regex");
+    let mut defined: BTreeMap<String, usize> = BTreeMap::new();
+    for text in shipped {
+        for found in definition.captures_iter(text) {
+            if found.get(1).is_none() {
+                *defined.entry(found[2].to_owned()).or_default() += 1;
+            }
+        }
+    }
+    defined
+        .into_iter()
+        .filter(|(name, definitions)| {
+            let mention = regex::Regex::new(&format!(r"\b{name}\b")).expect("regex");
+            let mentions: usize = shipped
+                .iter()
+                .map(|text| mention.find_iter(text).count())
+                .sum();
+            mentions <= *definitions
+        })
+        .map(|(name, _)| name)
+        .collect()
+}
+
 #[test]
 fn every_note_emitter_in_crates_has_a_shipped_caller() {
     let test_only = regex::Regex::new(r"/tests/|(^|/|_)tests?\.rs$").expect("regex");
-    let definition = regex::Regex::new(r"\bfn (note_\w+)").expect("regex");
-    let shipped: Vec<String> = shipped_port_sources()
+    let sources: Vec<String> = shipped_port_sources()
         .into_iter()
         .filter(|(file, _)| !test_only.is_match(&file.to_string_lossy()))
         .map(|(_, text)| text)
         .collect();
-    let mut defined: BTreeMap<String, usize> = BTreeMap::new();
-    for text in &shipped {
-        for found in definition.captures_iter(text) {
-            *defined.entry(found[1].to_owned()).or_default() += 1;
-        }
-    }
-    let mut uncalled = Vec::new();
-    for (name, definitions) in &defined {
-        let mention = regex::Regex::new(&format!(r"\b{name}\b")).expect("regex");
-        let mentions: usize = shipped
-            .iter()
-            .map(|text| mention.find_iter(text).count())
-            .sum();
-        if mentions <= *definitions {
-            uncalled.push(name.clone());
-        }
-    }
+    let shipped: Vec<&str> = sources
+        .iter()
+        .map(|text| without_test_modules(text))
+        .collect();
+    let uncalled = uncalled_emitters(&shipped);
     assert!(
         uncalled.is_empty(),
         "these telemetry emitters are never called outside tests, so the fields they name are listed as sent but never sent; call each where its event happens, or delete it and move its fields to not_yet or not_applicable in crates/ardia-telemetry/port-fields.json: {uncalled:?}"
+    );
+}
+
+#[test]
+fn an_emitter_only_a_platform_test_calls_counts_as_uncalled() {
+    let source = "pub fn note_used() {}\npub fn note_tested() {}\n#[cfg(test)]\npub fn note_helper() {}\nfn live() {\n    note_used();\n}\n#[cfg(all(test, not(windows)))]\nmod tests {\n    fn t() {\n        super::note_tested();\n    }\n}\n";
+    assert_eq!(
+        uncalled_emitters(&[without_test_modules(source)]),
+        vec!["note_tested".to_owned()]
     );
 }
 

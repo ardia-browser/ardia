@@ -166,6 +166,7 @@ fn live_page(app: &AppCoordinator, tab: &TabId) -> EngineTabId {
 
 #[test]
 fn tab_and_site_mutes_survive_a_restart_and_reach_the_new_pages() {
+    let _scope = crate::control_scope::ControlScope::isolated();
     let world = World::new(1);
     let muted_tab = world.front.clone();
     let site_tab = world.hidden[0].clone();

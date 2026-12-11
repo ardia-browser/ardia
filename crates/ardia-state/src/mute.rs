@@ -23,17 +23,25 @@ fn host_muted(state: &BrowserState, tab: &Tab, host: &str) -> bool {
 }
 
 pub fn site_muted(state: &BrowserState, tab: &Tab) -> bool {
+    site_muted_at(state, tab, &tab.url)
+}
+
+pub fn site_muted_at(state: &BrowserState, tab: &Tab, url: &str) -> bool {
     let any_muted = !state.settings.muted_sites.is_empty()
         || (tab.is_incognito() && state.private_site_mutes.contains_key(&tab.window_id));
-    if !any_muted || tab.url.is_empty() {
+    if !any_muted || url.is_empty() {
         return false;
     }
-    let host = host_of(&tab.url);
+    let host = host_of(url);
     !host.is_empty() && host_muted(state, tab, &host)
 }
 
 pub fn silenced(state: &BrowserState, tab: &Tab) -> bool {
-    tab.muted || site_muted(state, tab)
+    silenced_at(state, tab, &tab.url)
+}
+
+pub fn silenced_at(state: &BrowserState, tab: &Tab, url: &str) -> bool {
+    tab.muted || site_muted_at(state, tab, url)
 }
 
 pub fn mute_state(state: &BrowserState, tab: &Tab) -> Option<MuteState> {
@@ -214,7 +222,7 @@ mod tests {
         assert!(set(false).is_empty(), "already audible asks for nothing");
     }
 
-    fn relaunched(store: &BrowserStore) -> BrowserStore {
+    fn relaunched(store: &BrowserStore, launch: &str) -> BrowserStore {
         let doc = store
             .read(|s| s.to_session_value())
             .as_object()
@@ -226,7 +234,7 @@ mod tests {
         );
         BrowserStore::in_memory(
             BrowserState::from_session(session, crate::store::now_ms()),
-            IdGen::with_launch("again"),
+            IdGen::with_launch(launch),
         )
     }
 
@@ -248,7 +256,7 @@ mod tests {
         run(&store, store.read(|s| toggle(s, &loud, true)));
         run(&store, store.read(|s| toggle(s, &quiet, false)));
 
-        let store = relaunched(&store);
+        let store = relaunched(&store, "first");
         assert_eq!(
             state_of(&store, &loud),
             (Some(MuteState::Site), true, false)
@@ -295,7 +303,7 @@ mod tests {
                 last_closes_window: false,
             }],
         );
-        let store = relaunched(&store);
+        let store = relaunched(&store, "second");
         run(
             &store,
             vec![Action::ReopenClosed {
@@ -309,6 +317,11 @@ mod tests {
                 .map(|t| (t.id.clone(), t.muted))
         });
         assert!(matches!(reopened, Some((_, true))), "{reopened:?}");
+        assert!(reopened.is_some_and(|(id, _)| id != fresh));
+        assert!(store.read(|s| {
+            s.tab(fresh.as_str())
+                .is_some_and(|t| t.url == "https://music.test/b")
+        }));
         assert!(store.read(|s| s.settings.muted_sites.is_empty()));
     }
 
@@ -346,7 +359,7 @@ mod tests {
                 },
             ],
         );
-        let store = relaunched(&store);
+        let store = relaunched(&store, "again");
         assert!(store.read(|s| s.tab(row.as_str()).is_some_and(|t| t.is_unloaded())));
         assert_eq!(state_of(&store, &row), (Some(MuteState::Tab), true, true));
         assert_eq!(

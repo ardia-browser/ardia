@@ -33,3 +33,49 @@ fn a_webkit_page_opens_muted_when_its_tab_or_its_site_is_muted() {
     assert!(spec_muted(&world, &own_tab));
     assert!(!spec_muted(&world, &world.front));
 }
+
+fn navigate(world: &World, tab: &TabId, url: &str) {
+    world
+        .app
+        .dispatch_action(Action::Navigate {
+            tab: tab.clone(),
+            input: url.to_owned(),
+        })
+        .expect("the tab navigates");
+}
+
+#[test]
+fn a_webkit_page_takes_the_site_mute_of_the_address_it_opens() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let world = World::new(2);
+    let (loud, quiet) = (world.hidden[0].clone(), world.hidden[1].clone());
+    world
+        .app
+        .dispatch_action(Action::SetSiteMuted {
+            tab: loud.clone(),
+            muted: true,
+        })
+        .expect("the site mutes");
+
+    navigate(&world, &loud, "https://elsewhere.example/");
+    let state = world.app.store().snapshot();
+    let listed = state.tab(loud.as_str()).expect("the tab");
+    assert_eq!(listed.url, "https://hidden-0.example/");
+    assert_eq!(
+        listed.live.navigation.as_deref(),
+        Some("https://elsewhere.example/")
+    );
+    assert!(!spec_muted(&world, &loud));
+
+    navigate(&world, &quiet, "https://www.hidden-0.example/watch");
+    assert!(spec_muted(&world, &quiet));
+
+    world
+        .app
+        .dispatch_action(Action::SetMuted {
+            tab: loud.clone(),
+            muted: true,
+        })
+        .expect("the tab mutes");
+    assert!(spec_muted(&world, &loud));
+}

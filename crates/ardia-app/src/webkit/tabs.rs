@@ -294,9 +294,9 @@ impl AppCoordinator {
             tab: tab.clone(),
             profile: state.engine_profile(&listed.profile_id),
             private: listed.is_incognito(),
+            muted: ardia_state::mute::silenced_at(state, listed, &url),
             url,
             zoom: listed.zoom,
-            muted: ardia_state::mute::silenced(state, listed),
             inspectable: true,
             hidden_until_painted: super::retiring::hides_until_painted(
                 listed.live.peek,

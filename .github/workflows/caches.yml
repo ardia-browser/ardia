@@ -2,7 +2,7 @@ name: Caches
 
 on:
   schedule:
-    - cron: "17 */3 * * *"
+    - cron: "7,37 * * * *"
   workflow_dispatch:
     inputs:
       dry_run:
@@ -40,6 +40,7 @@ jobs:
         shell: bash
         run: >-
           node scripts/ci/prune-caches.mjs $DRY_RUN
+          --max-total-gb 6.5
           --drop-prefix ardia-test-tsx-1-of-8-
           --drop-prefix ardia-test-tsx-2-of-8-
           --drop-prefix ardia-test-tsx-3-of-8-

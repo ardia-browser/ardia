@@ -754,6 +754,7 @@ test("high-frequency deck, start, Reader, mini player and Duo chrome controls di
   assert.equal(findNodes(startCircleTree, (el) => el.type === PressInPlace)[0]!.props.scales, false, "StartCircleButton disables press scale squish");
 
   const deckBottomBar = loadModule("../tabs/DeckBottomBar.tsx", {
+    "react-native-gesture-handler": { GestureDetector: Stub("GestureDetector") },
     react,
     "../ui/IncognitoEyes": { IncognitoEyes: Stub("IncognitoEyes") },
     "../../lib/sharedWords": { actionWords: { newTab: "New Tab" }, destinationWords: { spaces: "Spaces" }, incognitoWords: { closeIncognitoTabs: "Close" } },

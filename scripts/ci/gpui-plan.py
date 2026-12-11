@@ -38,13 +38,18 @@ BUNDLE = (
     "*.xcassets/*",
 )
 MAC_ONLY = (
-    "crates/ardia-app/src/webkit/*",
     "crates/ardia-app/swift/*",
     "crates/ardia-app/tests/macos_integration/*",
     "*.mm",
     "*.swift",
     "*_macos.rs",
     "scripts/build-gpui-macos*",
+)
+READ_ON_EVERY_PLATFORM = (
+    "crates/ardia-engine/src/macos/bridge.mm",
+    "crates/ardia-ui/tests/fixtures/WindowTreatmentView.swift",
+    "engine/chromium/src/chrome/browser/ardia/*.mm",
+    "engine/ardiacore/src/ardia/core/*.mm",
 )
 
 
@@ -61,6 +66,10 @@ def cargo_packages():
 
 def matches(path, patterns):
     return any(fnmatchcase(path, pattern) for pattern in patterns)
+
+
+def mac_only(path):
+    return matches(path, MAC_ONLY) and not matches(path, READ_ON_EVERY_PLATFORM)
 
 
 def reverse_closure(packages, touched):
@@ -91,7 +100,7 @@ def plan(packages, paths, full=False):
     names = sorted(packages[path]["name"] for path in selected)
     is_full = selected == set(packages)
     bundle = full or any(matches(path, BUNDLE) for path in paths)
-    desktop = full or not paths or not all(matches(path, MAC_ONLY) for path in paths)
+    desktop = full or not paths or not all(mac_only(path) for path in paths)
     macos_attached = full or not paths or any(
         matches(path, FULL) or path.startswith("third_party/gpui/") for path in paths
     )

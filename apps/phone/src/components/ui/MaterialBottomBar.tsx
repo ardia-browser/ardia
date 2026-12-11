@@ -1,5 +1,6 @@
 import { useRef, type ComponentProps, type ReactNode } from "react";
 import { StyleSheet, Text, TextInput, View, type ViewInstance } from "react-native";
+import { GestureDetector, type Gesture } from "react-native-gesture-handler";
 import { GesturePressable as Pressable } from "./GesturePressable";
 import Animated from "react-native-reanimated";
 import { withAlpha } from "../../lib/color";
@@ -57,7 +58,9 @@ export type MaterialStartBarProps = {
   onSearch: () => void;
 };
 
-export type MaterialBottomBarProps = { scheme: MaterialScheme; container?: ComponentProps<typeof Animated.View> } & (
+type BarGesture = ReturnType<typeof Gesture.Pan> | ReturnType<typeof Gesture.Race>;
+
+export type MaterialBottomBarProps = { scheme: MaterialScheme; container?: ComponentProps<typeof Animated.View>; gesture?: BarGesture } & (
   | ({ isTabOverview: false; isStart?: false } & MaterialPageBarProps)
   | ({ isTabOverview: true; isStart?: false } & OverviewProps)
   | ({ isStart: true; isTabOverview?: false } & MaterialStartBarProps)
@@ -70,20 +73,21 @@ const MAX_COUNT = 99;
 export const tabCountLabel = (count: number) => (count > MAX_COUNT ? `${MAX_COUNT}+` : String(count));
 
 export function MaterialBottomBar(props: MaterialBottomBarProps) {
-  const { scheme, container } = props;
+  const { scheme, container, gesture } = props;
   return (
-    <MaterialBottomBarSurface scheme={scheme} container={container}>
+    <MaterialBottomBarSurface scheme={scheme} container={container} gesture={gesture}>
       {props.isStart ? <StartControls {...props} /> : props.isTabOverview ? <OverviewControls {...props} /> : <PageControls {...props} />}
     </MaterialBottomBarSurface>
   );
 }
 
-export function MaterialBottomBarSurface({ scheme, container, children }: { scheme: MaterialScheme; container?: ComponentProps<typeof Animated.View>; children: ReactNode }) {
-  return (
+export function MaterialBottomBarSurface({ scheme, container, gesture, children }: { scheme: MaterialScheme; container?: ComponentProps<typeof Animated.View>; gesture?: BarGesture; children: ReactNode }) {
+  const surface = (
     <Animated.View {...container} style={[styles.row, { backgroundColor: scheme.surfaceContainer }, container?.style]}>
       {children}
     </Animated.View>
   );
+  return gesture ? <GestureDetector gesture={gesture}>{surface}</GestureDetector> : surface;
 }
 
 function PageControls({ scheme, tab, order, showsPlus, addressDocked, wash, onTabs, onTabsMenu, onStep, onAddress, onPlus, onMore, onSiteSettings }: MaterialPageBarProps & { scheme: MaterialScheme }) {

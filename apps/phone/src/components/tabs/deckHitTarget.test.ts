@@ -5,6 +5,9 @@ import { dirname, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import { view } from "../../../test/syncFixture.ts";
+import * as deckGeometry from "../../lib/deckGeometry.ts";
+import * as spacePaging from "../../lib/spacePaging.ts";
 
 const TABS_DIR = dirname(fileURLToPath(import.meta.url));
 const DECK_TURN_PATH = resolve(TABS_DIR, "../../state/browse/deckTurn.ts");
@@ -12,6 +15,7 @@ const DECK_HIT_TARGET_PATH = resolve(TABS_DIR, "DeckHitTarget.tsx");
 const DECK_BOTTOM_BAR_PATH = resolve(TABS_DIR, "DeckBottomBar.tsx");
 const DECK_HEADER_PATH = resolve(TABS_DIR, "DeckHeader.tsx");
 const BAR_GLASS_PATH = resolve(TABS_DIR, "../browsing/BarGlass.tsx");
+const TAB_DECK_PATH = resolve(TABS_DIR, "TabDeck.tsx");
 
 type RenderedNode = { type: unknown; props: Record<string, unknown> };
 
@@ -239,6 +243,80 @@ function loadBarGlass(runtime: HookRuntime, options: { nativeGroup: boolean }, G
   return mod.exports;
 }
 
+test("the first Work deck render mounts Work's card before effects run", () => {
+  const runtime = createHookRuntime();
+  const react = { ...runtime.react, memo: <T,>(component: T) => component, useEffect: () => undefined, useLayoutEffect: () => undefined };
+  const Card = Symbol("MaterialDeckCard");
+  const View = Symbol("View");
+  const insets = { left: 0, right: 0, top: 24, bottom: 24 };
+  const window = { width: 400, height: 800 };
+  const profiles = view().profiles;
+  const personal = [{ id: "A", isPrivate: false }];
+  const work = [{ id: "B", isPrivate: false }];
+  let space = "personal";
+  let tabs = personal;
+  const no = () => false;
+  const noop = () => undefined;
+  const animatedValue = <T,>(value: T) => ({ value });
+  const chain: Record<string, unknown> = {};
+  for (const method of ["withTestId", "enabled", "hitSlop", "minDistance", "onTouchesDown", "onBegin", "onStart", "onUpdate", "onEnd", "onFinalize", "minDuration", "onTouchesCancelled", "onTouchesUp"]) {
+    chain[method] = () => chain;
+  }
+  const mocks: Record<string, unknown> = {
+    react,
+    "react-native": { Platform: { OS: "android" }, StyleSheet: { create: <T,>(style: T) => style }, View, useWindowDimensions: () => window },
+    "react-native-reanimated": { __esModule: true, default: { View, createAnimatedComponent: () => View }, useSharedValue: animatedValue, useDerivedValue: () => animatedValue(0), useAnimatedStyle: noop, useAnimatedProps: noop, useAnimatedReaction: noop },
+    "react-native-safe-area-context": { useSafeAreaInsets: () => insets },
+    "react-native-gesture-handler": { Gesture: { Pan: () => chain, LongPress: () => chain, Manual: () => chain, Race: noop } },
+    "../../lib/deckGeometry": deckGeometry,
+    "../../lib/spacePaging": spacePaging,
+    "../../lib/bottomBarSpan": { deckStripOf: () => null, deckHeaderSides: noop },
+    "../../lib/sharedWords": { actionWords: {} },
+    "../../state/app/displayCorner": { screenCornerRadius: (radius: number) => radius },
+    "../../state/app/interactionPerf": { countRender: noop, interactionPerfEnabled: no },
+    "../../state/app/rootSize": { measuredOr: () => window },
+    "../../state/browse/deckCommands": { useDeckCommand: noop },
+    "../../state/browse/deckGrid": { useDeckGrid: no },
+    "../../state/browse/deckHold": { useHeldDeckOrder: () => ({ tabs, selectedId: tabs[0]?.id }), useHeldRootSize: noop, useHeldSearchOpen: no },
+    "../../state/browse/deckTurn": { usePhoneTurn: () => 0, useDeckHits: noop, deckRevisionOf: noop },
+    "../../state/browse/hooks": { useSurface: () => "deck", useSheet: () => null },
+    "../../state/browse/store": { peekDeckEntrance: () => null },
+    "../../state/browse/tabSwitch": { tabSwitchCuts: no },
+    "../../state/browse/archiveCard": { useArchiveCardShowing: no },
+    "../../state/sync/hooks": { useSyncEnabled: () => true },
+    "../../state/sync/store": { useSync: () => profiles },
+    "../../state/tabs/hooks": { useShownSpace: () => space, useIncognito: no, usePrivateCount: () => 0, useCanReopen: no, useHasArchivedTabs: no },
+    "../../state/tabs/tabModels": { plusMenuCloses: noop },
+    "../browsing/PersistentMaterialBar": { useMaterialBarHosted: no },
+    "../ui": { chromeLayout: {}, deckChromeLayout: {}, tabsLayout: {}, tabsMotion: {}, useDesign: () => "material", useTheme: () => ({ dark: false }), useFocusReturn: noop, useReduceMotion: no },
+    "../ui/contrast": { useScreenReader: no },
+    "../ui/materialTokens": { materialSize: { fab: 56 } },
+    "../ui/MenuTrigger": { nativeMenus: no },
+    "../ui/useBottomBarLayout": { useBottomBarLayout: () => ({ span: {} }) },
+    "./ContainedDeck": { containedDeckScroll: no, containedCards: (_contained: boolean, _props: unknown, cards: unknown) => cards },
+    "./DeckCard": { DECK_PHASE: { settled: 0 }, OPENING_CARD_RESPONSE: 0.3 },
+    "./DeckHeader": { deckHeaderBottom: () => 0 },
+    "./deckPulled": { useBarGlyphFade: noop, useDeckPulled: () => ({ revealProgress: animatedValue(1) }) },
+    "./MaterialDeckCard": { MaterialDeckCard: Card },
+    "./MaterialDeckLayout": { MATERIAL_DECK: { keyboardGap: 8 }, materialBottomRowCenter: () => 60, materialDeckGeometry: () => deckGeometry.deckGeometry(window.width, window.height, insets.top, insets.bottom, 0, "android", "material") },
+    "./SpacePager": { useSpacePager: () => ({ canSwipe: true }), spaceNeighbours: () => ({}) },
+    "./tabGridLayout": { tabGridMotion: {} },
+  };
+  const mod = { exports: {} as Record<string, unknown> };
+  new Function("require", "module", "exports", "React", transpileCjs(TAB_DECK_PATH))((specifier: string) => mocks[specifier] ?? {}, mod, mod.exports, react);
+  const { TabDeck } = mod.exports as { TabDeck: () => RenderedNode };
+  const renderedCards = () => {
+    const [cards] = findNodes(runtime.render(TabDeck), (node) => node.props?.testID === "deckCards");
+    assert.ok(cards);
+    return findNodes(cards, (node) => node.type === Card).map((node) => (node.props.tab as { id: string }).id);
+  };
+
+  assert.deepEqual(renderedCards(), ["A"]);
+  space = "work";
+  tabs = work;
+  assert.deepEqual(renderedCards(), ["B"]);
+});
+
 test("DeckHitTarget applies origin offsets for pressDeckControl and never squishes on press", () => {
   const source = readFileSync(DECK_HIT_TARGET_PATH, "utf8");
   assert.equal(source.includes("DECK_PRESSED_SCALE"), false, "DeckHitTarget removes 0.94 press squish constant");
@@ -350,8 +428,11 @@ test("DeckBottomBar registers screen hit bounds accurately in native BarGlassGro
     const mod = { exports: {} as Record<string, unknown> };
     const AnimatedView = Symbol("Animated.View");
     const Stub = (name: string) => Symbol(name);
+    const { GestureDetector } = createGestureMock();
+    const spaceSwipe = Symbol("spaceSwipe");
     const mocks: Record<string, unknown> = {
       react: runtime.react,
+      "react-native-gesture-handler": { GestureDetector },
       "../ui/IncognitoEyes": { IncognitoEyes: Stub("IncognitoEyes") },
       "../../lib/sharedWords": { actionWords: { newTab: "New Tab", newIncognitoTab: "New Incognito Tab", clearText: "Clear" }, destinationWords: { spaces: "Spaces" }, incognitoWords: { closeIncognitoTabs: "Close Incognito" } },
       "react-native": { Platform: { OS: "ios" }, Pressable: Stub("Pressable"), StyleSheet: { create: <T,>(s: T) => s }, TextInput: Stub("TextInput"), View },
@@ -428,6 +509,8 @@ test("DeckBottomBar registers screen hit bounds accurately in native BarGlassGro
       runtime.render(() =>
         (runtime.react.createElement as (t: unknown, p: Record<string, unknown>) => RenderedNode)(DeckBottomBar, {
           shown,
+          spaceSwipe,
+          spaceSwipeActive: true,
           barCenterY: 784,
           deckHeight: 874,
           width: 402,
@@ -438,11 +521,20 @@ test("DeckBottomBar registers screen hit bounds accurately in native BarGlassGro
         }),
       );
 
-    return { renderBar, deckTurn, GlassGroup };
+    const assertSpaceSwipeTarget = (tree: unknown) => {
+      const detector = findNodes(tree, (el) => el.type === GestureDetector && el.props.gesture === spaceSwipe)[0]!;
+      const row = findNodes(detector.props.children, (el) => el.props?.testID === "deckBottomBar")[0]!;
+      assert.equal(row.props.pointerEvents, "auto");
+      assert.equal(row.props.collapsable, false);
+      assert.equal(findNodes(tree, (el) => el.props?.testID === "deckBottomBar").length, 1);
+    };
+
+    return { renderBar, deckTurn, GlassGroup, assertSpaceSwipeTarget };
   };
 
   const nativeCase = runBottomBar(true);
   const nativeTree = nativeCase.renderBar();
+  nativeCase.assertSpaceSwipeTarget(nativeTree);
   const groupNode = findNodes(nativeTree, (el) => el.type === nativeCase.GlassGroup)[0]!;
   assert.ok(groupNode, "native mode wraps bottom bar controls in GlassGroup");
   const nativePlus = findNodes(nativeTree, (el) => el.props?.testID === "deckHit-plus")[0]!;
@@ -461,6 +553,7 @@ test("DeckBottomBar registers screen hit bounds accurately in native BarGlassGro
 
   const fallbackCase = runBottomBar(false);
   const fallbackTree = fallbackCase.renderBar();
+  fallbackCase.assertSpaceSwipeTarget(fallbackTree);
   assert.equal(findNodes(fallbackTree, (el) => el.type === fallbackCase.GlassGroup).length, 0, "fallback mode omits GlassGroup");
   const fallbackPlus = findNodes(fallbackTree, (el) => el.props?.testID === "deckHit-plus")[0]!;
   (fallbackPlus.props.onLayout as (e: { nativeEvent: { layout: { x: number; y: number; width: number; height: number } } }) => void)({
@@ -583,4 +676,122 @@ test("DeckHeader registers screen hit bounds accurately in native BarGlassGroup 
   assert.deepEqual(fallbackHeader.deckTurn.deckTurn.prepared.value?.controls.more, { left: 324, top: 67, right: 364, bottom: 107 });
   assert.equal(fallbackHeader.deckTurn.pressDeckControl("more", 344, 87), true, "fallback header center tap succeeds");
   assert.equal(fallbackHeader.deckTurn.pressDeckControl("more", 384, 87), false, "double-shifted header tap fails");
+});
+
+test("the deck Space pan holds a commit through a delayed JS handoff and settles cancellation", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const file = resolve(TABS_DIR, "SpacePager.tsx");
+  const runtime = createHookRuntime();
+  const callbacks: Record<string, (...args: unknown[]) => void> = {};
+  const gesture = Object.fromEntries(
+    ["withTestId", "enabled", "maxPointers", "activeOffsetX", "failOffsetY", "onStart", "onUpdate", "onEnd", "onTouchesCancelled", "onFinalize"].map((name) => [
+      name,
+      (fn: unknown) => {
+        if (typeof fn === "function") callbacks[name] = fn as (...args: unknown[]) => void;
+        return gesture;
+      },
+    ]),
+  );
+  const { profiles } = view();
+  let shown = "personal";
+  const picked: string[] = [];
+  const haptics: string[] = [];
+  const counts: string[] = [];
+  const confirm: (() => void)[] = [];
+  const onReactNative: (() => void)[] = [];
+  type DelayedValue = { delay: number; next: number };
+  const isDelayed = (value: unknown): value is DelayedValue => typeof value === "object" && value !== null && "delay" in value;
+  const mocks: Record<string, unknown> = {
+    react: runtime.react,
+    "react-native": { StyleSheet: { create: <T,>(styles: T) => styles } },
+    "react-native-gesture-handler": { Gesture: { Pan: () => gesture } },
+    "react-native-reanimated": {
+      Easing: { out: () => undefined },
+      runOnUI: (fn: unknown) => fn,
+      cancelAnimation: (animated: { value: number }) => { animated.value = animated.value; },
+      useSharedValue: <T,>(initial: T) => {
+        let value = initial;
+        let pending: ReturnType<typeof setTimeout> | undefined;
+        return {
+          get value() { return value; },
+          set value(next: T | DelayedValue) {
+            clearTimeout(pending);
+            if (isDelayed(next)) pending = setTimeout(() => { value = next.next as T; }, next.delay);
+            else value = next;
+          },
+        };
+      },
+      withTiming: (value: number) => value,
+      withDelay: (delay: number, next: number): DelayedValue => ({ delay, next }),
+    },
+    "react-native-worklets": { scheduleOnRN: (fn: (...args: string[]) => void, ...args: string[]) => onReactNative.push(() => fn(...args)) },
+    "../../state/app/haptics": { haptic: (event: string) => haptics.push(event) },
+    "../../state/sync/hooks": {},
+    "../../state/sync/store": { selectedProfileId: () => shown, syncData: () => ({ view: { profiles } }), pickSpace: (id: string, confirmed: () => void) => { picked.push(id); confirm.push(confirmed); } },
+    "../../state/telemetry/telemetry": { publicUsageCountingWindow: () => (field: string) => counts.push(field) },
+    "../../state/tabs/store": {},
+    "../../state/tabs/tabsState": {},
+    "../../lib/deckGeometry": {},
+    "../../lib/spacePaging": spacePaging,
+    "../ui": {},
+  };
+  const mod = { exports: {} as Record<string, unknown> };
+  const require = createRequire(file);
+  new Function("require", "module", "exports", "React", transpileCjs(file))((specifier: string) => mocks[specifier] ?? require(specifier), mod, mod.exports, runtime.react);
+  const { useSpacePager } = mod.exports as typeof import("./SpacePager.tsx");
+  const { shift, dots, entered } = useSpacePager(profiles, "personal", 400, true, true);
+  runtime.flushEffects();
+
+  const event = { translationX: -240, velocityX: 0 };
+  callbacks.onStart!();
+  callbacks.onUpdate!(event);
+  assert.equal(shift.value, -240);
+  callbacks.onTouchesCancelled!();
+  callbacks.onEnd!(event, false);
+  callbacks.onFinalize!();
+  assert.equal(shift.value, 0);
+  assert.equal(dots.value, 0);
+  assert.equal(onReactNative.length, 0);
+
+  callbacks.onStart!();
+  callbacks.onUpdate!(event);
+  callbacks.onEnd!(event, true);
+  callbacks.onFinalize!();
+  t.mock.timers.tick(320);
+  assert.equal(shift.value, -240);
+  assert.equal(onReactNative.length, 1);
+  onReactNative.shift()!();
+  assert.deepEqual(picked, ["work"]);
+  assert.deepEqual(haptics, ["detent"]);
+  t.mock.timers.tick(600);
+  assert.equal(shift.value, -240);
+  assert.ok(entered("personal", "work"));
+  assert.deepEqual(counts, []);
+  confirm.shift()!();
+  assert.deepEqual(counts, ["spaces_swiped"]);
+
+  callbacks.onStart!();
+  callbacks.onUpdate!(event);
+  callbacks.onEnd!(event, true);
+  shown = "work";
+  onReactNative.shift()!();
+  assert.equal(shift.value, 0);
+  assert.deepEqual(picked, ["work"]);
+
+  shown = "personal";
+  callbacks.onStart!();
+  callbacks.onUpdate!(event);
+  callbacks.onEnd!(event, true);
+  t.mock.timers.tick(spacePaging.SPACE_PAGING.handoffMs);
+  assert.equal(shift.value, 0);
+  onReactNative.shift()!();
+  assert.deepEqual(picked, ["work"]);
+
+  callbacks.onStart!();
+  callbacks.onUpdate!(event);
+  runtime.cleanup();
+  assert.equal(shift.value, 0);
+  assert.equal(dots.value, 0);
+  callbacks.onEnd!(event, true);
+  assert.equal(onReactNative.length, 0);
 });

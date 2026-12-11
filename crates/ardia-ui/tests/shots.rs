@@ -49,7 +49,7 @@ mod mac {
 
     impl Shot {
         fn open(prepare: impl FnOnce(&MockUiHost, &WindowId)) -> Shot {
-            let mut cx = headless();
+            let cx = headless();
             let host = MockUiHost::fresh();
             let window = host
                 .open_window(WindowKind::Main, Some("https://example.com/docs/start"))
@@ -3119,6 +3119,105 @@ mod mac {
         }
     }
 
+    fn film_the_selected_row_pill_through_a_held_space_swipe() {
+        let mut selected = None;
+        let mut shot = Shot::open(|host, window| {
+            host.dispatch(Action::UpdateSettings {
+                patch: SettingsPatch::new()
+                    .set("addressBar", "sidebar")
+                    .set("appearance", "dark"),
+                from_sync: false,
+            });
+            let open = |url: &str| {
+                host.store()
+                    .dispatch(Action::NewTab {
+                        window: window.clone(),
+                        tab: NewTab {
+                            url: Some(url.into()),
+                            ..NewTab::default()
+                        },
+                    })
+                    .expect("a new tab")
+                    .tab
+                    .expect("a tab")
+            };
+            for url in [
+                "https://mail.test/",
+                "https://x.test/",
+                "https://music.test/",
+            ] {
+                host.dispatch(Action::SetPin {
+                    tab: open(url),
+                    pin: Some(ardia_state::model::TabPin::TILE),
+                });
+            }
+            let video = open("https://video.test/");
+            host.dispatch(Action::SetPin {
+                tab: video.clone(),
+                pin: Some(ardia_state::model::TabPin::Row),
+            });
+            let home = host
+                .store()
+                .snapshot()
+                .window(window.as_str())
+                .expect("the window")
+                .profile_id
+                .clone();
+            host.dispatch(Action::UpdateProfile {
+                profile: home.clone(),
+                patch: ardia_state::ProfilePatch {
+                    pinned_collapsed: Some(true),
+                    ..ardia_state::ProfilePatch::default()
+                },
+            });
+            host.dispatch(Action::CreateProfile {
+                name: "Work".into(),
+                color: None,
+                icon: None,
+            });
+            host.dispatch(Action::SwitchProfile {
+                window: window.clone(),
+                profile: home,
+            });
+            host.dispatch(Action::ActivateTab { tab: video.clone() });
+            selected = Some(video);
+        });
+        let selected = selected.expect("the selected tab");
+        let at = Point {
+            x: Pixels::from(110.0),
+            y: Pixels::from(300.0),
+        };
+        let swipe = |dx: f32, phase| {
+            PlatformInput::Scroll(gpui::ScrollEvent {
+                position: at,
+                delta: gpui::ScrollDelta::Pixels(Point {
+                    x: Pixels::from(dx),
+                    y: Pixels::from(0.0),
+                }),
+                gesture_phase: phase,
+                ..Default::default()
+            })
+        };
+        let frame = std::time::Duration::from_micros(16_667);
+        ardia_ui::sidebar::motion_clock::step_by_hand();
+        mouse(&mut shot, swipe(0.0, gpui::ScrollPhase::Began));
+        for n in 0..36 {
+            if n < 6 {
+                mouse(&mut shot, swipe(-12.0, gpui::ScrollPhase::Changed));
+            }
+            shot.host.dispatch(Action::UpdatePage {
+                tab: selected.clone(),
+                update: ardia_state::actions::PageUpdate {
+                    title: Some(format!("({n}) Video")),
+                    ..Default::default()
+                },
+            });
+            ardia_ui::sidebar::motion_clock::advance(frame);
+            shot.film_frame("selected-pill-swipe", n, 300, 260);
+        }
+        ardia_ui::sidebar::motion_clock::run_freely();
+    }
+
     fn shoot_a_scrolled_arc_sidebar_with_its_field_hidden() {
         for (name, minimalism) in [
             ("arc-scrolled-minimalism", true),
@@ -3452,6 +3551,10 @@ mod mac {
             ),
             ("sidebar-media-card", shoot_the_sidebar_media_card),
             ("bulk-sleep-menus", shoot_bulk_sleep_tab_menus),
+            (
+                "selected-pill-swipe",
+                film_the_selected_row_pill_through_a_held_space_swipe,
+            ),
             (
                 "mute-relaunch",
                 shoot_mute_tab_and_mute_site_after_a_relaunch,

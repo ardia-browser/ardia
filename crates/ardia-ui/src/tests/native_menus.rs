@@ -1,4 +1,4 @@
-use ardia_state::TabId;
+use ardia_state::{Action, TabId};
 use gpui::{TestAppContext, point, px};
 
 use super::support::{Browser, remove_default_containers, window_of};

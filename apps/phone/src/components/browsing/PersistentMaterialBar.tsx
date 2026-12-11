@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Pressable, StyleSheet, Text, View, type TextInputInstance } from "react-native";
-import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import { Gesture } from "react-native-gesture-handler";
 import Animated, { useAnimatedProps, useAnimatedStyle, useSharedValue, type SharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useStore } from "zustand";
@@ -34,7 +34,7 @@ type BarFold = {
 
 type Registration = {
   bar: MaterialBottomBarProps;
-  gesture?: ReturnType<typeof Gesture.Race>;
+  gesture?: ReturnType<typeof Gesture.Race> | ReturnType<typeof Gesture.Pan>;
   hidden?: boolean;
   blocked?: boolean;
   fenced?: SharedValue<boolean>;
@@ -177,20 +177,19 @@ function MaterialBarHost({ store, enabled }: { store: ReturnType<typeof makeStor
   return (
     <>
       {hidden ? null : <FabricCatchUp motion={barMotionNow} testID="materialBarFabricCatchUp" />}
-      <GestureDetector gesture={!blocked && !isTabOverview && !isStart && entry?.gesture ? entry.gesture : inertGesture}>
-        <MaterialBottomBar
-          {...bar}
-          container={{
-            ...container,
-            testID: "materialBottomBar",
-            pointerEvents: blocked ? "none" : "auto",
-            importantForAccessibility: blocked ? "no-hide-descendants" : "auto",
-            accessibilityElementsHidden: Boolean(blocked),
-            animatedProps: inputFence,
-            style: barStyles,
-          }}
-        />
-      </GestureDetector>
+      <MaterialBottomBar
+        {...bar}
+        gesture={!blocked && !isStart && entry?.gesture ? entry.gesture : inertGesture}
+        container={{
+          ...container,
+          testID: "materialBottomBar",
+          pointerEvents: blocked ? "none" : "auto",
+          importantForAccessibility: blocked ? "no-hide-descendants" : "auto",
+          accessibilityElementsHidden: Boolean(blocked),
+          animatedProps: inputFence,
+          style: barStyles,
+        }}
+      />
       {fold && !hidden && bar.isTabOverview === false && !bar.isStart ? (
         <Animated.View
           testID="materialBarPillPlace"

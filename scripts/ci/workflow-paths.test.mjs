@@ -366,6 +366,135 @@ function blockEnd(text, open) {
   return text.length;
 }
 
+function itemEnd(text, from) {
+  let depth = 0;
+  for (let at = from; at < text.length; at++) {
+    if (text[at] === '"') {
+      for (at++; at < text.length && text[at] !== '"'; at++) if (text[at] === "\\") at++;
+    } else if (text[at] === "(" || text[at] === "[") depth++;
+    else if (text[at] === ")" || text[at] === "]") depth--;
+    else if (depth === 0 && text[at] === ";") return at;
+    else if (depth === 0 && text[at] === "{") return blockEnd(text, at);
+  }
+  return text.length;
+}
+
+function cfgPredicate(tokens, at = 0) {
+  const name = tokens[at];
+  if (name === undefined || "(),=".includes(name)) throw new Error("not a cfg predicate");
+  if (tokens[at + 1] === "=") return [{ key: name, value: tokens[at + 2]?.slice(1, -1) }, at + 3];
+  if (tokens[at + 1] !== "(") return [{ flag: name }, at + 1];
+  const children = [];
+  for (at += 2; tokens[at] !== ")"; ) {
+    if (at >= tokens.length) throw new Error("unclosed cfg predicate");
+    const [child, next] = cfgPredicate(tokens, at);
+    children.push(child);
+    at = tokens[next] === "," ? next + 1 : next;
+  }
+  return [{ call: name, children }, at + 1];
+}
+
+function impliesMacos(predicate) {
+  if (predicate.key) return predicate.key === "target_os" && predicate.value === "macos";
+  if (predicate.call === "all") return predicate.children.some(impliesMacos);
+  if (predicate.call === "any") return predicate.children.length > 0 && predicate.children.every(impliesMacos);
+  if (predicate.call === "not") return predicate.children.length === 1 && holdsOffMacos(predicate.children[0]);
+  return false;
+}
+
+function holdsOffMacos(predicate) {
+  if (predicate.call === "all") return predicate.children.every(holdsOffMacos);
+  if (predicate.call === "any") return predicate.children.some(holdsOffMacos);
+  if (predicate.call === "not") return predicate.children.length === 1 && impliesMacos(predicate.children[0]);
+  return false;
+}
+
+function macosCfg(condition) {
+  const tokens = condition.match(/\w+|"(?:[^"\\]|\\.)*"|[(),=]/g) ?? [];
+  try {
+    const [predicate, at] = cfgPredicate(tokens);
+    return at === tokens.length && impliesMacos(predicate);
+  } catch {
+    return false;
+  }
+}
+
+const MACOS_FILE = /^\s*#!\[cfg\(target_os\s*=\s*"macos"\)\]/m;
+const gatedByMacos = (attributes) => [...attributes.matchAll(/#\[cfg\(([^\]]*)\)\]/g)].some((found) => macosCfg(found[1]));
+
+function declaredBehindMacos(file, crate, known, read, seen = new Map()) {
+  if (seen.has(file)) return seen.get(file);
+  seen.set(file, false);
+  const stem = posix.basename(file, ".rs");
+  const dir = posix.dirname(file);
+  if (dir === `${crate}/src` && (stem === "lib" || stem === "main")) return false;
+  const name = stem === "mod" ? posix.basename(dir) : stem;
+  const above = stem === "mod" ? posix.dirname(dir) : dir;
+  const declaration = new RegExp(`((?:#\\[[^\\]]*\\]\\s*)*)(?:pub(?:\\([^)]*\\))?\\s+)?mod\\s+${name}\\s*;`, "g");
+  const routes = [`${above}/mod.rs`, `${above}/lib.rs`, `${above}/main.rs`, `${above}.rs`]
+    .filter((parent) => known.has(parent))
+    .flatMap((parent) => [...read(parent).matchAll(declaration)].map((found) => ({ parent, attributes: found[1] })));
+  const behind = routes.length > 0 && routes.every(({ parent, attributes }) => gatedByMacos(attributes) || MACOS_FILE.test(read(parent)) || declaredBehindMacos(parent, crate, known, read, seen));
+  seen.set(file, behind);
+  return behind;
+}
+
+function blocks(text) {
+  const pairs = [];
+  const open = [];
+  for (let at = 0; at < text.length; at++) {
+    if (text[at] === '"') {
+      for (at++; at < text.length && text[at] !== '"'; at++) if (text[at] === "\\") at++;
+    } else if (text.startsWith("//", at)) {
+      at = text.indexOf("\n", at);
+      if (at < 0) break;
+    } else if (/^'(?:\\.|[^\\'])'/.test(text.slice(at, at + 4))) {
+      at = text.indexOf("'", at + 1 + (text[at + 1] === "\\" ? 2 : 1));
+    } else if (text[at] === "{") open.push(at);
+    else if (text[at] === "}" && open.length) pairs.push([open.pop(), at]);
+  }
+  return pairs;
+}
+
+const TARGET_OS_IS_MACOS = /^(?:std::)?env::var\(\s*"CARGO_CFG_TARGET_OS"\s*\)\.as_deref\(\)\s*==\s*Ok\(\s*"macos"\s*\)$/;
+const TARGET_OS_IS_NOT_MACOS = /^(?:std::)?env::var\(\s*"CARGO_CFG_TARGET_OS"\s*\)\.as_deref\(\)\s*!=\s*Ok\(\s*"macos"\s*\)$/;
+
+function macosRegions(text) {
+  if (MACOS_FILE.test(text)) return [[0, text.length]];
+  const regions = [];
+  for (const found of text.matchAll(/#\[cfg\(([^\]]*)\)\]/g)) {
+    if (macosCfg(found[1])) regions.push([found.index, itemEnd(text, found.index + found[0].length)]);
+  }
+  const functions = [...text.matchAll(/\bfn\s+(\w+)[^{;]*\{/g)].map((found) => ({ name: found[1], start: found.index, end: blockEnd(text, found.index + found[0].length - 1) }));
+  const within = (offset) => regions.some(([start, end]) => start <= offset && offset < end);
+  if (text.includes("CARGO_CFG_TARGET_OS")) {
+    const pairs = blocks(text);
+    for (const found of text.matchAll(/\bif\s+([^{;]*?)\s*\{/g)) {
+      const condition = found[1].trim();
+      if (!condition.includes("||") && condition.split("&&").some((part) => TARGET_OS_IS_MACOS.test(part.trim()))) {
+        regions.push([found.index, blockEnd(text, found.index + found[0].length - 1)]);
+      }
+      const body = text.slice(found.index + found[0].length).match(/^\s*return\b[^{};]*;?\s*\}/);
+      if (body && !/\belse\s*$/.test(text.slice(0, found.index)) && !condition.includes("&&") && condition.split("||").some((part) => TARGET_OS_IS_NOT_MACOS.test(part.trim()))) {
+        const enclosing = pairs.filter(([open, close]) => open < found.index && found.index < close).sort((a, b) => b[0] - a[0])[0];
+        regions.push([found.index, enclosing ? enclosing[1] : text.length]);
+      }
+    }
+  }
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const fn of functions) {
+      if (fn.name === "main" || within(fn.start)) continue;
+      const uses = [...text.matchAll(new RegExp(`\\b${fn.name}\\b`, "g"))].map((use) => use.index).filter((at) => at < fn.start || at > fn.end);
+      if (uses.length && uses.every(within)) {
+        regions.push([fn.start, fn.end]);
+        grew = true;
+      }
+    }
+  }
+  return regions;
+}
+
 function workspaceCrates(root, files) {
   const manifests = new Set(files.filter((file) => file === "Cargo.toml" || file.endsWith("/Cargo.toml")));
   const rootManifest = readFileSync(join(root, "Cargo.toml"), "utf8");
@@ -410,33 +539,41 @@ function embeddedInputs(root = REPO) {
   const crateOf = (file) => crates.filter((crate) => file.startsWith(`${crate}/`)).sort((a, b) => b.length - a.length)[0];
   const exists = (path) => path !== "" && !path.startsWith("..") && (known.has(path) || files.some((file) => file.startsWith(`${path}/`)));
   const inputs = [];
+  const texts = new Map();
+  const read = (file) => texts.get(file) ?? texts.set(file, readFileSync(join(root, file), "utf8")).get(file);
   for (const file of files.filter((file) => file.endsWith(".rs") && crateOf(file))) {
     const crate = crateOf(file);
-    const text = readFileSync(join(root, file), "utf8");
+    const text = read(file);
+    let regions;
+    let behind;
+    const macos = (offset) => (behind ??= declaredBehindMacos(file, crate, known, read)) || (regions ??= macosRegions(text)).some(([start, end]) => start <= offset && offset < end);
     for (const found of text.matchAll(/\binclude(?:_str|_bytes)?!\s*\(/g)) {
       const inner = balanced(text, found.index + found[0].length - 1);
       const path = inner && embeddedTarget(inner, crate, posix.dirname(file));
-      if (path) inputs.push({ file, crate, path, test: inTestCode(file, text, found.index), build: false });
+      if (path) inputs.push({ file, crate, path, reads: [path], test: inTestCode(file, text, found.index), build: false, macos: macos(found.index) });
     }
     if (posix.basename(file) !== "build.rs") continue;
-    for (const [, literal] of text.matchAll(/"([\w.@-]+(?:\/[\w.@-]+)+)"/g)) {
-      const path = [posix.join(crate, literal), posix.normalize(literal)].find(exists);
+    const extensions = [...text.matchAll(/\bext\s*==\s*"(\w+)"/g)].map((found) => found[1]);
+    for (const found of text.matchAll(/"([\w.@-]+(?:\/[\w.@-]+)+)"/g)) {
+      const path = [posix.join(crate, found[1]), posix.normalize(found[1])].find(exists);
       if (!path) continue;
       const probe = known.has(path) ? path : `${path}/any`;
-      inputs.push({ file, crate, path: probe, test: false, build: true });
+      const reads = known.has(path) ? [path] : files.filter((tracked) => tracked.startsWith(`${path}/`) && (!extensions.length || extensions.includes(posix.extname(tracked).slice(1))));
+      inputs.push({ file, crate, path: probe, reads, test: false, build: true, macos: macos(found.index) });
     }
   }
   return { inputs, members, packages: lockedDependencies(root, names) };
 }
 
-function plannedCrates(packages, queries) {
+function plannedScopes(packages, queries) {
   const script = [
     "import importlib.util, json, sys",
     "spec = importlib.util.spec_from_file_location('gpui_plan', sys.argv[1])",
     "planner = importlib.util.module_from_spec(spec)",
     "spec.loader.exec_module(planner)",
     "data = json.load(sys.stdin)",
-    "print(json.dumps([planner.plan(data['packages'], [path])['crates'] for path in data['paths']]))",
+    "plans = [planner.plan(data['packages'], [path]) for path in data['paths']]",
+    "print(json.dumps([{key: plan[key] for key in ('crates', 'desktop', 'linux_crates_csv', 'windows_crates_csv')} for plan in plans]))",
   ].join("\n");
   const run = spawnSync("python3", ["-I", "-c", script, join(REPO, "scripts/ci/gpui-plan.py")], {
     input: JSON.stringify({ packages: Object.fromEntries(Object.entries(packages).map(([dir, { name, dependencies }]) => [dir, { name, dependencies: dependencies.map((dep) => ({ path: join(REPO, dep) })) }])), paths: queries }),
@@ -448,20 +585,33 @@ function plannedCrates(packages, queries) {
 
 function unwatchedEmbeds({ inputs, members, packages }, workflows = { gpui: triggerPaths(workflow("gpui.yml"), "pull_request"), linux: triggerPaths(workflow("linux.yml"), "pull_request"), windows: triggerPaths(workflow("windows.yml"), "pull_request") }) {
   const misses = new Set();
-  const planned = plannedCrates(packages, [...new Set(inputs.map((input) => input.path))]);
-  const byPath = new Map([...new Set(inputs.map((input) => input.path))].map((path, at) => [path, planned[at]]));
+  const queries = [...new Set(inputs.flatMap((input) => [input.path, input.file, ...input.reads]))];
+  const planned = plannedScopes(packages, queries);
+  const byPath = new Map(queries.map((path, at) => [path, planned[at]]));
   for (const input of inputs) {
     const from = `${input.file} embeds ${input.path}`;
     if (input.path.startsWith("..")) misses.add(`${from}, outside the repository`);
     if (!matched(workflows.gpui, input.path)) misses.add(`${from}, but a change to it doesn't start gpui.yml`);
     const name = packages[input.crate]?.name;
-    if (members.includes(input.crate) ? !byPath.get(input.path).includes(name) : byPath.get(input.path).length !== Object.keys(packages).length) {
+    if (members.includes(input.crate) ? !byPath.get(input.path).crates.includes(name) : byPath.get(input.path).crates.length !== Object.keys(packages).length) {
       misses.add(`${from}, but gpui-plan.py doesn't select ${name ?? `every crate that compiles ${input.crate}`} when it changes`);
+    }
+    const consumer = byPath.get(input.file);
+    const offMacos = consumer.desktop && [consumer.linux_crates_csv, consumer.windows_crates_csv].some((csv) => !name || csv.split(",").includes(name));
+    if (offMacos && !input.macos) {
+      for (const read of input.reads.filter((read) => !byPath.get(read).desktop)) {
+        misses.add(`${input.file} reads ${read} on Linux and Windows, but gpui-plan.py skips the Linux and Windows tests when only it changes`);
+      }
     }
     if (input.test) continue;
     for (const platform of ["linux", "windows"]) {
-      const excluded = workflows[platform].some((glob) => glob.startsWith("!") && globPattern(glob.slice(1)).test(input.path));
-      if (matched(workflows[platform], input.file) && !excluded && !matched(workflows[platform], input.path)) misses.add(`${from}, but a change to it doesn't start ${platform}.yml`);
+      if (!matched(workflows[platform], input.file)) continue;
+      const excluded = (path) => workflows[platform].some((glob) => glob.startsWith("!") && globPattern(glob.slice(1)).test(path));
+      if (!excluded(input.path) && !matched(workflows[platform], input.path)) misses.add(`${from}, but a change to it doesn't start ${platform}.yml`);
+      if (!offMacos || input.macos) continue;
+      for (const read of input.reads.filter((read) => !matched(workflows[platform], read) && (read !== input.path || excluded(read)))) {
+        misses.add(`${input.file} reads ${read} on Linux and Windows, but a change to it doesn't start ${platform}.yml`);
+      }
     }
   }
   return [...misses].sort();
@@ -493,6 +643,7 @@ test("the embed check reports a cross-crate embed gpui-plan.py misses, an unwatc
     "#[cfg(test)]",
     "mod external_tests;",
     'const SHARED: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../a/fixture.json"));',
+    '#[cfg(target_os = "macos")]',
     'const LIST: &[u8] = include_bytes!("../../../packages/core/src/list.ts");',
     "#[cfg(test)]",
     "mod tests {",
@@ -518,7 +669,7 @@ test("the embed check reports a cross-crate embed gpui-plan.py misses, an unwatc
     "crates/b/src/lib.rs embeds packages/core/src/after.ts, but a change to it doesn't start linux.yml",
     "crates/b/src/lib.rs embeds packages/core/src/list.ts, but a change to it doesn't start gpui.yml",
     "crates/b/src/lib.rs embeds scripts/probe.sh, but a change to it doesn't start gpui.yml",
-  ], "a path the workflow excludes on purpose stays excluded");
+  ], "a macOS-only read the workflow excludes on purpose stays excluded");
   assert.deepEqual(unwatchedEmbeds(embeds, { gpui: ["crates/**"], linux: ["crates/**"], windows: ["crates/a/**"] }), [
     "crates/b/src/lib.rs embeds crates/a/fixture.json, but gpui-plan.py doesn't select b when it changes",
     "crates/b/src/lib.rs embeds packages/core/src/after.ts, but a change to it doesn't start gpui.yml",
@@ -529,6 +680,137 @@ test("the embed check reports a cross-crate embed gpui-plan.py misses, an unwatc
   ]);
   writeFileSync(join(root, "Cargo.lock"), 'version = 4\n\n[[package]]\nname = "a"\nversion = "0.1.0"\n\n[[package]]\nname = "b"\nversion = "0.1.0"\ndependencies = [\n "a",\n]\n');
   assert.deepEqual(unwatchedEmbeds(embeddedInputs(root), { gpui: ["crates/**", "packages/**", "scripts/**"], linux: ["crates/**", "packages/**"], windows: [] }), []);
+});
+
+test("the embed check reports a portable test or build script that reads a file gpui-plan.py calls macOS-only, and skips reads behind a macOS gate or a macOS-only module", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "gpui-macos-reads-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const write = (path, text) => {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), text);
+  };
+  write("Cargo.toml", '[workspace]\nmembers = [\n  "crates/a",\n  "crates/b",\n  "third_party/gpui/gpui_macos",\n]\n');
+  write("Cargo.lock", ["a", "b", "gpui_macos"].map((name) => `[[package]]\nname = "${name}"\nversion = "0.1.0"\n`).join("\n").replace(/^/, "version = 4\n\n"));
+  write("crates/a/Cargo.toml", '[package]\nname = "a"\n');
+  write("crates/b/Cargo.toml", '[package]\nname = "b"\n');
+  write("third_party/gpui/gpui_macos/Cargo.toml", '[package]\nname = "gpui_macos"\n');
+  for (const path of ["crates/a/fixtures/Old.swift", "crates/a/src/bridge.mm", "crates/a/src/not.mm", "crates/a/src/spaced.mm", "crates/a/src/featured.mm", "crates/a/src/array.mm", "crates/a/src/twice.mm", "crates/a/src/services/probe.mm", "crates/a/src/services/probe.rs", "crates/a/src/services/Probe.swift", "crates/a/src/services/probe.cc", "crates/a/src/elsewise/elsewise.mm", "crates/a/src/native/inner/view.mm", "crates/a/src/either/either.mm", "crates/a/src/feature/feature.mm", "crates/a/src/after/after.mm", "crates/b/swift/kit/Kit.swift", "third_party/gpui/gpui_macos/src/window.mm"]) write(path, "");
+  write("crates/a/src/lib.rs", [
+    '#[cfg(target_os = "macos")]',
+    'const BRIDGE: &str = include_str!("bridge.mm");',
+    '#[cfg(not(target_os = "macos"))]',
+    'const NOT: &str = include_str!("not.mm");',
+    "#[cfg(test)]",
+    "mod tests {",
+    '    const OLD: &str = include_str!("../fixtures/Old.swift");',
+    "}",
+    '#[cfg(not (target_os = "macos"))]',
+    'const SPACED: &str = include_str!("spaced.mm");',
+    '#[cfg(all(target_os = "macos", not(feature = "x")))]',
+    'const FEATURED: &str = include_str!("featured.mm");',
+    '#[cfg(target_os = "macos")]',
+    'const ARRAY: &[u8; 1] = include_bytes!("array.mm");',
+    '#[cfg(target_os = "macos")]',
+    "pub mod native;",
+    '#[cfg(target_os = "macos")]',
+    "mod twice;",
+    '#[cfg(not(target_os = "macos"))]',
+    "mod twice;",
+    "",
+  ].join("\n"));
+  write("crates/a/src/native/mod.rs", "mod view;\n");
+  write("crates/a/src/native/view.rs", 'const VIEW: &str = include_str!("inner/view.mm");\n');
+  write("crates/a/src/twice.rs", 'const TWICE: &str = include_str!("twice.mm");\n');
+  write("crates/a/build.rs", [
+    "fn main() {",
+    '    scan("src/services");',
+    '    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {',
+    "        native();",
+    "    }",
+    '    if portable_scan() || std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {',
+    '        scan("src/either");',
+    "    }",
+    "    if feature_enabled() {",
+    "        setup();",
+    '    } else if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {',
+    "        return;",
+    "    }",
+    '    scan("src/elsewise");',
+    "    if feature_enabled() {",
+    '        if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {',
+    "            return;",
+    "        }",
+    '        scan("src/feature");',
+    "    }",
+    '    scan("src/after");',
+    "}",
+    "fn portable_scan() -> bool { true }",
+    "fn feature_enabled() -> bool { true }",
+    "fn setup() {}",
+    "fn scan(_: &str) {}",
+    "fn source_files(path: &std::path::Path) -> bool {",
+    '    path.extension().is_some_and(|ext| ext == "cc" || ext == "mm")',
+    "}",
+    "fn native() {",
+    '    scan("src/native/inner");',
+    "}",
+    "",
+  ].join("\n"));
+  write("crates/b/build.rs", [
+    "fn main() {",
+    '    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {',
+    "        return;",
+    "    }",
+    '    let _ = "swift/kit";',
+    "}",
+    "",
+  ].join("\n"));
+  write("third_party/gpui/gpui_macos/src/lib.rs", 'const WINDOW: &str = include_str!("window.mm");\n');
+  spawnSync("git", ["init", "-q"], { cwd: root });
+  const embeds = embeddedInputs(root);
+  assert.deepEqual(embeds.inputs.map(({ file, path, macos }) => [file, path, macos]), [
+    ["crates/a/build.rs", "crates/a/src/services/any", false],
+    ["crates/a/build.rs", "crates/a/src/either/any", false],
+    ["crates/a/build.rs", "crates/a/src/elsewise/any", false],
+    ["crates/a/build.rs", "crates/a/src/feature/any", true],
+    ["crates/a/build.rs", "crates/a/src/after/any", false],
+    ["crates/a/build.rs", "crates/a/src/native/inner/any", true],
+    ["crates/a/src/lib.rs", "crates/a/src/bridge.mm", true],
+    ["crates/a/src/lib.rs", "crates/a/src/not.mm", false],
+    ["crates/a/src/lib.rs", "crates/a/fixtures/Old.swift", false],
+    ["crates/a/src/lib.rs", "crates/a/src/spaced.mm", false],
+    ["crates/a/src/lib.rs", "crates/a/src/featured.mm", true],
+    ["crates/a/src/lib.rs", "crates/a/src/array.mm", true],
+    ["crates/a/src/native/view.rs", "crates/a/src/native/inner/view.mm", true],
+    ["crates/a/src/twice.rs", "crates/a/src/twice.mm", false],
+    ["crates/b/build.rs", "crates/b/swift/kit/any", true],
+    ["third_party/gpui/gpui_macos/src/lib.rs", "third_party/gpui/gpui_macos/src/window.mm", false],
+  ]);
+  const skipped = (from, read) => `${from} reads ${read} on Linux and Windows, but gpui-plan.py skips the Linux and Windows tests when only it changes`;
+  assert.deepEqual(unwatchedEmbeds(embeds, { gpui: ["crates/**", "third_party/**"], linux: [], windows: [] }), [
+    skipped("crates/a/build.rs", "crates/a/src/after/after.mm"),
+    skipped("crates/a/build.rs", "crates/a/src/either/either.mm"),
+    skipped("crates/a/build.rs", "crates/a/src/elsewise/elsewise.mm"),
+    skipped("crates/a/build.rs", "crates/a/src/services/probe.mm"),
+    skipped("crates/a/src/lib.rs", "crates/a/fixtures/Old.swift"),
+    skipped("crates/a/src/lib.rs", "crates/a/src/not.mm"),
+    skipped("crates/a/src/lib.rs", "crates/a/src/spaced.mm"),
+    skipped("crates/a/src/twice.rs", "crates/a/src/twice.mm"),
+  ]);
+  const unstarted = (from, read) => `${from} reads ${read} on Linux and Windows, but a change to it doesn't start linux.yml`;
+  assert.deepEqual(embeds.inputs.find((input) => input.path === "crates/a/src/services/any").reads, ["crates/a/src/services/probe.cc", "crates/a/src/services/probe.mm"], "a directory the build script filters by extension is read only for those extensions");
+  assert.deepEqual(unwatchedEmbeds(embeds, { gpui: ["crates/**", "third_party/**"], linux: ["crates/**", "!**/*.mm"], windows: [] }).filter((miss) => miss.includes("linux.yml")), [
+    unstarted("crates/a/build.rs", "crates/a/src/after/after.mm"),
+    unstarted("crates/a/build.rs", "crates/a/src/either/either.mm"),
+    unstarted("crates/a/build.rs", "crates/a/src/elsewise/elsewise.mm"),
+    unstarted("crates/a/build.rs", "crates/a/src/services/probe.mm"),
+    unstarted("crates/a/src/lib.rs", "crates/a/src/not.mm"),
+    unstarted("crates/a/src/lib.rs", "crates/a/src/spaced.mm"),
+    unstarted("crates/a/src/twice.rs", "crates/a/src/twice.mm"),
+  ], "a release build skips only the reads behind a macOS gate");
+  assert.deepEqual(unwatchedEmbeds(embeds, { gpui: ["crates/**", "third_party/**"], linux: ["crates/a/build.rs", "crates/a/src/services/*.cc", "crates/a/src/either/**", "crates/a/src/elsewise/**", "crates/a/src/after/**"], windows: [] }).filter((miss) => miss.includes(" reads ") && miss.includes("linux.yml")), [
+    unstarted("crates/a/build.rs", "crates/a/src/services/probe.mm"),
+  ], "a positive rule narrowed below a directory the build script reads is caught without any negative rule");
 });
 
 test("Checks and its repository job start on every manifest, lockfile and Rust source the embed check reads", () => {

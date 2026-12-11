@@ -1011,10 +1011,13 @@ impl AppCoordinator {
     }
 
     pub fn revive_content_blocker(&self) {
+        if self.blocker_extension().is_none() {
+            return;
+        }
         let now = self.clock_now();
         {
-            let bridge = self.bridge.lock();
-            let blocker = &bridge.blocker;
+            let mut bridge = self.bridge.lock();
+            let blocker = &mut bridge.blocker;
             let stuck = blocker
                 .view
                 .as_ref()
@@ -1025,12 +1028,10 @@ impl AppCoordinator {
             if !stuck || blocker.launch_reading || blocker.reviving || recent {
                 return;
             }
+            blocker.reviving = true;
+            blocker.revived_at = Some(now);
         }
-        if self.blocker_extension().is_none() {
-            return;
-        }
-        let reading = Reading::start(self, |blocker| &mut blocker.reviving);
-        self.bridge.lock().blocker.revived_at = Some(now);
+        let reading = Reading(self.weak(), |blocker| &mut blocker.reviving);
         let Some(read) = self.read_content_blocker() else {
             return;
         };

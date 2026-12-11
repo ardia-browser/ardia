@@ -223,7 +223,7 @@ BOOL IsChromeFloatingWindow(NSWindow *window);
 BOOL IsChromeVideoPictureInPicture(NSWindow *window);
 BOOL IsChromeDocumentPictureInPicture(NSWindow *window);
 BOOL IsPictureInPictureWindow(NSWindow *window);
-BOOL InteractingWithPictureInPicture();
+BOOL SightWaitsForFocus();
 BOOL JoinsFullScreenSpaces(NSWindow *window);
 void JoinFullScreenSpaces(NSWindow *window);
 void FloatOverActiveSpace(NSWindow *window);

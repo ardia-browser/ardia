@@ -12,6 +12,8 @@ static __weak NSWindow *gMeetWindow;
 static BOOL gMeetWindowUncovered;
 static __weak NSWindow *gChromeWindow;
 static NSHashTable<NSWindow *> *gShownWindows;
+static __weak NSWindow *gPressedWindow;
+static const NSInteger kPressedWindowNumber = 4242;
 
 void ACPiPEmit(NSDictionary *event) { [gEmitted addObject:event]; }
 
@@ -64,6 +66,15 @@ static void FakeAppKitState() {
     if (window == gMeetWindow) return gMeetWindowUncovered ? NSWindowOcclusionStateVisible : 0;
     return [gShownWindows containsObject:window] ? NSWindowOcclusionStateVisible : 0;
   });
+  Swap(object_getClass(NSEvent.class), @selector(pressedMouseButtons), ^NSUInteger(id) {
+    return gPressedWindow ? 1 : 0;
+  });
+  Swap(object_getClass(NSWindow.class), @selector(windowNumberAtPoint:belowWindowWithWindowNumber:), ^NSInteger(id, NSPoint, NSInteger) {
+    return gPressedWindow ? kPressedWindowNumber : 0;
+  });
+  Swap(NSApplication.class, @selector(windowWithWindowNumber:), ^NSWindow *(NSApplication *, NSInteger number) {
+    return number == kPressedWindowNumber ? gPressedWindow : nil;
+  });
 }
 
 static BOOL ChromeFramelessWindow(id, SEL, NSWindow *window) { return window && window == gChromeWindow; }
@@ -104,6 +115,12 @@ static void UserIn(BOOL active, NSWindow *key, BOOL meetUncovered) {
   gMeetWindowUncovered = meetUncovered;
   Reconsider(active ? NSApplicationDidBecomeActiveNotification : NSApplicationDidResignActiveNotification);
   if (key) [NSNotificationCenter.defaultCenter postNotificationName:NSWindowDidBecomeKeyNotification object:key];
+}
+
+static void Focus(BOOL active, NSWindow *key, NSNotificationName name, NSWindow *object) {
+  gAppActive = active;
+  gKeyWindow = key;
+  [NSNotificationCenter.defaultCenter postNotificationName:name object:object ?: NSApp];
 }
 
 static NSArray<NSString *> *TakeCalls() {
@@ -219,6 +236,54 @@ static void PressingTheDocumentPipNeverClosesIt() {
   TakeCalls();
 }
 
+static void FocusPassingThroughNoKeyWindowNeverClosesThePip() {
+  NSWindow *meet = Window(NSWindow.class, NSMakeRect(0, 0, 800, 600));
+  gMeetWindow = meet;
+  ArdiaCoreTab *tab = MeetTabIn(meet);
+  NSWindow *pip = DocumentWindow();
+
+  UserIn(YES, meet, YES);
+  ardia_pip::NoteHostShown(tab, YES);
+  UserIn(NO, nil, NO);
+  ardia_pip::TabChangedPictureInPicture(tab, @{@"active" : @YES, @"kind" : @"document"});
+  TakeCalls();
+
+  gPressedWindow = pip;
+  gMeetWindowUncovered = YES;
+  Focus(YES, nil, NSApplicationDidBecomeActiveNotification, nil);
+  Expect(TakeCalls().count == 0, "a click into the PiP from another app: Ardia active with no key window yet tells Chrome nothing");
+  Focus(YES, meet, NSWindowDidBecomeKeyNotification, meet);
+  Expect(TakeCalls().count == 0, "AppKit giving the last browser window the key while the press is down tells Chrome nothing");
+  Focus(YES, nil, NSWindowDidResignKeyNotification, meet);
+  Expect(TakeCalls().count == 0, "that window resigning the key, with no key window, tells Chrome nothing");
+  Focus(YES, pip, NSWindowDidBecomeKeyNotification, pip);
+  gPressedWindow = nil;
+  Expect(TakeCalls().count == 0, "the PiP taking the key and the click landing never closes it");
+  UserIn(NO, nil, NO);
+  Expect(TakeCalls().count == 0, "going back to the other app afterwards tells Chrome nothing new");
+
+  Focus(YES, nil, NSApplicationDidBecomeActiveNotification, nil);
+  Focus(YES, nil, NSWindowDidResignKeyNotification, meet);
+  Focus(YES, pip, NSWindowDidBecomeKeyNotification, pip);
+  Expect(TakeCalls().count == 0, "the page's own focus request activating Ardia through no key window never closes the PiP");
+  UserIn(NO, nil, NO);
+  TakeCalls();
+
+  gPressedWindow = pip;
+  gMeetWindowUncovered = YES;
+  Focus(YES, nil, NSApplicationDidBecomeActiveNotification, nil);
+  ardia_pip::TabChangedPictureInPicture(tab, @{@"active" : @NO, @"kind" : @"document", @"closedBy" : @"chrome", @"auto" : @YES});
+  gPressedWindow = nil;
+  Expect(TakeCalls().count == 0 && [ACPiPSource existingForTab:tab].heldUntilBack,
+         "its close button pressed from another app, mid-activation, still holds the tab");
+
+  UserIn(YES, meet, YES);
+  ardia_pip::NoteHostShown(tab, NO);
+  [gShownWindows removeObject:meet];
+  [gShownWindows removeObject:pip];
+  TakeCalls();
+}
+
 int main() {
   @autoreleasepool {
     gEmitted = [NSMutableArray array];
@@ -231,6 +296,7 @@ int main() {
     ClosedWhileAwayStaysClosedUntilBack(@"document");
     ClosedWhileAwayStaysClosedUntilBack(@"video");
     PressingTheDocumentPipNeverClosesIt();
+    FocusPassingThroughNoKeyWindowNeverClosesThePip();
 
     printf("%d failed\n", gFailures);
     return gFailures ? 1 : 0;

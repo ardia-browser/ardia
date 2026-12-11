@@ -195,7 +195,7 @@ extern "C" void ardia_bridge_set_consent_epoch(const char *epoch) {
 }
 
 - (BOOL)backOnTab {
-  return self.seenNow && !ardia_pip_user_in_another_app() && KeyWindowIsOrBelongsTo(self.tab.view.window);
+  return self.seenNow && !ardia_pip_user_in_another_app() && !ardia_pip::SightWaitsForFocus() && KeyWindowIsOrBelongsTo(self.tab.view.window);
 }
 
 - (BOOL)heldUntilBack {
@@ -203,7 +203,7 @@ extern "C" void ardia_bridge_set_consent_epoch(const char *epoch) {
 }
 
 - (void)holdAutoPictureInPictureAfterEnd:(BOOL)appAsked {
-  if (!_hold.ended(appAsked, self.seenNow)) return;
+  if (!_hold.ended(appAsked, _seenByUser)) return;
   ardia_pip::NoteGesture(@"pip held until back: closed while the user was away");
   [self emit:@"autoPictureInPictureKept" payload:[ACPiPStamp.begin onto:@{@"reason" : @"closedWhileAway"}]];
 }
@@ -236,7 +236,7 @@ extern "C" void ardia_bridge_set_consent_epoch(const char *epoch) {
   if (!tab) return;
   if (!_hostShown || tab.view.window) _mountWaitOver = NO;
   if (_hostShown && !tab.view.window && !_mountWaitOver) return [self awaitMount:kMountChecks];
-  if (!hostChanged && ardia_pip::InteractingWithPictureInPicture()) return;
+  if (!hostChanged && ardia_pip::SightWaitsForFocus()) return;
   const BOOL seen = self.seenNow;
   const bool wasHeld = _hold.held;
   if (!_hold.tellsChrome(self.backOnTab)) {

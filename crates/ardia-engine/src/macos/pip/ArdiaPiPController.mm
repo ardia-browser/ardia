@@ -78,7 +78,17 @@ BOOL IsPictureInPictureWindow(NSWindow *window) {
   return IsChromeDocumentPictureInPicture(window) && IsChromeFloatingWindow(window);
 }
 
-BOOL InteractingWithPictureInPicture() { return NSApp.isActive && IsPictureInPictureWindow(NSApp.keyWindow); }
+BOOL PressHeldOverPictureInPicture() {
+  if (!(NSEvent.pressedMouseButtons & 1)) return NO;
+  const NSInteger number = [NSWindow windowNumberAtPoint:NSEvent.mouseLocation belowWindowWithWindowNumber:0];
+  return IsPictureInPictureWindow([NSApp windowWithWindowNumber:number]);
+}
+
+BOOL SightWaitsForFocus() {
+  if (!NSApp.isActive) return NO;
+  NSWindow *key = NSApp.keyWindow;
+  return !key || IsPictureInPictureWindow(key) || PressHeldOverPictureInPicture();
+}
 
 }
 

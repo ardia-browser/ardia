@@ -81,7 +81,7 @@ impl Clip {
         self.changed.notify_all();
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "macos"))]
     fn wait_for_next_frame(&self, deadline: Instant) -> bool {
         let mut reel = self.reel.lock();
         loop {

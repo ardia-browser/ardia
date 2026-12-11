@@ -6,6 +6,7 @@ pub const CONFIG_SETTING_KEYS: &[&str] = &[
     "warnBeforeQuitting",
     "warnBeforeClosingWindow",
     "restoreSession",
+    "restoreTabsUnloaded",
     "separateDownloadFolders",
     "searchEngine",
     "searchSuggestions",

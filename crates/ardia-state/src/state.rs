@@ -13,7 +13,7 @@ use crate::omnibox::typed_redirects::{TypedRedirect, TypedRedirects};
 use crate::persistence::migrations::SESSION_VERSION;
 use crate::persistence::session::SessionData;
 use crate::profiles::Profile;
-use crate::settings::{AddressBar, Appearance, Settings, SettingsMeta};
+use crate::settings::{AddressBar, Appearance, OnLaunch, Settings, SettingsMeta};
 use crate::shortcuts::{Platform, ShortcutMap, default_sources};
 use crate::splits::{MAX_SPLIT_PANES, SplitView};
 use crate::tabs::Tab;
@@ -450,10 +450,9 @@ impl BrowserState {
             ..BrowserState::default()
         };
         let state = state.placed_at_load(now);
-        let state = if state.settings.restore_session {
-            state
-        } else {
-            state.closed_for_launch(now)
+        let state = match state.settings.on_launch() {
+            OnLaunch::KeepWindowsAndTabs | OnLaunch::KeepTabsUnloaded => state,
+            OnLaunch::StartFresh => state.closed_for_launch(now),
         };
         (state.settled_at_load(now), discarded)
     }

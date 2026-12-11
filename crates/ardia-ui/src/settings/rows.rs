@@ -1,7 +1,7 @@
 use crate::host::ProfileFlagKind as Flag;
 use crate::host::UtilityWindowKind;
 use crate::primitives::icons::Icon;
-use ardia_state::settings::Settings;
+use ardia_state::settings::{OnLaunch, Settings};
 #[cfg(test)]
 use std::collections::HashSet;
 
@@ -503,8 +503,27 @@ pub const ASK_BEFORE: Options = &[
         "Moving tabs to another profile",
     ),
 ];
-pub const WINDOWS_AND_TABS: Options =
-    &[("keep", "Keep windows and tabs"), ("close", "Start fresh")];
+pub const WINDOWS_AND_TABS: Options = &[
+    ("keep", "Keep windows and tabs"),
+    ("unloaded", "Keep tabs unloaded"),
+    ("close", "Start fresh"),
+];
+
+pub const fn on_launch_value(launch: OnLaunch) -> &'static str {
+    match launch {
+        OnLaunch::KeepWindowsAndTabs => "keep",
+        OnLaunch::KeepTabsUnloaded => "unloaded",
+        OnLaunch::StartFresh => "close",
+    }
+}
+
+pub fn on_launch_from(value: &str) -> OnLaunch {
+    match value {
+        "unloaded" => OnLaunch::KeepTabsUnloaded,
+        "close" => OnLaunch::StartFresh,
+        _ => OnLaunch::KeepWindowsAndTabs,
+    }
+}
 pub const SIDEBAR_SIDES: Options = &[("left", "Left"), ("right", "Right")];
 pub const SLEEPING_LOOKS: Options = &[
     ("normal", "Look normal"),
@@ -719,8 +738,8 @@ pub const ROWS: &[Row] = &[
         .keys("startup launch login items boot")
         .when(When::LoginItems, ""),
     row("general.windowsAndTabs", General, "Startup and quitting", "When Ardia quits", Control::Custom(C::RestoreSession))
-        .says("What you see the next time you open it. Closed windows stay in History › Recently Closed.")
-        .keys("restore session reopen preserve tabs start fresh windows and tabs"),
+        .says("What you see the next time you open it. Keep tabs unloaded opens a new tab and leaves the others asleep until you click them. Closed windows stay in History › Recently Closed.")
+        .keys("restore session reopen preserve tabs start fresh windows and tabs launch startup keep tabs unloaded asleep sleeping"),
     row("general.askBefore", General, "Startup and quitting", "Ask before", Checklist(ASK_BEFORE))
         .explains("Ardia asks before doing any of these.")
         .keys("quit confirm cmd q last window exit warn before quitting close window warn before closing a window with multiple tabs close tab warn before closing last tab in a profile close group folder accidentally warn before closing a tab group warn before moving tabs between profiles warn last tab move tab"),

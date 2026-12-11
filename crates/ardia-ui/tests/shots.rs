@@ -1601,6 +1601,48 @@ mod mac {
         );
     }
 
+    fn shoot_the_on_launch_choices_in_settings() {
+        for appearance in ["light", "dark"] {
+            let mut shot = Shot::settings(
+                Pane::General,
+                SettingsPatch::new()
+                    .set("appearance", appearance)
+                    .set("restoreSession", true)
+                    .set("restoreTabsUnloaded", true),
+                |_| {},
+            );
+            let (top, height) = reveal(&mut shot, "popup:general.windowsAndTabs");
+            shot.save(&format!("on-launch-row-{appearance}"), top, height);
+            let at = bounds_of(&mut shot, "popup:general.windowsAndTabs").center();
+            click(&mut shot, at, 1);
+            shot.save(&format!("on-launch-menu-{appearance}"), top, height + 80);
+        }
+    }
+
+    fn shoot_a_launch_with_tabs_kept_unloaded() {
+        for appearance in ["light", "dark"] {
+            for (unloaded, mode) in [
+                (false, "keep-windows-and-tabs"),
+                (true, "keep-tabs-unloaded"),
+            ] {
+                let shot = Shot::open(|host, window| {
+                    let tabs = tabs_awake_in_chromium(host, window, appearance, TabLayout::Sidebar);
+                    host.dispatch(Action::ActivateTab {
+                        tab: tabs[2].clone(),
+                    });
+                    host.dispatch(Action::UpdateSettings {
+                        patch: SettingsPatch::new()
+                            .set("restoreSession", true)
+                            .set("restoreTabsUnloaded", unloaded),
+                        from_sync: false,
+                    });
+                });
+                let mut shot = shot.relaunched();
+                shot.film_frame(&format!("launch-{mode}-{appearance}"), 0, 900, 520);
+            }
+        }
+    }
+
     fn shoot_the_auto_hide_tabs_row_in_settings() {
         for dark in [false, true] {
             let mut shot = Shot::settings(
@@ -3574,6 +3616,14 @@ mod mac {
             (
                 "import-missing-data",
                 shoot_the_import_window_for_a_browser_without_data,
+            ),
+            (
+                "on-launch-settings",
+                shoot_the_on_launch_choices_in_settings,
+            ),
+            (
+                "launch-tabs-unloaded",
+                shoot_a_launch_with_tabs_kept_unloaded,
             ),
         ];
         if let Ok(only) = std::env::var("ARDIA_SHOT_ONLY") {

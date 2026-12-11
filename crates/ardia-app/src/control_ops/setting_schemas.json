@@ -27,6 +27,15 @@
   "synced": false
  },
  {
+  "key": "restoreTabsUnloaded",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": false,
+  "writable": true,
+  "synced": false
+ },
+ {
   "key": "separateDownloadFolders",
   "schema": {
    "type": "boolean"

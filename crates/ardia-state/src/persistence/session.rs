@@ -115,6 +115,7 @@ pub struct LoadReport {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LoadOptions {
     pub restore_session: Option<bool>,
+    pub restore_tabs_unloaded: Option<bool>,
     pub retired_defaults_wait_for_sync: bool,
 }
 
@@ -558,6 +559,9 @@ pub fn load<T>(
         let (mut data, dropped) = session_from_doc(doc, options);
         if let Some(restore) = options.restore_session {
             data.settings.restore_session = restore;
+        }
+        if let Some(unloaded) = options.restore_tabs_unloaded {
+            data.settings.restore_tabs_unloaded = unloaded;
         }
         let realigned = if data.settings.restore_session {
             data.windows_against_auto_hide_tabs

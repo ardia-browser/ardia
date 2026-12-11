@@ -7,7 +7,7 @@ use crate::scale::px;
 use ardia_state::commands::{COMMANDS, Command};
 use ardia_state::ctrl_tab_keys::{SWITCHER_BACKWARD, SWITCHER_FORWARD};
 use ardia_state::model::TabLayout;
-use ardia_state::settings::{DEFAULT_PAGE_ZOOM_STOPS, Settings, SettingsPatch};
+use ardia_state::settings::{DEFAULT_PAGE_ZOOM_STOPS, OnLaunch, Settings, SettingsPatch};
 use ardia_state::shortcuts::Platform;
 use ardia_state::{Action, ProfileId};
 use ardia_theme::SidebarTextSize;
@@ -3138,22 +3138,21 @@ fn custom_control(view: &SettingsWindowView, row: &'static Row, which: Custom) -
                 Msg::Command(SharedString::from(format!("settings:openAtLogin:{on}")))
             })
         }
-        Custom::RestoreSession => {
-            let current = if settings.restore_session {
-                "keep"
-            } else {
-                "close"
-            };
-            choice_popup(
-                view,
-                id,
-                current,
-                owned(rows::WINDOWS_AND_TABS),
-                190.,
-                false,
-                |value| vec![set("restoreSession", value == "keep")],
-            )
-        }
+        Custom::RestoreSession => choice_popup(
+            view,
+            id,
+            rows::on_launch_value(settings.on_launch()),
+            owned(rows::WINDOWS_AND_TABS),
+            190.,
+            false,
+            |value| {
+                let launch = rows::on_launch_from(value);
+                vec![
+                    set("restoreSession", launch != OnLaunch::StartFresh),
+                    set("restoreTabsUnloaded", launch == OnLaunch::KeepTabsUnloaded),
+                ]
+            },
+        ),
         Custom::EngineMode => crate::settings::engines::engine_mode_control(view),
         Custom::PageEngine => crate::settings::engines::page_engine_control(view),
         Custom::WebsiteEngines => crate::settings::engines::website_engines_control(view),

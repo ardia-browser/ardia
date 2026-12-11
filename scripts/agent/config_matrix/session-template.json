@@ -19,6 +19,7 @@
   "warnBeforeQuitting": false,
   "warnBeforeClosingWindow": false,
   "restoreSession": true,
+  "restoreTabsUnloaded": false,
   "separateDownloadFolders": false,
   "searchEngine": "google",
   "customSearchUrl": "",

@@ -588,6 +588,78 @@ exec "${realGit}" "$@"
   return { result, pushes, dispatched };
 }
 
+function nestedChecksRun(args, extra) {
+  const toolchain = mkdtempSync(join(scratch, "toolchain-"));
+  const cargoLog = join(toolchain, "cargo.log");
+  writeFileSync(join(toolchain, "cargo"), `#!/bin/bash\necho "slot=\${AC_LOCKED_CARGO_SLOT:-none} here=\${GPUI_CHECKS_HERE:-} $*" >> "${cargoLog}"\n`);
+  chmodSync(join(toolchain, "cargo"), 0o755);
+  const hook = join(origin, "hooks", "pre-receive");
+  const pushLog = join(toolchain, "pushes.log");
+  writeFileSync(hook, `#!/bin/sh\ncat >> "${pushLog}"\n`);
+  chmodSync(hook, 0o755);
+  const ghBefore = logSize(ghLog);
+  const sshBefore = logSize(sshLog);
+  const pickBefore = logSize(pickLog);
+  try {
+    const base = env({ FAKE_GH_SIGNED_IN: "1", FAKE_GH_CONCLUSION: "success", AC_RUN_HOSTS: "mini9", FAKE_PICK: "mini9", ...extra });
+    const result = spawnSync(runScript, args, { cwd: repo, env: { ...base, PATH: `${toolchain}:${base.PATH}` }, encoding: "utf8", timeout: 60_000 });
+    return {
+      result,
+      cargo: existsSync(cargoLog) ? readFileSync(cargoLog, "utf8") : "",
+      pushes: existsSync(pushLog) ? readFileSync(pushLog, "utf8") : "",
+      gh: logTail(ghLog, ghBefore),
+      ssh: logTail(sshLog, sshBefore),
+      picked: logTail(pickLog, pickBefore),
+    };
+  } finally {
+    rmSync(hook, { force: true });
+  }
+}
+
+const lowDisk = { AC_RUN_MIN_FREE_GB: "1000000000" };
+const onMac = process.platform === "darwin";
+
+test("--local keeps a gpui-checks.sh run in its slot here when the disk is short, never pushing agent-check or asking CI or another Mac", { skip: (!canLock && "needs lockf or flock") || (!onMac && "gpui-checks.sh hands itself to scripts/agent/run only on a Mac") }, () => {
+  for (const extra of [lowDisk, { ...lowDisk, FAKE_POWER: "Battery Power" }]) {
+    const { result, cargo, pushes, gh, ssh, picked } = nestedChecksRun(["--check", "--local", "--", "scripts/gpui-checks.sh", "--crates", "ardia-ui", "fmt"], extra);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(cargo, /^slot=cargo-check-1 here=1 fmt --check /m, "fmt ran once, inside the check slot run --local took");
+    assert.equal(cargo.trim().split("\n").length, 1);
+    assert.doesNotMatch(result.stderr, /sending it to CI|trying mini9|GB free beside the checkout|on battery/);
+    assert.equal(pushes, "", "nothing was pushed to origin");
+    assert.doesNotMatch(gh, /dispatches/);
+    assert.equal(ssh, "");
+    assert.equal(picked, "");
+  }
+});
+
+test("--local keeps a gpui-checks.sh run here even when GPUI_CHECKS_CI asks for CI", { skip: !canLock && "needs lockf or flock" }, () => {
+  const { result, cargo, pushes, gh } = nestedChecksRun(["--check", "--local", "--", "scripts/gpui-checks.sh", "--crates", "ardia-ui", "fmt"], { ...lowDisk, GPUI_CHECKS_CI: "1" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(cargo, /^slot=cargo-check-1 here=1 fmt --check /m);
+  assert.doesNotMatch(result.stderr, /sending it to CI/);
+  assert.equal(pushes, "");
+  assert.doesNotMatch(gh, /dispatches/);
+});
+
+test("waiting here because gh isn't signed in keeps the gpui-checks.sh run here instead of handing it to scripts/agent/run again", { skip: (!canLock && "needs lockf or flock") || (!onMac && "gpui-checks.sh hands itself to scripts/agent/run only on a Mac") }, () => {
+  const { result, cargo, pushes, ssh } = nestedChecksRun(["--check", "--", "scripts/gpui-checks.sh", "--crates", "ardia-ui", "fmt"], { ...lowDisk, FAKE_GH_SIGNED_IN: "", AC_RUN_HOSTS: "" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(cargo, /^slot=cargo-check-1 here=1 fmt --check /m);
+  assert.equal(result.stderr.match(/waiting for a slot here instead/g)?.length, 1, result.stderr);
+  assert.equal(pushes, "");
+  assert.equal(ssh, "");
+});
+
+test("without --local a gpui-checks.sh run on a short disk still goes to CI", { skip: !canLock && "needs lockf or flock" }, () => {
+  const { result, cargo, pushes, gh } = nestedChecksRun(["--check", "--", "scripts/gpui-checks.sh", "--crates", "ardia-ui", "fmt"], { ...lowDisk, AC_RUN_HOSTS: "" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /GB free beside the checkout; sending it to CI/);
+  assert.match(gh, /dispatches/);
+  assert.match(pushes, /refs\/heads\/agent-check\//);
+  assert.equal(cargo, "");
+});
+
 test("agent-check push succeeds on the first try, retries once on a failure, and reports git's error after two failures", { skip: !canLock && "needs lockf or flock" }, () => {
   const firstTry = runWithPushWrapper(0, "fatal: unused");
   assert.equal(firstTry.result.status, 0, firstTry.result.stderr);

@@ -562,7 +562,7 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
     }
 
     fn shown_prompt_field(tab: &TabId) -> Option<PromptField> {
-        let field = shown_dialog_view(tab, 998)?;
+        let field = shown_dialog_view(tab, page::DIALOG_FIELD_TAG)?;
         unsafe {
             let is_text_field: bool = msg_send![&*field, isKindOfClass: class!(NSTextField)];
             if !is_text_field {
@@ -623,16 +623,16 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
                     && field.width == 340.0,
             );
         }
-        let first = shown_dialog_view(tab, 998);
-        let accepted = press_dialog_button(tab, 1000);
+        let first = shown_dialog_view(tab, page::DIALOG_FIELD_TAG);
+        let accepted = press_dialog_button(tab, page::DIALOG_FIRST_BUTTON);
         let next_shown = wait(10, || {
-            shown_dialog_view(tab, 998).is_some_and(|next| {
+            shown_dialog_view(tab, page::DIALOG_FIELD_TAG).is_some_and(|next| {
                 first
                     .as_ref()
                     .is_some_and(|first| !std::ptr::eq(&*next, &**first))
             })
         });
-        let cancelled = next_shown && press_dialog_button(tab, 1001);
+        let cancelled = next_shown && press_dialog_button(tab, page::DIALOG_FIRST_BUTTON + 1);
         run.check(
             "OK hands the page the long value unchanged and Cancel hands it null",
             field.is_some()

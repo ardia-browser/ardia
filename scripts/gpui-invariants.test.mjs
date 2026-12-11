@@ -457,10 +457,17 @@ function enclosingBlock(blank, at) {
   return [start, blank.length];
 }
 
+function dynamicTextFields(code, blank) {
+  const bound = new Set(matches(code, /\blet\s+(?:mut\s+)?(\w+)\s*(?::[^=;]+)?=\s*(?:[\w:]+::)?(?:class|get)\(\s*c"NSTextField"\s*\)/g));
+  return [...bound].flatMap((name) =>
+    [...blank.matchAll(new RegExp(`\\bmsg_send!\\[\\s*&?\\*?${name}\\s*,\\s*(new|alloc|textFieldWithString)\\b`, "g"))]);
+}
+
 function wrappingTextFields(source) {
   const code = withoutComments(source);
   const blank = blankLiterals(code);
-  return editableTextFields.flatMap((pattern) => [...blank.matchAll(pattern)].flatMap((match) => {
+  const constructions = [...editableTextFields.flatMap((pattern) => [...blank.matchAll(pattern)]), ...dynamicTextFields(code, blank)];
+  return constructions.flatMap((match) => {
     const [from, to] = enclosingBlock(blank, match.index);
     const body = blank.slice(from, to);
     if (readOnlySetting.test(body)) return [];
@@ -469,7 +476,7 @@ function wrappingTextFields(source) {
       ...(/^(?:textFieldWithString|string\s*:)/.test(match[1]) || scrollingSetting.test(body) ? [] : ["scrollable"]),
     ];
     return missing.length ? [{ line: code.slice(0, match.index).split("\n").length, missing }] : [];
-  })).sort((a, b) => a.line - b.line);
+  }).sort((a, b) => a.line - b.line);
 }
 
 test("editable AppKit text fields stay on one horizontally scrolling line", () => {
@@ -492,6 +499,9 @@ test("the text field rule rejects the wrapping prompt fields it targets", () => 
   assert.deepEqual(wrappingTextFields("fn f() { let f = NSTextField::new(mtm); f.setUsesSingleLineMode(true); f.cell().unwrap().setScrollable(true); }"), []);
   assert.deepEqual(wrappingTextFields("func make() {\n  let field = NSTextField(frame: .zero)\n}"), [{ line: 2, missing: ["usesSingleLineMode", "scrollable"] }]);
   assert.deepEqual(wrappingTextFields("func make() {\n  let field = NSTextField(string: url)\n  field.usesSingleLineMode = true\n}"), []);
+  assert.deepEqual(wrappingTextFields("fn f() -> Option<()> {\n    let fields = class(c\"NSTextField\")?;\n    let field: Retained<AnyObject> = msg_send![fields, new];\n    None\n}"), [{ line: 3, missing: ["usesSingleLineMode", "scrollable"] }]);
+  assert.deepEqual(wrappingTextFields("fn f() -> Option<()> {\n    let fields = AnyClass::get(c\"NSTextField\")?;\n    let field: Retained<AnyObject> = msg_send![fields, textFieldWithString: &*s];\n    let _: () = msg_send![&*field, setUsesSingleLineMode: true];\n    None\n}"), []);
+  assert.deepEqual(wrappingTextFields("fn label() -> Option<()> {\n    let fields = class(c\"NSTextField\")?;\n    let field: Option<Retained<AnyObject>> = msg_send![fields, labelWithString: &*s];\n    None\n}"), []);
 });
 
 test("the text field rule ignores labels, read-only fields, comments and strings", () => {

@@ -34,9 +34,9 @@ struct DialogViews {
     field: Option<Retained<AnyObject>>,
 }
 
-const DIALOG_FIRST_BUTTON: isize = 1000;
+pub const DIALOG_FIRST_BUTTON: isize = 1000;
 const DIALOG_SUPPRESSION_TAG: isize = 999;
-const DIALOG_FIELD_TAG: isize = 998;
+pub const DIALOG_FIELD_TAG: isize = 998;
 const DIALOG_CARD_MARGIN: f64 = 12.0;
 
 define_class!(

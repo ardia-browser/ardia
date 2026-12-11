@@ -1,9 +1,11 @@
 import contextlib
+from fnmatch import fnmatchcase
 import importlib.util
 import io
 import itertools
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 import tempfile
@@ -14,6 +16,84 @@ from unittest.mock import patch
 spec = importlib.util.spec_from_file_location("gpui_tests", Path(__file__).with_name("gpui-tests.py"))
 gpui = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gpui)
+
+
+MOD_DECLARATION = re.compile(r"((?:#\[[^\]]*\]\s*)*)(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;")
+INCLUDED_SOURCE = re.compile(r"\binclude!\s*\(\s*\"([^\"]+\.rs)\"\s*\)")
+MACOS_FILE = re.compile(r"^\s*#!\[cfg\(target_os\s*=\s*\"macos\"\)\]", re.MULTILINE)
+
+
+def macos_gate(attributes):
+    return any(
+        re.search(r'target_os\s*=\s*"macos"', condition) and not re.search(r"\b(?:not|any)\(", condition)
+        for condition in re.findall(r"#\[cfg\((.*?)\)\]", attributes, re.DOTALL)
+    )
+
+
+def crate_roots(crate, files):
+    manifest = (crate / "Cargo.toml").read_text()
+    named = {crate / path for path in re.findall(r'^path\s*=\s*"([^"]+\.rs)"', manifest, re.MULTILINE)}
+    defaults = {crate / "build.rs", crate / "src" / "lib.rs", crate / "src" / "main.rs"}
+    for folder in ("tests", "benches", "examples", "src/bin"):
+        defaults |= {path for path in files if path.parent == crate / folder}
+        defaults |= {path for path in files if path.name == "main.rs" and path.parent.parent == crate / folder}
+    return sorted(path for path in named | defaults if path in files)
+
+
+def rust_files_built_off_macos(planner, root):
+    listed = subprocess.run(
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=root, capture_output=True, check=True,
+    ).stdout.decode().split("\0")
+    files = {root / path for path in listed if path.endswith(".rs")}
+    crates = sorted(root / path[: -len("Cargo.toml")].rstrip("/") for path in listed if path == "Cargo.toml" or path.endswith("/Cargo.toml"))
+    names = {
+        crate: re.search(r'^name\s*=\s*"([^"]+)"', (crate / "Cargo.toml").read_text(), re.MULTILINE)
+        for crate in crates
+    }
+    packages = {
+        crate.relative_to(root).as_posix(): {"name": found.group(1), "dependencies": []}
+        for crate, found in names.items() if found and crate != root
+    }
+    full = planner.plan(packages, [], full=True)
+    built_off_macos = set(full["linux_crates_csv"].split(",")) | set(full["windows_crates_csv"].split(","))
+    macos_only = {}
+
+    def walk(path, macos, folder):
+        if path not in files or macos_only.get(path) is False or (path in macos_only and macos):
+            return
+        text = path.read_text(errors="replace")
+        macos = macos or bool(MACOS_FILE.search(text))
+        macos_only[path] = macos
+        for found in MOD_DECLARATION.finditer(text):
+            attributes, name = found.groups()
+            named = re.search(r'#\[path\s*=\s*"([^"]+)"\]', attributes)
+            candidates = [path.parent / named.group(1)] if named else [folder / f"{name}.rs", folder / name / "mod.rs"]
+            for child in candidates:
+                walk(child, macos or macos_gate(attributes), child.parent if named or child.name == "mod.rs" else child.with_suffix(""))
+        for found in INCLUDED_SOURCE.finditer(text):
+            walk(path.parent / found.group(1), macos, folder)
+
+    for crate in crates:
+        found = names.get(crate)
+        if crate == root or not found or found.group(1) not in built_off_macos:
+            continue
+        harnesses = set(gpui.MACOS_HARNESSES.get(found.group(1), ())) | {
+            harness for package, harness in gpui.MACOS_ATTACHED_HARNESSES if package == found.group(1)
+        }
+        for start in crate_roots(crate, files):
+            macos = start.parent == crate / "tests" and start.stem in harnesses
+            walk(start, macos, start.parent)
+    owned = {crate for crate in crates if crate != root and names.get(crate) and names[crate].group(1) in built_off_macos}
+    problems = []
+    for path in sorted(files):
+        relative = path.relative_to(root).as_posix()
+        if not planner.mac_only(relative) or not any(path.is_relative_to(crate) for crate in owned):
+            continue
+        if path not in macos_only:
+            problems.append(f"{relative} is reached from no crate root this check reads")
+        elif macos_only[path] is False:
+            problems.append(f"{relative} builds on Linux or Windows")
+    return problems
 
 
 class CoverageTest(unittest.TestCase):
@@ -1146,13 +1226,86 @@ class ScopeTest(unittest.TestCase):
         self.assertEqual(gpui.expected_macos_harnesses(["gpui", "gpui_platform"]), [])
 
     def test_app_only_and_macos_only(self):
-        scope = self.plan("crates/ardia-app/src/webkit/pane.rs")
+        scope = self.plan("crates/ardia-app/src/pane_macos.rs", "crates/ardia-app/swift/translate/Pane.swift")
         self.assertEqual(scope["crates"], ["ardia-app"])
         self.assertFalse(scope["full"])
         self.assertFalse(scope["desktop"])
         self.assertFalse(scope["bundle"])
         self.assertFalse(scope["macos_visual"])
         self.assertFalse(scope["macos_attached"])
+
+    def test_a_macos_source_a_portable_test_or_build_script_reads_runs_linux_and_windows(self):
+        for path in (
+            "crates/ardia-engine/src/macos/bridge.mm",
+            "crates/ardia-ui/tests/fixtures/WindowTreatmentView.swift",
+            "engine/chromium/src/chrome/browser/ardia/ac_external_apps.mm",
+            "engine/ardiacore/src/ardia/core/services/ac_probe.mm",
+            "crates/ardia-app/src/webkit/page.rs",
+        ):
+            self.assertTrue(self.plan(path)["desktop"], path)
+            self.assertTrue(self.plan(path, "crates/ardia-app/src/pane_macos.rs")["desktop"], path)
+        for path in (
+            "crates/ardia-engine/src/macos/pip/probe.mm",
+            "crates/ardia-engine/src/macos/bridge.h.mm",
+            "crates/ardia-ui/tests/fixtures/Other.swift",
+            "engine/ardiacore/src/ardia/coreprobe.mm",
+        ):
+            self.assertFalse(self.plan(path)["desktop"], path)
+
+    def test_every_read_on_every_platform_entry_names_macos_sources_that_still_exist(self):
+        tracked = subprocess.run(
+            ["git", "ls-files", "-z"], cwd=self.planner.ROOT, capture_output=True, check=True,
+        ).stdout.decode().split("\0")
+        for pattern in self.planner.READ_ON_EVERY_PLATFORM:
+            named = [path for path in tracked if fnmatchcase(path, pattern)]
+            self.assertTrue(
+                any(self.planner.matches(path, self.planner.MAC_ONLY) for path in named),
+                f"{pattern} still names a file MAC_ONLY would skip Linux and Windows for",
+            )
+
+    def test_no_rust_file_gpui_plan_calls_macos_only_builds_on_linux_or_windows(self):
+        self.assertEqual(rust_files_built_off_macos(self.planner, gpui.REPO), [])
+
+    def test_the_macos_only_check_follows_cfg_gates_paths_includes_and_platform_crates(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            files = {
+                "Cargo.toml": '[workspace]\nmembers = ["crates/a", "third_party/gpui/gpui_macos"]\n',
+                "crates/a/Cargo.toml": '[package]\nname = "a"\n',
+                "crates/a/src/lib.rs": "\n".join([
+                    "#[cfg(target_os = \"macos\")]",
+                    "mod gated_macos;",
+                    "#[cfg(all(test, target_os = \"macos\"))]",
+                    "#[path = \"probe_macos.rs\"]",
+                    "mod probe;",
+                    "#[cfg(not(target_os = \"macos\"))]",
+                    "mod leaked_macos;",
+                    "pub mod webkit;",
+                    "",
+                ]),
+                "crates/a/src/gated_macos.rs": "mod inner_macos;\n",
+                "crates/a/src/gated_macos/inner_macos.rs": "",
+                "crates/a/src/probe_macos.rs": "",
+                "crates/a/src/leaked_macos.rs": "",
+                "crates/a/src/webkit/mod.rs": "mod page;\n",
+                "crates/a/src/webkit/page.rs": "include!(\"page_macos.rs\");\n",
+                "crates/a/src/webkit/page_macos.rs": "",
+                "crates/a/tests/macos_only/main.rs": "#![cfg(target_os = \"macos\")]\nmod hidden_macos;\n",
+                "crates/a/tests/macos_only/hidden_macos.rs": "",
+                "crates/a/src/orphan_macos.rs": "",
+                "third_party/gpui/gpui_macos/Cargo.toml": '[package]\nname = "gpui_macos"\n\n[lib]\npath = "src/gpui_macos.rs"\n',
+                "third_party/gpui/gpui_macos/src/gpui_macos.rs": "mod window_macos;\n",
+                "third_party/gpui/gpui_macos/src/window_macos.rs": "",
+            }
+            for name, text in files.items():
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(text)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            self.assertEqual(rust_files_built_off_macos(self.planner, root), [
+                "crates/a/src/leaked_macos.rs builds on Linux or Windows",
+                "crates/a/src/orphan_macos.rs is reached from no crate root this check reads",
+                "crates/a/src/webkit/page_macos.rs builds on Linux or Windows",
+            ])
 
     def test_reverse_dependencies(self):
         self.assertEqual(self.plan("crates/ardia-ui/src/lib.rs")["crates"], ["ardia-app", "ardia-ui"])

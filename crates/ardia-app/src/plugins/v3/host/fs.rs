@@ -274,13 +274,22 @@ fn watch(
     live.insert(id, Arc::clone(&stop));
     drop(live);
     let started = ctx.spawn_thread("fs-watch", move |ctx| {
+        if stop.is_stopped() || !ctx.alive() {
+            return;
+        }
         let mut before = fs_ops::snapshot_handle(&handle);
         while !stop.is_stopped() && ctx.alive() {
             if stop.wait_interval(WATCH_EVERY) || !ctx.alive() {
                 break;
             }
             let after = fs_ops::snapshot_handle(&handle);
+            if stop.is_stopped() || !ctx.alive() {
+                break;
+            }
             for (changed, kind) in changes(&before, &after) {
+                if stop.is_stopped() || !ctx.alive() {
+                    return;
+                }
                 ctx.emit(
                     MODULE,
                     "changed",

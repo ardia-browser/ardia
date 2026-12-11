@@ -1113,7 +1113,7 @@ fn action_in_flight() -> &'static str {
 pub(crate) fn main_busy_ended(at_ns: u64) {
     let since = BUSY_SINCE_NS.swap(0, SeqCst);
     if since != 0 {
-        freeze::busy_ended();
+        freeze::busy_ended(at_ns);
     }
     if since == 0 || at_ns <= since {
         take_culprit();

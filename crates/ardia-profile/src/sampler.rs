@@ -305,15 +305,33 @@ mod mac {
         }
     }
 
-    fn watch(main: &mut MainThread) {
+    fn watch(main: &mut MainThread, kq: Option<std::sync::Arc<freeze::WatchKq>>) {
         while !crate::STOPPING.load(Ordering::Acquire) {
             match freeze::turn(now_ns(), main) {
                 Wait::Until(at) => {
-                    std::thread::park_timeout(Duration::from_nanos(at.saturating_sub(now_ns())));
+                    let delay = at.saturating_sub(now_ns());
+                    if delay == 0 {
+                        continue;
+                    }
+                    if let Some(kq) = kq.as_deref() {
+                        if freeze::arm_wait(delay, kq) {
+                            let _ = kq.wait();
+                            freeze::on_woken();
+                        } else if !crate::STOPPING.load(Ordering::Acquire) {
+                            std::thread::park_timeout(Duration::from_nanos(delay));
+                        }
+                    } else {
+                        std::thread::park_timeout(Duration::from_nanos(delay));
+                    }
                 }
                 Wait::Idle(done) => {
                     if !freeze::disarm(done) {
-                        std::thread::park();
+                        if let Some(kq) = kq.as_deref() {
+                            let _ = kq.wait();
+                            freeze::on_woken();
+                        } else {
+                            std::thread::park();
+                        }
                     }
                 }
             }
@@ -329,15 +347,19 @@ mod mac {
         let Some(mut main) = MainThread::current() else {
             return false;
         };
+        let kq = freeze::WatchKq::new().map(std::sync::Arc::new);
+        let thread_kq = kq.clone();
+        freeze::prepare_watching(kq);
         let spawned = std::thread::Builder::new()
             .name("ardia-freeze-watch".into())
-            .spawn(move || watch(&mut main));
+            .spawn(move || watch(&mut main, thread_kq));
         match spawned {
             Ok(handle) => {
-                freeze::begin_watching(handle.thread().clone(), freeze::FreezeTimer::new());
+                freeze::attach_watchdog(handle.thread().clone());
                 true
             }
             Err(problem) => {
+                freeze::cancel_watching();
                 log::warn!("freezes can't be sampled: {problem}");
                 false
             }

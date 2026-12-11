@@ -4682,7 +4682,7 @@ pub(crate) mod tests {
             let mut bridge = world.app.bridge.lock();
             bridge.lifecycle.system = Some(system);
             bridge.lifecycle.last_sweep_at = Some(t0);
-            bridge.lifecycle.unused_slot = Some(t0.div_euclid(UNUSED_SWEEP_MS));
+            bridge.lifecycle.unused_slot = None;
             bridge.lifecycle.busy.last_tick_at = None;
         }
         let generation = world
@@ -4718,15 +4718,17 @@ pub(crate) mod tests {
                 .settle_busy_tick(Some(hot), at, tick_gen)
                 .map(|pids| (pids, at, tick_gen));
         }
-        let busy_warning = warning.expect("sustained busy process produces warning");
-        assert_eq!(busy_warning.0, vec![5150]);
+        let (pids, at, tick_gen) = warning.expect("sustained busy process produces warning");
+        assert_eq!(pids, vec![5150]);
         assert!(world.app.bridge.lock().lifecycle.busy.ticking);
         assert!(world.app.queue_lifecycle_tick(
             &state,
             system,
-            Some(busy_warning),
+            Some((pids, at, tick_gen)),
             t0 + 13 * crate::busy_tabs::BUSY_TICK_MS,
         ));
+        world.app.drain_lifecycle_tick();
+        assert!(!world.app.bridge.lock().lifecycle.busy.ticking);
     }
 }
 

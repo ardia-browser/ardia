@@ -3,7 +3,7 @@ import { Button, Form, HStack, Image, Label, LabeledContent, Section, Spacer, To
 import { accessibilityHidden, accessibilityLabel, accessibilityValue, buttonStyle, disabled, font, foregroundStyle, monospacedDigit, navigationBarTitleDisplayMode, navigationTitle, tint } from "@expo/ui/swift-ui/modifiers";
 import { PERMISSION_NAMES, sortedPermissions, type PermissionKind } from "../../lib/sitePermissionNames";
 import { siteOrigin } from "../../lib/siteOrigin";
-import { openAllSiteSettings, resetZoom, setDesktopSite, setNightShadeOn, siteSettingsZoomContext, stepSiteZoom } from "../../state/page/actions";
+import { openAllSiteSettings, resetSiteZoom, setDesktopSite, setNightShadeOn, siteSettingsZoomContext, stepSiteZoom } from "../../state/page/actions";
 import type { MenuModel } from "../../state/page/pageMenu";
 import { usePageUi } from "../../state/page/store";
 import { usePages } from "../../state/pages/store";
@@ -40,7 +40,7 @@ function ZoomRow({ model, context }: { model: MenuModel; context: string | null 
     <HStack spacing={12}>
       <RowLabel title="Page Zoom" systemImage="textformat.size" />
       <Spacer />
-      <Button label={percent} onPress={resetZoom} modifiers={[buttonStyle("borderless"), monospacedDigit(), foregroundStyle(SECONDARY), disabled(!model.isWebPage || context === null), accessibilityLabel("Reset Zoom"), accessibilityValue(percent)]} />
+      <Button key={context} label={percent} onPress={() => resetSiteZoom(context)} modifiers={[buttonStyle("borderless"), monospacedDigit(), foregroundStyle(SECONDARY), disabled(!model.isWebPage || context === null), accessibilityLabel("Reset Zoom"), accessibilityValue(percent)]} />
       <PageZoomStepper percent={percent} context={context ?? ""} canIncrement={context !== null && model.zoomIn} canDecrement={context !== null && model.zoomOut} onStep={stepSiteZoom} />
     </HStack>
   );
@@ -61,11 +61,11 @@ function SitePermissions({ origin }: { origin: string }) {
   );
 }
 
-export function SystemSitePage() {
+export function SystemSitePage({ token }: { token: number }) {
   const site = useThisSite({ whileClosed: true });
   const isPrivate = useTab(site?.tabId ?? "")?.isPrivate ?? false;
   const siteOpening = usePageUi((ui) => ui.siteSettingsOpening);
-  const zoomContext = usePages((pages) => site ? siteSettingsZoomContext(site.tabId, siteOpening, pages.navigation[site.tabId]?.navigationGeneration) : null);
+  const zoomContext = usePages((pages) => site ? siteSettingsZoomContext(site.tabId, siteOpening, pages.navigation[site.tabId]) : null);
   const model = site?.model;
   return (
     <Form modifiers={modifierList(navigationTitle(site?.host ?? THIS_SITE_FALLBACK), navigationBarTitleDisplayMode("inline"), tint(PlatformColor("systemBlue")))}>
@@ -78,7 +78,7 @@ export function SystemSitePage() {
       ) : null}
       {site?.origin && !isPrivate ? <SitePermissions origin={site.origin} /> : null}
       <Section>
-        <Button onPress={openAllSiteSettings} modifiers={[tint("primary")]}>
+        <Button onPress={() => openAllSiteSettings(token)} modifiers={[tint("primary")]}>
           <LabeledContent label={<RowLabel title="All Site Settings" systemImage="gearshape" />}>
             <Image systemName="chevron.right" size={13} modifiers={[foregroundStyle(TERTIARY), font({ weight: "semibold" }), accessibilityHidden(true)]} />
           </LabeledContent>

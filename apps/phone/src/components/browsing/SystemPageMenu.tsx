@@ -97,7 +97,7 @@ function PageMenuSheetWords({ tabId, scroll, token, siteOpen, onContentHeight }:
             </RNHostView>
           </VStack>
           <NavigationDestination value={SITE_PAGE}>
-            <SystemSitePage />
+            <SystemSitePage token={token} />
           </NavigationDestination>
         </NavigationStack>
       </ConfirmationDialog.Trigger>

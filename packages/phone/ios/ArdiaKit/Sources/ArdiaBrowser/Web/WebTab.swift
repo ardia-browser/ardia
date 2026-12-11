@@ -78,6 +78,7 @@ public final class WebTab: DiscardablePage, Identifiable {
   public private(set) var failureReason: PageNetworkReason?
   @ObservationIgnored private var failedAddress: URL?
   @ObservationIgnored private var provisionalAddress: URL?
+  @ObservationIgnored private var provisionalNavigation: WKNavigation?
   private var refusedCertificate: CertificateRefusal?
   public private(set) var pageZoom = 1.0
   public private(set) var isFindingInPage = false
@@ -135,6 +136,7 @@ public final class WebTab: DiscardablePage, Identifiable {
   public func load(_ url: URL) {
     cancelDownloadRequest()
     failure = nil
+    provisionalNavigation = nil
     provisionalAddress = url
     processRecovery.personOpened()
     guard webView != nil else {
@@ -233,7 +235,7 @@ public final class WebTab: DiscardablePage, Identifiable {
   private func navigateHistory(by step: Int) -> Bool {
     cancelDownloadRequest()
     failure = nil
-    provisionalAddress = nil
+    clearProvisionalLoad()
     processRecovery.personReloaded()
     guard let webView = webViewForNavigation() else { return false }
     let went: Bool
@@ -260,6 +262,7 @@ public final class WebTab: DiscardablePage, Identifiable {
     cancelDownloadRequest()
     failure = nil
     navigationGeneration += 1
+    provisionalNavigation = nil
     provisionalAddress = address
     processRecovery.reloadStarted()
     webView.load(URLRequest(url: address))
@@ -278,6 +281,7 @@ public final class WebTab: DiscardablePage, Identifiable {
     }
     if let retrying {
       navigationGeneration += 1
+      provisionalNavigation = nil
       provisionalAddress = retrying
       processRecovery.reloadStarted()
       webView.load(URLRequest(url: retrying))
@@ -327,6 +331,7 @@ public final class WebTab: DiscardablePage, Identifiable {
   public func stopLoading() {
     processRecovery.loadFailed()
     endedLoads += 1
+    clearProvisionalLoad()
     webView?.stopLoading()
   }
 
@@ -511,7 +516,7 @@ public final class WebTab: DiscardablePage, Identifiable {
     webView.removeFromSuperview()
     request?.cancel()
     request = nil
-    provisionalAddress = nil
+    clearProvisionalLoad()
     coordinator = nil
     self.webView = nil
     isLoading = false
@@ -642,8 +647,10 @@ public final class WebTab: DiscardablePage, Identifiable {
     if action.shouldPerformDownload { return .cancel }
     switch ExternalLinks.route(target, isMainFrame: isMainFrame) {
     case .blocked:
+      if isMainFrame { clearUnstartedLoad(to: target) }
       return .cancel
     case .external(let app):
+      if isMainFrame { clearUnstartedLoad(to: target) }
       if action.navigationType == .other && !isMainFrame { return .cancel }
       askToOpenExternal(target, app: app)
       return .cancel
@@ -679,7 +686,10 @@ public final class WebTab: DiscardablePage, Identifiable {
     let source = BrowserURL.host(of: response.response.url?.absoluteString ?? "") ?? host ?? ""
     let generation = navigationGeneration
     let answer = await askToDownload(name, canView: canView, from: source)
-    switch ResponseDownload.responseDecision(answer: answer, canView: canView, superseded: navigationGeneration != generation) {
+    let current = navigationGeneration == generation
+    let decision = ResponseDownload.responseDecision(answer: answer, canView: canView, superseded: !current)
+    if response.isForMainFrame, current, decision != .view { clearProvisionalLoad() }
+    switch decision {
     case .download: return .download
     case .view: return .allow
     case .cancel: return .cancel
@@ -698,8 +708,9 @@ public final class WebTab: DiscardablePage, Identifiable {
     request = nil
   }
 
-  fileprivate func didStartNavigation() {
+  fileprivate func didStartNavigation(_ navigation: WKNavigation?) {
     cancelDownloadRequest()
+    provisionalNavigation = navigation
     passwordDocumentFailed = false
     navigationGeneration += 1
     startedNavigations += 1
@@ -734,7 +745,7 @@ public final class WebTab: DiscardablePage, Identifiable {
       syntheticHistory.removeAll { saved in !items.contains { $0 === saved } }
     }
     syntheticNavigation = nil
-    provisionalAddress = nil
+    clearProvisionalLoad()
     if let webView { securityChanged(webView) }
     processRecovery.pageCommitted(host: PageHost.key(webView?.url))
     hasCommittedLoad = true
@@ -787,17 +798,30 @@ public final class WebTab: DiscardablePage, Identifiable {
     scheduleSnapshot()
   }
 
-  fileprivate func didFail(_ error: Error, provisional: Bool) {
+  fileprivate func clearUnstartedLoad(to address: URL) {
+    if provisionalNavigation == nil, provisionalAddress == address { clearProvisionalLoad() }
+  }
+
+  private func clearProvisionalLoad() {
+    provisionalAddress = nil
+    provisionalNavigation = nil
+  }
+
+  fileprivate func didFail(_ error: Error, navigation: WKNavigation?, provisional: Bool) {
     endedLoads += 1
     let error = error as NSError
+    let errorURL = FailedLoad.errorAddress(of: error)
+    let pendingAddress = provisionalAddress
+    if provisional, navigation === provisionalNavigation || (provisionalNavigation == nil && errorURL == pendingAddress) {
+      clearProvisionalLoad()
+    }
     if error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled { return }
     if error.domain == WKError.errorDomain && error.code == 102 { return }
     if error.domain == "WebKitErrorDomain" && (error.code == 102 || error.code == 204) { return }
     passwordDocumentFailed = true
     processRecovery.loadFailed()
     let reason = PageNetworkReason(error)
-    let errorURL = FailedLoad.errorAddress(of: error)
-    failedAddress = FailedLoad.address(of: error, provisional: provisional, committed: webView?.url, pending: provisional ? provisionalAddress : url)
+    failedAddress = FailedLoad.address(of: error, provisional: provisional, committed: webView?.url, pending: provisional ? pendingAddress : url)
     refusedCertificate = reason == .notPrivate && provisional
       ? CertificateRefusal(url: errorURL, certificate: UntrustedSite.leafCertificate(of: error.userInfo[NSURLErrorFailingURLPeerTrustErrorKey]), navigationGeneration: navigationGeneration)
       : nil
@@ -807,6 +831,7 @@ public final class WebTab: DiscardablePage, Identifiable {
   }
 
   fileprivate func processTerminated() {
+    clearProvisionalLoad()
     passwordDocumentFailed = true
     engine?.onPageProcess?(id, .gone, isPrivate)
     request?.cancel()
@@ -822,7 +847,6 @@ public final class WebTab: DiscardablePage, Identifiable {
       if let webView { restartAfterProcessEnded(in: webView) }
     case .showFailure:
       failedAddress = nil
-      provisionalAddress = nil
       refusedCertificate = nil
       failure = .crashed
       engine?.onPageProcess?(id, .failed, isPrivate)
@@ -953,7 +977,9 @@ final class WebTabCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, UIS
     }
     guard current(webView) === tab else { return (.cancel, preferences) }
     if navigationAction.shouldPerformDownload {
-      guard let target = navigationAction.request.url, ResponseDownload.allowsScheme(target) else { return (.cancel, preferences) }
+      guard let target = navigationAction.request.url else { return (.cancel, preferences) }
+      if navigationAction.targetFrame?.isMainFrame ?? true { tab.clearUnstartedLoad(to: target) }
+      guard ResponseDownload.allowsScheme(target) else { return (.cancel, preferences) }
       let generation = tab.navigationGeneration
       let name = ResponseDownload.shownName(suggested: nil, url: target)
       let answer = await tab.askToDownload(name, canView: false, from: BrowserURL.host(of: target.absoluteString) ?? tab.host ?? "")
@@ -972,7 +998,7 @@ final class WebTabCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, UIS
   }
 
   func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-    current(webView)?.didStartNavigation()
+    current(webView)?.didStartNavigation(navigation)
   }
 
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
@@ -984,11 +1010,11 @@ final class WebTabCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, UIS
   }
 
   func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
-    current(webView)?.didFail(error, provisional: true)
+    current(webView)?.didFail(error, navigation: navigation, provisional: true)
   }
 
   func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
-    current(webView)?.didFail(error, provisional: false)
+    current(webView)?.didFail(error, navigation: navigation, provisional: false)
   }
 
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {

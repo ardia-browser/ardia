@@ -409,7 +409,8 @@ export function closeMenuSubpageFromNative(token: number) {
 
 export const siteSettingsInMenu = (ui: { menuOpen: boolean; menuPage: string } = pageUi()) => ui.menuOpen && ui.menuPage === "siteSettings";
 
-export function openAllSiteSettings() {
+export function openAllSiteSettings(token: number) {
+  if (opening?.id !== token || !siteSettingsInMenu()) return;
   afterPageMenu(() => openSettingsPage({ page: "siteSettings" }), { sameDocument: false, waitForDismissal: true });
 }
 
@@ -679,21 +680,26 @@ function zoomed(levelFor: (zoom: number) => number | undefined) {
   });
 }
 
-export function siteSettingsZoomContext(tabId: string, siteOpening: number, generation: number | undefined): string | null {
-  return generation === undefined ? null : `${tabId}:${siteOpening}:${generation}`;
+export function siteSettingsZoomContext(tabId: string, siteOpening: number, navigation: { url: string | null; navigationGeneration?: number } | undefined): string | null {
+  return navigation?.url && navigation.navigationGeneration !== undefined ? `${tabId}:${siteOpening}:${navigation.navigationGeneration}:${navigation.url}` : null;
 }
 
-export function stepSiteZoom(direction: -1 | 1, context: string) {
+function zoomSiteSettings(context: string | null, levelFor: (zoom: number) => number | undefined) {
   const id = selectedId();
   const ui = pageUi();
   if (!id || opening?.tabId !== id || !siteSettingsInMenu(ui) || !context) return;
-  if (context !== siteSettingsZoomContext(id, ui.siteSettingsOpening, usePages.getState().navigation[id]?.navigationGeneration)) return;
-  zoomed((zoom) => nextZoomLevel(zoom, ui.zoomLevels, direction));
+  if (context !== siteSettingsZoomContext(id, ui.siteSettingsOpening, usePages.getState().navigation[id])) return;
+  zoomed(levelFor);
 }
 
+export function stepSiteZoom(direction: -1 | 1, context: string) {
+  const levels = pageUi().zoomLevels;
+  zoomSiteSettings(context, (zoom) => nextZoomLevel(zoom, levels, direction));
+}
+
+export const resetSiteZoom = (context: string | null) => zoomSiteSettings(context, () => 1);
 export const zoomOut = () => zoomed((zoom) => nextZoomLevel(zoom, pageUi().zoomLevels, -1));
 export const zoomIn = () => zoomed((zoom) => nextZoomLevel(zoom, pageUi().zoomLevels, 1));
-export const resetZoom = () => zoomed(() => 1);
 
 export function setDesktopSite(on: boolean) {
   const counted = siteChangeCounter("site_settings_desktop_site_changed");

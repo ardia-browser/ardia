@@ -318,7 +318,31 @@ internal class WebViewPage(
     override fun stop() {
         coverNavigation.stopped()
         webView?.stopLoading()
-        update { it.copy(isLoading = false, progress = 0f) }
+        finishStoppedNavigation()
+    }
+
+    internal fun navigationAborted(web: WebView, url: String) {
+        val current = mutableState.value
+        if (web === webView && current.isLoading && current.url == url && filterPageUrl == url && url != lastCommittedUrl) {
+            finishStoppedNavigation()
+        }
+    }
+
+    private fun finishStoppedNavigation() {
+        val committedUrl = lastCommittedUrl
+        if (committedUrl != null && committedUrl != mutableState.value.url) {
+            filterPageUrl = committedUrl
+            val zoom = engine.sitePreferences.pageZoom(BrowserUrl.host(committedUrl), isPrivate) ?: 1.0
+            webView?.settings?.textZoom = (zoom * 100).roundToInt()
+            update {
+                it.copy(
+                    url = committedUrl, isLoading = false, progress = 0f, pageZoom = zoom,
+                    security = PageSecurity.of(committedUrl, sawInsecureContent),
+                )
+            }
+        } else {
+            update { it.copy(isLoading = false, progress = 0f) }
+        }
     }
 
     override fun goBack(): Boolean = goBy(-1)

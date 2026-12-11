@@ -204,7 +204,8 @@ function loadActions({ os, sharesWithPrint, holdZoom }: { os: "ios" | "android";
       openSiteSettings: () => void;
       closeMenuSubpageFromNative: (token: number) => void;
       closePageMenu: () => void;
-      openAllSiteSettings: () => void;
+      openAllSiteSettings: typeof import("./actions.ts").openAllSiteSettings;
+      resetSiteZoom: typeof import("./actions.ts").resetSiteZoom;
       stepSiteZoom: typeof import("./actions.ts").stepSiteZoom;
       zoomIn: () => void;
       zoomOut: () => void;
@@ -223,10 +224,11 @@ function loadActions({ os, sharesWithPrint, holdZoom }: { os: "ios" | "android";
       pagesStore.setState({ navigation: { [tab.id]: { url, isLoading, pageZoom: zoomByUrl.get(url) ?? 1, navigationGeneration: nativeGeneration } } });
     },
     startUnreportedReload: () => { nativeGeneration++; },
+    switchTab: () => tabsStore.setState({ selectedId: "tab-2" }),
     currentZoomContext: () => {
       const actions = moduleObj.exports as typeof import("./actions.ts");
-      const generation = pagesStore.getState().navigation[tab.id]?.navigationGeneration;
-      const context = actions.siteSettingsZoomContext(tab.id, pageUiStore.getState().siteSettingsOpening, generation);
+      const navigation = pagesStore.getState().navigation[tab.id];
+      const context = actions.siteSettingsZoomContext(tab.id, pageUiStore.getState().siteSettingsOpening, navigation);
       assert.ok(context);
       return context;
     },
@@ -360,6 +362,23 @@ test("a delayed native zoom tap cannot target the next site even if Site Setting
   assert.equal(zoomByUrl.get(siteB), 1);
 });
 
+test("a delayed Reset Zoom tap leaves the next site's saved zoom intact", async () => {
+  const { actions, currentZoomContext, navigate, pageUiStore, zoomCalls, zoomByUrl } = loadActions({ os: "ios", sharesWithPrint: true });
+  const siteB = "https://other.example/";
+  await actions.openPageMenu();
+  actions.openSiteSettings();
+  const siteAContext = currentZoomContext();
+
+  zoomByUrl.set(siteB, 1.5);
+  navigate(siteB);
+  assert.equal(pageUiStore.getState().menuPage, "main");
+  actions.resetSiteZoom(siteAContext);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+
+  assert.deepEqual(zoomCalls, []);
+  assert.equal(zoomByUrl.get(siteB), 1.5);
+});
+
 test("native zoom receives the generation before an unreported same-URL reload", async () => {
   const hold = holdZoomWrites();
   const { actions, currentZoomContext, startUnreportedReload, tab, zoomCalls, zoomByUrl } = loadActions({ os: "ios", sharesWithPrint: true, holdZoom: hold.promise });
@@ -413,8 +432,10 @@ test("two All Site Settings taps open Settings once the current menu has dismiss
   actions.openSiteSettings();
   const token = pageUiStore.getState().menuOpening;
 
-  actions.openAllSiteSettings();
-  actions.openAllSiteSettings();
+  actions.openAllSiteSettings(previous);
+  assert.equal(pageUiStore.getState().menuOpen, true);
+  actions.openAllSiteSettings(token);
+  actions.openAllSiteSettings(token);
   assert.equal(pageUiStore.getState().menuOpen, false);
   actions.pageMenuPresentation({ phase: "dismiss", token: previous });
   actions.pageMenuPresentation({ phase: "disappear", token });
@@ -430,12 +451,27 @@ test("All Site Settings still opens after the same tab navigates during dismissa
   actions.openSiteSettings();
   const token = pageUiStore.getState().menuOpening;
 
-  actions.openAllSiteSettings();
+  actions.openAllSiteSettings(token);
   navigate("https://other.example/");
   actions.pageMenuPresentation({ phase: "disappear", token });
   assert.deepEqual(settingsCalls, []);
   actions.pageMenuPresentation({ phase: "dismiss", token });
   assert.deepEqual(settingsCalls, [{ page: "siteSettings" }]);
+});
+
+test("a delayed All Site Settings tap cannot reopen Settings after a tab switch cancels it", async () => {
+  const { actions, pageUiStore, settingsCalls, switchTab } = loadActions({ os: "ios", sharesWithPrint: true });
+  await actions.openPageMenu();
+  actions.openSiteSettings();
+  const token = pageUiStore.getState().menuOpening;
+
+  actions.openAllSiteSettings(token);
+  assert.equal(pageUiStore.getState().menuOpen, false);
+  switchTab();
+  actions.openAllSiteSettings(token);
+  actions.pageMenuPresentation({ phase: "dismiss", token });
+
+  assert.deepEqual(settingsCalls, []);
 });
 
 test("Content Blockers adds the count to the switch label and preserves its native value", () => {

@@ -22,15 +22,20 @@ struct SearchRowActions {
   var delete: (String) -> Void
 }
 
-struct SearchRowView: View {
+struct SearchRowView: View, Equatable {
   let row: SearchRow
-  let typed: String
+  let typedPrefix: Int?
   let incognito: Bool
   let highlighted: Bool
   let wraps: Bool
   let actions: SearchRowActions
 
   @Environment(\.colorScheme) private var scheme
+
+  nonisolated static func == (lhs: SearchRowView, rhs: SearchRowView) -> Bool {
+    lhs.row == rhs.row && lhs.typedPrefix == rhs.typedPrefix && lhs.incognito == rhs.incognito
+      && lhs.highlighted == rhs.highlighted && lhs.wraps == rhs.wraps
+  }
 
   var body: some View {
     HStack(spacing: 0) {
@@ -109,7 +114,7 @@ struct SearchRowView: View {
 
   private var titleText: Text {
     let title = row.title
-    guard let prefix = row.typedPrefixLength(for: typed) else { return Text(title) }
+    guard let prefix = typedPrefix else { return Text(title) }
     let head = String(title.prefix(prefix))
     let tail = String(title.dropFirst(prefix))
     return Text("\(Text(head).foregroundStyle(.secondary))\(Text(tail))")

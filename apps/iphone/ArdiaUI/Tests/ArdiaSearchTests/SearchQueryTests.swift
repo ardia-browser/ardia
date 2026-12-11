@@ -446,10 +446,27 @@ struct SearchGeometryTests {
     #expect(lead.minY == field.minY + 36)
   }
 
-  @Test func `an anchor sits on the field's line so the keyboard alone moves it vertically`() {
+  @Test func `the morph starts exactly on the anchor so the fold lands where the control is`() {
     let field = CGRect(x: 16, y: 500, width: 370, height: 47.5)
     let anchor = CGRect(x: 100, y: 800, width: 200, height: 48)
-    #expect(SearchGeometry.leadFrame(anchor: anchor, field: field) == CGRect(x: 100, y: field.midY - 24, width: 200, height: 48))
+    #expect(SearchGeometry.leadFrame(anchor: anchor, field: field) == anchor)
+  }
+
+  @Test func `halfway through the morph the capsule is halfway between the anchor and the field`() {
+    let lead = CGRect(x: 300, y: 520, width: 48, height: 48)
+    let field = CGRect(x: 16, y: 520, width: 370, height: 47.5)
+    let frame = SearchGeometry.morphFrame(from: lead, to: field, progress: 0.5)
+    #expect(frame.minX == 158)
+    #expect(frame.width == 209)
+    #expect(frame.midY == lead.midY + (field.midY - lead.midY) / 2)
+  }
+
+  @Test func `a spring overshoot past the field never gives the capsule a negative size`() {
+    let lead = CGRect(x: 300, y: 520, width: 48, height: 48)
+    let field = CGRect(x: 16, y: 520, width: 370, height: 47.5)
+    let frame = SearchGeometry.morphFrame(from: field, to: lead, progress: 1.2)
+    #expect(frame.width >= 0)
+    #expect(frame.height >= 0)
   }
 
   @Test func `pins fit four columns on a 402 point screen`() {

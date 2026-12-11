@@ -50,6 +50,7 @@ public struct RootView: View {
             if model.searchAnchors != anchors { model.searchAnchors = anchors }
           }
       }
+      .ignoresSafeArea()
       .allowsHitTesting(false)
       .accessibilityHidden(true)
     }

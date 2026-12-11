@@ -18,6 +18,7 @@ struct SearchPinsRow: View {
   let pins: [OmniboxPin]
   let width: CGFloat
   let showsTitles: Bool
+  let menusLive: Bool
   let open: (String) -> Void
   let copyLink: (String) -> Void
   let share: (String) -> Void
@@ -48,16 +49,22 @@ struct SearchPinsRow: View {
         }
         .accessibilityLabel(pin.title)
     case .folder(let links):
-      Menu {
-        ForEach(links, id: \.url) { link in
-          Button(link.title) { open(link.url) }
+      face(pin)
+        .overlay {
+          if menusLive {
+            Menu {
+              ForEach(links, id: \.url) { link in
+                Button(link.title) { open(link.url) }
+              }
+            } label: {
+              Color.clear.contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(pin.title)
+            .accessibilityHint("Shows the tabs in this folder.")
+          }
         }
-      } label: {
-        face(pin)
-      }
-      .buttonStyle(.plain)
-      .accessibilityLabel(pin.title)
-      .accessibilityHint("Shows the tabs in this folder.")
+        .accessibilityElement(children: .contain)
     }
   }
 

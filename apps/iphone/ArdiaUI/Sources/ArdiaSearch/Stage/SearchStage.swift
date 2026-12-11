@@ -14,30 +14,32 @@ enum MorphPhase: Equatable {
 struct SearchStage: View {
   let model: AppModel
   let session: SearchSession
+  let rider: KeyboardRider
 
   @State private var query: SearchQuery
   @State private var phase = MorphPhase.anchored
+  @State private var morph: CGFloat = 0
   @State private var contentShown = false
+  @State private var companionShown = false
   @State private var glyphShown = true
   @State private var tintShown = true
   @State private var backdropShown = false
   @State private var wantsFocus = true
   @State private var drag: CGFloat = 0
-  @State private var keyboardOverlap: CGFloat = 0
-  @State private var pinnedRaise: CGFloat?
+  @State private var pinned = false
+  @State private var fieldBacking = true
   @State private var departing = false
   @State private var selectAllToken = 0
   @State private var pendingDelete: String?
-  @Namespace private var localMorph
 
-  @Environment(\.searchMorphNamespace) private var sharedMorph
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.colorScheme) private var scheme
 
-  init(model: AppModel, session: SearchSession) {
+  init(model: AppModel, session: SearchSession, rider: KeyboardRider) {
     self.model = model
     self.session = session
+    self.rider = rider
     let page = session.anchor == .address ? model.selectedTab.flatMap { tab in
       tab.hasPage ? SearchContext.CurrentPage(url: tab.url, title: tab.title, tabID: tab.id) : nil
     } : nil
@@ -51,7 +53,6 @@ struct SearchStage: View {
   private var fontScale: CGFloat { Typography.fontScale(for: dynamicTypeSize) }
   private var fieldHeight: CGFloat { SearchGeometry.fieldHeight(fontScale: fontScale) }
   private var morphID: String { (session.anchor ?? .startPlus).rawValue }
-  private var namespace: Namespace.ID { sharedMorph ?? localMorph }
   private var incognito: Bool { query.incognito }
   private var accent: Color {
     RGBA(SpaceInk.accent(for: model.spaceLook, dark: scheme == .dark || incognito).ink).color
@@ -62,35 +63,33 @@ struct SearchStage: View {
       ZStack(alignment: .bottom) {
         backdrop
         GlassEffectContainer(spacing: GlassTokens.barMergeSpacing) {
-          ZStack(alignment: .bottom) {
-            if !reduceMotion {
-              lead(container: proxy.size, raise: raise(proxy))
-            }
-            VStack(spacing: 0) {
-              companion(width: proxy.size.width)
-                .opacity(contentShown ? companionOpacity(height: proxy.size.height) : 0)
-              fieldBar(height: proxy.size.height, raise: raise(proxy))
-                .padding(.horizontal, SearchGeometry.fieldSideInset)
-                .padding(.top, SearchGeometry.fieldKeyboardGap)
-                .padding(.bottom, SearchGeometry.fieldKeyboardGap + raise(proxy))
-            }
-            .offset(y: departing ? -SearchGeometry.departLift : SearchDismiss.offset(for: drag))
-            .opacity(departing ? 0 : 1)
+          let field = SearchGeometry.fieldFrame(container: proxy.size, height: fieldHeight, bottomInset: 0)
+          ZStack(alignment: .topLeading) {
+            SearchCompanion(
+              query: query,
+              allowsPins: phase != .anchored,
+              menusLive: phase == .open && companionShown,
+              width: proxy.size.width,
+              fontScale: fontScale,
+              rowActions: rowActions,
+              pinActions: SearchPinActions(open: openPin, copyLink: copy, share: share),
+              close: { close(fromDrag: false) }
+            )
+              .opacity(companionShown ? companionOpacity(height: proxy.size.height) : 0)
+              .padding(.top, proxy.safeAreaInsets.top)
+              .frame(width: proxy.size.width, height: max(field.minY - SearchGeometry.fieldKeyboardGap, 0))
+            fieldBar(height: proxy.size.height)
+              .modifier(MorphFrame(from: SearchGeometry.leadFrame(anchor: anchorFrame, field: field), to: field, progress: morph))
           }
+          .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+          .offset(y: departing ? -SearchGeometry.departLift : SearchDismiss.offset(for: drag))
+          .opacity(departing ? 0 : 1)
           .incognitoGlassScheme(incognito)
         }
       }
     }
+    .ignoresSafeArea(.container, edges: .top)
     .ignoresSafeArea(.keyboard)
-    .onKeyboardOverlapChange { overlap, duration in
-      if overlap > 0 { KeyboardMemory.overlap = overlap }
-      if duration > 0 { KeyboardMemory.duration = duration }
-      guard overlap != keyboardOverlap else { return }
-      withAnimation(reduceMotion ? nil : KeyboardCurve.animation(duration: duration)) {
-        keyboardOverlap = overlap
-        if overlap > 0, drag == 0 { pinnedRaise = nil }
-      }
-    }
     .accessibilityAddTraits(.isModal)
     .accessibilityAction(.escape) { close(fromDrag: false) }
     .confirmationDialog(
@@ -140,21 +139,8 @@ struct SearchStage: View {
     return max(1 - drag / (height + SearchDismiss.upwardLimit), 0)
   }
 
-  private func raise(_ proxy: GeometryProxy) -> CGFloat {
-    pinnedRaise ?? max(keyboardOverlap - proxy.safeAreaInsets.bottom, 0)
-  }
-
-  private func lead(container: CGSize, raise: CGFloat) -> some View {
-    let anchorFrame = session.anchor.flatMap { model.searchAnchors[$0]?.frame }
-    let field = SearchGeometry.fieldFrame(container: container, height: fieldHeight, bottomInset: raise)
-    let frame = SearchGeometry.leadFrame(anchor: anchorFrame, field: field)
-    return Color.clear
-      .frame(width: frame.width, height: frame.height)
-      .matchedGeometryEffect(id: SearchGeometry.leadID, in: localMorph, properties: .frame, isSource: true)
-      .position(x: frame.midX, y: frame.midY)
-      .frame(width: container.width, height: container.height)
-      .allowsHitTesting(false)
-      .accessibilityHidden(true)
+  private var anchorFrame: CGRect? {
+    session.anchor.flatMap { model.searchAnchors[$0]?.frame }
   }
 
   private var anchorTint: RGBA? {
@@ -188,30 +174,15 @@ struct SearchStage: View {
     return .center
   }
 
-  private func fieldBar(height: CGFloat, raise: CGFloat) -> some View {
-    HStack(spacing: SearchGeometry.accessorySpacing) {
-      SearchTextField(
-        text: query.text,
-        completion: query.completion,
-        wantsFocus: wantsFocus,
-        selectsAllOnFocus: query.context.currentPage != nil,
-        selectAllToken: selectAllToken,
-        fontSize: FixedFont.searchField.scaledSize(fontScale: fontScale),
-        incognito: incognito,
-        accent: accent,
-        actions: SearchFieldActions(
-          change: { text, deletion in query.update(text, isDeletion: deletion) },
-          submit: { apply(query.commitTyped()) },
-          escape: { close(fromDrag: false) },
-          arrow: { up in query.moveHighlight(up: up) },
-          accept: { query.acceptCompletion() },
-          dismissCompletion: { query.dismissCompletion() }
-        )
-      )
-      .frame(maxWidth: .infinity)
-      .accessibilitySortPriority(2)
-      accessories
-    }
+  private func fieldBar(height: CGFloat) -> some View {
+    SearchFieldContent(
+      query: query,
+      wantsFocus: wantsFocus,
+      selectAllToken: selectAllToken,
+      fontScale: fontScale,
+      accent: accent,
+      controls: fieldControls
+    )
     .padding(.leading, SearchGeometry.fieldLeading)
     .padding(.trailing, SearchGeometry.fieldTrailing)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -225,107 +196,36 @@ struct SearchStage: View {
     .clipShape(.capsule)
     .contentShape(.capsule)
     .glassEffect(fieldGlass, in: .capsule)
-    .matchedGeometryEffect(id: phase == .open ? SearchGeometry.fieldID : SearchGeometry.leadID, in: localMorph, properties: .frame, isSource: false)
-    .frame(height: fieldHeight)
-    .simultaneousGesture(dismissDrag(height: height, raise: raise))
+    .background {
+      Capsule()
+        .fill(.thickMaterial)
+        .opacity(fieldBacking && !backdropShown ? 1 : 0)
+        .animation(.easeOut(duration: BackdropTiming.duration), value: backdropShown)
+    }
+    .simultaneousGesture(dismissDrag(height: height))
   }
 
-  private var accessories: some View {
-    HStack(spacing: 0) {
-      Group {
-        if !query.text.isEmpty {
-          Button("Clear Text", systemImage: "xmark.circle.fill") {
-            query.update("", isDeletion: true)
-            wantsFocus = true
-          }
-          .font(.system(size: SearchGeometry.accessoryGlyph))
-          .foregroundStyle(.tertiary)
-        } else if showsVoice {
-          Button("Voice Search", systemImage: "mic") {
-            model.present(.voiceSearch, from: .voice)
-          }
-          .font(.system(size: SearchGeometry.accessoryGlyph))
-          .foregroundStyle(.tertiary)
-          .presentationSource(.voice)
-          .transition(.opacity.combined(with: .offset(x: -8)).animation(Motion.fade))
-        }
-      }
-      .labelStyle(.iconOnly)
-      .buttonStyle(.plain)
-      .frame(width: HitTarget.minimum, height: HitTarget.minimum)
-      IncognitoToggle(isOn: incognito, showsWord: fontScale <= LargeTextThreshold.hidesVoiceButton) {
+  private var fieldControls: SearchFieldControls {
+    SearchFieldControls(
+      field: SearchFieldActions(
+        change: { text, deletion in query.update(text, isDeletion: deletion) },
+        submit: { apply(query.commitTyped()) },
+        escape: { close(fromDrag: false) },
+        arrow: { up in query.moveHighlight(up: up) },
+        accept: { query.acceptCompletion() },
+        dismissCompletion: { query.dismissCompletion() }
+      ),
+      clear: {
+        query.update("", isDeletion: true)
+        wantsFocus = true
+      },
+      voice: { model.present(.voiceSearch, from: .voice) },
+      toggleIncognito: {
         let next = !incognito
         query.setIncognito(next)
         model.isIncognito = next
       }
-    }
-    .animation(Motion.fade, value: query.text.isEmpty)
-  }
-
-  private var showsVoice: Bool {
-    !incognito && fontScale <= LargeTextThreshold.hidesVoiceButton && VoiceAvailability.isAvailable
-  }
-
-  private func companion(width: CGFloat) -> some View {
-    ZStack(alignment: .bottom) {
-      if query.showsIncognitoCaption {
-        Text("You’re browsing Incognito")
-          .font(.system(size: 16, weight: .medium))
-          .foregroundStyle(Color(red: 235 / 255, green: 235 / 255, blue: 245 / 255).opacity(0.5))
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
-          .transition(.opacity)
-      }
-      ScrollView {
-        VStack(spacing: 0) {
-          if query.showsPins, phase == .open {
-            SearchPinsRow(
-              pins: query.idle.pins,
-              width: width,
-              showsTitles: fontScale < LargeTextThreshold.hidesPinTitles,
-              open: { url in openPin(url) },
-              copyLink: copy,
-              share: share
-            )
-            .transition(.opacity)
-          }
-          rows
-        }
-      }
-      .defaultScrollAnchor(.bottom, for: .alignment)
-      .defaultScrollAnchor(.bottom, for: .initialOffset)
-      .defaultScrollAnchor(.bottom, for: .sizeChanges)
-      .scrollBounceBehavior(.basedOnSize)
-      .scrollDismissesKeyboard(.never)
-      .scrollIndicators(.hidden)
-      .onTapGesture { close(fromDrag: false) }
-    }
-    .padding(.top, SearchGeometry.companionTop)
-    .animation(Motion.fade, value: query.showsPins)
-  }
-
-  private var rows: some View {
-    let ordered = Array(query.rows.enumerated()).reversed()
-    return VStack(spacing: 0) {
-      ForEach(Array(ordered), id: \.element.id) { index, row in
-        SearchRowView(
-          row: row,
-          typed: query.text,
-          incognito: incognito,
-          highlighted: query.highlighted == index,
-          wraps: fontScale > LargeTextThreshold.wrapsSearchRows,
-          actions: rowActions
-        )
-        .accessibilitySortPriority(1)
-        if index > 0 {
-          Rectangle()
-            .fill(Color.separator)
-            .frame(height: 1 / 3)
-            .padding(.leading, RowMetrics.separatorInset)
-            .accessibilityHidden(true)
-        }
-      }
-    }
-    .padding(.horizontal, SearchGeometry.rowsSide)
+    )
   }
 
   private var rowActions: SearchRowActions {
@@ -349,11 +249,14 @@ struct SearchStage: View {
     )
   }
 
-  private func dismissDrag(height containerHeight: CGFloat, raise: CGFloat) -> some Gesture {
+  private func dismissDrag(height containerHeight: CGFloat) -> some Gesture {
     DragGesture(minimumDistance: SearchDismiss.activation, coordinateSpace: .global)
       .onChanged { value in
         guard abs(value.translation.width) < SearchDismiss.horizontalFailure || abs(value.translation.height) > abs(value.translation.width) else { return }
-        if pinnedRaise == nil { pinnedRaise = raise }
+        if !pinned {
+          pinned = true
+          rider.pin()
+        }
         drag = value.translation.height
         if drag > SearchDismiss.keyboardRelease, wantsFocus { wantsFocus = false }
       }
@@ -363,6 +266,7 @@ struct SearchStage: View {
           close(fromDrag: true, velocity: value.velocity.height)
         } else {
           withAnimation(Motion.handoff.animation(reduceMotion: reduceMotion)) { drag = 0 }
+          unpin(animation: Motion.handoff.animation(reduceMotion: reduceMotion))
           wantsFocus = true
         }
       }
@@ -377,24 +281,23 @@ struct SearchStage: View {
     backdropShown = true
     if reduceMotion {
       phase = .open
+      morph = 1
       glyphShown = false
       tintShown = false
-      withAnimation(Motion.fade) { contentShown = true }
+      withAnimation(Motion.fade) {
+        contentShown = true
+        companionShown = true
+      }
       return
     }
-    Task { @MainActor in
-      await Task.yield()
-      guard phase == .anchored else { return }
-      withAnimation(Motion.layout.animation) {
-        phase = .open
-        tintShown = false
-      }
-      if let expected = KeyboardMemory.overlap {
-        withAnimation(KeyboardCurve.animation(duration: KeyboardMemory.duration)) { keyboardOverlap = expected }
-      }
-      withAnimation(SearchMorph.glyphOut) { glyphShown = false }
-      withAnimation(Motion.fade) { contentShown = true }
+    withAnimation(Motion.layout.animation) {
+      phase = .open
+      morph = 1
+      tintShown = false
     }
+    withAnimation(SearchMorph.glyphOut) { glyphShown = false }
+    withAnimation(Motion.fade) { contentShown = true }
+    withAnimation(Motion.fade.delay(SearchMorph.companionDelay)) { companionShown = true }
   }
 
   private func close(fromDrag: Bool, velocity: CGFloat = 0) {
@@ -402,29 +305,40 @@ struct SearchStage: View {
     query.cancel()
     wantsFocus = false
     backdropShown = false
+    fieldBacking = false
     model.isSearchClosing = true
     if fromDrag { model.haptics.play(.commit) }
     if reduceMotion {
       withAnimation(Motion.fade) {
         contentShown = false
+        companionShown = false
         drag = 0
       } completion: {
         handBack()
       }
       return
     }
-    withAnimation(SearchMorph.contentOut) { contentShown = false }
+    withAnimation(SearchMorph.contentOut) {
+      contentShown = false
+      companionShown = false
+    }
     withAnimation(SearchMorph.glyphIn) { glyphShown = true }
     let fold = fromDrag ? Motion.handoff.animation(velocity: velocity, over: max(SearchDismiss.foldDistance - drag, 1)) : Motion.layout.animation
-    withAnimation(KeyboardCurve.animation(duration: KeyboardMemory.duration)) { keyboardOverlap = 0 }
+    unpin(animation: fold)
     withAnimation(fold) {
       phase = .closing
+      morph = 0
       tintShown = true
-      pinnedRaise = nil
       drag = 0
     } completion: {
       handBack()
     }
+  }
+
+  private func unpin(animation: Animation) {
+    guard pinned else { return }
+    pinned = false
+    rider.release(animation: animation)
   }
 
   private func handBack() {

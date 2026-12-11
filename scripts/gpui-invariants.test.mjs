@@ -383,6 +383,30 @@ test("the tab prompt rule rejects a page window that drops prompts", () => {
   assert.deepEqual(missingTabPrompts("#[cfg(test)]\nmod tests {\n    fn probe() { web_slot(c); }\n}\n"), []);
 });
 
+const rawPageTintReads = (source) => {
+  const code = maskLiterals(production(source));
+  return fnBodies(code)
+    .filter(({ body }) => /\.theme_color\b/.test(body))
+    .map(({ name }) => name)
+    .filter((name, at, all) => all.indexOf(name) === at);
+};
+const hueOnlyPageTints = { [`${ui}/popovers/menu_items.rs`]: ["group_site_color"] };
+
+test("chrome tints a page's colour through Adaptive Dark Mode, never the raw theme_color", () => {
+  const offenders = rust(ui).flatMap((path) =>
+    rawPageTintReads(read(path))
+      .filter((name) => !(hueOnlyPageTints[path] ?? []).includes(name))
+      .map((name) => `${path}::${name}`));
+  assert.deepEqual(offenders, [], "read a tab's tint with ardia_state::adaptive_dark::page_tint so a darkened page never leaves a light toolbar (#8761)");
+});
+
+test("the page tint rule rejects the raw reads it targets", () => {
+  assert.deepEqual(rawPageTintReads("fn ink(tab: &Tab) -> Option<RgbaColor> {\n    tab.live.theme_color\n}"), ["ink"]);
+  assert.deepEqual(rawPageTintReads("fn backdrop(tab: &Tab) {\n    let theme = tab\n        .live\n        .theme_color\n        .filter(|_| true);\n}"), ["backdrop"]);
+  assert.deepEqual(rawPageTintReads("fn ink(c: &Chrome, tab: &Tab) {\n    ardia_state::adaptive_dark::page_tint(c.state, tab, dark);\n}"), []);
+  assert.deepEqual(rawPageTintReads("fn f() {\n    let note = \"tab.live.theme_color\";\n}\n#[cfg(test)]\nmod tests {\n    fn t() { tab.live.theme_color; }\n}"), []);
+});
+
 const rawPageTop = /\b(?:page|pane|viewport)\.y\s*\+\s*(?:(?:\w+::)*[A-Z][A-Z\d_]*\b|\d)/g;
 const rawPageTopLines = (source) => {
   const code = production(source);

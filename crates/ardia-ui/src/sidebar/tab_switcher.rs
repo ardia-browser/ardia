@@ -1160,8 +1160,9 @@ pub fn commit_message(state: &BrowserState, window: &str, index: Option<usize>) 
     commit(state, window, index).map(|tab| Msg::Store(Action::ActivateTab { tab }))
 }
 
-fn backdrop(tab: &Tab, colors: &SwitcherColors) -> (Hsla, Hsla) {
-    let theme = tab.live.theme_color.filter(|_| !tab.url.is_empty());
+fn backdrop(c: &Chrome, tab: &Tab, colors: &SwitcherColors) -> (Hsla, Hsla) {
+    let theme = ardia_state::adaptive_dark::page_tint(c.state, tab, c.look.app_dark(c.state))
+        .filter(|_| !tab.url.is_empty());
     match theme {
         Some(color) => {
             let fill = crate::primitives::theme_bridge::hsla(color).opacity(1.0);
@@ -1318,7 +1319,7 @@ fn pane_shot(
     picture: Option<std::sync::Arc<gpui::RenderImage>>,
     radius: f32,
 ) -> gpui::Div {
-    let (fill, glyph_color) = backdrop(tab, colors);
+    let (fill, glyph_color) = backdrop(c, tab, colors);
     div()
         .relative()
         .flex_1()

@@ -18,6 +18,9 @@ mismatched engine.
 
 ## Folders and import direction (`apps/browser/src`)
 
+The React Native desktop app these folder and UI rules were written for is gone; the phone app (`apps/phone/src`)
+keeps them on review, and the check no longer enforces them.
+
 ```
 App.tsx, main.tsx       entry points
 components/ui/          design system: pieces, tokens, motion, wrapped native views
@@ -402,15 +405,6 @@ strings isn't scanned: there, those strings are test fixtures.
 
 | Rule | What it counts |
 | --- | --- |
-| `layout` | an app file outside the folders above |
-| `imports` | an import against the direction table, or into a file outside the folders (a component importing `platform/` included, except `components/dev/devHarness.ts`) |
-| `native-calls` | a native package, `expo-modules-core` or `NativeModules` used outside `platform/` and `components/ui/` |
-| `tokens` | a colour literal (`"transparent"` included: use `ink.clear`), `Easing.` curve or numeric duration outside `tokens.ts`/`motion.ts` |
-| `scale` | in `components/` and `App.tsx`, outside `tokens.ts`/`motion.ts`: a `fontSize`, `letterSpacing`, radius (`radius`, `borderRadius`, `cornerRadius`, `shadowRadius`, …), `padding*`, `margin*`, `gap`/`rowGap`/`columnGap`, or spring `damping`/`stiffness`/`friction`/`tension`/`bounciness` whose value starts with a non-zero number (`9`, `-3.5`, `10 * g.s`) or has a numeric ternary branch; use the `font`, `radius`, `space` and `springs` scales (`concentric()`, `capsule()` for derived radii). Sizes, offsets, `lineHeight`, computed values and `lib/`/`state/` geometry don't count |
-| `get-state` | `getState(` in `components/` |
-| `set-state` | `.setState(` in `components/` |
-| `store-reads` | `useBrowser(` in `components/` (read through `state/<domain>/hooks.ts`) |
-| `store-shape` | a zustand store not created as `create<T>()(() => init)` (a `set`/`get` creator, or the uncurried form) |
 | `native-loops` | `Animated.loop(` around `Animated.sequence(`, `parallel(` or `stagger(`: React Native can't run those as a native loop, so JS restarts every leg and macOS starts a new display link each time. Use `nativeLoop(value, legs)` from `components/ui/motion.ts` |
 | `size` | a file over its line cap |
 | `env` | an environment read outside the launch config and the three exempt engine lines |

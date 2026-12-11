@@ -260,6 +260,11 @@ test("gpui.yml runs Windows tests by the plan's scope, every Windows-only check 
   const shards = text.match(/^  windows-shards:\n((?: {4}[^\n]*\n|\n)+)/m)?.[1];
   assert.match(shards, /if \[ "\$WINDOWS_TESTS" = none \]; then\n[^\n]*\n {12}exit 0\n/);
   assert.equal(shards.match(/^        if: needs\.plan\.outputs\.windows_tests != 'none'$/gm)?.length, 3);
+  const plan = text.match(/^  plan:\n((?: {4}[^\n]*\n|\n)+)/m)?.[1];
+  assert.ok(plan.indexOf("      - id: draft\n") < plan.indexOf("      - id: scope\n"), "the label step runs before the plan reads it");
+  assert.match(plan, /case "\$labels" in \*'"full-ci"'\*\) full_ci=true ;; esac/);
+  assert.match(plan, /^          FULL_CI: \$\{\{ steps\.draft\.outputs\.full_ci \}\}$/m);
+  assert.match(plan, /if \[ "\$FULL_CI" = true \]; then windows=\(--all-windows-tests\); fi\n {12}python3 -I scripts\/ci\/gpui-plan\.py --base HEAD\^1 "\$\{windows\[@\]\}"/, "full-ci runs every Windows test");
   for (const output of ["windows_tests", "windows_test_crates_csv", "windows_shards"]) {
     assert.match(text, new RegExp(`^      ${output}: \\$\\{\\{ steps\\.scope\\.outputs\\.${output} \\}\\}$`, "m"));
   }

@@ -119,18 +119,8 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
-      - id: scope
-        name: Select crates
-        run: |
-          scripts/ci/rustup.sh toolchain install --profile minimal
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            git rev-parse --verify HEAD^2 >/dev/null
-            python3 -I scripts/ci/gpui-plan.py --base HEAD^1
-          else
-            python3 -I scripts/ci/gpui-plan.py --full
-          fi
       - id: draft
-        name: Skip macOS on a draft
+        name: Skip macOS on a draft, run every Windows test with full-ci
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
@@ -139,6 +129,7 @@ jobs:
         run: |
           set -euo pipefail
           macos=true
+          full_ci=false
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             draft=$DRAFT
             labels=$LABELS
@@ -149,10 +140,26 @@ jobs:
             if [ "$draft" = true ]; then
               case "$labels" in *'"full-ci"'* | *'"land"'*) ;; *) macos=false ;; esac
             fi
+            case "$labels" in *'"full-ci"'*) full_ci=true ;; esac
           fi
           echo "macos=$macos" >> "$GITHUB_OUTPUT"
+          echo "full_ci=$full_ci" >> "$GITHUB_OUTPUT"
           if [ "$macos" = false ]; then
             echo "::notice::GPUI macOS and the bundle skip a draft pull request. Marking it ready for review runs them; on a draft, add full-ci and re-run."
+          fi
+      - id: scope
+        name: Select crates
+        env:
+          FULL_CI: ${{ steps.draft.outputs.full_ci }}
+        run: |
+          scripts/ci/rustup.sh toolchain install --profile minimal
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            git rev-parse --verify HEAD^2 >/dev/null
+            windows=()
+            if [ "$FULL_CI" = true ]; then windows=(--all-windows-tests); fi
+            python3 -I scripts/ci/gpui-plan.py --base HEAD^1 "${windows[@]}"
+          else
+            python3 -I scripts/ci/gpui-plan.py --full
           fi
 
   lint:
@@ -604,7 +611,7 @@ jobs:
           WINDOWS_TESTS: ${{ needs.plan.outputs.windows_tests }}
         run: |
           if [ "$WINDOWS_TESTS" = none ]; then
-            echo "::notice::This pull request changes no Windows code and no crate with Windows-only tests, so no Windows test shard ran; GPUI lint (Windows) still runs Clippy there, Linux runs the portable tests and main runs the full Windows suite"
+            echo "::notice::This pull request changes no Windows code and no crate with Windows-only tests, so no Windows test shard ran; GPUI lint (Windows) still runs Clippy there, Linux runs the portable tests, and main or the full-ci label runs the full Windows suite"
             exit 0
           fi
           [ "$WINDOWS_RESULT" = success ] || { echo "::error::GPUI Windows shards ended $WINDOWS_RESULT"; exit 1; }

@@ -149,6 +149,7 @@ def main():
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--base")
     group.add_argument("--full", action="store_true")
+    parser.add_argument("--all-windows-tests", action="store_true")
     args = parser.parse_args()
     paths = []
     windows_code = False
@@ -157,7 +158,7 @@ def main():
             ["git", "diff", "--name-only", "--no-renames", "-z", args.base, "HEAD"], cwd=ROOT,
         )
         paths = [os.fsdecode(path) for path in changed.split(b"\0") if path]
-        windows_code = changes_windows_code(args.base)
+        windows_code = args.all_windows_tests or changes_windows_code(args.base)
     data = plan(cargo_packages(), paths, args.full, windows_code)
     print(json.dumps(data, indent=2))
     if output := os.environ.get("GITHUB_OUTPUT"):

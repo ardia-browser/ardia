@@ -389,8 +389,8 @@ Linux already runs every portable test, so a pull request runs only the Windows 
 harnesses, when it touches `crates/**/*windows*`, `third_party/**/*windows*`, the workspace manifest, lockfile or
 toolchain, `gpui.yml`, the `rust-*` actions or the `scripts/ci/gpui-*` scripts that run these tests, or when its Rust or `Cargo.toml` diff has a Windows `cfg` (`cfg(windows)`, `target_os = "windows"`,
 `CARGO_CFG_TARGET_OS ... "windows"`); `platform`, one shard of `gpui_windows` tests plus `gpui_platform`'s `attached_windows`
-harness (`--harnesses platform`), when `gpui_windows` is in scope otherwise; `none`, no Windows runner and a passing `GPUI Windows shards` notice, for the rest. `main`, release tags
-and every full plan run `all`.
+harness (`--harnesses platform`), when `gpui_windows` is in scope otherwise; `none`, no Windows runner and a passing `GPUI Windows shards` notice, for the rest. `main`, release tags, every full plan
+and a pull request labelled `full-ci` (read live on a re-run) run `all`.
 `GPUI Linux (x64)` is one job on a 32-vCPU Blacksmith runner that builds the test binaries once, runs them with
 nextest across every core, the doctests, the full-run shadow knockout and the attached harnesses, and saves the cache
 (`--shard 1/1`; `gpui-tests.py` still takes `--shard k/n` with nextest's `--partition count:k/n`).

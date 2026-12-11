@@ -38,8 +38,8 @@ pub fn favicon_tone(icon: IconPixels<'_>) -> Option<FaviconTone> {
     let mut inked: Vec<(f32, RgbaColor)> = downscaled(&icon)
         .into_iter()
         .filter(|[_, _, _, a]| *a >= TONE_ALPHA)
-        .map(|[r, g, b, _]| {
-            let color = RgbaColor::new(r, g, b, 1.0);
+        .map(|[r, g, b, a]| {
+            let color = RgbaColor::new(r, g, b, a);
             (color.luminance(), color)
         })
         .collect();
@@ -67,7 +67,11 @@ pub fn shown_favicon_contrast(
             let base = chip.map_or(ground, |chip| {
                 chip.with_alpha(chip.a * opacity).over(ground)
             });
-            let shown = |ink: RgbaColor| ink.with_alpha(opacity).over(base).contrast_ratio(base);
+            let shown = |ink: RgbaColor| {
+                ink.with_alpha(ink.a * opacity)
+                    .over(base)
+                    .contrast_ratio(base)
+            };
             shown(tone.deep).max(shown(tone.bright))
         })
         .fold(f32::INFINITY, f32::min)
@@ -79,7 +83,7 @@ pub fn favicon_chroma_distance(tone: FaviconTone, surfaces: &[RgbaColor]) -> f32
         .map(|surface| {
             let ground = surface.opaque().to_oklab();
             let apart = |ink: RgbaColor| {
-                let ink = ink.opaque().to_oklab();
+                let ink = ink.over(surface.opaque()).to_oklab();
                 (ink.a - ground.a).hypot(ink.b - ground.b)
             };
             apart(tone.deep).max(apart(tone.bright))
@@ -312,6 +316,49 @@ mod tests {
         );
         let bare = tile_with_mark([0, 0, 0, 255], [255, 255, 255, 255], 0);
         assert!(favicon_lift(bare, &dark_sidebar(), SLEEPING).chip.is_some());
+    }
+
+    fn flat_icon(ink: [u8; 4]) -> FaviconTone {
+        let rgba: Vec<u8> = (0..64).flat_map(|_| ink).collect();
+        favicon_tone(IconPixels {
+            width: 8,
+            height: 8,
+            rgba: &rgba,
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn half_transparent_ink_reaches_both_targets_and_solid_ink_is_unchanged() {
+        let sidebar = dark_sidebar();
+        for ink in [[12, 12, 14, 128], [12, 12, 14, 255]] {
+            let tone = flat_icon(ink);
+            assert!((tone.deep.a - f32::from(ink[3]) / 255.0).abs() < 1e-3);
+            let lift = favicon_lift(tone, &sidebar, SLEEPING);
+            let chip = lift.chip.expect("dark ink on a dark sidebar takes a chip");
+            let loaded = shown_favicon_contrast(tone, &sidebar, Some(chip), 1.0);
+            let unloaded = shown_favicon_contrast(tone, &sidebar, Some(chip), lift.faded_opacity);
+            assert!(loaded >= CHIP_CONTRAST, "{ink:?}: {loaded:.3}:1 loaded");
+            assert!(
+                unloaded >= FADED_FAVICON_CONTRAST - 0.01,
+                "{ink:?}: {unloaded:.3}:1 unloaded"
+            );
+        }
+        let solid = flat_icon([12, 12, 14, 255]);
+        assert_eq!(solid, flat(0x0C0C0E));
+    }
+
+    #[test]
+    fn the_surface_behind_the_icon_decides_its_chip() {
+        let icon = flat(0x303030);
+        let sidebar = [RgbaColor::hex(0x606060); 2];
+        let pill = [RgbaColor::hex(0x141617); 2];
+        assert_eq!(favicon_lift(icon, &sidebar, SLEEPING).chip, None);
+        let lift = favicon_lift(icon, &pill, SLEEPING);
+        let chip = lift
+            .chip
+            .expect("the dark pill needs a chip under a dark icon");
+        assert!(shown_favicon_contrast(icon, &pill, Some(chip), 1.0) >= CHIP_CONTRAST);
     }
 
     #[test]

@@ -241,10 +241,23 @@ thread_local! {
 }
 
 pub fn favicon_lift(look: &Look, favicon: &Favicon) -> FaviconLift {
+    favicon_lift_on(look, favicon, look.theme.window_tint)
+}
+
+pub fn surfaces_under(look: &Look, fill: Hsla) -> [ardia_theme::RgbaColor; 2] {
+    let fill = Rgba::from(fill);
+    let fill = ardia_theme::RgbaColor::new(fill.r, fill.g, fill.b, fill.a);
+    look.theme.window_tint.map(|tint| fill.over(tint.opaque()))
+}
+
+pub fn favicon_lift_on(
+    look: &Look,
+    favicon: &Favicon,
+    surfaces: [ardia_theme::RgbaColor; 2],
+) -> FaviconLift {
     let Some(image) = crate::primitives::favicon::drawn_image(favicon, &look.p) else {
         return FaviconLift::faded(SLEEPING_ICON_OPACITY);
     };
-    let surfaces = look.theme.window_tint;
     let key = (image.id, surfaces.map(|surface| surface.to_u8()));
     if let Some(known) = FAVICON_LIFTS.with(|lifts| lifts.borrow_mut().get(&key).copied()) {
         return known;
@@ -725,6 +738,29 @@ pub fn engine_mark(c: &Chrome, tab: &Tab, size: f32) -> Option<gpui::AnyElement>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_favicon_on_the_dark_selected_pill_is_lifted_against_the_pill_not_the_sidebar() {
+        let state = crate::mock::fresh_state();
+        let look = Look::new(&state, "missing", gpui::WindowAppearance::Dark);
+        let pixels = image::RgbaImage::from_pixel(16, 16, image::Rgba([0x30, 0x30, 0x30, 255]));
+        let mut png = std::io::Cursor::new(Vec::new());
+        pixels
+            .write_to(&mut png, image::ImageFormat::Png)
+            .expect("a png");
+        let favicon = Favicon::Image(std::sync::Arc::new(gpui::Image::from_bytes(
+            gpui::ImageFormat::Png,
+            png.into_inner(),
+        )));
+        let grey_sidebar = [ardia_theme::RgbaColor::hex(0x606060); 2];
+        assert_eq!(favicon_lift_on(&look, &favicon, grey_sidebar).chip, None);
+        let pill = surfaces_under(&look, gpui::rgb(0x141617).into());
+        assert_eq!(
+            pill.map(|surface| surface.to_u8()),
+            [[0x14, 0x16, 0x17, 255]; 2]
+        );
+        assert!(favicon_lift_on(&look, &favicon, pill).chip.is_some());
+    }
 
     #[test]
     fn each_glow_setting_lights_the_selected_row_like_the_old_surface_shadow() {

@@ -1395,6 +1395,10 @@ fn tab_chip_tucked(c: &Chrome, tab: &Tab, width: f32, tuck: Option<TabId>) -> An
     )
     .child(
         div()
+            .debug_selector({
+                let id = tab.id.clone();
+                move || format!("strip-icon:{id}")
+            })
             .flex_none()
             .relative()
             .when(marks.icon_dimmed(), |this| {
@@ -2390,7 +2394,9 @@ fn dock_face_glyph(c: &Chrome, tab: &Tab, active: bool) -> AnyElement {
     if !crate::sidebar::tile_letters::shows_tile_letters(c.state, tab) {
         let favicon = c.tile_favicon(tab);
         let lift = row_look::favicon_lift(c.look, &favicon);
+        let id = tab.id.clone();
         return div()
+            .debug_selector(move || format!("strip-pin-icon:{id}"))
             .flex_none()
             .relative()
             .children(row_look::favicon_chip(&lift, FAVICON))

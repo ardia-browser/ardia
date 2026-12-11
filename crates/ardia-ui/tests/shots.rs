@@ -4569,6 +4569,7 @@ export default function Faces(_props: any, _cx: any) {
         loaded: bool,
         legibility: f32,
         mean: [f32; 3],
+        samples: usize,
     }
 
     struct FaviconCase {
@@ -4579,7 +4580,7 @@ export default function Faces(_props: any, _cx: any) {
         low_contrast: bool,
     }
 
-    fn favicon_cases() -> Vec<FaviconCase> {
+    fn favicon_cases(selected_row: bool) -> Vec<FaviconCase> {
         let dark = || glyph_favicon([12, 12, 14]);
         let whatsapp = || glyph_favicon([7, 94, 84]);
         let case = |title, image, loaded, tile, low_contrast| FaviconCase {
@@ -4589,7 +4590,7 @@ export default function Faces(_props: any, _cx: any) {
             tile,
             low_contrast,
         };
-        vec![
+        let mut cases = vec![
             case("Dark glyph", dark(), true, true, true),
             case("Dark glyph closed", dark(), false, true, true),
             case("Colourful app", colourful_favicon(), true, true, false),
@@ -4605,8 +4606,11 @@ export default function Faces(_props: any, _cx: any) {
                 false,
                 false,
             ),
-            case("Selected dark glyph", dark(), true, false, true),
-        ]
+        ];
+        if selected_row {
+            cases.push(case("Selected dark glyph", dark(), true, false, true));
+        }
+        cases
     }
 
     fn favicon_contrast_window(
@@ -4614,7 +4618,8 @@ export default function Faces(_props: any, _cx: any) {
         (width, height): (u32, u32),
         dress: impl Fn(&MockUiHost, &WindowId),
     ) -> Vec<Measured> {
-        let cases = favicon_cases();
+        let strip = look.starts_with("strip");
+        let cases = favicon_cases(!strip);
         let mut tabs: Vec<TabId> = Vec::new();
         let mut shot = Shot::open(|host, window| {
             host.dispatch(Action::UpdateSettings {
@@ -4659,8 +4664,9 @@ export default function Faces(_props: any, _cx: any) {
                 }
                 tabs.push(tab);
             }
-            if let Some(last) = tabs.last() {
-                host.dispatch(Action::ActivateTab { tab: last.clone() });
+            let shown = if strip { tabs.first() } else { tabs.last() };
+            if let Some(shown) = shown {
+                host.dispatch(Action::ActivateTab { tab: shown.clone() });
             }
             host.dispatch(Action::SleepTabs {
                 tabs: cases
@@ -4678,10 +4684,11 @@ export default function Faces(_props: any, _cx: any) {
             .iter()
             .zip(&tabs)
             .map(|(case, tab)| {
-                let selector = if case.tile {
-                    format!("tile-icon:{}", tab.as_str())
-                } else {
-                    format!("tab-icon:{}", tab.as_str())
+                let selector = match (strip, case.tile) {
+                    (false, true) => format!("tile-icon:{}", tab.as_str()),
+                    (false, false) => format!("tab-icon:{}", tab.as_str()),
+                    (true, true) => format!("strip-pin-icon:{}", tab.as_str()),
+                    (true, false) => format!("strip-icon:{}", tab.as_str()),
                 };
                 let pixels = drawn(&mut shot, &selector)
                     .map(|at| icon_pixels(&image, scale, at))
@@ -4695,6 +4702,7 @@ export default function Faces(_props: any, _cx: any) {
                     loaded: case.loaded,
                     legibility,
                     mean: icon_mean(&pixels),
+                    samples: pixels.len(),
                 }
             })
             .collect()
@@ -4739,12 +4747,25 @@ export default function Faces(_props: any, _cx: any) {
                 });
             },
         ));
-        favicon_contrast_window("strip-dark", STRIP_FRAME, |host, window| {
-            host.dispatch(Action::SetTabLayout {
-                window: Some(window.clone()),
-                layout: TabLayout::Top,
-            });
-        });
+        measured.extend(favicon_contrast_window(
+            "strip-dark",
+            STRIP_FRAME,
+            |host, window| {
+                host.dispatch(Action::SetTabLayout {
+                    window: Some(window.clone()),
+                    layout: TabLayout::Top,
+                });
+            },
+        ));
+        let unsampled: Vec<&str> = measured
+            .iter()
+            .filter(|shown| shown.samples == 0)
+            .map(|shown| shown.name.as_str())
+            .collect();
+        assert!(
+            unsampled.is_empty(),
+            "favicons with no drawn icon to measure: {unsampled:?}"
+        );
         let faint: Vec<&Measured> = measured
             .iter()
             .filter(|shown| shown.low_contrast && shown.legibility < LEGIBLE_FAVICON)

@@ -406,11 +406,12 @@ impl Shell {
                 let prompt = shown.and_then(|handle| {
                     handle
                         .update(cx, |_, window, cx| {
+                            let shown = request.prompt();
                             window.prompt(
-                                gpui::PromptLevel::Warning,
+                                shown.level,
                                 &request.title,
-                                Some(&request.message),
-                                &[request.confirm.as_str(), request.cancel.as_str()],
+                                shown.detail,
+                                &shown.buttons,
                                 cx,
                             )
                         })

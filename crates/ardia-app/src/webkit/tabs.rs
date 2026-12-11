@@ -78,6 +78,18 @@ pub struct ConfirmRequest {
     pub message: String,
     pub confirm: String,
     pub cancel: String,
+    pub destructive: bool,
+}
+
+impl ConfirmRequest {
+    pub fn prompt(&self) -> ardia_ui::host::ConfirmationPrompt<'_> {
+        ardia_ui::host::confirmation_prompt(
+            self.destructive,
+            &self.message,
+            &self.confirm,
+            &self.cancel,
+        )
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -2020,6 +2032,24 @@ impl AppCoordinator {
         confirm: String,
         cancel: &str,
     ) -> oneshot::Receiver<bool> {
+        self.ask_confirmation(
+            window,
+            ardia_ui::host::Confirmation {
+                title,
+                message,
+                confirm,
+                destructive: false,
+            },
+            cancel,
+        )
+    }
+
+    pub(crate) fn ask_confirmation(
+        &self,
+        window: Option<WindowId>,
+        question: ardia_ui::host::Confirmation,
+        cancel: &str,
+    ) -> oneshot::Receiver<bool> {
         let (answer, reply) = oneshot::channel();
         let id = {
             let mut bridge = self.bridge.lock();
@@ -2031,10 +2061,11 @@ impl AppCoordinator {
         self.effect(ShellEffect::Confirm(ConfirmRequest {
             id,
             window,
-            title,
-            message,
-            confirm,
+            title: question.title,
+            message: question.message,
+            confirm: question.confirm,
             cancel: cancel.to_owned(),
+            destructive: question.destructive,
         }));
         reply
     }
@@ -2518,6 +2549,84 @@ mod tests {
             from_sync: false,
         });
         assert!(!app.go_back_across_engines(&tab) && app.engine_back_of(&tab).is_none());
+    }
+
+    fn asked_confirmations(app: &AppCoordinator) -> Vec<ConfirmRequest> {
+        app.take_effects()
+            .into_iter()
+            .filter_map(|effect| match effect {
+                ShellEffect::Confirm(request) => Some(request),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn confirming_app() -> Arc<AppCoordinator> {
+        let store = Arc::new(BrowserStore::in_memory(
+            BrowserState::from_session(
+                SessionData::fresh(LoadOptions::default()),
+                1_795_000_000_000,
+            ),
+            IdGen::with_launch("confirms"),
+        ));
+        let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
+        let app = AppCoordinator::new(store, engine, crate::CoordinatorConfig::default());
+        app.take_effects();
+        app
+    }
+
+    #[test]
+    fn a_destructive_question_asked_by_window_id_is_critical_so_enter_cancels() {
+        let app = confirming_app();
+        let _reply = app.ask_confirmation(
+            Some(WindowId::new("w")),
+            ardia_ui::host::Confirmation {
+                title: "Delete from History?".to_owned(),
+                message: String::new(),
+                confirm: "Delete".to_owned(),
+                destructive: true,
+            },
+            "Cancel",
+        );
+        let asked = asked_confirmations(&app);
+        let [request] = asked.as_slice() else {
+            panic!("expected one confirmation, got {asked:?}");
+        };
+        assert!(request.destructive);
+        let shown = request.prompt();
+        assert_eq!(shown.level, gpui::PromptLevel::Critical);
+        assert_eq!(shown.detail, None);
+        assert_eq!(
+            shown.buttons,
+            [
+                gpui::PromptButton::ok("Delete"),
+                gpui::PromptButton::cancel("Cancel")
+            ]
+        );
+        assert_eq!(shown.answered_by_enter(), 1);
+    }
+
+    #[test]
+    fn a_page_question_stays_a_warning_that_enter_confirms() {
+        let app = confirming_app();
+        let (title, message, confirm) = confirm_for_back(PageEngine::Webkit);
+        let _reply = app.ask_confirm(Some(WindowId::new("w")), title, message.clone(), confirm);
+        let asked = asked_confirmations(&app);
+        let [request] = asked.as_slice() else {
+            panic!("expected one confirmation, got {asked:?}");
+        };
+        assert!(!request.destructive);
+        let shown = request.prompt();
+        assert_eq!(shown.level, gpui::PromptLevel::Warning);
+        assert_eq!(shown.detail, Some(message.as_str()));
+        assert_eq!(
+            shown.buttons,
+            [
+                gpui::PromptButton::ok("Go Back"),
+                gpui::PromptButton::cancel("Stay on Page")
+            ]
+        );
+        assert_eq!(shown.answered_by_enter(), 0);
     }
 
     #[test]

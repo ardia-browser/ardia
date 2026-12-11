@@ -920,13 +920,7 @@ impl AppCoordinator {
             log::info!("a hidden instance doesn't show {:?}", question.title);
             return None;
         }
-        Some(self.ask_confirm_with(
-            Some(window.clone()),
-            question.title,
-            question.message,
-            question.confirm,
-            cancel,
-        ))
+        Some(self.ask_confirmation(Some(window.clone()), question, cancel))
     }
 
     #[cfg(target_os = "macos")]

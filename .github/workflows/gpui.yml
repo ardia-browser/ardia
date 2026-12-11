@@ -11,6 +11,7 @@ on:
       - "packages/core-rs/crates/ardia-import-core/**"
       - "packages/core-rs/crates/ardia-update-core/**"
       - "packages/core-rs/crates/ardia-shell-migration/**"
+      - "packages/core/src/bangList.json"
       - "Cargo.toml"
       - "Cargo.lock"
       - "rust-toolchain.toml"

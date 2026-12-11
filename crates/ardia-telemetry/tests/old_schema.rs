@@ -50,6 +50,69 @@ fn spans(pattern: &regex::Regex, text: &str, close: &str) -> Vec<Range<usize>> {
         .collect()
 }
 
+fn quoted_end(bytes: &[u8], at: usize) -> Option<usize> {
+    let word = |at: usize| bytes[at].is_ascii_alphanumeric() || bytes[at] == b'_';
+    let prefix_ends_word =
+        at == 0 || !word(at - 1) || (bytes[at - 1] == b'b' && (at == 1 || !word(at - 2)));
+    match bytes[at] {
+        b'r' if prefix_ends_word => {
+            let hashes = bytes[at + 1..].iter().take_while(|b| **b == b'#').count();
+            let open = at + 1 + hashes;
+            if bytes.get(open) != Some(&b'"') {
+                return None;
+            }
+            let close = format!("\"{}", "#".repeat(hashes));
+            let rest = std::str::from_utf8(&bytes[open + 1..]).ok()?;
+            Some(
+                rest.find(&close)
+                    .map_or(bytes.len(), |end| open + 1 + end + close.len()),
+            )
+        }
+        b'"' => {
+            let mut end = at + 1;
+            while end < bytes.len() && bytes[end] != b'"' {
+                end += if bytes[end] == b'\\' { 2 } else { 1 };
+            }
+            Some((end + 1).min(bytes.len()))
+        }
+        b'\'' if bytes.get(at + 1) == Some(&b'\\') => bytes
+            .get(at + 3..)?
+            .iter()
+            .position(|b| *b == b'\'')
+            .map(|end| at + 4 + end),
+        b'\'' => {
+            let width = std::str::from_utf8(&bytes[at + 1..(at + 5).min(bytes.len())])
+                .or_else(|error| std::str::from_utf8(&bytes[at + 1..at + 1 + error.valid_up_to()]))
+                .ok()?
+                .chars()
+                .next()?
+                .len_utf8();
+            (bytes.get(at + 1 + width) == Some(&b'\'')).then_some(at + 2 + width)
+        }
+        _ => None,
+    }
+}
+
+fn without_quoted_text(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut code = String::with_capacity(text.len());
+    let mut from = 0;
+    let mut at = 0;
+    while at < bytes.len() {
+        match quoted_end(bytes, at) {
+            Some(end) => {
+                code.push_str(&text[from..at]);
+                code.push(' ');
+                from = end;
+                at = end;
+            }
+            None => at += 1,
+        }
+    }
+    code.push_str(&text[from..]);
+    code
+}
+
 fn names_in_port_sources() -> BTreeSet<String> {
     let mut files = Vec::new();
     for krate in std::fs::read_dir(crates_dir()).expect("crates").flatten() {
@@ -65,10 +128,6 @@ fn names_in_port_sources() -> BTreeSet<String> {
 
 fn names_sent_from(sources: &[String]) -> BTreeSet<String> {
     let literal = regex::Regex::new(r#""([$a-z][a-z0-9_$]*)""#).expect("regex");
-    let quoted = regex::Regex::new(
-        r###"'(?:[^'\\]|\\.)'|r##"(?s:.*?)"##|r#"(?s:.*?)"#|r"[^"]*"|"(?:[^"\\]|\\.)*""###,
-    )
-    .expect("regex");
     let test_module = regex::Regex::new(
         r"(?m)^( *)#\[cfg\(test\)\]\n *(?:pub(?:\([a-z]+\))? )?mod [a-z_0-9]+ \{",
     )
@@ -99,7 +158,7 @@ fn names_sent_from(sources: &[String]) -> BTreeSet<String> {
     let mut mentions: HashMap<String, usize> = HashMap::new();
     let mut definitions: HashMap<String, usize> = HashMap::new();
     for text in &shipped {
-        let code = quoted.replace_all(text, " ");
+        let code = without_quoted_text(text);
         for found in word.find_iter(&code) {
             *mentions.entry(found.as_str().to_owned()).or_default() += 1;
         }
@@ -136,14 +195,26 @@ fn a_name_counts_as_sent_only_from_code_that_runs() {
         "pub fn note_uncalled() {\n    add(\"uncalled\");\n}\n\n",
         "pub fn note_quoted() {\n    add(\"quoted\");\n}\n\n",
         "pub const FIELDS: &[&str] = &[\n    \"listed\",\n];\n\n",
-        "fn run() {\n    note_called();\n    println!(\"note_quoted\");\n}\n\n",
+        "pub fn note_hashed() {\n    add(\"hashed\");\n}\n\n",
+        "pub fn note_continued() {\n    add(\"continued\");\n}\n\n",
+        "fn run() {\n    note_called();\n    println!(\"note_quoted\");\n",
+        "    println!(r###\"say \"note_hashed\" \"##\"###);\n",
+        "    println!(\"say \\\n        note_continued \\\"\");\n",
+        "    let _: (&'static str, char) = (\"x\", '\"');\n}\n\n",
         "#[cfg(test)]\npub(crate) mod helpers {\n    fn tested() {\n        add(\"tested\");\n    }\n}\n\n",
         "fn main() {\n    run();\n    helpers::tested();\n}\n",
     )
     .to_owned()];
     let named = names_sent_from(&sources);
     assert!(named.contains("called"));
-    for unsent in ["uncalled", "quoted", "listed", "tested"] {
+    for unsent in [
+        "uncalled",
+        "quoted",
+        "hashed",
+        "continued",
+        "listed",
+        "tested",
+    ] {
         assert!(!named.contains(unsent), "{unsent}");
     }
 }

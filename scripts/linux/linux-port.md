@@ -1369,16 +1369,15 @@ longer reached from the GPUI app.
     sidebar, where both groups sit in the controls row, and while a full-screen page hides them.
     With the address bar in a left sidebar and both groups, the right group sits at the sidebar's right end of the row
     atop it (`windowControlsInset`). A change wakes every window-settings hook (`onWindowChromeChange`). Traffic
-    lights and Hidden ignore the layout. The daily settings snapshot carries `window_buttons_side` (right, left, both,
-    none), `window_buttons_count` and `window_buttons_from_desktop`.
+    lights and Hidden ignore the layout.
   - **Who draws the title bar.** In the GPUI app Ardia's minimize, maximize and close follow each window's own
     decoration mode (`WindowFrame` in `crates/ardia-ui/src/window/caption_buttons.rs`, from GPUI's
     `window_decorations()`). Where the desktop decorates the window (GPUI reports `Decorations::Server`: KWin and a
     floating Sway window draw a title bar, while Hyprland, a tiled Sway window and a KWin "no titlebar" rule answer
     server-side but draw no buttons, and on X11 it is the request itself, or no compositor at all), Ardia draws none
     of the three, as with Hidden, and the `…` stays where Hidden
-    puts it, so a window never shows two rows of controls (#8768, #7352). Where Ardia draws the frame (GNOME, which
-    has no xdg-decoration, so GPUI falls back to client-side) they follow the setting and the desktop's layout. There
+    puts it, so a window never shows two rows of controls (#8768, #7352). Where Ardia draws the frame (GNOME on Wayland,
+    which has no xdg-decoration, so GPUI falls back to client-side) they follow the setting and the desktop's layout. There
     is no list of desktop names: the old web UI's `XDG_CURRENT_DESKTOP` tiling list and its
     `window_buttons_tiling_desktop` snapshot field are gone, and on Hyprland, i3 and other tiling desktops the buttons
     are hidden because those desktops decorate the window. Each window reads its own mode when it draws and redraws

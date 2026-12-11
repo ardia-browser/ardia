@@ -3,7 +3,10 @@ import { Button, Form, HStack, Image, Label, LabeledContent, Section, Spacer, To
 import { accessibilityHidden, accessibilityLabel, accessibilityValue, buttonStyle, disabled, font, foregroundStyle, monospacedDigit, navigationBarTitleDisplayMode, navigationTitle, tint } from "@expo/ui/swift-ui/modifiers";
 import { PERMISSION_NAMES, sortedPermissions, type PermissionKind } from "../../lib/sitePermissionNames";
 import { siteOrigin } from "../../lib/siteOrigin";
-import { openAllSiteSettings, resetZoom, setDesktopSite, setNightShadeOn, zoomIn, zoomOut } from "../../state/page/actions";
+import { openAllSiteSettings, resetZoom, setDesktopSite, setNightShadeOn, siteSettingsZoomContext, stepSiteZoom } from "../../state/page/actions";
+import type { MenuModel } from "../../state/page/pageMenu";
+import { usePageUi } from "../../state/page/store";
+import { usePages } from "../../state/pages/store";
 import { revokeSiteAccess, useSitePermissions } from "../../state/settings/sitePermissions";
 import { useTab } from "../../state/tabs/hooks";
 import { THIS_SITE_FALLBACK, useThisSite } from "../settings/ThisSite";
@@ -31,18 +34,14 @@ function SiteSwitch({ title, systemImage, value, enabled = true, onChange }: { t
   );
 }
 
-function stepZoom(direction: -1 | 1) {
-  if (direction === 1) zoomIn();
-  else zoomOut();
-}
-
-function ZoomRow({ percent, enabled }: { percent: string; enabled: boolean }) {
+function ZoomRow({ model, context }: { model: MenuModel; context: string | null }) {
+  const percent = model.zoomPercent;
   return (
     <HStack spacing={12}>
       <RowLabel title="Page Zoom" systemImage="textformat.size" />
       <Spacer />
-      <Button label={percent} onPress={resetZoom} modifiers={[buttonStyle("borderless"), monospacedDigit(), foregroundStyle(SECONDARY), disabled(!enabled), accessibilityLabel("Reset Zoom"), accessibilityValue(percent)]} />
-      <PageZoomStepper percent={percent} enabled={enabled} onStep={stepZoom} />
+      <Button label={percent} onPress={resetZoom} modifiers={[buttonStyle("borderless"), monospacedDigit(), foregroundStyle(SECONDARY), disabled(!model.isWebPage || context === null), accessibilityLabel("Reset Zoom"), accessibilityValue(percent)]} />
+      <PageZoomStepper percent={percent} context={context ?? ""} canIncrement={context !== null && model.zoomIn} canDecrement={context !== null && model.zoomOut} onStep={stepSiteZoom} />
     </HStack>
   );
 }
@@ -65,13 +64,15 @@ function SitePermissions({ origin }: { origin: string }) {
 export function SystemSitePage() {
   const site = useThisSite({ whileClosed: true });
   const isPrivate = useTab(site?.tabId ?? "")?.isPrivate ?? false;
+  const siteOpening = usePageUi((ui) => ui.siteSettingsOpening);
+  const zoomContext = usePages((pages) => site ? siteSettingsZoomContext(site.tabId, siteOpening, pages.navigation[site.tabId]?.navigationGeneration) : null);
   const model = site?.model;
   return (
     <Form modifiers={modifierList(navigationTitle(site?.host ?? THIS_SITE_FALLBACK), navigationBarTitleDisplayMode("inline"), tint(PlatformColor("systemBlue")))}>
       {model ? (
         <Section>
           <SiteSwitch title="Night Shade" systemImage={model.nightShadeOn ? "moon.fill" : "moon"} value={model.nightShadeOn} enabled={model.siteSwitches} onChange={setNightShadeOn} />
-          <ZoomRow percent={model.zoomPercent} enabled={model.isWebPage} />
+          <ZoomRow model={model} context={zoomContext} />
           <SiteSwitch title="Desktop Site" systemImage="desktopcomputer" value={model.desktopSite} enabled={model.isWebPage} onChange={setDesktopSite} />
         </Section>
       ) : null}

@@ -140,7 +140,9 @@ internal class WebViewPage(
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.NAVIGATION_LISTENER)) return false
         WebViewCompat.addNavigationListener(web, object : NavigationListener {
             override fun onNavigationStarted(navigation: Navigation) {
-                if (web === webView) coverNavigation.navigationStarted(navigation, navigation.url, navigation.isSameDocument)
+                if (web !== webView) return
+                if (!navigation.isSameDocument) update(PageState::nextNavigation)
+                coverNavigation.navigationStarted(navigation, navigation.url, navigation.isSameDocument)
             }
 
             override fun onNavigationRedirected(navigation: Navigation) {
@@ -859,10 +861,11 @@ internal class WebViewPage(
         progressThrottle.reset()
         scrollTracker.reset()
         scrollSource = ROOT_SCROLLER
-        update { it.copy(isLive = false, isLoading = false, progress = 0f) }
+        update { it.nextNavigation().copy(isLive = false, isLoading = false, progress = 0f) }
     }
 
     private fun prepareAppNavigation(web: WebView, url: String) {
+        update(PageState::nextNavigation)
         coverNavigation.prepareAppNavigation(web.url, url)
         prepareNavigation(web, url)
     }
@@ -988,7 +991,7 @@ internal class WebViewPage(
         val keepsFailure = failedUrl != null && BrowserUrl.withoutFragment(failedUrl!!) == BrowserUrl.withoutFragment(url)
         if (!keepsFailure) failedUrl = null
         update {
-            it.copy(
+            it.nextNavigation().copy(
                 url = url,
                 isLoading = true,
                 failure = if (keepsFailure) it.failure else null,
@@ -1494,7 +1497,8 @@ internal class WebViewPage(
     }
 
     private inline fun update(transform: (PageState) -> PageState) = mutableState.update { previous ->
-        val next = transform(previous)
+        val changed = transform(previous)
+        val next = if (previous.url != changed.url && previous.navigationGeneration == changed.navigationGeneration) changed.nextNavigation() else changed
         if (previous.isLoading && !next.isLoading) next.copy(loadCompletions = previous.loadCompletions + 1) else next
     }
 

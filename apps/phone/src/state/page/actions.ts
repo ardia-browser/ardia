@@ -224,9 +224,9 @@ export function pageMenuHidden(token: number | null = null) {
 export const pageMenuHostGone = (token: number | null) => pageMenuHidden(token ?? opening?.id ?? null);
 
 export function afterPageMenu(run: () => void, { sameDocument = true, waitForDismissal = false }: { sameDocument?: boolean; waitForDismissal?: boolean } = {}) {
+  if (afterMenu) return;
   const document = currentDocument();
   if (!pageUi().menuOpen || !document) {
-    afterMenu = null;
     run();
     return;
   }
@@ -393,7 +393,7 @@ function countSiteSettingsOpened() {
 
 export function openSiteSettings() {
   if (!pageUi().menuOpen) return;
-  usePageUi.setState({ menuPage: "siteSettings" });
+  usePageUi.setState((ui) => ({ menuPage: "siteSettings", siteSettingsOpening: ui.siteSettingsOpening + 1 }));
   countSiteSettingsOpened();
   quietly(refreshSitePermissions);
   quietly(refreshSettings);
@@ -410,7 +410,7 @@ export function closeMenuSubpageFromNative(token: number) {
 export const siteSettingsInMenu = (ui: { menuOpen: boolean; menuPage: string } = pageUi()) => ui.menuOpen && ui.menuPage === "siteSettings";
 
 export function openAllSiteSettings() {
-  afterPageMenu(() => openSettingsPage({ page: "siteSettings" }), { waitForDismissal: true });
+  afterPageMenu(() => openSettingsPage({ page: "siteSettings" }), { sameDocument: false, waitForDismissal: true });
 }
 
 export function openSiteSettingsRoute(route: SettingsRoute) {
@@ -646,7 +646,7 @@ export function nightShadeDefaultChanged() {
   void readMenuSite(url, host, tab.isPrivate).then(publishSite, () => undefined);
 }
 
-const zoomQueues = new Map<string, { url: string; document: number | undefined; result: Promise<number | null> }>();
+const zoomQueues = new Map<string, { url: string; generation: number; result: Promise<number | null> }>();
 const zoomsReadBack = new WeakMap<object, number>();
 
 function zoomed(levelFor: (zoom: number) => number | undefined) {
@@ -655,27 +655,40 @@ function zoomed(levelFor: (zoom: number) => number | undefined) {
   const navigation = usePages.getState().navigation[id];
   const url = navigation?.url;
   if (!url || !isSyncableUrl(url)) return;
-  const document = navigation.document;
+  const generation = navigation.navigationGeneration;
+  if (generation === undefined) return;
   const counted = siteChangeCounter("site_settings_zoom_changed");
   const queued = zoomQueues.get(id);
   const step = (queued?.result ?? Promise.resolve(null)).then(async (previous) => {
     const state = usePages.getState().navigation[id];
-    if (selectedId() !== id || state?.url !== url || state.document !== document) return null;
-    const queuedZoom = queued?.url === url && queued.document === document ? previous : null;
+    if (selectedId() !== id || state?.url !== url || state.navigationGeneration !== generation) return null;
+    const queuedZoom = queued?.url === url && queued.generation === generation ? previous : null;
     const before = queuedZoom ?? zoomsReadBack.get(state) ?? state.pageZoom;
     const level = levelFor(before);
     if (level === undefined) return before;
-    const after = await pages.setPageZoom(id, level, url);
+    const after = await pages.setPageZoom(id, level, url, generation);
     if (after === null) return null;
     if (usePages.getState().navigation[id] === state) zoomsReadBack.set(state, after);
     if (Math.abs(after - before) > 0.001) counted();
     return after;
   });
-  const pending = { url, document, result: step.catch(() => null) };
+  const pending = { url, generation, result: step.catch(() => null) };
   zoomQueues.set(id, pending);
   void pending.result.then(() => {
     if (zoomQueues.get(id) === pending) zoomQueues.delete(id);
   });
+}
+
+export function siteSettingsZoomContext(tabId: string, siteOpening: number, generation: number | undefined): string | null {
+  return generation === undefined ? null : `${tabId}:${siteOpening}:${generation}`;
+}
+
+export function stepSiteZoom(direction: -1 | 1, context: string) {
+  const id = selectedId();
+  const ui = pageUi();
+  if (!id || opening?.tabId !== id || !siteSettingsInMenu(ui) || !context) return;
+  if (context !== siteSettingsZoomContext(id, ui.siteSettingsOpening, usePages.getState().navigation[id]?.navigationGeneration)) return;
+  zoomed((zoom) => nextZoomLevel(zoom, ui.zoomLevels, direction));
 }
 
 export const zoomOut = () => zoomed((zoom) => nextZoomLevel(zoom, pageUi().zoomLevels, -1));

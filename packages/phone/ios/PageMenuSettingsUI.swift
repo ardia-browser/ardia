@@ -1,10 +1,13 @@
+import ArdiaDesign
 import ExpoModulesCore
 import ExpoUI
 import SwiftUI
 
 final class PageZoomStepperProps: UIBaseViewProps {
   @Field var percent: String = ""
-  @Field var enabled: Bool = true
+  @Field var context: String = ""
+  @Field var canIncrement: Bool = false
+  @Field var canDecrement: Bool = false
   var onStep = EventDispatcher()
 }
 
@@ -12,10 +15,14 @@ struct PageZoomStepperView: ExpoSwiftUI.View {
   @ObservedObject var props: PageZoomStepperProps
 
   var body: some View {
-    Stepper("Page Zoom", onIncrement: { props.onStep(["direction": 1]) }, onDecrement: { props.onStep(["direction": -1]) })
+    let dispatch = props.onStep
+    let send = { (direction: Int, context: String) in dispatch(["direction": direction, "context": context]) }
+    Stepper("Page Zoom",
+      onIncrement: PageZoomStep.action(1, enabled: props.canIncrement, context: props.context, send: send),
+      onDecrement: PageZoomStep.action(-1, enabled: props.canDecrement, context: props.context, send: send))
       .labelsHidden()
       .accessibilityValue(Text(verbatim: props.percent))
-      .disabled(!props.enabled)
+      .disabled(!props.canIncrement && !props.canDecrement)
   }
 }
 

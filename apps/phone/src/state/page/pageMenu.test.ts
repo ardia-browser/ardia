@@ -61,6 +61,21 @@ test("a zoom step lands on the next standard level in the direction pressed", ()
   assert.equal(nextZoomLevel(1.25, levels, 1), undefined);
 });
 
+test("zoom disables only the unavailable direction at each limit and steps back from off-grid values", () => {
+  const zoomLevels = [0.5, 0.75, 1, 2.5, 3];
+  for (const [zoom, zoomIn, zoomOut, next] of [
+    [0.5, true, false, 0.75],
+    [0.51, true, true, 0.75],
+    [2.99, true, true, 2.5],
+    [3, false, true, 2.5],
+  ] as const) {
+    const model = menuModel(input({ pageZoom: zoom, zoomLevels }));
+    assert.equal(model.zoomIn, zoomIn);
+    assert.equal(model.zoomOut, zoomOut);
+    assert.equal(nextZoomLevel(zoom, zoomLevels, zoom < 1 ? 1 : -1), next);
+  }
+});
+
 test("a non-web page disables what needs a web page", () => {
   const model = menuModel(input({ url: "about:blank" }));
   assert.equal(model.isWebPage, false);

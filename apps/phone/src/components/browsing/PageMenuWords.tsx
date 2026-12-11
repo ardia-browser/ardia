@@ -33,7 +33,7 @@ import { useTitleFeedback } from "../../state/page/hooks";
 import { useIsPinned, useSendTargets } from "../../state/sync/hooks";
 import { useTab } from "../../state/tabs/hooks";
 import { Host, Toggle } from "@expo/ui/swift-ui";
-import { accessibilityHint, accessibilityValue, disabled, labelsHidden } from "@expo/ui/swift-ui/modifiers";
+import { accessibilityHint, disabled, labelsHidden } from "@expo/ui/swift-ui/modifiers";
 import { font, iconRoles, modifierList, pageMenuLayout, pageMenuMotion, Press, PressInPlace, settingsSwitchStyle, SheetScrollView, smoothCorners, space, Symbol, ToggleRow as SharedToggleRow, useTheme, type MenuItem, type SymbolName } from "../ui";
 import { useHeldSwitch } from "./heldSwitch";
 import { MenuTrigger } from "../ui/MenuTrigger";
@@ -309,7 +309,7 @@ function SystemSwitch({ title, detail, hint, value, enabled, onChange }: { title
   const [shown, change] = useHeldSwitch(value, onChange);
   return (
     <Host matchContents>
-      <Toggle isOn={shown} label={title} onIsOnChange={change} modifiers={modifierList(labelsHidden(), settingsSwitchStyle(), disabled(!enabled), hint ? accessibilityHint(hint) : null, detail ? accessibilityValue(`Blocked ${detail}`) : null)} />
+      <Toggle isOn={shown} label={detail ? `${title}, Blocked ${detail}` : title} onIsOnChange={change} modifiers={modifierList(labelsHidden(), settingsSwitchStyle(), disabled(!enabled), hint ? accessibilityHint(hint) : null)} />
     </Host>
   );
 }

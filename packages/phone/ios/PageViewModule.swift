@@ -167,9 +167,9 @@ public final class PageViewModule: Module {
       }
     }.runOnQueue(.main)
 
-    AsyncFunction("setPageZoom") { (pageID: String, zoom: Double, url: String?) -> Double? in
+    AsyncFunction("setPageZoom") { (pageID: String, zoom: Double, url: String?, generation: Int?) -> Double? in
       try MainActor.assumeIsolated {
-        try PhonePages.shared.require(pageID).setPageZoom(zoom, expectedURL: url)
+        try PhonePages.shared.require(pageID).setPageZoom(zoom, expectedURL: url, expectedGeneration: generation)
       }
     }.runOnQueue(.main)
 

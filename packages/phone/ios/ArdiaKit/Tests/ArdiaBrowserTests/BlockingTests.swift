@@ -325,14 +325,27 @@ google.*##.tld-entity
     let preferences = BrowsingPreferences(defaults: defaults)
     let siteA = try #require(URL(string: "https://first.example/a"))
     let siteB = try #require(URL(string: "https://second.example/b"))
-    #expect(preferences.updatePageZoom(0.85, url: siteB, expectedURL: siteB.absoluteString, isPrivate: false))
+    #expect(preferences.updatePageZoom(0.85, url: siteB, expectedURL: siteB.absoluteString, generation: 1, expectedGeneration: 1, isPrivate: false))
 
-    let first = { preferences.updatePageZoom(1.15, url: siteB, expectedURL: siteA.absoluteString, isPrivate: false) }
-    let second = { preferences.updatePageZoom(1.25, url: siteB, expectedURL: siteA.absoluteString, isPrivate: false) }
+    let first = { preferences.updatePageZoom(1.15, url: siteB, expectedURL: siteA.absoluteString, generation: 1, expectedGeneration: 1, isPrivate: false) }
+    let second = { preferences.updatePageZoom(1.25, url: siteB, expectedURL: siteA.absoluteString, generation: 1, expectedGeneration: 1, isPrivate: false) }
     #expect(!first())
     #expect(!second())
     #expect(preferences.settings(for: "second.example").pageZoom == 0.85)
     #expect(preferences.settings(for: "first.example").pageZoom == nil)
+  }
+
+  @Test func aSameURLReloadRejectsAnEarlierZoomWrite() throws {
+    let suite = "ardia.zoom-reload.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let preferences = BrowsingPreferences(defaults: defaults)
+    let url = try #require(URL(string: "https://example.com/page"))
+    #expect(preferences.updatePageZoom(0.85, url: url, expectedURL: url.absoluteString, generation: 1, expectedGeneration: 1, isPrivate: false))
+    #expect(!preferences.updatePageZoom(1, url: url, expectedURL: url.absoluteString, generation: 2, expectedGeneration: 1, isPrivate: false))
+    #expect(preferences.settings(for: "example.com").pageZoom == 0.85)
+    #expect(preferences.updatePageZoom(1.15, url: url, expectedURL: url.absoluteString, generation: 2, expectedGeneration: 2, isPrivate: false))
+    #expect(preferences.settings(for: "example.com").pageZoom == 1.15)
   }
 
   @Test func incognitoChangesStayInMemoryAndEndWithPrivateBrowsing() throws {

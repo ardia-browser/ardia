@@ -394,12 +394,12 @@ public final class WebTab: DiscardablePage, Identifiable {
   }
 
   @discardableResult
-  public func setPageZoom(_ zoom: Double, expectedURL: String? = nil) -> Double? {
+  public func setPageZoom(_ zoom: Double, expectedURL: String? = nil, expectedGeneration: Int? = nil) -> Double? {
     if let expectedURL, let provisionalAddress, provisionalAddress.absoluteString != expectedURL { return nil }
     let clamped = min(max(zoom, Self.zoomLevels.first!), Self.zoomLevels.last!)
     if let engine {
-      guard engine.preferences.updatePageZoom(clamped, url: url, expectedURL: expectedURL, isPrivate: isPrivate) else { return nil }
-    } else if expectedURL != nil {
+      guard engine.preferences.updatePageZoom(clamped, url: url, expectedURL: expectedURL, generation: navigationGeneration, expectedGeneration: expectedGeneration, isPrivate: isPrivate) else { return nil }
+    } else if expectedURL != nil || expectedGeneration != nil {
       return nil
     }
     pageZoom = clamped

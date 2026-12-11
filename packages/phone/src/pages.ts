@@ -70,7 +70,7 @@ type PagesNative = {
   findNext(pageId: string): Promise<void>;
   findPrevious(pageId: string): Promise<void>;
   endFind(pageId: string): Promise<void>;
-  setPageZoom(pageId: string, zoom: number, url: string | null): Promise<number | null>;
+  setPageZoom(pageId: string, zoom: number, url: string | null, generation: number | null): Promise<number | null>;
   zoomIn(pageId: string): Promise<number>;
   zoomOut(pageId: string): Promise<number>;
   setDesktopSite(pageId: string, enabled: boolean): Promise<void>;
@@ -183,7 +183,7 @@ export const pages = {
   findNext: (pageId: string) => native().findNext(pageId),
   findPrevious: (pageId: string) => native().findPrevious(pageId),
   endFind: (pageId: string) => native().endFind(pageId),
-  setPageZoom: (pageId: string, zoom: number, url: string | null = null) => native().setPageZoom(pageId, zoom, url),
+  setPageZoom: (pageId: string, zoom: number, url: string | null = null, generation: number | null = null) => native().setPageZoom(pageId, zoom, url, generation),
   zoomIn: (pageId: string) => native().zoomIn(pageId),
   zoomOut: (pageId: string) => native().zoomOut(pageId),
   setDesktopSite: (pageId: string, enabled: boolean) => native().setDesktopSite(pageId, enabled),

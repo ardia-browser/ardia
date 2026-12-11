@@ -48,10 +48,13 @@ export const SettingsIconTile = piece<SettingsPieceProps & { systemImage: string
 
 export const SettingsRowLabel = piece<SettingsPieceProps & { title: string; systemImage: string; tint: SettingsTintName }>("SettingsRowLabelView");
 
-const NativePageZoomStepper = piece<SettingsPieceProps & { percent: string; enabled: boolean; onStep: (event: { nativeEvent: { direction: -1 | 1 } }) => void }>("PageZoomStepperView");
+type PageZoomStepperProps = { percent: string; context: string; canIncrement: boolean; canDecrement: boolean };
+type PageZoomStep = { direction: -1 | 1; context: string };
 
-export function PageZoomStepper({ onStep, ...props }: { percent: string; enabled: boolean; onStep: (direction: -1 | 1) => void }) {
-  return createElement(NativePageZoomStepper, { ...props, onStep: (event) => onStep(event.nativeEvent.direction) });
+const NativePageZoomStepper = piece<SettingsPieceProps & PageZoomStepperProps & { onStep: (event: { nativeEvent: PageZoomStep }) => void }>("PageZoomStepperView");
+
+export function PageZoomStepper({ onStep, ...props }: PageZoomStepperProps & { onStep: (direction: -1 | 1, context: string) => void }) {
+  return createElement(NativePageZoomStepper, { ...props, onStep: ({ nativeEvent }) => onStep(nativeEvent.direction, nativeEvent.context) });
 }
 
 export const SettingsHeroContent = piece<SettingsPieceProps & { title: string; subtitle: string; subtitleIsWarning?: boolean; systemImage: string; tint: SettingsTintName }>("SettingsHeroContentView");

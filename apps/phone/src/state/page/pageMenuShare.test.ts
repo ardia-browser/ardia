@@ -38,6 +38,7 @@ function loadActions({ os, sharesWithPrint, holdZoom }: { os: "ios" | "android";
   const pageUiStore = createStore({
     menuOpen: false,
     menuOpening: 0,
+    siteSettingsOpening: 0,
     menuPage: "main",
     menuDocked: false,
     titleFeedback: null,
@@ -52,20 +53,21 @@ function loadActions({ os, sharesWithPrint, holdZoom }: { os: "ios" | "android";
     press: null,
   });
   const tabsStore = createStore({ selectedId: tab.id, tabs: [tab] });
-  const pagesStore = createStore({ navigation: { [tab.id]: { url: tab.url, isLoading: false, pageZoom: 1, document: 1 } } });
+  const pagesStore = createStore({ navigation: { [tab.id]: { url: tab.url, isLoading: false, pageZoom: 1, navigationGeneration: 1 } } });
   const browseStore = createStore({ surface: "browsing" });
   const libraryStore = createStore({ open: false });
 
   const sharePageCalls: Array<{ pageId: string; url: string; title: string }> = [];
   const shareLinkCalls: Array<{ url: string; title: string }> = [];
   const settingsCalls: unknown[] = [];
-  const zoomCalls: Array<{ pageId: string; zoom: number; url: string }> = [];
+  const zoomCalls: Array<{ pageId: string; zoom: number; url: string | undefined; generation: number | undefined }> = [];
   const zoomByUrl = new Map<string, number>();
-  const writeZoom = async (pageId: string, zoom: number, url?: string) => {
-    zoomCalls.push({ pageId, zoom, url: url ?? "" });
+  let nativeGeneration = 1;
+  const writeZoom = async (pageId: string, zoom: number, url?: string, generation?: number) => {
+    zoomCalls.push({ pageId, zoom, url, generation });
     await holdZoom;
     const current = pagesStore.getState().navigation[pageId]?.url;
-    if (!current || (url !== undefined && url !== current)) return null;
+    if (!current || (url !== undefined && url !== current) || (generation !== undefined && generation !== nativeGeneration)) return null;
     zoomByUrl.set(current, zoom);
     return zoom;
   };
@@ -172,7 +174,7 @@ function loadActions({ os, sharesWithPrint, holdZoom }: { os: "ios" | "android";
     "./findTiming": { markFindPhase: () => undefined, markFindPressed: () => undefined },
     "../voice/store": { closeVoiceSearch: () => undefined, useVoice: createStore({ open: false }) },
     "../../platform/network": { addOnlineAgainListener: () => () => undefined },
-    "../telemetry/telemetry": { countUsage: () => undefined, usageCountingWindow: () => 0 },
+    "../telemetry/telemetry": { countUsage: () => undefined, usageCountingWindow: () => () => undefined },
     "../../lib/telemetrySchema": { geminiNanoMissingCount: () => undefined, pageSummaryOpenedCount: () => undefined, pageSummarySettledCounts: () => [] },
     "../pageSummary/enabled": { pageSummariesEnabled: () => false, pageSummariesRevision: () => 0, refreshPageSummariesEnabled: () => undefined },
     "../browse/archiveCard": { dismissArchiveCard: () => undefined },
@@ -203,6 +205,7 @@ function loadActions({ os, sharesWithPrint, holdZoom }: { os: "ios" | "android";
       closeMenuSubpageFromNative: (token: number) => void;
       closePageMenu: () => void;
       openAllSiteSettings: () => void;
+      stepSiteZoom: typeof import("./actions.ts").stepSiteZoom;
       zoomIn: () => void;
       zoomOut: () => void;
       pageMenuPresentation: (event: { phase: "appear" | "disappear" | "release" | "dismiss"; token: number }) => void;
@@ -216,8 +219,16 @@ function loadActions({ os, sharesWithPrint, holdZoom }: { os: "ios" | "android";
     zoomCalls,
     zoomByUrl,
     navigate: (url: string, isLoading = false) => {
-      const document = (pagesStore.getState().navigation[tab.id]?.document ?? 0) + 1;
-      pagesStore.setState({ navigation: { [tab.id]: { url, isLoading, pageZoom: zoomByUrl.get(url) ?? 1, document } } });
+      nativeGeneration++;
+      pagesStore.setState({ navigation: { [tab.id]: { url, isLoading, pageZoom: zoomByUrl.get(url) ?? 1, navigationGeneration: nativeGeneration } } });
+    },
+    startUnreportedReload: () => { nativeGeneration++; },
+    currentZoomContext: () => {
+      const actions = moduleObj.exports as typeof import("./actions.ts");
+      const generation = pagesStore.getState().navigation[tab.id]?.navigationGeneration;
+      const context = actions.siteSettingsZoomContext(tab.id, pageUiStore.getState().siteSettingsOpening, generation);
+      assert.ok(context);
+      return context;
     },
     emitPageEvent: (event: PageEngineEvent) => pageListener?.(event),
     tab,
@@ -304,7 +315,7 @@ test("two queued zoom presses on site A leave site B's saved zoom alone", async 
   actions.zoomIn();
   actions.zoomIn();
   await Promise.resolve();
-  assert.deepEqual(zoomCalls, [{ pageId: tab.id, zoom: 1.15, url: tab.url }]);
+  assert.deepEqual(zoomCalls, [{ pageId: tab.id, zoom: 1.15, url: tab.url, generation: 1 }]);
   navigate(siteB);
   hold.release();
   await new Promise<void>((resolve) => setImmediate(resolve));
@@ -315,18 +326,54 @@ test("two queued zoom presses on site A leave site B's saved zoom alone", async 
 
 test("plus then minus before JS sees any new zoom sends both steps", async () => {
   const hold = holdZoomWrites();
-  const { actions, tab, zoomCalls, zoomByUrl } = loadActions({ os: "ios", sharesWithPrint: true, holdZoom: hold.promise });
-  const sitePage = readFileSync(resolve(PAGE_DIR, "../../components/browsing/SystemSitePage.tsx"), "utf8");
-  assert.match(sitePage, /<PageZoomStepper[^>]+onStep=\{stepZoom\}/);
+  const { actions, currentZoomContext, tab, zoomCalls, zoomByUrl } = loadActions({ os: "ios", sharesWithPrint: true, holdZoom: hold.promise });
   await actions.openPageMenu();
   actions.openSiteSettings();
-  actions.zoomIn();
-  actions.zoomOut();
+  const context = currentZoomContext();
+  actions.stepSiteZoom(1, context);
+  actions.stepSiteZoom(-1, context);
   await Promise.resolve();
   hold.release();
   await new Promise<void>((resolve) => setImmediate(resolve));
 
   assert.deepEqual(zoomCalls.map(({ zoom }) => zoom), [1.15, 1]);
+  assert.equal(zoomByUrl.get(tab.url), 1);
+});
+
+test("a delayed native zoom tap cannot target the next site even if Site Settings reopens", async () => {
+  const { actions, currentZoomContext, navigate, zoomCalls, zoomByUrl } = loadActions({ os: "ios", sharesWithPrint: true });
+  const siteB = "https://other.example/";
+  await actions.openPageMenu();
+  actions.openSiteSettings();
+  const siteAContext = currentZoomContext();
+  zoomByUrl.set(siteB, 0.85);
+  navigate(siteB);
+  actions.stepSiteZoom(1, siteAContext);
+  actions.openSiteSettings();
+  actions.stepSiteZoom(1, siteAContext);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.deepEqual(zoomCalls, []);
+  assert.equal(zoomByUrl.get(siteB), 0.85);
+
+  actions.stepSiteZoom(1, currentZoomContext());
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(zoomByUrl.get(siteB), 1);
+});
+
+test("native zoom receives the generation before an unreported same-URL reload", async () => {
+  const hold = holdZoomWrites();
+  const { actions, currentZoomContext, startUnreportedReload, tab, zoomCalls, zoomByUrl } = loadActions({ os: "ios", sharesWithPrint: true, holdZoom: hold.promise });
+  await actions.openPageMenu();
+  actions.openSiteSettings();
+  zoomByUrl.set(tab.url, 1);
+
+  actions.stepSiteZoom(1, currentZoomContext());
+  await Promise.resolve();
+  assert.deepEqual(zoomCalls, [{ pageId: tab.id, zoom: 1.15, url: tab.url, generation: 1 }]);
+  startUnreportedReload();
+  hold.release();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+
   assert.equal(zoomByUrl.get(tab.url), 1);
 });
 
@@ -357,7 +404,7 @@ test("a native pop from the previous presentation leaves reopened Site Settings 
   assert.equal(pageUiStore.getState().menuPage, "main");
 });
 
-test("All Site Settings opens Settings once the current menu has dismissed", async () => {
+test("two All Site Settings taps open Settings once the current menu has dismissed", async () => {
   const { actions, pageUiStore, settingsCalls } = loadActions({ os: "ios", sharesWithPrint: true });
   await actions.openPageMenu();
   const previous = pageUiStore.getState().menuOpening;
@@ -367,6 +414,7 @@ test("All Site Settings opens Settings once the current menu has dismissed", asy
   const token = pageUiStore.getState().menuOpening;
 
   actions.openAllSiteSettings();
+  actions.openAllSiteSettings();
   assert.equal(pageUiStore.getState().menuOpen, false);
   actions.pageMenuPresentation({ phase: "dismiss", token: previous });
   actions.pageMenuPresentation({ phase: "disappear", token });
@@ -374,4 +422,24 @@ test("All Site Settings opens Settings once the current menu has dismissed", asy
   actions.pageMenuPresentation({ phase: "dismiss", token });
   actions.pageMenuPresentation({ phase: "disappear", token });
   assert.deepEqual(settingsCalls, [{ page: "siteSettings" }]);
+});
+
+test("All Site Settings still opens after the same tab navigates during dismissal", async () => {
+  const { actions, navigate, pageUiStore, settingsCalls } = loadActions({ os: "ios", sharesWithPrint: true });
+  await actions.openPageMenu();
+  actions.openSiteSettings();
+  const token = pageUiStore.getState().menuOpening;
+
+  actions.openAllSiteSettings();
+  navigate("https://other.example/");
+  actions.pageMenuPresentation({ phase: "disappear", token });
+  assert.deepEqual(settingsCalls, []);
+  actions.pageMenuPresentation({ phase: "dismiss", token });
+  assert.deepEqual(settingsCalls, [{ page: "siteSettings" }]);
+});
+
+test("Content Blockers adds the count to the switch label and preserves its native value", () => {
+  const words = readFileSync(PAGE_MENU_WORDS_PATH, "utf8");
+  assert.ok(words.includes('label={detail ? `${title}, Blocked ${detail}` : title}'));
+  assert.doesNotMatch(words, /accessibilityValue/);
 });

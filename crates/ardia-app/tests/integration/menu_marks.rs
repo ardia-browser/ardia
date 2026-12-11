@@ -1,12 +1,8 @@
-use std::sync::Arc;
-
+use ardia_state::ProfileId;
 use ardia_state::actions::{Action, NewTab};
-use ardia_state::ids::IdGen;
 use ardia_state::model::TabPin;
-use ardia_state::persistence::session::{LoadOptions, SessionData};
 use ardia_state::settings::SettingsPatch;
 use ardia_state::windows::WindowKind;
-use ardia_state::{BrowserState, ProfileId};
 use ardia_ui::UiHost;
 
 use crate::common::Harness;
@@ -326,6 +322,12 @@ fn close_peek_names_the_close_only_while_the_peek_is_shown_and_the_bar_is_shut()
 
 #[cfg(target_os = "macos")]
 mod bar {
+    use std::sync::Arc;
+
+    use ardia_state::BrowserState;
+    use ardia_state::ids::IdGen;
+    use ardia_state::persistence::session::{LoadOptions, SessionData};
+
     use super::*;
     use ardia_app::menu_bridge::native;
     use ardia_engine::macos::menu::{MenuBar, MenuItem};

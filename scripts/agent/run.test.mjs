@@ -660,6 +660,15 @@ test("without --local a gpui-checks.sh run on a short disk still goes to CI", { 
   assert.equal(cargo, "");
 });
 
+test("without --local GPUI_CHECKS_CI still sends a gpui-checks.sh run that found a free slot here to CI", { skip: !canLock && "needs lockf or flock" }, () => {
+  const { result, cargo, pushes, gh } = nestedChecksRun(["--check", "--", "scripts/gpui-checks.sh", "--crates", "ardia-ui", "fmt"], { GPUI_CHECKS_CI: "1", AC_RUN_HOSTS: "" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /--ci; sending it to CI/);
+  assert.match(gh, /dispatches/);
+  assert.match(pushes, /refs\/heads\/agent-check\//);
+  assert.equal(cargo, "");
+});
+
 test("agent-check push succeeds on the first try, retries once on a failure, and reports git's error after two failures", { skip: !canLock && "needs lockf or flock" }, () => {
   const firstTry = runWithPushWrapper(0, "fatal: unused");
   assert.equal(firstTry.result.status, 0, firstTry.result.stderr);

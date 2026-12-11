@@ -11,14 +11,14 @@
 # scripts/agent/pick-host finds (from AC_RUN_HOSTS, default PICK_HOSTS or mbp1 mini2 mini, this Mac left out; set it
 # empty to skip), exactly as --host does with the same --wait, and goes to CI when no Mac qualifies, the one picked is
 # unreachable, or its slots stay busy. With the opt-in push guard on, a gpui-checks.sh run skips the other Macs, whose
-# runs it can't record. In a slot here or on another Mac the command runs with GPUI_CHECKS_HERE=1, so a gpui-checks.sh in
-# it checks in that slot instead of handing itself back to scripts/agent/run. For another Mac or CI the working tree
-# (tracked changes and new files that aren't ignored, secrets-like names and files over 5 MB left out) is committed as a
-# snapshot. For CI it is pushed to agent-check/<nonce>, and the Agent check workflow (.github/workflows/agent-check.yml,
-# dispatched on main so the workflow is main's) runs the command from the repository root on GitHub's macos-26. That run
-# restores the Cargo cache the GPUI workflow saved on main for the same runner, never writes one, and deletes the branch
-# when it ends. To reuse that cache it builds tests with the GPUI jobs' test profile: no debug info, so backtraces carry
-# no line numbers.
+# runs it can't record. With --local, on another Mac, or when it waits here because gh isn't signed in, the command runs
+# with GPUI_CHECKS_HERE=1, so a gpui-checks.sh in it checks in that slot instead of handing itself back to
+# scripts/agent/run. For another Mac or CI the working tree (tracked changes and new files that aren't ignored,
+# secrets-like names and files over 5 MB left out) is committed as a snapshot. For CI it is pushed to
+# agent-check/<nonce>, and the Agent check workflow (.github/workflows/agent-check.yml, dispatched on main so the
+# workflow is main's) runs the command from the repository root on GitHub's macos-26. That run restores the Cargo cache
+# the GPUI workflow saved on main for the same runner, never writes one, and deletes the branch when it ends. To reuse
+# that cache it builds tests with the GPUI jobs' test profile: no debug info, so backtraces carry no line numbers.
 #   --local          never go to CI or another Mac: wait for a slot here up to --wait (default 500 with --local), even
 #                    on battery or a short disk.
 #   --ci             go straight to CI.
@@ -130,7 +130,8 @@ lane=()
 ((check == 1)) && lane=(--check)
 if [[ ( $mode == auto || $mode == local ) && -z "$blocked" ]]; then
   marks=$(mktemp -d "${TMPDIR:-/tmp}/agent-run.XXXXXX") || exit 1
-  AC_LOCKED_STARTED="$marks/started" GPUI_CHECKS_HERE=1 "$here/locked" cargo ${lane[@]+"${lane[@]}"} --wait "$wait" ${as:+--as "$as"} -- "$@"
+  [[ $mode == local ]] && export GPUI_CHECKS_HERE=1
+  AC_LOCKED_STARTED="$marks/started" "$here/locked" cargo ${lane[@]+"${lane[@]}"} --wait "$wait" ${as:+--as "$as"} -- "$@"
   status=$?
   started=0
   [[ -e "$marks/started" ]] && started=1

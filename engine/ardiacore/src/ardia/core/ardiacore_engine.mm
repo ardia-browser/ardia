@@ -18,6 +18,7 @@
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
 #include "chrome/browser/apps/platform_apps/shortcut_manager.h"
+#include "chrome/browser/ardia/ac_cli_tab_interceptors.h"
 #include "chrome/browser/ardia/ac_engine.h"
 #include "chrome/browser/ardia/ac_tab_restore.h"
 #include "chrome/browser/browser_process.h"
@@ -164,6 +165,7 @@ namespace ardiacore {
 void OnEngineStarted() {
   StartApplyingProfilePrefs();
   ardia::StartTabHistoryCleaner();
+  ardia::InstallCliTabInterceptors();
   InstallPermissionPrompts();
   StartMediaCaptureObserver();
   InstallExternalAppPrompts();
@@ -437,6 +439,27 @@ extern "C" __attribute__((visibility("default"))) int ArdiaCoreMain(
 
 + (void)setPagesPickDisplayMedia:(BOOL)pagesPick {
   ardiacore::SetPagesPickDisplayMedia(pagesPick);
+}
+
++ (BOOL)nativeDisplayPicker {
+  return ardiacore::IsNativeDisplayPickerAvailable();
+}
+
++ (void)pickNativeDisplaySource:(BOOL)window
+                     completion:(void (^)(NSString* _Nullable sourceId))completion {
+  ardiacore::PickNativeDisplaySource(
+      window, base::BindOnce(
+                  [](void (^completion)(NSString*), std::string source) {
+                    completion(source.empty() ? nil : base::SysUTF8ToNSString(source));
+                  },
+                  completion));
+}
+
++ (void)closeNativeDisplaySource:(NSString*)sourceId {
+  if (!sourceId.length) {
+    return;
+  }
+  ardiacore::CloseNativeDisplaySource(base::SysNSStringToUTF8(sourceId));
 }
 
 + (NSDictionary<NSString*, NSNumber*>*)desktopCaptureAudio {

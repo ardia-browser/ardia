@@ -103,56 +103,9 @@ unsafe extern "C" fn host_event(_: *mut c_void, json: *const c_char) {
     })
 }
 
-fn key_event(question: &Value) -> Option<KeyEvent> {
-    question
-        .get("event")
-        .and_then(|event| serde_json::from_value(event.clone()).ok())
-}
-
 fn answer_question(shared: &MacShared, question: &Value) -> Option<bool> {
     let policy = shared.policy.read().clone();
-    let window = question
-        .get("window")
-        .and_then(Value::as_u64)
-        .and_then(EngineWindowId::from_raw);
-    let tab = question
-        .get("tab")
-        .and_then(Value::as_u64)
-        .and_then(EngineTabId::from_raw);
-    let payload = question.get("payload").cloned().unwrap_or(Value::Null);
-    Some(match question.get("question")?.as_str()? {
-        "listening" => shared.bus.has_subscribers(),
-        "reservedKey" => {
-            let modifiers = Modifiers(
-                question
-                    .get("modifiers")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0) as u32,
-            );
-            ["key", "unshiftedKey"]
-                .iter()
-                .filter_map(|field| question.get(*field).and_then(Value::as_str))
-                .any(|key| {
-                    !key.is_empty() && policy.is_reserved_key(&KeyChord::new(key, modifiers))
-                })
-        }
-        "reservedKeyEvent" => policy.is_reserved_key(&key_event(question)?.chord()),
-        "windowShouldClose" => policy.window_should_close(window?),
-        "preHandleKey" => policy.pre_handle_key(window?, &key_event(question)?),
-        "handleKey" => policy.handle_key(window?, &key_event(question)?),
-        "extensionActionPopup" => {
-            shared.bus.has_subscribers() && policy.takes_extension_popup(tab, &payload)
-        }
-        "extensionActionShortcut" => {
-            shared.bus.has_subscribers() && policy.takes_extension_shortcut(tab, &payload)
-        }
-        "holdsTerminate" => policy.holds_terminate(),
-        "validateMenuItem" => policy.menu_item_enabled(
-            question.get("command")?.as_str()?,
-            question.get("arg").and_then(Value::as_str),
-        ),
-        _ => return None,
-    })
+    crate::policy::decide(&*policy, &|| shared.bus.has_subscribers(), question)
 }
 
 unsafe extern "C" fn host_decide(_: *mut c_void, json: *const c_char) -> i32 {
@@ -184,41 +137,7 @@ unsafe extern "C" fn host_new_window(_: *mut c_void, profile: u64, kind: *const 
 
 fn answer_json(shared: &MacShared, question: &Value) -> Option<Value> {
     let policy = shared.policy.read().clone();
-    if question.get("question")?.as_str()? == "armedFilePanel" {
-        let window = question
-            .get("window")
-            .and_then(Value::as_u64)
-            .and_then(EngineWindowId::from_raw)?;
-        let ask = crate::policy::FilePanelAsk::from_question(question);
-        return Some(policy.armed_file_panel(window, &ask).to_answer());
-    }
-    let tab = question
-        .get("tab")
-        .and_then(Value::as_u64)
-        .and_then(EngineTabId::from_raw)?;
-    match question.get("question")?.as_str()? {
-        "armedFileChooser" => {
-            let ask = crate::policy::FileChooserAsk::from_question(question)?;
-            Some(policy.armed_file_chooser(tab, &ask).to_answer())
-        }
-        "contextMenuItems" => {
-            let value = question
-                .get("value")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned();
-            let target = match question.get("on").and_then(Value::as_str)? {
-                "selection" => ContextMenuTarget::Selection(value),
-                "page" => ContextMenuTarget::Page(value),
-                _ => return None,
-            };
-            serde_json::to_value(policy.context_menu_items(tab, &target)).ok()
-        }
-        "runContextMenu" => {
-            policy.run_context_menu(tab, question.get("menu").unwrap_or(&Value::Null))
-        }
-        _ => None,
-    }
+    crate::policy::answer_json(&*policy, question)
 }
 
 unsafe extern "C" fn host_answer(_: *mut c_void, json: *const c_char) -> *mut c_char {
@@ -282,6 +201,15 @@ pub(crate) fn take_text(text: *mut c_char) -> Option<String> {
     let copied = text_of(text);
     unsafe { ffi::ardia_bridge_free(text) };
     copied
+}
+
+fn checked_container(container: Option<&str>) -> EngineResult<()> {
+    match container {
+        Some(container) if !crate::types::valid_container_id(container) => {
+            Err(EngineError::bad_argument("that is not a container id"))
+        }
+        _ => Ok(()),
+    }
 }
 
 pub(crate) fn status_error(status: ffi::Status, gone: impl FnOnce() -> EngineError) -> EngineError {
@@ -410,10 +338,10 @@ pub fn is_main_thread() -> bool {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize)]
-#[serde(default)]
 pub struct ClassCheck {
     pub missing: Vec<String>,
     pub foreign: Vec<String>,
+    #[serde(default)]
     pub optional: Vec<String>,
 }
 
@@ -429,18 +357,28 @@ impl ClassCheck {
     }
 }
 
-pub fn class_check(library: Option<&EngineLibrary>) -> ClassCheck {
+pub fn parse_class_check(text: Option<&str>) -> Result<ClassCheck, String> {
+    let text = text.ok_or_else(|| "class check returned no response".to_owned())?;
+    let value: Value = serde_json::from_str(text)
+        .map_err(|error| format!("class check returned invalid JSON: {error}"))?;
+    if !value.is_object() {
+        return Err("class check returned non-object JSON".to_owned());
+    }
+    serde_json::from_value(value)
+        .map_err(|error| format!("class check returned invalid JSON: {error}"))
+}
+
+pub fn class_check(library: Option<&EngineLibrary>) -> Result<ClassCheck, String> {
     let image = library
         .and_then(|library| CString::new(library.path().as_os_str().as_encoded_bytes()).ok());
-    take_text(unsafe {
+    let text = take_text(unsafe {
         ffi::ardia_bridge_check_classes(
             image
                 .as_ref()
                 .map_or(std::ptr::null(), |path| path.as_ptr()),
         )
-    })
-    .and_then(|text| serde_json::from_str(&text).ok())
-    .unwrap_or_default()
+    });
+    parse_class_check(text.as_deref())
 }
 
 pub const SLEEP_IF_UNUSED_SELECTOR: &str = "sleepIfUnused";
@@ -502,14 +440,17 @@ pub unsafe fn wake_tab_object_if_sleeping(tab: *mut c_void) -> bool {
 }
 
 pub fn missing_classes() -> Vec<String> {
-    class_check(None).missing
+    match class_check(None) {
+        Ok(check) => check.missing,
+        Err(error) => vec![error],
+    }
 }
 
 fn preflight(library: &'static EngineLibrary) -> Result<(), String> {
     if library.set_event_sink().is_none() {
         return Err(format!("it has no {}", abi::SET_EVENT_SINK_SYMBOL));
     }
-    let check = class_check(Some(library));
+    let check = class_check(Some(library))?;
     if !check.missing.is_empty() {
         return Err(format!("it doesn't define {}", check.missing.join(", ")));
     }
@@ -677,6 +618,10 @@ impl MacEngine {
         unsafe { ffi::ardia_bridge_reports_profile_acquisition() }
     }
 
+    pub fn supports_native_display_picker(&self) -> bool {
+        unsafe { ffi::ardia_bridge_supports_native_display_picker() }
+    }
+
     pub fn on_profile_acquired(&self, acquired: impl FnOnce(&Path) -> i32 + 'static) {
         PROFILE_ACQUIRED.with(|slot| *slot.borrow_mut() = Some(Box::new(acquired)));
         unsafe { ffi::ardia_bridge_set_profile_acquired(Some(profile_acquired)) };
@@ -696,7 +641,11 @@ impl MacEngine {
         if options.background {
             platform::install_background_guard()?;
         }
-        self.run_with_args(&options.to_args())
+        let mut launch_options = options.clone();
+        if launch_options.native_share_picker && !self.supports_native_display_picker() {
+            launch_options.native_share_picker = false;
+        }
+        self.run_with_args(&launch_options.to_args())
     }
 
     pub fn resolves_service(&self, name: &str) -> bool {
@@ -1030,6 +979,13 @@ impl BrowserEngine for MacEngine {
         })
     }
 
+    fn pick_native_display_source(&self, window: bool) -> Reply<Option<String>> {
+        self.engine_async(
+            &json!({ "op": "pickNativeDisplaySource", "window": window }),
+            |c| field(&payload(c)?, "source"),
+        )
+    }
+
     fn default_profile(&self) -> EngineResult<EngineProfileId> {
         let value = self.engine_call(&json!({ "op": "defaultProfile" }))?;
         value
@@ -1082,11 +1038,14 @@ impl BrowserEngine for MacEngine {
         &self,
         profile: EngineProfileId,
         path: &str,
-    ) -> EngineResult<Option<String>> {
-        typed(self.profile_call(
-            profile,
-            &json!({ "op": "loadComponentExtension", "path": path }),
-        )?)
+    ) -> Reply<Option<String>> {
+        Reply::ready(
+            self.profile_call(
+                profile,
+                &json!({ "op": "loadComponentExtension", "path": path }),
+            )
+            .and_then(typed),
+        )
     }
 
     fn sleep_idle_profile(
@@ -1147,6 +1106,40 @@ impl BrowserEngine for MacEngine {
         )
     }
 
+    fn clear_container(
+        &self,
+        profile: EngineProfileId,
+        container: &str,
+        kinds: &[BrowsingDataKind],
+        since_ms: Option<f64>,
+        origin: Option<&str>,
+    ) -> Reply<()> {
+        if since_ms.is_some_and(|since| !since.is_finite()) {
+            return Reply::err(EngineError::bad_argument(
+                "the start time must be a finite number",
+            ));
+        }
+        if let Err(problem) = checked_container(Some(container)) {
+            return Reply::err(problem);
+        }
+        self.profile_async(
+            profile,
+            &json!({ "op": "container_clear", "container": container, "types": kinds, "since": since_ms, "origin": origin }),
+            |completion| payload(completion).map(|_| ()),
+        )
+    }
+
+    fn delete_container(&self, profile: EngineProfileId, container: &str) -> Reply<()> {
+        if let Err(problem) = checked_container(Some(container)) {
+            return Reply::err(problem);
+        }
+        self.profile_async(
+            profile,
+            &json!({ "op": "container_delete", "container": container }),
+            |completion| payload(completion).map(|_| ()),
+        )
+    }
+
     fn create_window(&self, frame: Rect) -> EngineResult<EngineWindowId> {
         if !frame.is_valid() {
             return Err(EngineError::bad_argument(
@@ -1203,10 +1196,11 @@ impl BrowserEngine for MacEngine {
     }
 
     fn open_tab(&self, window: EngineWindowId, request: OpenTab) -> EngineResult<EngineTabId> {
+        checked_container(request.container.as_deref())?;
         let value = self.window_profile_call(
             window,
             request.profile,
-            &json!({ "op": "openTab", "url": request.url, "profile": request.profile, "foreground": request.foreground }),
+            &json!({ "op": "openTab", "url": request.url, "profile": request.profile, "foreground": request.foreground, "container": request.container }),
         )?;
         tab_id(value)?.ok_or_else(|| EngineError::failed("the engine opened no tab"))
     }
@@ -1231,8 +1225,10 @@ impl BrowserEngine for MacEngine {
         state: Option<&str>,
         profile: EngineProfileId,
         foreground: bool,
+        container: Option<&str>,
     ) -> EngineResult<Option<EngineTabId>> {
-        tab_id(self.window_profile_call(window, profile, &json!({ "op": "restoreTab", "state": state, "profile": profile, "foreground": foreground }))?)
+        checked_container(container)?;
+        tab_id(self.window_profile_call(window, profile, &json!({ "op": "restoreTab", "state": state, "profile": profile, "foreground": foreground, "container": container }))?)
     }
 
     fn duplicate_tab(
@@ -1241,8 +1237,10 @@ impl BrowserEngine for MacEngine {
         source: EngineTabId,
         profile: EngineProfileId,
         foreground: bool,
+        container: Option<&str>,
     ) -> EngineResult<Option<EngineTabId>> {
-        tab_id(self.window_profile_call(window, profile, &json!({ "op": "duplicateTab", "source": source, "profile": profile, "foreground": foreground }))?)
+        checked_container(container)?;
+        tab_id(self.window_profile_call(window, profile, &json!({ "op": "duplicateTab", "source": source, "profile": profile, "foreground": foreground, "container": container }))?)
     }
 
     fn adopt_tab(&self, window: EngineWindowId, tab: EngineTabId) -> EngineResult<Adoption> {
@@ -2740,6 +2738,19 @@ mod tests {
     }
 
     #[test]
+    fn parse_class_check_rejects_none_empty_and_malformed_json() {
+        assert!(parse_class_check(None).is_err());
+        assert!(parse_class_check(Some("")).is_err());
+        assert!(parse_class_check(Some("{}")).is_err());
+        assert!(parse_class_check(Some("{\"missing\":[]}")).is_err());
+        assert!(parse_class_check(Some("[[], [], []]")).is_err());
+        assert!(parse_class_check(Some("null")).is_err());
+        let ok = parse_class_check(Some("{\"missing\":[],\"foreign\":[]}")).unwrap();
+        assert!(ok.is_clean());
+        assert!(ok.optional.is_empty());
+    }
+
+    #[test]
     fn waking_loads_only_a_sleeping_tab() {
         let awake = tab::<4>(true);
         assert!(!unsafe { wake_tab_object_if_sleeping(ptr(&awake)) });
@@ -2749,5 +2760,29 @@ mod tests {
         assert!(unsafe { wake_tab_object_if_sleeping(ptr(&asleep)) });
         assert_eq!(STATES[5].loads.load(Ordering::SeqCst), 1);
         assert!(!unsafe { wake_tab_object_if_sleeping(std::ptr::null_mut()) });
+    }
+
+    #[test]
+    fn document_commit_dismisses_popup_sheets_and_clears_early_asks() {
+        unsafe extern "C" {
+            fn ardia_bridge_test_popup_external_ask_commit_cleanup(
+                out_error: *mut *mut c_char,
+            ) -> bool;
+        }
+        let _slot = HOST_SLOT.lock();
+        let mut error = std::ptr::null_mut();
+        let ok = unsafe { ardia_bridge_test_popup_external_ask_commit_cleanup(&mut error) };
+        let detail = if error.is_null() {
+            String::new()
+        } else {
+            let text = unsafe {
+                std::ffi::CStr::from_ptr(error)
+                    .to_string_lossy()
+                    .into_owned()
+            };
+            unsafe { ffi::ardia_bridge_free(error) };
+            text
+        };
+        assert!(ok, "{detail}");
     }
 }

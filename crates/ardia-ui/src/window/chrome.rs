@@ -22,6 +22,7 @@ pub struct ChromeUi {
     pub menu: Option<(MenuTarget, Point<Pixels>)>,
     pub rename: Option<RenameTarget>,
     pub url_hover: bool,
+    pub url_buttons_hover: bool,
     pub zoom_bubble: bool,
     pub overlay_closed_epoch: u64,
     pub edge: bool,
@@ -34,6 +35,7 @@ pub struct ChromeUi {
     pub scale_bits: u32,
     pub snapshot_epoch: (u64, u64),
     pub a11y_active: bool,
+    pub middle_tab: Option<TabId>,
 }
 
 pub struct Chrome<'a> {
@@ -72,6 +74,17 @@ impl<'a> Chrome<'a> {
 
     pub fn is_active(&self, tab: &TabId) -> bool {
         self.active.is_some_and(|active| &active.id == tab)
+    }
+
+    pub fn shows_extension_new_tab_page(&self, tab: Option<&Tab>) -> bool {
+        tab.is_some_and(|tab| {
+            crate::content::toolbar::shows_extension_new_tab_page(
+                Some(tab),
+                self.host
+                    .extension_new_tab_page(&self.window.id, &tab.id)
+                    .as_deref(),
+            )
+        })
     }
 
     pub fn is_selected(&self, tab: &TabId) -> bool {
@@ -121,8 +134,19 @@ impl<'a> Chrome<'a> {
     }
 }
 
+pub fn display_title(tab: &Tab) -> String {
+    let title = tab.display_title();
+    if title == "New Tab"
+        && (tab.own_title().is_empty()
+            || (tab.custom_title.is_none() && ardia_state::tabs::is_new_tab_url(&tab.url)))
+    {
+        return crate::i18n::tr(&title).to_owned();
+    }
+    title
+}
+
 pub fn tab_title(tab: &Tab) -> SharedString {
-    SharedString::from(tab.display_title())
+    SharedString::from(display_title(tab))
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -132,6 +156,7 @@ pub struct TabDrag {
     pub favicon: Favicon,
     pub p: Palette,
     pub whole: Option<WholeSplit>,
+    pub container: Option<crate::sidebar::row_look::ContainerMark>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -159,16 +184,20 @@ impl TabDragGhost {
     }
 }
 
+const TAB_DRAG_GHOST_RADIUS: f32 = 10.0;
+const TAB_DRAG_GHOST_BORDER: f32 = 0.5;
+
 impl Render for TabDragGhost {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let p = &self.drag.p;
         div()
+            .relative()
             .w(px(200.))
             .h(px(34.))
             .px(px(9.))
-            .rounded(px(10.))
+            .rounded(px(TAB_DRAG_GHOST_RADIUS))
             .bg(Hsla::white().opacity(0.15))
-            .border(px(0.5))
+            .border(px(TAB_DRAG_GHOST_BORDER))
             .border_color(p.tab_selected_border)
             .flex()
             .items_center()
@@ -176,6 +205,13 @@ impl Render for TabDragGhost {
             .text_size(px(crate::primitives::tokens::type_size::body()))
             .font_weight(FontWeight::MEDIUM)
             .text_color(p.text)
+            .when_some(self.drag.container, |d, mark| {
+                d.child(crate::sidebar::row_look::container_wash_inside_border(
+                    mark,
+                    TAB_DRAG_GHOST_RADIUS,
+                    TAB_DRAG_GHOST_BORDER,
+                ))
+            })
             .child(render_favicon(&self.drag.favicon, 16., p))
             .child(
                 div()
@@ -288,7 +324,7 @@ impl TabHoverCard {
                             div()
                                 .text_size(px(crate::primitives::tokens::type_size::caption()))
                                 .text_color(p.text_tertiary)
-                                .child("This tab needs to reload"),
+                                .child(crate::i18n::t("This tab needs to reload")),
                         ),
                 )
             })

@@ -302,12 +302,41 @@ pub fn slider_value(position: f32, left: f32, width: f32, steps: Option<u32>) ->
     }
 }
 
+pub fn slider_nudged(value: f32, steps: Option<u32>, by: i32) -> f32 {
+    let step = match steps {
+        Some(steps) if steps > 0 => 1.0 / steps as f32,
+        _ => 0.1,
+    };
+    snapped((value + step * by as f32).clamp(0.0, 1.0), steps)
+}
+
+fn snapped(value: f32, steps: Option<u32>) -> f32 {
+    match steps {
+        Some(steps) if steps > 0 => (value * steps as f32).round() / steps as f32,
+        _ => value,
+    }
+}
+
+pub fn slider_key(keystroke: &gpui::Keystroke, value: f32, steps: Option<u32>) -> Option<f32> {
+    if keystroke.modifiers.modified() {
+        return None;
+    }
+    match keystroke.key.as_str() {
+        "left" | "down" => Some(slider_nudged(value, steps, -1)),
+        "right" | "up" => Some(slider_nudged(value, steps, 1)),
+        "home" => Some(0.0),
+        "end" => Some(1.0),
+        _ => None,
+    }
+}
+
 #[derive(IntoElement)]
 pub struct Slider {
     id: ElementId,
     key: u64,
     value: f32,
     steps: Option<u32>,
+    keyboard: Option<(SharedString, SharedString)>,
     p: Palette,
     on_change: Option<ValueHandler<f32>>,
 }
@@ -323,6 +352,7 @@ impl Slider {
             key,
             value: value.clamp(0.0, 1.0),
             steps: None,
+            keyboard: None,
             p: *p,
             on_change: None,
         }
@@ -333,6 +363,15 @@ impl Slider {
         self
     }
 
+    pub fn keyboard(
+        mut self,
+        label: impl Into<SharedString>,
+        value: impl Into<SharedString>,
+    ) -> Self {
+        self.keyboard = Some((label.into(), value.into()));
+        self
+    }
+
     pub fn on_change(mut self, handler: impl Fn(f32, &mut Window, &mut App) + 'static) -> Self {
         self.on_change = Some(Rc::new(handler));
         self
@@ -340,16 +379,58 @@ impl Slider {
 }
 
 impl RenderOnce for Slider {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let track = Rc::new(Cell::new(Bounds::<Pixels>::default()));
         let steps = self.steps;
         let key = self.key;
         let knob = 16.;
+        let value = self.value;
         let recorded = Rc::clone(&track);
         let pressed = self.on_change.clone();
         let dragged = self.on_change.clone();
+        let keyed = self.on_change.clone();
+        let focus = self
+            .keyboard
+            .as_ref()
+            .map(|_| keyboard_focus(&self.id, true, window, cx));
+        let ring = focus.as_ref().is_some_and(|focus| focus.is_focused(window));
+        let accent = self.p.form_accent;
+        let keyboard = focus.is_some();
         div()
             .id(self.id)
+            .when_some(self.keyboard, |this, (label, shown)| {
+                let nudge = |by: i32| {
+                    let handler = keyed.clone();
+                    move |_: Option<&gpui::accesskit::ActionData>,
+                          window: &mut Window,
+                          cx: &mut App| {
+                        if let Some(handler) = &handler {
+                            handler(slider_nudged(value, steps, by), window, cx);
+                        }
+                    }
+                };
+                this.a11y(Role::Slider, label)
+                    .aria_value(shown)
+                    .aria_numeric_value(f64::from(value))
+                    .aria_min_numeric_value(0.0)
+                    .aria_max_numeric_value(1.0)
+                    .on_a11y_action(gpui::accesskit::Action::Increment, nudge(1))
+                    .on_a11y_action(gpui::accesskit::Action::Decrement, nudge(-1))
+            })
+            .when_some(focus, |this, focus| {
+                let handler = keyed.clone();
+                this.track_focus(&focus).on_key_down(
+                    move |event: &gpui::KeyDownEvent, window, cx| {
+                        let Some(next) = slider_key(&event.keystroke, value, steps) else {
+                            return;
+                        };
+                        cx.stop_propagation();
+                        if let Some(handler) = &handler {
+                            handler(next, window, cx);
+                        }
+                    },
+                )
+            })
             .relative()
             .h(px(20.))
             .w_full()
@@ -389,10 +470,14 @@ impl RenderOnce for Slider {
                     .border_color(self.p.knob_border)
                     .shadow(vec![shadow(self.p.shadow.opacity(0.6), 1., 2.5)]),
             )
+            .when(ring, |this| this.child(focus_ring(accent, 10., false)))
             .on_mouse_down(
                 MouseButton::Left,
                 move |event: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
+                    if keyboard {
+                        window.prevent_default();
+                    }
                     let bounds = track.get();
                     if let Some(handler) = &pressed {
                         let value = slider_value(
@@ -478,6 +563,7 @@ pub struct Segmented {
     options: SmallVec<[(SharedString, Option<Icon>); 4]>,
     selected: usize,
     fill: bool,
+    disabled: bool,
     p: Palette,
     on_select: Option<ValueHandler<usize>>,
 }
@@ -489,18 +575,25 @@ impl Segmented {
             options: SmallVec::new(),
             selected,
             fill: false,
+            disabled: false,
             p: *p,
             on_select: None,
         }
     }
 
     pub fn option(mut self, label: impl Into<SharedString>, glyph: Option<Icon>) -> Self {
-        self.options.push((label.into(), glyph));
+        self.options
+            .push((crate::i18n::shared(label.into()), glyph));
         self
     }
 
     pub fn fill(mut self, fill: bool) -> Self {
         self.fill = fill;
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 
@@ -536,7 +629,9 @@ impl RenderOnce for Segmented {
         if thumb.is_some() {
             window.request_animation_frame();
         }
-        let handler = self.on_select;
+        let disabled = self.disabled;
+        let handler = self.on_select.filter(|_| !disabled);
+        let press = (!disabled).then_some(press_scale::CONTROL);
         let fill = self.fill;
         let thumb_radius = seg::segment_radius();
         let row_origin = Rc::clone(&row_left);
@@ -545,7 +640,7 @@ impl RenderOnce for Segmented {
                 pressing(
                     div().id(("segment", index)),
                     press_key(&self.id, format!("segment-{index}")),
-                    Some(press_scale::CONTROL),
+                    press,
                     window,
                     cx,
                 )
@@ -560,6 +655,12 @@ impl RenderOnce for Segmented {
             .border(px(seg::INSET))
             .border_color(p.control_border)
             .p(px(seg::INSET))
+            .when(disabled, |this| {
+                this.opacity(DISABLED_OPACITY)
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                    .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
+            })
             .child(
                 div()
                     .relative()
@@ -601,6 +702,7 @@ impl RenderOnce for Segmented {
                                 segment
                                     .a11y_button(label.clone())
                                     .aria_selected(on)
+                                    .aria_disabled(disabled)
                                     .relative()
                                     .h(px(seg::HEIGHT))
                                     .flex()
@@ -693,6 +795,7 @@ pub struct Checkbox {
     look: CheckLook,
     size: CheckSize,
     label: SharedString,
+    verbatim: bool,
     p: Palette,
     on_toggle: Option<ValueHandler<bool>>,
 }
@@ -711,7 +814,28 @@ impl Checkbox {
             disabled: false,
             look: CheckLook::Form,
             size: CheckSize::M,
+            label: crate::i18n::shared(label.into()),
+            verbatim: false,
+            p: *p,
+            on_toggle: None,
+        }
+    }
+
+    pub fn raw(
+        id: impl Into<ElementId>,
+        checked: bool,
+        label: impl Into<SharedString>,
+        p: &Palette,
+    ) -> Self {
+        Checkbox {
+            id: id.into(),
+            checked,
+            mixed: false,
+            disabled: false,
+            look: CheckLook::Form,
+            size: CheckSize::M,
             label: label.into(),
+            verbatim: true,
             p: *p,
             on_toggle: None,
         }
@@ -842,8 +966,12 @@ impl RenderOnce for Checkbox {
             pressed.scale,
         );
         row.when(!label.is_empty(), |row| {
-            row.a11y(Role::CheckBox, label.clone())
-                .aria_disabled(self.disabled)
+            let row = if self.verbatim {
+                row.a11y_raw(Role::CheckBox, label.clone())
+            } else {
+                row.a11y(Role::CheckBox, label.clone())
+            };
+            row.aria_disabled(self.disabled)
         })
         .aria_toggled(match (self.mixed, checked) {
             (true, _) => crate::primitives::a11y::Toggled::Mixed,
@@ -1206,6 +1334,10 @@ pub struct PopUp {
 
 impl PopUp {
     pub fn new(id: impl Into<ElementId>, title: impl Into<SharedString>, p: &Palette) -> Self {
+        Self::raw(id, crate::i18n::shared(title.into()), p)
+    }
+
+    pub fn raw(id: impl Into<ElementId>, title: impl Into<SharedString>, p: &Palette) -> Self {
         PopUp {
             id: id.into(),
             title: title.into(),

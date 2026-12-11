@@ -435,6 +435,7 @@ pub fn dia_menu_bar(context: &MenuContext) -> MenuBar {
                 .item(),
             sep(),
             command("Save Page As…", "savePage").item(),
+            command("Install Page as App…", "installPageAsApp").item(),
             submenu(
                 "Share",
                 vec![command("Share…", "share").key("s", OPT | CMD).item(), sep()],
@@ -490,6 +491,9 @@ pub fn dia_menu_bar(context: &MenuContext) -> MenuBar {
                 ],
             ),
             command("Capture…", "capture").key("2", SHIFT | CMD).item(),
+            command("Capture Visible Page", "captureVisiblePage")
+                .key("1", SHIFT | CMD)
+                .item(),
             command("Capture Full Page", "captureFullPage").item(),
             submenu(
                 "Spelling and Grammar",
@@ -583,12 +587,17 @@ pub fn dia_menu_bar(context: &MenuContext) -> MenuBar {
                     command("Top Tab Bar", "setTabLayout").arg("top").item(),
                     command("Show Tabs in Sidebar", "toggleTabLayout")
                         .key("s", SHIFT | CMD)
-                        .hidden()
                         .item(),
                     sep(),
                     command("Show Address Bar in Sidebar", "toggleAddressBar").item(),
                     command("Compact Toolbar", "toggleCompactToolbar").item(),
                     command("Show Full URL", "toggleFullUrl").item(),
+                    command("Adaptive Dark Mode", "toggleAdaptiveDarkMode").item(),
+                    command(
+                        "Adaptive Dark Mode for This Site",
+                        "toggleAdaptiveDarkModeForSite",
+                    )
+                    .item(),
                     sep(),
                     command("Auto-Hide Tabs", "toggleSidebar")
                         .key("s", CMD)
@@ -1119,6 +1128,31 @@ mod tests {
             commands.iter().filter(|c| c.command == "selectTab").count(),
             8
         );
+    }
+
+    #[test]
+    fn view_browser_layout_shows_the_tab_layout_toggle_with_its_shortcut() {
+        let bar = dia_menu_bar(&context());
+        let view = &bar.menus[3];
+        let layout = view
+            .items
+            .iter()
+            .find_map(|item| match item {
+                MenuItem::Submenu(menu) if menu.title == "Browser Layout" => Some(menu),
+                _ => None,
+            })
+            .expect("View has Browser Layout");
+        let toggle = layout
+            .items
+            .iter()
+            .find_map(|item| match item {
+                MenuItem::Command(command) if command.command == "toggleTabLayout" => Some(command),
+                _ => None,
+            })
+            .expect("Browser Layout has Show Tabs in Sidebar");
+        assert_eq!(toggle.title, "Show Tabs in Sidebar");
+        assert!(!toggle.hidden);
+        assert_eq!(toggle.shortcut, Some(Shortcut::new("s", SHIFT | CMD)));
     }
 
     #[test]

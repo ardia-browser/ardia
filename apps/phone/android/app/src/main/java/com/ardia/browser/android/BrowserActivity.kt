@@ -1,6 +1,7 @@
 package com.ardia.browser.android
 
 import android.content.Intent
+import android.content.IntentSender
 import android.content.res.Configuration
 import android.os.Bundle
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
@@ -8,11 +9,13 @@ import androidx.lifecycle.Lifecycle
 import com.ardia.browser.PageMediaFloat
 import com.ardia.phone.AppIcons
 import com.ardia.phone.FirstScreenDrawn
+import com.ardia.phone.HostTrips
 import com.ardia.phone.InsetHold
 import com.ardia.phone.InsetsLab
 import com.ardia.phone.JsProfiler
 import com.ardia.phone.LaunchSplash
 import com.ardia.phone.LookBudget
+import com.ardia.phone.LinkKey
 import com.ardia.phone.PhoneSystemLinks
 import com.ardia.phone.PictureInPicture
 import com.ardia.phone.ReactBack
@@ -44,6 +47,7 @@ class BrowserActivity : ReactActivity() {
         InsetsLab.watch(this)
         InsetHold.install(this)
         SystemBars.apply(window)
+        PhoneSystemLinks.trustLinksSignedWith(LinkKey.of(this))
         PhoneSystemLinks.activityStarted(intent, restored = savedInstanceState != null)
         if (savedInstanceState == null) TalkLab.startIfAsked(this)
         AppIcons.markTask(this)
@@ -62,6 +66,7 @@ class BrowserActivity : ReactActivity() {
     }
 
     override fun onResume() {
+        HostTrips.returned()
         super.onResume()
         SystemBars.apply(window)
         PictureInPicture.resumed(this)
@@ -73,6 +78,16 @@ class BrowserActivity : ReactActivity() {
         PictureInPicture.stopped(isInPictureInPictureMode)
         away = true
         AppIcons.applyWanted(this) { away }
+    }
+
+    @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
+    override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) {
+        HostTrips.forRequest(requestCode) { super.startActivityForResult(intent, requestCode, options) }
+    }
+
+    @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
+    override fun startIntentSenderForResult(intent: IntentSender, requestCode: Int, fillInIntent: Intent?, flagsMask: Int, flagsValues: Int, extraFlags: Int, options: Bundle?) {
+        HostTrips.forRequest(requestCode) { super.startIntentSenderForResult(intent, requestCode, fillInIntent, flagsMask, flagsValues, extraFlags, options) }
     }
 
     override fun onUserLeaveHint() {
@@ -98,6 +113,7 @@ class BrowserActivity : ReactActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        PhoneSystemLinks.trustLinksSignedWith(LinkKey.of(this))
         PhoneSystemLinks.receive(intent)
         TalkLab.startIfAsked(this)
     }

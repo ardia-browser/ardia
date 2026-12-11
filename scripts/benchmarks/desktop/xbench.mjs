@@ -2,7 +2,7 @@
 // Cross-browser benchmark: Ardia against Dia, Helium and Google Chrome on the release gate's rows that every Chromium
 // browser can be measured on the same way. One harness drives all four from outside the app, over CDP, with the same
 // local pages, window size, fresh profile per run and number of runs, interleaved browser by browser (A B C D, then
-// rotated). Method, fairness rules and results: docs/perf/vs-browsers.md.
+// rotated). Method, fairness rules and results: scripts/benchmarks/perf/vs-browsers.md.
 //
 //   node scripts/benchmarks/desktop/xbench.mjs run    --out <dir> [options]   measure (resumable: done items are skipped)
 //   node scripts/benchmarks/desktop/xbench.mjs check  --out <dir> [options]   one quick look per browser, nothing kept
@@ -77,6 +77,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { appEnv, isAlive, launchVariables, mergeLaunchEnv, sleep } from "../../lib/instance.mjs";
+import { forgetApps } from "../../lib/launchservices.mjs";
 import { mergeRivals, rivalWarnings, RivalsRefused } from "./xbench-rivals.mjs";
 import { appIdentity, copyCachedTemplate, fileSha256, keyProblems, lookupTemplate, storeTemplate, TEMPLATE_MAX_AGE_HOURS, templateKey } from "./template-cache.mjs";
 import { templateSizes } from "./template-state.mjs";
@@ -1138,7 +1139,7 @@ function report(names) {
     harness: HARNESS,
     browsers,
     rows,
-    method: "docs/perf/vs-browsers.md",
+    method: "scripts/benchmarks/perf/vs-browsers.md",
     notes: NOTES,
   };
   for (const row of result.rows) {
@@ -1251,7 +1252,7 @@ function prepareBackgroundOnly(names) {
 }
 
 function clean(names) {
-  const lsr = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
+  const forgotten = [];
   for (const n of names) {
     let app;
     try {
@@ -1267,8 +1268,9 @@ function clean(names) {
         process.kill(+pid, "SIGTERM");
       } catch {}
     }
-    spawnSync(lsr, ["-u", app]);
+    forgotten.push(app);
   }
+  forgetApps(forgotten);
   rmSync(join(out, "runs"), { recursive: true, force: true });
   rmSync(join(out, "check"), { recursive: true, force: true });
   for (const n of names) {

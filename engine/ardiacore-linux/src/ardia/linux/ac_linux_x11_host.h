@@ -6,6 +6,7 @@
 #include <string>
 
 #include "ardia/linux/public/ardia_engine_api.h"
+#include "ui/gfx/native_ui_types.h"
 
 class BrowserWindowInterface;
 
@@ -39,7 +40,9 @@ class LinuxDisplayInfo {
 
 bool IsRunningOnX11();
 uint32_t X11WindowOf(BrowserWindowInterface* browser);
+uint32_t X11WindowOfNative(gfx::NativeWindow native);
 double DeviceScaleForBrowser(BrowserWindowInterface* browser);
+double DeviceScaleForNative(gfx::NativeWindow native);
 bool X11WindowExists(uint64_t xid);
 void ParkX11PageWindow(uint32_t page_xid);
 bool ShowX11PageInParent(uint32_t page_xid,
@@ -51,6 +54,7 @@ bool ShowX11PageInParent(uint32_t page_xid,
                          BrowserWindowInterface* browser);
 void HideX11PageWindow(uint32_t page_xid, bool reparent_to_root);
 void ReparentX11WindowToRoot(uint32_t page_xid);
+void ClearX11WindowShape(uint32_t window_xid);
 bool X11WindowIsChildOf(uint32_t child_xid, uint32_t parent_xid);
 bool X11WindowIsDescendantOf(uint32_t child_xid, uint32_t ancestor_xid);
 void FocusX11PageWindow(uint32_t page_xid);

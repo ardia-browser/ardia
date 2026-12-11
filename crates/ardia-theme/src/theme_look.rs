@@ -371,19 +371,37 @@ pub fn parse_look(
 
 static ACTIVE: RwLock<Option<ThemeLook>> = RwLock::new(None);
 
-thread_local! {
-    static THREAD_LOOK: std::cell::RefCell<Option<Option<ThemeLook>>> =
-        const { std::cell::RefCell::new(None) };
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum ThreadLook {
+    #[default]
+    Inherit,
+    Clear,
+    Override(Box<ThemeLook>),
 }
 
-pub fn set_thread_look(look: Option<Option<ThemeLook>>) {
+impl ThreadLook {
+    pub fn from_override(look: Option<ThemeLook>) -> Self {
+        match look {
+            Some(look) => Self::Override(Box::new(look)),
+            None => Self::Clear,
+        }
+    }
+}
+
+thread_local! {
+    static THREAD_LOOK: std::cell::RefCell<ThreadLook> =
+        const { std::cell::RefCell::new(ThreadLook::Inherit) };
+}
+
+pub fn set_thread_look(look: ThreadLook) {
     THREAD_LOOK.with(|cell| *cell.borrow_mut() = look);
 }
 
 fn with_look<R>(read: impl FnOnce(Option<&ThemeLook>) -> R) -> R {
-    THREAD_LOOK.with(|cell| match cell.borrow().as_ref() {
-        Some(look) => read(look.as_ref()),
-        None => read(ACTIVE.read().unwrap_or_else(|p| p.into_inner()).as_ref()),
+    THREAD_LOOK.with(|cell| match &*cell.borrow() {
+        ThreadLook::Override(look) => read(Some(look)),
+        ThreadLook::Clear => read(None),
+        ThreadLook::Inherit => read(ACTIVE.read().unwrap_or_else(|p| p.into_inner()).as_ref()),
     })
 }
 static RADII_SET: [AtomicU32; 7] = [const { AtomicU32::new(UNTHEMED) }; 7];
@@ -423,9 +441,16 @@ fn publish_radii(look: Option<&ThemeLook>) {
 }
 
 pub fn themed_radius(name: &str) -> Option<f32> {
+    if let Some(radius) = crate::plugin_overlay::radius(name) {
+        return Some(radius);
+    }
     let index = RADII.iter().position(|(n, _, _)| *n == name)?;
     let bits = RADII_SET[index].load(Ordering::Relaxed);
     (bits != UNTHEMED).then(|| f32::from_bits(bits))
+}
+
+pub fn radius_limits() -> impl Iterator<Item = (&'static str, f32)> {
+    RADII.iter().map(|(name, _, max)| (*name, *max))
 }
 
 pub fn set_active_look(look: Option<ThemeLook>) -> bool {
@@ -463,6 +488,10 @@ pub fn drawn_symbol(name: &str) -> Option<String> {
 
 pub fn themed_metrics() -> Option<LookMetrics> {
     with_look(|look| look.map(|l| l.metrics))
+}
+
+pub fn home_sidebar_width() -> f32 {
+    with_look(|look| look?.sidebar_width).map_or(crate::layout::DEFAULT_SIDEBAR_WIDTH, f32::round)
 }
 
 #[cfg(test)]
@@ -513,6 +542,40 @@ mod tests {
                 "t.json: icons.ok must be an SF Symbol name (lowercase letters, digits and dots)",
             ]
         );
+    }
+
+    #[test]
+    fn the_sidebar_returns_to_the_themes_width_or_ardias_default() {
+        struct Inherit;
+        impl Drop for Inherit {
+            fn drop(&mut self) {
+                set_thread_look(ThreadLook::Inherit);
+            }
+        }
+        let _inherit = Inherit;
+        set_thread_look(ThreadLook::Clear);
+        assert_eq!(home_sidebar_width(), crate::layout::DEFAULT_SIDEBAR_WIDTH);
+        for (given, home) in [
+            (236.0, 236.0),
+            (236.4, 236.0),
+            (160.0, 160.0),
+            (400.0, 400.0),
+        ] {
+            let (look, problems) = parsed(json!({"metrics": {"sidebarWidth": given}}));
+            assert!(problems.is_empty(), "{problems:?}");
+            set_thread_look(ThreadLook::from_override(look));
+            assert_eq!(home_sidebar_width(), home, "a theme width of {given}");
+        }
+        let (look, _) = parsed(json!({"metrics": {"rowHeight": 30}}));
+        set_thread_look(ThreadLook::from_override(look));
+        assert_eq!(home_sidebar_width(), crate::layout::DEFAULT_SIDEBAR_WIDTH);
+        for out_of_range in [120.0, 520.0] {
+            let (look, problems) =
+                parsed(json!({"metrics": {"rowHeight": 30, "sidebarWidth": out_of_range}}));
+            assert_eq!(problems.len(), 1, "{problems:?}");
+            set_thread_look(ThreadLook::from_override(look));
+            assert_eq!(home_sidebar_width(), crate::layout::DEFAULT_SIDEBAR_WIDTH);
+        }
     }
 
     #[test]

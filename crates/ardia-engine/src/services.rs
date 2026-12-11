@@ -522,6 +522,11 @@ impl<E: BrowserEngine + ?Sized> Extensions<'_, E> {
         self.0.call("ac_extensions_list", json!({}))
     }
 
+    pub fn active_grants(&self, ids: &[String]) -> Reply<Value> {
+        self.0
+            .call("ac_extension_grants_get", json!({ "ids": ids }))
+    }
+
     pub fn install(&self, path: &str) -> Reply<Value> {
         self.0
             .call("ac_extensions_install", json!({ "path": path }))
@@ -625,15 +630,22 @@ impl<E: BrowserEngine + ?Sized> Sites<'_, E> {
     }
 
     pub fn clear_data(&self, origin: &str) -> Reply<Value> {
-        self.clear_data_in(origin, false)
+        self.clear_data_in(origin, false, false)
     }
 
-    pub fn clear_data_in(&self, origin: &str, off_the_record: bool) -> Reply<Value> {
-        let args = if off_the_record {
-            json!({ "origin": origin, "offTheRecord": true })
-        } else {
-            json!({ "origin": origin })
-        };
+    pub fn clear_data_in(
+        &self,
+        origin: &str,
+        off_the_record: bool,
+        every_container: bool,
+    ) -> Reply<Value> {
+        let mut args = json!({ "origin": origin });
+        if off_the_record {
+            args["offTheRecord"] = json!(true);
+        }
+        if every_container {
+            args["containers"] = json!(true);
+        }
         self.0.call("ac_site_data_clear", args)
     }
 
@@ -644,6 +656,15 @@ impl<E: BrowserEngine + ?Sized> Sites<'_, E> {
     pub fn set_zoom(&self, host: &str, level: f64) -> Reply<Value> {
         self.0
             .call("ac_zoom_set", json!({ "host": host, "level": level }))
+    }
+
+    pub fn reset_zoom(&self, host: &str) -> Reply<Value> {
+        self.0
+            .call("ac_zoom_set", json!({ "host": host, "reset": true }))
+    }
+
+    pub fn set_default_zoom(&self, level: f64) -> Reply<Value> {
+        self.0.call("ac_zoom_default", json!({ "level": level }))
     }
 
     pub fn read_storage(&self, origin: &str) -> Reply<Value> {
@@ -906,6 +927,8 @@ mod tests {
         );
         for known in [
             "ac_bookmarks_tree",
+            "ac_extension_grants_get",
+            "ac_extensions_list",
             "ac_history_query",
             "ac_passwords_reveal",
             "ac_tab_diagnostics",

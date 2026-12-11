@@ -235,3 +235,79 @@ fn with_reduced_motion_a_profile_shortcut_shows_the_page_at_once(cx: &mut TestAp
     );
     assert!(seen.is_empty(), "the sidebar doesn't slide (seen {seen:?})");
 }
+
+#[gpui::test]
+fn the_window_losing_key_mid_switch_keeps_the_profile_cross_fade_running(cx: &mut TestAppContext) {
+    let (browser, order) = three_profiles(cx);
+    let theme: std::sync::Arc<ardia_theme::ProfileTheme> = std::sync::Arc::new(
+        serde_json::from_value(serde_json::json!({
+            "angle": 135, "grain": 0.6, "intensity": 1, "mode": "dark", "texture": "grain",
+            "translucency": 0,
+            "stops": [
+                {"color": {"a": 1, "r": 0.47, "g": 0.22, "b": 0.45}, "x": 0.1, "y": 0.5},
+                {"color": {"a": 1, "r": 0.1, "g": 0.45, "b": 0.42}, "x": 0.9, "y": 0.5}
+            ]
+        }))
+        .expect("a profile theme"),
+    );
+    browser.act(
+        cx,
+        Action::UpdateProfile {
+            profile: order[1].clone(),
+            patch: ardia_state::actions::ProfilePatch {
+                theme: Some(Some(theme)),
+                ..Default::default()
+            },
+        },
+    );
+    browser.act(
+        cx,
+        Action::ToggleSidebar {
+            window: browser.window.clone(),
+        },
+    );
+    settle(&browser, cx);
+    browser.act(
+        cx,
+        Action::SwitchProfile {
+            window: browser.window.clone(),
+            profile: order[1].clone(),
+        },
+    );
+    for _ in 0..3 {
+        browser.redraw(cx);
+        motion_clock::advance(Duration::from_millis(16));
+    }
+    let (key_shown, key_target) = browser.view(cx, |view| {
+        (
+            view.backdrop.shown().copied(),
+            view.backdrop.target().copied(),
+        )
+    });
+    assert_ne!(key_shown, key_target, "the switch is still cross-fading");
+    VisualTestContext::from_window(browser.handle.into(), cx).deactivate_window();
+    browser.redraw(cx);
+    let (shown, target) = browser.view(cx, |view| {
+        (
+            view.backdrop.shown().copied(),
+            view.backdrop.target().copied(),
+        )
+    });
+    assert_ne!(
+        target, key_target,
+        "leaving key restyles the custom theme's backdrop"
+    );
+    assert_ne!(
+        shown, target,
+        "the profile cross-fade keeps running toward the restyled look instead of snapping to it"
+    );
+    settle(&browser, cx);
+    let (shown, target) = browser.view(cx, |view| {
+        (
+            view.backdrop.shown().copied(),
+            view.backdrop.target().copied(),
+        )
+    });
+    assert_eq!(shown, target, "the fade still settles on the restyled look");
+    motion_clock::run_freely();
+}

@@ -87,6 +87,11 @@ unsafe extern "C" {
 
 #[cfg(test)]
 pub(crate) fn write_database(path: &Path, sql: &str) {
+    write_database_then(path, sql, || {});
+}
+
+#[cfg(test)]
+pub(crate) fn write_database_then(path: &Path, sql: &str, while_open: impl FnOnce()) {
     const SQLITE_OPEN_CREATE: c_int = 0x0000_0004;
     let name = CString::new(path.to_string_lossy().as_bytes()).unwrap();
     let statements = CString::new(sql).unwrap();
@@ -109,6 +114,9 @@ pub(crate) fn write_database(path: &Path, sql: &str) {
             std::ptr::null_mut(),
         )
     };
+    if ran == SQLITE_OK {
+        while_open();
+    }
     unsafe { sqlite3_close(db) };
     assert_eq!(ran, SQLITE_OK, "the test database's statements run");
 }
@@ -535,16 +543,20 @@ impl Snapshot {
     }
 
     pub fn table_exists(&self, table: &str) -> bool {
+        self.try_table_exists(table).unwrap_or(false)
+    }
+
+    pub fn try_table_exists(&self, table: &str) -> Result<bool, String> {
         let mut found = false;
         let sql = format!(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='{}'",
             table.replace('\'', "''")
         );
-        let _ = self.query(&sql, |_| {
+        self.query(&sql, |_| {
             found = true;
             false
-        });
-        found
+        })?;
+        Ok(found)
     }
 
     pub fn query(&self, sql: &str, each: impl FnMut(&Row<'_>) -> bool) -> Result<(), String> {

@@ -23,6 +23,7 @@ string_enum!(Command {
     HideElement = "hideElement",
     ShowHiddenElements = "showHiddenElements",
     Capture = "capture",
+    CaptureVisiblePage = "captureVisiblePage",
     CaptureFullPage = "captureFullPage",
     SetAppearance = "setAppearance",
     Reload = "reload",
@@ -76,6 +77,8 @@ string_enum!(Command {
     ToggleMute = "toggleMute",
     TogglePageEngine = "togglePageEngine",
     ToggleReader = "toggleReader",
+    ToggleAdaptiveDarkMode = "toggleAdaptiveDarkMode",
+    ToggleAdaptiveDarkModeForSite = "toggleAdaptiveDarkModeForSite",
     Downloads = "downloads",
     MergeAllWindows = "mergeAllWindows",
     SwitchProfile = "switchProfile",
@@ -116,9 +119,12 @@ string_enum!(Command {
     ManageExtensions = "manageExtensions",
     PinExtensions = "pinExtensions",
     ManagePlugins = "managePlugins",
+    PluginInspector = "pluginInspector",
     Autofill = "autofill",
     OpenFile = "openFile",
     SavePage = "savePage",
+    InstallPageAsApp = "installPageAsApp",
+    OpenInApp = "openInApp",
     EmailPageLocation = "emailPageLocation",
     PrintWithSystemDialog = "printWithSystemDialog",
     Stop = "stop",
@@ -461,6 +467,10 @@ pub const COMMANDS: &[CommandSpec] = &[
         .symbol("camera.viewfinder")
         .keys(&["⇧⌘2", "⌘@"])
         .page(),
+    spec(Command::CaptureVisiblePage, "Capture Visible Page")
+        .symbol("camera.viewfinder")
+        .keys(&["⇧⌘1", "⌘!"])
+        .page(),
     spec(Command::CaptureFullPage, "Capture Full Page")
         .symbol("camera.viewfinder")
         .page(),
@@ -629,6 +639,17 @@ pub const COMMANDS: &[CommandSpec] = &[
         .symbol("doc.plaintext")
         .keys(&["⌥⌘R"])
         .page(),
+    spec(Command::ToggleAdaptiveDarkMode, "Adaptive Dark Mode")
+        .bar("Toggle Adaptive Dark Mode")
+        .symbol("circle.lefthalf.filled")
+        .toggles("adaptiveDarkMode"),
+    spec(
+        Command::ToggleAdaptiveDarkModeForSite,
+        "Adaptive Dark Mode for This Site",
+    )
+    .bar("Toggle Adaptive Dark Mode for This Site")
+    .symbol("circle.lefthalf.filled")
+    .page(),
     spec(Command::Downloads, "Downloads")
         .symbol("arrow.down.circle")
         .keys(&["⇧⌘J", "⌥⌘L"])
@@ -722,11 +743,16 @@ pub const COMMANDS: &[CommandSpec] = &[
     spec(Command::ManageExtensions, "Manage Extensions…"),
     spec(Command::PinExtensions, "Pin Extensions…"),
     spec(Command::ManagePlugins, "Plugins…").symbol("puzzlepiece.extension"),
+    spec(Command::PluginInspector, "Plugin Inspector")
+        .symbol("ladybug")
+        .keys(&["⌥⇧⌘P"]),
     spec(Command::Autofill, "Autofill")
         .page_in_little()
         .variants(AUTOFILL),
     spec(Command::OpenFile, "Open File…").keys(&["⌘O"]),
     spec(Command::SavePage, "Save Page As…").page(),
+    spec(Command::InstallPageAsApp, "Install Page as App…").page(),
+    spec(Command::OpenInApp, "Open in App").page(),
     spec(Command::EmailPageLocation, "Email Page Location")
         .keys(&["⇧⌘I"])
         .page(),
@@ -782,7 +808,7 @@ pub const DESKTOP_KEYS: &[(&str, &[&str])] = &[
     ("jumpToSelection", &[]),
     ("downloads", &["⌘J", "⌥⌘L"]),
     ("javaScriptConsole", &["⇧⌘J", "⌥⌘J"]),
-    ("zoomIn", &["⌘=", "⇧⌘="]),
+    ("zoomIn", &["⌘=", "⇧⌘=", "⌘+"]),
     ("openSplitPane", &["⌘\\"]),
     ("back", &["⌘[", "⌥←"]),
     ("forward", &["⌘]", "⌥→"]),
@@ -833,8 +859,16 @@ impl Command {
                 | Command::Share
                 | Command::Print
                 | Command::SavePage
+                | Command::InstallPageAsApp
+                | Command::OpenInApp
                 | Command::PrintWithSystemDialog
                 | Command::ToggleReader
+                | Command::ToggleAdaptiveDarkModeForSite
+                | Command::FindInPage
+                | Command::FindAndReplace
+                | Command::UseSelectionForFind
+                | Command::FindNext
+                | Command::FindPrevious
         )
     }
 

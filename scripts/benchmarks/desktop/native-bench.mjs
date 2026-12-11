@@ -2,7 +2,7 @@
 // Native performance benchmark: launch, idle cost, memory, tab/window latency and background throttling of a
 // Release build, driven in hidden instances (ARDIA_BACKGROUND=1, a throwaway ARDIA_DATA_DIR each run).
 //
-// Gate recipe, what each row means and which rows don't compare across engines: docs/perf/README.md.
+// Gate recipe, what each row means and which rows don't compare across engines: scripts/benchmarks/perf/README.md.
 //
 //   node scripts/benchmarks/desktop/native-bench.mjs --app <Ardia.app> --out <dir> [options]
 //     --label <name>          name of this set of results (default: the folder two levels above the app, so
@@ -129,6 +129,10 @@
 //                                                        app's index.js and its imports)
 //   launch → first page painted             launchRun   the seed tab's first-contentful-paint (PerformanceObserver)
 //   launch → first page's first frame       launchRun   the seed tab's first requestAnimationFrame callback
+//   launch: process start → libraries       launchRun   acmark's constructor: the process's start time (proc_pidinfo) to
+//     loaded, before main() / off-CPU                   the moment dyld has mapped every image and runs initializers,
+//                                                        less its CPU time for the off-CPU share (premain.mjs); a framework
+//                                                        pulled into pre-main loading shows here, cold with --fresh-copy
 //   idle CPU / idle wakeups/s (…)           sessionRun  idle: idleWindow(), acperf rusage over the process tree --idle
 //                                                        secs apart with the channel paused, at 1 tab (--launch-settle
 //                                                        secs after the first page paints) and at 20
@@ -185,7 +189,8 @@ import { frameTable, framesLibrary, framesRun } from "./frames-phase.mjs";
 import { LOADING_FIXTURE, summary } from "./native-summary.mjs";
 import { appIdentity, copyCachedTemplate, defaultCacheDir, fileSha256, keyProblems, lookupTemplate, sourceChanged, storePair, TEMPLATE_MAX_AGE_HOURS, templateKey, cachedAgeHours } from "./template-cache.mjs";
 import { sideLaunchEnv } from "./launch-env.mjs";
-import { GpuiControl, gpuiOps, gpuiPhaseProblems, gpuiSeedSession, isGpuiApp, readyForGpui, writeGpuiAccess } from "./gpui-driver.mjs";
+import { premainOf } from "./premain.mjs";
+import { GpuiControl, gpuiOps, gpuiPhaseProblems, gpuiSeedSession, isGpuiApp, readyForGpui, socketPathProblem, writeGpuiAccess } from "./gpui-driver.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const { values: opt } = parseArgs({
@@ -790,6 +795,8 @@ async function makeTemplates() {
 
 function freshDir(side, name) {
   const dir = join(side.dir, "data", name);
+  const tooLong = side.gpui && socketPathProblem(dir);
+  if (tooLong) throw new Error(`${side.label}: ${tooLong}`);
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dirname(dir), { recursive: true });
   execFileSync("cp", ["-Rc", side.template, dir]);
@@ -825,6 +832,7 @@ async function launchRun(side, i) {
       js: app.jsStart - app.t0,
       firstPaint: (page?.fcp ?? NaN) - app.t0,
       firstFrame: (page?.frame ?? NaN) - app.t0,
+      ...premainOf(app.marks(), app.t0),
       load: Math.round(loadavg()[0] * 10) / 10,
     };
     if (opt.seed) r.pageTargets = (await app.cdp.targets()).length;
@@ -1598,6 +1606,10 @@ if (opt.control) {
 }
 const sides = control ? [candidate, control] : [candidate];
 for (const side of sides.filter((s) => s.gpui)) for (const problem of gpuiPhaseProblems(only)) fail(`${side.label}: ${problem}`);
+for (const side of sides.filter((s) => s.gpui && !opt.seed)) {
+  const problem = socketPathProblem(side.template);
+  if (problem) fail(`${side.label}: ${problem}`);
+}
 for (const side of sides.filter((s) => !s.gpui)) if (only.has("quick")) fail(`${side.label}: the quick phase drives the GPUI app's control socket; ${side.label} isn't the GPUI app`);
 
 const saveResults = () => {

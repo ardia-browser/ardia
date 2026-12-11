@@ -538,13 +538,19 @@ pub fn deliver_queued(
 
 #[derive(Debug)]
 pub struct InstanceLock {
-    _file: File,
+    file: File,
     path: PathBuf,
 }
 
 impl InstanceLock {
     pub fn path(&self) -> &Path {
         &self.path
+    }
+}
+
+impl Drop for InstanceLock {
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
     }
 }
 
@@ -555,14 +561,16 @@ pub enum Claim {
 }
 
 pub fn claim(data_dir: &Path) -> io::Result<Claim> {
-    std::fs::create_dir_all(data_dir)?;
+    crate::private_folder::ensure(data_dir)?;
     let path = data_dir.join(LOCK_FILE);
     let mut options = OpenOptions::new();
     options.read(true).write(true).create(true).truncate(false);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW);
+        options
+            .custom_flags(libc::O_NOFOLLOW)
+            .mode(ardia_state::persistence::PRIVATE_FILE_MODE);
     }
     #[cfg_attr(not(unix), allow(clippy::map_identity))]
     let mut file = options.open(&path).map_err(|problem| {
@@ -606,7 +614,7 @@ pub fn claim(data_dir: &Path) -> io::Result<Claim> {
             file.flush()?;
             #[cfg(windows)]
             write_pid_beside(&path);
-            Ok(Claim::Ours(InstanceLock { _file: file, path }))
+            Ok(Claim::Ours(InstanceLock { file, path }))
         }
         Err(TryLockError::WouldBlock) => {
             let mut text = String::new();
@@ -1373,6 +1381,21 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_folder_frees_up_while_a_spawned_child_still_holds_a_copy_of_the_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let Claim::Ours(first) = claim(dir.path()).unwrap() else {
+            panic!("an empty folder is free");
+        };
+        let spawned_child_copy = first.file.try_clone().unwrap();
+        drop(first);
+        assert!(
+            matches!(claim(dir.path()).unwrap(), Claim::Ours(_)),
+            "the folder frees up on exit even while a forked child hasn't exec'd yet"
+        );
+        drop(spawned_child_copy);
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_linked_lock_file_is_refused_and_its_target_kept() {
@@ -1632,6 +1655,8 @@ mod tests {
             program: "ardia".into(),
             data_dir: data.path().to_path_buf(),
             scratch: true,
+            force_low_power: false,
+            data_dir_from_env: false,
             engine: crate::cli::EngineChoice::Mock,
             background: true,
             allow_audio: false,
@@ -1643,6 +1668,9 @@ mod tests {
             onboarding: false,
             ipc: true,
             force_release_notes: false,
+            kept_engine_dir: None,
+            tab_freezing: true,
+            safe_mode: false,
         };
         assert_eq!(
             leave_for_later(&config(&["https://example.com/a"]), Some(&queue), "Ardia"),

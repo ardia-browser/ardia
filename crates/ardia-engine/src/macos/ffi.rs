@@ -81,6 +81,7 @@ unsafe extern "C" {
     pub fn ardia_bridge_check_classes(image: *const c_char) -> *mut c_char;
     pub fn ardia_bridge_engine_started() -> bool;
     pub fn ardia_bridge_reports_profile_acquisition() -> bool;
+    pub fn ardia_bridge_supports_native_display_picker() -> bool;
     pub fn ardia_bridge_set_profile_acquired(
         acquired: Option<unsafe extern "C" fn(user_data_dir: *const c_char) -> i32>,
     );
@@ -186,6 +187,7 @@ unsafe extern "C" {
     pub fn ardia_bridge_alert(json: *const c_char, window: *mut c_void, request: u64) -> Status;
     pub fn ardia_bridge_alert_take_away(request: u64) -> Status;
     pub fn ardia_bridge_alert_describe(json: *const c_char, out_json: *mut *mut c_char) -> Status;
+    pub fn ardia_bridge_alert_dismiss(tag: *const c_char) -> Status;
     pub fn ardia_bridge_file_panel(
         json: *const c_char,
         window: *mut c_void,

@@ -14,6 +14,7 @@ use crate::icon_picker::symbols::{SymbolWeight, symbol};
 use crate::look::Palette;
 use crate::msg::{Emit, Msg};
 use crate::scale::px;
+use crate::window::layout::ChromeLayout;
 
 use super::card::{AVATAR_SIZE, initials, live_colors};
 use super::{
@@ -242,7 +243,7 @@ pub fn calendar_preview(
                 .text_size(px(crate::primitives::tokens::type_size::body()))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.text)
-                .child("Today"),
+                .child(crate::i18n::t("Today")),
         )
         .child(
             div()
@@ -303,7 +304,7 @@ pub fn calendar_preview(
             .text_color(p.accent)
             .cursor_pointer()
             .on_click(emit.click(Msg::Calendar(CalendarCommand::OpenPrivacySettings)))
-            .child("Open System Settings")
+            .child(crate::i18n::t("Open System Settings"))
     };
     let body: AnyElement = match preview_body(view, now) {
         PreviewBody::SignIn { blocked: true } => div()
@@ -344,7 +345,7 @@ pub fn calendar_preview(
                     .gap(px(8.))
                     .child(div().size(px(7.)).rounded(px(2.)).bg(hex_color(&e.color)))
                     .child(div().flex_1().min_w_0().truncate().text_size(px(crate::primitives::tokens::type_size::small())).text_color(p.text_secondary).child(super::alert_title(e).to_owned()))
-                    .child(div().text_size(px(crate::primitives::tokens::type_size::caption())).text_color(p.text_tertiary).child("All day"))
+                    .child(div().text_size(px(crate::primitives::tokens::type_size::caption())).text_color(p.text_tertiary).child(crate::i18n::t("All day")))
             }))
             .children(timed.iter().map(|e| {
                 let link = join_link(e);
@@ -522,7 +523,7 @@ struct AlertFrame {
     width: f32,
 }
 
-fn alert_frame(layout: &crate::window::layout::ChromeLayout) -> AlertFrame {
+fn alert_frame(layout: &ChromeLayout) -> AlertFrame {
     let edge = tokens::ALERT_EDGE;
     let page = layout.page();
     let align_right =
@@ -530,6 +531,7 @@ fn alert_frame(layout: &crate::window::layout::ChromeLayout) -> AlertFrame {
     let room = |start: f32, end: f32| end - start - 2.0 * edge;
     let beside_peek = layout
         .peek
+        .map(|_| layout.resting_peek())
         .filter(|peek| peek.right() > page.x && peek.x < page.right())
         .map(|peek| {
             if align_right {
@@ -864,6 +866,22 @@ mod tests {
     use super::*;
     use crate::live::CalendarAccess;
 
+    #[test]
+    fn the_alert_clears_a_floating_sidebar_where_it_rests() {
+        for trailing in [false, true] {
+            let sliding = crate::window::layout::floating_for_tests(trailing, 0.5);
+            let resting = crate::window::layout::floating_for_tests(trailing, 1.0);
+            assert_eq!(alert_frame(&sliding), alert_frame(&resting));
+            let rest = resting.peek.expect("a floating sidebar");
+            let frame = alert_frame(&resting);
+            if trailing {
+                assert!(frame.left + frame.width < rest.x);
+            } else {
+                assert!(frame.left > rest.right());
+            }
+        }
+    }
+
     fn event(start: i64, end: i64) -> CalendarEvent {
         CalendarEvent {
             occurrence: format!("e@{start}"),
@@ -901,7 +919,10 @@ mod tests {
         view.access = CalendarAccess::Fixture;
         view.loading = true;
         assert_eq!(preview_body(&view, 0), PreviewBody::Empty("Loading events"));
-        let now = Local::now().timestamp_millis();
+        let now = Local
+            .with_ymd_and_hms(2026, 12, 2, 12, 0, 0)
+            .unwrap()
+            .timestamp_millis();
         view.loading = false;
         view.last_fetch = Some(now);
         assert_eq!(
@@ -948,6 +969,8 @@ mod tests {
             page_full_screen: false,
             has_sidebar: true,
             field_hidden: false,
+            window_radius: crate::window::layout::WINDOW_CORNER_RADIUS,
+            window_edge_radius: crate::window::layout::WINDOW_CORNER_RADIUS,
         })
     }
 

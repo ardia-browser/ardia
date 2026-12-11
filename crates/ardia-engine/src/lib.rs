@@ -89,6 +89,11 @@ pub trait BrowserEngine {
         Reply::err(EngineError::Unsupported("trace the engine"))
     }
 
+    fn pick_native_display_source(&self, window: bool) -> Reply<Option<String>> {
+        let _ = window;
+        Reply::err(EngineError::Unsupported("pick in macOS's share picker"))
+    }
+
     fn default_profile(&self) -> EngineResult<EngineProfileId>;
     fn load_profile(&self, directory_name: &str) -> Reply<EngineProfileId>;
     fn off_the_record_profile(&self, profile: EngineProfileId) -> Reply<EngineProfileId>;
@@ -103,7 +108,7 @@ pub trait BrowserEngine {
         &self,
         profile: EngineProfileId,
         path: &str,
-    ) -> EngineResult<Option<String>>;
+    ) -> Reply<Option<String>>;
     fn sleep_idle_profile(
         &self,
         profile: EngineProfileId,
@@ -126,6 +131,21 @@ pub trait BrowserEngine {
         kinds: &[BrowsingDataKind],
         since_ms: Option<f64>,
     ) -> Reply<()>;
+    fn clear_container(
+        &self,
+        profile: EngineProfileId,
+        container: &str,
+        kinds: &[BrowsingDataKind],
+        since_ms: Option<f64>,
+        origin: Option<&str>,
+    ) -> Reply<()> {
+        let _ = (profile, container, kinds, since_ms, origin);
+        Reply::err(EngineError::Unsupported("clear container data"))
+    }
+    fn delete_container(&self, profile: EngineProfileId, container: &str) -> Reply<()> {
+        let _ = (profile, container);
+        Reply::err(EngineError::Unsupported("delete a container"))
+    }
 
     fn create_window(&self, frame: Rect) -> EngineResult<EngineWindowId>;
     fn app_owns_windows(&self) -> bool {
@@ -143,6 +163,17 @@ pub trait BrowserEngine {
     }
     fn detach_app_window(&self, window: EngineWindowId) {
         let _ = window;
+    }
+    fn set_tab_slot(
+        &self,
+        _window: EngineWindowId,
+        _tab: EngineTabId,
+        _frame: Option<Rect>,
+        _holes: &[PageHole],
+    ) -> EngineResult<()> {
+        Err(EngineError::Unsupported(
+            "placing tabs in app-owned windows",
+        ))
     }
     fn window_info(&self, window: EngineWindowId) -> EngineResult<WindowInfo>;
     fn native_window_handle(&self, window: EngineWindowId) -> EngineResult<NativeWindow>;
@@ -162,6 +193,7 @@ pub trait BrowserEngine {
         state: Option<&str>,
         profile: EngineProfileId,
         foreground: bool,
+        container: Option<&str>,
     ) -> EngineResult<Option<EngineTabId>>;
     fn duplicate_tab(
         &self,
@@ -169,6 +201,7 @@ pub trait BrowserEngine {
         source: EngineTabId,
         profile: EngineProfileId,
         foreground: bool,
+        container: Option<&str>,
     ) -> EngineResult<Option<EngineTabId>>;
     fn adopt_tab(&self, window: EngineWindowId, tab: EngineTabId) -> EngineResult<Adoption>;
     fn can_adopt_tab(&self, window: EngineWindowId, tab: EngineTabId) -> EngineResult<Adoption>;
@@ -198,6 +231,14 @@ pub trait BrowserEngine {
     fn autofill_prompt(&self, tab: EngineTabId) -> EngineResult<Option<AutofillPrompt>>;
     fn tab_command(&self, tab: EngineTabId, command: TabCommand) -> EngineResult<()>;
     fn tab_action(&self, tab: EngineTabId, action: TabAction) -> EngineResult<bool>;
+    fn adopt_offer(&self, window: EngineWindowId, offer: &str) -> EngineResult<EngineTabId> {
+        let _ = (window, offer);
+        Err(EngineError::Unsupported("adopt engine tabs"))
+    }
+    fn refuse_offer(&self, offer: &str) -> EngineResult<()> {
+        let _ = offer;
+        Err(EngineError::Unsupported("refuse engine tabs"))
+    }
     fn sleep_if_hidden(&self, tab: EngineTabId, seconds: f64) -> EngineResult<Vec<i32>>;
     fn sleep_if_unused(&self, tab: EngineTabId, seconds: f64) -> EngineResult<Vec<i32>> {
         self.sleep_if_hidden(tab, seconds)
@@ -324,6 +365,11 @@ pub trait BrowserEngine {
 
     fn set_video_upscaling(&self, enabled: bool) -> EngineResult<()> {
         self.global(GlobalCommand::SetVideoUpscaling { enabled })
+    }
+
+    fn set_link_keys(&self, peek: &str, split: &str) -> EngineResult<()> {
+        let _ = (peek, split);
+        Err(EngineError::Unsupported("set the link peek keys"))
     }
 
     fn resolve_permission(
@@ -784,6 +830,23 @@ assert.equal(listeners.size, 0);
         assert!(
             output.status.success(),
             "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[test]
+    fn page_script_resists_url_href_and_regexp_exec_overrides() {
+        let test_path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/page_script.test.mjs");
+        let output = std::process::Command::new("node")
+            .args(["--test"])
+            .arg(&test_path)
+            .output()
+            .expect("node runs page_script override regression tests");
+        assert!(
+            output.status.success(),
+            "stdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         );
     }

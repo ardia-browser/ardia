@@ -210,7 +210,7 @@ mod mac {
         }
     }
 
-    fn json_of(body: &AnyObject) -> Option<Value> {
+    pub fn message_json(body: &AnyObject) -> Option<Value> {
         if let Some(text) = body.downcast_ref::<NSString>() {
             let text = text.to_string();
             if text.len() > MAX_MESSAGE {
@@ -259,7 +259,7 @@ mod mac {
             return false;
         };
         let body = unsafe { message.body() };
-        let Some(value) = json_of(&body) else {
+        let Some(value) = message_json(&body) else {
             return autofill;
         };
         let Some((kind, data, frame)) = parse_body(&value) else {
@@ -470,8 +470,8 @@ mod mac {
 
 #[cfg(target_os = "macos")]
 pub use mac::{
-    forget_frames, frame_count, frame_is_secure, install, is_main_frame, page_loading, page_secure,
-    page_url, route, run, web_rect,
+    forget_frames, frame_count, frame_is_secure, install, is_main_frame, message_json,
+    page_loading, page_secure, page_url, route, run, web_rect,
 };
 
 #[cfg(not(target_os = "macos"))]
@@ -652,16 +652,30 @@ mod tests {
 
     #[test]
     fn the_page_scripts_streaming_list_matches_the_apps() {
-        let start = super::WORLD_SCRIPT
-            .find("const mediaFaultSites = [")
+        assert_eq!(
+            streaming_sites_in(super::WORLD_SCRIPT, "const mediaFaultSites = ["),
+            ardia_state::engines::PROTECTED_VIDEO_SITES
+        );
+    }
+
+    #[test]
+    fn the_page_media_scripts_streaming_list_matches_the_apps() {
+        assert_eq!(
+            streaming_sites_in(super::PAGE_MEDIA_SCRIPT, "const sites = ["),
+            ardia_state::engines::PROTECTED_VIDEO_SITES
+        );
+    }
+
+    fn streaming_sites_in<'a>(script: &'a str, marker: &str) -> Vec<&'a str> {
+        let start = script
+            .find(marker)
             .expect("the page script lists streaming sites");
-        let listed = &super::WORLD_SCRIPT[start..];
+        let listed = &script[start..];
         let listed = &listed[listed.find('[').unwrap() + 1..listed.find(']').unwrap()];
-        let sites: Vec<&str> = listed
+        listed
             .split(',')
             .map(|site| site.trim().trim_matches('"'))
-            .collect();
-        assert_eq!(sites, ardia_state::engines::PROTECTED_VIDEO_SITES);
+            .collect()
     }
 
     #[test]

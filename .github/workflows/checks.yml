@@ -15,13 +15,12 @@ on:
       - "scripts/**"
       - "extras/**"
       - "tests/**"
-      - "docs/plugin.schema.json"
-      - "docs/plugins.md"
-      - "docs/privacy.md"
-      - "docs/engine-build.md"
-      - "docs/perf/vs-browsers.md"
-      - "docs/release-notes/**"
+      - "spec/privacy.md"
+      - "spec/engine/build.md"
+      - "scripts/benchmarks/perf/vs-browsers.md"
+      - "apps/site/src/content/release-notes/**"
       - "infra/site/**"
+      - ".agents/**"
       - ".claude/**"
       - ".github/**"
       - "package.json"
@@ -31,7 +30,7 @@ on:
       - "tsconfig.base.json"
       - ".nvmrc"
       - "patches/**"
-      - "docs/dia-feature-parity.md"
+      - "spec/dia-parity.md"
       - "**/*.test.*"
       - "**/*-test.mjs"
       - "**/*Tests.swift"
@@ -49,9 +48,34 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  gate:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      run: ${{ steps.vouch.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: .github
+      - id: vouch
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          retries: 3
+          script: |
+            const vouch = require(`${process.env.GITHUB_WORKSPACE}/.github/vouch/vouch.cjs`);
+            await vouch.gate({ github, context, core });
+
   changes:
     name: which checks run
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    needs: gate
+    if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
@@ -60,6 +84,7 @@ jobs:
       code: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.code == 'true' }}
       repo: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.repo == 'true' }}
       phone: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.phone == 'true' }}
+      pin: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.pin == 'true' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         if: github.event_name == 'push'
@@ -85,7 +110,7 @@ jobs:
               - "engine/ardiacore-linux/src/**"
               - "engine/ardiacore-desktop/src/**"
               - "engine/patches/**"
-              - "docs/engine-build.md"
+              - "spec/engine/build.md"
               - "scripts/lib/**"
               - "scripts/security/**"
               - "tests/**"
@@ -99,10 +124,8 @@ jobs:
               - ".github/workflows/checks.yml"
             repo:
               - "packages/**"
-              - "docs/plugin.schema.json"
-              - "docs/plugins.md"
-              - "docs/privacy.md"
-              - "docs/perf/vs-browsers.md"
+              - "spec/privacy.md"
+              - "scripts/benchmarks/perf/vs-browsers.md"
               - "apps/browser/src/**"
               - "crates/**"
               - "scripts/**"
@@ -117,13 +140,14 @@ jobs:
               - "apps/browser/assets/offline-game/**"
               - "apps/browser/assets/offline-game-pipeline/**"
               - "engine/**"
-              - "docs/release-notes/**"
+              - "apps/site/src/content/release-notes/**"
               - "infra/site/**"
+              - ".agents/**"
               - ".claude/**"
               - ".github/**"
               - "package.json"
               - ".nvmrc"
-              - "docs/dia-feature-parity.md"
+              - "spec/dia-parity.md"
               - "**/*.test.*"
               - "**/*-test.mjs"
               - "**/*Tests.swift"
@@ -134,16 +158,20 @@ jobs:
               - "packages/phone/**"
               - "packages/core/**"
               - ".github/workflows/checks.yml"
+            pin:
+              - "apps/browser/official-plugins.json"
+              - "scripts/release/official-plugins.py"
+              - ".github/workflows/checks.yml"
 
   check:
     name: typecheck and tests
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') }}
+    needs: [gate, changes]
+    if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') }}
     concurrency:
       group: checks-code-${{ github.ref }}
       cancel-in-progress: true
-    runs-on: blacksmith-8vcpu-ubuntu-2404
-    timeout-minutes: 15
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -165,13 +193,13 @@ jobs:
 
   repo:
     name: repository, vouch and stale tests
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.repo == 'true') }}
+    needs: [gate, changes]
+    if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) && (needs.changes.result != 'success' || needs.changes.outputs.repo == 'true') }}
     concurrency:
       group: checks-repo-${{ github.ref }}
       cancel-in-progress: true
-    runs-on: blacksmith-4vcpu-ubuntu-2404
-    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -184,19 +212,31 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Repository tests
         run: node --run test:root
+      - name: Verify pinned official plugin artifacts
+        if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.pin == 'true') }}
+        run: |
+          set -euo pipefail
+          python3 -c 'import json; [print(p["name"], k) for p in json.load(open("apps/browser/official-plugins.json"))["plugins"] for k, a in p["artifacts"].items() if a.get("sha256")]' | while read -r name key; do
+            python3 scripts/release/official-plugins.py fetch "$name" "$key" "$RUNNER_TEMP/official-$name-$key"
+          done
+      - name: ArdiaCore prerender posts C++ test
+        if: ${{ !cancelled() }}
+        run: |
+          c++ -std=c++20 -Wall -Werror packages/ardiacore/tests/prerender-posts.test.cc -o "$RUNNER_TEMP/ardiacore-prerender-posts-test"
+          "$RUNNER_TEMP/ardiacore-prerender-posts-test"
       - name: Vouch and stale tests
         if: ${{ !cancelled() }}
-        run: node --test .github/vouch/vouch.test.cjs .github/vouch/engine.test.cjs .github/stale/stale.test.cjs .github/cla/cla.test.cjs .github/land/gate.test.cjs .github/land/json-merge.test.cjs .github/land/merge-main.test.cjs .github/land/shepherd.test.cjs
+        run: node --test .github/vouch/vouch.test.cjs .github/vouch/engine.test.cjs .github/stale/stale.test.cjs .github/cla/cla.test.cjs .github/land/gate.test.cjs .github/land/json-merge.test.cjs .github/land/merge-main.test.cjs .github/land/shepherd.test.cjs .github/land/nudge.test.cjs
 
   phone:
     name: phone typecheck and node tests
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.phone == 'true') }}
+    needs: [gate, changes]
+    if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) && (needs.changes.result != 'success' || needs.changes.outputs.phone == 'true') }}
     concurrency:
       group: checks-phone-${{ github.ref }}
       cancel-in-progress: true
-    runs-on: blacksmith-4vcpu-ubuntu-2404
-    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: apps/phone

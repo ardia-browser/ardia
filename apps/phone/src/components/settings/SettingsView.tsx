@@ -11,12 +11,12 @@ import { SettingsRoot } from "./SettingsRoot";
 import { SearchEnginePage, SiteSettingsPage } from "./SitePages";
 import { SyncConnect } from "../sync/SyncConnect";
 import { SyncScan } from "../sync/SyncScan";
-import { haptics } from "../../state/app/haptics";
 import { countUsage } from "../../state/telemetry/telemetry";
 import { useTabs } from "../../state/tabs/store";
 import { setConnectPhrase } from "../../state/sync/connectDraft";
 import { SyncPage } from "../sync/SyncPage";
 import { DefaultBrowserPage } from "./DefaultBrowserPage";
+import { PasswordsPage } from "./PasswordsPage";
 import { WhatsSentPage } from "./WhatsSentPage";
 import { popSettings, pushSettings, settingsRouteKey } from "../../state/settings/nav";
 import { ExpoSettingsStack } from "./ExpoSettingsStack";
@@ -61,6 +61,8 @@ export function SettingsPageFor({ route }: { route: SettingsRoute }) {
       return <SyncPage />;
     case "defaultBrowser":
       return <DefaultBrowserPage />;
+    case "passwords":
+      return <PasswordsPage />;
     case "syncConnect":
       return <SyncConnect onClose={popSettings} onConnected={popSettings} />;
     case "syncWords":
@@ -69,7 +71,6 @@ export function SettingsPageFor({ route }: { route: SettingsRoute }) {
       return (
         <SyncScan
           onScan={(text) => {
-            haptics.success();
             setConnectPhrase(text);
             popSettings();
           }}

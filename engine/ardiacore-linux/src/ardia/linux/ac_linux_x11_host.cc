@@ -5,6 +5,7 @@
 #include <set>
 #include <string_view>
 
+#include "ardia/linux/ac_linux_wayland_host.h"
 #include "base/environment.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "ui/aura/window.h"
@@ -19,6 +20,7 @@
 
 #if BUILDFLAG(SUPPORTS_OZONE_X11)
 #include "ui/gfx/x/connection.h"
+#include "ui/gfx/x/shape.h"
 #include "ui/gfx/x/xproto.h"
 #endif
 
@@ -81,6 +83,7 @@ void LinuxDisplayInfo::EnsureInitialized() {
     display_.kind = ARDIA_ENGINE_SURFACE_WAYLAND;
     name_ = env->GetVar("WAYLAND_DISPLAY").value_or("");
     display_.name = name_.c_str();
+    display_.nativeDisplay = EngineWaylandDisplay();
     return;
   }
 }
@@ -100,19 +103,28 @@ bool IsRunningOnX11() {
   return platform && std::string_view(platform) == "x11";
 }
 
+uint32_t X11WindowOfNative(gfx::NativeWindow native) {
+  if (!native || !native->GetHost()) {
+    return 0;
+  }
+  return static_cast<uint32_t>(native->GetHost()->GetAcceleratedWidget());
+}
+
 uint32_t X11WindowOf(BrowserWindowInterface* browser) {
   if (!browser) {
     return 0;
   }
   ui::BaseWindow* window = browser->GetWindow();
-  if (!window) {
-    return 0;
+  return window ? X11WindowOfNative(window->GetNativeWindow()) : 0;
+}
+
+double DeviceScaleForNative(gfx::NativeWindow native) {
+  display::Screen* screen = display::Screen::Get();
+  if (!native || !screen) {
+    return 1.0;
   }
-  gfx::NativeWindow native = window->GetNativeWindow();
-  if (!native || !native->GetHost()) {
-    return 0;
-  }
-  return static_cast<uint32_t>(native->GetHost()->GetAcceleratedWidget());
+  const float scale = screen->GetDisplayNearestWindow(native).device_scale_factor();
+  return scale > 0.0f ? static_cast<double>(scale) : 1.0;
 }
 
 double DeviceScaleForBrowser(BrowserWindowInterface* browser) {
@@ -120,13 +132,7 @@ double DeviceScaleForBrowser(BrowserWindowInterface* browser) {
     return 1.0;
   }
   ui::BaseWindow* window = browser->GetWindow();
-  gfx::NativeWindow native = window ? window->GetNativeWindow() : nullptr;
-  display::Screen* screen = display::Screen::GetScreen();
-  if (!native || !screen) {
-    return 1.0;
-  }
-  const float scale = screen->GetDisplayNearestWindow(native).device_scale_factor();
-  return scale > 0.0f ? static_cast<double>(scale) : 1.0;
+  return DeviceScaleForNative(window ? window->GetNativeWindow() : nullptr);
 }
 
 bool X11WindowExists(uint64_t xid) {
@@ -268,6 +274,25 @@ void HideX11PageWindow(uint32_t page_xid, bool reparent_to_root) {
 #endif
 }
 
+void ClearX11WindowShape(uint32_t window_xid) {
+  if (window_xid == 0) {
+    return;
+  }
+#if BUILDFLAG(SUPPORTS_OZONE_X11)
+  x11::Connection* connection = ActiveX11Connection();
+  if (!connection) {
+    return;
+  }
+  connection->shape().Mask(x11::Shape::MaskRequest{
+      .operation = x11::Shape::So::Set,
+      .destination_kind = x11::Shape::Sk::Bounding,
+      .destination_window = static_cast<x11::Window>(window_xid),
+      .source_bitmap = x11::Pixmap::None,
+  });
+  connection->Flush();
+#endif
+}
+
 void ReparentX11WindowToRoot(uint32_t page_xid) {
   HideX11PageWindow(page_xid, true);
 }
@@ -360,7 +385,7 @@ std::optional<WindowGeometry> X11WindowGeometry(uint32_t window_xid) {
     return std::nullopt;
   }
   const auto window = static_cast<x11::Window>(window_xid);
-  auto geom = connection->GetGeometry({window}).Sync();
+  auto geom = connection->GetGeometry(window).Sync();
   if (!geom) {
     return std::nullopt;
   }

@@ -3,8 +3,8 @@ use super::{
     native_views::{
         route_key_down, route_make_first_responder, route_perform_key_equivalent, route_send_event,
     },
-    window_did_change_key_status, window_did_change_occlusion_state, window_did_change_screen,
-    window_did_move, window_did_resize, window_state_if_set,
+    sync_fullscreen_backdrop, window_did_change_key_status, window_did_change_occlusion_state,
+    window_did_change_screen, window_did_move, window_did_resize, window_state_if_set,
 };
 use crate::ns_string;
 use objc2::{
@@ -23,7 +23,7 @@ use std::{
     sync::{OnceLock, atomic::Ordering},
 };
 
-fn notifications() -> [(&'static str, Sel); 7] {
+fn notifications() -> [(&'static str, Sel); 9] {
     [
         ("NSWindowDidResizeNotification", sel!(windowDidResize:)),
         ("NSWindowDidMoveNotification", sel!(windowDidMove:)),
@@ -42,6 +42,14 @@ fn notifications() -> [(&'static str, Sel); 7] {
         (
             "NSWindowDidChangeOcclusionStateNotification",
             sel!(windowDidChangeOcclusionState:),
+        ),
+        (
+            "NSWindowDidEnterFullScreenNotification",
+            sel!(syncFullscreenBackdrop:),
+        ),
+        (
+            "NSWindowDidExitFullScreenNotification",
+            sel!(syncFullscreenBackdrop:),
         ),
         ("NSWindowWillCloseNotification", sel!(windowWillClose:)),
     ]
@@ -83,6 +91,10 @@ fn observer_class() -> &'static AnyClass {
             builder.add_method(
                 sel!(windowDidChangeOcclusionState:),
                 window_did_change_occlusion_state as extern "C" fn(_, Sel, *mut AnyObject),
+            );
+            builder.add_method(
+                sel!(syncFullscreenBackdrop:),
+                window_did_change_fullscreen as extern "C" fn(_, Sel, *mut AnyObject),
             );
             builder.add_method(
                 sel!(windowWillClose:),
@@ -229,6 +241,12 @@ pub(super) fn window_state(native_window: *mut AnyObject) -> Option<Rc<Mutex<Mac
             .find(|(window, _)| *window == native_window as usize)
             .and_then(|(_, state)| state.upgrade())
     })
+}
+
+extern "C" fn window_did_change_fullscreen(this: &AnyObject, _: Sel, _: *mut AnyObject) {
+    if let Some(window_state) = unsafe { window_state_if_set(this) } {
+        sync_fullscreen_backdrop(&window_state);
+    }
 }
 
 extern "C" fn window_will_close(this: &AnyObject, _: Sel, _: *mut AnyObject) {

@@ -334,6 +334,7 @@ internal class WebViewPage(
             filterPageUrl = committedUrl
             val zoom = engine.sitePreferences.pageZoom(BrowserUrl.host(committedUrl), isPrivate) ?: 1.0
             webView?.settings?.textZoom = (zoom * 100).roundToInt()
+            viewMoved()
             update {
                 it.copy(
                     url = committedUrl, isLoading = false, progress = 0f, pageZoom = zoom,

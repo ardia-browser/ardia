@@ -331,8 +331,8 @@ public final class WebTab: DiscardablePage, Identifiable {
   public func stopLoading() {
     processRecovery.loadFailed()
     endedLoads += 1
-    clearProvisionalLoad()
     webView?.stopLoading()
+    cancelProvisionalLoad()
   }
 
   public func setDesktopSite(_ desktop: Bool) {
@@ -666,11 +666,7 @@ public final class WebTab: DiscardablePage, Identifiable {
         engine?.blocker.prepareNavigation(of: controller, toHost: targetHost, isPrivate: isPrivate)
         engine?.prepareNightShade(of: controller, toHost: targetHost, isPrivate: isPrivate)
       }
-      let zoom = engine?.preferences.settings(for: targetHost, isPrivate: isPrivate).pageZoom ?? 1
-      if zoom != pageZoom {
-        pageZoom = zoom
-        webView?.pageZoom = zoom
-      }
+      applySavedPageZoom(for: targetHost)
     }
     return .allow
   }
@@ -807,13 +803,27 @@ public final class WebTab: DiscardablePage, Identifiable {
     provisionalNavigation = nil
   }
 
+  private func cancelProvisionalLoad() {
+    let wasProvisional = provisionalAddress != nil || provisionalNavigation != nil
+    clearProvisionalLoad()
+    guard wasProvisional, committedDocuments > 0, let committedURL = webView?.url else { return }
+    applySavedPageZoom(for: BrowserURL.host(of: committedURL.absoluteString))
+  }
+
+  private func applySavedPageZoom(for host: String?) {
+    let zoom = engine?.preferences.settings(for: host, isPrivate: isPrivate).pageZoom ?? 1
+    guard zoom != pageZoom else { return }
+    pageZoom = zoom
+    webView?.pageZoom = zoom
+  }
+
   fileprivate func didFail(_ error: Error, navigation: WKNavigation?, provisional: Bool) {
     endedLoads += 1
     let error = error as NSError
     let errorURL = FailedLoad.errorAddress(of: error)
     let pendingAddress = provisionalAddress
     if provisional, navigation === provisionalNavigation || (provisionalNavigation == nil && errorURL == pendingAddress) {
-      clearProvisionalLoad()
+      cancelProvisionalLoad()
     }
     if error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled { return }
     if error.domain == WKError.errorDomain && error.code == 102 { return }

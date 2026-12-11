@@ -149,4 +149,21 @@ class WebViewPageCoverNavigationTest {
         page.setPageZoom(1.25)
         assertEquals(1.25, engine.sitePreferences.pageZoom("example.com", false) ?: 1.0, 0.0)
     }
+
+    @Test
+    fun stoppedNavigationZoomRestorationAdvancesTheViewVersion() {
+        val committed = requireNotNull(webView.url)
+        val pending = "https://other.example/slow"
+        page.historyUpdated(webView, committed, isReload = false)
+        page.setPageZoom(1.5)
+        page.load(pending)
+        page.pageStarted(webView, pending)
+        assertEquals(100, webView.settings.textZoom)
+        val provisionalVersion = page.viewVersion
+
+        page.stop()
+
+        assertEquals(150, webView.settings.textZoom)
+        assertEquals(provisionalVersion + 1, page.viewVersion)
+    }
 }

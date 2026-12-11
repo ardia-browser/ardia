@@ -78,7 +78,7 @@ export function SystemSitePage({ token }: { token: number }) {
       ) : null}
       {site?.origin && !isPrivate ? <SitePermissions origin={site.origin} /> : null}
       <Section>
-        <Button onPress={() => openAllSiteSettings(token)} modifiers={[tint("primary")]}>
+        <Button key={siteOpening} onPress={() => openAllSiteSettings(token, siteOpening)} modifiers={[tint("primary")]}>
           <LabeledContent label={<RowLabel title="All Site Settings" systemImage="gearshape" />}>
             <Image systemName="chevron.right" size={13} modifiers={[foregroundStyle(TERTIARY), font({ weight: "semibold" }), accessibilityHidden(true)]} />
           </LabeledContent>

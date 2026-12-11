@@ -19,7 +19,8 @@ import WebKit
 
   #if canImport(UIKit)
   @MainActor
-  @Test func `stopping a provisional load leaves zoom available on the committed page`() async throws {
+  @Test(arguments: [true, false])
+  func `ending a provisional load restores the committed page zoom`(stop: Bool) async throws {
     let fixture = try NightShadeEngineFixture()
     defer { fixture.cleanUp() }
     let committed = try #require(URL(string: "https://committed.example/"))
@@ -35,15 +36,27 @@ import WebKit
 
     #expect(page.loadHTML("<p>Committed page</p>", baseURL: committed))
     try await NightShadePages.waitUntil("committed page finished") { page.committedDocuments == 1 && !page.isLoading }
+    let webView = try #require(page.webView)
+    #expect(page.setPageZoom(1.5, expectedURL: committed.absoluteString, expectedGeneration: page.navigationGeneration) == 1.5)
     page.load(pending)
     try #require(await responses.waitUntilHolding(within: .seconds(5)))
-    let generation = page.navigationGeneration
-    #expect(page.setPageZoom(1.5, expectedURL: committed.absoluteString, expectedGeneration: generation) == nil)
+    #expect(page.pageZoom == 1)
+    #expect(webView.pageZoom == 1)
+    #expect(page.setPageZoom(1.15, expectedURL: committed.absoluteString, expectedGeneration: page.navigationGeneration) == nil)
 
-    page.stopLoading()
+    if stop {
+      page.stopLoading()
+    } else {
+      responses.release(failing: URLError(.cannotConnectToHost))
+      try await NightShadePages.waitUntil("provisional page failed") { page.failure != nil }
+    }
 
-    #expect(page.setPageZoom(1.5, expectedURL: committed.absoluteString, expectedGeneration: page.navigationGeneration) == 1.5)
-    #expect(fixture.engine.preferences.settings(for: "committed.example").pageZoom == 1.5)
+    #expect(page.pageZoom == 1.5)
+    #expect(webView.pageZoom == 1.5)
+    page.zoomIn()
+    #expect(page.pageZoom == 1.75)
+    #expect(webView.pageZoom == 1.75)
+    #expect(fixture.engine.preferences.settings(for: "committed.example").pageZoom == 1.75)
   }
   #endif
 

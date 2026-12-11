@@ -409,8 +409,9 @@ export function closeMenuSubpageFromNative(token: number) {
 
 export const siteSettingsInMenu = (ui: { menuOpen: boolean; menuPage: string } = pageUi()) => ui.menuOpen && ui.menuPage === "siteSettings";
 
-export function openAllSiteSettings(token: number) {
-  if (opening?.id !== token || !siteSettingsInMenu()) return;
+export function openAllSiteSettings(token: number, siteOpening: number) {
+  const ui = pageUi();
+  if (opening?.id !== token || !siteSettingsInMenu(ui) || ui.siteSettingsOpening !== siteOpening) return;
   afterPageMenu(() => openSettingsPage({ page: "siteSettings" }), { sameDocument: false, waitForDismissal: true });
 }
 

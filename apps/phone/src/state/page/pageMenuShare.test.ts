@@ -430,12 +430,12 @@ test("two All Site Settings taps open Settings once the current menu has dismiss
   actions.closePageMenu();
   await actions.openPageMenu();
   actions.openSiteSettings();
-  const token = pageUiStore.getState().menuOpening;
+  const { menuOpening: token, siteSettingsOpening: site } = pageUiStore.getState();
 
-  actions.openAllSiteSettings(previous);
+  actions.openAllSiteSettings(previous, site);
   assert.equal(pageUiStore.getState().menuOpen, true);
-  actions.openAllSiteSettings(token);
-  actions.openAllSiteSettings(token);
+  actions.openAllSiteSettings(token, site);
+  actions.openAllSiteSettings(token, site);
   assert.equal(pageUiStore.getState().menuOpen, false);
   actions.pageMenuPresentation({ phase: "dismiss", token: previous });
   actions.pageMenuPresentation({ phase: "disappear", token });
@@ -445,13 +445,32 @@ test("two All Site Settings taps open Settings once the current menu has dismiss
   assert.deepEqual(settingsCalls, [{ page: "siteSettings" }]);
 });
 
+test("a delayed All Site Settings tap leaves reopened Site Settings in the same sheet", async () => {
+  const { actions, navigate, pageUiStore, settingsCalls } = loadActions({ os: "ios", sharesWithPrint: true });
+  await actions.openPageMenu();
+  actions.openSiteSettings();
+  const { menuOpening: token, siteSettingsOpening: previousSite } = pageUiStore.getState();
+
+  navigate("https://other.example/");
+  assert.equal(pageUiStore.getState().menuPage, "main");
+  actions.openSiteSettings();
+  assert.equal(pageUiStore.getState().menuOpening, token);
+
+  actions.openAllSiteSettings(token, previousSite);
+
+  assert.equal(pageUiStore.getState().menuOpen, true);
+  assert.equal(pageUiStore.getState().menuPage, "siteSettings");
+  actions.pageMenuPresentation({ phase: "dismiss", token });
+  assert.deepEqual(settingsCalls, []);
+});
+
 test("All Site Settings still opens after the same tab navigates during dismissal", async () => {
   const { actions, navigate, pageUiStore, settingsCalls } = loadActions({ os: "ios", sharesWithPrint: true });
   await actions.openPageMenu();
   actions.openSiteSettings();
-  const token = pageUiStore.getState().menuOpening;
+  const { menuOpening: token, siteSettingsOpening: site } = pageUiStore.getState();
 
-  actions.openAllSiteSettings(token);
+  actions.openAllSiteSettings(token, site);
   navigate("https://other.example/");
   actions.pageMenuPresentation({ phase: "disappear", token });
   assert.deepEqual(settingsCalls, []);
@@ -463,12 +482,12 @@ test("a delayed All Site Settings tap cannot reopen Settings after a tab switch 
   const { actions, pageUiStore, settingsCalls, switchTab } = loadActions({ os: "ios", sharesWithPrint: true });
   await actions.openPageMenu();
   actions.openSiteSettings();
-  const token = pageUiStore.getState().menuOpening;
+  const { menuOpening: token, siteSettingsOpening: site } = pageUiStore.getState();
 
-  actions.openAllSiteSettings(token);
+  actions.openAllSiteSettings(token, site);
   assert.equal(pageUiStore.getState().menuOpen, false);
   switchTab();
-  actions.openAllSiteSettings(token);
+  actions.openAllSiteSettings(token, site);
   actions.pageMenuPresentation({ phase: "dismiss", token });
 
   assert.deepEqual(settingsCalls, []);

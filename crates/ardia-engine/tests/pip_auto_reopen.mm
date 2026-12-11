@@ -195,6 +195,20 @@ static void PressingTheDocumentPipNeverClosesIt() {
   UserIn(NO, nil, NO);
   Expect(TakeCalls().count == 0, "the click lands in the PiP and Ardia going back behind tells Chrome nothing new");
 
+  UserIn(YES, pip, YES);
+  ardia_pip::NoteHostShown(tab, NO);
+  TakeCalls();
+  ardia_pip::NoteHostShown(tab, YES);
+  Expect([TakeCalls() isEqual:@[ @"shown", @"exit" ]],
+         "Ardia switching to the Meet tab while the PiP holds the key still shows it to Chrome and closes the PiP");
+  ardia_pip::NoteHostShown(tab, NO);
+  Expect([TakeCalls() isEqual:@[ @"hidden" ]], "Ardia switching away from it while the PiP holds the key still reaches Chrome");
+  ardia_pip::TabChangedPictureInPicture(tab, @{@"active" : @NO, @"kind" : @"document", @"closedBy" : @"app"});
+  ardia_pip::TabChangedPictureInPicture(tab, @{@"active" : @YES, @"kind" : @"document"});
+  UserIn(NO, nil, NO);
+  ardia_pip::NoteHostShown(tab, YES);
+  TakeCalls();
+
   UserIn(YES, meet, YES);
   Expect([TakeCalls() isEqual:@[ @"shown", @"exit" ]], "going back to the Meet window still shows the tab and closes the PiP");
 

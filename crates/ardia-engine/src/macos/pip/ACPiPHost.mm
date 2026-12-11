@@ -187,7 +187,7 @@ extern "C" void ardia_bridge_set_consent_epoch(const char *epoch) {
 - (void)setHostShown:(BOOL)shown {
   _hostShown = shown;
   WatchSight();
-  [self reconsiderSight];
+  [self reconsiderSightForHost:YES];
 }
 
 - (BOOL)seenNow {
@@ -221,18 +221,22 @@ extern "C" void ardia_bridge_set_consent_epoch(const char *epoch) {
     if (!source || source->_mountTurn != turn || !source->_hostShown) return;
     if (source.tab.view.window || checks <= 1) {
       source->_mountWaitOver = YES;
-      return [source reconsiderSight];
+      return [source reconsiderSightForHost:YES];
     }
     [source awaitMount:checks - 1];
   });
 }
 
 - (void)reconsiderSight {
+  [self reconsiderSightForHost:NO];
+}
+
+- (void)reconsiderSightForHost:(BOOL)hostChanged {
   ArdiaCoreTab *tab = self.tab;
   if (!tab) return;
   if (!_hostShown || tab.view.window) _mountWaitOver = NO;
   if (_hostShown && !tab.view.window && !_mountWaitOver) return [self awaitMount:kMountChecks];
-  if (ardia_pip::InteractingWithPictureInPicture()) return;
+  if (!hostChanged && ardia_pip::InteractingWithPictureInPicture()) return;
   const BOOL seen = self.seenNow;
   const bool wasHeld = _hold.held;
   if (!_hold.tellsChrome(self.backOnTab)) {

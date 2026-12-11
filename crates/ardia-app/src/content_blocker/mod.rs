@@ -32,7 +32,9 @@ pub const RETRY_AFTER: Duration = Duration::from_millis(250);
 pub const PAGE_IDLE: Duration = Duration::from_secs(10);
 pub const SETTLE_AFTER_LAUNCH: Duration = Duration::from_millis(1500);
 pub const INHERIT_ATTEMPTS: u32 = 6;
-pub const LAUNCH_READS: u32 = 6;
+pub const LAUNCH_READ_FOR: Duration = Duration::from_secs(180);
+pub const LAUNCH_READ_LONGEST_WAIT: Duration = Duration::from_secs(8);
+pub const REVIVE_EVERY: Duration = Duration::from_secs(2);
 pub const PAGE_LOAD_LIMIT: Duration = Duration::from_secs(10);
 pub const MAX_HIDING_FILTER: usize = 1024;
 
@@ -71,6 +73,9 @@ pub struct BlockerBook {
     idle_after: Option<Duration>,
     menu_point: Option<menu_pick::MenuPoint>,
     launch_reading: bool,
+    launch_read_due: Option<Instant>,
+    reviving: bool,
+    revived_at: Option<Instant>,
 }
 
 impl BlockerBook {
@@ -377,12 +382,23 @@ pub fn delay(duration: Duration) -> oneshot::Receiver<()> {
     crate::counted::sleep_under("ardia-blocker-timer", duration)
 }
 
-struct LaunchReading(Weak<AppCoordinator>);
+pub fn launch_read_wait(retry: u32) -> Duration {
+    Duration::from_secs(1 << retry.min(16)).min(LAUNCH_READ_LONGEST_WAIT)
+}
 
-impl Drop for LaunchReading {
+struct Reading(Weak<AppCoordinator>, fn(&mut BlockerBook) -> &mut bool);
+
+impl Reading {
+    fn start(me: &AppCoordinator, flag: fn(&mut BlockerBook) -> &mut bool) -> Reading {
+        *flag(&mut me.bridge.lock().blocker) = true;
+        Reading(me.weak(), flag)
+    }
+}
+
+impl Drop for Reading {
     fn drop(&mut self) {
         if let Some(me) = self.0.upgrade() {
-            me.bridge.lock().blocker.launch_reading = false;
+            *(self.1)(&mut me.bridge.lock().blocker) = false;
         }
     }
 }
@@ -994,18 +1010,55 @@ impl AppCoordinator {
         }
     }
 
+    pub fn revive_content_blocker(&self) {
+        let now = self.clock_now();
+        {
+            let bridge = self.bridge.lock();
+            let blocker = &bridge.blocker;
+            let stuck = blocker
+                .view
+                .as_ref()
+                .is_some_and(|view| view.stats.error.is_some());
+            let recent = blocker
+                .revived_at
+                .is_some_and(|at| now.saturating_duration_since(at) < REVIVE_EVERY);
+            if !stuck || blocker.launch_reading || blocker.reviving || recent {
+                return;
+            }
+        }
+        if self.blocker_extension().is_none() {
+            return;
+        }
+        let reading = Reading::start(self, |blocker| &mut blocker.reviving);
+        self.bridge.lock().blocker.revived_at = Some(now);
+        let Some(read) = self.read_content_blocker() else {
+            return;
+        };
+        ardia_telemetry::counts::count("content_blocker_revived");
+        self.spawn(async move {
+            let _reading = reading;
+            read.await;
+        });
+    }
+
     fn read_content_blocker_at_launch(&self) {
         let me = self.weak();
         let clock = self.clock();
-        self.bridge.lock().blocker.launch_reading = true;
-        let reading = LaunchReading(me.clone());
+        let reading = Reading::start(self, |blocker| &mut blocker.launch_reading);
         self.spawn(async move {
             let _reading = reading;
-            for attempt in 0..LAUNCH_READS {
+            let started = clock.now();
+            for attempt in 0.. {
                 if attempt > 0 {
-                    let backoff = Duration::from_secs(1 << (attempt - 1));
+                    if clock.now().saturating_duration_since(started) >= LAUNCH_READ_FOR {
+                        break;
+                    }
+                    let due = clock.now() + launch_read_wait(attempt - 1);
+                    if let Some(me) = me.upgrade() {
+                        me.bridge.lock().blocker.launch_read_due = Some(due);
+                    }
                     if clock
-                        .sleep("ardia-blocker-launch-read", backoff)
+                        .sleep_until("ardia-blocker-launch-read", due)
                         .await
                         .is_err()
                     {
@@ -1677,6 +1730,15 @@ impl AppCoordinator {
 
     pub fn content_blocker_launch_reading(&self) -> bool {
         self.bridge.lock().blocker.launch_reading
+    }
+
+    pub fn content_blocker_launch_read_due(&self) -> Option<Instant> {
+        let bridge = self.bridge.lock();
+        bridge
+            .blocker
+            .launch_reading
+            .then_some(bridge.blocker.launch_read_due)
+            .flatten()
     }
 
     pub fn set_content_blocker_idle(&self, idle: Duration) {

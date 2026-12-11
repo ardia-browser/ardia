@@ -24,6 +24,7 @@ public struct ShareRecents: Codable, Equatable, Sendable {
     var key: String
     var at: Date
     var id: UUID?
+    var delivered: Bool?
 
     func matches(_ item: SystemInboxItem) -> Bool {
       id == item.id || (id == nil && at == item.created)
@@ -53,6 +54,10 @@ public struct ShareRecents: Codable, Equatable, Sendable {
     }
   }
 
+  func hasDeliveryReceipt(for id: UUID) -> Bool {
+    sends.contains { $0.id == id && $0.delivered == true }
+  }
+
   func noting(spaceId: String?, macId: String) -> ShareRecents {
     var next = self
     if let spaceId {
@@ -67,7 +72,7 @@ public struct ShareRecents: Codable, Equatable, Sendable {
   func recording(_ key: String, at: Date, id: UUID) -> ShareRecents {
     var next = self
     next.sends.removeAll { $0.key == key || !Self.isCurrent($0.at, now: at) }
-    next.sends.insert(Send(key: key, at: at, id: id), at: 0)
+    next.sends.insert(Send(key: key, at: at, id: id, delivered: true), at: 0)
     next.sends = Array(next.sends.prefix(Self.receiptLimit))
     return next
   }
@@ -105,11 +110,22 @@ extension SystemStore {
   var shareRecentsURL: URL { directory.appending(path: "share-recents.json") }
 
   public func loadShareRecents() -> ShareRecents {
-    guard Self.size(of: shareRecentsURL).map({ $0 <= ShareRecents.fileSizeLimit }) == true,
-      let data = try? Data(contentsOf: shareRecentsURL), data.count <= ShareRecents.fileSizeLimit,
-      let recents = try? JSONDecoder().decode(ShareRecents.self, from: data)
-    else { return ShareRecents() }
-    return recents
+    (try? readShareRecents()) ?? ShareRecents()
+  }
+
+  private func readShareRecents() throws -> ShareRecents {
+    let file = shareRecentsURL
+    do {
+      let values = try file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+      guard values.isRegularFile == true, let size = values.fileSize, size <= ShareRecents.fileSizeLimit else {
+        throw CocoaError(.fileReadCorruptFile)
+      }
+      let data = try Data(contentsOf: file)
+      guard data.count <= ShareRecents.fileSizeLimit else { throw CocoaError(.fileReadCorruptFile) }
+      return try JSONDecoder().decode(ShareRecents.self, from: data)
+    } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
+      return ShareRecents()
+    }
   }
 
   func enqueueShareSendOnWorker(_ item: SystemInboxItem, now: @escaping @Sendable () -> Date) async -> ShareRecents.EnqueueResult {
@@ -129,7 +145,10 @@ extension SystemStore {
       let matching = pendingInbox().filter {
         $0.device?.id == device.id && $0.spaceId == item.spaceId && SharedLink.sendable($0.url) == url
       }
-      if matching.contains(where: { $0.failure?.removesItem != true && $0.created <= at && !Self.isExpired($0, now: at) }) {
+      if matching.contains(where: {
+        $0.failure?.removesItem != true && !recents.hasDeliveryReceipt(for: $0.id)
+          && $0.created <= at && !Self.isExpired($0, now: at)
+      }) {
         return .pending
       }
       let rejected = matching.filter { $0.failure?.removesItem == true }
@@ -152,32 +171,61 @@ extension SystemStore {
     }
 
     return await withAvailableShareRecentsLock {
-      guard let item = inboxItem(id), let device = item.device, item.failure?.removesItem != true,
-        removeFromInbox(id) else { return false }
+      guard let item = inboxItem(id), let device = item.device, item.failure?.removesItem != true else { return false }
       if let url = SharedLink.sendable(item.url) {
         let recents = loadShareRecents()
-        let key = ShareRecents.key(url: url, macId: device.id, spaceId: item.spaceId)
-        let next = recents.recording(key, at: now(), id: item.id)
-        if next != recents { try? saveShareRecents(next) }
+        if !recents.hasDeliveryReceipt(for: id) {
+          let key = ShareRecents.key(url: url, macId: device.id, spaceId: item.spaceId)
+          do {
+            try saveShareRecents(recents.recording(key, at: now(), id: id))
+          } catch {
+            return false
+          }
+        }
       }
-      return true
+      return removeFromInbox(id)
     } ?? false
   }
 
-  func cleanUpAcknowledgedRejection(_ item: SystemInboxItem) async {
-    _ = await withAvailableShareRecentsLock {
-      if forgetShareReceipt(for: item) { removeFromInbox(item.id) }
+  public func pendingShareSendsForDrain() -> [SystemInboxItem] {
+    let sends = pendingInbox().filter { $0.device != nil && $0.failure?.removesItem != true }
+    guard !sends.isEmpty else { return [] }
+    let recents = loadShareRecents()
+    return sends.filter { item in
+      guard recents.hasDeliveryReceipt(for: item.id) else { return true }
+      removeFromInbox(item.id)
+      return false
+    }
+  }
+
+  func cleanUpAcknowledgedRejection(_ item: SystemInboxItem, retryOnContention: Bool) async -> Bool {
+    if let cleaned = await cleanUpRejection(item) { return cleaned }
+    if retryOnContention {
+      Task(priority: .utility) {
+        for delay in [50, 100, 200, 400] {
+          do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+          if await cleanUpRejection(item) != nil { return }
+        }
+      }
+    }
+    return false
+  }
+
+  private func cleanUpRejection(_ item: SystemInboxItem) async -> Bool? {
+    await withAvailableShareRecentsLock {
+      guard let current = inboxItem(item.id) else { return !contains(item.id) }
+      guard current.failure == item.failure, current.failure?.removesItem == true else { return false }
+      return forgetShareReceipt(for: current) && removeFromInbox(current.id)
     }
   }
 
   private func forgetShareReceipt(for item: SystemInboxItem) -> Bool {
     guard let device = item.device, let url = SharedLink.sendable(item.url) else { return true }
-    let recents = loadShareRecents()
-    let key = ShareRecents.key(url: url, macId: device.id, spaceId: item.spaceId)
-    let next = recents.forgetting(key, for: item)
-    guard next != recents else { return true }
     do {
-      try saveShareRecents(next)
+      let recents = try readShareRecents()
+      let key = ShareRecents.key(url: url, macId: device.id, spaceId: item.spaceId)
+      let next = recents.forgetting(key, for: item)
+      if next != recents { try saveShareRecents(next) }
       return true
     } catch {
       return false

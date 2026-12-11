@@ -507,16 +507,39 @@ public struct SystemStore: Sendable {
   }
 
   @MainActor
+  public func nextShareFailure(
+    isAppActive: () -> Bool,
+    wasDelivered: (UUID, ShareSendFailure) -> Bool,
+    cancelPending: (UUID, ShareSendFailure) -> Void
+  ) async -> SystemInboxItem? {
+    guard isAppActive() else { return nil }
+    for item in pendingShareFailures() {
+      guard let failure = item.failure else { continue }
+      if wasDelivered(item.id, failure) {
+        await acknowledgeFailure(item.id, failure: failure)
+        guard isAppActive() else { return nil }
+        continue
+      }
+      cancelPending(item.id, failure)
+      return item
+    }
+    return nil
+  }
+
+  @MainActor
   @discardableResult
   public func acknowledgeFailure(_ id: UUID, failure: ShareSendFailure) async -> Bool {
     guard var item = inboxItem(id), item.failure == failure else { return false }
     if item.surfaced != true {
       item.surfaced = true
-      guard update(item) else { return false }
+      guard update(item) else {
+        guard failure.removesItem else { return false }
+        return await cleanUpAcknowledgedRejection(item, retryOnContention: false)
+      }
     } else if !failure.removesItem {
       return false
     }
-    if failure.removesItem { await cleanUpAcknowledgedRejection(item) }
+    if failure.removesItem { _ = await cleanUpAcknowledgedRejection(item, retryOnContention: true) }
     return true
   }
 }

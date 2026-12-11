@@ -80,7 +80,7 @@ final class ShareOutbox {
       drainAgain = false
       let host = host()
       let service = await host.ready()
-      let sends = store.pendingInbox().filter { $0.device != nil && $0.failure?.removesItem != true }
+      let sends = store.pendingShareSendsForDrain()
       let window = UsageConsent.lock.withLock { UsageConsent.windowLocked() }
       await waitForSync(sends, service: service)
       var submitted: [SystemInboxItem] = []
@@ -211,18 +211,11 @@ final class ShareOutbox {
     guard UIApplication.shared.applicationState == .active, let store = SystemStore.shared else { return nil }
     let center = UNUserNotificationCenter.current()
     let delivered = Set(await center.deliveredNotifications().map { $0.request.identifier })
-    guard UIApplication.shared.applicationState == .active else { return nil }
-    for item in store.pendingShareFailures() {
-      guard let failure = item.failure else { continue }
-      let identifier = Self.notificationID(item.id, failure)
-      if delivered.contains(identifier) {
-        await store.acknowledgeFailure(item.id, failure: failure)
-        continue
-      }
-      center.removePendingNotificationRequests(withIdentifiers: [identifier])
-      return item
-    }
-    return nil
+    return await store.nextShareFailure(
+      isAppActive: { UIApplication.shared.applicationState == .active },
+      wasDelivered: { delivered.contains(Self.notificationID($0, $1)) },
+      cancelPending: { center.removePendingNotificationRequests(withIdentifiers: [Self.notificationID($0, $1)]) }
+    )
   }
 
   private func publishFailures(_ store: SystemStore) async {

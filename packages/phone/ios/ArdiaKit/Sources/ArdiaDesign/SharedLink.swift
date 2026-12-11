@@ -50,7 +50,7 @@ public enum SharedLink {
   )
 
   private static let bareMention = try! NSRegularExpression(
-    pattern: #"[a-z0-9_-]++(?=$|[\s?&#<>"\p{Cc}]|%(?:25){0,3}(?:20|09|0a|0d|3f|23|26))"#,
+    pattern: #"[a-z0-9_-]++(?=(?:\.|%(?:25){0,3}2e)*(?:$|[\s?&#<>"\p{Cc},;)\]!]|%(?:25){0,3}(?:20|09|0a|0d|3f|23|26|2c|3b|29|5d|21)))"#,
     options: .caseInsensitive
   )
 
@@ -150,7 +150,11 @@ public enum SharedLink {
     }
     guard let components = URLComponents(string: "https://" + authority), let host = components.host, !host.isEmpty,
       components.user == nil, components.path.isEmpty, components.query == nil, components.fragment == nil else { return false }
-    return allowsSingleLabel || host.contains(".") || host.hasPrefix("[")
+    let isHost = host.contains(".") || host.caseInsensitiveCompare("localhost") == .orderedSame || host.hasPrefix("[")
+    if authority.contains(":"), !authority.hasSuffix("]") {
+      return isHost && components.port.map { (0...65535).contains($0) } == true
+    }
+    return isHost || allowsSingleLabel
   }
 
   private static func hasScheme(before position: Int, in units: [UInt16]) -> Bool {

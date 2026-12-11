@@ -200,18 +200,42 @@ struct ShareInputTests {
   }
 
   @Test(arguments: [false, true], [UTType.url.identifier, UTType.plainText.identifier])
-  func `a provider that never answers can't hold the sheet past the deadline`(fallback: Bool, type: String) async {
-    let stuck = NSItemProvider()
-    if fallback {
-      stuck.registerItem(forTypeIdentifier: UTType.propertyList.identifier) { complete, _, _ in
-        complete?(nil, NSError(domain: "ShareInputTests", code: 1))
-      }
+  func `a provider that never answers can't hold the sheet past the deadline`(fallback: Bool, type: String) async throws {
+    let entries = AsyncStream<Void>.makeStream()
+    let expiry = AsyncStream<@Sendable () -> Void>.makeStream()
+    let result = AsyncStream<SharedItem>.makeStream()
+    defer {
+      entries.continuation.finish()
+      expiry.continuation.finish()
+      result.continuation.finish()
     }
-    stuck.registerItem(forTypeIdentifier: type) { _, _, _ in }
-    let clock = ContinuousClock()
-    let started = clock.now
-    let item = await ShareInput.read(.init(providers: [stuck], contextTitle: ""), deadline: .milliseconds(200))
-    #expect(clock.now - started < .seconds(2))
+    let start = DispatchTime(uptimeNanoseconds: 0)
+    let deadline = start + .seconds(1)
+    let clock = Mutex(start)
+    let reading = Task {
+      let stuck = NSItemProvider()
+      if fallback {
+        stuck.registerItem(forTypeIdentifier: UTType.propertyList.identifier) { complete, _, _ in
+          complete?(nil, NSError(domain: "ShareInputTests", code: 1))
+        }
+      }
+      stuck.registerItem(forTypeIdentifier: type) { _, _, _ in
+        entries.continuation.yield(())
+        entries.continuation.finish()
+      }
+      let item = await ShareInput.read(.init(providers: [stuck], contextTitle: ""), endingAt: deadline, now: { clock.withLock { $0 } }, scheduleExpiry: {
+        expiry.continuation.yield($0)
+        expiry.continuation.finish()
+      })
+      result.continuation.yield(item)
+      result.continuation.finish()
+    }
+    defer { reading.cancel() }
+    let expire = try await shareEvent("the share expiry callback", from: expiry) { reading.cancel() }
+    try await shareEvent("the unanswered provider to start", from: entries) { expire() }
+    clock.withLock { $0 = deadline + .nanoseconds(1) }
+    expire()
+    let item = try await shareEvent("the share read after expiry", from: result) { reading.cancel() }
     #expect(item.content == .nothing)
   }
 
@@ -528,11 +552,20 @@ struct ShareTitleTests {
     ("https://example.com/?next=https%3A%2F%2Fuser%2520name%3Apass%40example.net%2F", "https://example.com/?next=https%3A%2F%2Fexample.net%2F"),
     ("https://example.com/?next=https%253A%252F%252Fuser%252520name%253Apass%2540example.net%252F", "https://example.com/?next=https%253A%252F%252Fexample.net%252F"),
     ("https://example.com/?next=https://demo+@example.net/path", "https://example.com/?next=https://example.net/path"),
+    ("https://example.com/?next=https://demo+@example.net", "https://example.com/?next=https://example.net"),
+    ("https://example.com/?next=https://owner:1234%20@support", "https://example.com/?next=https://support"),
+    ("https://example.com/?next=https%3A%2F%2Fowner%3A1234%2520%40support", "https://example.com/?next=https%3A%2F%2Fsupport"),
+    ("https://example.com/?next=https://owner:1234+@support", "https://example.com/?next=https://support"),
     ("https://example.com/?next=https://demo+@intranet/path", "https://example.com/?next=https://intranet/path"),
     ("https://example.com/?next=https%3A%2F%2Fdemo%2B%40example.net%2Fpath", "https://example.com/?next=https%3A%2F%2Fexample.net%2Fpath"),
     ("https://example.com/?next=https%3A%2F%2Fdemo+%40example.net%2Fpath", "https://example.com/?next=https%3A%2F%2Fexample.net%2Fpath"),
-    ("https://example.com/#caption=https://docs.example.net:8443%20@support", "https://example.com/#caption=https://docs.example.net:8443%20@support"),
-    ("https://example.com/#caption=https://docs.example.net:443%20@support", "https://example.com/#caption=https://docs.example.net:443%20@support"),
+    ("https://example.org/#caption=https://docs.example.net:8443%20@support", "https://example.org/#caption=https://docs.example.net:8443%20@support"),
+    ("https://example.org/#caption=https://docs.example.net:443%20@support,", "https://example.org/#caption=https://docs.example.net:443%20@support,"),
+    ("https://example.org/#caption=https://docs.example.net%20@support,", "https://example.org/#caption=https://docs.example.net%20@support,"),
+    ("https://example.org/#caption=https://docs.example.net%20@support.", "https://example.org/#caption=https://docs.example.net%20@support."),
+    ("https://example.org/#caption=https://localhost:8443+@support;", "https://example.org/#caption=https://localhost:8443+@support;"),
+    ("https://example.org/#caption=https://%5B%3A%3A1%5D:8443%20@support!", "https://example.org/#caption=https://%5B%3A%3A1%5D:8443%20@support!"),
+    ("https://example.com/?next=https://docs.example.net:65536%20@support", "https://example.com/?next=https://support"),
     ("https://example.com/?next=https://docs.example.net%20user:443%20@support", "https://example.com/?next=https://support"),
     ("https://example.com/#caption=https%253A%252F%252Fdocs.example.net%253A8443%2520%2540support", "https://example.com/#caption=https%253A%252F%252Fdocs.example.net%253A8443%2520%2540support"),
     ("https://example.com/#caption=https%3A%2F%2Fdocs.example.net%2B%40support", "https://example.com/#caption=https%3A%2F%2Fdocs.example.net%2B%40support"),
@@ -542,7 +575,7 @@ struct ShareTitleTests {
     ("https://example.com/?next=https%3A%2F%2Fuser%3Apass%2520word%253Aend%40example.net%2F", "https://example.com/?next=https%3A%2F%2Fexample.net%2F"),
     ("https://example.com/?next=https%253A%252F%252Fuser%253Apass%252520word%25253Aend%2540example.net%252F", "https://example.com/?next=https%253A%252F%252Fexample.net%252F"),
     ("https://example.com/#caption=https://docs.example.net%20@support", "https://example.com/#caption=https://docs.example.net%20@support"),
-    ("https://example.com/#caption=https://docs.example.net+@support", "https://example.com/#caption=https://docs.example.net+@support"),
+    ("https://example.org/#caption=https://docs.example.net+@support", "https://example.org/#caption=https://docs.example.net+@support"),
     ("https://example.com/#caption=https%3A%2F%2Fdocs.example.net%20%40support", "https://example.com/#caption=https%3A%2F%2Fdocs.example.net%20%40support"),
     ("https://example.com/?urls=https://docs.example.net%20https://user:pass@example.org/path&other=1", "https://example.com/?urls=https://docs.example.net%20https://example.org/path&other=1"),
   ])
@@ -668,17 +701,22 @@ struct ShareRecentsTests {
     #expect(store.enqueueShareSend(send("A")) { at.addingTimeInterval(22) } == .queued)
   }
 
-  @Test func `delivery removes the outbox item while recents cannot be written`() async throws {
+  @Test func `a failed delivery receipt write keeps the inbox entry for finalization`() async throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let files = FileManager.default
     defer { try? files.removeItem(at: directory) }
     let store = SystemStore(directory: directory)
-    try files.createDirectory(at: store.shareRecentsURL, withIntermediateDirectories: true)
+    try files.createDirectory(at: store.shareRecentsURL.appending(path: "child"), withIntermediateDirectories: true)
     let first = send("A")
     #expect(store.enqueueShareSend(first) { at } == .queued)
+    #expect(!(await store.finishShareSend(first.id) { at }))
+    #expect(store.contains(first.id))
+    #expect(store.enqueueShareSend(send("A")) { at.addingTimeInterval(1) } == .pending)
+
+    try files.removeItem(at: store.shareRecentsURL)
     #expect(await store.finishShareSend(first.id) { at })
     #expect(!store.contains(first.id))
-    #expect(store.enqueueShareSend(send("A")) { at.addingTimeInterval(20) } == .queued)
+    #expect(store.enqueueShareSend(send("A")) { at.addingTimeInterval(1) } == .duplicate)
   }
 
   @Test(arguments: [true, false])
@@ -738,7 +776,7 @@ struct ShareRecentsTests {
     #expect(store.pendingShareFailures().map(\.id) == [first.id])
   }
 
-  @Test func `acknowledging while recents is locked never replays the failure`() async throws {
+  @Test func `acknowledging under contention hides the failure and cleans up after unlock`() async throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
     let store = SystemStore(directory: directory)
@@ -756,10 +794,71 @@ struct ShareRecentsTests {
     #expect(try Data(contentsOf: store.shareRecentsURL) == stale)
 
     try #require(flock(fd, LOCK_UN) == 0)
-    #expect(await store.acknowledgeFailure(first.id, failure: .missingSpace))
+    let deadline = ContinuousClock.now + .seconds(5)
+    while store.contains(first.id) && ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(10))
+    }
     #expect(!store.contains(first.id))
+    #expect(try Data(contentsOf: store.shareRecentsURL) != stale)
     #expect(store.pendingShareFailures().isEmpty)
     #expect(store.enqueueShareSend(send("A")) { at.addingTimeInterval(1) } == .queued)
+  }
+
+  #if os(macOS)
+  @Test(arguments: [false, true])
+  func `a failed surfaced write permits deletion only when the receipt is safe`(hasStaleReceipt: Bool) async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    let files = FileManager.default
+    let path = directory.path(percentEncoded: false)
+    defer {
+      try? files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: path)
+      try? files.removeItem(at: directory)
+    }
+    let store = SystemStore(directory: directory)
+    let first = send("A")
+    try #require(store.enqueueShareSend(first) { at } == .queued)
+    try #require(await store.finishShareSend(first.id, rejecting: .missingSpace))
+    if hasStaleReceipt { _ = try writeReceipt(for: first, in: store) }
+    let chmod = Process()
+    chmod.executableURL = URL(filePath: "/bin/chmod")
+    chmod.arguments = ["+a", "user:\(NSUserName()) deny add_file", store.inboxDirectory.path(percentEncoded: false)]
+    try chmod.run()
+    chmod.waitUntilExit()
+    try #require(chmod.terminationStatus == 0)
+    var item = try #require(store.inboxItem(first.id))
+    item.surfaced = true
+    try #require(!store.update(item))
+    if hasStaleReceipt { try files.setAttributes([.posixPermissions: 0o500], ofItemAtPath: path) }
+
+    #expect(await store.acknowledgeFailure(first.id, failure: .missingSpace) == !hasStaleReceipt)
+    #expect(store.contains(first.id) == hasStaleReceipt)
+    #expect(store.pendingShareFailures().map(\.id) == (hasStaleReceipt ? [first.id] : []))
+  }
+  #endif
+
+  @MainActor
+  @Test(arguments: [false, true])
+  func `a delivered notification is acknowledged before rechecking activity for the next failure`(staysActive: Bool) async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = SystemStore(directory: directory)
+    let delivered = send("A")
+    let pending = send("B")
+    try #require(store.enqueueShareSend(delivered) { at } == .queued)
+    try #require(store.enqueueShareSend(pending) { at.addingTimeInterval(1) } == .queued)
+    try #require(await store.finishShareSend(delivered.id, rejecting: .missingSpace))
+    try #require(await store.finishShareSend(pending.id, rejecting: .missingSpace))
+    var cancelled: [UUID] = []
+
+    let notice = await store.nextShareFailure(
+      isAppActive: { staysActive || store.contains(delivered.id) },
+      wasDelivered: { id, _ in id == delivered.id },
+      cancelPending: { id, _ in cancelled.append(id) }
+    )
+
+    #expect(!store.contains(delivered.id))
+    #expect(notice?.id == (staysActive ? pending.id : nil))
+    #expect(cancelled == (staysActive ? [pending.id] : []))
   }
 
   private func writeReceipt(for item: SystemInboxItem, in store: SystemStore) throws -> Data {
@@ -769,6 +868,34 @@ struct ShareRecentsTests {
     let data = try store.loadShareRecents().recording(key, at: at, id: item.id).encoded()
     try data.write(to: store.shareRecentsURL)
     return data
+  }
+
+  @Test(arguments: [false, true])
+  func `the next drain unlinks only sends with a delivery receipt`(isDelivered: Bool) throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = SystemStore(directory: directory)
+    let delivered = send("A")
+    let pending = send("B")
+    try #require(store.enqueueShareSend(delivered) { at } == .queued)
+    try #require(store.enqueueShareSend(pending) { at.addingTimeInterval(1) } == .queued)
+    var receipt = try writeReceipt(for: delivered, in: store)
+    if !isDelivered {
+      var legacy = try #require(JSONSerialization.jsonObject(with: receipt) as? [String: Any])
+      var sends = try #require(legacy["sends"] as? [[String: Any]])
+      sends[0].removeValue(forKey: "delivered")
+      legacy["sends"] = sends
+      receipt = try JSONSerialization.data(withJSONObject: legacy)
+      try receipt.write(to: store.shareRecentsURL)
+    }
+    let repeatStatus: ShareRecents.EnqueueResult = isDelivered ? .duplicate : .pending
+    #expect(store.contains(delivered.id))
+    #expect(store.enqueueShareSend(send("A")) { at.addingTimeInterval(1) } == repeatStatus)
+
+    #expect(store.pendingShareSendsForDrain().map(\.id) == (isDelivered ? [pending.id] : [delivered.id, pending.id]))
+    #expect(store.contains(delivered.id) == !isDelivered)
+    #expect(try Data(contentsOf: store.shareRecentsURL) == receipt)
+    #expect(store.enqueueShareSend(send("A")) { at.addingTimeInterval(9) } == repeatStatus)
   }
 
   @Test func `delivery receipts keep a full outbox within the repeat window`() async {

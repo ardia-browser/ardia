@@ -25,6 +25,8 @@ struct AdapterTests {
     #expect(tabs.filter(\.isPrivate).count == 1)
     let first = try #require(tabs.first { $0.url == "https://a.example/" })
     let second = try #require(tabs.first { $0.url == "https://b.example/" })
+    #expect(source.perform(.move(id: second.id, before: first.id)))
+    #expect(runtime.tabsSnapshot().tabs.filter { !$0.isPrivate }.map(\.url) == ["https://b.example/", "https://a.example/"])
     #expect(first.host == "a.example")
     _ = try await runtime.commitNavigation(
       CoreNavigationCommit(
@@ -33,8 +35,6 @@ struct AdapterTests {
     let renamed = try #require(source.snapshot.tabs.first { $0.id == second.id })
     #expect(renamed.title == "Bücher")
     #expect(renamed.host == "bücher.example")
-    #expect(source.perform(.move(id: second.id, before: first.id)))
-    #expect(runtime.tabsSnapshot().tabs.filter { !$0.isPrivate }.map(\.url) == ["https://b.example/", "https://a.example/"])
     #expect(source.perform(.close(ids: [first.id])))
     #expect(!source.snapshot.tabs.contains { $0.id == first.id })
     #expect(source.snapshot.canReopen)

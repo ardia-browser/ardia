@@ -685,7 +685,7 @@ pub(super) fn toggle_adaptive_dark(
                 crate::i18n::t("Adaptive Dark Mode has reached its site limit."),
                 ToastKind::Error,
                 None,
-                ardia_state::store::now_ms(),
+                crate::sidebar::motion_clock::now_ms(),
             );
             return vec![Msg::Store(ardia_state::Action::PushToast {
                 window: window.clone(),

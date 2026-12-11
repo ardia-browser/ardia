@@ -1234,7 +1234,8 @@ mod mac {
         let h = ((height * scale) as u32).min(image.height() - top);
         let crop = image::imageops::crop_imm(&image, left, top, w, h).to_image();
         let dir = shots_dir();
-        crop.save(dir.join(format!("{name}-{n:02}.png")))
+        let label = shot_label();
+        crop.save(dir.join(format!("{name}-{label}-{n:02}.png")))
             .expect("the png is written");
     }
 

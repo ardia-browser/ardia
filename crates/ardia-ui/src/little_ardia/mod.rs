@@ -402,7 +402,7 @@ impl LittleArdiaWindowView {
         }
         let state = self.host.store().snapshot();
         if let Some(hint) =
-            crate::popovers::toast::copy_url_hint(&state, ardia_state::store::now_ms())
+            crate::popovers::toast::copy_url_hint(&state, crate::sidebar::motion_clock::now_ms())
         {
             ardia_telemetry::counts::count("copy_url_shortcut_hints");
             self.host.dispatch(Action::PushToast {
@@ -759,7 +759,7 @@ impl LittleArdiaWindowView {
                     self.toast_stack.stop_leaving(id);
                 }
                 let mut hold = self.toast_hold;
-                hold.press(id, by, held, ardia_state::store::now_ms());
+                hold.press(id, by, held, crate::sidebar::motion_clock::now_ms());
                 if hold != self.toast_hold {
                     self.toast_hold = hold;
                     self.toast_timers.forget(id);
@@ -978,7 +978,10 @@ impl LittleArdiaWindowView {
         {
             self.host.dispatch(Action::PushToast {
                 window: self.window_id.clone(),
-                toast: crate::popovers::toast::copied(message, ardia_state::store::now_ms()),
+                toast: crate::popovers::toast::copied(
+                    message,
+                    crate::sidebar::motion_clock::now_ms(),
+                ),
             });
         }
     }

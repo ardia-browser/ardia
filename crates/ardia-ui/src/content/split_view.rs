@@ -703,7 +703,7 @@ pub fn maxed_out_toast(window: &ardia_state::WindowId) -> Action {
             maxed_out_message(),
             ardia_state::windows::ToastKind::Info,
             None,
-            ardia_state::store::now_ms(),
+            crate::sidebar::motion_clock::now_ms(),
         ),
     }
 }

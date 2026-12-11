@@ -147,7 +147,7 @@ mod tests {
         assert!(!kept.contains("seen"));
         assert!(!kept.contains("x_tests"));
         assert!(!kept.contains("SPAN"));
-        assert!(!kept.contains("helper("));
+        assert!(!kept.contains("fn helper("));
     }
 
     const MEASURES_REAL_TIME: &[&str] = &[
@@ -162,6 +162,13 @@ mod tests {
 
     fn reads_the_wall_clock(product: &str) -> bool {
         product.contains("Instant::now") || product.contains(".elapsed()")
+    }
+
+    fn stamps_a_toast_with_the_wall_clock(product: &str) -> bool {
+        product.split(';').any(|statement| {
+            (statement.contains("popovers::toast::") || statement.contains("hold.press("))
+                && statement.contains("store::now_ms()")
+        })
     }
 
     fn production_sources(dir: &std::path::Path, src: &std::path::Path, out: &mut Vec<String>) {
@@ -197,6 +204,17 @@ mod tests {
                 reads_the_wall_clock(&production_code(&text))
             })
             .collect();
+        let wall_stamped_toasts: Vec<&String> = files
+            .iter()
+            .filter(|file| {
+                let text = std::fs::read_to_string(src.join(file)).expect("the source");
+                stamps_a_toast_with_the_wall_clock(&production_code(&text))
+            })
+            .collect();
+        assert!(
+            wall_stamped_toasts.is_empty(),
+            "these stamp a toast or its hold with ardia_state::store::now_ms(); the toast stack animates on motion_clock::now_ms(), so stamp with that: {wall_stamped_toasts:?}"
+        );
         assert!(
             offenders.is_empty(),
             "these read the wall clock (Instant::now or .elapsed()); use motion_clock::now() and motion_clock::since(..) so a film that steps the clock draws the same frame every run: {offenders:?}"

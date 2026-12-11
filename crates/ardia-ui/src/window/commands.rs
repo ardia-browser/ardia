@@ -241,7 +241,7 @@ impl BrowserWindowView {
                 self.push_toast(
                     crate::popovers::toast::copied(
                         format!("Copied {} Links", refs.len()),
-                        ardia_state::store::now_ms(),
+                        crate::sidebar::motion_clock::now_ms(),
                     ),
                     window,
                     cx,
@@ -270,7 +270,7 @@ impl BrowserWindowView {
                 .toast_copied_url(tab.id.clone(), message.to_owned())
             {
                 self.push_toast(
-                    crate::popovers::toast::copied(message, ardia_state::store::now_ms()),
+                    crate::popovers::toast::copied(message, crate::sidebar::motion_clock::now_ms()),
                     window,
                     cx,
                 );

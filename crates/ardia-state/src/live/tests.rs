@@ -328,9 +328,19 @@ fn removing_a_folder_drops_its_state() {
     let mut s = LiveState::default();
     let f = s.create_folder("lf".into(), "p", LiveFolderKind::PullRequests, None, 0);
     s.mark_unread(&f, "x");
+    let mut stacked = pr("x", "acme/a", "h", "main", 1);
+    if let Some(info) = stacked.pr.as_mut() {
+        info.stack = Some(StackInfo {
+            id: "stack:a".into(),
+            position: 1,
+            size: 2,
+        });
+    }
+    s.items.insert(f.clone(), vec![stacked]);
     s.toggle_stack("w-1", "stack:a");
     s.remove_folder(&f);
     assert!(s.folders.is_empty() && s.unread.is_empty() && s.folder_order.is_empty());
+    assert!(s.expanded_stacks_in.is_empty());
     assert!(!s.arrange_folders(&[]));
 }
 

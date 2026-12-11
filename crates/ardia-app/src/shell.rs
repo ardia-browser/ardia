@@ -360,6 +360,33 @@ impl Shell {
                         });
                 }
             }
+            ShellEffect::ChoosePath { id, request } => {
+                if self.coordinator.pending_path_picker(id) {
+                    let picker = request.picker();
+                    let picked: std::pin::Pin<
+                        Box<dyn std::future::Future<Output = crate::path_picker::Picked>>,
+                    > = match request.open_options() {
+                        Some(options) => Box::pin(ardia_ui::file_prompt::picked_path(
+                            cx.prompt_for_paths(options),
+                        )),
+                        None => Box::pin(ardia_ui::file_prompt::picked_new_path(
+                            cx.prompt_for_new_path(
+                                &crate::path_picker::save_folder(),
+                                request.suggested_name(),
+                            ),
+                        )),
+                    };
+                    let coordinator = self.coordinator.clone();
+                    self.coordinator
+                        .spawn_under(crate::counted::token(), async move {
+                            let picked = picked.await;
+                            if let Err(problem) = &picked {
+                                log::error!("the {picker} picker {problem}");
+                            }
+                            coordinator.answer_path_picker(id, picked);
+                        });
+                }
+            }
             ShellEffect::OpenPluginSettings(name) => {
                 ardia_ui::settings::request_plugin_page(&name, cx);
                 self.open_utility(UtilityWindowKind::Settings, cx);

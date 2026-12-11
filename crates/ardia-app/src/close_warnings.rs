@@ -591,7 +591,7 @@ impl AppCoordinator {
         #[cfg(not(target_os = "macos"))]
         {
             let _ = dismissable_as;
-            if warning.kind == WarningKind::Quitting && !sheet_only {
+            if !sheet_only {
                 let confirmed = self.ask_confirm_with(
                     warning.window.clone(),
                     warning.title.clone(),
@@ -607,8 +607,9 @@ impl AppCoordinator {
                     });
                 });
             } else {
-                log::warn!(
-                    "{:?} has no dialog on this platform, so nothing changes",
+                ask.had_none();
+                log::info!(
+                    "{:?} asks only in a sheet, and windows here have none",
                     warning.kind
                 );
                 let _ = answer.send(WarningAnswer::default());

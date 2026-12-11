@@ -153,64 +153,52 @@ impl AppCoordinator {
         let Some(html) = html else {
             return;
         };
-        #[cfg(target_os = "macos")]
-        {
-            use ardia_engine::macos::dialogs::FilePanel;
-            let consent = crate::counted::token();
-            let chosen = FilePanel::save(EXPORT_FILE_NAME, &["html"]).show(None);
-            let me = self.weak();
-            let window = window.clone();
-            self.spawn(async move {
-                let Ok(paths) = chosen.await else {
-                    return;
-                };
-                let Some(path) = paths.into_iter().next() else {
-                    return;
-                };
-                let written = std::fs::write(&path, html.as_bytes());
-                ardia_telemetry::counts::add_for(
-                    consent.as_ref(),
-                    if written.is_ok() {
-                        "bookmark_html_exports"
-                    } else {
-                        "bookmark_html_export_failures"
-                    },
-                    1,
-                );
-                let Some(me) = me.upgrade() else {
-                    return;
-                };
-                let name = path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                let reveal = format!(
-                    "{}{}",
-                    ardia_ui::popovers::toast::REVEAL_ACTION,
-                    path.to_string_lossy()
-                );
-                let (kind, message, action, icon) = match written {
-                    Ok(()) => (
-                        ToastKind::Info,
-                        format!("Bookmarks exported\n{name}"),
-                        Some(reveal),
-                        Some("book"),
-                    ),
-                    Err(problem) => (
-                        ToastKind::Error,
-                        format!("Couldn't export bookmarks\n{problem}"),
-                        None,
-                        None,
-                    ),
-                };
-                me.notify_toast(&window, kind, message, action, icon);
-            });
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _ = (window, html);
-            log::info!("exporting bookmarks isn't supported here yet");
-        }
+        let consent = crate::counted::token();
+        let chosen = self.choose_path(crate::path_picker::PathRequest::save(EXPORT_FILE_NAME));
+        let me = self.weak();
+        let window = window.clone();
+        self.spawn(async move {
+            let Ok(Ok(Some(path))) = chosen.await else {
+                return;
+            };
+            let written = std::fs::write(&path, html.as_bytes());
+            ardia_telemetry::counts::add_for(
+                consent.as_ref(),
+                if written.is_ok() {
+                    "bookmark_html_exports"
+                } else {
+                    "bookmark_html_export_failures"
+                },
+                1,
+            );
+            let Some(me) = me.upgrade() else {
+                return;
+            };
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let reveal = format!(
+                "{}{}",
+                ardia_ui::popovers::toast::REVEAL_ACTION,
+                path.to_string_lossy()
+            );
+            let (kind, message, action, icon) = match written {
+                Ok(()) => (
+                    ToastKind::Info,
+                    format!("Bookmarks exported\n{name}"),
+                    Some(reveal),
+                    Some("book"),
+                ),
+                Err(problem) => (
+                    ToastKind::Error,
+                    format!("Couldn't export bookmarks\n{problem}"),
+                    None,
+                    None,
+                ),
+            };
+            me.notify_toast(&window, kind, message, action, icon);
+        });
     }
 
     fn notify_toast(

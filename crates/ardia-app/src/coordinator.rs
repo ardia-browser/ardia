@@ -193,6 +193,10 @@ pub enum ShellEffect {
         ask: u64,
     },
     Confirm(crate::webkit::tabs::ConfirmRequest),
+    ChoosePath {
+        id: u64,
+        request: crate::path_picker::PathRequest,
+    },
     SystemContrast(bool),
     SystemReduceMotion(bool),
     #[cfg(not(target_os = "macos"))]
@@ -267,6 +271,7 @@ pub enum SyncRefreshState {
 #[derive(Default)]
 pub struct Bridge {
     pub linux_page_holds: crate::linux_page_keys::PageHolds,
+    pub path_pickers: crate::path_picker::PathPickers,
     pub windows: BiMap<WindowId, EngineWindowId>,
     pub tabs: BiMap<TabId, EngineTabId>,
     pub tab_homes: HashMap<TabId, WindowId>,

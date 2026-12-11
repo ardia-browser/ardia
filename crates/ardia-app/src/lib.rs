@@ -146,6 +146,7 @@ pub mod page_swipe;
 mod page_window_drag;
 pub mod page_zoom;
 pub mod password_app_pairing;
+pub mod path_picker;
 pub mod peek_links;
 pub mod pin_handoff;
 pub mod pip_activation;

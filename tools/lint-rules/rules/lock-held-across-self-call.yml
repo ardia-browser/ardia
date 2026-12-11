@@ -24,6 +24,30 @@ utils:
         - pattern: $R.$M($$$)
         - pattern: $R.$L.lock()
         - pattern: $R.$F.$L.lock()
+  binds-item:
+    any:
+      - kind: identifier
+        pattern: $ITEM
+      - has:
+          stopBy: end
+          kind: identifier
+          pattern: $ITEM
+  lock-binds-item:
+    all:
+      - has:
+          field: value
+          matches: scrutinee-locks
+      - has:
+          field: pattern
+          matches: binds-item
+  locked-condition-binds-item:
+    any:
+      - kind: let_condition
+        matches: lock-binds-item
+      - kind: let_chain
+        has:
+          kind: let_condition
+          matches: lock-binds-item
 rule:
   any:
     - all:
@@ -77,3 +101,38 @@ rule:
         - has:
             field: body
             matches: body-calls-owner
+    - all:
+        - kind: call_expression
+        - has:
+            field: function
+            kind: identifier
+            regex: ^[a-z_][a-z0-9_]*$
+            pattern: $ITEM
+        - inside:
+            stopBy: end
+            any:
+              - kind: block
+                inside:
+                  kind: if_expression
+                  field: consequence
+                  has:
+                    field: condition
+                    matches: locked-condition-binds-item
+              - kind: block
+                inside:
+                  kind: while_expression
+                  field: body
+                  has:
+                    field: condition
+                    matches: locked-condition-binds-item
+              - all:
+                  - kind: match_arm
+                  - has:
+                      field: pattern
+                      matches: binds-item
+                  - inside:
+                      stopBy: end
+                      kind: match_expression
+                      has:
+                        field: value
+                        matches: scrutinee-locks

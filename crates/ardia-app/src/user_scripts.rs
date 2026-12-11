@@ -1356,7 +1356,7 @@ struct Inner {
 }
 
 #[cfg(test)]
-type Hook = Box<dyn FnMut() + Send>;
+type Hook = Arc<dyn Fn() + Send + Sync>;
 
 struct Shared {
     data_dir: PathBuf,
@@ -1644,8 +1644,11 @@ impl Shared {
 
     fn publish(&self, used: &Dir, path: &str, token: &str, encoded: &str) -> Published {
         #[cfg(test)]
-        if let Some(hook) = self.before_publish.lock().as_mut() {
-            hook();
+        {
+            let hook = self.before_publish.lock().clone();
+            if let Some(hook) = hook {
+                hook();
+            }
         }
         #[cfg(test)]
         if self
@@ -1676,8 +1679,11 @@ impl Shared {
             }
         };
         #[cfg(test)]
-        if let Some(hook) = self.after_publish_lock.lock().as_mut() {
-            hook();
+        {
+            let hook = self.after_publish_lock.lock().clone();
+            if let Some(hook) = hook {
+                hook();
+            }
         }
         if !self.still_in_place(scripts) {
             return Published::Stale;
@@ -1707,8 +1713,11 @@ impl Shared {
         }
         drop(held);
         #[cfg(test)]
-        if let Some(hook) = self.after_publish.lock().as_mut() {
-            hook();
+        {
+            let hook = self.after_publish.lock().clone();
+            if let Some(hook) = hook {
+                hook();
+            }
         }
         Published::Done
     }
@@ -2784,7 +2793,7 @@ mod tests {
         let fired = Arc::new(AtomicUsize::new(0));
         {
             let fired = Arc::clone(&fired);
-            *scripts.shared.before_publish.lock() = Some(Box::new(move || {
+            *scripts.shared.before_publish.lock() = Some(Arc::new(move || {
                 if fired.fetch_add(1, Ordering::SeqCst) == 0 {
                     write_generation(&data, 2, "two");
                 }
@@ -2808,7 +2817,7 @@ mod tests {
         let fired = Arc::new(AtomicUsize::new(0));
         {
             let fired = Arc::clone(&fired);
-            *scripts.shared.after_publish.lock() = Some(Box::new(move || {
+            *scripts.shared.after_publish.lock() = Some(Arc::new(move || {
                 if fired.fetch_add(1, Ordering::SeqCst) == 0 {
                     write_generation(&data, 2, "two");
                     if let Some(shared) = weak.upgrade() {
@@ -3640,7 +3649,7 @@ mod tests {
             };
             {
                 let fired = Arc::clone(&fired);
-                *hook.lock() = Some(Box::new(move || {
+                *hook.lock() = Some(Arc::new(move || {
                     if fired.fetch_add(1, Ordering::SeqCst) == 0 {
                         std::fs::rename(scripts_dir(&data), data.join("Scripts-old")).unwrap();
                         write_generation(&data, 2, "two");

@@ -1607,8 +1607,11 @@ impl SharedFolders {
         let saving = self.saving.lock();
         let folders = self.folders.lock().clone();
         #[cfg(test)]
-        if let Some(between) = self.after_save_snapshot.lock().take() {
-            between();
+        {
+            let between = self.after_save_snapshot.lock().take();
+            if let Some(between) = between {
+                between();
+            }
         }
         let saved = save_folders(&self.data_dir, &folders, Some(&self.store));
         self.save_failed

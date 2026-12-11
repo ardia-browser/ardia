@@ -4,6 +4,7 @@ import importlib.util
 import io
 import itertools
 import json
+import os
 import re
 import subprocess
 import sys
@@ -18,16 +19,90 @@ gpui = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gpui)
 
 
-MOD_DECLARATION = re.compile(r"((?:#\[[^\]]*\]\s*)*)(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;")
+MODULE = re.compile(r"\bmod\s+(\w+)\s*([;{])")
 INCLUDED_SOURCE = re.compile(r"\binclude!\s*\(\s*\"([^\"]+\.rs)\"\s*\)")
 MACOS_FILE = re.compile(r"^\s*#!\[cfg\(target_os\s*=\s*\"macos\"\)\]", re.MULTILINE)
+BLOCK_TOKEN = re.compile(r"\"(?:[^\"\\]|\\.)*\"|//[^\n]*|'(?:\\.|[^\\'])'|[{}]")
+CFG_TOKEN = re.compile(r'\w+|"(?:[^"\\]|\\.)*"|[(),=]')
+
+
+def cfg_predicate(tokens, at=0):
+    name = tokens[at]
+    if at + 1 < len(tokens) and tokens[at + 1] == "=":
+        return ("=", name, tokens[at + 2].strip('"')), at + 3
+    if at + 1 < len(tokens) and tokens[at + 1] == "(":
+        children, at = [], at + 2
+        while tokens[at] != ")":
+            child, at = cfg_predicate(tokens, at)
+            children.append(child)
+            if tokens[at] == ",":
+                at += 1
+        return (name, children), at + 1
+    return ("?", name), at + 1
+
+
+def implies_macos(predicate):
+    kind = predicate[0]
+    if kind == "=":
+        return predicate[1:] == ("target_os", "macos")
+    if kind == "all":
+        return any(implies_macos(child) for child in predicate[1])
+    if kind == "any":
+        return bool(predicate[1]) and all(implies_macos(child) for child in predicate[1])
+    if kind == "not":
+        return len(predicate[1]) == 1 and holds_off_macos(predicate[1][0])
+    return False
+
+
+def holds_off_macos(predicate):
+    kind = predicate[0]
+    if kind == "all":
+        return all(holds_off_macos(child) for child in predicate[1])
+    if kind == "any":
+        return any(holds_off_macos(child) for child in predicate[1])
+    if kind == "not":
+        return len(predicate[1]) == 1 and implies_macos(predicate[1][0])
+    return False
+
+
+def macos_cfg(condition):
+    tokens = CFG_TOKEN.findall(condition)
+    try:
+        predicate, at = cfg_predicate(tokens)
+    except IndexError:
+        return False
+    return at == len(tokens) and implies_macos(predicate)
 
 
 def macos_gate(attributes):
-    return any(
-        re.search(r'target_os\s*=\s*"macos"', condition) and not re.search(r"\b(?:not|any)\(", condition)
-        for condition in re.findall(r"#\[cfg\((.*?)\)\]", attributes, re.DOTALL)
-    )
+    return any(macos_cfg(condition) for condition in re.findall(r"#\[cfg\((.*?)\)\]", attributes, re.DOTALL))
+
+
+def attributes_before(text, offset):
+    start = text.rfind("\n", 0, offset) + 1
+    lines = [text[start:offset]]
+    unclosed = 0
+    while start > 0:
+        previous = text.rfind("\n", 0, start - 1) + 1
+        line = text[previous:start - 1].strip()
+        if not unclosed and not (line.startswith("#[") or line.endswith("]")):
+            break
+        unclosed += line.count("]") - line.count("[")
+        lines.insert(0, line)
+        start = previous
+    return "\n".join(lines)
+
+
+def block_end(text, start):
+    depth = 0
+    for found in BLOCK_TOKEN.finditer(text, start):
+        if found.group(0) == "{":
+            depth += 1
+        elif found.group(0) == "}":
+            depth -= 1
+            if depth == 0:
+                return found.start()
+    return len(text)
 
 
 def crate_roots(crate, files):
@@ -41,18 +116,23 @@ def crate_roots(crate, files):
 
 
 def rust_files_built_off_macos(planner, root):
-    listed = subprocess.run(
-        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=root, capture_output=True, check=True,
-    ).stdout.decode().split("\0")
+    listed = [
+        path for path in subprocess.run(
+            ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=root, capture_output=True, check=True,
+        ).stdout.decode().split("\0")
+        if path and (root / path).is_file()
+    ]
     files = {root / path for path in listed if path.endswith(".rs")}
-    crates = sorted(root / path[: -len("Cargo.toml")].rstrip("/") for path in listed if path == "Cargo.toml" or path.endswith("/Cargo.toml"))
+    workspace = re.search(r"^members\s*=\s*\[(.*?)\]", (root / "Cargo.toml").read_text(), re.MULTILINE | re.DOTALL)
+    members = re.findall(r'"([^"]+)"', workspace.group(1)) if workspace else []
+    crates = sorted(root / member for member in members if (root / member / "Cargo.toml").is_file())
     names = {
         crate: re.search(r'^name\s*=\s*"([^"]+)"', (crate / "Cargo.toml").read_text(), re.MULTILINE)
         for crate in crates
     }
     packages = {
         crate.relative_to(root).as_posix(): {"name": found.group(1), "dependencies": []}
-        for crate, found in names.items() if found and crate != root
+        for crate, found in names.items() if found
     }
     full = planner.plan(packages, [], full=True)
     built_off_macos = set(full["linux_crates_csv"].split(",")) | set(full["windows_crates_csv"].split(","))
@@ -64,18 +144,29 @@ def rust_files_built_off_macos(planner, root):
         text = path.read_text(errors="replace")
         macos = macos or bool(MACOS_FILE.search(text))
         macos_only[path] = macos
-        for found in MOD_DECLARATION.finditer(text):
-            attributes, name = found.groups()
+        modules = [(found, attributes_before(text, found.start())) for found in MODULE.finditer(text)]
+        inline = [
+            (found.end() - 1, block_end(text, found.end() - 1), found.group(1), macos_gate(attributes))
+            for found, attributes in modules if found.group(2) == "{"
+        ]
+        for found, attributes in modules:
+            if found.group(2) != ";":
+                continue
+            name = found.group(1)
+            enclosing = sorted((module for module in inline if module[0] < found.start() < module[1]), key=lambda module: module[0])
+            scope = folder.joinpath(*(module[2] for module in enclosing))
+            gated = macos or macos_gate(attributes) or any(module[3] for module in enclosing)
             named = re.search(r'#\[path\s*=\s*"([^"]+)"\]', attributes)
-            candidates = [path.parent / named.group(1)] if named else [folder / f"{name}.rs", folder / name / "mod.rs"]
+            base = scope if enclosing else path.parent
+            candidates = [Path(os.path.normpath(base / named.group(1)))] if named else [scope / f"{name}.rs", scope / name / "mod.rs"]
             for child in candidates:
-                walk(child, macos or macos_gate(attributes), child.parent if named or child.name == "mod.rs" else child.with_suffix(""))
+                walk(child, gated, child.parent if named or child.name == "mod.rs" else child.with_suffix(""))
         for found in INCLUDED_SOURCE.finditer(text):
             walk(path.parent / found.group(1), macos, folder)
 
     for crate in crates:
         found = names.get(crate)
-        if crate == root or not found or found.group(1) not in built_off_macos:
+        if not found or found.group(1) not in built_off_macos:
             continue
         harnesses = set(gpui.MACOS_HARNESSES.get(found.group(1), ())) | {
             harness for package, harness in gpui.MACOS_ATTACHED_HARNESSES if package == found.group(1)
@@ -83,7 +174,7 @@ def rust_files_built_off_macos(planner, root):
         for start in crate_roots(crate, files):
             macos = start.parent == crate / "tests" and start.stem in harnesses
             walk(start, macos, start.parent)
-    owned = {crate for crate in crates if crate != root and names.get(crate) and names[crate].group(1) in built_off_macos}
+    owned = {crate for crate in crates if names.get(crate) and names[crate].group(1) in built_off_macos}
     problems = []
     for path in sorted(files):
         relative = path.relative_to(root).as_posix()
@@ -1249,6 +1340,8 @@ class ScopeTest(unittest.TestCase):
             "crates/ardia-engine/src/macos/bridge.h.mm",
             "crates/ardia-ui/tests/fixtures/Other.swift",
             "engine/ardiacore/src/ardia/coreprobe.mm",
+            "engine/chromium/src/chrome/browser/ardia/pip/Probe.swift",
+            "engine/ardiacore/src/ardia/core/Probe.swift",
         ):
             self.assertFalse(self.plan(path)["desktop"], path)
 
@@ -1270,7 +1363,7 @@ class ScopeTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             files = {
-                "Cargo.toml": '[workspace]\nmembers = ["crates/a", "third_party/gpui/gpui_macos"]\n',
+                "Cargo.toml": '[workspace]\nmembers = ["crates/a", "crates/gone", "third_party/gpui/gpui_macos"]\nexclude = ["packages/core-rs"]\n',
                 "crates/a/Cargo.toml": '[package]\nname = "a"\n',
                 "crates/a/src/lib.rs": "\n".join([
                     "#[cfg(target_os = \"macos\")]",
@@ -1278,21 +1371,55 @@ class ScopeTest(unittest.TestCase):
                     "#[cfg(all(test, target_os = \"macos\"))]",
                     "#[path = \"probe_macos.rs\"]",
                     "mod probe;",
-                    "#[cfg(not(target_os = \"macos\"))]",
+                    "#[cfg(not (target_os = \"macos\"))]",
                     "mod leaked_macos;",
+                    "#[cfg(all(target_os = \"macos\", not(feature = \"x\")))]",
+                    "mod featured_macos;",
+                    "#[cfg(not(not(target_os = \"macos\")))]",
+                    "mod doubled_macos;",
+                    "#[cfg(any(target_os = \"macos\", unix))]",
+                    "mod unix_macos;",
+                    "#[cfg(all(",
+                    "    target_os = \"macos\",",
+                    "    test,",
+                    "))]",
+                    "mod spread_macos;",
                     "pub mod webkit;",
+                    "#[path = \"../extra/up_macos.rs\"]",
+                    "mod up;",
+                    "#[cfg(target_os = \"macos\")]",
+                    "mod platform {",
+                    "    const BRACE: char = '}';",
+                    "    mod backend_macos;",
+                    "}",
+                    "mod shared {",
+                    "    mod open_macos;",
+                    "}",
                     "",
                 ]),
                 "crates/a/src/gated_macos.rs": "mod inner_macos;\n",
                 "crates/a/src/gated_macos/inner_macos.rs": "",
                 "crates/a/src/probe_macos.rs": "",
                 "crates/a/src/leaked_macos.rs": "",
+                "crates/a/src/featured_macos.rs": "",
+                "crates/a/src/doubled_macos.rs": "",
+                "crates/a/src/unix_macos.rs": "",
+                "crates/a/src/spread_macos.rs": "",
+                "crates/a/src/platform/backend_macos.rs": "",
+                "crates/a/src/shared/open_macos.rs": "",
+                "crates/a/extra/up_macos.rs": "",
                 "crates/a/src/webkit/mod.rs": "mod page;\n",
                 "crates/a/src/webkit/page.rs": "include!(\"page_macos.rs\");\n",
                 "crates/a/src/webkit/page_macos.rs": "",
                 "crates/a/tests/macos_only/main.rs": "#![cfg(target_os = \"macos\")]\nmod hidden_macos;\n",
                 "crates/a/tests/macos_only/hidden_macos.rs": "",
                 "crates/a/src/orphan_macos.rs": "",
+                "crates/gone/Cargo.toml": '[package]\nname = "gone"\n',
+                "crates/gone/src/lib.rs": "mod gone_macos;\n",
+                "crates/gone/src/gone_macos.rs": "",
+                "packages/core-rs/crates/apart/Cargo.toml": '[package]\nname = "apart"\n',
+                "packages/core-rs/crates/apart/src/lib.rs": "mod backend_macos;\n",
+                "packages/core-rs/crates/apart/src/backend_macos.rs": "",
                 "third_party/gpui/gpui_macos/Cargo.toml": '[package]\nname = "gpui_macos"\n\n[lib]\npath = "src/gpui_macos.rs"\n',
                 "third_party/gpui/gpui_macos/src/gpui_macos.rs": "mod window_macos;\n",
                 "third_party/gpui/gpui_macos/src/window_macos.rs": "",
@@ -1301,11 +1428,34 @@ class ScopeTest(unittest.TestCase):
                 (root / name).parent.mkdir(parents=True, exist_ok=True)
                 (root / name).write_text(text)
             subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+            for name in ("crates/gone/Cargo.toml", "crates/gone/src/lib.rs", "crates/gone/src/gone_macos.rs"):
+                (root / name).unlink()
             self.assertEqual(rust_files_built_off_macos(self.planner, root), [
+                "crates/a/extra/up_macos.rs builds on Linux or Windows",
                 "crates/a/src/leaked_macos.rs builds on Linux or Windows",
                 "crates/a/src/orphan_macos.rs is reached from no crate root this check reads",
+                "crates/a/src/shared/open_macos.rs builds on Linux or Windows",
+                "crates/a/src/unix_macos.rs builds on Linux or Windows",
                 "crates/a/src/webkit/page_macos.rs builds on Linux or Windows",
             ])
+
+    def test_a_cfg_predicate_is_macos_only_when_every_way_it_holds_needs_macos(self):
+        for condition, expected in (
+            ('target_os = "macos"', True),
+            ('all(test, target_os = "macos")', True),
+            ('all(target_os = "macos", not(feature = "x"))', True),
+            ('any(target_os = "macos", all(target_os = "macos", test))', True),
+            ('not(not(target_os = "macos"))', True),
+            ('not (target_os = "macos")', False),
+            ('not(target_os = "macos")', False),
+            ('any(target_os = "macos", unix)', False),
+            ('all(not(target_os = "macos"), test)', False),
+            ('target_os = "linux"', False),
+            ('test', False),
+            ('all(target_os = "macos"', False),
+        ):
+            self.assertEqual(macos_cfg(condition), expected, condition)
 
     def test_reverse_dependencies(self):
         self.assertEqual(self.plan("crates/ardia-ui/src/lib.rs")["crates"], ["ardia-app", "ardia-ui"])

@@ -47,8 +47,8 @@ MAC_ONLY = (
 READ_ON_EVERY_PLATFORM = (
     "crates/ardia-engine/src/macos/bridge.mm",
     "crates/ardia-ui/tests/fixtures/WindowTreatmentView.swift",
-    "engine/chromium/src/chrome/browser/ardia/*",
-    "engine/ardiacore/src/ardia/core/*",
+    "engine/chromium/src/chrome/browser/ardia/*.mm",
+    "engine/ardiacore/src/ardia/core/*.mm",
 )
 
 

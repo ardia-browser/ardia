@@ -674,6 +674,9 @@
           if (seconds > 0 && el.muted) el.muted = false;
         }
         break;
+      case "rate":
+        if (el && typeof seconds === "number" && isFinite(seconds) && seconds >= 0.0625 && seconds <= 16) el.playbackRate = seconds;
+        break;
     }
     refreshNowPlaying();
   };

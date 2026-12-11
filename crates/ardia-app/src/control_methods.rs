@@ -116,6 +116,7 @@ const AUTOMATION: &[(&str, Decision)] = &[
     ("addFolderToSidebar", Decision::NeedsArgument),
     ("restoreArcFolders", Decision::NeedsArgument),
     ("toggleMute", Decision::Run),
+    ("playbackSpeed", Decision::Run),
     ("togglePageEngine", Decision::ChangesEngine),
     ("toggleReader", Decision::Run),
     ("toggleAdaptiveDarkMode", Decision::Run),

@@ -311,7 +311,28 @@ fn window_actions(state: &BrowserState, window: Option<&str>) -> Vec<CommandActi
         }
     }
     rows.extend(mute_actions(state, window));
+    rows.extend(speed_actions(state, window));
     rows
+}
+
+fn speed_actions(state: &BrowserState, window: &str) -> Vec<CommandAction> {
+    if !crate::media::speed::offers_commands(state, window) {
+        return Vec::new();
+    }
+    let spec = Command::PlaybackSpeed.spec();
+    spec.variants
+        .iter()
+        .map(|variant| {
+            let id = format!("{}:{}", Command::PlaybackSpeed.id(), variant.arg);
+            CommandAction {
+                title: spec.command_bar_title(Some(variant.arg)),
+                hint: keybindings::hint(state, &id),
+                icon: spec_symbol(Command::PlaybackSpeed, Some(variant.arg)),
+                keywords: keyword_strings(&id),
+                id,
+            }
+        })
+        .collect()
 }
 
 fn mute_actions(state: &BrowserState, window: &str) -> Vec<CommandAction> {
@@ -354,7 +375,11 @@ fn spec_symbol(command: Command, arg: Option<&str>) -> Option<String> {
 fn needs_a_window(command: Command) -> bool {
     matches!(
         command,
-        Command::CloseDuplicateTabs | Command::SortTabs | Command::ToggleMute | Command::TidyPins
+        Command::CloseDuplicateTabs
+            | Command::SortTabs
+            | Command::ToggleMute
+            | Command::PlaybackSpeed
+            | Command::TidyPins
     )
 }
 

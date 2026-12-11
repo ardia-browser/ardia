@@ -277,6 +277,7 @@ pub enum MediaCommand {
     SeekBy(f64),
     SeekTo(f64),
     SetVolume(f64),
+    SetRate(f64),
 }
 
 impl MediaCommand {
@@ -290,6 +291,7 @@ impl MediaCommand {
             MediaCommand::SeekBy(seconds) => ("seekBy", seconds),
             MediaCommand::SeekTo(seconds) => ("seekTo", seconds),
             MediaCommand::SetVolume(level) => ("volume", level),
+            MediaCommand::SetRate(rate) => ("rate", rate),
         }
     }
 
@@ -305,6 +307,7 @@ pub enum MediaAction {
     Ahead,
     SeekTo(f64),
     SetVolume(f64),
+    SetRate(f64),
 }
 
 pub const VOLUME_STEP: f64 = 0.05;
@@ -791,6 +794,13 @@ impl MediaBook {
                 session.now.position = seconds;
                 session.now.timestamp = now_ms;
                 MediaCommand::SeekTo(seconds)
+            }
+            MediaAction::SetRate(rate) => {
+                let rate = crate::media::speed::playback_rate(rate)?;
+                session.now.position = session.now.position_at(now_ms);
+                session.now.timestamp = now_ms;
+                session.now.rate = rate;
+                MediaCommand::SetRate(rate)
             }
             MediaAction::Back | MediaAction::Ahead if session.now.has_track_controls() => {
                 if action == MediaAction::Back {

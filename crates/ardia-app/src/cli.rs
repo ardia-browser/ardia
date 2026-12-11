@@ -55,6 +55,7 @@ pub struct LaunchConfig {
     pub force_release_notes: bool,
     pub kept_engine_dir: Option<PathBuf>,
     pub tab_freezing: bool,
+    pub middle_click_autoscroll: bool,
     pub safe_mode: bool,
 }
 
@@ -621,6 +622,7 @@ pub fn parse(
     let tab_freezing = ardia_engine::launch::tab_freezing_from(
         env(ardia_engine::launch::TAB_FREEZING_ENV).as_deref(),
     );
+    let middle_click_autoscroll = crate::middle_click_autoscroll::chosen(&data_dir);
     CliOutcome::Run(Box::new(LaunchConfig {
         program,
         data_dir,
@@ -647,6 +649,7 @@ pub fn parse(
         force_release_notes,
         kept_engine_dir,
         tab_freezing,
+        middle_click_autoscroll,
         safe_mode,
     }))
 }
@@ -694,6 +697,7 @@ impl LaunchConfig {
         options.remote_debugging_port = self.remote_debugging_port;
         options.extra_switches = self.switches.clone();
         options.tab_freezing = self.tab_freezing;
+        options.middle_click_autoscroll = self.middle_click_autoscroll;
         options.native_share_picker = cfg!(target_os = "macos")
             && ardia_engine::launch::native_share_picker_on(
                 crate::telemetry::os_version().as_deref(),
@@ -795,6 +799,39 @@ mod tests {
         let off = config(&[], &[("ARDIA_TAB_FREEZING", "off")]);
         assert!(!off.tab_freezing);
         assert!(!off.launch_options_for(false).tab_freezing);
+    }
+
+    #[test]
+    fn middle_click_autoscroll_chosen_in_settings_reaches_the_next_engine_launch() {
+        let dir = tempfile::tempdir().expect("scratch");
+        let data = dir.path().to_str().expect("utf8").to_owned();
+        let launch = || config(&[], &[("ARDIA_DATA_DIR", data.as_str())]);
+        let feature = |config: &LaunchConfig| {
+            config
+                .launch_options_for(false)
+                .to_args()
+                .iter()
+                .any(|arg| {
+                    arg.strip_prefix("--enable-features=").is_some_and(|list| {
+                        list.split(',')
+                            .any(|entry| entry == ardia_engine::launch::MIDDLE_CLICK_AUTOSCROLL)
+                    })
+                })
+        };
+        let before = launch();
+        assert!(!before.middle_click_autoscroll);
+        assert!(!feature(&before));
+        crate::middle_click_autoscroll::remember(dir.path(), true).expect("kept");
+        let on = launch();
+        assert_eq!(
+            on.middle_click_autoscroll,
+            crate::middle_click_autoscroll::OFFERED
+        );
+        assert_eq!(feature(&on), crate::middle_click_autoscroll::OFFERED);
+        crate::middle_click_autoscroll::remember(dir.path(), false).expect("dropped");
+        let off = launch();
+        assert!(!off.middle_click_autoscroll);
+        assert!(!feature(&off));
     }
 
     #[test]

@@ -1042,6 +1042,7 @@ impl SettingsWindowView {
                 .as_deref()
                 .is_some_and(|plugins| extras::official_offered(plugins, "ai")),
             global_shortcut: self.host.offers_global_shortcut(),
+            middle_click_autoscroll: self.host.offers_middle_click_autoscroll(),
             top_tabs: Some(self.shows_top_tabs()),
         };
     }

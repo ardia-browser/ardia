@@ -1672,6 +1672,7 @@ mod tests {
             force_release_notes: false,
             kept_engine_dir: None,
             tab_freezing: true,
+            middle_click_autoscroll: false,
             safe_mode: false,
         };
         assert_eq!(

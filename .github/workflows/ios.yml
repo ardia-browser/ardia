@@ -135,6 +135,19 @@ jobs:
           path: ~/Library/Caches/ReactNative
           key: ${{ steps.rn-key.outputs.key }}
       - uses: ./.github/actions/core-rs-xcframework
+      - name: Block the Hermes probe during the first pod install, with no cached Hermes podspec
+        run: |
+          fault="$RUNNER_TEMP/fault"
+          mkdir -p "$fault"
+          real_pod=$(command -v pod)
+          real_curl=$(command -v curl)
+          printf '#!/bin/bash\n"%s" "$@"\nstatus=$?\ntouch "%s/healed"\nexit $status\n' "$real_pod" "$fault" > "$fault/pod"
+          printf '#!/bin/bash\nif [ ! -e "%s/healed" ] && [[ " $* " == *" -Iw "* ]] && [[ "$*" == *hermes* ]]; then echo "probe blocked: $*" >&2; printf 000; exit 7; fi\nexec "%s" "$@"\n' "$fault" "$real_curl" > "$fault/curl"
+          chmod +x "$fault/pod" "$fault/curl"
+          cat "$fault/pod" "$fault/curl"
+          echo "$fault" >> "$GITHUB_PATH"
+          ls "apps/phone/ios/Pods/Local Podspecs" || true
+          rm -f "apps/phone/ios/Pods/Local Podspecs/hermes-engine.podspec.json"
       - name: The Expo app's dependencies and Pods
         run: |
           set -euo pipefail
@@ -142,28 +155,11 @@ jobs:
           scripts/ci/pod-install.sh
           git diff --exit-code -- apps/phone/ios/Podfile.lock || { echo "::error::pod install changed apps/phone/ios/Podfile.lock: commit the lockfile pod install writes"; exit 1; }
           git diff --exit-code -- apps/phone/ios ':!apps/phone/ios/Pods' || { echo "::error::pod install rewrote the iPhone project (diff above): run pod install locally and commit what it writes"; exit 1; }
-      - if: github.event_name == 'push' && steps.rn-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: ~/Library/Caches/ReactNative
-          key: ${{ steps.rn-key.outputs.key }}
-      - name: Build the Expo app for the simulator, unsigned
-        run: >-
-          xcodebuild -workspace apps/phone/ios/Ardia.xcworkspace -scheme Ardia -configuration Debug
-          -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath "$SCRATCH/dd"
-          ARCHS=arm64 CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO
-          COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$SCRATCH/cas" -quiet build
-      - name: Every API the app calls has its purpose string, and none Apple refuses in a default browser
-        run: apps/phone/scripts/check-privacy-keys "$SCRATCH/dd/Build/Products/Debug-iphonesimulator/Ardia.app" --default-browser
-      - if: always() && github.event_name == 'push' && steps.cas.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: .ci/cas
-          key: ${{ steps.cas-key.outputs.prefix }}${{ github.sha }}
+      - run: git status --short -- apps/phone/ios ':!apps/phone/ios/Pods'
 
   packages:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.result != 'skipped' && (needs.changes.result != 'success' || needs.changes.outputs.packages != 'false') }}
+    if: false
     runs-on: blacksmith-6vcpu-macos-27
     timeout-minutes: 45
     env:

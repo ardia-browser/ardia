@@ -91,12 +91,13 @@ pub fn tab_in_sight(
 }
 
 #[cfg(any(target_os = "macos", test))]
-pub fn key_window_is_or_belongs_to(
+pub fn back_on_tab(
+    user_in: bool,
     window: Option<usize>,
     key: Option<usize>,
     owner: impl Fn(usize) -> Option<usize>,
 ) -> bool {
-    let Some(window) = window else {
+    let Some(window) = window.filter(|_| user_in) else {
         return false;
     };
     std::iter::successors(key, |&key| owner(key)).any(|key| key == window)
@@ -703,10 +704,6 @@ mod sight {
     }
 
     pub fn on_tab(tab: &TabId) -> bool {
-        user_in() && key_window_is_or_belongs_to_tab(tab)
-    }
-
-    fn key_window_is_or_belongs_to_tab(tab: &TabId) -> bool {
         let Some(web) = crate::webkit::page::web_of(tab) else {
             return false;
         };
@@ -720,7 +717,8 @@ mod sight {
             }
             let window: *mut AnyObject = msg_send![&*web, window];
             let key: *mut AnyObject = msg_send![app, keyWindow];
-            super::key_window_is_or_belongs_to(
+            super::back_on_tab(
+                user_in(),
                 (!window.is_null()).then_some(window as usize),
                 (!key.is_null()).then_some(key as usize),
                 |key| owner_window(key as *mut AnyObject),
@@ -1704,11 +1702,11 @@ mod tests {
     }
 
     fn key_on_tab(key: Option<usize>) -> bool {
-        key_window_is_or_belongs_to(Some(TAB_WINDOW), key, owner_of)
+        back_on_tab(true, Some(TAB_WINDOW), key, owner_of)
     }
 
     fn on_tab(user_in: bool, key: Option<usize>) -> bool {
-        user_in && key_on_tab(key)
+        back_on_tab(user_in, Some(TAB_WINDOW), key, owner_of)
     }
 
     #[test]
@@ -1720,11 +1718,7 @@ mod tests {
             assert!(!key_on_tab(Some(key)));
         }
         assert!(!key_on_tab(None));
-        assert!(!key_window_is_or_belongs_to(
-            None,
-            Some(TAB_WINDOW),
-            owner_of
-        ));
+        assert!(!back_on_tab(true, None, Some(TAB_WINDOW), owner_of));
         assert!(!on_tab(false, Some(TAB_WINDOW)));
     }
 

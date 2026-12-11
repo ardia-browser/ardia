@@ -5690,6 +5690,20 @@ mod macos {
             "{label}: the sheet attaches to its parent"
         );
 
+        let titlebar_hidden = || -> bool {
+            unsafe {
+                let button: *mut AnyObject = msg_send![&**parent, standardWindowButton: 0usize];
+                let buttons: *mut AnyObject = msg_send![button, superview];
+                let container: *mut AnyObject = msg_send![buttons, superview];
+                let hidden: Bool = msg_send![container, isHidden];
+                hidden.as_bool()
+            }
+        };
+        window.set_native_titlebar_visibility(false);
+        assert!(
+            !titlebar_hidden(),
+            "{label}: the titlebar keeps its visibility while a sheet is attached"
+        );
         window.set_traffic_light_origin(point(px(40.), px(30.)));
         run_main_queue(0.05);
         assert_eq!(
@@ -5732,6 +5746,12 @@ mod macos {
             "{label}: traffic lights take the latest position once the sheet is gone, at {:?}",
             origin()
         );
+        assert!(
+            run_main_queue_until(titlebar_hidden),
+            "{label}: the titlebar takes the visibility asked for during the sheet once it is gone"
+        );
+        window.set_native_titlebar_visibility(true);
+        assert!(!titlebar_hidden(), "{label}: the titlebar shows again");
         unsafe {
             let _: () = msg_send![&*sheet, close];
         }

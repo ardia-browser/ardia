@@ -727,6 +727,7 @@ pub(crate) struct MacWindowState {
     native_titlebar_visible: bool,
     traffic_light_frames: Option<TrafficLightFrames>,
     traffic_lights_await_sheet_end: bool,
+    titlebar_visibility_awaits_sheet_end: bool,
     pre_fullscreen_traffic_light_frames: Option<TrafficLightFrames>,
     transparent_titlebar: bool,
     previous_modifiers_changed_event: Option<PlatformInput>,
@@ -957,7 +958,11 @@ impl MacWindowState {
         }
     }
 
-    fn update_native_titlebar_visibility(&self) {
+    fn update_native_titlebar_visibility(&mut self) {
+        self.titlebar_visibility_awaits_sheet_end = self.holds_traffic_lights_for_sheet();
+        if self.titlebar_visibility_awaits_sheet_end {
+            return;
+        }
         let Some(close_button) = self
             .native_window()
             .standardWindowButton(NSWindowButton::CloseButton)
@@ -1531,6 +1536,7 @@ impl MacWindow {
                 native_titlebar_visible: true,
                 traffic_light_frames: None,
                 traffic_lights_await_sheet_end: false,
+                titlebar_visibility_awaits_sheet_end: false,
                 pre_fullscreen_traffic_light_frames: None,
                 transparent_titlebar: host_window.is_none()
                     && titlebar
@@ -4536,10 +4542,12 @@ const SHEET_DIMMING_VIEW_CLASS: &CStr = c"NSSheetEffectDimmingView";
 const SHEET_DIMMING_RETRIES: usize = 30;
 
 extern "C" fn window_did_end_sheet(this: &AnyObject, _: Sel, _: *mut AnyObject) {
-    let window_state = unsafe { get_window_state(this) };
+    let Some(window_state) = (unsafe { window_state_if_set(this) }) else {
+        return;
+    };
     let (executor, background, closed) = {
         let lock = window_state.lock();
-        if !lock.traffic_lights_await_sheet_end {
+        if !lock.traffic_lights_await_sheet_end && !lock.titlebar_visibility_awaits_sheet_end {
             return;
         }
         (
@@ -4560,6 +4568,9 @@ extern "C" fn window_did_end_sheet(this: &AnyObject, _: Sel, _: *mut AnyObject) 
                 };
                 let settled = {
                     let mut lock = state.lock();
+                    if lock.titlebar_visibility_awaits_sheet_end {
+                        lock.update_native_titlebar_visibility();
+                    }
                     lock.move_traffic_light();
                     !lock.traffic_lights_await_sheet_end || lock.has_attached_sheet()
                 };

@@ -12,12 +12,10 @@ use ardia_engine::{
     KeyEvent, KeyEventKind, MockBrowserEngine, Modifiers, ServiceEvent, TabCommand,
 };
 use ardia_state::actions::{Action, NewTab};
-use ardia_state::ids::IdGen;
-use ardia_state::persistence::session::{LoadOptions, SessionData};
 use ardia_state::settings::SettingsPatch;
 use ardia_state::tabs::FindState;
 use ardia_state::windows::{Popover, WindowKind};
-use ardia_state::{BrowserState, BrowserStore, PageUpdate, ProfileId, TabId, WindowId};
+use ardia_state::{PageUpdate, ProfileId, TabId, WindowId};
 use ardia_ui::host_data::{
     CastDeviceState, ExtensionList, HostSubscription, HostTopics, ImportPlan, StageState,
     SyncFolderState,
@@ -27,15 +25,7 @@ use ardia_ui::{UiHost, UtilityWindowKind};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 
-fn fresh_store() -> Arc<BrowserStore> {
-    Arc::new(BrowserStore::in_memory(
-        BrowserState::from_session(
-            SessionData::fresh(LoadOptions::default()),
-            1_795_000_000_000,
-        ),
-        IdGen::with_launch("hostdata"),
-    ))
-}
+use crate::common::fresh_store;
 
 struct Harness {
     engine: Arc<MockBrowserEngine>,
@@ -49,7 +39,7 @@ impl Harness {
         let engine = Arc::new(MockBrowserEngine::started());
         setup(&engine);
         let shared: Arc<dyn BrowserEngine> = engine.clone();
-        let app = AppCoordinator::new(fresh_store(), shared, config);
+        let app = AppCoordinator::new(Arc::new(fresh_store("hostdata")), shared, config);
         app.start();
         app.pump();
         Harness { engine, app }

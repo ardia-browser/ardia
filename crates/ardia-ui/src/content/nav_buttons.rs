@@ -147,11 +147,6 @@ pub fn reload_poses(loading: bool, since: Option<Duration>) -> (Pose, Pose) {
     (reload, stop)
 }
 
-pub fn breathe_level(elapsed: Duration) -> f32 {
-    let t = elapsed.as_secs_f32() / BREATHE_CYCLE.as_secs_f32();
-    (1.0 - (std::f32::consts::TAU * t.fract()).cos()) / 2.0
-}
-
 pub fn handoff_poses(direction: i32, elapsed: Duration) -> (Pose, Pose) {
     let total = HANDOFF.as_secs_f32() * 1000.0;
     let v = total * ease_enter(elapsed.as_secs_f32() * 1000.0 / total);
@@ -802,8 +797,6 @@ mod tests {
             (reload.opacity, reload.rotation, stop.opacity),
             (1.0, 0.0, 0.0)
         );
-        assert!(breathe_level(Duration::ZERO).abs() < 1e-6);
-        assert!((breathe_level(BREATHE_CYCLE / 2) - 1.0).abs() < 1e-4);
     }
 
     #[test]

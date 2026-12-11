@@ -35,22 +35,22 @@ type Props = {
   roles: ColorRoles;
   interactive?: boolean;
   highlightsPress?: boolean;
-  bottomRadius?: number;
+  radius?: number;
   menu?: readonly { label: string; run: () => void }[];
   onActivate: (row: TrayRow) => void;
   onRefine: (row: TrayRow) => void;
   onMenu: (row: TrayRow, at: Point) => void;
 };
 
-export const SuggestionRow = memo(function SuggestionRow({ row, typed, roles, interactive = true, highlightsPress = true, bottomRadius, menu = [], onActivate, onRefine, onMenu }: Props) {
+export const SuggestionRow = memo(function SuggestionRow({ row, typed, roles, interactive = true, highlightsPress = true, radius, menu = [], onActivate, onRefine, onMenu }: Props) {
   countRender("SuggestionRow");
   const design = useDesign();
   const material = design === "material";
   const ripple = useMaterialRipple();
   const twoLine = row.kind !== "query" || Boolean(row.detail);
   const panel = design === "redesigned";
-  const lastRowCorners = bottomRadius === undefined ? null : { borderBottomLeftRadius: bottomRadius, borderBottomRightRadius: bottomRadius };
-  const rowStyle = material ? [styles.materialRow, twoLine ? styles.materialRowTwoLine : null] : [panel ? styles.panelRow : styles.row, lastRowCorners];
+  const rowCorners = radius === undefined ? null : { borderRadius: radius };
+  const rowStyle = material ? [styles.materialRow, twoLine ? styles.materialRowTwoLine : null] : [panel ? styles.panelRow : styles.row, rowCorners];
   const content = panel ? <PanelRowContent row={row} typed={typed} roles={roles} /> : <RowContent row={row} typed={typed} roles={roles} interactive={interactive} onRefine={onRefine} />;
   const menuActions = menu.map((item, index) => ({ name: `${MENU_ACTION}${index}`, label: item.label, run: item.run }));
   if (!interactive) {

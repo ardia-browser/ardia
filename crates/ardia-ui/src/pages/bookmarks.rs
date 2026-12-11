@@ -1485,7 +1485,8 @@ fn bookmark_row(
             this.hover(move |style| style.bg(p.row_hover))
         })
         .on_click(move |event, window, cx| {
-            if event.click_count() >= 2 {
+            let target = format!("bookmark-row:{}", id.as_str());
+            if crate::click_chain::click(&target, event, window) >= 2 {
                 if folder {
                     click.open_folder(id.clone(), cx);
                 } else if let Some(url) = url.as_deref() {

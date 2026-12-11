@@ -805,10 +805,6 @@ impl LiveState {
         self.expanded_stacks.insert(stack.to_owned(), expanded);
     }
 
-    pub fn stack_expanded(&self, stack: &str) -> bool {
-        self.expanded_stacks.get(stack).copied() != Some(false)
-    }
-
     pub fn mark_unread(&mut self, folder: &str, item: &str) {
         let unread = self.unread.entry(folder.to_owned()).or_default();
         if !unread.iter().any(|id| id == item) {
@@ -1649,20 +1645,6 @@ impl LiveState {
         }
         true
     }
-}
-
-pub fn folder_icon(folder: &LiveFolder) -> (&'static str, Option<String>) {
-    let site = folder
-        .sources
-        .first()
-        .copied()
-        .unwrap_or(LiveSourceId::Github)
-        .site();
-    let icon = folder.icon.clone().or_else(|| {
-        (folder.sources.len() > 1 && folder.kind == LiveFolderKind::Documents)
-            .then(|| "symbol:doc.text".to_owned())
-    });
-    (site, icon)
 }
 
 #[cfg(test)]

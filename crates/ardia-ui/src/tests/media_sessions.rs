@@ -6,7 +6,7 @@ use gpui::AppContext as _;
 use gpui::{Bounds, Pixels, TestAppContext};
 
 use super::support::MacGlass;
-
+use super::support::leaked;
 use crate::UiHost;
 use crate::media::mini_player::now_ms;
 use crate::media::session::NowPlaying;
@@ -75,10 +75,6 @@ fn playing_in_background(
     browser.act(cx, Action::ActivateTab { tab: first });
     browser.redraw(cx);
     tabs
-}
-
-fn leaked(text: String) -> &'static str {
-    Box::leak(text.into_boxed_str())
 }
 
 fn near(a: f32, b: f32) -> bool {

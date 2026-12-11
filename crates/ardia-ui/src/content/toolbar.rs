@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use crate::primitives::a11y::Accessible;
 use crate::scale::px;
+use crate::sidebar::motion_clock;
 use ardia_state::omnibox::url::{breadcrumb_host, display_url};
 use ardia_state::settings::AddressBarButtons;
 use ardia_state::tabs::{SecurityState, Tab};
@@ -29,7 +30,6 @@ pub const LOCK_LEFT: f32 = 7.0;
 pub const LOCK_WIDTH: f32 = 18.0;
 pub const LOCK_GAP: f32 = 4.0;
 pub const EXTENSION_GLYPH: f32 = 14.0;
-pub const SPLIT_GLYPH: f32 = 15.0;
 pub const FIELD_MIN_WIDTH: f32 = 160.0;
 pub const DIVIDER: f32 = 0.5;
 
@@ -288,7 +288,7 @@ pub fn ink_for(c: &Chrome, tab: Option<&Tab>) -> ToolbarInk {
 }
 
 pub fn is_new_tab_page(tab: Option<&Tab>) -> bool {
-    tab.is_none_or(|tab| ardia_state::tabs::is_new_tab_url(&tab.url))
+    tab.is_none_or(Tab::shows_new_tab)
 }
 
 pub fn shows_extension_new_tab_page(tab: Option<&Tab>, home: Option<&str>) -> bool {
@@ -739,7 +739,13 @@ fn capture_what(camera: bool, microphone: bool, screen: bool) -> String {
 pub const DARK_SITE_GLASS_FILL: f32 = 0.135;
 
 pub fn dark_site_glass(ink: &ToolbarInk) -> bool {
-    ink.text.l > 0.5
+    match ink.fill {
+        Some(fill) => {
+            let fill = fill.to_rgb();
+            !ardia_theme::RgbaColor::new(fill.r, fill.g, fill.b, 1.0).is_light()
+        }
+        None => ink.text.l > 0.5,
+    }
 }
 
 pub fn glass_lit(ink: &ToolbarInk, look: &crate::look::Look) -> Hsla {
@@ -753,7 +759,7 @@ pub fn glass_lit(ink: &ToolbarInk, look: &crate::look::Look) -> Hsla {
 }
 
 pub fn glass_rest(ink: &ToolbarInk) -> Hsla {
-    if ink.text.l > 0.5 {
+    if dark_site_glass(ink) {
         gpui::Rgba {
             r: 118.0 / 255.0,
             g: 138.0 / 255.0,
@@ -1609,7 +1615,7 @@ struct Band {
 
 impl gpui::RenderOnce for Band {
     fn render(self, window: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
-        let now = std::time::Instant::now();
+        let now = motion_clock::now();
         let clear = Hsla::transparent_black();
         let target = self.color.unwrap_or(clear);
         let state = window.use_keyed_state(self.key, cx, |_, _| Eased {
@@ -1675,7 +1681,7 @@ struct Dimmed {
 
 impl gpui::RenderOnce for Dimmed {
     fn render(self, window: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
-        let now = std::time::Instant::now();
+        let now = motion_clock::now();
         let reduce = cx.reduce_motion();
         let target = if self.focused { 1.0 } else { DIM };
         let state = window.use_keyed_state(self.key, cx, |_, _| {
@@ -2277,6 +2283,24 @@ mod tests {
             " /bad%E0%A4"
         );
         assert_eq!(page_host_label("ardia://history"), "ardia://history");
+    }
+
+    #[test]
+    fn the_glass_field_keeps_its_dark_site_capsule_for_dark_sites_only() {
+        let site = |hex: u32| dark_site_glass(&site_ink(ardia_theme::RgbaColor::hex(hex)));
+        assert!(site(0x0D1117));
+        assert!(site(0x3F51B5));
+        assert!(site(0x010409));
+        assert!(
+            !site(0xF5B0AE),
+            "a pastel with light tinted ink is no dark site"
+        );
+        assert!(!site(0xFF9800));
+        assert!(!site(0xFFFFFF));
+        assert_eq!(
+            glass_rest(&site_ink(ardia_theme::RgbaColor::hex(0xF5B0AE))),
+            gpui::transparent_black()
+        );
     }
 
     #[test]

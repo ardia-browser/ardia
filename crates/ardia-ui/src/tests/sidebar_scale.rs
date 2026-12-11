@@ -5,12 +5,12 @@ use ardia_state::actions::PageUpdate;
 use ardia_state::group_panel::PanelTab;
 use ardia_state::model::TabLayout;
 use ardia_state::{Action, BrowserState, NewTab, TabId};
+use gpui::AppContext;
 use gpui::{
-    AnyView, AnyWindowHandle, AppContext, IntoElement, Render, SharedString, TestAppContext,
-    WindowAppearance,
+    AnyView, AnyWindowHandle, IntoElement, Render, SharedString, TestAppContext, WindowAppearance,
 };
 
-use super::support::Browser;
+use super::support::{Browser, SteppedClock, id_selector as selector};
 use crate::host::UiHost;
 use crate::look::Look;
 use crate::msg::Emit;
@@ -26,31 +26,12 @@ use crate::sidebar::tab_switcher;
 const WARMUP: usize = 3;
 const FRAMES: usize = 15;
 
-struct SteppedClock;
-
-impl SteppedClock {
-    fn start() -> Self {
-        motion_clock::step_by_hand();
-        Self
-    }
-}
-
-impl Drop for SteppedClock {
-    fn drop(&mut self) {
-        motion_clock::run_freely();
-    }
-}
-
 struct PanelHost(AnyView);
 
 impl Render for PanelHost {
     fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
         self.0.clone()
     }
-}
-
-fn selector(prefix: &str, id: &str) -> &'static str {
-    Box::leak(format!("{prefix}:{id}").into_boxed_str())
 }
 
 fn median_frame(cx: &mut TestAppContext, window: AnyWindowHandle) -> Duration {

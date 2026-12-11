@@ -632,6 +632,7 @@ impl crate::coordinator::AppCoordinator {
         }
     }
 
+    #[cfg(target_os = "macos")]
     pub(crate) fn load_webkit_policy(
         &self,
         profile: &str,

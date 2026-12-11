@@ -99,6 +99,7 @@ public final class SyncService {
 
   public var selectedProfile: SyncedProfile? { snapshot.profile(selectedProfileId) }
 
+  @ObservationIgnored public var afterBackgroundRefresh: (@MainActor () async -> Void)?
   @ObservationIgnored public var loginsRevoker: (@MainActor (Int) async -> Bool)?
   @ObservationIgnored var afterLoginsRevoked: (@MainActor () async -> Void)?
   @ObservationIgnored var cycleReturned: (@MainActor () async -> Void)?
@@ -867,24 +868,25 @@ public final class SyncService {
   }
 
   @discardableResult
-  public func send(url: URL, title: String, to device: SyncedDevice, profileSyncId: String? = nil, key: UUID = UUID()) async -> Bool {
+  public func send(url: URL, title: String, to device: SyncedDevice, profileSyncId: String? = nil, key: UUID = UUID(), createdAt: Date? = nil, syncImmediately: Bool = true) async -> Bool {
     guard !isDemo else { return true }
     guard let engine, let profile = profileSyncId ?? selectedProfile?.syncId,
           devicesThatReceiveTabs(in: profile).contains(where: { $0.id == device.id })
     else { return false }
     do {
-      try await engine.send(url: url.absoluteString, title: title, to: device.id, profileSyncId: profile, key: key)
+      try await engine.send(url: url.absoluteString, title: title, to: device.id, profileSyncId: profile, key: key, createdAt: createdAt)
     } catch {
       return false
     }
-    Task { await runCycle() }
+    if syncImmediately { Task { await runCycle() } }
     return true
   }
 
-  public func sendState(key: UUID) async -> String? {
+  public func sendState(key: UUID, profileSyncId: String? = nil, afterCurrentCycle: Bool = false) async -> String? {
+    if afterCurrentCycle { await untilIdle() }
     guard !isDemo else { return "published" }
     guard let engine else { return nil }
-    return try? await engine.sendState(key: key)
+    return try? await engine.sendState(key: key, profileSyncId: profileSyncId)
   }
 
   @discardableResult
@@ -967,7 +969,12 @@ public final class SyncService {
           return
         }
         let completion = BackgroundCompletion(task)
-        let work = Task { @MainActor in await SyncService.active?.backgroundCycle() ?? true }
+        let work = Task { @MainActor in
+          guard let service = SyncService.active else { return true }
+          let success = await service.backgroundCycle()
+          if !Task.isCancelled { await service.afterBackgroundRefresh?() }
+          return success
+        }
         task.expirationHandler = {
           Task { @MainActor in
             SyncService.active?.cancelCoordination()
@@ -994,7 +1001,7 @@ public final class SyncService {
     #endif
   }
 
-  func cancelCoordination() {
+  public func cancelCoordination() {
     engine?.cancelCoordination()
   }
 
@@ -1454,14 +1461,14 @@ private final class BackgroundAssertion {
 
 #if os(iOS)
 @MainActor
-private final class BackgroundCompletion {
+public final class BackgroundCompletion {
   private var task: BGTask?
 
-  init(_ task: BGTask) {
+  public init(_ task: BGTask) {
     self.task = task
   }
 
-  func finish(success: Bool) {
+  public func finish(success: Bool) {
     task?.setTaskCompleted(success: success)
     task = nil
   }

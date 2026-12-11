@@ -432,15 +432,6 @@ pub const fn dia(dark: bool) -> &'static DiaTokens {
     if dark { &DIA_DARK } else { &DIA_LIGHT }
 }
 
-pub const BRAND_SPECTRUM: [RgbaColor; 6] = [
-    hex(0x0358F7),
-    hex(0x5092C7),
-    hex(0xE1E1FE),
-    hex(0xFFD400),
-    hex(0xFA3D1D),
-    hex(0xFD02F5),
-];
-
 pub const NEUTRAL_GREY: RgbaColor = hexa(0x808080A6);
 pub const INCOGNITO_TINT: RgbaColor = hex(0x3A3A3C);
 
@@ -538,60 +529,6 @@ impl AreaLightPalette {
         }
     }
 
-    pub const fn area_light(self) -> [RgbaColor; 5] {
-        match self {
-            AreaLightPalette::Blue => [
-                hex(0x4691C3),
-                hex(0x4BA5B9),
-                hex(0x418CBE),
-                hex(0x48B6DA),
-                hex(0x55A2E4),
-            ],
-            AreaLightPalette::Red => [
-                hex(0xC1575C),
-                hex(0xC35F4B),
-                hex(0xB95058),
-                hex(0xDB463C),
-                hex(0xE16070),
-            ],
-            AreaLightPalette::Pink => [
-                hex(0xD37B8B),
-                hex(0xC387A0),
-                hex(0xC3738C),
-                hex(0xD27DA8),
-                hex(0xE37C94),
-            ],
-            AreaLightPalette::Orange => [
-                hex(0xD87249),
-                hex(0xD08C64),
-                hex(0xD26941),
-                hex(0xDA965A),
-                hex(0xDE7034),
-            ],
-            AreaLightPalette::Yellow => [
-                hex(0xE3AC38),
-                hex(0xF0BE55),
-                hex(0xEBB441),
-                hex(0xEEBB26),
-                hex(0xF3C93B),
-            ],
-            AreaLightPalette::Green => [
-                hex(0x3EB489),
-                hex(0x73B982),
-                hex(0x4BAA82),
-                hex(0x84C978),
-                hex(0x45BE74),
-            ],
-            AreaLightPalette::Purple => [
-                hex(0x7873AF),
-                hex(0x8C69AF),
-                hex(0x7D78B4),
-                hex(0x877ECB),
-                hex(0x856BD0),
-            ],
-        }
-    }
-
     pub const fn power_up(self) -> [RgbaColor; 5] {
         match self {
             AreaLightPalette::Pink => [
@@ -646,16 +583,6 @@ impl AreaLightPalette {
         }
     }
 }
-
-pub const DEFAULT_POWER_UP: [RgbaColor; 7] = [
-    hex(0x7E1731),
-    hex(0x334CB4),
-    hex(0x2D81FF),
-    hex(0x2D81FF),
-    hex(0xFFF268),
-    hex(0xF70305),
-    hex(0xFE64CD),
-];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ProfileColorSpec {
@@ -768,32 +695,80 @@ pub struct SiteToolbarRoles {
 }
 
 pub const SITE_TOOLBAR_ON_LIGHT: SiteToolbarRoles = SiteToolbarRoles {
-    text: hexa(0x000000E6),
-    secondary: hexa(0x00000080),
-    icon: hexa(0x000000C6),
-    icon_disabled: hexa(0x00000040),
-    hover: black(0.07),
-    pressed: black(0.12),
-    pill: black(0.06),
-    divider: black(0.1),
+    text: black(0.8),
+    secondary: black(0.3),
+    icon: black(0.8),
+    icon_disabled: black(0.4),
+    hover: black(0.05),
+    pressed: black(0.1),
+    pill: black(0.05),
+    divider: black(0.05),
 };
 
 pub const SITE_TOOLBAR_ON_DARK: SiteToolbarRoles = SiteToolbarRoles {
-    text: RgbaColor::WHITE,
-    secondary: hexa(0xFFFFFF99),
-    icon: hexa(0xFFFFFFD9),
-    icon_disabled: hexa(0xFFFFFF4D),
-    hover: white(0.14),
-    pressed: white(0.22),
+    text: white(0.8),
+    secondary: white(0.3),
+    icon: white(0.8),
+    icon_disabled: white(0.4),
+    hover: white(0.1),
+    pressed: white(0.15),
     pill: white(0.1),
-    divider: white(0.12),
+    divider: white(0.1),
 };
 
-pub fn site_toolbar_roles(site_color: RgbaColor) -> &'static SiteToolbarRoles {
-    if site_color.is_light() {
-        &SITE_TOOLBAR_ON_LIGHT
-    } else {
-        &SITE_TOOLBAR_ON_DARK
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SiteInkAlphas {
+    pub primary: f32,
+    pub secondary: f32,
+    pub disabled: f32,
+    pub hover: f32,
+    pub pressed: f32,
+    pub divider: f32,
+}
+
+pub const SITE_TINTED_ALPHAS: SiteInkAlphas = SiteInkAlphas {
+    primary: 0.7,
+    secondary: 0.25,
+    disabled: 0.35,
+    hover: 0.5,
+    pressed: 0.75,
+    divider: 0.3,
+};
+
+pub const SITE_TINTED_LIGHTNESS: std::ops::RangeInclusive<f32> = 0.05..=0.97;
+pub const SITE_INK_LIGHTNESS_SHIFT: f32 = 0.75;
+pub const SITE_EDGE_LIGHTNESS_SHIFT: f32 = 0.1;
+pub const SITE_DARK_CONTRAST_HEADROOM: f32 = 10.5;
+
+pub fn site_toolbar_is_dark(site_color: RgbaColor) -> bool {
+    let site = site_color.opaque();
+    site.contrast_ratio(RgbaColor::WHITE) + SITE_DARK_CONTRAST_HEADROOM
+        >= site.contrast_ratio(RgbaColor::BLACK)
+}
+
+pub fn site_toolbar_roles(site_color: RgbaColor) -> SiteToolbarRoles {
+    let site = site_color.opaque();
+    let dark = site_toolbar_is_dark(site);
+    if !SITE_TINTED_LIGHTNESS.contains(&site.to_hsl().l) {
+        return if dark {
+            SITE_TOOLBAR_ON_DARK
+        } else {
+            SITE_TOOLBAR_ON_LIGHT
+        };
+    }
+    let toward_ink = if dark { 1.0 } else { -1.0 };
+    let ink = site.lightened(toward_ink * SITE_INK_LIGHTNESS_SHIFT);
+    let edge = site.lightened(toward_ink * SITE_EDGE_LIGHTNESS_SHIFT);
+    let alphas = SITE_TINTED_ALPHAS;
+    SiteToolbarRoles {
+        text: ink.with_alpha(alphas.primary),
+        secondary: ink.with_alpha(alphas.secondary),
+        icon: ink.with_alpha(alphas.primary),
+        icon_disabled: ink.with_alpha(alphas.disabled),
+        hover: edge.with_alpha(alphas.hover),
+        pressed: edge.with_alpha(alphas.pressed),
+        pill: edge.with_alpha(alphas.hover),
+        divider: edge.with_alpha(alphas.divider),
     }
 }
 
@@ -979,12 +954,6 @@ pub mod shadow {
         }
     }
 
-    pub const TOOLTIP: ShadowLevel = ShadowLevel {
-        opacity_dark: 0.15,
-        opacity_light: 0.08,
-        radius: 4.0,
-        offset: [0.0, 1.0],
-    };
     pub const POPOVER: ShadowLevel = ShadowLevel {
         opacity_dark: 0.45,
         opacity_light: 0.16,
@@ -994,19 +963,6 @@ pub mod shadow {
     pub const DIALOG: ShadowLevel = panel_share(1.0, 24.0, [0.0, 10.0]);
     pub const CARD: ShadowLevel = panel_share(0.8, 16.0, [0.0, 6.0]);
     pub const SHEET: ShadowLevel = panel_share(1.0, 20.0, [0.0, 8.0]);
-    pub const PEEK: ShadowLevel = panel_share(1.0, 20.0, [0.0, 6.0]);
-    pub const COMMAND_BAR_NEAR: ShadowLevel = ShadowLevel {
-        opacity_dark: 0.08,
-        opacity_light: 0.08,
-        radius: 2.0,
-        offset: [0.0, 0.5],
-    };
-    pub const COMMAND_BAR_FAR: ShadowLevel = ShadowLevel {
-        opacity_dark: 0.04,
-        opacity_light: 0.04,
-        radius: 1.0,
-        offset: [0.0, 2.0],
-    };
 }
 
 pub mod hairline {
@@ -1087,7 +1043,6 @@ pub mod toast_layout {
 
 pub mod tooltip {
     pub const PAD_X: f32 = 6.5;
-    pub const PAD_Y: f32 = 5.0;
     pub const RADIUS: f32 = super::radius::CONTROL;
 }
 
@@ -1145,11 +1100,37 @@ mod tests {
 
     #[test]
     fn site_toolbar_picks_ink_by_page_color() {
-        assert_eq!(site_toolbar_roles(RgbaColor::WHITE), &SITE_TOOLBAR_ON_LIGHT);
+        assert_eq!(site_toolbar_roles(RgbaColor::WHITE), SITE_TOOLBAR_ON_LIGHT);
+        assert_eq!(site_toolbar_roles(RgbaColor::BLACK), SITE_TOOLBAR_ON_DARK);
         assert_eq!(
-            site_toolbar_roles(RgbaColor::hex(0x0F1113)),
-            &SITE_TOOLBAR_ON_DARK
+            site_toolbar_roles(RgbaColor::hex(0x010409)),
+            SITE_TOOLBAR_ON_DARK
         );
+    }
+
+    fn over(ink: RgbaColor, site: u32) -> String {
+        ink.over(RgbaColor::hex(site)).to_hex_rgb()
+    }
+
+    #[test]
+    fn a_tinted_site_takes_ink_of_its_own_hue_as_dia_draws_it() {
+        let lavender = site_toolbar_roles(RgbaColor::hex(0xDDDDFA));
+        assert_eq!(over(lavender.text, 0xDDDDFA), "#4A4A81");
+        assert_eq!(over(lavender.secondary, 0xDDDDFA), "#A9A9CF");
+        assert_eq!(lavender.icon, lavender.text);
+        let github_body = site_toolbar_roles(RgbaColor::hex(0x0D1117));
+        assert_eq!(github_body.text.with_alpha(1.0).to_hex_rgb(), "#C5CFDE");
+        assert_eq!(over(github_body.text, 0x0D1117), "#8D96A2");
+    }
+
+    #[test]
+    fn mid_tones_take_light_ink_up_to_dia_s_luminance_line() {
+        assert!(site_toolbar_is_dark(RgbaColor::hex(0xFF9800)));
+        assert!(site_toolbar_is_dark(RgbaColor::hex(0x808080)));
+        assert!(site_toolbar_is_dark(RgbaColor::hex(0xC4C4C4)));
+        assert!(!site_toolbar_is_dark(RgbaColor::hex(0xC8C8C8)));
+        assert!(!site_toolbar_is_dark(RgbaColor::hex(0xFFEB3B)));
+        assert!(!site_toolbar_is_dark(RgbaColor::hex(0xDDDDFA)));
     }
 
     #[test]

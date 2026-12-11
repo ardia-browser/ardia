@@ -38,12 +38,14 @@ class PageDragDecisionTest {
     }
 
     @Test
-    fun edgesModeTakesOnlyDragsThatStartAtAnEdgeAndOffTakesNone() {
+    fun edgesModeTakesOnlyDragsThatStartAtAnEdgeOffTakesNoneAndAMissingModeIsEdges() {
         assertNull(decide(mode = SwipeMode.Edges, dx = 60f, startX = 500f))
         assertEquals(SwipeDirection.Back, decide(mode = SwipeMode.Edges, dx = 60f, startX = 20f)?.direction)
         assertEquals(SwipeDirection.Forward, decide(mode = SwipeMode.Edges, dx = -60f, startX = 1070f)?.direction)
         assertNull(decide(mode = SwipeMode.Off, dx = 60f))
-        assertEquals(SwipeMode.Off, SwipeMode.of("unknown"))
+        assertEquals(SwipeMode.Edges, SwipeMode.of("unknown"))
+        assertEquals(SwipeMode.Edges, SwipeMode.of(null))
+        assertEquals(SwipeMode.Off, SwipeMode.of("off"))
         assertEquals(SwipeMode.Edges, SwipeMode.of("edges"))
     }
 

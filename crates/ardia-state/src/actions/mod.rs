@@ -13,7 +13,7 @@ use crate::ids::{
 use crate::model::{Frame, Millis, Orientation, PageEngine, PageKind, TabLayout, TabPage, TabPin};
 use crate::omnibox::url::resolve_input;
 use crate::profiles::{ColorChoice, Profile};
-use crate::settings::{AfterClosingTab, NewTabPosition, SettingsPatch};
+use crate::settings::{AfterClosingTab, NewTabPosition, OnLaunch, SettingsPatch};
 use crate::shortcuts::{Shortcut, reset_override, set_override};
 use crate::splits::{MAX_SPLIT_PANES, PaneDirection, SplitSide, SplitView, even_slots};
 use crate::state::{BrowserState, order_sections, section_rank};
@@ -94,6 +94,7 @@ pub struct Outcome {
     pub ended_downloads: Vec<Download>,
     pub counts: Vec<(&'static str, u64)>,
     pub reopened: Option<Reopened>,
+    pub reopened_tabs: Vec<(TabId, TabId)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -132,6 +133,49 @@ impl<'a> Tx<'a> {
             }
         }
         self.s.last_profile_id = last_profile;
+    }
+
+    fn show_fresh_tabs_at_load(&mut self) {
+        let last_profile = self.s.last_profile_id.clone();
+        let windows: Vec<(WindowId, ProfileId)> = self
+            .s
+            .focus_order
+            .iter()
+            .filter_map(|id| self.s.windows.get(id))
+            .filter(|w| w.kind == WindowKind::Main)
+            .map(|w| (w.id.clone(), w.profile_id.clone()))
+            .collect();
+        for (window, profile) in windows {
+            match self.empty_card_in(&window, &profile) {
+                Some(card) => self.activate(&card),
+                None => {
+                    let fresh = NewTab {
+                        profile: Some(profile),
+                        ..NewTab::default()
+                    };
+                    if self.new_tab(&window, fresh).is_err() {
+                        continue;
+                    }
+                }
+            }
+        }
+        self.s.last_profile_id = last_profile;
+    }
+
+    fn empty_card_in(&self, window: &WindowId, profile: &ProfileId) -> Option<TabId> {
+        let w = self.s.windows.get(window)?;
+        let empty = |id: &TabId| {
+            self.s
+                .tabs
+                .get(id)
+                .is_some_and(|t| t.profile_id == *profile && self.s.is_empty_card_tab(t))
+                && self.s.group_of(id.as_str()).is_none()
+        };
+        w.active_tab_ids
+            .get(profile)
+            .filter(|id| empty(id))
+            .or_else(|| w.tab_ids.iter().find(|id| empty(id)))
+            .cloned()
     }
 
     pub(crate) fn new(s: &'a mut BrowserState, now: Millis, ids: &'a IdGen) -> Self {
@@ -950,7 +994,10 @@ impl BrowserState {
         let authored_pins = tx.s.clone();
         tx.mirror_pins(&empty, &HashSet::new());
         tx.mirror_top_apps(&empty, &authored_pins);
-        tx.activate_shown_at_load();
+        match tx.s.settings.on_launch() {
+            OnLaunch::KeepTabsUnloaded => tx.show_fresh_tabs_at_load(),
+            OnLaunch::KeepWindowsAndTabs | OnLaunch::StartFresh => tx.activate_shown_at_load(),
+        }
         self
     }
 

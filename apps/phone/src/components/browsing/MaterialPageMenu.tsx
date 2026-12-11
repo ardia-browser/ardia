@@ -131,7 +131,7 @@ export function MaterialPageMenuItems({ tabId, model, onTranslate, onFind = show
             <SwitchRow
               which="blockers"
               icon={model.blockersEnabled ? "handRaised" : "handRaisedSlash"}
-              title={blockingWords.blockAdsAndTrackers}
+              title={blockingWords.contentBlockers}
               value={model.blockersEnabled}
               enabled={model.siteSwitches}
               supporting={model.blockedCount ? `${model.blockedCount} blocked` : null}

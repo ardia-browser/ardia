@@ -2347,15 +2347,6 @@
     oklch: (channels) => oklabToLinearSrgb(fromPolar(channels)),
   };
   const hex = (c) => "#" + [c.r, c.g, c.b].map((n) => Math.round(n).toString(16).padStart(2, "0")).join("").toUpperCase();
-  const normalize = (value) => {
-    const probe = document.createElement("span");
-    probe.style.color = value;
-    if (!probe.style.color) return null;
-    document.documentElement.appendChild(probe);
-    const c = parse(getComputedStyle(probe).color);
-    probe.remove();
-    return c && c.a > 0 ? hex(c) : null;
-  };
   const setTimer = window.setTimeout;
   const clearTimer = window.clearTimeout;
   const NativeMutationObserver = window.MutationObserver;
@@ -2365,27 +2356,6 @@
   const THEME_IDLE_WAIT_MS = 1000;
   const whenIdle = (fn) =>
     typeof idleCallback === "function" ? apply(idleCallback, window, [fn, { timeout: THEME_IDLE_WAIT_MS }]) : fn();
-  let metaMedia = [];
-  let metaMediaKey = "";
-  const watchMetaMedia = (queries, onChange) => {
-    const key = queries.join("\n");
-    if (key === metaMediaKey) return;
-    metaMediaKey = key;
-    for (const q of metaMedia) apply(unlisten, q, ["change", onChange]);
-    metaMedia = queries.map((media) => matchMedia(media));
-    for (const q of metaMedia) apply(listen, q, ["change", onChange]);
-  };
-  const metaColor = (onMediaChange) => {
-    const queries = [];
-    let color = null;
-    for (const m of document.querySelectorAll('meta[name="theme-color"]')) {
-      const media = m.getAttribute("media");
-      if (media && !queries.includes(media)) queries.push(media);
-      if (!color && (!media || matchMedia(media).matches)) color = normalize(m.getAttribute("content") || "");
-    }
-    watchMetaMedia(queries, onMediaChange);
-    return color;
-  };
   const backgroundOf = (el) => el && parse(getComputedStyle(el).backgroundColor);
   const pageBackground = () => {
     for (const el of [document.body, document.documentElement]) {
@@ -2397,56 +2367,104 @@
   };
   const blend = (c, under) =>
     c.a >= 1 ? c : { r: c.r * c.a + under.r * (1 - c.a), g: c.g * c.a + under.g * (1 - c.a), b: c.b * c.a + under.b * (1 - c.a), a: 1 };
-  const headerColor = (page) => {
-    const scrolled = window.scrollY > 4;
-    for (const x of [innerWidth / 2, innerWidth * 0.2, innerWidth * 0.8]) {
-      let pinned = false;
-      let color = null;
-      for (let el = document.elementFromPoint(x, 1); el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
-        const cs = getComputedStyle(el);
-        if (cs.position === "fixed" || cs.position === "sticky") pinned = true;
-        if (!color) {
-          const c = parse(cs.backgroundColor);
-          if (c && c.a >= 0.5) color = c;
-        }
-        if (color && pinned) break;
-      }
-      if (color && (pinned || !scrolled)) return blend(color, page);
+  const BAND_PROBE_Y = 1;
+  const BAND_MIN_DEVICE_HEIGHT = 11;
+  const BAND_EDGE_SLOP = 1;
+  const BAND_SAMPLE_GAP_MS = 100;
+  const PICTURE_ELEMENTS = new Set(["img", "video", "picture"]);
+  const BAND_TRANSITION_PROPERTIES = new Set([
+    "background-color",
+    "opacity",
+    "visibility",
+    "transform",
+    "translate",
+    "top",
+    "height",
+  ]);
+  const bandWidth = () => (document.documentElement && document.documentElement.clientWidth) || innerWidth;
+  const isBand = (el, width) => {
+    const box = el.getBoundingClientRect();
+    return (
+      box.height * (window.devicePixelRatio || 1) >= BAND_MIN_DEVICE_HEIGHT &&
+      box.width >= width / 3 &&
+      (box.left <= BAND_EDGE_SLOP || box.right >= width - BAND_EDGE_SLOP)
+    );
+  };
+  const isPinned = (el) => {
+    for (let node = el; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
+      const position = getComputedStyle(node).position;
+      if (position === "fixed" || position === "sticky") return true;
     }
-    return null;
+    return false;
   };
-  const fromHex = (value) => {
-    const n = parseInt(value.slice(1, 7), 16);
-    return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255, a: 1 };
+  const hasZeroOpacityAncestor = (el) => {
+    for (let node = el.parentElement; node; node = node.parentElement) {
+      if (+getComputedStyle(node).opacity === 0) return true;
+    }
+    return false;
   };
-  const relativeLuminance = (c) => {
-    const linear = (v) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
-    return 0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b);
+  let sampledBandElements = new Set();
+  const bandAt = (x, width, page, pinnedOnly, sampled) => {
+    const layers = [];
+    let translucentPinned = false;
+    for (const el of document.elementsFromPoint(x, BAND_PROBE_Y)) {
+      if (el === document.body || el === document.documentElement) break;
+      if (!isBand(el, width)) continue;
+      const cs = getComputedStyle(el);
+      const opacity = +cs.opacity;
+      if (cs.visibility === "hidden" || cs.visibility === "collapse" || opacity === 0 || hasZeroOpacityAncestor(el)) continue;
+      const replaced = PICTURE_ELEMENTS.has(el.localName);
+      const c = replaced ? null : parse(cs.backgroundColor);
+      const painted = !!c && c.a > 0;
+      const picture = !painted && (replaced || (!!cs.backgroundImage && cs.backgroundImage !== "none"));
+      if (!painted && !picture) continue;
+      if (picture) break;
+      const a = c.a * (opacity >= 0 && opacity < 1 ? opacity : 1);
+      const pinned = !layers.length && (pinnedOnly || a < 1) && isPinned(el);
+      if (pinnedOnly && !layers.length && !pinned) break;
+      if (pinned && a < 1) translucentPinned = true;
+      sampled.add(el);
+      layers.push({ r: c.r, g: c.g, b: c.b, a });
+      if (a >= 1) break;
+    }
+    let color = page;
+    for (let i = layers.length - 1; i >= 0; i--) color = blend(layers[i], color);
+    return { color, translucentPinned };
   };
-  const clearlyLight = (c) => relativeLuminance(c) >= 0.5;
-  const takesLightInk = (c) => {
-    const l = relativeLuminance(c) + 0.05;
-    return 1.05 / l >= l / 0.05;
+  const bandColor = () => {
+    const width = bandWidth();
+    const page = pageBackground();
+    const scrolled = window.scrollY > 0;
+    const xs = [0, width / 4, width / 2, (3 * width) / 4];
+    const votes = new Map();
+    const sampled = new Set();
+    let winner = null;
+    let most = 0;
+    let translucentPinned = false;
+    for (const x of xs) {
+      const sample = bandAt(x, width, page, scrolled, sampled);
+      if (sample.translucentPinned) translucentPinned = true;
+      const key = hex(sample.color);
+      const count = (votes.get(key) || 0) + 1;
+      votes.set(key, count);
+      if (count > most) {
+        winner = key;
+        most = count;
+      }
+    }
+    sampledBandElements = sampled;
+    const root = hex(page);
+    return { color: (votes.get(root) || 0) >= most ? root : winner, root, translucentPinned };
   };
   let lastTheme;
-  let metaCache;
-  let lightMetaOnDarkPage = false;
-  const cachedMetaColor = () => (metaCache === undefined ? (metaCache = metaColor(scheduleTheme)) : metaCache);
+  let hasTranslucentPinned = false;
+  let scrolledPastTop = false;
   const reportTheme = guard(() => {
-    if (!document.documentElement) return;
-    const meta = cachedMetaColor();
-    let color = meta;
-    let source = meta ? "meta" : null;
-    lightMetaOnDarkPage = false;
-    if (document.body && (!meta || clearlyLight(fromHex(meta)))) {
-      const page = pageBackground();
-      const header = headerColor(page);
-      lightMetaOnDarkPage = !!meta && takesLightInk(page);
-      if (!meta || (lightMetaOnDarkPage && (!header || takesLightInk(header)))) {
-        color = hex(header || page);
-        source = header ? "header" : "background";
-      }
-    }
+    if (!document.documentElement || !document.body) return;
+    scrolledPastTop = window.scrollY > 0;
+    const { color, root, translucentPinned } = bandColor();
+    hasTranslucentPinned = translucentPinned;
+    const source = color === root ? "background" : "header";
     const key = color + source;
     if (key === lastTheme) return;
     lastTheme = key;
@@ -2456,15 +2474,10 @@
   let pageThemeQueued = false;
   const PAGE_THEME_GAP_MS = 100;
   const themeTouched = (records) => {
-    let page = false;
     for (const r of records) {
-      if (r.type === "childList") {
-        for (const n of r.addedNodes) if (n.nodeName === "META") return "meta";
-        for (const n of r.removedNodes) if (n.nodeName === "META") return "meta";
-      } else if (r.target.nodeName === "META") return "meta";
-      else if ((r.target === document.documentElement || r.target === document.body) && r.oldValue !== r.target.getAttribute(r.attributeName)) page = true;
+      if ((r.target === document.documentElement || r.target === document.body) && r.oldValue !== r.target.getAttribute(r.attributeName)) return true;
     }
-    return page ? "page" : null;
+    return false;
   };
   const queueTheme = () => {
     if (themeQueued) return;
@@ -2474,10 +2487,7 @@
       reportTheme();
     });
   };
-  const scheduleTheme = () => {
-    metaCache = undefined;
-    queueTheme();
-  };
+  const scheduleTheme = () => queueTheme();
   const queuePageTheme = () => {
     if (pageThemeQueued) return;
     pageThemeQueued = true;
@@ -2487,19 +2497,11 @@
     }, PAGE_THEME_GAP_MS);
   };
   const themeChanged = (records) => {
-    const touched = themeTouched(records);
-    if (touched === "meta") scheduleTheme();
-    else if (touched === "page") queuePageTheme();
+    if (themeTouched(records)) queuePageTheme();
   };
   const startTheme = () => {
     reportTheme();
     const observer = new NativeMutationObserver(themeChanged);
-    observer.observe(document.head || document.documentElement, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ["content", "media", "name"],
-    });
     for (const el of [document.documentElement, document.body])
       if (el) observer.observe(el, { attributes: true, attributeOldValue: true, attributeFilter: ["class", "style", "data-theme"] });
     for (const ms of [300, 1000, 3000]) after(() => whenIdle(scheduleTheme), ms);
@@ -2507,47 +2509,90 @@
   onReady(startTheme);
   const resendTheme = () => {
     lastTheme = undefined;
-    metaCache = undefined;
     reportTheme();
   };
   addEventListener("pageshow", (e) => e.persisted && resendTheme());
   document.addEventListener("prerenderingchange", resendTheme);
   addEventListener("load", scheduleTheme);
-  let scrollSampleQueued = false;
-  let scrolledPastTop = false;
+  const bandClockNow = clock && clock.now;
+  const bandNow = () => (bandClockNow ? apply(bandClockNow, clock, []) : 0);
+  let bandSampleQueued = false;
+  let bandSampleDelay = 0;
+  let lastBandSample = -Infinity;
   let scrollSettle = 0;
-  let scrollSettled = false;
-  const sampleScroll = guard((settled) => {
-    if (!document.documentElement || (cachedMetaColor() && !lightMetaOnDarkPage)) return;
-    const past = window.scrollY > 4;
-    if (!settled && past === scrolledPastTop) return;
-    scrolledPastTop = past;
+  const sampleBand = () => {
+    bandSampleQueued = false;
+    bandSampleDelay = 0;
+    apply(clearTimer, window, [scrollSettle]);
+    lastBandSample = bandNow();
     reportTheme();
-  });
-  const queueScrollSample = () => {
-    if (scrollSampleQueued) return;
-    scrollSampleQueued = true;
-    nextFrame(() =>
-      after(() => {
-        scrollSampleQueued = false;
-        const settled = scrollSettled;
-        scrollSettled = false;
-        sampleScroll(settled);
-      }, 0),
-    );
+  };
+  const queueBandSample = (throttled) => {
+    const run = () => {
+      bandSampleDelay = 0;
+      nextFrame(() => after(sampleBand, 0));
+    };
+    if (bandSampleQueued) {
+      if (throttled || !bandSampleDelay) return;
+      apply(clearTimer, window, [bandSampleDelay]);
+      run();
+      return;
+    }
+    bandSampleQueued = true;
+    const wait = throttled ? Math.max(0, lastBandSample + BAND_SAMPLE_GAP_MS - bandNow()) : 0;
+    if (wait > 0) bandSampleDelay = after(run, wait);
+    else run();
   };
   const scrollTheme = (e) => {
-    if (metaCache && !lightMetaOnDarkPage) return;
     apply(clearTimer, window, [scrollSettle]);
-    scrollSettle = after(() => {
-      scrollSettled = true;
-      queueScrollSample();
-    }, 150);
+    scrollSettle = after(() => queueBandSample(false), 150);
     const target = e && e.target;
     const pageScrolled = target === document || target === document.documentElement || target === document.scrollingElement;
-    if (pageScrolled && window.scrollY > 4 !== scrolledPastTop) queueScrollSample();
+    if (!pageScrolled) return;
+    const past = window.scrollY > 0;
+    if (past !== scrolledPastTop) queueBandSample(false);
+    else if (hasTranslucentPinned) queueBandSample(true);
+  };
+  let transitionTargets = new Set();
+  let transitionSampleQueued = false;
+  const transitionTouchesBand = (el, width) => {
+    if (!el || el === document.documentElement || el === document.body) return true;
+    for (const sampled of sampledBandElements) {
+      if (sampled === el || (typeof el.contains === "function" && el.contains(sampled))) return true;
+    }
+    if (typeof el.getBoundingClientRect !== "function") return false;
+    const box = el.getBoundingClientRect();
+    const wideEnough = box.width >= width / 3 && (box.left <= BAND_EDGE_SLOP || box.right >= width - BAND_EDGE_SLOP);
+    return wideEnough && box.top <= BAND_PROBE_Y && box.bottom >= 0;
+  };
+  const flushTransitionSample = guard(() => {
+    transitionSampleQueued = false;
+    const targets = transitionTargets;
+    transitionTargets = new Set();
+    if (!document.documentElement || !document.body) return;
+    const width = bandWidth();
+    for (const target of targets) {
+      if (transitionTouchesBand(target, width)) {
+        lastBandSample = bandNow();
+        reportTheme();
+        return;
+      }
+    }
+  });
+  const transitionTheme = (e) => {
+    if (!e || !BAND_TRANSITION_PROPERTIES.has(e.propertyName)) return;
+    const target = e.target;
+    if (!target || target === window) return;
+    transitionTargets.add(target);
+    if (transitionSampleQueued) return;
+    transitionSampleQueued = true;
+    const wait = Math.max(0, lastBandSample + BAND_SAMPLE_GAP_MS - bandNow());
+    const run = () => nextFrame(() => after(flushTransitionSample, 0));
+    if (wait > 0) after(run, wait);
+    else run();
   };
   addEventListener("scroll", scrollTheme, { passive: true, capture: true });
+  addEventListener("transitionend", transitionTheme, { passive: true, capture: true });
   addEventListener("resize", scheduleTheme);
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", scheduleTheme);
 

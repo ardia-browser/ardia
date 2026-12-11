@@ -2756,20 +2756,16 @@ impl AppCoordinator {
         true
     }
 
+    #[cfg(target_os = "macos")]
     pub(crate) fn share_folder_url(&self, window: &ardia_state::WindowId, url: &str) -> bool {
-        #[cfg(target_os = "macos")]
-        {
-            use ardia_engine::macos::dialogs::{ShareItem, share};
-            let anchor = self
-                .engine_window(window)
-                .and_then(|w| self.engine()?.window_host_view(w).ok());
-            if let Some(anchor) = anchor {
-                let rect = ardia_engine::Rect::new(0.0, 0.0, 1.0, 1.0);
-                return share(&[ShareItem::Url(url.to_owned())], &anchor, rect).is_ok();
-            }
-        }
-        let _ = (window, url);
-        false
+        use ardia_engine::macos::dialogs::{ShareItem, share};
+        let anchor = self
+            .engine_window(window)
+            .and_then(|w| self.engine()?.window_host_view(w).ok());
+        anchor.is_some_and(|anchor| {
+            let rect = ardia_engine::Rect::new(0.0, 0.0, 1.0, 1.0);
+            share(&[ShareItem::Url(url.to_owned())], &anchor, rect).is_ok()
+        })
     }
 }
 

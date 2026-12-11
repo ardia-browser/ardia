@@ -74,7 +74,7 @@ export const tabMenuTitle = (tab: BrowserTab, host: string, byAddress = false): 
 
 export const spaceTabs = (data: Pick<TabsData, "open" | "spaces">): readonly BrowserTab[] => tabsInSpace(data.open, data.spaces);
 
-export const deckOrder = (data: TabsData): BrowserTab[] => recencyOrder([...spaceTabs(data), ...data.privates], data.selectedId);
+export const deckOrder = (data: Pick<TabsData, "open" | "privates" | "selectedId" | "spaces">): BrowserTab[] => recencyOrder([...spaceTabs(data), ...data.privates], data.selectedId);
 
 export function tabBefore(data: TabsData, id: string): BrowserTab | null {
   const closing = findTab(data, id);
@@ -85,12 +85,20 @@ export function tabBefore(data: TabsData, id: string): BrowserTab | null {
 
 const mostRecent = (tabs: readonly BrowserTab[]) => tabs.reduce<BrowserTab | null>((best, tab) => (best === null || tab.lastActive > best.lastActive ? tab : best), null);
 
-function reselectForSpace(data: TabsData): TabsData {
+export function spacePreviewOrder(data: Pick<TabsData, "open" | "privates" | "selectedId">, spaces: TabSpaces): BrowserTab[] {
+  const shown = tabsInSpace(data.open, spaces);
+  return recencyOrder(shown, selectionForSpace(data, shown));
+}
+
+function selectionForSpace(data: Pick<TabsData, "privates" | "selectedId">, shown: readonly BrowserTab[]): string | null {
   const selected = data.selectedId;
-  const shown = spaceTabs(data);
-  if (selected !== null && (isPrivateTab(data, selected) || shown.some((t) => t.id === selected))) return data;
-  const next = mostRecent(shown)?.id ?? null;
-  return next === selected ? data : { ...data, selectedId: next };
+  if (selected !== null && (isPrivateTab(data, selected) || shown.some((t) => t.id === selected))) return selected;
+  return mostRecent(shown)?.id ?? null;
+}
+
+function reselectForSpace(data: TabsData): TabsData {
+  const next = selectionForSpace(data, spaceTabs(data));
+  return next === data.selectedId ? data : { ...data, selectedId: next };
 }
 
 export function withSpaces(data: TabsData, spaces: TabSpaces): TabsData {
@@ -108,9 +116,35 @@ export function moveToSpace(data: TabsData, id: string, space: string | null): T
   return { data: reselectForSpace({ ...data, open }), put: [moved], remove: [], endedPages: [] };
 }
 
+export const gridOrder = (tabs: readonly BrowserTab[]): BrowserTab[] => [...tabs].sort((a, b) => a.position - b.position);
+
+export function moveTab(data: TabsData, id: string, before: string | null): TabsChange {
+  const privately = isPrivateTab(data, id);
+  const list = privately ? data.privates : data.open;
+  const tab = list.find((t) => t.id === id);
+  if (!tab || before === id) return unchanged(data);
+  const shownNow = gridOrder(privately ? data.privates : spaceTabs(data));
+  if (!shownNow.some((t) => t.id === id)) return unchanged(data);
+  const shown = shownNow.filter((t) => t.id !== id);
+  const at = before === null ? shown.length : shown.findIndex((t) => t.id === before);
+  if (at < 0 || shownNow[at]?.id === id) return unchanged(data);
+  const lower = shown[at - 1];
+  const upper = shown[at];
+  const rest = gridOrder(list).filter((t) => t.id !== id);
+  const anchor = upper ? rest.indexOf(upper) : lower ? rest.indexOf(lower) + 1 : rest.length;
+  const between = positionBetween(rest[anchor - 1]?.position, rest[anchor]?.position);
+  const store = (next: BrowserTab[], put: BrowserTab[]): TabsChange => ({ data: privately ? { ...data, privates: next } : { ...data, open: next }, put: privately ? [] : put, remove: [], endedPages: [] });
+  if (between !== null) {
+    const moved = { ...tab, position: between };
+    return store(insertSorted(list, moved), [moved]);
+  }
+  const fresh = renumbered([...rest.slice(0, anchor), tab, ...rest.slice(anchor)]);
+  return store(fresh, fresh);
+}
+
 export const isPrivateOnScreen = (data: Pick<TabsData, "privates">, incognito: boolean) => incognito || data.privates.length > 0;
 
-export const isPrivateTab = (data: TabsData, id: string) => data.privates.some((t) => t.id === id);
+export const isPrivateTab = (data: Pick<TabsData, "privates">, id: string) => data.privates.some((t) => t.id === id);
 
 function insertSorted(list: readonly BrowserTab[], tab: BrowserTab): BrowserTab[] {
   const rest = list.filter((t) => t.id !== tab.id);

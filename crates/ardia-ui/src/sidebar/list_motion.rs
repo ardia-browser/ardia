@@ -1,4 +1,3 @@
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -6,9 +5,9 @@ use ardia_state::TabId;
 use ardia_theme::layout::sidebar;
 use ardia_theme::motion::CubicBezier;
 use gpui::{
-    AnyElement, App, Bounds, Element, ElementId, GlobalElementId, Hsla, InspectorElementId,
-    IntoElement, LayoutId, ParentElement, Pixels, Point, SharedString, Styled, Window, canvas, div,
-    point, prelude::*,
+    AnyElement, App, Bounds, Element, GlobalElementId, Hsla, InspectorElementId, IntoElement,
+    LayoutId, ParentElement, Pixels, Point, SharedString, Styled, Window, canvas, div, point,
+    prelude::*,
 };
 
 use crate::primitives::fade_label::fade_label;
@@ -61,81 +60,17 @@ struct RowPlace {
 
 type OriginMark = (f32, f32, u64);
 
-thread_local! {
-    static SNAPS: RefCell<HashMap<(String, TabId), RowSnap>> = RefCell::new(HashMap::new());
-    static GHOSTS: RefCell<HashMap<String, Vec<Ghost>>> = RefCell::new(HashMap::new());
-    static PLACES: RefCell<HashMap<(String, TabId), RowPlace>> = RefCell::new(HashMap::new());
-    static ORIGINS: RefCell<HashMap<(String, String), OriginMark>> = RefCell::new(HashMap::new());
-    static PASSES: RefCell<HashMap<String, u64>> = RefCell::new(HashMap::new());
-    static SECTION_EDGES: RefCell<HashMap<(String, String, SectionEdge), f32>> = RefCell::new(HashMap::new());
-    static APPEARS: RefCell<HashMap<(String, TabId), Instant>> = RefCell::new(HashMap::new());
-    static LIST_CHANGES: RefCell<HashMap<String, ListChange>> = RefCell::new(HashMap::new());
-    static OPENING: RefCell<HashMap<(String, TabId), Instant>> = RefCell::new(HashMap::new());
-    static JUMPS: RefCell<HashMap<(String, TabId), Instant>> = RefCell::new(HashMap::new());
-}
-
-pub(crate) fn forget_window(window: &str) {
-    SNAPS.with(|m| crate::window::forget::drop_window_pairs(&mut m.borrow_mut(), window));
-    PLACES.with(|m| crate::window::forget::drop_window_pairs(&mut m.borrow_mut(), window));
-    APPEARS.with(|m| crate::window::forget::drop_window_pairs(&mut m.borrow_mut(), window));
-    OPENING.with(|m| crate::window::forget::drop_window_pairs(&mut m.borrow_mut(), window));
-    JUMPS.with(|m| crate::window::forget::drop_window_pairs(&mut m.borrow_mut(), window));
-    ORIGINS.with(|m| crate::window::forget::drop_window_pairs(&mut m.borrow_mut(), window));
-    GHOSTS.with(|m| crate::window::forget::drop_window_keys(&mut m.borrow_mut(), window));
-    PASSES.with(|m| crate::window::forget::drop_window_keys(&mut m.borrow_mut(), window));
-    LIST_CHANGES.with(|m| crate::window::forget::drop_window_keys(&mut m.borrow_mut(), window));
-    SECTION_EDGES.with(|m| m.borrow_mut().retain(|(owner, _, _), _| owner != window));
-}
-
-#[cfg(test)]
-pub(crate) fn kept_for(window: &str) -> Vec<(&'static str, usize)> {
-    vec![
-        (
-            "list_motion::SNAPS",
-            SNAPS.with(|m| crate::window::forget::count_window_pairs(&m.borrow(), window)),
-        ),
-        (
-            "list_motion::PLACES",
-            PLACES.with(|m| crate::window::forget::count_window_pairs(&m.borrow(), window)),
-        ),
-        (
-            "list_motion::APPEARS",
-            APPEARS.with(|m| crate::window::forget::count_window_pairs(&m.borrow(), window)),
-        ),
-        (
-            "list_motion::OPENING",
-            OPENING.with(|m| crate::window::forget::count_window_pairs(&m.borrow(), window)),
-        ),
-        (
-            "list_motion::JUMPS",
-            JUMPS.with(|m| crate::window::forget::count_window_pairs(&m.borrow(), window)),
-        ),
-        (
-            "list_motion::ORIGINS",
-            ORIGINS.with(|m| crate::window::forget::count_window_pairs(&m.borrow(), window)),
-        ),
-        (
-            "list_motion::GHOSTS",
-            GHOSTS.with(|m| crate::window::forget::count_window_keys(&m.borrow(), window)),
-        ),
-        (
-            "list_motion::PASSES",
-            PASSES.with(|m| crate::window::forget::count_window_keys(&m.borrow(), window)),
-        ),
-        (
-            "list_motion::LIST_CHANGES",
-            LIST_CHANGES.with(|m| crate::window::forget::count_window_keys(&m.borrow(), window)),
-        ),
-        (
-            "list_motion::SECTION_EDGES",
-            SECTION_EDGES.with(|m| {
-                m.borrow()
-                    .keys()
-                    .filter(|(owner, _, _)| owner == window)
-                    .count()
-            }),
-        ),
-    ]
+crate::window::forget::window_state! {
+    static SNAPS: HashMap<(String, TabId), RowSnap>;
+    static GHOSTS: HashMap<String, Vec<Ghost>>;
+    static PLACES: HashMap<(String, TabId), RowPlace>;
+    static ORIGINS: HashMap<(String, String), OriginMark>;
+    static PASSES: HashMap<String, u64>;
+    static SECTION_EDGES: HashMap<(String, String, SectionEdge), f32>;
+    static APPEARS: HashMap<(String, TabId), Instant>;
+    static LIST_CHANGES: HashMap<String, ListChange>;
+    static OPENING: HashMap<(String, TabId), Instant>;
+    static JUMPS: HashMap<(String, TabId), Instant>;
 }
 
 pub fn note_jumps(window: &str, jumped: &[TabId]) {
@@ -185,14 +120,6 @@ pub const REVEAL_MASK_REACH: f32 = 10_000.0;
 impl Element for Revealing {
     type RequestLayoutState = ();
     type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
-    }
 
     fn request_layout(
         &mut self,
@@ -701,14 +628,6 @@ pub fn sliding(
 impl Element for Sliding {
     type RequestLayoutState = ();
     type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
-    }
 
     fn request_layout(
         &mut self,

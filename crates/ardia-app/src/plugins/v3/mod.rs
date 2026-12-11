@@ -78,6 +78,9 @@ mod theme_bell_tests;
 #[cfg(test)]
 mod zen_tests;
 
+#[cfg(all(test, unix))]
+pub(crate) use official::tests::{archive as command_line_archive, entry as command_line_entry};
+
 use std::ops::ControlFlow;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -88,6 +91,7 @@ use ardia_state::{BrowserState, BrowserStore, Interest, Subscription, Topics, Wi
 use futures::task::AtomicWaker;
 use gpui::WindowAppearance;
 
+pub use ardia_ui::settings::extras::CONTROL_PLUGIN;
 pub use manager::{Manager, ManagerConfig};
 
 use crate::coordinator::AppCoordinator;
@@ -219,7 +223,8 @@ pub fn start_in_background(manager: &Arc<Manager>, safe_mode: Option<safe_mode::
 pub fn deliver_official_in_background(
     manager: &Arc<Manager>,
     name: &str,
-) -> futures::channel::oneshot::Receiver<Result<(), String>> {
+    turn_on: bool,
+) -> futures::channel::oneshot::Receiver<Result<bool, String>> {
     let (answer, reply) = futures::channel::oneshot::channel();
     let cancel = manager.begin_official_install(name);
     let cancel_for_thread = Arc::clone(&cancel);
@@ -235,7 +240,7 @@ pub fn deliver_official_in_background(
                     &crate::plugins::official::HttpDownload,
                     Arc::clone(&cancel_for_thread),
                 )
-                .map(|_| ());
+                .map(|_| turn_on && worker.turn_on_installed_official(&plugin, None));
             worker.end_official_install(&plugin, &cancel_for_thread);
             worker.notify_changed();
             let _ = answer.send(delivered);

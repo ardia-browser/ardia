@@ -4,18 +4,7 @@ use ardia_state::model::TabPin;
 use ardia_state::{Action, TabId};
 use gpui::{Bounds, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px};
 
-use super::support::Browser;
-
-fn selector(prefix: &str, tab: &TabId) -> &'static str {
-    Box::leak(format!("{prefix}:{}", tab.as_str()).into_boxed_str())
-}
-
-fn pin_of(browser: &Browser, tab: &TabId) -> Option<TabPin> {
-    browser
-        .state()
-        .tab(tab.as_str())
-        .and_then(|t| t.pin.clone())
-}
+use super::support::{Browser, hover, pin_of, tab_selector as selector};
 
 fn tiles(browser: &Browser) -> Vec<TabId> {
     let state = browser.state();
@@ -78,13 +67,6 @@ fn press_and_lift(visual: &mut VisualTestContext, from: Point<Pixels>) {
         gpui::Modifiers::none(),
     );
     visual.run_until_parked();
-}
-
-fn hover(visual: &mut VisualTestContext, at: Point<Pixels>) {
-    for _ in 0..3 {
-        visual.simulate_mouse_move(at, MouseButton::Left, gpui::Modifiers::none());
-        visual.run_until_parked();
-    }
 }
 
 fn release(visual: &mut VisualTestContext, at: Point<Pixels>) {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -66,7 +66,7 @@ test("the iOS workflows cache React Native's tarballs from main only", () => {
   }
 });
 
-function stubs(t, { failures = 0, artifacts = {}, cached = {} } = {}) {
+function stubs(t, { failures = 0, artifacts = {}, cached = {}, brokenCopy = false, blockedCache = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "pod-install-test-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const bin = join(dir, "bin");
@@ -78,6 +78,10 @@ function stubs(t, { failures = 0, artifacts = {}, cached = {} } = {}) {
   for (const [name, body] of Object.entries(cached)) {
     mkdirSync(shared, { recursive: true });
     writeFileSync(join(shared, name), body);
+  }
+  if (blockedCache) {
+    mkdirSync(dirname(shared), { recursive: true });
+    writeFileSync(shared, "");
   }
   const write = (name, body) => {
     writeFileSync(join(bin, name), `#!/bin/bash\nstate=${JSON.stringify(state)}\n${body}\n`);
@@ -94,6 +98,7 @@ if [ $n -le ${failures} ]; then echo "Failed to open TCP connection to cdn.cocoa
 ${seed}`,
   );
   write("sleep", 'echo "$1" >> "$state/sleeps"');
+  if (brokenCopy) write("cp", 'printf trunc > "${@: -1}"; echo "cp: No space left on device" >&2; exit 1');
   const run = (...args) => spawnSync(script, args.length ? args : [ios], { encoding: "utf8", env: { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}` } });
   const read = (name) => {
     try {
@@ -148,6 +153,27 @@ test("React Native's tarballs in Pods are kept in the shared cache, and cached o
   assert.equal(readFileSync(join(shared, "reactnative-core-0.88.1-release.tar.gz"), "utf8"), "core");
   assert.equal(readFileSync(join(shared, "hermes-ios-260318099.0.5-debug.tar.gz"), "utf8"), "cached");
   assert.ok(!existsSync(join(shared, "reactnative-core.download")), "an unfinished download never reaches the cache");
+});
+
+test("a copy that fails fails the step and leaves nothing behind for main to save", (t) => {
+  const { run, shared } = stubs(t, {
+    artifacts: { "ReactNativeDependencies-artifacts/reactnative-dependencies-0.88.1-debug.tar.gz": "deps" },
+    brokenCopy: true,
+  });
+  const result = run();
+  assert.notEqual(result.status, 0, "a cache main could save half-filled must fail the step, which skips the save");
+  assert.match(result.stderr, /pod-install: couldn't copy reactnative-dependencies-0\.88\.1-debug\.tar\.gz/);
+  assert.deepEqual(readdirSync(shared), [], "neither a truncated tarball nor its temporary file stays in the cache");
+});
+
+test("a cache directory that can't be made fails the step", (t) => {
+  const { run } = stubs(t, {
+    artifacts: { "ReactNativeDependencies-artifacts/reactnative-dependencies-0.88.1-debug.tar.gz": "deps" },
+    blockedCache: true,
+  });
+  const result = run();
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /pod-install: couldn't make .*Library\/Caches\/ReactNative/);
 });
 
 test("the cache key follows the pinned React Native and Hermes versions, not the rest of Podfile.lock", (t) => {

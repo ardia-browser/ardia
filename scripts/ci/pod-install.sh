@@ -8,9 +8,10 @@
 # Blacksmith's macOS egress drops a connection now and then (cdn.cocoapods.org or repo.reactnative.dev timing out), so
 # pod install is tried three times, 5 and 15 seconds apart. React Native downloads its core, dependency and Hermes
 # tarballs into ~/Library/Caches/ReactNative only on a miss, and skips the download when Pods already has them, so
-# afterwards each tarball in Pods/*-artifacts is copied there too. The cache key names the React Native and Hermes
-# versions Podfile.lock pins, so it changes only when those tarballs do. Every workflow runs pod install through this
-# script; scripts/ci/pod-install.test.mjs fails on a bare `pod install` anywhere in .github.
+# afterwards each tarball in Pods/*-artifacts is copied there too, whole or not at all: a copy that fails fails the
+# step, so main never saves a half-filled cache. The cache key names the React Native and Hermes versions Podfile.lock
+# pins, so it changes only when those tarballs do. Every workflow runs pod install through this script;
+# scripts/ci/pod-install.test.mjs fails on a bare `pod install` anywhere in .github.
 set -uo pipefail
 case "${1:-}" in -h | --help) awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"; exit 0 ;; esac
 
@@ -43,9 +44,17 @@ for attempt in 1 2 3; do
 done
 
 shared="$HOME/Library/Caches/ReactNative"
-mkdir -p "$shared"
+if ! mkdir -p "$shared"; then
+  echo "pod-install: couldn't make $shared" >&2
+  exit 1
+fi
 for tarball in "$ios"/Pods/*-artifacts/*.tar.gz; do
-  [ -f "$tarball" ] || continue
-  [ -e "$shared/$(basename "$tarball")" ] || cp "$tarball" "$shared/"
+  name=$(basename "$tarball")
+  [ -f "$tarball" ] && [ ! -e "$shared/$name" ] || continue
+  if ! { cp "$tarball" "$shared/$name.partial" && mv "$shared/$name.partial" "$shared/$name"; }; then
+    rm -f "$shared/$name.partial"
+    echo "pod-install: couldn't copy $name into $shared" >&2
+    exit 1
+  fi
 done
 exit 0

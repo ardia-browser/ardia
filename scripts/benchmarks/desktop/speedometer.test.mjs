@@ -255,3 +255,20 @@ test("a binary Info.plist is converted with plutil on macOS", { skip: process.pl
   assert.equal(readFileSync(file).subarray(0, 6).toString("latin1"), "bplist");
   assert.deepEqual(readPlist(file), { CFBundleExecutable: "Ardia", CFBundleShortVersionString: "0.3.0" });
 });
+
+test("results written under the suite's own folder don't change its fingerprint", () => {
+  const root = mkdtempSync(join(tmpdir(), "speedometer-outin-"));
+  mkdirSync(join(root, "resources"));
+  writeFileSync(join(root, "index.html"), "a");
+  writeFileSync(join(root, "resources", "tests.mjs"), "suites v1");
+  const out = join(root, "results");
+  mkdirSync(out);
+  const first = suiteFingerprint(root, out);
+  writeFileSync(join(out, "runs.jsonl"), '{"name":"chrome","round":0,"ok":true}\n');
+  mkdirSync(join(out, "runs", "00-chrome"), { recursive: true });
+  writeFileSync(join(out, "runs", "00-chrome", "Preferences"), "{}");
+  assert.equal(suiteFingerprint(root, out), first);
+  writeFileSync(join(root, "results-notes.txt"), "outside the out dir");
+  assert.notEqual(suiteFingerprint(root, out), first);
+  assert.equal(suiteFingerprint(root, join(tmpdir(), "elsewhere")), suiteFingerprint(root));
+});

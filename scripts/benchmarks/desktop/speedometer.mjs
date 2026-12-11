@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { loadavg } from "node:os";
-import { extname, join, resolve, sep } from "node:path";
+import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
@@ -124,12 +124,12 @@ function hashFiles(files, base) {
   return hash.digest("hex");
 }
 
-function filesUnder(dir, skip = new Set()) {
+function filesUnder(dir, skip = new Set(), skipPaths = new Set()) {
   const found = [];
   for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
-    if (skip.has(entry.name)) continue;
     const path = join(dir, entry.name);
-    if (entry.isDirectory()) found.push(...filesUnder(path, skip));
+    if (skip.has(entry.name) || skipPaths.has(path)) continue;
+    if (entry.isDirectory()) found.push(...filesUnder(path, skip, skipPaths));
     else if (entry.isFile()) found.push(path);
   }
   return found;
@@ -145,9 +145,17 @@ export function appFingerprint(app) {
   return hashFiles([executable, ...engines].map((f) => realpathSync(f)), "");
 }
 
-export function suiteFingerprint(root) {
+function realPathOf(path) {
+  const full = resolve(path);
+  if (existsSync(full)) return realpathSync(full);
+  const parent = dirname(full);
+  return parent === full ? full : join(realPathOf(parent), basename(full));
+}
+
+export function suiteFingerprint(root, out) {
   const base = realpathSync(resolve(root));
-  return hashFiles(filesUnder(base, new Set([".git", "node_modules"])), base);
+  const skipPaths = new Set(out ? [realPathOf(out)] : []);
+  return hashFiles(filesUnder(base, new Set([".git", "node_modules"]), skipPaths), base);
 }
 
 export class RunAborted extends Error {}
@@ -531,7 +539,8 @@ async function run(opt) {
   mkdirSync(out, { recursive: true });
   const runsFile = join(out, "runs.jsonl");
   const preloads = new Map(apps.map(({ name }) => [name, (preload.get(name) ?? []).map((f) => resolve(f))]));
-  const suite = suiteFingerprint(opt.suite);
+  if (realPathOf(out) === realpathSync(resolve(opt.suite))) throw new Error("--out can't be the --suite folder itself: put it in a folder of its own");
+  const suite = suiteFingerprint(opt.suite, out);
   const identities = new Map(apps.map(({ name, app }) => [name, runIdentity({ app, version: bundleVersion(app).version, build: appFingerprint(app),
     suite, iterations: opt.iterations, suites: opt.suites ?? "", settle: opt.settle, env: env.get(name) ?? [], args: args.get(name) ?? [],
     preload: preloads.get(name).map((f) => createHash("sha256").update(readFileSync(f)).digest("hex")) })]));

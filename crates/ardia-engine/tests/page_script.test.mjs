@@ -2237,16 +2237,21 @@ test("narrow inner chat scrollers stop scheduling theme settles and scroll-direc
   page.settle(200);
   assert.equal(page.reads.hits, hitsBeforeClassified + 4, "a classified inner feed still samples when an unclassified chat autoscrolls before settle");
 
-  const banner = new page.env.sandbox.HTMLElement({ localName: "header" });
-  banner.getBoundingClientRect = () => ({ left: 0, right: 1280, top: 0, bottom: 56, width: 1280, height: 56 });
-  page.env.document.elementsFromPoint = () => [banner];
-  page.gesture(1, 40, page.env.document);
-  page.settle(200);
-  banner.isConnected = false;
-  const hitsBeforeDismiss = page.reads.hits;
-  for (const fn of page.env.sandbox.windowListeners.transitionend || []) {
-    fn({ propertyName: "opacity", target: banner });
-  }
-  page.settle(400);
-  assert.ok(page.reads.hits > hitsBeforeDismiss, "dismissing a previously sampled banner that disconnects before transitionend must still resample the toolbar tint");
+  const dismissed = bandPage({ page: "rgb(255, 255, 255)" });
+  const banner = dismissed.band({ height: 56, background: "rgb(3, 4, 31)", position: "fixed" });
+  assert.deepEqual(dismissed.resample(), { color: "#03041F", source: "header" });
+  dismissed.env.flushTimers();
+  dismissed.env.runIdle();
+  dismissed.env.runFrames();
+  banner.getBoundingClientRect = () => ({ left: 0, right: 1280, top: -100, bottom: -44, width: 1280, height: 56 });
+  Object.defineProperty(banner, "isConnected", { configurable: true, get: () => false });
+  dismissed.env.sandbox.dispatchEvent(new dismissed.env.sandbox.Event("transitionend", { propertyName: "opacity", target: banner }));
+  dismissed.env.flushTimers();
+  dismissed.env.runFrames();
+  dismissed.env.flushTimers();
+  assert.deepEqual(
+    dismissed.themes().at(-1),
+    { color: "#FFFFFF", source: "background" },
+    "dismissing a previously sampled banner that disconnects before transitionend must still resample the toolbar tint",
+  );
 });

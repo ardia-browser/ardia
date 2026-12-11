@@ -568,9 +568,13 @@ pub fn mini_player(
                 session.now.rate,
                 session.now.looping,
             );
-            let remaining = session.now.duration.and_then(|d| {
-                next_remaining_tick_ms(d - pos, session.now.rate, session.now.looping)
-            });
+            let remaining = session
+                .now
+                .duration
+                .filter(|d| d.is_finite() && *d > 0.0)
+                .and_then(|d| {
+                    next_remaining_tick_ms(d - pos, session.now.rate, session.now.looping)
+                });
             match (elapsed, remaining) {
                 (Some(a), Some(b)) => Some(a.min(b)),
                 (a, b) => a.or(b),

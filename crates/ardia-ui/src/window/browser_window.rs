@@ -238,24 +238,39 @@ fn plugin_key_interceptor(
     cx: &mut Context<BrowserWindowView>,
 ) -> Subscription {
     let me = window.window_handle().window_id();
-    cx.intercept_keystrokes(move |event, window, cx| {
-        if event.is_held
-            || window.window_handle().window_id() != me
-            || !crate::keybindings::plugins::has_live_bindings(cx)
-        {
-            return;
-        }
-        let stroke = crate::keybindings::plugins::Stroke::from_keystroke(&event.keystroke);
-        if crate::keybindings::plugins::dispatch_live_in(
-            Some(me),
-            stroke,
-            crate::sidebar::motion_clock::now(),
-            crate::chrome_slots::private_window(window_id.as_str()),
-            cx,
-        ) {
-            cx.stop_propagation();
-        }
-    })
+    let intercepted = {
+        let window_id = window_id.clone();
+        cx.intercept_keystrokes(move |event, window, cx| {
+            if !event.is_held && take_plugin_key(me, &window_id, &event.keystroke, window, cx) {
+                cx.stop_propagation();
+            }
+        })
+    };
+    let before_page = cx.take_keys_before_native_views(move |event, window, cx| {
+        !event.is_held && take_plugin_key(me, &window_id, &event.keystroke, window, cx)
+    });
+    Subscription::join(intercepted, before_page)
+}
+
+fn take_plugin_key(
+    me: gpui::WindowId,
+    window_id: &WindowId,
+    keystroke: &gpui::Keystroke,
+    window: &Window,
+    cx: &mut App,
+) -> bool {
+    if window.window_handle().window_id() != me
+        || !crate::keybindings::plugins::has_live_bindings(cx)
+    {
+        return false;
+    }
+    crate::keybindings::plugins::dispatch_live_in(
+        Some(me),
+        crate::keybindings::plugins::Stroke::from_keystroke(keystroke),
+        crate::sidebar::motion_clock::now(),
+        crate::chrome_slots::private_window(window_id.as_str()),
+        cx,
+    )
 }
 
 fn recover_chrome(

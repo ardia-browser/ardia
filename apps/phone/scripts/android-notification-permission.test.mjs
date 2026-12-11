@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 
 const repository = fileURLToPath(new URL("../../../", import.meta.url));
 const postNotifications = "android.permission.POST_NOTIFICATIONS";
+const appManifest = "apps/phone/android/app/src/main/AndroidManifest.xml";
 const nativeModuleManifest = "packages/phone/android/src/main/AndroidManifest.xml";
 
 function read(path) {
@@ -37,15 +38,17 @@ test("the app targets Android 13 or later, where notifications need POST_NOTIFIC
   assert.ok(gradleProperty("android.targetSdkVersion") >= 33);
 });
 
-test("the native module the app links declares POST_NOTIFICATIONS for every Android version", () => {
-  const tags = permissionTags(read(nativeModuleManifest), postNotifications);
-  assert.equal(tags.length, 1, `${nativeModuleManifest} must declare ${postNotifications} once, or Android greys out the app's notification switch in Settings (#8549)`);
-  assert.doesNotMatch(tags[0], /android:maxSdkVersion|tools:node/);
-});
+for (const manifest of [appManifest, nativeModuleManifest]) {
+  test(`${manifest} declares POST_NOTIFICATIONS for every Android version`, () => {
+    const tags = permissionTags(read(manifest), postNotifications);
+    assert.equal(tags.length, 1, `${manifest} must declare ${postNotifications} once, or Android greys out the app's notification switch in Settings (#8549)`);
+    assert.doesNotMatch(tags[0], /android:maxSdkVersion|tools:node/);
+  });
+}
 
 test("no shipped manifest strips POST_NOTIFICATIONS from the merged app manifest", () => {
   const manifests = shippedManifests();
-  assert.ok(manifests.includes("apps/phone/android/app/src/main/AndroidManifest.xml"), `expected the app manifest, found ${manifests.join(", ")}`);
+  assert.ok(manifests.includes(appManifest), `expected the app manifest, found ${manifests.join(", ")}`);
   assert.ok(manifests.includes(nativeModuleManifest), `expected the native module manifest, found ${manifests.join(", ")}`);
   const stripping = manifests.filter((path) => permissionTags(read(path), postNotifications).some((tag) => /tools:node="(remove|removeAll)"|android:maxSdkVersion/.test(tag)));
   assert.deepEqual(stripping, []);

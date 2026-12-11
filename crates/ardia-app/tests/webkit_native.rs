@@ -188,43 +188,6 @@ mod macos {
         Some(Server { port, requests })
     }
 
-    struct RefusingPort {
-        fd: libc::c_int,
-        port: u16,
-    }
-
-    impl Drop for RefusingPort {
-        fn drop(&mut self) {
-            unsafe {
-                libc::close(self.fd);
-            }
-        }
-    }
-
-    fn refusing_port() -> Option<RefusingPort> {
-        let size = std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t;
-        unsafe {
-            let fd = libc::socket(libc::AF_INET, libc::SOCK_STREAM, 0);
-            if fd < 0 {
-                return None;
-            }
-            let mut held = RefusingPort { fd, port: 0 };
-            let mut address: libc::sockaddr_in = std::mem::zeroed();
-            address.sin_len = size as u8;
-            address.sin_family = libc::AF_INET as libc::sa_family_t;
-            address.sin_addr.s_addr = u32::from(std::net::Ipv4Addr::LOCALHOST).to_be();
-            if libc::bind(fd, (&raw const address).cast(), size) != 0 {
-                return None;
-            }
-            let mut length = size;
-            if libc::getsockname(fd, (&raw mut address).cast(), &mut length) != 0 {
-                return None;
-            }
-            held.port = u16::from_be(address.sin_port);
-            Some(held)
-        }
-    }
-
     fn pump(slice: Duration) {
         unsafe {
             let run_loop: *mut AnyObject = msg_send![class!(NSRunLoop), currentRunLoop];
@@ -1691,24 +1654,15 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
             folder.join("native.txt").is_file(),
         );
 
-        let refusing = refusing_port();
-        let unreachable = refusing
-            .as_ref()
-            .map(|held| format!("http://127.0.0.1:{}/", held.port));
-        if let Some(unreachable) = &unreachable {
-            page::load(&tab, unreachable);
-        }
+        page::load(&tab, "http://127.0.0.1:1/");
         run.check(
             "an unreachable host shows the error page",
-            unreachable.as_deref().is_some_and(|unreachable| {
-                wait(15, || {
-                    any(&seen, |e| {
-                        matches!(e, WebKitEvent::Navigation(n) if n.url.starts_with(unreachable) && !n.loading && !n.title.is_empty())
-                    })
+            wait(15, || {
+                any(&seen, |e| {
+                    matches!(e, WebKitEvent::Navigation(n) if n.url.starts_with("http://127.0.0.1:1") && !n.loading && !n.title.is_empty())
                 })
             }),
         );
-        drop(refusing);
 
         let before_media = seen.lock().map(|e| e.len()).unwrap_or(0);
         page::load(&tab, &format!("{base}/media"));

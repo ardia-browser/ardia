@@ -296,6 +296,36 @@ mod tests {
         }
 
         #[test]
+        fn a_confirmation_with_no_window_to_ask_in_keeps_its_unshown_answer() {
+            let app = app(false);
+            let question = ardia_ui::Confirmation {
+                title: "Remove?".to_owned(),
+                message: String::new(),
+                confirm: "Remove".to_owned(),
+                destructive: false,
+            };
+            let window = WindowId::new("gone");
+            let mut unless =
+                app.ask_in_window_unless_unshown(&window, question.clone(), "Cancel", true);
+            let mut seen = app.ask_in_window_seen(&window, question);
+            let ids: Vec<u64> = app
+                .take_effects()
+                .into_iter()
+                .filter_map(|effect| match effect {
+                    ShellEffect::Confirm(request) => Some(request.id),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(ids.len(), 2, "{ids:?}");
+            for id in ids {
+                app.unanswered_confirm(id);
+            }
+            app.poll_parked();
+            assert_eq!(unless.try_recv(), Ok(Some(true)));
+            assert_eq!(seen.try_recv(), Ok(Some(None)));
+        }
+
+        #[test]
         fn a_hidden_instance_answers_window_confirmations_without_a_prompt() {
             let app = app(true);
             let question = ardia_ui::Confirmation {

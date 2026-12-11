@@ -425,7 +425,7 @@ impl Shell {
                             coordinator.answer_confirm(id, chose)
                         })
                         .detach(),
-                    None => coordinator.answer_confirm(id, false),
+                    None => coordinator.unanswered_confirm(id),
                 }
             }
             ShellEffect::ConfirmCloseWithDownloads {

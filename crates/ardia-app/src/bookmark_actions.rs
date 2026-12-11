@@ -158,8 +158,21 @@ impl AppCoordinator {
         let me = self.weak();
         let window = window.clone();
         self.spawn(async move {
-            let Ok(Ok(Some(path))) = chosen.await else {
-                return;
+            let path = match chosen.await {
+                Ok(Ok(Some(path))) => path,
+                Ok(Err(problem)) => {
+                    if let Some(me) = me.upgrade() {
+                        me.notify_toast(
+                            &window,
+                            ToastKind::Error,
+                            format!("Couldn't export bookmarks\n{problem}"),
+                            None,
+                            None,
+                        );
+                    }
+                    return;
+                }
+                Ok(Ok(None)) | Err(_) => return,
             };
             let written = std::fs::write(&path, html.as_bytes());
             ardia_telemetry::counts::add_for(

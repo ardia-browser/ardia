@@ -553,9 +553,16 @@ impl AppCoordinator {
         let chosen = self.choose_path(crate::path_picker::PathRequest::OpenFolder);
         let (answer, reply) = oneshot::channel();
         self.spawn(async move {
-            let Ok(Ok(Some(folder))) = chosen.await else {
-                let _ = answer.send(Ok(json!({})));
-                return;
+            let folder = match chosen.await {
+                Ok(Ok(Some(folder))) => folder,
+                Ok(Err(problem)) => {
+                    let _ = answer.send(Err(problem));
+                    return;
+                }
+                Ok(Ok(None)) | Err(_) => {
+                    let _ = answer.send(Ok(json!({})));
+                    return;
+                }
             };
             let (found, read) = oneshot::channel();
             std::thread::spawn(move || {
@@ -960,7 +967,8 @@ impl AppCoordinator {
                 Ok(Ok(Some(path))) => std::fs::write(&path, html.as_bytes())
                     .map(|()| json!({ "path": path.to_string_lossy() }))
                     .map_err(|problem| problem.to_string()),
-                _ => Ok(json!({})),
+                Ok(Err(problem)) => Err(problem),
+                Ok(Ok(None)) | Err(_) => Ok(json!({})),
             };
             let _ = answer.send(result);
         });

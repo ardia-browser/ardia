@@ -350,6 +350,7 @@ fn message_sends(a: &mut Audit) {
     inst!(a, c"NSView", "isHiddenOrHasHiddenAncestor", () -> Bool);
     inst!(a, c"NSWindow", "occlusionState", () -> usize);
     inst!(a, c"NSWindow", "isMiniaturized", () -> Bool);
+    inst!(a, c"NSWindow", "sheetParent", () -> MaybeGot);
     class!(a, c"NSNotificationCenter", "defaultCenter", () -> Got);
     inst!(a, c"NSNotificationCenter", "addObserverForName:object:queue:usingBlock:", (&NSString, *const AnyObject, *const AnyObject, &block2::DynBlock<dyn Fn(*mut AnyObject)>) -> MaybeGot);
     inst!(a, c"NSNotificationCenter", "addObserverForName:object:queue:usingBlock:", (&NSString, Object, *const AnyObject, &block2::DynBlock<dyn Fn(*mut AnyObject)>) -> MaybeGot);

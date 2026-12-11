@@ -137,11 +137,18 @@ def plan(packages, paths, full=False, windows_code=False):
     }
 
 
-def changes_windows_code(base):
-    diff = subprocess.check_output(
-        ["git", "diff", "--no-renames", "--unified=10", base, "HEAD", "--", *WINDOWS_CODE_FILES], cwd=ROOT,
+def file_at(revision, path):
+    shown = subprocess.run(["git", "show", f"{revision}:{path}"], cwd=ROOT, capture_output=True)
+    return shown.stdout.decode("utf-8", "replace") if shown.returncode == 0 else ""
+
+
+def changes_windows_code(base, paths, read=file_at):
+    return any(
+        WINDOWS_CODE.search(read(revision, path))
+        for path in paths
+        if matches(path, WINDOWS_CODE_FILES)
+        for revision in (base, "HEAD")
     )
-    return bool(WINDOWS_CODE.search(diff.decode("utf-8", "replace")))
 
 
 def main():
@@ -158,7 +165,7 @@ def main():
             ["git", "diff", "--name-only", "--no-renames", "-z", args.base, "HEAD"], cwd=ROOT,
         )
         paths = [os.fsdecode(path) for path in changed.split(b"\0") if path]
-        windows_code = args.all_windows_tests or changes_windows_code(args.base)
+        windows_code = args.all_windows_tests or changes_windows_code(args.base, paths)
     data = plan(cargo_packages(), paths, args.full, windows_code)
     print(json.dumps(data, indent=2))
     if output := os.environ.get("GITHUB_OUTPUT"):

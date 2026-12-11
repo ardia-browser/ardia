@@ -1467,6 +1467,25 @@ class ScopeTest(unittest.TestCase):
                 (scope["windows_tests"], scope["windows_test_crates_csv"], scope["windows_shards"]), expected, paths,
             )
 
+    def test_a_change_anywhere_in_a_file_with_windows_code_runs_every_windows_test(self):
+        files = {
+            ("base", "crates/ardia-ui/src/window/caption_buttons.rs"): "#[cfg(windows)]\nmod hit {\n" + "\n" * 40 + "}\n",
+            ("HEAD", "crates/ardia-ui/src/window/caption_buttons.rs"): "#[cfg(windows)]\nmod hit {\n" + "\n" * 40 + "fn moved() {}\n}\n",
+            ("HEAD", "crates/ardia-app/src/new_windows_only.rs"): "#[cfg(target_os = \"windows\")]\nfn x() {}\n",
+            ("base", "crates/ardia-app/src/gone.rs"): "#[cfg(windows)]\nfn y() {}\n",
+            ("HEAD", "crates/ardia-app/src/ipc.rs"): "fn portable() {}\n",
+            ("HEAD", "docs/windows.md"): "#[cfg(windows)]",
+        }
+        read = lambda revision, path: files.get((revision, path), "")
+        for path, expected in (
+            ("crates/ardia-ui/src/window/caption_buttons.rs", True),
+            ("crates/ardia-app/src/new_windows_only.rs", True),
+            ("crates/ardia-app/src/gone.rs", True),
+            ("crates/ardia-app/src/ipc.rs", False),
+            ("docs/windows.md", False),
+        ):
+            self.assertEqual(self.planner.changes_windows_code("base", [path], read), expected, path)
+
     def test_windows_code_is_a_windows_cfg_not_a_word(self):
         for text, expected in (
             ("#[cfg(windows)]", True),

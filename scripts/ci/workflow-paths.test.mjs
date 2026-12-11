@@ -281,6 +281,10 @@ test("linux.yml and windows.yml skip the package build of a regular pull request
     assert.match(text, /full = build = \(pr\.labels \|\| \[\]\)\.some\(\(label\) => label\.name === "full-ci"\);/, `${name}: full-ci runs everything`);
     assert.match(text, /full = build = true;\n/, `${name}: a diff that fails runs everything`);
     assert.match(text, /const FULL = \[[^\]]*"engine"\];/, `${name}: an engine change runs the full packaging`);
+    const buildPaths = text.match(/const BUILD = \[\n((?: {14}[^\n]*\n)+) {12}\];/)?.[1] ?? "";
+    for (const path of ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "version.env", "crates/ardia-engine", "crates/ardia-app-host"]) {
+      assert.match(buildPaths, new RegExp(`^ {14}"${path.replace(/\./g, "\\.")}",$`, "m"), `${name}: a change to ${path}, such as [profile.release], builds and smoke tests the packages`);
+    }
     for (const id of jobs) {
       const job = text.match(new RegExp(`^  ${id}:\\n((?: {4}[^\\n]*\\n|\\n)+)`, "m"))?.[1];
       assert.ok(job, `${name} has a ${id} job`);

@@ -148,6 +148,7 @@ jobs:
               "packages/core-rs/crates/ardia-update-verify",
               "packages/core-rs/crates/ardia-update-core",
               "packages/core-rs/crates/ardia-crypto",
+              "Cargo.toml",
               "Cargo.lock",
               "rust-toolchain.toml",
               "version.env",

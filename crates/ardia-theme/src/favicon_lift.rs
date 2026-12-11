@@ -147,13 +147,10 @@ pub fn favicon_lift(tone: FaviconTone, surfaces: &[RgbaColor], fade: f32) -> Fav
         return FaviconLift::faded(fade);
     }
     let bare = shown_favicon_contrast(tone, surfaces, None, 1.0);
-    let blends = bare < CHIP_BELOW_CONTRAST;
-    if blends && favicon_chroma_distance(tone, surfaces) >= DISTINCT_CHROMA {
+    if bare >= CHIP_BELOW_CONTRAST || favicon_chroma_distance(tone, surfaces) >= DISTINCT_CHROMA {
         return FaviconLift::faded(fade);
     }
-    let chip = blends
-        .then(|| contrast_chip(tone, surfaces, bare))
-        .flatten();
+    let chip = contrast_chip(tone, surfaces, bare);
     FaviconLift {
         chip,
         faded_opacity: faded_opacity(tone, surfaces, chip, fade),
@@ -238,25 +235,26 @@ mod tests {
     }
 
     #[test]
-    fn colourful_and_light_favicons_keep_their_look_and_most_of_their_fade() {
+    fn colourful_and_light_favicons_keep_their_look_and_their_fade() {
         let youtube = tone(0xFF0000, 0xFFFFFF);
         let whatsapp = tone(0x25D366, 0xFFFFFF);
         for (sidebar, icon) in [
             (dark_sidebar(), youtube),
             (dark_sidebar(), whatsapp),
             (dark_sidebar(), flat(0xF2F2F2)),
+            (dark_sidebar(), flat(0x0061FF)),
+            (dark_sidebar(), flat(0xFF0000)),
+            (dark_sidebar(), flat(0x6A6A6A)),
             (green_sidebar(), youtube),
             (green_sidebar(), flat(0x25D366)),
             (light_sidebar(), youtube),
             (light_sidebar(), flat(0x0C0C0E)),
             (light_sidebar(), tone(0x1A73E8, 0xFBBC04)),
         ] {
-            let lift = favicon_lift(icon, &sidebar, SLEEPING);
-            assert_eq!(lift.chip, None, "{icon:?} on {sidebar:?}");
-            assert!(
-                (SLEEPING..=0.6).contains(&lift.faded_opacity),
-                "{icon:?} on {sidebar:?} faded to {}",
-                lift.faded_opacity
+            assert_eq!(
+                favicon_lift(icon, &sidebar, SLEEPING),
+                FaviconLift::faded(SLEEPING),
+                "{icon:?} on {sidebar:?}"
             );
         }
     }
@@ -274,14 +272,21 @@ mod tests {
     }
 
     #[test]
-    fn a_dim_fade_rises_only_as_far_as_the_contrast_floor() {
-        let grey = flat(0x6A6A6A);
-        let sidebar = dark_sidebar();
-        let lift = favicon_lift(grey, &sidebar, SLEEPING);
-        assert_eq!(lift.chip, None);
-        assert!(lift.faded_opacity > SLEEPING && lift.faded_opacity < 1.0);
-        let shown = shown_favicon_contrast(grey, &sidebar, None, lift.faded_opacity);
-        assert!((shown - FADED_FAVICON_CONTRAST).abs() < 0.05, "{shown}");
+    fn a_lifted_fade_rises_only_as_far_as_the_contrast_floor() {
+        for (sidebar, icon) in [
+            (dark_sidebar(), flat(0x0C0C0E)),
+            (dark_sidebar(), flat(0x075E54)),
+            (green_sidebar(), flat(0x075E54)),
+        ] {
+            let lift = favicon_lift(icon, &sidebar, SLEEPING);
+            let shown = shown_favicon_contrast(icon, &sidebar, lift.chip, lift.faded_opacity);
+            assert!(lift.faded_opacity >= SLEEPING && lift.faded_opacity < 1.0);
+            assert!(
+                lift.faded_opacity == SLEEPING || (shown - FADED_FAVICON_CONTRAST).abs() < 0.05,
+                "{icon:?} on {sidebar:?}: {shown:.2}:1 at {}",
+                lift.faded_opacity
+            );
+        }
     }
 
     fn tile_with_mark(tile: [u8; 4], mark: [u8; 4], marked: usize) -> FaviconTone {

@@ -854,7 +854,7 @@ impl OnboardingWindowView {
             return page;
         }
         let ink = self.ink();
-        let found: Vec<SourceTile> = self.tiles.iter().filter(|t| t.found).cloned().collect();
+        let found = super::source::found_tiles(&self.tiles);
         let others: Vec<SourceTile> = self.tiles.iter().filter(|t| !t.found).cloned().collect();
         let selected = self.flow.source;
         let mut body = Vec::new();

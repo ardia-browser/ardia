@@ -56,7 +56,7 @@ fi
 command -v rustup >/dev/null || { echo "build-xcframework: rustup isn't installed (https://rustup.rs)" >&2; exit 1; }
 unset SDKROOT RUSTC_WRAPPER CARGO_BUILD_TARGET RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
 cd "$core"
-if ! installing="$(rustup toolchain install --profile minimal --no-self-update 2>&1)"; then
+if ! installing="$("$repo/scripts/ci/rustup.sh" toolchain install --profile minimal --no-self-update 2>&1)"; then
   echo "$installing" >&2
   echo "build-xcframework: rustup couldn't install the toolchain in rust-toolchain.toml" >&2
   exit 1
@@ -66,7 +66,7 @@ missing=()
 for target in "${targets[@]}"; do
   grep -qx "$target" <<<"$installed" || missing+=("$target")
 done
-[ ${#missing[@]} -eq 0 ] || rustup target add "${missing[@]}"
+[ ${#missing[@]} -eq 0 ] || "$repo/scripts/ci/rustup.sh" target add "${missing[@]}"
 
 target_dir="${CARGO_TARGET_DIR:-$core/target}"
 headers="$target_dir/xcframework-headers"

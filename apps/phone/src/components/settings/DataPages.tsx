@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
-import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { Platform, StyleSheet, Text, View } from "react-native";
 import { appVersion, clearBrowsingData, openFromSettings, websiteDataClearsByTime } from "../../state/settings/actions";
 import { popSettings, pushSettings } from "../../state/settings/nav";
 import { CLEAR_RANGES, clearChoice, clearFooter, clearIsEmpty, clearMessage, clearTitle, type ClearRange } from "../../state/settings/settingsRules";
-import { AppIcon, appIconLayout, ConfirmSheet, font, settingsLayout, space, Symbol, useTheme, type Confirmation, type SymbolName, Tappable } from "../ui";
+import { AppIcon, appIconLayout, ConfirmSheet, font, settingsLayout, space, Symbol, useTheme, type Confirmation, type SymbolName, Press } from "../ui";
 import { copy } from "../../lib/platformCopy";
 import { libraryCredits } from "../../state/settings/libraryCredits";
 import { talkToMeOffered } from "../../state/browseForMe/talkToMe";
@@ -57,11 +57,11 @@ function LinkRow({ title, icon, url, divider }: { title: string; icon: SymbolNam
   const theme = useTheme();
   return (
     <View>
-      <Pressable accessibilityRole="link" accessibilityHint="Opens in a new tab" onPress={() => openFromSettings(url)} style={({ pressed }) => [styles.row, pressed ? { backgroundColor: theme.rowHighlight } : null]}>
+      <Press kind="row" accessibilityRole="link" accessibilityHint="Opens in a new tab" onPress={() => openFromSettings(url)} style={styles.row}>
         <Symbol name={icon} size={22} color={theme.formAccent} />
         <Text style={[font.body, styles.fill, { color: theme.label }]}>{title}</Text>
         <Symbol name="arrowUpForward" size={13} color={theme.tertiaryLabel} />
-      </Pressable>
+      </Press>
       {divider ? <Divider inset={settingsLayout.rowInset + 22 + space.m} /> : null}
     </View>
   );
@@ -148,11 +148,11 @@ export function LicensesPage() {
           </View>
           <Divider />
           <ValueRow title="License" value={credit.license} divider />
-          <Tappable kind="row" role="link" label={credit.url.replace(/^https:\/\//, "")} onPress={() => openFromSettings(credit.url)} style={styles.row}>
+          <Press kind="row" role="link" label={credit.url.replace(/^https:\/\//, "")} onPress={() => openFromSettings(credit.url)} style={styles.row}>
             <Text style={[font.body, { color: theme.formAccent }]} numberOfLines={1}>
               {credit.url.replace(/^https:\/\//, "")}
             </Text>
-          </Tappable>
+          </Press>
         </Group>
       ))}
       {talkToMeOffered() ? (
@@ -163,11 +163,11 @@ export function LicensesPage() {
       <Group header="Code in This App">
         {LIBRARY_CREDITS.map((credit, index) => (
           <View key={`${credit.name}@${credit.detail}`}>
-            <Pressable
+            <Press kind="row"
               accessibilityRole="link"
               accessibilityLabel={`${credit.name}, ${credit.license}`}
               onPress={() => openFromSettings(credit.url)}
-              style={({ pressed }) => [styles.library, pressed ? { backgroundColor: theme.rowHighlight } : null]}
+              style={styles.library}
             >
               <View style={styles.fill}>
                 <Text style={[font.body, { color: theme.label }]} numberOfLines={1}>
@@ -178,7 +178,7 @@ export function LicensesPage() {
                 </Text>
               </View>
               <Text style={[font.footnote, { color: theme.secondaryLabel }]}>{credit.license}</Text>
-            </Pressable>
+            </Press>
             {credit.notice ? <Text style={[font.caption, styles.notice, { color: theme.secondaryLabel }]}>{credit.notice}</Text> : null}
             {index < LIBRARY_CREDITS.length - 1 ? <Divider /> : null}
           </View>

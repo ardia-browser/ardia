@@ -560,9 +560,7 @@ fn interface_size_menu_in(
         .simulate_resize(gpui::size(gpui::px(720.0), gpui::px(height)));
     settings
         .update(cx, |view, _, cx| {
-            view.select(Pane::Appearance, cx);
-            view.query = "interface size".into();
-            cx.notify();
+            view.reveal("appearance.interfaceScale", cx);
         })
         .expect("open");
     let mut visual = VisualTestContext::from_window(settings.into(), cx);
@@ -715,8 +713,11 @@ fn the_fallback_menu_takes_the_keyboard_and_gives_it_back(cx: &mut TestAppContex
 fn a_click_outside_the_fallback_menu_closes_it_without_acting(cx: &mut TestAppContext) {
     let (browser, settings, mut visual) = interface_size_menu_in(cx, 640.0);
     let pane = settings.read_with(cx, |view, _| view.pane).expect("open");
+    let menu = visual
+        .debug_bounds("interface-size-menu")
+        .expect("the menu shows");
     visual.simulate_click(
-        gpui::point(gpui::px(12.), gpui::px(630.)),
+        gpui::point(gpui::px(12.), menu.center().y),
         gpui::Modifiers::none(),
     );
     visual.run_until_parked();

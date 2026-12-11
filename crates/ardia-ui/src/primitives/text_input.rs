@@ -415,6 +415,9 @@ pub struct TextInput {
     spelled_text: Option<String>,
     secure_claim: Option<SecureInputClaim>,
     was_focused: bool,
+    paste_session: u64,
+    paste_pending: bool,
+    held_returns: Vec<SubmitKind>,
     text_drag: Option<TextDrag>,
     drop_caret: Option<usize>,
     substitutions: Substitutions,
@@ -582,6 +585,7 @@ impl SwipeClaim {
 
 const TEXT_DRAG_SLOP: f32 = 3.0;
 const EDGE_SCROLL_TICK: Duration = Duration::from_millis(16);
+const PASTE_HOLDS_RETURN_FOR: Duration = Duration::from_secs(1);
 const EDGE_SCROLL_MAX_STEP: f32 = 40.0;
 
 fn edge_scroll_step(x: Pixels, left: Pixels, right: Pixels) -> Pixels {
@@ -759,6 +763,13 @@ fn clipboard_text(cx: &mut App) -> Option<String> {
         .and_then(|services| services.pasteboard_text())
         .or_else(|| cx.read_from_clipboard().as_ref().and_then(pasteboard_text))
 }
+
+#[derive(Clone)]
+pub struct EngineClipboard(
+    pub std::rc::Rc<dyn Fn() -> futures::future::LocalBoxFuture<'static, Option<String>>>,
+);
+
+impl gpui::Global for EngineClipboard {}
 
 fn normalize_newlines(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")
@@ -1013,6 +1024,9 @@ impl TextInput {
             spelled_text: None,
             secure_claim: None,
             was_focused: false,
+            paste_session: 0,
+            paste_pending: false,
+            held_returns: Vec::new(),
             text_drag: None,
             drop_caret: None,
             substitutions: TextServices::get(cx)
@@ -1471,33 +1485,6 @@ impl TextInput {
         self
     }
 
-    pub fn set_multiline(&mut self, multiline: bool, cx: &mut Context<Self>) {
-        if self.multiline != multiline {
-            self.multiline = multiline;
-            self.wrapped = None;
-            self.scroll = px(0.);
-            self.scroll_y = px(0.);
-            self.goal_x = None;
-            if !multiline {
-                self.text = self.text.replace(['\n', '\r'], " ");
-                self.selection = clamp_to_boundary(&self.text, self.selection.start)
-                    ..clamp_to_boundary(&self.text, self.selection.end);
-            }
-            cx.notify();
-        }
-    }
-
-    pub fn is_multiline(&self) -> bool {
-        self.multiline
-    }
-
-    pub fn set_line_height(&mut self, line_height: f32, cx: &mut Context<Self>) {
-        if (self.multiline_line_height - line_height).abs() > f32::EPSILON {
-            self.multiline_line_height = line_height;
-            cx.notify();
-        }
-    }
-
     fn wraps(&self) -> bool {
         self.multiline && !self.secure
     }
@@ -1605,6 +1592,7 @@ impl TextInput {
         if self.marked.is_some() && text == self.text {
             return;
         }
+        self.end_paste_session();
         if self.was_focused && text != self.text {
             self.history.record(self.snapshot(), EditKind::Discrete);
         } else if !self.was_focused {
@@ -2572,19 +2560,91 @@ impl TextInput {
         );
     }
 
-    fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(text) = clipboard_text(cx) {
-            self.insert_pasted(&text, cx);
-        }
+    fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
+        self.paste_clipboard(window, cx);
     }
 
     fn paste_and_match_style(
         &mut self,
         _: &PasteAndMatchStyle,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(text) = clipboard_text(cx) {
+        self.paste_clipboard(window, cx);
+    }
+
+    fn paste_clipboard(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let Some(engine) = cx.try_global::<EngineClipboard>().cloned() else {
+            if let Some(text) = clipboard_text(cx) {
+                self.insert_pasted(&text, cx);
+            }
+            return;
+        };
+        let mut reading = (engine.0)();
+        if let Some(answer) = futures::FutureExt::now_or_never(&mut reading) {
+            self.paste_engine_answer(answer, cx);
+            return;
+        }
+        self.paste_session += 1;
+        self.paste_pending = true;
+        let session = self.paste_session;
+        let text_before = self.text.clone();
+        let selection_before = self.selection.clone();
+        cx.spawn_in(window, async move |input, cx| {
+            let answer = reading.await;
+            input
+                .update_in(cx, |input, window, cx| {
+                    if input.paste_session != session {
+                        return;
+                    }
+                    let focused = input.focus.is_focused(window);
+                    if focused && input.text == text_before && input.selection == selection_before {
+                        input.paste_engine_answer(answer, cx);
+                    }
+                    input.release_held_returns(focused, cx);
+                })
+                .ok();
+        })
+        .detach();
+        cx.spawn_in(window, async move |input, cx| {
+            cx.background_executor().timer(PASTE_HOLDS_RETURN_FOR).await;
+            input
+                .update_in(cx, |input, window, cx| {
+                    if input.paste_session == session && input.paste_pending {
+                        if !input.held_returns.is_empty() {
+                            input.paste_session += 1;
+                        }
+                        let focused = input.focus.is_focused(window);
+                        input.release_held_returns(focused, cx);
+                    }
+                })
+                .ok();
+        })
+        .detach();
+    }
+
+    fn release_held_returns(&mut self, focused: bool, cx: &mut Context<Self>) {
+        self.paste_pending = false;
+        let held = std::mem::take(&mut self.held_returns);
+        if focused {
+            for kind in held {
+                self.press_return(kind, cx);
+            }
+        }
+    }
+
+    fn end_paste_session(&mut self) {
+        self.paste_session += 1;
+        self.paste_pending = false;
+        self.held_returns.clear();
+    }
+
+    fn paste_engine_answer(&mut self, answer: Option<String>, cx: &mut Context<Self>) {
+        let text = match answer {
+            Some(text) => Some(text).filter(|text| !text.is_empty()),
+            None => clipboard_text(cx),
+        };
+        if let Some(text) = text {
             self.insert_pasted(&text, cx);
         }
     }
@@ -2594,23 +2654,27 @@ impl TextInput {
     }
 
     fn submit(&mut self, _: &Submit, _: &mut Window, cx: &mut Context<Self>) {
-        if self.wraps() {
-            self.insert_newline(cx);
-            return;
-        }
-        cx.emit(InputEvent::Submit(SubmitKind::Plain));
+        self.press_return(SubmitKind::Plain, cx);
     }
 
     fn submit_alternate(&mut self, _: &SubmitAlternate, _: &mut Window, cx: &mut Context<Self>) {
-        cx.emit(InputEvent::Submit(SubmitKind::Alternate));
+        self.press_return(SubmitKind::Alternate, cx);
     }
 
     fn submit_shift(&mut self, _: &SubmitShift, _: &mut Window, cx: &mut Context<Self>) {
-        if self.wraps() {
+        self.press_return(SubmitKind::Shift, cx);
+    }
+
+    fn press_return(&mut self, kind: SubmitKind, cx: &mut Context<Self>) {
+        if self.paste_pending {
+            self.held_returns.push(kind);
+            return;
+        }
+        if kind != SubmitKind::Alternate && self.wraps() {
             self.insert_newline(cx);
             return;
         }
-        cx.emit(InputEvent::Submit(SubmitKind::Shift));
+        cx.emit(InputEvent::Submit(kind));
     }
 
     fn cancel(&mut self, _: &Cancel, _: &mut Window, cx: &mut Context<Self>) {
@@ -3561,6 +3625,7 @@ impl TextInput {
     fn publish_session(&mut self, focused: bool, window: &Window, cx: &mut Context<Self>) {
         let active = focused && window.is_window_active();
         if self.was_focused && !focused {
+            self.end_paste_session();
             self.history.clear();
             self.text_drag = None;
             self.drop_caret = None;
@@ -4746,6 +4811,299 @@ mod tests {
         cx.write_to_clipboard(ClipboardItem::new_string("a b\nc".to_owned()));
         cx.simulate_keystrokes("cmd-a cmd-v");
         assert_eq!(text_of(&input, cx), "a b c");
+    }
+
+    #[gpui::test]
+    fn paste_reads_the_engine_clipboard_and_falls_back_only_when_the_engine_cannot_answer(
+        cx: &mut TestAppContext,
+    ) {
+        let engine_text = std::rc::Rc::new(std::cell::RefCell::new(None::<String>));
+        let answer = engine_text.clone();
+        cx.update(|cx| {
+            cx.set_global(EngineClipboard(std::rc::Rc::new(move || {
+                let text = answer.borrow().clone();
+                futures::FutureExt::boxed_local(async move { text })
+            })))
+        });
+        let (input, cx) = field(cx, false);
+        input.update(cx, |i, _| i.set_folds_pasted_lines(true));
+        cx.write_to_clipboard(ClipboardItem::new_string("from gpui".to_owned()));
+        *engine_text.borrow_mut() = Some("  https://exa\nmple.com/a\n".to_owned());
+        input.update_in(cx, |i, window, cx| i.paste(&Paste, window, cx));
+        assert_eq!(text_of(&input, cx), "https://example.com/a");
+        *engine_text.borrow_mut() = Some(String::new());
+        input.update_in(cx, |i, window, cx| {
+            i.paste_and_match_style(&PasteAndMatchStyle, window, cx)
+        });
+        cx.run_until_parked();
+        assert_eq!(text_of(&input, cx), "https://example.com/a");
+        *engine_text.borrow_mut() = None;
+        input.update_in(cx, |i, window, cx| i.paste(&Paste, window, cx));
+        cx.run_until_parked();
+        assert_eq!(text_of(&input, cx), "https://example.com/afrom gpui");
+    }
+
+    #[gpui::test]
+    fn a_late_engine_paste_lands_only_in_the_editing_session_that_asked(cx: &mut TestAppContext) {
+        type Answers =
+            std::rc::Rc<std::cell::RefCell<Vec<futures::channel::oneshot::Sender<Option<String>>>>>;
+        let answers: Answers = Default::default();
+        let pending = answers.clone();
+        cx.update(|cx| {
+            cx.set_global(EngineClipboard(std::rc::Rc::new(move || {
+                let (send, receive) = futures::channel::oneshot::channel();
+                pending.borrow_mut().push(send);
+                futures::FutureExt::boxed_local(async move { receive.await.ok().flatten() })
+            })))
+        });
+        let answer = |answers: &Answers, text: &str| {
+            let send = answers.borrow_mut().remove(0);
+            send.send(Some(text.to_owned())).ok();
+        };
+        let (input, cx) = field(cx, false);
+
+        input.update_in(cx, |i, window, cx| i.paste(&Paste, window, cx));
+        cx.simulate_input("typed");
+        answer(&answers, "late");
+        cx.run_until_parked();
+        assert_eq!(text_of(&input, cx), "typed");
+
+        input.update_in(cx, |i, window, cx| i.paste(&Paste, window, cx));
+        input.update(cx, |i, cx| i.reset_text("typed", cx));
+        answer(&answers, "late");
+        cx.run_until_parked();
+        assert_eq!(text_of(&input, cx), "typed");
+
+        input.update_in(cx, |i, window, cx| i.paste(&Paste, window, cx));
+        input.update_in(cx, |i, window, cx| i.select_all(&SelectAll, window, cx));
+        answer(&answers, "late");
+        cx.run_until_parked();
+        assert_eq!(text_of(&input, cx), "typed");
+        input.update(cx, |i, cx| i.reset_text("typed", cx));
+
+        input.update_in(cx, |i, window, cx| i.paste(&Paste, window, cx));
+        cx.update(|window, cx| window.blur(cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| focus_input(&input, window, cx));
+        cx.run_until_parked();
+        answer(&answers, "late");
+        cx.run_until_parked();
+        assert_eq!(text_of(&input, cx), "typed");
+
+        input.update_in(cx, |i, window, cx| i.paste(&Paste, window, cx));
+        input.update_in(cx, |i, window, cx| i.paste(&Paste, window, cx));
+        answer(&answers, "first");
+        answer(&answers, "second");
+        cx.run_until_parked();
+        assert_eq!(text_of(&input, cx), "typedsecond");
+    }
+
+    #[gpui::test]
+    fn enter_during_a_pending_paste_submits_the_pasted_text(cx: &mut TestAppContext) {
+        let answers = std::rc::Rc::new(std::cell::RefCell::new(Vec::<
+            futures::channel::oneshot::Sender<Option<String>>,
+        >::new()));
+        let pending = answers.clone();
+        cx.update(|cx| {
+            cx.set_global(EngineClipboard(std::rc::Rc::new(move || {
+                let (send, receive) = futures::channel::oneshot::channel();
+                pending.borrow_mut().push(send);
+                futures::FutureExt::boxed_local(async move { receive.await.ok().flatten() })
+            })))
+        });
+        let (input, cx) = field(cx, false);
+        let submitted = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+        let seen = submitted.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(&input, move |input, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Submit(SubmitKind::Plain)) {
+                    seen.borrow_mut().push(input.read(cx).text().to_owned());
+                }
+            })
+            .detach()
+        });
+
+        input.update_in(cx, |i, window, cx| i.paste(&Paste, window, cx));
+        input.update_in(cx, |i, window, cx| i.submit(&Submit, window, cx));
+        cx.run_until_parked();
+        assert!(submitted.borrow().is_empty());
+        answers
+            .borrow_mut()
+            .remove(0)
+            .send(Some("https://ardia.dev/".to_owned()))
+            .ok();
+        cx.run_until_parked();
+        assert_eq!(*submitted.borrow(), vec!["https://ardia.dev/".to_owned()]);
+
+        input.update_in(cx, |i, window, cx| i.paste(&Paste, window, cx));
+        input.update_in(cx, |i, window, cx| i.submit(&Submit, window, cx));
+        input.update(cx, |i, cx| i.reset_text("", cx));
+        answers
+            .borrow_mut()
+            .remove(0)
+            .send(Some("late".to_owned()))
+            .ok();
+        cx.run_until_parked();
+        assert_eq!(submitted.borrow().len(), 1);
+        input.update_in(cx, |i, window, cx| i.submit(&Submit, window, cx));
+        assert_eq!(submitted.borrow().len(), 2);
+
+        cx.write_to_clipboard(ClipboardItem::new_string("from gpui".to_owned()));
+        input.update_in(cx, |i, window, cx| i.paste(&Paste, window, cx));
+        input.update_in(cx, |i, window, cx| i.submit(&Submit, window, cx));
+        answers.borrow_mut().remove(0).send(None).ok();
+        cx.run_until_parked();
+        assert_eq!(submitted.borrow().last().unwrap(), "from gpui");
+
+        let before = submitted.borrow().len();
+        input.update_in(cx, |i, window, cx| i.paste(&Paste, window, cx));
+        input.update_in(cx, |i, window, cx| i.submit(&Submit, window, cx));
+        cx.update(|window, cx| window.blur(cx));
+        cx.run_until_parked();
+        answers
+            .borrow_mut()
+            .remove(0)
+            .send(Some("late".to_owned()))
+            .ok();
+        cx.run_until_parked();
+        assert_eq!(submitted.borrow().len(), before);
+    }
+
+    #[gpui::test]
+    fn return_during_a_pending_paste_in_a_multiline_field_lands_after_the_paste(
+        cx: &mut TestAppContext,
+    ) {
+        let answers = std::rc::Rc::new(std::cell::RefCell::new(Vec::<
+            futures::channel::oneshot::Sender<Option<String>>,
+        >::new()));
+        let pending = answers.clone();
+        cx.update(|cx| {
+            cx.set_global(EngineClipboard(std::rc::Rc::new(move || {
+                let (send, receive) = futures::channel::oneshot::channel();
+                pending.borrow_mut().push(send);
+                futures::FutureExt::boxed_local(async move { receive.await.ok().flatten() })
+            })))
+        });
+        let (input, cx) = field(cx, true);
+        input.update_in(cx, |i, window, cx| i.paste(&Paste, window, cx));
+        input.update_in(cx, |i, window, cx| i.submit(&Submit, window, cx));
+        answers
+            .borrow_mut()
+            .remove(0)
+            .send(Some("pasted".to_owned()))
+            .ok();
+        cx.run_until_parked();
+        assert_eq!(text_of(&input, cx), "pasted\n");
+        input.update_in(cx, |i, window, cx| i.paste(&Paste, window, cx));
+        input.update_in(cx, |i, window, cx| i.submit_shift(&SubmitShift, window, cx));
+        answers
+            .borrow_mut()
+            .remove(0)
+            .send(Some("again".to_owned()))
+            .ok();
+        cx.run_until_parked();
+        assert_eq!(text_of(&input, cx), "pasted\nagain\n");
+    }
+
+    #[gpui::test]
+    fn held_returns_replay_in_order_and_never_wait_past_the_limit(cx: &mut TestAppContext) {
+        let answers = std::rc::Rc::new(std::cell::RefCell::new(Vec::<
+            futures::channel::oneshot::Sender<Option<String>>,
+        >::new()));
+        let pending = answers.clone();
+        cx.update(|cx| {
+            cx.set_global(EngineClipboard(std::rc::Rc::new(move || {
+                let (send, receive) = futures::channel::oneshot::channel();
+                pending.borrow_mut().push(send);
+                futures::FutureExt::boxed_local(async move { receive.await.ok().flatten() })
+            })))
+        });
+        let (input, cx) = field(cx, true);
+        input.update_in(cx, |i, window, cx| i.paste(&Paste, window, cx));
+        input.update_in(cx, |i, window, cx| i.submit(&Submit, window, cx));
+        input.update_in(cx, |i, window, cx| i.submit(&Submit, window, cx));
+        answers
+            .borrow_mut()
+            .remove(0)
+            .send(Some("pasted".to_owned()))
+            .ok();
+        cx.run_until_parked();
+        assert_eq!(text_of(&input, cx), "pasted\n\n");
+
+        input.update_in(cx, |i, window, cx| i.paste(&Paste, window, cx));
+        input.update_in(cx, |i, window, cx| i.submit(&Submit, window, cx));
+        cx.executor().advance_clock(PASTE_HOLDS_RETURN_FOR);
+        cx.run_until_parked();
+        assert_eq!(text_of(&input, cx), "pasted\n\n\n");
+        answers
+            .borrow_mut()
+            .remove(0)
+            .send(Some("late".to_owned()))
+            .ok();
+        cx.run_until_parked();
+        assert_eq!(text_of(&input, cx), "pasted\n\n\n");
+
+        input.update_in(cx, |i, window, cx| i.paste(&Paste, window, cx));
+        cx.executor().advance_clock(PASTE_HOLDS_RETURN_FOR);
+        cx.run_until_parked();
+        answers
+            .borrow_mut()
+            .remove(0)
+            .send(Some("slow".to_owned()))
+            .ok();
+        cx.run_until_parked();
+        assert_eq!(text_of(&input, cx), "pasted\n\n\nslow");
+    }
+
+    struct HideableField {
+        input: Entity<TextInput>,
+        shown: bool,
+    }
+
+    impl Render for HideableField {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .w(px(FIELD_WIDTH))
+                .h(px(FIELD_HEIGHT))
+                .flex()
+                .when(self.shown, |this| this.child(self.input.clone()))
+        }
+    }
+
+    #[gpui::test]
+    fn a_late_engine_paste_skips_a_field_that_stopped_rendering(cx: &mut TestAppContext) {
+        let answers = std::rc::Rc::new(std::cell::RefCell::new(Vec::<
+            futures::channel::oneshot::Sender<Option<String>>,
+        >::new()));
+        let pending = answers.clone();
+        cx.update(|cx| {
+            cx.bind_keys(bindings());
+            cx.set_global(EngineClipboard(std::rc::Rc::new(move || {
+                let (send, receive) = futures::channel::oneshot::channel();
+                pending.borrow_mut().push(send);
+                futures::FutureExt::boxed_local(async move { receive.await.ok().flatten() })
+            })))
+        });
+        let (view, cx) = cx.add_window_view(|_, cx| HideableField {
+            input: cx.new(|cx| TextInput::new("", cx)),
+            shown: true,
+        });
+        let input = view.read_with(cx, |field, _| field.input.clone());
+        input.update(cx, |i, cx| i.reset_text("find me", cx));
+        cx.update(|window, cx| focus_input(&input, window, cx));
+        cx.run_until_parked();
+
+        input.update_in(cx, |i, window, cx| i.paste(&Paste, window, cx));
+        view.update_in(cx, |field, window, cx| {
+            field.shown = false;
+            window.blur(cx);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let send = answers.borrow_mut().remove(0);
+        send.send(Some("late".to_owned())).ok();
+        cx.run_until_parked();
+        assert_eq!(text_of(&input, cx), "find me");
     }
 
     #[gpui::test]

@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -72,6 +72,24 @@ thread_local! {
     static LIST_CHANGES: RefCell<HashMap<String, ListChange>> = RefCell::new(HashMap::new());
     static OPENING: RefCell<HashMap<(String, TabId), Instant>> = RefCell::new(HashMap::new());
     static JUMPS: RefCell<HashMap<(String, TabId), Instant>> = RefCell::new(HashMap::new());
+    static DRAWN_FROM: Cell<Point<Pixels>> = const { Cell::new(Point { x: Pixels::ZERO, y: Pixels::ZERO }) };
+}
+
+pub fn drawn_from<R>(origin: Point<Pixels>, f: impl FnOnce() -> R) -> R {
+    struct Restore(Point<Pixels>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            DRAWN_FROM.with(|cell| cell.set(self.0));
+        }
+    }
+    let outer = DRAWN_FROM.with(Cell::get);
+    let _restore = Restore(outer);
+    DRAWN_FROM.with(|cell| cell.set(outer + origin));
+    f()
+}
+
+fn on_screen(bounds: Bounds<Pixels>) -> Bounds<Pixels> {
+    Bounds::new(bounds.origin + DRAWN_FROM.with(Cell::get), bounds.size)
 }
 
 pub(crate) fn forget_window(window: &str) {
@@ -230,11 +248,12 @@ impl Element for Revealing {
             self.child.paint(window, cx);
             return;
         }
+        let placed = on_screen(bounds);
         let push = push_above(
             &self.key.0,
-            f32::from(bounds.left()),
-            f32::from(bounds.right()),
-            f32::from(bounds.bottom()),
+            f32::from(placed.left()),
+            f32::from(placed.right()),
+            f32::from(placed.bottom()),
         );
         if push >= 0.0 {
             self.child.paint(window, cx);
@@ -276,6 +295,7 @@ pub fn origin_probe(window: &str, profile: &str) -> AnyElement {
     let key = (window.to_owned(), profile.to_owned());
     canvas(
         move |bounds, _, _| {
+            let bounds = on_screen(bounds);
             let left = f32::from(bounds.origin.x);
             let top = f32::from(bounds.origin.y);
             ORIGINS.with(|o| {
@@ -303,7 +323,7 @@ pub fn section_edge_probe(window: &str, profile: &str, edge: SectionEdge) -> Any
     let key = (window.to_owned(), profile.to_owned(), edge);
     canvas(
         move |bounds, _, _| {
-            let top = f32::from(bounds.origin.y);
+            let top = f32::from(on_screen(bounds).origin.y);
             SECTION_EDGES.with(|e| e.borrow_mut().insert(key.clone(), top));
         },
         |_, _, _, _| {},
@@ -626,6 +646,7 @@ fn observe(
     animate: bool,
     still: bool,
 ) -> Option<f32> {
+    let bounds = on_screen(bounds);
     let top = f32::from(bounds.origin.y);
     let left = f32::from(bounds.origin.x);
     let (base, frame) = origin(&key.0, profile).unwrap_or((0.0, 0));
@@ -1014,6 +1035,39 @@ mod tests {
             "a row left unpainted drops out"
         );
         assert_eq!(row_top(window, &TabId::from("first")), None);
+    }
+
+    #[test]
+    fn rows_laid_out_for_a_captured_page_record_where_the_page_draws_them() {
+        let window = "captured-page";
+        let at = |y: f32| {
+            Bounds::new(
+                point(gpui::px(9.), gpui::px(y)),
+                gpui::size(gpui::px(200.), gpui::px(30.)),
+            )
+        };
+        let page = point(gpui::px(190.), gpui::px(86.));
+        let card = point(gpui::px(0.), gpui::px(12.));
+        PASSES.with(|passes| passes.borrow_mut().insert(window.to_owned(), 3));
+        let row = |name: &str| (window.to_owned(), TabId::from(name));
+        drawn_from(page, || {
+            observe(&row("captured"), "p", at(0.), false, false);
+            drawn_from(card, || observe(&row("nested"), "p", at(0.), false, false));
+        });
+        observe(&row("live"), "p", at(40.), false, false);
+        assert_eq!(row_top(window, &TabId::from("captured")), Some(86.));
+        assert_eq!(row_top(window, &TabId::from("nested")), Some(98.));
+        assert_eq!(
+            row_top(window, &TabId::from("live")),
+            Some(40.),
+            "rows laid out after the capture record their own bounds"
+        );
+        let lefts: Vec<f32> = row_frames(window)
+            .into_iter()
+            .filter(|(tab, ..)| tab == &TabId::from("captured"))
+            .map(|(_, _, left, _)| left)
+            .collect();
+        assert_eq!(lefts, vec![199.]);
     }
 
     #[test]

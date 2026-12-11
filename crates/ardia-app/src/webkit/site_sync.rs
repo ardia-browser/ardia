@@ -1261,6 +1261,7 @@ impl AppCoordinator {
         }
     }
 
+    #[cfg(target_os = "macos")]
     fn cookies_changed_in(&self, profile: String) {
         if self.carries_site_data_in_background() {
             self.queue_cookie_observation(profile, true);

@@ -326,7 +326,8 @@ fn source_card(
         .when(!selected, |this| this.hover(move |s| s.bg(hover)))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |event, window, _| {
-            if event.click_count() >= 2 {
+            let target = format!("share-card:{share_id}");
+            if crate::click_chain::click(&target, event, window) >= 2 {
                 share(
                     &share_host,
                     &share_tab,

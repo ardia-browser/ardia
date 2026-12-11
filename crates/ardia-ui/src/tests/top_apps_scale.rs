@@ -7,7 +7,7 @@ use gpui::{
     size,
 };
 
-use super::support::Browser;
+use super::support::{Browser, tab_selector as selector};
 use crate::msg::Msg;
 use crate::sidebar::drag::{TilePart, tile_part, tile_slot, with_drag};
 use crate::sidebar::pinned_grid::{DeviceScale, fitted_grid, pin_grid};
@@ -18,10 +18,6 @@ impl Drop for ScaleReset {
     fn drop(&mut self) {
         crate::scale::set(1.0);
     }
-}
-
-fn selector(prefix: &str, tab: &TabId) -> &'static str {
-    Box::leak(format!("{prefix}:{}", tab.as_str()).into_boxed_str())
 }
 
 fn top_apps_at(

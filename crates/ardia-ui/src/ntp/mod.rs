@@ -26,7 +26,6 @@ use crate::window::layout::Rect;
 pub const MARK_SIZE: f32 = 100.0;
 pub const MARK_ABOVE_BAR: f32 = 84.1;
 pub const DIA_OFFSET: f32 = 1.0;
-pub const BAR_EDGE_ROOM: f32 = 28.0;
 pub const CENTRE_LIFT: f32 = 158.0;
 pub const MIN_CENTRED_TOP: f32 = 100.0;
 pub const BAR_DROP: f32 = 38.0;

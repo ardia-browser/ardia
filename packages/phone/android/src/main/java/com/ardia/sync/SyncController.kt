@@ -19,23 +19,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 
-data class SyncState(
-    val phase: SyncPhase = SyncPhase.Off,
-    val statusText: String = "Off",
-    val isEnabled: Boolean = false,
-    val isDemo: Boolean = false,
-    val pendingDownloads: Int = 0,
-    val lastSynced: Long? = null,
-    val folderName: String? = null,
-    val deviceName: String = SyncMeta.DEFAULT_DEVICE_NAME,
-    val selectedProfileId: String? = null,
-    val isSyncing: Boolean = false,
-    val usesGoogleDrive: Boolean = false,
-    val skippedOversized: Map<String, Int> = emptyMap(),
-) {
-    val words: SyncStatusWords get() = SyncStatusWords(phase, statusText, isEnabled, skippedOversized.isNotEmpty())
-}
-
 interface SyncControllerOwner {
     val syncController: SyncController
 
@@ -422,19 +405,7 @@ class SyncController(
         val selected = current.selectedProfileId
         val skippedOversized = current.skippedOversized
         synchronized(lock) {
-            base = SyncState(
-                phase = current.phase,
-                statusText = SyncStatusText.of(current.phase, current.lastSynced, current.pendingDownloads, timers.now(), skippedOversized, current.usesGoogleDrive),
-                skippedOversized = skippedOversized,
-                isEnabled = current.isEnabled,
-                isDemo = current.isDemo,
-                pendingDownloads = current.pendingDownloads,
-                lastSynced = current.lastSynced,
-                folderName = current.folderName,
-                usesGoogleDrive = current.usesGoogleDrive,
-                deviceName = current.deviceName,
-                selectedProfileId = selected,
-            )
+            base = current.toSyncState(selected, skippedOversized, timers)
             mutableSnapshot.value = fresh
             emit()
         }
@@ -444,12 +415,7 @@ class SyncController(
     }
 
     private fun emit() {
-        val shown = if (updatingShown && base.phase == SyncPhase.Updated) {
-            base.copy(phase = SyncPhase.Updating, statusText = SyncStatusText.of(SyncPhase.Updating, base.lastSynced, base.pendingDownloads, timers.now(), base.skippedOversized))
-        } else {
-            base
-        }
-        mutableState.value = shown.copy(isSyncing = cycling)
+        mutableState.value = base.forDisplay(updatingShown, cycling, timers)
     }
 
     private fun announce(tabs: List<ReceivedTab>) {

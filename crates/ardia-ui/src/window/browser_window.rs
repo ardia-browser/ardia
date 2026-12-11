@@ -39,9 +39,7 @@ use crate::popovers::extensions::extension_popup;
 use crate::popovers::prompts::close_with_downloads;
 use crate::popovers::toast::toasts;
 use crate::primitives::text_input::{InputEvent, InputStyle, SubmitKind, TextInput};
-use crate::primitives::theme_bridge::{
-    blend_backdrops, hsla, traffic_light_origin, tucked_traffic_lights,
-};
+use crate::primitives::theme_bridge::{hsla, traffic_light_origin, tucked_traffic_lights};
 use crate::sidebar::model::{Sections, clearable, sections};
 use crate::sidebar::{floating_sidebar, tab_strip};
 use crate::store_link::{StoreChange, StoreLink};
@@ -421,6 +419,9 @@ impl BrowserWindowView {
                 cx.notify();
             }),
             cx.observe_window_appearance(window, |this, window, cx| this.restyle(window, cx)),
+            cx.observe_button_layout_changed(window, |this, _, cx| {
+                crate::scale::sync(&this.state, cx);
+            }),
             cx.observe_window_visibility(window, |this, visibility, _, cx| {
                 crate::sidebar::strip_drag::note_window_visibility(
                     &this.window_id,
@@ -704,11 +705,7 @@ impl BrowserWindowView {
 
     fn sync_theme_key_look(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_key_appearance(window, cx);
-        self.backdrop.aim(
-            self.backdrop_spec(window, cx),
-            false,
-            crate::sidebar::motion_clock::now(),
-        );
+        self.backdrop.retarget(self.backdrop_spec(window, cx));
         cx.notify();
     }
 
@@ -719,11 +716,7 @@ impl BrowserWindowView {
             .refresh(&self.state, self.window_id.as_str(), window.appearance());
         self.sync_input_styles(cx);
         self.sync_key_appearance(window, cx);
-        self.backdrop.aim(
-            self.backdrop_spec(window, cx),
-            false,
-            crate::sidebar::motion_clock::now(),
-        );
+        self.backdrop.retarget(self.backdrop_spec(window, cx));
         cx.notify();
     }
 
@@ -1021,11 +1014,21 @@ impl BrowserWindowView {
                 window.draw_this_turn();
                 self.switch_hold = self.begin_switch_hold(before, &shown_now, cx);
                 let woken = self.wake_switch_hold_page(window, cx);
-                if self.switch_hold.is_none() {
-                    self.finish_active_tab_switch();
-                } else if !woken {
-                    ardia_telemetry::counts::count("tab_switch_page_wakes_refused");
-                    self.release_tab_switch();
+                let keeps_a_page = self
+                    .switch_hold
+                    .as_ref()
+                    .map(|hold| hold.outgoing.is_some());
+                match keeps_a_page {
+                    None => self.finish_active_tab_switch(),
+                    Some(true) if !woken => {
+                        ardia_telemetry::counts::count("tab_switch_page_wakes_refused");
+                        self.release_tab_switch();
+                    }
+                    Some(true) => {}
+                    Some(false) => {
+                        ardia_telemetry::counts::count("tab_switch_pages_held_over_no_page");
+                        self.release_tab_switch();
+                    }
                 }
             }
         }
@@ -1196,7 +1199,7 @@ impl BrowserWindowView {
             ardia_telemetry::counts::count("page_focus_released_by_closed_page");
             self.focus_tab = None;
         }
-        self.drop_switch_hold_without_outgoing(cx);
+        self.drop_switch_hold_that_lost_its_outgoing(cx);
         self.warmed_pages
             .retain(|tab, _| state.tab(tab.as_str()).is_some_and(|t| t.window_id == own));
         let attached: Vec<usize> = self
@@ -2914,12 +2917,15 @@ impl BrowserWindowView {
         ) else {
             return;
         };
-        self.backdrop
-            .aim(blend_backdrops(&from.0, &to.0, fraction), false, now);
-        self.backdrop
-            .override_gradients(Some(crate::window::backdrop::blend_gradients(
-                &from.1, &to.1, fraction,
-            )));
+        let (spec, gradients) = crate::window::backdrop::blend_looks(
+            (&from.0, &from.1),
+            (&to.0, &to.1),
+            fraction,
+            viewport,
+            window.composites_visual_effects(),
+        );
+        self.backdrop.aim(spec, false, now);
+        self.backdrop.override_gradients(Some(gradients));
     }
 
     fn page_look(
@@ -3546,7 +3552,7 @@ impl BrowserWindowView {
         });
         self.page_focus = Some(PageFocusWait {
             tab,
-            since: Instant::now(),
+            since: cx.background_executor().now(),
             consent,
             attach_asked: false,
             webkit_restore: FocusRestore::None,
@@ -3613,7 +3619,7 @@ impl BrowserWindowView {
     fn settle_pending_page_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if crate::sidebar::tab_switcher::is_open(self.window_id.as_str()) {
             if let Some(wait) = &mut self.page_focus {
-                wait.since = Instant::now();
+                wait.since = cx.background_executor().now();
             }
             return;
         }
@@ -3622,7 +3628,11 @@ impl BrowserWindowView {
         };
         let moved_on = self.page_focus_target().map(|t| t.id.clone()) != Some(wait.tab.clone())
             || self.natives.holds_focus(window, cx);
-        let late = !moved_on && wait.since.elapsed() > PAGE_FOCUS_RESTORE_WINDOW;
+        let waited = cx
+            .background_executor()
+            .now()
+            .saturating_duration_since(wait.since);
+        let late = !moved_on && waited > PAGE_FOCUS_RESTORE_WINDOW;
         if moved_on || late || !self.chrome_free_for_page(window, cx) {
             if let FocusRestore::WebKit(consent) = wait.webkit_restore
                 && !moved_on
@@ -4426,7 +4436,7 @@ impl BrowserWindowView {
     ) -> Option<crate::window::switch_hold::SwitchHold> {
         let before = match &self.switch_hold {
             Some(hold) if before.as_slice() == [hold.incoming.clone()] => {
-                vec![hold.outgoing.clone()]
+                hold.outgoing.iter().cloned().collect()
             }
             _ => before,
         };
@@ -4440,12 +4450,18 @@ impl BrowserWindowView {
                 crate::pages::InternalPage::of(&tab.url).is_none() && !is_new_tab_page(Some(tab))
             })
         };
-        if !before.iter().chain(shown_now).all(native_page) {
+        let still_here = |tab: &TabId| {
+            self.state
+                .tab(tab.as_str())
+                .is_some_and(|tab| tab.window_id == self.window_id)
+        };
+        if !before.iter().all(still_here) || !shown_now.iter().all(native_page) {
             return None;
         }
-        let outgoing_has_page = before
-            .first()
-            .is_some_and(|tab| self.natives.view_of(tab, self.gpui_window, cx).is_some());
+        let outgoing_has_page = match before.as_slice() {
+            [tab] => native_page(tab) && self.natives.view_of(tab, self.gpui_window, cx).is_some(),
+            _ => false,
+        };
         let incoming_frame = shown_now.first().and_then(|tab| {
             self.host.page_frame(tab).map(|frame| {
                 let warmed = self.warmed_pages.get(tab) == Some(&frame.mark);
@@ -4478,8 +4494,12 @@ impl BrowserWindowView {
         }
     }
 
-    fn drop_switch_hold_without_outgoing(&mut self, cx: &App) {
-        let Some(outgoing) = self.switch_hold.as_ref().map(|hold| hold.outgoing.clone()) else {
+    fn drop_switch_hold_that_lost_its_outgoing(&mut self, cx: &App) {
+        let Some(outgoing) = self
+            .switch_hold
+            .as_ref()
+            .and_then(|hold| hold.outgoing.clone())
+        else {
             return;
         };
         let outgoing_shown = self
@@ -4514,7 +4534,7 @@ impl BrowserWindowView {
         let Some((outgoing, incoming)) = self
             .switch_hold
             .as_ref()
-            .map(|hold| (hold.outgoing.clone(), hold.incoming.clone()))
+            .and_then(|hold| Some((hold.outgoing.clone()?, hold.incoming.clone())))
         else {
             return false;
         };
@@ -4541,7 +4561,7 @@ impl BrowserWindowView {
         woken
     }
 
-    fn settle_switch_hold(&mut self, window: &mut Window) -> Option<(TabId, TabId)> {
+    fn settle_switch_hold(&mut self, window: &mut Window) -> Option<(Option<TabId>, TabId)> {
         use crate::window::switch_hold::Settled;
         let hold = self.switch_hold.as_ref()?;
         if self.shown_page_ids().as_slice() != [hold.incoming.clone()] {
@@ -4815,7 +4835,7 @@ impl BrowserWindowView {
         for pointer in self.natives.release_retired(self.gpui_window, cx) {
             self.focus_watch.remove(&pointer);
         }
-        self.drop_switch_hold_without_outgoing(cx);
+        self.drop_switch_hold_that_lost_its_outgoing(cx);
         let held = self.settle_switch_hold(window);
         let mut out = HashMap::new();
         let background = self.look.p.card;
@@ -4951,14 +4971,16 @@ impl BrowserWindowView {
                 self.natives.round(&tab.id, false, shape, window, cx);
                 self.natives.hole(&tab.id, hole, window, cx);
             }
-            if let Some((outgoing, _)) = held.as_ref().filter(|(_, incoming)| *incoming == tab.id)
-                && let Some(view) = self.natives.view_of(outgoing, self.gpui_window, cx)
-            {
-                view.set_round_visible_clip(clipped_viewport);
-                out.insert(
-                    crate::window::switch_hold::held_slot(&tab.id),
-                    (Some(view), None),
-                );
+            if let Some((outgoing, _)) = held.as_ref().filter(|(_, incoming)| *incoming == tab.id) {
+                let kept = outgoing
+                    .as_ref()
+                    .and_then(|outgoing| self.natives.view_of(outgoing, self.gpui_window, cx));
+                if outgoing.is_none() || kept.is_some() {
+                    if let Some(view) = &kept {
+                        view.set_round_visible_clip(clipped_viewport);
+                    }
+                    out.insert(crate::window::switch_hold::held_slot(&tab.id), (kept, None));
+                }
             }
             out.insert(tab.id.clone(), (page, devtools));
         }
@@ -5188,13 +5210,10 @@ impl BrowserWindowView {
                     .is_some_and(|retiring| retiring.above);
                 return retiring_swap(live, web(Some(old), None, None, None), above);
             }
-            if let Some(old) = natives
-                .get(&crate::window::switch_hold::held_slot(&tab.id))
-                .and_then(|(view, _)| view.clone())
-            {
+            if let Some((old, _)) = natives.get(&crate::window::switch_hold::held_slot(&tab.id)) {
                 return crate::window::switch_hold::held_swap(
                     live,
-                    web(Some(old), None, None, None),
+                    old.clone().map(|old| web(Some(old), None, None, None)),
                     &tab.id,
                 );
             }
@@ -5375,7 +5394,11 @@ impl BrowserWindowView {
     }
 
     fn sync_window_title(&mut self, window: &mut Window) {
-        if self.switch_hold.is_some() {
+        if self
+            .switch_hold
+            .as_ref()
+            .is_some_and(|hold| hold.outgoing.is_some())
+        {
             return;
         }
         let title = self
@@ -5705,10 +5728,11 @@ impl BrowserWindowView {
         let popup_body = {
             let slot = TabId::new("extension-popup");
             let handle = popup.as_ref().and_then(|popup| popup.view);
-            let background = gpui::white();
+            let background = self.look.p.card;
             self.popup_natives
                 .attach(&slot, false, handle, background, window, cx)
                 .map(|view| {
+                    view.set_background(background, cx);
                     view.set_round_visible_clip(true);
                     self.popup_natives.round(
                         &slot,
@@ -5727,8 +5751,9 @@ impl BrowserWindowView {
                 .filter(|_| panel_motion.current && !panel_motion.moving)
                 .and_then(|panel| panel.view);
             self.popup_natives
-                .attach(&slot, false, handle, gpui::white(), window, cx)
+                .attach(&slot, false, handle, self.look.p.card, window, cx)
                 .map(|view| {
+                    view.set_background(self.look.p.card, cx);
                     view.set_round_visible_clip(true);
                     self.popup_natives.round(
                         &slot,
@@ -5849,6 +5874,11 @@ impl BrowserWindowView {
             toast_focus: Some(&self.toast_focus),
         };
         crate::sidebar::hover_card::run_pending_leave(self.window_id.as_str(), window, cx);
+        let backdrop_fallback = self.backdrop.fallback(window);
+        crate::sidebar::hover_card::note_painted_backdrop(
+            self.window_id.as_str(),
+            self.backdrop.panel_fallback(window),
+        );
         if crate::window::hover_hold::note(&chrome) {
             crate::sidebar::hover_card::interrupt_now(self.window_id.as_str(), window, cx);
             crate::sidebar::strip_hover::interrupt_now(self.window_id.as_str());
@@ -6250,7 +6280,7 @@ impl BrowserWindowView {
             .track_focus(&self.focus)
             .on_any_mouse_down(cx.listener(Self::keep_focus_on_chrome_press))
             .capture_any_mouse_down(cx.listener(|view, _, _, _| view.pointer_exited = false))
-            .children(self.backdrop.fallback(window))
+            .children(backdrop_fallback)
             .child(pointer_tracker(cx))
             .child(crate::sidebar::tab_switcher::press_catcher(
                 self.window_id.as_str(),
@@ -6445,7 +6475,6 @@ impl BrowserWindowView {
                 this.child(floating_sidebar(
                     &chrome,
                     rect,
-                    crate::window::looks_active_in(window, cx),
                     self.holds_key_appearance(cx),
                     peek_controls,
                     self.backdrop.panel_fallback(window),

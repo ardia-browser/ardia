@@ -171,9 +171,13 @@ pub(crate) fn shows_another_split(c: &Chrome, tab: &TabId) -> bool {
         .is_some_and(|split| !split.contains(tab.as_str()))
 }
 
-pub(crate) fn plain_press(event: &MouseDownEvent) -> bool {
+pub(crate) fn plain_press(event: &MouseDownEvent, clicks: usize) -> bool {
     let m = event.modifiers;
-    event.click_count < 2 && !m.platform && !m.control && !m.shift && !m.alt
+    clicks < 2 && !m.platform && !m.control && !m.shift && !m.alt
+}
+
+pub(crate) fn tab_press_target(tab: &TabId) -> String {
+    format!("tab-clicks:{}", tab.as_str())
 }
 
 pub(crate) fn pick_on_click(
@@ -184,7 +188,10 @@ pub(crate) fn pick_on_click(
     let id = tab.id.clone();
     move |event, window, cx| {
         if let gpui::ClickEvent::Mouse(click) = event
-            && !plain_press(&click.down)
+            && !plain_press(
+                &click.down,
+                crate::click_chain::click(&tab_press_target(&id), event, window),
+            )
         {
             return;
         }
@@ -211,17 +218,18 @@ fn pick(
     let was_active = c.is_active(&tab.id);
     move |event, window, cx| {
         hover_card::dismiss(&key, window, cx);
-        let deferred = defer_pick && plain_press(event);
+        let clicks = crate::click_chain::down(&tab_press_target(&id), event, window);
+        let deferred = defer_pick && plain_press(event, clicks);
         let toggle = event.modifiers.platform || event.modifiers.control;
         crate::press_telemetry::note_press_started(
             id.as_str(),
-            !deferred && event.click_count < 2 && !toggle && !event.modifiers.shift && !was_active,
+            !deferred && clicks < 2 && !toggle && !event.modifiers.shift && !was_active,
             window.is_window_active(),
         );
         if deferred {
             return;
         }
-        if event.click_count == 2 {
+        if clicks == 2 {
             emit.send(Msg::Rename(Some(RenameTarget::Tab(id.clone()))), window, cx);
             return;
         }
@@ -511,15 +519,6 @@ pub fn toggle_mute_press(
         cx.stop_propagation();
         emit.send(msg.clone(), window, cx);
     }
-}
-
-pub fn speaker_glyph(c: &Chrome, tab: &Tab) -> Option<Icon> {
-    let mute = ardia_state::mute::mute_state(c.state, tab);
-    (tab.live.audible || mute.is_some()).then_some(if mute.is_some() {
-        Icon::SpeakerSlash
-    } else {
-        Icon::Speaker
-    })
 }
 
 pub struct SpeakerBadge {
@@ -905,15 +904,6 @@ fn row_ghost(c: &Chrome, tab: &Tab) -> Ghost {
     ghost
 }
 
-pub fn attach_row_drag(
-    row: gpui::Stateful<gpui::Div>,
-    c: &Chrome,
-    tab: &Tab,
-    drops: &DropContext,
-) -> gpui::Stateful<gpui::Div> {
-    attach_row_drag_with(row, c, tab, drops, drag_payload(c, tab))
-}
-
 fn attach_row_drag_with(
     row: gpui::Stateful<gpui::Div>,
     c: &Chrome,
@@ -1231,7 +1221,6 @@ pub fn tab_row(c: &Chrome, tab: &Arc<Tab>, depth: usize) -> AnyElement {
 
 pub const PANE_INSET: f32 = 4.0;
 pub const PANE_GAP: f32 = 4.0;
-pub const PREVIEW_MS: u64 = 120;
 pub const GROUP_RING_WIDTH: f32 = 1.5;
 pub const GROUP_GLYPH: f32 = 13.0;
 pub const GROUP_LIFT: (f32, f32, f32) = (0.16, 1.0, 6.0);

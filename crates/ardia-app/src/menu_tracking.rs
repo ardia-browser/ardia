@@ -1,5 +1,6 @@
 use std::sync::{Arc, Weak};
 
+#[cfg(any(test, target_os = "macos"))]
 use ardia_ui::host_data::HostTopics;
 
 use crate::control_scope::PerScope;
@@ -32,10 +33,12 @@ pub fn is_tracking() -> bool {
     TRACKING.with(|state| !state.open_roots.is_empty())
 }
 
+#[cfg(any(test, target_os = "macos"))]
 pub(crate) fn note_begin(root: usize) {
     TRACKING.with(|state| state.open_roots.push(root));
 }
 
+#[cfg(any(test, target_os = "macos"))]
 pub(crate) fn note_end(root: usize) -> bool {
     let (ended, coordinators) = TRACKING.with(|state| {
         let Some(matched) = state.open_roots.iter().rposition(|open| *open == root) else {

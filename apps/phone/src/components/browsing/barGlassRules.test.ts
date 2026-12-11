@@ -698,7 +698,6 @@ test("ChromeSurface solid fallback composites glassTint cleanly with distinct re
     },
     "react-native": {
       Platform: { OS: "ios" },
-      Pressable: Stub("Pressable"),
       StyleSheet: { absoluteFill: { position: "absolute" }, create: <T,>(s: T) => s },
       View,
     },
@@ -714,7 +713,7 @@ test("ChromeSurface solid fallback composites glassTint cleanly with distinct re
       useProfileLook: () => ({ preset: "purple", swatch: "#B059EE", tint: "#B059EE", isNeutral: false, theme: [], darkTheme: null, custom: null }),
       useTheme: () => currentTheme,
     },
-    "./pressFeedback": { usePressStyle: () => ({}) },
+    "./Press": { Press: Stub("Press") },
     "./PlateGlyphs": { PlateSymbol: Stub("PlateSymbol") },
     "./tokens": {
       capsule: (n: number) => n / 2,

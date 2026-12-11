@@ -1,12 +1,13 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ardia_engine::NativeViewHandle;
 use ardia_shell::{MemorySource, MountSpec, RuntimeConfig, ShellRuntime, ShellView, ThemePalette};
 use ardia_state::docks::{DockEdge, DockOp};
+use ardia_state::model::PageEngine;
+use ardia_state::settings::SettingsPatch;
 use ardia_state::tabs::FindState;
 use ardia_state::windows::WindowKind;
-use ardia_state::{Action, BrowserState, NewTab, TabId, WindowId};
+use ardia_state::{Action, BrowserState, TabId};
 use ardia_ui::chrome_slots::{
     self, Composition, Contribution, DockPanel, SlotId, native_slot, view_contribution,
 };
@@ -16,26 +17,23 @@ use ardia_ui::keybindings::plugins::{
     safe_mode_stroke,
 };
 use ardia_ui::shell_widgets::ardia_widgets;
-use ardia_ui::window::native_views::NativeViews;
 use ardia_ui::window::viewports::tab_viewport;
-use ardia_ui::{
-    BrowserWindowView, MockUiHost, OpenWindowTarget, UiHost, bind_global_keybindings,
-    open_browser_window,
-};
+use ardia_ui::{MockUiHost, UiHost};
+use gpui::AppContext;
+use gpui::InteractiveElement;
+use gpui::ParentElement;
+use gpui::Styled;
 use gpui::{
-    AnyElement, AppContext, Bounds, Context, Entity, InteractiveElement, IntoElement, Modifiers,
-    ParentElement, Pixels, Render, Styled, TestAppContext, VisualTestContext, Window, WindowHandle,
-    div, point, px,
+    AnyElement, Bounds, Context, Entity, IntoElement, Modifiers, Pixels, Render, TestAppContext,
+    Window, div, point, px,
 };
 use serde_json::json;
 
-const SHELL_TIMEOUT: Duration = Duration::from_secs(30);
+mod common;
 
-struct Opened {
-    host: Arc<MockUiHost>,
-    window: WindowId,
-    handle: WindowHandle<BrowserWindowView>,
-}
+use common::{Opened, handle_of, owner_of};
+
+const SHELL_TIMEOUT: Duration = Duration::from_secs(30);
 
 impl Opened {
     fn open(cx: &mut TestAppContext, prepare: impl FnOnce(&MockUiHost)) -> Opened {
@@ -47,104 +45,11 @@ impl Opened {
         kind: WindowKind,
         prepare: impl FnOnce(&MockUiHost),
     ) -> Opened {
-        cx.update(bind_global_keybindings);
-        let host = MockUiHost::fresh();
-        let window = host
-            .open_window(kind, Some("https://example.com/docs/start"))
-            .expect("a window");
-        prepare(&host);
-        let shared: Arc<dyn UiHost> = host.clone();
-        let handle = cx
-            .update(|cx| {
-                open_browser_window(
-                    shared,
-                    OpenWindowTarget {
-                        window_id: window.clone(),
-                        ..OpenWindowTarget::default()
-                    },
-                    cx,
-                )
-            })
-            .expect("the window opens")
-            .downcast::<BrowserWindowView>()
-            .expect("a browser window");
-        handle
-            .update(cx, |_, window, _| window.activate_window())
-            .expect("the window is open");
-        cx.run_until_parked();
-        Opened {
-            host,
-            window,
-            handle,
-        }
-    }
-
-    fn state(&self) -> Arc<BrowserState> {
-        self.host.store().snapshot()
-    }
-
-    fn active(&self) -> TabId {
-        self.state()
-            .active_tab(self.window.as_str())
-            .map(|tab| tab.id.clone())
-            .expect("an active tab")
-    }
-
-    fn new_tab(&self, cx: &mut TestAppContext, url: &str) -> TabId {
-        let outcome = self
-            .host
-            .store()
-            .dispatch(Action::NewTab {
-                window: self.window.clone(),
-                tab: NewTab {
-                    url: Some(url.to_owned()),
-                    background: true,
-                    ..NewTab::default()
-                },
-            })
-            .expect("a new tab");
-        cx.run_until_parked();
-        outcome.tab.expect("a tab id")
-    }
-
-    fn act(&self, cx: &mut TestAppContext, action: Action) {
-        self.host.dispatch(action);
-        cx.run_until_parked();
-    }
-
-    fn redraw(&self, cx: &mut TestAppContext) {
-        self.handle
-            .update(cx, |_, window, cx| {
-                window.refresh();
-                cx.notify();
-            })
-            .expect("the window is open");
-        cx.run_until_parked();
-    }
-
-    fn settle(&self, cx: &mut TestAppContext) {
-        for _ in 0..3 {
-            self.redraw(cx);
-        }
-    }
-
-    fn visual(&self, cx: &mut TestAppContext) -> VisualTestContext {
-        VisualTestContext::from_window(self.handle.into(), cx)
-    }
-
-    fn bounds(&self, cx: &mut TestAppContext, selector: &str) -> Option<Bounds<Pixels>> {
-        let selector: &'static str = Box::leak(selector.to_owned().into_boxed_str());
-        self.visual(cx).debug_bounds(selector)
+        Opened::launch(cx, kind, "https://example.com/docs/start", prepare)
     }
 
     fn gpui_window(&self) -> gpui::WindowId {
         self.handle.window_id()
-    }
-
-    fn report(&self, cx: &mut TestAppContext) -> ardia_ui::window::viewports::ViewportReport {
-        self.handle
-            .read_with(cx, |view, _| view.viewport_report())
-            .expect("the window is open")
     }
 
     fn card(&self, cx: &mut TestAppContext) -> ardia_ui::window::layout::Rect {
@@ -152,14 +57,6 @@ impl Opened {
             .read_with(cx, |view, _| view.chrome_layout().expect("a layout").card)
             .expect("the window is open")
     }
-}
-
-fn handle_of(raw: usize) -> NativeViewHandle {
-    NativeViewHandle(raw as *mut std::ffi::c_void)
-}
-
-fn owner_of(cx: &mut TestAppContext, raw: usize) -> Option<gpui::WindowId> {
-    cx.read(|cx| NativeViews::owner_of(handle_of(raw), cx))
 }
 
 fn click(opened: &Opened, cx: &mut TestAppContext, selector: &str) {
@@ -2340,16 +2237,14 @@ fn moving_an_equal_sized_viewport_moves_its_site_prompt(cx: &mut TestAppContext)
     cx.update(|cx| assert!(handle.dispose(cx)));
 }
 
-#[gpui::test]
-fn page_commands_follow_a_focused_background_viewport_without_activating_it(
+fn mount_and_focus_background_viewport(
+    opened: &Opened,
+    second: &TabId,
     cx: &mut TestAppContext,
-) {
-    let opened = Opened::open(cx, |_| {});
-    let first = opened.active();
-    let second = opened.new_tab(cx, "https://example.com/second");
+) -> (Entity<Toggle>, chrome_slots::SlotHandle) {
     opened
         .host
-        .set_native_views(first.clone(), Some(handle_of(PAGE_A)), None);
+        .set_native_views(opened.active(), Some(handle_of(PAGE_A)), None);
     opened
         .host
         .set_native_views(second.clone(), Some(handle_of(PAGE_B)), None);
@@ -2381,6 +2276,17 @@ fn page_commands_follow_a_focused_background_viewport_without_activating_it(
         .expect("the viewport's page is under it");
     cx.simulate_native_view_focused(window, page);
     cx.run_until_parked();
+    (toggle, handle)
+}
+
+#[gpui::test]
+fn page_commands_follow_a_focused_background_viewport_without_activating_it(
+    cx: &mut TestAppContext,
+) {
+    let opened = Opened::open(cx, |_| {});
+    let first = opened.active();
+    let second = opened.new_tab(cx, "https://example.com/second");
+    let (toggle, handle) = mount_and_focus_background_viewport(&opened, &second, cx);
     let focused = |cx: &mut TestAppContext| {
         opened
             .handle
@@ -2436,6 +2342,60 @@ fn page_commands_follow_a_focused_background_viewport_without_activating_it(
         .expect("the window is open");
     cx.run_until_parked();
     assert_eq!(copy_url(cx), "https://example.com/docs/start");
+    cx.update(|cx| assert!(handle.dispose(cx)));
+}
+
+#[gpui::test]
+fn adaptive_dark_uses_the_active_tab_with_a_focused_webkit_viewport(cx: &mut TestAppContext) {
+    let opened = Opened::open(cx, |host| host.set_webkit(true, false, false));
+    let first = opened.active();
+    let second = opened.new_tab(cx, "https://other.example/second");
+    opened.act(
+        cx,
+        Action::UpdateSettings {
+            patch: SettingsPatch::new().set("appearance", "dark"),
+            from_sync: false,
+        },
+    );
+    opened.act(
+        cx,
+        Action::SetEngine {
+            tab: second.clone(),
+            engine: Some(PageEngine::Webkit),
+        },
+    );
+    let (_, handle) = mount_and_focus_background_viewport(&opened, &second, cx);
+    assert_eq!(opened.active(), first);
+    let state = opened.state();
+    let eligible = |tab: &TabId| {
+        ardia_ui::site::model::adaptive_dark_offered(
+            &state,
+            state.tab(tab.as_str()).expect("the tab exists"),
+            state.app_dark(false),
+        )
+    };
+    assert!(eligible(&first));
+    assert!(!eligible(&second));
+    opened
+        .handle
+        .update(cx, |view, window, cx| {
+            assert_eq!(view.focused_viewport(), Some(second));
+            window.dispatch_action(
+                Box::new(ardia_ui::keybindings::RunCommand {
+                    id: "toggleAdaptiveDarkModeForSite".into(),
+                    shortcut_modifiers: None,
+                }),
+                cx,
+            );
+        })
+        .expect("the window is open");
+    cx.run_until_parked();
+    let state = opened.state();
+    assert_eq!(state.settings.adaptive_dark_mode_sites.len(), 1);
+    assert_eq!(
+        state.settings.adaptive_dark_mode_sites.get("example.com"),
+        Some(&true)
+    );
     cx.update(|cx| assert!(handle.dispose(cx)));
 }
 

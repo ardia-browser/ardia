@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { BackHandler, KeyboardAvoidingView, StyleSheet, Text, useWindowDimensions, View, type ViewInstance, type ViewStyle } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { GesturePressable as Pressable } from "./GesturePressable";
-import Animated, { cancelAnimation, interpolateColor, runOnJS, useAnimatedStyle, useDerivedValue, useSharedValue, withDelay, type SharedValue } from "react-native-reanimated";
+import Animated, { cancelAnimation, interpolateColor, runOnJS, useAnimatedStyle, useDerivedValue, useSharedValue, withDelay, withTiming, type SharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { predictiveBack, TRAY_BACK_TRAVEL } from "@ardia/phone-native";
 import { withAlpha } from "../../lib/color";
@@ -13,7 +13,7 @@ import { FabricCatchUp } from "./FabricCatchUp";
 import { MATERIAL_STATE } from "./materialRoles";
 import { useMaterialTheme } from "./materialTheme";
 import { materialBottomBar, materialDuration, materialMotion, materialMove, materialShape, materialSize, materialType } from "./materialTokens";
-import { reducedMotionMs } from "./motion";
+import { reducedFade, reducedMotionMs } from "./motion";
 import { Portal } from "./Overlay";
 import { Symbol } from "./Symbol";
 import type { SymbolName } from "./symbolPaths";
@@ -215,9 +215,10 @@ export function MaterialSheet({ open, onDismiss, onTapAway, onBack, onHidden, ex
     const spreadMs = docksBar && !reduceMotion ? materialDuration.short3 : 0;
     const slideMs = materialSheetMs(reduceMotion, open);
     if (open) {
-      drag.value = 0;
+      if (!reduceMotion || shown.value === 0) drag.value = 0;
+      else if (drag.value !== 0) drag.value = withTiming(0, reducedFade(slideMs));
       barSpread.value = materialMove(1, "standard", spreadMs);
-      const rise = materialMove(1, materialMotion.sheetEnter.easing, slideMs);
+      const rise = reduceMotion ? withTiming(1, reducedFade(slideMs)) : materialMove(1, materialMotion.sheetEnter.easing, slideMs);
       shown.value = spreadMs > 0 ? withDelay(spreadMs, rise) : rise;
       return;
     }
@@ -225,12 +226,13 @@ export function MaterialSheet({ open, onDismiss, onTapAway, onBack, onHidden, ex
       "worklet";
       if (finished) runOnJS(onHidden)();
     };
-    if (docksBar) drag.value = materialMove(0, materialMotion.sheetExit.easing, slideMs);
+    if (reduceMotion) cancelAnimation(drag);
+    else if (docksBar) drag.value = materialMove(0, materialMotion.sheetExit.easing, slideMs);
     if (spreadMs > 0) {
       shown.value = materialMove(0, materialMotion.sheetExit.easing, slideMs);
       barSpread.value = withDelay(slideMs, materialMove(0, "standard", spreadMs, hidden));
     } else {
-      shown.value = materialMove(0, materialMotion.sheetExit.easing, slideMs, hidden);
+      shown.value = reduceMotion ? withTiming(0, reducedFade(slideMs), hidden) : materialMove(0, materialMotion.sheetExit.easing, slideMs, hidden);
     }
     const fallback = setTimeout(onHidden, HIDE_FALLBACK_MS);
     return () => clearTimeout(fallback);
@@ -338,7 +340,10 @@ export function MaterialSheet({ open, onDismiss, onTapAway, onBack, onHidden, ex
   const dockedBarLift = useAnimatedStyle(() => {
     const dockInset = materialSize.touchTarget + insets.top * expansion.value;
     const lift = liveSheetHeight.value - dockedBarBottom - materialBottomBar.field - dockInset;
-    return { transform: [{ translateY: drag.value - lift * shown.value }] };
+    return {
+      transform: [{ translateY: drag.value - lift * (reduceMotion ? 1 : shown.value) }],
+      opacity: reduceMotion ? shown.value : 1,
+    };
   });
   const sheetMotionNow = () => {
     "worklet";

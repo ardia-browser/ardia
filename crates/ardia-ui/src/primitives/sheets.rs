@@ -1,5 +1,5 @@
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use crate::scale::px;
 use gpui::{
@@ -429,8 +429,6 @@ pub fn dialog_actions(
         .children(buttons)
 }
 
-pub const TOAST_FADE_IN: (Duration, Curve) = (duration::BASE, Curve::Enter);
-pub const TOAST_FADE_OUT: (Duration, Curve) = (duration::SLOW, Curve::Exit);
 pub const TOAST_ICON: f32 = 15.;
 pub const TOAST_ICON_BOX: f32 = 20.;
 pub const TOAST_CHIP_HEIGHT: f32 = 24.;
@@ -826,12 +824,5 @@ mod tests {
         assert_eq!(dialog_scale(0.0), 0.96);
         assert!((dialog_scale(0.5) - 0.98).abs() < 1e-6);
         assert_eq!(dialog_scale(1.0), 1.0);
-    }
-
-    #[test]
-    fn toast_fades_follow_the_old_timings() {
-        assert_eq!(TOAST_FADE_IN.0, Duration::from_millis(150));
-        assert_eq!(TOAST_FADE_OUT.0, Duration::from_millis(250));
-        assert_eq!(TOAST_FADE_OUT.1, Curve::Exit);
     }
 }

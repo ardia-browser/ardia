@@ -226,7 +226,7 @@ gh_download_within() {
   shift
   gh release download "$@" >/dev/null &
   pid=$!
-  deadline=$((SECONDS + seconds))
+  deadline=$((SECONDS + seconds + 1))
   while kill -0 "$pid" 2>/dev/null; do
     if ((SECONDS >= deadline)); then kill "$pid" 2>/dev/null; break; fi
     sleep 1

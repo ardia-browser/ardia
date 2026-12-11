@@ -1,12 +1,12 @@
 import { useRef, type RefObject } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type ViewInstance } from "react-native";
+import { ScrollView, StyleSheet, Text, useWindowDimensions, View, type ViewInstance } from "react-native";
 import { sfSymbol } from "../../lib/sfSymbols";
 import { openSettings } from "../../state/settings/nav";
 import { openRemote, opensRemotely } from "../../state/sync/actions";
 import { remoteTitle } from "../../state/sync/spaces";
 import type { PinnedTile, SyncedProfile } from "../../state/sync/store";
 import { copyLink, shareUrl } from "../../state/browse/tabMenus";
-import { capsule, Favicon, ink, font, iconRoles, isSymbolName, screenReaderActions, space, spacesLayout, Symbol, useTheme, ActionButton, slopToReach, Tappable, usePressStyle, type MenuItem } from "../ui";
+import { capsule, Favicon, ink, font, iconRoles, isSymbolName, screenReaderActions, space, spacesLayout, Symbol, useTheme, ActionButton, slopToReach, Press, type MenuItem } from "../ui";
 import type { Point } from "../../lib/menuPlace";
 import { actionWords, destinationWords } from "../../lib/sharedWords";
 
@@ -126,11 +126,10 @@ function TileButton({
 }) {
   const theme = useTheme();
   const anchor = useRef<ViewInstance>(null);
-  const tileStyle = usePressStyle("icon", { style: tileWidth === undefined ? styles.tile : [styles.tileFixed, { width: tileWidth }] });
   const folder = tile.folder?.length ? tile.folder : null;
   const label = tile.title.trim() || remoteTitle("", tile.url);
   return (
-    <Pressable
+    <Press kind="icon"
       ref={anchor}
       accessibilityRole="button"
       accessibilityLabel={label}
@@ -143,7 +142,7 @@ function TileButton({
       }}
       onLongPress={folder ? undefined : (event) => onLink(tile.url, tile.title, { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY }, tile.key, anchor)}
       {...(folder ? {} : screenReaderActions([{ name: "longpress", run: () => onLink(tile.url, tile.title, null, tile.key, anchor) }]))}
-      style={tileStyle}
+      style={tileWidth === undefined ? styles.tile : [styles.tileFixed, { width: tileWidth }]}
     >
       <View testID="spaceTileFace" style={[styles.tileFace, { height, backgroundColor: faceFill ?? theme.groupFill }, faceRadius === undefined ? null : { borderRadius: faceRadius }, icon ? [styles.iconFace, { width: icon, height: icon, borderRadius: appIconRadius(icon) }, folder ? null : styles.iconFaceClear] : null]}>
         {folder ? <Symbol name="folderFill" size={22} color={theme.secondaryLabel} /> : <Favicon iconUrl={null} pageUrl={tile.url} size={icon ?? 24} />}
@@ -153,7 +152,7 @@ function TileButton({
           {label}
         </Text>
       ) : null}
-    </Pressable>
+    </Press>
   );
 }
 
@@ -173,7 +172,7 @@ export function Switcher({ profiles, selected, onChoose, bottom }: { profiles: S
         {profiles.map((profile) => {
           const isSelected = profile.syncId === selected;
           return (
-            <Tappable
+            <Press
               key={profile.syncId}
               kind="icon"
               role="tab"
@@ -184,7 +183,7 @@ export function Switcher({ profiles, selected, onChoose, bottom }: { profiles: S
               style={[styles.switch, isSelected ? null : styles.switchUnselected]}
             >
               <ProfileMark icon={profile.icon} />
-            </Tappable>
+            </Press>
           );
         })}
       </ScrollView>

@@ -16,9 +16,9 @@ import Animated, {
 import { useCoverFocus } from "./coverFocus";
 import { useReduceMotion } from "./contrast";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { backgroundScale, draggedOffset, sheetDismisses, sheetProgress } from "../../lib/sheetDrag";
+import { backgroundScale, draggedOffset, fullSheetStyle, sheetDismisses, sheetProgress } from "../../lib/sheetDrag";
 import { initialPresence, presenceSettled, presenceShown, presenceTarget } from "../../lib/sheetPresence";
-import { reducedMotionMs, tabsCurve, tabsMotion } from "./motion";
+import { reducedFade, reducedMotionMs, tabsMotion, velocityTowards } from "./motion";
 import { screenCornerRadius } from "../../state/app/displayCorner";
 import { useTheme } from "./theme";
 import { sheetInk, sheetLayout, smoothCorners, tabsLayout } from "./tokens";
@@ -72,8 +72,10 @@ export function FullSheet<T extends string>({ sheet, progress, onDismiss, fullSc
   const initialHeight = Math.max(1, window.height - top);
   const height = useSharedValue(initialHeight);
   const offset = useSharedValue(sheet ? 0 : initialHeight);
+  const fade = useSharedValue(sheet ? 1 : 0);
   const dragFrom = useSharedValue(0);
   const panActive = useSharedValue(false);
+  const releaseSpeed = useSharedValue<number | null>(null);
   const closing = useSharedValue(sheet === null);
   const scrollTop = useSharedValue(0);
   const touch = useSharedValue({ x: 0, y: 0, inList: false });
@@ -97,10 +99,18 @@ export function FullSheet<T extends string>({ sheet, progress, onDismiss, fullSc
       scrollTop.value = 0;
       const changesFrame = framedFullScreen.current !== fullScreen;
       framedFullScreen.current = fullScreen;
-      if (step.fromHidden) offset.value = height.value;
-      else if (changesFrame) offset.value = fullScreen ? 0 : height.value;
-      if (material) offset.value = materialMove(0, enter.easing, reduceMotion ? SHEET_REDUCED_MS : enter.durationMs);
-      else offset.value = reduceMotion ? withTiming(0, { duration: SHEET_REDUCED_MS, easing: tabsCurve.easeOut }) : withSpring(0, tabsMotion.sheetRise);
+      releaseSpeed.value = null;
+      if (reduceMotion) {
+        if (step.fromHidden) offset.value = 0;
+        else if (offset.value !== 0) offset.value = withTiming(0, reducedFade(SHEET_REDUCED_MS));
+        fade.value = withTiming(1, reducedFade(SHEET_REDUCED_MS));
+      } else {
+        fade.value = 1;
+        cancelAnimation(offset);
+        if (step.fromHidden) offset.value = height.value;
+        else if (changesFrame) offset.value = fullScreen ? 0 : height.value;
+        offset.value = material ? materialMove(0, enter.easing, enter.durationMs) : withSpring(0, tabsMotion.sheetRise);
+      }
       return;
     }
     closing.value = true;
@@ -109,17 +119,19 @@ export function FullSheet<T extends string>({ sheet, progress, onDismiss, fullSc
       const next = presenceSettled(presence.current, generation, finished);
       if (next === presence.current) return;
       presence.current = next;
+      fade.value = 0;
       redraw((count) => count + 1);
     };
     const settled = (finished?: boolean) => {
       "worklet";
       runOnJS(settle)(finished === true);
     };
-    if (material) offset.value = materialMove(height.value, exit.easing, reduceMotion ? SHEET_REDUCED_MS : exit.durationMs, settled);
-    else
-      offset.value = reduceMotion
-        ? withTiming(height.value, { duration: SHEET_REDUCED_MS, easing: tabsCurve.easeInOut }, settled)
-        : withSpring(height.value, tabsMotion.sheetDismiss, settled);
+    const speed = releaseSpeed.value;
+    releaseSpeed.value = null;
+    cancelAnimation(offset);
+    if (reduceMotion) fade.value = withTiming(0, reducedFade(SHEET_REDUCED_MS), settled);
+    else if (material && speed === null) offset.value = materialMove(height.value, exit.easing, exit.durationMs, settled);
+    else offset.value = withSpring(height.value, { ...tabsMotion.sheetDismiss, velocity: speed ?? 0 }, settled);
     const fallback = setTimeout(() => settle(true), HIDE_FALLBACK_MS);
     return () => clearTimeout(fallback);
   }, [sheet]);
@@ -131,7 +143,7 @@ export function FullSheet<T extends string>({ sheet, progress, onDismiss, fullSc
   }, [fullScreen]);
 
   useAnimatedReaction(
-    () => sheetProgress(offset.value, height.value),
+    () => sheetProgress(offset.value, height.value) * fade.value,
     (now) => {
       progress.value = now;
     },
@@ -175,12 +187,12 @@ export function FullSheet<T extends string>({ sheet, progress, onDismiss, fullSc
           if (!success || !panActive.value) return;
           panActive.value = false;
           if (closing.value) return;
-          if (sheetDismisses(offset.value, height.value, event.velocityY)) runOnJS(onDismiss)();
-          else {
-            const velocity = offset.value <= 0 && event.velocityY < 0 ? 0 : event.velocityY;
-            offset.value = material
-              ? materialMove(0, "standard", materialDuration.short4)
-              : withSpring(0, { ...tabsMotion.sheetRise, velocity, overshootClamping: true });
+          if (sheetDismisses(offset.value, height.value, event.velocityY)) {
+            releaseSpeed.value = velocityTowards(offset.value, height.value, event.velocityY);
+            runOnJS(onDismiss)();
+          } else {
+            const velocity = velocityTowards(offset.value, 0, event.velocityY);
+            offset.value = reduceMotion ? withTiming(0, reducedFade(SHEET_REDUCED_MS)) : withSpring(0, { ...tabsMotion.sheetRise, velocity });
           }
         })
         .onFinalize((_event, success) => {
@@ -188,10 +200,11 @@ export function FullSheet<T extends string>({ sheet, progress, onDismiss, fullSc
           panActive.value = false;
           if (closing.value) return;
           if (offset.value !== 0) {
-            offset.value = material ? materialMove(0, "standard", materialDuration.short4) : withSpring(0, tabsMotion.sheetRise);
+            if (reduceMotion) offset.value = withTiming(0, reducedFade(SHEET_REDUCED_MS));
+            else offset.value = material ? materialMove(0, "standard", materialDuration.short4) : withSpring(0, tabsMotion.sheetRise);
           }
         }),
-    [onDismiss, top, material, fullScreen, dragEnabled, probesFrames],
+    [onDismiss, top, material, fullScreen, dragEnabled, probesFrames, reduceMotion],
   );
 
   const onListScroll = useAnimatedScrollHandler((event) => {
@@ -216,7 +229,7 @@ export function FullSheet<T extends string>({ sheet, progress, onDismiss, fullSc
   );
 
   const scrim = useAnimatedStyle(() => ({ opacity: fullScreen ? 0 : progress.value }));
-  const slide = useAnimatedStyle(() => (fullScreen ? { opacity: sheetProgress(offset.value, height.value), transform: [{ translateY: 0 }] } : { opacity: 1, transform: [{ translateY: offset.value }] }));
+  const slide = useAnimatedStyle(() => fullSheetStyle(offset.value, height.value, fade.value, fullScreen, reduceMotion));
   const sheetMotionNow = () => {
     "worklet";
     return offset.value;
@@ -257,7 +270,8 @@ export function FullSheet<T extends string>({ sheet, progress, onDismiss, fullSc
 export function SheetBackground({ progress, children }: { progress: SharedValue<number>; children: ReactNode }) {
   const theme = useTheme();
   const material = useDesign() === "material";
-  const shrink = useAnimatedStyle(() => ({ transform: [{ scale: material ? 1 : backgroundScale(progress.value) }] }));
+  const reduceMotion = useReduceMotion();
+  const shrink = useAnimatedStyle(() => ({ transform: [{ scale: material || reduceMotion ? 1 : backgroundScale(progress.value) }] }));
   const corners = useAnimatedStyle(() => ({ borderRadius: !material && progress.value > 0 ? sheetLayout.backgroundRadius : 0 }));
   return (
     <View style={[StyleSheet.absoluteFill, { backgroundColor: theme.canvas }]}>

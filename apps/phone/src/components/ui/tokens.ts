@@ -19,20 +19,24 @@ export const controlSize = { bar: FLOATING_BAR_PLACE.control, hitTarget: Platfor
 export const stroke = { chrome: 0.5, hairline: StyleSheet.hairlineWidth, field: 1 } as const;
 
 export const press = {
-  textOpacity: 0.35,
+  textOpacity: 0.3,
   iconOpacity: 0.35,
   filledOpacity: 0.8,
   disabledOpacity: 0.4,
-  textScale: 0.97,
-  iconScale: 0.93,
-  filledScale: 0.97,
-  glyphScale: 0.94,
+  textScale: 1,
+  iconScale: 1,
+  filledScale: 1,
+  glyphScale: 1,
+  filledDarken: "rgba(0,0,0,0.12)",
+  filledLightenDark: "rgba(255,255,255,0.14)",
 } as const;
 
 
 const IOS_DARK_SURFACE = "#2C2C2E";
 
 const rowPress = { light: "rgba(0,0,0,0.06)", dark: "rgba(255,255,255,0.1)" };
+
+const rowPressedTint = { light: "rgba(116,116,128,0.34)", dark: "rgba(255,255,255,0.13)" };
 
 export const toggleLayout = { width: 51, height: 31, knob: 27, inset: 2 } as const;
 
@@ -82,7 +86,7 @@ const lightRoles = {
   appSurface: neutralFills.light.appSurface as string,
   groupedBackground: neutralFills.light.groupedBackground as string,
   groupedCell: neutralFills.light.groupedCell as string,
-  rowPressed: rowPress.light,
+  rowPressed: rowPressedTint.light,
   secondaryFill: "rgba(120,120,128,0.16)",
   switchOff: "rgba(120,120,128,0.16)",
 };
@@ -133,7 +137,7 @@ const darkRoles: ColorRoles = {
   appSurface: neutralFills.dark.appSurface,
   groupedBackground: neutralFills.dark.groupedBackground,
   groupedCell: neutralFills.dark.groupedCell,
-  rowPressed: rowPress.dark,
+  rowPressed: rowPressedTint.dark,
   secondaryFill: "rgba(120,120,128,0.32)",
   switchOff: "rgba(120,120,128,0.32)",
 };
@@ -164,7 +168,9 @@ export const pageMenuInk = {
   dark: { sheet: "#000000", group: "#171717", rowPressed: "rgba(120,120,128,0.36)" },
 } as const;
 
-export const toastLayout = { radius: shape.card, minHeight: 52, verticalPadding: 9, leadingPadding: 12, trailingPadding: 10, gap: 10, tile: 26, iconSize: 15, textGap: 1, buttonHeight: 30, buttonVerticalPadding: 5, buttonPadding: 12, barClearance: 64, shadowRadius: 18, shadowY: 4 } as const;
+const TOAST_INSET = 12;
+const TOAST_HEIGHT = 52;
+export const toastLayout = { radius: shape.card, minHeight: TOAST_HEIGHT, inset: TOAST_INSET, verticalPadding: TOAST_INSET, leadingPadding: TOAST_INSET, trailingPadding: TOAST_INSET, gap: 10, tile: TOAST_HEIGHT - 2 * TOAST_INSET, iconSize: 15, textGap: 1, buttonHeight: TOAST_HEIGHT - 2 * TOAST_INSET, buttonVerticalPadding: 5, buttonPadding: 12, barClearance: 64, shadowRadius: 18, shadowY: 4 } as const;
 
 export const pageInk = { findError: "#C93333" } as const;
 

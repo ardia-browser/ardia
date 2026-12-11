@@ -39,14 +39,6 @@ pub fn unstretch(width: f32, min: f32, max: f32) -> f32 {
     }
 }
 
-pub fn kept_width(dragged: f32, limit: f32, saved: f32) -> f32 {
-    if dragged >= limit {
-        dragged.max(saved)
-    } else {
-        dragged
-    }
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Grab {
     from_edge: f32,
@@ -111,7 +103,7 @@ pub fn resize_handle(emit: &Emit, spec: HandleSpec) -> AnyElement {
         .h(px(rect.h))
         .cursor(CursorStyle::ResizeLeftRight)
         .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-            if event.click_count >= 2 {
+            if crate::click_chain::down("sidebar-resize", event, window) >= 2 {
                 reset_emit.send(
                     Msg::Store(ardia_state::Action::UpdateSettings {
                         patch: ardia_state::settings::SettingsPatch::new().set(
@@ -173,12 +165,5 @@ mod tests {
     fn unstretch_undoes_the_band() {
         let stretched = rubber_band(450.0, 160.0, 400.0);
         assert!((unstretch(stretched, 160.0, 400.0) - 450.0).abs() < 0.01);
-    }
-
-    #[test]
-    fn a_saved_width_past_the_window_limit_is_kept() {
-        assert_eq!(kept_width(300.0, 400.0, 500.0), 300.0);
-        assert_eq!(kept_width(400.0, 400.0, 500.0), 500.0);
-        assert_eq!(kept_width(400.0, 400.0, 350.0), 400.0);
     }
 }

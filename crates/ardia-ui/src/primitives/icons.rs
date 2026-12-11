@@ -271,8 +271,6 @@ impl GlyphPiece {
 
 pub type GlyphPieces = Rc<dyn Fn(&PlacedGlyph) -> Vec<GlyphPiece>>;
 
-pub const SPINNER_TURN: Duration = Duration::from_millis(1000);
-
 impl Icon {
     pub fn from_symbol(name: &str) -> Option<Icon> {
         Icon::ALL
@@ -619,12 +617,6 @@ mod tests {
         assert_eq!(symbol_fit(0.0, 10.0, 16.0, 10.0), 1.0);
         let fitted = icon(Icon::PersonPair, 10.0, gpui::black()).fit_within(16.0, 10.0);
         assert_eq!(fitted.fit, Some((16.0, 10.0)));
-    }
-
-    #[test]
-    fn spinning_icons_turn_once_a_second_by_default() {
-        let spinner = icon(Icon::Reload, 13.0, gpui::black()).spinning(SPINNER_TURN);
-        assert_eq!(spinner.spin, Some(Duration::from_millis(1000)));
     }
 
     #[test]

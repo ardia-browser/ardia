@@ -209,7 +209,7 @@ function setupTabGrid(options: { platform?: "ios" | "android"; dragAvailable?: b
   const slotMod = loadTsModule(TAB_GRID_SLOT_PATH, {});
   const motionMod = loadTsModule(MOTION_PATH, {
     "react-native": { Easing: { bezier: () => () => 0 }, Platform: { OS: platform } },
-    "react-native-reanimated": { Easing: { bezier: () => () => 0, out: () => () => 0, cubic: () => 0 }, withSpring: (v: unknown) => v, withTiming: (v: unknown) => v },
+    "react-native-reanimated": { Easing: { bezier: () => () => 0, out: () => () => 0, cubic: () => 0 }, ReduceMotion: { Never: "never" }, withSpring: (v: unknown) => v, withTiming: (v: unknown) => v },
     "../../lib/sharedMotion": { CARD_MOVE_RESPONSE: 0.25, GLASS_FADE_MS: 150, SETTLE_RESPONSE: 0.22 },
     "../../lib/trayMotion": { TRAY_ARRIVAL: { response: 0.3, dampingFraction: 1 }, TRAY_LIFT: { landingDelayMs: 60 } },
   });

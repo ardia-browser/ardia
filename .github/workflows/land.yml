@@ -41,7 +41,7 @@ permissions: {}
 jobs:
   evaluate:
     name: evaluate
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       checks: write
@@ -82,7 +82,7 @@ jobs:
 
   sweep:
     name: sweep
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       actions: write
@@ -110,7 +110,7 @@ jobs:
 
   nudge:
     name: nudge
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       actions: write

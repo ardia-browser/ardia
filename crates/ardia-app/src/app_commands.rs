@@ -523,10 +523,12 @@ impl AppCoordinator {
         }
         let state = self.store().snapshot();
         let window = focused_window(&state)?;
-        let kind = state.window(window.as_str())?.kind;
-        (matches!(kind, WindowKind::Main | WindowKind::Incognito)
-            && self.gpui_window(&window).is_some())
-        .then_some(window)
+        let runs_in_view = match state.window(window.as_str())?.kind {
+            WindowKind::Main | WindowKind::Incognito => true,
+            WindowKind::LittleArdia => command == Command::CopyUrl,
+            _ => false,
+        };
+        (runs_in_view && self.gpui_window(&window).is_some()).then_some(window)
     }
 
     pub fn show_devtools_for(&self, tab: &TabId, panel: DevToolsPanel) -> Result<(), String> {
@@ -2420,6 +2422,50 @@ mod tests {
             menu(&app, cx, "copyUrl");
             let copied = cx.read_from_clipboard().and_then(|item| item.text());
             assert_eq!(copied.as_deref(), Some("https://shop.example/item?id=7"));
+        }
+
+        #[gpui::test]
+        fn menu_copy_url_in_little_ardia_copies_the_clean_link_and_toasts(
+            cx: &mut gpui::TestAppContext,
+        ) {
+            let (app, _) = opened(cx);
+            let little = app
+                .dispatch_action(Action::OpenWindow {
+                    kind: ardia_state::windows::WindowKind::LittleArdia,
+                    profile: None,
+                    url: Some("https://shop.example/item?utm_source=mail&id=7".into()),
+                    frame: None,
+                })
+                .expect("a Little Ardia window")
+                .window
+                .expect("its id");
+            let host: Arc<dyn UiHost> = app.clone();
+            cx.update(|cx| {
+                ardia_ui::open_little_ardia_window(
+                    host,
+                    OpenWindowTarget {
+                        window_id: little.clone(),
+                        ..OpenWindowTarget::default()
+                    },
+                    cx,
+                )
+            })
+            .expect("Little Ardia opens");
+            settle(&app, cx);
+            assert_eq!(app.focused_window().as_ref(), Some(&little));
+            menu(&app, cx, "copyUrl");
+            let copied = cx.read_from_clipboard().and_then(|item| item.text());
+            assert_eq!(copied.as_deref(), Some("https://shop.example/item?id=7"));
+            let state = app.store().snapshot();
+            let toasts: Vec<&str> = state
+                .window(little.as_str())
+                .expect("Little Ardia")
+                .chrome
+                .toasts
+                .iter()
+                .map(|toast| toast.message.as_str())
+                .collect();
+            assert_eq!(toasts, ["Copied a clean link without trackers"]);
         }
 
         #[gpui::test]

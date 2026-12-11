@@ -3137,10 +3137,7 @@ fn strip_body(c: &Chrome, frame: StripFrame) -> AnyElement {
         .size_full()
         .relative()
         .child(body)
-        .children(crate::sidebar::strip_hover::overlay(
-            &c.surface(),
-            strip_bottom,
-        ))
+        .children(crate::sidebar::strip_hover::overlay(c, strip_bottom))
         .into_any_element()
 }
 
@@ -4230,6 +4227,10 @@ pub fn tab_strip(c: &Chrome, rect: Rect) -> AnyElement {
                 crate::window::caption_buttons::Spot::Strip,
                 full_screen,
             ),
+        ) + crate::window::caption_buttons::leading_overhang(
+            platform,
+            crate::window::caption_buttons::Spot::Strip,
+            full_screen,
         )
     };
     let downloads = crate::sidebar::header::has_downloads(c);

@@ -344,10 +344,6 @@ pub fn begin_local(window: &WindowId, tab: &TabId, from_split: Vec<TabId>, point
     });
 }
 
-pub fn local_active(window: &WindowId) -> bool {
-    with(|c| c.locals.contains_key(window))
-}
-
 pub fn local_dragged(window: &WindowId) -> Option<TabId> {
     with(|c| c.locals.get(window).map(|d| d.tab.clone()))
 }

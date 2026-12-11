@@ -19,6 +19,8 @@ except ImportError:
 import xml.etree.ElementTree as ET
 
 REPO = Path(__file__).resolve().parents[2]
+COMMAND_TIMEOUT = int(os.environ.get("GPUI_TESTS_COMMAND_TIMEOUT") or 2400)
+CLIPPY_BESIDE_BUILD_MIN_CPUS = 6
 SUMMARY = re.compile(
     r"^test result: ok\. (\d+) passed; (\d+) failed; (\d+) ignored; "
     r"(\d+) measured; (\d+) filtered out;",
@@ -109,11 +111,11 @@ def expected_macos_harnesses(packages, *, run_visual=False, run_attached=False, 
 
 def invoke(command):
     print("+", *(str(part) for part in command[:12]), flush=True)
-    subprocess.run(command, check=True, timeout=2400)
+    subprocess.run(command, check=True, timeout=COMMAND_TIMEOUT)
 
 
 def capture(command, show=False):
-    result = subprocess.run(command, text=True, stdout=subprocess.PIPE, timeout=2400)
+    result = subprocess.run(command, text=True, stdout=subprocess.PIPE, timeout=COMMAND_TIMEOUT)
     if show or result.returncode:
         print(result.stdout, end="", flush=True)
     result.check_returncode()
@@ -199,7 +201,7 @@ def build_all_tests(flags, expected_harnesses=(), *, require_translate_shim=Fals
     return harnesses, standard
 
 
-def run_logged(command, *, cwd, env, timeout=2400):
+def run_logged(command, *, cwd, env, timeout=COMMAND_TIMEOUT):
     with tempfile.TemporaryFile() as log:
         finished = subprocess.run(command, cwd=cwd, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=timeout)
         log.seek(0)
@@ -216,7 +218,7 @@ def run_harness_binary(exe, manifest_dir, *, xvfb_display=None, capture_output=F
         command = ["xvfb-run", "-n", str(xvfb_display), "-s", "-screen 0 1280x1024x24", *command]
     if not capture_output:
         print("+", *command, flush=True)
-        subprocess.run(command, cwd=manifest_dir, env=env, check=True, timeout=2400)
+        subprocess.run(command, cwd=manifest_dir, env=env, check=True, timeout=COMMAND_TIMEOUT)
         return ""
     returncode, output = run_logged(command, cwd=manifest_dir, env=env)
     if returncode != 0:
@@ -876,7 +878,7 @@ def finish_clippy(clippy, *, cancel=False):
     try:
         if cancel:
             raise KeyboardInterrupt
-        code = process.wait(timeout=2400)
+        code = process.wait(timeout=COMMAND_TIMEOUT)
     except (subprocess.TimeoutExpired, KeyboardInterrupt):
         previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
         try:
@@ -922,17 +924,25 @@ def run_macos(packages, output, *, all_tests=False, run_visual=False, run_attach
     harnesses = expected_macos_harnesses(packages, run_visual=run_visual, run_attached=run_attached)
     pkg_flags = package_flags(packages, harnesses)
     flags = ["--locked", *pkg_flags, "--lib", "--bins", "--tests"]
-    linting = start_clippy(packages, clippy_target_dir) if clippy_target_dir is not None else None
+    beside = clippy_target_dir is not None and (os.cpu_count() or 1) >= CLIPPY_BESIDE_BUILD_MIN_CPUS
+    linting = start_clippy(packages, clippy_target_dir) if beside else None
     try:
         executables, _ = build_all_tests(
             pkg_flags, harnesses, require_translate_shim=("ardia-app" in packages),
         )
     finally:
         if linting is not None:
-            if sys.exc_info()[0] is KeyboardInterrupt:
-                finish_clippy(linting, cancel=True)
-            else:
+            failure = sys.exc_info()[0]
+            if failure is None:
                 finish_clippy(linting)
+            else:
+                try:
+                    finish_clippy(linting, cancel=True)
+                except KeyboardInterrupt:
+                    if failure is KeyboardInterrupt:
+                        raise
+    if clippy_target_dir is not None and not beside:
+        finish_clippy(start_clippy(packages, clippy_target_dir))
     allowed_packages = set(packages)
     base_filter = standard_nextest_filter(packages)
     data, expected, ignored, identities, allowed_binaries = list_nextest(

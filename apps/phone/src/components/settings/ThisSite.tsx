@@ -8,7 +8,7 @@ import { usePages } from "../../state/pages/store";
 import { display } from "../../state/search/omnibox";
 import { useTabs } from "../../state/tabs/store";
 import { useSelectedTabId } from "../../state/tabs/hooks";
-import { font, MaterialIconButton, settingsLayout, settingsTint, smoothCorners, Symbol, useDesign, usePressStyle, useTheme, type PressKind } from "../ui";
+import { font, MaterialIconButton, settingsLayout, settingsTint, smoothCorners, Symbol, useDesign, useTheme, type PressKind, Press } from "../ui";
 import { useMaterialTheme } from "../ui/materialTheme";
 import { materialShape, materialSize, materialType } from "../ui/materialTokens";
 import { MaterialSettingsLeading } from "./MaterialSettingsKit";
@@ -90,11 +90,10 @@ function ClassicZoomRow({ model }: { model: MenuModel }) {
 }
 
 function ZoomSegment({ kind, label, value, enabled, onPress, style, children }: { kind: PressKind; label: string; value?: string; enabled: boolean; onPress: () => void; style: object; children: React.ReactNode }) {
-  const pressStyle = usePressStyle(kind, { style });
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityValue={value ? { text: value } : undefined} accessibilityState={{ disabled: !enabled }} disabled={!enabled} onPress={onPress} style={pressStyle}>
+    <Press kind={kind} accessibilityRole="button" accessibilityLabel={label} accessibilityValue={value ? { text: value } : undefined} accessibilityState={{ disabled: !enabled }} disabled={!enabled} onPress={onPress} style={style}>
       {children}
-    </Pressable>
+    </Press>
   );
 }
 

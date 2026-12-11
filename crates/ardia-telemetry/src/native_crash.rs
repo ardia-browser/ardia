@@ -213,6 +213,12 @@ pub struct LayoutWrites {
     pub glass: Option<i64>,
     pub effect: Option<i64>,
     pub page: Option<i64>,
+    pub appearance: Option<i64>,
+    pub appearance_changes: Option<i64>,
+    pub callbacks: Option<i64>,
+    pub reentrant: Option<i64>,
+    pub exception_kind: Option<&'static str>,
+    pub dirty_view: Option<&'static str>,
 }
 
 fn layout_write_count(digits: &str) -> Option<i64> {
@@ -225,33 +231,94 @@ fn layout_write_count(digits: &str) -> Option<i64> {
     digits.parse().ok()
 }
 
+const LAYOUT_EXCEPTIONS: [&str; 3] = ["layout_loop", "constraints_loop", "reentrant_layout"];
+
+const LAYOUT_DIRTY_VIEWS: [&str; 15] = [
+    "liquid_glass",
+    "glass_group",
+    "visual_effect",
+    "backdrop",
+    "gpui_view",
+    "titlebar",
+    "traffic_light",
+    "page_container",
+    "render_widget",
+    "bridged_content",
+    "pip",
+    "webkit",
+    "appkit_other",
+    "other",
+    "none",
+];
+
+fn allowlisted(value: &str, allowed: &[&'static str]) -> Option<&'static str> {
+    allowed.iter().copied().find(|token| *token == value)
+}
+
+fn classify_asi_layout_exception(line: &str) -> Option<&'static str> {
+    if line.contains("needing another Layout Window pass")
+        || line.contains("_postWindowNeedsLayout")
+    {
+        Some("layout_loop")
+    } else if line.contains("needing another Update Constraints")
+        || line.contains("_postWindowNeedsUpdateConstraints")
+    {
+        Some("constraints_loop")
+    } else if line.contains("layoutSubtreeIfNeeded on a view which is already being laid out") {
+        Some("reentrant_layout")
+    } else {
+        None
+    }
+}
+
 pub fn layout_writes_note(body: &Value) -> LayoutWrites {
     let mut writes = LayoutWrites::default();
     let Some(asi) = body["asi"].as_object() else {
         return writes;
     };
-    let lines = asi
+    let all_lines = asi
         .values()
         .filter_map(Value::as_array)
         .flatten()
         .filter_map(Value::as_str)
-        .flat_map(|message| message.split(['\n', '\r']))
-        .filter_map(|line| line.strip_prefix(LAYOUT_WRITES_PREFIX));
-    for line in lines {
-        for pair in line.split_whitespace() {
-            let Some((key, digits)) = pair.split_once('=') else {
-                continue;
-            };
-            let Some(count) = layout_write_count(digits) else {
-                continue;
-            };
-            match key {
-                "traffic" => writes.traffic = Some(count),
-                "glass" => writes.glass = Some(count),
-                "effect" => writes.effect = Some(count),
-                "page" => writes.page = Some(count),
-                _ => {}
+        .flat_map(|message| message.split(['\n', '\r']));
+    for raw in all_lines {
+        if let Some(line) = raw.strip_prefix(LAYOUT_WRITES_PREFIX) {
+            for pair in line.split_whitespace() {
+                let Some((key, value)) = pair.split_once('=') else {
+                    continue;
+                };
+                match key {
+                    "exc" => {
+                        writes.exception_kind =
+                            allowlisted(value, &LAYOUT_EXCEPTIONS).or(writes.exception_kind);
+                    }
+                    "dirty" => {
+                        writes.dirty_view =
+                            allowlisted(value, &LAYOUT_DIRTY_VIEWS).or(writes.dirty_view);
+                    }
+                    _ => {
+                        let slot = match key {
+                            "traffic" => &mut writes.traffic,
+                            "glass" => &mut writes.glass,
+                            "effect" => &mut writes.effect,
+                            "page" => &mut writes.page,
+                            "appearance" => &mut writes.appearance,
+                            "appearance_changes" => &mut writes.appearance_changes,
+                            "callbacks" => &mut writes.callbacks,
+                            "reentrant" => &mut writes.reentrant,
+                            _ => continue,
+                        };
+                        if let Some(count) = layout_write_count(value) {
+                            *slot = Some(count);
+                        }
+                    }
+                }
             }
+        } else if writes.exception_kind.is_none()
+            && let Some(kind) = classify_asi_layout_exception(raw)
+        {
+            writes.exception_kind = Some(kind);
         }
     }
     writes
@@ -570,6 +637,30 @@ pub fn crash_details(report: &Report) -> Map<String, Value> {
         (
             "crash_layout_writes_page".to_owned(),
             json!(report.layout_writes.page),
+        ),
+        (
+            "crash_layout_writes_appearance".to_owned(),
+            json!(report.layout_writes.appearance),
+        ),
+        (
+            "crash_layout_writes_appearance_changes".to_owned(),
+            json!(report.layout_writes.appearance_changes),
+        ),
+        (
+            "crash_layout_writes_callbacks".to_owned(),
+            json!(report.layout_writes.callbacks),
+        ),
+        (
+            "crash_layout_writes_reentrant".to_owned(),
+            json!(report.layout_writes.reentrant),
+        ),
+        (
+            "crash_layout_exception".to_owned(),
+            json!(report.layout_writes.exception_kind),
+        ),
+        (
+            "crash_layout_dirty_view".to_owned(),
+            json!(report.layout_writes.dirty_view),
         ),
     ])
 }
@@ -1363,15 +1454,22 @@ mod tests {
 
     #[test]
     fn a_browser_crash_sends_how_often_each_part_moved_views_in_the_crashing_pass() {
-        let report =
-            browser_crash_with_note("ardia-layout-writes traffic=3 glass=40 effect=0 page=1");
+        let report = browser_crash_with_note(
+            "ardia-layout-writes traffic=3 glass=40 effect=0 page=1 appearance=2 appearance_changes=5 callbacks=4 reentrant=1 exc=layout_loop dirty=titlebar",
+        );
         assert_eq!(
             report.layout_writes,
             LayoutWrites {
                 traffic: Some(3),
                 glass: Some(40),
                 effect: Some(0),
-                page: Some(1)
+                page: Some(1),
+                appearance: Some(2),
+                appearance_changes: Some(5),
+                callbacks: Some(4),
+                reentrant: Some(1),
+                exception_kind: Some("layout_loop"),
+                dirty_view: Some("titlebar"),
             }
         );
         let (props, _) = properties(&report, 0);
@@ -1380,6 +1478,33 @@ mod tests {
         assert_eq!(props["crash_layout_writes_glass"], 40);
         assert_eq!(props["crash_layout_writes_effect"], 0);
         assert_eq!(props["crash_layout_writes_page"], 1);
+        assert_eq!(props["crash_layout_writes_appearance"], 2);
+        assert_eq!(props["crash_layout_writes_appearance_changes"], 5);
+        assert_eq!(props["crash_layout_writes_callbacks"], 4);
+        assert_eq!(props["crash_layout_writes_reentrant"], 1);
+        assert_eq!(props["crash_layout_exception"], "layout_loop");
+        assert_eq!(props["crash_layout_dirty_view"], "titlebar");
+    }
+
+    #[test]
+    fn appkit_layout_loop_exception_in_asi_is_classified_even_without_a_layout_note() {
+        let header =
+            json!({"app_version": "0.3.0", "build_version": "42", "bundleID": "dev.ardia"});
+        let body = json!({
+            "procPath": "/Applications/Ardia.app/Contents/MacOS/Ardia",
+            "exception": {"type": "EXC_BREAKPOINT", "signal": "SIGTRAP"},
+            "faultingThread": 0,
+            "threads": [{"queue": "com.apple.main-thread", "name": "CrBrowserMain", "frames": []}],
+            "asi": {
+                "CoreFoundation": [
+                    "*** Terminating app due to uncaught exception 'NSGenericException', reason: 'The window has been marked as needing another Layout Window pass, but it has already had more Layout Window passes than there are views in the window.'"
+                ]
+            }
+        });
+        let report =
+            parse(format!("{header}\n{body}").as_bytes(), &owner(), 1.0).expect("a report");
+        assert_eq!(report.layout_writes.exception_kind, Some("layout_loop"));
+        assert_eq!(report.layout_writes.dirty_view, None);
     }
 
     #[test]
@@ -1392,6 +1517,12 @@ mod tests {
             "crash_layout_writes_glass",
             "crash_layout_writes_effect",
             "crash_layout_writes_page",
+            "crash_layout_writes_appearance",
+            "crash_layout_writes_appearance_changes",
+            "crash_layout_writes_callbacks",
+            "crash_layout_writes_reentrant",
+            "crash_layout_exception",
+            "crash_layout_dirty_view",
         ] {
             assert_eq!(details[key], Value::Null, "{key}");
         }
@@ -1407,6 +1538,11 @@ mod tests {
             counts(&["ardia-layout-writes traffic=3 glass=40 effect=0 page=1 url=7 window=9"]),
             [Some(3), Some(40), Some(0), Some(1)]
         );
+        let untrusted = layout_note_of(&[
+            "ardia-layout-writes exc=https://secret.example dirty=PrivateUserWindow",
+        ]);
+        assert_eq!(untrusted.exception_kind, None);
+        assert_eq!(untrusted.dirty_view, None);
         assert_eq!(
             counts(&["ardia-layout-writes traffic=-3 glass=4.5 effect=1e3 page=0x10"]),
             [None; 4]

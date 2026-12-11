@@ -34,8 +34,6 @@ use crate::sidebar::row_look;
 use crate::sidebar::tab_row::{drag_payload, row_id};
 use crate::window::chrome::{Chrome, TabDrag};
 
-pub const PINNED_GROUP_ID: u64 = 0x5049_4e4e_4544;
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TileLook {
     pub fill: Hsla,
@@ -85,6 +83,44 @@ pub fn selected_tile_look(theme: IconTheme, c: &Chrome) -> TileLook {
         IconTheme::Template { .. } | IconTheme::Default => {}
     }
     look
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TileInk {
+    pub rest: Hsla,
+    pub hover: Hsla,
+    pub pressed: Hsla,
+    pub stroke: Option<Hsla>,
+}
+
+pub fn tile_ink(c: &Chrome) -> TileInk {
+    tile_ink_of(c.p, &row_look::tokens_of(c), row_look::quiet(c))
+}
+
+pub fn tile_ink_of(
+    p: &crate::look::Palette,
+    tokens: &row_look::SidebarTokens,
+    quiet: bool,
+) -> TileInk {
+    if quiet {
+        TileInk {
+            rest: tokens.quiet_tile,
+            hover: tokens.quiet_wash,
+            pressed: tokens.quiet_pressed,
+            stroke: None,
+        }
+    } else {
+        TileInk {
+            rest: p.pinned_resting,
+            hover: p.tab_hover,
+            pressed: p.tab_pressed,
+            stroke: Some(p.pinned_resting_stroke),
+        }
+    }
+}
+
+pub fn tile_glass(c: &Chrome) -> bool {
+    c.look.glass && !row_look::quiet(c)
 }
 
 pub(crate) fn icon_theme(c: &Chrome, tab: &Tab) -> IconTheme {
@@ -536,30 +572,19 @@ fn tile(
             }
         }
     };
-    let hover = if quiet {
-        tokens.quiet_wash
-    } else {
-        p.tab_hover
-    };
-    let pressed = if quiet {
-        tokens.quiet_pressed
-    } else {
-        p.tab_pressed
-    };
+    let ink = tile_ink(c);
+    let hover = ink.hover;
+    let pressed = ink.pressed;
     let rest = if joined {
         None
-    } else if quiet {
-        Some(if active {
-            tokens.quiet_tile_live
-        } else {
-            tokens.quiet_tile
-        })
-    } else if glass || bare || selection.is_some() {
+    } else if quiet && active {
+        Some(tokens.quiet_tile_live)
+    } else if !quiet && (glass || bare || selection.is_some()) {
         None
     } else {
-        Some(p.pinned_resting)
+        Some(ink.rest)
     };
-    let (tile_fade, tile_fading) = if c.look.glass && !row_look::quiet(c) {
+    let (tile_fade, tile_fading) = if tile_glass(c) {
         let lit = row_look::is_hovered(c.window.id.as_str(), tab.id.as_str());
         (if lit { 1.0 } else { 0.0 }, false)
     } else {
@@ -981,7 +1006,6 @@ fn folder_tile(
     members: &[Arc<Tab>],
     width: f32,
 ) -> AnyElement {
-    let p = *c.p;
     let drag_source = members.first().map(|lead| {
         let mut ghost = Ghost::new(c, lead, DragKind::Tile, drag::row_ghost_width(c), width);
         ghost.title = SharedString::from(folders::folder_label(folder));
@@ -1002,17 +1026,13 @@ fn folder_tile(
     let key = c.window.id.as_str().to_owned();
     let folder_id = folder.id.clone();
     let tokens = row_look::tokens_of(c);
-    let quiet = row_look::quiet(c);
-    let glass = c.look.glass && !quiet;
+    let glass = tile_glass(c);
     let radius = sidebar::PINNED_TILE_RADIUS;
     let open = folders::folder_open(&c.window.id, &folder.id);
     let hover_key = folders::folder_hover_key(&folder.id);
     let hovered = row_look::is_hovered(&key, &hover_key);
-    let (hover, pressed, rest) = if quiet {
-        (tokens.quiet_wash, tokens.quiet_pressed, tokens.quiet_tile)
-    } else {
-        (p.tab_hover, p.tab_pressed, p.pinned_resting)
-    };
+    let ink = tile_ink(c);
+    let (hover, pressed, rest) = (ink.hover, ink.pressed, ink.rest);
     let lit = open || hovered;
     let hover_redraw = crate::window::panes::redraw_part();
     let hover_window = key.clone();
@@ -1041,9 +1061,9 @@ fn folder_tile(
         })
         .when(!glass, |this| {
             this.bg(if lit { hover } else { rest })
-                .when(!quiet, |this| {
+                .when_some(ink.stroke, |this, stroke| {
                     this.border(px(sidebar::PINNED_RESTING_HAIRLINE))
-                        .border_color(p.pinned_resting_stroke)
+                        .border_color(stroke)
                 })
         })
         .when(open, |this| {
@@ -1444,6 +1464,44 @@ pub fn pinned_grid(
 mod tests {
     use super::*;
     use ardia_theme::{RgbaColor, tokens};
+
+    fn palette(appearance: gpui::WindowAppearance) -> crate::look::Palette {
+        let state = ardia_state::BrowserState::from_session(
+            ardia_state::persistence::session::SessionData::fresh(
+                ardia_state::persistence::session::LoadOptions::default(),
+            ),
+            0,
+        );
+        crate::look::Look::new(&state, "missing", appearance).p
+    }
+
+    #[test]
+    fn tiles_and_hover_card_buttons_share_the_classic_fill_and_the_quiet_minimalism_fill() {
+        for appearance in [gpui::WindowAppearance::Dark, gpui::WindowAppearance::Light] {
+            let p = palette(appearance);
+            let tokens = row_look::sidebar_tokens(p.dark, false);
+            let classic = tile_ink_of(&p, &tokens, false);
+            assert_eq!(
+                classic,
+                TileInk {
+                    rest: p.pinned_resting,
+                    hover: p.tab_hover,
+                    pressed: p.tab_pressed,
+                    stroke: Some(p.pinned_resting_stroke),
+                }
+            );
+            let quiet = tile_ink_of(&p, &tokens, true);
+            assert_eq!(
+                quiet,
+                TileInk {
+                    rest: tokens.quiet_tile,
+                    hover: tokens.quiet_wash,
+                    pressed: tokens.quiet_pressed,
+                    stroke: None,
+                }
+            );
+        }
+    }
 
     #[test]
     fn template_icons_fill_with_their_colour_and_get_a_white_glyph() {

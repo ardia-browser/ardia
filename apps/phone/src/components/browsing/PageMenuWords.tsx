@@ -1,6 +1,6 @@
 import { Children, useState, type ReactNode, type RefObject } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type ScrollViewInstance, type ScrollViewProps } from "react-native";
-import Animated, { FadeIn, FadeOut, LayoutAnimationConfig } from "react-native-reanimated";
+import { ScrollView, StyleSheet, Text, useWindowDimensions, View, type ScrollViewInstance, type ScrollViewProps } from "react-native";
+import Animated, { FadeIn, FadeOut, LayoutAnimationConfig, ReduceMotion } from "react-native-reanimated";
 import { copy } from "../../lib/platformCopy";
 import { PERMISSION_NAMES, sortedPermissions, type PermissionKind } from "../../lib/sitePermissionNames";
 import { siteOrigin } from "../../lib/siteOrigin";
@@ -46,7 +46,7 @@ import { menuSwitchHint, type MenuModel, type MenuSwitch } from "../../state/pag
 import { useTitleFeedback } from "../../state/page/hooks";
 import { useIsPinned, useSendTargets } from "../../state/sync/hooks";
 import { useTab } from "../../state/tabs/hooks";
-import { font, iconRoles, pageMenuLayout, pageMenuMotion, PressInPlace, SheetScrollView, smoothCorners, space, Symbol, ToggleRow as SharedToggleRow, useDesign, usePressStyle, useTheme, type MenuItem, type PressKind, type SymbolName } from "../ui";
+import { font, iconRoles, pageMenuLayout, pageMenuMotion, Press, PressInPlace, SheetScrollView, smoothCorners, space, Symbol, ToggleRow as SharedToggleRow, useDesign, useTheme, type MenuItem, type PressKind, type SymbolName } from "../ui";
 import { MenuTrigger } from "../ui/MenuTrigger";
 import { syncOffered } from "../../state/sync/offer";
 import { usePageSummariesEnabled } from "../../state/pageSummary/enabled";
@@ -243,26 +243,24 @@ function PlainToggleRow({ testID, icon, title, hint, value, onChange }: { testID
 
 function ValueRow({ icon, title, value, onPress }: { icon: SymbolName; title: string; value: string; onPress: () => void }) {
   const theme = useTheme();
-  const rowStyle = usePressStyle("row", { style: styles.row });
   return (
-    <Pressable testID={`pageMenuRow:${title}`} accessibilityRole="button" accessibilityLabel={title} accessibilityValue={{ text: value }} onPress={onPress} style={rowStyle}>
+    <Press kind="row" testID={`pageMenuRow:${title}`} accessibilityRole="button" accessibilityLabel={title} accessibilityValue={{ text: value }} onPress={onPress} style={styles.row}>
       <RowIcon name={icon} enabled />
       <Text style={[font.body, styles.rowTitle, { color: theme.label }]}>{title}</Text>
       <Text style={[font.body, { color: theme.secondaryLabel }]}>{value}</Text>
       <Symbol name="chevronRight" size={pageMenuCards.sendChevron} color={theme.tertiaryLabel} />
-    </Pressable>
+    </Press>
   );
 }
 
 function ChoiceRow<T extends string>({ icon, title, options, selected, onSelect }: { icon: SymbolName; title: string; options: readonly { id: T; title: string }[]; selected: T; onSelect: (id: T) => void }) {
   const theme = useTheme();
-  const rowStyle = usePressStyle("row", { style: styles.row });
   const current = options.find((option) => option.id === selected)?.title ?? "";
   const items: MenuItem[] = options.map((option) => ({ label: option.title, checked: option.id === selected, onPress: () => onSelect(option.id) }));
   return (
     <MenuTrigger items={items} trigger="tap" place={{ right: space.xxl, width: pageMenuCards.sendMenuWidth }}>
       {({ onPress }) => (
-        <Pressable testID={`pageMenuRow:${title}`} accessibilityRole="button" accessibilityLabel={title} accessibilityValue={{ text: current }} onPress={onPress} style={rowStyle}>
+        <Press kind="row" testID={`pageMenuRow:${title}`} accessibilityRole="button" accessibilityLabel={title} accessibilityValue={{ text: current }} onPress={onPress} style={styles.row}>
           <RowIcon name={icon} enabled />
           <Text style={[font.body, styles.rowTitle, { color: theme.label }]} numberOfLines={1}>
             {title}
@@ -271,18 +269,17 @@ function ChoiceRow<T extends string>({ icon, title, options, selected, onSelect 
             {current}
           </Text>
           <Symbol name="chevronUpChevronDown" size={pageMenuCards.sendChevron} color={theme.tertiaryLabel} />
-        </Pressable>
+        </Press>
       )}
     </MenuTrigger>
   );
 }
 
 function ZoomSegment({ kind, label, value, enabled, onPress, style, children }: { kind: PressKind; label: string; value?: string; enabled: boolean; onPress: () => void; style: object; children: ReactNode }) {
-  const pressStyle = usePressStyle(kind, { style });
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityValue={value ? { text: value } : undefined} accessibilityState={{ disabled: !enabled }} disabled={!enabled} onPress={onPress} style={pressStyle}>
+    <Press kind={kind} label={label} value={value} disabled={!enabled} onPress={onPress} style={style}>
       {children}
-    </Pressable>
+    </Press>
   );
 }
 
@@ -419,28 +416,26 @@ function RowIcon({ name, enabled }: { name: SymbolName; enabled: boolean }) {
 
 function Row({ icon, title, enabled, onPress }: { icon: SymbolName; title: string; enabled: boolean; onPress: () => void }) {
   const theme = useTheme();
-  const rowStyle = usePressStyle("row", { style: styles.row });
   return (
-    <Pressable testID={`pageMenuRow:${title}`} accessibilityRole="button" accessibilityState={{ disabled: !enabled }} disabled={!enabled} onPress={onPress} style={rowStyle}>
+    <Press kind="row" testID={`pageMenuRow:${title}`} accessibilityRole="button" accessibilityState={{ disabled: !enabled }} disabled={!enabled} onPress={onPress} style={styles.row}>
       <RowIcon name={icon} enabled={enabled} />
       <Text style={[font.body, styles.rowTitle, { color: enabled ? theme.label : theme.tertiaryLabel }]}>{title}</Text>
-    </Pressable>
+    </Press>
   );
 }
 
 export function SendRow({ devices }: { devices: ReturnType<typeof useSendTargets> }) {
   const theme = useTheme();
-  const rowStyle = usePressStyle("row", { style: styles.row });
   if (devices.length === 1) return <Row icon="paperplane" title={`Send to ${devices[0]!.name}`} enabled onPress={() => sendCurrentTab(devices[0]!)} />;
   const items: MenuItem[] = devices.map((device) => ({ label: device.name, icon: device.kind === "mac" ? "laptop" : "iphone", systemImage: device.kind === "mac" ? "laptopcomputer" : "iphone", onPress: () => sendCurrentTab(device) }));
   return (
     <MenuTrigger items={items} trigger="tap" place={{ left: space.xxl, width: pageMenuCards.sendMenuWidth }}>
       {({ onPress }) => (
-        <Pressable testID="pageMenuRow:Send to Device" accessibilityRole="button" onPress={onPress} style={rowStyle}>
+        <Press kind="row" testID="pageMenuRow:Send to Device" accessibilityRole="button" onPress={onPress} style={styles.row}>
           <RowIcon name="paperplane" enabled />
           <Text style={[font.body, styles.rowTitle, { color: theme.label }]}>Send to Device</Text>
           <Symbol name="chevronUpChevronDown" size={pageMenuCards.sendChevron} color={theme.tertiaryLabel} />
-        </Pressable>
+        </Press>
       )}
     </MenuTrigger>
   );
@@ -470,8 +465,8 @@ function ToggleRow({ which, icon, title, value, enabled, detail, onChange }: Tog
   );
 }
 
-const TITLE_IN = FadeIn.duration(pageMenuMotion.titleFade);
-const TITLE_OUT = FadeOut.duration(pageMenuMotion.titleFade);
+const TITLE_IN = FadeIn.duration(pageMenuMotion.titleFade).reduceMotion(ReduceMotion.Never);
+const TITLE_OUT = FadeOut.duration(pageMenuMotion.titleFade).reduceMotion(ReduceMotion.Never);
 const LABEL_START = pageMenuCards.rowInset + pageMenuCards.iconSlot + pageMenuCards.iconGap;
 
 const styles = StyleSheet.create({

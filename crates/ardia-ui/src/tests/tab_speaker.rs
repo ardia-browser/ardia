@@ -1,14 +1,10 @@
-use ardia_state::model::{TabLayout, TabPin};
+use ardia_state::model::TabPin;
 use ardia_state::settings::SettingsPatch;
 use ardia_state::{Action, NewTab, PageUpdate, TabId};
 use gpui::{Modifiers, TestAppContext, VisualTestContext, point, px};
 
-use super::support::Browser;
+use super::support::{Browser, tab_selector as selector, top_strip};
 use crate::UiHost;
-
-fn selector(prefix: &str, tab: &TabId) -> &'static str {
-    Box::leak(format!("{prefix}:{}", tab.as_str()).into_boxed_str())
-}
 
 fn audible(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) {
     browser.act(
@@ -30,18 +26,6 @@ fn muted(browser: &Browser, tab: &TabId) -> bool {
         .tab(tab.as_str())
         .map(|t| t.muted)
         .expect("the tab is open")
-}
-
-fn top_strip(cx: &mut TestAppContext) -> Browser {
-    let browser = Browser::open(cx);
-    browser.act(
-        cx,
-        Action::SetTabLayout {
-            window: Some(browser.window.clone()),
-            layout: TabLayout::Top,
-        },
-    );
-    browser
 }
 
 fn press_twice_and_check(

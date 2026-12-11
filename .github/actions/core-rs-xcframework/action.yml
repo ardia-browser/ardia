@@ -25,9 +25,7 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        if ! command -v rustup >/dev/null && [ ! -x "$HOME/.cargo/bin/rustup" ]; then
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none --no-modify-path
-        fi
+        scripts/ci/rustup.sh
         echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
         PATH="$HOME/.cargo/bin:$PATH" packages/core-rs/scripts/build-xcframework.sh
         framework=packages/sync/ios/Frameworks/ArdiaCoreRS.xcframework

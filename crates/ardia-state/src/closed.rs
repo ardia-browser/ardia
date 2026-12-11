@@ -904,10 +904,6 @@ pub fn recently_closed_to_clear(
     gone
 }
 
-pub fn group_info(group: &TabGroup) -> ClosedGroupInfo {
-    group.info()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

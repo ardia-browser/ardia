@@ -605,6 +605,7 @@ pub fn native_key_code(key: &str) -> Option<u16> {
     })
 }
 
+#[cfg(any(test, target_os = "macos"))]
 fn native_key_characters(keystroke: &Keystroke) -> Option<(String, String)> {
     let m = keystroke.modifiers;
     let special = |code: u32| char::from_u32(code).map(String::from);

@@ -41,6 +41,7 @@ pub enum SiteMsg {
     SelectionChanged,
     OpenIn(TabId, Option<ardia_state::model::PageEngine>),
     TogglePageEngine(TabId),
+    ToggleAdaptiveDarkMode(TabId),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -244,6 +245,15 @@ impl BrowserWindowView {
             SiteMsg::TogglePageEngine(tab) => {
                 self.host
                     .page_engine_command(crate::host::PageEngineCommand::Toggle(tab));
+            }
+            SiteMsg::ToggleAdaptiveDarkMode(tab) => {
+                if let Some(tab) = self.state.tab(tab.as_str()).filter(|tab| {
+                    model::adaptive_dark_offered(&self.state, tab, self.look.app_dark(&self.state))
+                }) {
+                    for msg in model::toggle_adaptive_dark(&self.state, tab, &self.window_id) {
+                        self.handle(msg, window, cx);
+                    }
+                }
             }
             SiteMsg::Expand(section) => {
                 let tab = self.active_tab().map(|t| t.id.clone());

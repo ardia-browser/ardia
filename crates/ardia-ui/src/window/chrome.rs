@@ -12,6 +12,7 @@ use gpui::{
 use crate::host::UiHost;
 use crate::look::{Look, Palette};
 use crate::msg::{Emit, MenuTarget, RenameTarget};
+use crate::primitives::a11y::Accessible;
 use crate::primitives::favicon::{Favicon, FaviconInker, render_favicon, resolve_favicon};
 use crate::primitives::text_input::TextInput;
 use crate::sidebar::model::Sections;
@@ -227,6 +228,7 @@ pub struct TabHoverCard {
     title: SharedString,
     away: Option<crate::sidebar::away_title::AwayTitle>,
     address: String,
+    pinned_line: Option<String>,
     full_url: bool,
     sleeping: bool,
     favicon: Favicon,
@@ -240,6 +242,10 @@ impl TabHoverCard {
             title: tab_title(tab),
             away: crate::sidebar::away_title::away_title(tab),
             address: crate::sidebar::hover_card::card_address(&tab.url, full_url),
+            pinned_line: crate::sidebar::hover_card::away_from_pin(tab)
+                .then_some(tab.pinned_url.as_deref())
+                .flatten()
+                .map(|url| format!("Pinned: {}", ardia_state::omnibox::url::display_url(url))),
             full_url,
             sleeping: tab.page.is_asleep(),
             favicon,
@@ -255,8 +261,8 @@ impl TabHoverCard {
         use crate::sidebar::row_look::SPACE_XS;
         let p = &self.p;
         let full_url = self.full_url;
-        crate::primitives::controls::hover_card(WIDTH, p)
-            .debug_selector(|| "strip-hover-card".into())
+        div()
+            .w(px(WIDTH))
             .p(px(PAD))
             .flex()
             .flex_col()
@@ -301,9 +307,24 @@ impl TabHoverCard {
                         .child(self.address.clone()),
                 )
             })
+            .when_some(self.pinned_line.clone(), |this, line| {
+                this.child(
+                    div()
+                        .mt(px(crate::sidebar::row_look::SPACE_XXS))
+                        .text_size(px(crate::primitives::tokens::type_size::caption()))
+                        .text_color(p.text_tertiary)
+                        .truncate()
+                        .child(line),
+                )
+            })
             .when(self.sleeping, |this| {
                 this.child(
                     div()
+                        .id("discarded")
+                        .a11y(
+                            crate::primitives::a11y::Role::Group,
+                            "Web content has been discarded",
+                        )
                         .mt(px(SPACE_XS))
                         .flex()
                         .items_center()

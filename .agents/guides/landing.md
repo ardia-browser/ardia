@@ -14,7 +14,8 @@ a Mac, keeps a hold list, or polls GitHub to see whether a PR can go in. The ori
    `gh pr merge <pr> --squash`.
 2. The **Land gate** check (`.github/workflows/land.yml`, `.github/land/gate.cjs`) is green only when all of these hold:
    - the latest run of every other check and status on the head passed or was skipped, and none is running;
-   - `Conventions` ran on the head (it runs on every PR, so its run proves the PR's workflows started);
+   - `Conventions` ran on the head (it runs on every PR, so its run proves the PR's workflows started; its fork-only
+     vouch `gate` job never counts, so an unvouched PR's held-back run doesn't either);
    - only the newest run of each workflow counts, and every workflow run on the head has finished. A run that never
      started fails the gate and names its run ID: look there for a workflow file error or an Actions policy that
      blocks its event;

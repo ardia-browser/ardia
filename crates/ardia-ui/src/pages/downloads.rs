@@ -229,10 +229,6 @@ pub fn shown_downloads(state: &BrowserState, window: &WindowId) -> ShownDownload
     })
 }
 
-pub fn downloads_in(state: &BrowserState, window: &WindowId) -> Rc<[Download]> {
-    shown_downloads(state, window).items
-}
-
 pub fn newest_draggable_download(state: &BrowserState, window: &WindowId) -> Option<Download> {
     shown_downloads(state, window)
         .items

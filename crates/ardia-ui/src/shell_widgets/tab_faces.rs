@@ -34,12 +34,12 @@ macro_rules! tab_face_props {
     };
 }
 
-struct TabFace {
+pub(super) struct TabFace {
     url: SharedString,
     title: SharedString,
-    favicon: Favicon,
+    pub(super) favicon: Favicon,
     custom_icon: bool,
-    active: bool,
+    pub(super) active: bool,
     selected: bool,
     discarded: bool,
     audible: bool,
@@ -50,7 +50,7 @@ struct TabFace {
 }
 
 impl TabFace {
-    fn of(props: &serde_json::Value) -> TabFace {
+    pub(super) fn of(props: &serde_json::Value) -> TabFace {
         let text = |name: &str| props.get(name).and_then(serde_json::Value::as_str);
         let flag = |name: &str| props.get(name).and_then(serde_json::Value::as_bool);
         let url = clip(text("url").unwrap_or(""), MAX_FACE_URL_BYTES);
@@ -94,20 +94,25 @@ impl TabFace {
     }
 }
 
-fn face_width(cx: &WidgetContext<'_>, fallback: f32) -> f32 {
+pub(super) fn face_width(cx: &WidgetContext<'_>, fallback: f32) -> f32 {
     let (low, high) = FACE_WIDTH_RANGE;
     finite(cx.prop_f64("width"), low, high, fallback)
 }
 
-fn window_look(window: &Window) -> Option<ChromeLook> {
+pub(super) fn window_look(window: &Window) -> Option<ChromeLook> {
     chrome_look::of(window.window_handle().window_id())
 }
 
-fn unstyled(cx: &WidgetContext<'_>) -> AnyElement {
+pub(super) fn unstyled(cx: &WidgetContext<'_>) -> AnyElement {
     styled(div(), cx.style).into_any_element()
 }
 
-fn face_glyph(face: &TabFace, look: &Look, side: f32, cx: &WidgetContext<'_>) -> AnyElement {
+pub(super) fn face_glyph(
+    face: &TabFace,
+    look: &Look,
+    side: f32,
+    cx: &WidgetContext<'_>,
+) -> AnyElement {
     favicon_element(&face.favicon, side, &look.p, cx.image_loader)
 }
 
@@ -130,20 +135,36 @@ impl NativeWidget for PinnedTileWidget {
         };
         let face = TabFace::of(cx.props);
         let width = face_width(&cx, pinned_grid::MIN_TILE);
-        let look = kit.look.ink();
-        let style = pinned_grid::TileStyle {
-            quiet: kit.minimalism,
-            tokens: row_look::tokens_for(look),
-            mode: kit.settings.shown_selected_top_app(),
-        };
-        let theme = IconTheme::Default;
-        let selection = (face.active && !style.quiet)
-            .then(|| pinned_grid::selected_face(theme, look, style.mode));
-        let bare = !kit.settings.closed_top_app_tiles && face.discarded;
-        let marks = row_look::marks_for(&kit.settings, face.discarded, face.discarded, bare);
-        let glyph = if style.quiet
-            && kit.settings.minimalism_pinned_icons != MinimalismPinnedIcons::Logos
-        {
+        let tile = tile_element(&face, &kit, cx.id.clone(), width, &cx)
+            .debug_selector(|| "shell-pinned-tile".to_owned());
+        styled(tile, cx.style).into_any_element()
+    }
+}
+
+pub(super) fn tile_style(kit: &ChromeLook) -> pinned_grid::TileStyle {
+    pinned_grid::TileStyle {
+        quiet: kit.minimalism,
+        tokens: row_look::tokens_for(kit.look.ink()),
+        mode: kit.settings.shown_selected_top_app(),
+    }
+}
+
+pub(super) fn tile_element(
+    face: &TabFace,
+    kit: &ChromeLook,
+    id: gpui::ElementId,
+    width: f32,
+    cx: &WidgetContext<'_>,
+) -> gpui::Stateful<gpui::Div> {
+    let look = kit.look.ink();
+    let style = tile_style(kit);
+    let theme = IconTheme::Default;
+    let selection =
+        (face.active && !style.quiet).then(|| pinned_grid::selected_face(theme, look, style.mode));
+    let bare = !kit.settings.closed_top_app_tiles && face.discarded;
+    let marks = row_look::marks_for(&kit.settings, face.discarded, face.discarded, bare);
+    let glyph =
+        if style.quiet && kit.settings.minimalism_pinned_icons != MinimalismPinnedIcons::Logos {
             pinned_grid::letter_face(
                 look,
                 style.tokens,
@@ -163,32 +184,29 @@ impl NativeWidget for PinnedTileWidget {
                     dimmed: marks.icon_dimmed(),
                     tab: None,
                 },
-                face_glyph(&face, look, look.icon_points(16.), &cx),
+                face_glyph(face, look, look.icon_points(16.), cx),
                 None,
             )
         };
-        let tile = pinned_grid::tile_face(
-            cx.id.clone(),
-            width,
-            look,
-            style,
-            pinned_grid::TileState {
-                seat: None,
-                active: face.active,
-                selected: face.selected && !face.active,
-                bare,
-                hover: if face.hoverable { None } else { Some(0.0) },
-                selection,
-                theme,
-                glass_group: SHELL_TILE_GLASS_GROUP,
-                backdrop: None,
-            },
-        )
-        .debug_selector(|| "shell-pinned-tile".to_owned())
-        .child(glyph)
-        .children(tile_status(&face, look, &kit));
-        styled(tile, cx.style).into_any_element()
-    }
+    pinned_grid::tile_face(
+        id,
+        width,
+        look,
+        style,
+        pinned_grid::TileState {
+            seat: None,
+            active: face.active,
+            selected: face.selected && !face.active,
+            bare,
+            hover: if face.hoverable { None } else { Some(0.0) },
+            selection,
+            theme,
+            glass_group: SHELL_TILE_GLASS_GROUP,
+            backdrop: None,
+        },
+    )
+    .child(glyph)
+    .children(tile_status(face, look, kit))
 }
 
 fn tile_status(face: &TabFace, look: &Look, kit: &ChromeLook) -> Option<AnyElement> {

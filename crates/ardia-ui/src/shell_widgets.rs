@@ -22,6 +22,7 @@ use crate::primitives::text_input::{InputEvent, InputStyle, TextInput};
 use crate::primitives::virtual_list::{self, VirtualItem};
 use crate::window::viewports::tab_viewport;
 
+mod group_faces;
 mod tab_faces;
 
 pub const MAX_MARKDOWN_BYTES: usize = 256 * 1024;
@@ -1706,6 +1707,8 @@ fn register_widgets(
     registry.register("PinnedTile", Arc::new(tab_faces::PinnedTileWidget))?;
     registry.register("TabRow", Arc::new(tab_faces::TabRowWidget))?;
     registry.register("StripTab", Arc::new(tab_faces::StripTabWidget))?;
+    registry.register("PinnedFolder", Arc::new(group_faces::PinnedFolderWidget))?;
+    registry.register("TabGroup", Arc::new(group_faces::TabGroupWidget))?;
     for slot in SlotId::ALL {
         registry.register_slot(slot.as_str(), Arc::new(SlotContent(*slot)))?;
     }

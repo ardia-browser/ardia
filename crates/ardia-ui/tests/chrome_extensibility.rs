@@ -682,8 +682,9 @@ fn ardia_widgets_render_inside_a_shell_view_that_replaces_window_root(cx: &mut T
 }
 
 const FACES_SHELL: &str = r##"
-import { NativeSlot, PinnedTile, StripTab, TabRow } from "ardia/widgets";
-export default function Faces(_props: any, _cx: any) {
+import { NativeSlot, PinnedFolder, PinnedTile, StripTab, TabGroup, TabRow } from "ardia/widgets";
+export default function Faces(_props: any, cx: any) {
+  const [open, setOpen] = cx.useState(true);
   const tab = {
     id: "plugin-tab",
     windowId: "plugin-window",
@@ -697,6 +698,7 @@ export default function Faces(_props: any, _cx: any) {
     loading: false,
     unreadCount: 3,
   };
+  const other = { ...tab, id: "plugin-other", url: "https://example.org/", title: "Other", audible: false };
   return (
     <div class="flex flex-row size-full">
       <div class="w-64 h-full relative"><NativeSlot name="sidebar.root" /></div>
@@ -704,6 +706,10 @@ export default function Faces(_props: any, _cx: any) {
         <PinnedTile {...tab} active width={60} />
         <TabRow {...tab} depth={1} loading />
         <StripTab {...tab} active width={150} />
+        <PinnedFolder members={[tab, other]} width={60} />
+        <TabGroup title="Work" color="blue" open={open} onToggle={(next: boolean) => setOpen(next)}>
+          {open ? <TabRow {...other} /> : null}
+        </TabGroup>
       </div>
     </div>
   );
@@ -786,6 +792,46 @@ fn tab_face_widgets_draw_chrome_sized_faces_from_plain_tab_data(cx: &mut TestApp
         ),
         "{chip:?}"
     );
+    let folder = opened
+        .bounds(cx, "shell-pinned-folder")
+        .expect("the pinned folder face renders");
+    assert!(close(folder.size.width, 60.0), "{folder:?}");
+    assert!(
+        close(folder.size.height, f32::from(tile.size.height)),
+        "{folder:?}"
+    );
+    use ardia_theme::layout::sidebar::{GROUP_BORDER, GROUP_INSET};
+    let row_height = f32::from(live_row.size.height);
+    let header = opened
+        .bounds(cx, "shell-tab-group-header")
+        .expect("the group header renders");
+    assert!(close(header.size.height, row_height), "{header:?}");
+    let group = opened
+        .bounds(cx, "shell-tab-group")
+        .expect("the tab group face renders");
+    assert!(
+        close(
+            group.size.height,
+            GROUP_BORDER + GROUP_INSET + 2.0 * row_height
+        ),
+        "an open group holds its header and member row like the sidebar: {group:?}"
+    );
+    click(&opened, cx, "shell-tab-group-header");
+    let deadline = Instant::now() + SHELL_TIMEOUT;
+    loop {
+        cx.update(|cx| shell.update(cx, |view, cx| view.flush(SHELL_TIMEOUT, cx)));
+        opened.settle(cx);
+        let closed = opened
+            .bounds(cx, "shell-tab-group")
+            .is_some_and(|group| close(group.size.height, 2.0 * GROUP_BORDER + row_height));
+        if closed {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "clicking the header asks the plugin to close the group"
+        );
+    }
     cx.update(|cx| assert!(root.dispose(cx)));
     opened.settle(cx);
     assert!(opened.bounds(cx, "shell-tab-row").is_none());
@@ -873,6 +919,8 @@ fn generated_types_declare_every_ardia_widget() {
     assert!(dts.contains("edge: \"left\" | \"right\" | \"top\" | \"bottom\""));
     assert!(dts.contains("unreadCount?: number"));
     assert!(dts.contains("depth?: number"));
+    assert!(dts.contains("onToggle?: Handler<boolean>"));
+    assert!(dts.contains("members?: Array<{ url?: string;"));
 }
 
 fn feed(

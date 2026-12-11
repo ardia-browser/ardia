@@ -25,6 +25,8 @@ pub const STANDARD_WIDGETS: &[&str] = &[
     "PinnedTile",
     "TabRow",
     "StripTab",
+    "PinnedFolder",
+    "TabGroup",
 ];
 
 #[derive(Clone)]

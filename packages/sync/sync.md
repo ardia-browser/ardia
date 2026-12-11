@@ -522,8 +522,13 @@ It covers profiles that share another's data (tabs are each profile's own).
   under its old key when no tab or parked pin holds that key, so the other Mac's tab isn't doubled, whatever page
   either Mac is on. Once the entry leaves Recently Cleaned (it keeps 100 entries, or a whole larger sweep, and drops
   entries older than a week), a tab still open on another Mac comes back unloaded (tested). A
-  deletion from another Mac closes the tab here and puts it in Recently Closed, so it can be reopened; a selected tab hands the selection to its neighbour as a normal close does, and a window left
-  with nothing gets a New Tab page instead of closing.
+  deletion from another Mac closes the tab here and puts it in Recently Closed, so it can be reopened. A batch of those
+  closes keeps its own room in that list (up to `max(50, batch size)` remote entries alongside this Mac's own 50 local
+  entries, so the combined list can hold more than 50 entries), so it does not push out tabs this Mac closed itself. A
+  selected tab hands the selection to its neighbour as a normal close does, and a window left with nothing gets a New
+  Tab page instead of closing. A close that times out or fails is left unapplied, so the tab stays and is not published
+  again under the same key. A tab brought back from Recently Cleaned, or one that takes a live record because it is
+  already open at that page, takes that record's title and group before it publishes.
 - **Quiet profiles.** When no main window here shows or holds the profile (its last window closed, the app windowless,
   a launch without session restore), its adapter publishes only the closes it has recorded and applies nothing. Every
   sync with a window for the profile checks for live records that have no local tab and weren't closed here, and opens

@@ -3067,6 +3067,97 @@ export default function Faces(_props: any, _cx: any) {
         film(&mut shot, 60);
     }
 
+    fn film_a_late_engine_reply_under_a_title_match() {
+        use ardia_state::omnibox::suggest::Suggestion;
+        use ardia_ui::window::browser_window::BrowserWindowView;
+        const ATLAS: &str = "https://docs.example/reference";
+        let mut shot = Shot::open(|host, window| {
+            host.dispatch(Action::UpdateSettings {
+                patch: SettingsPatch::new().set("addressBar", "toolbar"),
+                from_sync: false,
+            });
+            let profile = host
+                .store()
+                .snapshot()
+                .window(window.as_str())
+                .map(|w| w.profile_id.clone())
+                .expect("a profile");
+            host.dispatch(Action::RecordVisit {
+                profile,
+                url: ATLAS.into(),
+                title: "Atlas reference".into(),
+                favicon: None,
+            });
+        });
+        let view = shot
+            .handle
+            .downcast::<BrowserWindowView>()
+            .expect("a browser window");
+        let name = "late-engine-reply";
+        let mut n = 0;
+        let mut film = |shot: &mut Shot, frames: usize| {
+            for _ in 0..frames {
+                shot.film_frame(name, n, 1400, 900);
+                ardia_ui::sidebar::motion_clock::advance(FRAME);
+                n += 1;
+            }
+        };
+        let top_row = |shot: &mut Shot| {
+            shot.cx.update(|cx| {
+                view.read(cx).ok().and_then(|view| {
+                    let panel = view.panel();
+                    panel
+                        .result
+                        .items
+                        .get(panel.selected_index())
+                        .and_then(Suggestion::url)
+                        .map(str::to_owned)
+                })
+            })
+        };
+        film(&mut shot, 15);
+        key(&mut shot, "cmd-l");
+        film(&mut shot, 10);
+        for letter in ["a", "t", "l", "a", "s"] {
+            shot.cx
+                .update_window(shot.handle, |_, window, cx| {
+                    window
+                        .dispatch_keystroke(gpui::Keystroke::parse(letter).expect("a letter"), cx);
+                })
+                .expect("the window is open");
+            shot.settle();
+            film(&mut shot, 4);
+        }
+        film(&mut shot, 45);
+        eprintln!(
+            "late-engine-reply: before the reply Enter opens {:?}",
+            top_row(&mut shot)
+        );
+        let ask = shot
+            .host
+            .take_suggestion_asks()
+            .pop()
+            .expect("a search suggestion request");
+        let _ = ask.answer.send(Some(
+            r#"["atlas",["atlas obscura","atlas mountains","atlas shrugged"]]"#.to_owned(),
+        ));
+        shot.settle();
+        film(&mut shot, 60);
+        eprintln!(
+            "late-engine-reply: after the reply Enter opens {:?}",
+            top_row(&mut shot)
+        );
+        key(&mut shot, "enter");
+        film(&mut shot, 60);
+        let opened = shot
+            .host
+            .store()
+            .snapshot()
+            .active_tab(shot.window.as_str())
+            .map(|tab| tab.url.clone());
+        eprintln!("late-engine-reply: Enter opened {opened:?}");
+    }
+
     fn shoot_plugin_tab_faces() {
         use ardia_shell::{MemorySource, MountSpec, RuntimeConfig, ShellRuntime, ShellView};
         use ardia_ui::chrome_slots::{self, Composition, SlotId, view_contribution};
@@ -4666,6 +4757,10 @@ export default function Faces(_props: any, _cx: any) {
             (
                 "plugin-command-bar",
                 film_a_plugin_command_from_the_command_bar,
+            ),
+            (
+                "late-engine-reply",
+                film_a_late_engine_reply_under_a_title_match,
             ),
             ("plugin-tab-faces", shoot_plugin_tab_faces),
             (

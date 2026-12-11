@@ -125,8 +125,18 @@ impl<'a> Tx<'a> {
             .filter_map(|id| self.s.windows.get(id))
             .filter_map(|w| w.active_tab_ids.get(&w.profile_id).cloned())
             .collect();
+        let mut claimed: HashSet<(ProfileId, String)> = HashSet::new();
         for id in shown {
-            self.activate(&id);
+            let duplicate_shared = self.s.tabs.get(&id).is_some_and(|t| {
+                !t.url.is_empty()
+                    && crate::pin_share::shares(self.s, Some(t))
+                    && !claimed.insert((t.profile_id.clone(), t.pin_key().to_owned()))
+            });
+            if duplicate_shared {
+                self.activate_in_place(&id);
+            } else {
+                self.activate(&id);
+            }
             if groups::innermost_group_of(&self.s.groups, id.as_str()).is_some() {
                 crate::shown_tabs::with_shown_tab(Arc::make_mut(&mut self.s.groups), &id);
             }
@@ -530,7 +540,9 @@ impl<'a> Tx<'a> {
                 self.clear_recently_closed(window.as_ref());
                 Ok(())
             }
-            Action::MoveTab { tab, window, index } => self.move_tab(&tab, &window, index),
+            Action::MoveTab { tab, window, index } => {
+                self.move_tab(&tab, &window, index).map(|_| ())
+            }
             Action::MoveTabs {
                 tabs,
                 window,
@@ -580,15 +592,18 @@ impl<'a> Tx<'a> {
                     t.custom_icon = icon.filter(|s| !s.is_empty())
                 })
                 .map(|_| ()),
-            Action::SetMuted { tab, muted } => self
-                .edit_tab(&tab, Topics::TABS, false, |t| t.muted = muted)
-                .map(|_| ()),
+            Action::SetMuted { tab, muted } => {
+                let target = crate::pin_share::live_page_of(self.s, &tab);
+                self.edit_tab(&target, Topics::TABS, false, |t| t.muted = muted)
+                    .map(|_| ())
+            }
             Action::SetSiteMuted { tab, muted } => self.set_site_muted(&tab, muted),
             Action::SetZoom { tab, zoom } => {
                 if !(zoom.is_finite() && (0.25..=5.0).contains(&zoom)) {
                     return Err(ActionError::Invalid("zoom must be between 25% and 500%"));
                 }
-                self.edit_tab(&tab, Topics::TABS, false, |t| t.zoom = zoom)
+                let target = crate::pin_share::live_page_of(self.s, &tab);
+                self.edit_tab(&target, Topics::TABS, false, |t| t.zoom = zoom)
                     .map(|_| ())
             }
             Action::SetEngine { tab, engine } => self
@@ -950,8 +965,28 @@ impl BrowserState {
         let authored_pins = tx.s.clone();
         tx.mirror_pins(&empty, &HashSet::new());
         tx.mirror_top_apps(&empty, &authored_pins);
+        tx.mirror_tabs(&empty);
         tx.activate_shown_at_load();
         self
+    }
+
+    pub fn switch_target(&self, action: &Action) -> Option<TabId> {
+        match action {
+            Action::ActivateTab { tab } => Some(tab.clone()),
+            Action::SelectTabAt { window, index } => {
+                let mut copy = self.clone();
+                let ids = IdGen::new(0);
+                let tx = Tx::new(&mut copy, 0, &ids);
+                tx.numbered_pick(window, *index)
+            }
+            Action::CycleTab { window, delta } => {
+                let mut copy = self.clone();
+                let ids = IdGen::new(0);
+                let tx = Tx::new(&mut copy, 0, &ids);
+                tx.cycle_pick(window, *delta)
+            }
+            _ => None,
+        }
     }
 
     pub fn reduce(
@@ -981,11 +1016,10 @@ impl BrowserState {
     }
 
     fn is_fast_live_update(&self, id: &TabId, update: &PageUpdate) -> bool {
-        if update.url.is_some() || update.engine_tab_id.is_some() || update.requested.is_some() {
-            return false;
-        }
-        if self.settings.share_tabs_across_windows
-            && (update.title.is_some() || update.favicon.is_some() || update.security.is_some())
+        if update.url.is_some()
+            || update.engine_tab_id.is_some()
+            || update.requested.is_some()
+            || update.discarded.is_some()
         {
             return false;
         }
@@ -994,7 +1028,7 @@ impl BrowserState {
         };
         tab.pin.is_none()
             && !tab.live.peek
-            && tab.pin_key.is_none()
+            && !matches!(tab.page.kind, PageKind::Frozen { .. })
             && tab.live_item.is_none()
             && !self.in_pinned_container(id.as_str())
     }

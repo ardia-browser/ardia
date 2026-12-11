@@ -422,8 +422,13 @@ impl AppCoordinator {
         let state = self.store().snapshot();
         let mut primary_tabs = None;
         self.bridge.lock().lifecycle.begin_pass();
-        for window in state
-            .window_order
+        let mut pass_windows: Vec<WindowId> = Vec::with_capacity(state.window_order.len());
+        for id in state.focus_order.iter().chain(state.window_order.iter()) {
+            if !pass_windows.contains(id) {
+                pass_windows.push(id.clone());
+            }
+        }
+        for window in pass_windows
             .iter()
             .filter_map(|id| state.window(id.as_str()))
         {
@@ -839,7 +844,11 @@ impl AppCoordinator {
             };
             match engine.adopt_tab(engine_window, engine_tab) {
                 Ok(Adoption::Adopted) => {
-                    self.bridge.lock().tab_homes.insert(tab, target);
+                    let mut bridge = self.bridge.lock();
+                    bridge.tab_homes.insert(tab, target);
+                    bridge
+                        .engine_active
+                        .retain(|_, active| *active != engine_tab);
                 }
                 Ok(Adoption::Busy) => self.mark_dirty(),
                 Ok(Adoption::Refused) | Err(_) => {
@@ -1451,12 +1460,15 @@ impl AppCoordinator {
             }
         }
         for tab in before.iter().filter(|tab| !shown_now.contains(tab)) {
-            let shown_elsewhere = self
-                .bridge
-                .lock()
-                .shown
-                .iter()
-                .any(|(other, tabs)| *other != window.id && tabs.contains(tab));
+            let shown_elsewhere =
+                self.bridge
+                    .lock()
+                    .shown
+                    .iter()
+                    .any(|(other, tabs)| *other != window.id && tabs.contains(tab))
+                    || state.windows.values().any(|other| {
+                        other.id != window.id && shown_tabs(state, other).contains(tab)
+                    });
             if shown_elsewhere {
                 continue;
             }
@@ -2365,6 +2377,27 @@ impl AppCoordinator {
         self.mark_dirty();
     }
 
+    fn shared_sibling_materialized(
+        &self,
+        state: &BrowserState,
+        listed: &ardia_state::tabs::Tab,
+    ) -> bool {
+        if !ardia_state::pin_share::shares(state, Some(listed)) {
+            return false;
+        }
+        let bridge = self.bridge.lock();
+        state.tabs.values().any(|other| {
+            other.id != listed.id
+                && other.window_id != listed.window_id
+                && other.profile_id == listed.profile_id
+                && other.container_id == listed.container_id
+                && other.pin_key() == listed.pin_key()
+                && ardia_state::pin_share::shares(state, Some(other))
+                && (bridge.tabs.by_left(&other.id).is_some()
+                    || bridge.pending_restores.contains_key(&other.id))
+        })
+    }
+
     fn materialize(
         &self,
         state: &BrowserState,
@@ -2395,6 +2428,9 @@ impl AppCoordinator {
             }
         }
         let listed = state.tab(tab.as_str())?;
+        if self.shared_sibling_materialized(state, listed) {
+            return None;
+        }
         let profile = self.resolve_profile(&listed.profile_id)?;
         let restore = listed
             .page
@@ -6745,6 +6781,95 @@ mod tests {
             engine_restore_url("https://example.com"),
             "https://example.com"
         );
+    }
+
+    #[test]
+    fn round_trip_shared_tab_handoff_reactivates_engine_tab_and_keeps_it_shown() {
+        let world = World::new(0);
+        world
+            .app
+            .dispatch_action(Action::UpdateSettings {
+                patch: ardia_state::settings::SettingsPatch::new()
+                    .set("shareTabsAcrossWindows", true),
+                from_sync: false,
+            })
+            .unwrap();
+        let w1 = world.app.store().snapshot().window_order[0].clone();
+        let beta = open_tab(
+            &world,
+            &w1,
+            ardia_state::actions::NewTab {
+                url: Some("https://beta.example/".into()),
+                ..Default::default()
+            },
+        );
+        let alpha = open_tab(
+            &world,
+            &w1,
+            ardia_state::actions::NewTab {
+                url: Some("https://alpha.example/".into()),
+                ..Default::default()
+            },
+        );
+        world.pump();
+        let w2 = world
+            .app
+            .dispatch_action(Action::OpenWindow {
+                kind: WindowKind::Main,
+                profile: None,
+                url: None,
+                frame: None,
+            })
+            .unwrap()
+            .window
+            .unwrap();
+        world.pump();
+        let w2_alpha = world.app.store().snapshot().windows[&w2]
+            .tab_ids
+            .iter()
+            .find(|id| world.app.store().snapshot().tabs[*id].url == "https://alpha.example/")
+            .cloned()
+            .unwrap();
+        let engine_alpha = world.app.engine_tab(&alpha).unwrap();
+        assert_eq!(
+            world.app.bridge.lock().engine_active.get(&w1).copied(),
+            Some(engine_alpha)
+        );
+        world
+            .app
+            .dispatch_action(Action::ActivateTab { tab: w2_alpha })
+            .unwrap();
+        world.pump();
+        assert_eq!(
+            world.app.bridge.lock().engine_active.get(&w1).copied(),
+            None
+        );
+        assert_eq!(
+            world.app.bridge.lock().engine_active.get(&w2).copied(),
+            Some(engine_alpha)
+        );
+        let w1_alpha = world.app.store().snapshot().windows[&w1]
+            .tab_ids
+            .iter()
+            .find(|id| world.app.store().snapshot().tabs[*id].url == "https://alpha.example/")
+            .cloned()
+            .unwrap();
+        world
+            .app
+            .dispatch_action(Action::ActivateTab { tab: w1_alpha })
+            .unwrap();
+        world.pump();
+        assert_eq!(
+            world.app.bridge.lock().engine_active.get(&w1).copied(),
+            Some(engine_alpha)
+        );
+        let ew1 = world.app.engine_window(&w1).unwrap();
+        assert_eq!(
+            world.engine.active_tab(ew1),
+            Some(engine_alpha),
+            "returning the shared tab re-activates it in the engine window"
+        );
+        let _ = beta;
     }
 }
 

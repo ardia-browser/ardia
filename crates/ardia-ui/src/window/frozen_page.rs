@@ -31,21 +31,66 @@ fn still(picture: Option<Arc<Image>>) -> Option<AnyElement> {
     })
 }
 
+fn fallback(c: &Chrome, tab: &TabId) -> AnyElement {
+    let colors = window_colors(c.look.dark);
+    let title = c
+        .state
+        .tab(tab.as_str())
+        .map(|t| t.display_title())
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| "Tab open in another window".to_owned());
+    div()
+        .absolute()
+        .inset_0()
+        .size_full()
+        .bg(colors.crashed_background)
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(6.0))
+        .px(px(24.0))
+        .child(
+            div()
+                .max_w(px(360.0))
+                .truncate()
+                .text_size(px(14.0))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(c.p.text)
+                .child(title),
+        )
+        .child(
+            div()
+                .text_size(px(12.0))
+                .text_color(c.p.text_secondary)
+                .child("Open in another window — click to bring here"),
+        )
+        .into_any_element()
+}
+
 pub fn frozen_page(c: &Chrome, tab: &TabId, picture: Option<Arc<Image>>) -> AnyElement {
     let wash = window_colors(c.look.dark).frozen_wash;
-    let tab = tab.clone();
-    let selector = format!("frozen-page:{tab}");
+    let has_picture = picture.is_some();
+    let tab_id = tab.clone();
+    let selector = format!("frozen-page:{tab_id}");
     div()
         .id("frozen-page")
         .a11y_button(BRING_HERE_LABEL)
         .debug_selector(move || selector)
+        .cursor_pointer()
         .absolute()
         .inset_0()
         .size_full()
         .overflow_hidden()
-        .on_click(c.emit.click(Msg::Store(Action::ActivateTab { tab })))
+        .on_click(
+            c.emit
+                .click(Msg::Store(Action::ActivateTab { tab: tab_id })),
+        )
         .children(still(picture))
-        .child(div().absolute().inset_0().bg(wash))
+        .when(!has_picture, |this| this.child(fallback(c, tab)))
+        .when(has_picture, |this| {
+            this.child(div().absolute().inset_0().bg(wash))
+        })
         .into_any_element()
 }
 

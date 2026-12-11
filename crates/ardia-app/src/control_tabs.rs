@@ -813,11 +813,18 @@ impl AppCoordinator {
                 if method == "tabs.forward" {
                     shared_link_refusal(self, &state, &tab, "going forward")?;
                 }
+                let live = ardia_state::pin_share::live_page_of(&state, &tab);
+                let live_tab = state
+                    .tab(live.as_str())
+                    .cloned()
+                    .unwrap_or_else(|| t.clone());
                 let has_page =
-                    self.engine_tab(&tab).is_some() || self.internal_page_of(&tab).is_some();
+                    self.engine_tab(&live).is_some() || self.internal_page_of(&live).is_some();
                 let can = match method {
-                    "tabs.back" => t.live.can_go_back || self.internal_page_of(&tab).is_some(),
-                    "tabs.forward" => t.live.can_go_forward,
+                    "tabs.back" => {
+                        live_tab.live.can_go_back || self.internal_page_of(&live).is_some()
+                    }
+                    "tabs.forward" => live_tab.live.can_go_forward,
                     _ => true,
                 };
                 if !has_page || !can {
@@ -842,7 +849,7 @@ impl AppCoordinator {
                         ),
                     });
                 }
-                self.run_command_at(command, None, Some(t.window_id.clone()), Some(tab.clone()))
+                self.run_command_at(command, None, Some(live_tab.window_id.clone()), Some(live))
                     .map_err(|problem| {
                         ControlError::new("failed", format!("Tab {tab} didn't {what}: {problem}"))
                     })?;

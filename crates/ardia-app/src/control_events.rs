@@ -1233,7 +1233,12 @@ pub fn diff(
         if before.pin.is_some() && t.pin.is_none() {
             send("pin.removed", tab_data(next, id.as_str()));
         }
-        if before.live.audible != t.live.audible {
+        let was_frozen = matches!(
+            before.page.kind,
+            ardia_state::model::PageKind::Frozen { .. }
+        );
+        let is_frozen = matches!(t.page.kind, ardia_state::model::PageKind::Frozen { .. });
+        if before.live.audible != t.live.audible && !was_frozen && !is_frozen {
             send(
                 if t.live.audible {
                     "media.started"

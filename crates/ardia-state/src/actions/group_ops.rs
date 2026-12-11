@@ -350,7 +350,31 @@ impl Tx<'_> {
         if g.window_id == *window {
             return Ok(());
         }
-        self.require_window(window)?;
+        let target = self.require_window(window)?;
+        let source_main = self
+            .s
+            .windows
+            .get(&g.window_id)
+            .is_some_and(|w| w.kind == WindowKind::Main);
+        let shared_group = source_main
+            && target.kind == WindowKind::Main
+            && !g.profile_id.is_incognito()
+            && (g.pinned || crate::tab_share::shares_tabs(self.s));
+        if shared_group {
+            let pick = g
+                .tab_ids
+                .iter()
+                .filter_map(|id| self.s.tabs.get(id))
+                .fold(None::<&Arc<Tab>>, |best, t| match best {
+                    Some(b) if t.last_active_at <= b.last_active_at => Some(b),
+                    _ => Some(t),
+                })
+                .map(|t| t.id.clone());
+            if let Some(pick) = pick {
+                self.move_tab(&pick, window, usize::MAX)?;
+            }
+            return Ok(());
+        }
         let mut family: Vec<Arc<TabGroup>> = vec![Arc::clone(&g)];
         family.extend(
             groups::descendants(&self.s.groups, g.id.as_str())
@@ -471,9 +495,12 @@ impl Tx<'_> {
                 .iter()
                 .filter_map(|t| self.s.tabs.get(t))
                 .map(|t| {
-                    t.page
+                    let live = crate::pin_share::holder_of_page(Some(t))
+                        .and_then(|h| self.s.tabs.get(h))
+                        .unwrap_or(t);
+                    live.page
                         .pending_restore()
-                        .map_or_else(|| t.id.to_string(), str::to_owned)
+                        .map_or_else(|| live.id.to_string(), str::to_owned)
                 })
                 .collect();
             let entry = ClosedGroup {

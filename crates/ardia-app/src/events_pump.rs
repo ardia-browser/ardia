@@ -1796,8 +1796,14 @@ impl AppCoordinator {
             (bridge.tabs.by_right(&tab).cloned(), left_closed, trigger)
         };
         let shown = state.active_tab(window.as_str()).map(|t| t.id.clone());
+        let showing_frozen = shown.as_ref().is_some_and(|id| {
+            state
+                .tab(id.as_str())
+                .is_some_and(|t| matches!(t.page.kind, ardia_state::model::PageKind::Frozen { .. }))
+        });
         let follows = chosen.as_ref().filter(|chosen| {
             !left_closed
+                && !showing_frozen
                 && shown.as_ref() != Some(*chosen)
                 && state.window(window.as_str()).is_some_and(|w| {
                     state.tab(chosen.as_str()).is_some_and(|t| {

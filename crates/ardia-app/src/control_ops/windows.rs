@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use ardia_state::actions::Action;
 use ardia_state::model::TabLayout;
 use ardia_state::windows::WindowKind;
-use ardia_state::{BrowserState, TabId, WindowId};
+use ardia_state::{BrowserState, WindowId};
 use serde_json::{Value, json};
 
 use super::table::{Done, Run, SocketMethod};
@@ -193,37 +193,7 @@ fn switch_profile(
 fn merge(c: &AppCoordinator, _connection: u64, params: &Value) -> Result<Value, ControlError> {
     let state = c.store().snapshot();
     let target = window_of(&state, params.get("window"), NORMAL)?;
-    let others: Vec<WindowId> = state
-        .window_order
-        .iter()
-        .filter(|id| **id != target)
-        .filter(|id| {
-            state
-                .window(id.as_str())
-                .is_some_and(|w| w.kind == WindowKind::Main && !w.profile_id.is_incognito())
-        })
-        .cloned()
-        .collect();
-    let mut index = state.window(target.as_str()).map_or(0, |w| w.tab_ids.len());
-    for other in others {
-        let moving: Vec<TabId> = c
-            .store()
-            .snapshot()
-            .window(other.as_str())
-            .map(|w| w.tab_ids.clone())
-            .unwrap_or_default();
-        for tab in moving {
-            if c.dispatch_action(Action::MoveTab {
-                tab,
-                window: target.clone(),
-                index,
-            })
-            .is_ok()
-            {
-                index += 1;
-            }
-        }
-    }
+    c.merge_all_windows(&target);
     Ok(window_row(&c.store().snapshot(), target.as_str()))
 }
 

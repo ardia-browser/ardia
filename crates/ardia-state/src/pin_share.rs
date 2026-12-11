@@ -318,12 +318,21 @@ fn swap_window(w: &BrowserWindow, a: &TabId, b: &TabId) -> BrowserWindow {
     next
 }
 
-fn take_shown_fields(into: &mut Tab, from: &Tab) {
+pub(crate) fn take_shown_fields(into: &mut Tab, from: &Tab) {
     into.url = from.url.clone();
     into.title = from.title.clone();
     into.favicon = from.favicon.clone();
     into.muted = from.muted;
+    into.zoom = from.zoom;
     into.live.security = from.live.security;
+    into.live.audible = from.live.audible;
+    into.live.loading = from.live.loading;
+    into.live.unread_count = from.live.unread_count;
+    into.live.theme_color = from.live.theme_color;
+    into.live.icon_theme = from.live.icon_theme;
+    into.live.can_go_back = from.live.can_go_back;
+    into.live.can_go_forward = from.live.can_go_forward;
+    into.live.blocked_requests = from.live.blocked_requests;
 }
 
 pub fn freeze_onto(copy: &mut Tab, holder: &Tab) {
@@ -331,12 +340,21 @@ pub fn freeze_onto(copy: &mut Tab, holder: &Tab) {
     copy.page = frozen_on(copy, &holder.id);
 }
 
-fn shown_fields_differ(a: &Tab, b: &Tab) -> bool {
+pub(crate) fn shown_fields_differ(a: &Tab, b: &Tab) -> bool {
     a.url != b.url
         || a.title != b.title
         || a.favicon != b.favicon
         || a.muted != b.muted
+        || (a.zoom - b.zoom).abs() > 1e-6
         || a.live.security != b.live.security
+        || a.live.audible != b.live.audible
+        || a.live.loading != b.live.loading
+        || a.live.unread_count != b.live.unread_count
+        || a.live.theme_color != b.live.theme_color
+        || a.live.icon_theme != b.live.icon_theme
+        || a.live.can_go_back != b.live.can_go_back
+        || a.live.can_go_forward != b.live.can_go_forward
+        || a.live.blocked_requests != b.live.blocked_requests
 }
 
 pub struct Swapped {
@@ -622,6 +640,8 @@ pub fn settle_shared_pins(next: &BrowserState, prev: &BrowserState) -> Option<Br
             }
             let mut asleep = (*t).clone();
             asleep.page = asleep_from(&t);
+            asleep.live.loading = false;
+            asleep.live.audible = false;
             Arc::make_mut(&mut out.tabs).insert(id.clone(), Arc::new(asleep));
             edited = true;
             continue;
@@ -634,6 +654,8 @@ pub fn settle_shared_pins(next: &BrowserState, prev: &BrowserState) -> Option<Br
             } else {
                 asleep_from(&t)
             };
+            freed.live.loading = false;
+            freed.live.audible = false;
             Arc::make_mut(&mut out.tabs).insert(id.clone(), Arc::new(freed));
             edited = true;
             continue;

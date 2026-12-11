@@ -921,7 +921,9 @@ impl BrowserWindowView {
             ardia_telemetry::counts::count("window_store_batches_already_applied");
             return;
         }
-        if change.only_tab_details() && !self.shows_any(&change.state, &change.tabs) {
+        if change.only_tab_details()
+            && !self.shows_any(&change.state, &change.tabs, change.progress_only)
+        {
             ardia_telemetry::counts::count("window_ticks_skipped_for_other_windows");
             self.state = change.state;
             self.applied_revision = change.revision;
@@ -941,7 +943,7 @@ impl BrowserWindowView {
         );
     }
 
-    fn shows_any(&self, next: &BrowserState, tabs: &[TabId]) -> bool {
+    fn shows_any(&self, next: &BrowserState, tabs: &[TabId], progress_only: bool) -> bool {
         let own = &self.window_id;
         let in_window = |state: &BrowserState, tab: &TabId| {
             state.tab(tab.as_str()).is_some_and(|t| &t.window_id == own)
@@ -951,6 +953,9 @@ impl BrowserWindowView {
             .any(|tab| in_window(next, tab) || in_window(&self.state, tab))
         {
             return true;
+        }
+        if progress_only {
+            return false;
         }
         next.window(own.as_str()).is_some_and(|w| {
             w.tab_ids.iter().any(|id| {

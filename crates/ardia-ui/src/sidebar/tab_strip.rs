@@ -3949,14 +3949,13 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
                 w: &mut gpui::Window,
                 cx: &mut gpui::App| {
         let msg = match crate::sidebar::strip_drag::release(window, &store.snapshot().focus_order) {
-            Some(crate::sidebar::strip_drag::Release::Across(landing)) => Msg::Stores(vec![
-                Action::MoveTab {
-                    tab: landing.tab.clone(),
+            Some(crate::sidebar::strip_drag::Release::Across(landing)) => {
+                Msg::Stores(vec![Action::MoveTab {
+                    tab: landing.tab,
                     window: landing.window,
                     index: landing.index.unwrap_or(usize::MAX),
-                },
-                Action::ActivateTab { tab: landing.tab },
-            ]),
+                }])
+            }
             Some(crate::sidebar::strip_drag::Release::Outside { tab, at }) => Msg::TearOff {
                 tabs: vec![tab],
                 at,

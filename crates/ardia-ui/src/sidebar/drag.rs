@@ -1968,9 +1968,8 @@ pub fn land_cross(
     let msg = match crate::sidebar::strip_drag::release(window, &store.snapshot().focus_order) {
         Some(crate::sidebar::strip_drag::Release::Across(landing)) => {
             let tabs = carried(&moving, &landing.tab);
-            let last = tabs.last().cloned().unwrap_or_else(|| landing.tab.clone());
             let index = landing.index.unwrap_or(usize::MAX);
-            let mut actions: Vec<Action> = tabs
+            let actions: Vec<Action> = tabs
                 .into_iter()
                 .enumerate()
                 .map(|(i, tab)| Action::MoveTab {
@@ -1979,7 +1978,6 @@ pub fn land_cross(
                     index: index.saturating_add(i),
                 })
                 .collect();
-            actions.push(Action::ActivateTab { tab: last });
             Msg::Stores(actions)
         }
         Some(crate::sidebar::strip_drag::Release::Outside { tab, at }) => Msg::TearOff {

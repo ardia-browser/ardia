@@ -2125,22 +2125,28 @@ impl<'a> Runner<'a> {
         let mut outcomes = Map::new();
         for id in &ids {
             let state = self.s();
-            let outcome = match state.tab(id.as_str()) {
-                None => "gone",
-                Some(_) if self.c.shown_family(&state).contains(id) => "shown",
-                Some(_) if state.in_pinned_container(id.as_str()) => {
+            let target = ardia_state::pin_share::live_page_of(&state, id);
+            let shown = self.c.shown_family(&state);
+            let outcome = match (state.tab(id.as_str()), state.tab(target.as_str())) {
+                (None, _) | (_, None) => "gone",
+                (Some(_), Some(_)) if shown.contains(id) || shown.contains(&target) => "shown",
+                (Some(_), Some(_)) if state.in_pinned_container(id.as_str()) => {
                     self.act(Action::CloseTabs {
                         tabs: vec![id.clone()],
                         last_closes_window: false,
                     });
                     "asleep"
                 }
-                Some(t) if !t.page.has_page() => "already",
-                Some(_) => {
+                (Some(_), Some(live)) if !live.page.has_page() => "already",
+                (Some(_), Some(_)) => {
                     self.act(Action::SleepTabs {
                         tabs: vec![id.clone()],
                     });
-                    if self.s().tab(id.as_str()).is_some_and(|t| t.page.has_page()) {
+                    if self
+                        .s()
+                        .tab(target.as_str())
+                        .is_some_and(|t| t.page.has_page())
+                    {
                         "refused"
                     } else {
                         "asleep"
@@ -2162,7 +2168,13 @@ impl<'a> Runner<'a> {
             let state = self.s();
             let outcome = match state.tab(id.as_str()) {
                 None => "gone",
-                Some(t) if t.page.has_page() || t.url.is_empty() => "already",
+                Some(t)
+                    if t.page.has_page()
+                        || ardia_state::pin_share::holder_of(&state, id).is_some()
+                        || t.url.is_empty() =>
+                {
+                    "already"
+                }
                 Some(t) => {
                     let url = t.url.clone();
                     match self.act(Action::Navigate {

@@ -334,7 +334,7 @@ impl Tx<'_> {
         id: &TabId,
         window: &WindowId,
         index: usize,
-    ) -> Result<(), ActionError> {
+    ) -> Result<TabId, ActionError> {
         let tab = self.require_listed_tab(id)?;
         let target = self.require_window(window)?;
         if !target.kind.has_tabs() {
@@ -352,6 +352,41 @@ impl Tx<'_> {
             self.sidebar_moves.insert(id.clone());
         }
         if from != *window {
+            let source_main = self
+                .s
+                .windows
+                .get(&from)
+                .is_some_and(|w| w.kind == WindowKind::Main);
+            let shared_across = source_main
+                && target.kind == WindowKind::Main
+                && !tab.profile_id.is_incognito()
+                && self.s.split_of(id.as_str()).is_none()
+                && (self.s.in_pinned_container(id.as_str())
+                    || crate::pin_share::shared_list_tab(self.s, &tab));
+            if shared_across {
+                let copy = match self.mirrored_copy(window, &tab) {
+                    Some(existing) => existing,
+                    None => self.mirror_tab_into(&tab, window),
+                };
+                if index != usize::MAX
+                    && let Some(w) = self.window_mut(window)
+                {
+                    w.tab_ids.retain(|t| t != &copy);
+                    let at = index.min(w.tab_ids.len());
+                    w.tab_ids.insert(at, copy.clone());
+                    self.sidebar_moves.insert(copy.clone());
+                }
+                self.reorder_window(window);
+                self.activate(&copy);
+                let landed = self
+                    .s
+                    .windows
+                    .get(window)
+                    .and_then(|w| w.active_tab().cloned())
+                    .unwrap_or(copy);
+                self.out.tab = Some(landed.clone());
+                return Ok(landed);
+            }
             self.settle_peeks(&HashSet::from([id.clone()]));
             let gone = HashSet::from([id.clone()]);
             if let Some(split) = self.s.split_of(id.as_str()).cloned() {
@@ -405,7 +440,7 @@ impl Tx<'_> {
             }
             self.activate(id);
         }
-        Ok(())
+        Ok(id.clone())
     }
 
     pub(super) fn move_tabs(
@@ -831,35 +866,65 @@ impl Tx<'_> {
                 w.chrome.command_bar.open = false;
             })?;
         }
-        if self.out.changes.tabs.len() <= 1 && self.out.changes.windows.is_empty() {
-            let after = self.require_tab(id)?;
-            self.out.changes.page_details_only = only_page_details_changed(&tab, &after);
-            self.out.changes.progress_only = only_progress_changed(&tab, &after);
+        let only_self = self.out.changes.tabs.len() <= 1 && self.out.changes.windows.is_empty();
+        let after = self.require_tab(id)?;
+        let only_details = only_page_details_changed(&tab, &after);
+        let only_progress = only_progress_changed(&tab, &after);
+        if !only_progress
+            && !matches!(after.page.kind, PageKind::Frozen { .. })
+            && (self.s.settings.share_tabs_across_windows || after.pin_key.is_some())
+        {
+            for copy in crate::pin_share::frozen_copies_of(self.s, id) {
+                if crate::pin_share::shown_fields_differ(&copy, &after) {
+                    let _ = self.edit_tab(&copy.id, topics, !persisted && !restore_taken, |c| {
+                        crate::pin_share::take_shown_fields(c, &after);
+                    });
+                }
+            }
+        }
+        if only_self {
+            self.out.changes.page_details_only = only_details;
+            self.out.changes.progress_only = only_progress;
         }
         Ok(())
     }
 
+    fn is_tab_shown(&self, id: &TabId) -> bool {
+        let active = self
+            .s
+            .tabs
+            .get(id)
+            .and_then(|t| self.s.windows.get(&t.window_id))
+            .and_then(|w| w.active_tab());
+        active.is_some_and(|a| {
+            a == id
+                || self
+                    .s
+                    .split_of(a.as_str())
+                    .is_some_and(|s| s.tab_ids().contains(id))
+        })
+    }
+
     pub(super) fn sleep_tabs(&mut self, ids: &[TabId]) {
-        let listed: Vec<&TabId> = ids.iter().filter(|id| self.is_listed(id)).collect();
+        let listed: Vec<TabId> = ids
+            .iter()
+            .filter(|id| self.is_listed(id))
+            .cloned()
+            .collect();
+        let mut seen: HashSet<TabId> = HashSet::new();
         for id in listed {
-            let active = self
-                .s
-                .tabs
-                .get(id)
-                .and_then(|t| self.s.windows.get(&t.window_id))
-                .and_then(|w| w.active_tab());
-            let shown = active.is_some_and(|a| {
-                a == id
-                    || self
-                        .s
-                        .split_of(a.as_str())
-                        .is_some_and(|s| s.tab_ids().contains(id))
-            });
-            if shown {
+            if self.is_tab_shown(&id) {
                 continue;
             }
-            let discarded = !self.s.in_pinned_container(id.as_str());
-            if let Some(t) = self.tab_mut(id) {
+            let target = crate::pin_share::live_page_of(self.s, &id);
+            if !seen.insert(target.clone())
+                || !self.is_listed(&target)
+                || self.is_tab_shown(&target)
+            {
+                continue;
+            }
+            let discarded = !self.s.in_pinned_container(target.as_str());
+            if let Some(t) = self.tab_mut(&target) {
                 t.page = TabPage {
                     kind: PageKind::Asleep,
                     wake: t.page.wake.clone(),
@@ -1274,6 +1339,23 @@ impl Tx<'_> {
     pub(super) fn cycle(&mut self, window: &WindowId, delta: i32) -> Result<(), ActionError> {
         let w = self.require_window(window)?;
         let active = w.active_tab().cloned();
+        let Some(next) = self.cycle_pick(window, delta) else {
+            return Ok(());
+        };
+        if Some(&next) != active.as_ref() {
+            if self.s.tabs.get(&next).is_some_and(|t| {
+                t.page.is_asleep() || crate::pin_share::is_page_unloaded(self.s, &t.id)
+            }) {
+                self.out.counts.push(("tab_steps_to_unloaded", 1));
+            }
+            self.switch_to(&next);
+        }
+        Ok(())
+    }
+
+    pub(super) fn cycle_pick(&self, window: &WindowId, delta: i32) -> Option<TabId> {
+        let w = self.s.windows.get(window)?;
+        let active = w.active_tab().cloned();
         let eligible = |_: &Tab| true;
         let rows: Vec<TabId> = self
             .numbered_tabs(window, &eligible)
@@ -1319,7 +1401,7 @@ impl Tx<'_> {
             }
         }
         if stops.is_empty() {
-            return Ok(());
+            return None;
         }
         let len = stops.len() as i64;
         let next = match active
@@ -1330,16 +1412,7 @@ impl Tx<'_> {
             None if delta > 0 => 0,
             None => len - 1,
         } as usize;
-        let next = stops[next].clone();
-        if Some(&next) != active.as_ref() {
-            if self.s.tabs.get(&next).is_some_and(|t| {
-                t.page.is_asleep() || crate::pin_share::is_page_unloaded(self.s, &t.id)
-            }) {
-                self.out.counts.push(("tab_steps_to_unloaded", 1));
-            }
-            self.switch_to(&next);
-        }
-        Ok(())
+        stops.get(next).cloned()
     }
 
     pub(super) fn select_at(
@@ -1354,7 +1427,7 @@ impl Tx<'_> {
         Ok(())
     }
 
-    fn numbered_pick(&self, window: &WindowId, index: Option<usize>) -> Option<TabId> {
+    pub(super) fn numbered_pick(&self, window: &WindowId, index: Option<usize>) -> Option<TabId> {
         let view = self.numbered_tabs(window, &|_| true);
         match index {
             Some(i) => view.get(i).cloned(),

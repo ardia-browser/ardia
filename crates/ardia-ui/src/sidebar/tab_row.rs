@@ -689,7 +689,7 @@ pub fn close_control(c: &Chrome, tab: &Tab) -> CloseControl {
             tooltip: shortcut("Close Tab"),
         };
     }
-    if !tab.page.has_page() {
+    if ardia_state::closed::is_closed_pin(c.state, &tab.id) {
         CloseControl {
             glyph: Icon::XMark,
             tooltip: "Remove Pinned Tab".to_owned(),

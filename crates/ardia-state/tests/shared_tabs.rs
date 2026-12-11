@@ -239,3 +239,352 @@ fn shared_unpinned_tab_page_updates_propagate_to_frozen_mirror() {
     }
     check_invariants(&w.state);
 }
+
+#[test]
+fn sleeping_a_shared_tab_or_frozen_copy_keeps_it_asleep_and_discarded() {
+    let mut w = World::new();
+    let a = w.open();
+    let b = w.open();
+    share(&mut w, true);
+    let stay = w.open_tab(&a, "stay.com");
+    let page = w.open_tab(&a, "sleep.com");
+    let copy = copy_of(&w, &b, "https://sleep.com").unwrap();
+    w.act(Action::ActivateTab { tab: stay.clone() });
+    w.act(Action::SleepTabs {
+        tabs: vec![page.clone()],
+    });
+    assert_eq!(w.state.tabs[&page].page.kind, PageKind::Asleep);
+    assert!(w.state.tabs[&page].live.discarded);
+    assert_eq!(w.state.tabs[&copy].page.kind, PageKind::Asleep);
+    w.open_tab(&a, "another.com");
+    assert_eq!(w.state.tabs[&page].page.kind, PageKind::Asleep);
+    assert_eq!(w.state.tabs[&copy].page.kind, PageKind::Asleep);
+    w.act(Action::ActivateTab { tab: page.clone() });
+    w.act(Action::UpdatePage {
+        tab: page.clone(),
+        update: ardia_state::actions::PageUpdate {
+            url: Some("https://sleep.com".into()),
+            ..Default::default()
+        },
+    });
+    w.act(Action::ActivateTab { tab: stay });
+    assert_eq!(
+        w.state.tabs[&copy].page.kind,
+        PageKind::Frozen {
+            holder: page.clone()
+        }
+    );
+    w.act(Action::SleepTabs {
+        tabs: vec![copy.clone()],
+    });
+    assert_eq!(w.state.tabs[&page].page.kind, PageKind::Asleep);
+    assert!(w.state.tabs[&page].live.discarded);
+    assert_eq!(w.state.tabs[&copy].page.kind, PageKind::Asleep);
+    check_invariants(&w.state);
+}
+
+#[test]
+fn closing_an_active_shared_tab_does_not_let_a_background_window_steal_the_successor() {
+    let mut w = World::new();
+    let a = w.open();
+    let b = w.open();
+    share(&mut w, true);
+    let _first = w.open_tab(&a, "first.com");
+    let _second = w.open_tab(&a, "second.com");
+    let extras: Vec<TabId> = w
+        .state
+        .tabs
+        .values()
+        .filter(|t| t.url.is_empty())
+        .map(|t| t.id.clone())
+        .collect();
+    if !extras.is_empty() {
+        w.act(Action::CloseTabs {
+            tabs: extras,
+            last_closes_window: false,
+        });
+    }
+    let copy_second = copy_of(&w, &b, "https://second.com").unwrap();
+    w.act(Action::ActivateTab { tab: copy_second });
+    let a_second_before = copy_of(&w, &a, "https://second.com").unwrap();
+    w.act(Action::ActivateTab {
+        tab: a_second_before,
+    });
+    let a_second = copy_of(&w, &a, "https://second.com").unwrap();
+    let a_first = copy_of(&w, &a, "https://first.com").unwrap();
+    assert!(w.state.tabs[&a_first].page.has_page());
+    assert_eq!(w.state.windows[&a].active_tab(), Some(&a_second));
+    let b_second = copy_of(&w, &b, "https://second.com").unwrap();
+    assert_eq!(w.state.windows[&b].active_tab(), Some(&b_second));
+    w.close(&[&a_second]);
+    let kept_a = copy_of(&w, &a, "https://first.com").unwrap();
+    let kept_b = copy_of(&w, &b, "https://first.com").unwrap();
+    assert!(w.state.tabs[&kept_a].page.has_page());
+    assert_eq!(w.state.windows[&a].active_tab(), Some(&kept_a));
+    assert_eq!(
+        w.state.tabs[&kept_b].page.kind,
+        PageKind::Frozen { holder: kept_a }
+    );
+    assert_eq!(w.state.windows[&b].active_tab(), Some(&kept_b));
+    check_invariants(&w.state);
+}
+
+#[test]
+fn moving_a_shared_tab_or_group_between_windows_hands_off_without_deleting_or_closing_source() {
+    let mut w = World::new();
+    let a = w.open();
+    let b = w.open();
+    share(&mut w, true);
+    let one = w.open_tab(&a, "one.com");
+    let two = w.open_tab(&a, "two.com");
+    let blanks: Vec<TabId> = w
+        .state
+        .tabs
+        .values()
+        .filter(|t| t.url.is_empty())
+        .map(|t| t.id.clone())
+        .collect();
+    if !blanks.is_empty() {
+        w.act(Action::CloseTabs {
+            tabs: blanks,
+            last_closes_window: false,
+        });
+    }
+    w.act(Action::MoveTab {
+        tab: two,
+        window: b.clone(),
+        index: usize::MAX,
+    });
+    assert!(w.state.windows.contains_key(&a));
+    assert_eq!(listed(&w, &a), ["https://one.com", "https://two.com"]);
+    assert_eq!(listed(&w, &b), ["https://one.com", "https://two.com"]);
+    let b_two = copy_of(&w, &b, "https://two.com").unwrap();
+    let a_two = copy_of(&w, &a, "https://two.com").unwrap();
+    assert!(w.state.tabs[&b_two].page.has_page());
+    assert_eq!(
+        w.state.tabs[&a_two].page.kind,
+        PageKind::Frozen { holder: b_two }
+    );
+    let grp = w
+        .act(Action::CreateGroup {
+            tabs: vec![one],
+            name: "Docs".into(),
+        })
+        .group
+        .unwrap();
+    w.act(Action::MoveGroupToWindow {
+        group: grp,
+        window: b.clone(),
+    });
+    assert_eq!(listed(&w, &a), ["https://one.com", "https://two.com"]);
+    assert_eq!(listed(&w, &b), ["https://one.com", "https://two.com"]);
+    let b_one = copy_of(&w, &b, "https://one.com").unwrap();
+    assert!(w.state.tabs[&b_one].page.has_page());
+    let work = w
+        .act(Action::CreateProfile {
+            name: "Work".into(),
+            color: None,
+            icon: None,
+        })
+        .profile
+        .unwrap();
+    let c = w
+        .act(Action::OpenWindow {
+            kind: WindowKind::Main,
+            profile: Some(work),
+            url: None,
+            frame: None,
+        })
+        .window
+        .unwrap();
+    w.act(Action::MoveTab {
+        tab: b_one,
+        window: c.clone(),
+        index: usize::MAX,
+    });
+    assert_eq!(listed(&w, &c), ["https://one.com", "https://two.com"]);
+    let c_one = copy_of(&w, &c, "https://one.com").unwrap();
+    assert!(w.state.tabs[&c_one].page.has_page());
+    check_invariants(&w.state);
+}
+
+#[test]
+fn muting_zooming_and_live_updates_sync_across_shared_copies_on_fast_path() {
+    let mut w = World::new();
+    let a = w.open();
+    let b = w.open();
+    share(&mut w, true);
+    let page = w.open_tab(&a, "media.com");
+    let copy = copy_of(&w, &b, "https://media.com").unwrap();
+    w.act(Action::SetMuted {
+        tab: copy.clone(),
+        muted: true,
+    });
+    assert!(w.state.tabs[&page].muted);
+    assert!(w.state.tabs[&copy].muted);
+    w.act(Action::SetZoom {
+        tab: copy.clone(),
+        zoom: 1.5,
+    });
+    assert!((w.state.tabs[&page].zoom - 1.5).abs() < 1e-6);
+    assert!((w.state.tabs[&copy].zoom - 1.5).abs() < 1e-6);
+    let out = w.act(Action::UpdatePage {
+        tab: page.clone(),
+        update: ardia_state::actions::PageUpdate {
+            title: Some("Track 1".into()),
+            audible: Some(true),
+            loading: Some(true),
+            unread_count: Some(3),
+            can_go_back: Some(true),
+            can_go_forward: Some(true),
+            blocked_requests: Some(4),
+            theme_color: Some(Some([0x11, 0x22, 0x33, 0xFF].into())),
+            ..Default::default()
+        },
+    });
+    assert!(out.changes.page_details_only);
+    assert!(!out.changes.progress_only);
+    let mirror = &w.state.tabs[&copy];
+    assert_eq!(mirror.title, "Track 1");
+    assert!(mirror.live.audible);
+    assert!(mirror.live.loading);
+    assert_eq!(mirror.live.unread_count, 3);
+    assert!(mirror.live.can_go_back);
+    assert!(mirror.live.can_go_forward);
+    assert_eq!(mirror.live.blocked_requests, 4);
+    assert_eq!(
+        mirror.live.theme_color,
+        Some([0x11, 0x22, 0x33, 0xFF].into())
+    );
+    let tick = w.act(Action::UpdatePage {
+        tab: page.clone(),
+        update: ardia_state::actions::PageUpdate {
+            progress: Some(0.5),
+            ..Default::default()
+        },
+    });
+    assert!(tick.changes.page_details_only);
+    assert!(tick.changes.progress_only);
+    assert_eq!(tick.changes.tabs, vec![page]);
+    check_invariants(&w.state);
+}
+
+#[test]
+fn closing_a_frozen_shared_tab_or_group_keeps_the_holders_restore_id() {
+    let mut w = World::new();
+    let a = w.open();
+    let b = w.open();
+    share(&mut w, true);
+    let page = w.open_tab(&a, "hist.com");
+    let copy = copy_of(&w, &b, "https://hist.com").unwrap();
+    w.close(&[&copy]);
+    let entry = w.state.closed.tabs.first().expect("closed tab entry");
+    assert_eq!(entry.restore_from.as_deref(), Some(page.as_str()));
+
+    let g1 = w.open_tab(&a, "g1.com");
+    let g2 = w.open_tab(&a, "g2.com");
+    w.act(Action::CreateGroup {
+        tabs: vec![g1.clone(), g2.clone()],
+        name: "Bundle".into(),
+    });
+    let b_group = w
+        .state
+        .groups
+        .values()
+        .find(|g| g.window_id == b && g.name == "Bundle")
+        .map(|g| g.id.clone())
+        .unwrap();
+    w.act(Action::CloseGroup { group: b_group });
+    let closed_group = w.state.closed.groups.first().expect("closed group entry");
+    let ids = closed_group.tab_ids.as_ref().expect("restore ids");
+    assert!(ids.contains(&g1.to_string()));
+    assert!(ids.contains(&g2.to_string()));
+    check_invariants(&w.state);
+}
+
+#[test]
+fn hydrating_shared_tabs_clears_saved_asleep_copies_and_mirrors_lists() {
+    let mut w = World::new();
+    let a = w.open();
+    let b = w.open();
+    share(&mut w, true);
+    w.open_tab(&a, "one.com");
+    w.open_tab(&a, "two.com");
+    let doc = match w.state.to_session_value() {
+        serde_json::Value::Object(doc) => doc,
+        other => panic!("session is not an object: {other}"),
+    };
+    let (data, _) = ardia_state::persistence::session::session_from_doc(
+        doc,
+        ardia_state::persistence::session::LoadOptions::default(),
+    );
+    let (hydrated, _) = ardia_state::BrowserState::hydrate(data, 10_000);
+    let b_tabs: Vec<&ardia_state::tabs::Tab> = hydrated.windows[&b]
+        .tab_ids
+        .iter()
+        .filter_map(|id| hydrated.tabs.get(id).map(|t| &**t))
+        .filter(|t| !t.url.is_empty())
+        .collect();
+    assert_eq!(b_tabs.len(), 2);
+    assert!(b_tabs.iter().all(|t| !t.page.is_asleep()));
+    check_invariants(&hydrated);
+}
+
+#[test]
+fn duplicate_cleanup_keeps_a_shared_tab_shown_in_another_window() {
+    let mut w = World::new();
+    let a = w.open();
+    let b = w.open();
+    share(&mut w, true);
+    let stay = w.open_tab(&a, "stay.com");
+    let first = w.open_tab(&a, "dup.com");
+    let second = w.open_tab(&a, "dup.com");
+    let b_first = w
+        .order(&b)
+        .into_iter()
+        .find(|id| w.state.tabs[id].pin_key() == first.as_str())
+        .unwrap();
+    w.act(Action::ActivateTab { tab: b_first });
+    w.act(Action::ActivateTab {
+        tab: second.clone(),
+    });
+    w.act(Action::ActivateTab { tab: stay });
+    let dups = ardia_state::duplicate_tabs::duplicate_tab_ids(&w.state, a.as_str());
+    assert_eq!(dups, vec![second]);
+    check_invariants(&w.state);
+}
+
+#[test]
+fn closing_a_popover_or_command_bar_does_not_cancel_an_in_flight_handoff() {
+    let mut w = World::new();
+    let a = w.open();
+    let b = w.open();
+    share(&mut w, true);
+    w.open_tab(&a, "page.com");
+    w.act(Action::SetPopover {
+        window: b.clone(),
+        popover: Some(ardia_state::windows::Popover::Custom("search".into())),
+    });
+    w.act(Action::SetCommandBar {
+        window: b.clone(),
+        state: ardia_state::windows::CommandBarState {
+            open: true,
+            initial_text: "page".into(),
+            ..Default::default()
+        },
+    });
+    let copy = copy_of(&w, &b, "https://page.com").unwrap();
+    let mut handoffs = ardia_state::pin_handoff::PinHandoffs::<u8>::default();
+    let begun = w.state.clone();
+    let request = handoffs.begin(&begun, &copy).unwrap();
+    w.act(Action::SetPopover {
+        window: b.clone(),
+        popover: None,
+    });
+    w.act(Action::SetCommandBar {
+        window: b,
+        state: ardia_state::windows::CommandBarState::default(),
+    });
+    handoffs.note_windows(&w.state, &begun);
+    assert!(handoffs.is_current(&request, &w.state));
+}

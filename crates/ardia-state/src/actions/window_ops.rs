@@ -1122,8 +1122,8 @@ impl Tx<'_> {
             match mirrored {
                 Some(copy) => shown.push(copy),
                 None => {
-                    self.move_tab(tab, window, usize::MAX)?;
-                    shown.push(tab.clone());
+                    let landed = self.move_tab(tab, window, usize::MAX)?;
+                    shown.push(landed);
                 }
             }
         }
@@ -1142,7 +1142,7 @@ impl Tx<'_> {
         Ok(())
     }
 
-    fn mirrored_copy(&self, window: &WindowId, tab: &Tab) -> Option<TabId> {
+    pub(super) fn mirrored_copy(&self, window: &WindowId, tab: &Tab) -> Option<TabId> {
         self.s
             .windows
             .get(window)?
@@ -1150,8 +1150,11 @@ impl Tx<'_> {
             .iter()
             .find(|id| {
                 **id != tab.id
+                    && self.s.split_of(id.as_str()).is_none()
                     && self.s.tabs.get(*id).is_some_and(|c| {
-                        c.profile_id == tab.profile_id && c.pin_key() == tab.pin_key()
+                        c.profile_id == tab.profile_id
+                            && c.container_id == tab.container_id
+                            && c.pin_key() == tab.pin_key()
                     })
             })
             .cloned()

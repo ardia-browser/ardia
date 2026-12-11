@@ -993,11 +993,11 @@ impl CommandPanel {
             return SuggestionResult::default();
         }
         let profile = Self::profile_of(state, window);
-        let tabs: Vec<OpenTabRow<'_>> = state
-            .tabs
-            .values()
-            .filter(|tab| tab.profile_id == profile && !tab.live.peek)
-            .map(|tab| OpenTabRow {
+        let open_tabs = ardia_state::tab_share::open_tabs_by_use(state, &profile, window);
+        let tabs: Vec<OpenTabRow<'_>> = open_tabs
+            .iter()
+            .filter(|(tab, _)| !tab.live.peek)
+            .map(|(tab, _)| OpenTabRow {
                 id: &tab.id,
                 url: &tab.url,
                 title: &tab.title,
@@ -2732,5 +2732,76 @@ mod tests {
         let h2 = panel.known_hosts(&s, &win_p2, &indexed);
         assert!(h2.iter().any(|h| h == "p2-tab.example"));
         assert!(!h2.iter().any(|h| h == "p1-tab.example"));
+    }
+
+    #[gpui::test]
+    fn suggest_lists_each_shared_tab_once_across_windows(cx: &mut gpui::TestAppContext) {
+        use ardia_state::actions::Action;
+        let ids = ardia_state::IdGen::with_launch("shared-suggest");
+        let mut s = BrowserState::from_session(SessionData::fresh(LoadOptions::default()), 1_000);
+        s.apply(
+            Action::UpdateSettings {
+                patch: ardia_state::settings::SettingsPatch::new()
+                    .set("shareTabsAcrossWindows", true)
+                    .set("showBookmarks", false)
+                    .set("commandBarHistory", false),
+                from_sync: false,
+            },
+            1_000,
+            &ids,
+        )
+        .unwrap();
+        let _w1 = s
+            .apply(
+                Action::OpenWindow {
+                    kind: ardia_state::windows::WindowKind::Main,
+                    profile: None,
+                    url: Some("https://shared-unique-example.test/docs".into()),
+                    frame: None,
+                },
+                2_000,
+                &ids,
+            )
+            .unwrap()
+            .window
+            .unwrap();
+        let w2 = s
+            .apply(
+                Action::OpenWindow {
+                    kind: ardia_state::windows::WindowKind::Main,
+                    profile: None,
+                    url: None,
+                    frame: None,
+                },
+                3_000,
+                &ids,
+            )
+            .unwrap()
+            .window
+            .unwrap();
+        let mut panel = cx.update(CommandPanel::new);
+        panel.typed = "shared-unique-example".into();
+        let index = panel.index(&s, &w2);
+        let res = panel.suggest(&s, &w2, false, 4_000, &index.index);
+        let matching: Vec<&Option<TabId>> = res
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Suggestion::Page { url, tab_id, .. }
+                    if url.contains("shared-unique-example.test") =>
+                {
+                    Some(tab_id)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(matching.len(), 1);
+        let copy = s.windows[&w2]
+            .tab_ids
+            .iter()
+            .find(|id| s.tabs[*id].url.contains("shared-unique-example.test"))
+            .cloned()
+            .unwrap();
+        assert_eq!(matching[0].as_ref(), Some(&copy));
     }
 }

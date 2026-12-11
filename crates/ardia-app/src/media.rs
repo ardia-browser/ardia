@@ -733,10 +733,12 @@ impl AppCoordinator {
     }
 
     pub(crate) fn media_pip_open_for(&self, tab: &TabId) -> bool {
-        self.bridge.lock().media.book.pip_open.contains(tab)
+        let live = ardia_state::pin_share::live_page_of(&self.store.snapshot(), tab);
+        self.bridge.lock().media.book.pip_open.contains(&live)
     }
 
     pub(crate) fn toggle_pip_for(&self, tab: TabId) {
+        let tab = ardia_state::pin_share::live_page_of(&self.store.snapshot(), &tab);
         if !self.media_pip_open_for(&tab) {
             ardia_ui::UiHost::enter_pip(self, tab);
             return;

@@ -354,12 +354,21 @@ impl Tx<'_> {
                     .collect()
             })
             .unwrap_or_default();
+        let restore_from = crate::pin_share::holder_of_page(Some(tab))
+            .and_then(|h| self.s.tabs.get(h))
+            .map(|holder| {
+                holder
+                    .page
+                    .pending_restore()
+                    .map_or_else(|| holder.id.to_string(), str::to_owned)
+            })
+            .or_else(|| tab.page.pending_restore().map(str::to_owned));
         ClosedTab {
             kind: crate::closed::ClosedKind::Tab,
             id: self.ids.entry("ct"),
             tab: tab.snapshot(),
             tab_id: Some(tab.id.clone()),
-            restore_from: tab.page.pending_restore().map(str::to_owned),
+            restore_from,
             close_batch: batch.map(str::to_owned),
             window_id: tab.window_id.clone(),
             index,
@@ -708,7 +717,21 @@ impl Tx<'_> {
                 && (self.s.tabs.get(&active).is_some_and(|t| t.page.is_asleep())
                     || Some(&active) != w.active_tab())
             {
-                self.activate(&active);
+                let holder_shown = crate::pin_share::holder_of(self.s, &active).is_some_and(|h| {
+                    self.s.windows.get(&h.window_id).is_some_and(|ow| {
+                        ow.active_tab() == Some(&h.id)
+                            || ow.active_tab().is_some_and(|a| {
+                                self.s
+                                    .split_of(a.as_str())
+                                    .is_some_and(|s| s.tab_ids().contains(&h.id))
+                            })
+                    })
+                });
+                if !record && holder_shown {
+                    self.activate_in_place(&active);
+                } else {
+                    self.activate(&active);
+                }
             }
         }
         if record && !closed.is_empty() {

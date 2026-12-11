@@ -135,12 +135,10 @@ pub fn clean_tile_letters(input: &str) -> Option<String> {
 }
 
 pub fn site_letter_of(tab: &Tab) -> String {
-    let site = tab
-        .pinned_url
-        .as_deref()
-        .filter(|url| !url.is_empty())
-        .unwrap_or(&tab.url);
-    tile_letter_of(site, tab.custom_title.as_deref().unwrap_or(&tab.title))
+    tile_letter_of(
+        tab.pin_home(),
+        tab.custom_title.as_deref().unwrap_or(&tab.title),
+    )
 }
 
 pub fn tile_letters_of(tab: &Tab) -> String {

@@ -11,8 +11,9 @@ Deletes the caches of pull requests that are no longer open, for each --drop-pre
 prefix every cache on every branch (a key no workflow makes any more), for each --main-only
 key prefix every cache outside main (open pull requests too: a cache only main should save),
 and for each --newest-only key prefix every cache but the newest one of each branch, since
-a branch cannot restore another branch's cache. With --max-total-gb, it then deletes the
-least recently used caches until the rest fit in that many GB.
+a branch cannot restore another branch's cache. With --max-total-gb, it then deletes caches
+until the rest fit in that many GB: other branches' first, since every branch restores main's,
+then main's, each least recently used first.
 
   scripts/ci/prune-caches.mjs [--dry-run] [--repo <owner/name>] [--drop-prefix <key prefix>]...
                               [--main-only <key prefix>]... [--newest-only <key prefix>]...
@@ -60,10 +61,15 @@ export function plan({ caches, openPulls, newestOnly, mainOnly = [], dropPrefixe
   }
   const kept = caches.filter((cache) => !doomed.has(cache.id));
   let total = kept.reduce((sum, cache) => sum + cache.size, 0);
-  const leastRecentlyUsedFirst = kept.sort(
-    (one, other) => (one.lastAccessedAt || one.createdAt).localeCompare(other.lastAccessedAt || other.createdAt) || one.createdAt.localeCompare(other.createdAt) || one.id - other.id,
+  const sharedByEveryBranch = (cache) => (cache.ref === MAIN_REF ? 1 : 0);
+  const evictionOrder = kept.sort(
+    (one, other) =>
+      sharedByEveryBranch(one) - sharedByEveryBranch(other) ||
+      (one.lastAccessedAt || one.createdAt).localeCompare(other.lastAccessedAt || other.createdAt) ||
+      one.createdAt.localeCompare(other.createdAt) ||
+      one.id - other.id,
   );
-  for (const cache of leastRecentlyUsedFirst) {
+  for (const cache of evictionOrder) {
     if (total <= maxTotalBytes) break;
     doomed.set(cache.id, { ...cache, why: `least recently used while caches exceed ${maxTotalBytes / GB} GB` });
     total -= cache.size;

@@ -193,6 +193,16 @@ test("budget eviction counts only what the other rules keep and falls back to cr
   assert.deepEqual(doomed.map((item) => item.id), [1, 2]);
 });
 
+test("budget eviction takes other branches' caches before main's, which every branch restores", () => {
+  const caches = [
+    { ...cache(1, "gpui-linux-v3-main", MAIN, "2026-12-01T00:00:00Z"), size: 4 * GB, lastAccessedAt: "2026-12-11T01:00:00Z" },
+    { ...cache(2, "gpui-linux-v3-pr", "refs/pull/12/merge", "2026-12-02T00:00:00Z"), size: 4 * GB, lastAccessedAt: "2026-12-11T07:00:00Z" },
+    { ...cache(3, "turbo-main", MAIN, "2026-12-03T00:00:00Z"), size: 4 * GB, lastAccessedAt: "2026-12-11T05:00:00Z" },
+  ];
+  assert.deepEqual(plan({ caches, openPulls: [12], newestOnly: [], maxTotalBytes: 8 * GB }).map((item) => item.id), [2]);
+  assert.deepEqual(plan({ caches, openPulls: [12], newestOnly: [], maxTotalBytes: 4 * GB }).map((item) => item.id), [2, 1]);
+});
+
 test("--max-total-gb takes a positive number of GB", () => {
   assert.equal(parse(["--max-total-gb", "9"], {}).maxTotalBytes, 9 * GB);
   assert.equal(parse(["--max-total-gb", "9.5"], {}).maxTotalBytes, 9.5 * GB);
@@ -238,8 +248,10 @@ test("the Caches workflow keeps the repository under GitHub's free 10 GB, so a $
   assert.ok(total(left) <= options.maxTotalBytes, `the prune leaves ${total(left)} bytes`);
   const evicted = doomed.filter((item) => /least recently used/.test(item.why));
   assert.ok(evicted.length, "the snapshot needs budget eviction");
-  const newestEvicted = evicted.map((item) => item.lastAccessedAt).sort().at(-1);
-  assert.ok(left.every((item) => item.lastAccessedAt >= newestEvicted), "every cache kept was used more recently than every cache evicted for space");
+  const evictedMain = evicted.filter((item) => item.ref === MAIN);
+  const newestEvictedMain = evictedMain.map((item) => item.lastAccessedAt).sort().at(-1);
+  assert.ok(left.every((item) => item.ref === MAIN), "other branches' caches go before main's");
+  assert.ok(left.every((item) => !newestEvictedMain || item.lastAccessedAt >= newestEvictedMain), "every main cache kept was used more recently than every main cache evicted for space");
 });
 
 test("the Caches workflow prunes at least every half hour, since a cache over the free tier blocks every save until it runs", () => {

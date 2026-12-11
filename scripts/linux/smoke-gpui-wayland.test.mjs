@@ -517,7 +517,8 @@ test("the full-screen exit waits for the page back where it was on screen, not j
     fill({ ...PAGE_RECT, x: 0, y: 0 }, PAGE_COLOR);
     fill({ ...FIELD_RECT, x: FIELD_BOX.x, y: FIELD_BOX.y }, FIELD_COLOR);
   });
-  assert.match(pageBackAt(elsewhere, viewport, PAGE_RECT).why, /the page shows at 1000x900 \(0,0\), not back at 1000x900 \(240,100\)/);
+  assert.match(pageBackAt(elsewhere, viewport, PAGE_RECT).why, /the page shows at \(0,0\), not back at \(240,100\)/);
+  assert.equal(pageBackAt(windowed, viewport, { ...PAGE_RECT, width: 1100, height: 950 }).ok, true, "the size is checked against the viewport the page reported, the place against where it was");
 });
 
 test("a page that reports its windowed viewport before the compositor shows it there gets the sidebar click only once it is back", async (t) => {

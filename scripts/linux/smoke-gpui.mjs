@@ -941,8 +941,8 @@ export function pageBackAt(image, viewport, page) {
   const frame = findPage(image, viewport);
   if (!frame.ok) return frame;
   const shown = frame.page;
-  if (["x", "y", "width", "height"].every((key) => Math.abs(shown[key] - page[key]) <= 2)) return frame;
-  return { ...frame, ok: false, why: `the page shows at ${shown.width}x${shown.height} (${shown.x},${shown.y}), not back at ${page.width}x${page.height} (${page.x},${page.y})` };
+  if (Math.abs(shown.x - page.x) <= 2 && Math.abs(shown.y - page.y) <= 2) return frame;
+  return { ...frame, ok: false, why: `the page shows at (${shown.x},${shown.y}), not back at (${page.x},${page.y})` };
 }
 
 export function pageShare({ width, pixels }, box, [r, g, b] = PAGE_COLOR, tolerance = 8) {

@@ -214,7 +214,8 @@ if (args.includes("set")) {
   writeFileSync(${JSON.stringify(join(dir, "pointer-focus"))}, fullScreen ? "page" : "app");
 }
 if (args.includes("button3")) {
-  if (args.includes("release") && readFileSync(${JSON.stringify(join(dir, "pointer-focus"))}, "utf8") === "app") writeFileSync(${JSON.stringify(join(dir, "menu-open"))}, readFileSync(${JSON.stringify(join(dir, "cursor"))}, "utf8"));
+  const focus = ${JSON.stringify(join(dir, "pointer-focus"))};
+  if (args.includes("release") && (!existsSync(focus) || readFileSync(focus, "utf8") === "app")) writeFileSync(${JSON.stringify(join(dir, "menu-open"))}, readFileSync(${JSON.stringify(join(dir, "cursor"))}, "utf8"));
 } else if (args.includes("press")) {
   const origin = readFileSync(${JSON.stringify(join(dir, "page-origin"))}, "utf8");
   for (let count = 1; count <= ${clicks}; count += 1) await fetch(origin + "/event?type=click&count=" + count + "&seq=" + (10 + count));

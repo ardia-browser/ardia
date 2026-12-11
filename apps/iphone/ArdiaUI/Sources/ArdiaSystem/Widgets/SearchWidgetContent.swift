@@ -39,7 +39,10 @@
             Link(destination: search) { searchCapsule }
           }
           if size != .small, let voice = SystemLink.voiceSearch.url(signedWith: key) {
-            Link(destination: voice) { voiceButton }
+            Link(destination: voice) { roundButton(symbol: "mic.fill", label: "Voice Search") }
+          }
+          if size != .small, let incognito = SystemLink.incognito.url(signedWith: key) {
+            Link(destination: incognito) { roundButton(symbol: "eyes", label: "New Incognito Tab") }
           }
         }
       }
@@ -68,15 +71,15 @@
       .accessibilityLabel(Text("Search"))
     }
 
-    private var voiceButton: some View {
-      Image(systemName: "mic.fill")
+    private func roundButton(symbol: String, label: LocalizedStringResource) -> some View {
+      Image(systemName: symbol)
         .font(.system(size: 17, weight: .semibold))
         .foregroundStyle(ink)
         .frame(width: 44, height: 44)
         .background(capsuleFill, in: ContainerRelativeShape())
         .overlay { stroke }
         .widgetAccentable()
-        .accessibilityLabel(Text("Voice Search"))
+        .accessibilityLabel(Text(label))
     }
 
     @ViewBuilder

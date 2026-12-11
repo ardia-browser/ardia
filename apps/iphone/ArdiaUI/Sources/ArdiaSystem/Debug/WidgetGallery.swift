@@ -37,6 +37,33 @@
           } background: {
             WidgetPalette.plainBackground
           }
+          HStack(spacing: 20) {
+            tile(width: 158, height: 158) {
+              RecentTabsWidgetContent(snapshot: SystemDemo.phoneTabs, size: .small, key: nil)
+            } background: {
+              WidgetPalette.plainBackground
+            }
+            tile(width: 158, height: 158) {
+              RecentTabsWidgetContent(snapshot: .empty, size: .small, key: nil)
+            } background: {
+              WidgetPalette.plainBackground
+            }
+          }
+          tile(width: 338, height: 158) {
+            RecentTabsWidgetContent(snapshot: SystemDemo.phoneTabs, size: .medium, key: nil)
+          } background: {
+            WidgetPalette.plainBackground
+          }
+          tile(width: 338, height: 158) {
+            PinnedSitesWidgetContent(snapshot: SystemDemo.phoneTabs, key: nil)
+          } background: {
+            WidgetPalette.plainBackground
+          }
+          tile(width: 338, height: 158) {
+            PinnedSitesWidgetContent(snapshot: .empty, key: nil)
+          } background: {
+            WidgetPalette.plainBackground
+          }
         }
         .padding(.vertical, 24)
         .frame(maxWidth: .infinity)

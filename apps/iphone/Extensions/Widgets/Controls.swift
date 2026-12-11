@@ -37,3 +37,16 @@ struct IncognitoTabControl: ControlWidget {
     .description("Open a private tab in Ardia.")
   }
 }
+
+struct OpenWebsiteControl: ControlWidget {
+  var body: some ControlWidgetConfiguration {
+    AppIntentControlConfiguration(kind: "com.ardia.browser.ios.control.website", intent: OpenWebsiteControlIntent.self) { configuration in
+      ControlWidgetButton(action: configuration) {
+        Label(configuration.host ?? String(localized: "Open Website"), systemImage: "globe")
+      }
+    }
+    .displayName("Open Website")
+    .description("Open a website you choose in Ardia.")
+    .promptsForUserConfiguration()
+  }
+}

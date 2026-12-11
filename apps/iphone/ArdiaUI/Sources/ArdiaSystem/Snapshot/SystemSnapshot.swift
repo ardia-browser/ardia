@@ -5,6 +5,8 @@ public nonisolated struct SystemSnapshot: Codable, Hashable, Sendable {
   public static let macLimit = 8
   public static let spaceLimit = 64
   public static let tabLimitPerDevice = 8
+  public static let recentTabLimit = 8
+  public static let pinnedSiteLimit = 8
 
   public var version: Int
   public var isSyncEnabled: Bool
@@ -13,6 +15,8 @@ public nonisolated struct SystemSnapshot: Codable, Hashable, Sendable {
   public var macTabs: [SystemDeviceTabs]
   public var color: String?
   public var exportedMs: Int64?
+  public var recentTabs: [SystemTab]
+  public var pinnedSites: [SystemTab]
 
   public init(
     isSyncEnabled: Bool = false,
@@ -20,7 +24,9 @@ public nonisolated struct SystemSnapshot: Codable, Hashable, Sendable {
     spaces: [SystemSpace] = [],
     macTabs: [SystemDeviceTabs] = [],
     color: String? = nil,
-    exportedMs: Int64? = nil
+    exportedMs: Int64? = nil,
+    recentTabs: [SystemTab] = [],
+    pinnedSites: [SystemTab] = []
   ) {
     version = Self.currentVersion
     self.isSyncEnabled = isSyncEnabled
@@ -29,6 +35,8 @@ public nonisolated struct SystemSnapshot: Codable, Hashable, Sendable {
     self.macTabs = macTabs
     self.color = color
     self.exportedMs = exportedMs
+    self.recentTabs = recentTabs
+    self.pinnedSites = pinnedSites
   }
 
   public init(from decoder: any Decoder) throws {
@@ -40,6 +48,8 @@ public nonisolated struct SystemSnapshot: Codable, Hashable, Sendable {
     macTabs = try container.decodeIfPresent([SystemDeviceTabs].self, forKey: .macTabs) ?? []
     color = try container.decodeIfPresent(String.self, forKey: .color)
     exportedMs = try container.decodeIfPresent(Int64.self, forKey: .exportedMs)
+    recentTabs = try container.decodeIfPresent([SystemTab].self, forKey: .recentTabs) ?? []
+    pinnedSites = try container.decodeIfPresent([SystemTab].self, forKey: .pinnedSites) ?? []
   }
 
   public static let empty = SystemSnapshot()
@@ -65,6 +75,8 @@ public nonisolated struct SystemSnapshot: Codable, Hashable, Sendable {
       .prefix(Self.macLimit)
     )
     copy.color = color.flatMap(SystemText.color)
+    copy.recentTabs = Array(SystemText.unique(recentTabs.compactMap { $0.sanitized() }.filter { $0.tabID != nil }).prefix(Self.recentTabLimit))
+    copy.pinnedSites = Array(SystemText.unique(pinnedSites.compactMap { $0.sanitized() }.map { SystemTab(title: $0.title, url: $0.url) }).prefix(Self.pinnedSiteLimit))
     return copy
   }
 }

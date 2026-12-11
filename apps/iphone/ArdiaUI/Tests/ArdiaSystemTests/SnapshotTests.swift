@@ -78,4 +78,33 @@ struct SnapshotTests {
     let snapshot = SystemSnapshot(isSyncEnabled: true, macs: devices.map(\.device), macTabs: devices)
     #expect(SnapshotStore.encode(snapshot) == nil)
   }
+
+  @Test func recentTabsLeaveOutIncognitoAndBlankTabsAndPutTheLatestFirst() {
+    let candidates = [
+      SystemTabCandidate(id: "old", title: "Old", url: "https://old.example/", isPrivate: false, lastActiveMs: 1),
+      SystemTabCandidate(id: "secret", title: "Secret", url: "https://secret.example/", isPrivate: true, lastActiveMs: 99),
+      SystemTabCandidate(id: "blank", title: "", url: "", isPrivate: false, lastActiveMs: 50),
+      SystemTabCandidate(id: "file", title: "File", url: "file:///etc/passwd", isPrivate: false, lastActiveMs: 40),
+      SystemTabCandidate(id: "new", title: "New", url: "https://new.example/", isPrivate: false, lastActiveMs: 30),
+      SystemTabCandidate(id: "bad/id", title: "Bad", url: "https://bad.example/", isPrivate: false, lastActiveMs: 20),
+    ] + (0..<12).map { SystemTabCandidate(id: "t\($0)", title: "T", url: "https://t\($0).example/", isPrivate: false, lastActiveMs: 0) }
+    let recent = SystemTabCandidate.recentTabs(candidates)
+    #expect(recent.prefix(2).map(\.tabID) == ["new", "old"])
+    #expect(recent.count == SystemSnapshot.recentTabLimit)
+    #expect(!recent.contains { $0.url.contains("secret") || $0.url.contains("bad") || $0.tabID == "blank" || $0.tabID == "file" })
+  }
+
+  @Test func phoneTabsSurviveARoundTripAndOlderFilesStillDecode() throws {
+    let scratch = try ScratchDirectory()
+    let store = SnapshotStore(directory: scratch.url)
+    var snapshot = SystemDemo.phoneTabs
+    snapshot.recentTabs.append(SystemTab(title: "No Id", url: "https://noid.example/"))
+    snapshot.pinnedSites.append(SystemTab(title: "Script", url: "javascript:alert(1)"))
+    #expect(store.save(snapshot))
+    let loaded = store.load()
+    #expect(loaded.recentTabs == SystemDemo.phoneTabs.recentTabs)
+    #expect(loaded.pinnedSites == SystemDemo.phoneTabs.pinnedSites)
+    let older = SnapshotStore.decode(Data(#"{"version":1,"isSyncEnabled":true,"macTabs":[]}"#.utf8))
+    #expect(older.recentTabs.isEmpty && older.pinnedSites.isEmpty)
+  }
 }

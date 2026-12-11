@@ -42,3 +42,35 @@ public nonisolated struct IncognitoControlIntent: AppIntent {
     return .result()
   }
 }
+
+public struct OpenWebsiteControlIntent: ControlConfigurationIntent {
+  public static let title: LocalizedStringResource = "Open Website"
+  public static let isDiscoverable = false
+  public static let supportedModes: IntentModes = .foreground
+
+  @Parameter(title: "Website")
+  public var website: String?
+
+  public init() {}
+
+  public init(website: String?) {
+    self.website = website
+  }
+
+  public nonisolated var host: String? { website.flatMap(Self.address).flatMap(WebLink.host(of:)) }
+
+  public nonisolated static func address(_ typed: String) -> String? {
+    let trimmed = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty, trimmed.utf8.count <= LinkRules.longestLink else { return nil }
+    if let clean = WebLink.clean(trimmed) { return clean }
+    guard !trimmed.contains(":"), !trimmed.contains(" "), trimmed.contains(".") else { return nil }
+    return WebLink.clean("https://" + trimmed)
+  }
+
+  @MainActor
+  public func perform() async throws -> some IntentResult {
+    guard let address = website.flatMap(Self.address) else { throw IntentFailure.notWebPage }
+    SystemLinkCenter.shared.deliver(.open(url: address))
+    return .result()
+  }
+}

@@ -4,7 +4,7 @@
 
   struct MacTabsEmptyView: View {
     let title: LocalizedStringResource
-    let message: LocalizedStringResource
+    let message: LocalizedStringResource?
     let symbol: String
     let size: SystemWidgetSize
 
@@ -24,10 +24,12 @@
         Text(title)
           .font(.headline)
           .foregroundStyle(.primary)
-        Text(message)
-          .font(.subheadline)
-          .foregroundStyle(.secondary)
-          .lineLimit(size == .large ? 4 : 2)
+        if let message {
+          Text(message)
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .lineLimit(size == .large ? 4 : 2)
+        }
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }

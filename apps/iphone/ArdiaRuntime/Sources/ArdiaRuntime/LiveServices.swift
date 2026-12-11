@@ -30,6 +30,9 @@ public final class LiveServices {
   private let web: WebSession
   private var started = false
   private var widgetWrite: Task<Void, Never>?
+  private var widgetSnapshot: SystemSnapshot?
+  private var reloadsAllWidgets = false
+  private var recentTabsWatch: Task<Void, Never>?
   private var privateBrowsingWatch: Task<Void, Never>?
 
   static weak var current: LiveServices?
@@ -106,6 +109,7 @@ public final class LiveServices {
     settings.ruleCount = { [weak rules] id in rules?.ruleCount(for: id) }
     nightShade.watch(web)
     watchPrivateBrowsingEnd()
+    watchRecentTabs()
     web.downloads.observer = DownloadRecorder(runtime: runtime, forwardingTo: web.downloads.observer)
     settings.hooks = SettingsHooks(
       refreshBlocking: { [weak web] in
@@ -166,12 +170,56 @@ public final class LiveServices {
   }
 
   private func writeWidgets(_ view: SyncView?) {
-    let snapshot = ViewMapping.widgetSnapshot(view: view, currentSpace: deckSource.snapshot.currentSpaceId)
+    var snapshot = ViewMapping.widgetSnapshot(view: view, currentSpace: deckSource.snapshot.currentSpaceId)
+    snapshot.recentTabs = recentTabs
+    write(snapshot, kinds: nil)
+  }
+
+  private var recentTabs: [SystemTab] {
+    SystemTabCandidate.recentTabs(
+      (model?.tabs.tabs ?? []).map { SystemTabCandidate(id: $0.id, title: $0.title, url: $0.url, isPrivate: $0.isPrivate, lastActiveMs: $0.lastActiveMs) })
+  }
+
+  private func watchRecentTabs() {
+    guard let model else { return }
+    recentTabsWatch = Task { [weak self] in
+      for await _ in Observations({ model.tabs.tabs }) {
+        try? await Task.sleep(for: .seconds(1))
+        guard let self, !Task.isCancelled else { return }
+        let recent = self.recentTabs
+        var snapshot: SystemSnapshot
+        if let current = self.widgetSnapshot {
+          snapshot = current
+        } else {
+          let stored = await Self.load()
+          snapshot = self.widgetSnapshot ?? stored
+        }
+        guard snapshot.recentTabs != recent else { continue }
+        snapshot.recentTabs = recent
+        self.write(snapshot, kinds: ["RecentTabs"])
+      }
+    }
+  }
+
+  private func write(_ snapshot: SystemSnapshot, kinds: [String]?) {
+    widgetSnapshot = snapshot
+    reloadsAllWidgets = reloadsAllWidgets || kinds == nil
     widgetWrite?.cancel()
     widgetWrite = Task {
       let saved = await Self.save(snapshot)
-      if saved, !Task.isCancelled { WidgetCenter.shared.reloadAllTimelines() }
+      guard saved, !Task.isCancelled else { return }
+      if self.reloadsAllWidgets {
+        self.reloadsAllWidgets = false
+        WidgetCenter.shared.reloadAllTimelines()
+      } else {
+        kinds?.forEach { WidgetCenter.shared.reloadTimelines(ofKind: $0) }
+      }
     }
+  }
+
+  @concurrent
+  nonisolated static func load() async -> SystemSnapshot {
+    SnapshotStore.shared?.load() ?? .empty
   }
 
   @concurrent

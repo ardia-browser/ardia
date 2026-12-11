@@ -32,6 +32,14 @@ struct IntentTests {
     #expect(throws: IntentFailure.notWebPage) { try IntentInput.webURL(url) }
   }
 
+  @Test(arguments: [
+    ("apple.com", "https://apple.com"), (" https://me:pw@news.example/a ", "https://news.example/a"), ("http://plain.example", "http://plain.example"),
+    ("javascript:alert(1)", nil), ("localhost", nil), ("two words.com", nil), ("ardia://open", nil), ("", nil),
+  ] as [(String, String?)])
+  func theOpenWebsiteControlTakesAnAddressOrABareDomain(typed: String, address: String?) {
+    #expect(OpenWebsiteControlIntent.address(typed) == address)
+  }
+
   @Test func overlongURLsFail() throws {
     let url = try #require(URL(string: "https://example.com/" + String(repeating: "a", count: LinkRules.longestLink)))
     #expect(throws: IntentFailure.notWebPage) { try IntentInput.webURL(url) }

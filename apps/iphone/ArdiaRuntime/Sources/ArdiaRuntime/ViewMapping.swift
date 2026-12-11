@@ -18,7 +18,9 @@ nonisolated enum ViewMapping {
         device: SystemMac(id: device.deviceId, name: device.deviceName, lastSeenMs: macs.first { $0.id == device.deviceId }?.lastSeenMs),
         tabs: device.tabs.prefix(SystemSnapshot.tabLimitPerDevice).map { SystemTab(title: $0.title, url: $0.url) })
     }
-    return SystemSnapshot(isSyncEnabled: true, macs: macs, spaces: spaces, macTabs: macTabs, color: profile?.color, exportedMs: now.unixMilliseconds)
+    let pinned = (profile?.pinned.tiles ?? []).filter { $0.folder == nil }.map { SystemTab(title: $0.tab.title, url: $0.tab.url) }
+    return SystemSnapshot(
+      isSyncEnabled: true, macs: macs, spaces: spaces, macTabs: macTabs, color: profile?.color, exportedMs: now.unixMilliseconds, pinnedSites: pinned)
   }
 
   static func link(_ url: String, title: String, key: String) -> SpaceLink {

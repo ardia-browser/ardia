@@ -54,6 +54,29 @@ public nonisolated enum SystemDemo {
   )
 }
 
+public nonisolated extension SystemDemo {
+  static let phoneTabs = SystemSnapshot(
+    isSyncEnabled: true,
+    color: "plum",
+    recentTabs: [
+      SystemTab(title: "Lisbon - Wikipedia", url: "https://en.wikipedia.org/wiki/Lisbon", tabID: "demo-recent-1"),
+      SystemTab(title: "Swift.org - Welcome to Swift", url: "https://www.swift.org/", tabID: "demo-recent-2"),
+      SystemTab(title: "WWDC Sessions - Apple Developer", url: "https://developer.apple.com/videos/", tabID: "demo-recent-3"),
+      SystemTab(title: "", url: "https://news.ycombinator.com/", tabID: "demo-recent-4"),
+    ],
+    pinnedSites: [
+      SystemTab(title: "Mail", url: "https://mail.example.com/"),
+      SystemTab(title: "Calendar", url: "https://calendar.example.com/"),
+      SystemTab(title: "GitHub", url: "https://github.com/"),
+      SystemTab(title: "Figma", url: "https://www.figma.com/files"),
+      SystemTab(title: "The New York Times", url: "https://www.nytimes.com/"),
+      SystemTab(title: "Hacker News", url: "https://news.ycombinator.com/"),
+      SystemTab(title: "Swift Forums", url: "https://forums.swift.org/"),
+      SystemTab(title: "Wikipedia", url: "https://en.wikipedia.org/"),
+    ]
+  )
+}
+
 public nonisolated struct DiscardingOutbox: OutboxWriter {
   public init() {}
   public func enqueue(_ request: OutboxRequest) throws(OutboxFailure) {}

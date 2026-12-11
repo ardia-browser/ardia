@@ -72,6 +72,7 @@ fn parked_tile_tab(p: &ParkedTab, profile: &ProfileId) -> Tab {
     tab.custom_icon = snap.custom_icon.clone();
     tab.tile_letters = snap.tile_letters.clone();
     tab.reopen_at_pinned_url = snap.reopen_at_pinned_url;
+    tab.pinned_icon = snap.pinned_icon.clone();
     tab.pinned_url = Some(
         snap.pinned_url
             .clone()

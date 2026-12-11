@@ -132,6 +132,12 @@ pub struct Tab {
     pub reopen_at_pinned_url: Option<bool>,
     #[serde(
         default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "json::lenient_option"
+    )]
+    pub pinned_icon: Option<PinnedIcon>,
+    #[serde(
+        default,
         deserialize_with = "page_from_disk",
         serialize_with = "serialize_page"
     )]
@@ -202,6 +208,13 @@ pub struct Tab {
     pub live: TabLive,
     #[serde(flatten)]
     pub extra: Fields,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PinnedIcon {
+    pub host: String,
+    pub icon: String,
 }
 
 pub fn same_page_key(a: &str, b: &str) -> bool {
@@ -282,6 +295,7 @@ impl Tab {
             tile_letters,
             pinned_url,
             reopen_at_pinned_url,
+            pinned_icon: _,
             page,
             opener_id,
             close_return_to,
@@ -354,6 +368,7 @@ impl Tab {
             tile_letters: None,
             pinned_url: None,
             reopen_at_pinned_url: None,
+            pinned_icon: None,
             page,
             opener_id: None,
             close_return_to: None,
@@ -393,6 +408,7 @@ impl Tab {
         self.engine = snapshot.engine;
         self.tile_letters = snapshot.tile_letters;
         self.reopen_at_pinned_url = snapshot.reopen_at_pinned_url;
+        self.pinned_icon = snapshot.pinned_icon;
         self.profile_id = snapshot.profile_id;
         self.container_id = snapshot.container_id;
         if let Some(last) = snapshot.last_active_at {
@@ -519,6 +535,7 @@ impl Tab {
             engine: self.engine,
             tile_letters: self.tile_letters.clone(),
             reopen_at_pinned_url: self.reopen_at_pinned_url,
+            pinned_icon: self.pinned_icon.clone(),
             profile_id: self.profile_id.clone(),
             container_id: self.container_id.clone(),
             last_active_at: Some(self.last_active_at),
@@ -580,6 +597,12 @@ pub struct TabSnapshot {
         deserialize_with = "json::lenient"
     )]
     pub reopen_at_pinned_url: Option<bool>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "json::lenient_option"
+    )]
+    pub pinned_icon: Option<PinnedIcon>,
     pub profile_id: ProfileId,
     #[serde(
         default,

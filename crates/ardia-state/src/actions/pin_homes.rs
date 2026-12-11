@@ -25,6 +25,21 @@ pub fn away_from_home(tab: &Tab) -> bool {
     })
 }
 
+pub fn pinned_icon_from(
+    tab: &Tab,
+    url: &str,
+    favicon: Option<&str>,
+) -> Option<crate::tabs::PinnedIcon> {
+    let icon = favicon.map(str::trim).filter(|icon| !icon.is_empty())?;
+    let host = crate::omnibox::url::host_of(tab.pinned_url.as_deref()?);
+    (!host.is_empty() && host == crate::omnibox::url::host_of(url)).then(|| {
+        crate::tabs::PinnedIcon {
+            host,
+            icon: icon.to_owned(),
+        }
+    })
+}
+
 pub fn keeps_last_page(settings: &crate::settings::Settings, tab: &Tab) -> bool {
     away_from_home(tab) && !reopens_at_pinned_url(settings, tab)
 }

@@ -844,6 +844,7 @@ impl Tx<'_> {
             String::new()
         };
         t.favicon = if at_source { src.favicon.clone() } else { None };
+        t.pinned_icon = src.pinned_icon.clone();
         t.pin = if tile {
             Some(src.pin.clone().unwrap_or(TabPin::TILE))
         } else {
@@ -955,6 +956,9 @@ impl Tx<'_> {
                         e.custom_icon = src.custom_icon.clone();
                         e.tile_letters = src.tile_letters.clone();
                         e.reopen_at_pinned_url = src.reopen_at_pinned_url;
+                        if e.pinned_icon.is_none() {
+                            e.pinned_icon.clone_from(&src.pinned_icon);
+                        }
                         e.pinned_url = pinned_url;
                         if relocate {
                             e.url = home;

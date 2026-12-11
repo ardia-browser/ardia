@@ -322,6 +322,7 @@ fn take_shown_fields(into: &mut Tab, from: &Tab) {
     into.url = from.url.clone();
     into.title = from.title.clone();
     into.favicon = from.favicon.clone();
+    into.pinned_icon = from.pinned_icon.clone();
     into.muted = from.muted;
     into.live.security = from.live.security;
 }
@@ -335,6 +336,7 @@ fn shown_fields_differ(a: &Tab, b: &Tab) -> bool {
     a.url != b.url
         || a.title != b.title
         || a.favicon != b.favicon
+        || a.pinned_icon != b.pinned_icon
         || a.muted != b.muted
         || a.live.security != b.live.security
 }

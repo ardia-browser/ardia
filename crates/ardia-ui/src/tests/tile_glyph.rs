@@ -348,6 +348,51 @@ fn a_redirected_top_app_whose_icon_is_not_downloaded_draws_its_pinned_sites_mark
 }
 
 #[gpui::test]
+fn a_top_app_never_drawn_at_home_keeps_its_pinned_sites_icon_after_a_restart(
+    cx: &mut TestAppContext,
+) {
+    let browser = Browser::open(cx);
+    let tile = browser.new_tab(cx, CALENDAR);
+    pin_tile(&browser, cx, &tile);
+    let store = browser.host.store();
+    for update in [
+        PageUpdate {
+            favicon: Some(Some(CALENDAR_ICON.to_owned())),
+            ..Default::default()
+        },
+        PageUpdate {
+            url: Some(SIGN_IN.to_owned()),
+            ..Default::default()
+        },
+        PageUpdate {
+            favicon: Some(Some(SIGN_IN_ICON.to_owned())),
+            ..Default::default()
+        },
+    ] {
+        store
+            .dispatch(Action::UpdatePage {
+                tab: tile.clone(),
+                update,
+            })
+            .expect("the page updates");
+    }
+    let saved = serde_json::to_value(
+        store
+            .snapshot()
+            .tab(tile.as_str())
+            .expect("the tab is open"),
+    )
+    .expect("the tab saves");
+    let restored: ardia_state::tabs::Tab =
+        serde_json::from_value(saved).expect("the saved tab loads");
+    assert_eq!(
+        pinned_tile_face(&restored).map(|face| face.icon),
+        Some(CALENDAR_ICON.to_owned()),
+        "a tile saved on the sign-in host, and never drawn at home, keeps its pinned site's icon"
+    );
+}
+
+#[gpui::test]
 fn a_top_app_never_seen_on_its_pinned_host_keeps_the_page_icon(cx: &mut TestAppContext) {
     const GMAIL_SHORT: &str = "https://gmail.com/";
     const GMAIL_ICON: &str =

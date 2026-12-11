@@ -557,7 +557,7 @@ fn folder_names(w: &World, window: &WindowId) -> Vec<(String, String)> {
 fn restoring_a_folder_s_old_name_renames_the_whole_folder() {
     let mut w = World::new();
     let win = w.open();
-    let mut tile = |w: &mut World, site: &str| {
+    let tile = |w: &mut World, site: &str| {
         let tab = w.open_tab(&win, site);
         w.act(Action::SetPin {
             tab: tab.clone(),
@@ -625,7 +625,7 @@ fn a_restored_pinned_group_keeps_its_identity_in_every_window() {
         pin: Some(TabPin::Row),
     });
     w.act(Action::CreateGroup {
-        tabs: vec![member.clone()],
+        tabs: vec![member],
         name: "Pinned".into(),
     });
     w.open_tab(&first, "b.example");

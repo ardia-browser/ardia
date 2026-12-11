@@ -664,16 +664,17 @@ proptest! {
             .cloned()
             .collect();
         for from in windows {
+            let Some(profile) = w.state.windows.get(&from).map(|win| win.profile_id.clone()) else { continue };
+            let to = w.act(Action::OpenWindow {
+                kind: WindowKind::Main,
+                profile: Some(profile),
+                url: None,
+                frame: None,
+            }).window.expect("a window");
             let Some(saved) = SavedLayout::of(&w.state, &from, None) else { continue };
             if saved.tabs.is_empty() {
                 continue;
             }
-            let to = w.act(Action::OpenWindow {
-                kind: WindowKind::Main,
-                profile: saved.profile.clone(),
-                url: None,
-                frame: None,
-            }).window.expect("a window");
             let shown = format!("{saved:?}");
             let restored = w.try_act(Action::RestoreLayout {
                 window: to.clone(),

@@ -96,9 +96,14 @@ impl Tx<'_> {
                 .filter(|home| !home.is_empty());
             let id = match &reused[i] {
                 Some(id) => {
+                    let named_home = home
+                        .is_some()
+                        .then(|| spec.pinned_url.clone())
+                        .flatten()
+                        .filter(|h| !h.is_empty());
                     if let Some(t) = self.tab_mut(id) {
                         t.pin = pin;
-                        t.pinned_url = home;
+                        t.pinned_url = named_home;
                         t.muted = spec.muted;
                         if matches!(t.page.kind, PageKind::Idle | PageKind::Asleep) {
                             t.url = url;

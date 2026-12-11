@@ -1026,3 +1026,44 @@ fn peek_commands_close_promote_zoom_mute_and_find_act_on_the_peek(cx: &mut TestA
     h.keys("escape");
     assert!(!h.find_of(&peeked).open && h.peek_open());
 }
+
+#[gpui::test]
+fn peek_tab_renders_and_answers_permission_prompts(cx: &mut TestAppContext) {
+    let mut h = Harness::open(cx);
+    h.host.enable_page_slots();
+    let source = h.active();
+    let peek = h
+        .open_peek("https://meet.google.com/abc-defg-hij", Some(source), true)
+        .expect("peek");
+    h.host.set_site_page(
+        peek.clone(),
+        Some(crate::site::SitePage {
+            permission: Some(crate::site::model::PermissionAsk {
+                id: "meet-req-1".into(),
+                origin: "https://meet.google.com".into(),
+                permissions: vec!["camera".into(), "microphone".into()],
+            }),
+            ..crate::site::SitePage::default()
+        }),
+    );
+    h.b.redraw(h.cx);
+    h.cx.run_until_parked();
+    let prompt = h
+        .bounds("site-permission-prompt")
+        .expect("permission prompt rendered inside peek");
+    let page = h.bounds("peek-page").expect("peek page");
+    assert!(page.contains(&prompt.origin));
+    assert!(
+        !h.host.measured_page_holes_for(&peek).is_empty(),
+        "permission prompt cuts a page hole in peek native view"
+    );
+    h.click("prompt-allow");
+    assert!(h.host.calls().iter().any(|call| matches!(
+        call,
+        HostCall::Permission {
+            request,
+            result: ardia_engine::PermissionResult::Accept,
+            remember: true,
+        } if request == "meet-req-1"
+    )));
+}

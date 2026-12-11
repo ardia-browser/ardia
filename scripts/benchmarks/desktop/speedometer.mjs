@@ -29,11 +29,12 @@ export const USAGE = `Speedometer 3.x across Chromium browsers, interleaved and 
   --page-port <n>        the suite's local server port (default 9472)
   --timeout <mins>       give up on one run after this long (default 15)
 
-Every instance: a fresh HOME and profile under <out>/runs (kept only when the run fails), launched with open -g -n (never activated),
---no-first-run --no-default-browser-check --password-store=basic --use-mock-keychain
---disable-backgrounding-occluded-windows --mute-audio and a 1280x900 window. Ardia gets --no-onboarding and
-its own background mode. The tab is opened blank with Target.createTarget, activated and navigated, and the run refuses to start
-unless the page is visible and at least 850x650 (Speedometer's 800x600 viewport + 50 px).
+Every instance: a fresh HOME and profile under <out>/runs (kept only when the run fails), launched with
+open -g -n (never activated), --no-first-run --no-default-browser-check --password-store=basic --use-mock-keychain
+--disable-backgrounding-occluded-windows --mute-audio. Chromium browsers get a 1280x900 window; Ardia gets
+--no-onboarding and its own background mode, and opens its default window (it takes no --window-size). The tab is
+opened blank with Target.createTarget, activated and navigated, each run records the page's viewport, and the run
+refuses to start unless the page is visible and at least 850x650 (Speedometer's 800x600 viewport + 50 px).
 `;
 
 const WINDOW = { x: 40, y: 40, w: 1280, h: 900 };
@@ -172,16 +173,27 @@ export function markdown({ browsers }) {
   return lines.join("\n");
 }
 
-function serve(root, port) {
+export function suiteFile(base, url) {
+  let path;
+  try {
+    path = decodeURIComponent(new URL(url, "http://x").pathname);
+  } catch {
+    return { status: 400 };
+  }
+  let file = resolve(join(base, path));
+  if (file !== base && !file.startsWith(base + sep)) return { status: 403 };
+  if (existsSync(file) && statSync(file).isDirectory()) file = join(file, "index.html");
+  if (!existsSync(file) || !statSync(file).isFile()) return { status: 404 };
+  return { status: 200, file, type: MIME[extname(file)] ?? "application/octet-stream" };
+}
+
+export function serve(root, port) {
   const base = resolve(root);
   const server = createServer((req, res) => {
-    const path = decodeURIComponent(new URL(req.url, "http://x").pathname);
-    let file = resolve(join(base, path));
-    if (file !== base && !file.startsWith(base + sep)) return res.writeHead(403).end();
-    if (existsSync(file) && statSync(file).isDirectory()) file = join(file, "index.html");
-    if (!existsSync(file)) return res.writeHead(404).end();
-    res.writeHead(200, { "content-type": MIME[extname(file)] ?? "application/octet-stream", "cache-control": "no-store" });
-    res.end(readFileSync(file));
+    const found = suiteFile(base, req.url);
+    if (found.status !== 200) return res.writeHead(found.status).end();
+    res.writeHead(200, { "content-type": found.type });
+    res.end(readFileSync(found.file));
   });
   return new Promise((done, fail) => {
     server.once("error", fail);
@@ -189,9 +201,9 @@ function serve(root, port) {
   });
 }
 
-async function json(port, path, method = "GET") {
+async function json(port, path) {
   try {
-    const r = await fetch(`http://127.0.0.1:${port}${path}`, { method, signal: AbortSignal.timeout(2000) });
+    const r = await fetch(`http://127.0.0.1:${port}${path}`, { signal: AbortSignal.timeout(2000) });
     return r.ok ? await r.json() : null;
   } catch {
     return null;

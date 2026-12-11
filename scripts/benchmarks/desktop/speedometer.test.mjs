@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
-import { bundlePids, cpuDelta, positiveInteger, RUN_TO_END, cpuSeconds, launchArgs, launchEnv, markdown, pairs, processKind, report, rotation, scoreFromMetrics, summarize } from "./speedometer.mjs";
+import { bundlePids, cpuDelta, positiveInteger, RUN_TO_END, serve, suiteFile, cpuSeconds, launchArgs, launchEnv, markdown, pairs, processKind, report, rotation, scoreFromMetrics, summarize } from "./speedometer.mjs";
 
 test("every app leads one round in turn", () => {
   assert.deepEqual(rotation(["a", "b", "c"], 0), ["a", "b", "c"]);
@@ -120,4 +123,30 @@ test("a run that never starts fails at once instead of waiting out the timeout",
   assert.deepEqual(await page(scope, { now: () => 0 }), { ok: false, ms: 0, error: 'No suites selected - "Nope" does not exist.' });
   const idle = { didFinishLastIteration() {}, handleError() {}, start() {}, _isRunning: false };
   assert.equal((await page({ benchmarkClient: idle }, { now: () => 0 })).error, "Speedometer didn't start");
+});
+
+test("the suite server serves files inside the checkout and nothing outside it", async () => {
+  const root = mkdtempSync(join(tmpdir(), "speedometer-suite-"));
+  mkdirSync(join(root, "resources"));
+  writeFileSync(join(root, "index.html"), "<p>home</p>");
+  writeFileSync(join(root, "resources", "main.mjs"), "export {};");
+  writeFileSync(join(tmpdir(), "speedometer-outside.txt"), "secret");
+  assert.equal(suiteFile(root, "/").file, join(root, "index.html"));
+  assert.equal(suiteFile(root, "/resources/main.mjs?x=1").type, "text/javascript");
+  assert.equal(suiteFile(root, "/resources").status, 404);
+  assert.equal(suiteFile(root, "/missing.js").status, 404);
+  assert.equal(suiteFile(root, "/%E0%A4%A").status, 400);
+  assert.equal(suiteFile(root, "/..%2Fspeedometer-outside.txt").status, 403);
+  const server = await serve(root, 0);
+  try {
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const page = await fetch(`${base}/index.html`);
+    assert.equal(page.status, 200);
+    assert.equal(page.headers.get("cache-control"), null);
+    assert.equal(await page.text(), "<p>home</p>");
+    assert.equal((await fetch(`${base}/%E0%A4%A`)).status, 400);
+    assert.equal((await fetch(`${base}/index.html`)).status, 200);
+  } finally {
+    server.close();
+  }
 });

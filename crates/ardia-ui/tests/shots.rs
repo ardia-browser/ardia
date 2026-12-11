@@ -1414,6 +1414,69 @@ mod mac {
         }
     }
 
+    fn shoot_the_import_window_for_a_browser_without_data() {
+        let listed = |id: &str, name: &str| ardia_ui::host_data::ImportBrowser {
+            id: id.into(),
+            name: name.into(),
+            profiles: vec![ardia_ui::host_data::ImportBrowserProfile {
+                id: "Default".into(),
+                name: "Personal".into(),
+                path: format!("/browsers/{id}"),
+                is_default: true,
+                ..Default::default()
+            }],
+            kinds: ["bookmarks", "history", "passwords", "cookies"]
+                .map(str::to_owned)
+                .to_vec(),
+            needs_keychain: true,
+            ..Default::default()
+        };
+        for dark in [false, true] {
+            let platform = gpui_platform::current_platform(true);
+            let mut cx = HeadlessAppContext::with_platform(
+                platform.text_system(),
+                Arc::new(()),
+                gpui_platform::current_headless_renderer,
+            );
+            cx.update(bind_global_keybindings);
+            let host = MockUiHost::fresh();
+            host.open_window(WindowKind::Main, Some("https://example.com/docs/start"))
+                .expect("a window");
+            host.dispatch(Action::UpdateSettings {
+                patch: SettingsPatch::new().set("appearance", if dark { "dark" } else { "light" }),
+                from_sync: false,
+            });
+            host.set_import_browsers(Some(vec![
+                listed("chrome", "Google Chrome"),
+                listed("arc", "Arc"),
+                listed("firefox", "Firefox"),
+            ]));
+            let shared: Arc<dyn UiHost> = host.clone();
+            let handle = cx
+                .update(|cx| {
+                    ardia_ui::import::request_source("helium", "Helium", cx);
+                    ardia_ui::open_import_window(shared, cx)
+                })
+                .expect("import opens");
+            let mut shot = Shot {
+                cx,
+                host,
+                window: WindowId::new("import"),
+                handle,
+            };
+            shot.settle();
+            shot.save(
+                if dark {
+                    "import-missing-data-dark"
+                } else {
+                    "import-missing-data-light"
+                },
+                0,
+                600,
+            );
+        }
+    }
+
     fn settings_shot(language: &str, pane: ardia_ui::settings::rows::Pane) -> Shot {
         let platform = gpui_platform::current_platform(true);
         let mut cx = HeadlessAppContext::with_platform(
@@ -3222,6 +3285,10 @@ mod mac {
             (
                 "extension-popup",
                 shoot_an_extension_popup_before_its_page_paints,
+            ),
+            (
+                "import-missing-data",
+                shoot_the_import_window_for_a_browser_without_data,
             ),
         ];
         if let Ok(only) = std::env::var("ARDIA_SHOT_ONLY") {

@@ -1153,6 +1153,7 @@
  "No open pull requests": "没有未关闭的拉取请求",
  "No other browsers with data to import were found on this Mac.": "在这台 Mac 上未找到含有可导入数据的其他浏览器。",
  "No other browsers with data to import were found on this computer.": "在这台电脑上未找到含有可导入数据的其他浏览器。",
+ "{name} has no data to import yet: open it once, or pick another browser.": "{name} 还没有可导入的数据：请先打开一次，或选择其他浏览器。",
  "No other tabs can be shared right now.": "目前没有其他可共享的标签页。",
  "No page open": "未打开网页",
  "No passkeys or security keys": "不支持通行密钥或安全密钥",

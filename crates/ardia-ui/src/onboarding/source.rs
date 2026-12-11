@@ -173,6 +173,16 @@ pub struct SourceTile {
     pub import_id: Option<&'static str>,
 }
 
+#[cfg(test)]
+pub(crate) fn found_by_app() -> Vec<(Source, &'static str, &'static str)> {
+    GROUPS
+        .iter()
+        .flat_map(|group| group.iter())
+        .filter(|c| !c.app.is_empty() && !macos_only(c.source))
+        .map(|c| (c.source, c.name, c.import_id.unwrap_or(c.source.key())))
+        .collect()
+}
+
 pub fn found_tiles(tiles: &[SourceTile]) -> Vec<SourceTile> {
     tiles.iter().filter(|t| t.found).cloned().collect()
 }

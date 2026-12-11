@@ -4,7 +4,7 @@ use ardia_state::windows::WindowKind;
 use gpui::{TestAppContext, VisualTestContext, WindowHandle};
 
 use crate::host_data::{ImportBrowser, ImportBrowserProfile};
-use crate::import::{ImportWindowView, Stage};
+use crate::import::{ImportWindowView, PreferredSource, Stage, starting_source};
 use crate::mock::{HostCall, MockUiHost};
 use crate::{UiHost, bind_global_keybindings, open_import_window};
 
@@ -307,7 +307,7 @@ fn a_requested_source_is_chosen_when_the_window_opens(cx: &mut TestAppContext) {
     let host = MockUiHost::fresh();
     host.open_window(WindowKind::Main, Some("https://example.com"));
     host.set_import_browsers(Some(vec![chrome(), safari()]));
-    cx.update(|cx| crate::import::request_source("safari", cx));
+    cx.update(|cx| crate::import::request_source("safari", "Safari", cx));
     let shared: Arc<dyn UiHost> = host;
     let handle = cx
         .update(|cx| open_import_window(shared, cx))
@@ -448,4 +448,137 @@ fn safaris_access_comes_from_the_listing_not_a_probe_while_drawing(cx: &mut Test
     let mut visual = VisualTestContext::from_window(handle.into(), cx);
     assert!(visual.debug_bounds("import-safari").is_some());
     assert!(visual.debug_bounds("import-safari-access").is_none());
+}
+
+fn listed(id: &str, name: &str) -> ImportBrowser {
+    ImportBrowser {
+        id: id.into(),
+        name: name.into(),
+        ..chrome()
+    }
+}
+
+fn open_requesting(
+    cx: &mut TestAppContext,
+    id: &str,
+    name: &str,
+    browsers: Option<Vec<ImportBrowser>>,
+) -> (Arc<MockUiHost>, WindowHandle<ImportWindowView>) {
+    cx.update(bind_global_keybindings);
+    let host = MockUiHost::fresh();
+    host.open_window(WindowKind::Main, Some("https://example.com"));
+    host.set_import_browsers(browsers);
+    cx.update(|cx| crate::import::request_source(id, name, cx));
+    let shared: Arc<dyn UiHost> = host.clone();
+    let handle = cx
+        .update(|cx| open_import_window(shared, cx))
+        .expect("import opens")
+        .downcast::<ImportWindowView>()
+        .expect("an import window");
+    cx.run_until_parked();
+    (host, handle)
+}
+
+fn picked(
+    cx: &mut TestAppContext,
+    handle: WindowHandle<ImportWindowView>,
+) -> (Option<String>, Option<String>) {
+    handle
+        .read_with(cx, |view, _| {
+            (
+                view.chosen().map(|b| b.id.clone()),
+                view.missing_source().map(str::to_owned),
+            )
+        })
+        .expect("open")
+}
+
+fn shows(
+    cx: &mut TestAppContext,
+    handle: WindowHandle<ImportWindowView>,
+    selector: &'static str,
+) -> bool {
+    let mut visual = VisualTestContext::from_window(handle.into(), cx);
+    visual.run_until_parked();
+    visual.debug_bounds(selector).is_some()
+}
+
+#[gpui::test]
+fn every_found_by_app_browser_without_data_says_so_instead_of_picking_another(
+    cx: &mut TestAppContext,
+) {
+    for (source, name, id) in crate::onboarding::source::found_by_app() {
+        let (_, handle) =
+            open_requesting(cx, id, name, Some(vec![safari(), listed("other", "Other")]));
+        assert_eq!(
+            picked(cx, handle),
+            (None, Some(name.to_owned())),
+            "{source:?} ({id}) must not fall back to another browser"
+        );
+        assert!(shows(cx, handle, "import-missing-source"), "{id}");
+        assert!(!shows(cx, handle, "import-data:bookmarks"), "{id}");
+        assert_eq!(
+            crate::import::missing_note(name),
+            format!("{name} has no data to import yet: open it once, or pick another browser.")
+        );
+        click(cx, handle, "import-start");
+        assert_eq!(stage(cx, handle), Stage::Choosing, "{id}");
+        click(cx, handle, "import-source:other");
+        assert_eq!(picked(cx, handle), (Some("other".to_owned()), None), "{id}");
+        assert!(!shows(cx, handle, "import-missing-source"), "{id}");
+        assert!(shows(cx, handle, "import-data:bookmarks"), "{id}");
+        handle
+            .update(cx, |_, window, _| window.remove_window())
+            .expect("open");
+        cx.run_until_parked();
+    }
+}
+
+#[gpui::test]
+fn a_requested_browser_is_picked_once_its_data_shows_up(cx: &mut TestAppContext) {
+    let (host, handle) = open_requesting(cx, "helium", "Helium", None);
+    assert_eq!(picked(cx, handle), (None, None));
+    assert!(!shows(cx, handle, "import-missing-source"));
+    host.set_import_browsers(Some(vec![chrome()]));
+    cx.run_until_parked();
+    assert_eq!(picked(cx, handle), (None, Some("Helium".to_owned())));
+    host.set_import_browsers(Some(vec![chrome(), listed("helium", "Helium")]));
+    cx.run_until_parked();
+    assert_eq!(picked(cx, handle), (Some("helium".to_owned()), None));
+    assert!(!shows(cx, handle, "import-missing-source"));
+}
+
+#[gpui::test]
+fn a_request_while_open_clears_the_old_pick_when_it_has_no_data(cx: &mut TestAppContext) {
+    let (_, handle) = open(cx, chrome());
+    assert_eq!(picked(cx, handle), (Some("chrome".to_owned()), None));
+    cx.update(|cx| crate::import::request_source("aside", "Aside", cx));
+    cx.run_until_parked();
+    assert_eq!(picked(cx, handle), (None, Some("Aside".to_owned())));
+    assert!(shows(cx, handle, "import-missing-source"));
+}
+
+#[test]
+fn a_requested_source_never_starts_on_a_different_browser() {
+    let ids = [
+        "arc", "dia", "chrome", "safari", "firefox", "zen", "brave", "edge", "helium", "aside",
+    ];
+    let pool: Vec<ImportBrowser> = ids.iter().map(|id| listed(id, id)).collect();
+    for mask in 0u32..(1 << ids.len()) {
+        let list: Vec<ImportBrowser> = pool
+            .iter()
+            .enumerate()
+            .filter(|(at, _)| mask & (1 << at) != 0)
+            .map(|(_, b)| b.clone())
+            .collect();
+        for id in ids {
+            let wanted = PreferredSource {
+                id: id.to_owned(),
+                name: id.to_owned(),
+            };
+            let start = starting_source(&list, Some(&wanted)).map(|b| b.id.as_str());
+            let listed = list.iter().any(|b| b.id == id);
+            assert_eq!(start, listed.then_some(id), "{id} in {mask:#b}");
+        }
+    }
 }

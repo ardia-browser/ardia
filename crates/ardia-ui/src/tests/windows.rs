@@ -1115,8 +1115,12 @@ fn onboarding_imports_watch_only_their_own_run_and_keep_completed_results(cx: &m
     let init = o.read(|v| (v.importing, v.this_import().is_some()));
     assert_eq!(init, (Some(Source::Safari), false));
     let pref =
-        o.cx.update(|cx| cx.try_global::<PreferredSource>().map(|p| p.0.clone()));
-    assert_eq!(pref.as_deref(), Some("safari"));
+        o.cx.update(|cx| cx.try_global::<PreferredSource>().cloned());
+    let wanted = PreferredSource {
+        id: "safari".to_owned(),
+        name: "Safari".to_owned(),
+    };
+    assert_eq!(pref, Some(wanted));
     o.app_update(|cx| cx.set_global(ImportWindowOpen(false)));
     assert_eq!(o.read(|v| v.importing), None);
 

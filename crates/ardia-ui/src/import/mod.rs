@@ -84,7 +84,7 @@ pub struct ImportWindowView {
     pub(crate) safari_cookies: bool,
     pub(crate) unlocking: bool,
     pub(crate) plan_source: Option<String>,
-    pub(crate) preferred: Option<String>,
+    pub(crate) preferred: Option<PreferredSource>,
     pub(crate) first_setup: bool,
     focus: FocusHandle,
     backdrop: BackdropDriver,
@@ -160,7 +160,9 @@ impl ImportWindowView {
         })
         .detach();
         cx.observe_window_activation(window, |view, window, cx| {
-            if window.is_window_active() && view.waits_for_access() {
+            if window.is_window_active()
+                && (view.waits_for_access() || view.missing_source().is_some())
+            {
                 view.host
                     .import_command(crate::host::ImportCommand::RefreshBrowsers);
                 cx.notify();
@@ -175,15 +177,11 @@ impl ImportWindowView {
             if view.stage != Stage::Choosing {
                 return;
             }
-            view.preferred = take_preferred_source(cx);
-            let found = view.browsers.as_ref().and_then(|list| {
-                let wanted = view.preferred.as_ref()?;
-                list.iter().find(|b| &b.id == wanted).cloned()
-            });
-            if let Some(browser) = found {
-                view.preferred = None;
-                view.choose(&browser);
-            }
+            let Some(wanted) = take_preferred_source(cx) else {
+                return;
+            };
+            view.preferred = Some(wanted);
+            view.follow_request();
             cx.notify();
         })
         .detach();
@@ -219,6 +217,11 @@ impl ImportWindowView {
         self.done_ready
     }
 
+    pub fn missing_source(&self) -> Option<&str> {
+        self.browsers.as_ref()?;
+        self.preferred.as_ref().map(|wanted| wanted.name.as_str())
+    }
+
     pub fn chosen(&self) -> Option<&ImportBrowser> {
         let id = self.source.as_ref()?;
         self.browsers
@@ -240,26 +243,31 @@ impl ImportWindowView {
             self.choose(&updated);
             self.stage = Stage::Choosing;
         }
-        let preferred = self.browsers.as_ref().and_then(|list| {
-            let wanted = self.preferred.take()?;
-            list.iter().find(|b| b.id == wanted).cloned()
-        });
-        if let Some(browser) = preferred {
-            self.choose(&browser);
-            return;
-        }
+        self.follow_request();
         if self.chosen().is_none()
             && let Some(first) = self
                 .browsers
-                .as_ref()
-                .and_then(|list| {
-                    list.iter()
-                        .find(|b| b.id != SAFARI && !b.needs_full_disk_access)
-                        .or(list.first())
-                })
+                .as_deref()
+                .and_then(|list| starting_source(list, self.preferred.as_ref()))
                 .cloned()
         {
             self.choose(&first);
+        }
+    }
+
+    fn follow_request(&mut self) {
+        let Some(list) = self.browsers.as_deref() else {
+            return;
+        };
+        let Some(wanted) = self.preferred.as_ref() else {
+            return;
+        };
+        match starting_source(list, Some(wanted)).cloned() {
+            Some(browser) => {
+                self.preferred = None;
+                self.choose(&browser);
+            }
+            None => self.source = None,
         }
     }
 
@@ -683,6 +691,7 @@ impl ImportWindowView {
                             .and_then(|list| list.iter().find(|b| b.id == id))
                             .cloned();
                         if let Some(browser) = found {
+                            self.preferred = None;
                             self.choose(&browser);
                         }
                     } else if let Some(path) = other.strip_prefix("import:safariFile:") {
@@ -814,18 +823,71 @@ pub struct FirstSetupOpen(pub bool);
 
 impl gpui::Global for FirstSetupOpen {}
 
-pub struct PreferredSource(pub String);
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PreferredSource {
+    pub id: String,
+    pub name: String,
+}
 
 impl gpui::Global for PreferredSource {}
 
-pub fn request_source(browser_id: &str, cx: &mut App) {
-    cx.set_global(PreferredSource(browser_id.to_owned()));
+pub fn request_source(browser_id: &str, name: &str, cx: &mut App) {
+    cx.set_global(PreferredSource {
+        id: browser_id.to_owned(),
+        name: name.to_owned(),
+    });
 }
 
-fn take_preferred_source(cx: &mut App) -> Option<String> {
-    let id = cx.try_global::<PreferredSource>().map(|p| p.0.clone())?;
+fn take_preferred_source(cx: &mut App) -> Option<PreferredSource> {
+    let wanted = cx.try_global::<PreferredSource>().cloned()?;
     cx.remove_global::<PreferredSource>();
-    Some(id)
+    Some(wanted)
+}
+
+pub fn starting_source<'a>(
+    list: &'a [ImportBrowser],
+    requested: Option<&PreferredSource>,
+) -> Option<&'a ImportBrowser> {
+    match requested {
+        Some(wanted) => list.iter().find(|b| b.id == wanted.id),
+        None => list
+            .iter()
+            .find(|b| b.id != SAFARI && !b.needs_full_disk_access)
+            .or(list.first()),
+    }
+}
+
+pub fn missing_note(name: &str) -> String {
+    crate::i18n::tf(
+        "{name} has no data to import yet: open it once, or pick another browser.",
+        &[("name", name)],
+    )
+}
+
+fn missing_notice(name: &str, p: &crate::look::Palette) -> gpui::AnyElement {
+    div()
+        .id("import-missing-source")
+        .debug_selector(|| "import-missing-source".to_owned())
+        .mb(px(space::L))
+        .px(px(space::L))
+        .py(px(space::M))
+        .rounded(px(radius::panel()))
+        .border(px(1.))
+        .border_color(p.group_stroke)
+        .bg(p.group_box)
+        .flex()
+        .items_center()
+        .gap(px(space::M))
+        .child(icon(Icon::Info, 16., p.text_secondary))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(px(TypeSize::Body.points()))
+                .text_color(p.text_secondary)
+                .child(SharedString::from(missing_note(name))),
+        )
+        .into_any_element()
 }
 
 pub fn kind_title(browser: &ImportBrowser, kind: &str) -> &'static str {
@@ -958,6 +1020,9 @@ fn choose_body(view: &ImportWindowView) -> gpui::AnyElement {
             false,
             &p,
         ))
+        .when_some(view.missing_source(), |this, name| {
+            this.child(missing_notice(name, &p))
+        })
         .child(if browsers.is_empty() {
             div()
                 .mt(px(space::XXL))

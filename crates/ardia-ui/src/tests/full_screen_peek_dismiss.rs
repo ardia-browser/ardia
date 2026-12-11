@@ -287,3 +287,27 @@ fn command_s_on_a_slid_out_sidebar_outside_full_screen_still_docks_it(cx: &mut T
     assert!(!auto_hides(&browser));
     assert!(browser.bounds(cx, "sidebar").is_some());
 }
+
+#[gpui::test]
+fn the_menu_bar_command_closes_the_sidebar_slid_out_over_a_full_screen_video(
+    cx: &mut TestAppContext,
+) {
+    let (browser, edge) = full_screen_video_with_peek(cx, true, false);
+    browser.act(
+        cx,
+        Action::SetPopover {
+            window: browser.window.clone(),
+            popover: Some(ardia_state::windows::Popover::Custom(
+                "command:toggleSidebar".into(),
+            )),
+        },
+    );
+    browser.redraw(cx);
+    assert_dismissed(
+        &browser,
+        cx,
+        true,
+        "View › Auto-Hide Tabs from the menu bar",
+    );
+    assert_stays_closed_until_the_pointer_returns(&browser, cx, edge);
+}

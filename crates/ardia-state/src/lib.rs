@@ -29,7 +29,6 @@ pub mod import;
 pub mod json;
 pub mod link_routing;
 pub mod live;
-pub mod migration;
 pub mod model;
 pub mod mute;
 pub mod new_tab_extensions;
@@ -61,7 +60,6 @@ pub mod telemetry_hooks;
 pub mod text_fragment;
 pub mod tidy;
 pub mod unread;
-pub mod updates;
 pub mod windows;
 
 pub use actions::{

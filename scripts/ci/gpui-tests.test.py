@@ -1159,6 +1159,12 @@ class ScopeTest(unittest.TestCase):
         self.assertTrue(self.plan("crates/ardia-ui/src/lib.rs")["macos_visual"])
         self.assertEqual(len(self.plan("crates/ardia-state/src/lib.rs")["crates"]), 3)
 
+    def test_a_file_a_crate_embeds_from_outside_the_crates_plans_every_crate(self):
+        for path in ("packages/core/src/tlds.ts", "packages/core/src/bangList.ts", "scripts/linux/rpm/ardia.repo"):
+            scope = self.plan(path)
+            self.assertTrue(scope["full"], path)
+            self.assertEqual(scope["crates"], ["ardia-app", "ardia-state", "ardia-ui"], path)
+
     def test_packaging_and_full_matrix(self):
         scope = self.plan("crates/ardia-app/resources/logo.icns")
         self.assertTrue(scope["bundle"])

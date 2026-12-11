@@ -343,7 +343,7 @@ function embeddedTarget(inner, crate, dir) {
 
 function inTestCode(file, text, offset) {
   if (/(?:^|\/)tests\/|(?:^|\/)(?:tests|[\w]+_tests|test_[\w]+)\.rs$/.test(file)) return true;
-  const testModule = text.search(/#\[cfg\((?:all\()?test\b[^\]]*\]\s*\n\s*(?:pub(?:\([^)]*\))?\s+)?mod\s/);
+  const testModule = text.search(/#\[cfg\((?:all\()?test\b[^\]]*\]\s*\n\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{/);
   return testModule >= 0 && testModule < offset;
 }
 
@@ -452,6 +452,7 @@ test("every file a GPUI crate embeds at compile time starts gpui.yml, linux.yml 
   assert.ok(embeds.inputs.filter((input) => !input.build).length > 100, "the scan still finds the crates' include_str! and include_bytes! files");
   assert.ok(embeds.inputs.some((input) => input.path === "packages/core/src/tlds.ts" && input.crate === "crates/ardia-state"), "the scan resolves a CARGO_MANIFEST_DIR concat! path");
   assert.ok(embeds.inputs.some((input) => input.build && input.path === "engine/chromium/src/chrome/browser/ardia/any"), "the scan reads the engine sources ardia-engine's build script registers");
+  for (const name of ["gpui", "linux", "windows"]) assert.match(workflow(`${name}.yml`), new RegExp(`^  push:\\n(?:    .*\\n)*?    paths: \\*${name}$`, "m"), `${name}.yml starts on main on the same paths as on a pull request`);
   assert.deepEqual(unwatchedEmbeds(embeds), []);
 });
 
@@ -469,6 +470,8 @@ test("the embed check reports a cross-crate embed gpui-plan.py misses, an unwatc
   write("crates/a/src/lib.rs", 'const OWN: &str = include_str!("../fixture.json");\n');
   write("crates/b/Cargo.toml", '[package]\nname = "b"\n');
   write("crates/b/src/lib.rs", [
+    "#[cfg(test)]",
+    "mod external_tests;",
     'const SHARED: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../a/fixture.json"));',
     'const LIST: &[u8] = include_bytes!("../../../packages/core/src/list.ts");',
     "#[cfg(test)]",

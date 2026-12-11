@@ -324,6 +324,17 @@ test("UI window-rect hit tests never pick from an unordered HashMap", () => {
   assert.deepEqual(offenders, []);
 });
 
+const drawsCaptionButtons = /caption_buttons::(?:caption_buttons|window_controls|window_controls_at|strip_peek_window_controls|corner_captions)\(/;
+
+test("every UI window that draws caption buttons redraws when the desktop's button layout changes", () => {
+  const drawing = rust(ui).filter((path) => !path.endsWith("/window/caption_buttons.rs") && drawsCaptionButtons.test(production(read(path))));
+  assert.ok(drawing.length >= 3, `expected the browser, Settings and Little Ardia windows to draw caption buttons, found ${drawing}`);
+  const deaf = drawing.filter((path) => !/\.observe_button_layout_changed\(/.test(production(read(path))));
+  assert.deepEqual(deaf, []);
+  const scale = production(read(`${ui}/scale.rs`));
+  assert.match(scale, /caption_buttons::set_desktop_layout\(\s*cx\.button_layout\(\)\s*\)/, "scale::sync reads the desktop's button layout");
+});
+
 function unbudgetedRows(source, horizontalByDefault = false) {
   const code = production(source).replace(/"(?:\\.|[^"\\])*"/g, '""');
   return [...code.matchAll(/\bdiv\(\)/g)].flatMap((match) => {

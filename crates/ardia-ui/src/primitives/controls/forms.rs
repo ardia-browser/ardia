@@ -1449,6 +1449,9 @@ impl RenderOnce for PopUp {
 
 fn plain_width_of_widest(choices: &[SharedString], window: &mut Window) -> Option<f32> {
     use pop_up_metrics as m;
+    if choices.is_empty() {
+        return None;
+    }
     let font = window.text_style().font();
     let widest = choices
         .iter()

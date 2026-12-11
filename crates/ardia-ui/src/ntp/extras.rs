@@ -665,13 +665,7 @@ fn artwork_colors(accent: RgbaColor) -> (Hsla, Hsla) {
     (hsla(accent.mix(light, 0.45)), hsla(accent.mix(dark, 0.5)))
 }
 
-fn artwork(
-    notes: &ReleaseNotes,
-    accent: RgbaColor,
-    radius: f32,
-    title: f32,
-    hidden: (f32, f32),
-) -> AnyElement {
+fn artwork(accent: RgbaColor, radius: f32, title: f32, hidden: (f32, f32)) -> AnyElement {
     let (from, to) = artwork_colors(accent);
     let k = title / 44.0;
     let pad = 24.0 * k;
@@ -689,14 +683,7 @@ fn artwork(
         .pr(px(pad + hidden.1))
         .flex()
         .flex_col()
-        .justify_between()
-        .child(
-            div()
-                .text_size(px(11. * k))
-                .font_weight(FontWeight::BOLD)
-                .text_color(Hsla::from(rgba(0xFFFFFFCC)))
-                .child(SharedString::from(format!("ARDIA {}", notes.version))),
-        )
+        .justify_end()
         .child(
             div()
                 .text_size(px(title))
@@ -710,7 +697,6 @@ fn artwork(
 
 fn postcard(
     layer: &NtpExtrasLayer,
-    notes: &'static ReleaseNotes,
     open: impl Fn(&mut Window, &mut App) + Clone + 'static,
     ui: &Entity<ExtrasUi>,
     state: &ExtrasUi,
@@ -773,7 +759,6 @@ fn postcard(
                     .cursor_pointer()
                     .on_click(move |_, window, cx| open(window, cx))
                     .child(artwork(
-                        notes,
                         layer.accent,
                         CARD_RADIUS,
                         40.,
@@ -896,7 +881,7 @@ fn notes_page(
     let art = div()
         .when(split, |this| this.w(gpui::relative(0.46)).h_full())
         .when(!split, |this| this.h(px(150.)).w_full())
-        .child(artwork(notes, layer.accent, 6., 46., (0., 0.)));
+        .child(artwork(layer.accent, 6., 46., (0., 0.)));
     let column = div()
         .relative()
         .flex_1()
@@ -907,15 +892,6 @@ fn notes_page(
         .child(div().absolute().right_0().top_0().child(postage_stamp()))
         .child(
             div()
-                .mr(px(PAGE_GUTTER))
-                .text_size(px(crate::primitives::tokens::type_size::caption()))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(Hsla::from(rgba(0x1D1B1A80)))
-                .child(notes.date.to_uppercase()),
-        )
-        .child(
-            div()
-                .mt(px(6.))
                 .mr(px(PAGE_GUTTER))
                 .text_size(px(26.))
                 .font_weight(FontWeight::LIGHT)
@@ -1155,7 +1131,7 @@ impl RenderOnce for NtpExtrasLayer {
         };
         let card = notes
             .filter(|_| !self.incognito && !page_open)
-            .and_then(|notes| postcard(&self, notes, opener, &ui, state, now));
+            .and_then(|_| postcard(&self, opener, &ui, state, now));
         let page = notes
             .or_else(|| ardia_state::ntp_extras::RELEASE_NOTES.first())
             .filter(|_| page_open)

@@ -40,7 +40,6 @@ pub struct ReleaseNoteItem {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReleaseNotes {
     pub version: &'static str,
-    pub date: &'static str,
     pub title: &'static str,
     pub summary: &'static str,
     pub items: &'static [ReleaseNoteItem],
@@ -52,7 +51,6 @@ const fn item(title: &'static str, body: &'static str) -> ReleaseNoteItem {
 
 pub const RELEASE_NOTES: &[ReleaseNotes] = &[ReleaseNotes {
     version: "1.0",
-    date: "September 2026",
     title: "Hello, Ardia",
     summary: "The first release: a calm, fast browser that keeps your tabs, your pages and your focus in one place.",
     items: &[

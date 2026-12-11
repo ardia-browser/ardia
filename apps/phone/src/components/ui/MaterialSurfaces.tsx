@@ -5,6 +5,7 @@ import { GesturePressable as Pressable } from "./GesturePressable";
 import Animated, { cancelAnimation, interpolateColor, runOnJS, useAnimatedStyle, useDerivedValue, useSharedValue, withDelay, type SharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { predictiveBack, TRAY_BACK_TRAVEL } from "@ardia/phone-native";
+import { boundedBottomBarSide } from "../../lib/bottomBarSpan";
 import { withAlpha } from "../../lib/color";
 import { androidSheetLayout, expandingSheetFrame } from "../../lib/sheetFrame";
 import { clampedProgress, trayDragDismisses, trayDragOffset, trayExpansionTarget } from "../../lib/trayMotion";
@@ -327,14 +328,14 @@ export function MaterialSheet({ open, onDismiss, onTapAway, onBack, onHidden, ex
     };
   });
   const dockedBarBottom = insets.bottom + materialBottomBar.inset + (materialBottomBar.height - materialBottomBar.field) / 2;
+  const dockedBarSide = search?.barSide ?? boundedBottomBarSide(width, insets, materialBottomBar.edge) + materialBottomBar.pad + materialSize.touchTarget + materialBottomBar.gap;
   const dockedBarStyle = useAnimatedStyle(() => {
     const expanded = docked ? 0 : expansion.value;
     const { left: panelLeft, width: panelWidth } = expandingSheetFrame(compactFrame, width, expanded);
-    const barSide = search?.barSide ?? Math.max(insets.left, insets.right) + materialBottomBar.edge + materialBottomBar.pad + materialSize.touchTarget + materialBottomBar.gap;
     return {
       bottom: dockedBarBottom,
-      left: barSide * (1 - barSpread.value) + (panelLeft + materialBottomBar.edge + insets.left * expanded) * barSpread.value,
-      right: barSide * (1 - barSpread.value) + (width - panelLeft - panelWidth + materialBottomBar.edge + insets.right * expanded) * barSpread.value,
+      left: dockedBarSide * (1 - barSpread.value) + (panelLeft + materialBottomBar.edge + insets.left * expanded) * barSpread.value,
+      right: dockedBarSide * (1 - barSpread.value) + (width - panelLeft - panelWidth + materialBottomBar.edge + insets.right * expanded) * barSpread.value,
     };
   });
   const dockedBarLift = useAnimatedStyle(() => {

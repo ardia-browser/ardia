@@ -2032,6 +2032,57 @@
       ]
     },
     {
+      "id": "rust-sync-adapter:ardia-mobile-sync/src/companion/adapters.rs#DeviceAdapter",
+      "source": "sync",
+      "guard": "Port of sync-adapter:adapters.ts#deviceAdapter for the native iPhone: publishes this phone's own name and kind and its apply ignores what peers wrote; peer device names reach the UI only through the read-only sync view",
+      "checks": [
+        "crates/ardia-mobile-sync/src/companion/adapters.rs#impl Adapter for DeviceAdapter"
+      ]
+    },
+    {
+      "id": "rust-sync-adapter:ardia-mobile-sync/src/companion/adapters.rs#DeviceTabsAdapter",
+      "source": "sync",
+      "guard": "Port of sync-adapter:adapters.ts#deviceTabsAdapter for the native iPhone: publishes at most MAX_DEVICE_TABS of this phone's own http(s) tabs and its apply ignores what peers wrote; peer tab lists are read only through the read-only sync view",
+      "checks": [
+        "crates/ardia-mobile-sync/src/companion/adapters.rs#impl Adapter for DeviceTabsAdapter",
+        "crates/ardia-mobile-sync/src/companion/adapters.rs#pub const MAX_DEVICE_TABS"
+      ]
+    },
+    {
+      "id": "rust-sync-adapter:ardia-mobile-sync/src/companion/adapters.rs#HistoryAdapter",
+      "source": "sync",
+      "guard": "Port of sync-adapter:historyAdapter.ts#historyAdapter for the native iPhone: a peer's history value is read only for its visit times (kept_times keeps finite numbers, at most MAX_VISIT_TIMES) to decide whether this phone republishes its own visit, and a tombstone only removes this phone's own entry for that URL; nothing is opened on receipt",
+      "checks": [
+        "crates/ardia-mobile-sync/src/companion/adapters.rs#impl Adapter for HistoryAdapter",
+        "crates/ardia-mobile-sync/src/companion/adapters.rs#fn kept_times",
+        "crates/ardia-mobile-sync/src/companion/adapters.rs#pub const MAX_VISIT_TIMES"
+      ]
+    },
+    {
+      "id": "rust-sync-adapter:ardia-mobile-sync/src/companion/adapters.rs#SendsAdapter",
+      "source": "sync",
+      "guard": "Port of the phone's send outbox: publishes this phone's own queued sends and its apply ignores what peers wrote",
+      "checks": [
+        "crates/ardia-mobile-sync/src/companion/adapters.rs#impl Adapter for SendsAdapter"
+      ]
+    },
+    {
+      "id": "rust-sync-adapter:ardia-mobile-sync/src/companion/adapters.rs#LoginsAdapter",
+      "source": "sync",
+      "guard": "Port of the phone's login outbox: publishes this phone's own queued password changes and its apply ignores what peers wrote; incoming logins are read only through the read-only sync view",
+      "checks": [
+        "crates/ardia-mobile-sync/src/companion/adapters.rs#impl Adapter for LoginsAdapter"
+      ]
+    },
+    {
+      "id": "rust-sync-adapter:ardia-mobile-sync/src/companion/adapters.rs#BookmarksAdapter",
+      "source": "sync",
+      "guard": "Port of the phone's bookmark outbox: publishes this phone's own queued bookmark edits and its apply ignores what peers wrote; incoming bookmarks are read only through the read-only sync view",
+      "checks": [
+        "crates/ardia-mobile-sync/src/companion/adapters.rs#impl Adapter for BookmarksAdapter"
+      ]
+    },
+    {
       "id": "rust-sync-adapter:ardia-app/src/sync_engine/adapters/tabs.rs#SentTabsAdapter",
       "source": "sync",
       "guard": "Port of sync-adapter:sentTabsAdapter.ts#sentTabsAdapter: send records decoded with send_record; sendable_url opens only http or https with a parsed host and no leading space or BOM (JavaScript's \\s set), at most 8192 UTF-16 units",

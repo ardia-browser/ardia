@@ -63,8 +63,8 @@ struct PasswordSaveBanner: View {
 
   private var choices: some View {
     ViewThatFits(in: .horizontal) {
-      HStack(spacing: Spacing.tight) { choiceButtons }
-      VStack(spacing: Spacing.tight) { choiceButtons }
+      HStack(spacing: Spacing.tight) { choiceButtons(lines: 1) }
+      VStack(spacing: Spacing.tight) { choiceButtons(lines: nil) }
     }
     .font(.subheadline.weight(.semibold))
     .controlSize(.large)
@@ -72,13 +72,16 @@ struct PasswordSaveBanner: View {
   }
 
   @ViewBuilder
-  private var choiceButtons: some View {
+  private func choiceButtons(lines: Int?) -> some View {
     Button { answer(false) } label: {
-      Text(offer.decline).lineLimit(1).frame(maxWidth: .infinity)
+      Text(offer.decline)
+        .lineLimit(lines)
+        .fixedSize(horizontal: lines != nil, vertical: false)
+        .frame(maxWidth: lines == nil ? .infinity : nil)
     }
     .buttonStyle(.glass)
     Button { answer(true) } label: {
-      Text(offer.confirm).lineLimit(1).frame(maxWidth: .infinity)
+      Text(offer.confirm).lineLimit(lines).fixedSize(horizontal: lines != nil, vertical: false).frame(maxWidth: .infinity)
     }
     .buttonStyle(.glassProminent)
   }

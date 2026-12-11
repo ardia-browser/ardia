@@ -757,10 +757,12 @@ const newerMacos = (version, floor) => {
   const at = [...Array(Math.max(wanted.length, base.length)).keys()].find((index) => (wanted[index] ?? 0) !== (base[index] ?? 0));
   return at !== undefined && (wanted[at] ?? 0) > (base[at] ?? 0);
 };
-const runtimeAvailabilityChecks = (text, floor) => withoutComments(text).split("\n").flatMap((line, index) =>
-  matches(line, /(?:@available|__builtin_available)\s*\([^)]*?\bmacosx?\s+([\d.]+)/gi)
-    .filter((version) => newerMacos(version, floor))
-    .map((version) => `${index + 1} macOS ${version}`));
+const runtimeAvailabilityChecks = (text, floor) => {
+  const code = withoutComments(text);
+  return [...code.matchAll(/(?:@available|__builtin_available)\s*\([^)]*?\bmacosx?\s+([\d.]+)/gi)]
+    .filter((match) => newerMacos(match[1], floor))
+    .map((match) => `${code.slice(0, match.index).split("\n").length} macOS ${match[1]}`);
+};
 const linksClangRuntime = (buildScript) => /cargo:rustc-link-lib=static(?::[-+][\w-]+(?:,[-+][\w-]+)*)?=clang_rt\.osx\b/.test(withoutComments(buildScript));
 
 function unlinkedAvailabilityChecks(crates, floor) {
@@ -787,4 +789,6 @@ test("the clang runtime rule rejects the unlinked @available checks it targets",
   assert.deepEqual(unlinkedAvailabilityChecks(crate('cc::Build::new().compile("x");'), "14.0"), ["a.mm:2 macOS 15", "a.mm:3 macOS 14.1"]);
   assert.deepEqual(unlinkedAvailabilityChecks(crate('cc::Build::new().compile("x");\nprintln!("cargo:rustc-link-lib=static:-bundle=clang_rt.osx");'), "14.0"), []);
   assert.deepEqual(unlinkedAvailabilityChecks(crate("fn main() {}"), "14.0"), []);
+  const multiline = [{ buildScript: 'cc::Build::new().compile("x");', sources: [["b.mm", "int x;\nif (@available(\n  macOS 15.0, *)) {}\nif (__builtin_available(\n    iOS 18,\n    macOS 13.0, *)) {}"]] }];
+  assert.deepEqual(unlinkedAvailabilityChecks(multiline, "14.0"), ["b.mm:2 macOS 15.0"]);
 });

@@ -1,6 +1,7 @@
+import ArdiaShell
 import Foundation
 
-nonisolated struct BrowsingLaunch: Hashable, Sendable {
+nonisolated public struct BrowsingLaunch: Hashable, Sendable {
   var pageURL: String?
   var findQuery: String?
   var overlay: String?
@@ -26,6 +27,19 @@ nonisolated struct BrowsingLaunch: Hashable, Sendable {
     if let seconds = Self.value(after: "-ArdiaBrowseDelay", in: arguments).flatMap(Double.init), seconds.isFinite, seconds >= 0, seconds <= 60 {
       delay = .milliseconds(Int(seconds * 1000))
     }
+  }
+
+  @MainActor
+  public static func openRequestedPage(in model: AppModel, showing surface: Surface?) async {
+    guard let text = current.pageURL, let validated = try? model.core.validateExternalUrl(text, source: .typed) else { return }
+    let snapshot = model.core.tabsSnapshot()
+    if snapshot.revision == 0, snapshot.tabs.isEmpty {
+      for await event in model.core.events() {
+        if case .resync = event { break }
+      }
+    }
+    model.openPage(validated)
+    if surface == .deck { model.send(.openDeck) }
   }
 
   static func value(after flag: String, in arguments: [String]) -> String? {

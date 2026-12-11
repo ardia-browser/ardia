@@ -48,6 +48,7 @@ struct ArdiaApp: App {
     model.canSearchByVoice = { VoiceAvailability.isAvailable }
     live?.start()
     model.apply(launch)
+    Task { await BrowsingLaunch.openRequestedPage(in: model, showing: launch.surface) }
     SystemIntegration.install(model: model, signer: signer, indexesSpotlight: !launch.demo) { ArdiaShortcuts.refresh() }
     systemScreen = BuildFlags.isTestBuild ? SystemIntegration.debugScreen(arguments: ProcessInfo.processInfo.arguments) : nil
     self.launch = launch

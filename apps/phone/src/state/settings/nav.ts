@@ -130,9 +130,15 @@ export function settingsCategoryFor(stack: readonly SettingsRoute[]): SettingsCa
   return first ? CATEGORY_BY_PAGE[first.page] : null;
 }
 
+let categorySwitchBlocked = false;
+
+export const setSettingsCategorySwitchBlocked = (blocked: boolean) => {
+  categorySwitchBlocked = blocked;
+};
+
 export function selectSettingsCategory(page: SettingsCategory) {
   const route = { page };
-  if (!settingsRouteOffered(route)) return;
+  if (categorySwitchBlocked || !settingsRouteOffered(route)) return;
   const { open, stack } = useSettingsNav.getState();
   if (!open || (stack.length === 2 && stack[0]?.page === "root" && stack[1]?.page === page)) return;
   useSettingsNav.setState({ stack: [{ page: "root" }, route], popping: false });
@@ -146,7 +152,14 @@ export function popSettings(): boolean {
   return true;
 }
 
+export function popSettingsIf(page: SettingsRoute["page"]): boolean {
+  const { open, stack } = useSettingsNav.getState();
+  if (!open || stack[stack.length - 1]?.page !== page) return false;
+  return popSettings();
+}
+
 export function closeSettings() {
+  categorySwitchBlocked = false;
   scrolls.clear();
   useSettingsNav.setState({ open: false, stack: [], popping: false });
 }

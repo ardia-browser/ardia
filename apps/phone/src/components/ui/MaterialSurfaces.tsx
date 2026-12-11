@@ -185,7 +185,7 @@ export function MaterialSheet({ open, onDismiss, onTapAway, onBack, onHidden, ex
   }, [searching, reduceMotion]);
   const compact = useDerivedValue(() => {
     if (searchHeight) return searchStartHeight.value + (searchHeight.value - searchStartHeight.value) * searchProgress.value;
-    return expansion.value > 0 ? compactHeight.value : sheetHeight.value;
+    return Math.min(expansion.value > 0 ? compactHeight.value : sheetHeight.value, maxHeight);
   });
   const expandedHeight = useDerivedValue(() => docked ? Math.max(compact.value, height - insets.top - SHEET_TOP_GAP) : height);
   const liveSheetHeight = useDerivedValue(() => compact.value + (expandedHeight.value - compact.value) * expansion.value);

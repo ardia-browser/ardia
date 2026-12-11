@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { closeSettings, closeSettingsFrom, followSettingsPath, offerAppIconPage, offerBrowseForMePage, offerSyncPages, openSettings, popSettings, pushSettings, selectSettingsCategory, settingsCategoryFor, settingsDestinationKeys, settingsNav, settingsPath, settingsRouteFromKey, settingsRouteKey, type SettingsRoute } from "./nav.ts";
+import { closeSettings, closeSettingsFrom, followSettingsPath, offerAppIconPage, offerBrowseForMePage, offerSyncPages, openSettings, popSettings, popSettingsIf, pushSettings, selectSettingsCategory, setSettingsCategorySwitchBlocked, settingsCategoryFor, settingsDestinationKeys, settingsNav, settingsPath, settingsRouteFromKey, settingsRouteKey, type SettingsRoute } from "./nav.ts";
 
 test("every settings route turns into a path key and back, a filter list keeping its id", () => {
   const routes: SettingsRoute[] = [{ page: "appearance" }, { page: "siteSettings" }, { page: "filterList", id: "easylist:v2" }, { page: "syncConnect" }, { page: "whatsSent" }];
@@ -125,4 +125,22 @@ test("the App Icon page opens from Appearance only where the phone offers icons 
   assert.deepEqual(settingsPath(settingsNav().stack), ["appearance", "appIcon"]);
   closeSettings();
   offerAppIconPage(() => false);
+});
+
+test("category switching stays blocked while an editor holds unapplied edits, and stale page pops leave another detail intact", () => {
+  openSettings({ page: "siteSettings" });
+  pushSettings({ page: "filterLists" });
+  pushSettings({ page: "myFilters" });
+  setSettingsCategorySwitchBlocked(true);
+  selectSettingsCategory("appearance");
+  selectSettingsCategory("siteSettings");
+  assert.deepEqual(settingsPath(settingsNav().stack), ["siteSettings", "filterLists", "myFilters"]);
+  setSettingsCategorySwitchBlocked(false);
+  selectSettingsCategory("search");
+  pushSettings({ page: "searchEngine" });
+  assert.equal(popSettingsIf("syncConnect"), false);
+  assert.deepEqual(settingsPath(settingsNav().stack), ["search", "searchEngine"]);
+  assert.equal(popSettingsIf("searchEngine"), true);
+  assert.deepEqual(settingsPath(settingsNav().stack), ["search"]);
+  closeSettings();
 });

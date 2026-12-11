@@ -329,7 +329,7 @@ const REVIEWED_QUEUES: &[(&str, &str)] = &[
     ("power_up.rs WORKER", "no-telemetry"),
     ("recorder.rs PENDING_CLOSE", "data"),
     ("recorder.rs withheld", "data"),
-    ("report.rs draft_saver", "no-telemetry"),
+    ("report.rs queue", "no-telemetry"),
     ("sync_engine/adapters/extensions.rs pending", "data"),
     (
         "sync_engine/store/writer.rs pending_read",

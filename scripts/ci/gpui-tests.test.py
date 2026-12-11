@@ -193,15 +193,19 @@ class CoverageTest(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.reports = Path(temporary.name)
 
-    def write(self, name, expected, passed, ignored=(), doctests=0):
+    def write(self, name, expected, passed, ignored=(), doctests=0, shard=None, listed=None):
         path = self.reports / f"{name}.json"
-        path.write_text(json.dumps({
+        report = {
             "expected": sorted(expected),
             "passed": sorted(passed),
             "ignored": sorted(ignored),
             "doctests": doctests,
             "ignored_doctests": 0,
-        }))
+        }
+        if shard is not None:
+            report["shard"] = list(shard)
+            report["listed"] = sorted(expected if listed is None else listed)
+        path.write_text(json.dumps(report))
         return path
 
     def test_linux_plus_macos_covers_full_macos_inventory(self):
@@ -209,33 +213,58 @@ class CoverageTest(unittest.TestCase):
         mac_only = "ardia-engine/auto_pip_hold/native_hold"
         harness = "ardia-ui/shots/@harness"
         macos = self.write("macos", [portable, mac_only, harness], [mac_only, harness])
-        linux = self.write("linux", [portable], [portable], doctests=2)
+        linux = self.write("linux", [portable], [portable], doctests=2, shard=(1, 1))
         with contextlib.redirect_stdout(io.StringIO()) as output:
-            gpui.verify(macos, linux)
+            gpui.verify(macos, [linux])
         self.assertIn("Coverage: 3/3 passed", output.getvalue())
         self.assertIn("offloaded to Linux: 1/3", output.getvalue())
+
+    def test_linux_shards_together_cover_the_macos_inventory(self):
+        first = "ardia-state/ardia_state/store::save"
+        second = "ardia-ui/ardia_ui/sidebar::fold"
+        mac_only = "ardia-engine/auto_pip_hold/native_hold"
+        macos = self.write("macos", [first, second, mac_only], [mac_only])
+        listed = [first, second]
+        shards = [
+            self.write("linux-1", [first], [first], doctests=2, shard=(1, 2), listed=listed),
+            self.write("linux-2", [second], [second], shard=(2, 2), listed=listed),
+        ]
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            gpui.verify(macos, shards)
+        self.assertIn("all 2 listed tests passed exactly once across 2 shards", output.getvalue())
+        self.assertIn("Linux passed: 2 libtests, 2 doctests", output.getvalue())
+        self.assertIn("Coverage: 3/3 passed", output.getvalue())
+
+    def test_a_missing_linux_shard_fails_verification(self):
+        first = "ardia-state/ardia_state/store::save"
+        second = "ardia-ui/ardia_ui/sidebar::fold"
+        macos = self.write("macos", [first, second], [])
+        only = self.write("linux-1", [first], [first], shard=(1, 2), listed=[first, second])
+        with contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(ValueError, "linux: reports from shards \\[\\(1, 2\\)\\]"):
+                gpui.verify(macos, [only])
 
     def test_uncovered_macos_test_fails_verification(self):
         portable = "ardia-state/ardia_state/store::save"
         missed = "ardia-app/ardia_app/webkit::hidden_case"
         macos = self.write("macos", [portable, missed], [])
-        linux = self.write("linux", [portable], [portable])
+        linux = self.write("linux", [portable], [portable], shard=(1, 1))
         with contextlib.redirect_stdout(io.StringIO()):
             with self.assertRaisesRegex(ValueError, "uncovered test.*webkit::hidden_case"):
-                gpui.verify(macos, linux)
+                gpui.verify(macos, [linux])
 
     def test_macos_only_run_verifies_without_linux(self):
         test_a = "ardia-app/ardia_app/webkit::case"
         macos = self.write("macos", [test_a], [test_a])
         with contextlib.redirect_stdout(io.StringIO()) as output:
-            gpui.verify(macos, None)
+            gpui.verify(macos)
         self.assertIn("Coverage: 1/1 passed", output.getvalue())
 
     def test_missing_explicit_linux_report_fails(self):
         test_a = "ardia-app/ardia_app/webkit::case"
         macos = self.write("macos", [test_a], [test_a])
         with self.assertRaises(FileNotFoundError):
-            gpui.verify(macos, self.reports / "missing.json")
+            gpui.verify(macos, [self.reports / "missing.json"])
 
 
 class DiscoveryTest(unittest.TestCase):
@@ -412,6 +441,29 @@ class DiscoveryTest(unittest.TestCase):
         self.assertIn("ardia-app/attached-harness", win_flags)
         self.assertNotIn("gpui_platform/x11", win_flags)
         self.assertNotIn("ardia-state/test-hooks", win_flags)
+
+    def test_list_nextest_keeps_the_whole_inventory_but_expects_only_its_partition(self):
+        fake = {
+            "rust-suites": {
+                "ardia-app": {
+                    "package-name": "ardia-app",
+                    "binary-name": "ardia_app",
+                    "testcases": {
+                        "a": {"ignored": False, "filter-match": {"status": "matches"}},
+                        "b": {"ignored": False, "filter-match": {"status": "mismatch", "reason": "partition"}},
+                        "c": {"ignored": True, "filter-match": {"status": "mismatch", "reason": "ignored"}},
+                    },
+                },
+            },
+        }
+        with patch.object(gpui, "capture", return_value=json.dumps(fake)) as capture:
+            _, expected, ignored, identities, _ = gpui.list_nextest(
+                ["--locked"], allowed_packages={"ardia-app"}, partition="count:1/2",
+            )
+        self.assertEqual(capture.call_args.args[0][-2:], ["--partition", "count:1/2"])
+        self.assertEqual(expected, {"ardia-app/ardia_app/a"})
+        self.assertEqual(ignored, {"ardia-app/ardia_app/c"})
+        self.assertEqual(set(identities.values()) - ignored, {"ardia-app/ardia_app/a", "ardia-app/ardia_app/b"})
 
     def test_list_nextest_filters_extra_packages_and_custom_harnesses(self):
         fake = {
@@ -877,7 +929,7 @@ class RunnerTest(unittest.TestCase):
         self.assertTrue(all(report["listed"] == sorted(every_test) for report in reports))
         paths = sorted(self.scratch.glob("windows-*.json"))
         with contextlib.redirect_stdout(io.StringIO()) as out:
-            gpui.verify_windows(paths)
+            gpui.verify_shards("windows", paths)
         self.assertIn(f"all {len(every_test)} listed tests passed exactly once across 3 shards", out.getvalue())
 
     def shard_report(self, index, count, passed, listed=("a", "b", "c")):
@@ -897,11 +949,11 @@ class RunnerTest(unittest.TestCase):
         }
         for message, paths in cases.items():
             with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
-                gpui.verify_windows(paths)
+                gpui.verify_shards("windows", paths)
         with self.assertRaisesRegex(ValueError, "not one from each"):
-            gpui.verify_windows([self.shard_report(2, 2, ["a", "b", "c"])])
+            gpui.verify_shards("windows", [self.shard_report(2, 2, ["a", "b", "c"])])
         with contextlib.redirect_stdout(io.StringIO()):
-            gpui.verify_windows([self.shard_report(2, 2, ["c"]), self.shard_report(1, 2, ["a", "b"])])
+            gpui.verify_shards("windows", [self.shard_report(2, 2, ["c"]), self.shard_report(1, 2, ["a", "b"])])
 
     def test_windows_single_shard_runs_doctests_and_harnesses_together(self):
         jobs = [gpui.LibtestJob("ardia-app", "ardia_app", Path("a.exe"), self.scratch, ["a"])]
@@ -950,6 +1002,59 @@ class RunnerTest(unittest.TestCase):
             patch.object(gpui, "run_nextest", side_effect=lambda *a, **k: (self.note(("nextest", k)), {"ardia-app/ardia_app/a"})[1]),
             patch.object(gpui, "run_doctests", side_effect=doctests),
         ]
+
+    def run_linux_shard(self, shard, listing):
+        def nextest(*args, **options):
+            self.note(("nextest", shard, options.get("partition")))
+            return listing[shard][1]
+
+        def doctests(pkg_flags):
+            self.note(("doctests", shard))
+            return 5, 1
+
+        output = self.scratch / f"linux-{shard[0]}.json"
+        with contextlib.ExitStack() as stack, contextlib.redirect_stdout(io.StringIO()):
+            built = stack.enter_context(patch.object(
+                gpui, "build_all_tests", return_value=(self.executables(gpui.LINUX_HARNESSES), []),
+            ))
+            stack.enter_context(patch.object(gpui, "standard_nextest_filter", return_value="package(=ardia-app)"))
+            listed = stack.enter_context(patch.object(gpui, "list_nextest", side_effect=lambda *a, **k: listing[shard][0]))
+            stack.enter_context(patch.object(gpui, "run_nextest", side_effect=nextest))
+            stack.enter_context(patch.object(gpui, "run_doctests", side_effect=doctests))
+            stack.enter_context(patch.object(gpui, "run_harness_binary", side_effect=self.harness()))
+            gpui.run_linux(["ardia-app"], output, run_harnesses=True, shard=shard)
+        self.assertEqual(built.call_args.args[1], list(gpui.LINUX_HARNESSES))
+        self.assertEqual(listed.call_args.kwargs["partition"], f"count:{shard[0]}/{shard[1]}")
+        return json.loads(output.read_text())
+
+    def test_linux_shards_split_nextest_by_partition_and_share_one_build(self):
+        names = [f"ardia-app/ardia_app/t{i}" for i in range(4)]
+        skipped = "ardia-app/ardia_app/skipped"
+        identities = {("ardia-app", name): name for name in [*names, skipped]}
+        listing = {
+            (index, 2): (({}, set(names[index - 1::2]), {skipped}, identities, []), set(names[index - 1::2]))
+            for index in (1, 2)
+        }
+        reports = [self.run_linux_shard((index, 2), listing) for index in (1, 2)]
+        self.assertEqual([e[2] for e in self.events if e[0] == "nextest"], ["count:1/2", "count:2/2"])
+        self.assertEqual([report["passed"] for report in reports], [names[0::2], names[1::2]])
+        self.assertTrue(all(report["listed"] == names for report in reports))
+        self.assertEqual([report["ignored"] for report in reports], [[skipped], []])
+        self.assertEqual([report["doctests"] for report in reports], [5, 0])
+        self.assertEqual([len(report["harnesses"]) for report in reports], [0, len(gpui.LINUX_HARNESSES)])
+        self.assertEqual([e for e in self.events if e[0] == "doctests"], [("doctests", (1, 2))])
+        self.assertEqual(sorted(e[2] for e in self.events if e[0] == "start"), [99, 100, 101])
+        paths = sorted(self.scratch.glob("linux-*.json"))
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            gpui.verify_shards("linux", paths)
+        self.assertIn("all 4 listed tests passed exactly once across 2 shards", out.getvalue())
+
+    def test_a_linux_shard_fails_when_a_test_in_its_partition_never_passes(self):
+        names = {"ardia-app/ardia_app/a", "ardia-app/ardia_app/b"}
+        identities = {("ardia-app", name): name for name in names}
+        listing = {(2, 2): (({}, {"ardia-app/ardia_app/b"}, set(), identities, []), set())}
+        with self.assertRaisesRegex(ValueError, "linux: missing \\['ardia-app/ardia_app/b'\\]"):
+            self.run_linux_shard((2, 2), listing)
 
     def test_linux_runs_nextest_and_each_harness_on_its_own_display(self):
         stack, mocks = self.portable_mocks(gpui.LINUX_HARNESSES, lambda pkg_flags: (0, 0))

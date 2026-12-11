@@ -495,10 +495,11 @@ function unthemedSurfaces(source) {
     const parsed = ifArms(value);
     if (!parsed) return [];
     const { condition, arms } = parsed;
-    const appearance = /(?:^|[\W_])(dark|night|light)(?:[\W_]|$)/i.exec(condition)?.[1];
-    if (!appearance) return arms;
-    const darkFirst = /dark|night/i.test(appearance) !== /^\s*!/.test(condition);
-    return [arms[darkFirst ? 0 : 1]].filter(Boolean);
+    const flag = /^\s*(!\s*)?(?:[A-Za-z_]\w*\s*\.\s*)*([A-Za-z_]\w*)\s*$/.exec(condition);
+    const appearance = flag && /(?:^|_)(dark|night|light)(?:_|$)/i.exec(flag[2])?.[1];
+    if (!appearance || arms.length !== 2) return arms;
+    const darkFirst = /dark|night/i.test(appearance) !== Boolean(flag[1]);
+    return [arms[darkFirst ? 0 : 1]];
   };
   const fallback = (value) => /\.unwrap_or\(([\s\S]*)\)$/.exec(value)?.[1].trim();
   const isWhite = (value) => opaqueWhite.test(value) || holder(value)?.get(value) === true
@@ -570,6 +571,8 @@ test("hard-coded white surfaces are caught however they reach the paint call", (
   assert.deepEqual(unthemedSurfaces("div().bg(if is_dark { gpui::white() } else { p.card })\ndiv().bg(if !ink.dark { p.card } else { gpui::white() })\ndiv().bg(if light { p.card } else { gpui::white() })"), [1, 2, 3]);
   assert.deepEqual(unthemedSurfaces("div().bg(if on { let _ = 1; gpui::white() } else { p.control })"), [1]);
   assert.deepEqual(unthemedSurfaces("div().bg(if ink.dark { if active { p.card } else { gpui::white() } } else { p.light })"), [1]);
+  assert.deepEqual(unthemedSurfaces("div().bg(if ink.light || active { gpui::white() } else { p.card })\ndiv().bg(if is_dark && hover { p.card } else { gpui::white() })\ndiv().bg(if appearance == Appearance::Light { gpui::white() } else { p.card })"), [1, 2, 3]);
+  assert.deepEqual(unthemedSurfaces("div().bg(if ink.light { gpui::white() } else { p.card })\ndiv().bg(if !self.night { gpui::white() } else { p.card })\ndiv().bg(if tokens_dark { p.card } else { gpui::white() })"), []);
   assert.deepEqual(unthemedSurfaces("div().bg(if ink.dark { if active { p.card } else { p.row } } else { gpui::white() })"), []);
   assert.deepEqual(unthemedSurfaces("div().bg(if ink.dark { gpui::black() } else { gpui::white() })\nlet fill: Hsla = if tokens_dark { rgb(0x141617).into() } else { Hsla::white() };\ndiv().bg(fill)"), []);
   assert.deepEqual(unthemedSurfaces("mod settings {\n    fn sheet() -> Div { div().bg(gpui::white()) }\n}\nmod ntp {\n    fn card() -> Div { div().rounded(px(6.)).bg(gpui::white()) }\n}"), [2, 5]);

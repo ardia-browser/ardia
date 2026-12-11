@@ -211,14 +211,14 @@ struct SystemStoreTests {
       return false
     }
     #expect(store.pendingInbox() == [expiry])
-    #expect(!store.acknowledgeFailure(item.id, failure: .notSent))
+    #expect(!(await store.acknowledgeFailure(item.id, failure: .notSent)))
     if throwsOnDelivery {
-      #expect(store.acknowledgeFailure(item.id, failure: .expired))
+      #expect(await store.acknowledgeFailure(item.id, failure: .expired))
     } else {
       await store.presentFailure(expiry) { true }
     }
     #expect(store.pendingInbox().isEmpty)
-    #expect(!store.acknowledgeFailure(item.id, failure: .expired))
+    #expect(!(await store.acknowledgeFailure(item.id, failure: .expired)))
   }
 
   @Test func `an item written by the older share sheet still decodes`() throws {

@@ -73,12 +73,28 @@ public enum ShareInput {
 
   @concurrent
   public static func read(_ request: sending Request, deadline: Duration = deadline) async -> SharedItem {
-    let loaded = await load(request.providers, deadline: deadline)
+    let work = DispatchQueue.global(qos: .userInitiated)
+    let seconds = Double(deadline.components.seconds) + Double(deadline.components.attoseconds) / 1e18
+    let end = DispatchTime.now() + seconds
+    return await read(request, endingAt: end, now: { .now() }, scheduleExpiry: { expire in
+      work.asyncAfter(deadline: end, execute: expire)
+    })
+  }
+
+  @concurrent
+  static func read(
+    _ request: sending Request,
+    endingAt deadline: DispatchTime,
+    now: @escaping @Sendable () -> DispatchTime,
+    scheduleExpiry: @Sendable (@escaping @Sendable () -> Void) -> Void
+  ) async -> SharedItem {
+    let loaded = await load(request.providers, endingAt: deadline, now: now, scheduleExpiry: scheduleExpiry)
     return resolve(loaded, contextTitle: request.contextTitle)
   }
 
   public static func resolve(_ loaded: [Loaded], contextTitle: String) -> SharedItem {
     var web: [URL] = []
+    var page: URL?
     var refused: String?
     var title = ""
     var texts: [String] = []
@@ -95,15 +111,21 @@ public enum ShareInput {
       case .oversizedPage:
         return SharedItem(content: .refused("https"))
       case .page(let url, let pageTitle):
-        if let parsed = URL(string: url) {
+        if let clean = SharedLink.sendable(url) {
+          if page == nil { page = clean }
+          if page == clean && title.isEmpty { title = pageTitle }
+        } else if let parsed = URL(string: url) {
           take(parsed)
-          if title.isEmpty, SharedLink.sendable(url) != nil { title = pageTitle }
         }
       case .url(let url):
         take(url)
       case .text(let text):
         texts.append(text)
       }
+    }
+    if let page {
+      let cleanTitle = sanitizedTitle(title.isEmpty ? contextTitle : title)
+      return SharedItem(content: .page(page), title: cleanTitle == page.absoluteString ? "" : cleanTitle)
     }
     for text in texts where web.count < linkLimit {
       for link in links(in: text) { take(link) }
@@ -153,16 +175,19 @@ public enum ShareInput {
     return nil
   }
 
-  static func load(_ providers: [NSItemProvider], deadline: Duration) async -> [Loaded] {
+  private static func load(
+    _ providers: [NSItemProvider],
+    endingAt deadline: DispatchTime,
+    now: @escaping @Sendable () -> DispatchTime,
+    scheduleExpiry: @Sendable (@escaping @Sendable () -> Void) -> Void
+  ) async -> [Loaded] {
     guard !providers.isEmpty else { return [] }
     let work = DispatchQueue.global(qos: .userInitiated)
-    let seconds = Double(deadline.components.seconds) + Double(deadline.components.attoseconds) / 1e18
-    let end = DispatchTime.now() + seconds
     let metadata = providers.indices.filter { providers[$0].hasItemConformingToTypeIdentifier(UTType.propertyList.identifier) }
-    let gather = Gather(expected: providers.count, metadata: Set(metadata), deadline: end)
+    let gather = Gather(expected: providers.count, metadata: Set(metadata), deadline: deadline, now: now)
     return await withCheckedContinuation { continuation in
       gather.start(continuation)
-      work.asyncAfter(deadline: end) { gather.expire() }
+      scheduleExpiry { gather.expire() }
       for (index, item) in providers.enumerated() {
         nonisolated(unsafe) let provider = item
         work.async {
@@ -190,11 +215,11 @@ public enum ShareInput {
         guard error == nil, let raw, let loaded = Self.text(from: raw) else { return put(preferred, true) }
         if let fallback {
           guard case .text(let bounded) = loaded else { return put(preferred, true) }
+          let trimmed = bounded.trimmingCharacters(in: .whitespacesAndNewlines)
           if case .failure(.notWeb) = SharedLink.check(fallback.absoluteString) {
-            guard !links(in: bounded).isEmpty else { return put(preferred, true) }
+            guard !trimmed.isEmpty, URL(string: trimmed) != fallback else { return put(preferred, true) }
           } else {
-            guard bounded == raw,
-              URL(string: bounded.trimmingCharacters(in: .whitespacesAndNewlines)) == fallback,
+            guard bounded == raw, URL(string: trimmed) == fallback,
               links(in: bounded).count > 1
             else { return put(preferred, true) }
           }
@@ -244,7 +269,12 @@ public enum ShareInput {
 
   static func text(from raw: String) -> Loaded? {
     guard !raw.isEmpty, raw.utf8.count <= rawTextLimit else { return nil }
-    return .text(String(raw.utf8.prefix(textLimit)) ?? String(raw.prefix(textLimit / 4)))
+    let bytes = raw.utf8
+    var end = bytes.prefix(textLimit).endIndex
+    if end != bytes.endIndex {
+      while bytes[end] & 0b1100_0000 == 0b1000_0000 { bytes.formIndex(before: &end) }
+    }
+    return .text(String(decoding: bytes[..<end], as: UTF8.self))
   }
 
   final class Gather: Sendable {

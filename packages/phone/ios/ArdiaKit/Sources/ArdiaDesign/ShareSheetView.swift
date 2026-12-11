@@ -16,10 +16,15 @@
         content
           .navigationTitle(title)
           .navigationBarTitleDisplayMode(.inline)
-          .modifier(ShareMacMenu(macs: model.macs, selection: $model.macId))
+          .modifier(ShareMacMenu(
+            macs: model.macs,
+            selection: Binding(get: { model.macId }, set: model.selectMac),
+            enabled: model.canInteract
+          ))
           .toolbar {
             ToolbarItem(placement: .cancellationAction) {
               Button(role: .close, action: model.cancel)
+                .disabled(!model.canInteract)
             }
           }
       }
@@ -84,7 +89,7 @@
       .listStyle(.insetGrouped)
       .listSectionSpacing(Spacing.page)
       .contentMargins(.top, Spacing.tight, for: .scrollContent)
-      .allowsHitTesting(!model.isFinished && !model.isSending)
+      .allowsHitTesting(model.canInteract)
     }
 
     @ViewBuilder
@@ -179,6 +184,7 @@
   struct ShareMacMenu: ViewModifier {
     let macs: [SystemMac]
     @Binding var selection: String?
+    let enabled: Bool
 
     func body(content: Content) -> some View {
       if macs.count > 1 {
@@ -190,6 +196,7 @@
           } label: {
             Text("Mac")
           }
+          .disabled(!enabled)
         }
       } else {
         content

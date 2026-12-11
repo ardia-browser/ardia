@@ -160,7 +160,11 @@ final class ShareOutbox {
   private func finishPublication(_ publication: ShareDelivery.Publication, item: SystemInboxItem, store: SystemStore, window: Int?) async -> Bool {
     switch publication {
     case .delivered:
-      if await store.finishShareSend(item.id) { count("share_sends_delivered", window: window) }
+      if await store.finishShareSend(item.id) {
+        count("share_sends_delivered", window: window)
+      } else if !Task.isCancelled {
+        Self.scheduleProcessing()
+      }
       return true
     case .failed(let failure):
       await fail(item, failure, store: store, window: window)
@@ -209,7 +213,7 @@ final class ShareOutbox {
       guard let failure = item.failure else { continue }
       let identifier = Self.notificationID(item.id, failure)
       if delivered.contains(identifier) {
-        store.acknowledgeFailure(item.id, failure: failure)
+        await store.acknowledgeFailure(item.id, failure: failure)
         continue
       }
       center.removePendingNotificationRequests(withIdentifiers: [identifier])
@@ -219,7 +223,13 @@ final class ShareOutbox {
   }
 
   private func publishFailures(_ store: SystemStore) async {
-    let failures = store.pendingInbox().filter { $0.device != nil && ShareDelivery.needsSurfacing($0) }
+    let sends = store.pendingInbox().filter { $0.device != nil }
+    for item in sends where item.surfaced == true && !Task.isCancelled {
+      if let failure = item.failure, failure.removesItem {
+        await store.acknowledgeFailure(item.id, failure: failure)
+      }
+    }
+    let failures = sends.filter(ShareDelivery.needsSurfacing)
     guard !failures.isEmpty else { return }
     if UIApplication.shared.applicationState == .active {
       host().shareFailuresChanged()
@@ -234,7 +244,7 @@ final class ShareOutbox {
       guard let failure = item.failure else { continue }
       let identifier = Self.notificationID(item.id, failure)
       if delivered.contains(identifier) {
-        store.acknowledgeFailure(item.id, failure: failure)
+        await store.acknowledgeFailure(item.id, failure: failure)
       } else if !pending.contains(identifier) {
         await store.presentFailure(item) {
           try await Self.notify(center, item: item, failure: failure, identifier: identifier)

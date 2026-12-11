@@ -4,7 +4,8 @@ import Foundation
 
 public struct ShareRecents: Codable, Equatable, Sendable {
   public static let limit = 32
-  public static let fileSizeLimit = 16 * 1024
+  private static let receiptLimit = 128
+  public static let fileSizeLimit = 32 * 1024
   public static let repeatWindow: TimeInterval = 10
 
   public struct Use: Codable, Equatable, Sendable {
@@ -67,7 +68,7 @@ public struct ShareRecents: Codable, Equatable, Sendable {
     var next = self
     next.sends.removeAll { $0.key == key || !Self.isCurrent($0.at, now: at) }
     next.sends.insert(Send(key: key, at: at, id: id), at: 0)
-    next.sends = Array(next.sends.prefix(Self.limit))
+    next.sends = Array(next.sends.prefix(Self.receiptLimit))
     return next
   }
 
@@ -83,6 +84,10 @@ public struct ShareRecents: Codable, Equatable, Sendable {
     var data = try encoder.encode(bounded)
     while data.count > Self.fileSizeLimit && !bounded.uses.isEmpty {
       bounded.uses.removeLast()
+      data = try encoder.encode(bounded)
+    }
+    while data.count > Self.fileSizeLimit && !bounded.sends.isEmpty {
+      bounded.sends.removeLast()
       data = try encoder.encode(bounded)
     }
     return data
@@ -137,54 +142,95 @@ extension SystemStore {
   }
 
   public func finishShareSend(_ id: UUID, rejecting failure: ShareSendFailure? = nil, now: @escaping @Sendable () -> Date = { .now }) async -> Bool {
-    await withCheckedContinuation { continuation in
-      Self.shareRecentsWorker.async {
-        func persist() -> SystemInboxItem? {
-          guard let item = inboxItem(id), item.device != nil, item.failure?.removesItem != true else { return nil }
-          if let failure {
-            guard failure.removesItem, update(ShareDelivery.withFailure(failure, on: item)) else { return nil }
-          } else {
-            guard removeFromInbox(id) else { return nil }
-          }
-          return item
-        }
-
-        let saved = withShareRecentsLock {
-          guard let item = persist() else { return false }
-          if let device = item.device, let url = SharedLink.sendable(item.url) {
-            let recents = loadShareRecents()
-            let key = ShareRecents.key(url: url, macId: device.id, spaceId: item.spaceId)
-            let next = failure == nil
-              ? recents.recording(key, at: now(), id: item.id)
-              : recents.forgetting(key, for: item)
-            if next != recents { try? saveShareRecents(next) }
-          }
-          return true
-        }
-        continuation.resume(returning: saved ?? (persist() != nil))
+    await withAvailableShareRecentsLock {
+      guard let item = inboxItem(id), let device = item.device, item.failure?.removesItem != true else { return false }
+      if let failure {
+        guard failure.removesItem, update(ShareDelivery.withFailure(failure, on: item)) else { return false }
+      } else {
+        guard removeFromInbox(id) else { return false }
       }
-    }
+      if let url = SharedLink.sendable(item.url) {
+        let recents = loadShareRecents()
+        let key = ShareRecents.key(url: url, macId: device.id, spaceId: item.spaceId)
+        let next = failure == nil
+          ? recents.recording(key, at: now(), id: item.id)
+          : recents.forgetting(key, for: item)
+        if next != recents { try? saveShareRecents(next) }
+      }
+      return true
+    } ?? false
+  }
+
+  func acknowledgeRejectedShareSend(_ id: UUID, failure: ShareSendFailure) async -> Bool {
+    await withAvailableShareRecentsLock {
+      guard var item = inboxItem(id), item.failure == failure else { return false }
+      if let device = item.device, let url = SharedLink.sendable(item.url) {
+        let recents = loadShareRecents()
+        let key = ShareRecents.key(url: url, macId: device.id, spaceId: item.spaceId)
+        let next = recents.forgetting(key, for: item)
+        if next != recents {
+          do {
+            try saveShareRecents(next)
+          } catch {
+            if item.surfaced == true { return true }
+            item.surfaced = true
+            return update(item)
+          }
+        }
+      }
+      return removeFromInbox(id)
+    } ?? false
   }
 
   private func saveShareRecents(_ recents: ShareRecents) throws {
     try recents.encoded().write(to: shareRecentsURL, options: [.atomic, Self.fileProtection])
   }
 
-  private func withShareRecentsLock<T>(_ work: () -> T) -> T? {
+  private func openShareRecentsLock() -> Int32 {
+    let lock = directory.appending(path: ".share-recents.lock")
+    let existing = lock.withUnsafeFileSystemRepresentation { path in
+      path.map { Darwin.open($0, O_RDWR | O_CLOEXEC) } ?? -1
+    }
+    if existing >= 0 || errno != ENOENT { return existing }
     do {
       try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-      let lock = directory.appending(path: ".share-recents.lock")
-      let fd = lock.withUnsafeFileSystemRepresentation { path in
-        path.map { Darwin.open($0, O_CREAT | O_RDWR | O_CLOEXEC, 0o600) } ?? -1
-      }
-      guard fd >= 0 else { return nil }
-      defer { Darwin.close(fd) }
-      while flock(fd, LOCK_EX) != 0 {
-        guard errno == EINTR else { return nil }
-      }
-      return work()
     } catch {
-      return nil
+      return -1
     }
+    return lock.withUnsafeFileSystemRepresentation { path in
+      path.map { Darwin.open($0, O_CREAT | O_RDWR | O_CLOEXEC, 0o600) } ?? -1
+    }
+  }
+
+  private func withShareRecentsLock<T>(_ work: () -> T) -> T? {
+    let fd = openShareRecentsLock()
+    guard fd >= 0 else { return nil }
+    defer { Darwin.close(fd) }
+    while flock(fd, LOCK_EX) != 0 {
+      guard errno == EINTR else { return nil }
+    }
+    return work()
+  }
+
+  @concurrent
+  private func withAvailableShareRecentsLock<T: Sendable>(_ work: @Sendable () -> T) async -> T? {
+    guard !Task.isCancelled else { return nil }
+    let fd = openShareRecentsLock()
+    guard fd >= 0 else { return nil }
+    defer { Darwin.close(fd) }
+    let clock = ContinuousClock()
+    let end = clock.now + .milliseconds(250)
+    while !Task.isCancelled && clock.now < end {
+      if flock(fd, LOCK_EX | LOCK_NB) == 0 {
+        return Task.isCancelled ? nil : work()
+      }
+      guard errno == EWOULDBLOCK || errno == EINTR else { return nil }
+      do {
+        try await clock.sleep(until: min(end, clock.now + .milliseconds(10)))
+      } catch {
+        return nil
+      }
+    }
+    return nil
   }
 }

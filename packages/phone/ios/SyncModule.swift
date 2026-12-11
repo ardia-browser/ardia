@@ -154,7 +154,7 @@ public final class SyncModule: Module {
     AsyncFunction("acknowledgeShareFailure") { (id: String, reason: String, promise: Promise) in
       PageViewModule.main(promise) {
         guard let key = UUID(uuidString: id), let failure = ShareSendFailure(rawValue: reason) else { return }
-        SystemStore.shared?.acknowledgeFailure(key, failure: failure)
+        await SystemStore.shared?.acknowledgeFailure(key, failure: failure)
       }
     }
 

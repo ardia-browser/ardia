@@ -7347,13 +7347,15 @@ active and resigns. Keys, the phrase's entropy and sealed bytes stay in Swift; o
   warning does not clear a later final failure.
 - **The share sheet.** Safari's preprocessing script supplies the page title. The sheet shows the chosen Mac's
   Spaces, with recently used Spaces first and search available when there are more than eight. It asks which
-  link to use when there are several and offers Search in Ardia for plain text. Within ten seconds, a page
-  sent to the same destination counts as one send. The extension checks and updates its recents file under
+  link to use when there are several and offers Search in Ardia for plain text. An oversized URL stays refused
+  even if its provider offers a text representation. Within ten seconds, a page sent to the same destination
+  counts as one send. The extension checks and updates its recents file under
   a lock shared by all instances.
 - **Opening on iPhone.** Add to iPhone queues an `.add` item until the app commits its background tab to SQLite.
-  The app holds those items in arrival order during onboarding. Open in Ardia writes an `.open` item before
-  requesting the handoff. The file survives until JavaScript handles and acknowledges the link. The app keeps
-  a receipt for the request UUID after removing the fallback, so a replay cannot open the link again while the receipt is retained under the storage cap.
+  The app holds those items in arrival order during onboarding. Open in Ardia attempts to save an `.open` item
+  before requesting the handoff. A full inbox can prevent that save. A saved fallback remains until JavaScript
+  acknowledges the link or the item expires. The app keeps a receipt for the request UUID after acknowledgement,
+  so a replay cannot open the link again while the receipt is retained under the storage cap.
 - **Test build.** `ARDIA_TEST_BUILD=YES` on the xcodebuild line sets `ArdiaTestBuild` in Info.plist and
   `EXPO_PUBLIC_ARDIA_LAB=true` in the JS bundle phase; it is `NO` in the project, so a store build has no lab, no
   demo and no logging hooks. In a test build, `-ArdiaSyncDemo YES` swaps in `SyncService.demo` unless sync is set up,

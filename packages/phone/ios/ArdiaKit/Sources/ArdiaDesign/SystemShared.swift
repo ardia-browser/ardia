@@ -499,13 +499,13 @@ public struct SystemStore: Sendable {
   @MainActor
   public func presentFailure(_ item: SystemInboxItem, using present: () async throws -> Bool) async {
     guard let failure = item.failure, (try? await present()) == true else { return }
-    acknowledgeFailure(item.id, failure: failure)
+    await acknowledgeFailure(item.id, failure: failure)
   }
 
   @discardableResult
-  public func acknowledgeFailure(_ id: UUID, failure: ShareSendFailure) -> Bool {
+  public func acknowledgeFailure(_ id: UUID, failure: ShareSendFailure) async -> Bool {
+    if failure.removesItem { return await acknowledgeRejectedShareSend(id, failure: failure) }
     guard var item = inboxItem(id), item.failure == failure, ShareDelivery.needsSurfacing(item) else { return false }
-    if failure.removesItem { return removeFromInbox(id) }
     item.surfaced = true
     return update(item)
   }

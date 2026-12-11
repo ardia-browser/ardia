@@ -34,7 +34,7 @@ public final class ShareSheetModel {
   public private(set) var couldNotSave = false
   public private(set) var isOffline = false
   public private(set) var opensLater = false
-  public var macId: String? {
+  public private(set) var macId: String? {
     didSet {
       if macId != oldValue { query = "" }
     }
@@ -44,7 +44,7 @@ public final class ShareSheetModel {
   @ObservationIgnored private let store: SystemStore?
   @ObservationIgnored private let open: ShareOpenHandoff.Open
   @ObservationIgnored private let finish: () -> Void
-  @ObservationIgnored public let cancel: () -> Void
+  @ObservationIgnored private let cancelRequest: () -> Void
   @ObservationIgnored private let now: @Sendable () -> Date
 
   public static let dismissDelay: Duration = .milliseconds(600)
@@ -59,7 +59,7 @@ public final class ShareSheetModel {
     self.store = store
     self.open = open
     self.finish = finish
-    self.cancel = cancel
+    self.cancelRequest = cancel
     self.now = now
   }
 
@@ -111,12 +111,24 @@ public final class ShareSheetModel {
 
   public var isFinished: Bool { done != nil }
 
+  public var canInteract: Bool { !isFinished && !isSending }
+
+  public func selectMac(_ id: String?) {
+    guard canInteract else { return }
+    macId = id
+  }
+
+  public func cancel() {
+    guard canInteract else { return }
+    cancelRequest()
+  }
+
   public func choose(_ url: URL) {
     item = item.choosing(url)
   }
 
   public func send(to space: SystemSpace?, wakeOutbox: () -> Void = OutboxSignal.post) async {
-    guard !isFinished, !isSending, let url = item.url, let mac else { return }
+    guard canInteract, let url = item.url, let mac else { return }
     let spaceId = space?.id ?? spaces.first?.id
     let row: Row = space.map { .space($0.id) } ?? .mac(mac.id)
     let sent = SystemInboxItem(action: .send(to: mac.device), url: url.absoluteString, title: item.title, spaceId: spaceId)
@@ -131,14 +143,14 @@ public final class ShareSheetModel {
   }
 
   public func addToPhone(_ space: SystemSpace?) {
-    guard !isFinished, !isSending, let url = item.url else { return }
+    guard canInteract, let url = item.url else { return }
     let added = SystemInboxItem(action: .add, url: url.absoluteString, title: item.title, created: now(), spaceId: space?.id)
     guard store?.enqueue(added) == true else { return fail() }
     complete(.phone)
   }
 
   public func openInArdia() {
-    guard !isFinished, !isSending else { return }
+    guard canInteract else { return }
     if let url = item.url {
       let opened = SystemInboxItem(action: .open, url: url.absoluteString, title: item.title, created: now())
       done = .open

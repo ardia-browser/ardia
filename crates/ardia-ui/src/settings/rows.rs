@@ -701,6 +701,7 @@ pub const LANGUAGES: Options = &[
     ("system", "System default"),
     ("en", "English"),
     ("zh-Hans", "简体中文"),
+    ("fr", "Français"),
 ];
 const SUGGEST: Options = &[
     ("searchSuggestions", "Searches"),
@@ -1505,12 +1506,16 @@ fn row_words_in(locale: crate::i18n::Locale) -> Vec<RowWords> {
 fn row_words() -> &'static [RowWords] {
     static ENGLISH: std::sync::OnceLock<Vec<RowWords>> = std::sync::OnceLock::new();
     static CHINESE: std::sync::OnceLock<Vec<RowWords>> = std::sync::OnceLock::new();
+    static FRENCH: std::sync::OnceLock<Vec<RowWords>> = std::sync::OnceLock::new();
     match crate::i18n::active() {
         crate::i18n::Locale::English => {
             ENGLISH.get_or_init(|| row_words_in(crate::i18n::Locale::English))
         }
         crate::i18n::Locale::SimplifiedChinese => {
             CHINESE.get_or_init(|| row_words_in(crate::i18n::Locale::SimplifiedChinese))
+        }
+        crate::i18n::Locale::French => {
+            FRENCH.get_or_init(|| row_words_in(crate::i18n::Locale::French))
         }
     }
 }
@@ -2122,9 +2127,10 @@ mod tests {
         );
     }
 
-    const SHOWN_AS_IS: [&str; 8] = [
+    const SHOWN_AS_IS: [&str; 9] = [
         "English",
         "简体中文",
+        "Français",
         "AI",
         "Bitbucket",
         "Confluence",
@@ -2157,6 +2163,15 @@ mod tests {
 
     #[test]
     fn every_settings_row_reads_in_simplified_chinese() {
+        assert_every_settings_row_reads_in(crate::i18n::Locale::SimplifiedChinese);
+    }
+
+    #[test]
+    fn every_settings_row_reads_in_french() {
+        assert_every_settings_row_reads_in(crate::i18n::Locale::French);
+    }
+
+    fn assert_every_settings_row_reads_in(locale: crate::i18n::Locale) {
         let mut missing: Vec<String> = Pane::ALL
             .iter()
             .map(|pane| pane.title())
@@ -2173,16 +2188,15 @@ mod tests {
                 .flat_map(|(_, title, caption)| [*title, *caption])
                 .filter(|text| !text.is_empty()),
             )
-            .filter(|text| {
-                crate::i18n::lookup(crate::i18n::Locale::SimplifiedChinese, text).is_none()
-            })
+            .filter(|text| crate::i18n::lookup(locale, text).is_none())
             .map(str::to_owned)
             .collect();
         missing.sort();
         missing.dedup();
         assert!(
             missing.is_empty(),
-            "untranslated settings copy: {missing:#?}"
+            "{}: untranslated settings copy: {missing:#?}",
+            locale.tag()
         );
     }
 

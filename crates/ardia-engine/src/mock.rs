@@ -890,6 +890,22 @@ impl MockBrowserEngine {
         self.bus.publish(event);
     }
 
+    pub fn simulate_extension_tab(
+        &self,
+        window: EngineWindowId,
+        profile: EngineProfileId,
+        url: &str,
+    ) -> EngineResult<EngineTabId> {
+        let mut events = Vec::new();
+        let tab = {
+            let mut state = self.state.lock();
+            state.window(window)?;
+            state.add_tab(window, url, profile, false, &mut events)
+        };
+        self.publish_all(events);
+        Ok(tab)
+    }
+
     pub fn simulate_link_tab(
         &self,
         window: EngineWindowId,

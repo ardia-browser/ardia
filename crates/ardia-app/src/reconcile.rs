@@ -3316,16 +3316,20 @@ mod little_frame_tests {
         let engine_window = app
             .engine_window(&window)
             .expect("the window has a Browser");
-        let engine_opener = app.engine_tab(&opener).expect("the opener is bound");
+        let profile = app
+            .engine_tab(&opener)
+            .and_then(|bound| engine.tab_info(bound).ok())
+            .and_then(|info| info.profile)
+            .expect("the window's tabs have a Chromium profile");
         let inserted = engine
-            .simulate_link_tab(engine_window, engine_opener, "background_tab")
-            .expect("Chromium inserts the extension's tab");
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while app.state_tab(inserted).is_none() && Instant::now() < deadline {
-            settle(&app);
-            std::thread::sleep(Duration::from_millis(10));
-        }
+            .simulate_extension_tab(engine_window, profile, "https://extension.test/")
+            .expect("Chromium inserts the tab chrome.tabs.create made");
+        settle(&app);
         let tab = app.state_tab(inserted).expect("the inserted tab is listed");
+        let chromium_id = |engine: &ardia_engine::MockBrowserEngine| {
+            engine.tab_info(inserted).map(|info| info.tab_id).ok()
+        };
+        let extension_id = chromium_id(&engine).expect("Chromium gave the tab an id");
         let listed_in = |app: &AppCoordinator| {
             app.store()
                 .snapshot()
@@ -3396,6 +3400,7 @@ mod little_frame_tests {
             Some(inserted),
             "a moved tab keeps the id the extension holds"
         );
+        assert_eq!(chromium_id(&engine), Some(extension_id));
         assert_eq!(
             cached(&app),
             (false, false),

@@ -331,6 +331,19 @@ test("the tour and onboarding motion tests step the motion clock instead of the 
   assert.deepEqual(offenders, [], "use motion_clock::step_by_hand and motion_clock::advance so a loaded machine cannot move the card between a click's aim and its press");
 });
 
+const clockFreeGestures = ["third_party/gpui/gpui/src/gestures.rs"];
+
+test("GPUI gesture recognizers and the scroll axis lock read time only from their caller", () => {
+  const offenders = clockFreeGestures.filter((path) => wallClock.test(production(read(path))));
+  assert.deepEqual(offenders, [], "take `now` from the caller (cx.background_executor().now()) so a test's clock, not a loaded machine, decides when a scroll gesture ends");
+});
+
+test("the gesture clock rule rejects the wall-clock wrappers it targets", () => {
+  const wrapper = "pub fn filter(&mut self, delta: &mut Point<Pixels>) {\n    self.filter_at(delta, Instant::now())\n}\n#[cfg(test)]\nmod tests {\n    fn t() { let now = Instant::now(); }\n}\n";
+  assert.match(production(wrapper), wallClock);
+  assert.doesNotMatch(production(wrapper.replace("Instant::now()", "now")), wallClock);
+});
+
 test("UI window-rect hit tests never pick from an unordered HashMap", () => {
   const offenders = rust(ui).filter((path) => {
     const code = production(read(path)).replace(/\s+/g, "");

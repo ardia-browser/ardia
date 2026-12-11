@@ -471,6 +471,34 @@ test("release preflight evaluates only the latest check run per name and ignores
   assert.match(newerRunning.output, /still has checks running: in_progress null GPUI crates/);
 });
 
+test("release preflight ignores the scheduled PR shepherd mid-run on gpui_ref, but not a check that only resembles its name", () => {
+  const shepherding = runPreflightStep({
+    dryRun: true,
+    published: false,
+    alreadyReleased: "none",
+    checkRuns: [
+      "100\tcompleted\tsuccess\tGPUI crates\thttps://github.com/ardia-browser/ardia/actions/runs/8000/job/1",
+      "200\tin_progress\tnull\tshepherd\thttps://github.com/ardia-browser/ardia/actions/runs/9100/job/2",
+      "199\tcompleted\tfailure\tshepherd\thttps://github.com/ardia-browser/ardia/actions/runs/9099/job/3",
+    ].join("\n"),
+  });
+  assert.equal(shepherding.status, 0, shepherding.output);
+
+  for (const name of ["shepherd tests", "Shepherd"]) {
+    const lookalike = runPreflightStep({
+      dryRun: true,
+      published: false,
+      alreadyReleased: "none",
+      checkRuns: [
+        "100\tcompleted\tsuccess\tGPUI crates\thttps://github.com/ardia-browser/ardia/actions/runs/8000/job/1",
+        `200\tin_progress\tnull\t${name}\thttps://github.com/ardia-browser/ardia/actions/runs/9100/job/2`,
+      ].join("\n"),
+    });
+    assert.notEqual(lookalike.status, 0, name);
+    assert.match(lookalike.output, new RegExp(`still has checks running: in_progress null ${name}`), name);
+  }
+});
+
 test("release preflight ignores release.yml runs on gpui_ref without masking other workflows' checks", () => {
   const selfAndPrior = runPreflightStep({
     dryRun: false,

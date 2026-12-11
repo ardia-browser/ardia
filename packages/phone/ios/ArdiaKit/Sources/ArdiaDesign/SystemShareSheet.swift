@@ -28,6 +28,7 @@ public final class ShareSheetModel {
   public private(set) var recents = ShareRecents()
   public private(set) var macs: [SystemMac] = []
   public private(set) var done: Row?
+  public private(set) var isSending = false
   public private(set) var completions = 0
   public private(set) var failures = 0
   public private(set) var couldNotSave = false
@@ -44,7 +45,7 @@ public final class ShareSheetModel {
   @ObservationIgnored private let open: ShareOpenHandoff.Open
   @ObservationIgnored private let finish: () -> Void
   @ObservationIgnored public let cancel: () -> Void
-  @ObservationIgnored private let now: () -> Date
+  @ObservationIgnored private let now: @Sendable () -> Date
 
   public static let dismissDelay: Duration = .milliseconds(600)
 
@@ -53,7 +54,7 @@ public final class ShareSheetModel {
     open: @escaping ShareOpenHandoff.Open,
     finish: @escaping () -> Void,
     cancel: @escaping () -> Void,
-    now: @escaping () -> Date = { .now }
+    now: @escaping @Sendable () -> Date = { .now }
   ) {
     self.store = store
     self.open = open
@@ -114,12 +115,14 @@ public final class ShareSheetModel {
     item = item.choosing(url)
   }
 
-  public func send(to space: SystemSpace?, wakeOutbox: () -> Void = OutboxSignal.post) {
-    guard !isFinished, let url = item.url, let mac else { return }
+  public func send(to space: SystemSpace?, wakeOutbox: () -> Void = OutboxSignal.post) async {
+    guard !isFinished, !isSending, let url = item.url, let mac else { return }
     let spaceId = space?.id ?? spaces.first?.id
     let row: Row = space.map { .space($0.id) } ?? .mac(mac.id)
-    let sent = SystemInboxItem(action: .send(to: mac.device), url: url.absoluteString, title: item.title, created: now(), spaceId: spaceId)
-    switch store?.enqueueShareSend(sent, now: now) {
+    let sent = SystemInboxItem(action: .send(to: mac.device), url: url.absoluteString, title: item.title, spaceId: spaceId)
+    isSending = true
+    defer { isSending = false }
+    switch await store?.enqueueShareSendOnWorker(sent, now: now) {
     case .queued, .pending: wakeOutbox()
     case .duplicate: break
     case .failed, nil: return fail()
@@ -128,14 +131,14 @@ public final class ShareSheetModel {
   }
 
   public func addToPhone(_ space: SystemSpace?) {
-    guard !isFinished, let url = item.url else { return }
+    guard !isFinished, !isSending, let url = item.url else { return }
     let added = SystemInboxItem(action: .add, url: url.absoluteString, title: item.title, created: now(), spaceId: space?.id)
     guard store?.enqueue(added) == true else { return fail() }
     complete(.phone)
   }
 
   public func openInArdia() {
-    guard !isFinished else { return }
+    guard !isFinished, !isSending else { return }
     if let url = item.url {
       let opened = SystemInboxItem(action: .open, url: url.absoluteString, title: item.title, created: now())
       done = .open

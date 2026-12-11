@@ -84,7 +84,7 @@
       .listStyle(.insetGrouped)
       .listSectionSpacing(Spacing.page)
       .contentMargins(.top, Spacing.tight, for: .scrollContent)
-      .allowsHitTesting(!model.isFinished)
+      .allowsHitTesting(!model.isFinished && !model.isSending)
     }
 
     @ViewBuilder
@@ -92,14 +92,14 @@
       if let mac = model.mac {
         Section {
           if model.spaces.isEmpty {
-            Button { model.send(to: nil) } label: {
+            Button { Task { await model.send(to: nil) } } label: {
               ShareTargetRow(title: Text(verbatim: mac.name), done: model.done == .mac(mac.id)) {
                 Image(systemName: mac.device.symbol)
               }
             }
           } else {
             ForEach(model.visibleSpaces) { space in
-              Button { model.send(to: space) } label: {
+              Button { Task { await model.send(to: space) } } label: {
                 ShareTargetRow(title: Text(verbatim: space.name), done: model.done == .space(space.id)) {
                   ShareSpaceMark(space: space)
                 }

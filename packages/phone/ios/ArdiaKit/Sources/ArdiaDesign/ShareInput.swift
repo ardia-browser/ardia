@@ -105,11 +105,9 @@ public enum ShareInput {
         texts.append(text)
       }
     }
-    if web.isEmpty {
-      for text in texts {
-        for link in links(in: text) { take(link) }
-        if let scheme = refusedScheme(in: text), refused == nil { refused = scheme }
-      }
+    for text in texts where web.count < linkLimit {
+      for link in links(in: text) { take(link) }
+      if let scheme = refusedScheme(in: text), refused == nil { refused = scheme }
     }
     if title.isEmpty { title = contextTitle }
     if title.isEmpty, web.count == 1, let text = texts.first, links(in: text).count <= 1 {
@@ -191,10 +189,15 @@ public enum ShareInput {
         guard active() else { return }
         guard error == nil, let raw, let loaded = Self.text(from: raw) else { return put(preferred, true) }
         if let fallback {
-          guard case .text(let bounded) = loaded, bounded == raw,
-            URL(string: bounded.trimmingCharacters(in: .whitespacesAndNewlines)) == fallback,
-            links(in: bounded).count > 1
-          else { return put(preferred, true) }
+          guard case .text(let bounded) = loaded else { return put(preferred, true) }
+          if case .failure(.notWeb) = SharedLink.check(fallback.absoluteString) {
+            guard !links(in: bounded).isEmpty else { return put(preferred, true) }
+          } else {
+            guard bounded == raw,
+              URL(string: bounded.trimmingCharacters(in: .whitespacesAndNewlines)) == fallback,
+              links(in: bounded).count > 1
+            else { return put(preferred, true) }
+          }
         }
         put(loaded, true)
       }
@@ -206,9 +209,10 @@ public enum ShareInput {
         guard active() else { return }
         guard error == nil, let url else { return loadText(nil) }
         let raw = url.absoluteString
-        if raw.utf8.count <= SharedLink.urlLimit,
-          raw.removingPercentEncoding?.range(of: #"\s+https?://"#, options: [.regularExpression, .caseInsensitive]) != nil
-        {
+        let unshareable = SharedLink.check(raw) == .failure(.notWeb)
+        let mayContainSeveralLinks = raw.utf8.count <= SharedLink.urlLimit
+          && raw.removingPercentEncoding?.range(of: #"\s+https?://"#, options: [.regularExpression, .caseInsensitive]) != nil
+        if unshareable || mayContainSeveralLinks {
           put(.url(url), false)
           loadText(url)
         } else {

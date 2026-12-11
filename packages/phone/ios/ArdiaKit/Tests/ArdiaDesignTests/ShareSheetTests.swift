@@ -7,8 +7,10 @@ import UniformTypeIdentifiers
 
 private final class BlockingPropertyListProvider: NSItemProvider {
   let gate = DispatchSemaphore(value: 0)
+  let started = Mutex(false)
 
   override func loadItem(forTypeIdentifier typeIdentifier: String, options: [AnyHashable: Any]?, completionHandler: NSItemProvider.CompletionHandler?) {
+    started.withLock { $0 = true }
     _ = gate.wait(timeout: .now() + .seconds(3))
   }
 }
@@ -99,6 +101,25 @@ struct ShareInputTests {
     #expect(item.title.isEmpty)
   }
 
+  @Test func `a direct URL comes first and distinct links from a text attachment remain available`() async {
+    let primary = URL(string: "https://swift.org/")!
+    let other = URL(string: "https://example.org/")!
+    let item = await ShareInput.read(.init(
+      providers: [provider(text: "See \(other) and \(primary)"), provider(url: primary.absoluteString)],
+      contextTitle: ""
+    ))
+    #expect(item.content == .links([primary, other]))
+  }
+
+  @Test(arguments: ["mailto:foo@example.com", "tel:+15550100"])
+  func `an unshareable typed URL falls back to the same provider's web link`(address: String) async {
+    let itemProvider = provider(text: "See https://swift.org/")
+    itemProvider.registerObject(URL(string: address)! as NSURL, visibility: .all)
+    let item = await ShareInput.read(.init(providers: [itemProvider], contextTitle: ""))
+    #expect(item.url == URL(string: "https://swift.org/"))
+    #expect(item.title == "See")
+  }
+
   @Test func `plain text is used when the same provider fails to load its URL`() async {
     let itemProvider = provider(text: "coffee near work")
     itemProvider.registerItem(forTypeIdentifier: UTType.url.identifier) { complete, _, _ in
@@ -135,9 +156,9 @@ struct ShareInputTests {
     stuck.registerItem(forTypeIdentifier: type) { _, _, _ in }
     let clock = ContinuousClock()
     let started = clock.now
-    let item = await ShareInput.read(.init(providers: [stuck, provider(url: "https://swift.org/")], contextTitle: ""), deadline: .milliseconds(200))
+    let item = await ShareInput.read(.init(providers: [stuck], contextTitle: ""), deadline: .milliseconds(200))
     #expect(clock.now - started < .seconds(2))
-    #expect(item.url == URL(string: "https://swift.org/"))
+    #expect(item.content == .nothing)
   }
 
   @Test func `the deadline starts before a synchronous provider returns`() async {
@@ -145,11 +166,13 @@ struct ShareInputTests {
     stuck.registerItem(forTypeIdentifier: UTType.propertyList.identifier) { _, _, _ in }
     let gate = stuck.gate
     let clock = ContinuousClock()
-    let started = clock.now
-    let item = await ShareInput.read(.init(providers: [stuck, provider(url: "https://swift.org/")], contextTitle: ""), deadline: .milliseconds(200))
+    let startTime = clock.now
+    let item = await ShareInput.read(.init(providers: [stuck], contextTitle: ""), deadline: .seconds(1))
+    let providerStarted = stuck.started.withLock { $0 }
     gate.signal()
-    #expect(clock.now - started < .seconds(2))
-    #expect(item.url == URL(string: "https://swift.org/"))
+    #expect(providerStarted)
+    #expect(clock.now - startTime < .seconds(2))
+    #expect(item.content == .nothing)
   }
 
   @Test func `Safari's oversized result refuses the original URL even when an attachment repeats it`() async {
@@ -205,7 +228,7 @@ struct ShareTargetsTests {
   @Test func `Spaces list the most recent first, then the selected one, then the Mac's order`() {
     let mac = snapshot.macs![0]
     #expect(ShareTargets.spaces(for: mac, in: snapshot, recents: ShareRecents()).map(\.id) == ["work", "personal", "trip"])
-    let recents = ShareRecents().noting(spaceId: "trip", macId: "mac-1", key: "k", at: now)
+    let recents = ShareRecents().noting(spaceId: "trip", macId: "mac-1")
     #expect(ShareTargets.spaces(for: mac, in: snapshot, recents: recents).map(\.id) == ["trip", "work", "personal"])
     #expect(ShareTargets.spaces(for: snapshot.macs![1], in: snapshot, recents: recents).map(\.id) == ["work"])
   }
@@ -268,9 +291,12 @@ struct ShareSheetModelTests {
     var wakes = 0
     for pending in [true, false] {
       if !pending { #expect(await store.finishShareSend(first.id) { at.addingTimeInterval(8) }) }
-      let model = ShareSheetModel(store: store, open: { _, _ in }, finish: {}, cancel: {}, now: { at.addingTimeInterval(9) })
+      let model = ShareSheetModel(store: store, open: { _, _ in }, finish: {}, cancel: {}, now: {
+        #expect(!Thread.isMainThread)
+        return at.addingTimeInterval(9)
+      })
       model.show(SharedItem(content: .page(url)), snapshot: snapshot)
-      model.send(to: space) { wakes += 1 }
+      await model.send(to: space) { wakes += 1 }
       #expect(model.done == .space(space.id))
       #expect(wakes == 1)
       #expect(store.pendingInbox().map(\.id) == (pending ? [first.id] : []))
@@ -311,6 +337,10 @@ struct ShareTitleTests {
     ("https://example.com/?next=https%3A%2F%2Fexample.net%26email=alice%40corp.example", "https://example.com/?next=https%3A%2F%2Fexample.net%26email=alice%40corp.example"),
     ("https://example.com/?next=https://example.net%3Femail=alice%40corp.example", "https://example.com/?next=https://example.net%3Femail=alice%40corp.example"),
     ("https://example.com/?next=%C3%A9%20https%3A%2F%2Fu%3Ap%40example.net%2F", "https://example.com/?next=%C3%A9%20https%3A%2F%2Fexample.net%2F"),
+    ("https://example.com/?next=https://redirect.example.net/?next=https://user:pass@example.org/", "https://example.com/?next=https://redirect.example.net/?next=https://example.org/"),
+    ("https://example.com/?next=https://a:b@example.net/%20https://c:d@example.org/", "https://example.com/?next=https://example.net/%20https://example.org/"),
+    ("https://example.com/#next=https%3A%2F%2Fuser%3Ap%26ss%40example.net%2F&contact=user@example.org", "https://example.com/#next=https%3A%2F%2Fexample.net%2F&contact=user@example.org"),
+    ("https://example.com/?next=https%3A%2F%2Fredirect.example.net%2F%3Fnext%3Dhttps%253A%252F%252Fuser%253Apass%2540example.org%252F", "https://example.com/?next=https%3A%2F%2Fredirect.example.net%2F%3Fnext%3Dhttps%253A%252F%252Fexample.org%252F"),
   ])
   func `the shared URL and title drop outer and nested credentials`(raw: String, expected: String) {
     let item = ShareInput.resolve([.page(url: raw, title: raw)], contextTitle: "")
@@ -352,6 +382,35 @@ struct ShareRecentsTests {
     #expect(Set(store.pendingInbox().map(\.id)) == [first.id, sameSpace.id, otherSpace.id])
     #expect(store.enqueueShareSend(send("A")) { at.addingTimeInterval(10) } == .pending)
     #expect(store.pendingInbox().count == 3)
+  }
+
+  @Test func `an expired inbox send does not suppress a new attempt`() {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = SystemStore(directory: directory)
+    let expired = send("A")
+    let retry = send("A")
+    #expect(store.enqueueShareSend(expired) { at } == .queued)
+    #expect(store.enqueueShareSend(retry) { at.addingTimeInterval(SystemStore.inboxLifetime) } == .queued)
+    #expect(store.contains(retry.id))
+  }
+
+  @Test func `delivery records a receipt without changing the Mac or Space order`() async {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = SystemStore(directory: directory)
+    let first = send("A")
+    var otherMac = send("C", to: "home")
+    otherMac.action = .send(to: SystemDevice(id: "mac-2", name: "Studio", kind: .mac))
+    #expect(store.enqueueShareSend(first) { at } == .queued)
+    #expect(store.enqueueShareSend(send("B", to: "personal")) { at.addingTimeInterval(1) } == .queued)
+    #expect(store.enqueueShareSend(otherMac) { at.addingTimeInterval(2) } == .queued)
+    let before = store.loadShareRecents()
+    #expect(await store.finishShareSend(first.id) { at.addingTimeInterval(15) })
+    let after = store.loadShareRecents()
+    #expect(after.macId == before.macId)
+    #expect(after.uses == before.uses)
+    #expect(store.enqueueShareSend(send("A")) { at.addingTimeInterval(16) } == .duplicate)
   }
 
   @Test func `a failed inbox write leaves no recent send`() throws {
@@ -398,7 +457,7 @@ struct ShareRecentsTests {
     #expect(store.enqueueShareSend(send("A")) { at.addingTimeInterval(20) } == .queued)
   }
 
-  @Test func `terminal rejection survives a read-only recents parent`() async throws {
+  @Test func `terminal rejection survives a read-only recents parent and overrides a stale receipt`() async throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let files = FileManager.default
     let path = directory.path(percentEncoded: false)
@@ -409,12 +468,21 @@ struct ShareRecentsTests {
     let store = SystemStore(directory: directory)
     let first = send("A")
     #expect(store.enqueueShareSend(first) { at } == .queued)
+    let url = try #require(first.url.flatMap(URL.init(string:)))
+    let key = ShareRecents.key(url: url, macId: "mac-1", spaceId: first.spaceId)
+    let recents = try #require(JSONSerialization.jsonObject(with: store.loadShareRecents().encoded()) as? [String: Any])
+    let stale = ShareRecents.Send(key: key, at: at, id: first.id)
+    let sends = try JSONSerialization.jsonObject(with: JSONEncoder().encode([stale]))
+    let data = try JSONSerialization.data(withJSONObject: recents.merging(["sends": sends]) { _, new in new })
+    try data.write(to: store.shareRecentsURL)
     try files.setAttributes([.posixPermissions: 0o500], ofItemAtPath: path)
     #expect(await store.finishShareSend(first.id, rejecting: .missingSpace))
+    #expect(try Data(contentsOf: store.shareRecentsURL) == data)
     let notice = try #require(store.inboxItem(first.id))
     #expect(notice.failure == .missingSpace)
     #expect(ShareDelivery.needsSurfacing(notice))
     #expect(!store.hasPendingSends)
+    #expect(store.enqueueShareSend(send("A")) { at.addingTimeInterval(1) } == .queued)
   }
 
   @MainActor
@@ -456,7 +524,7 @@ struct ShareRecentsTests {
 
   @Test func `recents keep one entry per Space and stay bounded`() {
     var recents = ShareRecents()
-    for index in 0..<50 { recents = recents.noting(spaceId: "s\(index % 40)", macId: "mac-1", key: "k", at: at) }
+    for index in 0..<50 { recents = recents.noting(spaceId: "s\(index % 40)", macId: "mac-1") }
     #expect(recents.uses.count == ShareRecents.limit)
     #expect(Set(recents.uses.map(\.spaceId)).count == recents.uses.count)
   }

@@ -12,7 +12,7 @@ public struct ShareRecents: Codable, Equatable, Sendable {
     public var macId: String
   }
 
-  enum EnqueueResult {
+  enum EnqueueResult: Sendable {
     case queued
     case pending
     case duplicate
@@ -23,6 +23,10 @@ public struct ShareRecents: Codable, Equatable, Sendable {
     var key: String
     var at: Date
     var id: UUID?
+
+    func matches(_ item: SystemInboxItem) -> Bool {
+      id == item.id || (id == nil && at == item.created)
+    }
   }
 
   public private(set) var uses: [Use] = []
@@ -42,27 +46,34 @@ public struct ShareRecents: Codable, Equatable, Sendable {
     at <= now && now.timeIntervalSince(at) < repeatWindow
   }
 
-  func isRepeat(_ key: String, now: Date) -> Bool {
-    sends.contains { $0.key == key && Self.isCurrent($0.at, now: now) }
+  func isRepeat(_ key: String, now: Date, ignoring rejected: [SystemInboxItem]) -> Bool {
+    sends.contains { send in
+      send.key == key && Self.isCurrent(send.at, now: now) && !rejected.contains { send.matches($0) }
+    }
   }
 
-  func noting(spaceId: String?, macId: String, key: String, at: Date, id: UUID? = nil) -> ShareRecents {
+  func noting(spaceId: String?, macId: String) -> ShareRecents {
     var next = self
     if let spaceId {
       next.uses.removeAll { $0.spaceId == spaceId && $0.macId == macId }
       next.uses.insert(Use(spaceId: spaceId, macId: macId), at: 0)
       next.uses = Array(next.uses.prefix(Self.limit))
     }
+    next.macId = macId
+    return next
+  }
+
+  func recording(_ key: String, at: Date, id: UUID) -> ShareRecents {
+    var next = self
     next.sends.removeAll { $0.key == key || !Self.isCurrent($0.at, now: at) }
     next.sends.insert(Send(key: key, at: at, id: id), at: 0)
     next.sends = Array(next.sends.prefix(Self.limit))
-    next.macId = macId
     return next
   }
 
   func forgetting(_ key: String, for item: SystemInboxItem) -> ShareRecents {
     var next = self
-    next.sends.removeAll { $0.key == key && ($0.id == item.id || ($0.id == nil && $0.at == item.created)) }
+    next.sends.removeAll { $0.key == key && $0.matches(item) }
     return next
   }
 
@@ -95,22 +106,32 @@ extension SystemStore {
     return recents
   }
 
+  func enqueueShareSendOnWorker(_ item: SystemInboxItem, now: @escaping @Sendable () -> Date) async -> ShareRecents.EnqueueResult {
+    await withCheckedContinuation { continuation in
+      Self.shareRecentsWorker.async {
+        continuation.resume(returning: enqueueShareSend(item, now: now))
+      }
+    }
+  }
+
   func enqueueShareSend(_ item: SystemInboxItem, now: () -> Date = { .now }) -> ShareRecents.EnqueueResult {
     guard var item = Self.validated(item), let device = item.device, let url = item.url.flatMap(URL.init(string:)) else { return .failed }
     return withShareRecentsLock {
       let recents = loadShareRecents()
       let key = ShareRecents.key(url: url, macId: device.id, spaceId: item.spaceId)
       let at = now()
-      if pendingInbox().contains(where: { pending in
-        pending.device?.id == device.id && pending.spaceId == item.spaceId
-          && SharedLink.sendable(pending.url) == url && pending.failure?.removesItem != true
-          && pending.created <= at
-      }) { return .pending }
-      if recents.isRepeat(key, now: at) { return .duplicate }
+      let matching = pendingInbox().filter {
+        $0.device?.id == device.id && $0.spaceId == item.spaceId && SharedLink.sendable($0.url) == url
+      }
+      if matching.contains(where: { $0.failure?.removesItem != true && $0.created <= at && !Self.isExpired($0, now: at) }) {
+        return .pending
+      }
+      let rejected = matching.filter { $0.failure?.removesItem == true }
+      if recents.isRepeat(key, now: at, ignoring: rejected) { return .duplicate }
       item.created = at
       guard enqueue(item) else { return .failed }
-      let next = recents.noting(spaceId: item.spaceId, macId: device.id, key: key, at: at, id: item.id)
-      try? saveShareRecents(next)
+      let next = rejected.reduce(recents) { $0.forgetting(key, for: $1) }.noting(spaceId: item.spaceId, macId: device.id)
+      if next != recents { try? saveShareRecents(next) }
       return .queued
     } ?? .failed
   }
@@ -134,7 +155,7 @@ extension SystemStore {
             let recents = loadShareRecents()
             let key = ShareRecents.key(url: url, macId: device.id, spaceId: item.spaceId)
             let next = failure == nil
-              ? recents.noting(spaceId: item.spaceId, macId: device.id, key: key, at: now(), id: item.id)
+              ? recents.recording(key, at: now(), id: item.id)
               : recents.forgetting(key, for: item)
             if next != recents { try? saveShareRecents(next) }
           }

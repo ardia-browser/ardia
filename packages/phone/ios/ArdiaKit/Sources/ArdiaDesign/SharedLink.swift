@@ -27,8 +27,8 @@ public enum SharedLink {
   }
 
   public static func title(_ text: String) -> String {
-    guard text.contains("@") || text.contains("%40") else { return SystemText.label(text, limit: titleLimit) }
-    let url = /(?i)\b[a-z][a-z0-9+.-]*(?::\/\/|%3a%2f%2f)[^\s<>"\p{Cc}]+/
+    guard text.contains("@") || text.contains("%40") || text.contains("%25") else { return SystemText.label(text, limit: titleLimit) }
+    let url = /(?i)\b[a-z][a-z0-9+.-]*(?::\/\/|%(?:25){0,3}3a%(?:25){0,3}2f%(?:25){0,3}2f)[^\s<>"\p{Cc}]+/
     let clean = text.replacing(url) { match in
       let token = String(match.output)
       guard var components = URLComponents(string: token), components.host != nil else {
@@ -55,21 +55,29 @@ public enum SharedLink {
     }
   }
 
+  private static let nestedCredentials: [NSRegularExpression] = (0...4).map { depth in
+    let escape = "%" + String(repeating: "25", count: max(0, depth - 1))
+    let separator = depth == 0 ? "://" : "\(escape)3a\(escape)2f\(escape)2f"
+    let at = depth == 0 ? "@" : "(?:@|\(escape)40)"
+    let urlBoundary = #"%(?:25){0,3}(?:20|09|0a|0d)[a-z][a-z0-9+.-]*(?:://|%(?:25){0,3}3a)"#
+    let character = #"[^/?#&@\s<>"\p{Cc}]"#
+    let userInfo: String
+    if depth == 0 {
+      userInfo = "(?:(?!\(urlBoundary))\(character))+"
+    } else {
+      let delimiters = "\(escape)(?:2f|3f|23|40)"
+      let field = "\(escape)26[a-z0-9_.~-]+(?:=|\(escape)3d)"
+      let username = "(?:(?!\(urlBoundary)|\(delimiters)|\(field))\(character))+?"
+      let password = "(?:(?!\(urlBoundary)|\(delimiters))\(character))*"
+      userInfo = "\(username)(?:(?::|\(escape)3a)\(password))?"
+    }
+    return try! NSRegularExpression(pattern: "(?<=[a-z0-9+.-])(\(separator))\(userInfo)\(at)", options: .caseInsensitive)
+  }
+
   private static func scrubNested(_ value: String) -> String {
-    guard value.contains("@") || value.contains("%40") else { return value }
-    let nestedURL = /(?i)(\b|%20|%09|%0a|%0d)([a-z][a-z0-9+.-]*)(:\/\/|%3a%2f%2f)([^\s<>"\p{Cc}]+)/
-    let encodedUserInfo = /(?i)^(?:(?!%2f|%3f|%23|%26|%40|%20|%09|%0a|%0d)[^\/?#&@])+(?:@|%40)/
-    return value.replacing(nestedURL) { match in
-      let (_, leading, scheme, separator, tail) = match.output
-      let raw = "\(scheme)\(separator)\(tail)"
-      if var components = URLComponents(string: raw), components.host != nil, components.user != nil {
-        components.user = nil
-        components.password = nil
-        return leading + (components.string ?? raw)
-      }
-      guard let credentials = tail.prefixMatch(of: encodedUserInfo) else { return leading + raw }
-      let hostAndRest = tail[credentials.range.upperBound...]
-      return "\(leading)\(scheme)\(separator)\(hostAndRest)"
+    guard value.contains("@") || value.contains("%40") || value.contains("%25") else { return value }
+    return nestedCredentials.reduce(value) { text, pattern in
+      pattern.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "$1")
     }
   }
 }

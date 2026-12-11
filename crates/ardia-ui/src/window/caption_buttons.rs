@@ -308,11 +308,11 @@ fn linux_placement(sides: Sides, spot: Spot) -> Placement {
             ..Placement::default()
         },
         Spot::BareToolbar => Placement {
-            corner: menu_row,
+            corner: sides.leading.into_iter().chain(menu_row).collect(),
             ..Placement::default()
         },
         Spot::Bare => Placement {
-            corner: sides.trailing,
+            corner: sides.all(),
             ..Placement::default()
         },
     }
@@ -1593,7 +1593,7 @@ mod tests {
             Expected {
                 spot: &[],
                 row_end: &[],
-                corner: &[Menu],
+                corner: &[Close, Minimize, Menu],
             },
         );
         assert_placed(
@@ -1602,12 +1602,21 @@ mod tests {
             Expected {
                 spot: &[],
                 row_end: &[],
-                corner: &[],
+                corner: &[Close, Minimize],
             },
         );
         for spot in EVERY_SPOT {
             assert!(!placed(spot).header_menu, "{spot:?}: the … is drawn");
         }
+        assert_eq!(
+            strip_peek_controls(Platform::Linux, false, false, true),
+            Vec::<Control>::new(),
+            "the corner already holds the left group and the menu"
+        );
+        assert_eq!(
+            strip_peek_controls(Platform::Linux, false, false, false),
+            vec![Close, Minimize, Menu]
+        );
     }
 
     #[test]
@@ -1687,7 +1696,7 @@ mod tests {
             Expected {
                 spot: &[],
                 row_end: &[],
-                corner: &[Menu, Minimize, Maximize],
+                corner: &[Close, Menu, Minimize, Maximize],
             },
         );
         assert_placed(
@@ -1696,7 +1705,7 @@ mod tests {
             Expected {
                 spot: &[],
                 row_end: &[],
-                corner: &[Minimize, Maximize],
+                corner: &[Close, Minimize, Maximize],
             },
         );
         for spot in EVERY_SPOT {

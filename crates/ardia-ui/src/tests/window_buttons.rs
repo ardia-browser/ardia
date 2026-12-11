@@ -916,3 +916,56 @@ fn linux_left_buttons_press_the_window_they_sit_in(cx: &mut TestAppContext) {
         "minimize on the left minimizes the window"
     );
 }
+
+#[gpui::test]
+fn linux_left_buttons_join_the_corner_while_the_sidebar_is_hidden(cx: &mut TestAppContext) {
+    use gpui::WindowButton as B;
+    let _linux = DrawnAsLinux::on();
+    for (address_bar, drawn) in [
+        (
+            "sidebar",
+            &["caption-close", "caption-minimize", "caption-maximize"][..],
+        ),
+        (
+            "toolbar",
+            &[
+                "caption-close",
+                "app-menu",
+                "caption-minimize",
+                "caption-maximize",
+            ][..],
+        ),
+    ] {
+        let browser = Browser::open(cx);
+        browser.new_tab(cx, "https://example.com/");
+        set(&browser, cx, "addressBar", address_bar);
+        set(&browser, cx, "windowButtons", "native");
+        browser
+            .handle
+            .update(cx, |view, window, cx| {
+                view.handle(crate::msg::Msg::command("toggleSidebar"), window, cx);
+                view.dock.snap(0.0);
+            })
+            .expect("the window is open");
+        let _desktop = DesktopLayout::of(&[B::Close], &[B::Minimize, B::Maximize]);
+        browser.redraw(cx);
+        let row = Row {
+            browser: &browser,
+            case: format!("hidden sidebar, address in the {address_bar}, close:minimize,maximize"),
+        };
+        row.left_to_right(cx, drawn);
+        let corner = row.at(cx, "caption-corner");
+        assert!(
+            corner.left() > middle(&browser, cx),
+            "{}: {corner:?}",
+            row.case
+        );
+        for selector in drawn {
+            assert!(
+                corner.contains(&row.at(cx, selector).center()),
+                "{}: {selector} stays reachable in the corner",
+                row.case
+            );
+        }
+    }
+}

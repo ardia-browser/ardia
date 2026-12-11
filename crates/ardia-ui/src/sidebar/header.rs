@@ -113,7 +113,7 @@ fn header_menu(c: &Chrome) -> bool {
     )
 }
 
-pub fn leading_overhang(c: &Chrome) -> f32 {
+fn leading_overhang(c: &Chrome) -> f32 {
     crate::window::caption_buttons::leading_overhang(
         crate::window::caption_buttons::platform(),
         crate::window::caption_buttons::Spot::of(c.layout),

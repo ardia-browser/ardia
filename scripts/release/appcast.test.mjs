@@ -7,6 +7,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+process.env.ARDIA_LSREGISTER = "/nonexistent/ardia-test-lsregister";
+
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const appcastPy = join(root, ".claude/skills/release/scripts/appcast.py");
 const appcastSh = join(root, "scripts/release/appcast.sh");

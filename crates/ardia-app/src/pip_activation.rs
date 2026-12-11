@@ -258,11 +258,6 @@ mod mac {
 
     fn observe_keys() {
         unsafe {
-            let center: Option<Retained<AnyObject>> =
-                msg_send![class!(NSNotificationCenter), defaultCenter];
-            let Some(center) = center else {
-                return;
-            };
             let block = RcBlock::new(|note: NonNull<AnyObject>| {
                 let window: Option<Retained<AnyObject>> = msg_send![note.as_ref(), object];
                 let Some(window) = window else {
@@ -284,51 +279,27 @@ mod mac {
                     with(|w| w.last_key_browser = Some(objc2::rc::Weak::from_retained(&window)));
                 }
             });
-            let name = NSString::from_str("NSWindowDidBecomeKeyNotification");
-            let nothing: *const AnyObject = std::ptr::null();
-            let observer: Option<Retained<AnyObject>> = msg_send![
-                &*center,
-                addObserverForName: &*name,
-                object: nothing,
-                queue: nothing,
-                usingBlock: &*block
-            ];
-            std::mem::forget(observer);
+            crate::note_center::observe_forever(
+                crate::note_center::Center::App,
+                "NSWindowDidBecomeKeyNotification",
+                crate::note_center::Queue::Posting,
+                &block,
+            );
         }
     }
 
     fn observe_app(name: &str, handler: fn()) {
-        unsafe {
-            let center: Option<Retained<AnyObject>> =
-                msg_send![class!(NSNotificationCenter), defaultCenter];
-            let Some(center) = center else {
-                return;
-            };
-            let block = RcBlock::new(move |_: NonNull<AnyObject>| handler());
-            let name = NSString::from_str(name);
-            let nothing: *const AnyObject = std::ptr::null();
-            let observer: Option<Retained<AnyObject>> = msg_send![
-                &*center,
-                addObserverForName: &*name,
-                object: nothing,
-                queue: nothing,
-                usingBlock: &*block
-            ];
-            std::mem::forget(observer);
-        }
+        let block = RcBlock::new(move |_: NonNull<AnyObject>| handler());
+        crate::note_center::observe_forever(
+            crate::note_center::Center::App,
+            name,
+            crate::note_center::Queue::Posting,
+            &block,
+        );
     }
 
     fn observe_workspace_activations() {
         unsafe {
-            let workspace: Option<Retained<AnyObject>> =
-                msg_send![class!(NSWorkspace), sharedWorkspace];
-            let Some(workspace) = workspace else {
-                return;
-            };
-            let center: Option<Retained<AnyObject>> = msg_send![&*workspace, notificationCenter];
-            let Some(center) = center else {
-                return;
-            };
             let block = RcBlock::new(|note: NonNull<AnyObject>| {
                 let info: Option<Retained<AnyObject>> = msg_send![note.as_ref(), userInfo];
                 let key = NSString::from_str("NSWorkspaceApplicationKey");
@@ -343,16 +314,12 @@ mod mac {
                     });
                 }
             });
-            let name = NSString::from_str("NSWorkspaceDidActivateApplicationNotification");
-            let nothing: *const AnyObject = std::ptr::null();
-            let observer: Option<Retained<AnyObject>> = msg_send![
-                &*center,
-                addObserverForName: &*name,
-                object: nothing,
-                queue: nothing,
-                usingBlock: &*block
-            ];
-            std::mem::forget(observer);
+            crate::note_center::observe_forever(
+                crate::note_center::Center::Workspace,
+                "NSWorkspaceDidActivateApplicationNotification",
+                crate::note_center::Queue::Posting,
+                &block,
+            );
         }
     }
 

@@ -6,6 +6,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
+process.env.ARDIA_LSREGISTER = "/nonexistent/ardia-test-lsregister";
+
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const scripts = join(root, ".agents/skills/release/scripts");
 const { PHASES, SEED_PAGES, MARKS, carried, cookieWrite, seedSession, sessionMissing, unwritten } = await import(join(scripts, "gpui-update-carryover.mjs"));

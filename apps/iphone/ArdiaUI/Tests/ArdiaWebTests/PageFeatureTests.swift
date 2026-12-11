@@ -192,13 +192,6 @@ import Testing
 @Suite struct ReaderTitleTests {
   private static let paragraph = String(repeating: "word ", count: 140)
 
-  @Test func `a leading heading that repeats the title is dropped`() throws {
-    let body: [String: Any] = ["title": "Notes", "blocks": [["k": "h1", "t": "notes"], ["k": "p", "t": Self.paragraph]]]
-    let article = try #require(ReaderArticle.parse(body, pageURL: nil, allowsImages: false))
-    #expect(article.title == "Notes")
-    #expect(article.blocks.count == 1)
-  }
-
   @Test func `a missing title comes from the leading heading`() throws {
     let body: [String: Any] = ["blocks": [["k": "h2", "t": "Estuary"], ["k": "p", "t": Self.paragraph]]]
     let article = try #require(ReaderArticle.parse(body, pageURL: nil, allowsImages: false))

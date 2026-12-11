@@ -31,6 +31,7 @@ type NativeProps = ViewProps & {
   pinsSafeArea?: boolean;
   parked?: boolean;
   primed?: boolean;
+  pinchesToDeck?: boolean;
   surfaceColor?: NativeColor;
   coverNativeId?: string;
   onPageEvent?: (event: NativeSyntheticEvent<PageEventPayload>) => void;
@@ -59,7 +60,7 @@ export const pageReportsDrawn = () => reportsDrawn;
 export const pageReportsHosted = () => reportsHosted;
 
 export const PageView = forwardRef<PageViewHandle, PageViewProps>(function PageView(props, ref) {
-  const { onPageState, onPageTone, onPageError, onPageDrawn, onPageHosted, onSavedStateNeeded, waitForSavedState, onPageCoverHidden, onSwipedPastHistory, onSystemBackStripYielded, coverNativeId, toneInsets, toneSamplingPaused, bottomInsetTransitionMs, summaryBottomInset, floatingBottomRoom, summaryLook, obscuredInsets, fittedBottomInset, obscuredColors, surfaceColor, ...rest } = props;
+  const { onPageState, onPageTone, onPageError, onPageDrawn, onPageHosted, onSavedStateNeeded, waitForSavedState, onPageCoverHidden, onSwipedPastHistory, onSystemBackStripYielded, onPinchedToDeck, coverNativeId, toneInsets, toneSamplingPaused, bottomInsetTransitionMs, summaryBottomInset, floatingBottomRoom, summaryLook, obscuredInsets, fittedBottomInset, obscuredColors, surfaceColor, ...rest } = props;
   const native = useRef<NativeHandle>(null);
   const shownState = useRef<NativeStatePayload | undefined>(undefined);
   useImperativeHandle(
@@ -94,6 +95,8 @@ export const PageView = forwardRef<PageViewHandle, PageViewProps>(function PageV
       onSystemBackStripYielded?.();
     } else if (nativeEvent.name === "swipedPastHistory") {
       onSwipedPastHistory?.(nativeEvent.direction);
+    } else if (nativeEvent.name === "pinchedToDeck") {
+      onPinchedToDeck?.();
     } else {
       onPageError?.({ code: nativeEvent.code, message: nativeEvent.message });
     }

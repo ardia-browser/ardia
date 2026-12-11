@@ -1,25 +1,8 @@
-use ardia_state::model::TabLayout;
 use ardia_state::settings::SettingsPatch;
 use ardia_state::{Action, TabId};
 use gpui::{Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext, point, px};
 
-use super::support::Browser;
-
-fn selector(prefix: &str, tab: &TabId) -> &'static str {
-    Box::leak(format!("{prefix}:{}", tab.as_str()).into_boxed_str())
-}
-
-fn top_strip(cx: &mut TestAppContext) -> Browser {
-    let browser = Browser::open(cx);
-    browser.act(
-        cx,
-        Action::SetTabLayout {
-            window: Some(browser.window.clone()),
-            layout: TabLayout::Top,
-        },
-    );
-    browser
-}
+use super::support::{Browser, tab_selector as selector, top_strip};
 
 fn hover(browser: &Browser, cx: &mut TestAppContext, at: gpui::Point<Pixels>) {
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);

@@ -10,25 +10,12 @@ use gpui::{
     VisualTestContext, point, px,
 };
 
-use super::support::{Browser, release, tab_row};
+use super::support::{Browser, SteppedClock, release, tab_row};
 use crate::UiHost;
 use crate::sidebar::drag::{self, DropSpot, Edge};
 use crate::sidebar::{group_list, motion_clock, pager};
 
 const FRAME: Duration = Duration::from_millis(16);
-
-fn step_clock() -> SteppedClock {
-    motion_clock::step_by_hand();
-    SteppedClock
-}
-
-struct SteppedClock;
-
-impl Drop for SteppedClock {
-    fn drop(&mut self) {
-        motion_clock::run_freely();
-    }
-}
 
 fn tick(cx: &mut TestAppContext, by: Duration) {
     assert!(motion_clock::stepped());
@@ -339,7 +326,7 @@ impl Side {
 
 #[gpui::test]
 fn group_chevron_turns_all_the_way_on_plain_frames(cx: &mut TestAppContext) {
-    let _clock = step_clock();
+    let _clock = SteppedClock::start();
     let chevron = |g: &GroupId| group_list::CHEVRON_DRAWN.with(|d| d.borrow().get(g).copied());
     for clicked in [true, false] {
         let b = Side::open(cx);
@@ -366,9 +353,7 @@ fn group_chevron_turns_all_the_way_on_plain_frames(cx: &mut TestAppContext) {
         let mut v = b.visual(cx);
         v.simulate_mouse_move(at, None, Modifiers::none());
         v.run_until_parked();
-        let wait =
-            crate::window::browser_window::PAGE_FOCUS_RESTORE_WINDOW + Duration::from_millis(50);
-        std::thread::sleep(wait);
+        super::support::outlast_page_focus_wait(cx);
         b.next_frames(cx, 200);
         assert_eq!(chevron(&g), Some(1.0));
 
@@ -411,7 +396,7 @@ fn split_rows_over_top_apps_full_split_limit_and_scrolled_selected_pill(cx: &mut
     assert!(s.tab(t1.as_str()).unwrap().pin.is_none() && s.tab(t2.as_str()).unwrap().pin.is_none());
     assert!(b.order() == before && s.split_of(t1.as_str()).is_some());
 
-    let _clock = step_clock();
+    let _clock = SteppedClock::start();
     let b = Side::open(cx);
     b.hold_makes(cx, "split");
     let [t1, t2, c, d] = b.tabs(cx, ["a", "b", "c", "d"]);
@@ -510,7 +495,7 @@ fn a_group_header_scrolled_far_out_of_the_list_lets_its_hover_go(cx: &mut TestAp
 fn sidebar_edge_arming_paging_and_top_apps_drop_across_profiles(cx: &mut TestAppContext) {
     let edge_pt = |r: Bounds<Pixels>| point(r.right() - px(3.), r.center().y);
     {
-        let _clock = step_clock();
+        let _clock = SteppedClock::start();
         let b = Side::open(cx);
         b.set(cx, SettingsPatch::new().set("addressBar", "sidebar"));
         let home_tile = b.pin_new(cx, "home-tile", TabPin::TILE);
@@ -602,7 +587,7 @@ fn sidebar_edge_arming_paging_and_top_apps_drop_across_profiles(cx: &mut TestApp
 
 #[gpui::test]
 fn cross_profile_group_and_folded_group_drops(cx: &mut TestAppContext) {
-    let _clock = step_clock();
+    let _clock = SteppedClock::start();
     for pinned in [false, true] {
         let b = Side::open(cx);
         let [t1, t2, _] = b.tabs(cx, ["a", "b", "home-list"]);
@@ -724,7 +709,7 @@ fn a_cancelled_drag_over_the_bookmarks_bar_leaves_no_spot_for_the_next_page_drop
 #[gpui::test]
 fn the_outgoing_page_of_a_swipe_keeps_its_own_live_folders(cx: &mut TestAppContext) {
     use crate::sidebar::live_folders::{LiveFeed, publish, rows};
-    let _clock = step_clock();
+    let _clock = SteppedClock::start();
     let b = Side::open(cx);
     b.set(cx, SettingsPatch::new().set("showClearButton", false));
     b.tab(cx, "home");

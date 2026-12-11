@@ -16,11 +16,12 @@ use ardia_engine::{
 };
 use ardia_state::actions::{Action, NewTab};
 use ardia_state::ids::IdGen;
-use ardia_state::persistence::session::{LoadOptions, SessionData};
 use ardia_state::settings::SettingsPatch;
 use ardia_state::windows::WindowKind;
 use ardia_state::{BrowserState, BrowserStore, TabId, WindowId};
 use serde_json::{Value, json};
+
+use crate::common::{fresh_state, pump};
 
 struct Running {
     engine: Arc<MockBrowserEngine>,
@@ -57,14 +58,6 @@ impl Pause {
     }
 }
 
-fn pump(app: &AppCoordinator) {
-    for _ in 0..12 {
-        if app.pump().rounds == 0 {
-            break;
-        }
-    }
-}
-
 fn running() -> Running {
     running_on(MockBrowserEngine::started())
 }
@@ -78,14 +71,7 @@ fn running_on(engine: MockBrowserEngine) -> Running {
 }
 
 fn running_with(engine: MockBrowserEngine, config: CoordinatorConfig) -> Running {
-    running_seeded(
-        engine,
-        config,
-        BrowserState::from_session(
-            SessionData::fresh(LoadOptions::default()),
-            1_795_000_000_000,
-        ),
-    )
+    running_seeded(engine, config, fresh_state())
 }
 
 fn running_seeded(

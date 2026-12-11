@@ -3640,6 +3640,7 @@ With the switch on:
 - Incognito start, search sheet and tab switcher use dark neutral backgrounds with the selected palette’s dark controls in both light and dark appearance (2026-11-18). They no longer invert the current scheme, which made dark-mode Incognito white. The page address field and tab-switcher search field use lighter neutral containers with light text and icons, and the native search capsule uses the palette’s highest container, so each stands apart from the background behind it. In light appearance, an Incognito page’s More options bar uses the light palette’s container, text and icons; in both appearances it shows the Incognito eyes beside the title. Incognito activity stays uncounted.
 - The Material bottom bar is one 64 dp capsule, inset 16 dp from the sides and 8 dp above the navigation inset. The page extends behind it, with no full-width background band; touches outside the capsule reach the page. Scrolling down a page slides the capsule out below the bottom edge and scrolling up brings it back; Settings › Site Settings › Collapse Bottom Bar defaults on in Android’s Material design and keeps an explicit off choice. Tabs is on the left, search/address in the center, and add on the right. Hold Tabs for recent tabs, or hold the address for the page menu. In the tab switcher, the same capsule has Archive Tabs on the left, Search Tabs in the center and add on the right. Its 48 dp targets stay above the keyboard while filtering tabs. `Surfaces` mounts one `MaterialBottomBar` above the page and tab switcher. `isTabOverview` switches its controls without replacing the capsule. The page and deck controllers register their actions, page collapse, gestures and keyboard lift with the scoped `MaterialBarProvider`; neither screen nor its transition ghost mounts another bar. Search, fullscreen and overlays disable or hide this same instance. Watch `archive_bar_opened` (the Archive button, never while browsing privately) beside `search_tabs_opened` and `tabs_opened`, and `card_close_tapped` for the × on a deck card.
 - Android's More options and search results use the same Material sheet and docked URL capsule. The docked bar supplies the fill and corners in both modes, including while the URL is editable. Tapping the URL in More options keeps the sheet and bar mounted, switches the body to search suggestions, and moves the bar as the keyboard opens. The existing URL or search query is selected for editing. Direct search uses the same sheet and moves the capsule up from the bottom bar. The Compose field keeps inline completion, clear, voice and Incognito controls inside the capsule. The sheet stays raised when the keyboard closes or becomes shorter, giving results more space. Turning the device resets the retained keyboard height when the width changes. Swipe up to expand the results, down to return to compact height, and down again to dismiss. Results can scroll independently after expansion. Remove animations skips the transition. Watch `search_sheet_expanded` against `searches`, and `site_settings_sheet_expanded` against `site_settings_sheet_opened` for the address bar menu pulled to full screen; none counts Incognito.
+- Android's browser bottom sheets, including New Tab, the page menu, Library, Archive and Spaces, share a centered 640 dp width cap on wide windows. At 600 dp and up, the minimum side gutter is 8 dp in Glass and 16 dp in Material 3, plus the safe-area insets. Expanding a sheet keeps that width. Full-height sheets leave a gap below the status bar, with Material 3 search giving the keyboard priority when space is tight. Pinned sites in search use the sheet's width for their columns. Settings and sheets opened from Settings keep their own layout.
 - The Material search field uses the same Incognito eyes as the regular design. They look down when Incognito is active. Watch the existing `tray_incognito_switches` count for successful switches.
 - Android Material Find dismissal uses the sheet's predictive Back handler and ends Find when the keyboard hides, restoring the bottom bar in the same transition. Material sheet rows and bar buttons use Gesture Handler Pressable because the synchronous Reanimated props path moves native views without updating Fabric hit testing. Watch `find_closed_bar` against `find_opened_bar` (counted in both designs, once per non-private find), and `material_back_swiped` for back swipes out of Material sheets, dialogs and the library.
 
@@ -3662,6 +3663,7 @@ and drawn-menu usage counts; no new telemetry fields are sent.
 
 - Android Settings subpages change instantly on push and Back. The top-level Settings sheet opens and dismisses
   with its own motion. With Material You on, Settings is full screen with a Close button in its medium top app bar.
+- At 840 dp of usable Android window width, Settings gives the category list 40% of the usable width from the leading safe-area edge and shows General by default in the right pane. The selected page is centered in the remaining 60%, with a 960 dp cap on the detail content. The category list stays visible while nested pages open on the right, and choosing another category replaces the right-pane history (unless an editor has unapplied changes). A narrower window shows the current destination in one centered column at most 640 dp wide, returning to the category list if Settings was still on its default root state. Widening the window again highlights the category for the current page.
 - The Material tab switcher header is transparent, including in Incognito. The Tabs title and Space name use Material's 16 sp title style. The tab switcher still uses the existing `tabs_opened` count for new tabs.
 - With no open tabs, both Android designs show the same Ardia app icon on Start. Tap it to open Search. Sync
   setup is available in Settings. Watch `start_logo_taps` in `usage_counts` for how often people use the logo to
@@ -6261,40 +6263,45 @@ trace glass visibility and the search stage during a close.
 Both phones, every look (the iPhone's system sheet and its drawn fallback, Android's default and Material You, the
 docked Material menu, Duo):
 - The header shows the exact HTTP or HTTPS address, falling back to the page title for other URLs (#6248).
-  Addresses wrap without ellipsis and scroll inside the header when they exceed its line limit. Tapping still
+  In `PageMenuWords` it is one line: the host in semibold, then the path in the secondary colour, cut at the end so
+  the host always shows (`addressParts`). At accessibility text sizes it moves below the buttons. VoiceOver reads the
+  full address. Elsewhere addresses wrap without ellipsis and scroll inside the header when they exceed its line limit. Tapping still
   opens address editing; temporary feedback such as Copied takes priority. Switching from Glass to Material
   resets the search tray's prefill policy so editing keeps the address without restarting the app.
 - Site Settings in the page menu (owner, 2026-11-28) starts with the site: its host, Night Shade, Page Zoom, Desktop
   Site and, outside private tabs, a switch for each of camera, microphone and location the site holds (off revokes it). A grant belongs to the
   page when their origins match (`siteOrigin` in `lib/siteOrigin.ts`: scheme, host and non-default port, so
   `www.` and ports count, two ports on one host stay apart, and Android's `https://host/` form matches).
-  Below it is the whole Site settings list: Content blocking (Block Ads, Block Trackers, Block Cookie Banners, Filter
-  Lists, Trusted Sites) and Browsing (the Night Shade default, Swipe to Navigate, Collapse Bottom Bar), the same
-  settings as Settings › Site settings. Filter Lists and Trusted Sites close the menu for Settings on that page over Site
-  Settings (`openSiteSettingsRoute`). It is offered only on a web page (`menuPage: "siteSettings"`, `openSiteSettings`).
-  On iPhone it is a card that rises inside the menu's own sheet over the menu's rows, which stay behind it dimmed
-  (`SiteCardOverMenu` in `SystemPageMenu.tsx`, the menu's own rows from `MenuSiteWords`, spring 0.32 s, no
-  overshoot). Opening it also moves the menu's sheet to the large detent (`SITE_SHEET`: selection "large", and a drag
-  down to the menu's own detent goes back), so the sheet and the card rise together and the card fills most of the
-  screen; going back returns the sheet to the menu's height. The card fills the sheet to its top, inset like its sides, under a pinned header (‹ Back and the site's
-  host, `MenuSiteHeader`); the rows scroll below it. Its corners are concentric with what holds it (owner, 2026-11-28:
-  the same roundness inside as outside): the top is the sheet's 38 pt less the 12 pt inset, the bottom the screen's
-  corner radius (`screenCornerRadius`) less the inset, and the last group's bottom that less the inset again
-  (`concentricRadius` in `ui/tokens.ts`; use it for any rounded shape inside another). The pickers' choices are short so
-  each row stays on one line: Night Shade Off, Auto, Always; Swipe to Navigate Anywhere, Edges, Off (the same words in
-  Settings). Back, or a tap on the dimmed menu around the card, goes back. The card's rows are built 450 ms after the menu opens (`SITE_CARD_WARM_MS`, after the sheet
-  has landed, so the menu's own opening pays nothing) and kept, so opening it only animates: it moves on the frame
-  after the tap. A tap before then builds them at once. Two earlier versions were dropped: swapping the menu sheet's content to Settings at the large stop (about 0.5 s
-  before anything moved, the menu gone), and a second SwiftUI sheet presented from the menu's (iOS slides the
-  presenting sheet away under a shorter one, so the menu never stayed behind, and mounting the Settings stack still
-  cost about 0.5 s). Android's drawn sheet cross-fades to the same page, and its back returns to the menu.
-- The menu's own rows follow the same rule on iPhone (owner, 2026-11-30: the address capsule, the tiles and the last
-  group should round like the Site Settings card). The capsule's top corners are the sheet's 38 pt less the 12 pt
+  Below them is one row, All Site Settings, which waits for the menu sheet to dismiss before opening Settings › Site settings (`openAllSiteSettings`):
+  the every-site settings (Content blocking, the Night Shade default, Swipe to Navigate, Collapse Bottom Bar) live only
+  there (owner, 2026-12-07: the page is per site, and the menu showed Night Shade twice, once per site and once as the
+  default). It is offered only on a web page (`menuPage: "siteSettings"`, `openSiteSettings`). Android's drawn menu
+  still lists the every-site groups under the site's rows.
+  On iPhone it is a page pushed inside the menu sheet's own SwiftUI `NavigationStack` (owner, 2026-12-07: never a
+  card or a sheet over the sheet, push inside it), with the system back button, the site's host as an inline title,
+  and the system edge swipe back. The menu's rows are the stack's root with its navigation bar hidden
+  (`navigationBarHidden`, an `ardia.` modifier in `SettingsUIModule.swift`); the page is a SwiftUI `Form`
+  (`SystemSitePage.tsx`) with system `Toggle`s, a system `Stepper` for Page Zoom (one adjustable element whose value
+  reads the percentage; the percentage beside it resets to 100%). The stack's path follows
+  `menuPage` (`openSiteSettings` pushes, a native pop applies only to the presentation that sent it). A URL change in the same tab returns the sheet to the
+  menu. The sheet
+  keeps the menu's height for the push, so nothing but the page moves; the site page adds the large detent for a
+  drag up when its rows need more room (a site with permissions), and going back returns to the menu's height. The
+  Form's corners and insets are the system's own.
+  Earlier versions were dropped: a drawn card that rose over the dimmed menu with a drawn Back (2026-11-28 to
+  2026-12-07), swapping the menu sheet's content to Settings at the large stop, and a second SwiftUI sheet presented
+  from the menu's (a sheet on a sheet). Android's drawn sheet cross-fades to the same page, and its back returns to the menu.
+- The menu's own rows follow the concentric rule on iPhone (owner, 2026-11-30 and 2026-12-07: every corner concentric
+  with the sheet's, every gap equal to the 12 pt inset). The capsule's top corners are the sheet's 38 pt less the 12 pt
   inset, and the last group's bottom corners are the floating sheet's (the screen's corner radius less the sheet's 8 pt
   float) less the inset (`SYSTEM_MENU_EDGES` in `SystemPageMenu.tsx`, passed to `PageMenuWords` as `edges`). The
   sheet's height detent is the rows' height less the bottom safe-area inset (`menuDetents`), because the system sheet
   adds that inset below a height detent; the rows now end one 12 pt inset above the sheet's bottom, as the card does,
-  instead of about 45 pt above it.
+  instead of about 45 pt above it. The gap between groups and between tiles is the same 12 pt as the inset
+  (`pageMenuCards.sectionGap`, `tileGap`). Content Blockers (the site's ads, trackers and cookie banners together) is a system SwiftUI `Toggle` hosted in the row
+  (`Host` with `labelsHidden`, the row's words hidden from VoiceOver so the switch reads as one element). It and
+  Desktop Site close the menu because they reload the page, as Safari's Request Desktop Website does; Night Shade,
+  Page Zoom and every other Site Settings row keep it open.
 - Page Zoom, Night Shade and Desktop Site left the page menu for a section of Site Settings titled with the site's host
   (`ThisSite.tsx`, `ExpoThisSite`), shown only when Site Settings comes from the page menu on a web page.
 - History, Bookmarks and Downloads left the page menu. The deck's ⋯ menu reads Spaces, History, Bookmarks, Downloads,
@@ -7330,7 +7337,33 @@ active and resigns. Keys, the phrase's entropy and sealed bytes stay in Swift; o
   written `Application Support/PhoneSync/legacy-imported.json`, the source refuses to read and no cycle runs, in
   the foreground or in the background task; status says it is waiting. `legacy.imported()` reads the marker.
 - **Widgets.** The host writes the Mac tabs widget's app-group snapshot with ArdiaDesign's `WidgetExporter`, the
-  SwiftUI app's code, whenever the synced view changes.
+  SwiftUI app's code, whenever the synced view changes. The snapshot also lists every Space (id, name, color,
+  icon, default, the phone's selected one) with the Macs that receive tabs in it, and those Macs with when they were
+  last seen, for the share sheet. Older snapshots still decode. The writer trims widget tabs to the same 512 KiB
+  limit the reader enforces, keeping the share targets. Test builds can export demo snapshots for the share sheet.
+- **Pages shared to a Mac.** The app owns the sync key and folder. The iOS extension writes a send with the chosen
+  device and selected Space to `System/Inbox/<id>.json` and posts `com.ardia.browser.ios.share-outbox`. The app
+  checks the outbox when it becomes active, when it receives the signal while running, and during background
+  refresh or processing. It schedules and re-arms a network processing task while sync is enabled, even if the
+  queue is empty. iOS decides when background work runs. An extension signal cannot start an app the system
+  suspended or the user force-quit.
+- **Send outcomes.** The outbox uses one UUID through retries and waits for sync to report publication. A cached
+  list missing the requested Space waits for a settled sync view before falling back to the same device’s first
+  Space. Sync can report a Space removed after acceptance or a send too large to publish. Final failures, including
+  seven-day expiry, stay in the outbox until a notification arrives or the user sees an in-app toast. An earlier
+  warning does not clear a later final failure.
+- **The share sheet.** Safari's preprocessing script supplies the page URL and title. That page takes precedence
+  over separate URL and text attachments. A Safari `.oversizedPage` result refuses the entire share. An oversized
+  typed URL blocks text fallback from its own provider. A valid URL from another provider can still win.
+  The sheet shows the chosen Mac's Spaces, with recently used Spaces first and search when there are more
+  than eight. When several links remain, it asks which to use. It offers Search in Ardia for plain text.
+  Within ten seconds, a page sent to the same destination counts as one send. The extension checks and
+  updates its recents file under a lock shared by all instances.
+- **Opening on iPhone.** Add to iPhone queues an `.add` item until the app commits its background tab to SQLite.
+  The app holds those items in arrival order during onboarding. Open in Ardia attempts to save an `.open` item
+  before requesting the handoff. A full inbox can prevent that save. A saved fallback remains until JavaScript
+  acknowledges the link or the item expires. The app keeps a receipt for the request UUID after acknowledgement,
+  so a replay cannot open the link again while the receipt is retained under the storage cap.
 - **Test build.** `ARDIA_TEST_BUILD=YES` on the xcodebuild line sets `ArdiaTestBuild` in Info.plist and
   `EXPO_PUBLIC_ARDIA_LAB=true` in the JS bundle phase; it is `NO` in the project, so a store build has no lab, no
   demo and no logging hooks. In a test build, `-ArdiaSyncDemo YES` swaps in `SyncService.demo` unless sync is set up,

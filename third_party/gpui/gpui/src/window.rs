@@ -8523,7 +8523,9 @@ impl Window {
         let old_modality = self.last_input_modality;
         self.last_input_modality = match &event {
             PlatformInput::KeyDown(_) => InputModality::Keyboard,
-            PlatformInput::MouseMove(_) | PlatformInput::MouseDown(_) => InputModality::Mouse,
+            PlatformInput::MouseMove(_)
+            | PlatformInput::MouseDown(_)
+            | PlatformInput::FileDrop(_) => InputModality::Mouse,
             PlatformInput::Touch(_) => InputModality::Touch,
             _ => self.last_input_modality,
         };
@@ -12922,7 +12924,9 @@ mod tests {
         assert_eq!(change_to(WindowAppearance::Light, cx), 1);
         assert_eq!(notices.get(), 3);
         assert_eq!(
-            window.update(cx, |_, window, _| window.appearance()).unwrap(),
+            window
+                .update(cx, |_, window, _| window.appearance())
+                .unwrap(),
             WindowAppearance::Light
         );
     }

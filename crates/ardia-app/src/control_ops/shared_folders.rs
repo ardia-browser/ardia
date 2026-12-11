@@ -6,8 +6,7 @@ use ardia_ui::host_data::SharedFolderState;
 use serde_json::{Value, json};
 
 use super::kit::now;
-use super::old;
-use super::table::{Run, SocketMethod};
+use super::table::{Run, SocketMethod, old_method};
 use crate::control_methods::eligible_kind;
 use crate::coordinator::AppCoordinator;
 use crate::ipc::ControlError;
@@ -103,12 +102,4 @@ fn list(c: &AppCoordinator, _: u64, _: &Value) -> Result<Value, ControlError> {
     Ok(Value::Array(rows))
 }
 
-pub const METHODS: &[SocketMethod] = &[SocketMethod {
-    name: "sharedFolders.list",
-    mutates: false,
-    description: "Sidebar folders backed by a folder on disk (shared through iCloud Drive or another synced folder), with their sync state",
-    params: || old::params("sharedFolders.list"),
-    result: "[{profile, key, groups, name, path, url, links, state, waiting, error, addedAt}]",
-    run: Run::Now(list),
-    wait: None,
-}];
+pub const METHODS: &[SocketMethod] = &[old_method!("sharedFolders.list", Run::Now(list))];

@@ -507,11 +507,6 @@ fn json_entries(
         .collect())
 }
 
-pub fn logins_json(json: &[u8], key: &[u8]) -> Result<Vec<Credential>, String> {
-    json_entries(json, || Ok(Zeroizing::new(key.to_vec())))
-        .map(|entries| entries.into_iter().map(|(_, c)| c).collect())
-}
-
 pub fn logins(profile: &Path, primary_password: &str) -> Result<Vec<Credential>, String> {
     let json = profile.join("logins.json");
     let database = profile.join("logins.db");

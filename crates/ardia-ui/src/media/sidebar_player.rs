@@ -1,4 +1,3 @@
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
@@ -327,46 +326,10 @@ struct SlotTop {
     window: gpui::Pixels,
 }
 
-thread_local! {
-    static MOTIONS: RefCell<HashMap<String, Motion>> = RefCell::new(HashMap::new());
-    static PLAYER_SLOTS: RefCell<HashMap<(String, ProfileId), SlotTop>> = RefCell::new(HashMap::new());
-    static SHOWN_PROFILE: RefCell<HashMap<String, ProfileId>> = RefCell::new(HashMap::new());
-}
-
-pub(crate) fn forget_window(window: &str) {
-    MOTIONS.with(|m| {
-        m.borrow_mut()
-            .retain(|key, _| !crate::window::forget::owns_after(key, "sidebar-player:", window))
-    });
-    PLAYER_SLOTS
-        .with(|slots| crate::window::forget::drop_window_pairs(&mut slots.borrow_mut(), window));
-    SHOWN_PROFILE
-        .with(|shown| crate::window::forget::drop_window_keys(&mut shown.borrow_mut(), window));
-}
-
-#[cfg(test)]
-pub(crate) fn kept_for(window: &str) -> Vec<(&'static str, usize)> {
-    vec![
-        (
-            "sidebar_player::MOTIONS",
-            MOTIONS.with(|m| {
-                m.borrow()
-                    .keys()
-                    .filter(|key| crate::window::forget::owns_after(key, "sidebar-player:", window))
-                    .count()
-            }),
-        ),
-        (
-            "sidebar_player::PLAYER_SLOTS",
-            PLAYER_SLOTS
-                .with(|slots| crate::window::forget::count_window_pairs(&slots.borrow(), window)),
-        ),
-        (
-            "sidebar_player::SHOWN_PROFILE",
-            SHOWN_PROFILE
-                .with(|shown| crate::window::forget::count_window_keys(&shown.borrow(), window)),
-        ),
-    ]
+crate::window::forget::window_state! {
+    static MOTIONS: HashMap<String, Motion> where |key: &String, window: &str| crate::window::forget::owns_after(key, "sidebar-player:", window);
+    static PLAYER_SLOTS: HashMap<(String, ProfileId), SlotTop>;
+    static SHOWN_PROFILE: HashMap<String, ProfileId>;
 }
 
 fn with_motion<R>(key: &str, f: impl FnOnce(&mut Motion) -> R) -> R {
@@ -522,14 +485,6 @@ struct OnSlot {
 impl gpui::Element for OnSlot {
     type RequestLayoutState = ();
     type PrepaintState = ();
-
-    fn id(&self) -> Option<gpui::ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
-    }
 
     fn request_layout(
         &mut self,

@@ -1,12 +1,7 @@
 import { covered, isApplied, markApplied, raiseApplied } from "./applied.ts";
 import type { Clock } from "./hlc.ts";
 import { dropRecord, putRecord } from "./scopeKeys.ts";
-import { has, own, putOwn, type LogFile, type ScopeState, type SnapshotFile, type SyncRecord } from "./scopeState.ts";
-
-export function see(state: ScopeState, device: string, at: number) {
-  const known = own(state.seen, device);
-  if (known === undefined || at > known) putOwn(state.seen, device, at);
-}
+import { has, own, see, type LogFile, type ScopeState, type SnapshotFile, type SyncRecord } from "./scopeState.ts";
 
 type Merged = "kept" | "unchanged" | "refused";
 

@@ -2408,12 +2408,8 @@ pub(super) unsafe fn route_send_event(
             }
         }
         if event_type == NSEventType::FlagsChanged {
-            // The view with keyboard input is sent the change, and GPUI isn't,
-            // though what GPUI draws can depend on the modifiers held.
             call_super();
-            if let Some(modifiers_changed) =
-                modifiers_changed_beside_view(&window_state, this, event)
-            {
+            if let Some(modifiers_changed) = undelivered_modifier_change(&window_state, event) {
                 pass_input_to_gpui(&window_state, modifiers_changed);
             }
             return;
@@ -2746,25 +2742,13 @@ fn note_key_taken_before_view(
     }
 }
 
-/// Returns a change of modifiers for GPUI to hear of, if a native view has
-/// keyboard input and GPUI hasn't heard of this change.
-///
-/// # Safety
-///
-/// `window` must be a live GPUI window and `event` a live `NSEvent`.
-unsafe fn modifiers_changed_beside_view(
+unsafe fn undelivered_modifier_change(
     window_state: &Rc<Mutex<MacWindowState>>,
-    window: &AnyObject,
     event: *mut AnyObject,
 ) -> Option<PlatformInput> {
-    // SAFETY: The caller guarantees that `window` and `event` are live.
     unsafe {
         let mut lock = window_state.try_lock()?;
-        if lock.native_views.views.is_empty() {
-            return None;
-        }
-        let first_responder: *mut AnyObject = msg_send![window, firstResponder];
-        lock.native_views.containing(first_responder)?;
+        lock.event_callback.as_ref()?;
         let input = platform_input_from_native(event, None)?;
         let PlatformInput::ModifiersChanged(current) = &input else {
             return None;
@@ -2990,39 +2974,47 @@ extern "C" fn become_first_responder(this: &AnyObject, _: Sel) -> Bool {
         if !accepted.as_bool() || lock.native_views.views.is_empty() {
             return accepted;
         }
-        // A native first responder consumes modifier changes, so GPUI may have missed
-        // some. GPUI can be in the middle of an update here, so report them afterwards.
-        let executor = lock.foreground_executor.clone();
         drop(lock);
         update_accessibility_focus(&window_state, true);
-        executor
-            .spawn(async move {
-                let event = PlatformInput::ModifiersChanged(ModifiersChangedEvent {
-                    modifiers: current_modifiers(),
-                    capslock: current_capslock(),
-                });
-                let mut lock = window_state.lock();
-                let unchanged = matches!(
-                    (&lock.previous_modifiers_changed_event, &event),
-                    (
-                        Some(PlatformInput::ModifiersChanged(previous)),
-                        PlatformInput::ModifiersChanged(current),
-                    ) if previous.modifiers == current.modifiers
-                        && previous.capslock == current.capslock
-                );
-                if unchanged {
-                    return;
-                }
-                lock.previous_modifiers_changed_event = Some(event.clone());
-                if let Some(mut callback) = lock.event_callback.take() {
-                    drop(lock);
-                    callback(event);
-                    window_state.lock().event_callback = Some(callback);
-                }
-            })
-            .detach();
+        report_held_modifiers_later(window_state);
         accepted
     }
+}
+
+pub(super) fn report_held_modifiers_later(window_state: Rc<Mutex<MacWindowState>>) {
+    let Some(executor) = window_state
+        .try_lock()
+        .map(|lock| lock.foreground_executor.clone())
+    else {
+        return;
+    };
+    executor
+        .spawn(async move {
+            let event = PlatformInput::ModifiersChanged(ModifiersChangedEvent {
+                modifiers: current_modifiers(),
+                capslock: current_capslock(),
+            });
+            let mut lock = window_state.lock();
+            let unchanged = matches!(
+                (&lock.previous_modifiers_changed_event, &event),
+                (
+                    Some(PlatformInput::ModifiersChanged(previous)),
+                    PlatformInput::ModifiersChanged(current),
+                ) if previous.modifiers == current.modifiers
+                    && previous.capslock == current.capslock
+            );
+            if unchanged {
+                return;
+            }
+            let Some(mut callback) = lock.event_callback.take() else {
+                return;
+            };
+            lock.previous_modifiers_changed_event = Some(event.clone());
+            drop(lock);
+            callback(event);
+            window_state.lock().event_callback = Some(callback);
+        })
+        .detach();
 }
 
 extern "C" fn resign_first_responder(this: &AnyObject, _: Sel) -> Bool {

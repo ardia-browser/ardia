@@ -21,6 +21,7 @@ use crate::primitives::controls::tooltip;
 use crate::primitives::favicon::render_favicon;
 use crate::primitives::theme_bridge::hsla;
 use crate::scale::px;
+use crate::sidebar::motion_clock;
 use crate::window::chrome::Chrome;
 
 pub const WIDTH: f32 = 320.0;
@@ -66,51 +67,21 @@ pub fn media_tokens(c: &Chrome) -> MediaTokens {
 }
 
 pub fn now_ms() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0.0, |d| d.as_secs_f64() * 1000.0)
+    motion_clock::now_ms() as f64
+}
+
+crate::window::forget::window_state! {
+    static TICKS: HashSet<String> where player_of;
+    static SEEKS: HashMap<String, SeekState> where player_of;
 }
 
 thread_local! {
-    static TICKS: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
-    static SEEKS: RefCell<HashMap<String, SeekState>> = RefCell::new(HashMap::new());
     static ART_SEEN: RefCell<HashMap<String, Instant>> = RefCell::new(HashMap::new());
 }
 
-fn player_of(key: &str, window: &str) -> bool {
+pub(crate) fn player_of(key: &str, window: &str) -> bool {
     crate::window::forget::owns_after(key, "mini:", window)
         || crate::window::forget::owns_after(key, "sidebar-player:", window)
-}
-
-pub(crate) fn forget_window(window: &str) {
-    TICKS.with(|ticks| ticks.borrow_mut().retain(|key| !player_of(key, window)));
-    SEEKS.with(|seeks| seeks.borrow_mut().retain(|key, _| !player_of(key, window)));
-}
-
-#[cfg(test)]
-pub(crate) fn kept_for(window: &str) -> Vec<(&'static str, usize)> {
-    vec![
-        (
-            "mini_player::TICKS",
-            TICKS.with(|ticks| {
-                ticks
-                    .borrow()
-                    .iter()
-                    .filter(|key| player_of(key, window))
-                    .count()
-            }),
-        ),
-        (
-            "mini_player::SEEKS",
-            SEEKS.with(|seeks| {
-                seeks
-                    .borrow()
-                    .keys()
-                    .filter(|key| player_of(key, window))
-                    .count()
-            }),
-        ),
-    ]
 }
 
 pub fn ticker(key: String, every: u64) -> AnyElement {
@@ -422,10 +393,10 @@ fn art_fade(url: &str) -> f32 {
         if seen.len() > 64 {
             seen.clear();
         }
-        *seen.entry(url.to_owned()).or_insert_with(Instant::now)
+        *seen.entry(url.to_owned()).or_insert_with(motion_clock::now)
     });
     crate::primitives::appear::timing_default(
-        (started.elapsed().as_secs_f32() * 1000.0 / ART_FADE_MS).clamp(0.0, 1.0),
+        (motion_clock::since(started).as_secs_f32() * 1000.0 / ART_FADE_MS).clamp(0.0, 1.0),
     )
 }
 

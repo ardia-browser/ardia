@@ -173,7 +173,7 @@ std::wstring ChromiumUserDataDir() {
   std::wstring user_data_dir(kLongestUserDataDirectory, L'\0');
   std::wstring invalid(kLongestUserDataDirectory, L'\0');
   if (!GetUserDataDirectoryThunk(user_data_dir.data(), user_data_dir.size(),
-                                 invalid.data(), invalid.size()) ||
+                                 invalid.data(), invalid.size(), nullptr) ||
       invalid[0] != L'\0') {
     return std::wstring();
   }

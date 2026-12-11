@@ -6,6 +6,7 @@ import com.ardia.browser.android.share.PhoneShareActivity
 import com.ardia.browser.android.share.ShareSheetModel
 import com.ardia.browser.android.share.SharedPage
 import com.ardia.browser.android.system.SystemDevice
+import com.ardia.browser.android.system.SystemShareSpace
 import com.ardia.browser.android.system.SystemSnapshot
 import com.ardia.phone.LinkKey
 import com.ardia.phone.PhoneSystemLinks
@@ -86,7 +87,7 @@ class ShareSheetTest {
         val shared = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
         ShareSheetModel(
             PhoneShareActivity.sharedPage(shared), synced, TestScope(),
-            { PhoneShareActivity.openInMain(context, it) }, { _, _ -> true }, {}, {},
+            { PhoneShareActivity.openInMain(context, it) }, { _, _, _ -> true }, {}, {},
         ).openInArdia()
         return requireNotNull(shadowOf(context).nextStartedActivity)
     }
@@ -135,7 +136,7 @@ class ShareSheetTest {
     @Test
     fun aBuildThatDoesNotOfferSyncNeverOffersSendOrTheSyncHint() {
         val page = SharedPage.from("https://example.com", null)
-        val hidden = { snapshot: SystemSnapshot -> ShareSheetModel(page, snapshot, TestScope(), { true }, { _, _ -> true }, {}, {}, syncOffered = false) }
+        val hidden = { snapshot: SystemSnapshot -> ShareSheetModel(page, snapshot, TestScope(), { true }, { _, _, _ -> true }, {}, {}, syncOffered = false) }
         assertTrue("a connected phone still gets no Send to Your Mac", hidden(synced).sendTargets.isEmpty())
         assertFalse(hidden(synced).offersSyncHint)
         assertFalse("nor the hint to turn sync on", hidden(SystemSnapshot.empty).offersSyncHint)
@@ -150,10 +151,27 @@ class ShareSheetTest {
     }
 
     @Test
+    fun changingSpaceSendsToTheChosenSpace() {
+        val scope = TestScope()
+        val snapshot = synced.copy(selectedSpaceId = "home", shareSpaces = listOf(
+            SystemShareSpace("home", "Home", listOf(mac)),
+            SystemShareSpace("work", "Work", listOf(mac)),
+        ))
+        val sent = mutableListOf<String?>()
+        val model = ShareSheetModel(SharedPage.from("https://example.com", null), snapshot, scope,
+            { true }, { _, _, space -> sent.add(space) }, {}, {})
+        assertEquals("home", model.selectedSpaceId)
+        model.selectSpace("work")
+        model.send(mac)
+        scope.runCurrent()
+        assertEquals(listOf("work"), sent)
+    }
+
+    @Test
     fun sendingConfirmsThenFinishes() {
         val scope = TestScope(StandardTestDispatcher())
         var finished = 0
-        val model = ShareSheetModel(SharedPage.from("https://example.com", "Example"), synced, scope, { true }, { _, _ -> true }, { finished++ }, {})
+        val model = ShareSheetModel(SharedPage.from("https://example.com", "Example"), synced, scope, { true }, { _, _, _ -> true }, { finished++ }, {})
         model.send(mac)
         assertEquals(ShareSheetModel.Phase.Sending(mac), model.phase)
         scope.runCurrent()
@@ -166,7 +184,7 @@ class ShareSheetTest {
     @Test
     fun aFailedSendSaysSoAndCountsAFailure() {
         val scope = TestScope(StandardTestDispatcher())
-        val model = ShareSheetModel(SharedPage.from("https://example.com", null), synced, scope, { true }, { _, _ -> false }, {}, {})
+        val model = ShareSheetModel(SharedPage.from("https://example.com", null), synced, scope, { true }, { _, _, _ -> false }, {}, {})
         model.send(mac)
         scope.runCurrent()
         assertEquals(ShareSheetModel.Phase.Done(ShareSheetModel.Message.CouldNotSend("MacBook Pro"), false), model.phase)
@@ -174,5 +192,5 @@ class ShareSheetTest {
     }
 
     private fun model(page: SharedPage, snapshot: SystemSnapshot, opened: MutableList<String> = ArrayList()) =
-        ShareSheetModel(page, snapshot, TestScope(), { opened.add(it.uri); true }, { _, _ -> true }, {}, {})
+        ShareSheetModel(page, snapshot, TestScope(), { opened.add(it.uri); true }, { _, _, _ -> true }, {}, {})
 }

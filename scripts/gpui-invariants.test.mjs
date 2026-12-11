@@ -412,7 +412,11 @@ function unthemedSurfaces(source) {
     if (event.kind === "{") scopes.push(new Map());
     else if (event.kind === "}" && scopes.length > 1) scopes.pop();
     else if (event.kind === "let") scopes.at(-1).set(event.name, isWhite(event.value));
-    else if (event.kind === "assign") holder(event.name)?.set(event.name, isWhite(event.value));
+    else if (event.kind === "assign") {
+      const scope = holder(event.name);
+      const white = isWhite(event.value);
+      if (scope && (white || scope === scopes.at(-1))) scope.set(event.name, white);
+    }
     else if (event.kind === "call" && event.args.some(isWhite)) return [code.slice(0, event.at).split("\n").length];
     return [];
   });
@@ -439,6 +443,7 @@ test("hard-coded white surfaces are caught however they reach the paint call", (
   assert.deepEqual(unthemedSurfaces("fn f() {\n    let bg = gpui::white();\n    let brace = '}';\n    let text = \"x\ny\";\n    view.set_background(bg, cx);\n}"), [6]);
   assert.deepEqual(unthemedSurfaces("let mut bg = gpui::white();\nbg = p.card;\nview.set_background(bg, cx);"), []);
   assert.deepEqual(unthemedSurfaces("let mut bg = p.card;\nif a == b {\n    bg = gpui::white();\n}\nview.set_background(bg, cx);"), [5]);
+  assert.deepEqual(unthemedSurfaces("let mut bg = gpui::white();\nif dark {\n    bg = p.card;\n}\nview.set_background(bg, cx);"), [5]);
   assert.deepEqual(unthemedSurfaces("fn a() { let background = p.card; natives.attach(&t, false, h, background, w, cx); }\nfn b() { let background = gpui::white(); }\nfn c() { let background = p.card; natives.attach(&t, false, h, background, w, cx); }"), []);
   assert.deepEqual(unthemedSurfaces("let background = gpui::white();\nlet background = p.card;\nview.set_background(background, cx);"), []);
   assert.deepEqual(unthemedSurfaces("let body = {\n    let background = gpui::white();\n    natives.attach(&t, false, h, background, w, cx)\n};\nview.set_background(background, cx);"), [3]);

@@ -218,6 +218,10 @@ pub fn root_point(x: f64, y: f64, frame: Frame) -> [f32; 2] {
     [(x - frame.min_x) as f32, (frame.max_y - y) as f32]
 }
 
+pub fn menu_bar_between(screen: Frame, visible: Frame) -> f64 {
+    (screen.max_y - visible.max_y).max(0.0)
+}
+
 pub trait Probe {
     fn ours_at(&self, x: f64, y: f64) -> bool;
     fn passed_overlay(&self) -> bool;
@@ -397,6 +401,16 @@ mod mac {
     fn screen_frame(window: &AnyObject) -> Option<Frame> {
         let screen: Option<Retained<AnyObject>> = unsafe { msg_send![window, screen] };
         screen.map(|screen| frame_of(unsafe { msg_send![&*screen, frame] }))
+    }
+
+    fn screen_menu_bar(window: &AnyObject) -> f64 {
+        let screen: Option<Retained<AnyObject>> = unsafe { msg_send![window, screen] };
+        screen.map_or(0.0, |screen| {
+            menu_bar_between(
+                frame_of(unsafe { msg_send![&*screen, frame] }),
+                frame_of(unsafe { msg_send![&*screen, visibleFrame] }),
+            )
+        })
     }
 
     fn shown(window: &AnyObject) -> bool {
@@ -1146,6 +1160,21 @@ mod mac {
         Some(unsafe { msg_send![ns_window, windowNumber] })
     }
 
+    pub fn pointer_in_window(window: &gpui::Window) -> Option<[f32; 2]> {
+        let ns_window = window_with_number(window_number(window)?)?;
+        if !shown(&ns_window) {
+            return None;
+        }
+        let point: NSPoint = unsafe { msg_send![class!(NSEvent), mouseLocation] };
+        Some(root_point(point.x, point.y, window_frame(&ns_window)))
+    }
+
+    pub fn menu_bar_height(window: &gpui::Window) -> f32 {
+        window_number(window)
+            .and_then(window_with_number)
+            .map_or(0.0, |ns_window| screen_menu_bar(&ns_window) as f32)
+    }
+
     pub fn watch(
         window: &gpui::Window,
         window_id: WindowId,
@@ -1194,7 +1223,17 @@ mod mac {
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::watch;
+pub use mac::{menu_bar_height, pointer_in_window, watch};
+
+#[cfg(not(target_os = "macos"))]
+pub fn pointer_in_window(_window: &gpui::Window) -> Option<[f32; 2]> {
+    None
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn menu_bar_height(_window: &gpui::Window) -> f32 {
+    0.0
+}
 
 #[cfg(not(target_os = "macos"))]
 pub fn watch(
@@ -1505,6 +1544,21 @@ mod tests {
     fn points_go_to_the_ui_from_the_window_top_left() {
         let frame = placed(200.0, 3.0).frame;
         assert_eq!(root_point(190.0, 700.0, frame), [-10.0, 100.0]);
+    }
+
+    #[test]
+    fn the_menu_bar_is_what_the_visible_frame_leaves_at_the_top_of_the_screen() {
+        let under_notch_bar = Frame {
+            max_y: SCREEN.max_y - 37.0,
+            ..SCREEN
+        };
+        assert_eq!(menu_bar_between(SCREEN, under_notch_bar), 37.0);
+        assert_eq!(menu_bar_between(SCREEN, SCREEN), 0.0);
+        let past_the_screen = Frame {
+            max_y: SCREEN.max_y + 5.0,
+            ..SCREEN
+        };
+        assert_eq!(menu_bar_between(SCREEN, past_the_screen), 0.0);
     }
 
     #[test]

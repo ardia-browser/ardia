@@ -4343,6 +4343,8 @@ pub const PEEK_BORDER: f32 = 0.5;
 pub const PEEK_LEFT: f32 = 6.0;
 pub const PEEK_TOP: f32 = 4.0;
 pub const PEEK_HOVER_HEIGHT: f32 = 6.0;
+pub const PEEK_REACH: f32 = crate::sidebar::edge_peek::EDGE_REACH;
+pub const PEEK_REACH_POLL: std::time::Duration = std::time::Duration::from_millis(50);
 pub const PEEK_IN: std::time::Duration = std::time::Duration::from_millis(150);
 pub const PEEK_OUT: std::time::Duration = std::time::Duration::from_millis(150);
 pub const PEEK_CLOSE_DELAY: std::time::Duration = std::time::Duration::from_millis(200);
@@ -4354,6 +4356,7 @@ pub struct PeekState {
     pub moved_at: Option<std::time::Instant>,
     pub from: f32,
     pub leave_by_drag: bool,
+    pub reach_watch: bool,
 }
 
 impl PeekState {
@@ -4443,10 +4446,24 @@ pub fn over_peek_edge(x: f32, y: f32, window_width: f32) -> bool {
     (TRAFFIC_LIGHTS_WIDTH..window_width).contains(&x) && (0.0..PEEK_HOVER_HEIGHT).contains(&y)
 }
 
+pub fn above_peek_edge(x: f32, y: f32, window_width: f32, reach: f32) -> bool {
+    (TRAFFIC_LIGHTS_WIDTH..window_width).contains(&x) && (-reach..=0.0).contains(&y)
+}
+
+fn menu_bar_reach(host: &dyn crate::host::UiHost, window: &gpui::Window) -> f32 {
+    PEEK_REACH.max(crate::scale::points(host.menu_bar_height(window)))
+}
+
 fn over_peek(position: gpui::Point<gpui::Pixels>, window_width: f32) -> bool {
     let x = crate::scale::points(position.x);
     let y = crate::scale::points(position.y);
     over_peek_edge(x, y, window_width) || over_peek_panel(x, y, window_width)
+}
+
+fn above_peek(position: gpui::Point<gpui::Pixels>, window_width: f32, reach: f32) -> bool {
+    let x = crate::scale::points(position.x);
+    let y = crate::scale::points(position.y);
+    above_peek_edge(x, y, window_width, reach)
 }
 
 pub fn over_peek_panel(x: f32, y: f32, window_width: f32) -> bool {
@@ -4462,6 +4479,67 @@ pub fn reset_peek(window: &WindowId) {
 
 pub(crate) fn with_peek<R>(window: &WindowId, f: impl FnOnce(&mut PeekState) -> R) -> R {
     PEEKS.with(|p| f(p.borrow_mut().entry(window.clone()).or_default()))
+}
+
+fn with_known_peek<R>(window: &WindowId, f: impl FnOnce(&mut PeekState) -> R) -> Option<R> {
+    PEEKS.with(|p| p.borrow_mut().get_mut(window).map(f))
+}
+
+fn watch_reach_step(
+    window_id: &WindowId,
+    host: &dyn crate::host::UiHost,
+    window: &mut gpui::Window,
+    dragging: bool,
+) -> bool {
+    if !with_known_peek(window_id, |p| p.out).unwrap_or(false) {
+        return false;
+    }
+    let window_width = crate::scale::points(window.viewport_size().width);
+    let pointer = host.pointer_in_window(window);
+    let reach = menu_bar_reach(host, window);
+    let above = !dragging && pointer.is_some_and(|at| above_peek(at, window_width, reach));
+    let on_strip = pointer.is_some_and(|at| over_peek(at, window_width));
+    let (changed, closing) = with_known_peek(window_id, |p| {
+        let now = crate::sidebar::motion_clock::now();
+        let was_out = p.out;
+        let moved = p.pointer_moved(above || on_strip, dragging, now);
+        p.tick(now);
+        (moved || p.out != was_out, p.out && p.leave_at.is_some())
+    })
+    .unwrap_or((false, false));
+    if changed {
+        window.refresh();
+    }
+    above || closing
+}
+
+fn watch_reach(
+    window: &mut gpui::Window,
+    cx: &mut gpui::App,
+    window_id: WindowId,
+    host: Arc<dyn crate::host::UiHost>,
+) {
+    let starts = with_known_peek(&window_id, |p| {
+        p.out && !std::mem::replace(&mut p.reach_watch, true)
+    })
+    .unwrap_or(false);
+    if !starts {
+        return;
+    }
+    window
+        .spawn(cx, async move |cx| {
+            loop {
+                cx.background_executor().timer(PEEK_REACH_POLL).await;
+                let keeps = cx.update(|window, cx| {
+                    watch_reach_step(&window_id, host.as_ref(), window, cx.has_active_drag())
+                });
+                if !keeps.unwrap_or(false) {
+                    break;
+                }
+            }
+            with_known_peek(&window_id, |p| p.reach_watch = false);
+        })
+        .detach();
 }
 
 fn reveal_peek(window: &WindowId) -> (bool, bool) {
@@ -4501,7 +4579,9 @@ pub fn strip_peek(c: &Chrome, window_width: f32, controls: Vec<AnyElement>) -> A
     let controls_room = peek_controls_room(controls.len());
     let now = crate::sidebar::motion_clock::now();
     let (slide, running, sliding) = with_peek(&c.window.id, |p| {
-        p.tick(now);
+        if !p.reach_watch {
+            p.tick(now);
+        }
         (p.value(now), p.running(now), p.sliding(now))
     });
     let enter_window = c.window.id.clone();
@@ -4509,6 +4589,7 @@ pub fn strip_peek(c: &Chrome, window_width: f32, controls: Vec<AnyElement>) -> A
     let hold_window = c.window.id.clone();
     let panel_window = c.window.id.clone();
     let exit_window = c.window.id.clone();
+    let exit_host = Arc::clone(c.host);
     let pointer_window = c.window.id.clone();
     let release_window = c.window.id.clone();
     let p = *c.p;
@@ -4528,9 +4609,22 @@ pub fn strip_peek(c: &Chrome, window_width: f32, controls: Vec<AnyElement>) -> A
                     window.on_mouse_event(move |_: &gpui::MouseExitEvent, phase, w, cx| {
                         if phase == gpui::DispatchPhase::Capture {
                             let dragging = cx.has_active_drag();
+                            let pointer = exit_host.pointer_in_window(w);
+                            let reach = menu_bar_reach(exit_host.as_ref(), w);
+                            let watched = !dragging && pointer.is_some();
+                            let held = watched
+                                && pointer.is_some_and(|at| above_peek(at, window_width, reach));
                             with_peek(&exit_window, |p| {
-                                p.leave_from(crate::sidebar::motion_clock::now(), dragging)
+                                let now = crate::sidebar::motion_clock::now();
+                                if held {
+                                    p.pointer_moved(true, false, now);
+                                } else {
+                                    p.leave_from(now, dragging);
+                                }
                             });
+                            if watched {
+                                watch_reach(w, cx, exit_window.clone(), Arc::clone(&exit_host));
+                            }
                             w.refresh();
                         }
                     });

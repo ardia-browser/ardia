@@ -376,6 +376,14 @@ pub trait UiHost: Send + Sync + 'static {
         None
     }
 
+    fn pointer_in_window(&self, _window: &gpui::Window) -> Option<gpui::Point<gpui::Pixels>> {
+        None
+    }
+
+    fn menu_bar_height(&self, _window: &gpui::Window) -> gpui::Pixels {
+        gpui::px(0.0)
+    }
+
     fn page_editing_text(&self, _tab_id: &TabId) -> Option<bool> {
         None
     }

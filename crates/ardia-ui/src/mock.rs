@@ -321,6 +321,8 @@ pub struct Staged {
 struct Recorded {
     tracks_page_slots: bool,
     window_corner: Option<crate::host::WindowCorner>,
+    pointer_in_window: Option<gpui::Point<gpui::Pixels>>,
+    menu_bar_height: gpui::Pixels,
     editing_pages: HashMap<TabId, Option<bool>>,
     page_slots: Vec<(TabId, ardia_engine::Rect)>,
     page_holes: Vec<(TabId, ardia_engine::PageHole)>,
@@ -907,6 +909,14 @@ impl MockUiHost {
 
     pub fn set_window_corner(&self, corner: Option<crate::host::WindowCorner>) {
         self.recorded.lock().window_corner = corner;
+    }
+
+    pub fn set_pointer_in_window(&self, pointer: Option<gpui::Point<gpui::Pixels>>) {
+        self.recorded.lock().pointer_in_window = pointer;
+    }
+
+    pub fn set_menu_bar_height(&self, height: gpui::Pixels) {
+        self.recorded.lock().menu_bar_height = height;
     }
 
     pub fn set_native_views(
@@ -1705,6 +1715,14 @@ impl UiHost for MockUiHost {
 
     fn window_corner(&self, _window: &gpui::Window) -> Option<crate::host::WindowCorner> {
         self.recorded.lock().window_corner
+    }
+
+    fn pointer_in_window(&self, _window: &gpui::Window) -> Option<gpui::Point<gpui::Pixels>> {
+        self.recorded.lock().pointer_in_window
+    }
+
+    fn menu_bar_height(&self, _window: &gpui::Window) -> gpui::Pixels {
+        self.recorded.lock().menu_bar_height
     }
 
     fn page_editing_text(&self, tab_id: &TabId) -> Option<bool> {

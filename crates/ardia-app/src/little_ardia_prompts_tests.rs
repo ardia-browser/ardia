@@ -244,3 +244,48 @@ fn an_ask_left_open_when_little_ardia_hands_its_tab_over_waits_in_the_browser_wi
     assert_eq!(little.resolved("x-handed"), Some((false, false)));
     assert!(!little.shows_in(cx, browser, "site-external-app-prompt"));
 }
+
+#[gpui::test]
+fn escape_from_the_page_keeps_little_ardia_open_while_its_ask_waits(cx: &mut TestAppContext) {
+    let _motion = SteppedMotion::start();
+    let little = Little::open(cx);
+    little.link_asks(cx, "x-escape");
+    assert!(little.shows(cx, "site-external-app-prompt"));
+
+    assert!(
+        !little
+            .app
+            .handle_unclaimed_escape_in_window(little.little.clone()),
+        "the page's unclaimed Escape leaves the waiting ask alone"
+    );
+    settle(&little.app, cx);
+    assert!(
+        little
+            .app
+            .store()
+            .snapshot()
+            .window(little.little.as_str())
+            .is_some(),
+        "Little Ardia stays open with its ask"
+    );
+    assert!(little.shows(cx, "site-external-app-prompt"));
+    assert_eq!(little.resolved("x-escape"), None);
+
+    little.press(cx, "external-app-cancel");
+    assert_eq!(little.resolved("x-escape"), Some((false, false)));
+    assert!(
+        little
+            .app
+            .handle_unclaimed_escape_in_window(little.little.clone())
+    );
+    settle(&little.app, cx);
+    assert!(
+        little
+            .app
+            .store()
+            .snapshot()
+            .window(little.little.as_str())
+            .is_none(),
+        "with the ask answered, the page's Escape closes Little Ardia again"
+    );
+}

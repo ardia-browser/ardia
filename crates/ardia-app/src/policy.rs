@@ -549,6 +549,14 @@ impl AppCoordinator {
             return true;
         }
         if browser.kind == WindowKind::LittleArdia
+            && state.active_tab(state_window.as_str()).is_some_and(|tab| {
+                self.site_page_for(&tab.id)
+                    .is_some_and(|page| page.waits_for_answer())
+            })
+        {
+            return false;
+        }
+        if browser.kind == WindowKind::LittleArdia
             && state.fullscreen_tab(state_window.as_str()).is_none()
             && !browser.is_full_screen()
         {

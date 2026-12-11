@@ -375,8 +375,11 @@ fn container_swatches_sit_beside_aligned_names_and_keep_their_colour_when_checke
     let swatch = browser
         .bounds(cx, selector(format!("{row}:swatch")))
         .expect("the current container keeps its swatch");
-    assert!(
-        check.right() < swatch.left(),
-        "the check {check:?} sits left of the swatch {swatch:?}, as on macOS"
+    let gap = crate::primitives::controls::MENU_ROW_CHECK_GAP
+        + (panel::ICON_SLOT - crate::primitives::controls::MENU_ROW_SWATCH) / 2.0;
+    assert_eq!(
+        swatch.left() - check.right(),
+        gpui::px(gap),
+        "the check {check:?} sits just left of the swatch {swatch:?}, as on macOS"
     );
 }

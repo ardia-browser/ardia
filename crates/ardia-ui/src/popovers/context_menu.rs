@@ -1809,6 +1809,7 @@ fn level(
     back: bool,
 ) -> crate::primitives::controls::PagePanel {
     let p = &ctx.p;
+    let columns = MenuColumns::of(entries);
     let rows_room = if back {
         (ctx.room - panel::ROW_HEIGHT).max(panel::ROW_HEIGHT)
     } else {
@@ -1821,9 +1822,7 @@ fn level(
         p,
     )
     .debug_selector(move || selector.into())
-    .when(back, |panel| {
-        panel.child(back_row(ctx, depth, MenuColumns::of(entries)))
-    })
+    .when(back, |panel| panel.child(back_row(ctx, depth, columns)))
     .child(
         div()
             .id(SharedString::from(format!("{selector}:{depth}:rows")))
@@ -1834,7 +1833,7 @@ fn level(
             .when_some(ctx.scrolls.get(depth), |rows, scroll| {
                 rows.track_scroll(scroll)
             })
-            .children(level_rows(ctx, entries, depth)),
+            .children(level_rows(ctx, entries, depth, columns)),
     )
 }
 
@@ -1842,9 +1841,9 @@ fn level_rows<'a>(
     ctx: &'a MenuCtx,
     entries: &'a [MenuEntry],
     depth: usize,
+    columns: MenuColumns,
 ) -> impl Iterator<Item = AnyElement> + 'a {
     let p = &ctx.p;
-    let columns = MenuColumns::of(entries);
     entries.iter().enumerate().map(move |(index, entry)| {
         let selected = ctx.highlight.get(depth) == Some(&index);
         match entry {

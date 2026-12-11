@@ -2,6 +2,7 @@ name: GPUI
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths: &gpui
       - "crates/**"
       - "third_party/**"
@@ -87,6 +88,9 @@ jobs:
     if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       crates: ${{ steps.scope.outputs.crates }}
       crates_csv: ${{ steps.scope.outputs.crates_csv }}
@@ -98,6 +102,7 @@ jobs:
       bundle: ${{ steps.scope.outputs.bundle }}
       macos_visual: ${{ steps.scope.outputs.macos_visual }}
       macos_attached: ${{ steps.scope.outputs.macos_attached }}
+      macos: ${{ steps.draft.outputs.macos }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -112,6 +117,31 @@ jobs:
             python3 -I scripts/ci/gpui-plan.py --base HEAD^1
           else
             python3 -I scripts/ci/gpui-plan.py --full
+          fi
+      - id: draft
+        name: Skip macOS on a draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: |
+          set -euo pipefail
+          macos=true
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            draft=$DRAFT
+            labels=$LABELS
+            if [ "$GITHUB_RUN_ATTEMPT" != 1 ]; then
+              draft=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .draft)
+              labels=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '[.labels[].name]')
+            fi
+            if [ "$draft" = true ]; then
+              case "$labels" in *'"full-ci"'* | *'"land"'*) ;; *) macos=false ;; esac
+            fi
+          fi
+          echo "macos=$macos" >> "$GITHUB_OUTPUT"
+          if [ "$macos" = false ]; then
+            echo "::notice::GPUI macOS and the bundle skip a draft pull request. Marking it ready for review runs them; on a draft, add full-ci and re-run."
           fi
 
   lint:
@@ -230,16 +260,15 @@ jobs:
   macos:
     name: GPUI macOS (native)
     needs: plan
-    if: ${{ !cancelled() && needs.plan.result == 'success' }}
-    runs-on: macos-26
-    timeout-minutes: 120
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.macos == 'true' }}
+    runs-on: blacksmith-6vcpu-macos-27
+    timeout-minutes: 45
     env:
       CARGO_TERM_COLOR: never
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
       CARGO_PROFILE_TEST_OPT_LEVEL: "1"
-      GPUI_TESTS_COMMAND_TIMEOUT: "6000"
       GPUI_CRATES: ${{ needs.plan.outputs.macos_crates_csv }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -309,9 +338,9 @@ jobs:
   bundle:
     name: GPUI macOS bundle
     needs: plan
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.bundle == 'true' }}
-    runs-on: macos-26
-    timeout-minutes: 90
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.bundle == 'true' && needs.plan.outputs.macos == 'true' }}
+    runs-on: blacksmith-6vcpu-macos-27
+    timeout-minutes: 30
     env:
       CARGO_TERM_COLOR: never
       CARGO_INCREMENTAL: "0"
@@ -496,11 +525,17 @@ jobs:
           BUNDLE_RESULT: ${{ needs.bundle.result }}
           NEED_LINUX: ${{ needs.plan.outputs.desktop }}
           NEED_BUNDLE: ${{ needs.plan.outputs.bundle }}
+          NEED_MACOS: ${{ needs.plan.outputs.macos }}
         run: |
           set -euo pipefail
           failed=0
           [ "$LINT_RESULT" = success ] || { echo "::error::GPUI lint ended $LINT_RESULT"; failed=1; }
-          [ "$MACOS_RESULT" = success ] || { echo "::error::GPUI macOS ended $MACOS_RESULT"; failed=1; }
+          if [ "$NEED_MACOS" = true ]; then
+            [ "$MACOS_RESULT" = success ] || { echo "::error::GPUI macOS ended $MACOS_RESULT"; failed=1; }
+          else
+            echo "::notice::GPUI macOS and the bundle skipped this draft; the Land gate refuses a draft, and marking it ready for review runs them"
+            NEED_BUNDLE=false
+          fi
           if [ "$NEED_LINUX" = true ] && [ "$LINUX_RESULT" != success ]; then
             echo "::error::GPUI Linux ended $LINUX_RESULT"
             failed=1
@@ -511,14 +546,17 @@ jobs:
           fi
           exit "$failed"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: needs.plan.outputs.macos == 'true'
         with:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: needs.plan.outputs.macos == 'true'
         with:
           pattern: gpui-report-*
           path: ${{ runner.temp }}/gpui-reports
           merge-multiple: true
       - name: Account for every selected test
+        if: needs.plan.outputs.macos == 'true'
         env:
           NEED_LINUX: ${{ needs.plan.outputs.desktop }}
         run: |

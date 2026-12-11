@@ -77,8 +77,8 @@ holds the rest.
   by every suite too. Check a change with the whole ArdiaKit suite under that variable and
   `--maximum-repetitions 20 --repeat-until fail`; `sample` of the `swiftpm-testing-helper` shows which test holds a
   thread.
-- CI runs on GitHub's free hosted runners; only the Xcode 27, engine and release builds on the allowlist in
-  [ci-runners.md](ci-runners.md) run on Blacksmith.
+- CI runs on GitHub's free hosted runners; only the GPUI macOS, Xcode 27, engine and release builds on the allowlist
+  in [ci-runners.md](ci-runners.md) run on Blacksmith.
 - `linux.yml` starts on what the Linux fixture suites read (the shared UI and the desktop
   packages' sources, the engine sources, its scripts, and the few Mac files the parity fixtures compare against,
   which `workflow-paths.test.mjs` finds in the suites and checks), not on the rest of the Mac, iPhone, Android or
@@ -386,11 +386,13 @@ A chunk that takes a minute or more prints its test names.
 macOS runs `webkit_native`, `webkit_tab_stores` and each `scale` part (`ARDIA_SCALE_PART`: owner with
 4x, auto-hiding sidebar, tabs on top) in a lane of its own beside nextest, runs the
 other standalone harnesses after it one at a time, and runs Clippy beside the test build (after it on a runner
-with fewer than 6 cores, such as `macos-26`, and stopped at once when the build fails) into
+with fewer than 6 cores, and stopped at once when the build fails) into
 `$RUNNER_TEMP/clippy-target`, cached under its own `gpui-macos-clippy-` key so the shared `target` cache stays
 lean. Add a harness to a parallel lane only when it uses its own scratch dir and port and never
 takes key focus. The GPUI crates
 job checks the inventories against the passing reports. Tests already marked ignored are counted
-separately. Every GPUI job runs on GitHub's free standard runners (`ubuntu-24.04`, `macos-26`,
-`windows-latest`), whose pull requests only restore main's daily caches, and the Agent check workflow reads
-the macOS cache for its Xcode version.
+separately. The Linux and Windows GPUI jobs run on GitHub's free standard runners (`ubuntu-24.04`,
+`windows-latest`), whose pull requests only restore main's daily caches. `GPUI macOS (native)` and the bundle run
+on `blacksmith-6vcpu-macos-27` and skip a draft pull request unless it's labelled `full-ci` or `land`; marking it
+ready for review runs them, and the Land gate refuses a draft. The Agent check workflow reads the macOS cache for
+its Xcode version.

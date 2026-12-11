@@ -185,9 +185,19 @@ test("linux.yml skips a change made only of macOS sources, and still starts on c
   assert.match(workflow("linux.yml"), /^  push:\n    branches: \[main\]\n    paths: \*linux$/m);
 });
 
+test("gpui.yml skips its Blacksmith macOS jobs on a draft unless it's labelled full-ci or land, and runs them once it's ready", () => {
+  const text = workflow("gpui.yml");
+  assert.match(text, /^  pull_request:\n    types: \[opened, synchronize, reopened, ready_for_review\]$/m);
+  for (const name of ["GPUI macOS \\(native\\)", "GPUI macOS bundle"]) {
+    assert.match(text, new RegExp(`name: ${name}\\n    needs: plan\\n    if: \\$\\{\\{ [^\\n]*needs\\.plan\\.outputs\\.macos == 'true' \\}\\}\\n    runs-on: blacksmith-6vcpu-macos-27\\n`));
+  }
+  assert.match(text, /case "\$labels" in \*'"full-ci"'\* \| \*'"land"'\*\) ;; \*\) macos=false ;; esac/);
+  assert.match(text, /if \[ "\$NEED_MACOS" = true \]; then\n {12}\[ "\$MACOS_RESULT" = success \]/, "GPUI crates still requires macOS whenever the plan runs it");
+});
+
 test("gpui.yml runs a main push only on its pull request paths, every release tag in full, and cancels a superseded main run", () => {
   const text = workflow("gpui.yml");
-  assert.match(text, /^  pull_request:\n    paths: &gpui$/m);
+  assert.match(text, /^  pull_request:\n    types: [^\n]*\n    paths: &gpui$/m);
   assert.match(text, /^  push:\n    branches: \[main\]\n    tags: \["v\*"\]\n    paths: \*gpui$/m, "GitHub doesn't apply path filters to tag pushes, so a release tag runs everything");
   assert.match(text, /^  group: gpui-\$\{\{ github\.ref_type == 'tag' && github\.run_id \|\| github\.ref \}\}\n  cancel-in-progress: true$/m);
   const triggers = triggerPaths(text, "pull_request");

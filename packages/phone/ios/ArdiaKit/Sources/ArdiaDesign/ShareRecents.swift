@@ -100,6 +100,7 @@ public struct ShareRecents: Codable, Equatable, Sendable {
 
 extension SystemStore {
   private static let shareRecentsWorker = DispatchQueue(label: "com.ardia.share-recents", qos: .utility)
+  private static let shareRecentsLockTimeout: Duration = .milliseconds(250)
 
   var shareRecentsURL: URL { directory.appending(path: "share-recents.json") }
 
@@ -141,45 +142,46 @@ extension SystemStore {
     } ?? .failed
   }
 
+  @concurrent
   public func finishShareSend(_ id: UUID, rejecting failure: ShareSendFailure? = nil, now: @escaping @Sendable () -> Date = { .now }) async -> Bool {
-    await withAvailableShareRecentsLock {
-      guard let item = inboxItem(id), let device = item.device, item.failure?.removesItem != true else { return false }
-      if let failure {
-        guard failure.removesItem, update(ShareDelivery.withFailure(failure, on: item)) else { return false }
-      } else {
-        guard removeFromInbox(id) else { return false }
-      }
+    if let failure {
+      guard !Task.isCancelled, failure.removesItem, let item = inboxItem(id), item.device != nil,
+        item.failure?.removesItem != true, update(ShareDelivery.withFailure(failure, on: item)) else { return false }
+      _ = await withAvailableShareRecentsLock { forgetShareReceipt(for: item) }
+      return true
+    }
+
+    return await withAvailableShareRecentsLock {
+      guard let item = inboxItem(id), let device = item.device, item.failure?.removesItem != true,
+        removeFromInbox(id) else { return false }
       if let url = SharedLink.sendable(item.url) {
         let recents = loadShareRecents()
         let key = ShareRecents.key(url: url, macId: device.id, spaceId: item.spaceId)
-        let next = failure == nil
-          ? recents.recording(key, at: now(), id: item.id)
-          : recents.forgetting(key, for: item)
+        let next = recents.recording(key, at: now(), id: item.id)
         if next != recents { try? saveShareRecents(next) }
       }
       return true
     } ?? false
   }
 
-  func acknowledgeRejectedShareSend(_ id: UUID, failure: ShareSendFailure) async -> Bool {
-    await withAvailableShareRecentsLock {
-      guard var item = inboxItem(id), item.failure == failure else { return false }
-      if let device = item.device, let url = SharedLink.sendable(item.url) {
-        let recents = loadShareRecents()
-        let key = ShareRecents.key(url: url, macId: device.id, spaceId: item.spaceId)
-        let next = recents.forgetting(key, for: item)
-        if next != recents {
-          do {
-            try saveShareRecents(next)
-          } catch {
-            if item.surfaced == true { return true }
-            item.surfaced = true
-            return update(item)
-          }
-        }
-      }
-      return removeFromInbox(id)
-    } ?? false
+  func cleanUpAcknowledgedRejection(_ item: SystemInboxItem) async {
+    _ = await withAvailableShareRecentsLock {
+      if forgetShareReceipt(for: item) { removeFromInbox(item.id) }
+    }
+  }
+
+  private func forgetShareReceipt(for item: SystemInboxItem) -> Bool {
+    guard let device = item.device, let url = SharedLink.sendable(item.url) else { return true }
+    let recents = loadShareRecents()
+    let key = ShareRecents.key(url: url, macId: device.id, spaceId: item.spaceId)
+    let next = recents.forgetting(key, for: item)
+    guard next != recents else { return true }
+    do {
+      try saveShareRecents(next)
+      return true
+    } catch {
+      return false
+    }
   }
 
   private func saveShareRecents(_ recents: ShareRecents) throws {
@@ -206,10 +208,14 @@ extension SystemStore {
     let fd = openShareRecentsLock()
     guard fd >= 0 else { return nil }
     defer { Darwin.close(fd) }
-    while flock(fd, LOCK_EX) != 0 {
-      guard errno == EINTR else { return nil }
-    }
-    return work()
+    let clock = ContinuousClock()
+    let end = clock.now + Self.shareRecentsLockTimeout
+    repeat {
+      if flock(fd, LOCK_EX | LOCK_NB) == 0 { return work() }
+      guard errno == EWOULDBLOCK || errno == EINTR else { return nil }
+      Thread.sleep(forTimeInterval: 0.01)
+    } while clock.now < end
+    return nil
   }
 
   @concurrent
@@ -219,7 +225,7 @@ extension SystemStore {
     guard fd >= 0 else { return nil }
     defer { Darwin.close(fd) }
     let clock = ContinuousClock()
-    let end = clock.now + .milliseconds(250)
+    let end = clock.now + Self.shareRecentsLockTimeout
     while !Task.isCancelled && clock.now < end {
       if flock(fd, LOCK_EX | LOCK_NB) == 0 {
         return Task.isCancelled ? nil : work()

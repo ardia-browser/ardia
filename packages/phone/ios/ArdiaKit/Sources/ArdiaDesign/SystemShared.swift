@@ -502,12 +502,22 @@ public struct SystemStore: Sendable {
     await acknowledgeFailure(item.id, failure: failure)
   }
 
+  public func pendingShareFailures() -> [SystemInboxItem] {
+    pendingInbox().filter { $0.device != nil && ShareDelivery.needsSurfacing($0) }
+  }
+
+  @MainActor
   @discardableResult
   public func acknowledgeFailure(_ id: UUID, failure: ShareSendFailure) async -> Bool {
-    if failure.removesItem { return await acknowledgeRejectedShareSend(id, failure: failure) }
-    guard var item = inboxItem(id), item.failure == failure, ShareDelivery.needsSurfacing(item) else { return false }
-    item.surfaced = true
-    return update(item)
+    guard var item = inboxItem(id), item.failure == failure else { return false }
+    if item.surfaced != true {
+      item.surfaced = true
+      guard update(item) else { return false }
+    } else if !failure.removesItem {
+      return false
+    }
+    if failure.removesItem { await cleanUpAcknowledgedRejection(item) }
+    return true
   }
 }
 

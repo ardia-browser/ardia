@@ -7345,12 +7345,13 @@ active and resigns. Keys, the phrase's entropy and sealed bytes stay in Swift; o
   Space. Sync can report a Space removed after acceptance or a send too large to publish. Final failures, including
   seven-day expiry, stay in the outbox until a notification arrives or the user sees an in-app toast. An earlier
   warning does not clear a later final failure.
-- **The share sheet.** Safari's preprocessing script supplies the page title. The sheet shows the chosen Mac's
-  Spaces, with recently used Spaces first and search available when there are more than eight. It asks which
-  link to use when there are several and offers Search in Ardia for plain text. An oversized URL stays refused
-  even if its provider offers a text representation. Within ten seconds, a page sent to the same destination
-  counts as one send. The extension checks and updates its recents file under
-  a lock shared by all instances.
+- **The share sheet.** Safari's preprocessing script supplies the page URL and title. That page takes precedence
+  over separate URL and text attachments. A Safari `.oversizedPage` result refuses the entire share. An oversized
+  typed URL blocks text fallback from its own provider. A valid URL from another provider can still win.
+  The sheet shows the chosen Mac's Spaces, with recently used Spaces first and search when there are more
+  than eight. When several links remain, it asks which to use. It offers Search in Ardia for plain text.
+  Within ten seconds, a page sent to the same destination counts as one send. The extension checks and
+  updates its recents file under a lock shared by all instances.
 - **Opening on iPhone.** Add to iPhone queues an `.add` item until the app commits its background tab to SQLite.
   The app holds those items in arrival order during onboarding. Open in Ardia attempts to save an `.open` item
   before requesting the handoff. A full inbox can prevent that save. A saved fallback remains until JavaScript

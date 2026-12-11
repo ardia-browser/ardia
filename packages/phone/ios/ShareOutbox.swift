@@ -194,7 +194,10 @@ final class ShareOutbox {
     let next = ShareDelivery.withFailure(failure, on: item)
     guard next != item else { return }
     let saved = failure.removesItem ? await store.finishShareSend(item.id, rejecting: failure) : store.update(next)
-    guard saved else { return }
+    guard saved else {
+      if failure.removesItem && !Task.isCancelled { Self.scheduleProcessing() }
+      return
+    }
     if failure == .expired { count("share_sends_expired", window: window) }
     else if failure.removesItem { count("share_sends_failed", window: window) }
   }
@@ -209,7 +212,7 @@ final class ShareOutbox {
     let center = UNUserNotificationCenter.current()
     let delivered = Set(await center.deliveredNotifications().map { $0.request.identifier })
     guard UIApplication.shared.applicationState == .active else { return nil }
-    for item in store.pendingInbox() where item.device != nil && ShareDelivery.needsSurfacing(item) {
+    for item in store.pendingShareFailures() {
       guard let failure = item.failure else { continue }
       let identifier = Self.notificationID(item.id, failure)
       if delivered.contains(identifier) {

@@ -45,9 +45,21 @@ public enum SharedLink {
   }
 
   private static let urlTokens = try! NSRegularExpression(
-    pattern: #"(://)|%((?:25){0,3})(?:(3a%\2(?:2f)%\2(?:2f))|(2f|3f|23|40|3a|20|09|0a|0d|26(?=[a-z0-9_.~-]+(?:=|%\2(?:3d)))))|[/?#&@:+\s<>"\p{Cc}]"#,
+    pattern: #"(://)|%((?:25){0,3})(?:(3a%\2(?:2f)%\2(?:2f))|(2f|3f|23|40|3a|2b|20|09|0a|0d|26(?=[a-z0-9_.~-]+(?:=|%\2(?:3d)))))|[/?#&@:+\s<>"\p{Cc}]"#,
     options: .caseInsensitive
   )
+
+  private static let bareMention = try! NSRegularExpression(
+    pattern: #"[a-z0-9_-]++(?=$|[\s?&#<>"\p{Cc}]|%(?:25){0,3}(?:20|09|0a|0d|3f|23|26))"#,
+    options: .caseInsensitive
+  )
+
+  private struct Authority {
+    let depth: Int
+    var hasColon = false
+    var firstSpace: Int?
+    var lastSpace: NSRange?
+  }
 
   private static func scrubNested(_ value: String) -> String {
     guard value.contains("@") || value.contains("%40") || value.contains("%25") else { return value }
@@ -56,8 +68,8 @@ public enum SharedLink {
     let range = NSRange(location: 0, length: units.count)
     var start = 0
     var authorityDepth = 0
-    var activeDepths: [Int] = []
-    var passwordDepths: Set<Int> = []
+    var authorities: [Authority] = []
+    var plus: (start: Int, end: Int)?
     var copied = 0
     var clean = ""
     var endOfUserInfo: Int?
@@ -78,42 +90,67 @@ public enum SharedLink {
         finishAuthority()
         endOfUserInfo = nil
         authorityDepth = depth
-        activeDepths = depth == 0 ? [0, 1] : [depth]
-        passwordDepths.removeAll()
+        authorities = depth == 0 ? [Authority(depth: 0), Authority(depth: 1)] : [Authority(depth: depth)]
+        plus = nil
         start = end
         continue
       }
-      guard !activeDepths.isEmpty else { continue }
+      guard !authorities.isEmpty else { continue }
 
       let code = token.range(at: 4)
       let symbol = source.substring(with: depth == 0 ? token.range : code).lowercased()
       switch symbol {
       case "@", "40":
-        let afterPlus = position > start && units[position - 1] == UInt16(UInt8(ascii: "+"))
-        let matching = activeDepths.filter { $0 == depth || depth == 0 && authorityDepth > 0 }
+        let matches: (Authority) -> Bool = { $0.depth == depth || depth == 0 && authorityDepth > 0 }
         if position > start, end < units.count, isHostStart(units[end]),
-          matching.contains(where: { !afterPlus || passwordDepths.contains($0) }) {
+          authorities.contains(where: { authority in
+            guard matches(authority) else { return false }
+            let afterSpace = authority.lastSpace.map(NSMaxRange) == position
+            if authority.firstSpace != nil && !authority.hasColon && !afterSpace { return false }
+            let afterPlus = plus?.end == position
+            if afterSpace || afterPlus {
+              let separator = afterSpace ? authority.lastSpace?.location : plus?.start
+              if let separator, authority.firstSpace.map({ $0 == separator }) ?? true,
+                bareMention.firstMatch(in: value, options: .anchored, range: NSRange(location: end, length: units.count - end)) != nil,
+                isCaptionHost(units[start..<separator], depth: authorityDepth, allowsSingleLabel: afterSpace) { return false }
+            }
+            return true
+          }) {
           endOfUserInfo = end
         }
-        activeDepths.removeAll { matching.contains($0) }
+        authorities.removeAll(where: matches)
       case ":", "3a":
-        for candidate in activeDepths where depth == 0 || depth == max(1, candidate) {
-          passwordDepths.insert(candidate)
+        for index in authorities.indices where depth == 0 || depth == max(1, authorities[index].depth) {
+          authorities[index].hasColon = true
         }
-      case "+":
-        break
+      case "+", "2b":
+        if depth == 0 || depth == authorityDepth { plus = (position, end) }
       case "26":
-        activeDepths.removeAll { $0 == depth && !passwordDepths.contains($0) }
+        authorities.removeAll { $0.depth == depth && !$0.hasColon }
       case "20", "09", "0a", "0d":
-        activeDepths.removeAll { $0 <= depth && !passwordDepths.contains($0) }
+        for index in authorities.indices where authorities[index].depth <= depth {
+          if authorities[index].firstSpace == nil { authorities[index].firstSpace = position }
+          authorities[index].lastSpace = token.range
+        }
       default:
-        activeDepths.removeAll { depth == 0 || $0 == depth }
+        authorities.removeAll { depth == 0 || $0.depth == depth }
       }
     }
 
     finishAuthority()
     guard copied > 0 else { return value }
     return clean + source.substring(from: copied)
+  }
+
+  private static func isCaptionHost(_ units: ArraySlice<UInt16>, depth: Int, allowsSingleLabel: Bool) -> Bool {
+    var authority = String(decoding: units, as: UTF16.self)
+    for _ in 0..<max(1, depth) where authority.contains("%") {
+      guard let decoded = authority.removingPercentEncoding else { return false }
+      authority = decoded
+    }
+    guard let components = URLComponents(string: "https://" + authority), let host = components.host, !host.isEmpty,
+      components.user == nil, components.path.isEmpty, components.query == nil, components.fragment == nil else { return false }
+    return allowsSingleLabel || host.contains(".") || host.hasPrefix("[")
   }
 
   private static func hasScheme(before position: Int, in units: [UInt16]) -> Bool {

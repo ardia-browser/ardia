@@ -6,6 +6,22 @@ import UniformTypeIdentifiers
 
 @testable import ArdiaDesign
 
+private func shareEvent<Value: Sendable>(
+  _ event: String,
+  from stream: (stream: AsyncStream<Value>, continuation: AsyncStream<Value>.Continuation),
+  onTimeout: @escaping @Sendable () -> Void
+) async throws -> Value {
+  let watchdog = Task {
+    do { try await Task.sleep(for: .seconds(5)) } catch { return }
+    Issue.record("Timed out waiting for \(event)")
+    onTimeout()
+    stream.continuation.finish()
+  }
+  defer { watchdog.cancel() }
+  var events = stream.stream.makeAsyncIterator()
+  return try #require(await events.next(), "Expected \(event)")
+}
+
 private final class BlockingPropertyListProvider: NSItemProvider {
   let gate: DispatchSemaphore
   let entry: AsyncStream<Void>.Continuation
@@ -47,9 +63,11 @@ struct ShareInputTests {
     #expect(item.host == "en.wikipedia.org")
   }
 
-  @Test func `a distinct text link does not replace a preprocessed Safari page`() async {
+  @Test(arguments: [false, true])
+  func `a preprocessed Safari page takes precedence over a separate link`(typed: Bool) async {
+    let other = typed ? provider(url: "https://swift.org/") : provider(text: "See https://swift.org/")
     let request = ShareInput.Request(
-      providers: [provider(text: "See https://swift.org/"), provider(page: "https://example.org/", title: "Example")],
+      providers: [other, provider(page: "https://example.org/", title: "Example")],
       contextTitle: ""
     )
     let item = await ShareInput.read(request)
@@ -144,13 +162,16 @@ struct ShareInputTests {
     #expect(item.content == .search("coffee near work"))
   }
 
-  @Test func `an oversized typed web URL stays refused despite the text fallback`() async {
+  @Test(arguments: [false, true])
+  func `an oversized typed URL blocks only its own provider's fallback`(anotherProvider: Bool) async {
     let address = "https://example.com/" + String(repeating: "a", count: SharedLink.urlLimit)
     let itemProvider = provider(text: "See https://swift.org/")
     itemProvider.registerObject(URL(string: address)! as NSURL, visibility: .all)
     #expect(SharedLink.check(address) == .failure(.tooLong))
-    let item = await ShareInput.read(.init(providers: [itemProvider], contextTitle: ""))
-    #expect(item.content == .refused("https"))
+    let other = URL(string: "https://apple.com/")!
+    let providers = anotherProvider ? [itemProvider, provider(url: other.absoluteString)] : [itemProvider]
+    let item = await ShareInput.read(.init(providers: providers, contextTitle: ""))
+    #expect(item.content == (anotherProvider ? .page(other) : .refused("https")))
   }
 
   @Test func `plain text is used when the same provider fails to load its URL`() async {
@@ -198,25 +219,33 @@ struct ShareInputTests {
     let gate = DispatchSemaphore(value: 0)
     defer { gate.signal() }
     let entries = AsyncStream<Void>.makeStream()
-    var entry = entries.stream.makeAsyncIterator()
     let expiry = AsyncStream<@Sendable () -> Void>.makeStream()
-    var callbacks = expiry.stream.makeAsyncIterator()
+    let result = AsyncStream<SharedItem>.makeStream()
+    defer {
+      entries.continuation.finish()
+      expiry.continuation.finish()
+      result.continuation.finish()
+    }
     let start = DispatchTime(uptimeNanoseconds: 0)
     let deadline = start + .seconds(1)
     let clock = Mutex(start)
     let reading = Task {
       let stuck = BlockingPropertyListProvider(gate: gate, entry: entries.continuation)
       stuck.registerItem(forTypeIdentifier: UTType.propertyList.identifier) { _, _, _ in }
-      return await ShareInput.read(.init(providers: [stuck], contextTitle: ""), endingAt: deadline, now: { clock.withLock { $0 } }, scheduleExpiry: {
+      let item = await ShareInput.read(.init(providers: [stuck], contextTitle: ""), endingAt: deadline, now: { clock.withLock { $0 } }, scheduleExpiry: {
         expiry.continuation.yield($0)
         expiry.continuation.finish()
       })
+      result.continuation.yield(item)
+      result.continuation.finish()
     }
-    try #require(await entry.next() != nil)
-    let expire = try #require(await callbacks.next())
+    defer { reading.cancel() }
+    try await shareEvent("Safari provider entry", from: entries) { gate.signal() }
+    let expire = try await shareEvent("the share expiry callback", from: expiry) { gate.signal() }
     clock.withLock { $0 = deadline + .nanoseconds(1) }
     expire()
-    #expect(await reading.value.content == .nothing)
+    let item = try await shareEvent("the share read after expiry", from: result) { gate.signal() }
+    #expect(item.content == .nothing)
   }
 
   @Test func `Safari's oversized result refuses the original URL even when an attachment repeats it`() async {
@@ -344,7 +373,12 @@ struct ShareSheetModelTests {
     }
     let gate = DispatchSemaphore(value: 0)
     let entry = AsyncStream<Void>.makeStream()
-    var entered = entry.stream.makeAsyncIterator()
+    let completed = AsyncStream<Void>.makeStream()
+    defer {
+      gate.signal()
+      entry.continuation.finish()
+      completed.continuation.finish()
+    }
     var cancellations = 0
     let model = ShareSheetModel(store: store, open: { _, _ in }, finish: {}, cancel: { cancellations += 1 }, now: {
       entry.continuation.yield(())
@@ -360,8 +394,13 @@ struct ShareSheetModelTests {
     #expect(model.canInteract)
     model.cancel()
     model.selectMac("mac-1")
-    let send = Task { await model.send(to: space, wakeOutbox: {}) }
-    _ = await entered.next()
+    let send = Task {
+      await model.send(to: space, wakeOutbox: {})
+      completed.continuation.yield(())
+      completed.continuation.finish()
+    }
+    defer { send.cancel() }
+    try await shareEvent("send admission", from: entry) { gate.signal() }
     #expect(model.isSending)
     #expect(!model.canInteract)
     model.cancel()
@@ -369,7 +408,7 @@ struct ShareSheetModelTests {
     #expect(model.macId == "mac-1")
     #expect(cancellations == 1)
     gate.signal()
-    await send.value
+    try await shareEvent("send completion", from: completed) { gate.signal() }
     #expect(model.canInteract == fails)
     #expect(model.couldNotSave == fails)
     #expect(model.done == (fails ? nil : .space("work")))
@@ -377,6 +416,45 @@ struct ShareSheetModelTests {
     model.selectMac("mac-2")
     #expect(cancellations == (fails ? 2 : 1))
     #expect(model.macId == (fails ? "mac-2" : "mac-1"))
+  }
+
+  @Test func `a contended send restores the Mac picker and Close and can be retried`() async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = SystemStore(directory: directory)
+    let fd = try lockShareRecents(in: directory)
+    defer { Darwin.close(fd) }
+    let completed = AsyncStream<Void>.makeStream()
+    var wakes = 0
+    var cancellations = 0
+    let model = ShareSheetModel(store: store, open: { _, _ in }, finish: {}, cancel: { cancellations += 1 })
+    let url = URL(string: "https://example.com/")!
+    let macs = [SystemMac(id: "mac-1", name: "MacBook"), SystemMac(id: "mac-2", name: "Studio")]
+    let space = SystemSpace(id: "work", name: "Work", receivers: macs.map(\.id))
+    model.show(SharedItem(content: .page(url)), snapshot: SystemSnapshot(isSyncEnabled: true, spaces: [space], macs: macs))
+
+    let send = Task {
+      await model.send(to: space) { wakes += 1 }
+      completed.continuation.yield(())
+      completed.continuation.finish()
+    }
+    defer { send.cancel() }
+    try await shareEvent("send admission to time out", from: completed) { flock(fd, LOCK_UN) }
+    #expect(model.couldNotSave)
+    #expect(model.canInteract)
+    #expect(store.pendingInbox().isEmpty)
+    #expect(wakes == 0)
+    model.cancel()
+    model.selectMac("mac-2")
+    #expect(cancellations == 1)
+    #expect(model.macId == "mac-2")
+
+    try #require(flock(fd, LOCK_UN) == 0)
+    await model.send(to: space) { wakes += 1 }
+    #expect(model.done == .space(space.id))
+    #expect(!model.couldNotSave)
+    #expect(store.pendingInbox().map { $0.device?.id } == ["mac-2"])
+    #expect(wakes == 1)
   }
 
   @Test func `a pending repeat wakes the outbox and a completed repeat does not`() async throws {
@@ -446,6 +524,19 @@ struct ShareTitleTests {
     ("https://example.com/?next=https%3A%2F%2Fredirect.example.net%2F%3Fnext%3Dhttps%253A%252F%252Fuser%253Apass%2540example.org%252F", "https://example.com/?next=https%3A%2F%2Fredirect.example.net%2F%3Fnext%3Dhttps%253A%252F%252Fexample.org%252F"),
     ("https://example.com/?next=https://user%40mail:pass@example.net/", "https://example.com/?next=https://example.net/"),
     ("https://example.com/?next=https%3A%2F%2Fuser%3Apass%2540end%40example.net%2F", "https://example.com/?next=https%3A%2F%2Fexample.net%2F"),
+    ("https://example.com/?next=https://user%20name:pass@example.net/", "https://example.com/?next=https://example.net/"),
+    ("https://example.com/?next=https%3A%2F%2Fuser%2520name%3Apass%40example.net%2F", "https://example.com/?next=https%3A%2F%2Fexample.net%2F"),
+    ("https://example.com/?next=https%253A%252F%252Fuser%252520name%253Apass%2540example.net%252F", "https://example.com/?next=https%253A%252F%252Fexample.net%252F"),
+    ("https://example.com/?next=https://demo+@example.net/path", "https://example.com/?next=https://example.net/path"),
+    ("https://example.com/?next=https://demo+@intranet/path", "https://example.com/?next=https://intranet/path"),
+    ("https://example.com/?next=https%3A%2F%2Fdemo%2B%40example.net%2Fpath", "https://example.com/?next=https%3A%2F%2Fexample.net%2Fpath"),
+    ("https://example.com/?next=https%3A%2F%2Fdemo+%40example.net%2Fpath", "https://example.com/?next=https%3A%2F%2Fexample.net%2Fpath"),
+    ("https://example.com/#caption=https://docs.example.net:8443%20@support", "https://example.com/#caption=https://docs.example.net:8443%20@support"),
+    ("https://example.com/#caption=https://docs.example.net:443%20@support", "https://example.com/#caption=https://docs.example.net:443%20@support"),
+    ("https://example.com/?next=https://docs.example.net%20user:443%20@support", "https://example.com/?next=https://support"),
+    ("https://example.com/#caption=https%253A%252F%252Fdocs.example.net%253A8443%2520%2540support", "https://example.com/#caption=https%253A%252F%252Fdocs.example.net%253A8443%2520%2540support"),
+    ("https://example.com/#caption=https%3A%2F%2Fdocs.example.net%2B%40support", "https://example.com/#caption=https%3A%2F%2Fdocs.example.net%2B%40support"),
+    ("https://example.com/?next=https%3A%2F%2Fredirect.example.net%2F%23next%3Dhttps%253A%252F%252Fuser%253Ap%252526ss%2540example.org%252F&other=1", "https://example.com/?next=https%3A%2F%2Fredirect.example.net%2F%23next%3Dhttps%253A%252F%252Fexample.org%252F&other=1"),
     ("https://example.com/?next=https://user:pass%20word%3Aend@example.net/", "https://example.com/?next=https://example.net/"),
     ("https://example.com/?next=https://user%3Apass%20word%3Aend%40example.net/", "https://example.com/?next=https://example.net/"),
     ("https://example.com/?next=https%3A%2F%2Fuser%3Apass%2520word%253Aend%40example.net%2F", "https://example.com/?next=https%3A%2F%2Fexample.net%2F"),
@@ -479,6 +570,18 @@ struct ShareTitleTests {
     #expect(ShareTargets.initial(of: " personal") == "P")
     #expect(ShareTargets.initial(of: "  ") == nil)
   }
+}
+
+private func lockShareRecents(in directory: URL) throws -> Int32 {
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  let lock = directory.appending(path: ".share-recents.lock")
+  let fd = lock.withUnsafeFileSystemRepresentation { Darwin.open($0!, O_CREAT | O_RDWR | O_CLOEXEC, 0o600) }
+  try #require(fd >= 0)
+  guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+    Darwin.close(fd)
+    throw POSIXError(.EWOULDBLOCK)
+  }
+  return fd
 }
 
 struct ShareRecentsTests {
@@ -590,13 +693,7 @@ struct ShareRecentsTests {
     let store = SystemStore(directory: directory)
     let first = send("A")
     #expect(store.enqueueShareSend(first) { at } == .queued)
-    let url = try #require(first.url.flatMap(URL.init(string:)))
-    let key = ShareRecents.key(url: url, macId: "mac-1", spaceId: first.spaceId)
-    let recents = try #require(JSONSerialization.jsonObject(with: store.loadShareRecents().encoded()) as? [String: Any])
-    let stale = ShareRecents.Send(key: key, at: at, id: first.id)
-    let sends = try JSONSerialization.jsonObject(with: JSONEncoder().encode([stale]))
-    let data = try JSONSerialization.data(withJSONObject: recents.merging(["sends": sends]) { _, new in new })
-    try data.write(to: store.shareRecentsURL)
+    let data = try writeReceipt(for: first, in: store)
     try files.setAttributes([.posixPermissions: 0o500], ofItemAtPath: path)
     #expect(await store.finishShareSend(first.id, rejecting: .missingSpace))
     #expect(try Data(contentsOf: store.shareRecentsURL) == data)
@@ -618,6 +715,60 @@ struct ShareRecentsTests {
       #expect(await store.acknowledgeFailure(first.id, failure: .missingSpace))
       #expect(!store.contains(first.id))
     }
+  }
+
+  @Test func `a rejection is saved and surfaced while recents is locked`() async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = SystemStore(directory: directory)
+    var first = send("A")
+    first.submitted = true
+    first.submittedSpaceId = "work"
+    try #require(store.enqueueShareSend(first) { at } == .queued)
+
+    let fd = try lockShareRecents(in: directory)
+    defer { Darwin.close(fd) }
+    #expect(await store.finishShareSend(first.id, rejecting: .missingSpace))
+    let notice = try #require(store.pendingShareFailures().first)
+    #expect(notice.id == first.id)
+    #expect(notice.failure == .missingSpace)
+    #expect(notice.submitted == true)
+    #expect(!store.hasPendingSends)
+    try #require(flock(fd, LOCK_UN) == 0)
+    #expect(store.pendingShareFailures().map(\.id) == [first.id])
+  }
+
+  @Test func `acknowledging while recents is locked never replays the failure`() async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = SystemStore(directory: directory)
+    let first = send("A")
+    try #require(store.enqueueShareSend(first) { at } == .queued)
+    try #require(await store.finishShareSend(first.id, rejecting: .missingSpace))
+    let stale = try writeReceipt(for: first, in: store)
+    #expect(store.pendingShareFailures().first?.id == first.id)
+
+    let fd = try lockShareRecents(in: directory)
+    defer { Darwin.close(fd) }
+    #expect(await store.acknowledgeFailure(first.id, failure: .missingSpace))
+    #expect(store.pendingShareFailures().isEmpty)
+    #expect(store.inboxItem(first.id)?.surfaced == true)
+    #expect(try Data(contentsOf: store.shareRecentsURL) == stale)
+
+    try #require(flock(fd, LOCK_UN) == 0)
+    #expect(await store.acknowledgeFailure(first.id, failure: .missingSpace))
+    #expect(!store.contains(first.id))
+    #expect(store.pendingShareFailures().isEmpty)
+    #expect(store.enqueueShareSend(send("A")) { at.addingTimeInterval(1) } == .queued)
+  }
+
+  private func writeReceipt(for item: SystemInboxItem, in store: SystemStore) throws -> Data {
+    let url = try #require(item.url.flatMap(URL.init(string:)))
+    let device = try #require(item.device)
+    let key = ShareRecents.key(url: url, macId: device.id, spaceId: item.spaceId)
+    let data = try store.loadShareRecents().recording(key, at: at, id: item.id).encoded()
+    try data.write(to: store.shareRecentsURL)
+    return data
   }
 
   @Test func `delivery receipts keep a full outbox within the repeat window`() async {
@@ -642,11 +793,8 @@ struct ShareRecentsTests {
     let store = SystemStore(directory: directory)
     let first = send("A")
     #expect(store.enqueueShareSend(first) { at } == .queued)
-    let lock = directory.appending(path: ".share-recents.lock")
-    let fd = lock.withUnsafeFileSystemRepresentation { Darwin.open($0!, O_RDWR | O_CLOEXEC) }
-    try #require(fd >= 0)
+    let fd = try lockShareRecents(in: directory)
     defer { Darwin.close(fd) }
-    try #require(flock(fd, LOCK_EX | LOCK_NB) == 0)
     let finalization = Task { await store.finishShareSend(first.id) { at } }
     if cancel { finalization.cancel() }
     #expect(!(await finalization.value))

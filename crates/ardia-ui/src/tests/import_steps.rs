@@ -598,3 +598,45 @@ fn importing_from_a_file_instead_ends_the_pending_request(cx: &mut TestAppContex
     assert_eq!(picked(cx, handle).1, None);
     assert!(!shows(cx, handle, "import-missing-source"));
 }
+
+#[gpui::test]
+fn coming_back_to_the_window_rechecks_a_missing_requested_browser(cx: &mut TestAppContext) {
+    let (host, handle) = open_requesting(cx, "aside", "Aside", Some(vec![chrome()]));
+    assert_eq!(picked(cx, handle), (None, Some("Aside".to_owned())));
+    let rechecks = || {
+        host.calls()
+            .iter()
+            .filter(|c| matches!(c, HostCall::RefreshImportBrowsers))
+            .count()
+    };
+    let before = rechecks();
+    let mut visual = VisualTestContext::from_window(handle.into(), cx);
+    visual.deactivate_window();
+    handle
+        .update(cx, |_, window, _| window.activate_window())
+        .expect("open");
+    cx.run_until_parked();
+    assert!(rechecks() > before);
+    host.set_import_browsers(Some(vec![chrome(), listed("aside", "Aside")]));
+    cx.run_until_parked();
+    assert_eq!(picked(cx, handle), (Some("aside".to_owned()), None));
+    assert!(!shows(cx, handle, "import-missing-source"));
+}
+
+#[gpui::test]
+fn screen_readers_hear_why_the_requested_browser_is_not_picked(cx: &mut TestAppContext) {
+    let (_, handle) = open_requesting(cx, "helium", "Helium", Some(vec![chrome()]));
+    let note = crate::import::missing_note("Helium");
+    let nodes = super::a11y_scenes::tree(cx, handle.into());
+    let notice = nodes
+        .iter()
+        .find(|node| node.label == note)
+        .unwrap_or_else(|| {
+            panic!(
+                "the notice in the tree: {:?}",
+                nodes.iter().map(|n| &n.label).collect::<Vec<_>>()
+            )
+        });
+    assert_eq!(notice.role, gpui::accesskit::Role::Status);
+    assert!(!notice.presses);
+}

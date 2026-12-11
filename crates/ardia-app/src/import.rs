@@ -1179,7 +1179,25 @@ fn detect_browsers_at(places: &Places, installed: &dyn Fn(&[&str]) -> bool) -> V
         .collect()
 }
 
+pub fn begin_browser_scan(bridge: &mut crate::coordinator::Bridge) -> u64 {
+    bridge.import_browser_scans += 1;
+    bridge.import_browser_scans
+}
+
+pub fn publish_browser_scan(
+    bridge: &mut crate::coordinator::Bridge,
+    scan: u64,
+    found: Vec<ImportBrowser>,
+) -> bool {
+    if bridge.import_browser_scans != scan {
+        return false;
+    }
+    bridge.import_browsers = Some(found);
+    true
+}
+
 pub fn refresh_browsers(coordinator: &AppCoordinator) {
+    let scan = begin_browser_scan(&mut coordinator.bridge.lock());
     let me = coordinator.weak();
     let home = crate::import::user_home();
     let carried = crate::counted::carried();
@@ -1193,8 +1211,9 @@ pub fn refresh_browsers(coordinator: &AppCoordinator) {
                 .unwrap_or_default();
             if let Some(coordinator) = me.upgrade() {
                 coordinator.post(move |coordinator| {
-                    coordinator.bridge.lock().import_browsers = Some(found);
-                    coordinator.signal.emit(HostTopics::IMPORT);
+                    if publish_browser_scan(&mut coordinator.bridge.lock(), scan, found) {
+                        coordinator.signal.emit(HostTopics::IMPORT);
+                    }
                 });
             }
         });
@@ -1413,6 +1432,39 @@ pub fn imported_folders_value(folders: &ImportedFolders) -> Value {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn an_older_browser_scan_never_replaces_a_newer_one() {
+        let listed = |ids: &[&str]| -> Vec<super::ImportBrowser> {
+            ids.iter()
+                .map(|id| super::ImportBrowser {
+                    id: (*id).into(),
+                    name: (*id).into(),
+                    ..Default::default()
+                })
+                .collect()
+        };
+        let mut bridge = crate::coordinator::Bridge::default();
+        let older = super::begin_browser_scan(&mut bridge);
+        let newer = super::begin_browser_scan(&mut bridge);
+        assert!(super::publish_browser_scan(
+            &mut bridge,
+            newer,
+            listed(&["chrome", "helium"])
+        ));
+        assert!(!super::publish_browser_scan(
+            &mut bridge,
+            older,
+            listed(&["chrome"])
+        ));
+        let ids: Vec<String> = bridge
+            .import_browsers
+            .unwrap_or_default()
+            .into_iter()
+            .map(|b| b.id)
+            .collect();
+        assert_eq!(ids, ["chrome", "helium"]);
+    }
 
     #[test]
     fn saving_imported_folders_never_waits_for_a_write_in_progress() {

@@ -402,6 +402,7 @@ pub struct Bridge {
     pub import_groups_made: usize,
     pub import_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pub import_browsers: Option<Vec<ardia_ui::host_data::ImportBrowser>>,
+    pub import_browser_scans: u64,
     pub sync_status: SyncStatus,
     pub sync_refresh: SyncRefreshState,
     pub sync_folder_probe: crate::sync_status::FolderProbe,

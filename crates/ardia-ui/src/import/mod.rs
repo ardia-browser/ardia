@@ -19,6 +19,7 @@ use crate::host_data::{
 use crate::keybindings::{Dismiss, RunCommand, RunReservedCommand};
 use crate::look::{Look, ui_font};
 use crate::msg::{Emit, Msg};
+use crate::primitives::a11y::{Accessible, Role};
 use crate::primitives::controls::{
     ButtonKind, Checkbox, MenuRow, PopUp, PushButton, popover, spinner,
 };
@@ -872,8 +873,10 @@ pub fn missing_note(name: &str) -> String {
 }
 
 fn missing_notice(name: &str, p: &crate::look::Palette) -> gpui::AnyElement {
+    let note = missing_note(name);
     div()
         .id("import-missing-source")
+        .a11y_raw(Role::Status, note.clone())
         .debug_selector(|| "import-missing-source".to_owned())
         .mb(px(space::L))
         .px(px(space::L))
@@ -892,7 +895,7 @@ fn missing_notice(name: &str, p: &crate::look::Palette) -> gpui::AnyElement {
                 .min_w_0()
                 .text_size(px(TypeSize::Body.points()))
                 .text_color(p.text_secondary)
-                .child(SharedString::from(missing_note(name))),
+                .child(SharedString::from(note)),
         )
         .into_any_element()
 }

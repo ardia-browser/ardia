@@ -899,7 +899,8 @@ impl<'a> Tx<'a> {
                 url,
                 title,
                 favicon,
-            } => self.update_visit(profile, url, title, favicon),
+                expected_visit,
+            } => self.update_visit(profile, url, title, favicon, expected_visit),
             Action::RemoveHistory { profile, url } => self.remove_history(profile, url),
             Action::RemoveHistoryPages { profile, urls } => {
                 self.remove_history_pages(profile, urls)

@@ -279,9 +279,12 @@ pub struct RecordedVisit {
 
 pub struct DeferredVisitUpdate {
     pub profile: ProfileId,
+    pub engine_profile: String,
+    pub page_key: String,
     pub url: String,
     pub title: String,
     pub favicon: Option<String>,
+    pub expected_visit: Option<(u32, ardia_state::model::Millis)>,
 }
 
 #[derive(Default)]
@@ -8218,5 +8221,78 @@ mod tests {
                 .visits,
             1
         );
+    }
+
+    #[test]
+    fn deferred_title_from_an_older_tab_never_overwrites_a_newer_visit_to_the_same_url() {
+        use ardia_engine::EngineEvent;
+
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, mock) = plain_app();
+        let tab_a = app.active_tab().expect("active tab");
+        let engine_a = app.engine_tab(&tab_a).expect("bound tab a");
+        let state = app.store().snapshot();
+        let window = state.tab(tab_a.as_str()).expect("tab a").window_id.clone();
+        let profile = state.tab(tab_a.as_str()).expect("tab a").profile_id.clone();
+        let engine_profile = state.engine_profile(&profile);
+        let tab_b = app
+            .store()
+            .dispatch(Action::NewTab {
+                window,
+                tab: ardia_state::actions::NewTab::default(),
+            })
+            .expect("new tab b")
+            .tab
+            .expect("tab b id");
+        app.reconcile();
+        let engine_b = app.engine_tab(&tab_b).expect("bound tab b");
+        let url = "https://stream.example/room/42";
+
+        mock.emit(EngineEvent::UrlChanged {
+            tab: engine_a,
+            url: url.into(),
+        });
+        mock.emit(EngineEvent::TitleChanged {
+            tab: engine_a,
+            title: "Initial A".into(),
+        });
+        mock.emit(EngineEvent::TitleChanged {
+            tab: engine_a,
+            title: "Hydrated A".into(),
+        });
+        mock.emit(EngineEvent::TitleChanged {
+            tab: engine_a,
+            title: "(5) Stale A".into(),
+        });
+        app.pump();
+        assert!(
+            app.bridge
+                .lock()
+                .recorded_visit_pages
+                .get(&tab_a)
+                .and_then(|r| r.deferred.as_ref())
+                .is_some()
+        );
+
+        mock.emit(EngineEvent::UrlChanged {
+            tab: engine_b,
+            url: url.into(),
+        });
+        mock.emit(EngineEvent::TitleChanged {
+            tab: engine_b,
+            title: "Fresh Title B".into(),
+        });
+        app.pump();
+
+        app.clear_recorded_visit(&tab_a);
+        let after = app.store().snapshot();
+        let entry = after
+            .history
+            .get(&engine_profile)
+            .expect("history")
+            .get(url)
+            .expect("visit");
+        assert_eq!(entry.visits, 2);
+        assert_eq!(entry.title, "Fresh Title B");
     }
 }

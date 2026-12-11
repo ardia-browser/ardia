@@ -888,6 +888,7 @@ impl AppCoordinator {
                 url: update.url,
                 title: update.title,
                 favicon: update.favicon,
+                expected_visit: update.expected_visit,
             });
         }
     }
@@ -913,6 +914,7 @@ impl AppCoordinator {
                 url: update.url,
                 title: update.title,
                 favicon: update.favicon,
+                expected_visit: update.expected_visit,
             });
         }
     }
@@ -932,6 +934,13 @@ impl AppCoordinator {
         let web = url.starts_with("https://") || url.starts_with("http://");
         if web && !tab.is_incognito() && !title.is_empty() {
             let now = Instant::now();
+            let engine_profile = state.engine_profile(&tab.profile_id);
+            let page_key = ardia_state::omnibox::suggest::page_key(url);
+            let current_visit = state
+                .history
+                .get(&engine_profile)
+                .and_then(|history| history.get(url))
+                .map(|entry| (entry.visits, entry.last_visit));
             enum VisitDecision {
                 Record {
                     favicon: Option<String>,
@@ -957,7 +966,30 @@ impl AppCoordinator {
                     .recorded_visit_pages
                     .get(&tab.id)
                     .is_some_and(|recorded| recorded.url == url);
+                let cancel_sibling_deferred =
+                    |pages: &mut HashMap<TabId, crate::coordinator::RecordedVisit>,
+                     skip: &TabId,
+                     engine_profile: &str,
+                     page_key: &str| {
+                        for (other, entry) in pages.iter_mut() {
+                            if other == skip {
+                                continue;
+                            }
+                            if entry.deferred.as_ref().is_some_and(|deferred| {
+                                deferred.engine_profile == engine_profile
+                                    && deferred.page_key == page_key
+                            }) {
+                                entry.deferred = None;
+                            }
+                        }
+                    };
                 if !same_url {
+                    cancel_sibling_deferred(
+                        &mut bridge.recorded_visit_pages,
+                        &tab.id,
+                        &engine_profile,
+                        &page_key,
+                    );
                     let previous = bridge
                         .recorded_visit_pages
                         .insert(
@@ -973,42 +1005,60 @@ impl AppCoordinator {
                         )
                         .and_then(|old| old.deferred);
                     VisitDecision::Record { favicon, previous }
-                } else if let Some(recorded) = bridge.recorded_visit_pages.get_mut(&tab.id) {
-                    let title_changed = recorded.title != title;
-                    let icon_changed = favicon.is_some() && recorded.favicon != favicon;
-                    if !title_changed && !icon_changed {
-                        VisitDecision::Noop
-                    } else {
-                        recorded.title = title.to_owned();
-                        if favicon.is_some() {
-                            recorded.favicon = favicon.clone();
-                        }
-                        let ready = recorded.last_meta_at.is_none_or(|at| {
-                            now.saturating_duration_since(at) >= VISIT_TITLE_COALESCE
-                        });
-                        if ready {
-                            recorded.last_meta_at = Some(now);
-                            recorded.deferred = None;
-                            VisitDecision::UpdateNow {
-                                favicon: recorded.favicon.clone(),
-                            }
-                        } else {
-                            recorded.deferred = Some(crate::coordinator::DeferredVisitUpdate {
-                                profile: tab.profile_id.clone(),
-                                url: url.to_owned(),
-                                title: title.to_owned(),
-                                favicon: recorded.favicon.clone(),
-                            });
-                            if recorded.timer_armed {
-                                VisitDecision::Noop
-                            } else {
-                                recorded.timer_armed = true;
-                                VisitDecision::ArmTimer
-                            }
-                        }
-                    }
                 } else {
-                    VisitDecision::Noop
+                    let mut changed = false;
+                    let action = if let Some(recorded) =
+                        bridge.recorded_visit_pages.get_mut(&tab.id)
+                    {
+                        let title_changed = recorded.title != title;
+                        let icon_changed = favicon.is_some() && recorded.favicon != favicon;
+                        if !title_changed && !icon_changed {
+                            VisitDecision::Noop
+                        } else {
+                            changed = true;
+                            recorded.title = title.to_owned();
+                            if favicon.is_some() {
+                                recorded.favicon = favicon.clone();
+                            }
+                            let ready = recorded.last_meta_at.is_none_or(|at| {
+                                now.saturating_duration_since(at) >= VISIT_TITLE_COALESCE
+                            });
+                            if ready {
+                                recorded.last_meta_at = Some(now);
+                                recorded.deferred = None;
+                                VisitDecision::UpdateNow {
+                                    favicon: recorded.favicon.clone(),
+                                }
+                            } else {
+                                recorded.deferred = Some(crate::coordinator::DeferredVisitUpdate {
+                                    profile: tab.profile_id.clone(),
+                                    engine_profile: engine_profile.clone(),
+                                    page_key: page_key.clone(),
+                                    url: url.to_owned(),
+                                    title: title.to_owned(),
+                                    favicon: recorded.favicon.clone(),
+                                    expected_visit: current_visit,
+                                });
+                                if recorded.timer_armed {
+                                    VisitDecision::Noop
+                                } else {
+                                    recorded.timer_armed = true;
+                                    VisitDecision::ArmTimer
+                                }
+                            }
+                        }
+                    } else {
+                        VisitDecision::Noop
+                    };
+                    if changed {
+                        cancel_sibling_deferred(
+                            &mut bridge.recorded_visit_pages,
+                            &tab.id,
+                            &engine_profile,
+                            &page_key,
+                        );
+                    }
+                    action
                 }
             };
             match decision {
@@ -1019,6 +1069,7 @@ impl AppCoordinator {
                             url: prev.url,
                             title: prev.title,
                             favicon: prev.favicon,
+                            expected_visit: prev.expected_visit,
                         });
                     }
                     self.dispatch_quietly(Action::RecordVisit {
@@ -1034,6 +1085,7 @@ impl AppCoordinator {
                         url: url.to_owned(),
                         title: title.to_owned(),
                         favicon,
+                        expected_visit: None,
                     });
                 }
                 VisitDecision::ArmTimer => {

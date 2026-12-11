@@ -101,6 +101,7 @@ impl Tx<'_> {
         url: String,
         title: String,
         favicon: Option<String>,
+        expected_visit: Option<(u32, Millis)>,
     ) -> Result<(), ActionError> {
         if profile.is_incognito() {
             return Ok(());
@@ -112,8 +113,12 @@ impl Tx<'_> {
             .get(&engine)
             .and_then(|history| history.get(&url))
             .is_some_and(|entry| {
-                (!title.is_empty() && entry.title != title)
-                    || (favicon.is_some() && entry.favicon.as_deref() != favicon.as_deref())
+                let matches_visit = expected_visit.is_none_or(|(visits, last_visit)| {
+                    entry.visits == visits && entry.last_visit == last_visit
+                });
+                matches_visit
+                    && ((!title.is_empty() && entry.title != title)
+                        || (favicon.is_some() && entry.favicon.as_deref() != favicon.as_deref()))
             });
         if !differs {
             return Ok(());

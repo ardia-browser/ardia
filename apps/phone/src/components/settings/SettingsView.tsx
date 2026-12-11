@@ -19,7 +19,7 @@ import { SyncPage } from "../sync/SyncPage";
 import { DefaultBrowserPage } from "./DefaultBrowserPage";
 import { PasswordsPage } from "./PasswordsPage";
 import { WhatsSentPage } from "./WhatsSentPage";
-import { popSettings, pushSettings, settingsCategoryFor, settingsRouteKey, type SettingsCategory } from "../../state/settings/nav";
+import { popSettings, popSettingsIf, pushSettings, settingsCategoryFor, settingsRouteKey, type SettingsCategory } from "../../state/settings/nav";
 import { ExpoSettingsStack } from "./ExpoSettingsStack";
 import { BrowseForMePage } from "./BrowseForMePage";
 import { TalkToMeNoticesPage } from "./TalkToMeSettings";
@@ -67,9 +67,9 @@ export function SettingsPageFor({ route }: { route: SettingsRoute }) {
     case "passwords":
       return <PasswordsPage />;
     case "syncConnect":
-      return <SyncConnect onClose={popSettings} onConnected={popSettings} />;
+      return <SyncConnect onClose={() => popSettingsIf("syncConnect")} onConnected={() => popSettingsIf("syncConnect")} />;
     case "syncWords":
-      return <SyncConnect onClose={popSettings} onConnected={popSettings} />;
+      return <SyncConnect onClose={() => popSettingsIf("syncWords")} onConnected={() => popSettingsIf("syncWords")} />;
     case "syncScan":
       return (
         <SyncScan

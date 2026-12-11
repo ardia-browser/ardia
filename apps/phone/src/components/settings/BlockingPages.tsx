@@ -15,7 +15,7 @@ import { openFromSettings,
   useBlocking,
   type FilterListInfo,
 } from "../../state/settings/actions";
-import { popSettings, pushSettings } from "../../state/settings/nav";
+import { popSettings, pushSettings, setSettingsCategorySwitchBlocked } from "../../state/settings/nav";
 import {
   formatNumber,
   listFacts,
@@ -330,8 +330,12 @@ export function MyFiltersPage() {
   };
   useEffect(() => {
     if (!changed) return;
+    setSettingsCategorySwitchBlocked(true);
     const back = BackHandler.addEventListener("hardwareBackPress", () => true);
-    return () => back.remove();
+    return () => {
+      setSettingsCategorySwitchBlocked(false);
+      back.remove();
+    };
   }, [changed]);
   return (
     <SettingsPage

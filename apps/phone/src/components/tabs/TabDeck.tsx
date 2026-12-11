@@ -1752,6 +1752,7 @@ export const TabDeck = memo(function TabDeck() {
               redesigned={redesigned}
               material={material}
               incognito={material ? incognito : side}
+              opensIncognito={incognito}
               onPress={newTab}
             />
           ) : null}
@@ -1775,7 +1776,7 @@ export const TabDeck = memo(function TabDeck() {
           >
             <Animated.View testID="tabGridPull" style={[StyleSheet.absoluteFill, gridPullStyle]} pointerEvents="box-none">
               <Animated.View testID="tabGridSide" style={[StyleSheet.absoluteFill, sideFadeStyle]} pointerEvents="box-none" collapsable={false}>
-                <TabGrid tabs={gridTabs} selectedId={heldSelected} geometry={g} reduceMotion={reduceMotion} shown={shown} incognito={side} covering={pulled.covering} places={gridPlaces} onFocusFrame={gridFocused} onOpen={cardActions.openTab} onClose={cardActions.closeTab} onMove={needle ? undefined : moveTabBefore} onNewTab={needle ? undefined : newTab} />
+                <TabGrid tabs={gridTabs} selectedId={heldSelected} geometry={g} reduceMotion={reduceMotion} shown={shown} incognito={side} opensIncognito={incognito} covering={pulled.covering} places={gridPlaces} onFocusFrame={gridFocused} onOpen={cardActions.openTab} onClose={cardActions.closeTab} onMove={needle ? undefined : moveTabBefore} onNewTab={needle ? undefined : newTab} />
               </Animated.View>
             </Animated.View>
           </MotionView>
@@ -1927,6 +1928,7 @@ function DeckAfterLastNewTab({
   redesigned,
   material,
   incognito,
+  opensIncognito,
   onPress,
 }: {
   geometry: DeckGeometry;
@@ -1940,9 +1942,10 @@ function DeckAfterLastNewTab({
   redesigned: boolean;
   material: boolean;
   incognito: boolean;
+  opensIncognito: boolean;
   onPress: () => void;
 }) {
-  const label = incognito ? actionWords.newIncognitoTab : actionWords.newTab;
+  const label = opensIncognito ? actionWords.newIncognitoTab : actionWords.newTab;
   const poseStyle = useAnimatedStyle(() => {
     const ids = motion.orderIds.value;
     const lastIndex = ids.length - 1;
@@ -1956,12 +1959,17 @@ function DeckAfterLastNewTab({
       transform: [{ translateX: pos.x + spaceShift.value }, { translateY: pos.y }],
     };
   }, [g, motion, chromeOpacity, cardsOpacity, sideFade, spaceShift, waking, redesigned]);
+  const ownership = useAnimatedProps<{ pointerEvents: "box-none" | "none"; importantForAccessibility: "auto" | "no-hide-descendants" }>(() => {
+    const open = active && motion.phase.value === DECK_PHASE.settled;
+    return { pointerEvents: open ? "box-none" : "none", importantForAccessibility: open ? "auto" : "no-hide-descendants" };
+  }, [active, motion]);
   return (
     <Animated.View
       testID="deckAfterLastNewTabSlot"
       collapsable={false}
       pointerEvents={active ? "box-none" : "none"}
       importantForAccessibility={active ? "auto" : "no-hide-descendants"}
+      animatedProps={ownership}
       accessibilityElementsHidden={!active}
       style={[styles.afterLastNewTab, poseStyle]}
     >

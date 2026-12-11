@@ -626,4 +626,11 @@ test("deckNewTabPosition places a trailing + button after the last tab on arc an
   assert.equal(duoAtLast.visible, true);
   assert.ok(duoAtLast.x > duoStrip.focusLeading + duoStrip.cardWidth);
   assert.ok(duoAtLast.x + DECK_NEW_TAB_BUTTON <= duoStrip.cardsRight);
+
+  const duoClosed = DUO_CLOSED();
+  const duoClosedAtLast = deckNewTabPosition(duoClosed, 2, 1);
+  assert.equal(duoClosedAtLast.visible, true);
+  assert.ok(duoClosedAtLast.x >= duoClosed.cardsLeft);
+  assert.ok(duoClosedAtLast.x + DECK_NEW_TAB_BUTTON <= duoClosed.cardsRight);
+  assert.equal(deckNewTabPosition(duoClosed, 2, 0).visible, false);
 });

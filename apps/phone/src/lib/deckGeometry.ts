@@ -196,9 +196,11 @@ export function deckNewTabPosition(
   const y = g.cardCenterY - buttonSize / 2;
   if (count <= 0) return { x: g.cardsRight, y, visible: false };
   const trailingInset = g.cardsRight < g.width ? 0 : g.safeSide;
-  const room = g.cardsRight - trailingInset - (g.focusLeading + g.cardWidth);
+  const trailingEdge = g.cardsRight - trailingInset;
+  const room = trailingEdge - (g.focusLeading + g.cardWidth);
   const gap = Math.min(16, Math.max(4, (room - buttonSize) / 2));
-  const x = deckLeading(g, lastSlot - scroll) + g.cardWidth + gap;
+  const afterCard = Math.min(g.cardWidth + gap, trailingEdge - buttonSize - g.focusLeading);
+  const x = deckLeading(g, lastSlot - scroll) + afterCard;
   const visible = x < g.cardsRight && x + buttonSize > g.cardsLeft;
   return { x, y, visible };
 }

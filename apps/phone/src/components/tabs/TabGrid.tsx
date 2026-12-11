@@ -36,6 +36,7 @@ type Props = {
   reduceMotion: boolean;
   shown?: boolean;
   incognito?: boolean;
+  opensIncognito?: boolean;
   covering?: Reads<string>;
   places?: MutableRefObject<GridPlaces | null>;
   onFocusFrame?: (id: string, frame: GridFrame) => void;
@@ -51,7 +52,7 @@ type Drag = { id: string; to: number };
 
 const NO_LEAVING: Leaving[] = [];
 
-export function TabGrid({ tabs, selectedId, geometry: g, reduceMotion, shown = true, incognito = false, covering, places, onFocusFrame, onOpen, onClose, onMove, onNewTab }: Props) {
+export function TabGrid({ tabs, selectedId, geometry: g, reduceMotion, shown = true, incognito = false, opensIncognito = incognito, covering, places, onFocusFrame, onOpen, onClose, onMove, onNewTab }: Props) {
   const insets = tabGridInsets(g.safeTop, deckHeaderBottom(), g.height, g.barCenterY, controlSize.bar, g.safeSide);
   const columns = tabGridColumns(g.width - insets.side * 2, tabGridLayout.edge);
   const aspect = g.width / Math.max(g.height, 1);
@@ -347,6 +348,7 @@ export function TabGrid({ tabs, selectedId, geometry: g, reduceMotion, shown = t
             reduceMotion={reduceMotion}
             dragging={dragging}
             incognito={incognito}
+            opensIncognito={opensIncognito}
             onPress={onNewTab}
           />,
         ]
@@ -591,6 +593,7 @@ const TabGridNewTabTile = memo(function TabGridNewTabTile({
   reduceMotion,
   dragging,
   incognito,
+  opensIncognito,
   onPress,
 }: {
   index: number;
@@ -600,6 +603,7 @@ const TabGridNewTabTile = memo(function TabGridNewTabTile({
   reduceMotion: boolean;
   dragging: boolean;
   incognito: boolean;
+  opensIncognito: boolean;
   onPress: () => void;
 }) {
   const theme = useTheme();
@@ -635,7 +639,7 @@ const TabGridNewTabTile = memo(function TabGridNewTabTile({
       <Pressable
         testID="tabGridNewTab"
         accessibilityRole="button"
-        accessibilityLabel={incognito ? actionWords.newIncognitoTab : actionWords.newTab}
+        accessibilityLabel={opensIncognito ? actionWords.newIncognitoTab : actionWords.newTab}
         disabled={dragging}
         onPress={press}
         style={cardPress}

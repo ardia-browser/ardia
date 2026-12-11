@@ -843,9 +843,14 @@ test("TabGrid places a trailing + button after the last tab, expands scroll heig
   assert.equal(opened, 1);
 
   ctxWith.host.resetCursor();
-  const incognitoRendered = NewTabTile({ ...newTabEl.props, incognito: true });
+  const incognitoRendered = NewTabTile({ ...newTabEl.props, incognito: true, opensIncognito: true });
   const incognitoButton = findElements(incognitoRendered, (el) => el.props.testID === "tabGridNewTab")[0]!;
   assert.equal(incognitoButton.props.accessibilityLabel, "New Incognito Tab");
+
+  ctxWith.host.resetCursor();
+  const leavingIncognitoRendered = NewTabTile({ ...newTabEl.props, incognito: true, opensIncognito: false });
+  const leavingIncognitoButton = findElements(leavingIncognitoRendered, (el) => el.props.testID === "tabGridNewTab")[0]!;
+  assert.equal(leavingIncognitoButton.props.accessibilityLabel, "New Tab");
 
   ctxWith.host.resetCursor();
   const draggingRendered = NewTabTile({ ...newTabEl.props, dragging: true });

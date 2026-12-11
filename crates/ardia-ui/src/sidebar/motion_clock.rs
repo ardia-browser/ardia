@@ -70,21 +70,35 @@ pub fn stepped() -> bool {
 #[cfg(test)]
 pub(crate) fn production_code(text: &str) -> String {
     let mut kept = String::new();
-    let mut lines = text.lines();
+    let mut lines = text.lines().peekable();
     while let Some(line) = lines.next() {
         if line.trim() != "#[cfg(test)]" {
             kept.push_str(line);
             kept.push('\n');
             continue;
         }
-        let Some(item) = lines.next() else { break };
-        if item.trim_end().ends_with(';') || item.trim_end().ends_with('}') {
-            continue;
-        }
-        let indent = item.len() - item.trim_start().len();
-        for inner in lines.by_ref() {
-            let inner_indent = inner.len() - inner.trim_start().len();
-            if inner_indent == indent && inner.trim_start().starts_with('}') {
+        while lines
+            .next_if(|next| next.trim_start().starts_with("#["))
+            .is_some()
+        {}
+        let mut depth = 0i32;
+        let mut opened = false;
+        let mut first = true;
+        for item in lines.by_ref() {
+            for ch in item.chars() {
+                match ch {
+                    '{' => {
+                        depth += 1;
+                        opened = true;
+                    }
+                    '}' => depth -= 1,
+                    _ => {}
+                }
+            }
+            let end = item.trim_end();
+            let single = first && end.ends_with(',');
+            first = false;
+            if depth <= 0 && (opened || single || end.ends_with(';')) {
                 break;
             }
         }
@@ -119,6 +133,21 @@ mod tests {
         assert!(!kept.contains("test_only"));
         assert!(!kept.contains("Instant::now()"));
         assert!(!kept.contains("mod tests"));
+    }
+
+    #[test]
+    fn the_guard_keeps_production_code_after_test_only_fields_and_path_modules() {
+        let text = "struct Host {\n    a: u8,\n    #[cfg(test)]\n    seen: Vec<u8>,\n    b: u8,\n}\n\nimpl Host {\n    fn tick(&self) {\n        wall();\n    }\n}\n#[cfg(test)]\n#[path = \"x_tests.rs\"]\nmod x_tests;\n\nfn motion() {\n    wall_too();\n}\n#[cfg(test)]\nconst SPAN: u8 =\n    3;\nfn after_const() {}\n#[cfg(test)]\n#[allow(dead_code)]\nfn helper(\n    a: u8,\n) {\n    let _ = format!(\"{a}\");\n}\nfn after_helper() {}\n";
+        let kept = production_code(text);
+        assert!(kept.contains("b: u8"));
+        assert!(kept.contains("wall();"));
+        assert!(kept.contains("wall_too();"));
+        assert!(kept.contains("fn after_const()"));
+        assert!(kept.contains("fn after_helper()"));
+        assert!(!kept.contains("seen"));
+        assert!(!kept.contains("x_tests"));
+        assert!(!kept.contains("SPAN"));
+        assert!(!kept.contains("helper("));
     }
 
     const MEASURES_REAL_TIME: &[&str] = &[

@@ -29,7 +29,7 @@ on:
       - "packages/ardiacore/prebuilt-engines-linux.tsv"
       - "apps/browser/official-plugins.json"
       - "packages/core/src/tlds.ts"
-      - "packages/core/src/bangList.ts"
+      - "packages/core/src/bangList.json"
       - "engine/chromium/src/chrome/browser/ardia/**"
       - "engine/ardiacore/src/ardia/core/**"
       - "apps/cli/install.sh"

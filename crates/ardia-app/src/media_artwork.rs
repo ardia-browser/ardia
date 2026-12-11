@@ -64,12 +64,17 @@ impl ArtworkCache {
         self.loading.remove(&key);
         match image {
             Some(image) => {
-                if self.ready.insert(key.clone(), image).is_none() {
-                    self.order.push_back(key);
+                match self.ready.insert(key.clone(), image) {
+                    Some(previous) => {
+                        ardia_ui::primitives::retired_images::retire_image(previous);
+                    }
+                    None => self.order.push_back(key),
                 }
                 while self.order.len() > MAX_CACHED_ARTWORK {
                     if let Some(oldest) = self.order.pop_front() {
-                        self.ready.remove(&oldest);
+                        if let Some(evicted) = self.ready.remove(&oldest) {
+                            ardia_ui::primitives::retired_images::retire_image(evicted);
+                        }
                         self.rest(oldest, now);
                     }
                 }

@@ -354,6 +354,13 @@ pub struct IconCache {
     inked: HashMap<(String, [u8; 4]), Arc<Image>>,
 }
 
+fn retire_icon_entry(entry: IconEntry) {
+    ardia_ui::primitives::retired_images::retire_image(entry.image);
+    if let Some(dark) = entry.dark_contrast {
+        ardia_ui::primitives::retired_images::retire_image(dark);
+    }
+}
+
 impl IconCache {
     pub fn get(&self, url: &str) -> Option<&IconEntry> {
         self.ready.get(url)
@@ -367,9 +374,13 @@ impl IconCache {
         let mask = self.ready.get(url)?.template.clone()?;
         let image = ink_image(&mask, color)?;
         if self.inked.len() >= MAX_INKED_ICONS {
-            self.inked.clear();
+            for (_, evicted) in self.inked.drain() {
+                ardia_ui::primitives::retired_images::retire_image(evicted);
+            }
         }
-        self.inked.insert(key, Arc::clone(&image));
+        if let Some(previous) = self.inked.insert(key, Arc::clone(&image)) {
+            ardia_ui::primitives::retired_images::retire_image(previous);
+        }
         Some(image)
     }
 
@@ -426,14 +437,33 @@ impl IconCache {
         match entry {
             Some(entry) => {
                 self.failed.remove(url);
-                self.inked.retain(|(inked, _), _| inked != url);
-                if self.ready.insert(url.to_owned(), entry).is_none() {
-                    self.order.push_back(url.to_owned());
+                self.inked.retain(|(inked, _), image| {
+                    if inked == url {
+                        ardia_ui::primitives::retired_images::retire_image(Arc::clone(image));
+                        false
+                    } else {
+                        true
+                    }
+                });
+                match self.ready.insert(url.to_owned(), entry) {
+                    Some(previous) => retire_icon_entry(previous),
+                    None => self.order.push_back(url.to_owned()),
                 }
                 while self.order.len() > MAX_CACHED_ICONS {
                     if let Some(oldest) = self.order.pop_front() {
-                        self.ready.remove(&oldest);
-                        self.inked.retain(|(url, _), _| *url != oldest);
+                        if let Some(evicted) = self.ready.remove(&oldest) {
+                            retire_icon_entry(evicted);
+                        }
+                        self.inked.retain(|(url, _), image| {
+                            if *url == oldest {
+                                ardia_ui::primitives::retired_images::retire_image(Arc::clone(
+                                    image,
+                                ));
+                                false
+                            } else {
+                                true
+                            }
+                        });
                     }
                 }
             }
@@ -451,11 +481,19 @@ impl IconCache {
     }
 
     pub(crate) fn remove_ready(&mut self, url: &str) -> bool {
-        if self.ready.remove(url).is_none() {
+        let Some(removed) = self.ready.remove(url) else {
             return false;
-        }
+        };
+        retire_icon_entry(removed);
         self.order.retain(|cached| cached != url);
-        self.inked.retain(|(cached, _), _| cached != url);
+        self.inked.retain(|(cached, _), image| {
+            if cached == url {
+                ardia_ui::primitives::retired_images::retire_image(Arc::clone(image));
+                false
+            } else {
+                true
+            }
+        });
         true
     }
 

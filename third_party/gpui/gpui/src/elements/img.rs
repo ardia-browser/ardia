@@ -574,6 +574,62 @@ impl ImageSource {
         }
     }
 
+    #[allow(missing_docs)]
+    pub fn drop_asset(&self, current_window: Option<&mut Window>, cx: &mut App) {
+        match self {
+            ImageSource::Resource(resource) => {
+                if let Some(Ok(image)) = cx.take_asset::<ImgResourceLoader>(resource) {
+                    cx.drop_image(image, current_window);
+                }
+            }
+            ImageSource::Custom(_) => {}
+            ImageSource::Render(image) => {
+                cx.drop_image(image.clone(), current_window);
+            }
+            ImageSource::Image(data) => {
+                if let Some(Ok(image)) = cx.take_asset::<AssetLogger<ImageDecoder>>(data) {
+                    cx.drop_image(image, current_window);
+                }
+            }
+        }
+    }
+
+    #[allow(missing_docs)]
+    pub fn drop_if_unshared(self, current_window: Option<&mut Window>, cx: &mut App) -> bool {
+        match self {
+            ImageSource::Resource(resource) => {
+                if let Some(Ok(image)) = cx.take_asset::<ImgResourceLoader>(&resource) {
+                    cx.drop_image(image, current_window);
+                }
+                true
+            }
+            ImageSource::Custom(_) => false,
+            ImageSource::Render(image) => {
+                if Arc::strong_count(&image) == 1 {
+                    cx.drop_image(image, current_window);
+                    true
+                } else {
+                    false
+                }
+            }
+            ImageSource::Image(data) => {
+                let expected = if cx.is_asset_loading::<AssetLogger<ImageDecoder>>(&data) {
+                    2
+                } else {
+                    1
+                };
+                if Arc::strong_count(&data) <= expected {
+                    if let Some(Ok(image)) = cx.take_asset::<AssetLogger<ImageDecoder>>(&data) {
+                        cx.drop_image(image, current_window);
+                    }
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+    }
+
     /// Check whether this image source is present in the asset system (loading
     /// or loaded), without fetching it.
     #[cfg(any(test, feature = "test-support"))]

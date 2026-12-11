@@ -7,6 +7,8 @@ use parking_lot::Mutex;
 
 pub const SOURCES_REFRESH: Duration = Duration::from_millis(2500);
 pub const PREVIEW_REFRESH: Duration = Duration::from_millis(5000);
+pub const MAX_CACHED_THUMBS: usize = 64;
+pub const THUMB_TTL: Duration = Duration::from_secs(60);
 pub const SCREEN_RECORDING_SETTINGS: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
 
@@ -162,6 +164,38 @@ fn span(cell: usize, length: usize) -> (usize, usize) {
 }
 
 static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
+
+fn prune_thumbs(cache: &mut Cache, now: Instant) {
+    cache.thumbs.retain(|_, (image, at)| {
+        if now.saturating_duration_since(*at) >= THUMB_TTL {
+            ardia_ui::primitives::retired_images::retire_image(Arc::clone(image));
+            false
+        } else {
+            true
+        }
+    });
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn store_thumb(cache: &mut Cache, id: String, image: Arc<gpui::Image>, now: Instant) {
+    prune_thumbs(cache, now);
+    if let Some((previous, _)) = cache.thumbs.insert(id, (image, now)) {
+        ardia_ui::primitives::retired_images::retire_image(previous);
+    }
+    while cache.thumbs.len() > MAX_CACHED_THUMBS {
+        let Some(oldest) = cache
+            .thumbs
+            .iter()
+            .min_by_key(|(_, (_, at))| *at)
+            .map(|(key, _)| key.clone())
+        else {
+            break;
+        };
+        if let Some((evicted, _)) = cache.thumbs.remove(&oldest) {
+            ardia_ui::primitives::retired_images::retire_image(evicted);
+        }
+    }
+}
 
 fn with_cache<R>(f: impl FnOnce(&mut Cache) -> R) -> R {
     let mut guard = CACHE.lock();
@@ -471,7 +505,7 @@ mod mac {
                     let got = found.as_ref().map(|(_, flatness)| *flatness);
                     if let Some((found, _)) = found {
                         with_cache(|cache| {
-                            cache.thumbs.insert(id.clone(), (found, Instant::now()));
+                            store_thumb(cache, id.clone(), found, Instant::now());
                         });
                     }
                     finish(got);
@@ -552,6 +586,7 @@ pub fn thumbnails(
         return HashMap::new();
     }
     let (found, stale, batch) = with_cache(|cache| {
+        prune_thumbs(cache, Instant::now());
         let found: HashMap<String, Arc<gpui::Image>> = ids
             .iter()
             .filter_map(|id| {
@@ -777,5 +812,29 @@ mod tests {
         let png = rgba_png(1, 1, 4, &[1, 2, 3, 255]).unwrap();
         assert!(png.starts_with(b"\x89PNG"));
         assert!(rgba_png(2, 1, 8, &[0; 4]).is_none());
+    }
+
+    #[test]
+    fn thumbnail_cache_evicts_expired_and_excess_entries() {
+        let mut cache = Cache::default();
+        let start = Instant::now();
+        let make = || {
+            Arc::new(gpui::Image::from_bytes(
+                gpui::ImageFormat::Png,
+                vec![1, 2, 3],
+            ))
+        };
+        for i in 0..(MAX_CACHED_THUMBS + 10) {
+            store_thumb(
+                &mut cache,
+                format!("window:{i}:0"),
+                make(),
+                start + Duration::from_millis(i as u64),
+            );
+        }
+        assert_eq!(cache.thumbs.len(), MAX_CACHED_THUMBS);
+        assert!(!cache.thumbs.contains_key("window:0:0"));
+        prune_thumbs(&mut cache, start + THUMB_TTL + Duration::from_secs(1));
+        assert!(cache.thumbs.is_empty());
     }
 }

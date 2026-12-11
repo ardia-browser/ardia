@@ -127,7 +127,24 @@ pub fn invalidate(pane: EntityId, cx: &mut App) {
 pub fn forget(pane: EntityId) {
     ACTIVE.with(|active| active.borrow_mut().remove(&pane));
     LIVE_PANES.with(|panes| panes.borrow_mut().remove(&pane));
-    SLOTS.with(|slots| slots.borrow_mut().retain(|(owner, _), _| *owner != pane));
+    let mut removed_parts = Vec::new();
+    SLOTS.with(|slots| {
+        slots.borrow_mut().retain(|(owner, _), slot| {
+            if *owner == pane {
+                removed_parts.push(slot.entity.entity_id());
+                false
+            } else {
+                true
+            }
+        });
+    });
+    if !removed_parts.is_empty() {
+        HOLED_PARTS.with_borrow_mut(|holed| {
+            for part in removed_parts {
+                holed.remove(&part);
+            }
+        });
+    }
 }
 
 fn in_inline_part<R>(f: impl FnOnce() -> R) -> R {

@@ -55,6 +55,10 @@ impl<T: Clone + Send + 'static> CachedLoad<T> {
         }
     }
 
+    pub(crate) fn is_loading(&self) -> bool {
+        matches!(&*self.state.borrow(), CachedLoadState::Loading(_))
+    }
+
     pub(crate) fn use_by(&self, view: EntityId) -> Option<T> {
         match &mut *self.state.borrow_mut() {
             CachedLoadState::Loading(views) => {

@@ -299,10 +299,18 @@ impl<K: std::hash::Hash + Eq + Clone, V: Clone> KeyedCache<K, V> {
     }
 
     pub fn insert(&mut self, key: K, value: V) {
+        self.insert_evicting(key, value, |_| {});
+    }
+
+    pub fn insert_evicting(&mut self, key: K, value: V, mut on_evict: impl FnMut(V)) {
         if self.entries.len() >= self.limit && !self.entries.contains_key(&key) {
-            self.entries.clear();
+            for (_, evicted) in self.entries.drain() {
+                on_evict(evicted);
+            }
         }
-        self.entries.insert(key, value);
+        if let Some(previous) = self.entries.insert(key, value) {
+            on_evict(previous);
+        }
     }
 }
 
@@ -334,7 +342,13 @@ pub fn ink_gained_for(
             })
         })
     });
-    cache.lock().insert(key, gained.clone());
+    cache
+        .lock()
+        .insert_evicting(key, gained.clone(), |evicted| {
+            if let Some(gained) = evicted {
+                crate::primitives::retired_images::retire_render_image(Arc::clone(&gained.image));
+            }
+        });
     gained
 }
 
@@ -374,9 +388,13 @@ pub fn fitted_symbol_glyph(
     let glyph = tinted(&mask, rgba)?;
     let mut cache = images().lock();
     if cache.len() >= IMAGE_LIMIT {
-        cache.clear();
+        for (_, evicted) in cache.drain() {
+            crate::primitives::retired_images::retire_render_image(evicted.image);
+        }
     }
-    cache.insert(image_key, glyph.clone());
+    if let Some(previous) = cache.insert(image_key, glyph.clone()) {
+        crate::primitives::retired_images::retire_render_image(previous.image);
+    }
     Some(glyph)
 }
 
@@ -437,9 +455,13 @@ pub fn tinted_png_image(png: &'static [u8], color: Hsla) -> Option<Arc<RenderIma
     let image = Arc::new(RenderImage::new([Frame::new(buffer)]));
     let mut cache = png_images().lock();
     if cache.len() >= IMAGE_LIMIT {
-        cache.clear();
+        for (_, evicted) in cache.drain() {
+            crate::primitives::retired_images::retire_render_image(evicted);
+        }
     }
-    cache.insert(key, Arc::clone(&image));
+    if let Some(previous) = cache.insert(key, Arc::clone(&image)) {
+        crate::primitives::retired_images::retire_render_image(previous);
+    }
     Some(image)
 }
 

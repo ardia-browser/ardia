@@ -2933,6 +2933,9 @@ impl AppCoordinator {
                 });
             }
             bridge.tab_switches.retain(|_, open| open.tab != *tab);
+            if self.store().snapshot().tab(tab.as_str()).is_none() {
+                bridge.lifecycle.forget_tab(tab);
+            }
             engine_tab
         };
         if engine_tab.is_some() {

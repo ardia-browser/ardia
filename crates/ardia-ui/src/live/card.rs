@@ -60,12 +60,35 @@ pub fn live_colors(p: &Palette) -> LiveColors {
     }
 }
 
+const MAX_ALL_FAILURES: usize = 256;
+const MAX_LIVE_AVATARS: usize = 128;
+
 thread_local! {
     static ALL_FAILURES: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());
+    static AVATAR_URIS: std::cell::RefCell<crate::primitives::favicon::BoundedLru<SharedString, SharedString>> =
+        std::cell::RefCell::new(crate::primitives::favicon::BoundedLru::new(MAX_LIVE_AVATARS));
 }
 
 pub fn show_all_failures(item: &str) {
-    ALL_FAILURES.with(|all| all.borrow_mut().insert(item.to_owned()));
+    ALL_FAILURES.with(|all| {
+        let mut all = all.borrow_mut();
+        if all.len() >= MAX_ALL_FAILURES && !all.contains(item) {
+            all.clear();
+        }
+        all.insert(item.to_owned());
+    });
+}
+
+fn note_avatar_uri(uri: &SharedString) {
+    AVATAR_URIS.with(|uris| {
+        let mut uris = uris.borrow_mut();
+        if uris.get(uri).is_some() {
+            return;
+        }
+        uris.insert_evicting(uri.clone(), uri.clone(), |evicted| {
+            crate::primitives::retired_images::retire_resource(gpui::Resource::Uri(evicted.into()));
+        });
+    });
 }
 
 pub fn shows_all_failures(item: &str) -> bool {
@@ -215,9 +238,11 @@ fn avatar(ctx: &CardContext, uri: Option<&str>, name: &str, colors: &LiveColors)
         .when_some(
             uri.filter(|u| u.starts_with("https://")).map(str::to_owned),
             |this, uri| {
+                let shared = SharedString::from(uri);
+                note_avatar_uri(&shared);
                 this.child(
                     div().absolute().inset_0().child(
-                        img(SharedString::from(uri))
+                        img(shared)
                             .size(px(AVATAR_SIZE))
                             .object_fit(ObjectFit::Cover),
                     ),
@@ -736,5 +761,21 @@ mod tests {
             Some("Edited 5 min ago by Mira")
         );
         assert_eq!(card_width(&item), DOC_WIDTH);
+    }
+
+    #[test]
+    fn failure_expansion_and_avatar_caches_stay_bounded() {
+        ALL_FAILURES.with(|all| all.borrow_mut().clear());
+        for i in 0..(MAX_ALL_FAILURES + 16) {
+            show_all_failures(&format!("item-{i}"));
+        }
+        ALL_FAILURES.with(|all| assert!(all.borrow().len() <= MAX_ALL_FAILURES));
+        AVATAR_URIS.with(|uris| uris.borrow_mut().clear());
+        for i in 0..(MAX_LIVE_AVATARS + 16) {
+            note_avatar_uri(&SharedString::from(format!(
+                "https://avatars.example/{i}.png"
+            )));
+        }
+        AVATAR_URIS.with(|uris| assert!(uris.borrow().len() <= MAX_LIVE_AVATARS));
     }
 }

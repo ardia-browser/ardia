@@ -456,6 +456,9 @@ impl Look {
         };
         PROFILE_LOOKS.with(|cell| {
             let mut looks = cell.borrow_mut();
+            if looks.len() > state.profiles.len() {
+                looks.retain(|id, _| state.profile(id.as_str()).is_some());
+            }
             if let Some(look) = looks.get(profile).filter(|look| look.key.same(&key)) {
                 return Rc::clone(look);
             }

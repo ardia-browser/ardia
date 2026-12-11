@@ -200,6 +200,13 @@ fn forget_unanswered<S: std::hash::BuildHasher>(
     }
 }
 
+fn retire_page_icon(icon: PageIcon) {
+    ardia_ui::primitives::retired_images::retire_image(icon.image);
+    if let Some(dark) = icon.dark_contrast {
+        ardia_ui::primitives::retired_images::retire_image(dark);
+    }
+}
+
 impl Bridge {
     pub(crate) fn remember_page_icon(&mut self, key: String, entry: Option<favicons::IconEntry>) {
         let page_icon = entry.as_ref().map(|entry| PageIcon {
@@ -214,7 +221,9 @@ impl Bridge {
         } else if self.icons.remove_ready(&inked) {
             ardia_telemetry::counts::count("page_favicon_stale_variants_dropped");
         }
-        self.page_icons.insert(key, page_icon);
+        if let Some(Some(previous)) = self.page_icons.insert(key, page_icon) {
+            retire_page_icon(previous);
+        }
     }
 }
 
@@ -231,7 +240,11 @@ impl AppCoordinator {
                 return found.as_ref().map(|icon| Arc::clone(&icon.image));
             }
             if bridge.page_icons.len() >= MAX_PAGE_ICONS {
-                bridge.page_icons.clear();
+                for (_, evicted) in bridge.page_icons.drain() {
+                    if let Some(icon) = evicted {
+                        retire_page_icon(icon);
+                    }
+                }
             }
             bridge.page_icons.insert(key, None);
             let first = bridge.page_icon_queue.is_empty();

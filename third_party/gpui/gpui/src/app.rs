@@ -3594,6 +3594,23 @@ impl App {
         self.loading_assets.remove(&asset_id);
     }
 
+    #[allow(missing_docs)]
+    pub fn take_asset<A: Asset>(&mut self, source: &A::Source) -> Option<A::Output> {
+        let asset_id = (TypeId::of::<A>(), hash(source));
+        self.loading_assets
+            .remove(&asset_id)
+            .and_then(|entry| entry.downcast::<CachedLoad<A::Output>>().ok())
+            .and_then(|entry| entry.get())
+    }
+
+    pub(crate) fn is_asset_loading<A: Asset>(&self, source: &A::Source) -> bool {
+        let asset_id = (TypeId::of::<A>(), hash(source));
+        self.loading_assets
+            .get(&asset_id)
+            .and_then(|entry| entry.downcast_ref::<CachedLoad<A::Output>>())
+            .is_some_and(CachedLoad::is_loading)
+    }
+
     /// Check whether an asset is present in GPUI's cache (loading or loaded),
     /// without fetching it.
     #[cfg(any(test, feature = "test-support"))]

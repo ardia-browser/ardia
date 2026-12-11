@@ -28,6 +28,7 @@ const MINUTE_MS: Millis = 60_000;
 const RECENTLY_SEEN_MS: Millis = 10 * MINUTE_MS;
 const RECENTLY_AUDIBLE_MS: Millis = MINUTE_MS;
 const FREQUENT_SWITCHES: u32 = 15;
+const FREQUENT_STALE_MS: Millis = 4 * 60 * MINUTE_MS;
 const SLEEPS_PER_TICK: usize = 4;
 const SWEEP_EVERY_MS: Millis = MINUTE_MS;
 const PRESSURE_ARMS_AFTER: Duration = Duration::from_secs(10);
@@ -159,7 +160,11 @@ pub fn sleep_veto(tab: &TabSleepFacts, now: Millis, rules: &SleepRules) -> Optio
     if now - tab.last_audible_at < RECENTLY_AUDIBLE_MS {
         return Some(SleepVeto::RecentlyAudible);
     }
-    if tab.switches >= FREQUENT_SWITCHES {
+    let frequent_window = (rules.hidden_ms.saturating_mul(4)).max(FREQUENT_STALE_MS);
+    if tab.switches >= FREQUENT_SWITCHES
+        && rules.pressure == MemoryPressure::Normal
+        && now - tab.last_seen_at < frequent_window
+    {
         return Some(SleepVeto::FrequentlyUsed);
     }
     if tab.reopened_soon && rules.pressure == MemoryPressure::Normal {
@@ -890,6 +895,24 @@ impl LifecycleBook {
         due
     }
 
+    pub(crate) fn forget_tab(&mut self, tab: &TabId) {
+        self.slept_at.remove(tab);
+        self.reopened_soon.remove(tab);
+        self.unused_ask_again_at.remove(tab);
+        self.on_screen.remove(tab);
+        self.reopening.remove(tab);
+        self.counted_vetoes.retain(|(listed, _)| listed != tab);
+        self.seen_at.remove(tab);
+        self.audible.remove(tab);
+        self.last_audible_at.remove(tab);
+        self.switches.remove(tab);
+        self.front.retain(|_, front| front != tab);
+        self.ask_again_at.remove(tab);
+        self.kept_at.remove(tab);
+        self.menu_sleeps.remove(tab);
+        self.history_bound.remove(tab);
+    }
+
     fn forget_missing(&mut self, state: &BrowserState, now: Millis) {
         let listed = |tab: &TabId| state.tab(tab.as_str()).is_some();
         self.slept_at.retain(|tab, _| listed(tab));
@@ -900,11 +923,17 @@ impl LifecycleBook {
         self.reopening.retain(|tab, _| listed(tab));
         self.counted_vetoes.retain(|(tab, _)| listed(tab));
         self.seen_at.retain(|tab, _| listed(tab));
+        self.audible.retain(|tab| listed(tab));
         self.last_audible_at.retain(|tab, _| listed(tab));
         self.switches.retain(|tab, _| listed(tab));
+        self.front
+            .retain(|window, tab| state.window(window.as_str()).is_some() && listed(tab));
         self.ask_again_at.retain(|tab, at| listed(tab) && *at > now);
         self.kept_at
             .retain(|tab, at| listed(tab) && now - *at < KEPT_RECENTLY_MS);
+        self.menu_sleeps
+            .retain(|tab, (at, _)| listed(tab) && now - *at < MENU_SLEEP_SETTLES_MS);
+        self.history_bound.retain(|tab| listed(tab));
     }
 }
 
@@ -1675,6 +1704,7 @@ impl AppCoordinator {
             let book = &mut bridge.lifecycle;
             book.system = Some(system);
             book.note_audible(playing, now);
+            book.forget_missing(&state, now);
             let before = std::mem::replace(&mut book.last_pressure, system.memory_pressure);
             before != system.memory_pressure && system.memory_pressure != MemoryPressure::Normal
         };
@@ -2571,6 +2601,41 @@ pub(crate) mod tests {
         assert_eq!(
             unused_tabs_to_sleep(&[kept], now, 60 * MINUTE_MS).vetoed,
             vec![(TabId::new("t"), SleepVeto::KeptRecently)]
+        );
+    }
+
+    #[test]
+    fn frequently_used_veto_yields_to_memory_pressure_and_extended_inactivity() {
+        let now = 1_000 * MINUTE_MS;
+        let normal = SleepRules {
+            tabs: 0,
+            hidden_ms: 60 * MINUTE_MS,
+            pressure: MemoryPressure::Normal,
+            per_tick: SLEEPS_PER_TICK,
+            every_ms: SWEEP_EVERY_MS,
+        };
+        let warning = SleepRules {
+            pressure: MemoryPressure::Warning,
+            hidden_ms: 5 * MINUTE_MS,
+            ..normal
+        };
+        let mut frequent_recent = facts("recent", now - 90 * MINUTE_MS);
+        frequent_recent.switches = FREQUENT_SWITCHES;
+        assert_eq!(
+            sleep_veto(&frequent_recent, now, &normal),
+            Some(SleepVeto::FrequentlyUsed)
+        );
+        assert_eq!(
+            sleep_veto(&frequent_recent, now, &warning),
+            None,
+            "memory pressure must sleep frequently used hidden tabs instead of pinning RAM"
+        );
+        let mut frequent_stale = facts("stale", now - 250 * MINUTE_MS);
+        frequent_stale.switches = FREQUENT_SWITCHES;
+        assert_eq!(
+            sleep_veto(&frequent_stale, now, &normal),
+            None,
+            "extended inactivity must expire the frequent-use veto"
         );
     }
 

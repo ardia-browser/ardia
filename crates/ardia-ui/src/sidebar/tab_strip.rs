@@ -4451,7 +4451,10 @@ fn over_peek(position: gpui::Point<gpui::Pixels>, rest: Rect, window_width: f32)
 }
 
 pub fn over_peek_panel(x: f32, y: f32, rest: Rect) -> bool {
-    (rest.x..=rest.right()).contains(&x) && (rest.y..rest.bottom()).contains(&y)
+    let on_panel = (rest.x..=rest.right()).contains(&x) && (rest.y..rest.bottom()).contains(&y);
+    let bridging_from_the_edge = (TRAFFIC_LIGHTS_WIDTH.max(rest.x)..=rest.right()).contains(&x)
+        && (0.0..rest.y).contains(&y);
+    on_panel || bridging_from_the_edge
 }
 
 pub fn reset_peek(window: &WindowId) {
@@ -4724,6 +4727,36 @@ mod tests {
         peek.tick(now + PEEK_IN + PEEK_CLOSE_DELAY);
         assert!(!peek.out);
         assert_eq!(peek.value(now + PEEK_IN + PEEK_CLOSE_DELAY + PEEK_OUT), 0.0);
+    }
+
+    #[test]
+    fn a_slow_pointer_from_the_top_edge_down_to_the_peeked_strip_never_leaves_it() {
+        let width = 1200.0;
+        for inset in 0u8..=12 {
+            let frame = ardia_theme::layout::PageFrame::default_window(f32::from(inset));
+            let rest = crate::window::layout::strip_peek_rect(frame, width, 1.0);
+            for x in [TRAFFIC_LIGHTS_WIDTH, width / 2.0, rest.right()] {
+                let mut y = 0.0;
+                while y < rest.bottom() {
+                    assert!(
+                        over_peek_edge(x, y, width) || over_peek_panel(x, y, rest),
+                        "inset {inset}: ({x}, {y}) between the top edge and the strip starts its close delay"
+                    );
+                    y += 0.25;
+                }
+            }
+            let beside = [width - 2.0, PEEK_HOVER_HEIGHT + 4.0];
+            let lights = [rest.x + 20.0, 2.0];
+            if beside[0] <= rest.right() || lights[1] >= rest.y {
+                continue;
+            }
+            for [x, y] in [beside, lights] {
+                assert!(
+                    !over_peek_edge(x, y, width) && !over_peek_panel(x, y, rest),
+                    "inset {inset}: ({x}, {y}) beside the strip or over the window buttons holds it open"
+                );
+            }
+        }
     }
 
     #[test]

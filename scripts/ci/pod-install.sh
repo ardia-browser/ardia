@@ -48,7 +48,10 @@ trap 'rm -rf "$work"' EXIT
 curl_home="$work/curl-home"
 mkdir "$curl_home"
 lock="$ios/Podfile.lock"
-[ -f "$lock" ] && cp "$lock" "$work/Podfile.lock"
+if [ -f "$lock" ] && ! cp "$lock" "$work/Podfile.lock"; then
+  echo "pod-install: couldn't back up $lock" >&2
+  exit 1
+fi
 fallback='No prebuilt artifacts found, reverting to building from source|\[Hermes\] Using the latest commit from'
 existing_curlrc="${CURL_HOME:-$HOME}/.curlrc"
 {

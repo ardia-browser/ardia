@@ -34,9 +34,9 @@ struct DialogViews {
     field: Option<Retained<AnyObject>>,
 }
 
-const DIALOG_FIRST_BUTTON: isize = 1000;
+pub const DIALOG_FIRST_BUTTON: isize = 1000;
 const DIALOG_SUPPRESSION_TAG: isize = 999;
-const DIALOG_FIELD_TAG: isize = 998;
+pub const DIALOG_FIELD_TAG: isize = 998;
 const DIALOG_CARD_MARGIN: f64 = 12.0;
 
 define_class!(
@@ -713,12 +713,13 @@ unsafe fn build_dialog(
             let _: Retained<AnyObject> = msg_send![&*alert, addButtonWithTitle: &*ns(title)];
         }
         let field: Option<Retained<AnyObject>> = request.field.as_ref().map(|value| {
-            let field: Retained<AnyObject> = msg_send![objc2::class!(NSTextField), new];
+            let field: Retained<AnyObject> =
+                msg_send![objc2::class!(NSTextField), textFieldWithString: &*ns(value)];
             let _: () = msg_send![
                 &*field,
-                setFrame: NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(260.0, 24.0))
+                setFrame: NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(340.0, 24.0))
             ];
-            let _: () = msg_send![&*field, setStringValue: &*ns(value)];
+            let _: () = msg_send![&*field, setUsesSingleLineMode: true];
             let _: () = msg_send![&*field, setTag: DIALOG_FIELD_TAG];
             let _: () = msg_send![&*field, setDelegate: delegate];
             let _: () = msg_send![&*alert, setAccessoryView: &*field];

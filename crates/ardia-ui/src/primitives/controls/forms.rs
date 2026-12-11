@@ -1526,15 +1526,6 @@ fn pressing(
 pub mod field_metrics {
     pub const TEXT_HEIGHT: f32 = 24.;
     pub const MULTILINE_HEIGHT: f32 = 96.;
-    pub const SEARCH_HEIGHT: f32 = 28.;
-    pub const SEARCH_GLYPH: f32 = 12.;
-    pub const SEARCH_GLYPH_BOX: f32 = 14.;
-    pub const BARE_SEARCH_GLYPH: f32 = 13.;
-    pub const BARE_SEARCH_GLYPH_BOX: f32 = 16.;
-    pub const CLEAR_GLYPH: f32 = 12.;
-    pub const CLEAR_DISC: f32 = 10.;
-    pub const CLEAR_CROSS: f32 = 6.;
-    pub const CLEAR_GLYPH_BOX: f32 = 16.;
 }
 
 pub fn field_box(p: &Palette) -> gpui::Div {
@@ -1573,113 +1564,6 @@ pub fn multiline_field_box(p: &Palette, invalid: bool) -> gpui::Div {
         .py(px(space::M))
         .items_start()
         .line_height(px(line_height::PROSE_BODY))
-}
-
-pub fn search_field_box(p: &Palette) -> gpui::Div {
-    div()
-        .h(px(field_metrics::SEARCH_HEIGHT))
-        .px(px(space::M))
-        .gap(px(space::XS))
-        .rounded(px(radius::tile()))
-        .bg(p.field)
-        .border(px(THICK_HAIRLINE))
-        .border_color(p.field_border)
-        .flex()
-        .flex_row()
-        .items_center()
-        .text_size(px(type_size::body()))
-        .text_color(p.text)
-        .child(
-            div()
-                .flex_none()
-                .size(px(field_metrics::SEARCH_GLYPH_BOX))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(icon(
-                    Icon::Search,
-                    field_metrics::SEARCH_GLYPH,
-                    p.text_secondary,
-                )),
-        )
-}
-
-pub fn bare_search_field(p: &Palette) -> gpui::Div {
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(space::S))
-        .text_size(px(type_size::title()))
-        .text_color(p.text)
-        .child(
-            div()
-                .flex_none()
-                .size(px(field_metrics::BARE_SEARCH_GLYPH_BOX))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(icon(
-                    Icon::Search,
-                    field_metrics::BARE_SEARCH_GLYPH,
-                    p.text_secondary,
-                )),
-        )
-}
-
-pub fn search_clear_button(
-    id: impl Into<ElementId>,
-    p: &Palette,
-    on_clear: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    SearchClear {
-        id: id.into(),
-        p: *p,
-        on_clear: Rc::new(on_clear),
-    }
-}
-
-#[derive(IntoElement)]
-struct SearchClear {
-    id: ElementId,
-    p: Palette,
-    on_clear: ClickHandler,
-}
-
-impl RenderOnce for SearchClear {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let p = self.p;
-        let key = press_key(&self.id, "clear");
-        let (element, shown) =
-            pressing(div().id(self.id), key, Some(press_scale::ICON), window, cx);
-        let on_clear = self.on_clear;
-        element
-            .flex_none()
-            .size(px(field_metrics::CLEAR_GLYPH_BOX))
-            .flex()
-            .items_center()
-            .justify_center()
-            .tooltip(tooltip("Clear".into(), &p))
-            .on_click(move |event, window, cx| on_clear(event, window, cx))
-            .child(press_scaled(
-                div()
-                    .size(px(field_metrics::CLEAR_GLYPH_BOX))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        div()
-                            .size(px(field_metrics::CLEAR_DISC))
-                            .rounded(px(capsule(field_metrics::CLEAR_DISC)))
-                            .bg(p.text_tertiary)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(icon(Icon::XMark, field_metrics::CLEAR_CROSS, p.field)),
-                    ),
-                shown.scale,
-            ))
-    }
 }
 
 pub fn hover_fill_tween(tween: &mut Tween, shown: bool, instant: bool, now: Instant) {

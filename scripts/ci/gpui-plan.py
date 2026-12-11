@@ -28,6 +28,7 @@ BUNDLE = (
     "*/Cargo.lock",
     "third_party/gpui/*",
     "scripts/build-gpui-macos*",
+    "scripts/lib/releases.sh",
     "scripts/release/gpui-*",
     "resources/*",
     "*/resources/*",

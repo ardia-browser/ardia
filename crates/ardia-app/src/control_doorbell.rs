@@ -957,10 +957,6 @@ impl AppCoordinator {
         self.run_prompt_steps(steps);
     }
 
-    pub fn showing_control_ask(&self) -> Option<u64> {
-        self.control_gate().state.lock().prompts.showing()
-    }
-
     fn run_prompt_steps(&self, steps: Vec<PromptStep>) {
         for step in steps {
             match step {

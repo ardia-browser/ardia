@@ -679,10 +679,6 @@ pub fn toast_opacity_now(
     toast_pose_now(toast, hold, now, false, leave_start).opacity
 }
 
-pub fn toast_moving(toast: &Toast, now: i64, leave_start: Option<i64>) -> bool {
-    toast_moving_late(toast, 0, now, leave_start)
-}
-
 pub fn toast_moving_late(toast: &Toast, late: i64, now: i64, leave_start: Option<i64>) -> bool {
     let age = (now - toast.created_at - late) as f32;
     age < toast_motion::ARRIVE_MS
@@ -761,10 +757,6 @@ fn chips(c: &Chrome, toast: &Toast, focusable: bool) -> Vec<AnyElement> {
                 .into_any_element()
         })
         .collect()
-}
-
-pub fn icon_age(toast: &Toast, now: i64) -> Duration {
-    Duration::from_millis((now - toast.created_at).max(0) as u64)
 }
 
 pub fn capsule_chars(room: Option<f32>) -> usize {

@@ -17,7 +17,6 @@ pub const POPUP_MIN: (f32, f32) = (25.0, 25.0);
 pub const POPUP_MAX: (f32, f32) = (800.0, 600.0);
 pub const POPUP_EDGE: f32 = 8.0;
 pub const POPUP_GAP: f32 = 6.0;
-pub const MANAGE_URL: &str = "chrome://extensions";
 pub const WEB_STORE_URL: &str = "https://chromewebstore.google.com/category/extensions";
 
 thread_local! {

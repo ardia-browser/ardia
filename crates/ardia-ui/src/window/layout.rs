@@ -109,10 +109,6 @@ impl ChromeLayout {
         self.undocked_card_width = (self.undocked_card_width - undocked_room).max(0.0);
     }
 
-    pub fn reserve_dock_room(&mut self, sizes: [f32; 4]) -> [Option<Rect>; 4] {
-        self.reserve_dock_room_with_side_room(sizes, 0.0)
-    }
-
     fn reserve_dock_room_with_side_room(
         &mut self,
         sizes: [f32; 4],

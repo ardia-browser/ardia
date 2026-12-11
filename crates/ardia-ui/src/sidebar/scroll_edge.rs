@@ -14,7 +14,6 @@ use crate::window::chrome::Chrome;
 use crate::window::layout::ChromeLayout;
 use ardia_state::model::EffectiveLayout;
 
-pub const EDGE_GAP: f32 = 4.0;
 pub const EDGE_INSET: f32 = 1.0;
 pub const EDGE_FADE: Duration = Duration::from_millis(ardia_theme::motion::SCROLL_EDGE_FADE_MS);
 pub const SCROLLED_PAST: f32 = 0.5;

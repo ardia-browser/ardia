@@ -259,7 +259,7 @@ pub fn side_panel(
                 ),
         )
         .child(div().h(px(0.5)).flex_none().bg(p.divider))
-        .child(div().flex_1().min_h_0().bg(gpui::white()).children(body))
+        .child(div().flex_1().min_h_0().children(body))
         .child(
             div()
                 .id("side-panel-resize")

@@ -88,7 +88,6 @@ impl UnloadProfilesAfter {
 
 pub const INTERFACE_SCALE_MIN: f64 = 0.8;
 pub const INTERFACE_SCALE_MAX: f64 = 1.5;
-pub const INTERFACE_SCALE_STEP: f64 = 0.05;
 pub const TAB_CORNERS_MAX: f64 = 20.0;
 pub const DEFAULT_PAGE_ZOOM_STOPS: [(u16, f64); 11] = [
     (50, 0.5),
@@ -761,10 +760,6 @@ impl Settings {
         } else {
             self.split_link_modifier
         }
-    }
-
-    pub fn clean_up_after_hours(&self) -> Option<f64> {
-        self.clean_up_inactive_tabs_after_minutes.map(|m| m / 60.0)
     }
 
     pub fn to_value(&self) -> Value {

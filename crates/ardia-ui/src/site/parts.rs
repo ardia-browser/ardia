@@ -29,7 +29,6 @@ pub type Change = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 pub const SITE_PANEL_WIDTH: f32 = 288.0;
 pub const SITE_GAP: f32 = space::M;
 pub const ACTION_HEIGHT: f32 = 40.0;
-pub const CAPTION_HEIGHT: f32 = 44.0;
 pub const EXTENSION_HEIGHT: f32 = 36.0;
 pub const SECTION_TOP: f32 = space::XL;
 pub const SECTION_GAP: f32 = space::M;

@@ -603,10 +603,6 @@ pub fn restore_arc(
     groups::restore_arc_folders(host, holder, Some(window), profile);
 }
 
-pub fn menu_alternate(window: &Window) -> bool {
-    window.modifiers().alt
-}
-
 pub fn show_native(
     host: &Arc<dyn UiHost>,
     items: Vec<NativeMenuItem>,

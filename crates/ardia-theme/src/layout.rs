@@ -1,7 +1,6 @@
 use serde::{Deserialize, Serialize};
 
 pub const CARD_INSET: f32 = 9.0;
-pub const DIA_CARD_INSET: f32 = 6.0;
 pub const DEFAULT_WINDOW_CORNER_RADIUS: f32 = 16.0;
 pub const PAGE_FRAME_MIN: u8 = 0;
 pub const PAGE_FRAME_MAX: u8 = 12;
@@ -270,13 +269,11 @@ impl<'de> Deserialize<'de> for SidebarTextSize {
 pub mod sidebar {
     pub const HEADER: f32 = 46.0;
     pub const INSET: f32 = super::CARD_INSET;
-    pub const DIA_INSET: f32 = 6.0;
     pub const PINNED_TOP: f32 = 54.0;
     pub const PINNED_TILE_HEIGHT: f32 = 41.0;
     pub const PINNED_TILE_GAP: f32 = 6.0;
     pub const PINNED_TILE_RADIUS: f32 = 10.0;
     pub const PINNED_RESTING_HAIRLINE: f32 = 0.5;
-    pub const SELECTED_RING_WIDTH: f32 = 3.0;
     pub const ROW_HEIGHT: f32 = 34.0;
     pub const ROW_GAP: f32 = 3.0;
     pub const ROW_PITCH: f32 = ROW_HEIGHT + ROW_GAP;
@@ -285,30 +282,21 @@ pub mod sidebar {
     pub const ROW_FAVICON: f32 = 16.0;
     pub const ROW_TITLE_GAP: f32 = 5.0;
     pub const DIA_ROW_TITLE_GAP: f32 = 7.0;
-    pub const ROW_CLOSE_SLOT: f32 = 22.0;
     pub const ROW_SELECTED_HAIRLINE: f32 = 0.5;
     pub const GROUP_INDENT: f32 = 16.0;
     pub const GROUP_BORDER: f32 = 0.5;
     pub const GROUP_RADIUS: f32 = 12.0;
     pub const GROUP_INSET: f32 = 3.0;
-    pub const PINNED_DIVIDER_BAND: f32 = 14.0;
     pub const SCROLL_EDGE_LINE: f32 = 1.0;
     pub const FOOTER_HEIGHT: f32 = 41.0;
     pub const SWITCHER_BAND_HEIGHT: f32 = 28.0;
-    pub const SWITCHER_SIDE_INSET: f32 = 31.0;
     pub const SWITCHER_DOT: f32 = 6.0;
     pub const SWITCHER_ITEM: f32 = 12.0;
-    pub const SWITCHER_MAX_WIDTH: f32 = 84.0;
     pub const SWITCHER_ALPHA_SELECTED: f32 = 0.85;
     pub const SWITCHER_ALPHA_HOVERED: f32 = 0.4;
     pub const SWITCHER_ALPHA_REST: f32 = 0.2;
     pub const PROFILE_NAME_MIN_TRUNCATED: f32 = 52.0;
-    pub const DOWNLOADS_BUTTON_CENTER: [f32; 2] = [166.0, 26.0];
     pub const SPINNER_SIZE: f32 = 12.0;
-    pub const SPINNER_LINE: f32 = 1.5;
-    pub const SPINNER_STROKE_END: f32 = 0.72;
-    pub const SPINNER_TRACK_ALPHA: f32 = 0.18;
-    pub const SPINNER_MIN_ROW_WIDTH: f32 = 48.0;
 
     pub const MINIMALISM_ROW_HEIGHT: f32 = 28.0;
     pub const MINIMALISM_ROW_GAP: f32 = 2.0;
@@ -445,23 +433,6 @@ pub mod lights {
         };
         [X, frame + BELOW_CARD_TOP - lift]
     }
-
-    pub fn sidebar_center(trailing: bool, window_width: f32, offset: f32, frame: f32) -> [f32; 2] {
-        let [x, y] = center(frame, false);
-        if trailing {
-            [window_width - (x + offset), y]
-        } else {
-            [x - offset, y]
-        }
-    }
-
-    pub fn off_window(x: f32, trailing: bool) -> bool {
-        if trailing {
-            x <= -REACH / 4.0
-        } else {
-            x + REACH <= 0.0
-        }
-    }
 }
 
 pub mod toolbar {
@@ -505,11 +476,7 @@ pub mod toolbar {
     pub const ICON_CENTERS: [f32; 4] = [21.0, 56.0, 92.0, 127.0];
     pub const GLYPH: f32 = 13.0;
     pub const BREADCRUMB_X: f32 = 153.0;
-    pub const HOVER_SQUARE: f32 = 30.0;
-    pub const HOVER_RADIUS: f32 = 7.0;
-    pub const URL_PILL_RADIUS: f32 = 8.0;
     pub const EXTENSION_ICON: f32 = 16.0;
-    pub const EXTENSION_PITCH: f32 = 30.25;
     pub const ITEM_GAP: f32 = 2.0;
 
     pub const fn row(compact: bool) -> &'static ToolbarRow {
@@ -546,18 +513,6 @@ pub mod command_bar {
     pub const NTP_RADIUS: f32 = 20.0;
     pub const NTP_HEIGHT: f32 = 112.0;
     pub const NTP_MIN_X: f32 = 14.0;
-    pub const NTP_LOGO_SIZE: f32 = 76.0;
-    pub const NTP_LOGO_ABOVE_BAR: f32 = 48.6;
-    pub const NTP_LOGO_VIEW: f32 = 84.0;
-    pub const URL_PANEL_RADIUS: f32 = 16.0;
-    pub const URL_INPUT_ROW: f32 = 54.0;
-    pub const URL_SUGGESTION_ROW: f32 = 36.0;
-    pub const URL_FOOTER_ROW: f32 = 53.0;
-    pub const URL_SELECTED_RADIUS: f32 = 10.0;
-    pub const URL_SELECTED_INSET: f32 = 4.0;
-    pub const URL_TEXT_LEFT: f32 = 48.0;
-    pub const URL_ICON_CENTER: f32 = 30.0;
-    pub const URL_PANEL_OUTSET: f32 = 41.0;
 
     pub fn ntp_width(view_width: f32) -> f32 {
         if view_width < 708.0 {
@@ -580,25 +535,15 @@ pub mod command_bar {
 
 pub mod tab_strip {
     pub const CARD_TOP: f32 = 42.0;
-    pub const SIDE_INSET: f32 = 6.0;
-    pub const CENTER_Y: f32 = 21.0;
-    pub const PINNED_GROUP_X: f32 = 86.0;
     pub const PINNED_ITEM: f32 = 34.0;
     pub const PINNED_ITEM_GAP: f32 = 2.0;
     pub const ITEM_HEIGHT: f32 = 32.0;
-    pub const ITEM_RADIUS: f32 = 10.0;
     pub const TAB_WIDTH: f32 = 173.0;
     pub const TAB_PITCH: f32 = 177.0;
     pub const TAB_MIN_WITH_FAVICON: f32 = 32.0;
     pub const TAB_MIN_SHARED_FAVICON: f32 = 64.0;
     pub const TAB_MIN_SELECTED: f32 = 128.0;
-    pub const TAB_FAVICON_ONLY_BELOW: f32 = 52.0;
-    pub const TAB_CLOSE_MIN_WIDTH: f32 = 84.0;
-    pub const SELECTED_TOP: f32 = 3.0;
-    pub const SELECTED_FLARE: f32 = 15.0;
-    pub const PLUS_BUTTON: f32 = 32.0;
     pub const EDGE_FADE: f32 = 88.0;
-    pub const EDGE_FADE_OPACITY: f32 = 0.25;
     pub const GROUP_GAP: f32 = 8.0;
 
     pub fn pinned_group_width(count: usize) -> f32 {
@@ -650,15 +595,8 @@ pub mod tab_strip {
 
 pub mod split_target {
     pub const REST: [f32; 2] = [0.132, 0.383];
-    pub const GROWN: [f32; 2] = [0.215, 0.611];
     pub const HOVERED: [f32; 2] = [0.241, 0.69];
-    pub const REST_SIDE: f32 = 37.5;
-    pub const GROWN_SIDE: f32 = 30.0;
-    pub const LEAN: f32 = 0.43;
     pub const RADIUS: f32 = 20.0;
-    pub const DASH_INSET: f32 = 9.5;
-    pub const SHOW_DISTANCE: f32 = 26.0;
-    pub const DRAG_CARD: [f32; 2] = [209.0, 110.0];
 }
 
 #[cfg(test)]

@@ -21,7 +21,6 @@ use crate::window::chrome::Chrome;
 pub const COMMIT_ID: &str = "tabSwitcherCommit";
 pub const CLOSE_ROW_ID: &str = "tabSwitcherCloseRow";
 pub const KEY_ID: &str = "tabSwitcherKey";
-pub const MOUNT_AFTER: Duration = Duration::from_millis(70);
 pub const SHOW_AFTER: Duration = Duration::from_millis(140);
 pub const CARD: f32 = 168.0;
 pub const SHOT_ASPECT: f32 = 1.6;

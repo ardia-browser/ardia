@@ -833,7 +833,7 @@ test("the Agent check workflow offers exactly the runners scripts/agent/run acce
   assert.deepEqual(options, ["macos", "ubuntu", "windows", "windows-arm"]);
 });
 
-test("the Agent check workflow maps windows to windows-latest and windows-arm to windows-11-arm", () => {
+test("the Agent check workflow runs each runner on the free GitHub runner gpui.yml saves that cache from", () => {
   const runsOn = workflowText.match(/^  run:\n(?:.*\n)*?    runs-on: (.+)$/m)[1];
   const pick = (runner) => {
     for (const [, name, label] of runsOn.matchAll(/inputs\.runner == '([a-z-]+)' && '([^']+)'/g)) if (name === runner) return label;

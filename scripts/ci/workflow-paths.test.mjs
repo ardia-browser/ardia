@@ -174,6 +174,43 @@ test("Linux engine fixtures start on every repository file its fixture suites re
   assert.match(workflow("linux-engine-fixtures.yml"), /^  push:\n    branches: \[main\]\n    paths: \*linux$/m);
 });
 
+test("linux.yml skips a change made only of macOS sources, and still starts on code every platform compiles", () => {
+  const triggers = triggerPaths(workflow("linux.yml"), "pull_request");
+  for (const path of ["crates/ardia-engine/src/macos/probe.mm", "crates/ardia-app/swift/translate/Probe.swift", "crates/ardia-app/src/probe_macos.rs", "crates/ardia-app/tests/macos_integration/probe.rs", "third_party/gpui/gpui_macos/src/probe.rs"]) {
+    assert.ok(!matched(triggers, path), `${path} is macOS-only, so it doesn't start linux.yml`);
+  }
+  for (const path of ["crates/ardia-app/src/webkit/probe.rs", "crates/ardia-app/src/probe.rs", "third_party/gpui/gpui_linux/src/probe.rs", "scripts/ci/free-disk.sh"]) {
+    assert.ok(matched(triggers, path), `${path} builds into the Linux app, so it starts linux.yml`);
+  }
+  assert.match(workflow("linux.yml"), /^  push:\n    branches: \[main\]\n    paths: \*linux$/m);
+});
+
+test("gpui.yml skips its Blacksmith macOS jobs on a draft unless it's labelled full-ci or land, and runs them once it's ready", () => {
+  const text = workflow("gpui.yml");
+  assert.match(text, /^  pull_request:\n    types: \[opened, synchronize, reopened, ready_for_review\]$/m);
+  for (const name of ["GPUI macOS \\(native\\)", "GPUI macOS bundle"]) {
+    assert.match(text, new RegExp(`name: ${name}\\n    needs: plan\\n    if: \\$\\{\\{ [^\\n]*needs\\.plan\\.outputs\\.macos == 'true' \\}\\}\\n    runs-on: blacksmith-6vcpu-macos-27\\n`));
+  }
+  assert.match(text, /case "\$labels" in \*'"full-ci"'\* \| \*'"land"'\*\) ;; \*\) macos=false ;; esac/);
+  assert.match(text, /if \[ "\$NEED_MACOS" = true \]; then\n {12}\[ "\$MACOS_RESULT" = success \]/, "GPUI crates still requires macOS whenever the plan runs it");
+});
+
+test("gpui.yml runs a main push only on its pull request paths, every release tag in full, and cancels a superseded main run", () => {
+  const text = workflow("gpui.yml");
+  assert.match(text, /^  pull_request:\n    types: [^\n]*\n    paths: &gpui$/m);
+  assert.match(text, /^  push:\n    branches: \[main\]\n    tags: \["v\*"\]\n    paths: \*gpui$/m, "GitHub doesn't apply path filters to tag pushes, so a release tag runs everything");
+  assert.match(text, /^  group: gpui-\$\{\{ github\.ref_type == 'tag' && github\.run_id \|\| github\.ref \}\}\n  cancel-in-progress: true$/m);
+  const triggers = triggerPaths(text, "pull_request");
+  for (const path of ["crates/ardia-app/src/probe.rs", "third_party/gpui/gpui/src/probe.rs", "Cargo.lock", ".github/workflows/gpui.yml"]) assert.ok(matched(triggers, path), `${path} starts gpui.yml`);
+  for (const path of ["version.env", "apps/site/src/content/release-notes/0.0.0-nightly.1.md", "apps/phone/src/lib/probe.ts"]) assert.ok(!matched(triggers, path), `${path} leaves gpui.yml alone, and release preflight carries the run over`);
+  for (const script of ["scripts/build-gpui-macos.sh", "scripts/gpui-checks.sh"]) {
+    const sourced = [...readFileSync(join(REPO, script), "utf8").matchAll(/^\. "\$repo\/(scripts\/lib\/[\w.-]+)"$/gm)].map(([, path]) => path);
+    assert.ok(sourced.length, `${script} still sources shared helpers`);
+    for (const path of sourced) assert.ok(matched(triggers, path), `${script} sources ${path}, so a change to it starts gpui.yml`);
+  }
+  assert.match(workflow("release.yml"), /awk '\/\^    paths: &gpui\$\//, "release preflight reads the same path list to carry a run over");
+});
+
 test("the repository job starts on every test test:root runs and every repository file those tests name", () => {
   const script = JSON.parse(readFileSync(join(REPO, "package.json"), "utf8")).scripts["test:root"];
   const tokens = script.trim().split(/\s+/);

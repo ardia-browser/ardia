@@ -105,10 +105,6 @@ pub fn failed(message: impl Into<String>) -> ControlError {
     ControlError::new("failed", message)
 }
 
-pub fn str_param<'a>(params: &'a Value, key: &str) -> Option<&'a str> {
-    params.get(key).and_then(Value::as_str)
-}
-
 pub fn profile_arg(
     state: &BrowserState,
     id: Option<&Value>,

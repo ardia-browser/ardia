@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-use ardia_engine::PermissionResult;
 use ardia_state::omnibox::url::{display_host, host_of};
 use ardia_state::tabs::{AutofillKind, PermissionKind, SitePrompt, Tab};
 use gpui::Image;
@@ -1276,14 +1275,6 @@ pub fn zoom_icon(zoom: f64) -> &'static str {
 
 pub fn zoom_percent(zoom: f64) -> String {
     format!("{}%", (zoom * 100.0).round() as i64)
-}
-
-pub fn permission_result(accept: bool) -> PermissionResult {
-    if accept {
-        PermissionResult::Accept
-    } else {
-        PermissionResult::Deny
-    }
 }
 
 #[cfg(test)]

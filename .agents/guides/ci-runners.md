@@ -8,7 +8,7 @@ still need more cores, Xcode 27 or a sticky disk.
 
 | Label | Machine | Used for |
 | - | - | - |
-| `ubuntu-24.04` | 4 vCPU, 16 GB | the Land gate, vouch, CLA, stale, the PR shepherd, caches, every `gate`, `changes`, `plan`, `identity`, `coverage`, `tables` and verdict job, `checks.yml`, conventions, deploys, symbolication, the engine bots, `rust.yml`'s Linux jobs, the Android app and lab APK, Linux engine fixtures, the Windows source pack, the release's `preflight`, `checks`, `linux-sign`, `linux-rpm-sign`, `windows-sign`, `publish`, `intel-publish` and `aur`, the iPhone release's App Store Connect jobs, `scripts/agent/run --runner ubuntu` |
+| `ubuntu-24.04` | 4 vCPU, 16 GB | the Land gate, vouch, CLA, stale, the PR shepherd, caches, every `gate`, `changes`, `plan`, `identity`, `coverage`, `tables` and verdict job, `checks.yml`, conventions, deploys, symbolication, the engine bots, `rust.yml`'s Linux jobs, every `gpui.yml` Linux job, `linux.yml` for pull requests and `main`, the Android app and lab APK, Linux engine fixtures, the Windows source pack, the release's `preflight`, `checks`, `linux-sign`, `linux-rpm-sign`, `windows-sign`, `publish`, `intel-publish` and `aur`, the iPhone release's App Store Connect jobs, `scripts/agent/run --runner ubuntu` |
 | `macos-26` | M1, 3 vCPU, 7 GB | `core-rs (macos-latest)`, `scripts/agent/run` on CI (its default `macos` runner) |
 | `windows-latest` | 4 vCPU, 16 GB | the Windows GPUI, lint and `core-rs (windows-latest)` jobs, `scripts/agent/run --runner windows` |
 | `windows-11-arm` | 4 vCPU, 16 GB | the Windows Arm64 GPUI build, `scripts/agent/run --runner windows-arm` |
@@ -19,15 +19,20 @@ Linux jobs pin `ubuntu-24.04`, the release Blacksmith's `ubuntu-2404` image mirr
 
 Android's Gradle runs take the runner's core count (no fixed `--max-workers`), and the Android jobs free disk first as
 the lab APK job always has. Jobs that moved from bigger Blacksmith machines have longer `timeout-minutes` to match.
+The GPUI and Linux build jobs run `scripts/ci/free-disk.sh` first, which deletes unused toolchains only when `/` has
+under 40 GB free (the image had 88 GB in December 2026). The GPUI macOS jobs stay on Blacksmith: on `macos-26`'s
+three cores a cold run took 67 minutes, and the org's Team plan runs at most 5 GitHub macOS jobs at once. On
+runners with fewer than 6 cores `gpui-tests.py` builds the test binaries before Clippy instead of beside it, and
+`GPUI_TESTS_COMMAND_TIMEOUT` overrides its 40-minute limit per command.
 
 ## Blacksmith allowlist (paid)
 
 | Label | Jobs |
 | - | - |
-| `blacksmith-32vcpu-ubuntu-2404` | `gpui.yml` `linux`, `linux.yml` `gpui-x64`, `engine-ci.yml` `pr-tree` and `main-tree`, `engine-seed-tree.yml` `chunk` |
-| `blacksmith-16vcpu-ubuntu-2404` | `gpui.yml` `lint`, `android-release.yml` `release` |
-| `blacksmith-12vcpu-macos-27` | `gpui.yml` `macos` and `bundle`, `ios-release.yml` `release`, `engine-ci.yml` `pr-mac` and `main-mac`, `engine-seed-mac.yml` `chunk`, `release.yml` `build` and `intel-build` |
-| `blacksmith-6vcpu-macos-27` | `ios.yml` `app` and `packages` (each only when `ios.yml`'s `changes` job, `scripts/ci/ios-changes.sh`, finds its inputs changed), `release.yml` `checks-macos`, `sign` and `intel-sign` (they mostly wait on `codesign` and `notarytool`) |
+| `blacksmith-32vcpu-ubuntu-2404` | `linux.yml` `gpui-x64` for a release build only (a `version` input), `engine-ci.yml` `pr-tree` and `main-tree`, `engine-seed-tree.yml` `chunk` |
+| `blacksmith-16vcpu-ubuntu-2404` | `android-release.yml` `release` |
+| `blacksmith-12vcpu-macos-27` | `ios-release.yml` `release`, `engine-ci.yml` `pr-mac` and `main-mac`, `engine-seed-mac.yml` `chunk`, `release.yml` `build` and `intel-build` |
+| `blacksmith-6vcpu-macos-27` | `gpui.yml` `macos` and `bundle` (skipped on a draft pull request unless it's labelled `full-ci` or `land`; `ready_for_review` runs them), `ios.yml` `app` and `packages` (on a pull request each only when `ios.yml`'s `changes` job, `scripts/ci/ios-changes.sh`, finds its inputs changed; pushes to `main` and pull requests labelled `full-ci` or `land` set `IOS_FULL=true` and run both), `release.yml` `checks-macos`, `sign` and `intel-sign` (they mostly wait on `codesign` and `notarytool`) |
 | `blacksmith-6vcpu-macos-26` | `release.yml` `gpui-smoke` and `gpui-update-smoke` (an unlocked desktop session for Accessibility and ScreenCaptureKit; Blacksmith's `macos-27` image boots with `CGSSessionScreenIsLocked=1`) |
 
 macOS 27 ships Xcode 27; the Mac and iPhone workflows pin Xcode 27.1 with `DEVELOPER_DIR`. The engine trees live on
@@ -65,14 +70,14 @@ execution environment.
   never a pull request's), so a `Cargo.lock` bump rebuilds only the crates it changed. `rust-env` picks the save policy
   from `RUNNER_ENVIRONMENT`. Blacksmith runners (Linux and macOS) don't report `github-hosted`, so they save on every
   `main` push (keyed by commit) and on pull requests that change the lockfile. Blacksmith's Linux runners keep those in
-  Blacksmith's own cache, and its macOS runners keep them in GitHub's 10 GB one. GitHub-hosted runners (the Windows
-  jobs) share that 10 GB cache, so there pull requests only restore, and `main` saves one cache per UTC day and
+  Blacksmith's own cache, and its macOS runners keep them in GitHub's repository cache (30 GB since December 2026).
+  GitHub-hosted runners (the Windows and the GPUI Linux jobs) share that cache, so there pull requests only restore, and `main` saves one cache per UTC day and
   lockfile (keyed by day, so concurrent `main` runs race for one entry and the loser skips). The `Caches` workflow keeps only `main`'s newest copy of each, one prefix per architecture
   (`--main-only` and `--newest-only` in `caches.yml`, checked by `scripts/ci/prune-caches.test.mjs`). The job log's
   `Cargo cache:` line says what was restored and why the run saves or not.
-- `scripts/agent/run` on CI restores the Cargo cache the GPUI workflow saved on `main` for the same runner. The GPUI
-  Linux cache is in Blacksmith's store, and the Mac one is keyed by Xcode build, so on `ubuntu-24.04` and `macos-26`
-  a run builds from scratch until those GPUI jobs move too.
+- `scripts/agent/run` on CI restores the Cargo cache the GPUI workflow saved on `main` for the same runner. On
+  `ubuntu-24.04` that is the GPUI Linux job's daily cache. The Mac one is keyed by Xcode build, and the GPUI macOS
+  job runs Xcode 27 on Blacksmith, so a `macos-26` run builds from scratch.
 
 ## Cost
 

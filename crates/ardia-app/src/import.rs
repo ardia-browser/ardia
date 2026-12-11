@@ -923,11 +923,6 @@ pub fn chromium_profiles(definition: &BrowserDefinition, root: &Path) -> Vec<Imp
     out
 }
 
-pub fn browser_profiles(user_data: &Path) -> Vec<ImportBrowserProfile> {
-    let definition = definition("chrome").copied().unwrap_or(BROWSERS[0]);
-    chromium_profiles(&definition, user_data)
-}
-
 fn attach_arc_spaces(home: &Path, user_data: &Path, profiles: &mut [ImportBrowserProfile]) {
     use crate::import_readers::arc_sidebar;
     let Some(folder) = arc_folder_of(user_data) else {

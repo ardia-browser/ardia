@@ -79,8 +79,6 @@ pub use crate::sidebar::footer::{
     switcher_cell, switcher_levels,
 };
 
-pub const LIGHTS_RESERVE: f32 = header::INDICATOR_X;
-pub const PROFILE_NAME_MIN: f32 = sidebar::PROFILE_NAME_MIN_TRUNCATED;
 pub const DOCK_SHARE: f32 = 0.4;
 pub const DOCK_SLACK: f32 = 12.0;
 pub const DOCKED_ROW_PAD: f32 = 6.0;

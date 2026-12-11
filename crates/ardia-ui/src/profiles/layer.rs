@@ -131,10 +131,6 @@ impl PeopleLayer {
         self.picker.as_ref().map(|p| &p.profile)
     }
 
-    pub fn picker_view(&self) -> Option<&Entity<IconPickerView>> {
-        self.picker.as_ref().map(|p| &p.view)
-    }
-
     fn look(&self, window: &Window) -> Look {
         let state = self.host.store().snapshot();
         Look::new(&state, self.window_id.as_str(), window.appearance())

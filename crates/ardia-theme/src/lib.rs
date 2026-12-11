@@ -30,7 +30,3 @@ pub use profile_theme::{
 pub use tokens::{
     AreaLightPalette, ColorRoles, DARK, DiaTokens, LIGHT, ProfileColor, ProfileColorSpec,
 };
-
-pub const fn theme_version() -> &'static str {
-    env!("CARGO_PKG_VERSION")
-}

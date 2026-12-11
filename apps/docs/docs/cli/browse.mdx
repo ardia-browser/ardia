@@ -239,7 +239,7 @@ ardia browse download "text=Export CSV" ./export.csv    # click and save what it
 ardia browse wait --download ./report.pdf               # wait for the next download
 ```
 
-Ardia blocks both on purpose. Saving a download is a browser-wide setting that would change downloads for every profile, private ones included, so the command fails with `policy_refused` and says so. Updating Ardia doesn't lift it. For a public file, `ardia browse read --http --raw <url>` fetches it; otherwise save the file yourself.
+Ardia blocks both on purpose. Saving a download is a browser-wide setting that would change downloads for every profile, private ones included, so the command fails with `policy_refused` and says so. Updating Ardia doesn't lift it. For a public text or JSON file, `ardia browse read --http --raw <url>` fetches it; otherwise save the file yourself.
 
 ## Wait for things
 
@@ -464,7 +464,7 @@ These work with every `ardia browse` command:
 `--json` and output redirected to a file are never cut short. The full list is in the [reference](/cli/reference#ardia-browse).
 
 <Callout type="note">
-  Some commands need Ardia 0.2.49 or later: `cookies`, `state`, most of `set`, `network route`, `upload`, `download`, `highlight`, `clipboard`, `trace`, `profiler`, `record` and `stream`. An older Ardia refuses them with `policy_refused`. Updating Ardia fixes it.
+  Some commands need Ardia 0.2.49 or later: `cookies`, `state`, most of `set`, `network route`, `upload`, `highlight`, `clipboard`, `trace`, `profiler`, `record` and `stream`. An older Ardia refuses them with `policy_refused`. Updating Ardia fixes it. `download`, `wait --download` and `set permission` are different: Ardia blocks them on purpose, and updating doesn't lift it.
 </Callout>
 
 ## Exit codes

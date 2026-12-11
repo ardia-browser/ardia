@@ -190,6 +190,7 @@ static void PressingTheDocumentPipNeverClosesIt() {
   UserIn(YES, pip, YES);
   Expect(TakeCalls().count == 0,
          "a press on the document PiP that activates Ardia (its leave call button) neither closes the PiP nor shows the tab");
+  Expect(!ardia_pip_user_in_another_app(), "other tabs (WebKit's) still count the person as in Ardia while they use the PiP");
 
   UserIn(NO, nil, NO);
   Expect(TakeCalls().count == 0, "the click lands in the PiP and Ardia going back behind tells Chrome nothing new");

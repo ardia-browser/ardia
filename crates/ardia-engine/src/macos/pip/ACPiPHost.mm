@@ -55,9 +55,7 @@ void WatchSight();
 
 }
 
-extern "C" bool ardia_pip_user_in_another_app(void) {
-  return !NSApp.isActive || ardia_pip::ActiveOnlyForPictureInPicture() || ardia_pip::InteractingWithPictureInPicture();
-}
+extern "C" bool ardia_pip_user_in_another_app(void) { return !NSApp.isActive || ardia_pip::ActiveOnlyForPictureInPicture(); }
 
 extern "C" bool ardia_pip_is_video_window(void *_Nullable window) {
   return window && [ArdiaPiPController forWindow:(__bridge NSWindow *)window] != nil;

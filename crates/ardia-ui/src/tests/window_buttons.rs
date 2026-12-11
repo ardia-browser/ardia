@@ -1019,3 +1019,72 @@ fn linux_profile_name_keeps_its_place_after_the_left_buttons_while_the_sidebar_s
         "the profile name holds its place mid-slide: {docked:?} then {sliding:?}"
     );
 }
+
+#[gpui::test]
+fn linux_narrow_sidebar_keeps_update_and_downloads_inside_beside_three_left_buttons(
+    cx: &mut TestAppContext,
+) {
+    use gpui::WindowButton as B;
+    let _linux = DrawnAsLinux::on();
+    for side in ["left", "right"] {
+        let browser = Browser::open(cx);
+        browser.new_tab(cx, "https://example.com/");
+        set(&browser, cx, "addressBar", "toolbar");
+        set(&browser, cx, "windowButtons", "native");
+        browser.act(
+            cx,
+            Action::UpdateSettings {
+                patch: SettingsPatch::new().set(
+                    "sidebarWidth",
+                    f64::from(ardia_theme::layout::SIDEBAR_MIN_WIDTH),
+                ),
+                from_sync: false,
+            },
+        );
+        set(&browser, cx, "sidebarSide", side);
+        add_download(&browser, cx);
+        browser
+            .host
+            .set_pending_update(Some(crate::host::PendingUpdate {
+                version: "0.2.51 Nightly 2".into(),
+                downloaded: true,
+            }));
+        let _desktop = DesktopLayout::of(&[B::Close, B::Minimize, B::Maximize], &[]);
+        browser.redraw(cx);
+        let case = format!("160 pt {side} sidebar, close,minimize,maximize:");
+        let sidebar = browser.bounds(cx, "sidebar").expect("the sidebar");
+        assert_eq!(
+            f32::from(sidebar.size.width) / crate::scale::current(),
+            ardia_theme::layout::SIDEBAR_MIN_WIDTH,
+            "{case}: the sidebar is at its narrowest"
+        );
+        let viewport = browser
+            .handle
+            .update(cx, |_, window, _| window.viewport_size().width)
+            .expect("the window is open");
+        let maximize = browser
+            .bounds(cx, "caption-maximize")
+            .unwrap_or_else(|| panic!("{case}: the left buttons are drawn"));
+        assert!(
+            sidebar.contains(&maximize.center()),
+            "{case}: the left buttons sit in the sidebar {maximize:?} in {sidebar:?}"
+        );
+        for selector in ["update-button", "downloads-button"] {
+            let action = browser
+                .bounds(cx, selector)
+                .unwrap_or_else(|| panic!("{case}: {selector} is still offered"));
+            assert!(
+                action.left() >= sidebar.left() && action.right() <= sidebar.right(),
+                "{case}: {selector} {action:?} inside {sidebar:?}"
+            );
+            assert!(
+                action.right() <= viewport,
+                "{case}: {selector} {action:?} inside the window"
+            );
+            assert!(
+                apart(action, maximize) || action.top() >= maximize.bottom(),
+                "{case}: {selector} {action:?} clear of the left buttons {maximize:?}"
+            );
+        }
+    }
+}

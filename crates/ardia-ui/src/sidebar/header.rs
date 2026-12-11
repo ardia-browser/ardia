@@ -85,7 +85,35 @@ pub fn indicator_shape(room: f32, text_width: f32, wanted: bool) -> IndicatorSha
 }
 
 pub fn downloads_in_footer(c: &Chrome) -> bool {
-    c.layout.sidebar_shows_address()
+    c.layout.sidebar_shows_address() || header_actions_crowded(c)
+}
+
+fn header_menu_room(c: &Chrome) -> f32 {
+    if header_menu(c) {
+        TOOLS_PLATE + DOWNLOADS_GAP
+    } else {
+        0.0
+    }
+}
+
+fn header_actions_crowded(c: &Chrome) -> bool {
+    let overhang = dia_leading_overhang(c);
+    if overhang <= 0.0 || c.layout.strip.is_some() {
+        return false;
+    }
+    let update = crate::sidebar::update_button::width(c, crate::sidebar::update_button::Fit::Icon);
+    let downloads = if has_downloads(c) {
+        DOWNLOADS_SIZE
+    } else {
+        0.0
+    };
+    let gap = if update > 0.0 && downloads > 0.0 {
+        crate::sidebar::update_button::GAP
+    } else {
+        0.0
+    };
+    INDICATOR_X + overhang + update + gap + downloads + header_menu_room(c) + HEADER_RIGHT
+        > c.layout.sidebar_width + 0.01
 }
 
 pub fn minimal_parts_hidden(c: &Chrome) -> bool {
@@ -923,10 +951,14 @@ pub fn header(c: &Chrome) -> AnyElement {
     let profile_shown = !ardia_theme::theme_look::hides("profile");
     let centred = c.window.is_full_screen();
     let sides = if centred { 2.0 } else { 1.0 };
-    let menu_room = if header_menu(c) {
-        TOOLS_PLATE + DOWNLOADS_GAP
-    } else {
-        0.0
+    let menu_room = header_menu_room(c);
+    let actions_here = !downloads_in_footer(c);
+    let update_slot = |fit| {
+        if actions_here {
+            crate::sidebar::update_button::slot(c, fit)
+        } else {
+            0.0
+        }
     };
     let overhang = if centred {
         0.0
@@ -941,17 +973,26 @@ pub fn header(c: &Chrome) -> AnyElement {
         - overhang;
     let fit = crate::sidebar::update_button::fit_for(
         buttons_room,
-        sides * crate::sidebar::update_button::slot(c, crate::sidebar::update_button::Fit::Label),
+        sides * update_slot(crate::sidebar::update_button::Fit::Label),
         if profile_shown && indicator_wanted(c) {
             INDICATOR_ICON_WIDTH
         } else {
             0.0
         },
     );
-    let update = crate::sidebar::update_button::update_button(c, fit);
-    let room = buttons_room - sides * crate::sidebar::update_button::slot(c, fit);
+    let update = actions_here
+        .then(|| crate::sidebar::update_button::update_button(c, fit))
+        .flatten();
+    let room = buttons_room - sides * update_slot(fit);
     let leading = if centred {
-        centred_leading(crate::sidebar::update_button::width(c, fit), downloads_here)
+        centred_leading(
+            if actions_here {
+                crate::sidebar::update_button::width(c, fit)
+            } else {
+                0.0
+            },
+            downloads_here,
+        )
     } else {
         INDICATOR_X + overhang
     };

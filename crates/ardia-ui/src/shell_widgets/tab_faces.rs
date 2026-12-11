@@ -54,13 +54,15 @@ impl TabFace {
         let text = |name: &str| props.get(name).and_then(serde_json::Value::as_str);
         let flag = |name: &str| props.get(name).and_then(serde_json::Value::as_bool);
         let url = clip(text("url").unwrap_or(""), MAX_FACE_URL_BYTES);
-        let title = clip(text("title").unwrap_or("").trim(), MAX_FACE_TITLE_BYTES);
-        let title = if title.is_empty() { url } else { title };
+        let title = shown_title(
+            url,
+            clip(text("title").unwrap_or("").trim(), MAX_FACE_TITLE_BYTES),
+        );
         let icon = text("icon");
         TabFace {
             url: SharedString::from(url.to_owned()),
-            title: SharedString::from(title.to_owned()),
-            favicon: favicon_of(url, text("favicon"), icon, title),
+            favicon: favicon_of(url, text("favicon"), icon, &title),
+            title: SharedString::from(title),
             custom_icon: icon.is_some_and(|icon| !icon.trim().is_empty()),
             active: flag("active").unwrap_or(false),
             selected: flag("selected").unwrap_or(false),
@@ -92,6 +94,18 @@ impl TabFace {
             None
         }
     }
+}
+
+fn shown_title(url: &str, title: &str) -> String {
+    let mut tab = ardia_state::tabs::Tab::new(
+        ardia_state::TabId::new("shell-face"),
+        ardia_state::WindowId::new("shell-face"),
+        ardia_state::ProfileId::default_profile(),
+        url,
+        0,
+    );
+    tab.title = title.to_owned();
+    crate::window::chrome::display_title(&tab)
 }
 
 pub(super) fn face_width(cx: &WidgetContext<'_>, fallback: f32) -> f32 {
@@ -500,9 +514,31 @@ mod tests {
     }
 
     #[test]
-    fn an_untitled_face_names_itself_by_its_url_and_long_text_is_clipped() {
+    fn an_untitled_face_names_itself_like_the_sidebar_and_long_text_is_clipped() {
+        for (url, title) in [
+            ("https://www.example.com/a/", "  "),
+            ("https://example.com/a", ""),
+            ("", ""),
+            ("about:blank", "about:blank"),
+            ("https://example.com/a", " Inbox\nUnread "),
+        ] {
+            let mut tab = ardia_state::tabs::Tab::new(
+                ardia_state::TabId::new("t"),
+                ardia_state::WindowId::new("w"),
+                ardia_state::ProfileId::default_profile(),
+                url,
+                0,
+            );
+            tab.title = title.trim().to_owned();
+            assert_eq!(
+                TabFace::of(&json!({ "url": url, "title": title })).title,
+                crate::window::chrome::tab_title(&tab),
+                "{url:?} titled {title:?}"
+            );
+        }
         let untitled = TabFace::of(&json!({ "url": "https://example.com/a", "title": "  " }));
-        assert_eq!(untitled.title.as_ref(), "https://example.com/a");
+        assert_eq!(untitled.title.as_ref(), "example.com/a");
+        assert_eq!(TabFace::of(&json!({})).title.as_ref(), "New Tab");
         let long = "é".repeat(MAX_FACE_TITLE_BYTES);
         let clipped = TabFace::of(&json!({ "title": long }));
         assert!(clipped.title.len() <= MAX_FACE_TITLE_BYTES);

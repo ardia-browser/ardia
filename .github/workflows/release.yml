@@ -244,7 +244,7 @@ jobs:
           echo "GPUI_TREE=$tree" >> "$GITHUB_ENV"
           "$GITHUB_WORKSPACE/scripts/ci/rustup.sh"
           export PATH="$HOME/.cargo/bin:$PATH"
-          if ! (cd "$tree" && rustup show active-toolchain); then (cd "$tree" && "$GITHUB_WORKSPACE/scripts/ci/rustup.sh" toolchain install); fi
+          if ! (cd "$tree" && RUSTUP_AUTO_INSTALL=0 rustup show active-toolchain); then (cd "$tree" && "$GITHUB_WORKSPACE/scripts/ci/rustup.sh" toolchain install); fi
           "$GITHUB_WORKSPACE/scripts/ci/metal-toolchain.sh"
           echo "- GPUI port: \`$(git -C "$tree" rev-parse HEAD)\`, engine \`$("$tree/engine/engine-key.sh" --platform macos | cut -c1-12)\`" >> "$GITHUB_STEP_SUMMARY"
       - id: xcode
@@ -620,7 +620,7 @@ jobs:
           [ -f "$GPUI_TREE/crates/ardia-app/Cargo.toml" ] || { echo "::error::no crates/ardia-app at the port commit"; exit 1; }
           "$GITHUB_WORKSPACE/scripts/ci/rustup.sh"
           export PATH="$HOME/.cargo/bin:$PATH"
-          if ! (cd "$GPUI_TREE" && rustup show active-toolchain); then (cd "$GPUI_TREE" && "$GITHUB_WORKSPACE/scripts/ci/rustup.sh" toolchain install); fi
+          if ! (cd "$GPUI_TREE" && RUSTUP_AUTO_INSTALL=0 rustup show active-toolchain); then (cd "$GPUI_TREE" && "$GITHUB_WORKSPACE/scripts/ci/rustup.sh" toolchain install); fi
           (cd "$GPUI_TREE" && "$GITHUB_WORKSPACE/scripts/ci/rustup.sh" target add x86_64-apple-darwin)
           "$GITHUB_WORKSPACE/scripts/ci/metal-toolchain.sh"
           echo "- Intel Mac: GPUI port \`$(git -C "$GPUI_TREE" rev-parse HEAD)\`, engine \`$("$GPUI_TREE/engine/engine-key.sh" --platform macos | cut -c1-12)\` (mac-x64)" >> "$GITHUB_STEP_SUMMARY"
@@ -1013,7 +1013,7 @@ jobs:
           set -euo pipefail
           "$GITHUB_WORKSPACE/scripts/ci/rustup.sh"
           export PATH="$HOME/.cargo/bin:$PATH"
-          rustup show active-toolchain >/dev/null 2>&1 || "$GITHUB_WORKSPACE/scripts/ci/rustup.sh" toolchain install
+          RUSTUP_AUTO_INSTALL=0 rustup show active-toolchain >/dev/null 2>&1 || "$GITHUB_WORKSPACE/scripts/ci/rustup.sh" toolchain install
           cargo build --locked --release -p ardia-update-verify
       - name: Sign the Windows update feed
         env:

@@ -36,12 +36,12 @@ install_rustup() {
   if command -v cygpath >/dev/null; then dir=$(cygpath -u "$dir"); fi
   if [ -z "$host" ]; then
     init="$dir/rustup-init.sh"
-    curl --proto '=https' --tlsv1.2 -sSf -o "$init" https://sh.rustup.rs && sh "$init" -y --profile minimal --default-toolchain none --no-modify-path
+    curl --proto '=https' --tlsv1.2 -sSfL -o "$init" https://sh.rustup.rs && sh "$init" -y --profile minimal --default-toolchain none --no-modify-path
     return
   fi
   if [[ $host == *-windows-* ]]; then suffix=.exe; fi
   init="$dir/rustup-init$suffix"
-  curl --proto '=https' --tlsv1.2 -sSf -o "$init" "https://static.rust-lang.org/rustup/dist/$host/rustup-init$suffix" && chmod +x "$init" && "$init" -y --profile minimal --default-toolchain none --default-host "$host" --no-modify-path
+  curl --proto '=https' --tlsv1.2 -sSfL -o "$init" "https://static.rust-lang.org/rustup/dist/$host/rustup-init$suffix" && chmod +x "$init" && "$init" -y --profile minimal --default-toolchain none --default-host "$host" --no-modify-path
 }
 
 ensure_rustup() {

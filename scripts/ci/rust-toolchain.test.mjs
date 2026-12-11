@@ -359,7 +359,7 @@ test("scripts/ci/rustup.sh bootstraps a missing rustup with retries and hands it
   assert.equal(outcome.status, 0, outcome.stdout + outcome.stderr);
   const downloads = outcome.calls.filter((call) => call.startsWith("curl "));
   assert.equal(downloads.length, 2);
-  assert.match(downloads[0], /--proto =https --tlsv1\.2 -sSf -o \S+\/rustup-init\.sh https:\/\/sh\.rustup\.rs$/);
+  assert.match(downloads[0], /--proto =https --tlsv1\.2 -sSfL -o \S+\/rustup-init\.sh https:\/\/sh\.rustup\.rs$/);
   assert.ok(outcome.calls.includes("toolchain install"));
   assert.equal(outcome.githubPath, `${outcome.home}/.cargo/bin\n`);
 });

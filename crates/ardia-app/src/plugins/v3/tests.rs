@@ -1846,20 +1846,24 @@ void run();
     assert!(card.toggle(AccessToggle::ArdiaData).is_some_and(|t| !t.on));
     assert!(card.toggle(AccessToggle::Engine).is_some_and(|t| !t.on));
 
-    world.approve("power-plugin");
-    assert_eq!(
-        world
-            .manager
-            .set_grant("power-plugin", AccessToggle::ArdiaData, true),
-        Ok(true)
-    );
-    assert_eq!(
-        world
-            .manager
-            .set_grant("power-plugin", AccessToggle::Engine, true),
-        Ok(true)
-    );
-    world.manager.reconcile("power-plugin").unwrap();
+    for toggle in [
+        AccessToggle::Enabled,
+        AccessToggle::ArdiaData,
+        AccessToggle::Engine,
+    ] {
+        assert_eq!(
+            world.manager.set_grant("power-plugin", toggle, true),
+            Ok(true),
+            "{toggle:?}"
+        );
+    }
+    world
+        .manager
+        .enable("power-plugin")
+        .expect("the plugin starts");
+    let ctx = world.manager.running("power-plugin").unwrap();
+    assert!(ctx.effective.ardia_data && ctx.effective.engine);
+    drop(ctx);
 
     let result = world.wait_for_storage("power-plugin", "result");
     assert_eq!(

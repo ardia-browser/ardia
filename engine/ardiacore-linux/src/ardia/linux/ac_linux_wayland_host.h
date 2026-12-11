@@ -53,7 +53,6 @@ bool PlaceWaylandNative(gfx::NativeWindow native,
                         uint64_t parent,
                         const gfx::Rect& frame,
                         const gfx::Rect& clip_in_frame,
-                        double scale,
                         uint64_t seq);
 void SetWaylandNativeKeyboard(gfx::NativeWindow native, bool wanted);
 void DetachWaylandNative(gfx::NativeWindow native);

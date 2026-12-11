@@ -187,7 +187,6 @@ using linux_app::CheckedInt;
 using linux_app::ClearX11WindowShape;
 using linux_app::CreateLinuxHostedFrameView;
 using linux_app::DeviceScaleForBrowser;
-using linux_app::DeviceScaleForNative;
 using linux_app::FocusedX11Window;
 using linux_app::FocusX11PageWindow;
 using linux_app::ClaimWaylandKey;
@@ -3718,7 +3717,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
             gfx::Rect(anchor_x, anchor_y, placement.width, placement.height),
             gfx::Rect(placement.clip_x, placement.clip_y, placement.clip_width,
                       placement.clip_height),
-            DeviceScaleForNative(native), seq)) {
+            seq)) {
       return ErrorDict("the extension view could not be placed");
     }
     hosted.attached = true;

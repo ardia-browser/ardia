@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use gpui::{TestAppContext, VisualTestContext};
 
+use super::sidebar_peek_holds::{hide_sidebar, peek_out, put_sidebar_on};
 use super::support::Browser;
 use crate::UiHost;
 use crate::pages::bookmarks::edits;
@@ -157,11 +158,7 @@ fn clicking_a_bar_bookmark_on_a_top_app_opens_a_new_tab_and_keeps_the_tile(
     assert!(!state.in_pinned_container(opened.as_str()));
 }
 
-#[gpui::test]
-fn dragging_on_the_bar_reorders(cx: &mut TestAppContext) {
-    let browser = Browser::open(cx);
-    seed(&browser);
-    show_bar(&browser, cx);
+fn drag_alpha_past_work(browser: &Browser, cx: &mut TestAppContext) {
     let alpha = browser.bounds(cx, "bookmarks-bar-item:Alpha").unwrap();
     let work = browser.bounds(cx, "bookmarks-bar-item:Work").unwrap();
     let to = gpui::point(work.right() - gpui::px(2.), work.center().y);
@@ -181,7 +178,15 @@ fn dragging_on_the_bar_reorders(cx: &mut TestAppContext) {
     }
     visual.simulate_mouse_up(to, gpui::MouseButton::Left, gpui::Modifiers::none());
     visual.run_until_parked();
-    assert_eq!(bar_titles(&browser), ["Beta", "Work", "Alpha"]);
+    assert_eq!(bar_titles(browser), ["Beta", "Work", "Alpha"]);
+}
+
+#[gpui::test]
+fn dragging_on_the_bar_reorders(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    seed(&browser);
+    show_bar(&browser, cx);
+    drag_alpha_past_work(&browser, cx);
 }
 
 fn check_folder_menu_cover(cx: &mut TestAppContext, into_folder: bool) {
@@ -1555,4 +1560,518 @@ fn an_untouched_bookmark_dialog_field_keeps_undo_and_redo_off_tab_history(cx: &m
         "nothing reached tab history"
     );
     assert!(browser.bounds(cx, "bookmark-dialog").is_some());
+}
+
+fn bar_and_card(
+    browser: &Browser,
+    cx: &mut TestAppContext,
+) -> (gpui::Bounds<gpui::Pixels>, gpui::Bounds<gpui::Pixels>) {
+    (
+        browser.bounds(cx, "bookmarks-bar").expect("the bar"),
+        browser.bounds(cx, "content-card").expect("the card"),
+    )
+}
+
+fn float_the_sidebar(
+    browser: &Browser,
+    cx: &mut TestAppContext,
+    side: &str,
+) -> gpui::Bounds<gpui::Pixels> {
+    put_sidebar_on(browser, cx, side);
+    hide_sidebar(browser, cx);
+    let (bar, card) = bar_and_card(browser, cx);
+    assert_eq!(
+        (bar.left(), bar.right()),
+        (card.left(), card.right()),
+        "with no sidebar out the bar spans the card"
+    );
+    peek_out(browser, cx);
+    let peek = browser
+        .bounds(cx, "peek-sidebar")
+        .expect("the floating sidebar");
+    assert!(
+        peek.left() < card.right() && peek.right() > card.left(),
+        "the floating sidebar {peek:?} lies over the card {card:?}"
+    );
+    peek
+}
+
+fn measured(
+    browser: &Browser,
+    cx: &mut TestAppContext,
+    key: &str,
+) -> crate::bookmarks_bar::fit::Rect {
+    cx.update(|cx| {
+        crate::bookmarks_bar::ui_for(&browser.window, cx)
+            .read(cx)
+            .rect(key)
+    })
+    .unwrap_or_else(|| panic!("the bar measured {key}"))
+}
+
+#[gpui::test]
+fn the_bar_spans_the_card_beside_a_docked_sidebar(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    seed(&browser);
+    show_bar(&browser, cx);
+    for side in ["left", "right"] {
+        put_sidebar_on(&browser, cx, side);
+        browser.redraw(cx);
+        assert!(browser.bounds(cx, "sidebar").is_some());
+        let (bar, card) = bar_and_card(&browser, cx);
+        assert_eq!(
+            (bar.left(), bar.right()),
+            (card.left(), card.right()),
+            "the bar spans the card beside a sidebar docked on the {side}"
+        );
+    }
+}
+
+#[gpui::test]
+fn the_bar_starts_clear_of_a_leading_floating_sidebar(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    seed(&browser);
+    show_bar(&browser, cx);
+    let peek = float_the_sidebar(&browser, cx, "left");
+    let (bar, card) = bar_and_card(&browser, cx);
+    assert!(
+        bar.left() >= peek.right(),
+        "the bar {bar:?} starts under the floating sidebar {peek:?}"
+    );
+    assert_eq!(bar.right(), card.right());
+    let alpha = browser.bounds(cx, "bookmarks-bar-item:Alpha").unwrap();
+    assert!(alpha.left() >= peek.right());
+    let whole = measured(&browser, cx, "bar");
+    assert_eq!(
+        (whole.x, whole.w),
+        (f32::from(bar.left()), f32::from(bar.size.width)),
+        "the bar measures itself where it draws"
+    );
+    opens_work_under_its_chip(&browser, cx, peek);
+    browser.keys(cx, "escape");
+    let tab = browser.active();
+    browser.click(cx, "bookmarks-bar-item:Alpha");
+    assert_eq!(
+        browser.state().tab(tab.as_str()).unwrap().url,
+        "https://alpha.example/"
+    );
+}
+
+#[gpui::test]
+fn the_bar_ends_clear_of_a_trailing_floating_sidebar(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    seed(&browser);
+    show_bar(&browser, cx);
+    let peek = float_the_sidebar(&browser, cx, "right");
+    let (bar, card) = bar_and_card(&browser, cx);
+    assert!(
+        bar.right() <= peek.left(),
+        "the bar {bar:?} ends under the floating sidebar {peek:?}"
+    );
+    assert_eq!(bar.left(), card.left());
+    let other = measured(&browser, cx, "other");
+    assert!(
+        other.x >= f32::from(bar.left()) && other.x + other.w <= f32::from(peek.left()),
+        "Other Bookmarks {other:?} sits under the floating sidebar {peek:?}"
+    );
+    opens_work_under_its_chip(&browser, cx, peek);
+}
+
+fn opens_work_under_its_chip(
+    browser: &Browser,
+    cx: &mut TestAppContext,
+    peek: gpui::Bounds<gpui::Pixels>,
+) {
+    let work = browser.bounds(cx, "bookmarks-bar-item:Work").unwrap();
+    browser.click(cx, "bookmarks-bar-item:Work");
+    let menu = browser
+        .bounds(cx, "bookmark-folder-menu:0")
+        .expect("the folder menu");
+    assert!(
+        menu.top() >= work.bottom() && menu.left() <= work.left() && menu.right() >= work.left(),
+        "the folder menu {menu:?} opens under its chip {work:?}"
+    );
+    assert!(
+        menu.right() <= peek.left() || menu.left() >= peek.right(),
+        "the folder menu {menu:?} opens under the floating sidebar {peek:?}"
+    );
+}
+
+fn zero_page_frame(browser: &Browser, cx: &mut TestAppContext, setting: &str) {
+    let patch = match setting {
+        "pageFrame" => SettingsPatch::new().set("pageFrame", 0u8),
+        _ => SettingsPatch::new().set(setting, true),
+    };
+    browser.act(
+        cx,
+        Action::UpdateSettings {
+            patch,
+            from_sync: false,
+        },
+    );
+}
+
+#[gpui::test]
+fn the_bar_keeps_clear_of_a_floating_sidebar_with_no_page_frame(cx: &mut TestAppContext) {
+    for setting in ["pageFrame", "minimalismMode"] {
+        for side in ["left", "right"] {
+            let browser = Browser::open(cx);
+            seed(&browser);
+            show_bar(&browser, cx);
+            zero_page_frame(&browser, cx, setting);
+            let peek = float_the_sidebar(&browser, cx, side);
+            let (bar, card) = bar_and_card(&browser, cx);
+            let at = format!("{setting} with the sidebar on the {side}");
+            if side == "left" {
+                assert!(
+                    card.left() < peek.left(),
+                    "{at}: the card {card:?} meets the window beyond {peek:?}"
+                );
+                assert!(
+                    bar.left() >= peek.right() && bar.right() == card.right(),
+                    "{at}: the bar {bar:?} starts under the floating sidebar {peek:?}"
+                );
+            } else {
+                assert!(
+                    card.right() > peek.right(),
+                    "{at}: the card {card:?} meets the window beyond {peek:?}"
+                );
+                assert!(
+                    bar.right() <= peek.left() && bar.left() == card.left(),
+                    "{at}: the bar {bar:?} ends under the floating sidebar {peek:?}"
+                );
+            }
+        }
+    }
+}
+
+pub(super) fn unclipped_past(
+    browser: &Browser,
+    cx: &mut TestAppContext,
+    row: gpui::Bounds<gpui::Pixels>,
+    edge: gpui::Pixels,
+) -> Vec<[f32; 2]> {
+    let (row_left, row_right) = (f32::from(row.left()), f32::from(row.right()));
+    let (top, bottom, edge) = (
+        f32::from(row.top()),
+        f32::from(row.bottom()),
+        f32::from(edge),
+    );
+    browser
+        .handle
+        .update(cx, |_, window, _| {
+            let scale = window.scale_factor();
+            let scene = window.rendered_scene();
+            let past = |bounds: gpui::Bounds<gpui::ScaledPixels>,
+                        mask: &gpui::ContentMask<gpui::ScaledPixels>| {
+                let at = |v: gpui::ScaledPixels| v.as_f32() / scale;
+                let seen = bounds.intersect(&mask.bounds);
+                let (left, right) = (at(bounds.origin.x), at(bounds.origin.x + bounds.size.width));
+                let middle = at(bounds.origin.y + bounds.size.height / 2.0);
+                let clip = at(mask.bounds.origin.x + mask.bounds.size.width);
+                let whole_row = left <= row_left + 0.5 && right >= row_right - 0.5;
+                (seen.size.width.as_f32() > 0.0
+                    && !whole_row
+                    && left < edge
+                    && clip > edge + 0.5
+                    && middle >= top
+                    && middle <= bottom)
+                    .then_some([left, clip])
+            };
+            scene
+                .quads
+                .iter()
+                .filter_map(|q| past(q.bounds, &q.content_mask))
+                .chain(
+                    scene
+                        .monochrome_sprites
+                        .iter()
+                        .filter_map(|s| past(s.bounds, &s.content_mask)),
+                )
+                .chain(
+                    scene
+                        .polychrome_sprites
+                        .iter()
+                        .filter_map(|s| past(s.bounds, &s.content_mask)),
+                )
+                .collect()
+        })
+        .expect("the window is open")
+}
+
+#[gpui::test]
+fn a_narrow_bar_beside_a_floating_sidebar_draws_nothing_under_it(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    seed(&browser);
+    show_bar(&browser, cx);
+    let peek = float_the_sidebar(&browser, cx, "right");
+    let card = browser.bounds(cx, "content-card").expect("the card");
+    let other = measured(&browser, cx, "other");
+    let narrow = f32::from(peek.size.width) + other.w / 2.0;
+    gpui::VisualTestContext::from_window(browser.handle.into(), cx).simulate_resize(gpui::size(
+        card.left() * 2.0 + gpui::px(narrow),
+        gpui::px(600.),
+    ));
+    browser.redraw(cx);
+    let peek = browser
+        .bounds(cx, "peek-sidebar")
+        .expect("the floating sidebar");
+    let (bar, card) = bar_and_card(&browser, cx);
+    assert!(
+        bar.left() == card.left() && bar.right() <= peek.left(),
+        "the bar {bar:?} ends under the floating sidebar {peek:?}"
+    );
+    let bar = gpui::Bounds::new(
+        gpui::point(card.left(), bar.top()),
+        gpui::size(card.size.width, bar.size.height),
+    );
+    let other = measured(&browser, cx, "other");
+    assert!(
+        other.x + other.w > f32::from(peek.left()),
+        "Other Bookmarks {other:?} overruns the narrow bar {bar:?}"
+    );
+    let spills = unclipped_past(&browser, cx, bar, peek.left());
+    assert!(
+        spills.is_empty(),
+        "the bar can draw under the floating sidebar {peek:?}: {spills:?}"
+    );
+    gpui::VisualTestContext::from_window(browser.handle.into(), cx).simulate_resize(gpui::size(
+        card.left() * 2.0 + peek.size.width,
+        gpui::px(600.),
+    ));
+    browser.redraw(cx);
+    let left_over: Vec<String> = cx.update(|cx| {
+        crate::bookmarks_bar::ui_for(&browser.window, cx)
+            .read(cx)
+            .bounds
+            .keys()
+            .filter(|k| *k == "bar" || *k == "other" || k.starts_with("bar:"))
+            .cloned()
+            .collect()
+    });
+    assert!(
+        left_over.is_empty(),
+        "a zero-width bar kept stale measurements: {left_over:?}"
+    );
+    assert!(
+        browser.bounds(cx, "bookmarks-bar").is_none(),
+        "a zero-width bar should not mount interactive chips"
+    );
+}
+
+fn colour_the_site(browser: &Browser, cx: &mut TestAppContext) -> gpui::Background {
+    let colour = ardia_theme::RgbaColor::WHITE;
+    browser.act(
+        cx,
+        Action::UpdatePage {
+            tab: browser.active(),
+            update: ardia_state::actions::PageUpdate {
+                theme_color: Some(Some(colour)),
+                ..Default::default()
+            },
+        },
+    );
+    gpui::Background::from(
+        crate::content::toolbar::site_ink(colour)
+            .fill
+            .expect("a site fill"),
+    )
+}
+
+fn site_fills(browser: &Browser, cx: &mut TestAppContext, fill: gpui::Background) -> Vec<[f32; 4]> {
+    browser
+        .handle
+        .update(cx, |_, window, _| {
+            let scale = window.scale_factor();
+            window
+                .painted_quads()
+                .into_iter()
+                .filter(|quad| quad.background == fill)
+                .map(|quad| {
+                    [
+                        quad.bounds.origin.x.as_f32() / scale,
+                        quad.bounds.origin.y.as_f32() / scale,
+                        quad.bounds.size.width.as_f32() / scale,
+                        quad.bounds.size.height.as_f32() / scale,
+                    ]
+                })
+                .collect()
+        })
+        .expect("the window is open")
+}
+
+#[gpui::test]
+fn a_site_coloured_bar_keeps_its_fill_across_the_card_under_a_floating_sidebar(
+    cx: &mut TestAppContext,
+) {
+    let browser = Browser::open(cx);
+    seed(&browser);
+    show_bar(&browser, cx);
+    let fill = colour_the_site(&browser, cx);
+    let peek = float_the_sidebar(&browser, cx, "left");
+    let (bar, card) = bar_and_card(&browser, cx);
+    assert!(bar.left() >= peek.right());
+    let row = [
+        f32::from(card.left()),
+        f32::from(bar.top()),
+        f32::from(card.size.width),
+        f32::from(bar.size.height),
+    ];
+    let fills = site_fills(&browser, cx, fill);
+    assert!(
+        fills.contains(&row),
+        "no site fill covers the bar's whole row {row:?}: {fills:?}"
+    );
+}
+
+#[gpui::test]
+fn a_site_coloured_window_with_no_bookmarks_paints_no_bar_row(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    show_bar(&browser, cx);
+    assert!(
+        browser.state().bookmarks_of(&profile(&browser)).is_none(),
+        "the profile has no bookmarks yet"
+    );
+    let fill = colour_the_site(&browser, cx);
+    browser.redraw(cx);
+    let fills = site_fills(&browser, cx, fill);
+    assert!(
+        fills.is_empty(),
+        "a bar with no bookmarks paints its row: {fills:?}"
+    );
+}
+
+#[gpui::test]
+fn a_bar_squeezed_by_a_floating_sidebar_overflows_and_keeps_other_bookmarks(
+    cx: &mut TestAppContext,
+) {
+    let browser = Browser::open(cx);
+    seed(&browser);
+    let profile = profile(&browser);
+    for index in 0..40 {
+        edits::add_url_to_bar(
+            browser.host.store(),
+            &profile,
+            &format!("Bookmark number {index}"),
+            &format!("https://many.example/{index}"),
+        )
+        .unwrap();
+    }
+    show_bar(&browser, cx);
+    let peek = float_the_sidebar(&browser, cx, "right");
+    let overflow = measured(&browser, cx, "overflow");
+    let other = measured(&browser, cx, "other");
+    assert!(
+        overflow.x + overflow.w <= other.x && other.x + other.w <= f32::from(peek.left()),
+        "the overflow chevron {overflow:?} and Other Bookmarks {other:?} stay left of {peek:?}"
+    );
+    let shown: Vec<gpui::Bounds<gpui::Pixels>> = (0..40)
+        .filter_map(|index| {
+            let selector: &'static str =
+                Box::leak(format!("bookmarks-bar-item:Bookmark number {index}").into_boxed_str());
+            browser.bounds(cx, selector)
+        })
+        .collect();
+    assert!(
+        !shown.is_empty() && shown.len() < 40,
+        "some chips show and the rest wait behind the chevron: {}",
+        shown.len()
+    );
+    for chip in shown {
+        assert!(
+            f32::from(chip.right()) <= overflow.x,
+            "the chip {chip:?} runs past the overflow chevron {overflow:?}"
+        );
+    }
+    let tree = browser
+        .state()
+        .bookmarks_of(&profile)
+        .cloned()
+        .expect("a tree");
+    let stale: Vec<crate::bookmarks_bar::fit::Rect> = cx.update(|cx| {
+        let ui = crate::bookmarks_bar::ui_for(&browser.window, cx).read(cx);
+        tree.children(tree.bar().as_str())
+            .iter()
+            .filter_map(|id| ui.rect(&format!("bar:{id}")))
+            .filter(|rect| rect.x + rect.w > overflow.x)
+            .collect()
+    });
+    assert!(
+        stale.is_empty(),
+        "chips behind the chevron keep where they last drew: {stale:?}"
+    );
+}
+
+#[gpui::test]
+fn dragging_on_the_bar_reorders_beside_a_floating_sidebar(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    seed(&browser);
+    show_bar(&browser, cx);
+    float_the_sidebar(&browser, cx, "left");
+    drag_alpha_past_work(&browser, cx);
+}
+
+#[gpui::test]
+fn the_first_bookmark_takes_a_click_while_an_empty_window_holds_the_sidebar_out(
+    cx: &mut TestAppContext,
+) {
+    let browser = Browser::open(cx);
+    seed(&browser);
+    show_bar(&browser, cx);
+    hide_sidebar(&browser, cx);
+    let blank = browser
+        .host
+        .store()
+        .dispatch(Action::NewTab {
+            window: browser.window.clone(),
+            tab: ardia_state::NewTab::default(),
+        })
+        .expect("a new tab")
+        .tab
+        .expect("a tab id");
+    let others: Vec<_> = browser
+        .state()
+        .view_tabs(browser.window.as_str(), None)
+        .iter()
+        .filter(|tab| tab.id != blank)
+        .map(|tab| tab.id.clone())
+        .collect();
+    browser.act(
+        cx,
+        Action::CloseTabs {
+            tabs: others,
+            last_closes_window: false,
+        },
+    );
+    browser.redraw(cx);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(400));
+    cx.run_until_parked();
+    browser
+        .handle
+        .update(cx, |view, _, _| view.peek.snap(1.0))
+        .expect("open");
+    browser.redraw(cx);
+    assert_eq!(browser.active(), blank);
+    assert!(
+        browser.view(cx, |view| view.sidebar_edge.empty.shown),
+        "the empty window holds the sidebar out"
+    );
+    let peek = browser
+        .bounds(cx, "peek-sidebar")
+        .expect("the floating sidebar");
+    let (bar, card) = bar_and_card(&browser, cx);
+    assert!(
+        peek.right() > card.left(),
+        "the floating sidebar {peek:?} lies over the card {card:?}"
+    );
+    assert!(
+        bar.left() >= peek.right(),
+        "the bar {bar:?} starts under the floating sidebar {peek:?}"
+    );
+    browser.click(cx, "bookmarks-bar-item:Alpha");
+    assert_eq!(
+        browser.state().tab(blank.as_str()).unwrap().url,
+        "https://alpha.example/"
+    );
 }

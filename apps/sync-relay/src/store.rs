@@ -909,7 +909,7 @@ impl RelayStore {
                     .collect();
                 matching.sort_by_key(|op| op.server_seq);
                 let has_more = matching.len() > cap;
-                let ops = matching
+                let ops: Vec<OpEntry> = matching
                     .into_iter()
                     .take(cap)
                     .map(|op| OpEntry {
@@ -924,6 +924,7 @@ impl RelayStore {
                         inline_b64: op.inline_bytes.as_ref().map(|b| STANDARD.encode(b)),
                     })
                     .collect();
+                let (ops, has_more) = within_page_budget(ops, has_more);
                 Ok(PullResponse {
                     log_epoch: chain.log_epoch,
                     head_seq: scope.head_seq,
@@ -992,7 +993,7 @@ impl RelayStore {
                     .await
                     .map_err(|e| StoreError::Internal(e.to_string()))?;
                 let has_more = rows.len() > cap;
-                let ops = rows
+                let ops: Vec<OpEntry> = rows
                     .into_iter()
                     .take(cap)
                     .map(|r| {
@@ -1010,6 +1011,7 @@ impl RelayStore {
                         }
                     })
                     .collect();
+                let (ops, has_more) = within_page_budget(ops, has_more);
                 Ok(PullResponse {
                     log_epoch,
                     head_seq: srow.get(0),
@@ -1806,6 +1808,24 @@ impl RelayStore {
             }
         }
     }
+}
+
+pub const PULL_PAGE_INLINE_B64_BYTES: usize = 4 * 1024 * 1024;
+
+fn within_page_budget(mut ops: Vec<OpEntry>, has_more: bool) -> (Vec<OpEntry>, bool) {
+    let mut inline = 0usize;
+    let mut kept = 0usize;
+    for op in &ops {
+        let size = op.inline_b64.as_ref().map_or(0, String::len);
+        if kept > 0 && inline + size > PULL_PAGE_INLINE_B64_BYTES {
+            break;
+        }
+        inline += size;
+        kept += 1;
+    }
+    let cut = kept < ops.len();
+    ops.truncate(kept);
+    (ops, has_more || cut)
 }
 
 fn highest_device_seq(

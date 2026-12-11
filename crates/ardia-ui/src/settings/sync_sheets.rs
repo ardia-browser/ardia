@@ -38,6 +38,8 @@ pub const SYNC_CODE_QUIET: f32 = 16.;
 pub const SYNC_ICON: f32 = 28.;
 pub const TICK: Duration = Duration::from_secs(30);
 pub const PREFIX: &str = "settings:sync:";
+const RELAY_UNREACHABLE: &str =
+    "Ardia Sync can’t be reached right now. Check your connection, or choose a sync folder.";
 
 pub fn platform_copy() -> Vec<String> {
     platform_copy_on(PLATFORM)
@@ -545,11 +547,13 @@ fn choose_then(
         view,
         SyncAction::ChooseFolder,
         cx,
-        move |view, answer, cx| {
-            if let SyncAnswer::Path(Some(picked)) = answer {
+        move |view, answer, cx| match answer {
+            SyncAnswer::Path(Some(picked)) => {
                 view.sync.seen = None;
                 then(view, picked, cx);
             }
+            SyncAnswer::Failed(problem) => view.sync.failure = Some(problem),
+            _ => (),
         },
     );
 }
@@ -1935,6 +1939,14 @@ pub fn stop_subtitle_on(platform: Platform) -> String {
     )
 }
 
+fn offers_data_deletion(location: Option<&str>) -> bool {
+    location.and_then(crate::sync_api::relay_url).is_none()
+}
+
+fn relay_unreachable(info: Option<&FolderInfo>) -> bool {
+    info.is_some_and(|info| crate::sync_api::relay_url(&info.path).is_some() && !info.exists)
+}
+
 pub fn delete_subtitle() -> String {
     delete_subtitle_on(PLATFORM)
 }
@@ -1981,7 +1993,13 @@ fn stop_sheet(view: &SettingsWindowView) -> AnyElement {
                     "Stop Syncing",
                     ButtonKind::Destructive,
                     false,
-                    cmd("stopConfirm"),
+                    cmd(
+                        if offers_data_deletion(view.sync_status.folder.as_deref()) {
+                            "stopConfirm"
+                        } else {
+                            "keepData"
+                        },
+                    ),
                 ),
             ],
             &p,
@@ -2158,6 +2176,9 @@ pub fn off_detail_on(platform: Platform, info: Option<&FolderInfo>) -> String {
     if info.is_some_and(|i| i.has_sync_data) {
         return "Synced data found. Enter your recovery phrase to join.".to_owned();
     }
+    if relay_unreachable(info) {
+        return RELAY_UNREACHABLE.to_owned();
+    }
     let is_relay = info.is_some_and(|i| crate::sync_api::relay_url(&i.path).is_some());
     if !starts_folder_sync(platform) && !is_relay {
         return format!(
@@ -2307,6 +2328,7 @@ pub fn section(view: &SettingsWindowView) -> AnyElement {
                 ButtonKind::Primary,
                 busy || no_icloud
                     || needs_folder(info.as_ref())
+                    || relay_unreachable(info.as_ref())
                     || (!starts_folder_sync(PLATFORM) && !using_relay),
                 cmd("turnOn"),
             )
@@ -2667,6 +2689,25 @@ mod tests {
             stop_subtitle_on(Platform::Mac).ends_with("Everything on this Mac stays as it is.")
         );
         assert!(delete_subtitle_on(Platform::Mac).ends_with("Your data on each Mac stays."));
+        let relay = |exists| FolderInfo {
+            path: crate::sync_api::relay_location(crate::sync_api::DEFAULT_RELAY_URL),
+            exists,
+            writable: exists,
+            ..FolderInfo::default()
+        };
+        assert!(!offers_data_deletion(Some(&relay(true).path)));
+        assert!(offers_data_deletion(Some("/Users/me/Ardia Sync")));
+        assert!(offers_data_deletion(None));
+        assert!(relay_unreachable(Some(&relay(false))));
+        assert!(!relay_unreachable(Some(&relay(true))));
+        assert_eq!(
+            off_detail_on(Platform::Mac, Some(&relay(false))),
+            RELAY_UNREACHABLE
+        );
+        assert_eq!(
+            off_detail_on(Platform::Mac, Some(&relay(true))),
+            "End-to-end encrypted through Ardia Sync."
+        );
         assert!(
             connect_subtitle_on(Platform::Mac)
                 .starts_with("On your other Mac, open Ardia › Settings")

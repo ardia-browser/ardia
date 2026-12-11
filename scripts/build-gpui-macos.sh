@@ -66,6 +66,11 @@ Environment:
                        Commit whose engine key picks the prebuilt (default HEAD)
   ARDIA_ARCH           The Mac CPU when --arch isn't given (arm64 or x86_64); arm64 on an Intel Mac builds
                        --target aarch64-apple-darwin
+  MACOSX_DEPLOYMENT_TARGET
+                       The macOS the binaries link for (default: LSMinimumSystemVersion in
+                       crates/ardia-app/resources/Info.plist). Below 10.14.4 the linker names the Swift
+                       runtime @rpath/libswift*.dylib instead of the OS's /usr/lib/swift, and Rust's own
+                       default for x86_64-apple-darwin is 10.12 (#8687)
   ARDIACORE_ENGINE_TABLE
                        A prebuilt-engines table to read the engine key's row from first (the Release
                        workflow passes the table it found the Intel engine in)
@@ -171,6 +176,11 @@ fi
 rust_target=""
 [[ -z "$arch" ]] || rust_target="$(mac_rust_target "$arch")"
 crate="$repo/crates/ardia-app"
+deployment_target="${MACOSX_DEPLOYMENT_TARGET:-}"
+if [[ -z "$deployment_target" ]]; then
+  deployment_target="$(plutil -extract LSMinimumSystemVersion raw "$crate/resources/Info.plist")" ||
+    fail "crates/ardia-app/resources/Info.plist has no LSMinimumSystemVersion to link for"
+fi
 target_dir="${CARGO_TARGET_DIR:-$repo/target}"
 [[ "$target_dir" == /* ]] || target_dir="$repo/$target_dir"
 profile="debug"
@@ -425,7 +435,7 @@ if [[ $skip_build -eq 0 ]]; then
   if [[ $bundle_framework -eq 1 && -n "$framework" && -x "$framework/Chromium Framework" ]]; then
     link_fw="$framework/Chromium Framework"
   fi
-  run ${slot[@]+"${slot[@]}"} env CARGO_TARGET_DIR="$target_dir" ARDIA_LINK_CHROMIUM_FRAMEWORK="$link_fw" cargo "${cargo_flags[@]}" --manifest-path "$repo/Cargo.toml"
+  run ${slot[@]+"${slot[@]}"} env CARGO_TARGET_DIR="$target_dir" ARDIA_LINK_CHROMIUM_FRAMEWORK="$link_fw" MACOSX_DEPLOYMENT_TARGET="$deployment_target" cargo "${cargo_flags[@]}" --manifest-path "$repo/Cargo.toml"
 fi
 if [[ $dry -eq 0 && ! -x "$binary" ]]; then
   fail "$binary isn't built; drop --skip-build"

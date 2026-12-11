@@ -147,6 +147,32 @@ test("an Intel build compiles for x86_64-apple-darwin and bundles from that targ
   }
 });
 
+test("every Mac build links for the bundle's minimum macOS, so the Swift runtime is the OS's /usr/lib/swift and not @rpath (#8687)", onMac, (t) => {
+  const plist = readFileSync(join(root, "crates/ardia-app/resources/Info.plist"), "utf8");
+  const minimum = plist.match(/<key>LSMinimumSystemVersion<\/key>\s*<string>([^<]+)<\/string>/)?.[1];
+  assert.ok(minimum, "Info.plist names LSMinimumSystemVersion");
+  for (const [cpu, host] of [["x86_64", "arm64"], ["arm64", "arm64"], ["arm64", "x86_64"]]) {
+    const result = planBuild(t, { ARDIA_HOST_ARCH: host, MACOSX_DEPLOYMENT_TARGET: "" }, "--arch", cpu);
+    assert.equal(result.status, 0, result.stderr);
+    const cargo = result.stdout.split("\n").filter((line) => / cargo build /.test(line));
+    assert.equal(cargo.length, 1, result.stdout);
+    assert.match(cargo[0], new RegExp(` MACOSX_DEPLOYMENT_TARGET=${minimum.replace(".", "\\.")} cargo build `), `${cpu} on ${host}`);
+  }
+  const pinned = planBuild(t, { MACOSX_DEPLOYMENT_TARGET: "14.0" }, "--arch", "x86_64");
+  assert.equal(pinned.status, 0, pinned.stderr);
+  assert.match(pinned.stdout, / MACOSX_DEPLOYMENT_TARGET=14\.0 cargo build /);
+});
+
+test("the Swift translation shim compiles for the same macOS the bundle links for", () => {
+  const plist = readFileSync(join(root, "crates/ardia-app/resources/Info.plist"), "utf8");
+  const minimum = plist.match(/<key>LSMinimumSystemVersion<\/key>\s*<string>([^<]+)<\/string>/)?.[1];
+  const shim = readFileSync(join(root, "crates/ardia-app/build.rs"), "utf8").match(/"\{arch\}-apple-macos([0-9.]+)"/)?.[1];
+  assert.ok(shim, "build.rs passes swiftc -target {arch}-apple-macos<version>");
+  assert.equal(shim, minimum);
+  const [major, minor = 0, patch = 0] = minimum.split(".").map(Number);
+  assert.ok(major > 10 || (major === 10 && (minor > 14 || (minor === 14 && patch >= 4))), `${minimum} is below 10.14.4, where the SDK starts naming the OS Swift runtime /usr/lib/swift`);
+});
+
 test("an Apple Silicon build is unchanged: no --target, no rustup, binaries from target/release", onMac, (t) => {
   for (const env of [{}, { ARDIA_ARCH: "arm64" }]) {
     const result = planBuild(t, { ARDIA_HOST_ARCH: "arm64", ...env });

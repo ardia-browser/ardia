@@ -37,6 +37,7 @@ pub fn menu_row_detail_size() -> f32 {
 }
 
 pub const MENU_ROW_SWATCH: f32 = 8.;
+pub const MENU_ROW_CHECK_GAP: f32 = 4.;
 
 pub fn menu_row_reserves_icon_slot(
     icon_column: bool,
@@ -197,54 +198,71 @@ impl RenderOnce for MenuRow {
                         handler(event, window, cx);
                     })
                 })
-                .when(self.check_column, |this| {
+                .when(self.check_column || slot, |this| {
                     this.child(
                         div()
-                            .w(px(panel::ICON_SLOT))
                             .flex_none()
                             .flex()
                             .items_center()
-                            .justify_center()
-                            .when(self.checked, |this| {
+                            .gap(px(MENU_ROW_CHECK_GAP))
+                            .when(self.check_column, |this| {
                                 this.child(
                                     div()
-                                        .debug_selector(move || format!("{check_selector}:check"))
-                                        .child(icon(Icon::Check, panel::ICON_SIZE, p.text)),
+                                        .w(px(panel::ICON_SIZE))
+                                        .flex_none()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .when(self.checked, |this| {
+                                            this.child(
+                                                div()
+                                                    .debug_selector(move || {
+                                                        format!("{check_selector}:check")
+                                                    })
+                                                    .child(icon(
+                                                        Icon::Check,
+                                                        panel::ICON_SIZE,
+                                                        p.text,
+                                                    )),
+                                            )
+                                        }),
                                 )
-                            }),
-                    )
-                })
-                .when(slot, |this| {
-                    this.child(
-                        div()
-                            .w(px(panel::ICON_SLOT))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .when_some(self.glyph, |this, glyph| {
-                                this.child(icon(
-                                    glyph,
-                                    panel::ICON_SIZE,
-                                    if self.destructive {
-                                        p.destructive
-                                    } else {
-                                        p.icon
-                                    },
-                                ))
                             })
-                            .when(check_in_slot && self.glyph.is_none(), |this| {
-                                this.child(icon(Icon::Check, panel::ICON_SIZE, p.text))
-                            })
-                            .when_some(swatch, |this, swatch| {
+                            .when(slot, |this| {
                                 this.child(
                                     div()
-                                        .debug_selector(move || format!("{swatch_selector}:swatch"))
-                                        .size(px(MENU_ROW_SWATCH))
-                                        .rounded_full()
-                                        .bg(swatch)
-                                        .border(px(0.5))
-                                        .border_color(p.chip_border),
+                                        .w(px(panel::ICON_SLOT))
+                                        .flex_none()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .when_some(self.glyph, |this, glyph| {
+                                            this.child(icon(
+                                                glyph,
+                                                panel::ICON_SIZE,
+                                                if self.destructive {
+                                                    p.destructive
+                                                } else {
+                                                    p.icon
+                                                },
+                                            ))
+                                        })
+                                        .when(check_in_slot && self.glyph.is_none(), |this| {
+                                            this.child(icon(Icon::Check, panel::ICON_SIZE, p.text))
+                                        })
+                                        .when_some(swatch, |this, swatch| {
+                                            this.child(
+                                                div()
+                                                    .debug_selector(move || {
+                                                        format!("{swatch_selector}:swatch")
+                                                    })
+                                                    .size(px(MENU_ROW_SWATCH))
+                                                    .rounded_full()
+                                                    .bg(swatch)
+                                                    .border(px(0.5))
+                                                    .border_color(p.chip_border),
+                                            )
+                                        }),
                                 )
                             }),
                     )

@@ -1774,7 +1774,7 @@ fn blank_row(
     .child(child)
 }
 
-fn back_row(ctx: &MenuCtx, depth: usize) -> impl IntoElement {
+fn back_row(ctx: &MenuCtx, depth: usize, columns: MenuColumns) -> impl IntoElement {
     let open = ctx.open.clone();
     let keys = ctx.keys.clone();
     let parents = ctx.parents_at(depth);
@@ -1784,6 +1784,7 @@ fn back_row(ctx: &MenuCtx, depth: usize) -> impl IntoElement {
         &ctx.p,
     )
     .icon(Icon::ChevronLeft)
+    .check_column(columns.check)
     .on_click(move |_, window, cx| {
         keep_menu_focus(&keys, window, cx);
         open.update(cx, |open, _| {
@@ -1820,7 +1821,9 @@ fn level(
         p,
     )
     .debug_selector(move || selector.into())
-    .when(back, |panel| panel.child(back_row(ctx, depth)))
+    .when(back, |panel| {
+        panel.child(back_row(ctx, depth, MenuColumns::of(entries)))
+    })
     .child(
         div()
             .id(SharedString::from(format!("{selector}:{depth}:rows")))
@@ -1841,7 +1844,7 @@ fn level_rows<'a>(
     depth: usize,
 ) -> impl Iterator<Item = AnyElement> + 'a {
     let p = &ctx.p;
-    let columns = MenuColumns::of(entries, ctx.alternates);
+    let columns = MenuColumns::of(entries);
     entries.iter().enumerate().map(move |(index, entry)| {
         let selected = ctx.highlight.get(depth) == Some(&index);
         match entry {
@@ -1874,15 +1877,16 @@ struct MenuColumns {
 }
 
 impl MenuColumns {
-    fn of(entries: &[MenuEntry], alternates: bool) -> MenuColumns {
+    fn of(entries: &[MenuEntry]) -> MenuColumns {
         let (mut checked, mut swatch, mut icon) = (false, false, false);
         for entry in entries {
             match entry {
                 MenuEntry::Item(item) => {
-                    let shown = shown_item(item, alternates);
-                    checked |= shown.checked;
-                    swatch |= shown.swatch.is_some();
-                    icon |= shown.icon.is_some();
+                    for form in std::iter::once(item).chain(item.alternate.as_deref()) {
+                        checked |= form.checked;
+                        swatch |= form.swatch.is_some();
+                        icon |= form.icon.is_some();
+                    }
                 }
                 MenuEntry::Submenu(sub) => icon |= sub.icon.is_some(),
                 MenuEntry::Header(_) | MenuEntry::Separator => {}
@@ -2294,6 +2298,35 @@ fn shared_folder_menu(
 #[cfg(test)]
 mod key_tests {
     use super::*;
+
+    #[test]
+    fn menu_columns_hold_still_while_alternates_show() {
+        let dot = Some(gpui::hsla(0.6, 0.5, 0.5, 1.0));
+        let profile = MenuItem::new("profile:a", "A")
+            .checked(true)
+            .swatch(dot)
+            .alternate(MenuItem::new("profile-window:a", "A").swatch(dot))
+            .entry();
+        let other = MenuItem::new("profile:b", "B").swatch(dot).entry();
+        let both = MenuColumns {
+            check: true,
+            icon: true,
+        };
+        assert_eq!(MenuColumns::of(&[profile, other]), both);
+        let checks = [
+            MenuItem::new("a", "A").checked(true).entry(),
+            MenuItem::new("b", "B").entry(),
+        ];
+        let one = MenuColumns {
+            check: false,
+            icon: true,
+        };
+        assert_eq!(MenuColumns::of(&checks), one);
+        assert_eq!(
+            MenuColumns::of(&[MenuItem::new("c", "C").entry()]),
+            MenuColumns::default()
+        );
+    }
 
     fn item(key: &'static str) -> MenuEntry {
         MenuItem::new(key, key).msg(Msg::command("newTab")).entry()

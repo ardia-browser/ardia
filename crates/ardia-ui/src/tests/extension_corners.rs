@@ -1,6 +1,5 @@
 use std::time::Duration;
 
-use ardia_engine::NativeViewHandle;
 use ardia_state::settings::SettingsPatch;
 use ardia_state::{Action, TabId};
 use ardia_theme::layout::panel;
@@ -9,13 +8,9 @@ use gpui::{
     TestAppContext, point, px,
 };
 
-use super::support::Browser;
+use super::support::{Browser, handle_of};
 use crate::host_data::{ExtensionPopupView, SidePanelView};
 use crate::sidebar::motion_clock;
-
-fn handle_of(raw: usize) -> NativeViewHandle {
-    NativeViewHandle(raw as *mut std::ffi::c_void)
-}
 
 fn settle(browser: &Browser, cx: &mut TestAppContext) {
     for _ in 0..4 {

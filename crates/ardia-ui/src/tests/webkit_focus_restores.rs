@@ -1,12 +1,7 @@
-use std::time::Duration;
-
 use ardia_state::{Action, TabId};
-use gpui::{AppContext as _, TestAppContext};
+use gpui::TestAppContext;
 
-use super::support::{Browser, outlast_page_focus_wait};
-use crate::window::browser_window::PAGE_FOCUS_RETRY;
-
-const FRAME: Duration = Duration::from_micros(16_667);
+use super::support::{Browser, outlast_page_focus_wait, retry_frames, sleep_frames as frames};
 
 struct Sharing {
     dir: std::path::PathBuf,
@@ -60,18 +55,6 @@ fn taken(sharing: &Sharing) -> impl Fn(&str) -> u64 {
     }
 }
 
-fn frames(browser: &Browser, cx: &mut TestAppContext, count: usize) {
-    for _ in 0..count {
-        std::thread::sleep(FRAME);
-        cx.executor().advance_clock(FRAME);
-        cx.update_window(browser.handle.into(), |_, window, cx| {
-            window.simulate_next_frame(cx);
-        })
-        .expect("the window is open");
-        cx.run_until_parked();
-    }
-}
-
 fn webkit_tabs(cx: &mut TestAppContext, sharing: &Sharing, count: usize) -> (Browser, Vec<TabId>) {
     let browser = Browser::open(cx);
     browser.act(
@@ -90,10 +73,6 @@ fn webkit_tabs(cx: &mut TestAppContext, sharing: &Sharing, count: usize) -> (Bro
     frames(&browser, cx, 6);
     let _ = ardia_telemetry::counts::take(sharing.on.as_ref());
     (browser, tabs)
-}
-
-fn retry_frames() -> usize {
-    (PAGE_FOCUS_RETRY.as_micros() / FRAME.as_micros()) as usize + 3
 }
 
 #[gpui::test]

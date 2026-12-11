@@ -5,18 +5,14 @@ use gpui::{
     point, px,
 };
 
-use super::support::Browser;
 use super::support::MacGlass;
+use super::support::{Browser, near};
 
 #[derive(Debug)]
 struct CardPaint {
     group_alpha: Option<f32>,
     plate_fill: Option<f32>,
     groups: usize,
-}
-
-fn near(a: f32, b: f32) -> bool {
-    (a - b).abs() <= 1.0
 }
 
 fn same_frame(scaled: Bounds<ScaledPixels>, scale: f32, card: Bounds<Pixels>) -> bool {

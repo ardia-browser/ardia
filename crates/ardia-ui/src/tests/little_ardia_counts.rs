@@ -5,6 +5,7 @@ use ardia_state::TabId;
 use ardia_state::windows::WindowKind;
 use gpui::{TestAppContext, WindowHandle};
 
+use super::support::SteppedClock;
 use crate::little_ardia::LittleArdiaWindowView;
 use crate::mock::MockUiHost;
 use crate::{OpenWindowTarget, UiHost, open_little_ardia_window};
@@ -458,14 +459,7 @@ fn a_press_on_the_bar_leaves_keyboard_focus_on_the_page(cx: &mut TestAppContext)
     );
 }
 
-struct SteppedClock;
-
 impl SteppedClock {
-    fn start() -> Self {
-        crate::sidebar::motion_clock::step_by_hand();
-        Self
-    }
-
     fn settle(&self, visual: &mut gpui::VisualTestContext) {
         let step = std::time::Duration::from_millis(200);
         visual.update(|window, _| window.refresh());
@@ -474,12 +468,6 @@ impl SteppedClock {
         visual.executor().advance_clock(step);
         visual.update(|window, _| window.refresh());
         visual.run_until_parked();
-    }
-}
-
-impl Drop for SteppedClock {
-    fn drop(&mut self) {
-        crate::sidebar::motion_clock::run_freely();
     }
 }
 

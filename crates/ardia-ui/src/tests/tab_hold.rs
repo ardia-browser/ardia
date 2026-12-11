@@ -9,7 +9,7 @@ use gpui::{
     PlatformInput, Point, TestAppContext, VisualTestContext, point, px,
 };
 
-use super::support::{Browser, CLICK_REACH, creep, release, tab_row};
+use super::support::{Browser, CLICK_REACH, SteppedClock, creep, release, tab_row};
 use crate::sidebar::drag::{
     DropSpot, SPLIT_HOLD_MS, SPLIT_STAGE_MS, live_drag, split_row_key, with_drag,
 };
@@ -34,21 +34,6 @@ fn at(order: &[TabId], tab: &TabId) -> usize {
         .iter()
         .position(|t| t == tab)
         .unwrap_or_else(|| panic!("{tab:?} in {order:?}"))
-}
-
-struct SteppedClock;
-
-impl SteppedClock {
-    fn start() -> Self {
-        crate::sidebar::motion_clock::step_by_hand();
-        Self
-    }
-}
-
-impl Drop for SteppedClock {
-    fn drop(&mut self) {
-        crate::sidebar::motion_clock::run_freely();
-    }
 }
 
 struct Drag(VisualTestContext);

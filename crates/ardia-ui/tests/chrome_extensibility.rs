@@ -1,14 +1,13 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ardia_engine::NativeViewHandle;
 use ardia_shell::{MemorySource, MountSpec, RuntimeConfig, ShellRuntime, ShellView, ThemePalette};
 use ardia_state::docks::{DockEdge, DockOp};
 use ardia_state::model::PageEngine;
 use ardia_state::settings::SettingsPatch;
 use ardia_state::tabs::FindState;
 use ardia_state::windows::WindowKind;
-use ardia_state::{Action, BrowserState, NewTab, TabId, WindowId};
+use ardia_state::{Action, BrowserState, TabId};
 use ardia_ui::chrome_slots::{
     self, Composition, Contribution, DockPanel, SlotId, native_slot, view_contribution,
 };
@@ -18,26 +17,23 @@ use ardia_ui::keybindings::plugins::{
     safe_mode_stroke,
 };
 use ardia_ui::shell_widgets::ardia_widgets;
-use ardia_ui::window::native_views::NativeViews;
 use ardia_ui::window::viewports::tab_viewport;
-use ardia_ui::{
-    BrowserWindowView, MockUiHost, OpenWindowTarget, UiHost, bind_global_keybindings,
-    open_browser_window,
-};
+use ardia_ui::{MockUiHost, UiHost};
+use gpui::AppContext;
+use gpui::InteractiveElement;
+use gpui::ParentElement;
+use gpui::Styled;
 use gpui::{
-    AnyElement, AppContext, Bounds, Context, Entity, InteractiveElement, IntoElement, Modifiers,
-    ParentElement, Pixels, Render, Styled, TestAppContext, VisualTestContext, Window, WindowHandle,
-    div, point, px,
+    AnyElement, Bounds, Context, Entity, IntoElement, Modifiers, Pixels, Render, TestAppContext,
+    Window, div, point, px,
 };
 use serde_json::json;
 
-const SHELL_TIMEOUT: Duration = Duration::from_secs(30);
+mod common;
 
-struct Opened {
-    host: Arc<MockUiHost>,
-    window: WindowId,
-    handle: WindowHandle<BrowserWindowView>,
-}
+use common::{Opened, handle_of, owner_of};
+
+const SHELL_TIMEOUT: Duration = Duration::from_secs(30);
 
 impl Opened {
     fn open(cx: &mut TestAppContext, prepare: impl FnOnce(&MockUiHost)) -> Opened {
@@ -49,104 +45,11 @@ impl Opened {
         kind: WindowKind,
         prepare: impl FnOnce(&MockUiHost),
     ) -> Opened {
-        cx.update(bind_global_keybindings);
-        let host = MockUiHost::fresh();
-        let window = host
-            .open_window(kind, Some("https://example.com/docs/start"))
-            .expect("a window");
-        prepare(&host);
-        let shared: Arc<dyn UiHost> = host.clone();
-        let handle = cx
-            .update(|cx| {
-                open_browser_window(
-                    shared,
-                    OpenWindowTarget {
-                        window_id: window.clone(),
-                        ..OpenWindowTarget::default()
-                    },
-                    cx,
-                )
-            })
-            .expect("the window opens")
-            .downcast::<BrowserWindowView>()
-            .expect("a browser window");
-        handle
-            .update(cx, |_, window, _| window.activate_window())
-            .expect("the window is open");
-        cx.run_until_parked();
-        Opened {
-            host,
-            window,
-            handle,
-        }
-    }
-
-    fn state(&self) -> Arc<BrowserState> {
-        self.host.store().snapshot()
-    }
-
-    fn active(&self) -> TabId {
-        self.state()
-            .active_tab(self.window.as_str())
-            .map(|tab| tab.id.clone())
-            .expect("an active tab")
-    }
-
-    fn new_tab(&self, cx: &mut TestAppContext, url: &str) -> TabId {
-        let outcome = self
-            .host
-            .store()
-            .dispatch(Action::NewTab {
-                window: self.window.clone(),
-                tab: NewTab {
-                    url: Some(url.to_owned()),
-                    background: true,
-                    ..NewTab::default()
-                },
-            })
-            .expect("a new tab");
-        cx.run_until_parked();
-        outcome.tab.expect("a tab id")
-    }
-
-    fn act(&self, cx: &mut TestAppContext, action: Action) {
-        self.host.dispatch(action);
-        cx.run_until_parked();
-    }
-
-    fn redraw(&self, cx: &mut TestAppContext) {
-        self.handle
-            .update(cx, |_, window, cx| {
-                window.refresh();
-                cx.notify();
-            })
-            .expect("the window is open");
-        cx.run_until_parked();
-    }
-
-    fn settle(&self, cx: &mut TestAppContext) {
-        for _ in 0..3 {
-            self.redraw(cx);
-        }
-    }
-
-    fn visual(&self, cx: &mut TestAppContext) -> VisualTestContext {
-        VisualTestContext::from_window(self.handle.into(), cx)
-    }
-
-    fn bounds(&self, cx: &mut TestAppContext, selector: &str) -> Option<Bounds<Pixels>> {
-        let selector: &'static str = Box::leak(selector.to_owned().into_boxed_str());
-        self.visual(cx).debug_bounds(selector)
+        Opened::launch(cx, kind, "https://example.com/docs/start", prepare)
     }
 
     fn gpui_window(&self) -> gpui::WindowId {
         self.handle.window_id()
-    }
-
-    fn report(&self, cx: &mut TestAppContext) -> ardia_ui::window::viewports::ViewportReport {
-        self.handle
-            .read_with(cx, |view, _| view.viewport_report())
-            .expect("the window is open")
     }
 
     fn card(&self, cx: &mut TestAppContext) -> ardia_ui::window::layout::Rect {
@@ -154,14 +57,6 @@ impl Opened {
             .read_with(cx, |view, _| view.chrome_layout().expect("a layout").card)
             .expect("the window is open")
     }
-}
-
-fn handle_of(raw: usize) -> NativeViewHandle {
-    NativeViewHandle(raw as *mut std::ffi::c_void)
-}
-
-fn owner_of(cx: &mut TestAppContext, raw: usize) -> Option<gpui::WindowId> {
-    cx.read(|cx| NativeViews::owner_of(handle_of(raw), cx))
 }
 
 fn click(opened: &Opened, cx: &mut TestAppContext, selector: &str) {

@@ -2,7 +2,7 @@ use std::ops::Deref;
 use std::sync::Arc;
 use std::time::Duration;
 
-use ardia_engine::{DevToolsLayout, DownloadCommand, NativeViewHandle, PermissionResult, Rect};
+use ardia_engine::{DevToolsLayout, DownloadCommand, PermissionResult, Rect};
 use ardia_state::downloads::{Download, DownloadState};
 use ardia_state::model::{EffectiveLayout, Orientation};
 use ardia_state::omnibox::site_search::{ScopeKind, SearchScope};
@@ -19,7 +19,7 @@ use gpui::{
     Pixels, TestAppContext, VisualTestContext, Window, point, px,
 };
 
-use super::support::Browser;
+use super::support::{Browser, handle_of};
 use crate::UiHost;
 use crate::host_data::HostTopics;
 use crate::mock::HostCall;
@@ -39,10 +39,6 @@ const ARDIA_GH: &str = "https://github.com/ardia-browser/ardia";
 fn advance(cx: &mut TestAppContext, ms: u64) {
     cx.executor().advance_clock(Duration::from_millis(ms));
     cx.run_until_parked();
-}
-
-fn handle_of(raw: usize) -> NativeViewHandle {
-    NativeViewHandle(raw as *mut std::ffi::c_void)
 }
 
 fn ptr<T>() -> usize {

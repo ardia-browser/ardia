@@ -12,12 +12,12 @@ use gpui::{
     TestAppContext, VisualTestContext, point, px, size,
 };
 
-use super::support::{Browser, MacGlass};
+use super::support::MacGlass;
+use super::support::{Browser, FRAME};
 use crate::msg::Msg;
 use crate::sidebar::paint_log::{self, Mark, Painted};
 use crate::sidebar::{drag, group_list, list_motion, motion_clock};
 
-const FRAME: Duration = Duration::from_micros(16_667);
 const SLOP: f32 = 0.5;
 const SETTLE_FRAMES: usize = 15;
 const GLASS_SLACK: f32 = 1e-4;

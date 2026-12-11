@@ -1,27 +1,9 @@
 use std::time::Duration;
 
 use ardia_state::{Action, GroupId, TabId};
-use gpui::{AppContext as _, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
+use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
 
-use super::support::{Browser, outlast_page_focus_wait};
-
-const FRAME: Duration = Duration::from_micros(16_667);
-
-fn rebuilds_per_frame(browser: &Browser, cx: &mut TestAppContext, frames: usize) -> Vec<u64> {
-    (0..frames)
-        .map(|_| {
-            let before = crate::sidebar::tab_row::rows_built();
-            std::thread::sleep(FRAME);
-            cx.executor().advance_clock(FRAME);
-            cx.update_window(browser.handle.into(), |_, window, cx| {
-                window.simulate_next_frame(cx);
-            })
-            .expect("the window is open");
-            cx.run_until_parked();
-            crate::sidebar::tab_row::rows_built() - before
-        })
-        .collect()
-}
+use super::support::{Browser, outlast_page_focus_wait, rebuilds_per_frame};
 
 fn pointer_on_the_page(browser: &Browser, cx: &mut TestAppContext) {
     let page = browser.bounds(cx, "sidebar").expect("the sidebar");

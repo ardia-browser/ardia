@@ -1,39 +1,13 @@
-use ardia_state::{Action, BrowserState, TabId};
+use ardia_state::TabId;
 use gpui::{TestAppContext, point, px};
 
-use super::support::Browser;
+use super::support::{Browser, remove_default_containers, window_of};
 use crate::host::NativeMenuItem;
 use crate::mock::HostCall;
 use crate::msg::{MenuTarget, Msg};
 use crate::popovers::context_menu::{MenuEntry, MenuItem, key_equivalent, native_menu};
 use crate::popovers::menu_items::tab_or_selection;
 use crate::sidebar::overflow_menu::overflow_menu;
-
-fn remove_default_containers(browser: &Browser, cx: &mut TestAppContext) {
-    let profile = browser.state().profile_order[0].clone();
-    let containers = browser
-        .state()
-        .profile(profile.as_str())
-        .expect("profile")
-        .containers
-        .clone();
-    for container in containers {
-        browser.act(
-            cx,
-            Action::DeleteContainer {
-                profile: profile.clone(),
-                container: container.id,
-            },
-        );
-    }
-}
-
-fn window_of(browser: &Browser, state: &BrowserState) -> ardia_state::windows::BrowserWindow {
-    state
-        .window(browser.window.as_str())
-        .map(|w| w.as_ref().clone())
-        .expect("window")
-}
 
 fn find<'a>(items: &'a [NativeMenuItem], title: &str) -> &'a NativeMenuItem {
     items

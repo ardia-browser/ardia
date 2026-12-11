@@ -1,13 +1,10 @@
-use std::time::Duration;
-
 use ardia_state::bookmarks::BookmarkNode;
 use ardia_state::shortcuts::Shortcut;
 use ardia_state::{Action, TabId};
-use gpui::{AppContext as _, TestAppContext};
+use gpui::TestAppContext;
 
-use super::support::{Browser, outlast_page_focus_wait};
+use super::support::{Browser, outlast_page_focus_wait, sleep_frames as frames};
 
-const FRAME: Duration = Duration::from_micros(16_667);
 const PEEK_URL: &str = "https://peek.example/page";
 
 fn rebound(browser: &Browser, cx: &mut TestAppContext, keys: &[(&str, Option<&str>)]) {
@@ -36,18 +33,6 @@ fn bookmarked(browser: &Browser, url: &str) -> bool {
         tree.nodes()
             .any(|node| matches!(node, BookmarkNode::Url { url: kept, .. } if kept == url))
     })
-}
-
-fn frames(browser: &Browser, cx: &mut TestAppContext, count: usize) {
-    for _ in 0..count {
-        std::thread::sleep(FRAME);
-        cx.executor().advance_clock(FRAME);
-        cx.update_window(browser.handle.into(), |_, window, cx| {
-            window.simulate_next_frame(cx);
-        })
-        .expect("the window is open");
-        cx.run_until_parked();
-    }
 }
 
 fn copied(cx: &mut TestAppContext) -> Option<String> {

@@ -1,33 +1,9 @@
-use std::time::Duration;
-
 use ardia_state::{Action, PageUpdate, TabId};
-use gpui::{AppContext as _, Focusable as _, TestAppContext, VisualTestContext};
+use gpui::{Focusable as _, TestAppContext, VisualTestContext};
 
-use super::support::{Browser, outlast_page_focus_wait};
-
-const FRAME: Duration = Duration::from_micros(16_667);
-
-fn frames(browser: &Browser, cx: &mut TestAppContext, count: usize) {
-    for _ in 0..count {
-        cx.executor().advance_clock(FRAME);
-        cx.update_window(browser.handle.into(), |_, window, cx| {
-            window.simulate_next_frame(cx);
-        })
-        .expect("the window is open");
-        cx.run_until_parked();
-    }
-}
-
-fn page_holds_focus(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) -> bool {
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.natives
-                .focus_handle(tab, cx)
-                .is_some_and(|handle| handle.is_focused(window))
-        })
-        .expect("the window is open")
-}
+use super::support::{
+    Browser, advance_frames as frames, outlast_page_focus_wait, page_holds_focus,
+};
 
 fn shown_page(cx: &mut TestAppContext) -> (Browser, TabId) {
     let browser = Browser::open(cx);

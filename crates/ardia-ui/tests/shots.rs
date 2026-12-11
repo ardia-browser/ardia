@@ -14,7 +14,31 @@ mod mac {
 
     use ardia_ui::mock::MockUiHost;
     use ardia_ui::pages::bookmarks::edits;
+    use ardia_ui::settings::rows::Pane;
     use ardia_ui::{OpenWindowTarget, UiHost, bind_global_keybindings, open_browser_window};
+
+    fn headless() -> HeadlessAppContext {
+        let platform = gpui_platform::current_platform(true);
+        let mut cx = HeadlessAppContext::with_platform(
+            platform.text_system(),
+            Arc::new(()),
+            gpui_platform::current_headless_renderer,
+        );
+        cx.update(bind_global_keybindings);
+        cx
+    }
+
+    fn shots_dir() -> PathBuf {
+        let dir = PathBuf::from(
+            std::env::var("ARDIA_SHOTS").unwrap_or_else(|_| "/tmp/ardia-shots".into()),
+        );
+        std::fs::create_dir_all(&dir).expect("the shots folder");
+        dir
+    }
+
+    fn shot_label() -> String {
+        std::env::var("ARDIA_SHOT_LABEL").unwrap_or_else(|_| "now".into())
+    }
 
     struct Shot {
         cx: HeadlessAppContext,
@@ -25,13 +49,7 @@ mod mac {
 
     impl Shot {
         fn open(prepare: impl FnOnce(&MockUiHost, &WindowId)) -> Shot {
-            let platform = gpui_platform::current_platform(true);
-            let mut cx = HeadlessAppContext::with_platform(
-                platform.text_system(),
-                Arc::new(()),
-                gpui_platform::current_headless_renderer,
-            );
-            cx.update(bind_global_keybindings);
+            let mut cx = headless();
             let host = MockUiHost::fresh();
             let window = host
                 .open_window(WindowKind::Main, Some("https://example.com/docs/start"))
@@ -54,6 +72,33 @@ mod mac {
                 cx,
                 host,
                 window,
+                handle,
+            };
+            shot.settle();
+            shot
+        }
+
+        fn settings(pane: Pane, patch: SettingsPatch, prepare: impl FnOnce(&MockUiHost)) -> Shot {
+            let mut cx = headless();
+            let host = MockUiHost::fresh();
+            host.open_window(WindowKind::Main, Some("https://example.com/docs/start"))
+                .expect("a window");
+            host.dispatch(Action::UpdateSettings {
+                patch,
+                from_sync: false,
+            });
+            prepare(&host);
+            let shared: Arc<dyn UiHost> = host.clone();
+            let handle = cx
+                .update(|cx| {
+                    ardia_ui::settings::request_pane(pane, cx);
+                    ardia_ui::open_settings_window(shared, cx)
+                })
+                .expect("settings open");
+            let mut shot = Shot {
+                cx,
+                host,
+                window: WindowId::new("settings"),
                 handle,
             };
             shot.settle();
@@ -92,7 +137,7 @@ mod mac {
             self.settle();
         }
 
-        fn save(&mut self, name: &str, top: u32, height: u32) {
+        fn capture(&mut self) -> (image::RgbaImage, f32) {
             let image = self
                 .cx
                 .capture_screenshot(self.handle)
@@ -104,14 +149,16 @@ mod mac {
                         f32::from(window.viewport_size().width)
                     })
                     .expect("the window is open");
+            (image, scale)
+        }
+
+        fn save(&mut self, name: &str, top: u32, height: u32) {
+            let (image, scale) = self.capture();
             let y = (top as f32 * scale) as u32;
             let h = ((height as f32 * scale) as u32).min(image.height() - y);
             let crop = image::imageops::crop_imm(&image, 0, y, image.width(), h).to_image();
-            let dir = PathBuf::from(
-                std::env::var("ARDIA_SHOTS").unwrap_or_else(|_| "/tmp/ardia-shots".into()),
-            );
-            std::fs::create_dir_all(&dir).expect("the shots folder");
-            let label = std::env::var("ARDIA_SHOT_LABEL").unwrap_or_else(|_| "now".into());
+            let dir = shots_dir();
+            let label = shot_label();
             let path = dir.join(format!("{name}-{label}.png"));
             crop.save(&path).expect("the png is written");
             eprintln!("wrote {}", path.display());
@@ -122,25 +169,12 @@ mod mac {
                 .update_window(self.handle, |_, window, _| window.refresh())
                 .expect("the window is open");
             self.cx.run_until_parked();
-            let image = self
-                .cx
-                .capture_screenshot(self.handle)
-                .expect("an offscreen render");
-            let scale = image.width() as f32
-                / self
-                    .cx
-                    .update_window(self.handle, |_, window, _| {
-                        f32::from(window.viewport_size().width)
-                    })
-                    .expect("the window is open");
+            let (image, scale) = self.capture();
             let w = ((width as f32 * scale) as u32).min(image.width());
             let h = ((height as f32 * scale) as u32).min(image.height());
             let crop = image::imageops::crop_imm(&image, 0, 0, w, h).to_image();
-            let dir = PathBuf::from(
-                std::env::var("ARDIA_SHOTS").unwrap_or_else(|_| "/tmp/ardia-shots".into()),
-            );
-            std::fs::create_dir_all(&dir).expect("the shots folder");
-            let label = std::env::var("ARDIA_SHOT_LABEL").unwrap_or_else(|_| "now".into());
+            let dir = shots_dir();
+            let label = shot_label();
             let path = dir.join(format!("{name}-{label}-{n:02}.png"));
             crop.save(&path).expect("the png is written");
         }
@@ -1075,10 +1109,7 @@ mod mac {
         let w = ((width * scale) as u32).min(image.width() - left);
         let h = ((height * scale) as u32).min(image.height() - top);
         let crop = image::imageops::crop_imm(&image, left, top, w, h).to_image();
-        let dir = PathBuf::from(
-            std::env::var("ARDIA_SHOTS").unwrap_or_else(|_| "/tmp/ardia-shots".into()),
-        );
-        std::fs::create_dir_all(&dir).expect("the shots folder");
+        let dir = shots_dir();
         crop.save(dir.join(format!("{name}-{n:02}.png")))
             .expect("the png is written");
     }
@@ -1374,34 +1405,11 @@ mod mac {
 
     fn shoot_the_auto_hide_tabs_row_in_settings() {
         for dark in [false, true] {
-            let platform = gpui_platform::current_platform(true);
-            let mut cx = HeadlessAppContext::with_platform(
-                platform.text_system(),
-                Arc::new(()),
-                gpui_platform::current_headless_renderer,
+            let mut shot = Shot::settings(
+                Pane::Tabs,
+                SettingsPatch::new().set("appearance", if dark { "dark" } else { "light" }),
+                |_| {},
             );
-            cx.update(bind_global_keybindings);
-            let host = MockUiHost::fresh();
-            host.open_window(WindowKind::Main, Some("https://example.com/docs/start"))
-                .expect("a window");
-            host.dispatch(Action::UpdateSettings {
-                patch: SettingsPatch::new().set("appearance", if dark { "dark" } else { "light" }),
-                from_sync: false,
-            });
-            let shared: Arc<dyn UiHost> = host.clone();
-            let handle = cx
-                .update(|cx| {
-                    ardia_ui::settings::request_pane(ardia_ui::settings::rows::Pane::Tabs, cx);
-                    ardia_ui::open_settings_window(shared, cx)
-                })
-                .expect("settings open");
-            let mut shot = Shot {
-                cx,
-                host,
-                window: WindowId::new("settings"),
-                handle,
-            };
-            shot.settle();
             shot.save(
                 if dark {
                     "settings-tabs-auto-hide-dark"
@@ -1432,13 +1440,7 @@ mod mac {
             ..Default::default()
         };
         for dark in [false, true] {
-            let platform = gpui_platform::current_platform(true);
-            let mut cx = HeadlessAppContext::with_platform(
-                platform.text_system(),
-                Arc::new(()),
-                gpui_platform::current_headless_renderer,
-            );
-            cx.update(bind_global_keybindings);
+            let mut cx = headless();
             let host = MockUiHost::fresh();
             host.open_window(WindowKind::Main, Some("https://example.com/docs/start"))
                 .expect("a window");
@@ -1477,38 +1479,14 @@ mod mac {
         }
     }
 
-    fn settings_shot(language: &str, pane: ardia_ui::settings::rows::Pane) -> Shot {
-        let platform = gpui_platform::current_platform(true);
-        let mut cx = HeadlessAppContext::with_platform(
-            platform.text_system(),
-            Arc::new(()),
-            gpui_platform::current_headless_renderer,
-        );
-        cx.update(bind_global_keybindings);
-        let host = MockUiHost::fresh();
-        host.open_window(WindowKind::Main, Some("https://example.com/docs/start"))
-            .expect("a window");
-        host.dispatch(Action::UpdateSettings {
-            patch: SettingsPatch::new()
+    fn settings_shot(language: &str, pane: Pane) -> Shot {
+        Shot::settings(
+            pane,
+            SettingsPatch::new()
                 .set("appearance", "light")
                 .set("language", language),
-            from_sync: false,
-        });
-        let shared: Arc<dyn UiHost> = host.clone();
-        let handle = cx
-            .update(|cx| {
-                ardia_ui::settings::request_pane(pane, cx);
-                ardia_ui::open_settings_window(shared, cx)
-            })
-            .expect("settings open");
-        let mut shot = Shot {
-            cx,
-            host,
-            window: WindowId::new("settings"),
-            handle,
-        };
-        shot.settle();
-        shot
+            |_| {},
+        )
     }
 
     fn reveal(shot: &mut Shot, selector: &str) -> (u32, u32) {
@@ -1623,7 +1601,7 @@ mod mac {
                     );
                 }
             }
-            let mut shot = settings_shot("en", ardia_ui::settings::rows::Pane::Profiles);
+            let mut shot = settings_shot("en", Pane::Profiles);
             shot.act(Action::UpdateSettings {
                 patch: SettingsPatch::new().set("appearance", appearance),
                 from_sync: false,
@@ -1635,54 +1613,31 @@ mod mac {
 
     fn shoot_the_save_passwords_note_in_settings() {
         use ardia_ui::settings::data::SettingsQuery;
-        use ardia_ui::settings::rows::Pane;
         for appearance in ["light", "dark"] {
-            let platform = gpui_platform::current_platform(true);
-            let mut cx = HeadlessAppContext::with_platform(
-                platform.text_system(),
-                Arc::new(()),
-                gpui_platform::current_headless_renderer,
-            );
-            cx.update(bind_global_keybindings);
-            let host = MockUiHost::fresh();
-            host.open_window(WindowKind::Main, Some("https://example.com/docs/start"))
-                .expect("a window");
-            host.dispatch(Action::UpdateSettings {
-                patch: SettingsPatch::new().set("appearance", appearance),
-                from_sync: false,
-            });
-            let profile = ardia_state::ProfileId::from(
-                host.store().snapshot().settings.default_profile_id.clone(),
-            );
-            host.set_profile_flags(
-                profile.clone(),
-                ardia_ui::ProfileFlags {
-                    passwords_offered: false,
-                    ..ardia_ui::ProfileFlags::default()
+            let mut shot = Shot::settings(
+                Pane::Profiles,
+                SettingsPatch::new().set("appearance", appearance),
+                |host| {
+                    let profile = ardia_state::ProfileId::from(
+                        host.store().snapshot().settings.default_profile_id.clone(),
+                    );
+                    host.set_profile_flags(
+                        profile.clone(),
+                        ardia_ui::ProfileFlags {
+                            passwords_offered: false,
+                            ..ardia_ui::ProfileFlags::default()
+                        },
+                    );
+                    host.set_settings_value(
+                        SettingsQuery::Extensions(profile),
+                        serde_json::json!({"extensions": [{"id": "icloud", "name": "iCloud Passwords",
+                            "enabled": true, "permissions": [
+                                "Communicate with cooperating native applications",
+                                ardia_state::extension_rules::PRIVACY_WARNING],
+                            "apis": ["nativeMessaging", "privacy"]}]}),
+                    );
                 },
             );
-            host.set_settings_value(
-                SettingsQuery::Extensions(profile),
-                serde_json::json!({"extensions": [{"id": "icloud", "name": "iCloud Passwords",
-                    "enabled": true, "permissions": [
-                        "Communicate with cooperating native applications",
-                        ardia_state::extension_rules::PRIVACY_WARNING],
-                    "apis": ["nativeMessaging", "privacy"]}]}),
-            );
-            let shared: Arc<dyn UiHost> = host.clone();
-            let handle = cx
-                .update(|cx| {
-                    ardia_ui::settings::request_pane(Pane::Profiles, cx);
-                    ardia_ui::open_settings_window(shared, cx)
-                })
-                .expect("settings open");
-            let mut shot = Shot {
-                cx,
-                host,
-                window: WindowId::new("settings"),
-                handle,
-            };
-            shot.settle();
             shot.cx
                 .update_window(shot.handle, |root, _, cx| {
                     let view = root
@@ -1785,38 +1740,12 @@ mod mac {
     }
 
     fn shoot_the_plugins_settings() {
-        use ardia_ui::settings::rows::Pane;
         let open = |pane: Pane| {
-            let platform = gpui_platform::current_platform(true);
-            let mut cx = HeadlessAppContext::with_platform(
-                platform.text_system(),
-                Arc::new(()),
-                gpui_platform::current_headless_renderer,
-            );
-            cx.update(bind_global_keybindings);
-            let host = MockUiHost::fresh();
-            host.open_window(WindowKind::Main, Some("https://example.com/docs/start"))
-                .expect("a window");
-            host.dispatch(Action::UpdateSettings {
-                patch: SettingsPatch::new().set("appearance", "light"),
-                from_sync: false,
-            });
-            plugins_host(&host);
-            let shared: Arc<dyn UiHost> = host.clone();
-            let handle = cx
-                .update(|cx| {
-                    ardia_ui::settings::request_pane(pane, cx);
-                    ardia_ui::open_settings_window(shared, cx)
-                })
-                .expect("settings open");
-            let mut shot = Shot {
-                cx,
-                host,
-                window: WindowId::new("settings"),
-                handle,
-            };
-            shot.settle();
-            shot
+            Shot::settings(
+                pane,
+                SettingsPatch::new().set("appearance", "light"),
+                plugins_host,
+            )
         };
         let mut list = open(Pane::Plugins);
         list.save("settings-plugins-list", 0, 2000);
@@ -1850,7 +1779,6 @@ mod mac {
     }
 
     fn shoot_settings_in_each_language() {
-        use ardia_ui::settings::rows::Pane;
         for (language, query) in [("en", "downloads"), ("zh-Hans", "下载")] {
             for (pane, name) in [(Pane::General, "general"), (Pane::Tabs, "tabs")] {
                 let mut shot = settings_shot(language, pane);
@@ -1969,48 +1897,27 @@ mod mac {
 
     fn shoot_the_theme_editor_hex_field_in_settings() {
         for dark in [false, true] {
-            let platform = gpui_platform::current_platform(true);
-            let mut cx = HeadlessAppContext::with_platform(
-                platform.text_system(),
-                Arc::new(()),
-                gpui_platform::current_headless_renderer,
-            );
-            cx.update(bind_global_keybindings);
-            let host = MockUiHost::fresh();
-            host.open_window(WindowKind::Main, Some("https://example.com/docs/start"))
-                .expect("a window");
-            host.dispatch(Action::UpdateSettings {
-                patch: SettingsPatch::new().set("appearance", if dark { "dark" } else { "light" }),
-                from_sync: false,
-            });
-            let profile = host.store().snapshot().profile_order[0].clone();
-            let mut theme =
-                ardia_theme::ProfileTheme::starting(ardia_theme::RgbaColor::hex(0x3B82F6));
-            theme.look = theme.look.with_stop_color(
-                0,
-                ardia_theme::ThemeColor::from_rgba(ardia_theme::RgbaColor::hex(0xE0457B)),
-            );
-            host.dispatch(Action::UpdateProfile {
-                profile,
-                patch: ardia_state::actions::ProfilePatch {
-                    theme: Some(Some(Arc::new(theme))),
-                    ..ardia_state::actions::ProfilePatch::default()
+            let mut shot = Shot::settings(
+                Pane::Profiles,
+                SettingsPatch::new().set("appearance", if dark { "dark" } else { "light" }),
+                |host| {
+                    let profile = host.store().snapshot().profile_order[0].clone();
+                    let mut theme =
+                        ardia_theme::ProfileTheme::starting(ardia_theme::RgbaColor::hex(0x3B82F6));
+                    theme.look = theme.look.with_stop_color(
+                        0,
+                        ardia_theme::ThemeColor::from_rgba(ardia_theme::RgbaColor::hex(0xE0457B)),
+                    );
+                    host.dispatch(Action::UpdateProfile {
+                        profile,
+                        patch: ardia_state::actions::ProfilePatch {
+                            theme: Some(Some(Arc::new(theme))),
+                            ..ardia_state::actions::ProfilePatch::default()
+                        },
+                    });
                 },
-            });
-            let shared: Arc<dyn UiHost> = host.clone();
-            let handle = cx
-                .update(|cx| {
-                    ardia_ui::settings::request_pane(ardia_ui::settings::rows::Pane::Profiles, cx);
-                    ardia_ui::open_settings_window(shared, cx)
-                })
-                .expect("settings open");
-            let mut shot = Shot {
-                cx,
-                host,
-                window: WindowId::new("settings"),
-                handle,
-            };
-            shot.settle();
+            );
+            let handle = shot.handle;
             let centre = shot
                 .cx
                 .update_window(handle, |_, window, _| {
@@ -2365,11 +2272,8 @@ mod mac {
         let h = ((band * scale) as u32).min(image.height());
         let y = image.height() - h;
         let crop = image::imageops::crop_imm(&image, 0, y, w, h).to_image();
-        let dir = PathBuf::from(
-            std::env::var("ARDIA_SHOTS").unwrap_or_else(|_| "/tmp/ardia-shots".into()),
-        );
-        std::fs::create_dir_all(&dir).expect("the shots folder");
-        let label = std::env::var("ARDIA_SHOT_LABEL").unwrap_or_else(|_| "now".into());
+        let dir = shots_dir();
+        let label = shot_label();
         let path = dir.join(format!("{name}-{label}.png"));
         crop.save(&path).expect("the png is written");
         eprintln!("wrote {}", path.display());
@@ -2472,11 +2376,8 @@ mod mac {
         let w = (((right - left.max(0.0)) * scale) as u32).min(image.width() - x);
         let h = (((bottom - top.max(0.0)) * scale) as u32).min(image.height() - y);
         let crop = image::imageops::crop_imm(&image, x, y, w, h).to_image();
-        let dir = PathBuf::from(
-            std::env::var("ARDIA_SHOTS").unwrap_or_else(|_| "/tmp/ardia-shots".into()),
-        );
-        std::fs::create_dir_all(&dir).expect("the shots folder");
-        let label = std::env::var("ARDIA_SHOT_LABEL").unwrap_or_else(|_| "now".into());
+        let dir = shots_dir();
+        let label = shot_label();
         let path = dir.join(format!("{name}-{label}.png"));
         crop.save(&path).expect("the png is written");
         eprintln!("wrote {}", path.display());
@@ -2572,7 +2473,7 @@ mod mac {
 
     fn shoot_adaptive_dark_mode_in_appearance_settings() {
         for dark in [false, true] {
-            let mut shot = settings_shot("en", ardia_ui::settings::rows::Pane::Appearance);
+            let mut shot = settings_shot("en", Pane::Appearance);
             shot.act(Action::UpdateSettings {
                 patch: SettingsPatch::new()
                     .set("appearance", if dark { "dark" } else { "light" })
@@ -3014,7 +2915,6 @@ mod mac {
     }
 
     fn sidebar_text_stage(appearance: &str, minimalism: bool) -> (Shot, AnyWindowHandle) {
-        use ardia_ui::settings::rows::Pane;
         use ardia_ui::settings::{SettingsDestination, request};
         let mut shot = Shot::open(|host, window| {
             host.dispatch(Action::UpdateSettings {
@@ -3112,11 +3012,8 @@ mod mac {
         );
         image::imageops::overlay(&mut frame, &browser, 0, 0);
         image::imageops::overlay(&mut frame, &pane, i64::from(browser.width()), 0);
-        let dir = PathBuf::from(
-            std::env::var("ARDIA_SHOTS").unwrap_or_else(|_| "/tmp/ardia-shots".into()),
-        );
-        std::fs::create_dir_all(&dir).expect("the shots folder");
-        let label = std::env::var("ARDIA_SHOT_LABEL").unwrap_or_else(|_| "now".into());
+        let dir = shots_dir();
+        let label = shot_label();
         let path = dir.join(format!("{name}-{label}-{n:02}.png"));
         frame.save(&path).expect("the png is written");
         eprintln!("wrote {}", path.display());

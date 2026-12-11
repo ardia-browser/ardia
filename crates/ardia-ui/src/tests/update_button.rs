@@ -2,7 +2,7 @@ use ardia_state::Action;
 use ardia_state::settings::SettingsPatch;
 use gpui::{Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext, px};
 
-use super::support::Browser;
+use super::support::{Browser, apply_settings as settings};
 use crate::host::PendingUpdate;
 use crate::mock::HostCall;
 
@@ -15,16 +15,6 @@ fn ready() -> Option<PendingUpdate> {
         version: "0.2.51 Nightly 2".into(),
         downloaded: true,
     })
-}
-
-fn settings(browser: &Browser, cx: &mut TestAppContext, patch: SettingsPatch) {
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch,
-            from_sync: false,
-        },
-    );
 }
 
 fn with_download(browser: &Browser, cx: &mut TestAppContext) {

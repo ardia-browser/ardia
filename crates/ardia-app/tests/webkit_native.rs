@@ -1,3 +1,5 @@
+mod common;
+
 #[cfg(not(target_os = "macos"))]
 fn main() {}
 
@@ -32,6 +34,8 @@ mod macos {
         WKWebViewConfiguration, WKWebpagePreferences,
     };
     use serde_json::Value;
+
+    use crate::common::native::{Run, pump};
 
     fn fake_native_view_container_class() -> &'static AnyClass {
         AnyClass::get(c"GPUINativeViewContainer").unwrap_or_else(|| {
@@ -197,15 +201,6 @@ mod macos {
         Some(Server { port, requests })
     }
 
-    fn pump(slice: Duration) {
-        unsafe {
-            let run_loop: *mut AnyObject = msg_send![class!(NSRunLoop), currentRunLoop];
-            let until: *mut AnyObject =
-                msg_send![class!(NSDate), dateWithTimeIntervalSinceNow: slice.as_secs_f64()];
-            let _: () = msg_send![run_loop, runUntilDate: until];
-        }
-    }
-
     fn wait(seconds: u64, mut done: impl FnMut() -> bool) -> bool {
         let deadline = Instant::now() + Duration::from_secs(seconds);
         while Instant::now() < deadline {
@@ -243,23 +238,6 @@ mod macos {
             deflate(&format!("b1\t{rule}\n")),
         );
         resources
-    }
-
-    struct Run {
-        failures: Vec<String>,
-        passed: usize,
-    }
-
-    impl Run {
-        fn check(&mut self, name: &str, ok: bool) {
-            if ok {
-                self.passed += 1;
-                eprintln!("ok   {name}");
-            } else {
-                eprintln!("FAIL {name}");
-                self.failures.push(name.to_owned());
-            }
-        }
     }
 
     fn spec(tab: &TabId, url: String, seen: &Seen) -> PageSpec {

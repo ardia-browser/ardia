@@ -1,30 +1,12 @@
-use std::time::Duration;
-
 use ardia_state::{Action, TabId};
 use gpui::{AppContext as _, TestAppContext};
 
-use super::support::{Browser, outlast_page_focus_wait};
+use super::support::{Browser, FRAME, SteppedClock, outlast_page_focus_wait, page_holds_focus};
 use crate::window::browser_window::PAGE_FOCUS_RETRY;
 
-const FRAME: Duration = Duration::from_micros(16_667);
 const SETTLE_FRAMES: usize = 20;
 const WAIT_FRAMES: usize = 20;
 const MAX_REBUILDING_FRAMES: usize = 1;
-
-struct SteppedClock;
-
-impl SteppedClock {
-    fn start() -> Self {
-        crate::sidebar::motion_clock::step_by_hand();
-        Self
-    }
-}
-
-impl Drop for SteppedClock {
-    fn drop(&mut self) {
-        crate::sidebar::motion_clock::run_freely();
-    }
-}
 
 fn opened(cx: &mut TestAppContext, count: usize) -> (Browser, Vec<TabId>) {
     let browser = Browser::open(cx);
@@ -62,17 +44,6 @@ fn waits(browser: &Browser, cx: &mut TestAppContext) -> bool {
     browser
         .handle
         .read_with(cx, |view, _| view.waits_for_page_focus())
-        .expect("the window is open")
-}
-
-fn page_holds_focus(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) -> bool {
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.natives
-                .focus_handle(tab, cx)
-                .is_some_and(|handle| handle.is_focused(window))
-        })
         .expect("the window is open")
 }
 

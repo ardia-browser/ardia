@@ -4,8 +4,8 @@ use ardia_state::Action;
 use ardia_state::settings::SettingsPatch;
 use gpui::{AppContext as _, Bounds, Pixels, TestAppContext, VisualTestContext};
 
-use super::support::Browser;
 use super::support::MacGlass;
+use super::support::{Browser, near};
 
 #[derive(Debug)]
 struct Material {
@@ -14,10 +14,6 @@ struct Material {
     paths: usize,
     fill: bool,
     composited: Vec<f32>,
-}
-
-fn near(a: f32, b: f32) -> bool {
-    (a - b).abs() <= 1.0
 }
 
 fn same_frame(scaled: Bounds<gpui::ScaledPixels>, scale: f32, panel: Bounds<Pixels>) -> bool {

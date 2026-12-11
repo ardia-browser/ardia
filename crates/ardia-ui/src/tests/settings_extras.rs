@@ -1,8 +1,10 @@
 use std::sync::Arc;
 
 use ardia_state::windows::WindowKind;
-use gpui::{Focusable, Modifiers, SharedString, TestAppContext, VisualTestContext, WindowHandle};
+use gpui::Focusable;
+use gpui::{Modifiers, SharedString, TestAppContext, VisualTestContext, WindowHandle};
 
+use super::support::{click_selector as click, send_settings_command as send, shown};
 use crate::host::{
     OfficialPlugin, OfficialPluginState, PluginCommand, PluginDetail, UpdateChannel, UpdaterState,
 };
@@ -25,32 +27,6 @@ fn settings(cx: &mut TestAppContext, host: Arc<MockUiHost>) -> WindowHandle<Sett
         .expect("a settings window");
     cx.run_until_parked();
     handle
-}
-
-fn click(cx: &mut TestAppContext, window: gpui::AnyWindowHandle, selector: &'static str) {
-    let mut visual = VisualTestContext::from_window(window, cx);
-    visual.run_until_parked();
-    let bounds = visual
-        .debug_bounds(selector)
-        .unwrap_or_else(|| panic!("{selector} is on screen"));
-    visual.simulate_click(bounds.center(), Modifiers::none());
-    visual.run_until_parked();
-}
-
-fn shown(cx: &mut TestAppContext, window: gpui::AnyWindowHandle, selector: &'static str) -> bool {
-    let mut visual = VisualTestContext::from_window(window, cx);
-    visual.run_until_parked();
-    visual.debug_bounds(selector).is_some()
-}
-
-fn send(cx: &mut TestAppContext, handle: WindowHandle<SettingsWindowView>, command: &str) {
-    let command = SharedString::from(command.to_owned());
-    handle
-        .update(cx, |view, window, cx| {
-            view.handle(Msg::Command(command), window, cx)
-        })
-        .expect("open");
-    cx.run_until_parked();
 }
 
 fn updater(configured: bool) -> UpdaterState {

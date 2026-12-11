@@ -1,6 +1,5 @@
 use std::io::Cursor;
 use std::sync::Arc;
-use std::time::Duration;
 
 use ardia_state::actions::ProfilePatch;
 use ardia_state::downloads::{Download, DownloadState};
@@ -17,7 +16,7 @@ use gpui::{
 };
 
 use super::a11y_scenes_onboarding as onboarding_scenes;
-use super::support::{Browser, tab_row_selector};
+use super::support::{Browser, FRAME, tab_row_selector};
 use crate::host::{AppIconChoice, LoginItemState, UpdateChannel, UpdaterState};
 use crate::host_data::{SyncStatus, SyncedProfile};
 use crate::look::Look;
@@ -31,7 +30,6 @@ use crate::{UiHost, bind_global_keybindings, open_settings_window};
 const NORMAL_TEXT_CONTRAST: f32 = 4.5;
 const LARGE_UI_CONTRAST: f32 = 3.0;
 const BOUNDS_TOLERANCE: f32 = 1.5;
-const FRAME: Duration = Duration::from_micros(16_667);
 
 const SATURATED_THEMES: [(&str, u32, &str); 10] = [
     ("bright-green-dark", 0x5BD982, "dark"),

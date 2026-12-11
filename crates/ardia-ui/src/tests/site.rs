@@ -3,6 +3,7 @@ use ardia_state::settings::SettingsPatch;
 use ardia_state::windows::Popover;
 use gpui::TestAppContext;
 
+use super::support::send_and_park as send;
 use crate::mock::HostCall;
 use crate::msg::Msg;
 use crate::site::model::{
@@ -17,14 +18,6 @@ fn web_browser(cx: &mut TestAppContext) -> (Browser, ardia_state::TabId) {
     let browser = Browser::open(cx);
     let tab = browser.new_tab(cx, "https://news.example/story");
     (browser, tab)
-}
-
-fn send(browser: &Browser, cx: &mut TestAppContext, msg: Msg) {
-    browser
-        .handle
-        .update(cx, |view, window, cx| view.handle(msg, window, cx))
-        .expect("open");
-    cx.run_until_parked();
 }
 
 fn answers(browser: &Browser) -> Vec<SiteAnswer> {

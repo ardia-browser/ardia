@@ -263,6 +263,7 @@ void ArdiaVideoOverlayWindow::SetForcedTucking(bool tuck) {}
 
 void ArdiaVideoOverlayWindow::ShowInactive() {
   ac_hide_timer_.Stop();
+  ac_shown_ = true;
   ResetArdiaPictureInPictureFade(GetNativeWindow());
   SetVisibilityChangedAnimationsEnabled(false);
   SetOpacity(1.0f);
@@ -274,7 +275,12 @@ void ArdiaVideoOverlayWindow::ShowInactive() {
   SetOpacity(1.0f);
 }
 
+bool ArdiaVideoOverlayWindow::IsVisible() const {
+  return ac_shown_ || VideoOverlayWindowViews::IsVisible();
+}
+
 void ArdiaVideoOverlayWindow::Hide() {
+  ac_shown_ = false;
   SavePendingBounds();
   RemoveOverlayViewIfExists();
   if (fade_animator_) {
@@ -329,6 +335,7 @@ void ArdiaVideoOverlayWindow::HideIdleControlsUnlessPointerOnControl() {
 }
 
 void ArdiaVideoOverlayWindow::OnNativeWidgetDestroyed() {
+  ac_shown_ = false;
   SavePendingBounds();
   views::Widget::OnNativeWidgetDestroyed();
   const bool should_pause_video = false;

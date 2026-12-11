@@ -29,6 +29,7 @@ class ArdiaVideoOverlayWindow : public VideoOverlayWindowViews {
   ~ArdiaVideoOverlayWindow() override;
 
   void ShowInactive() override;
+  bool IsVisible() const override;
   void SetForcedTucking(bool tuck) override;
   void Hide() override;
   void SetMediaPosition(const media_session::MediaPosition& position) override;
@@ -53,6 +54,7 @@ class ArdiaVideoOverlayWindow : public VideoOverlayWindowViews {
   raw_ptr<ArdiaProgressBar> ac_progress_bar_ = nullptr;
   base::TimeDelta ac_hide_fade_;
   base::OneShotTimer ac_hide_timer_;
+  bool ac_shown_ = false;
   std::optional<gfx::Rect> ac_pending_bounds_;
   std::optional<gfx::Rect> ac_opening_work_area_;
   base::OneShotTimer ac_save_bounds_timer_;

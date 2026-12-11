@@ -1,0 +1,443 @@
+#!/usr/bin/env node
+import { execFileSync, spawnSync } from "node:child_process";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { loadavg } from "node:os";
+import { extname, join, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+
+export const USAGE = `Speedometer 3.x across Chromium browsers, interleaved and rotated, one fresh hidden instance per run.
+
+  node scripts/benchmarks/desktop/speedometer.mjs run    --suite <dir> --out <dir> --app <name>=<App.app> ... [options]
+  node scripts/benchmarks/desktop/speedometer.mjs report --out <dir> [--json <file>] [--md <file>]
+
+  --suite <dir>          a checkout of github.com/WebKit/Speedometer (branch release/3.1), served locally
+  --out <dir>            results: runs.jsonl (one line per finished run), load.log, each run's profile
+  --app <name>=<path>    repeatable. A name starting with "ardia" launches as Ardia (ARDIA_BACKGROUND=1,
+                         ARDIA_DATA_DIR, ARDIA_REMOTE_DEBUGGING_PORT); any other as a Chromium browser with
+                         --user-data-dir and --remote-debugging-port. Never a bundle in /Applications
+  --env <name>=K=V       repeatable: extra environment for one app's instances
+  --args <name>=<switch> repeatable: an extra command-line switch for one app's instances
+  --preload <name>=<js>  repeatable: run this file in every frame of one app's Speedometer tab, before the frame's
+                         own scripts (Page.addScriptToEvaluateOnNewDocument), to price a page script on another browser
+  --rounds <n>           rounds (default 5); every app runs once per round, the order rotated each round
+  --iterations <n>       Speedometer iterationCount (default 10, the official setting)
+  --suites <a,b>         run only these Speedometer suites (default: all, the official setting)
+  --settle <secs>        idle time after the page loads, before the run starts (default 20)
+  --port <n>             the instances' DevTools port (default 9471)
+  --page-port <n>        the suite's local server port (default 9472)
+  --timeout <mins>       give up on one run after this long (default 15)
+
+Every instance: a fresh HOME and profile under <out>/runs (kept only when the run fails), launched with open -g -n (never activated),
+--no-first-run --no-default-browser-check --password-store=basic --use-mock-keychain
+--disable-backgrounding-occluded-windows --mute-audio and a 1280x900 window. Ardia gets --no-onboarding and
+its own background mode. The tab is opened blank with Target.createTarget, activated and navigated, and the run refuses to start
+unless the page is visible and at least 850x650 (Speedometer's 800x600 viewport + 50 px).
+`;
+
+const WINDOW = { x: 40, y: 40, w: 1280, h: 900 };
+const MIN_VIEW = { w: 850, h: 650 };
+const MIME = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf", ".ico": "image/x-icon", ".txt": "text/plain", ".map": "application/json" };
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const stamp = () => new Date().toISOString().slice(11, 19);
+const log = (...a) => console.error(`[speedometer ${stamp()}]`, ...a);
+
+export function isArdia(name) {
+  return name.startsWith("ardia");
+}
+
+export function rotation(names, round) {
+  const k = round % names.length;
+  return [...names.slice(k), ...names.slice(0, k)];
+}
+
+export function pairs(list) {
+  const map = new Map();
+  for (const entry of list) {
+    const at = entry.indexOf("=");
+    if (at <= 0) throw new Error(`expected <name>=<value>, got ${entry}`);
+    const name = entry.slice(0, at);
+    map.set(name, [...(map.get(name) ?? []), entry.slice(at + 1)]);
+  }
+  return map;
+}
+
+export function launchArgs(name, { home, port, extra = [] }) {
+  const shared = ["--no-first-run", "--no-default-browser-check", "--password-store=basic", "--use-mock-keychain",
+    "--disable-backgrounding-occluded-windows", "--mute-audio"];
+  if (isArdia(name)) return ["--no-onboarding", ...shared, ...extra];
+  return [`--user-data-dir=${join(home, "udd")}`, `--remote-debugging-port=${port}`, "--remote-allow-origins=*", ...shared,
+    `--window-size=${WINDOW.w},${WINDOW.h}`, `--window-position=${WINDOW.x},${WINDOW.y}`, ...extra, "about:blank"];
+}
+
+export function launchEnv(name, { home, port, extra = [] }) {
+  const env = { HOME: home, CFFIXED_USER_HOME: home };
+  if (isArdia(name)) Object.assign(env, { ARDIA_BACKGROUND: "1", ARDIA_DATA_DIR: join(home, "data"), ARDIA_REMOTE_DEBUGGING_PORT: String(port) });
+  for (const kv of extra) {
+    const at = kv.indexOf("=");
+    if (at <= 0) throw new Error(`expected K=V, got ${kv}`);
+    env[kv.slice(0, at)] = kv.slice(at + 1);
+  }
+  return env;
+}
+
+export function quantile(sorted, q) {
+  if (!sorted.length) return NaN;
+  const pos = (sorted.length - 1) * q;
+  const lo = Math.floor(pos);
+  const hi = Math.ceil(pos);
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
+}
+
+export function summarize(values) {
+  const xs = values.filter(Number.isFinite).sort((a, b) => a - b);
+  const n = xs.length;
+  if (!n) return { n: 0 };
+  const mean = xs.reduce((s, x) => s + x, 0) / n;
+  const sd = n > 1 ? Math.sqrt(xs.reduce((s, x) => s + (x - mean) ** 2, 0) / (n - 1)) : 0;
+  return { n, median: quantile(xs, 0.5), mean, sd, cv: mean ? sd / mean : 0, min: xs[0], max: xs[n - 1] };
+}
+
+export function scoreFromMetrics(metrics) {
+  const score = metrics.Score;
+  if (!score || !Number.isFinite(score.mean) || score.mean <= 0) throw new Error("Speedometer reported no valid Score");
+  const suites = {};
+  for (const [name, m] of Object.entries(metrics)) {
+    if (name === "Score" || name === "Geomean" || name.includes("/") || name.startsWith("Iteration-")) continue;
+    suites[name] = { mean: m.mean, delta: m.delta, values: m.values };
+  }
+  return { score: score.mean, delta: score.delta, scores: score.values, geomean: metrics.Geomean?.mean, suites };
+}
+
+export function report(runs) {
+  const names = [...new Set(runs.map((r) => r.name))];
+  const browsers = {};
+  for (const name of names) {
+    const mine = runs.filter((r) => r.name === name && r.ok);
+    const suiteNames = [...new Set(mine.flatMap((r) => Object.keys(r.suites ?? {})))];
+    browsers[name] = {
+      version: mine[0]?.version,
+      score: summarize(mine.map((r) => r.score)),
+      best: Math.max(...mine.map((r) => r.score)),
+      failed: runs.filter((r) => r.name === name && !r.ok).length,
+      seconds: summarize(mine.map((r) => r.seconds)),
+      cpu: Object.fromEntries([...new Set(mine.flatMap((r) => Object.keys(r.cpu ?? {})))].sort()
+        .map((k) => [k, summarize(mine.map((r) => r.cpu?.[k] ?? 0)).median])),
+      suites: Object.fromEntries(suiteNames.map((s) => [s, summarize(mine.map((r) => r.suites[s]?.mean))])),
+    };
+  }
+  return { browsers };
+}
+
+export function markdown({ browsers }) {
+  const names = Object.keys(browsers);
+  const f = (x, d = 2) => (Number.isFinite(x) ? x.toFixed(d) : "–");
+  const lines = [
+    `| | ${names.map((n) => `${n} ${browsers[n].version ?? ""}`.trim()).join(" | ")} |`,
+    `|---|${names.map(() => "---").join("|")}|`,
+    `| Score, median (n) | ${names.map((n) => `${f(browsers[n].score.median)} (${browsers[n].score.n})`).join(" | ")} |`,
+    `| Score, best | ${names.map((n) => f(browsers[n].best)).join(" | ")} |`,
+    `| Score, mean ± sd | ${names.map((n) => `${f(browsers[n].score.mean)} ± ${f(browsers[n].score.sd)}`).join(" | ")} |`,
+    `| Score, min–max | ${names.map((n) => `${f(browsers[n].score.min)}–${f(browsers[n].score.max)}`).join(" | ")} |`,
+  ];
+  lines.push(`| Run time, s (median) | ${names.map((n) => f(browsers[n].seconds?.median, 0)).join(" | ")} |`);
+  const kinds = [...new Set(names.flatMap((n) => Object.keys(browsers[n].cpu ?? {})))].sort();
+  for (const k of kinds) lines.push(`| CPU s during the run, ${k} (median) | ${names.map((n) => f(browsers[n].cpu?.[k], 1)).join(" | ")} |`);
+  const suites = [...new Set(names.flatMap((n) => Object.keys(browsers[n].suites)))];
+  for (const s of suites) lines.push(`| ${s} (ms, median) | ${names.map((n) => f(browsers[n].suites[s]?.median)).join(" | ")} |`);
+  return lines.join("\n");
+}
+
+function serve(root, port) {
+  const base = resolve(root);
+  const server = createServer((req, res) => {
+    const path = decodeURIComponent(new URL(req.url, "http://x").pathname);
+    let file = resolve(join(base, path));
+    if (file !== base && !file.startsWith(base + sep)) return res.writeHead(403).end();
+    if (existsSync(file) && statSync(file).isDirectory()) file = join(file, "index.html");
+    if (!existsSync(file)) return res.writeHead(404).end();
+    res.writeHead(200, { "content-type": MIME[extname(file)] ?? "application/octet-stream", "cache-control": "no-store" });
+    res.end(readFileSync(file));
+  });
+  return new Promise((done, fail) => {
+    server.once("error", fail);
+    server.listen(port, "127.0.0.1", () => done(server));
+  });
+}
+
+async function json(port, path, method = "GET") {
+  try {
+    const r = await fetch(`http://127.0.0.1:${port}${path}`, { method, signal: AbortSignal.timeout(2000) });
+    return r.ok ? await r.json() : null;
+  } catch {
+    return null;
+  }
+}
+
+function connect(url) {
+  const ws = new WebSocket(url);
+  let seq = 0;
+  const pending = new Map();
+  ws.onmessage = (m) => {
+    const msg = JSON.parse(m.data);
+    if (msg.id && pending.has(msg.id)) {
+      pending.get(msg.id)(msg);
+      pending.delete(msg.id);
+    }
+  };
+  const opened = new Promise((done, fail) => {
+    ws.onopen = done;
+    ws.onerror = () => fail(new Error(`DevTools connection to ${url} failed`));
+  });
+  const send = async (method, params = {}, timeout = 15000) => {
+    const id = ++seq;
+    const reply = new Promise((r) => pending.set(id, r));
+    ws.send(JSON.stringify({ id, method, params }));
+    const msg = await Promise.race([reply, sleep(timeout).then(() => ({ error: { message: "timeout" } }))]);
+    pending.delete(id);
+    if (msg.error) throw new Error(`${method}: ${msg.error.message}`);
+    return msg.result;
+  };
+  const evaluate = async (expression, timeout) => {
+    const r = await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true }, timeout);
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
+    return r.result?.value;
+  };
+  return opened.then(() => ({ send, evaluate, close: () => ws.close() }));
+}
+
+function bundleVersion(app) {
+  const plist = join(app, "Contents/Info.plist");
+  const read = (key) => spawnSync("/usr/libexec/PlistBuddy", ["-c", `Print ${key}`, plist], { encoding: "utf8" }).stdout.trim();
+  return { version: read("CFBundleShortVersionString"), executable: join(app, "Contents/MacOS", read("CFBundleExecutable")) };
+}
+
+function treePids(root) {
+  const rows = execFileSync("ps", ["-Ao", "pid=,ppid="], { encoding: "utf8" }).trim().split("\n").map((l) => l.trim().split(/\s+/).map(Number));
+  const pids = new Set([root]);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const [pid, ppid] of rows) if (pids.has(ppid) && !pids.has(pid)) pids.add(pid), (grew = true);
+  }
+  return [...pids];
+}
+
+export function processKind(command) {
+  const type = command.match(/--type=([a-z-]+)/)?.[1];
+  if (!type) return /Helper|\.xpc\//.test(command) ? "helper" : "browser";
+  if (type === "renderer") return command.includes("--extension-process") ? "extension" : "renderer";
+  if (type === "utility") return `utility:${command.match(/--utility-sub-type=([\w.]+)/)?.[1]?.split(".").pop() ?? "other"}`;
+  return type;
+}
+
+export function cpuSeconds(time) {
+  const [rest, frac = "0"] = time.split(".");
+  const parts = rest.split(/[-:]/).map(Number);
+  const [d, h, m, sec] = [0, 0, 0, 0, ...parts].slice(-4);
+  return d * 86400 + h * 3600 + m * 60 + sec + Number(`0.${frac}`);
+}
+
+function cpuByKind(root) {
+  const rows = execFileSync("ps", ["-Ao", "pid=,ppid=,time=,command="], { encoding: "utf8", maxBuffer: 64 << 20 }).trim().split("\n")
+    .map((l) => l.trim().match(/^(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/)).filter(Boolean)
+    .map(([, pid, ppid, time, command]) => ({ pid: +pid, ppid: +ppid, cpu: cpuSeconds(time), command }));
+  const pids = new Set([root]);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const r of rows) if (pids.has(r.ppid) && !pids.has(r.pid)) pids.add(r.pid), (grew = true);
+  }
+  const byPid = {};
+  for (const r of rows) if (pids.has(r.pid)) byPid[r.pid] = { kind: processKind(r.command), cpu: r.cpu };
+  return byPid;
+}
+
+export function cpuDelta(before, after) {
+  const kinds = {};
+  for (const [pid, { kind, cpu }] of Object.entries(after)) kinds[kind] = (kinds[kind] ?? 0) + cpu - (before[pid]?.cpu ?? 0);
+  return Object.fromEntries(Object.entries(kinds).map(([k, v]) => [k, Math.round(v * 100) / 100]));
+}
+
+function mainPid(executable) {
+  const pattern = `^${executable.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}( |$)`;
+  const r = spawnSync("pgrep", ["-f", pattern], { encoding: "utf8" });
+  return r.status === 0 ? r.stdout.trim().split("\n").map(Number) : [];
+}
+
+export function bundlePids(rows, app) {
+  const prefix = app.endsWith("/") ? app : `${app}/`;
+  return rows.filter((r) => r.command.startsWith(prefix)).map((r) => r.pid);
+}
+
+function processRows() {
+  return execFileSync("ps", ["-Ao", "pid=,command="], { encoding: "utf8", maxBuffer: 64 << 20 }).trim().split("\n")
+    .map((l) => l.trim().match(/^(\d+)\s+(.*)$/)).filter(Boolean).map(([, pid, command]) => ({ pid: +pid, command }));
+}
+
+async function quit(pid, port, app) {
+  const version = await json(port, "/json/version");
+  if (version?.webSocketDebuggerUrl) {
+    try {
+      const browser = await connect(version.webSocketDebuggerUrl);
+      await browser.send("Browser.close", {}, 3000).catch(() => {});
+      browser.close();
+    } catch {}
+  }
+  for (let i = 0; i < 100 && spawnSync("kill", ["-0", String(pid)]).status === 0; i++) await sleep(100);
+  const left = [...new Set([...treePids(pid), ...bundlePids(processRows(), app)])].filter((p) => spawnSync("kill", ["-0", String(p)]).status === 0);
+  if (left.length) spawnSync("kill", ["-KILL", ...left.map(String)]);
+}
+
+async function runOnce({ name, app, round, out, port, pagePort, opt, env, args, preload }) {
+  const { version, executable } = bundleVersion(app);
+  if (mainPid(executable).length) throw new Error(`${name} is already running from ${app}`);
+  if (await json(port, "/json/version")) throw new Error(`port ${port} is already taken`);
+  const dir = join(out, "runs", `${String(round).padStart(2, "0")}-${name}`);
+  rmSync(dir, { recursive: true, force: true });
+  const home = join(dir, "home");
+  mkdirSync(home, { recursive: true });
+  const environment = launchEnv(name, { home, port, extra: env });
+  const argv = ["-g", "-n", ...Object.entries(environment).flatMap(([k, v]) => ["--env", `${k}=${v}`]), "-a", app, "--args", ...launchArgs(name, { home, port, extra: args })];
+  const startedAt = Date.now();
+  execFileSync("open", argv);
+  let pid = 0;
+  for (let i = 0; i < 600 && !pid; i++) [pid] = mainPid(executable), pid || (await sleep(50));
+  if (!pid) throw new Error(`${name} didn't start`);
+  const result = { name, version, round, pid, startedAt: new Date(startedAt).toISOString(), ok: false };
+  try {
+    let browserUrl = null;
+    for (let end = Date.now() + 60000; !browserUrl && Date.now() < end; await sleep(200)) browserUrl = (await json(port, "/json/version"))?.webSocketDebuggerUrl;
+    if (!browserUrl) throw new Error(`${name} didn't open DevTools on ${port}`);
+    const browser = await connect(browserUrl);
+    const url = `http://127.0.0.1:${pagePort}/?iterationCount=${opt.iterations}${opt.suites ? `&suites=${encodeURIComponent(opt.suites)}` : ""}`;
+    const { targetId } = await browser.send("Target.createTarget", { url: "about:blank" });
+    await browser.send("Target.activateTarget", { targetId }).catch(() => {});
+    let target = null;
+    for (let end = Date.now() + 30000; !target && Date.now() < end; await sleep(200)) target = (await json(port, "/json/list"))?.find((t) => t.id === targetId);
+    if (!target) throw new Error("the Speedometer tab never showed up in /json/list");
+    const page = await connect(target.webSocketDebuggerUrl);
+    for (const file of preload) await page.send("Page.addScriptToEvaluateOnNewDocument", { source: readFileSync(file, "utf8") });
+    await page.send("Page.navigate", { url });
+    for (let end = Date.now() + 30000; Date.now() < end; await sleep(200)) {
+      const ready = await page.evaluate("document.readyState === 'complete' && typeof globalThis.benchmarkClient === 'object'").catch(() => false);
+      if (ready) break;
+    }
+    await sleep(opt.settle * 1000);
+    const view = await page.evaluate("({ visible: document.visibilityState, w: innerWidth, h: innerHeight, dpr: devicePixelRatio })");
+    result.view = view;
+    if (view.visible !== "visible") throw new Error(`the Speedometer tab is ${view.visible}`);
+    if (view.w < MIN_VIEW.w || view.h < MIN_VIEW.h) throw new Error(`the page is ${view.w}x${view.h}, smaller than Speedometer's ${MIN_VIEW.w}x${MIN_VIEW.h}`);
+    const loadBefore = loadavg()[0];
+    const cpuBefore = cpuByKind(pid);
+    const t0 = Date.now();
+    await page.evaluate("benchmarkClient.start(), true");
+    let done = false;
+    for (let end = t0 + opt.timeout * 60000; !done && Date.now() < end;) {
+      await sleep(2000);
+      done = await page.evaluate("benchmarkClient._hasResults === true", 10000).catch(() => false);
+    }
+    if (!done) throw new Error(`no result after ${opt.timeout} min`);
+    const seconds = (Date.now() - t0) / 1000;
+    const cpu = cpuDelta(cpuBefore, cpuByKind(pid));
+    const metrics = await page.evaluate("JSON.parse(JSON.stringify(benchmarkClient.metrics))", 30000);
+    Object.assign(result, scoreFromMetrics(metrics), { ok: true, seconds, cpu, load: [loadBefore, loadavg()[0]] });
+    page.close();
+    browser.close();
+  } catch (e) {
+    result.error = e.message;
+  } finally {
+    await quit(pid, port, app);
+  }
+  if (result.ok) rmSync(home, { recursive: true, force: true });
+  return result;
+}
+
+async function run(opt) {
+  const apps = [...pairs(opt.app)].map(([name, [path]]) => ({ name, app: resolve(path) }));
+  if (!apps.length) throw new Error("pass at least one --app <name>=<App.app>");
+  for (const { app } of apps) {
+    if (/^\/Applications\//.test(app)) throw new Error(`never a bundle in /Applications: ${app}`);
+    if (!existsSync(join(app, "Contents/Info.plist"))) throw new Error(`not an app bundle: ${app}`);
+  }
+  if (!existsSync(join(opt.suite, "index.html"))) throw new Error(`--suite has no index.html: ${opt.suite}`);
+  const env = pairs(opt.env);
+  const args = pairs(opt.args);
+  const preload = pairs(opt.preload);
+  const out = resolve(opt.out);
+  mkdirSync(out, { recursive: true });
+  const runsFile = join(out, "runs.jsonl");
+  const done = existsSync(runsFile) ? readFileSync(runsFile, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((r) => r.ok) : [];
+  const server = await serve(opt.suite, opt.pagePort);
+  const loadTimer = setInterval(() => appendFileSync(join(out, "load.log"), `${new Date().toISOString()} ${loadavg().map((x) => x.toFixed(2)).join(" ")}\n`), 30000);
+  try {
+    const names = apps.map((a) => a.name);
+    for (let round = 0; round < opt.rounds; round++) {
+      for (const name of rotation(names, round)) {
+        if (done.some((r) => r.name === name && r.round === round)) continue;
+        const { app } = apps.find((a) => a.name === name);
+        log(`round ${round + 1}/${opt.rounds}: ${name}`);
+        const result = await runOnce({ name, app, round, out, port: opt.port, pagePort: opt.pagePort, opt, env: env.get(name) ?? [], args: args.get(name) ?? [],
+          preload: (preload.get(name) ?? []).map((f) => resolve(f)) });
+        appendFileSync(runsFile, JSON.stringify(result) + "\n");
+        log(result.ok ? `${name}: ${result.score.toFixed(2)} ± ${result.delta.toFixed(2)} in ${result.seconds.toFixed(0)} s` : `${name} failed: ${result.error}`);
+      }
+    }
+  } finally {
+    clearInterval(loadTimer);
+    server.close();
+  }
+}
+
+function readRuns(out) {
+  const file = join(resolve(out), "runs.jsonl");
+  return readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+}
+
+async function main() {
+  const { values, positionals } = parseArgs({
+    allowPositionals: true,
+    options: {
+      suite: { type: "string" },
+      out: { type: "string" },
+      app: { type: "string", multiple: true, default: [] },
+      env: { type: "string", multiple: true, default: [] },
+      args: { type: "string", multiple: true, default: [] },
+      preload: { type: "string", multiple: true, default: [] },
+      rounds: { type: "string", default: "5" },
+      iterations: { type: "string", default: "10" },
+      suites: { type: "string" },
+      settle: { type: "string", default: "20" },
+      port: { type: "string", default: "9471" },
+      "page-port": { type: "string", default: "9472" },
+      timeout: { type: "string", default: "15" },
+      json: { type: "string" },
+      md: { type: "string" },
+      help: { type: "boolean", short: "h" },
+    },
+  });
+  const command = positionals[0];
+  if (values.help || !["run", "report"].includes(command)) {
+    process.stdout.write(USAGE);
+    process.exit(values.help ? 0 : 64);
+  }
+  if (!values.out) throw new Error("--out is required");
+  if (command === "run") {
+    if (!values.suite) throw new Error("--suite is required");
+    await run({ ...values, suite: resolve(values.suite), rounds: +values.rounds, iterations: +values.iterations, settle: +values.settle,
+      port: +values.port, pagePort: +values["page-port"], timeout: +values.timeout });
+  }
+  const summary = report(readRuns(values.out));
+  const table = markdown(summary);
+  writeFileSync(values.json ?? join(resolve(values.out), "summary.json"), JSON.stringify(summary, null, 2) + "\n");
+  if (values.md) writeFileSync(values.md, table + "\n");
+  process.stdout.write(table + "\n");
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().then(() => process.exit(0), (e) => {
+    log(e.message);
+    process.exit(1);
+  });
+}
+

@@ -1,0 +1,89 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { bundlePids, cpuDelta, cpuSeconds, launchArgs, launchEnv, markdown, pairs, processKind, report, rotation, scoreFromMetrics, summarize } from "./speedometer.mjs";
+
+test("every app leads one round in turn", () => {
+  assert.deepEqual(rotation(["a", "b", "c"], 0), ["a", "b", "c"]);
+  assert.deepEqual(rotation(["a", "b", "c"], 1), ["b", "c", "a"]);
+  assert.deepEqual(rotation(["a", "b", "c"], 5), ["c", "a", "b"]);
+});
+
+test("name=value options group by name and keep the rest of the value", () => {
+  const map = pairs(["ardia=ARDIA_INSTANCE=a=b", "chrome=--x", "ardia=K=V"]);
+  assert.deepEqual(map.get("ardia"), ["ARDIA_INSTANCE=a=b", "K=V"]);
+  assert.deepEqual(map.get("chrome"), ["--x"]);
+  assert.throws(() => pairs(["novalue"]));
+});
+
+test("Ardia launches in its own background mode, every other app as plain Chromium", () => {
+  const ardia = launchEnv("ardia-pgo", { home: "/h", port: 9 });
+  assert.equal(ardia.ARDIA_BACKGROUND, "1");
+  assert.equal(ardia.ARDIA_DATA_DIR, "/h/data");
+  assert.equal(ardia.ARDIA_REMOTE_DEBUGGING_PORT, "9");
+  assert.equal(launchEnv("chrome", { home: "/h", port: 9 }).ARDIA_BACKGROUND, undefined);
+  assert.ok(launchArgs("ardia", { home: "/h", port: 9 }).includes("--no-onboarding"));
+  const chrome = launchArgs("chrome", { home: "/h", port: 9, extra: ["--x"] });
+  assert.ok(chrome.includes("--user-data-dir=/h/udd") && chrome.includes("--remote-debugging-port=9") && chrome.includes("--x"));
+  for (const name of ["ardia", "helium"]) assert.ok(launchArgs(name, { home: "/h", port: 9 }).includes("--disable-backgrounding-occluded-windows"));
+});
+
+test("Speedometer's metrics become a score and per-suite means", () => {
+  const metrics = {
+    "TodoMVC-React": { name: "TodoMVC-React", mean: 20, delta: 1, values: [19, 21] },
+    "TodoMVC-React/Adding100Items": { mean: 5 },
+    "Iteration-0-Total": { mean: 300 },
+    Geomean: { mean: 12 },
+    Score: { mean: 80, delta: 2, values: [79, 81] },
+  };
+  const r = scoreFromMetrics(metrics);
+  assert.equal(r.score, 80);
+  assert.deepEqual(Object.keys(r.suites), ["TodoMVC-React"]);
+  assert.throws(() => scoreFromMetrics({ Score: { mean: 0 } }));
+});
+
+test("CPU time parses ps's formats and splits by process kind", () => {
+  assert.equal(cpuSeconds("0:01.50"), 1.5);
+  assert.equal(cpuSeconds("1:02:03.00"), 3723);
+  assert.equal(cpuSeconds("1-00:00:00.00"), 86400);
+  assert.equal(processKind("/A/Ardia"), "browser");
+  assert.equal(processKind("/A/Helper (GPU) --type=gpu-process"), "gpu-process");
+  assert.equal(processKind("/A/Helper --type=renderer --extension-process"), "extension");
+  assert.equal(processKind("/A/Helper --type=utility --utility-sub-type=network.mojom.NetworkService"), "utility:NetworkService");
+  const before = { 1: { kind: "browser", cpu: 1 }, 2: { kind: "renderer", cpu: 5 } };
+  const after = { 1: { kind: "browser", cpu: 3 }, 2: { kind: "renderer", cpu: 9 }, 3: { kind: "renderer", cpu: 1 } };
+  assert.deepEqual(cpuDelta(before, after), { browser: 2, renderer: 5 });
+});
+
+test("the report keeps failed runs out of the numbers and counts them", () => {
+  const runs = [
+    { name: "a", ok: true, version: "1", score: 70, seconds: 20, cpu: { renderer: 10 }, suites: { S: { mean: 10 } } },
+    { name: "a", ok: true, version: "1", score: 72, seconds: 22, cpu: { renderer: 12 }, suites: { S: { mean: 12 } } },
+    { name: "a", ok: false, error: "x" },
+    { name: "b", ok: true, version: "2", score: 75, seconds: 19, cpu: { renderer: 9 }, suites: { S: { mean: 9 } } },
+  ];
+  const r = report(runs);
+  assert.equal(r.browsers.a.score.median, 71);
+  assert.equal(r.browsers.a.best, 72);
+  assert.equal(r.browsers.a.failed, 1);
+  assert.equal(r.browsers.a.suites.S.median, 11);
+  assert.equal(r.browsers.a.cpu.renderer, 11);
+  assert.match(markdown(r), /\| Score, median \(n\) \| 71\.00 \(2\) \| 75\.00 \(1\) \|/);
+});
+
+test("summaries use the sample standard deviation", () => {
+  const s = summarize([1, 2, 3, 4]);
+  assert.equal(s.median, 2.5);
+  assert.equal(s.mean, 2.5);
+  assert.ok(Math.abs(s.sd - 1.2909944) < 1e-6);
+  assert.deepEqual(summarize([]), { n: 0 });
+});
+
+test("leftover processes are found by the copy's bundle path, never a neighbour's", () => {
+  const rows = [
+    { pid: 1, command: "/s/apps/chrome/Google Chrome.app/Contents/MacOS/Google Chrome --x" },
+    { pid: 2, command: "/s/apps/chrome/Google Chrome.app/Contents/Frameworks/F/Helpers/Google Chrome Helper --type=renderer" },
+    { pid: 3, command: "/s/apps/chrome/Google Chrome.app2/Contents/MacOS/Other" },
+    { pid: 4, command: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" },
+  ];
+  assert.deepEqual(bundlePids(rows, "/s/apps/chrome/Google Chrome.app"), [1, 2]);
+});

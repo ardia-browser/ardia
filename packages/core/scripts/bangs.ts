@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bangTable, slimBangs } from "../src/bangs.ts";
 
-const HELP = `Turns Helium's bang list into Ardia's bundled snapshot, packages/core/src/bangList.ts.
+const HELP = `Turns Helium's bang list into Ardia's bundled snapshot, packages/core/src/bangList.json.
 
   curl -sS --compressed -D headers.txt -o bangs.json https://services.helium.imput.net/bangs.json
   node packages/core/scripts/bangs.ts <bangs.json> <the ETag in headers.txt, with the quotes>
@@ -26,20 +26,10 @@ if (!slim) {
   process.exit(1);
 }
 const generatedAt = /^\/\/\s*Generated at (\S+)/m.exec(raw)?.[1] ?? "";
-const literal = (lines: string[]) => `\`${lines.join("\n").replace(/\\/g, "\\\\").replace(/`/g, "\\`").replace(/\$\{/g, "\\${")}\``;
 const lines = slim.split("\n");
 const ascii = lines.filter((line) => /^[\x00-\x7f]*$/.test(line));
 const unicode = lines.filter((line) => !/^[\x00-\x7f]*$/.test(line));
-const out = join(dirname(fileURLToPath(import.meta.url)), "../src/bangList.ts");
-writeFileSync(
-  out,
-  [
-    `export const BANG_LIST_ETAG = ${JSON.stringify(etag)};`,
-    `export const BANG_LIST_GENERATED_AT = ${JSON.stringify(generatedAt)};`,
-    `export const BANG_LIST = ${literal(ascii)};`,
-    `export const BANG_LIST_UNICODE = ${literal(unicode)};`,
-    "",
-  ].join("\n"),
-);
+const out = join(dirname(fileURLToPath(import.meta.url)), "../src/bangList.json");
+writeFileSync(out, `${JSON.stringify({ etag, generatedAt, ascii: ascii.join("\n"), unicode: unicode.join("\n") }, null, 2)}\n`);
 const table = bangTable(slim);
 console.log(`${out}: ${lines.length} bangs (${unicode.length} with non-ASCII text), ${table.size} triggers, ${Buffer.byteLength(slim)} bytes`);

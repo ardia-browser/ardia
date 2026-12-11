@@ -1,7 +1,5 @@
-pub const EMOJI_GROUPS: &[(&str, &str)] = &[
-    (
-        "Smileys",
-        r#"😀	grinning face	cheerful cheery grin happy laugh nice smile smiling teeth
+Smileys
+😀	grinning face	cheerful cheery grin happy laugh nice smile smiling teeth
 😃	grinning face with big eyes	awesome grin happy mouth open smile smiling teeth yay
 😄	grinning face with smiling eyes	eye grin happy laugh lol mouth open smile
 😁	beaming face with smiling eyes	eye grin grinning happy nice smile teeth
@@ -166,11 +164,9 @@ pub const EMOJI_GROUPS: &[(&str, &str)] = &[
 🗨️	left speech bubble	balloon dialog
 🗯️	right anger bubble	angry balloon mad
 💭	thought balloon	bubble cartoon cloud comic daydream decisions dream idea invent invention realize think thoughts wonder
-💤	zzz	comic good goodnight night sleep sleeping sleepy tired"#,
-    ),
-    (
-        "People",
-        r#"👋	waving hand	bye cya g2g greetings gtg hello hey hi later outtie ttfn ttyl wave yo you
+💤	zzz	comic good goodnight night sleep sleeping sleepy tired
+People
+👋	waving hand	bye cya g2g greetings gtg hello hey hi later outtie ttfn ttyl wave yo you
 🤚	raised back of hand	backhand
 🖐️	hand with fingers splayed	finger raised stop
 ✋	raised hand	5 five high stop
@@ -532,11 +528,9 @@ pub const EMOJI_GROUPS: &[(&str, &str)] = &[
 👤	bust in silhouette	mysterious shadow
 👥	busts in silhouette	bff bust everyone friend friends people
 🫂	people hugging	comfort embrace farewell friendship goodbye hello hug love thanks
-👣	footprints	barefoot clothing footprint omw print walk"#,
-    ),
-    (
-        "Animals & Nature",
-        r#"🐵	monkey face	animal banana
+👣	footprints	barefoot clothing footprint omw print walk
+Animals & Nature
+🐵	monkey face	animal banana
 🐒	monkey	animal banana
 🦍	gorilla	animal
 🦧	orangutan	animal ape monkey
@@ -687,11 +681,9 @@ pub const EMOJI_GROUPS: &[(&str, &str)] = &[
 🍃	leaf fluttering in wind	blow flutter
 🪹	empty nest	branch home nesting
 🪺	nest with eggs	bird branch egg nesting
-🍄	mushroom	fungus toadstool"#,
-    ),
-    (
-        "Food & Drink",
-        r#"🍇	grapes	dionysus fruit grape
+🍄	mushroom	fungus toadstool
+Food & Drink
+🍇	grapes	dionysus fruit grape
 🍈	melon	cantaloupe fruit
 🍉	watermelon	fruit
 🍊	tangerine	c citrus fruit nectarine orange vitamin
@@ -823,11 +815,9 @@ pub const EMOJI_GROUPS: &[(&str, &str)] = &[
 🥄	spoon	eat tableware
 🔪	kitchen knife	chef cooking hocho tool weapon
 🫙	jar	condiment container empty nothing sauce store
-🏺	amphora	aquarius cooking drink jug tool weapon zodiac"#,
-    ),
-    (
-        "Activities",
-        r#"🎃	jack-o-lantern	celebration halloween jack lantern pumpkin
+🏺	amphora	aquarius cooking drink jug tool weapon zodiac
+Activities
+🎃	jack-o-lantern	celebration halloween jack lantern pumpkin
 🎄	christmas tree	celebration
 🎆	fireworks	boom celebration entertainment yolo
 🎇	sparkler	boom celebration fireworks sparkle
@@ -911,11 +901,9 @@ pub const EMOJI_GROUPS: &[(&str, &str)] = &[
 🧵	thread	needle sewing spool string
 🪡	sewing needle	embroidery sew stitches sutures tailoring thread
 🧶	yarn	ball crochet knit
-🪢	knot	cord rope tangled tie twine twist"#,
-    ),
-    (
-        "Travel & Places",
-        r#"🌍	globe showing europe-africa	africa earth europe world
+🪢	knot	cord rope tangled tie twine twist
+Travel & Places
+🌍	globe showing europe-africa	africa earth europe world
 🌎	globe showing americas	earth world
 🌏	globe showing asia-australia	asia australia earth world
 🌐	globe with meridians	earth internet web world worldwide
@@ -1132,11 +1120,9 @@ pub const EMOJI_GROUPS: &[(&str, &str)] = &[
 ☄️	comet	space
 🔥	fire	af burn flame hot lit litaf tool
 💧	droplet	cold comic drop nature sad sweat tear water weather
-🌊	water wave	nature ocean surf surfer surfing"#,
-    ),
-    (
-        "Objects",
-        r#"👓	glasses	clothing eye eyeglasses eyewear
+🌊	water wave	nature ocean surf surfer surfing
+Objects
+👓	glasses	clothing eye eyeglasses eyewear
 🕶️	sunglasses	dark eye eyewear glasses
 🥽	goggles	dive eye protection scuba swimming welding
 🥼	lab coat	clothes doctor dr experiment jacket scientist white
@@ -1396,11 +1382,9 @@ pub const EMOJI_GROUPS: &[(&str, &str)] = &[
 🪬	hamsa	amulet fatima fortune guide hand mary miriam palm protect protection
 🗿	moai	face moyai statue stoneface travel
 🪧	placard	card demonstration notice picket plaque protest sign
-🪪	identification card	credentials document id license security"#,
-    ),
-    (
-        "Symbols",
-        r#"🏧	atm sign	automated bank cash money teller
+🪪	identification card	credentials document id license security
+Symbols
+🏧	atm sign	automated bank cash money teller
 🚮	litter in bin sign	litterbin
 🚰	potable water	drinking
 ♿	wheelchair symbol	access handicap
@@ -1622,11 +1606,9 @@ pub const EMOJI_GROUPS: &[(&str, &str)] = &[
 💠	diamond with a dot	comic geometric
 🔘	radio button	geometric
 🔳	white square button	geometric outlined
-🔲	black square button	geometric"#,
-    ),
-    (
-        "Flags",
-        r#"🏁	chequered flag	checkered finish flags game race racing sport win
+🔲	black square button	geometric
+Flags
+🏁	chequered flag	checkered finish flags game race racing sport win
 🚩	triangular flag	construction golf post
 🎌	crossed flags	celebration cross japanese
 🏴	black flag	waving
@@ -1894,6 +1876,4 @@ pub const EMOJI_GROUPS: &[(&str, &str)] = &[
 🇿🇼	flag: zimbabwe
 🏴󠁧󠁢󠁥󠁮󠁧󠁿	flag: england
 🏴󠁧󠁢󠁳󠁣󠁴󠁿	flag: scotland
-🏴󠁧󠁢󠁷󠁬󠁳󠁿	flag: wales"#,
-    ),
-];
+🏴󠁧󠁢󠁷󠁬󠁳󠁿	flag: wales

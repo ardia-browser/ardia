@@ -1,5 +1,4 @@
 pub mod emoji;
-mod emoji_data;
 pub mod symbols;
 
 use std::sync::Arc;

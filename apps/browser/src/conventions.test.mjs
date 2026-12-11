@@ -24,7 +24,6 @@ import { embeddedToSource, scanHashSimple, scanMarkup, scanPowerShell, scanPytho
 const RULES = ["native-loops", "size", "env", "naming", "comments", "file-names", "bare-sleep", "expiring-skip"];
 const SIZE_CAP = { js: 400, native: 600 };
 const GENERATED = new Set([
-  "packages/core/src/bangList.ts",
   "packages/phone/ios/ArdiaKit/Sources/ArdiaShared/Scripts/ardia-core.js",
   "packages/phone/ios/ArdiaKit/Sources/ArdiaShared/Scripts/ardia-sync.js",
 ]);

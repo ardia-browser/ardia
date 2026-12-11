@@ -246,6 +246,51 @@ fn a_top_app_sent_to_a_sign_in_host_keeps_its_pinned_sites_icon(cx: &mut TestApp
 }
 
 #[gpui::test]
+fn a_fresh_home_icon_counts_even_when_it_matches_the_sign_in_icon(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let calendar = flat_icon([66, 133, 244]);
+    let google = flat_icon([234, 67, 53]);
+    browser
+        .host
+        .set_favicon_image(CALENDAR_ICON, Arc::clone(&calendar));
+    browser
+        .host
+        .set_favicon_image(SIGN_IN_ICON, Arc::clone(&google));
+    let tile = browser.new_tab(cx, CALENDAR);
+    pin_tile(&browser, cx, &tile);
+    icon_arrives(&browser, cx, &tile, CALENDAR_ICON);
+    browser.act(cx, Action::ActivateTab { tab: tile.clone() });
+    assert_eq!(
+        selected_tile_face(&browser, cx),
+        Favicon::Image(Arc::clone(&calendar))
+    );
+    commit(&browser, cx, &tile, SIGN_IN);
+    icon_arrives(&browser, cx, &tile, SIGN_IN_ICON);
+    browser.act(
+        cx,
+        Action::UpdatePage {
+            tab: tile.clone(),
+            update: PageUpdate {
+                url: Some(CALENDAR_WEEK.to_owned()),
+                favicon: Some(None),
+                ..Default::default()
+            },
+        },
+    );
+    assert_eq!(
+        selected_tile_face(&browser, cx),
+        Favicon::Image(calendar),
+        "back home with the icon cleared, the tile keeps the remembered one"
+    );
+    icon_arrives(&browser, cx, &tile, SIGN_IN_ICON);
+    assert_eq!(
+        selected_tile_face(&browser, cx),
+        Favicon::Image(google),
+        "an icon the pinned site sends after the clear is its own, even at the sign-in icon's address"
+    );
+}
+
+#[gpui::test]
 fn a_redirected_top_app_whose_icon_is_not_downloaded_draws_its_pinned_sites_mark(
     cx: &mut TestAppContext,
 ) {

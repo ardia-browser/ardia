@@ -4983,7 +4983,7 @@ impl UiHost for AppCoordinator {
             return Some(theme);
         }
         if face.is_some() {
-            return None;
+            return Some(IconTheme::Default);
         }
         let cached = self.bridge.lock().icon_themes.get(&tab_id).copied();
         cached.or(tab.live.icon_theme)

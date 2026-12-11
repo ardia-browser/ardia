@@ -639,7 +639,17 @@ pub fn pinned_tile_face(tab: &ardia_state::tabs::Tab) -> Option<PinnedFace> {
         return known.icon.map(face);
     }
     let Some(icon) = shown else {
-        return known.and_then(|known| known.icon).map(face);
+        let known = known?;
+        if known.left_on.is_some() {
+            keep_pinned_site_icon(
+                &tab.id,
+                PinnedSiteIcon {
+                    left_on: None,
+                    ..known.clone()
+                },
+            );
+        }
+        return known.icon.map(face);
     };
     match known {
         Some(known) if known.left_on.as_deref() == Some(icon) => known.icon.map(face),

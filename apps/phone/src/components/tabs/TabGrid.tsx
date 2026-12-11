@@ -426,16 +426,16 @@ const TabGridTile = memo(function TabGridTile({ tab, selected, index, metrics, c
     });
   }, [leavingNow, leaving?.swiped]);
   const leaveNow = () => {
-    if (leavingNow || lifted || dragging) return;
+    if (leavingNow || lifted || dragging || tab.isPinned) return;
     onLeave(tab, false);
   };
   const closeFromX = () => {
-    if (leavingNow || lifted || dragging) return;
+    if (leavingNow || lifted || dragging || tab.isPinned) return;
     if (onLeave(tab, false) === false) return;
     haptic("land");
   };
   const swiped = () => {
-    if (leavingNow || lifted || dragging) return;
+    if (leavingNow || lifted || dragging || tab.isPinned) return;
     if (onLeave(tab, true) === false) {
       cancelAnimation(swipe);
       cancelAnimation(fade);
@@ -450,7 +450,7 @@ const TabGridTile = memo(function TabGridTile({ tab, selected, index, metrics, c
     () =>
       Gesture.Pan()
         .withTestId("tabGridSwipe")
-        .enabled(!leavingNow && !lifted && !dragging)
+        .enabled(!leavingNow && !lifted && !dragging && !tab.isPinned)
         .activeOffsetX([-TAB_GRID_SWIPE.activation, TAB_GRID_SWIPE.activation])
         .failOffsetY([-TAB_GRID_SWIPE.verticalFail, TAB_GRID_SWIPE.verticalFail])
         .onStart(() => {
@@ -487,7 +487,7 @@ const TabGridTile = memo(function TabGridTile({ tab, selected, index, metrics, c
               : withSpring(0, { ...TILE_RETURN, overshootClamping: true });
           }
         }),
-    [leavingNow, lifted, dragging, width, reduceMotion],
+    [leavingNow, lifted, dragging, tab.isPinned, width, reduceMotion],
   );
   const tileStyle = useAnimatedStyle(() => ({
     opacity: lifted ? 0 : fade.value * tabGridSwipeFade(swipe.value, width),
@@ -547,13 +547,21 @@ const TabGridTile = memo(function TabGridTile({ tab, selected, index, metrics, c
             </Pressable>
           )}
         </CardMenu>
-        <Tappable testID="tabGridClose" kind="icon" scales={false} label={CLOSE_TAB} onPress={closeFromX} style={[styles.closeSlot, { top: closeAt, right: closeAt }]}>
-          <ChromeGlass testID="tabGridClosePlate" shape="circle" cornerRadius={CLOSE_CORNER} incognito={tab.isPrivate} dark={deckDark} style={styles.closePlate}>
-            <View pointerEvents="none">
-              <PlateSymbol name="xmark" size={tabGridLayout.closeGlyph} role="secondaryLabel" />
-            </View>
-          </ChromeGlass>
-        </Tappable>
+        {tab.isPinned ? (
+          <View testID="tabGridPinned" accessibilityLabel="Pinned" style={[styles.closeSlot, { top: closeAt, right: closeAt }]} pointerEvents="none">
+            <ChromeGlass testID="tabGridPinnedPlate" shape="circle" cornerRadius={CLOSE_CORNER} incognito={tab.isPrivate} dark={deckDark} style={styles.closePlate}>
+              <PlateSymbol name="pinFill" size={tabGridLayout.closeGlyph} role="label" />
+            </ChromeGlass>
+          </View>
+        ) : (
+          <Tappable testID="tabGridClose" kind="icon" scales={false} label={CLOSE_TAB} onPress={closeFromX} style={[styles.closeSlot, { top: closeAt, right: closeAt }]}>
+            <ChromeGlass testID="tabGridClosePlate" shape="circle" cornerRadius={CLOSE_CORNER} incognito={tab.isPrivate} dark={deckDark} style={styles.closePlate}>
+              <View pointerEvents="none">
+                <PlateSymbol name="xmark" size={tabGridLayout.closeGlyph} role="secondaryLabel" />
+              </View>
+            </ChromeGlass>
+          </Tappable>
+        )}
         </View>
       </Animated.View>
     </GestureDetector>

@@ -18,6 +18,7 @@ export type BrowserTab = {
   receivedKey: string | null;
   receivedFromDevice: string | null;
   pinnedKey: string | null;
+  isPinned: boolean;
   isPrivate: boolean;
 };
 

@@ -39,6 +39,7 @@ const tab = (id: string, extra: Partial<BrowserTab> = {}): BrowserTab => ({
   receivedKey: null,
   receivedFromDevice: null,
   pinnedKey: null,
+  isPinned: false,
   isPrivate: false,
   ...extra,
 });
@@ -73,7 +74,21 @@ test("a tab keeps the pinned tile it was opened from, and a database from before
   old.exec("INSERT INTO tabs (id, url, title, created, lastActive, position, origin) VALUES ('Z', 'https://z.example/', 'Z', 1, 1, 0, 'typed')");
   old.exec("PRAGMA user_version = 1");
   assert.deepEqual(migrate(old), { from: 1, to: SCHEMA_VERSION });
-  assert.deepEqual(readOpenTabs(old).map((t) => [t.id, t.url, t.pinnedKey]), [["Z", "https://z.example/", null]]);
+  assert.deepEqual(readOpenTabs(old).map((t) => [t.id, t.url, t.pinnedKey, t.isPinned]), [["Z", "https://z.example/", null, false]]);
+});
+
+test("a tab remembers whether it is pinned, and a v2 database upgrades with existing tabs unpinned", () => {
+  const db = fresh();
+  writeTabs(db, [tab("P", { isPinned: true }), tab("U", { position: 1024, isPinned: false })], []);
+  assert.deepEqual(readOpenTabs(db).map((t) => [t.id, t.isPinned]), [["P", true], ["U", false]]);
+  const v2 = nodeDatabase();
+  v2.exec(
+    "CREATE TABLE tabs (id TEXT PRIMARY KEY NOT NULL, url TEXT NOT NULL, title TEXT NOT NULL, created INTEGER NOT NULL, lastActive INTEGER NOT NULL, archivedAt INTEGER, position REAL NOT NULL, profileSyncId TEXT, faviconUrl TEXT, themeColorHex TEXT, snapshotFileName TEXT, origin TEXT NOT NULL, receivedKey TEXT, receivedFromDevice TEXT, pinnedKey TEXT)",
+  );
+  v2.exec("INSERT INTO tabs (id, url, title, created, lastActive, position, origin) VALUES ('V2', 'https://v2.example/', 'V2', 1, 1, 0, 'typed')");
+  v2.exec("PRAGMA user_version = 2");
+  assert.deepEqual(migrate(v2), { from: 2, to: SCHEMA_VERSION });
+  assert.deepEqual(readOpenTabs(v2).map((t) => [t.id, t.isPinned]), [["V2", false]]);
 });
 
 test("the native sync readers accept this schema: a version they don't know stops sync on that phone", () => {

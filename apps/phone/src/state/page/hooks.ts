@@ -11,6 +11,8 @@ import { menuModel, menuTitle, searchQuery, type MenuModel } from "./pageMenu";
 import { usePageUi } from "./store";
 import { display } from "../search/omnibox";
 import { useDefaultBrowser } from "../settings/defaultBrowser";
+import { useBlocking } from "../settings/actions";
+import { hiddenSelectorsForHost } from "./hideItems";
 import type { Request } from "./pagePrompts";
 
 export const useMenuOpen = () => usePageUi((s) => s.menuOpen);
@@ -30,6 +32,7 @@ export const useMenuDocked = () => usePageUi((s) => s.menuDocked);
 export const useTitleFeedback = () => usePageUi((s) => s.titleFeedback);
 export const useFindOpen = () => usePageUi((s) => s.findOpen);
 export const useFindQuery = () => usePageUi((s) => s.findQuery);
+export const useHidingTabId = () => usePageUi((s) => s.hidingTabId);
 export const useReaderTabId = () => usePageUi((s) => s.readerTabId);
 export const usePress = () => usePageUi((s) => s.press);
 export const usePressOpen = () => usePageUi((s) => s.press !== null);
@@ -67,12 +70,16 @@ export function useMenuModel(id: string, live = true): MenuModel {
   held.current = state;
   const tabUrl = useTabs((s) => liveTab(s, id)?.url ?? "");
   const isPrivate = useTabs((s) => liveTab(s, id)?.isPrivate === true);
+  const isPinned = useTabs((s) => liveTab(s, id)?.isPinned === true);
+  const myFilters = useBlocking((s) => s.state?.myFilters ?? "");
   const site = usePageUi((s) => s.menuSite);
   const levels = usePageUi((s) => s.zoomLevels);
   const translationLanguageName = usePageUi((s) => s.menuTranslation?.languageName ?? null);
   const browserStatus = useDefaultBrowser((s) => s.status);
   const isDefault = browserStatus?.isDefault ?? false;
   const url = state.url ?? tabUrl;
+  const host = display(url).host || null;
+  const hiddenItemCount = isPrivate ? 0 : hiddenSelectorsForHost(myFilters, host).length;
   return menuModel({
     url,
     hasPage: state.hasPage,
@@ -85,11 +92,14 @@ export function useMenuModel(id: string, live = true): MenuModel {
     nightShade: site?.nightShade ?? "disabled",
     systemDark: dark,
     blockersEnabled: site?.blockersEnabled ?? true,
-    siteKnown: site !== null && site.isPrivate === isPrivate && site.host === (display(url).host || null),
+    siteKnown: site !== null && site.isPrivate === isPrivate && site.host === host,
     blockedRequests: state.blockedRequests,
     isDefaultBrowser: isDefault,
     canOfferDefaultBrowser: offersDefaultBrowser(browserStatus),
     translationLanguageName,
+    isPinned,
+    isPrivate,
+    hiddenItemCount,
   });
 }
 

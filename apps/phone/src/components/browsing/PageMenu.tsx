@@ -31,12 +31,18 @@ import {
   releaseTranslationAsk,
   type MenuPresentation,
   pageMenuHidden,
+  resetZoom,
   setBlockersOn,
   shareCurrentPage,
   showFind,
   showDockedFind,
+  showHiddenItems,
   showReader,
+  startHidingItems,
   summarizeCurrentPage,
+  togglePinCurrentTab,
+  zoomIn,
+  zoomOut,
   askTranslation,
   cancelTranslationAsk,
   confirmTranslation,
@@ -325,7 +331,8 @@ function MenuMain({ tabId, model, onTranslate }: { tabId: string; model: MenuMod
         </View>
       )}
       <Group>
-        <Row icon="textMagnifyingglass" title="Find on Page" enabled={model.find} divider={offersPasswords || offersSummary || model.pageRows} onPress={showFind} />
+        <Row icon="textMagnifyingglass" title="Find on Page" enabled={model.find} divider={model.canPinTab || offersPasswords || offersSummary || model.pageRows} onPress={showFind} />
+        {model.canPinTab ? <Row icon={model.isPinned ? "pinSlash" : "pin"} title={model.isPinned ? "Unpin Tab" : "Pin Tab"} enabled divider={offersPasswords || offersSummary || model.pageRows} onPress={togglePinCurrentTab} /> : null}
         {offersPasswords ? <Row icon="lockFill" title="Fill Password" enabled divider={offersSummary || model.pageRows} onPress={fillCurrentPassword} /> : null}
         {offersSummary ? <Row icon="sparkles" title="Summarize Page" enabled={model.summarize} divider={model.pageRows} onPress={summarizeCurrentPage} /> : null}
         {model.pageRows ? <SendRow tabId={tabId} enabled={model.isWebPage} /> : null}
@@ -336,6 +343,7 @@ function MenuMain({ tabId, model, onTranslate }: { tabId: string; model: MenuMod
       {model.pageRows ? (
         <>
           <Group>
+            {model.isWebPage ? <MainZoomRow model={model} /> : null}
             <ToggleRow
               which="blockers"
               icon={model.blockersEnabled ? "handRaised" : "handRaisedSlash"}
@@ -345,6 +353,8 @@ function MenuMain({ tabId, model, onTranslate }: { tabId: string; model: MenuMod
               detail={model.blockedCount}
               onChange={setBlockersOn}
             />
+            <Row icon="eyeSlash" title="Hide Distracting Items" enabled={model.hideItems} divider={model.hiddenItemCount > 0 || model.isWebPage || model.offersDefaultBrowser} onPress={startHidingItems} />
+            {model.hiddenItemCount > 0 ? <Row icon="eye" title={model.hiddenItemCount === 1 ? "Show Hidden Item" : `Show ${model.hiddenItemCount} Hidden Items`} enabled divider={model.isWebPage || model.offersDefaultBrowser} onPress={showHiddenItems} /> : null}
             {model.isWebPage ? <Row icon="gearshape" title="Site Settings" enabled divider={model.offersDefaultBrowser} onPress={openSiteSettings} /> : null}
             {model.offersDefaultBrowser ? (
               <Row icon="safariFill" title="Open in Default Browser" enabled divider={false} onPress={openInDefaultBrowser} />
@@ -511,6 +521,35 @@ function Row({ icon, title, enabled, divider = true, onPress }: RowProps) {
   );
 }
 
+function MainZoomRow({ model }: { model: MenuModel }) {
+  const theme = useTheme();
+  const ink = (on: boolean) => (on ? theme.label : theme.tertiaryLabel);
+  return (
+    <View>
+      <View testID="menuZoom" style={styles.row}>
+        <View style={styles.icon}>
+          <Symbol name="textformatSize" size={classicPageMenu.rowGlyph} color={theme.secondaryLabel} />
+        </View>
+        <Text style={[font.body, styles.rowTitle, { color: ink(model.isWebPage) }]}>Page Zoom</Text>
+        <View style={[styles.zoomStepper, { backgroundColor: theme.tertiaryFill }]}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Zoom Out" accessibilityState={{ disabled: !model.zoomOut }} disabled={!model.zoomOut} onPress={zoomOut} style={styles.zoomStepButton}>
+            <Symbol name="minus" size={classicPageMenu.zoomGlyph} color={ink(model.zoomOut)} />
+          </Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="Reset Zoom" accessibilityValue={{ text: model.zoomPercent }} disabled={!model.isWebPage} onPress={resetZoom} style={styles.zoomResetButton}>
+            <Text testID="menuZoomPercent" style={[font.subheadline, styles.digits, { color: ink(model.isWebPage) }]}>
+              {model.zoomPercent}
+            </Text>
+          </Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="Zoom In" accessibilityState={{ disabled: !model.zoomIn }} disabled={!model.zoomIn} onPress={zoomIn} style={styles.zoomStepButton}>
+            <Symbol name="plus" size={classicPageMenu.zoomGlyph} color={ink(model.zoomIn)} />
+          </Pressable>
+        </View>
+      </View>
+      <Divider />
+    </View>
+  );
+}
+
 type ToggleRowProps = { which: MenuSwitch; icon: SymbolName; title: string; value: boolean; enabled: boolean; detail?: string | null; divider?: boolean; onChange: (value: boolean) => void };
 
 function ToggleRow({ which, icon, title, value, enabled, detail, divider = true, onChange }: ToggleRowProps) {
@@ -593,4 +632,7 @@ const styles = StyleSheet.create({
   digits: { fontVariant: ["tabular-nums"] },
   toggleRow: { minHeight: menuLayout.rowHeight, paddingHorizontal: space.l, paddingVertical: space.none, gap: space.m },
   toggleWords: { flexDirection: "row", alignItems: "center", gap: space.m },
+  zoomStepper: { flexDirection: "row", alignItems: "center", height: pageMenuCards.stepperHeight, borderRadius: pageMenuCards.stepperRadius, ...smoothCorners },
+  zoomStepButton: { width: pageMenuCards.stepperButton, height: pageMenuCards.stepperHeight, alignItems: "center", justifyContent: "center" },
+  zoomResetButton: { minWidth: pageMenuCards.stepperReset, height: pageMenuCards.stepperHeight, alignItems: "center", justifyContent: "center" },
 });

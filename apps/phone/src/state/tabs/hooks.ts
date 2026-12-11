@@ -12,7 +12,7 @@ export const useSelectedTab = () => useTabs((s) => liveTab(s, s.selectedId));
 export const useShownTabId = () => useTabs((s) => (liveTab(s, s.selectedId) ? s.selectedId : null));
 
 export const sameChrome = (a: BrowserTab, b: BrowserTab) =>
-  a.id === b.id && a.url === b.url && a.title === b.title && a.faviconUrl === b.faviconUrl && a.themeColorHex === b.themeColorHex && a.isPrivate === b.isPrivate && a.profileSyncId === b.profileSyncId && a.pinnedKey === b.pinnedKey;
+  a.id === b.id && a.url === b.url && a.title === b.title && a.faviconUrl === b.faviconUrl && a.themeColorHex === b.themeColorHex && a.isPrivate === b.isPrivate && a.profileSyncId === b.profileSyncId && a.pinnedKey === b.pinnedKey && a.isPinned === b.isPinned;
 
 function useHeld<T>(select: (state: ReturnType<typeof useTabs.getState>) => T, same: (a: T, b: T) => boolean): T {
   const held = useRef<{ value: T } | null>(null);
@@ -39,7 +39,7 @@ export function sameBarOrder(a: readonly BrowserTab[], b: readonly BrowserTab[])
   return a.every((tab, at) => {
     const other = b[at]!;
     if (tab === other) return true;
-    if (tab.id !== other.id || tab.title !== other.title || tab.url !== other.url || tab.isPrivate !== other.isPrivate || tab.faviconUrl !== other.faviconUrl) return false;
+    if (tab.id !== other.id || tab.title !== other.title || tab.url !== other.url || tab.isPrivate !== other.isPrivate || tab.faviconUrl !== other.faviconUrl || tab.isPinned !== other.isPinned) return false;
     return at !== stackedBehindFront || tab.snapshotFileName === other.snapshotFileName;
   });
 }

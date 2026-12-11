@@ -158,6 +158,7 @@ export function pageCovered() {
   return (
     searchState().open ||
     ui.menuOpen ||
+    ui.hidingTabId !== null ||
     ui.readerTabId !== null ||
     ui.press !== null ||
     useLibrary.getState().open ||
@@ -244,6 +245,7 @@ export function closeTabBackToOpeningApp(id: string): boolean {
   if (tabFromAnotherApp !== id) return false;
   tabFromAnotherApp = null;
   const closing = findTab(currentTabs(), id);
+  if (closing?.isPinned) return false;
   closeTabGoingBack(id);
   if (closing && !closing.isPrivate) countUsage("tabs_returned_to_app");
   return true;
@@ -1141,6 +1143,7 @@ export function leaveDeckIfEmpty() {
 }
 
 export function closeTabFromDeck(id: string) {
+  if (findTab(currentTabs(), id)?.isPinned) return;
   closeTabById(id);
   leaveDeckIfEmpty();
 }
@@ -1197,6 +1200,7 @@ export function swipedPastHistory(id: string, direction: "back" | "forward") {
     return;
   }
   const closing = findTab(currentTabs(), id);
+  if (closing?.isPinned) return;
   closeTabGoingBack(id);
   if (closing && !closing.isPrivate) countUsage("tabs_swiped_closed");
 }

@@ -174,6 +174,7 @@ function makeTab(id: string, position: number, overrides: Partial<BrowserTab> = 
     receivedKey: null,
     receivedFromDevice: null,
     pinnedKey: null,
+    isPinned: false,
     isPrivate: false,
     ...overrides,
   };

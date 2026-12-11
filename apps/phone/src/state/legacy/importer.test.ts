@@ -90,6 +90,7 @@ const tab = (id: string, url: string, lastActive: number): BrowserTab => ({
   receivedKey: null,
   receivedFromDevice: null,
   pinnedKey: null,
+  isPinned: false,
   isPrivate: false,
 });
 

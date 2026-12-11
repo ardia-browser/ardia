@@ -27,7 +27,7 @@ import { useIsPinned, useSendTargets, useSyncEnabled, useMoveSpaces } from "../.
 import { pinToMac, sendTab, type sendTargetsFor } from "../../state/sync/actions";
 import { useTabSpaces } from "../../state/tabs/hooks";
 import { moveTargets } from "../../state/tabs/spaces";
-import { moveTabToSpace } from "../../state/tabs/store";
+import { moveTabToSpace, setTabPinnedById } from "../../state/tabs/store";
 import type { SyncedProfile } from "../../state/sync/store";
 import { isLabBuild } from "../../platform/lab";
 import { launchArguments } from "../../state/app/launchFlags";
@@ -402,7 +402,7 @@ export const DeckCard = memo(function DeckCard({ tab, selected = false, index, g
         </Animated.View>
         <Animated.View testID="deckCardClose" style={[styles.closeSlot, closeStyle]}>
           <View style={[styles.closePlate, { backgroundColor: theme.deckControl }]}>
-            <Symbol name="xmark" size={DECK_CLOSE_GLYPH} color={theme.secondaryLabel} />
+            <Symbol name={tab.isPinned ? "pinFill" : "xmark"} size={DECK_CLOSE_GLYPH} color={tab.isPinned ? theme.spaceAccentGlyph : theme.secondaryLabel} />
           </View>
         </Animated.View>
       </Animated.View>
@@ -419,6 +419,8 @@ const deviceSystemImage = (device: Pick<SendTarget, "name" | "kind">) => (device
 const CARD_MENU_ICONS: Record<string, { icon: SymbolName; systemImage: string }> = {
   [actionWords.copyLink]: { icon: iconRoles.copyLink, systemImage: "link" },
   [actionWords.share]: { icon: iconRoles.share, systemImage: "square.and.arrow.up" },
+  "Pin Tab": { icon: "pin", systemImage: "pin" },
+  "Unpin Tab": { icon: "pinSlash", systemImage: "pin.slash" },
   "Pin to Mac": { icon: "star", systemImage: "star" },
   "Pinned to Mac": { icon: "starFill", systemImage: "star.fill" },
   "Move to Space": { icon: "squareStack", systemImage: "square.stack" },
@@ -433,8 +435,9 @@ export function cardMenuItems(tab: BrowserTab, context: CardMenuContext, close: 
 }
 
 function plainCardMenuItems(tab: BrowserTab, { devices, pinned, syncEnabled, spaces }: CardMenuContext, close: () => void): MenuItem[] {
-  const closing: MenuItem = { label: CLOSE_TAB, destructive: true, onPress: close };
-  if (!canShareTab(tab)) return [closing];
+  const closing: MenuItem[] = tab.isPinned ? [] : ["divider", { label: CLOSE_TAB, destructive: true, onPress: close }];
+  const localPin: MenuItem[] = tab.isPrivate ? [] : [{ label: tab.isPinned ? "Unpin Tab" : "Pin Tab", onPress: () => setTabPinnedById(tab.id, !tab.isPinned) }];
+  if (!canShareTab(tab)) return [...localPin, ...(localPin.length && closing.length ? closing : closing.slice(1))];
   const send = (device: SendTarget) => () => void sendTab(tab, device);
   const sends: MenuItem[] =
     devices.length === 1
@@ -445,7 +448,7 @@ function plainCardMenuItems(tab: BrowserTab, { devices, pinned, syncEnabled, spa
   const pin: MenuItem[] = tab.isPrivate || !syncEnabled ? [] : pinned ? [{ label: "Pinned to Mac", disabled: true, onPress: () => undefined }] : [{ label: "Pin to Mac", onPress: () => void pinToMac(tab, () => openSettings({ page: "sync" })) }];
   const others = tab.isPrivate ? [] : spaces;
   const move: MenuItem[] = others.length ? [{ label: "Move to Space", children: others.map((space): MenuItem => ({ label: space.name, systemImage: spaceSystemImage(space.name, space.icon), onPress: () => moveTabToSpace(tab.id, space.syncId, space.name) })) }] : [];
-  return [{ label: actionWords.copyLink, onPress: () => copyTabLink(tab) }, { label: actionWords.share, onPress: () => shareTab(tab) }, ...sends, ...pin, ...move, "divider", closing];
+  return [{ label: actionWords.copyLink, onPress: () => copyTabLink(tab) }, { label: actionWords.share, onPress: () => shareTab(tab) }, ...localPin, ...sends, ...pin, ...move, ...closing];
 }
 
 export type CardDrag = { onStart: (id: string) => void; onEnd: (id: string, moved: boolean) => void };

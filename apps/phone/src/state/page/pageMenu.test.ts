@@ -275,3 +275,24 @@ test("the page menu's switches that close the menu and reload the page say so in
   assert.equal(menuSwitchHint("desktopSite"), MENU_SWITCH_RELOAD_HINT);
   assert.equal(menuSwitchHint("nightShade"), undefined);
 });
+
+test("menuModel exposes local Pin Tab and Hide Distracting Items states and backLayer dismisses hiding mode", () => {
+  const regular = menuModel(input({ isPinned: true, isPrivate: false, hiddenItemCount: 3 }));
+  assert.equal(regular.isPinned, true);
+  assert.equal(regular.canPinTab, true);
+  assert.equal(regular.hideItems, true);
+  assert.equal(regular.hiddenItemCount, 3);
+
+  const priv = menuModel(input({ isPinned: false, isPrivate: true, hiddenItemCount: 2 }));
+  assert.equal(priv.canPinTab, false);
+  assert.equal(priv.hideItems, true);
+  assert.equal(priv.hiddenItemCount, 2);
+
+  const loading = menuModel(input({ isLoading: true }));
+  assert.equal(loading.hideItems, false);
+
+  const nonWeb = menuModel(input({ url: "about:blank" }));
+  assert.equal(nonWeb.hideItems, false);
+
+  assert.equal(backLayer(back({ isHidingItems: true, canGoBack: true })), "hideItems");
+});

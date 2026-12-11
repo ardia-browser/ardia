@@ -22,7 +22,7 @@ import type { ToastCard } from "../toasts/store.ts";
 import { nodeDatabase } from "../../../test/nodeDatabase.ts";
 import { createHistoryLog } from "../history/historyLog.ts";
 import { openStore, STORE_HEALTH_WORDS } from "../store/opening.ts";
-import { migrate } from "../store/schema.ts";
+import { migrate, SCHEMA_VERSION } from "../store/schema.ts";
 
 function load<T>(relative: string, modules: Record<string, unknown>): T {
   const path = fileURLToPath(new URL(relative, import.meta.url));
@@ -300,7 +300,7 @@ for (const damage of ["a damaged visits index", "a renamed visits column"]) {
     seeded.run("INSERT INTO visits (url, title, visitedAt, transition) VALUES (?, ?, 1, 'link')", ["https://old.example/", "Old"]);
     if (damage === "a renamed visits column") {
       seeded.exec("ALTER TABLE visits RENAME COLUMN visitedAt TO oldVisitedAt");
-      assert.equal(seeded.first<{ user_version: number }>("PRAGMA user_version")?.user_version, 2);
+      assert.equal(seeded.first<{ user_version: number }>("PRAGMA user_version")?.user_version, SCHEMA_VERSION);
       assert.equal(seeded.first<{ integrity_check: string }>("PRAGMA integrity_check(1)")?.integrity_check, "ok");
       seeded.close();
     } else {

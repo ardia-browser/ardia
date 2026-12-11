@@ -45,7 +45,7 @@ export function tabCardAccess({ tab, title, host, selected, open, close, menu, m
     accessibilityState: { selected },
     ...screenReaderActions([
       { name: "activate", run: open },
-      { name: "close", label: CLOSE_TAB, run: close },
+      ...(!tab.isPinned ? [{ name: "close", label: CLOSE_TAB, run: close }] : []),
       ...(moveEarlier ? [{ name: "moveEarlier", label: MOVE_TAB_EARLIER, run: moveEarlier }] : []),
       ...(moveLater ? [{ name: "moveLater", label: MOVE_TAB_LATER, run: moveLater }] : []),
       ...(menu ? [{ name: "menu", label: CARD_MENU_ACTION, run: menu }] : []),

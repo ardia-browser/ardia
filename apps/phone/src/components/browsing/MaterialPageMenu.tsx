@@ -23,12 +23,18 @@ import {
   openSiteSettings,
   pinCurrentToMac,
   printCurrentPage,
+  resetZoom,
   sendCurrentTab,
   setBlockersOn,
   shareCurrentPage,
   showFind,
+  showHiddenItems,
   showReader,
+  startHidingItems,
   summarizeCurrentPage,
+  togglePinCurrentTab,
+  zoomIn,
+  zoomOut,
 } from "../../state/page/actions";
 import { menuSwitchHint, type MenuModel, type MenuSwitch } from "../../state/page/pageMenu";
 import { useTitleFeedback } from "../../state/page/hooks";
@@ -120,12 +126,14 @@ export function MaterialPageMenuItems({ tabId, model, onTranslate, onFind = show
       <Groups>
         <Group>
           <ListRow icon="textMagnifyingglass" title="Find on Page" enabled={model.find} onPress={onFind} />
+          {model.canPinTab ? <ListRow icon={model.isPinned ? "pinSlash" : "pin"} title={model.isPinned ? "Unpin Tab" : "Pin Tab"} enabled onPress={togglePinCurrentTab} /> : null}
           {offersSummary ? <ListRow icon="sparkles" title="Summarize Page" enabled={model.summarize} onPress={summarizeCurrentPage} /> : null}
           {model.isWebPage && devices.length ? <SendRow devices={devices} /> : null}
           {canPrintPages() ? <ListRow icon="printer" title="Print" enabled={model.print} onPress={printCurrentPage} /> : null}
           {model.isWebPage && !tab?.isPrivate && canAddPagesToHomeScreen() ? <ListRow icon="addToHomeScreen" title="Add to Home screen" enabled={model.addToHomeScreen} onPress={addCurrentToHomeScreen} /> : null}
         </Group>
         <Group>
+          {model.pageRows && model.isWebPage ? <MaterialMenuZoomRow model={model} /> : null}
           {model.pageRows ? <ListRow icon="translate" title={model.translateTitle} enabled={model.translate} onPress={onTranslate} /> : null}
           {model.pageRows ? (
             <SwitchRow
@@ -138,6 +146,8 @@ export function MaterialPageMenuItems({ tabId, model, onTranslate, onFind = show
               onChange={setBlockersOn}
             />
           ) : null}
+          {model.pageRows ? <ListRow icon="eyeSlash" title="Hide Distracting Items" enabled={model.hideItems} onPress={startHidingItems} /> : null}
+          {model.pageRows && model.hiddenItemCount > 0 ? <ListRow icon="eye" title={model.hiddenItemCount === 1 ? "Show Hidden Item" : `Show ${model.hiddenItemCount} Hidden Items`} enabled onPress={showHiddenItems} /> : null}
           {model.isWebPage ? <ListRow icon="gearshape" title="Site Settings" enabled onPress={openSiteSettings} /> : null}
         </Group>
         {model.pageRows && model.offersDefaultBrowser ? (
@@ -311,6 +321,25 @@ function ListRow({ icon, title, enabled, onPress }: { icon: SymbolName; title: s
   );
 }
 
+function MaterialMenuZoomRow({ model }: { model: MenuModel }) {
+  const { scheme } = useMaterialTheme();
+  return (
+    <View testID="menuZoom" style={styles.zoomRow}>
+      <Symbol name="textformatSize" size={materialSize.icon} color={scheme.onSurfaceVariant} />
+      <Text style={[materialType.bodyLarge, styles.flex, { color: scheme.onSurface }]}>Page Zoom</Text>
+      <View style={styles.zoomStepper}>
+        <MaterialIconButton icon="minus" label="Zoom Out" enabled={model.zoomOut} onPress={zoomOut} />
+        <Pressable accessibilityRole="button" accessibilityLabel="Reset Zoom" accessibilityValue={{ text: model.zoomPercent }} disabled={!model.isWebPage} onPress={resetZoom} style={styles.zoomReset}>
+          <Text testID="menuZoomPercent" style={[materialType.labelLarge, styles.digits, { color: scheme.onSurface }]}>
+            {model.zoomPercent}
+          </Text>
+        </Pressable>
+        <MaterialIconButton icon="plus" label="Zoom In" enabled={model.zoomIn} onPress={zoomIn} />
+      </View>
+    </View>
+  );
+}
+
 function SendRow({ devices }: { devices: ReturnType<typeof useSendTargets> }) {
   const { scheme } = useMaterialTheme();
   const ripple = useMaterialRipple();
@@ -373,6 +402,9 @@ const styles = StyleSheet.create({
   tonal: { flexGrow: 1, flexShrink: 1, height: TONAL_BUTTON_HEIGHT, borderRadius: materialShape.full, overflow: "hidden", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingHorizontal: 10 },
   tonalLabel: { flexShrink: 1 },
   row: { flexDirection: "row", alignItems: "center", gap: 16, minHeight: materialSize.listItemOneLine, paddingLeft: 16, paddingRight: 16, paddingVertical: 8 },
+  zoomRow: { flexDirection: "row", alignItems: "center", gap: 16, minHeight: materialSize.listItemOneLine, paddingLeft: 16, paddingRight: 4, paddingVertical: 8 },
+  zoomStepper: { flexDirection: "row", alignItems: "center" },
+  zoomReset: { minWidth: materialSize.touchTarget, paddingHorizontal: 4, height: materialSize.touchTarget, alignItems: "center", justifyContent: "center", borderRadius: materialShape.full, overflow: "hidden" },
   rowTwoLine: { minHeight: materialSize.listItemTwoLine },
   digits: { fontVariant: ["tabular-nums"] },
 });

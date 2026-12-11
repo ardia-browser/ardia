@@ -9,7 +9,7 @@ import { linkToCopy } from "../page/linkCopy";
 import { settled } from "../pages/store";
 import type { TrayRow } from "../search/omnibox";
 import { canForgetSearch, forgetSearch } from "../search/store";
-import { closeTabById, currentTabs, deleteArchivedTabsById, setIncognito, useTabs } from "../tabs/store";
+import { closeTabById, currentTabs, deleteArchivedTabsById, setIncognito, setTabPinnedById, useTabs } from "../tabs/store";
 import { isSyncableUrl, type BrowserTab } from "../tabs/tabModels";
 import { recentOtherTabs, tabMenuTitle } from "../tabs/tabsState";
 import { showToast } from "../toasts/store";
@@ -89,6 +89,11 @@ export const switchToTab = (id: string) => openTab(id);
 export function closeFrontTab() {
   const id = currentTabs().selectedId;
   if (id) closeTabById(id);
+}
+
+export function unpinFrontTab() {
+  const id = currentTabs().selectedId;
+  if (id) setTabPinnedById(id, false);
 }
 
 export const openArchivedTab = (tab: BrowserTab) => reopenArchived(tab);

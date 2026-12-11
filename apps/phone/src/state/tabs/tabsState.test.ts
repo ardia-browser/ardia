@@ -24,6 +24,7 @@ import {
   restoreArchived,
   runAutoArchive,
   selectTab,
+  setTabPinned,
   tabBefore,
   updateTab,
   withArchive,
@@ -542,4 +543,41 @@ test("the live tab index and the memoized deck order always match a fresh scan, 
     assert.deepEqual(liveOrder(data), deckOrder(data));
     assert.equal(liveOrder(data), liveOrder({ ...data }), "the same tab lists give back the same order without sorting again");
   }
+});
+
+test("pinning a tab prevents closing, close-all, and auto-archive until unpinned, while private tabs cannot be pinned and forgetAllTabs still wipes", () => {
+  const { data, a, b, c } = threeTabs();
+  const pinnedA = setTabPinned(data, a.id, true);
+  assert.equal(pinnedA.put.length, 1);
+  assert.equal(pinnedA.data.open.find((t) => t.id === a.id)?.isPinned, true);
+  assert.equal(setTabPinned(pinnedA.data, a.id, true).data, pinnedA.data);
+
+  const blockedSingle = closeTab(pinnedA.data, a.id, 10);
+  assert.equal(blockedSingle.data, pinnedA.data);
+  assert.equal(blockedSingle.endedPages.length, 0);
+
+  const day = AUTO_ARCHIVE_INTERVALS.day!;
+  const aged: TabsData = { ...pinnedA.data, open: pinnedA.data.open.map((t) => (t.id === c.id ? t : { ...t, lastActive: 0 })) };
+  const auto = runAutoArchive(aged, "day", day + 1);
+  assert.deepEqual(auto.data.open.map((t) => t.id), [a.id, c.id]);
+  assert.deepEqual(auto.endedPages, [b.id]);
+
+  const withPrivate = opened(pinnedA.data, "https://secret.example/", 12, { isPrivate: true }).change.data;
+  const privateTab = withPrivate.privates[0]!;
+  assert.equal(setTabPinned(withPrivate, privateTab.id, true).data, withPrivate);
+
+  const cleared = closeAllTabs(withPrivate, 20);
+  assert.deepEqual(cleared.data.open.map((t) => t.id), [a.id]);
+  assert.equal(cleared.data.privates.length, 0);
+  assert.equal(cleared.data.selectedId, a.id);
+  assert.equal(cleared.data.archivedCount, 2);
+
+  const unpinned = setTabPinned(cleared.data, a.id, false);
+  assert.equal(unpinned.data.open.find((t) => t.id === a.id)?.isPinned, false);
+  const closedAfterUnpin = closeTab(unpinned.data, a.id, 30);
+  assert.equal(closedAfterUnpin.data.open.length, 0);
+  assert.deepEqual(closedAfterUnpin.endedPages, [a.id]);
+
+  const forgotten = forgetAllTabs(pinnedA.data);
+  assert.equal(forgotten.data.open.length, 0);
 });

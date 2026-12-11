@@ -320,6 +320,10 @@ export const TabDeck = memo(function TabDeck() {
   const [growingTile, setGrowingTile] = useState<BrowserTab | null>(null);
   const gridPlaces = useRef<GridPlaces | null>(null);
   const orderIds = useSharedValue<readonly string[]>(first.ids);
+  const pinnedIds = useSharedValue<readonly string[]>(live.filter((tab) => tab.isPinned).map((tab) => tab.id));
+  useLayoutEffect(() => {
+    pinnedIds.value = live.filter((tab) => tab.isPinned).map((tab) => tab.id);
+  }, [live, pinnedIds]);
   const shiftBy = useSharedValue(0);
   const fromSlots = useSharedValue<DeckSlots>({});
   const gap = useSharedValue(1);
@@ -1161,7 +1165,7 @@ export const TabDeck = memo(function TabDeck() {
     if (deckPhase.value === DECK_PHASE.closing || openingId.current !== null) return;
     const id = order[index];
     const tab = id ? tabs.get(id) : undefined;
-    if (!id || !tab || leavingIds.current.has(id)) return;
+    if (!id || !tab || tab.isPinned || leavingIds.current.has(id)) return;
     hideArchiveCard();
     if (grid) {
       remove(id);
@@ -1183,7 +1187,7 @@ export const TabDeck = memo(function TabDeck() {
 
   const flownOff = (id: string, index: number, spec: DeckLeave, next: readonly string[], after: number) => {
     const tab = (ANDROID ? findTab(currentTabs(), id) : undefined) ?? tabs.get(id);
-    if (leavingIds.current.has(id)) return;
+    if (leavingIds.current.has(id) || tab?.isPinned) return;
     if (!tab) {
       finishLeaving(id, false);
       return;
@@ -1239,7 +1243,7 @@ export const TabDeck = memo(function TabDeck() {
   };
   const closeFromX = (index: number) => {
     const id = order[index];
-    if (!id || phase.kind !== "settled" || leavingIds.current.has(id)) return;
+    if (!id || phase.kind !== "settled" || leavingIds.current.has(id) || tabs.get(id)?.isPinned) return;
     haptics.barPress();
     if (!tabs.get(id)?.isPrivate) countUsage("card_close_tapped");
     close(index, 0, 0, true);
@@ -1355,19 +1359,21 @@ export const TabDeck = memo(function TabDeck() {
           const totalLift = startLift.value + (e.absoluteY - liftAnchorY.value);
           startLift.value = 0;
           if (deckShouldClose(totalLift, e.velocityY, g.cardHeight)) {
-            runOnJS(flickTick)();
             const ids = orderIds.value;
             const id = ids[card];
-            if (id !== undefined && !(id in leaving.value)) {
+            if (id !== undefined && !(id in leaving.value) && !pinnedIds.value.includes(id)) {
+              runOnJS(flickTick)();
               const spec = flySpec(card, ids.length, dragLift.value, e.velocityY);
               const next = ids.filter((other) => other !== id);
               const before = scroll.value;
               const after = deckScrollAfterChange(ids, next, before, false);
               shiftDeck(next, after, after - before, -1, false, reduceMotion, { id, spec });
               runOnJS(flyOff)(id, card, spec, next, after);
+              runOnJS(touchChanged)(false);
+              return;
             }
-            runOnJS(touchChanged)(false);
-          } else {
+          }
+          {
             const releaseVelocity = dragLift.value > 0 ? e.velocityY * DECK_LIFT_RESISTANCE : e.velocityY;
             dragLift.value = withSpring(0, { ...tabsMotion.release, velocity: releaseVelocity, overshootClamping: true }, (finished) => {
               if (finished) dragIndex.value = -1;
@@ -1510,11 +1516,19 @@ export const TabDeck = memo(function TabDeck() {
   };
 
   const ask = (confirmation: Confirmation) => confirmInSheet(confirmation, () => setConfirmation(confirmation));
+  const pinnedRegularCount = allTabs.filter((tab) => !tab.isPrivate && tab.isPinned).length;
+  const closableTabCount = allTabs.length - pinnedRegularCount;
   const confirmCloseAll = () =>
     ask({
-      title: allTabs.length === 1 ? "Close 1 Tab?" : `Close ${allTabs.length} Tabs?`,
-      message: privateCount ? "Incognito tabs aren’t saved. Other tabs stay in your Archive." : "They’ll stay in your Archive.",
-      action: allTabs.length === 1 ? "Close Tab" : "Close All Tabs",
+      title: closableTabCount === 1 ? "Close 1 Tab?" : `Close ${closableTabCount} Tabs?`,
+      message: privateCount
+        ? pinnedRegularCount
+          ? "Incognito tabs aren’t saved. Pinned tabs stay open. Other tabs stay in your Archive."
+          : "Incognito tabs aren’t saved. Other tabs stay in your Archive."
+        : pinnedRegularCount
+          ? "Pinned tabs stay open. Closed tabs stay in your Archive."
+          : "They’ll stay in your Archive.",
+      action: closableTabCount === 1 ? "Close Tab" : "Close All Tabs",
       run: () => {
         hideArchiveCard();
         haptics.press();
@@ -1535,7 +1549,7 @@ export const TabDeck = memo(function TabDeck() {
   const closeNow = (at: number, swiped = false): boolean => {
     if (deckPhase.value === DECK_PHASE.closing || openingId.current !== null) return false;
     const closing = order[at];
-    if (!closing) return false;
+    if (!closing || tabs.get(closing)?.isPinned) return false;
     if (swiped && !side && !incognito && tabs.get(closing)?.isPrivate === false) countUsage("grid_tabs_swiped_closed");
     runOnUI(releaseLiveDeckPreview)(deckTurn.live.value);
     remove(closing);
@@ -1608,7 +1622,7 @@ export const TabDeck = memo(function TabDeck() {
         { label: actionWords.newIncognitoTab, icon: "eyes", onPress: newIncognitoTab },
         ...(canReopen ? [{ label: "Reopen Closed Tab", icon: "arrowUturnBackward" as const, onPress: reopenLastClosed }] : []),
       ];
-  const closes = plusMenuCloses(incognito, privateCount, allTabs.length);
+  const closes = plusMenuCloses(incognito, privateCount, closableTabCount);
   const closeFromPlus = closes === "incognito" ? confirmLeaveIncognito : closes === "all" ? confirmCloseAll : undefined;
   if (closeFromPlus)
     plusItems.push("divider", {

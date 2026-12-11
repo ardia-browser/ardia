@@ -1,13 +1,17 @@
 import { useMemo, type ReactElement } from "react";
 import type { GestureResponderEvent, StyleProp, ViewStyle } from "react-native";
-import { closeFrontTab, menuOpenedHaptic, recentTabs, switchToTab, tabTitle } from "../../state/browse/tabMenus";
+import { closeFrontTab, menuOpenedHaptic, recentTabs, switchToTab, tabTitle, unpinFrontTab } from "../../state/browse/tabMenus";
 import type { BrowserTab } from "../../state/tabs/tabModels";
 import { floatingBarLayout, type MenuItem } from "../ui";
 import { MenuTrigger, nativeMenus } from "../ui/MenuTrigger";
 
 export function tabsMenuItems(order: readonly BrowserTab[]): MenuItem[] {
   const others = recentTabs(order).map((tab): MenuItem => ({ label: tabTitle(tab), icon: tab.isPrivate ? "eyes" : "globe", onPress: () => switchToTab(tab.id) }));
-  return [...others, ...(others.length ? ["divider" as const] : []), { label: "Close Tab", icon: "xmark", systemImage: "xmark", destructive: true, onPress: closeFrontTab }];
+  const front = order[order.length - 1];
+  const tail: MenuItem = front?.isPinned
+    ? { label: "Unpin Tab", icon: "pinSlash", systemImage: "pin.slash", onPress: unpinFrontTab }
+    : { label: "Close Tab", icon: "xmark", systemImage: "xmark", destructive: true, onPress: closeFrontTab };
+  return [...others, ...(others.length ? ["divider" as const] : []), tail];
 }
 
 export type TabsMenuHandlers = { onLongPress?: (event?: GestureResponderEvent) => void; screenReaderActions: { name: string; label: string; run: () => void }[] };

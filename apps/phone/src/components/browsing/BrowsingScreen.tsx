@@ -16,14 +16,14 @@ import { armDeckPull, beginDeckPull, deckCutOwns, deckLivePreview, deckPull, dis
 import { deckLive } from "../../state/browse/deckTurn";
 import { refreshHiddenDeck } from "../../state/browse/deckHold";
 import { closePageMenu, editPageQuery, openDockedSiteSettings, openPageMenu } from "../../state/page/actions";
-import { useDrawnMenuOpen, useFindOpen, useMenuDocked, usePressOpen, useReaderTabId } from "../../state/page/hooks";
+import { useDrawnMenuOpen, useFindOpen, useHidingTabId, useMenuDocked, usePressOpen, useReaderTabId } from "../../state/page/hooks";
 import { ARRIVAL_COVER_ID, arriveAtNeighbour, holdBarAction, type BarAction, takeCommittedBarAction, captureCurrentCover, deckPullBegan, deckPullReleased, deckPullSettled, newTab, newTabFromPlus, pageLaidOut, pageLayoutLeft, showDeck, swipeOrder, swipeToNeighbour, switchToNeighbour, useBrowse } from "../../state/browse/store";
 import { useSearchCoversTone, useSearchFromDockedMenu, useSearchOpen } from "../../state/search/hooks";
 import { shownPageTone, usePages } from "../../state/pages/store";
 import { reportBarPill } from "../../state/search/stageBar";
 import { searchStageIsNative } from "../../platform/searchStage";
 import { usePreferences } from "../../state/settings/hooks";
-import { closeFrontTab, menuOpenedHaptic, recentTabs, switchToTab, tabTitle } from "../../state/browse/tabMenus";
+import { closeFrontTab, menuOpenedHaptic, recentTabs, switchToTab, tabTitle, unpinFrontTab } from "../../state/browse/tabMenus";
 import { useBarOrder, useChromeTab, useIncognito, useSwipeIds, useTabWhile } from "../../state/tabs/hooks";
 import { currentTabs, useTabs } from "../../state/tabs/store";
 import { useShallow } from "zustand/react/shallow";
@@ -71,6 +71,7 @@ import { HostPill, pillHoldAsked, pillSampleHold, useBarFold } from "./HostPill"
 import { hostPillLayout } from "./hostPillTokens";
 import { BarGlassGroup } from "./BarGlass";
 import { FindBar } from "./FindBar";
+import { HideItemsBar, MaterialHideItemsBar } from "./HideItemsBar";
 import { MaterialFindBar } from "./MaterialFindBar";
 import { PageMenu, usesWarmPageMenu, WarmPageMenuHost } from "./PageMenu";
 import { usePageMenuTone } from "./pageMenuTone";
@@ -238,6 +239,7 @@ const BrowsingPage = memo(function BrowsingPage({ tab, primed }: { tab: BrowserT
   const menuOpen = useDrawnMenuOpen(systemMenu);
   const menuDocked = useMenuDocked();
   const finding = useFindOpen();
+  const hidingItems = useHidingTabId() === tab.id;
   const readerId = useReaderTabId();
   const reader = useBrowsingReader(readerId === tab.id ? tab.id : null);
   const pressing = usePressOpen();
@@ -330,7 +332,7 @@ const BrowsingPage = memo(function BrowsingPage({ tab, primed }: { tab: BrowserT
   }));
   const fullscreen = usePages((s) => s.fullscreen[tab.id] ?? false);
   const barSlotHeight = barHeight(insets.bottom, design);
-  const collapse = useBarCollapse(tab.id, tab.isPrivate, finding, fullscreen, design, barSlotHeight, squeeze !== null);
+  const collapse = useBarCollapse(tab.id, tab.isPrivate, finding || hidingItems, fullscreen, design, barSlotHeight, squeeze !== null);
   const foldProgress = collapse.fold.progress;
   useEffect(() => {
     noteBarFold(squeeze === null && design === "redesigned" ? foldProgress : null);
@@ -342,7 +344,7 @@ const BrowsingPage = memo(function BrowsingPage({ tab, primed }: { tab: BrowserT
   const staged = design === "redesigned" && searchStageIsNative();
   useEffect(() => (staged && !collapse.hidden && !parked ? reportBarPill("address", "plus") : undefined), [staged, collapse.hidden, parked]);
   const layout = underBar ? { pageBottom: 0, toneBottom: design === "material" ? 0 : barSlotHeight } : pageInsets(collapse.collapses, barSlotHeight, browseLayout.pageOverlap);
-  const barCleared = fullscreen || finding || searching;
+  const barCleared = fullscreen || finding || hidingItems || searching;
   const pillBottom = collapsedPillBottom(insets.bottom, design, Platform.OS);
   const coveredBottom = obscuredBottom({ insetsScroll: Platform.OS === "ios", bar: barSlotHeight, pill: pillBottom, collapses: collapse.collapses, cleared: barCleared });
   const obscured = underBar ? { top: insets.top, bottom: coveredBottom } : undefined;
@@ -436,7 +438,7 @@ const BrowsingPage = memo(function BrowsingPage({ tab, primed }: { tab: BrowserT
   const barPull = tracks ? { id: tab.id, prepare: refreshHiddenDeck, began: pullBegan, released: pullReleased, settled: deckPullSettled } : null;
   const hostPill = useRef<ViewInstance | null>(null);
   const pillHold = pillSampleHold(Platform.OS === "android", folds && collapse.collapsed, pillHoldAsked(), tab.id, tab.isPrivate, barDark);
-  const handoverTarget: HandOverFocus["target"] = searching || menuOpen || dockedSearch || finding || fullscreen || pressing || tabsMenu || readerId === tab.id || collapse.hidden ? null : folds && collapse.collapsed ? "pill" : "address";
+  const handoverTarget: HandOverFocus["target"] = searching || menuOpen || dockedSearch || finding || hidingItems || fullscreen || pressing || tabsMenu || readerId === tab.id || collapse.hidden ? null : folds && collapse.collapsed ? "pill" : "address";
   const handover = useMemo(() => ({ target: handoverTarget, pill: hostPill }), [handoverTarget]);
   const barGesture = useMemo(() => Gesture.Race(pager.gesture, barSwipeUp(swipesUp, pager.active, openDeckFromBar, barPull, pulls && reduceMotion)), [pager.gesture, swipesUp, incognito, tracks, tab.id]);
   const toneTab = useRef(tab.id);
@@ -456,7 +458,7 @@ const BrowsingPage = memo(function BrowsingPage({ tab, primed }: { tab: BrowserT
     bar: { isTabOverview: false, scheme: materialScheme, tab, order: barOrder, showsPlus: !searching, addressDocked: siteSettingsSheet !== null, wash, onTabs: showDeck, onTabsMenu: openTabsMenu, onStep: stepTab, onAddress: editAddress, onPlus: newTab, onMore: openPageMenu, onSiteSettings: openDockedSiteSettings },
     gesture: barGesture,
     tabId: tab.id,
-    hidden: finding || fullscreen || (menu.mounted && !siteSettingsSheet) || readerId === tab.id || pressing || tabsMenu,
+    hidden: finding || hidingItems || fullscreen || (menu.mounted && !siteSettingsSheet) || readerId === tab.id || pressing || tabsMenu,
     blocked: barBlocked,
     collapse: { progress: collapse.hide, travel: collapse.travel },
     fold: { progress: collapse.fold.progress, collapsed: collapse.collapsed, expand: collapse.expand },
@@ -503,7 +505,7 @@ const BrowsingPage = memo(function BrowsingPage({ tab, primed }: { tab: BrowserT
             pointerEvents={barBlocked ? "none" : design === "redesigned" || design === "material" ? "box-none" : "auto"} collapsable={false}
             importantForAccessibility={barBlocked ? "no-hide-descendants" : "auto"}
             accessibilityElementsHidden={barBlocked}
-            style={[styles.bar, { height: barHeight(insets.bottom, design) }, underBar ? null : barStyle, finding && design === "material" ? styles.replacedBar : collapse.style]}
+            style={[styles.bar, { height: barHeight(insets.bottom, design) }, underBar ? null : barStyle, (finding || hidingItems) && design === "material" ? styles.replacedBar : collapse.style]}
           >
             {design === "redesigned" ? (
               <Animated.View style={[styles.controls, { bottom: barCenterFromBottom(insets.bottom, design) - floatingBarLayout.control / 2, ...controlsSpan }, pulls ? barShift : null]} pointerEvents="box-none">
@@ -591,9 +593,11 @@ const BrowsingPage = memo(function BrowsingPage({ tab, primed }: { tab: BrowserT
         )}
         </GlassSource>
         {finding && design !== "material" ? <FindBar tabId={tab.id} /> : null}
+        {hidingItems && design !== "material" ? <HideItemsBar /> : null}
         {pulls ? <PullBlocker /> : null}
       </Shade>
       {finding && design === "material" ? <MaterialFindBar tabId={tab.id} /> : null}
+      {hidingItems && design === "material" ? <MaterialHideItemsBar /> : null}
       {tabsMenu ? (
         <Menu
           items={tabsMenuItems(barOrder)}
@@ -610,7 +614,7 @@ const BrowsingPage = memo(function BrowsingPage({ tab, primed }: { tab: BrowserT
       <PageRequestHost tabId={tab.id} suspended={parked || primed} />
       <PageBodyOwner kept={barKept} />
       <PageSystemBars kept={barKept} lightStatus={isDarkColor(top)} lightNavigation={barDark} />
-      {Platform.OS === "android" ? <TabSwipeHint pager={pager} toward={right ? 1 : left ? -1 : 0} tabId={tab.id} calm={!searching && !menuOpen && !finding && !tabsMenu && !fullscreen && readerId !== tab.id && !collapse.hidden && !pressing} /> : null}
+      {Platform.OS === "android" ? <TabSwipeHint pager={pager} toward={right ? 1 : left ? -1 : 0} tabId={tab.id} calm={!searching && !menuOpen && !finding && !hidingItems && !tabsMenu && !fullscreen && readerId !== tab.id && !collapse.hidden && !pressing} /> : null}
     </View>
   );
 });
@@ -711,7 +715,11 @@ function useBarCollapse(tabId: string, isPrivate: boolean, finding: boolean, ful
 
 function tabsMenuItems(order: BrowserTab[]): MenuItem[] {
   const others = recentTabs(order).map((tab): MenuItem => ({ label: tabTitle(tab), onPress: () => switchToTab(tab.id) }));
-  return [...others, ...(others.length ? ["divider" as const] : []), { label: "Close Tab", icon: "xmark", destructive: true, onPress: closeFrontTab }];
+  const front = order[order.length - 1];
+  const tail: MenuItem = front?.isPinned
+    ? { label: "Unpin Tab", icon: "pinSlash", onPress: unpinFrontTab }
+    : { label: "Close Tab", icon: "xmark", destructive: true, onPress: closeFrontTab };
+  return [...others, ...(others.length ? ["divider" as const] : []), tail];
 }
 
 export type BarPull = { id: string; prepare: () => void; began: () => void; released: (lands: boolean) => void; settled: PullSettled };

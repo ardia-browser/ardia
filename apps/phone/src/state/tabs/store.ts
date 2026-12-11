@@ -46,6 +46,7 @@ import {
   restoreArchived,
   runAutoArchive,
   selectTab,
+  setTabPinned,
   spaceTabs,
   updateTab,
   withSpaces,
@@ -455,6 +456,21 @@ export function moveTabBefore(id: string, before: string | null) {
 }
 
 export const selectTabById = (id: string | null) => apply(selectTab(data(), id, now()), "afterFrame");
+
+export function setTabPinnedById(id: string, pinned: boolean): boolean {
+  const current = data();
+  const change = setTabPinned(current, id, pinned);
+  if (change.data === current) return false;
+  apply(change);
+  return true;
+}
+
+export function toggleTabPinnedById(id: string): boolean | null {
+  const tab = findTab(data(), id);
+  if (!tab || tab.isPrivate || tab.archivedAt !== null) return null;
+  const next = !tab.isPinned;
+  return setTabPinnedById(id, next) ? next : tab.isPinned;
+}
 
 export const closeTabById = (id: string) => apply(closeTab(data(), id, now()));
 

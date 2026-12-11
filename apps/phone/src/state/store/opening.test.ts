@@ -25,6 +25,7 @@ const tab = (id: string): BrowserTab => ({
   receivedKey: null,
   receivedFromDevice: null,
   pinnedKey: null,
+  isPinned: false,
   isPrivate: false,
 });
 

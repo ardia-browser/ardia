@@ -14,11 +14,11 @@ import { remoteTitle } from "../../state/sync/spaces";
 import type { PinnedTile, SyncedProfile } from "../../state/sync/store";
 import { useCanReopen, useDeckOrder, useIncognito, usePrivateCount, useSelectedTab } from "../../state/tabs/hooks";
 import { tabsInSpace } from "../../state/tabs/spaces";
-import { useTabs } from "../../state/tabs/store";
+import { setTabPinnedById, useTabs } from "../../state/tabs/store";
 import { plusMenuCloses, recencyOrder, type BrowserTab } from "../../state/tabs/tabModels";
 import { countUsage } from "../../state/telemetry/telemetry";
 import { actionWords, incognitoWords } from "../../lib/sharedWords";
-import { backdropShade, capsule, ConfirmSheet, Favicon, font, iconRoles, IncognitoSpecs, PlateInk, rolesFor, shadowCss, smoothCorners, startInk, startLayout, SurfaceInkProvider, surfaceInkFor, Symbol, Tappable, tabsInk, tabsLayout, useTheme, type Confirmation, usePressStyle } from "../ui";
+import { backdropShade, capsule, ConfirmSheet, Favicon, font, iconRoles, IncognitoSpecs, PlateInk, rolesFor, shadowCss, smoothCorners, startInk, startLayout, SurfaceInkProvider, surfaceInkFor, Symbol, Tappable, tabsInk, tabsLayout, useTheme, type Confirmation, type MenuItem, usePressStyle } from "../ui";
 import { ChromeGlass } from "../browsing/ChromeGlass";
 import { legibleInk } from "../../lib/color";
 import { plateIsDark } from "../../lib/readableInk";
@@ -47,11 +47,19 @@ export function DuoSidebar({ variant, onClose }: Props) {
   const order = useDeckOrder();
   const privateCount = usePrivateCount();
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
+  const pinnedRegularCount = order.filter((tab) => !tab.isPrivate && tab.isPinned).length;
+  const closableCount = order.length - pinnedRegularCount;
   const confirmCloseAll = () => {
-    const count = order.length;
+    const count = closableCount;
     const ask: Confirmation = {
       title: count === 1 ? "Close 1 Tab?" : `Close ${count} Tabs?`,
-      message: privateCount ? "Incognito tabs aren’t saved. Other tabs stay in your Archive." : "They’ll stay in your Archive.",
+      message: privateCount
+        ? pinnedRegularCount
+          ? "Incognito tabs aren’t saved. Pinned tabs stay open. Other tabs stay in your Archive."
+          : "Incognito tabs aren’t saved. Other tabs stay in your Archive."
+        : pinnedRegularCount
+          ? "Pinned tabs stay open. Closed tabs stay in your Archive."
+          : "They’ll stay in your Archive.",
       action: count === 1 ? "Close Tab" : "Close All Tabs",
       run: () => {
         hideArchiveCard();
@@ -71,7 +79,7 @@ export function DuoSidebar({ variant, onClose }: Props) {
     };
     confirmInSheet(ask, () => setConfirmation(ask));
   };
-  const closes = plusMenuCloses(incognito, privateCount, order.length);
+  const closes = plusMenuCloses(incognito, privateCount, closableCount);
   const closeFromPlus = closes === "incognito" ? confirmLeaveIncognito : closes === "all" ? confirmCloseAll : undefined;
   const choose = (id: string) => {
     if (id === current?.syncId) return;
@@ -279,8 +287,13 @@ function TabRow({ tab, dark: listDark, selected, onOpen, onCloseTab }: { tab: Br
   const title = tabTitle(tab);
   const host = barAddress(tab).host;
   const rowHitStyle = usePressStyle("text", { style: styles.rowHit });
+  const pinIcon = tab.isPinned ? "pinSlash" : "pin";
+  const rowItems: MenuItem[] = [
+    ...(!tab.isPrivate ? [{ label: tab.isPinned ? "Unpin Tab" : "Pin Tab", icon: pinIcon, onPress: () => setTabPinnedById(tab.id, !tab.isPinned) } as MenuItem] : []),
+    ...(!tab.isPinned ? [{ label: CLOSE_TAB, icon: "xmark", destructive: true, onPress: onCloseTab } as MenuItem] : []),
+  ];
   return (
-    <MenuTrigger frost={null} items={[{ label: CLOSE_TAB, icon: "xmark", destructive: true, onPress: onCloseTab }]} haptic={menuOpenedHaptic} dark={dark} place={{ width: tabsLayout.menuWidth }} style={styles.rowPitch}>
+    <MenuTrigger frost={null} items={rowItems} haptic={menuOpenedHaptic} dark={dark} place={{ width: tabsLayout.menuWidth }} style={styles.rowPitch}>
       {({ onLongPress }) => (
         <View testID={`duoSidebarRow:${tab.id}`} style={styles.row}>
           {selected ? <ChromeGlass testID="duoSidebarRowGlass" shape="rounded" cornerRadius={DUO.sidebarRowRadius} interactive={false} incognito={tab.isPrivate} dark={dark} style={StyleSheet.absoluteFill} /> : null}
@@ -298,7 +311,11 @@ function TabRow({ tab, dark: listDark, selected, onOpen, onCloseTab }: { tab: Br
               {title}
             </Text>
           </Pressable>
-          {selected ? (
+          {tab.isPinned ? (
+            <View testID="duoSidebarRowPinned" style={styles.rowClose} pointerEvents="none">
+              <Symbol name="pinFill" size={DUO.sidebarCloseGlyph} color={roles.secondaryLabel} />
+            </View>
+          ) : selected ? (
             <Tappable testID="duoSidebarRowClose" kind="icon" label={CLOSE_TAB} onPress={onCloseTab} style={styles.rowClose}>
               <Symbol name="xmark" size={DUO.sidebarCloseGlyph} color={roles.secondaryLabel} />
             </Tappable>

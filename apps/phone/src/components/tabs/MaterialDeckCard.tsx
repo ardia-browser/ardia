@@ -89,7 +89,7 @@ export const MaterialDeckCard = memo(function MaterialDeckCard({ tab, selected =
         accessibilityHint="Opens the tab."
         {...screenReaderActions([
           { name: "activate", run: () => onOpen(index) },
-          { name: "close", label: "Close Tab", run: () => onCloseNow(index) },
+          ...(!tab.isPinned ? [{ name: "close", label: "Close Tab", run: () => onCloseNow(index) }] : []),
         ])}
         pointerEvents="none"
         style={[deckCardStyles.reach, { width: g.cardWidth, height: g.cardHeight }, reachStyle]}
@@ -104,17 +104,17 @@ export const MaterialDeckCard = memo(function MaterialDeckCard({ tab, selected =
           </Animated.View>
         </FadeView>
         <Animated.View style={[styles.closeSlot, closeStyle]}>
-          <MaterialCardClose color={backdrop.onSurfaceVariant} />
+          <MaterialCardClose color={tab.isPinned ? backdrop.primary : backdrop.onSurfaceVariant} pinned={tab.isPinned} />
         </Animated.View>
       </Animated.View>
     </>
   );
 }, sameCard);
 
-function MaterialCardClose({ color }: { color: string }) {
+function MaterialCardClose({ color, pinned }: { color: string; pinned: boolean }) {
   return (
     <View testID="materialCardClose" pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.close}>
-      <Symbol name="xmark" size={MATERIAL_DECK.closeIcon} color={color} />
+      <Symbol name={pinned ? "pinFill" : "xmark"} size={MATERIAL_DECK.closeIcon} color={color} />
     </View>
   );
 }

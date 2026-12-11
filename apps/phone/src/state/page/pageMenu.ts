@@ -19,6 +19,9 @@ export type MenuInput = {
   canOfferDefaultBrowser?: boolean;
   translationLanguageName?: string | null;
   siteKnown?: boolean;
+  isPinned?: boolean;
+  isPrivate?: boolean;
+  hiddenItemCount?: number;
 };
 
 export type MenuModel = {
@@ -44,6 +47,10 @@ export type MenuModel = {
   siteSwitches: boolean;
   blockedCount: string | null;
   offersDefaultBrowser: boolean;
+  isPinned: boolean;
+  canPinTab: boolean;
+  hideItems: boolean;
+  hiddenItemCount: number;
 };
 
 export const zoomPercent = (zoom: number) => `${Math.round(zoom * 100)}%`;
@@ -83,6 +90,10 @@ export function menuModel(input: MenuInput): MenuModel {
     siteSwitches: isWebPage && (input.siteKnown ?? true),
     blockedCount: input.blockersEnabled && input.blockedRequests > 0 ? grouped(input.blockedRequests) : null,
     offersDefaultBrowser: (input.canOfferDefaultBrowser ?? true) && !input.isDefaultBrowser,
+    isPinned: input.isPinned ?? false,
+    canPinTab: !(input.isPrivate ?? false),
+    hideItems: web && !input.isLoading,
+    hiddenItemCount: input.hiddenItemCount ?? 0,
   };
 }
 

@@ -24,6 +24,7 @@ type PageUi = {
   findOpen: boolean;
   findIsPrivate: boolean;
   findQuery: string;
+  hidingTabId: string | null;
   readerTabId: string | null;
   press: Press | null;
   zoomLevels: number[];
@@ -41,6 +42,7 @@ export const usePageUi = create<PageUi>()(() => ({
   findOpen: false,
   findIsPrivate: true,
   findQuery: "",
+  hidingTabId: null,
   readerTabId: null,
   press: null,
   zoomLevels: [],

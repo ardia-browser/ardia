@@ -26,7 +26,10 @@ import {
   shareCurrentPage,
   shareOffersPrint,
   showFind,
+  showHiddenItems,
   showReader,
+  startHidingItems,
+  togglePinCurrentTab,
   resetZoom,
   setDesktopSite,
   setNightShadeOn,
@@ -98,14 +101,18 @@ export function PageMenuWords({ tabId, model, onTranslate, scrollRef, onContentH
   const { columns, measure } = useActionColumns(actions.map((action) => action.label));
   const square = columns === actions.length;
   const summarizes = offersSummary;
+  const pinsTab = model.canPinTab;
   const sends = model.isWebPage && devices.length > 0;
   const blocks = model.pageRows;
+  const hidesItems = model.pageRows;
+  const showsHidden = model.pageRows && model.hiddenItemCount > 0;
+  const zooms = model.pageRows && model.isWebPage;
   const translates = model.pageRows;
   const prints = canPrintPages() && !shareOffersPrint();
   const addsToHomeScreen = model.isWebPage && !isPrivate && canAddPagesToHomeScreen();
   const siteSettings = model.isWebPage;
   const defaultBrowser = model.pageRows && model.offersDefaultBrowser;
-  const lastGroup = defaultBrowser ? "defaultBrowser" : translates || prints || addsToHomeScreen || siteSettings ? "page" : "actions";
+  const lastGroup = defaultBrowser ? "defaultBrowser" : zooms || offersPasswords || translates || prints || addsToHomeScreen || siteSettings ? "page" : "actions";
   const lastBottom = (group: typeof lastGroup) => (group === lastGroup ? edges?.bottom : undefined);
   return (
     <MenuScroll scrollRef={scrollRef} showing={showing} testID="pageMenuWords" style={styles.scroll} contentContainerStyle={[styles.column, large ? styles.largeBottom : null]} bounces={false} onContentSizeChange={onContentHeight ? (width, height) => (width > pageMenuCards.padding * 2 + 1 ? onContentHeight(height) : undefined) : undefined}>
@@ -120,13 +127,17 @@ export function PageMenuWords({ tabId, model, onTranslate, scrollRef, onContentH
         ))}
       </View>
       <Group bottomRadius={lastBottom("actions")}>
+        {pinsTab ? <Row icon={model.isPinned ? "pinSlash" : "pin"} title={model.isPinned ? "Unpin Tab" : "Pin Tab"} enabled onPress={togglePinCurrentTab} /> : null}
         {summarizes ? <Row icon="sparkles" title="Summarize Page" enabled={model.summarize} onPress={summarizeCurrentPage} /> : null}
         {sends ? <SendRow devices={devices} /> : null}
         {blocks ? (
           <ToggleRow which="blockers" icon={model.blockersEnabled ? "handRaised" : "handRaisedSlash"} title={blockingWords.blockAdsAndTrackers} value={model.blockersEnabled} enabled={model.siteSwitches} detail={model.blockedCount} onChange={setBlockersOn} />
         ) : null}
+        {hidesItems ? <Row icon="eyeSlash" title="Hide Distracting Items" enabled={model.hideItems} onPress={startHidingItems} /> : null}
+        {showsHidden ? <Row icon="eye" title={model.hiddenItemCount === 1 ? "Show Hidden Item" : `Show ${model.hiddenItemCount} Hidden Items`} enabled onPress={showHiddenItems} /> : null}
       </Group>
       <Group bottomRadius={lastBottom("page")}>
+        {zooms ? <ZoomRow model={model} large={large} /> : null}
         {offersPasswords ? <Row icon="lockFill" title="Fill Password" enabled onPress={fillCurrentPassword} /> : null}
         {translates ? <Row icon="translate" title={model.translateTitle} enabled={model.translate} onPress={onTranslate} /> : null}
         {prints ? <Row icon="printer" title="Print" enabled={model.print} onPress={printCurrentPage} /> : null}

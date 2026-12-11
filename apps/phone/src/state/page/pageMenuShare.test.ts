@@ -32,8 +32,24 @@ function createStore<T extends StoreState>(initial: T) {
   };
 }
 
-function loadActions({ os, sharesWithPrint }: { os: "ios" | "android"; sharesWithPrint: boolean }) {
-  const tab = { id: "tab-1", url: "https://example.com/article", title: "Example", isPrivate: false };
+function loadActions({
+  os,
+  sharesWithPrint,
+  isPrivate = false,
+  myFilters = "",
+  applyMyFiltersResult = { isTooLarge: false, skippedCount: 0, ruleCount: 1 },
+  evaluateResult,
+  pinnedResult = true,
+}: {
+  os: "ios" | "android";
+  sharesWithPrint: boolean;
+  isPrivate?: boolean;
+  myFilters?: string;
+  applyMyFiltersResult?: { isTooLarge: boolean; skippedCount: number; ruleCount: number } | null;
+  evaluateResult?: (script: string) => string | null;
+  pinnedResult?: boolean | null;
+}) {
+  const tab = { id: "tab-1", url: "https://example.com/article", title: "Example", isPrivate };
   const pageUiStore = createStore({
     menuOpen: false,
     menuOpening: 0,
@@ -48,6 +64,7 @@ function loadActions({ os, sharesWithPrint }: { os: "ios" | "android"; sharesWit
     findIsPrivate: false,
     findQuery: "",
     readerTabId: null,
+    hidingTabId: null as string | null,
     press: null,
   });
   const tabsStore = createStore({ selectedId: tab.id, tabs: [tab] });
@@ -57,14 +74,18 @@ function loadActions({ os, sharesWithPrint }: { os: "ios" | "android"; sharesWit
 
   const sharePageCalls: Array<{ pageId: string; url: string; title: string }> = [];
   const shareLinkCalls: Array<{ url: string; title: string }> = [];
+  const haptics: string[] = [];
+  const appliedFilters: Array<{ text: string; options?: { silent?: boolean } }> = [];
+  const evaluatedScripts: string[] = [];
+  let reloaded = 0;
   let pageListener: ((event: PageEngineEvent) => void) | undefined;
 
   const mocks: Record<string, unknown> = {
     "react-native": { Platform: { OS: os } },
     "@ardia/core/src/cleanUrl.ts": { cleanUrl: (u: string) => u, cleanLinkTitle: (t: string, u: string) => t || u },
-    "../../platform/blocking": { blocking: { isEnabledForSite: async () => true, setEnabledForSite: async () => undefined } },
+    "../../platform/blocking": { blocking: { isEnabledForSite: async () => true, setEnabledForSite: async () => undefined, state: async () => ({ myFilters }) } },
     "../media/store": { returnToMediaTab: () => undefined, startMediaSettings: () => undefined, takeMediaEvent: () => undefined, webVideoCount: () => 0 },
-    "../app/haptics": { haptic: () => undefined },
+    "../app/haptics": { haptic: (kind: string) => haptics.push(kind) },
     "../../platform/downloads": { downloads: {} },
     "../../platform/pages": {
       pages: {
@@ -76,6 +97,10 @@ function loadActions({ os, sharesWithPrint }: { os: "ios" | "android"; sharesWit
         canAddToHomeScreen: () => false,
         canSummarize: () => false,
         hasSystemFind: () => false,
+        evaluate: async (_id: string, script: string) => {
+          evaluatedScripts.push(script);
+          return evaluateResult ? evaluateResult(script) : null;
+        },
       },
     },
     "../privacy/pageTrips": { whileAwayForPage: async <T,>(fn: () => Promise<T>) => fn() },
@@ -111,7 +136,7 @@ function loadActions({ os, sharesWithPrint }: { os: "ios" | "android"; sharesWit
         return () => { pageListener = undefined; };
       },
       openPageInBackground: () => undefined,
-      pageHandle: () => null,
+      pageHandle: () => ({ reload: async () => { reloaded += 1; } }),
       pageIsFullscreen: () => false,
       pageRequest: () => null,
       settled: async <T,>(fn: () => Promise<T>, fallback: T) => {
@@ -130,10 +155,33 @@ function loadActions({ os, sharesWithPrint }: { os: "ios" | "android"; sharesWit
       closeTabById: () => undefined,
       currentTabs: () => tabsStore.getState(),
       openNewTab: () => undefined,
+      toggleTabPinnedById: () => pinnedResult,
       useTabs: tabsStore,
     },
     "../tabs/tabModels": { isSyncableUrl: (u: string) => u.startsWith("http://") || u.startsWith("https://") },
     "../tabs/tabsState": { findTab: (s: { tabs: Array<typeof tab> }, id: string) => s.tabs.find((t) => t.id === id) },
+    "./hideItems": {
+      addHiddenFilters: (existing: string, host: string, selectors: string[]) => (existing ? `${existing}\n` : "") + selectors.map((s) => `${host}##${s}`).join("\n"),
+      pickerCancelScript: () => "cancel",
+      pickerDoneScript: () => "done",
+      pickerHideSelectedScript: () => "hideSelected",
+      pickerNarrowerScript: () => "narrower",
+      pickerStartScript: () => "start",
+      pickerUndoScript: () => "undo",
+      pickerUnhideScript: (selectors: string[]) => `unhide:${selectors.join(",")}`,
+      pickerWiderScript: () => "wider",
+      removeHiddenFiltersForHost: (text: string, host: string) => {
+        const prefix = `${host}##`;
+        const lines = text ? text.split("\n") : [];
+        const removedSelectors: string[] = [];
+        const kept: string[] = [];
+        for (const line of lines) {
+          if (line.startsWith(prefix)) removedSelectors.push(line.slice(prefix.length));
+          else kept.push(line);
+        }
+        return { text: kept.join("\n"), removedSelectors };
+      },
+    },
     "./pageMenu": { blockersToast: () => "", searchQuery: () => null, translationAsks: () => false, translationUrl: (u: string) => u },
     "./pagePrompts": { backLayer: () => null, pressPlan: () => null },
     "./pageDownloads": {
@@ -147,7 +195,14 @@ function loadActions({ os, sharesWithPrint }: { os: "ios" | "android"; sharesWit
     },
     "../onboarding/store": { onboardingBack: () => false },
     "../settings/sitePermissions": { refreshSitePermissions: () => undefined },
-    "../settings/actions": { refreshSettings: () => undefined },
+    "../settings/actions": {
+      applyMyFilters: async (text: string, options?: { silent?: boolean }) => {
+        appliedFilters.push({ text, options });
+        return applyMyFiltersResult;
+      },
+      refreshSettings: () => undefined,
+      useBlocking: createStore({ state: { myFilters } }),
+    },
     "../settings/appearance": { notePageDark: () => undefined },
     "../settings/nav": { openSettings: () => undefined, openSettingsPage: () => undefined, popSettings: () => undefined, pushSettings: () => undefined },
     "../sync/actions": { pinToMac: async () => "failed", sendTab: async () => false },
@@ -187,10 +242,18 @@ function loadActions({ os, sharesWithPrint }: { os: "ios" | "android"; sharesWit
       pageMenuPresentation: (event: { phase: "appear" | "disappear" | "release" | "dismiss"; token: number }) => void;
       pageMenuHidden: (token?: number | null) => void;
       shareOverPageMenu?: unknown;
+      togglePinCurrentTab: () => void;
+      hideSelectedItem: () => void;
+      finishHidingItems: () => void;
+      showHiddenItems: () => void;
     },
     pageUiStore,
     sharePageCalls,
     shareLinkCalls,
+    haptics,
+    appliedFilters,
+    evaluatedScripts,
+    reloads: () => reloaded,
     emitPageEvent: (event: PageEngineEvent) => pageListener?.(event),
     tab,
   };
@@ -256,4 +319,140 @@ test("Android sharing from the page menu dismisses the menu first, then opens th
   actions.pageMenuHidden(token);
   await Promise.resolve();
   assert.deepEqual(shareLinkCalls, [{ url: tab.url, title: tab.title }]);
+});
+
+const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+test("togglePinCurrentTab pins and unpins with menu title feedback and haptic", () => {
+  const pin = loadActions({ os: "ios", sharesWithPrint: true, pinnedResult: true });
+  pin.actions.togglePinCurrentTab();
+  assert.equal(pin.pageUiStore.getState().titleFeedback, "Tab Pinned");
+  assert.deepEqual(pin.haptics, ["success"]);
+
+  const unpin = loadActions({ os: "ios", sharesWithPrint: true, pinnedResult: false });
+  unpin.actions.togglePinCurrentTab();
+  assert.equal(unpin.pageUiStore.getState().titleFeedback, "Tab Unpinned");
+  assert.deepEqual(unpin.haptics, ["success"]);
+});
+
+test("finishHidingItems handles save success, failure, size limit, and private tabs without duplicate haptics", async () => {
+  const ok = loadActions({
+    os: "ios",
+    sharesWithPrint: true,
+    evaluateResult: () => JSON.stringify({ hidden: ["#ad-banner"] }),
+  });
+  ok.pageUiStore.setState({ hidingTabId: ok.tab.id });
+  try {
+    ok.actions.finishHidingItems();
+    await flush();
+    assert.deepEqual(ok.appliedFilters, [{ text: "example.com###ad-banner", options: { silent: true } }]);
+    assert.deepEqual(ok.haptics, ["success"]);
+    assert.equal(useToasts.getState().toast?.title, "Hid 1 Item");
+  } finally {
+    dismissToast();
+  }
+
+  const failed = loadActions({
+    os: "ios",
+    sharesWithPrint: true,
+    applyMyFiltersResult: null,
+    evaluateResult: () => JSON.stringify({ hidden: ["#ad-banner"] }),
+  });
+  failed.pageUiStore.setState({ hidingTabId: failed.tab.id });
+  try {
+    failed.actions.finishHidingItems();
+    await flush();
+    assert.deepEqual(failed.haptics, []);
+    assert.equal(useToasts.getState().toast?.title, "Couldn’t Save Hidden Items");
+    assert.equal(useToasts.getState().toast?.outcome, "error");
+  } finally {
+    dismissToast();
+  }
+
+  const tooLarge = loadActions({
+    os: "ios",
+    sharesWithPrint: true,
+    applyMyFiltersResult: { isTooLarge: true, skippedCount: 0, ruleCount: 0 },
+    evaluateResult: () => JSON.stringify({ hidden: ["#ad-banner"] }),
+  });
+  tooLarge.pageUiStore.setState({ hidingTabId: tooLarge.tab.id });
+  try {
+    tooLarge.actions.finishHidingItems();
+    await flush();
+    assert.deepEqual(tooLarge.haptics, []);
+    assert.equal(useToasts.getState().toast?.title, "Custom Filter List Is Full");
+    assert.equal(useToasts.getState().toast?.outcome, "error");
+  } finally {
+    dismissToast();
+  }
+
+  const priv = loadActions({
+    os: "ios",
+    sharesWithPrint: true,
+    isPrivate: true,
+    evaluateResult: () => JSON.stringify({ hidden: ["#ad-banner"] }),
+  });
+  priv.pageUiStore.setState({ hidingTabId: priv.tab.id });
+  try {
+    priv.actions.finishHidingItems();
+    await flush();
+    assert.equal(priv.appliedFilters.length, 0);
+    assert.deepEqual(priv.haptics, ["success"]);
+    assert.equal(useToasts.getState().toast?.title, "Hid 1 Item");
+  } finally {
+    dismissToast();
+  }
+});
+
+test("showHiddenItems aborts without unhiding or reloading when saving filters fails, and reloads on success", async () => {
+  const failed = loadActions({
+    os: "ios",
+    sharesWithPrint: true,
+    myFilters: "example.com###ad-banner",
+    applyMyFiltersResult: null,
+  });
+  try {
+    failed.actions.showHiddenItems();
+    await flush();
+    assert.equal(failed.reloads(), 0);
+    assert.equal(failed.evaluatedScripts.length, 0);
+    assert.equal(useToasts.getState().toast?.title, "Couldn’t Show Hidden Items");
+    assert.equal(useToasts.getState().toast?.outcome, "error");
+  } finally {
+    dismissToast();
+  }
+
+  const ok = loadActions({
+    os: "ios",
+    sharesWithPrint: true,
+    myFilters: "example.com###ad-banner",
+  });
+  try {
+    ok.actions.showHiddenItems();
+    await flush();
+    assert.deepEqual(ok.appliedFilters, [{ text: "", options: { silent: true } }]);
+    assert.deepEqual(ok.evaluatedScripts, ["unhide:#ad-banner"]);
+    assert.equal(ok.reloads(), 1);
+    assert.deepEqual(ok.haptics, ["success"]);
+    assert.equal(useToasts.getState().toast?.title, "Showed 1 Hidden Item");
+  } finally {
+    dismissToast();
+  }
+});
+
+test("hideSelectedItem surfaces an error toast when the selected element cannot be targeted", async () => {
+  const ctx = loadActions({
+    os: "ios",
+    sharesWithPrint: true,
+    evaluateResult: () => JSON.stringify({ selector: null, count: 0, failed: true }),
+  });
+  ctx.pageUiStore.setState({ hidingTabId: ctx.tab.id });
+  try {
+    ctx.actions.hideSelectedItem();
+    await flush();
+    assert.equal(useToasts.getState().toast?.title, "Couldn’t Hide That Item");
+    assert.equal(useToasts.getState().toast?.outcome, "error");
+  } finally {
+    dismissToast();
+  }
 });

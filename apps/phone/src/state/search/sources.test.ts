@@ -20,6 +20,7 @@ const tab = (id: string, url: string, title: string, isPrivate = false): Browser
   receivedKey: null,
   receivedFromDevice: null,
   pinnedKey: null,
+  isPinned: false,
   isPrivate,
 });
 

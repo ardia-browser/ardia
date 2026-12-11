@@ -130,6 +130,7 @@ export function importTab(tab: LegacyTabInput, archived: boolean, id: string): B
     receivedKey: tab.receivedKey ?? null,
     receivedFromDevice: tab.receivedFromDevice ?? null,
     pinnedKey: null,
+    isPinned: false,
     isPrivate: false,
   };
 }

@@ -219,12 +219,13 @@ export function openTab(data: TabsData, request: OpenRequest, now: number, id: s
     receivedKey: request.received?.key ?? null,
     receivedFromDevice: request.received?.fromDevice ?? null,
     pinnedKey: request.pinnedKey ?? null,
+    isPinned: false,
     isPrivate: false,
   };
   const selecting = request.selecting ?? true;
   if (request.isPrivate || afterPrivate) {
     const placed = placeAfter(data.privates, request.after);
-    const tab = { ...base, isPrivate: true, profileSyncId: null, pinnedKey: null, position: placed.position };
+    const tab = { ...base, isPrivate: true, isPinned: false, profileSyncId: null, pinnedKey: null, position: placed.position };
     const next = { ...data, privates: insertSorted(placed.list, tab) };
     const change = selecting ? selectTab(next, tab.id, now) : unchanged(next);
     return { change: { ...change, put: change.put.filter((t) => !t.isPrivate) }, tab };
@@ -236,22 +237,33 @@ export function openTab(data: TabsData, request: OpenRequest, now: number, id: s
   return { change: { ...change, put: dedupe([...placed.moved, tab, ...change.put]) }, tab };
 }
 
+export function setTabPinned(data: TabsData, id: string, pinned: boolean): TabsChange {
+  const index = data.open.findIndex((t) => t.id === id);
+  const tab = data.open[index];
+  if (!tab || tab.isPrivate || tab.isPinned === pinned) return unchanged(data);
+  const next = { ...tab, isPinned: pinned };
+  const open = [...data.open];
+  open[index] = next;
+  return { data: { ...data, open }, put: [next], remove: [], endedPages: [] };
+}
+
 export function archiveTabs(data: TabsData, ids: readonly string[], undoable: boolean, now: number): TabsChange {
   const set = new Set(ids);
-  const closing = data.open.filter((t) => set.has(t.id));
+  const closing = data.open.filter((t) => set.has(t.id) && !t.isPinned);
   if (!closing.length) return unchanged(data);
+  const closingIds = new Set(closing.map((t) => t.id));
   const closeSerial = undoable ? data.closeSerial + 1 : data.closeSerial;
   const group: ClosedGroup = { id: closeSerial, tabs: closing.map((tab) => ({ tab, wasSelected: tab.id === data.selectedId })) };
   const undo = undoable ? [...data.undo, group].slice(-UNDO_LIMIT) : data.undo;
   const shown = spaceTabs(data);
   const selectedIndex = shown.findIndex((t) => t.id === data.selectedId);
-  const open = data.open.filter((t) => !set.has(t.id));
-  const remaining = shown.filter((t) => !set.has(t.id));
+  const open = data.open.filter((t) => !closingIds.has(t.id));
+  const remaining = shown.filter((t) => !closingIds.has(t.id));
   const archived = closing.map((tab) => ({ ...tab, archivedAt: now }));
   const archive = data.archive ? [...archived, ...data.archive].sort((a, b) => (b.archivedAt ?? 0) - (a.archivedAt ?? 0)) : null;
   let next: TabsData = { ...data, open, undo, closeSerial, archive, archivedCount: data.archivedCount + archived.length };
   const put: BrowserTab[] = [...archived];
-  if (data.selectedId !== null && set.has(data.selectedId)) {
+  if (data.selectedId !== null && closingIds.has(data.selectedId)) {
     const neighbour = selectedIndex >= 0 ? Math.min(selectedIndex, remaining.length - 1) : -1;
     next = { ...next, selectedId: neighbour >= 0 ? remaining[neighbour]!.id : null };
     if (neighbour >= 0) {
@@ -288,7 +300,7 @@ export const closeAllPrivateTabs = (data: TabsData): TabsChange => closePrivateT
 
 export function closeAllTabs(data: TabsData, now: number): TabsChange {
   const privates = closeAllPrivateTabs(data);
-  const archived = archiveTabs(privates.data, spaceTabs(privates.data).map((t) => t.id), true, now);
+  const archived = archiveTabs(privates.data, spaceTabs(privates.data).filter((t) => !t.isPinned).map((t) => t.id), true, now);
   return { ...archived, endedPages: [...privates.endedPages, ...archived.endedPages] };
 }
 
@@ -355,7 +367,7 @@ export function reopenLastClosed(data: TabsData, now: number, only?: number): { 
 export function restoreArchived(data: TabsData, archived: BrowserTab, now: number): TabsChange {
   if (archived.archivedAt === null || data.open.some((t) => t.id === archived.id)) return unchanged(data);
   const end = data.open.length ? data.open[data.open.length - 1]!.position + POSITION_STEP : 0;
-  const tab = { ...archived, archivedAt: null, position: end, lastActive: now };
+  const tab = { ...archived, archivedAt: null, isPinned: false, position: end, lastActive: now };
   const next = { ...unarchive(data, [tab]), open: insertSorted(data.open, tab) };
   const selected = selectTab(next, tab.id, now);
   return { ...selected, put: dedupe([tab, ...selected.put]) };
@@ -384,7 +396,7 @@ export function updateTab(data: TabsData, id: string, patch: TabPatch): TabsChan
 }
 
 export function runAutoArchive(data: TabsData, interval: AutoArchiveInterval, now: number): TabsChange {
-  const due = data.open.filter((t) => isAutoArchiveDue(t.lastActive, now, interval, t.id === data.selectedId));
+  const due = data.open.filter((t) => !t.isPinned && isAutoArchiveDue(t.lastActive, now, interval, t.id === data.selectedId));
   return due.length ? archiveTabs(data, due.map((t) => t.id), false, now) : unchanged(data);
 }
 

@@ -2,7 +2,7 @@ import type { SqlDatabase } from "../../lib/sqlDatabase.ts";
 
 export const DATABASE_FILE = "browser.db";
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 const MIGRATIONS: Record<number, string[]> = {
   0: [
@@ -20,6 +20,7 @@ const MIGRATIONS: Record<number, string[]> = {
     "CREATE TABLE preferences (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)",
   ],
   1: ["ALTER TABLE tabs ADD COLUMN pinnedKey TEXT"],
+  2: ["ALTER TABLE tabs ADD COLUMN isPinned INTEGER NOT NULL DEFAULT 0"],
 };
 
 export type MigrationResult = { from: number; to: number } | { refused: number };

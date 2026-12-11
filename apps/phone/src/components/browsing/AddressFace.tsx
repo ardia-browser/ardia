@@ -36,7 +36,7 @@ export function AddressFace({ address, testIDPrefix, style, onPress, onLongPress
   const pressStyle = usePressStyle("text", { style, scales: false });
   const busy = usePageBusy(address?.tabId ?? null);
   const exposed = actions && actions.length > 0 ? screenReaderActions([{ name: "activate", run: onPress }, ...actions]) : {};
-  const hint = hasMenu ? "Opens search with this page’s address. Touch and hold for link options." : "Opens search with this page’s address.";
+  const hint = hasMenu ? "Opens search with this page’s address. Touch and hold for more options." : "Opens search with this page’s address.";
   const glyphs = <AddressGlyphs address={address} ink={ink} testIDPrefix={testIDPrefix} />;
   if (spoken)
     return (

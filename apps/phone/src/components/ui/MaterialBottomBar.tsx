@@ -121,15 +121,15 @@ function PageControls({ scheme, tab, order, showsPlus, addressDocked, wash, onTa
         )}
       </TabsMenuTrigger>
       <View style={styles.fieldContainer}>
-        <AddressMenuTrigger tab={tab} onMore={openMenuFromField} style={styles.fieldContainer}>
+        <AddressMenuTrigger tab={tab} style={styles.fieldContainer}>
           {({ onLongPress, screenReaderActions: addressActions }) => (
             <Pressable
               testID="materialAddressField"
-              longPressLabel={onLongPress ? "Link Options" : "Page Menu"}
+              longPressLabel={onLongPress ? "More Options" : "Page Menu"}
               accessibilityRole="button"
               accessibilityLabel="Address"
               accessibilityValue={{ text: spokenAddress(address) }}
-              accessibilityHint="Opens search with this page’s address. Touch and hold for link options."
+              accessibilityHint="Opens search with this page’s address. Touch and hold for more options."
               ref={addressField}
               {...screenReaderActions([{ name: "activate", run: onAddress }, ...addressActions])}
               android_ripple={field}

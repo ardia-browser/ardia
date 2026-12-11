@@ -200,7 +200,7 @@ function MaterialBarHost({ store, enabled }: { store: ReturnType<typeof makeStor
           accessibilityElementsHidden={!folded}
           style={[styles.pillPlace, { bottom: insets.bottom + materialBottomBar.inset - materialBarPill.shadowRoom, left: Math.max(insets.left, insets.right) + materialBottomBar.edge, right: Math.max(insets.left, insets.right) + materialBottomBar.edge }, pillStyle]}
         >
-          <MaterialBarPill tab={bar.tab} scheme={scheme} wash={bar.wash} onExpand={fold.expand} onMore={bar.onMore} />
+          <MaterialBarPill tab={bar.tab} scheme={scheme} wash={bar.wash} onExpand={fold.expand} />
         </Animated.View>
       ) : null}
       {enabled && surface === "browsing" && matches && page?.siteSettingsSheet ? (
@@ -234,18 +234,18 @@ export function useMaterialPillFold(progress: SharedValue<number> | null) {
   }, [progress, shrink]);
 }
 
-export function MaterialBarPill({ tab, scheme, wash = null, onExpand, onMore }: { tab: BrowserTab; scheme: MaterialScheme; wash?: LoadWashValues | null; onExpand: () => void; onMore?: () => void }) {
+export function MaterialBarPill({ tab, scheme, wash = null, onExpand }: { tab: BrowserTab; scheme: MaterialScheme; wash?: LoadWashValues | null; onExpand: () => void }) {
   const insecure = usePageInsecure(tab.id, tab.url);
   const address = barAddress(tab, insecure);
   return (
-    <AddressMenuTrigger tab={tab} onMore={onMore}>
+    <AddressMenuTrigger tab={tab}>
       {({ onLongPress, screenReaderActions: menuActions }) => (
         <Pressable
           testID="materialBarPill"
           accessibilityRole="button"
           accessibilityLabel="Show Toolbar"
           accessibilityValue={{ text: spokenAddress(address) }}
-          accessibilityHint="Touch and hold for link options."
+          accessibilityHint="Touch and hold for more options."
           {...screenReaderActions([{ name: "activate", run: onExpand }, ...menuActions])}
           android_ripple={{ color: scheme.onSurface, borderless: false, foreground: true }}
           onPress={onExpand}

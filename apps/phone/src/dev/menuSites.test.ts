@@ -15,7 +15,7 @@ const DEFINITIONS: readonly string[] = OPENER_DEFINITIONS;
 const OPAQUE_WRAPPERS = new Set(["TabsMenuTrigger", "AddressMenuTrigger", "BrowsingPlusMenuTrigger", "PressMenu", "MoreMenu"]);
 
 const SITES: Record<string, Over[]> = {
-  "browsing/addressMenu.tsx": ["page", "page", "page", "page"],
+  "browsing/addressMenu.tsx": ["page", "card", "page", "page"],
   "browsing/BottomBar.tsx": ["page"],
   "browsing/BrowsingScreen.tsx": ["page", "page"],
   "browsing/FloatingBar.tsx": ["page", "page", "page"],

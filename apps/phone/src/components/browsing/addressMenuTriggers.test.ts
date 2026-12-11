@@ -112,7 +112,7 @@ test("AddressFace only announces link options when hasMenu is true, even without
 
   const withNativeMenu = AddressFace({ address, testIDPrefix: "floatingBar", style: {}, onPress: () => undefined, hasMenu: true });
   const withPressable = findElements(withNativeMenu, (el) => el.type === Pressable)[0]!;
-  assert.equal(withPressable.props.accessibilityHint, "Opens search with this page’s address. Touch and hold for link options.");
+  assert.equal(withPressable.props.accessibilityHint, "Opens search with this page’s address. Touch and hold for more options.");
 });
 
 test("MaterialBarPill exposes the address long-press menu and screen-reader actions while preserving tap-to-expand", () => {
@@ -172,28 +172,119 @@ test("MaterialBarPill exposes the address long-press menu and screen-reader acti
   const MaterialBarPill = mod.MaterialBarPill as (props: Record<string, unknown>) => unknown;
   const tab = { id: "t1", url: "https://example.com", isPrivate: false };
   const onExpand = () => undefined;
-  const onMore = () => undefined;
   const tree = MaterialBarPill({
     tab,
     scheme: { onSurface: "#000", surfaceContainer: "#fff", onSurfaceVariant: "#666", error: "#c00" },
     onExpand,
-    onMore,
   });
   const trigger = findElements(tree, (el) => el.type === AddressMenuTrigger)[0];
   assert.ok(trigger, "wraps pill in AddressMenuTrigger");
   assert.equal(trigger.props.tab, tab);
-  assert.equal(trigger.props.onMore, onMore);
 
   const onLongPress = () => undefined;
   const menuActions = [
-    { name: "copyLink", label: "Copy Link", run: () => undefined },
     { name: "pasteAndGo", label: "Paste and Go", run: () => undefined },
+    { name: "closeTab", label: "Close Tab", run: () => undefined },
   ];
   const rendered = (trigger.props.children as (h: Record<string, unknown>) => unknown)({ onLongPress, screenReaderActions: menuActions });
   const pressable = findElements(rendered, (el) => el.type === Pressable)[0]!;
   assert.equal(pressable.props.onPress, onExpand);
   assert.equal(pressable.props.onLongPress, onLongPress);
-  assert.equal(pressable.props.accessibilityHint, "Touch and hold for link options.");
+  assert.equal(pressable.props.accessibilityHint, "Touch and hold for more options.");
   const actions = pressable.props.accessibilityActions as { name: string }[];
-  assert.deepEqual(actions.map((a) => a.name), ["activate", "copyLink", "pasteAndGo"]);
+  assert.deepEqual(actions.map((a) => a.name), ["activate", "pasteAndGo", "closeTab"]);
+});
+
+test("AddressMenuTrigger configures fixedOrder native menu on iOS and drawn menu with confirmation on Android", () => {
+  const ADDRESS_MENU_PATH = resolve(BROWSING_DIR, "addressMenu.tsx");
+  const MenuTrigger = Symbol("MenuTrigger");
+  const ConfirmSheet = Symbol("ConfirmSheet");
+  let native = true;
+  let stateValue: unknown = null;
+  let askedConfirmation: unknown = null;
+  const react = {
+    ...createReactStub(),
+    useState: <T,>(initial: T | (() => T)) => [
+      stateValue !== null ? stateValue : typeof initial === "function" ? (initial as () => T)() : initial,
+      (next: unknown) => {
+        stateValue = next;
+      },
+    ],
+  };
+  const mod = loadTsx(ADDRESS_MENU_PATH, {
+    react,
+    "../../state/app/haptics": { haptics: { press: () => undefined, selection: () => undefined } },
+    "../../state/browse/store": {
+      closeAllInCurrentSpace: () => undefined,
+      leaveIncognito: () => undefined,
+      pasteAndGoCurrentTab: () => undefined,
+      switchToIncognitoTabs: () => true,
+      switchToRegularTabs: () => true,
+      switchToSpace: () => true,
+    },
+    "../../state/browse/tabMenus": { menuOpenedHaptic: () => undefined },
+    "../../state/settings/nav": { openSettings: () => undefined },
+    "../../state/sync/hooks": {
+      useSelectedProfile: () => null,
+      useSyncEnabled: () => false,
+      useSyncView: () => ({ profiles: [] }),
+    },
+    "../../state/sync/offer": { syncOffered: () => true },
+    "../../state/tabs/hooks": {
+      useCanReopen: () => false,
+      usePrivateCount: () => 0,
+      useTabSpaces: () => ({ current: null, defaultId: null, known: [] }),
+    },
+    "../../state/tabs/spaces": { spaceOf: () => null },
+    "../../state/tabs/store": {
+      closeTabById: () => undefined,
+      moveTabToSpace: () => undefined,
+      useTabs: (select: (s: { open: unknown[]; spaces: { current: null; defaultId: null; known: [] } }) => unknown) =>
+        select({ open: [{ id: "t1", profileSyncId: null }, { id: "t2", profileSyncId: null }], spaces: { current: null, defaultId: null, known: [] } }),
+    },
+    "../../state/tabs/tabsState": { spaceTabs: (s: { open: unknown[] }) => s.open },
+    "../search/StartSpaces": { spaceMenuSymbol: () => null },
+    "../tabs/ChromeButtons": { plusMenu: () => [] },
+    "../ui": { ConfirmSheet, floatingBarLayout: { control: 44 } },
+    "../ui/MenuTrigger": {
+      confirmInSheet: (confirmation: unknown, drawn: () => void) => {
+        askedConfirmation = confirmation;
+        if (!native) drawn();
+      },
+      MenuTrigger,
+      nativeMenus: () => native,
+      spaceSystemImage: () => undefined,
+    },
+    "./addressMenuModel": loadTsx(resolve(BROWSING_DIR, "addressMenuModel.ts"), {
+      "../../lib/sharedWords.ts": {
+        destinationWords: { spaces: "Spaces" },
+        incognitoWords: { closeIncognitoTabs: "Close Incognito Tabs", closingClears: "Their pages, cookies and history are cleared." },
+        opensChoice: (label: string) => `${label}…`,
+      },
+    }),
+    "./barTint": { usePlusMenuSpace: () => null },
+  });
+
+  const AddressMenuTrigger = mod.AddressMenuTrigger as (props: Record<string, unknown>) => unknown;
+  const tab = { id: "t1", url: "https://example.com", title: "Example", isPrivate: false, profileSyncId: null };
+
+  const iosTree = AddressMenuTrigger({ tab, children: () => null });
+  const iosMenu = findElements(iosTree, (el) => el.type === MenuTrigger)[0]!;
+  assert.equal(iosMenu.props.fixedOrder, true);
+  assert.equal(iosMenu.props.previewRadius, 22);
+  assert.equal(iosMenu.props.trigger, "longPress");
+  const iosLabels = (iosMenu.props.items as Array<string | { label: string }>).map((item) => (typeof item === "string" ? item : item.label));
+  assert.deepEqual(iosLabels, ["Paste and Go", "divider", "Switch Spaces", "Move to Space", "divider", "Close Both Tabs", "Close Tab"]);
+
+  native = false;
+  const androidTree = AddressMenuTrigger({ tab, children: () => null });
+  const androidMenu = findElements(androidTree, (el) => el.type === MenuTrigger)[0]!;
+  assert.equal(androidMenu.props.fixedOrder, true);
+  assert.equal(androidMenu.props.previewRadius, undefined);
+  const closeBoth = (androidMenu.props.items as Array<{ label?: string; onPress?: () => void }>).find((item) => item?.label === "Close Both Tabs");
+  closeBoth?.onPress?.();
+  assert.ok(askedConfirmation);
+  const androidAfterAsk = AddressMenuTrigger({ tab, children: () => null });
+  const sheet = findElements(androidAfterAsk, (el) => el.type === ConfirmSheet)[0];
+  assert.ok(sheet, "renders ConfirmSheet on Android after Close Both Tabs");
 });

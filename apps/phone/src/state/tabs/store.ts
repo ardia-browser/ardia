@@ -458,6 +458,12 @@ export const selectTabById = (id: string | null) => apply(selectTab(data(), id, 
 
 export const closeTabById = (id: string) => apply(closeTab(data(), id, now()));
 
+export function closeCurrentSpaceTabs(): ClosedBy | null {
+  const before = data();
+  apply(archiveTabs(before, spaceTabs(before).map((t) => t.id), true, now()));
+  return closedBy(before, data());
+}
+
 export function closeEveryTab(): ClosedBy | null {
   const before = data();
   apply(closeAllTabs(before, now()));

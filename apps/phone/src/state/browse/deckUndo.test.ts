@@ -54,7 +54,9 @@ function harness(os: "ios" | "android", browseModules: Record<string, unknown> =
     "../../lib/telemetryGate": { createGate: () => ({ count: (field: string) => counts.push(field) }) },
     "../app/launchFlags": { isDemoSession: () => false },
   });
+  let nextId = 0;
   const tabs = load<typeof import("../tabs/store.ts")>("../tabs/store.ts", {
+    "../../lib/ids": { newUuid: () => `tab-${++nextId}` },
     "./tabsState": tabsState,
     "../../lib/sharedWords": words,
     "../telemetry/telemetry": telemetry,
@@ -549,4 +551,59 @@ test("Reduce Motion allows touches when its live fade begins without interruptin
   assert.equal(motion.landGrowingPage("a"), false);
   assert.deepEqual(landings, [{ id: "a", interrupted: false }]);
   motion.endDeckPull();
+});
+
+test("closeAllInCurrentSpace archives only the active space tabs, keeps private tabs, and offers Undo", () => {
+  const h = harness("ios");
+  h.tabs.openNewTab({ url: "https://work.example/", origin: "typed", isPrivate: false, profileSyncId: "work" });
+  h.tabs.openNewTab({ url: "https://secret.example/", origin: "typed", isPrivate: true });
+  h.tabs.setIncognito(false);
+  h.tabs.selectTabById("b");
+  h.browse.useBrowse.setState({ surface: "browsing" });
+
+  h.browse.closeAllInCurrentSpace();
+
+  assert.equal(tabsState.spaceTabs(h.tabs.currentTabs()).length, 0);
+  assert.equal(h.tabs.currentTabs().open.length, 1);
+  assert.equal(h.tabs.currentTabs().open[0]?.profileSyncId, "work");
+  assert.equal(h.tabs.currentTabs().privates.length, 1);
+  h.undo()();
+  assert.equal(tabsState.spaceTabs(h.tabs.currentTabs()).length, 4);
+});
+
+test("switchToSpace, switchToRegularTabs, and switchToIncognitoTabs switch groups and fall back to Start when empty", () => {
+  const h = harness("ios");
+  const workTab = h.tabs.openNewTab({ url: "https://work.example/", origin: "typed", isPrivate: false, profileSyncId: "work" });
+  h.tabs.selectTabById("b");
+  h.browse.useBrowse.setState({ surface: "browsing" });
+
+  assert.equal(h.browse.switchToSpace("home"), false);
+  assert.equal(h.browse.switchToSpace("work"), true);
+  assert.equal(h.tabs.currentTabs().spaces.current, "work");
+  assert.equal(h.tabs.currentTabs().selectedId, workTab.id);
+  assert.equal(h.browse.useBrowse.getState().surface, "browsing");
+
+  assert.equal(h.browse.switchToIncognitoTabs(), true);
+  assert.equal(h.tabs.useTabs.getState().incognito, true);
+  assert.equal(h.tabs.currentTabs().selectedId, null);
+  assert.equal(h.browse.useBrowse.getState().surface, "start");
+
+  const privateTab = h.tabs.openNewTab({ url: "https://private.example/", origin: "typed", isPrivate: true });
+  h.browse.useBrowse.setState({ surface: "browsing" });
+  assert.equal(h.browse.switchToIncognitoTabs(), false);
+
+  assert.equal(h.browse.switchToSpace("home"), true);
+  assert.equal(h.tabs.useTabs.getState().incognito, false);
+  assert.equal(h.tabs.currentTabs().spaces.current, "home");
+  assert.equal(h.tabs.currentTabs().selectedId, "b");
+  assert.equal(h.browse.useBrowse.getState().surface, "browsing");
+
+  assert.equal(h.browse.switchToIncognitoTabs(), true);
+  assert.equal(h.tabs.currentTabs().selectedId, privateTab.id);
+  assert.equal(h.browse.useBrowse.getState().surface, "browsing");
+
+  assert.equal(h.browse.switchToRegularTabs(), true);
+  assert.equal(h.tabs.useTabs.getState().incognito, false);
+  assert.equal(h.tabs.currentTabs().selectedId, "b");
+  assert.equal(h.browse.switchToRegularTabs(), false);
 });

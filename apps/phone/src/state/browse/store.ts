@@ -44,6 +44,7 @@ import {
   archiveDueTabs,
   loadArchive,
   pruneExpiredArchive,
+  closeCurrentSpaceTabs,
   closeEveryTab,
   closePrivateTabs,
   closeTabById,
@@ -65,7 +66,7 @@ import {
 import { labTrace, traceSlice } from "../../platform/lab";
 import { pictureCaptured, pictureLanded } from "../tabs/pictures";
 import { noteViewMoved, noteWarmPicture } from "../tabs/warmPictures";
-import { deckOrder, findTab, isLastClosed, isPrivateOnScreen, isPrivateTab, selectedTab, tabBefore, type ClosedBy } from "../tabs/tabsState";
+import { deckOrder, findTab, isLastClosed, isPrivateOnScreen, isPrivateTab, selectedTab, spaceTabs, tabBefore, type ClosedBy } from "../tabs/tabsState";
 import { setHidesFromRecents } from "../../platform/links";
 import { copyText, pasteForGo } from "../../platform/system";
 import { canCompleteCurrentTabPaste, pasteTap } from "../search/pasteRow";
@@ -90,7 +91,7 @@ import { countTabUndo, countUsage, reportLaunchPage } from "../telemetry/telemet
 import { startBrowseForMe } from "../browseForMe/store";
 import { rememberPageTones, restorePageTones } from "../pages/toneMemory";
 import { followColorInWidgets } from "../settings/widgetColor";
-import { coverIsCapturable, isSyncableUrl, pageStatePatch, titleAfterFailedLoad, type BrowserTab, type TabOrigin } from "../tabs/tabModels";
+import { coverIsCapturable, isSyncableUrl, pageStatePatch, recencyOrder, titleAfterFailedLoad, type BrowserTab, type TabOrigin } from "../tabs/tabModels";
 import { syncOffered } from "../../platform/system";
 
 export type Surface = "start" | "browsing" | "deck";
@@ -1154,6 +1155,54 @@ export function closeAllFromDeck() {
   const closed = closeEveryTab();
   leaveDeckIfEmpty();
   if (closed) offerUndoCloseAll(closed, space);
+}
+
+export function closeAllInCurrentSpace() {
+  const space = currentTabs().spaces.current;
+  const closed = closeCurrentSpaceTabs();
+  leaveDeckIfEmpty();
+  if (closed) offerUndoCloseAll(closed, space);
+}
+
+function openMostRecentOrStart(tabs: readonly BrowserTab[]) {
+  const recent = recencyOrder(tabs, null).at(-1);
+  if (recent) {
+    openTab(recent.id);
+    return;
+  }
+  takeLeavingPicture(null);
+  dismissSearch();
+  selectTabById(null);
+  show("start");
+}
+
+export function switchToSpace(spaceId: string): boolean {
+  const tabs = currentTabs();
+  const wasPrivate = useTabs.getState().incognito || selectedTab(tabs)?.isPrivate === true;
+  if (!wasPrivate && tabs.spaces.current === spaceId) return false;
+  if (wasPrivate) setIncognito(false);
+  if (tabs.spaces.current !== spaceId) {
+    if (!wasPrivate) countUsage("spaces_picked");
+    pickSpace(spaceId);
+  }
+  openMostRecentOrStart(spaceTabs(currentTabs()));
+  return true;
+}
+
+export function switchToRegularTabs(): boolean {
+  const tabs = currentTabs();
+  if (!useTabs.getState().incognito && !selectedTab(tabs)?.isPrivate) return false;
+  setIncognito(false);
+  openMostRecentOrStart(spaceTabs(currentTabs()));
+  return true;
+}
+
+export function switchToIncognitoTabs(): boolean {
+  const tabs = currentTabs();
+  if (useTabs.getState().incognito && selectedTab(tabs)?.isPrivate) return false;
+  if (!setIncognito(true)) return false;
+  openMostRecentOrStart(currentTabs().privates);
+  return true;
 }
 
 function offerUndoCloseAll(closed: ClosedBy, space: string | null) {

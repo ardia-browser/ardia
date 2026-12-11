@@ -1,76 +1,122 @@
-import { useMemo, type ReactElement } from "react";
+import { useCallback, useMemo, useState, type ReactElement } from "react";
 import type { GestureResponderEvent, StyleProp, ViewStyle } from "react-native";
-import { actionWords } from "../../lib/sharedWords";
-import { pasteAndGoCurrentTab } from "../../state/browse/store";
-import { canShareTab, copyTabLink, menuOpenedHaptic, shareTab } from "../../state/browse/tabMenus";
-import { retryPage } from "../../state/page/actions";
-import { useCanReopen } from "../../state/tabs/hooks";
+import { haptics } from "../../state/app/haptics";
+import { closeAllInCurrentSpace, leaveIncognito, pasteAndGoCurrentTab, switchToIncognitoTabs, switchToRegularTabs, switchToSpace } from "../../state/browse/store";
+import { menuOpenedHaptic } from "../../state/browse/tabMenus";
+import { openSettings } from "../../state/settings/nav";
+import { useSelectedProfile, useSyncEnabled, useSyncView } from "../../state/sync/hooks";
+import { syncOffered } from "../../state/sync/offer";
+import { useCanReopen, usePrivateCount, useTabSpaces } from "../../state/tabs/hooks";
+import { spaceOf } from "../../state/tabs/spaces";
+import { closeTabById, moveTabToSpace, useTabs } from "../../state/tabs/store";
 import type { BrowserTab } from "../../state/tabs/tabModels";
+import { spaceTabs } from "../../state/tabs/tabsState";
+import { spaceMenuSymbol } from "../search/StartSpaces";
 import { plusMenu } from "../tabs/ChromeButtons";
+import { ConfirmSheet, floatingBarLayout, type Confirmation } from "../ui";
+import { confirmInSheet, MenuTrigger, nativeMenus, spaceSystemImage } from "../ui/MenuTrigger";
+import { addressMenuItems, addressMenuScreenReaderActions, closeAllConfirmation, type AddressMenuActions, type AddressMenuContext, type AddressMenuSpace, type ScreenReaderAction } from "./addressMenuModel";
 import { usePlusMenuSpace } from "./barTint";
-import { floatingBarLayout, iconRoles, type MenuItem } from "../ui";
-import { MenuTrigger, nativeMenus } from "../ui/MenuTrigger";
 
-export type AddressMenuActions = { onPasteAndGo: () => void; onReload: () => void; onMore?: () => void };
-
-export function addressMenuItems(tab: BrowserTab, { onPasteAndGo, onReload, onMore }: AddressMenuActions): MenuItem[] {
-  const linkItems: MenuItem[] = canShareTab(tab)
-    ? [
-        { label: actionWords.copyLink, icon: iconRoles.copyLink, systemImage: "link", onPress: () => copyTabLink(tab) },
-        { label: actionWords.share, icon: iconRoles.share, systemImage: "square.and.arrow.up", onPress: () => shareTab(tab) },
-      ]
-    : [];
-  const pageItems: MenuItem[] = [
-    { label: actionWords.reload, icon: "arrowClockwise", systemImage: "arrow.clockwise", onPress: onReload },
-    ...(onMore ? [{ label: "Page Menu", icon: "ellipsis" as const, systemImage: "ellipsis.circle", onPress: onMore }] : []),
-  ];
-  return [
-    ...linkItems,
-    { label: "Paste and Go", icon: "docOnDoc", systemImage: "doc.on.clipboard", onPress: onPasteAndGo },
-    "divider",
-    ...pageItems,
-  ];
-}
+export { addressMenuItems, type AddressMenuActions, type AddressMenuContext, type AddressMenuSpace };
 
 export type LongPressMenuHandlers = {
   onLongPress?: (event?: GestureResponderEvent) => void;
-  screenReaderActions: { name: string; label: string; run: () => void }[];
+  screenReaderActions: ScreenReaderAction[];
 };
 
 export function AddressMenuTrigger({
   tab,
-  onMore,
   style,
   children,
 }: {
   tab: BrowserTab;
-  onMore?: () => void;
   style?: StyleProp<ViewStyle>;
   children: (handlers: LongPressMenuHandlers) => ReactElement;
 }) {
+  const syncEnabled = useSyncEnabled();
+  const profiles = useSyncView().profiles;
+  const currentProfile = useSelectedProfile();
+  const tabSpaces = useTabSpaces();
+  const regularCount = useTabs((s) => spaceTabs(s).length);
+  const privateCount = usePrivateCount();
+  const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
+  const spaces = useMemo<AddressMenuSpace[]>(
+    () =>
+      syncEnabled
+        ? profiles.map((profile) => ({
+            syncId: profile.syncId,
+            name: profile.name,
+            icon: profile.icon,
+            symbol: spaceMenuSymbol(profile),
+            systemImage: spaceSystemImage(profile.name, profile.icon),
+          }))
+        : [],
+    [syncEnabled, profiles],
+  );
+  const currentSpaceId = syncEnabled ? (currentProfile?.syncId ?? profiles[0]?.syncId ?? null) : null;
+  const tabSpaceId = tab.isPrivate ? null : (spaceOf(tabSpaces, tab.profileSyncId) ?? currentSpaceId);
+  const groupCount = tab.isPrivate ? privateCount : regularCount;
+  const offersSync = syncOffered();
+  const onCloseAllTabs = useCallback(() => {
+    const ask = closeAllConfirmation(groupCount, tab.isPrivate, () => {
+      haptics.press();
+      if (tab.isPrivate) leaveIncognito();
+      else closeAllInCurrentSpace();
+    });
+    confirmInSheet(ask, () => setConfirmation(ask));
+  }, [groupCount, tab.isPrivate]);
+  const onCloseTab = useCallback(() => {
+    closeTabById(tab.id);
+  }, [tab.id]);
+  const onSwitchSpace = useCallback((spaceId: string) => {
+    if (switchToSpace(spaceId)) haptics.selection();
+  }, []);
+  const onSwitchRegular = useCallback(() => {
+    if (switchToRegularTabs()) haptics.selection();
+  }, []);
+  const onSwitchIncognito = useCallback(() => {
+    if (switchToIncognitoTabs()) haptics.selection();
+  }, []);
+  const onMoveToSpace = useCallback(
+    (spaceId: string, spaceName: string) => {
+      moveTabToSpace(tab.id, spaceId, spaceName);
+    },
+    [tab.id],
+  );
+  const onSetupSpaces = useCallback(() => {
+    openSettings({ page: "sync" });
+  }, []);
   const items = useMemo(
-    () => addressMenuItems(tab, { onPasteAndGo: pasteAndGoCurrentTab, onReload: () => retryPage(tab.id), onMore }),
-    [tab, onMore],
+    () =>
+      addressMenuItems(
+        { tab, spaces, currentSpaceId, tabSpaceId, regularCount, privateCount, offersSync },
+        { onPasteAndGo: pasteAndGoCurrentTab, onSwitchSpace, onSwitchRegular, onSwitchIncognito, onMoveToSpace, onSetupSpaces, onCloseAllTabs, onCloseTab },
+      ),
+    [tab, spaces, currentSpaceId, tabSpaceId, regularCount, privateCount, offersSync, onSwitchSpace, onSwitchRegular, onSwitchIncognito, onMoveToSpace, onSetupSpaces, onCloseAllTabs, onCloseTab],
   );
   const actions = useMemo(
-    () => [
-      ...(canShareTab(tab) ? [{ name: "copyLink", label: actionWords.copyLink, run: () => copyTabLink(tab) }] : []),
-      { name: "pasteAndGo", label: "Paste and Go", run: pasteAndGoCurrentTab },
-      { name: "reload", label: actionWords.reload, run: () => retryPage(tab.id) },
-      ...(onMore ? [{ name: "pageMenu", label: "Page Menu", run: onMore }] : []),
-    ],
-    [tab, onMore],
+    () => addressMenuScreenReaderActions(tab.isPrivate, groupCount, { onPasteAndGo: pasteAndGoCurrentTab, onCloseAllTabs, onCloseTab }),
+    [tab.isPrivate, groupCount, onCloseAllTabs, onCloseTab],
   );
-  if (!nativeMenus())
-    return (
-      <MenuTrigger testID="addressBarMenu" items={items} trigger="longPress" frost={null} haptic={menuOpenedHaptic} privately={tab.isPrivate} style={style}>
-        {({ onLongPress }) => children({ onLongPress, screenReaderActions: actions })}
-      </MenuTrigger>
-    );
+  const native = nativeMenus();
   return (
-    <MenuTrigger testID="addressBarMenu" items={items} trigger="longPress" frost={null} privately={tab.isPrivate} previewRadius={floatingBarLayout.control / 2} style={style}>
-      {() => children({ screenReaderActions: actions })}
-    </MenuTrigger>
+    <>
+      <MenuTrigger
+        testID="addressBarMenu"
+        items={items}
+        trigger="longPress"
+        fixedOrder
+        frost={null}
+        haptic={native ? undefined : menuOpenedHaptic}
+        privately={tab.isPrivate}
+        previewRadius={native ? floatingBarLayout.control / 2 : undefined}
+        style={style}
+      >
+        {({ onLongPress }) => children({ ...(native ? {} : { onLongPress }), screenReaderActions: actions })}
+      </MenuTrigger>
+      {confirmation ? <ConfirmSheet confirmation={confirmation} onClose={() => setConfirmation(null)} /> : null}
+    </>
   );
 }
 

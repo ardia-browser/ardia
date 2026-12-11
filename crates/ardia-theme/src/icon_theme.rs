@@ -1,5 +1,5 @@
 use crate::color::RgbaColor;
-use crate::tokens::{self, ColorRoles};
+use crate::tokens::ColorRoles;
 
 pub const MAX_THEME_SIDE: usize = 32;
 pub const OPAQUE_ALPHA: f32 = 0.975;
@@ -266,6 +266,7 @@ pub fn dock_selection(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tokens;
 
     fn solid(width: usize, height: usize, px: [u8; 4]) -> Vec<u8> {
         std::iter::repeat_n(px, width * height).flatten().collect()

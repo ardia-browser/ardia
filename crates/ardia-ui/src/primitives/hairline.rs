@@ -1,6 +1,6 @@
 use gpui::{
     AnyElement, BorderStyle, Bounds, Corners, Edges, Hsla, IntoElement, PathBuilder, Pixels,
-    Styled, canvas, linear_color_stop, linear_gradient, point, px, quad, size, transparent_black,
+    Styled, canvas, linear_color_stop, linear_gradient, point, quad, size, transparent_black,
 };
 
 const ARC_KAPPA: f32 = 0.552_284_8;
@@ -115,6 +115,7 @@ fn rounded_rect(path: &mut PathBuilder, bounds: Bounds<Pixels>, radius: Pixels) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::px;
 
     struct HairlineBox {
         width: f32,

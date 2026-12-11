@@ -1,8 +1,8 @@
 use crate::primitives::a11y::Accessible;
 use crate::scale::px;
 use ardia_state::engines::{
-    PROTECTED_VIDEO_SITES, RECOMMENDED_ENGINE, default_engine, engine_mode_footer, engine_name,
-    rule_site_from_input, site_label, streaming_sites_description, with_website_engine,
+    RECOMMENDED_ENGINE, default_engine, engine_mode_footer, engine_name, rule_site_from_input,
+    site_label, streaming_sites_description, with_website_engine,
 };
 use ardia_state::model::PageEngine;
 use ardia_state::settings::{EngineMode, Settings, SettingsPatch};
@@ -1114,6 +1114,6 @@ mod tests {
         );
         assert_eq!(passkey_button(access(PasskeyStatus::Authorized)), None);
         assert_eq!(passkey_button(PasskeyAccess::default()), None);
-        assert_eq!(PROTECTED_VIDEO_SITES.len(), 33);
+        assert_eq!(ardia_state::engines::PROTECTED_VIDEO_SITES.len(), 33);
     }
 }

@@ -1,5 +1,4 @@
 use ardia_state::unread::Unread;
-use ardia_theme::motion::Spring;
 use gpui::{
     AnyElement, FontWeight, Hsla, IntoElement, ParentElement, SharedString, Styled, div, rgba,
 };

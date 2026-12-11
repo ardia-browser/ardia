@@ -8,13 +8,12 @@ use ardia_state::{TabId, WindowId};
 use ardia_theme::motion::CubicBezier;
 use gpui::{AnyElement, IntoElement, Styled, canvas};
 
-use crate::sidebar::strip_layout::{EDGE_FADE, TabWidths};
+use crate::sidebar::strip_layout::TabWidths;
 
 pub const SLIDE: Duration = Duration::from_millis(200);
 pub const APPEAR: Duration = Duration::from_millis(170);
 pub const GHOST_FADE: Duration = Duration::from_millis(140);
 pub const TOGGLE: Duration = Duration::from_millis(180);
-pub const EDGE_FADE_FLOOR: f32 = 0.25;
 pub const EDGE_FADE_ONSET: f32 = 24.0;
 
 pub fn slide_ease(t: f32) -> f32 {

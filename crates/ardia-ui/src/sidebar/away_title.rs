@@ -184,12 +184,14 @@ mod tests {
 
     #[test]
     fn a_renamed_pin_shows_its_name_then_the_page() {
-        let away = away_title(&tab(
-            "https://a.test/y",
-            Some("https://a.test/x"),
-            Some("Docs"),
-        ))
-        .expect("away");
+        assert!(
+            away_title(&tab(
+                "https://a.test/y",
+                Some("https://a.test/x"),
+                Some("Docs"),
+            ))
+            .is_some()
+        );
         let row = row_away_title(&tab(
             "https://a.test/y",
             Some("https://a.test/x"),

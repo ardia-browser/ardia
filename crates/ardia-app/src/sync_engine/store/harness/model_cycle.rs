@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use ardia_state::sync::SyncDoc;
-use ardia_state::sync_engine::scope::{LogFile, Op as LogOp, ScopeState, SyncRecord, start_rebase};
+use ardia_state::sync_engine::scope::{LogFile, Op as LogOp, ScopeState, SyncRecord};
 use ardia_state::sync_engine::{Clock, canonical};
 use serde_json::Value;
 

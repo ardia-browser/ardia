@@ -361,6 +361,22 @@ AC_PROFILE_CALL(ac_passwords_unlock) {
       }));
 }
 
+AC_PROFILE_CALL(ac_device_reauth) {
+  if (!ardia::ReauthAvailable()) {
+    return call.TakeReply().Error(
+        "OS authentication is unavailable on this platform");
+  }
+  Profile* profile = call.profile();
+  ardia::Reauth(
+      profile, device_reauth::DeviceAuthSource::kPasswordManager,
+      u"show your sync recovery phrase", base::TimeDelta(),
+      base::BindOnce(
+          [](Reply reply, bool granted) {
+            reply.Send(base::DictValue().Set("granted", granted));
+          },
+          call.TakeReply()));
+}
+
 AC_PROFILE_CALL(ac_passwords_reveal) {
   std::optional<Session> session = ardia::Open(call);
   if (!session) {

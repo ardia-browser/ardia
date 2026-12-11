@@ -1,7 +1,10 @@
+#[cfg(target_os = "macos")]
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
+
+use super::SyncEngine;
 
 pub const VALIDITY: Duration = Duration::from_secs(60);
 pub const REASON: &str = "show your sync recovery phrase";
@@ -24,12 +27,12 @@ pub fn background() -> bool {
     std::env::var("ARDIA_BACKGROUND").is_ok_and(|v| matches!(v.trim(), "1" | "true" | "yes"))
 }
 
-pub fn confirm(reason: &str) -> bool {
+pub fn confirm(engine: &SyncEngine, reason: &str) -> bool {
     confirm_with(
         reason,
         background(),
         std::env::var("ARDIA_TEST").ok().as_deref(),
-        evaluate,
+        |reason| evaluate(engine, reason),
     )
 }
 
@@ -37,7 +40,7 @@ pub fn confirm_with(
     reason: &str,
     background: bool,
     test: Option<&str>,
-    evaluate: fn(&str) -> bool,
+    evaluate: impl FnOnce(&str) -> bool,
 ) -> bool {
     if GRANTED_AT.lock().is_some_and(|at| at.elapsed() < VALIDITY) {
         return true;
@@ -59,7 +62,7 @@ pub fn confirm_with(
 }
 
 #[cfg(target_os = "macos")]
-fn evaluate(reason: &str) -> bool {
+fn evaluate(_engine: &SyncEngine, reason: &str) -> bool {
     use block2::RcBlock;
     use objc2::msg_send;
     use objc2::rc::Retained;
@@ -102,10 +105,32 @@ fn evaluate(reason: &str) -> bool {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn evaluate(_reason: &str) -> bool {
-    let _ = mpsc::channel::<()>;
-    false
+const ENGINE_PROMPT_WAIT: Duration = Duration::from_secs(150);
+
+#[cfg(not(target_os = "macos"))]
+fn evaluate(engine: &SyncEngine, reason: &str) -> bool {
+    let host = engine.host();
+    let profile = host.state().last_active_profile();
+    let answer = host.engine_call(
+        &profile,
+        "ac_device_reauth",
+        serde_json::json!({}),
+        ENGINE_PROMPT_WAIT,
+    );
+    let Some(answer) = answer else {
+        log::warn!("[sync] device owner check ({reason}) unavailable: the engine didn't answer");
+        return false;
+    };
+    let granted = answer.get("granted").and_then(serde_json::Value::as_bool) == Some(true);
+    log::info!(
+        "[sync] device owner check ({reason}): {}",
+        if granted { "granted" } else { "denied" }
+    );
+    granted
 }
+
+#[cfg(test)]
+pub(crate) static SERIAL: Mutex<()> = Mutex::new(());
 
 #[cfg(test)]
 mod tests {
@@ -121,6 +146,7 @@ mod tests {
 
     #[test]
     fn hidden_instances_grant_only_when_the_test_says_so_and_grants_last_a_minute() {
+        let _one_at_a_time = SERIAL.lock();
         revoke();
         assert!(!confirm_with(REASON, true, None, never));
         assert!(!confirm_with(REASON, true, Some("reauth=denied"), never));

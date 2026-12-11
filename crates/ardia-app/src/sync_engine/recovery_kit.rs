@@ -160,8 +160,50 @@ pub fn pdf(_words: &[String], _date: &str, _device: &str) -> Vec<u8> {
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn qr_png(_words: &[String], _scale: f64) -> Option<Vec<u8>> {
-    None
+pub fn qr_png(words: &[String], scale: f64) -> Option<Vec<u8>> {
+    use qrcodegen::{QrCode, QrCodeEcc};
+    let code = QrCode::encode_text(&words.join(" "), QrCodeEcc::Medium).ok()?;
+    let modules = u32::try_from(code.size()).ok()?;
+    let pixels = (scale.round().max(1.0) as u32).min(32);
+    let side = modules * pixels;
+    let mut picture = image::GrayImage::from_pixel(side, side, image::Luma([255]));
+    for y in 0..code.size() {
+        for x in 0..code.size() {
+            if !code.get_module(x, y) {
+                continue;
+            }
+            for dy in 0..pixels {
+                for dx in 0..pixels {
+                    picture.put_pixel(
+                        x as u32 * pixels + dx,
+                        y as u32 * pixels + dy,
+                        image::Luma([0]),
+                    );
+                }
+            }
+        }
+    }
+    let mut png = Vec::new();
+    picture
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .ok()?;
+    Some(png)
+}
+
+#[cfg(all(test, not(target_os = "macos")))]
+mod qr_tests {
+    #[test]
+    fn the_sync_code_is_a_png_of_a_qr_code_of_the_words() {
+        let words = vec!["abandon".to_owned(); 24];
+        let png = super::qr_png(&words, super::QR_SCALE).expect("a code");
+        let picture = image::load_from_memory(&png).expect("a png").to_luma8();
+        assert_eq!(picture.width(), picture.height());
+        assert_eq!(picture.width() % 8, 0);
+        let at = |module: u32| picture.get_pixel(module * 8 + 4, module * 8 + 4).0[0];
+        assert_eq!(at(0), 0, "the finder pattern's outer ring is dark");
+        assert_eq!(at(1), 255, "its next ring is light");
+        assert_eq!(at(3), 0, "its centre is dark");
+    }
 }
 
 #[cfg(not(target_os = "macos"))]

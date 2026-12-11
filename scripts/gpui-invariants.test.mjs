@@ -634,7 +634,7 @@ function withoutShadows(body, name, after) {
     if (index < after) continue;
     const head = body.slice(statementStart(body, index) + 1, index);
     const conditional = kind === "body" || (kind === "binding" && /\b(?:if|while)\s+(?:[^;{}]*(?:,|&&)\s*)?(?:case\s+)?$/.test(head));
-    const end = kind === "closure" ? expressionEnd(body, index + length) : kind === "trailing" ? expressionEnd(body, index + 1)
+    const end = kind === "closure" ? expressionEnd(body, index + length) : kind === "trailing" ? enclosingBlock(body, index + 1)[1]
       : conditional ? bodyEnd(body, index) : enclosingBlock(body, index)[1];
     unshadowed = unshadowed.slice(0, index)
       + unshadowed.slice(index, end).replace(new RegExp(String.raw`(?<![\w.])${bare}\b`, "g"), (word) => " ".repeat(word.length))
@@ -758,7 +758,7 @@ test("the text field rule ignores labels, read-only fields, comments and strings
     "{ NSTextField *t = [NSTextField new]; for (NSTextField *t in others) { t.usesSingleLineMode = YES; t.cell.scrollable = YES; } }",
     "{ NSTextField *t = [NSTextField new]; [others enumerateObjectsUsingBlock:^(NSTextField *t, NSUInteger i, BOOL *stop) { t.usesSingleLineMode = YES; t.cell.scrollable = YES; }]; }",
     "func make() { let t = NSTextField(frame: .zero)\n  for t in others {\n    t.usesSingleLineMode = true\n    t.cell?.isScrollable = true\n  }\n}",
-    "func make() { let t = NSTextField(frame: .zero)\n  others.forEach { t in\n    t.usesSingleLineMode = true\n    t.cell?.isScrollable = true\n  }\n}",
+    "func make() { let t = NSTextField(frame: .zero)\n  others.forEach { t in\n    if a, b { go() }\n    t.usesSingleLineMode = true\n    t.cell?.isScrollable = true\n  }\n}",
     "{ NSTextField *t = [NSTextField new]; {\n#if DEBUG\nNSTextField *t = other;\n#endif\nt.usesSingleLineMode = YES; t.cell.scrollable = YES; } }",
     "func make() { let field = NSTextField(frame: .zero)\n  if let field = xs.first(where: { $0.ok }) {\n    field.usesSingleLineMode = true\n    field.cell?.isScrollable = true\n  }\n}",
     "func make() { for actor in actors { let field = NSTextField(frame: .zero)\n    self.field.usesSingleLineMode = true\n    self.field.cell?.isScrollable = true\n  }\n}",

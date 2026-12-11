@@ -59,6 +59,12 @@ impl<K: Eq + Hash + Clone, V> BoundedLru<K, V> {
         Some(&entry.value)
     }
 
+    pub(crate) fn remove(&mut self, key: &K) {
+        if let Some(removed) = self.entries.remove(key) {
+            self.total_bytes = self.total_bytes.saturating_sub(removed.bytes);
+        }
+    }
+
     pub(crate) fn insert(&mut self, key: K, value: V) {
         self.insert_sized(key, value, 0);
     }
@@ -580,10 +586,13 @@ pub struct PinnedFace {
 
 fn known_pinned_site_icon(tab: &ardia_state::TabId, host: &str) -> Option<PinnedSiteIcon> {
     PINNED_SITE_ICONS.with(|memo| {
-        memo.borrow_mut()
-            .get(tab)
-            .filter(|known| known.host == host)
-            .cloned()
+        let mut memo = memo.borrow_mut();
+        let known = memo.get(tab).cloned()?;
+        if known.host == host {
+            return Some(known);
+        }
+        memo.remove(tab);
+        None
     })
 }
 

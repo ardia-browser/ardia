@@ -460,3 +460,48 @@ fn a_dragged_redirected_top_app_carries_its_pinned_sites_icon(cx: &mut TestAppCo
         "a top strip tile dragged below the strip keeps its pinned site's icon"
     );
 }
+
+#[gpui::test]
+fn a_tile_re_pinned_away_and_back_forgets_its_old_sites_icon(cx: &mut TestAppContext) {
+    const NOTES: &str = "https://notes.example/";
+    let browser = Browser::open(cx);
+    browser
+        .host
+        .set_favicon_image(CALENDAR_ICON, flat_icon([66, 133, 244]));
+    let tile = browser.new_tab(cx, CALENDAR);
+    pin_tile(&browser, cx, &tile);
+    icon_arrives(&browser, cx, &tile, CALENDAR_ICON);
+    browser.act(cx, Action::ActivateTab { tab: tile.clone() });
+    browser.redraw(cx);
+    browser.act(
+        cx,
+        Action::UpdatePage {
+            tab: tile.clone(),
+            update: PageUpdate {
+                url: Some(NOTES.to_owned()),
+                favicon: Some(None),
+                ..Default::default()
+            },
+        },
+    );
+    browser.act(
+        cx,
+        Action::SetPinnedUrl {
+            tab: tile.clone(),
+            url: Some(NOTES.to_owned()),
+        },
+    );
+    browser.redraw(cx);
+    browser.act(
+        cx,
+        Action::SetPinnedUrl {
+            tab: tile.clone(),
+            url: Some(CALENDAR.to_owned()),
+        },
+    );
+    assert_eq!(
+        selected_tile_face(&browser, cx),
+        favicon_of(NOTES, None, None, ""),
+        "a tile re-pinned to another site and back draws the page it is on, not the first site's old icon"
+    );
+}

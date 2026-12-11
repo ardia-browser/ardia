@@ -55,6 +55,7 @@ mod macos {
     const UPLOAD: &str = r#"<!doctype html><title>upload</title><input id="one" type="file" accept="image/*,.txt"><input id="many" type="file" multiple>
 <script>for (const field of document.querySelectorAll("input")) field.addEventListener("change", () => { document.body.dataset[field.id] = [...field.files].map((f) => f.name).join(","); });</script>"#;
     const THEME: &str = r##"<!doctype html><html><head><title>Theme removal</title><meta name="theme-color" content="#2E86DE"></head><body style="margin:0;background:#1E5A3C;min-height:1000px">Theme removal</body></html>"##;
+    const LONG_PROMPT: &str = r#"<!doctype html><title>long-prompt</title><script>addEventListener("load", () => setTimeout(() => { const answer = prompt("Edit Pinned Page", "https://example.com/" + "reading-list/".repeat(12) + "end"); document.title = answer === null ? "prompt-cancelled" : "prompt-answered"; }, 0));</script>"#;
     const PICKER: &str = include_str!("../assets/content_blocker/element_picker.js");
 
     fn picker_page() -> String {
@@ -129,6 +130,7 @@ mod macos {
                 b"<title>dialogs</title><script>alert('a'); confirm('b'); prompt('c', 'd');</script>"
                     .to_vec(),
             ),
+            "/long-prompt" => ("200 OK", "text/html", "", LONG_PROMPT.as_bytes().to_vec()),
             "/media" | "/media?reload" => (
                 "200 OK",
                 "text/html",
@@ -536,6 +538,101 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
         container.addSubview(&web);
         let window = offscreen_window_showing(&container)?;
         Some((web, window, container))
+    }
+
+    struct PromptField {
+        value: String,
+        width: f64,
+        editable: bool,
+        single_line: bool,
+        scrollable: bool,
+        wraps: bool,
+    }
+
+    fn shown_prompt_field(tab: &TabId) -> Option<PromptField> {
+        let web: *mut AnyObject = page::view(tab)?.0.cast();
+        unsafe {
+            let field: Option<Retained<AnyObject>> = msg_send![web, viewWithTag: 998isize];
+            let field = field?;
+            let is_text_field: bool = msg_send![&*field, isKindOfClass: class!(NSTextField)];
+            if !is_text_field {
+                return None;
+            }
+            let value: Retained<NSString> = msg_send![&*field, stringValue];
+            let frame: NSRect = msg_send![&*field, frame];
+            let cell: Retained<AnyObject> = msg_send![&*field, cell];
+            Some(PromptField {
+                value: value.to_string(),
+                width: frame.size.width,
+                editable: msg_send![&*field, isEditable],
+                single_line: msg_send![&*field, usesSingleLineMode],
+                scrollable: msg_send![&*cell, isScrollable],
+                wraps: msg_send![&*cell, wraps],
+            })
+        }
+    }
+
+    fn long_prompts_stay_on_one_scrolling_line(
+        run: &mut Run,
+        tab: &TabId,
+        base: &str,
+        seen: &Seen,
+    ) {
+        let Some(window) = host_in_window(tab) else {
+            run.check("the page hosts in a window for the prompt check", false);
+            return;
+        };
+        let expected = format!("https://example.com/{}end", "reading-list/".repeat(12));
+        page::load(tab, &format!("{base}/long-prompt"));
+        let mut field = None;
+        wait(10, || {
+            field = shown_prompt_field(tab);
+            field.is_some()
+        });
+        run.check(
+            "a page prompt shows its field while ARDIA_BACKGROUND is unset",
+            std::env::var_os("ARDIA_BACKGROUND").is_none() && field.is_some(),
+        );
+        if let Some(field) = &field {
+            eprintln!(
+                "prompt field: width={} editable={} singleLine={} scrollable={} wraps={} chars={}",
+                field.width,
+                field.editable,
+                field.single_line,
+                field.scrollable,
+                field.wraps,
+                field.value.chars().count()
+            );
+            run.check(
+                "a long prompt value stays on one horizontally scrolling line",
+                field.value == expected
+                    && field.editable
+                    && field.single_line
+                    && field.scrollable
+                    && !field.wraps
+                    && field.width == 340.0,
+            );
+        }
+        unsafe {
+            let web: *mut AnyObject = page::view(tab).map_or(std::ptr::null_mut(), |v| v.0.cast());
+            if !web.is_null() {
+                let cancel: Option<Retained<AnyObject>> = msg_send![web, viewWithTag: 1001isize];
+                if let Some(cancel) = cancel {
+                    let _: () = msg_send![&*cancel, performClick: std::ptr::null::<AnyObject>()];
+                }
+            }
+        }
+        run.check(
+            "cancelling the long prompt hands the page a null answer",
+            field.is_some() && wait(10, titled(seen, "prompt-cancelled")),
+        );
+        unsafe {
+            let web: *mut AnyObject = page::view(tab).map_or(std::ptr::null_mut(), |v| v.0.cast());
+            if !web.is_null() {
+                let _: () = msg_send![web, removeFromSuperview];
+            }
+            let _: () = msg_send![&*window, close];
+        }
     }
 
     fn uploads_reach_the_page(run: &mut Run, tab: &TabId, dir: &Path, base: &str, seen: &Seen) {
@@ -1632,6 +1729,8 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
             "dialogs from a page outside any window are answered at once",
             wait(10, titled(&seen, "dialogs")),
         );
+
+        long_prompts_stay_on_one_scrolling_line(&mut run, &tab, &base, &seen);
 
         page::load(&tab, &format!("{base}/upload"));
         if wait(10, titled(&seen, "upload")) {

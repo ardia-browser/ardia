@@ -1108,3 +1108,90 @@ test("the chrome slot rule rejects a declared slot nothing composes", () => {
   assert.deepEqual([...composedSlots(declared, slotSource("fn f() { let label = \"footer\"; compose(SlotId::SidebarFooter, label, None, d) }"))], ["SidebarFooter"]);
   assert.deepEqual([...composedSlots(declared, "fn dock(edge: E) -> SlotId { SlotId::dock(edge) }\npub fn compose(slot: SlotId) -> El { compose_covered(slot, w, None, d, None) }")], []);
 });
+
+const extensionTabHosts = {
+  mac: "engine/ardiacore/src/ardia/core/ardiacore_window.mm",
+  macStrip: "engine/ardiacore/src/ardia/core/ac_window_host_tabs.mm",
+  windows: "scripts/windows/engine/src/ardia/win/host.cc",
+  linux: "engine/ardiacore-linux/src/ardia/linux/ac_linux_app_host.cc",
+};
+
+function hostBody(code, signature) {
+  const head = signature.exec(code);
+  if (!head) return "";
+  const open = code.indexOf("{", head.index + head[0].length - 1);
+  return code.slice(open, closingBrace(code, open) + 1);
+}
+
+function earlyReturns(body, value) {
+  return [...body.matchAll(/\bif \(/g)].flatMap((match) => {
+    let at = match.index + match[0].length;
+    for (let depth = 1; at < body.length && depth; at++) {
+      if (body[at] === "(") depth++;
+      else if (body[at] === ")") depth--;
+    }
+    const after = body.slice(at).match(/^ ?(?:\{ ?)?return ([^;]+);/);
+    return after && after[1].trim() === value ? [{ condition: body.slice(match.index + match[0].length, at - 1), at: match.index }] : [];
+  });
+}
+
+const guardsBefore = (body, value, parts, before) => {
+  const stop = body.indexOf(before);
+  return stop >= 0 && earlyReturns(body, value).some(({ condition, at }) => at < stop && parts.every((part) => condition.includes(part)));
+};
+
+function extensionTabHomeBreaks(sources) {
+  const code = Object.fromEntries(Object.entries(sources).map(([os, text]) => [os, withoutComments(text).replace(/\s+/g, " ")]));
+  const linuxCreate = hostBody(code.linux, /\bvoid CreateTab\(base::DictValue args, uint64_t parent, AppReply reply\) \{/);
+  const linuxAdopt = linuxCreate.slice(linuxCreate.indexOf("content::WebContents* offered = FindOffered(adopt);"), linuxCreate.indexOf("offers_.erase(*adopt_id);"));
+  const linuxStays = hostBody(code.linux, /\bbool StaysWhereOpened\(content::WebContents\* contents, uint64_t parent\) \{/);
+  const linuxPlace = hostBody(code.linux, /\bbool PlaceTabInParent\(content::WebContents\* contents, uint64_t parent, const std::string& key\) \{/);
+  const windowsPlace = hostBody(code.windows, /\bbool Host::PlaceTab\(content::WebContents\* contents, HWND parent\) \{/);
+  const macAdopt = hostBody(code.mac, /- \(ArdiaCoreAdoption\)adoptTab:\(ArdiaCoreTab\*\)tab \{/);
+  const macCanAdopt = hostBody(code.mac, /- \(ArdiaCoreAdoption\)canAdoptTab:\(ArdiaCoreTab\*\)tab \{/);
+  const macStrip = hostBody(code.macStrip, /\bvoid WindowHost::OnTabStripModelChanged\([^)]*\) \{/);
+  const rules = {
+    "linux: an offered tab first stays where it opened": /\bif \( ?!StaysWhereOpened\(offered, parent\) && !PlaceTabInParent\(offered, parent, key\) ?\)/.test(linuxAdopt),
+    "linux: StaysWhereOpened keeps a tab only in a hosted Browser of its window and profile":
+      guardsBefore(linuxStays, "false", ["found == hosted_.end()", "found->second.parent != parent", "found->second.profile != Profile::FromBrowserContext(contents->GetBrowserContext())"], "GetTabStripModel()"),
+    "linux: PlaceTabInParent leaves a tab already in its window and profile's Browser":
+      guardsBefore(linuxPlace, "true", ["current->second.profile == profile", "current->second.parent == parent", "current->second.owner_key == key", "bound->key() == key"], "NewPage(parent, profile)"),
+    "windows: PlaceTab leaves a tab already in its window and profile's Browser":
+      guardsBefore(windowsPlace, "true", ["current->second.parent == parent", "current->second.profile == profile"], "BrowserFor(parent, profile)"),
+    "windows: PlaceTab never moves a tab into the Browser it lives in":
+      guardsBefore(windowsPlace, "true", ["from == target"], "MoveTab(contents, from, target)"),
+    "macos: adoptTab never moves a tab out of the Browser it lives in":
+      guardsBefore(macAdopt, "ArdiaCoreAdoptionAdopted", ["from == to"], "DetachTabAtForInsertion("),
+    "macos: canAdoptTab accepts a tab already in its window's Browser for its profile":
+      guardsBefore(macCanAdopt, "ArdiaCoreAdoptionAdopted", ["_host->ExistingBrowserFor(profile) == from"], "AdmitTabsFor(profile)"),
+    "macos: a tab Chromium inserts is reported where it is, never re-homed":
+      macStrip.includes("didInsertTab:bridge->tab()") && !/\b(?:DetachTabAtForInsertion|InsertDetachedTabAt|DetachAndDeleteWebContentsAt|MoveTabTo|adoptTab|placeTab)\b/.test(macStrip),
+  };
+  return Object.entries(rules).filter(([, kept]) => !kept).map(([rule]) => rule);
+}
+
+const extensionTabReverts = [
+  ["linux", "linux: an offered tab first stays where it opened", /!StaysWhereOpened\(offered, parent\) &&\s*/],
+  ["linux", "linux: StaysWhereOpened keeps a tab only in a hosted Browser of its window and profile", /found->second\.parent != parent \|\|\s*/],
+  ["linux", "linux: PlaceTabInParent leaves a tab already in its window and profile's Browser", /current->second\.parent == parent &&\s*\(current->second\.owner_key == key \|\| \(bound && bound->key\(\) == key\)\)/, "current->second.owner_key == key"],
+  ["windows", "windows: PlaceTab leaves a tab already in its window and profile's Browser", /current->second\.parent == parent &&\s*/],
+  ["windows", "windows: PlaceTab never moves a tab into the Browser it lives in", /if \(from == target\) \{\s*return true;\s*\}\s*/],
+  ["mac", "macos: adoptTab never moves a tab out of the Browser it lives in", /if \(from == to\) \{\s*return ArdiaCoreAdoptionAdopted;\s*\}\s*/],
+  ["mac", "macos: canAdoptTab accepts a tab already in its window's Browser for its profile", /if \(_host->ExistingBrowserFor\(profile\) == from\) \{\s*return ArdiaCoreAdoptionAdopted;\s*\}\s*/],
+  ["macStrip", "macos: a tab Chromium inserts is reported where it is, never re-homed", /(\[delegate window:owner\s*didInsertTab:)/, "tab_strip_model->DetachTabAtForInsertion(inserted.index);\n        $1"],
+];
+
+test("a tab an extension opens stays in the hosted Browser of its window and profile on macOS, Windows and Linux", () => {
+  const sources = Object.fromEntries(Object.entries(extensionTabHosts).map(([os, path]) => [os, read(path)]));
+  assert.deepEqual(extensionTabHomeBreaks(sources), [], "an extension's tab that already lives in its window and profile's Browser must stay there, or the extension sees onDetached, windows.onCreated and onAttached and its tab id's windowId goes stale (#8357, #8326)");
+});
+
+test("the extension tab home rule rejects every guard it targets when that guard is reverted", () => {
+  const sources = Object.fromEntries(Object.entries(extensionTabHosts).map(([os, path]) => [os, read(path)]));
+  for (const [os, rule, guard, replacement = ""] of extensionTabReverts) {
+    assert.match(sources[os], guard, `the ${rule} guard moved; update its revert`);
+    assert.deepEqual(extensionTabHomeBreaks({ ...sources, [os]: sources[os].replace(guard, replacement) }), [rule]);
+  }
+  const commented = sources.windows.replace(/(if \(from == target\) \{\s*return true;\s*\})/, "/* $1 */");
+  assert.deepEqual(extensionTabHomeBreaks({ ...sources, windows: commented }), ["windows: PlaceTab never moves a tab into the Browser it lives in"]);
+});

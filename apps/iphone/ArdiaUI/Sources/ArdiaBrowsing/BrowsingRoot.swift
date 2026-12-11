@@ -134,10 +134,14 @@ public struct BrowsingRoot: View {
       }
     }
     .modifier(PageRequestPresenter(page: page))
-    .userActivity(NSUserActivityTypeBrowsingWeb, isActive: !page.isPrivate && page.shareableURL != nil) { activity in
-      activity.webpageURL = page.shareableURL
+    .userActivity(NSUserActivityTypeBrowsingWeb, isActive: HandoffRules.webpage(page.shareableURL, isPrivate: page.isPrivate) != nil) { activity in
+      activity.webpageURL = HandoffRules.webpage(page.shareableURL, isPrivate: page.isPrivate)
       activity.title = page.title
+      activity.targetContentIdentifier = core.id
       activity.isEligibleForHandoff = true
+      activity.isEligibleForSearch = false
+      activity.isEligibleForPrediction = false
+      activity.isEligibleForPublicIndexing = false
     }
     .onChange(of: page.scrollDirection) { _, direction in
       if direction == .down { pillTapped = false }

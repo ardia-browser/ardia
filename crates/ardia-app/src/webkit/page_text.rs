@@ -7,11 +7,9 @@ pub const MESSAGE_COLUMNS: usize = 80;
 pub const PROMPT_TEXT_LIMIT: usize = 2000;
 pub const SUPPRESS_DIALOGS: &str = "Prevent this page from creating additional dialogs";
 pub const BLOCKED_POPUPS_KEPT: usize = 20;
-pub const POPUP_SETTING: &str = "popups";
 
 pub const NSURL_ERROR_DOMAIN: &str = "NSURLErrorDomain";
 pub const CANCELLED: i64 = -999;
-pub const BAD_URL: i64 = -1000;
 pub const TIMED_OUT: i64 = -1001;
 pub const UNSUPPORTED_URL: i64 = -1002;
 pub const CANNOT_FIND_HOST: i64 = -1003;

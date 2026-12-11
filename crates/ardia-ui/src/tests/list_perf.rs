@@ -1,19 +1,19 @@
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ardia_state::DownloadId;
 use ardia_state::downloads::{Download, DownloadState};
 use ardia_state::history::HistoryEntry;
-use ardia_state::windows::WindowKind;
 use ardia_state::{Action, ProfileId};
-use gpui::{AnyWindowHandle, AppContext, Focusable, TestAppContext, WindowHandle};
+use gpui::AppContext;
+use gpui::Focusable;
+use gpui::{AnyWindowHandle, TestAppContext, WindowHandle};
 use serde_json::json;
 
-use super::support::Browser;
+use super::support::{Browser, active_profile as profile, open_settings as settings};
+use crate::UiHost;
 use crate::mock::MockUiHost;
 use crate::settings::SettingsWindowView;
 use crate::settings::data::SettingsQuery;
-use crate::{UiHost, bind_global_keybindings, open_settings_window};
 
 const FRAMES: u32 = 40;
 
@@ -43,15 +43,6 @@ fn frame_cost(cx: &mut TestAppContext, window: AnyWindowHandle) -> Duration {
 
 fn report(name: &str, n: usize, cost: Duration) {
     println!("PERF\t{name}\t{n}\t{:.1}", cost.as_secs_f64() * 1e6);
-}
-
-fn profile(browser: &Browser) -> ProfileId {
-    browser
-        .state()
-        .tab(browser.active().as_str())
-        .unwrap()
-        .profile_id
-        .clone()
 }
 
 fn download(i: usize) -> Download {
@@ -166,21 +157,6 @@ fn idle_browser_case(cx: &mut TestAppContext) -> Duration {
     let browser = Browser::open(cx);
     browser.redraw(cx);
     frame_cost(cx, browser.handle.into())
-}
-
-fn settings(cx: &mut TestAppContext) -> (Arc<MockUiHost>, WindowHandle<SettingsWindowView>) {
-    cx.update(bind_global_keybindings);
-    let host = MockUiHost::fresh();
-    host.open_window(WindowKind::Main, Some("https://example.com"))
-        .expect("a main window");
-    let shared: Arc<dyn UiHost> = host.clone();
-    let handle = cx
-        .update(|cx| open_settings_window(shared, cx))
-        .expect("settings open")
-        .downcast::<SettingsWindowView>()
-        .expect("a settings window");
-    cx.run_until_parked();
-    (host, handle)
 }
 
 fn settings_profile(host: &MockUiHost) -> ProfileId {

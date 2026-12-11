@@ -2,8 +2,7 @@ use ardia_state::actions::Action;
 use serde_json::{Value, json};
 
 use super::kit::{ANY_WINDOW, bad, didnt, expect, now, refused, tab_of, window_of};
-use super::old;
-use super::table::{Run, SocketMethod};
+use super::table::{Run, SocketMethod, old_method};
 use crate::control_methods::{eligible_tab, shown_page};
 use crate::coordinator::AppCoordinator;
 use crate::ipc::ControlError;
@@ -97,40 +96,8 @@ fn to_tab(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> 
 }
 
 pub const METHODS: &[SocketMethod] = &[
-    SocketMethod {
-        name: "peek.list",
-        mutates: false,
-        description: "Open peeks: the tab each was opened from and the page it shows",
-        params: || old::params("peek.list"),
-        result: "[{source, tab, window, url, title}]",
-        run: Run::Now(list),
-        wait: None,
-    },
-    SocketMethod {
-        name: "peek.open",
-        mutates: true,
-        description: "Peek a page over a tab",
-        params: || old::params("peek.open"),
-        result: "{source, tab}",
-        run: Run::Now(open),
-        wait: None,
-    },
-    SocketMethod {
-        name: "peek.close",
-        mutates: true,
-        description: "Close the peek over a tab",
-        params: || old::params("peek.close"),
-        result: "{ok}",
-        run: Run::Now(close),
-        wait: None,
-    },
-    SocketMethod {
-        name: "peek.toTab",
-        mutates: true,
-        description: "Keep the peek shown in a window as a tab",
-        params: || old::params("peek.toTab"),
-        result: "{tab}",
-        run: Run::Now(to_tab),
-        wait: None,
-    },
+    old_method!("peek.list", Run::Now(list)),
+    old_method!("peek.open", Run::Now(open)),
+    old_method!("peek.close", Run::Now(close)),
+    old_method!("peek.toTab", Run::Now(to_tab)),
 ];

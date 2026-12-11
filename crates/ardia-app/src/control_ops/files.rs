@@ -8,8 +8,7 @@ use ardia_state::{BrowserState, TabId, WindowId};
 use serde_json::{Value, json};
 
 use super::kit::{STOPPED, bad, failed, now, refused, tab_of};
-use super::old;
-use super::table::{Done, Run, SocketMethod};
+use super::table::{Done, Run, SocketMethod, old_method};
 use crate::coordinator::AppCoordinator;
 use crate::file_arms::paths::{clipped, path_problem};
 use crate::file_arms::{
@@ -550,40 +549,8 @@ impl AppCoordinator {
 }
 
 pub const METHODS: &[SocketMethod] = &[
-    SocketMethod {
-        name: "files.armUpload",
-        mutates: true,
-        description: "Answer the next file chooser opened by this tab's current document (or a same-origin frame in it) with these files, without showing a panel or taking focus; one waiting upload arm per tab",
-        params: || old::params("files.armUpload"),
-        result: "{arm, kind, tab, paths | path, folder?, once, state, reason?, armedAt, expiresAt, answered, chosen?, downloads?}",
-        run: Run::Later(arm_upload),
-        wait: None,
-    },
-    SocketMethod {
-        name: "files.armDownload",
-        mutates: true,
-        description: "Save the next download to this path without asking where, and report its id, path, size and state in files.arms",
-        params: || old::params("files.armDownload"),
-        result: "{arm, kind, tab, paths | path, folder?, once, state, reason?, armedAt, expiresAt, answered, chosen?, downloads?}",
-        run: Run::Later(arm_download),
-        wait: None,
-    },
-    SocketMethod {
-        name: "files.arms",
-        mutates: false,
-        description: "Armed uploads and downloads from the last ten minutes and how each went: the files chosen, and each download's id, path, bytes and state",
-        params: || old::params("files.arms"),
-        result: "{items: [{arm, kind, tab, paths | path, folder?, once, state, reason?, armedAt, expiresAt, answered, chosen?, downloads?}]}",
-        run: Run::Now(arms),
-        wait: None,
-    },
-    SocketMethod {
-        name: "files.disarm",
-        mutates: true,
-        description: "Stop armed uploads and downloads before they answer",
-        params: || old::params("files.disarm"),
-        result: "{cleared}",
-        run: Run::Now(disarm),
-        wait: None,
-    },
+    old_method!("files.armUpload", Run::Later(arm_upload)),
+    old_method!("files.armDownload", Run::Later(arm_download)),
+    old_method!("files.arms", Run::Now(arms)),
+    old_method!("files.disarm", Run::Now(disarm)),
 ];

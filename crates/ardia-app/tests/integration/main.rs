@@ -1,3 +1,6 @@
+#[path = "../common/mod.rs"]
+mod common;
+
 mod capture_target;
 mod content_blocker;
 mod coordinator;

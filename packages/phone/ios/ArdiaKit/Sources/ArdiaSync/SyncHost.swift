@@ -11,6 +11,7 @@ final class SyncHost {
   private(set) var relay: RelaySyncClient?
   var journal = SyncJournal()
   var timedOut = false
+  var recoveryCancelled = false
   var chainSeen = false
   let device: String
 
@@ -101,13 +102,33 @@ final class SyncHost {
     }
   }
 
-  func register(on script: ScriptEngine) {
+  func register(on script: ScriptEngine, now: @escaping () -> Date) {
     script.register("chainStatus") { [unowned self] _ in chainStatus() }
     script.register("read") { [unowned self] arguments in
-      try read(scope: argument(arguments, 0), known: decode([String].self, argument(arguments, 1)))
+      let recovering = arguments.dropFirst(2).first == "recovery"
+      do {
+        let listing: String
+        do {
+          listing = try read(scope: argument(arguments, 0), known: decode([String].self, argument(arguments, 1)))
+        } catch is SyncCoordination.TimedOut where recovering {
+          listing = #"{"error":"TimeoutError"}"#
+        }
+        if recovering {
+          try Task.checkCancellation()
+          if coordination.isCancelled { throw CancellationError() }
+        }
+        return listing
+      } catch is CancellationError where recovering {
+        recoveryCancelled = true
+        return #"{"error":"AbortError"}"#
+      } catch let error as SyncCoordination.TimedOut {
+        timedOut = true
+        throw error
+      }
     }
     script.register("write") { [unowned self] arguments in
-      try write(scope: argument(arguments, 0), payload: argument(arguments, 1))
+      let notAfterMs = arguments.dropFirst(2).first.flatMap(Double.init)
+      return try write(scope: argument(arguments, 0), payload: argument(arguments, 1), notAfterMs: notAfterMs, now: now)
     }
     script.register("remove") { [unowned self] arguments in
       try remove(scope: argument(arguments, 0), ids: decode([String].self, argument(arguments, 1)))
@@ -167,27 +188,24 @@ final class SyncHost {
     guard let vault else { throw HostError(description: "sync storage unavailable") }
     let folder = vault.chainURL.appendingPathComponent(try keys.scopeTag(scope), isDirectory: true)
     if SyncFolderAccess.isDirectory(folder), SyncFolderAccess.coordinatedListing(folder, coordination: coordination) == nil {
-      timedOut = true
       throw SyncCoordination.TimedOut()
     }
     let listing = try vault.read(scope: scope, skipping: Set(known))
-    if listing.timedOut {
-      timedOut = true
-      throw SyncCoordination.TimedOut()
-    }
+    if listing.timedOut { throw SyncCoordination.TimedOut() }
     return try Self.listingJSON(listing)
   }
 
-  private func write(scope: String, payload: String) throws -> String {
+  private func write(scope: String, payload: String, notAfterMs: Double?, now: () -> Date) throws -> String {
     if let relay {
       let scopeTag = try keys.scopeTag(scope)
       let fileId = SyncKeys.newFileId()
       let sealed = try keys.seal(Data(payload.utf8), scopeTag: scopeTag, fileId: fileId)
+      if let notAfterMs, now().timeIntervalSince1970 * 1000 >= notAfterMs { return "" }
       _ = try runRelay { try await relay.push(scopeTag: scopeTag, fileID: fileId, sealed: sealed) }
       return fileId
     }
     guard let vault else { throw HostError(description: "sync storage unavailable") }
-    return try timing { try vault.write(scope: scope, payload: Data(payload.utf8)) }
+    return try timing { try vault.write(scope: scope, payload: Data(payload.utf8), notAfterMs: notAfterMs, now: now) ?? "" }
   }
 
   private func remove(scope: String, ids: [String]) throws {

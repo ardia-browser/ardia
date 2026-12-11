@@ -1,30 +1,14 @@
 use std::collections::BTreeSet;
 
+const LEGACY_PLUGIN_RUNTIME: &str = "served only by the legacy manifest 1 and 2 plugin runtime, which is gone; Plugins v3 plugins call Ardia in process (#7479)";
+
 pub const NOT_ON_MAC: &[(&str, &str)] = &[
-    (
-        "plugins",
-        "served only by the legacy manifest 1 and 2 plugin runtime, which is gone; Plugins v3 plugins call Ardia in process (#7479)",
-    ),
-    (
-        "plugins.call",
-        "served only by the legacy manifest 1 and 2 plugin runtime, which is gone; Plugins v3 plugins call Ardia in process (#7479)",
-    ),
-    (
-        "plugins.disable",
-        "served only by the legacy manifest 1 and 2 plugin runtime, which is gone; Plugins v3 plugins call Ardia in process (#7479)",
-    ),
-    (
-        "plugins.enable",
-        "served only by the legacy manifest 1 and 2 plugin runtime, which is gone; Plugins v3 plugins call Ardia in process (#7479)",
-    ),
-    (
-        "plugins.official",
-        "served only by the legacy manifest 1 and 2 plugin runtime, which is gone; Plugins v3 plugins call Ardia in process (#7479)",
-    ),
-    (
-        "plugins.remove",
-        "served only by the legacy manifest 1 and 2 plugin runtime, which is gone; Plugins v3 plugins call Ardia in process (#7479)",
-    ),
+    ("plugins", LEGACY_PLUGIN_RUNTIME),
+    ("plugins.call", LEGACY_PLUGIN_RUNTIME),
+    ("plugins.disable", LEGACY_PLUGIN_RUNTIME),
+    ("plugins.enable", LEGACY_PLUGIN_RUNTIME),
+    ("plugins.official", LEGACY_PLUGIN_RUNTIME),
+    ("plugins.remove", LEGACY_PLUGIN_RUNTIME),
 ];
 
 pub const STILL_TO_PORT: &[&str] = &[];

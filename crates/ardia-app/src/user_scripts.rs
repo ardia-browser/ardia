@@ -1364,7 +1364,11 @@ struct Shared {
     inner: Mutex<Inner>,
     changed: Condvar,
     #[cfg(test)]
-    refuse_streams: std::sync::atomic::AtomicU32,
+    scripted_starts: Mutex<std::collections::VecDeque<bool>>,
+    #[cfg(test)]
+    manual_now: Mutex<Option<Instant>>,
+    #[cfg(test)]
+    refused_publishes: std::sync::atomic::AtomicU32,
     #[cfg(test)]
     before_publish: Mutex<Option<Hook>>,
     #[cfg(test)]
@@ -1415,6 +1419,27 @@ enum Published {
 }
 
 impl Shared {
+    fn new(data_dir: PathBuf, options: Options) -> Self {
+        Self {
+            data_dir,
+            options,
+            inner: Mutex::new(Inner::default()),
+            changed: Condvar::new(),
+            #[cfg(test)]
+            scripted_starts: Mutex::new(std::collections::VecDeque::new()),
+            #[cfg(test)]
+            manual_now: Mutex::new(None),
+            #[cfg(test)]
+            refused_publishes: std::sync::atomic::AtomicU32::new(0),
+            #[cfg(test)]
+            before_publish: Mutex::new(None),
+            #[cfg(test)]
+            after_publish_lock: Mutex::new(None),
+            #[cfg(test)]
+            after_publish: Mutex::new(None),
+        }
+    }
+
     fn halted(&self) -> bool {
         let inner = self.inner.lock();
         inner.stopped || !inner.watching
@@ -1447,7 +1472,7 @@ impl Shared {
                 continue;
             }
             let due = inner.retry_at;
-            let ready = due.is_some_and(|at| Instant::now() >= at);
+            let ready = due.is_some_and(|at| self.now() >= at);
             if !inner.armed && (due.is_none() || ready) {
                 inner.retry_at = None;
                 return Step::Watch(true);
@@ -1463,9 +1488,7 @@ impl Shared {
                 return Step::Pass;
             }
             match due {
-                Some(at) => {
-                    let _ = self.changed.wait_until(&mut inner, at);
-                }
+                Some(at) => self.wait_for_retry(&mut inner, at),
                 None => self.changed.wait(&mut inner),
             }
         }
@@ -1490,12 +1513,39 @@ impl Shared {
                     .first_retry
                     .saturating_mul(1u32 << (inner.attempts - 1).min(16))
                     .min(self.options.max_retry);
-                inner.retry_at = Some(Instant::now() + wait);
+                inner.retry_at = Some(self.now() + wait);
                 true
             }
         };
         self.changed.notify_all();
         armed
+    }
+
+    fn now(&self) -> Instant {
+        #[cfg(test)]
+        if let Some(now) = *self.manual_now.lock() {
+            return now;
+        }
+        Instant::now()
+    }
+
+    fn wait_for_retry(&self, inner: &mut parking_lot::MutexGuard<'_, Inner>, at: Instant) {
+        #[cfg(test)]
+        if self.manual_now.lock().is_some() {
+            self.changed.wait(inner);
+            return;
+        }
+        let _ = self.changed.wait_until(inner, at);
+    }
+
+    #[cfg(test)]
+    fn advance_clock(&self, by: Duration) {
+        {
+            let _inner = self.inner.lock();
+            let mut now = self.manual_now.lock();
+            *now = Some(now.unwrap_or_else(Instant::now) + by);
+        }
+        self.changed.notify_all();
     }
 
     fn clear_retry(&self) {
@@ -1596,6 +1646,18 @@ impl Shared {
         #[cfg(test)]
         if let Some(hook) = self.before_publish.lock().as_mut() {
             hook();
+        }
+        #[cfg(test)]
+        if self
+            .refused_publishes
+            .try_update(
+                std::sync::atomic::Ordering::AcqRel,
+                std::sync::atomic::Ordering::Acquire,
+                |left| left.checked_sub(1),
+            )
+            .is_ok()
+        {
+            return Published::Retry;
         }
         let scripts = match open_scripts(&self.data_dir) {
             Opened::Scripts(current) => current,
@@ -2022,23 +2084,16 @@ async fn run_job(
 }
 
 fn start_stream(shared: &Shared, watcher: &FolderWatcher) -> bool {
+    #[cfg(test)]
+    {
+        let scripted = shared.scripted_starts.lock().pop_front();
+        if let Some(live) = scripted {
+            return live;
+        }
+    }
     let _ = open_scripts(&shared.data_dir);
     watcher.watch(watch_roots(&shared.data_dir));
     watcher.flush();
-    #[cfg(test)]
-    if shared
-        .refuse_streams
-        .try_update(
-            std::sync::atomic::Ordering::AcqRel,
-            std::sync::atomic::Ordering::Acquire,
-            |left| left.checked_sub(1),
-        )
-        .is_ok()
-    {
-        watcher.stop();
-        log::warn!("[scripts] the Scripts folder watcher didn't start");
-        return false;
-    }
     let live = watcher.watching();
     if !live {
         log::warn!("[scripts] the Scripts folder watcher didn't start");
@@ -2114,20 +2169,7 @@ impl UserScripts {
         data_dir: PathBuf,
         options: Options,
     ) -> Arc<Self> {
-        let shared = Arc::new(Shared {
-            data_dir,
-            options,
-            inner: Mutex::new(Inner::default()),
-            changed: Condvar::new(),
-            #[cfg(test)]
-            refuse_streams: std::sync::atomic::AtomicU32::new(0),
-            #[cfg(test)]
-            before_publish: Mutex::new(None),
-            #[cfg(test)]
-            after_publish_lock: Mutex::new(None),
-            #[cfg(test)]
-            after_publish: Mutex::new(None),
-        });
+        let shared = Arc::new(Shared::new(data_dir, options));
         let noticed = Arc::downgrade(&shared);
         let watcher = Arc::new(FolderWatcher::new(Box::new(move |_| {
             if let Some(shared) = noticed.upgrade() {
@@ -3617,11 +3659,109 @@ mod tests {
         }
     }
 
+    fn worker_state(scripts: &UserScripts) -> String {
+        let shared = &scripts.shared;
+        let inner = shared.inner.lock();
+        let now = shared.now();
+        let retry_in = inner.retry_at.map(|at| at.saturating_duration_since(now));
+        format!(
+            "watching {} armed {} stream_live {} rearm {} dirty {} in_pass {} verify_live {} \
+             attempts {} retry_in {retry_in:?} passes {} request {} reply {:?} scripted_starts {}",
+            inner.watching,
+            inner.armed,
+            inner.stream_live,
+            inner.rearm,
+            inner.dirty,
+            inner.in_pass,
+            inner.verify_live,
+            inner.attempts,
+            inner.passes,
+            inner.request,
+            inner.reply.as_ref().map(|(id, _)| *id),
+            shared.scripted_starts.lock().len(),
+        )
+    }
+
+    fn pump_scripts_until(
+        rig: &Rig,
+        scripts: &UserScripts,
+        what: &str,
+        follow_retries: bool,
+        condition: impl Fn() -> bool,
+    ) {
+        let shared = &scripts.shared;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            rig.app.pump();
+            if condition() {
+                return;
+            }
+            if follow_retries {
+                let wait = {
+                    let inner = shared.inner.lock();
+                    inner
+                        .retry_at
+                        .map(|at| at.saturating_duration_since(shared.now()))
+                };
+                if let Some(wait) = wait {
+                    shared.advance_clock(wait);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("timed out waiting for {what}: {}", worker_state(scripts));
+    }
+
+    fn step_scripted_starts(rig: &Rig, scripts: &UserScripts) {
+        let shared = &scripts.shared;
+        loop {
+            let parked_ahead_of_the_clock = std::cell::Cell::new(None);
+            pump_scripts_until(
+                rig,
+                scripts,
+                "a refused start to wait on its retry",
+                false,
+                || {
+                    let inner = shared.inner.lock();
+                    if shared.scripted_starts.lock().is_empty() {
+                        return true;
+                    }
+                    let parked = !inner.armed && inner.retry_at.is_some();
+                    if parked {
+                        parked_ahead_of_the_clock.set(Some(
+                            !inner.stream_live && inner.retry_at > Some(shared.now()),
+                        ));
+                    }
+                    parked
+                },
+            );
+            let left = shared.scripted_starts.lock().len();
+            if left == 0 {
+                return;
+            }
+            assert_eq!(parked_ahead_of_the_clock.get(), Some(true));
+            shared.advance_clock(shared.options.max_retry);
+            pump_scripts_until(
+                rig,
+                scripts,
+                "the retry to start the stream again",
+                false,
+                || shared.scripted_starts.lock().len() < left,
+            );
+        }
+    }
+
     #[test]
     fn a_watcher_that_fails_to_start_is_retried_then_reconciles_without_it() {
-        for (refusals, live, spent) in [(2, true, false), (1_000, false, false), (2, true, true)] {
+        let refused_for_good: Vec<bool> =
+            std::iter::repeat_n(false, RETRIES as usize + 1).collect();
+        for (starts, live, spent) in [
+            (vec![false, false, true], true, false),
+            (refused_for_good, false, false),
+            (vec![false, false, true], true, true),
+        ] {
             let dir = tempfile::tempdir().unwrap();
-            let rig = rig(dir.path(), true);
+            let rig = rig(dir.path(), false);
             write_generation(dir.path(), 1, "one");
             let scripts = UserScripts::start_with_options(
                 &rig.app,
@@ -3631,10 +3771,15 @@ mod tests {
                     ..FAST
                 },
             );
-            pump_until(&rig.app, "the first live pass", || {
+            scripts.shared.advance_clock(Duration::ZERO);
+            scripts.shared.scripted_starts.lock().push_back(true);
+            set_control(&rig, true);
+            scripts.sync();
+            pump_scripts_until(&rig, &scripts, "the first live pass", true, || {
                 scripts.shared.inner.lock().stream_live && status_generation(dir.path()) == Some(1)
             });
-            pump_until(&rig.app, "settled", || settled(&scripts));
+            pump_scripts_until(&rig, &scripts, "settled", true, || settled(&scripts));
+            assert!(scripts.shared.scripted_starts.lock().is_empty());
             {
                 let mut inner = scripts.shared.inner.lock();
                 if spent {
@@ -3643,25 +3788,59 @@ mod tests {
                     inner.stream_live = false;
                 }
             }
+            *scripts.shared.scripted_starts.lock() = starts.into();
             scripts
                 .shared
-                .refuse_streams
-                .store(refusals, std::sync::atomic::Ordering::Release);
+                .refused_publishes
+                .store(1, std::sync::atomic::Ordering::Release);
             scripts.wake();
-            pump_until(&rig.app, "armed again", || {
+            step_scripted_starts(&rig, &scripts);
+            pump_scripts_until(&rig, &scripts, "armed again", true, || {
                 let armed = {
                     let inner = scripts.shared.inner.lock();
                     inner.armed && inner.stream_live == live
                 };
                 armed && settled(&scripts)
             });
+            assert_eq!(
+                scripts
+                    .shared
+                    .refused_publishes
+                    .load(std::sync::atomic::Ordering::Acquire),
+                0
+            );
+            assert_eq!(scripts.shared.inner.lock().attempts, 0);
             write_generation(dir.path(), 2, "two");
             scripts.notice();
-            pump_until(&rig.app, "generation 2", || {
+            pump_scripts_until(&rig, &scripts, "generation 2", true, || {
                 status_generation(dir.path()) == Some(2)
             });
             scripts.stop();
         }
+    }
+
+    #[test]
+    fn retries_back_off_on_the_injected_clock_up_to_one_bound() {
+        let shared = Shared::new(PathBuf::new(), FAST);
+        shared.inner.lock().watching = true;
+        shared.advance_clock(Duration::ZERO);
+        let start = shared.now();
+        let mut waits = Vec::new();
+        for _ in 0..RETRIES {
+            assert!(shared.arm_retry());
+            waits.push(shared.inner.lock().retry_at.unwrap() - start);
+        }
+        let mut expected = vec![FAST.max_retry; RETRIES as usize];
+        expected[0] = FAST.first_retry;
+        assert_eq!(waits, expected);
+        assert!(!shared.arm_retry());
+        assert_eq!(shared.inner.lock().retry_at, None);
+
+        shared.clear_retry();
+        assert!(shared.arm_retry());
+        shared.advance_clock(FAST.first_retry);
+        assert!(matches!(shared.next_step(), Step::Watch(true)));
+        assert_eq!(shared.inner.lock().retry_at, None);
     }
 
     #[test]

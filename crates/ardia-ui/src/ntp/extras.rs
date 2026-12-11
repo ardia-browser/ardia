@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use crate::primitives::a11y::Accessible;
 use crate::scale::px;
+use crate::sidebar::motion_clock;
 use ardia_state::ntp_extras::{
     ASK_BODY, ASK_NOT_NOW, ASK_SHARE, ASK_TITLE, CHECK_IN_ACTION, CHECK_IN_TITLE, NtpExtras,
     NtpExtrasChange, ReleaseNotes, WHATS_SENT,
@@ -270,7 +271,7 @@ fn retarget_lift(ui: &Entity<ExtrasUi>, cx: &mut App, edit: impl FnOnce(&mut Ext
         edit(ui);
         let target = ui.lift_target();
         ui.lift
-            .retarget(target, Curve::Spring(SNAPPY), Instant::now());
+            .retarget(target, Curve::Spring(SNAPPY), motion_clock::now());
         cx.notify();
     });
 }
@@ -278,7 +279,7 @@ fn retarget_lift(ui: &Entity<ExtrasUi>, cx: &mut App, edit: impl FnOnce(&mut Ext
 fn leave(card: Card, change: NtpExtrasChange) -> Leaving {
     Leaving {
         card,
-        since: Instant::now(),
+        since: motion_clock::now(),
         change,
         report: false,
         share: false,
@@ -751,7 +752,7 @@ fn postcard(
                     ui.postcard_scale.retarget(
                         target,
                         Curve::EaseOut(POSTCARD_HOVER_SECONDS),
-                        Instant::now(),
+                        motion_clock::now(),
                     );
                     cx.notify();
                 });
@@ -823,7 +824,7 @@ fn postcard(
                                     .on_click(move |_, window, cx| {
                                         cx.stop_propagation();
                                         retire_ui.update(cx, |ui, cx| {
-                                            ui.postcard_leaving.get_or_insert(Instant::now());
+                                            ui.postcard_leaving.get_or_insert(motion_clock::now());
                                             cx.notify();
                                         });
                                         window.refresh();
@@ -1102,7 +1103,7 @@ impl RenderOnce for NtpExtrasLayer {
         let ui = window.use_keyed_state(ElementId::Name(self.id.clone()), cx, |_, _| {
             ExtrasUi::default()
         });
-        let now = Instant::now();
+        let now = motion_clock::now();
         let ink = ntp_ink(self.dark);
         let notes = self.extras.release_notes;
         let showing_card = notes.is_some() && !self.incognito;
@@ -1135,7 +1136,7 @@ impl RenderOnce for NtpExtrasLayer {
                 host.change_ntp_extras(NtpExtrasChange::ReleaseNotesRetired);
                 ui.update(cx, |ui, cx| {
                     ui.notes_page = true;
-                    ui.page = Tween::starting(0.0, 1.0, Curve::Spring(SMOOTH), Instant::now());
+                    ui.page = Tween::starting(0.0, 1.0, Curve::Spring(SMOOTH), motion_clock::now());
                     cx.notify();
                 });
                 window.refresh();
@@ -1146,7 +1147,7 @@ impl RenderOnce for NtpExtrasLayer {
             move |window: &mut Window, cx: &mut App| {
                 ui.update(cx, |ui, cx| {
                     ui.page
-                        .retarget(0.0, Curve::EaseIn(PAGE_CLOSE_SECONDS), Instant::now());
+                        .retarget(0.0, Curve::EaseIn(PAGE_CLOSE_SECONDS), motion_clock::now());
                     cx.notify();
                 });
                 window.refresh();

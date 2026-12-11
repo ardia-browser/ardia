@@ -390,6 +390,7 @@ pub struct ReportHub {
     draft_restored: AtomicBool,
     last_saved_draft: Mutex<Option<String>>,
     draft_saver: Mutex<Option<std::sync::mpsc::Sender<Option<String>>>>,
+    draft_saver_thread: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
 pub fn system_line() -> String {
@@ -429,6 +430,7 @@ impl ReportHub {
             draft_restored: AtomicBool::new(false),
             last_saved_draft: Mutex::new(None),
             draft_saver: Mutex::new(None),
+            draft_saver_thread: Mutex::new(None),
         })
     }
 
@@ -527,7 +529,10 @@ impl ReportHub {
                     }
                 });
             match spawned {
-                Ok(_) => *saver = Some(tx),
+                Ok(thread) => {
+                    *saver = Some(tx);
+                    *self.draft_saver_thread.lock() = Some(thread);
+                }
                 Err(problem) => {
                     log::debug!("report draft saver couldn't start: {problem}");
                     return;
@@ -536,6 +541,15 @@ impl ReportHub {
         }
         if let Some(tx) = saver.as_ref() {
             let _ = tx.send(json);
+        }
+    }
+
+    #[cfg(test)]
+    fn wait_for_saved_draft(&self) {
+        let mut saver = self.draft_saver.lock();
+        saver.take();
+        if let Some(thread) = self.draft_saver_thread.lock().take() {
+            thread.join().expect("the draft saver finishes");
         }
     }
 
@@ -2174,9 +2188,11 @@ mod tests {
         first.command(ReportCommand::SetKind(ReportKind::Idea));
         first.command(ReportCommand::SetTitle("Tabs vanish".into()));
         first.command(ReportCommand::SetDescription("After a restart.".into()));
-        eventually("the draft to be saved", || {
-            std::fs::read_to_string(&saved).is_ok_and(|t| t.contains("After a restart."))
-        });
+        first.wait_for_saved_draft();
+        assert!(
+            std::fs::read_to_string(&saved).is_ok_and(|t| t.contains("After a restart.")),
+            "the draft is saved"
+        );
         drop(first);
 
         let second = ReportHub::new(None, None, Some(dir.clone()), None);
@@ -2218,7 +2234,8 @@ mod tests {
         );
 
         second.command(ReportCommand::Finish);
-        eventually("the finished draft to be forgotten", || !saved.exists());
+        second.wait_for_saved_draft();
+        assert!(!saved.exists(), "the finished draft is forgotten");
     }
 
     #[test]

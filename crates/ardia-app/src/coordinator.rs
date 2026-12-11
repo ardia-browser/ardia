@@ -1433,8 +1433,13 @@ impl AppCoordinator {
         }
     }
 
-    pub(crate) fn undecided_links_hold_quit(&self) -> bool {
+    pub(crate) fn hold_quit_for_undecided_links(&self) -> bool {
         self.link_batches.lock().hold_quit()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn links_wait_on_hooks(&self) -> bool {
+        self.link_batches.lock().undecided()
     }
 
     pub fn start(&self) {

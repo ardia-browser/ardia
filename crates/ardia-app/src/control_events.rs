@@ -2519,7 +2519,7 @@ mod tests {
                 &json!({"decide": decide["decide"], "answer": answer}),
             )
             .expect("answered");
-            let _ = wait_for(&buffer, &app, |_| !app.undecided_links_hold_quit());
+            let _ = wait_for(&buffer, &app, |_| !app.links_wait_on_hooks());
             assert_eq!(
                 opened_urls(&app),
                 if opens {
@@ -2611,9 +2611,9 @@ mod tests {
                 )));
                 past_deadline(&app);
             }
-            let _ = wait_for(&buffer, &app, |_| !app.undecided_links_hold_quit());
+            let _ = wait_for(&buffer, &app, |_| !app.links_wait_on_hooks());
             assert!(
-                !app.undecided_links_hold_quit(),
+                !app.links_wait_on_hooks(),
                 "hook_goes_away={hook_goes_away}: the link settles without an answer"
             );
             assert_eq!(opened_urls(&app), vec!["https://ask.test/page"]);

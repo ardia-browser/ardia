@@ -84,9 +84,13 @@ impl LinkBatches {
         self.undecided += 1;
     }
 
-    pub fn hold_quit(&mut self) -> bool {
-        self.quit_held |= self.undecided > 0;
+    pub fn undecided(&self) -> bool {
         self.undecided > 0
+    }
+
+    pub fn hold_quit(&mut self) -> bool {
+        self.quit_held |= self.undecided();
+        self.undecided()
     }
 
     pub fn decided(&mut self) -> bool {

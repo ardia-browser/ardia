@@ -4,6 +4,7 @@ use crate::primitives::a11y::Accessible;
 use crate::scale::px;
 use crate::sidebar::motion_clock;
 use ardia_state::TabId;
+use ardia_state::model::TabPin;
 use ardia_state::splits::SplitView;
 use ardia_state::tabs::Tab;
 use ardia_state::unread::{tab_unread, title_without_unread};
@@ -1014,12 +1015,18 @@ fn keyed_row_wrapper(
             let window_id = c.window.id.clone();
             let shown = c.state.windows.get(&c.window.id).cloned();
             let row = tab.id.clone();
+            let pinned_row = tab.pin.as_ref().is_some_and(TabPin::is_row);
             move |items: &gpui::ExternalItems, window, cx| {
                 let index = shown.as_ref().and_then(|w| {
                     drag::external_index(window_id.as_str(), &w.tab_ids)
                         .or_else(|| w.tab_ids.iter().position(|t| t == &row))
                 });
-                if let Some(msg) = drag::items_drop(&window_id, index, items) {
+                let msg = if pinned_row {
+                    drag::pinned_items_drop(&window_id, index, items, TabPin::Row)
+                } else {
+                    drag::items_drop(&window_id, index, items)
+                };
+                if let Some(msg) = msg {
                     emit.send(msg, window, cx);
                 }
                 window.refresh();

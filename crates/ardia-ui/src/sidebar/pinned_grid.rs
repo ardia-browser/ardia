@@ -1357,6 +1357,15 @@ pub fn pinned_grid(
             .w(px(inner_width))
             .on_drag_move::<TabDrag>(move |event, window, cx| target.moved(event, window, cx))
             .on_drop(move |drag: &TabDrag, window, cx| drop_ctx.drop(drag, window, cx))
+            .on_drag_move::<gpui::ExternalItems>({
+                let key = c.window.id.as_str().to_owned();
+                move |event, window, _| {
+                    if event.bounds.contains(&event.event.position) {
+                        drag::external_left_rows(&key, window)
+                    }
+                }
+            })
+            .on_drop(drag::tile_link_drop(c))
             .child(drag::pin_slot_zone(c))
             .into_any_element();
     }
@@ -1459,6 +1468,15 @@ pub fn pinned_grid(
         .child(resting)
         .child(retired_backdrop_sweep(c))
         .on_drop(move |drag: &TabDrag, window, cx| drop_ctx.drop(drag, window, cx))
+        .on_drag_move::<gpui::ExternalItems>({
+            let key = c.window.id.as_str().to_owned();
+            move |event, window, _| {
+                if event.bounds.contains(&event.event.position) {
+                    drag::external_left_rows(&key, window)
+                }
+            }
+        })
+        .on_drop(drag::tile_link_drop(c))
         .children(rows)
         .when(rings_moving, |this| {
             this.child(crate::sidebar::tab_row::frame_pump())

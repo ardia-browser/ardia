@@ -1047,6 +1047,12 @@ fn empty_area(c: &Chrome, key: &str, docked: bool) -> AnyElement {
         .debug_selector(|| "sidebar-empty".into())
         .flex_1()
         .min_h(px(if docked { 0.0 } else { 24.0 }))
+        .on_drag_move::<gpui::ExternalItems>({
+            let key = c.window.id.as_str().to_owned();
+            move |event, window, _| {
+                drag::external_moved(&key, event.bounds, event.event.position, None, window)
+            }
+        })
         .on_mouse_down(MouseButton::Left, move |event, window, cx| {
             if crate::click_chain::down(&target, event, window) == 2 {
                 emit.send(Msg::command("newTab"), window, cx);
@@ -2153,6 +2159,7 @@ pub fn docked_sidebar(c: &Chrome, rect: Rect) -> AnyElement {
         .top(px(rect.y))
         .w(px(rect.w))
         .h(px(rect.h))
+        .on_drop(drag::sidebar_link_drop(c))
         .child(sidebar_body(c))
         .into_any_element()
 }
@@ -2184,6 +2191,7 @@ pub fn floating_sidebar(
         .when(fades, |this| this.opacity(shown).opacity_group())
         .on_hover(move |hovered, window, cx| emit.send(Msg::PeekHover(*hovered), window, cx))
         .on_drop::<crate::bookmarks_bar::BarDrag>(crate::bookmarks_bar::drop_on_floating_sidebar(c))
+        .on_drop(drag::sidebar_link_drop(c))
         .child(
             peek_backdrop::SidebarBackdrop::new(
                 "peek-sidebar-backdrop",

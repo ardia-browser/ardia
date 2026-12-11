@@ -613,6 +613,20 @@ pub fn external_moved(
     }
 }
 
+pub fn external_left_rows(window: &str, win: &mut Window) {
+    let cleared = with_drag(window, |s| {
+        let stale = s.dragging.is_none() && s.spot.is_some();
+        if stale {
+            s.spot = None;
+            s.external_at = None;
+        }
+        stale
+    });
+    if cleared {
+        win.refresh();
+    }
+}
+
 pub fn external_live(c: &Chrome) -> bool {
     with_drag(c.window.id.as_str(), |s| s.dragging.is_none() && s.live())
 }
@@ -2013,13 +2027,24 @@ pub fn items_drop(
     index: Option<usize>,
     items: &gpui::ExternalItems,
 ) -> Option<Msg> {
-    urls_drop(window, index, dropped_item_urls(items))
+    urls_drop(window, index, dropped_item_urls(items), None, true)
+}
+
+pub fn pinned_items_drop(
+    window: &ardia_state::WindowId,
+    index: Option<usize>,
+    items: &gpui::ExternalItems,
+    pin: TabPin,
+) -> Option<Msg> {
+    urls_drop(window, index, dropped_item_urls(items), Some(pin), true)
 }
 
 fn urls_drop(
     window: &ardia_state::WindowId,
     index: Option<usize>,
     urls: Vec<String>,
+    pin: Option<TabPin>,
+    background: bool,
 ) -> Option<Msg> {
     if urls.is_empty() {
         return None;
@@ -2031,8 +2056,9 @@ fn urls_drop(
                 window: window.clone(),
                 tab: ardia_state::NewTab {
                     url: Some(url),
-                    background: i > 0,
+                    background: background || i > 0,
                     index: index.map(|at| at + i),
+                    pin: pin.clone(),
                     ..ardia_state::NewTab::default()
                 },
             })
@@ -2040,12 +2066,42 @@ fn urls_drop(
     ))
 }
 
+pub fn sidebar_link_drop(
+    c: &Chrome,
+) -> impl Fn(&gpui::ExternalItems, &mut Window, &mut App) + use<> {
+    let emit = c.emit.clone();
+    let window_id = c.window.id.clone();
+    let store = c.host.store().clone();
+    move |items, window, cx| {
+        let index = store
+            .snapshot()
+            .window(window_id.as_str())
+            .map(|w| external_index(window_id.as_str(), &w.tab_ids).unwrap_or(w.tab_ids.len()));
+        if let Some(msg) = items_drop(&window_id, index, items) {
+            emit.send(msg, window, cx);
+        }
+        window.refresh();
+    }
+}
+
+pub fn tile_link_drop(c: &Chrome) -> impl Fn(&gpui::ExternalItems, &mut Window, &mut App) + use<> {
+    let emit = c.emit.clone();
+    let window_id = c.window.id.clone();
+    move |items, window, cx| {
+        external_index(window_id.as_str(), &[]);
+        if let Some(msg) = pinned_items_drop(&window_id, None, items, TabPin::TILE) {
+            emit.send(msg, window, cx);
+        }
+        window.refresh();
+    }
+}
+
 pub fn file_drop(
     window: &ardia_state::WindowId,
     index: Option<usize>,
     paths: &gpui::ExternalPaths,
 ) -> Option<Msg> {
-    urls_drop(window, index, dropped_file_urls(paths.paths()))
+    urls_drop(window, index, dropped_file_urls(paths.paths()), None, false)
 }
 
 pub fn carried_tabs(window: &str, tab: &TabId) -> Vec<TabId> {

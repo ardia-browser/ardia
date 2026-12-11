@@ -175,6 +175,7 @@ fn link_clang_runtime(bridge: &cc::Build) {
             runtime.display()
         );
     }
+    println!("cargo:rerun-if-changed={}", runtime.display());
     println!("cargo:rustc-link-search=native={}", runtime_dir.display());
     println!("cargo:rustc-link-lib=static:-bundle=clang_rt.osx");
 }

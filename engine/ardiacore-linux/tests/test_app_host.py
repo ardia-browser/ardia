@@ -368,6 +368,19 @@ Log("stop_fn_(now)", 'x', 1'000);
         self.assertLess(show.index('ShowInactive()'), show.index('NoteTabShownByHost(contents, true);'))
         self.assertLess(show.index('NoteTabShownByHost(contents, true);'), show.index('contents->UpdateWebContentsVisibility(content::Visibility::VISIBLE);'))
 
+    def test_the_shell_reads_paste_text_from_chromiums_copy_paste_clipboard(self):
+        host = (LINUX / 'ac_linux_app_host.cc').read_text()
+        ops = host[host.index('void DispatchEngineOp('):host.index('void CloseBrowsersOfProfile(')]
+        self.assertIn('if (op == "readClipboardText") {\n      ReadClipboardText(std::move(reply));', ops)
+        read = host[host.index('static void ReadClipboardText('):host.index('void DispatchEngineOp(')]
+        posted = read[:read.index('static void ReadClipboardTextOutsideTheCaller(')]
+        self.assertIn('GetCurrentDefault()->PostTask(', posted)
+        self.assertIn('base::BindOnce(&LinuxAppHost::ReadClipboardTextOutsideTheCaller,', posted)
+        self.assertNotIn('ReadText(', posted)
+        self.assertIn('clipboard->ReadText(\n        ui::ClipboardBuffer::kCopyPaste,', read)
+        self.assertIn('result.Set("text", base::UTF16ToUTF8(text));', read)
+        self.assertIn('std::move(reply)));', read)
+
     def test_a_hidden_page_stops_rendering_but_its_window_stays_mapped_for_gpui(self):
         host = (LINUX / 'ac_linux_app_host.cc').read_text()
         hide = host[host.index('void HidePage('):host.index('void CreateTab(')]

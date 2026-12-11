@@ -27,6 +27,17 @@ pub const NEW_TAB_SPARKLES: usize = 7;
 pub const NEW_TAB_SPARKLE_MS: f32 = 290.0;
 pub const NEW_TAB_SETTLED: f32 = 800.0;
 
+pub const IDEA_BULB_AT: f32 = 60.0;
+pub const IDEA_BULB_MS: f32 = 220.0;
+pub const IDEA_BULB_FROM: f32 = 0.6;
+pub const IDEA_DIM: f32 = 0.35;
+pub const IDEA_LIGHT_AT: f32 = 300.0;
+pub const IDEA_LIGHT_MS: f32 = 110.0;
+pub const IDEA_RAYS: usize = 5;
+pub const IDEA_RAYS_MS: f32 = 260.0;
+pub const IDEA_SETTLED: f32 = 600.0;
+pub const IDEA_RAYS_AT: (f32, f32) = (0.0, -0.13);
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pose {
     pub opacity: f32,
@@ -75,6 +86,7 @@ pub fn leave(since_deadline_ms: f32) -> Pose {
 pub enum IconMotion {
     Copied,
     NewTab,
+    Idea,
 }
 
 impl IconMotion {
@@ -82,6 +94,7 @@ impl IconMotion {
         match self {
             IconMotion::Copied => COPIED_SETTLED,
             IconMotion::NewTab => NEW_TAB_SETTLED,
+            IconMotion::Idea => IDEA_SETTLED,
         }
     }
 
@@ -129,6 +142,34 @@ pub fn new_tab_frame(age_ms: f32) -> NewTabFrame {
         badge: ease_out_quart(progress(age_ms, NEW_TAB_BADGE_AT, NEW_TAB_BADGE_MS)),
         sparkles_out: Curve::Enter.ease(sparkle),
         sparkles_alpha: burst_alpha(sparkle),
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct IdeaFrame {
+    pub bulb: f32,
+    pub lit: f32,
+    pub rays_out: f32,
+    pub rays_alpha: f32,
+}
+
+impl IdeaFrame {
+    pub fn opacity(&self) -> f32 {
+        self.bulb * (IDEA_DIM + (1.0 - IDEA_DIM) * self.lit)
+    }
+
+    pub fn scale(&self) -> f32 {
+        IDEA_BULB_FROM + (1.0 - IDEA_BULB_FROM) * self.bulb
+    }
+}
+
+pub fn idea_frame(age_ms: f32) -> IdeaFrame {
+    let rays = progress(age_ms, IDEA_LIGHT_AT, IDEA_RAYS_MS);
+    IdeaFrame {
+        bulb: ease_out_quart(progress(age_ms, IDEA_BULB_AT, IDEA_BULB_MS)),
+        lit: Curve::Enter.ease(progress(age_ms, IDEA_LIGHT_AT, IDEA_LIGHT_MS)),
+        rays_out: Curve::Enter.ease(rays),
+        rays_alpha: burst_alpha(rays).powi(2),
     }
 }
 
@@ -552,9 +593,59 @@ pub fn paint_new_tab_sparkles(
     );
 }
 
+pub fn paint_idea_rays(window: &mut Window, canvas: &Canvas, age_ms: f32, ink: Hsla) {
+    let frame = idea_frame(age_ms);
+    canvas.ring(
+        window,
+        IDEA_RAYS_AT,
+        IDEA_RAYS,
+        Ring {
+            radius: 0.42 + 0.2 * frame.rays_out,
+            dot: 0.045,
+            alpha: frame.rays_alpha,
+            from_angle: -std::f32::consts::PI * 0.9,
+            to_angle: -std::f32::consts::PI * 0.1,
+        },
+        ink,
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_bulb_grows_in_dim_then_lights_up_and_throws_its_rays() {
+        let start = idea_frame(0.0);
+        assert_eq!(start.opacity(), 0.0);
+        assert_eq!(start.scale(), IDEA_BULB_FROM);
+        let grown = idea_frame(IDEA_LIGHT_AT);
+        assert_eq!(grown.scale(), 1.0);
+        assert!(
+            (grown.opacity() - IDEA_DIM).abs() < 1e-6,
+            "dim until it lights"
+        );
+        assert_eq!(grown.rays_alpha, 0.0);
+        let lighting = idea_frame(IDEA_LIGHT_AT + IDEA_LIGHT_MS / 2.0);
+        assert!(lighting.opacity() > IDEA_DIM && lighting.opacity() < 1.0);
+        assert!(lighting.rays_alpha > 0.0, "the rays burst as it lights");
+        let settled = idea_frame(IDEA_SETTLED);
+        assert_eq!(settled.opacity(), 1.0);
+        assert_eq!(settled.scale(), 1.0);
+        assert_eq!(settled.rays_alpha, 0.0);
+        let fading = idea_frame(IDEA_LIGHT_AT + IDEA_RAYS_MS - 2.0);
+        assert!(
+            fading.rays_alpha * 255.0 < 0.5,
+            "the rays are gone before the bulb hands off to its glyph"
+        );
+        const { assert!(IDEA_LIGHT_AT + IDEA_RAYS_MS <= IDEA_SETTLED) };
+        let mut previous = 0.0;
+        for ms in 0..IDEA_SETTLED as i32 {
+            let opacity = idea_frame(ms as f32).opacity();
+            assert!(opacity >= previous, "never dims again at {ms} ms");
+            previous = opacity;
+        }
+    }
 
     #[test]
     fn a_toast_drops_into_place_without_passing_it() {

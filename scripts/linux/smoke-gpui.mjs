@@ -28,7 +28,8 @@ Verifies a packaged Linux GPUI Ardia build end to end under Xvfb, or natively on
        (wayland-page.png beside smoke-gpui.md), swaymsg clicks its field through the seat's cursor and the
        page counts exactly one click, wtype types into it through a virtual keyboard and the page sees the
        text exactly once, Enter in that field asks for full screen and the page fills the output until Escape brings
-       it back at its size, a right-click on the sidebar opens its context menu over the page and Escape shows
+       it back at its size and grim shows it back where it was (wayland-fullscreen-left.png), a right-click on the
+       sidebar opens its context menu over the page and Escape shows
        the page through that area again (wayland-menu.png, wayland-menu-closed.png), with New Tab set to the
        command bar Ctrl+T over the page shows the bar over it and Escape shows the whole page again
        (wayland-command-bar.png, wayland-command-bar-closed.png), a flat theme set through
@@ -936,6 +937,14 @@ export function findPage(image, viewport) {
   return { ok: true, page, field, solid };
 }
 
+export function pageBackAt(image, viewport, page) {
+  const frame = findPage(image, viewport);
+  if (!frame.ok) return frame;
+  const shown = frame.page;
+  if (Math.abs(shown.x - page.x) <= 2 && Math.abs(shown.y - page.y) <= 2) return frame;
+  return { ...frame, ok: false, why: `the page shows at (${shown.x},${shown.y}), not back at (${page.x},${page.y})` };
+}
+
 export function pageShare({ width, pixels }, box, [r, g, b] = PAGE_COLOR, tolerance = 8) {
   let page = 0;
   let total = 0;
@@ -1170,17 +1179,33 @@ export async function verifyWaylandPage({ sway, server, outRoot, runtime, pids, 
       const now = latestViewport(server.events("ready"));
       throw new Error(`full screen: ${error.message}: the page is ${fullScreen().on === "false" ? "out of" : "still in"} full screen at ${now ? `${now.width}x${now.height}` : "an unknown size"}`);
     });
-    results.push(`PASS  full screen: Escape left full screen and the page is back at its ${windowed.width}x${windowed.height} viewport`);
-
-    const { cursor, box } = menuBoxOverPage(page, viewport.scale);
-    const capture = async (name) => {
+    const shoot = async () => {
       rmSync(capture.path, { force: true });
       await runTool(tools.grim ?? "grim", ["-t", "ppm", capture.path], env, "grim");
-      const shot = parsePpm(readFileSync(capture.path));
+      return parsePpm(readFileSync(capture.path));
+    };
+    const capture = async (name) => {
+      const shot = await shoot();
       writeFileSync(join(outRoot, name), encodePng(shot));
       return shot;
     };
     capture.path = join(sway.runtimeDir, "menu.ppm");
+    let left = null;
+    let back = { ok: false, why: "grim took no frame" };
+    const backDeadline = Date.now() + (tools.stageTimeoutMs ?? 10_000);
+    while (Date.now() < backDeadline) {
+      left = await shoot();
+      back = pageBackAt(left, windowed, page);
+      if (back.ok) break;
+      const exit = exited();
+      if (exit) throw new Error(`Ardia exited early (code=${exit.code}, signal=${exit.signal}) while waiting for the page to show back in place after full screen`);
+      await waitTick(100);
+    }
+    if (left) writeFileSync(join(outRoot, "wayland-fullscreen-left.png"), encodePng(left));
+    if (!back.ok) throw new Error(`full screen: the page reported its ${windowed.width}x${windowed.height} viewport after Escape, but the compositor never showed it back at (${page.x},${page.y}): ${back.why} (wayland-fullscreen-left.png)`);
+    results.push(`PASS  full screen: Escape left full screen and the page is back at its ${windowed.width}x${windowed.height} viewport, shown again at (${back.page.x},${back.page.y}) (wayland-fullscreen-left.png)`);
+
+    const { cursor, box } = menuBoxOverPage(page, viewport.scale);
     await swaymsg("seat", "-", "cursor", "set", String(cursor.x), String(cursor.y));
     await waitTick(150);
     await swaymsg("seat", "-", "cursor", "press", "button3");

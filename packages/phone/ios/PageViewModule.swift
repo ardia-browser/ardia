@@ -167,11 +167,9 @@ public final class PageViewModule: Module {
       }
     }.runOnQueue(.main)
 
-    AsyncFunction("setPageZoom") { (pageID: String, zoom: Double) -> Double in
+    AsyncFunction("setPageZoom") { (pageID: String, zoom: Double, url: String?, generation: Int?) -> Double? in
       try MainActor.assumeIsolated {
-        let page = try PhonePages.shared.require(pageID)
-        page.setPageZoom(zoom)
-        return page.pageZoom
+        try PhonePages.shared.require(pageID).setPageZoom(zoom, expectedURL: url, expectedGeneration: generation)
       }
     }.runOnQueue(.main)
 
@@ -247,7 +245,7 @@ public final class PageViewModule: Module {
     AsyncFunction("setPageSummariesEnabled") { (enabled: Bool) -> Bool in
       MainActor.assumeIsolated { () -> Bool in
         PageSummarySwitch.shared.turn(enabled)
-        if !enabled { PageView.stopAllSummaries() }
+        if !enabled { PageView.stopAllSummaries() } else { PageView.resetAllPinches() }
         return PageSummarySwitch.shared.isOn
       }
     }.runOnQueue(.main)
@@ -540,9 +538,9 @@ public final class PageViewModule: Module {
         view.reopensOnSwipeForward = reopens == true
       }
 
-      Prop("pullToRefresh") { (view: PageView, pulls: Bool?) in
-        view.pullToRefresh = pulls ?? true
-      }
+      Prop("pullToRefresh") { (view: PageView, pulls: Bool?) in view.pullToRefresh = pulls ?? true }
+
+      Prop("pinchesToDeck") { (view: PageView, enabled: Bool?) in view.pinchesToDeck = enabled == true }
 
       Prop("summaryLook") { (view: PageView, look: [String: Any]?) in
         view.summaryColors = LookColors(color: look?["color"] as? String, themeColors: look?["themeColors"] as? [String], darkThemeColors: look?["darkThemeColors"] as? [String], themeLook: ThemeLook(sanitizing: look?["themeLook"]))

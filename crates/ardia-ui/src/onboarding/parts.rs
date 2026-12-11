@@ -28,7 +28,6 @@ pub const CONTENT_WIDTH: f32 = 368.0;
 pub const TILE_WIDTH: f32 = (CONTENT_WIDTH - space::M * 3.0) / 4.0;
 pub const DISABLED_OPACITY: f32 = 0.4;
 pub const SECTION_SCROLL_MS: f32 = 600.0;
-pub const PREVIEW_SWAP_MS: f32 = 400.0;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Ink {
@@ -749,23 +748,31 @@ pub struct Segment {
 
 pub fn option_row(id: &str, title: &str, segments: Vec<Segment>, ink: &Ink) -> AnyElement {
     let ink = *ink;
+    let card = id.to_owned();
+    let heading = format!("{id}:title");
+    let stacked = segments.iter().any(|segment| segment.image.is_some());
     div()
+        .debug_selector(move || card)
         .min_h(px(36.))
         .py(px(space::S))
         .px(px(space::L))
         .rounded(px(radius::panel()))
         .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(space::ML))
+        .map(|this| {
+            if stacked {
+                this.flex_col().items_start().gap(px(space::S))
+            } else {
+                this.flex_row().items_center().gap(px(space::ML))
+            }
+        })
         .bg(ink.tile)
         .border(px(1.))
         .border_color(ink.tile_border)
         .shadow(card_shadows(false, &ink))
         .child(
             div()
-                .flex_1()
-                .min_w_0()
+                .debug_selector(move || heading)
+                .when(!stacked, |this| this.flex_1().min_w_0())
                 .text_size(px(crate::primitives::tokens::type_size::small()))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(ink.title)
@@ -775,6 +782,7 @@ pub fn option_row(id: &str, title: &str, segments: Vec<Segment>, ink: &Ink) -> A
             div()
                 .flex()
                 .flex_row()
+                .when(stacked, |this| this.flex_wrap().max_w_full())
                 .gap(px(space::XXS))
                 .p(px(space::XXS))
                 .rounded(px(radius::tile()))
@@ -825,19 +833,6 @@ pub fn option_row(id: &str, title: &str, segments: Vec<Segment>, ink: &Ink) -> A
                         })
                 })),
         )
-        .into_any_element()
-}
-
-pub fn symbol_tile(glyph: Icon, ink: &Ink) -> AnyElement {
-    div()
-        .m(px(space::XXS))
-        .size(px(26.))
-        .rounded(px(radius::tile()))
-        .bg(ink.icon_container)
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(icon(glyph, 13., ink.subtitle))
         .into_any_element()
 }
 

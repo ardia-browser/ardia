@@ -610,10 +610,6 @@ impl MacEngine {
         self.library.path()
     }
 
-    pub fn has_dispatcher(&self) -> bool {
-        self.dispatch.is_some()
-    }
-
     pub fn reports_profile_acquisition(&self) -> bool {
         unsafe { ffi::ardia_bridge_reports_profile_acquisition() }
     }
@@ -1762,10 +1758,6 @@ mod hosted {
             let value = unsafe { (self.invoke)(self.thunk) };
             self.done.set(Some(value));
             value
-        }
-
-        pub fn was_called(&self) -> bool {
-            self.done.get().is_some()
         }
     }
 

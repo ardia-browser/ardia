@@ -1,3 +1,5 @@
+mod common;
+
 #[cfg(not(target_os = "macos"))]
 fn main() {}
 
@@ -27,6 +29,8 @@ mod macos {
     use ardia_ui::UiHost;
     use objc2::runtime::AnyObject;
     use objc2::{class, msg_send};
+
+    use crate::common::native::{Run, pump as run_loop};
 
     const SITE: &str = "http://127.0.0.1:9/";
     const PINNED: &str = "http://127.0.0.1:9/home";
@@ -150,15 +154,6 @@ mod macos {
         }
     }
 
-    fn run_loop(slice: Duration) {
-        unsafe {
-            let run_loop: *mut AnyObject = msg_send![class!(NSRunLoop), currentRunLoop];
-            let until: *mut AnyObject =
-                msg_send![class!(NSDate), dateWithTimeIntervalSinceNow: slice.as_secs_f64()];
-            let _: () = msg_send![run_loop, runUntilDate: until];
-        }
-    }
-
     fn store_of(tab: &TabId) -> Option<usize> {
         let web = page::web_of(tab)?;
         let store = unsafe { web.configuration().websiteDataStore() };
@@ -177,23 +172,6 @@ mod macos {
 
     fn closed(web: &objc2_web_kit::WKWebView) -> bool {
         unsafe { msg_send![web, _isClosed] }
-    }
-
-    struct Run {
-        failures: Vec<String>,
-        passed: usize,
-    }
-
-    impl Run {
-        fn check(&mut self, name: &str, ok: bool) {
-            if ok {
-                self.passed += 1;
-                eprintln!("ok {name}");
-            } else {
-                eprintln!("FAILED {name}");
-                self.failures.push(name.to_owned());
-            }
-        }
     }
 
     fn a_moved_tab_reopens_in_the_new_profiles_store(run: &mut Run) {

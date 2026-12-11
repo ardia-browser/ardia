@@ -36,6 +36,7 @@ export type PageState = PageNavigationState & {
   isLive: boolean;
   isPrivate: boolean;
   document?: number;
+  navigationGeneration?: number;
 };
 
 export type PageTone = { top: string | null; bottom: string | null; barDark?: boolean };
@@ -79,9 +80,11 @@ export type PageViewProps = ViewProps & {
   closesOnSwipeBack?: boolean;
   reopensOnSwipeForward?: boolean;
   pullToRefresh?: boolean;
+  pinchesToDeck?: boolean;
   surfaceColor?: ColorValue;
   onSwipedPastHistory?: (direction: PageSwipeDirection) => void;
   onSystemBackStripYielded?: () => void;
+  onPinchedToDeck?: () => void;
   onPageState?: (state: PageState) => void;
   onPageTone?: (tone: PageTone) => void;
   onPageError?: (error: PageError) => void;
@@ -284,6 +287,7 @@ export type PageEventPayload =
   | { name: "coverHidden"; reason: "drawn" | "cap"; found: boolean; cover?: string; document?: number }
   | { name: "swipedPastHistory"; direction: PageSwipeDirection }
   | { name: "systemBackStripYielded" }
+  | { name: "pinchedToDeck" }
   | ({ name: "error" } & PageError);
 
 export type DownloadProgress = {

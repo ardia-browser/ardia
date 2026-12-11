@@ -3,7 +3,7 @@ import { usePageInsecure } from "../../state/browse/hooks";
 import { Activity, memo, useCallback, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import Animated, { FadeIn, FadeOut, LayoutAnimationConfig, useAnimatedScrollHandler, useAnimatedStyle, useSharedValue, type SharedValue } from "react-native-reanimated";
+import Animated, { FadeIn, FadeOut, LayoutAnimationConfig, ReduceMotion, useAnimatedScrollHandler, useAnimatedStyle, useSharedValue, type SharedValue } from "react-native-reanimated";
 import { copy } from "../../lib/platformCopy";
 import { actionWords, blockingWords } from "../../lib/sharedWords";
 import type { MaterialScheme } from "../../lib/material/schemes";
@@ -23,6 +23,7 @@ import {
   menuForward,
   menuReload,
   menuStop,
+  openCurrentInApp,
   openInDefaultBrowser,
   pinCurrentToMac,
   sendCurrentTab,
@@ -151,7 +152,7 @@ function DrawnPageMenu({ tabId, model, open, onHidden, onToneCoverage }: PageMen
       <Sheet open={open} onDismiss={closePageMenu} onHidden={hidden} onShown={menuArrived} fill={ink.solid} onTapAway={tappedAway} grabber floating={FLOATING_MENU} catchUpPingMs={MENU_CATCH_UP_PING_MS}>
         {confirmation}
         <LayoutAnimationConfig skipEntering>
-          <Animated.View key={page} entering={FadeIn.duration(tabsMotion.surfaceFade)} exiting={FadeOut.duration(tabsMotion.surfaceFade)} style={styles.subpageSwap}>
+          <Animated.View key={page} entering={FadeIn.duration(tabsMotion.surfaceFade).reduceMotion(ReduceMotion.Never)} exiting={FadeOut.duration(tabsMotion.surfaceFade).reduceMotion(ReduceMotion.Never)} style={styles.subpageSwap}>
             {page === "siteSettings" ? <MenuSiteSettings /> : <PageMenuWords tabId={tabId} model={model} onTranslate={translate} showing={opening} edges={SHEET_MENU_EDGES} />}
           </Animated.View>
         </LayoutAnimationConfig>
@@ -165,7 +166,7 @@ function DrawnPageMenu({ tabId, model, open, onHidden, onToneCoverage }: PageMen
         <MaterialPageMenu tabId={tabId} model={model} page={page} onTranslate={translate} />
       ) : (
         <LayoutAnimationConfig skipEntering>
-          <Animated.View key={page} entering={FadeIn.duration(tabsMotion.surfaceFade)} exiting={FadeOut.duration(tabsMotion.surfaceFade)}>
+          <Animated.View key={page} entering={FadeIn.duration(tabsMotion.surfaceFade).reduceMotion(ReduceMotion.Never)} exiting={FadeOut.duration(tabsMotion.surfaceFade).reduceMotion(ReduceMotion.Never)}>
             {page === "siteSettings" ? <MenuSiteSettings /> : <MenuMain tabId={tabId} model={model} onTranslate={translate} />}
           </Animated.View>
         </LayoutAnimationConfig>
@@ -339,13 +340,16 @@ function MenuMain({ tabId, model, onTranslate }: { tabId: string; model: MenuMod
             <ToggleRow
               which="blockers"
               icon={model.blockersEnabled ? "handRaised" : "handRaisedSlash"}
-              title={blockingWords.blockAdsAndTrackers}
+              title={blockingWords.contentBlockers}
               value={model.blockersEnabled}
               enabled={model.siteSwitches}
               detail={model.blockedCount}
               onChange={setBlockersOn}
             />
-            {model.isWebPage ? <Row icon="gearshape" title="Site Settings" enabled divider={model.offersDefaultBrowser} onPress={openSiteSettings} /> : null}
+            {model.isWebPage ? <Row icon="gearshape" title="Site Settings" enabled divider={model.offersOpenInApp || model.offersDefaultBrowser} onPress={openSiteSettings} /> : null}
+            {model.offersOpenInApp ? (
+              <Row icon="arrowUpForwardAppFill" title="Open in App" enabled divider={model.offersDefaultBrowser} onPress={openCurrentInApp} />
+            ) : null}
             {model.offersDefaultBrowser ? (
               <Row icon="safariFill" title="Open in Default Browser" enabled divider={false} onPress={openInDefaultBrowser} />
             ) : null}
@@ -541,8 +545,8 @@ function ToggleRow({ which, icon, title, value, enabled, detail, divider = true,
 }
 
 const ACCESSIBILITY_TEXT = 1.6;
-const TITLE_IN = FadeIn.duration(tabsMotion.fade);
-const TITLE_OUT = FadeOut.duration(tabsMotion.fade);
+const TITLE_IN = FadeIn.duration(tabsMotion.fade).reduceMotion(ReduceMotion.Never);
+const TITLE_OUT = FadeOut.duration(tabsMotion.fade).reduceMotion(ReduceMotion.Never);
 
 const styles = StyleSheet.create({
   subpageSwap: { flexShrink: 1 },

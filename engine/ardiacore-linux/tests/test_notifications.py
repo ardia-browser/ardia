@@ -60,7 +60,7 @@ class NotificationTests(unittest.TestCase):
 
     def test_notifications_go_through_chromiums_system_bridge_and_come_back_through_ardias_handler(self):
         glue = (LINUX / 'ac_linux_notifications.cc').read_text()
-        self.assertIn('constexpr NotificationHandler::Type kArdiaType = NotificationHandler::Type::NEARBY_SHARE;', glue)
+        self.assertIn('constexpr NotificationHandler::Type kArdiaType = NotificationHandler::Type::EXTENSION_REQUEST;', glue)
         self.assertNotIn('Type::TRANSIENT', glue)
         service = glue[glue.index('NotificationDisplayServiceImpl* Service('):glue.index('std::optional<std::string> Text(')]
         self.assertIn('profile->GetOriginalProfile()', service)

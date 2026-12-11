@@ -635,30 +635,6 @@ pub fn provider_scope_rows(
     items
 }
 
-pub fn config_sections(
-    configs: &[ProviderConfig],
-    text: &str,
-    scoped: Option<&str>,
-) -> Vec<ProviderSection> {
-    let query = text.trim();
-    configs
-        .iter()
-        .filter(|c| match scoped {
-            Some(id) => c.id == id,
-            None => c.global && !query.is_empty() && !query.starts_with('?'),
-        })
-        .map(|c| ProviderSection {
-            id: c.id.clone(),
-            title: c.title.clone(),
-            rows: if c.global && query.is_empty() {
-                Vec::new()
-            } else {
-                match_provider_rows(&c.rows, text)
-            },
-        })
-        .collect()
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExtensionCandidate {
     pub id: String,

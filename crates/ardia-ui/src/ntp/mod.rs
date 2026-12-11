@@ -7,6 +7,7 @@ use std::sync::{Arc, OnceLock};
 
 use crate::primitives::a11y::Accessible;
 use crate::scale::px;
+use crate::sidebar::motion_clock;
 use ardia_state::TabId;
 use ardia_state::tabs::Tab;
 use ardia_state::windows::WindowKind;
@@ -26,7 +27,6 @@ use crate::window::layout::Rect;
 pub const MARK_SIZE: f32 = 100.0;
 pub const MARK_ABOVE_BAR: f32 = 84.1;
 pub const DIA_OFFSET: f32 = 1.0;
-pub const BAR_EDGE_ROOM: f32 = 28.0;
 pub const CENTRE_LIFT: f32 = 158.0;
 pub const MIN_CENTRED_TOP: f32 = 100.0;
 pub const BAR_DROP: f32 = 38.0;
@@ -214,8 +214,10 @@ fn intro_seconds(tab: &TabId, fresh: bool) -> f64 {
         starts
             .borrow_mut()
             .entry(tab.clone())
-            .or_insert_with(|| fresh.then(std::time::Instant::now))
-            .map_or(f64::INFINITY, |start| start.elapsed().as_secs_f64())
+            .or_insert_with(|| fresh.then(motion_clock::now))
+            .map_or(f64::INFINITY, |start| {
+                motion_clock::since(start).as_secs_f64()
+            })
     })
 }
 

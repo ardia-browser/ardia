@@ -486,6 +486,11 @@ impl Emit {
         window.defer(cx, move |window, cx| sink(msg, window, cx));
     }
 
+    pub fn dismiss(&self, msg: Msg) -> impl Fn(&mut Window, &mut App) + 'static {
+        let sink = Rc::clone(&self.0);
+        move |window, cx| sink(msg.clone(), window, cx)
+    }
+
     pub fn click(&self, msg: Msg) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
         let sink = Rc::clone(&self.0);
         move |_, window, cx| sink(msg.clone(), window, cx)

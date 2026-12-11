@@ -121,10 +121,10 @@ pub fn cell_count(tiles: &[Arc<Tab>]) -> usize {
         .count()
 }
 
-pub fn mosaic_rows(members: &[Arc<Tab>]) -> Vec<Vec<Arc<Tab>>> {
-    let shown: Vec<Arc<Tab>> = members.iter().take(MOSAIC_MAX).cloned().collect();
+pub fn mosaic_rows<T>(members: &[T]) -> Vec<&[T]> {
+    let shown = &members[..members.len().min(MOSAIC_MAX)];
     if shown.len() > 2 {
-        vec![shown[..2].to_vec(), shown[2..].to_vec()]
+        vec![&shown[..2], &shown[2..]]
     } else {
         vec![shown]
     }
@@ -142,19 +142,13 @@ pub fn folder_mosaic(c: &Chrome, members: &[Arc<Tab>], width: f32) -> AnyElement
 }
 
 pub(crate) fn mosaic<T>(members: &[T], width: f32, glyph: impl Fn(&T) -> AnyElement) -> AnyElement {
-    let shown = &members[..members.len().min(MOSAIC_MAX)];
-    let rows: Vec<&[T]> = if shown.len() > 2 {
-        vec![&shown[..2], &shown[2..]]
-    } else {
-        vec![shown]
-    };
     div()
         .w(px(width))
         .h(px(sidebar::pinned_tile_height()))
         .flex()
         .flex_col()
         .justify_around()
-        .children(rows.into_iter().map(|row| {
+        .children(mosaic_rows(members).into_iter().map(|row| {
             div()
                 .flex()
                 .items_center()

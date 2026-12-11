@@ -39,15 +39,9 @@ thread_local! {
 
 pub fn note(window: gpui::WindowId, c: &Chrome) {
     LOOKS.with_borrow_mut(
-        |looks| match looks.iter().position(|(known, _)| *known == window) {
-            Some(at) if looks[at].1.matches(c) => {
-                let latest = looks.remove(at);
-                looks.push(latest);
-            }
-            Some(at) => {
-                looks.remove(at);
-                looks.push((window, ChromeLook::of(c)));
-            }
+        |looks| match looks.iter_mut().find(|(known, _)| *known == window) {
+            Some((_, known)) if known.matches(c) => {}
+            Some((_, known)) => *known = ChromeLook::of(c),
             None => looks.push((window, ChromeLook::of(c))),
         },
     );
@@ -62,7 +56,6 @@ pub fn of(window: gpui::WindowId) -> Option<ChromeLook> {
         looks
             .iter()
             .find(|(known, _)| *known == window)
-            .or_else(|| looks.last())
             .map(|(_, look)| look.clone())
     })
 }

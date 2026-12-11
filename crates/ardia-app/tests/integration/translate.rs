@@ -112,6 +112,7 @@ struct Page {
     served: bool,
     applied: Vec<(i64, Option<String>)>,
     reverted: usize,
+    asked: Vec<Vec<Value>>,
 }
 
 struct Harness {
@@ -167,6 +168,7 @@ impl Harness {
                     json!(true)
                 }
                 PageOp::Next => {
+                    page.asked.push(args);
                     let first = !page.served;
                     page.served = true;
                     json!({
@@ -293,6 +295,22 @@ fn a_foreign_page_is_detected_translated_and_reverted() {
     assert_eq!(h.page.lock().reverted, 2);
     assert_eq!(h.model.cancelled.lock().len(), 1);
     assert!(h.toasts().iter().any(|t| t == "Translated back to French"));
+}
+
+#[test]
+fn the_first_pass_asks_the_page_only_for_what_is_on_screen() {
+    let h = Harness::new(false);
+    let tab = h.open("https://lemonde.fr/");
+    h.loaded(&tab);
+    h.app.site_answer(tab.clone(), SiteAnswer::Translate);
+    h.pump();
+    assert!(h.app.translate_view(&tab).translated);
+    let asked = h.page.lock().asked.clone();
+    assert!(!asked.is_empty());
+    assert!(
+        asked.iter().all(|args| args.get(3) == Some(&json!(true))),
+        "the first pass finishes with the screen, and the follow pass translates the rest of the page: {asked:?}"
+    );
 }
 
 #[test]

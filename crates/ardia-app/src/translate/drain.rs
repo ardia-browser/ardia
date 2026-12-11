@@ -319,6 +319,10 @@ pub async fn drain_passages<P: DrainPort + 'static>(port: Rc<P>) -> Result<bool,
     if !port.holds() {
         return Ok(false);
     }
+    if !backlog.is_empty() {
+        let unsent = backlog.iter().flatten().flat_map(untranslated).collect();
+        let _ = port.apply(unsent).await;
+    }
     let shared = shared.borrow();
     if let Some(failure) = shared.failure.clone() {
         port.on_abandoned(shared.pending_retries);
@@ -457,6 +461,28 @@ mod tests {
         let page = page(true);
         let done = futures::executor::block_on(drain_passages(Rc::clone(&page)));
         assert_eq!(done, Err("model down".to_owned()));
+        assert!(page.applied.borrow().iter().all(|(_, text)| text.is_none()));
+    }
+
+    #[test]
+    fn a_dead_model_hands_back_every_passage_it_never_sent() {
+        let long = "x".repeat(LONG_PASSAGE);
+        let page = Rc::new(FakePage {
+            batches: RefCell::new(VecDeque::from(vec![PageBatch {
+                passages: (1..=8).map(|id| passage(id, &long)).collect(),
+                more: false,
+                total: 8,
+                ..PageBatch::default()
+            }])),
+            applied: RefCell::new(Vec::new()),
+            fail: true,
+            holding: Cell::new(true),
+        });
+        let done = futures::executor::block_on(drain_passages(Rc::clone(&page)));
+        assert_eq!(done, Err("model down".to_owned()));
+        let mut handed_back: Vec<i64> = page.applied.borrow().iter().map(|(id, _)| *id).collect();
+        handed_back.sort_unstable();
+        assert_eq!(handed_back, (1..=8).map(|id| id * 10).collect::<Vec<_>>());
         assert!(page.applied.borrow().iter().all(|(_, text)| text.is_none()));
     }
 

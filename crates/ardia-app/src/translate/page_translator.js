@@ -8,7 +8,7 @@ if (!window[KEY]) {
   const MAX_PIECES = 40;
   const MAX_RETRIES = 2;
   const MARGIN = 300;
-  const MAX_SORTED = 2000;
+  const COMPACT_AT = 1024;
   const ENDS_IN_SPACE = /\s$/;
   const STARTS_WITH_SPACE = /^\s/;
   const SPACE_RUN = /[ \t\n\r\f]+/g;
@@ -43,11 +43,15 @@ if (!window[KEY]) {
     done: 0,
     records: new Map(),
     byId: new Map(),
+    front: [],
+    soon: [],
     queue: [],
+    head: 0,
+    behind: [],
+    hidden: [],
     queued: new Set(),
     retries: new WeakMap(),
     watched: new WeakSet(),
-    shown: new WeakSet(),
     watchedCount: 0,
     observer: null,
     visibility: null,
@@ -60,12 +64,62 @@ if (!window[KEY]) {
       for (let n = w.nextNode(), i = 0; n && text.length < 2500 && i < 20000; n = w.nextNode(), i++) if (eligible(n)) text += n.nodeValue.trim() + " ";
       return { lang: document.documentElement.lang || "", text, active: this.active };
     },
-    enqueue(block) {
+    enqueue(block, eager) {
       if (this.queued.has(block)) return;
-      this.queued.add(block);
-      this.queue.push(block);
+      const r = block.getBoundingClientRect();
+      const shown = r.width || r.height;
+      if (shown && nearScreen(r, MARGIN)) {
+        this.queued.add(block);
+        (nearScreen(r, 0) ? this.front : this.soon).push(block);
+        return;
+      }
+      if (eager) {
+        this.queued.add(block);
+        if (!shown) this.hidden.push(block);
+        else if (r.bottom < -MARGIN) this.behind.push(block);
+        else this.queue.push(block);
+      }
+      if (!this.watched.has(block) && this.watchedCount < MAX_WATCHED) {
+        this.watched.add(block);
+        this.watchedCount++;
+        this.visibility.observe(block);
+      }
     },
-    track(node) {
+    unwatch(block) {
+      if (!this.watched.delete(block)) return;
+      this.watchedCount--;
+      this.visibility.unobserve(block);
+    },
+    onScreen() {
+      return this.front.concat(this.soon).filter((block) => this.queued.has(block)).length;
+    },
+    take(screen) {
+      for (const near of [this.front, this.soon]) {
+        while (near.length) {
+          const block = near.shift();
+          if (this.queued.has(block)) return block;
+        }
+      }
+      if (screen) return null;
+      while (this.head < this.queue.length) {
+        const block = this.queue[this.head++];
+        if (this.head >= COMPACT_AT && this.head * 2 >= this.queue.length) {
+          this.queue = this.queue.slice(this.head);
+          this.head = 0;
+        }
+        if (this.queued.has(block)) return block;
+      }
+      while (this.behind.length) {
+        const block = this.behind.pop();
+        if (this.queued.has(block)) return block;
+      }
+      while (this.hidden.length) {
+        const block = this.hidden.shift();
+        if (this.queued.has(block)) return block;
+      }
+      return null;
+    },
+    track(node, eager) {
       const blocks = new Set();
       if (node.nodeType === 3) {
         if (eligible(node)) blocks.add(blockOf(node.parentElement));
@@ -73,21 +127,7 @@ if (!window[KEY]) {
         const w = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
         for (let n = w.nextNode(); n; n = w.nextNode()) if (eligible(n)) blocks.add(blockOf(n.parentElement));
       }
-      for (const b of blocks) {
-        if (this.shown.has(b)) this.enqueue(b);
-        else if (this.watched.has(b) || this.watchedCount >= MAX_WATCHED) continue;
-        else {
-          const r = b.getBoundingClientRect();
-          if (nearScreen(r, MARGIN) && (r.width || r.height)) {
-            this.shown.add(b);
-            this.enqueue(b);
-          } else {
-            this.watched.add(b);
-            this.watchedCount++;
-            this.visibility.observe(b);
-          }
-        }
-      }
+      for (const b of blocks) this.enqueue(b, eager);
     },
     pieces(block) {
       const out = [];
@@ -105,21 +145,11 @@ if (!window[KEY]) {
       }
       return out;
     },
-    onScreenFirst() {
-      if (this.queue.length < 2) return;
-      const limit = Math.min(this.queue.length, MAX_SORTED);
-      const near = [], far = [];
-      for (let i = 0; i < limit; i++) {
-        const r = this.queue[i].getBoundingClientRect();
-        (nearScreen(r, 0) ? near : far).push(this.queue[i]);
-      }
-      if (near.length && far.length) this.queue = near.concat(far, this.queue.slice(limit));
-    },
     release(node) {
       this.records.delete(node);
       const tries = (this.retries.get(node) || 0) + 1;
       this.retries.set(node, tries);
-      if (tries <= MAX_RETRIES && node.isConnected) this.track(node);
+      if (tries <= MAX_RETRIES && node.isConnected) this.track(node, true);
     },
     start(token) {
       if (this.active) return this.token === token;
@@ -127,15 +157,16 @@ if (!window[KEY]) {
       this.active = true;
       this.token = token;
       this.visibility = new IntersectionObserver((entries) => {
+        const seen = [];
         for (const e of entries) {
           if (!e.isIntersecting) continue;
-          this.visibility.unobserve(e.target);
-          this.watched.delete(e.target);
-          this.shown.add(e.target);
-          this.enqueue(e.target);
+          this.unwatch(e.target);
+          this.queued.add(e.target);
+          seen.push(e.target);
         }
+        this.front.unshift(...seen);
       }, { rootMargin: MARGIN + "px 0px" });
-      this.track(root());
+      this.track(root(), true);
       this.observer = new MutationObserver((mutations) => {
         for (const m of mutations) {
           if (m.type === "characterData") {
@@ -149,19 +180,20 @@ if (!window[KEY]) {
       this.observer.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
       return true;
     },
-    next(token, max, maxChars) {
+    next(token, max, maxChars, screen) {
       if (!this.active || this.token !== token) return { passages: [], more: false, gone: true, done: 0, total: 0 };
-      this.onScreenFirst();
       const passages = [];
       let chars = 0;
-      while (this.queue.length && passages.length < max && chars < maxChars) {
-        const block = this.queue.shift();
+      while (this.queued.size && passages.length < max && chars < maxChars) {
+        const block = this.take(screen);
+        if (!block) break;
         this.queued.delete(block);
+        this.unwatch(block);
         if (!block.isConnected) continue;
         const nodes = this.pieces(block);
         for (let i = 0; i < nodes.length; i += MAX_PIECES) {
           if (passages.length >= max) {
-            this.queue.unshift(block);
+            this.front.unshift(block);
             this.queued.add(block);
             break;
           }
@@ -186,7 +218,8 @@ if (!window[KEY]) {
         }
       }
       this.done += passages.length;
-      return { passages, more: this.queue.length > 0, gone: false, done: this.done, total: this.done + this.queue.length };
+      const left = screen ? this.onScreen() : this.queued.size;
+      return { passages, more: left > 0, gone: false, done: this.done, total: this.done + left };
     },
     apply(token, results) {
       if (!this.active || this.token !== token) return false;
@@ -213,10 +246,14 @@ if (!window[KEY]) {
       if (this.observer) this.observer.disconnect();
       if (this.visibility) this.visibility.disconnect();
       this.observer = this.visibility = null;
+      this.front = [];
+      this.soon = [];
       this.queue = [];
+      this.head = 0;
+      this.behind = [];
+      this.hidden = [];
       this.queued = new Set();
       this.watched = new WeakSet();
-      this.shown = new WeakSet();
       this.retries = new WeakMap();
       this.watchedCount = this.done = 0;
       for (const [node, rec] of this.records) if (rec.applied !== null && node.nodeValue === rec.applied) node.nodeValue = rec.orig;

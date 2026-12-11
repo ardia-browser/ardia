@@ -78,7 +78,10 @@ reaches Ardia two ways (`spec/automation.md`, `spec/control-socket.md`):
   `wait --download` (`Browser.setDownloadBehavior`) and `set permission` (`Browser.setPermission`) do not work on this
   connection: they fail with `policy_refused` and the reason `on the browser target`, and the command says Ardia blocks
   them on purpose, that updating Ardia won't lift it, and what to do instead (fetch a public text or JSON file with
-  `read --http --raw`, otherwise ask the user to save it). A download path limited to one tab would need an engine change.
+  `read --http --raw`, otherwise ask the user to save it). A download path limited to one tab needs no engine change:
+  the control socket's `tabs.setInterceptors` already redirects one eligible tab's downloads to a folder
+  (`downloads: {mode: "redirect", directory}`, the engine's `ac_cli_tab_interceptors`). `ardia browse download` and
+  `wait --download` don't use it yet.
 
   The control socket's `control.devtoolsEndpoint` hands out the port and token, only to programs the socket admitted
   (the doorbell's rule, `spec/control-socket.md` › The DevTools token). The command doesn't use it yet. Next it will,

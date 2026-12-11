@@ -47,11 +47,35 @@ nonisolated public enum DeckTransitionOutcome: Hashable, Sendable {
   case page
 }
 
+nonisolated public enum DeckPullDecision {
+  public static let landTravel: CGFloat = 90
+  public static let hysteresis: CGFloat = 12
+  public static let projection: CGFloat = 0.2
+  public static let downVeto: CGFloat = 250
+
+  public static func isArmed(travel: CGFloat, wasArmed: Bool) -> Bool {
+    travel >= (wasArmed ? landTravel - hysteresis : landTravel)
+  }
+
+  public static func projected(travel: CGFloat, velocityY: CGFloat) -> CGFloat {
+    let velocity = velocityY.isFinite ? velocityY : 0
+    return max(travel, 0) - velocity * projection
+  }
+
+  public static func lands(travel: CGFloat, velocityY: CGFloat, wasArmed: Bool = false) -> Bool {
+    if velocityY >= downVeto { return false }
+    if isArmed(travel: travel, wasArmed: wasArmed) { return true }
+    return projected(travel: travel, velocityY: velocityY) >= landTravel
+  }
+}
+
 @MainActor
 public protocol DeckTransition: AnyObject, Observable {
   var phase: DeckTransitionPhase { get }
   var progress: CGFloat { get }
   var pose: DeckTransitionPose? { get }
+  var isArmed: Bool { get }
+  var reduceMotion: Bool { get set }
 
   func beginPull(tabID: String, pageFrame: CGRect, pageCorner: CGFloat)
   func updatePull(travel: CGFloat, velocity: CGFloat)

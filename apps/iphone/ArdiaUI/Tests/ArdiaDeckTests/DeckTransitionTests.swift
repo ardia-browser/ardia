@@ -34,6 +34,67 @@ struct DeckTransitionTests {
     #expect(transition.phase == .returningToPage(tabID: "a"))
   }
 
+  @Test func `a fast flick lands even though the finger travelled little`() {
+    transition.beginPull(tabID: "a", pageFrame: CGRect(x: 0, y: 0, width: 402, height: 874), pageCorner: 62)
+    transition.updatePull(travel: 30, velocity: -1400)
+    #expect(!transition.isArmed)
+    #expect(transition.endPull(travel: 30, velocity: -1400) == .deck)
+    #expect(transition.phase == .landingInDeck(tabID: "a"))
+  }
+
+  @Test func `a cancelled pull returns to the page and ends idle`() {
+    transition.beginPull(tabID: "a", pageFrame: CGRect(x: 0, y: 0, width: 402, height: 874), pageCorner: 62)
+    transition.updatePull(travel: 200, velocity: 0)
+    #expect(transition.isArmed)
+    transition.cancelPull()
+    #expect(transition.phase == .returningToPage(tabID: "a"))
+    #expect(!transition.isArmed)
+    transition.updatePull(travel: 300, velocity: 0)
+    #expect(transition.phase == .returningToPage(tabID: "a"))
+    transition.finish()
+    #expect(transition.phase == .idle)
+    #expect(transition.pose == nil)
+  }
+
+  @Test func `a pull arms at 90 points and disarms only after falling back past the hysteresis`() {
+    var now = ContinuousClock.now
+    let haptics = Haptics(now: { now }, recordsPlayed: true)
+    var threshold = HapticThreshold()
+    haptics.begin(&threshold)
+    transition.beginPull(tabID: "a", pageFrame: CGRect(x: 0, y: 0, width: 402, height: 874), pageCorner: 62)
+    for travel in [CGFloat(20), 95, 85, 70, 100, 140] {
+      transition.updatePull(travel: travel, velocity: 0)
+      haptics.track(&threshold, armed: transition.isArmed)
+      now += .milliseconds(100)
+    }
+    let outcome = transition.endPull(travel: 140, velocity: 0)
+    haptics.end(&threshold, committed: outcome == .deck)
+    #expect(outcome == .deck)
+    #expect(haptics.played == [.thresholdArm, .thresholdDisarm, .thresholdArm])
+  }
+
+  @Test func `a new pull catches the page where the landing left it`() {
+    transition.beginPull(tabID: "a", pageFrame: CGRect(x: 0, y: 0, width: 402, height: 874), pageCorner: 62)
+    transition.updatePull(travel: 150, velocity: 0)
+    let held = transition.progress
+    transition.endPull(travel: 150, velocity: 0)
+    transition.beginPull(tabID: "a", pageFrame: CGRect(x: 0, y: 0, width: 402, height: 874), pageCorner: 62)
+    #expect(transition.phase == .pulling(tabID: "a"))
+    #expect(abs(transition.progress - held) < 0.05)
+    transition.updatePull(travel: 0, velocity: 0)
+    #expect(abs(transition.progress - held) < 0.05)
+  }
+
+  @Test func `opening a card the pull is landing on continues from where it is`() {
+    transition.beginPull(tabID: "a", pageFrame: CGRect(x: 0, y: 0, width: 402, height: 874), pageCorner: 62)
+    transition.updatePull(travel: 150, velocity: 0)
+    let held = transition.progress
+    transition.endPull(travel: 150, velocity: 0)
+    transition.openCard(tabID: "a", cardFrame: card, cardCorner: 20)
+    #expect(transition.phase == .openingCard(tabID: "a"))
+    #expect(abs(transition.progress - held) < 0.05)
+  }
+
   @Test func `pulling past the card rises instead of shrinking further`() {
     transition.beginPull(tabID: "a", pageFrame: CGRect(x: 0, y: 0, width: 402, height: 874), pageCorner: 62)
     transition.updatePull(travel: 2000, velocity: 0)

@@ -39,19 +39,28 @@ struct DeckLayoutTests {
     #expect(abs(dx + departure) >= 2 * 165)
   }
 
-  @Test func `the pull lands past 90 points or on an upward flick`() {
-    #expect(DeckPull.lands(travel: 90, velocityY: 0))
-    #expect(!DeckPull.lands(travel: 89, velocityY: 0))
-    #expect(DeckPull.lands(travel: 16, velocityY: -900))
-    #expect(!DeckPull.lands(travel: 15, velocityY: -900))
-    #expect(!DeckPull.lands(travel: 300, velocityY: 250))
+  @Test(arguments: [
+    (CGFloat(90), CGFloat(0), true),
+    (89, 0, false),
+    (30, -1400, true),
+    (40, -100, false),
+    (392, -1400, true),
+    (300, 250, false),
+    (200, 120, true),
+  ])
+  func `the pull lands where its momentum would carry it, and a downward fling vetoes it`(travel: CGFloat, velocityY: CGFloat, lands: Bool) {
+    #expect(DeckPullDecision.lands(travel: travel, velocityY: velocityY) == lands)
   }
 
-  @Test func `the pull rubber bands past the card`() {
+  @Test func `the pull rubber bands past the card and a held pose maps back to its travel`() {
     #expect(DeckPull.shrink(travel: 150, pull: 300) == 0.5)
     let past = DeckPull.shrink(travel: 900, pull: 300)
     #expect(past > 1 && past < 1.35)
     #expect(DeckPull.speed(velocityY: -1_000_000, pull: 300) == 14)
+    for travel in [CGFloat(0), 120, 300, 480, 900] {
+      let shrink = DeckPull.shrink(travel: travel, pull: 300)
+      #expect(abs(DeckPull.travel(forShrink: shrink, pull: 300) - travel) < 0.001)
+    }
   }
 
   @Test func `space paging commits one page at half the width`() {

@@ -11,6 +11,7 @@ public final class SpringAnimator {
   @ObservationIgnored private let now: () -> Double
   @ObservationIgnored private let scale: Double
   @ObservationIgnored private var driver: FrameDriver?
+  @ObservationIgnored public var onValue: ((Double) -> Void)?
 
   public init(_ value: Double = 0, scale: Double = 1, now: @escaping () -> Double = { MediaClock.now() }) {
     self.value = value
@@ -40,11 +41,15 @@ public final class SpringAnimator {
   public func set(_ value: Double) {
     stop()
     self.value = value
+    onValue?(value)
   }
 
   @discardableResult
   public func stop() -> Double {
-    if isAnimating { value = presented }
+    if isAnimating {
+      value = presented
+      onValue?(value)
+    }
     spring = nil
     fade = nil
     completion = nil
@@ -78,18 +83,21 @@ public final class SpringAnimator {
         finish(at: spring.target)
       } else {
         value = spring.value(at: elapsed)
+        onValue?(value)
       }
     } else if let fade {
       if elapsed >= fade.duration {
         finish(at: fade.to)
       } else {
         value = presented
+        onValue?(value)
       }
     }
   }
 
   private func finish(at target: Double) {
     value = target
+    onValue?(value)
     spring = nil
     fade = nil
     driver?.stop()

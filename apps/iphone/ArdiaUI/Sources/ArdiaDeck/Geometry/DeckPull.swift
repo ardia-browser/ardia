@@ -5,12 +5,7 @@ nonisolated public enum DeckPull {
   public static let minReach: CGFloat = 80
   public static let travelShare: CGFloat = 0.34
   public static let overshoot: CGFloat = 0.35
-  public static let landsTravel: CGFloat = 90
-  public static let flick: CGFloat = 900
-  public static let flickTravel: CGFloat = 16
-  public static let back: CGFloat = 250
   public static let maxSpeed: CGFloat = 14
-  public static let hurryResponse: Double = 0.07
 
   public struct Target: Hashable, Sendable {
     public let screen: CGSize
@@ -36,10 +31,11 @@ nonisolated public enum DeckPull {
     return 1 + overshoot * (1 - exp(-(raw - 1) / overshoot))
   }
 
-  public static func lands(travel: CGFloat, velocityY: CGFloat) -> Bool {
-    if velocityY >= back { return false }
-    if travel >= landsTravel { return true }
-    return -velocityY >= flick && travel >= flickTravel
+  public static func travel(forShrink shrink: CGFloat, pull: CGFloat) -> CGFloat {
+    let share = max(shrink, 0)
+    if share <= 1 { return share * pull }
+    let limit = min((share - 1) / overshoot, 0.999)
+    return pull * (1 - overshoot * log(1 - limit))
   }
 
   public static func speed(velocityY: CGFloat, pull: CGFloat) -> CGFloat {

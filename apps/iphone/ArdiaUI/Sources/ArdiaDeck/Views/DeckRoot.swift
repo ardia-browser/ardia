@@ -38,6 +38,10 @@ public struct DeckRoot: View {
       .onChange(of: geometry) { _, next in configure(next) }
     }
     .onAppear { enter() }
+    .onChange(of: controller.transition.phase) { _, phase in
+      if case .openingCard = phase { return }
+      openingTab = nil
+    }
     .onChange(of: app.tabs.revision) { _, _ in controller.deck.refresh() }
     .confirmationDialog(
       controller.deck.confirmation?.title ?? "",
@@ -95,8 +99,18 @@ public struct DeckRoot: View {
     openingTab = tab
     let corner = controller.deck.layout == .grid ? DeckGridLayout(geometry: geometry).corner : geometry.cardCorner * frame.width / geometry.cardWidth
     let deck = controller.deck
+    guard !tab.url.isEmpty else {
+      controller.transition.openCard(tabID: tab.id, cardFrame: frame, cardCorner: corner) {
+        deck.open(tab)
+        openingTab = nil
+      }
+      return
+    }
     controller.transition.openCard(tabID: tab.id, cardFrame: frame, cardCorner: corner) {
-      deck.open(tab)
+      openingTab = nil
+    }
+    if !deck.open(tab) {
+      controller.transition.finish()
       openingTab = nil
     }
   }

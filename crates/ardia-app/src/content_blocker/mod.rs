@@ -1010,9 +1010,9 @@ impl AppCoordinator {
         }
     }
 
-    pub fn revive_content_blocker(&self) {
+    pub fn revive_content_blocker(&self) -> bool {
         if self.blocker_extension().is_none() {
-            return;
+            return false;
         }
         let now = self.clock_now();
         {
@@ -1026,20 +1026,21 @@ impl AppCoordinator {
                 .revived_at
                 .is_some_and(|at| now.saturating_duration_since(at) < REVIVE_EVERY);
             if !stuck || blocker.launch_reading || blocker.reviving || recent {
-                return;
+                return false;
             }
             blocker.reviving = true;
             blocker.revived_at = Some(now);
         }
         let reading = Reading(self.weak(), |blocker| &mut blocker.reviving);
         let Some(read) = self.read_content_blocker() else {
-            return;
+            return false;
         };
         ardia_telemetry::counts::count("content_blocker_revived");
         self.spawn(async move {
             let _reading = reading;
             read.await;
         });
+        true
     }
 
     fn read_content_blocker_at_launch(&self) {
@@ -1069,6 +1070,7 @@ impl AppCoordinator {
                 let Some(coordinator) = me.upgrade() else {
                     return;
                 };
+                coordinator.bridge.lock().blocker.launch_read_due = None;
                 if coordinator.is_shutting_down() {
                     return;
                 }

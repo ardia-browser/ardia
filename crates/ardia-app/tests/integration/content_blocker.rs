@@ -433,9 +433,11 @@ fn the_launch_read_stops_asking_a_blocker_that_never_answers() {
 fn features_status_asks_a_blocker_stuck_unavailable_again_once_the_launch_read_ends() {
     let launch = SlowLaunch::start(usize::MAX);
     launch.wait_for_failed_read(1);
-    launch.features_status();
-    launch.app.revive_content_blocker();
-    assert_eq!(launch.reads(), 1, "never overlaps the launch read");
+    assert!(
+        !launch.app.revive_content_blocker(),
+        "never overlaps the launch read"
+    );
+    assert_eq!(launch.reads(), 1);
 
     launch.run_launch_read();
     launch.wait_for_launch_read_to_end();
@@ -446,7 +448,6 @@ fn features_status_asks_a_blocker_stuck_unavailable_again_once_the_launch_read_e
         .answers_from
         .store(0, std::sync::atomic::Ordering::SeqCst);
     launch.features_status();
-    launch.features_status();
     launch.wait_until_ready();
     assert_eq!(launch.reads(), gave_up_after + 1);
     assert!(launch.settings_available());
@@ -454,11 +455,12 @@ fn features_status_asks_a_blocker_stuck_unavailable_again_once_the_launch_read_e
         launch.features_status()["adBlocker"]["settingsAvailable"],
         true
     );
-    assert_eq!(
-        launch.reads(),
-        gave_up_after + 1,
+    launch.advance(REVIVE_EVERY);
+    assert!(
+        !launch.app.revive_content_blocker(),
         "a ready blocker isn't asked again"
     );
+    assert_eq!(launch.reads(), gave_up_after + 1);
 }
 
 #[test]
@@ -468,11 +470,11 @@ fn features_status_asks_a_stuck_blocker_at_most_every_revive_interval() {
     launch.wait_for_launch_read_to_end();
     let gave_up_after = launch.reads();
 
-    launch.features_status();
+    assert!(launch.app.revive_content_blocker());
     launch.wait_for_failed_read(gave_up_after + 1);
-    launch.features_status();
+    assert!(!launch.app.revive_content_blocker());
     launch.advance(REVIVE_EVERY - Duration::from_millis(1));
-    launch.features_status();
+    assert!(!launch.app.revive_content_blocker());
     assert_eq!(launch.reads(), gave_up_after + 1);
 
     launch.advance(Duration::from_millis(1));

@@ -2124,7 +2124,7 @@ impl SyncEngine {
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
-        let split_history = vault.relay_client().is_some();
+        let split_history = vault.is_relay();
         for (profile_id, link) in links_now {
             let profile = ProfileId::new(profile_id.as_str());
             let exists = view.member(&profile);

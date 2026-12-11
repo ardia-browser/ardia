@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use crate::primitives::a11y::Accessible;
 use crate::scale::px;
+use crate::sidebar::motion_clock;
 use ardia_state::TabId;
 use ardia_state::splits::SplitView;
 use ardia_state::tabs::Tab;
@@ -954,7 +955,7 @@ fn keyed_row_wrapper(
             key,
             if above { pitch } else { 0.0 },
             if below { pitch } else { 0.0 },
-            std::time::Instant::now(),
+            motion_clock::now(),
         )
     });
     let collapse = room.hidden.then(|| room.collapse.unwrap_or(0.0));

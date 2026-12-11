@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use crate::primitives::a11y::Accessible;
 use crate::scale::{px, snap_to_device};
+use crate::sidebar::motion_clock;
 use ardia_state::group_names::{Member, group_label};
 use ardia_state::groups::{self, GroupColor, TabGroup};
 use ardia_state::{Action, GroupId, GroupPatch, TabId};
@@ -434,7 +435,7 @@ impl RenderOnce for MeetingLabel {
             .filter(|m| m.ended_at.is_none() && m.end.is_some());
         if meeting.is_some() {
             let due = MEETING_TICK.with(|t| {
-                let now = std::time::Instant::now();
+                let now = motion_clock::now();
                 let due = t.get().is_none_or(|at| now >= at);
                 if due {
                     t.set(Some(now + std::time::Duration::from_secs(5)));

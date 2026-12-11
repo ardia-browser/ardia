@@ -12,6 +12,7 @@ use super::flow::Source;
 use super::parts::{self, BUTTON_HEIGHT, Ink};
 use crate::icon_picker::symbols::{SymbolWeight, symbol};
 use crate::scale::px;
+use crate::sidebar::motion_clock;
 use crate::window::motion::{Curve, Motion};
 
 pub const LAYOUT_SHIFT: Duration = Duration::from_millis(300);
@@ -690,7 +691,7 @@ impl OnboardingWindowView {
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let now = Instant::now();
+        let now = motion_clock::now();
         let ink = self.ink();
         let source = self.flow.source;
         let tile = source

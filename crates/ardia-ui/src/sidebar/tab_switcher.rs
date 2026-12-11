@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use crate::scale::px;
+use crate::sidebar::motion_clock;
 use ardia_state::settings::{TabSwitcherOrder, TabSwitcherView};
 use ardia_state::shortcuts::Modifiers;
 use ardia_state::tabs::Tab;
@@ -1311,7 +1312,7 @@ fn wheel(
             return;
         }
         cx.stop_propagation();
-        let now = Instant::now();
+        let now = motion_clock::now();
         let first = SWITCHERS.with(|s| {
             let mut s = s.borrow_mut();
             let open = s.get_mut(&key)?;
@@ -1580,7 +1581,7 @@ pub fn overlay(c: &Chrome) -> Option<AnyElement> {
     let key = c.window.id.as_str().to_owned();
     sync_tabs(c.state, &key);
     let sweep = retired_picture_sweep(c);
-    let now = Instant::now();
+    let now = motion_clock::now();
     let Some(open) = SWITCHERS.with(|s| s.borrow().get(&key).cloned()) else {
         return sweep;
     };

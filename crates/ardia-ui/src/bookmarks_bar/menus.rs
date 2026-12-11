@@ -5,6 +5,7 @@ use std::time::Duration;
 use crate::primitives::a11y::{Accessible, Role};
 use crate::primitives::cover_probe::CoverProbe;
 use crate::scale::px;
+use crate::sidebar::motion_clock;
 use ardia_state::BookmarkId;
 use ardia_state::bookmarks::{BookmarkNode, BookmarkTree};
 use gpui::{
@@ -179,7 +180,7 @@ fn hover_row(
     pointer: gpui::Point<gpui::Pixels>,
     cx: &mut App,
 ) {
-    let now = std::time::Instant::now();
+    let now = motion_clock::now();
     let (generation, delay) = ctx.ui.update(cx, |ui, _| {
         ui.hover_generation += 1;
         ui.hovered_row = Some(row_key(level, id));
@@ -332,7 +333,7 @@ fn menu_row(
     let key = row_key(level, id);
     let drag = BarDrag {
         ui: ctx.ui.clone(),
-        since: std::time::Instant::now(),
+        since: motion_clock::now(),
         id: id.clone(),
         title: SharedString::from(title.clone()),
         favicon: favicon.clone(),
@@ -397,7 +398,7 @@ fn menu_row(
         })
         .on_mouse_move(move |event, _, cx| {
             let row_k = row_key(level, &hover_id);
-            let now = std::time::Instant::now();
+            let now = motion_clock::now();
             let release = hover.ui.update(cx, |ui, _| {
                 if open {
                     ui.aim_from = Some((level, event.position));
@@ -629,7 +630,7 @@ pub fn render_panels(
     window: &mut Window,
     cx: &mut App,
 ) -> Vec<AnyElement> {
-    let now = std::time::Instant::now();
+    let now = motion_clock::now();
     let close_ms = crate::primitives::tokens::duration::FAST;
     let open_ms = crate::primitives::tokens::duration::BASE;
     ctx.ui.update(cx, |ui, _| {

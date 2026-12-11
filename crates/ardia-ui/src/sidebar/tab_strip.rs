@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::scale::px;
+use crate::sidebar::motion_clock;
 use ardia_state::actions::{Action, GroupPatch};
 use ardia_state::settings::ContainerIndicator;
 use ardia_state::tabs::Tab;
@@ -466,7 +467,7 @@ fn note_switch_press(window: &str, tab: &TabId, point: gpui::Point<gpui::Pixels>
         *press.borrow_mut() = Some(SwitchPress {
             window: window.to_owned(),
             tab: tab.clone(),
-            at: std::time::Instant::now(),
+            at: motion_clock::now(),
             point,
         })
     });
@@ -486,7 +487,7 @@ pub fn switched_by_press_within(
             );
             press.window == window
                 && &press.tab == tab
-                && press.at.elapsed() < within
+                && motion_clock::since(press.at) < within
                 && dx.hypot(dy) < TAB_CLICK_SLOP
         })
     })
@@ -549,7 +550,7 @@ fn press_handlers_in(
                     return;
                 }
                 note_switch_press(&window_key, &id, click.up.position);
-                crate::sidebar::strip_counts::note_pick(&pick_window, std::time::Instant::now());
+                crate::sidebar::strip_counts::note_pick(&pick_window, motion_clock::now());
             }
             emit.send(
                 Msg::PickTab {
@@ -603,7 +604,7 @@ fn press_handlers_in(
             && !event.modifiers.shift
         {
             note_switch_press(&press_window, &press_tab, event.position);
-            crate::sidebar::strip_counts::note_pick(&pick_window, std::time::Instant::now());
+            crate::sidebar::strip_counts::note_pick(&pick_window, motion_clock::now());
         }
         if event.modifiers.alt
             && event.modifiers.shift
@@ -3991,10 +3992,7 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
                 };
                 if strip_scrolls_toward(&strip, strip_wheel_along(event.delta)) {
                     crate::sidebar::strip_hover::interrupt(snap_window.as_str(), window);
-                    crate::sidebar::strip_counts::note_scrolled(
-                        &snap_window,
-                        std::time::Instant::now(),
-                    );
+                    crate::sidebar::strip_counts::note_scrolled(&snap_window, motion_clock::now());
                 }
                 if strip_scrolls_toward(&strip, dx) {
                     return;

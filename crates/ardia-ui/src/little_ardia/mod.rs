@@ -3,6 +3,7 @@ use std::time::Instant;
 
 use crate::primitives::a11y::Accessible;
 use crate::scale::px;
+use crate::sidebar::motion_clock;
 use ardia_state::windows::{CommandBarPlacementState, CommandBarState};
 use ardia_state::{Action, BrowserState, Interest, Topics, WindowId};
 use ardia_theme::layout::LITTLE_ARDIA_BAR_HEIGHT;
@@ -220,9 +221,9 @@ impl LittleArdiaWindowView {
         view.backdrop.aim(
             view.look.backdrop(crate::window::looks_active(window)),
             false,
-            Instant::now(),
+            motion_clock::now(),
         );
-        view.backdrop.apply(window, Instant::now());
+        view.backdrop.apply(window, motion_clock::now());
         view.backdrop.place_lights(
             traffic_light_origin(ardia_theme::layout::lights::LITTLE_ARDIA_CENTER),
             window,
@@ -320,7 +321,7 @@ impl LittleArdiaWindowView {
             self.backdrop.aim(
                 self.look.backdrop(crate::window::looks_active(window)),
                 false,
-                Instant::now(),
+                motion_clock::now(),
             );
         }
         let state = Arc::clone(&self.state);
@@ -785,7 +786,7 @@ impl LittleArdiaWindowView {
             &self.state,
             &self.window_id,
             &[],
-            Instant::now(),
+            motion_clock::now(),
         );
         if let Some(command) = command {
             self.host.run_app_command(self.window_id.clone(), command);
@@ -1012,7 +1013,7 @@ impl LittleArdiaWindowView {
             reduce: cx.reduce_motion(),
             leaving: &mut self.leaving,
             zoom: &mut self.zoom,
-            now: Instant::now(),
+            now: motion_clock::now(),
         };
         self.pinch.step(event, &mut motion);
         cx.notify();
@@ -1079,7 +1080,7 @@ impl LittleArdiaWindowView {
         let height = self.history_swipe.pane_height();
         let out = self
             .history_swipe
-            .on_swipe(swipe, height, items, Instant::now());
+            .on_swipe(swipe, height, items, motion_clock::now());
         let state = Arc::clone(&self.state);
         for msg in
             crate::window::swipe_overlay::effects_msgs(&state, host.as_ref(), &self.window_id, out)
@@ -1099,9 +1100,9 @@ impl LittleArdiaWindowView {
         if self.leaving || window.is_fullscreen() {
             return;
         }
-        let outcome = self
-            .swipe
-            .on_swipe(swipe, can_go_back, cx.reduce_motion(), Instant::now());
+        let outcome =
+            self.swipe
+                .on_swipe(swipe, can_go_back, cx.reduce_motion(), motion_clock::now());
         if outcome == gestures::SwipeOutcome::Close {
             self.leave_by_swipe();
         }
@@ -1202,7 +1203,7 @@ impl LittleArdiaWindowView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         self.backdrop.fit(&self.look, window);
-        if self.backdrop.apply(window, Instant::now()) {
+        if self.backdrop.apply(window, motion_clock::now()) {
             window.request_animation_frame();
         }
         let state = Arc::clone(&self.state);
@@ -1216,7 +1217,7 @@ impl LittleArdiaWindowView {
             crate::window::layout::window_corner_in(self.host.window_corner(window));
         let window_radius = window_corner.windowed;
         let radius = ardia_theme::layout::PageFrame::concentric(inset, window_radius).radius;
-        let now = Instant::now();
+        let now = motion_clock::now();
         let zoom = self.zoom.value(now);
         let swipe_x = self.swipe.offset(now);
         if self.swipe.left(now) {

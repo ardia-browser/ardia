@@ -121,51 +121,62 @@ mod tests {
         assert!(!kept.contains("mod tests"));
     }
 
+    const MEASURES_REAL_TIME: &[&str] = &[
+        "sidebar/motion_clock.rs",
+        "press_telemetry.rs",
+        "launch_frames.rs",
+        "content/stop_breathing.rs",
+        "settings/section_telemetry.rs",
+        "settings/updates.rs",
+        "window/swipe_tracker.rs",
+    ];
+
+    fn reads_the_wall_clock(product: &str) -> bool {
+        product.contains("Instant::now") || product.contains(".elapsed()")
+    }
+
+    fn production_sources(dir: &std::path::Path, src: &std::path::Path, out: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).expect("the source folder") {
+            let path = entry.expect("a source entry").path();
+            let rel = path
+                .strip_prefix(src)
+                .expect("inside src")
+                .to_string_lossy()
+                .replace('\\', "/");
+            if path.is_dir() {
+                if rel != "tests" {
+                    production_sources(&path, src, out);
+                }
+            } else if rel.ends_with(".rs") && !rel.ends_with("_tests.rs") {
+                out.push(rel);
+            }
+        }
+    }
+
     #[test]
-    fn sidebar_motion_reads_the_motion_clock_so_tests_can_step_it() {
+    fn ui_motion_reads_the_motion_clock_so_tests_can_step_it() {
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        for file in [
-            "sidebar/drag.rs",
-            "sidebar/drag_motion.rs",
-            "sidebar/list_motion.rs",
-            "sidebar/pager.rs",
-            "swipe_pager.rs",
-            "onboarding/mod.rs",
-            "onboarding/overlay_motion.rs",
-            "onboarding/section_pager.rs",
-            "sidebar/group_list/motion.rs",
-            "content/pane_drag.rs",
-            "window/hover_hold.rs",
-            "sidebar/footer.rs",
-            "window/sidebar_peek.rs",
-            "window/parts.rs",
-            "sidebar/row_look.rs",
-            "sidebar/selected_pill.rs",
-            "primitives/hover_fill.rs",
-            "sidebar/scroll_hold.rs",
-            "sidebar/dock_drag.rs",
-            "sidebar/strip_motion.rs",
-            "window/backdrop.rs",
-            "window/swipe_overlay.rs",
-            "window/page_overlays.rs",
-            "popovers/downloads.rs",
-            "onboarding/anon.rs",
-            "media/sidebar_player.rs",
-            "content/auto_hide.rs",
-            "sidebar/hover_card.rs",
-            "sidebar/strip_hover.rs",
-            "sidebar/scroll_edge.rs",
-            "popovers/closing.rs",
-        ] {
-            let text = std::fs::read_to_string(src.join(file)).expect("the motion source");
-            let product = production_code(&text);
+        let mut files = Vec::new();
+        production_sources(&src, &src, &mut files);
+        files.sort();
+        assert!(files.len() > 100, "the walk found the crate's sources");
+        let offenders: Vec<&String> = files
+            .iter()
+            .filter(|file| !MEASURES_REAL_TIME.contains(&file.as_str()))
+            .filter(|file| {
+                let text = std::fs::read_to_string(src.join(file)).expect("the source");
+                reads_the_wall_clock(&production_code(&text))
+            })
+            .collect();
+        assert!(
+            offenders.is_empty(),
+            "these read the wall clock (Instant::now or .elapsed()); use motion_clock::now() and motion_clock::since(..) so a film that steps the clock draws the same frame every run: {offenders:?}"
+        );
+        for file in MEASURES_REAL_TIME {
+            let text = std::fs::read_to_string(src.join(file)).expect("an allowed source");
             assert!(
-                !product.contains("Instant::now"),
-                "{file} reads the wall clock; use motion_clock::now() so a film that steps the clock sees the same time"
-            );
-            assert!(
-                !product.contains(".elapsed()"),
-                "{file} reads wall-clock elapsed(); use motion_clock::since(...) so stepped-clock tests advance it deterministically"
+                reads_the_wall_clock(&production_code(&text)),
+                "{file} no longer reads the wall clock; drop it from MEASURES_REAL_TIME"
             );
         }
     }

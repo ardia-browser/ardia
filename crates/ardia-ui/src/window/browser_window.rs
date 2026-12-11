@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::scale::px;
+use crate::sidebar::motion_clock;
 use ardia_state::model::{EffectiveLayout, SidebarSide};
 use ardia_state::omnibox::url::resolve_input;
 use ardia_state::tabs::{FindState, Tab};
@@ -3881,7 +3882,7 @@ impl BrowserWindowView {
             self.glow_end_task = None;
             return;
         };
-        let ends_at = Instant::now() + glow_left;
+        let ends_at = motion_clock::now() + glow_left;
         if self
             .glow_end_task
             .as_ref()
@@ -3912,7 +3913,7 @@ impl BrowserWindowView {
                 host.tab_native_views(tab.clone())
                     .is_some_and(|views| views.page_view.is_some())
             },
-            Instant::now(),
+            motion_clock::now(),
         );
         if self.new_tab_linger.over(active.as_ref()).is_none() {
             self.new_tab_linger_task = None;
@@ -3927,7 +3928,7 @@ impl BrowserWindowView {
                 .await;
             let _ = this.update(cx, |view, cx| {
                 let ended = ardia_telemetry::counts::counting_under(consent, || {
-                    view.new_tab_linger.expire(&lingering, Instant::now())
+                    view.new_tab_linger.expire(&lingering, motion_clock::now())
                 });
                 if ended {
                     cx.notify();
@@ -4086,9 +4087,9 @@ impl BrowserWindowView {
         let full = self.window_full_screen(window);
         self.full_screen_counts
             .note(page.as_ref(), entry_kind(takes_window, full));
-        let step = self
-            .page_full_screen
-            .step(page.as_ref(), takes_window, full, Instant::now());
+        let step =
+            self.page_full_screen
+                .step(page.as_ref(), takes_window, full, motion_clock::now());
         use crate::window::page_full_screen::Step;
         match step {
             Step::Stay => {}
@@ -4219,12 +4220,12 @@ impl BrowserWindowView {
                 let toggles = view.window_full_screen(window) != on;
                 view.set_window_full_screen(on, window, cx);
                 if on && toggles {
-                    view.cover_turns.count_window_start(Instant::now());
+                    view.cover_turns.count_window_start(motion_clock::now());
                 }
                 if toggles && !covered.is_empty() {
                     let replaced = view.covers.replace(Covers {
                         tabs: covered,
-                        since: Instant::now(),
+                        since: motion_clock::now(),
                         transitions,
                     });
                     for (tab, cover) in replaced.map(|old| old.tabs).unwrap_or_default() {
@@ -4246,7 +4247,7 @@ impl BrowserWindowView {
             return;
         };
         let transitions = self.host.window_transitions(&self.window_id);
-        if !covers.lifts(transitions, Instant::now()) {
+        if !covers.lifts(transitions, motion_clock::now()) {
             self.uncover_tick = Some(cx.spawn_in(window, async move |view, cx| {
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(100))
@@ -4279,7 +4280,7 @@ impl BrowserWindowView {
         }
         let recorded = browser.is_full_screen();
         let full = self.window_full_screen(window);
-        let now = Instant::now();
+        let now = motion_clock::now();
         use crate::window::full_screen_restore::{FullScreenRestore, Turn, saved_order};
         if !cx.default_global::<FullScreenRestore>().armed() {
             let order = saved_order(&self.state);

@@ -3,6 +3,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use crate::scale::px;
+use crate::sidebar::motion_clock;
 use gpui::{
     AnyElement, App, Bounds, DragMoveEvent, ElementId, Hsla, IntoElement, MouseButton,
     MouseDownEvent, ParentElement, Pixels, RenderOnce, SharedString, Styled, Window, canvas, div,
@@ -216,7 +217,7 @@ impl Toggle {
 
 impl RenderOnce for Toggle {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let now = Instant::now();
+        let now = motion_clock::now();
         let on = self.on;
         let look = self.look;
         let m = look.metrics();
@@ -249,7 +250,7 @@ impl RenderOnce for Toggle {
                 this.on_click(move |_, window, cx| {
                     cx.stop_propagation();
                     let next = state.update(cx, |motion, cx| {
-                        let next = motion.press(Instant::now(), asks_first);
+                        let next = motion.press(motion_clock::now(), asks_first);
                         cx.notify();
                         next
                     });
@@ -606,7 +607,7 @@ impl Segmented {
 impl RenderOnce for Segmented {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         use segmented_metrics as seg;
-        let now = Instant::now();
+        let now = motion_clock::now();
         let reduce = cx.reduce_motion();
         let p = self.p;
         let selected = self.selected;
@@ -1011,7 +1012,7 @@ fn ring_check(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let now = Instant::now();
+    let now = motion_clock::now();
     let (side, glyph) = size.ring();
     let state = window.use_keyed_state(
         ElementId::NamedChild(std::sync::Arc::new(id), "ring".into()),
@@ -1247,7 +1248,7 @@ impl RenderOnce for Swatch {
                         .children(self.children),
                 );
         }
-        let now = Instant::now();
+        let now = motion_clock::now();
         let selected = self.selected;
         let state = window.use_keyed_state(self.id, cx, |_, _| SwatchMotion {
             selected,

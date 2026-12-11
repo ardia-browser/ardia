@@ -28,6 +28,7 @@ use crate::settings::data::{InstalledExtension, SettingsQuery};
 use crate::settings::panes::{POPUP_HEIGHT, menu_command};
 use crate::settings::rows::Pane;
 use crate::settings::subpages::{self, Detail};
+use crate::sidebar::motion_clock;
 
 pub const COMMAND: &str = "settings:extras:";
 pub const SETUP_CODE_HINT: &str = "Paste the code from the demo on ardia.dev to bring over the layout, look and pinned apps you picked there.";
@@ -1734,11 +1735,10 @@ pub fn pairing_rows(view: &SettingsWindowView, extension_id: &str) -> Vec<AnyEle
     }
     let button = if PLATFORM == Platform::Linux {
         let command = linux_allow_command();
-        let copied = view
-            .extras
-            .copied
-            .as_ref()
-            .is_some_and(|(text, at)| *text == command && at.elapsed() < COPIED_FOR);
+        let copied =
+            view.extras.copied.as_ref().is_some_and(|(text, at)| {
+                *text == command && motion_clock::since(*at) < COPIED_FOR
+            });
         PushButton::new(
             "pairing-copy",
             if copied { "Copied" } else { "Copy Command" },
@@ -1799,7 +1799,7 @@ pub fn run(
         "install" | "again" => install_official(view, argument.to_owned(), cx),
         "copy" => {
             cx.write_to_clipboard(ClipboardItem::new_string(argument.to_owned()));
-            view.extras.copied = Some((argument.to_owned(), Instant::now()));
+            view.extras.copied = Some((argument.to_owned(), motion_clock::now()));
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(COPIED_FOR).await;
                 let _ = this.update(cx, |_, cx| cx.notify());

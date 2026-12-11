@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::scale::px;
+use crate::sidebar::motion_clock;
 use ardia_state::history::History;
 use ardia_state::{Action, ProfileId, TabId, WindowId};
 use ardia_theme::layout::panel;
@@ -281,7 +282,7 @@ impl HistoryUi {
 
     fn settle_wait(&self) -> Duration {
         self.last_scroll.map_or(Duration::ZERO, |at| {
-            SCROLL_SETTLE.saturating_sub(at.elapsed())
+            SCROLL_SETTLE.saturating_sub(motion_clock::since(at))
         })
     }
 
@@ -754,7 +755,7 @@ fn history_list(ctx: &Ctx, state: &HistoryUi) -> AnyElement {
         .overflow_y_scroll()
         .track_scroll(&state.scroll)
         .on_scroll(move |_, _, cx| {
-            scrolled.update(cx, |ui, _| ui.last_scroll = Some(Instant::now()));
+            scrolled.update(cx, |ui, _| ui.last_scroll = Some(motion_clock::now()));
         })
         .on_key_down(move |event: &KeyDownEvent, window, cx| list_key(&keys, event, window, cx))
         .on_action(move |_: &Dismiss, _, cx| dismiss_selection(&dismiss, cx))

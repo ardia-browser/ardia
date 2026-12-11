@@ -11,6 +11,7 @@ use smallvec::SmallVec;
 
 use crate::primitives::fade_label::single_line;
 use crate::scale;
+use crate::sidebar::motion_clock;
 
 pub const FADE: f32 = 12.0;
 pub const FADE_STEPS: usize = 6;
@@ -63,12 +64,12 @@ fn sync_group(key: &str, reset: &str, iterations: i32) {
             reset: reset.to_owned(),
             iterations,
             overflows: HashMap::new(),
-            started: Instant::now(),
+            started: motion_clock::now(),
         });
         if group.reset != reset || group.iterations != iterations {
             group.reset = reset.to_owned();
             group.iterations = iterations;
-            group.started = Instant::now();
+            group.started = motion_clock::now();
         }
     });
 }
@@ -83,7 +84,7 @@ fn report(key: &str, line: &'static str, overflow: f32) {
             let before = max_overflow(&group.overflows);
             group.overflows.insert(line, overflow);
             if (max_overflow(&group.overflows) - before).abs() > f32::EPSILON {
-                group.started = Instant::now();
+                group.started = motion_clock::now();
             }
         }
     });
@@ -92,7 +93,7 @@ fn report(key: &str, line: &'static str, overflow: f32) {
 fn group_progress(key: &str) -> (f32, bool) {
     GROUPS.with(|groups| {
         groups.borrow().get(key).map_or((0.0, false), |group| {
-            let elapsed = group.started.elapsed().as_secs_f64() * 1000.0;
+            let elapsed = motion_clock::since(group.started).as_secs_f64() * 1000.0;
             progress_at(elapsed, max_overflow(&group.overflows), group.iterations)
         })
     })

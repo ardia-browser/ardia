@@ -20,6 +20,7 @@ use crate::chrome_slots::{SlotId, native_slot};
 use crate::plugins::markdown::{Block, Span, parse_markdown};
 use crate::primitives::text_input::{InputEvent, InputStyle, TextInput};
 use crate::primitives::virtual_list::{self, VirtualItem};
+use crate::sidebar::motion_clock;
 use crate::window::viewports::tab_viewport;
 
 pub const MAX_MARKDOWN_BYTES: usize = 256 * 1024;
@@ -1491,7 +1492,7 @@ impl AnimatedState {
             height: None,
             opacity: None,
             radius: None,
-            last_frame: Instant::now(),
+            last_frame: motion_clock::now(),
             was_moving: false,
         }
     }
@@ -1567,7 +1568,7 @@ impl NativeWidget for AnimatedWidget {
             .and_then(|raw| parse_canvas_color(raw, cx.palette));
         let state = window.use_keyed_state(cx.id.clone(), app, |_, _| AnimatedState::new());
         let (x, y, w, h, opacity, radius, moving, settled) = state.update(app, |anim, _| {
-            let now = Instant::now();
+            let now = motion_clock::now();
             let dt = now.saturating_duration_since(anim.last_frame).as_secs_f32();
             anim.last_frame = now;
             let (x, mx) = AnimatedState::update_channel(&mut anim.x, target_x, dt, spec);

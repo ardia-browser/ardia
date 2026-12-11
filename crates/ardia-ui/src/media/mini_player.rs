@@ -21,6 +21,7 @@ use crate::primitives::controls::tooltip;
 use crate::primitives::favicon::render_favicon;
 use crate::primitives::theme_bridge::hsla;
 use crate::scale::px;
+use crate::sidebar::motion_clock;
 use crate::window::chrome::Chrome;
 
 pub const WIDTH: f32 = 320.0;
@@ -422,10 +423,10 @@ fn art_fade(url: &str) -> f32 {
         if seen.len() > 64 {
             seen.clear();
         }
-        *seen.entry(url.to_owned()).or_insert_with(Instant::now)
+        *seen.entry(url.to_owned()).or_insert_with(motion_clock::now)
     });
     crate::primitives::appear::timing_default(
-        (started.elapsed().as_secs_f32() * 1000.0 / ART_FADE_MS).clamp(0.0, 1.0),
+        (motion_clock::since(started).as_secs_f32() * 1000.0 / ART_FADE_MS).clamp(0.0, 1.0),
     )
 }
 

@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::scale::px;
+use crate::sidebar::motion_clock;
 use ardia_state::{BrowserState, Interest, ProfileId, Topics};
 use ardia_theme::layout::lights;
 use gpui::{
@@ -189,9 +190,9 @@ impl ImportWindowView {
         view.backdrop.aim(
             view.look.backdrop(crate::window::looks_active(window)),
             false,
-            Instant::now(),
+            motion_clock::now(),
         );
-        view.backdrop.apply(window, Instant::now());
+        view.backdrop.apply(window, motion_clock::now());
         view.backdrop
             .place_lights(traffic_light_origin(lights::SETTINGS_CENTER), window);
         window.focus(&view.focus, cx);
@@ -359,10 +360,10 @@ impl ImportWindowView {
             self.backdrop.aim(
                 self.look.backdrop(crate::window::looks_active(window)),
                 false,
-                Instant::now(),
+                motion_clock::now(),
             );
         }
-        self.backdrop.apply(window, Instant::now());
+        self.backdrop.apply(window, motion_clock::now());
         if self
             .target
             .as_ref()
@@ -433,7 +434,7 @@ impl ImportWindowView {
         let after_run = self.host.import_progress().map(|progress| progress.run);
         self.stage = Stage::Started {
             source: plan.source_name.clone(),
-            at: Instant::now(),
+            at: motion_clock::now(),
             after_run,
         };
         self.target_menu = false;
@@ -1874,7 +1875,7 @@ fn footer_button(
 
 impl Render for ImportWindowView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.backdrop.apply(window, Instant::now());
+        self.backdrop.apply(window, motion_clock::now());
         let p = self.look.p;
         let done = self
             .progress

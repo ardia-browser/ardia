@@ -15,6 +15,7 @@ use ardia_state::windows::Popover;
 use gpui::{Context, Task, Window};
 
 use crate::msg::Msg;
+use crate::sidebar::motion_clock;
 use crate::window::browser_window::BrowserWindowView;
 
 pub use model::{SiteAnswer, SitePage, SitePanel};
@@ -100,7 +101,7 @@ impl SiteUi {
 
     pub fn guarded(guarded: bool) -> Self {
         SiteUi {
-            born: Some(Instant::now()),
+            born: Some(motion_clock::now()),
             guarded,
             ..SiteUi::default()
         }
@@ -112,7 +113,7 @@ impl SiteUi {
             if seen.len() > 64 {
                 seen.clear();
             }
-            seen.insert(key.to_owned(), Instant::now());
+            seen.insert(key.to_owned(), motion_clock::now());
         }
     }
 
@@ -213,7 +214,7 @@ impl BrowserWindowView {
                 self.site_answer(tab, answer, window, cx);
             }
             SiteMsg::Guarded { key, then } => {
-                if self.site.input_allowed(&key, Instant::now()) {
+                if self.site.input_allowed(&key, motion_clock::now()) {
                     for msg in then {
                         self.handle(msg, window, cx);
                     }
@@ -225,7 +226,7 @@ impl BrowserWindowView {
             SiteMsg::ExternalAlways { id, on } => {
                 if self
                     .site
-                    .input_allowed(&format!("external:{id}"), Instant::now())
+                    .input_allowed(&format!("external:{id}"), motion_clock::now())
                 {
                     self.site.external_always = Some((id, on));
                 }

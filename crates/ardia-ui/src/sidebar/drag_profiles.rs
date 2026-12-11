@@ -7,6 +7,7 @@ use gpui::{App, Bounds, Pixels, Point, Window};
 use crate::host::UiHost;
 use crate::msg::{Emit, Msg};
 use crate::sidebar::drag::{self, DragKind, DragState, with_drag};
+use crate::sidebar::motion_clock;
 use crate::window::chrome::TabDrag;
 
 pub const PROFILE_HOLD_MS: u64 = 500;
@@ -50,7 +51,7 @@ pub fn aim_dot(s: &mut DragState, profile: &ProfileId, shown: &ProfileId, inside
     if inside {
         s.over_profile = Some(profile.clone());
         if profile != shown && !mine(hold_before.as_ref()) {
-            s.profile_hold = Some((profile.clone(), Instant::now()));
+            s.profile_hold = Some((profile.clone(), motion_clock::now()));
             hold_started = true;
         }
     } else {
@@ -135,7 +136,7 @@ impl DotTarget {
                 .await;
             let _ = cx.update(|window, cx| {
                 let key = target.window.as_str().to_owned();
-                if !with_drag(&key, |s| hold_ripe(s, &target.profile, Instant::now())) {
+                if !with_drag(&key, |s| hold_ripe(s, &target.profile, motion_clock::now())) {
                     return;
                 }
                 target.host.haptic_alignment();

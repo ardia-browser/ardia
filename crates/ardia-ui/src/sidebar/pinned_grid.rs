@@ -5,6 +5,7 @@ use ardia_state::{ProfileId, TabId};
 
 use crate::primitives::a11y::Accessible;
 use crate::scale::px;
+use crate::sidebar::motion_clock;
 use ardia_state::tabs::Tab;
 use ardia_theme::layout::sidebar;
 use ardia_theme::{
@@ -1332,7 +1333,7 @@ pub fn pinned_grid(
         c.window.id.as_str(),
         &cell_heads,
         folder_target.as_ref(),
-        std::time::Instant::now(),
+        motion_clock::now(),
     );
     let target = GridTarget {
         window: c.window.id.as_str().to_owned(),

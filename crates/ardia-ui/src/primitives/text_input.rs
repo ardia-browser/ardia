@@ -10,6 +10,7 @@ use crate::primitives::text_editing::{
 };
 use crate::primitives::tokens::{line_height, type_size};
 use crate::scale::px;
+use crate::sidebar::motion_clock;
 use ardia_theme::FieldSurface;
 use gpui::{
     A11ySubtreeBuilder, App, Bounds, ClipboardItem, Context, CursorStyle, Element, ElementId,
@@ -2797,10 +2798,10 @@ impl TextInput {
                 click_index: index,
                 dragging: false,
             });
-            self.last_click = Some((Instant::now(), index, 1));
+            self.last_click = Some((motion_clock::now(), index, 1));
             return;
         }
-        let now = Instant::now();
+        let now = motion_clock::now();
         let clicks = match self.last_click {
             Some((at, previous, count))
                 if now.duration_since(at) < DOUBLE_CLICK && previous == index =>

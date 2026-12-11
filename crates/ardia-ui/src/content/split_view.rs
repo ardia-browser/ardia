@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::scale::px;
+use crate::sidebar::motion_clock;
 use ardia_state::model::Orientation;
 use ardia_state::splits::{SplitSide, SplitSlot, SplitView};
 use ardia_state::windows::BrowserWindow;
@@ -1116,7 +1117,7 @@ impl PaneLanding {
 impl RenderOnce for PaneDropTargets {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let held = window.use_keyed_state("pane-drop-held", cx, |_, _| HeldDrop::default());
-        let now = std::time::Instant::now();
+        let now = motion_clock::now();
         if !cx.has_active_drag() {
             clear_strip_drag(&self.window_key);
         }

@@ -40,6 +40,8 @@ mod mac {
         std::env::var("ARDIA_SHOT_LABEL").unwrap_or_else(|_| "now".into())
     }
 
+    const FRAME: std::time::Duration = std::time::Duration::from_micros(16_667);
+
     struct Shot {
         cx: HeadlessAppContext,
         host: Arc<MockUiHost>,
@@ -49,6 +51,7 @@ mod mac {
 
     impl Shot {
         fn open(prepare: impl FnOnce(&MockUiHost, &WindowId)) -> Shot {
+            ardia_ui::sidebar::motion_clock::step_by_hand();
             let cx = headless();
             let host = MockUiHost::fresh();
             let window = host
@@ -142,6 +145,7 @@ mod mac {
             for _ in 0..30 {
                 self.cx.run_until_parked();
                 std::thread::sleep(std::time::Duration::from_millis(16));
+                ardia_ui::sidebar::motion_clock::advance(FRAME);
                 self.cx
                     .update_window(self.handle, |_, window, _| window.refresh())
                     .expect("the window is open");
@@ -528,25 +532,22 @@ mod mac {
     }
 
     fn roll(shot: &mut Shot, film: Film) {
-        let frame = std::time::Duration::from_micros(16_667);
-        ardia_ui::sidebar::motion_clock::step_by_hand();
         for _ in 0..15 {
-            ardia_ui::sidebar::motion_clock::advance(frame);
+            ardia_ui::sidebar::motion_clock::advance(FRAME);
             shot.film_frame(film.name, 0, film.width, film.height);
         }
         if let Some(lead) = film.lead {
             shot.host.dispatch(lead);
             for _ in 0..3 {
-                ardia_ui::sidebar::motion_clock::advance(frame);
+                ardia_ui::sidebar::motion_clock::advance(FRAME);
                 shot.film_frame(film.name, 0, film.width, film.height);
             }
         }
         shot.host.dispatch(film.act);
         for n in 1..=film.frames {
             shot.film_frame(film.name, n, film.width, film.height);
-            ardia_ui::sidebar::motion_clock::advance(frame);
+            ardia_ui::sidebar::motion_clock::advance(FRAME);
         }
-        ardia_ui::sidebar::motion_clock::run_freely();
     }
 
     fn film_a_new_tab_opening_next_to_the_current_one() {
@@ -776,10 +777,8 @@ mod mac {
             });
             let (home, work) = spaces.expect("two spaces");
             let name = format!("space-switch-top-apps-{appearance}");
-            let frame = std::time::Duration::from_micros(16_667);
-            ardia_ui::sidebar::motion_clock::step_by_hand();
             for _ in 0..15 {
-                ardia_ui::sidebar::motion_clock::advance(frame);
+                ardia_ui::sidebar::motion_clock::advance(FRAME);
                 shot.film_frame(&name, 0, 240, 240);
             }
             let mut n = 0;
@@ -791,10 +790,9 @@ mod mac {
                 for _ in 0..30 {
                     n += 1;
                     shot.film_frame(&name, n, 240, 240);
-                    ardia_ui::sidebar::motion_clock::advance(frame);
+                    ardia_ui::sidebar::motion_clock::advance(FRAME);
                 }
             }
-            ardia_ui::sidebar::motion_clock::run_freely();
         }
     }
 
@@ -934,15 +932,13 @@ mod mac {
     }
 
     fn drive(shot: &mut Shot, name: &str, steps: Vec<Step>, width: u32, height: u32) {
-        let frame = std::time::Duration::from_micros(16_667);
         let mut n = 0;
         let tick = |shot: &mut Shot, n: &mut usize| {
-            std::thread::sleep(frame);
-            ardia_ui::sidebar::motion_clock::advance(frame);
+            std::thread::sleep(FRAME);
+            ardia_ui::sidebar::motion_clock::advance(FRAME);
             *n += 1;
             shot.film_frame(name, *n, width, height);
         };
-        ardia_ui::sidebar::motion_clock::step_by_hand();
         shot.film_frame(name, 0, width, height);
         for step in steps {
             match step {
@@ -982,7 +978,6 @@ mod mac {
             }
             tick(shot, &mut n);
         }
-        ardia_ui::sidebar::motion_clock::run_freely();
     }
 
     fn placed(shot: &mut Shot, key: &str) -> (f32, f32, f32) {
@@ -1203,14 +1198,11 @@ mod mac {
             });
             key(&mut shot, "cmd-l");
             key(&mut shot, "cmd-c");
-            let frame = std::time::Duration::from_micros(16_667);
-            ardia_ui::sidebar::motion_clock::step_by_hand();
             key(&mut shot, "escape");
             for n in 0..48 {
                 save_toast_frame(&mut shot, &format!("copy-url-hint-film-{look}"), n);
-                ardia_ui::sidebar::motion_clock::advance(frame);
+                ardia_ui::sidebar::motion_clock::advance(FRAME);
             }
-            ardia_ui::sidebar::motion_clock::run_freely();
         }
     }
 
@@ -3285,6 +3277,8 @@ mod mac {
         image::imageops::crop_imm(&image, 0, 0, w, h).to_image()
     }
 
+    const REVEAL_FLASH_OUTLASTED: std::time::Duration = std::time::Duration::from_secs(2);
+
     fn sidebar_text_stage(appearance: &str, minimalism: bool) -> (Shot, AnyWindowHandle) {
         use ardia_ui::settings::{SettingsDestination, request};
         let mut shot = Shot::open(|host, window| {
@@ -3366,6 +3360,8 @@ mod mac {
                 ardia_ui::open_settings_window(shared, cx)
             })
             .expect("settings open");
+        shot.settle();
+        ardia_ui::sidebar::motion_clock::advance(REVEAL_FLASH_OUTLASTED);
         shot.settle();
         (shot, settings)
     }

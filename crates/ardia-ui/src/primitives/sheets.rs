@@ -1,7 +1,7 @@
 use std::rc::Rc;
-use std::time::Instant;
 
 use crate::scale::px;
+use crate::sidebar::motion_clock;
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, FocusHandle, FontWeight, IntoElement, KeyDownEvent,
     ParentElement, RenderOnce, SharedString, Styled, Window, div, prelude::*,
@@ -281,7 +281,7 @@ pub fn dialog_backdrop_closes(animated: bool, backdrop_closes: bool) -> bool {
 
 impl RenderOnce for Dialog {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let now = Instant::now();
+        let now = motion_clock::now();
         let p = self.p;
         let animated = self.animated;
         let state = window.use_keyed_state(self.id.clone(), cx, |_, _| {

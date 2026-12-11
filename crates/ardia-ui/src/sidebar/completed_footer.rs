@@ -4,6 +4,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use crate::scale::px;
+use crate::sidebar::motion_clock;
 use ardia_theme::layout::sidebar;
 use gpui::{
     AnyElement, App, IntoElement, ParentElement, SharedString, Styled, Window, div, prelude::*,
@@ -92,7 +93,7 @@ fn set_hover(key: &str, hovered: bool) {
             state.open = true;
             state.left_at = None;
         } else if state.open {
-            state.left_at = Some(Instant::now());
+            state.left_at = Some(motion_clock::now());
         }
     });
 }
@@ -108,7 +109,7 @@ pub fn footer(
     }
     let p = *c.p;
     let key = format!("{}:{folder}", c.window.id);
-    let open = is_open(&key, Instant::now());
+    let open = is_open(&key, motion_clock::now());
     let leaving = HOVER.with(|h| h.borrow().get(&key).and_then(|s| s.left_at).is_some());
     let colors = live_colors(c);
     let hover_key = key.clone();

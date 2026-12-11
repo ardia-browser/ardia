@@ -16,6 +16,7 @@ use crate::msg::{Emit, Msg};
 use crate::primitives::controls::{PillButton, panel_shadows};
 use crate::primitives::theme_bridge::hsla;
 use crate::scale::px;
+use crate::sidebar::motion_clock;
 use crate::window::chrome::Chrome;
 
 pub const CARD_WIDTH: f32 = 296.0;
@@ -376,7 +377,7 @@ impl Default for TourState {
             shown_at: None,
             leaving: None,
             springs: None,
-            pulse_start: Instant::now(),
+            pulse_start: motion_clock::now(),
             card_height: 150.0,
             target: None,
         }
@@ -409,7 +410,7 @@ fn begin(window: WindowId, sidebar_keys: Option<String>, cx: &mut App) {
 }
 
 pub fn end(cx: &mut App) {
-    let now = Instant::now();
+    let now = motion_clock::now();
     let state = cx.default_global::<TourState>();
     if state.window.is_some() && state.leaving.is_none() {
         state.leaving = Some(now);
@@ -461,7 +462,7 @@ pub fn overlay(c: &Chrome, emit: &Emit, window: &mut Window, cx: &mut App) -> Op
     if !active_for(&id, cx) {
         return None;
     }
-    let now = Instant::now();
+    let now = motion_clock::now();
     let size = (
         f32::from(window.viewport_size().width) / crate::scale::current(),
         f32::from(window.viewport_size().height) / crate::scale::current(),

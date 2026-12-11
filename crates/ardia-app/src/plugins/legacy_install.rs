@@ -423,7 +423,7 @@ mod os {
     }
 
     fn entries_at(dir: RawFd) -> Vec<String> {
-        let copy = unsafe { libc::dup(dir) };
+        let copy = crate::posix::listing_copy(dir);
         if copy < 0 {
             return Vec::new();
         }
@@ -432,7 +432,6 @@ mod os {
             unsafe { libc::close(copy) };
             return Vec::new();
         }
-        unsafe { libc::rewinddir(stream) };
         let mut names = Vec::new();
         loop {
             let entry = unsafe { libc::readdir(stream) };

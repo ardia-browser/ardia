@@ -440,6 +440,40 @@ function valueAt(code, from) {
   return code.slice(from).trim();
 }
 
+function closingBrace(text, open) {
+  for (let depth = 0, at = open; at < text.length; at++) {
+    if (text[at] === "{") depth++;
+    else if (text[at] === "}" && --depth === 0) return at;
+  }
+  return text.length;
+}
+
+function lastExpression(block) {
+  let depth = 0;
+  let from = 0;
+  for (let at = 0; at < block.length; at++) {
+    if ("([{".includes(block[at])) depth++;
+    else if (")]}".includes(block[at])) depth--;
+    else if (block[at] === ";" && depth === 0) from = at + 1;
+  }
+  return block.slice(from).trim();
+}
+
+function ifArms(value) {
+  const head = /^if\b([^{]*)\{/.exec(value);
+  if (!head) return undefined;
+  const open = head[0].length - 1;
+  const close = closingBrace(value, open);
+  const arms = [lastExpression(value.slice(open + 1, close))];
+  const rest = value.slice(close + 1).trim();
+  const otherwise = /^else\b\s*/.exec(rest);
+  if (otherwise) {
+    const tail = rest.slice(otherwise[0].length);
+    arms.push(tail.startsWith("{") ? lastExpression(tail.slice(1, closingBrace(tail, 0))) : tail);
+  }
+  return { condition: head[1], arms };
+}
+
 function unthemedSurfaces(source) {
   const code = maskLiterals(production(source));
   const heads = [...code.matchAll(letHeads)].map((match) => ({ match, end: match.index + match[0].length }));
@@ -457,7 +491,18 @@ function unthemedSurfaces(source) {
   ].sort((a, b) => a.at - b.at);
   const scopes = [new Map()];
   const holder = (name) => scopes.findLast((scope) => scope.has(name));
-  const isWhite = (value) => opaqueWhite.test(value) || holder(value)?.get(value) === true;
+  const branches = (value) => {
+    const parsed = ifArms(value);
+    if (!parsed) return [];
+    const { condition, arms } = parsed;
+    const appearance = /(?:^|[\W_])(dark|night|light)(?:[\W_]|$)/i.exec(condition)?.[1];
+    if (!appearance) return arms;
+    const darkFirst = /dark|night/i.test(appearance) !== /^\s*!/.test(condition);
+    return [arms[darkFirst ? 0 : 1]].filter(Boolean);
+  };
+  const fallback = (value) => /\.unwrap_or\(([\s\S]*)\)$/.exec(value)?.[1].trim();
+  const isWhite = (value) => opaqueWhite.test(value) || holder(value)?.get(value) === true
+    || branches(value).some(isWhite) || (fallback(value) !== undefined && isWhite(fallback(value)));
   return events.flatMap((event) => {
     if (event.kind === "{") scopes.push(new Map());
     else if (event.kind === "}" && scopes.length > 1) scopes.pop();
@@ -472,10 +517,26 @@ function unthemedSurfaces(source) {
   });
 }
 
-test("popover and panel surfaces paint the theme, never a hard-coded white", () => {
-  const filesToCheck = [...rust(`${ui}/popovers`), `${ui}/window/browser_window.rs`];
-  const violations = filesToCheck.flatMap((path) => unthemedSurfaces(read(path)).map((line) => `${path}:${line}`));
-  assert.deepEqual(violations, []);
+
+const paperSurfaces = {
+  [`${ui}/ntp/extras.rs::postage_stamp`]: { hits: 1, why: "a stamp printed on the release notes page, which is light paper in both appearances" },
+  [`${ui}/settings/sync_sheets.rs::recovery_kit_sheet`]: { hits: 1, why: "the recovery kit preview is a picture of a printed white page" },
+  [`${ui}/settings/sync_sheets.rs::connect_sheet`]: { hits: 1, why: "a QR code needs a light quiet zone to scan in either appearance" },
+  [`${ui}/import/mod.rs::radio`]: { hits: 1, why: "the dot of a selected radio button sits on the accent fill, as in AppKit" },
+  [`${ui}/theme_editor.rs::track`]: { hits: 1, why: "a slider thumb with no colour sample is a white knob, as in AppKit" },
+};
+
+test("UI surfaces paint the theme, never a hard-coded white", () => {
+  const found = rust(ui).flatMap((path) => {
+    const source = read(path);
+    const code = maskLiterals(production(source));
+    const fns = fnBodies(code);
+    const offsets = [0, ...[...code.matchAll(/\n/g)].map((match) => match.index + 1)];
+    return unthemedSurfaces(source).map((line) => ({ at: `${path}:${line}`, owner: `${path}::${enclosingFn(fns, offsets[line - 1])}` }));
+  });
+  assert.deepEqual(found.filter(({ owner }) => !paperSurfaces[owner]).map(({ at }) => at), [], "paint a palette token, or add a reasoned paperSurfaces entry for a surface that is white in both appearances");
+  const hits = Object.fromEntries(Object.keys(paperSurfaces).map((owner) => [owner, found.filter((hit) => hit.owner === owner).length]));
+  assert.deepEqual(hits, Object.fromEntries(Object.entries(paperSurfaces).map(([owner, { hits: count }]) => [owner, count])), "each paperSurfaces entry names exactly the white surfaces it allows; paint any new one from the palette and drop entries no surface matches");
 });
 
 test("hard-coded white surfaces are caught however they reach the paint call", () => {
@@ -501,6 +562,17 @@ test("hard-coded white surfaces are caught however they reach the paint call", (
   assert.deepEqual(unthemedSurfaces("Icon::new(glyph).color(if active { gpui::white() } else { p.icon })"), []);
   assert.deepEqual(unthemedSurfaces("div().bg(rgba(0xFFFFFF14))\ndiv().bg(blend(gpui::white(), p.card))"), []);
   assert.deepEqual(unthemedSurfaces("// div().bg(gpui::white())\n#[cfg(test)]\nmod tests {\n    fn t() { div().bg(gpui::white()); }\n}"), []);
+  assert.deepEqual(unthemedSurfaces("div().bg(if on { gpui::white() } else { p.control })"), [1]);
+  assert.deepEqual(unthemedSurfaces("div().bg(thumb.unwrap_or(gpui::white()))"), [1]);
+  assert.deepEqual(unthemedSurfaces("let fill = if shown { white() } else { p.group_fill };\nview.set_background(fill, cx);"), [2]);
+  assert.deepEqual(unthemedSurfaces("div().bg(if on { p.form_accent } else { p.control })\ndiv().bg(thumb.unwrap_or(p.card))"), []);
+  assert.deepEqual(unthemedSurfaces("div().bg(if highlighted { gpui::white() } else { p.row })\ndiv().bg(if is_dark { p.card } else { gpui::white() })"), [1]);
+  assert.deepEqual(unthemedSurfaces("div().bg(if is_dark { gpui::white() } else { p.card })\ndiv().bg(if !ink.dark { p.card } else { gpui::white() })\ndiv().bg(if light { p.card } else { gpui::white() })"), [1, 2, 3]);
+  assert.deepEqual(unthemedSurfaces("div().bg(if on { let _ = 1; gpui::white() } else { p.control })"), [1]);
+  assert.deepEqual(unthemedSurfaces("div().bg(if ink.dark { if active { p.card } else { gpui::white() } } else { p.light })"), [1]);
+  assert.deepEqual(unthemedSurfaces("div().bg(if ink.dark { if active { p.card } else { p.row } } else { gpui::white() })"), []);
+  assert.deepEqual(unthemedSurfaces("div().bg(if ink.dark { gpui::black() } else { gpui::white() })\nlet fill: Hsla = if tokens_dark { rgb(0x141617).into() } else { Hsla::white() };\ndiv().bg(fill)"), []);
+  assert.deepEqual(unthemedSurfaces("mod settings {\n    fn sheet() -> Div { div().bg(gpui::white()) }\n}\nmod ntp {\n    fn card() -> Div { div().rounded(px(6.)).bg(gpui::white()) }\n}"), [2, 5]);
 });
 
 function functionBody(code, name) {
@@ -834,4 +906,173 @@ test("the clang runtime rule rejects the unlinked @available checks it targets",
   assert.deepEqual(unlinkedAvailabilityChecks(crate("fn main() {}"), "14.0"), []);
   const multiline = [{ buildScript: 'cc::Build::new().compile("x");', sources: [["b.mm", "int x;\nif (@available(\n  macOS 15.0, *)) {}\nif (__builtin_available(\n    iOS 18,\n    macOS 13.0, *)) {}"]] }];
   assert.deepEqual(unlinkedAvailabilityChecks(multiline, "14.0"), ["b.mm:2 macOS 15.0"]);
+});
+
+function fnBodies(code) {
+  return [...code.matchAll(/\bfn\s+(\w+)\b/g)].flatMap((match) => {
+    let start = match.index + match[0].length;
+    for (let depth = 0; start < code.length; start++) {
+      if ("([".includes(code[start])) depth++;
+      else if (")]".includes(code[start])) depth--;
+      else if (depth === 0 && code[start] === ";") return [];
+      else if (depth === 0 && code[start] === "{") break;
+    }
+    let at = start;
+    for (let depth = 0; at < code.length; at++) {
+      if (code[at] === "{") depth++;
+      else if (code[at] === "}" && --depth === 0) break;
+    }
+    return [{ name: match[1], at: match.index, signature: code.slice(match.index, start), start, end: at + 1, body: code.slice(start, at + 1) }];
+  });
+}
+
+const innermostFn = (fns, at) => fns.filter((fn) => fn.start <= at && at < fn.end).sort((a, b) => a.body.length - b.body.length)[0];
+const enclosingFn = (fns, at) => innermostFn(fns, at)?.name ?? "<module>";
+
+function splitTopLevel(text) {
+  const parts = [];
+  let depth = 0;
+  let from = 0;
+  for (let at = 0; at < text.length; at++) {
+    if ("([{<".includes(text[at])) depth++;
+    else if (")]}>".includes(text[at]) && text[at - 1] !== "-") depth--;
+    else if (text[at] === "," && depth === 0) {
+      parts.push(text.slice(from, at));
+      from = at + 1;
+    }
+  }
+  return [...parts, text.slice(from)].map((part) => part.trim()).filter(Boolean);
+}
+
+function paramNames(fn) {
+  const open = fn.signature.indexOf("(");
+  if (open < 0) return [];
+  let close = open;
+  for (let depth = 0; close < fn.signature.length; close++) {
+    if (fn.signature[close] === "(") depth++;
+    else if (fn.signature[close] === ")" && --depth === 0) break;
+  }
+  return splitTopLevel(fn.signature.slice(open + 1, close))
+    .map((param) => /^&?\s*(?:'\w+\s+)?(?:mut\s+)?self\b/.test(param) ? "self" : /^(?:mut\s+)?(\w+)\s*:/.exec(param)?.[1])
+    .filter((name) => name && name !== "self");
+}
+
+function enclosingCall(body, at) {
+  let depth = 0;
+  let commas = 0;
+  for (let back = at - 1; back >= 0; back--) {
+    const c = body[back];
+    if (")]}".includes(c)) depth++;
+    else if ("([{".includes(c)) {
+      if (depth > 0) depth--;
+      else if (c !== "(") return undefined;
+      else {
+        const name = /(\w+)\s*(?:::<[^>]*>)?\s*$/.exec(body.slice(0, back))?.[1];
+        return name ? { name, index: commas } : undefined;
+      }
+    } else if (c === "," && depth === 0) commas++;
+  }
+  return undefined;
+}
+
+function acceptedBindings(body, at, end) {
+  const segment = body.slice(Math.max(body.lastIndexOf(";", at), body.lastIndexOf("{", at), body.lastIndexOf("}", at)) + 1, at);
+  const bound = /\blet\s+(?:\w+\s*\(\s*)?\(\s*(?:mut\s+)?(\w+)\s*,/.exec(segment) ?? /\bfor\s+\(?\s*(?:mut\s+)?(\w+)\b/.exec(segment);
+  if (bound) return [{ name: bound[1], from: end }];
+  if (!/\bmatch\b/.test(segment)) return [];
+  const open = body.indexOf("{", end);
+  if (open < 0) return [];
+  const arms = body.slice(open, closingBrace(body, open) + 1);
+  return [...arms.matchAll(/\bOk\s*\(\s*\(\s*(?:mut\s+)?(\w+)\s*,[^)]*\)\s*\)/g)]
+    .map((arm) => ({ name: arm[1], from: open + arm.index + arm[0].length }));
+}
+
+function nonblockingAccepts(source) {
+  const code = maskLiterals(production(source));
+  if (!/\.set_nonblocking\(\s*true\s*\)/.test(code)) return [];
+  const fns = fnBodies(code);
+  const testOnly = (fn) => /#\[(?:cfg\(test\)|(?:\w+::)?test)\]\s*(?:#\[[^\]]*\]\s*)*$/.test(code.slice(0, fn.at));
+  const restoredFirst = (body, name, from, depth) => {
+    const use = new RegExp(String.raw`(?<![\w.])${name}\b`, "g");
+    use.lastIndex = from;
+    const hit = use.exec(body);
+    if (!hit) return true;
+    if (new RegExp(String.raw`^${name}\s*\.\s*set_nonblocking\(\s*false\s*\)`).test(body.slice(hit.index))) return true;
+    const call = enclosingCall(body, hit.index);
+    const callee = call && depth < 4 && fns.find((fn) => fn.name === call.name);
+    const param = callee && paramNames(callee)[call.index];
+    return Boolean(param) && restoredFirst(callee.body, param, 0, depth + 1);
+  };
+  return [...code.matchAll(/\.(?:accept|incoming)\(\s*\)/g)].flatMap((match) => {
+    const owner = innermostFn(fns, match.index);
+    if (owner && testOnly(owner)) return [];
+    const at = match.index - (owner?.start ?? 0);
+    const body = owner?.body ?? code;
+    const bindings = acceptedBindings(body, at, at + match[0].length);
+    const safe = bindings.length > 0 && bindings.every(({ name, from }) => restoredFirst(body, name, from, 0));
+    return safe ? [] : [code.slice(0, match.index).split("\n").length];
+  });
+}
+
+test("streams accepted from a non-blocking listener go back to blocking before their first read or write", () => {
+  const crates = readdirSync(join(root, "crates"), { withFileTypes: true }).filter((entry) => entry.isDirectory() && existsSync(join(root, "crates", entry.name, "src")));
+  const found = crates.flatMap((entry) => rust(`crates/${entry.name}/src`)).flatMap((path) => nonblockingAccepts(read(path)).map((line) => `${path}:${line}`));
+  assert.deepEqual(found, [], "macOS and Windows hand an accepted stream the listener's O_NONBLOCK; call set_nonblocking(false) on it before it is read, written or refused");
+});
+
+test("the accept rule rejects a polled listener whose accepted stream stays non-blocking", () => {
+  assert.deepEqual(nonblockingAccepts("fn serve(listener: &TcpListener) {\n    listener.set_nonblocking(true).unwrap();\n    let (stream, _) = listener.accept().unwrap();\n    reply(&stream);\n}"), [3]);
+  assert.deepEqual(nonblockingAccepts("fn serve(listener: &TcpListener) {\n    listener.set_nonblocking(true).unwrap();\n    let (stream, _) = listener.accept().unwrap();\n    stream.set_nonblocking(false).unwrap();\n    reply(&stream);\n}"), []);
+  assert.deepEqual(nonblockingAccepts("fn ready(s: &TcpStream) { s.set_nonblocking(false).unwrap(); }\nfn answer(s: TcpStream) { ready(&s); }\nfn serve(l: &TcpListener) {\n    l.set_nonblocking(true).unwrap();\n    if let Ok((s, _)) = l.accept() { answer(s); }\n}"), []);
+  assert.deepEqual(nonblockingAccepts("fn serve(l: &TcpListener) {\n    let (s, _) = l.accept().unwrap();\n    reply(&s);\n}"), []);
+  assert.deepEqual(nonblockingAccepts("fn serve(l: &TcpListener) {\n    l.set_nonblocking(true).unwrap();\n    let note = \"s.set_nonblocking(false)\";\n    let (s, _) = l.accept().unwrap();\n    reply(&s, note);\n}"), [4]);
+  assert.deepEqual(nonblockingAccepts("fn serve(l: &TcpListener) {\n    l.set_nonblocking(true).unwrap();\n    let (s, _) = l.accept().unwrap();\n    l.set_nonblocking(false).unwrap();\n    reply(&s);\n}"), [3]);
+  assert.deepEqual(nonblockingAccepts("fn poll(l: &TcpListener, buf: [u8; 4]) -> Option<TcpStream> {\n    l.set_nonblocking(true).ok()?;\n    let (s, _) = l.accept().ok()?;\n    s.set_nonblocking(false).ok()?;\n    Some(s)\n}"), []);
+  assert.deepEqual(nonblockingAccepts("fn serve(l: &TcpListener) {\n    l.set_nonblocking(true).unwrap();\n    let (s, _) = l.accept().unwrap();\n    reply(&s);\n    s.set_nonblocking(false).unwrap();\n}"), [3]);
+  assert.deepEqual(nonblockingAccepts("fn serve(l: &TcpListener, other: &TcpStream) {\n    l.set_nonblocking(true).unwrap();\n    let (s, _) = l.accept().unwrap();\n    other.set_nonblocking(false).unwrap();\n    reply(&s);\n}"), [3]);
+  assert.deepEqual(nonblockingAccepts("fn ready(x: u8, s: &TcpStream) { s.set_nonblocking(false).unwrap(); }\nfn answer(id: u8, mut s: TcpStream) { s.write_all(b\"x\").unwrap(); ready(id, &s); }\nfn serve(l: &TcpListener) {\n    l.set_nonblocking(true).unwrap();\n    match l.accept() {\n        Ok((s, _)) => answer(1, s),\n        Err(_) => {}\n    }\n}"), [5]);
+  assert.deepEqual(nonblockingAccepts("fn ready(x: u8, s: &TcpStream) { s.set_nonblocking(false).unwrap(); }\nfn answer(id: u8, mut s: TcpStream) { ready(id, &s); s.write_all(b\"x\").unwrap(); }\nfn serve(l: &TcpListener) {\n    l.set_nonblocking(true).unwrap();\n    match l.accept() {\n        Ok((s, _)) if busy() => answer(1, s),\n        Ok((s, _)) => { std::thread::spawn(move || answer(2, s)); }\n        Err(_) => {}\n    }\n}"), []);
+  assert.deepEqual(nonblockingAccepts("fn serve(l: &UnixListener) {\n    l.set_nonblocking(true).unwrap();\n    for s in l.incoming().flatten() { reply(&s); }\n}"), [3]);
+  assert.deepEqual(nonblockingAccepts("fn serve(l: &TcpListener) {\n    l.set_nonblocking(true).unwrap();\n}\n#[cfg(test)]\nmod tests {\n    fn t(l: &TcpListener) { let _ = l.accept(); }\n}"), []);
+});
+
+const uncomposedSlots = {
+  SidebarRoot: "only embedded as a portal inside a replaced window.root (#8079)",
+  TabStripRoot: "only embedded as a portal inside a replaced window.root (#8079)",
+  ...Object.fromEntries([
+    "SidebarHeader", "SidebarPinned", "SidebarTabs", "SidebarGroupRow",
+    "TabStripTab", "TabStripLeading", "TabStripTrailing",
+    "ToolbarRoot", "ToolbarLeading", "ToolbarOmnibox", "ToolbarTrailing", "ToolbarExtensions",
+    "OmniboxPopup", "OmniboxResultRow", "OmniboxInput",
+    "ContentRoot", "ContentTopBar", "ContentBottomBar", "ContentStatusBar", "ContentSplitDivider",
+    "NewTabRoot", "MenusTab", "MenusGroup", "MenusPage", "MenusToolbar",
+  ].map((slot) => [slot, "accepted but not yet composed or reserved (#8079)"])),
+};
+
+const slotSource = (source) => maskLiterals(production(source));
+
+function composedSlots(declared, code) {
+  const composed = new Set(matches(code, /\bcompose(?:_covered)?\(\s*(?:(?:crate::)?chrome_slots::)?SlotId::(\w+)/g));
+  const composesDock = fnBodies(code).some(({ body }) => matches(body, /\blet\s+(\w+)\s*=\s*(?:(?:crate::)?chrome_slots::)?SlotId::dock\(/g)
+    .some((name) => new RegExp(String.raw`\bcompose(?:_covered)?\(\s*${name}\b`).test(body)));
+  if (composesDock) for (const slot of declared.filter((name) => /^Dock[A-Z]/.test(name))) composed.add(slot);
+  return composed;
+}
+
+test("every declared chrome slot is composed where its chrome renders, or listed as not yet composed", () => {
+  const declared = matches(block(read(`${ui}/chrome_slots.rs`), /\bslots!\s*\{([\s\S]*?)\n\}/, "the slots! list"), /^\s*(\w+)\s*=/gm);
+  const composed = composedSlots(declared, rust(ui).map((path) => slotSource(read(path))).join("\n"));
+  requireParity(declared, composed, uncomposedSlots);
+  assert.deepEqual(Object.keys(uncomposedSlots).filter((slot) => !declared.includes(slot)), [], "remove uncomposedSlots entries for slots that no longer exist");
+});
+
+test("the chrome slot rule rejects a declared slot nothing composes", () => {
+  const declared = ["WindowRoot", "SidebarFooter", "DockLeft", "DockRight"];
+  const code = "fn a() { compose(SlotId::WindowRoot, w, None, d) }\nfn b() { let slot = SlotId::dock(edge); crate::chrome_slots::compose(slot, w, key, d) }";
+  assert.deepEqual([...composedSlots(declared, code)].sort(), ["DockLeft", "DockRight", "WindowRoot"]);
+  assert.throws(() => requireParity(declared, composedSlots(declared, code)), /missing GPUI equivalents/);
+  assert.deepEqual([...composedSlots(declared, "fn f() { crate::chrome_slots::compose(\n    SlotId::SidebarFooter,\n    w, None, d) }")], ["SidebarFooter"]);
+  assert.deepEqual([...composedSlots(declared, slotSource("fn f() { let note = \"compose(SlotId::SidebarFooter, w, None, d)\"; let raw = r#\"compose(SlotId::WindowRoot, w, None, d)\"#; }"))], []);
+  assert.deepEqual([...composedSlots(declared, slotSource("fn f() { let label = \"footer\"; compose(SlotId::SidebarFooter, label, None, d) }"))], ["SidebarFooter"]);
+  assert.deepEqual([...composedSlots(declared, "fn dock(edge: E) -> SlotId { SlotId::dock(edge) }\npub fn compose(slot: SlotId) -> El { compose_covered(slot, w, None, d, None) }")], []);
 });

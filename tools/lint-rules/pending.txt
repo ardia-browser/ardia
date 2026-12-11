@@ -90,3 +90,6 @@ process-wide-mutable-static crates/ardia-app/src/notifications_freedesktop.rs sh
 smol-timer crates/ardia-app/src/notifications_freedesktop.rs bounds D-Bus request time on the notification worker, outside GPUI
 silent-platform-answer crates/ardia-app/src/library_actions.rs text prompts (prompt_in) have no Windows or Linux dialog yet (#8231)
 silent-platform-answer crates/ardia-app/src/settings_services.rs Add Extension from a Link is a text prompt with no Windows or Linux dialog yet (#8231)
+no-pointer-address-map-key crates/ardia-ui/src/window/browser_window.rs focus_watch moves off raw page-view addresses to an id the view owns (#8631)
+no-pointer-address-map-key crates/ardia-app/src/webkit/page.rs the plain-Escape set moves off raw web view addresses to an id the view owns (#8631)
+no-pointer-address-map-key crates/ardia-app/src/webkit/notification_workers.rs worker delegates move off raw data store addresses to an id the store owns (#8631)

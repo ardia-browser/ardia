@@ -1,0 +1,20 @@
+id: lock-held-across-self-call
+valid:
+  - "impl B { fn f(&self, k: u64) { let found = self.bridge.lock().map.get(&k).cloned(); if let Some(e) = found { self.notify(e); } } }"
+  - "impl B { fn f(&self, k: u64) { if let Some(e) = self.bridge.lock().map.get(&k).cloned() { log::debug!(\"{e:?}\"); } } }"
+  - "impl B { fn f(&self) { match self.mode { Mode::A => self.go(), Mode::B => {} } } }"
+  - "fn f(me: &B, other: &C) { if let Some(e) = me.bridge.lock().next() { other.handle(e); } }"
+  - "impl B { fn f(&self) { if let Some(e) = self.queue.lock().pop_front() { self.done.lock().push(e); } } }"
+  - "impl B { fn f(&self) { let jobs = self.queue.lock().clone(); for job in jobs { self.run(job); } } }"
+  - "impl B { fn f(&self) { let listeners = self.notify.lock().clone(); for listener in listeners { listener(); } } }"
+  - "impl B { fn f(&self) { for name in self.names.lock().iter() { log(name); } } }"
+invalid:
+  - "impl B { fn f(&self, k: u64) { if let Some(e) = self.bridge.lock().map.get(&k).cloned() { self.notify(e); } } }"
+  - "impl B { fn f(&self) { while let Some(job) = self.queue.lock().pop_front() { self.run(job); } } }"
+  - "impl B { fn f(&self, k: u64) { match self.state.lock().get(&k) { Some(_) => self.refresh(), None => {} } } }"
+  - "fn f(me: &Arc<B>) { if let Some(e) = me.bridge.lock().next() { me.handle(e); } }"
+  - "impl B { fn f(&self) { if let Some(e) = self.m.lock().unwrap().pop() && e.ready { self.go(e); } } }"
+  - "impl B { fn f(&self, k: u64) { if let Some(e) = self.map.lock().get(&k).cloned() { self.map.lock().remove(&e); } } }"
+  - "impl B { fn f(&self) { for job in self.queue.lock().clone() { self.run(job); } } }"
+  - "impl B { fn f(&self, k: u64) { if let Some(e) = self.shared.clients.lock().get(&k).cloned() { self.broadcast(e); } } }"
+  - "impl B { fn f(&self) { for listener in self.notify.lock().clone() { listener(); } } }"

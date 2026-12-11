@@ -3629,7 +3629,8 @@ fn a_handoff_that_becomes_active_before_the_permission_callback_posts_no_notice(
     ));
     notes.active.store(true, Ordering::SeqCst);
     r.app.follow_platform_focus(Some(&r.main_window()));
-    for callback in notes.pending.lock().unwrap().drain(..) {
+    let answers = std::mem::take(&mut *notes.pending.lock().unwrap());
+    for callback in answers {
         callback(true);
     }
     linger(&r);

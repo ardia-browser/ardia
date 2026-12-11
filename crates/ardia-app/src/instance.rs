@@ -251,7 +251,7 @@ impl QueueDir {
 
     fn names(&self) -> Vec<String> {
         use std::os::fd::AsRawFd;
-        let copy = unsafe { libc::dup(self.fd.as_raw_fd()) };
+        let copy = crate::posix::listing_copy(self.fd.as_raw_fd());
         if copy < 0 {
             return Vec::new();
         }
@@ -260,7 +260,6 @@ impl QueueDir {
             unsafe { libc::close(copy) };
             return Vec::new();
         }
-        unsafe { libc::rewinddir(dir) };
         let mut names = Vec::new();
         while names.len() < MAX_QUEUE_FILES * 4 {
             let entry = unsafe { libc::readdir(dir) };

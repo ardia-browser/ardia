@@ -120,7 +120,7 @@ impl OpenFolder {
     }
 
     fn is_empty(&self) -> bool {
-        let copy = unsafe { libc::dup(self.0) };
+        let copy = crate::posix::listing_copy(self.0);
         if copy < 0 {
             return false;
         }
@@ -129,7 +129,6 @@ impl OpenFolder {
             unsafe { libc::close(copy) };
             return false;
         }
-        unsafe { libc::rewinddir(listing) };
         let mut empty = true;
         loop {
             clear_errno();

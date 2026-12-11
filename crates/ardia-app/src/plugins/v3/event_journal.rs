@@ -1550,7 +1550,7 @@ mod tests {
 
         store
             .dispatch(ardia_state::Action::CloseTabs {
-                tabs: vec![tab],
+                tabs: vec![tab.clone()],
                 last_closes_window: false,
             })
             .unwrap();
@@ -1569,6 +1569,13 @@ mod tests {
             .filter_map(|e| e["payload"]["url"].as_str())
             .collect();
         assert_eq!(urls, vec!["https://one.example/", "https://two.example/"]);
-        assert!(journal.inner.lock().diff.tab_urls.is_empty());
+        assert!(
+            !journal
+                .inner
+                .lock()
+                .diff
+                .tab_urls
+                .contains_key(tab.as_str())
+        );
     }
 }

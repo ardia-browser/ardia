@@ -516,12 +516,23 @@ pub fn meeting_time_label(
     )
 }
 
-pub fn alert_position(page: Rect, window_width: f32, sidebar_right: Option<f32>) -> (f32, f32) {
+pub fn alert_position(
+    page: Rect,
+    window_width: f32,
+    sidebar_right: Option<f32>,
+    corner_plate: Option<Rect>,
+) -> (f32, f32) {
     let end = page
         .right()
         .min(window_width - sidebar_right.unwrap_or(0.0));
     let left = (end - tokens::ALERT_EDGE - tokens::ALERT_WIDTH).max(tokens::ALERT_EDGE);
-    (left, page.y + tokens::ALERT_EDGE)
+    let edge = crate::window::caption_buttons::top_below_corner_plate(
+        corner_plate,
+        left,
+        tokens::ALERT_WIDTH,
+        page.y,
+    );
+    (left, edge + tokens::ALERT_EDGE)
 }
 
 fn alert_dismiss_button(
@@ -791,6 +802,7 @@ pub fn alert_origin(
     page: Rect,
     window_width: f32,
     right_sidebar_width: Option<f32>,
+    corner_plate: Option<Rect>,
 ) -> (f32, f32) {
     let gap = crate::sidebar::hover_card::GAP;
     match beside {
@@ -805,7 +817,7 @@ pub fn alert_origin(
                 .max(tokens::ALERT_EDGE);
             (left, (tile_top - 4.0).max(tokens::ALERT_EDGE))
         }
-        None => alert_position(page, window_width, right_sidebar_width),
+        None => alert_position(page, window_width, right_sidebar_width, corner_plate),
     }
 }
 
@@ -918,7 +930,14 @@ pub fn window_alert(
         &c.window.id,
         &view,
         calendar_tab,
-        alert_origin(beside, on_right, c.layout.page(), window_width, right),
+        alert_origin(
+            beside,
+            on_right,
+            c.layout.page(),
+            window_width,
+            right,
+            crate::window::caption_buttons::page_corner_plate(c.layout),
+        ),
         now,
     )
 }
@@ -936,7 +955,9 @@ mod tests {
         assert_eq!(alert_right_clearance(&sliding, true), Some(clearance));
         let rest = resting.peek.expect("a floating sidebar");
         let page = resting.page();
-        assert!(alert_position(page, 1360.0, Some(clearance)).0 + tokens::ALERT_WIDTH < rest.x);
+        assert!(
+            alert_position(page, 1360.0, Some(clearance), None).0 + tokens::ALERT_WIDTH < rest.x
+        );
         let leading = crate::window::layout::floating_for_tests(false, 1.0);
         assert_eq!(alert_right_clearance(&leading, false), None);
     }
@@ -947,7 +968,7 @@ mod tests {
             let hidden = crate::window::layout::floating_for_tests(trailing, 0.0);
             let page = hidden.page();
             let clearance = alert_right_clearance(&hidden, trailing);
-            let (left, top) = alert_origin(None, trailing, page, hidden.width, clearance);
+            let (left, top) = alert_origin(None, trailing, page, hidden.width, clearance, None);
             assert_eq!(
                 page.right() - (left + tokens::ALERT_WIDTH),
                 tokens::ALERT_EDGE
@@ -961,10 +982,11 @@ mod tests {
         let gap = crate::sidebar::hover_card::GAP;
         let sidebar = Rect::new(8.0, 8.0, 240.0, 800.0);
         let page = Rect::new(256.0, 8.0, 1096.0, 844.0);
-        let (left, top) = alert_origin(Some((sidebar, 100.0)), false, page, 1360.0, None);
+        let (left, top) = alert_origin(Some((sidebar, 100.0)), false, page, 1360.0, None, None);
         assert_eq!((left - sidebar.right(), top), (gap, 96.0));
         let trailing = Rect::new(1112.0, 8.0, 240.0, 800.0);
-        let (left, top) = alert_origin(Some((trailing, 2.0)), true, page, 1360.0, Some(248.0));
+        let (left, top) =
+            alert_origin(Some((trailing, 2.0)), true, page, 1360.0, Some(248.0), None);
         assert_eq!(
             (trailing.x - (left + tokens::ALERT_WIDTH), top),
             (gap, tokens::ALERT_EDGE)
@@ -1036,7 +1058,7 @@ mod tests {
         let width = ardia_theme::layout::MIN_WINDOW_WIDTH;
         let page = Rect::new(298.0, 8.0, 194.0, 844.0);
         let leading = Rect::new(8.0, 8.0, 290.0, 800.0);
-        let (left, top) = alert_origin(Some((leading, 100.0)), false, page, width, None);
+        let (left, top) = alert_origin(Some((leading, 100.0)), false, page, width, None, None);
         assert_eq!(left + tokens::ALERT_WIDTH, width - tokens::ALERT_EDGE);
         assert_eq!(top, 96.0);
         let trailing = Rect::new(202.0, 8.0, 290.0, 800.0);
@@ -1047,6 +1069,7 @@ mod tests {
             beside_trailing,
             width,
             Some(298.0),
+            None,
         );
         assert_eq!(left, tokens::ALERT_EDGE);
     }
@@ -1056,10 +1079,10 @@ mod tests {
         assert!(clock_time(0).ends_with("M"));
         let page = Rect::new(0.0, 40.0, 1000.0, 700.0);
         assert_eq!(
-            alert_position(page, 1000.0, None),
+            alert_position(page, 1000.0, None, None),
             (1000.0 - 8.0 - 300.0, 48.0)
         );
-        assert_eq!(alert_position(page, 200.0, Some(100.0)).0, 8.0);
+        assert_eq!(alert_position(page, 200.0, Some(100.0), None).0, 8.0);
         assert_eq!(hex_color("#1A73E8"), Hsla::from(rgba(0x1A73_E8FF)));
     }
 }

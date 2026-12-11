@@ -137,13 +137,23 @@ impl SitePage {
     }
 
     pub fn waits_for_answer(&self) -> bool {
-        self.permission.is_some()
-            || self.password.is_some()
-            || self.autofill.is_some()
-            || self.external_app.is_some()
-            || self.verification.is_some()
-            || self.device.is_some()
-            || self.engine_offer.is_some()
+        let SitePage {
+            permission,
+            password,
+            autofill,
+            external_app,
+            verification,
+            device,
+            engine_offer,
+            popups: _,
+        } = self;
+        permission.is_some()
+            || password.is_some()
+            || autofill.is_some()
+            || external_app.is_some()
+            || verification.is_some()
+            || device.is_some()
+            || engine_offer.is_some()
     }
 
     pub fn from_prompts(tab: &Tab) -> SitePage {

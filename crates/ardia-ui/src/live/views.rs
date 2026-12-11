@@ -800,6 +800,9 @@ pub fn alert_origin(
             } else {
                 sidebar.right() + gap
             };
+            let left = left
+                .min(window_width - tokens::ALERT_EDGE - tokens::ALERT_WIDTH)
+                .max(tokens::ALERT_EDGE);
             (left, (tile_top - 4.0).max(tokens::ALERT_EDGE))
         }
         None => alert_position(page, window_width, right_sidebar_width),
@@ -1026,6 +1029,26 @@ mod tests {
         assert!(
             matches!(preview_body(&view, now), PreviewBody::Events { all_day, timed } if all_day.len() == 1 && timed.len() == 1)
         );
+    }
+
+    #[test]
+    fn in_a_narrow_window_the_docked_alert_stays_inside_it_level_with_the_tile() {
+        let width = ardia_theme::layout::MIN_WINDOW_WIDTH;
+        let page = Rect::new(298.0, 8.0, 194.0, 844.0);
+        let leading = Rect::new(8.0, 8.0, 290.0, 800.0);
+        let (left, top) = alert_origin(Some((leading, 100.0)), false, page, width, None);
+        assert_eq!(left + tokens::ALERT_WIDTH, width - tokens::ALERT_EDGE);
+        assert_eq!(top, 96.0);
+        let trailing = Rect::new(202.0, 8.0, 290.0, 800.0);
+        let beside_trailing = Rect::new(8.0, 8.0, 186.0, 844.0);
+        let (left, _) = alert_origin(
+            Some((trailing, 100.0)),
+            true,
+            beside_trailing,
+            width,
+            Some(298.0),
+        );
+        assert_eq!(left, tokens::ALERT_EDGE);
     }
 
     #[test]

@@ -368,3 +368,21 @@ pageTest(
   },
   HUGE_PAGE,
 );
+
+const CROWDED_PAGE = `<!doctype html><html lang="es"><body style="margin:0;font:16px/1.4 sans-serif">
+${Array.from({ length: 2000 }, (_, i) => `<p id="c${i}">${i} ${LONG_PARAGRAPH}</p>`).join("")}
+${Array.from({ length: 20000 }, (_, i) => `<div hidden>Escondido ${i}</div>`).join("")}</body></html>`;
+
+pageTest(
+  "hidden blocks can't take the watch slots that paragraphs past the budget need",
+  async (page) => {
+    await page.call("start", TOKEN);
+    await page.drain(true, 100000);
+    const background = await page.drain(false, 100000);
+    assert.equal(startingWith(background, "1999 "), -1, "the last paragraph is past the budget");
+    await page.eval(`document.getElementById("c1999").scrollIntoView(); true`);
+    await page.frames();
+    assert.ok(startingWith(await page.drain(false, 100000), "1999 ") >= 0, "it is translated once the reader scrolls to it");
+  },
+  CROWDED_PAGE,
+);

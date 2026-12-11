@@ -200,18 +200,23 @@ fn a_name_counts_as_sent_only_from_code_that_runs() {
         "fn run() {\n    note_called();\n    println!(\"note_quoted\");\n",
         "    println!(r###\"say \"note_hashed\" \"##\"###);\n",
         "    println!(\"say \\\n        note_continued \\\"\");\n",
-        "    let _: (&'static str, char) = (\"x\", '\"');\n}\n\n",
+        "    let _: (&'static str, char) = (\"x\", '\"');\n",
+        "    let _ = (b\"note_bytes \\\"\", br#\"note_bytes\"#, 'é', '\"', r#type);\n}\n\n",
+        "pub fn note_bytes() {\n    add(\"bytes\");\n}\n\n",
+        "pub fn r#type() {\n    add(\"raw_identifier\");\n}\n\n",
         "#[cfg(test)]\npub(crate) mod helpers {\n    fn tested() {\n        add(\"tested\");\n    }\n}\n\n",
         "fn main() {\n    run();\n    helpers::tested();\n}\n",
     )
     .to_owned()];
     let named = names_sent_from(&sources);
     assert!(named.contains("called"));
+    assert!(named.contains("raw_identifier"));
     for unsent in [
         "uncalled",
         "quoted",
         "hashed",
         "continued",
+        "bytes",
         "listed",
         "tested",
     ] {

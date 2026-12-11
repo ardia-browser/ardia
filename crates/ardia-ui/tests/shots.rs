@@ -731,6 +731,105 @@ mod mac {
         }
     }
 
+    fn native_edge(shot: &mut Shot, at: Point<Pixels>, over: bool) {
+        let scale = ardia_ui::scale::current();
+        let window = shot.window.clone();
+        shot.host.native_sidebar_edge(
+            &window,
+            ardia_ui::sidebar::edge_peek::SidebarEdgeEvent {
+                over,
+                point: [f32::from(at.x) * scale, f32::from(at.y) * scale],
+                ..Default::default()
+            },
+        );
+        shot.settle();
+    }
+
+    fn page_full_screen(shot: &mut Shot, on: bool) {
+        let tab = shot
+            .host
+            .store()
+            .snapshot()
+            .active_tab(shot.window.as_str())
+            .expect("an active tab")
+            .id
+            .clone();
+        shot.act(Action::UpdatePage {
+            tab,
+            update: ardia_state::actions::PageUpdate {
+                fullscreen: Some(on),
+                ..Default::default()
+            },
+        });
+    }
+
+    fn shoot_the_full_screen_edge_sidebar_dismissed() {
+        for (how, address_bar) in [("command-s", "toolbar"), ("hide-button", "sidebar")] {
+            let mut shot = Shot::open(|host, window| {
+                titled_tabs(host, window, 5);
+            });
+            shot.act(Action::UpdateSettings {
+                patch: SettingsPatch::new().set("addressBar", address_bar),
+                from_sync: false,
+            });
+            let window = shot.window.clone();
+            shot.act(Action::ToggleSidebar { window });
+            page_full_screen(&mut shot, true);
+            let edge = gpui::point(gpui::px(1.0), gpui::px(300.0));
+            shot.pointer(gpui::point(gpui::px(600.0), gpui::px(300.0)));
+            shot.pointer(edge);
+            shot.save(
+                &format!("full-screen-edge-sidebar-{how}-1-revealed"),
+                0,
+                2000,
+            );
+            if address_bar == "sidebar" {
+                let button = bounds_of(&mut shot, "arc-sidebar-toggle").center();
+                shot.pointer(button);
+                mouse(
+                    &mut shot,
+                    PlatformInput::MouseDown(MouseDownEvent {
+                        button: MouseButton::Left,
+                        position: button,
+                        modifiers: Modifiers::none(),
+                        click_count: 1,
+                        first_mouse: false,
+                    }),
+                );
+                mouse(
+                    &mut shot,
+                    PlatformInput::MouseUp(MouseUpEvent {
+                        button: MouseButton::Left,
+                        position: button,
+                        modifiers: Modifiers::none(),
+                        click_count: 1,
+                    }),
+                );
+                native_edge(&mut shot, button, false);
+            } else {
+                key(&mut shot, "cmd-s");
+                native_edge(&mut shot, edge, true);
+            }
+            shot.save(
+                &format!("full-screen-edge-sidebar-{how}-2-pressed"),
+                0,
+                2000,
+            );
+            page_full_screen(&mut shot, false);
+            shot.pointer(gpui::point(gpui::px(600.0), gpui::px(300.0)));
+            native_edge(
+                &mut shot,
+                gpui::point(gpui::px(600.0), gpui::px(300.0)),
+                false,
+            );
+            shot.save(
+                &format!("full-screen-edge-sidebar-{how}-3-left-full-screen"),
+                0,
+                2000,
+            );
+        }
+    }
+
     fn film_the_sidebar_closing() {
         let mut tabs: Vec<TabId> = Vec::new();
         let mut shot = Shot::open(|host, window| tabs = titled_tabs(host, window, 6));
@@ -3173,6 +3272,10 @@ mod mac {
                 film_folding_a_group_with_the_active_tab_outside,
             ),
             ("sidebar-close", film_the_sidebar_closing),
+            (
+                "full-screen-edge-sidebar",
+                shoot_the_full_screen_edge_sidebar_dismissed,
+            ),
             (
                 "space-switch-top-apps",
                 film_a_space_switch_between_top_apps_and_none,

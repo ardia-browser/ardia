@@ -1304,7 +1304,9 @@ impl BrowserWindowView {
             }
             Command::ManageBookmarks => self.open_internal(PageKind::Bookmarks, window, cx),
             Command::ToggleSidebar => {
-                self.dispatch(Action::ToggleSidebar { window: window_id }, window, cx)
+                if !self.dismiss_full_screen_peek(window, cx) {
+                    self.dispatch(Action::ToggleSidebar { window: window_id }, window, cx)
+                }
             }
             Command::ToggleTabLayout => {
                 let layout = match self.state.tab_layout(window_id.as_str()) {

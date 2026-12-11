@@ -362,6 +362,7 @@ impl Tx<'_> {
                             && !t.live.peek
                             && (t.pin_key() == key || t.id.as_str() == key)
                             && self.s.in_pinned_container(t.id.as_str())
+                            && self.s.group_of(t.id.as_str()).is_some() == spec.group.is_some()
                     })?
                     .id
                     .clone();

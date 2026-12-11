@@ -141,7 +141,8 @@ puts a window back as it was.
   stays as it was.
 - Pins are shared by every window of the profile. A pinned entry whose `pinKey` (or `id`) names a
   pin already in the window reuses that pin instead of adding a copy, keeps its folder, and leaves
-  a loaded page as it is. `restoreLayout` never deletes a pin.
+  a loaded page as it is. A pin inside a pinned group is reused only by an entry in a group, and a
+  plain pin only by an entry outside one, so a pinned group shared by every window stays whole. `restoreLayout` never deletes a pin.
 - `closeOthers` closes the window's other tabs in the restored profiles into Recently Closed, as
   closing them by hand does, so pins it doesn't reuse go to sleep and stay.
 - It resolves with `{ tabIds, groupIds }`, the new ids in the order given.

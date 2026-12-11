@@ -416,6 +416,48 @@ fn a_layout_saved_in_one_window_reuses_the_pins_mirrored_into_another() {
 }
 
 #[test]
+fn a_pin_in_a_pinned_group_is_reused_only_by_a_grouped_entry() {
+    let mut w = World::new();
+    let first = w.open();
+    let member = w.open_tab(&first, "a.example");
+    w.act(Action::SetPin {
+        tab: member.clone(),
+        pin: Some(TabPin::Row),
+    });
+    w.act(Action::CreateGroup {
+        tabs: vec![member.clone()],
+        name: "Pinned".into(),
+    });
+    let second = w.open();
+    let mirrored = pins(&w, &second);
+    assert_eq!(mirrored.len(), 1, "the pinned group shows in every window");
+    let key = w.state.tabs[&mirrored[0]].pin_key().to_owned();
+    let groups_before = w.state.groups.len();
+    let made = restore(
+        &mut w,
+        &second,
+        SavedLayout {
+            tabs: vec![LayoutTab {
+                pin_key: Some(key),
+                ..pinned("b.example", LayoutPin::Tile)
+            }],
+            ..SavedLayout::default()
+        },
+        false,
+    )
+    .layout
+    .expect("restored");
+    check_invariants(&w.state);
+    assert!(
+        !made.tabs.contains(&mirrored[0]),
+        "a grouped pin isn't pulled out of its group to stand in for a tile"
+    );
+    assert_eq!(w.state.groups.len(), groups_before);
+    assert!(w.state.group_of(mirrored[0].as_str()).is_some());
+    assert!(w.state.group_of(member.as_str()).is_some());
+}
+
+#[test]
 fn private_windows_take_plain_tabs_but_no_pins() {
     let mut w = World::new();
     w.open();

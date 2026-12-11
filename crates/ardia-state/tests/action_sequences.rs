@@ -3,7 +3,9 @@ mod common;
 use ardia_state::actions::{Action, GroupPatch, NewTab, PageUpdate};
 use ardia_state::ids::{GroupId, ProfileId, SplitId, TabId, WindowId};
 use ardia_state::model::{Orientation, PageKind, TabPin};
-use ardia_state::saved_layout::SavedLayout;
+use ardia_state::saved_layout::{
+    LayoutFolder, LayoutGroup, LayoutPin, LayoutSlot, LayoutSplit, LayoutTab, SavedLayout,
+};
 use ardia_state::settings::{AfterClosingTab, NewTabPosition, SettingsPatch};
 use ardia_state::splits::{PaneDirection, SplitSide};
 use ardia_state::state::BrowserState;
@@ -69,6 +71,153 @@ enum Op {
     ClearRecentlyClosed(Option<u8>),
     SplitLinkTab(u8, u8),
     RestoreLayout(u8, u8, bool),
+    RestoreCrafted(u8, Box<Crafted>, bool),
+}
+
+type CraftedTab = (u8, Option<u8>, Option<u8>, Option<u8>, bool);
+type CraftedSplit = (bool, Vec<(u8, Option<u8>)>);
+
+#[derive(Clone, Debug)]
+struct Crafted {
+    tabs: Vec<CraftedTab>,
+    groups: Vec<(Option<u8>, bool, bool)>,
+    folders: u8,
+    splits: Vec<CraftedSplit>,
+    active: Option<u8>,
+    wild: bool,
+}
+
+fn crafted() -> impl Strategy<Value = Crafted> {
+    let n = 0u8..8;
+    let maybe = || proptest::option::of(0u8..8);
+    (
+        proptest::collection::vec((0u8..3, maybe(), maybe(), maybe(), any::<bool>()), 0..7),
+        proptest::collection::vec((maybe(), any::<bool>(), any::<bool>()), 0..4),
+        0u8..3,
+        proptest::collection::vec(
+            (
+                any::<bool>(),
+                proptest::collection::vec((n.clone(), maybe()), 1..4),
+            ),
+            0..3,
+        ),
+        proptest::option::of(n),
+        proptest::bool::weighted(0.2),
+    )
+        .prop_map(|(tabs, groups, folders, splits, active, wild)| Crafted {
+            tabs,
+            groups,
+            folders,
+            splits,
+            active,
+            wild,
+        })
+}
+
+fn crafted_layout(spec: &Crafted, pin_keys: &[String]) -> SavedLayout {
+    let layout = crafted_layout_as_drawn(spec, pin_keys);
+    if spec.wild || layout.tabs.is_empty() {
+        return layout;
+    }
+    tamed(layout)
+}
+
+fn tamed(mut layout: SavedLayout) -> SavedLayout {
+    let tabs = layout.tabs.len();
+    let groups = layout.groups.len();
+    let folders = layout.folders.len();
+    for (i, group) in layout.groups.iter_mut().enumerate() {
+        group.parent = group.parent.filter(|_| i > 0).map(|p| p % i);
+    }
+    for tab in &mut layout.tabs {
+        tab.group = tab.group.filter(|_| groups > 0).map(|g| g % groups);
+        if tab.group.is_some() {
+            tab.pin = None;
+        }
+        tab.folder = tab
+            .folder
+            .filter(|_| folders > 0 && tab.pin == Some(LayoutPin::Tile))
+            .map(|f| f % folders);
+    }
+    for split in &mut layout.splits {
+        for slot in &mut split.slots {
+            match slot {
+                LayoutSlot::Pane { tab, .. } => *tab %= tabs,
+                LayoutSlot::Stack { stack, .. } => {
+                    stack[0] %= tabs;
+                    stack[1] %= tabs;
+                }
+            }
+        }
+    }
+    layout.active = layout.active.map(|a| a % tabs);
+    layout
+}
+
+fn crafted_layout_as_drawn(spec: &Crafted, pin_keys: &[String]) -> SavedLayout {
+    SavedLayout {
+        tabs: spec
+            .tabs
+            .iter()
+            .enumerate()
+            .map(|(i, (pin, group, folder, key, muted))| LayoutTab {
+                url: SITES[i % SITES.len()].to_owned(),
+                title: format!("Crafted {i}"),
+                pin: [None, Some(LayoutPin::Tile), Some(LayoutPin::Row)][usize::from(*pin)],
+                pin_key: key.and_then(|k| pin_keys.get(usize::from(k)).cloned()),
+                muted: *muted,
+                group: group.map(usize::from),
+                folder: folder.map(usize::from),
+                ..LayoutTab::default()
+            })
+            .collect(),
+        groups: spec
+            .groups
+            .iter()
+            .enumerate()
+            .map(|(i, (parent, pinned, collapsed))| LayoutGroup {
+                name: format!("Group {i}"),
+                parent: parent.map(usize::from),
+                pinned: *pinned,
+                collapsed: *collapsed,
+                ..LayoutGroup::default()
+            })
+            .collect(),
+        folders: (0..spec.folders)
+            .map(|i| LayoutFolder {
+                id: None,
+                name: format!("Folder {i}"),
+            })
+            .collect(),
+        splits: spec
+            .splits
+            .iter()
+            .map(|(vertical, slots)| LayoutSplit {
+                id: None,
+                orientation: if *vertical {
+                    Orientation::Vertical
+                } else {
+                    Orientation::Horizontal
+                },
+                slots: slots
+                    .iter()
+                    .map(|(a, b)| match b {
+                        Some(b) => LayoutSlot::Stack {
+                            size: 0.5,
+                            stack: [usize::from(*a), usize::from(*b)],
+                            stack_sizes: [0.5, 0.5],
+                        },
+                        None => LayoutSlot::Pane {
+                            size: 0.5,
+                            tab: usize::from(*a),
+                        },
+                    })
+                    .collect(),
+            })
+            .collect(),
+        active: spec.active.map(usize::from),
+        ..SavedLayout::default()
+    }
 }
 
 fn op() -> impl Strategy<Value = Op> {
@@ -130,6 +279,7 @@ fn op() -> impl Strategy<Value = Op> {
         1 => proptest::option::of(n).prop_map(Op::ClearRecentlyClosed),
         1 => (n, n).prop_map(|(t, p)| Op::SplitLinkTab(t, p)),
         2 => (n, n, any::<bool>()).prop_map(|(from, to, close)| Op::RestoreLayout(from, to, close)),
+        2 => (n, crafted(), any::<bool>()).prop_map(|(to, spec, close)| Op::RestoreCrafted(to, Box::new(spec), close)),
     ]
 }
 
@@ -432,6 +582,22 @@ fn action(s: &BrowserState, op: &Op) -> Option<Action> {
             layout: Box::new(SavedLayout::of(s, &window(from)?, None)?),
             close_others: *close_others,
         },
+        Op::RestoreCrafted(to, spec, close_others) => {
+            let window = window(to)?;
+            let pin_keys: Vec<String> = s
+                .windows
+                .get(&window)?
+                .tab_ids
+                .iter()
+                .filter_map(|id| s.tabs.get(id))
+                .map(|t| t.pin_key().to_owned())
+                .collect();
+            Action::RestoreLayout {
+                window,
+                layout: Box::new(crafted_layout(spec, &pin_keys)),
+                close_others: *close_others,
+            }
+        }
     })
 }
 
@@ -485,7 +651,7 @@ proptest! {
     fn any_window_s_layout_restores_into_a_new_window_unchanged(ops in proptest::collection::vec(op(), 1..60)) {
         let mut w = World::new();
         w.open();
-        for op in &ops {
+        for op in ops.iter().filter(|op| !matches!(op, Op::RestoreCrafted(..))) {
             if let Some(action) = action(&w.state, op) {
                 let _ = w.try_act(action);
             }
@@ -603,5 +769,51 @@ fn unpinning_a_mirrored_tab_hands_a_hidden_profile_its_next_tab() {
         Activate(89),
         SwitchProfile(8, 5),
         Pin(30, 0),
+    ]);
+}
+
+#[test]
+fn a_crafted_tile_naming_a_mirrored_grouped_pin_keeps_the_pinned_group_whole() {
+    use Op::*;
+    let crafted = |tabs: Vec<CraftedTab>, active: Option<u8>| {
+        Box::new(Crafted {
+            tabs,
+            groups: Vec::new(),
+            folders: 0,
+            splits: Vec::new(),
+            active,
+            wild: false,
+        })
+    };
+    let plain = (0, None, None, None, false);
+    let tile = (1, None, None, None, false);
+    replay(&[
+        Navigate(0),
+        Pin(0, 2),
+        NewTab(0, false, None, false),
+        SplitPane(0, 0),
+        NewTab(0, false, None, false),
+        Duplicate(0),
+        RestoreCrafted(
+            0,
+            crafted(vec![plain, tile, tile, plain, plain], None),
+            false,
+        ),
+        SplitPane(0, 0),
+        Group(vec![33]),
+        SplitPane(0, 0),
+        FocusWindow(0),
+        SplitPane(0, 0),
+        OpenWindow(0, false),
+        FocusWindow(0),
+        FocusWindow(0),
+        RestoreCrafted(
+            91,
+            crafted(
+                vec![plain, plain, plain, (1, None, None, Some(2), false)],
+                Some(3),
+            ),
+            false,
+        ),
     ]);
 }

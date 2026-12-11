@@ -2388,7 +2388,14 @@ pub fn dock_letter_size() -> f32 {
 
 fn dock_face_glyph(c: &Chrome, tab: &Tab, active: bool) -> AnyElement {
     if !crate::sidebar::tile_letters::shows_tile_letters(c.state, tab) {
-        return render_favicon(&c.tile_favicon(tab), FAVICON, c.p);
+        let favicon = c.tile_favicon(tab);
+        let lift = row_look::favicon_lift(c.look, &favicon);
+        return div()
+            .flex_none()
+            .relative()
+            .children(row_look::favicon_chip(&lift, FAVICON))
+            .child(render_favicon(&favicon, FAVICON, c.p))
+            .into_any_element();
     }
     let tokens = crate::sidebar::row_look::tokens_of(c);
     let alpha = if active {

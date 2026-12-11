@@ -22,11 +22,6 @@ pub struct FaviconLift {
 }
 
 impl FaviconLift {
-    pub const PLAIN: FaviconLift = FaviconLift {
-        chip: None,
-        faded_opacity: 1.0,
-    };
-
     pub fn faded(fade: f32) -> FaviconLift {
         FaviconLift {
             chip: None,

@@ -104,14 +104,14 @@ pub fn next_elapsed_tick_ms(
     }
     let rate = effective_rate(playback_rate)?;
     let pos = position.max(0.0);
-    if !looping
-        && let Some(limit) = duration
-        && (!limit.is_finite() || pos >= limit)
+    if let Some(limit) = duration
+        && (!limit.is_finite() || limit <= 0.0 || (!looping && pos >= limit))
     {
         return None;
     }
     let until_next = (pos.floor() + 1.0 - pos).clamp(0.0, 1.0);
-    let ms = ((until_next / rate) * 1000.0).ceil() as u64 + SECOND_BOUNDARY_MARGIN_MS;
+    let ms =
+        (((until_next / rate) * 1000.0).ceil() as u64).saturating_add(SECOND_BOUNDARY_MARGIN_MS);
     Some(ms.clamp(MIN_SECOND_TICK_MS, MAX_SECOND_TICK_MS))
 }
 
@@ -124,7 +124,8 @@ pub fn next_remaining_tick_ms(remaining: f64, playback_rate: f64, looping: bool)
         return looping.then_some(MIN_SECOND_TICK_MS);
     }
     let until_next = remaining - remaining.floor();
-    let ms = ((until_next / rate) * 1000.0).ceil() as u64 + SECOND_BOUNDARY_MARGIN_MS;
+    let ms =
+        (((until_next / rate) * 1000.0).ceil() as u64).saturating_add(SECOND_BOUNDARY_MARGIN_MS);
     Some(ms.clamp(MIN_SECOND_TICK_MS, MAX_SECOND_TICK_MS))
 }
 

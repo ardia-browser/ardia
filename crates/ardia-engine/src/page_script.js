@@ -2712,8 +2712,9 @@
     return false;
   };
   const transitionTouchesBand = (el, width) => {
-    if (!el || el.isConnected === false) return false;
+    if (!el) return false;
     if (isPriorityTransitionTarget(el)) return true;
+    if (el.isConnected === false) return false;
     if (typeof el.getBoundingClientRect !== "function") return false;
     const box = el.getBoundingClientRect();
     const wideEnough = box.width >= width / 3 && (box.left <= BAND_EDGE_SLOP || box.right >= width - BAND_EDGE_SLOP);
@@ -2753,9 +2754,10 @@
   const transitionTheme = (e) => {
     if (!e || !BAND_TRANSITION_PROPERTIES.has(e.propertyName)) return;
     const target = e.target;
-    if (!target || target === window || target.isConnected === false) return;
-    transitionTargets.add(target);
+    if (!target || target === window) return;
     const priority = isPriorityTransitionTarget(target);
+    if (!priority && target.isConnected === false) return;
+    transitionTargets.add(target);
     if (transitionSampleQueued) {
       if (priority && !transitionPriority && transitionSampleDelay) {
         transitionPriority = true;

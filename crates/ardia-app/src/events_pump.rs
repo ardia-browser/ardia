@@ -1029,6 +1029,9 @@ impl AppCoordinator {
                                 VisitDecision::UpdateNow {
                                     favicon: recorded.favicon.clone(),
                                 }
+                            } else if current_visit.is_none() {
+                                recorded.deferred = None;
+                                VisitDecision::Noop
                             } else {
                                 recorded.deferred = Some(crate::coordinator::DeferredVisitUpdate {
                                     profile: tab.profile_id.clone(),

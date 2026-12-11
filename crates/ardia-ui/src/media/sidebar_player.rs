@@ -1391,9 +1391,12 @@ fn row(c: &Chrome, key: &str, tab: &Tab, session: &Session, r: Reveal, want: boo
 
 fn time_left(c: &Chrome, key: &str, tab: &TabId, session: &Session, enabled: bool) -> AnyElement {
     let tokens = media_tokens(c);
-    let remaining = session.now.duration.unwrap_or(0.0) - session.now.position_at(now_ms());
+    let duration = session.now.duration.unwrap_or(0.0);
+    let remaining = duration - session.now.position_at(now_ms());
     let left = format_time(remaining);
-    let tick_ms = next_remaining_tick_ms(remaining, session.now.rate, session.now.looping);
+    let tick_ms = (duration > 0.0 && duration.is_finite())
+        .then(|| next_remaining_tick_ms(remaining, session.now.rate, session.now.looping))
+        .flatten();
     div()
         .id(gpui::SharedString::from(format!("{key}:left")))
         .a11y_button(format!("{left} left"))

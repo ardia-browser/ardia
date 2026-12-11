@@ -2236,4 +2236,17 @@ test("narrow inner chat scrollers stop scheduling theme settles and scroll-direc
   page.gesture(1, 20, chatThree);
   page.settle(200);
   assert.equal(page.reads.hits, hitsBeforeClassified + 4, "a classified inner feed still samples when an unclassified chat autoscrolls before settle");
+
+  const banner = new page.env.sandbox.HTMLElement({ localName: "header" });
+  banner.getBoundingClientRect = () => ({ left: 0, right: 1280, top: 0, bottom: 56, width: 1280, height: 56 });
+  page.env.document.elementsFromPoint = () => [banner];
+  page.gesture(1, 40, page.env.document);
+  page.settle(200);
+  banner.isConnected = false;
+  const hitsBeforeDismiss = page.reads.hits;
+  for (const fn of page.env.sandbox.windowListeners.transitionend || []) {
+    fn({ propertyName: "opacity", target: banner });
+  }
+  page.settle(400);
+  assert.ok(page.reads.hits > hitsBeforeDismiss, "dismissing a previously sampled banner that disconnects before transitionend must still resample the toolbar tint");
 });

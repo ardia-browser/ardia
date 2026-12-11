@@ -8256,10 +8256,12 @@ mod tests {
             tab: engine_a,
             title: "Initial A".into(),
         });
+        app.pump();
         mock.emit(EngineEvent::TitleChanged {
             tab: engine_a,
             title: "Hydrated A".into(),
         });
+        app.pump();
         mock.emit(EngineEvent::TitleChanged {
             tab: engine_a,
             title: "(5) Stale A".into(),

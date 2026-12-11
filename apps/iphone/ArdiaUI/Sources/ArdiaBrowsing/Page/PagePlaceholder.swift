@@ -12,9 +12,13 @@ struct PagePlaceholder: View {
   var body: some View {
     ZStack {
       background
-      if let snapshot {
-        snapshot.resizable().aspectRatio(contentMode: .fill).frame(maxHeight: .infinity, alignment: .top)
-      } else {
+        .overlay(alignment: .top) {
+          if let snapshot {
+            snapshot.resizable().aspectRatio(contentMode: .fill)
+          }
+        }
+        .clipped()
+      if snapshot == nil {
         content
           .opacity(contentShown ? 1 : 0)
           .task {

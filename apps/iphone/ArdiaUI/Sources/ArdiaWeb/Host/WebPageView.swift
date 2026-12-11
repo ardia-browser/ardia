@@ -42,6 +42,25 @@ public final class PageContainerView: UIView {
   @available(*, unavailable)
   required init?(coder: NSCoder) { nil }
 
+  override public var frame: CGRect {
+    get { super.frame }
+    set { keepingTop { super.frame = newValue } }
+  }
+
+  override public var bounds: CGRect {
+    get { super.bounds }
+    set { keepingTop { super.bounds = newValue } }
+  }
+
+  private func keepingTop(_ resize: () -> Void) {
+    guard let hosted, hosted.superview === self else { return resize() }
+    let scroll = hosted.scrollView
+    let top = -hosted.obscuredContentInsets.top
+    let wasAtTop = top < 0 && scroll.contentOffset.y <= top + 0.5 && !scroll.isTracking
+    resize()
+    if wasAtTop, scroll.contentOffset.y > top { scroll.contentOffset.y = top }
+  }
+
   func host(_ webView: WKWebView?) {
     guard hosted !== webView else { return }
     if let hosted, hosted.superview === self { hosted.removeFromSuperview() }

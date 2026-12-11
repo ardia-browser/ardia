@@ -53,6 +53,8 @@ on:
       - "!crates/ardia-app/swift/**"
       - "!crates/ardia-app/tests/macos_integration/**"
       - "!third_party/gpui/gpui_macos/**"
+      - "engine/chromium/src/chrome/browser/ardia/**"
+      - "engine/ardiacore/src/ardia/core/**"
   push:
     branches: [main]
     paths: *linux

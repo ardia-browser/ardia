@@ -511,8 +511,13 @@ function unwatchedEmbeds({ inputs, members, packages }, workflows = { gpui: trig
     }
     if (input.test) continue;
     for (const platform of ["linux", "windows"]) {
-      const excluded = workflows[platform].some((glob) => glob.startsWith("!") && globPattern(glob.slice(1)).test(input.path));
-      if (matched(workflows[platform], input.file) && !excluded && !matched(workflows[platform], input.path)) misses.add(`${from}, but a change to it doesn't start ${platform}.yml`);
+      if (!matched(workflows[platform], input.file)) continue;
+      const excluded = (path) => workflows[platform].some((glob) => glob.startsWith("!") && globPattern(glob.slice(1)).test(path));
+      if (!excluded(input.path) && !matched(workflows[platform], input.path)) misses.add(`${from}, but a change to it doesn't start ${platform}.yml`);
+      if (!offMacos || input.macos) continue;
+      for (const read of input.reads.filter((read) => excluded(read) && !matched(workflows[platform], read))) {
+        misses.add(`${input.file} reads ${read} on Linux and Windows, but ${platform}.yml leaves it out`);
+      }
     }
   }
   return [...misses].sort();
@@ -544,6 +549,7 @@ test("the embed check reports a cross-crate embed gpui-plan.py misses, an unwatc
     "#[cfg(test)]",
     "mod external_tests;",
     'const SHARED: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../a/fixture.json"));',
+    '#[cfg(target_os = "macos")]',
     'const LIST: &[u8] = include_bytes!("../../../packages/core/src/list.ts");',
     "#[cfg(test)]",
     "mod tests {",
@@ -569,7 +575,7 @@ test("the embed check reports a cross-crate embed gpui-plan.py misses, an unwatc
     "crates/b/src/lib.rs embeds packages/core/src/after.ts, but a change to it doesn't start linux.yml",
     "crates/b/src/lib.rs embeds packages/core/src/list.ts, but a change to it doesn't start gpui.yml",
     "crates/b/src/lib.rs embeds scripts/probe.sh, but a change to it doesn't start gpui.yml",
-  ], "a path the workflow excludes on purpose stays excluded");
+  ], "a macOS-only read the workflow excludes on purpose stays excluded");
   assert.deepEqual(unwatchedEmbeds(embeds, { gpui: ["crates/**"], linux: ["crates/**"], windows: ["crates/a/**"] }), [
     "crates/b/src/lib.rs embeds crates/a/fixture.json, but gpui-plan.py doesn't select b when it changes",
     "crates/b/src/lib.rs embeds packages/core/src/after.ts, but a change to it doesn't start gpui.yml",
@@ -645,6 +651,10 @@ test("the embed check reports a portable test or build script that reads a file 
     "crates/a/src/lib.rs reads crates/a/fixtures/Old.swift on Linux and Windows, but gpui-plan.py skips the Linux and Windows tests when only it changes",
     "crates/a/src/lib.rs reads crates/a/src/not.mm on Linux and Windows, but gpui-plan.py skips the Linux and Windows tests when only it changes",
   ]);
+  assert.deepEqual(unwatchedEmbeds(embeds, { gpui: ["crates/**", "third_party/**"], linux: ["crates/**", "!**/*.mm"], windows: [] }).filter((miss) => miss.includes("linux.yml")), [
+    "crates/a/build.rs reads crates/a/src/services/probe.mm on Linux and Windows, but linux.yml leaves it out",
+    "crates/a/src/lib.rs reads crates/a/src/not.mm on Linux and Windows, but linux.yml leaves it out",
+  ], "a release build skips only the reads behind a macOS gate");
 });
 
 test("Checks and its repository job start on every manifest, lockfile and Rust source the embed check reads", () => {

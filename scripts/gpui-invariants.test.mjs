@@ -1147,17 +1147,23 @@ function extensionTabHomeBreaks(sources) {
   const linuxStays = hostBody(code.linux, /\bbool StaysWhereOpened\(content::WebContents\* contents, uint64_t parent\) \{/);
   const linuxPlace = hostBody(code.linux, /\bbool PlaceTabInParent\(content::WebContents\* contents, uint64_t parent, const std::string& key\) \{/);
   const windowsPlace = hostBody(code.windows, /\bbool Host::PlaceTab\(content::WebContents\* contents, HWND parent\) \{/);
+  const windowsCreate = hostBody(code.windows, /\bvoid Host::CreateTab\(base::DictValue args, HWND parent, Reply reply\) \{/);
+  const windowsAdopt = windowsCreate.slice(windowsCreate.indexOf("existing = FindOffered(adopt);"), windowsCreate.indexOf("std::string profile_name"));
   const macAdopt = hostBody(code.mac, /- \(ArdiaCoreAdoption\)adoptTab:\(ArdiaCoreTab\*\)tab \{/);
   const macCanAdopt = hostBody(code.mac, /- \(ArdiaCoreAdoption\)canAdoptTab:\(ArdiaCoreTab\*\)tab \{/);
   const macStrip = hostBody(code.macStrip, /\bvoid WindowHost::OnTabStripModelChanged\([^)]*\) \{/);
   const rules = {
     "linux: an offered tab first stays where it opened": /\bif \( ?!StaysWhereOpened\(offered, parent\) && !PlaceTabInParent\(offered, parent, key\) ?\)/.test(linuxAdopt),
+    "linux: an adopted offer keeps the id Chromium gave it":
+      /^content::WebContents\* offered = FindOffered\(adopt\);.*\btabs_\[key\] = offered; .*result\.Set\("tab", AppTabObserver::TabIdOf\(offered\)\);/.test(linuxAdopt + linuxCreate.slice(linuxCreate.indexOf("offers_.erase(*adopt_id);"), linuxCreate.indexOf("reply.SendDict", linuxCreate.indexOf("offers_.erase(*adopt_id);")))),
     "linux: StaysWhereOpened keeps a tab only in a hosted Browser of its window and profile":
       guardsBefore(linuxStays, "false", ["found == hosted_.end()", "found->second.parent != parent", "found->second.profile != Profile::FromBrowserContext(contents->GetBrowserContext())"], "GetTabStripModel()"),
     "linux: PlaceTabInParent leaves a tab already in its window and profile's Browser":
       guardsBefore(linuxPlace, "true", ["current->second.profile == profile", "current->second.parent == parent", "current->second.owner_key == key", "bound->key() == key"], "NewPage(parent, profile)"),
     "windows: PlaceTab leaves a tab already in its window and profile's Browser":
       guardsBefore(windowsPlace, "true", ["current->second.parent == parent", "current->second.profile == profile"], "BrowserFor(parent, profile)"),
+    "windows: an adopted offer keeps the id Chromium gave it":
+      /^existing = FindOffered\(adopt\);.*\btabs_\[key\] = existing; .*\bif \(!PlaceTab\(existing, parent\)\).*result\.Set\("tab", TabState::IdOf\(existing\)\);/.test(windowsAdopt),
     "windows: PlaceTab never moves a tab into the Browser it lives in":
       guardsBefore(windowsPlace, "true", ["from == target"], "MoveTab(contents, from, target)"),
     "macos: adoptTab never moves a tab out of the Browser it lives in":
@@ -1172,9 +1178,11 @@ function extensionTabHomeBreaks(sources) {
 
 const extensionTabReverts = [
   ["linux", "linux: an offered tab first stays where it opened", /!StaysWhereOpened\(offered, parent\) &&\s*/],
+  ["linux", "linux: an adopted offer keeps the id Chromium gave it", /result\.Set\("tab", AppTabObserver::TabIdOf\(offered\)\);/, 'result.Set("tab", 0);'],
   ["linux", "linux: StaysWhereOpened keeps a tab only in a hosted Browser of its window and profile", /found->second\.parent != parent \|\|\s*/],
   ["linux", "linux: PlaceTabInParent leaves a tab already in its window and profile's Browser", /current->second\.parent == parent &&\s*\(current->second\.owner_key == key \|\| \(bound && bound->key\(\) == key\)\)/, "current->second.owner_key == key"],
   ["windows", "windows: PlaceTab leaves a tab already in its window and profile's Browser", /current->second\.parent == parent &&\s*/],
+  ["windows", "windows: an adopted offer keeps the id Chromium gave it", /result\.Set\("tab", TabState::IdOf\(existing\)\);(\s*std::move\(reply\)\.Run\(std::move\(result\)\);\s*return;\s*\}\s*std::string profile_name)/, 'result.Set("tab", 0);$1'],
   ["windows", "windows: PlaceTab never moves a tab into the Browser it lives in", /if \(from == target\) \{\s*return true;\s*\}\s*/],
   ["mac", "macos: adoptTab never moves a tab out of the Browser it lives in", /if \(from == to\) \{\s*return ArdiaCoreAdoptionAdopted;\s*\}\s*/],
   ["mac", "macos: canAdoptTab accepts a tab already in its window's Browser for its profile", /if \(_host->ExistingBrowserFor\(profile\) == from\) \{\s*return ArdiaCoreAdoptionAdopted;\s*\}\s*/],

@@ -3294,6 +3294,116 @@ mod little_frame_tests {
     }
 
     #[test]
+    fn a_tab_an_extension_inserts_on_the_mac_stays_in_its_window_and_drops_its_views_when_moved() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, engine) = coordinator_with_backend(EngineBackend::Mac);
+        let settle = |app: &AppCoordinator| {
+            for _ in 0..12 {
+                if app.pump().rounds == 0 && app.poll_parked() == 0 {
+                    break;
+                }
+            }
+        };
+        let window = app.store().snapshot().window_order[0].clone();
+        let frame = Rect::new(240.0, 45.0, 700.0, 560.0);
+        app.attach_app_window(
+            &window,
+            ardia_engine::NativeWindowHandle(std::ptr::dangling_mut::<std::ffi::c_void>()),
+            frame,
+        );
+        let opener = new_tab(&app, &window, "https://extension-opener.test/", None);
+        settle(&app);
+        let engine_window = app
+            .engine_window(&window)
+            .expect("the window has a Browser");
+        let engine_opener = app.engine_tab(&opener).expect("the opener is bound");
+        let inserted = engine
+            .simulate_link_tab(engine_window, engine_opener, "background_tab")
+            .expect("Chromium inserts the extension's tab");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while app.state_tab(inserted).is_none() && Instant::now() < deadline {
+            settle(&app);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let tab = app.state_tab(inserted).expect("the inserted tab is listed");
+        let listed_in = |app: &AppCoordinator| {
+            app.store()
+                .snapshot()
+                .tab(tab.as_str())
+                .map(|t| t.window_id.clone())
+        };
+        assert_eq!(listed_in(&app), Some(window.clone()));
+        engine
+            .tab_command(inserted, ardia_engine::TabCommand::ShowDevTools)
+            .expect("DevTools opens");
+        settle(&app);
+        assert!(app.devtools_open(&tab));
+        let views = app.tab_views(&tab).expect("the inserted tab has views");
+        assert!(views.page_view.is_some() && views.devtools_view.is_some());
+        let cached = |app: &AppCoordinator| {
+            let side = app.side().expect("the main thread side").borrow();
+            (
+                side.views.contains_key(&inserted),
+                side.devtools.contains_key(&inserted),
+            )
+        };
+        for _ in 0..3 {
+            settle(&app);
+        }
+        assert!(
+            engine.window_tabs(engine_window).contains(&inserted),
+            "the inserted tab stays in the Browser Chromium put it in"
+        );
+        assert_eq!(app.engine_tab(&tab), Some(inserted));
+        assert_eq!(listed_in(&app), Some(window));
+        assert_eq!(
+            cached(&app),
+            (true, true),
+            "a tab that stays keeps its cached page and DevTools views"
+        );
+
+        let other = app
+            .dispatch_action(Action::OpenWindow {
+                kind: WindowKind::Main,
+                profile: None,
+                url: None,
+                frame: None,
+            })
+            .unwrap()
+            .window
+            .expect("a second window");
+        app.attach_app_window(
+            &other,
+            ardia_engine::NativeWindowHandle(0x80 as *mut std::ffi::c_void),
+            frame,
+        );
+        settle(&app);
+        let other_engine = app
+            .engine_window(&other)
+            .expect("the second window has a Browser");
+        app.dispatch_action(Action::MoveTab {
+            tab: tab.clone(),
+            window: other.clone(),
+            index: 0,
+        })
+        .unwrap();
+        settle(&app);
+        assert_eq!(listed_in(&app), Some(other));
+        assert!(engine.window_tabs(other_engine).contains(&inserted));
+        assert!(!engine.window_tabs(engine_window).contains(&inserted));
+        assert_eq!(
+            app.engine_tab(&tab),
+            Some(inserted),
+            "a moved tab keeps the id the extension holds"
+        );
+        assert_eq!(
+            cached(&app),
+            (false, false),
+            "a tab moved to another window drops its cached page and DevTools views"
+        );
+    }
+
+    #[test]
     fn little_ardia_frame_and_chromium_loading_color_updates() {
         let frame = little_ardia_frame([900.0, 640.0]);
         assert_eq!((frame.width, frame.height), (900.0, 640.0));
@@ -4717,8 +4827,6 @@ mod tests {
         assert_eq!(placement, SlotPlacement::Placed(frame.into()));
     }
 
-    const OFFERED_TAB_IDS_FROM: u64 = 9_000;
-
     struct SlotTransport {
         backend: EngineBackend,
         calls: Mutex<Vec<(String, Value)>>,
@@ -4754,8 +4862,7 @@ mod tests {
             let offered_id = args["adopt"]
                 .as_str()
                 .and_then(|adopt| adopt.strip_prefix("ardiacore:"))
-                .and_then(|id| id.parse::<u64>().ok())
-                .filter(|id| *id >= OFFERED_TAB_IDS_FROM);
+                .and_then(|id| id.parse::<u64>().ok());
             let reply = match verb {
                 "tab.create" if offered_id.is_some() => json!({ "tab": offered_id }),
                 "tab.create" => json!({

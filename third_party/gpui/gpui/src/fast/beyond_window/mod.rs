@@ -441,6 +441,13 @@ pub(crate) struct WindowPopups {
 }
 
 impl WindowPopups {
+    pub(crate) fn collect_live_atlas_tiles(
+        &self,
+        live: &mut collections::FxHashSet<(crate::AtlasTextureId, u32)>,
+    ) {
+        self.scene.collect_live_atlas_tiles(live);
+    }
+
     fn popup(&self, band: u32) -> Option<&Popup> {
         self.popups.get((band as usize).checked_sub(1)?)?.as_ref()
     }

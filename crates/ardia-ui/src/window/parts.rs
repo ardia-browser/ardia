@@ -85,11 +85,23 @@ pub fn building_in<R>(
     f: impl FnOnce() -> R,
 ) -> R {
     if stamp.is_multiple_of(KEEP_RENDERS) {
+        let mut removed_parts = Vec::new();
         SLOTS.with(|slots| {
-            slots
-                .borrow_mut()
-                .retain(|(owner, _), slot| *owner != pane || slot.used + KEEP_RENDERS >= stamp)
+            slots.borrow_mut().retain(|(owner, _), slot| {
+                let keep = *owner != pane || slot.used + KEEP_RENDERS >= stamp;
+                if !keep {
+                    removed_parts.push(slot.entity.entity_id());
+                }
+                keep
+            });
         });
+        if !removed_parts.is_empty() {
+            HOLED_PARTS.with_borrow_mut(|holed| {
+                for part in removed_parts {
+                    holed.remove(&part);
+                }
+            });
+        }
     }
     let previous = BUILDING.with(|cell| {
         cell.replace(Some(Building {

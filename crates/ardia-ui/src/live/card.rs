@@ -63,23 +63,60 @@ pub fn live_colors(p: &Palette) -> LiveColors {
 const MAX_ALL_FAILURES: usize = 256;
 const MAX_LIVE_AVATARS: usize = 128;
 
+#[derive(Default)]
+struct BoundedFailures {
+    set: std::collections::HashSet<String>,
+    order: std::collections::VecDeque<String>,
+}
+
+impl BoundedFailures {
+    fn insert(&mut self, item: &str) {
+        if self.set.contains(item) {
+            return;
+        }
+        while self.set.len() >= MAX_ALL_FAILURES {
+            if let Some(oldest) = self.order.pop_front() {
+                self.set.remove(&oldest);
+            } else {
+                break;
+            }
+        }
+        let owned = item.to_owned();
+        self.order.push_back(owned.clone());
+        self.set.insert(owned);
+    }
+
+    fn contains(&self, item: &str) -> bool {
+        self.set.contains(item)
+    }
+
+    #[cfg(test)]
+    fn clear(&mut self) {
+        self.set.clear();
+        self.order.clear();
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.set.len()
+    }
+}
+
 thread_local! {
-    static ALL_FAILURES: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());
+    static ALL_FAILURES: std::cell::RefCell<BoundedFailures> = std::cell::RefCell::new(BoundedFailures::default());
     static AVATAR_URIS: std::cell::RefCell<crate::primitives::favicon::BoundedLru<SharedString, SharedString>> =
         std::cell::RefCell::new(crate::primitives::favicon::BoundedLru::new(MAX_LIVE_AVATARS));
 }
 
 pub fn show_all_failures(item: &str) {
     ALL_FAILURES.with(|all| {
-        let mut all = all.borrow_mut();
-        if all.len() >= MAX_ALL_FAILURES && !all.contains(item) {
-            all.clear();
-        }
-        all.insert(item.to_owned());
+        all.borrow_mut().insert(item);
     });
 }
 
 fn note_avatar_uri(uri: &SharedString) {
+    let resource = gpui::Resource::Uri(uri.clone().into());
+    crate::primitives::retired_images::unretire_resource(&resource);
     AVATAR_URIS.with(|uris| {
         let mut uris = uris.borrow_mut();
         if uris.get(uri).is_some() {
@@ -769,7 +806,12 @@ mod tests {
         for i in 0..(MAX_ALL_FAILURES + 16) {
             show_all_failures(&format!("item-{i}"));
         }
-        ALL_FAILURES.with(|all| assert!(all.borrow().len() <= MAX_ALL_FAILURES));
+        ALL_FAILURES.with(|all| assert_eq!(all.borrow().len(), MAX_ALL_FAILURES));
+        assert!(!shows_all_failures("item-0"));
+        assert!(shows_all_failures(&format!(
+            "item-{}",
+            MAX_ALL_FAILURES + 15
+        )));
         AVATAR_URIS.with(|uris| uris.borrow_mut().clear());
         for i in 0..(MAX_LIVE_AVATARS + 16) {
             note_avatar_uri(&SharedString::from(format!(

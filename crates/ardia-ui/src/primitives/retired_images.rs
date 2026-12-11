@@ -13,6 +13,10 @@ pub fn retire_resource(resource: Resource) {
     queue().lock().insert(resource);
 }
 
+pub fn unretire_resource(resource: &Resource) {
+    queue().lock().remove(resource);
+}
+
 pub fn drain_retired(cx: &mut App) {
     let items = {
         let mut guard = queue().lock();
@@ -268,6 +272,88 @@ mod tests {
         assert!(
             !probe_in(handle_b, cx),
             "second window must reclaim its deferred atlas entry on its next draw"
+        );
+    }
+
+    struct OpacityGroupHost {
+        image: Option<Arc<RenderImage>>,
+    }
+
+    impl Render for OpacityGroupHost {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            let mut root = div().size(px(32.));
+            if let Some(image) = self.image.clone() {
+                root = root.child(
+                    div()
+                        .opacity(0.5)
+                        .opacity_group()
+                        .size(px(24.))
+                        .child(img(ImageSource::Render(image)).size(px(16.))),
+                );
+            }
+            root
+        }
+    }
+
+    #[gpui::test]
+    fn opacity_group_preserves_dropped_render_image_atlas_tile_until_removed(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let frame = image::Frame::new(image::RgbaImage::from_pixel(
+            2,
+            2,
+            image::Rgba([255, 160, 20, 255]),
+        ));
+        let rendered = Arc::new(RenderImage::new(smallvec::smallvec![frame]));
+        let id = rendered.id;
+
+        let win_a = cx.add_window(|_, _| OpacityGroupHost {
+            image: Some(Arc::clone(&rendered)),
+        });
+        let win_b = cx.add_window(|_, _| OpacityGroupHost {
+            image: Some(Arc::clone(&rendered)),
+        });
+        let handle_a: gpui::AnyWindowHandle = win_a.into();
+        let handle_b: gpui::AnyWindowHandle = win_b.into();
+        redraw(handle_a, cx);
+        redraw(handle_b, cx);
+
+        let probe_in = |handle: gpui::AnyWindowHandle, cx: &mut gpui::TestAppContext| {
+            cx.update_window(handle, |_, window, _| {
+                let mut probe = RenderImage::new(smallvec::smallvec![image::Frame::new(
+                    image::RgbaImage::from_pixel(2, 2, image::Rgba([0, 0, 0, 255]))
+                )]);
+                probe.id = id;
+                window.has_image_atlas_entry(&probe)
+            })
+            .unwrap()
+        };
+        assert!(probe_in(handle_a, cx));
+        assert!(probe_in(handle_b, cx));
+
+        win_a
+            .update(cx, |host, _, _| {
+                host.image = None;
+            })
+            .unwrap();
+        win_b
+            .update(cx, |host, _, _| {
+                host.image = None;
+            })
+            .unwrap();
+        drop(rendered);
+
+        redraw(handle_a, cx);
+        assert!(!probe_in(handle_a, cx));
+        assert!(
+            probe_in(handle_b, cx),
+            "atlas tile referenced by an opacity group in another window must stay live until that window redraws"
+        );
+
+        redraw(handle_b, cx);
+        assert!(
+            !probe_in(handle_b, cx),
+            "atlas tile must be reclaimed once the opacity group stops rendering it"
         );
     }
 }

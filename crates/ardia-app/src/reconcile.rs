@@ -2899,7 +2899,7 @@ impl AppCoordinator {
     }
 
     pub(crate) fn unbind_tab(&self, tab: &TabId) {
-        let engine_tab = {
+        let (engine_tab, share_idle) = {
             let mut bridge = self.bridge.lock();
             let engine_tab = bridge.tabs.remove_left(tab);
             bridge.engine_new_tabs.remove(tab);
@@ -2933,12 +2933,16 @@ impl AppCoordinator {
                 });
             }
             bridge.tab_switches.retain(|_, open| open.tab != *tab);
+            let mut share_idle = false;
             if self.store().snapshot().tab(tab.as_str()).is_none() {
                 bridge.lifecycle.forget_tab(tab);
-                bridge.share.forget_tab(tab);
+                share_idle = bridge.share.forget_tab(tab);
             }
-            engine_tab
+            (engine_tab, share_idle)
         };
+        if share_idle {
+            crate::screen_capture::clear_thumbs();
+        }
         if engine_tab.is_some() {
             self.clear_page_media(tab);
             self.drop_page_requests(tab, false);

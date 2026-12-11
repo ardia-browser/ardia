@@ -66,6 +66,25 @@ pub(crate) struct WindowLayers {
     pub(crate) hover_freeze: hover_freeze::HoverFreeze,
 }
 
+impl WindowLayers {
+    pub(crate) fn collect_live_atlas_tiles(
+        &self,
+        live: &mut collections::FxHashSet<(crate::AtlasTextureId, u32)>,
+    ) {
+        for layer in self.layers.values() {
+            if let Some(record) = &layer.record {
+                for op in record.content.operations() {
+                    crate::scene::collect_operation_atlas_tiles(op, live);
+                }
+                for primitive in &*record.overlay {
+                    crate::scene::collect_primitive_atlas_tiles(primitive, live);
+                }
+            }
+            layer.rows.collect_live_atlas_tiles(live);
+        }
+    }
+}
+
 impl Default for WindowLayers {
     fn default() -> Self {
         Self {

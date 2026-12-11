@@ -4831,10 +4831,10 @@ impl Window {
         let previous_focus_path = self.rendered_frame.focus_path();
         let previous_window_active = self.rendered_frame.window_active;
         mem::swap(&mut self.rendered_frame, &mut self.next_frame);
-        cx.sweep_unused_images(Some(self));
         self.scene_animation_interval
             .set(self.rendered_frame.scene.animation_frame_interval());
         self.next_frame.clear();
+        cx.sweep_unused_images(Some(self));
         let current_focus_path = self.rendered_frame.focus_path();
         let current_window_active = self.rendered_frame.window_active;
         let mut focus_before_listeners = self.focus;
@@ -7995,12 +7995,11 @@ impl Window {
             return;
         }
         let mut live_tiles: FxHashSet<(crate::AtlasTextureId, u32)> = FxHashSet::default();
-        for sprite in &self.rendered_frame.scene.polychrome_sprites {
-            live_tiles.insert((sprite.tile.texture_id, sprite.tile.tile_id.0));
-        }
-        for sprite in &self.rendered_frame.scene.monochrome_sprites {
-            live_tiles.insert((sprite.tile.texture_id, sprite.tile.tile_id.0));
-        }
+        self.rendered_frame
+            .scene
+            .collect_live_atlas_tiles(&mut live_tiles);
+        self.fast_layers.collect_live_atlas_tiles(&mut live_tiles);
+        self.fast_popups.collect_live_atlas_tiles(&mut live_tiles);
         let mut deferred = false;
         self.uploaded_images.retain(|_, entry| {
             if entry.image.strong_count() > 0 {

@@ -207,6 +207,74 @@ impl Scene {
         self.capture = None;
     }
 
+    pub(crate) fn collect_live_atlas_tiles(
+        &self,
+        live: &mut collections::FxHashSet<(AtlasTextureId, u32)>,
+    ) {
+        for sprite in &self.polychrome_sprites {
+            live.insert((sprite.tile.texture_id, sprite.tile.tile_id.0));
+        }
+        for sprite in &self.monochrome_sprites {
+            live.insert((sprite.tile.texture_id, sprite.tile.tile_id.0));
+        }
+        for group in &self.groups {
+            group.content.borrow().collect_live_atlas_tiles(live);
+        }
+        for op in &self.paint_operations {
+            collect_operation_atlas_tiles(op, live);
+        }
+        for (_, primitives) in &self.fallbacks {
+            for primitive in primitives {
+                collect_primitive_atlas_tiles(primitive, live);
+            }
+        }
+        for (_, primitives) in &self.group_frosts {
+            for primitive in primitives {
+                collect_primitive_atlas_tiles(primitive, live);
+            }
+        }
+        if let Some(primitives) = &self.capture {
+            for primitive in primitives {
+                collect_primitive_atlas_tiles(primitive, live);
+            }
+        }
+        for frame in &self.layers.frames {
+            for op in frame.content.operations() {
+                collect_operation_atlas_tiles(op, live);
+            }
+        }
+    }
+}
+
+pub(crate) fn collect_primitive_atlas_tiles(
+    primitive: &Primitive,
+    live: &mut collections::FxHashSet<(AtlasTextureId, u32)>,
+) {
+    match primitive {
+        Primitive::PolychromeSprite(sprite) => {
+            live.insert((sprite.tile.texture_id, sprite.tile.tile_id.0));
+        }
+        Primitive::MonochromeSprite(sprite) => {
+            live.insert((sprite.tile.texture_id, sprite.tile.tile_id.0));
+        }
+        Primitive::Group(group) => {
+            group.content.borrow().collect_live_atlas_tiles(live);
+        }
+        _ => {}
+    }
+}
+
+pub(crate) fn collect_operation_atlas_tiles(
+    operation: &PaintOperation,
+    live: &mut collections::FxHashSet<(AtlasTextureId, u32)>,
+) {
+    if let PaintOperation::Primitive(primitive) = operation {
+        collect_primitive_atlas_tiles(primitive, live);
+    }
+}
+
+#[expect(missing_docs)]
+impl Scene {
     pub(crate) fn mark(&self) -> SceneMark {
         SceneMark {
             operations: self.paint_operations.len(),

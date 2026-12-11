@@ -44,9 +44,13 @@ impl ShareState {
         })
     }
 
-    pub(crate) fn forget_tab(&mut self, tab: &TabId) {
+    pub(crate) fn forget_tab(&mut self, tab: &TabId) -> bool {
         self.previews.remove(tab);
         self.previewing.remove(tab);
+        self.requests.remove(tab);
+        self.shares.remove(tab);
+        self.capturing.remove(tab);
+        self.clear_previews_if_idle()
     }
 
     pub(crate) fn prune_previews(
@@ -1055,9 +1059,32 @@ mod tests {
         let after = std::sync::Arc::clone(&share.previews.get(&kept).expect("still kept").0);
         assert!(std::sync::Arc::ptr_eq(&before, &after));
 
-        share.forget_tab(&kept);
+        let requester = TabId::from("tab-req");
+        share.requests.insert(
+            requester.clone(),
+            Pending {
+                view: DisplayRequest {
+                    id: "req-1".into(),
+                    origin: "https://meet.example".into(),
+                    frame_origin: "https://meet.example".into(),
+                    audio: None,
+                    controller: false,
+                },
+                frame: String::new(),
+                page_id: 1,
+                page_url: "https://meet.example".into(),
+                webkit: false,
+            },
+        );
+        assert!(!share.forget_tab(&kept));
         assert!(!share.previews.contains_key(&kept));
+        assert!(!share.previews.is_empty());
 
+        assert!(share.forget_tab(&requester));
+        assert!(!share.requests.contains_key(&requester));
+        assert!(share.previews.is_empty());
+
+        share.store_preview(TabId::from("tab-ttl"), make(99), None, start);
         share.prune_previews(
             None,
             start + TAB_PREVIEW_TTL + std::time::Duration::from_secs(10),

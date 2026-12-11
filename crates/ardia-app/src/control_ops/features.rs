@@ -12,7 +12,7 @@ pub const BLOCKER_UNAVAILABLE: &str = "unavailable";
 pub const METHODS: &[SocketMethod] = &[SocketMethod {
     name: "features.status",
     mutates: false,
-    description: "What Settings shows for the features a packaged build must ship working, read without changing anything from the same state and copy Settings renders: the platform, Updates (started, whether this platform starts it at launch, whether this instance is set up, whether this build carries update config, whether its updater backend loads and how its start went, and the not-set-up line Settings › Updates would show), the built-in ad blocker (loaded, ready, on, list and filter counts, whether Settings' Content Blocking toggles are available, and a fixed error code; an ad blocker that last failed to answer is asked again in the background, one read at a time, at most every 2 s and never during the launch read) and the Sync sentences Settings builds from its platform words",
+    description: "What Settings shows for the features a packaged build must ship working, read without changing anything from the same state and copy Settings renders: the platform, Updates (started, whether this platform starts it at launch, whether this instance is set up, whether this build carries update config, whether its updater backend loads and how its start went, and the not-set-up line Settings › Updates would show), the built-in ad blocker (loaded, ready, on, list and filter counts, whether Settings' Content Blocking toggles are available, and a fixed error code) and the Sync sentences Settings builds from its platform words",
     params,
     result: "{platform, updates: {started, startsOnLaunch, buildConfigured, backendAvailable, backendStart, configured?, notSetUp?, buildNotSetUp?, channel?, canCheck?, version?}, adBlocker: {loaded, ready, enabled, settingsAvailable, lists, enabledLists, failedLists, networkFilters, cosmeticFilters, error}, syncCopy}",
     run: Run::Now(status),
@@ -131,7 +131,6 @@ pub fn sync_copy(ordinary_folder: Option<&str>) -> Vec<String> {
 }
 
 fn status(c: &AppCoordinator, _: u64, _: &Value) -> Result<Value, ControlError> {
-    c.revive_content_blocker();
     let folder = crate::sync_engine::ordinary_default_folder();
     Ok(json!({
         "platform": platform(),

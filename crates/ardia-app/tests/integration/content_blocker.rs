@@ -194,7 +194,7 @@ fn settings_reads_my_filters_and_saves_them_only_over_what_it_read() {
     assert!(saves[0].contains("const savedHidingRule"));
 }
 
-use ardia_app::content_blocker::{LAUNCH_READ_FOR, REVIVE_EVERY};
+use ardia_app::content_blocker::{LAUNCH_READ_FOR, LAUNCH_READ_LONGEST_WAIT};
 
 struct SlowLaunch {
     app: Arc<AppCoordinator>,
@@ -412,7 +412,7 @@ fn the_launch_read_stops_asking_a_blocker_that_never_answers() {
     assert!(!ready);
     assert!(last >= LAUNCH_READ_FOR, "gave up at {}s", last.as_secs());
     assert!(
-        last < LAUNCH_READ_FOR + ardia_app::content_blocker::LAUNCH_READ_LONGEST_WAIT,
+        last < LAUNCH_READ_FOR + LAUNCH_READ_LONGEST_WAIT,
         "gave up at {}s",
         last.as_secs()
     );
@@ -420,6 +420,11 @@ fn the_launch_read_stops_asking_a_blocker_that_never_answers() {
     let reads = launch.reads();
     assert_eq!(reads, timeline.len());
     assert!(reads <= 30, "{reads} reads in {}s", last.as_secs());
+    assert_eq!(
+        launch.features_status()["adBlocker"]["error"],
+        "unavailable"
+    );
+    assert_eq!(launch.reads(), reads, "features.status only reports");
 
     launch
         .answers_from
@@ -427,59 +432,6 @@ fn the_launch_read_stops_asking_a_blocker_that_never_answers() {
     launch.app.refresh_content_blocker();
     launch.wait_until_ready();
     assert_eq!(launch.reads(), reads + 1);
-}
-
-#[test]
-fn features_status_asks_a_blocker_stuck_unavailable_again_once_the_launch_read_ends() {
-    let launch = SlowLaunch::start(usize::MAX);
-    launch.wait_for_failed_read(1);
-    assert!(
-        !launch.app.revive_content_blocker(),
-        "never overlaps the launch read"
-    );
-    assert_eq!(launch.reads(), 1);
-
-    launch.run_launch_read();
-    launch.wait_for_launch_read_to_end();
-    let gave_up_after = launch.reads();
-    assert!(!launch.settings_available());
-
-    launch
-        .answers_from
-        .store(0, std::sync::atomic::Ordering::SeqCst);
-    launch.features_status();
-    launch.wait_until_ready();
-    assert_eq!(launch.reads(), gave_up_after + 1);
-    assert!(launch.settings_available());
-    assert_eq!(
-        launch.features_status()["adBlocker"]["settingsAvailable"],
-        true
-    );
-    launch.advance(REVIVE_EVERY);
-    assert!(
-        !launch.app.revive_content_blocker(),
-        "a ready blocker isn't asked again"
-    );
-    assert_eq!(launch.reads(), gave_up_after + 1);
-}
-
-#[test]
-fn features_status_asks_a_stuck_blocker_at_most_every_revive_interval() {
-    let launch = SlowLaunch::start(usize::MAX);
-    launch.run_launch_read();
-    launch.wait_for_launch_read_to_end();
-    let gave_up_after = launch.reads();
-
-    assert!(launch.app.revive_content_blocker());
-    launch.wait_for_failed_read(gave_up_after + 1);
-    assert!(!launch.app.revive_content_blocker());
-    launch.advance(REVIVE_EVERY - Duration::from_millis(1));
-    assert!(!launch.app.revive_content_blocker());
-    assert_eq!(launch.reads(), gave_up_after + 1);
-
-    launch.advance(Duration::from_millis(1));
-    launch.features_status();
-    launch.wait_for_failed_read(gave_up_after + 2);
 }
 
 #[test]

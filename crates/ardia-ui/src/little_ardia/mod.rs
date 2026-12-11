@@ -95,6 +95,7 @@ pub struct LittleArdiaWindowView {
     pub(crate) panel: CommandPanel,
     pub(crate) find: find::LittleFind,
     pub(crate) site: crate::site::SiteUi,
+    prompts_drawn: bool,
     focus: FocusHandle,
     rename: Entity<TextInput>,
     pub(crate) natives: NativeViews,
@@ -194,6 +195,7 @@ impl LittleArdiaWindowView {
             panel,
             find: little_find,
             site: crate::site::SiteUi::new(),
+            prompts_drawn: false,
             focus,
             rename,
             natives: NativeViews::default(),
@@ -1204,6 +1206,8 @@ impl LittleArdiaWindowView {
             .is_some_and(|tab| tab.live.find.open)
         {
             self.find(crate::msg::FindMsg::Close, window, cx);
+        } else if self.prompts_drawn {
+            log::debug!("Escape keeps Little Ardia open while a page prompt waits for an answer");
         } else if self.state.fullscreen_tab(self.window_id.as_str()).is_none()
             && !window.is_fullscreen()
             && !self
@@ -1529,6 +1533,7 @@ impl LittleArdiaWindowView {
                 is_new_tab_page(Some(tab)),
             )
         });
+        self.prompts_drawn = prompt_layer.is_some();
         let toast_layer = crate::popovers::toast::toasts(
             &chrome,
             find::toast_room(

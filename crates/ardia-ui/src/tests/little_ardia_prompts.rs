@@ -221,6 +221,45 @@ fn little_ardia_shows_the_open_in_app_prompt_below_its_bar_and_answers_it(cx: &m
 }
 
 #[gpui::test]
+fn escape_leaves_little_ardia_open_while_a_prompt_waits_and_closes_it_after(
+    cx: &mut TestAppContext,
+) {
+    let little = Little::open(cx);
+    let closes = |little: &Little| {
+        little
+            .host
+            .calls()
+            .into_iter()
+            .filter(|call| matches!(call, HostCall::CloseWindow(_)))
+            .count()
+    };
+    little.ask(cx, external_app("x-escape"));
+    assert!(little.bounds(cx, "site-external-app-prompt").is_some());
+    cx.simulate_keystrokes(little.handle.into(), "escape");
+    cx.run_until_parked();
+    assert_eq!(
+        closes(&little),
+        0,
+        "Escape never throws away a waiting prompt"
+    );
+    assert!(little.bounds(cx, "site-external-app-prompt").is_some());
+    assert!(little.external_answers().is_empty());
+
+    little.click(cx, "external-app-cancel");
+    little.host.set_site_page(little.tab.clone(), None);
+    little.host.signal().emit(HostTopics::SITE);
+    cx.run_until_parked();
+    assert!(little.bounds(cx, "site-external-app-prompt").is_none());
+    cx.simulate_keystrokes(little.handle.into(), "escape");
+    cx.run_until_parked();
+    assert_eq!(
+        closes(&little),
+        1,
+        "with the prompt answered, Escape closes Little Ardia again"
+    );
+}
+
+#[gpui::test]
 fn little_ardia_draws_every_page_prompt_the_browser_window_draws(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let tab = browser.new_tab(cx, "https://news.example/story");

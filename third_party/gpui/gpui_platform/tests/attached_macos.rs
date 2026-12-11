@@ -121,6 +121,7 @@ mod macos {
         appearance_change_defers_callback_and_coalesces_repeated_notices();
         resize_places_traffic_lights_before_the_pass_commits();
         traffic_lights_hold_still_while_a_sheet_is_attached();
+        a_hosted_window_dropped_during_a_sheet_gives_the_host_its_buttons_back_after_it();
         attached_application_runs_embedded();
         windows_keep_key_appearance_while_the_app_is_inactive();
         hosted_window_composites_glass_in_paint_order();
@@ -5631,7 +5632,20 @@ mod macos {
         drop(own);
         run_main_queue(0.1);
 
-        let host = unsafe {
+        let host = offscreen_host_window();
+        let (hosted, _) = open_hosted(&platform, 85, &host, None);
+        hosted.set_traffic_light_origin(point(px(22.), px(18.)));
+        let hosted: Rc<dyn PlatformWindow> = Rc::from(hosted);
+        check_traffic_lights_hold_still_during_sheet("hosted window", &hosted, &host);
+        drop(hosted);
+        unsafe {
+            let _: () = msg_send![&*host, close];
+        }
+        run_main_queue(0.1);
+    }
+
+    fn offscreen_host_window() -> Retained<AnyObject> {
+        unsafe {
             let window: *mut AnyObject = msg_send![class!(NSWindow), alloc];
             let window: *mut AnyObject = msg_send![
                 window,
@@ -5643,13 +5657,55 @@ mod macos {
             let window = Retained::from_raw(window).expect("an NSWindow");
             let _: () = msg_send![&*window, setReleasedWhenClosed: Bool::NO];
             window
-        };
-        let (hosted, _) = open_hosted(&platform, 85, &host, None);
+        }
+    }
+
+    fn a_hosted_window_dropped_during_a_sheet_gives_the_host_its_buttons_back_after_it() {
+        let platform = MacPlatform::new_attached();
+        let host = offscreen_host_window();
+        let original = close_button_frame(&host);
+        let (hosted, _) = open_hosted(&platform, 86, &host, None);
         hosted.set_traffic_light_origin(point(px(22.), px(18.)));
-        let hosted: Rc<dyn PlatformWindow> = Rc::from(hosted);
-        check_traffic_lights_hold_still_during_sheet("hosted window", &hosted, &host);
-        drop(hosted);
+        let origin = || {
+            let frame = close_button_frame(&host);
+            (frame.x, frame.y)
+        };
+        assert!(
+            run_main_queue_until(|| origin() == (22., 18.)),
+            "the hosted window places the host's buttons, at {:?}",
+            origin()
+        );
+
+        let sheet = host_window(class!(NSPanel));
         unsafe {
+            let _: () = msg_send![&*host, beginSheet: &*sheet, completionHandler: ptr::null_mut::<AnyObject>()];
+        }
+        assert!(
+            run_main_queue_until(|| {
+                let attached: *mut AnyObject = unsafe { msg_send![&*host, attachedSheet] };
+                !attached.is_null()
+            }),
+            "the sheet attaches to the host"
+        );
+
+        drop(hosted);
+        run_main_queue(0.1);
+        assert_eq!(
+            origin(),
+            (22., 18.),
+            "dropping the hosted window leaves the host's buttons alone while its sheet is up"
+        );
+
+        unsafe {
+            let _: () = msg_send![&*host, endSheet: &*sheet];
+        }
+        assert!(
+            run_main_queue_until(|| close_button_frame(&host) == original),
+            "the host gets its own button frames back once the sheet is gone, at {:?}",
+            close_button_frame(&host)
+        );
+        unsafe {
+            let _: () = msg_send![&*sheet, close];
             let _: () = msg_send![&*host, close];
         }
         run_main_queue(0.1);

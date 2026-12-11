@@ -343,8 +343,27 @@ function embeddedTarget(inner, crate, dir) {
 
 function inTestCode(file, text, offset) {
   if (/(?:^|\/)tests\/|(?:^|\/)(?:tests|[\w]+_tests|test_[\w]+)\.rs$/.test(file)) return true;
-  const testModule = text.search(/#\[cfg\((?:all\()?test\b[^\]]*\]\s*\n\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{/);
-  return testModule >= 0 && testModule < offset;
+  for (const module of text.matchAll(/#\[cfg\((?:all\()?test\b[^\]]*\]\s*\n\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{/g)) {
+    const open = module.index + module[0].length - 1;
+    if (open < offset && offset < blockEnd(text, open)) return true;
+  }
+  return false;
+}
+
+function blockEnd(text, open) {
+  let depth = 0;
+  for (let at = open; at < text.length; at++) {
+    if (text[at] === '"') {
+      for (at++; at < text.length && text[at] !== '"'; at++) if (text[at] === "\\") at++;
+    } else if (text.startsWith("//", at)) {
+      at = text.indexOf("\n", at);
+      if (at < 0) break;
+    } else if (/^'(?:\\.|[^\\'])'/.test(text.slice(at, at + 4))) {
+      at = text.indexOf("'", at + 1 + (text[at + 1] === "\\" ? 2 : 1));
+    } else if (text[at] === "{") depth++;
+    else if (text[at] === "}" && --depth === 0) return at;
+  }
+  return text.length;
 }
 
 function workspaceCrates(root, files) {
@@ -384,7 +403,7 @@ function lockedDependencies(root, names) {
   return packages;
 }
 
-export function embeddedInputs(root = REPO) {
+function embeddedInputs(root = REPO) {
   const files = tracked(root);
   const known = new Set(files);
   const { crates, members, names } = workspaceCrates(root, files);
@@ -410,7 +429,7 @@ export function embeddedInputs(root = REPO) {
   return { inputs, members, packages: lockedDependencies(root, names) };
 }
 
-export function plannedCrates(packages, queries) {
+function plannedCrates(packages, queries) {
   const script = [
     "import importlib.util, json, sys",
     "spec = importlib.util.spec_from_file_location('gpui_plan', sys.argv[1])",
@@ -427,7 +446,7 @@ export function plannedCrates(packages, queries) {
   return JSON.parse(run.stdout);
 }
 
-export function unwatchedEmbeds({ inputs, members, packages }, workflows = { gpui: triggerPaths(workflow("gpui.yml"), "pull_request"), linux: triggerPaths(workflow("linux.yml"), "pull_request"), windows: triggerPaths(workflow("windows.yml"), "pull_request") }) {
+function unwatchedEmbeds({ inputs, members, packages }, workflows = { gpui: triggerPaths(workflow("gpui.yml"), "pull_request"), linux: triggerPaths(workflow("linux.yml"), "pull_request"), windows: triggerPaths(workflow("windows.yml"), "pull_request") }) {
   const misses = new Set();
   const planned = plannedCrates(packages, [...new Set(inputs.map((input) => input.path))]);
   const byPath = new Map([...new Set(inputs.map((input) => input.path))].map((path, at) => [path, planned[at]]));
@@ -477,8 +496,11 @@ test("the embed check reports a cross-crate embed gpui-plan.py misses, an unwatc
     'const LIST: &[u8] = include_bytes!("../../../packages/core/src/list.ts");',
     "#[cfg(test)]",
     "mod tests {",
+    "    const BRACE: char = '}';",
+    '    const TEXT: &str = "}";',
     '    const ONLY: &str = include_str!("../../../scripts/probe.sh");',
     "}",
+    'const AFTER: &str = include_str!("../../../packages/core/src/after.ts");',
     "",
   ].join("\n"));
   spawnSync("git", ["init", "-q"], { cwd: root });
@@ -488,14 +510,19 @@ test("the embed check reports a cross-crate embed gpui-plan.py misses, an unwatc
     ["crates/b/src/lib.rs", "crates/a/fixture.json", false],
     ["crates/b/src/lib.rs", "packages/core/src/list.ts", false],
     ["crates/b/src/lib.rs", "scripts/probe.sh", true],
+    ["crates/b/src/lib.rs", "packages/core/src/after.ts", false],
   ]);
   assert.deepEqual(unwatchedEmbeds(embeds, { gpui: ["crates/**"], linux: ["crates/**", "!packages/core/src/list.ts"], windows: ["crates/a/**"] }), [
     "crates/b/src/lib.rs embeds crates/a/fixture.json, but gpui-plan.py doesn't select b when it changes",
+    "crates/b/src/lib.rs embeds packages/core/src/after.ts, but a change to it doesn't start gpui.yml",
+    "crates/b/src/lib.rs embeds packages/core/src/after.ts, but a change to it doesn't start linux.yml",
     "crates/b/src/lib.rs embeds packages/core/src/list.ts, but a change to it doesn't start gpui.yml",
     "crates/b/src/lib.rs embeds scripts/probe.sh, but a change to it doesn't start gpui.yml",
   ], "a path the workflow excludes on purpose stays excluded");
   assert.deepEqual(unwatchedEmbeds(embeds, { gpui: ["crates/**"], linux: ["crates/**"], windows: ["crates/a/**"] }), [
     "crates/b/src/lib.rs embeds crates/a/fixture.json, but gpui-plan.py doesn't select b when it changes",
+    "crates/b/src/lib.rs embeds packages/core/src/after.ts, but a change to it doesn't start gpui.yml",
+    "crates/b/src/lib.rs embeds packages/core/src/after.ts, but a change to it doesn't start linux.yml",
     "crates/b/src/lib.rs embeds packages/core/src/list.ts, but a change to it doesn't start gpui.yml",
     "crates/b/src/lib.rs embeds packages/core/src/list.ts, but a change to it doesn't start linux.yml",
     "crates/b/src/lib.rs embeds scripts/probe.sh, but a change to it doesn't start gpui.yml",

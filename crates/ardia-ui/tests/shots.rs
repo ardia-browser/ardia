@@ -18,6 +18,7 @@ mod mac {
     use ardia_ui::{OpenWindowTarget, UiHost, bind_global_keybindings, open_browser_window};
 
     fn headless() -> HeadlessAppContext {
+        ardia_ui::sidebar::motion_clock::step_by_hand();
         let platform = gpui_platform::current_platform(true);
         let mut cx = HeadlessAppContext::with_platform(
             platform.text_system(),
@@ -51,7 +52,6 @@ mod mac {
 
     impl Shot {
         fn open(prepare: impl FnOnce(&MockUiHost, &WindowId)) -> Shot {
-            ardia_ui::sidebar::motion_clock::step_by_hand();
             let cx = headless();
             let host = MockUiHost::fresh();
             let window = host

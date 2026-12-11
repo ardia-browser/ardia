@@ -87,6 +87,41 @@ enum Lexed {
 }
 
 #[cfg(test)]
+fn declares_an_item(line: &str) -> bool {
+    let mut rest = line.trim_start();
+    if let Some(after) = rest.strip_prefix("pub") {
+        rest = after.trim_start();
+        if rest.starts_with('(') {
+            rest = rest
+                .split_once(')')
+                .map_or(rest, |(_, after)| after.trim_start());
+        }
+    }
+    let word: String = rest
+        .chars()
+        .take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '!')
+        .collect();
+    matches!(
+        word.as_str(),
+        "fn" | "struct"
+            | "enum"
+            | "union"
+            | "impl"
+            | "trait"
+            | "mod"
+            | "const"
+            | "static"
+            | "type"
+            | "use"
+            | "extern"
+            | "unsafe"
+            | "async"
+            | "macro_rules!"
+            | "let"
+    )
+}
+
+#[cfg(test)]
 fn raw_prefix_starts(chars: &[char], r: usize) -> bool {
     let ident = |c: char| c.is_alphanumeric() || c == '_';
     let start = match r.checked_sub(1).map(|i| chars[i]) {
@@ -177,7 +212,9 @@ pub(crate) fn production_code(text: &str) -> String {
         let mut state = Lexed::Code;
         let mut depth = 0i32;
         let mut opened = false;
+        let mut header = None;
         for item in lines.by_ref() {
+            let declares = *header.get_or_insert_with(|| declares_an_item(item));
             let (delta, opens) = braces(item, &mut state);
             depth += delta;
             opened |= opens;
@@ -189,7 +226,7 @@ pub(crate) fn production_code(text: &str) -> String {
             let end = item.trim_end();
             if state == Lexed::Code
                 && depth <= 0
-                && (opened || end.ends_with(',') || end.ends_with(';'))
+                && (opened || end.ends_with(';') || (!declares && end.ends_with(',')))
             {
                 break;
             }
@@ -247,6 +284,12 @@ mod tests {
         assert!(kept.contains("stamp_too();"));
         assert!(!kept.contains("seen"));
         assert!(!kept.contains("tail"));
+        let text = "#[cfg(test)]\nfn generic_helper<\n    T,\n>() {\n    wall();\n}\nfn after_generic() {}\n#[cfg(test)]\npub(crate) struct Pair<\n    A,\n    B,\n> {\n    a: A,\n    b: B,\n}\nfn after_pair() {}\n";
+        let kept = production_code(text);
+        assert!(kept.contains("fn after_generic()"));
+        assert!(kept.contains("fn after_pair()"));
+        assert!(!kept.contains("wall();"));
+        assert!(!kept.contains("Pair"));
     }
 
     #[test]

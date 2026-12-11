@@ -607,3 +607,36 @@ test("switchToSpace, switchToRegularTabs, and switchToIncognitoTabs switch group
   assert.equal(h.tabs.currentTabs().selectedId, "b");
   assert.equal(h.browse.switchToRegularTabs(), false);
 });
+
+test("closeAllInCurrentSpace closes the captured space even after the active space changes", () => {
+  const h = harness("ios");
+  h.tabs.openNewTab({ url: "https://work.example/", origin: "typed", isPrivate: false, profileSyncId: "work" });
+  const homeSpaces = h.tabs.currentTabs().spaces;
+  h.tabs.applyTabSpaces({ ...homeSpaces, current: "work" });
+
+  h.browse.closeAllInCurrentSpace(homeSpaces);
+
+  assert.equal(h.tabs.currentTabs().open.length, 1);
+  assert.equal(h.tabs.currentTabs().open[0]?.profileSyncId, "work");
+  h.undo()();
+  assert.equal(h.tabs.currentTabs().spaces.current, "home");
+  assert.equal(tabsState.spaceTabs(h.tabs.currentTabs()).length, 4);
+});
+
+test("switchToSpace refreshes lastActive on both the departing and destination tabs", () => {
+  const h = harness("ios");
+  const workTab = h.tabs.openNewTab({ url: "https://work.example/", origin: "typed", isPrivate: false, profileSyncId: "work" });
+  h.tabs.useTabs.setState((s) => ({
+    ...s,
+    selectedId: "b",
+    open: s.open.map((tab) => (tab.id === "b" || tab.id === workTab.id ? { ...tab, lastActive: 10 } : tab)),
+  }));
+  h.browse.useBrowse.setState({ surface: "browsing" });
+
+  assert.equal(h.browse.switchToSpace("work"), true);
+
+  const after = h.tabs.currentTabs();
+  assert.equal(after.selectedId, workTab.id);
+  assert.ok((tabsState.findTab(after, "b")?.lastActive ?? 0) > 10);
+  assert.ok((tabsState.findTab(after, workTab.id)?.lastActive ?? 0) > 10);
+});

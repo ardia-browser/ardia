@@ -201,7 +201,9 @@ test("AddressMenuTrigger configures fixedOrder native menu on iOS and drawn menu
   const ConfirmSheet = Symbol("ConfirmSheet");
   let native = true;
   let stateValue: unknown = null;
-  let askedConfirmation: unknown = null;
+  const askedConfirmations: Array<{ run?: () => void }> = [];
+  let tabSpaces = { current: "home" as string | null, defaultId: "home" as string | null, known: ["home", "work"] };
+  const closedSpaces: unknown[] = [];
   const react = {
     ...createReactStub(),
     useState: <T,>(initial: T | (() => T)) => [
@@ -215,7 +217,7 @@ test("AddressMenuTrigger configures fixedOrder native menu on iOS and drawn menu
     react,
     "../../state/app/haptics": { haptics: { press: () => undefined, selection: () => undefined } },
     "../../state/browse/store": {
-      closeAllInCurrentSpace: () => undefined,
+      closeAllInCurrentSpace: (spaces: unknown) => closedSpaces.push(spaces),
       leaveIncognito: () => undefined,
       pasteAndGoCurrentTab: () => undefined,
       switchToIncognitoTabs: () => true,
@@ -233,22 +235,22 @@ test("AddressMenuTrigger configures fixedOrder native menu on iOS and drawn menu
     "../../state/tabs/hooks": {
       useCanReopen: () => false,
       usePrivateCount: () => 0,
-      useTabSpaces: () => ({ current: null, defaultId: null, known: [] }),
+      useTabSpaces: () => tabSpaces,
     },
     "../../state/tabs/spaces": { spaceOf: () => null },
     "../../state/tabs/store": {
       closeTabById: () => undefined,
       moveTabToSpace: () => undefined,
-      useTabs: (select: (s: { open: unknown[]; spaces: { current: null; defaultId: null; known: [] } }) => unknown) =>
-        select({ open: [{ id: "t1", profileSyncId: null }, { id: "t2", profileSyncId: null }], spaces: { current: null, defaultId: null, known: [] } }),
+      useTabs: (select: (s: { open: unknown[]; spaces: typeof tabSpaces }) => unknown) =>
+        select({ open: [{ id: "t1", profileSyncId: "home" }, { id: "t2", profileSyncId: "home" }], spaces: tabSpaces }),
     },
     "../../state/tabs/tabsState": { spaceTabs: (s: { open: unknown[] }) => s.open },
     "../search/StartSpaces": { spaceMenuSymbol: () => null },
     "../tabs/ChromeButtons": { plusMenu: () => [] },
     "../ui": { ConfirmSheet, floatingBarLayout: { control: 44 } },
     "../ui/MenuTrigger": {
-      confirmInSheet: (confirmation: unknown, drawn: () => void) => {
-        askedConfirmation = confirmation;
+      confirmInSheet: (confirmation: { run?: () => void }, drawn: () => void) => {
+        askedConfirmations.push(confirmation);
         if (!native) drawn();
       },
       MenuTrigger,
@@ -266,7 +268,7 @@ test("AddressMenuTrigger configures fixedOrder native menu on iOS and drawn menu
   });
 
   const AddressMenuTrigger = mod.AddressMenuTrigger as (props: Record<string, unknown>) => unknown;
-  const tab = { id: "t1", url: "https://example.com", title: "Example", isPrivate: false, profileSyncId: null };
+  const tab = { id: "t1", url: "https://example.com", title: "Example", isPrivate: false, profileSyncId: "home" };
 
   const iosTree = AddressMenuTrigger({ tab, children: () => null });
   const iosMenu = findElements(iosTree, (el) => el.type === MenuTrigger)[0]!;
@@ -283,8 +285,16 @@ test("AddressMenuTrigger configures fixedOrder native menu on iOS and drawn menu
   assert.equal(androidMenu.props.previewRadius, undefined);
   const closeBoth = (androidMenu.props.items as Array<{ label?: string; onPress?: () => void }>).find((item) => item?.label === "Close Both Tabs");
   closeBoth?.onPress?.();
+  const askedConfirmation = askedConfirmations.at(-1);
   assert.ok(askedConfirmation);
   const androidAfterAsk = AddressMenuTrigger({ tab, children: () => null });
   const sheet = findElements(androidAfterAsk, (el) => el.type === ConfirmSheet)[0];
   assert.ok(sheet, "renders ConfirmSheet on Android after Close Both Tabs");
+
+  const promptedSpaces = tabSpaces;
+  tabSpaces = { current: "work", defaultId: "home", known: ["home", "work"] };
+  const androidAfterSpaceChange = AddressMenuTrigger({ tab, children: () => null });
+  assert.equal(findElements(androidAfterSpaceChange, (el) => el.type === ConfirmSheet).length, 0);
+  askedConfirmation.run?.();
+  assert.deepEqual(closedSpaces, [promptedSpaces]);
 });

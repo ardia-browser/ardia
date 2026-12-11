@@ -35,7 +35,7 @@ import { refreshDefaultBrowser } from "../settings/defaultBrowser";
 import { forgetPosition, frontScrollCameToRest, saveTabPosition, watchFrontScroll } from "./positions";
 import { runPageStateSaves } from "./resignSave";
 import { flushLocalChange, noteLocalChange, pickSpace, syncData } from "../sync/store";
-import { isSplit, spaceToPick, tabsInSpace } from "../tabs/spaces";
+import { isSplit, spaceToPick, tabsInSpace, type TabSpaces } from "../tabs/spaces";
 import { currentPreferences, loadPreferences, setPreference } from "../settings/store";
 import type { VisitTransition, Visit } from "../store/browserDatabase";
 import { enterTarget, rowTarget, resolve, type TrayRow } from "../search/omnibox";
@@ -1157,17 +1157,18 @@ export function closeAllFromDeck() {
   if (closed) offerUndoCloseAll(closed, space);
 }
 
-export function closeAllInCurrentSpace() {
-  const space = currentTabs().spaces.current;
-  const closed = closeCurrentSpaceTabs();
+export function closeAllInCurrentSpace(spaces: TabSpaces = currentTabs().spaces) {
+  const closed = closeCurrentSpaceTabs(spaces);
   leaveDeckIfEmpty();
-  if (closed) offerUndoCloseAll(closed, space);
+  if (closed) offerUndoCloseAll(closed, spaces.current);
 }
 
 function openMostRecentOrStart(tabs: readonly BrowserTab[]) {
   const recent = recencyOrder(tabs, null).at(-1);
   if (recent) {
+    const alreadySelected = currentTabs().selectedId === recent.id;
     openTab(recent.id);
+    if (alreadySelected && currentTabs().selectedId === recent.id) selectTabById(recent.id);
     return;
   }
   takeLeavingPicture(null);
@@ -1180,8 +1181,13 @@ export function switchToSpace(spaceId: string): boolean {
   const tabs = currentTabs();
   const wasPrivate = useTabs.getState().incognito || selectedTab(tabs)?.isPrivate === true;
   if (!wasPrivate && tabs.spaces.current === spaceId) return false;
+  const departingId = tabs.selectedId;
   if (wasPrivate) setIncognito(false);
   if (tabs.spaces.current !== spaceId) {
+    if (departingId !== null) {
+      takeLeavingPicture(null);
+      selectTabById(departingId);
+    }
     if (!wasPrivate) countUsage("spaces_picked");
     pickSpace(spaceId);
   }

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
 import type { GestureResponderEvent, StyleProp, ViewStyle } from "react-native";
 import { haptics } from "../../state/app/haptics";
 import { closeAllInCurrentSpace, leaveIncognito, pasteAndGoCurrentTab, switchToIncognitoTabs, switchToRegularTabs, switchToSpace } from "../../state/browse/store";
@@ -40,7 +40,7 @@ export function AddressMenuTrigger({
   const tabSpaces = useTabSpaces();
   const regularCount = useTabs((s) => spaceTabs(s).length);
   const privateCount = usePrivateCount();
-  const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
+  const [confirmation, setConfirmation] = useState<{ confirmation: Confirmation; space: string | null; isPrivate: boolean } | null>(null);
   const spaces = useMemo<AddressMenuSpace[]>(
     () =>
       syncEnabled
@@ -58,14 +58,19 @@ export function AddressMenuTrigger({
   const tabSpaceId = tab.isPrivate ? null : (spaceOf(tabSpaces, tab.profileSyncId) ?? currentSpaceId);
   const groupCount = tab.isPrivate ? privateCount : regularCount;
   const offersSync = syncOffered();
+  const matchesConfirmation = confirmation !== null && confirmation.isPrivate === tab.isPrivate && (tab.isPrivate || confirmation.space === tabSpaces.current);
+  useEffect(() => {
+    if (confirmation && !matchesConfirmation) setConfirmation(null);
+  }, [confirmation, matchesConfirmation]);
   const onCloseAllTabs = useCallback(() => {
+    const targetSpaces = tabSpaces;
     const ask = closeAllConfirmation(groupCount, tab.isPrivate, () => {
       haptics.press();
       if (tab.isPrivate) leaveIncognito();
-      else closeAllInCurrentSpace();
+      else closeAllInCurrentSpace(targetSpaces);
     });
-    confirmInSheet(ask, () => setConfirmation(ask));
-  }, [groupCount, tab.isPrivate]);
+    confirmInSheet(ask, () => setConfirmation({ confirmation: ask, space: targetSpaces.current, isPrivate: tab.isPrivate }));
+  }, [groupCount, tab.isPrivate, tabSpaces]);
   const onCloseTab = useCallback(() => {
     closeTabById(tab.id);
   }, [tab.id]);
@@ -115,7 +120,7 @@ export function AddressMenuTrigger({
       >
         {({ onLongPress }) => children({ ...(native ? {} : { onLongPress }), screenReaderActions: actions })}
       </MenuTrigger>
-      {confirmation ? <ConfirmSheet confirmation={confirmation} onClose={() => setConfirmation(null)} /> : null}
+      {matchesConfirmation ? <ConfirmSheet confirmation={confirmation.confirmation} onClose={() => setConfirmation(null)} /> : null}
     </>
   );
 }

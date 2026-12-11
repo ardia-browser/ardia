@@ -2783,7 +2783,7 @@ impl SettingsWindowView {
                 &p,
                 crate::window::caption_buttons::platform(),
                 window.is_maximized(),
-                window.is_fullscreen(),
+                crate::window::caption_buttons::WindowFrame::of(window, window.is_fullscreen()),
                 crate::window::caption_buttons::removes_the_window(),
             ))
             .children(subpages::sheet(self, cx))

@@ -4320,8 +4320,9 @@ pub const STRIP_LABEL_FROM: f32 = 700.0;
 
 pub fn tab_strip(c: &Chrome, rect: Rect) -> AnyElement {
     let full_screen = c.window.is_full_screen();
+    let frame = c.layout.window_frame.with_full_screen(full_screen);
     let platform = crate::window::caption_buttons::platform();
-    let left = if crate::window::caption_buttons::strip_slot_empty(platform, full_screen) {
+    let left = if crate::window::caption_buttons::strip_slot_empty(platform, frame) {
         strip_left(true, false)
     } else {
         strip_left(
@@ -4329,12 +4330,12 @@ pub fn tab_strip(c: &Chrome, rect: Rect) -> AnyElement {
             crate::window::caption_buttons::menu_shown(
                 platform,
                 crate::window::caption_buttons::Spot::Strip,
-                full_screen,
+                frame,
             ),
         ) + crate::window::caption_buttons::leading_overhang(
             platform,
             crate::window::caption_buttons::Spot::Strip,
-            full_screen,
+            frame,
         )
     };
     let downloads = crate::sidebar::header::has_downloads(c);

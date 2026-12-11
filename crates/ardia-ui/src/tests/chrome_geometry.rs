@@ -35,6 +35,7 @@ fn base(layout: EffectiveLayout, (width, height): (f32, f32), inset: f32) -> Lay
         peek: 0.0,
         compact: false,
         full_screen: false,
+        titled_by_desktop: false,
         page_full_screen: false,
         has_sidebar: true,
         field_hidden: false,

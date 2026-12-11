@@ -3,7 +3,7 @@ use crate::{
     DispatchEventResult, DisplayId, GpuSpecs, HeadlessAtlas, KeyDownEvent, LiquidGlassRegion,
     NativeViewId, Pixels, Platform, PlatformAtlas, PlatformDisplay, PlatformHeadlessRenderer,
     PlatformInput, PlatformInputHandler, PlatformWindow, Point, PromptButton, RequestFrameOptions,
-    Scene, Size, TestDisplay, TestPlatform, TextInputConfiguration, TextInputStateChange,
+    Scene, Size, TestDisplay, TestPlatform, TextInputConfiguration, TextInputStateChange, Tiling,
     VisualEffectRegion, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
     WindowControlArea, WindowInsets, WindowParams, WindowVisibility,
 };
@@ -189,7 +189,9 @@ impl TestWindow {
             // Preserve the test platform's historical 2x default.
             scale_factor: 2.0,
             appearance: WindowAppearance::Light,
-            decorations: Decorations::default(),
+            decorations: Decorations::Client {
+                tiling: Tiling::default(),
+            },
             external_drag_files: Vec::new(),
             external_drag_texts: Vec::new(),
             start_external_drag_result: false,

@@ -1348,6 +1348,7 @@ impl LittleArdiaWindowView {
             peek: 0.0,
             compact: false,
             full_screen: false,
+            titled_by_desktop: crate::window::caption_buttons::titled_by_desktop(window),
             page_full_screen: false,
             has_sidebar: false,
             field_hidden: false,
@@ -1490,7 +1491,7 @@ impl LittleArdiaWindowView {
             &p,
             crate::window::caption_buttons::platform(),
             window.is_maximized(),
-            window.is_fullscreen(),
+            crate::window::caption_buttons::WindowFrame::of(window, window.is_fullscreen()),
             {
                 let host = Arc::clone(&self.host);
                 let window_id = self.window_id.clone();
@@ -1545,8 +1546,8 @@ impl LittleArdiaWindowView {
         let history_menu = self.history_menu.render_history_under(
             &chrome,
             crate::window::layout::Rect::new(0.0, card.y, width, card.h),
-            nav_center(0.0),
-            nav_center(1.0),
+            nav_center(chrome.layout.window_frame, 0.0),
+            nav_center(chrome.layout.window_frame, 1.0),
         );
         let panel_open = self.panel.is_open();
         let catcher_shown = panel_open || history_menu.is_some();
@@ -1679,7 +1680,7 @@ pub fn fits_below_saved(fitted: [f32; 2], saved: [f64; 2]) -> bool {
         .any(|(fitted, saved)| f64::from(fitted.round()) < saved)
 }
 
-pub fn nav_left() -> f32 {
+pub fn nav_left(frame: crate::window::caption_buttons::WindowFrame) -> f32 {
     let after_lights = ardia_theme::layout::lights::LITTLE_ARDIA_CENTER[0]
         + 2.0 * TRAFFIC_LIGHT_PITCH
         + NAV_CENTER_PAST_ZOOM
@@ -1687,6 +1688,7 @@ pub fn nav_left() -> f32 {
     let after_buttons = crate::window::caption_buttons::utility_row_right(
         ardia_theme::layout::lights::LITTLE_ARDIA_CENTER,
         crate::window::caption_buttons::platform(),
+        frame,
     ) + SMALL_BAR_GAP * 3.0;
     after_lights.max(after_buttons)
 }
@@ -1695,8 +1697,8 @@ pub fn nav_pitch() -> f32 {
     SMALL_BAR_BUTTON + SMALL_BAR_GAP
 }
 
-pub fn nav_center(slot: f32) -> f32 {
-    nav_left() + slot * nav_pitch() + SMALL_BAR_BUTTON / 2.0
+pub fn nav_center(frame: crate::window::caption_buttons::WindowFrame, slot: f32) -> f32 {
+    nav_left(frame) + slot * nav_pitch() + SMALL_BAR_BUTTON / 2.0
 }
 
 fn nav_buttons(
@@ -1715,7 +1717,7 @@ fn nav_buttons(
         tab: Arc::clone(tab),
         history,
         place: NavPlace {
-            left: nav_left() + slot * nav_pitch(),
+            left: nav_left(c.layout.window_frame) + slot * nav_pitch(),
             top,
             button: SMALL_BAR_BUTTON,
             radius: small_chrome::SMALL_BUTTON_RADIUS,
@@ -1735,8 +1737,8 @@ fn nav_buttons(
     ]
 }
 
-pub fn field_left() -> f32 {
-    nav_left() + nav_pitch() + SMALL_BAR_BUTTON + SMALL_FIELD_GAP
+pub fn field_left(frame: crate::window::caption_buttons::WindowFrame) -> f32 {
+    nav_left(frame) + nav_pitch() + SMALL_BAR_BUTTON + SMALL_FIELD_GAP
 }
 
 const BAR_BUTTONS: usize = 2;
@@ -1754,9 +1756,9 @@ fn field_right(c: &Chrome) -> f32 {
 
 pub fn field_anchor(c: &Chrome) -> crate::omnibox::frame::UrlAnchor {
     crate::omnibox::frame::UrlAnchor {
-        left: field_left(),
+        left: field_left(c.layout.window_frame),
         top: (LITTLE_ARDIA_BAR_HEIGHT - SMALL_FIELD_HEIGHT) / 2.0,
-        width: (c.layout.width - field_left() - field_right(c)).max(0.0),
+        width: (c.layout.width - field_left(c.layout.window_frame) - field_right(c)).max(0.0),
     }
 }
 
@@ -1818,7 +1820,7 @@ fn little_bar(
                         .debug_selector(|| "little-ardia-address".into())
                         .group("little-ardia-address")
                         .absolute()
-                        .left(px(field_left()))
+                        .left(px(field_left(c.layout.window_frame)))
                         .right(px(field_right))
                         .top(px((height - SMALL_FIELD_HEIGHT) / 2.0))
                         .h(px(SMALL_FIELD_HEIGHT))

@@ -851,6 +851,18 @@ pub fn popup(
     disabled: bool,
     items: Vec<PopupItem>,
 ) -> AnyElement {
+    popup_sized(view, id, label, min_width, disabled, items, false)
+}
+
+fn popup_sized(
+    view: &SettingsWindowView,
+    id: &'static str,
+    label: impl Into<SharedString>,
+    min_width: f32,
+    disabled: bool,
+    items: Vec<PopupItem>,
+    fits_widest_choice: bool,
+) -> AnyElement {
     let p = view.look.p;
     let open = view.menu.as_deref() == Some(id) && !disabled;
     let verbatim = items
@@ -862,6 +874,22 @@ pub fn popup(
         crate::primitives::controls::PopUp::raw(popup_id, label, &p)
     } else {
         crate::primitives::controls::PopUp::new(popup_id, label, &p)
+    };
+    let trigger = if fits_widest_choice {
+        trigger.widest_of(
+            items
+                .iter()
+                .map(|item| {
+                    if item.verbatim {
+                        item.label.clone()
+                    } else {
+                        crate::i18n::shared(item.label.clone())
+                    }
+                })
+                .collect(),
+        )
+    } else {
+        trigger
     };
     div()
         .relative()
@@ -4282,8 +4310,14 @@ fn sidebar_text_size(view: &SettingsWindowView, id: &'static str) -> AnyElement 
     let size = view.state.settings.sidebar_text_size;
     let emit = view.emit.clone();
     let steps = u32::from(SidebarTextSize::MAX_POINTS - SidebarTextSize::MIN_POINTS);
-    let options = SidebarTextSize::all()
-        .map(|choice| (choice.pt().to_string(), sidebar_text_size_label(choice)))
+    let items = SidebarTextSize::all()
+        .map(|choice| PopupItem {
+            value: Some(SharedString::from(choice.pt().to_string())),
+            label: SharedString::from(sidebar_text_size_label(choice)),
+            checked: choice == size,
+            verbatim: false,
+            msgs: vec![set_sidebar_text_size(choice)],
+        })
         .collect();
     div()
         .flex()
@@ -4322,22 +4356,14 @@ fn sidebar_text_size(view: &SettingsWindowView, id: &'static str) -> AnyElement 
                         }),
                 ),
         )
-        .child(choice_popup(
+        .child(popup_sized(
             view,
             id,
-            &size.pt().to_string(),
-            options,
+            sidebar_text_size_label(size),
             90.,
             false,
-            |value| {
-                value
-                    .parse::<f64>()
-                    .ok()
-                    .and_then(SidebarTextSize::of_points)
-                    .map(set_sidebar_text_size)
-                    .into_iter()
-                    .collect()
-            },
+            items,
+            true,
         ))
         .into_any_element()
 }

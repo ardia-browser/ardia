@@ -41,8 +41,7 @@ impl OnboardingWindowView {
                     placeholder: ink.steps,
                     caret: ink.title,
                     selection: ink.tile_border_selected,
-                    font_size: crate::primitives::tokens::type_size::body(),
-                    weight: FontWeight::NORMAL,
+                    ..InputStyle::default()
                 },
                 cx,
             );

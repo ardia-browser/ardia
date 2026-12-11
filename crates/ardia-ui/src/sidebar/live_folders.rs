@@ -1,5 +1,6 @@
 pub mod rows;
 
+use crate::sidebar::group_list::panel::now_millis;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -29,6 +30,7 @@ use crate::sidebar::group_list::{
     FoldMember, GROUP_INNER_RADIUS, GroupBlock, TITLE_GAP, TITLE_TRAILING, folder_or_icon,
     group_surface, group_title_color,
 };
+use crate::sidebar::motion_clock;
 use crate::sidebar::row_look;
 use crate::sidebar::tab_row::{row_id, tab_row};
 use crate::window::chrome::Chrome;
@@ -319,9 +321,9 @@ impl RenderOnce for CompletingRow {
             .default_global::<LiveClock>()
             .first_seen
             .entry(self.key)
-            .or_insert_with(Instant::now);
+            .or_insert_with(motion_clock::now);
         let delay = Duration::from_millis(rows::COMPLETION_MS - 420);
-        let elapsed = start.elapsed();
+        let elapsed = motion_clock::since(start);
         let fold = if elapsed <= delay {
             1.0
         } else {
@@ -352,8 +354,8 @@ impl RenderOnce for PoppingIcon {
             .default_global::<LiveClock>()
             .first_seen
             .entry((format!("pop:{}", self.key.0), self.key.1))
-            .or_insert_with(Instant::now);
-        let t = start.elapsed().as_secs_f64() / (ICON_POP_MS as f64 / 1000.0);
+            .or_insert_with(motion_clock::now);
+        let t = motion_clock::since(start).as_secs_f64() / (ICON_POP_MS as f64 / 1000.0);
         if t < 1.0 {
             window.request_animation_frame();
         }
@@ -1179,12 +1181,6 @@ fn header(x: &Ctx) -> AnyElement {
                 .child(slot),
         )
         .into_any_element()
-}
-
-fn now_millis() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as i64)
 }
 
 pub fn live_folder_block(

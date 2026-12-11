@@ -194,14 +194,6 @@ pub(crate) fn retired_webkit_tabs_of(owner: u64) -> Vec<TabId> {
     })
 }
 
-pub fn is_retired_engine_tab(engine_tab: EngineTabId) -> bool {
-    with_retired(|retired| {
-        retired
-            .values()
-            .any(|held| held.retired == Retired::Chromium(engine_tab))
-    })
-}
-
 impl AppCoordinator {
     pub(crate) fn keep_retired(&self, tab: &TabId, retired: Retired) {
         let owner = self.retiring_owner;

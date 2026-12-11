@@ -921,7 +921,7 @@ class PlanTest(Scratch):
         finally:
             plan.ROOT = original
 
-    def planned(self, pr, base_keys, head_keys, published=(), reseed=()):
+    def planned(self, pr, base_keys, head_keys, published=(), reseed=(), keepalive=False):
         import plan
         saved = plan.key, plan.generation, plan.published
         plan.key = lambda platform, commit: (base_keys if commit == "base" else head_keys).get(platform)
@@ -930,7 +930,7 @@ class PlanTest(Scratch):
         try:
             gens = {name: name for name, _ in plan.PLATFORMS}
             wanted, reseeds = plan.wanted_platforms(pr, "base", "head", gens)
-            return plan.outputs(pr, wanted), wanted, reseeds
+            return plan.outputs(pr, wanted, keepalive), wanted, reseeds
         finally:
             plan.key, plan.generation, plan.published = saved
 
@@ -953,9 +953,23 @@ class PlanTest(Scratch):
         self.assertEqual(out["macrunner"], ["mac-arm64", "win-arm64", "mac-x64"])
         out, wanted, _ = self.planned(False, {}, moved, published={"mac-arm64", "linux-x64", "win-x64", "win-arm64"})
         self.assertEqual(out["build"], ["linux-arm64"])
-        self.assertEqual(out["tree"], ["linux-x64", "win-x64", "linux-arm64"])
+        self.assertEqual(out["tree"], ["linux-arm64"])
         self.assertEqual(out["macrunner"], ["mac-x64"])
         self.assertFalse(out["mac"])
+        everything = {"mac-arm64", "linux-x64", "win-x64", "win-arm64", "mac-x64", "linux-arm64"}
+        out, _, _ = self.planned(False, {}, moved, published=everything)
+        self.assertEqual((out["tree"], out["build"], out["macrunner"]), ([], [], []))
+        out, _, _ = self.planned(False, {}, moved, published=everything, keepalive=True)
+        self.assertEqual(out["tree"], ["linux-x64", "win-x64", "linux-arm64"])
+        self.assertEqual(out["build"], [])
+        out, _, _ = self.planned(True, before, moved, keepalive=True)
+        self.assertEqual(out["tree"], ["linux-x64", "win-x64"])
+
+    def test_only_a_schedule_mounts_trees_main_has_nothing_to_build_in(self):
+        workflow = (CI.parents[2] / ".github/workflows/engine-ci.yml").read_text()
+        self.assertRegex(workflow, r'(?m)^    - cron: "[^"]+ \*/3 \* \*"$')
+        main_tree = workflow.split("\n  main-tree:\n", 1)[1].split("\n\n  ", 1)[0]
+        self.assertIn("needs.plan.outputs.tree != '[]'", main_tree)
 
     def test_each_cpu_is_published_by_its_own_table(self):
         import plan

@@ -1,8 +1,7 @@
 use serde_json::{Value, json};
 
-use super::old;
 use super::schema::{id, obj, text};
-use super::table::{Run, SocketMethod};
+use super::table::{Run, SocketMethod, old_method};
 use crate::coordinator::AppCoordinator;
 use crate::ipc::ControlError;
 
@@ -71,15 +70,7 @@ fn menu_schema() -> Value {
 }
 
 pub const METHODS: &[SocketMethod] = &[
-    SocketMethod {
-        name: "menus.open",
-        mutates: false,
-        description: "Page context menus captured in a hidden Ardia, each with the tab and window it came from and its items' enabled and checked state. No other menu is listed: one on screen (a page's, a <select> popup's, Ardia's own, WebKit's) has no proven source",
-        params: || old::params("menus.open"),
-        result: "[{id, kind, window, tab, items}]",
-        run: Run::Now(open),
-        wait: None,
-    },
+    old_method!("menus.open", Run::Now(open)),
     SocketMethod {
         name: "menus.choose",
         mutates: true,
@@ -94,33 +85,9 @@ pub const METHODS: &[SocketMethod] = &[
         run: Run::Now(unknown_menu),
         wait: None,
     },
-    SocketMethod {
-        name: "menus.dismiss",
-        mutates: true,
-        description: "Drop a captured page menu from the list; any other id is unknown",
-        params: || old::params("menus.dismiss"),
-        result: "{ok}",
-        run: Run::Now(unknown_menu),
-        wait: None,
-    },
-    SocketMethod {
-        name: "menus.bar",
-        mutates: false,
-        description: "A static catalog of the menu bar, built from its definition: every menu and item with its path, ref, title, shortcut, and its command when run takes it, or its action. Menus built from open windows, profiles, pages or history are one dynamic row each. Refused while any private window is open",
-        params: || old::params("menus.bar"),
-        result: "[{path, ref, title, separator, key?, command?, arg?, action?, dynamic?, submenu?}]",
-        run: Run::Now(bar),
-        wait: None,
-    },
-    SocketMethod {
-        name: "menus.runBar",
-        mutates: true,
-        description: "Run a menu bar item from menus.bar: an Ardia command goes through run and its policy (refused when it needs the person, such as Open File or Print); a window item (Minimize, Zoom, Enter Full Screen, Minimize All, Arrange in Front) goes to the named key window or the app, with no menu validation. In a background Ardia it runs nothing: run refuses every command there, and native items need a visible Ardia. Also refused while any private window is open, for dynamic rows, and for Quit, Hide, Close Window, updates and items that only act through the responder chain",
-        params: || old::params("menus.runBar"),
-        result: "{ok, title, command? | action?}",
-        run: Run::Now(run_bar),
-        wait: None,
-    },
+    old_method!("menus.dismiss", Run::Now(unknown_menu)),
+    old_method!("menus.bar", Run::Now(bar)),
+    old_method!("menus.runBar", Run::Now(run_bar)),
 ];
 
 fn refused(message: impl Into<String>) -> ControlError {

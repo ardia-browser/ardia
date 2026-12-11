@@ -6,6 +6,8 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
+process.env.ARDIA_LSREGISTER = "/nonexistent/ardia-test-lsregister";
+
 const portOf = (server) =>
   new Promise((resolve, reject) => {
     let stderr = "";
@@ -367,6 +369,7 @@ test("without GPUI_SMOKE_PLAN each check runs the real tool with the smoke's own
   mkdirSync(tools, { recursive: true });
   spawnSync("git", ["init", "-q", repo]);
   copyFileSync(join(root, "scripts/lib/releases.sh"), join(repo, "scripts/lib/releases.sh"));
+  copyFileSync(join(root, "scripts/lib/launchservices.sh"), join(repo, "scripts/lib/launchservices.sh"));
   mkdirSync(join(repo, "scripts/release"), { recursive: true });
   copyFileSync(join(root, "scripts/release/shipped-engine.py"), join(repo, "scripts/release/shipped-engine.py"));
   for (const file of ["gpui-smoke.sh", "ed25519.swift", "appcast.py"]) copyFileSync(join(root, ".claude/skills/release/scripts", file), join(tools, file));

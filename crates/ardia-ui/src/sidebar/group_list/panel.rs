@@ -4,8 +4,8 @@ use ardia_state::group_panel::{PanelTab, by_recent_use, group_tab_ids, matching_
 use ardia_state::{BrowserState, TabId};
 use ardia_theme::layout::panel;
 use gpui::{
-    AnyView, App, AppContext, Context, Entity, Focusable, FontWeight, IntoElement, ParentElement,
-    Render, ScrollHandle, SharedString, Styled, Subscription, Window, div, prelude::*,
+    AnyView, App, AppContext, Context, Entity, Focusable, IntoElement, ParentElement, Render,
+    ScrollHandle, SharedString, Styled, Subscription, Window, div, prelude::*,
 };
 
 use crate::host_data::ago;
@@ -372,16 +372,14 @@ impl GroupPanel {
 
 fn search_style(p: &Palette) -> InputStyle {
     InputStyle {
-        text: p.text,
-        placeholder: p.placeholder,
         caret: p.text,
         selection: p.row_selected,
         font_size: search_font(),
-        weight: FontWeight::NORMAL,
+        ..InputStyle::palette(p)
     }
 }
 
-fn now_millis() -> i64 {
+pub(crate) fn now_millis() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as i64)

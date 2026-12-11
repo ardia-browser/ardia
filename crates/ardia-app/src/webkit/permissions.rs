@@ -398,6 +398,7 @@ impl AppCoordinator {
         }
     }
 
+    #[cfg(any(test, target_os = "macos"))]
     pub(crate) fn webkit_capture_dropped(&self, tab: &TabId, request_ids: Vec<String>) {
         self.forget_webkit_display_request(tab);
         let mut changed = false;

@@ -267,7 +267,7 @@ fn write_choices(
     )
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(windows)))]
 pub(super) fn write_choices_on(
     browser: &Arc<ardia_state::BrowserStore>,
     key_store: Arc<dyn super::keys::KeyStore>,

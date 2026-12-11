@@ -18,7 +18,7 @@ import { listenToPages, openPageInBackground, pageHandle, pageIsFullscreen, page
 import { closeTabById, currentTabs, openNewTab, useTabs } from "../tabs/store";
 import { isSyncableUrl, type BrowserTab } from "../tabs/tabModels";
 import { findTab } from "../tabs/tabsState";
-import { blockersToast, searchQuery, translationAsks, translationUrl, type NightShadeMode } from "./pageMenu";
+import { blockersToast, nextZoomLevel, searchQuery, translationAsks, translationUrl, type NightShadeMode } from "./pageMenu";
 import { backLayer, pressPlan, type PressAction, type Request } from "./pagePrompts";
 import { downloadCancelledElsewhere, downloadDropped, downloadFinished, downloadRetryRequested, downloadsProgressed, downloadStarted, watchDownloadSlot } from "./pageDownloads";
 import { onboardingBack } from "../onboarding/store";
@@ -58,9 +58,9 @@ const selectedTab = () => {
 };
 const hostOf = (url: string | null) => (url ? display(url).host || null : null);
 
-type MenuOpening = { id: number; tabId: string; host: string | null; isPrivate: boolean };
+type MenuOpening = { id: number; tabId: string; host: string | null; url: string; isPrivate: boolean };
 type MenuDocument = { opening: number; tabId: string; url: string };
-type AfterMenu = MenuDocument & { run: () => void; sameDocument: boolean };
+type AfterMenu = MenuDocument & { run: () => void; sameDocument: boolean; waitForDismissal: boolean };
 
 let openings = 0;
 let opening: MenuOpening | null = null;
@@ -69,6 +69,7 @@ let afterMenu: AfterMenu | null = null;
 const knownSites = new Map<string, MenuSite>();
 const siteRevisions = new Map<string, number>();
 let preparedSite: string | null = null;
+let preparedOpenInAppUrl: string | null = null;
 
 const sameSite = (a: MenuSite | null, b: MenuSite) => a !== null && a.host === b.host && a.isPrivate === b.isPrivate && a.nightShade === b.nightShade && a.blockersEnabled === b.blockersEnabled;
 const sameTranslation = (a: MenuTranslation | null, b: MenuTranslation) => a !== null && a.languageName === b.languageName && a.confirmed === b.confirmed;
@@ -119,16 +120,25 @@ function readOpeningSite(forOpening: MenuOpening, url: string) {
   return readMenuSite(url, forOpening.host, forOpening.isPrivate).then(publishSite);
 }
 
+async function readOpenInApp(tabId: string, url: string) {
+  const canOpen = isSyncableUrl(url) ? await settled(() => pages.canOpenInApp(url), false) : false;
+  const tab = selectedTab();
+  if (!tab || tab.id !== tabId || tabUrl(tab) !== url) return;
+  const next = canOpen ? url : null;
+  if (pageUi().menuOpenInAppUrl !== next) usePageUi.setState({ menuOpenInAppUrl: next });
+}
+
 function followOpenMenuHost() {
   const now = opening;
   const tab = selectedTab();
   if (!now || !pageUi().menuOpen || !tab || tab.id !== now.tabId) return;
   const url = tabUrl(tab);
   const host = hostOf(url);
-  if (host === now.host) return;
-  const moved: MenuOpening = { ...now, host };
+  if (url === now.url && host === now.host) return;
+  const moved: MenuOpening = { ...now, host, url };
   opening = moved;
-  void readOpeningSite(moved, url).catch(() => undefined);
+  if (url !== now.url) void readOpenInApp(tab.id, url).catch(() => undefined);
+  if (host !== now.host) void readOpeningSite(moved, url).catch(() => undefined);
 }
 
 function writeSite(site: MenuSite): number {
@@ -167,6 +177,10 @@ export function preparePageMenu() {
   if (!navigation || navigation.isLoading) return;
   const url = navigation.url ?? tab.url;
   const host = hostOf(url);
+  if (preparedOpenInAppUrl !== url) {
+    preparedOpenInAppUrl = url;
+    void readOpenInApp(tab.id, url).catch(() => undefined);
+  }
   if (!host || preparedSite === host) return;
   preparedSite = host;
   void readMenuSite(url, host, false).then(publishSite, () => undefined);
@@ -181,20 +195,25 @@ async function showPageMenu(menuDocked: boolean) {
   afterMenu = null;
   const url = tabUrl(tab);
   const host = hostOf(url);
-  const thisOpening: MenuOpening = { id: ++openings, tabId: tab.id, host, isPrivate: tab.isPrivate };
+  const thisOpening: MenuOpening = { id: ++openings, tabId: tab.id, host, url, isPrivate: tab.isPrivate };
   opening = thisOpening;
   const shown = pageUi().menuSite;
   const known = tab.isPrivate || !host ? null : (knownSites.get(host) ?? null);
   const startSite = known && sameSite(shown, known) ? shown : known;
-  usePageUi.setState({ menuOpen: true, menuOpening: thisOpening.id, menuPage: "main", menuDocked, titleFeedback: null, menuSite: startSite, translationAsk: null });
+  const startOpenInApp = pageUi().menuOpenInAppUrl === url ? url : null;
+  usePageUi.setState({ menuOpen: true, menuOpening: thisOpening.id, menuPage: "main", menuDocked, titleFeedback: null, menuSite: startSite, menuOpenInAppUrl: startOpenInApp, translationAsk: null });
   markMenuPhase("open");
   if (menuDocked && !tab.isPrivate) countUsage("site_settings_sheet_opened");
-  const [, capabilities, translation] = await Promise.all([
+  const [, , capabilities, translation] = await Promise.all([
     readOpeningSite(thisOpening, url),
+    readOpenInApp(tab.id, url),
     settled(async () => pages.capabilities(), null),
     settled(() => pages.translation(), null),
   ]);
-  if (!tab.isPrivate) preparedSite = host;
+  if (!tab.isPrivate) {
+    preparedSite = host;
+    preparedOpenInAppUrl = url;
+  }
   if (opening?.id !== thisOpening.id || !showsHost(tab.id, opening.host)) return;
   const ui = pageUi();
   const levels = capabilities?.pageZoomLevels;
@@ -223,14 +242,14 @@ export function pageMenuHidden(token: number | null = null) {
 
 export const pageMenuHostGone = (token: number | null) => pageMenuHidden(token ?? opening?.id ?? null);
 
-export function afterPageMenu(run: () => void, { sameDocument = true }: { sameDocument?: boolean } = {}) {
+export function afterPageMenu(run: () => void, { sameDocument = true, waitForDismissal = false }: { sameDocument?: boolean; waitForDismissal?: boolean } = {}) {
+  if (afterMenu) return;
   const document = currentDocument();
   if (!pageUi().menuOpen || !document) {
-    afterMenu = null;
     run();
     return;
   }
-  afterMenu = { ...document, run, sameDocument };
+  afterMenu = { ...document, run, sameDocument, waitForDismissal };
   closePageMenu();
 }
 
@@ -252,7 +271,7 @@ export function pageMenuPresentation({ phase, token }: MenuPresentation) {
   }
   if (phase === "disappear") {
     if (isCurrentShowing(token)) markFindPhase("menuGone");
-    pageMenuHidden(token);
+    if (!afterMenu?.waitForDismissal) pageMenuHidden(token);
     return;
   }
   pageMenuHidden(token);
@@ -364,6 +383,16 @@ export function summarizeCurrentPage() {
   });
 }
 
+export function openCurrentInApp() {
+  const tab = selectedTab();
+  closePageMenu();
+  const url = tab ? (usePages.getState().navigation[tab.id]?.url ?? tab.url) : null;
+  if (!url || !isSyncableUrl(url)) return;
+  void settled(() => pages.openInApp(url), false).then((opened) => {
+    if (!opened) showToast(NO_APP_FOR_LINK, "warning");
+  });
+}
+
 export function openInDefaultBrowser() {
   const tab = selectedTab();
   closePageMenu();
@@ -393,7 +422,7 @@ function countSiteSettingsOpened() {
 
 export function openSiteSettings() {
   if (!pageUi().menuOpen) return;
-  usePageUi.setState({ menuPage: "siteSettings" });
+  usePageUi.setState((ui) => ({ menuPage: "siteSettings", siteSettingsOpening: ui.siteSettingsOpening + 1 }));
   countSiteSettingsOpened();
   quietly(refreshSitePermissions);
   quietly(refreshSettings);
@@ -403,7 +432,17 @@ export const openDockedSiteSettings = () => showPageMenu(true);
 
 export const closeMenuSubpage = () => usePageUi.setState({ menuPage: "main" });
 
+export function closeMenuSubpageFromNative(token: number) {
+  if (isCurrentShowing(token) && siteSettingsInMenu()) closeMenuSubpage();
+}
+
 export const siteSettingsInMenu = (ui: { menuOpen: boolean; menuPage: string } = pageUi()) => ui.menuOpen && ui.menuPage === "siteSettings";
+
+export function openAllSiteSettings(token: number, siteOpening: number) {
+  const ui = pageUi();
+  if (opening?.id !== token || !siteSettingsInMenu(ui) || ui.siteSettingsOpening !== siteOpening) return;
+  afterPageMenu(() => openSettingsPage({ page: "siteSettings" }), { sameDocument: false, waitForDismissal: true });
+}
 
 export function openSiteSettingsRoute(route: SettingsRoute) {
   closePageMenu();
@@ -424,14 +463,22 @@ const withPage = (run: (id: string) => Promise<unknown>) => {
   if (id) quietly(() => run(id));
 };
 
+export const pageBack = () => {
+  void pageHandle(selectedId())?.goBack();
+};
+
+export const pageForward = () => {
+  void pageHandle(selectedId())?.goForward();
+};
+
 export const menuBack = () => {
   closePageMenu();
-  void pageHandle(selectedId())?.goBack();
+  pageBack();
 };
 
 export const menuForward = () => {
   closePageMenu();
-  void pageHandle(selectedId())?.goForward();
+  pageForward();
 };
 
 export const menuReload = () => {
@@ -638,40 +685,59 @@ export function nightShadeDefaultChanged() {
   void readMenuSite(url, host, tab.isPrivate).then(publishSite, () => undefined);
 }
 
-const pageZoomOf = (id: string) => usePages.getState().navigation[id]?.pageZoom ?? 1;
-
-const zoomQueues = new Map<string, Promise<number | null>>();
+const zoomQueues = new Map<string, { url: string; generation: number; result: Promise<number | null> }>();
 const zoomsReadBack = new WeakMap<object, number>();
 
-const pageState = (id: string): object | undefined => usePages.getState().navigation[id];
-
-function knownZoom(id: string): number {
-  const state = pageState(id);
-  return (state && zoomsReadBack.get(state)) ?? pageZoomOf(id);
-}
-
-function zoomed(run: (id: string) => Promise<number>) {
+function zoomed(levelFor: (zoom: number) => number | undefined) {
   const id = selectedId();
   if (!id) return;
+  const navigation = usePages.getState().navigation[id];
+  const url = navigation?.url;
+  if (!url || !isSyncableUrl(url)) return;
+  const generation = navigation.navigationGeneration;
+  if (generation === undefined) return;
   const counted = siteChangeCounter("site_settings_zoom_changed");
-  const step = (zoomQueues.get(id) ?? Promise.resolve(null)).then(async (previous) => {
-    const state = pageState(id);
-    const before = previous ?? knownZoom(id);
-    const after = await run(id);
-    if (state && pageState(id) === state) zoomsReadBack.set(state, after);
+  const queued = zoomQueues.get(id);
+  const step = (queued?.result ?? Promise.resolve(null)).then(async (previous) => {
+    const state = usePages.getState().navigation[id];
+    if (selectedId() !== id || state?.url !== url || state.navigationGeneration !== generation) return null;
+    const queuedZoom = queued?.url === url && queued.generation === generation ? previous : null;
+    const before = queuedZoom ?? zoomsReadBack.get(state) ?? state.pageZoom;
+    const level = levelFor(before);
+    if (level === undefined) return before;
+    const after = await pages.setPageZoom(id, level, url, generation);
+    if (after === null) return null;
+    if (usePages.getState().navigation[id] === state) zoomsReadBack.set(state, after);
     if (Math.abs(after - before) > 0.001) counted();
     return after;
   });
-  const settledStep = step.catch(() => null);
-  zoomQueues.set(id, settledStep);
-  void settledStep.then(() => {
-    if (zoomQueues.get(id) === settledStep) zoomQueues.delete(id);
+  const pending = { url, generation, result: step.catch(() => null) };
+  zoomQueues.set(id, pending);
+  void pending.result.then(() => {
+    if (zoomQueues.get(id) === pending) zoomQueues.delete(id);
   });
 }
 
-export const zoomOut = () => zoomed((id) => pages.zoomOut(id));
-export const zoomIn = () => zoomed((id) => pages.zoomIn(id));
-export const resetZoom = () => zoomed((id) => pages.setPageZoom(id, 1));
+export function siteSettingsZoomContext(tabId: string, siteOpening: number, navigation: { url: string | null; navigationGeneration?: number } | undefined): string | null {
+  return navigation?.url && navigation.navigationGeneration !== undefined ? `${tabId}:${siteOpening}:${navigation.navigationGeneration}:${navigation.url}` : null;
+}
+
+function zoomSiteSettings(context: string | null, levelFor: (zoom: number) => number | undefined) {
+  const id = selectedId();
+  const ui = pageUi();
+  if (!id || opening?.tabId !== id || !siteSettingsInMenu(ui) || !context) return;
+  if (context !== siteSettingsZoomContext(id, ui.siteSettingsOpening, usePages.getState().navigation[id])) return;
+  zoomed(levelFor);
+}
+
+export function stepSiteZoom(direction: -1 | 1, context: string) {
+  const levels = pageUi().zoomLevels;
+  zoomSiteSettings(context, (zoom) => nextZoomLevel(zoom, levels, direction));
+}
+
+export const resetSiteZoom = (context: string | null) => zoomSiteSettings(context, () => 1);
+export const zoomOut = () => zoomed((zoom) => nextZoomLevel(zoom, pageUi().zoomLevels, -1));
+export const zoomIn = () => zoomed((zoom) => nextZoomLevel(zoom, pageUi().zoomLevels, 1));
 
 export function setDesktopSite(on: boolean) {
   const counted = siteChangeCounter("site_settings_desktop_site_changed");
@@ -966,7 +1032,9 @@ usePages.subscribe((pagesNow, pagesBefore) => {
   if (!id) return;
   const navigation = pagesNow.navigation[id];
   const before = pagesBefore.navigation[id];
-  if (!navigation || navigation === before || navigation.isLoading) return;
+  if (!navigation || navigation === before) return;
+  if (siteSettingsInMenu() && navigation.url !== before?.url) closeMenuSubpage();
+  if (navigation.isLoading) return;
   followOpenMenuHost();
   preparePageMenu();
   if (!before || before.isLoading || before.url !== navigation.url) prepareSearch();

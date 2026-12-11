@@ -133,6 +133,7 @@
     "usage_counts.plugin_process_starts": "Counted by the legacy manifest 1 and 2 plugin runtime, which GPUI no longer has. Plugins v3 counts its own events under plugins_v3.",
     "usage_counts.plugin_secret_writes": "Counted by the legacy manifest 1 and 2 plugin runtime, which GPUI no longer has. Plugins v3 counts its own events under plugins_v3.",
     "usage_counts.plugin_split_opens": "Counted by the legacy manifest 1 and 2 plugin runtime, which GPUI no longer has. Plugins v3 counts its own events under plugins_v3.",
+    "usage_counts.plugin_state_events": "Counted by the legacy manifest 1 and 2 plugin runtime, which GPUI no longer has. Plugins v3 counts its own events under plugins_v3.",
     "usage_counts.plugin_state_events_dropped": "Counted by the legacy manifest 1 and 2 plugin runtime, which GPUI no longer has. Plugins v3 counts its own events under plugins_v3.",
     "usage_counts.plugin_state_flushes_slow": "Counted by the legacy manifest 1 and 2 plugin runtime, which GPUI no longer has. Plugins v3 counts its own events under plugins_v3.",
     "usage_counts.plugin_state_intent_refusals": "Counted by the legacy manifest 1 and 2 plugin runtime, which GPUI no longer has. Plugins v3 counts its own events under plugins_v3.",
@@ -211,6 +212,7 @@
     "window_unpainted": "Reports React Native windows left blank by its own view tree (stand-in views lent or leaving, the launch veil, frame holds, hidden React views; packages/ardiacore/ios/ArdiaPaintProbe.mm). GPUI draws every window from one Metal layer per frame and has none of those views."
   },
   "not_yet": [
+    "usage_counts.site_data_storage_over_quota",
     "usage_counts.tab_strip_edge_scroll_drags",
     "usage_counts.tab_strip_held_close_stretches",
     "usage_counts.tab_strip_reveals_after_press",

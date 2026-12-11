@@ -29,25 +29,62 @@ fn rust_sources(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-fn names_in_port_sources() -> BTreeSet<String> {
-    let literal = regex::Regex::new(r#""([$a-z][a-z0-9_$]*)""#).expect("regex");
+fn shipped_port_sources() -> Vec<(PathBuf, String)> {
     let test_module = regex::Regex::new(r"#\[cfg\(test\)\]\nmod \w+ \{").expect("regex");
     let mut files = Vec::new();
     for krate in std::fs::read_dir(crates_dir()).expect("crates").flatten() {
         rust_sources(&krate.path().join("src"), &mut files);
     }
-    let mut names = BTreeSet::new();
-    for file in files {
-        if file.ends_with("ardia-telemetry/src/schema.rs") {
-            continue;
+    files
+        .into_iter()
+        .filter(|file| !file.ends_with("ardia-telemetry/src/schema.rs"))
+        .map(|file| {
+            let text = std::fs::read_to_string(&file).unwrap_or_default();
+            let shipped = test_module
+                .find(&text)
+                .map_or(text.clone(), |at| text[..at.start()].to_owned());
+            (file, shipped)
+        })
+        .collect()
+}
+
+fn names_in_port_sources() -> BTreeSet<String> {
+    let literal = regex::Regex::new(r#""([$a-z][a-z0-9_$]*)""#).expect("regex");
+    shipped_port_sources()
+        .iter()
+        .flat_map(|(_, shipped)| literal.captures_iter(shipped).map(|c| c[1].to_owned()))
+        .collect()
+}
+
+#[test]
+fn every_note_emitter_in_crates_has_a_shipped_caller() {
+    let test_only = regex::Regex::new(r"/tests/|(^|/|_)tests?\.rs$").expect("regex");
+    let definition = regex::Regex::new(r"\bfn (note_\w+)").expect("regex");
+    let shipped: Vec<String> = shipped_port_sources()
+        .into_iter()
+        .filter(|(file, _)| !test_only.is_match(&file.to_string_lossy()))
+        .map(|(_, text)| text)
+        .collect();
+    let defined: Vec<String> = shipped
+        .iter()
+        .flat_map(|text| definition.captures_iter(text).map(|c| c[1].to_owned()))
+        .collect();
+    let mut uncalled = Vec::new();
+    for name in defined.iter().collect::<BTreeSet<_>>() {
+        let mention = regex::Regex::new(&format!(r"\b{name}\b")).expect("regex");
+        let mentions: usize = shipped
+            .iter()
+            .map(|text| mention.find_iter(text).count())
+            .sum();
+        let definitions = defined.iter().filter(|d| *d == name).count();
+        if mentions <= definitions {
+            uncalled.push(name.clone());
         }
-        let text = std::fs::read_to_string(&file).unwrap_or_default();
-        let shipped = test_module
-            .find(&text)
-            .map_or(text.as_str(), |at| &text[..at.start()]);
-        names.extend(literal.captures_iter(shipped).map(|c| c[1].to_owned()));
     }
-    names
+    assert!(
+        uncalled.is_empty(),
+        "these telemetry emitters are never called outside tests, so the fields they name are listed as sent but never sent; call each where its event happens, or delete it and move its fields to not_yet or not_applicable in crates/ardia-telemetry/port-fields.json: {uncalled:?}"
+    );
 }
 
 #[test]

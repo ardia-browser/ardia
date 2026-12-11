@@ -1263,16 +1263,6 @@ pub fn prompt_input_allowed(
 
 pub const ZOOM_BUBBLE_CLOSE_MS: u64 = 1500;
 
-pub fn zoom_icon(zoom: f64) -> &'static str {
-    if (zoom - 1.0).abs() < 0.001 {
-        "magnifyingglass"
-    } else if zoom > 1.0 {
-        "plus.magnifyingglass"
-    } else {
-        "minus.magnifyingglass"
-    }
-}
-
 pub fn zoom_percent(zoom: f64) -> String {
     format!("{}%", (zoom * 100.0).round() as i64)
 }
@@ -1540,7 +1530,6 @@ mod tests {
             "Set Up Verification Code in 1Password?"
         );
         assert_eq!(zoom_percent(1.1), "110%");
-        assert_eq!(zoom_icon(0.9), "minus.magnifyingglass");
         assert_eq!(certificate_fingerprint("ab:cd:ef"), "ab cd ef…".to_owned());
     }
 

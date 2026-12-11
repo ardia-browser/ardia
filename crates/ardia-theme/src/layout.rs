@@ -34,10 +34,6 @@ pub fn shown_sidebar_width(saved: f32, window_width: Option<f32>) -> f32 {
     saved.min(sidebar_width_limit(window_width))
 }
 
-pub const fn valid_page_frame(value: i64) -> bool {
-    value >= PAGE_FRAME_MIN as i64 && value <= PAGE_FRAME_MAX as i64
-}
-
 pub fn little_ardia_size(saved: [f32; 2], visible: [f32; 2]) -> [f32; 2] {
     let fit = |i: usize| {
         let cap = (visible[i] * LITTLE_ARDIA_MAX_SHARE).max(LITTLE_ARDIA_MIN_SIZE[i]);
@@ -422,7 +418,6 @@ pub mod lights {
     pub const TOP_STRIP_CENTER: [f32; 2] = [20.75, 20.75];
     pub const DIA_SIDEBAR_CENTERS: [[f32; 2]; 3] = [[24.75, 26.75], [47.75, 26.75], [70.75, 26.75]];
     pub const LITTLE_ARDIA_CENTER: [f32; 2] = [20.0, LITTLE_ARDIA_BAR_HEIGHT / 2.0];
-    pub const SPACING: f32 = 23.0;
     pub const REACH: f32 = 80.0;
 
     pub fn center(frame: f32, compact: bool) -> [f32; 2] {
@@ -513,84 +508,16 @@ pub mod command_bar {
     pub const NTP_RADIUS: f32 = 20.0;
     pub const NTP_HEIGHT: f32 = 112.0;
     pub const NTP_MIN_X: f32 = 14.0;
-
-    pub fn ntp_width(view_width: f32) -> f32 {
-        if view_width < 708.0 {
-            (view_width - 20.0).min(616.0)
-        } else if view_width <= 1700.0 {
-            652.0
-        } else {
-            774.0
-        }
-    }
-
-    pub fn ntp_x(mid_x: f32, width: f32) -> f32 {
-        (mid_x - width / 2.0).max(NTP_MIN_X)
-    }
-
-    pub fn ntp_top(content_height: f32, reserves_upsell: bool) -> f32 {
-        (content_height / 2.0 - 158.0).max(100.0) + 38.0 - if reserves_upsell { 80.0 } else { 0.0 }
-    }
 }
 
 pub mod tab_strip {
     pub const CARD_TOP: f32 = 42.0;
-    pub const PINNED_ITEM: f32 = 34.0;
-    pub const PINNED_ITEM_GAP: f32 = 2.0;
     pub const ITEM_HEIGHT: f32 = 32.0;
-    pub const TAB_WIDTH: f32 = 173.0;
-    pub const TAB_PITCH: f32 = 177.0;
     pub const TAB_MIN_WITH_FAVICON: f32 = 32.0;
     pub const TAB_MIN_SHARED_FAVICON: f32 = 64.0;
     pub const TAB_MIN_SELECTED: f32 = 128.0;
     pub const EDGE_FADE: f32 = 88.0;
     pub const GROUP_GAP: f32 = 8.0;
-
-    pub fn pinned_group_width(count: usize) -> f32 {
-        if count == 0 {
-            0.0
-        } else {
-            count as f32 * PINNED_ITEM + (count - 1) as f32 * PINNED_ITEM_GAP
-        }
-    }
-
-    pub fn tab_widths(room: f32, minimums: &[f32]) -> Vec<f32> {
-        let count = minimums.len();
-        if count == 0 {
-            return Vec::new();
-        }
-        let free_room = room - (TAB_PITCH - TAB_WIDTH) * (count - 1) as f32;
-        let mut fixed = vec![false; count];
-        let mut share = TAB_WIDTH;
-        loop {
-            let held: f32 = minimums
-                .iter()
-                .zip(&fixed)
-                .filter(|(_, f)| **f)
-                .map(|(m, _)| m.min(TAB_WIDTH))
-                .sum();
-            let free = fixed.iter().filter(|f| !**f).count();
-            if free == 0 {
-                break;
-            }
-            share = ((free_room - held) / free as f32).clamp(0.0, TAB_WIDTH);
-            let mut grew = false;
-            for (i, &min) in minimums.iter().enumerate() {
-                if !fixed[i] && min > share {
-                    fixed[i] = true;
-                    grew = true;
-                }
-            }
-            if !grew {
-                break;
-            }
-        }
-        minimums
-            .iter()
-            .zip(&fixed)
-            .map(|(&min, &f)| if f { min.min(TAB_WIDTH) } else { share })
-            .collect()
-    }
 }
 
 pub mod split_target {
@@ -949,30 +876,12 @@ mod tests {
     }
 
     #[test]
-    fn new_tab_bar_geometry_follows_the_binary() {
-        assert_eq!(command_bar::ntp_width(1315.0), 652.0);
-        assert_eq!(command_bar::ntp_width(1800.0), 774.0);
-        assert_eq!(command_bar::ntp_width(600.0), 580.0);
-        assert_eq!(command_bar::ntp_width(700.0), 616.0);
-        assert_eq!(command_bar::ntp_x(657.5, 652.0), 331.5);
-        assert_eq!(command_bar::ntp_top(895.0, false), 327.5);
-        assert_eq!(command_bar::ntp_top(200.0, false), 138.0);
-        assert_eq!(command_bar::ntp_top(895.0, true), 247.5);
-    }
-
-    #[test]
     fn sidebar_width_limits_keep_page_room() {
         assert_eq!(sidebar_width_limit(None), 400.0);
         assert_eq!(sidebar_width_limit(Some(500.0)), 190.0);
         assert_eq!(sidebar_width_limit(Some(300.0)), 160.0);
         assert_eq!(sidebar_width_limit(Some(f32::NAN)), 400.0);
         assert_eq!(shown_sidebar_width(233.3, Some(1512.0)), 233.3);
-        assert!(
-            valid_page_frame(0)
-                && valid_page_frame(12)
-                && !valid_page_frame(13)
-                && !valid_page_frame(-1)
-        );
     }
 
     #[test]
@@ -989,23 +898,5 @@ mod tests {
             little_ardia_size([100.0, 100.0], [1512.0, 949.0]),
             [420.0, 300.0]
         );
-    }
-
-    #[test]
-    fn strip_widths_share_room_down_to_each_minimum() {
-        assert_eq!(tab_strip::pinned_group_width(2), 70.0);
-        assert_eq!(
-            tab_strip::tab_widths(1000.0, &[32.0, 128.0]),
-            vec![173.0, 173.0]
-        );
-        let tight = tab_strip::tab_widths(200.0, &[32.0, 128.0, 64.0]);
-        assert_eq!(tight, vec![32.0, 128.0, 64.0]);
-        let roomy = tab_strip::tab_widths(400.0, &[32.0, 128.0, 64.0]);
-        assert!(
-            roomy.iter().all(|&w| (w - 392.0 / 3.0).abs() < 1e-3),
-            "{roomy:?}"
-        );
-        let mixed = tab_strip::tab_widths(300.0, &[32.0, 128.0, 32.0]);
-        assert_eq!(mixed, vec![82.0, 128.0, 82.0]);
     }
 }

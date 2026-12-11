@@ -518,6 +518,7 @@ mod mac {
 }
 
 impl AppCoordinator {
+    #[cfg(target_os = "macos")]
     pub(crate) fn open_little_ardia_from_shortcut(&self) {
         ardia_telemetry::counts::count("little_ardia_global_shortcut_opens");
         let summon = !self.config().background && !app_in_front();
@@ -547,6 +548,7 @@ impl AppCoordinator {
         );
     }
 
+    #[cfg(target_os = "macos")]
     fn check_little_landing(&self, window: &WindowId) {
         if self.store().snapshot().window(window.as_str()).is_none() {
             return;
@@ -593,11 +595,6 @@ pub(crate) fn hold_shift_layer(layer: ardia_state::shortcuts::ShiftLayer) {
 #[cfg(target_os = "macos")]
 fn app_in_front() -> bool {
     crate::main_thread::mac::app_active()
-}
-
-#[cfg(not(target_os = "macos"))]
-fn app_in_front() -> bool {
-    true
 }
 
 #[cfg(test)]

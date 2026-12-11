@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -65,19 +65,20 @@ fn every_note_emitter_in_crates_has_a_shipped_caller() {
         .filter(|(file, _)| !test_only.is_match(&file.to_string_lossy()))
         .map(|(_, text)| text)
         .collect();
-    let defined: Vec<String> = shipped
-        .iter()
-        .flat_map(|text| definition.captures_iter(text).map(|c| c[1].to_owned()))
-        .collect();
+    let mut defined: BTreeMap<String, usize> = BTreeMap::new();
+    for text in &shipped {
+        for found in definition.captures_iter(text) {
+            *defined.entry(found[1].to_owned()).or_default() += 1;
+        }
+    }
     let mut uncalled = Vec::new();
-    for name in defined.iter().collect::<BTreeSet<_>>() {
+    for (name, definitions) in &defined {
         let mention = regex::Regex::new(&format!(r"\b{name}\b")).expect("regex");
         let mentions: usize = shipped
             .iter()
             .map(|text| mention.find_iter(text).count())
             .sum();
-        let definitions = defined.iter().filter(|d| *d == name).count();
-        if mentions <= definitions {
+        if mentions <= *definitions {
             uncalled.push(name.clone());
         }
     }

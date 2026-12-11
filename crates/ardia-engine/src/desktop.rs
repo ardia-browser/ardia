@@ -2464,7 +2464,6 @@ fn tab_method(command: &TabCommand) -> Option<(&'static str, Value)> {
             "openBlockedPopup",
             json!({ "id": popup_id, "always": always }),
         ),
-        TabCommand::SetFrozen { frozen } => ("setFrozen", json!({ "frozen": frozen })),
         TabCommand::ResolveUnresponsive { terminate } => {
             ("resolveUnresponsive", json!({ "terminate": terminate }))
         }

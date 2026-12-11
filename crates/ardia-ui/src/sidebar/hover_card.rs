@@ -1358,17 +1358,16 @@ pub fn tab_card(c: &Chrome, tab: &Tab) -> AnyElement {
     .into_any_element()
 }
 
-pub fn point_of(x: f32, y: f32) -> Point<Pixels> {
-    point(gpui::px(x), gpui::px(y))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use gpui::size;
 
     fn row(x: f32, y: f32) -> Bounds<Pixels> {
-        Bounds::new(point_of(x, y), size(gpui::px(209.), gpui::px(34.)))
+        Bounds::new(
+            point(gpui::px(x), gpui::px(y)),
+            size(gpui::px(209.), gpui::px(34.)),
+        )
     }
 
     fn frame(side: SidebarSide, sidebar_edge: f32) -> Frame {

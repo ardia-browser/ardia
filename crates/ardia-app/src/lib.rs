@@ -1,8 +1,3 @@
-#![cfg_attr(
-    not(target_os = "macos"),
-    allow(dead_code, unused_imports, unused_variables, unused_mut)
-)]
-
 pub mod acted_full_screen;
 pub mod adaptive_dark;
 pub mod adopt;

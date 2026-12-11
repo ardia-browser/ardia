@@ -837,14 +837,6 @@ pub fn passkey_button(access: PasskeyAccess) -> Option<&'static str> {
     }
 }
 
-pub fn passkey_description(entitled: bool) -> &'static str {
-    if entitled {
-        PASSKEYS_AUTHORIZED
-    } else {
-        PASSKEYS_WAITING
-    }
-}
-
 pub fn passkey_row(
     view: &SettingsWindowView,
     id: &'static str,
@@ -1003,10 +995,6 @@ pub fn limits_sheet(view: &SettingsWindowView) -> AnyElement {
         .into_any_element()
 }
 
-pub fn protected_video_sites() -> &'static [&'static str] {
-    PROTECTED_VIDEO_SITES
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1097,7 +1085,6 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["Chromium (recommended)", "WebKit"]
         );
-        assert_eq!(passkey_description(false), PASSKEYS_WAITING);
         let access = |status| PasskeyAccess {
             entitled: true,
             status,
@@ -1127,6 +1114,6 @@ mod tests {
         );
         assert_eq!(passkey_button(access(PasskeyStatus::Authorized)), None);
         assert_eq!(passkey_button(PasskeyAccess::default()), None);
-        assert_eq!(protected_video_sites().len(), 33);
+        assert_eq!(PROTECTED_VIDEO_SITES.len(), 33);
     }
 }

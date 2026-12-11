@@ -214,6 +214,7 @@ impl AppCoordinator {
         });
     }
 
+    #[cfg(target_os = "macos")]
     fn notify_toast(
         &self,
         window: &WindowId,

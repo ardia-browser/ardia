@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+#[cfg(target_os = "macos")]
 use ardia_ui::primitives::text_editing::TextServices;
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};

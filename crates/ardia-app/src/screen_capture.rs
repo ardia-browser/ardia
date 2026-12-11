@@ -14,8 +14,11 @@ pub type Notify = Arc<dyn Fn() + Send + Sync>;
 
 #[derive(Default)]
 struct Cache {
+    #[cfg(target_os = "macos")]
     windows: Vec<DisplaySource>,
+    #[cfg(target_os = "macos")]
     windows_at: Option<Instant>,
+    #[cfg(target_os = "macos")]
     windows_loading: bool,
     thumbs: HashMap<String, (Arc<gpui::Image>, Instant)>,
     thumbs_loading: bool,
@@ -25,8 +28,11 @@ struct Cache {
 
 #[derive(Clone)]
 struct PreviewBatch {
+    #[cfg(target_os = "macos")]
     consent: crate::counted::Token,
+    #[cfg(target_os = "macos")]
     asked: usize,
+    #[cfg(target_os = "macos")]
     started: Instant,
 }
 
@@ -41,12 +47,16 @@ impl PreviewBatch {
             .previews_counted
             .insert(segment.to_owned())
             .then(|| Self {
+                #[cfg(target_os = "macos")]
                 consent: crate::counted::token(),
+                #[cfg(target_os = "macos")]
                 asked: ids.len(),
+                #[cfg(target_os = "macos")]
                 started: Instant::now(),
             })
     }
 
+    #[cfg(target_os = "macos")]
     fn found(&self, missing: usize, flat: FlatPreviews) {
         let consent = self.consent.as_ref();
         let took = (self.started.elapsed().as_secs_f64() * 1000.0).round() as u64;
@@ -60,6 +70,7 @@ impl PreviewBatch {
         ardia_telemetry::counts::add_for(consent, "share_preview_batches", 1);
     }
 
+    #[cfg(target_os = "macos")]
     fn failed(&self) {
         ardia_telemetry::counts::add_for(self.consent.as_ref(), "share_preview_failures", 1);
     }
@@ -73,6 +84,7 @@ pub enum Flatness {
     Black,
 }
 
+#[cfg(target_os = "macos")]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct FlatPreviews {
     blank: u64,
@@ -80,6 +92,7 @@ struct FlatPreviews {
 }
 
 impl FlatPreviews {
+    #[cfg(target_os = "macos")]
     fn note(&mut self, flatness: Flatness) {
         match flatness {
             Flatness::Detailed => {}
@@ -195,6 +208,7 @@ pub fn screen_title(name: &str, index: usize) -> String {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn rgba_png(width: usize, height: usize, bytes_per_row: usize, bgra: &[u8]) -> Option<Vec<u8>> {
     let mut rgba = Vec::with_capacity(width * height * 4);
     for row in 0..height {

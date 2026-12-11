@@ -439,14 +439,6 @@ pub fn cached_data_uri(uri: &str) -> Option<Arc<Image>> {
     })
 }
 
-pub fn initial_of(label: &str) -> char {
-    label
-        .trim_start_matches("www.")
-        .chars()
-        .find(|c| c.is_alphanumeric())
-        .map_or('•', |c| c.to_uppercase().next().unwrap_or(c))
-}
-
 fn looks_like_emoji(text: &str) -> bool {
     let Some(first) = text.chars().next() else {
         return false;
@@ -771,10 +763,6 @@ pub fn letter_tile(letter: char, side: f32, p: &Palette) -> AnyElement {
 }
 
 const NEW_TAB_MARK_PNG: &[u8] = include_bytes!("../../assets/new-tab-mark.png");
-
-pub fn new_tab_mark_png() -> &'static [u8] {
-    NEW_TAB_MARK_PNG
-}
 
 pub fn new_tab_mark(side: f32, color: gpui::Hsla) -> AnyElement {
     crate::primitives::symbol_glyphs::tinted_png_mask(NEW_TAB_MARK_PNG, side, color)
@@ -1239,8 +1227,6 @@ mod tests {
             "a group's symbol icon is drawn, not the New Tab mark"
         );
         assert_eq!(favicon_of("", None, Some("symbol:"), ""), Favicon::NewTab);
-        assert_eq!(initial_of("www.github.com"), 'G');
-        assert_eq!(initial_of("  "), '•');
     }
 
     #[test]
@@ -1405,7 +1391,7 @@ mod tests {
     #[test]
     fn new_tab_mark_renders_as_a_tinted_png_mask() {
         let image = crate::primitives::symbol_glyphs::tinted_png_image(
-            new_tab_mark_png(),
+            NEW_TAB_MARK_PNG,
             gpui::hsla(0.0, 0.0, 1.0, 1.0),
         )
         .expect("new tab mark PNG decodes");

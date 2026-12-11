@@ -234,7 +234,6 @@ domain!(Extensions, extensions);
 domain!(Search, search);
 domain!(Permissions, permissions);
 domain!(Sites, sites);
-domain!(ContentBlocker, content_blocker);
 domain!(Media, media);
 domain!(EngineServices, engine);
 
@@ -660,36 +659,6 @@ impl<E: BrowserEngine + ?Sized> Sites<'_, E> {
     pub fn registrable_domains(&self, hosts: &[String]) -> Reply<Value> {
         self.0
             .call("ac_registrable_domains", json!({ "hosts": hosts }))
-    }
-}
-
-impl<E: BrowserEngine + ?Sized> ContentBlocker<'_, E> {
-    pub fn update_dynamic_rules(&self, extension_id: &str, options: Value) -> Reply<Value> {
-        self.0.call(
-            "ac_extension_dnr_update_dynamic_rules",
-            json!({ "id": extension_id, "options": options }),
-        )
-    }
-
-    pub fn update_session_rules(&self, extension_id: &str, options: Value) -> Reply<Value> {
-        self.0.call(
-            "ac_extension_dnr_update_session_rules",
-            json!({ "id": extension_id, "options": options }),
-        )
-    }
-
-    pub fn update_enabled_rulesets(&self, extension_id: &str, options: Value) -> Reply<Value> {
-        self.0.call(
-            "ac_extension_dnr_update_enabled_rulesets",
-            json!({ "id": extension_id, "options": options }),
-        )
-    }
-
-    pub fn update_static_rules(&self, extension_id: &str, options: Value) -> Reply<Value> {
-        self.0.call(
-            "ac_extension_dnr_update_static_rules",
-            json!({ "id": extension_id, "options": options }),
-        )
     }
 }
 

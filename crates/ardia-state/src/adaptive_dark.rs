@@ -6,7 +6,6 @@ use crate::state::BrowserState;
 pub const MAX_SITES: usize = 4096;
 pub const MAX_HOST_BYTES: usize = 253;
 pub const SITES_KEY: &str = "adaptiveDarkModeSites";
-pub const SETTING_KEY: &str = "adaptiveDarkMode";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SiteChoice {

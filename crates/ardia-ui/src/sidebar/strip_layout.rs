@@ -782,10 +782,6 @@ pub fn strip_fit(entries: &[Entry], active: &TabId, page_width: f32, measures: &
     }
 }
 
-pub fn under_pressure(fit: Fit) -> bool {
-    fit.selected_min < MAX_CHIP || fit.titled_min < TITLED_CHIP
-}
-
 pub fn new_tab_pinned(
     chip: f32,
     tabs_end: f32,
@@ -981,7 +977,6 @@ mod tests {
             layout.tabs_shrink,
             NEW_TAB_ROOM
         ));
-        assert!(under_pressure(fit));
     }
 
     #[test]

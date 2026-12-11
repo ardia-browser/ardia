@@ -425,6 +425,7 @@ impl AppCoordinator {
         }
     }
 
+    #[cfg(target_os = "macos")]
     pub(crate) fn run_mouse_gesture(&self, site: &Site, action: GestureAction) -> bool {
         let state = self.store().snapshot();
         let route = route(&state, &site.window, &site.tab, action.command);

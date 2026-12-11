@@ -872,7 +872,7 @@ impl AppCoordinator {
         let _ = self.ensure_control_socket();
     }
 
-    #[cfg(all(test, any(unix, windows)))]
+    #[cfg(all(test, unix))]
     pub(crate) fn set_control_socket_retry_delay(&self, delay: std::time::Duration) {
         self.control_socket.lock().retry_delay = delay;
     }
@@ -896,23 +896,23 @@ impl AppCoordinator {
             .unwrap_or_default()
     }
 
-    #[cfg(all(test, any(unix, windows)))]
+    #[cfg(all(test, unix))]
     pub(crate) fn control_socket_epoch(&self) -> u64 {
         self.control_socket.lock().epoch
     }
 
-    #[cfg(all(test, any(unix, windows)))]
+    #[cfg(all(test, unix))]
     pub(crate) fn take_control_socket_server(&self) -> Option<crate::ipc::socket::ControlServer> {
         self.control_socket.lock().server.take()
     }
 
-    #[cfg(all(test, any(unix, windows)))]
+    #[cfg(all(test, unix))]
     pub(crate) fn control_socket_retry_state(&self) -> (bool, u32) {
         let slot = self.control_socket.lock();
         (slot.retry_scheduled, slot.retries)
     }
 
-    #[cfg(all(test, any(unix, windows)))]
+    #[cfg(all(test, unix))]
     pub(crate) fn control_socket_retry_token(&self) -> u64 {
         self.control_socket.lock().retry_token
     }

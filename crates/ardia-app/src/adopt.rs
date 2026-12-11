@@ -1535,47 +1535,6 @@ pub fn ask_in_window(
     }
 }
 
-pub fn take_for_start_in(
-    cx: &mut gpui::App,
-    adoption: Adoption,
-    config: &crate::cli::LaunchConfig,
-    done: impl FnOnce(Result<Option<Adopted>, Refusal>, &mut gpui::App) + 'static,
-) {
-    let pending = PendingCounts::for_start(&config.data_dir);
-    let test_hooks = crate::cli::test_hooks_allowed(config.scratch);
-    let answering = test_refusal_answer(test_hooks, &|name| std::env::var(name).ok());
-    if answering.is_some() || config.background {
-        let mut answering = answering.map(Answering);
-        let host = answering
-            .as_mut()
-            .map(|answering| answering as &mut dyn RefusalHost);
-        let taken = take_or_ask(
-            adoption,
-            &crate::sync_engine::store::durable::RealFs,
-            &config.data_dir,
-            host,
-            pending.as_ref(),
-        );
-        done(taken, cx);
-        return;
-    }
-    match adoption.take(
-        &crate::sync_engine::store::durable::RealFs,
-        &config.data_dir,
-    ) {
-        Ok(adopted) => done(Ok(Some(adopted)), cx),
-        Err(refusal) => ask_in_window(cx, refusal, pending, move |answer, refusal, cx| {
-            done(
-                match answer {
-                    Answer::ContinueWithoutBackup => Ok(None),
-                    Answer::Quit => Err(refusal),
-                },
-                cx,
-            )
-        }),
-    }
-}
-
 pub const TEST_BUILD: bool = cfg!(any(test, feature = "test-build"));
 
 pub fn test_refusal_answer(

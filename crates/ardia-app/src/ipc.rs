@@ -1889,6 +1889,7 @@ pub mod socket {
             assert!(rest.len() < 4 << 20);
         }
 
+        #[cfg(target_os = "macos")]
         fn add_acl(path: &Path, entry: &str) {
             let added = std::process::Command::new("/bin/chmod")
                 .arg("+a")

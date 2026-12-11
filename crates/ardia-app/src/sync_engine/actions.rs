@@ -618,8 +618,10 @@ pub mod platform {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(not(windows))]
     use ardia_ui::sync_api::PhraseText;
 
+    #[cfg(not(windows))]
     fn make(dir: &std::path::Path) -> Arc<SyncEngine> {
         let store = Arc::new(ardia_state::BrowserStore::in_memory(
             ardia_state::BrowserState::default(),

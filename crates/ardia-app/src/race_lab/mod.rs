@@ -65,6 +65,7 @@ pub(crate) fn set_offers_webkit(on: bool) {
     OFFERS_WEBKIT.with(|offers| offers.set(on));
 }
 
+#[cfg(target_os = "macos")]
 pub(crate) fn webkit_page_url(tab: &TabId) -> Option<String> {
     WEBKIT_PAGES.with(|pages| pages.borrow().get(tab).cloned())
 }
@@ -151,7 +152,7 @@ pub(crate) struct Worker {
 pub(crate) struct Lab {
     pub app: Arc<AppCoordinator>,
     pub engine: Arc<MockBrowserEngine>,
-    pub data: Option<tempfile::TempDir>,
+    _data: Option<tempfile::TempDir>,
     pub serial: u64,
     pub wakes: Arc<AtomicUsize>,
     workers: RefCell<Vec<Worker>>,
@@ -224,7 +225,7 @@ impl Lab {
         let lab = Self {
             app,
             engine,
-            data,
+            _data: data,
             serial,
             wakes,
             workers: RefCell::new(Vec::new()),
@@ -237,8 +238,9 @@ impl Lab {
         lab
     }
 
+    #[cfg(not(windows))]
     pub fn data_dir(&self) -> Option<PathBuf> {
-        self.data.as_ref().map(|d| d.path().to_path_buf())
+        self._data.as_ref().map(|d| d.path().to_path_buf())
     }
 
     pub fn origin(&self, name: &str) -> String {

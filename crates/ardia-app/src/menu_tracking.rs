@@ -32,10 +32,12 @@ pub fn is_tracking() -> bool {
     TRACKING.with(|state| !state.open_roots.is_empty())
 }
 
+#[cfg(target_os = "macos")]
 pub(crate) fn note_begin(root: usize) {
     TRACKING.with(|state| state.open_roots.push(root));
 }
 
+#[cfg(target_os = "macos")]
 pub(crate) fn note_end(root: usize) -> bool {
     let (ended, coordinators) = TRACKING.with(|state| {
         let Some(matched) = state.open_roots.iter().rposition(|open| *open == root) else {

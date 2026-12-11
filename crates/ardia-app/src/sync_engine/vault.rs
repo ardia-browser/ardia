@@ -235,7 +235,7 @@ thread_local! {
     pub static FAIL_WRITES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(windows)))]
 fn in_place_step(step: &str) -> Result<(), NewFolderError> {
     IN_PLACE_STEP.with(|hook| hook.borrow().as_ref().map_or(Ok(()), |hook| hook(step)))
 }

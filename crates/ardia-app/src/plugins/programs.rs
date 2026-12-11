@@ -123,7 +123,10 @@ pub fn places_for(
     #[cfg(target_os = "linux")]
     let (store, bin_dir) = (data_dir.join("Programs"), home.join(".local/bin"));
     #[cfg(windows)]
-    let (store, bin_dir) = (data_dir.join("Programs"), data_dir.join("bin"));
+    let (store, bin_dir) = {
+        let _ = home;
+        (data_dir.join("Programs"), data_dir.join("bin"))
+    };
     Ok(Places::new(store, bin_dir))
 }
 

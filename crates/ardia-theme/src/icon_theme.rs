@@ -263,18 +263,6 @@ pub fn dock_selection(
     }
 }
 
-pub fn dia_default_selection(dark: bool) -> DockSelection {
-    let dia = tokens::dia(dark);
-    DockSelection {
-        fill: DockFill::Solid(dia.tab_background_selected_primary),
-        ring: DockRing::Solid {
-            color: dia.dock_item_default_selection_stroke,
-            width: RING_WIDTH,
-        },
-        glyph: DockGlyph::Icon,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -395,10 +383,6 @@ mod tests {
         assert_eq!(
             selection.fill,
             DockFill::Solid(tokens::DARK.pinned_selected_fill)
-        );
-        assert_eq!(
-            dia_default_selection(true).fill,
-            DockFill::Solid(RgbaColor::BLACK)
         );
     }
 

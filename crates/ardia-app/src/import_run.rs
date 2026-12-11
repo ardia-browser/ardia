@@ -154,6 +154,7 @@ fn spaces_wanted(plan: &ImportPlan, all: Vec<SpaceSuggestion>) -> Vec<SpaceSugge
         .collect()
 }
 
+#[cfg(target_os = "macos")]
 fn dia_spaces_wanted(plan: &ImportPlan, all: Vec<SpaceSuggestion>) -> Vec<SpaceSuggestion> {
     all.into_iter()
         .map(|mut space| {
@@ -3274,6 +3275,7 @@ mod tests {
         assert!(refused[0].tabs.as_ref().unwrap().is_err());
     }
 
+    #[cfg(target_os = "macos")]
     fn dia_plan(kinds: &[&str], without_key: bool) -> ImportPlan {
         ImportPlan {
             source_id: "dia".into(),

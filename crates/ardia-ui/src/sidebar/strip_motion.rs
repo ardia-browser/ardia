@@ -456,12 +456,6 @@ pub fn edge_strength(scroll: f32, viewport: f32, content: f32) -> (f32, f32) {
     )
 }
 
-pub fn edge_mask_at(x: f32, width: f32, strength: (f32, f32)) -> f32 {
-    let from_left = (1.0 - x / EDGE_FADE).clamp(0.0, 1.0) * strength.0;
-    let from_right = (1.0 - (width - x) / EDGE_FADE).clamp(0.0, 1.0) * strength.1;
-    1.0 - (1.0 - EDGE_FADE_FLOOR) * (from_left + from_right).min(1.0)
-}
-
 pub fn frame_driver(running: bool) -> AnyElement {
     canvas(
         move |_, window, _| {
@@ -770,8 +764,6 @@ mod tests {
         assert_eq!(edge_strength(0.0, 500.0, 500.0), (0.0, 0.0));
         let s = edge_strength(100.0, 500.0, 1000.0);
         assert_eq!(s, (1.0, 1.0));
-        assert!((edge_mask_at(0.0, 500.0, s) - EDGE_FADE_FLOOR).abs() < 1e-6);
-        assert_eq!(edge_mask_at(250.0, 500.0, s), 1.0);
     }
 
     #[test]

@@ -4,7 +4,6 @@ use std::time::Duration;
 pub const PEEK_IN_MS: u64 = 150;
 pub const ARC_PEEK_OUT_MS: u64 = 150;
 pub const ARC_DOCK_MS: u64 = 100;
-pub const TAB_SLIDE_MS: u64 = 140;
 pub const HOVER_CARD_FADE_MS: u64 = 100;
 pub const HOVER_CARD_DELAY_MS: u64 = 800;
 pub const HOVER_CARD_LEAVE_TOWARD_MS: u64 = 160;
@@ -29,15 +28,6 @@ pub fn ease_in_out_cubic(progress: f64) -> f64 {
         4.0 * t * t * t
     } else {
         1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
-    }
-}
-
-pub fn ease_out_expo(progress: f64) -> f64 {
-    let t = progress.clamp(0.0, 1.0);
-    if t >= 1.0 {
-        1.0
-    } else {
-        1.0 - 2f64.powf(-10.0 * t)
     }
 }
 
@@ -300,7 +290,6 @@ mod tests {
         }
         assert_eq!(at(150.0), 1.0);
         assert!((ease_in_out_cubic(0.5) - 0.5).abs() < 1e-12);
-        assert_eq!(ease_out_expo(1.0), 1.0);
     }
 
     #[test]
@@ -341,7 +330,6 @@ mod tests {
         let s = Spring::new(0.25, 0.75);
         assert!((s.stiffness() - (TAU / 0.25).powi(2)).abs() < 1e-9);
         assert!((s.damping() - 4.0 * std::f64::consts::PI * 0.75 / 0.25).abs() < 1e-9);
-        assert_eq!(millis(TAB_SLIDE_MS), Duration::from_millis(140));
     }
 
     #[test]

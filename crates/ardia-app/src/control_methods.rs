@@ -16,6 +16,7 @@ pub const SERVER_OFF: &str = "The DevTools token connection isn't running.";
 pub const UNREADABLE: &str = "Ardia couldn't read the DevTools token.";
 pub const STALE: &str = "The DevTools token connection restarted while Ardia read it; ask again.";
 pub const LEFT: &str = "The connection closed before the token was ready.";
+#[cfg(not(windows))]
 const MAX_TOKEN_FILE: u64 = 64 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -321,9 +321,7 @@ fn switch_space(browser: &Browser, cx: &mut TestAppContext, profile: &ardia_stat
 }
 
 #[gpui::test]
-fn a_space_switch_on_the_tabs_stop_keeps_the_spotlight_on_a_selected_row(
-    cx: &mut TestAppContext,
-) {
+fn a_space_switch_on_the_tabs_stop_keeps_the_spotlight_on_a_selected_row(cx: &mut TestAppContext) {
     use crate::sidebar::motion_clock;
     let browser = Browser::open(cx);
     settings(

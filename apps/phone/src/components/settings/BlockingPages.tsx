@@ -15,7 +15,7 @@ import { openFromSettings,
   useBlocking,
   type FilterListInfo,
 } from "../../state/settings/actions";
-import { popSettings, pushSettings, setSettingsCategorySwitchBlocked } from "../../state/settings/nav";
+import { popSettings, pushSettings, setSettingsLeaveGuard } from "../../state/settings/nav";
 import {
   formatNumber,
   listFacts,
@@ -300,6 +300,7 @@ export function MyFiltersPage() {
   const state = useBlocking((s) => s.state);
   const saved = state?.myFilters ?? "";
   const [draft, setDraft] = useState<string | null>(null);
+  const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const text = draft ?? saved;
   const changed = draft !== null && draft !== saved;
   const [applying, setApplying] = useState(false);
@@ -330,10 +331,24 @@ export function MyFiltersPage() {
   };
   useEffect(() => {
     if (!changed) return;
-    setSettingsCategorySwitchBlocked(true);
+    setSettingsLeaveGuard((proceed) => {
+      dismissKeyboard();
+      setConfirmation({
+        title: "Discard filter changes?",
+        message: "Apply or revert your edits before leaving My Filters.",
+        action: "Discard",
+        destructive: true,
+        run: () => {
+          setDraft(null);
+          setSettingsLeaveGuard(null);
+          proceed();
+        },
+      });
+      return true;
+    });
     const back = BackHandler.addEventListener("hardwareBackPress", () => true);
     return () => {
-      setSettingsCategorySwitchBlocked(false);
+      setSettingsLeaveGuard(null);
       back.remove();
     };
   }, [changed]);
@@ -375,6 +390,7 @@ export function MyFiltersPage() {
         </Press>
       </View>
       <Animated.View style={lift} />
+      {confirmation ? <ConfirmSheet confirmation={confirmation} onClose={() => setConfirmation(null)} /> : null}
     </SettingsPage>
   );
 }

@@ -1,7 +1,7 @@
 import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import Animated, { FadeIn, ReduceMotion, FadeOut, LayoutAnimationConfig } from "react-native-reanimated";
 import { destinationWords, dismissWords } from "../../lib/sharedWords";
-import { closeSettings, pushSettings, selectSettingsCategory, type SettingsCategory } from "../../state/settings/nav";
+import { pushSettings, requestCloseSettings, selectSettingsCategory, type SettingsCategory } from "../../state/settings/nav";
 import { useSyncStatus } from "../../state/sync/hooks";
 import { syncOffered } from "../../state/sync/offer";
 import { syncRowSubtitle } from "../../state/sync/syncRules";
@@ -19,8 +19,8 @@ export function SettingsRoot({ sidebar = false, selected = null }: { sidebar?: b
     <SettingsPage
       title={destinationWords.settings}
       mediumAppBar={material && !sidebar}
-      onClose={material ? closeSettings : undefined}
-      trailing={material ? undefined : <BarButton title={dismissWords.done} emphasized onPress={closeSettings} />}
+      onClose={material ? requestCloseSettings : undefined}
+      trailing={material ? undefined : <BarButton title={dismissWords.done} emphasized onPress={requestCloseSettings} />}
     >
       {syncOffered() ? (
         <Group>

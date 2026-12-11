@@ -1,16 +1,16 @@
 use super::*;
 use crate::model::TileFolder;
-use crate::splits::SplitSlot;
-use crate::tab_layout::{
-    LayoutPin, LayoutSlot, MAX_LAYOUT_GROUPS, MAX_LAYOUT_TABS, RestoredLayout, TabLayout,
+use crate::saved_layout::{
+    LayoutPin, LayoutSlot, MAX_LAYOUT_GROUPS, MAX_LAYOUT_TABS, RestoredLayout, SavedLayout,
 };
+use crate::splits::SplitSlot;
 
 struct Checked {
     profiles: Vec<ProfileId>,
     roots: Vec<usize>,
 }
 
-fn root_of(layout: &TabLayout, group: usize) -> Result<usize, ActionError> {
+fn root_of(layout: &SavedLayout, group: usize) -> Result<usize, ActionError> {
     let mut at = group;
     for _ in 0..=groups::MAX_GROUP_DEPTH {
         match layout.groups[at].parent {
@@ -27,7 +27,7 @@ impl Tx<'_> {
     pub(super) fn restore_layout(
         &mut self,
         window: &WindowId,
-        layout: &TabLayout,
+        layout: &SavedLayout,
         close_others: bool,
     ) -> Result<(), ActionError> {
         let w = self.require_window(window)?;
@@ -203,7 +203,11 @@ impl Tx<'_> {
         Ok(())
     }
 
-    fn check_layout(&self, w: &BrowserWindow, layout: &TabLayout) -> Result<Checked, ActionError> {
+    fn check_layout(
+        &self,
+        w: &BrowserWindow,
+        layout: &SavedLayout,
+    ) -> Result<Checked, ActionError> {
         if !matches!(w.kind, WindowKind::Main | WindowKind::Incognito) {
             return Err(ActionError::Invalid(
                 "a layout goes back into a main or private window",
@@ -331,7 +335,7 @@ impl Tx<'_> {
     fn reusable_pins(
         &self,
         w: &BrowserWindow,
-        layout: &TabLayout,
+        layout: &SavedLayout,
         checked: &Checked,
     ) -> Vec<Option<TabId>> {
         let mut taken: HashSet<TabId> = HashSet::new();
@@ -391,7 +395,7 @@ impl Tx<'_> {
     fn place_layout_groups(
         &mut self,
         window: &WindowId,
-        layout: &TabLayout,
+        layout: &SavedLayout,
         checked: &Checked,
         placed: &[TabId],
     ) -> Vec<Option<GroupId>> {

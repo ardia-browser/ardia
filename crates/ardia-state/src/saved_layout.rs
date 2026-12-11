@@ -77,7 +77,7 @@ pub struct LayoutSplit {
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct TabLayout {
+pub struct SavedLayout {
     pub window: Option<WindowId>,
     pub profile: Option<ProfileId>,
     pub tabs: Vec<LayoutTab>,
@@ -93,12 +93,12 @@ pub struct RestoredLayout {
     pub groups: Vec<Option<GroupId>>,
 }
 
-impl TabLayout {
+impl SavedLayout {
     pub fn of(
         state: &BrowserState,
         window: &WindowId,
         profile: Option<&ProfileId>,
-    ) -> Option<TabLayout> {
+    ) -> Option<SavedLayout> {
         let w = state.window(window.as_str())?;
         let profile = profile.unwrap_or(&w.profile_id).clone();
         let listed: Vec<_> = w
@@ -221,7 +221,7 @@ impl TabLayout {
                 })
             })
             .collect();
-        Some(TabLayout {
+        Some(SavedLayout {
             window: Some(window.clone()),
             active: w
                 .active_tab_ids

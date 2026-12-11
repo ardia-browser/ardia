@@ -3,10 +3,10 @@ mod common;
 use ardia_state::actions::{Action, GroupPatch, NewTab, PageUpdate};
 use ardia_state::ids::{GroupId, ProfileId, SplitId, TabId, WindowId};
 use ardia_state::model::{Orientation, PageKind, TabPin};
+use ardia_state::saved_layout::SavedLayout;
 use ardia_state::settings::{AfterClosingTab, NewTabPosition, SettingsPatch};
 use ardia_state::splits::{PaneDirection, SplitSide};
 use ardia_state::state::BrowserState;
-use ardia_state::tab_layout::TabLayout;
 use ardia_state::windows::WindowKind;
 use common::{World, check_invariants, reloaded};
 use proptest::prelude::*;
@@ -429,7 +429,7 @@ fn action(s: &BrowserState, op: &Op) -> Option<Action> {
         },
         Op::RestoreLayout(from, to, close_others) => Action::RestoreLayout {
             window: window(to)?,
-            layout: Box::new(TabLayout::of(s, &window(from)?, None)?),
+            layout: Box::new(SavedLayout::of(s, &window(from)?, None)?),
             close_others: *close_others,
         },
     })
@@ -458,7 +458,7 @@ proptest! {
     }
 }
 
-fn layout_shape(mut layout: TabLayout) -> TabLayout {
+fn layout_shape(mut layout: SavedLayout) -> SavedLayout {
     layout.window = None;
     layout.profile = None;
     for tab in &mut layout.tabs {
@@ -498,7 +498,7 @@ proptest! {
             .cloned()
             .collect();
         for from in windows {
-            let Some(saved) = TabLayout::of(&w.state, &from, None) else { continue };
+            let Some(saved) = SavedLayout::of(&w.state, &from, None) else { continue };
             if saved.tabs.is_empty() {
                 continue;
             }
@@ -516,7 +516,7 @@ proptest! {
             });
             prop_assert!(restored.is_ok(), "{:?} refused {}", restored, shown);
             check_invariants(&w.state);
-            let mut read = TabLayout::of(&w.state, &to, saved.profile.as_ref()).expect("the new window");
+            let mut read = SavedLayout::of(&w.state, &to, saved.profile.as_ref()).expect("the new window");
             for (now, was) in read.tabs.iter_mut().zip(&saved.tabs) {
                 let live = now.id.as_ref().is_some_and(|id| {
                     !matches!(w.state.tabs[id].page.kind, PageKind::Idle | PageKind::Asleep)

@@ -2,9 +2,9 @@ use std::collections::HashMap;
 
 use ardia_state::groups::GroupColor;
 use ardia_state::model::Orientation;
-use ardia_state::tab_layout::{
+use ardia_state::saved_layout::{
     LayoutFolder, LayoutGroup, LayoutPin, LayoutSlot, LayoutSplit, LayoutTab, MAX_LAYOUT_GROUPS,
-    MAX_LAYOUT_TABS, TabLayout,
+    MAX_LAYOUT_TABS, SavedLayout,
 };
 use ardia_state::{ProfileId, TabId};
 use serde_json::{Map, Value, json};
@@ -38,7 +38,7 @@ fn orientation_key(orientation: Orientation) -> &'static str {
     }
 }
 
-pub fn layout_json(layout: &TabLayout) -> Value {
+pub fn layout_json(layout: &SavedLayout) -> Value {
     let tab_id = |i: usize| {
         layout.tabs[i]
             .id
@@ -212,7 +212,7 @@ fn pin_of(fields: &Map<String, Value>) -> Option<LayoutPin> {
 }
 
 pub struct Restore {
-    pub layout: TabLayout,
+    pub layout: SavedLayout,
     pub close_others: bool,
 }
 
@@ -346,7 +346,7 @@ pub fn parse_restore(
         })
         .collect::<Result<Vec<_>, String>>()?;
     Ok(Restore {
-        layout: TabLayout {
+        layout: SavedLayout {
             window: None,
             profile: checked_profile(text(options, "profile"))?,
             tabs: layout_tabs,
@@ -521,7 +521,7 @@ mod tests {
         ] {
             assert!(read.contains(field) && restore.contains(field), "{field}");
         }
-        let layout = TabLayout {
+        let layout = SavedLayout {
             window: Some("w1".into()),
             profile: Some(ProfileId::new("default")),
             tabs: vec![
@@ -552,7 +552,7 @@ mod tests {
                 ],
             }],
             active: Some(1),
-            ..TabLayout::default()
+            ..SavedLayout::default()
         };
         let back = parse(layout_json(&layout)).expect("the read parses").layout;
         assert_eq!(back.tabs[0].group, Some(0));

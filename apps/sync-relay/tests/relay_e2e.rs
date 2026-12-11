@@ -516,6 +516,94 @@ async fn quota_enforced_with_413_and_recovery_root_re_enrolls_device() {
     assert_eq!(hello.status(), StatusCode::OK);
 }
 
+#[tokio::test]
+async fn pull_pages_stay_under_the_client_read_limit_and_still_list_every_op() {
+    let cfg = RelayConfig::for_tests("http://127.0.0.1:4321".to_owned());
+    let (base, _state) = start_test_relay(cfg).await;
+    let client = Client::new();
+    let chain = "55555555555555555555555555";
+    let scope = "66666666666666666666666666";
+    let dev = TestDevice::new("mac-1", 21);
+    let recovery = TestDevice::new("recovery", 22);
+    let body = serde_json::to_vec(&json!({
+        "device_id": dev.id,
+        "ed25519_pub": dev.pub_b64(),
+        "recovery_pub": recovery.pub_b64(),
+    }))
+    .unwrap();
+    let made = dev
+        .send(
+            &client,
+            &base,
+            Method::POST,
+            &format!("/v1/chains/{chain}/bootstrap"),
+            "",
+            body,
+            &[],
+        )
+        .await;
+    assert_eq!(made.status(), StatusCode::CREATED);
+
+    let pushed = 140usize;
+    let ops_path = format!("/v1/chains/{chain}/scopes/{scope}/ops");
+    for n in 1..=pushed {
+        let bytes = vec![(n % 251) as u8; 64_000];
+        let file_id = format!("{n:026}");
+        let sent = dev
+            .send(
+                &client,
+                &base,
+                Method::POST,
+                &ops_path,
+                "",
+                bytes.clone(),
+                &[
+                    ("x-ardia-file-id", &file_id),
+                    ("x-ardia-client-seq", &n.to_string()),
+                    ("x-ardia-sha256", &sha256_hex(&bytes)),
+                ],
+            )
+            .await;
+        assert_eq!(sent.status(), StatusCode::CREATED, "op {n}");
+    }
+
+    let desktop_read_limit = 8 * 1024 * 1024 + 256 * 1024;
+    let mut since = 0i64;
+    let mut listed = 0usize;
+    let mut pages = 0usize;
+    loop {
+        let page = dev
+            .send(
+                &client,
+                &base,
+                Method::GET,
+                &ops_path,
+                &format!("since={since}&limit=200"),
+                Vec::new(),
+                &[],
+            )
+            .await;
+        assert_eq!(page.status(), StatusCode::OK);
+        let raw = page.bytes().await.unwrap();
+        assert!(raw.len() <= desktop_read_limit, "{} byte page", raw.len());
+        let reply: Value = serde_json::from_slice(&raw).unwrap();
+        let ops = reply["ops"].as_array().unwrap();
+        assert!(!ops.is_empty());
+        for op in ops {
+            let seq = op["server_seq"].as_i64().unwrap();
+            assert_eq!(seq, since + 1);
+            since = seq;
+        }
+        listed += ops.len();
+        pages += 1;
+        if !reply["has_more"].as_bool().unwrap() {
+            break;
+        }
+    }
+    assert_eq!(listed, pushed);
+    assert!(pages > 1);
+}
+
 type FilerMap = std::sync::Arc<parking_lot::Mutex<std::collections::HashMap<String, Vec<u8>>>>;
 
 async fn start_mock_seaweed_filer() -> (String, FilerMap) {

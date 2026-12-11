@@ -27,7 +27,7 @@ import { PageSummaryPage } from "./PageSummaryPage";
 import { ExperimentalPane, GeneralPane, PictureInPicturePane, SearchPane, TabsPane } from "./SettingsPanes";
 import { DesignProvider, rolesFor, settingsBarInk, SheetHiddenContext, useDesign, useTheme } from "../ui";
 import { useMaterialTheme } from "../ui/materialTheme";
-import { EmptyState, SettingsColumnContext, SettingsFormColorsContext } from "./SettingsKit";
+import { SettingsColumnContext, SettingsFormColorsContext } from "./SettingsKit";
 import { SettingsPageOpenedContext } from "./settingsOpened";
 import { SETTINGS_DETAIL_MAX_WIDTH, SETTINGS_LIST_MAX_WIDTH, SETTINGS_SIDEBAR_WIDTH, settingsShowTwoPanes } from "./settingsPaneLayout";
 
@@ -126,6 +126,7 @@ const shownPageOf = (open: boolean, stack: readonly SettingsRoute[]): ShownPage 
 };
 
 const WARM_ROOT: ShownPage = shownPageOf(true, [{ page: "root" }])!;
+const DEFAULT_DETAIL: ShownPage = shownPageOf(true, [{ page: "root" }, { page: "general" }])!;
 
 function HandBuiltSettings({ material }: { material: boolean }) {
   const theme = useTheme();
@@ -149,34 +150,31 @@ function HandBuiltSettings({ material }: { material: boolean }) {
   if (latest && (latest.key !== lastShown.key || latest.category !== lastShown.category)) setLastShown(latest);
   else if (!latest && sheetHidden && lastShown.key !== WARM_ROOT.key) setLastShown(WARM_ROOT);
   const shown = latest ?? (sheetHidden ? WARM_ROOT : lastShown);
-  const hasDetail = shown.route.page !== "root";
+  const detail = shown.route.page !== "root" ? shown : twoPanes ? DEFAULT_DETAIL : null;
+  const selectedCategory = shown.category ?? (twoPanes ? DEFAULT_DETAIL.category : null);
   const pageFill = form?.groupedBackground ?? scheme.surfaceContainer;
   return (
     <View testID="settingsStack" style={[StyleSheet.absoluteFill, { backgroundColor: pageFill, paddingLeft: material ? insets.left : 0, paddingRight: material ? insets.right : 0 }]}>
       <View testID={twoPanes ? "settingsTwoPanes" : "settingsSinglePane"} style={[styles.columns, twoPanes ? null : styles.singlePane]}>
         <SettingsFormColorsContext.Provider value={form}>
-          {twoPanes || !hasDetail ? (
+          {twoPanes || !detail ? (
             <View key="categories" testID="settingsCategories" style={twoPanes ? [styles.sidebar, { borderEndColor: material ? scheme.outlineVariant : theme.separator }] : styles.column}>
               <SettingsColumnContext.Provider value={twoPanes ? "sidebar" : "single"}>
                 <SettingsPageOpenedContext.Provider value={open}>
-                  <SettingsRoot sidebar={twoPanes} selected={shown.category} />
+                  <SettingsRoot sidebar={twoPanes} selected={selectedCategory} />
                 </SettingsPageOpenedContext.Provider>
               </SettingsColumnContext.Provider>
             </View>
           ) : null}
-          {hasDetail ? (
+          {detail ? (
             <View key="detail" testID="settingsDetail" style={styles.column}>
-              <View key={shown.key} testID="settingsPage" style={[styles.column, twoPanes ? styles.detailContent : null]}>
-                <SettingsColumnContext.Provider value={twoPanes && shown.route.page === shown.category ? "category" : "single"}>
-                  <SettingsPageOpenedContext.Provider value={latest?.key === shown.key}>
-                    <SettingsPageFor route={shown.route} />
+              <View key={detail.key} testID="settingsPage" style={[styles.column, twoPanes ? styles.detailContent : null]}>
+                <SettingsColumnContext.Provider value={twoPanes && detail.route.page === detail.category ? "category" : "single"}>
+                  <SettingsPageOpenedContext.Provider value={latest !== null && (latest.key === detail.key || (latest.route.page === "root" && detail === DEFAULT_DETAIL))}>
+                    <SettingsPageFor route={detail.route} />
                   </SettingsPageOpenedContext.Provider>
                 </SettingsColumnContext.Provider>
               </View>
-            </View>
-          ) : twoPanes ? (
-            <View testID="settingsDetail" style={[styles.column, styles.placeholder]}>
-              <EmptyState icon="gearshapeFill" title="Choose a category" message="" />
             </View>
           ) : null}
         </SettingsFormColorsContext.Provider>
@@ -191,5 +189,4 @@ const styles = StyleSheet.create({
   sidebar: { width: SETTINGS_SIDEBAR_WIDTH, borderEndWidth: StyleSheet.hairlineWidth },
   column: { flex: 1, minWidth: 0 },
   detailContent: { width: "100%", maxWidth: SETTINGS_DETAIL_MAX_WIDTH, alignSelf: "center" },
-  placeholder: { justifyContent: "center" },
 });

@@ -24,12 +24,6 @@ import Testing
     #expect(PageMenuLayout.tileColumns(available: width, captions: PageMenuTile.allCases.map(\.title), fontScale: scale) == expected)
   }
 
-  @Test func lastGroupFollowsTheDisplayCorner() {
-    #expect(PageMenuLayout.lastGroupBottomCorner(displayCorner: 62) == 42)
-    #expect(PageMenuLayout.lastGroupBottomCorner(displayCorner: 20) == PageMenuLayout.groupCorner)
-    #expect(PageMenuLayout.lastGroupBottomCorner(displayCorner: nil) == 35)
-  }
-
   @Test func plainPageShowsBlockersAndSiteSettings() {
     #expect(PageMenuLayout.groups(for: facts()) == [[.contentBlockers(isOn: true, blocked: 0)], [.siteSettings]])
   }

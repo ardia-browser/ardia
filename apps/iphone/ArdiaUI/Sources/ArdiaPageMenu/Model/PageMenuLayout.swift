@@ -6,17 +6,11 @@ nonisolated public enum PageMenuLayout {
   public static let padding: CGFloat = 12
   public static let spacing: CGFloat = 12
   public static let sheetCorner: CGFloat = 38
-  public static let floatingInset: CGFloat = 8
   public static let groupCorner: CGFloat = 16
   public static let tileCorner: CGFloat = 18
   public static let capsuleTopCorner: CGFloat = sheetCorner - padding
-  public static let fallbackDisplayCorner: CGFloat = 55
   static let captionPointSize: CGFloat = 12
   static let characterWidth: CGFloat = 0.55
-
-  public static func lastGroupBottomCorner(displayCorner: CGFloat?) -> CGFloat {
-    max(groupCorner, (displayCorner ?? fallbackDisplayCorner) - floatingInset - padding)
-  }
 
   public static func tileColumns(available: CGFloat, captions: [String], fontScale: CGFloat) -> Int {
     for columns in [4, 2] {

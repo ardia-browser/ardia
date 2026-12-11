@@ -2,7 +2,6 @@
 import ArdiaDesign
 import ArdiaShell
 import SwiftUI
-import UIKit
 
 struct MenuGroup: View {
   let rows: [PageMenuRow]
@@ -10,33 +9,34 @@ struct MenuGroup: View {
   let run: (PageMenuAction) -> Void
   let confirmTranslate: () -> Void
   let openSite: () -> Void
-  @State private var displayCorner: CGFloat?
+  @ScaledMetric(relativeTo: .body) private var iconColumn: CGFloat = MenuRow.iconColumn
 
   var body: some View {
-    let bottom = isLast ? PageMenuLayout.lastGroupBottomCorner(displayCorner: displayCorner) : PageMenuLayout.groupCorner
     VStack(spacing: 0) {
       ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
-        if index > 0 { Divider().padding(.leading, 60) }
+        if index > 0 { Divider().padding(.leading, Spacing.page + iconColumn + MenuRow.iconGap) }
         MenuRow(row: row, run: run, confirmTranslate: confirmTranslate, openSite: openSite)
       }
     }
     .background(Color(.secondarySystemGroupedBackground))
-    .clipShape(UnevenRoundedRectangle(topLeadingRadius: PageMenuLayout.groupCorner, bottomLeadingRadius: bottom, bottomTrailingRadius: bottom, topTrailingRadius: PageMenuLayout.groupCorner, style: .continuous))
-    .onAppear { displayCorner = Self.screenCorner() }
-  }
-
-  static func screenCorner() -> CGFloat? {
-    let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
-    guard let bounds = scene?.screen.bounds else { return nil }
-    return DisplayCorner.resolve(screen: bounds.size, model: ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"])?.radius
+    .clipShape(
+      ConcentricRectangle(
+        uniformTopCorners: .fixed(PageMenuLayout.groupCorner),
+        uniformBottomCorners: isLast ? .concentric(minimum: .fixed(PageMenuLayout.groupCorner)) : .fixed(PageMenuLayout.groupCorner)
+      )
+    )
   }
 }
 
 struct MenuRow: View {
+  static let iconColumn: CGFloat = 30
+  static let iconGap: CGFloat = 14
+
   let row: PageMenuRow
   let run: (PageMenuAction) -> Void
   let confirmTranslate: () -> Void
   let openSite: () -> Void
+  @ScaledMetric(relativeTo: .body) private var iconColumn: CGFloat = MenuRow.iconColumn
 
   var body: some View {
     switch row {
@@ -51,7 +51,6 @@ struct MenuRow: View {
           }
           Toggle(row.title, isOn: Binding(get: { isOn }, set: { run(.setBlockers($0)) }))
             .labelsHidden()
-            .tint(.green)
         }
       })
       .accessibilityElement(children: .ignore)
@@ -78,7 +77,7 @@ struct MenuRow: View {
         label(trailing: {
           if row == .siteSettings {
             Image(systemName: "chevron.right")
-              .font(.system(size: 14, weight: .semibold))
+              .font(.footnote.weight(.semibold))
               .foregroundStyle(.tertiary)
               .accessibilityHidden(true)
           }
@@ -103,11 +102,11 @@ struct MenuRow: View {
   }
 
   private func label(@ViewBuilder trailing: () -> some View) -> some View {
-    HStack(spacing: 14) {
+    HStack(spacing: Self.iconGap) {
       Image(systemName: row.systemImage)
-        .font(.system(size: 19))
+        .font(.title3)
         .foregroundStyle(.primary)
-        .frame(width: 30)
+        .frame(width: iconColumn)
         .accessibilityHidden(true)
       Text(row.title)
         .font(.body)

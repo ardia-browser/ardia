@@ -37,7 +37,7 @@ struct PageMenuSheet: View {
         }
     }
     .presentationDetents(detents, selection: $detent)
-    .presentationDragIndicator(.hidden)
+    .presentationDragIndicator(path.isEmpty ? .hidden : .visible)
     .onAppear { detent = height.map(PresentationDetent.height) ?? .medium }
     .onChange(of: height) { _, new in
       if let new { detent = .height(new) }

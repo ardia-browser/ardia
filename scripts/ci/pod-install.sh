@@ -23,7 +23,7 @@ fi
 ios=${1:-apps/phone/ios}
 
 if [ "$key_only" = true ]; then
-  pins=$(grep -E '^  - (hermes-engine|React-Core-prebuilt|ReactNativeDependencies) \(' "$ios/Podfile.lock" | sort -u)
+  pins=$(grep -E '^  - (hermes-engine|React-Core-prebuilt|ReactNativeDependencies) \([0-9]' "$ios/Podfile.lock" | sort -u)
   if [ -z "$pins" ]; then
     echo "pod-install: $ios/Podfile.lock pins no hermes-engine, React-Core-prebuilt or ReactNativeDependencies version" >&2
     exit 1

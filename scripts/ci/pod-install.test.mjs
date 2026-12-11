@@ -178,8 +178,8 @@ test("a cache directory that can't be made fails the step", (t) => {
 
 test("the cache key follows the pinned React Native and Hermes versions, not the rest of Podfile.lock", (t) => {
   const { run, ios } = stubs(t);
-  const lock = (rn, hermes, other) =>
-    `PODS:\n  - ${other} (1.0.0)\n  - hermes-engine (${hermes}):\n    - hermes-engine/Pre-built (= ${hermes})\n  - React-Core-prebuilt (${rn}):\n    - ReactNativeDependencies\n  - ReactNativeDependencies (${rn})\n`;
+  const lock = (rn, hermes, other, podspecs = "../node_modules/react-native") =>
+    `PODS:\n  - ${other} (1.0.0)\n  - hermes-engine (${hermes}):\n    - hermes-engine/Pre-built (= ${hermes})\n  - React-Core-prebuilt (${rn}):\n    - ReactNativeDependencies\n  - ReactNativeDependencies (${rn})\n\nDEPENDENCIES:\n  - hermes-engine (from \`${podspecs}/sdks/hermes-engine/hermes-engine.podspec\`)\n  - React-Core-prebuilt (from \`${podspecs}/React-Core-prebuilt.podspec\`)\n  - ReactNativeDependencies (from \`${podspecs}/third-party-podspecs/ReactNativeDependencies.podspec\`)\n`;
   const keyFor = (text) => {
     writeFileSync(join(ios, "Podfile.lock"), text);
     const result = run("--cache-key", ios);
@@ -189,6 +189,7 @@ test("the cache key follows the pinned React Native and Hermes versions, not the
   const base = keyFor(lock("0.88.1", "260318099.0.5", "ExpoA"));
   assert.match(base, /^react-native-artifacts-v1-[0-9a-f]{16}$/);
   assert.equal(keyFor(lock("0.88.1", "260318099.0.5", "ExpoB")), base);
+  assert.equal(keyFor(lock("0.88.1", "260318099.0.5", "ExpoA", "../../node_modules/react-native")), base, "a podspec path isn't a version");
   assert.notEqual(keyFor(lock("0.88.2", "260318099.0.5", "ExpoA")), base);
   assert.notEqual(keyFor(lock("0.88.1", "260318099.0.6", "ExpoA")), base);
   writeFileSync(join(ios, "Podfile.lock"), "PODS:\n  - ExpoA (1.0.0)\n");

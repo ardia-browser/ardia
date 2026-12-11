@@ -79,6 +79,51 @@ fn pressing_any_eight_px_frame_edge_with_collapsed_sidebar_starts_a_window_drag(
 }
 
 #[gpui::test]
+fn the_outer_edge_resizes_a_client_frame_unless_that_side_is_tiled(cx: &mut TestAppContext) {
+    let sharing = sharing_on("client-frame-edge");
+    let browser = Browser::open(cx);
+    configure(&browser, cx, SettingsPatch::new().set("pageFrame", 8));
+    let right = browser
+        .bounds(cx, "window-frame-drag-right")
+        .expect("the page has a draggable right frame");
+    let at = point(right.right() - px(1.), right.center().y);
+    for (decorations, expect_drag) in [
+        (gpui::Decorations::Server, true),
+        (
+            gpui::Decorations::Client {
+                tiling: Default::default(),
+            },
+            false,
+        ),
+        (
+            gpui::Decorations::Client {
+                tiling: gpui::Tiling {
+                    right: true,
+                    ..Default::default()
+                },
+            },
+            true,
+        ),
+    ] {
+        cx.simulate_window_decorations_change(browser.handle.into(), decorations);
+        browser.redraw(cx);
+        let _ = sharing.taken("window_drags_native");
+        press_left(&browser, cx, at);
+        assert_eq!(sharing.taken("window_drags_native"), u64::from(expect_drag));
+    }
+    browser
+        .handle
+        .update(cx, |_, window, _| {
+            window.zoom_window();
+            assert!(crate::window::client_frame::resize_handles(window).is_none());
+            window.zoom_window();
+            window.toggle_fullscreen();
+            assert!(crate::window::client_frame::resize_handles(window).is_none());
+        })
+        .expect("open");
+}
+
+#[gpui::test]
 fn docked_sidebar_header_outer_edge_drags_while_buttons_and_resize_handle_do_not(
     cx: &mut TestAppContext,
 ) {

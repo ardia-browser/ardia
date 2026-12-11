@@ -1612,6 +1612,7 @@ impl LittleArdiaWindowView {
             .when_some(panel_layer, |this, layer| {
                 this.child(deferred(layer).with_priority(2))
             })
+            .children(crate::window::client_frame::resize_handles(window))
             .into_any_element()
     }
 }

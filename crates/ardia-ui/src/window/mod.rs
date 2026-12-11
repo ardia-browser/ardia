@@ -4,6 +4,7 @@ pub mod browser_window;
 pub mod caption_buttons;
 pub mod capture;
 pub mod chrome;
+pub(crate) mod client_frame;
 pub mod command_home;
 pub mod commands;
 pub mod dock_rails;

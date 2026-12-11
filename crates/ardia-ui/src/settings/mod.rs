@@ -2789,6 +2789,7 @@ impl SettingsWindowView {
             .children(subpages::sheet(self, cx))
             .children(sync_sheets::sheet(self, cx))
             .child(self.people.clone())
+            .children(crate::window::client_frame::resize_handles(window))
     }
 }
 

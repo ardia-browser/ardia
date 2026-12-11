@@ -6645,7 +6645,8 @@ impl BrowserWindowView {
         if crate::sidebar::hover_card::has_pending_leave(self.window_id.as_str()) {
             window.request_animation_frame();
         }
-        body.into_any_element()
+        body.children(crate::window::client_frame::resize_handles(window))
+            .into_any_element()
     }
 }
 

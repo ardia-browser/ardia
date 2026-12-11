@@ -1,5 +1,5 @@
 export const ONBOARDING_MIN_WIDTH = 320;
-export const ONBOARDING_MAX_WIDTH = 560;
+export const ONBOARDING_MAX_WIDTH = 640;
 
 export function onboardingContentWidth(windowWidth: number, leftInset: number, rightInset: number): number {
   const available = Math.max(windowWidth - leftInset - rightInset, 0);

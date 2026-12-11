@@ -7,7 +7,6 @@ use super::LittleArdiaWindowView;
 use crate::content::find_bar::{FindPane, ReplaceRow, find_bar, find_font};
 use crate::msg::FindMsg;
 use crate::primitives::text_input::{InputEvent, InputStyle, SubmitKind, TextInput};
-use crate::primitives::theme_bridge::hsla;
 use crate::window::chrome::Chrome;
 use crate::window::layout::Rect;
 
@@ -68,15 +67,7 @@ pub fn little_find_bar(
 
 impl LittleArdiaWindowView {
     fn find_style(&self) -> InputStyle {
-        let p = &self.look.p;
-        InputStyle {
-            text: p.command_text,
-            placeholder: p.command_placeholder,
-            caret: hsla(self.look.theme.caret_color(FieldSurface::PopoverField)),
-            selection: p.selection,
-            font_size: find_font(),
-            weight: gpui::FontWeight::NORMAL,
-        }
+        InputStyle::command(&self.look, FieldSurface::PopoverField, find_font())
     }
 
     fn active_find(&self) -> Option<(TabId, FindState)> {

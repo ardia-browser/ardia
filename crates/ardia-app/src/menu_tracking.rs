@@ -90,19 +90,11 @@ fn observe() {
     use std::sync::Once;
 
     use block2::RcBlock;
-    use objc2::rc::Retained;
+    use objc2::msg_send;
     use objc2::runtime::AnyObject;
-    use objc2::{class, msg_send};
-    use objc2_foundation::NSString;
 
     static ONCE: Once = Once::new();
     ONCE.call_once(|| unsafe {
-        let center: Option<Retained<AnyObject>> =
-            msg_send![class!(NSNotificationCenter), defaultCenter];
-        let Some(center) = center else {
-            return;
-        };
-        let nothing: *const AnyObject = std::ptr::null();
         for (notification, began) in [
             ("NSMenuDidBeginTrackingNotification", true),
             ("NSMenuDidEndTrackingNotification", false),
@@ -115,16 +107,12 @@ fn observe() {
                     note_end(root as usize);
                 }
             });
-            let name = NSString::from_str(notification);
-            let observer: Option<Retained<AnyObject>> = msg_send![
-                &*center,
-                addObserverForName: &*name,
-                object: nothing,
-                queue: nothing,
-                usingBlock: &*block
-            ];
-            std::mem::forget(observer);
-            std::mem::forget(block);
+            crate::note_center::observe_forever(
+                crate::note_center::Center::App,
+                notification,
+                crate::note_center::Queue::Posting,
+                &block,
+            );
         }
     });
 }

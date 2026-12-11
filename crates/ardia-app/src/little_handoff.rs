@@ -384,16 +384,6 @@ mod mac {
 
     fn observe_workspace_activations() {
         unsafe {
-            let workspace: Option<Retained<AnyObject>> =
-                msg_send![class!(NSWorkspace), sharedWorkspace];
-            let Some(workspace) = workspace else {
-                return;
-            };
-            let center: Option<Retained<AnyObject>> = msg_send![&*workspace, notificationCenter];
-            let queue: Option<Retained<AnyObject>> = msg_send![class!(NSOperationQueue), mainQueue];
-            let (Some(center), Some(queue)) = (center, queue) else {
-                return;
-            };
             let block = RcBlock::new(|note: NonNull<AnyObject>| {
                 let info: Option<Retained<AnyObject>> = msg_send![note.as_ref(), userInfo];
                 let key = NSString::from_str("NSWorkspaceApplicationKey");
@@ -401,39 +391,23 @@ mod mac {
                     info.and_then(|info| msg_send![&*info, objectForKey: &*key]);
                 note_active(app);
             });
-            let name = NSString::from_str("NSWorkspaceDidActivateApplicationNotification");
-            let nothing: *const AnyObject = std::ptr::null();
-            let observer: Option<Retained<AnyObject>> = msg_send![
-                &*center,
-                addObserverForName: &*name,
-                object: nothing,
-                queue: &*queue,
-                usingBlock: &*block
-            ];
-            std::mem::forget(observer);
+            crate::note_center::observe_forever(
+                crate::note_center::Center::Workspace,
+                "NSWorkspaceDidActivateApplicationNotification",
+                crate::note_center::Queue::Main,
+                &block,
+            );
         }
     }
 
     fn observe_resign_active() {
-        unsafe {
-            let center: Option<Retained<AnyObject>> =
-                msg_send![class!(NSNotificationCenter), defaultCenter];
-            let queue: Option<Retained<AnyObject>> = msg_send![class!(NSOperationQueue), mainQueue];
-            let (Some(center), Some(queue)) = (center, queue) else {
-                return;
-            };
-            let block = RcBlock::new(|_: NonNull<AnyObject>| user_left_ardia());
-            let name = NSString::from_str("NSApplicationDidResignActiveNotification");
-            let nothing: *const AnyObject = std::ptr::null();
-            let observer: Option<Retained<AnyObject>> = msg_send![
-                &*center,
-                addObserverForName: &*name,
-                object: nothing,
-                queue: &*queue,
-                usingBlock: &*block
-            ];
-            std::mem::forget(observer);
-        }
+        let block = RcBlock::new(|_: NonNull<AnyObject>| user_left_ardia());
+        crate::note_center::observe_forever(
+            crate::note_center::Center::App,
+            "NSApplicationDidResignActiveNotification",
+            crate::note_center::Queue::Main,
+            &block,
+        );
     }
 
     fn note_active(app: Option<Retained<AnyObject>>) {

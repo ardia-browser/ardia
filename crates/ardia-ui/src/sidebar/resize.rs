@@ -1,4 +1,3 @@
-use std::cell::RefCell;
 use std::collections::HashMap;
 
 use crate::scale::px;
@@ -44,8 +43,8 @@ struct Grab {
     from_edge: f32,
 }
 
-thread_local! {
-    static GRABS: RefCell<HashMap<String, Grab>> = RefCell::new(HashMap::new());
+crate::window::forget::window_state! {
+    static GRABS: HashMap<String, Grab>;
 }
 
 pub fn cancel(window: &str, gpui_window: &mut gpui::Window, cx: &mut gpui::App) -> bool {
@@ -55,18 +54,6 @@ pub fn cancel(window: &str, gpui_window: &mut gpui::Window, cx: &mut gpui::App) 
     cx.stop_active_drag(gpui_window);
     GRABS.with(|grabs| grabs.borrow_mut().remove(window));
     true
-}
-
-pub(crate) fn forget_window(window: &str) {
-    GRABS.with(|grabs| crate::window::forget::drop_window_keys(&mut grabs.borrow_mut(), window));
-}
-
-#[cfg(test)]
-pub(crate) fn kept_for(window: &str) -> Vec<(&'static str, usize)> {
-    vec![(
-        "resize::GRABS",
-        GRABS.with(|grabs| crate::window::forget::count_window_keys(&grabs.borrow(), window)),
-    )]
 }
 
 pub struct SidebarResizeDrag;

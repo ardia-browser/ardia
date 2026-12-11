@@ -115,16 +115,6 @@ pub fn human_bytes(bytes: f64) -> String {
     }
 }
 
-fn time_left(seconds: f64) -> String {
-    if seconds < 60.0 {
-        format!("{} sec left", seconds.round().max(1.0))
-    } else if seconds < 3600.0 {
-        format!("{} min left", (seconds / 60.0).round())
-    } else {
-        format!("{} hr left", (seconds / 3600.0).round())
-    }
-}
-
 pub fn awaits_keep(download: &Download) -> bool {
     download.state == DownloadState::Downloading && download.dangerous == Some(true)
 }
@@ -171,7 +161,9 @@ pub fn status_line(download: &Download, exists: bool) -> String {
             if download.total > 0.0 {
                 format!(
                     "{with_speed} — {}",
-                    time_left((download.total - download.received) / download.speed)
+                    crate::pages::downloads::format_duration(
+                        (download.total - download.received) / download.speed
+                    )
                 )
             } else {
                 with_speed

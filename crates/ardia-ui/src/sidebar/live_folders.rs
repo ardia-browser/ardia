@@ -1,5 +1,6 @@
 pub mod rows;
 
+use crate::sidebar::group_list::panel::now_millis;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -1179,12 +1180,6 @@ fn header(x: &Ctx) -> AnyElement {
                 .child(slot),
         )
         .into_any_element()
-}
-
-fn now_millis() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as i64)
 }
 
 pub fn live_folder_block(

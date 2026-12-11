@@ -321,24 +321,13 @@ mod mac {
     }
 
     fn observe(name: &str, handler: fn()) {
-        unsafe {
-            let center: Option<Retained<AnyObject>> =
-                msg_send![class!(NSNotificationCenter), defaultCenter];
-            let Some(center) = center else {
-                return;
-            };
-            let block = RcBlock::new(move |_: NonNull<AnyObject>| handler());
-            let name = NSString::from_str(name);
-            let nothing: *const AnyObject = std::ptr::null();
-            let observer: Option<Retained<AnyObject>> = msg_send![
-                &*center,
-                addObserverForName: &*name,
-                object: nothing,
-                queue: nothing,
-                usingBlock: &*block
-            ];
-            std::mem::forget(observer);
-        }
+        let block = RcBlock::new(move |_: NonNull<AnyObject>| handler());
+        crate::note_center::observe_forever(
+            crate::note_center::Center::App,
+            name,
+            crate::note_center::Queue::Posting,
+            &block,
+        );
     }
 
     pub fn link_arrived(urls: &[String]) {

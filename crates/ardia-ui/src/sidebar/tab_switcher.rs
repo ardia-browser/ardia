@@ -9,9 +9,9 @@ use ardia_state::tabs::Tab;
 use ardia_state::windows::BrowserWindow;
 use ardia_state::{Action, BrowserState, Millis, TabId};
 use gpui::{
-    AnyElement, App, Bounds, Element, ElementId, FontWeight, GlobalElementId, Hsla,
-    InspectorElementId, IntoElement, LayoutId, MouseButton, MouseMoveEvent, ParentElement, Pixels,
-    ScrollEvent, SharedString, Styled, Window, div, prelude::*, rgba,
+    AnyElement, App, Bounds, Element, FontWeight, GlobalElementId, Hsla, InspectorElementId,
+    IntoElement, LayoutId, MouseButton, MouseMoveEvent, ParentElement, Pixels, ScrollEvent,
+    SharedString, Styled, Window, div, prelude::*, rgba,
 };
 
 use crate::msg::{Emit, Msg};
@@ -792,12 +792,15 @@ pub const PICTURE_SETTLE: Duration = Duration::from_millis(1500);
 
 type Watched = (Option<(TabId, String, bool)>, u64);
 
+crate::window::forget::window_state! {
+    static PICTURE_WATCH: HashMap<String, Watched>;
+    static CLOSE_KEY_DOWN: HashSet<String>;
+    static CLOSING_ROWS: HashMap<String, HashSet<TabId>>;
+    static SWITCHERS: HashMap<String, Switcher>;
+}
+
 thread_local! {
-    static PICTURE_WATCH: RefCell<HashMap<String, Watched>> = RefCell::new(HashMap::new());
-    static CLOSE_KEY_DOWN: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
-    static CLOSING_ROWS: RefCell<HashMap<String, HashSet<TabId>>> = RefCell::new(HashMap::new());
     static KEY_TARGETS: RefCell<HashMap<gpui::WindowId, (String, Emit)>> = RefCell::new(HashMap::new());
-    static SWITCHERS: RefCell<HashMap<String, Switcher>> = RefCell::new(HashMap::new());
     static SESSION_START: Millis = ardia_state::store::now_ms();
 }
 
@@ -977,10 +980,7 @@ pub fn cancel(window: &str) {
 }
 
 pub fn forget_window(window: &str) {
-    cancel(window);
-    CLOSING_ROWS.with(|rows| rows.borrow_mut().remove(window));
     KEY_TARGETS.with(|targets| targets.borrow_mut().retain(|_, (key, _)| key != window));
-    PICTURE_WATCH.with(|m| m.borrow_mut().remove(window));
 }
 
 pub fn settle_target(state: &BrowserState, window: &str) -> Option<(u64, TabId)> {
@@ -1005,25 +1005,10 @@ pub fn settle_current(window: &str, generation: u64) -> bool {
 
 #[cfg(test)]
 pub(crate) fn kept_for(window: &str) -> Vec<(&'static str, usize)> {
-    vec![
-        ("tab_switcher::SWITCHERS", usize::from(is_open(window))),
-        (
-            "tab_switcher::PICTURE_WATCH",
-            PICTURE_WATCH.with(|m| usize::from(m.borrow().contains_key(window))),
-        ),
-        (
-            "tab_switcher::KEY_TARGETS",
-            KEY_TARGETS.with(|m| m.borrow().values().filter(|(key, _)| key == window).count()),
-        ),
-        (
-            "tab_switcher::CLOSING_ROWS",
-            CLOSING_ROWS.with(|m| usize::from(m.borrow().contains_key(window))),
-        ),
-        (
-            "tab_switcher::CLOSE_KEY_DOWN",
-            CLOSE_KEY_DOWN.with(|m| usize::from(m.borrow().contains(window))),
-        ),
-    ]
+    vec![(
+        "tab_switcher::KEY_TARGETS",
+        KEY_TARGETS.with(|m| m.borrow().values().filter(|(key, _)| key == window).count()),
+    )]
 }
 
 fn sync_tabs(state: &BrowserState, window: &str) {
@@ -1121,14 +1106,6 @@ struct Watcher {
 impl Element for Watcher {
     type RequestLayoutState = ();
     type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
-    }
 
     fn request_layout(
         &mut self,

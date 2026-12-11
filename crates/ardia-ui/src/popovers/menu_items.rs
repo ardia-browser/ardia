@@ -29,7 +29,7 @@ fn hint_when(on: bool, state: &BrowserState, id: &str) -> Option<String> {
     if on { hint(state, id) } else { None }
 }
 
-fn plural(n: usize, word: &str) -> String {
+pub(crate) fn plural(n: usize, word: &str) -> String {
     if n == 1 {
         format!("1 {word}")
     } else {
@@ -1372,7 +1372,7 @@ const GROUP_COLOR_ORDER: [GroupColor; 9] = [
     GroupColor::Orange,
 ];
 
-fn color_name(color: GroupColor) -> &'static str {
+pub(crate) fn color_name(color: GroupColor) -> &'static str {
     match color {
         GroupColor::Grey => "Grey",
         GroupColor::Blue => "Blue",

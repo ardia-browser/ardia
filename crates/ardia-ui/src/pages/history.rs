@@ -53,8 +53,11 @@ pub const LIST_END_PAD: f32 = 40.0;
 pub const RANGE_MIN_WIDTH: f32 = 150.0;
 pub const MANY_PAGES: &str = "That's a lot of pages.";
 
+crate::window::forget::window_state! {
+    static CLEAR_REQUESTS: Vec<WindowId>;
+}
+
 thread_local! {
-    static CLEAR_REQUESTS: RefCell<Vec<WindowId>> = const { RefCell::new(Vec::new()) };
     static SEARCH_FOCUS_REQUESTS: RefCell<Vec<WindowId>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -84,18 +87,6 @@ pub fn request_clear_data(window: &WindowId) {
             requests.push(window.clone());
         }
     });
-}
-
-pub(crate) fn forget_window(window: &WindowId) {
-    take_clear_request(window);
-}
-
-#[cfg(test)]
-pub(crate) fn kept_for(window: &WindowId) -> Vec<(&'static str, usize)> {
-    vec![(
-        "pages::history::CLEAR_REQUESTS",
-        CLEAR_REQUESTS.with(|requests| requests.borrow().iter().filter(|w| *w == window).count()),
-    )]
 }
 
 #[cfg(test)]
@@ -228,14 +219,7 @@ pub struct HistoryUi {
 
 impl HistoryUi {
     fn new(p: &Palette, tab: &TabId, window: &WindowId, cx: &mut Context<Self>) -> Self {
-        let style = InputStyle {
-            text: p.text,
-            placeholder: p.placeholder,
-            caret: p.caret,
-            selection: p.selection,
-            font_size: crate::primitives::tokens::type_size::body(),
-            weight: FontWeight::NORMAL,
-        };
+        let style = InputStyle::palette(p);
         let search = cx.new(|cx| {
             let mut input = TextInput::new("Search history", cx);
             input.set_style(style, cx);
@@ -1509,13 +1493,9 @@ fn clear_dialog(
         )
         .when(dialog.error, |this| {
             this.child(
-                div()
-                    .mt(px(10.))
-                    .text_size(px(crate::primitives::tokens::type_size::caption()))
-                    .text_color(p.destructive)
-                    .child(crate::i18n::t(
-                        "Some browsing data could not be cleared. Please try again.",
-                    )),
+                crate::primitives::sheets::sheet_note(p.destructive).child(crate::i18n::t(
+                    "Some browsing data could not be cleared. Please try again.",
+                )),
             )
         })
         .child(

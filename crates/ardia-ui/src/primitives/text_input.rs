@@ -12,7 +12,7 @@ use crate::primitives::tokens::{line_height, type_size};
 use crate::scale::px;
 use ardia_theme::FieldSurface;
 use gpui::{
-    A11ySubtreeBuilder, App, Bounds, ClipboardItem, Context, CursorStyle, Element, ElementId,
+    A11ySubtreeBuilder, App, Bounds, ClipboardItem, Context, CursorStyle, Element,
     ElementInputHandler, Entity, EntityInputHandler, EventEmitter, ExternalItems, FocusHandle,
     Focusable, FontWeight, GlobalElementId, Hsla, InspectorElementId, IntoElement, KeyBinding,
     LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
@@ -360,6 +360,28 @@ pub enum InputEvent {
     Tab,
 }
 
+macro_rules! input_actions {
+    (@window) => { _ };
+    (@window $window:ident) => { $window };
+    (|$this:ident, $cx:ident| $($name:ident($action:ty $(, $window:ident)?) => $body:expr;)*) => {
+        $(fn $name(
+            &mut self,
+            _: &$action,
+            input_actions!(@window $($window)?): &mut Window,
+            $cx: &mut Context<Self>,
+        ) {
+            let $this = self;
+            $body;
+        })*
+    };
+}
+
+macro_rules! listen_actions {
+    ($field:expr, $cx:ident { $($handler:ident)* }) => {
+        $field$(.on_action($cx.listener(Self::$handler)))*
+    };
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct InputStyle {
     pub text: Hsla,
@@ -368,6 +390,35 @@ pub struct InputStyle {
     pub selection: Hsla,
     pub font_size: f32,
     pub weight: FontWeight,
+}
+
+impl InputStyle {
+    pub fn palette(p: &Palette) -> Self {
+        InputStyle {
+            text: p.text,
+            placeholder: p.placeholder,
+            caret: p.caret,
+            selection: p.selection,
+            font_size: type_size::body(),
+            weight: FontWeight::NORMAL,
+        }
+    }
+
+    pub fn themed(look: &Look, surface: FieldSurface) -> Self {
+        InputStyle {
+            caret: crate::primitives::theme_bridge::hsla(look.theme.caret_color(surface)),
+            ..InputStyle::palette(&look.p)
+        }
+    }
+
+    pub fn command(look: &Look, surface: FieldSurface, font_size: f32) -> Self {
+        InputStyle {
+            text: look.p.command_text,
+            placeholder: look.p.command_placeholder,
+            font_size,
+            ..InputStyle::themed(look, surface)
+        }
+    }
 }
 
 impl Default for InputStyle {
@@ -604,14 +655,9 @@ fn edge_scroll_step(x: Pixels, left: Pixels, right: Pixels) -> Pixels {
 pub const MULTILINE_INSET_X: f32 = 1.0;
 
 pub fn text_field_style(look: &Look) -> InputStyle {
-    let p = &look.p;
     InputStyle {
-        text: p.text,
-        placeholder: p.text_tertiary,
-        caret: crate::primitives::theme_bridge::hsla(look.theme.caret_color(FieldSurface::Field)),
-        selection: p.selection,
-        font_size: type_size::body(),
-        weight: FontWeight::NORMAL,
+        placeholder: look.p.text_tertiary,
+        ..InputStyle::themed(look, FieldSurface::Field)
     }
 }
 
@@ -1067,12 +1113,51 @@ impl TextInput {
         cx.notify();
     }
 
-    fn scroll_to_start(&mut self, _: &ScrollToStart, _: &mut Window, cx: &mut Context<Self>) {
-        self.scroll_to_edge(false, cx);
+    input_actions! { |this, cx|
+        scroll_to_start(ScrollToStart) => this.scroll_to_edge(false, cx);
+        scroll_to_end(ScrollToEnd) => this.scroll_to_edge(true, cx);
+        select_to_start(SelectToStart) => this.select_to(0, cx);
+        select_to_end(SelectToEnd) => this.select_to(this.text.len(), cx);
+        toggle_smart_links(ToggleSmartLinks) => this.toggle_substitution(|s| s.links = !s.links, cx);
+        replace_quotes(ReplaceQuotes) => this.transform_selection(editing::smart_quotes_in, cx);
+        replace_dashes(ReplaceDashes) => this.transform_selection(editing::smart_dashes_in, cx);
+        share_selection(ShareSelection) => this.share(cx);
+        backspace(Backspace) => this.delete_with(DeleteBy::Character, false, cx);
+        delete(Delete) => this.delete_with(DeleteBy::Character, true, cx);
+        delete_word_left(DeleteWordLeft) => this.delete_with(DeleteBy::Word, false, cx);
+        delete_to_start(DeleteToStart) => this.delete_with(DeleteBy::Line, false, cx);
+        delete_word_right(DeleteWordRight) => this.delete_with(DeleteBy::Word, true, cx);
+        delete_to_end(DeleteToEnd) => this.delete_with(DeleteBy::Line, true, cx);
+        kill_to_end(KillToEnd) => this.kill_paragraph_end(cx);
+        yank(Yank) => this.yank_kill_buffer(cx);
+        transpose(Transpose) => this.transpose_at_caret(cx);
+        page_down_line(PageDownLine, window) => this.next_line(&NextLine, window, cx);
+        uppercase_word(UppercaseWord) => this.change_case(CaseChange::Upper, cx);
+        lowercase_word(LowercaseWord) => this.change_case(CaseChange::Lower, cx);
+        capitalize_word(CapitalizeWord) => this.change_case(CaseChange::Capitalize, cx);
+        check_spelling(CheckSpelling) => this.select_next_misspelling(cx);
+        document_start(DocumentStart) => this.move_to(0, cx);
+        document_end(DocumentEnd) => this.move_to(this.text.len(), cx);
+        word_left(WordLeft) => this.move_to(this.visual_step(true, Step::Word), cx);
+        word_right(WordRight) => this.move_to(this.visual_step(false, Step::Word), cx);
+        select_left(SelectLeft) => this.select_to(this.visual_step(true, Step::Character), cx);
+        select_right(SelectRight) => this.select_to(this.visual_step(false, Step::Character), cx);
+        select_word_left(SelectWordLeft) => this.select_to(this.visual_step(true, Step::Word), cx);
+        select_word_right(SelectWordRight) => this.select_to(this.visual_step(false, Step::Word), cx);
+        home(Home) => this.move_to(this.line_start(), cx);
+        end(End) => this.move_to(this.line_end(), cx);
+        select_home(SelectHome) => this.select_to(this.line_start(), cx);
+        select_end(SelectEnd) => this.select_to(this.line_end(), cx);
+        select_all(SelectAll) => this.select_all_text(cx);
+        copy(Copy) => this.copy_selection(cx);
+        paste(Paste, window) => this.paste_clipboard(window, cx);
+        submit(Submit) => this.press_return(SubmitKind::Plain, cx);
+        submit_alternate(SubmitAlternate) => this.press_return(SubmitKind::Alternate, cx);
+        submit_shift(SubmitShift) => this.press_return(SubmitKind::Shift, cx);
     }
 
-    fn scroll_to_end(&mut self, _: &ScrollToEnd, _: &mut Window, cx: &mut Context<Self>) {
-        self.scroll_to_edge(true, cx);
+    fn cancel(&mut self, _: &Cancel, _: &mut Window, cx: &mut Context<Self>) {
+        cx.emit(InputEvent::Cancel);
     }
 
     fn scroll_to_edge(&mut self, end: bool, cx: &mut Context<Self>) {
@@ -1085,14 +1170,6 @@ impl TextInput {
             self.free_scroll = true;
         }
         cx.notify();
-    }
-
-    fn select_to_start(&mut self, _: &SelectToStart, _: &mut Window, cx: &mut Context<Self>) {
-        self.select_to(0, cx);
-    }
-
-    fn select_to_end(&mut self, _: &SelectToEnd, _: &mut Window, cx: &mut Context<Self>) {
-        self.select_to(self.text.len(), cx);
     }
 
     fn show_spelling_panel(
@@ -1159,10 +1236,6 @@ impl TextInput {
         self.toggle_substitution(|s| s.dashes = !s.dashes, cx);
     }
 
-    fn toggle_smart_links(&mut self, _: &ToggleSmartLinks, _: &mut Window, cx: &mut Context<Self>) {
-        self.toggle_substitution(|s| s.links = !s.links, cx);
-    }
-
     fn toggle_data_detectors(
         &mut self,
         _: &ToggleDataDetectors,
@@ -1205,23 +1278,11 @@ impl TextInput {
         cx.notify();
     }
 
-    fn replace_quotes(&mut self, _: &ReplaceQuotes, _: &mut Window, cx: &mut Context<Self>) {
-        self.transform_selection(editing::smart_quotes_in, cx);
-    }
-
-    fn replace_dashes(&mut self, _: &ReplaceDashes, _: &mut Window, cx: &mut Context<Self>) {
-        self.transform_selection(editing::smart_dashes_in, cx);
-    }
-
     fn replace_text(&mut self, _: &ReplaceText, _: &mut Window, cx: &mut Context<Self>) {
         let table = TextServices::get(cx)
             .map(|services| services.text_replacements())
             .unwrap_or_default();
         self.transform_selection(|text| editing::replace_words(text, &table), cx);
-    }
-
-    fn share_selection(&mut self, _: &ShareSelection, _: &mut Window, cx: &mut Context<Self>) {
-        self.share(cx);
     }
 
     pub fn share(&mut self, cx: &mut Context<Self>) {
@@ -1805,10 +1866,6 @@ impl TextInput {
         self.edit_as(Some(kind), range, "", true, cx);
     }
 
-    fn backspace(&mut self, _: &Backspace, _: &mut Window, cx: &mut Context<Self>) {
-        self.delete_with(DeleteBy::Character, false, cx);
-    }
-
     fn delete_decomposing_action(
         &mut self,
         _: &DeleteBackwardDecomposing,
@@ -1834,18 +1891,6 @@ impl TextInput {
         };
     }
 
-    fn delete(&mut self, _: &Delete, _: &mut Window, cx: &mut Context<Self>) {
-        self.delete_with(DeleteBy::Character, true, cx);
-    }
-
-    fn delete_word_left(&mut self, _: &DeleteWordLeft, _: &mut Window, cx: &mut Context<Self>) {
-        self.delete_with(DeleteBy::Word, false, cx);
-    }
-
-    fn delete_to_start(&mut self, _: &DeleteToStart, _: &mut Window, cx: &mut Context<Self>) {
-        self.delete_with(DeleteBy::Line, false, cx);
-    }
-
     fn paragraph_end(&self, from: usize) -> usize {
         if self.wraps() {
             self.text[from..]
@@ -1854,18 +1899,6 @@ impl TextInput {
         } else {
             self.text.len()
         }
-    }
-
-    fn delete_word_right(&mut self, _: &DeleteWordRight, _: &mut Window, cx: &mut Context<Self>) {
-        self.delete_with(DeleteBy::Word, true, cx);
-    }
-
-    fn delete_to_end(&mut self, _: &DeleteToEnd, _: &mut Window, cx: &mut Context<Self>) {
-        self.delete_with(DeleteBy::Line, true, cx);
-    }
-
-    fn kill_to_end(&mut self, _: &KillToEnd, _: &mut Window, cx: &mut Context<Self>) {
-        self.kill_paragraph_end(cx);
     }
 
     fn kill_paragraph_end(&mut self, cx: &mut Context<Self>) {
@@ -1892,10 +1925,6 @@ impl TextInput {
         }
     }
 
-    fn yank(&mut self, _: &Yank, _: &mut Window, cx: &mut Context<Self>) {
-        self.yank_kill_buffer(cx);
-    }
-
     fn yank_kill_buffer(&mut self, cx: &mut Context<Self>) {
         if let Some(text) = KillBuffer::yank(cx) {
             let text = if self.wraps() {
@@ -1911,10 +1940,6 @@ impl TextInput {
                 cx,
             );
         }
-    }
-
-    fn transpose(&mut self, _: &Transpose, _: &mut Window, cx: &mut Context<Self>) {
-        self.transpose_at_caret(cx);
     }
 
     fn transpose_at_caret(&mut self, cx: &mut Context<Self>) {
@@ -1950,10 +1975,6 @@ impl TextInput {
         } else {
             self.move_to(0, cx);
         }
-    }
-
-    fn page_down_line(&mut self, _: &PageDownLine, window: &mut Window, cx: &mut Context<Self>) {
-        self.next_line(&NextLine, window, cx);
     }
 
     fn next_line(&mut self, _: &NextLine, _: &mut Window, cx: &mut Context<Self>) {
@@ -2002,18 +2023,6 @@ impl TextInput {
         }
         self.selection = start..start + changed.len();
         cx.notify();
-    }
-
-    fn uppercase_word(&mut self, _: &UppercaseWord, _: &mut Window, cx: &mut Context<Self>) {
-        self.change_case(CaseChange::Upper, cx);
-    }
-
-    fn lowercase_word(&mut self, _: &LowercaseWord, _: &mut Window, cx: &mut Context<Self>) {
-        self.change_case(CaseChange::Lower, cx);
-    }
-
-    fn capitalize_word(&mut self, _: &CapitalizeWord, _: &mut Window, cx: &mut Context<Self>) {
-        self.change_case(CaseChange::Capitalize, cx);
     }
 
     fn spoken_text(&self) -> Option<String> {
@@ -2087,10 +2096,6 @@ impl TextInput {
         }
     }
 
-    fn check_spelling(&mut self, _: &CheckSpelling, _: &mut Window, cx: &mut Context<Self>) {
-        self.select_next_misspelling(cx);
-    }
-
     fn visual_line(&self, index: usize) -> Option<Range<usize>> {
         let wrapped = self
             .wrapped
@@ -2154,14 +2159,6 @@ impl TextInput {
         } else {
             self.select_to(self.text.len(), cx);
         }
-    }
-
-    fn document_start(&mut self, _: &DocumentStart, _: &mut Window, cx: &mut Context<Self>) {
-        self.move_to(0, cx);
-    }
-
-    fn document_end(&mut self, _: &DocumentEnd, _: &mut Window, cx: &mut Context<Self>) {
-        self.move_to(self.text.len(), cx);
     }
 
     fn select_document_start(
@@ -2417,50 +2414,6 @@ impl TextInput {
         }
     }
 
-    fn word_left(&mut self, _: &WordLeft, _: &mut Window, cx: &mut Context<Self>) {
-        self.move_to(self.visual_step(true, Step::Word), cx);
-    }
-
-    fn word_right(&mut self, _: &WordRight, _: &mut Window, cx: &mut Context<Self>) {
-        self.move_to(self.visual_step(false, Step::Word), cx);
-    }
-
-    fn select_left(&mut self, _: &SelectLeft, _: &mut Window, cx: &mut Context<Self>) {
-        self.select_to(self.visual_step(true, Step::Character), cx);
-    }
-
-    fn select_right(&mut self, _: &SelectRight, _: &mut Window, cx: &mut Context<Self>) {
-        self.select_to(self.visual_step(false, Step::Character), cx);
-    }
-
-    fn select_word_left(&mut self, _: &SelectWordLeft, _: &mut Window, cx: &mut Context<Self>) {
-        self.select_to(self.visual_step(true, Step::Word), cx);
-    }
-
-    fn select_word_right(&mut self, _: &SelectWordRight, _: &mut Window, cx: &mut Context<Self>) {
-        self.select_to(self.visual_step(false, Step::Word), cx);
-    }
-
-    fn home(&mut self, _: &Home, _: &mut Window, cx: &mut Context<Self>) {
-        self.move_to(self.line_start(), cx);
-    }
-
-    fn end(&mut self, _: &End, _: &mut Window, cx: &mut Context<Self>) {
-        self.move_to(self.line_end(), cx);
-    }
-
-    fn select_home(&mut self, _: &SelectHome, _: &mut Window, cx: &mut Context<Self>) {
-        self.select_to(self.line_start(), cx);
-    }
-
-    fn select_end(&mut self, _: &SelectEnd, _: &mut Window, cx: &mut Context<Self>) {
-        self.select_to(self.line_end(), cx);
-    }
-
-    fn select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {
-        self.select_all_text(cx);
-    }
-
     pub fn copy_selection(&mut self, cx: &mut Context<Self>) -> bool {
         if self.secure {
             return false;
@@ -2478,10 +2431,6 @@ impl TextInput {
             }
             None => false,
         }
-    }
-
-    fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
-        self.copy_selection(cx);
     }
 
     pub fn delete_selection(&mut self, cx: &mut Context<Self>) {
@@ -2558,10 +2507,6 @@ impl TextInput {
             false,
             cx,
         );
-    }
-
-    fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
-        self.paste_clipboard(window, cx);
     }
 
     fn paste_and_match_style(
@@ -2653,18 +2598,6 @@ impl TextInput {
         self.edit(self.selection.clone(), "\n", false, cx);
     }
 
-    fn submit(&mut self, _: &Submit, _: &mut Window, cx: &mut Context<Self>) {
-        self.press_return(SubmitKind::Plain, cx);
-    }
-
-    fn submit_alternate(&mut self, _: &SubmitAlternate, _: &mut Window, cx: &mut Context<Self>) {
-        self.press_return(SubmitKind::Alternate, cx);
-    }
-
-    fn submit_shift(&mut self, _: &SubmitShift, _: &mut Window, cx: &mut Context<Self>) {
-        self.press_return(SubmitKind::Shift, cx);
-    }
-
     fn press_return(&mut self, kind: SubmitKind, cx: &mut Context<Self>) {
         if self.paste_pending {
             self.held_returns.push(kind);
@@ -2675,10 +2608,6 @@ impl TextInput {
             return;
         }
         cx.emit(InputEvent::Submit(kind));
-    }
-
-    fn cancel(&mut self, _: &Cancel, _: &mut Window, cx: &mut Context<Self>) {
-        cx.emit(InputEvent::Cancel);
     }
 
     fn move_up(&mut self, _: &MoveUp, _: &mut Window, cx: &mut Context<Self>) {
@@ -3708,7 +3637,7 @@ impl Render for TextInput {
         } else {
             (self.style.font_size * 1.3).round()
         };
-        div()
+        let field = div()
             .id("text-input")
             .key_context(CONTEXT)
             .track_focus(&self.focus)
@@ -3724,95 +3653,37 @@ impl Render for TextInput {
             .w_full()
             .when(wraps, |this| this.h_full().items_start())
             .when(!wraps, |this| this.items_center().h(px(line_height)))
-            .overflow_hidden()
-            .on_action(cx.listener(Self::backspace))
-            .on_action(cx.listener(Self::delete))
-            .on_action(cx.listener(Self::delete_word_left))
-            .on_action(cx.listener(Self::delete_decomposing_action))
-            .on_action(cx.listener(Self::delete_to_start))
-            .on_action(cx.listener(Self::left))
-            .on_action(cx.listener(Self::right))
-            .on_action(cx.listener(Self::word_left))
-            .on_action(cx.listener(Self::word_right))
-            .on_action(cx.listener(Self::select_left))
-            .on_action(cx.listener(Self::select_right))
-            .on_action(cx.listener(Self::select_word_left))
-            .on_action(cx.listener(Self::select_word_right))
-            .on_action(cx.listener(Self::home))
-            .on_action(cx.listener(Self::end))
-            .on_action(cx.listener(Self::select_home))
-            .on_action(cx.listener(Self::select_end))
-            .on_action(cx.listener(Self::select_all))
-            .on_action(cx.listener(Self::copy))
-            .on_action(cx.listener(Self::cut))
-            .on_action(cx.listener(Self::paste))
-            .on_action(cx.listener(Self::submit))
-            .on_action(cx.listener(Self::submit_alternate))
-            .on_action(cx.listener(Self::submit_shift))
-            .on_action(cx.listener(Self::cancel))
-            .on_action(cx.listener(Self::move_up))
-            .on_action(cx.listener(Self::move_down))
-            .on_action(cx.listener(Self::accept))
-            .on_action(cx.listener(Self::show_character_palette))
-            .on_action(cx.listener(Self::select_up))
-            .on_action(cx.listener(Self::select_down))
-            .on_action(cx.listener(Self::document_start))
-            .on_action(cx.listener(Self::document_end))
-            .on_action(cx.listener(Self::select_document_start))
-            .on_action(cx.listener(Self::select_document_end))
-            .on_action(cx.listener(Self::undo_action))
-            .on_action(cx.listener(Self::redo_action))
-            .on_action(cx.listener(Self::paste_and_match_style))
-            .on_action(cx.listener(Self::delete_word_right))
-            .on_action(cx.listener(Self::delete_to_end))
-            .on_action(cx.listener(Self::kill_to_end))
-            .on_action(cx.listener(Self::yank))
-            .on_action(cx.listener(Self::transpose))
-            .on_action(cx.listener(Self::open_line))
-            .on_action(cx.listener(Self::previous_line))
-            .on_action(cx.listener(Self::next_line))
-            .on_action(cx.listener(Self::page_down_line))
-            .on_action(cx.listener(Self::check_spelling))
-            .on_action(cx.listener(Self::toggle_spell_checking))
-            .on_action(cx.listener(Self::uppercase_word))
-            .on_action(cx.listener(Self::lowercase_word))
-            .on_action(cx.listener(Self::capitalize_word))
-            .on_action(cx.listener(Self::start_speaking))
-            .on_action(cx.listener(Self::stop_speaking))
-            .on_action(cx.listener(Self::delete_selection_action))
-            .on_action(cx.listener(Self::replace_selection_action))
-            .on_action(cx.listener(Self::scroll_to_start))
-            .on_action(cx.listener(Self::scroll_to_end))
-            .on_action(cx.listener(Self::select_to_start))
-            .on_action(cx.listener(Self::select_to_end))
-            .on_action(cx.listener(Self::show_spelling_panel))
-            .on_action(cx.listener(Self::refresh_spelling_action))
-            .on_action(cx.listener(Self::show_substitutions))
-            .on_action(cx.listener(Self::toggle_smart_insert))
-            .on_action(cx.listener(Self::toggle_smart_quotes))
-            .on_action(cx.listener(Self::toggle_smart_dashes))
-            .on_action(cx.listener(Self::toggle_smart_links))
-            .on_action(cx.listener(Self::toggle_data_detectors))
-            .on_action(cx.listener(Self::toggle_text_replacement))
-            .on_action(cx.listener(Self::replace_quotes))
-            .on_action(cx.listener(Self::replace_dashes))
-            .on_action(cx.listener(Self::replace_text))
-            .on_action(cx.listener(Self::share_selection))
-            .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right_mouse_down))
-            .when(focused, |this| {
-                this.drag_over::<ExternalItems>(|style, _, _, _| style)
-                    .on_drop(cx.listener(Self::on_drop_items))
-            })
-            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
-            .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
-            .on_mouse_move(cx.listener(Self::on_mouse_move))
-            .on_scroll(cx.listener(Self::on_scroll_wheel))
-            .child(InputLine {
-                input: cx.entity(),
-                line_height: px(line_height),
-                fills_height: wraps,
-            })
+            .overflow_hidden();
+        listen_actions!(field, cx {
+            backspace delete delete_word_left delete_decomposing_action delete_to_start left right
+            word_left word_right select_left select_right select_word_left select_word_right home
+            end select_home select_end select_all copy cut paste submit submit_alternate
+            submit_shift cancel move_up move_down accept show_character_palette select_up
+            select_down document_start document_end select_document_start select_document_end
+            undo_action redo_action paste_and_match_style delete_word_right delete_to_end
+            kill_to_end yank transpose open_line previous_line next_line page_down_line
+            check_spelling toggle_spell_checking uppercase_word lowercase_word capitalize_word
+            start_speaking stop_speaking delete_selection_action replace_selection_action
+            scroll_to_start scroll_to_end select_to_start select_to_end show_spelling_panel
+            refresh_spelling_action show_substitutions toggle_smart_insert toggle_smart_quotes
+            toggle_smart_dashes toggle_smart_links toggle_data_detectors toggle_text_replacement
+            replace_quotes replace_dashes replace_text share_selection
+        })
+        .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right_mouse_down))
+        .when(focused, |this| {
+            this.drag_over::<ExternalItems>(|style, _, _, _| style)
+                .on_drop(cx.listener(Self::on_drop_items))
+        })
+        .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+        .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
+        .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
+        .on_mouse_move(cx.listener(Self::on_mouse_move))
+        .on_scroll(cx.listener(Self::on_scroll_wheel))
+        .child(InputLine {
+            input: cx.entity(),
+            line_height: px(line_height),
+            fills_height: wraps,
+        })
     }
 }
 
@@ -3985,14 +3856,6 @@ impl InputLine {
 impl Element for InputLine {
     type RequestLayoutState = ();
     type PrepaintState = InputPaint;
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
-    }
 
     fn request_layout(
         &mut self,

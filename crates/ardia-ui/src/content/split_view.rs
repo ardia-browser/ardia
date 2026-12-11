@@ -872,9 +872,8 @@ struct PaneDropTargets {
     bar: (Arc<dyn crate::UiHost>, crate::look::Palette),
 }
 
-thread_local! {
-    static STRIP_DRAGS: std::cell::RefCell<std::collections::HashMap<String, TabId>> =
-        std::cell::RefCell::new(std::collections::HashMap::new());
+crate::window::forget::window_state! {
+    static STRIP_DRAGS: std::collections::HashMap<String, TabId>;
 }
 
 pub fn note_strip_drag(window: &str, tab: &TabId) {
@@ -887,14 +886,6 @@ pub(crate) fn strip_drag(window: &str) -> Option<TabId> {
 
 pub(crate) fn clear_strip_drag(window: &str) {
     STRIP_DRAGS.with(|d| d.borrow_mut().remove(window));
-}
-
-#[cfg(test)]
-pub(crate) fn kept_for(window: &str) -> Vec<(&'static str, usize)> {
-    vec![(
-        "split_view::STRIP_DRAGS",
-        usize::from(strip_drag(window).is_some()),
-    )]
 }
 
 struct DropAim<'a> {

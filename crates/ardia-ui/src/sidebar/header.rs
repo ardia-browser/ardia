@@ -6,7 +6,7 @@ use crate::scale::px;
 use ardia_state::windows::{Popover, WindowKind};
 use ardia_theme::layout::{lights, sidebar};
 use gpui::{
-    AnyElement, App, ClickEvent, DispatchPhase, Element, ElementId, FontWeight, GlobalElementId,
+    AnyElement, App, ClickEvent, DispatchPhase, Element, FontWeight, GlobalElementId,
     InspectorElementId, IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, ParentElement, Pixels, SharedString, Styled, TextRun, Window, div, prelude::*,
 };
@@ -373,14 +373,6 @@ struct ByFit {
 impl Element for ByFit {
     type RequestLayoutState = Option<AnyElement>;
     type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
-    }
 
     fn request_layout(
         &mut self,

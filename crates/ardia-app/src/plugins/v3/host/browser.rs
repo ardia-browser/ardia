@@ -1,9 +1,9 @@
+use crate::plugins::v3::host::state::window_visible;
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 
 use ardia_shell::{HostModule, Signature};
 use ardia_state::model::TabPin;
-use ardia_state::windows::WindowKind;
 use ardia_state::{Action, BrowserState, NewTab, ProfileId, TabId, WindowId};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
@@ -169,16 +169,6 @@ impl TabInfo {
             "private": self.private,
         })
     }
-}
-
-fn window_visible(state: &BrowserState, window: &WindowId, private_windows: bool) -> bool {
-    state.window(window.as_str()).is_some_and(|listed| {
-        let private = listed.kind == WindowKind::Incognito || listed.profile_id.is_incognito();
-        matches!(
-            listed.kind,
-            WindowKind::Main | WindowKind::LittleArdia | WindowKind::Incognito
-        ) && (private_windows || !private)
-    })
 }
 
 fn tab_info_with_order(state: &BrowserState, tab: &TabId, order: Option<usize>) -> Option<TabInfo> {
@@ -1017,6 +1007,7 @@ pub fn browser_module(ctx: &Arc<PluginCtx>) -> HostModule {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ardia_state::windows::WindowKind;
 
     #[test]
     fn page_contents_need_the_disclosed_cdp_capability() {

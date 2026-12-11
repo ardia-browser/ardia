@@ -337,7 +337,7 @@ impl IconPickerView {
             PickerTab::Emoji
         };
         let search = cx.new(|cx| TextInput::new(placeholder(tab), cx));
-        search.update(cx, |input, cx| input.set_style(input_style(&p), cx));
+        search.update(cx, |input, cx| input.set_style(InputStyle::palette(&p), cx));
         let input = cx.subscribe_in(&search, window, Self::on_input);
         focus_input(&search, window, cx);
         let mut view = IconPickerView {
@@ -376,7 +376,7 @@ impl IconPickerView {
         if self.p != p {
             self.p = p;
             self.search
-                .update(cx, |input, cx| input.set_style(input_style(&p), cx));
+                .update(cx, |input, cx| input.set_style(InputStyle::palette(&p), cx));
             cx.notify();
         }
     }
@@ -682,17 +682,6 @@ fn placeholder(tab: PickerTab) -> &'static str {
     match tab {
         PickerTab::Emoji => "Search emoji",
         PickerTab::Symbols => "Search symbols",
-    }
-}
-
-fn input_style(p: &Palette) -> InputStyle {
-    InputStyle {
-        text: p.text,
-        placeholder: p.placeholder,
-        caret: p.caret,
-        selection: p.selection,
-        font_size: crate::primitives::tokens::type_size::body(),
-        weight: FontWeight::NORMAL,
     }
 }
 

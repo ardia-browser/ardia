@@ -10,9 +10,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    App, Bounds, ContentMask, Element, ElementId, GlobalElementId, Hsla, InspectorElementId,
-    LayoutId, Pixels, SharedString, Style, TimedTransformation, Transformation,
-    TransformationMatrix, Window, size,
+    App, Bounds, ContentMask, Element, GlobalElementId, Hsla, InspectorElementId, LayoutId, Pixels,
+    SharedString, Style, TimedTransformation, Transformation, TransformationMatrix, Window, size,
 };
 
 macro_rules! glyph {
@@ -514,14 +513,6 @@ impl IconElement {
 impl Element for IconElement {
     type RequestLayoutState = ();
     type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
-    }
 
     fn request_layout(
         &mut self,

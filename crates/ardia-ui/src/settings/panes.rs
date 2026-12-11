@@ -813,14 +813,7 @@ fn form_field(view: &SettingsWindowView, row: &'static Row, body: AnyElement) ->
         .when(view.flashing(row.id), |this| {
             this.bg(search_flash(&p).opacity(view.flash_glow(row.id)))
         })
-        .child(
-            div()
-                .mt(px(12.))
-                .mb(px(4.))
-                .text_size(px(crate::primitives::tokens::type_size::caption()))
-                .text_color(p.text_secondary)
-                .child(rows::shown_keys(row.title)),
-        )
+        .child(crate::primitives::sheets::sheet_label(&p).child(rows::shown_keys(row.title)))
         .child(body)
         .into_any_element()
 }
@@ -3496,15 +3489,10 @@ pub fn rename_sheet(view: &SettingsWindowView) -> AnyElement {
     use crate::primitives::sheets::{Dialog, dialog_actions, dialog_title};
     use crate::primitives::tokens::SheetSize;
     let p = view.look.p;
-    let cancel = view.emit.clone();
     Dialog::sheet("rename-sheet", SheetSize::S, &p)
-        .on_dismiss(move |window, cx| {
-            cancel.send(
-                Msg::Command(SharedString::new_static("settings:sheetClose")),
-                window,
-                cx,
-            )
-        })
+        .on_dismiss(view.emit.dismiss(Msg::Command(SharedString::new_static(
+            "settings:sheetClose",
+        ))))
         .child(dialog_title("Rename Profile", None, None, &p))
         .child(
             crate::primitives::controls::field_box(&p)
@@ -3542,15 +3530,10 @@ pub fn kept_site_sheet(view: &SettingsWindowView, error: Option<&'static str>) -
     use crate::primitives::sheets::{Dialog, dialog_actions, dialog_title};
     use crate::primitives::tokens::SheetSize;
     let p = view.look.p;
-    let cancel = view.emit.clone();
     Dialog::sheet("kept-site-sheet", SheetSize::M, &p)
-        .on_dismiss(move |window, cx| {
-            cancel.send(
-                Msg::Command(SharedString::new_static("settings:sheetClose")),
-                window,
-                cx,
-            )
-        })
+        .on_dismiss(view.emit.dismiss(Msg::Command(SharedString::new_static(
+            "settings:sheetClose",
+        ))))
         .child(dialog_title(
             "Add Site",
             Some(SharedString::new_static(
@@ -3559,14 +3542,7 @@ pub fn kept_site_sheet(view: &SettingsWindowView, error: Option<&'static str>) -
             None,
             &p,
         ))
-        .child(
-            div()
-                .mt(px(12.))
-                .mb(px(4.))
-                .text_size(px(crate::primitives::tokens::type_size::caption()))
-                .text_color(p.text_secondary)
-                .child(crate::i18n::t("Site")),
-        )
+        .child(crate::primitives::sheets::sheet_label(&p).child(crate::i18n::t("Site")))
         .child(
             crate::primitives::controls::field_box(&p)
                 .debug_selector(|| "kept-site-field".into())
@@ -3575,11 +3551,8 @@ pub fn kept_site_sheet(view: &SettingsWindowView, error: Option<&'static str>) -
         )
         .when_some(error, |this, error| {
             this.child(
-                div()
+                crate::primitives::sheets::sheet_note(p.destructive)
                     .debug_selector(|| "kept-site-error".into())
-                    .mt(px(10.))
-                    .text_size(px(crate::primitives::tokens::type_size::caption()))
-                    .text_color(p.destructive)
                     .child(error),
             )
         })
@@ -3768,15 +3741,10 @@ pub fn clean_up_sheet(view: &SettingsWindowView, unit: &'static str, invalid: bo
             )))],
         })
         .collect();
-    let cancel = view.emit.clone();
     Dialog::sheet("clean-up-sheet", SheetSize::S, &p)
-        .on_dismiss(move |window, cx| {
-            cancel.send(
-                Msg::Command(SharedString::new_static("settings:sheetClose")),
-                window,
-                cx,
-            )
-        })
+        .on_dismiss(view.emit.dismiss(Msg::Command(SharedString::new_static(
+            "settings:sheetClose",
+        ))))
         .child(dialog_title(
             "Custom Clean Up Time",
             Some(SharedString::new_static("Close unused tabs after:")),
@@ -3800,11 +3768,8 @@ pub fn clean_up_sheet(view: &SettingsWindowView, unit: &'static str, invalid: bo
         )
         .when(invalid, |this| {
             this.child(
-                div()
+                crate::primitives::sheets::sheet_note(p.destructive)
                     .debug_selector(|| "clean-up-invalid".into())
-                    .mt(px(10.))
-                    .text_size(px(crate::primitives::tokens::type_size::caption()))
-                    .text_color(p.destructive)
                     .child(crate::i18n::t("Enter a number above zero, up to 365 days.")),
             )
         })

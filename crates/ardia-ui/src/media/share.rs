@@ -811,8 +811,9 @@ pub fn share_picker(c: &Chrome, tab: &TabId) -> Option<AnyElement> {
     )
 }
 
-thread_local! {
-    static BARS: RefCell<HashMap<String, (bool, std::time::Instant)>> = RefCell::new(HashMap::new());
+crate::window::forget::window_state! {
+    static BARS: HashMap<String, (bool, std::time::Instant)>;
+    static LAST_BAR: HashMap<String, (TabId, TabId, TabShare)>;
 }
 
 pub fn bar_height(window: &str, shown: bool, now: std::time::Instant) -> (f32, bool) {
@@ -831,29 +832,6 @@ pub fn bar_height(window: &str, shown: bool, now: std::time::Instant) -> (f32, b
         let progress = if shown { eased } else { 1.0 - eased };
         (SHARE_BAR_HEIGHT * progress, t < 1.0)
     })
-}
-
-thread_local! {
-    static LAST_BAR: RefCell<HashMap<String, (TabId, TabId, TabShare)>> = RefCell::new(HashMap::new());
-}
-
-pub(crate) fn forget_window(window: &str) {
-    BARS.with(|bars| crate::window::forget::drop_window_keys(&mut bars.borrow_mut(), window));
-    LAST_BAR.with(|last| crate::window::forget::drop_window_keys(&mut last.borrow_mut(), window));
-}
-
-#[cfg(test)]
-pub(crate) fn kept_for(window: &str) -> Vec<(&'static str, usize)> {
-    vec![
-        (
-            "share::BARS",
-            BARS.with(|bars| crate::window::forget::count_window_keys(&bars.borrow(), window)),
-        ),
-        (
-            "share::LAST_BAR",
-            LAST_BAR.with(|last| crate::window::forget::count_window_keys(&last.borrow(), window)),
-        ),
-    ]
 }
 
 fn share_bar_label(is_shared: bool, host: &str, strong: Hsla) -> gpui::StyledText {

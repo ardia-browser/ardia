@@ -485,10 +485,9 @@ fn sidebar_scroll_interrupt_still_runs_the_hover_card_leave_hook(cx: &mut TestAp
     );
     browser.redraw(cx);
     assert_eq!(left.get(), 1, "the leave hook runs exactly once");
-    assert!(
-        hover_card::kept_for(browser.window.as_str())
-            .iter()
-            .all(|(name, count)| *name != "hover_card::PENDING_LEAVES" || *count == 0)
+    assert_eq!(
+        crate::window::forget::kept_named(browser.window.as_str(), "hover_card::PENDING_LEAVES"),
+        0
     );
 }
 

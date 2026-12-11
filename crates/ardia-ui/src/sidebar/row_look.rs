@@ -441,10 +441,9 @@ pub fn plain_tooltip(tab: &Tab) -> String {
     }
 }
 
-thread_local! {
-    static HOVERED: std::cell::RefCell<
-        std::collections::HashMap<String, (String, crate::window::panes::Redraw)>,
-    > = std::cell::RefCell::new(std::collections::HashMap::new());
+crate::window::forget::window_state! {
+    static HOVERED: std::collections::HashMap<String, (String, crate::window::panes::Redraw)>;
+    static FADES: std::collections::HashMap<(String, String), crate::primitives::tokens::Tween>;
 }
 
 pub fn set_hovered(
@@ -476,38 +475,6 @@ pub fn set_hovered(
     if changed {
         redraw.run(window, cx);
     }
-}
-
-thread_local! {
-    static FADES: std::cell::RefCell<std::collections::HashMap<(String, String), crate::primitives::tokens::Tween>> =
-        std::cell::RefCell::new(std::collections::HashMap::new());
-}
-
-pub(crate) fn forget_window(window: &str) {
-    HOVERED.with(|cell| crate::window::forget::drop_window_keys(&mut cell.borrow_mut(), window));
-    FADES.with(|cell| {
-        cell.borrow_mut()
-            .retain(|(owner, _), _| !crate::window::forget::owns(owner, window))
-    });
-}
-
-#[cfg(test)]
-pub(crate) fn kept_for(window: &str) -> Vec<(&'static str, usize)> {
-    vec![
-        (
-            "row_look::HOVERED",
-            HOVERED.with(|cell| crate::window::forget::count_window_keys(&cell.borrow(), window)),
-        ),
-        (
-            "row_look::FADES",
-            FADES.with(|cell| {
-                cell.borrow()
-                    .keys()
-                    .filter(|(owner, _)| crate::window::forget::owns(owner, window))
-                    .count()
-            }),
-        ),
-    ]
 }
 
 pub fn hover_fade(window_key: &str, item: &str) -> (f32, bool) {
@@ -548,7 +515,7 @@ pub fn mix(rest: Option<Hsla>, hover: Hsla, level: f32) -> Hsla {
 
 pub fn clear_hovered(window_key: &str) {
     HOVERED.with(|cell| {
-        crate::window::forget::drop_window_keys(&mut cell.borrow_mut(), window_key);
+        crate::window::forget::forget_in(&mut *cell.borrow_mut(), window_key);
     });
 }
 

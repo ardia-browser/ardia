@@ -72,7 +72,7 @@ pub fn format_bytes(bytes: f64) -> String {
     }
 }
 
-fn format_duration(seconds: f64) -> String {
+pub(crate) fn format_duration(seconds: f64) -> String {
     if seconds < 60.0 {
         format!("{} sec left", seconds.round().max(1.0))
     } else if seconds < 3600.0 {
@@ -162,22 +162,13 @@ struct ShownMemo {
     shown: ShownDownloads,
 }
 
+crate::window::forget::window_state! {
+    static SHOWN: HashMap<WindowId, ShownMemo>;
+}
+
 thread_local! {
-    static SHOWN: RefCell<HashMap<WindowId, ShownMemo>> = RefCell::new(HashMap::new());
     static EXISTS: RefCell<HashMap<String, Option<FileIdentity>>> = RefCell::new(HashMap::new());
     static FINISHED: RefCell<Vec<(DownloadId, String)>> = const { RefCell::new(Vec::new()) };
-}
-
-pub(crate) fn forget_window(window: &WindowId) {
-    SHOWN.with(|cell| cell.borrow_mut().remove(window));
-}
-
-#[cfg(test)]
-pub(crate) fn kept_for(window: &WindowId) -> Vec<(&'static str, usize)> {
-    vec![(
-        "pages::downloads::SHOWN",
-        SHOWN.with(|cell| usize::from(cell.borrow().contains_key(window))),
-    )]
 }
 
 pub fn shown_downloads(state: &BrowserState, window: &WindowId) -> ShownDownloads {
@@ -529,14 +520,7 @@ impl RenderOnce for DownloadsPage {
             move |_, cx| {
                 virtual_list::forget(&forget_key);
                 recheck_files();
-                let style = InputStyle {
-                    text: p.text,
-                    placeholder: p.placeholder,
-                    caret: p.caret,
-                    selection: p.selection,
-                    font_size: crate::primitives::tokens::type_size::body(),
-                    weight: FontWeight::NORMAL,
-                };
+                let style = InputStyle::palette(&p);
                 let search = cx.new(|cx| {
                     let mut input = TextInput::new("Search downloads", cx);
                     input.set_style(style, cx);

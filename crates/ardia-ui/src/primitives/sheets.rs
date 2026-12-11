@@ -3,8 +3,8 @@ use std::time::Instant;
 
 use crate::scale::px;
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, FocusHandle, FontWeight, IntoElement, KeyDownEvent,
-    ParentElement, RenderOnce, SharedString, Styled, Window, div, prelude::*,
+    AnyElement, App, ClickEvent, ElementId, FocusHandle, FontWeight, Hsla, IntoElement,
+    KeyDownEvent, ParentElement, RenderOnce, SharedString, Styled, Window, div, prelude::*,
 };
 use smallvec::SmallVec;
 
@@ -405,6 +405,21 @@ pub fn dialog_title(
             .child(leading)
             .child(text.flex_1().min_w_0()),
     }
+}
+
+pub fn sheet_label(p: &Palette) -> gpui::Div {
+    div()
+        .mt(px(12.))
+        .mb(px(4.))
+        .text_size(px(type_size::caption()))
+        .text_color(p.text_secondary)
+}
+
+pub fn sheet_note(color: Hsla) -> gpui::Div {
+    div()
+        .mt(px(10.))
+        .text_size(px(type_size::caption()))
+        .text_color(color)
 }
 
 pub fn dialog_actions(

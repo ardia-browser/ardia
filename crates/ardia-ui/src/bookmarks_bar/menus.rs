@@ -21,31 +21,8 @@ use crate::pages::bookmarks::edits;
 use crate::pages::bookmarks::open::OpenAll;
 use crate::primitives::virtual_list::{self, VirtualItem, virtual_list};
 
-thread_local! {
-    static PANEL_OPENED: std::cell::RefCell<std::collections::HashMap<String, Option<std::time::Instant>>> =
-        std::cell::RefCell::new(std::collections::HashMap::new());
-}
-
-pub(crate) fn forget_window(window: &str) {
-    PANEL_OPENED.with(|opened| {
-        opened
-            .borrow_mut()
-            .retain(|key, _| !crate::window::forget::owns_after(key, "bookmark-folder:", window))
-    });
-}
-
-#[cfg(test)]
-pub(crate) fn kept_for(window: &str) -> Vec<(&'static str, usize)> {
-    vec![(
-        "bookmarks_bar::menus::PANEL_OPENED",
-        PANEL_OPENED.with(|opened| {
-            opened
-                .borrow()
-                .keys()
-                .filter(|key| crate::window::forget::owns_after(key, "bookmark-folder:", window))
-                .count()
-        }),
-    )]
+crate::window::forget::window_state! {
+    static PANEL_OPENED: std::collections::HashMap<String, Option<std::time::Instant>> where |key: &String, window: &str| crate::window::forget::owns_after(key, "bookmark-folder:", window);
 }
 
 fn row_key(level: usize, id: &BookmarkId) -> String {

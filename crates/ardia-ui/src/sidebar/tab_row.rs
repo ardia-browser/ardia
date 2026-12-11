@@ -830,11 +830,14 @@ struct GhostKey {
     container: Option<row_look::ContainerMark>,
 }
 
+crate::window::forget::window_state! {
+    static ROW_GHOSTS: std::collections::HashMap<(String, TabId), (GhostKey, Ghost)>;
+    static NEW_TAB_FLOORS: std::collections::HashMap<String, gpui::Pixels>;
+}
+
 thread_local! {
     static GHOST_SETTINGS: std::cell::RefCell<Option<std::sync::Arc<ardia_state::settings::Settings>>> =
         const { std::cell::RefCell::new(None) };
-    static ROW_GHOSTS: std::cell::RefCell<std::collections::HashMap<(String, TabId), (GhostKey, Ghost)>> =
-        std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
 impl GhostKey {
@@ -2033,11 +2036,6 @@ fn new_tab_tooltip(c: &Chrome) -> String {
     )
 }
 
-thread_local! {
-    static NEW_TAB_FLOORS: std::cell::RefCell<std::collections::HashMap<String, gpui::Pixels>> =
-        std::cell::RefCell::new(std::collections::HashMap::new());
-}
-
 pub fn set_new_tab_floor(page: &str, floor: Option<gpui::Pixels>) {
     NEW_TAB_FLOORS.with(|floors| {
         let mut floors = floors.borrow_mut();
@@ -2056,29 +2054,6 @@ fn new_tab_floor(page: &str) -> Option<gpui::Pixels> {
     NEW_TAB_FLOORS.with(|floors| floors.borrow().get(page).copied())
 }
 
-pub(crate) fn forget_window(window: &str) {
-    NEW_TAB_FLOORS
-        .with(|floors| crate::window::forget::drop_window_keys(&mut floors.borrow_mut(), window));
-    ROW_GHOSTS
-        .with(|ghosts| crate::window::forget::drop_window_pairs(&mut ghosts.borrow_mut(), window));
-}
-
-#[cfg(test)]
-pub(crate) fn kept_for(window: &str) -> Vec<(&'static str, usize)> {
-    vec![
-        (
-            "tab_row::NEW_TAB_FLOORS",
-            NEW_TAB_FLOORS
-                .with(|floors| crate::window::forget::count_window_keys(&floors.borrow(), window)),
-        ),
-        (
-            "tab_row::ROW_GHOSTS",
-            ROW_GHOSTS
-                .with(|ghosts| crate::window::forget::count_window_pairs(&ghosts.borrow(), window)),
-        ),
-    ]
-}
-
 struct HeldAtFloor {
     page: String,
     child: AnyElement,
@@ -2087,14 +2062,6 @@ struct HeldAtFloor {
 impl gpui::Element for HeldAtFloor {
     type RequestLayoutState = ();
     type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
-    }
 
     fn request_layout(
         &mut self,

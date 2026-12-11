@@ -152,12 +152,8 @@ pub fn field_lift(variant: Variant) -> f32 {
 
 pub fn field_style(look: &Look, variant: Variant) -> InputStyle {
     InputStyle {
-        text: look.p.text,
-        placeholder: look.p.placeholder,
-        caret: hsla(look.theme.caret_color(FieldSurface::NtpBarSolid)),
-        selection: look.p.selection,
         font_size: field_font(variant),
-        weight: FontWeight::NORMAL,
+        ..InputStyle::themed(look, FieldSurface::NtpBarSolid)
     }
 }
 

@@ -129,10 +129,8 @@ mod mac {
     use std::sync::Weak;
 
     use block2::RcBlock;
-    use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
-    use objc2::{class, msg_send};
-    use objc2_foundation::{MainThreadMarker, NSString};
+    use objc2_foundation::MainThreadMarker;
 
     use super::{Chord, wanted};
     use crate::coordinator::AppCoordinator;
@@ -383,52 +381,22 @@ mod mac {
     }
 
     fn watch_activation() {
+        use crate::note_center::{Center, Queue, observe_forever};
         let names = [
-            (
-                "NSNotificationCenter",
-                "NSApplicationDidBecomeActiveNotification",
-            ),
-            (
-                "NSNotificationCenter",
-                "NSApplicationDidResignActiveNotification",
-            ),
-            ("NSDistributedNotificationCenter", INPUT_SOURCE_CHANGED),
+            (Center::App, "NSApplicationDidBecomeActiveNotification"),
+            (Center::App, "NSApplicationDidResignActiveNotification"),
+            (Center::Distributed, INPUT_SOURCE_CHANGED),
         ];
-        unsafe {
-            let queue: Option<Retained<AnyObject>> = msg_send![class!(NSOperationQueue), mainQueue];
-            let Some(queue) = queue else {
-                return;
-            };
-            for (center_class, name) in names {
-                let center: Option<Retained<AnyObject>> = match center_class {
-                    "NSDistributedNotificationCenter" => {
-                        msg_send![class!(NSDistributedNotificationCenter), defaultCenter]
-                    }
-                    _ => msg_send![class!(NSNotificationCenter), defaultCenter],
-                };
-                let Some(center) = center else {
-                    continue;
-                };
-                let layout_changed = name == INPUT_SOURCE_CHANGED;
-                let block = RcBlock::new(move |_: NonNull<AnyObject>| {
-                    if layout_changed {
-                        let coordinator = HOT_KEY.with(|h| h.borrow().coordinator.upgrade());
-                        input_source_changed(coordinator.as_deref());
-                    }
-                    refresh();
-                });
-                let name = NSString::from_str(name);
-                let nothing: *const AnyObject = std::ptr::null();
-                let observer: Option<Retained<AnyObject>> = msg_send![
-                    &*center,
-                    addObserverForName: &*name,
-                    object: nothing,
-                    queue: &*queue,
-                    usingBlock: &*block
-                ];
-                std::mem::forget(observer);
-                std::mem::forget(block);
-            }
+        for (center, name) in names {
+            let layout_changed = name == INPUT_SOURCE_CHANGED;
+            let block = RcBlock::new(move |_: NonNull<AnyObject>| {
+                if layout_changed {
+                    let coordinator = HOT_KEY.with(|h| h.borrow().coordinator.upgrade());
+                    input_source_changed(coordinator.as_deref());
+                }
+                refresh();
+            });
+            observe_forever(center, name, Queue::Main, &block);
         }
     }
 

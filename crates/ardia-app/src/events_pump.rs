@@ -212,7 +212,7 @@ fn behind_if_blocked<'a>(disposition: &'a str, url: &str) -> &'a str {
     }
 }
 
-fn security_state(level: SecurityLevel) -> SecurityState {
+pub(crate) fn security_state(level: SecurityLevel) -> SecurityState {
     match level {
         SecurityLevel::Secure => SecurityState::Secure,
         SecurityLevel::Insecure | SecurityLevel::Mixed => SecurityState::Insecure,

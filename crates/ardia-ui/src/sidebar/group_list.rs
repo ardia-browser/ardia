@@ -694,9 +694,11 @@ struct GroupPanelBody {
     field: Option<gpui::FocusHandle>,
 }
 
-thread_local! {
-    static GROUP_PANELS: std::cell::RefCell<Vec<GroupPanelBody>> =
-        const { std::cell::RefCell::new(Vec::new()) };
+crate::window::forget::window_state! {
+    static GROUP_PANELS: Vec<GroupPanelBody> where |body: &GroupPanelBody, window: &str| body.window == window;
+    static SHOWN_BLOCKS: std::collections::HashMap<(String, GroupId), gpui::Bounds<gpui::Pixels>>;
+    static FIRST_PAINTS: std::collections::HashMap<(String, GroupId), std::time::Instant>;
+    static CLIPPED_BLOCKS: std::collections::HashSet<(String, GroupId)>;
 }
 
 pub(crate) fn remember_group_panel(
@@ -1196,55 +1198,6 @@ pub fn group_block(c: &Chrome, group: &Arc<TabGroup>, children: &[Entry]) -> Any
     }
 }
 
-thread_local! {
-    static SHOWN_BLOCKS: std::cell::RefCell<std::collections::HashMap<(String, GroupId), gpui::Bounds<gpui::Pixels>>> =
-        std::cell::RefCell::new(std::collections::HashMap::new());
-    static FIRST_PAINTS: std::cell::RefCell<std::collections::HashMap<(String, GroupId), std::time::Instant>> =
-        std::cell::RefCell::new(std::collections::HashMap::new());
-    static CLIPPED_BLOCKS: std::cell::RefCell<std::collections::HashSet<(String, GroupId)>> =
-        std::cell::RefCell::new(std::collections::HashSet::new());
-}
-
-pub(crate) fn forget_window(window: &str) {
-    SHOWN_BLOCKS.with(|m| crate::window::forget::drop_window_pairs(&mut m.borrow_mut(), window));
-    FIRST_PAINTS.with(|m| crate::window::forget::drop_window_pairs(&mut m.borrow_mut(), window));
-    CLIPPED_BLOCKS.with(|m| m.borrow_mut().retain(|(owner, _)| owner != window));
-    GROUP_PANELS.with(|panels| panels.borrow_mut().retain(|body| body.window != window));
-}
-
-#[cfg(test)]
-pub(crate) fn kept_for(window: &str) -> Vec<(&'static str, usize)> {
-    vec![
-        (
-            "group_list::SHOWN_BLOCKS",
-            SHOWN_BLOCKS.with(|m| crate::window::forget::count_window_pairs(&m.borrow(), window)),
-        ),
-        (
-            "group_list::FIRST_PAINTS",
-            FIRST_PAINTS.with(|m| crate::window::forget::count_window_pairs(&m.borrow(), window)),
-        ),
-        (
-            "group_list::GROUP_PANELS",
-            GROUP_PANELS.with(|panels| {
-                panels
-                    .borrow()
-                    .iter()
-                    .filter(|body| body.window == window)
-                    .count()
-            }),
-        ),
-        (
-            "group_list::CLIPPED_BLOCKS",
-            CLIPPED_BLOCKS.with(|m| {
-                m.borrow()
-                    .iter()
-                    .filter(|(owner, _)| owner == window)
-                    .count()
-            }),
-        ),
-    ]
-}
-
 fn newly_shown(window: &str, group: &GroupId) -> bool {
     let reach =
         std::time::Duration::from_millis(list_motion::SLIDE_MS + list_motion::EMERGE_SLACK_MS);
@@ -1315,14 +1268,6 @@ struct Pushed {
 impl gpui::Element for Pushed {
     type RequestLayoutState = ();
     type PrepaintState = ();
-
-    fn id(&self) -> Option<gpui::ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
-    }
 
     fn request_layout(
         &mut self,

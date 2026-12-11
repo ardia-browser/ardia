@@ -1,4 +1,3 @@
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -101,11 +100,11 @@ pub struct CardState {
 
 pub type LeaveHook = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
 
-thread_local! {
-    static CARDS: RefCell<HashMap<String, CardState>> = RefCell::new(HashMap::new());
-    static LEAVE_HOOKS: RefCell<HashMap<String, (TabId, LeaveHook)>> = RefCell::new(HashMap::new());
-    static PENDING_LEAVES: RefCell<HashMap<String, LeaveHook>> = RefCell::new(HashMap::new());
-    static PAINTED_BACKDROPS: RefCell<HashMap<String, PanelFallback>> = RefCell::new(HashMap::new());
+crate::window::forget::window_state! {
+    static CARDS: HashMap<String, CardState>;
+    static LEAVE_HOOKS: HashMap<String, (TabId, LeaveHook)>;
+    static PENDING_LEAVES: HashMap<String, LeaveHook>;
+    static PAINTED_BACKDROPS: HashMap<String, PanelFallback>;
 }
 
 pub fn note_painted_backdrop(window: &str, painted: Option<PanelFallback>) {
@@ -124,43 +123,6 @@ pub fn note_painted_backdrop(window: &str, painted: Option<PanelFallback>) {
 
 pub(crate) fn painted_backdrop(window: &str) -> Option<PanelFallback> {
     PAINTED_BACKDROPS.with(|backdrops| backdrops.borrow().get(window).cloned())
-}
-
-pub(crate) fn forget_window(window: &str) {
-    CARDS.with(|cards| crate::window::forget::drop_window_keys(&mut cards.borrow_mut(), window));
-    LEAVE_HOOKS
-        .with(|hooks| crate::window::forget::drop_window_keys(&mut hooks.borrow_mut(), window));
-    PENDING_LEAVES
-        .with(|hooks| crate::window::forget::drop_window_keys(&mut hooks.borrow_mut(), window));
-    PAINTED_BACKDROPS.with(|backdrops| {
-        crate::window::forget::drop_window_keys(&mut backdrops.borrow_mut(), window)
-    });
-}
-
-#[cfg(test)]
-pub(crate) fn kept_for(window: &str) -> Vec<(&'static str, usize)> {
-    vec![
-        (
-            "hover_card::CARDS",
-            CARDS.with(|cards| crate::window::forget::count_window_keys(&cards.borrow(), window)),
-        ),
-        (
-            "hover_card::LEAVE_HOOKS",
-            LEAVE_HOOKS
-                .with(|hooks| crate::window::forget::count_window_keys(&hooks.borrow(), window)),
-        ),
-        (
-            "hover_card::PENDING_LEAVES",
-            PENDING_LEAVES
-                .with(|hooks| crate::window::forget::count_window_keys(&hooks.borrow(), window)),
-        ),
-        (
-            "hover_card::PAINTED_BACKDROPS",
-            PAINTED_BACKDROPS.with(|backdrops| {
-                crate::window::forget::count_window_keys(&backdrops.borrow(), window)
-            }),
-        ),
-    ]
 }
 
 pub(crate) fn holds_card(window: &str, key: &TabId) -> bool {
@@ -254,7 +216,7 @@ pub fn card_origin_sized(
     }
 }
 
-fn refresh_after(
+pub(crate) fn refresh_after(
     window: &mut Window,
     cx: &mut App,
     wait: Duration,

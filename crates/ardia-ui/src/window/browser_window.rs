@@ -39,7 +39,7 @@ use crate::popovers::extensions::extension_popup;
 use crate::popovers::prompts::close_with_downloads;
 use crate::popovers::toast::toasts;
 use crate::primitives::text_input::{InputEvent, InputStyle, SubmitKind, TextInput};
-use crate::primitives::theme_bridge::{hsla, traffic_light_origin, tucked_traffic_lights};
+use crate::primitives::theme_bridge::{traffic_light_origin, tucked_traffic_lights};
 use crate::sidebar::model::{Sections, clearable, sections};
 use crate::sidebar::{floating_sidebar, tab_strip};
 use crate::store_link::{StoreChange, StoreLink};
@@ -274,18 +274,6 @@ fn recover_chrome(
         window.refresh();
     }
     recovered
-}
-
-fn input_style(look: &Look, surface: FieldSurface, font_size: f32) -> InputStyle {
-    let p = &look.p;
-    InputStyle {
-        text: p.command_text,
-        placeholder: p.command_placeholder,
-        caret: hsla(look.theme.caret_color(surface)),
-        selection: p.selection,
-        font_size,
-        weight: gpui::FontWeight::NORMAL,
-    }
 }
 
 fn pointer_tracker(cx: &Context<BrowserWindowView>) -> AnyElement {
@@ -740,7 +728,7 @@ impl BrowserWindowView {
     }
 
     fn find_style(&self) -> InputStyle {
-        input_style(
+        InputStyle::command(
             &self.look,
             FieldSurface::PopoverField,
             crate::content::find_bar::find_font(),
@@ -756,7 +744,7 @@ impl BrowserWindowView {
         } else {
             self.look.ink()
         };
-        let mut style = input_style(look, FieldSurface::Field, look.points(13.));
+        let mut style = InputStyle::command(look, FieldSurface::Field, look.points(13.));
         style.text = look.p.text;
         style
     }

@@ -1,6 +1,6 @@
 use gpui::{
-    AnyElement, App, Bounds, Element, ElementId, FadeEdge, FadeMask, GlobalElementId,
-    InspectorElementId, IntoElement, LayoutId, Pixels, Window, point, size,
+    AnyElement, App, Bounds, Element, FadeEdge, FadeMask, GlobalElementId, InspectorElementId,
+    IntoElement, LayoutId, Pixels, Window, point, size,
 };
 
 use crate::scale::px;
@@ -127,14 +127,6 @@ impl EdgeFade {
 impl Element for EdgeFade {
     type RequestLayoutState = ();
     type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
-    }
 
     fn request_layout(
         &mut self,

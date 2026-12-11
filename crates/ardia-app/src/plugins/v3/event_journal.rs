@@ -1,3 +1,5 @@
+use crate::plugins::v3::host::storage::set_private_dir;
+use crate::plugins::v3::host::storage::set_private_file;
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::io::{BufReader, Write as _};
 use std::path::{Path, PathBuf};
@@ -128,20 +130,8 @@ fn non_private_window(state: &BrowserState, window: &ardia_state::WindowId) -> b
     })
 }
 
-#[cfg(unix)]
-fn set_private_file(path: &Path) {
-    use std::os::unix::fs::PermissionsExt as _;
-    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
-}
-
 #[cfg(not(unix))]
 fn set_private_file(_path: &Path) {}
-
-#[cfg(unix)]
-fn set_private_dir(path: &Path) {
-    use std::os::unix::fs::PermissionsExt as _;
-    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700));
-}
 
 #[cfg(not(unix))]
 fn set_private_dir(_path: &Path) {}

@@ -659,11 +659,6 @@ fn done_button(view: &SettingsWindowView, id: &'static str) -> AnyElement {
     )
 }
 
-fn dismiss(view: &SettingsWindowView) -> impl Fn(&mut Window, &mut gpui::App) + 'static {
-    let close = view.emit.clone();
-    move |window, cx| close.send(close_msg(), window, cx)
-}
-
 pub fn rule_sheet(
     view: &SettingsWindowView,
     site: Option<&str>,
@@ -683,7 +678,7 @@ pub fn rule_sheet(
         )
     });
     Dialog::sheet("engine-rule-sheet", SheetSize::M, &p)
-        .on_dismiss(dismiss(view))
+        .on_dismiss(view.emit.dismiss(close_msg()))
         .child(dialog_title(
             if site.is_some() {
                 "Edit Rule"
@@ -889,7 +884,7 @@ pub fn differ_sheet(view: &SettingsWindowView) -> AnyElement {
         ),
     ];
     Dialog::sheet("engines-differ-sheet", SheetSize::L, &p)
-        .on_dismiss(dismiss(view))
+        .on_dismiss(view.emit.dismiss(close_msg()))
         .child(dialog_title(
             "How engines differ",
             Some(SharedString::new_static(
@@ -965,7 +960,7 @@ pub fn limits_sheet(view: &SettingsWindowView) -> AnyElement {
             }))
     });
     Dialog::sheet("webkit-limits-sheet", SheetSize::L, &p)
-        .on_dismiss(dismiss(view))
+        .on_dismiss(view.emit.dismiss(close_msg()))
         .child(dialog_title(ABOUT_ENGINES_TITLE, None, None, &p))
         .child(
             div()

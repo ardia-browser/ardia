@@ -1,4 +1,3 @@
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -218,24 +217,12 @@ impl StripHover {
     }
 }
 
-thread_local! {
-    static HOVERS: RefCell<HashMap<String, StripHover>> = RefCell::new(HashMap::new());
+crate::window::forget::window_state! {
+    static HOVERS: HashMap<String, StripHover>;
 }
 
 pub fn with<R>(window: &str, f: impl FnOnce(&mut StripHover) -> R) -> R {
     HOVERS.with(|h| f(h.borrow_mut().entry(window.to_owned()).or_default()))
-}
-
-pub(crate) fn forget_window(window: &str) {
-    HOVERS.with(|hovers| crate::window::forget::drop_window_keys(&mut hovers.borrow_mut(), window));
-}
-
-#[cfg(test)]
-pub(crate) fn kept_for(window: &str) -> Vec<(&'static str, usize)> {
-    vec![(
-        "strip_hover::HOVERS",
-        HOVERS.with(|hovers| crate::window::forget::count_window_keys(&hovers.borrow(), window)),
-    )]
 }
 
 pub fn shown_tab(window: &str) -> Option<TabId> {
@@ -276,24 +263,6 @@ pub fn interrupt(window_key: &str, window: &mut Window) {
     }
 }
 
-fn after(
-    window: &mut Window,
-    cx: &mut App,
-    wait: Duration,
-    then: impl FnOnce(&App) -> bool + 'static,
-) {
-    window
-        .spawn(cx, async move |cx| {
-            cx.background_executor().timer(wait).await;
-            let _ = cx.update(|window, cx| {
-                if then(cx) {
-                    window.refresh();
-                }
-            });
-        })
-        .detach();
-}
-
 fn fade_out_later(key: String, window: &mut Window, cx: &mut App) {
     let now = crate::sidebar::motion_clock::now_in(cx);
     let still = crate::sidebar::motion_clock::still();
@@ -308,7 +277,7 @@ fn fade_out_later(key: String, window: &mut Window, cx: &mut App) {
     if wait.is_zero() {
         return;
     }
-    after(window, cx, wait, move |_| {
+    crate::sidebar::hover_card::refresh_after(window, cx, wait, move |_| {
         with(&key, |s| {
             let done = s
                 .leaving
@@ -391,8 +360,11 @@ pub fn chip_hovered(window_key: &str, tab: &TabId, chip: Chip, window: &mut Wind
                     window.refresh();
                 }
             }
-            Next::ShowAfter(ticket) => {
-                after(window, cx, Duration::from_millis(SHOW_MS), move |cx| {
+            Next::ShowAfter(ticket) => crate::sidebar::hover_card::refresh_after(
+                window,
+                cx,
+                Duration::from_millis(SHOW_MS),
+                move |cx| {
                     let held = blocked(&key, cx);
                     let now = crate::sidebar::motion_clock::now_in(cx);
                     let still = crate::sidebar::motion_clock::still();
@@ -413,8 +385,8 @@ pub fn chip_hovered(window_key: &str, tab: &TabId, chip: Chip, window: &mut Wind
                         note_shown(other_profile);
                     }
                     shown
-                })
-            }
+                },
+            ),
         }
         return;
     }
@@ -704,7 +676,7 @@ mod tests {
             let _ = s.left(&tab("a"));
             assert!(matches!(s.entered(&tab("a"), true), Next::ShowAfter(_)));
         });
-        forget_window(key);
+        crate::window::forget::forget_registered(key);
     }
 
     #[test]

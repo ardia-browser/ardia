@@ -43,7 +43,6 @@ use crate::msg::{Emit, Msg};
 use crate::primitives::controls::{IconButton, field_box};
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::text_input::{InputEvent, InputStyle, TextInput};
-use crate::primitives::theme_bridge::hsla;
 use crate::settings::rows::Pane;
 use crate::store_link::StoreLink;
 use crate::window::backdrop::BackdropDriver;
@@ -877,14 +876,7 @@ impl SettingsWindowView {
     }
 
     fn input_style(look: &Look) -> InputStyle {
-        InputStyle {
-            text: look.p.text,
-            placeholder: look.p.placeholder,
-            caret: hsla(look.theme.caret_color(ardia_theme::FieldSurface::Field)),
-            selection: look.p.selection,
-            font_size: crate::primitives::tokens::type_size::body(),
-            weight: gpui::FontWeight::NORMAL,
-        }
+        InputStyle::themed(look, ardia_theme::FieldSurface::Field)
     }
 
     fn sync_input_styles(&self, cx: &mut Context<Self>) {

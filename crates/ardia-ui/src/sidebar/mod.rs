@@ -225,11 +225,14 @@ struct CachedPageSnapshot {
     origin: Point<Pixels>,
 }
 
+crate::window::forget::window_state! {
+    static DOCKED: HashMap<String, bool>;
+    static LIST_OFFSETS: HashMap<String, (f32, Instant)>;
+    static PAGE_SNAPSHOTS: HashMap<String, CachedPageSnapshot>;
+}
+
 thread_local! {
-    static DOCKED: RefCell<HashMap<String, bool>> = RefCell::new(HashMap::new());
-    static LIST_OFFSETS: RefCell<HashMap<String, (f32, Instant)>> = RefCell::new(HashMap::new());
     static LIST_CADENCE: RefCell<ScrollCadence> = RefCell::new(ScrollCadence::default());
-    static PAGE_SNAPSHOTS: RefCell<HashMap<String, CachedPageSnapshot>> = RefCell::new(HashMap::new());
 }
 
 const NEW_SCROLL_GAP_MS: f32 = 250.0;
@@ -265,33 +268,6 @@ impl ScrollCadence {
             None
         }
     }
-}
-
-pub(crate) fn forget_window(window: &str) {
-    scroll_hold::forget_window(window);
-    DOCKED.with(|m| crate::window::forget::drop_window_keys(&mut m.borrow_mut(), window));
-    LIST_OFFSETS.with(|m| crate::window::forget::drop_window_keys(&mut m.borrow_mut(), window));
-    PAGE_SNAPSHOTS.with(|m| crate::window::forget::drop_window_keys(&mut m.borrow_mut(), window));
-}
-
-#[cfg(test)]
-pub(crate) fn kept_for(window: &str) -> Vec<(&'static str, usize)> {
-    let mut kept = scroll_hold::kept_for(window);
-    kept.extend([
-        (
-            "sidebar::DOCKED",
-            DOCKED.with(|m| crate::window::forget::count_window_keys(&m.borrow(), window)),
-        ),
-        (
-            "sidebar::LIST_OFFSETS",
-            LIST_OFFSETS.with(|m| crate::window::forget::count_window_keys(&m.borrow(), window)),
-        ),
-        (
-            "sidebar::PAGE_SNAPSHOTS",
-            PAGE_SNAPSHOTS.with(|m| crate::window::forget::count_window_keys(&m.borrow(), window)),
-        ),
-    ]);
-    kept
 }
 
 pub const SCROLL_SETTLE: std::time::Duration = std::time::Duration::from_millis(200);
@@ -346,14 +322,6 @@ impl Frames {
 impl Element for Frames {
     type RequestLayoutState = ();
     type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
-    }
 
     fn request_layout(
         &mut self,
@@ -1500,14 +1468,6 @@ impl Element for CachedSlidingPage {
     type RequestLayoutState = ();
     type PrepaintState = Option<SlidingPrepaint>;
 
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
-    }
-
     fn request_layout(
         &mut self,
         _id: Option<&GlobalElementId>,
@@ -1727,9 +1687,8 @@ fn pages(c: &Chrome, position: f32, index: Option<usize>, page_height: f32) -> A
     let anchored_profile = anchored_top_apps(c, &slots, page_height);
     let top_apps_anchored = anchored_profile.is_some();
     if !sliding {
-        PAGE_SNAPSHOTS.with(|m| {
-            crate::window::forget::drop_window_keys(&mut m.borrow_mut(), c.window.id.as_str())
-        });
+        PAGE_SNAPSHOTS
+            .with(|m| crate::window::forget::forget_in(&mut *m.borrow_mut(), c.window.id.as_str()));
     }
     crate::media::sidebar_player::step_shared_motion(c);
     let children = slots.into_iter().filter_map(|slot| {
@@ -2278,7 +2237,7 @@ mod tests {
             scroll_hold::settle_left(window, moved),
             scroll_hold::ROWS_SETTLE
         );
-        forget_window(window);
+        crate::window::forget::forget_registered(window);
     }
 
     #[test]

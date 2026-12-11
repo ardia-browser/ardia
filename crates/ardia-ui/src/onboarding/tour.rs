@@ -1,4 +1,3 @@
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -130,8 +129,8 @@ fn mac_stops(sidebar_keys: Option<&str>) -> Vec<TourStop> {
     ]
 }
 
-thread_local! {
-    static ANCHORS: RefCell<HashMap<(WindowId, Anchor), Rect>> = RefCell::new(HashMap::new());
+crate::window::forget::window_state! {
+    static ANCHORS: HashMap<(WindowId, Anchor), Rect>;
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -193,14 +192,6 @@ pub fn window_closed(window: &WindowId, cx: &mut App) {
 
 pub fn anchored(window: &WindowId) -> usize {
     ANCHORS.with(|map| map.borrow().keys().filter(|(w, _)| w == window).count())
-}
-
-#[cfg(test)]
-pub(crate) fn kept_for(window: &WindowId) -> Vec<(&'static str, usize)> {
-    vec![(
-        "onboarding::tour::ANCHORS",
-        ANCHORS.with(|map| map.borrow().keys().filter(|(w, _)| w == window).count()),
-    )]
 }
 
 fn anchor_rect(window: &WindowId, anchor: Anchor) -> Option<Rect> {

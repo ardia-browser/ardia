@@ -163,6 +163,7 @@
  "Apt, Suite, etc.": "公寓、套房等",
  "Archived tabs": "已归档的标签页",
  "Ardia Sync": "Ardia 同步",
+ "Ardia Sync can’t be reached right now. Check your connection, or choose a sync folder.": "目前无法连接 Ardia Sync。请检查网络连接，或选择一个同步文件夹。",
  "Ardia asks Dia for its open and pinned tabs, opening it in the background if it isn't running.": "Ardia 会向 Dia 获取已打开和已置顶的标签页；如果 Dia 未运行，会在后台将其打开。",
  "Ardia asks before doing any of these.": "执行以下任何操作前，Ardia 都会询问你。",
  "Ardia can read Safari directly. Bring your bookmarks, history, Reading List, open tabs and sign-ins into Ardia.": "Ardia 可以直接读取 Safari 数据。将书签、历史记录、阅读列表、打开的标签页和登录状态导入 Ardia。",

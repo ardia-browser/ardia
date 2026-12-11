@@ -5845,6 +5845,7 @@ impl BrowserWindowView {
         ui.scale_bits = window.scale_factor().to_bits();
         ui.snapshot_epoch = window.scene_snapshot_epoch();
         ui.a11y_active = window.is_a11y_active();
+        ui.tour_showing = crate::onboarding::tour::active_for(&self.window_id, cx);
         let kept = self.sidebar_state.clone().filter(|_| !layout.sidebar_field);
         let sections = match &kept {
             Some((_, sections)) => Rc::clone(sections),

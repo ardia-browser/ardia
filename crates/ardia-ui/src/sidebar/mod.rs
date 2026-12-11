@@ -1750,6 +1750,7 @@ fn pages(c: &Chrome, position: f32, index: Option<usize>, page_height: f32) -> A
         };
         let can_snapshot = sliding
             && !c.ui.a11y_active
+            && !c.ui.tour_showing
             && c.ui.rename.is_none()
             && !handle.has_pending_scroll()
             && folding.is_none()

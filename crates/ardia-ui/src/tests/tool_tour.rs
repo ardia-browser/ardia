@@ -309,3 +309,88 @@ fn the_last_stop_offers_the_video_tour_only_when_the_build_has_one(cx: &mut Test
         "and opens the video tour"
     );
 }
+
+fn switch_space(browser: &Browser, cx: &mut TestAppContext, profile: &ardia_state::ProfileId) {
+    browser.act(
+        cx,
+        Action::SwitchProfile {
+            window: browser.window.clone(),
+            profile: profile.clone(),
+        },
+    );
+}
+
+#[gpui::test]
+fn a_space_switch_on_the_tabs_stop_keeps_the_spotlight_on_a_selected_row(
+    cx: &mut TestAppContext,
+) {
+    use crate::sidebar::motion_clock;
+    let browser = Browser::open(cx);
+    settings(
+        &browser,
+        cx,
+        SettingsPatch::new().set("addressBar", "sidebar"),
+    );
+    let home = browser
+        .state()
+        .window(browser.window.as_str())
+        .expect("the window")
+        .profile_id
+        .clone();
+    let home_row = browser.new_tab(cx, "https://home.example/");
+    browser.act(
+        cx,
+        Action::CreateProfile {
+            name: "Work".into(),
+            color: Some(ardia_theme::ProfileColor::Green),
+            icon: None,
+        },
+    );
+    let work = browser
+        .state()
+        .profile_order
+        .iter()
+        .find(|p| **p != home)
+        .cloned()
+        .expect("the work space");
+    switch_space(&browser, cx, &work);
+    let work_row = browser.new_tab(cx, "https://work.example/");
+    switch_space(&browser, cx, &home);
+    motion_clock::step_by_hand();
+    browser.redraw(cx);
+    browser.settle_rows(cx);
+    assert_eq!(take_tour(&browser, cx).first(), Some(&"tabs"));
+    let rows: Vec<&'static str> = [&home_row, &work_row]
+        .into_iter()
+        .map(|tab| &*Box::leak(format!("tab-row:{}", tab.as_str()).into_boxed_str()))
+        .collect();
+    let mut wrong = Vec::new();
+    for (leg, target) in [("to work", &work), ("back home", &home)] {
+        switch_space(&browser, cx, target);
+        let mut compared_while_paging = 0;
+        for f in 0..=36 {
+            if f > 0 {
+                motion_clock::advance(std::time::Duration::from_millis(16));
+                browser.redraw(cx);
+            }
+            let anchor = tour::anchor_rect(&browser.window, tour::Anchor::Tabs)
+                .unwrap_or_else(|| panic!("{leg} frame {f}: the Tabs anchor is recorded"));
+            let drawn: Vec<_> = rows
+                .iter()
+                .filter_map(|row| browser.bounds(cx, row))
+                .collect();
+            if crate::sidebar::pager::paging(browser.window.as_str()) {
+                compared_while_paging += 1;
+            }
+            if !drawn.iter().any(|row| same(anchor, *row)) {
+                wrong.push(format!(
+                    "{leg} frame {f}: the Tabs anchor is {anchor:?} but the selected rows are drawn at {drawn:?}"
+                ));
+            }
+        }
+        assert!(compared_while_paging > 0, "{leg}: the pager never slid");
+    }
+    motion_clock::run_freely();
+    end(&browser, cx);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

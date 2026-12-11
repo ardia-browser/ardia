@@ -203,7 +203,7 @@ pub(crate) fn kept_for(window: &WindowId) -> Vec<(&'static str, usize)> {
     )]
 }
 
-fn anchor_rect(window: &WindowId, anchor: Anchor) -> Option<Rect> {
+pub(crate) fn anchor_rect(window: &WindowId, anchor: Anchor) -> Option<Rect> {
     ANCHORS.with(|map| map.borrow().get(&(window.clone(), anchor)).copied())
 }
 

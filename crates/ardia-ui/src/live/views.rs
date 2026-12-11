@@ -531,7 +531,7 @@ fn alert_dismiss_button(
     dismiss: Msg,
     border: f32,
 ) -> AnyElement {
-    let (fill, hover, pressed) = (p.url_pill, p.toolbar_hover, p.toolbar_pressed);
+    let (hover, pressed) = (p.toolbar_hover, p.toolbar_pressed);
     let inset = tokens::ALERT_CLOSE_INSET - border;
     div()
         .id("meeting-alert-ignore")
@@ -541,7 +541,6 @@ fn alert_dismiss_button(
         .right(px(inset))
         .size(px(tokens::ALERT_CLOSE_SIZE))
         .rounded(px(tokens::ALERT_CLOSE_RADIUS))
-        .bg(fill)
         .hover(move |s| s.bg(hover))
         .active(move |s| s.bg(pressed))
         .flex()
@@ -555,7 +554,7 @@ fn alert_dismiss_button(
             9.,
             14.,
             SymbolWeight::Semibold,
-            p.text,
+            p.icon,
         ))
         .into_any_element()
 }

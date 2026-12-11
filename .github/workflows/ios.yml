@@ -135,14 +135,14 @@ jobs:
           path: ~/Library/Caches/ReactNative
           key: ${{ steps.rn-key.outputs.key }}
       - uses: ./.github/actions/core-rs-xcframework
-      - name: Block the ReactNativeDependencies probe during the first pod install
+      - name: Block every React Native artifact probe during the first pod install
         run: |
           fault="$RUNNER_TEMP/fault"
           mkdir -p "$fault"
           real_pod=$(command -v pod)
           real_curl=$(command -v curl)
           printf '#!/bin/bash\n"%s" "$@"\nstatus=$?\ntouch "%s/healed"\nexit $status\n' "$real_pod" "$fault" > "$fault/pod"
-          printf '#!/bin/bash\nif [ ! -e "%s/healed" ] && [[ " $* " == *" -Iw "* ]] && [[ "$*" == *reactnative-dependencies* ]]; then echo "probe blocked: $*" >&2; printf 000; exit 7; fi\nexec "%s" "$@"\n' "$fault" "$real_curl" > "$fault/curl"
+          printf '#!/bin/bash\nif [ ! -e "%s/healed" ] && [[ " $* " == *" -Iw "* ]]; then echo "probe blocked: $*" >&2; printf 000; exit 7; fi\nexec "%s" "$@"\n' "$fault" "$real_curl" > "$fault/curl"
           chmod +x "$fault/pod" "$fault/curl"
           cat "$fault/pod" "$fault/curl"
           echo "$fault" >> "$GITHUB_PATH"

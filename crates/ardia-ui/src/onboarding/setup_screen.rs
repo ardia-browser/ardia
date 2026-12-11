@@ -133,7 +133,7 @@ impl OnboardingWindowView {
         if !pins.is_empty() {
             self.pin_sites(&pins);
         }
-        self.state = self.host.store().snapshot();
+        self.state = crate::store_link::snapshot_without_history(self.host.store());
     }
 
     fn adopt_choices(&mut self, choices: &SetupChoices, lines: Vec<String>) {

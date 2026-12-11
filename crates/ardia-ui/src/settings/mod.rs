@@ -289,7 +289,7 @@ impl Focusable for SettingsWindowView {
 
 impl SettingsWindowView {
     pub fn new(host: Arc<dyn UiHost>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let state = host.store().snapshot();
+        let state = crate::store_link::snapshot_without_history(host.store());
         crate::scale::sync(&state, cx);
         crate::look::note_window_glass(window);
         let look = Look::new(&state, "", window.appearance());
@@ -1056,7 +1056,7 @@ impl SettingsWindowView {
 
     fn sync(&mut self, topics: Topics, window: &mut Window, cx: &mut Context<Self>) {
         let shown_before = panes::selected_profile(self);
-        self.state = self.host.store().snapshot();
+        self.state = crate::store_link::snapshot_without_history(self.host.store());
         crate::settings::general_subpages::follow_filters_profile(self, cx);
         if topics.intersects(Topics::FOCUS)
             && shown_before.is_some()
@@ -1727,7 +1727,7 @@ impl SettingsWindowView {
                     });
                     view.recording = None;
                     view.interceptor = None;
-                    view.state = view.host.store().snapshot();
+                    view.state = crate::store_link::snapshot_without_history(view.host.store());
                     if let Some(before) = before
                         && before != view.hide_tabs_keys_here(&id).flatten()
                     {

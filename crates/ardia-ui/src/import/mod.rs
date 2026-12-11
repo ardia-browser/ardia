@@ -101,7 +101,7 @@ impl Focusable for ImportWindowView {
 
 impl ImportWindowView {
     pub fn new(host: Arc<dyn UiHost>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let state = host.store().snapshot();
+        let state = crate::store_link::snapshot_without_history(host.store());
         crate::scale::sync(&state, cx);
         let look = Look::new(&state, "", window.appearance());
         let store = StoreLink::new(
@@ -353,7 +353,7 @@ impl ImportWindowView {
     }
 
     fn sync(&mut self, _: Topics, window: &mut Window, cx: &mut Context<Self>) {
-        self.state = self.host.store().snapshot();
+        self.state = crate::store_link::snapshot_without_history(self.host.store());
         crate::scale::sync(&self.state, cx);
         if self.look.refresh(&self.state, "", window.appearance()) {
             self.backdrop.aim(

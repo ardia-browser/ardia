@@ -6,6 +6,13 @@ use futures::StreamExt as _;
 use futures::channel::mpsc;
 use gpui::{Context, Task, Window};
 
+pub(crate) fn snapshot_without_history(store: &BrowserStore) -> Arc<BrowserState> {
+    Arc::new(BrowserState {
+        history: Arc::default(),
+        ..(*store.snapshot()).clone()
+    })
+}
+
 pub struct StoreLink {
     _subscription: Subscription,
     _task: Task<()>,

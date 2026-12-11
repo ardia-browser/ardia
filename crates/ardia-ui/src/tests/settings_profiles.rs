@@ -187,6 +187,29 @@ fn mouse_event(kind: u8, position: Point<Pixels>) -> PlatformInput {
 }
 
 #[gpui::test]
+fn open_settings_lets_replaced_history_go(cx: &mut TestAppContext) {
+    let (host, _h, mut v) = settings(cx, |_| {});
+    let profile = first_profile(&host);
+    let visit = |url: &str| {
+        host.dispatch(Action::RecordVisit {
+            profile: profile.clone(),
+            url: url.into(),
+            title: "Example".into(),
+            favicon: None,
+        })
+    };
+    visit("https://example.com/one");
+    set_appearance(&host, "dark", false);
+    v.run_until_parked();
+    let replaced = host
+        .store()
+        .read(|state| Arc::downgrade(state.history_of(&profile).expect("history")));
+    visit("https://example.com/two");
+    v.run_until_parked();
+    assert!(replaced.upgrade().is_none());
+}
+
+#[gpui::test]
 fn keeping_the_readable_theme_does_not_widen_the_profile_editor(cx: &mut TestAppContext) {
     let (host, _h, mut v) = settings(cx, |h| set_appearance(h, "dark", false));
     let profile = first_profile(&host);

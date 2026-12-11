@@ -1082,11 +1082,12 @@ impl OnboardingWindowView {
             .map(|w| pinned_hosts(&self.state, w))
             .unwrap_or_default();
         let profile = self.profile();
-        let visits: Vec<(String, u32)> = self
-            .state
-            .history_of(&profile)
-            .map(|h| h.entries().map(|e| (e.url.clone(), e.visits)).collect())
-            .unwrap_or_default();
+        let visits: Vec<(String, u32)> = self.host.store().read(|state| {
+            state
+                .history_of(&profile)
+                .map(|h| h.entries().map(|e| (e.url.clone(), e.visits)).collect())
+                .unwrap_or_default()
+        });
         preselected_sites(&visits, &pinned)
     }
 

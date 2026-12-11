@@ -217,20 +217,29 @@ fn rows_page_sections_and_stacks() {
     upper.section = Some(PullRequestSection::Team);
     let cross = with_stacks(vec![base, upper]);
     let cross_rows = folder_rows(&folder, &cross, &BTreeMap::new(), PAGE_SIZE);
-    let stack_rows: Vec<&FolderRow> = cross_rows
-        .iter()
-        .filter(|row| matches!(row, FolderRow::Stack { .. }))
-        .collect();
-    assert_eq!(stack_rows.len(), 1);
+    assert_eq!(cross_rows.len(), 2);
     assert!(matches!(
         &cross_rows[0],
         FolderRow::Header { key, .. } if key == "h:review"
     ));
     assert!(matches!(
-        stack_rows[0],
+        &cross_rows[1],
         FolderRow::Stack { items, .. }
             if items.len() == 2 && items[0].id == "base-r" && items[1].id == "top-t"
     ));
+    let mut ungrouped = folder;
+    ungrouped.group_stacks = false;
+    let split_rows = folder_rows(&ungrouped, &cross, &BTreeMap::new(), PAGE_SIZE);
+    let keys: Vec<&str> = split_rows
+        .iter()
+        .map(|row| match row {
+            FolderRow::Item { key, .. }
+            | FolderRow::Stack { key, .. }
+            | FolderRow::Header { key, .. }
+            | FolderRow::More { key, .. } => key.as_str(),
+        })
+        .collect();
+    assert_eq!(keys, vec!["h:review", "base-r", "h:team", "top-t"]);
 }
 
 #[test]

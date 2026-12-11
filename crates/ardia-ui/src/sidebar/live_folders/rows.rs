@@ -222,41 +222,52 @@ impl Row {
     }
 }
 
+fn stack_home_sections(items: &[Item]) -> HashMap<&str, Section> {
+    let mut bottoms: HashMap<&str, (u32, Section)> = HashMap::new();
+    for it in items {
+        let Some(stack) = it.pr.as_ref().and_then(|pr| pr.stack.as_ref()) else {
+            continue;
+        };
+        let section = it.section.unwrap_or(Section::Authored);
+        bottoms
+            .entry(stack.id.as_str())
+            .and_modify(|bottom| {
+                if stack.position < bottom.0 {
+                    *bottom = (stack.position, section);
+                }
+            })
+            .or_insert((stack.position, section));
+    }
+    bottoms
+        .into_iter()
+        .map(|(id, (_, section))| (id, section))
+        .collect()
+}
+
+fn listed_section(it: &Item, stack_homes: &HashMap<&str, Section>) -> Section {
+    it.pr
+        .as_ref()
+        .and_then(|pr| pr.stack.as_ref())
+        .and_then(|stack| stack_homes.get(stack.id.as_str()).copied())
+        .unwrap_or_else(|| it.section.unwrap_or(Section::Authored))
+}
+
 pub fn folder_rows(folder: &Folder, items: &[Item], show_all: &HashSet<Section>) -> Vec<Row> {
     let sections: Vec<Section> = match folder.kind {
         FolderKind::PullRequests => vec![Section::Authored, Section::Review, Section::Team],
         FolderKind::Documents => vec![Section::Documents],
     };
-    let mut stack_section: HashMap<&str, (u32, Section)> = HashMap::new();
-    if folder.group_stacks && folder.kind == FolderKind::PullRequests {
-        for it in items {
-            if let Some(stack) = it.pr.as_ref().and_then(|pr| pr.stack.as_ref()) {
-                let sec = it.section.unwrap_or(Section::Authored);
-                stack_section
-                    .entry(stack.id.as_str())
-                    .and_modify(|(pos, chosen)| {
-                        if stack.position < *pos {
-                            *pos = stack.position;
-                            *chosen = sec;
-                        }
-                    })
-                    .or_insert((stack.position, sec));
-            }
-        }
-    }
+    let stack_homes = if folder.group_stacks && folder.kind == FolderKind::PullRequests {
+        stack_home_sections(items)
+    } else {
+        HashMap::new()
+    };
     let mut rows = Vec::new();
     for section in sections {
         let members: Vec<&Item> = items
             .iter()
             .filter(|it| {
-                section == Section::Documents
-                    || it
-                        .pr
-                        .as_ref()
-                        .and_then(|pr| pr.stack.as_ref())
-                        .and_then(|stack| stack_section.get(stack.id.as_str()).map(|(_, s)| *s))
-                        .unwrap_or_else(|| it.section.unwrap_or(Section::Authored))
-                        == section
+                section == Section::Documents || listed_section(it, &stack_homes) == section
             })
             .collect();
         if members.is_empty() {

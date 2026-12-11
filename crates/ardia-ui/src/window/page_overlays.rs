@@ -416,6 +416,14 @@ pub fn file_url(path: &std::path::Path) -> Option<String> {
     Some(out)
 }
 
+pub fn dropped_urls(paths: &[std::path::PathBuf]) -> Vec<String> {
+    paths
+        .iter()
+        .filter_map(|path| file_url(path))
+        .take(MAX_DROPPED_TABS)
+        .collect()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DroppedEntry {
     File(String),
@@ -2575,11 +2583,18 @@ mod tests {
 
     #[test]
     fn dropped_files_become_file_urls() {
+        let paths = vec![
+            std::path::PathBuf::from("/Users/me/My File#1.html"),
+            std::path::PathBuf::from("relative.txt"),
+        ];
         assert_eq!(
-            file_url(std::path::Path::new("/Users/me/My File#1.html")).as_deref(),
-            Some("file:///Users/me/My%20File%231.html")
+            dropped_urls(&paths),
+            vec!["file:///Users/me/My%20File%231.html".to_owned()]
         );
-        assert_eq!(file_url(std::path::Path::new("relative.txt")), None);
+        let many: Vec<_> = (0..60)
+            .map(|i| std::path::PathBuf::from(format!("/f{i}")))
+            .collect();
+        assert_eq!(dropped_urls(&many).len(), MAX_DROPPED_TABS);
     }
 
     #[test]

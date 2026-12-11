@@ -7,11 +7,13 @@ use crate::scale::px;
 
 pub const EDGE_FADE_WIDTH: f32 = 88.0;
 pub const EDGE_FADE_FLOOR: f32 = 0.25;
+pub const EDGE_FADE_ONSET: f32 = 24.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EdgeFadeLook {
     pub width: f32,
     pub floor: f32,
+    pub onset: f32,
 }
 
 impl Default for EdgeFadeLook {
@@ -19,6 +21,7 @@ impl Default for EdgeFadeLook {
         EdgeFadeLook {
             width: EDGE_FADE_WIDTH,
             floor: EDGE_FADE_FLOOR,
+            onset: EDGE_FADE_ONSET,
         }
     }
 }

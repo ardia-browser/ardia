@@ -417,7 +417,7 @@ pub struct TextInput {
     was_focused: bool,
     paste_session: u64,
     paste_pending: bool,
-    held_submit: Option<SubmitKind>,
+    held_returns: Vec<SubmitKind>,
     text_drag: Option<TextDrag>,
     drop_caret: Option<usize>,
     substitutions: Substitutions,
@@ -585,6 +585,7 @@ impl SwipeClaim {
 
 const TEXT_DRAG_SLOP: f32 = 3.0;
 const EDGE_SCROLL_TICK: Duration = Duration::from_millis(16);
+const PASTE_HOLDS_RETURN_FOR: Duration = Duration::from_secs(1);
 const EDGE_SCROLL_MAX_STEP: f32 = 40.0;
 
 fn edge_scroll_step(x: Pixels, left: Pixels, right: Pixels) -> Pixels {
@@ -1025,7 +1026,7 @@ impl TextInput {
             was_focused: false,
             paste_session: 0,
             paste_pending: false,
-            held_submit: None,
+            held_returns: Vec::new(),
             text_drag: None,
             drop_caret: None,
             substitutions: TextServices::get(cx)
@@ -2596,13 +2597,25 @@ impl TextInput {
                     if input.paste_session != session {
                         return;
                     }
-                    input.paste_pending = false;
                     let focused = input.focus.is_focused(window);
                     if focused && input.text == text_before && input.selection == selection_before {
                         input.paste_engine_answer(answer, cx);
                     }
-                    if let Some(kind) = input.held_submit.take().filter(|_| focused) {
-                        input.press_return(kind, cx);
+                    input.release_held_returns(focused, cx);
+                })
+                .ok();
+        })
+        .detach();
+        cx.spawn_in(window, async move |input, cx| {
+            cx.background_executor().timer(PASTE_HOLDS_RETURN_FOR).await;
+            input
+                .update_in(cx, |input, window, cx| {
+                    if input.paste_session == session && input.paste_pending {
+                        if !input.held_returns.is_empty() {
+                            input.paste_session += 1;
+                        }
+                        let focused = input.focus.is_focused(window);
+                        input.release_held_returns(focused, cx);
                     }
                 })
                 .ok();
@@ -2610,10 +2623,20 @@ impl TextInput {
         .detach();
     }
 
+    fn release_held_returns(&mut self, focused: bool, cx: &mut Context<Self>) {
+        self.paste_pending = false;
+        let held = std::mem::take(&mut self.held_returns);
+        if focused {
+            for kind in held {
+                self.press_return(kind, cx);
+            }
+        }
+    }
+
     fn end_paste_session(&mut self) {
         self.paste_session += 1;
         self.paste_pending = false;
-        self.held_submit = None;
+        self.held_returns.clear();
     }
 
     fn paste_engine_answer(&mut self, answer: Option<String>, cx: &mut Context<Self>) {
@@ -2644,7 +2667,7 @@ impl TextInput {
 
     fn press_return(&mut self, kind: SubmitKind, cx: &mut Context<Self>) {
         if self.paste_pending {
-            self.held_submit = Some(kind);
+            self.held_returns.push(kind);
             return;
         }
         if kind != SubmitKind::Alternate && self.wraps() {
@@ -4980,6 +5003,56 @@ mod tests {
             .ok();
         cx.run_until_parked();
         assert_eq!(text_of(&input, cx), "pasted\nagain\n");
+    }
+
+    #[gpui::test]
+    fn held_returns_replay_in_order_and_never_wait_past_the_limit(cx: &mut TestAppContext) {
+        let answers = std::rc::Rc::new(std::cell::RefCell::new(Vec::<
+            futures::channel::oneshot::Sender<Option<String>>,
+        >::new()));
+        let pending = answers.clone();
+        cx.update(|cx| {
+            cx.set_global(EngineClipboard(std::rc::Rc::new(move || {
+                let (send, receive) = futures::channel::oneshot::channel();
+                pending.borrow_mut().push(send);
+                futures::FutureExt::boxed_local(async move { receive.await.ok().flatten() })
+            })))
+        });
+        let (input, cx) = field(cx, true);
+        input.update_in(cx, |i, window, cx| i.paste(&Paste, window, cx));
+        input.update_in(cx, |i, window, cx| i.submit(&Submit, window, cx));
+        input.update_in(cx, |i, window, cx| i.submit(&Submit, window, cx));
+        answers
+            .borrow_mut()
+            .remove(0)
+            .send(Some("pasted".to_owned()))
+            .ok();
+        cx.run_until_parked();
+        assert_eq!(text_of(&input, cx), "pasted\n\n");
+
+        input.update_in(cx, |i, window, cx| i.paste(&Paste, window, cx));
+        input.update_in(cx, |i, window, cx| i.submit(&Submit, window, cx));
+        cx.executor().advance_clock(PASTE_HOLDS_RETURN_FOR);
+        cx.run_until_parked();
+        assert_eq!(text_of(&input, cx), "pasted\n\n\n");
+        answers
+            .borrow_mut()
+            .remove(0)
+            .send(Some("late".to_owned()))
+            .ok();
+        cx.run_until_parked();
+        assert_eq!(text_of(&input, cx), "pasted\n\n\n");
+
+        input.update_in(cx, |i, window, cx| i.paste(&Paste, window, cx));
+        cx.executor().advance_clock(PASTE_HOLDS_RETURN_FOR);
+        cx.run_until_parked();
+        answers
+            .borrow_mut()
+            .remove(0)
+            .send(Some("slow".to_owned()))
+            .ok();
+        cx.run_until_parked();
+        assert_eq!(text_of(&input, cx), "pasted\n\n\nslow");
     }
 
     struct HideableField {

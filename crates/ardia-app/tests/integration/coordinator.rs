@@ -636,6 +636,7 @@ fn reopening_closed_tabs_and_pending_restore_navigation() {
 
 #[test]
 fn undo_reaches_a_folders_older_moves_after_the_folder_closes_and_comes_back() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
     for (pinned, nested) in [(false, false), (true, false), (false, true), (true, true)] {
         let h = Harness::new();
         let window = h.window();

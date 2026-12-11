@@ -15,6 +15,7 @@ use super::*;
 pub struct MenuRow {
     id: ElementId,
     glyph: Option<Icon>,
+    swatch: Option<gpui::Hsla>,
     title: SharedString,
     trailing: Option<SharedString>,
     destructive: bool,
@@ -33,8 +34,10 @@ pub fn menu_row_detail_size() -> f32 {
     crate::primitives::tokens::type_size::caption()
 }
 
-pub fn menu_row_reserves_icon_slot(has_glyph: bool, checked: bool) -> bool {
-    has_glyph || checked
+pub const MENU_ROW_SWATCH: f32 = 8.;
+
+pub fn menu_row_reserves_icon_slot(has_glyph: bool, checked: bool, has_swatch: bool) -> bool {
+    has_glyph || checked || has_swatch
 }
 
 impl MenuRow {
@@ -46,6 +49,7 @@ impl MenuRow {
         MenuRow {
             id: id.into(),
             glyph: None,
+            swatch: None,
             title: title.into(),
             trailing: None,
             destructive: false,
@@ -66,6 +70,11 @@ impl MenuRow {
 
     pub fn icon(mut self, glyph: Icon) -> Self {
         self.glyph = Some(glyph);
+        self
+    }
+
+    pub fn swatch(mut self, swatch: Option<gpui::Hsla>) -> Self {
+        self.swatch = swatch;
         self
     }
 
@@ -120,7 +129,11 @@ impl RenderOnce for MenuRow {
             p.text
         };
         let selector = self.id.to_string();
-        let slot = menu_row_reserves_icon_slot(self.glyph.is_some(), self.checked);
+        let slot =
+            menu_row_reserves_icon_slot(self.glyph.is_some(), self.checked, self.swatch.is_some());
+        let dot = self
+            .swatch
+            .filter(|_| self.glyph.is_none() && !self.checked);
         let title = self.title.clone();
         div().px(px(panel::ROW_INSET)).child(
             keyboard_only(div().id(self.id), &focus)
@@ -178,6 +191,16 @@ impl RenderOnce for MenuRow {
                             })
                             .when(self.checked && self.glyph.is_none(), |this| {
                                 this.child(icon(Icon::Check, panel::ICON_SIZE, p.text))
+                            })
+                            .when_some(dot, |this, dot| {
+                                this.child(
+                                    div()
+                                        .size(px(MENU_ROW_SWATCH))
+                                        .rounded_full()
+                                        .bg(dot)
+                                        .border(px(0.5))
+                                        .border_color(p.chip_border),
+                                )
                             }),
                     )
                 })
@@ -221,9 +244,14 @@ mod tests {
 
     #[test]
     fn rows_without_a_glyph_or_check_start_at_the_row_padding() {
-        assert!(!menu_row_reserves_icon_slot(false, false));
-        assert!(menu_row_reserves_icon_slot(true, false));
-        assert!(menu_row_reserves_icon_slot(false, true));
+        assert!(!menu_row_reserves_icon_slot(false, false, false));
+        assert!(menu_row_reserves_icon_slot(true, false, false));
+        assert!(menu_row_reserves_icon_slot(false, true, false));
+    }
+
+    #[test]
+    fn a_swatch_takes_the_icon_slot_so_the_title_clears_it() {
+        assert!(menu_row_reserves_icon_slot(false, false, true));
         assert_eq!(MENU_ROW_DISABLED_OPACITY, 0.45);
     }
 }

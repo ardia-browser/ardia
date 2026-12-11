@@ -371,7 +371,6 @@
     usedHere = true;
     for (const type of ["pointerdown", "keydown"]) window.removeEventListener(type, noteUse, true);
   };
-  for (const type of ["pointerdown", "keydown"]) window.addEventListener(type, noteUse, true);
   const INHERITED_ACTIVATION_WINDOW_MS = 1000;
   const INHERITED_ACTIVATION_SETTLED_MS = 7000;
   const INHERITED_ACTIVATION_POLL_MS = 100;
@@ -467,15 +466,33 @@
   let pipTrace = false;
   let pipHandlerSet = null;
   const playingMedia = new Set();
-  const onMediaEvent = (e) => {
+  const pausedState = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "paused").get;
+  const isMediaElement = (m) => {
+    try {
+      apply(pausedState, m, []);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  };
+  const refuseUnaskedPlay = (m) => {
+    if (!blockAutoplay || askedToPlay()) return false;
+    noteAutoplayBlocked(pauseUnasked([m], false));
+    return true;
+  };
+  const holdPlayback = (e) => {
     const m = e.target;
-    if (!(m instanceof HTMLMediaElement)) return;
+    if (!isMediaElement(m)) return null;
     if (e.type === "play" || e.type === "playing") playingMedia.add(m);
     else if (e.type === "pause" || e.type === "ended" || e.type === "emptied") playingMedia.delete(m);
-    if (blockAutoplay && e.type === "play" && !askedToPlay()) {
-      noteAutoplayBlocked(pauseUnasked([m], false));
-      return;
-    }
+    return e.type === "play" && refuseUnaskedPlay(m) ? null : m;
+  };
+  const onShadowMedia = (e) => {
+    holdPlayback(e);
+  };
+  const onMediaEvent = (e) => {
+    const m = holdPlayback(e);
+    if (!m) return;
     if (e.type === "emptied") timeline?.mediaTimes.delete(m);
     if (e.type === "play" || e.type === "playing") {
       active = m;
@@ -496,18 +513,52 @@
     });
   };
   const mediaEvents = ["play", "playing", "pause", "ended", "volumechange", "emptied", "seeked", "ratechange", "loadedmetadata"];
-  for (const e of mediaEvents) document.addEventListener(e, onMediaEvent, true);
+  const listenNative = EventTarget.prototype.addEventListener;
+  const onRestoredPage = guard((e) => {
+    if (e.isTrusted && e.persisted) send("autoplayAsk", {});
+  });
+  const listenForAutoplay = guard(() => {
+    if (!usedHere) for (const type of ["pointerdown", "keydown"]) apply(listenNative, window, [type, noteUse, true]);
+    for (const type of mediaEvents) apply(listenNative, window, [type, onMediaEvent, true]);
+    apply(listenNative, window, ["pageshow", onRestoredPage, true]);
+  });
+  listenForAutoplay();
+  for (const name of ["open", "write", "writeln"]) {
+    const reopen = Document.prototype[name];
+    if (typeof reopen !== "function") continue;
+    Document.prototype[name] = asNative(reopen, (target, self, args) => {
+      try {
+        return apply(target, self, args);
+      } finally {
+        listenForAutoplay();
+      }
+    });
+  }
+  const holdStoppedPlay = guard((e) => {
+    if (e.type === "play" && isMediaElement(e.target)) refuseUnaskedPlay(e.target);
+  });
+  const stopImmediate = Event.prototype.stopImmediatePropagation;
+  if (typeof stopImmediate === "function")
+    Event.prototype.stopImmediatePropagation = asNative(stopImmediate, (target, self, args) => {
+      holdStoppedPlay(self);
+      return apply(target, self, args);
+    });
+  const listenInShadowRoot = guard((root) => {
+    for (const type of ["play", "pause"]) apply(listenNative, root, [type, onShadowMedia, true]);
+  });
+  const attachShadow = Element.prototype.attachShadow;
+  if (typeof attachShadow === "function")
+    Element.prototype.attachShadow = asNative(attachShadow, (target, self, args) => {
+      const root = apply(target, self, args);
+      listenInShadowRoot(root);
+      return root;
+    });
   const detachedMediaWatchers = [];
   const play = HTMLMediaElement.prototype.play;
-  const pausedState = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "paused").get;
   const pauseMedia = HTMLMediaElement.prototype.pause;
   const connectedState = Object.getOwnPropertyDescriptor(Node.prototype, "isConnected").get;
   HTMLMediaElement.prototype.play = asNative(play, (target, self, args) => {
-    let media = false;
-    try {
-      apply(pausedState, self, []);
-      media = true;
-    } catch (e) {}
+    const media = isMediaElement(self);
     if (media && !tracked.has(self) && !apply(connectedState, self, [])) {
       tracked.add(self);
       for (const e of mediaEvents) self.addEventListener(e, onMediaEvent);
@@ -2229,6 +2280,12 @@
     };
   } catch (e) {}
 
+  const holdUnaskedMedia = () =>
+    noteAutoplayBlocked(pauseUnasked([...playingMedia, ...document.querySelectorAll("video, audio")], askedToPlay()));
+  handlers.autoplay = (answer) => {
+    blockAutoplay = !!(answer && answer.blocked);
+    if (blockAutoplay) holdUnaskedMedia();
+  };
   handlers.config = (config) => {
     handlers.peekConfig({ modifier: config.peek, split: config.split, trace: config.peekTrace, otherSites: config.peekOtherSites });
     blockAutoplay = !!config.blockAutoplay;
@@ -2236,8 +2293,7 @@
     pipTrace = !!config.pipTrace;
     if (pipTrace && pipHandlerSet !== null)
       send("pipTrace", { event: "setActionHandler", action: "enterpictureinpicture", set: pipHandlerSet });
-    if (blockAutoplay)
-      noteAutoplayBlocked(pauseUnasked([...playingMedia, ...document.querySelectorAll("video, audio")], askedToPlay()));
+    if (blockAutoplay) holdUnaskedMedia();
     if (config.displayMediaPicker) installDisplayMedia();
     else restoreDisplayMedia();
     if (config.fieldTiming) setFieldTiming(true);

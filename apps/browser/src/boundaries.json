@@ -465,6 +465,17 @@
       ]
     },
     {
+      "id": "gpui-page-message:autoplayAsk",
+      "source": "frame",
+      "guard": "No payload is read: page_script.js sends it only for a trusted pageshow with persisted set, once per restore from the back/forward cache. The app answers the asking frame alone with one boolean it computed from the site's own Autoplay setting and Block autoplay on every site; when the settings don't load it answers nothing, so the page keeps what it has",
+      "detected": false,
+      "checks": [
+        "crates/ardia-engine/src/page_script.js#autoplayAsk",
+        "crates/ardia-app/src/media.rs#fn a_page_back_from_the_cache_is_told_again_whether_its_site_blocks_autoplay",
+        "crates/ardia-app/src/media.rs#fn a_page_back_from_the_cache_keeps_what_it_has_when_the_site_settings_don_t_load"
+      ]
+    },
+    {
       "id": "page-script-listener:pointerlockchange",
       "source": "page",
       "guard": "enum state only"

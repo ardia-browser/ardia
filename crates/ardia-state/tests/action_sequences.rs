@@ -2,10 +2,11 @@ mod common;
 
 use ardia_state::actions::{Action, GroupPatch, NewTab, PageUpdate};
 use ardia_state::ids::{GroupId, ProfileId, SplitId, TabId, WindowId};
-use ardia_state::model::{Orientation, TabPin};
+use ardia_state::model::{Orientation, PageKind, TabPin};
 use ardia_state::settings::{AfterClosingTab, NewTabPosition, SettingsPatch};
 use ardia_state::splits::{PaneDirection, SplitSide};
 use ardia_state::state::BrowserState;
+use ardia_state::tab_layout::TabLayout;
 use ardia_state::windows::WindowKind;
 use common::{World, check_invariants, reloaded};
 use proptest::prelude::*;
@@ -67,6 +68,7 @@ enum Op {
     DeleteGroup(u8),
     ClearRecentlyClosed(Option<u8>),
     SplitLinkTab(u8, u8),
+    RestoreLayout(u8, u8, bool),
 }
 
 fn op() -> impl Strategy<Value = Op> {
@@ -127,6 +129,7 @@ fn op() -> impl Strategy<Value = Op> {
         1 => n.prop_map(Op::DeleteGroup),
         1 => proptest::option::of(n).prop_map(Op::ClearRecentlyClosed),
         1 => (n, n).prop_map(|(t, p)| Op::SplitLinkTab(t, p)),
+        2 => (n, n, any::<bool>()).prop_map(|(from, to, close)| Op::RestoreLayout(from, to, close)),
     ]
 }
 
@@ -424,6 +427,11 @@ fn action(s: &BrowserState, op: &Op) -> Option<Action> {
             tab: tab(t)?,
             page: tab(page)?,
         },
+        Op::RestoreLayout(from, to, close_others) => Action::RestoreLayout {
+            window: window(to)?,
+            layout: Box::new(TabLayout::of(s, &window(from)?, None)?),
+            close_others: *close_others,
+        },
     })
 }
 
@@ -447,6 +455,80 @@ proptest! {
         check_invariants(&once);
         let twice = reloaded(&once, w.now + 1);
         prop_assert_eq!(once.session_json(), twice.session_json());
+    }
+}
+
+fn layout_shape(mut layout: TabLayout) -> TabLayout {
+    layout.window = None;
+    layout.profile = None;
+    for tab in &mut layout.tabs {
+        tab.id = None;
+        tab.pin_key = None;
+        tab.profile = None;
+    }
+    for group in &mut layout.groups {
+        group.id = None;
+    }
+    for folder in &mut layout.folders {
+        folder.id = None;
+    }
+    for split in &mut layout.splits {
+        split.id = None;
+    }
+    layout
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: std::env::var("ARDIA_STATE_CASES").ok().and_then(|n| n.parse().ok()).unwrap_or(200), max_shrink_iters: 4000, ..ProptestConfig::default() })]
+
+    #[test]
+    fn any_window_s_layout_restores_into_a_new_window_unchanged(ops in proptest::collection::vec(op(), 1..60)) {
+        let mut w = World::new();
+        w.open();
+        for op in &ops {
+            if let Some(action) = action(&w.state, op) {
+                let _ = w.try_act(action);
+            }
+        }
+        let windows: Vec<WindowId> = w
+            .state
+            .window_order
+            .iter()
+            .filter(|id| w.state.windows[*id].kind == WindowKind::Main)
+            .cloned()
+            .collect();
+        for from in windows {
+            let Some(saved) = TabLayout::of(&w.state, &from, None) else { continue };
+            if saved.tabs.is_empty() {
+                continue;
+            }
+            let to = w.act(Action::OpenWindow {
+                kind: WindowKind::Main,
+                profile: saved.profile.clone(),
+                url: None,
+                frame: None,
+            }).window.expect("a window");
+            let shown = format!("{saved:?}");
+            let restored = w.try_act(Action::RestoreLayout {
+                window: to.clone(),
+                layout: Box::new(saved.clone()),
+                close_others: true,
+            });
+            prop_assert!(restored.is_ok(), "{:?} refused {}", restored, shown);
+            check_invariants(&w.state);
+            let mut read = TabLayout::of(&w.state, &to, saved.profile.as_ref()).expect("the new window");
+            for (now, was) in read.tabs.iter_mut().zip(&saved.tabs) {
+                let live = now.id.as_ref().is_some_and(|id| {
+                    !matches!(w.state.tabs[id].page.kind, PageKind::Idle | PageKind::Asleep)
+                });
+                if live {
+                    now.url = was.url.clone();
+                    now.title = was.title.clone();
+                    now.favicon = was.favicon.clone();
+                }
+            }
+            prop_assert_eq!(layout_shape(read), layout_shape(saved));
+        }
     }
 }
 

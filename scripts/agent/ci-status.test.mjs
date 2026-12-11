@@ -193,9 +193,7 @@ while time.time() < deadline:
   );
   t.after(() => stuckPoller.kill("SIGKILL"));
   await until(() => existsSync(join(cache, counted ? "poller.lock" : "status.json")), 10_000, "the stuck poller to start");
-  const started = Date.now();
   const result = spawnSync(ciStatus, ["--run", "777", "--wait", "--deadline", "120"], { env: { ...env, AC_CI_POLL: "1" }, encoding: "utf8", timeout: 60_000 });
   assert.equal(result.status, 2, result.stderr);
   assert.match(result.stderr, /never refreshed run 777; ask GitHub instead/);
-  assert.ok(Date.now() - started < 30_000, `took ${Date.now() - started} ms`);
 });

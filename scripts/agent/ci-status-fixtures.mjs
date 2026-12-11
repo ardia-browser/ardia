@@ -21,7 +21,7 @@ writeFileSync(
 echo "$*" >> "$FAKE_GH_LOG"
 [ -z "$FAKE_GH_PARENT_LOG" ] || echo "$PPID" >> "$FAKE_GH_PARENT_LOG"
 [ -n "$FAKE_GH_DOWN" ] && { echo "\${FAKE_GH_DOWN_MESSAGE:-HTTP 403: API rate limit exceeded}" >&2; exit 1; }
-[ -n "$FAKE_GH_SLOW" ] && sleep "$FAKE_GH_SLOW"
+[ -n "$FAKE_GH_HOLD" ] && for _ in $(seq 1200); do [ -e "$FAKE_GH_HOLD" ] || [ ! -d "$FAKE_DIR" ] && break; sleep 0.1; done
 case "$*" in "api graphql"*) [ -n "$FAKE_GH_GRAPHQL_DOWN" ] && { echo "gh: API rate limit already exceeded for user ID 1." >&2; exit 1; } ;; esac
 [ "$*" = "api rate_limit" ] && { echo '{"resources":{"core":{"remaining":4000,"reset":0},"graphql":{"remaining":0,"reset":'$(( $(date +%s) + 3600 ))'}}}'; exit 0; }
 case "$*" in

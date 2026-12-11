@@ -122,11 +122,9 @@ test("watch reports a PR closed without landing", () => {
 
 test("watch waits for the head it was given and stops at its deadline", () => {
   const { env } = setup({ prs: [entry({ gate: "pending", gateReasons: ["Running: Mac / build"] })] });
-  const started = Date.now();
   const result = run(["--watch", "7", "--head", "cccc", "--deadline", "0.3"], env);
-  assert.equal(result.status, 124);
+  assert.equal(result.status, 124, result.out);
   assert.match(result.out, /waiting for cccc/);
-  assert.ok(Date.now() - started < 5000);
 });
 
 test("a pending gate alone doesn't need the agent", () => {

@@ -3,6 +3,7 @@ mod common;
 use ardia_state::actions::{Action, NewTab};
 use ardia_state::ids::SplitId;
 use ardia_state::persistence::DataDir;
+use ardia_state::persistence::migrations::WRITTEN_SESSION_VERSION;
 use ardia_state::persistence::session::{LoadOptions, SESSION, SessionSource};
 use ardia_state::store::load_state;
 use common::{World, assert_same_document, check_invariants, data_dir_with};
@@ -34,6 +35,7 @@ fn launch_stamped(doc: &Value, state: &ardia_state::state::BrowserState) -> Valu
         );
     }
     let mut out = doc.clone();
+    out["version"] = json!(WRITTEN_SESSION_VERSION);
     if let Some(settings) = out.get_mut("settings").and_then(Value::as_object_mut) {
         settings
             .entry("tabStripMode")

@@ -3,7 +3,9 @@ use crate::groups::{FOLDER_LOOKS, TabGroup, bounded_folder_looks};
 use crate::ids::{ContainerId, GroupId, ProfileId, SplitId, TabId, WindowId};
 use crate::json::Fields;
 use crate::model::Millis;
-use crate::persistence::migrations::{ROW_KEYS, SESSION_VERSION, listed_rows, migrate_session};
+use crate::persistence::migrations::{
+    ROW_KEYS, SESSION_VERSION, WRITTEN_SESSION_VERSION, listed_rows, migrate_session,
+};
 use crate::persistence::{DataDir, JsonProblem, Limits, PersistError, guard, version_field};
 use crate::profiles::Profile;
 use crate::settings::{Settings, SettingsMeta, with_retired_defaults};
@@ -612,7 +614,7 @@ pub fn load<T>(
         report.dropped_rows = lost;
         report.windows_realigned_to_auto_hide_tabs = realigned;
         files.keep_aside |= lost > 0;
-        if from < SESSION_VERSION {
+        if from < WRITTEN_SESSION_VERSION {
             files.premigration = Some(original_text(&bytes)).filter(|t| !t.is_empty());
         }
         return Loaded {

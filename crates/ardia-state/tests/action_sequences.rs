@@ -693,6 +693,9 @@ proptest! {
                     now.title = was.title.clone();
                     now.favicon = was.favicon.clone();
                 }
+                if was.url.is_empty() {
+                    now.pinned_url = was.pinned_url.clone();
+                }
             }
             prop_assert_eq!(layout_shape(read), layout_shape(saved));
         }
@@ -788,7 +791,9 @@ fn a_crafted_tile_naming_a_mirrored_grouped_pin_keeps_the_pinned_group_whole() {
     };
     let plain = (0, None, None, None, false);
     let tile = (1, None, None, None, false);
-    replay(&[
+    let mut w = World::new();
+    w.open();
+    for op in [
         Navigate(0),
         Pin(0, 2),
         NewTab(0, false, None, false),
@@ -808,13 +813,47 @@ fn a_crafted_tile_naming_a_mirrored_grouped_pin_keeps_the_pinned_group_whole() {
         OpenWindow(0, false),
         FocusWindow(0),
         FocusWindow(0),
-        RestoreCrafted(
-            91,
-            crafted(
-                vec![plain, plain, plain, (1, None, None, Some(2), false)],
-                Some(3),
-            ),
-            false,
+    ] {
+        if let Some(action) = action(&w.state, &op) {
+            let _ = w.try_act(action);
+        }
+    }
+    let last = RestoreCrafted(
+        91,
+        crafted(
+            vec![plain, plain, plain, (1, None, None, Some(2), false)],
+            Some(3),
         ),
-    ]);
+        false,
+    );
+    let target = match action(&w.state, &last) {
+        Some(Action::RestoreLayout { window, .. }) => window,
+        other => panic!("the last restore names a window: {other:?}"),
+    };
+    let named = w.state.windows[&target]
+        .tab_ids
+        .get(2)
+        .cloned()
+        .expect("the window's third tab");
+    let grouped_pin =
+        w.state.group_of(named.as_str()).is_some() && w.state.in_pinned_container(named.as_str());
+    let made = w
+        .act(action(&w.state, &last).expect("the restore"))
+        .layout
+        .expect("restored");
+    check_invariants(&w.state);
+    let tile = &made.tabs[3];
+    assert!(
+        w.state.group_of(tile.as_str()).is_none(),
+        "the tile sits outside any group"
+    );
+    assert!(grouped_pin, "the setup names a pin inside a pinned group");
+    assert_ne!(
+        *tile, named,
+        "a grouped pin isn't pulled out to stand in for a tile"
+    );
+    assert!(
+        w.state.group_of(named.as_str()).is_some(),
+        "the grouped pin stays in its mirrored group"
+    );
 }

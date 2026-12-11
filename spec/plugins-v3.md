@@ -118,7 +118,10 @@ says it has no special access. Installing an official plugin turns it on.
 ## Saving and restoring a tab layout
 
 `layout({ windowId?, profile? })` in `ardia/tabs` reads one window's tabs in one profile (the
-window's shown profile by default) as `{ windowId, profile, tabs, groups, folders, splits }`.
+window's shown profile by default) as `{ windowId, profile, tabs, groups, folders, splits }`. It
+reads the same window `restoreLayout` would pick, refuses a Little Ardia window, and refuses a
+window that holds more than 500 tabs or 256 groups instead of returning a layout that can't be put
+back.
 `restoreLayout(options)` takes the same shape, so `restoreLayout({ ...layout(), closeOthers: true })`
 puts a window back as it was, as long as the plugin may open every tab's URL (see below).
 
@@ -126,8 +129,9 @@ puts a window back as it was, as long as the plugin may open every tab's URL (se
   Windows grant. Left out, it is the most recently focused such window, so a focused Little Ardia
   window is passed over. A window that has closed is refused, so a layout kept for later (after a
   restart, say) drops `windowId` or names a window that is open now.
-- Tabs come back in the order given, with their pins (`pinKind`, `homeUrl`) and pinned tile
-  folders (`folderId`, naming an entry in `folders`).
+- Tabs come back in the order given, with their pins (`pinKind`, `homeUrl`), pinned tile folders
+  (`folderId`, naming an entry in `folders`), the name the user gave them (`customTitle`) and their
+  container (`container`, which must be one of the tab's profile's containers).
 - Groups come back from `groups`, which tabs name by `groupId`. Each keeps its `title`, `color`,
   `icon`, `collapsed` and `pinned` state, and nests under `parentId`.
 - Splits come back from `splits`: `orientation` and `slots` of `{ tabId, size }` or
@@ -140,16 +144,23 @@ puts a window back as it was, as long as the plugin may open every tab's URL (se
 - It is all or nothing. Every URL is checked as `open` checks it, so a plugin without the Browser
   capability restores only http, https, `about:blank`, new-tab and blank tabs. The whole layout is
   then placed in one state change. If any part can't be placed (a URL the plugin can't open, an id
-  that names nothing, a group loop, a split of one tab, a pinned tile inside a group, more than 500
-  tabs), the call fails naming the entry, and nothing changes.
+  that names nothing, a group loop, a split of one tab, a pinned tile inside a group, a pinned
+  group nested in an unpinned one, a container the profile doesn't have, more than 500 tabs), the
+  call fails naming the entry, and nothing changes. When the given order already fits the window
+  (pins first, each split's panes side by side), it is kept exactly.
 - Restored tabs come back asleep, showing their saved `title` and `favicon` (an http, https or
   `data:image` URL). Only the front tab loads: the one marked `active`, or, when `closeOthers`
-  replaced the window's tabs and none is marked, the first unpinned one. Otherwise the front tab
-  stays as it was.
+  replaced the window's tabs and none is marked, the first unpinned one. When the front tab sits
+  in a split, the split's other panes are on screen too, so they load with it. Otherwise the front
+  tab stays as it was.
 - Pins are shared by every window of the profile. A pinned entry whose `pinKey` (or `id`) names a
   pin already in the window reuses that pin instead of adding a copy, keeps its folder, and leaves
   a loaded page as it is. A pin inside a pinned group is reused only by an entry in a group, and a
-  plain pin only by an entry outside one, so a pinned group shared by every window stays whole.
+  plain pin only by an entry outside one, so a pinned group shared by every window stays whole. A
+  pin that has to be made again keeps its `pinKey` when no other tab of the profile uses it, so
+  restoring the same layout twice reuses it the second time. A reused pin takes the entry's
+  `homeUrl`, or its `url` when there is none, and a sleeping pin that moves to another address
+  drops the page it had saved.
   `restoreLayout` never deletes a pin.
 - `closeOthers` closes the window's other tabs in the restored profiles into Recently Closed, as
   closing them by hand does, so pins it doesn't reuse go to sleep and stay.

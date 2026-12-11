@@ -94,21 +94,27 @@ impl Tx<'_> {
                         .unwrap_or_else(|| url.clone())
                 })
                 .filter(|home| !home.is_empty());
+            let pinned_entry = pin.is_some() || pinned_group;
+            let custom_title = spec
+                .custom_title
+                .clone()
+                .filter(|title| !title.trim().is_empty());
+            let container = self.owned_container(&checked.profiles[i], spec.container.clone());
             let id = match &reused[i] {
                 Some(id) => {
-                    let named_home = home
-                        .is_some()
-                        .then(|| spec.pinned_url.clone())
-                        .flatten()
-                        .filter(|h| !h.is_empty());
                     if let Some(t) = self.tab_mut(id) {
                         t.pin = pin;
-                        t.pinned_url = named_home;
+                        t.pinned_url = home;
                         t.muted = spec.muted;
+                        t.custom_title = custom_title;
                         if matches!(t.page.kind, PageKind::Idle | PageKind::Asleep) {
+                            if t.url != url || t.container_id != container {
+                                t.page.wake = None;
+                            }
                             t.url = url;
                             t.title = spec.title.clone();
                             t.favicon = spec.favicon.clone();
+                            t.container_id = container;
                         }
                     }
                     id.clone()
@@ -125,8 +131,10 @@ impl Tx<'_> {
                     tab.pin = pin;
                     tab.pinned_url = home;
                     tab.muted = spec.muted;
+                    tab.custom_title = custom_title;
                     tab.page = TabPage::IDLE;
-                    tab.container_id = self.owned_container(&profile, None);
+                    tab.container_id = container;
+                    tab.pin_key = self.kept_pin_key(&id, &profile, spec, pinned_entry);
                     Arc::make_mut(&mut self.s.tabs).insert(id.clone(), Arc::new(tab));
                     self.note_tab(&id, Topics::TABS, false);
                     id
@@ -182,7 +190,7 @@ impl Tx<'_> {
             push_unique(&mut self.out.changes.splits, &view.id);
             self.splits_mut().insert(view.id.clone(), Arc::new(view));
         }
-        self.reorder_window(window);
+        self.settle_layout_order(window);
         let front = layout.active.map(|i| placed[i].clone()).or_else(|| {
             close_others.then(|| {
                 placed
@@ -206,7 +214,8 @@ impl Tx<'_> {
                 })
                 .collect();
             if !closing.is_empty() {
-                self.close_tabs_recording(&closing, false, true);
+                let keep: HashSet<TabId> = placed.iter().cloned().collect();
+                self.close_tabs_keeping(&closing, false, true, &keep);
             }
         }
         self.out.window = Some(window.clone());
@@ -341,6 +350,27 @@ impl Tx<'_> {
                 }
             }
         }
+        for (i, spec) in layout.tabs.iter().enumerate() {
+            if spec.container.is_some()
+                && self
+                    .owned_container(&profiles[i], spec.container.clone())
+                    .is_none()
+            {
+                return Err(ActionError::Invalid(
+                    "a tab names a container its profile doesn't have",
+                ));
+            }
+        }
+        if layout
+            .groups
+            .iter()
+            .enumerate()
+            .any(|(g, group)| group.pinned != layout.groups[roots[g]].pinned)
+        {
+            return Err(ActionError::Invalid(
+                "a nested group must be pinned exactly when its outer group is",
+            ));
+        }
         if layout.active.is_some_and(|a| a >= tabs) {
             return Err(ActionError::Invalid("the front tab isn't in the layout"));
         }
@@ -434,11 +464,24 @@ impl Tx<'_> {
             else {
                 continue;
             };
+            let members_now: HashSet<&TabId> = members[g].iter().collect();
+            let emptied_here =
+                |was: &&Arc<TabGroup>| was.profile_id == profile && !next.contains_key(&was.id);
             let emptied = spec
                 .id
                 .as_ref()
                 .and_then(|id| groups_before.get(id))
-                .filter(|was| was.profile_id == profile && !next.contains_key(&was.id));
+                .filter(emptied_here)
+                .or_else(|| {
+                    groups_before
+                        .values()
+                        .filter(emptied_here)
+                        .filter(|was| {
+                            !was.tab_ids.is_empty()
+                                && was.tab_ids.iter().all(|t| members_now.contains(t))
+                        })
+                        .min_by_key(|was| was.id.clone())
+                });
             let id = emptied.map_or_else(|| self.ids.group(), |was| was.id.clone());
             let mut group = TabGroup::new(
                 id.clone(),
@@ -473,5 +516,96 @@ impl Tx<'_> {
             }
         }
         made
+    }
+
+    fn kept_pin_key(
+        &self,
+        id: &TabId,
+        profile: &ProfileId,
+        spec: &crate::saved_layout::LayoutTab,
+        pinned: bool,
+    ) -> Option<String> {
+        let key = spec
+            .pin_key
+            .as_deref()
+            .filter(|k| pinned && !k.is_empty())?;
+        let taken = self
+            .s
+            .tabs
+            .values()
+            .any(|t| &t.profile_id == profile && (t.pin_key() == key || t.id.as_str() == key));
+        if taken {
+            return None;
+        }
+        super::pin_mirror::key_field(id.as_str(), key)
+    }
+
+    fn order_holds(&self, window: &WindowId, order: &[TabId]) -> bool {
+        let members = groups::pinned_group_members(&self.s.groups);
+        let rank = |id: &TabId| {
+            self.s
+                .tabs
+                .get(id)
+                .map_or(2, |t| crate::state::section_rank(t, &members))
+        };
+        if !order
+            .windows(2)
+            .all(|pair| rank(&pair[0]) <= rank(&pair[1]))
+        {
+            return false;
+        }
+        let at: HashMap<&TabId, usize> = order.iter().enumerate().map(|(i, id)| (id, i)).collect();
+        let together = |ids: &mut dyn Iterator<Item = &TabId>| {
+            let mut spots: Vec<usize> = ids.filter_map(|id| at.get(id).copied()).collect();
+            spots.sort_unstable();
+            match (spots.first(), spots.last()) {
+                (Some(first), Some(last)) => last - first + 1 == spots.len(),
+                _ => true,
+            }
+        };
+        let groups_together = self
+            .s
+            .groups
+            .values()
+            .filter(|g| g.window_id == *window && !g.pinned)
+            .all(|g| together(&mut g.tab_ids.iter()));
+        let splits_together = self
+            .s
+            .splits
+            .values()
+            .filter(|s| s.window_id == *window)
+            .all(|s| {
+                let panes = s.tab_ids();
+                [1, 2].into_iter().all(|section| {
+                    together(&mut panes.iter().filter(|p| {
+                        self.s
+                            .tabs
+                            .get(*p)
+                            .is_some_and(|t| crate::state::section_rank(t, &members) == section)
+                    }))
+                })
+            });
+        groups_together && splits_together
+    }
+
+    fn settle_layout_order(&mut self, window: &WindowId) {
+        let wanted = self
+            .s
+            .windows
+            .get(window)
+            .map(|w| w.tab_ids.clone())
+            .unwrap_or_default();
+        self.reorder_window(window);
+        if !self.order_holds(window, &wanted) {
+            return;
+        }
+        if let Some(w) = self.window_mut(window)
+            && w.tab_ids != wanted
+        {
+            w.tab_ids = wanted.clone();
+        }
+        if let Some(groups) = groups::synced_group_order(&self.s.groups, window, &wanted) {
+            self.set_groups(groups);
+        }
     }
 }

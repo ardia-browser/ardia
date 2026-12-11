@@ -6,7 +6,7 @@ use ardia_state::saved_layout::{
     LayoutFolder, LayoutGroup, LayoutPin, LayoutSlot, LayoutSplit, LayoutTab, MAX_LAYOUT_GROUPS,
     MAX_LAYOUT_TABS, SavedLayout,
 };
-use ardia_state::{GroupId, ProfileId, TabId};
+use ardia_state::{ContainerId, GroupId, ProfileId, TabId};
 use serde_json::{Map, Value, json};
 
 use super::browser::MAX_URL_BYTES;
@@ -21,13 +21,13 @@ const ORIENTATION: &str = "\"horizontal\" | \"vertical\"";
 
 pub fn layout_type() -> String {
     format!(
-        "{{ windowId: string; profile: string; tabs: Array<{{ id: string; url: string; title: string; favicon: string | null; pinKind: \"tile\" | \"row\" | null; homeUrl: string | null; pinKey: string | null; profile: string; active: boolean; muted: boolean; groupId: string | null; folderId: string | null }}>; groups: Array<{{ id: string; title: string; color: {COLOR} | null; icon: string | null; collapsed: boolean; pinned: boolean; parentId: string | null }}>; folders: Array<{{ id: string; name: string }}>; splits: Array<{{ id: string; orientation: {ORIENTATION}; slots: Array<{{ tabId: string; size: number }} | {{ stack: [string, string]; size: number; stackSizes: [number, number] }}> }}> }}"
+        "{{ windowId: string; profile: string; tabs: Array<{{ id: string; url: string; title: string; customTitle: string | null; container: string | null; favicon: string | null; pinKind: \"tile\" | \"row\" | null; homeUrl: string | null; pinKey: string | null; profile: string; active: boolean; muted: boolean; groupId: string | null; folderId: string | null }}>; groups: Array<{{ id: string; title: string; color: {COLOR} | null; icon: string | null; collapsed: boolean; pinned: boolean; parentId: string | null }}>; folders: Array<{{ id: string; name: string }}>; splits: Array<{{ id: string; orientation: {ORIENTATION}; slots: Array<{{ tabId: string; size: number }} | {{ stack: [string, string]; size: number; stackSizes: [number, number] }}> }}> }}"
     )
 }
 
 pub fn restore_type() -> String {
     format!(
-        "{{ windowId?: string; profile?: string; closeOthers?: boolean; tabs: Array<{{ id?: string; url: string; title?: string; favicon?: string | null; pin?: \"tile\" | \"row\" | boolean; pinKind?: \"tile\" | \"row\" | null; homeUrl?: string | null; pinKey?: string | null; profile?: string; active?: boolean; muted?: boolean; groupId?: string | null; folderId?: string | null }}>; groups?: Array<{{ id: string; title?: string; color?: {COLOR} | null; icon?: string | null; collapsed?: boolean; pinned?: boolean; parentId?: string | null }}>; folders?: Array<{{ id: string; name?: string }}>; splits?: Array<{{ id?: string; orientation?: {ORIENTATION}; slots: Array<{{ tabId: string; size?: number }} | {{ stack: [string, string]; size?: number; stackSizes?: [number, number] }}> }}> }}"
+        "{{ windowId?: string; profile?: string; closeOthers?: boolean; tabs: Array<{{ id?: string; url: string; title?: string; customTitle?: string | null; container?: string | null; favicon?: string | null; pin?: \"tile\" | \"row\" | boolean; pinKind?: \"tile\" | \"row\" | null; homeUrl?: string | null; pinKey?: string | null; profile?: string; active?: boolean; muted?: boolean; groupId?: string | null; folderId?: string | null }}>; groups?: Array<{{ id: string; title?: string; color?: {COLOR} | null; icon?: string | null; collapsed?: boolean; pinned?: boolean; parentId?: string | null }}>; folders?: Array<{{ id: string; name?: string }}>; splits?: Array<{{ id?: string; orientation?: {ORIENTATION}; slots: Array<{{ tabId: string; size?: number }} | {{ stack: [string, string]; size?: number; stackSizes?: [number, number] }}> }}> }}"
     )
 }
 
@@ -59,6 +59,8 @@ pub fn layout_json(layout: &SavedLayout) -> Value {
             "id": tab_id(i),
             "url": t.url,
             "title": t.title,
+            "customTitle": t.custom_title,
+            "container": t.container.as_ref().map(ToString::to_string),
             "favicon": t.favicon,
             "pinKind": t.pin.map(|pin| match pin {
                 LayoutPin::Tile => "tile",
@@ -98,6 +100,22 @@ pub fn layout_json(layout: &SavedLayout) -> Value {
             }).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
     })
+}
+
+pub fn fits_a_restore(layout: &SavedLayout) -> Result<(), String> {
+    if layout.tabs.len() > MAX_LAYOUT_TABS {
+        return Err(format!(
+            "this window holds {} tabs, and a layout holds at most {MAX_LAYOUT_TABS}",
+            layout.tabs.len()
+        ));
+    }
+    if layout.groups.len() > MAX_LAYOUT_GROUPS {
+        return Err(format!(
+            "this window holds {} groups, and a layout holds at most {MAX_LAYOUT_GROUPS}",
+            layout.groups.len()
+        ));
+    }
+    Ok(())
 }
 
 fn clip(text: &str, most: usize) -> String {
@@ -250,8 +268,20 @@ pub fn parse_restore(
         if flag(fields, "active") && active.is_none() {
             active = Some(i);
         }
+        let container = text(fields, "container")
+            .map(|raw| {
+                (raw.len() <= MAX_LAYOUT_ID_BYTES)
+                    .then(|| ContainerId::new(raw))
+                    .ok_or_else(|| {
+                        format!("{at}.container must be at most {MAX_LAYOUT_ID_BYTES} bytes")
+                    })
+            })
+            .transpose()?;
         layout_tabs.push(LayoutTab {
             id: None,
+            custom_title: text(fields, "customTitle")
+                .map(|title| clip(title, MAX_LAYOUT_TITLE_BYTES)),
+            container,
             pin_key,
             url,
             title: clip(
@@ -338,6 +368,10 @@ pub fn parse_restore(
                     }
                 })
                 .collect::<Result<Vec<_>, String>>()?;
+            let panes: usize = slots.iter().map(|slot| slot.tabs().len()).sum();
+            if !(2..=ardia_state::splits::MAX_SPLIT_PANES).contains(&panes) {
+                return Err(format!("splits[{i}] must hold two or three tabs"));
+            }
             Ok(LayoutSplit {
                 id: None,
                 orientation,
@@ -478,6 +512,17 @@ mod tests {
                 json!({ "tabs": vec![json!({ "url": "https://a.example/" }); MAX_LAYOUT_TABS + 1] }),
                 "tabs holds at most",
             ),
+            (
+                json!({ "tabs": [
+                    { "id": "a", "url": "https://a.example/" },
+                    { "id": "b", "url": "https://b.example/" },
+                    { "id": "c", "url": "https://c.example/" },
+                ], "splits": [
+                    { "slots": [{ "tabId": "a" }, { "tabId": "b" }] },
+                    { "slots": [{ "tabId": "c" }] },
+                ] }),
+                "splits[1] must hold two or three tabs",
+            ),
         ] {
             let error = parse(options.clone()).err().unwrap_or_default();
             assert!(error.contains(place), "{options}: {error}");
@@ -569,5 +614,41 @@ mod tests {
         assert_eq!(back.groups[0].color, Some(GroupColor::Green));
         assert_eq!(back.splits[0].slots, layout.splits[0].slots);
         assert_eq!(back.active, Some(1));
+    }
+
+    #[test]
+    fn a_window_too_big_to_restore_is_refused_when_it_is_read() {
+        let tabs = |n: usize| SavedLayout {
+            tabs: vec![LayoutTab::default(); n],
+            ..SavedLayout::default()
+        };
+        assert!(fits_a_restore(&tabs(MAX_LAYOUT_TABS)).is_ok());
+        assert!(
+            fits_a_restore(&tabs(MAX_LAYOUT_TABS + 1))
+                .err()
+                .is_some_and(|e| e.contains("at most 500"))
+        );
+        let groups = SavedLayout {
+            groups: vec![LayoutGroup::default(); MAX_LAYOUT_GROUPS + 1],
+            ..tabs(1)
+        };
+        assert!(fits_a_restore(&groups).is_err());
+    }
+
+    #[test]
+    fn custom_titles_and_containers_round_trip() {
+        let layout = SavedLayout {
+            tabs: vec![LayoutTab {
+                id: Some(TabId::new("t1")),
+                url: "https://a.example/".into(),
+                custom_title: Some("Quarterly".into()),
+                container: Some(ContainerId::new("ctr-work")),
+                ..LayoutTab::default()
+            }],
+            ..SavedLayout::default()
+        };
+        let back = parse(layout_json(&layout)).expect("the read parses").layout;
+        assert_eq!(back.tabs[0].custom_title.as_deref(), Some("Quarterly"));
+        assert_eq!(back.tabs[0].container, Some(ContainerId::new("ctr-work")));
     }
 }

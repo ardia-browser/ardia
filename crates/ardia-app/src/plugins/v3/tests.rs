@@ -2253,19 +2253,36 @@ fn restore_layout_lands_in_a_main_window_when_a_little_ardia_window_has_focus() 
         &[(
             "main.ts",
             r#"
-import { restoreLayout } from "ardia/tabs";
+import { layout, restoreLayout } from "ardia/tabs";
 import { set } from "ardia/storage";
 async function run() {
+  const read: any = layout();
+  let refused = "";
+  try {
+    layout({ windowId: "LITTLE" });
+  } catch (error: any) {
+    refused = String(error?.message ?? error);
+  }
   const empty: any = await restoreLayout({ tabs: [], closeOthers: true });
   const restored: any = await restoreLayout({ tabs: [{ url: "https://placed.example/" }] });
-  await set("result", { empty, restored });
+  await set("result", { read: read?.windowId ?? null, refused, empty, restored });
 }
 void run();
-"#,
+"#
+            .replace("LITTLE", little.as_str())
+            .as_str(),
         )],
     );
     world.approve("layouts");
     let result = world.wait_for_storage("layouts", "result");
+    assert_eq!(result["read"], json!(world.window.to_string()));
+    assert!(
+        result["refused"]
+            .as_str()
+            .is_some_and(|why| why.contains("isn't a main or private window")),
+        "{}",
+        result["refused"]
+    );
     assert_eq!(result["empty"], json!({ "tabIds": [], "groupIds": [] }));
     let placed: Vec<TabId> = result["restored"]["tabIds"]
         .as_array()

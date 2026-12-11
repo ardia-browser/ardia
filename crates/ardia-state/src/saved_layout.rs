@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use crate::groups::{self, GroupColor};
-use crate::ids::{GroupId, ProfileId, SplitId, TabId, WindowId};
+use crate::ids::{ContainerId, GroupId, ProfileId, SplitId, TabId, WindowId};
 use crate::model::{Orientation, TabPin};
 use crate::splits::SplitSlot;
 use crate::state::BrowserState;
@@ -21,8 +21,10 @@ pub struct LayoutTab {
     pub pin_key: Option<String>,
     pub url: String,
     pub title: String,
+    pub custom_title: Option<String>,
     pub favicon: Option<String>,
     pub profile: Option<ProfileId>,
+    pub container: Option<ContainerId>,
     pub pin: Option<LayoutPin>,
     pub pinned_url: Option<String>,
     pub muted: bool,
@@ -174,8 +176,10 @@ impl SavedLayout {
                         .then(|| t.pin_key().to_owned()),
                     url: t.url.clone(),
                     title: t.title.clone(),
+                    custom_title: t.custom_title.clone(),
                     favicon: t.favicon.clone(),
                     profile: Some(t.profile_id.clone()),
+                    container: t.container_id.clone(),
                     pin: t.pin.as_ref().map(|pin| match pin {
                         TabPin::Tile { .. } => LayoutPin::Tile,
                         TabPin::Row => LayoutPin::Row,

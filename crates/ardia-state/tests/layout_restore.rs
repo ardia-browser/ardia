@@ -322,6 +322,31 @@ fn a_layout_that_cannot_be_placed_changes_nothing() {
             },
         ),
         (
+            "a pinned group inside an unpinned one",
+            SavedLayout {
+                tabs: vec![grouped("a.example", 1)],
+                groups: vec![
+                    LayoutGroup::default(),
+                    LayoutGroup {
+                        parent: Some(0),
+                        pinned: true,
+                        ..LayoutGroup::default()
+                    },
+                ],
+                ..SavedLayout::default()
+            },
+        ),
+        (
+            "a container the profile doesn't have",
+            SavedLayout {
+                tabs: vec![LayoutTab {
+                    container: Some("ctr-nowhere".into()),
+                    ..page("a.example")
+                }],
+                ..SavedLayout::default()
+            },
+        ),
+        (
             "a front tab past the end",
             SavedLayout {
                 tabs: vec![page("a.example")],
@@ -649,4 +674,218 @@ fn a_restored_pinned_group_keeps_its_identity_in_every_window() {
     assert_eq!(made.groups, vec![Some(first_group.clone())]);
     assert_eq!(group_in(&w, &first), (first_group, key.clone()));
     assert_eq!(group_in(&w, &second), (second_group, key));
+}
+
+fn pin_count(w: &World, window: &WindowId) -> usize {
+    pins(w, window).len()
+}
+
+#[test]
+fn restoring_the_same_layout_twice_reuses_the_pin_it_recreated() {
+    let mut w = World::new();
+    let win = w.open();
+    let tile = w.open_tab(&win, "a.example");
+    w.act(Action::SetPin {
+        tab: tile.clone(),
+        pin: Some(TabPin::TILE),
+    });
+    w.open_tab(&win, "b.example");
+    let saved = SavedLayout::of(&w.state, &win, None).expect("saved");
+    w.act(Action::SetPin {
+        tab: tile.clone(),
+        pin: None,
+    });
+    w.close(&[&tile]);
+    assert_eq!(pin_count(&w, &win), 0);
+    restore(&mut w, &win, saved.clone(), true);
+    assert_eq!(pin_count(&w, &win), 1);
+    restore(&mut w, &win, saved, true);
+    assert_eq!(
+        pin_count(&w, &win),
+        1,
+        "the recreated pin is reused, not doubled"
+    );
+    check_invariants(&w.state);
+}
+
+#[test]
+fn a_reused_pin_without_a_named_home_takes_the_layout_url() {
+    let mut w = World::new();
+    let win = w.open();
+    let tile = w.open_tab(&win, "a.example");
+    w.act(Action::SetPin {
+        tab: tile.clone(),
+        pin: Some(TabPin::TILE),
+    });
+    w.act(Action::Navigate {
+        tab: tile.clone(),
+        input: "https://elsewhere.example/".into(),
+    });
+    let key = w.state.tabs[&tile].pin_key().to_owned();
+    restore(
+        &mut w,
+        &win,
+        SavedLayout {
+            tabs: vec![LayoutTab {
+                pin_key: Some(key),
+                pin: Some(LayoutPin::Tile),
+                ..page("home.example")
+            }],
+            ..SavedLayout::default()
+        },
+        false,
+    );
+    assert_eq!(
+        w.state.tabs[&tile].pinned_url.as_deref(),
+        Some("https://home.example/")
+    );
+    check_invariants(&w.state);
+}
+
+#[test]
+fn a_reused_sleeping_pin_drops_its_saved_page_when_its_address_changes() {
+    let wake_for = |w: &mut World, url: &str| {
+        let win = w.open();
+        let tile = w.open_tab(&win, "https://a.example/");
+        w.act(Action::SetPin {
+            tab: tile.clone(),
+            pin: Some(TabPin::TILE),
+        });
+        w.open_tab(&win, "https://b.example/");
+        w.act(Action::SleepTabs {
+            tabs: vec![tile.clone()],
+        });
+        assert_eq!(w.state.tabs[&tile].page.kind, PageKind::Asleep);
+        {
+            let tabs = std::sync::Arc::make_mut(&mut w.state.tabs);
+            let tab = std::sync::Arc::make_mut(tabs.get_mut(&tile).expect("the tile"));
+            tab.page.wake = Some(format!("restore:{tile}"));
+        }
+        let key = w.state.tabs[&tile].pin_key().to_owned();
+        let current = w.state.tabs[&tile].url.clone();
+        let url = if url.is_empty() {
+            current
+        } else {
+            url.to_owned()
+        };
+        restore(
+            w,
+            &win,
+            SavedLayout {
+                tabs: vec![LayoutTab {
+                    pin_key: Some(key),
+                    pin: Some(LayoutPin::Tile),
+                    url,
+                    ..LayoutTab::default()
+                }],
+                ..SavedLayout::default()
+            },
+            false,
+        );
+        w.state.tabs[&tile]
+            .page
+            .pending_restore()
+            .map(str::to_owned)
+    };
+    let mut w = World::new();
+    assert_eq!(wake_for(&mut w, "https://other.example/"), None);
+    let mut w = World::new();
+    assert!(
+        wake_for(&mut w, "").is_some(),
+        "the same address keeps its saved page"
+    );
+}
+
+#[test]
+fn a_restored_blank_front_tab_stays_the_only_tab_after_closing_others() {
+    let mut w = World::new();
+    let win = w.open();
+    w.act(Action::UpdateSettings {
+        patch: ardia_state::settings::SettingsPatch::new().set("newTabOpens", "commandBar"),
+        from_sync: false,
+    });
+    w.open_tab(&win, "https://a.example/");
+    let made = restore(
+        &mut w,
+        &win,
+        SavedLayout {
+            tabs: vec![LayoutTab::default()],
+            active: Some(0),
+            ..SavedLayout::default()
+        },
+        true,
+    )
+    .layout
+    .expect("restored");
+    check_invariants(&w.state);
+    assert_eq!(w.order(&win), made.tabs, "no second blank is opened");
+    assert_eq!(w.active(&win), made.tabs[0]);
+}
+
+#[test]
+fn a_pinned_group_restored_into_another_window_keeps_that_window_s_mirror() {
+    let mut w = World::new();
+    let first = w.open();
+    let member = w.open_tab(&first, "a.example");
+    w.act(Action::SetPin {
+        tab: member.clone(),
+        pin: Some(TabPin::Row),
+    });
+    w.act(Action::CreateGroup {
+        tabs: vec![member],
+        name: "Pinned".into(),
+    });
+    w.open_tab(&first, "b.example");
+    let second = w.open();
+    let group_in = |w: &World, window: &WindowId| {
+        w.state
+            .groups
+            .values()
+            .find(|g| g.window_id == *window && g.pinned)
+            .map(|g| (g.id.clone(), g.pin_key().to_owned()))
+            .expect("a pinned group")
+    };
+    let before_first = group_in(&w, &first);
+    let before_second = group_in(&w, &second);
+    let saved = SavedLayout::of(&w.state, &first, None).expect("saved");
+    restore(&mut w, &second, saved, true);
+    check_invariants(&w.state);
+    assert_eq!(group_in(&w, &second), before_second);
+    assert_eq!(group_in(&w, &first), before_first);
+}
+
+#[test]
+fn a_tab_s_container_and_custom_title_come_back() {
+    let mut w = World::new();
+    let first = w.open();
+    let tab = w.open_tab(&first, "a.example");
+    let profile = w.default_profile();
+    let container = w.state.profiles[&profile].containers[0].id.clone();
+    w.act(Action::MoveTabToContainer {
+        tab,
+        container: Some(container.clone()),
+    });
+    let tab = w
+        .order(&first)
+        .into_iter()
+        .find(|t| w.state.tabs[t].container_id.as_ref() == Some(&container))
+        .expect("the tab in its container");
+    w.act(Action::RenameTab {
+        tab,
+        title: Some("Quarterly".into()),
+    });
+    let saved = SavedLayout::of(&w.state, &first, None).expect("saved");
+    let second = w.open();
+    let made = restore(&mut w, &second, saved, true)
+        .layout
+        .expect("restored");
+    check_invariants(&w.state);
+    let back = made
+        .tabs
+        .iter()
+        .map(|t| &w.state.tabs[t])
+        .find(|t| t.url.contains("a.example"))
+        .expect("the restored tab");
+    assert_eq!(back.container_id.as_ref(), Some(&container));
+    assert_eq!(back.custom_title.as_deref(), Some("Quarterly"));
 }

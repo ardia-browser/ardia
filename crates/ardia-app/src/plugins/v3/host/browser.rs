@@ -552,18 +552,38 @@ fn parse_pin(value: Option<&Value>) -> Option<TabPin> {
     }
 }
 
+fn holds_a_layout(state: &BrowserState, window: &WindowId) -> bool {
+    state
+        .window(window.as_str())
+        .is_some_and(|listed| matches!(listed.kind, WindowKind::Main | WindowKind::Incognito))
+}
+
 fn focused_layout_window(state: &BrowserState, private_windows: bool) -> Option<WindowId> {
     state
         .focus_order
         .iter()
         .chain(state.window_order.iter())
-        .filter(|window| {
-            state.window(window.as_str()).is_some_and(|listed| {
-                matches!(listed.kind, WindowKind::Main | WindowKind::Incognito)
-            })
-        })
+        .filter(|window| holds_a_layout(state, window))
         .find(|window| window_visible(state, window, private_windows))
         .cloned()
+}
+
+fn layout_window(
+    state: &BrowserState,
+    options: &serde_json::Map<String, Value>,
+    private_windows: bool,
+) -> Result<Option<WindowId>, String> {
+    let Some(raw) = options.get("windowId").and_then(Value::as_str) else {
+        return Ok(focused_layout_window(state, private_windows));
+    };
+    let window = WindowId::new(raw);
+    if !window_visible(state, &window, private_windows) {
+        return Err(format!("there's no window {raw}"));
+    }
+    if !holds_a_layout(state, &window) {
+        return Err(format!("window {raw} isn't a main or private window"));
+    }
+    Ok(Some(window))
 }
 
 fn restore_layout(
@@ -572,17 +592,8 @@ fn restore_layout(
 ) -> Result<Value, String> {
     let state = ctx.env.state().ok_or(STOPPED)?;
     let private_windows = ctx.effective.private_windows;
-    let window = match options.get("windowId").and_then(Value::as_str) {
-        Some(raw) => {
-            let window = WindowId::new(raw);
-            if !window_visible(&state, &window, private_windows) {
-                return Err(format!("there's no window {raw}"));
-            }
-            window
-        }
-        None => focused_layout_window(&state, private_windows)
-            .ok_or("there's no browser window open")?,
-    };
+    let window =
+        layout_window(&state, options, private_windows)?.ok_or("there's no browser window open")?;
     let browser = ctx.manifest.capabilities.browser;
     let restore = super::layout::parse_restore(
         options,
@@ -780,27 +791,20 @@ pub fn tabs_module_with_watch(ctx: &Arc<PluginCtx>, watch: bool) -> HostModule {
                 let options = options_arg(&args, 0);
                 let state = layout_ctx.env.state().ok_or(STOPPED)?;
                 let private_windows = layout_ctx.effective.private_windows;
-                let window = match options.get("windowId").and_then(Value::as_str) {
-                    Some(raw) => {
-                        let window = WindowId::new(raw);
-                        if !window_visible(&state, &window, private_windows) {
-                            return Err(format!("there's no window {raw}"));
-                        }
-                        window
-                    }
-                    None => match focused_window(&state, private_windows) {
-                        Some(window) => window,
-                        None => return Ok(Value::Null),
-                    },
+                let Some(window) = layout_window(&state, &options, private_windows)? else {
+                    return Ok(Value::Null);
                 };
                 let profile = checked_profile(
                     options.get("profile").and_then(Value::as_str),
                     private_windows,
                 )?;
-                Ok(
+                let Some(layout) =
                     ardia_state::saved_layout::SavedLayout::of(&state, &window, profile.as_ref())
-                        .map_or(Value::Null, |layout| super::layout::layout_json(&layout)),
-                )
+                else {
+                    return Ok(Value::Null);
+                };
+                super::layout::fits_a_restore(&layout)?;
+                Ok(super::layout::layout_json(&layout))
             },
         )
         .async_fn(

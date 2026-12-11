@@ -55,7 +55,7 @@ mod macos {
     const UPLOAD: &str = r#"<!doctype html><title>upload</title><input id="one" type="file" accept="image/*,.txt"><input id="many" type="file" multiple>
 <script>for (const field of document.querySelectorAll("input")) field.addEventListener("change", () => { document.body.dataset[field.id] = [...field.files].map((f) => f.name).join(","); });</script>"#;
     const THEME: &str = r##"<!doctype html><html><head><title>Theme removal</title><meta name="theme-color" content="#2E86DE"></head><body style="margin:0;background:#1E5A3C;min-height:1000px">Theme removal</body></html>"##;
-    const LONG_PROMPT: &str = r#"<!doctype html><title>long-prompt</title><script>addEventListener("load", () => setTimeout(() => { const answer = prompt("Edit Pinned Page", "https://example.com/" + "reading-list/".repeat(12) + "end"); document.title = answer === null ? "prompt-cancelled" : "prompt-answered"; }, 0));</script>"#;
+    const LONG_PROMPT: &str = r#"<!doctype html><title>long-prompt</title><script>addEventListener("load", () => setTimeout(() => { const value = "https://example.com/" + "reading-list/".repeat(12) + "end"; const kept = prompt("Edit Pinned Page", value) === value; const cancelled = prompt("Edit Pinned Page", value) === null; document.title = kept && cancelled ? "prompt-kept-then-cancelled" : "prompt-mismatch"; }, 0));</script>"#;
     const PICKER: &str = include_str!("../assets/content_blocker/element_picker.js");
 
     fn picker_page() -> String {
@@ -549,11 +549,21 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
         wraps: bool,
     }
 
-    fn shown_prompt_field(tab: &TabId) -> Option<PromptField> {
+    fn shown_dialog_view(tab: &TabId, tag: isize) -> Option<Retained<AnyObject>> {
         let web: *mut AnyObject = page::view(tab)?.0.cast();
+        unsafe { msg_send![web, viewWithTag: tag] }
+    }
+
+    fn press_dialog_button(tab: &TabId, tag: isize) -> bool {
+        shown_dialog_view(tab, tag).is_some_and(|button| unsafe {
+            let _: () = msg_send![&*button, performClick: std::ptr::null::<AnyObject>()];
+            true
+        })
+    }
+
+    fn shown_prompt_field(tab: &TabId) -> Option<PromptField> {
+        let field = shown_dialog_view(tab, 998)?;
         unsafe {
-            let field: Option<Retained<AnyObject>> = msg_send![web, viewWithTag: 998isize];
-            let field = field?;
             let is_text_field: bool = msg_send![&*field, isKindOfClass: class!(NSTextField)];
             if !is_text_field {
                 return None;
@@ -613,18 +623,22 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
                     && field.width == 340.0,
             );
         }
-        unsafe {
-            let web: *mut AnyObject = page::view(tab).map_or(std::ptr::null_mut(), |v| v.0.cast());
-            if !web.is_null() {
-                let cancel: Option<Retained<AnyObject>> = msg_send![web, viewWithTag: 1001isize];
-                if let Some(cancel) = cancel {
-                    let _: () = msg_send![&*cancel, performClick: std::ptr::null::<AnyObject>()];
-                }
-            }
-        }
+        let first = shown_dialog_view(tab, 998);
+        let accepted = press_dialog_button(tab, 1000);
+        let next_shown = wait(10, || {
+            shown_dialog_view(tab, 998).is_some_and(|next| {
+                first
+                    .as_ref()
+                    .is_some_and(|first| !std::ptr::eq(&*next, &**first))
+            })
+        });
+        let cancelled = next_shown && press_dialog_button(tab, 1001);
         run.check(
-            "cancelling the long prompt hands the page a null answer",
-            field.is_some() && wait(10, titled(seen, "prompt-cancelled")),
+            "OK hands the page the long value unchanged and Cancel hands it null",
+            field.is_some()
+                && accepted
+                && cancelled
+                && wait(10, titled(seen, "prompt-kept-then-cancelled")),
         );
         unsafe {
             let web: *mut AnyObject = page::view(tab).map_or(std::ptr::null_mut(), |v| v.0.cast());

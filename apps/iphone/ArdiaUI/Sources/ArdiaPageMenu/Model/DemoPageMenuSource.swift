@@ -43,6 +43,7 @@ public final class DemoPageMenuSource: PageMenuSource {
     var facts = sintra
     switch name {
     case "loading": facts.isLoading = true
+    case "app": facts.hasApp = true
     case "private":
       facts.isPrivate = true
       facts.site.permissions = []

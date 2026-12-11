@@ -21,8 +21,7 @@
 
   extension SystemTab {
     var initial: String {
-      let source = host ?? displayTitle
-      return source.first.map { String($0).uppercased() } ?? ""
+      displayTitle.first(where: { $0.isLetter || $0.isNumber }).map { String($0).uppercased() } ?? ""
     }
   }
 #endif

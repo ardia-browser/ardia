@@ -122,7 +122,7 @@ pub fn note_painted_backdrop(window: &str, painted: Option<PanelFallback>) {
     });
 }
 
-fn painted_backdrop(window: &str) -> Option<PanelFallback> {
+pub(crate) fn painted_backdrop(window: &str) -> Option<PanelFallback> {
     PAINTED_BACKDROPS.with(|backdrops| backdrops.borrow().get(window).cloned())
 }
 

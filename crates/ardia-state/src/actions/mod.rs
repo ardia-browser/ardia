@@ -168,6 +168,7 @@ impl<'a> Tx<'a> {
                 .tabs
                 .get(id)
                 .is_some_and(|t| t.profile_id == *profile && self.s.is_empty_card_tab(t))
+                && self.s.group_of(id.as_str()).is_none()
         };
         w.active_tab_ids
             .get(profile)

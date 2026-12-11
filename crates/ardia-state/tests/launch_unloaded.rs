@@ -315,3 +315,32 @@ fn the_config_file_choice_holds_without_a_saved_session_too() {
     let (state, _, _) = load_state(&data, LoadOptions::default(), common::T0);
     assert_eq!(state.settings.on_launch(), OnLaunch::KeepWindowsAndTabs);
 }
+
+#[test]
+fn an_empty_tab_folded_in_a_group_is_left_there_and_a_fresh_one_shows() {
+    let (mut world, window, tabs) = browsing();
+    let grouped = world.open_tab(&window, "");
+    let group = world
+        .act(Action::CreateGroup {
+            tabs: vec![tabs[1].clone(), grouped.clone()],
+            name: "Later".into(),
+        })
+        .group
+        .expect("a group");
+    world.act(Action::ActivateTab {
+        tab: tabs[2].clone(),
+    });
+    keep_unloaded(&mut world);
+    let launched = restart(&world);
+    let shown = launched.active(&window);
+    assert_ne!(shown, grouped);
+    assert!(
+        launched
+            .state
+            .is_empty_card_tab(&launched.state.tabs[&shown])
+    );
+    assert!(launched.state.group_of(shown.as_str()).is_none());
+    assert!(launched.state.groups[&group].tab_ids.contains(&grouped));
+    let again = restart(&launched);
+    assert_eq!(again.active(&window), shown);
+}

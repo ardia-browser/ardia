@@ -81,6 +81,7 @@ struct ArdiaApp: App {
       }
       .onChange(of: scenePhase, initial: true) { _, phase in live?.scenePhaseChanged(phase) }
     }
+    .commands { BrowserCommands(keys: BrowserKeyCommands(controller: deck)) }
   }
 }
 

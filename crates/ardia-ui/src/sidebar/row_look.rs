@@ -244,10 +244,13 @@ pub fn favicon_lift(look: &Look, favicon: &Favicon) -> FaviconLift {
     favicon_lift_on(look, favicon, look.theme.window_tint)
 }
 
-pub fn surfaces_under(look: &Look, fill: Hsla) -> [ardia_theme::RgbaColor; 2] {
-    let fill = Rgba::from(fill);
-    let fill = ardia_theme::RgbaColor::new(fill.r, fill.g, fill.b, fill.a);
-    look.theme.window_tint.map(|tint| fill.over(tint.opaque()))
+pub fn surfaces_under(look: &Look, fills: &[Hsla]) -> [ardia_theme::RgbaColor; 2] {
+    look.theme.window_tint.map(|tint| {
+        fills.iter().fold(tint.opaque(), |under, fill| {
+            let fill = Rgba::from(*fill);
+            ardia_theme::RgbaColor::new(fill.r, fill.g, fill.b, fill.a).over(under)
+        })
+    })
 }
 
 pub fn favicon_lift_on(
@@ -754,7 +757,7 @@ mod tests {
         )));
         let grey_sidebar = [ardia_theme::RgbaColor::hex(0x606060); 2];
         assert_eq!(favicon_lift_on(&look, &favicon, grey_sidebar).chip, None);
-        let pill = surfaces_under(&look, gpui::rgb(0x141617).into());
+        let pill = surfaces_under(&look, &[gpui::rgb(0x141617).into()]);
         assert_eq!(
             pill.map(|surface| surface.to_u8()),
             [[0x14, 0x16, 0x17, 255]; 2]

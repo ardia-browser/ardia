@@ -17,7 +17,7 @@ use gpui::{
 use crate::msg::{MenuTarget, Msg};
 use crate::primitives::controls::{IconButton, tooltip};
 use crate::primitives::fade_label::fade_label;
-use crate::primitives::favicon::render_favicon;
+use crate::primitives::favicon::{Favicon, render_favicon};
 use crate::primitives::glass::{GlassState, control_glass};
 use crate::primitives::glass_states::{
     GLASS_CONTROL_GROUP, GlassBacking, GlassStates, stateful_glass,
@@ -313,6 +313,45 @@ fn selected_container_wash(
     }
 }
 
+fn selected_fills(
+    p: &crate::look::Palette,
+    band: Option<Hsla>,
+    container: Option<row_look::ContainerMark>,
+) -> Vec<Hsla> {
+    let mut fills = vec![p.card];
+    fills.extend(band);
+    fills.extend(
+        container
+            .filter(|mark| mark.style == ContainerIndicator::Tint)
+            .map(|mark| mark.color.opacity(row_look::CONTAINER_TINT_ALPHA)),
+    );
+    fills
+}
+
+fn chip_favicon_lift(
+    c: &Chrome,
+    favicon: &Favicon,
+    active: bool,
+    band: Option<Hsla>,
+    container: Option<row_look::ContainerMark>,
+) -> ardia_theme::FaviconLift {
+    if active {
+        selected_chip_lift(c.look, favicon, band, container)
+    } else {
+        row_look::favicon_lift(c.look, favicon)
+    }
+}
+
+pub(crate) fn selected_chip_lift(
+    look: &crate::look::Look,
+    favicon: &Favicon,
+    band: Option<Hsla>,
+    container: Option<row_look::ContainerMark>,
+) -> ardia_theme::FaviconLift {
+    let fills = selected_fills(&look.p, band, container);
+    row_look::favicon_lift_on(look, favicon, row_look::surfaces_under(look, &fills))
+}
+
 fn selected_shape_on(
     p: &crate::look::Palette,
     width: f32,
@@ -338,13 +377,7 @@ fn selected_shape_on(
             .bg(p.card)
             .into_any_element();
     }
-    let mut fills = vec![p.card];
-    fills.extend(band);
-    fills.extend(
-        container
-            .filter(|mark| mark.style == ContainerIndicator::Tint)
-            .map(|mark| mark.color.opacity(row_look::CONTAINER_TINT_ALPHA)),
-    );
+    let fills = selected_fills(p, band, container);
     let grid = selected_grid(width, device);
     let container_wash = container.and_then(|mark| selected_container_wash(mark, &grid));
     let rim = if p.dark {
@@ -1351,7 +1384,6 @@ fn tab_chip_tucked(c: &Chrome, tab: &Tab, width: f32, tuck: Option<TabId>) -> An
     );
     let marks = crate::sidebar::row_look::shown_marks(c.state, tab, active, hovered);
     let favicon = c.favicon(tab);
-    let lift = row_look::favicon_lift(c.look, &favicon);
     let ink = marks.title_ink(ink);
     let closing = closable && !compact && hovered;
     let inset = compact.then(|| (width - FAVICON) / 2.0);
@@ -1376,6 +1408,7 @@ fn tab_chip_tucked(c: &Chrome, tab: &Tab, width: f32, tuck: Option<TabId>) -> An
     } else {
         None
     };
+    let lift = chip_favicon_lift(c, &favicon, active, band, surface_wash);
     let row = item_row(
         c,
         SharedString::from(format!("strip-row:{}", tab.id)),
@@ -1661,7 +1694,7 @@ fn split_chip(c: &Chrome, tabs: &[TabId], width: f32) -> AnyElement {
                 })
                 .child({
                     let favicon = c.favicon(tab);
-                    let lift = row_look::favicon_lift(c.look, &favicon);
+                    let lift = chip_favicon_lift(c, &favicon, active, band, None);
                     div()
                         .flex_none()
                         .relative()
@@ -4680,6 +4713,64 @@ pub fn strip_peek(c: &Chrome, controls: Vec<AnyElement>, surface: StripPeekSurfa
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_favicon_matching_the_active_tabs_site_band_is_lifted_against_the_band() {
+        let state = crate::mock::fresh_state();
+        let look = crate::look::Look::new(&state, "missing", gpui::WindowAppearance::Dark);
+        let pixels = image::RgbaImage::from_pixel(16, 16, image::Rgba([0x90, 0x90, 0x90, 255]));
+        let mut png = std::io::Cursor::new(Vec::new());
+        pixels
+            .write_to(&mut png, image::ImageFormat::Png)
+            .expect("a png");
+        let image = std::sync::Arc::new(gpui::Image::from_bytes(
+            gpui::ImageFormat::Png,
+            png.into_inner(),
+        ));
+        let tone = crate::primitives::favicon::favicon_tone(&image).expect("a tone");
+        let favicon = Favicon::Image(image);
+        let band: Hsla = gpui::rgb(0x909090).into();
+        let on_band = row_look::surfaces_under(&look, &selected_fills(&look.p, Some(band), None));
+        assert_eq!(
+            on_band.map(|surface| surface.to_u8()),
+            [[0x90, 0x90, 0x90, 255]; 2]
+        );
+        let shown = |lift: ardia_theme::FaviconLift| {
+            ardia_theme::favicon_lift::shown_favicon_contrast(tone, &on_band, lift.chip, 1.0)
+        };
+        let tint_only = row_look::favicon_lift(&look, &favicon);
+        assert_eq!(
+            tint_only.chip, None,
+            "against the sidebar tint the icon reads fine"
+        );
+        assert!(
+            shown(tint_only) < 1.05,
+            "the tint-only lift leaves it 1:1 on the band"
+        );
+        let tinted = row_look::ContainerMark {
+            color: gpui::rgb(0x3366FF).into(),
+            style: ContainerIndicator::Tint,
+        };
+        for container in [None, Some(tinted)] {
+            let surfaces =
+                row_look::surfaces_under(&look, &selected_fills(&look.p, Some(band), container));
+            let lifted = selected_chip_lift(&look, &favicon, Some(band), container);
+            let contrast = ardia_theme::favicon_lift::shown_favicon_contrast(
+                tone,
+                &surfaces,
+                lifted.chip,
+                1.0,
+            );
+            assert!(
+                lifted.chip.is_some(),
+                "the active tab lifts against its band"
+            );
+            assert!(
+                contrast >= ardia_theme::favicon_lift::CHIP_CONTRAST,
+                "{contrast:.2}:1 on the band with {container:?}"
+            );
+        }
+    }
 
     struct Probe;
 

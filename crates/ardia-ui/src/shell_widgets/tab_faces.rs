@@ -406,7 +406,11 @@ impl NativeWidget for StripTabWidget {
         let compact = tab_strip::chip_compact(face.active, width);
         let marks = row_look::marks_for(&kit.settings, face.unloaded, face.sleeping, false)
             .lifted(face.active);
-        let lift = row_look::favicon_lift(look, &face.favicon);
+        let lift = if face.active {
+            tab_strip::selected_chip_lift(look, &face.favicon, None, None)
+        } else {
+            row_look::favicon_lift(look, &face.favicon)
+        };
         let ink = marks.title_ink(if face.active {
             p.tab_selected_text
         } else {

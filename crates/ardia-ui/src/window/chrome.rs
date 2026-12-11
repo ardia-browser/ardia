@@ -405,12 +405,18 @@ mod tests {
         Look::new(&state, "missing", gpui::WindowAppearance::Light).p
     }
 
-    fn read(card: &TabHoverCard) -> (String, Option<String>, String, Option<String>, bool) {
+    fn read(
+        card: &TabHoverCard,
+    ) -> (
+        String,
+        Option<crate::sidebar::away_title::AwayTitle>,
+        String,
+        Option<String>,
+        bool,
+    ) {
         (
             card.title.to_string(),
-            card.away
-                .as_ref()
-                .map(crate::sidebar::away_title::away_title_text),
+            card.away.clone(),
             card.address.clone(),
             card.pinned_line.clone(),
             card.sleeping,

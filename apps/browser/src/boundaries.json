@@ -3258,6 +3258,20 @@
       "detected": false
     },
     {
+      "id": "programmable-plugin:tab-faces",
+      "source": "plugin",
+      "guard": "<PinnedTile>, <TabRow>, <StripTab>, <PinnedFolder>, <TabGroup> and <TabHoverCard> draw only the plain data a plugin passes and never reach a live tab, page or store: TabFace::of clips url to MAX_FACE_URL_BYTES (8 KiB) and title to MAX_FACE_TITLE_BYTES (1 KiB) on char boundaries, counts unread only for finite numbers of at least 1 and caps the label at 99+, and widths and depth are clamped to FACE_WIDTH_RANGE and MAX_FACE_DEPTH; PinnedFolder reads at most MAX_FOLDER_MEMBERS (256) members and skips non-objects; TabHoverCard reads at most MAX_CARD_ACTIONS (8) buttons with ids, labels and SF Symbol names clipped to MAX_ACTION_ID_BYTES, MAX_ACTION_LABEL_BYTES and MAX_ACTION_ICON_BYTES and drops id-less ones; a remote favicon goes through the same plugin image loader and decoded raster budget as <Favicon>; onToggle and onAction carry only a boolean or the plugin's own action id back to the plugin",
+      "checks": [
+        "crates/ardia-ui/src/shell_widgets/tab_faces.rs#pub const MAX_FACE_URL_BYTES",
+        "crates/ardia-ui/src/shell_widgets/tab_faces.rs#pub const MAX_FACE_TITLE_BYTES",
+        "crates/ardia-ui/src/shell_widgets/tab_faces.rs#pub const FACE_WIDTH_RANGE",
+        "crates/ardia-ui/src/shell_widgets/group_faces.rs#pub const MAX_FOLDER_MEMBERS",
+        "crates/ardia-ui/src/shell_widgets/card_faces.rs#pub const MAX_CARD_ACTIONS",
+        "crates/ardia-ui/src/shell_widgets.rs#fn favicon_element("
+      ],
+      "detected": false
+    },
+    {
       "id": "programmable-plugin:cdp",
       "source": "plugin",
       "guard": "ardia/cdp opens engine DevTools sessions with an owner derived from a hash of the plugin id (v3.<16 hex>, within ValidCliOwner), refuses private tabs before the engine does, caps 8 sessions per plugin counting opens still in flight, checks method names and child session ids, routes cliDevTools events only to the plugin that owns the session and closes every session on teardown. A plugin session never reaches local files: it opens with localFiles false so the engine attaches it with CdpAccess.local_files and allow_file_pages off (ac_cli_devtools_open), a reply that doesn't confirm localFiles false (an older engine) has its session closed and the open refused (shape_opened), plugin tabs.snapshot and tabs.waitSettled re-check the tab the coordinator resolved and pass allowFilePages false so the engine refuses file: tabs and never attaches file: frames (read_page_for_plugin, CliReadRefusal), and prepared_send also refuses DOM.setFileInputFiles, Page/Browser.setDownloadBehavior, FileSystem.* and Network.loadNetworkResource of a file: URL (local_file_refusal) for an older engine. A tab already showing a file: page, or with any file: frame, is refused at open (open_refusal in the app, CliShowsLocalFile in ac_cli_devtools_open), a file: frame is never auto-attached (CdpSession::MayAttachToRenderFrameHost), and a session whose tab navigates a frame to file: stops forwarding events and commands at once and ends with local-file (CliSession::ReadyToCommitNavigation, DidFinishNavigation). A session the engine closes before its open reply settles is remembered while a plugin open is in flight (closed_unseen, up to 1024 kept, cleared once no open is pending) so CLI churn never evicts it and it never takes a route or a slot (Routes::claim)",

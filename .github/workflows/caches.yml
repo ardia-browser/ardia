@@ -40,7 +40,7 @@ jobs:
         shell: bash
         run: >-
           node scripts/ci/prune-caches.mjs $DRY_RUN
-          --max-total-gb 9
+          --max-total-gb 6.5
           --drop-prefix ardia-test-tsx-1-of-8-
           --drop-prefix ardia-test-tsx-2-of-8-
           --drop-prefix ardia-test-tsx-3-of-8-

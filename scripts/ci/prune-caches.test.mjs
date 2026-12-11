@@ -210,10 +210,9 @@ test("--max-total-gb takes a positive number of GB", () => {
   for (const bad of ["0", "-1", "ten", "9GB"]) assert.throws(() => parse(["--max-total-gb", bad], {}), /--max-total-gb takes a positive number of GB/, bad);
 });
 
-test("the Caches workflow keeps the repository under GitHub's free 10 GB, so a $0 Actions budget never turns the cache read-only", () => {
+test("the Caches workflow prunes far enough under GitHub's free 10 GB that the largest cache's next save still fits", () => {
   const options = cachesOptions();
   assert.ok(Number.isFinite(options.maxTotalBytes), "caches.yml passes --max-total-gb");
-  assert.ok(options.maxTotalBytes < FREE_CACHE_GB * GB, `caches.yml keeps caches under ${FREE_CACHE_GB} GB, with room for the saves between prunes`);
   const live = [
     ["node-cache-Linux-x64-pnpm-a5eb133cd78b", MAIN, 78869062, "2026-12-11T05:56:38Z", "2026-12-11T08:01:45Z"],
     ["apt-v1-ubuntu-24.04-x86_64-checks-17c55de58b90b140-2026-50", MAIN, 63786843, "2026-12-10T22:21:22Z", "2026-12-11T08:00:50Z"],
@@ -242,6 +241,11 @@ test("the Caches workflow keeps the repository under GitHub's free 10 GB, so a $
   ].map(([key, ref, size, createdAt, lastAccessedAt], index) => ({ id: index + 1, key, ref, size, createdAt, lastAccessedAt }));
   const total = (list) => list.reduce((sum, item) => sum + item.size, 0);
   assert.ok(total(live) > FREE_CACHE_GB * GB, "the 2026-12-11 snapshot was over the free tier and read-only");
+  const largest = live.reduce((big, item) => (item.size > big.size ? item : big));
+  assert.ok(
+    options.maxTotalBytes + largest.size < FREE_CACHE_GB * GB,
+    `a prune to ${options.maxTotalBytes / GB} GB plus a new ${largest.key} (${largest.size} bytes) stays under ${FREE_CACHE_GB} GB`,
+  );
   const doomed = plan({ caches: live, openPulls: [8555], ...options });
   const gone = new Set(doomed.map((item) => item.id));
   const left = live.filter((item) => !gone.has(item.id));

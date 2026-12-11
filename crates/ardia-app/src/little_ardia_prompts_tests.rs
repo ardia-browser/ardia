@@ -4,7 +4,7 @@ use std::time::Duration;
 use ardia_engine::mock::MockCall;
 use ardia_engine::{EngineEvent, GlobalCommand, MockBrowserEngine};
 use ardia_state::windows::WindowKind;
-use ardia_state::{Action, TabId};
+use ardia_state::{Action, TabId, WindowId};
 use ardia_ui::sidebar::motion_clock;
 use ardia_ui::{OpenWindowTarget, UiHost};
 use gpui::{AnyWindowHandle, TestAppContext, VisualTestContext};
@@ -30,6 +30,8 @@ impl Drop for SteppedMotion {
 struct Little {
     app: Arc<AppCoordinator>,
     engine: Arc<MockBrowserEngine>,
+    main: WindowId,
+    little: WindowId,
     tab: TabId,
     handle: AnyWindowHandle,
 }
@@ -64,6 +66,7 @@ impl Little {
         );
         app.start();
         app.pump();
+        let main = app.focused_window().expect("a browser window");
         let little = app
             .dispatch_action(Action::OpenWindow {
                 kind: WindowKind::LittleArdia,
@@ -97,6 +100,8 @@ impl Little {
         Little {
             app,
             engine,
+            main,
+            little,
             tab,
             handle,
         }
@@ -111,21 +116,52 @@ impl Little {
         settle(&self.app, cx);
     }
 
+    fn open_browser_window(&self, cx: &mut TestAppContext) -> AnyWindowHandle {
+        let host: Arc<dyn UiHost> = self.app.clone();
+        let handle = cx
+            .update(|cx| {
+                ardia_ui::open_browser_window(
+                    host,
+                    OpenWindowTarget {
+                        window_id: self.main.clone(),
+                        ..OpenWindowTarget::default()
+                    },
+                    cx,
+                )
+            })
+            .expect("the browser window opens");
+        settle(&self.app, cx);
+        handle
+    }
+
     fn shows(&self, cx: &mut TestAppContext, selector: &'static str) -> bool {
-        let mut visual = VisualTestContext::from_window(self.handle, cx);
+        self.shows_in(cx, self.handle, selector)
+    }
+
+    fn shows_in(
+        &self,
+        cx: &mut TestAppContext,
+        handle: AnyWindowHandle,
+        selector: &'static str,
+    ) -> bool {
+        let mut visual = VisualTestContext::from_window(handle, cx);
         visual.run_until_parked();
         visual.debug_bounds(selector).is_some()
     }
 
     fn press(&self, cx: &mut TestAppContext, selector: &'static str) {
+        self.press_in(cx, self.handle, selector);
+    }
+
+    fn press_in(&self, cx: &mut TestAppContext, handle: AnyWindowHandle, selector: &'static str) {
         motion_clock::advance(Duration::from_millis(1500));
         cx.executor().advance_clock(Duration::from_millis(200));
         settle(&self.app, cx);
-        let mut visual = VisualTestContext::from_window(self.handle, cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
         visual.run_until_parked();
         let bounds = visual
             .debug_bounds(selector)
-            .unwrap_or_else(|| panic!("{selector} is on screen in Little Ardia"));
+            .unwrap_or_else(|| panic!("{selector} is on screen"));
         visual.simulate_click(bounds.center(), gpui::Modifiers::none());
         visual.run_until_parked();
         settle(&self.app, cx);
@@ -171,4 +207,40 @@ fn an_app_link_clicked_in_little_ardia_asks_there_and_cancel_and_open_answer_it(
         !little.shows(cx, "site-external-app-prompt"),
         "Open closes the prompt"
     );
+}
+
+#[gpui::test]
+fn an_ask_left_open_when_little_ardia_hands_its_tab_over_waits_in_the_browser_window(
+    cx: &mut TestAppContext,
+) {
+    let _motion = SteppedMotion::start();
+    let little = Little::open(cx);
+    let browser = little.open_browser_window(cx);
+    little.link_asks(cx, "x-handed");
+    assert!(little.shows(cx, "site-external-app-prompt"));
+    assert!(!little.shows_in(cx, browser, "site-external-app-prompt"));
+
+    little
+        .app
+        .dispatch_action(Action::PromoteLittleArdia {
+            window: little.little.clone(),
+        })
+        .expect("the tab opens in Ardia");
+    settle(&little.app, cx);
+    let state = little.app.store().snapshot();
+    assert!(state.window(little.little.as_str()).is_none());
+    assert_eq!(
+        state
+            .tab(little.tab.as_str())
+            .map(|tab| tab.window_id.clone()),
+        Some(little.main.clone())
+    );
+    assert!(
+        little.shows_in(cx, browser, "site-external-app-prompt"),
+        "the unanswered ask goes with the tab"
+    );
+    assert_eq!(little.resolved("x-handed"), None);
+    little.press_in(cx, browser, "external-app-cancel");
+    assert_eq!(little.resolved("x-handed"), Some((false, false)));
+    assert!(!little.shows_in(cx, browser, "site-external-app-prompt"));
 }

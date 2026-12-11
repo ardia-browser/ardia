@@ -4815,12 +4815,11 @@ impl BrowserWindowView {
     }
 
     pub fn watches_page_focus(&self, tab: &TabId, cx: &App) -> bool {
-        let Some(focus) = self.natives.focus_handle(tab, cx) else {
-            return false;
-        };
-        self.focus_watch
-            .get(tab)
-            .is_some_and(|(watched, _)| *watched == focus)
+        self.focus_watch.get(tab).is_some_and(|(watched, _)| {
+            self.natives
+                .focus_handle(tab, cx)
+                .is_none_or(|focus| *watched == focus)
+        })
     }
 
     fn attach_natives(

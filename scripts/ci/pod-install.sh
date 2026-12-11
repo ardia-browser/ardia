@@ -20,8 +20,9 @@
 #
 # When React Native's probe for its prebuilt core, dependencies or Hermes still can't connect, pod install quietly
 # builds them from source, exits 0 and rewrites Podfile.lock. A run whose output shows that fallback counts as failed:
-# the committed Podfile.lock is put back and pod install is tried again, and three fallbacks fail the step naming the
-# network instead of leaving a changed lockfile to blame the pull request.
+# the committed Podfile.lock is put back, Pods/Local Podspecs is cleared so CocoaPods evaluates the React Native and
+# Hermes podspecs again instead of reusing the source-build ones it cached, and pod install is tried again. Three
+# fallbacks fail the step naming the network instead of leaving a changed lockfile to blame the pull request.
 set -uo pipefail
 case "${1:-}" in -h | --help) awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"; exit 0 ;; esac
 
@@ -65,6 +66,7 @@ for attempt in 1 2 3; do
   if (cd "$ios" && CURL_HOME="$curl_home" LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 pod install) 2>&1 | tee "$work/output"; then
     grep -Eq "$fallback" "$work/output" || break
     [ -f "$work/Podfile.lock" ] && cp "$work/Podfile.lock" "$lock"
+    rm -rf "$ios/Pods/Local Podspecs"
     echo "pod-install: React Native couldn't reach its prebuilt artifacts and fell back to building from source; put back the committed Podfile.lock" >&2
     if [ "$attempt" = 3 ]; then
       echo "pod-install: React Native fell back to building from source 3 times in $ios: the network to repo.reactnative.dev or Maven failed, not the lockfile" >&2

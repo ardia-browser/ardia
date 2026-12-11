@@ -9,7 +9,7 @@ use crate::settings::SettingsWindowView;
 use crate::settings::rows::{self, Pane};
 use crate::{UiHost, bind_global_keybindings, open_settings_window};
 
-const MAC_ONLY_ROWS: [&str; 7] = [
+const MAC_ONLY_ROWS: [&str; 8] = [
     "tabs.littleArdiaShortcutFromAnyApp",
     "automations.calendarAccess",
     "automations.meetingAlert",
@@ -17,6 +17,7 @@ const MAC_ONLY_ROWS: [&str; 7] = [
     "automations.calendarPreview",
     "general.engineMode",
     "advanced.pageEngine",
+    "shortcuts.middleClickAutoscroll",
 ];
 
 fn plugin(name: &str, title: &str, state: OfficialPluginState) -> OfficialPlugin {
@@ -42,6 +43,7 @@ fn settings_on(
     host.set_webkit(mac, false, false);
     host.set_calendar_source(mac);
     host.set_global_shortcut(mac);
+    host.set_middle_click_autoscroll(mac);
     host.set_official_plugins(
         Some(vec![
             plugin("cli", "Command Line", cli),

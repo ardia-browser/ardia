@@ -61,7 +61,7 @@ struct DeckClosePlate: View {
         .font(.system(size: 10, weight: .semibold))
         .foregroundStyle(.secondary)
         .frame(width: DeckHeaderLayout.closeSize, height: DeckHeaderLayout.closeSize)
-        .glassEffect(.regular.interactive(), in: .circle)
+        .background(.thinMaterial, in: .circle)
         .frame(width: DeckHeaderLayout.closeHit, height: DeckHeaderLayout.closeHit)
         .contentShape(.rect)
     }

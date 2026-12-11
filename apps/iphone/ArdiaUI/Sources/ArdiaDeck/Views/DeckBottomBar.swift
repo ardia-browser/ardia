@@ -27,7 +27,7 @@ struct DeckBottomBar: View {
                 .foregroundStyle(.primary)
             }
           }
-          .buttonStyle(.plain)
+          .buttonStyle(.ardiaGlyphOnGlass)
           .accessibilityLabel("Spaces")
           .accessibilityHint("Shows your Mac’s spaces.")
         } else {
@@ -103,7 +103,7 @@ struct DeckPlusButton: View {
         .frame(width: BarInsets.control, height: BarInsets.control)
         .contentShape(.circle)
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.ardiaGlyphOnGlass)
     .materializedGlass(
       app.shell.search?.anchor != .deckPlus,
       GlassTokens.glass(interactive: true, tint: SpaceInk.glassTint(for: app.spaceLook, incognito: incognito), incognito: incognito),

@@ -160,7 +160,7 @@ struct DeckIncognitoSwitch: View {
         .frame(width: size, height: size)
         .contentShape(.circle)
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.ardiaGlyphOnGlass)
     .glassEffect(GlassTokens.glass(interactive: true, tint: nil, incognito: on), in: .circle)
     .incognitoGlassScheme(on)
     .contextMenu {

@@ -37,6 +37,10 @@ WINDOWS_PATHS = (
     "Cargo.toml",
     "Cargo.lock",
     "rust-toolchain.toml",
+    ".github/workflows/gpui.yml",
+    ".github/actions/rust-*",
+    "scripts/ci/gpui-*",
+    "scripts/ci/rustup.sh",
 )
 WINDOWS_PLATFORM_CRATES = frozenset({"gpui_windows"})
 WINDOWS_CODE = re.compile(

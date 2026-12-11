@@ -1438,7 +1438,9 @@ class ScopeTest(unittest.TestCase):
             (("Cargo.lock",), False, ("all", every, [1, 2])),
             (("crates/ardia-app/src/ipc.rs",), True, ("all", "ardia-app", [1, 2])),
             (("third_party/gpui/gpui/src/app.rs",), False, ("platform", "gpui_windows", [1])),
-            ((".github/workflows/gpui.yml",), False, ("platform", "gpui_windows", [1])),
+            ((".github/workflows/gpui.yml",), False, ("all", every, [1, 2])),
+            (("scripts/ci/gpui-tests.py",), False, ("all", every, [1, 2])),
+            ((".github/workflows/linux.yml",), False, ("platform", "gpui_windows", [1])),
             (("crates/ardia-app/src/ipc.rs",), False, ("none", "", [1])),
         ):
             scope = self.planner.plan(packages, list(paths), not paths, windows_code)

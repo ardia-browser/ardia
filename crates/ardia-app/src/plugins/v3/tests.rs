@@ -2123,6 +2123,20 @@ fn a_plugin_saves_a_window_layout_and_puts_it_back_whole_or_not_at_all() {
             pin: Some(ardia_state::model::TabPin::TILE),
         })
         .unwrap();
+    let foldered = tab("https://calendar.example/");
+    store
+        .dispatch(Action::SetPin {
+            tab: foldered.clone(),
+            pin: Some(ardia_state::model::TabPin::TILE),
+        })
+        .unwrap();
+    store
+        .dispatch(Action::AddToTileFolder {
+            tabs: vec![foldered.clone()],
+            onto: tile.clone(),
+            before: None,
+        })
+        .unwrap();
     let grouped = [tab("https://a.example/"), tab("https://b.example/")];
     store
         .dispatch(Action::CreateGroup {
@@ -2188,6 +2202,12 @@ void run();
     assert_eq!(made.len(), saved["tabs"].as_array().unwrap().len());
     assert_eq!(layout_shape(&result["after"]), layout_shape(saved));
     assert!(made.contains(&tile), "the pin is reused, not copied");
+    assert!(made.contains(&foldered), "the folder's pin is reused too");
+    assert_eq!(saved["folders"].as_array().map(Vec::len), Some(1));
+    assert_eq!(
+        result["after"]["folders"][0]["id"], saved["folders"][0]["id"],
+        "a reused pin keeps its tile folder"
+    );
     let state = store.snapshot();
     assert_eq!(
         state.windows[&world.window].tab_ids, made,
@@ -2198,7 +2218,7 @@ void run();
         .map(|t| t.id.clone());
     for id in made
         .iter()
-        .filter(|id| **id != tile && Some(*id) != front.as_ref())
+        .filter(|id| **id != tile && **id != foldered && Some(*id) != front.as_ref())
     {
         assert!(
             !state.tabs[id].page.has_page(),

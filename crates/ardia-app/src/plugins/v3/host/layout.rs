@@ -287,7 +287,7 @@ pub fn parse_restore(
     let layout_folders = folders
         .iter()
         .map(|fields| LayoutFolder {
-            id: None,
+            id: text(fields, "id").map(str::to_owned),
             name: clip(text(fields, "name").unwrap_or(""), MAX_LAYOUT_NAME_BYTES),
         })
         .collect();
@@ -413,6 +413,7 @@ mod tests {
         assert_eq!(layout.groups[1].parent, Some(0));
         assert_eq!(layout.groups[0].color, Some(GroupColor::Blue));
         assert_eq!(layout.folders[0].name, "Inbox");
+        assert_eq!(layout.folders[0].id.as_deref(), Some("f"));
         assert_eq!(layout.splits[0].orientation, Orientation::Vertical);
         assert_eq!(
             layout.splits[0].slots[1],

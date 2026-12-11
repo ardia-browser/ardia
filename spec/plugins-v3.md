@@ -128,7 +128,8 @@ puts a window back as it was.
   `icon`, `collapsed` and `pinned` state, and nests under `parentId`.
 - Splits come back from `splits`: `orientation` and `slots` of `{ tabId, size }` or
   `{ stack: [a, b], size, stackSizes }`.
-- Any `id` will do; ids only link entries within one call.
+- Any `id` will do; ids only link entries within one call. The one exception is a folder `id`
+  from `layout()`: when that tile folder is still in the window, the folder is kept, not copied.
 - It is all or nothing. Every URL is checked as `open` checks it, so a plugin without the Browser
   capability restores only http, https, `about:blank`, new-tab and blank tabs. The whole layout is
   then placed in one state change. If any part can't be placed (a URL the plugin can't open, an id

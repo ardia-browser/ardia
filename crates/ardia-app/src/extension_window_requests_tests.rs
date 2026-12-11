@@ -1,0 +1,554 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use super::*;
+use crate::extension_windows::tests::{
+    act, engine_tab, extension_calls, new_tab, new_window, settle, sidebar_engine_tabs, world_on,
+};
+use ardia_engine::mock::MockCall;
+use ardia_engine::{EngineBackend, EngineEvent, MockBrowserEngine, TabOffer, WindowCommand};
+use ardia_state::model::TabPin;
+
+fn world(presents: bool) -> (Arc<AppCoordinator>, Arc<MockBrowserEngine>, WindowId) {
+    world_on(presents, EngineBackend::Mock)
+}
+
+fn ask(app: &AppCoordinator, engine: &MockBrowserEngine, request: ExtensionWindowRequest) {
+    engine.emit(EngineEvent::ExtensionWindowRequest(request));
+    settle(app);
+}
+
+fn snapshots_since(engine: &MockBrowserEngine, since: usize) -> Vec<(EngineWindowId, Vec<String>)> {
+    engine.calls()[since..]
+        .iter()
+        .filter_map(|call| match call {
+            MockCall::Window(window, WindowCommand::ExtensionWindow { done, .. }) => {
+                Some((*window, done.clone()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn done_in(engine: &MockBrowserEngine, since: usize, request: &str) -> Vec<EngineWindowId> {
+    snapshots_since(engine, since)
+        .into_iter()
+        .filter(|(_, done)| done.iter().any(|id| id == request))
+        .map(|(window, _)| window)
+        .collect()
+}
+
+fn failures_since(engine: &MockBrowserEngine, since: usize) -> Vec<(String, String)> {
+    engine.calls()[since..]
+        .iter()
+        .filter_map(|call| match call {
+            MockCall::Window(_, WindowCommand::ExtensionRequestFailed { request, error }) => {
+                Some((request.clone(), error.clone()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn tab_ids(app: &AppCoordinator, window: &WindowId) -> Vec<TabId> {
+    app.store()
+        .snapshot()
+        .window(window.as_str())
+        .map(|listed| listed.tab_ids.clone())
+        .unwrap_or_default()
+}
+
+fn windows(app: &AppCoordinator) -> Vec<WindowId> {
+    app.store().snapshot().window_order.to_vec()
+}
+
+fn move_tabs(
+    request: &str,
+    tabs: Vec<EngineTabId>,
+    window: EngineWindowId,
+    before: Option<EngineTabId>,
+) -> ExtensionWindowRequest {
+    ExtensionWindowRequest::MoveTabs {
+        request: request.into(),
+        tabs,
+        window,
+        before,
+    }
+}
+
+fn create(
+    request: &str,
+    tabs: Vec<EngineTabId>,
+    urls: &[&str],
+    popup: bool,
+) -> ExtensionWindowRequest {
+    ExtensionWindowRequest::CreateWindow {
+        request: request.into(),
+        tabs,
+        urls: urls.iter().map(|url| (*url).to_owned()).collect(),
+        focused: true,
+        state: ExtensionWindowState::Normal,
+        popup,
+        profile: None,
+        incognito: false,
+    }
+}
+
+#[test]
+fn a_move_reorders_or_crosses_windows_and_its_target_snapshot_carries_it_last() {
+    let (app, engine, first) = world(true);
+    let a = new_tab(&app, &first, "https://a.test/");
+    let b = new_tab(&app, &first, "https://b.test/");
+    let c = new_tab(&app, &first, "https://c.test/");
+    let second = new_window(&app, "https://d.test/");
+    let (first_ew, second_ew) = (
+        app.engine_window(&first).unwrap(),
+        app.engine_window(&second).unwrap(),
+    );
+
+    let since = engine.calls().len();
+    ask(
+        &app,
+        &engine,
+        move_tabs(
+            "m1",
+            vec![engine_tab(&app, &c)],
+            first_ew,
+            Some(engine_tab(&app, &a)),
+        ),
+    );
+    let order = tab_ids(&app, &first);
+    let at = |tab: &TabId| order.iter().position(|id| id == tab).unwrap();
+    assert_eq!(at(&c) + 1, at(&a), "{order:?}");
+    assert_eq!(done_in(&engine, since, "m1"), vec![first_ew]);
+
+    let b_engine = engine_tab(&app, &b);
+    for (request, from, to, to_window) in [
+        ("m2", first_ew, second_ew, &second),
+        ("m3", second_ew, first_ew, &first),
+    ] {
+        let since = engine.calls().len();
+        ask(&app, &engine, move_tabs(request, vec![b_engine], to, None));
+        assert_eq!(tab_ids(&app, to_window).last(), Some(&b));
+        let snapshots = snapshots_since(&engine, since);
+        let source = snapshots.iter().position(|(window, _)| *window == from);
+        let target = snapshots
+            .iter()
+            .position(|(window, done)| *window == to && done == &vec![request.to_owned()]);
+        assert!(
+            matches!((source, target), (Some(source), Some(target)) if source < target),
+            "the source window's snapshot goes first: {snapshots:?}"
+        );
+        assert_eq!(
+            snapshots
+                .iter()
+                .filter(|(_, done)| !done.is_empty())
+                .count(),
+            1
+        );
+    }
+    assert!(failures_since(&engine, 0).is_empty());
+}
+
+#[test]
+fn a_move_keeps_pinned_and_unpinned_tabs_apart() {
+    let (app, engine, first) = world(true);
+    let pinned = new_tab(&app, &first, "https://pinned.test/");
+    act(
+        &app,
+        Action::PinTabs {
+            tabs: vec![pinned.clone()],
+            pin: Some(TabPin::Row),
+        },
+    );
+    let loose = new_tab(&app, &first, "https://loose.test/");
+    let first_ew = app.engine_window(&first).unwrap();
+    let since = engine.calls().len();
+    ask(
+        &app,
+        &engine,
+        move_tabs(
+            "m1",
+            vec![engine_tab(&app, &loose)],
+            first_ew,
+            Some(engine_tab(&app, &pinned)),
+        ),
+    );
+    let state = app.store().snapshot();
+    assert!(!state.tab(loose.as_str()).unwrap().is_pinned());
+    let order = sidebar_engine_tabs(&app, &first);
+    let at = |tab: &TabId| {
+        order
+            .iter()
+            .position(|id| *id == engine_tab(&app, tab))
+            .unwrap()
+    };
+    assert!(
+        at(&pinned) < at(&loose),
+        "an unpinned tab stays below the pinned ones"
+    );
+    assert_eq!(done_in(&engine, since, "m1"), vec![first_ew]);
+}
+
+#[test]
+fn a_request_that_changes_nothing_is_still_marked_done() {
+    let (app, engine, first) = world(true);
+    let a = new_tab(&app, &first, "https://a.test/");
+    let b = new_tab(&app, &first, "https://b.test/");
+    let first_ew = app.engine_window(&first).unwrap();
+    let before = tab_ids(&app, &first);
+    let since = engine.calls().len();
+    ask(
+        &app,
+        &engine,
+        move_tabs(
+            "m1",
+            vec![engine_tab(&app, &a)],
+            first_ew,
+            Some(engine_tab(&app, &b)),
+        ),
+    );
+    assert_eq!(tab_ids(&app, &first), before);
+    assert_eq!(done_in(&engine, since, "m1"), vec![first_ew]);
+
+    let since = engine.calls().len();
+    ask(
+        &app,
+        &engine,
+        ExtensionWindowRequest::UpdateWindow {
+            request: "u1".into(),
+            window: first_ew,
+            focused: None,
+            state: Some(ExtensionWindowState::Normal),
+        },
+    );
+    assert_eq!(done_in(&engine, since, "u1"), vec![first_ew]);
+    assert_eq!(snapshots_since(&engine, since).len(), 1);
+}
+
+#[test]
+fn a_new_window_takes_its_tabs_or_urls_and_its_first_snapshot_carries_the_request() {
+    let (app, engine, first) = world(true);
+    let a = new_tab(&app, &first, "https://a.test/");
+    let known = windows(&app);
+    let since = engine.calls().len();
+    ask(
+        &app,
+        &engine,
+        create("c1", vec![engine_tab(&app, &a)], &[], false),
+    );
+    let made: Vec<WindowId> = windows(&app)
+        .into_iter()
+        .filter(|w| !known.contains(w))
+        .collect();
+    assert_eq!(made.len(), 1);
+    let made = made[0].clone();
+    assert_eq!(tab_ids(&app, &made), vec![a.clone()]);
+    let state = app.store().snapshot();
+    assert_eq!(
+        state.active_tab(made.as_str()).map(|tab| tab.id.clone()),
+        Some(a)
+    );
+    let made_ew = app.engine_window(&made).unwrap();
+    let first_snapshot = snapshots_since(&engine, since)
+        .into_iter()
+        .find(|(window, _)| *window == made_ew)
+        .expect("the new window was described");
+    assert_eq!(first_snapshot.1, vec!["c1".to_owned()]);
+
+    let known = windows(&app);
+    let since = engine.calls().len();
+    ask(
+        &app,
+        &engine,
+        create(
+            "c2",
+            Vec::new(),
+            &["https://x.test/", "https://y.test/"],
+            false,
+        ),
+    );
+    let made = windows(&app)
+        .into_iter()
+        .find(|w| !known.contains(w))
+        .unwrap();
+    let state = app.store().snapshot();
+    let urls: Vec<String> = tab_ids(&app, &made)
+        .iter()
+        .map(|tab| state.tab(tab.as_str()).unwrap().url.clone())
+        .collect();
+    assert_eq!(urls.len(), 2, "{urls:?}");
+    assert!(urls[0].starts_with("https://x.test"), "{urls:?}");
+    assert!(urls[1].starts_with("https://y.test"), "{urls:?}");
+    assert_eq!(
+        done_in(&engine, since, "c2"),
+        vec![app.engine_window(&made).unwrap()]
+    );
+
+    let known = windows(&app);
+    ask(&app, &engine, create("c3", Vec::new(), &[], false));
+    let made = windows(&app)
+        .into_iter()
+        .find(|w| !known.contains(w))
+        .unwrap();
+    assert_eq!(
+        tab_ids(&app, &made).len(),
+        1,
+        "neither tabs nor urls: one New Tab"
+    );
+
+    let known = windows(&app);
+    ask(
+        &app,
+        &engine,
+        create("c4", Vec::new(), &["https://popup.test/"], true),
+    );
+    let made = windows(&app)
+        .into_iter()
+        .find(|w| !known.contains(w))
+        .unwrap();
+    assert_eq!(
+        app.store().snapshot().window(made.as_str()).unwrap().kind,
+        WindowKind::LittleArdia
+    );
+
+    let one = new_tab(&app, &first, "https://one.test/");
+    let other = new_window(&app, "https://other.test/");
+    let two = new_tab(&app, &other, "https://two.test/");
+    let known = windows(&app);
+    let since = engine.calls().len();
+    ask(
+        &app,
+        &engine,
+        create(
+            "c5",
+            vec![engine_tab(&app, &one), engine_tab(&app, &two)],
+            &[],
+            false,
+        ),
+    );
+    let made = windows(&app)
+        .into_iter()
+        .find(|w| !known.contains(w))
+        .unwrap();
+    assert_eq!(
+        tab_ids(&app, &made),
+        vec![one, two],
+        "tabs from two windows"
+    );
+    assert_eq!(
+        done_in(&engine, since, "c5"),
+        vec![app.engine_window(&made).unwrap()]
+    );
+    assert!(failures_since(&engine, 0).is_empty());
+}
+
+#[test]
+fn an_update_is_done_once_the_window_shows_the_state_it_asked_for() {
+    let (app, engine, first) = world(true);
+    let first_ew = app.engine_window(&first).unwrap();
+    let since = engine.calls().len();
+    ask(
+        &app,
+        &engine,
+        ExtensionWindowRequest::UpdateWindow {
+            request: "u1".into(),
+            window: first_ew,
+            focused: Some(true),
+            state: Some(ExtensionWindowState::Maximized),
+        },
+    );
+    assert!(
+        done_in(&engine, since, "u1").is_empty(),
+        "not maximized yet"
+    );
+    assert_eq!(
+        app.take_wanted_looks([first.clone()].iter()),
+        vec![(first.clone(), ExtensionWindowState::Maximized)]
+    );
+    assert!(app.take_effects().iter().any(
+        |effect| matches!(effect, crate::coordinator::ShellEffect::FocusWindow { window } if *window == first)
+    ));
+    app.follow_window_looks(HashMap::from([(first, ExtensionWindowState::Maximized)]));
+    let done = snapshots_since(&engine, since)
+        .into_iter()
+        .filter(|(_, done)| done.contains(&"u1".to_owned()))
+        .collect::<Vec<_>>();
+    assert_eq!(done.len(), 1);
+    assert_eq!(done[0].0, first_ew);
+}
+
+#[test]
+fn a_remove_closes_the_window_as_the_user_would() {
+    let (app, engine, _) = world(true);
+    let second = new_window(&app, "https://b.test/");
+    new_tab(&app, &second, "https://c.test/");
+    let second_ew = app.engine_window(&second).unwrap();
+    let since = engine.calls().len();
+    ask(
+        &app,
+        &engine,
+        ExtensionWindowRequest::RemoveWindow {
+            request: "r1".into(),
+            window: second_ew,
+        },
+    );
+    assert!(app.store().snapshot().window(second.as_str()).is_none());
+    assert!(engine.calls()[since..].contains(&MockCall::Window(
+        second_ew,
+        WindowCommand::ExtensionWindowClosing
+    )));
+    assert!(failures_since(&engine, since).is_empty());
+    assert!(done_in(&engine, since, "r1").is_empty());
+}
+
+#[test]
+fn requests_ardia_cant_apply_are_answered_with_a_failure() {
+    let (app, engine, first) = world(true);
+    let a = new_tab(&app, &first, "https://a.test/");
+    let second = new_window(&app, "https://b.test/");
+    let first_ew = app.engine_window(&first).unwrap();
+    let second_ew = app.engine_window(&second).unwrap();
+    let little = app
+        .dispatch_action(Action::OpenWindow {
+            kind: WindowKind::LittleArdia,
+            profile: None,
+            url: Some("https://little.test/".into()),
+            frame: None,
+        })
+        .unwrap()
+        .window
+        .unwrap();
+    settle(&app);
+    let little_ew = app.engine_window(&little).unwrap();
+    let before = tab_ids(&app, &first);
+    let since = engine.calls().len();
+    let unknown = EngineTabId::from_raw(987_654).unwrap();
+    ask(
+        &app,
+        &engine,
+        move_tabs("f1", vec![unknown], second_ew, None),
+    );
+    ask(
+        &app,
+        &engine,
+        move_tabs("f2", vec![engine_tab(&app, &a)], little_ew, None),
+    );
+    ask(
+        &app,
+        &engine,
+        ExtensionWindowRequest::Unresolvable {
+            request: "f3".into(),
+            error: "no such window".into(),
+        },
+    );
+    app.bridge
+        .lock()
+        .closing_windows
+        .insert(second_ew, crate::counted::token());
+    ask(
+        &app,
+        &engine,
+        move_tabs("f4", vec![engine_tab(&app, &a)], second_ew, None),
+    );
+    ask(
+        &app,
+        &engine,
+        ExtensionWindowRequest::UpdateWindow {
+            request: "f5".into(),
+            window: second_ew,
+            focused: Some(true),
+            state: None,
+        },
+    );
+    assert_eq!(
+        failures_since(&engine, since),
+        vec![
+            ("f1".to_owned(), "no such tab".to_owned()),
+            (
+                "f2".to_owned(),
+                "a Little Ardia window holds only its own tab".to_owned()
+            ),
+            ("f3".to_owned(), "no such window".to_owned()),
+            ("f4".to_owned(), "that window is closing".to_owned()),
+            ("f5".to_owned(), "that window is closing".to_owned()),
+        ]
+    );
+    assert_eq!(tab_ids(&app, &first), before, "nothing moved");
+    for request in ["f1", "f2", "f3", "f4", "f5"] {
+        assert!(done_in(&engine, since, request).is_empty());
+    }
+    assert!(engine.calls()[since..].iter().all(|call| !matches!(
+        call,
+        MockCall::Window(window, WindowCommand::ExtensionRequestFailed { .. }) if *window == second_ew
+    )), "a failure never goes to the closing window");
+    let _ = first_ew;
+}
+
+#[test]
+fn no_request_is_applied_without_extension_windows() {
+    let (app, engine, first) = world(false);
+    let a = new_tab(&app, &first, "https://a.test/");
+    let second = new_window(&app, "https://b.test/");
+    let second_ew = app.engine_window(&second).unwrap();
+    let known = windows(&app);
+    ask(
+        &app,
+        &engine,
+        move_tabs("m1", vec![engine_tab(&app, &a)], second_ew, None),
+    );
+    ask(&app, &engine, create("c1", Vec::new(), &[], false));
+    ask(
+        &app,
+        &engine,
+        ExtensionWindowRequest::RemoveWindow {
+            request: "r1".into(),
+            window: second_ew,
+        },
+    );
+    assert!(tab_ids(&app, &first).contains(&a));
+    assert_eq!(windows(&app), known);
+    assert_eq!(extension_calls(&engine), 0);
+}
+
+#[test]
+fn an_extensions_new_tab_lands_where_it_asked() {
+    let (app, engine, first) = world_on(true, EngineBackend::Linux);
+    let second = new_window(&app, "https://b.test/");
+    let anchor = new_tab(&app, &second, "https://anchor.test/");
+    new_tab(&app, &second, "https://after.test/");
+    let second_ew = app.engine_window(&second).unwrap();
+    let profile = app
+        .store()
+        .snapshot()
+        .window(first.as_str())
+        .unwrap()
+        .profile_id
+        .clone();
+    let engine_profile = app.engine_profile(&profile).unwrap();
+    let before = tab_ids(&app, &second);
+    engine.offer_tab(
+        TabOffer {
+            id: "ardiacore:70".into(),
+            url: "https://extension.test/page".into(),
+            foreground: false,
+            profile_id: Some(engine_profile),
+            window: app.engine_window(&first),
+            target_window: Some(second_ew),
+            before: Some(engine_tab(&app, &anchor)),
+            ..TabOffer::default()
+        },
+        engine_profile,
+    );
+    settle(&app);
+    let after = tab_ids(&app, &second);
+    assert_eq!(after.len(), before.len() + 1, "{after:?}");
+    let adopted = after
+        .iter()
+        .find(|tab| !before.contains(tab))
+        .unwrap()
+        .clone();
+    let at = |tab: &TabId| after.iter().position(|id| id == tab).unwrap();
+    assert_eq!(at(&adopted) + 1, at(&anchor), "{after:?}");
+    assert!(app.bridge.lock().extension_windows.placements.is_empty());
+}

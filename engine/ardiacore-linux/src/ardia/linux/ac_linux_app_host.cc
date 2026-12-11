@@ -28,6 +28,7 @@
 #include "ardia/linux/ac_linux_app_launch_policy.h"
 #include "ardia/linux/ac_linux_component_extension_policy.h"
 #include "ardia/linux/ac_linux_extension_service.h"
+#include "ardia/linux/ac_linux_extension_windows.h"
 #include "ardia/linux/ac_linux_extensions.h"
 #include "ardia/linux/ac_linux_fd_watch.h"
 #include "ardia/linux/ac_linux_hosted_frame_view.h"
@@ -954,7 +955,8 @@ class PageShortcutHandler : public ui::EventHandler {
 };
 
 class LinuxAppHost : public BrowserCollectionObserver,
-                     public TabStripModelObserver {
+                     public TabStripModelObserver,
+                     public linux_app::ExtensionWindowsDelegate {
  public:
   LinuxAppHost() = default;
   LinuxAppHost(const LinuxAppHost&) = delete;
@@ -971,6 +973,47 @@ class LinuxAppHost : public BrowserCollectionObserver,
     g_ardia_linux_frame_view = &CreateLinuxHostedFrameView;
     g_ardia_linux_before_shutdown = &StopLinuxAppHost;
     g_ardia_linux_defer_quit = []() { return TheHost().DeferQuitIfAsked(); };
+    extension_windows_.Enable();
+  }
+
+  bool HostsBrowser(const BrowserWindowInterface* browser) const override {
+    if (!browser) {
+      return false;
+    }
+    if (creating_browser_ &&
+        browser->GetType() == BrowserWindowInterface::TYPE_NORMAL) {
+      return true;
+    }
+    return hosted_.contains(
+        const_cast<Browser*>(static_cast<const Browser*>(browser)));
+  }
+
+  uint64_t ParentOfBrowser(const BrowserWindowInterface* browser) const override {
+    auto found = browser ? hosted_.find(const_cast<Browser*>(
+                               static_cast<const Browser*>(browser)))
+                         : hosted_.end();
+    return found == hosted_.end() ? 0 : found->second.parent;
+  }
+
+  content::WebContents* TabWithKey(const std::string& key) const override {
+    return FindTab(key);
+  }
+
+  std::string KeyOfTab(int tab_id) const override {
+    for (const auto& [key, contents] : tabs_) {
+      if (contents && AppTabObserver::TabIdOf(contents) == tab_id) {
+        return key;
+      }
+    }
+    return std::string();
+  }
+
+  std::string DesktopNameOf(Profile* profile) const override {
+    return DesktopNameOfProfile(profile);
+  }
+
+  void EmitToApp(std::string_view topic, base::DictValue payload) override {
+    Emit(topic, std::move(payload));
   }
 
   bool StartLibrary(const base::FilePath& library_path) {
@@ -1366,6 +1409,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     wanted_keyboard_pages_.ForgetWindow(window_handle);
     ForgetWaylandHost(window_handle);
     attached_windows_.Detach(window_handle);
+    extension_windows_.WindowDetached(window_handle);
   }
 
   void Emit(std::string_view topic, base::DictValue payload) {
@@ -2073,6 +2117,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     hosted.parent = parent;
     hosted.profile = profile;
     hosted_[browser] = hosted;
+    extension_windows_.Hosted(browser);
     browser->GetTabStripModel()->AddObserver(this);
     ParkBrowser(browser);
     return browser;
@@ -2130,6 +2175,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
           }
         }
         current->second.parent = parent;
+        extension_windows_.MembershipChanged();
       }
       return true;
     }
@@ -2192,6 +2238,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
       }
     }
     if (content::WebContents* shown = FindTab(hosted.shown)) {
+      extension_windows_.TabHidden(shown);
       NoteTabShownByHost(shown, false);
       shown->UpdateWebContentsVisibility(content::Visibility::HIDDEN);
       performance_manager::PageLiveStateDecorator::SetIsActiveTab(shown, false);
@@ -2287,6 +2334,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
       }
       offers_.erase(*adopt_id);
       tabs_[key] = offered;
+      extension_windows_.KeyBound(key);
       AppTabObserver* observer = AppTabObserver::Bind(offered, key);
       observer->NoteNavigation();
       base::DictValue result;
@@ -2399,6 +2447,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     }
     hosted_[browser].owner_key = key;
     tabs_[key] = contents;
+    extension_windows_.KeyBound(key);
     AppTabObserver* observer = AppTabObserver::Bind(contents, key);
     if (url.empty()) {
       observer->WatchOpeningBlank(opening_navigation_id);
@@ -2503,6 +2552,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     NoteTabInShownSlot(contents);
     NoteTabShownByHost(contents, true);
     contents->UpdateWebContentsVisibility(content::Visibility::VISIBLE);
+    extension_windows_.TabShown(parent, contents);
     return OkDict();
   }
 
@@ -2813,6 +2863,8 @@ class LinuxAppHost : public BrowserCollectionObserver,
     }
     result.Set("keyboardWanted", std::move(wanted));
     result.Set("keepAlive", keep_alive_ != nullptr);
+    result.Set("capabilities",
+               base::ListValue().Append(linux_app::kExtensionWindowsCapability));
     result.Set("askBeforeTerminating", ask_before_terminating_);
     return result;
   }
@@ -3317,6 +3369,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
         ReparentX11WindowToRoot(xid);
       }
       hosted_.erase(hosted);
+      extension_windows_.MembershipChanged();
     }
     foreign_.erase(browser);
     popup_browsers_.erase(browser);
@@ -3541,6 +3594,11 @@ class LinuxAppHost : public BrowserCollectionObserver,
                         uint64_t window_handle,
                         AppReply reply) {
     const std::string op = StringArg(args, "op");
+    if (std::optional<base::DictValue> handled =
+            extension_windows_.HandleWindowOp(op, args, window_handle)) {
+      reply.SendDict(std::move(*handled));
+      return;
+    }
     if (op == "close") {
       CloseHiddenParentPages(window_handle);
       DetachWindow(window_handle);
@@ -3925,6 +3983,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     payload.Set("opener", opener_key);
     payload.Set("parent", FormatDecimalUint64(parent));
     payload.Set("fromClick", false);
+    extension_windows_.DescribeOffer(payload, contents);
     Emit("tab.opened", std::move(payload));
   }
 
@@ -3950,6 +4009,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     const bool was_closed_by_host = old_observer->closed_by_host();
     old_observer->ReleaseKey();
     tabs_[key] = new_contents;
+    extension_windows_.KeyBound(key);
     AppTabObserver* new_observer = AppTabObserver::Bind(new_contents, key);
     if (was_closed_by_host) {
       new_observer->set_closed_by_host();
@@ -4089,6 +4149,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
   std::map<std::string, raw_ptr<content::WebContents>> tabs_;
   std::map<int, Offer> offers_;
   std::map<uint64_t, std::string> keyboard_wanted_;
+  linux_app::ExtensionWindows extension_windows_{*this};
   PageShortcutHandler page_shortcuts_;
   bool page_shortcuts_watched_ = false;
   std::optional<AppReply> page_watch_;

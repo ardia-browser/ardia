@@ -52,6 +52,9 @@ enum OfferPrivacy {
 
 impl AppCoordinator {
     pub(crate) fn finish_adopting_offer(&self, tab: ardia_engine::EngineTabId, inserted: bool) {
+        if !inserted {
+            self.bridge.lock().extension_windows.placements.remove(&tab);
+        }
         if self.bridge.lock().adopting_offers.remove(&tab) && inserted {
             ardia_telemetry::counts::count(adopted_count(self.backend()));
         }
@@ -100,6 +103,9 @@ impl AppCoordinator {
         match engine.adopt_offer(engine_window, &offer.id) {
             Ok(tab) => {
                 self.bridge.lock().adopting_offers.insert(tab);
+                if offer.target_window == Some(engine_window) {
+                    self.note_extension_tab_placement(tab, offer.before);
+                }
                 log::info!("{tab}, which Chromium opened on its own, is joining {window}");
             }
             Err(problem) => {
@@ -152,8 +158,9 @@ impl AppCoordinator {
         let takes_tabs =
             |engine_window: EngineWindowId| self.attached_window_of_kind(engine_window, fits);
         offer
-            .window
+            .target_window
             .and_then(takes_tabs)
+            .or_else(|| offer.window.and_then(takes_tabs))
             .or_else(|| {
                 self.window_for_new_tabs(offer.profile_id)
                     .and_then(takes_tabs)

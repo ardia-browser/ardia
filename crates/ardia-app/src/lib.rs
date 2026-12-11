@@ -53,6 +53,8 @@ pub mod download_watch;
 pub mod engine_cli_counts;
 pub mod events_pump;
 pub mod extension_package;
+mod extension_window_requests;
+mod extension_windows;
 pub mod extensions;
 pub mod favicons;
 pub mod file_arms;

@@ -911,6 +911,8 @@ pub struct TabOffer {
     pub wants_window: bool,
     pub popup: Option<Rect>,
     pub from_click: bool,
+    pub target_window: Option<EngineWindowId>,
+    pub before: Option<EngineTabId>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]

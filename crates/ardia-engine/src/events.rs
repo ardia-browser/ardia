@@ -286,6 +286,7 @@ pub enum EngineEvent {
     TabOffered {
         offer: TabOffer,
     },
+    ExtensionWindowRequest(crate::commands::ExtensionWindowRequest),
     PageScroll {
         view: ViewToken,
         ack: PageScrollAck,

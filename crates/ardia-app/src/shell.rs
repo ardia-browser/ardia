@@ -223,9 +223,42 @@ impl Shell {
         self.coordinator.follow_key_utility(kind);
     }
 
+    fn follow_window_looks(&self, cx: &mut App) {
+        if !self.coordinator.presents_extension_windows() {
+            return;
+        }
+        let handles = self.coordinator.bridge.lock().gpui.clone();
+        for (window, look) in self.coordinator.take_wanted_looks(handles.keys()) {
+            if let Some(handle) = handles.get(&window) {
+                let _ = handle.update(cx, |_, gpui_window, _| {
+                    apply_extension_look(gpui_window, look);
+                });
+            }
+        }
+        let looks = handles
+            .into_iter()
+            .filter_map(|(window, handle)| {
+                handle
+                    .update(cx, |_, gpui_window, _| {
+                        let look = if gpui_window.is_fullscreen() {
+                            ardia_engine::ExtensionWindowState::Fullscreen
+                        } else if gpui_window.is_maximized() {
+                            ardia_engine::ExtensionWindowState::Maximized
+                        } else {
+                            ardia_engine::ExtensionWindowState::Normal
+                        };
+                        (window, look)
+                    })
+                    .ok()
+            })
+            .collect();
+        self.coordinator.follow_window_looks(looks);
+    }
+
     pub fn run_pump(&mut self, cx: &mut App) -> bool {
         follow_platform_focus(&self.coordinator, cx);
         self.follow_key_utility(cx);
+        self.follow_window_looks(cx);
         self.follow_interface_scale(cx);
         if self.apply_effects(cx) {
             return true;
@@ -1793,6 +1826,33 @@ fn float_utility(window: &mut gpui::Window, kind: UtilityWindowKind) {
             native,
             crate::window_roles::utility_role(kind),
         );
+    }
+}
+
+fn apply_extension_look(window: &mut Window, look: ardia_engine::ExtensionWindowState) {
+    use ardia_engine::ExtensionWindowState as Look;
+    match look {
+        Look::Minimized => window.minimize_window(),
+        Look::Fullscreen => {
+            if !window.is_fullscreen() {
+                window.toggle_fullscreen();
+            }
+        }
+        Look::Maximized => {
+            if window.is_fullscreen() {
+                window.toggle_fullscreen();
+            }
+            if !window.is_maximized() {
+                window.zoom_window();
+            }
+        }
+        Look::Normal => {
+            if window.is_fullscreen() {
+                window.toggle_fullscreen();
+            } else if window.is_maximized() {
+                window.zoom_window();
+            }
+        }
     }
 }
 

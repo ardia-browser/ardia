@@ -367,6 +367,7 @@ pub struct Bridge {
     pub blocker: crate::content_blocker::BlockerBook,
     pub devtools_open: HashSet<TabId>,
     pub closing_windows: HashMap<EngineWindowId, crate::counted::Token>,
+    pub(crate) extension_windows: crate::extension_windows::ExtensionWindows,
     pub closing_tabs: HashSet<EngineTabId>,
     pub reparenting_tabs: HashSet<EngineTabId>,
     pub leave_states: HashMap<EngineTabId, LeaveState>,
@@ -2473,11 +2474,20 @@ impl AppCoordinator {
             if let (Some(_), Some(hub)) = (window, crate::live::hub()) {
                 hub.note_focus();
             }
+            self.sync_extension_windows_now();
         }
     }
 
     pub fn follow_key_utility(&self, kind: Option<UtilityWindowKind>) {
-        *self.key_utility.lock() = kind;
+        let is_key = kind.is_some();
+        let was_key = std::mem::replace(&mut *self.key_utility.lock(), kind).is_some();
+        if was_key != is_key {
+            self.sync_extension_windows_now();
+        }
+    }
+
+    pub(crate) fn has_key_utility(&self) -> bool {
+        self.key_utility.lock().is_some()
     }
 
     pub fn settings_is_key(&self) -> bool {
@@ -2600,6 +2610,7 @@ impl AppCoordinator {
         let Some(engine) = self.engine().filter(|engine| engine.is_started()) else {
             return false;
         };
+        self.announce_extension_window_closing(window, engine_window, engine.as_ref());
         self.bridge
             .lock()
             .closing_windows

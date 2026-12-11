@@ -1117,5 +1117,22 @@ class TabRevealTests(unittest.TestCase):
 
 
 
+@unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
+class ExtensionWindowsTests(unittest.TestCase):
+    def test_the_extension_windows_program_passes(self):
+        compiler = os.environ.get('CXX', 'c++')
+        with tempfile.TemporaryDirectory(prefix='ardia-desktop-extension-windows-') as scratch:
+            binary = pathlib.Path(scratch, 'extension_windows_test')
+            built = subprocess.run([compiler, '-std=c++20', '-Wall', '-Wextra', '-Werror', '-g',
+                                    '-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-I', str(SOURCE),
+                                    str(ROOT / 'tests' / 'extension_windows_test.cc'), '-o', str(binary)],
+                                   capture_output=True, text=True, timeout=180)
+            self.assertEqual(built.returncode, 0, built.stderr)
+            ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60,
+                                 env={**os.environ, 'UBSAN_OPTIONS': 'halt_on_error=1'})
+            self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+            self.assertEqual(ran.stdout, 'ok\n')
+
+
 if __name__ == '__main__':
     unittest.main()

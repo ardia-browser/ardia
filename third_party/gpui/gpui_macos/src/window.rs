@@ -4485,9 +4485,11 @@ fn report_visibility(window_state: &Rc<Mutex<MacWindowState>>) {
 
 fn traffic_light_request_without_frame<P: deferred_presents::Pending>(
     requests: &traffic_lights::TrafficLightRequests,
-    _presents: &deferred_presents::DeferredPresents<P, native_views::Layout>,
+    presents: &deferred_presents::DeferredPresents<P, native_views::Layout>,
 ) -> Option<traffic_lights::TrafficLightRequest> {
-    requests.pending()
+    let request = requests.pending()?;
+    let frame_owned = presents.holds_layout(|layout| layout.traffic_light == Some(request));
+    (!frame_owned).then_some(request)
 }
 
 fn schedule_traffic_light_layout(window_state: &Rc<Mutex<MacWindowState>>) {

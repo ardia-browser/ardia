@@ -17,6 +17,7 @@ export type MenuInput = {
   blockedRequests: number;
   isDefaultBrowser?: boolean;
   canOfferDefaultBrowser?: boolean;
+  canOpenInApp?: boolean;
   translationLanguageName?: string | null;
   siteKnown?: boolean;
 };
@@ -43,6 +44,7 @@ export type MenuModel = {
   blockersEnabled: boolean;
   siteSwitches: boolean;
   blockedCount: string | null;
+  offersOpenInApp: boolean;
   offersDefaultBrowser: boolean;
 };
 
@@ -91,6 +93,7 @@ export function menuModel(input: MenuInput): MenuModel {
     blockersEnabled: input.blockersEnabled,
     siteSwitches: isWebPage && (input.siteKnown ?? true),
     blockedCount: input.blockersEnabled && input.blockedRequests > 0 ? grouped(input.blockedRequests) : null,
+    offersOpenInApp: isWebPage && Boolean(input.canOpenInApp),
     offersDefaultBrowser: (input.canOfferDefaultBrowser ?? true) && !input.isDefaultBrowser,
   };
 }

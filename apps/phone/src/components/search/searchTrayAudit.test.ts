@@ -6,6 +6,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import * as barNavLayout from "../../lib/barNavLayout.ts";
+import { centeredSheetFrame } from "../../lib/sheetFrame.ts";
 
 const SEARCH_DIR = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(SEARCH_DIR, "../../../../..");
@@ -489,6 +490,7 @@ test("StagedTray exposes Close Search, docked pins/rows, and solid panel face wi
         "../../lib/whenIdle": { whenIdle: () => () => undefined },
         "../../lib/stageClose": { closeStageBeforeKeyboard: () => false },
         "../../lib/sheetPresence": { initialPresence: () => ({}), presenceSettled: () => false, presenceShown: () => false, presenceTarget: () => 0 },
+        "../../lib/sheetFrame": { centeredSheetFrame },
         "../../lib/trayScrub": { idleScrub: () => ({}), SCRUB: {}, scrubBegin: () => ({}), scrubEnd: () => ({}), scrubMove: () => ({}) },
         "../../lib/trayRows": { rowFade: () => 1, rowsFadeEdge: () => 0, rowsOverflow: () => false, wholeRowsHeight: () => 0 },
         "../../lib/readableInk": { readableVeil: (c: string) => c },

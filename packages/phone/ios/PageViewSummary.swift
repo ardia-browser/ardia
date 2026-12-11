@@ -3,9 +3,42 @@ import UIKit
 import WebKit
 
 extension PageView {
+  enum PinchMode {
+    case summary
+    case deck
+  }
+
   @MainActor
-  func pinchMoment() -> PagePinch.Moment? {
-    guard let page, let webView = hostedWebView, webView.superview === self, page.webView === webView, madeGestures?.isSwiping != true else { return nil }
+  static func resetAllPinches() {
+    for view in allHosts() { view.endPinchNow() }
+  }
+
+  @MainActor
+  var currentPinchMode: PinchMode? {
+    guard summarySession == nil else { return nil }
+    if PageSummarySwitch.shared.isOn { return .summary }
+    return pinchesToDeck ? .deck : nil
+  }
+
+  @MainActor
+  func canBeginPinch() -> Bool {
+    guard !parked, !primed, let webView = hostedWebView else { return false }
+    return summaryStage == nil && leaving == nil && webView.alpha > 0.99 && webView.transform.isIdentity
+  }
+
+  @MainActor
+  func pinchMomentForWatcher() -> PagePinch.Moment? {
+    if let mode = activePinchMode {
+      guard currentPinchMode == mode else { return nil }
+      return pinchMoment(forSummary: mode == .summary)
+    }
+    guard let mode = currentPinchMode else { return nil }
+    return pinchMoment(forSummary: mode == .summary)
+  }
+
+  @MainActor
+  func pinchMoment(forSummary: Bool = true) -> PagePinch.Moment? {
+    guard let page, let webView = hostedWebView, webView.superview === self, page.webView === webView, !parked, !primed, madeGestures?.isSwiping != true else { return nil }
     let visible = window != nil && webView.window != nil && !webView.isHidden && !isHidden && alpha > 0.01 && UIApplication.shared.applicationState == .active
     let scroller = webView.scrollView
     return PagePinch.Moment(
@@ -13,8 +46,8 @@ extension PageView {
       navigation: page.navigationGeneration,
       zoomScale: Double(scroller.zoomScale),
       minimumZoomScale: Double(scroller.minimumZoomScale),
-      isVisible: visible && Self.summarizes(page.url),
-      isLoading: page.isLoading || webView.isLoading
+      isVisible: visible && (!forSummary || Self.summarizes(page.url)),
+      isLoading: forSummary && (page.isLoading || webView.isLoading)
     )
   }
 
@@ -151,6 +184,7 @@ extension PageView {
 
   @MainActor
   func endPinchNow() {
+    activePinchMode = nil
     madePinchWatcher?.reset(notifying: false)
     dismissSummary(animated: false)
     guard let hostedWebView, hostedWebView.alpha < 1 || !hostedWebView.transform.isIdentity || hostedWebView.layer.masksToBounds || !pinchGround.isHidden else { return }
@@ -181,10 +215,15 @@ extension PageView {
   @MainActor
   func pinchTaken() {
     guard summaryStage == nil, let webView = hostedWebView else { return }
+    guard let mode = currentPinchMode else {
+      madePinchWatcher?.reset(notifying: false)
+      return
+    }
+    activePinchMode = mode
     clearPasswordOffer()
     lastHold = nil
     pinchNavigation = page?.navigationGeneration
-    shootPage()
+    if mode == .summary { shootPage() } else { cancelPendingShot() }
     showPinchGround(under: webView, look: summaryLook)
     webView.layer.cornerCurve = .continuous
     webView.layer.masksToBounds = true
@@ -210,11 +249,11 @@ extension PageView {
 
   @MainActor
   func pinchHeld(_ hold: PagePinchWatcher.Hold) {
-    guard let webView = hostedWebView, summarySession == nil else { return }
+    guard let mode = activePinchMode, let webView = hostedWebView, summarySession == nil else { return }
     lastHold = hold
     let transform = UIAccessibility.isReduceMotionEnabled ? .identity : Self.pinchTransform(hold)
     let corner = Self.pinchCorner(hold)
-    if summaryStage == nil, PagePinch.isEngaged(at: hold.scale), let pageShot { _ = raiseStage(pageShot) }
+    if mode == .summary, summaryStage == nil, PagePinch.isEngaged(at: hold.scale), let pageShot { _ = raiseStage(pageShot) }
     if let stage = summaryStage {
       stage.hold(over: convert(webViewFrame, to: stage), transform: transform, fold: PagePinch.foldProgress(for: hold.scale), glow: PagePinch.glow(for: hold.scale), corner: corner)
       webView.alpha = 0
@@ -227,8 +266,25 @@ extension PageView {
 
   @MainActor
   func pinchLetGo(fired: Bool) {
+    let mode = activePinchMode
+    activePinchMode = nil
     lastHold = nil
     guard let webView = hostedWebView, summarySession == nil else { return }
+    if mode == .deck {
+      cancelPendingShot()
+      if fired, pinchesToDeck, !PageSummarySwitch.shared.isOn {
+        restorePage(webView)
+        onPageEvent(["name": "pinchedToDeck"])
+      } else {
+        settlePinch(webView)
+      }
+      return
+    }
+    guard mode == .summary else {
+      cancelPendingShot()
+      settlePinch(webView)
+      return
+    }
     if fired {
       if let stage = summaryStage {
         webView.alpha = 0

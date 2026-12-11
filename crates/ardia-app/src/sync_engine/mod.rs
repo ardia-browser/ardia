@@ -745,7 +745,7 @@ impl SyncEngine {
             .ok_or_else(|| "Ardia Sync is locked.".to_owned())?;
         let client = self
             .relay_for(&url, &keys, &device_id)
-            .ok_or_else(|| "Ardia Sync relay is unavailable.".to_owned())?;
+            .map_err(|_| "Ardia Sync relay is unavailable.".to_owned())?;
         let keypair = pairing::generate_keypair()
             .map_err(|_| "Could not generate pairing key.".to_owned())?;
         let opener_payload = pairing::encode_pub(&keypair.public);
@@ -803,7 +803,7 @@ impl SyncEngine {
             .ok_or_else(|| "Ardia Sync key is unavailable.".to_owned())?;
         let client = self
             .relay_for(&url, &keys, &device_id)
-            .ok_or_else(|| "Ardia Sync relay is unavailable.".to_owned())?;
+            .map_err(|_| "Ardia Sync relay is unavailable.".to_owned())?;
         let reply = relay::Relay::poll_pairing_anonymous(&url, slot_id, false)
             .map_err(|e| e.to_string())?;
         let joiner_payload = reply

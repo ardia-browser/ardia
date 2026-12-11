@@ -1128,6 +1128,11 @@ mod mac {
     }
 
     fn key(shot: &mut Shot, keys: &'static str) {
+        press_key(shot, keys);
+        shot.settle();
+    }
+
+    fn press_key(shot: &mut Shot, keys: &'static str) {
         shot.cx
             .update_window(shot.handle, |_, window, cx| {
                 window.dispatch_event(
@@ -1140,7 +1145,7 @@ mod mac {
                 );
             })
             .expect("the window is open");
-        shot.settle();
+        shot.cx.run_until_parked();
     }
 
     fn shoot_the_copy_url_hint_after_copying_the_address() {
@@ -1198,7 +1203,7 @@ mod mac {
             });
             key(&mut shot, "cmd-l");
             key(&mut shot, "cmd-c");
-            key(&mut shot, "escape");
+            press_key(&mut shot, "escape");
             for n in 0..48 {
                 save_toast_frame(&mut shot, &format!("copy-url-hint-film-{look}"), n);
                 ardia_ui::sidebar::motion_clock::advance(FRAME);

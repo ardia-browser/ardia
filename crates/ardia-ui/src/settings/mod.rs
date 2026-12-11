@@ -851,8 +851,9 @@ impl SettingsWindowView {
             return;
         };
         self.go_to(row.pane, cx);
+        let flash_at = motion_clock::now();
         self.flash = Some(row.id);
-        self.flash_at = Some(motion_clock::now());
+        self.flash_at = Some(flash_at);
         if let Some(index) =
             panes::block_index(&self.state.settings, &self.system, row.pane, row.id)
         {
@@ -861,9 +862,11 @@ impl SettingsWindowView {
             ardia_telemetry::counts::count("settings_reveal_misses");
         }
         self.flash_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(FLASH_MS))
-                .await;
+            motion_clock::sleep_until(
+                cx.background_executor().clone(),
+                flash_at + std::time::Duration::from_millis(FLASH_MS),
+            )
+            .await;
             let _ = this.update(cx, |view, cx| {
                 view.flash = None;
                 view.flash_at = None;

@@ -1416,6 +1416,9 @@ impl AnimChannel {
         }
         match easing {
             EasingKind::Spring => {
+                if dt <= 0.0 {
+                    return true;
+                }
                 let mut remaining = dt.clamp(0.001, 0.05);
                 let stiffness = stiffness.clamp(1.0, 2000.0);
                 let damping = damping.clamp(0.0, 500.0);
@@ -1712,6 +1715,21 @@ pub fn ardia_widgets() -> NativeWidgetRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_spring_holds_still_while_the_clock_does_not_move() {
+        let mut channel = AnimChannel::new(0.0);
+        channel.set_target(100.0);
+        for _ in 0..5 {
+            assert!(channel.step(0.0, EasingKind::Spring, 0.3, 300.0, 30.0));
+        }
+        assert_eq!(
+            channel.current, 0.0,
+            "renders at a frozen clock leave the spring where it was"
+        );
+        assert!(channel.step(1.0 / 60.0, EasingKind::Spring, 0.3, 300.0, 30.0));
+        assert!(channel.current > 0.0, "a real frame still moves it");
+    }
 
     #[test]
     fn every_standard_widget_is_registered_once_and_typed() {

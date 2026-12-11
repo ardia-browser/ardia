@@ -158,9 +158,9 @@ impl Render for TooltipView {
             }
         } else if !self.waiting {
             self.waiting = true;
-            let wait = self.reveal_at.saturating_duration_since(now);
+            let reveal_at = self.reveal_at;
             cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(wait).await;
+                motion_clock::sleep_until(cx.background_executor().clone(), reveal_at).await;
                 this.update(cx, |_, cx| cx.notify()).ok();
             })
             .detach();

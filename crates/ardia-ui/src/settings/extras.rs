@@ -1799,9 +1799,11 @@ pub fn run(
         "install" | "again" => install_official(view, argument.to_owned(), cx),
         "copy" => {
             cx.write_to_clipboard(ClipboardItem::new_string(argument.to_owned()));
-            view.extras.copied = Some((argument.to_owned(), motion_clock::now()));
+            let copied_at = motion_clock::now();
+            view.extras.copied = Some((argument.to_owned(), copied_at));
             cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(COPIED_FOR).await;
+                motion_clock::sleep_until(cx.background_executor().clone(), copied_at + COPIED_FOR)
+                    .await;
                 let _ = this.update(cx, |_, cx| cx.notify());
             })
             .detach();

@@ -46,6 +46,16 @@ pub fn since(at: Instant) -> Duration {
     now().saturating_duration_since(at)
 }
 
+pub async fn sleep_until(executor: gpui::BackgroundExecutor, at: Instant) {
+    loop {
+        let left = at.saturating_duration_since(now());
+        if left.is_zero() {
+            return;
+        }
+        executor.timer(left).await;
+    }
+}
+
 pub fn step_by_hand() {
     STEPPED_FROM_MS.with(|from| from.set(ardia_state::store::now_ms()));
     STEPPED.with(|stepped| stepped.set(Some((Instant::now(), Duration::ZERO))));
@@ -68,6 +78,78 @@ pub fn stepped() -> bool {
 }
 
 #[cfg(test)]
+#[derive(Clone, Copy, PartialEq)]
+enum Lexed {
+    Code,
+    Text,
+    Raw(usize),
+    Block(usize),
+}
+
+#[cfg(test)]
+fn braces(line: &str, state: &mut Lexed) -> (i32, bool) {
+    let chars: Vec<char> = line.chars().collect();
+    let at = |i: usize| chars.get(i).copied();
+    let (mut depth, mut opened, mut i) = (0, false, 0);
+    while i < chars.len() {
+        let c = chars[i];
+        match *state {
+            Lexed::Text if c == '\\' => i += 1,
+            Lexed::Text if c == '"' => *state = Lexed::Code,
+            Lexed::Text => {}
+            Lexed::Raw(hashes) => {
+                if c == '"' && (1..=hashes).all(|n| at(i + n) == Some('#')) {
+                    *state = Lexed::Code;
+                    i += hashes;
+                }
+            }
+            Lexed::Block(nested) => {
+                if c == '*' && at(i + 1) == Some('/') {
+                    *state = if nested == 1 {
+                        Lexed::Code
+                    } else {
+                        Lexed::Block(nested - 1)
+                    };
+                    i += 1;
+                } else if c == '/' && at(i + 1) == Some('*') {
+                    *state = Lexed::Block(nested + 1);
+                    i += 1;
+                }
+            }
+            Lexed::Code => match c {
+                '/' if at(i + 1) == Some('/') => break,
+                '/' if at(i + 1) == Some('*') => {
+                    *state = Lexed::Block(1);
+                    i += 1;
+                }
+                '"' => *state = Lexed::Text,
+                'r' if i == 0 || !(chars[i - 1].is_alphanumeric() || chars[i - 1] == '_') => {
+                    let hashes = chars[i + 1..].iter().take_while(|h| **h == '#').count();
+                    if at(i + 1 + hashes) == Some('"') {
+                        *state = Lexed::Raw(hashes);
+                        i += 1 + hashes;
+                    }
+                }
+                '\'' if at(i + 1) == Some('\\') => {
+                    i = (i + 3..chars.len())
+                        .find(|j| chars[*j] == '\'')
+                        .unwrap_or(chars.len());
+                }
+                '\'' if at(i + 2) == Some('\'') => i += 2,
+                '{' => {
+                    depth += 1;
+                    opened = true;
+                }
+                '}' => depth -= 1,
+                _ => {}
+            },
+        }
+        i += 1;
+    }
+    (depth, opened)
+}
+
+#[cfg(test)]
 pub(crate) fn production_code(text: &str) -> String {
     let mut kept = String::new();
     let mut lines = text.lines().peekable();
@@ -81,24 +163,18 @@ pub(crate) fn production_code(text: &str) -> String {
             .next_if(|next| next.trim_start().starts_with("#["))
             .is_some()
         {}
+        let mut state = Lexed::Code;
         let mut depth = 0i32;
         let mut opened = false;
         let mut first = true;
         for item in lines.by_ref() {
-            for ch in item.chars() {
-                match ch {
-                    '{' => {
-                        depth += 1;
-                        opened = true;
-                    }
-                    '}' => depth -= 1,
-                    _ => {}
-                }
-            }
+            let (delta, opens) = braces(item, &mut state);
+            depth += delta;
+            opened |= opens;
             let end = item.trim_end();
             let single = first && end.ends_with(',');
             first = false;
-            if depth <= 0 && (opened || single || end.ends_with(';')) {
+            if state == Lexed::Code && depth <= 0 && (opened || single || end.ends_with(';')) {
                 break;
             }
         }
@@ -148,6 +224,53 @@ mod tests {
         assert!(!kept.contains("x_tests"));
         assert!(!kept.contains("SPAN"));
         assert!(!kept.contains("fn helper("));
+    }
+
+    #[test]
+    fn the_guard_ignores_braces_inside_literals_and_comments() {
+        let text = "#[cfg(test)]\nconst OPEN: &str = \"{\";\nfn tick() {\n    wall();\n}\n#[cfg(test)]\nconst SHUT: char = '}';\nfn after_char() {}\n#[cfg(test)]\nconst RAW: &str = r#\"{ \"{\" \"#;\nfn after_raw() {}\n#[cfg(test)]\nconst LONG: &str = \"{\n  still text }\n\";\nfn after_long() {}\n#[cfg(test)]\nfn helper<'a>(x: &'a str) -> &'a str {\n    let _ = '{';\n    x\n}\nfn after_helper() {}\n";
+        let kept = production_code(text);
+        assert!(kept.contains("wall();"));
+        assert!(kept.contains("fn after_char()"));
+        assert!(kept.contains("fn after_raw()"));
+        assert!(kept.contains("fn after_long()"));
+        assert!(kept.contains("fn after_helper()"));
+        assert!(!kept.contains("OPEN"));
+        assert!(!kept.contains("SHUT"));
+        assert!(!kept.contains("RAW"));
+        assert!(!kept.contains("still text"));
+        assert!(!kept.contains("fn helper"));
+    }
+
+    #[gpui::test]
+    fn a_motion_deadline_waits_for_the_motion_clock_not_the_executor(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        step_by_hand();
+        let at = now() + Duration::from_millis(300);
+        let done = std::rc::Rc::new(Cell::new(false));
+        let reached = done.clone();
+        let executor = cx.executor();
+        cx.spawn(async move |_| {
+            sleep_until(executor, at).await;
+            reached.set(true);
+        })
+        .detach();
+        cx.executor().advance_clock(Duration::from_millis(400));
+        cx.run_until_parked();
+        let early = done.get();
+        advance(Duration::from_millis(300));
+        cx.executor().advance_clock(Duration::from_millis(300));
+        cx.run_until_parked();
+        run_freely();
+        assert!(
+            !early,
+            "the executor passing the deadline alone does not end the wait"
+        );
+        assert!(
+            done.get(),
+            "the wait ends once the motion clock reaches the deadline"
+        );
     }
 
     const MEASURES_REAL_TIME: &[&str] = &[

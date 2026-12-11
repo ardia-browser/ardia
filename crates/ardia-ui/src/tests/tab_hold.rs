@@ -9,10 +9,12 @@ use gpui::{
     PlatformInput, Point, TestAppContext, VisualTestContext, point, px,
 };
 
-use super::support::{Browser, CLICK_REACH, SteppedClock, creep, release, tab_row};
+use super::support::{Browser, CLICK_REACH, SteppedClock, creep, dot_selector, release, tab_row};
+use crate::host::UiHost as _;
 use crate::sidebar::drag::{
     DropSpot, SPLIT_HOLD_MS, SPLIT_STAGE_MS, live_drag, split_row_key, with_drag,
 };
+use crate::sidebar::drag_profiles::PROFILE_HOLD_MS;
 
 const STAGE_DELTA_MS: u64 = SPLIT_STAGE_MS - SPLIT_HOLD_MS;
 const WANDER_STEP_MS: u64 = 40;
@@ -887,4 +889,61 @@ fn split_drag_aim_preview_and_drag_out_preserve_first_row_geometry(cx: &mut Test
     let min_gap = top + crate::scale::px(ardia_theme::layout::sidebar::row_height());
     assert!(gap.is_some_and(|g| g.top() >= min_gap));
     assert!(h.row(&second).top() == top && h.panes(&first).is_none());
+}
+
+#[gpui::test]
+fn a_tab_held_on_a_profile_dot_switches_once_the_motion_clock_catches_up(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let (mut h, t) = Hold::open(cx, 2);
+    let home = h
+        .state()
+        .window(h.window.as_str())
+        .expect("window")
+        .profile_id
+        .clone();
+    h.act_settle(Action::CreateProfile {
+        name: "Work".into(),
+        color: Some(ardia_theme::ProfileColor::Green),
+        icon: None,
+    });
+    let work = h
+        .state()
+        .profile_order
+        .iter()
+        .find(|p| **p != home)
+        .cloned()
+        .expect("the work profile");
+    let (host, window) = (h.host.clone(), h.window.clone());
+    let shown = || {
+        host.store()
+            .snapshot()
+            .window(window.as_str())
+            .expect("window")
+            .profile_id
+            .clone()
+    };
+    let dot = h
+        .bounds(dot_selector(&work))
+        .expect("the work dot")
+        .center();
+    let from = h.row(&t[1]).center();
+    let hold = Duration::from_millis(PROFILE_HOLD_MS + 40);
+    let mut d = h.drag();
+    d.lift(from, down(12.));
+    d.glide(dot);
+    d.0.executor().advance_clock(hold);
+    d.0.run_until_parked();
+    assert_eq!(
+        shown(),
+        home,
+        "the hold's timer firing before the motion clock moves leaves the profile alone"
+    );
+    let mut d = h.drag();
+    d.pass(PROFILE_HOLD_MS + 40);
+    assert_eq!(
+        shown(),
+        work,
+        "the hold keeps waiting and switches once the motion clock reaches it"
+    );
+    d.drop_at(dot);
 }

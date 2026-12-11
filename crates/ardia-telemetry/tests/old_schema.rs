@@ -1,4 +1,5 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -29,23 +30,94 @@ fn rust_sources(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+fn item_span(text: &str, start: usize, indent: &str, close: &str) -> Range<usize> {
+    let line_end = text[start..].find('\n').map_or(text.len(), |at| start + at);
+    let line = text[start..line_end].trim_end();
+    if line.ends_with('}') || line.ends_with(';') {
+        return start..line_end;
+    }
+    let close = format!("\n{indent}{close}");
+    start
+        ..text[start..]
+            .find(&close)
+            .map_or(text.len(), |at| start + at)
+}
+
+fn spans(pattern: &regex::Regex, text: &str, close: &str) -> Vec<Range<usize>> {
+    pattern
+        .captures_iter(text)
+        .map(|found| item_span(text, found.get(0).expect("item").start(), &found[1], close))
+        .collect()
+}
+
 fn names_in_port_sources() -> BTreeSet<String> {
     let literal = regex::Regex::new(r#""([$a-z][a-z0-9_$]*)""#).expect("regex");
-    let test_module = regex::Regex::new(r"#\[cfg\(test\)\]\nmod \w+ \{").expect("regex");
+    let test_module = regex::Regex::new(
+        r"(?m)^( *)#\[cfg\(test\)\]\n *(?:pub(?:\([a-z]+\))? )?mod [a-z_0-9]+ \{",
+    )
+    .expect("regex");
+    let name_list =
+        regex::Regex::new(r"(?m)^( *)(?:pub(?:\([a-z]+\))? )?const [A-Z_0-9]+: &\[&str\] = &\[")
+            .expect("regex");
+    let function = regex::Regex::new(
+        r"(?m)^( *)(?:pub(?:\([a-z]+\))? )?(?:const |async |unsafe )*fn ([a-z_][a-z0-9_]*)",
+    )
+    .expect("regex");
+    let word = regex::Regex::new(r"[A-Za-z_][A-Za-z0-9_]*").expect("regex");
     let mut files = Vec::new();
     for krate in std::fs::read_dir(crates_dir()).expect("crates").flatten() {
         rust_sources(&krate.path().join("src"), &mut files);
     }
-    let mut names = BTreeSet::new();
-    for file in files {
-        if file.ends_with("ardia-telemetry/src/schema.rs") {
-            continue;
+    let shipped: Vec<String> = files
+        .iter()
+        .filter(|file| !file.ends_with("ardia-telemetry/src/schema.rs"))
+        .map(|file| {
+            let text = std::fs::read_to_string(file).unwrap_or_default();
+            let mut kept = String::with_capacity(text.len());
+            let mut from = 0;
+            for span in spans(&test_module, &text, "}") {
+                if span.start >= from {
+                    kept.push_str(&text[from..span.start]);
+                    from = span.end;
+                }
+            }
+            kept.push_str(&text[from..]);
+            kept
+        })
+        .collect();
+    let mut mentions: HashMap<&str, usize> = HashMap::new();
+    let mut definitions: HashMap<&str, usize> = HashMap::new();
+    for text in &shipped {
+        for found in word.find_iter(text) {
+            *mentions.entry(found.as_str()).or_default() += 1;
         }
-        let text = std::fs::read_to_string(&file).unwrap_or_default();
-        let shipped = test_module
-            .find(&text)
-            .map_or(text.as_str(), |at| &text[..at.start()]);
-        names.extend(literal.captures_iter(shipped).map(|c| c[1].to_owned()));
+        for found in function.captures_iter(text) {
+            *definitions
+                .entry(found.get(2).expect("name").as_str())
+                .or_default() += 1;
+        }
+    }
+    let mut names = BTreeSet::new();
+    for text in &shipped {
+        let mut unsent = spans(&name_list, text, "];");
+        unsent.extend(
+            function
+                .captures_iter(text)
+                .filter(|found| {
+                    let name = found.get(2).expect("name").as_str();
+                    mentions.get(name) == definitions.get(name)
+                })
+                .map(|found| item_span(text, found.get(0).expect("fn").start(), &found[1], "}")),
+        );
+        names.extend(
+            literal
+                .captures_iter(text)
+                .filter(|found| {
+                    let at = found.get(0).expect("literal").start();
+                    !unsent.iter().any(|span| span.contains(&at))
+                })
+                .map(|found| found[1].to_owned()),
+        );
     }
     names
 }

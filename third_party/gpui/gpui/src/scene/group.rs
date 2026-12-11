@@ -104,7 +104,7 @@ impl GroupNative {
         }
     }
 
-    fn visible_bounds(&self) -> Bounds<ScaledPixels> {
+    pub(super) fn visible_bounds(&self) -> Bounds<ScaledPixels> {
         match self {
             GroupNative::Glass(region) => region.visible_bounds(),
             GroupNative::Effect(region) => region.visible_bounds(),
@@ -1245,6 +1245,28 @@ mod tests {
             }
             scene.insert_visual_effect(covering_material());
             scene.insert_primitive(opaque(8., 4.));
+            scene.insert_liquid_glass_with_group_frost(
+                glass(5.),
+                vec![Primitive::Quad(opaque(5., 10.))],
+            );
+            if fading {
+                scene.pop_group();
+            }
+        });
+        assert_eq!(frosted, [false, true]);
+    }
+
+    #[test]
+    fn a_nested_groups_native_between_the_material_and_a_glass_keeps_the_frost_while_fading() {
+        let frosted = frost_or_glass(|scene, fading| {
+            if fading {
+                scene.push_group(0.75);
+            }
+            scene.insert_primitive(opaque(0., 40.));
+            scene.insert_visual_effect(covering_material());
+            scene.push_group(0.5);
+            scene.insert_liquid_glass(LiquidGlassRegion { id: 8, ..glass(5.) });
+            scene.pop_group();
             scene.insert_liquid_glass_with_group_frost(
                 glass(5.),
                 vec![Primitive::Quad(opaque(5., 10.))],

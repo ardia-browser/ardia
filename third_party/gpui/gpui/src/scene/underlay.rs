@@ -1208,6 +1208,14 @@ impl Scene {
                 {
                     return false;
                 }
+                PaintOperation::Primitive(Primitive::Group(group))
+                    if group
+                        .natives
+                        .iter()
+                        .any(|native| native.visible_bounds().intersects(&visible)) =>
+                {
+                    return false;
+                }
                 PaintOperation::Primitive(primitive) if shows_on(primitive, &glass) => {
                     return false;
                 }

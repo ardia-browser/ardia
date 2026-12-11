@@ -7,8 +7,8 @@ use gpui::{
     point, px,
 };
 
-use super::support::{Browser, CLICK_REACH};
-use crate::window::browser_window::{PAGE_FOCUS_RESTORE_WINDOW, PAGE_FOCUS_RETRY};
+use super::support::{Browser, CLICK_REACH, outlast_page_focus_wait};
+use crate::window::browser_window::PAGE_FOCUS_RETRY;
 
 const FRAME: Duration = Duration::from_micros(16_667);
 static NEXT_PAGE_VIEW: AtomicUsize = AtomicUsize::new(0x2000);
@@ -63,7 +63,7 @@ fn focused_page(cx: &mut TestAppContext) -> (Browser, TabId) {
     );
     browser.redraw(cx);
     browser.settle_rows(cx);
-    std::thread::sleep(PAGE_FOCUS_RESTORE_WINDOW + Duration::from_millis(50));
+    outlast_page_focus_wait(cx);
     let retry = (PAGE_FOCUS_RETRY.as_micros() / FRAME.as_micros()) as usize + 3;
     frames(&browser, cx, retry);
     assert!(

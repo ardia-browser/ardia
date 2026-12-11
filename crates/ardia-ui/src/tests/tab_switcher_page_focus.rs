@@ -3,8 +3,8 @@ use std::time::Duration;
 use ardia_state::TabId;
 use gpui::{AppContext as _, TestAppContext};
 
-use super::support::Browser;
-use crate::window::browser_window::{PAGE_FOCUS_RESTORE_WINDOW, PAGE_FOCUS_RETRY};
+use super::support::{Browser, outlast_page_focus_wait};
+use crate::window::browser_window::PAGE_FOCUS_RETRY;
 
 const FRAME: Duration = Duration::from_micros(16_667);
 
@@ -44,7 +44,7 @@ fn focused_page(cx: &mut TestAppContext) -> (Browser, TabId) {
     );
     browser.redraw(cx);
     browser.settle_rows(cx);
-    std::thread::sleep(PAGE_FOCUS_RESTORE_WINDOW + Duration::from_millis(50));
+    outlast_page_focus_wait(cx);
     frames(&browser, cx, retry_frames());
     assert!(
         page_holds_focus(&browser, cx, &tab),
@@ -107,7 +107,7 @@ fn a_page_that_gets_its_view_during_the_switcher_takes_the_keyboard_after_it(
         )),
         None,
     );
-    std::thread::sleep(PAGE_FOCUS_RESTORE_WINDOW + Duration::from_millis(50));
+    outlast_page_focus_wait(cx);
     frames(&browser, cx, retry_frames());
     let attached = browser
         .handle

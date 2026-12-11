@@ -318,6 +318,13 @@ impl Browser {
     }
 }
 
+pub fn outlast_page_focus_wait(cx: &mut TestAppContext) {
+    cx.executor().advance_clock(
+        crate::window::browser_window::PAGE_FOCUS_RESTORE_WINDOW
+            + std::time::Duration::from_millis(50),
+    );
+}
+
 pub fn tab_row_selector(tab: &TabId) -> &'static str {
     Box::leak(format!("tab-row:{tab}").into_boxed_str())
 }

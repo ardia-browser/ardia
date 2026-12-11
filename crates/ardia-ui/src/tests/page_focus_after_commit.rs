@@ -6,10 +6,9 @@ use ardia_state::windows::Popover;
 use ardia_state::{Action, NewTab, TabId};
 use gpui::{AppContext as _, Focusable as _, TestAppContext, VisualTestContext, point, px};
 
-use super::support::{Browser, activate};
+use super::support::{Browser, activate, outlast_page_focus_wait};
 use crate::host::UiHost as _;
 use crate::msg::{FindMsg, MenuTarget, Msg, RenameTarget};
-use crate::window::browser_window::PAGE_FOCUS_RESTORE_WINDOW;
 
 const FRAME: Duration = Duration::from_micros(16_667);
 const EXTENSION_NEW_TAB: &str = "chrome-extension://abcdefghijklmnopabcdefghijklmnop/newtab.html";
@@ -85,7 +84,7 @@ fn shown_page(cx: &mut TestAppContext) -> (Browser, TabId) {
     let browser = open_active(cx);
     let tab = browser.new_tab(cx, "https://first.example/");
     attach_page(&browser, cx, &tab);
-    std::thread::sleep(PAGE_FOCUS_RESTORE_WINDOW + Duration::from_millis(50));
+    outlast_page_focus_wait(cx);
     frames(&browser, cx, 12);
     assert!(
         page_holds_focus(&browser, cx, &tab),

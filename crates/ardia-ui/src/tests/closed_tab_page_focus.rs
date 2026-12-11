@@ -5,9 +5,9 @@ use ardia_state::windows::WindowKind;
 use ardia_state::{Action, TabId};
 use gpui::{AppContext as _, Focusable as _, TestAppContext};
 
-use super::support::Browser;
+use super::support::{Browser, outlast_page_focus_wait};
 use crate::host::UiHost as _;
-use crate::window::browser_window::{PAGE_FOCUS_RESTORE_WINDOW, PAGE_FOCUS_RETRY};
+use crate::window::browser_window::PAGE_FOCUS_RETRY;
 
 const FRAME: Duration = Duration::from_micros(16_667);
 
@@ -62,7 +62,7 @@ fn pages_with_views(cx: &mut TestAppContext, count: usize) -> (Browser, Vec<TabI
         .collect();
     browser.redraw(cx);
     browser.settle_rows(cx);
-    std::thread::sleep(PAGE_FOCUS_RESTORE_WINDOW + Duration::from_millis(50));
+    outlast_page_focus_wait(cx);
     frames(&browser, cx, retry_frames());
     (browser, tabs)
 }

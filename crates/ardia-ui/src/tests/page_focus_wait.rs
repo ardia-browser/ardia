@@ -3,13 +3,28 @@ use std::time::Duration;
 use ardia_state::{Action, TabId};
 use gpui::{AppContext as _, TestAppContext};
 
-use super::support::Browser;
-use crate::window::browser_window::{PAGE_FOCUS_RESTORE_WINDOW, PAGE_FOCUS_RETRY};
+use super::support::{Browser, outlast_page_focus_wait};
+use crate::window::browser_window::PAGE_FOCUS_RETRY;
 
 const FRAME: Duration = Duration::from_micros(16_667);
 const SETTLE_FRAMES: usize = 20;
 const WAIT_FRAMES: usize = 20;
 const MAX_REBUILDING_FRAMES: usize = 1;
+
+struct SteppedClock;
+
+impl SteppedClock {
+    fn start() -> Self {
+        crate::sidebar::motion_clock::step_by_hand();
+        Self
+    }
+}
+
+impl Drop for SteppedClock {
+    fn drop(&mut self) {
+        crate::sidebar::motion_clock::run_freely();
+    }
+}
 
 fn opened(cx: &mut TestAppContext, count: usize) -> (Browser, Vec<TabId>) {
     let browser = Browser::open(cx);
@@ -18,7 +33,7 @@ fn opened(cx: &mut TestAppContext, count: usize) -> (Browser, Vec<TabId>) {
         .collect();
     browser.redraw(cx);
     browser.settle_rows(cx);
-    std::thread::sleep(PAGE_FOCUS_RESTORE_WINDOW + Duration::from_millis(50));
+    outlast_page_focus_wait(cx);
     frames_as_the_platform_asks(&browser, cx, 6);
     (browser, tabs)
 }
@@ -31,7 +46,7 @@ fn rebuilds_per_frame(browser: &Browser, cx: &mut TestAppContext, frames: usize)
     (0..frames)
         .map(|_| {
             let before = crate::sidebar::tab_row::rows_built();
-            std::thread::sleep(FRAME);
+            crate::sidebar::motion_clock::advance(FRAME);
             cx.executor().advance_clock(FRAME);
             cx.update_window(browser.handle.into(), |_, window, cx| {
                 window.simulate_next_frame(cx);
@@ -63,6 +78,7 @@ fn page_holds_focus(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) -> 
 
 #[gpui::test]
 fn waiting_for_a_page_to_take_focus_does_not_redraw_the_list_each_frame(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let (browser, tabs) = opened(cx, 8);
     browser.act(
         cx,
@@ -90,6 +106,7 @@ fn waiting_for_a_page_to_take_focus_does_not_redraw_the_list_each_frame(cx: &mut
 
 #[gpui::test]
 fn focus_lands_on_the_page_once_its_view_is_ready(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let (browser, tabs) = opened(cx, 4);
     let tab = tabs[1].clone();
     browser.act(cx, Action::ActivateTab { tab: tab.clone() });
@@ -114,6 +131,7 @@ fn focus_lands_on_the_page_once_its_view_is_ready(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_page_that_came_back_with_a_new_view_takes_focus_on_that_view(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let (browser, tabs) = opened(cx, 4);
     let tab = tabs[1].clone();
     let view_at = |raw: usize| Some(ardia_engine::NativeViewHandle(raw as *mut std::ffi::c_void));

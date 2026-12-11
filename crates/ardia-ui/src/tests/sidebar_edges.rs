@@ -366,9 +366,7 @@ fn group_chevron_turns_all_the_way_on_plain_frames(cx: &mut TestAppContext) {
         let mut v = b.visual(cx);
         v.simulate_mouse_move(at, None, Modifiers::none());
         v.run_until_parked();
-        let wait =
-            crate::window::browser_window::PAGE_FOCUS_RESTORE_WINDOW + Duration::from_millis(50);
-        std::thread::sleep(wait);
+        super::support::outlast_page_focus_wait(cx);
         b.next_frames(cx, 200);
         assert_eq!(chevron(&g), Some(1.0));
 

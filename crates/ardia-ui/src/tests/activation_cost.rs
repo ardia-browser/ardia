@@ -3,8 +3,7 @@ use std::time::Duration;
 use ardia_state::{Action, TabId};
 use gpui::{AppContext as _, TestAppContext};
 
-use super::support::Browser;
-use crate::window::browser_window::PAGE_FOCUS_RESTORE_WINDOW;
+use super::support::{Browser, outlast_page_focus_wait};
 
 const FRAME: Duration = Duration::from_micros(16_667);
 const AFTER_FRAMES: usize = 30;
@@ -17,7 +16,7 @@ fn opened(cx: &mut TestAppContext, count: usize) -> (Browser, Vec<TabId>) {
         .collect();
     browser.redraw(cx);
     browser.settle_rows(cx);
-    std::thread::sleep(PAGE_FOCUS_RESTORE_WINDOW + Duration::from_millis(50));
+    outlast_page_focus_wait(cx);
     rebuilds_per_frame(&browser, cx, 6);
     (browser, tabs)
 }

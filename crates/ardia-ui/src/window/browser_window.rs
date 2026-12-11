@@ -3552,7 +3552,7 @@ impl BrowserWindowView {
         });
         self.page_focus = Some(PageFocusWait {
             tab,
-            since: Instant::now(),
+            since: cx.background_executor().now(),
             consent,
             attach_asked: false,
             webkit_restore: FocusRestore::None,
@@ -3619,7 +3619,7 @@ impl BrowserWindowView {
     fn settle_pending_page_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if crate::sidebar::tab_switcher::is_open(self.window_id.as_str()) {
             if let Some(wait) = &mut self.page_focus {
-                wait.since = Instant::now();
+                wait.since = cx.background_executor().now();
             }
             return;
         }
@@ -3628,7 +3628,11 @@ impl BrowserWindowView {
         };
         let moved_on = self.page_focus_target().map(|t| t.id.clone()) != Some(wait.tab.clone())
             || self.natives.holds_focus(window, cx);
-        let late = !moved_on && wait.since.elapsed() > PAGE_FOCUS_RESTORE_WINDOW;
+        let waited = cx
+            .background_executor()
+            .now()
+            .saturating_duration_since(wait.since);
+        let late = !moved_on && waited > PAGE_FOCUS_RESTORE_WINDOW;
         if moved_on || late || !self.chrome_free_for_page(window, cx) {
             if let FocusRestore::WebKit(consent) = wait.webkit_restore
                 && !moved_on

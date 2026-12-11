@@ -3,8 +3,7 @@ use std::time::Duration;
 use ardia_state::{Action, GroupId, TabId};
 use gpui::{AppContext as _, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
 
-use super::support::Browser;
-use crate::window::browser_window::PAGE_FOCUS_RESTORE_WINDOW;
+use super::support::{Browser, outlast_page_focus_wait};
 
 const FRAME: Duration = Duration::from_micros(16_667);
 
@@ -57,7 +56,7 @@ fn bottom_group(cx: &mut TestAppContext) -> (Browser, Vec<TabId>, GroupId) {
         .group_of(tabs[5].as_str())
         .map(|g| g.id.clone())
         .expect("the group");
-    std::thread::sleep(PAGE_FOCUS_RESTORE_WINDOW + Duration::from_millis(50));
+    outlast_page_focus_wait(cx);
     rebuilds_per_frame(&browser, cx, 30);
     (browser, tabs, group)
 }
@@ -141,7 +140,7 @@ fn long_list_with_the_active_row_out_of_view(cx: &mut TestAppContext) -> (Browse
     ));
     rebuilds_per_frame(&browser, cx, 20);
     pointer_on_the_page(&browser, cx);
-    std::thread::sleep(PAGE_FOCUS_RESTORE_WINDOW);
+    outlast_page_focus_wait(cx);
     rebuilds_per_frame(&browser, cx, 20);
     (browser, tabs)
 }

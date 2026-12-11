@@ -176,6 +176,13 @@ mod macos {
         let _ = stream.write_all(&content);
     }
 
+    fn closed_port_url() -> Option<String> {
+        let listener = TcpListener::bind("127.0.0.1:0").ok()?;
+        let port = listener.local_addr().ok()?.port();
+        drop(listener);
+        Some(format!("http://127.0.0.1:{port}/"))
+    }
+
     fn serve() -> Option<Server> {
         let listener = TcpListener::bind("127.0.0.1:0").ok()?;
         let port = listener.local_addr().ok()?.port();
@@ -1767,12 +1774,17 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
             folder.join("native.txt").is_file(),
         );
 
-        page::load(&tab, "http://127.0.0.1:1/");
+        let unreachable = closed_port_url();
+        if let Some(unreachable) = &unreachable {
+            page::load(&tab, unreachable);
+        }
         run.check(
             "an unreachable host shows the error page",
-            wait(15, || {
-                any(&seen, |e| {
-                    matches!(e, WebKitEvent::Navigation(n) if n.url.starts_with("http://127.0.0.1:1") && !n.loading && !n.title.is_empty())
+            unreachable.as_deref().is_some_and(|unreachable| {
+                wait(15, || {
+                    any(&seen, |e| {
+                        matches!(e, WebKitEvent::Navigation(n) if n.url.starts_with(unreachable) && !n.loading && !n.title.is_empty())
+                    })
                 })
             }),
         );

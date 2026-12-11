@@ -508,8 +508,8 @@ mod macos {
         );
         let placed = frame(settings);
         let moved = NSRect::new(
-            NSPoint::new(placed.origin.x + 40.0, placed.origin.y - 30.0),
-            placed.size,
+            NSPoint::new(placed.origin.x + 30.0, placed.origin.y + 10.0),
+            NSSize::new(placed.size.width - 60.0, placed.size.height - 40.0),
         );
         unsafe {
             let _: () = msg_send![settings, setFrame: moved, display: false];

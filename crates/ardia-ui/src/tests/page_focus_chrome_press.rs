@@ -3,8 +3,7 @@ use std::time::Duration;
 use ardia_state::{Action, PageUpdate, TabId};
 use gpui::{AppContext as _, Focusable as _, TestAppContext, VisualTestContext};
 
-use super::support::Browser;
-use crate::window::browser_window::PAGE_FOCUS_RESTORE_WINDOW;
+use super::support::{Browser, outlast_page_focus_wait};
 
 const FRAME: Duration = Duration::from_micros(16_667);
 
@@ -42,7 +41,7 @@ fn shown_page(cx: &mut TestAppContext) -> (Browser, TabId) {
     );
     browser.redraw(cx);
     browser.settle_rows(cx);
-    std::thread::sleep(PAGE_FOCUS_RESTORE_WINDOW + Duration::from_millis(50));
+    outlast_page_focus_wait(cx);
     frames(&browser, cx, 12);
     assert!(
         page_holds_focus(&browser, cx, &tab),

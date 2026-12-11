@@ -113,6 +113,57 @@ pub fn merged_history(engine: Vec<HistoryEntry>, kept: &[HistoryEntry]) -> Vec<H
     list
 }
 
+fn reconciled_engine_history(
+    engine: Vec<HistoryEntry>,
+    kept: &[HistoryEntry],
+    started: &[HistoryEntry],
+    known_engine_urls: &std::collections::HashSet<String>,
+    complete: bool,
+) -> Vec<HistoryEntry> {
+    if !complete {
+        return merged_history(engine, kept);
+    }
+    let engine_urls: std::collections::HashSet<String> = engine
+        .iter()
+        .map(|entry| ardia_state::omnibox::suggest::page_key(&entry.url))
+        .collect();
+    let started: HashMap<String, &HistoryEntry> = started
+        .iter()
+        .map(|entry| (ardia_state::omnibox::suggest::page_key(&entry.url), entry))
+        .collect();
+    let retained: Vec<HistoryEntry> = kept
+        .iter()
+        .filter_map(|entry| {
+            let key = ardia_state::omnibox::suggest::page_key(&entry.url);
+            if !known_engine_urls.contains(&key) || engine_urls.contains(&key) {
+                return Some(entry.clone());
+            }
+            let Some(before) = started.get(&key) else {
+                return Some(entry.clone());
+            };
+            let visit_times: Vec<i64> = entry
+                .visit_times
+                .iter()
+                .copied()
+                .filter(|time| !before.visit_times.contains(time))
+                .collect();
+            let visits = entry.visits.saturating_sub(before.visits);
+            if visits == 0 && visit_times.is_empty() {
+                return None;
+            }
+            Some(HistoryEntry {
+                url: entry.url.clone(),
+                title: entry.title.clone(),
+                favicon: entry.favicon.clone(),
+                visits: visits.max(u32::try_from(visit_times.len()).unwrap_or(u32::MAX)),
+                last_visit: entry.last_visit,
+                visit_times,
+            })
+        })
+        .collect();
+    merged_history(engine, &retained)
+}
+
 pub(crate) fn event_profile_folder(event: &ServiceEvent) -> &str {
     let named = event
         .payload
@@ -146,6 +197,11 @@ fn owner_of(state: &BrowserState, event_folder: &str) -> Option<ProfileId> {
 }
 
 impl AppCoordinator {
+    pub(crate) fn reread_engine_history(&self) {
+        self.bridge.lock().history_loaded.clear();
+        self.load_engine_history();
+    }
+
     pub(crate) fn load_engine_history(&self) {
         let state = self.store.snapshot();
         for profile in state.profile_order.iter() {
@@ -163,7 +219,22 @@ impl AppCoordinator {
                 continue;
             };
             let expected_folder = crate::reconcile::canonical_profile_folder(&state, profile);
-            let expected_gen = self.bridge.lock().profile_generation(profile);
+            let (expected_gen, expected_removals, known_engine_urls) = {
+                let bridge = self.bridge.lock();
+                (
+                    bridge.profile_generation(profile),
+                    bridge.history_removals(profile),
+                    bridge
+                        .engine_history_urls
+                        .get(profile)
+                        .cloned()
+                        .unwrap_or_default(),
+                )
+            };
+            let started: Vec<HistoryEntry> = state
+                .history_of(profile)
+                .map(|history| history.entries().cloned().collect())
+                .unwrap_or_default();
             let watch = Services::new(engine.as_ref(), &profile_dir)
                 .history()
                 .watch();
@@ -182,21 +253,55 @@ impl AppCoordinator {
                 if !current_state.profiles.contains_key(&profile)
                     || crate::reconcile::canonical_profile_folder(&current_state, &profile)
                         != expected_folder
-                    || me.bridge.lock().profile_generation(&profile) != expected_gen
                 {
+                    return;
+                }
+                let (generation_matches, removal_changed) = {
+                    let mut bridge = me.bridge.lock();
+                    let generation_matches = bridge.profile_generation(&profile) == expected_gen;
+                    let removal_changed = bridge.history_removals(&profile) != expected_removals;
+                    if generation_matches && removal_changed {
+                        bridge.history_loaded.remove(&profile);
+                    }
+                    (generation_matches, removal_changed)
+                };
+                if !generation_matches {
+                    return;
+                }
+                if removal_changed {
+                    me.load_engine_history();
                     return;
                 }
                 match answer {
                     Ok(answer) => {
                         let engine = engine_entries(&answer);
+                        let complete = answer
+                            .get("entries")
+                            .and_then(Value::as_array)
+                            .is_some_and(|rows| rows.len() < MAX_ENTRIES);
+                        let mut engine_urls: std::collections::HashSet<String> = engine
+                            .iter()
+                            .map(|entry| ardia_state::omnibox::suggest::page_key(&entry.url))
+                            .collect();
                         let kept: Vec<HistoryEntry> = current_state
                             .history_of(&profile)
                             .map(|history| history.entries().cloned().collect())
                             .unwrap_or_default();
-                        me.dispatch_quietly(Action::ReplaceHistory {
-                            entries: merged_history(engine, &kept),
-                            profile,
-                        });
+                        let entries = reconciled_engine_history(
+                            engine,
+                            &kept,
+                            &started,
+                            &known_engine_urls,
+                            complete,
+                        );
+                        if !complete {
+                            engine_urls.extend(known_engine_urls);
+                        }
+                        me.bridge
+                            .lock()
+                            .engine_history_urls
+                            .insert(profile.clone(), engine_urls);
+                        me.dispatch_quietly(Action::ReplaceHistory { entries, profile });
                     }
                     Err(problem) => {
                         log::warn!("{profile}'s history couldn't be read: {problem}");
@@ -230,6 +335,7 @@ impl AppCoordinator {
             if change.get("all").and_then(Value::as_bool) == Some(true) {
                 let mut bridge = self.bridge.lock();
                 for profile in &owners {
+                    bridge.bump_history_removals(profile);
                     bridge.history_loaded.remove(profile);
                 }
                 continue;

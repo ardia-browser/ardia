@@ -284,6 +284,8 @@ pub struct Bridge {
     pub profile_waits: HashMap<ProfileId, u64>,
     pub next_profile_wait: u64,
     pub profile_generations: HashMap<ProfileId, u64>,
+    pub history_removals: HashMap<ProfileId, u64>,
+    pub(crate) engine_history_urls: HashMap<ProfileId, HashSet<String>>,
     pub stale_profile_recoveries: HashMap<ProfileId, u32>,
     pub recovering_stale_folders: HashSet<String>,
     pub profile_failures: HashMap<ProfileId, u32>,
@@ -1614,6 +1616,19 @@ impl AppCoordinator {
         report
     }
 
+    fn note_history_removal(&self, action: &Action) {
+        let (Action::RemoveHistory { profile, .. }
+        | Action::RemoveHistoryPages { profile, .. }
+        | Action::ClearHistory { profile, .. }) = action
+        else {
+            return;
+        };
+        let state = self.store.snapshot();
+        self.bridge
+            .lock()
+            .bump_history_removals_for(&state, profile);
+    }
+
     pub(crate) fn dispatch_quietly(&self, action: Action) -> Option<Outcome> {
         let name = action_name(&action);
         let closing = self.pages_closed_by(&action);
@@ -1628,6 +1643,7 @@ impl AppCoordinator {
             | Action::ShareProfileData { .. } => Intent::of(&action, self),
             _ => Intent::None,
         };
+        self.note_history_removal(&action);
         match self.store.dispatch(action) {
             Ok(outcome) => {
                 self.prune_hard_reloads();
@@ -1750,6 +1766,7 @@ impl AppCoordinator {
             _ => None,
         };
         let arranged = self.arrangement_before(&action);
+        self.note_history_removal(&action);
         let outcome = self.store.dispatch(action)?;
         if let Some(before) = arranged {
             self.remember_move(before);
@@ -6748,6 +6765,73 @@ mod tests {
         app.pump();
         app.take_effects();
         (app, mock)
+    }
+
+    #[test]
+    fn history_removals_invalidate_every_profile_sharing_data() {
+        let (app, _) = unstarted_app("history-removals");
+        let state = app.store.snapshot();
+        let default = state.profile_order[0].clone();
+        let shared = app
+            .store
+            .dispatch(Action::CreateProfile {
+                name: "Shared".into(),
+                color: None,
+                icon: None,
+            })
+            .unwrap()
+            .profile
+            .unwrap();
+        app.store
+            .dispatch(Action::ShareProfileData {
+                profile: shared.clone(),
+                with: default.clone(),
+            })
+            .unwrap();
+        let state = app.store.snapshot();
+        assert_eq!(
+            state.engine_profile(&default),
+            state.engine_profile(&shared)
+        );
+
+        app.note_history_removal(&Action::RemoveHistoryPages {
+            profile: shared.clone(),
+            urls: vec!["https://gone.example/".into()],
+        });
+        {
+            let bridge = app.bridge.lock();
+            assert_eq!(bridge.history_removals(&default), 1);
+            assert_eq!(bridge.history_removals(&shared), 1);
+        }
+
+        let folder = "/Users/me/Library/Application Support/com.ardia.browser/Chromium/Default";
+        app.engine_history_changed(&ardia_engine::ServiceEvent {
+            topic: "history.changed".into(),
+            profile: Some(folder.into()),
+            off_the_record: false,
+            payload: serde_json::json!({
+                "profile": folder,
+                "changes": [{ "kind": "deleted", "urls": ["https://gone.example/"] }]
+            }),
+        });
+        {
+            let bridge = app.bridge.lock();
+            assert_eq!(bridge.history_removals(&default), 2);
+            assert_eq!(bridge.history_removals(&shared), 2);
+        }
+
+        app.engine_history_changed(&ardia_engine::ServiceEvent {
+            topic: "history.changed".into(),
+            profile: Some(folder.into()),
+            off_the_record: false,
+            payload: serde_json::json!({
+                "profile": folder,
+                "changes": [{ "kind": "deleted", "all": true }]
+            }),
+        });
+        let bridge = app.bridge.lock();
+        assert_eq!(bridge.history_removals(&default), 3);
+        assert_eq!(bridge.history_removals(&shared), 3);
     }
 
     fn open_window(

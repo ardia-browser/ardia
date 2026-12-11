@@ -34,15 +34,16 @@ public struct ToastHost: View {
     ZStack(alignment: placement.isTop ? .top : .bottom) {
       Color.clear
       if let toast = center.current {
-        ToastCard(toast: toast, corner: placement.corner, center: center)
+        ToastCard(toast: toast, corner: placement.corner, center: center, exitTravel: placement.isTop ? ToastTokens.minHeight : ToastTokens.minHeight + placement.offset)
           .padding(.horizontal, placement.side)
           .padding(placement.isTop ? .top : .bottom, placement.offset)
           .transition(transition)
           .id(toast.key)
       }
     }
-    .transaction(value: center.current?.key) { transaction in
-      if transaction.animation == nil { transaction.animation = Motion.layout.animation(reduceMotion: reduceMotion) }
+    .transaction(value: center.current?.key) { [leaving = center.current == nil] transaction in
+      guard transaction.animation == nil, !transaction.disablesAnimations else { return }
+      transaction.animation = leaving ? Motion.fade : Motion.layout.animation(reduceMotion: reduceMotion)
     }
     .onChange(of: center.generation) { _, _ in
       keyboardWasUpOnArrival = keyboardHeight > 0
@@ -81,12 +82,14 @@ struct ToastCard: View {
   let toast: Toast
   let corner: CGFloat
   let center: ToastCenter
+  let exitTravel: CGFloat
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
   @State private var drag: CGFloat = 0
   @ScaledMetric(relativeTo: .subheadline) private var firstLineCenter = ToastTokens.firstLineCenter
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  @State private var leaving = false
 
   var body: some View {
     let inner = ToastTokens.innerCorner(corner)
@@ -133,6 +136,7 @@ struct ToastCard: View {
     .frame(minHeight: ToastTokens.minHeight)
     .background { surface }
     .offset(y: drag)
+    .opacity(leaving ? 0 : 1)
     .contentShape(.rect(cornerRadius: corner, style: .continuous))
     .gesture(dragToDismiss)
     .accessibilityElement(children: .combine)
@@ -173,15 +177,26 @@ struct ToastCard: View {
         let y = value.translation.height
         let projected = value.velocity.height * ToastTokens.projectionFactor
         if ToastCard.dismisses(translation: y, projected: projected) {
-          let remaining = max(ToastTokens.minHeight + ToastTokens.exitDrop - y, 1)
-          withAnimation(reduceMotion ? Motion.fade : Motion.handoff.animation(velocity: value.velocity.height, over: remaining)) {
-            center.dismiss()
-          }
+          leave(from: drag, velocity: value.velocity.height)
         } else {
           withAnimation(Motion.handoff.animation) { drag = 0 }
           center.release()
         }
       }
+  }
+
+  private func leave(from offset: CGFloat, velocity: CGFloat) {
+    let key = toast.key
+    let target = max(offset, 0) + exitTravel
+    let animation = reduceMotion ? Motion.fade : Motion.handoff.animation(velocity: velocity, over: max(target - offset, 1))
+    withAnimation(animation) {
+      if !reduceMotion { drag = target }
+      leaving = true
+    } completion: {
+      var instant = Transaction()
+      instant.disablesAnimations = true
+      withTransaction(instant) { center.dismiss(key: key) }
+    }
   }
 
   static func dismisses(translation: CGFloat, projected: CGFloat) -> Bool {

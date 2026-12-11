@@ -5,6 +5,7 @@ import { dirname, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import * as barNavLayout from "../../lib/barNavLayout.ts";
 
 const UI_DIR = dirname(fileURLToPath(import.meta.url));
 const COMPONENTS_DIR = resolve(UI_DIR, "..");
@@ -150,6 +151,7 @@ function createReanimatedStub() {
     useAnimatedStyle: (factory: () => Record<string, unknown>) => factory(),
     useAnimatedProps: (factory: () => Record<string, unknown>) => factory(),
     useSharedValue: <T,>(initial: T) => ({ value: initial }),
+    withSpring: <T,>(value: T) => value,
     withTiming: <T,>(value: T) => value,
     runOnJS: <T extends (...args: never[]) => unknown>(fn: T) => fn,
   };
@@ -475,9 +477,10 @@ function createConsumerHarness() {
     capsule: (size: number) => size / 2,
     chromeLayout: { barCastsShadow: true, barSideInset: 16 },
     controlSize: { bar: 44 },
-    floatingBarLayout: { control: 44, gap: 10, menuSymbol: 18, siteIcon: 14, addressSpacing: 8, addressLead: 14 },
+    floatingBarLayout: { control: 44, gap: 10, glyph: 19, menuSymbol: 18, siteIcon: 14, addressSpacing: 8, addressLead: 14 },
     iconRoles: { newTab: "plus" },
     startLayout: { circleGlyph: 18 },
+    tabsMotion: { barCollapse: {}, barCollapseReduced: 150 },
     useReduceMotion: () => false,
     useProfileLook: () => ({}),
     useWashTint: () => "rgba(0,0,0,0.08)",
@@ -512,7 +515,8 @@ test("all glass bar button consumers wire round={true} to PressInPlace and activ
   let startPressed = 0;
   let glassPressed = 0;
   let tabsPressed = 0;
-  let plusPressed = 0;
+  let backPressed = 0;
+  let forwardPressed = 0;
 
   const startButtons = renderComponent(
     START_BAR_BUTTONS_PATH,
@@ -643,6 +647,7 @@ test("all glass bar button consumers wire round={true} to PressInPlace and activ
       SearchTabsGlyphs: Stub("SearchTabsGlyphs"),
     },
     "../../lib/bottomBarSpan": { DUO_PLUS_ABOVE: 54 },
+    "../../lib/barNavLayout": barNavLayout,
     "../../lib/sharedWords": { pageWords: { untitledTab: "Untitled" } },
   };
 
@@ -658,12 +663,14 @@ test("all glass bar button consumers wire round={true} to PressInPlace and activ
       order: [tab],
       roles: {},
       dark: false,
-      showsPlus: true,
+      canGoBack: true,
+      canGoForward: false,
       onTabs: () => undefined,
       onTabsMenu: () => undefined,
       onStep: () => undefined,
       onAddress: () => undefined,
-      onPlus: () => undefined,
+      onBack: () => undefined,
+      onForward: () => undefined,
       onMore: () => { morePressed++; },
     },
   );
@@ -688,19 +695,23 @@ test("all glass bar button consumers wire round={true} to PressInPlace and activ
   assert.equal(floatingTabsButtons.length, 1);
   assert.equal(floatingTabsButtons[0]!.props.label, "Tabs");
 
-  const floatingPlusButtons = renderComponent(
+  const floatingNavButtons = renderComponent(
     FLOATING_BAR_PATH,
-    "FloatingPlusButton",
+    "FloatingNavButton",
     floatingBarExtras,
     {
       tab,
       dark: false,
-      testID: "floatingBarPlus",
-      onPlus: () => { plusPressed++; },
+      testID: "floatingBarNav",
+      canGoBack: true,
+      canGoForward: true,
+      onBack: () => { backPressed++; },
+      onForward: () => { forwardPressed++; },
     },
   );
-  assert.equal(floatingPlusButtons.length, 1);
-  assert.equal(floatingPlusButtons[0]!.props.label, "New Tab");
+  assert.equal(floatingNavButtons.length, 2);
+  assert.equal(floatingNavButtons[0]!.props.label, "Back");
+  assert.equal(floatingNavButtons[1]!.props.label, "Forward");
 
   const consumers = [
     { name: "StartCircleButton", element: startButtons[0]!, readCalls: () => startPressed },
@@ -708,7 +719,8 @@ test("all glass bar button consumers wire round={true} to PressInPlace and activ
     { name: "PlusMenuButton", element: plusMenuButtons[0]!, readCalls: () => newTabCalls.count },
     { name: "FloatingBar Page Menu", element: floatingBarMenuButtons[0]!, readCalls: () => morePressed },
     { name: "FloatingTabsButton", element: floatingTabsButtons[0]!, readCalls: () => tabsPressed },
-    { name: "FloatingPlusButton", element: floatingPlusButtons[0]!, readCalls: () => plusPressed },
+    { name: "FloatingNavButton Back", element: floatingNavButtons[0]!, readCalls: () => backPressed },
+    { name: "FloatingNavButton Forward", element: floatingNavButtons[1]!, readCalls: () => forwardPressed },
   ];
 
   for (const consumer of consumers) {

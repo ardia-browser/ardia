@@ -424,14 +424,22 @@ const withPage = (run: (id: string) => Promise<unknown>) => {
   if (id) quietly(() => run(id));
 };
 
+export const pageBack = () => {
+  void pageHandle(selectedId())?.goBack();
+};
+
+export const pageForward = () => {
+  void pageHandle(selectedId())?.goForward();
+};
+
 export const menuBack = () => {
   closePageMenu();
-  void pageHandle(selectedId())?.goBack();
+  pageBack();
 };
 
 export const menuForward = () => {
   closePageMenu();
-  void pageHandle(selectedId())?.goForward();
+  pageForward();
 };
 
 export const menuReload = () => {

@@ -188,7 +188,7 @@ fn mouse_event(kind: u8, position: Point<Pixels>) -> PlatformInput {
 
 #[gpui::test]
 fn open_settings_lets_replaced_history_go(cx: &mut TestAppContext) {
-    let (host, _h, mut v) = settings(cx, |_| {});
+    let (host, _h, v) = settings(cx, |_| {});
     let profile = first_profile(&host);
     let visit = |url: &str| {
         host.dispatch(Action::RecordVisit {

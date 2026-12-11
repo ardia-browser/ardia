@@ -68,10 +68,11 @@ mod tests {
     use super::*;
     use crate::window::{
         deferred_presents::{DeferredPresents, Pending, Supersedes},
+        drawable_parking::DrawableParking,
         native_views::Layout,
         traffic_light_request_without_frame,
     };
-    use gpui::{point, px};
+    use gpui::{DevicePixels, point, px, size};
 
     struct Frame;
 
@@ -172,7 +173,13 @@ mod tests {
     }
 
     #[test]
-    fn a_scheduled_relayout_leaves_a_frame_owned_move_for_its_presentation() {
+    fn an_occlusion_relayout_with_parking_off_leaves_a_frame_owned_move_for_its_presentation() {
+        let mut parking = DrawableParking::from_setting(Some("0"));
+        assert_eq!(parking.park(size(DevicePixels(2400), DevicePixels(1520))), None);
+        assert!(
+            !parking.is_occlusion_parked(),
+            "with ARDIA_GPUI_PARK_DRAWABLES=0 becoming visible presents no unpark frame"
+        );
         let mut requests = TrafficLightRequests::default();
         let mut queue: DeferredPresents<Frame, Layout> = DeferredPresents::default();
         let shown = point(px(14.), px(18.));
@@ -182,6 +189,7 @@ mod tests {
         queue.push(Frame, planned_with(&mut requests));
         assert_eq!(traffic_light_request_without_frame(&requests, &queue), None);
         assert!(requests.pending().is_some());
+        assert!(!queue.is_empty(), "the flush paths wait for the stalled frame");
         let (_, delivered) = queue.take_ready().expect("the stalled frame presents");
         let carried = delivered
             .traffic_light

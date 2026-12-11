@@ -55,24 +55,29 @@ public enum SharedLink {
     }
   }
 
-  private static let nestedCredentials: [NSRegularExpression] = (0...4).map { depth in
-    let escape = "%" + String(repeating: "25", count: max(0, depth - 1))
-    let separator = depth == 0 ? "://" : "\(escape)3a\(escape)2f\(escape)2f"
-    let at = depth == 0 ? "@" : "(?:@|\(escape)40)"
-    let urlBoundary = #"%(?:25){0,3}(?:20|09|0a|0d)[a-z][a-z0-9+.-]*(?:://|%(?:25){0,3}3a)"#
+  private static let nestedCredentials: [NSRegularExpression] = {
+    let boundary = #"%(?:25){0,3}(?:20|09|0a|0d)[a-z][a-z0-9+.-]*(?:://|%(?:25){0,3}3a)"#
     let character = #"[^/?#&@\s<>"\p{Cc}]"#
-    let userInfo: String
-    if depth == 0 {
-      userInfo = "(?:(?!\(urlBoundary))\(character))+"
-    } else {
-      let delimiters = "\(escape)(?:2f|3f|23|40)"
-      let field = "\(escape)26[a-z0-9_.~-]+(?:=|\(escape)3d)"
-      let username = "(?:(?!\(urlBoundary)|\(delimiters)|\(field))\(character))+?"
-      let password = "(?:(?!\(urlBoundary)|\(delimiters))\(character))*"
-      userInfo = "\(username)(?:(?::|\(escape)3a)\(password))?"
+
+    func pattern(_ separator: String, _ userInfo: String, _ at: String) -> NSRegularExpression {
+      try! NSRegularExpression(pattern: "(?<=[a-z0-9+.-])(\(separator))\(userInfo)\(at)", options: .caseInsensitive)
     }
-    return try! NSRegularExpression(pattern: "(?<=[a-z0-9+.-])(\(separator))\(userInfo)\(at)", options: .caseInsensitive)
-  }
+
+    let literal = pattern("://", "(?:(?!\(boundary))\(character))++", "@")
+    let escaped = (0...4).map { depth in
+      let escape = "%" + String(repeating: "25", count: max(0, depth - 1))
+      let separator = depth == 0 ? "://" : "\(escape)3a\(escape)2f\(escape)2f"
+      let at = depth == 0 ? "%40" : "(?:@|\(escape)40)"
+      let end = "\(boundary)|\(escape)(?:2f|3f|23|40)"
+      let colon = "(?::|\(escape)3a)"
+      let field = "\(escape)26[a-z0-9_.~-]+(?:=|\(escape)3d)"
+      let user = "(?:(?!\(end)|\(colon)|\(field))\(character))"
+      let password = "(?:(?!\(end))\(character))"
+      let userInfo = "(?:\(user)*+\(colon)\(password)*+|\(user)++)"
+      return pattern(separator, userInfo, at)
+    }
+    return [literal] + escaped
+  }()
 
   private static func scrubNested(_ value: String) -> String {
     guard value.contains("@") || value.contains("%40") || value.contains("%25") else { return value }

@@ -330,6 +330,7 @@ struct ShareTitleTests {
     ("https://a:b@example.com/?next=https%3A%2F%2Fc%3Ad%40example.net%2F", "https://example.com/?next=https%3A%2F%2Fexample.net%2F"),
     ("https://example.com/?next=https%3A%2F%2Fuser%3Apass@example.net%2F", "https://example.com/?next=https%3A%2F%2Fexample.net%2F"),
     ("https://example.com/?next=https://user:p%2Fss@example.net/", "https://example.com/?next=https://example.net/"),
+    ("https://example.com/?next=https://user%3Apass%40example.net/", "https://example.com/?next=https://example.net/"),
     ("https://example.com/#next=https://user:p%26ss@example.net/", "https://example.com/#next=https://example.net/"),
     ("https://example.com/?next=https://docs.example.net&contact=user@example.org", "https://example.com/?next=https://docs.example.net&contact=user@example.org"),
     ("https://example.com/?next=https://example.net&email=alice@corp.example", "https://example.com/?next=https://example.net&email=alice@corp.example"),

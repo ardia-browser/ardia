@@ -415,6 +415,7 @@ pub struct TextInput {
     spelled_text: Option<String>,
     secure_claim: Option<SecureInputClaim>,
     was_focused: bool,
+    paste_session: u64,
     text_drag: Option<TextDrag>,
     drop_caret: Option<usize>,
     substitutions: Substitutions,
@@ -1020,6 +1021,7 @@ impl TextInput {
             spelled_text: None,
             secure_claim: None,
             was_focused: false,
+            paste_session: 0,
             text_drag: None,
             drop_caret: None,
             substitutions: TextServices::get(cx)
@@ -1585,6 +1587,7 @@ impl TextInput {
         if self.marked.is_some() && text == self.text {
             return;
         }
+        self.paste_session += 1;
         if self.was_focused && text != self.text {
             self.history.record(self.snapshot(), EditKind::Discrete);
         } else if !self.was_focused {
@@ -2572,11 +2575,17 @@ impl TextInput {
             }
             return;
         };
+        self.paste_session += 1;
+        let session = self.paste_session;
+        let text_before = self.text.clone();
         let reading = (engine.0)();
         cx.spawn(async move |input, cx| {
             let answer = reading.await;
             input
                 .update(cx, |input, cx| {
+                    if input.paste_session != session || input.text != text_before {
+                        return;
+                    }
                     let text = match answer {
                         Some(text) => Some(text).filter(|text| !text.is_empty()),
                         None => clipboard_text(cx),
@@ -3562,6 +3571,7 @@ impl TextInput {
     fn publish_session(&mut self, focused: bool, window: &Window, cx: &mut Context<Self>) {
         let active = focused && window.is_window_active();
         if self.was_focused && !focused {
+            self.paste_session += 1;
             self.history.clear();
             self.text_drag = None;
             self.drop_caret = None;
@@ -4778,6 +4788,54 @@ mod tests {
         input.update_in(cx, |i, window, cx| i.paste(&Paste, window, cx));
         cx.run_until_parked();
         assert_eq!(text_of(&input, cx), "https://example.com/afrom gpui");
+    }
+
+    #[gpui::test]
+    fn a_late_engine_paste_lands_only_in_the_editing_session_that_asked(cx: &mut TestAppContext) {
+        type Answers =
+            std::rc::Rc<std::cell::RefCell<Vec<futures::channel::oneshot::Sender<Option<String>>>>>;
+        let answers: Answers = Default::default();
+        let pending = answers.clone();
+        cx.update(|cx| {
+            cx.set_global(EngineClipboard(std::rc::Rc::new(move || {
+                let (send, receive) = futures::channel::oneshot::channel();
+                pending.borrow_mut().push(send);
+                futures::FutureExt::boxed_local(async move { receive.await.ok().flatten() })
+            })))
+        });
+        let answer = |answers: &Answers, text: &str| {
+            let send = answers.borrow_mut().remove(0);
+            send.send(Some(text.to_owned())).ok();
+        };
+        let (input, cx) = field(cx, false);
+
+        input.update_in(cx, |i, window, cx| i.paste(&Paste, window, cx));
+        cx.simulate_input("typed");
+        answer(&answers, "late");
+        cx.run_until_parked();
+        assert_eq!(text_of(&input, cx), "typed");
+
+        input.update_in(cx, |i, window, cx| i.paste(&Paste, window, cx));
+        input.update(cx, |i, cx| i.reset_text("typed", cx));
+        answer(&answers, "late");
+        cx.run_until_parked();
+        assert_eq!(text_of(&input, cx), "typed");
+
+        input.update_in(cx, |i, window, cx| i.paste(&Paste, window, cx));
+        cx.update(|window, cx| window.blur(cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| focus_input(&input, window, cx));
+        cx.run_until_parked();
+        answer(&answers, "late");
+        cx.run_until_parked();
+        assert_eq!(text_of(&input, cx), "typed");
+
+        input.update_in(cx, |i, window, cx| i.paste(&Paste, window, cx));
+        input.update_in(cx, |i, window, cx| i.paste(&Paste, window, cx));
+        answer(&answers, "first");
+        answer(&answers, "second");
+        cx.run_until_parked();
+        assert_eq!(text_of(&input, cx), "typedsecond");
     }
 
     #[gpui::test]

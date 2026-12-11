@@ -373,6 +373,10 @@ Log("stop_fn_(now)", 'x', 1'000);
         ops = host[host.index('void DispatchEngineOp('):host.index('void CloseBrowsersOfProfile(')]
         self.assertIn('if (op == "readClipboardText") {\n      ReadClipboardText(std::move(reply));', ops)
         read = host[host.index('static void ReadClipboardText('):host.index('void DispatchEngineOp(')]
+        posted = read[:read.index('static void ReadClipboardTextOutsideTheCaller(')]
+        self.assertIn('GetCurrentDefault()->PostTask(', posted)
+        self.assertIn('base::BindOnce(&LinuxAppHost::ReadClipboardTextOutsideTheCaller,', posted)
+        self.assertNotIn('ReadText(', posted)
         self.assertIn('clipboard->ReadText(\n        ui::ClipboardBuffer::kCopyPaste,', read)
         self.assertIn('result.Set("text", base::UTF16ToUTF8(text));', read)
         self.assertIn('std::move(reply)));', read)

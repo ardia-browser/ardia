@@ -136,6 +136,31 @@ impl SitePage {
         *self == SitePage::default()
     }
 
+    pub fn on_screen(&self, new_tab_page: bool, new_tab_over_page: bool) -> SitePage {
+        let SitePage {
+            permission,
+            password,
+            autofill,
+            external_app,
+            verification,
+            device,
+            engine_offer,
+            popups,
+        } = self;
+        SitePage {
+            permission: permission.clone().filter(|_| !new_tab_page),
+            password: password.clone(),
+            autofill: autofill.clone(),
+            external_app: external_app
+                .clone()
+                .filter(|_| !(new_tab_page && new_tab_over_page)),
+            verification: verification.clone(),
+            device: device.clone().filter(|_| !new_tab_page),
+            engine_offer: engine_offer.clone().filter(|_| !new_tab_page),
+            popups: popups.clone(),
+        }
+    }
+
     pub fn waits_for_answer(&self) -> bool {
         let SitePage {
             permission,

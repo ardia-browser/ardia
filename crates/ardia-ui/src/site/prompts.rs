@@ -50,6 +50,10 @@ impl PromptPlace {
         (left, self.top_for(left, width))
     }
 
+    fn fit(&self, width: f32) -> f32 {
+        width.min((self.page.w - 2.0 * crate::site::PAGE_MARGIN).max(0.0))
+    }
+
     fn room_below(&self, top: f32) -> f32 {
         (self.page.bottom() - top - panel::POPOVER_MARGIN).max(0.0)
     }
@@ -129,17 +133,18 @@ pub fn permission_prompt(
             ],
         },
     );
+    let width = place.fit(PERMISSION_WIDTH);
     let popover = prompt_popover(
         c,
         "permission-prompt",
-        PERMISSION_WIDTH,
+        width,
         body,
         Some(guarded(c, &key, vec![resolve(PermissionResult::Dismiss)])),
     );
     placed(
         "site-permission-prompt",
         key,
-        place.at(PageSurface::Prompt, PERMISSION_WIDTH),
+        place.at(PageSurface::Prompt, width),
         popover.into_any_element(),
     )
 }
@@ -265,11 +270,11 @@ pub fn password_prompt(
             })],
         ),
     ));
-    let width = if ask.update {
+    let width = place.fit(if ask.update {
         popover_width::S
     } else {
         popover_width::M
-    };
+    });
     let body = prompt_body(
         c,
         PromptBody {
@@ -390,10 +395,11 @@ pub fn autofill_prompt(
             ],
         },
     );
+    let width = place.fit(popover_width::M);
     let popover = prompt_popover(
         c,
         "autofill-prompt",
-        popover_width::M,
+        width,
         body,
         Some(guarded(
             c,
@@ -404,7 +410,7 @@ pub fn autofill_prompt(
     placed(
         "site-autofill-prompt",
         key,
-        place.right(popover_width::M),
+        place.right(width),
         popover.into_any_element(),
     )
 }
@@ -448,17 +454,12 @@ pub fn verification_prompt(
             ],
         },
     );
-    let popover = prompt_popover(
-        c,
-        "verification-prompt",
-        popover_width::S,
-        body,
-        Some(close),
-    );
+    let width = place.fit(popover_width::S);
+    let popover = prompt_popover(c, "verification-prompt", width, body, Some(close));
     placed(
         "site-verification-prompt",
         key,
-        place.right(popover_width::S),
+        place.right(width),
         popover.into_any_element(),
     )
 }
@@ -535,17 +536,18 @@ pub fn external_app_prompt(
             ],
         },
     );
+    let width = place.fit(EXTERNAL_APP_WIDTH);
     let popover = prompt_popover(
         c,
         "external-app-prompt",
-        EXTERNAL_APP_WIDTH,
+        width,
         body,
         Some(guarded(c, &key, vec![resolve(false)])),
     );
     placed(
         "site-external-app-prompt",
         key,
-        place.at(PageSurface::Prompt, EXTERNAL_APP_WIDTH),
+        place.at(PageSurface::Prompt, width),
         popover.into_any_element(),
     )
 }
@@ -621,10 +623,11 @@ pub fn engine_offer_prompt(
             ],
         },
     );
+    let width = place.fit(ENGINE_OFFER_WIDTH);
     let popover = prompt_popover(
         c,
         "engine-offer-prompt",
-        ENGINE_OFFER_WIDTH,
+        width,
         body,
         Some(parts::emit_click(
             c,
@@ -640,7 +643,7 @@ pub fn engine_offer_prompt(
     placed(
         "site-engine-offer-prompt",
         key,
-        place.at(PageSurface::Prompt, ENGINE_OFFER_WIDTH),
+        place.at(PageSurface::Prompt, width),
         popover.into_any_element(),
     )
 }
@@ -995,8 +998,9 @@ pub fn device_chooser(
     } else {
         Vec::new()
     };
-    let at = place.at(PageSurface::Prompt, DEVICE_CHOOSER_WIDTH);
-    let popover = prompt_popover(c, "device-chooser", DEVICE_CHOOSER_WIDTH, body, None)
+    let width = place.fit(DEVICE_CHOOSER_WIDTH);
+    let at = place.at(PageSurface::Prompt, width);
+    let popover = prompt_popover(c, "device-chooser", width, body, None)
         .flex()
         .flex_col()
         .max_h(px(place.room_below(at.1)))
@@ -1030,6 +1034,17 @@ pub fn asks_to_open_an_app(tab: &Tab) -> bool {
     })
 }
 
+pub fn prompt_waits_on_screen(host: &dyn crate::host::UiHost, tab: &Tab) -> bool {
+    let page = host
+        .site_page(&tab.id)
+        .unwrap_or_else(|| SitePage::from_prompts(tab));
+    let new_tab_page = crate::content::toolbar::is_new_tab_page(Some(tab));
+    let new_tab_over_page =
+        new_tab_page && page.external_app.is_some() && host.new_tab_shown(&tab.id);
+    page.on_screen(new_tab_page, new_tab_over_page)
+        .waits_for_answer()
+}
+
 pub fn page_prompts(
     c: &Chrome,
     ui: &SiteUi,
@@ -1037,10 +1052,11 @@ pub fn page_prompts(
     tab: &Tab,
     page: &SitePage,
 ) -> Option<AnyElement> {
+    let new_tab_over_page =
+        place.new_tab_shown && page.external_app.is_some() && c.host.new_tab_shown(&tab.id);
+    let page = &page.on_screen(place.new_tab_shown, new_tab_over_page);
     let mut layers: Vec<AnyElement> = Vec::new();
-    if !place.new_tab_shown
-        && let Some(ask) = &page.permission
-    {
+    if let Some(ask) = &page.permission {
         layers.push(permission_prompt(c, ui, place, ask));
     }
     if let Some(ask) = &page.password {
@@ -1052,18 +1068,14 @@ pub fn page_prompts(
     if let Some(ask) = &page.verification {
         layers.push(verification_prompt(c, ui, place, &tab.id, ask));
     }
-    if let Some(ask) = &page.external_app
-        && (!place.new_tab_shown || !c.host.new_tab_shown(&tab.id))
-    {
+    if let Some(ask) = &page.external_app {
         layers.push(external_app_prompt(c, ui, place, &tab.id, ask));
     }
-    if !place.new_tab_shown {
-        if let Some(offer) = &page.engine_offer {
-            layers.push(engine_offer_prompt(c, ui, place, &tab.id, offer));
-        }
-        if let Some(chooser) = &page.device {
-            layers.push(device_chooser(c, ui, place, &tab.id, chooser));
-        }
+    if let Some(offer) = &page.engine_offer {
+        layers.push(engine_offer_prompt(c, ui, place, &tab.id, offer));
+    }
+    if let Some(chooser) = &page.device {
+        layers.push(device_chooser(c, ui, place, &tab.id, chooser));
     }
     if layers.is_empty() {
         return None;

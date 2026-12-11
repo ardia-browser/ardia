@@ -348,3 +348,30 @@ fn a_long_device_list_keeps_its_buttons_inside_a_short_little_ardia(cx: &mut Tes
         "only the device list gives up height: {short:?} vs {tall:?}"
     );
 }
+
+#[gpui::test]
+fn every_page_prompt_fits_a_little_ardia_at_the_largest_interface_scale(cx: &mut TestAppContext) {
+    let little = Little::open(cx);
+    little.host.dispatch(ardia_state::Action::UpdateSettings {
+        patch: ardia_state::settings::SettingsPatch::new().set(
+            "interfaceScale",
+            serde_json::json!(ardia_state::settings::INTERFACE_SCALE_MAX),
+        ),
+        from_sync: false,
+    });
+    let [min_width, min_height] = ardia_theme::layout::LITTLE_ARDIA_MIN_SIZE;
+    let visual = VisualTestContext::from_window(little.handle.into(), cx);
+    visual.simulate_resize(size(px(min_width), px(min_height)));
+    visual.run_until_parked();
+    little.ask(cx, every_page_prompt());
+    let card = little
+        .bounds(cx, "little-ardia-card")
+        .expect("the page card");
+    for selector in PAGE_PROMPTS {
+        let prompt = little.bounds(cx, selector).expect("shown");
+        assert!(
+            prompt.left() >= card.left() && prompt.right() <= card.right(),
+            "{selector} fits the card's width at the largest interface scale: {prompt:?} in {card:?}"
+        );
+    }
+}

@@ -868,6 +868,25 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(result["doctests"], 7)
         self.assertEqual(len(result["harnesses"]), len(gpui.WINDOWS_HARNESSES))
 
+    def test_windows_platform_scope_builds_and_runs_only_the_gpui_windowing_harness(self):
+        jobs = [gpui.LibtestJob("gpui_windows", "gpui_windows", Path("w.exe"), self.scratch, ["w"])]
+        expected = {"gpui_windows/gpui_windows/w"}
+        with contextlib.ExitStack() as stack, contextlib.redirect_stdout(io.StringIO()):
+            built = stack.enter_context(patch.object(
+                gpui, "build_all_tests", return_value=(self.executables(gpui.WINDOWS_PLATFORM_HARNESSES), []),
+            ))
+            stack.enter_context(patch.object(gpui, "windows_libtest_jobs", return_value=(jobs, expected, set())))
+            stack.enter_context(patch.object(gpui, "run_libtest_jobs", return_value=expected))
+            stack.enter_context(patch.object(gpui, "run_doctests", return_value=(0, 0)))
+            ran = stack.enter_context(patch.object(gpui, "run_harness_binary", return_value=""))
+            gpui.run_windows(["gpui_windows"], self.scratch / "windows.json", run_harnesses="platform")
+        self.assertEqual(built.call_args.args[1], [("gpui_platform", "attached_windows")])
+        self.assertIn("gpui_platform", built.call_args.args[0])
+        self.assertEqual([call.args[0] for call in ran.call_args_list], [Path("attached_windows")])
+        result = json.loads((self.scratch / "windows.json").read_text())
+        self.assertEqual(result["harnesses"], ["gpui_platform/attached_windows"])
+        self.assertEqual(result["passed"], ["gpui_windows/gpui_windows/w"])
+
     def run_windows_shard(self, jobs, shard, ran):
         every_test = {job.identity(name) for job in jobs for name in job.names}
 

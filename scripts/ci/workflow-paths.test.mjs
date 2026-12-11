@@ -246,8 +246,8 @@ test("gpui.yml runs Windows tests by the plan's scope, every Windows-only check 
   assert.match(windows, /&& needs\.plan\.outputs\.windows_tests != 'none' \}\}$/m, "a pull request with no Windows tests in scope starts no Windows runner");
   assert.match(windows, /^        shard: \$\{\{ fromJSON\(needs\.plan\.outputs\.windows_shards\) \}\}$/m);
   assert.match(windows, /^      GPUI_CRATES: \$\{\{ needs\.plan\.outputs\.windows_test_crates_csv \}\}$/m);
-  assert.match(windows, /^      HARNESSES: \$\{\{ needs\.plan\.outputs\.windows_tests == 'all' && '--harnesses' \|\| '' \}\}$/m);
-  assert.match(windows, /--crates "\$GPUI_CRATES" \$\{HARNESSES:\+"\$HARNESSES"\} --shard "\$SHARD"/);
+  assert.match(windows, /^      HARNESSES: \$\{\{ needs\.plan\.outputs\.windows_tests \}\}$/m, "all runs every Windows harness, platform only gpui_platform's attached window");
+  assert.match(windows, /--crates "\$GPUI_CRATES" --harnesses "\$HARNESSES" --shard "\$SHARD"/);
   const overrides = [...repoFile("scripts/ci/gpui-tests.py").matchAll(/"--config", "(profile\.test\.package\.[\w-]+\.opt-level=\d+)"/g)].map(([, flag]) => `--config ${flag}`).join(" ");
   assert.ok(overrides, "gpui-tests.py raises some packages' test opt-level");
   for (const job of [windows, text.match(/^  linux:\n((?: {4}[^\n]*\n|\n)+)/m)[1]]) {

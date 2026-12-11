@@ -495,6 +495,14 @@ mod tests {
     #[test]
     fn links_land_in_the_last_main_window_or_a_new_one() {
         let mut s = state();
+        act(
+            &mut s,
+            Action::UpdateSettings {
+                patch: ardia_state::settings::SettingsPatch::new()
+                    .set("openLinksInLittleArdia", true),
+                from_sync: false,
+            },
+        );
         assert!(
             matches!(
                 plan_link(
@@ -508,7 +516,7 @@ mod tests {
                     ..
                 }
             ),
-            "links from other apps open in Little Ardia by default"
+            "links from other apps open in Little Ardia when that is switched on"
         );
         links_in_main_window(&mut s);
         assert_eq!(

@@ -15,8 +15,8 @@ use gpui::{
 use crate::icon_picker::symbols::{SymbolWeight, symbol};
 use crate::media::marquee::marquee;
 use crate::media::mini_player::{
-    TICK_MS, animating, artwork, end_seek, media_tokens, mute_title, muted, now_ms, seek_dragging,
-    tabular_label, ticker, time_bar, toggle_mute,
+    animating, artwork, end_seek, media_tokens, mute_title, muted, next_remaining_tick_ms, now_ms,
+    seek_dragging, tabular_label, ticker, time_bar, toggle_mute,
 };
 use crate::media::session::{MediaAction, Session, format_time, transport_icons};
 use crate::media::volume::{VOLUME_ROW, VolumeSlider, volume_dragging};
@@ -1391,7 +1391,9 @@ fn row(c: &Chrome, key: &str, tab: &Tab, session: &Session, r: Reveal, want: boo
 
 fn time_left(c: &Chrome, key: &str, tab: &TabId, session: &Session, enabled: bool) -> AnyElement {
     let tokens = media_tokens(c);
-    let left = format_time(session.now.duration.unwrap_or(0.0) - session.now.position_at(now_ms()));
+    let remaining = session.now.duration.unwrap_or(0.0) - session.now.position_at(now_ms());
+    let left = format_time(remaining);
+    let tick_ms = next_remaining_tick_ms(remaining, session.now.rate, session.now.looping);
     div()
         .id(gpui::SharedString::from(format!("{key}:left")))
         .a11y_button(format!("{left} left"))
@@ -1403,7 +1405,9 @@ fn time_left(c: &Chrome, key: &str, tab: &TabId, session: &Session, enabled: boo
         .flex()
         .items_center()
         .justify_end()
-        .child(ticker(format!("{key}:left"), TICK_MS))
+        .when_some(tick_ms, |this, every| {
+            this.child(ticker(format!("{key}:left"), every))
+        })
         .child(tabular_label(
             format!("-{left}"),
             11.0,

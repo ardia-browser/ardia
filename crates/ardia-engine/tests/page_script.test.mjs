@@ -2108,3 +2108,114 @@ test("a page that focused its own video still can't play it on activation the po
     assert.equal(autoplayBlockedCount(page.env), 2, name);
   }
 });
+
+test("off-band transition bursts throttle checks while a sampled header promotes at once", () => {
+  let now = 2000;
+  let nextTimer = 0;
+  const timers = new Map();
+  const frames = [];
+  const env = loadPageScript({
+    overrides: {
+      performance: { now: () => now, timeOrigin: 0 },
+      setTimeout: (fn, ms = 0) => {
+        timers.set(++nextTimer, { fn, due: now + ms });
+        return nextTimer;
+      },
+      clearTimeout: (id) => timers.delete(id),
+      requestAnimationFrame: (fn) => frames.push(fn),
+    },
+  });
+  const advance = (ms) => {
+    const end = now + ms;
+    for (;;) {
+      for (const fn of frames.splice(0)) fn(now);
+      const due = [...timers.entries()].filter(([, t]) => t.due <= now);
+      if (!due.length && !frames.length) {
+        if (now >= end) break;
+        now = Math.min(end, now + 10);
+        continue;
+      }
+      for (const [id, t] of due) {
+        timers.delete(id);
+        t.fn();
+      }
+    }
+  };
+  const header = new env.sandbox.HTMLElement({ localName: "header" });
+  header._style = { backgroundColor: "rgb(3, 4, 31)", backgroundImage: "none", position: "sticky", opacity: "1", visibility: "visible" };
+  header.getBoundingClientRect = () => ({ left: 0, right: 1280, top: 0, bottom: 56, width: 1280, height: 56 });
+  env.sandbox.getComputedStyle = (el) => el._style ?? { backgroundColor: "rgb(255, 255, 255)", backgroundImage: "none", position: "static", opacity: "1", visibility: "visible", colorScheme: "normal" };
+  env.document.elementsFromPoint = () => [header, env.document.body, env.document.documentElement];
+  env.sandbox.dispatchEvent(new env.sandbox.Event("resize"));
+  advance(3500);
+
+  let badgeRectReads = 0;
+  const makeBadge = (connected = true) => {
+    const el = new env.sandbox.HTMLElement({ localName: "span" });
+    el._connected = connected;
+    el.getBoundingClientRect = () => {
+      badgeRectReads++;
+      return { left: 960, right: 980, top: 400, bottom: 420, width: 20, height: 20 };
+    };
+    return el;
+  };
+  const detached = makeBadge(false);
+  env.sandbox.dispatchEvent(new env.sandbox.Event("transitionend", { target: detached, propertyName: "opacity" }));
+  advance(50);
+  assert.equal(badgeRectReads, 0, "disconnected elements never schedule transition checks");
+
+  let flushes = 0;
+  for (let i = 0; i < 20; i++) {
+    const b = makeBadge(true);
+    const before = badgeRectReads;
+    env.sandbox.dispatchEvent(new env.sandbox.Event("transitionend", { target: b, propertyName: "opacity" }));
+    advance(50);
+    if (badgeRectReads > before) flushes++;
+  }
+  assert.ok(flushes <= 6, `off-band transition burst should throttle to <=6 checks/sec, saw ${flushes}`);
+
+  header._style = { ...header._style, backgroundColor: "rgb(26, 32, 129)" };
+  env.sandbox.dispatchEvent(new env.sandbox.Event("transitionend", { target: makeBadge(true), propertyName: "opacity" }));
+  env.sandbox.dispatchEvent(new env.sandbox.Event("transitionend", { target: header, propertyName: "background-color" }));
+  advance(120);
+  assert.deepEqual(
+    env.messages.filter((m) => m.kind === "theme").at(-1).data,
+    { color: "#1A2081", source: "header" },
+    "a sampled header still promotes ahead of the miss backoff",
+  );
+});
+
+test("narrow inner chat scrollers stop scheduling theme settles and scroll-direction frames", () => {
+  const page = scrollingPage();
+  page.env.receive("scrollDirection", "true");
+  const chat = new page.env.sandbox.HTMLElement({ localName: "div" });
+  chat.clientWidth = 340;
+  chat.clientHeight = 750;
+  chat.scrollHeight = 4000;
+  chat.scrollTop = 100;
+  let rectReads = 0;
+  chat.getBoundingClientRect = () => {
+    rectReads++;
+    return { left: 940, right: 1280, top: 50, bottom: 800, width: 340, height: 750 };
+  };
+  page.gesture(40, 20, chat);
+  page.settle(200);
+  assert.equal(page.reads.hits, 0, "narrow side chat never triggers elementsFromPoint");
+  assert.equal(rectReads, 1, "classified once after settle");
+  assert.equal(page.framesAsked, 1, "scroll-direction checks chat once and caches it as small");
+
+  const framesBefore = page.framesAsked;
+  page.gesture(40, 20, chat);
+  page.settle(200);
+  assert.equal(page.reads.hits, 0, "cached non-band chat still does zero band probes");
+  assert.equal(rectReads, 1, "cached non-band chat does zero extra rect reads");
+  assert.equal(page.framesAsked, framesBefore, "cached small scroller asks for zero direction frames");
+
+  const freshChat = new page.env.sandbox.HTMLElement({ localName: "div" });
+  freshChat.getBoundingClientRect = () => ({ left: 940, right: 1280, top: 50, bottom: 800, width: 340, height: 750 });
+  page.gesture(10, 40, page.env.document);
+  const hitsBefore = page.reads.hits;
+  page.gesture(2, 20, freshChat);
+  page.settle(200);
+  assert.equal(page.reads.hits, hitsBefore + 4, "an unclassified inner scroll never drops a pending page scroll settle");
+});

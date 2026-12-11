@@ -338,6 +338,7 @@ pub struct Bridge {
     pub icon_themes: HashMap<TabId, IconTheme>,
     pub icon_urls: HashMap<TabId, String>,
     pub favicon_pages: HashMap<TabId, String>,
+    pub recorded_visit_pages: HashMap<TabId, String>,
     pub theme_stale: HashSet<TabId>,
     pub icons: crate::favicons::IconCache,
     pub artwork: crate::media_artwork::ArtworkCache,
@@ -8051,5 +8052,99 @@ mod tests {
         assert!(!expanded.live.peek);
         let history = ardia_ui::content::nav_buttons::history_of(&state, expanded, &*app);
         assert!(history.back && history.back_closes);
+    }
+
+    #[test]
+    fn same_url_title_updates_do_not_duplicate_history_visits_or_noop_revisions() {
+        use ardia_engine::EngineEvent;
+
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, mock) = plain_app();
+        let tab = app.active_tab().expect("active tab");
+        let engine_tab = app.engine_tab(&tab).expect("bound tab");
+        let profile = app
+            .store()
+            .snapshot()
+            .tab(tab.as_str())
+            .expect("tab")
+            .profile_id
+            .clone();
+        let url = "https://stream.example/live";
+        mock.emit(EngineEvent::UrlChanged {
+            tab: engine_tab,
+            url: url.into(),
+        });
+        mock.emit(EngineEvent::TitleChanged {
+            tab: engine_tab,
+            title: "Streamer - Live".into(),
+        });
+        app.pump();
+
+        let state = app.store().snapshot();
+        let engine_profile = state.engine_profile(&profile);
+        let first_history = Arc::clone(state.history.get(&engine_profile).expect("history"));
+        assert_eq!(first_history.get(url).expect("visit").visits, 1);
+
+        let rev_before_dup = app.store().current().0;
+        mock.emit(EngineEvent::TitleChanged {
+            tab: engine_tab,
+            title: "Streamer - Live".into(),
+        });
+        app.pump();
+        assert_eq!(app.store().current().0, rev_before_dup);
+
+        mock.emit(EngineEvent::TitleChanged {
+            tab: engine_tab,
+            title: "(12) Streamer - Live".into(),
+        });
+        app.pump();
+        let after_dynamic = app.store().snapshot();
+        assert_eq!(
+            after_dynamic.tab(tab.as_str()).expect("tab").title,
+            "(12) Streamer - Live"
+        );
+        let history_after_dynamic = after_dynamic.history.get(&engine_profile).expect("history");
+        assert!(Arc::ptr_eq(&first_history, history_after_dynamic));
+        assert_eq!(history_after_dynamic.get(url).expect("visit").visits, 1);
+
+        mock.emit(EngineEvent::DocumentCommitted { tab: engine_tab });
+        mock.emit(EngineEvent::TitleChanged {
+            tab: engine_tab,
+            title: "(12) Streamer - Live".into(),
+        });
+        app.pump();
+        let after_reload = app.store().snapshot();
+        assert_eq!(
+            after_reload
+                .history
+                .get(&engine_profile)
+                .expect("history")
+                .get(url)
+                .expect("visit")
+                .visits,
+            2
+        );
+
+        let next_url = "https://stream.example/other";
+        mock.emit(EngineEvent::UrlChanged {
+            tab: engine_tab,
+            url: next_url.into(),
+        });
+        mock.emit(EngineEvent::TitleChanged {
+            tab: engine_tab,
+            title: "Other - Live".into(),
+        });
+        app.pump();
+        let after_nav = app.store().snapshot();
+        assert_eq!(
+            after_nav
+                .history
+                .get(&engine_profile)
+                .expect("history")
+                .get(next_url)
+                .expect("visit")
+                .visits,
+            1
+        );
     }
 }

@@ -32,7 +32,9 @@ const TEXT_X: f32 = INSET + ART + 12.0;
 const CONTROLS_WIDTH: f32 = 88.0;
 const HOVER_SEGMENTS: f32 = 40.0;
 const ART_FADE_MS: f32 = 150.0;
-pub const TICK_MS: u64 = 500;
+const MIN_SECOND_TICK_MS: u64 = 100;
+const MAX_SECOND_TICK_MS: u64 = 1000;
+const SECOND_BOUNDARY_MARGIN_MS: u64 = 15;
 pub const ART_HOVER_SCRIM: u32 = 0x0000_0080;
 
 #[derive(Clone, Copy, Debug)]
@@ -84,7 +86,50 @@ pub(crate) fn player_of(key: &str, window: &str) -> bool {
         || crate::window::forget::owns_after(key, "sidebar-player:", window)
 }
 
+fn effective_rate(rate: f64) -> Option<f64> {
+    if !rate.is_finite() || rate < 0.0 {
+        return None;
+    }
+    Some(if rate == 0.0 { 1.0 } else { rate })
+}
+
+pub fn next_elapsed_tick_ms(
+    position: f64,
+    duration: Option<f64>,
+    playback_rate: f64,
+    looping: bool,
+) -> Option<u64> {
+    if !position.is_finite() {
+        return None;
+    }
+    let rate = effective_rate(playback_rate)?;
+    let pos = position.max(0.0);
+    if !looping
+        && let Some(limit) = duration
+        && (!limit.is_finite() || pos >= limit)
+    {
+        return None;
+    }
+    let until_next = (pos.floor() + 1.0 - pos).clamp(0.0, 1.0);
+    let ms = ((until_next / rate) * 1000.0).ceil() as u64 + SECOND_BOUNDARY_MARGIN_MS;
+    Some(ms.clamp(MIN_SECOND_TICK_MS, MAX_SECOND_TICK_MS))
+}
+
+pub fn next_remaining_tick_ms(remaining: f64, playback_rate: f64, looping: bool) -> Option<u64> {
+    if !remaining.is_finite() {
+        return None;
+    }
+    let rate = effective_rate(playback_rate)?;
+    if remaining <= 0.0 {
+        return looping.then_some(MIN_SECOND_TICK_MS);
+    }
+    let until_next = remaining - remaining.floor();
+    let ms = ((until_next / rate) * 1000.0).ceil() as u64 + SECOND_BOUNDARY_MARGIN_MS;
+    Some(ms.clamp(MIN_SECOND_TICK_MS, MAX_SECOND_TICK_MS))
+}
+
 pub fn ticker(key: String, every: u64) -> AnyElement {
+    let redraw = crate::window::panes::redraw_here();
     canvas(
         |_, _, _| {},
         move |_, _, window, cx| {
@@ -99,7 +144,7 @@ pub fn ticker(key: String, every: u64) -> AnyElement {
                         .timer(Duration::from_millis(every))
                         .await;
                     TICKS.with(|t| t.borrow_mut().remove(&key));
-                    let _ = cx.update(|window, _| window.refresh());
+                    let _ = cx.update(|window, cx| redraw.run(window, cx));
                 })
                 .detach();
         },
@@ -498,13 +543,34 @@ pub fn mini_player(
         let id = tab.id.clone();
         move |_: &mut Window, _: &mut App| host.media_action(id.clone(), action)
     };
+    let tick_ms = playing
+        .then(|| {
+            let now = now_ms();
+            let pos = session.now.position_at(now);
+            let elapsed = next_elapsed_tick_ms(
+                pos,
+                session.now.duration,
+                session.now.rate,
+                session.now.looping,
+            );
+            let remaining = session.now.duration.and_then(|d| {
+                next_remaining_tick_ms(d - pos, session.now.rate, session.now.looping)
+            });
+            match (elapsed, remaining) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            }
+        })
+        .flatten();
     Some(
         div()
             .debug_selector(|| "mini-player".into())
             .relative()
             .w(px(WIDTH))
             .h(px(HEIGHT))
-            .when(playing, |this| this.child(ticker(key.clone(), TICK_MS)))
+            .when_some(tick_ms, |this, every| {
+                this.child(ticker(key.clone(), every))
+            })
             .child(album_art(c, tab, &session, tokens, on_back))
             .child(
                 div()
@@ -812,5 +878,29 @@ mod tests {
         assert_eq!(hover_segment(0.0), 0.0125);
         assert_eq!(hover_segment(1.0), 0.9875);
         assert_eq!(hover_segment(0.5), 0.5125);
+    }
+
+    #[test]
+    fn media_ticks_align_to_displayed_second_boundaries_and_stop_at_end() {
+        assert_eq!(next_elapsed_tick_ms(12.25, None, 1.0, false), Some(765));
+        assert_eq!(next_elapsed_tick_ms(12.0, None, 1.0, false), Some(1000));
+        assert_eq!(next_elapsed_tick_ms(12.25, None, 0.0, false), Some(765));
+        assert_eq!(next_elapsed_tick_ms(12.25, None, 2.0, false), Some(390));
+        assert_eq!(next_elapsed_tick_ms(60.0, Some(60.0), 1.0, false), None);
+        assert_eq!(
+            next_elapsed_tick_ms(60.0, Some(60.0), 1.0, true),
+            Some(1000)
+        );
+        assert_eq!(next_elapsed_tick_ms(f64::NAN, None, 1.0, false), None);
+        assert_eq!(next_elapsed_tick_ms(1.0, None, -1.0, false), None);
+
+        assert_eq!(next_remaining_tick_ms(5.7, 1.0, false), Some(715));
+        assert_eq!(next_remaining_tick_ms(4.985, 1.0, false), Some(1000));
+        assert_eq!(next_remaining_tick_ms(4.985, 0.0, false), Some(1000));
+        assert_eq!(next_remaining_tick_ms(4.985, 2.0, false), Some(508));
+        assert_eq!(next_remaining_tick_ms(5.0, 1.0, false), Some(100));
+        assert_eq!(next_remaining_tick_ms(0.0, 1.0, false), None);
+        assert_eq!(next_remaining_tick_ms(0.0, 1.0, true), Some(100));
+        assert_eq!(next_remaining_tick_ms(-1.0, 1.0, false), None);
     }
 }

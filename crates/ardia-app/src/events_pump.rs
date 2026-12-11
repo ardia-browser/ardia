@@ -333,6 +333,14 @@ impl PageBatch {
             .filter(|(listed, _, _)| listed == tab)
             .find_map(|(_, _, update)| update.url.as_deref())
     }
+
+    fn waiting_title(&self, tab: &TabId) -> Option<&str> {
+        self.buckets
+            .iter()
+            .rev()
+            .filter(|(listed, _, _)| listed == tab)
+            .find_map(|(_, _, update)| update.title.as_deref())
+    }
 }
 
 type MediaReportFrames = HashMap<EngineTabId, HashSet<String>>;
@@ -651,6 +659,7 @@ impl AppCoordinator {
                 if moved {
                     bridge.icon_urls.remove(tab);
                     bridge.favicon_pages.remove(tab);
+                    bridge.recorded_visit_pages.remove(tab);
                     bridge.icon_themes.remove(tab);
                     bridge.theme_stale.remove(tab);
                 }
@@ -692,6 +701,7 @@ impl AppCoordinator {
             bridge.engine_new_tabs.insert(tab.clone());
             bridge.icon_urls.remove(tab);
             bridge.favicon_pages.remove(tab);
+            bridge.recorded_visit_pages.remove(tab);
             bridge.icon_themes.remove(tab);
             bridge.theme_stale.remove(tab);
         }
@@ -815,6 +825,14 @@ impl AppCoordinator {
         }
         if let EngineEvent::UrlChanged { url, .. } = event {
             self.forget_icon_left_behind(&tab, url, &mut update);
+            let mut bridge = self.bridge.lock();
+            if bridge
+                .recorded_visit_pages
+                .get(&tab)
+                .is_some_and(|recorded| recorded != url)
+            {
+                bridge.recorded_visit_pages.remove(&tab);
+            }
         }
         if matches!(event, EngineEvent::LoadingChanged { loading: false, .. })
             && cfg!(target_os = "macos")
@@ -825,6 +843,19 @@ impl AppCoordinator {
         if let EngineEvent::TitleChanged { title, .. } = event {
             let waiting = batch.waiting_url(&tab);
             self.record_visit(&tab, title, waiting);
+            let unchanged = waiting.is_none()
+                && batch.waiting_title(&tab).is_none()
+                && update.url.is_none()
+                && update.favicon.is_none()
+                && update.theme_color.is_none()
+                && self
+                    .store
+                    .snapshot()
+                    .tab(tab.as_str())
+                    .is_some_and(|listed| listed.title == *title);
+            if unchanged {
+                return None;
+            }
         }
         Some((tab, update))
     }
@@ -837,12 +868,26 @@ impl AppCoordinator {
         let url = waiting_url.unwrap_or(&tab.url);
         let web = url.starts_with("https://") || url.starts_with("http://");
         if web && !tab.is_incognito() && !title.is_empty() {
-            let own_icon = self
-                .bridge
-                .lock()
-                .favicon_pages
-                .get(&tab.id)
-                .is_some_and(|page| page == url);
+            let (already_recorded, own_icon) = {
+                let mut bridge = self.bridge.lock();
+                let already = bridge
+                    .recorded_visit_pages
+                    .get(&tab.id)
+                    .is_some_and(|recorded| recorded == url);
+                if !already {
+                    bridge
+                        .recorded_visit_pages
+                        .insert(tab.id.clone(), url.to_owned());
+                }
+                let own_icon = bridge
+                    .favicon_pages
+                    .get(&tab.id)
+                    .is_some_and(|page| page == url);
+                (already, own_icon)
+            };
+            if already_recorded {
+                return;
+            }
             self.dispatch_quietly(Action::RecordVisit {
                 profile: tab.profile_id.clone(),
                 url: url.to_owned(),
@@ -1448,6 +1493,7 @@ impl AppCoordinator {
                 let tab = self.state_tab(page);
                 self.drop_app_link_asks_of_left_document(tab.as_ref(), Some(page));
                 if let Some(tab) = tab {
+                    self.bridge.lock().recorded_visit_pages.remove(&tab);
                     self.mark_page_theme_stale(&tab);
                     self.capture_document_committed(&tab);
                     self.ask_to_refocus_page(&tab);

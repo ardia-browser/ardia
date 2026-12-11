@@ -530,3 +530,17 @@ test("the embed check reports a cross-crate embed gpui-plan.py misses, an unwatc
   writeFileSync(join(root, "Cargo.lock"), 'version = 4\n\n[[package]]\nname = "a"\nversion = "0.1.0"\n\n[[package]]\nname = "b"\nversion = "0.1.0"\ndependencies = [\n "a",\n]\n');
   assert.deepEqual(unwatchedEmbeds(embeddedInputs(root), { gpui: ["crates/**", "packages/**", "scripts/**"], linux: ["crates/**", "packages/**"], windows: [] }), []);
 });
+
+test("Checks and its repository job start on every manifest, lockfile and Rust source the embed check reads", () => {
+  const files = tracked();
+  const { crates } = workspaceCrates(REPO, files);
+  const read = ["Cargo.toml", "Cargo.lock", ...crates.map((crate) => `${crate}/Cargo.toml`), ...files.filter((file) => file.endsWith(".rs") && crates.some((crate) => file.startsWith(`${crate}/`)))];
+  assert.ok(read.includes("third_party/gpui/gpui/Cargo.toml"), "the embed check still reads the vendored GPUI manifests");
+  const text = workflow("checks.yml");
+  const triggers = triggerPaths(text, "pull_request");
+  const repo = changeFilters(text).repo;
+  assert.deepEqual(read.filter((path) => !matched(triggers, path) || !matched(repo, path)), []);
+  for (const path of ["third_party/gpui/gpui_probe/Cargo.toml", "third_party/gpui/gpui/Cargo.toml"]) {
+    assert.ok(matched(triggers, path) && matched(repo, path), `a manifest-only change to ${path} runs the repository job`);
+  }
+});

@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use ardia_engine::{BrowserEngine, MockBrowserEngine};
 use ardia_state::persistence::documents;
-use ardia_state::persistence::session::{LoadOptions, SessionSource};
+use ardia_state::persistence::session::SessionSource;
 use ardia_state::{BrowserStore, DataDir};
 use futures::channel::mpsc::unbounded;
 
@@ -13,10 +13,10 @@ use crate::policy::AppPolicy;
 use crate::shell::{self, ShellMode};
 
 pub fn run(args: impl IntoIterator<Item = OsString>) -> i32 {
+    crate::telemetry_events::mark_main_entry();
     if cli::prewarm_only(&|name| std::env::var(name).ok()) {
         return 0;
     }
-    crate::telemetry_events::mark_main();
     crate::launch_journey::watch_appkit();
     crate::logging::init();
     #[cfg(target_os = "macos")]
@@ -122,10 +122,7 @@ pub fn open_store(config: &LaunchConfig) -> anyhow::Result<(Arc<BrowserStore>, b
         );
         BrowserStore::open(
             dir,
-            LoadOptions {
-                restore_session: crate::config_settings::launch_restore_session(&config_dir),
-                ..LoadOptions::default()
-            },
+            crate::config_settings::launch_load_options(&config_dir),
         )?
     };
     if let SessionSource::Backup { age_days, .. } = &report.source {

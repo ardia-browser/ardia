@@ -8,6 +8,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { forgetApps } from "./lib/launchservices.mjs";
 import { binaryOf, binaryPids, launch, session, sleep } from "./lib/instance.mjs";
 
 const probeSource = fileURLToPath(new URL("./lib/gpui-ux-probe.swift", import.meta.url));
@@ -17,7 +18,6 @@ const idleMs = 12_000;
 const windowId = "fixture-window";
 const profileId = "fixture-work";
 const pageId = "fixture-page";
-const lsregister = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
 
 const exec = (file, args, timeout = 30_000) => execFileSync(file, args, { encoding: "utf8", timeout }).trim();
 const point = (node) => ({ x: node.x + node.w / 2, y: node.y + node.h / 2 });
@@ -203,7 +203,7 @@ function seed(width, url) {
     settings: {
       defaultProfileId: "default", onboardingCompleted: true, cliControl: true, restoreSession: true, appearance: "dark",
       tabLayout: "sidebar", sidebarWidth: width, addressBar: "sidebar", addressBarButtons: "always",
-      showFullUrl: true, reduceMotion: true, autoHideTabs: false, keepTopAppsRunning: true, showBookmarks: true,
+      showFullUrl: true, reduceMotion: true, autoHideTabs: false, showBookmarks: true,
       warnBeforeQuitting: false, warnBeforeClosingWindow: false, warnBeforeClosingLastTab: false,
     },
   });
@@ -466,7 +466,7 @@ async function checkWidth(instance, probe, width, fixture, data, runFull, failur
     await rpc("open_url", { url: "ardia://settings/tabs" });
     await until("Settings Tabs destination", () => ax().some((window) =>
       window.nodes.some((node) => node.role === "AXWindow" && named(node, "Settings")) &&
-      window.nodes.some((node) => named(node, "Keep Top Apps running when closed"))));
+      window.nodes.some((node) => named(node, "Reopen closed pinned tabs at their pinned URL"))));
   });
 }
 
@@ -538,7 +538,7 @@ export async function main(args) {
       for (const pid of binaryPids(binaryOf(app))) {
         try { process.kill(pid, "SIGTERM"); } catch (error) { if (error.code !== "ESRCH") throw error; }
       }
-      try { exec(lsregister, ["-u", app], 5_000); } catch {}
+      try { forgetApps([app], { timeout: 5_000 }); } catch {}
     }
     rmSync(dir, { recursive: true, force: true });
   }

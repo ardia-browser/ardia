@@ -2,8 +2,7 @@ use ardia_ui::media::session::{MediaCommand, Playback, Session};
 use serde_json::{Value, json};
 
 use super::kit::{bad, now, tab_of};
-use super::old;
-use super::table::{Run, SocketMethod};
+use super::table::{Run, SocketMethod, old_method};
 use crate::control_methods::eligible_tab;
 use crate::coordinator::AppCoordinator;
 use crate::ipc::ControlError;
@@ -50,6 +49,7 @@ fn list(c: &AppCoordinator, _: u64, _: &Value) -> Result<Value, ControlError> {
                     "position": n.position,
                     "duration": n.duration,
                     "playbackRate": n.rate,
+                    "volume": n.volume,
                     "pictureInPicture": pip.contains(&tab),
                     "playedAt": session.played_at,
                 }),
@@ -89,22 +89,6 @@ fn control(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError>
     Ok(json!({ "ok": true }))
 }
 pub const METHODS: &[SocketMethod] = &[
-    SocketMethod {
-        name: "media.list",
-        mutates: false,
-        description: "Tabs playing or paused media, with what's playing",
-        params: || old::params("media.list"),
-        result: "[{tab, window, title, artist, state, position, duration, …}]",
-        run: Run::Now(list),
-        wait: None,
-    },
-    SocketMethod {
-        name: "media.control",
-        mutates: true,
-        description: "Play, pause, skip or seek a tab's media",
-        params: || old::params("media.control"),
-        result: "{ok}",
-        run: Run::Now(control),
-        wait: None,
-    },
+    old_method!("media.list", Run::Now(list)),
+    old_method!("media.control", Run::Now(control)),
 ];

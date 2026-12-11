@@ -58,6 +58,11 @@ impl<P: Pending, L: Supersedes> DeferredPresents<P, L> {
         !self.pending.is_empty() || self.carried.is_some()
     }
 
+    pub(super) fn holds_layout(&self, mut matches: impl FnMut(&L) -> bool) -> bool {
+        self.carried.iter().any(&mut matches)
+            || self.pending.iter().any(|(_, layout)| matches(layout))
+    }
+
     pub(super) fn release_stale(&mut self) {
         while let Some(index) = self
             .pending

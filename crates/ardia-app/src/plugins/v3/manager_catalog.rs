@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use ardia_shell::HostModule;
 use ardia_ui::host::{LinkedProgram, OfficialPlugin, OfficialPluginState, PluginDetail};
-use ardia_ui::plugins::disclosure::AccessToggle;
-use ardia_ui::plugins::model::{PluginPrograms, ProgramsStatus, RemovalIdentity};
+use ardia_ui::plugins::model::{PluginPrograms, PluginRemoval, ProgramsStatus, RemovalIdentity};
+use sha2::{Digest, Sha256};
 
 use super::super::host::{self, PluginCtx};
 use super::super::manifest::ManifestV3;
@@ -14,8 +14,21 @@ use super::super::official::{self, Receipt, TAMPERED_OFFICIAL};
 use super::super::programs::{LinkState, Linker, Request};
 use super::Manager;
 use crate::plugins::folders::PinEntry;
-use crate::plugins::official::Download;
+use crate::plugins::official::{Download, Pinned};
 use crate::plugins::programs::Places;
+
+pub struct LaunchPin {
+    dir: PathBuf,
+    stamp: official::TreeStamp,
+    pinned: Arc<Pinned>,
+}
+
+impl LaunchPin {
+    fn still_current(self, dir: &Path) -> Option<Arc<Pinned>> {
+        (self.dir == dir && official::tree_stamp(dir).as_ref() == Some(&self.stamp))
+            .then_some(self.pinned)
+    }
+}
 
 impl Manager {
     pub fn programs(&self) -> &Arc<Linker> {
@@ -64,7 +77,11 @@ impl Manager {
         claims || official::read_receipts(&self.config.data_dir).contains_key(id)
     }
 
-    pub(super) fn link_programs(&self, id: &str) -> Option<LinkState> {
+    pub(super) fn link_programs(
+        &self,
+        id: &str,
+        launch_pin: Option<LaunchPin>,
+    ) -> Option<LinkState> {
         let manifest = self.manifest(id)?;
         if manifest.contributions.programs.is_empty() {
             self.programs.unlink(id, false);
@@ -73,13 +90,30 @@ impl Manager {
         let dir = self.folder(id)?;
         let official = self.pins(id, manifest.official);
         let approved_hash = self.book.lock().get(id)?.approved.clone();
-        self.programs.link(Request {
+        let request = Request {
             id: id.to_owned(),
             dir,
             manifest,
             official,
             approved_hash,
-        })
+        };
+        match launch_pin.and_then(|pin| pin.still_current(&request.dir)) {
+            Some(pinned) => self.programs.link_verified(request, Some(pinned)),
+            None => self.programs.link(request),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn link_programs_after_launch_check(
+        &self,
+        id: &str,
+        between: impl FnOnce(),
+    ) -> Option<LinkState> {
+        let dir = self.folder(id)?;
+        let manifest = self.manifest(id)?;
+        let (_, launch_pin) = self.runtime_manifest(id, &dir, manifest).ok()?;
+        between();
+        self.link_programs(id, launch_pin)
     }
 
     pub(super) fn runtime_manifest(
@@ -87,30 +121,38 @@ impl Manager {
         id: &str,
         dir: &Path,
         manifest: ManifestV3,
-    ) -> Result<ManifestV3, String> {
+    ) -> Result<(ManifestV3, Option<LaunchPin>), String> {
         if !self.pins(id, manifest.official) {
-            return Ok(manifest);
+            return Ok((manifest, None));
         }
         let receipts = official::read_receipts(&self.config.data_dir);
         let before = (dir == self.official_root().join(id))
             .then(|| official::tree_stamp(dir))
             .flatten();
         let verified = (dir == self.official_root().join(id))
-            .then(|| official::verified_manifest(&self.official_catalog(), &receipts, id, dir))
+            .then(|| official::verified_copy(&self.official_catalog(), &receipts, id, dir))
             .flatten();
-        if verified.is_some()
-            && let Some(receipt) = receipts.get(id)
-        {
-            match before.filter(|stamp| official::tree_stamp(dir).as_ref() == Some(stamp)) {
-                Some(stamp) => self.record_intact(id, receipt.digest.clone(), stamp, true),
-                None => self.invalidate_intact(id),
-            }
-        }
-        verified.ok_or_else(|| {
+        let Some((manifest, pinned)) = verified else {
             self.invalidate_intact(id);
             self.unlink_programs(id, false);
-            TAMPERED_OFFICIAL.to_owned()
-        })
+            return Err(TAMPERED_OFFICIAL.to_owned());
+        };
+        let settled = before.filter(|stamp| official::tree_stamp(dir).as_ref() == Some(stamp));
+        match (settled, receipts.get(id)) {
+            (Some(stamp), Some(receipt)) => {
+                self.record_intact(id, receipt.digest.clone(), stamp.clone(), true);
+                let launch_pin = LaunchPin {
+                    dir: dir.to_path_buf(),
+                    stamp,
+                    pinned,
+                };
+                Ok((manifest, Some(launch_pin)))
+            }
+            _ => {
+                self.invalidate_intact(id);
+                Ok((manifest, None))
+            }
+        }
     }
 
     pub(super) fn reconcile_programs_at_start(&self) {
@@ -132,7 +174,10 @@ impl Manager {
     pub(super) fn migrate_at_start(self: &Arc<Self>) {
         let receipts = official::read_receipts(&self.config.data_dir);
         for id in self.ids() {
-            if !receipts.contains_key(&id) || self.book.lock().get(&id).is_some() {
+            if !receipts.contains_key(&id)
+                || self.book.lock().get(&id).is_some()
+                || !migrate::legacy_enabled(&self.config.data_dir, &id)
+            {
                 continue;
             }
             match self.migrate_official_v2(&id) {
@@ -212,18 +257,21 @@ impl Manager {
     }
 
     pub(super) fn warm_intact_cache(&self) {
+        self.warm_intact_cache_except(&BTreeSet::new());
+    }
+
+    pub(super) fn warm_intact_cache_except(&self, verified_by_launch: &BTreeSet<String>) {
         let receipts = official::read_receipts(&self.config.data_dir);
         for (name, receipt) in &receipts {
-            let _ = self.intact_cached(name, receipt);
+            if !verified_by_launch.contains(name) {
+                let _ = self.intact_cached(name, receipt);
+            }
         }
     }
 
     pub(super) fn intact_verified(&self, name: &str, receipt: &Receipt) -> bool {
         let dir = self.official_root().join(name);
         let before = official::tree_stamp(&dir);
-        #[cfg(test)]
-        self.intact_hash_passes
-            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         let intact = official::intact_receipt(receipt, name, &dir);
         match before.filter(|stamp| official::tree_stamp(&dir).as_ref() == Some(stamp)) {
             Some(stamp) => self.record_intact(name, receipt.digest.clone(), stamp, intact),
@@ -249,9 +297,6 @@ impl Manager {
         {
             return cached.intact;
         }
-        #[cfg(test)]
-        self.intact_hash_passes
-            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         let intact = official::intact_receipt(receipt, name, &dir);
         if official::tree_stamp(&dir).as_ref() == Some(&stamp) {
             self.record_intact(name, receipt.digest.clone(), stamp, intact);
@@ -407,13 +452,159 @@ impl Manager {
                 })
                 .unwrap_or_default(),
             full_control: false,
-            consent: Vec::new(),
+            consent: manifest
+                .as_ref()
+                .map(|m| {
+                    super::super::grants::what_it_gets(m, name == super::super::CONTROL_PLUGIN)
+                })
+                .unwrap_or_default(),
             problems,
             password_manager: false,
             plugins_folder: self.official_root().display().to_string(),
             unsaved: false,
             auto_update: None,
+            removable: true,
+            access_hash: manifest
+                .as_ref()
+                .map(|m| m.capability_hash())
+                .unwrap_or_default(),
         })
+    }
+
+    pub fn user_plugin_ids(&self) -> Vec<String> {
+        self.ids()
+            .into_iter()
+            .filter(|id| !self.owns_official(id))
+            .collect()
+    }
+
+    pub fn user_detail(&self, id: &str) -> Option<PluginDetail> {
+        if self.owns_official(id) {
+            return None;
+        }
+        let (found, running, mut problems) = {
+            let plugins = self.plugins.lock();
+            let entry = plugins.get(id)?;
+            (
+                entry.found.clone(),
+                entry.running.is_some(),
+                entry.problems.clone(),
+            )
+        };
+        let manifest = found.manifest.as_ref().ok();
+        if let Err(broken) = &found.manifest {
+            for problem in broken {
+                if !problems.contains(problem) {
+                    problems.push(problem.clone());
+                }
+            }
+        }
+        let grants = self.book.lock().get(id).cloned();
+        let enabled = manifest
+            .zip(grants.as_ref())
+            .is_some_and(|(m, g)| super::super::grants::effective(m, g).enabled);
+        Some(PluginDetail {
+            name: id.to_owned(),
+            title: manifest.map_or_else(|| id.to_owned(), |m| m.name.clone()),
+            version: manifest
+                .map(|m| m.version.clone())
+                .filter(|v| !v.is_empty()),
+            description: manifest.map(|m| m.description.clone()).unwrap_or_default(),
+            icon: None,
+            loads: manifest.is_some(),
+            official: false,
+            ignores_user_folder: false,
+            active: running,
+            enabled,
+            needs_review: manifest
+                .is_some_and(|m| super::super::grants::needs_review(m, grants.as_ref())),
+            status: running.then(|| "Running".to_owned()),
+            program: None,
+            programs: manifest
+                .map(|m| {
+                    m.contributions
+                        .programs
+                        .iter()
+                        .map(|p| p.name.clone())
+                        .collect()
+                })
+                .unwrap_or_default(),
+            full_control: manifest.is_some_and(|m| m.capabilities.full_access),
+            consent: manifest
+                .map(|m| super::super::grants::what_it_gets(m, false))
+                .unwrap_or_default(),
+            problems,
+            password_manager: false,
+            plugins_folder: self.official_root().display().to_string(),
+            unsaved: false,
+            auto_update: None,
+            removable: found.source == super::super::discovery::Source::Installed,
+            access_hash: manifest.map(|m| m.capability_hash()).unwrap_or_default(),
+        })
+    }
+
+    pub fn user_removal_identity(&self, id: &str) -> Option<RemovalIdentity> {
+        let hash = self
+            .manifest(id)
+            .map(|manifest| manifest.capability_hash())
+            .unwrap_or_default();
+        self.user_removal_identity_with(id, &hash)
+    }
+
+    fn user_removal_identity_on_disk(&self, id: &str) -> Option<RemovalIdentity> {
+        let dir = self.folder(id)?;
+        let hash = super::super::discovery::load(&dir, id)
+            .and_then(Result::ok)
+            .map(|manifest| manifest.capability_hash())
+            .unwrap_or_default();
+        self.user_removal_identity_with(id, &hash)
+    }
+
+    fn user_removal_identity_with(&self, id: &str, hash: &str) -> Option<RemovalIdentity> {
+        let detail = self.user_detail(id).filter(|detail| detail.removable)?;
+        let written = self
+            .folder(id)
+            .and_then(|dir| super::super::discovery::read_manifest_text(&dir))
+            .map(|text| format!("{:x}", Sha256::digest(text.as_bytes())))
+            .unwrap_or_default();
+        Some(RemovalIdentity {
+            official: false,
+            folder_id: format!("v3:user:{}:{hash}:{written}", detail.name),
+        })
+    }
+
+    pub fn remove_confirmed_user(&self, id: &str, confirmed: &RemovalIdentity) -> PluginRemoval {
+        let _serial = self.lifecycle.lock();
+        if self.user_removal_identity_on_disk(id).as_ref() != Some(confirmed) {
+            return PluginRemoval {
+                removed: false,
+                reason: Some("It changed while you were deciding. Try again.".into()),
+            };
+        }
+        match self.uninstall_locked(id) {
+            Ok(()) => PluginRemoval {
+                removed: true,
+                reason: None,
+            },
+            Err(problem) => PluginRemoval {
+                removed: !self.ids().iter().any(|known| known == id),
+                reason: Some(problem),
+            },
+        }
+    }
+
+    pub fn turn_on_installed_official(
+        self: &Arc<Self>,
+        name: &str,
+        reviewed: Option<&str>,
+    ) -> bool {
+        let Some(receipt) = self.official_receipt(name) else {
+            return false;
+        };
+        if !self.intact_cached(name, &receipt) || self.refuses_in_safe_mode() {
+            return false;
+        }
+        self.turn_on_with_access(name, reviewed)
     }
 
     pub fn linked_programs(&self, name: &str) -> Vec<LinkedProgram> {
@@ -474,19 +665,6 @@ impl Manager {
         let result = self.programs.relink(id).map(|_| ());
         self.env.changed();
         result
-    }
-
-    pub fn turn_on_approved(self: &Arc<Self>, id: &str) -> bool {
-        let Some(manifest) = self.manifest(id) else {
-            return false;
-        };
-        let hash = manifest.capability_hash();
-        let approved = self
-            .book
-            .lock()
-            .get(id)
-            .is_some_and(|grants| grants.approved == hash);
-        approved && self.set_toggle(id, AccessToggle::Enabled, true, &hash)
     }
 
     pub(super) fn unlink_programs(&self, id: &str, uninstalled: bool) {

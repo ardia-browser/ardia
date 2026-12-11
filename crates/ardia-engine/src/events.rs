@@ -304,9 +304,7 @@ pub enum EngineEvent {
     ContinuedActivity {
         url: String,
     },
-    DockReopen {
-        has_visible_windows: bool,
-    },
+    DockReopen,
     WindowRequested,
     MenuCommand {
         command: String,
@@ -1323,10 +1321,6 @@ impl EventSubscription {
         if ready {
             self.queue.wake();
         }
-    }
-
-    pub fn clear_wake_hook(&self) {
-        *self.queue.hook.lock() = None;
     }
 
     pub fn set_tap(&self, tap: impl Fn(&EngineEvent) + Send + Sync + 'static) {

@@ -7,9 +7,11 @@ use gpui::{App, Bounds, Pixels, Point, Window};
 use crate::host::UiHost;
 use crate::msg::{Emit, Msg};
 use crate::sidebar::drag::{self, DragKind, DragState, with_drag};
+use crate::sidebar::motion_clock;
 use crate::window::chrome::TabDrag;
 
 pub const PROFILE_HOLD_MS: u64 = 500;
+const HOLD_RECHECK: Duration = Duration::from_millis(16);
 pub const GHOST_OVER_PROFILES: f32 = 0.3;
 
 #[derive(Clone)]
@@ -50,7 +52,7 @@ pub fn aim_dot(s: &mut DragState, profile: &ProfileId, shown: &ProfileId, inside
     if inside {
         s.over_profile = Some(profile.clone());
         if profile != shown && !mine(hold_before.as_ref()) {
-            s.profile_hold = Some((profile.clone(), Instant::now()));
+            s.profile_hold = Some((profile.clone(), motion_clock::now()));
             hold_started = true;
         }
     } else {
@@ -78,6 +80,16 @@ pub fn hold_ripe(s: &mut DragState, profile: &ProfileId, now: Instant) -> bool {
         s.profile_hop = Some(drag::ProfileHop::Icon(profile.clone()));
     }
     ripe
+}
+
+pub fn hold_left(s: &DragState, profile: &ProfileId, now: Instant) -> Option<Duration> {
+    s.profile_hold
+        .as_ref()
+        .filter(|(id, _)| id == profile)
+        .map(|(_, since)| {
+            Duration::from_millis(PROFILE_HOLD_MS)
+                .saturating_sub(now.saturating_duration_since(*since))
+        })
 }
 
 pub fn holding(window: &str, profile: &ProfileId) -> bool {
@@ -130,24 +142,31 @@ impl DotTarget {
     fn switch_after_hold(&self, win: &mut Window, cx: &mut App) {
         let target = self.clone();
         win.spawn(cx, async move |cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(PROFILE_HOLD_MS))
-                .await;
-            let _ = cx.update(|window, cx| {
-                let key = target.window.as_str().to_owned();
-                if !with_drag(&key, |s| hold_ripe(s, &target.profile, Instant::now())) {
-                    return;
+            let mut wait = Duration::from_millis(PROFILE_HOLD_MS);
+            loop {
+                cx.background_executor().timer(wait).await;
+                let left = cx.update(|window, cx| {
+                    let key = target.window.as_str().to_owned();
+                    let now = motion_clock::now();
+                    if !with_drag(&key, |s| hold_ripe(s, &target.profile, now)) {
+                        return with_drag(&key, |s| hold_left(s, &target.profile, now));
+                    }
+                    target.host.haptic_alignment();
+                    crate::sidebar::footer::page_to_profile(
+                        &target.window,
+                        &target.profile,
+                        target.index,
+                        &target.emit,
+                        window,
+                        cx,
+                    );
+                    None
+                });
+                match left {
+                    Ok(Some(left)) => wait = left.max(HOLD_RECHECK),
+                    _ => return,
                 }
-                target.host.haptic_alignment();
-                crate::sidebar::footer::page_to_profile(
-                    &target.window,
-                    &target.profile,
-                    target.index,
-                    &target.emit,
-                    window,
-                    cx,
-                );
-            });
+            }
         })
         .detach();
     }

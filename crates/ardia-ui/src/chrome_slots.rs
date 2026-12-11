@@ -4,9 +4,9 @@ use std::rc::Rc;
 
 use ardia_state::docks::{DockEdge, valid_panel_id};
 use gpui::{
-    AnyElement, AnyView, App, Bounds, Element, ElementId, Global, GlobalElementId,
-    InspectorElementId, InteractiveElement, IntoElement, LayoutId, ParentElement, Pixels,
-    SharedString, Styled, Window, div,
+    AnyElement, AnyView, App, Bounds, Element, Global, GlobalElementId, InspectorElementId,
+    InteractiveElement, IntoElement, LayoutId, ParentElement, Pixels, SharedString, Styled, Window,
+    div,
 };
 
 macro_rules! slots {
@@ -975,6 +975,18 @@ pub fn contributed_in(slot: SlotId, private: bool) -> bool {
         .unwrap_or(false)
 }
 
+pub fn shown_in(slot: SlotId, window: &str) -> bool {
+    let private = private_window(window);
+    with_table(|table| {
+        table.active(slot)
+            && table.entries[slot.index()].iter().any(|entry| {
+                table.heard(entry.id)
+                    && (!private || table.allows_private(&entry.contribution.owner))
+            })
+    })
+    .unwrap_or(false)
+}
+
 pub fn private_allowed(owner: &str) -> bool {
     with_table(|table| {
         table
@@ -1289,14 +1301,6 @@ impl Element for Portal {
     type RequestLayoutState = ();
     type PrepaintState = Option<gpui::CaughtPrepaintToken>;
 
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
-    }
-
     fn request_layout(
         &mut self,
         _id: Option<&GlobalElementId>,
@@ -1406,14 +1410,6 @@ impl Element for NativeSlot {
     type RequestLayoutState = ();
     type PrepaintState = ();
 
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
-    }
-
     fn request_layout(
         &mut self,
         _id: Option<&GlobalElementId>,
@@ -1479,14 +1475,6 @@ pub fn tracked(child: AnyElement, mounted: Rc<Cell<bool>>) -> AnyElement {
 impl Element for Tracked {
     type RequestLayoutState = ();
     type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
-    }
 
     fn request_layout(
         &mut self,

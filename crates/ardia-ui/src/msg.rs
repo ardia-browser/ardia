@@ -200,6 +200,7 @@ pub enum Msg {
         alternate: bool,
     },
     UrlHover(bool),
+    UrlButtonsHover(bool),
     CloseOverlays,
     Menu(Option<(MenuTarget, Point<Pixels>)>),
     NativeMenuClosed,
@@ -483,6 +484,11 @@ impl Emit {
     pub fn defer(&self, msg: Msg, window: &mut Window, cx: &mut App) {
         let sink = Rc::clone(&self.0);
         window.defer(cx, move |window, cx| sink(msg, window, cx));
+    }
+
+    pub fn dismiss(&self, msg: Msg) -> impl Fn(&mut Window, &mut App) + 'static {
+        let sink = Rc::clone(&self.0);
+        move |window, cx| sink(msg.clone(), window, cx)
     }
 
     pub fn click(&self, msg: Msg) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {

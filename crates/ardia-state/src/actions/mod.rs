@@ -7,11 +7,13 @@ use crate::closed::{
 use crate::downloads::Download;
 use crate::groups::{self, FolderLook, GroupColor, TabGroup};
 use crate::history::History;
-use crate::ids::{BookmarkId, EntryId, GroupId, IdGen, ProfileId, SplitId, TabId, WindowId};
+use crate::ids::{
+    BookmarkId, ContainerId, EntryId, GroupId, IdGen, ProfileId, SplitId, TabId, WindowId,
+};
 use crate::model::{Frame, Millis, Orientation, PageEngine, PageKind, TabLayout, TabPage, TabPin};
 use crate::omnibox::url::resolve_input;
 use crate::profiles::{ColorChoice, Profile};
-use crate::settings::{AfterClosingTab, NewTabPosition, SettingsPatch};
+use crate::settings::{AfterClosingTab, NewTabPosition, OnLaunch, SettingsPatch};
 use crate::shortcuts::{Shortcut, reset_override, set_override};
 use crate::splits::{MAX_SPLIT_PANES, PaneDirection, SplitSide, SplitView, even_slots};
 use crate::state::{BrowserState, order_sections, section_rank};
@@ -27,6 +29,7 @@ mod action;
 mod bookmarks_edit;
 mod changes;
 mod closing;
+mod container_ops;
 mod folder_looks;
 mod group_moves;
 mod group_ops;
@@ -70,6 +73,8 @@ pub enum ActionError {
     NoGroup(String),
     #[error("there is no split {0}")]
     NoSplit(String),
+    #[error("there is no container {0}")]
+    NoContainer(String),
     #[error("{0}")]
     Invalid(&'static str),
     #[error(transparent)]
@@ -89,6 +94,7 @@ pub struct Outcome {
     pub ended_downloads: Vec<Download>,
     pub counts: Vec<(&'static str, u64)>,
     pub reopened: Option<Reopened>,
+    pub reopened_tabs: Vec<(TabId, TabId)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -103,7 +109,6 @@ pub struct Tx<'a> {
     pub(crate) now: Millis,
     pub(crate) ids: &'a IdGen,
     pub(crate) out: Outcome,
-    pub(crate) keeps_top_apps: Option<bool>,
     sidebar_moves: HashSet<TabId>,
     noted_tabs: HashSet<TabId>,
     noted_tabs_len: usize,
@@ -130,24 +135,61 @@ impl<'a> Tx<'a> {
         self.s.last_profile_id = last_profile;
     }
 
+    fn show_fresh_tabs_at_load(&mut self) {
+        let last_profile = self.s.last_profile_id.clone();
+        let windows: Vec<(WindowId, ProfileId)> = self
+            .s
+            .focus_order
+            .iter()
+            .filter_map(|id| self.s.windows.get(id))
+            .filter(|w| w.kind == WindowKind::Main)
+            .map(|w| (w.id.clone(), w.profile_id.clone()))
+            .collect();
+        for (window, profile) in windows {
+            match self.empty_card_in(&window, &profile) {
+                Some(card) => self.activate(&card),
+                None => {
+                    let fresh = NewTab {
+                        profile: Some(profile),
+                        ..NewTab::default()
+                    };
+                    if self.new_tab(&window, fresh).is_err() {
+                        continue;
+                    }
+                }
+            }
+        }
+        self.s.last_profile_id = last_profile;
+    }
+
+    fn empty_card_in(&self, window: &WindowId, profile: &ProfileId) -> Option<TabId> {
+        let w = self.s.windows.get(window)?;
+        let empty = |id: &TabId| {
+            self.s
+                .tabs
+                .get(id)
+                .is_some_and(|t| t.profile_id == *profile && self.s.is_empty_card_tab(t))
+                && self.s.group_of(id.as_str()).is_none()
+        };
+        w.active_tab_ids
+            .get(profile)
+            .filter(|id| empty(id))
+            .or_else(|| w.tab_ids.iter().find(|id| empty(id)))
+            .cloned()
+    }
+
     pub(crate) fn new(s: &'a mut BrowserState, now: Millis, ids: &'a IdGen) -> Self {
         Tx {
             s,
             now,
             ids,
             out: Outcome::default(),
-            keeps_top_apps: None,
             sidebar_moves: HashSet::new(),
             noted_tabs: HashSet::new(),
             noted_tabs_len: 0,
             noted_groups: HashSet::new(),
             noted_groups_len: 0,
         }
-    }
-
-    pub(crate) fn keep_top_apps(&self) -> bool {
-        self.keeps_top_apps
-            .unwrap_or(self.s.settings.keep_top_apps_running)
     }
 
     fn note_tab(&mut self, id: &TabId, topics: Topics, cosmetic: bool) {
@@ -770,6 +812,32 @@ impl<'a> Tx<'a> {
             Action::UpdateProfile { profile, patch } => self.update_profile(&profile, patch),
             Action::ShareProfileData { profile, with } => self.share_profile_data(&profile, &with),
             Action::DeleteProfile { profile } => self.delete_profile(&profile),
+            Action::CreateContainer {
+                profile,
+                name,
+                color,
+                icon,
+            } => self.create_container(&profile, &name, color, icon),
+            Action::UpdateContainer {
+                profile,
+                container,
+                name,
+                color,
+                icon,
+            } => self.update_container(&profile, &container, &name, color, icon),
+            Action::DeleteContainer { profile, container } => {
+                self.delete_container(&profile, &container)
+            }
+            Action::OpenInContainer {
+                profile,
+                container,
+                window,
+                url,
+                new_window,
+            } => self.open_in_container(&profile, container, window, url, new_window),
+            Action::MoveTabToContainer { tab, container } => {
+                self.move_tab_to_container(&tab, container)
+            }
             Action::ReorderProfiles { order } => self.reorder_profiles(order),
             Action::UpdateSettings { patch, from_sync } => {
                 self.update_settings(&patch, from_sync);
@@ -926,7 +994,10 @@ impl BrowserState {
         let authored_pins = tx.s.clone();
         tx.mirror_pins(&empty, &HashSet::new());
         tx.mirror_top_apps(&empty, &authored_pins);
-        tx.activate_shown_at_load();
+        match tx.s.settings.on_launch() {
+            OnLaunch::KeepTabsUnloaded => tx.show_fresh_tabs_at_load(),
+            OnLaunch::KeepWindowsAndTabs | OnLaunch::StartFresh => tx.activate_shown_at_load(),
+        }
         self
     }
 
@@ -1023,6 +1094,7 @@ impl BrowserState {
         tx.unshare_tabs(prev);
         tx.pinned_tabs_leave_live(prev);
         tx.expand_pins_on_pin(prev);
+        tx.settle_containers(prev);
         tx.note_profiles_left(prev);
         let mut out = std::mem::take(&mut tx.out);
         let next = &mut self;

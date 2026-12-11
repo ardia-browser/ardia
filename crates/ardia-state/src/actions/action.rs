@@ -56,6 +56,8 @@ pub struct NewTab {
     pub snapshot: Option<Box<TabSnapshot>>,
     pub require_profile: Option<ProfileId>,
     pub opens_split: bool,
+    pub container: Option<ContainerId>,
+    pub by_page: bool,
 }
 
 impl NewTab {
@@ -492,6 +494,34 @@ pub enum Action {
     },
     DeleteProfile {
         profile: ProfileId,
+    },
+    CreateContainer {
+        profile: ProfileId,
+        name: String,
+        color: ColorChoice,
+        icon: Option<String>,
+    },
+    UpdateContainer {
+        profile: ProfileId,
+        container: ContainerId,
+        name: String,
+        color: ColorChoice,
+        icon: Option<String>,
+    },
+    DeleteContainer {
+        profile: ProfileId,
+        container: ContainerId,
+    },
+    OpenInContainer {
+        profile: ProfileId,
+        container: Option<ContainerId>,
+        window: Option<WindowId>,
+        url: Option<String>,
+        new_window: bool,
+    },
+    MoveTabToContainer {
+        tab: TabId,
+        container: Option<ContainerId>,
     },
     ReorderProfiles {
         order: Vec<ProfileId>,

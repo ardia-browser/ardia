@@ -388,6 +388,18 @@ pub trait UiHost: Send + Sync + 'static {
         None
     }
 
+    fn sidebar_player_tabs(&self, window_id: &WindowId, profile_id: &ProfileId) -> Vec<TabId> {
+        self.sidebar_player_tab(window_id, profile_id)
+            .into_iter()
+            .collect()
+    }
+
+    fn choose_sidebar_player(&self, _window_id: &WindowId, _profile_id: &ProfileId, _tab: TabId) {}
+
+    fn media_artwork(&self, _profile: &ProfileId, _url: &str) -> Option<Arc<Image>> {
+        None
+    }
+
     fn media_pip_open(&self, _tab_id: &TabId) -> bool {
         false
     }
@@ -403,6 +415,10 @@ pub trait UiHost: Send + Sync + 'static {
     }
 
     fn screen_recording_allowed(&self) -> bool {
+        false
+    }
+
+    fn native_display_picker(&self, _tab_id: &TabId) -> bool {
         false
     }
 
@@ -690,6 +706,17 @@ pub trait UiHost: Send + Sync + 'static {
         reply
     }
 
+    fn clear_container_data(
+        &self,
+        profile_id: ProfileId,
+        container: ardia_state::ContainerId,
+    ) -> futures::channel::oneshot::Receiver<bool> {
+        let _ = (profile_id, container);
+        let (answer, reply) = futures::channel::oneshot::channel();
+        let _ = answer.send(false);
+        reply
+    }
+
     fn show_menu(
         &self,
         items: Vec<NativeMenuItem>,
@@ -816,6 +843,11 @@ pub trait UiHost: Send + Sync + 'static {
     fn reader_status(&self, tab_id: &TabId) -> ReaderStatus {
         let _ = tab_id;
         ReaderStatus::default()
+    }
+
+    fn installed_app(&self, tab_id: &TabId) -> Option<String> {
+        let _ = tab_id;
+        None
     }
 
     fn toggle_reader(&self, tab_id: TabId) {
@@ -998,6 +1030,17 @@ pub trait UiHost: Send + Sync + 'static {
     }
 
     fn dismiss_control_pill(&self) {}
+
+    fn answer_handoff(&self, tab: TabId, id: String, done: bool);
+
+    fn take_over_handoff(&self, tab: TabId, id: String) {
+        let _ = (tab, id);
+    }
+
+    fn agent_holds(&self, tab_id: &TabId) -> bool {
+        let _ = tab_id;
+        false
+    }
 
     fn focus_page(&self, tab_id: TabId) -> Option<bool> {
         let _ = tab_id;
@@ -1294,8 +1337,8 @@ pub trait UiHost: Send + Sync + 'static {
         let _ = name;
     }
 
-    fn turn_plugin_on(&self, name: String) {
-        let _ = name;
+    fn turn_plugin_on(&self, name: String, reviewed: String) {
+        let _ = (name, reviewed);
     }
 
     fn plugin_programs(&self) -> Vec<crate::plugins::model::PluginPrograms> {
@@ -1465,22 +1508,51 @@ pub struct Confirmation {
     pub destructive: bool,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConfirmationPrompt<'a> {
+    pub level: gpui::PromptLevel,
+    pub detail: Option<&'a str>,
+    pub buttons: [gpui::PromptButton; 2],
+}
+
+pub fn confirmation_prompt<'a>(
+    destructive: bool,
+    message: &'a str,
+    confirm: &str,
+    cancel: &str,
+) -> ConfirmationPrompt<'a> {
+    ConfirmationPrompt {
+        level: if destructive {
+            gpui::PromptLevel::Critical
+        } else {
+            gpui::PromptLevel::Warning
+        },
+        detail: (!message.is_empty()).then_some(message),
+        buttons: [
+            gpui::PromptButton::ok(confirm.to_owned()),
+            gpui::PromptButton::cancel(cancel.to_owned()),
+        ],
+    }
+}
+
 pub fn prompt_confirmation(
     window: &mut gpui::Window,
     cx: &mut App,
     question: &Confirmation,
 ) -> futures::channel::oneshot::Receiver<bool> {
-    let level = if question.destructive {
-        gpui::PromptLevel::Critical
-    } else {
-        gpui::PromptLevel::Warning
-    };
-    let detail = (!question.message.is_empty()).then_some(question.message.as_str());
-    let buttons = [
-        gpui::PromptButton::ok(question.confirm.clone()),
-        gpui::PromptButton::cancel("Cancel"),
-    ];
-    let choice = window.prompt(level, &question.title, detail, &buttons, cx);
+    let shown = confirmation_prompt(
+        question.destructive,
+        &question.message,
+        &question.confirm,
+        "Cancel",
+    );
+    let choice = window.prompt(
+        shown.level,
+        &question.title,
+        shown.detail,
+        &shown.buttons,
+        cx,
+    );
     let (answer, reply) = futures::channel::oneshot::channel();
     cx.foreground_executor()
         .spawn(async move {
@@ -1645,6 +1717,7 @@ pub enum PageCommand {
     PrintWithSystemDialog,
     SavePage,
     InstallPageAsApp,
+    OpenInApp,
     ViewSource,
 }
 
@@ -1806,6 +1879,8 @@ pub struct PluginDetail {
     pub plugins_folder: String,
     pub unsaved: bool,
     pub auto_update: Option<(String, String)>,
+    pub removable: bool,
+    pub access_hash: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1838,6 +1913,18 @@ mod tests {
             confirm: "Remove".to_owned(),
             destructive: true,
         }
+    }
+
+    #[test]
+    fn a_destructive_confirmation_is_critical_with_cancel_as_the_enter_answer() {
+        let shown = confirmation_prompt(true, "", "Delete", "Cancel");
+        assert_eq!(shown.level, gpui::PromptLevel::Critical);
+        assert_eq!(shown.detail, None);
+        assert_eq!(gpui::default_prompt_answer(shown.level, &shown.buttons), 1);
+        let shown = confirmation_prompt(false, "It reloads.", "Open", "Stay on Page");
+        assert_eq!(shown.level, gpui::PromptLevel::Warning);
+        assert_eq!(shown.detail, Some("It reloads."));
+        assert_eq!(gpui::default_prompt_answer(shown.level, &shown.buttons), 0);
     }
 
     #[gpui::test]

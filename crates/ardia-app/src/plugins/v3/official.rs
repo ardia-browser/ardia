@@ -126,25 +126,28 @@ pub fn intact_receipt(receipt: &Receipt, id: &str, dir: &Path) -> bool {
         && tree_pinned(dir).is_some_and(|pinned| pinned.payload() == receipt.digest)
 }
 
-pub fn intact_copy(receipts: &BTreeMap<String, Receipt>, id: &str, dir: &Path) -> bool {
-    receipts
-        .get(id)
-        .is_some_and(|receipt| intact_receipt(receipt, id, dir))
-}
-
 pub fn verified_manifest(
     catalog: &[PinEntry],
     receipts: &BTreeMap<String, Receipt>,
     id: &str,
     dir: &Path,
 ) -> Option<ManifestV3> {
+    verified_copy(catalog, receipts, id, dir).map(|(manifest, _)| manifest)
+}
+
+pub fn verified_copy(
+    catalog: &[PinEntry],
+    receipts: &BTreeMap<String, Receipt>,
+    id: &str,
+    dir: &Path,
+) -> Option<(ManifestV3, Arc<Pinned>)> {
     let pinned = trusted_copy(catalog, receipts, id, dir)?;
     let text = read_manifest_text(dir)?;
     if !pinned.matches(manifest::MANIFEST_FILE, text.as_bytes()) {
         return None;
     }
     let parsed = manifest::parse(&text).ok()?;
-    (parsed.id == id).then_some(parsed)
+    (parsed.id == id).then_some((parsed, pinned))
 }
 
 pub fn verified(

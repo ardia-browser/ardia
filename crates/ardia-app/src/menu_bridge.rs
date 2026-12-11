@@ -17,10 +17,10 @@ use crate::webkit::page_file::InspectorPanel;
 pub const IDC_VIEW_SOURCE: i32 = 35002;
 pub const IDC_PRINT: i32 = 35003;
 pub const IDC_SAVE_PAGE: i32 = 35004;
-pub const IDC_EMAIL_PAGE_LOCATION: i32 = 35006;
 pub const IDC_BASIC_PRINT: i32 = 35007;
 pub const IDC_TASK_MANAGER: i32 = 40006;
 pub const IDC_INSTALL_PWA: i32 = 40254;
+pub const IDC_OPEN_IN_PWA_WINDOW: i32 = 34055;
 pub const IDC_CARET_BROWSING_TOGGLE: i32 = 40260;
 
 pub const RELEASE_NOTES_URL: &str = "https://ardia.dev/release-notes";
@@ -986,6 +986,7 @@ impl AppCoordinator {
                 | Command::PrintWithSystemDialog
                 | Command::SavePage
                 | Command::InstallPageAsApp
+                | Command::OpenInApp
                 | Command::ViewSource),
             ) => {
                 let page_command = match cmd {
@@ -993,6 +994,7 @@ impl AppCoordinator {
                     Command::PrintWithSystemDialog => PageCommand::PrintWithSystemDialog,
                     Command::SavePage => PageCommand::SavePage,
                     Command::InstallPageAsApp => PageCommand::InstallPageAsApp,
+                    Command::OpenInApp => PageCommand::OpenInApp,
                     _ => PageCommand::ViewSource,
                 };
                 self.run_page_command(&need_tab()?, page_command)

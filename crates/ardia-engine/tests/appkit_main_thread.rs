@@ -167,6 +167,22 @@ mod appkit {
         ensure(missing.len() == 5, format!("missing {missing:?}"))
     }
 
+    fn long_prompt_values_scroll_on_one_line(_: MainThreadMarker) -> Result<(), String> {
+        let url = "https://example.com/projects/reading-list/archive/2026/december?view=all";
+        let described = Alert::prompt("Edit Pinned Page", "", url, "Enter Pinned URL", "Save")
+            .describe()
+            .map_err(|e| e.to_string())?;
+        let field = &described["field"];
+        ensure(field["value"] == json!(url), "the field keeps the full URL")?;
+        ensure(
+            field["singleLine"] == json!(true)
+                && field["scrollable"] == json!(true)
+                && field["wraps"] == json!(false)
+                && field["width"].as_f64() == Some(340.0),
+            format!("expected a 340 pt horizontally scrolling single-line field, got {field}"),
+        )
+    }
+
     fn background_guard_keeps_test_instances_from_activating(
         mtm: MainThreadMarker,
     ) -> Result<(), String> {
@@ -1480,7 +1496,7 @@ mod appkit {
                 }
             };
         }
-        let checks: [(&str, Check); 19] = [
+        let checks: [(&str, Check); 20] = [
             (
                 "a reveal reaches Finder only after the caller's stack unwinds",
                 a_reveal_reaches_finder_only_after_the_callers_stack_unwinds,
@@ -1528,6 +1544,10 @@ mod appkit {
             (
                 "alerts materialize with the right buttons",
                 alerts_materialize_with_the_right_buttons,
+            ),
+            (
+                "long prompt values scroll on one line",
+                long_prompt_values_scroll_on_one_line,
             ),
             (
                 "engine classes are absent without the framework",

@@ -2,14 +2,16 @@ use std::sync::Arc;
 
 use crate::primitives::a11y::Accessible;
 use crate::scale::px;
+use crate::sidebar::motion_clock;
 use ardia_state::TabId;
+use ardia_state::model::TabPin;
 use ardia_state::splits::SplitView;
 use ardia_state::tabs::Tab;
 use ardia_state::unread::{tab_unread, title_without_unread};
 use ardia_theme::layout::sidebar;
 use gpui::{
     AnyElement, ElementId, FontWeight, IntoElement, MouseButton, MouseDownEvent, ParentElement,
-    Pixels, SharedString, Styled, div, prelude::*,
+    Pixels, SharedString, div, prelude::*,
 };
 
 use crate::msg::{MenuTarget, Msg, RenameTarget};
@@ -65,7 +67,12 @@ fn painted(
     fill: RowFill,
     hoverable: bool,
 ) -> gpui::Stateful<gpui::Div> {
-    painted_with(row, c, fill, hoverable, None)
+    let glow = if fill.glow {
+        row_look::selected_glow(c)
+    } else {
+        Vec::new()
+    };
+    paint_row(row, fill, glow, hoverable, None)
 }
 
 pub fn frame_pump() -> AnyElement {
@@ -78,18 +85,13 @@ pub fn frame_pump() -> AnyElement {
     .into_any_element()
 }
 
-fn painted_with(
+pub(crate) fn paint_row(
     row: gpui::Stateful<gpui::Div>,
-    c: &Chrome,
     fill: RowFill,
+    glow: Vec<gpui::BoxShadow>,
     hoverable: bool,
     fade: Option<f32>,
 ) -> gpui::Stateful<gpui::Div> {
-    let glow = if fill.glow {
-        row_look::selected_glow(c)
-    } else {
-        Vec::new()
-    };
     let faded_hover = match (fade, fill.hover, hoverable) {
         (Some(level), Some(hover), true) if level > 0.0 => Some(hover.opacity(level)),
         _ => None,
@@ -140,7 +142,16 @@ pub fn row_base(
     indent: f32,
     hoverable: bool,
 ) -> gpui::Stateful<gpui::Div> {
-    let row = div()
+    painted(
+        row_frame(id, indent),
+        c,
+        row_look::row_fill(c, selected, secondary && !selected),
+        hoverable,
+    )
+}
+
+pub(crate) fn row_frame(id: ElementId, indent: f32) -> gpui::Stateful<gpui::Div> {
+    div()
         .id(id)
         .group(ROW_GROUP)
         .relative()
@@ -151,13 +162,19 @@ pub fn row_base(
         .rounded(px(row_look::chrome_radius()))
         .flex()
         .items_center()
-        .gap(px(TITLE_GAP));
-    painted(
-        row,
-        c,
-        row_look::row_fill(c, selected, secondary && !selected),
-        hoverable,
-    )
+        .gap(px(TITLE_GAP))
+}
+
+pub(crate) fn row_title_label(
+    title: SharedString,
+    ink: gpui::Hsla,
+    look: &crate::look::Look,
+    quiet: bool,
+) -> AnyElement {
+    fade_label(title, ink, row_look::title_size_for(look, quiet))
+        .weight(FontWeight::NORMAL)
+        .line_height(row_look::title_line_height_for(look, quiet))
+        .into_any_element()
 }
 
 pub fn holds_selection(c: &Chrome, tab: &TabId) -> bool {
@@ -171,9 +188,13 @@ pub(crate) fn shows_another_split(c: &Chrome, tab: &TabId) -> bool {
         .is_some_and(|split| !split.contains(tab.as_str()))
 }
 
-pub(crate) fn plain_press(event: &MouseDownEvent) -> bool {
+pub(crate) fn plain_press(event: &MouseDownEvent, clicks: usize) -> bool {
     let m = event.modifiers;
-    event.click_count < 2 && !m.platform && !m.control && !m.shift && !m.alt
+    clicks < 2 && !m.platform && !m.control && !m.shift && !m.alt
+}
+
+pub(crate) fn tab_press_target(tab: &TabId) -> String {
+    format!("tab-clicks:{}", tab.as_str())
 }
 
 pub(crate) fn pick_on_click(
@@ -184,7 +205,10 @@ pub(crate) fn pick_on_click(
     let id = tab.id.clone();
     move |event, window, cx| {
         if let gpui::ClickEvent::Mouse(click) = event
-            && !plain_press(&click.down)
+            && !plain_press(
+                &click.down,
+                crate::click_chain::click(&tab_press_target(&id), event, window),
+            )
         {
             return;
         }
@@ -211,17 +235,18 @@ fn pick(
     let was_active = c.is_active(&tab.id);
     move |event, window, cx| {
         hover_card::dismiss(&key, window, cx);
-        let deferred = defer_pick && plain_press(event);
+        let clicks = crate::click_chain::down(&tab_press_target(&id), event, window);
+        let deferred = defer_pick && plain_press(event, clicks);
         let toggle = event.modifiers.platform || event.modifiers.control;
         crate::press_telemetry::note_press_started(
             id.as_str(),
-            !deferred && event.click_count < 2 && !toggle && !event.modifiers.shift && !was_active,
+            !deferred && clicks < 2 && !toggle && !event.modifiers.shift && !was_active,
             window.is_window_active(),
         );
         if deferred {
             return;
         }
-        if event.click_count == 2 {
+        if clicks == 2 {
             emit.send(Msg::Rename(Some(RenameTarget::Tab(id.clone()))), window, cx);
             return;
         }
@@ -309,6 +334,7 @@ fn drag_payload_with(c: &Chrome, tab: &Tab, favicon: Favicon) -> TabDrag {
         favicon,
         p: *c.p,
         whole: None,
+        container: row_look::container_mark(c.state, tab),
     }
 }
 
@@ -342,7 +368,7 @@ fn title_element_with(c: &Chrome, tab: &Tab, active: bool, title: SharedString) 
         row_look::is_hovered(c.window.id.as_str(), tab.id.as_str()),
     );
     let size = row_look::title_size(c);
-    let height = c.points(if row_look::quiet(c) { 17. } else { 18. });
+    let height = row_look::title_line_height_for(c.look, row_look::quiet(c));
     let resettable = !matches!(&tab.pin, Some(pin) if pin.is_tile());
     if let Some(away) = resettable
         .then(|| away_title::row_away_title(tab))
@@ -366,10 +392,7 @@ fn title_element_with(c: &Chrome, tab: &Tab, active: bool, title: SharedString) 
             },
         );
     }
-    fade_label(title, marks.title_ink(color), size)
-        .weight(FontWeight::NORMAL)
-        .line_height(height)
-        .into_any_element()
+    row_title_label(title, marks.title_ink(color), c.look, row_look::quiet(c))
 }
 
 fn icon_slot(c: &Chrome, tab: &Tab, active: bool, favicon: &Favicon) -> AnyElement {
@@ -510,15 +533,6 @@ pub fn toggle_mute_press(
         cx.stop_propagation();
         emit.send(msg.clone(), window, cx);
     }
-}
-
-pub fn speaker_glyph(c: &Chrome, tab: &Tab) -> Option<Icon> {
-    let mute = ardia_state::mute::mute_state(c.state, tab);
-    (tab.live.audible || mute.is_some()).then_some(if mute.is_some() {
-        Icon::SpeakerSlash
-    } else {
-        Icon::Speaker
-    })
 }
 
 pub struct SpeakerBadge {
@@ -827,13 +841,17 @@ struct GhostKey {
     palette: crate::look::Palette,
     tint: ardia_theme::RgbaColor,
     sizes: (u32, u32),
+    container: Option<row_look::ContainerMark>,
+}
+
+crate::window::forget::window_state! {
+    static ROW_GHOSTS: std::collections::HashMap<(String, TabId), (GhostKey, Ghost)>;
+    static NEW_TAB_FLOORS: std::collections::HashMap<String, gpui::Pixels>;
 }
 
 thread_local! {
     static GHOST_SETTINGS: std::cell::RefCell<Option<std::sync::Arc<ardia_state::settings::Settings>>> =
         const { std::cell::RefCell::new(None) };
-    static ROW_GHOSTS: std::cell::RefCell<std::collections::HashMap<(String, TabId), (GhostKey, Ghost)>> =
-        std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
 impl GhostKey {
@@ -849,6 +867,7 @@ impl GhostKey {
             palette: *c.p,
             tint: c.look.theme.window_tint[0],
             sizes,
+            container: row_look::container_mark(c.state, tab),
         }
     }
 
@@ -863,6 +882,7 @@ impl GhostKey {
             && self.layout == *c.layout
             && self.palette == *c.p
             && self.tint == c.look.theme.window_tint[0]
+            && self.container == row_look::container_mark(c.state, tab)
     }
 }
 
@@ -899,15 +919,6 @@ fn row_ghost(c: &Chrome, tab: &Tab) -> Ghost {
         ghosts.insert(slot, (key, ghost.clone()));
     });
     ghost
-}
-
-pub fn attach_row_drag(
-    row: gpui::Stateful<gpui::Div>,
-    c: &Chrome,
-    tab: &Tab,
-    drops: &DropContext,
-) -> gpui::Stateful<gpui::Div> {
-    attach_row_drag_with(row, c, tab, drops, drag_payload(c, tab))
 }
 
 fn attach_row_drag_with(
@@ -960,7 +971,7 @@ fn keyed_row_wrapper(
             key,
             if above { pitch } else { 0.0 },
             if below { pitch } else { 0.0 },
-            std::time::Instant::now(),
+            motion_clock::now(),
         )
     });
     let collapse = room.hidden.then(|| room.collapse.unwrap_or(0.0));
@@ -968,10 +979,8 @@ fn keyed_row_wrapper(
     let ghosts = (key == &tab.id && drops.first_row() == Some(&tab.id))
         .then(|| list_motion::ghosts_under(c.window.id.as_str(), &tab.id))
         .flatten();
-    let emerging = !drag::active(c) && list_motion::emerging(c.window.id.as_str(), key);
     div()
         .id(row_id("tabwrap", key.as_str()))
-        .when(emerging, emerge_clip)
         .flex_none()
         .flex()
         .flex_col()
@@ -1018,12 +1027,18 @@ fn keyed_row_wrapper(
             let window_id = c.window.id.clone();
             let shown = c.state.windows.get(&c.window.id).cloned();
             let row = tab.id.clone();
+            let pinned_row = tab.pin.as_ref().is_some_and(TabPin::is_row);
             move |items: &gpui::ExternalItems, window, cx| {
                 let index = shown.as_ref().and_then(|w| {
                     drag::external_index(window_id.as_str(), &w.tab_ids)
                         .or_else(|| w.tab_ids.iter().position(|t| t == &row))
                 });
-                if let Some(msg) = drag::items_drop(&window_id, index, items) {
+                let msg = if pinned_row {
+                    drag::pinned_items_drop(&window_id, index, items, TabPin::Row)
+                } else {
+                    drag::items_drop(&window_id, index, items)
+                };
+                if let Some(msg) = msg {
                     emit.send(msg, window, cx);
                 }
                 window.refresh();
@@ -1095,6 +1110,7 @@ pub fn tab_row(c: &Chrome, tab: &Arc<Tab>, depth: usize) -> AnyElement {
     let indent = depth as f32 * sidebar::GROUP_INDENT;
     let title = SharedString::from(shown_title(c, tab));
     let favicon = c.favicon(tab);
+    let container = row_look::container_mark(c.state, tab);
     list_motion::note_row(
         c.window.id.as_str(),
         &tab.id,
@@ -1109,6 +1125,7 @@ pub fn tab_row(c: &Chrome, tab: &Arc<Tab>, depth: usize) -> AnyElement {
             title_size: row_look::title_size(c),
             icon_ink: c.p.icon,
             palette: *c.p,
+            container,
         },
     );
     let drops = DropContext::new(c);
@@ -1167,7 +1184,20 @@ pub fn tab_row(c: &Chrome, tab: &Arc<Tab>, depth: usize) -> AnyElement {
         fill.border = None;
         fill.glow = false;
     }
-    let row = painted_with(row, c, fill, !renaming, Some(fade))
+    let glow = if fill.glow {
+        row_look::selected_glow(c)
+    } else {
+        Vec::new()
+    };
+    let row = paint_row(row, fill, glow, !renaming, Some(fade))
+        .when_some(container, |this, mark| {
+            this.child(
+                row_look::container_wash(mark, row_look::chrome_radius()).debug_selector({
+                    let id = tab.id.clone();
+                    move || format!("tab-container:{}", id.as_str())
+                }),
+            )
+        })
         .when(fading, |this| this.child(frame_pump()))
         .on_mouse_down(MouseButton::Left, pick(c, tab, defer_pick))
         .on_mouse_up(MouseButton::Left, |_, _, _| {
@@ -1180,6 +1210,9 @@ pub fn tab_row(c: &Chrome, tab: &Arc<Tab>, depth: usize) -> AnyElement {
         .on_mouse_up_out(MouseButton::Middle, middle_cancel(c, tab));
     let payload = drag_payload_with(c, tab, favicon.clone());
     let row = attach_row_drag_with(row, c, tab, &drops, payload);
+    let row = row.when(c.host.agent_holds(&tab.id), |row| {
+        row.child(agent_row_mark(c, &tab.id))
+    });
     let hold = drag::group_hold(c, &tab.id);
     let row = row.when_some(hold, |row, (shown, moving)| {
         row.child(group_drop_ring(c, shown))
@@ -1216,10 +1249,25 @@ pub fn tab_row(c: &Chrome, tab: &Arc<Tab>, depth: usize) -> AnyElement {
 
 pub const PANE_INSET: f32 = 4.0;
 pub const PANE_GAP: f32 = 4.0;
-pub const PREVIEW_MS: u64 = 120;
 pub const GROUP_RING_WIDTH: f32 = 1.5;
 pub const GROUP_GLYPH: f32 = 13.0;
 pub const GROUP_LIFT: (f32, f32, f32) = (0.16, 1.0, 6.0);
+
+fn agent_row_mark(c: &Chrome, tab: &TabId) -> AnyElement {
+    agent_mark(c, tab, row_look::chrome_radius())
+}
+
+pub(crate) fn agent_mark(c: &Chrome, tab: &TabId, radius: f32) -> AnyElement {
+    let id = tab.clone();
+    div()
+        .absolute()
+        .inset_0()
+        .debug_selector(move || format!("agent-row:{}", id.as_str()))
+        .rounded(px(radius))
+        .border(px(GROUP_RING_WIDTH))
+        .border_color(c.p.accent.opacity(0.45))
+        .into_any_element()
+}
 
 pub fn group_drop_ring(c: &Chrome, shown: f32) -> AnyElement {
     let tokens = row_look::tokens_of(c);
@@ -2013,11 +2061,6 @@ fn new_tab_tooltip(c: &Chrome) -> String {
     )
 }
 
-thread_local! {
-    static NEW_TAB_FLOORS: std::cell::RefCell<std::collections::HashMap<String, gpui::Pixels>> =
-        std::cell::RefCell::new(std::collections::HashMap::new());
-}
-
 pub fn set_new_tab_floor(page: &str, floor: Option<gpui::Pixels>) {
     NEW_TAB_FLOORS.with(|floors| {
         let mut floors = floors.borrow_mut();
@@ -2036,29 +2079,6 @@ fn new_tab_floor(page: &str) -> Option<gpui::Pixels> {
     NEW_TAB_FLOORS.with(|floors| floors.borrow().get(page).copied())
 }
 
-pub(crate) fn forget_window(window: &str) {
-    NEW_TAB_FLOORS
-        .with(|floors| crate::window::forget::drop_window_keys(&mut floors.borrow_mut(), window));
-    ROW_GHOSTS
-        .with(|ghosts| crate::window::forget::drop_window_pairs(&mut ghosts.borrow_mut(), window));
-}
-
-#[cfg(test)]
-pub(crate) fn kept_for(window: &str) -> Vec<(&'static str, usize)> {
-    vec![
-        (
-            "tab_row::NEW_TAB_FLOORS",
-            NEW_TAB_FLOORS
-                .with(|floors| crate::window::forget::count_window_keys(&floors.borrow(), window)),
-        ),
-        (
-            "tab_row::ROW_GHOSTS",
-            ROW_GHOSTS
-                .with(|ghosts| crate::window::forget::count_window_pairs(&ghosts.borrow(), window)),
-        ),
-    ]
-}
-
 struct HeldAtFloor {
     page: String,
     child: AnyElement,
@@ -2067,14 +2087,6 @@ struct HeldAtFloor {
 impl gpui::Element for HeldAtFloor {
     type RequestLayoutState = ();
     type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
-    }
 
     fn request_layout(
         &mut self,
@@ -2124,30 +2136,18 @@ impl gpui::Element for HeldAtFloor {
 
 pub fn sliding_new_tab_row(c: &Chrome) -> AnyElement {
     let window = c.window.id.as_str();
-    let key = TabId::from(NEW_TAB_ROW_KEY);
-    let slide = HeldAtFloor {
+    HeldAtFloor {
         page: format!("{window}:{}", c.window.profile_id),
         child: list_motion::sliding(
             window,
-            &key,
+            &TabId::from(NEW_TAB_ROW_KEY),
             c.window.profile_id.as_str(),
             !crate::sidebar::pager::paging(window),
             new_tab_row(c, true),
         )
         .into_any_element(),
     }
-    .into_any_element();
-    if drag::active(c) || !list_motion::emerging(window, &key) {
-        return slide;
-    }
-    emerge_clip(div().flex_none().flex().flex_col())
-        .child(slide)
-        .into_any_element()
-}
-
-pub fn emerge_clip<E: Styled>(this: E) -> E {
-    let gap = px(sidebar::row_gap());
-    this.mt(-gap).pt(gap).overflow_hidden()
+    .into_any_element()
 }
 
 pub const NEW_TAB_ROW_KEY: &str = "~new-tab-row";

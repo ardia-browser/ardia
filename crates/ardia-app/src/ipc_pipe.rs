@@ -671,9 +671,15 @@ fn serve_connection(
         }
         let _counting = crate::counted::carried().enter();
         let request = REQUESTS.fetch_add(1, Ordering::Relaxed);
-        let peer_left = || reader.get_ref().peer_left();
+        let peer_state = || {
+            if reader.get_ref().peer_left() {
+                super::wire::Peer::Gone
+            } else {
+                super::wire::Peer::Here
+            }
+        };
         let answer =
-            answer_wire_line_with(connection, request, trimmed, coordinator, Some(&peer_left));
+            answer_wire_line_with(connection, request, trimmed, coordinator, Some(&peer_state));
         let live = coordinator
             .upgrade()
             .is_some_and(|c| c.control_connection_live(connection));

@@ -1,14 +1,14 @@
 import { useContext, useEffect, useMemo, useRef, type ReactNode, type Ref } from "react";
 import { themeAccent, themePalette } from "@ardia/core/src/theme.ts";
-import { Pressable, StyleSheet, Text, useWindowDimensions, View, type ViewInstance } from "react-native";
+import { StyleSheet, Text, useWindowDimensions, View, type ViewInstance } from "react-native";
 import Animated, { Easing, ReduceMotion, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { contrastBetween } from "../../lib/color";
 import { linearGradientCss } from "../../lib/gradient";
 import { wallpaperColorsEnabled } from "../../lib/material/schemePick";
 import { rainbow } from "../../lib/themeEditor";
-import { ANDROID_INTERFACE_STYLES, androidInterfaceStyleChange, androidInterfaceStylesStack, appearanceColorSection, BAR_MATCH_WORDS, barMatchOffered, INTERFACE_STYLE_NAMES, offeredScheme, SCHEME_CHOICES, SCHEME_NAMES, selectedAndroidInterfaceStyle, type AndroidInterfaceStyle } from "../../lib/appearance";
+import { ANDROID_INTERFACE_STYLES, androidInterfaceStyleChange, androidInterfaceStylesStack, appearanceColorSection, BAR_MATCH_WORDS, BAR_TINT_NAMES, BAR_TINT_WORDS, BAR_TINTS, barMatchOffered, PLUS_MENU_TINT_WORDS, INTERFACE_STYLE_NAMES, offeredScheme, SCHEME_CHOICES, SCHEME_NAMES, selectedAndroidInterfaceStyle, type AndroidInterfaceStyle } from "../../lib/appearance";
 import { syncOffered } from "../../state/sync/offer";
-import { setBarMatchesPage, setColorChoice, setDynamicColors, setGlassClarity, setInterfaceStyle, setSchemeChoice, settleGlassClarity } from "../../state/settings/actions";
+import { setBarMatchesPage, setColorChoice, setDynamicColors, setGlassClarity, setInterfaceStyle, setBarTint, setSchemeChoice, setTintsNewTabMenu, settleGlassClarity } from "../../state/settings/actions";
 import { useAppearanceSummary } from "../../state/settings/appearance";
 import { chooseCustomTheme, resetPresetTheme } from "../../state/settings/customTheme";
 import { selectedSwatch } from "../../state/settings/themeDraft";
@@ -16,10 +16,10 @@ import { usePreferences } from "../../state/settings/hooks";
 import { popSettings, pushSettings } from "../../state/settings/nav";
 import { matchMyMac } from "../../state/sync/actions";
 import { useSyncEnabled } from "../../state/sync/hooks";
-import { capsule, concentricRadius, font, ink, materialYouOffered, PROFILE_COLORS, settingsLayout, settingsMotion, settingsTint, space, Symbol, themeEditorLayout, useDesign, useProfileLook, useReduceMotion, useTheme, type ProfileColor, usePressStyle } from "../ui";
+import { capsule, concentricRadius, font, ink, materialYouOffered, PROFILE_COLORS, settingsLayout, settingsMotion, settingsTint, space, Symbol, themeEditorLayout, useDesign, useProfileLook, useReduceMotion, useTheme, type ProfileColor, Press } from "../ui";
 import { MaterialCheckRow, MaterialSettingsLeading } from "./MaterialSettingsKit";
 import { useMaterialYouSwitch } from "./materialYouSwitch";
-import { Divider, Group, IconTile, NavRow, SettingsFormColorsContext, SettingsPage, ToggleRow } from "./SettingsKit";
+import { Divider, Group, IconTile, NavRow, PickerRow, SettingsFormColorsContext, SettingsPage, ToggleRow } from "./SettingsKit";
 import { actionWords } from "../../lib/sharedWords";
 import { GLASS_CLARITY_ENDS, GLASS_CLARITY_WORDS, glassClarityText, useGlassClarityOffer, useSettlesGlassClarity } from "./glassClarity";
 import { ThemeSlider } from "./ThemeControls";
@@ -68,6 +68,7 @@ export function AppearancePage() {
       )}
       {glass === "hidden" ? null : <GlassGroup reduced={glass === "reduced"} />}
       {barMatch ? <BarMatchGroup /> : null}
+      {barMatch ? <BarTintGroup /> : null}
       <Group header="Light or dark" footer={offersSync ? "Match My Mac follows your Mac. System follows this device." : "System follows this device."}>
         {schemeChoices.map((choice, index) => (
           <CheckRow key={choice} title={SCHEME_NAMES[choice]} checked={scheme === choice} divider={index < schemeChoices.length - 1} onPress={() => setSchemeChoice(choice)} />
@@ -135,6 +136,19 @@ function BarMatchGroup() {
   );
 }
 
+const BAR_TINT_OPTIONS = BAR_TINTS.map((id) => ({ id, title: BAR_TINT_NAMES[id] }));
+
+function BarTintGroup() {
+  const choice = usePreferences((p) => p.barTint);
+  const tintsMenu = usePreferences((p) => p.tintsNewTabMenu);
+  return (
+    <Group footer={BAR_TINT_WORDS.footer}>
+      <PickerRow title={BAR_TINT_WORDS.title} options={BAR_TINT_OPTIONS} selected={choice} divider onSelect={setBarTint} />
+      <ToggleRow title={PLUS_MENU_TINT_WORDS.title} value={tintsMenu} onChange={setTintsNewTabMenu} />
+    </Group>
+  );
+}
+
 function AndroidInterfaceStyles({ material, selectedRef, onMaterialYou }: { material: boolean; selectedRef: Ref<ViewInstance>; onMaterialYou: (value: boolean) => void }) {
   const interfaceStyle = usePreferences((p) => p.interfaceStyle);
   const stacks = androidInterfaceStylesStack(useWindowDimensions().fontScale, settingsLayout.accessibilityFontScale);
@@ -159,18 +173,18 @@ function InterfaceSpecimen({ choice, selected, stacked, selectedRef, onPress }: 
   const material = choice === "material";
   const label = material ? "Material 3" : INTERFACE_STYLE_NAMES[choice];
   return (
-    <Pressable
+    <Press
+      kind="text"
       ref={selectedRef}
       testID={`interfaceStyle:${choice}`}
-      accessibilityRole="radio"
+      role="radio"
       accessibilityLabel={label}
-      accessibilityState={{ checked: selected }}
+      checked={selected}
       onPress={onPress}
       style={[styles.specimen, stacked ? styles.specimenStacked : null]}
     >
-      {({ pressed }) => (
-        <>
-          <View style={[styles.specimenRing, { borderColor: selected ? theme.formAccent : ink.clear }, pressed ? styles.specimenPressed : null]}>
+      <>
+          <View style={[styles.specimenRing, { borderColor: selected ? theme.formAccent : ink.clear }]}>
             <InterfaceDeckPreview choice={choice} />
             {selected ? (
               <View pointerEvents="none" style={[styles.specimenCheck, { backgroundColor: theme.formAccent }]}>
@@ -179,9 +193,8 @@ function InterfaceSpecimen({ choice, selected, stacked, selectedRef, onPress }: 
             ) : null}
           </View>
           <Text style={[font.caption, styles.specimenLabel, selected ? styles.specimenLabelSelected : null, { color: selected ? theme.label : theme.secondaryLabel }]}>{label}</Text>
-        </>
-      )}
-    </Pressable>
+      </>
+    </Press>
   );
 }
 
@@ -194,17 +207,17 @@ function ClassicCheckRow({ title, checked, divider, onPress, disabled = false }:
   const accent = useContext(SettingsFormColorsContext)?.formAccent ?? theme.formAccent;
   return (
     <View>
-      <Pressable
+      <Press kind="row"
         accessibilityRole="button"
         accessibilityLabel={title}
         accessibilityState={{ selected: checked, ...(disabled ? { disabled } : {}) }}
         disabled={disabled}
         onPress={onPress}
-        style={({ pressed }) => [styles.row, pressed ? { backgroundColor: theme.rowHighlight } : null]}
+        style={styles.row}
       >
         <Text style={[font.body, styles.fill, { color: disabled ? theme.secondaryLabel : theme.label }]}>{title}</Text>
         {checked ? <Symbol name="checkmark" size={18} color={accent} /> : null}
-      </Pressable>
+      </Press>
       {divider ? <Divider /> : null}
     </View>
   );
@@ -283,20 +296,19 @@ function CustomSwatch({ selected, disabled }: { selected: boolean; disabled: boo
   const colors = useMemo(() => (saved ? themePalette(saved) : RAINBOW), [saved]);
   const ring = useMemo(() => (saved ? themeAccent(saved) : settingsTint.neutral), [saved]);
   const side = settingsLayout.swatch;
-  const pressStyle = usePressStyle("icon", { style: CUSTOM_SWATCH_HIT });
   return (
-    <Pressable
+    <Press kind="icon"
       accessibilityRole="radio"
       accessibilityLabel="Custom"
       accessibilityState={{ selected, ...(disabled ? { disabled } : {}) }}
       disabled={disabled}
       onPress={() => chooseCustomTheme(look)}
-      style={pressStyle}
+      style={CUSTOM_SWATCH_HIT}
     >
       <SwatchRing ring={ring} selected={selected}>
         <View testID="customSwatch" style={[styles.swatch, { experimental_backgroundImage: linearGradientCss(colors, true, side, side) }]} />
       </SwatchRing>
-    </Pressable>
+    </Press>
   );
 }
 
@@ -305,20 +317,19 @@ function Swatch({ color, selected, grid, disabled }: { color: ProfileColor; sele
   const swatch = edits ? themeAccent(edits) : PROFILE_COLORS[color].swatch;
   const colors = useMemo(() => (edits ? themePalette(edits) : null), [edits]);
   const side = settingsLayout.swatch;
-  const pressStyle = usePressStyle("icon", { style: grid ? CUSTOM_SWATCH_HIT : styles.swatchHit });
   return (
-    <Pressable
+    <Press kind="icon"
       accessibilityRole="radio"
       accessibilityLabel={edits ? `${PROFILE_COLORS[color].name}, edited` : PROFILE_COLORS[color].name}
       accessibilityState={{ selected, ...(disabled ? { disabled } : {}) }}
       disabled={disabled}
       onPress={() => setColorChoice(color)}
-      style={pressStyle}
+      style={grid ? CUSTOM_SWATCH_HIT : styles.swatchHit}
     >
       <SwatchRing ring={swatch} selected={selected}>
         <View style={[styles.swatch, colors ? { experimental_backgroundImage: linearGradientCss(colors, true, side, side) } : { backgroundColor: swatch }]} />
       </SwatchRing>
-    </Pressable>
+    </Press>
   );
 }
 
@@ -340,7 +351,6 @@ const styles = StyleSheet.create({
   specimen: { flex: 1, gap: space.xs, alignItems: "stretch" },
   specimenStacked: { flex: 0 },
   specimenRing: { padding: SPECIMEN_RING_GAP, borderWidth: SPECIMEN_RING, borderRadius: SPECIMEN_RADIUS + SPECIMEN_RING_GAP + SPECIMEN_RING },
-  specimenPressed: { opacity: 0.6 },
   specimenLabel: { textAlign: "center" },
   specimenLabelSelected: { fontWeight: "600" },
   specimenCheck: { position: "absolute", top: SPECIMEN_RING_GAP + space.xs, left: SPECIMEN_RING_GAP + space.xs, width: 16, height: 16, borderRadius: capsule(16), alignItems: "center", justifyContent: "center", elevation: 2 },

@@ -1,3 +1,5 @@
+mod common;
+
 #[cfg(not(target_os = "macos"))]
 fn main() {}
 
@@ -33,6 +35,8 @@ mod macos {
     };
     use serde_json::Value;
 
+    use crate::common::native::{Run, pump};
+
     fn fake_native_view_container_class() -> &'static AnyClass {
         AnyClass::get(c"GPUINativeViewContainer").unwrap_or_else(|| {
             ClassBuilder::new(c"GPUINativeViewContainer", class!(NSView))
@@ -55,6 +59,7 @@ mod macos {
     const UPLOAD: &str = r#"<!doctype html><title>upload</title><input id="one" type="file" accept="image/*,.txt"><input id="many" type="file" multiple>
 <script>for (const field of document.querySelectorAll("input")) field.addEventListener("change", () => { document.body.dataset[field.id] = [...field.files].map((f) => f.name).join(","); });</script>"#;
     const THEME: &str = r##"<!doctype html><html><head><title>Theme removal</title><meta name="theme-color" content="#2E86DE"></head><body style="margin:0;background:#1E5A3C;min-height:1000px">Theme removal</body></html>"##;
+    const LONG_PROMPT: &str = r#"<!doctype html><title>long-prompt</title><script>addEventListener("load", () => setTimeout(() => { const value = "https://example.com/" + "reading-list/".repeat(12) + "end"; const kept = prompt("Edit Pinned Page", value) === value; const cancelled = prompt("Edit Pinned Page", value) === null; document.title = kept && cancelled ? "prompt-kept-then-cancelled" : "prompt-mismatch"; }, 0));</script>"#;
     const PICKER: &str = include_str!("../assets/content_blocker/element_picker.js");
 
     fn picker_page() -> String {
@@ -129,6 +134,7 @@ mod macos {
                 b"<title>dialogs</title><script>alert('a'); confirm('b'); prompt('c', 'd');</script>"
                     .to_vec(),
             ),
+            "/long-prompt" => ("200 OK", "text/html", "", LONG_PROMPT.as_bytes().to_vec()),
             "/media" | "/media?reload" => (
                 "200 OK",
                 "text/html",
@@ -174,6 +180,13 @@ mod macos {
         let _ = stream.write_all(&content);
     }
 
+    fn closed_port_url() -> Option<String> {
+        let listener = TcpListener::bind("127.0.0.1:0").ok()?;
+        let port = listener.local_addr().ok()?.port();
+        drop(listener);
+        Some(format!("http://127.0.0.1:{port}/"))
+    }
+
     fn serve() -> Option<Server> {
         let listener = TcpListener::bind("127.0.0.1:0").ok()?;
         let port = listener.local_addr().ok()?.port();
@@ -186,15 +199,6 @@ mod macos {
             }
         });
         Some(Server { port, requests })
-    }
-
-    fn pump(slice: Duration) {
-        unsafe {
-            let run_loop: *mut AnyObject = msg_send![class!(NSRunLoop), currentRunLoop];
-            let until: *mut AnyObject =
-                msg_send![class!(NSDate), dateWithTimeIntervalSinceNow: slice.as_secs_f64()];
-            let _: () = msg_send![run_loop, runUntilDate: until];
-        }
     }
 
     fn wait(seconds: u64, mut done: impl FnMut() -> bool) -> bool {
@@ -234,23 +238,6 @@ mod macos {
             deflate(&format!("b1\t{rule}\n")),
         );
         resources
-    }
-
-    struct Run {
-        failures: Vec<String>,
-        passed: usize,
-    }
-
-    impl Run {
-        fn check(&mut self, name: &str, ok: bool) {
-            if ok {
-                self.passed += 1;
-                eprintln!("ok   {name}");
-            } else {
-                eprintln!("FAIL {name}");
-                self.failures.push(name.to_owned());
-            }
-        }
     }
 
     fn spec(tab: &TabId, url: String, seen: &Seen) -> PageSpec {
@@ -390,14 +377,20 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
         );
     }
 
+    const OFFSCREEN_SIZE: NSSize = NSSize::new(800.0, 600.0);
+
     fn host_in_window(tab: &TabId) -> Option<objc2::rc::Retained<AnyObject>> {
         let view = page::view(tab)?;
         unsafe {
-            let view: *mut AnyObject = view.0.cast();
-            let frame = objc2_foundation::NSRect::new(
-                objc2_foundation::NSPoint::new(-20000.0, -20000.0),
-                objc2_foundation::NSSize::new(800.0, 600.0),
-            );
+            let view = &*view.0.cast::<NSView>();
+            view.setFrame(NSRect::new(NSPoint::new(0.0, 0.0), OFFSCREEN_SIZE));
+            offscreen_window_showing(view)
+        }
+    }
+
+    fn offscreen_window_showing(view: &NSView) -> Option<Retained<AnyObject>> {
+        unsafe {
+            let frame = NSRect::new(NSPoint::new(-20000.0, -20000.0), OFFSCREEN_SIZE);
             let window: *mut AnyObject = msg_send![class!(NSWindow), alloc];
             let window: *mut AnyObject = msg_send![
                 window,
@@ -406,15 +399,238 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
                 backing: 2usize,
                 defer: objc2::runtime::Bool::YES
             ];
-            let window = objc2::rc::Retained::from_raw(window)?;
+            let window = Retained::from_raw(window)?;
             let _: () = msg_send![&*window, setReleasedWhenClosed: objc2::runtime::Bool::NO];
             let content: *mut AnyObject = msg_send![&*window, contentView];
             let _: () = msg_send![content, addSubview: view];
-            let view_frame =
-                objc2_foundation::NSRect::new(objc2_foundation::NSPoint::new(0.0, 0.0), frame.size);
-            let _: () = msg_send![view, setFrame: view_frame];
             let _: () = msg_send![&*window, orderBack: std::ptr::null::<AnyObject>()];
             Some(window)
+        }
+    }
+
+    fn webkit_switch_frame_follows_native_visibility(run: &mut Run, base: &str) {
+        use ardia_app::coordinator::{AppCoordinator, CoordinatorConfig};
+        use ardia_state::{
+            BrowserState, BrowserStore, ids::IdGen, persistence::session::SessionData,
+        };
+        use ardia_ui::UiHost;
+
+        let _scope = ardia_app::control_scope::ControlScope::isolated();
+        let store = Arc::new(BrowserStore::in_memory(
+            BrowserState::from_session(SessionData::fresh(Default::default()), 0),
+            IdGen::with_launch("webkit-switch-frame"),
+        ));
+        let app = AppCoordinator::new(
+            store,
+            Arc::new(ardia_engine::MockBrowserEngine::started()),
+            CoordinatorConfig {
+                scratch: true,
+                ..Default::default()
+            },
+        );
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let tab = TabId::new("webkit-switch-frame");
+        page::open(spec(&tab, format!("{base}/theme"), &seen));
+        let frame = || app.page_frame(&tab);
+        let detached = frame();
+        run.check(
+            "the switch host reports a detached WebKit page as hidden",
+            detached.is_some_and(|frame| frame.widget_hidden),
+        );
+        let presents_after = |before: Option<ardia_engine::PageFrame>| {
+            wait(5, || {
+                before.zip(frame()).is_some_and(|(before, current)| {
+                    !current.widget_hidden && before.mark != current.mark
+                })
+            })
+        };
+        let Some((web, window, container)) = host_in_hidden_container(&tab) else {
+            page::close(&tab);
+            run.check(
+                "the WebKit switch test page mounts in a hidden native container",
+                false,
+            );
+            return;
+        };
+        unsafe {
+            let _: () = msg_send![&*web, _setWindowOcclusionDetectionEnabled: false];
+        }
+        let mounted = frame();
+        run.check(
+            "the switch host reports a WebKit page mounted in a hidden container as hidden",
+            mounted.is_some_and(|frame| frame.widget_hidden),
+        );
+        container.setHidden(false);
+        run.check(
+            "the switch host reports a WebKit page whose container is shown as visible",
+            frame().is_some_and(|frame| !frame.widget_hidden),
+        );
+        run.check(
+            "a WebKit page's first presentation after mounting advances the switch host's mark",
+            presents_after(mounted),
+        );
+        let drawn = frame();
+        container.setHidden(true);
+        let hidden = frame();
+        run.check(
+            "hiding the container keeps the drawn mark and reports the WebKit page as hidden",
+            drawn
+                .zip(hidden)
+                .is_some_and(|(drawn, hidden)| hidden.widget_hidden && hidden.mark == drawn.mark),
+        );
+        container.setHidden(false);
+        run.check(
+            "a WebKit page shown again advances the mark only after it presents again",
+            presents_after(hidden),
+        );
+        let before_move = frame();
+        web.removeFromSuperview();
+        let moved = host_in_window(&tab);
+        run.check(
+            "a WebKit page moved straight into a shown window advances the mark once it presents there",
+            moved.is_some() && presents_after(before_move),
+        );
+        container.setHidden(true);
+        container.addSubview(&web);
+        container.setHidden(false);
+        page::close(&tab);
+        web.removeFromSuperview();
+        unsafe {
+            let _: () = msg_send![&*window, close];
+            if let Some(moved) = moved {
+                let _: () = msg_send![&*moved, close];
+            }
+        }
+        pump(Duration::from_millis(500));
+        run.check(
+            "a WebKit page closed just after unhiding outlives its late presentation with no switch frame",
+            frame().is_none(),
+        );
+    }
+
+    fn host_in_hidden_container(
+        tab: &TabId,
+    ) -> Option<(Retained<WKWebView>, Retained<AnyObject>, Retained<NSView>)> {
+        let web = page::web_of(tab)?;
+        let bounds = NSRect::new(NSPoint::new(0.0, 0.0), OFFSCREEN_SIZE);
+        let container: Retained<NSView> = unsafe {
+            let container: objc2::rc::Allocated<NSView> =
+                msg_send![fake_native_view_container_class(), alloc];
+            msg_send![container, initWithFrame: bounds]
+        };
+        container.setHidden(true);
+        web.setFrame(bounds);
+        container.addSubview(&web);
+        let window = offscreen_window_showing(&container)?;
+        Some((web, window, container))
+    }
+
+    struct PromptField {
+        value: String,
+        width: f64,
+        editable: bool,
+        single_line: bool,
+        scrollable: bool,
+        wraps: bool,
+    }
+
+    fn shown_dialog_view(tab: &TabId, tag: isize) -> Option<Retained<AnyObject>> {
+        let web: *mut AnyObject = page::view(tab)?.0.cast();
+        unsafe { msg_send![web, viewWithTag: tag] }
+    }
+
+    fn press_dialog_button(tab: &TabId, tag: isize) -> bool {
+        shown_dialog_view(tab, tag).is_some_and(|button| unsafe {
+            let _: () = msg_send![&*button, performClick: std::ptr::null::<AnyObject>()];
+            true
+        })
+    }
+
+    fn shown_prompt_field(tab: &TabId) -> Option<PromptField> {
+        let field = shown_dialog_view(tab, page::DIALOG_FIELD_TAG)?;
+        unsafe {
+            let is_text_field: bool = msg_send![&*field, isKindOfClass: class!(NSTextField)];
+            if !is_text_field {
+                return None;
+            }
+            let value: Retained<NSString> = msg_send![&*field, stringValue];
+            let frame: NSRect = msg_send![&*field, frame];
+            let cell: Retained<AnyObject> = msg_send![&*field, cell];
+            Some(PromptField {
+                value: value.to_string(),
+                width: frame.size.width,
+                editable: msg_send![&*field, isEditable],
+                single_line: msg_send![&*field, usesSingleLineMode],
+                scrollable: msg_send![&*cell, isScrollable],
+                wraps: msg_send![&*cell, wraps],
+            })
+        }
+    }
+
+    fn long_prompts_stay_on_one_scrolling_line(
+        run: &mut Run,
+        tab: &TabId,
+        base: &str,
+        seen: &Seen,
+    ) {
+        let Some(window) = host_in_window(tab) else {
+            run.check("the page hosts in a window for the prompt check", false);
+            return;
+        };
+        let expected = format!("https://example.com/{}end", "reading-list/".repeat(12));
+        page::load(tab, &format!("{base}/long-prompt"));
+        let mut field = None;
+        wait(10, || {
+            field = shown_prompt_field(tab);
+            field.is_some()
+        });
+        run.check(
+            "a page prompt shows its field while ARDIA_BACKGROUND is unset",
+            std::env::var_os("ARDIA_BACKGROUND").is_none() && field.is_some(),
+        );
+        if let Some(field) = &field {
+            eprintln!(
+                "prompt field: width={} editable={} singleLine={} scrollable={} wraps={} chars={}",
+                field.width,
+                field.editable,
+                field.single_line,
+                field.scrollable,
+                field.wraps,
+                field.value.chars().count()
+            );
+            run.check(
+                "a long prompt value stays on one horizontally scrolling line",
+                field.value == expected
+                    && field.editable
+                    && field.single_line
+                    && field.scrollable
+                    && !field.wraps
+                    && field.width == 340.0,
+            );
+        }
+        let first = shown_dialog_view(tab, page::DIALOG_FIELD_TAG);
+        let accepted = press_dialog_button(tab, page::DIALOG_FIRST_BUTTON);
+        let next_shown = wait(10, || {
+            shown_dialog_view(tab, page::DIALOG_FIELD_TAG).is_some_and(|next| {
+                first
+                    .as_ref()
+                    .is_some_and(|first| !std::ptr::eq(&*next, &**first))
+            })
+        });
+        let cancelled = next_shown && press_dialog_button(tab, page::DIALOG_FIRST_BUTTON + 1);
+        run.check(
+            "OK hands the page the long value unchanged and Cancel hands it null",
+            field.is_some()
+                && accepted
+                && cancelled
+                && wait(10, titled(seen, "prompt-kept-then-cancelled")),
+        );
+        unsafe {
+            let web: *mut AnyObject = page::view(tab).map_or(std::ptr::null_mut(), |v| v.0.cast());
+            if !web.is_null() {
+                let _: () = msg_send![web, removeFromSuperview];
+            }
+            let _: () = msg_send![&*window, close];
         }
     }
 
@@ -1513,6 +1729,8 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
             wait(10, titled(&seen, "dialogs")),
         );
 
+        long_prompts_stay_on_one_scrolling_line(&mut run, &tab, &base, &seen);
+
         page::load(&tab, &format!("{base}/upload"));
         if wait(10, titled(&seen, "upload")) {
             uploads_reach_the_page(&mut run, &tab, &scratch, &base, &seen);
@@ -1534,12 +1752,17 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
             folder.join("native.txt").is_file(),
         );
 
-        page::load(&tab, "http://127.0.0.1:1/");
+        let unreachable = closed_port_url();
+        if let Some(unreachable) = &unreachable {
+            page::load(&tab, unreachable);
+        }
         run.check(
             "an unreachable host shows the error page",
-            wait(15, || {
-                any(&seen, |e| {
-                    matches!(e, WebKitEvent::Navigation(n) if n.url.starts_with("http://127.0.0.1:1") && !n.loading && !n.title.is_empty())
+            unreachable.as_deref().is_some_and(|unreachable| {
+                wait(15, || {
+                    any(&seen, |e| {
+                        matches!(e, WebKitEvent::Navigation(n) if n.url.starts_with(unreachable) && !n.loading && !n.title.is_empty())
+                    })
                 })
             }),
         );
@@ -2196,10 +2419,53 @@ true"#,
                 "ArdiaWKWebView emits UnclaimedEscape only for unmodified Escape, not Shift+Escape or Cmd+.",
                 esc_loaded && plain_emitted && shift_ignored && cmd_dot_ignored,
             );
+            run.check(
+                "ArdiaWKWebView reports a key in the page as the person's own input",
+                esc_loaded && any(&esc_seen, |e| matches!(e, WebKitEvent::PersonInput)),
+            );
+
+            let mouse_seen: Seen = Arc::new(Mutex::new(Vec::new()));
+            let mouse_tab = TabId::new("mouse-native");
+            let mouse_handle = page::open(spec(&mouse_tab, format!("{base}/"), &mouse_seen));
+            let mouse_loaded = wait(5, || {
+                any(
+                    &mouse_seen,
+                    |e| matches!(e, WebKitEvent::Navigation(n) if !n.loading && n.title == "Native test"),
+                )
+            });
+            let clicked = if let Some(handle) = mouse_handle {
+                let web = handle.0.cast::<AnyObject>();
+                unsafe {
+                    let click: Retained<AnyObject> = msg_send![
+                        class!(NSEvent),
+                        mouseEventWithType: objc2_app_kit::NSEventType::LeftMouseDown,
+                        location: NSPoint::new(10.0, 10.0),
+                        modifierFlags: objc2_app_kit::NSEventModifierFlags::empty(),
+                        timestamp: 0.0f64,
+                        windowNumber: 0isize,
+                        context: std::ptr::null::<AnyObject>(),
+                        eventNumber: 0isize,
+                        clickCount: 1isize,
+                        pressure: 1.0f32
+                    ];
+                    let _: () = msg_send![web, mouseDown: &*click];
+                }
+                wait(2, || {
+                    any(&mouse_seen, |e| matches!(e, WebKitEvent::PersonInput))
+                })
+            } else {
+                false
+            };
+            page::close(&mouse_tab);
+            run.check(
+                "ArdiaWKWebView reports a click in the page as the person's own input",
+                mouse_loaded && clicked,
+            );
         }
 
         theme_removals_resample_the_page(&mut run, &base);
         a_peek_page_waits_for_its_first_paint_on_ardias_backdrop(&mut run, &base, &server);
+        webkit_switch_frame_follows_native_visibility(&mut run, &base);
         let _ = std::fs::remove_dir_all(&scratch);
         eprintln!("{} passed, {} failed", run.passed, run.failures.len());
         if run.failures.is_empty() { 0 } else { 1 }

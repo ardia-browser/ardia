@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use crate::primitives::a11y::Accessible;
 use crate::scale::px;
+use crate::sidebar::motion_clock;
 use ardia_state::omnibox::url::{breadcrumb_host, display_url};
 use ardia_state::settings::AddressBarButtons;
 use ardia_state::tabs::{SecurityState, Tab};
@@ -29,7 +30,6 @@ pub const LOCK_LEFT: f32 = 7.0;
 pub const LOCK_WIDTH: f32 = 18.0;
 pub const LOCK_GAP: f32 = 4.0;
 pub const EXTENSION_GLYPH: f32 = 14.0;
-pub const SPLIT_GLYPH: f32 = 15.0;
 pub const FIELD_MIN_WIDTH: f32 = 160.0;
 pub const DIVIDER: f32 = 0.5;
 
@@ -288,7 +288,7 @@ pub fn ink_for(c: &Chrome, tab: Option<&Tab>) -> ToolbarInk {
 }
 
 pub fn is_new_tab_page(tab: Option<&Tab>) -> bool {
-    tab.is_none_or(|tab| ardia_state::tabs::is_new_tab_url(&tab.url))
+    tab.is_none_or(Tab::shows_new_tab)
 }
 
 pub fn shows_extension_new_tab_page(tab: Option<&Tab>, home: Option<&str>) -> bool {
@@ -406,9 +406,11 @@ pub struct FieldButtons {
     pub translate: bool,
     pub zoom: bool,
     pub popups: bool,
+    pub open_in_app: bool,
     pub lock: bool,
 }
 
+#[derive(Clone)]
 pub struct FieldInputs {
     pub mode: AddressBarButtons,
     pub hovered: bool,
@@ -420,6 +422,7 @@ pub struct FieldInputs {
     pub zoomed: bool,
     pub zoom_open: bool,
     pub popups: usize,
+    pub installed_app: Option<SharedString>,
     pub insecure: bool,
 }
 
@@ -434,6 +437,7 @@ pub fn field_buttons(inputs: &FieldInputs) -> FieldButtons {
         translate: inputs.translated || (inputs.translate_offered && !quiet),
         zoom: (inputs.zoomed && !quiet) || inputs.zoom_open,
         popups: inputs.popups > 0,
+        open_in_app: inputs.installed_app.is_some(),
         lock: inputs.insecure,
     }
 }
@@ -735,7 +739,13 @@ fn capture_what(camera: bool, microphone: bool, screen: bool) -> String {
 pub const DARK_SITE_GLASS_FILL: f32 = 0.135;
 
 pub fn dark_site_glass(ink: &ToolbarInk) -> bool {
-    ink.text.l > 0.5
+    match ink.fill {
+        Some(fill) => {
+            let fill = fill.to_rgb();
+            !ardia_theme::RgbaColor::new(fill.r, fill.g, fill.b, 1.0).is_light()
+        }
+        None => ink.text.l > 0.5,
+    }
 }
 
 pub fn glass_lit(ink: &ToolbarInk, look: &crate::look::Look) -> Hsla {
@@ -749,7 +759,7 @@ pub fn glass_lit(ink: &ToolbarInk, look: &crate::look::Look) -> Hsla {
 }
 
 pub fn glass_rest(ink: &ToolbarInk) -> Hsla {
-    if ink.text.l > 0.5 {
+    if dark_site_glass(ink) {
         gpui::Rgba {
             r: 118.0 / 255.0,
             g: 138.0 / 255.0,
@@ -834,6 +844,7 @@ fn address(
     );
     let reader = c.host.reader_status(&tab.id);
     let translate = c.host.translate_view(&tab.id);
+    let installed_app = c.host.installed_app(&tab.id);
     let shown = field_buttons(&FieldInputs {
         mode: c.state.settings.address_bar_buttons,
         hovered,
@@ -845,6 +856,7 @@ fn address(
         zoomed: (tab.zoom - c.state.settings.page_zoom()).abs() > 0.001,
         zoom_open: popover_is(c, &Popover::Zoom),
         popups: tab.live.blocked_popups.len(),
+        installed_app: installed_app.clone().map(SharedString::from),
         insecure,
     });
     let developer = crate::content::developer_bar::developer_mode_shown(c.state, &tab.url);
@@ -1115,6 +1127,32 @@ fn address(
                         popover_is(c, &Popover::BlockedPopups),
                         focus_first(Msg::TogglePopover(Popover::BlockedPopups)),
                     ))
+                })
+                .when_some(installed_app.filter(|_| shown.open_in_app), |this, app| {
+                    let title = crate::i18n::tf("Open in {app}", &[("app", &app)]);
+                    let activate = (!c.is_active(&tab.id)).then(|| {
+                        Msg::Store(ardia_state::Action::ActivateTab {
+                            tab: tab.id.clone(),
+                        })
+                    });
+                    let msgs = activate
+                        .into_iter()
+                        .chain([Msg::Command(SharedString::from(format!(
+                            "openInApp:{}",
+                            tab.id
+                        )))])
+                        .collect::<Vec<_>>();
+                    this.child(
+                        IconButton::new("url-open-in-app", Icon::ArrowUpRight, c.p)
+                            .selector("toolbar-open-in-app")
+                            .square(row.field_button, row.field_button_radius)
+                            .glyph(FIELD_GLYPH)
+                            .color(ink.icon)
+                            .fills(ink.hover, ink.pressed)
+                            .tooltip(title.clone(), c.p)
+                            .label(title)
+                            .on_click(send_all(c.emit, msgs)),
+                    )
                 }),
         )
         .into_any_element()
@@ -1280,6 +1318,22 @@ pub fn sidebar_field_extensions_shown(c: &Chrome, hovered: bool) -> bool {
         || hovered
         || c.host.extension_popup(&c.window.id).is_some()
         || crate::content::toolbar_extensions::drag_of(&c.window.id).is_some()
+}
+
+pub fn sidebar_field_has_accessories(c: &Chrome, room: f32) -> bool {
+    let Some(tab) = c.active else {
+        return false;
+    };
+    let feed = crate::content::toolbar_extensions::feed_from_host(
+        c.host.as_ref(),
+        &c.window.id,
+        Some(&tab.id),
+    );
+    let actions = feed.actions_of(&c.window.profile_id);
+    let casting = feed.casting.contains(&tab.id);
+    let row = &sidebar_field_row();
+    let limit = items_fitting(row, room);
+    trailing_items(casting && limit > 0, actions.len(), limit).count() > 0
 }
 
 pub fn sidebar_field_accessories(
@@ -1561,7 +1615,7 @@ struct Band {
 
 impl gpui::RenderOnce for Band {
     fn render(self, window: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
-        let now = std::time::Instant::now();
+        let now = motion_clock::now();
         let clear = Hsla::transparent_black();
         let target = self.color.unwrap_or(clear);
         let state = window.use_keyed_state(self.key, cx, |_, _| Eased {
@@ -1627,7 +1681,7 @@ struct Dimmed {
 
 impl gpui::RenderOnce for Dimmed {
     fn render(self, window: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
-        let now = std::time::Instant::now();
+        let now = motion_clock::now();
         let reduce = cx.reduce_motion();
         let target = if self.focused { 1.0 } else { DIM };
         let state = window.use_keyed_state(self.key, cx, |_, _| {
@@ -2232,6 +2286,24 @@ mod tests {
     }
 
     #[test]
+    fn the_glass_field_keeps_its_dark_site_capsule_for_dark_sites_only() {
+        let site = |hex: u32| dark_site_glass(&site_ink(ardia_theme::RgbaColor::hex(hex)));
+        assert!(site(0x0D1117));
+        assert!(site(0x3F51B5));
+        assert!(site(0x010409));
+        assert!(
+            !site(0xF5B0AE),
+            "a pastel with light tinted ink is no dark site"
+        );
+        assert!(!site(0xFF9800));
+        assert!(!site(0xFFFFFF));
+        assert_eq!(
+            glass_rest(&site_ink(ardia_theme::RgbaColor::hex(0xF5B0AE))),
+            gpui::transparent_black()
+        );
+    }
+
+    #[test]
     fn empty_urls_are_the_new_tab_page() {
         assert!(is_new_tab_page(None));
         let at = |url: &str| {
@@ -2329,14 +2401,22 @@ mod tests {
             zoomed: true,
             zoom_open: false,
             popups: 0,
+            installed_app: None,
             insecure: false,
         };
         let rest = field_buttons(&base);
         assert!(!rest.page && !rest.split && !rest.site_controls);
-        assert!(!rest.reader && !rest.translate && !rest.zoom && !rest.popups && !rest.lock);
+        assert!(
+            !rest.reader
+                && !rest.translate
+                && !rest.zoom
+                && !rest.popups
+                && !rest.open_in_app
+                && !rest.lock
+        );
         let hovered = field_buttons(&FieldInputs {
             hovered: true,
-            ..base
+            ..base.clone()
         });
         assert!(hovered.page && hovered.split && hovered.site_controls);
         assert!(hovered.reader && hovered.translate && hovered.zoom);
@@ -2345,27 +2425,35 @@ mod tests {
             in_split: true,
             popups: 2,
             insecure: true,
-            ..base
+            ..base.clone()
         });
         assert!(always.page && !always.split && always.popups && always.lock);
         let reading = field_buttons(&FieldInputs {
             reader_active: true,
             reader_available: false,
-            ..base
+            ..base.clone()
         });
         assert!(reading.reader);
         let translated = field_buttons(&FieldInputs {
             translate_offered: false,
             translated: true,
-            ..base
+            ..base.clone()
         });
         assert!(translated.translate);
         let plain_page = field_buttons(&FieldInputs {
             hovered: true,
             translate_offered: false,
-            ..base
+            ..base.clone()
         });
         assert!(!plain_page.translate);
+        let with_app = field_buttons(&FieldInputs {
+            installed_app: Some("YouTube".into()),
+            ..base
+        });
+        assert!(
+            with_app.open_in_app,
+            "the Open in App arrow shows without hover, like the popups chip"
+        );
         assert_eq!(
             translate_tooltip(&crate::site::model::TranslateView::default()),
             "Translate this page"

@@ -34,9 +34,9 @@ struct DialogViews {
     field: Option<Retained<AnyObject>>,
 }
 
-const DIALOG_FIRST_BUTTON: isize = 1000;
+pub const DIALOG_FIRST_BUTTON: isize = 1000;
 const DIALOG_SUPPRESSION_TAG: isize = 999;
-const DIALOG_FIELD_TAG: isize = 998;
+pub const DIALOG_FIELD_TAG: isize = 998;
 const DIALOG_CARD_MARGIN: f64 = 12.0;
 
 define_class!(
@@ -265,8 +265,15 @@ impl DialogShade {
                     .min(area.size.height - size.height)
                     .max(0.0),
             );
-            let _: () = msg_send![&*card, setFrame: NSRect::new(origin, size)];
-            let _: () = msg_send![&*card, setBoundsSize: natural];
+            let target = NSRect::new(origin, size);
+            let current: NSRect = msg_send![&*card, frame];
+            if current != target {
+                let _: () = msg_send![&*card, setFrame: target];
+            }
+            let current_bounds: NSRect = msg_send![&*card, bounds];
+            if current_bounds.size != natural {
+                let _: () = msg_send![&*card, setBoundsSize: natural];
+            }
         }
     }
 }
@@ -706,12 +713,13 @@ unsafe fn build_dialog(
             let _: Retained<AnyObject> = msg_send![&*alert, addButtonWithTitle: &*ns(title)];
         }
         let field: Option<Retained<AnyObject>> = request.field.as_ref().map(|value| {
-            let field: Retained<AnyObject> = msg_send![objc2::class!(NSTextField), new];
+            let field: Retained<AnyObject> =
+                msg_send![objc2::class!(NSTextField), textFieldWithString: &*ns(value)];
             let _: () = msg_send![
                 &*field,
-                setFrame: NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(260.0, 24.0))
+                setFrame: NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(340.0, 24.0))
             ];
-            let _: () = msg_send![&*field, setStringValue: &*ns(value)];
+            let _: () = msg_send![&*field, setUsesSingleLineMode: true];
             let _: () = msg_send![&*field, setTag: DIALOG_FIELD_TAG];
             let _: () = msg_send![&*field, setDelegate: delegate];
             let _: () = msg_send![&*alert, setAccessoryView: &*field];
@@ -4695,10 +4703,21 @@ mod challenge_tests {
     }
 
     #[test]
-    fn draining_webkit_state_off_the_main_thread_is_a_safe_noop() {
-        std::thread::spawn(drain_on_exit).join().unwrap();
-        assert_eq!(count(), 0);
-        assert_eq!(held_count(), 0);
-        assert_eq!(popup_decisions_waiting(), 0);
+    fn draining_webkit_state_off_the_main_thread_leaves_it_untouched() {
+        std::thread::spawn(|| {
+            let tab = TabId::new("drain-off-main");
+            let shown = Rc::new(std::cell::Cell::new(-1));
+            let answer = shown.clone();
+            assert!(
+                crate::webkit::permissions::hold_display(&tab, Box::new(move |d| answer.set(d)))
+                    .is_ok()
+            );
+            drain_on_exit();
+            assert_eq!(shown.get(), -1);
+            assert!(crate::webkit::permissions::answer_display(&tab, None));
+            assert_eq!(shown.get(), crate::webkit::permissions::DISPLAY_DENY);
+        })
+        .join()
+        .unwrap();
     }
 }

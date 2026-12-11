@@ -1,11 +1,10 @@
-use std::cell::RefCell;
 use std::collections::HashMap;
 
 use ardia_state::WindowId;
 use ardia_theme::layout::panel;
 use gpui::{
-    AnyElement, Bounds, Hsla, IntoElement, ParentElement, Pixels, Styled, canvas, div, prelude::*,
-    rgba,
+    AnyElement, Bounds, Corners, Hsla, IntoElement, ParentElement, Pixels, Styled, canvas, div,
+    prelude::*, rgba,
 };
 
 use crate::host_data::ExtensionPopupView;
@@ -17,23 +16,10 @@ pub const POPUP_MIN: (f32, f32) = (25.0, 25.0);
 pub const POPUP_MAX: (f32, f32) = (800.0, 600.0);
 pub const POPUP_EDGE: f32 = 8.0;
 pub const POPUP_GAP: f32 = 6.0;
-pub const MANAGE_URL: &str = "chrome://extensions";
 pub const WEB_STORE_URL: &str = "https://chromewebstore.google.com/category/extensions";
 
-thread_local! {
-    static ANCHORS: RefCell<HashMap<(WindowId, String), Bounds<Pixels>>> = RefCell::new(HashMap::new());
-}
-
-pub(crate) fn forget_window(window: &WindowId) {
-    ANCHORS.with(|anchors| anchors.borrow_mut().retain(|(w, _), _| w != window));
-}
-
-#[cfg(test)]
-pub(crate) fn kept_for(window: &WindowId) -> Vec<(&'static str, usize)> {
-    vec![(
-        "extensions::ANCHORS",
-        ANCHORS.with(|anchors| anchors.borrow().keys().filter(|(w, _)| w == window).count()),
-    )]
+crate::window::forget::window_state! {
+    static ANCHORS: HashMap<(WindowId, String), Bounds<Pixels>>;
 }
 
 pub fn record_anchor(window: &WindowId, slot: &str, bounds: Bounds<Pixels>) {
@@ -89,6 +75,10 @@ pub fn popup_size(popup: &ExtensionPopupView) -> (f32, f32) {
     )
 }
 
+pub fn popup_corners() -> Corners<Pixels> {
+    Corners::all(px(panel::RADIUS))
+}
+
 pub fn popup_origin(anchor: (f32, f32, f32, f32), width: f32, window_width: f32) -> (f32, f32) {
     let (x, y, w, h) = anchor;
     let right = x + w - width;
@@ -98,6 +88,25 @@ pub fn popup_origin(anchor: (f32, f32, f32, f32), width: f32, window_width: f32)
         right.max(POPUP_EDGE)
     };
     (left, y + h + POPUP_GAP)
+}
+
+pub fn fallback_anchor(
+    layout: &crate::window::layout::ChromeLayout,
+    width: f32,
+    window_width: f32,
+) -> (f32, f32, f32, f32) {
+    let page = layout.page();
+    let right = page.right() - panel::POPOVER_MARGIN;
+    let (left, _) = popup_origin((right, page.y - POPUP_GAP, 0.0, 0.0), width, window_width);
+    let edge =
+        crate::window::caption_buttons::page_top_clear_of_corner(layout, left, width, page.y);
+    (right, edge + panel::POPOVER_MARGIN - POPUP_GAP, 0.0, 0.0)
+}
+
+pub fn fitted_height(height: f32, top: f32, window_height: f32) -> f32 {
+    height
+        .min(window_height - top - POPUP_EDGE)
+        .max(POPUP_MIN.1)
 }
 
 pub fn extension_popup(
@@ -116,16 +125,9 @@ pub fn extension_popup(
                 crate::scale::points(bounds.size.height),
             )
         })
-        .unwrap_or_else(|| {
-            let page = c.layout.page();
-            (
-                page.right() - panel::POPOVER_MARGIN,
-                page.y - POPUP_GAP,
-                0.0,
-                0.0,
-            )
-        });
+        .unwrap_or_else(|| fallback_anchor(c.layout, width, window_width));
     let (left, top) = popup_origin(anchor, width, window_width);
+    let height = fitted_height(height, top, c.layout.height);
     let sized = popup.sized;
     let card = div()
         .id("extension-popup")
@@ -143,7 +145,7 @@ pub fn extension_popup(
                 .size_full()
                 .rounded(px(panel::RADIUS))
                 .overflow_hidden()
-                .bg(gpui::white())
+                .bg(c.p.card)
                 .children(body),
         );
     let card = if sized {

@@ -3,7 +3,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::scale::px;
+use crate::sidebar::motion_clock;
 use ardia_state::actions::{Action, GroupPatch};
+use ardia_state::settings::ContainerIndicator;
 use ardia_state::tabs::Tab;
 use ardia_state::{GroupId, TabId, WindowId};
 use gpui::{
@@ -22,6 +24,7 @@ use crate::primitives::glass_states::{
 };
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::theme_bridge::hsla;
+use crate::sidebar::row_look;
 use crate::sidebar::strip_layout::*;
 use crate::sidebar::tab_row::{drag_payload, row_id};
 use crate::window::chrome::{Chrome, TabDrag, TabDragGhost, tab_title};
@@ -200,14 +203,58 @@ fn site_band(c: &Chrome, tab: &Tab) -> Option<Hsla> {
     ink.fill.filter(|_| !c.state.settings.minimalism_mode)
 }
 
-fn selected_shape(c: &Chrome, width: f32, band: Option<Hsla>) -> AnyElement {
+fn selected_shape(
+    c: &Chrome,
+    width: f32,
+    band: Option<Hsla>,
+    container: Option<row_look::ContainerMark>,
+) -> AnyElement {
+    selected_chip_shape(c.p, width, band, container)
+}
+
+pub(crate) fn selected_chip_shape(
+    p: &crate::look::Palette,
+    width: f32,
+    band: Option<Hsla>,
+    container: Option<row_look::ContainerMark>,
+) -> AnyElement {
     SelectedShape {
-        p: *c.p,
+        p: *p,
         width,
         band,
+        container,
         floating: floating(),
     }
     .into_any_element()
+}
+
+pub(crate) fn chip_shell(id: gpui::ElementId, width: f32) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .relative()
+        .w(px(width))
+        .h(px(STRIP_HEIGHT))
+}
+
+pub(crate) fn chip_title(title: SharedString, ink: Hsla, width: f32) -> gpui::Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .ml(px(CHIP_LABEL_GAP))
+        .child(fade_label(title, ink, 12.).fade_width(title_fade(width)))
+}
+
+pub(crate) fn chip_compact(active: bool, width: f32) -> bool {
+    !active && width < TITLE_MIN_CHIP
+}
+
+fn active_container_wash(c: &Chrome) -> Option<row_look::ContainerMark> {
+    let tab = c.active?;
+    if floating() || c.state.split_of(tab.id.as_str()).is_some() {
+        return None;
+    }
+    row_look::container_mark(c.state, tab)
 }
 
 #[derive(IntoElement)]
@@ -215,13 +262,54 @@ struct SelectedShape {
     p: crate::look::Palette,
     width: f32,
     band: Option<Hsla>,
+    container: Option<row_look::ContainerMark>,
     floating: bool,
 }
 
 impl RenderOnce for SelectedShape {
     fn render(self, window: &mut gpui::Window, _: &mut gpui::App) -> impl IntoElement {
         let device = crate::scale::current() * window.scale_factor();
-        selected_shape_on(&self.p, self.width, self.band, self.floating, device)
+        selected_shape_on(
+            &self.p,
+            self.width,
+            self.band,
+            self.container,
+            self.floating,
+            device,
+        )
+    }
+}
+
+fn selected_container_wash(
+    mark: row_look::ContainerMark,
+    grid: &SelectedGrid,
+) -> Option<gpui::Div> {
+    let layer = div()
+        .debug_selector(|| "strip-selected-container".into())
+        .absolute()
+        .left(px(grid.inset));
+    match mark.style {
+        ContainerIndicator::Tint => None,
+        ContainerIndicator::Glossy => Some(
+            layer
+                .top(px(grid.top))
+                .w(px(grid.body))
+                .h(px(grid.bottom - grid.top))
+                .rounded_t(px(tab_radius()))
+                .bg(linear_gradient(
+                    180.,
+                    linear_color_stop(mark.color.opacity(row_look::CONTAINER_GLOSS_ALPHA), 0.),
+                    linear_color_stop(mark.color.opacity(0.), 1.),
+                )),
+        ),
+        ContainerIndicator::Lines => Some(
+            layer
+                .top(px(ITEM_TOP + row_look::CONTAINER_LINE_INSET))
+                .w(px(row_look::CONTAINER_LINE_WIDTH))
+                .h(px(ITEM_HEIGHT - row_look::CONTAINER_LINE_INSET * 2.0))
+                .rounded_r(px(row_look::CONTAINER_LINE_WIDTH))
+                .bg(mark.color),
+        ),
     }
 }
 
@@ -229,6 +317,7 @@ fn selected_shape_on(
     p: &crate::look::Palette,
     width: f32,
     band: Option<Hsla>,
+    container: Option<row_look::ContainerMark>,
     floating: bool,
     device: f32,
 ) -> AnyElement {
@@ -251,7 +340,13 @@ fn selected_shape_on(
     }
     let mut fills = vec![p.card];
     fills.extend(band);
+    fills.extend(
+        container
+            .filter(|mark| mark.style == ContainerIndicator::Tint)
+            .map(|mark| mark.color.opacity(row_look::CONTAINER_TINT_ALPHA)),
+    );
     let grid = selected_grid(width, device);
+    let container_wash = container.and_then(|mark| selected_container_wash(mark, &grid));
     let rim = if p.dark {
         gpui::white().opacity(0x3B as f32 / 255.0)
     } else {
@@ -323,6 +418,7 @@ fn selected_shape_on(
                 .child(flare(grid.inset - grid.flare, false, fill))
                 .child(flare(grid.inset + grid.body, true, fill))
         }))
+        .children(container_wash)
         .child(
             div()
                 .absolute()
@@ -354,7 +450,16 @@ fn item_row(
     hoverable: bool,
     inset: Option<f32>,
 ) -> gpui::Stateful<gpui::Div> {
-    let p = *c.p;
+    chip_row(c.p, id, hoverable, inset)
+}
+
+pub(crate) fn chip_row(
+    p: &crate::look::Palette,
+    id: SharedString,
+    hoverable: bool,
+    inset: Option<f32>,
+) -> gpui::Stateful<gpui::Div> {
+    let p = *p;
     div()
         .id(id)
         .absolute()
@@ -401,7 +506,7 @@ fn note_switch_press(window: &str, tab: &TabId, point: gpui::Point<gpui::Pixels>
         *press.borrow_mut() = Some(SwitchPress {
             window: window.to_owned(),
             tab: tab.clone(),
-            at: std::time::Instant::now(),
+            at: motion_clock::now(),
             point,
         })
     });
@@ -421,7 +526,7 @@ pub fn switched_by_press_within(
             );
             press.window == window
                 && &press.tab == tab
-                && press.at.elapsed() < within
+                && motion_clock::since(press.at) < within
                 && dx.hypot(dy) < TAB_CLICK_SLOP
         })
     })
@@ -475,11 +580,16 @@ fn press_handlers_in(
         let pick_window = c.window.id.clone();
         move |event: &gpui::ClickEvent, window: &mut gpui::Window, cx: &mut gpui::App| {
             if let gpui::ClickEvent::Mouse(click) = event {
-                if !crate::sidebar::tab_row::plain_press(&click.down) {
+                let clicks = crate::click_chain::click(
+                    &crate::sidebar::tab_row::tab_press_target(&id),
+                    event,
+                    window,
+                );
+                if !crate::sidebar::tab_row::plain_press(&click.down, clicks) {
                     return;
                 }
                 note_switch_press(&window_key, &id, click.up.position);
-                crate::sidebar::strip_counts::note_pick(&pick_window, std::time::Instant::now());
+                crate::sidebar::strip_counts::note_pick(&pick_window, motion_clock::now());
             }
             emit.send(
                 Msg::PickTab {
@@ -520,7 +630,12 @@ fn press_handlers_in(
     .on_mouse_down(MouseButton::Left, move |event, window, cx| {
         cx.stop_propagation();
         crate::sidebar::strip_hover::chip_pressed(&press_window, &press_tab, window, cx);
-        if defer_pick && crate::sidebar::tab_row::plain_press(event) {
+        let clicks = crate::click_chain::down(
+            &crate::sidebar::tab_row::tab_press_target(&press_tab),
+            event,
+            window,
+        );
+        if defer_pick && crate::sidebar::tab_row::plain_press(event, clicks) {
             return;
         }
         if press_switches
@@ -528,7 +643,7 @@ fn press_handlers_in(
             && !event.modifiers.shift
         {
             note_switch_press(&press_window, &press_tab, event.position);
-            crate::sidebar::strip_counts::note_pick(&pick_window, std::time::Instant::now());
+            crate::sidebar::strip_counts::note_pick(&pick_window, motion_clock::now());
         }
         if event.modifiers.alt
             && event.modifiers.shift
@@ -1110,6 +1225,38 @@ fn strip_still() -> bool {
     crate::sidebar::motion_clock::still()
 }
 
+pub(crate) fn speaker_badge_symbol(muted: bool, color: Hsla) -> AnyElement {
+    crate::primitives::icons::symbol_icon(
+        if muted {
+            "speaker.slash.fill"
+        } else {
+            "speaker.wave.2.fill"
+        },
+        if muted {
+            Icon::SpeakerSlash
+        } else {
+            Icon::Speaker
+        },
+        7.,
+        color,
+    )
+    .fit_within(AUDIO_BADGE - 2.0, AUDIO_BADGE - 2.0)
+    .into_any_element()
+}
+
+pub(crate) fn speaker_badge_disc(tint: Hsla) -> gpui::Div {
+    div()
+        .absolute()
+        .right(px(-AUDIO_BADGE_OVERHANG))
+        .bottom(px(-AUDIO_BADGE_OVERHANG))
+        .size(px(AUDIO_BADGE))
+        .rounded(px(AUDIO_BADGE / 2.0))
+        .bg(tint)
+        .flex()
+        .items_center()
+        .justify_center()
+}
+
 fn favicon_speaker_badge(
     c: &Chrome,
     tab: &Tab,
@@ -1117,23 +1264,7 @@ fn favicon_speaker_badge(
     speaker_frame: crate::sidebar::tab_badge_motion::SpeakerFrame,
     sound: bool,
 ) -> AnyElement {
-    let badge_symbol = |muted: bool| {
-        crate::primitives::icons::symbol_icon(
-            if muted {
-                "speaker.slash.fill"
-            } else {
-                "speaker.wave.2.fill"
-            },
-            if muted {
-                Icon::SpeakerSlash
-            } else {
-                Icon::Speaker
-            },
-            7.,
-            c.p.text_tab,
-        )
-        .fit_within(AUDIO_BADGE - 2.0, AUDIO_BADGE - 2.0)
-    };
+    let badge_symbol = |muted: bool| speaker_badge_symbol(muted, c.p.text_tab);
     let glyph = div()
         .relative()
         .size(px(AUDIO_BADGE - 2.0))
@@ -1185,16 +1316,7 @@ fn favicon_speaker_badge(
         })
         .into_any_element()
     } else {
-        div()
-            .absolute()
-            .right(px(-AUDIO_BADGE_OVERHANG))
-            .bottom(px(-AUDIO_BADGE_OVERHANG))
-            .size(px(AUDIO_BADGE))
-            .rounded(px(AUDIO_BADGE / 2.0))
-            .bg(hsla(c.look.theme.window_tint[0]))
-            .flex()
-            .items_center()
-            .justify_center()
+        speaker_badge_disc(hsla(c.look.theme.window_tint[0]))
             .opacity(speaker_frame.presence)
             .scale(speaker_frame.scale())
             .child(glyph)
@@ -1210,7 +1332,7 @@ fn tab_chip_tucked(c: &Chrome, tab: &Tab, width: f32, tuck: Option<TabId>) -> An
     let surface = c.surface();
     let c = if active { &surface } else { c };
     let p = *c.p;
-    let compact = !active && tuck.is_none() && width < TITLE_MIN_CHIP;
+    let compact = tuck.is_none() && chip_compact(active, width);
     let closable = active || tuck.is_some() || width >= CLOSE_MIN_CHIP;
     let band = if active && !floating() {
         site_band(c, tab)
@@ -1246,11 +1368,28 @@ fn tab_chip_tucked(c: &Chrome, tab: &Tab, width: f32, tuck: Option<TabId>) -> An
             .flatten(),
     );
     let renaming = c.renaming_tab(&tab.id);
+    let container = row_look::container_mark(c.state, tab);
+    let surface_wash = if active {
+        active_container_wash(c)
+    } else {
+        None
+    };
     let row = item_row(
         c,
         SharedString::from(format!("strip-row:{}", tab.id)),
         !active,
         inset,
+    )
+    .when_some(
+        container.filter(|_| surface_wash.is_none()),
+        |this, mark| {
+            this.child(
+                row_look::container_wash(mark, tab_radius()).debug_selector({
+                    let id = tab.id.clone();
+                    move || format!("strip-container:{id}")
+                }),
+            )
+        },
     )
     .child(
         div()
@@ -1341,24 +1480,17 @@ fn tab_chip_tucked(c: &Chrome, tab: &Tab, width: f32, tuck: Option<TabId>) -> An
     })
     .when(!compact && !renaming, |this| {
         this.child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .ml(px(CHIP_LABEL_GAP))
-                .debug_selector({
-                    let id = tab.id.clone();
-                    move || format!("strip-title:{id}")
-                })
-                .child(
-                    fade_label(
-                        crate::sidebar::strip_modes::short_title(&c.window.id, &tab.id)
-                            .map(SharedString::from)
-                            .unwrap_or_else(|| tab_title(tab)),
-                        ink,
-                        12.,
-                    )
-                    .fade_width(title_fade(width)),
-                ),
+            chip_title(
+                crate::sidebar::strip_modes::short_title(&c.window.id, &tab.id)
+                    .map(SharedString::from)
+                    .unwrap_or_else(|| tab_title(tab)),
+                ink,
+                width,
+            )
+            .debug_selector({
+                let id = tab.id.clone();
+                move || format!("strip-title:{id}")
+            }),
         )
     })
     .when(closing, |this| {
@@ -1427,18 +1559,13 @@ fn tab_chip_tucked(c: &Chrome, tab: &Tab, width: f32, tuck: Option<TabId>) -> An
     });
     let paint_active = active
         && !crate::sidebar::active_indicator::strip_gliding_to(c.window.id.as_str(), &tab.id);
-    div()
-        .id(row_id("strip", tab.id.as_str()))
+    chip_shell(row_id("strip", tab.id.as_str()), width)
         .debug_selector({
             let id = tab.id.clone();
             move || format!("strip-tab:{id}")
         })
-        .flex_none()
-        .relative()
-        .w(px(width))
-        .h(px(STRIP_HEIGHT))
         .when(paint_active, |this| {
-            this.child(selected_shape(c, width, band))
+            this.child(selected_shape(c, width, band, surface_wash))
         })
         .child(row)
         .when_some(split_look, |this, look| {
@@ -1561,7 +1688,7 @@ fn split_chip(c: &Chrome, tabs: &[TabId], width: f32) -> AnyElement {
         .w(px(width))
         .h(px(STRIP_HEIGHT))
         .when(paint_active, |this| {
-            this.child(selected_shape(c, width, band))
+            this.child(selected_shape(c, width, band, None))
         })
         .child(
             item_row(
@@ -2088,7 +2215,12 @@ fn strip_group(c: &Chrome, g: GroupView, ctx: &StripCtx, measures: &Measures) ->
                     .top_0()
                     .w(px(glide_w))
                     .h(px(STRIP_HEIGHT))
-                    .child(selected_shape(&c.surface(), glide_w, band)),
+                    .child(selected_shape(
+                        &c.surface(),
+                        glide_w,
+                        band,
+                        active_container_wash(c),
+                    )),
             )
         })
         .children(shown_members)
@@ -2201,7 +2333,11 @@ fn strip_glass_ring(c: &Chrome, tab: &Tab, outline: bool) -> Vec<AnyElement> {
     let setting = c.state.settings.shown_selected_top_app();
     let theme = icon_theme(c, tab);
     let look = glass_ring(
-        glass_selection(top_app_look(selected_tile_look(theme, c), setting, c.p)),
+        glass_selection(top_app_look(
+            selected_tile_look(theme, c.look),
+            setting,
+            c.p,
+        )),
         theme,
     );
     let radius = pinned_face_radius();
@@ -2453,7 +2589,14 @@ fn pinned_dock(c: &Chrome, ids: &[TabId]) -> AnyElement {
                             id,
                         ))
                     },
-                );
+                )
+                .when(c.host.agent_holds(id), |this| {
+                    this.child(crate::sidebar::tab_row::agent_mark(
+                        c,
+                        id,
+                        pinned_face_radius(),
+                    ))
+                });
             let face =
                 press_handlers_in(c, tab, face, Some((index, cells))).on_drop(folder_cell_drop(c));
             Some(dock_slot(
@@ -3043,10 +3186,7 @@ fn strip_body(c: &Chrome, frame: StripFrame) -> AnyElement {
         .size_full()
         .relative()
         .child(body)
-        .children(crate::sidebar::strip_hover::overlay(
-            &c.surface(),
-            strip_bottom,
-        ))
+        .children(crate::sidebar::strip_hover::overlay(c, strip_bottom))
         .into_any_element()
 }
 
@@ -3890,10 +4030,7 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
                 };
                 if strip_scrolls_toward(&strip, strip_wheel_along(event.delta)) {
                     crate::sidebar::strip_hover::interrupt(snap_window.as_str(), window);
-                    crate::sidebar::strip_counts::note_scrolled(
-                        &snap_window,
-                        std::time::Instant::now(),
-                    );
+                    crate::sidebar::strip_counts::note_scrolled(&snap_window, motion_clock::now());
                 }
                 if strip_scrolls_toward(&strip, dx) {
                     return;
@@ -4039,7 +4176,12 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
                                         .top_0()
                                         .w(px(glide.width))
                                         .h(px(STRIP_HEIGHT))
-                                        .child(selected_shape(&c.surface(), glide.width, band)),
+                                        .child(selected_shape(
+                                            &c.surface(),
+                                            glide.width,
+                                            band,
+                                            active_container_wash(c),
+                                        )),
                                 )
                             },
                         )
@@ -4131,6 +4273,10 @@ pub fn tab_strip(c: &Chrome, rect: Rect) -> AnyElement {
                 crate::window::caption_buttons::Spot::Strip,
                 full_screen,
             ),
+        ) + crate::window::caption_buttons::leading_overhang(
+            platform,
+            crate::window::caption_buttons::Spot::Strip,
+            full_screen,
         )
     };
     let downloads = crate::sidebar::header::has_downloads(c);

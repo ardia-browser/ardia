@@ -20,6 +20,7 @@ pub const HAND_OFF_OTHER_QUEUE: &str = "launch_queue_hand_off_other_queue";
 pub const HAND_OFF_OLDER_BUILD: &str = "launch_queue_hand_off_older_build";
 pub const HAND_OFF_LINKS_ASKED: &str = "launch_queue_hand_off_links_asked";
 pub const HAND_OFF_LINKS_QUEUEABLE: &str = "launch_queue_hand_off_links_queueable";
+#[cfg(not(windows))]
 const QUEUE_VERSION: u64 = 1;
 
 pub fn queue_in(cache_root: &Path, data_dir: &Path) -> PathBuf {
@@ -33,6 +34,7 @@ pub fn launch_queue(data_dir: &Path) -> Option<PathBuf> {
     crate::adopt::cache_root(&|name| std::env::var(name).ok()).map(|root| queue_in(&root, data_dir))
 }
 
+#[cfg(not(windows))]
 fn now_ms() -> u128 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

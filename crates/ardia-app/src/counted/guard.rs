@@ -289,6 +289,7 @@ const REVIEWED_QUEUES: &[(&str, &str)] = &[
     ("link_clicks.rs notes", "no-telemetry"),
     ("link_clicks.rs tabs", "no-telemetry"),
     ("link_sources.rs SENDERS", "data"),
+    ("media_artwork.rs order", "data"),
     ("linux_page_keys.rs held", "data"),
     ("notifications_freedesktop.rs early", "data"),
     ("notifications_freedesktop.rs shown", "data"),
@@ -328,7 +329,7 @@ const REVIEWED_QUEUES: &[(&str, &str)] = &[
     ("power_up.rs WORKER", "no-telemetry"),
     ("recorder.rs PENDING_CLOSE", "data"),
     ("recorder.rs withheld", "data"),
-    ("report.rs draft_saver", "no-telemetry"),
+    ("report.rs queue", "no-telemetry"),
     ("sync_engine/adapters/extensions.rs pending", "data"),
     (
         "sync_engine/store/writer.rs pending_read",

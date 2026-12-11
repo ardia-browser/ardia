@@ -1094,15 +1094,6 @@ pub fn unpack_pinned(
     })
 }
 
-pub fn archive_payload_digest(
-    archive: &mut File,
-    top: &str,
-    scratch: &Path,
-    limits: &Limits,
-) -> Option<String> {
-    archive_payload(archive, top, scratch, limits).map(|pinned| pinned.payload)
-}
-
 fn archive_payload(
     archive: &mut File,
     top: &str,
@@ -1236,7 +1227,30 @@ pub fn tree_stamp(root: &Path) -> Option<TreeStamp> {
     Some(TreeStamp { entries })
 }
 
+#[cfg(test)]
+static TREE_HASHES: std::sync::Mutex<BTreeMap<PathBuf, usize>> =
+    std::sync::Mutex::new(BTreeMap::new());
+
+#[cfg(test)]
+pub fn tree_hashes_beneath(root: &Path) -> usize {
+    TREE_HASHES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .filter(|(hashed, _)| hashed.starts_with(root))
+        .map(|(_, passes)| passes)
+        .sum()
+}
+
 pub fn tree_pinned(root: &Path) -> Option<Pinned> {
+    #[cfg(test)]
+    {
+        *TREE_HASHES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(root.to_path_buf())
+            .or_default() += 1;
+    }
     tree_pinned_as(root, KEEPS_EXECUTE_BITS)
 }
 

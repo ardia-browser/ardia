@@ -678,7 +678,7 @@ test("background mode belongs to the shell open command", () => {
 
 const tracked = (...paths) => execFileSync("git", ["ls-files", "-z", "--", ...paths], { cwd: root, encoding: "utf8", maxBuffer: 1 << 30 }).split("\0").filter(Boolean);
 const wholesaleDeadCodeIssues = { "crates/ardia-profile/src/lib.rs": "#8499" };
-const wholesaleDeadCode = (text) => /#!\[\s*(?:allow|cfg_attr\s*\([^\]]*?\ballow)\s*\([^)\]]*\bdead_code\b/.test(withoutComments(text));
+const wholesaleDeadCode = (text) => /#!\[\s*(?:allow|expect|cfg_attr\s*\([^\]]*?\b(?:allow|expect))\s*\([^)\]]*\bdead_code\b/.test(withoutComments(text));
 const publicItem = /^[ \t]*pub(?:\((?:crate|super)\))?\s+(?:(?:const|async|unsafe)\s+)*(?:fn|struct|enum|const|static|type|trait)\s+([A-Za-z_]\w*)/gm;
 
 function unnamedPublicItems(sources, corpus) {
@@ -701,7 +701,7 @@ test("crate roots never allow dead code wholesale", () => {
 test("every pub item in crates is named somewhere besides its own definition", () => {
   const sources = tracked("crates/*/src/*.rs", "crates/*/src/**/*.rs").map((path) => [path, read(path)]);
   const corpus = tracked("crates", "engine", "packages", "apps", "scripts", "third_party/gpui")
-    .filter((path) => /\.(?:rs|mm|m|h|cc|swift|toml|json|mjs|ts|py|sh)$/.test(path) && existsSync(join(root, path)))
+    .filter((path) => /\.(?:rs|mm|m|h|hh|c|cc|cpp|swift|kt|java|toml|json|ya?ml|js|cjs|mjs|ts|tsx|py|sh)$/.test(path) && existsSync(join(root, path)))
     .map(read);
   assert.deepEqual(unnamedPublicItems(sources, corpus), [], "delete each unused item, or use it");
 });
@@ -709,6 +709,7 @@ test("every pub item in crates is named somewhere besides its own definition", (
 test("the dead code rules reject the leftovers they target", () => {
   assert.ok(wholesaleDeadCode('#![cfg_attr(\n    not(target_os = "macos"),\n    allow(dead_code, unused_imports)\n)]\npub mod a;'));
   assert.ok(wholesaleDeadCode("#![allow(unused, dead_code)]"));
+  assert.ok(wholesaleDeadCode("#![expect(dead_code)]"));
   assert.ok(!wholesaleDeadCode("#![cfg_attr(not(test), forbid(unsafe_code))]\n#[allow(dead_code)]\nfn f() {}"));
   const source = "pub fn used() {}\npub(crate) struct Unused;\n#[cfg(test)]\nmod tests {\n    pub fn helper() {}\n}\n";
   assert.deepEqual(unnamedPublicItems([["a.rs", source]], [source, "used();"]), ["a.rs Unused"]);

@@ -65,20 +65,6 @@ pub fn decode(bytes: &[u8]) -> Option<DecodedIcon> {
     })
 }
 
-pub fn decode_rgba(width: usize, height: usize, rgba: &[u8]) -> Option<DecodedIcon> {
-    let wanted = width.checked_mul(height)?.checked_mul(4)?;
-    let fits = width > 0
-        && height > 0
-        && width <= MAX_ICON_SIDE as usize
-        && height <= MAX_ICON_SIDE as usize
-        && rgba.len() == wanted;
-    fits.then(|| DecodedIcon {
-        width,
-        height,
-        rgba: rgba.to_vec(),
-    })
-}
-
 pub fn data_url_bytes(url: &str) -> Option<Vec<u8>> {
     let rest = url.strip_prefix("data:")?;
     let (meta, payload) = rest.split_once(',')?;
@@ -919,10 +905,6 @@ pub(crate) mod tests {
             decode(bmp.get_ref()).map(|icon| (icon.width, icon.height)),
             Some((16, 16))
         );
-        let raw = decode_rgba(2, 1, &[1, 2, 3, 255, 4, 5, 6, 255]).unwrap();
-        assert_eq!(raw.width, 2);
-        assert!(decode_rgba(2, 2, &[0; 4]).is_none());
-        assert!(decode_rgba(0, 0, &[]).is_none());
     }
 
     #[test]

@@ -10,10 +10,6 @@ const BUNDLED_SOURCE: &str = include_str!(concat!(
 
 pub const PLACEHOLDER: &str = "{searchTerms}";
 const STORED_PLACEHOLDER: &str = "{s}";
-const MIN_BANGS: usize = 1000;
-pub const MAX_BANG_LIST_BYTES: usize = 4_000_000;
-const REQUIRED_TRIGGERS: [&str; 3] = ["gh", "w", "yt"];
-const DOCUMENT_MAGIC: &str = "ardia-bangs 1";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Bang {
@@ -110,36 +106,6 @@ impl BangTable {
         BangTable(Arc::new(Source::Slim { text, lines }))
     }
 
-    pub fn checked(slim: &str) -> Option<BangTable> {
-        if slim.len() > MAX_BANG_LIST_BYTES {
-            return None;
-        }
-        let mut count = 0usize;
-        for line in slim.split('\n') {
-            let mut fields = line.split('\t');
-            let (Some(triggers), Some(name), Some(stored), None) =
-                (fields.next(), fields.next(), fields.next(), fields.next())
-            else {
-                return None;
-            };
-            let triggers_ok = !triggers.is_empty()
-                && triggers.split(' ').all(|t| {
-                    !t.is_empty() && !t.contains('!') && !t.chars().any(char::is_whitespace)
-                });
-            if !triggers_ok
-                || name.is_empty()
-                || stored.is_empty()
-                || !valid_template(&expand(stored))
-            {
-                return None;
-            }
-            count += 1;
-        }
-        let table = BangTable::parse(slim);
-        (count >= MIN_BANGS && REQUIRED_TRIGGERS.iter().all(|t| table.get(t).is_some()))
-            .then_some(table)
-    }
-
     pub fn custom(engines: &[CustomSearchEngine]) -> BangTable {
         let bangs = engines
             .iter()
@@ -231,29 +197,6 @@ impl Bangs {
         })
     }
 
-    pub fn from_document(doc: &str) -> Option<(Option<String>, Bangs)> {
-        if doc.len() > MAX_BANG_LIST_BYTES + 1024 {
-            return None;
-        }
-        let (first, rest) = doc.split_once('\n')?;
-        let mut header = first.split('\t');
-        let (Some(magic), etag, None) = (header.next(), header.next(), header.next()) else {
-            return None;
-        };
-        if magic != DOCUMENT_MAGIC {
-            return None;
-        }
-        let table = BangTable::checked(rest)?;
-        Some((
-            etag.filter(|e| !e.is_empty()).map(str::to_owned),
-            Bangs(vec![table]),
-        ))
-    }
-
-    pub fn document(etag: Option<&str>, slim: &str) -> String {
-        format!("{DOCUMENT_MAGIC}\t{}\n{slim}", etag.unwrap_or(""))
-    }
-
     pub fn with_custom(&self, engines: &[CustomSearchEngine]) -> Bangs {
         if engines.is_empty() {
             return self.clone();
@@ -313,16 +256,6 @@ impl Bangs {
         }
         None
     }
-}
-
-pub fn might_be_bang(text: &str) -> bool {
-    let trimmed = text.trim();
-    if !trimmed.contains('!') || trimmed.starts_with('?') {
-        return false;
-    }
-    let is_bang = |w: &str| w.len() > 1 && w.starts_with('!') && !w[1..].contains('!');
-    let mut words = trimmed.split_whitespace();
-    words.next().is_some_and(is_bang) || trimmed.split_whitespace().next_back().is_some_and(is_bang)
 }
 
 fn origin(url: &str) -> Option<(String, String)> {
@@ -425,12 +358,6 @@ mod tests {
         assert!(bangs.find("? !gh x").is_none());
         assert!(bangs.find("hello world").is_none());
         assert!(bangs.find("a !gh b").is_none());
-        assert!(
-            might_be_bang("!gh x")
-                && might_be_bang("x !w")
-                && !might_be_bang("a !b c")
-                && !might_be_bang("?!gh")
-        );
     }
 
     #[test]
@@ -510,33 +437,6 @@ mod tests {
             "https://github.com/x y",
             "https://github.com/"
         ));
-    }
-
-    #[test]
-    fn documents_need_the_header_and_a_full_valid_list() {
-        let body: Vec<String> = (0..1000)
-            .map(|i| format!("t{i}\tSite {i}\tsite{i}.example/?q={{s}}"))
-            .chain([
-                "gh\tGitHub\tgithub.com/search?q={s}".into(),
-                "w\tWiki\twikipedia.org/?s={s}".into(),
-                "yt\tYouTube\twww.youtube.com/results?q={s}".into(),
-            ])
-            .collect();
-        let slim = body.join("\n");
-        let doc = Bangs::document(Some("\"etag\""), &slim);
-        let (etag, bangs) = Bangs::from_document(&doc).unwrap();
-        assert_eq!(etag.as_deref(), Some("\"etag\""));
-        assert_eq!(
-            bangs.get("t5").unwrap().template,
-            "https://site5.example/?q={searchTerms}"
-        );
-        assert!(Bangs::from_document(&doc.replace("ardia-bangs 1", "other")).is_none());
-        assert!(
-            Bangs::from_document(&format!("{DOCUMENT_MAGIC}\t\n{}", body[..10].join("\n")))
-                .is_none()
-        );
-        assert!(Bangs::from_document(&format!("{doc}\nbad line")).is_none());
-        assert!(BangTable::checked("x\ty\tjavascript:alert(1)").is_none());
     }
 
     #[test]

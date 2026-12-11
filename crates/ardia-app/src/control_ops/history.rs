@@ -7,8 +7,7 @@ use ardia_ui::host::ClearBrowsingData;
 use serde_json::{Value, json};
 
 use super::kit::{bad, didnt, failed, now, page, profile_arg};
-use super::old;
-use super::table::{Done, Run, SocketMethod};
+use super::table::{Done, Run, SocketMethod, old_method};
 use crate::control_scope::PerScope;
 use crate::coordinator::AppCoordinator;
 
@@ -432,33 +431,9 @@ fn clear(c: &AppCoordinator, _: u64, p: Value, done: Done) {
     });
 }
 pub const METHODS: &[SocketMethod] = &[
-    SocketMethod {
-        name: "history.search",
-        mutates: false,
-        description: "Visited pages whose title or URL contains the query, newest first; ids are handles for this connection",
-        params: || old::params("history.search"),
-        result: "{items: [{id, url, title, visits, lastVisit, clipped?}], total, nextOffset, truncated, reason?: window | scanLimit}",
-        run: Run::Later(search),
-        wait: None,
-    },
-    SocketMethod {
-        name: "history.remove",
-        mutates: true,
-        description: "Remove pages from history: every visit to each exact URL, as the browser's own Remove from History does",
-        params: || old::params("history.remove"),
-        result: "{ok}",
-        run: Run::Later(remove),
-        wait: None,
-    },
-    SocketMethod {
-        name: "history.clear",
-        mutates: true,
-        description: "Clear a profile's history, all of it or since a time, as Clear Browsing Data does",
-        params: || old::params("history.clear"),
-        result: "{ok}",
-        run: Run::Later(clear),
-        wait: None,
-    },
+    old_method!("history.search", Run::Later(search)),
+    old_method!("history.remove", Run::Later(remove)),
+    old_method!("history.clear", Run::Later(clear)),
 ];
 
 #[cfg(test)]

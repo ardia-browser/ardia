@@ -212,6 +212,7 @@ impl AppCoordinator {
         }
     }
 
+    #[cfg(target_os = "macos")]
     pub(crate) fn webkit_display_request(&self, tab: &TabId, origin: String, frame_origin: String) {
         let request = Pending {
             view: DisplayRequest {
@@ -238,6 +239,7 @@ impl AppCoordinator {
         self.signal.emit(HostTopics::PAGE);
     }
 
+    #[cfg(any(test, target_os = "macos"))]
     pub(crate) fn forget_webkit_display_request(&self, tab: &TabId) {
         let mut bridge = self.bridge.lock();
         if bridge.share.requests.get(tab).is_some_and(|r| r.webkit) {

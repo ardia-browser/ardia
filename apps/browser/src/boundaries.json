@@ -7,7 +7,7 @@
     "sync-drive": "Google Drive metadata, sealed media, upload confirmations, OAuth replies and local OAuth redirects for sync",
     "other-app": "another app on this Mac, through an opened URL, an Apple Event, a notification, or an input event posted while it is in front",
     "plugin": "an approved plugin, within its manifest's permissions",
-    "socket": "a same-user process on the control socket while Settings > Advanced > Let programs control Ardia is on",
+    "socket": "a same-user process on the control socket while cliControl is on (set by the Command Line plugin's switch in Settings > Plugins, or by Settings > Advanced > Let programs control Ardia where Command Line isn't installed)",
     "native": "the browser's own native layer, relaying OS input",
     "import": "a file or browser profile the user chose to import",
     "earlier-linux-app": "the earlier Linux web UI app's documents in ~/.config/ardia/Default/Ardia, read once when the GPUI app first starts on that profile",
@@ -21,7 +21,8 @@
     "phone-other-app": "another app or a web page on the phone, through an opened link (ardia:// or http(s)), the share sheet, a Siri or Shortcuts intent, Handoff or a Spotlight result",
     "phone-files-visible": "the old iPhone storage in Documents/SQLite, which someone can edit in Files",
     "phone-app-group": "files in Ardia's app group container on iPhone, written by the app and its extensions (widgets, Share, Open in Ardia) and read by the others",
-    "vault-client": "any client on the internet reaching the Cloud Vault service, which writes its own headers, forwarded hops and request bodies"
+    "vault-client": "any client on the internet reaching the Cloud Vault service, which writes its own headers, forwarded hops and request bodies",
+    "phone-darwin-notify": "a Darwin notification on iPhone, which any process on the device can post by name and which carries no payload"
   },
   "customEvents": {
     "ardia:media-element": "Page-world shim names a media element for the isolated world to track; only an HTMLMediaElement is taken, and only its own playback state is read",
@@ -405,6 +406,17 @@
         "crates/ardia-app/tests/integration/control_areas.rs#files_arm_upload_answers_only_the_armed_tabs_own_document",
         "crates/ardia-app/tests/integration/control_areas.rs#files_arm_upload_ends_when_its_tab_leaves_the_armed_document",
         "crates/ardia-app/tests/integration/control_areas.rs#a_webkit_upload_arm_answers_only_its_own_tabs_file_chooser"
+      ]
+    },
+    {
+      "id": "engine-op:readClipboardText",
+      "source": "other-app",
+      "guard": "On Linux a GPUI text field's Paste and Paste and Match Style read the copy-and-paste clipboard (another app's selection, a page's copy or the app's own) through engine.op readClipboardText, which answers only ui::Clipboard's plain text; the text goes through the same insert_pasted path as any paste (newline folding where the field asks for it) and is never parsed or run, an empty answer pastes nothing, and only an engine that cannot answer falls back to GPUI's own clipboard",
+      "detected": false,
+      "checks": [
+        "engine/ardiacore-linux/src/ardia/linux/ac_linux_app_host.cc#static void ReadClipboardText",
+        "crates/ardia-engine/src/desktop.rs#fn linux_reads_clipboard_text_through_the_engine",
+        "crates/ardia-ui/src/primitives/text_input.rs#fn paste_reads_the_engine_clipboard_and_falls_back_only_when_the_engine_cannot_answer"
       ]
     },
     {
@@ -1418,6 +1430,46 @@
       "detected": false
     },
     {
+      "id": "phone-page:downloadPrompt",
+      "source": "page",
+      "guard": "iPhone's download prompt (Download \u201cname\u201d?) shows a file name the server or the link chose. Both suggested names and percent-decoded URL path parts go through ResponseDownload.sanitizedFileName, which splits past slash and backslash separators at the Unicode scalar level (so combining or joining scalars after a separator can't hide path traversal), strips every Unicode control, format, line/paragraph separator, surrogate, private-use and unassigned scalar (so a right-to-left override or newline can't disguise an extension or spoof the dialog), rejects dot segments, skips data: URL paths, falls back to host or a generic label, and shortens to 80 characters keeping a short extension. DownloadManager.uniqueURL runs the same sanitization, caps saved filenames to 200 UTF-8 bytes, and appends as a single path component. Action downloads are restricted to http, https, blob and data schemes (ResponseDownload.allowsScheme). View is offered only for a main-frame response the page can show, nothing downloads until the person taps Download, and a superseded, cancelled, discarded or navigated prompt always cancels (ResponseDownload.responseDecision and navigationGeneration checks).",
+      "checks": [
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/ResponseDownload.swift#static func sanitizedFileName",
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/ResponseDownload.swift#static func shownName",
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/ResponseDownload.swift#static func responseDecision",
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/ResponseDownload.swift#static func allowsScheme",
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/DownloadManager.swift#nonisolated static func uniqueURL",
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/WebTab.swift#fileprivate func askToDownload",
+        "packages/phone/ios/ArdiaKit/Tests/ArdiaBrowserTests/ResponseDownloadTests.swift#a site can't put line breaks, control characters or a right-to-left override in the prompt"
+      ],
+      "detected": false
+    },
+    {
+      "id": "phone-page:linkPreview",
+      "source": "page",
+      "guard": "iPhone's link preview (a long press on a page link) loads only http and https web links (LinkPreviewPolicy.allowsInitial, refusing file:, data:, blob:, javascript:, vbscript:, ardia-browse: and external app routes) in a separate WKWebView with the pressing tab's non-persistent Incognito or normal data store, installing a preview-local content blocker context with its own counter before preparing navigation and re-preparing across redirects. It has no UI delegate, takes no touches, blocks inline playback, autoplay, Picture in Picture, AirPlay, popups, downloads, all Content-Disposition attachments across frames and origins, HTTP auth prompts and TLS certificate bypasses, restricts subframes to http/https/about:blank/about:srcdoc, and tears down its web view, rule lists, scripts and message handlers on disappear and deinit. Opening the preview loads the same checked link in the tab.",
+      "checks": [
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/LinkPreview.swift#enum LinkPreviewPolicy",
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/LinkPreview.swift#final class LinkPreviewController",
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/LinkPreview.swift#ExternalLinks.route(url",
+        "packages/phone/ios/ArdiaKit/Tests/ArdiaBrowserTests/LinkPreviewPolicyTests.swift#initial previews allow only http and https web links"
+      ],
+      "detected": false
+    },
+    {
+      "id": "phone-page:certificateException",
+      "source": "page",
+      "guard": "iPhone's Visit Website on a This Connection Is Not Private page. It is offered only after a main-frame https load failed provisionally with a certificate error whose own error URL and server trust were reported by WebKit (never falling back to the previous committed page), and only after Show Details and a confirmation bound to that failure's unique visitToken and navigationGeneration (rejecting stale or replacement confirmations). The exception is kept in memory only (never written to disk), for that exact normalized host, port and leaf certificate, and for the tab's side (normal or Incognito); Incognito exceptions end with the Incognito session. Both WebTab and WKDownload server-trust challenges are answered with the server's own trust only when all of those match; any other certificate, host, port or challenge gets WebKit's default handling. While a page is on an excepted host and port its native security reads insecure and the address bar marks it Not Secure, clearing immediately on navigation to another origin (pageIsInsecure).",
+      "checks": [
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/CertificateExceptions.swift#public func allows",
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/WebTab.swift#public func visitDespiteCertificate",
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/WebTab.swift#if method == NSURLAuthenticationMethodServerTrust",
+        "apps/phone/src/lib/addressSecurity.ts#export function pageIsInsecure",
+        "packages/phone/ios/ArdiaKit/Tests/ArdiaBrowserTests/CertificateExceptionsTests.swift#a site is let through only with the certificate it was refused with"
+      ],
+      "detected": false
+    },
+    {
       "id": "phone-page:ardiaBlob",
       "source": "frame",
       "guard": "Android's page downloads that a page builds itself (blob: and data: addresses). Bridge messages from any frame are read only with the ardiaBlob: prefix, under a total length cap checked before anything is split, and in their exact shape with every field's length checked as it is scanned (PageMadeDownloads.parse): request tokens are 128-bit SecureRandom hex made per download, sizes and chunk indexes are bounded digits, a chunk is at most 262,144 base64 characters decoded strictly to at most 192 KiB, MIME types are cleaned to type/subtype tokens and names go through DownloadRules.safeFileName, which also drops bidi, zero-width, separator and lone-surrogate characters. A frame with an opaque origin is never asked; a request goes only to frames whose origin is the blob's own origin, the first that answers is bound and every later chunk must come from that frame for the index native asked for, a frame leaving says bye and is forgotten, a name or type field native cannot read leaves the download without it instead of stopping it, the frame cache holds 128 and evicts the least recently heard iframe of the most crowded origin first, so an origin loses its last frame only once 128 origins are known, the top frame is never evicted, and an evicted frame that sends any message is registered again, and each request queues at most 4 pieces with only its first ending kept, so nothing queues up; a frame that says missing counts once; a blob over 512 MiB, more bytes than declared, a malformed chunk, the frame failing or going away, the tab closing and 5 s without a first answer, 15 s without a chunk or 10 minutes in all end the download as Failed. A file name announced from a page is taken for a blob only from the blob's origin and for a data address only from the top frame, and kept 30 s. Data addresses are decoded natively (DataUrls.parse), with a 1,024-character header and the same size cap. The shared hostile list runs through every guard in PageMadeDownloadsTest",
@@ -1930,6 +1982,20 @@
       "checks": [
         "crates/ardia-app/src/sync_engine/adapters/settings.rs#impl Adapter for SettingsAdapter"
       ]
+    },
+    {
+      "id": "adaptive-dark:engine-sites",
+      "source": "sync",
+      "guard": "Adaptive Dark Mode's per-site choices (adaptiveDarkModeSites, synced and settable from config.json) reach the engine only as host names: every settings write (session load, sync, config.json, control socket) runs normalize_sites, which drops every key valid_site refuses (empty, over 253 bytes, or any byte outside letters, digits and . - _ : [ ]), lowercases the rest and keeps at most 4096; the engine's ac_adaptive_dark_set takes only boolean values, applies the same length and count caps (TakesSite), and the hook compares a site only with the committed page's own host, so a hostile list can turn darkening on or off for a host and nothing else. The call carries no URL, title or page content back",
+      "checks": [
+        "crates/ardia-state/src/adaptive_dark.rs#pub fn valid_site",
+        "crates/ardia-state/src/adaptive_dark.rs#pub(crate) fn normalize_sites",
+        "crates/ardia-state/src/settings.rs#crate::adaptive_dark::SITES_KEY =>",
+        "crates/ardia-state/src/adaptive_dark.rs#fn saved_and_synced_site_lists_are_normalized_before_use",
+        "engine/chromium/src/chrome/browser/ardia/ac_adaptive_dark_policy.h#inline bool TakesSite",
+        "engine/chromium/src/chrome/browser/ardia/ac_adaptive_dark.cc#value.is_bool() && adaptive_dark::TakesSite"
+      ],
+      "detected": false
     },
     {
       "id": "rust-sync-adapter:ardia-app/src/sync_engine/adapters/tabs.rs#DeviceTabsAdapter",
@@ -3516,9 +3582,9 @@
       "id": "phone-share:appGroupInbox",
       "source": "phone-app-group",
       "detected": false,
-      "guard": "System/Inbox/<uuid>.json items are decoded as SystemInboxItem, removed when unreadable or older than 7 days, and an opened item becomes an open link that linkRules checks for http(s), control characters and 32 KiB",
+      "guard": "An open item in the App Group inbox becomes an open link only when SharedLink accepts it. linkRules checks http(s), control characters and the 32 KiB limit again before opening it. phone-share:outbox describes how the store reads and retains queued items.",
       "checks": [
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/SystemShared.swift#inboxLifetime",
+        "packages/phone/ios/PhoneSystem.swift#private func drainInbox",
         "apps/phone/src/state/links/linkRules.ts#isCleanUrl"
       ]
     },
@@ -3526,7 +3592,7 @@
       "id": "phone-share:appGroupSnapshot",
       "source": "phone-app-group",
       "detected": false,
-      "guard": "System/snapshot.json, which widgets and the Share sheet read, is decoded as SystemSnapshot and dropped for the empty snapshot when it fails to decode or carries another version",
+      "guard": "Widgets and the Share sheet use an empty snapshot when System/snapshot.json exceeds 512 KiB, fails to decode or has an unknown version. phone-share:snapshot covers how the writer keeps the file within that limit.",
       "checks": [
         "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/SystemShared.swift#currentVersion"
       ]
@@ -3554,6 +3620,52 @@
         "packages/phone/ios/PhoneSync/Sources/PhoneSync/PhoneBrowsingSource.swift#isSyncable",
         "apps/phone/src/state/store/browserDatabase.ts#LONGEST_TITLE"
       ]
+    },
+    {
+      "id": "phone-share:outbox",
+      "source": "phone-app-group",
+      "guard": "SystemStore.pendingInbox reads regular UUID-named files up to 64 KiB. It keeps unreadable files for retry and quarantines files with invalid names, sizes, JSON or mismatched IDs. SystemStore.enqueue accepts only http and https links with a host, strips credentials, and caps titles, identifiers and queue size. ShareDelivery validates the link and target again. It falls back to the Mac's first Space after the Space list settles. The queue uses the same UUID across attempts and only clears a successful send when sync reports publication. Final failures stay on disk until Ardia confirms a notification or the app acknowledges the notice.",
+      "checks": [
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/SystemShared.swift#public func pendingInbox",
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/SystemShared.swift#static func validated",
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/SharedLink.swift#public static func check",
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/ShareDelivery.swift#public static func decide",
+        "packages/phone/ios/ArdiaKit/Tests/ArdiaDesignTests/SystemSharedTests.swift#the inbox refuses anything that is not a web page",
+        "packages/phone/ios/ArdiaKit/Tests/ArdiaDesignTests/SystemSharedTests.swift#a full inbox refuses new items and garbage files are cleared"
+      ],
+      "detected": false
+    },
+    {
+      "id": "phone-share:snapshot",
+      "source": "phone-app-group",
+      "guard": "The share extension and widgets read a version 1 snapshot of at most 512 KiB. SystemStore.save bounds and sanitizes the device and Space lists and trims widget tabs to the same byte limit before replacing the file. SystemSnapshot.sanitized limits the share list to 8 devices and 64 Spaces and keeps only valid IDs, bounded labels, recognized colors and receivers listed in the snapshot.",
+      "checks": [
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/SystemShared.swift#public func loadSnapshot",
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/SystemShared.swift#public func sanitized",
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/SystemSpaces.swift#func sanitized(knownMacs",
+        "packages/phone/ios/ArdiaKit/Tests/ArdiaDesignTests/SystemSharedTests.swift#a snapshot with Spaces round-trips and hostile fields are cleaned on read"
+      ],
+      "detected": false
+    },
+    {
+      "id": "phone-share:outboxSignal",
+      "source": "phone-darwin-notify",
+      "guard": "The app observes com.ardia.browser.ios.share-outbox only to start a drain of its own app group outbox on the main actor; the notification carries nothing, a drain already running absorbs repeats, and every item is checked as in phone-share:outbox, so a stray or repeated post can at most make the app look at its own files again.",
+      "checks": [
+        "packages/phone/ios/ShareOutbox.swift#func observeSignal",
+        "packages/phone/ios/ShareOutbox.swift#func drain"
+      ],
+      "detected": false
+    },
+    {
+      "id": "phone-page:elementFullscreen",
+      "source": "page",
+      "guard": "On iPhone a page's requestFullscreen() is honoured because WKPreferences.isElementFullscreenEnabled is on; WebKit itself requires a user gesture, draws its own exit control and Swipe down to exit banner, and the app reads only WKWebView.fullscreenState (entering or in full screen) to hide its bar, never anything the page sends",
+      "checks": [
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/WebTab.swift#configuration.preferences.isElementFullscreenEnabled = true",
+        "packages/phone/ios/PageWatcher.swift#let now = state == .enteringFullscreen || state == .inFullscreen"
+      ],
+      "detected": false
     }
   ]
 }

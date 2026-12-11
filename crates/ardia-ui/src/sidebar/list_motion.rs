@@ -230,11 +230,12 @@ impl Element for Revealing {
             self.child.paint(window, cx);
             return;
         }
+        let placed = on_screen(bounds);
         let push = push_above(
             &self.key.0,
-            f32::from(bounds.left()),
-            f32::from(bounds.right()),
-            f32::from(bounds.bottom()),
+            f32::from(placed.left()),
+            f32::from(placed.right()),
+            f32::from(placed.bottom()),
         );
         if push >= 0.0 {
             self.child.paint(window, cx);

@@ -132,6 +132,11 @@ export const PHONE_WHATS_SENT: { title: string; items: SentItem[] }[] = [
         fields: ["system_links_rejected", "system_links_untrusted"],
       },
       {
+        text: "In the same daily counts on iPhone: how many Share to Mac sends sync published, how often a send needed a retry, how many sends expired, and how many reached a delivery error that Ardia could report. Counts only, without links, titles, device names, Space names, or other text. Private browsing and demo mode are excluded",
+        fields: ["share_sends_delivered", "share_sends_retried", "share_sends_expired", "share_sends_failed"],
+        os: "ios",
+      },
+      {
         text: "In the same daily counts: how often Undo restored tabs after Close All, and how often Undo moved a tab back to its previous space. Counts only, never which tabs or spaces, and never while browsing privately",
         fields: ["close_all_undone", "move_to_space_undone"],
       },
@@ -271,6 +276,11 @@ export const PHONE_WHATS_SENT: { title: string; items: SentItem[] }[] = [
         fields: ["page_swipes_overlapped"],
       },
       {
+        text: "In the same daily counts, on iPhone: how often you chained a swipe back or forward on a page while the last swipe was still settling or its preview was still visible, never while browsing privately. Counts only, never which page or direction",
+        fields: ["page_swipes_chained"],
+        os: "ios",
+      },
+      {
         text: "In the same daily counts, on Android: how often a sideways drag on a page was left to the system because it started in a system back gesture strip, never while browsing privately. Counts only, never which page, where you touched or which direction you swiped",
         fields: ["page_swipes_system_back_yielded"],
       },
@@ -297,6 +307,16 @@ export const PHONE_WHATS_SENT: { title: string; items: SentItem[] }[] = [
       {
         text: "In the same daily counts, on Android: how often a pull to refresh waited eight seconds for the page to finish. Counts only, never which page, and never while browsing privately",
         fields: ["pull_refresh_timeouts"],
+      },
+      {
+        text: "In the same daily counts, on iPhone: how often a pull to refresh ended after two seconds because no reload started. Counts only, never which page, and never while browsing privately",
+        fields: ["pull_refresh_start_timeouts"],
+        os: "ios",
+      },
+      {
+        text: "In the same daily counts, on iPhone: how often a page entered full screen for an element. Counts only, never which page or element, and never while browsing privately",
+        fields: ["page_element_fullscreen_entered"],
+        os: "ios",
       },
       {
         text: "In the same daily counts, on iPhone: how often you left Ardia while a web video was in Picture in Picture or full screen, and how often it was still playing 5 seconds later with Ardia in the background. Counts only, never which video or page, and never while browsing privately",
@@ -363,6 +383,10 @@ export const PHONE_WHATS_SENT: { title: string; items: SentItem[] }[] = [
         fields: ["bar_matches_page_turned_on", "bar_matches_page_turned_off"],
       },
       {
+        text: "In the same daily counts: how often you changed Bar Tint (Whole Bar, New Tab Button or None), turned Tint New Tab Menu on or off in Settings › Appearance, or changed the older Tint New Tab Button toggle before upgrading. Counts only, never while browsing privately",
+        fields: ["bar_tint_whole_bar", "bar_tint_new_tab_button", "bar_tint_none", "tint_new_tab_menu_turned_on", "tint_new_tab_menu_turned_off", "tint_new_tab_button_turned_on", "tint_new_tab_button_turned_off"],
+      },
+      {
         text: "In the same daily counts, on Android: how often you turned the Material You design on or off in Settings, how often you closed the find bar, and with Material You on, how often you closed a tab with its card’s close button, went back with the system’s back swipe, opened Archive from the bottom bar, opened the page menu from the address bar, and pulled Search or the page menu up to full screen. Counts only, never which page, and never while browsing privately",
         fields: ["find_closed_bar", "card_close_tapped", "material_back_swiped", "archive_bar_opened", "site_settings_sheet_opened", "search_sheet_expanded", "site_settings_sheet_expanded", "material_you_turned_on", "material_you_turned_off"],
       },
@@ -401,6 +425,19 @@ export const PHONE_WHATS_SENT: { title: string; items: SentItem[] }[] = [
       {
         text: "In the same daily counts: how often you opened a finished download from its notification and how often you cancelled a running download from outside Ardia, never for a private download. Counts only, never which file or site",
         fields: ["download_notifications_opened", "download_notification_cancels"],
+      },
+      {
+        text: "In the same daily counts: how often you tapped Try Again on a page that couldn’t load, never while browsing privately. A count only, never which page",
+        fields: ["pages_retried"],
+      },
+      {
+        text: "In the same daily counts: how often you reordered a tab in the tab grid and how often you swiped a tile away to close it. Counts only, never which tab, page or order, and never while browsing privately",
+        fields: ["grid_tabs_reordered", "grid_tabs_swiped_closed"],
+      },
+      {
+        text: "In the same daily counts, on iPhone: how often you chose Visit Website after a certificate warning, and how often you confirmed or dismissed a download prompt. Counts only, never which site, file or name, and never while browsing privately",
+        fields: ["certificate_warnings_bypassed", "download_prompts_accepted", "download_prompts_dismissed"],
+        os: "ios",
       },
     ],
   },

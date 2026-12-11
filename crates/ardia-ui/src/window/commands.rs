@@ -208,6 +208,7 @@ impl BrowserWindowView {
             return Some(page.clone());
         }
         if command.acts_on_peek()
+            && command != Command::ToggleAdaptiveDarkModeForSite
             && let Some(page) = self.focused_viewport_tab()
         {
             ardia_telemetry::counts::count("tab_viewport_page_commands");
@@ -306,7 +307,9 @@ impl BrowserWindowView {
             .is_some_and(|w| w.kind == WindowKind::Incognito);
         let settings = &self.state.settings;
         match command {
-            Command::SetBookmarksBar | Command::ToggleBookmarksBar => incognito,
+            Command::SetBookmarksBar
+            | Command::ToggleBookmarksBar
+            | Command::ToggleAdaptiveDarkModeForSite => incognito,
             Command::ToggleCompactToolbar => {
                 settings.minimalism_mode
                     || (self.state.tab_layout(self.window_id.as_str()) == TabLayout::Sidebar
@@ -1301,7 +1304,9 @@ impl BrowserWindowView {
             }
             Command::ManageBookmarks => self.open_internal(PageKind::Bookmarks, window, cx),
             Command::ToggleSidebar => {
-                self.dispatch(Action::ToggleSidebar { window: window_id }, window, cx)
+                if !self.dismiss_full_screen_peek(window, cx) {
+                    self.dispatch(Action::ToggleSidebar { window: window_id }, window, cx)
+                }
             }
             Command::ToggleTabLayout => {
                 let layout = match self.state.tab_layout(window_id.as_str()) {
@@ -1561,6 +1566,15 @@ impl BrowserWindowView {
                     self.host.toggle_reader(tab);
                 }
             }
+            Command::ToggleAdaptiveDarkModeForSite => {
+                if let Some(tab) = tab {
+                    self.site_msg(
+                        crate::site::SiteMsg::ToggleAdaptiveDarkMode(tab),
+                        window,
+                        cx,
+                    );
+                }
+            }
             Command::TogglePageEngine => {
                 if let Some(tab) = arg
                     .map(ardia_state::TabId::new)
@@ -1602,6 +1616,7 @@ impl BrowserWindowView {
             | Command::SetBookmarksBar
             | Command::ToggleCompactToolbar
             | Command::ToggleFullUrl
+            | Command::ToggleAdaptiveDarkMode
             | Command::ToggleJavaScriptFromAppleEvents
             | Command::ToggleMinimalism => {
                 log::debug!("{id} needs a choice the window doesn't have")

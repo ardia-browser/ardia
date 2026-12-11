@@ -17,6 +17,9 @@ fn burst_field(writer: &str) -> Option<&'static str> {
         "glass" => Some("layout_write_bursts_glass"),
         "effect" => Some("layout_write_bursts_effect"),
         "page" => Some("layout_write_bursts_page"),
+        "appearance" => Some("layout_write_bursts_appearance"),
+        "appearance_changes" => Some("layout_write_bursts_appearance_changes"),
+        "callbacks" => Some("layout_write_bursts_callbacks"),
         _ => None,
     }
 }
@@ -26,7 +29,15 @@ mod tests {
     use super::*;
     use serde_json::Value;
 
-    const WRITERS: [&str; 4] = ["traffic", "glass", "effect", "page"];
+    const WRITERS: [&str; 7] = [
+        "traffic",
+        "glass",
+        "effect",
+        "page",
+        "appearance",
+        "appearance_changes",
+        "callbacks",
+    ];
 
     #[cfg(target_os = "macos")]
     #[test]
@@ -80,6 +91,9 @@ mod tests {
         );
         assert!(!counts.contains_key("layout_write_bursts_traffic"));
         assert!(!counts.contains_key("layout_write_bursts_effect"));
+        assert!(!counts.contains_key("layout_write_bursts_appearance"));
+        assert!(!counts.contains_key("layout_write_bursts_appearance_changes"));
+        assert!(!counts.contains_key("layout_write_bursts_callbacks"));
     }
 
     #[cfg(target_os = "macos")]

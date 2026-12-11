@@ -36,6 +36,10 @@ objc2-core-foundation = { version = "0.3.2", default-features = false, features 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+[build-dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
 [dev-dependencies]
 ardia-theme = { workspace = true, features = ["test-hooks"] }
 gpui = { workspace = true, features = ["test-support"] }

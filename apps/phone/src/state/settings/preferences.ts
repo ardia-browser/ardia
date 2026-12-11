@@ -1,5 +1,5 @@
 import { sanitizeTheme, type ProfileTheme } from "@ardia/core/src/theme.ts";
-import type { InterfaceStyleChoice, SchemeChoice } from "../../lib/appearance.ts";
+import { BAR_TINTS, type BarTint, type InterfaceStyleChoice, type SchemeChoice } from "../../lib/appearance.ts";
 import { isAutoArchiveInterval, STANDARD_AUTO_ARCHIVE, type AutoArchiveInterval } from "../tabs/tabModels.ts";
 
 export type NightShadeMode = "disabled" | "automatic" | "always";
@@ -29,6 +29,8 @@ export type Preferences = {
   dynamicColors: boolean | null;
   materialYou: boolean;
   barMatchesPage: boolean;
+  barTint: BarTint;
+  tintsNewTabMenu: boolean;
   interfaceStyle: InterfaceStyleChoice;
   schemeChoice: SchemeChoice;
   readerStep: number;
@@ -79,6 +81,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
   dynamicColors: null,
   materialYou: false,
   barMatchesPage: true,
+  barTint: "none",
+  tintsNewTabMenu: false,
   interfaceStyle: "glass",
   schemeChoice: "matchMac",
   readerStep: 2,
@@ -114,6 +118,8 @@ export const PREFERENCE_KEYS: Record<keyof Preferences, string> = {
   dynamicColors: "settings.dynamicColors",
   materialYou: "settings.materialYou",
   barMatchesPage: "settings.barMatchesPage",
+  barTint: "settings.barTint",
+  tintsNewTabMenu: "settings.tintNewTabMenu",
   interfaceStyle: "settings.interfaceStyle",
   schemeChoice: "settings.schemeChoice",
   readerStep: "reader.sizeStep",
@@ -184,6 +190,8 @@ const PARSERS: { [K in keyof Preferences]: (raw: string) => Preferences[K] | und
   dynamicColors: flag,
   materialYou: flag,
   barMatchesPage: flag,
+  barTint: oneOf<BarTint>(BAR_TINTS),
+  tintsNewTabMenu: flag,
   interfaceStyle: oneOf<InterfaceStyleChoice>(["glass", "classic"]),
   schemeChoice: oneOf<SchemeChoice>(["matchMac", "system", "light", "dark"]),
   readerStep: (raw) => (/^\d$/.test(raw) && Number(raw) <= 6 ? Number(raw) : undefined),

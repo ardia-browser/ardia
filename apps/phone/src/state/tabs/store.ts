@@ -37,7 +37,9 @@ import {
   deleteArchived,
   emptyTabs,
   findTab,
+  isPrivateTab,
   launchTabs,
+  moveTab as movedTab,
   moveToSpace,
   openTab,
   reopenLastClosed,
@@ -442,6 +444,14 @@ export function moveTabToSpace(id: string, space: string, spaceName: string | nu
       },
     },
   });
+}
+
+export function moveTabBefore(id: string, before: string | null) {
+  const current = data();
+  const change = movedTab(current, id, before);
+  if (change.data === current) return;
+  apply(change);
+  if (!useTabs.getState().incognito && !isPrivateTab(current, id)) countUsage("grid_tabs_reordered");
 }
 
 export const selectTabById = (id: string | null) => apply(selectTab(data(), id, now()), "afterFrame");

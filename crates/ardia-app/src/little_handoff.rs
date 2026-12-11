@@ -249,12 +249,14 @@ pub fn app_link_opened_from(tab: Option<ardia_state::TabId>) {
 }
 
 impl crate::coordinator::AppCoordinator {
+    #[cfg(target_os = "macos")]
     pub(crate) fn native_of_window(&self, window: &WindowId) -> Option<usize> {
         let engine_window = self.bridge.try_lock()?.windows.by_left(window).copied()?;
         let native = self.hosted_native_window(engine_window)?;
         Some(native.handle().as_ptr() as usize).filter(|native| *native != 0)
     }
 
+    #[cfg(target_os = "macos")]
     pub(crate) fn close_little_ardia_for_app_link(&self, window: &WindowId) {
         let little = self
             .store()

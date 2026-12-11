@@ -6,6 +6,8 @@ pub mod engines;
 pub mod extras;
 pub mod general_subpages;
 pub mod indicator_previews;
+#[cfg(test)]
+mod keyword_phrase_table;
 pub mod keyword_phrases;
 pub(crate) mod memo;
 pub mod mini_window;
@@ -348,6 +350,9 @@ impl SettingsWindowView {
             cx.subscribe_in(&site_input, window, Self::on_site_input),
             cx.observe_window_appearance(window, |this, window, cx| {
                 this.sync(Topics::ALL, window, cx)
+            }),
+            cx.observe_button_layout_changed(window, |this, _, cx| {
+                crate::scale::sync(&this.state, cx);
             }),
             cx.observe_window_activation(window, |this, window, cx| {
                 this.report_pane(window.is_window_active());
@@ -1030,7 +1035,13 @@ impl SettingsWindowView {
                 .is_some_and(extras::official_in_settings),
             official_cli: official
                 .as_deref()
-                .is_some_and(|plugins| extras::official_offered(plugins, "cli")),
+                .is_some_and(|plugins| extras::official_offered(plugins, extras::CONTROL_PLUGIN)),
+            official_cli_installed: official.as_deref().is_some_and(|plugins| {
+                plugins.iter().any(|plugin| {
+                    plugin.name == extras::CONTROL_PLUGIN
+                        && plugin.state == crate::host::OfficialPluginState::Installed
+                })
+            }),
             official_ai: official
                 .as_deref()
                 .is_some_and(|plugins| extras::official_offered(plugins, "ai")),

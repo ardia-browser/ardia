@@ -14,8 +14,10 @@ import {
   deleteArchived,
   emptyTabs,
   forgetAllTabs,
+  gridOrder,
   isLastClosed,
   launchTabs,
+  moveTab,
   moveToSpace,
   openTab,
   reopenLastClosed,
@@ -446,6 +448,71 @@ test("forgetting every tab leaves an unloaded archive unloaded", () => {
   assert.equal(change.data.archive, null);
   assert.equal(change.data.archivedCount, 0);
   assert.equal(change.clearArchived, true);
+});
+
+test("moving a tab before another puts it there in the grid and writes only that tab", () => {
+  const { data, a, b, c } = threeTabs();
+  const change = moveTab(data, c.id, a.id);
+  assert.deepEqual(gridOrder(change.data.open).map((t) => t.id), [c.id, a.id, b.id]);
+  assert.deepEqual(change.put.map((t) => t.id), [c.id]);
+  assert.equal(change.data.selectedId, data.selectedId);
+});
+
+test("moving a tab to the end and to where it already is", () => {
+  const { data, a, b, c } = threeTabs();
+  assert.deepEqual(gridOrder(moveTab(data, a.id, null).data.open).map((t) => t.id), [b.id, c.id, a.id]);
+  assert.equal(moveTab(data, a.id, b.id).data, data);
+  assert.equal(moveTab(data, c.id, null).data, data);
+  assert.equal(moveTab(data, "missing", a.id).data, data);
+});
+
+test("moving between tabs with no room left renumbers the list and keeps the order", () => {
+  let { data, a, b, c } = threeTabs();
+  data = { ...data, open: data.open.map((t) => (t.id === b.id ? { ...t, position: a.position + 1e-7 } : t)) };
+  const change = moveTab(data, c.id, b.id);
+  assert.deepEqual(gridOrder(change.data.open).map((t) => t.id), [a.id, c.id, b.id]);
+  assert.equal(new Set(change.data.open.map((t) => t.position)).size, 3);
+  assert.equal(change.put.length, 3);
+});
+
+test("incognito tabs move among themselves and are never written", () => {
+  let data = threeTabs().data;
+  const p1 = opened(data, "https://p1.example/", 10, { isPrivate: true });
+  data = p1.change.data;
+  const p2 = opened(data, "https://p2.example/", 11, { isPrivate: true });
+  const change = moveTab(p2.change.data, p2.tab.id, p1.tab.id);
+  assert.deepEqual(gridOrder(change.data.privates).map((t) => t.id), [p2.tab.id, p1.tab.id]);
+  assert.deepEqual(change.put, []);
+  assert.equal(moveTab(p2.change.data, p2.tab.id, data.open[0]!.id).data, p2.change.data);
+  assert.equal(moveTab(p2.change.data, data.open[0]!.id, p1.tab.id).data, p2.change.data);
+});
+
+test("reordering in one space never moves another space's tab and never collides with its positions", () => {
+  let { data, a, b, c } = threeTabs();
+  data = {
+    ...data,
+    open: [
+      { ...a, profileSyncId: "work", position: 0 },
+      { ...b, profileSyncId: "personal", position: POSITION_STEP },
+      { ...c, profileSyncId: "work", position: 2 * POSITION_STEP },
+    ],
+    spaces: { current: "work", defaultId: "work", known: ["work", "personal"] },
+  };
+  assert.equal(moveTab(data, b.id, a.id).data, data);
+  const moved = moveTab(data, a.id, null);
+  assert.deepEqual(gridOrder(moved.data.open.filter((t) => t.profileSyncId === "work")).map((t) => t.id), [c.id, a.id]);
+  assert.equal(new Set(moved.data.open.map((t) => t.position)).size, 3);
+  const reordered = moveTab(moved.data, a.id, c.id);
+  assert.deepEqual(gridOrder(reordered.data.open.filter((t) => t.profileSyncId === "work")).map((t) => t.id), [a.id, c.id]);
+  assert.equal(new Set(reordered.data.open.map((t) => t.position)).size, 3);
+});
+
+test("closing a reordered tab and reopening it via Undo restores its reordered grid slot", () => {
+  const { data, a, b, c } = threeTabs();
+  const moved = moveTab(data, c.id, a.id).data;
+  const closed = closeTab(moved, c.id, 20).data;
+  const restored = reopenLastClosed(closed, 21).change.data;
+  assert.deepEqual(gridOrder(restored.open).map((t) => t.id), [c.id, a.id, b.id]);
 });
 
 test("the live tab index and the memoized deck order always match a fresh scan, through any sequence of tab changes", () => {

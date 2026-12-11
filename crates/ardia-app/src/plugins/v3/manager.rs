@@ -22,7 +22,7 @@ pub const STOP_TIMEOUT: Duration = Duration::from_secs(2);
 pub const SHUTDOWN_BUDGET: Duration = Duration::from_secs(4);
 pub const CLOSING: &str = "Ardia is closing";
 pub const STALE_REVIEW: &str =
-    "It changed while you were reviewing it. Review the updated card first, then turn it on.";
+    "It changed while you were reviewing it. Check What it gets on its page, then turn it on.";
 
 #[path = "manager_ops.rs"]
 mod ops;

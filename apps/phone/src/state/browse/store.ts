@@ -124,7 +124,7 @@ export function startBrowser(beforeOpening: () => void = () => undefined, afterT
   archiveDueTabs();
   archiveTimer = setInterval(archiveDueTabs, AUTO_ARCHIVE_CHECK_MS);
   listenToPages(pageEvent);
-  onTabWritesStalled(() => showToast(tabWords.notSaved, "warning"));
+  onTabWritesStalled(() => showToast({ title: tabWords.notSaved, icon: "warning", outcome: "warning" }));
   if (!SCROLL_REST_IS_REPORTED) watchFrontScroll(frontPageId, pictureScrolledOrQuietPage);
   if (!currentPreferences().hasFinishedOnboarding) showOnboarding();
 }
@@ -669,6 +669,18 @@ function trayOrigin() {
 
 export function newTab() {
   presentSearch(trayOrigin(), "", useTabs.getState().incognito);
+}
+
+export function newTabFromPlus() {
+  presentSearch(trayOrigin(), "", useTabs.getState().incognito, null, "rises", "plus");
+}
+
+export function newTabFromStartPlus() {
+  presentSearch(trayOrigin(), "", useTabs.getState().incognito, null, "rises", "startPlus");
+}
+
+export function newTabFromDeckPlus() {
+  presentSearch(trayOrigin(), "", useTabs.getState().incognito, null, "rises", "deckPlus");
 }
 
 export function newIncognitoTab() {

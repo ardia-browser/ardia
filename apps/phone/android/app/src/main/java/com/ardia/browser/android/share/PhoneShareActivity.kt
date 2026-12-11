@@ -47,7 +47,7 @@ class PhoneShareActivity : ComponentActivity() {
             snapshot = snapshot,
             scope = PhoneShare.scope,
             open = { link -> session.shown?.get()?.let { openInMain(it, link) } ?: false },
-            send = { shared, device -> PhoneShare.send(app, session.key, shared, device) },
+            send = { shared, device, space -> PhoneShare.send(app, session.key, shared, device, space) },
             finish = { session.shown?.get()?.finish() },
             cancel = { session.shown?.get()?.finish() },
             syncOffered = SyncOffer.isOffered,
@@ -91,10 +91,18 @@ class PhoneShareActivity : ComponentActivity() {
 object PhoneShare {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    suspend fun send(context: Context, key: String, page: SharedPage, device: SystemDevice): Boolean {
+    suspend fun send(context: Context, key: String, page: SharedPage, device: SystemDevice, spaceId: String?): Boolean {
         val url = page.url ?: return false
         if (!PhoneBrowsingSource.isSyncable(url)) return false
-        val item = ShareSends.Pending(key, url, page.displayTitle, device.id, System.currentTimeMillis(), UsageConsent.window(context))
+        val item = ShareSends.Pending(
+            key = key,
+            url = url,
+            title = page.displayTitle,
+            deviceId = device.id,
+            at = System.currentTimeMillis(),
+            window = UsageConsent.window(context),
+            spaceId = spaceId,
+        )
         ShareSends.record(context, item)
         val sent = ShareSends.send(context, item)
         if (!sent) ShareSends.remove(context, key)

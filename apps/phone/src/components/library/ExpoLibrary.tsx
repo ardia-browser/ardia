@@ -33,7 +33,6 @@ import {
   truncationMode,
 } from "@expo/ui/swift-ui/modifiers";
 import type { BookmarkItem } from "../../platform/sync";
-import { haptics } from "../../state/app/haptics";
 import { copyLink } from "../../state/browse/tabMenus";
 import { bookmarkMatches, bookmarkSections } from "../../state/library/bookmarkSearch";
 import { historyDays, historyDayTitle, historyHost, type HistoryEntry } from "../../state/library/historyTimeline";
@@ -129,7 +128,6 @@ export function LibraryNavigation() {
               role="destructive"
               label={listSheetWords.deleteAll}
               onPress={() => {
-                haptics.warning();
                 deleteAllDownloads();
               }}
             />

@@ -913,6 +913,7 @@ class RunnerTest(unittest.TestCase):
     def test_macos_clippy_runs_beside_the_test_build_and_finishes_before_any_test(self):
         listed = ({"rust-suites": {}}, set(), set(), {}, [])
         with contextlib.ExitStack() as stack, contextlib.redirect_stdout(io.StringIO()):
+            stack.enter_context(patch.object(gpui.os, "cpu_count", return_value=12))
             stack.enter_context(patch.object(gpui, "start_clippy", side_effect=lambda pkgs, target: self.note(("clippy start", tuple(pkgs), target)) or "lint"))
             stack.enter_context(patch.object(gpui, "finish_clippy", side_effect=lambda lint: self.note(("clippy end", lint))))
             stack.enter_context(patch.object(gpui, "build_all_tests", side_effect=lambda *a, **k: (self.note(("build",)), ({}, []))[1]))
@@ -923,6 +924,32 @@ class RunnerTest(unittest.TestCase):
             ["clippy start", "build", "clippy end", "list"],
         )
         self.assertEqual(self.events[0][1:], (("ardia-app-host",), self.scratch / "clippy"))
+
+    def test_macos_clippy_runs_after_the_test_build_on_a_runner_with_few_cores(self):
+        listed = ({"rust-suites": {}}, set(), set(), {}, [])
+        with contextlib.ExitStack() as stack, contextlib.redirect_stdout(io.StringIO()):
+            stack.enter_context(patch.object(gpui.os, "cpu_count", return_value=3))
+            stack.enter_context(patch.object(gpui, "start_clippy", side_effect=lambda pkgs, target: self.note(("clippy start", tuple(pkgs), target)) or "lint"))
+            stack.enter_context(patch.object(gpui, "finish_clippy", side_effect=lambda lint: self.note(("clippy end", lint))))
+            stack.enter_context(patch.object(gpui, "build_all_tests", side_effect=lambda *a, **k: (self.note(("build",)), ({}, []))[1]))
+            stack.enter_context(patch.object(gpui, "list_nextest", side_effect=lambda *a, **k: (self.note(("list",)), listed)[1]))
+            gpui.run_macos(["ardia-app-host"], self.scratch / "macos.json", clippy_target_dir=self.scratch / "clippy")
+        self.assertEqual([e[0] for e in self.events], ["build", "clippy start", "clippy end", "list"])
+
+    def test_macos_build_failure_stops_clippy_at_once_and_reports_the_build_error(self):
+        finished = []
+        def finish(lint, cancel=False):
+            finished.append(cancel)
+            if cancel:
+                raise KeyboardInterrupt
+        with contextlib.ExitStack() as stack, contextlib.redirect_stdout(io.StringIO()):
+            stack.enter_context(patch.object(gpui.os, "cpu_count", return_value=12))
+            stack.enter_context(patch.object(gpui, "start_clippy", return_value="lint"))
+            stack.enter_context(patch.object(gpui, "finish_clippy", side_effect=finish))
+            stack.enter_context(patch.object(gpui, "build_all_tests", side_effect=gpui.subprocess.TimeoutExpired("cargo test --no-run", 2400)))
+            with self.assertRaises(gpui.subprocess.TimeoutExpired):
+                gpui.run_macos(["ardia-app-host"], self.scratch / "macos.json", clippy_target_dir=self.scratch / "clippy")
+        self.assertEqual(finished, [True])
 
     def test_macos_clippy_failure_fails_the_run_after_the_build(self):
         listed = ({"rust-suites": {}}, set(), set(), {}, [])
@@ -1132,10 +1159,20 @@ class ScopeTest(unittest.TestCase):
         self.assertTrue(self.plan("crates/ardia-ui/src/lib.rs")["macos_visual"])
         self.assertEqual(len(self.plan("crates/ardia-state/src/lib.rs")["crates"]), 3)
 
+    def test_a_file_a_crate_embeds_from_outside_the_crates_plans_every_crate(self):
+        for path in ("packages/core/src/tlds.ts", "packages/core/src/bangList.json", "scripts/linux/rpm/ardia.repo"):
+            scope = self.plan(path)
+            self.assertTrue(scope["full"], path)
+            self.assertEqual(scope["crates"], ["ardia-app", "ardia-state", "ardia-ui"], path)
+
     def test_packaging_and_full_matrix(self):
         scope = self.plan("crates/ardia-app/resources/logo.icns")
         self.assertTrue(scope["bundle"])
         self.assertTrue(scope["desktop"])
+        helper = self.plan("scripts/ci/rustup.sh")
+        self.assertTrue(helper["full"])
+        self.assertEqual(len(helper["crates"]), 3)
+        self.assertTrue(helper["macos_attached"])
         for scope in (self.plan("Cargo.lock"), self.plan(full=True)):
             self.assertEqual(len(scope["crates"]), 3)
             self.assertTrue(scope["full"])

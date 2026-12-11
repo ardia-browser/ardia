@@ -10,6 +10,7 @@ import {
   syncNowFeedback,
   chooseFolderTitle,
   couldNotSendDetail,
+  shareFailureDetail,
   createSendDedupe,
   createSendKey,
   isSyncQueuedOffline,
@@ -404,6 +405,18 @@ test("sendDisposition distinguishes published, queued, missingSpace, oversized, 
   assert.equal(couldNotSendDetail("updated", "missingSpace"), "This Space isn’t synced on your Mac anymore.");
   assert.equal(couldNotSendDetail("updated", "oversized"), "This link is too large for Google Drive sync.");
   assert.match(createSendKey(), /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+});
+
+test("each way a page shared to the Mac can fail has one short line", () => {
+  const reasons = ["syncOff", "macGone", "notSent", "expired", "unsupported", "missingSpace", "oversized"] as const;
+  const lines = reasons.map(shareFailureDetail);
+  assert.equal(new Set(lines).size, reasons.length);
+  for (const line of lines) {
+    assert.ok(line.length <= 48, line);
+    assert.ok(line.endsWith("."), line);
+    assert.ok(!line.includes("—"), line);
+  }
+  assert.equal(shareFailureDetail("syncOff"), "Turn on Sync to send pages to your Mac.");
 });
 
 test("the deck shows the Space just picked, not the one native has yet to leave", () => {

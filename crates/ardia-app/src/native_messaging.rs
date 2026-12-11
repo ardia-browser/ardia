@@ -574,12 +574,6 @@ fn discover_hosts(places: &Places, watched: &BTreeSet<String>) -> DiscoveredHost
     }
 }
 
-pub fn installed_hosts(places: &Places) -> (BTreeMap<String, Vec<u8>>, usize) {
-    let watched = watched_host_names(places);
-    let discovered = discover_hosts(places, &watched);
-    (discovered.hosts, discovered.unusable)
-}
-
 fn parse_managed_bytes(bytes: &[u8]) -> BTreeSet<String> {
     serde_json::from_slice::<Value>(bytes)
         .ok()

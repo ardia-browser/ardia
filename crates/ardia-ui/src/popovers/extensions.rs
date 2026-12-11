@@ -17,7 +17,6 @@ pub const POPUP_MIN: (f32, f32) = (25.0, 25.0);
 pub const POPUP_MAX: (f32, f32) = (800.0, 600.0);
 pub const POPUP_EDGE: f32 = 8.0;
 pub const POPUP_GAP: f32 = 6.0;
-pub const MANAGE_URL: &str = "chrome://extensions";
 pub const WEB_STORE_URL: &str = "https://chromewebstore.google.com/category/extensions";
 
 thread_local! {
@@ -147,7 +146,7 @@ pub fn extension_popup(
                 .size_full()
                 .rounded(px(panel::RADIUS))
                 .overflow_hidden()
-                .bg(gpui::white())
+                .bg(c.p.card)
                 .children(body),
         );
     let card = if sized {

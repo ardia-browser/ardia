@@ -132,6 +132,24 @@ public final class SyncModule: Module {
       }
     }
 
+    AsyncFunction("nextShareFailure") { (promise: Promise) in
+      PageViewModule.main(promise) { () -> [String: String]? in
+        guard let item = await PhoneSyncHost.shared.outbox.nextFailure(), let device = item.device, let failure = item.failure else { return nil }
+        return ["id": item.id.uuidString, "device": device.name, "reason": failure.rawValue]
+      }
+    }
+
+    AsyncFunction("acknowledgeShareFailure") { (id: String, reason: String, promise: Promise) in
+      PageViewModule.main(promise) {
+        guard let key = UUID(uuidString: id), let failure = ShareSendFailure(rawValue: reason) else { return }
+        SystemStore.shared?.acknowledgeFailure(key, failure: failure)
+      }
+    }
+
+    Function("setShareTelemetryPrivate") { (isPrivate: Bool) in
+      ShareTelemetryPrivacy.shared.setPrivate(isPrivate)
+    }
+
     AsyncFunction("sendState") { (key: String, promise: Promise) in
       PageViewModule.main(promise) { () -> String? in
         guard let sendKey = UUID(uuidString: key) else { return nil }
@@ -186,6 +204,8 @@ public final class SyncModule: Module {
       sendEvent("onSyncEvent", ["name": "sync.incoming", "tabs": host.incoming.map(SyncPayloads.received)])
     case .inbox(let count):
       sendEvent("onSyncEvent", ["name": "sync.inbox", "count": count])
+    case .shareFailed:
+      sendEvent("onSyncEvent", ["name": "sync.shareFailed"])
     }
   }
 }

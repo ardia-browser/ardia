@@ -162,3 +162,27 @@ test("swipe navigation rejects inherited object keys in saved preferences and le
     assert.deepEqual(importPreferences(stored).values, {}, saved);
   }
 });
+
+test("Bar Tint tints nothing by default, on existing installs too, and is saved under its own key", () => {
+  for (const platform of [undefined, "ios", "android"]) assert.equal(parsePreferences({}, platform).barTint, "none");
+  assert.equal(defaultPreferences().barTint, "none");
+  assert.equal(PREFERENCE_KEYS.barTint, "settings.barTint");
+  assert.equal(serializePreference<"barTint">("bar"), "bar");
+  for (const choice of ["bar", "plus", "none"] as const) assert.equal(parsePreferences({ "settings.barTint": choice }).barTint, choice);
+  for (const junk of ["", "whole", "true", "Bar"]) assert.equal(parsePreferences({ "settings.barTint": junk }).barTint, "none", junk);
+  assert.equal(acceptsPreference("barTint", "none"), true);
+  assert.equal(acceptsPreference("barTint", "false"), false);
+});
+
+test("the old Tint New Tab Button switch was on by default, so a stored value of either kind leaves Bar Tint at None", () => {
+  for (const legacy of ["true", "false", "", "junk"]) assert.equal(parsePreferences({ "settings.tintNewTabButton": legacy }).barTint, "none", legacy);
+  assert.equal(parsePreferences({ "settings.tintNewTabButton": "true", "settings.barTint": "plus" }).barTint, "plus");
+  assert.equal(parsePreferences({ "settings.tintNewTabButton": "false", "settings.barTint": "bar" }).barTint, "bar");
+});
+
+test("Tint New Tab Menu is off by default and is saved under its own key", () => {
+  for (const platform of [undefined, "ios", "android"]) assert.equal(parsePreferences({}, platform).tintsNewTabMenu, false);
+  assert.equal(PREFERENCE_KEYS.tintsNewTabMenu, "settings.tintNewTabMenu");
+  assert.equal(parsePreferences({ "settings.tintNewTabMenu": "true" }).tintsNewTabMenu, true);
+  for (const junk of ["", "on", "1", "TRUE"]) assert.equal(parsePreferences({ "settings.tintNewTabMenu": junk }).tintsNewTabMenu, false, junk);
+});

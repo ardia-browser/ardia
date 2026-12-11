@@ -4,7 +4,7 @@ import { GesturePressable as Pressable } from "./GesturePressable";
 import Animated from "react-native-reanimated";
 import { withAlpha } from "../../lib/color";
 import type { MaterialScheme } from "../../lib/material/schemes";
-import { haptics } from "../../state/app/haptics";
+import { usePageInsecure } from "../../state/browse/hooks";
 import { newTab, switchDeckIncognito } from "../../state/browse/store";
 import { menuOpenedHaptic } from "../../state/browse/tabMenus";
 import type { BrowserTab } from "../../state/tabs/tabModels";
@@ -88,7 +88,8 @@ export function MaterialBottomBarSurface({ scheme, container, children }: { sche
 
 function PageControls({ scheme, tab, order, showsPlus, addressDocked, wash, onTabs, onTabsMenu, onStep, onAddress, onPlus, onMore, onSiteSettings }: MaterialPageBarProps & { scheme: MaterialScheme }) {
   const field = useMaterialRipple();
-  const address = barAddress(tab);
+  const insecure = usePageInsecure(tab.id, tab.url);
+  const address = barAddress(tab, insecure);
   const count = order.length;
   const addressField = useRef<ViewInstance>(null);
   const menuButton = useRef<ViewInstance>(null);
@@ -136,7 +137,7 @@ function PageControls({ scheme, tab, order, showsPlus, addressDocked, wash, onTa
               onLongPress={onLongPress ? () => onLongPress() : openMenuFromField}
               style={[styles.fieldContainer, styles.fieldPressable, { backgroundColor: scheme.surfaceContainerHigh }, addressDocked ? styles.docked : null]}
             >
-              {wash ? <LoadWash testID="materialBarLoadWash" values={wash} tint={materialWashTint(scheme, tab.isPrivate)} cornerRadius={materialShape.full} /> : null}
+              {wash ? <LoadWash testID="materialBarLoadWash" values={wash} tint={materialWashTint(scheme, tab.isPrivate)} cornerRadius={materialShape.full} look="wash" /> : null}
               <MaterialAddressContent address={address} scheme={scheme} testID="materialBarHost" />
               <DownloadIndicator testID="materialBarDownloads" ink={scheme.onSurfaceVariant} scheme={scheme} gesture />
               <MaterialIconButton
@@ -177,11 +178,10 @@ function PageControls({ scheme, tab, order, showsPlus, addressDocked, wash, onTa
 export function MaterialAddressContent({ address, scheme, testID }: { address: ReturnType<typeof barAddress>; scheme: MaterialScheme; testID: string }) {
   return (
     <>
-      {address.isPrivate ? (
-        <Symbol name="eyes" size={materialSize.icon} color={scheme.onSurfaceVariant} />
-      ) : address.insecure ? (
+      {address.isPrivate ? <Symbol name="eyes" size={materialSize.icon} color={scheme.onSurfaceVariant} /> : null}
+      {address.insecure ? (
         <NotSecureLock testID="materialBarNotSecure" size={FIELD_ICON} color={scheme.error} />
-      ) : address.pageUrl ? (
+      ) : address.isPrivate ? null : address.pageUrl ? (
         <Favicon iconUrl={address.iconUrl} pageUrl={address.pageUrl} size={FIELD_ICON} />
       ) : (
         <Symbol name="magnifyingglass" size={materialSize.icon} color={scheme.onSurfaceVariant} />
@@ -218,7 +218,6 @@ function OverviewControls({ scheme, search, incognito, privateCount = 0, onClose
             value={{ text: incognito ? "On" : "Off" }}
             hint={incognito ? "Shows your tabs." : "Shows your Incognito tabs."}
             scheme={scheme}
-            onPressIn={haptics.barPress}
             onPress={switchDeckIncognito}
             onLongPress={closesIncognito && onLongPress ? () => onLongPress() : undefined}
             longPressLabel={closesIncognito ? incognitoWords.closeIncognitoTabs : undefined}
@@ -271,7 +270,6 @@ function OverviewControls({ scheme, search, incognito, privateCount = 0, onClose
             hint={menusShown ? "Touch and hold for more options." : undefined}
             longPressLabel={menusShown && onLongPress ? "More Options" : undefined}
             scheme={scheme}
-            onPressIn={haptics.barPress}
             onPress={newTab}
             onLongPress={menusShown && onLongPress ? () => onLongPress() : undefined}
           />
@@ -304,7 +302,7 @@ function StartControls({ scheme, incognito, onSearch }: MaterialStartBarProps & 
 }
 
 export function MaterialBarIconButton({ testID, icon, label, hint, scheme, turned = false, onPress }: { testID: string; icon: SymbolName; label: string; hint?: string; scheme: MaterialScheme; turned?: boolean; onPress: () => void }) {
-  return <MaterialIconButton testID={testID} icon={icon} label={label} hint={hint} scheme={scheme} turned={turned} onPressIn={haptics.barPress} onPress={onPress} />;
+  return <MaterialIconButton testID={testID} icon={icon} label={label} hint={hint} scheme={scheme} turned={turned} onPress={onPress} />;
 }
 
 const styles = StyleSheet.create({

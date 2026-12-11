@@ -38,6 +38,8 @@ public final class PageViewModule: Module {
 
     Constant("obscuresInsets") { true }
 
+    Constant("softScrollEdges") { if #available(iOS 26.0, *) { return true }; return false }
+
     Constant("reportsDrawn") { true }
 
     Constant("reportsHosted") { true }
@@ -111,6 +113,10 @@ public final class PageViewModule: Module {
 
     AsyncFunction("stopLoading") { (pageID: String) in
       try MainActor.assumeIsolated { try PhonePages.shared.require(pageID).stopLoading() }
+    }.runOnQueue(.main)
+
+    AsyncFunction("visitDespiteCertificate") { (pageID: String, token: String) -> Bool in
+      try MainActor.assumeIsolated { try PhonePages.shared.require(pageID).visitDespiteCertificate(token: token) }
     }.runOnQueue(.main)
 
     AsyncFunction("goBack") { (pageID: String) -> Bool in

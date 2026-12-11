@@ -809,13 +809,12 @@ impl OnboardingWindowView {
         self.importing = Some(source);
         self.import_after = self.host.import_progress().map(|p| p.run);
         self.import_kept.replace(None);
-        let id = self
-            .tiles
-            .iter()
-            .find(|t| t.source == source)
-            .and_then(|t| t.import_id)
-            .unwrap_or(source.key());
-        crate::import::request_source(id, cx);
+        let tile = self.tiles.iter().find(|t| t.source == source);
+        let id = tile.and_then(|t| t.import_id).unwrap_or(source.key());
+        let name = tile
+            .filter(|t| t.found)
+            .map_or(source.name(), |t| t.name.as_str());
+        crate::import::request_source(id, name, cx);
         self.host.open_utility_window(UtilityWindowKind::Import);
         cx.notify();
     }

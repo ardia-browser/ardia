@@ -2,15 +2,22 @@ import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import test from "node:test";
 import type { PhoneInbox, SyncedProfile, SyncedView } from "../../platform/sync.ts";
+import { dismissToast, useToasts, watchToastOutcomes } from "../toasts/store.ts";
+import { launchTabs, openTab } from "../tabs/tabsState.ts";
 import type { TabSpaces } from "../tabs/spaces.ts";
 import type { FeedVisit } from "./historyFeed.ts";
 
 const dependency = `data:text/javascript,${encodeURIComponent(`
   import { createStore } from ${JSON.stringify(import.meta.resolve("zustand/vanilla"))};
-  export const state = { counts: [], read: null, visits: [], reads: 0, inbox: [], applied: [], view: null, preferences: {}, preferenceError: null, deleteError: null };
+  export const AppState = {}, Platform = { OS: "ios" };
+  export const state = { counts: [], read: null, visits: [], reads: 0, inbox: [], applied: [], view: null, preferences: {}, preferenceError: null, deleteError: null, clearWebsiteError: null, hapticEvents: [], sendResult: null };
   export const useTabs = createStore(() => ({ incognito: false, spaces: { current: null, defaultId: null, known: [] } }));
   export const sync = {
     deviceId: () => null,
+    send: async () => state.sendResult !== null,
+    status: async () => ({ phase: "updated", isDemo: false }),
+    syncNow: async () => {},
+    sendState: async () => state.sendResult,
     inbox: async () => state.inbox,
     inboxApplied: async (ids) => { state.applied.push(...ids); },
     view: async () => state.view,
@@ -44,18 +51,23 @@ const dependency = `data:text/javascript,${encodeURIComponent(`
   export const settled = async (call, fallback) => {
     try { return await call(); } catch { return fallback; }
   };
-  export const pages = { forgetNightShadeVerdicts: async () => {}, clearsWebsiteDataSince: () => true };
-  export const downloads = {}, blocking = {}, haptics = {}, searchEngines = [];
+  export const pages = {
+    forgetNightShadeVerdicts: async () => {},
+    clearWebsiteData: async () => { if (state.clearWebsiteError) throw state.clearWebsiteError; },
+    clearsWebsiteDataSince: () => true,
+  };
+  export const haptic = (event) => state.hapticEvents.push(event);
+  export const downloads = {}, blocking = {}, searchEngines = [];
   export const appVersion = () => "", openTab = () => {}, dismissSearch = () => {}, openRemote = () => {},
-    openNewTab = () => {}, countUsage = () => {}, markFailuresSeen = () => {},
+    openNewTab = () => {}, countUsage = () => {}, countPublicUsage = () => {}, markFailuresSeen = () => {},
     nightShadeDefaultChanged = () => {}, openExternal = () => {}, shareLinkList = () => {}, openPage = () => {},
-    applySearchEngine = () => {}, showToast = () => {}, clearArchivedTabs = () => {}, currentTabs = () => {},
+    applySearchEngine = () => {}, clearArchivedTabs = () => {}, currentTabs = () => {},
     setAutoArchiveInterval = () => {}, refreshAppIcon = () => {}, closeSettings = () => {}, currentPreferences = () => {},
     savePreference = () => {}, setPreference = () => {}, showPreference = () => {},
     applyTabSpaces = () => {}, setTabProfile = () => {}, showDeck = () => {}, useBrowse = {},
     isDemoSession = () => false, pasteText = () => {}, useOnboarding = {}, feedSources = () => {},
     noteStopSyncing = () => {}, labTrace = () => {}, receiveSentTabs = () => [], setIncognito = () => {},
-    updateTabById = () => {}, TOAST_LONG_DURATION_MS = 0, updateToast = () => {};
+    updateTabById = () => {};
 `)}`;
 
 const stubbed = new Set([
@@ -63,7 +75,7 @@ const stubbed = new Set([
   "../store/browserDatabase", "../store/database", "../tabs/store", "../telemetry/telemetry", "../downloads/outcomes",
   "../app/launchFlags", "../../platform/sync", "../onboarding/store", "../settings/passwords", "../../platform/lab",
   "../page/actions", "../../platform/appInfo", "../app/haptics", "../../platform/blocking", "../../platform/pages",
-  "../../platform/system", "../search/omnibox", "../toasts/store", "../settings/appIcon", "../settings/nav", "../settings/store",
+  "../../platform/system", "../search/omnibox", "../settings/appIcon", "../settings/nav", "../settings/store",
 ].map((path) => new URL(path, import.meta.url).href));
 
 const storeUrl = new URL("./store.ts", import.meta.url).href;
@@ -74,6 +86,7 @@ const hookedParents = new Set([storeUrl, settingsUrl, syncActionsUrl, syncStoreU
 const hook = registerHooks({
   resolve(specifier, context, nextResolve) {
     const parent = context.parentURL;
+    if (parent === syncActionsUrl && specifier === "react-native") return { url: dependency, shortCircuit: true };
     if (!parent || !hookedParents.has(parent) || !specifier.startsWith(".") || specifier.endsWith(".ts")) return nextResolve(specifier, context);
     if (stubbed.has(new URL(specifier, parent).href)) return { url: dependency, shortCircuit: true };
     return nextResolve(`${specifier}.ts`, context);
@@ -92,12 +105,15 @@ const { state, useTabs } = await import(dependency) as {
     preferences: Record<string, string>;
     preferenceError: Error | null;
     deleteError: Error | null;
+    clearWebsiteError: Error | null;
+    hapticEvents: string[];
+    sendResult: "oversized" | null;
   };
   useTabs: { setState(patch: { incognito?: boolean; spaces?: TabSpaces }): void };
 };
 const { closeLibrary, deleteHistoryEntries, HIDDEN_HISTORY_KEY, loadHistory, loadMoreHistory, openLibrary, useLibrary } = await import("./store.ts");
 const { clearBrowsingData } = await import("../settings/actions.ts");
-const { applyInbox } = await import("../sync/actions.ts");
+const { applyInbox, sendTab } = await import("../sync/actions.ts");
 const { EMPTY_VIEW, OFF_STATUS, useSync } = await import("../sync/store.ts");
 hook.deregister();
 
@@ -529,4 +545,67 @@ test("same-Space History additions replace the page without clearing its visible
   await reloaded;
   assert.deepEqual(urls(), [added.url, ...rows.slice(0, shown.length).map((row) => row.url)]);
   closeLibrary();
+});
+
+test("a native website clear failure shows an error and skips the success haptic", async () => {
+  const choice = { history: false, cache: true, cookies: true, archive: false };
+  state.hapticEvents.length = 0;
+  state.clearWebsiteError = new Error("native clear failed");
+  try {
+    await clearBrowsingData(choice, "allTime");
+    assert.deepEqual(state.hapticEvents, []);
+    assert.equal(useToasts.getState().toast?.outcome, "error");
+
+    state.clearWebsiteError = null;
+    await clearBrowsingData(choice, "allTime");
+    assert.deepEqual(state.hapticEvents, ["success"]);
+    assert.equal(useToasts.getState().toast?.title, "Cleared Browsing Data");
+  } finally {
+    state.clearWebsiteError = null;
+    dismissToast();
+  }
+});
+
+test("a failed send retried while its toast is visible gets a fresh error toast", async () => {
+  const { tab } = openTab(launchTabs([], 0), { url: "https://example.com/", origin: "typed", isPrivate: false }, 0, "retry");
+  const mac = { id: "mac", name: "Mac", kind: "mac", lastSeen: null, isCurrent: false, canReceiveTabs: true };
+  try {
+    await sendTab(tab, mac);
+    const first = useToasts.getState().toast;
+    assert.equal(first?.outcome, "error");
+
+    await sendTab(tab, mac);
+    const retry = useToasts.getState().toast;
+    assert.equal(retry?.outcome, "error");
+    assert.equal(retry?.title, first?.title);
+    assert.notEqual(retry?.id, first?.id);
+  } finally {
+    dismissToast();
+  }
+});
+
+test("an oversized send fires error feedback when its sending toast updates in place", async () => {
+  const { tab } = openTab(launchTabs([], 0), { url: "https://example.com/oversized", origin: "typed", isPrivate: false }, 0, "oversized");
+  const mac = { id: "mac", name: "Mac", kind: "mac", lastSeen: null, isCurrent: false, canReceiveTabs: true };
+  const feedback: string[] = [];
+  const stages: string[] = [];
+  const stopFeedback = watchToastOutcomes((event) => feedback.push(event));
+  const stopStages = useToasts.subscribe(({ toast }) => { if (toast) stages.push(toast.stage); });
+  state.sendResult = "oversized";
+  try {
+    await sendTab(tab, mac);
+    assert.equal(useToasts.getState().toast?.stage, "sending");
+    const sendingId = useToasts.getState().toast?.id;
+    assert.deepEqual(feedback, []);
+
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.deepEqual(stages, ["sending", "failed"]);
+    assert.equal(useToasts.getState().toast?.id, sendingId);
+    assert.deepEqual(feedback, ["error"]);
+  } finally {
+    stopFeedback();
+    stopStages();
+    state.sendResult = null;
+    dismissToast();
+  }
 });

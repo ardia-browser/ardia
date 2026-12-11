@@ -19,6 +19,7 @@ public final class PhoneSyncHost {
     case view
     case incoming
     case inbox(Int)
+    case shareFailed
   }
 
   nonisolated static let inboxStore = PhoneInbox(file: folder.appending(path: "inbox.json"))
@@ -32,8 +33,7 @@ public final class PhoneSyncHost {
   private var announced = Set<String>()
   private(set) var incoming: [ReceivedTab] = []
   private let exporter = WidgetExporter()
-  private var sharesInFlight = Set<UUID>()
-  static let shareSyncWait: Duration = .seconds(20)
+  private(set) lazy var outbox = ShareOutbox { PhoneSyncHost.shared }
 
   var widgetColorChoice: String? {
     didSet { if widgetColorChoice != oldValue { exportWidget() } }
@@ -69,6 +69,7 @@ public final class PhoneSyncHost {
     )
     service = SyncService()
     service.source = source
+    service.afterBackgroundRefresh = { [weak self] in await self?.drainOutbox() }
     source.onReceived = { [weak self] tabs in self?.announce(tabs) }
     inbox.onChange = { [weak self] count in
       Task { @MainActor in self?.listener?(.inbox(count)) }
@@ -83,18 +84,36 @@ public final class PhoneSyncHost {
     launched = true
     LegacySettings.applyAtLaunch()
     SyncService.registerBackgroundRefresh()
+    ShareOutbox.registerProcessingTask()
+    outbox.observeSignal()
     inbox.load()
     service.start()
+    scheduleShareProcessing()
     track()
   }
 
   public func sceneBecameActive() {
     service.appBecameActive()
     PhoneLogins.shared.refresh()
+    Task { await drainOutbox() }
   }
 
   public func sceneWillResignActive() {
     service.appWillResignActive()
+    scheduleShareProcessing()
+  }
+
+  func scheduleShareProcessing() {
+    guard !PhoneTestBuild.isDemo, !isDemo, service.isEnabled || SystemStore.shared?.hasPendingSends == true else { return }
+    ShareOutbox.scheduleProcessing()
+  }
+
+  func drainOutbox() async {
+    await outbox.drain()
+  }
+
+  func shareFailuresChanged() {
+    listener?(.shareFailed)
   }
 
   func ready() async -> SyncService {
@@ -216,6 +235,7 @@ public final class PhoneSyncHost {
 
   private func trackStatus(_ current: Int) {
     let service = service
+    let lastSynced = service.lastSynced
     withObservationTracking {
       _ = (service.phase, service.isEnabled, service.pendingDownloads, service.lastSynced, service.folderName, service.deviceName, service.selectedProfileId)
     } onChange: { [weak self] in
@@ -223,6 +243,9 @@ public final class PhoneSyncHost {
         guard let self, self.generation == current else { return }
         self.listener?(.status)
         self.trackStatus(current)
+        if !self.outbox.draining, service.lastSynced != lastSynced, SystemStore.shared?.hasPendingSends == true {
+          await self.drainOutbox()
+        }
       }
     }
   }
@@ -239,34 +262,11 @@ public final class PhoneSyncHost {
         self.trackView(current)
       }
     }
-    if !isDemo, let store = SystemStore.shared { exporter.export(widget, into: store) }
+    if let store = SystemStore.shared { exporter.export(widget, into: store) }
   }
 
   private func exportWidget() {
-    guard !isDemo, let store = SystemStore.shared else { return }
+    guard let store = SystemStore.shared else { return }
     exporter.export(WidgetExporter.snapshot(sync: service, colorChoice: widgetColorChoice), into: store)
   }
-
-  func sendFromShareSheet(_ item: SystemInboxItem, to target: SystemDevice, store: SystemStore) {
-    guard !isDemo, !sharesInFlight.contains(item.id) else { return }
-    guard let url = item.url.flatMap(URL.init(string:)) else { return store.removeFromInbox(item.id) }
-    sharesInFlight.insert(item.id)
-    Task { @MainActor in
-      defer { sharesInFlight.remove(item.id) }
-      let deadline = ContinuousClock.now + Self.shareSyncWait
-      while !canAnswerShare(for: target), ContinuousClock.now < deadline {
-        try? await Task.sleep(for: .milliseconds(250))
-      }
-      guard canAnswerShare(for: target) else { return }
-      guard service.isEnabled, let device = service.snapshot.devices.first(where: { $0.id == target.id }) else {
-        return store.removeFromInbox(item.id)
-      }
-      if await service.send(url: url, title: item.title, to: device, key: item.id) { store.removeFromInbox(item.id) }
-    }
-  }
-
-  private func canAnswerShare(for target: SystemDevice) -> Bool {
-    !service.isEnabled || service.phase == .updated || service.snapshot.devices.contains { $0.id == target.id }
-  }
 }
-

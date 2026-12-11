@@ -1,4 +1,4 @@
-import type { ConnectResult, PhraseCheck, SendState, SyncedDevice, SyncedProfile, SyncedView, SyncPhase, SyncStatus } from "../../platform/sync.ts";
+import type { ConnectResult, PhraseCheck, SendState, ShareSendFailure, SyncedDevice, SyncedProfile, SyncedView, SyncPhase, SyncStatus } from "../../platform/sync.ts";
 import { copy } from "../../lib/platformCopy.ts";
 import { syncWords } from "../../lib/sharedWords.ts";
 import type { BrowserTab } from "../tabs/tabModels.ts";
@@ -232,6 +232,18 @@ export function queuedSendDetail(phase: SyncPhase): string {
 }
 
 export const COULD_NOT_SEND_DETAIL = "Check your connection and try again.";
+
+export function shareFailureDetail(reason: ShareSendFailure): string {
+  switch (reason) {
+    case "syncOff": return "Turn on Sync to send pages to your Mac.";
+    case "macGone": return "This Mac isn’t syncing with this iPhone.";
+    case "notSent": return "Ardia will keep trying.";
+    case "expired": return "The send expired after a week.";
+    case "unsupported": return "Ardia only sends web pages.";
+    case "missingSpace": return "This Space is no longer synced to your Mac.";
+    case "oversized": return "This link is too large to sync.";
+  }
+}
 
 export function couldNotSendDetail(phase: SyncPhase, state: SendState | null = null): string {
   if (state === "missingSpace") return "This Space isn’t synced on your Mac anymore.";

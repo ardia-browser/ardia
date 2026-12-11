@@ -4,25 +4,14 @@ use ardia_state::settings::SettingsPatch;
 use ardia_state::{Action, NewTab, TabId};
 use gpui::{Bounds, Pixels, TestAppContext};
 
-use super::support::{Browser, apply_settings_and_redraw as settings};
+use super::support::{Browser, FRAME, SteppedClock, apply_settings_and_redraw as settings};
 use crate::UiHost as _;
 use crate::mock::HostCall;
 use crate::onboarding::tour::{self, Rect, Shown};
 use crate::sidebar::motion_clock;
 
-const FRAME: Duration = Duration::from_millis(16);
-
-struct SteppedClock;
-
-impl Drop for SteppedClock {
-    fn drop(&mut self) {
-        motion_clock::run_freely();
-    }
-}
-
 fn open(cx: &mut TestAppContext) -> (SteppedClock, Browser) {
-    motion_clock::step_by_hand();
-    (SteppedClock, Browser::open(cx))
+    (SteppedClock::start(), Browser::open(cx))
 }
 
 fn wait(browser: &Browser, cx: &mut TestAppContext, by: Duration) {

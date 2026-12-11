@@ -27,7 +27,7 @@ if [ "$key_only" = true ]; then
     echo "pod-install: $ios/Podfile.lock pins no hermes-engine, React-Core-prebuilt or ReactNativeDependencies version" >&2
     exit 1
   fi
-  echo "react-native-artifacts-v1-$(printf '%s\n' "$pins" | shasum -a 256 | cut -c1-16)"
+  echo "react-native-artifacts-v1-$(printf '%s\n' "$pins" | git hash-object --stdin | cut -c1-16)"
   exit 0
 fi
 

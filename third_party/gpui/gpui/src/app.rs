@@ -3650,7 +3650,7 @@ impl App {
             self.last_render_image_drops = render_drops;
         }
         for window in self.windows.values_mut().flatten() {
-            if sweep_all || window.has_deferred_atlas_drops {
+            if sweep_all {
                 window.sweep_unused_atlas_images();
             }
         }

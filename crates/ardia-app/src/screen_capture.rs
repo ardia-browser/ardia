@@ -26,6 +26,7 @@ struct Cache {
     thumbs: HashMap<String, (Arc<gpui::Image>, Instant)>,
     thumbs_loading: bool,
     active_limit: usize,
+    generation: u64,
     #[cfg(any(test, target_os = "macos"))]
     preview_picker: String,
     #[cfg(any(test, target_os = "macos"))]
@@ -202,6 +203,8 @@ pub fn clear_thumbs() {
     with_cache(|cache| {
         cache.thumbs.clear();
         cache.active_limit = 0;
+        cache.thumbs_loading = false;
+        cache.generation = cache.generation.wrapping_add(1);
     });
 }
 
@@ -448,12 +451,17 @@ mod mac {
     pub(super) fn capture(
         ids: Vec<String>,
         width: f64,
+        generation: u64,
         batch: Option<PreviewBatch>,
         notify: Notify,
     ) {
         with_content(move |content| {
             let Some(content) = content else {
-                with_cache(|cache| cache.thumbs_loading = false);
+                with_cache(|cache| {
+                    if cache.generation == generation {
+                        cache.thumbs_loading = false;
+                    }
+                });
                 if let Some(batch) = &batch {
                     batch.failed();
                 }
@@ -474,14 +482,23 @@ mod mac {
                         }
                     }
                     if pending.fetch_sub(1, std::sync::atomic::Ordering::AcqRel) == 1 {
-                        with_cache(|cache| cache.thumbs_loading = false);
-                        if let Some(batch) = &batch {
-                            batch.found(
-                                missing.load(std::sync::atomic::Ordering::Acquire),
-                                *flat.lock(),
-                            );
+                        let current = with_cache(|cache| {
+                            if cache.generation == generation {
+                                cache.thumbs_loading = false;
+                                true
+                            } else {
+                                false
+                            }
+                        });
+                        if current {
+                            if let Some(batch) = &batch {
+                                batch.found(
+                                    missing.load(std::sync::atomic::Ordering::Acquire),
+                                    *flat.lock(),
+                                );
+                            }
+                            notify();
                         }
-                        notify();
                     }
                 }
             };
@@ -513,7 +530,9 @@ mod mac {
                     let got = found.as_ref().map(|(_, flatness)| *flatness);
                     if let Some((found, _)) = found {
                         with_cache(|cache| {
-                            store_thumb(cache, id.clone(), found, Instant::now());
+                            if cache.generation == generation {
+                                store_thumb(cache, id.clone(), found, Instant::now());
+                            }
                         });
                     }
                     finish(got);
@@ -594,7 +613,7 @@ pub fn thumbnails(
         return HashMap::new();
     }
     let active_ids = &ids[..ids.len().min(MAX_CAPTURE_SOURCES)];
-    let (found, stale, batch) = with_cache(|cache| {
+    let (found, stale, generation, batch) = with_cache(|cache| {
         prune_thumbs(cache, Instant::now());
         cache.active_limit = MAX_CACHED_THUMBS.max(active_ids.len());
         let found: HashMap<String, Arc<gpui::Image>> = active_ids
@@ -622,13 +641,13 @@ pub fn thumbnails(
         if stale {
             cache.thumbs_loading = true;
         }
-        (found, stale, batch)
+        (found, stale, cache.generation, batch)
     });
     if stale {
         #[cfg(target_os = "macos")]
-        mac::capture(active_ids.to_vec(), width, batch, notify);
+        mac::capture(active_ids.to_vec(), width, generation, batch, notify);
         #[cfg(not(target_os = "macos"))]
-        let _ = (notify, batch, picker);
+        let _ = (notify, generation, batch, picker);
     }
     found
 }

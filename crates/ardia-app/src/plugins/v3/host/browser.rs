@@ -779,7 +779,7 @@ pub fn tabs_module_with_watch(ctx: &Arc<PluginCtx>, watch: bool) -> HostModule {
                     private_windows,
                 )?;
                 Ok(
-                    ardia_state::tab_layout::TabLayout::of(&state, &window, profile.as_ref())
+                    ardia_state::saved_layout::SavedLayout::of(&state, &window, profile.as_ref())
                         .map_or(Value::Null, |layout| super::layout::layout_json(&layout)),
                 )
             },

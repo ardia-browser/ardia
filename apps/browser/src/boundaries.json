@@ -3302,7 +3302,7 @@
         "crates/ardia-app/src/plugins/v3/host/layout.rs#a_bad_entry_anywhere_refuses_the_whole_layout_and_says_where",
         "crates/ardia-app/src/plugins/v3/host/layout.rs#titles_are_clipped_and_only_web_or_image_favicons_are_kept",
         "crates/ardia-app/src/plugins/v3/host/browser.rs#fn restore_layout(",
-        "crates/ardia-state/src/tab_layout.rs#MAX_LAYOUT_TABS",
+        "crates/ardia-state/src/saved_layout.rs#MAX_LAYOUT_TABS",
         "crates/ardia-state/src/actions/layout_restore.rs#fn check_layout(",
         "crates/ardia-state/tests/layout_restore.rs#a_layout_that_cannot_be_placed_changes_nothing",
         "crates/ardia-app/src/plugins/v3/tests.rs#a_plugin_saves_a_window_layout_and_puts_it_back_whole_or_not_at_all"

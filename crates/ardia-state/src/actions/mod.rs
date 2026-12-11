@@ -96,7 +96,7 @@ pub struct Outcome {
     pub counts: Vec<(&'static str, u64)>,
     pub reopened: Option<Reopened>,
     pub reopened_tabs: Vec<(TabId, TabId)>,
-    pub layout: Option<crate::tab_layout::RestoredLayout>,
+    pub layout: Option<crate::saved_layout::RestoredLayout>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

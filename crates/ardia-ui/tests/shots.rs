@@ -1424,6 +1424,84 @@ mod mac {
         }
     }
 
+    fn shoot_a_saved_layout_put_back() {
+        let mut tabs: Vec<TabId> = Vec::new();
+        let mut shot = Shot::open(|host, window| tabs = titled_tabs(host, window, 9));
+        for tab in &tabs[..3] {
+            shot.act(Action::SetPin {
+                tab: tab.clone(),
+                pin: Some(ardia_state::model::TabPin::TILE),
+            });
+        }
+        shot.act(Action::AddToTileFolder {
+            tabs: vec![tabs[1].clone()],
+            onto: tabs[0].clone(),
+            before: None,
+        });
+        shot.act(Action::SetPin {
+            tab: tabs[3].clone(),
+            pin: Some(ardia_state::model::TabPin::Row),
+        });
+        shot.act(Action::GroupTabs {
+            tabs: tabs[4..7].to_vec(),
+            name: "Work".into(),
+            pinned: false,
+        });
+        shot.act(Action::GroupTabs {
+            tabs: tabs[5..7].to_vec(),
+            name: "Specs".into(),
+            pinned: false,
+        });
+        let work = shot
+            .host
+            .store()
+            .snapshot()
+            .group_of(tabs[4].as_str())
+            .map(|g| g.id.clone())
+            .expect("the group");
+        shot.act(Action::UpdateGroup {
+            group: work,
+            patch: ardia_state::actions::GroupPatch {
+                color: Some(Some(ardia_state::groups::GroupColor::Blue)),
+                ..Default::default()
+            },
+        });
+        shot.act(Action::SplitTabs {
+            tabs: tabs[7..9].to_vec(),
+            orientation: ardia_state::model::Orientation::Horizontal,
+        });
+        shot.act(Action::ActivateTab {
+            tab: tabs[7].clone(),
+        });
+        shot.save("restore-layout-saved", 0, 560);
+        let saved = ardia_state::saved_layout::SavedLayout::of(
+            &shot.host.store().snapshot(),
+            &shot.window,
+            None,
+        )
+        .expect("the window's layout");
+        shot.act(Action::CloseTabs {
+            tabs: tabs[4..].to_vec(),
+            last_closes_window: false,
+        });
+        for site in ["elsewhere", "another"] {
+            shot.act(Action::NewTab {
+                window: shot.window.clone(),
+                tab: NewTab {
+                    url: Some(format!("https://{site}.example/")),
+                    ..NewTab::default()
+                },
+            });
+        }
+        shot.save("restore-layout-changed", 0, 560);
+        shot.act(Action::RestoreLayout {
+            window: shot.window.clone(),
+            layout: Box::new(saved),
+            close_others: true,
+        });
+        shot.save("restore-layout-restored", 0, 560);
+    }
+
     fn shoot_grouping_across_a_nested_group() {
         let mut shot = Shot::open(|host, window| {
             let tabs = titled_tabs(host, window, 4);
@@ -3968,6 +4046,7 @@ export default function Faces(_props: any, _cx: any) {
                 film_a_top_app_held_on_a_sidebar_tab,
             ),
             ("nested-group", shoot_grouping_across_a_nested_group),
+            ("restore-layout", shoot_a_saved_layout_put_back),
             (
                 "rapid-close-rename",
                 film_rapid_closes_landing_on_the_next_row,

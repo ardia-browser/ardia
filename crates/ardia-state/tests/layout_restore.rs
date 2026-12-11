@@ -4,9 +4,9 @@ use ardia_state::actions::{Action, NewTab, Outcome};
 use ardia_state::groups::GroupColor;
 use ardia_state::ids::{ProfileId, TabId, WindowId};
 use ardia_state::model::{Orientation, PageKind, TabPin};
-use ardia_state::tab_layout::{
+use ardia_state::saved_layout::{
     LayoutFolder, LayoutGroup, LayoutPin, LayoutSlot, LayoutSplit, LayoutTab, MAX_LAYOUT_TABS,
-    TabLayout,
+    SavedLayout,
 };
 use ardia_state::windows::WindowKind;
 use common::{World, check_invariants, reloaded};
@@ -35,7 +35,7 @@ fn grouped(site: &str, group: usize) -> LayoutTab {
     }
 }
 
-fn shape(mut layout: TabLayout) -> TabLayout {
+fn shape(mut layout: SavedLayout) -> SavedLayout {
     layout.window = None;
     layout.profile = None;
     for tab in &mut layout.tabs {
@@ -55,7 +55,7 @@ fn shape(mut layout: TabLayout) -> TabLayout {
     layout
 }
 
-fn restore(w: &mut World, window: &WindowId, layout: TabLayout, close_others: bool) -> Outcome {
+fn restore(w: &mut World, window: &WindowId, layout: SavedLayout, close_others: bool) -> Outcome {
     w.act(Action::RestoreLayout {
         window: window.clone(),
         layout: Box::new(layout),
@@ -70,8 +70,8 @@ fn pins(w: &World, window: &WindowId) -> Vec<TabId> {
         .collect()
 }
 
-fn whole_layout() -> TabLayout {
-    TabLayout {
+fn whole_layout() -> SavedLayout {
+    SavedLayout {
         tabs: vec![
             LayoutTab {
                 folder: Some(0),
@@ -135,7 +135,7 @@ fn whole_layout() -> TabLayout {
             },
         ],
         active: Some(8),
-        ..TabLayout::default()
+        ..SavedLayout::default()
     }
 }
 
@@ -157,13 +157,13 @@ fn a_whole_layout_comes_back_in_one_step_and_reads_back_the_same() {
     assert!(starter.iter().all(|t| !w.state.tabs.contains_key(t)));
     assert_eq!(w.active(&win), made.tabs[8]);
     assert_eq!(outcome.tab.as_ref(), Some(&made.tabs[8]));
-    let read = TabLayout::of(&w.state, &win, None).expect("the window's layout");
+    let read = SavedLayout::of(&w.state, &win, None).expect("the window's layout");
     assert_eq!(shape(read), shape(layout));
     check_invariants(&w.state);
     let back = reloaded(&w.state, w.now + 1);
     check_invariants(&back);
     assert_eq!(
-        shape(TabLayout::of(&back, &win, None).expect("the reloaded layout")),
+        shape(SavedLayout::of(&back, &win, None).expect("the reloaded layout")),
         shape(whole_layout()),
         "the layout survives a relaunch"
     );
@@ -189,11 +189,11 @@ fn restored_tabs_come_back_asleep_with_their_saved_titles_and_icons() {
 
 #[test]
 fn a_layout_that_cannot_be_placed_changes_nothing() {
-    let broken: Vec<(&str, TabLayout)> = vec![
-        ("no tabs", TabLayout::default()),
+    let broken: Vec<(&str, SavedLayout)> = vec![
+        ("no tabs", SavedLayout::default()),
         (
             "groups in a loop",
-            TabLayout {
+            SavedLayout {
                 tabs: vec![page("a.example"), grouped("b.example", 0)],
                 groups: vec![
                     LayoutGroup {
@@ -205,75 +205,75 @@ fn a_layout_that_cannot_be_placed_changes_nothing() {
                         ..LayoutGroup::default()
                     },
                 ],
-                ..TabLayout::default()
+                ..SavedLayout::default()
             },
         ),
         (
             "a missing group",
-            TabLayout {
+            SavedLayout {
                 tabs: vec![page("a.example"), grouped("b.example", 3)],
-                ..TabLayout::default()
+                ..SavedLayout::default()
             },
         ),
         (
             "a missing parent",
-            TabLayout {
+            SavedLayout {
                 tabs: vec![grouped("a.example", 0)],
                 groups: vec![LayoutGroup {
                     parent: Some(4),
                     ..LayoutGroup::default()
                 }],
-                ..TabLayout::default()
+                ..SavedLayout::default()
             },
         ),
         (
             "a tile in a group",
-            TabLayout {
+            SavedLayout {
                 tabs: vec![LayoutTab {
                     group: Some(0),
                     ..pinned("a.example", LayoutPin::Tile)
                 }],
                 groups: vec![LayoutGroup::default()],
-                ..TabLayout::default()
+                ..SavedLayout::default()
             },
         ),
         (
             "a pinned row in an unpinned group",
-            TabLayout {
+            SavedLayout {
                 tabs: vec![LayoutTab {
                     group: Some(0),
                     ..pinned("a.example", LayoutPin::Row)
                 }],
                 groups: vec![LayoutGroup::default()],
-                ..TabLayout::default()
+                ..SavedLayout::default()
             },
         ),
         (
             "a row in a folder",
-            TabLayout {
+            SavedLayout {
                 tabs: vec![LayoutTab {
                     folder: Some(0),
                     ..pinned("a.example", LayoutPin::Row)
                 }],
                 folders: vec![LayoutFolder::default()],
-                ..TabLayout::default()
+                ..SavedLayout::default()
             },
         ),
         (
             "a split of one",
-            TabLayout {
+            SavedLayout {
                 tabs: vec![page("a.example"), page("b.example")],
                 splits: vec![LayoutSplit {
                     id: None,
                     orientation: Orientation::Horizontal,
                     slots: vec![LayoutSlot::Pane { size: 1.0, tab: 0 }],
                 }],
-                ..TabLayout::default()
+                ..SavedLayout::default()
             },
         ),
         (
             "a split of a missing tab",
-            TabLayout {
+            SavedLayout {
                 tabs: vec![page("a.example"), page("b.example")],
                 splits: vec![LayoutSplit {
                     id: None,
@@ -283,12 +283,12 @@ fn a_layout_that_cannot_be_placed_changes_nothing() {
                         LayoutSlot::Pane { size: 0.5, tab: 9 },
                     ],
                 }],
-                ..TabLayout::default()
+                ..SavedLayout::default()
             },
         ),
         (
             "a tab in two splits",
-            TabLayout {
+            SavedLayout {
                 tabs: vec![page("a.example"), page("b.example"), page("c.example")],
                 splits: vec![
                     LayoutSplit {
@@ -308,32 +308,32 @@ fn a_layout_that_cannot_be_placed_changes_nothing() {
                         ],
                     },
                 ],
-                ..TabLayout::default()
+                ..SavedLayout::default()
             },
         ),
         (
             "a profile that doesn't exist",
-            TabLayout {
+            SavedLayout {
                 tabs: vec![LayoutTab {
                     profile: Some(ProfileId::new("nobody")),
                     ..page("a.example")
                 }],
-                ..TabLayout::default()
+                ..SavedLayout::default()
             },
         ),
         (
             "a front tab past the end",
-            TabLayout {
+            SavedLayout {
                 tabs: vec![page("a.example")],
                 active: Some(1),
-                ..TabLayout::default()
+                ..SavedLayout::default()
             },
         ),
         (
             "too many tabs",
-            TabLayout {
+            SavedLayout {
                 tabs: vec![page("a.example"); MAX_LAYOUT_TABS + 1],
-                ..TabLayout::default()
+                ..SavedLayout::default()
             },
         ),
     ];
@@ -369,7 +369,7 @@ fn pins_already_in_the_window_are_reused_instead_of_doubled() {
         tab: row,
         pin: Some(TabPin::Row),
     });
-    let saved = TabLayout::of(&w.state, &win, None).expect("saved");
+    let saved = SavedLayout::of(&w.state, &win, None).expect("saved");
     let before = pins(&w, &win);
     restore(&mut w, &win, saved.clone(), true);
     assert_eq!(pins(&w, &win), before, "the same pins, not copies");
@@ -408,7 +408,7 @@ fn a_layout_saved_in_one_window_reuses_the_pins_mirrored_into_another() {
     let second = w.open();
     let mirrored = pins(&w, &second);
     assert_eq!(mirrored.len(), 1, "the pin shows in every window");
-    let saved = TabLayout::of(&w.state, &first, None).expect("saved");
+    let saved = SavedLayout::of(&w.state, &first, None).expect("saved");
     restore(&mut w, &second, saved, true);
     assert_eq!(pins(&w, &second), mirrored);
     assert_eq!(pins(&w, &first).len(), 1);
@@ -428,9 +428,9 @@ fn private_windows_take_plain_tabs_but_no_pins() {
         })
         .window
         .expect("a private window");
-    let with_pin = TabLayout {
+    let with_pin = SavedLayout {
         tabs: vec![pinned("a.example", LayoutPin::Tile)],
-        ..TabLayout::default()
+        ..SavedLayout::default()
     };
     let before = w.state.session_json();
     assert!(
@@ -445,9 +445,9 @@ fn private_windows_take_plain_tabs_but_no_pins() {
     let made = restore(
         &mut w,
         &private,
-        TabLayout {
+        SavedLayout {
             tabs: vec![page("a.example"), page("b.example")],
-            ..TabLayout::default()
+            ..SavedLayout::default()
         },
         false,
     )
@@ -489,9 +489,9 @@ fn closing_others_leaves_the_window_s_other_profiles_alone() {
     restore(
         &mut w,
         &win,
-        TabLayout {
+        SavedLayout {
             tabs: vec![page("a.example")],
-            ..TabLayout::default()
+            ..SavedLayout::default()
         },
         true,
     );

@@ -409,6 +409,17 @@
       ]
     },
     {
+      "id": "engine-op:readClipboardText",
+      "source": "other-app",
+      "guard": "On Linux a GPUI text field's Paste and Paste and Match Style read the copy-and-paste clipboard (another app's selection, a page's copy or the app's own) through engine.op readClipboardText, which answers only ui::Clipboard's plain text; the text goes through the same insert_pasted path as any paste (newline folding where the field asks for it) and is never parsed or run, an empty answer pastes nothing, and only an engine that cannot answer falls back to GPUI's own clipboard",
+      "detected": false,
+      "checks": [
+        "engine/ardiacore-linux/src/ardia/linux/ac_linux_app_host.cc#static void ReadClipboardText",
+        "crates/ardia-engine/src/desktop.rs#fn linux_reads_clipboard_text_through_the_engine",
+        "crates/ardia-ui/src/primitives/text_input.rs#fn paste_reads_the_engine_clipboard_and_falls_back_only_when_the_engine_cannot_answer"
+      ]
+    },
+    {
       "id": "engine-question:linkToCopy",
       "source": "page",
       "guard": "Chromium's Copy Link Address hands the page-controlled link (unfiltered_link_url, else link_url) to the app through the tab:linkToCopy: delegate question only when it is http or https; the app answers with clean_url (tracker parameters removed, nothing else changed, non-http(s) and unparsable addresses returned as they came), and ACContextMenu takes the answer only when it parses as a valid http or https URL, writing it to both unfiltered_link_url and link_url; any other answer, no answer, or an engine without the method falls back to Chrome's stock copy of the original link",

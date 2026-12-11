@@ -2574,10 +2574,14 @@ impl TextInput {
         };
         let reading = (engine.0)();
         cx.spawn(async move |input, cx| {
-            let text = reading.await.filter(|text| !text.is_empty());
+            let answer = reading.await;
             input
                 .update(cx, |input, cx| {
-                    if let Some(text) = text.or_else(|| clipboard_text(cx)) {
+                    let text = match answer {
+                        Some(text) => Some(text).filter(|text| !text.is_empty()),
+                        None => clipboard_text(cx),
+                    };
+                    if let Some(text) = text {
                         input.insert_pasted(&text, cx);
                     }
                 })
@@ -4746,7 +4750,9 @@ mod tests {
     }
 
     #[gpui::test]
-    fn paste_reads_the_engine_clipboard_when_one_is_installed(cx: &mut TestAppContext) {
+    fn paste_reads_the_engine_clipboard_and_falls_back_only_when_the_engine_cannot_answer(
+        cx: &mut TestAppContext,
+    ) {
         let engine_text = std::rc::Rc::new(std::cell::RefCell::new(None::<String>));
         let answer = engine_text.clone();
         cx.update(|cx| {
@@ -4766,6 +4772,10 @@ mod tests {
         input.update_in(cx, |i, window, cx| {
             i.paste_and_match_style(&PasteAndMatchStyle, window, cx)
         });
+        cx.run_until_parked();
+        assert_eq!(text_of(&input, cx), "https://example.com/a");
+        *engine_text.borrow_mut() = None;
+        input.update_in(cx, |i, window, cx| i.paste(&Paste, window, cx));
         cx.run_until_parked();
         assert_eq!(text_of(&input, cx), "https://example.com/afrom gpui");
     }

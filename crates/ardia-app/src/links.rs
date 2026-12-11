@@ -73,9 +73,27 @@ pub struct BatchSlots {
 }
 
 #[derive(Default)]
-pub struct LinkBatches(std::collections::HashMap<u64, BatchSlots>);
+pub struct LinkBatches {
+    waiting: std::collections::HashMap<u64, BatchSlots>,
+    undecided: usize,
+    quit_held: bool,
+}
 
 impl LinkBatches {
+    pub fn arrived(&mut self) {
+        self.undecided += 1;
+    }
+
+    pub fn hold_quit(&mut self) -> bool {
+        self.quit_held |= self.undecided > 0;
+        self.undecided > 0
+    }
+
+    pub fn decided(&mut self) -> bool {
+        self.undecided = self.undecided.saturating_sub(1);
+        self.undecided == 0 && std::mem::take(&mut self.quit_held)
+    }
+
     pub fn settle(
         &mut self,
         batch: Batch,
@@ -84,7 +102,7 @@ impl LinkBatches {
         if batch.len <= 1 {
             return (link.into_iter().collect(), BatchOpened::default());
         }
-        let slots = self.0.entry(batch.id).or_default();
+        let slots = self.waiting.entry(batch.id).or_default();
         let opened = slots.opened.clone();
         slots.ready.insert(batch.index, link);
         let mut due = Vec::new();
@@ -93,7 +111,7 @@ impl LinkBatches {
             slots.next += 1;
         }
         if slots.next >= batch.len {
-            self.0.remove(&batch.id);
+            self.waiting.remove(&batch.id);
         }
         (due, opened)
     }

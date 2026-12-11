@@ -55,8 +55,9 @@ exports live in `crates/ardia-app-host` (#5494), a cdylib over `ardia-app`, whic
   `ShellMode::Hosted`, `run_embedded`) and returns. A start that fails undoes what it set up before it returns.
   GPUI runs with `QuitMode::Explicit`, as on the Mac: GPUI never quits by itself, because quitting is the engine's
   flow. On Windows and Linux, closing the last window asks Ardia's own quit once no GPUI window is left, no download
-  runs and the instance isn't `ARDIA_BACKGROUND` (`last_window::QUITS_WITH_LAST_WINDOW`); the Mac keeps running for
-  its dock. A later launch reaches the running Windows engine as a `relaunch` event, which `deliver_relaunch` decodes
+  runs, no arriving link still waits on a hook and the instance isn't `ARDIA_BACKGROUND`
+  (`last_window::QUITS_WITH_LAST_WINDOW`); the Mac keeps running for its dock. A later launch reaches the running
+  Windows engine as a `relaunch` event, which `deliver_relaunch` decodes
   to `EngineEvent::OpenUrls` when it carries links and to `EngineEvent::WindowRequested` when it carries none; the Linux
   engine sends the matching `openUrls` or `openWindow` bridge event itself. Before the coordinator opens the profile, `hosted_desktop::prepare_profile` refuses a data
   folder another app holds and takes the first-start backup (`adopt::take_for_start`, which asks nothing on desktop

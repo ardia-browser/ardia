@@ -35,13 +35,13 @@ macro_rules! tab_face_props {
 }
 
 pub(super) struct TabFace {
-    url: SharedString,
-    title: SharedString,
+    pub(super) url: SharedString,
+    pub(super) title: SharedString,
     pub(super) favicon: Favicon,
     custom_icon: bool,
     pub(super) active: bool,
     selected: bool,
-    discarded: bool,
+    pub(super) discarded: bool,
     audible: bool,
     muted: bool,
     loading: bool,
@@ -97,6 +97,10 @@ impl TabFace {
 pub(super) fn face_width(cx: &WidgetContext<'_>, fallback: f32) -> f32 {
     let (low, high) = FACE_WIDTH_RANGE;
     finite(cx.prop_f64("width"), low, high, fallback)
+}
+
+pub(super) fn named(id: &gpui::ElementId, part: &str) -> gpui::ElementId {
+    SharedString::from(format!("{id:?}-{part}")).into()
 }
 
 pub(super) fn window_look(window: &Window) -> Option<ChromeLook> {

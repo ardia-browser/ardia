@@ -236,6 +236,17 @@ pub struct TabHoverCard {
     p: Palette,
 }
 
+pub struct CardPage<'a> {
+    pub url: &'a str,
+    pub title: SharedString,
+    pub home_url: Option<&'a str>,
+    pub sleeping: bool,
+}
+
+fn pinned_line(url: &str) -> String {
+    format!("Pinned: {}", ardia_state::omnibox::url::display_url(url))
+}
+
 impl TabHoverCard {
     pub fn new(tab: &Tab, favicon: Favicon, icon_side: f32, full_url: bool, p: &Palette) -> Self {
         TabHoverCard {
@@ -245,9 +256,36 @@ impl TabHoverCard {
             pinned_line: crate::sidebar::hover_card::away_from_pin(tab)
                 .then_some(tab.pinned_url.as_deref())
                 .flatten()
-                .map(|url| format!("Pinned: {}", ardia_state::omnibox::url::display_url(url))),
+                .map(pinned_line),
             full_url,
             sleeping: tab.page.is_asleep(),
+            favicon,
+            icon_side,
+            p: *p,
+        }
+    }
+
+    pub fn of_page(
+        page: CardPage<'_>,
+        favicon: Favicon,
+        icon_side: f32,
+        full_url: bool,
+        p: &Palette,
+    ) -> Self {
+        let home = page
+            .home_url
+            .filter(|home| crate::sidebar::away_title::away_from_url(page.url, home));
+        TabHoverCard {
+            away: home.map(|_| crate::sidebar::away_title::AwayTitle {
+                pinned: None,
+                page: page.title.to_string(),
+                renamed: false,
+            }),
+            address: crate::sidebar::hover_card::card_address(page.url, full_url),
+            pinned_line: home.map(pinned_line),
+            title: page.title,
+            full_url,
+            sleeping: page.sleeping,
             favicon,
             icon_side,
             p: *p,
@@ -349,5 +387,72 @@ impl TabHoverCard {
                         ),
                 )
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ardia_state::{ProfileId, WindowId};
+
+    fn palette() -> Palette {
+        let state = BrowserState::from_session(
+            ardia_state::persistence::session::SessionData::fresh(
+                ardia_state::persistence::session::LoadOptions::default(),
+            ),
+            0,
+        );
+        Look::new(&state, "missing", gpui::WindowAppearance::Light).p
+    }
+
+    fn read(card: &TabHoverCard) -> (String, Option<String>, String, Option<String>, bool) {
+        (
+            card.title.to_string(),
+            card.away
+                .as_ref()
+                .map(crate::sidebar::away_title::away_title_text),
+            card.address.clone(),
+            card.pinned_line.clone(),
+            card.sleeping,
+        )
+    }
+
+    #[test]
+    fn a_card_from_plain_page_data_reads_like_the_card_for_the_same_tab() {
+        let p = palette();
+        for (url, home, asleep) in [
+            ("https://a.test/y", Some("https://a.test/x"), false),
+            ("https://a.test/x/#top", Some("https://a.test/x"), true),
+            ("https://a.test/y", None, false),
+        ] {
+            let mut tab = Tab::new(
+                TabId::new("t"),
+                WindowId::new("w"),
+                ProfileId::default_profile(),
+                url,
+                0,
+            );
+            tab.title = "Page".into();
+            tab.pinned_url = home.map(str::to_owned);
+            if asleep {
+                tab.page.kind = ardia_state::model::PageKind::Asleep;
+            }
+            for full_url in [false, true] {
+                let stock = TabHoverCard::new(&tab, Favicon::NewTab, 16.0, full_url, &p);
+                let plain = TabHoverCard::of_page(
+                    CardPage {
+                        url,
+                        title: tab_title(&tab),
+                        home_url: home,
+                        sleeping: tab.page.is_asleep(),
+                    },
+                    Favicon::NewTab,
+                    16.0,
+                    full_url,
+                    &p,
+                );
+                assert_eq!(read(&plain), read(&stock), "{url} from {home:?}");
+            }
+        }
     }
 }

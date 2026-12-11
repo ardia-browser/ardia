@@ -2554,7 +2554,7 @@ mod mac {
     }
 
     const TAB_FACES_SHELL: &str = r##"
-import { NativeSlot, PinnedFolder, PinnedTile, StripTab, TabGroup, TabRow } from "ardia/widgets";
+import { NativeSlot, PinnedFolder, PinnedTile, StripTab, TabGroup, TabHoverCard, TabRow } from "ardia/widgets";
 export default function Faces(_props: any, _cx: any) {
   const mail = { url: "https://mail.example/", title: "Mail", favicon: null, unreadCount: 3 };
   const chat = { url: "https://chat.example/a", title: "Chat", favicon: null, audible: true };
@@ -2590,6 +2590,25 @@ export default function Faces(_props: any, _cx: any) {
           <StripTab {...mail} width={120} />
           <StripTab {...docs} width={40} />
         </div>
+      </div>
+      <div class="w-72 h-full flex flex-col gap-2 p-2">
+        <TabHoverCard
+          {...maps}
+          actions={[
+            { id: "pin", icon: "pin", label: "Pin" },
+            { id: "bookmark", icon: "bookmark", label: "Bookmark" },
+            { id: "split", icon: "rectangle.split.2x1", label: "Split" },
+          ]}
+        />
+        <TabHoverCard
+          {...docs}
+          homeUrl="https://docs.example/start"
+          actions={[
+            { id: "pin", icon: "pin.slash", label: "Unpin" },
+            { id: "bookmark", icon: "bookmark.fill", label: "Bookmark", active: true },
+            { id: "reset", icon: "arrow.uturn.backward", label: "Reset" },
+          ]}
+        />
       </div>
     </div>
   );
@@ -2674,7 +2693,7 @@ export default function Faces(_props: any, _cx: any) {
                 before: None,
             });
             shot.act(Action::CreateGroup {
-                tabs: vec![docs.clone(), maps],
+                tabs: vec![docs.clone(), maps.clone()],
                 name: "Work".into(),
             });
             let group = shot
@@ -2728,6 +2747,17 @@ export default function Faces(_props: any, _cx: any) {
             }
             let mode = if minimalism { "-minimalism" } else { "" };
             shot.save(&format!("plugin-tab-faces-{appearance}{mode}"), 0, 520);
+            let stock_row = shot
+                .cx
+                .update_window(shot.handle, |_, window, _| {
+                    window.debug_bounds(&format!("tab-row:{}", maps.as_str()))
+                })
+                .ok()
+                .flatten();
+            if let Some(row) = stock_row {
+                hover_and_rest(&mut shot, row.center());
+                shot.save(&format!("plugin-hover-card-{appearance}{mode}"), 0, 520);
+            }
             shot.cx.update(|cx| {
                 mount.dispose(cx);
             });

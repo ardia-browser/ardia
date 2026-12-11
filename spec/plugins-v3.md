@@ -148,7 +148,7 @@ The other declared slots are accepted but not rendered yet (#8079).
   raster budget.
 - Standard native widgets in `ardia/widgets`: `TextInput`, `LiquidGlass`, `VirtualList`, `Markdown`,
   `TabViewport`, `NativeSlot`, `DockArea`, `WebView`, `Canvas`, `Favicon`, `Modal`, `Animated`,
-  `PinnedTile`, `TabRow`, `StripTab`, `PinnedFolder`, and `TabGroup`.
+  `PinnedTile`, `TabRow`, `StripTab`, `PinnedFolder`, `TabGroup`, and `TabHoverCard`.
 - `PinnedTile`, `TabRow`, and `StripTab` draw a tab exactly as the sidebar's pinned grid, the
   vertical tab list, and the horizontal tab strip do, from plain data instead of a live tab id, so
   a plugin can show tabs that are closed, archived, saved, remote, or made up. They take the
@@ -166,6 +166,13 @@ The other declared slots are accepted but not rendered yet (#8079).
   children out as member rows inside the box. It draws whatever children it is given, so the
   plugin decides which members a closed group still shows. Clicking its header emits `onToggle`
   with the open state it asks for; the plugin owns that state.
+- `TabHoverCard` draws the tab hover card the same way: the sidebar's backdrop, shadow and rim, the
+  favicon, title and address, and the sleeping note for a `discarded` tab. It takes the same tab
+  fields plus `homeUrl`, so a pinned tab from `ardia/tabs` that has moved away from its home shows
+  the pinned line and away title as the stock card does. `actions` is a row of up to eight buttons
+  drawn like the stock card's pinned-tile buttons, each `{ id, label, icon, active }` with `icon`
+  an SF Symbol name; pressing one emits `onAction` with its `id`. The card does not show, hide, or
+  place itself: the plugin puts it where it belongs and shows it from its own hover state.
 - `<Animated>` interpolates `x`, `y`, `width`, `height`, `opacity`, and `radius` (`linear`,
   `ease-out`, `ease-in-out`, or `spring`) directly on GPUI's render thread at native frame rate
   around its children without per-frame JS turns.

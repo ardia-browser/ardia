@@ -682,9 +682,10 @@ fn ardia_widgets_render_inside_a_shell_view_that_replaces_window_root(cx: &mut T
 }
 
 const FACES_SHELL: &str = r##"
-import { NativeSlot, PinnedFolder, PinnedTile, StripTab, TabGroup, TabRow } from "ardia/widgets";
+import { NativeSlot, PinnedFolder, PinnedTile, StripTab, TabGroup, TabHoverCard, TabRow } from "ardia/widgets";
 export default function Faces(_props: any, cx: any) {
   const [open, setOpen] = cx.useState(true);
+  const [picked, setPicked] = cx.useState(null);
   const tab = {
     id: "plugin-tab",
     windowId: "plugin-window",
@@ -710,6 +711,18 @@ export default function Faces(_props: any, cx: any) {
         <TabGroup title="Work" color="blue" open={open} onToggle={(next: boolean) => setOpen(next)}>
           {open ? <TabRow {...other} /> : null}
         </TabGroup>
+      </div>
+      <div class="w-72 h-full flex flex-col">
+        <TabHoverCard
+          {...tab}
+          homeUrl="https://example.com/"
+          discarded={picked === "sleep"}
+          actions={[
+            { id: "pin", icon: "pin", label: "Pin" },
+            { id: "sleep", icon: "moon.zzz", label: "Sleep", active: picked === "sleep" },
+          ]}
+          onAction={(id: string) => setPicked(id)}
+        />
       </div>
     </div>
   );
@@ -832,6 +845,33 @@ fn tab_face_widgets_draw_chrome_sized_faces_from_plain_tab_data(cx: &mut TestApp
             "clicking the header asks the plugin to close the group"
         );
     }
+    use ardia_ui::sidebar::hover_card;
+    let card = opened
+        .bounds(cx, "shell-tab-hover-card")
+        .expect("the hover card face renders");
+    assert!(close(card.size.width, hover_card::WIDTH), "{card:?}");
+    let pin = opened
+        .bounds(cx, "shell-tab-hover-card-action:pin")
+        .expect("the card draws its buttons");
+    assert!(close(pin.size.height, hover_card::ACTION_HEIGHT), "{pin:?}");
+    click(&opened, cx, "shell-tab-hover-card-action:sleep");
+    let deadline = Instant::now() + SHELL_TIMEOUT;
+    loop {
+        cx.update(|cx| shell.update(cx, |view, cx| view.flush(SHELL_TIMEOUT, cx)));
+        opened.settle(cx);
+        let grown = opened
+            .bounds(cx, "shell-tab-hover-card")
+            .is_some_and(|asleep| {
+                f32::from(asleep.size.height) > f32::from(card.size.height) + 4.0
+            });
+        if grown {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "pressing a card button hands its id to the plugin, which adds the sleeping note"
+        );
+    }
     cx.update(|cx| assert!(root.dispose(cx)));
     opened.settle(cx);
     assert!(opened.bounds(cx, "shell-tab-row").is_none());
@@ -921,6 +961,8 @@ fn generated_types_declare_every_ardia_widget() {
     assert!(dts.contains("depth?: number"));
     assert!(dts.contains("onToggle?: Handler<boolean>"));
     assert!(dts.contains("members?: Array<{ url?: string;"));
+    assert!(dts.contains("onAction?: Handler<string>"));
+    assert!(dts.contains("homeUrl?: string | null"));
 }
 
 fn feed(

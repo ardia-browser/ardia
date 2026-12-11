@@ -21,10 +21,13 @@ pub fn same_page(a: &str, b: &str) -> bool {
 }
 
 pub fn away_from_pin(tab: &Tab) -> bool {
-    match tab.pinned_url.as_deref() {
-        Some(pinned) if !pinned.is_empty() && !tab.url.is_empty() => !same_page(&tab.url, pinned),
-        _ => false,
-    }
+    tab.pinned_url
+        .as_deref()
+        .is_some_and(|pinned| away_from_url(&tab.url, pinned))
+}
+
+pub fn away_from_url(url: &str, pinned: &str) -> bool {
+    !pinned.is_empty() && !url.is_empty() && !same_page(url, pinned)
 }
 
 pub fn page_title(tab: &Tab) -> String {

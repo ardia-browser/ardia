@@ -1,6 +1,5 @@
 use std::path::PathBuf;
 
-use ardia_state::WindowId;
 use ardia_state::actions::{Action, NewTab};
 use ardia_state::windows::WindowKind;
 
@@ -88,7 +87,7 @@ fn files_chosen_for_a_closed_private_window_are_dropped() {
 fn files_for_a_closed_regular_window_open_in_the_front_window_as_before() {
     let h = Harness::new("hardening");
     let front = h.window();
-    let gone = WindowId::new("w-gone");
+    let gone = ardia_state::WindowId::new("w-gone");
     h.app.open_chosen_files(
         Some(&gone),
         false,

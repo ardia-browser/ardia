@@ -1747,13 +1747,13 @@
     {
       "id": "rust-external-drop:ardia-ui/src/sidebar/drag.rs",
       "source": "other-app",
-      "guard": "Drops on the sidebar: file_drop, items_drop and pinned_items_drop (reached from sidebar_link_drop and tile_link_drop) turn files into file:// URLs with file_url (absolute paths only, percent-encoded) and links into http(s) URLs with is_web_drop, at most MAX_DROPPED_TABS, and open them as tabs",
+      "guard": "Drops on the sidebar: file_drop, items_drop and pinned_items_drop (reached from sidebar_link_drop and tile_link_drop) turn files into file:// URLs with file_url (absolute paths only, percent-encoded) and links into http(s) URLs with is_web_drop, at most MAX_DROPPED_TABS, and open them as tabs; the drag's text counts only when it carries no files and no links",
       "checks": [
         "crates/ardia-ui/src/sidebar/drag.rs#pub fn dropped_file_urls",
         "crates/ardia-ui/src/sidebar/drag.rs#fn is_web_drop",
         "crates/ardia-ui/src/window/page_overlays.rs#pub fn file_url"
       ],
-      "count": 8
+      "count": 12
     },
     {
       "id": "rust-external-drop:ardia-ui/src/sidebar/mod.rs",

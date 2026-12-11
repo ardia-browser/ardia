@@ -16,16 +16,29 @@ fn file_drop(browser: &Browser, cx: &mut TestAppContext, event: gpui::FileDropEv
     browser.redraw(cx);
 }
 
+fn link_only() -> gpui::ExternalItems {
+    gpui::ExternalItems {
+        urls: vec![DROPPED.into()],
+        ..Default::default()
+    }
+}
+
 fn enter_link_at(browser: &Browser, cx: &mut TestAppContext, at: Point<Pixels>) {
+    enter_items_at(browser, cx, at, link_only());
+}
+
+fn enter_items_at(
+    browser: &Browser,
+    cx: &mut TestAppContext,
+    at: Point<Pixels>,
+    items: gpui::ExternalItems,
+) {
     file_drop(
         browser,
         cx,
         gpui::FileDropEvent::ItemsEntered {
             position: at,
-            items: gpui::ExternalItems {
-                urls: vec![DROPPED.into()],
-                ..Default::default()
-            },
+            items,
         },
     );
     assert!(
@@ -46,7 +59,16 @@ fn release_link_at(browser: &Browser, cx: &mut TestAppContext, at: Point<Pixels>
 }
 
 fn drop_link_at(browser: &Browser, cx: &mut TestAppContext, at: Point<Pixels>) {
-    enter_link_at(browser, cx, at);
+    drop_items_at(browser, cx, at, link_only());
+}
+
+fn drop_items_at(
+    browser: &Browser,
+    cx: &mut TestAppContext,
+    at: Point<Pixels>,
+    items: gpui::ExternalItems,
+) {
+    enter_items_at(browser, cx, at, items);
     release_link_at(browser, cx, at);
 }
 
@@ -318,4 +340,64 @@ fn a_link_dropped_on_a_pinned_row_is_pinned_in_the_background(cx: &mut TestAppCo
         Some(TabPin::Row),
         "a link dropped among pinned rows is pinned there"
     );
+}
+
+fn link_dragged_from_a_page(text: &str) -> gpui::ExternalItems {
+    gpui::ExternalItems {
+        paths: Vec::new(),
+        urls: vec![DROPPED.into()],
+        text: Some(text.into()),
+    }
+}
+
+#[gpui::test]
+fn a_link_dragged_from_a_page_opens_once_though_it_also_carries_text(cx: &mut TestAppContext) {
+    for text in [DROPPED, "dropped.example"] {
+        let (browser, first) = two_tabs_first_shown(cx);
+        let before = browser.tab_count();
+        let at = empty_sidebar_point(&browser, cx);
+        drop_items_at(&browser, cx, at, link_dragged_from_a_page(text));
+        assert_saved_in_background(&browser, &first, before, true);
+
+        let (browser, first) = two_tabs_first_shown(cx);
+        let before = browser.tab_count();
+        let row = browser
+            .bounds(cx, selector("tab-row", &first))
+            .expect("the shown tab's row");
+        drop_items_at(&browser, cx, row.center(), link_dragged_from_a_page(text));
+        assert_saved_in_background(&browser, &first, before, false);
+
+        let (browser, first, pinned) = pinned_beside_shown(cx, TabPin::Row);
+        let before = browser.tab_count();
+        let row = browser
+            .bounds(cx, selector("tab-row", &pinned))
+            .expect("the pinned row");
+        drop_items_at(&browser, cx, row.center(), link_dragged_from_a_page(text));
+        assert_saved_in_background(&browser, &first, before, false);
+        assert_eq!(dropped_pin(&browser), Some(TabPin::Row));
+
+        let (browser, first, _) = pinned_beside_shown(cx, TabPin::TILE);
+        let before = browser.tab_count();
+        let grid = browser
+            .bounds(cx, "pinned-grid")
+            .expect("the Top Apps grid");
+        drop_items_at(&browser, cx, grid.center(), link_dragged_from_a_page(text));
+        assert_saved_in_background(&browser, &first, before, false);
+        assert!(dropped_pin(&browser).is_some_and(|p| p.is_tile()));
+
+        let (browser, first) = two_tabs_first_shown(cx);
+        browser.keys(cx, "shift-cmd-s");
+        browser.redraw(cx);
+        let strip_tab = browser
+            .bounds(cx, selector("strip-tab", &first))
+            .expect("the strip shows the tab");
+        let before = browser.tab_count();
+        drop_items_at(
+            &browser,
+            cx,
+            strip_tab.center(),
+            link_dragged_from_a_page(text),
+        );
+        assert_saved_in_background(&browser, &first, before, false);
+    }
 }

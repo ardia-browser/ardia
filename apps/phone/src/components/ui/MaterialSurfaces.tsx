@@ -153,8 +153,11 @@ type SheetProps = { open: boolean; onDismiss: () => void; onTapAway?: () => void
 export function MaterialSheet({ open, onDismiss, onTapAway, onBack, onHidden, expandableList, dockedBar, dockedBarReserved = true, dockedBarColor, adaptOnWideWindows = true, search, children }: SheetProps) {
   const { scheme } = useMaterialTheme(search?.incognito);
   const insets = useSafeAreaInsets();
-  const { height, width } = useWindowDimensions();
-  const layout = androidSheetLayout(width, insets.left, insets.right, adaptOnWideWindows ? undefined : 0);
+  const { height, width: windowWidth } = useWindowDimensions();
+  const [hostWidth, setHostWidth] = useState<number | null>(null);
+  const width = adaptOnWideWindows ? windowWidth : (hostWidth ?? windowWidth);
+  const inHost = width !== windowWidth;
+  const layout = androidSheetLayout(width, inHost ? 0 : insets.left, inHost ? 0 : insets.right, adaptOnWideWindows ? undefined : 0);
   const { compactFrame } = layout;
   const docked = adaptOnWideWindows && layout.docked;
   const maxHeight = Math.max(0, Math.min(height - insets.top - SHEET_TOP_GAP, expandableList?.compactMaxHeight ?? height));
@@ -375,7 +378,7 @@ export function MaterialSheet({ open, onDismiss, onTapAway, onBack, onHidden, ex
   );
   const dockedBarFill = dockedBarReserved ? (dockedBarColor ?? (searching ? scheme.surfaceContainerHighest : undefined)) : undefined;
   return (
-    <View style={StyleSheet.absoluteFill} pointerEvents={open ? "box-none" : "none"} collapsable={false} importantForAccessibility={open ? "auto" : "no-hide-descendants"} accessibilityElementsHidden={!open}>
+    <View style={StyleSheet.absoluteFill} pointerEvents={open ? "box-none" : "none"} collapsable={false} importantForAccessibility={open ? "auto" : "no-hide-descendants"} accessibilityElementsHidden={!open} onLayout={adaptOnWideWindows ? undefined : (event) => setHostWidth(event.nativeEvent.layout.width)}>
       {open ? <FabricCatchUp motion={sheetMotionNow} testID="materialSheetFabricCatchUp" /> : null}
       <Animated.View testID="materialScrim" style={[StyleSheet.absoluteFill, scrim]}>
         <Pressable accessibilityLabel={searching ? "Close Search" : dismissWords.close} style={[StyleSheet.absoluteFill, { backgroundColor: withAlpha(scheme.scrim, MATERIAL_STATE.scrim) }]} onPress={() => {

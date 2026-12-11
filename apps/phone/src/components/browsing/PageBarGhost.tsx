@@ -1,6 +1,7 @@
-import { Platform, StyleSheet, View } from "react-native";
+import { Platform, StyleSheet, useWindowDimensions, View } from "react-native";
 import Animated, { useAnimatedStyle, type SharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { boundedBottomBarSide } from "../../lib/bottomBarSpan";
 import { pageBarGhostOpacity } from "../../lib/deckGeometry";
 import { pageBarDark, shownTone } from "../../lib/pageTone";
 import { useNavigation, usePageTone } from "../../state/browse/hooks";
@@ -27,6 +28,9 @@ export function PageBarGhost({ tab, positionProgress, cardsOpacity }: { tab: Bro
   const matchesPage = usePreferences((p) => p.barMatchesPage);
   const dark = pageBarDark({ design, matchesPage, glassTone: failed ? undefined : live?.barDark, toneBottom: tone?.bottom, themeDark: theme.dark, bottomDark: isDarkColor(bottom), incognitoLook: tab.isPrivate, os: Platform.OS, nativeGlass: usesGlass() });
   const control = redesigned ? floatingBarLayout.control : browseLayout.hitTarget;
+  const { width } = useWindowDimensions();
+  const classicSide = browseLayout.barSideInset - 4;
+  const side = Platform.OS === "android" && !redesigned ? boundedBottomBarSide(width, insets, classicSide) - classicSide : Math.max(insets.left, insets.right);
   const style = useAnimatedStyle(() => ({ opacity: pageBarGhostOpacity(positionProgress.value) * (cardsOpacity ? cardsOpacity.value : 1) }));
   if (design === "material") {
     return (
@@ -37,7 +41,7 @@ export function PageBarGhost({ tab, positionProgress, cardsOpacity }: { tab: Bro
   }
   return (
     <Animated.View testID="pageBarGhost" pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden style={[styles.bar, { height: barHeight(insets.bottom, design) }, style]}>
-      <View style={[styles.controls, { bottom: barCenterFromBottom(insets.bottom, design) - control / 2, paddingHorizontal: Math.max(insets.left, insets.right) }]}>
+      <View style={[styles.controls, { bottom: barCenterFromBottom(insets.bottom, design) - control / 2, paddingHorizontal: side }]}>
         {redesigned ? (
           <FloatingBar tab={tab} order={order} roles={rolesFor(dark)} dark={dark} showsPlus anchors={false} onTabs={noop} onTabsMenu={noop} onStep={noop} onAddress={noop} onPlus={noop} onMore={noop} />
         ) : (

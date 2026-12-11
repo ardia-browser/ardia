@@ -127,8 +127,9 @@ mod tests {
         drop(decoded);
 
         window
-            .update(cx, |host, _, _| {
+            .update(cx, |host, _, cx| {
                 host.image = None;
+                cx.notify();
             })
             .unwrap();
         drop(encoded);
@@ -183,8 +184,9 @@ mod tests {
 
         let second = Arc::new(Image::from_bytes(ImageFormat::Png, bytes));
         window
-            .update(cx, |host, _, _| {
+            .update(cx, |host, _, cx| {
                 host.image = Some(Arc::clone(&second));
+                cx.notify();
             })
             .unwrap();
         drop(first);
@@ -199,8 +201,9 @@ mod tests {
         drop(after_replace);
 
         window
-            .update(cx, |host, _, _| {
+            .update(cx, |host, _, cx| {
                 host.image = None;
+                cx.notify();
             })
             .unwrap();
         drop(second);
@@ -245,8 +248,9 @@ mod tests {
         assert!(probe_in(handle_b, cx));
 
         win_a
-            .update(cx, |host, _, _| {
+            .update(cx, |host, _, cx| {
                 host.image = None;
+                cx.notify();
             })
             .unwrap();
         redraw(handle_a, cx);
@@ -268,6 +272,7 @@ mod tests {
             "unredrawn second window keeps its tile until its own scene drops the sprite"
         );
 
+        win_b.update(cx, |_, _, cx| cx.notify()).unwrap();
         redraw(handle_b, cx);
         assert!(
             !probe_in(handle_b, cx),
@@ -332,8 +337,9 @@ mod tests {
         assert!(probe_in(handle_b, cx));
 
         win_a
-            .update(cx, |host, _, _| {
+            .update(cx, |host, _, cx| {
                 host.image = None;
+                cx.notify();
             })
             .unwrap();
         win_b
@@ -350,6 +356,7 @@ mod tests {
             "atlas tile referenced by an opacity group in another window must stay live until that window redraws"
         );
 
+        win_b.update(cx, |_, _, cx| cx.notify()).unwrap();
         redraw(handle_b, cx);
         assert!(
             !probe_in(handle_b, cx),

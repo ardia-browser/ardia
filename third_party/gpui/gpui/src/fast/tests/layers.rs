@@ -4628,7 +4628,7 @@ mod integration {
 
         struct ScrollImageHost {
             show_scroll: bool,
-            image: Option<Arc<RenderImage>>,
+            cache: std::rc::Rc<std::cell::RefCell<Option<Arc<RenderImage>>>>,
             scroll: crate::ScrollHandle,
         }
 
@@ -4642,7 +4642,7 @@ mod integration {
                         .track_scroll(&self.scroll)
                         .size(px(160.))
                         .bg(crate::rgb(0x18181b));
-                    if let Some(image) = self.image.clone() {
+                    if let Some(image) = self.cache.borrow().clone() {
                         scroller = scroller.child(img(ImageSource::Render(image)).size(px(32.)));
                     }
                     scroller = scroller.child(div().h(px(600.)).w(px(100.)));
@@ -4659,24 +4659,28 @@ mod integration {
         ));
         let rendered = Arc::new(RenderImage::new(smallvec::smallvec![frame]));
         let id = rendered.id;
+        let cache = std::rc::Rc::new(std::cell::RefCell::new(Some(Arc::clone(&rendered))));
 
         let window = cx.add_window(|_, _| ScrollImageHost {
             show_scroll: true,
-            image: Some(Arc::clone(&rendered)),
+            cache: std::rc::Rc::clone(&cache),
             scroll: crate::ScrollHandle::new(),
         });
         let handle: crate::AnyWindowHandle = window.into();
+        let entity = window.entity(cx).unwrap();
+        cx.update_window(handle, |_, window, cx| {
+            window.fast_layers.enabled = true;
+            window.draw(cx).clear(cx);
+        })
+        .unwrap();
 
-        window
-            .update(cx, |_, window, cx| {
-                window.fast_layers.enabled = true;
-                window.fast_layers.forced_decision =
-                    Some(crate::fast::layers::policy::Decision::Repaint);
-                cx.notify();
-            })
-            .unwrap();
-        cx.update_window(handle, |_, window, cx| window.draw(cx).clear(cx))
-            .unwrap();
+        cx.update_window(handle, |_, window, cx| {
+            window.fast_layers.forced_decision =
+                Some(crate::fast::layers::policy::Decision::Repaint);
+            entity.update(cx, |_, cx| cx.notify());
+            window.draw(cx).clear(cx);
+        })
+        .unwrap();
 
         let probe_in = |cx: &mut crate::TestAppContext| {
             cx.update_window(handle, |_, window, _| {
@@ -4704,33 +4708,39 @@ mod integration {
             .unwrap();
         assert!(has_layer_frame);
 
-        window
-            .update(cx, |host, window, cx| {
-                host.image = None;
-                host.scroll.set_offset(crate::point(px(0.), px(-24.)));
+        cache.borrow_mut().take();
+        drop(rendered);
+        let (repainted, composited) = cx
+            .update_window(handle, |_, window, cx| {
+                entity.update(cx, |host, cx| {
+                    host.scroll.set_offset(crate::point(px(0.), px(-24.)));
+                    cx.notify();
+                });
                 window.fast_layers.forced_decision =
                     Some(crate::fast::layers::policy::Decision::Composite);
-                cx.notify();
+                window.reset_layout_stats();
+                window.draw(cx).clear(cx);
+                let stats = window.layout_stats();
+                (stats.layer_frames_repainted, stats.layer_frames_composited)
             })
             .unwrap();
-        drop(rendered);
-        cx.update_window(handle, |_, window, cx| window.draw(cx).clear(cx))
-            .unwrap();
+        assert_eq!(repainted, 0);
+        assert_eq!(composited, 1);
         assert!(
             probe_in(cx),
             "atlas tile referenced by a kept scroll layer must survive composite frames after owner drop"
         );
 
-        window
-            .update(cx, |host, window, cx| {
+        cx.update_window(handle, |_, window, cx| {
+            entity.update(cx, |host, cx| {
                 host.show_scroll = false;
-                window.fast_layers.layers.clear();
-                window.fast_layers.forced_decision = None;
                 cx.notify();
-            })
-            .unwrap();
-        cx.update_window(handle, |_, window, cx| window.draw(cx).clear(cx))
-            .unwrap();
+            });
+            window.fast_layers.layers.clear();
+            window.fast_layers.forced_decision = None;
+            window.draw(cx).clear(cx);
+        })
+        .unwrap();
         assert!(
             !probe_in(cx),
             "atlas tile must be reclaimed once the scroll layer drops it"

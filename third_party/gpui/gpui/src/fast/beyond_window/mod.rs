@@ -445,7 +445,9 @@ impl WindowPopups {
         &self,
         live: &mut collections::FxHashSet<(crate::AtlasTextureId, u32)>,
     ) {
-        self.scene.collect_live_atlas_tiles(live);
+        if !self.shown.is_empty() {
+            self.scene.collect_live_atlas_tiles(live);
+        }
     }
 
     fn popup(&self, band: u32) -> Option<&Popup> {

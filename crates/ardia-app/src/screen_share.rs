@@ -47,10 +47,10 @@ impl ShareState {
     pub(crate) fn forget_tab(&mut self, tab: &TabId) -> bool {
         self.previews.remove(tab);
         self.previewing.remove(tab);
-        self.requests.remove(tab);
+        let had_request = self.requests.remove(tab).is_some();
         self.shares.remove(tab);
         self.capturing.remove(tab);
-        self.clear_previews_if_idle()
+        had_request && self.clear_previews_if_idle()
     }
 
     pub(crate) fn prune_previews(

@@ -162,7 +162,7 @@ def rust_files_built_off_macos(planner, root):
             for child in candidates:
                 walk(child, gated, child.parent if named or child.name == "mod.rs" else child.with_suffix(""))
         for found in INCLUDED_SOURCE.finditer(text):
-            walk(path.parent / found.group(1), macos, folder)
+            walk(path.parent / found.group(1), macos or macos_gate(attributes_before(text, found.start())), folder)
 
     for crate in crates:
         found = names.get(crate)
@@ -1385,6 +1385,8 @@ class ScopeTest(unittest.TestCase):
                     "))]",
                     "mod spread_macos;",
                     "pub mod webkit;",
+                    "#[cfg(target_os = \"macos\")]",
+                    "include!(\"included_macos.rs\");",
                     "#[path = \"../extra/up_macos.rs\"]",
                     "mod up;",
                     "#[cfg(target_os = \"macos\")]",
@@ -1405,6 +1407,7 @@ class ScopeTest(unittest.TestCase):
                 "crates/a/src/doubled_macos.rs": "",
                 "crates/a/src/unix_macos.rs": "",
                 "crates/a/src/spread_macos.rs": "",
+                "crates/a/src/included_macos.rs": "",
                 "crates/a/src/platform/backend_macos.rs": "",
                 "crates/a/src/shared/open_macos.rs": "",
                 "crates/a/extra/up_macos.rs": "",

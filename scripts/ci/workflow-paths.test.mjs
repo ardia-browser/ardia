@@ -475,7 +475,7 @@ function macosRegions(text) {
         regions.push([found.index, blockEnd(text, found.index + found[0].length - 1)]);
       }
       const body = text.slice(found.index + found[0].length).match(/^\s*return\b[^{};]*;?\s*\}/);
-      if (body && !condition.includes("&&") && condition.split("||").some((part) => TARGET_OS_IS_NOT_MACOS.test(part.trim()))) {
+      if (body && !/\belse\s*$/.test(text.slice(0, found.index)) && !condition.includes("&&") && condition.split("||").some((part) => TARGET_OS_IS_NOT_MACOS.test(part.trim()))) {
         const enclosing = pairs.filter(([open, close]) => open < found.index && found.index < close).sort((a, b) => b[0] - a[0])[0];
         regions.push([found.index, enclosing ? enclosing[1] : text.length]);
       }
@@ -553,11 +553,12 @@ function embeddedInputs(root = REPO) {
       if (path) inputs.push({ file, crate, path, reads: [path], test: inTestCode(file, text, found.index), build: false, macos: macos(found.index) });
     }
     if (posix.basename(file) !== "build.rs") continue;
+    const extensions = [...text.matchAll(/\bext\s*==\s*"(\w+)"/g)].map((found) => found[1]);
     for (const found of text.matchAll(/"([\w.@-]+(?:\/[\w.@-]+)+)"/g)) {
       const path = [posix.join(crate, found[1]), posix.normalize(found[1])].find(exists);
       if (!path) continue;
       const probe = known.has(path) ? path : `${path}/any`;
-      const reads = known.has(path) ? [path] : files.filter((tracked) => tracked.startsWith(`${path}/`));
+      const reads = known.has(path) ? [path] : files.filter((tracked) => tracked.startsWith(`${path}/`) && (!extensions.length || extensions.includes(posix.extname(tracked).slice(1))));
       inputs.push({ file, crate, path: probe, reads, test: false, build: true, macos: macos(found.index) });
     }
   }
@@ -693,7 +694,7 @@ test("the embed check reports a portable test or build script that reads a file 
   write("crates/a/Cargo.toml", '[package]\nname = "a"\n');
   write("crates/b/Cargo.toml", '[package]\nname = "b"\n');
   write("third_party/gpui/gpui_macos/Cargo.toml", '[package]\nname = "gpui_macos"\n');
-  for (const path of ["crates/a/fixtures/Old.swift", "crates/a/src/bridge.mm", "crates/a/src/not.mm", "crates/a/src/spaced.mm", "crates/a/src/featured.mm", "crates/a/src/array.mm", "crates/a/src/twice.mm", "crates/a/src/services/probe.mm", "crates/a/src/services/probe.rs", "crates/a/src/native/inner/view.mm", "crates/a/src/either/either.mm", "crates/a/src/feature/feature.mm", "crates/a/src/after/after.mm", "crates/b/swift/kit/Kit.swift", "third_party/gpui/gpui_macos/src/window.mm"]) write(path, "");
+  for (const path of ["crates/a/fixtures/Old.swift", "crates/a/src/bridge.mm", "crates/a/src/not.mm", "crates/a/src/spaced.mm", "crates/a/src/featured.mm", "crates/a/src/array.mm", "crates/a/src/twice.mm", "crates/a/src/services/probe.mm", "crates/a/src/services/probe.rs", "crates/a/src/services/Probe.swift", "crates/a/src/services/probe.cc", "crates/a/src/elsewise/elsewise.mm", "crates/a/src/native/inner/view.mm", "crates/a/src/either/either.mm", "crates/a/src/feature/feature.mm", "crates/a/src/after/after.mm", "crates/b/swift/kit/Kit.swift", "third_party/gpui/gpui_macos/src/window.mm"]) write(path, "");
   write("crates/a/src/lib.rs", [
     '#[cfg(target_os = "macos")]',
     'const BRIDGE: &str = include_str!("bridge.mm");',
@@ -730,6 +731,12 @@ test("the embed check reports a portable test or build script that reads a file 
     '        scan("src/either");',
     "    }",
     "    if feature_enabled() {",
+    "        setup();",
+    '    } else if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {',
+    "        return;",
+    "    }",
+    '    scan("src/elsewise");',
+    "    if feature_enabled() {",
     '        if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {',
     "            return;",
     "        }",
@@ -739,7 +746,11 @@ test("the embed check reports a portable test or build script that reads a file 
     "}",
     "fn portable_scan() -> bool { true }",
     "fn feature_enabled() -> bool { true }",
+    "fn setup() {}",
     "fn scan(_: &str) {}",
+    "fn source_files(path: &std::path::Path) -> bool {",
+    '    path.extension().is_some_and(|ext| ext == "cc" || ext == "mm")',
+    "}",
     "fn native() {",
     '    scan("src/native/inner");',
     "}",
@@ -760,6 +771,7 @@ test("the embed check reports a portable test or build script that reads a file 
   assert.deepEqual(embeds.inputs.map(({ file, path, macos }) => [file, path, macos]), [
     ["crates/a/build.rs", "crates/a/src/services/any", false],
     ["crates/a/build.rs", "crates/a/src/either/any", false],
+    ["crates/a/build.rs", "crates/a/src/elsewise/any", false],
     ["crates/a/build.rs", "crates/a/src/feature/any", true],
     ["crates/a/build.rs", "crates/a/src/after/any", false],
     ["crates/a/build.rs", "crates/a/src/native/inner/any", true],
@@ -778,6 +790,7 @@ test("the embed check reports a portable test or build script that reads a file 
   assert.deepEqual(unwatchedEmbeds(embeds, { gpui: ["crates/**", "third_party/**"], linux: [], windows: [] }), [
     skipped("crates/a/build.rs", "crates/a/src/after/after.mm"),
     skipped("crates/a/build.rs", "crates/a/src/either/either.mm"),
+    skipped("crates/a/build.rs", "crates/a/src/elsewise/elsewise.mm"),
     skipped("crates/a/build.rs", "crates/a/src/services/probe.mm"),
     skipped("crates/a/src/lib.rs", "crates/a/fixtures/Old.swift"),
     skipped("crates/a/src/lib.rs", "crates/a/src/not.mm"),
@@ -785,15 +798,17 @@ test("the embed check reports a portable test or build script that reads a file 
     skipped("crates/a/src/twice.rs", "crates/a/src/twice.mm"),
   ]);
   const unstarted = (from, read) => `${from} reads ${read} on Linux and Windows, but a change to it doesn't start linux.yml`;
+  assert.deepEqual(embeds.inputs.find((input) => input.path === "crates/a/src/services/any").reads, ["crates/a/src/services/probe.cc", "crates/a/src/services/probe.mm"], "a directory the build script filters by extension is read only for those extensions");
   assert.deepEqual(unwatchedEmbeds(embeds, { gpui: ["crates/**", "third_party/**"], linux: ["crates/**", "!**/*.mm"], windows: [] }).filter((miss) => miss.includes("linux.yml")), [
     unstarted("crates/a/build.rs", "crates/a/src/after/after.mm"),
     unstarted("crates/a/build.rs", "crates/a/src/either/either.mm"),
+    unstarted("crates/a/build.rs", "crates/a/src/elsewise/elsewise.mm"),
     unstarted("crates/a/build.rs", "crates/a/src/services/probe.mm"),
     unstarted("crates/a/src/lib.rs", "crates/a/src/not.mm"),
     unstarted("crates/a/src/lib.rs", "crates/a/src/spaced.mm"),
     unstarted("crates/a/src/twice.rs", "crates/a/src/twice.mm"),
   ], "a release build skips only the reads behind a macOS gate");
-  assert.deepEqual(unwatchedEmbeds(embeds, { gpui: ["crates/**", "third_party/**"], linux: ["crates/a/build.rs", "crates/a/src/services/*.rs", "crates/a/src/either/**", "crates/a/src/after/**"], windows: [] }).filter((miss) => miss.includes(" reads ") && miss.includes("linux.yml")), [
+  assert.deepEqual(unwatchedEmbeds(embeds, { gpui: ["crates/**", "third_party/**"], linux: ["crates/a/build.rs", "crates/a/src/services/*.cc", "crates/a/src/either/**", "crates/a/src/elsewise/**", "crates/a/src/after/**"], windows: [] }).filter((miss) => miss.includes(" reads ") && miss.includes("linux.yml")), [
     unstarted("crates/a/build.rs", "crates/a/src/services/probe.mm"),
   ], "a positive rule narrowed below a directory the build script reads is caught without any negative rule");
 });

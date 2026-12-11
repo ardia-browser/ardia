@@ -7,6 +7,7 @@ nonisolated public enum ToastTokens {
   public static let tileSide: CGFloat = minHeight - 2 * padding
   public static let iconSize: CGFloat = 15
   public static let textSpacing: CGFloat = 1
+  public static let firstLineCenter: CGFloat = 5
   public static let barGap: CGFloat = 8
   public static let miniPlayerLift: CGFloat = 66
   public static let keyboardTopGap: CGFloat = 4

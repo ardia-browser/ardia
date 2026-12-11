@@ -10,6 +10,7 @@ public struct ToastHost: View {
   let safeArea: EdgeInsets
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.scenePhase) private var scenePhase
   @State private var keyboardWasUpOnArrival = false
 
   public init(center: ToastCenter, anchor: ToastAnchor, miniPlayerShowing: Bool, keyboardHeight: CGFloat, screen: CGSize, safeArea: EdgeInsets) {
@@ -48,6 +49,9 @@ public struct ToastHost: View {
         AccessibilityNotification.Announcement(toast.announcement).post()
       }
     }
+    .onChange(of: scenePhase) { _, phase in
+      if phase == .active { center.release() } else { center.hold() }
+    }
   }
 
   private var transition: AnyTransition {
@@ -80,24 +84,31 @@ struct ToastCard: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @GestureState private var isPressed = false
   @State private var drag: CGFloat = 0
+  @ScaledMetric(relativeTo: .subheadline) private var firstLineCenter = ToastTokens.firstLineCenter
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
   var body: some View {
     let inner = ToastTokens.innerCorner(corner)
-    HStack(spacing: ToastTokens.spacing) {
+    let layout = dynamicTypeSize.isAccessibilitySize
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: ToastTokens.spacing))
+      : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: ToastTokens.spacing))
+    layout {
       Image(systemName: toast.systemImage)
         .font(.system(size: ToastTokens.iconSize, weight: .semibold))
         .foregroundStyle(toast.tone == .warning ? AnyShapeStyle(ColorRoles.warningGlyph.color) : AnyShapeStyle(.primary))
         .frame(width: ToastTokens.tileSide, height: ToastTokens.tileSide)
         .background(tileFill, in: .rect(cornerRadius: inner, style: .continuous))
+        .symbolSwap()
+        .alignmentGuide(.firstTextBaseline) { [firstLineCenter] in $0[VerticalAlignment.center] + firstLineCenter }
       VStack(alignment: .leading, spacing: ToastTokens.textSpacing) {
         Text(toast.title)
           .font(.subheadline.weight(.semibold))
-          .lineLimit(3)
+          .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 3)
         if let detail = toast.detail {
           Text(detail)
             .font(.footnote)
             .foregroundStyle(.secondary)
-            .lineLimit(2)
+            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
         }
       }
       .contentTransition(.opacity)

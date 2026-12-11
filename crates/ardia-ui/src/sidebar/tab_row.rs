@@ -209,7 +209,10 @@ fn pick(
     let id = tab.id.clone();
     let key = c.window.id.as_str().to_owned();
     let was_active = c.is_active(&tab.id);
+    let last_press = c.ui.last_tab_row_press.clone();
     move |event, window, cx| {
+        let serial = window.mouse_down_serial();
+        let previous = last_press.replace((event.click_count == 1).then(|| (id.clone(), serial)));
         hover_card::dismiss(&key, window, cx);
         let deferred = defer_pick && plain_press(event);
         let toggle = event.modifiers.platform || event.modifiers.control;
@@ -221,7 +224,9 @@ fn pick(
         if deferred {
             return;
         }
-        if event.click_count == 2 {
+        if event.click_count == 2
+            && previous.is_some_and(|(tab, first)| tab == id && first.wrapping_add(1) == serial)
+        {
             emit.send(Msg::Rename(Some(RenameTarget::Tab(id.clone()))), window, cx);
             return;
         }

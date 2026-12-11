@@ -250,6 +250,26 @@ test("a committed Share Add deletion survives removal failures and an inbox repl
   assert.equal(browserDatabase.readOpenTabs(database.tabDatabase()).length, 0);
 });
 
+test("a queued Share Add replay cannot recreate a tab after deletion acknowledges the inbox", async (t) => {
+  let inInbox = true;
+  let canRemove = false;
+  const { tabs, database, shared } = shareAddHarness(t, false, () => {
+    if (!canRemove) return false;
+    inInbox = false;
+    return true;
+  });
+  const tab = tabs.addTabFromShare(shared);
+  assert.ok(tab);
+  assert.equal(inInbox, true);
+  const replay = Promise.resolve().then(() => tabs.addTabFromShare(shared));
+  canRemove = true;
+  tabs.closeTabById(tab.id);
+  assert.equal(tabs.deleteArchivedTabsById([tab.id]), 1);
+  assert.equal(inInbox, false);
+  assert.equal(await replay, null);
+  assert.equal(browserDatabase.readOpenTabs(database.tabDatabase()).length, 0);
+});
+
 test("Close All Undo returns the manually restored front tab and persists every member's final rank", () => {
   const h = harness("ios");
   h.browse.closeAllFromDeck();

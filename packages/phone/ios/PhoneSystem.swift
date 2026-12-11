@@ -18,11 +18,16 @@ public final class PhoneSystemLinks {
 
   public let defaultBrowser = DefaultBrowserStatus(defaults: .standard, asksSystem: true)
 
-  var sink: (([String: Any]) -> Void)? {
+  var sink: (([String: Any]) -> Bool)? {
     didSet { flush() }
   }
 
-  private var queued: [[String: Any]] = []
+  private struct Delivery {
+    var payload: [String: Any]
+    var shareOpenID: UUID?
+  }
+
+  private var queued: [Delivery] = []
   private var recentOpens = RecentOpens()
 
   @discardableResult
@@ -32,7 +37,6 @@ public final class PhoneSystemLinks {
       let key = SystemLinkKey.shared
       let signed = SystemLinkKey.isSigned(url, by: key)
       let shareOpenID = signed ? ShareOpenHandoff.requestID(url) : nil
-      if let shareOpenID, SystemStore.shared?.recordShareOpen(shareOpenID) == false { return true }
       let source = shareOpenID != nil ? "share" : (signed ? "extension" : "system")
       deliver(Self.payload(link, source: source), shareOpenID: shareOpenID)
       return true
@@ -92,18 +96,21 @@ public final class PhoneSystemLinks {
   }
 
   func takeInitial() -> [String: Any]? {
-    queued.isEmpty ? nil : queued.removeFirst()
+    guard !queued.isEmpty else { return nil }
+    let next = queued.removeFirst()
+    accept(next)
+    return next.payload
   }
 
   private func drainInbox() {
     guard let store = SystemStore.shared else { return }
-    for item in store.takeOpenInbox() {
+    for item in store.pendingShareOpens() {
       guard let url = item.url else { continue }
       deliver(["kind": "open", "url": url, "source": "share"], shareOpenID: item.id)
     }
     for item in store.pendingShareAdds() {
       guard let url = item.url else { continue }
-      if queued.contains(where: { $0["key"] as? String == item.id.uuidString }) { continue }
+      if queued.contains(where: { $0.payload["key"] as? String == item.id.uuidString }) { continue }
       var payload: [String: Any] = ["kind": "add", "url": url, "title": item.title, "key": item.id.uuidString, "source": "share"]
       if let space = item.spaceId { payload["space"] = space }
       deliver(payload)
@@ -111,18 +118,31 @@ public final class PhoneSystemLinks {
   }
 
   private func deliver(_ payload: [String: Any], shareOpenID: UUID? = nil) {
-    if let shareOpenID, !recentOpens.admit(shareOpenID, now: .now) { return }
+    if let shareOpenID, !recentOpens.begin(shareOpenID, now: .now, store: SystemStore.shared) { return }
     if PhoneTestBuild.flag("ArdiaLogSystemLinks"),
        let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]) {
       NSLog("ARDIA_SYSTEM_LINK %@", String(decoding: data, as: UTF8.self))
     }
-    queued.append(payload)
+    queued.append(Delivery(payload: payload, shareOpenID: shareOpenID))
     flush()
   }
 
   private func flush() {
     guard let sink else { return }
-    while !queued.isEmpty { sink(queued.removeFirst()) }
+    while !queued.isEmpty {
+      let next = queued.removeFirst()
+      guard sink(next.payload) else {
+        queued.insert(next, at: 0)
+        return
+      }
+      accept(next)
+    }
+  }
+
+  private func accept(_ delivery: Delivery) {
+    if let id = delivery.shareOpenID {
+      recentOpens.accept(id, now: .now, store: SystemStore.shared)
+    }
   }
 
   static func payload(_ link: SystemLink, source: String) -> [String: Any] {
@@ -159,7 +179,11 @@ public final class SystemModule: Module {
 
     OnStartObserving {
       onMain {
-        PhoneSystemLinks.shared.sink = { [weak self] link in self?.sendEvent("onSystemLink", link) }
+        PhoneSystemLinks.shared.sink = { [weak self] link in
+          guard let self else { return false }
+          sendEvent("onSystemLink", link)
+          return true
+        }
       }
     }
 

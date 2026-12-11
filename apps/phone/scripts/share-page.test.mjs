@@ -13,7 +13,9 @@ test("Safari Share preprocessing refuses an oversized URL and caps the title", (
   processor.run({ completionFunction: (value) => { result = value; } });
   assert.equal(result?.title.length, 2048);
   assert.equal(result?.url, "");
+  assert.equal(result?.oversized, true);
   document.URL = url;
   processor.run({ completionFunction: (value) => { result = value; } });
   assert.equal(result?.url, url);
+  assert.equal(result?.oversized, false);
 });

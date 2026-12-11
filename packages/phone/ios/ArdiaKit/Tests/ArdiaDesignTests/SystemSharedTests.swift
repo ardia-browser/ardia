@@ -69,9 +69,9 @@ struct SystemStoreTests {
     let mac = SystemDevice(id: "mac", name: "Mac", kind: .mac)
     let send = SystemInboxItem(action: .send(to: mac), url: "https://old.example/", title: "Send", created: old)
     for item in [open, stale, send] { #expect(store.enqueue(item)) }
-    #expect(store.takeOpenInbox(now: now) == [open])
+    #expect(store.pendingShareOpens(now: now) == [open])
     #expect(!store.contains(stale.id))
-    #expect(store.pendingInbox() == [send])
+    #expect(store.pendingInbox().map(\.id).sorted() == [open.id, send.id].sorted())
   }
 
   @Test func `the exported Spaces include the selected profile beyond the cap`() {

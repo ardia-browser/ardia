@@ -426,16 +426,13 @@ public struct SystemStore: Sendable {
     readInboxFile(inboxFile(id), read: { try Data(contentsOf: $0, options: .mappedIfSafe) })
   }
 
-  public func takeOpenInbox(now: Date = .now) -> [SystemInboxItem] {
+  public func pendingShareOpens(now: Date = .now) -> [SystemInboxItem] {
     pendingInbox().filter { $0.action == .open }.compactMap { item in
-      guard !Self.isExpired(item, now: now), let item = Self.validated(item) else {
+      guard !hasConsumedShareOpen(item.id), !Self.isExpired(item, now: now), let item = Self.validated(item) else {
         removeOpenFromInbox(item.id)
         return nil
       }
-      let admitted = recordShareOpen(item.id)
-      if !admitted && !hasConsumedShareOpen(item.id) { return nil }
-      removeOpenFromInbox(item.id)
-      return admitted ? item : nil
+      return item
     }
   }
 

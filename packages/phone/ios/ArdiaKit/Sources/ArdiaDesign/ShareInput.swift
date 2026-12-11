@@ -160,14 +160,15 @@ public enum ShareInput {
     let work = DispatchQueue.global(qos: .userInitiated)
     let seconds = Double(deadline.components.seconds) + Double(deadline.components.attoseconds) / 1e18
     let end = DispatchTime.now() + seconds
-    let gather = Gather(expected: providers.count, deadline: end)
+    let metadata = providers.indices.filter { providers[$0].hasItemConformingToTypeIdentifier(UTType.propertyList.identifier) }
+    let gather = Gather(expected: providers.count, metadata: Set(metadata), deadline: end)
     return await withCheckedContinuation { continuation in
       gather.start(continuation)
       work.asyncAfter(deadline: end) { gather.expire() }
       for (index, item) in providers.enumerated() {
         nonisolated(unsafe) let provider = item
         work.async {
-          loadOne(provider, active: { gather.isActive }) { loaded, finished in
+          loadOne(provider, active: { gather.isActive }, metadataFailed: { gather.metadataFailed(at: index) }) { loaded, finished in
             gather.put(loaded, at: index, finished: finished)
           }
         }
@@ -175,7 +176,12 @@ public enum ShareInput {
     }
   }
 
-  static func loadOne(_ item: NSItemProvider, active: @escaping @Sendable () -> Bool, put: @escaping @Sendable (Loaded?, Bool) -> Void) {
+  static func loadOne(
+    _ item: NSItemProvider,
+    active: @escaping @Sendable () -> Bool,
+    metadataFailed: @escaping @Sendable () -> Void,
+    put: @escaping @Sendable (Loaded?, Bool) -> Void
+  ) {
     nonisolated(unsafe) let provider = item
     let loadText: @Sendable (URL?) -> Void = { fallback in
       guard active() else { return }
@@ -215,7 +221,10 @@ public enum ShareInput {
     provider.loadItem(forTypeIdentifier: UTType.propertyList.identifier, options: nil) { item, error in
       guard active() else { return }
       if error == nil, let page = page(from: item) { put(page, true) }
-      else { loadURL() }
+      else {
+        metadataFailed()
+        loadURL()
+      }
     }
   }
 
@@ -238,6 +247,7 @@ public enum ShareInput {
     struct State {
       var slots: [Loaded?]
       var remaining: Int
+      var metadata: Set<Int>
       var finished: Set<Int> = []
       var continuation: CheckedContinuation<[Loaded], Never>?
     }
@@ -249,13 +259,17 @@ public enum ShareInput {
       DispatchTime.now() < deadline && state.withLock { $0.continuation != nil }
     }
 
-    init(expected: Int, deadline: DispatchTime) {
+    init(expected: Int, metadata: Set<Int>, deadline: DispatchTime) {
       self.deadline = deadline
-      state = Mutex(State(slots: Array(repeating: nil, count: expected), remaining: expected, continuation: nil))
+      state = Mutex(State(slots: Array(repeating: nil, count: expected), remaining: expected, metadata: metadata, continuation: nil))
     }
 
     func start(_ continuation: CheckedContinuation<[Loaded], Never>) {
       state.withLock { $0.continuation = continuation }
+    }
+
+    func metadataFailed(at index: Int) {
+      state.withLock { _ = $0.metadata.remove(index) }
     }
 
     func put(_ loaded: Loaded?, at index: Int, finished: Bool) {
@@ -263,6 +277,7 @@ public enum ShareInput {
         guard DispatchTime.now() < deadline, state.continuation != nil, !state.finished.contains(index) else { return nil }
         state.slots[index] = loaded
         guard finished else { return nil }
+        state.metadata.remove(index)
         state.finished.insert(index)
         state.remaining -= 1
         guard state.remaining == 0, let continuation = state.continuation else { return nil }
@@ -276,7 +291,14 @@ public enum ShareInput {
       let finished: (CheckedContinuation<[Loaded], Never>, [Loaded])? = state.withLock { state in
         guard let continuation = state.continuation else { return nil }
         state.continuation = nil
-        return (continuation, state.slots.compactMap(\.self))
+        let loaded = state.slots.compactMap(\.self)
+        if !state.metadata.isEmpty && loaded.contains(where: {
+          guard case .url(let url) = $0 else { return false }
+          return url.absoluteString.utf16.count > safariURLLimit
+        }) {
+          return (continuation, [.oversizedPage])
+        }
+        return (continuation, loaded)
       }
       if let finished { finished.0.resume(returning: finished.1) }
     }

@@ -2,7 +2,7 @@ import type { SqlDatabase } from "../../lib/sqlDatabase.ts";
 
 export const DATABASE_FILE = "browser.db";
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 const MIGRATIONS: Record<number, string[]> = {
   0: [
@@ -26,6 +26,7 @@ const MIGRATIONS: Record<number, string[]> = {
       "WHEN OLD.origin = 'share' AND OLD.receivedKey GLOB 'share-*' BEGIN " +
       "INSERT OR IGNORE INTO share_add_acknowledgements (key) VALUES (OLD.receivedKey); END",
   ],
+  3: ["ALTER TABLE share_add_acknowledgements ADD COLUMN acknowledgedAt INTEGER"],
 };
 
 export type MigrationResult = { from: number; to: number } | { refused: number };

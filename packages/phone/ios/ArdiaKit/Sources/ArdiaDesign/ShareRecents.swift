@@ -22,6 +22,7 @@ public struct ShareRecents: Codable, Equatable, Sendable {
   struct Send: Codable, Equatable, Sendable {
     var key: String
     var at: Date
+    var id: UUID?
   }
 
   public private(set) var uses: [Use] = []
@@ -37,7 +38,7 @@ public struct ShareRecents: Codable, Equatable, Sendable {
     return Data(SHA256.hash(data: Data(input.utf8))).base64EncodedString()
   }
 
-  fileprivate static func isCurrent(_ at: Date, now: Date) -> Bool {
+  private static func isCurrent(_ at: Date, now: Date) -> Bool {
     at <= now && now.timeIntervalSince(at) < repeatWindow
   }
 
@@ -45,7 +46,7 @@ public struct ShareRecents: Codable, Equatable, Sendable {
     sends.contains { $0.key == key && Self.isCurrent($0.at, now: now) }
   }
 
-  func noting(spaceId: String?, macId: String, key: String, at: Date) -> ShareRecents {
+  func noting(spaceId: String?, macId: String, key: String, at: Date, id: UUID? = nil) -> ShareRecents {
     var next = self
     if let spaceId {
       next.uses.removeAll { $0.spaceId == spaceId && $0.macId == macId }
@@ -53,9 +54,15 @@ public struct ShareRecents: Codable, Equatable, Sendable {
       next.uses = Array(next.uses.prefix(Self.limit))
     }
     next.sends.removeAll { $0.key == key || !Self.isCurrent($0.at, now: at) }
-    next.sends.insert(Send(key: key, at: at), at: 0)
+    next.sends.insert(Send(key: key, at: at, id: id), at: 0)
     next.sends = Array(next.sends.prefix(Self.limit))
     next.macId = macId
+    return next
+  }
+
+  func forgetting(_ key: String, for item: SystemInboxItem) -> ShareRecents {
+    var next = self
+    next.sends.removeAll { $0.key == key && ($0.id == item.id || ($0.id == nil && $0.at == item.created)) }
     return next
   }
 
@@ -88,36 +95,61 @@ extension SystemStore {
 
   func enqueueShareSend(_ item: SystemInboxItem, now: () -> Date = { .now }) -> ShareRecents.EnqueueResult {
     guard var item = Self.validated(item), let device = item.device, let url = item.url.flatMap(URL.init(string:)) else { return .failed }
-    do {
-      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-      let lock = directory.appending(path: ".share-recents.lock")
-      let fd = lock.withUnsafeFileSystemRepresentation { path in
-        path.map { Darwin.open($0, O_CREAT | O_RDWR | O_CLOEXEC, 0o600) } ?? -1
-      }
-      guard fd >= 0 else { return .failed }
-      defer { Darwin.close(fd) }
-      while flock(fd, LOCK_EX) != 0 {
-        guard errno == EINTR else { return .failed }
-      }
+    return withShareRecentsLock {
       let recents = loadShareRecents()
       let key = ShareRecents.key(url: url, macId: device.id, spaceId: item.spaceId)
       let at = now()
       if pendingInbox().contains(where: { pending in
         pending.device?.id == device.id && pending.spaceId == item.spaceId
           && SharedLink.sendable(pending.url) == url && pending.failure?.removesItem != true
-          && ShareRecents.isCurrent(pending.created, now: at)
+          && pending.created <= at
       }) { return .pending }
       if recents.isRepeat(key, now: at) { return .duplicate }
-      let next = recents.noting(spaceId: item.spaceId, macId: device.id, key: key, at: at)
-      try next.encoded().write(to: shareRecentsURL, options: [.atomic, Self.fileProtection])
       item.created = at
-      guard enqueue(item) else {
-        try recents.encoded().write(to: shareRecentsURL, options: [.atomic, Self.fileProtection])
-        return .failed
-      }
+      guard enqueue(item) else { return .failed }
+      let next = recents.noting(spaceId: item.spaceId, macId: device.id, key: key, at: at, id: item.id)
+      try? saveShareRecents(next)
       return .queued
+    } ?? .failed
+  }
+
+  public func finishShareSend(_ id: UUID, rejecting failure: ShareSendFailure? = nil, now: Date = .now) -> Bool {
+    withShareRecentsLock {
+      guard let item = inboxItem(id), item.failure?.removesItem != true, let device = item.device,
+        let url = SharedLink.sendable(item.url)
+      else { return false }
+      let recents = loadShareRecents()
+      let key = ShareRecents.key(url: url, macId: device.id, spaceId: item.spaceId)
+      if let failure {
+        guard failure.removesItem else { return false }
+        let next = recents.forgetting(key, for: item)
+        if next != recents { try saveShareRecents(next) }
+        return update(ShareDelivery.withFailure(failure, on: item))
+      }
+      try saveShareRecents(recents.noting(spaceId: item.spaceId, macId: device.id, key: key, at: now, id: item.id))
+      return removeFromInbox(id)
+    } ?? false
+  }
+
+  private func saveShareRecents(_ recents: ShareRecents) throws {
+    try recents.encoded().write(to: shareRecentsURL, options: [.atomic, Self.fileProtection])
+  }
+
+  private func withShareRecentsLock<T>(_ work: () throws -> T) -> T? {
+    do {
+      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+      let lock = directory.appending(path: ".share-recents.lock")
+      let fd = lock.withUnsafeFileSystemRepresentation { path in
+        path.map { Darwin.open($0, O_CREAT | O_RDWR | O_CLOEXEC, 0o600) } ?? -1
+      }
+      guard fd >= 0 else { return nil }
+      defer { Darwin.close(fd) }
+      while flock(fd, LOCK_EX) != 0 {
+        guard errno == EINTR else { return nil }
+      }
+      return try work()
     } catch {
-      return .failed
+      return nil
     }
   }
 }

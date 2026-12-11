@@ -197,13 +197,25 @@ export const deleteVisitsSince = (db: SqlDatabase, since: number | null) =>
   since === null ? db.run("DELETE FROM visits") : db.run("DELETE FROM visits WHERE visitedAt >= ?", [since]);
 
 export const pendingShareAddAcknowledgements = (db: SqlDatabase) =>
-  db.all<{ key: string }>("SELECT key FROM share_add_acknowledgements").map((row) => row.key);
+  db.all<{ key: string }>("SELECT key FROM share_add_acknowledgements WHERE acknowledgedAt IS NULL").map((row) => row.key);
 
-export const hasShareAddAcknowledgement = (db: SqlDatabase, key: string) =>
-  db.first<{ key: string }>("SELECT key FROM share_add_acknowledgements WHERE key = ?", [key]) !== null;
+export const shareAddAcknowledgement = (db: SqlDatabase, key: string) =>
+  db.first<{ acknowledgedAt: number | null }>("SELECT acknowledgedAt FROM share_add_acknowledgements WHERE key = ?", [key]);
 
-export const clearShareAddAcknowledgement = (db: SqlDatabase, key: string) =>
-  db.run("DELETE FROM share_add_acknowledgements WHERE key = ?", [key]);
+const SHARE_ADD_RECEIPT_LIMIT = 4096;
+const SHARE_ADD_RECEIPT_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+
+export function recordShareAddAcknowledgement(db: SqlDatabase, key: string, now: number) {
+  db.transaction(() => {
+    db.run("UPDATE share_add_acknowledgements SET acknowledgedAt = ? WHERE key = ? AND acknowledgedAt IS NULL", [now, key]);
+    db.run("DELETE FROM share_add_acknowledgements WHERE acknowledgedAt < ?", [now - SHARE_ADD_RECEIPT_AGE_MS]);
+    db.run(
+      "DELETE FROM share_add_acknowledgements WHERE key IN " +
+        "(SELECT key FROM share_add_acknowledgements WHERE acknowledgedAt IS NOT NULL ORDER BY acknowledgedAt DESC, rowid DESC LIMIT -1 OFFSET ?)",
+      [SHARE_ADD_RECEIPT_LIMIT],
+    );
+  });
+}
 
 export function knownReceivedKeys(db: SqlDatabase, keys: readonly string[]): Set<string> {
   if (!keys.length) return new Set();

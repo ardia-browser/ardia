@@ -8,18 +8,18 @@ import {
   archivedBefore,
   archivedIdsAmong,
   archivedRankedFrom,
-  clearShareAddAcknowledgement,
   commitTabChanges,
   countArchivedTabs,
   expiredArchivedIds,
-  hasShareAddAcknowledgement,
   knownReceivedKeys,
   pendingShareAddAcknowledgements,
   readArchivedTab,
   readArchivedTabs,
   readOpenTabs,
   readTabState,
+  recordShareAddAcknowledgement,
   searchArchivedTabs,
+  shareAddAcknowledgement,
 } from "../store/browserDatabase";
 import { isDurableTabDatabase, tabDatabase } from "../store/database";
 import type { SqlDatabase } from "../../lib/sqlDatabase";
@@ -211,7 +211,7 @@ function retryFlushLater(transient: boolean) {
 
 function acknowledgeAdd(key: string, db?: SqlDatabase) {
   try {
-    if (acknowledgeShareAdd(key.slice(SHARE_KEY_PREFIX.length)) && db) clearShareAddAcknowledgement(db, key);
+    if (acknowledgeShareAdd(key.slice(SHARE_KEY_PREFIX.length)) && db) recordShareAddAcknowledgement(db, key, now());
   } catch {
     labTrace("PAGELAB Share Add acknowledgement will retry");
   }
@@ -635,8 +635,9 @@ export function addTabFromShare(shared: SharedTab): BrowserTab | null {
   const db = tabDatabase();
   const pending = pendingWrites.get(db);
   if (pending?.removedShareKeys.has(key) || (pending && [...pending.put.values()].some((tab) => shareAddKey(tab) === key))) return null;
-  if (hasShareAddAcknowledgement(db, key)) {
-    if (isDurableTabDatabase(db)) acknowledgeAdd(key, db);
+  const acknowledgement = shareAddAcknowledgement(db, key);
+  if (acknowledgement) {
+    if (acknowledgement.acknowledgedAt === null && isDurableTabDatabase(db)) acknowledgeAdd(key, db);
     return null;
   }
   const known = knownReceivedKeys(db, [key]);

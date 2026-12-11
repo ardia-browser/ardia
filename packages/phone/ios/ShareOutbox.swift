@@ -160,7 +160,7 @@ final class ShareOutbox {
   private func finishPublication(_ publication: ShareDelivery.Publication, item: SystemInboxItem, store: SystemStore, window: Int?) -> Bool {
     switch publication {
     case .delivered:
-      if store.removeFromInbox(item.id) { count("share_sends_delivered", window: window) }
+      if store.finishShareSend(item.id) { count("share_sends_delivered", window: window) }
       return true
     case .failed(let failure):
       fail(item, failure, store: store, window: window)
@@ -188,7 +188,9 @@ final class ShareOutbox {
   private func fail(_ item: SystemInboxItem, _ failure: ShareSendFailure, store: SystemStore, window: Int?) {
     guard let item = store.inboxItem(item.id) else { return }
     let next = ShareDelivery.withFailure(failure, on: item)
-    guard next != item, store.update(next) else { return }
+    guard next != item else { return }
+    let saved = failure.removesItem ? store.finishShareSend(item.id, rejecting: failure) : store.update(next)
+    guard saved else { return }
     if failure == .expired { count("share_sends_expired", window: window) }
     else if failure.removesItem { count("share_sends_failed", window: window) }
   }

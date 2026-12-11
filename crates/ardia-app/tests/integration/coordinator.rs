@@ -795,6 +795,16 @@ fn undo_reaches_a_windows_older_moves_after_the_window_closes_and_comes_back() {
         let a = h.active(&second);
         h.open(&second, "https://b.example");
         let c = h.open(&second, "https://c.example");
+        if pins {
+            let foldered = h.open(&second, "https://d.example");
+            h.app
+                .dispatch_action(Action::GroupTabs {
+                    tabs: vec![foldered],
+                    name: "Folder".into(),
+                    pinned: false,
+                })
+                .unwrap();
+        }
         let mains = || h.windows(WindowKind::Main);
         let window = || mains().last().unwrap().clone();
         let shown = || -> Vec<String> {
@@ -809,6 +819,7 @@ fn undo_reaches_a_windows_older_moves_after_the_window_closes_and_comes_back() {
                     let url = &state.tab(id.as_str()).unwrap().url;
                     url["https://".len()..][..1].to_owned()
                 })
+                .filter(|letter| letter != "d")
                 .collect()
         };
         let undo = || {

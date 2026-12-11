@@ -143,6 +143,7 @@ impl Arrangement {
                 g.parent_id = Some(to.clone());
             }
         }
+        self.groups.sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
     }
 
     pub fn rename_tab(&mut self, from: &TabId, to: &TabId) {

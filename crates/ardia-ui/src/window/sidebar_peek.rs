@@ -378,6 +378,24 @@ impl BrowserWindowView {
         }
     }
 
+    pub(crate) fn dismiss_full_screen_peek(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let page_full_screen = self.state.fullscreen_tab(self.window_id.as_str()).is_some();
+        if !page_full_screen || !self.sidebar_edge.peek.gate.is_out() {
+            return false;
+        }
+        self.sidebar_edge.timer = None;
+        self.sidebar_edge.peek.disable();
+        self.ui.url_hover = false;
+        self.ui.url_buttons_hover = false;
+        ardia_telemetry::counts::count("sidebar_full_screen_peek_dismissals");
+        self.update_peek(window, cx);
+        true
+    }
+
     pub(crate) fn sidebar_dock_changed(&mut self, shown: bool) {
         self.sidebar_edge.timer = None;
         if shown {

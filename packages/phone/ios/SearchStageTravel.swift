@@ -40,9 +40,10 @@ extension SearchStageView {
     beginTravel(from: anchor, resumed: nil)
     hideAnchor()
     showBackdrop(true)
+    let generation = travelGeneration
     earlyLeadTimeout = Task { [weak self] in
       try? await Task.sleep(for: Self.earlyLeadWait)
-      guard let self, !Task.isCancelled, self.ledEarly, !self.isShown else { return }
+      guard let self, !Task.isCancelled, self.travelGeneration == generation, self.ledEarly, !self.isShown else { return }
       self.ledEarly = false
       self.endTravel()
       self.showAnchor()
@@ -51,13 +52,15 @@ extension SearchStageView {
   }
 
   func beginTravel(from anchor: StageAnchor, resumed: StageMorph.Start?) {
+    travelGeneration &+= 1
     if let resumed {
       startLead(from: resumed.frame, radius: resumed.radius, tint: nil, rest: nil, words: nil)
     } else {
       let start = convert(anchor.frame, from: nil)
       let pieces = renderPieces(of: anchor)
-      startLead(from: start, radius: corners.anchor(height: start.height), tint: anchorTint, rest: pieces.rest, words: pieces.words)
+      startLead(from: start, radius: corners.anchor(height: start.height), tint: anchorTint, interactive: anchorGlass?.interactive ?? false, rest: pieces.rest, words: pieces.words)
     }
+    glueLeadToKeyboard()
     if PhoneTestBuild.isOn { NSLog("PAGELAB time stage lead %.0f", Date().timeIntervalSince1970 * 1000) }
   }
 
@@ -69,18 +72,26 @@ extension SearchStageView {
   }
 
   func riseFromBar() {
+    travelGeneration &+= 1
     let field = estimatedField(from: CGRect(x: 0, y: 0, width: 0, height: fieldCenter * 2))
     let height = field.height
     let width = field.width * Self.barRiseWidthShare
     let start = CGRect(x: field.midX - width / 2, y: bounds.height - max(safeBottom, cardPlace.cardGap) - height, width: width, height: height)
     startLead(from: start, radius: corners.field(height: height), tint: nil, rest: nil, words: nil)
+    glueLeadToKeyboard()
   }
 
   static let barRiseWidthShare: CGFloat = 0.6
 
-  var anchorTint: UIColor? {
+  var anchorGlass: SystemGlassView? {
     guard let id = anchorNativeId, let root = window, let view = Self.find(nativeId: id, in: root) else { return nil }
-    return view.firstSystemGlass()?.tint
+    return view.firstSystemGlass()
+  }
+
+  var anchorTint: UIColor? {
+    guard let glass = anchorGlass else { return nil }
+    if let tint = glass.tint { return tint }
+    return SystemGlassRules.usesIncognitoFallbackTint(incognito: glass.incognito, hasExplicitTint: false, backdrop: glass.backdrop) ? StageMorphView.incognitoGlassTint : nil
   }
 
   func dropMorphKeepingLead() {
@@ -160,11 +171,13 @@ extension SearchStageView {
 
   func armTravelFallback() {
     travelFallback?.cancel()
+    let generation = travelGeneration
     let wait: Duration = GCKeyboard.coalesced == nil ? Self.keyboardAnticipation : .zero
     travelFallback = Task { [weak self] in
       try? await Task.sleep(for: wait)
-      guard let self, !Task.isCancelled, self.travelling, self.isShown, !self.isClosing, !self.keyboardUp else { return }
+      guard let self, !Task.isCancelled, self.travelGeneration == generation, self.travelling, self.isShown, !self.isClosing, !self.keyboardUp else { return }
       self.stopAnticipating()
+      self.unglueLead("fallback")
       self.move(.spring(Motion.smoothSpring, velocity: 0)) { self.hasLanded = true }
       let duration = Motion.smoothSpring.settlingDuration
       let arrival = self.travelStartup.fallbackArrived(duration: duration, revealShare: Self.travelRevealShare, landsAt: Self.travelLandsAt)
@@ -210,11 +223,58 @@ extension SearchStageView {
     if shouldEmit { onReveal(["late": false]) }
   }
 
+  func arriveTravel(_ arrival: StageTravelStartup.Arrival) {
+    travelFallback?.cancel()
+    if !leadRidesKeyboard { glueLeadToKeyboard() }
+    revealTravel(after: arrival.revealDelay, over: arrival.revealDuration, emitsReveal: arrival.emitsReveal)
+    watchLanding(after: arrival.landAfter)
+  }
+
+  func settleForReduceMotion() {
+    let handsOffWords = travelReveal.handsOffWordsOnLanding && lead?.hasActiveWords == true
+    switch StageReduceMotionSettle.action(
+      travelling: travelling,
+      ledEarly: ledEarly,
+      isShown: isShown,
+      isClosing: isClosing,
+      isStarted: isStarted,
+      hasLanded: hasLanded,
+      hasRevealed: hasRevealed,
+      handsOffWords: handsOffWords
+    ) {
+    case .none:
+      break
+    case .cancelEarlyLead:
+      endTravel()
+      showAnchor()
+      backdrop.clear()
+    case .settleTravel(let setLanded, let revealContents, let snapFieldReveal, let releaseWordsSelection):
+      if releaseWordsSelection {
+        stageField?.showStart()
+        stageField?.releaseSelection()
+      }
+      endTravel()
+      if setLanded { hasLanded = true }
+      if revealContents {
+        revealsContents = true
+        revealIfReady()
+      }
+      if snapFieldReveal, let id = revealNativeId, let reveal = Self.find(nativeId: id, in: self) {
+        UIView.performWithoutAnimation {
+          reveal.layer.removeAllAnimations()
+          reveal.layer.opacity = 1
+        }
+      }
+      place()
+    }
+  }
+
   func watchLanding(after duration: TimeInterval) {
     landingWatch?.cancel()
+    let generation = travelGeneration
     landingWatch = Task { [weak self] in
       try? await Task.sleep(for: .seconds(duration))
-      guard let self, !Task.isCancelled else { return }
+      guard let self, !Task.isCancelled, self.travelGeneration == generation else { return }
       self.land()
     }
   }
@@ -222,10 +282,14 @@ extension SearchStageView {
   func land() {
     guard travelling, isShown, !isClosing, let lead else { return }
     travelling = false
+    unglueLead("land")
     travelFallback?.cancel()
+    travelFallback = nil
+    landingWatch?.cancel()
+    landingWatch = nil
     clearFieldEditWatch()
-    if let face = panelFace { UIView.performWithoutAnimation { face.alpha = 1 } }
     place()
+    if let face = panelFace { UIView.performWithoutAnimation { face.alpha = 1 } }
     guard travelReveal.handsOffWordsOnLanding, lead.hasActiveWords else {
       lead.end()
       if PhoneTestBuild.isOn { NSLog("PAGELAB time stage landed %.0f", Date().timeIntervalSince1970 * 1000) }
@@ -242,6 +306,8 @@ extension SearchStageView {
 
   func endTravel() {
     travelling = false
+    travelGeneration &+= 1
+    unglueLead("end")
     travelStartup.reset()
     travelReveal = StageTravelReveal()
     clearFieldEditWatch()
@@ -250,6 +316,7 @@ extension SearchStageView {
     travelFallback?.cancel()
     travelFallback = nil
     earlyLeadTimeout?.cancel()
+    earlyLeadTimeout = nil
     ledEarly = false
     stageField?.cancelHeldSelection()
     endLead()

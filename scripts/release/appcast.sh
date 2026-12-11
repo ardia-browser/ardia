@@ -197,6 +197,7 @@ prebuild_deltas() {
   fi
   jobs="$(delta_jobs)"
   [ "$jobs" -le "${#bases[@]}" ] || jobs="${#bases[@]}"
+  ardia_ls_forget "$trees"
   rm -rf "$trees"
   mkdir -p "$trees/new"
   ditto -x -k "$zip" "$trees/new" || die "couldn't unpack $zip_name to build deltas from it"
@@ -222,6 +223,7 @@ prebuild_deltas() {
         ;;
     esac
   done
+  ardia_ls_forget "$trees"
   rm -rf "$trees"
   bases=(${kept[@]+"${kept[@]}"})
   base_zips=(${kept_zips[@]+"${kept_zips[@]}"})

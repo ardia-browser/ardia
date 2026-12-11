@@ -486,17 +486,40 @@ test("NewTabPins preserves Material You spacing while PanelPins and DockedPins p
 });
 
 test("StagedTray exposes Close Search, docked pins/rows, and solid panel face without modal child flags, and passes Incognito/empty backdrop taps through", () => {
-  const renderStaged = (options: { incognito: boolean; rows: unknown[]; solid: boolean; open: boolean; nativeGlass?: boolean }) => {
+  const renderStaged = (options: {
+    incognito: boolean;
+    rows: unknown[];
+    solid: boolean;
+    open: boolean;
+    nativeGlass?: boolean;
+    barSystemGlass?: boolean;
+    from?: "address" | "plus" | "startPlus" | "deckPlus";
+    pills?: Record<"address" | "plus" | "startPlus" | "deckPlus", number>;
+  }) => {
     const runtime = createHookRuntime();
     const usageCalls: string[] = [];
     const presentCalls: unknown[] = [];
+    const leadCalls: unknown[] = [];
+    let leadHook: ((from: "address" | "plus" | "startPlus" | "deckPlus") => void) | null = null;
+    const activeFrom = options.from ?? "plus";
+    const pills = options.pills ?? { address: 1, plus: 1, startPlus: 1, deckPlus: 1 };
+    const View = Stub("View");
+    const SystemGlass = Stub("SystemGlass");
+    const anchorMap = {
+      address: { anchor: "searchStageAnchor", face: "searchStageFace" },
+      plus: { anchor: "searchStagePlus", face: "searchStagePlusFace" },
+      startPlus: { anchor: "searchStageStartPlus", face: "searchStageStartPlusFace" },
+      deckPlus: { anchor: "searchStageDeckPlus", face: "searchStageDeckPlusFace" },
+    };
     const SearchStage = (props: Record<string, unknown>, ref: unknown) => {
       if (ref && typeof ref === "object" && "current" in ref) {
         (ref as { current: unknown }).current = {
           present: async (anchor: unknown) => {
             presentCalls.push(anchor);
           },
-          lead: () => undefined,
+          lead: (anchor: unknown) => {
+            leadCalls.push(anchor);
+          },
           holdLift: () => undefined,
           releaseLift: () => undefined,
           close: () => undefined,
@@ -517,7 +540,7 @@ test("StagedTray exposes Close Search, docked pins/rows, and solid panel face wi
           StyleSheet: { create: <T,>(s: T) => s, absoluteFill: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0 }, hairlineWidth: 0.5 },
           Text: Stub("Text"),
           useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }),
-          View: Stub("View"),
+          View,
         },
         "react-native-gesture-handler": createGestureMock(),
         "react-native-reanimated": createReanimatedMock(),
@@ -531,7 +554,7 @@ test("StagedTray exposes Close Search, docked pins/rows, and solid panel face wi
         "../../lib/trayRows": { rowFade: () => 1, rowsFadeEdge: () => 0, rowsOverflow: () => false, wholeRowsHeight: () => 0 },
         "../../lib/readableInk": { readableVeil: (c: string) => c },
         "../../platform/lab": { labLog: () => undefined, labTrace: () => undefined, markShownFrame: () => undefined, traceSlice: () => undefined },
-        "../../platform/systemGlass": { SystemGlass: Stub("SystemGlass"), systemGlassIsNative: () => options.nativeGlass ?? !options.solid },
+        "../../platform/systemGlass": { SystemGlass, systemGlassIsNative: () => options.nativeGlass ?? !options.solid },
         "../../platform/searchStage": { SearchStage, SearchStagePanel: Stub("SearchStagePanel"), searchStageIsNative: () => true },
         "../../platform/completingField": { completingFieldIsNative: () => true },
         "../../state/app/interactionPerf": { countRender: () => undefined },
@@ -545,7 +568,7 @@ test("StagedTray exposes Close Search, docked pins/rows, and solid panel face wi
         "../../state/search/hooks": {
           useSearchEditsPage: () => false,
           useSearchFieldVersion: () => 0,
-          useSearchFrom: () => "plus",
+          useSearchFrom: () => activeFrom,
           useSearchInitialText: () => "",
           useSearchOpen: () => options.open,
           useSearchOrigin: () => "page",
@@ -557,19 +580,24 @@ test("StagedTray exposes Close Search, docked pins/rows, and solid panel face wi
         "../../state/search/stageBar": {
           BACKDROP_TAP_SLOP: 10,
           backdropTapCloses: (d: number) => d <= 10,
+          hasStageBarPill: (source: "address" | "plus" | "startPlus" | "deckPlus") => (pills[source] ?? 0) > 0,
           SEARCH_BACKDROP_ID: "searchStageBackdrop",
           SEARCH_FIELD_ID: "searchStageField",
           SEARCH_PANEL_FACE_ID: "searchStagePanelFace",
           SEARCH_REVEAL_ID: "searchStageReveal",
           SEARCH_ROWS_REVEAL_ID: "searchStageRowsReveal",
           setStageMorphs: () => undefined,
-          stageAnchorIds: () => ({ anchor: "searchStagePlus", face: "searchStagePlusFace" }),
+          stageAnchorIds: (source: "address" | "plus" | "startPlus" | "deckPlus") => anchorMap[source],
           stageExit: () => "morph",
+          stageLeadMaterial: (solid: boolean, panelIsSystemGlass: boolean, plate: string) => (solid ? "solid" : panelIsSystemGlass ? "glass" : plate),
           stageOpened: () => undefined,
+          stagePanelSystemGlass: (solid: boolean, nativeGlass: boolean, barSystemGlass: boolean) => !solid && nativeGlass && barSystemGlass,
           stagePresented: () => undefined,
           stageSettled: () => undefined,
-          useStageBar: (sel: (s: { pills: number }) => unknown) => sel({ pills: 1 }),
+          stageSourceHasPill: (counts: Record<"address" | "plus" | "startPlus" | "deckPlus", number>, source: "address" | "plus" | "startPlus" | "deckPlus") => (counts[source] ?? 0) > 0,
+          useStageBar: (sel: (s: { pills: Record<"address" | "plus" | "startPlus" | "deckPlus", number> }) => unknown) => sel({ pills }),
         },
+        "../browsing/BarGlass": { useBarSystemGlass: () => options.barSystemGlass ?? (options.nativeGlass ?? !options.solid) },
         "../../state/search/standbyReveal": {
           adoptStandby: () => null,
           closeEarlyReveal: () => undefined,
@@ -593,11 +621,13 @@ test("StagedTray exposes Close Search, docked pins/rows, and solid panel face wi
           preparedIdleRows: () => [],
           searchPresented: () => undefined,
           subscribeIdleRows: () => () => undefined,
-          searchState: () => ({ open: options.open, session: 1, from: "plus", arrival: "rises", text: "", editsPage: false, ending: "cancelled" }),
+          searchState: () => ({ open: options.open, session: 1, from: activeFrom, arrival: "rises", text: "", editsPage: false, ending: "cancelled" }),
           setSearchText: () => undefined,
           typeSearch: () => undefined,
           warmSearchWhenIdle: () => () => undefined,
-          whenSearchLeads: () => undefined,
+          whenSearchLeads: (hook: ((from: "address" | "plus" | "startPlus" | "deckPlus") => void) | null) => {
+            leadHook = hook;
+          },
           whenSearchPresents: () => undefined,
         },
         "../../state/search/searchTiming": { endSearchTiming: () => undefined, markSearchClosePhase: () => undefined, markSearchClosing: () => undefined, markSearchPhase: () => undefined, markSearchPresented: () => undefined },
@@ -664,7 +694,7 @@ test("StagedTray exposes Close Search, docked pins/rows, and solid panel face wi
         "../ui/Sheet": { SheetScrollContext: runtime.react.createContext(null), SheetScrollView: Stub("SheetScrollView"), sheetPullTranslation: () => 0 },
         "../ui/UiFrameMark": { UiFrameMark: Stub("UiFrameMark"), uiFrameMarkStyle: {} },
         "../ui/Favicon": { FaviconLoading: runtime.react.createContext(true) },
-        "../ui/LookViews": { plateMaterial: () => (options.solid ? "solid" : "glass"), SEARCH_PANEL_FACE: "search", useSolidChrome: () => options.solid, usesGlass: () => !options.solid },
+        "../ui/LookViews": { plateMaterial: (face: string, solid: boolean, glassIsLive: boolean) => (solid ? "solid" : face === "glass" && glassIsLive ? "glass" : "frost"), SEARCH_PANEL_FACE: "frost", useSolidChrome: () => options.solid, usesGlass: () => !options.solid },
         "../duo/CommandBar": { commandBarMotion: () => ({}), commandPanelPlace: () => ({}), useCommandBar: () => null },
         "./rowConfirm": { rowMenuItems: () => [], useRowConfirm: () => ({ choose: () => undefined, guarded: <T,>(x: T) => x, dialog: null }) },
         "./SuggestionRow": { panelRowLayout: {}, panelTitleLines: 1, SuggestionRow: Stub("SuggestionRow") },
@@ -730,7 +760,7 @@ test("StagedTray exposes Close Search, docked pins/rows, and solid panel face wi
     };
 
     const expanded = expand(tree);
-    return { tree, expanded, usageCalls, presentCalls };
+    return { tree, expanded, usageCalls, presentCalls, leadCalls, triggerLead: (source: "address" | "plus" | "startPlus" | "deckPlus") => leadHook?.(source), SystemGlass, View };
   };
 
   const requireTestID = (root: unknown, testID: string): ElementNode => {
@@ -739,9 +769,46 @@ test("StagedTray exposes Close Search, docked pins/rows, and solid panel face wi
     return found;
   };
 
+  const findByTypeName = (root: unknown, name: string): ElementNode[] => {
+    const found: ElementNode[] = [];
+    walkElements(root, (el) => {
+      if (typeof el.type === "function" && el.type.name === name) found.push(el);
+    });
+    return found;
+  };
+
   const standard = renderStaged({ incognito: false, rows: [{ kind: "query", title: "otters" }], solid: false, open: true });
   const stageNode = requireTestID(standard.tree, "trayStage");
   assert.equal(stageNode.props.panelFaceNativeId, "searchStagePanelFace");
+  assert.equal((stageNode.props.morphLook as { usesGlass: boolean }).usesGlass, true);
+  assert.equal(findByTypeName(standard.tree, "SearchPanelFace")[0]?.props.systemGlass, true);
+  assert.equal(requireTestID(standard.expanded, "searchPanelFace").type, standard.SystemGlass);
+
+  const customClarity = renderStaged({ incognito: false, rows: [], solid: false, open: true, nativeGlass: true, barSystemGlass: false });
+  const customStage = requireTestID(customClarity.tree, "trayStage");
+  assert.equal((customStage.props.morphLook as { usesGlass: boolean; frosted: boolean }).usesGlass, false);
+  assert.equal((customStage.props.morphLook as { usesGlass: boolean; frosted: boolean }).frosted, true);
+  assert.equal(findByTypeName(customClarity.tree, "SearchPanelFace")[0]?.props.systemGlass, false);
+  assert.notEqual(requireTestID(customClarity.expanded, "searchPanelFace").type, customClarity.SystemGlass);
+  assert.equal(requireTestID(customClarity.expanded, "searchPanelFace").type, customClarity.View);
+
+  const deckNewIncognito = renderStaged({ incognito: true, rows: [], solid: false, open: true, from: "address", pills: { address: 0, plus: 0, startPlus: 0, deckPlus: 1 } });
+  const deckNewIncognitoStage = requireTestID(deckNewIncognito.tree, "trayStage");
+  assert.equal(deckNewIncognitoStage.props.anchorNativeId, null);
+  assert.equal(deckNewIncognitoStage.props.faceNativeId, null);
+  assert.deepEqual(deckNewIncognito.presentCalls, [null]);
+
+  const deckClosedLead = renderStaged({ incognito: false, rows: [], solid: false, open: false, from: "address", pills: { address: 0, plus: 0, startPlus: 0, deckPlus: 1 } });
+  deckClosedLead.triggerLead("address");
+  assert.deepEqual(deckClosedLead.leadCalls, []);
+  deckClosedLead.triggerLead("deckPlus");
+  assert.deepEqual(deckClosedLead.leadCalls, [{ anchor: "searchStageDeckPlus", face: "searchStageDeckPlusFace" }]);
+
+  const deckPlusOpen = renderStaged({ incognito: false, rows: [], solid: false, open: true, from: "deckPlus", pills: { address: 0, plus: 0, startPlus: 0, deckPlus: 1 } });
+  const deckPlusStage = requireTestID(deckPlusOpen.tree, "trayStage");
+  assert.equal(deckPlusStage.props.anchorNativeId, "searchStageDeckPlus");
+  assert.equal(deckPlusStage.props.faceNativeId, "searchStageDeckPlusFace");
+  assert.deepEqual(deckPlusOpen.presentCalls, [{ anchor: "searchStageDeckPlus", face: "searchStageDeckPlusFace" }]);
   const dimNode = requireTestID(standard.tree, "trayDim");
   assert.equal(dimNode.props.accessible, true);
   assert.equal(dimNode.props.accessibilityLabel, "Close Search");

@@ -922,10 +922,12 @@ pub mod native {
             && frame[3] > 0.0
     }
 
+    #[cfg(target_os = "macos")]
     fn page_full_screen(c: &AppCoordinator, w: &WindowId) -> bool {
         c.store().snapshot().fullscreen_tab(w.as_str()).is_some()
     }
 
+    #[cfg(target_os = "macos")]
     fn stored_full_screen(c: &AppCoordinator, w: &WindowId) -> bool {
         c.store()
             .snapshot()

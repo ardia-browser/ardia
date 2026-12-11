@@ -1,15 +1,15 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { forgetApps } from "./launchservices.mjs";
 
 const NO_METRO = "127.0.0.1:1";
 
 export const INJECTION_ENTITLEMENTS = ["com.apple.security.cs.allow-dyld-environment-variables", "com.apple.security.cs.disable-library-validation"];
 
-const LSREGISTER = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
 const copiesToUnregister = new Set();
 process.on("exit", () => {
-  for (const copy of copiesToUnregister) spawnSync(LSREGISTER, ["-u", copy], { stdio: "ignore" });
+  if (copiesToUnregister.size) forgetApps(copiesToUnregister);
 });
 
 export const CODESIGN_TIMEOUT_MS = 120000;

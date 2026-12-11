@@ -152,6 +152,7 @@ pub fn within(since: Option<std::time::Instant>, seconds: f64) -> bool {
 }
 
 impl crate::coordinator::AppCoordinator {
+    #[cfg(target_os = "macos")]
     pub(crate) fn steady_browser_window(&self, window: &ardia_state::WindowId) -> bool {
         let tabbed = self
             .store()

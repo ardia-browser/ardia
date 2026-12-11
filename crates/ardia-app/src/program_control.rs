@@ -567,6 +567,40 @@ impl AppCoordinator {
         self.store().snapshot().settings.cli_control
     }
 
+    pub(crate) fn is_control_plugin(&self, name: &str) -> bool {
+        name == crate::plugins::v3::CONTROL_PLUGIN
+            && self
+                .plugins_v3()
+                .is_some_and(|manager| manager.owns_official(name))
+    }
+
+    pub(crate) fn control_install_request(&self) -> Option<u64> {
+        let request = self.bridge.lock().program_control.latest_request();
+        (!self.program_control_on()).then_some(request)
+    }
+
+    pub(crate) fn enable_control_after_install(&self, request: u64) {
+        let plugin_on = self
+            .plugins_v3()
+            .filter(|manager| manager.safe_mode().is_none())
+            .and_then(|manager| manager.official_detail(crate::plugins::v3::CONTROL_PLUGIN))
+            .is_some_and(|detail| detail.enabled);
+        if !plugin_on {
+            return;
+        }
+        let writes = self.bridge.lock().program_control.writes();
+        let changed = self.store().dispatch_if(
+            ardia_state::Action::UpdateSettings {
+                patch: ardia_state::settings::SettingsPatch::new().set(CONTROL_KEY, true),
+                from_sync: false,
+            },
+            |state| !state.settings.cli_control && writes.lock().latest_request == request,
+        );
+        if changed.is_ok_and(|outcome| outcome.is_some()) {
+            self.sync_control_server();
+        }
+    }
+
     pub(crate) fn watch_control_writes(&self) {
         let writes = self.bridge.lock().program_control.writes();
         self.store().on_commit(move |state| {
@@ -1014,6 +1048,91 @@ mod tests {
                 break;
             }
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_command_line_plugin_switch_is_the_control_switch() {
+        use crate::plugins::v3::{
+            CONTROL_PLUGIN, command_line_archive, command_line_entry, create,
+            safe_mode::SafeModeReason,
+        };
+
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, engine, data) = coordinator_with_control_engine("plugin-switch");
+        engine.set_service_handler("ac_cli_control", |_, args| {
+            let on = args.get("on").and_then(Value::as_bool) == Some(true);
+            Ok(json!({ "state": if on { "on" } else { "off" }, "connections": 0, "generation": 1 }))
+        });
+        pump(&app);
+        assert!(!app.program_control_on());
+        let host: &dyn ardia_ui::UiHost = app.as_ref();
+        host.turn_plugin_on(CONTROL_PLUGIN.into(), String::new());
+        assert!(!app.program_control_on());
+
+        let manager = create(&app, &data, true);
+        app.plugins_v3.lock().replace(Arc::clone(&manager));
+        let archive = command_line_archive("1.0.0", "");
+        manager.set_official_catalog(vec![command_line_entry(&archive, None)]);
+        let archive_path = data.join("cli.tar.gz");
+        std::fs::write(&archive_path, archive).unwrap();
+        manager
+            .install_official_archive(CONTROL_PLUGIN, &archive_path)
+            .unwrap();
+        assert!(app.is_control_plugin(CONTROL_PLUGIN));
+        assert!(!app.is_control_plugin("another"));
+        let reviewed = host.plugin_detail(CONTROL_PLUGIN).unwrap().access_hash;
+        host.turn_plugin_on(CONTROL_PLUGIN.into(), "stale".into());
+        assert!(
+            !app.program_control_on(),
+            "a switch flipped on an older What it gets turns nothing on"
+        );
+
+        manager.enter_safe_mode(SafeModeReason::Inspector);
+        host.turn_plugin_on(CONTROL_PLUGIN.into(), reviewed.clone());
+        assert!(!app.program_control_on());
+        manager.exit_safe_mode().unwrap();
+
+        let pending_install = app.control_install_request().unwrap();
+        host.turn_plugin_on("another".into(), reviewed.clone());
+        pump(&app);
+        assert!(
+            !app.program_control_on(),
+            "another plugin never turns control on"
+        );
+        host.turn_plugin_on(CONTROL_PLUGIN.into(), reviewed);
+        pump(&app);
+        assert!(
+            app.program_control_on(),
+            "turning Command Line on lets the ardia command in without a second switch"
+        );
+        assert!(
+            app.store()
+                .snapshot()
+                .settings_meta
+                .chosen_here(CONTROL_KEY),
+            "the plugin switch is the person's choice"
+        );
+        app.stop_program_control_now();
+        app.enable_control_after_install(pending_install);
+        assert!(
+            !app.program_control_on(),
+            "a later Stop supersedes the install"
+        );
+
+        let request = app.control_install_request().unwrap();
+        app.enable_control_after_install(request);
+        pump(&app);
+        assert!(app.program_control_on());
+
+        host.turn_plugin_off(CONTROL_PLUGIN.into());
+        pump(&app);
+        assert!(
+            !app.program_control_on(),
+            "turning Command Line off shuts control"
+        );
+        app.retire_plugins_v3();
+        let _ = std::fs::remove_dir_all(&data);
     }
 
     #[test]

@@ -29,7 +29,6 @@ pub const LOCK_LEFT: f32 = 7.0;
 pub const LOCK_WIDTH: f32 = 18.0;
 pub const LOCK_GAP: f32 = 4.0;
 pub const EXTENSION_GLYPH: f32 = 14.0;
-pub const SPLIT_GLYPH: f32 = 15.0;
 pub const FIELD_MIN_WIDTH: f32 = 160.0;
 pub const DIVIDER: f32 = 0.5;
 
@@ -288,7 +287,7 @@ pub fn ink_for(c: &Chrome, tab: Option<&Tab>) -> ToolbarInk {
 }
 
 pub fn is_new_tab_page(tab: Option<&Tab>) -> bool {
-    tab.is_none_or(|tab| ardia_state::tabs::is_new_tab_url(&tab.url))
+    tab.is_none_or(Tab::shows_new_tab)
 }
 
 pub fn shows_extension_new_tab_page(tab: Option<&Tab>, home: Option<&str>) -> bool {

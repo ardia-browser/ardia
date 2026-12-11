@@ -430,6 +430,6 @@ hand. The one-time setup is in [releasing.md](../../.agents/guides/releasing-ref
   skipped run. Pushes, manual runs and pull requests from a branch of this repository skip the gate and build at once:
   only people with write access push those branches, and the gate would only spend a runner to say so.
   A newer push cancels the run before it, on `main` too; manual runs are never cancelled.
-- **Runner.** `checks` and `package` run on Blacksmith's `blacksmith-8vcpu-ubuntu-2404` ([ci-runners.md](../../.agents/guides/ci-runners.md)).
+- **Runner.** `checks` runs on GitHub's free `ubuntu-24.04` ([ci-runners.md](../../.agents/guides/ci-runners.md)).
 - **No engine.** With no published engine for this commit's key or the 200 engine commits before it, `package` fails
   and says to publish one.

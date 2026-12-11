@@ -140,6 +140,7 @@ const PERIOD_CLOSED: u32 = 1 << 31;
 static PERIOD_WRITERS: AtomicU32 = AtomicU32::new(0);
 static PERIOD_ROTATION: Mutex<()> = Mutex::new(());
 pub(crate) static BUSY_SINCE_NS: AtomicU64 = AtomicU64::new(0);
+#[cfg(any(target_os = "macos", test))]
 static BUSY_PERIOD: AtomicU64 = AtomicU64::new(0);
 static CURRENT_SPAN: AtomicU8 = AtomicU8::new(NO_SPAN);
 static CULPRIT: AtomicU32 = AtomicU32::new(0);
@@ -222,6 +223,7 @@ impl Culprit {
         }
     }
 
+    #[cfg(any(target_os = "macos", test))]
     fn decode(raw: u32) -> Option<Self> {
         let low = raw & 0xffff;
         match raw & !0xffff {
@@ -232,6 +234,7 @@ impl Culprit {
         }
     }
 
+    #[cfg(any(target_os = "macos", test))]
     pub(crate) fn name(self) -> &'static str {
         match self {
             Culprit::Span(span) => span.name(),
@@ -249,6 +252,7 @@ fn offer_culprit(culprit: Culprit, us: u64) {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn take_culprit() -> Option<Culprit> {
     CULPRIT_US.store(0, Relaxed);
     Culprit::decode(CULPRIT.swap(0, Relaxed))
@@ -268,6 +272,7 @@ fn intern(name: &'static str) -> Option<u32> {
     Some(labels.len() as u32 - 1)
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn label(index: u32) -> Option<&'static str> {
     LABELS.lock().ok()?.get(index as usize).copied()
 }
@@ -1050,10 +1055,12 @@ fn blocked_main(start_ns: u64, end_ns: u64, us: u64, name: &'static str, period:
     stall(start_ns, us, name, period);
 }
 
+#[cfg(target_os = "macos")]
 pub(crate) fn main_busy_began_now() {
     main_busy_began_reading(now_ns);
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn main_busy_began_reading(clock: impl FnOnce() -> u64) {
     let period = current_period();
     let at_ns = clock();
@@ -1102,6 +1109,7 @@ fn action_in_flight() -> &'static str {
         .map_or("none", |read| read())
 }
 
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn main_busy_ended(at_ns: u64) {
     let since = BUSY_SINCE_NS.swap(0, Relaxed);
     if since == 0 || at_ns <= since {

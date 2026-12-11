@@ -192,3 +192,153 @@ private func state(keyboard: CGFloat = 0, anticipated: CGFloat? = nil, landed: B
   let plainEdit = plain.acceptEdit()
   #expect(!plainEdit)
 }
+
+@Test func landingGraceExtendsFallbackDeadlineForNormalAndEarlyKeyboardStarts() {
+  var normal = StageTravelStartup()
+  #expect(normal.stageStarted(travelling: true, keyboardUp: false, now: 10.0, fallbackDuration: 0.3, revealShare: 0.5, landsAt: 1, landingGrace: 0.35) == .armFallback)
+  let arrival = normal.keyboardMoved(up: true, travelling: true, isShown: true, isClosing: false, isStarted: true, now: 10.05, duration: 0.25, revealShare: 0.5, landsAt: 1, landingGrace: 0.35)
+  #expect(arrival != nil)
+  if let arrival {
+    #expect(abs(arrival.revealDelay - 0.125) < 0.0001)
+    #expect(abs(arrival.landAfter - 0.6) < 0.0001)
+  }
+
+  var early = StageTravelStartup()
+  #expect(early.keyboardMoved(up: true, travelling: true, isShown: true, isClosing: false, isStarted: false, now: 20.0, duration: 0.25, revealShare: 0.5, landsAt: 1, landingGrace: 0.35) == nil)
+  let action = early.stageStarted(travelling: true, keyboardUp: true, now: 20.1, fallbackDuration: 0.3, revealShare: 0.5, landsAt: 1, landingGrace: 0.35)
+  guard case .arrive(let earlyArrival) = action else {
+    Issue.record("Expected arrival after early keyboard with grace, got \(action)")
+    return
+  }
+  #expect(abs(earlyArrival.landAfter - 0.5) < 0.0001)
+}
+
+@Test func reduceMotionMidFlightBeforeKeyboardLandsAndRevealsSoTrayStaysVisible() {
+  let plusBeforeKeyboard = StageReduceMotionSettle.action(
+    travelling: true,
+    ledEarly: false,
+    isShown: true,
+    isClosing: false,
+    isStarted: true,
+    hasLanded: false,
+    hasRevealed: false,
+    handsOffWords: false
+  )
+  #expect(plusBeforeKeyboard == .settleTravel(setLanded: true, revealContents: true, snapFieldReveal: false, releaseWordsSelection: false))
+
+  let hiddenWithoutLanding = stageTrayAlpha(
+    isStarted: true,
+    isDeparting: false,
+    morphShown: false,
+    isUp: false,
+    reduceMotion: true,
+    isCommandBar: false,
+    hasEmergence: false,
+    travelling: false,
+    isClosing: false
+  )
+  #expect(hiddenWithoutLanding == 0)
+
+  let visibleAfterSettle = stageTrayAlpha(
+    isStarted: true,
+    isDeparting: false,
+    morphShown: false,
+    isUp: true,
+    reduceMotion: true,
+    isCommandBar: false,
+    hasEmergence: false,
+    travelling: false,
+    isClosing: false
+  )
+  #expect(visibleAfterSettle == 1)
+  #expect(state(keyboard: 0, landed: true, reduceMotion: true).lift == 34)
+
+  let addressBeforeKeyboard = StageReduceMotionSettle.action(
+    travelling: true,
+    ledEarly: false,
+    isShown: true,
+    isClosing: false,
+    isStarted: true,
+    hasLanded: false,
+    hasRevealed: false,
+    handsOffWords: true
+  )
+  #expect(addressBeforeKeyboard == .settleTravel(setLanded: true, revealContents: true, snapFieldReveal: false, releaseWordsSelection: true))
+}
+
+@Test func reduceMotionAfterKeyboardArrivalPreservesOneShotRevealAndSnapsHiddenAddressField() {
+  let plusAfterKeyboard = StageReduceMotionSettle.action(
+    travelling: true,
+    ledEarly: false,
+    isShown: true,
+    isClosing: false,
+    isStarted: true,
+    hasLanded: true,
+    hasRevealed: true,
+    handsOffWords: false
+  )
+  #expect(plusAfterKeyboard == .settleTravel(setLanded: false, revealContents: true, snapFieldReveal: false, releaseWordsSelection: false))
+
+  let addressAfterKeyboard = StageReduceMotionSettle.action(
+    travelling: true,
+    ledEarly: false,
+    isShown: true,
+    isClosing: false,
+    isStarted: true,
+    hasLanded: true,
+    hasRevealed: true,
+    handsOffWords: true
+  )
+  #expect(addressAfterKeyboard == .settleTravel(setLanded: false, revealContents: true, snapFieldReveal: true, releaseWordsSelection: true))
+
+  let beforeStart = StageReduceMotionSettle.action(
+    travelling: true,
+    ledEarly: false,
+    isShown: true,
+    isClosing: false,
+    isStarted: false,
+    hasLanded: false,
+    hasRevealed: false,
+    handsOffWords: false
+  )
+  #expect(beforeStart == .settleTravel(setLanded: false, revealContents: false, snapFieldReveal: false, releaseWordsSelection: false))
+
+  let earlyLead = StageReduceMotionSettle.action(
+    travelling: false,
+    ledEarly: true,
+    isShown: false,
+    isClosing: false,
+    isStarted: false,
+    hasLanded: false,
+    hasRevealed: false,
+    handsOffWords: false
+  )
+  #expect(earlyLead == .cancelEarlyLead)
+
+  let closing = StageReduceMotionSettle.action(
+    travelling: true,
+    ledEarly: false,
+    isShown: true,
+    isClosing: true,
+    isStarted: true,
+    hasLanded: false,
+    hasRevealed: false,
+    handsOffWords: false
+  )
+  #expect(closing == .none)
+}
+
+@Test func onscreenAnchorCheckAcceptsVisibleControlsAndRejectsParkedOffscreenViews() {
+  let screen = CGRect(x: 0, y: 0, width: 390, height: 844)
+  #expect(stageAnchorIsOnscreen(CGRect(x: 326, y: 760, width: 48, height: 48), in: screen))
+  #expect(stageAnchorIsOnscreen(CGRect(x: 72, y: 760, width: 246, height: 48), in: screen))
+  #expect(stageAnchorIsOnscreen(CGRect(x: 370, y: 760, width: 48, height: 48), in: screen))
+  #expect(!stageAnchorIsOnscreen(CGRect(x: 100072, y: 760, width: 246, height: 48), in: screen))
+  #expect(!stageAnchorIsOnscreen(CGRect(x: -100000, y: 760, width: 246, height: 48), in: screen))
+  #expect(!stageAnchorIsOnscreen(CGRect(x: 390, y: 760, width: 48, height: 48), in: screen))
+  #expect(!stageAnchorIsOnscreen(CGRect(x: 72, y: 760, width: 0, height: 48), in: screen))
+  #expect(!stageAnchorIsOnscreen(.null, in: screen))
+  #expect(!stageAnchorIsOnscreen(.infinite, in: screen))
+  #expect(!stageAnchorIsOnscreen(CGRect(x: CGFloat.nan, y: 760, width: 48, height: 48), in: screen))
+  #expect(!stageAnchorIsOnscreen(CGRect(x: 72, y: 760, width: 246, height: 48), in: .zero))
+}

@@ -209,9 +209,14 @@ pub fn start(data_dir: &Path, scratch: bool, has_saved_session: bool) {
         ardia_profile::notify_consent_change();
     });
     warm_off_main();
-    let mut launch_props = launch_props(recorded_engine_match().as_deref());
     #[cfg(unix)]
-    launch_props.extend(crate::native_messaging::launch_props());
+    let launch_props = {
+        let mut props = launch_props(recorded_engine_match().as_deref());
+        props.extend(crate::native_messaging::launch_props());
+        props
+    };
+    #[cfg(not(unix))]
+    let launch_props = launch_props(recorded_engine_match().as_deref());
     ardia_telemetry::start_probing_launch(
         Config {
             data_dir: data_dir.to_path_buf(),
@@ -382,10 +387,6 @@ pub fn replace_install_id(dir: &Path) -> Option<String> {
     ardia_telemetry::client()
         .filter(|client| client.data_dir() == dir)
         .map(|client| ardia_telemetry::reset_anonymous_id(&client))
-}
-
-pub fn note_plugin_state_events(sent: usize) {
-    counts::add("plugin_state_events", sent as u64);
 }
 
 pub fn session_ending_captures() {

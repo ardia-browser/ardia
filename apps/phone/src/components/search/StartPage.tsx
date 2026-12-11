@@ -3,7 +3,8 @@ import { StyleSheet, useWindowDimensions, View } from "react-native";
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { measuredOr, useRootSize } from "../../state/app/rootSize";
-import { openArchive, openSpaces, showDeck } from "../../state/browse/store";
+import { newTabFromStartPlus, openArchive, openSpaces, showDeck } from "../../state/browse/store";
+import { reportBarPill, START_PLUS_MORPH_IDS } from "../../state/search/stageBar";
 import { useSearchOpen } from "../../state/search/hooks";
 import { openSettings } from "../../state/settings/hooks";
 import { useSyncEnabled } from "../../state/sync/hooks";
@@ -12,6 +13,7 @@ import { useHasTabs, useIncognito } from "../../state/tabs/hooks";
 import { actionWords, destinationWords } from "../../lib/sharedWords";
 import { chromeLayout, controlSize, floatingBarLayout, FrostSource, GlassSource, iPhoneOr, space, START_FROST, startLayout, startMotion, tabsCurve, tabsLayout, useBackdropDark, useReduceMotion, type SymbolName } from "../ui";
 import { BarGlassGroup, useBarSystemGlass } from "../browsing/BarGlass";
+import { UntintedBar } from "../browsing/barTint";
 import { StartCircleButton } from "./StartBarButtons";
 import { useUpdateDot } from "../../state/appUpdate/store";
 import { PlusMenuButton } from "../tabs/ChromeButtons";
@@ -57,10 +59,15 @@ export function StartPage() {
       place={strip ? { bottom: height - barTop - strip.plus - DUO_BAR.button, ...besideStrip(strip, width, tabsLayout.menuWidth, space.l) } : { bottom: height - barTop + space.s, left: plusMenuLeft, width: tabsLayout.menuWidth }}
       drawn={strip !== null}
       menusShown={!trayUp}
+      morphIds={strip ? undefined : START_PLUS_MORPH_IDS}
+      onPlus={newTabFromStartPlus}
       {...fade}
     />
   );
+  const stripped = strip !== null;
+  useEffect(() => (stripped ? undefined : reportBarPill("startPlus")), [stripped]);
   return (
+    <UntintedBar>
     <View testID="startPage" style={StyleSheet.absoluteFill}>
       <FrostSource name={START_FROST} style={StyleSheet.absoluteFill} pointerEvents="box-none" collapsable={false}>
         <StartSpaces geometry={geometry} dark={dark} incognito={incognito} interactive={!trayUp} />
@@ -88,6 +95,7 @@ export function StartPage() {
       ) : null}
       </GlassSource>
     </View>
+    </UntintedBar>
   );
 }
 

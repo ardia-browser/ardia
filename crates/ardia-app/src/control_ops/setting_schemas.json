@@ -1188,6 +1188,27 @@
   "synced": true
  },
  {
+  "key": "adaptiveDarkMode",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": false,
+  "writable": true,
+  "synced": true
+ },
+ {
+  "key": "adaptiveDarkModeSites",
+  "schema": {
+   "type": "object",
+   "additionalProperties": {
+    "type": "boolean"
+   }
+  },
+  "default": {},
+  "writable": true,
+  "synced": true
+ },
+ {
   "key": "pageScrollBars",
   "schema": {
    "type": "string",

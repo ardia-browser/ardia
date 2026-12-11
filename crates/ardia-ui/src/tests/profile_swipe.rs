@@ -1,24 +1,7 @@
 use ardia_state::{Action, ProfileId, TabId};
-use gpui::{Bounds, Modifiers, Pixels, Quad, TestAppContext, VisualTestContext, point, px};
+use gpui::{Bounds, Modifiers, Pixels, Quad, TestAppContext, VisualTestContext};
 
-use super::support::Browser;
-
-fn row_selector(tab: &TabId) -> &'static str {
-    Box::leak(format!("tab-row:{}", tab.as_str()).into_boxed_str())
-}
-
-fn swipe_event(
-    at: gpui::Point<gpui::Pixels>,
-    dx: f32,
-    phase: gpui::ScrollPhase,
-) -> gpui::ScrollEvent {
-    gpui::ScrollEvent {
-        position: at,
-        delta: gpui::ScrollDelta::Pixels(point(px(dx), px(0.))),
-        gesture_phase: phase,
-        ..gpui::ScrollEvent::default()
-    }
-}
+use super::support::{Browser, profile_of, row_selector, swipe_event};
 
 struct TwoProfiles {
     browser: Browser,
@@ -327,15 +310,6 @@ fn swipe_over_strip(browser: &Browser, cx: &mut TestAppContext, dx: f32) {
     visual.simulate_event(swipe_event(at, 0.0, gpui::ScrollPhase::Ended));
     visual.run_until_parked();
     browser.redraw(cx);
-}
-
-fn profile_of(browser: &Browser) -> ProfileId {
-    browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("window")
-        .profile_id
-        .clone()
 }
 
 #[gpui::test]

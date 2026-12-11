@@ -1,8 +1,11 @@
 use std::time::Duration;
 
+use ardia_state::BrowserState;
 use ardia_state::shortcuts::{Key, Platform, Shortcut};
+#[cfg(any(test, target_os = "macos"))]
 use ardia_state::windows::WindowKind;
-use ardia_state::{Action, BrowserState, WindowId};
+#[cfg(any(test, target_os = "macos"))]
+use ardia_state::{Action, WindowId};
 
 use crate::coordinator::AppCoordinator;
 
@@ -518,6 +521,7 @@ mod mac {
 }
 
 impl AppCoordinator {
+    #[cfg(any(test, target_os = "macos"))]
     pub(crate) fn open_little_ardia_from_shortcut(&self) {
         ardia_telemetry::counts::count("little_ardia_global_shortcut_opens");
         let summon = !self.config().background && !app_in_front();
@@ -547,6 +551,7 @@ impl AppCoordinator {
         );
     }
 
+    #[cfg(any(test, target_os = "macos"))]
     fn check_little_landing(&self, window: &WindowId) {
         if self.store().snapshot().window(window.as_str()).is_none() {
             return;
@@ -595,7 +600,7 @@ fn app_in_front() -> bool {
     crate::main_thread::mac::app_active()
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(test, not(target_os = "macos")))]
 fn app_in_front() -> bool {
     true
 }

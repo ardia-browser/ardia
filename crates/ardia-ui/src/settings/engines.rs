@@ -1,8 +1,8 @@
 use crate::primitives::a11y::Accessible;
 use crate::scale::px;
 use ardia_state::engines::{
-    PROTECTED_VIDEO_SITES, RECOMMENDED_ENGINE, default_engine, engine_mode_footer, engine_name,
-    rule_site_from_input, site_label, streaming_sites_description, with_website_engine,
+    RECOMMENDED_ENGINE, default_engine, engine_mode_footer, engine_name, rule_site_from_input,
+    site_label, streaming_sites_description, with_website_engine,
 };
 use ardia_state::model::PageEngine;
 use ardia_state::settings::{EngineMode, Settings, SettingsPatch};
@@ -837,14 +837,6 @@ pub fn passkey_button(access: PasskeyAccess) -> Option<&'static str> {
     }
 }
 
-pub fn passkey_description(entitled: bool) -> &'static str {
-    if entitled {
-        PASSKEYS_AUTHORIZED
-    } else {
-        PASSKEYS_WAITING
-    }
-}
-
 pub fn passkey_row(
     view: &SettingsWindowView,
     id: &'static str,
@@ -1003,10 +995,6 @@ pub fn limits_sheet(view: &SettingsWindowView) -> AnyElement {
         .into_any_element()
 }
 
-pub fn protected_video_sites() -> &'static [&'static str] {
-    PROTECTED_VIDEO_SITES
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1097,7 +1085,6 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["Chromium (recommended)", "WebKit"]
         );
-        assert_eq!(passkey_description(false), PASSKEYS_WAITING);
         let access = |status| PasskeyAccess {
             entitled: true,
             status,
@@ -1127,6 +1114,6 @@ mod tests {
         );
         assert_eq!(passkey_button(access(PasskeyStatus::Authorized)), None);
         assert_eq!(passkey_button(PasskeyAccess::default()), None);
-        assert_eq!(protected_video_sites().len(), 33);
+        assert_eq!(ardia_state::engines::PROTECTED_VIDEO_SITES.len(), 33);
     }
 }

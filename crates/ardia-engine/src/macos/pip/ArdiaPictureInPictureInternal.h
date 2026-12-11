@@ -222,6 +222,8 @@ extern const void *const kZoomKey;
 BOOL IsChromeFloatingWindow(NSWindow *window);
 BOOL IsChromeVideoPictureInPicture(NSWindow *window);
 BOOL IsChromeDocumentPictureInPicture(NSWindow *window);
+BOOL IsPictureInPictureWindow(NSWindow *window);
+BOOL SightWaitsForFocus();
 BOOL JoinsFullScreenSpaces(NSWindow *window);
 void JoinFullScreenSpaces(NSWindow *window);
 void FloatOverActiveSpace(NSWindow *window);

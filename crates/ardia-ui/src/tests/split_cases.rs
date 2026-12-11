@@ -2,20 +2,8 @@ use ardia_state::model::TabPin;
 use ardia_state::{Action, NewTab, TabId};
 use gpui::{Modifiers, MouseButton, Point, TestAppContext, VisualTestContext, point, px};
 
-use super::support::Browser;
+use super::support::{Browser, id_selector as selector, order};
 use crate::UiHost;
-
-fn selector(prefix: &str, id: &str) -> &'static str {
-    Box::leak(format!("{prefix}:{id}").into_boxed_str())
-}
-
-fn order(browser: &Browser) -> Vec<TabId> {
-    browser
-        .state()
-        .window(browser.window.as_str())
-        .map(|w| w.tab_ids.clone())
-        .unwrap_or_default()
-}
 
 fn blank_tab(browser: &Browser, cx: &mut TestAppContext) -> TabId {
     let outcome = browser

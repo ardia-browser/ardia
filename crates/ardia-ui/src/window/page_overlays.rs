@@ -879,7 +879,10 @@ pub struct PaneOverlays {
 }
 
 pub fn shows_empty_card(state: &BrowserState, tab: &ardia_state::tabs::Tab) -> bool {
-    state.new_tab_opens_bar() && tab.url.is_empty() && state.split_of(tab.id.as_str()).is_none()
+    state.new_tab_opens_bar()
+        && tab.url.is_empty()
+        && !tab.awaits_page_address()
+        && state.split_of(tab.id.as_str()).is_none()
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1991,33 +1994,6 @@ fn history_popover(c: &Chrome, menu: &HistoryMenu, fits: usize, left: f32, top: 
             ),
         ))
         .into_any_element()
-}
-
-pub fn pager_handler(emit: &Emit) -> impl Fn(&ScrollEvent, &mut Window, &mut App) + 'static {
-    let emit = emit.clone();
-    move |event, window, cx| {
-        let (dx, dy, precise) = match event.delta {
-            ScrollDelta::Pixels(delta) => (
-                crate::scale::points(delta.x),
-                crate::scale::points(delta.y),
-                true,
-            ),
-            ScrollDelta::Lines(lines) => (lines.x, lines.y, false),
-        };
-        if !precise && dx.abs() <= dy.abs() {
-            return;
-        }
-        emit.send(
-            Msg::PaneOverlay(PaneOverlayMsg::Pager {
-                phase: event.touch_phase,
-                dx,
-                dy,
-                precise,
-            }),
-            window,
-            cx,
-        );
-    }
 }
 
 pub fn tab_swipe_handler(

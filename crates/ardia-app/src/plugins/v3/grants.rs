@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use ardia_ui::host::PluginLine;
 use ardia_ui::plugins::disclosure::{AccessItem, AccessToggle, Blast, ToggleState};
+use ardia_ui::settings::extras::{NO_ACCESS_LINE, NO_ACCESS_SYMBOL};
 use serde::{Deserialize, Serialize};
 
 use super::manifest::ManifestV3;
@@ -198,6 +200,20 @@ impl GrantBook {
         self.commit(&manifest.id, grants, on)
     }
 
+    pub fn turn_on_with_access(&mut self, manifest: &ManifestV3) -> Result<bool, String> {
+        let mut grants = Grants {
+            approved: manifest.capability_hash(),
+            ..Grants::default()
+        };
+        for toggle in AccessToggle::ALL {
+            grants.set(toggle, available(manifest, toggle));
+        }
+        if self.plugins.get(&manifest.id) == Some(&grants) {
+            return Ok(false);
+        }
+        self.commit(&manifest.id, grants, true)
+    }
+
     pub fn migrate_official_grant(&mut self, manifest: &ManifestV3) -> Result<bool, String> {
         let grants = Grants {
             approved: manifest.capability_hash(),
@@ -388,6 +404,55 @@ pub fn access_items(manifest: &ManifestV3) -> Vec<AccessItem> {
     items
 }
 
+pub const CONTROLS_ARDIA_LINE: &str = "Ardia control: the ardia command and programs you let in can use every tab and page, your signed-in sites, and uploads and downloads";
+pub const PRIVATE_WINDOWS_LINE: &str =
+    "Private Windows: its panels and tab events reach private windows";
+
+fn sentence_start(text: &str) -> String {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
+pub fn what_it_gets(manifest: &ManifestV3, controls_ardia: bool) -> Vec<PluginLine> {
+    let items = access_items(manifest);
+    let mut lines = Vec::new();
+    if controls_ardia {
+        lines.push(PluginLine {
+            icon: Blast::Subprocesses.symbol().to_owned(),
+            text: CONTROLS_ARDIA_LINE.to_owned(),
+        });
+    }
+    for blast in Blast::ALL {
+        let details: Vec<String> = items
+            .iter()
+            .filter(|item| item.blast == blast)
+            .map(|item| sentence_start(&item.detail))
+            .collect();
+        if !details.is_empty() {
+            lines.push(PluginLine {
+                icon: blast.symbol().to_owned(),
+                text: format!("{}: {}", blast.title(), details.join("; ")),
+            });
+        }
+    }
+    if manifest.capabilities.private_windows {
+        lines.push(PluginLine {
+            icon: Blast::BrowserTabs.symbol().to_owned(),
+            text: PRIVATE_WINDOWS_LINE.to_owned(),
+        });
+    }
+    if lines.is_empty() {
+        lines.push(PluginLine {
+            icon: NO_ACCESS_SYMBOL.to_owned(),
+            text: NO_ACCESS_LINE.to_owned(),
+        });
+    }
+    lines
+}
+
 fn listed(items: &[String], limit: usize) -> String {
     let shown: Vec<&str> = items.iter().take(limit).map(String::as_str).collect();
     match items.len().saturating_sub(limit) {
@@ -527,6 +592,56 @@ mod tests {
         }
         let now = effective(&undeclared, book.get("p").unwrap());
         assert!(!now.window_root && !now.tab_viewport && !now.webview_origins);
+    }
+
+    #[test]
+    fn one_switch_grants_everything_the_plugin_declares_and_nothing_more() {
+        let declared = manifest(
+            r#"{"process":["git"],"privateWindows":true,"chrome":true,"windowRoot":true}"#,
+        );
+        let mut book = GrantBook::in_memory();
+        assert_eq!(book.turn_on_with_access(&declared), Ok(true));
+        let now = effective(&declared, book.get("p").unwrap());
+        assert!(now.enabled && now.subprocesses && now.private_windows && now.window_root);
+        assert!(!now.tab_viewport && !now.webview_origins && !now.engine && !now.ardia_data);
+        assert_eq!(book.turn_on_with_access(&declared), Ok(false));
+        assert_eq!(book.turn_off("p"), Ok(true));
+        assert_eq!(book.turn_on_with_access(&declared), Ok(true));
+        let grown = manifest(
+            r#"{"process":["git"],"privateWindows":true,"chrome":true,"windowRoot":true,"tabs":true}"#,
+        );
+        assert!(needs_review(&grown, book.get("p")));
+        assert_eq!(book.turn_on_with_access(&grown), Ok(true));
+        assert!(!needs_review(&grown, book.get("p")));
+    }
+
+    #[test]
+    fn what_it_gets_is_never_empty_and_names_control_for_the_command_line() {
+        let texts = |lines: Vec<PluginLine>| -> Vec<String> {
+            lines.into_iter().map(|line| line.text).collect()
+        };
+        assert_eq!(
+            texts(what_it_gets(&manifest("{}"), false)),
+            vec![NO_ACCESS_LINE]
+        );
+        let declared = manifest(r#"{"process":true,"tabs":true,"privateWindows":true}"#);
+        let lines = texts(what_it_gets(&declared, true));
+        assert_eq!(lines.first().map(String::as_str), Some(CONTROLS_ARDIA_LINE));
+        assert!(
+            lines.contains(&"Subprocesses: Any program".to_owned()),
+            "{lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.starts_with("Browser & Tabs: Tabs, layouts and live tab events")),
+            "{lines:?}"
+        );
+        assert!(
+            lines.contains(&PRIVATE_WINDOWS_LINE.to_owned()),
+            "{lines:?}"
+        );
+        assert!(!texts(what_it_gets(&declared, false)).contains(&CONTROLS_ARDIA_LINE.to_owned()));
     }
 
     #[test]

@@ -21,7 +21,8 @@ import { activateRow, cancelSearch, pageCovered, submitSearch, toggleTrayIncogni
 import { copyLink, menuOpenedHaptic, trayRowActions, trayRowHoldAction, type RowAction } from "../../state/browse/tabMenus";
 import { rowMenuItems, useRowConfirm } from "./rowConfirm";
 import { useSearchEditsPage, useSearchFieldVersion, useSearchFrom, useSearchInitialText, useSearchOpen, useSearchOrigin, useSearchRows, useSearchSession, useSearchText, useSearchToneCoverage } from "../../state/search/hooks";
-import { BACKDROP_TAP_SLOP, backdropTapCloses, SEARCH_BACKDROP_ID, SEARCH_FIELD_ID, SEARCH_PANEL_FACE_ID, SEARCH_REVEAL_ID, SEARCH_ROWS_REVEAL_ID, setStageMorphs, stageAnchorIds, stageExit, stageOpened, stagePresented, stageSettled, useStageBar } from "../../state/search/stageBar";
+import { BACKDROP_TAP_SLOP, backdropTapCloses, hasStageBarPill, SEARCH_BACKDROP_ID, SEARCH_FIELD_ID, SEARCH_PANEL_FACE_ID, SEARCH_REVEAL_ID, SEARCH_ROWS_REVEAL_ID, setStageMorphs, stageAnchorIds, stageExit, stageLeadMaterial, stageOpened, stagePanelSystemGlass, stagePresented, stageSettled, stageSourceHasPill, useStageBar } from "../../state/search/stageBar";
+import { useBarSystemGlass } from "../browsing/BarGlass";
 import { SystemGlass, systemGlassIsNative } from "../../platform/systemGlass";
 import { SearchStage, SearchStagePanel, searchStageIsNative, type SearchStageHandle, type SearchStageLift } from "../../platform/searchStage";
 import { useScreenLayout } from "../../state/app/screenLayout";
@@ -861,7 +862,7 @@ function StagedTray() {
   const solid = useSolidChrome();
   const phoneLayout = useScreenLayout((s) => s.layout.name === "phone");
   const landsDirectly = useScreenLayout((s) => isOpenDuo(window.width, s.hinge));
-  const pills = useStageBar((state) => state.pills);
+  const hasPill = useStageBar((state) => stageSourceHasPill(state.pills, from));
   const stage = useRef<SearchStageHandle>(null);
   const [mounted, setMounted] = useState<number | null>(open ? session : null);
   useSearchToneCoverage(open || mounted !== null);
@@ -873,7 +874,7 @@ function StagedTray() {
   const [lift, setLift] = useState<SearchStageLift>({ lift: knownLift, up: false });
   const [fieldHeight, setFieldHeight] = useState(knownFieldHeight || searchFieldHeight(window.fontScale));
   const [rowsHeight, setRowsHeight] = useState(knownRowsHeight || ROWS_FALLBACK * browseLayout.suggestionPitch * window.fontScale);
-  const live = useRef<{ mounted: number | null; closing: boolean; revealed: boolean; velocity: number; dragged: boolean; morphs: boolean; presentation: number }>({ mounted: null, closing: false, revealed: false, velocity: 0, dragged: false, morphs: false, presentation: 0 });
+  const live = useRef<{ mounted: number | null; closing: boolean; revealed: boolean; velocity: number; dragged: boolean; morphAllowed: boolean; morphs: boolean; presentation: number }>({ mounted: null, closing: false, revealed: false, velocity: 0, dragged: false, morphAllowed: false, morphs: false, presentation: 0 });
   const heldRelease = useRef<ReturnType<typeof setTimeout> | null>(null);
   const drag = useSharedValue(0);
   const grabbed = useSharedValue(0);
@@ -893,7 +894,9 @@ function StagedTray() {
   const pinsBlock = usePanelPins({ closing, room: mounted !== null && arcPanel && !docked && command === null ? pinsRoom(window.height, insets.top, place, resting, baseTrayHeight) : 0 });
   const trayHeight = baseTrayHeight + pinsBlock.height;
   const underKeyboard = place.underKeyboard;
-  const morphs = phoneLayout && !reduceMotion && command === null && pills > 0;
+  const morphAllowed = phoneLayout && !reduceMotion && command === null;
+  const morphs = morphAllowed && hasPill;
+  live.current.morphAllowed = morphAllowed;
   live.current.morphs = morphs;
   const heightNow = useSharedValue(trayHeight);
   const travel = useSharedValue(trayHeight + lift.lift);
@@ -919,7 +922,9 @@ function StagedTray() {
     if (!editsPage && searchPanelShown(phoneLayout, command !== null) && !useTabs.getState().incognito) countUsage("new_tab_search_opened");
     setPresented(false);
     const launch = searchState().arrival === "atRest";
-    void stage.current?.present(morphs ? stageAnchorIds(searchState().from) : null).then(() => {
+    const activeFrom = searchState().from;
+    const activeMorphs = live.current.morphAllowed && hasStageBarPill(activeFrom);
+    void stage.current?.present(activeMorphs ? stageAnchorIds(activeFrom) : null).then(() => {
       if (live.current.presentation !== presentation || live.current.closing) return;
       if (launch) launchTrayUp();
       markSearchPresented();
@@ -935,8 +940,8 @@ function StagedTray() {
   useEffect(() => warmSearchWhenIdle(), []);
   useEffect(() => clearHeldRelease, []);
   useEffect(() => {
-    whenSearchLeads((from) => {
-      if (live.current.mounted === null && live.current.morphs) stage.current?.lead(stageAnchorIds(from));
+    whenSearchLeads((leadFrom) => {
+      if (live.current.mounted === null && live.current.morphAllowed && hasStageBarPill(leadFrom)) stage.current?.lead(stageAnchorIds(leadFrom));
     });
     return () => whenSearchLeads(null);
   }, []);
@@ -955,8 +960,11 @@ function StagedTray() {
       setClosing(false);
       setHoldsScroll(true);
       drag.value = 0;
-      stageOpened(searchState().from);
-      setStageMorphs(now.morphs);
+      const activeFrom = searchState().from;
+      const activeMorphs = now.morphAllowed && hasStageBarPill(activeFrom);
+      now.morphs = activeMorphs;
+      stageOpened(activeFrom);
+      setStageMorphs(activeMorphs);
       setStageShown(true);
       if (presents) presentStage(now.presentation + 1);
       return;
@@ -1175,7 +1183,9 @@ function StagedTray() {
     dockedShown.value = reduceMotion ? withTiming(dockedUp ? 1 : 0, { duration: barReturnMotion.fadeMs }) : withSpring(dockedUp ? 1 : 0, DOCKED_SPRING);
   }, [dockedUp, reduceMotion]);
   const dockedFade = useAnimatedStyle(() => ({ opacity: dockedShown.value * (1 - clampedProgress(drag.value, travel.value)) }));
-  const panelMaterial = plateMaterial(SEARCH_PANEL_FACE, solid, usesGlass());
+  const barSystemGlass = useBarSystemGlass();
+  const panelSystemGlass = stagePanelSystemGlass(solid, usesGlass(), barSystemGlass);
+  const panelMaterial = stageLeadMaterial(solid, panelSystemGlass, plateMaterial(SEARCH_PANEL_FACE, solid, usesGlass()));
   const morphLook = useMemo(() => searchPanelMorphLook(incognito, theme.dark, panelMaterial), [incognito, theme.dark, panelMaterial]);
   const clarity = useGlassClarity();
   const morphCorners = useMemo(() => ({ panel: panelRadius, field: searchFieldRadius(fieldHeight) }), [panelRadius, fieldHeight]);
@@ -1266,7 +1276,7 @@ function StagedTray() {
               {...closingGate(closing)}
             >
               <View testID="traySurface" style={[panelCornerStyle(panelRadius, corners), { height: trayHeight + underKeyboard, boxShadow: docked || (Platform.OS === "android" && !solid) ? undefined : shadowCss("floating", incognito) }]}>
-                <SearchPanelFace incognito={incognito} dark={theme.dark} panelRadius={panelRadius} corners={corners} systemGlass={usesGlass() && systemGlassIsNative()} nativeID={docked ? SEARCH_PANEL_FACE_ID : undefined} />
+                <SearchPanelFace incognito={incognito} dark={theme.dark} panelRadius={panelRadius} corners={corners} systemGlass={panelSystemGlass} nativeID={docked ? SEARCH_PANEL_FACE_ID : undefined} />
                 <View style={[styles.clip, panelCornerStyle(panelRadius, corners), { height: trayHeight + underKeyboard }]}>
                   <TrayContentContext.Provider value={measuredRows}>
                   <SearchPanelContext.Provider value={arcPanel}>

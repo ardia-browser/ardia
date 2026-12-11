@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ComponentProps, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type RefObject } from "react";
 import { searchState } from "../../state/search/store";
 import { markShownFrame } from "../../platform/lab";
 import { Platform, Pressable, StyleSheet, View, type GestureResponderEvent, type ViewInstance } from "react-native";
@@ -545,6 +545,7 @@ export function FloatingPlusButton({ tab, dark, testID, glass, glyphs, fold = nu
   }, []);
   const incognito = tab.isPrivate;
   const plusTint = usePlusTint(incognito, dark);
+  const [plusInkDark, setPlusInkDark] = useState(() => incognito || dark);
   const tabId = tab.id;
   const layout = useStandbyLayout();
   const touch = useSharedValue<PlusTouch>(IDLE_PLUS_TOUCH);
@@ -595,7 +596,7 @@ export function FloatingPlusButton({ tab, dark, testID, glass, glyphs, fold = nu
   }, [incognito, tabId, layout, testID, touch, swipeOffset, pressAccepted, holdPlus, hidden]);
   return (
     <View testID={`${testID}Slot`} collapsable={false} pointerEvents={hidden ? "none" : "box-none"} importantForAccessibility={hidden ? "no-hide-descendants" : "auto"} accessibilityElementsHidden={hidden} style={[styles.circleHit, hidden ? styles.plusHidden : null]}>
-    <BrowsingPlusMenuTrigger incognito={tab.isPrivate}>
+    <BrowsingPlusMenuTrigger incognito={tab.isPrivate} previewDark={plusInkDark}>
       {({ onLongPress }) => {
         holdNow.current = onLongPress;
         return (
@@ -603,12 +604,12 @@ export function FloatingPlusButton({ tab, dark, testID, glass, glyphs, fold = nu
         <PressInPlace label={newTabLabel(tab.isPrivate)} hint="Touch and hold for more options." onPress={pressFromButton} onPressIn={systemPress ? undefined : haptics.barPress} onLongPress={onLongPress ? pressHeld : undefined} dims="glyph" scales={false} round style={styles.circleHit}>
           <GestureDetector gesture={lift.touch}>
           <Animated.View testID={`${testID}Lift`} nativeID={anchorId} collapsable={false} style={[styles.circle, lifted]}>
-          <PlusSurface testID={testID} shape="circle" cornerRadius={capsule(floatingBarLayout.control)} incognito={tab.isPrivate} dark={dark} barShadow={chromeLayout.barCastsShadow} shown={hidden ? false : glass?.shown} shownMs={glass?.shownMs} tint={plusTint.glass} style={styles.circle}>
+          <PlusSurface testID={testID} shape="circle" cornerRadius={capsule(floatingBarLayout.control)} incognito={tab.isPrivate} dark={dark} barShadow={chromeLayout.barCastsShadow} shown={hidden ? false : glass?.shown} shownMs={glass?.shownMs} tint={plusTint.glass} onInkChange={setPlusInkDark} style={styles.circle}>
             <PullGlyphs>
               <Animated.View collapsable={false} style={foldGlyphs}>
                 <PressedGlyph>
                   <Animated.View testID={`${testID}Glyphs`} nativeID={faceId} collapsable={false} pointerEvents="none" style={[glyphs, liftedGlyph]}>
-                    <PlateInk>{(plate) => <BarPlusGlyph testID={`${testID}Glyph`} color={plusTint.glyph ?? plate.chrome.foreground} />}</PlateInk>
+                    <PlateInk>{(plate) => <BarPlusGlyph testID={`${testID}Glyph`} color={plate.chrome.foreground} />}</PlateInk>
                   </Animated.View>
                 </PressedGlyph>
               </Animated.View>

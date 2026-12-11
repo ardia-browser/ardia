@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { StyleSheet, View, type ViewProps, type ViewStyle } from "react-native";
 import { haptics } from "../../state/app/haptics";
 import Animated, { useAnimatedStyle, type SharedValue } from "react-native-reanimated";
@@ -11,6 +12,7 @@ import { PressedGlyph } from "../ui/PressInPlace";
 import { ChromeGlass } from "../browsing/ChromeGlass";
 import { PlusSurface } from "../browsing/PlusSurface";
 import { usePlusTint } from "../browsing/BarGlass";
+import { usePlusMenuSpace } from "../browsing/barTint";
 
 const CIRCLE_SYSTEM_NAMES: Partial<Record<SymbolName, string>> = {
   ellipsis: "ellipsis",
@@ -87,15 +89,17 @@ export function PlusMenuButton({ width, label, testID, dark, incognito = false, 
   const tabIncognito = useIncognito();
   const canReopen = useCanReopen();
   const plusTint = usePlusTint(incognito, dark);
+  const menuSpace = usePlusMenuSpace(incognito);
+  const [plusInkDark, setPlusInkDark] = useState(() => incognito || dark);
   const size = { width, height: controlSize.bar };
   return (
-    <MenuTrigger items={plusMenu(tabIncognito, canReopen, onCloseAll)} trigger="longPress" haptic={menuOpenedHaptic} disabled={!menusShown} frost={frost} onOpen={() => onMenu?.(true)} onClose={() => onMenu?.(false)} previewRadius={capsule(size.height)} place={place} drawn={drawn} style={size}>
+    <MenuTrigger items={plusMenu(tabIncognito, canReopen, onCloseAll)} trigger="longPress" haptic={menuOpenedHaptic} disabled={!menusShown} frost={frost} privately={incognito} previewDark={plusInkDark} onOpen={() => onMenu?.(true)} onClose={() => onMenu?.(false)} previewRadius={capsule(size.height)} spaceTint={menuSpace} place={place} drawn={drawn} style={size}>
       {({ onLongPress }) => (
         <PressInPlace label={label} hint={PLUS_HINT} onPress={onPlus} onLongPress={onLongPress ?? noop} onPressIn={haptics.barPress} dims="glyph" scales={false} round style={size}>
           <View nativeID={morphIds?.anchor} style={size}>
-          <PlusSurface testID={testID} shape={width === size.height ? "circle" : "capsule"} cornerRadius={capsule(size.height)} incognito={incognito} dark={dark} followsPage={false} shown={glassShown} shownMs={glassShownMs} tint={plusTint.glass} style={[styles.centered, size]}>
+          <PlusSurface testID={testID} shape={width === size.height ? "circle" : "capsule"} cornerRadius={capsule(size.height)} incognito={incognito} dark={dark} followsPage={false} shown={glassShown} shownMs={glassShownMs} tint={plusTint.glass} onInkChange={setPlusInkDark} style={[styles.centered, size]}>
             <PressedFadingGlyphs testID={`${testID}Glyph`} nativeID={morphIds?.face} collapsable={false} pointerEvents="none" fade={glyphFade}>
-              <PlateInk>{(plate) => <BarPlusGlyph color={plusTint.glyph ?? plate.roles.label} />}</PlateInk>
+              <PlateInk>{(plate) => <BarPlusGlyph color={plate.roles.label} />}</PlateInk>
             </PressedFadingGlyphs>
           </PlusSurface>
           </View>

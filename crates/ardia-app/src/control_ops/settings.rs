@@ -7,7 +7,7 @@ use serde_json::{Map, Value, json};
 
 use super::kit::{bad, didnt, expect, now, refused, shown};
 use super::old;
-use super::table::{Run, SocketMethod};
+use super::table::{Run, SocketMethod, old_method};
 use crate::coordinator::AppCoordinator;
 use crate::ipc::ControlError;
 use crate::plugins::defaults::{CONFIG_SETTING_KEYS, same_value};
@@ -731,87 +731,15 @@ fn remove_site(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlEr
 }
 
 pub const METHODS: &[SocketMethod] = &[
-    SocketMethod {
-        name: "settings.get",
-        mutates: false,
-        description: "Settings and their values: every one, or the keys given",
-        params: || old::params("settings.get"),
-        result: "{key: value}",
-        run: Run::Now(get),
-        wait: None,
-    },
-    SocketMethod {
-        name: "settings.schema",
-        mutates: false,
-        description: "Every setting: its JSON schema, default, whether the command can set it, and whether it syncs",
-        params: || old::params("settings.schema"),
-        result: "[{key, schema, default, writable, why?, synced}]",
-        run: Run::Now(schema),
-        wait: None,
-    },
-    SocketMethod {
-        name: "settings.set",
-        mutates: true,
-        description: "Change settings, as the Settings window does; the keys and values config.json takes. Nothing changes unless every value is valid",
-        params: || old::params("settings.set"),
-        result: "{changed, values}",
-        run: Run::Now(set),
-        wait: None,
-    },
-    SocketMethod {
-        name: "settings.reset",
-        mutates: true,
-        description: "Put settings back to their defaults",
-        params: || old::params("settings.reset"),
-        result: "{changed, values}",
-        run: Run::Now(reset),
-        wait: None,
-    },
-    SocketMethod {
-        name: "search.engines",
-        mutates: false,
-        description: "Search engines: built in, added in Settings and from extensions; default marks the one searches use, and controlledBy names the extension that set it",
-        params: || old::params("search.engines"),
-        result: "[{id, name, keyword, url, custom, default, controlledBy?}]",
-        run: Run::Now(engines),
-        wait: None,
-    },
-    SocketMethod {
-        name: "search.setDefault",
-        mutates: true,
-        description: "Make a search engine the default; refused while an extension controls it, as Settings disables the picker",
-        params: || old::params("search.setDefault"),
-        result: "engine",
-        run: Run::Now(set_default),
-        wait: None,
-    },
-    SocketMethod {
-        name: "search.add",
-        mutates: true,
-        description: "Add a search engine",
-        params: || old::params("search.add"),
-        result: "engine",
-        run: Run::Now(add),
-        wait: None,
-    },
-    SocketMethod {
-        name: "search.update",
-        mutates: true,
-        description: "Change a search engine added in Settings",
-        params: || old::params("search.update"),
-        result: "engine",
-        run: Run::Now(update),
-        wait: None,
-    },
-    SocketMethod {
-        name: "search.remove",
-        mutates: true,
-        description: "Remove a search engine added in Settings",
-        params: || old::params("search.remove"),
-        result: "{ok}",
-        run: Run::Now(remove),
-        wait: None,
-    },
+    old_method!("settings.get", Run::Now(get)),
+    old_method!("settings.schema", Run::Now(schema)),
+    old_method!("settings.set", Run::Now(set)),
+    old_method!("settings.reset", Run::Now(reset)),
+    old_method!("search.engines", Run::Now(engines)),
+    old_method!("search.setDefault", Run::Now(set_default)),
+    old_method!("search.add", Run::Now(add)),
+    old_method!("search.update", Run::Now(update)),
+    old_method!("search.remove", Run::Now(remove)),
     SocketMethod {
         name: "search.sites",
         mutates: false,

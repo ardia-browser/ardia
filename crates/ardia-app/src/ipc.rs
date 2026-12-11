@@ -355,10 +355,6 @@ impl AppCoordinator {
         Ok(json!({ "opened": opened }))
     }
 
-    pub fn cap_control_waits(&self, cap: std::time::Duration) {
-        self.bridge.lock().control_wait_cap = Some(cap);
-    }
-
     pub(crate) fn control_wait(&self, wait: std::time::Duration) -> std::time::Duration {
         self.bridge
             .lock()
@@ -1893,6 +1889,7 @@ pub mod socket {
             assert!(rest.len() < 4 << 20);
         }
 
+        #[cfg(target_os = "macos")]
         fn add_acl(path: &Path, entry: &str) {
             let added = std::process::Command::new("/bin/chmod")
                 .arg("+a")

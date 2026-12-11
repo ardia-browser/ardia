@@ -900,13 +900,6 @@ pub fn begin_pane(window: &str, pane: PaneDrag) {
     });
 }
 
-pub fn dragged_pane(window: &str) -> Option<PaneDrag> {
-    with_drag(window, |s| {
-        s.dragging.as_ref()?;
-        s.subject.pane().filter(|_| s.lift.is_lifted()).cloned()
-    })
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct PaneRoom {
     pub dragged: TabId,
@@ -1650,11 +1643,6 @@ pub fn row_spot(
     } else {
         DropSpot::AfterRow(tab.clone())
     }
-}
-
-pub fn in_split_band(row_top: Pixels, pointer: Point<Pixels>) -> bool {
-    let height = px(sidebar::row_height());
-    pointer.y > row_top + height * 0.25 && pointer.y < row_top + height * 0.75
 }
 
 pub fn inside_zone(zone: Bounds<Pixels>, pointer: Point<Pixels>) -> bool {
@@ -5293,11 +5281,6 @@ mod tests {
             into_group_band(100.0, 36.0, 105.5, INTO_GROUP_HYSTERESIS)
                 && into_group_band(100.0, 36.0, 130.5, INTO_GROUP_HYSTERESIS)
                 && !into_group_band(100.0, 36.0, 104.5, INTO_GROUP_HYSTERESIS)
-        );
-        assert!(
-            !in_split_band(px(0.), pt(0., 8.))
-                && in_split_band(px(0.), pt(0., 17.))
-                && !in_split_band(px(0.), pt(0., 26.))
         );
 
         let grid = Bounds::new(pt(0.0, 0.0), size(px(178.0), px(100.0)));

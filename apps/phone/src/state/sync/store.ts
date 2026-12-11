@@ -65,6 +65,7 @@ let fetched = false;
 const seen = { status: false, view: false };
 let localTimer: ReturnType<typeof setTimeout> | null = null;
 const inboxListeners = new Set<() => void>();
+const shareFailureListeners = new Set<() => void>();
 
 export const shownSpace = (state: Pick<SyncData, "view" | "status" | "pickedProfileId">) => launchSpace(state.view, state.status, state.pickedProfileId);
 
@@ -154,10 +155,12 @@ function onEvent(event: SyncEvent) {
     publishView(event.view);
   }
   else if (event.name === "sync.inbox" && event.count > 0) for (const listener of inboxListeners) listener();
+  else if (event.name === "sync.shareFailed") for (const listener of shareFailureListeners) listener();
 }
 
-export function startSyncSources(onInbox: () => void) {
+export function startSyncSources(onInbox: () => void, onShareFailed?: () => void) {
   inboxListeners.add(onInbox);
+  if (onShareFailed) shareFailureListeners.add(onShareFailed);
   if (started) return;
   started = true;
   try {

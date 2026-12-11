@@ -107,6 +107,8 @@
   "bookmarksBar": "never",
   "bookmarksImportDismissed": false,
   "appearance": "auto",
+  "adaptiveDarkMode": false,
+  "adaptiveDarkModeSites": {},
   "addressBar": "toolbar",
   "compactToolbar": false,
   "addressBarButtons": "hover",

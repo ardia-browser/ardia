@@ -46,12 +46,15 @@ final class SearchStageView: ExpoView {
   var earlyLeadTimeout: Task<Void, Never>?
   var landingWatch: Task<Void, Never>?
   var travelFallback: Task<Void, Never>?
+  var travelGeneration: UInt64 = 0
   var hiddenAnchor: (view: UIView, alpha: CGFloat)?
   var look = StageMorphLook()
   var corners = StageCorners()
   var cardPlace = StageCardPlace()
 
   let keyboardSentinel = UIView()
+  let keyboardProbe = UIView()
+  var keyboardGlue: CADisplayLink?
   private var keyboard: StageKeyboardTracker?
   private var keyboardHeight: CGFloat = 0
   private(set) var reduceMotion = UIAccessibility.isReduceMotionEnabled
@@ -106,6 +109,7 @@ final class SearchStageView: ExpoView {
     keyboardSentinel.isHidden = true
     keyboardSentinel.isUserInteractionEnabled = false
     addSubview(keyboardSentinel)
+    probeKeyboard()
     NotificationCenter.default.addObserver(self, selector: #selector(reduceMotionChanged), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
   }
 
@@ -162,6 +166,7 @@ final class SearchStageView: ExpoView {
 
   @objc private func reduceMotionChanged() {
     reduceMotion = UIAccessibility.isReduceMotionEnabled
+    if reduceMotion { settleForReduceMotion() }
   }
 
   var panel: SearchStagePanelView? {
@@ -205,6 +210,7 @@ final class SearchStageView: ExpoView {
   }
 
   var keyboardUp: Bool { keyboardHeight > 0 }
+  var keyboardHeightNow: CGFloat { keyboardHeight }
   private var trayHeight: CGFloat { panel?.bounds.height ?? 0 }
   var isUp: Bool { keyboardUp || (!isClosing && hasLanded) }
   private var offscreenDrop: CGFloat { trayHeight + BrowseLayout.sheetTopRadius }
@@ -225,7 +231,7 @@ final class SearchStageView: ExpoView {
     CGRect(x: cardPlace.cardInset, y: 0, width: (panel?.bounds.width ?? 0) - 2 * cardPlace.cardInset, height: max(trayHeight - cardPlace.cardGap, 0))
   }
 
-  private var trayOffset: CGFloat {
+  var trayOffset: CGFloat {
     let departure = isDeparting ? -BrowseLayout.stageDepartLift : 0
     guard !isCommandBar else { return dragOffset + departure }
     if travelling, !isUp, !isClosing, let lead {
@@ -246,9 +252,7 @@ final class SearchStageView: ExpoView {
   }
 
   private var trayAlpha: CGFloat {
-    if !isStarted || isDeparting || morph?.isShown == true { return 0 }
-    if isUp { return 1 }
-    return !reduceMotion && !isCommandBar && (emergence != nil || travelling || isClosing) ? 1 : 0
+    stageTrayAlpha(isStarted: isStarted, isDeparting: isDeparting, morphShown: morph?.isShown == true, isUp: isUp, reduceMotion: reduceMotion, isCommandBar: isCommandBar, hasEmergence: emergence != nil, travelling: travelling, isClosing: isClosing)
   }
 
   var hasSettled: Bool {
@@ -292,10 +296,12 @@ final class SearchStageView: ExpoView {
     Self.animatingDuringMount { [self] in
       if travelling, !early {
         if let anchor { beginTravel(from: anchor, resumed: resumed) } else { riseFromBar() }
+      } else if travelling, early, !leadRidesKeyboard {
+        glueLeadToKeyboard()
       } else if !travelling, resumed == nil, let anchor, !reduceMotion, !keyboardUp, !isCommandBar {
         startLead(from: convert(anchor.frame, from: nil), radius: corners.anchor(height: anchor.frame.height), tint: nil, rest: face?.makeView(), words: nil)
       }
-      hideAnchor()
+      if anchor != nil || early { hideAnchor() }
       showBackdrop(true)
     }
     if PhoneTestBuild.isOn { NSLog("PAGELAB time stage present %.0f", Date().timeIntervalSince1970 * 1000) }
@@ -333,11 +339,9 @@ final class SearchStageView: ExpoView {
     holdReveals()
     if travelling {
       revealsContents = false
-      switch travelStartup.stageStarted(travelling: true, keyboardUp: keyboardUp, now: CACurrentMediaTime(), fallbackDuration: Motion.stageDeepen.settlingDuration, revealShare: Self.travelRevealShare, landsAt: Self.travelLandsAt) {
+      switch travelStartup.stageStarted(travelling: true, keyboardUp: keyboardUp, now: CACurrentMediaTime(), fallbackDuration: Motion.stageDeepen.settlingDuration, revealShare: Self.travelRevealShare, landsAt: 1, landingGrace: Self.landingGrace) {
       case .arrive(let arrival):
-        travelFallback?.cancel()
-        revealTravel(after: arrival.revealDelay, over: arrival.revealDuration, emitsReveal: arrival.emitsReveal)
-        watchLanding(after: arrival.landAfter)
+        arriveTravel(arrival)
       case .armFallback:
         armTravelFallback()
       case .none:
@@ -522,12 +526,11 @@ final class SearchStageView: ExpoView {
     }
     if let velocity = pendingFlight, !keyboardUp { flyMorph(velocity: velocity) }
     let duration = move.duration > 0 ? move.duration : Motion.stageDeepen.settlingDuration
-    if let arrival = travelStartup.keyboardMoved(up: keyboardUp, travelling: travelling, isShown: isShown, isClosing: isClosing, isStarted: isStarted, now: CACurrentMediaTime(), duration: duration, revealShare: Self.travelRevealShare, landsAt: Self.travelLandsAt) {
-      travelFallback?.cancel()
-      revealTravel(after: arrival.revealDelay, over: arrival.revealDuration, emitsReveal: arrival.emitsReveal)
-      watchLanding(after: arrival.landAfter)
+    if let arrival = travelStartup.keyboardMoved(up: keyboardUp, travelling: travelling, isShown: isShown, isClosing: isClosing, isStarted: isStarted, now: CACurrentMediaTime(), duration: duration, revealShare: Self.travelRevealShare, landsAt: 1, landingGrace: Self.landingGrace) {
+      arriveTravel(arrival)
     } else if travelling, keyboardUp, isShown, !isClosing {
       travelFallback?.cancel()
+      if !leadRidesKeyboard { glueLeadToKeyboard() }
     }
   }
 

@@ -32,7 +32,7 @@ The `ardia` command drives the Ardia you're running from your terminal, shell sc
         Find **Command Line** under **Official**. Onboarding offers it too.
       </Step>
       <Step title="Click Install… and confirm">
-        Ardia downloads the plugin, checks it against the copy this version of Ardia was released with, and shows what it gets. Installing it turns on **Let programs control Ardia**, unless you turned that off yourself.
+        Ardia downloads the plugin, checks it against the copy this version of Ardia was released with, and turns it on. Its page in Settings › Plugins lists what it gets.
       </Step>
       <Step title="Open a new terminal window and check">
         ```bash
@@ -70,13 +70,13 @@ The `ardia` command drives the Ardia you're running from your terminal, shell sc
 
 ## The control switch
 
-The command only reaches Ardia while **Settings › Advanced › Command line and automation › Let programs control Ardia** is on. With it off, commands that talk to Ardia exit with code `2` and say that Ardia can't be reached. Commands that only work on files (`ardia config`, `ardia theme`, `ardia plugins check`) work either way.
+The command only reaches Ardia while the **Command Line** plugin's switch in **Settings › Plugins** is on. With it off, commands that talk to Ardia exit with code `2` and say that Ardia can't be reached. Commands that only work on files (`ardia config`, `ardia theme`, `ardia plugins check`) work either way.
 
 <Callout type="warning">
   While control is on, any program you run can fully control Ardia: every tab and page, your signed-in sites and their cookies, and uploads and downloads of any file on your computer. Turn it off when you don't need it.
 </Callout>
 
-An Off you chose stays off across restarts, and installing or updating a plugin doesn't turn it back on.
+An Off you chose stays off across restarts, and updating the plugin doesn't turn it back on. The control pill's **Stop** turns the switch off too. A program that isn't part of Ardia still asks before it can control Ardia, and the ones you allowed are listed in **Settings › Advanced › Programs you let in**.
 
 ### The control pill
 

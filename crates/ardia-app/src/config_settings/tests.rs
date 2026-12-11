@@ -1,14 +1,22 @@
+#[cfg(target_os = "macos")]
 use std::sync::Arc;
+#[cfg(target_os = "macos")]
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "macos")]
 use ardia_engine::{BrowserEngine, MockBrowserEngine};
+#[cfg(target_os = "macos")]
 use ardia_state::ids::IdGen;
+#[cfg(target_os = "macos")]
 use ardia_state::persistence::session::{LoadOptions, SessionData};
+#[cfg(target_os = "macos")]
 use ardia_state::settings::SettingsPatch;
+#[cfg(target_os = "macos")]
 use ardia_state::{Action, BrowserState};
 use serde_json::json;
 
 use super::*;
+#[cfg(target_os = "macos")]
 use crate::coordinator::{AppCoordinator, CoordinatorConfig};
 
 fn read_doc(doc: Value) -> ConfigSettings {
@@ -135,6 +143,7 @@ fn omnibox_providers_keep_their_good_entries_and_name_the_bad_ones() {
     assert_eq!(entries[1]["rows"].as_array().unwrap().len(), 1);
 }
 
+#[cfg(target_os = "macos")]
 fn pump(app: &AppCoordinator) {
     for _ in 0..12 {
         if app.pump().rounds == 0 && app.poll_parked() == 0 {
@@ -143,6 +152,7 @@ fn pump(app: &AppCoordinator) {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn until(app: &AppCoordinator, what: &str, done: impl Fn(&AppCoordinator) -> bool) {
     let deadline = Instant::now() + Duration::from_secs(15);
     while !done(app) {

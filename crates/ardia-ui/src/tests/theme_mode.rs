@@ -1,5 +1,4 @@
 use std::sync::Arc;
-use std::time::Duration;
 
 use ardia_state::actions::ProfilePatch;
 use ardia_state::settings::SettingsPatch;
@@ -10,12 +9,10 @@ use gpui::{
     VisualTestContext, WindowHandle,
 };
 
-use super::support::Browser;
+use super::support::{Browser, FRAME};
 use crate::mock::MockUiHost;
 use crate::settings::SettingsWindowView;
 use crate::{UiHost, bind_global_keybindings, open_settings_window};
-
-const FRAME: Duration = Duration::from_micros(16_667);
 
 fn reported_theme(mode: &str) -> Arc<ardia_theme::ProfileTheme> {
     let green = serde_json::json!({"a": 1, "r": 0.239, "g": 0.741, "b": 0.471});

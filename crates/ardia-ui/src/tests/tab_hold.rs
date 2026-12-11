@@ -9,12 +9,13 @@ use gpui::{
     PlatformInput, Point, TestAppContext, VisualTestContext, point, px,
 };
 
-use super::support::{Browser, CLICK_REACH, creep, release, tab_row};
+use super::support::{Browser, CLICK_REACH, SteppedClock, creep, release, tab_row};
 use crate::sidebar::drag::{
     DropSpot, SPLIT_HOLD_MS, SPLIT_STAGE_MS, live_drag, split_row_key, with_drag,
 };
 
 const STAGE_DELTA_MS: u64 = SPLIT_STAGE_MS - SPLIT_HOLD_MS;
+const WANDER_STEP_MS: u64 = 40;
 
 fn sel(prefix: &str, id: &str) -> &'static str {
     Box::leak(format!("{prefix}:{id}").into_boxed_str())
@@ -33,14 +34,6 @@ fn at(order: &[TabId], tab: &TabId) -> usize {
         .iter()
         .position(|t| t == tab)
         .unwrap_or_else(|| panic!("{tab:?} in {order:?}"))
-}
-
-struct SteppedClock;
-
-impl Drop for SteppedClock {
-    fn drop(&mut self) {
-        crate::sidebar::motion_clock::run_freely();
-    }
 }
 
 struct Drag(VisualTestContext);
@@ -69,8 +62,15 @@ impl Drag {
         self.move_to(to);
     }
 
+    fn pass(&mut self, ms: u64) {
+        let dt = Duration::from_millis(ms);
+        crate::sidebar::motion_clock::advance(dt);
+        self.0.executor().advance_clock(dt);
+        self.0.run_until_parked();
+    }
+
     fn wait(&mut self, on: Point<Pixels>, ms: u64, nudge: f32) {
-        std::thread::sleep(Duration::from_millis(ms));
+        self.pass(ms);
         self.move_to(on + point(px(nudge), px(0.)));
     }
 
@@ -84,20 +84,14 @@ impl Drag {
     }
 
     fn wander(&mut self, on: Point<Pixels>, ms: u64) {
-        let started = std::time::Instant::now();
-        let mut step = 0;
-        while started.elapsed() < Duration::from_millis(ms) {
-            step += 1;
+        for step in 1..=ms.div_ceil(WANDER_STEP_MS) {
             self.move_to(on + point(px(if step % 2 == 0 { -8. } else { 8. }), px(0.)));
-            std::thread::sleep(Duration::from_millis(40));
+            self.pass(WANDER_STEP_MS);
         }
     }
 
     fn idle(&mut self, ms: u64) {
-        let wait = Duration::from_millis(ms);
-        std::thread::sleep(wait);
-        self.0.executor().advance_clock(wait);
-        self.0.run_until_parked();
+        self.pass(ms);
     }
 
     fn drop_at(&mut self, p: Point<Pixels>) {
@@ -311,6 +305,7 @@ fn assert_child_group(h: &Hold<'_>, target: &TabId, parent: &GroupId, tabs: &[Ta
 
 #[gpui::test]
 fn holding_tabs_groups_or_reorders_and_handles_active_and_pinned_rows(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let (mut h, t) = Hold::open(cx, 4);
     let active = h.active();
     let (from, onto) = (h.row(&t[3]).center(), h.row(&t[1]).center());
@@ -354,6 +349,7 @@ fn holding_tabs_groups_or_reorders_and_handles_active_and_pinned_rows(cx: &mut T
 
 #[gpui::test]
 fn holding_with_splits_groups_whole_splits_or_opens_a_split(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let (mut h, t) = Hold::open(cx, 4);
     let split_row = h.split(&t[2..4]);
     let (from, onto) = (
@@ -396,6 +392,7 @@ fn holding_with_splits_groups_whole_splits_or_opens_a_split(cx: &mut TestAppCont
 
 #[gpui::test]
 fn dragging_pane_chips_reorders_or_pulls_panes_out_of_splits(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let (mut h, t) = Hold::open(cx, 3);
     h.split(&t[0..2]);
     let (a, b) = (h.chip(&t[0]), h.chip(&t[1]));
@@ -444,6 +441,7 @@ fn dragging_pane_chips_reorders_or_pulls_panes_out_of_splits(cx: &mut TestAppCon
 
 #[gpui::test]
 fn dragging_or_holding_one_pane_chip_moves_only_that_pane(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let (mut h, t) = Hold::open(cx, 4);
     let group = h.group(&t[0..2]);
     h.split(&t[2..4]);
@@ -486,6 +484,7 @@ fn dragging_or_holding_one_pane_chip_moves_only_that_pane(cx: &mut TestAppContex
 
 #[gpui::test]
 fn clicking_and_option_dragging_a_pane_chip_follow_modifiers(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let (mut h, t) = Hold::open(cx, 2);
     h.split(&t);
     h.b.act(h.cx, Action::ActivateTab { tab: t[1].clone() });
@@ -556,6 +555,7 @@ fn clicking_and_option_dragging_a_pane_chip_follow_modifiers(cx: &mut TestAppCon
 
 #[gpui::test]
 fn holding_a_tab_on_a_grouped_row_nests_across_sources_and_depths(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let (mut h, t) = Hold::open(cx, 4);
     let parent = h.group(&t[0..2]);
     h.hold_drop(&t[3], &t[0]);
@@ -613,6 +613,7 @@ fn holding_a_tab_on_a_grouped_row_nests_across_sources_and_depths(cx: &mut TestA
 fn holding_past_the_group_stage_hands_over_to_a_split_and_leaving_disarms_it(
     cx: &mut TestAppContext,
 ) {
+    let _clock = SteppedClock::start();
     let (mut h, t) = Hold::open(cx, 3);
     let (from, right) = (h.row(&t[2]).center(), right_side(h.row(&t[0])));
     let mut d = h.drag();
@@ -646,6 +647,7 @@ fn holding_past_the_group_stage_hands_over_to_a_split_and_leaving_disarms_it(
 
 #[gpui::test]
 fn the_owners_hold_under_a_split_or_pinned_rows_makes_a_group(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     for pinned in [false, true] {
         let (mut h, t) = Hold::open(cx, 6);
         h.split(&t[1..3]);
@@ -662,8 +664,7 @@ fn the_owners_hold_under_a_split_or_pinned_rows_makes_a_group(cx: &mut TestAppCo
         d.glide(onto);
         let held = h.spot();
         for _ in 0..12 {
-            std::thread::sleep(Duration::from_millis(16));
-            h.b.redraw(h.cx);
+            h.step_frame(16);
         }
         let at = h.row(&t[4]).center();
         d.glide(at);
@@ -676,6 +677,7 @@ fn the_owners_hold_under_a_split_or_pinned_rows_makes_a_group(cx: &mut TestAppCo
 
 #[gpui::test]
 fn trackpad_slip_creep_and_pinned_group_tail_drops_work(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let (mut h, t) = Hold::open(cx, 4);
     let (from, onto) = (h.row(&t[3]).center(), h.row(&t[1]));
     let mut d = h.drag();
@@ -734,12 +736,14 @@ fn trackpad_slip_creep_and_pinned_group_tail_drops_work(cx: &mut TestAppContext)
 fn a_held_rows_new_group_draws_its_last_frame_unclipped_with_no_more_input(
     cx: &mut TestAppContext,
 ) {
+    let _clock = SteppedClock::start();
     let (mut h, t) = Hold::open(cx, 5);
     h.act_settle(Action::ActivateTab { tab: t[4].clone() });
-    std::thread::sleep(crate::window::browser_window::PAGE_FOCUS_RESTORE_WINDOW);
+    super::support::outlast_page_focus_wait(h.cx);
     let frames = |h: &mut Hold<'_>, n: usize| {
         for _ in 0..n {
-            std::thread::sleep(Duration::from_millis(16));
+            crate::sidebar::motion_clock::advance(Duration::from_millis(16));
+            h.cx.executor().advance_clock(Duration::from_millis(16));
             h.cx.update_window(h.handle.into(), |_, w, cx| w.simulate_next_frame(cx))
                 .expect("open");
             h.cx.run_until_parked();
@@ -774,6 +778,7 @@ fn a_held_rows_new_group_draws_its_last_frame_unclipped_with_no_more_input(
 
 #[gpui::test]
 fn holding_on_a_row_reaches_group_then_split_across_pointer_behaviors(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     for mode in ["moving", "still", "idle"] {
         let (mut h, t) = Hold::open(cx, 3);
         let (mut d, on) = h.start_hold(&t[2], &t[0]);
@@ -804,8 +809,7 @@ fn holding_on_a_row_reaches_group_then_split_across_pointer_behaviors(cx: &mut T
     for step in 0..6 {
         d.wait(on, 250, 1.0 + (step % 2) as f32);
         for _ in 0..4 {
-            std::thread::sleep(Duration::from_millis(16));
-            h.b.redraw(h.cx);
+            h.step_frame(16);
         }
         assert!(h.splits(), "{:?}", h.spot());
     }
@@ -828,8 +832,7 @@ fn holding_on_a_row_reaches_group_then_split_across_pointer_behaviors(cx: &mut T
 
 #[gpui::test]
 fn split_drag_aim_preview_and_drag_out_preserve_first_row_geometry(cx: &mut TestAppContext) {
-    crate::sidebar::motion_clock::step_by_hand();
-    let _clock = SteppedClock;
+    let _clock = SteppedClock::start();
 
     let (mut h, target, source) = Hold::split_drag(cx);
     let mut d = h.begin_split_drag(&source);

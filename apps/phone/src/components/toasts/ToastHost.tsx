@@ -14,8 +14,8 @@ import { floatingBarClearance, floatingPillClearance, materialPillClearance, pag
 import { IDLE_TOAST_TOUCH, toastTouchDown, toastTouchDrag, toastTouchMove, toastTouchUp, type ToastTouch } from "../../state/toasts/touch";
 import { FLOATING_BAR_PLACE, floatingBarCenter } from "../../lib/deckGeometry";
 import { activatesToast, dismissesToast, toastAnnouncement, toastDragReturn, toastSemantics } from "../../state/toasts/semantics";
-import { dismissToast, holdToast, noteToastRoom, tapToast, watchToastOutcomes, type Toast, type ToastAction, type ToastIcon, type ToastTile } from "../../state/toasts/store";
-import { browseLayout, chromeLayout, concentricRadius, font, PlateSymbol, PlateText, press, space, stroke, SurfaceInkProvider, Symbol, tabsMotion, toastLayout, toastMotion, useDesign, useSurfaceInk, useTheme, type SymbolName, tabsLayout, useReduceMotion } from "../ui";
+import { dismissToast, holdToast, noteToastHostVisible, noteToastRoom, tapToast, watchToastOutcomes, type Toast, type ToastAction, type ToastIcon, type ToastTile } from "../../state/toasts/store";
+import { browseLayout, chromeLayout, concentricRadius, font, PlateSymbol, PlateText, press, space, stroke, SurfaceInkProvider, Symbol, tabsLayout, tabsMotion, toastLayout, toastMotion, useDesign, useReduceMotion, useSurfaceInk, useTheme, type SymbolName } from "../ui";
 import { toastGesture, toastTileInk } from "./toastTokens";
 import { screenCornerRadius } from "../../state/app/displayCorner";
 import { reducedFade, velocityTowards } from "../ui/motion";
@@ -39,6 +39,10 @@ const ICONS: Record<ToastIcon, SymbolName> = {
 };
 
 export function ToastHost({ covered = false }: { covered?: boolean }) {
+  useLayoutEffect(() => {
+    noteToastHostVisible(!covered);
+    return () => noteToastHostVisible(false);
+  }, [covered]);
   const material = useDesign() === "material";
   const incognito = useIncognito();
   return (

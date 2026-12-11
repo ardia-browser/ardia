@@ -581,6 +581,7 @@ impl LittleArdiaWindowView {
                 crate::omnibox::provider_queries::query_providers(
                     &host,
                     profile,
+                    state.settings.bangs,
                     &mut self.panel,
                     window,
                     cx,

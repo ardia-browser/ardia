@@ -376,11 +376,30 @@ function itemEnd(text, from) {
   return text.length;
 }
 
+const MACOS_FILE = /^\s*#!\[cfg\(target_os\s*=\s*"macos"\)\]/m;
+const macosCfg = (condition) => /target_os\s*=\s*"macos"/.test(condition) && !/\b(?:not|any)\(/.test(condition);
+
+function declaredBehindMacos(file, crate, known, read) {
+  for (let current = file; ;) {
+    const stem = posix.basename(current, ".rs");
+    const dir = posix.dirname(current);
+    if (dir === `${crate}/src` && (stem === "lib" || stem === "main")) return false;
+    const name = stem === "mod" ? posix.basename(dir) : stem;
+    const above = stem === "mod" ? posix.dirname(dir) : dir;
+    const declaration = new RegExp(`((?:#\\[[^\\]]*\\]\\s*)*)(?:pub(?:\\([^)]*\\))?\\s+)?mod\\s+${name}\\s*;`);
+    const parent = [`${above}/mod.rs`, `${above}/lib.rs`, `${above}/main.rs`, `${above}.rs`].find((candidate) => known.has(candidate) && declaration.test(read(candidate)));
+    if (!parent) return false;
+    const attributes = declaration.exec(read(parent))[1];
+    if ([...attributes.matchAll(/#\[cfg\(([^\]]*)\)\]/g)].some((found) => macosCfg(found[1])) || MACOS_FILE.test(read(parent))) return true;
+    current = parent;
+  }
+}
+
 function macosRegions(text) {
-  if (/^\s*#!\[cfg\(target_os\s*=\s*"macos"\)\]/m.test(text)) return [[0, text.length]];
+  if (MACOS_FILE.test(text)) return [[0, text.length]];
   const regions = [];
   for (const found of text.matchAll(/#\[cfg\(([^\]]*)\)\]/g)) {
-    if (/target_os\s*=\s*"macos"/.test(found[1]) && !/\b(?:not|any)\(/.test(found[1])) regions.push([found.index, itemEnd(text, found.index + found[0].length)]);
+    if (macosCfg(found[1])) regions.push([found.index, itemEnd(text, found.index + found[0].length)]);
   }
   const functions = [...text.matchAll(/\bfn\s+(\w+)[^{;]*\{/g)].map((found) => ({ name: found[1], start: found.index, end: blockEnd(text, found.index + found[0].length - 1) }));
   const within = (offset) => regions.some(([start, end]) => start <= offset && offset < end);
@@ -449,11 +468,14 @@ function embeddedInputs(root = REPO) {
   const crateOf = (file) => crates.filter((crate) => file.startsWith(`${crate}/`)).sort((a, b) => b.length - a.length)[0];
   const exists = (path) => path !== "" && !path.startsWith("..") && (known.has(path) || files.some((file) => file.startsWith(`${path}/`)));
   const inputs = [];
+  const texts = new Map();
+  const read = (file) => texts.get(file) ?? texts.set(file, readFileSync(join(root, file), "utf8")).get(file);
   for (const file of files.filter((file) => file.endsWith(".rs") && crateOf(file))) {
     const crate = crateOf(file);
-    const text = readFileSync(join(root, file), "utf8");
+    const text = read(file);
     let regions;
-    const macos = (offset) => (regions ??= macosRegions(text)).some(([start, end]) => start <= offset && offset < end);
+    let behind;
+    const macos = (offset) => (behind ??= declaredBehindMacos(file, crate, known, read)) || (regions ??= macosRegions(text)).some(([start, end]) => start <= offset && offset < end);
     for (const found of text.matchAll(/\binclude(?:_str|_bytes)?!\s*\(/g)) {
       const inner = balanced(text, found.index + found[0].length - 1);
       const path = inner && embeddedTarget(inner, crate, posix.dirname(file));
@@ -588,7 +610,7 @@ test("the embed check reports a cross-crate embed gpui-plan.py misses, an unwatc
   assert.deepEqual(unwatchedEmbeds(embeddedInputs(root), { gpui: ["crates/**", "packages/**", "scripts/**"], linux: ["crates/**", "packages/**"], windows: [] }), []);
 });
 
-test("the embed check reports a portable test or build script that reads a file gpui-plan.py calls macOS-only, and skips reads behind a macOS gate", (t) => {
+test("the embed check reports a portable test or build script that reads a file gpui-plan.py calls macOS-only, and skips reads behind a macOS gate or a macOS-only module", (t) => {
   const root = mkdtempSync(join(tmpdir(), "gpui-macos-reads-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const write = (path, text) => {
@@ -610,8 +632,12 @@ test("the embed check reports a portable test or build script that reads a file 
     "mod tests {",
     '    const OLD: &str = include_str!("../fixtures/Old.swift");',
     "}",
+    '#[cfg(target_os = "macos")]',
+    "pub mod native;",
     "",
   ].join("\n"));
+  write("crates/a/src/native/mod.rs", "mod view;\n");
+  write("crates/a/src/native/view.rs", 'const VIEW: &str = include_str!("inner/view.mm");\n');
   write("crates/a/build.rs", [
     "fn main() {",
     '    scan("src/services");',
@@ -643,6 +669,7 @@ test("the embed check reports a portable test or build script that reads a file 
     ["crates/a/src/lib.rs", "crates/a/src/bridge.mm", true],
     ["crates/a/src/lib.rs", "crates/a/src/not.mm", false],
     ["crates/a/src/lib.rs", "crates/a/fixtures/Old.swift", false],
+    ["crates/a/src/native/view.rs", "crates/a/src/native/inner/view.mm", true],
     ["crates/b/build.rs", "crates/b/swift/kit/any", true],
     ["third_party/gpui/gpui_macos/src/lib.rs", "third_party/gpui/gpui_macos/src/window.mm", false],
   ]);

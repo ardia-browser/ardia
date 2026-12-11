@@ -1023,7 +1023,10 @@ fn a_calendar_alert_sits_beside_the_tile_then_in_the_page_corner_once_the_sideba
     let view = browser
         .bounds(cx, "meeting-alert-view")
         .expect("view event button");
-    assert_eq!(alert.top() - content.top(), px(8.));
+    let edge = browser
+        .bounds(cx, "caption-corner-plate")
+        .map_or(content.top(), |plate| plate.bottom());
+    assert_eq!(alert.top() - edge, px(8.));
     assert_eq!(content.right() - alert.right(), px(8.));
     assert_eq!(close.top() - alert.top(), px(8.));
     assert_eq!(alert.right() - close.right(), px(8.));

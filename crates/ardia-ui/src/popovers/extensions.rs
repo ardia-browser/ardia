@@ -103,6 +103,24 @@ pub fn popup_origin(anchor: (f32, f32, f32, f32), width: f32, window_width: f32)
     (left, y + h + POPUP_GAP)
 }
 
+pub fn fallback_anchor(
+    layout: &crate::window::layout::ChromeLayout,
+    width: f32,
+    window_width: f32,
+) -> (f32, f32, f32, f32) {
+    let page = layout.page();
+    let right = page.right() - panel::POPOVER_MARGIN;
+    let (left, _) = popup_origin((right, page.y - POPUP_GAP, 0.0, 0.0), width, window_width);
+    let edge =
+        crate::window::caption_buttons::page_top_clear_of_corner(layout, left, width, page.y);
+    let rise_room = if edge > page.y {
+        crate::primitives::appear::SHIFT
+    } else {
+        0.0
+    };
+    (right, edge + rise_room - POPUP_GAP, 0.0, 0.0)
+}
+
 pub fn extension_popup(
     c: &Chrome,
     popup: &ExtensionPopupView,
@@ -119,22 +137,7 @@ pub fn extension_popup(
                 crate::scale::points(bounds.size.height),
             )
         })
-        .unwrap_or_else(|| {
-            let page = c.layout.page();
-            let right = page.right() - panel::POPOVER_MARGIN;
-            let edge = crate::window::caption_buttons::page_top_clear_of_corner(
-                c.layout,
-                right - width,
-                width,
-                page.y,
-            );
-            let rise_room = if edge > page.y {
-                crate::primitives::appear::SHIFT
-            } else {
-                0.0
-            };
-            (right, edge + rise_room - POPUP_GAP, 0.0, 0.0)
-        });
+        .unwrap_or_else(|| fallback_anchor(c.layout, width, window_width));
     let (left, top) = popup_origin(anchor, width, window_width);
     let sized = popup.sized;
     let card = div()

@@ -300,3 +300,18 @@ fn the_config_file_choice_overrides_the_saved_one_at_launch() {
     );
     assert_eq!(state.settings.on_launch(), OnLaunch::KeepWindowsAndTabs);
 }
+
+#[test]
+fn the_config_file_choice_holds_without_a_saved_session_too() {
+    let (_dir, data) = data_dir_with(&[]);
+    let from_file = LoadOptions {
+        restore_session: Some(true),
+        restore_tabs_unloaded: Some(true),
+        ..LoadOptions::default()
+    };
+    let (state, report, _) = load_state(&data, from_file, common::T0);
+    assert_eq!(report.source, SessionSource::Fresh);
+    assert_eq!(state.settings.on_launch(), OnLaunch::KeepTabsUnloaded);
+    let (state, _, _) = load_state(&data, LoadOptions::default(), common::T0);
+    assert_eq!(state.settings.on_launch(), OnLaunch::KeepWindowsAndTabs);
+}

@@ -119,6 +119,17 @@ pub struct LoadOptions {
     pub retired_defaults_wait_for_sync: bool,
 }
 
+impl LoadOptions {
+    fn apply_launch_choice(self, data: &mut SessionData) {
+        if let Some(restore) = self.restore_session {
+            data.settings.restore_session = restore;
+        }
+        if let Some(unloaded) = self.restore_tabs_unloaded {
+            data.settings.restore_tabs_unloaded = unloaded;
+        }
+    }
+}
+
 fn whole_session(doc: &Map<String, Value>) -> bool {
     let rows_ok = ROW_KEYS
         .iter()
@@ -557,12 +568,7 @@ pub fn load<T>(
     };
     let prepared = |doc: Map<String, Value>| {
         let (mut data, dropped) = session_from_doc(doc, options);
-        if let Some(restore) = options.restore_session {
-            data.settings.restore_session = restore;
-        }
-        if let Some(unloaded) = options.restore_tabs_unloaded {
-            data.settings.restore_tabs_unloaded = unloaded;
-        }
+        options.apply_launch_choice(&mut data);
         let realigned = if data.settings.restore_session {
             data.windows_against_auto_hide_tabs
         } else {
@@ -670,7 +676,9 @@ pub fn load<T>(
             };
         }
     }
-    let (value, _) = hydrate(SessionData::fresh(options));
+    let mut data = SessionData::fresh(options);
+    options.apply_launch_choice(&mut data);
+    let (value, _) = hydrate(data);
     Loaded {
         value,
         report,

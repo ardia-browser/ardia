@@ -207,45 +207,86 @@ impl SiteUi {
     }
 }
 
-impl BrowserWindowView {
-    pub(crate) fn site_msg(&mut self, msg: SiteMsg, window: &mut Window, cx: &mut Context<Self>) {
+pub enum SiteStep {
+    Done,
+    Then(Vec<Msg>),
+    Window(SiteMsg),
+}
+
+impl SiteUi {
+    pub fn prompt_msg(&mut self, msg: SiteMsg, host: &dyn crate::host::UiHost) -> SiteStep {
         match msg {
+            SiteMsg::Answer(
+                _,
+                SiteAnswer::SearchSelection { .. }
+                | SiteAnswer::DismissSelection
+                | SiteAnswer::Popups(_),
+            ) => return SiteStep::Window(msg),
             SiteMsg::Answer(tab, answer) => {
-                self.site_answer(tab, answer, window, cx);
+                match &answer {
+                    SiteAnswer::ExternalApp { .. } => self.external_always = None,
+                    SiteAnswer::ChooseDevice { .. } | SiteAnswer::CancelDevice(_) => {
+                        self.device_selected = None
+                    }
+                    SiteAnswer::EngineOffer { .. } => self.offer_remember = false,
+                    _ => {}
+                }
+                host.site_answer(tab, answer);
             }
             SiteMsg::Guarded { key, then } => {
-                if self.site.input_allowed(&key, motion_clock::now()) {
-                    for msg in then {
-                        self.handle(msg, window, cx);
-                    }
+                if self.input_allowed(&key, motion_clock::now()) {
+                    return SiteStep::Then(then);
                 }
             }
             SiteMsg::ChooseUsername { key, name } => {
-                self.site.chosen_username = Some((key, name));
+                self.chosen_username = Some((key, name));
             }
             SiteMsg::ExternalAlways { id, on } => {
-                if self
-                    .site
-                    .input_allowed(&format!("external:{id}"), motion_clock::now())
-                {
-                    self.site.external_always = Some((id, on));
+                if self.input_allowed(&format!("external:{id}"), motion_clock::now()) {
+                    self.external_always = Some((id, on));
                 }
             }
             SiteMsg::SelectDevice { chooser, index } => {
-                self.site.device_selected = Some((chooser, index));
+                self.device_selected = Some((chooser, index));
             }
-            SiteMsg::OfferRemember(on) => self.site.offer_remember = on,
+            SiteMsg::OfferRemember(on) => self.offer_remember = on,
             SiteMsg::OpenIn(tab, Some(engine)) => {
-                self.host
-                    .page_engine_command(crate::host::PageEngineCommand::OpenIn { tab, engine });
+                host.page_engine_command(crate::host::PageEngineCommand::OpenIn { tab, engine });
             }
             SiteMsg::OpenIn(tab, None) => {
-                self.host
-                    .page_engine_command(crate::host::PageEngineCommand::Reset(tab));
+                host.page_engine_command(crate::host::PageEngineCommand::Reset(tab));
             }
             SiteMsg::TogglePageEngine(tab) => {
-                self.host
-                    .page_engine_command(crate::host::PageEngineCommand::Toggle(tab));
+                host.page_engine_command(crate::host::PageEngineCommand::Toggle(tab));
+            }
+            SiteMsg::ToggleAdaptiveDarkMode(_)
+            | SiteMsg::Expand(_)
+            | SiteMsg::ZoomHover(_)
+            | SiteMsg::ZoomChanged(_)
+            | SiteMsg::SelectionChanged => return SiteStep::Window(msg),
+        }
+        SiteStep::Done
+    }
+}
+
+impl BrowserWindowView {
+    pub(crate) fn site_msg(&mut self, msg: SiteMsg, window: &mut Window, cx: &mut Context<Self>) {
+        match self.site.prompt_msg(msg, self.host.as_ref()) {
+            SiteStep::Done => {}
+            SiteStep::Then(then) => {
+                for msg in then {
+                    self.handle(msg, window, cx);
+                }
+            }
+            SiteStep::Window(msg) => self.window_site_msg(msg, window, cx),
+        }
+        cx.notify();
+    }
+
+    fn window_site_msg(&mut self, msg: SiteMsg, window: &mut Window, cx: &mut Context<Self>) {
+        match msg {
+            SiteMsg::Answer(tab, answer) => {
+                self.site_answer(tab, answer, window, cx);
             }
             SiteMsg::ToggleAdaptiveDarkMode(tab) => {
                 if let Some(tab) = self.state.tab(tab.as_str()).filter(|tab| {
@@ -278,8 +319,8 @@ impl BrowserWindowView {
             }
             SiteMsg::ZoomChanged(tab) => self.zoom_changed_by_user(tab, window, cx),
             SiteMsg::SelectionChanged => self.selection_changed(cx),
+            _ => {}
         }
-        cx.notify();
     }
 
     fn site_answer(
@@ -290,11 +331,6 @@ impl BrowserWindowView {
         cx: &mut Context<Self>,
     ) {
         match &answer {
-            SiteAnswer::ExternalApp { .. } => self.site.external_always = None,
-            SiteAnswer::ChooseDevice { .. } | SiteAnswer::CancelDevice(_) => {
-                self.site.device_selected = None
-            }
-            SiteAnswer::EngineOffer { .. } => self.site.offer_remember = false,
             SiteAnswer::SearchSelection {
                 text,
                 platform,

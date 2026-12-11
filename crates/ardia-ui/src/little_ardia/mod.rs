@@ -94,6 +94,7 @@ pub struct LittleArdiaWindowView {
     pub(crate) emit: Emit,
     pub(crate) panel: CommandPanel,
     pub(crate) find: find::LittleFind,
+    pub(crate) site: crate::site::SiteUi,
     focus: FocusHandle,
     rename: Entity<TextInput>,
     pub(crate) natives: NativeViews,
@@ -116,7 +117,7 @@ pub struct LittleArdiaWindowView {
     toast_hold: crate::popovers::toast::ToastHold,
     toast_stack: crate::popovers::toast::ToastStack,
     _store: StoreLink,
-    _page_swipes: crate::host_data::HostLink,
+    _host_link: crate::host_data::HostLink,
     full_screen_counts: crate::window::page_full_screen::EntryCounts,
     _subscriptions: Vec<Subscription>,
 }
@@ -171,12 +172,12 @@ impl LittleArdiaWindowView {
             cx,
             Self::sync,
         );
-        let page_swipes = crate::host_data::HostLink::new(
+        let host_link = crate::host_data::HostLink::new(
             host.host_signal(),
-            crate::host_data::HostTopics::PAGE,
+            crate::host_data::HostTopics::PAGE | crate::host_data::HostTopics::SITE,
             window,
             cx,
-            Self::on_page_swipes,
+            Self::on_host_data,
         );
         let close_host = Arc::clone(&host);
         let close_id = window_id.clone();
@@ -192,6 +193,7 @@ impl LittleArdiaWindowView {
             look,
             panel,
             find: little_find,
+            site: crate::site::SiteUi::new(),
             focus,
             rename,
             natives: NativeViews::default(),
@@ -214,7 +216,7 @@ impl LittleArdiaWindowView {
             toast_hold: Default::default(),
             toast_stack: crate::popovers::toast::ToastStack::default(),
             _store: store,
-            _page_swipes: page_swipes,
+            _host_link: host_link,
             full_screen_counts: Default::default(),
             _subscriptions: subscriptions,
         };
@@ -752,6 +754,7 @@ impl LittleArdiaWindowView {
             }
             Msg::Command(id) => self.run_command(&id, window, cx),
             Msg::Find(find) | Msg::FindIn(_, find) => self.find(find, window, cx),
+            Msg::Site(msg) => self.site_msg(msg, window, cx),
             Msg::Navigate { tab, input } => self.host.navigate(self.window_id.clone(), tab, input),
             Msg::DismissToast(id) => self.dismiss_toast(id),
             Msg::ToastHeld { id, by, held } => {
@@ -1054,12 +1057,36 @@ impl LittleArdiaWindowView {
         self.take_swipe(&swipe, tab.live.can_go_back, window, cx);
     }
 
-    fn on_page_swipes(
+    fn site_msg(&mut self, msg: crate::site::SiteMsg, window: &mut Window, cx: &mut Context<Self>) {
+        match self.site.prompt_msg(msg, self.host.as_ref()) {
+            crate::site::SiteStep::Done => {}
+            crate::site::SiteStep::Then(then) => {
+                for msg in then {
+                    self.handle(msg, window, cx);
+                }
+            }
+            crate::site::SiteStep::Window(msg) => {
+                log::debug!("{msg:?} has no surface in Little Ardia");
+            }
+        }
+        cx.notify();
+    }
+
+    fn on_host_data(
         &mut self,
-        _: crate::host_data::HostTopics,
+        topics: crate::host_data::HostTopics,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if topics.contains(crate::host_data::HostTopics::PAGE) {
+            self.on_page_swipes(window, cx);
+        }
+        if topics.contains(crate::host_data::HostTopics::SITE) {
+            cx.notify();
+        }
+    }
+
+    fn on_page_swipes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for swipe in self.host.take_page_swipes(&self.window_id) {
             let can_go_back = self
                 .state
@@ -1492,6 +1519,16 @@ impl LittleArdiaWindowView {
                 crate::window::layout::Rect::new(card.x, card.y, card.w, card.h),
             )
         });
+        let prompt_layer = active.as_ref().and_then(|tab| {
+            crate::site::render::page_layer(
+                &chrome,
+                &self.site,
+                crate::window::layout::Rect::new(card.x, card.y, card.w, card.h),
+                tab,
+                false,
+                is_new_tab_page(Some(tab)),
+            )
+        });
         let toast_layer = crate::popovers::toast::toasts(
             &chrome,
             find::toast_room(
@@ -1574,7 +1611,8 @@ impl LittleArdiaWindowView {
                                     .children(history_capsule),
                             )
                             .child(bar)
-                            .children(find_layer),
+                            .children(find_layer)
+                            .children(prompt_layer),
                     ),
             )
             .when_some(menu, |this, (target, at)| {

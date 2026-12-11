@@ -354,6 +354,35 @@ test("every UI window that draws caption buttons redraws when the desktop's butt
   assert.match(scale, /caption_buttons::set_desktop_layout\(\s*cx\.button_layout\(\)\s*\)/, "scale::sync reads the desktop's button layout");
 });
 
+const tabPromptWiring = [
+  ["draws the tab's page prompts", /\bsite::render::page_layer\(/],
+  ["answers prompt presses", /\bMsg::Site\(/],
+  ["redraws when a prompt arrives", /\bHostTopics::SITE\b/],
+];
+const missingTabPrompts = (source) => {
+  const code = production(source);
+  if (!/\bweb_slot\(/.test(code)) return [];
+  return tabPromptWiring.filter(([, pattern]) => !pattern.test(code)).map(([need]) => need);
+};
+
+test("every UI window that shows a tab's page also shows and answers that tab's prompts", () => {
+  const pages = rust(ui).filter((path) => !path.endsWith("/content/web_slot.rs") && /\bweb_slot\(/.test(production(read(path))));
+  assert.ok(pages.length >= 2, `expected the browser and Little Ardia windows to show pages, found ${pages}`);
+  const dropping = pages.flatMap((path) => missingTabPrompts(read(path)).map((need) => `${path} never ${need}`));
+  assert.deepEqual(dropping, [], "route the window through site::render::page_layer, Msg::Site and HostTopics::SITE so prompts never wait for a hand-off");
+});
+
+test("the tab prompt rule rejects a page window that drops prompts", () => {
+  assert.deepEqual(missingTabPrompts("fn render() { web_slot(&chrome, tab, page); }"), [
+    "draws the tab's page prompts",
+    "answers prompt presses",
+    "redraws when a prompt arrives",
+  ]);
+  assert.deepEqual(missingTabPrompts("fn render() { web_slot(c); crate::site::render::page_layer(c); }\nfn handle() { Msg::Site(m) => {} }\nconst T: u8 = HostTopics::SITE;"), []);
+  assert.deepEqual(missingTabPrompts("fn render() { crate::content::web_slot::page_hole(0.0); }"), []);
+  assert.deepEqual(missingTabPrompts("#[cfg(test)]\nmod tests {\n    fn probe() { web_slot(c); }\n}\n"), []);
+});
+
 const rawPageTop = /\b(?:page|pane|viewport)\.y\s*\+\s*(?:(?:\w+::)*[A-Z][A-Z\d_]*\b|\d)/g;
 const rawPageTopLines = (source) => {
   const code = production(source);

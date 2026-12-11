@@ -1,0 +1,256 @@
+use std::sync::Arc;
+
+use ardia_state::TabId;
+use ardia_state::windows::WindowKind;
+use ardia_theme::layout::panel::POPOVER_MARGIN;
+use gpui::{Bounds, Pixels, TestAppContext, VisualTestContext, WindowHandle};
+
+use crate::host_data::HostTopics;
+use crate::little_ardia::LittleArdiaWindowView;
+use crate::mock::{HostCall, MockUiHost};
+use crate::site::model::{
+    AutofillAsk, DeviceAsk, DeviceOptionView, EngineOfferAsk, ExternalAppAsk, PasswordAsk,
+    PermissionAsk, VerificationAsk,
+};
+use crate::site::{PAGE_MARGIN, SiteAnswer, SitePage};
+use crate::tests::support::{Browser, CLICK_REACH};
+use crate::{OpenWindowTarget, UiHost, open_little_ardia_window};
+
+const PAGE_PROMPTS: [&str; 7] = [
+    "site-permission-prompt",
+    "site-password-prompt",
+    "site-autofill-prompt",
+    "site-verification-prompt",
+    "site-external-app-prompt",
+    "site-engine-offer-prompt",
+    "site-device-chooser",
+];
+
+fn every_page_prompt() -> SitePage {
+    SitePage {
+        permission: Some(PermissionAsk {
+            id: "req-camera".into(),
+            origin: "https://meet.example".into(),
+            permissions: vec!["camera".into()],
+        }),
+        password: Some(PasswordAsk {
+            origin: "https://login.example".into(),
+            username: "ada".into(),
+            ..PasswordAsk::default()
+        }),
+        autofill: Some(AutofillAsk {
+            id: 4,
+            kind: "saveAddress".into(),
+            title: "Save address?".into(),
+            accept: "Save".into(),
+            decline: "No Thanks".into(),
+            ..AutofillAsk::default()
+        }),
+        external_app: Some(ExternalAppAsk {
+            id: "x-every".into(),
+            title: "Open Music?".into(),
+            ..ExternalAppAsk::default()
+        }),
+        verification: Some(VerificationAsk {
+            token: "verify-1".into(),
+            app: "Authenticator".into(),
+            host: "bank.example".into(),
+        }),
+        device: Some(DeviceAsk {
+            id: 3,
+            title: "news.example wants to connect".into(),
+            ok_label: "Connect".into(),
+            cancel_label: "Cancel".into(),
+            options: vec![DeviceOptionView {
+                name: "Keyboard".into(),
+                ..DeviceOptionView::default()
+            }],
+            ..DeviceAsk::default()
+        }),
+        engine_offer: Some(EngineOfferAsk {
+            site: "https://tv.example".into(),
+            host: "tv.example".into(),
+            can_remember: true,
+        }),
+        popups: Vec::new(),
+    }
+}
+
+fn external_app(id: &str) -> SitePage {
+    SitePage {
+        external_app: Some(ExternalAppAsk {
+            id: id.into(),
+            title: "Open Music?".into(),
+            message: Some("news.example wants to open this application.".into()),
+            remember: Some("Always allow news.example to open links of this type".into()),
+            ..ExternalAppAsk::default()
+        }),
+        ..SitePage::default()
+    }
+}
+
+struct Little {
+    host: Arc<MockUiHost>,
+    handle: WindowHandle<LittleArdiaWindowView>,
+    tab: TabId,
+}
+
+impl Little {
+    fn open(cx: &mut TestAppContext) -> Little {
+        cx.update(crate::bind_global_keybindings);
+        let host = MockUiHost::fresh();
+        let id = host
+            .open_window(WindowKind::LittleArdia, Some("https://news.example/story"))
+            .expect("a little window");
+        let tab = host
+            .store()
+            .snapshot()
+            .active_tab(id.as_str())
+            .map(|tab| tab.id.clone())
+            .expect("a tab");
+        let shared: Arc<dyn UiHost> = host.clone();
+        let handle = cx
+            .update(|cx| {
+                open_little_ardia_window(
+                    shared,
+                    OpenWindowTarget {
+                        window_id: id,
+                        ..OpenWindowTarget::default()
+                    },
+                    cx,
+                )
+            })
+            .expect("little ardia opens")
+            .downcast::<LittleArdiaWindowView>()
+            .expect("a little ardia window");
+        handle
+            .update(cx, |_, window, _| window.activate_window())
+            .expect("open");
+        cx.run_until_parked();
+        Little { host, handle, tab }
+    }
+
+    fn ask(&self, cx: &mut TestAppContext, page: SitePage) {
+        self.host.set_site_page(self.tab.clone(), Some(page));
+        self.host.signal().emit(HostTopics::SITE);
+        cx.run_until_parked();
+    }
+
+    fn bounds(&self, cx: &mut TestAppContext, selector: &'static str) -> Option<Bounds<Pixels>> {
+        let mut visual = VisualTestContext::from_window(self.handle.into(), cx);
+        visual.run_until_parked();
+        visual.debug_bounds(selector)
+    }
+
+    fn click(&self, cx: &mut TestAppContext, selector: &'static str) {
+        cx.executor().advance_clock(CLICK_REACH);
+        let bounds = self
+            .bounds(cx, selector)
+            .unwrap_or_else(|| panic!("{selector} is on screen in Little Ardia"));
+        let mut visual = VisualTestContext::from_window(self.handle.into(), cx);
+        visual.simulate_click(bounds.center(), gpui::Modifiers::none());
+        visual.run_until_parked();
+    }
+
+    fn external_answers(&self) -> Vec<(String, bool, bool)> {
+        self.host
+            .calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                HostCall::SiteAnswer(tab, SiteAnswer::ExternalApp { id, open, remember })
+                    if tab == self.tab =>
+                {
+                    Some((id, open, remember))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+fn shown(mut bounds: impl FnMut(&'static str) -> Option<Bounds<Pixels>>) -> Vec<&'static str> {
+    PAGE_PROMPTS
+        .into_iter()
+        .filter(|&selector| bounds(selector).is_some())
+        .collect()
+}
+
+#[gpui::test]
+fn little_ardia_shows_the_open_in_app_prompt_below_its_bar_and_answers_it(cx: &mut TestAppContext) {
+    let little = Little::open(cx);
+    assert!(little.bounds(cx, "site-external-app-prompt").is_none());
+    little.ask(cx, external_app("x-cancel"));
+    let prompt = little
+        .bounds(cx, "site-external-app-prompt")
+        .expect("the Open in app prompt shows in Little Ardia");
+    let card = little
+        .bounds(cx, "little-ardia-card")
+        .expect("the page card");
+    let gap = |from: Pixels, to: Pixels| f32::from(to - from);
+    assert!(
+        (gap(card.top(), prompt.top()) - POPOVER_MARGIN).abs() < 0.5,
+        "the prompt sits {POPOVER_MARGIN} pt below Little Ardia's bar, not {} pt",
+        gap(card.top(), prompt.top())
+    );
+    assert!(
+        (gap(card.left(), prompt.left()) - PAGE_MARGIN).abs() < 0.5,
+        "the prompt keeps the page margin from the card's left edge, not {} pt",
+        gap(card.left(), prompt.left())
+    );
+    assert!(
+        prompt.right() <= card.right() && prompt.bottom() <= card.bottom(),
+        "the prompt stays inside the page card: {prompt:?} in {card:?}"
+    );
+
+    little.click(cx, "external-app-cancel");
+    assert_eq!(
+        little.external_answers(),
+        [("x-cancel".to_owned(), false, false)]
+    );
+
+    little.ask(cx, external_app("x-open"));
+    little.click(cx, "external-app-remember");
+    little.click(cx, "external-app-open");
+    assert_eq!(
+        little.external_answers(),
+        [
+            ("x-cancel".to_owned(), false, false),
+            ("x-open".to_owned(), true, true)
+        ]
+    );
+}
+
+#[gpui::test]
+fn little_ardia_draws_every_page_prompt_the_browser_window_draws(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let tab = browser.new_tab(cx, "https://news.example/story");
+    browser.host.set_site_page(tab, Some(every_page_prompt()));
+    browser.redraw(cx);
+    let in_browser = shown(|selector| {
+        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        visual.run_until_parked();
+        visual.debug_bounds(selector)
+    });
+    assert_eq!(
+        in_browser, PAGE_PROMPTS,
+        "the browser window draws them all"
+    );
+
+    let little = Little::open(cx);
+    little.ask(cx, every_page_prompt());
+    let in_little = shown(|selector| little.bounds(cx, selector));
+    assert_eq!(
+        in_little, in_browser,
+        "Little Ardia draws every tab prompt the browser window draws"
+    );
+    let card = little
+        .bounds(cx, "little-ardia-card")
+        .expect("the page card");
+    for selector in PAGE_PROMPTS {
+        let prompt = little.bounds(cx, selector).expect("shown");
+        assert!(
+            prompt.top() >= card.top() && prompt.left() >= card.left(),
+            "{selector} sits inside the page card below the bar: {prompt:?} in {card:?}"
+        );
+    }
+}

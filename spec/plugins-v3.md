@@ -131,7 +131,7 @@ The other declared slots are accepted but not rendered yet (#8079).
   raster budget.
 - Standard native widgets in `ardia/widgets`: `TextInput`, `LiquidGlass`, `VirtualList`, `Markdown`,
   `TabViewport`, `NativeSlot`, `DockArea`, `WebView`, `Canvas`, `Favicon`, `Modal`, `Animated`,
-  `PinnedTile`, `TabRow`, and `StripTab`.
+  `PinnedTile`, `TabRow`, `StripTab`, `PinnedFolder`, and `TabGroup`.
 - `PinnedTile`, `TabRow`, and `StripTab` draw a tab exactly as the sidebar's pinned grid, the
   vertical tab list, and the horizontal tab strip do, from plain data instead of a live tab id, so
   a plugin can show tabs that are closed, archived, saved, remote, or made up. They take the
@@ -141,6 +141,14 @@ The other declared slots are accepted but not rendered yet (#8079).
   window's current theme, glass, Minimalism mode, interface scale, and appearance settings, through
   the same face code as the stock chrome. They carry no behaviour of their own: wrap one in an
   element with `onClick`, `onHover` or drag handlers to make it act.
+- `PinnedFolder` and `TabGroup` draw the sidebar's two containers the same way. `PinnedFolder`
+  takes `members` (an array of those tab fields), `open`, `hoverable`, and `width`: it draws the
+  mosaic of the first four members, or the active member's tile with a folder badge, as the pinned
+  grid does. `TabGroup` takes `title`, `color` (the `ardia/tabs` group colour keys), `icon`, `open`,
+  `hoverable`, and `width`, draws the box, folder or icon, title, and chevron, and lays its
+  children out as member rows inside the box. It draws whatever children it is given, so the
+  plugin decides which members a closed group still shows. Clicking its header emits `onToggle`
+  with the open state it asks for; the plugin owns that state.
 - `<Animated>` interpolates `x`, `y`, `width`, `height`, `opacity`, and `radius` (`linear`,
   `ease-out`, `ease-in-out`, or `spring`) directly on GPUI's render thread at native frame rate
   around its children without per-frame JS turns.

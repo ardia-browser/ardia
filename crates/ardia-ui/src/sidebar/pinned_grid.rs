@@ -1106,63 +1106,29 @@ fn gap_tile(width: f32) -> AnyElement {
         .into_any_element()
 }
 
-fn folder_tile(
-    c: &Chrome,
-    glass_group: u64,
-    folder: &TileFolder,
-    members: &[Arc<Tab>],
+pub(crate) fn folder_face(
+    id: gpui::ElementId,
     width: f32,
-) -> AnyElement {
-    let p = *c.p;
-    let drag_source = members.first().map(|lead| {
-        let mut ghost = Ghost::new(c, lead, DragKind::Tile, drag::row_ghost_width(c), width);
-        ghost.title = SharedString::from(folders::folder_label(folder));
-        ghost.favicon = Favicon::Glyph(Icon::Folder);
-        ghost.art = Some(drag::GhostArt::Mosaic(
-            folders::mosaic_rows(members)
-                .into_iter()
-                .map(|row| row.iter().map(|t| c.favicon(t)).collect())
-                .collect(),
-        ));
-        (
-            drag_payload(c, lead),
-            ghost,
-            members.iter().map(|t| t.id.clone()).collect::<Vec<_>>(),
-            DropContext::new(c),
-        )
-    });
-    let key = c.window.id.as_str().to_owned();
-    let folder_id = folder.id.clone();
-    let tokens = row_look::tokens_of(c);
-    let quiet = row_look::quiet(c);
-    let glass = c.look.glass && !quiet;
-    let radius = sidebar::PINNED_TILE_RADIUS;
-    let open = folders::folder_open(&c.window.id, &folder.id);
-    let hover_key = folders::folder_hover_key(&folder.id);
-    let hovered = row_look::is_hovered(&key, &hover_key);
+    look: &Look,
+    style: TileStyle,
+    glass_group: u64,
+    open: bool,
+    hovered: Option<bool>,
+) -> gpui::Stateful<gpui::Div> {
+    let p = &look.p;
+    let (quiet, tokens) = (style.quiet, style.tokens);
+    let glass = look.glass && !quiet;
     let (hover, pressed, rest) = if quiet {
         (tokens.quiet_wash, tokens.quiet_pressed, tokens.quiet_tile)
     } else {
         (p.tab_hover, p.tab_pressed, p.pinned_resting)
     };
-    let lit = open || hovered;
-    let hover_redraw = crate::window::panes::redraw_part();
-    let hover_window = key.clone();
-    div()
-        .id(SharedString::from(format!("folder-tile:{}", folder.id)))
-        .a11y_button(folders::folder_label(folder))
-        .aria_expanded(open)
-        .debug_selector(|| "folder-tile".into())
-        .relative()
-        .flex_none()
-        .w(px(width))
-        .h(px(sidebar::pinned_tile_height()))
-        .rounded(px(radius))
-        .continuous_corners()
+    let lit = open || hovered == Some(true);
+    tile_frame(id, width, None)
         .when(glass, |this| {
             this.child(grouped_control_glass(
-                c.look,
-                radius,
+                look,
+                sidebar::PINNED_TILE_RADIUS,
                 if lit {
                     GlassState::Lit
                 } else {
@@ -1182,58 +1148,106 @@ fn folder_tile(
             this.border(px(1.)).border_color(tokens.drag_border)
         })
         .active(move |style| style.bg(pressed))
-        .on_hover(crate::sidebar::scroll_hold::held_hover(
-            hover_window.clone(),
-            format!("folder-tile:{hover_key}"),
-            move |hovered, window, cx| {
-                row_look::set_hovered(
-                    &hover_window,
-                    &hover_key,
-                    *hovered,
-                    hover_redraw,
-                    window,
-                    cx,
-                )
-            },
-        ))
-        .on_mouse_down(MouseButton::Left, folders::folder_press(c, folder))
-        .on_mouse_down(MouseButton::Right, {
-            let emit = c.emit.clone();
-            let folder = folder.id.clone();
-            move |event, window, cx| {
-                cx.stop_propagation();
-                emit.send(
-                    Msg::Menu(Some((
-                        MenuTarget::TileFolderActions(folder.clone()),
-                        event.position,
-                    ))),
-                    window,
-                    cx,
-                );
-            }
+        .when(hovered.is_none() && !open, |this| {
+            this.hover(move |style| style.bg(hover))
         })
-        .when_some(
-            drag_source,
-            move |this, (payload, ghost, members, drops)| {
-                let press_key = key.clone();
-                let lead = payload.tab.clone();
-                this.on_mouse_down(MouseButton::Left, move |event, _, _| {
-                    drag::note_press(&press_key, event.position)
-                })
-                .on_drag(payload, move |_, grab, window, cx| {
-                    drag::begin(&key, &lead, DragKind::Tile, &drops, grab, &ghost);
-                    drag::begin_folder(&key, &folder_id, members.clone());
-                    hover_card::dismiss(&key, window, cx);
-                    window.refresh();
-                    let mut ghost = ghost.clone();
-                    ghost.card = ghost.card.snapped(window);
-                    let ghost = ghost.view();
-                    cx.new(|_| ghost)
-                })
-            },
+}
+
+fn folder_tile(
+    c: &Chrome,
+    glass_group: u64,
+    folder: &TileFolder,
+    members: &[Arc<Tab>],
+    width: f32,
+) -> AnyElement {
+    let drag_source = members.first().map(|lead| {
+        let mut ghost = Ghost::new(c, lead, DragKind::Tile, drag::row_ghost_width(c), width);
+        ghost.title = SharedString::from(folders::folder_label(folder));
+        ghost.favicon = Favicon::Glyph(Icon::Folder);
+        ghost.art = Some(drag::GhostArt::Mosaic(
+            folders::mosaic_rows(members)
+                .into_iter()
+                .map(|row| row.iter().map(|t| c.favicon(t)).collect())
+                .collect(),
+        ));
+        (
+            drag_payload(c, lead),
+            ghost,
+            members.iter().map(|t| t.id.clone()).collect::<Vec<_>>(),
+            DropContext::new(c),
         )
-        .child(folders::folder_mosaic(c, members, width))
-        .into_any_element()
+    });
+    let key = c.window.id.as_str().to_owned();
+    let folder_id = folder.id.clone();
+    let open = folders::folder_open(&c.window.id, &folder.id);
+    let hover_key = folders::folder_hover_key(&folder.id);
+    let hovered = row_look::is_hovered(&key, &hover_key);
+    let hover_redraw = crate::window::panes::redraw_part();
+    let hover_window = key.clone();
+    folder_face(
+        SharedString::from(format!("folder-tile:{}", folder.id)).into(),
+        width,
+        c.look,
+        TileStyle::of(c),
+        glass_group,
+        open,
+        Some(hovered),
+    )
+    .a11y_button(folders::folder_label(folder))
+    .aria_expanded(open)
+    .debug_selector(|| "folder-tile".into())
+    .on_hover(crate::sidebar::scroll_hold::held_hover(
+        hover_window.clone(),
+        format!("folder-tile:{hover_key}"),
+        move |hovered, window, cx| {
+            row_look::set_hovered(
+                &hover_window,
+                &hover_key,
+                *hovered,
+                hover_redraw,
+                window,
+                cx,
+            )
+        },
+    ))
+    .on_mouse_down(MouseButton::Left, folders::folder_press(c, folder))
+    .on_mouse_down(MouseButton::Right, {
+        let emit = c.emit.clone();
+        let folder = folder.id.clone();
+        move |event, window, cx| {
+            cx.stop_propagation();
+            emit.send(
+                Msg::Menu(Some((
+                    MenuTarget::TileFolderActions(folder.clone()),
+                    event.position,
+                ))),
+                window,
+                cx,
+            );
+        }
+    })
+    .when_some(
+        drag_source,
+        move |this, (payload, ghost, members, drops)| {
+            let press_key = key.clone();
+            let lead = payload.tab.clone();
+            this.on_mouse_down(MouseButton::Left, move |event, _, _| {
+                drag::note_press(&press_key, event.position)
+            })
+            .on_drag(payload, move |_, grab, window, cx| {
+                drag::begin(&key, &lead, DragKind::Tile, &drops, grab, &ghost);
+                drag::begin_folder(&key, &folder_id, members.clone());
+                hover_card::dismiss(&key, window, cx);
+                window.refresh();
+                let mut ghost = ghost.clone();
+                ghost.card = ghost.card.snapped(window);
+                let ghost = ghost.view();
+                cx.new(|_| ghost)
+            })
+        },
+    )
+    .child(folders::folder_mosaic(c, members, width))
+    .into_any_element()
 }
 
 fn cell_element(
@@ -1260,7 +1274,7 @@ fn cell_element(
                     Some(std::rc::Rc::new(folders::folder_press(c, folder))),
                     None,
                 ))
-                .child(folders::folder_badge(c))
+                .child(folders::folder_badge(c.p.text_secondary))
                 .into_any_element(),
             None => folder_tile(c, glass_group, folder, members, width),
         },

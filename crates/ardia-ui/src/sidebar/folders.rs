@@ -65,7 +65,11 @@ impl TileCell {
 }
 
 pub fn folder_label(folder: &TileFolder) -> String {
-    let name = folder.name.trim();
+    folder_name(&folder.name)
+}
+
+pub(crate) fn folder_name(name: &str) -> String {
+    let name = name.trim();
     if name.is_empty() {
         "Folder".to_owned()
     } else {
@@ -132,31 +136,43 @@ pub fn shown_folder_tab(c: &Chrome, members: &[Arc<Tab>]) -> Option<Arc<Tab>> {
 }
 
 pub fn folder_mosaic(c: &Chrome, members: &[Arc<Tab>], width: f32) -> AnyElement {
+    mosaic(members, width, |tab| {
+        render_favicon(&c.favicon(tab), MOSAIC_CELL, c.p)
+    })
+}
+
+pub(crate) fn mosaic<T>(members: &[T], width: f32, glyph: impl Fn(&T) -> AnyElement) -> AnyElement {
+    let shown = &members[..members.len().min(MOSAIC_MAX)];
+    let rows: Vec<&[T]> = if shown.len() > 2 {
+        vec![&shown[..2], &shown[2..]]
+    } else {
+        vec![shown]
+    };
     div()
         .w(px(width))
         .h(px(sidebar::pinned_tile_height()))
         .flex()
         .flex_col()
         .justify_around()
-        .children(mosaic_rows(members).into_iter().map(|row| {
+        .children(rows.into_iter().map(|row| {
             div()
                 .flex()
                 .items_center()
                 .justify_around()
-                .children(row.into_iter().map(|tab| {
+                .children(row.iter().map(|member| {
                     div()
                         .flex_none()
                         .size(px(MOSAIC_CELL))
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(render_favicon(&c.favicon(&tab), MOSAIC_CELL, c.p))
+                        .child(glyph(member))
                 }))
         }))
         .into_any_element()
 }
 
-pub fn folder_badge(c: &Chrome) -> AnyElement {
+pub fn folder_badge(color: gpui::Hsla) -> AnyElement {
     div()
         .absolute()
         .right(px(BADGE_INSET.0))
@@ -166,7 +182,7 @@ pub fn folder_badge(c: &Chrome) -> AnyElement {
         .flex()
         .items_center()
         .justify_center()
-        .child(icon(Icon::Folder, BADGE_GLYPH, c.p.text_secondary))
+        .child(icon(Icon::Folder, BADGE_GLYPH, color))
         .into_any_element()
 }
 

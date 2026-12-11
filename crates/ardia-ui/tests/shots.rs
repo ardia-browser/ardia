@@ -2028,12 +2028,15 @@ mod mac {
     }
 
     const TAB_FACES_SHELL: &str = r##"
-import { NativeSlot, PinnedTile, StripTab, TabRow } from "ardia/widgets";
+import { NativeSlot, PinnedFolder, PinnedTile, StripTab, TabGroup, TabRow } from "ardia/widgets";
 export default function Faces(_props: any, _cx: any) {
   const mail = { url: "https://mail.example/", title: "Mail", favicon: null, unreadCount: 3 };
   const chat = { url: "https://chat.example/a", title: "Chat", favicon: null, audible: true };
   const notes = { url: "https://notes.example/", title: "Notes", favicon: null, active: true };
   const docs = { url: "https://docs.example/", title: "Docs", favicon: null, discarded: true };
+  const news = { url: "https://news.example/", title: "News", favicon: null };
+  const music = { url: "https://music.example/", title: "Music", favicon: null };
+  const maps = { url: "https://maps.example/", title: "Maps", favicon: null };
   return (
     <div class="flex flex-row size-full">
       <div class="w-64 h-full relative"><NativeSlot name="sidebar.root" /></div>
@@ -2043,9 +2046,19 @@ export default function Faces(_props: any, _cx: any) {
           <PinnedTile {...chat} width={56} />
           <PinnedTile {...notes} width={56} />
         </div>
+        <div class="flex flex-row gap-2">
+          <PinnedFolder members={[news, music]} width={56} />
+          <PinnedFolder members={[news, music, maps]} open width={56} />
+          <PinnedFolder members={[notes, news]} width={56} />
+        </div>
         <TabRow {...notes} />
         <TabRow {...docs} />
         <TabRow {...chat} depth={1} loading />
+        <TabGroup title="Work" color="blue">
+          <TabRow {...docs} />
+          <TabRow {...maps} />
+        </TabGroup>
+        <TabGroup title="Later" open={false} />
         <div class="flex flex-row">
           <StripTab {...notes} width={150} />
           <StripTab {...mail} width={120} />
@@ -2074,6 +2087,9 @@ export default function Faces(_props: any, _cx: any) {
                     ("https://chat.example/a", "Chat"),
                     ("https://notes.example/", "Notes"),
                     ("https://docs.example/", "Docs"),
+                    ("https://news.example/", "News"),
+                    ("https://music.example/", "Music"),
+                    ("https://maps.example/", "Maps"),
                 ] {
                     let tab = host
                         .store()
@@ -2111,17 +2127,44 @@ export default function Faces(_props: any, _cx: any) {
                     .map(|tab| tab.id.clone())
                     .expect("a staged tab")
             };
-            let (mail, chat, notes) = (
+            let (mail, chat, notes, docs, news, music, maps) = (
                 find("https://mail.example/"),
                 find("https://chat.example/"),
                 find("https://notes.example/"),
+                find("https://docs.example/"),
+                find("https://news.example/"),
+                find("https://music.example/"),
+                find("https://maps.example/"),
             );
-            for tab in [mail, chat] {
+            for tab in [&mail, &chat, &news, &music] {
                 shot.act(Action::SetPin {
-                    tab,
+                    tab: tab.clone(),
                     pin: Some(ardia_state::model::TabPin::TILE),
                 });
             }
+            shot.act(Action::AddToTileFolder {
+                tabs: vec![music],
+                onto: news,
+                before: None,
+            });
+            shot.act(Action::CreateGroup {
+                tabs: vec![docs.clone(), maps],
+                name: "Work".into(),
+            });
+            let group = shot
+                .host
+                .store()
+                .snapshot()
+                .group_of(docs.as_str())
+                .map(|g| g.id.clone())
+                .expect("the group");
+            shot.act(Action::UpdateGroup {
+                group,
+                patch: ardia_state::actions::GroupPatch {
+                    color: Some(Some(ardia_state::groups::GroupColor::Blue)),
+                    ..Default::default()
+                },
+            });
             shot.act(Action::ActivateTab { tab: notes });
             let source = MemorySource::new();
             source.insert("faces.tsx", TAB_FACES_SHELL);
@@ -2158,7 +2201,7 @@ export default function Faces(_props: any, _cx: any) {
                 }
             }
             let mode = if minimalism { "-minimalism" } else { "" };
-            shot.save(&format!("plugin-tab-faces-{appearance}{mode}"), 0, 360);
+            shot.save(&format!("plugin-tab-faces-{appearance}{mode}"), 0, 520);
             shot.cx.update(|cx| {
                 mount.dispose(cx);
             });

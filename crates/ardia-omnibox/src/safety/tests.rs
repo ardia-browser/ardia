@@ -221,7 +221,7 @@ fn long_file_names_keep_their_extension() {
     let name = format!("{}.pdf", "é".repeat(300));
     let clean = clean_file_name(&name);
     assert!(clean.len() <= LONGEST_FILE_NAME_BYTES);
-    assert!(clean.ends_with(".pdf"));
+    assert!(clean.rsplit_once('.').is_some_and(|(_, ext)| ext == "pdf"));
     let shown = shown_file_name(&name);
     assert!(shown.chars().count() <= LONGEST_SHOWN_FILE_NAME);
     assert!(shown.ends_with("\u{2026}.pdf"));

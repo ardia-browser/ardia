@@ -2150,7 +2150,7 @@ mod tests {
             &[],
             &SuggestOptions::new(&engines[0], NOW),
         );
-        assert!(!result.completion.is_empty());
+        assert_ne!(result.completion, "");
         assert!(
             started.elapsed().as_millis() < 500,
             "{:?}",
@@ -2544,7 +2544,7 @@ mod tests {
             "rusty",
         ]
         .iter()
-        .map(|s| s.to_string())
+        .map(ToString::to_string)
         .collect();
         let mut options = SuggestOptions::new(&engines[0], NOW);
         options.remote = &remote;
@@ -2591,7 +2591,7 @@ mod tests {
             match_actions("undo", &actions, 3)[0].0.id,
             "reopenClosedTab"
         );
-        assert!(match_actions("n", &actions, 3).is_empty());
+        assert_eq!(match_actions("n", &actions, 3), []);
         let index = SuggestionIndex::build(history(), bookmarks());
         let engines = built_in_engines();
         let mut options = SuggestOptions::new(&engines[0], NOW);

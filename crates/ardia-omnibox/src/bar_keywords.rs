@@ -181,10 +181,10 @@ mod tests {
     #[test]
     fn keywords_are_listed_per_action_with_an_argument_kept_apart() {
         assert_eq!(command_bar_keywords("setAppearance:dark"), &["dark mode"]);
-        assert!(command_bar_keywords("setAppearance").is_empty());
+        assert_eq!(command_bar_keywords("setAppearance"), [""; 0]);
         assert!(command_bar_keywords("togglePin").contains(&"pin tab"));
         assert!(command_bar_keywords("togglePin:row").contains(&"pinned tabs"));
-        assert!(command_bar_keywords("no-such-command").is_empty());
+        assert_eq!(command_bar_keywords("no-such-command"), [""; 0]);
     }
 
     #[test]

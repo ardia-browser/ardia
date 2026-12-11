@@ -1077,6 +1077,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::too_many_lines)]
     fn validate_site_search_checks_fields_brand_color_and_duplicates() {
         let mut engines = built_in_engines();
         engines.push(SearchEngine {
@@ -1326,8 +1327,8 @@ mod tests {
             )
             .unwrap_err()
         };
-        assert!(error("!w").contains("!"));
-        assert!(error("!").contains("!"));
+        assert!(error("!w").contains('!'));
+        assert!(error("!").contains('!'));
         for built_in in [
             "bing.com",
             "Google.com",

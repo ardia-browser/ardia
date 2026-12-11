@@ -860,6 +860,6 @@ mod tests {
                 ..
             }
         ));
-        assert!(extension_suggestions("ub", &list, 2).0.is_empty());
+        assert_eq!(extension_suggestions("ub", &list, 2).0, []);
     }
 }

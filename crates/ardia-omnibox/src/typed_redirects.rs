@@ -506,7 +506,7 @@ mod tests {
     #[test]
     fn each_profile_keeps_its_newest_500() {
         let mut list = TypedRedirects::default();
-        for n in 0..(MAX_PER_PROFILE as i64 + 25) {
+        for n in 0..i64::try_from(MAX_PER_PROFILE + 25).unwrap() {
             let url = format!("https://site{n}.test/");
             assert!(list.upsert("", visit(&url, "https://landing.test/", n + 1)));
         }
@@ -519,7 +519,7 @@ mod tests {
         assert!(rows.iter().all(|row| row.last_visit > 25));
         let reread = TypedRedirects::from_value(
             TypedRedirects {
-                profiles: IndexMap::from([("".to_owned(), {
+                profiles: IndexMap::from([(String::new(), {
                     let mut long = rows.to_vec();
                     long.extend(rows.iter().map(|row| TypedRedirect {
                         url: row.url.replace("site", "more"),
@@ -550,7 +550,7 @@ mod tests {
                 last_visit: 1_795_000_000_000,
             }]
         );
-        assert!(list.of("Profile 1").is_empty());
+        assert_eq!(list.of("Profile 1"), []);
         let again = TypedRedirects::from_value(list.to_value().as_object().unwrap());
         assert_eq!(again, list);
         let shape = list.to_value();
@@ -589,7 +589,7 @@ mod tests {
         });
         let list = TypedRedirects::from_value(text.as_object().unwrap());
         assert_eq!(list.of("__proto__").len(), 1);
-        assert!(list.of("Profile 2").is_empty());
+        assert_eq!(list.of("Profile 2"), []);
         let rows = list.of("");
         assert_eq!(rows.len(), 2);
         let big = &rows[0];
@@ -603,7 +603,10 @@ mod tests {
             (None, 1, 0)
         );
         assert!(TypedRedirects::from_value(&doc(r#"{"profiles":[1,2]}"#)).is_empty());
-        assert!(TypedRedirects::from_value(&doc(r#"{}"#)).is_empty());
+        assert_eq!(
+            TypedRedirects::from_value(&doc(r"{}")),
+            TypedRedirects::default()
+        );
     }
 
     #[test]

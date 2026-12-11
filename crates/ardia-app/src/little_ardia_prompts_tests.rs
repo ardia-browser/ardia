@@ -289,3 +289,46 @@ fn escape_from_the_page_keeps_little_ardia_open_while_its_ask_waits(cx: &mut Tes
         "with the ask answered, the page's Escape closes Little Ardia again"
     );
 }
+
+#[gpui::test]
+fn the_pages_escape_closes_little_ardia_once_back_hides_its_ask_behind_a_new_tab(
+    cx: &mut TestAppContext,
+) {
+    let _motion = SteppedMotion::start();
+    let little = Little::open(cx);
+    little.link_asks(cx, "x-hidden");
+    assert!(little.shows(cx, "site-external-app-prompt"));
+
+    little
+        .app
+        .bridge
+        .lock()
+        .back_to_new_tab
+        .insert(little.tab.clone());
+    UiHost::go_back(little.app.as_ref(), little.tab.clone());
+    settle(&little.app, cx);
+    assert!(
+        UiHost::new_tab_shown(little.app.as_ref(), &little.tab),
+        "Back shows the blank tab over the page"
+    );
+    assert!(
+        !little.shows(cx, "site-external-app-prompt"),
+        "the blank tab hides the ask"
+    );
+
+    assert!(
+        little
+            .app
+            .handle_unclaimed_escape_in_window(little.little.clone()),
+        "with no ask on screen, the page's Escape closes Little Ardia"
+    );
+    settle(&little.app, cx);
+    assert!(
+        little
+            .app
+            .store()
+            .snapshot()
+            .window(little.little.as_str())
+            .is_none()
+    );
+}

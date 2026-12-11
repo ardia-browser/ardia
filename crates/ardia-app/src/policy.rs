@@ -549,10 +549,9 @@ impl AppCoordinator {
             return true;
         }
         if browser.kind == WindowKind::LittleArdia
-            && state.active_tab(state_window.as_str()).is_some_and(|tab| {
-                self.site_page_for(&tab.id)
-                    .is_some_and(|page| page.waits_for_answer())
-            })
+            && state
+                .active_tab(state_window.as_str())
+                .is_some_and(|tab| ardia_ui::site::prompts::prompt_waits_on_screen(self, tab))
         {
             return false;
         }

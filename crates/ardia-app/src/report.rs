@@ -2238,7 +2238,10 @@ mod tests {
             window: WindowId::new("w"),
             source: ReportSource::Menu,
         });
-        started.client.persist_now(SEND_WAIT);
+        assert!(
+            started.client.persist_now(SEND_WAIT),
+            "the sheet opens reached the local copy"
+        );
         let opened = opened_events(&dir);
         assert_eq!(opened.len(), 3, "three sheet opens in the local copy");
         let shape = |e: &Value| {

@@ -221,6 +221,15 @@ test("the toolchain cache key names the runner, the pinned channel and what was 
   });
   assert.equal(keyOutputs({ TOOLCHAIN: "1.99.0", TARGET: "aarch64-pc-windows-msvc", RUSTUP_HOME: "/opt/rustup" }, null).path, "/opt/rustup/toolchains/1.99.0-*");
   assert.equal(keyOutputs({ TOOLCHAIN: "1.99.0" }, null).key, "rust-toolchain-v1-macOS-ARM64-1.99.0-none");
+  const fakeBin = mkdtempSync(join(tmpdir(), "rust-toolchain-cygpath-"));
+  try {
+    writeExecutable(join(fakeBin, "cygpath"), '#!/bin/bash\n[ "$1" = -m ] && printf "%s\\n" "$2" | tr "\\\\" /\n');
+    const windows = keyOutputs({ RUNNER_OS: "Windows", RUNNER_ARCH: "X64", RUSTUP_HOME: "C:\\Users\\runneradmin\\.rustup", TARGET: "x86_64-pc-windows-msvc", PATH: `${fakeBin}:${process.env.PATH}` });
+    assert.equal(windows.path, "C:/Users/runneradmin/.rustup/toolchains/1.100.0-*", "actions/cache gets a Windows path, not an MSYS one");
+    assert.equal(windows.key, "rust-toolchain-v1-Windows-X64-1.100.0-x86_64-pc-windows-msvc");
+  } finally {
+    rmSync(fakeBin, { recursive: true, force: true });
+  }
   assert.deepEqual(keyOutputs({}, '[toolchain]\nchannel = "stable"\n'), { enabled: "false" });
 });
 

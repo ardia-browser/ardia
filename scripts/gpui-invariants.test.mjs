@@ -545,23 +545,60 @@ const editableTextFields = [
   /\[\s*NSTextField\s+(new|alloc|textFieldWithString)\b/g,
   /\bNSTextField\s*\(\s*(\)|frame\s*:|string\s*:)/g,
 ];
-const nativeLiteral = String.raw`\bb?r(#*)"[\s\S]*?"\1|"(?:\\.|[^"\\])*"|'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]+\}|.)|[^'\\\n])'`;
+const nativeLiteral = String.raw`\bb?r(#*)"[\s\S]*?"\1|"(?:\\.|[^"\\])*"|'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]+\}|.)|[^'\\\n])'|'(?:\\.|[^'\\\n]){2,4}'`;
 const withoutNativeComments = (text) => text.replace(new RegExp(`${nativeLiteral}|\\/\\/[^\\n]*|\\/\\*[\\s\\S]*?\\*\\/`, "g"),
   (token) => token.startsWith("/") ? token.replace(/[^\n]/g, " ") : token);
 const blankLiterals = (code) => code.replace(new RegExp(nativeLiteral, "g"), (token) => token.replace(/[^\n]/g, " "));
-const fieldBinding = /(?<![\w.])(\w+(?:\.\w+)*)\s*(?::[^=;{}\n]*)?=\s*(?:unsafe\s*\{\s*)?(?:msg_send!\[\s*|\[\s*)*(?:[\w:]+::)?$/;
-const escaped = (name) => `(?:self\\.)?${name.replace(/^self\./, "").replaceAll(".", "\\.")}`;
-const setsOn = (name, property, value) => new RegExp(String.raw`(?:(?<![\w.])${escaped(name)}(?:\.cell\b[\w.()?!]*)?\.|\[\s*${escaped(name)}(?:\.cell)?\s+|\[\s*\[\s*${escaped(name)}\s+cell\s*\]\s+|msg_send!\[\s*&?\**${escaped(name)}\s*,\s*)`
+const fieldBinding = /(\b(?:let|var)\s+(?:mut\s+)?|\*\s*)?(?<![\w.])(\w+(?:\.\w+)*)\s*(?::[^=;{}\n<]*(?:<[^=;{}]*>[^=;{}\n]*)?)?=\s*(?:msg_send!\[\s*|\[\s*|(?:[\w:]+::)?NSTextField::init\w*\(\s*)*(?:[\w:]+::)?$/;
+const escaped = (name, local) => local ? `(?<![\\w.])${name}` : `(?<![\\w.])(?:self\\.)?${name.replace(/^self\./, "").replaceAll(".", "\\.")}`;
+const cellAccess = String.raw`\s*\.\s*cell(?:\s*\(\s*\))?(?:\s*[?!]|\s*\.\s*(?:unwrap|expect)\s*\([^()]*\))*`;
+const setsOn = (owner, property, value) => new RegExp(String.raw`(?:${owner}(?:${cellAccess})?\s*\.\s*|\(\s*${owner}${cellAccess}\s+as[?!]?\s+[\w.]+\s*\)\s*[?!]?\s*\.\s*|\[\s*${owner}(?:\.cell)?\s+|\[\s*\[\s*${owner}\s+cell\s*\]\s+|msg_send!\[\s*&?\**${owner}\s*,\s*)`
   + String.raw`(?:set${property}\s*[:(]\s*|(?:is${property}|${property[0].toLowerCase()}${property.slice(1)})\s*=\s*)${value}\b`);
-const cellsOf = (name, body) => matches(body, new RegExp(String.raw`(?<![\w.])(\w+)\s*\)?\s*(?::[^=;{}\n]*)?=\s*(?:msg_send!\[\s*&?\**${escaped(name)}\s*,\s*cell\s*\]|\[\s*${escaped(name)}\s+cell\s*\]|${escaped(name)}\s*\.\s*cell\b)`, "g"));
+const cellsOf = (owner, body) => [...body.matchAll(new RegExp(String.raw`(?<![\w.])(\w+)\s*\)?\s*(?::[^=;{}\n]*)?=\s*(?:msg_send!\[\s*&?\**${owner}\s*,\s*cell\s*\]|\[\s*${owner}\s+cell\s*\]|${owner}${cellAccess}(?=\s*(?:[;{),\n]|as\b|else\b)))|${owner}${cellAccess}\s*\.\s*\w+\s*\(\s*(?:move\s*)?\|\s*(\w+)`, "g"))]
+  .map((match) => escaped(match[1] ?? match[2], true));
 const enabled = "(?:YES|true|Bool::YES)";
 const disabled = "(?:NO|false|Bool::NO)";
 
 function statementStart(blank, at) {
   for (let i = at - 1; i >= 0; i--) {
-    if (blank[i] === ";" || blank[i] === "}" || (blank[i] === "{" && !/=\s*unsafe\s*$/.test(blank.slice(0, i)))) return i;
+    if (blank[i] === ";" || blank[i] === "}" || blank[i] === "{") return i;
   }
   return -1;
+}
+
+function blockExpression(blank, open) {
+  let at = open;
+  for (let head; (head = /(?:\bunsafe|\bif\b[^;{}]*|\belse)\s*$/.exec(blank.slice(0, at))); ) {
+    at = head.index;
+    if (head[0].startsWith("else")) at = enclosingBlock(blank, blank.lastIndexOf("}", at))[0];
+  }
+  return at;
+}
+
+function fieldOf(blank, at) {
+  for (let expression = at; ; ) {
+    const start = statementStart(blank, expression);
+    const bound = fieldBinding.exec(blank.slice(start + 1, expression));
+    if (bound) return { start, name: bound[2], local: bound[1] !== undefined };
+    if (blank[start] !== ";" && blank[start] !== "{") return { start };
+    const [open] = enclosingBlock(blank, expression);
+    if (blank[open] !== "{") return { start };
+    expression = blockExpression(blank, open);
+  }
+}
+
+function withoutShadows(body, name, after) {
+  if (!/^(?:self\.)?\w+$/.test(name)) return body;
+  const bare = name.replace(/^self\./, "");
+  let unshadowed = body;
+  for (const declaration of body.matchAll(new RegExp(String.raw`(?:\b(?:let|var)\s+(?:mut\s+)?|\w\s*\*\s*)${bare}\b`, "g"))) {
+    if (declaration.index < after) continue;
+    const [, end] = enclosingBlock(body, declaration.index);
+    unshadowed = unshadowed.slice(0, declaration.index)
+      + unshadowed.slice(declaration.index, end).replace(new RegExp(String.raw`(?<![\w.])${bare}\b`, "g"), (word) => " ".repeat(word.length))
+      + unshadowed.slice(end);
+  }
+  return unshadowed;
 }
 
 function enclosingBlock(blank, at) {
@@ -589,11 +626,10 @@ function wrappingTextFields(source) {
   const blank = blankLiterals(code);
   const constructions = [...editableTextFields.flatMap((pattern) => [...blank.matchAll(pattern)]), ...dynamicTextFields(code, blank)];
   return constructions.flatMap((match) => {
-    const start = statementStart(blank, match.index);
-    const name = fieldBinding.exec(blank.slice(start + 1, match.index))?.[1];
-    const [from, to] = enclosingBlock(blank, start + 1);
-    const body = blank.slice(from, to);
-    const field = name === undefined ? [] : [name];
+    const { start, name, local } = fieldOf(blank, match.index);
+    const [, to] = enclosingBlock(blank, start + 1);
+    const body = name === undefined ? "" : withoutShadows(blank.slice(start + 1, to), name, match.index - start - 1);
+    const field = name === undefined ? [] : [escaped(name, local)];
     const sets = (names, property, value) => names.some((each) => setsOn(each, property, value).test(body));
     if (sets(field, "Editable", disabled)) return [];
     const missing = [
@@ -646,7 +682,23 @@ test("the text field rule ignores labels, read-only fields, comments and strings
   assert.deepEqual(wrappingTextFields("fn f() { self.field = NSTextField::new(mtm); field.setUsesSingleLineMode(true); let cell: Retained<AnyObject> = msg_send![&**self.field, cell]; let _: () = msg_send![&*cell, setScrollable: true]; }"), []);
   assert.deepEqual(wrappingTextFields("fn f() { let t = NSTextField::new(mtm); t.delegate.setUsesSingleLineMode(true); t.window.editable = NO; }"), [{ line: 1, missing: ["usesSingleLineMode", "scrollable"] }]);
   assert.deepEqual(wrappingTextFields("{ NSTextField *t = [NSTextField new]; [t.delegate setUsesSingleLineMode:YES]; [[t delegate] setScrollable:YES]; }"), [{ line: 1, missing: ["usesSingleLineMode", "scrollable"] }]);
-  assert.deepEqual(wrappingTextFields("{ NSTextField *t = [NSTextField new]; self.t.usesSingleLineMode = YES; NSCell *c = [t cell]; c.scrollable = YES; }"), []);
+  assert.deepEqual(wrappingTextFields("{ NSTextField *t = [NSTextField new]; self.t.usesSingleLineMode = YES; NSCell *c = [t cell]; c.scrollable = YES; }"), [{ line: 1, missing: ["usesSingleLineMode"] }]);
+  for (const source of [
+    "fn f() { let field = NSTextField::new(mtm); field.setUsesSingleLineMode(true); field.cell().expect(\"cell\").setScrollable(true); }",
+    "fn f() { let t = NSTextField::new(mtm); t.setUsesSingleLineMode(true); t.cell().map(|c| c.setScrollable(true)); }",
+    "func make() {\n  let field = NSTextField(frame: .zero)\n  field.usesSingleLineMode = true\n  (field.cell as? NSTextFieldCell)?.isScrollable = true\n}",
+    "fn f() {\n    let t: Retained<\n        NSTextField,\n    > = NSTextField::new(mtm);\n    t.setUsesSingleLineMode(true);\n    t.cell().unwrap().setScrollable(true);\n}",
+    "fn f() { let t = unsafe { let x = 1; NSTextField::new(mtm) }; t.setUsesSingleLineMode(true); t.cell().unwrap().setScrollable(true); }",
+    "fn f() { let t = NSTextField::initWithFrame(NSTextField::alloc(mtm), r); t.setUsesSingleLineMode(true); t.cell().unwrap().setScrollable(true); }",
+    "fn f() { let t = if a { x } else { NSTextField::new(mtm) }; t.setUsesSingleLineMode(true); t.cell().unwrap().setScrollable(true); }",
+  ]) assert.deepEqual(wrappingTextFields(source), [], source);
+  for (const source of [
+    "fn f() { let t = NSTextField::new(mtm); { let t = other(); t.setUsesSingleLineMode(true); t.cell().unwrap().setScrollable(true); } }",
+    "fn f() { t.setUsesSingleLineMode(true); t.cell().unwrap().setScrollable(true); t = NSTextField::new(mtm); }",
+    "{ NSTextField *t = [NSTextField new]; t.cell.controlView.window.usesSingleLineMode = YES; t.cell.controlView.scrollable = YES; }",
+    "fn f(&mut self) { self.x = NSTextField::new(mtm); let x = other(); x.setUsesSingleLineMode(true); x.cell().unwrap().setScrollable(true); }",
+    "{ int k = 'ab\"d'; NSTextField *t = [NSTextField new]; NSString *s = @\"x\"; }",
+  ]) assert.deepEqual(wrappingTextFields(source), [{ line: 1, missing: ["usesSingleLineMode", "scrollable"] }], source);
   assert.deepEqual(wrappingTextFields("fn f() { let t = NSTextField::new(mtm); msg_send![&**t, setUsesSingleLineMode: true]; if let Some(cell) = t.cell() { cell.setScrollable(true); } }"), []);
   assert.deepEqual(wrappingTextFields("fn f() {\n    let t = unsafe { NSTextField::new(mtm) };\n    t.setUsesSingleLineMode(true);\n    t.cell().unwrap().setScrollable(true);\n}"), []);
 });

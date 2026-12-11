@@ -56,23 +56,52 @@ fn names_in_port_sources() -> BTreeSet<String> {
         .collect()
 }
 
+fn requires_test(cfg: &str) -> bool {
+    let cfg = cfg.trim();
+    if cfg == "test" {
+        return true;
+    }
+    let Some(inner) = cfg
+        .strip_prefix("all(")
+        .and_then(|rest| rest.strip_suffix(')'))
+    else {
+        return false;
+    };
+    let mut depth = 0usize;
+    let mut start = 0;
+    let mut parts = Vec::new();
+    for (at, c) in inner.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                parts.push(&inner[start..at]);
+                start = at + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&inner[start..]);
+    parts.into_iter().any(requires_test)
+}
+
 fn without_test_modules(text: &str) -> &str {
-    let test_module =
-        regex::Regex::new(r"(?m)^#\[cfg\((?:test|all\([^\]\n]*\btest\b[^\]\n]*\))\)\]\n(?:pub(?:\([^)]*\))? )?mod \w+ \{")
-            .expect("regex");
-    test_module
-        .find(text)
-        .map_or(text, |at| &text[..at.start()])
+    let module = regex::Regex::new(r"(?m)^#\[cfg\(([^\n]*)\)\]\n(?:pub(?:\([^)]*\))? )?mod \w+ \{")
+        .expect("regex");
+    module
+        .captures_iter(text)
+        .find(|found| requires_test(&found[1]))
+        .map_or(text, |found| &text[..found.get(0).expect("match").start()])
 }
 
 fn uncalled_emitters(shipped: &[&str]) -> Vec<String> {
     let definition =
-        regex::Regex::new(r"(?m)(^[ \t]*#\[cfg\([^\n]*\btest\b[^\n]*\)\]\n)?[^\n]*\bfn (note_\w+)")
+        regex::Regex::new(r"(?m)(?:^[ \t]*#\[cfg\(([^\n]*)\)\]\n)?[^\n]*\bfn (note_\w+)")
             .expect("regex");
     let mut defined: BTreeMap<String, usize> = BTreeMap::new();
     for text in shipped {
         for found in definition.captures_iter(text) {
-            if found.get(1).is_none() {
+            if !found.get(1).is_some_and(|cfg| requires_test(cfg.as_str())) {
                 *defined.entry(found[2].to_owned()).or_default() += 1;
             }
         }
@@ -112,11 +141,14 @@ fn every_note_emitter_in_crates_has_a_shipped_caller() {
 
 #[test]
 fn an_emitter_only_a_platform_test_calls_counts_as_uncalled() {
-    let source = "pub fn note_used() {}\npub fn note_tested() {}\n#[cfg(test)]\npub fn note_helper() {}\nfn live() {\n    note_used();\n}\n#[cfg(all(test, not(windows)))]\nmod tests {\n    fn t() {\n        super::note_tested();\n    }\n}\n";
+    let source = "pub fn note_used() {}\npub fn note_tested() {}\n#[cfg(test)]\npub fn note_helper() {}\n#[cfg(any(test, target_os = \"macos\"))]\npub fn note_shipped_on_mac() {}\n#[cfg(all(target_os = \"macos\", not(test)))]\nmod mac {\n    fn live() {\n        super::note_used();\n    }\n}\n#[cfg(all(test, not(windows)))]\nmod tests {\n    fn t() {\n        super::note_tested();\n        super::note_shipped_on_mac();\n    }\n}\n";
     assert_eq!(
         uncalled_emitters(&[without_test_modules(source)]),
-        vec!["note_tested".to_owned()]
+        vec!["note_shipped_on_mac".to_owned(), "note_tested".to_owned()]
     );
+    assert!(requires_test("all(target_os = \"macos\", test)"));
+    assert!(!requires_test("any(test, target_os = \"macos\")"));
+    assert!(!requires_test("all(target_os = \"macos\", not(test))"));
 }
 
 #[test]

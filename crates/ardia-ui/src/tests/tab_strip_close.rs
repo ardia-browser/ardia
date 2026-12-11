@@ -146,3 +146,50 @@ fn the_selected_strip_tab_meets_its_feet_on_one_device_pixel_at_every_interface_
         }
     }
 }
+
+#[gpui::test]
+fn the_first_selected_strip_tab_lands_its_foot_past_the_cards_corner(cx: &mut TestAppContext) {
+    let browser = top_strip(cx);
+    let first = browser.new_tab(cx, "https://first.example/");
+    browser.new_tab(cx, "https://second.example/");
+    for full_screen in [false, true] {
+        if full_screen {
+            browser
+                .handle
+                .update(cx, |_, window, _| window.toggle_fullscreen())
+                .expect("the window is open");
+            cx.run_until_parked();
+            browser.redraw(cx);
+            assert!(
+                browser
+                    .state()
+                    .window(browser.window.as_str())
+                    .is_some_and(|w| w.is_full_screen()),
+                "the window didn't enter full screen"
+            );
+        }
+        let first = browser
+            .state()
+            .view_tabs(browser.window.as_str(), None)
+            .first()
+            .map(|t| t.id.clone())
+            .unwrap_or_else(|| first.clone());
+        browser.act(cx, Action::ActivateTab { tab: first });
+        browser.redraw(cx);
+        let card = browser
+            .bounds(cx, "content-card")
+            .expect("the content card");
+        let foot = browser
+            .bounds(cx, "strip-selected-foot:left")
+            .expect("the selected tab's left foot");
+        let radius = browser.view(cx, |view| {
+            view.chrome_layout().expect("laid out").frame.radius
+        });
+        assert!(
+            foot.left() >= card.left() + px(radius),
+            "full screen {full_screen}: the foot starts at {:?}, inside the card's corner that ends at {:?}",
+            foot.left(),
+            card.left() + px(radius)
+        );
+    }
+}

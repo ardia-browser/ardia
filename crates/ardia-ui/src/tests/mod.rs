@@ -35,6 +35,7 @@ mod group_nesting;
 mod group_panel_typing;
 mod group_rename;
 mod handoff_card;
+mod hidden_by_extension;
 mod hide_tabs_keys;
 mod history_page;
 mod host_data;

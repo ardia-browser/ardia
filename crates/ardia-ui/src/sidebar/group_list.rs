@@ -151,6 +151,7 @@ pub fn label_of(c: &Chrome, group: &TabGroup) -> String {
         .tab_ids
         .iter()
         .filter_map(|id| c.state.tab(id.as_str()))
+        .filter(|t| t.listed())
         .collect();
     let members: Vec<Member> = tabs
         .iter()

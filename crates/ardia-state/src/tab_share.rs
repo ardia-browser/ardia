@@ -47,6 +47,14 @@ impl SharedTabs {
 }
 
 pub fn shared_tabs_in(s: &BrowserState, window: &WindowId) -> SharedTabs {
+    shared_tabs_counting(s, window, |_| true)
+}
+
+fn shared_tabs_counting(
+    s: &BrowserState,
+    window: &WindowId,
+    counts_here: impl Fn(&Tab) -> bool,
+) -> SharedTabs {
     let mut here = HashSet::new();
     let mut used: HashMap<String, Millis> = HashMap::new();
     for t in s.tabs.values() {
@@ -54,7 +62,7 @@ pub fn shared_tabs_in(s: &BrowserState, window: &WindowId) -> SharedTabs {
             continue;
         }
         let key = family_key(t);
-        if t.window_id == *window {
+        if t.window_id == *window && counts_here(t) {
             here.insert(key.clone());
         }
         let at = used.entry(key).or_insert(t.last_active_at);
@@ -76,10 +84,10 @@ pub fn open_tabs_by_use<'a>(
     profile: &ProfileId,
     window: &WindowId,
 ) -> Vec<(&'a Tab, Millis)> {
-    let view = shared_view(s, window);
+    let view = shares_tabs(s).then(|| shared_tabs_counting(s, window, Tab::listed));
     s.tabs
         .values()
-        .filter(|t| t.profile_id == *profile && !t.live.peek)
+        .filter(|t| t.profile_id == *profile && t.listed())
         .filter(|t| !view.as_ref().is_some_and(|v| v.elsewhere(t)))
         .map(|t| {
             let at = view.as_ref().map_or(t.last_active_at, |v| v.last_used(t));

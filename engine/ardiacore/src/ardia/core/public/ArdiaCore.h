@@ -280,6 +280,7 @@ ARDIACORE_EXPORT
 - (void)tabDidCommitDocument:(ArdiaCoreTab*)tab;
 - (void)tabDidGainFocus:(ArdiaCoreTab*)tab;
 - (void)tabDidChangeAudio:(ArdiaCoreTab*)tab;
+- (void)tabDidChangeHiddenByExtension:(ArdiaCoreTab*)tab;
 - (void)tabDidChangeSecurity:(ArdiaCoreTab*)tab;
 - (void)tabDidChangeZoom:(ArdiaCoreTab*)tab;
 - (void)tab:(ArdiaCoreTab*)tab didBlockPopup:(NSDictionary<NSString*, NSString*>*)popup;
@@ -440,6 +441,11 @@ ARDIACORE_EXPORT
 - (NSString*)executeExtensionAction:(NSString*)extensionId;
 - (NSDictionary<NSString*, NSDictionary*>*)actionStatesForExtensions:(NSArray<NSString*>*)extensionIds;
 - (nullable NSString*)sidePanelURLForExtension:(NSString*)extensionId;
+@property(readonly) BOOL hiddenByExtension;
+@property(readonly, nullable) NSString* hiddenByExtensionId;
+- (void)setShownByHostForExtensions:(BOOL)shown;
+- (void)showHiddenByExtension;
+- (NSDictionary<NSString*, NSNumber*>*)hideForExtension:(NSString*)extensionId;
 @end
 
 typedef NS_ENUM(NSInteger, ArdiaCorePageScrollAck) {

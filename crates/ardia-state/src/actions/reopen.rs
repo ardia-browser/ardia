@@ -12,7 +12,7 @@ impl Tx<'_> {
                 self.s
                     .tabs
                     .get(*t)
-                    .is_some_and(|t| t.profile_id == w.profile_id)
+                    .is_some_and(|t| t.profile_id == w.profile_id && t.listed())
             })
             .cloned()
             .collect();
@@ -122,10 +122,11 @@ impl Tx<'_> {
         if refill
             && self.s.windows.get(window).is_some_and(|w| {
                 !w.tab_ids.iter().any(|t| {
-                    self.s
-                        .tabs
-                        .get(t)
-                        .is_some_and(|t| t.profile_id == w.profile_id && !t.page.is_asleep())
+                    self.s.tabs.get(t).is_some_and(|t| {
+                        t.profile_id == w.profile_id
+                            && !t.page.is_asleep()
+                            && !t.live.hidden_by_extension
+                    })
                 })
             })
         {

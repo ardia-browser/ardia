@@ -241,6 +241,7 @@ pub struct CommandPanel {
     pub add_menu: Option<Point<Pixels>>,
     pub hero_tab: Option<TabId>,
     pub incognito: bool,
+    pub shows_hidden_tabs: bool,
     pub extensions: Vec<ExtensionCandidate>,
     pub providers: Vec<ActiveProvider>,
     pub keyword_scopes: bool,
@@ -271,7 +272,33 @@ pub struct CommandPanel {
     page_url_copied: bool,
 }
 
-fn window_actions(state: &BrowserState, window: Option<&str>) -> Vec<CommandAction> {
+fn show_hidden_tabs_action(
+    state: &BrowserState,
+    window: &str,
+    shows_hidden_tabs: bool,
+) -> Option<CommandAction> {
+    let hidden = state.hidden_tabs_in(window).len();
+    if !shows_hidden_tabs || hidden == 0 {
+        return None;
+    }
+    let id = Command::ShowHiddenTabs.id();
+    Some(CommandAction {
+        id: id.to_owned(),
+        title: format!(
+            "{} ({hidden})",
+            Command::ShowHiddenTabs.spec().command_bar_title(None)
+        ),
+        keywords: keyword_strings(id),
+        hint: keybindings::hint(state, id),
+        icon: spec_symbol(Command::ShowHiddenTabs, None),
+    })
+}
+
+fn window_actions(
+    state: &BrowserState,
+    window: Option<&str>,
+    shows_hidden_tabs: bool,
+) -> Vec<CommandAction> {
     let Some(window) = window.filter(|w| state.window(w).is_some()) else {
         return Vec::new();
     };
@@ -286,6 +313,7 @@ fn window_actions(state: &BrowserState, window: Option<&str>) -> Vec<CommandActi
             icon: spec_symbol(Command::CloseDuplicateTabs, None),
         });
     }
+    rows.extend(show_hidden_tabs_action(state, window, shows_hidden_tabs));
     if ardia_state::tidy::can_tidy_pins(state, window) {
         let id = Command::TidyPins.id();
         rows.push(CommandAction {
@@ -354,14 +382,41 @@ fn spec_symbol(command: Command, arg: Option<&str>) -> Option<String> {
 fn needs_a_window(command: Command) -> bool {
     matches!(
         command,
-        Command::CloseDuplicateTabs | Command::SortTabs | Command::ToggleMute | Command::TidyPins
+        Command::CloseDuplicateTabs
+            | Command::ShowHiddenTabs
+            | Command::SortTabs
+            | Command::ToggleMute
+            | Command::TidyPins
     )
 }
 
-fn command_actions(
+impl CommandPanel {
+    fn sync_show_hidden_tabs_action(&mut self, state: &BrowserState, window: &WindowId) {
+        let wanted = state
+            .window(window.as_str())
+            .and_then(|_| show_hidden_tabs_action(state, window.as_str(), self.shows_hidden_tabs));
+        let id = Command::ShowHiddenTabs.id();
+        let at = self.actions.iter().position(|row| row.id == id);
+        if at.map(|at| &self.actions[at].title) == wanted.as_ref().map(|row| &row.title) {
+            return;
+        }
+        let actions = Arc::make_mut(&mut self.actions);
+        match (at, wanted) {
+            (Some(at), Some(row)) => actions[at] = row,
+            (Some(at), None) => {
+                actions.remove(at);
+            }
+            (None, Some(row)) => actions.push(row),
+            (None, None) => {}
+        }
+    }
+}
+
+pub(crate) fn command_actions(
     state: &BrowserState,
     window: Option<&str>,
     incognito: bool,
+    shows_hidden_tabs: bool,
 ) -> Vec<CommandAction> {
     let mut actions: Vec<CommandAction> = COMMANDS
         .iter()
@@ -397,7 +452,7 @@ fn command_actions(
             rows
         })
         .collect();
-    actions.extend(window_actions(state, window));
+    actions.extend(window_actions(state, window, shows_hidden_tabs));
     actions.extend(organize::organize_actions(state, window));
     actions
 }
@@ -454,6 +509,7 @@ impl CommandPanel {
             add_menu: None,
             hero_tab: None,
             incognito: false,
+            shows_hidden_tabs: false,
             extensions: Vec::new(),
             providers: Vec::new(),
             keyword_scopes: true,
@@ -646,6 +702,7 @@ impl CommandPanel {
             state,
             state.focus_order.first().map(|w| w.as_str()),
             self.incognito,
+            self.shows_hidden_tabs,
         ));
         let incognito = self.incognito;
         self.input.update(cx, |input, cx| {
@@ -679,6 +736,7 @@ impl CommandPanel {
             state,
             state.tab(tab.as_str()).map(|t| t.window_id.as_str()),
             incognito,
+            self.shows_hidden_tabs,
         ));
         self.input.update(cx, |input, cx| {
             input.set_style(style, cx);
@@ -852,6 +910,7 @@ impl CommandPanel {
         indexed: &IndexedState,
         cx: &mut gpui::App,
     ) {
+        self.sync_show_hidden_tabs_action(state, window);
         let result = if self.idle() {
             open_tab_start(state, window)
         } else {
@@ -2109,7 +2168,7 @@ mod tests {
     #[test]
     fn the_command_bar_offers_commands_with_their_shortcuts() {
         let state = BrowserState::from_session(SessionData::fresh(LoadOptions::default()), 0);
-        let actions = command_actions(&state, None, false);
+        let actions = command_actions(&state, None, false, false);
         let new_tab = actions.iter().find(|a| a.id == "newTab").expect("new tab");
         assert_eq!(new_tab.title, "New Tab");
         assert!(new_tab.hint.is_some());
@@ -2119,7 +2178,7 @@ mod tests {
         let site_command = Command::ToggleAdaptiveDarkModeForSite.id();
         assert!(actions.iter().any(|a| a.id == site_command));
         assert!(
-            !command_actions(&state, None, true)
+            !command_actions(&state, None, true, false)
                 .iter()
                 .any(|a| a.id == site_command)
         );
@@ -2128,7 +2187,7 @@ mod tests {
     #[test]
     fn the_command_bar_finds_commands_by_the_old_bars_keywords() {
         let state = BrowserState::from_session(SessionData::fresh(LoadOptions::default()), 0);
-        let actions = command_actions(&state, None, false);
+        let actions = command_actions(&state, None, false, false);
         for query in ["hide sidebar", "focus mode", "hotkeys", "dark mode"] {
             let found = ardia_state::omnibox::suggest::match_actions(query, &actions, 3);
             let ids: Vec<&str> = found.iter().map(|(a, _, _)| a.id.as_str()).collect();

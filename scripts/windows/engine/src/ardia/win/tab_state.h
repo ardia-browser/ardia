@@ -7,6 +7,7 @@
 #include <string_view>
 #include <vector>
 
+#include "ardia/linux/ac_linux_hidden_tab_report.h"
 #include "ardia/win/page_theme.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
@@ -49,6 +50,8 @@ class TabState : public content::WebContentsObserver,
   static GURL CommittedPageURL(content::WebContents* contents);
 
   void Send(std::string_view name, base::DictValue data);
+  void SendHiddenByExtension();
+  void SendHiddenByExtensionNow();
   void NoteNavigation();
   void SetSampledTheme(std::optional<page_theme::Sample> sample,
                        content::WeakDocumentPtr document);
@@ -112,6 +115,7 @@ class TabState : public content::WebContentsObserver,
   void SendMedia();
 
   std::string key_;
+  ardiacore::linux_app::HiddenTabReport hidden_report_;
   bool closed_by_host_ = false;
   CloseStep close_step_ = CloseStep::kOpen;
   bool IsOpeningBlank(const content::NavigationEntry* entry) const;

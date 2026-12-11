@@ -273,6 +273,11 @@ pub enum EngineEvent {
         discarded: bool,
         reason: Option<String>,
     },
+    HiddenByExtensionChanged {
+        tab: EngineTabId,
+        hidden: bool,
+        extension: Option<String>,
+    },
     Unresponsive {
         tab: EngineTabId,
     },
@@ -384,6 +389,7 @@ impl EngineEvent {
             | ContextMenuShown { tab, .. }
             | NavigationBecameDownload { tab, .. }
             | DiscardedChanged { tab, .. }
+            | HiddenByExtensionChanged { tab, .. }
             | Unresponsive { tab }
             | Responsive { tab }
             | MediaAccessChanged { tab, .. } => Some(*tab),

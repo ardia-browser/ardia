@@ -11,6 +11,8 @@ pub struct PageUpdate {
     pub can_go_forward: Option<bool>,
     pub audible: Option<bool>,
     pub discarded: Option<bool>,
+    pub hidden_by_extension: Option<bool>,
+    pub hiding_extension: Option<String>,
     pub theme_color: Option<Option<RgbaColor>>,
     pub icon_theme: Option<Option<IconTheme>>,
     pub security: Option<SecurityState>,

@@ -1096,6 +1096,7 @@ impl AppCoordinator {
             }
             let items = match &listed {
                 Ok(value) => {
+                    me.note_extension_list(&profile, value);
                     let all = parse_list(value, false);
                     note_extensions_installed(&profile, &all);
                     let private: Vec<String> = parse_list(value, true)

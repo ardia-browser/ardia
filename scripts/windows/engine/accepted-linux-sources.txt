@@ -1,3 +1,4 @@
+ac_linux_activation_waits.h
 ac_linux_document_reducer.cc
 ac_linux_document_reducer.h
 ac_linux_document_schema.cc
@@ -12,6 +13,8 @@ ac_linux_extensions.cc
 ac_linux_extensions.h
 ac_linux_find.cc
 ac_linux_find.h
+ac_linux_hidden_tab_report.h
+ac_linux_lazy_tabs.h
 ac_linux_page_evaluation.cc
 ac_linux_page_evaluation.h
 ac_linux_page_operations.h

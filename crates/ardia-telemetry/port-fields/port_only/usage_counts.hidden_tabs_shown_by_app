@@ -1,0 +1,1 @@
+Tabs an extension had hidden with chrome.tabs.hide that Ardia showed again because they came on screen (switched to, a split pane or Peek) or were pinned; counted once per tab each time, when the engine reports the tab shown after Ardia asked it to, never which extension or tab

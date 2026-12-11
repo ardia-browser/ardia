@@ -536,7 +536,7 @@ impl AppCoordinator {
                 let tabs: Vec<TabId> = state
                     .view_tabs(window.as_str(), None)
                     .into_iter()
-                    .filter(|t| !t.is_pinned())
+                    .filter(|t| !t.is_pinned() && t.listed())
                     .map(|t| t.id.clone())
                     .collect();
                 act(Action::CloseTabs {

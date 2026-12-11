@@ -253,8 +253,8 @@ remade Windows patch, a line newly naming `win` that moves the ones after it) is
 `series_win.py rewind` reverses the recorded copies back to that entry, and apply goes on from there. A ledger from
 before the copies (names only) is kept when it is a prefix of the plan the tree still carries, and otherwise needs
 the files the series touches restored from a fresh `03-helium.py` run. `03-helium.py` doesn't touch the ledger, so
-remove `.series-win-applied` and `.series-win-applied.d` beside `src` too before applying again. `series_win_test.py` covers it. Today Windows applies 109 shared lines (81 for every platform, 24 `linux,win`, 4
-`mac,win`) and the 20 Windows-only patches of `series-win` ([Windows-only patches](#windows-only-patches)): 129, the
+remove `.series-win-applied` and `.series-win-applied.d` beside `src` too before applying again. `series_win_test.py` covers it. Today Windows applies 110 shared lines (82 for every platform, 24 `linux,win`, 4
+`mac,win`) and the 20 Windows-only patches of `series-win` ([Windows-only patches](#windows-only-patches)): 130, the
 list `accepted-patches.txt` keeps.
 A shared `chromium` line names the platforms it is for when it isn't for all of them: `mac`, `linux` and `win` joined by
 commas (`linux,win`, `mac,win`, `mac,linux`). Windows applies a line for every platform or one naming `win`; a line
@@ -433,6 +433,7 @@ a Windows build needs.
 | `chromium-apple-passwords-host-skipped.patch` | left out (`mac`) | Mac only | Gates Apple Passwords on an Apple entitlement in the POSIX launcher. Windows builds a separate launcher |
 | `chromium-extension-renderer-relaunch.patch` | left out (`mac`) | OS-neutral | Its only change is an `#elif BUILDFLAG(IS_MAC)` branch in `RendererStartupHelper::OnRenderProcessLaunched`, so on Windows it would do nothing but move the engine key; Windows keeps Chromium's CHECK there |
 | `chromium-extension-tab-move-closing-window.patch` | applies | OS-neutral | Shared; nothing more |
+| `chromium-extension-tabs-hide.patch` | applies | OS-neutral | Shared; `//ardia/win` reports a tab on screen from `NoteTabShownByHost` (`host_visibility.cc`), sends `hiddenByExtension` (with the hiding extension's id) from `TabState`, shows a tab on the `showHiddenByExtension` tab call, hides one again for an extension on the `hideForExtension` tab call, reports a dropped pending hide (`TabState::SendHiddenByExtensionNow`), opens restored tabs unloaded on `tab.create {lazy}` (`ac_linux_lazy_tabs.h`, advertised as `ArdiaShell.lazyTabs` in `host.info`), and answers `tabs.update` activation requests with `activationRequested` (`Host::OnTabActivationRequested`, the shared `ac_linux_activation_waits.h`) |
 | `chromium-webstore-icon-optional.patch` | applies | OS-neutral | OS-neutral; applies as on the Mac |
 | `chromium-enterprise-context-info.patch` | applies | OS-neutral | Shared; `getContextInfo` answers with the device's context in a build without cloud content analysis, which Windows is too (`enterprise_cloud_content_analysis` defaults to false in its tree), so Endpoint Verification gets an answer there as well. Applies strictly to the Windows tree's copy of the file (checked 2026-11-16) |
 | `chromium-password-store-conditional-writes.patch` | applies | OS-neutral | Shared; `chromium-win-strict-login-list.patch` lands after it in two of the same files, at an offset |

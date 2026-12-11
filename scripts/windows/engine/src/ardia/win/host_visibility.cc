@@ -1,5 +1,6 @@
 #include "ardia/core/ac_host_visibility.h"
 
+#include "chrome/browser/extensions/extension_tab_util.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_user_data.h"
 
@@ -31,6 +32,7 @@ HostShown& StateOf(content::WebContents* contents) {
 void NoteTabShownByHost(content::WebContents* contents, bool shown) {
   if (contents) {
     StateOf(contents).shown = shown;
+    extensions::ExtensionTabUtil::SetTabShownByHost(contents, shown);
   }
 }
 

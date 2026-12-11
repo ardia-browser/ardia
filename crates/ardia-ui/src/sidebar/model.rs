@@ -306,7 +306,7 @@ pub fn shared_sections_for(
 }
 
 pub(super) fn has_sidebar_row(state: &BrowserState, tab: &Tab) -> bool {
-    !tab.live.peek && !state.hidden_empty_card(tab) && (tab.live_item.is_none() || tab.is_pinned())
+    tab.listed() && !state.hidden_empty_card(tab) && (tab.live_item.is_none() || tab.is_pinned())
 }
 
 fn build_sections(
@@ -763,5 +763,39 @@ mod tests {
         assert!(!ids.contains(&b));
         assert!(!ids.contains(&c));
         assert_eq!(ids.len(), 1);
+    }
+
+    #[test]
+    fn tabs_hidden_by_an_extension_leave_the_sidebar_until_shown() {
+        let mut world = World::new();
+        let window = world
+            .act(Action::OpenWindow {
+                kind: WindowKind::Main,
+                profile: None,
+                url: Some("https://a.example".into()),
+                frame: None,
+            })
+            .window
+            .expect("a window");
+        let b = tab(&mut world, &window, "https://b.example");
+        let hide = |world: &mut World, hidden| {
+            world.act(Action::UpdatePage {
+                tab: b.clone(),
+                update: ardia_state::PageUpdate {
+                    hidden_by_extension: Some(hidden),
+                    ..Default::default()
+                },
+            });
+        };
+        hide(&mut world, true);
+        let rows = sections(&world.state, window.as_str());
+        assert!(!rows.ordered_tabs().contains(&b));
+        assert_eq!(rows.unpinned.len(), 1);
+        hide(&mut world, false);
+        assert!(
+            sections(&world.state, window.as_str())
+                .ordered_tabs()
+                .contains(&b)
+        );
     }
 }

@@ -339,6 +339,22 @@ pub fn shown_tabs(state: &BrowserState, window: &BrowserWindow) -> Vec<TabId> {
     shown
 }
 
+pub fn hidden_tabs_in_view(state: &BrowserState) -> Vec<TabId> {
+    let on_screen: HashSet<TabId> = state
+        .window_order
+        .iter()
+        .filter_map(|id| state.window(id.as_str()))
+        .flat_map(|window| shown_tabs(state, window))
+        .collect();
+    state
+        .tabs
+        .values()
+        .filter(|t| t.live.hidden_by_extension)
+        .filter(|t| on_screen.contains(&t.id) || state.in_pinned_container(t.id.as_str()))
+        .map(|t| t.id.clone())
+        .collect()
+}
+
 pub fn hidden_pages(state: &BrowserState, window: &BrowserWindow, shown: &[TabId]) -> Vec<TabId> {
     window
         .tab_ids
@@ -436,6 +452,9 @@ impl AppCoordinator {
         }
         self.bridge.lock().lifecycle.end_pass();
         self.note_shown_tabs(&state, ardia_state::store::now_ms());
+        self.open_background_tabs_for_extensions(&state, &engine);
+        self.rehide_restored_tabs(&state, &engine);
+        self.show_hidden_tabs_in_view(&state, &engine);
         self.release_closed_hidden_pages();
         if !primary_tabs_shown && self.primary_tabs_released(primary.is_some(), primary_tabs) {
             self.first_window_tabs_shown
@@ -1692,6 +1711,39 @@ impl AppCoordinator {
         }
     }
 
+    fn show_hidden_tabs_in_view(&self, state: &BrowserState, engine: &Arc<dyn BrowserEngine>) {
+        if !engine.supports_show_hidden_by_extension() {
+            return;
+        }
+        let wanted: Vec<(TabId, EngineTabId)> = hidden_tabs_in_view(state)
+            .into_iter()
+            .filter(|tab| {
+                state
+                    .tab(tab.as_str())
+                    .is_some_and(|t| !t.live.awaiting_rehide)
+            })
+            .filter_map(|tab| self.engine_tab(&tab).map(|engine_tab| (tab, engine_tab)))
+            .collect();
+        let fresh: Vec<(TabId, EngineTabId)> = {
+            let mut bridge = self.bridge.lock();
+            bridge
+                .unhides_sent
+                .retain(|tab| wanted.iter().any(|(t, _)| t == tab));
+            wanted
+                .into_iter()
+                .filter(|(tab, _)| bridge.unhides_sent.insert(tab.clone()))
+                .collect()
+        };
+        for (tab, engine_tab) in fresh {
+            if engine
+                .tab_command(engine_tab, ardia_engine::TabCommand::ShowHiddenByExtension)
+                .is_err()
+            {
+                self.bridge.lock().unhides_sent.remove(&tab);
+            }
+        }
+    }
+
     pub(crate) fn forget_engine_profile(&self, engine_profile: EngineProfileId) -> Vec<ProfileId> {
         self.close_blocker_for_profile(engine_profile);
         let state = self.store().snapshot();
@@ -2457,7 +2509,7 @@ impl AppCoordinator {
         generation
     }
 
-    fn restore_through_engine(
+    pub(crate) fn restore_through_engine(
         &self,
         tab: &TabId,
         key: &str,
@@ -2532,6 +2584,23 @@ impl AppCoordinator {
             .and_then(|value| value.get("state"))
             .and_then(Value::as_str)
             .filter(|text| !text.is_empty());
+        if crate::extension_hides::opens_unloaded(&state, listed) {
+            return self
+                .finish_unloaded_restore(tab, listed, &engine, engine_window, profile, state_text)
+                .is_some();
+        }
+        if self.takes_background_open(&state, tab) {
+            return self
+                .open_unloaded_for_extensions(
+                    tab,
+                    listed,
+                    &engine,
+                    engine_window,
+                    profile,
+                    state_text,
+                )
+                .is_some();
+        }
         let into_empty_strip = self.strip_is_empty(&state, &listed.window_id, &listed.profile_id);
         let reopening = listed.page.pending_restore().is_some();
         let restored = match state_text {
@@ -2673,7 +2742,7 @@ impl AppCoordinator {
         }
     }
 
-    fn tag_for_restore(
+    pub(crate) fn tag_for_restore(
         &self,
         tab: &TabId,
         engine_tab: EngineTabId,
@@ -3285,6 +3354,298 @@ mod little_frame_tests {
         engine.calls()[since..]
             .iter()
             .any(|call| matches!(call, MockCall::Service { name, .. } if name == expected))
+    }
+
+    #[test]
+    fn a_backend_that_cannot_show_hidden_tabs_is_never_asked_to() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, engine) = coordinator_with_backend(EngineBackend::Linux);
+        engine.lack_show_hidden(true);
+        assert!(!ardia_ui::UiHost::shows_hidden_tabs(&*app));
+        let window = app.store().snapshot().window_order[0].clone();
+        let tab = app
+            .dispatch_action(Action::NewTab {
+                window,
+                tab: ardia_state::actions::NewTab {
+                    url: Some("https://hidden.example/".into()),
+                    ..Default::default()
+                },
+            })
+            .unwrap()
+            .tab
+            .unwrap();
+        app.pump();
+        app.dispatch_action(Action::UpdatePage {
+            tab: tab.clone(),
+            update: PageUpdate {
+                hidden_by_extension: Some(true),
+                ..PageUpdate::default()
+            },
+        })
+        .unwrap();
+        app.pump();
+        app.pump();
+        ardia_ui::UiHost::show_hidden_tabs(&*app, vec![tab]);
+        assert!(
+            !engine
+                .calls()
+                .iter()
+                .any(|call| matches!(call, MockCall::Tab(_, TabCommand::ShowHiddenByExtension)))
+        );
+    }
+
+    #[test]
+    fn a_hidden_tab_is_shown_again_once_when_it_comes_on_screen_or_is_pinned() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, engine) = coordinator_with_mock();
+        let window = app.store().snapshot().window_order[0].clone();
+        let open = |url: &str| {
+            let tab = app
+                .dispatch_action(Action::NewTab {
+                    window: window.clone(),
+                    tab: ardia_state::actions::NewTab {
+                        url: Some(url.into()),
+                        ..Default::default()
+                    },
+                })
+                .unwrap()
+                .tab
+                .unwrap();
+            app.pump();
+            tab
+        };
+        let hidden = open("https://hidden.example/");
+        let pinned = open("https://pinned.example/");
+        open("https://front.example/");
+        let hide = |tab: &TabId| {
+            app.dispatch_action(Action::UpdatePage {
+                tab: tab.clone(),
+                update: PageUpdate {
+                    hidden_by_extension: Some(true),
+                    ..PageUpdate::default()
+                },
+            })
+            .unwrap();
+            app.pump();
+        };
+        let shows = |tab: &TabId| {
+            let bound = app.engine_tab(tab).expect("the tab has a page");
+            engine
+                .calls()
+                .into_iter()
+                .filter(|call| *call == MockCall::Tab(bound, TabCommand::ShowHiddenByExtension))
+                .count()
+        };
+        hide(&hidden);
+        hide(&pinned);
+        assert_eq!(shows(&hidden), 0, "a hidden tab off screen stays hidden");
+        assert_eq!(shows(&pinned), 0);
+        app.dispatch_action(Action::ActivateTab {
+            tab: hidden.clone(),
+        })
+        .unwrap();
+        app.pump();
+        app.pump();
+        assert_eq!(shows(&hidden), 1, "switching to it shows it, once");
+        app.dispatch_action(Action::SetPin {
+            tab: pinned.clone(),
+            pin: Some(ardia_state::model::TabPin::Row),
+        })
+        .unwrap();
+        app.pump();
+        assert_eq!(shows(&pinned), 1, "pinning it shows it");
+    }
+
+    #[test]
+    fn a_pinned_tab_hidden_again_after_its_show_is_shown_again_and_counted_per_confirmed_show() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let _sharing = crate::telemetry::test_client::start_isolated(true);
+        let on = ardia_telemetry::consent_now();
+        let _ = ardia_telemetry::counts::take(on.as_ref());
+        let (app, engine) = coordinator_with_mock();
+        let window = app.store().snapshot().window_order[0].clone();
+        let pinned = new_tab(&app, &window, "https://pinned.example/", None);
+        app.pump();
+        new_tab(&app, &window, "https://front.example/", None);
+        app.pump();
+        app.dispatch_action(Action::SetPin {
+            tab: pinned.clone(),
+            pin: Some(ardia_state::model::TabPin::Row),
+        })
+        .unwrap();
+        app.pump();
+        let bound = app.engine_tab(&pinned).expect("the tab has a page");
+        let shows = || {
+            engine
+                .calls()
+                .into_iter()
+                .filter(|call| *call == MockCall::Tab(bound, TabCommand::ShowHiddenByExtension))
+                .count()
+        };
+        let shown_count = || {
+            ardia_telemetry::counts::take(on.as_ref())
+                .get("hidden_tabs_shown_by_app")
+                .and_then(serde_json::Value::as_u64)
+        };
+        engine.emit(EngineEvent::HiddenByExtensionChanged {
+            tab: bound,
+            hidden: true,
+            extension: None,
+        });
+        app.pump();
+        app.pump();
+        assert_eq!(shows(), 1, "a hidden pinned tab is shown");
+        assert_eq!(
+            shown_count(),
+            None,
+            "nothing is counted until the engine shows it"
+        );
+        engine.emit(EngineEvent::HiddenByExtensionChanged {
+            tab: bound,
+            hidden: false,
+            extension: None,
+        });
+        engine.emit(EngineEvent::HiddenByExtensionChanged {
+            tab: bound,
+            hidden: true,
+            extension: None,
+        });
+        app.pump();
+        app.pump();
+        assert_eq!(shows(), 2, "a second hide after the show is shown again");
+        assert_eq!(shown_count(), Some(1), "the confirmed show is counted");
+    }
+
+    #[test]
+    fn a_resync_restores_a_hidden_state_whose_event_was_lost() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, engine) = coordinator_with_mock();
+        let window = app.store().snapshot().window_order[0].clone();
+        let tab = new_tab(&app, &window, "https://hidden.example/", None);
+        app.pump();
+        new_tab(&app, &window, "https://front.example/", None);
+        app.pump();
+        let bound = app.engine_tab(&tab).expect("the tab has a page");
+        let hidden = || {
+            app.store()
+                .snapshot()
+                .tab(tab.as_str())
+                .is_some_and(|t| t.live.hidden_by_extension)
+        };
+        for expected in [true, false] {
+            engine
+                .simulate_hidden_by_extension(bound, expected)
+                .unwrap();
+            drop(app.feed.take_counted());
+            assert_eq!(hidden(), !expected, "the event was lost");
+            app.resync();
+            assert_eq!(hidden(), expected, "resync reads it back from the engine");
+        }
+    }
+
+    #[test]
+    fn a_show_the_engine_refused_is_sent_again_on_the_next_pass() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, engine) = coordinator_with_mock();
+        let window = app.store().snapshot().window_order[0].clone();
+        let pinned = new_tab(&app, &window, "https://pinned.example/", None);
+        app.pump();
+        new_tab(&app, &window, "https://front.example/", None);
+        app.pump();
+        app.dispatch_action(Action::SetPin {
+            tab: pinned.clone(),
+            pin: Some(ardia_state::model::TabPin::Row),
+        })
+        .unwrap();
+        app.pump();
+        let bound = app.engine_tab(&pinned).expect("the tab has a page");
+        let shows = || {
+            engine
+                .calls()
+                .into_iter()
+                .filter(|call| *call == MockCall::Tab(bound, TabCommand::ShowHiddenByExtension))
+                .count()
+        };
+        engine.refuse_show_hidden(true);
+        engine.simulate_hidden_by_extension(bound, true).unwrap();
+        app.pump();
+        app.pump();
+        assert_eq!(shows(), 0, "the engine refused the show");
+        engine.refuse_show_hidden(false);
+        app.reconcile();
+        assert_eq!(shows(), 1, "the next pass asks again");
+    }
+
+    fn pinned_hidden_world() -> (
+        Arc<AppCoordinator>,
+        Arc<ardia_engine::MockBrowserEngine>,
+        EngineTabId,
+        impl Fn(&ardia_engine::MockBrowserEngine, EngineTabId) -> usize,
+    ) {
+        let (app, engine) = coordinator_with_mock();
+        let window = app.store().snapshot().window_order[0].clone();
+        let pinned = new_tab(&app, &window, "https://pinned.example/", None);
+        app.pump();
+        new_tab(&app, &window, "https://front.example/", None);
+        app.pump();
+        app.dispatch_action(Action::SetPin {
+            tab: pinned.clone(),
+            pin: Some(ardia_state::model::TabPin::Row),
+        })
+        .unwrap();
+        app.pump();
+        let bound = app.engine_tab(&pinned).expect("the tab has a page");
+        let shows = |engine: &ardia_engine::MockBrowserEngine, bound: EngineTabId| {
+            engine
+                .calls()
+                .into_iter()
+                .filter(|call| *call == MockCall::Tab(bound, TabCommand::ShowHiddenByExtension))
+                .count()
+        };
+        (app, engine, bound, shows)
+    }
+
+    #[test]
+    fn a_resync_lets_a_hidden_tab_whose_show_and_hide_events_were_lost_be_shown_again() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, engine, bound, shows) = pinned_hidden_world();
+        engine.emit(EngineEvent::HiddenByExtensionChanged {
+            tab: bound,
+            hidden: true,
+            extension: None,
+        });
+        app.pump();
+        app.pump();
+        assert_eq!(shows(&engine, bound), 1, "a hidden pinned tab is shown");
+        engine.simulate_hidden_by_extension(bound, true).unwrap();
+        drop(app.feed.take_counted());
+        app.resync();
+        app.reconcile();
+        assert_eq!(
+            shows(&engine, bound),
+            2,
+            "the show is sent again after the resync"
+        );
+    }
+
+    #[test]
+    fn a_hide_reported_after_a_lost_show_event_is_shown_again() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, engine, bound, shows) = pinned_hidden_world();
+        for expected in [1, 2] {
+            engine.emit(EngineEvent::HiddenByExtensionChanged {
+                tab: bound,
+                hidden: true,
+                extension: None,
+            });
+            app.pump();
+            app.pump();
+            assert_eq!(
+                shows(&engine, bound),
+                expected,
+                "each reported hide is shown"
+            );
+        }
     }
 
     #[test]

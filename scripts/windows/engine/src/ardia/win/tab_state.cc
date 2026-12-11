@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <utility>
 
+#include "ardia/core/ac_host_visibility.h"
 #include "ardia/win/api.h"
 #include "ardia/win/autoplay.h"
 #include "ardia/win/host.h"
@@ -13,6 +14,7 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
+#include "chrome/browser/extensions/extension_tab_util.h"
 #include "components/favicon/content/content_favicon_driver.h"
 #include "components/sessions/content/session_tab_helper.h"
 #include "components/tabs/public/tab_interface.h"
@@ -52,6 +54,9 @@ TabState* TabState::Bind(content::WebContents* contents, std::string key) {
   PageLinks::Watch(contents);
   WatchAutoplay(contents);
   state->WatchKeys();
+  extensions::ExtensionTabUtil::SetTabShownByHost(
+      contents, ardiacore::ShownByHost(contents).value_or(false));
+  state->SendHiddenByExtension();
   return state;
 }
 
@@ -101,6 +106,41 @@ void TabState::Send(std::string_view name, base::DictValue data) {
   payload.Set("name", name);
   payload.Set("data", std::move(data));
   Emit("tab", std::move(payload));
+}
+
+namespace {
+
+base::DictValue HiddenByExtensionData(content::WebContents* contents,
+                                      bool hidden) {
+  base::DictValue data;
+  data.Set("hidden", hidden);
+  if (std::optional<extensions::ExtensionId> extension =
+          extensions::ExtensionTabUtil::GetTabHiddenBy(contents);
+      hidden && extension) {
+    data.Set("extension", *extension);
+  }
+  return data;
+}
+
+}
+
+void TabState::SendHiddenByExtension() {
+  if (key_.empty() || !web_contents()) {
+    return;
+  }
+  if (std::optional<bool> hidden = hidden_report_.Change(
+          extensions::ExtensionTabUtil::IsTabHidden(web_contents()))) {
+    Send("hiddenByExtension", HiddenByExtensionData(web_contents(), *hidden));
+  }
+}
+
+void TabState::SendHiddenByExtensionNow() {
+  if (key_.empty() || !web_contents()) {
+    return;
+  }
+  const bool hidden = extensions::ExtensionTabUtil::IsTabHidden(web_contents());
+  hidden_report_.Change(hidden);
+  Send("hiddenByExtension", HiddenByExtensionData(web_contents(), hidden));
 }
 
 void TabState::NoteNavigation() {

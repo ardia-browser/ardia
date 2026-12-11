@@ -36,6 +36,7 @@ pub fn home(command: Command) -> CommandHome {
         | CloseTab
         | CloseAllTabs
         | CloseDuplicateTabs
+        | ShowHiddenTabs
         | Print
         | CopyUrl
         | CopyUrlAsMarkdown

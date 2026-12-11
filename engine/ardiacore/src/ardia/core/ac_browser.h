@@ -312,6 +312,7 @@ class TabBridge : public content::WebContentsObserver,
   void EnsurePopupsObserved();
   blocked_content::PopupBlockerTabHelper* LivePopups();
   void EnsureAudibleObserved();
+  void EnsureHiddenObserved();
   [[nodiscard]] base::AutoReset<bool> HostFocuses() {
     return base::AutoReset<bool>(&host_focusing_, true);
   }
@@ -411,6 +412,7 @@ class TabBridge : public content::WebContentsObserver,
   explicit TabBridge(content::WebContents* contents);
 
   void OnRecentlyAudibleChanged(bool was_recently_audible);
+  void OnHiddenByExtensionChanged(content::WebContents* contents);
 
   ArdiaCoreTab* __strong tab_;
   GURL favicon_url_;
@@ -449,6 +451,8 @@ class TabBridge : public content::WebContentsObserver,
   bool observing_favicon_ = false;
   raw_ptr<find_in_page::FindTabHelper> find_helper_ = nullptr;
   base::CallbackListSubscription audible_subscription_;
+  base::CallbackListSubscription hidden_subscription_;
+  base::CallbackListSubscription pending_hide_dropped_subscription_;
   WEB_CONTENTS_USER_DATA_KEY_DECL();
 };
 

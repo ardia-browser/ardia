@@ -248,6 +248,7 @@ pub fn leaves_webkit_full_screen(command: Command) -> bool {
             | CloseTab
             | CloseAllTabs
             | CloseDuplicateTabs
+            | ShowHiddenTabs
             | CloseTabGroup
             | CloseWindow
             | NextTab

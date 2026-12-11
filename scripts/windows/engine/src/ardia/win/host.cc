@@ -34,6 +34,7 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/extensions/extension_tab_util.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/ui/browser.h"
@@ -356,6 +357,80 @@ void Host::Start() {
   InstallAutoplayPolicy();
   StartRendererEfficiency();
   browsers_observation_.Observe(GlobalBrowserCollection::GetInstance());
+  tab_hidden_subscription_ =
+      extensions::ExtensionTabUtil::RegisterTabHiddenChangedCallback(
+          base::BindRepeating([](content::WebContents* contents) {
+            if (TabState* state = TabState::FromWebContents(contents)) {
+              state->SendHiddenByExtension();
+            }
+          }));
+  tab_activation_subscription_ =
+      extensions::ExtensionTabUtil::RegisterTabActivationRequestedCallback(
+          base::BindRepeating(&Host::OnTabActivationRequested,
+                              weak_factory_.GetWeakPtr()));
+  pending_hide_dropped_subscription_ =
+      extensions::ExtensionTabUtil::RegisterPendingTabHideDroppedCallback(
+          base::BindRepeating([](content::WebContents* contents) {
+            if (TabState* state = TabState::FromWebContents(contents)) {
+              state->SendHiddenByExtensionNow();
+            }
+          }));
+}
+
+void Host::OnTabActivationRequested(content::WebContents* contents,
+                                    base::OnceClosure done) {
+  TabState* state = TabState::FromWebContents(contents);
+  Browser* browser = BrowserOf(contents);
+  auto found = browser ? hosted_.find(browser) : hosted_.end();
+  if (!state || state->key().empty() || found == hosted_.end() ||
+      found->second.shown == state->key()) {
+    std::move(done).Run();
+    return;
+  }
+  HWND parent = found->second.parent;
+  std::set<std::string> shown_before;
+  if (parent) {
+    for (const auto& entry : hosted_) {
+      if (entry.second.parent == parent && !entry.second.shown.empty()) {
+        shown_before.insert(entry.second.shown);
+      }
+    }
+  }
+  activation_waits_.Add(state->key(), reinterpret_cast<uintptr_t>(parent),
+                        std::move(shown_before), std::move(done));
+  state->Send(ardiacore::linux_app::kActivationRequestedEvent,
+              base::DictValue());
+}
+
+void Host::NoteActivationShown(const std::string& key, HWND parent) {
+  for (uint64_t id : activation_waits_.NoteShown(
+           key, reinterpret_cast<uintptr_t>(parent))) {
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&Host::SettleActivation,
+                                  weak_factory_.GetWeakPtr(), id));
+  }
+  FinishReadyActivations();
+}
+
+void Host::NoteActivationOffScreen(const std::string& key) {
+  activation_waits_.NoteOffScreen(key);
+  FinishReadyActivations();
+}
+
+void Host::NoteActivationGone(const std::string& key) {
+  activation_waits_.NoteGone(key);
+  FinishReadyActivations();
+}
+
+void Host::SettleActivation(uint64_t id) {
+  activation_waits_.Settle(id);
+  FinishReadyActivations();
+}
+
+void Host::FinishReadyActivations() {
+  for (base::OnceClosure& done : activation_waits_.TakeReady()) {
+    std::move(done).Run();
+  }
 }
 
 void Host::Call(const std::string& verb,
@@ -511,6 +586,9 @@ void Host::ForgetProfile(Profile* profile) {
 }
 
 void Host::TabDestroyed(TabState* state) {
+  if (!state->key().empty()) {
+    NoteActivationGone(state->key());
+  }
   auto found = tabs_.find(state->key());
   if (found != tabs_.end() && found->second == state->web_contents()) {
     tabs_.erase(found);
@@ -595,16 +673,25 @@ void Host::CreateTab(base::DictValue args, HWND parent, Reply reply) {
     std::move(reply).Run(std::move(result));
     return;
   }
+  std::optional<ardiacore::linux_app::LazyTabHistory> lazy;
+  if (args.FindBool("lazy").value_or(false)) {
+    lazy = ardiacore::linux_app::LazyTabHistoryFrom(args);
+    if (!lazy) {
+      std::move(reply).Run(Error("a lazy tab needs a saved state or a url"));
+      return;
+    }
+  }
   std::string profile_name = Text(args, "profile");
   WithProfile(profile_name,
               base::BindOnce(&Host::CreateTabInProfile,
                              weak_factory_.GetWeakPtr(), std::move(key),
-                             Text(args, "url"), profile_name, parent,
-                             std::move(reply)));
+                             Text(args, "url"), std::move(lazy), profile_name,
+                             parent, std::move(reply)));
 }
 
 void Host::CreateTabInProfile(std::string key,
                               std::string url,
+                              std::optional<ardiacore::linux_app::LazyTabHistory> lazy,
                               std::string profile_name,
                               HWND parent,
                               Reply reply,
@@ -634,15 +721,19 @@ void Host::CreateTabInProfile(std::string key,
   int64_t opening_navigation_id = 0;
   {
     base::AutoReset<bool> creating(&creating_tab_, true);
-    NavigateParams params(browser, GURL(url.empty() ? "about:blank" : url),
-                          ui::PAGE_TRANSITION_TYPED);
-    params.disposition = WindowOpenDisposition::kNewBackgroundTab;
-    params.window_action = NavigateParams::WindowAction::kNoAction;
-    base::WeakPtr<content::NavigationHandle> opening = Navigate(&params);
-    if (opening) {
-      opening_navigation_id = opening->GetNavigationId();
+    if (lazy) {
+      contents = ardiacore::linux_app::AddLazyTab(browser, *lazy);
+    } else {
+      NavigateParams params(browser, GURL(url.empty() ? "about:blank" : url),
+                            ui::PAGE_TRANSITION_TYPED);
+      params.disposition = WindowOpenDisposition::kNewBackgroundTab;
+      params.window_action = NavigateParams::WindowAction::kNoAction;
+      base::WeakPtr<content::NavigationHandle> opening = Navigate(&params);
+      if (opening) {
+        opening_navigation_id = opening->GetNavigationId();
+      }
+      contents = params.navigated_or_inserted_contents;
     }
-    contents = params.navigated_or_inserted_contents;
   }
   if (!contents) {
     std::move(reply).Run(Error("the tab did not open"));
@@ -650,7 +741,7 @@ void Host::CreateTabInProfile(std::string key,
   }
   tabs_[key] = contents;
   TabState* state = TabState::Bind(contents, key);
-  if (url.empty()) {
+  if (url.empty() && !lazy) {
     state->WatchOpeningBlank(opening_navigation_id);
   }
   state->NoteNavigation();
@@ -732,6 +823,8 @@ base::DictValue Host::ShowTab(const base::DictValue& args, HWND parent) {
   performance_manager::PageLiveStateDecorator::SetIsActiveTab(contents, true);
   ardiacore::NoteTabInShownSlot(contents);
   ardiacore::NoteTabShownByHost(contents, true);
+  contents->GetController().LoadIfNecessary();
+  NoteActivationShown(key, parent);
   return Ok();
 }
 
@@ -750,6 +843,7 @@ base::DictValue Host::CloseTab(const base::DictValue& args) {
     Hide(browser, found->second);
   }
   tabs_.erase(key);
+  NoteActivationGone(key);
   TabState* state = TabState::FromWebContents(contents);
   if (state) {
     state->ReleaseKey();
@@ -912,6 +1006,16 @@ std::optional<base::DictValue> Host::CallTab(content::WebContents* contents,
     controller.Reload(content::ReloadType::BYPASSING_CACHE, true);
   } else if (method == "stopLoading") {
     contents->Stop();
+  } else if (method == "showHiddenByExtension") {
+    extensions::ExtensionTabUtil::ShowTab(contents);
+  } else if (method == "hideForExtension") {
+    using HideResult = extensions::ExtensionTabUtil::HideForExtensionResult;
+    const HideResult result = extensions::ExtensionTabUtil::HideTabForExtension(
+        contents, Text(args, "extension"));
+    base::DictValue answer = Ok();
+    answer.Set("hidden", result == HideResult::kHidden);
+    answer.Set("pending", result == HideResult::kPending);
+    return answer;
   } else if (method == "setMuted") {
     contents->SetAudioMuted(args.FindBool("muted").value_or(false));
   } else if (method == "focus") {
@@ -947,6 +1051,8 @@ base::DictValue Host::Info() {
   }
   result.Set("keyboardWanted", std::move(wanted));
   result.Set("reportsQuitCancelled", true);
+  result.Set("capabilities", base::ListValue().Append(
+                                 ardiacore::linux_app::kLazyTabsCapability));
   return result;
 }
 
@@ -1186,7 +1292,8 @@ void Host::Hide(Browser* browser, Hosted& hosted) {
       manager->OnTabDeactivated(shown);
     }
   }
-  hosted.shown.clear();
+  const std::string was_shown = std::exchange(hosted.shown, std::string());
+  NoteActivationOffScreen(was_shown);
   HWND window = WindowOf(browser);
   if (window && ::IsWindowVisible(window)) {
     const bool active = ::GetActiveWindow() == window;
@@ -1694,6 +1801,7 @@ void Host::OnTabStripModelChanged(TabStripModel* tab_strip_model,
         state->Send("windowClose", base::DictValue());
       }
       tabs_.erase(state->key());
+      NoteActivationGone(state->key());
     }
   }
 }

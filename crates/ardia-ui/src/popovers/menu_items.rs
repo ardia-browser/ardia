@@ -117,7 +117,9 @@ pub fn window_title(state: &BrowserState, window: &BrowserWindow) -> String {
         .map_or_else(|| "New Tab".to_owned(), |t| t.label());
     let others = state
         .view_tabs(window.id.as_str(), None)
-        .len()
+        .iter()
+        .filter(|t| t.listed())
+        .count()
         .saturating_sub(1);
     if others > 0 {
         format!("{name} — {label} & {}", plural(others, "Tab"))
@@ -541,7 +543,7 @@ fn facts(state: &BrowserState, window: &BrowserWindow, tab: &Tab) -> Facts {
     let list: Vec<TabId> = state
         .view_tabs(window.id.as_str(), None)
         .iter()
-        .filter(|t| !state.in_pinned_container(t.id.as_str()))
+        .filter(|t| t.listed() && !state.in_pinned_container(t.id.as_str()))
         .map(|t| t.id.clone())
         .collect();
     let housed = state.in_pinned_container(tab.id.as_str());
@@ -1172,7 +1174,7 @@ pub fn multi_tab_menu(
     let others: Vec<TabId> = state
         .view_tabs(window.id.as_str(), None)
         .iter()
-        .filter(|t| !ids.contains(&t.id) && !state.in_pinned_container(t.id.as_str()))
+        .filter(|t| t.listed() && !ids.contains(&t.id) && !state.in_pinned_container(t.id.as_str()))
         .map(|t| t.id.clone())
         .collect();
     let clear = store(Action::SelectTabs {

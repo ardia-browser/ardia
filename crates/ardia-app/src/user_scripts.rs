@@ -957,6 +957,10 @@ fn without_private(path: &str) -> &str {
         .unwrap_or(path)
 }
 
+pub(crate) fn is_scripts_extension(ext: &Value, data_dir: &Path) -> bool {
+    loaded_from(ext, &extension_path_string(data_dir))
+}
+
 fn loaded_from(ext: &Value, path: &str) -> bool {
     ext.get("path")
         .and_then(Value::as_str)

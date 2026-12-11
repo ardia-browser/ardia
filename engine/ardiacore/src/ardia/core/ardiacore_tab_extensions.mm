@@ -8,6 +8,7 @@
 #include "base/strings/sys_string_conversions.h"
 #include "chrome/browser/extensions/api/side_panel/side_panel_service.h"
 #include "chrome/browser/extensions/extension_action_runner.h"
+#include "chrome/browser/extensions/extension_tab_util.h"
 #include "content/public/browser/web_contents.h"
 #include "extensions/browser/extension_action.h"
 #include "extensions/browser/extension_action_manager.h"
@@ -50,6 +51,43 @@ NSString* PngDataURL(const gfx::Image& image) {
 }
 
 @implementation ArdiaCoreTab (Extensions)
+
+- (BOOL)hiddenByExtension {
+  return _contents && extensions::ExtensionTabUtil::IsTabHidden(_contents);
+}
+
+- (NSString*)hiddenByExtensionId {
+  if (!_contents) {
+    return nil;
+  }
+  std::optional<extensions::ExtensionId> extension =
+      extensions::ExtensionTabUtil::GetTabHiddenBy(_contents);
+  return extension ? NS(*extension) : nil;
+}
+
+- (NSDictionary<NSString*, NSNumber*>*)hideForExtension:(NSString*)extensionId {
+  using HideResult = extensions::ExtensionTabUtil::HideForExtensionResult;
+  const HideResult result =
+      _contents ? extensions::ExtensionTabUtil::HideTabForExtension(
+                      _contents, base::SysNSStringToUTF8(extensionId))
+                : HideResult::kRefused;
+  return @{
+    @"hidden" : @(result == HideResult::kHidden),
+    @"pending" : @(result == HideResult::kPending),
+  };
+}
+
+- (void)setShownByHostForExtensions:(BOOL)shown {
+  if (_contents) {
+    extensions::ExtensionTabUtil::SetTabShownByHost(_contents, shown);
+  }
+}
+
+- (void)showHiddenByExtension {
+  if (_contents) {
+    extensions::ExtensionTabUtil::ShowTab(_contents);
+  }
+}
 
 - (NSString*)executeExtensionAction:(NSString*)extensionId {
   if (!_contents) {

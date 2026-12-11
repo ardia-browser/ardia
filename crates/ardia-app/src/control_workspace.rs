@@ -77,6 +77,7 @@ pub fn tab_node(state: &BrowserState, id: &str, index: i64) -> Value {
         "active": active_in(state, &t.window_id, &t.profile_id).as_ref().map(TabId::as_str) == Some(id),
         "muted": t.muted,
         "asleep": is_asleep(t),
+        "hidden": t.live.hidden_by_extension,
         "index": index,
     })
 }

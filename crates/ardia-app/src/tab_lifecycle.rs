@@ -1139,6 +1139,7 @@ impl AppCoordinator {
         if !self.config.delays_new_tab_pages
             || !is_blank_new_tab(listed)
             || self.engine_tab(tab).is_some()
+            || self.shows_new_tabs_to_extensions(&listed.profile_id)
         {
             return true;
         }

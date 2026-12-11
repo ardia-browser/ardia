@@ -30,6 +30,9 @@
 #include "ardia/linux/ac_linux_extension_service.h"
 #include "ardia/linux/ac_linux_extensions.h"
 #include "ardia/linux/ac_linux_fd_watch.h"
+#include "ardia/linux/ac_linux_activation_waits.h"
+#include "ardia/linux/ac_linux_hidden_tab_report.h"
+#include "ardia/linux/ac_linux_lazy_tabs.h"
 #include "ardia/linux/ac_linux_hosted_frame_view.h"
 #include "ardia/linux/ac_linux_launch_config.h"
 #include "ardia/linux/ac_linux_launch_urls.h"
@@ -80,6 +83,7 @@
 #include "chrome/browser/devtools/devtools_toggle_action.h"
 #include "chrome/browser/devtools/devtools_window.h"
 #include "chrome/browser/extensions/component_loader.h"
+#include "chrome/browser/extensions/extension_tab_util.h"
 #include "chrome/browser/lifetime/application_lifetime.h"
 #include "chrome/browser/lifetime/application_lifetime_desktop.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
@@ -194,6 +198,8 @@ using linux_app::ClaimWaylandKey;
 using linux_app::ForgetWaylandHost;
 using linux_app::FormatDecimalUint64;
 using linux_app::FrameRect;
+using linux_app::ActivationWaits;
+using linux_app::HiddenTabReport;
 using linux_app::HideWaylandPage;
 using linux_app::HideX11PageWindow;
 using linux_app::InstallWaylandHooks;
@@ -877,6 +883,9 @@ class AppTabObserver
   void NotifyDiscardedIfNeeded();
   void Send(std::string_view name, base::DictValue data);
   void SendZoom(bool user);
+  void SendHiddenByExtension();
+  void SendHiddenByExtensionNow();
+  void ContinueHiddenReport(const AppTabObserver& earlier);
 
  private:
   friend class content::WebContentsUserData<AppTabObserver>;
@@ -933,6 +942,7 @@ class AppTabObserver
   int opening_entry_id_ = 0;
   double pinch_scale_ = 1.0;
   std::string last_security_json_;
+  HiddenTabReport hidden_report_;
   raw_ptr<find_in_page::FindTabHelper> find_helper_ = nullptr;
   raw_ptr<zoom::ZoomController> zoom_ = nullptr;
   raw_ptr<blocked_content::PopupBlockerTabHelper, DisableDanglingPtrDetection> popups_ =
@@ -999,6 +1009,18 @@ class LinuxAppHost : public BrowserCollectionObserver,
     closing_all_browsers_subscription_ = chrome::AddClosingAllBrowsersCallback(
         base::BindRepeating(&LinuxAppHost::OnClosingAllBrowsers,
                             weak_factory_.GetWeakPtr()));
+    tab_hidden_subscription_ =
+        extensions::ExtensionTabUtil::RegisterTabHiddenChangedCallback(
+            base::BindRepeating(&LinuxAppHost::OnTabHiddenByExtensionChanged,
+                                weak_factory_.GetWeakPtr()));
+    tab_activation_subscription_ =
+        extensions::ExtensionTabUtil::RegisterTabActivationRequestedCallback(
+            base::BindRepeating(&LinuxAppHost::OnTabActivationRequested,
+                                weak_factory_.GetWeakPtr()));
+    pending_hide_dropped_subscription_ =
+        extensions::ExtensionTabUtil::RegisterPendingTabHideDroppedCallback(
+            base::BindRepeating(&LinuxAppHost::OnPendingTabHideDropped,
+                                weak_factory_.GetWeakPtr()));
 
     dlerror();
     library_handle_ = dlopen(library_path.value().c_str(), RTLD_NOW | RTLD_LOCAL);
@@ -1079,6 +1101,12 @@ class LinuxAppHost : public BrowserCollectionObserver,
       return;
     }
     closing_all_browsers_subscription_ = {};
+    tab_hidden_subscription_ = {};
+    tab_activation_subscription_ = {};
+    pending_hide_dropped_subscription_ = {};
+    for (base::OnceClosure& done : activation_waits_.TakeAll()) {
+      std::move(done).Run();
+    }
     WatchPageShortcuts(false);
     terminate_check_timer_.Stop();
     pending_terminate_attempt_.reset();
@@ -1674,6 +1702,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     if (!observer || observer->key().empty()) {
       return;
     }
+    NoteActivationGone(observer->key());
     auto found = tabs_.find(observer->key());
     if (found != tabs_.end() && found->second == observer->web_contents()) {
       tabs_.erase(found);
@@ -1865,6 +1894,72 @@ class LinuxAppHost : public BrowserCollectionObserver,
     command_line->AppendSwitchASCII("ozone-platform", "x11");
     command_line->AppendSwitch(kWaylandFellBackSwitch);
     return true;
+  }
+
+  void OnTabHiddenByExtensionChanged(content::WebContents* contents) {
+    if (AppTabObserver* observer = AppTabObserver::FromWebContents(contents)) {
+      observer->SendHiddenByExtension();
+    }
+  }
+
+  void OnPendingTabHideDropped(content::WebContents* contents) {
+    if (AppTabObserver* observer = AppTabObserver::FromWebContents(contents)) {
+      observer->SendHiddenByExtensionNow();
+    }
+  }
+
+  void OnTabActivationRequested(content::WebContents* contents,
+                                base::OnceClosure done) {
+    AppTabObserver* observer = AppTabObserver::FromWebContents(contents);
+    Browser* browser = BrowserOf(contents);
+    auto found = browser ? hosted_.find(browser) : hosted_.end();
+    if (!observer || observer->key().empty() || found == hosted_.end() ||
+        found->second.shown == observer->key()) {
+      std::move(done).Run();
+      return;
+    }
+    const uint64_t window = found->second.parent;
+    std::set<std::string> shown_before;
+    if (window != 0) {
+      for (const auto& [other, hosted] : hosted_) {
+        if (hosted.parent == window && !hosted.shown.empty()) {
+          shown_before.insert(hosted.shown);
+        }
+      }
+    }
+    activation_waits_.Add(observer->key(), window, std::move(shown_before),
+                          std::move(done));
+    observer->Send(linux_app::kActivationRequestedEvent, base::DictValue());
+  }
+
+  void NoteActivationShown(const std::string& key, uint64_t window) {
+    for (uint64_t id : activation_waits_.NoteShown(key, window)) {
+      base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+          FROM_HERE, base::BindOnce(&LinuxAppHost::SettleActivation,
+                                    weak_factory_.GetWeakPtr(), id));
+    }
+    FinishReadyActivations();
+  }
+
+  void NoteActivationOffScreen(const std::string& key) {
+    activation_waits_.NoteOffScreen(key);
+    FinishReadyActivations();
+  }
+
+  void NoteActivationGone(const std::string& key) {
+    activation_waits_.NoteGone(key);
+    FinishReadyActivations();
+  }
+
+  void SettleActivation(uint64_t id) {
+    activation_waits_.Settle(id);
+    FinishReadyActivations();
+  }
+
+  void FinishReadyActivations() {
+    for (base::OnceClosure& done : activation_waits_.TakeReady()) {
+      std::move(done).Run();
+    }
   }
 
   void OnClosingAllBrowsers(bool closing) {
@@ -2198,7 +2293,8 @@ class LinuxAppHost : public BrowserCollectionObserver,
         manager->OnTabDeactivated(shown);
       }
     }
-    hosted.shown.clear();
+    const std::string was_shown = std::exchange(hosted.shown, std::string());
+    NoteActivationOffScreen(was_shown);
     ++hosted.focus_generation;
     if (IsRunningOnWayland()) {
       HideWaylandPage(browser, !hosted.app_owned_placement || reparent_to_root);
@@ -2308,11 +2404,23 @@ class LinuxAppHost : public BrowserCollectionObserver,
       return;
     }
     const std::string url = StringArg(args, "url");
+    std::optional<linux_app::LazyTabHistory> lazy;
+    if (args.FindBool("lazy").value_or(false)) {
+      if (!container.empty()) {
+        reply.SendError("a lazy tab can't open in a container");
+        return;
+      }
+      lazy = linux_app::LazyTabHistoryFrom(args);
+      if (!lazy) {
+        reply.SendError("a lazy tab needs a saved state or a url");
+        return;
+      }
+    }
     ResolveDesktopProfile(
         profile_name, true,
         base::BindOnce(&LinuxAppHost::FinishCreateTab, weak_factory_.GetWeakPtr(),
-                       key, url, container, names_partition, parent,
-                       std::move(reply)));
+                       key, url, std::move(lazy), container, names_partition,
+                       parent, std::move(reply)));
   }
 
   static bool InPartition(content::WebContents* contents,
@@ -2330,6 +2438,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
 
   void FinishCreateTab(std::string key,
                        std::string url,
+                       std::optional<linux_app::LazyTabHistory> lazy,
                        std::string container,
                        bool names_partition,
                        uint64_t parent,
@@ -2370,26 +2479,31 @@ class LinuxAppHost : public BrowserCollectionObserver,
     int64_t opening_navigation_id = 0;
     {
       base::AutoReset<bool> creating(&creating_tab_, true);
-      const GURL target(url.empty() ? "about:blank" : url);
-      std::unique_ptr<content::WebContents> isolated;
-      if (!container.empty()) {
-        isolated = ardia::NewContainerContents(profile, container, target);
-        if (!isolated) {
-          CloseNewPage(browser);
-          reply.SendError("the container partition is unavailable");
-          return;
+      if (lazy) {
+        contents = linux_app::AddLazyTab(browser, *lazy);
+      } else {
+        const GURL target(url.empty() ? "about:blank" : url);
+        std::unique_ptr<content::WebContents> isolated;
+        if (!container.empty()) {
+          isolated = ardia::NewContainerContents(profile, container, target);
+          if (!isolated) {
+            CloseNewPage(browser);
+            reply.SendError("the container partition is unavailable");
+            return;
+          }
         }
+        NavigateParams params =
+            isolated
+                ? NavigateParams(browser, std::move(isolated))
+                : NavigateParams(browser, target, ui::PAGE_TRANSITION_TYPED);
+        params.disposition = WindowOpenDisposition::kNewBackgroundTab;
+        params.window_action = NavigateParams::WindowAction::kNoAction;
+        base::WeakPtr<content::NavigationHandle> opening = Navigate(&params);
+        if (opening) {
+          opening_navigation_id = opening->GetNavigationId();
+        }
+        contents = params.navigated_or_inserted_contents;
       }
-      NavigateParams params =
-          isolated ? NavigateParams(browser, std::move(isolated))
-                   : NavigateParams(browser, target, ui::PAGE_TRANSITION_TYPED);
-      params.disposition = WindowOpenDisposition::kNewBackgroundTab;
-      params.window_action = NavigateParams::WindowAction::kNoAction;
-      base::WeakPtr<content::NavigationHandle> opening = Navigate(&params);
-      if (opening) {
-        opening_navigation_id = opening->GetNavigationId();
-      }
-      contents = params.navigated_or_inserted_contents;
     }
     if (!contents) {
       CloseNewPage(browser);
@@ -2399,7 +2513,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     hosted_[browser].owner_key = key;
     tabs_[key] = contents;
     AppTabObserver* observer = AppTabObserver::Bind(contents, key);
-    if (url.empty()) {
+    if (url.empty() && !lazy) {
       observer->WatchOpeningBlank(opening_navigation_id);
     }
     observer->NoteNavigation();
@@ -2502,6 +2616,8 @@ class LinuxAppHost : public BrowserCollectionObserver,
     NoteTabInShownSlot(contents);
     NoteTabShownByHost(contents, true);
     contents->UpdateWebContentsVisibility(content::Visibility::VISIBLE);
+    contents->GetController().LoadIfNecessary();
+    NoteActivationShown(key, parent);
     return OkDict();
   }
 
@@ -2529,6 +2645,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
         observer->set_closed_by_host();
         observer->ReleaseKey();
       }
+      NoteActivationGone(key);
       return OkDict();
     }
     const bool kept_for_reopen =
@@ -2812,6 +2929,8 @@ class LinuxAppHost : public BrowserCollectionObserver,
     }
     result.Set("keyboardWanted", std::move(wanted));
     result.Set("keepAlive", keep_alive_ != nullptr);
+    result.Set("capabilities",
+               base::ListValue().Append(linux_app::kLazyTabsCapability));
     result.Set("askBeforeTerminating", ask_before_terminating_);
     return result;
   }
@@ -3164,6 +3283,22 @@ class LinuxAppHost : public BrowserCollectionObserver,
       reply.SendDict(OkDict());
       return;
     }
+    if (op == "showHiddenByExtension") {
+      extensions::ExtensionTabUtil::ShowTab(contents);
+      reply.SendDict(OkDict());
+      return;
+    }
+    if (op == "hideForExtension") {
+      using HideResult = extensions::ExtensionTabUtil::HideForExtensionResult;
+      const HideResult result =
+          extensions::ExtensionTabUtil::HideTabForExtension(
+              contents, StringArg(args, "extension"));
+      base::DictValue answer = OkDict();
+      answer.Set("hidden", result == HideResult::kHidden);
+      answer.Set("pending", result == HideResult::kPending);
+      reply.SendDict(std::move(answer));
+      return;
+    }
     if (op == "closeDevTools") {
       if (Browser* browser = BrowserOf(contents);
           browser && DevToolsWindow::GetInstanceForInspectedWebContents(contents)) {
@@ -3304,6 +3439,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
         if (tab != tabs_.end() && tab->second == contents) {
           tabs_.erase(tab);
         }
+        NoteActivationGone(observer->key());
         observer->ReleaseKey();
       }
     }
@@ -3918,12 +4054,17 @@ class LinuxAppHost : public BrowserCollectionObserver,
     }
     const std::string key = old_observer->key();
     const bool was_closed_by_host = old_observer->closed_by_host();
+    if (!extensions::ExtensionTabUtil::IsTabHidden(old_contents)) {
+      extensions::ExtensionTabUtil::ShowTab(old_contents);
+    }
     old_observer->ReleaseKey();
     tabs_[key] = new_contents;
     AppTabObserver* new_observer = AppTabObserver::Bind(new_contents, key);
     if (was_closed_by_host) {
       new_observer->set_closed_by_host();
     }
+    new_observer->ContinueHiddenReport(*old_observer);
+    new_observer->SendHiddenByExtension();
     if (auto found = hosted_.find(browser);
         found != hosted_.end() && found->second.shown == key) {
       performance_manager::PageLiveStateDecorator::SetIsActiveTab(new_contents,
@@ -3994,6 +4135,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
         if (tab != tabs_.end() && tab->second == removed.contents) {
           tabs_.erase(tab);
         }
+        NoteActivationGone(key);
       }
     }
   }
@@ -4044,6 +4186,10 @@ class LinuxAppHost : public BrowserCollectionObserver,
   std::optional<uint64_t> pending_terminate_attempt_;
   base::RepeatingTimer terminate_check_timer_;
   base::CallbackListSubscription closing_all_browsers_subscription_;
+  base::CallbackListSubscription tab_hidden_subscription_;
+  base::CallbackListSubscription tab_activation_subscription_;
+  base::CallbackListSubscription pending_hide_dropped_subscription_;
+  ActivationWaits<base::OnceClosure> activation_waits_;
 
   std::unique_ptr<ScopedKeepAlive> keep_alive_;
   scoped_refptr<base::SingleThreadTaskRunner> ui_task_runner_;
@@ -4096,6 +4242,9 @@ AppTabObserver* AppTabObserver::Bind(content::WebContents* contents,
   AppTabObserver* observer = FromWebContents(contents);
   observer->key_ = std::move(key);
   observer->ObserveHelpers();
+  extensions::ExtensionTabUtil::SetTabShownByHost(
+      contents, ShownByHost(contents).value_or(false));
+  observer->SendHiddenByExtension();
   return observer;
 }
 
@@ -4129,6 +4278,41 @@ void AppTabObserver::Send(std::string_view name, base::DictValue data) {
   payload.Set("name", name);
   payload.Set("data", std::move(data));
   TheHost().Emit("tab", std::move(payload));
+}
+
+base::DictValue HiddenByExtensionData(content::WebContents* contents,
+                                      bool hidden) {
+  base::DictValue data;
+  data.Set("hidden", hidden);
+  if (std::optional<extensions::ExtensionId> extension =
+          extensions::ExtensionTabUtil::GetTabHiddenBy(contents);
+      hidden && extension) {
+    data.Set("extension", *extension);
+  }
+  return data;
+}
+
+void AppTabObserver::SendHiddenByExtension() {
+  if (key_.empty() || !web_contents()) {
+    return;
+  }
+  if (std::optional<bool> hidden = hidden_report_.Change(
+          extensions::ExtensionTabUtil::IsTabHidden(web_contents()))) {
+    Send("hiddenByExtension", HiddenByExtensionData(web_contents(), *hidden));
+  }
+}
+
+void AppTabObserver::SendHiddenByExtensionNow() {
+  if (key_.empty() || !web_contents()) {
+    return;
+  }
+  const bool hidden = extensions::ExtensionTabUtil::IsTabHidden(web_contents());
+  hidden_report_.Change(hidden);
+  Send("hiddenByExtension", HiddenByExtensionData(web_contents(), hidden));
+}
+
+void AppTabObserver::ContinueHiddenReport(const AppTabObserver& earlier) {
+  hidden_report_.Continue(earlier.hidden_report_);
 }
 
 void AppTabObserver::NoteNavigation() {

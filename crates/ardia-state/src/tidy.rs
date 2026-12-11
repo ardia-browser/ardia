@@ -37,7 +37,7 @@ pub struct Tidied {
 }
 
 fn is_unpinned_tab(tab: Option<&Tab>) -> bool {
-    tab.is_some_and(|t| t.pin.is_none() && t.live_item.is_none())
+    tab.is_some_and(|t| t.pin.is_none() && t.live_item.is_none() && t.listed())
 }
 
 fn is_pinned_row(tab: Option<&Tab>) -> bool {

@@ -442,7 +442,7 @@ Status: **Win** exists in the shipping Windows engine (`host.cc` `Host::Call`, `
 
 | Verb | Args | Reply | Serves | Mac equivalent | Status |
 |---|---|---|---|---|---|
-| `tab.create` | `{key, url?, profile?, container?, background?}` or `{key, adopt}`; `container` is the container id within `profile` (null for the profile's default storage; a request without the field never checks the page's partition); window = parent | `{tab}`, the Chromium tab id as an int32 | `open_tab`, `adopt_tab`, `adopt_offer` | `window_call {op:"openTab", container?}` / `{op:"adoptTab"}` | Win (ordinary tabs); container tabs Linux and Mac only |
+| `tab.create` | `{key, url?, profile?, container?, background?}`, `{key, lazy: true, url or state, title?, profile?}` (refused with a non-empty `container`) or `{key, adopt}`; `container` is the container id within `profile` (null for the profile's default storage; a request without the field never checks the page's partition); window = parent | `{tab}`, the Chromium tab id as an int32 | `open_tab`, `adopt_tab`, `adopt_offer` | `window_call {op:"openTab", container?}` / `{op:"adoptTab"}` | Win (ordinary tabs); container tabs Linux and Mac only |
 | `tab.show` | `{key, visible, x?, y?, width?, height?, unit?, radius?, holes?}`; frame in the window's DIPs unless `unit:"px"`; `radius` rounds the page's corners; `holes` is a list of `[x, y, width, height, radius?]` in the same units, cut out of the page so app content over it shows through | `{ok: true}` | `show_tab`, `NoteShown`, `ActivateTab`, `PlaceTab` | the tab's view is placed by the app on the Mac | Win |
 | `tab.close` | `{key}` | `{ok}` | `Close`, `CloseNow`, `WindowCommand::Close` | `tab_call {op:"close"}` | Win |
 | `window.hidden` | `{}` | `{window}`, a decimal string in `[2^62, 2^63)` | `create_window` on Linux: a host-side hidden parent that `tab.create` accepts on X11 and Wayland and that is never mapped; `window.op {op:"setInternal"}` answers `{ok}` for it and `window.op {op:"close"}` force-closes the pages it still owns and releases it | an engine window the app never shows | Linux |
@@ -454,7 +454,7 @@ Status: **Win** exists in the shipping Windows engine (`host.cc` `Host::Call`, `
 | `tabs.list` | `{}` | `{tabs:[{key, tab, url, title, loading, discarded, visible, session, shown}]}` | tests, recovery | `tabsForProfile` | Win |
 | `keyboard.page` | `{}` | `{ok, key}` | which page has the keyboard | first responder on the Mac | Win |
 | `keyboard.forget` | `{}`; window = the window | `{ok}` | drops a window's keyboard wish | none | Win |
-| `host.info` | `{}` | `{chromium, userDataDir, privateSessions, pageWindows, popupBrowsers, offers, testInstance, keyboardPage, keyboardMayMove, keyboardWanted}`; v2 adds `chromiumVersion` and `keepAlive`; `tabContainers: true` from a host that keeps container tabs in their own storage partition | `query(ChromiumVersion \| KeepAliveState)` | `engine_call` `EngineQuery` | Win (v2 fields new) |
+| `host.info` | `{}` | `{chromium, userDataDir, privateSessions, pageWindows, popupBrowsers, offers, testInstance, keyboardPage, keyboardMayMove, keyboardWanted}`; v2 adds `chromiumVersion` and `keepAlive`; `tabContainers: true` from a host that keeps container tabs in their own storage partition; `capabilities`, a list of strings, holds `ArdiaShell.lazyTabs` on hosts that take `tab.create {lazy}` | `query(ChromiumVersion \| KeepAliveState)` | `engine_call` `EngineQuery` | Win (v2 fields new) |
 | `renderer.efficiency` | `{key}` | `{ok, renderer}` | renderer telemetry | `tab_call` | Win |
 | `renderer.efficiencyCounts` | `{}` | `{ok, counts}` | renderer telemetry | `engine_call` | Win |
 | `autoplay.everywhere` | `{enabled}` | `{ok, everywhere}`: the setting now in force | autoplay setting | `profile_call` | Win |
@@ -481,6 +481,8 @@ Status: **Win** exists in the shipping Windows engine (`host.cc` `Host::Call`, `
 | `openBlockedPopup` | `id, always` | `{ok}` | `OpenBlockedPopup` | Win |
 | `discard` | `unload` | `{outcome}` | `TabAction::Discard`, `UnloadKeepingHistory` | Win |
 | `sleepIfHidden` | `seconds` | `{keptBy}` | `sleep_if_hidden` | Win |
+| `showHiddenByExtension` | | `{ok}` | `ShowHiddenByExtension` | Win |
+| `hideForExtension` | `extension` | `{ok, hidden, pending}` | `hide_for_extension` | Win |
 | `setFrozen` | `frozen` | `{ok}` | `SetFrozen` | Win |
 | `resolveUnresponsive` | `terminate` | `{ok}` | `ResolveUnresponsive` | Win |
 | `print`, `runPageCommand`, `mediaCommand`, `clearSiteData`, `pageCookies`, `externalAppAlive`, `externalAppForget` | per method | per method | page menu, media keys, site settings, external apps | Win |
@@ -533,7 +535,7 @@ answers `{"ok": true}` on desktop; the Mac answers `null` for most of them.
 | `duplicateTab` | `window.op` | `source` (key), `profile, foreground, key, container?` | `{tab}` | `duplicate_tab` |
 | `chromeWindowId` | `window.op` | `profile` | `{id}` | `chrome_window_id` |
 | `executeChromeCommand` | `window.op` | `command, profile` | `{ok}` | `execute_chrome_command` |
-| every `TabCommand` not in `tab.call` (`setZoom`, `loadIfNeeded`, `closeDevTools`, `callPage`, `callFrame`, `grantUserActivation`, `deliverHeldPageMessages`, `exitPictureInPicture`, `exitFullscreen`, `exitExclusiveAccess`, `resolvePasswordPrompt`, `resolveAutofillPrompt`, `setPageBackgroundColor`, `setPageColor`, `setContentsBackgroundColor`, `noteInShownSlot`, `setTemporary`, `setTemporarySource`, `executeJavaScript` with `frame`) | `tab.op` | the command's fields | `{ok}` | `tab_command` |
+| every `TabCommand` not in `tab.call` (`setZoom`, `loadIfNeeded`, `closeDevTools`, `callPage`, `callFrame`, `grantUserActivation`, `deliverHeldPageMessages`, `exitPictureInPicture`, `exitFullscreen`, `exitExclusiveAccess`, `resolvePasswordPrompt`, `resolveAutofillPrompt`, `setPageBackgroundColor`, `setPageColor`, `setContentsBackgroundColor`, `noteInShownSlot`, `showHiddenByExtension`, `setTemporary`, `setTemporarySource`, `executeJavaScript` with `frame`) | `tab.op` | the command's fields | `{ok}` | `tab_command` |
 | every `TabAction` (`discard`, `unloadKeepingHistory`, `showCastDialog`, `showAutofillSuggestions`, `stopCapture`, `hasLiveFrame`, `executeChromeCommand`, `shareThisTabInsteadFor`, `openPopupWindow`) | `tab.op` | the action's fields (`capturer`/`opener` as keys, `home` as a `windowHandle` string) | `true`/`false` | `tab_action` |
 | `info` | `tab.op` | none | `TabInfo` | `tab_info` (the app keeps its own copy from events; this re-syncs) |
 | `passwordPrompt` / `autofillPrompt` | `tab.op` | none | the prompt or null | `password_prompt`, `autofill_prompt` |
@@ -541,6 +543,7 @@ answers `{"ok": true}` on desktop; the Mac answers `null` for most of them.
 | `executeExtensionAction` | `tab.op` | `extensionId` | outcome string | `execute_extension_action` |
 | `actionStates` | `tab.op` | `ids` | a map from extension id to `ExtensionActionState`, as the Mac bridge answers | `extension_action_states` |
 | `sidePanelUrl` | `tab.op` | `extensionId` | URL or null | `side_panel_url` |
+| `hideForExtension` | `tab.op` | `extension` | `{ok, hidden, pending}` | `hide_for_extension` (see the hidden-tab notes under the `tab` topic) |
 | `askBeforeLeaving` | `tab.op` | none | `{leave}` | `ask_before_leaving` |
 | `enterPip` | `tab.op` | `clickTime` | `PipEntry` | `enter_pip` |
 | `coverPage` / `uncoverPage` | `tab.op` | `keepShape` / `cover, fade` (`cover` a decimal string) | `{covered, cover}` with `cover` a decimal string / `{ok}` | `cover_page`, `uncover_page` |
@@ -661,9 +664,9 @@ Each event goes on exactly one topic, and each has one source. These names are d
 
 - `TAB_TOPIC_EVENTS`, the tab state the app derives from the `tab` topic, so it has one source: `title`, `url`,
   `loading`, `progress`, `navigationState`, `committed`, `themeColor`, `zoom`, `audio`, `favicon`, `statusText`,
-  `findMatches`, `failLoad`, `rendererGone`, `security`, `focus`, `discarded`, `becameDownload`, `popupBlocked`,
-  `unresponsive`, `responsive`, `fullscreen`, and the app-driven `tabInserted`, `tabRemoved`, `tabActivated`,
-  `willClose`. `shownTitle` has no `tab` counterpart, so it stays on `bridge`.
+  `findMatches`, `failLoad`, `rendererGone`, `security`, `focus`, `discarded`, `hiddenByExtension`, `becameDownload`,
+  `popupBlocked`, `unresponsive`, `responsive`, `fullscreen`, and the app-driven `tabInserted`, `tabRemoved`,
+  `tabActivated`, `willClose`. `shownTitle` has no `tab` counterpart, so it stays on `bridge`.
 - `APP_OWNED_EVENTS`: `started`. `DesktopEngine::run_with_args` publishes `Started` itself, so the engine's copy
   would be a second one.
 - `MAC_ONLY_EVENTS`: `windowCreatedByEngine` and `windowClosed`, because on desktop the app creates and closes every
@@ -687,6 +690,8 @@ Each event goes on exactly one topic, and each has one source. These names are d
 | `loadError` | `url, code, text` | `LoadFailed` |
 | `fullscreen` | `fullscreen` | `FullscreenChanged` |
 | `discarded` / `ready` | `reason?` | `DiscardedChanged` |
+| `hiddenByExtension` | `hidden, extension?` | `HiddenByExtensionChanged` |
+| `activationRequested` | | `ActivationRequested` |
 | `downloadNavigation` | `url` | `NavigationBecameDownload` |
 | `popupBlocked` | `id, url, origin` | `PopupBlocked` |
 | `security` | | `SecurityChanged` |
@@ -695,6 +700,92 @@ Each event goes on exactly one topic, and each has one source. These names are d
 | `focus` | | `FocusGained` |
 | `windowClose` | | `TabWillClose`, `TabRemoved` |
 | anything else (`autoplayBlocked`, `command`, `externalApp`, `openWindow`, `pagePress`, …) | | `ServiceEvent { topic: "tab.<name>" }` |
+
+Tabs an extension hid with `chrome.tabs.hide` (`chromium-extension-tabs-hide.patch`, `spec/engine/build.md`):
+
+- The engine refuses to hide a tab that is on screen, and "on screen" is what the host reports, not page visibility.
+  The Linux app host reports it with every `tab.show` (`visible: true` puts the tab on screen, `visible: false` takes
+  it off) and reports `false` when it binds a tab key, through `ExtensionTabUtil::SetTabShownByHost`. Putting a
+  hidden tab on screen shows it. The Windows host reports it the same way from its `tab.show` and hide. The Mac host reports it from the `noteShown` tab op (`TabCommand::NoteShown`, the
+  app's shown slots) through `ArdiaCoreTab` `setShownByHostForExtensions:`; ArdiaCore's own `NoteTabShownByHost`
+  (whether the user can see the page) plays no part. A tab no host reports on falls back to Chrome's active tab.
+- The host sends `hiddenByExtension {hidden, extension}` once per change, `{hidden: true}` when it binds a key to a
+  tab already hidden, and `{hidden: false}` when new contents replace a hidden tab's (the hidden state stays with the
+  old contents). `extension` is the id of the extension that hid the tab (`ExtensionTabUtil::GetTabHiddenBy`) and is
+  there only while `hidden` is true. The Mac sends the same field in its `hiddenByExtension` bridge event
+  (`{event, tab, hidden, extension?}`) and in the tab snapshot (`info`), as `extension` beside `hiddenByExtension`
+  (null while the tab is shown).
+- The app keeps that id with the tab in its own session and, when it restores the tab, asks the engine to hide it
+  again with `hideForExtension {extension}`: `tab.op hideForExtension` on Linux v2, the `hideForExtension` `tab.call`
+  method on Windows, the `hideForExtension` tab op on the Mac (`ArdiaCoreTab` `hideForExtension:`, its answer under
+  `value`). The reply is `{hidden, pending}` (plus `ok` on Linux and Windows). `ExtensionTabUtil::HideTabForExtension`
+  hides the tab exactly as that extension's `tabs.hide` would (the same eligibility rules, the same `onUpdated` and
+  `hiddenByExtension`) when the extension is enabled and holds `tabs` or `tabHide`: `{hidden: true}`, also when that
+  extension already hid it. While extensions are still loading at startup, or the extension is terminated, the
+  request waits on the tab (`{pending: true}`) and applies when the extension loads; it is dropped when the extension
+  is uninstalled, disabled or blocklisted, loads without the permission, is still missing once the extension system
+  is ready, or when the tab is shown, activated or pinned first. A tab that can't be hidden (on screen, pinned,
+  capturing, closing, hidden by another extension) or an extension that is installed but disabled answers
+  `{hidden: false, pending: false}`.
+- A pending hide that ends without hiding the tab (the tab is shown, activated or pinned first, the extension is
+  disabled, uninstalled or blocklisted, loads without the permission or is still missing once extensions are ready,
+  the hide is refused when it applies, or new contents replace the tab's, as a discard does) is reported through
+  `ExtensionTabUtil::RegisterPendingTabHideDroppedCallback`. The Linux app host and the Windows host then send
+  `hiddenByExtension` with the tab's current state, `{hidden: false}` unless another extension hid it, even though
+  nothing changed since their last report. On a replacement the Linux app host drops the pending hide itself
+  (`ExtensionTabUtil::ShowTab` on the old contents while the key is still bound to them), because the pending state
+  stays with the old contents (the Windows host and the Mac handle no replacement). The Mac sends its
+  `hiddenByExtension` event the same way (`TabBridge` subscribes to both callbacks). So an app that kept a restored tab hidden while `hideForExtension` answered
+  `{pending: true}` always hears how it ended.
+- `tab.create {key, lazy: true, ...}` (Linux app host and Windows host, `ac_linux_lazy_tabs.h`) opens a tab for a
+  restore without loading it: from `state`, the same base64 tab-history blob the Mac's `restoreTab` takes (version 1,
+  selected index, count, then `sessions::SerializedNavigationEntry` pickles), or from `url`, with an optional `title`
+  for the selected entry. The host adds it to a hidden hosted window through `chrome::AddRestoredTab` with
+  `RestoredTabLoadPolicy::kDeferUntilActivation`, as session restore leaves a background tab, binds the key, and
+  sends the usual `navigation` event with the restored URL and title. The reply is `{tab}` as for any `tab.create`;
+  neither a URL nor a state that decodes answers `{error: "a lazy tab needs a saved state or a url"}`. The page loads
+  when `tab.show` puts it on screen (the host calls `LoadIfNecessary` after the show), or on Linux on
+  `tab.op loadIfNeeded` (the Windows host has no `loadIfNeeded`).
+  Extensions see it in `tabs.query` with `status: "unloaded"`, and it can be hidden for an extension, since an
+  unloaded tab that isn't on screen is eligible. The app finds out from `host.info` `capabilities` containing
+  `ArdiaShell.lazyTabs`; an older host lists no `capabilities`. The Mac has no lazy `tab.create`: an asleep restored
+  tab has no engine tab there until the app wakes it with `restoreTab`.
+- `chrome.tabs.update(id, {active: true})` (or `selected: true`) on a tab that isn't on screen asks the hosts that
+  subscribed (`ExtensionTabUtil::RegisterTabActivationRequestedCallback`: the Linux app host and the Windows host;
+  the Mac and the legacy Linux shell don't) to switch to it, because each tab is alone in its own Chromium window
+  there and activating it in Chromium changes nothing. The host sends `activationRequested` with empty data on the
+  tab's key, and the app makes it the selected tab of its window. The extension's call resolves once the host runs
+  the done closure, or after one second. The host runs it when the requested tab is on screen and every tab that was
+  on screen in that app window when the request came is off screen, closed or shown in another window; a tab still on
+  screen once the UI task that put the requested tab on screen has ended is a pane the app keeps beside it (a split
+  view) and doesn't hold the call. A closed requested tab ends it too, and the host's stop ends every wait
+  (`ac_linux_activation_waits.h`, shared by both hosts). So a `tabs.hide` of the previous tab right after
+  `tabs.update` resolves is accepted.
+- `TabCommand::ShowHiddenByExtension` (`tab.op showHiddenByExtension`, no fields, `{ok}`) shows the tab, which then
+  sends `hiddenByExtension {hidden: false}`; on a tab that isn't hidden it does nothing and sends no event. On the Mac it is the `showHiddenByExtension` tab op (`ArdiaCoreTab`
+  `showHiddenByExtension`), on Windows the `showHiddenByExtension` `tab.call` method. `BrowserEngine::supports_show_hidden_by_extension` is true for the Mac, Windows and v2 Linux hosts
+  only: a v1 Linux host answers `Unsupported`, so the app neither offers Show Hidden Tabs nor sends the command there.
+- In Rust: `HiddenByExtensionChanged { tab, hidden, extension }` and `TabInfo::hiding_extension` (`extension` on the
+  wire) carry the id, `None` while shown or from an older host. `BrowserEngine::hide_for_extension(tab, extension)`
+  answers `ExtensionHide { hidden, pending }`; `TabCommand::HideForExtension { extension }` sends the same request and
+  drops the answer, and a blank id is a `BadArgument` before anything is sent. `supports_hide_for_extension` follows
+  the same backend rules as `supports_show_hidden_by_extension`; the mock has `lack_hide_for_extension` and
+  `answer_hide_for_extension`. `activationRequested` arrives as `ActivationRequested { reason: "extension",
+  from_other_app: false }`: the app selects the tab in its own window and, unlike every other reason, neither focuses
+  that window nor raises the app. On a switch the app takes the previous tab's page off screen (`tab.show` without a
+  frame) first and places the new one after it: later in the same reconcile pass when the UI already reported the new
+  tab's page slot, otherwise in the pass after the UI lays it out. A host never sees both at once outside a split
+  view.
+- `BrowserEngine::supports_lazy_tabs` is true on Linux and Windows when `host.info` lists `ArdiaShell.lazyTabs` in
+  `capabilities` (asked once, then kept). `open_lazy_tab(window, LazyTab { url, title, state, profile })` sends
+  `tab.create {key, url, profile, background: true, lazy: true, title?, state?}`; it needs a URL or a saved state, and
+  the tab is opening until the host answers, as with `open_tab`. The app uses it only for tabs restored hidden by an
+  extension: it reads the tab's saved history first (the same base64 blob `restoreTab` takes, from the tab's history
+  file or `ac_tab_restore_take`) and passes it as `state`, or the URL and title when none was saved, then sends
+  `hideForExtension` as soon as the tab is live. On the Mac, which has no lazy tabs, it uses `restoreTab` with that
+  state and `foreground: false` and doesn't ask it to load; a Mac tab without saved history is shown instead. The mock
+  offers lazy tabs after `offer_lazy_tabs(true)`, fails them after `fail_lazy_tabs(true)`, and records
+  `MockCall::OpenLazyTab`.
 
 ### `bridge` topic names
 

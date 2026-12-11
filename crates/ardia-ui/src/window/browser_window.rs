@@ -2389,6 +2389,7 @@ impl BrowserWindowView {
         self.panel.incognito = state
             .window(self.window_id.as_str())
             .is_some_and(|w| w.kind == ardia_state::windows::WindowKind::Incognito);
+        self.panel.shows_hidden_tabs = self.host.shows_hidden_tabs();
         self.panel.prepare_variant(
             &state,
             variant,

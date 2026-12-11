@@ -260,6 +260,7 @@ impl<'a> Inactivity<'a> {
             || self.kept.contains(&family_key(t))
             || s.in_pinned_container(t.id.as_str())
             || t.live.audible
+            || !t.listed()
     }
 
     fn expires(&self, s: &BrowserState, t: &Tab) -> bool {
@@ -328,7 +329,7 @@ fn candidates_with(
     if include_duplicates {
         let mut by_page: Vec<(&str, Vec<&Tab>)> = Vec::new();
         for t in &tabs {
-            if t.url.is_empty() {
+            if t.url.is_empty() || !t.listed() {
                 continue;
             }
             let key = without_fragment(&t.url);

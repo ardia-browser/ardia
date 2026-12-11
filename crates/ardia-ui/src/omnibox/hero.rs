@@ -118,6 +118,7 @@ impl BrowserWindowView {
             .state
             .window(self.window_id.as_str())
             .is_some_and(|w| w.kind == WindowKind::Incognito);
+        self.panel.shows_hidden_tabs = self.host.shows_hidden_tabs();
         let style = field_style(&self.look, Variant::Hero);
         let state = std::sync::Arc::clone(&self.state);
         self.panel.open_hero(&state, &tab, style, window, cx);

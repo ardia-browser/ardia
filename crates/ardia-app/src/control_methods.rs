@@ -57,6 +57,7 @@ const AUTOMATION: &[(&str, Decision)] = &[
     ("closeTab", Decision::Run),
     ("closeAllTabs", Decision::Run),
     ("closeDuplicateTabs", Decision::Run),
+    ("showHiddenTabs", Decision::Run),
     ("print", Decision::NeedsPerson),
     ("copyUrl", Decision::Run),
     ("copyUrlAsMarkdown", Decision::Run),

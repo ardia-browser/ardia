@@ -168,6 +168,7 @@
 #include "chrome/browser/devtools/devtools_contents_resizing_strategy.h"
 #include "chrome/browser/devtools/devtools_window.h"
 #include "chrome/browser/download/download_core_service.h"
+#include "chrome/browser/extensions/extension_tab_util.h"
 #include "chrome/browser/lifetime/application_lifetime.h"
 #include "chrome/browser/lifetime/application_lifetime_desktop.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
@@ -8562,6 +8563,9 @@ std::vector<std::pair<std::string, base::Value>> TabBinding::SnapshotExtras() {
     discard_reported = true;
     events.emplace_back("discarded", base::Value(base::DictValue().Set("url", DiscardedUrl(contents_))));
   }
+  if (extensions::ExtensionTabUtil::IsTabHidden(contents_)) {
+    events.emplace_back("hiddenByExtension", base::Value(base::DictValue().Set("hidden", true)));
+  }
   for (auto& prompt : ardiacore::LinuxPagePromptSnapshot(contents_)) events.push_back(std::move(prompt));
   return events;
 }
@@ -8821,6 +8825,8 @@ class HostRegistry : public BrowserCollectionObserver,
   void Start() {
     pip_observation_.Observe(PictureInPictureWindowManager::GetInstance());
     observation_.Observe(GlobalBrowserCollection::GetInstance());
+    tab_hidden_subscription_ = extensions::ExtensionTabUtil::RegisterTabHiddenChangedCallback(
+        base::BindRepeating(&HostRegistry::ReportHiddenByExtension, base::Unretained(this)));
     GlobalBrowserCollection::GetInstance()->ForEach(
         [this](BrowserWindowInterface* browser) {
           Attach(browser->GetWeakPtr(), true);
@@ -8829,6 +8835,14 @@ class HostRegistry : public BrowserCollectionObserver,
   }
 
  private:
+  void ReportHiddenByExtension(content::WebContents* contents) {
+    for (const auto& [id, host] : Hosts()) {
+      if (TabBinding* binding = host->BindingForContents(contents)) {
+        binding->ReportPresentation("hiddenByExtension", base::DictValue().Set(
+            "hidden", extensions::ExtensionTabUtil::IsTabHidden(contents)));
+      }
+    }
+  }
   void ReportPictureInPicture(bool active) {
     if (!pip_opener_) return;
     for (const auto& [id, host] : Hosts()) {
@@ -8994,6 +9008,7 @@ class HostRegistry : public BrowserCollectionObserver,
                           PictureInPictureWindowManager::Observer> pip_observation_{this};
   base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver>
       observation_{this};
+  base::CallbackListSubscription tab_hidden_subscription_;
 };
 
 void EngineEvent(void*, const char* topic, const char* json) {

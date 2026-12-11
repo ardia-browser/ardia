@@ -744,6 +744,38 @@ pub trait BrowserEngine {
     fn note_shown(&self, tab: EngineTabId, shown: bool) -> EngineResult<()> {
         self.tab_command(tab, TabCommand::NoteShown { shown })
     }
+
+    fn supports_show_hidden_by_extension(&self) -> bool {
+        false
+    }
+
+    fn supports_hide_for_extension(&self) -> bool {
+        false
+    }
+
+    fn supports_lazy_tabs(&self) -> bool {
+        false
+    }
+
+    fn open_lazy_tab(
+        &self,
+        _window: EngineWindowId,
+        _request: LazyTab,
+    ) -> EngineResult<EngineTabId> {
+        Err(EngineError::Unsupported(
+            "open a tab without loading it with this host",
+        ))
+    }
+
+    fn hide_for_extension(
+        &self,
+        _tab: EngineTabId,
+        _extension: &str,
+    ) -> EngineResult<ExtensionHide> {
+        Err(EngineError::Unsupported(
+            "hide a tab again for an extension with this host",
+        ))
+    }
 }
 
 #[cfg(test)]

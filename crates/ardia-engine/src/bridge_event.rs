@@ -106,6 +106,7 @@ pub const TAB_TOPIC_EVENTS: &[&str] = &[
     "security",
     "focus",
     "discarded",
+    "hiddenByExtension",
     "becameDownload",
     "popupBlocked",
     "unresponsive",
@@ -482,6 +483,14 @@ fn decode_tab_event(name: &str, tab: EngineTabId, event: &Value) -> Option<Engin
             discarded: flag(event, "discarded"),
             reason: optional_text(event, "reason"),
         },
+        "hiddenByExtension" => {
+            let hidden = flag(event, "hidden");
+            EngineEvent::HiddenByExtensionChanged {
+                tab,
+                hidden,
+                extension: crate::types::extension_id_of(event.get("extension")).filter(|_| hidden),
+            }
+        }
         "unresponsive" => EngineEvent::Unresponsive { tab },
         "responsive" => EngineEvent::Responsive { tab },
         "mediaAccess" => EngineEvent::MediaAccessChanged {
@@ -686,6 +695,46 @@ mod tests {
                         microphone: false,
                         screen: false,
                     },
+                },
+            ),
+            (
+                json!({"event": "hiddenByExtension", "tab": 4, "hidden": true}),
+                EngineEvent::HiddenByExtensionChanged {
+                    tab: tab(4),
+                    hidden: true,
+                    extension: None,
+                },
+            ),
+            (
+                json!({"event": "hiddenByExtension", "tab": 4, "hidden": true, "extension": "stg"}),
+                EngineEvent::HiddenByExtensionChanged {
+                    tab: tab(4),
+                    hidden: true,
+                    extension: Some("stg".into()),
+                },
+            ),
+            (
+                json!({"event": "hiddenByExtension", "tab": 4, "hidden": true, "extension": ""}),
+                EngineEvent::HiddenByExtensionChanged {
+                    tab: tab(4),
+                    hidden: true,
+                    extension: None,
+                },
+            ),
+            (
+                json!({"event": "hiddenByExtension", "tab": 4, "hidden": 0}),
+                EngineEvent::HiddenByExtensionChanged {
+                    tab: tab(4),
+                    hidden: false,
+                    extension: None,
+                },
+            ),
+            (
+                json!({"event": "hiddenByExtension", "tab": 4, "hidden": false, "extension": "stg"}),
+                EngineEvent::HiddenByExtensionChanged {
+                    tab: tab(4),
+                    hidden: false,
+                    extension: None,
                 },
             ),
             (

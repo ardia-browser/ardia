@@ -311,7 +311,7 @@ fn folder_entries(
                 entries.push(
                     MenuEntry::submenu(
                         SharedString::from(format!("strip-folder-group:{}", child.id)),
-                        group_label(child),
+                        group_label(state, child),
                         Some(Icon::Folder),
                         folder_entries(state, &child.id, active),
                     )
@@ -332,7 +332,11 @@ fn folder_entries(
             }
             None => vec![id.clone()],
         };
-        for tab in tabs.iter().filter_map(|t| state.tab(t.as_str())) {
+        for tab in tabs
+            .iter()
+            .filter_map(|t| state.tab(t.as_str()))
+            .filter(|t| t.listed())
+        {
             entries.push(
                 MenuItem::new(
                     SharedString::from(format!("strip-folder-tab:{}", tab.id)),
@@ -350,9 +354,9 @@ fn folder_entries(
     entries
 }
 
-fn group_label(g: &ardia_state::groups::TabGroup) -> String {
+fn group_label(state: &ardia_state::BrowserState, g: &ardia_state::groups::TabGroup) -> String {
     if g.name.is_empty() {
-        let n = g.tab_ids.len();
+        let n = state.listed_tab_count(&g.tab_ids);
         format!("{n} {}", if n == 1 { "Tab" } else { "Tabs" })
     } else {
         g.name.clone()

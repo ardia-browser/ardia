@@ -747,6 +747,17 @@ impl Tx<'_> {
                     && w.chrome.command_bar.initial_text.is_empty()
             });
         let window_id = tab.window_id.clone();
+        let hides = update.hidden_by_extension == Some(true);
+        let hiding_extension = match update.hidden_by_extension {
+            Some(true) => Some(crate::tabs::extension_id(
+                update.hiding_extension.as_deref(),
+            )),
+            Some(false) => Some(None),
+            None => None,
+        };
+        let hiding_changes = hiding_extension
+            .as_ref()
+            .is_some_and(|next| *next != tab.hiding_extension);
         if !tab.live.peek && update.url.as_ref().is_some_and(|u| !same_page(u, &tab.url)) {
             self.settle_peeks(&HashSet::from([id.clone()]));
         }
@@ -756,12 +767,13 @@ impl Tx<'_> {
         let restore_taken =
             matches!(update.engine_tab_id, Some(Some(_))) && tab.page.pending_restore().is_some();
         let gains_page = update.url.is_some() && !tab.page.has_page();
-        let topics = if persisted || cosmetic || restore_taken || gains_page {
+        let topics = if persisted || cosmetic || restore_taken || gains_page || hiding_changes {
             Topics::TABS | Topics::LIVE
         } else {
             Topics::LIVE
         };
-        self.edit_tab(id, topics, !persisted && !restore_taken, |t| {
+        let cosmetic_edit = !persisted && !restore_taken && !hiding_changes;
+        self.edit_tab(id, topics, cosmetic_edit, |t| {
             if restore_taken {
                 t.page.wake = None;
             }
@@ -804,6 +816,13 @@ impl Tx<'_> {
             if let Some(v) = update.discarded {
                 live.discarded = v;
             }
+            if let Some(v) = update.hidden_by_extension {
+                live.hidden_by_extension = v;
+                live.awaiting_rehide = false;
+            }
+            if let Some(v) = hiding_extension {
+                t.hiding_extension = v;
+            }
             if let Some(v) = update.theme_color {
                 live.theme_color = v;
             }
@@ -826,6 +845,20 @@ impl Tx<'_> {
                 live.fullscreen = v;
             }
         })?;
+        if hides
+            && self
+                .s
+                .windows
+                .get(&window_id)
+                .is_some_and(|w| w.chrome.selection.contains(id))
+        {
+            self.edit_window(&window_id, Topics::CHROME, |w| {
+                w.chrome.selection.retain(|t| t != id);
+                if w.chrome.selection_anchor.as_ref() == Some(id) {
+                    w.chrome.selection_anchor = None;
+                }
+            })?;
+        }
         if filled_blank_little {
             self.edit_window(&window_id, Topics::CHROME, |w| {
                 w.chrome.command_bar.open = false;
@@ -1082,7 +1115,11 @@ impl Tx<'_> {
         }
         let mut out: Vec<NumberedEntry> = Vec::new();
         let mut seen: HashSet<NumberedEntry> = HashSet::with_capacity(g.tab_ids.len());
-        for id in &g.tab_ids {
+        for id in g
+            .tab_ids
+            .iter()
+            .filter(|id| self.s.tabs.get(*id).is_none_or(|t| t.listed()))
+        {
             let entry = match child_of.get(id) {
                 Some(child) => NumberedEntry::Group((*child).clone()),
                 None => self.row_entry_with(id, split_of_tab),
@@ -1141,7 +1178,10 @@ impl Tx<'_> {
         let mut list: Vec<NumberedEntry> = Vec::new();
         let mut seen: HashSet<NumberedEntry> = HashSet::with_capacity(w.tab_ids.len());
         for tab in self.s.view_tabs(window.as_str(), None) {
-            if (tab.live_item.is_some() && tab.pin.is_none()) || self.s.hidden_empty_card(tab) {
+            if (tab.live_item.is_some() && tab.pin.is_none())
+                || self.s.hidden_empty_card(tab)
+                || !eligible(tab)
+            {
                 continue;
             }
             if let Some(pin) = &tab.pin {
@@ -1196,7 +1236,7 @@ impl Tx<'_> {
     fn latest_of(&self, ids: &[TabId], eligible: &dyn Fn(&Tab) -> bool) -> Option<TabId> {
         ids.iter()
             .filter_map(|t| self.s.tabs.get(t))
-            .filter(|t| eligible(t))
+            .filter(|t| t.listed() && eligible(t))
             .fold(None::<&Arc<Tab>>, |best, t| match best {
                 Some(b) if t.last_active_at <= b.last_active_at => Some(b),
                 _ => Some(t),
@@ -1274,7 +1314,7 @@ impl Tx<'_> {
     pub(super) fn cycle(&mut self, window: &WindowId, delta: i32) -> Result<(), ActionError> {
         let w = self.require_window(window)?;
         let active = w.active_tab().cloned();
-        let eligible = |_: &Tab| true;
+        let eligible = |t: &Tab| Some(&t.id) == active.as_ref() || t.listed();
         let rows: Vec<TabId> = self
             .numbered_tabs(window, &eligible)
             .into_iter()
@@ -1355,7 +1395,7 @@ impl Tx<'_> {
     }
 
     fn numbered_pick(&self, window: &WindowId, index: Option<usize>) -> Option<TabId> {
-        let view = self.numbered_tabs(window, &|_| true);
+        let view = self.numbered_tabs(window, &Tab::listed);
         match index {
             Some(i) => view.get(i).cloned(),
             None => view.last().cloned(),

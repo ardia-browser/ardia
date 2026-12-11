@@ -8,7 +8,11 @@
 #include <set>
 #include <string>
 
+#include "ardia/linux/ac_linux_activation_waits.h"
+#include "ardia/linux/ac_linux_lazy_tabs.h"
 #include "ardia/win/api.h"
+#include "base/callback_list.h"
+#include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
@@ -99,6 +103,7 @@ class Host : public TabStripModelObserver,
   void CreateTab(base::DictValue args, HWND parent, Reply reply);
   void CreateTabInProfile(std::string key,
                           std::string url,
+                          std::optional<ardiacore::linux_app::LazyTabHistory> lazy,
                           std::string profile_name,
                           HWND parent,
                           Reply reply,
@@ -155,6 +160,13 @@ class Host : public TabStripModelObserver,
   HWND ShownParentOf(HWND window);
   void PutBack(HWND window);
   void FullscreenLeft(HWND window);
+  void OnTabActivationRequested(content::WebContents* contents,
+                                base::OnceClosure done);
+  void NoteActivationShown(const std::string& key, HWND parent);
+  void NoteActivationOffScreen(const std::string& key);
+  void NoteActivationGone(const std::string& key);
+  void SettleActivation(uint64_t id);
+  void FinishReadyActivations();
 
   std::map<Browser*, Hosted> hosted_;
   std::set<Browser*> popup_browsers_;
@@ -172,6 +184,10 @@ class Host : public TabStripModelObserver,
   std::map<int, Offer> offers_;
   std::set<Browser*> foreign_;
   std::map<std::string, raw_ptr<content::WebContents>> tabs_;
+  base::CallbackListSubscription tab_hidden_subscription_;
+  base::CallbackListSubscription tab_activation_subscription_;
+  base::CallbackListSubscription pending_hide_dropped_subscription_;
+  ardiacore::linux_app::ActivationWaits<base::OnceClosure> activation_waits_;
   std::map<Profile*, std::string> profile_names_;
   std::set<HWND> parents_;
   std::map<HWND, std::string> keyboard_wanted_;

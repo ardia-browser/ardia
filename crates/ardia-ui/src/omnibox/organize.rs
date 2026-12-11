@@ -59,7 +59,7 @@ pub fn split_candidates<'a>(c: &Context<'a>) -> Vec<&'a Tab> {
         .view_tabs(c.window, None)
         .into_iter()
         .map(AsRef::as_ref)
-        .filter(|t| t.id != c.tab.id && !t.url.is_empty() && !members.contains(&t.id))
+        .filter(|t| t.id != c.tab.id && t.listed() && !t.url.is_empty() && !members.contains(&t.id))
         .collect()
 }
 

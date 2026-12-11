@@ -416,6 +416,11 @@ bool Hosted() {
   return gHostInstalled.load(std::memory_order_acquire);
 }
 
+NSString *HidingExtension(ArdiaCoreTab *tab) {
+  if (!tab.hiddenByExtension || ![tab respondsToSelector:@selector(hiddenByExtensionId)]) return nil;
+  return tab.hiddenByExtensionId;
+}
+
 void Emit(NSDictionary *event) {
   if (!Hosted() || !gHost.event) return;
   @try {
@@ -1693,6 +1698,13 @@ static void EmitTitle(ArdiaCoreTab *tab, NSString *event) {
   Emit(@{@"event" : @"audio", @"tab" : @(TabIdent(tab)), @"audible" : @(tab.audible), @"muted" : @(tab.muted)});
 }
 
+- (void)tabDidChangeHiddenByExtension:(ArdiaCoreTab *)tab {
+  NSMutableDictionary *event =
+      [@{@"event" : @"hiddenByExtension", @"tab" : @(TabIdent(tab)), @"hidden" : @(tab.hiddenByExtension)} mutableCopy];
+  if (NSString *extension = HidingExtension(tab)) event[@"extension"] = extension;
+  Emit(event);
+}
+
 - (void)tabDidChangeSecurity:(ArdiaCoreTab *)tab {
   Emit(@{@"event" : @"security", @"tab" : @(TabIdent(tab))});
   [ABPopupWindow tabChanged:tab];
@@ -2705,6 +2717,8 @@ NSDictionary *TabInfo(ArdiaCoreTab *tab) {
     @"preferredSize" : @{@"width" : @(preferred.width), @"height" : @(preferred.height)},
     @"mediaCaptureSourceId" : tab.mediaCaptureSourceId ?: NSNull.null,
     @"hasDevTools" : @(tab.devToolsView != nil),
+    @"hiddenByExtension" : @(tab.hiddenByExtension),
+    @"extension" : HidingExtension(tab) ?: NSNull.null,
   };
 }
 
@@ -2873,7 +2887,17 @@ NSDictionary<NSString *, TabOp> *TabOps() {
       },
       @"noteShown" : ^id(ArdiaCoreTab *tab, NSDictionary *a) {
         ardia_pip::NoteHostShown(tab, Flag(a, @"shown"));
+        if ([tab respondsToSelector:@selector(setShownByHostForExtensions:)]) [tab setShownByHostForExtensions:Flag(a, @"shown")];
         return nil;
+      },
+      @"showHiddenByExtension" : ^id(ArdiaCoreTab *tab, NSDictionary *) {
+        if ([tab respondsToSelector:@selector(showHiddenByExtension)]) [tab showHiddenByExtension];
+        return nil;
+      },
+      @"hideForExtension" : ^id(ArdiaCoreTab *tab, NSDictionary *a) {
+        NSString *extension = Str(a, @"extension");
+        if (![tab respondsToSelector:@selector(hideForExtension:)]) return @{@"hidden" : @NO, @"pending" : @NO};
+        return [tab hideForExtension:extension];
       },
       @"noteInShownSlot" : ^id(ArdiaCoreTab *tab, NSDictionary *) {
         [tab noteInShownSlot];

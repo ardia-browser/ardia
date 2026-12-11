@@ -122,13 +122,14 @@ pub const DEFAULT_PAGE_ZOOM_STOPS: [(u16, f64); 11] = [
 pub const MAX_LAUNCH_ACTIONS: usize = 20;
 pub const COMMAND_BAR_START_MAX_TABS: u64 = 50;
 
-const LOCAL_ONLY_KEYS: [&str; 18] = [
+const LOCAL_ONLY_KEYS: [&str; 19] = [
     "cliControl",
     "allowJavaScriptFromAppleEvents",
     "extensionSearchEngines",
     "defaultProfileId",
     "customSearchUrl",
     "newTabUrl",
+    "homePageUrl",
     "customSearchEngines",
     "customSiteSearches",
     "engineMode",
@@ -394,6 +395,8 @@ settings! {
     app_links_first: "appLinksFirst" => bool = false, any, true;
     new_tab_opens: "newTabOpens" => NewTabOpens = NewTabOpens::Page, any, true;
     new_tab_url: "newTabUrl" => String = String::new(), any, true;
+    show_home_button: "showHomeButton" => bool = false, any, true;
+    home_page_url: "homePageUrl" => String = String::new(), any, true;
     warn_before_closing_last_tab: "warnBeforeClosingLastTab" => bool = true, any, true;
     after_closing_tab: "afterClosingTab" => AfterClosingTab = AfterClosingTab::PreviouslyActive, any, true;
     tab_switcher_order: "tabSwitcherOrder" => TabSwitcherOrder = TabSwitcherOrder::Recent, any, true;
@@ -925,8 +928,8 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), SETTINGS.len());
         assert_eq!(Settings::from_value(Some(&Value::Object(fields))), defaults);
-        assert_eq!(SETTINGS.len(), 146);
-        assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 18);
+        assert_eq!(SETTINGS.len(), 148);
+        assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 19);
     }
 
     #[test]

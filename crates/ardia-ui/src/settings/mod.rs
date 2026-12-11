@@ -250,6 +250,9 @@ pub struct SettingsWindowView {
     pub(crate) new_tab_url: Entity<TextInput>,
     pub(crate) new_tab_typed: String,
     new_tab_saved: Option<String>,
+    pub(crate) home_page_url: Entity<TextInput>,
+    pub(crate) home_page_typed: String,
+    home_page_saved: Option<String>,
     pub(crate) swatch_hover: Option<ardia_theme::ProfileColor>,
     pub(crate) profile_name: Entity<TextInput>,
     pub(crate) sheet_amount: Entity<TextInput>,
@@ -302,6 +305,7 @@ impl SettingsWindowView {
                 .labelled("Close unused tabs after")
         });
         let new_tab_url = cx.new(|cx| TextInput::new("New Tab page", cx).tab_to_next());
+        let home_page_url = cx.new(|cx| TextInput::new("Home page", cx).tab_to_next());
         let rename_input = cx.new(|cx| TextInput::new("Profile name", cx).tab_to_next());
         let container_name = cx.new(|cx| TextInput::new("Container name", cx).tab_to_next());
         let site_input = cx.new(|cx| TextInput::new("youtube.com", cx).tab_to_next());
@@ -311,6 +315,7 @@ impl SettingsWindowView {
         profile_name.update(cx, |input, cx| input.set_style(style, cx));
         sheet_amount.update(cx, |input, cx| input.set_style(style, cx));
         new_tab_url.update(cx, |input, cx| input.set_style(style, cx));
+        home_page_url.update(cx, |input, cx| input.set_style(style, cx));
         rename_input.update(cx, |input, cx| input.set_style(style, cx));
         container_name.update(cx, |input, cx| input.set_style(style, cx));
         site_input.update(cx, |input, cx| input.set_style(style, cx));
@@ -324,6 +329,7 @@ impl SettingsWindowView {
         });
         let profile_name_focus = profile_name.read(cx).focus_handle(cx);
         let new_tab_focus = new_tab_url.read(cx).focus_handle(cx);
+        let home_page_focus = home_page_url.read(cx).focus_handle(cx);
         let subscriptions = vec![
             cx.observe_global::<keybindings::ActiveShiftLayer>(|this, cx| {
                 this.shift_layer = keybindings::shift_layer(cx);
@@ -335,6 +341,9 @@ impl SettingsWindowView {
             cx.on_blur(&new_tab_focus, window, |this, _, _| {
                 this.save_new_tab_edit()
             }),
+            cx.on_blur(&home_page_focus, window, |this, _, _| {
+                this.save_home_page_edit()
+            }),
             cx.on_release(|this, cx| {
                 this.host.settings_pane_shown(None);
                 this.save_edits(cx);
@@ -345,6 +354,7 @@ impl SettingsWindowView {
             cx.subscribe_in(&profile_name, window, Self::on_profile_name),
             cx.subscribe_in(&sheet_amount, window, Self::on_sheet_amount),
             cx.subscribe_in(&new_tab_url, window, Self::on_new_tab_url),
+            cx.subscribe_in(&home_page_url, window, Self::on_home_page_url),
             cx.subscribe_in(&rename_input, window, Self::on_rename_input),
             cx.subscribe_in(&container_name, window, Self::on_container_name),
             cx.subscribe_in(&site_input, window, Self::on_site_input),
@@ -449,6 +459,9 @@ impl SettingsWindowView {
             new_tab_url,
             new_tab_typed: String::new(),
             new_tab_saved: None,
+            home_page_url,
+            home_page_typed: String::new(),
+            home_page_saved: None,
             swatch_hover: None,
             profile_name,
             sheet_amount,
@@ -895,6 +908,8 @@ impl SettingsWindowView {
         self.sheet_amount
             .update(cx, |input, cx| input.set_style(style, cx));
         self.new_tab_url
+            .update(cx, |input, cx| input.set_style(style, cx));
+        self.home_page_url
             .update(cx, |input, cx| input.set_style(style, cx));
         self.rename_input
             .update(cx, |input, cx| input.set_style(style, cx));
@@ -1420,6 +1435,62 @@ impl SettingsWindowView {
         }
     }
 
+    fn on_home_page_url(
+        &mut self,
+        input: &Entity<TextInput>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            InputEvent::Changed { .. } => {
+                self.home_page_typed = input.read(cx).text().to_owned();
+                cx.notify();
+            }
+            InputEvent::Submit(_) => {
+                self.save_home_page_url();
+                window.focus(&self.focus, cx);
+            }
+            InputEvent::Cancel => {
+                if self.dismiss_overlays_if_open(window, cx) {
+                    return;
+                }
+                self.home_page_saved = None;
+                self.sync_home_page_url(cx);
+                window.focus(&self.focus, cx);
+            }
+            _ => {}
+        }
+    }
+
+    fn save_home_page_url(&mut self) {
+        if let Some(value) =
+            rows::home_page_edit(&self.home_page_typed, &self.state.settings.home_page_url)
+        {
+            self.host.dispatch(Action::UpdateSettings {
+                patch: ardia_state::settings::SettingsPatch::new().set("homePageUrl", value),
+                from_sync: false,
+            });
+        }
+    }
+
+    fn save_home_page_edit(&mut self) {
+        if self.home_page_saved.as_deref() != Some(self.home_page_typed.as_str()) {
+            self.save_home_page_url();
+        }
+    }
+
+    fn sync_home_page_url(&mut self, cx: &mut Context<Self>) {
+        let saved = self.state.settings.home_page_url.clone();
+        if self.home_page_saved.as_deref() == Some(saved.as_str()) {
+            return;
+        }
+        self.home_page_saved = Some(saved.clone());
+        self.home_page_typed = saved.clone();
+        self.home_page_url
+            .update(cx, |input, cx| input.set_text(saved, false, cx));
+    }
+
     fn save_new_tab_edit(&mut self) {
         if self.new_tab_saved.as_deref() != Some(self.new_tab_typed.as_str()) {
             self.save_new_tab_url();
@@ -1428,6 +1499,7 @@ impl SettingsWindowView {
 
     fn save_edits(&mut self, cx: &App) {
         self.save_new_tab_edit();
+        self.save_home_page_edit();
         if let Some((profile, name)) = self.profile_name_edit(cx) {
             self.host.dispatch(rename_action(profile, name));
         }
@@ -2676,6 +2748,7 @@ impl SettingsWindowView {
         let p = self.look.p;
         self.sync_profile_name(cx);
         self.sync_new_tab_url(cx);
+        self.sync_home_page_url(cx);
         self.sub.memo.frame = Default::default();
         self.note_blocker_outage();
         self.menu_viewport = window.viewport_size();

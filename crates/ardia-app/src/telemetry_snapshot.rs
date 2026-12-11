@@ -15,10 +15,11 @@ use serde_json::{Map, Value, json};
 pub const SETTINGS_SNAPSHOT_EVENT: &str = "settings_snapshot";
 pub const FIRST_SETTINGS_SNAPSHOT: Duration = Duration::from_secs(2 * 60);
 const SETTINGS_DAY: &str = "settingsDay";
-const FREE_TEXT_SETTINGS: [&str; 4] = [
+const FREE_TEXT_SETTINGS: [&str; 5] = [
     "searchEngine",
     "customSearchUrl",
     "newTabUrl",
+    "homePageUrl",
     "defaultProfileId",
 ];
 const DEFAULT_COMMAND_BAR_TABS: u64 = 8;

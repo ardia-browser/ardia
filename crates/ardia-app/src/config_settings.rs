@@ -88,6 +88,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("sidebarWidth", "must be a number above 0"),
     ("showSidebarButton", "must be true or false"),
     ("showClearButton", "must be true or false"),
+    ("showHomeButton", "must be true or false"),
     ("tidyTabs", "must be true or false"),
     ("balancedTopApps", "must be true or false"),
     ("selectedTabGlow", "must be full, soft or off"),
@@ -168,6 +169,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
 pub const EXCLUDED: &[&str] = &[
     "customSearchUrl",
     "newTabUrl",
+    "homePageUrl",
     "customSearchEngines",
     "customSiteSearches",
     "extensionSearchEngines",

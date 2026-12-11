@@ -1503,10 +1503,11 @@ pub fn plan(
     card_width: f32,
     card_radius: f32,
     sidebar_toggle: bool,
+    home: bool,
     casting: bool,
     actions: usize,
 ) -> ToolbarPlan {
-    let field_left = breadcrumb_x(sidebar_toggle) - FIELD_TEXT_LEFT;
+    let field_left = breadcrumb_x(sidebar_toggle, home) - FIELD_TEXT_LEFT;
     let alone = trailing_layout(row, 0, card_radius);
     let room = card_width - field_left - FIELD_MIN_WIDTH - alone.items_right - alone.field_right;
     let items = trailing_items(casting, actions, items_fitting(row, room.max(0.0)));
@@ -1545,13 +1546,100 @@ pub fn icon_centers(sidebar_toggle: bool) -> [f32; 4] {
     }
 }
 
-pub fn breadcrumb_x(sidebar_toggle: bool) -> f32 {
+pub fn home_pitch() -> f32 {
+    toolbar::ICON_CENTERS[3] - toolbar::ICON_CENTERS[2]
+}
+
+pub fn home_center(sidebar_toggle: bool) -> f32 {
+    icon_centers(sidebar_toggle)[3] + home_pitch()
+}
+
+pub fn breadcrumb_x(sidebar_toggle: bool, home: bool) -> f32 {
     let centers = toolbar::ICON_CENTERS;
-    if sidebar_toggle {
+    let base = if sidebar_toggle {
         toolbar::BREADCRUMB_X
     } else {
         toolbar::BREADCRUMB_X - (centers[1] - centers[0])
-    }
+    };
+    if home { base + home_pitch() } else { base }
+}
+
+pub fn home_button_shown(c: &Chrome) -> bool {
+    c.state.settings.show_home_button
+}
+
+pub fn home_fits(
+    row: &toolbar::ToolbarRow,
+    width: f32,
+    card_radius: f32,
+    sidebar_toggle: bool,
+    in_split: bool,
+) -> bool {
+    let right = if in_split {
+        split_trailing(row).field_right
+    } else {
+        trailing_layout(row, 0, card_radius).field_right
+    };
+    let field_left = breadcrumb_x(sidebar_toggle, true) - FIELD_TEXT_LEFT;
+    width - field_left - right >= FIELD_MIN_WIDTH
+}
+
+pub fn home_reserved(
+    c: &Chrome,
+    tab: Option<&Tab>,
+    width: f32,
+    sidebar_toggle: bool,
+    in_split: bool,
+) -> bool {
+    home_button_shown(c)
+        && tab.is_some()
+        && home_fits(
+            toolbar::row(c.state.settings.compact_toolbar),
+            width,
+            c.layout.frame.radius,
+            sidebar_toggle,
+            in_split,
+        )
+}
+
+pub fn active_home_reserved(c: &Chrome) -> bool {
+    let Some(active) = c.active else {
+        return false;
+    };
+    let card = c.layout.card;
+    let pane = c
+        .state
+        .split_of(active.id.as_str())
+        .and_then(|split| {
+            let page = c.layout.page();
+            crate::content::split_view::pane_rects(split, page.w, page.h, c.layout.frame.split_gap)
+                .into_iter()
+                .find(|(id, _)| *id == active.id)
+        })
+        .map(|(_, rect)| {
+            if rect.y <= 0.5 {
+                (rect.x, rect.w, rect.x <= 0.5, true)
+            } else {
+                (0.0, rect.w, false, true)
+            }
+        });
+    let (left, width, leading, in_split) = pane.unwrap_or((0.0, card.w, true, false));
+    let corner_room = crate::window::caption_buttons::toolbar_corner_room(
+        c.layout,
+        crate::window::caption_buttons::platform(),
+        left + width,
+    );
+    home_reserved(
+        c,
+        Some(active.as_ref()),
+        (width - corner_room).max(0.0),
+        leading && c.state.settings.show_sidebar_button,
+        in_split,
+    )
+}
+
+pub fn home_page_target(c: &Chrome) -> Option<String> {
+    ardia_state::new_tab_home::home_page_target(&c.state.settings)
 }
 
 pub fn tabs_toggle_icon(state: &ardia_state::BrowserState, window: &str) -> Icon {
@@ -1742,11 +1830,13 @@ fn pane_bar(c: &Chrome, pane: PaneBar, feed: &ToolbarFeed) -> AnyElement {
         pane.left + pane.width,
     );
     let width = (pane.width - corner_room).max(0.0);
+    let home_shown = home_reserved(c, tab, width, sidebar_toggle, pane.in_split);
     let mut plan = plan(
         row,
         width,
         c.layout.frame.radius,
         sidebar_toggle,
+        home_shown,
         casting,
         shown_actions,
     );
@@ -1853,6 +1943,44 @@ fn pane_bar(c: &Chrome, pane: PaneBar, feed: &ToolbarFeed) -> AnyElement {
         window: c.window.id.clone(),
         focus: focus.clone(),
     });
+    if let (Some(shown), true) = (pane.tab, home_shown) {
+        let target = home_page_target(c);
+        let tab_id = shown.id.clone();
+        let emit = c.emit.clone();
+        let focus = focus.clone();
+        controls = controls.child(
+            div()
+                .debug_selector(|| "toolbar-home".into())
+                .absolute()
+                .left(px(home_center(sidebar_toggle) - row.button / 2.0))
+                .top(px(row.center - row.button / 2.0))
+                .child(
+                    IconButton::new("toolbar-home", Icon::HouseFill, c.p)
+                        .square(row.button, row.button_radius)
+                        .glyph(toolbar::GLYPH)
+                        .color(bar.ink.icon)
+                        .fills(bar.ink.hover, bar.ink.pressed)
+                        .tooltip("Home", c.p)
+                        .disabled(target.is_none())
+                        .on_click(move |_, window, cx| {
+                            let Some(input) = target.clone() else {
+                                return;
+                            };
+                            if let Some(focus) = focus.clone() {
+                                emit.send(focus, window, cx);
+                            }
+                            emit.send(
+                                Msg::Navigate {
+                                    tab: tab_id.clone(),
+                                    input,
+                                },
+                                window,
+                                cx,
+                            );
+                        }),
+                ),
+        );
+    }
     if let Some(shown) = tab.filter(|_| !is_new_tab_page(tab)) {
         controls = controls.child(address(
             &bar,
@@ -2347,7 +2475,7 @@ mod tests {
         assert!((alone.field_right - 6.2).abs() < 1e-4);
         let round = trailing_layout(&toolbar::REGULAR, 0, 16.0);
         assert!((round.field_right - 8.0).abs() < 1e-4);
-        let plan = plan(&toolbar::REGULAR, 1300.0, 10.0, true, false, 0);
+        let plan = plan(&toolbar::REGULAR, 1300.0, 10.0, true, false, false, 0);
         assert_eq!(plan.field_left, 145.0);
         assert!((plan.field_left + plan.field_width - (1300.0 - 6.2)).abs() < 1e-3);
     }
@@ -2383,7 +2511,7 @@ mod tests {
         assert_eq!(trailing_items(false, 0, 0).count(), 0);
         assert_eq!(items_fitting(&toolbar::REGULAR, 88.0), 3);
         assert_eq!(items_fitting(&toolbar::REGULAR, 27.0), 0);
-        let narrow = plan(&toolbar::REGULAR, 400.0, 10.0, true, false, 20);
+        let narrow = plan(&toolbar::REGULAR, 400.0, 10.0, true, false, false, 20);
         assert!(narrow.field_width >= FIELD_MIN_WIDTH - 1e-3);
         assert!(narrow.items.overflow);
     }
@@ -2486,6 +2614,60 @@ mod tests {
     fn hiding_the_sidebar_button_shifts_the_nav_left_by_one_pitch() {
         assert_eq!(icon_centers(true), toolbar::ICON_CENTERS);
         assert_eq!(icon_centers(false), [-14.0, 21.0, 57.0, 92.0]);
-        assert_eq!(breadcrumb_x(false), toolbar::BREADCRUMB_X - 35.0);
+        assert_eq!(breadcrumb_x(false, false), toolbar::BREADCRUMB_X - 35.0);
+    }
+
+    #[test]
+    fn the_home_button_takes_one_pitch_after_reload_and_pushes_the_field_right() {
+        assert_eq!(home_center(true), 162.0);
+        assert_eq!(home_center(false), 127.0);
+        assert_eq!(breadcrumb_x(true, true), toolbar::BREADCRUMB_X + 35.0);
+        assert_eq!(breadcrumb_x(false, true), toolbar::BREADCRUMB_X);
+        let without = plan(&toolbar::REGULAR, 1300.0, 10.0, true, false, false, 0);
+        let with = plan(&toolbar::REGULAR, 1300.0, 10.0, true, true, false, 0);
+        assert_eq!(with.field_left - without.field_left, 35.0);
+        assert_eq!(
+            with.field_left + with.field_width,
+            without.field_left + without.field_width
+        );
+    }
+
+    #[test]
+    fn the_home_button_only_takes_its_slot_when_the_field_keeps_its_minimum() {
+        let min_pane = crate::content::split_view::MIN_PANE_POINTS;
+        assert!(!home_fits(&toolbar::REGULAR, min_pane, 10.0, true, true));
+        assert!(!home_fits(&toolbar::REGULAR, min_pane, 10.0, false, true));
+        assert!(home_fits(&toolbar::REGULAR, 1300.0, 10.0, true, false));
+        for row in [&toolbar::REGULAR, &toolbar::COMPACT] {
+            for sidebar_toggle in [true, false] {
+                for in_split in [true, false] {
+                    for width in (150..=900).map(|w| w as f32) {
+                        if !home_fits(row, width, 10.0, sidebar_toggle, in_split) {
+                            continue;
+                        }
+                        let home_right = home_center(sidebar_toggle) + row.button / 2.0;
+                        let mut plan = plan(row, width, 10.0, sidebar_toggle, true, false, 0);
+                        if in_split {
+                            let split = split_trailing(row);
+                            plan.field_width = width - plan.field_left - split.field_right;
+                            let pane_buttons_left = width - split.buttons_right - 2.0 * row.button;
+                            assert!(
+                                home_right <= pane_buttons_left,
+                                "home overlaps the pane buttons at {width}pt"
+                            );
+                        }
+                        assert!(
+                            home_right <= plan.field_left,
+                            "home overlaps the field at {width}pt"
+                        );
+                        assert!(
+                            plan.field_width >= FIELD_MIN_WIDTH - 1e-3,
+                            "home collapses the field to {}pt at {width}pt",
+                            plan.field_width
+                        );
+                    }
+                }
+            }
+        }
     }
 }

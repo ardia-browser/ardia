@@ -39,6 +39,7 @@ mod group_rename;
 mod handoff_card;
 mod hide_tabs_keys;
 mod history_page;
+mod home_button;
 mod host_data;
 mod hover_card_aim;
 mod hover_card_fade;

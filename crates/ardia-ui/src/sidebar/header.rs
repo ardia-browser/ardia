@@ -667,6 +667,7 @@ pub enum HeaderButton {
     Back,
     Forward,
     Reload,
+    Home,
 }
 
 fn nav_left_bound(toggle: bool, window_full_screen: bool) -> f32 {
@@ -681,14 +682,13 @@ pub fn nav_buttons_fitting(
     width: f32,
     toggle: bool,
     window_full_screen: bool,
+    home: bool,
 ) -> (Vec<HeaderButton>, f32) {
     let span = width - TOOLS_EDGE - TOOLS_BUTTON / 2.0 - nav_left_bound(toggle, window_full_screen);
-    let count = (span / TOOLS_BUTTON).floor().clamp(0.0, 3.0) as usize;
-    let all = [
-        HeaderButton::Back,
-        HeaderButton::Forward,
-        HeaderButton::Reload,
-    ];
+    let count = (span / TOOLS_BUTTON)
+        .floor()
+        .clamp(0.0, nav_button_limit(home)) as usize;
+    let all = nav_button_order();
     let step = if count > 0 {
         TOOLS_PITCH.min(span / count as f32)
     } else {
@@ -743,14 +743,25 @@ fn arc_incognito_left(toggle: bool, at: f32) -> f32 {
     }
 }
 
-fn nav_buttons_fitting_from(width: f32, left_bound: f32) -> (Vec<HeaderButton>, f32) {
-    let span = (width - TOOLS_EDGE - left_bound).max(0.0);
-    let count = (span / TOOLS_PLATE).floor().clamp(0.0, 3.0) as usize;
-    let all = [
+fn nav_button_order() -> [HeaderButton; 4] {
+    [
         HeaderButton::Back,
         HeaderButton::Forward,
         HeaderButton::Reload,
-    ];
+        HeaderButton::Home,
+    ]
+}
+
+fn nav_button_limit(home: bool) -> f32 {
+    if home { 4.0 } else { 3.0 }
+}
+
+fn nav_buttons_fitting_from(width: f32, left_bound: f32, home: bool) -> (Vec<HeaderButton>, f32) {
+    let span = (width - TOOLS_EDGE - left_bound).max(0.0);
+    let count = (span / TOOLS_PLATE)
+        .floor()
+        .clamp(0.0, nav_button_limit(home)) as usize;
+    let all = nav_button_order();
     let step = if count > 1 {
         TOOLS_PITCH.min((span - TOOLS_PLATE) / (count - 1) as f32)
     } else {
@@ -764,11 +775,12 @@ fn arc_nav_layout(c: &Chrome, show_incognito: bool) -> ArcNav {
     let toggle = shows_arc_toggle(c);
     let full_screen = arc_lights_hidden(c);
     let at = toggle_x(full_screen);
+    let home = crate::content::toolbar::home_button_shown(c);
     let (buttons, step) = if show_incognito {
         let left = arc_incognito_left(toggle, at);
-        nav_buttons_fitting_from(width, left + INDICATOR_ICON_WIDTH + 6.0)
+        nav_buttons_fitting_from(width, left + INDICATOR_ICON_WIDTH + 6.0, home)
     } else {
-        nav_buttons_fitting(width, toggle, full_screen)
+        nav_buttons_fitting(width, toggle, full_screen, home)
     };
     let back_from_toggle = (toggle && !show_incognito && !buttons.is_empty())
         .then(|| nav_last_center(width) - (buttons.len() - 1) as f32 * step - at);
@@ -887,6 +899,39 @@ fn header_tools(c: &Chrome, show_incognito: bool) -> Vec<AnyElement> {
                 focus: None,
             }
             .into_any_element(),
+            HeaderButton::Home => {
+                let target = crate::content::toolbar::home_page_target(c);
+                let tab_id = tab.id.clone();
+                let emit = c.emit.clone();
+                div()
+                    .debug_selector(|| "arc-home".into())
+                    .absolute()
+                    .left(px(place.left))
+                    .top(px(place.top))
+                    .child(
+                        IconButton::new("arc-home", Icon::HouseFill, p)
+                            .square(place.button, place.radius)
+                            .glyph(place.glyph)
+                            .color(ink.icon)
+                            .fills(ink.hover, ink.pressed)
+                            .tooltip("Home", p)
+                            .disabled(target.is_none())
+                            .on_click(move |_, window, cx| {
+                                let Some(input) = target.clone() else {
+                                    return;
+                                };
+                                emit.send(
+                                    Msg::Navigate {
+                                        tab: tab_id.clone(),
+                                        input,
+                                    },
+                                    window,
+                                    cx,
+                                );
+                            }),
+                    )
+                    .into_any_element()
+            }
         };
         out.push(element);
     }
@@ -1075,7 +1120,8 @@ mod tests {
     fn the_incognito_icon_fits_beside_the_sidebar_button_in_the_narrowest_sidebar() {
         let width = ardia_theme::layout::SIDEBAR_MIN_WIDTH;
         let left = arc_incognito_left(true, TOOLS_TOGGLE_X);
-        let (buttons, _) = nav_buttons_fitting_from(width, left + INDICATOR_ICON_WIDTH + 6.0);
+        let (buttons, _) =
+            nav_buttons_fitting_from(width, left + INDICATOR_ICON_WIDTH + 6.0, false);
         assert!(buttons.is_empty());
         let room = width - HEADER_RIGHT - left;
         assert_eq!(indicator_shape(room, 60.0, true), IndicatorShape::Icon);
@@ -1088,18 +1134,31 @@ mod tests {
 
     #[test]
     fn header_tools_fit_three_buttons_in_a_wide_sidebar() {
-        let (buttons, step) = nav_buttons_fitting(240.0, true, false);
+        let (buttons, step) = nav_buttons_fitting(240.0, true, false, false);
         assert_eq!(buttons.len(), 3);
         assert_eq!(step, 35.0);
-        let (narrow, _) = nav_buttons_fitting(160.0, true, false);
+        let (narrow, _) = nav_buttons_fitting(160.0, true, false, false);
         assert_eq!(narrow, vec![HeaderButton::Back]);
-        let (without_toggle, _) = nav_buttons_fitting(160.0, false, false);
+        let (without_toggle, _) = nav_buttons_fitting(160.0, false, false, false);
         assert_eq!(without_toggle.len(), 2);
     }
 
     #[test]
+    fn the_home_button_is_the_last_one_to_fit_and_the_first_to_go() {
+        let (wide, _) = nav_buttons_fitting(280.0, true, false, true);
+        assert_eq!(wide.len(), 4);
+        assert_eq!(wide.last(), Some(&HeaderButton::Home));
+        let (without, _) = nav_buttons_fitting(280.0, true, false, false);
+        assert_eq!(without.len(), 3);
+        assert!(!without.contains(&HeaderButton::Home));
+        let (tight, _) = nav_buttons_fitting(160.0, true, false, true);
+        assert_eq!(tight.first(), Some(&HeaderButton::Back));
+        assert!(!tight.contains(&HeaderButton::Home));
+    }
+
+    #[test]
     fn a_hidden_sidebar_button_leaves_reload_its_room() {
-        let (buttons, _) = nav_buttons_fitting(180.0, false, false);
+        let (buttons, _) = nav_buttons_fitting(180.0, false, false, false);
         assert_eq!(
             buttons,
             vec![
@@ -1108,14 +1167,14 @@ mod tests {
                 HeaderButton::Reload
             ]
         );
-        let (full_screen, _) = nav_buttons_fitting(120.0, false, true);
+        let (full_screen, _) = nav_buttons_fitting(120.0, false, true, false);
         assert_eq!(full_screen.len(), 3);
     }
 
     #[test]
     fn the_sidebar_button_keeps_its_plate_and_back_stays_clear_of_it() {
         for width in (150..=320).map(|w| w as f32) {
-            let (buttons, step) = nav_buttons_fitting(width, true, false);
+            let (buttons, step) = nav_buttons_fitting(width, true, false, false);
             if buttons.is_empty() {
                 continue;
             }
@@ -1127,7 +1186,7 @@ mod tests {
             );
             assert!(plate <= step, "nav plates overlap at {width}pt");
         }
-        let (_, step) = nav_buttons_fitting(190.0, true, false);
+        let (_, step) = nav_buttons_fitting(190.0, true, false, false);
         let back = nav_last_center(190.0) - step;
         assert_eq!(nav_plate(step, Some(back - TOOLS_TOGGLE_X)), 30.25);
     }
@@ -1136,7 +1195,7 @@ mod tests {
     fn the_sidebar_toggle_moves_into_the_lights_gap_in_full_screen() {
         assert_eq!(toggle_x(false), 102.75);
         assert_eq!(toggle_x(true), 29.0);
-        let (full, _) = nav_buttons_fitting(160.0, true, true);
+        let (full, _) = nav_buttons_fitting(160.0, true, true, false);
         assert_eq!(full.len(), 3);
     }
 }

@@ -204,6 +204,7 @@ pub fn url_anchor(c: &Chrome) -> UrlAnchor {
         (card.w - corner_room).max(0.0),
         c.layout.frame.radius,
         sidebar_toggle,
+        crate::content::toolbar::active_home_reserved(c),
         casting,
         feed.actions_of(&c.window.profile_id).len(),
     );

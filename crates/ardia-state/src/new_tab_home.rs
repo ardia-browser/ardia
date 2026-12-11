@@ -31,6 +31,10 @@ pub fn home_url(settings: &Settings) -> Option<String> {
     home_address(&settings.new_tab_url)
 }
 
+pub fn home_page_target(settings: &Settings) -> Option<String> {
+    home_address(&settings.home_page_url)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -90,5 +94,50 @@ mod tests {
         assert_eq!(home_address("about:blank").as_deref(), Some("about:blank"));
         assert!(home_address("javascript:alert(1)").is_none());
         assert!(home_address("").is_none());
+    }
+
+    #[test]
+    fn the_home_page_is_its_own_valid_address_and_never_the_new_tab_one() {
+        assert_eq!(home_page_target(&Settings::default()), None);
+        let own = with(SettingsPatch::new().set("homePageUrl", "example.org"));
+        assert_eq!(
+            home_page_target(&own).as_deref(),
+            Some("https://example.org")
+        );
+        let only_new_tab = with(SettingsPatch::new().set("newTabUrl", "example.com"));
+        assert_eq!(home_page_target(&only_new_tab), None);
+        let both = with(
+            SettingsPatch::new()
+                .set("homePageUrl", "example.org")
+                .set("newTabUrl", "example.com"),
+        );
+        assert_eq!(
+            home_page_target(&both).as_deref(),
+            Some("https://example.org")
+        );
+    }
+
+    #[test]
+    fn the_home_page_refuses_unsafe_addresses_and_ignores_the_show_toggle() {
+        for unsafe_address in [
+            "javascript:alert(1)",
+            "data:text/html,hi",
+            "file:///etc/passwd",
+            "mailto:a@b.c",
+            "https://",
+            "   ",
+        ] {
+            let unsafe_home = with(SettingsPatch::new().set("homePageUrl", unsafe_address));
+            assert_eq!(home_page_target(&unsafe_home), None, "{unsafe_address}");
+        }
+        let shown = with(
+            SettingsPatch::new()
+                .set("showHomeButton", true)
+                .set("homePageUrl", "example.org"),
+        );
+        let hidden = with(SettingsPatch::new().set("homePageUrl", "example.org"));
+        assert_eq!(home_page_target(&shown), home_page_target(&hidden));
+        assert!(shown.show_home_button);
+        assert!(!hidden.show_home_button);
     }
 }

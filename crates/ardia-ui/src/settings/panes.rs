@@ -3117,6 +3117,17 @@ fn custom_control(view: &SettingsWindowView, row: &'static Row, which: Custom) -
                 .child(div().flex_1().min_w_0().child(view.new_tab_url.clone()))
                 .into_any_element()
         }
+        Custom::HomePageUrl => {
+            let typed = view.home_page_typed.clone();
+            let invalid = !typed.trim().is_empty() && rows::custom_home_page_url(&typed).is_none();
+            crate::primitives::controls::field_box(&view.look.p)
+                .debug_selector(|| "home-page-url".into())
+                .w(px(220.))
+                .h(px(24.))
+                .when(invalid, |this| this.border_color(view.look.p.destructive))
+                .child(div().flex_1().min_w_0().child(view.home_page_url.clone()))
+                .into_any_element()
+        }
         Custom::ProfileIcon => crate::settings::profiles::icon_control(view),
         Custom::ProfileSync => crate::settings::profiles::sync_toggle(view),
         Custom::ProfileName => crate::primitives::controls::field_box(&view.look.p)
@@ -3404,9 +3415,11 @@ fn buttons_checklist(view: &SettingsWindowView) -> AnyElement {
     let p = view.look.p;
     let sidebar_button = settings.show_sidebar_button;
     let clear_button = settings.show_clear_button;
+    let home_button = settings.show_home_button;
     let top = top_tabs(&view.state);
     let emit = view.emit.clone();
     let clear_emit = view.emit.clone();
+    let home_emit = view.emit.clone();
     div()
         .flex()
         .items_center()
@@ -3433,6 +3446,15 @@ fn buttons_checklist(view: &SettingsWindowView) -> AnyElement {
                     ),
             )
         })
+        .child(
+            div()
+                .debug_selector(|| "check:showHomeButton".into())
+                .child(
+                    Checkbox::new("check:showHomeButton", home_button, "Home", &p).on_toggle(
+                        move |on, window, cx| home_emit.send(set("showHomeButton", on), window, cx),
+                    ),
+                ),
+        )
         .into_any_element()
 }
 

@@ -23,7 +23,11 @@ pub fn page_anchor(c: &Chrome, sidebar_toggle: bool) -> PageAnchor {
     let page = c.layout.page();
     PageAnchor {
         url_left: has_toolbar.then(|| {
-            c.layout.card.x + crate::content::toolbar::breadcrumb_x(sidebar_toggle)
+            c.layout.card.x
+                + crate::content::toolbar::breadcrumb_x(
+                    sidebar_toggle,
+                    crate::content::toolbar::active_home_reserved(c),
+                )
                 - crate::content::toolbar::FIELD_TEXT_LEFT
                 - page.x
         }),

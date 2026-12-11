@@ -335,6 +335,24 @@
   "synced": true
  },
  {
+  "key": "showHomeButton",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": false,
+  "writable": true,
+  "synced": true
+ },
+ {
+  "key": "homePageUrl",
+  "schema": {
+   "type": "string"
+  },
+  "default": "",
+  "writable": true,
+  "synced": true
+ },
+ {
   "key": "warnBeforeClosingLastTab",
   "schema": {
    "type": "boolean"

@@ -45,6 +45,7 @@ const RULED: &[&str] = &[
     "websiteEngines",
     "protectedVideoInWebKit",
     "newTabUrl",
+    "homePageUrl",
     "customSearchUrl",
 ];
 
@@ -254,6 +255,13 @@ fn rule(
             let url = value.as_str().unwrap_or_default().trim().to_owned();
             if !url.is_empty() && ardia_state::new_tab_home::home_address(&url).is_none() {
                 return Err("newTabUrl: a New Tab page is an http or https address, about:blank, an extension page or an Ardia page".into());
+            }
+            one(json!(url))
+        }),
+        "homePageUrl" => shaped(settings, key, value, || {
+            let url = value.as_str().unwrap_or_default().trim().to_owned();
+            if !url.is_empty() && ardia_state::new_tab_home::home_address(&url).is_none() {
+                return Err("homePageUrl: a home page is an http or https address, about:blank, an extension page or an Ardia page".into());
             }
             one(json!(url))
         }),

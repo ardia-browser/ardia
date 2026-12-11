@@ -756,7 +756,7 @@ fn chrome_surfaces_and_narrow_sidebar_never_overflow_or_clip(cx: &mut TestAppCon
                     header_items.push(("arc-sidebar-toggle", toggle));
 
                     let (fitting, _) =
-                        crate::sidebar::header::nav_buttons_fitting(sidebar_w, true, false);
+                        crate::sidebar::header::nav_buttons_fitting(sidebar_w, true, false, false);
                     assert!(
                         !fitting.is_empty(),
                         "expected at least one Arc nav button at {sidebar_w}pt"
@@ -766,6 +766,7 @@ fn chrome_surfaces_and_narrow_sidebar_never_overflow_or_clip(cx: &mut TestAppCon
                             crate::sidebar::header::HeaderButton::Back => "arc-back",
                             crate::sidebar::header::HeaderButton::Forward => "arc-forward",
                             crate::sidebar::header::HeaderButton::Reload => "arc-reload",
+                            crate::sidebar::header::HeaderButton::Home => "arc-home",
                         };
                         let b = browser.bounds(cx, sel).unwrap_or_else(|| {
                             panic!("{sel} missing at {sidebar_w}pt/{placement}")

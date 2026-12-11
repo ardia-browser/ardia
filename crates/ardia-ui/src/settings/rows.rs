@@ -137,6 +137,7 @@ pub enum Act {
 pub enum Custom {
     AppIcon,
     NewTabUrl,
+    HomePageUrl,
     KeptSites,
     Version,
     OfficialPlugins,
@@ -906,6 +907,9 @@ pub const ROWS: &[Row] = &[
     row("tabs.buttons", Tabs, "Layout", "Buttons", Control::Custom(C::Buttons))
         .explains("Hide Tabs and Clear in the sidebar.")
         .keys("toggle sidebar sidebar button hide tabs button show the hide tabs button clear unpinned tabs close all tabs clear today divider arc show clear button clear button"),
+    row("tabs.homePageUrl", Tabs, "Layout", "Home page address", Control::Custom(C::HomePageUrl))
+        .explains("Where the Home button takes the current tab: a web address or an extension's page. Turn the button on under Buttons. It stays dimmed until this address is valid, and an address that isn't valid isn't saved.")
+        .keys("home button show home button home page homepage start page home address go home chrome alt home toolbar"),
     row("tabs.tabStripMode", Tabs, "Layout", "Tabs across the top", Control::Custom(C::TabStripMode))
         .says("Simple gives every tab one width and a count that opens the list. Genius adds tabs beside their source, folded sleeping tabs and the playing tab at the edge.")
         .keys("simple genius classic tab width tab strip horizontal tabs top tabs too many tabs scroll tabs tab count fold playing same width overflow")
@@ -1306,6 +1310,16 @@ pub fn custom_new_tab_url(typed: &str) -> Option<String> {
     ardia_state::new_tab_home::home_address(typed)
 }
 
+pub fn custom_home_page_url(typed: &str) -> Option<String> {
+    ardia_state::new_tab_home::home_address(typed)
+}
+
+pub fn home_page_edit(typed: &str, saved: &str) -> Option<String> {
+    let value = typed.trim();
+    let acceptable = value.is_empty() || custom_home_page_url(value).is_some();
+    (acceptable && value != saved).then(|| value.to_owned())
+}
+
 pub fn keys_for(text: &str, platform: ardia_state::shortcuts::Platform) -> String {
     if platform.is_mac() {
         return text.to_owned();
@@ -1597,6 +1611,26 @@ mod tests {
         );
         assert!(
             custom_new_tab_url("javascript:alert(1)").is_none() && custom_new_tab_url("").is_none()
+        );
+        assert_eq!(
+            home_page_edit("example.org", "").as_deref(),
+            Some("example.org")
+        );
+        assert_eq!(
+            home_page_edit("javascript:alert(1)", "https://example.org"),
+            None
+        );
+        assert_eq!(
+            home_page_edit("data:text/html,hi", "https://example.org"),
+            None
+        );
+        assert_eq!(
+            home_page_edit("", "https://example.org").as_deref(),
+            Some("")
+        );
+        assert_eq!(
+            home_page_edit("  https://example.org ", "https://example.org"),
+            None
         );
         assert_eq!(
             match_ranges("Frame around the page", "fra pa"),

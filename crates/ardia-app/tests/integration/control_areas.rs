@@ -447,6 +447,56 @@ fn settings_answer_like_the_old_socket() {
 }
 
 #[test]
+fn a_rejected_home_page_leaves_the_saved_one_and_the_button_toggle_alone() {
+    let mut rig = Rig::new();
+    let shown = rig.result(
+        "settings.set",
+        json!({ "values": { "showHomeButton": true } }),
+    );
+    assert_eq!(shown["values"]["showHomeButton"], true);
+    let saved = rig.result(
+        "settings.set",
+        json!({ "values": { "homePageUrl": " https://start.example/ " } }),
+    );
+    assert_eq!(saved["values"]["homePageUrl"], "https://start.example/");
+    for unsafe_address in [
+        "javascript:alert(1)",
+        "data:text/html,hi",
+        "file:///etc/passwd",
+    ] {
+        assert_eq!(
+            rig.error(
+                "settings.set",
+                json!({ "values": { "homePageUrl": unsafe_address } })
+            ),
+            err(
+                "bad_request",
+                "settings.set: homePageUrl: a home page is an http or https address, about:blank, an extension page or an Ardia page"
+            )
+        );
+    }
+    let kept = rig.result(
+        "settings.get",
+        json!({ "keys": ["homePageUrl", "showHomeButton", "newTabUrl"] }),
+    );
+    assert_eq!(kept["homePageUrl"], "https://start.example/");
+    assert_eq!(kept["showHomeButton"], true);
+    assert_eq!(kept["newTabUrl"], "");
+    let hidden = rig.result(
+        "settings.set",
+        json!({ "values": { "showHomeButton": false } }),
+    );
+    assert_eq!(hidden["values"]["showHomeButton"], false);
+    assert!(hidden["values"].get("homePageUrl").is_none());
+    let after = rig.result(
+        "settings.get",
+        json!({ "keys": ["homePageUrl", "showHomeButton"] }),
+    );
+    assert_eq!(after["homePageUrl"], "https://start.example/");
+    assert_eq!(after["showHomeButton"], false);
+}
+
+#[test]
 fn setting_the_current_tab_layout_moves_a_window_with_its_own_layout() {
     use ardia_state::model::TabLayout;
     let mut rig = Rig::new();

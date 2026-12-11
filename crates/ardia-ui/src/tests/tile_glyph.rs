@@ -1,6 +1,11 @@
+use std::sync::Arc;
+
+use ardia_state::model::TabPin;
+use ardia_state::{Action, PageUpdate, TabId};
 use gpui::TestAppContext;
 
 use super::support::Browser;
+use crate::primitives::favicon::{Favicon, favicon_of, pinned_tile_face};
 
 #[gpui::test]
 fn a_selected_classic_tile_draws_a_one_colour_logo_white_on_its_own_colour(
@@ -72,4 +77,243 @@ fn a_white_glyph_keeps_the_logo_shape_and_drops_its_colour() {
     let white = crate::primitives::favicon::white_glyph_pixels(&logo);
     assert_eq!(white.get_pixel(0, 0).0, [255, 255, 255, 255]);
     assert_eq!(white.get_pixel(1, 0).0, [255, 255, 255, 40]);
+}
+
+const CALENDAR: &str = "https://calendar.google.com/";
+const CALENDAR_WEEK: &str = "https://calendar.google.com/calendar/u/0/r/week";
+const CALENDAR_ICON: &str = "https://calendar.google.com/googlecalendar/images/calendar_11.ico";
+const CALENDAR_TODAY_ICON: &str =
+    "https://calendar.google.com/googlecalendar/images/calendar_12.ico";
+const SIGN_IN: &str = "https://accounts.google.com/v3/signin/identifier?continue=https%3A%2F%2Fcalendar.google.com%2F";
+const SIGN_IN_ICON: &str = "https://accounts.google.com/favicon.ico";
+const GMAIL: &str = "https://mail.google.com/mail/u/0/";
+
+fn flat_icon(rgb: [u8; 3]) -> Arc<gpui::Image> {
+    let mut out = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+        16,
+        16,
+        image::Rgba([rgb[0], rgb[1], rgb[2], 255]),
+    ))
+    .write_to(&mut out, image::ImageFormat::Png)
+    .expect("png");
+    Arc::new(gpui::Image::from_bytes(
+        gpui::ImageFormat::Png,
+        out.into_inner(),
+    ))
+}
+
+fn blurred() -> ardia_theme::IconTheme {
+    ardia_theme::IconTheme::Blur {
+        mean: ardia_theme::RgbaColor::new(0.4, 0.5, 0.6, 1.0),
+        spread: 0.2,
+    }
+}
+
+fn commit(browser: &Browser, cx: &mut TestAppContext, tab: &TabId, url: &str) {
+    browser.act(
+        cx,
+        Action::UpdatePage {
+            tab: tab.clone(),
+            update: PageUpdate {
+                url: Some(url.to_owned()),
+                ..Default::default()
+            },
+        },
+    );
+}
+
+fn icon_arrives(browser: &Browser, cx: &mut TestAppContext, tab: &TabId, icon: &str) {
+    browser.act(
+        cx,
+        Action::UpdatePage {
+            tab: tab.clone(),
+            update: PageUpdate {
+                favicon: Some(Some(icon.to_owned())),
+                ..Default::default()
+            },
+        },
+    );
+}
+
+fn pin_tile(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) {
+    browser.act(
+        cx,
+        Action::SetPin {
+            tab: tab.clone(),
+            pin: Some(TabPin::TILE),
+        },
+    );
+    browser.host.set_icon_theme(tab.clone(), blurred());
+}
+
+fn selected_tile_face(browser: &Browser, cx: &mut TestAppContext) -> Favicon {
+    browser.redraw(cx);
+    browser
+        .host
+        .pinned_backdrop_asks()
+        .last()
+        .expect("the selected Top App asks for the backdrop of the icon it draws")
+        .0
+        .clone()
+}
+
+fn resting_tile_face(browser: &Browser, cx: &mut TestAppContext) -> Favicon {
+    browser.redraw(cx);
+    browser
+        .host
+        .pinned_backdrop_warms()
+        .last()
+        .expect("a resting Top App warms the backdrop of the icon it draws")
+        .0
+        .clone()
+}
+
+#[gpui::test]
+fn a_top_app_sent_to_a_sign_in_host_keeps_its_pinned_sites_icon(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let calendar = flat_icon([66, 133, 244]);
+    let today = flat_icon([52, 168, 83]);
+    let google = flat_icon([234, 67, 53]);
+    browser
+        .host
+        .set_favicon_image(CALENDAR_ICON, Arc::clone(&calendar));
+    browser
+        .host
+        .set_favicon_image(CALENDAR_TODAY_ICON, Arc::clone(&today));
+    browser
+        .host
+        .set_favicon_image(SIGN_IN_ICON, Arc::clone(&google));
+    let other = browser.new_tab(cx, "https://example.org/");
+    let tile = browser.new_tab(cx, CALENDAR);
+    pin_tile(&browser, cx, &tile);
+    icon_arrives(&browser, cx, &tile, CALENDAR_ICON);
+    browser.act(cx, Action::ActivateTab { tab: tile.clone() });
+    assert_eq!(
+        selected_tile_face(&browser, cx),
+        Favicon::Image(Arc::clone(&calendar))
+    );
+
+    commit(&browser, cx, &tile, SIGN_IN);
+    icon_arrives(&browser, cx, &tile, SIGN_IN_ICON);
+    assert_eq!(
+        selected_tile_face(&browser, cx),
+        Favicon::Image(Arc::clone(&calendar)),
+        "the open tile keeps the pinned site's icon while its tab is on the sign-in host"
+    );
+    browser.act(cx, Action::ActivateTab { tab: other });
+    assert_eq!(
+        resting_tile_face(&browser, cx),
+        Favicon::Image(Arc::clone(&calendar)),
+        "a resting tile left on the sign-in host keeps the pinned site's icon too"
+    );
+
+    browser.act(cx, Action::ActivateTab { tab: tile.clone() });
+    commit(&browser, cx, &tile, CALENDAR_WEEK);
+    assert_eq!(
+        selected_tile_face(&browser, cx),
+        Favicon::Image(Arc::clone(&calendar)),
+        "back on the pinned site, the sign-in icon the tab still carries never flashes on the tile"
+    );
+    icon_arrives(&browser, cx, &tile, CALENDAR_TODAY_ICON);
+    assert_eq!(
+        selected_tile_face(&browser, cx),
+        Favicon::Image(Arc::clone(&today)),
+        "a new icon from the pinned site's own host shows on the tile"
+    );
+    commit(&browser, cx, &tile, SIGN_IN);
+    icon_arrives(&browser, cx, &tile, SIGN_IN_ICON);
+    assert_eq!(
+        selected_tile_face(&browser, cx),
+        Favicon::Image(today),
+        "leaving again keeps the pinned site's latest icon"
+    );
+}
+
+#[gpui::test]
+fn a_redirected_top_app_whose_icon_is_not_downloaded_draws_its_pinned_sites_mark(
+    cx: &mut TestAppContext,
+) {
+    let browser = Browser::open(cx);
+    let calendar = flat_icon([66, 133, 244]);
+    browser
+        .host
+        .set_favicon_image(SIGN_IN_ICON, flat_icon([234, 67, 53]));
+    let other = browser.new_tab(cx, "https://example.org/");
+    let tile = browser.new_tab(cx, CALENDAR);
+    pin_tile(&browser, cx, &tile);
+    icon_arrives(&browser, cx, &tile, CALENDAR_ICON);
+    browser.act(cx, Action::ActivateTab { tab: other });
+    browser.redraw(cx);
+    commit(&browser, cx, &tile, SIGN_IN);
+    icon_arrives(&browser, cx, &tile, SIGN_IN_ICON);
+    assert_eq!(
+        resting_tile_face(&browser, cx),
+        favicon_of(CALENDAR, None, None, ""),
+        "with the pinned site's icon not downloaded, the tile shows that site's own mark, not the sign-in icon"
+    );
+    browser
+        .host
+        .set_page_favicon(CALENDAR, Arc::clone(&calendar));
+    assert_eq!(
+        resting_tile_face(&browser, cx),
+        Favicon::Image(calendar),
+        "the pinned page's stored icon is used once it is known"
+    );
+}
+
+#[gpui::test]
+fn a_top_app_never_seen_on_its_pinned_host_keeps_the_page_icon(cx: &mut TestAppContext) {
+    const GMAIL_SHORT: &str = "https://gmail.com/";
+    const GMAIL_ICON: &str =
+        "https://ssl.gstatic.com/ui/v1/icons/mail/rfr/unreadcountfavicon/3/12_2x.png";
+    let browser = Browser::open(cx);
+    let unread = flat_icon([217, 48, 37]);
+    browser
+        .host
+        .set_favicon_image(GMAIL_ICON, Arc::clone(&unread));
+    let other = browser.new_tab(cx, "https://example.org/");
+    let tile = browser.new_tab(cx, GMAIL);
+    icon_arrives(&browser, cx, &tile, GMAIL_ICON);
+    pin_tile(&browser, cx, &tile);
+    browser.act(
+        cx,
+        Action::SetPinnedUrl {
+            tab: tile.clone(),
+            url: Some(GMAIL_SHORT.to_owned()),
+        },
+    );
+    browser.act(cx, Action::ActivateTab { tab: other });
+    assert_eq!(
+        resting_tile_face(&browser, cx),
+        Favicon::Image(unread),
+        "a pin whose address always lands on another host keeps that page's live icon"
+    );
+}
+
+#[gpui::test]
+fn only_a_top_app_trades_the_live_page_icon_for_its_pinned_sites(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let row = browser.new_tab(cx, CALENDAR);
+    browser.act(
+        cx,
+        Action::SetPin {
+            tab: row.clone(),
+            pin: Some(TabPin::Row),
+        },
+    );
+    let loose = browser.new_tab(cx, CALENDAR);
+    for tab in [&row, &loose] {
+        icon_arrives(&browser, cx, tab, CALENDAR_ICON);
+        commit(&browser, cx, tab, SIGN_IN);
+        icon_arrives(&browser, cx, tab, SIGN_IN_ICON);
+    }
+    let state = browser.state();
+    for tab in [&row, &loose] {
+        assert_eq!(
+            pinned_tile_face(state.tab(tab.as_str()).expect("the tab is open")),
+            None,
+            "pinned rows and unpinned tabs keep showing the page they are on"
+        );
+    }
 }

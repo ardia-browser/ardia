@@ -4978,8 +4978,12 @@ impl UiHost for AppCoordinator {
     fn icon_theme_for(&self, tab_id: TabId) -> Option<IconTheme> {
         let state = self.store.snapshot();
         let tab = state.tab(tab_id.as_str())?;
-        if let Some(theme) = self.resting_icon_theme(tab) {
+        let face = ardia_ui::primitives::favicon::pinned_tile_face(tab);
+        if let Some(theme) = self.resting_icon_theme(tab, face.as_ref()) {
             return Some(theme);
+        }
+        if face.is_some() {
+            return None;
         }
         let cached = self.bridge.lock().icon_themes.get(&tab_id).copied();
         cached.or(tab.live.icon_theme)

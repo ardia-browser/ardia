@@ -2381,7 +2381,7 @@ pub fn dock_letter_size() -> f32 {
 
 fn dock_face_glyph(c: &Chrome, tab: &Tab, active: bool) -> AnyElement {
     if !crate::sidebar::tile_letters::shows_tile_letters(c.state, tab) {
-        return render_favicon(&c.favicon(tab), FAVICON, c.p);
+        return render_favicon(&c.tile_favicon(tab), FAVICON, c.p);
     }
     let tokens = crate::sidebar::row_look::tokens_of(c);
     let alpha = if active {
@@ -2743,7 +2743,7 @@ fn strip_mosaic(c: &Chrome, members: &[Arc<Tab>]) -> AnyElement {
             div()
                 .flex_none()
                 .size(px(STRIP_MOSAIC_CELL))
-                .child(render_favicon(&c.favicon(tab), STRIP_MOSAIC_CELL, c.p))
+                .child(render_favicon(&c.tile_favicon(tab), STRIP_MOSAIC_CELL, c.p))
         }))
         .into_any_element()
 }
@@ -2833,7 +2833,7 @@ fn dock_folder_cell(
             .collect(),
         favicons: folder_members(c, &folder.id)
             .iter()
-            .map(|t| c.favicon(t))
+            .map(|t| c.tile_favicon(t))
             .collect(),
         p,
     };

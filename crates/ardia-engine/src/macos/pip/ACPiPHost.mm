@@ -44,11 +44,20 @@ BOOL WindowSeen(NSWindow *window) {
   return (window.occlusionState & NSWindowOcclusionStateVisible) != 0;
 }
 
+BOOL KeyWindowIsOrBelongsTo(NSWindow *window) {
+  if (!window) return NO;
+  for (NSWindow *key = NSApp.keyWindow; key; key = key.parentWindow ?: key.sheetParent)
+    if (key == window) return YES;
+  return NO;
+}
+
 void WatchSight();
 
 }
 
-extern "C" bool ardia_pip_user_in_another_app(void) { return !NSApp.isActive || ardia_pip::ActiveOnlyForPictureInPicture(); }
+extern "C" bool ardia_pip_user_in_another_app(void) {
+  return !NSApp.isActive || ardia_pip::ActiveOnlyForPictureInPicture() || ardia_pip::InteractingWithPictureInPicture();
+}
 
 extern "C" bool ardia_pip_is_video_window(void *_Nullable window) {
   return window && [ArdiaPiPController forWindow:(__bridge NSWindow *)window] != nil;
@@ -187,6 +196,10 @@ extern "C" void ardia_bridge_set_consent_epoch(const char *epoch) {
   return _hostShown && WindowSeen(self.tab.view.window);
 }
 
+- (BOOL)backOnTab {
+  return self.seenNow && !ardia_pip_user_in_another_app() && KeyWindowIsOrBelongsTo(self.tab.view.window);
+}
+
 - (BOOL)heldUntilBack {
   return _hold.held;
 }
@@ -221,9 +234,10 @@ extern "C" void ardia_bridge_set_consent_epoch(const char *epoch) {
   if (!tab) return;
   if (!_hostShown || tab.view.window) _mountWaitOver = NO;
   if (_hostShown && !tab.view.window && !_mountWaitOver) return [self awaitMount:kMountChecks];
+  if (ardia_pip::InteractingWithPictureInPicture()) return;
   const BOOL seen = self.seenNow;
   const bool wasHeld = _hold.held;
-  if (!_hold.tellsChrome(seen && !ardia_pip_user_in_another_app())) {
+  if (!_hold.tellsChrome(self.backOnTab)) {
     _seenByUser = seen;
     return;
   }
@@ -271,7 +285,7 @@ void WatchSight() {
   for (NSNotificationName name in @[
          NSWindowDidChangeOcclusionStateNotification, NSWindowDidMiniaturizeNotification, NSWindowDidDeminiaturizeNotification,
          NSApplicationDidHideNotification, NSApplicationDidUnhideNotification, NSApplicationDidBecomeActiveNotification,
-         NSApplicationDidResignActiveNotification
+         NSApplicationDidResignActiveNotification, NSWindowDidBecomeKeyNotification, NSWindowDidResignKeyNotification
        ])
     [center addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *) {
       ReconsiderAll();
@@ -324,7 +338,7 @@ void TabChangedPictureInPicture(ArdiaCoreTab *tab, NSDictionary *state) {
   if (!source) return;
   const BOOL active = [state[@"active"] boolValue];
   const BOOL document = [state[@"kind"] isEqual:@"document"];
-  if (!active && !document && source.inPictureInPicture) [source holdAutoPictureInPictureAfterEnd:[state[@"closedBy"] isEqual:@"app"]];
+  if (!active && source.inPictureInPicture) [source holdAutoPictureInPictureAfterEnd:[state[@"closedBy"] isEqual:@"app"]];
   [source setInPictureInPicture:active];
   source.showsDocument = active && document;
   NoteGesture(@"pip %@ kind=%@ by=%@ auto=%d appActive=%d seenByUser=%d", active ? @"opened" : @"closed", document ? @"document" : @"video",

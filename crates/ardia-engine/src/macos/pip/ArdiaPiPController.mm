@@ -72,6 +72,14 @@ BOOL IsChromeDocumentPictureInPicture(NSWindow *window) {
   return ACPiPIsChromeFramelessWindow(window) && ShowsPage(window.contentView);
 }
 
+BOOL IsPictureInPictureWindow(NSWindow *window) {
+  if (!window) return NO;
+  if ([ArdiaPiPController forWindow:window]) return YES;
+  return IsChromeDocumentPictureInPicture(window) && IsChromeFloatingWindow(window);
+}
+
+BOOL InteractingWithPictureInPicture() { return NSApp.isActive && IsPictureInPictureWindow(NSApp.keyWindow); }
+
 }
 
 namespace {

@@ -648,33 +648,19 @@ pub fn pinned_tile_face(tab: &ardia_state::tabs::Tab) -> Option<PinnedFace> {
         return known.icon.map(face);
     }
     let Some(icon) = shown else {
-        let known = known?;
-        if known.left_on.is_some() {
-            keep_pinned_site_icon(
-                &tab.id,
-                PinnedSiteIcon {
-                    left_on: None,
-                    ..known.clone()
-                },
-            );
-        }
-        return known.icon.map(face);
+        return known?.icon.map(face);
     };
-    match known {
-        Some(known) if known.left_on.as_deref() == Some(icon) => known.icon.map(face),
-        Some(known) if known.icon.as_deref() == Some(icon) && known.left_on.is_none() => None,
-        _ => {
-            keep_pinned_site_icon(
-                &tab.id,
-                PinnedSiteIcon {
-                    host: home,
-                    icon: Some(icon.to_owned()),
-                    left_on: None,
-                },
-            );
-            None
-        }
+    if known.is_none_or(|known| known.icon.as_deref() != Some(icon) || known.left_on.is_some()) {
+        keep_pinned_site_icon(
+            &tab.id,
+            PinnedSiteIcon {
+                host: home,
+                icon: Some(icon.to_owned()),
+                left_on: None,
+            },
+        );
     }
+    None
 }
 
 fn fallback_favicon(site: Option<SiteIcon>, letter: Option<char>) -> Favicon {

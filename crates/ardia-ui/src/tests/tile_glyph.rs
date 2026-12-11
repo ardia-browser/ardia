@@ -5,6 +5,7 @@ use ardia_state::{Action, PageUpdate, TabId};
 use gpui::{AppContext as _, InputEvent as _, TestAppContext};
 
 use super::support::Browser;
+use crate::host::UiHost as _;
 use crate::primitives::favicon::{Favicon, favicon_of, pinned_tile_face};
 
 #[gpui::test]
@@ -136,6 +137,17 @@ fn icon_arrives(browser: &Browser, cx: &mut TestAppContext, tab: &TabId, icon: &
     );
 }
 
+fn home_without_an_icon(tab: &TabId, url: &str) -> Action {
+    Action::UpdatePage {
+        tab: tab.clone(),
+        update: PageUpdate {
+            url: Some(url.to_owned()),
+            favicon: Some(None),
+            ..Default::default()
+        },
+    }
+}
+
 fn pin_tile(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) {
     browser.act(
         cx,
@@ -209,22 +221,7 @@ fn a_top_app_sent_to_a_sign_in_host_keeps_its_pinned_sites_icon(cx: &mut TestApp
     );
 
     browser.act(cx, Action::ActivateTab { tab: tile.clone() });
-    commit(&browser, cx, &tile, CALENDAR_WEEK);
-    assert_eq!(
-        selected_tile_face(&browser, cx),
-        Favicon::Image(Arc::clone(&calendar)),
-        "back on the pinned site, the sign-in icon the tab still carries never flashes on the tile"
-    );
-    browser.act(
-        cx,
-        Action::UpdatePage {
-            tab: tile.clone(),
-            update: PageUpdate {
-                favicon: Some(None),
-                ..Default::default()
-            },
-        },
-    );
+    browser.act(cx, home_without_an_icon(&tile, CALENDAR_WEEK));
     assert_eq!(
         selected_tile_face(&browser, cx),
         Favicon::Image(Arc::clone(&calendar)),
@@ -266,17 +263,7 @@ fn a_fresh_home_icon_counts_even_when_it_matches_the_sign_in_icon(cx: &mut TestA
     );
     commit(&browser, cx, &tile, SIGN_IN);
     icon_arrives(&browser, cx, &tile, SIGN_IN_ICON);
-    browser.act(
-        cx,
-        Action::UpdatePage {
-            tab: tile.clone(),
-            update: PageUpdate {
-                url: Some(CALENDAR_WEEK.to_owned()),
-                favicon: Some(None),
-                ..Default::default()
-            },
-        },
-    );
+    browser.act(cx, home_without_an_icon(&tile, CALENDAR_WEEK));
     assert_eq!(
         selected_tile_face(&browser, cx),
         Favicon::Image(calendar),
@@ -287,6 +274,44 @@ fn a_fresh_home_icon_counts_even_when_it_matches_the_sign_in_icon(cx: &mut TestA
         selected_tile_face(&browser, cx),
         Favicon::Image(google),
         "an icon the pinned site sends after the clear is its own, even at the sign-in icon's address"
+    );
+}
+
+#[gpui::test]
+fn a_fresh_home_icon_sent_in_the_same_pump_as_the_clear_shows(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let google = flat_icon([234, 67, 53]);
+    browser
+        .host
+        .set_favicon_image(CALENDAR_ICON, flat_icon([66, 133, 244]));
+    browser
+        .host
+        .set_favicon_image(SIGN_IN_ICON, Arc::clone(&google));
+    let tile = browser.new_tab(cx, CALENDAR);
+    pin_tile(&browser, cx, &tile);
+    icon_arrives(&browser, cx, &tile, CALENDAR_ICON);
+    browser.act(cx, Action::ActivateTab { tab: tile.clone() });
+    browser.redraw(cx);
+    commit(&browser, cx, &tile, SIGN_IN);
+    icon_arrives(&browser, cx, &tile, SIGN_IN_ICON);
+    browser.redraw(cx);
+    let store = browser.host.store();
+    store
+        .dispatch(home_without_an_icon(&tile, CALENDAR_WEEK))
+        .expect("the tab comes home");
+    store
+        .dispatch(Action::UpdatePage {
+            tab: tile.clone(),
+            update: PageUpdate {
+                favicon: Some(Some(SIGN_IN_ICON.to_owned())),
+                ..Default::default()
+            },
+        })
+        .expect("the pinned site sends its icon");
+    assert_eq!(
+        selected_tile_face(&browser, cx),
+        Favicon::Image(google),
+        "a home icon that arrives before any draw sees the clear is still the pinned site's own"
     );
 }
 

@@ -121,6 +121,12 @@ pub fn fallback_anchor(
     (right, edge + rise_room - POPUP_GAP, 0.0, 0.0)
 }
 
+pub fn fitted_height(height: f32, top: f32, window_height: f32) -> f32 {
+    height
+        .min(window_height - top - POPUP_EDGE)
+        .max(POPUP_MIN.1)
+}
+
 pub fn extension_popup(
     c: &Chrome,
     popup: &ExtensionPopupView,
@@ -139,6 +145,7 @@ pub fn extension_popup(
         })
         .unwrap_or_else(|| fallback_anchor(c.layout, width, window_width));
     let (left, top) = popup_origin(anchor, width, window_width);
+    let height = fitted_height(height, top, c.layout.height);
     let sized = popup.sized;
     let card = div()
         .id("extension-popup")

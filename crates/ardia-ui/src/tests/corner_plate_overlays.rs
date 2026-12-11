@@ -671,3 +671,35 @@ fn the_selection_search_bar_flips_below_text_selected_under_the_corner_plate() {
         "{desktop}: text away from the corner keeps its bar above"
     );
 }
+
+#[test]
+fn a_tall_extension_popup_lowered_under_the_plate_keeps_its_bottom_in_a_short_window() {
+    use crate::popovers::extensions::{
+        POPUP_EDGE, POPUP_MIN, fallback_anchor, fitted_height, popup_origin,
+    };
+    let [_, (desktop, platform, buttons), ..] = desktops();
+    let _drawn = Drawn::on(platform, buttons);
+    let mut layout = bare_layout(900.0);
+    layout.height = 400.0;
+    let (width, height) = (320.0, 360.0);
+    let (_, top) = popup_origin(
+        fallback_anchor(&layout, width, layout.width),
+        width,
+        layout.width,
+    );
+    let fitted = fitted_height(height, top, layout.height);
+    assert!(
+        top + height > layout.height - POPUP_EDGE,
+        "{desktop}: lowered under the plate the full popup would run off the window"
+    );
+    assert!(
+        top + fitted <= layout.height - POPUP_EDGE + 0.01,
+        "{desktop}: the popup ends inside the window: top {top}, height {fitted}"
+    );
+    assert_eq!(
+        fitted_height(height, 17.0, 800.0),
+        height,
+        "room to spare keeps its size"
+    );
+    assert_eq!(fitted_height(height, 395.0, 400.0), POPUP_MIN.1);
+}

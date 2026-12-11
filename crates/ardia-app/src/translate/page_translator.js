@@ -54,6 +54,7 @@ if (!window[KEY]) {
     queued: new Set(),
     eagerChars: 0,
     eagerBlocks: 0,
+    reserved: new WeakSet(),
     retries: new WeakMap(),
     watched: new WeakSet(),
     watchedCount: 0,
@@ -68,7 +69,7 @@ if (!window[KEY]) {
       for (let n = w.nextNode(), i = 0; n && text.length < 2500 && i < 20000; n = w.nextNode(), i++) if (eligible(n)) text += n.nodeValue.trim() + " ";
       return { lang: document.documentElement.lang || "", text, active: this.active };
     },
-    enqueue(block, eager, size) {
+    enqueue(block, eager, size, below, above) {
       if (this.queued.has(block)) return;
       const r = block.getBoundingClientRect();
       const shown = r.width || r.height;
@@ -77,12 +78,31 @@ if (!window[KEY]) {
         (nearScreen(r, 0) ? this.front : this.soon).push(block);
         return;
       }
-      if (eager && shown && this.eagerBlocks < EAGER_BLOCKS && this.eagerChars + size <= EAGER_CHARS) {
-        this.queued.add(block);
-        this.eagerBlocks++;
-        this.eagerChars += size;
-        (r.bottom < -MARGIN ? this.behind : this.queue).push(block);
-      }
+      if (eager && shown) (r.bottom < -MARGIN ? above : below).push([block, size]);
+      else this.watch(block);
+    },
+    reserve(block, size) {
+      if (this.reserved.has(block)) return true;
+      if (this.eagerBlocks >= EAGER_BLOCKS || this.eagerChars + size > EAGER_CHARS) return false;
+      this.reserved.add(block);
+      this.eagerBlocks++;
+      this.eagerChars += size;
+      return true;
+    },
+    admit(below, above) {
+      const admitted = (list) =>
+        list
+          .filter(([block, size]) => {
+            this.watch(block);
+            if (!this.reserve(block, size)) return false;
+            this.queued.add(block);
+            return true;
+          })
+          .map(([block]) => block);
+      this.queue.push(...admitted(below));
+      this.behind.push(...admitted(above.reverse()).reverse());
+    },
+    watch(block) {
       if (!this.watched.has(block) && this.watchedCount < MAX_WATCHED) {
         this.watched.add(block);
         this.watchedCount++;
@@ -138,7 +158,10 @@ if (!window[KEY]) {
         const w = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
         for (let n = w.nextNode(); n; n = w.nextNode()) if (eligible(n)) add(n);
       }
-      for (const [b, size] of blocks) this.enqueue(b, eager, size);
+      const below = [];
+      const above = [];
+      for (const [b, size] of blocks) this.enqueue(b, eager, size, below, above);
+      this.admit(below, above);
     },
     pieces(block) {
       const out = [];
@@ -265,6 +288,7 @@ if (!window[KEY]) {
       this.behind = [];
       this.queued = new Set();
       this.eagerChars = this.eagerBlocks = 0;
+      this.reserved = new WeakSet();
       this.watched = new WeakSet();
       this.retries = new WeakMap();
       this.watchedCount = this.done = 0;

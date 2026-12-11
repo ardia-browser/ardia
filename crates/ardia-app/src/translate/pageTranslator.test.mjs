@@ -335,3 +335,36 @@ pageTest(
   },
   TINY_PAGE,
 );
+
+const startingWith = (passages, prefix) => passages.findIndex((pieces) => pieces.join("").startsWith(prefix));
+
+pageTest(
+  "a reader deep in a huge page gets the text below them before the text above them",
+  async (page) => {
+    await page.eval(`document.getElementById("h1500").scrollIntoView(); true`);
+    await page.frames();
+    await page.call("start", TOKEN);
+    await page.drain(true, 100000);
+    const background = await page.drain(false, 100000);
+    assert.ok(startingWith(background, "1999 ") >= 0, "the end of the page, below the reader, is inside the budget");
+    assert.ok(startingWith(background, "1999 ") < startingWith(background, "1490 "), "below the reader goes before above");
+    assert.ok(startingWith(background, "1490 ") < startingWith(background, "900 "), "above the reader goes nearest first");
+    assert.equal(startingWith(background, "0 "), -1, "the top of the page, farthest above the reader, waits for the reader");
+  },
+  HUGE_PAGE,
+);
+
+pageTest(
+  "a background passage that fails gets back in line even when the budget is spent",
+  async (page) => {
+    await page.call("start", TOKEN);
+    await page.drain(true, 100000);
+    const failed = await page.call("next", TOKEN, 3, 100000, false);
+    const texts = failed.passages.map(([, pieces]) => pieces.map(([, text]) => text).join(""));
+    assert.equal(texts.length, 3);
+    await page.call("apply", TOKEN, failed.passages.flatMap(([, pieces]) => pieces.map(([id]) => [id, null])));
+    const retried = await page.drain(false, 100000);
+    for (const text of texts) assert.ok(retried.some((pieces) => pieces.join("") === text), `retried in the background: ${text}`);
+  },
+  HUGE_PAGE,
+);

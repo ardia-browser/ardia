@@ -73,7 +73,6 @@ pub mod tokens {
     pub const WIGGLE_DEGREES: f32 = 4.0;
     pub const ALERT_WIDTH: f32 = 300.0;
     pub const ALERT_EDGE: f32 = 8.0;
-    pub const ALERT_MIN_WIDTH: f32 = 200.0;
     pub const ALERT_RADIUS: f32 = 18.0;
     pub const ALERT_PADDING: f32 = 12.0;
     pub const ALERT_ACTION_HEIGHT: f32 = 30.0;

@@ -76,6 +76,7 @@ pub fn forget_window(window: &WindowId, cx: &mut App) {
     crate::primitives::virtual_list::forget_window(key);
     crate::window::hover_hold::forget_window(key);
     crate::bookmarks_bar::menus::forget_window(key);
+    crate::live::views::forget_window(key);
     crate::pages::downloads::forget_window(window);
     crate::pages::history::forget_window(window);
     crate::onboarding::tour::window_closed(window, cx);
@@ -134,6 +135,7 @@ pub(crate) fn kept_for(window: &WindowId, cx: &App) -> Vec<(&'static str, usize)
         crate::primitives::virtual_list::kept_for(key),
         crate::window::hover_hold::kept_for(key),
         crate::bookmarks_bar::menus::kept_for(key),
+        crate::live::views::kept_for(key),
         crate::pages::downloads::kept_for(window),
         crate::pages::history::kept_for(window),
         crate::onboarding::tour::kept_for(window),

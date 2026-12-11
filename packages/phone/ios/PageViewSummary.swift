@@ -223,7 +223,7 @@ extension PageView {
     clearPasswordOffer()
     lastHold = nil
     pinchNavigation = page?.navigationGeneration
-    if mode == .summary { shootPage() }
+    if mode == .summary { shootPage() } else { cancelPendingShot() }
     showPinchGround(under: webView, look: summaryLook)
     webView.layer.cornerCurve = .continuous
     webView.layer.masksToBounds = true
@@ -271,6 +271,7 @@ extension PageView {
     lastHold = nil
     guard let webView = hostedWebView, summarySession == nil else { return }
     if mode == .deck {
+      cancelPendingShot()
       if fired, pinchesToDeck, !PageSummarySwitch.shared.isOn {
         restorePage(webView)
         onPageEvent(["name": "pinchedToDeck"])
@@ -280,6 +281,7 @@ extension PageView {
       return
     }
     guard mode == .summary else {
+      cancelPendingShot()
       settlePinch(webView)
       return
     }

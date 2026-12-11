@@ -245,7 +245,7 @@ public final class PageViewModule: Module {
     AsyncFunction("setPageSummariesEnabled") { (enabled: Bool) -> Bool in
       MainActor.assumeIsolated { () -> Bool in
         PageSummarySwitch.shared.turn(enabled)
-        if !enabled { PageView.stopAllSummaries() } else { PageView.resetAllPinches() }
+        if !enabled { PageView.stopAllSummaries() }
         return PageSummarySwitch.shared.isOn
       }
     }.runOnQueue(.main)
@@ -538,9 +538,9 @@ public final class PageViewModule: Module {
         view.reopensOnSwipeForward = reopens == true
       }
 
-      Prop("pullToRefresh") { (view: PageView, pulls: Bool?) in view.pullToRefresh = pulls ?? true }
-
-      Prop("pinchesToDeck") { (view: PageView, enabled: Bool?) in view.pinchesToDeck = enabled == true }
+      Prop("pullToRefresh") { (view: PageView, pulls: Bool?) in
+        view.pullToRefresh = pulls ?? true
+      }
 
       Prop("summaryLook") { (view: PageView, look: [String: Any]?) in
         view.summaryColors = LookColors(color: look?["color"] as? String, themeColors: look?["themeColors"] as? [String], darkThemeColors: look?["darkThemeColors"] as? [String], themeLook: ThemeLook(sanitizing: look?["themeLook"]))

@@ -60,6 +60,9 @@ public struct LinkIntake {
       return .success(ReceivedLink(link: .macTabs, origin: origin))
     case "inbox":
       return .success(ReceivedLink(link: .inbox, origin: origin))
+    case "downloads":
+      guard components.path.isEmpty || components.path == "/", items.allSatisfy({ $0.name == "key" }) else { return .failure(.badParameter) }
+      return .success(ReceivedLink(link: .downloads, origin: origin))
     default:
       return .failure(.unknownRoute)
     }

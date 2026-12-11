@@ -58,8 +58,9 @@ struct QuickActionTests {
     #expect(QuickAction(type: "") == nil)
   }
 
-  @Test func symbolsMatchTheInventory() {
-    #expect(QuickAction.allCases.map(\.symbol) == ["magnifyingglass", "mic", "eyes"])
+  @Test func onlyVoiceSearchIsPublishedAndOnlyWhenVoiceWorks() {
+    #expect(QuickAction.dynamic(voiceAvailable: true) == [.voiceSearch])
+    #expect(QuickAction.dynamic(voiceAvailable: false).isEmpty)
   }
 }
 

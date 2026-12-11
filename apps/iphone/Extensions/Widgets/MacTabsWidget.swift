@@ -30,7 +30,7 @@ struct MacTabsWidget: Widget {
     StaticConfiguration(kind: "MacTabs", provider: MacTabsProvider()) { entry in
       MacTabsWidgetView(entry: entry)
     }
-    .configurationDisplayName("Your Mac’s Tabs")
+    .configurationDisplayName("Mac Tabs")
     .description("The tabs you have open in Ardia on your Mac.")
     .supportedFamilies([.systemMedium, .systemLarge])
   }

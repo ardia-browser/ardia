@@ -166,9 +166,12 @@ public final class AppModel {
       send(.dismissAll)
       openPage(url)
     case .tab(let id):
-      openTab(id: id)
+      openTab(id: id, origin: received.origin)
     case .macTabs:
       send(isSyncEnabled() ? .present(.spaces) : .present(.settings(page: "sync")))
+    case .downloads:
+      send(.closeSearch)
+      send(.present(.library(.downloads)))
     case .inbox:
       let epoch = linkEpoch
       let received = now()
@@ -194,8 +197,12 @@ public final class AppModel {
     return true
   }
 
-  private func openTab(id: String) {
+  private func openTab(id: String, origin: LinkOrigin) {
     if let open = tabs.tabs.first(where: { $0.id == id }) {
+      guard !open.isPrivate || origin.actsForThePerson else {
+        lastRefusal = .badParameter
+        return
+      }
       isIncognito = open.isPrivate
       send(.dismissAll)
       selectTab(id: id)

@@ -1,6 +1,8 @@
 #if canImport(WebKit)
+import ArdiaSystem
 import Foundation
 import Observation
+import Synchronization
 import WebKit
 
 @Observable
@@ -68,13 +70,20 @@ public final class DownloadCenter: NSObject {
     downloads[ObjectIdentifier(download)] = (id, download)
     items.append(Item(id: id, name: DownloadName.fallback, isPrivate: isPrivate, startedAt: now(), site: site))
     let progress = download.progress
+    let throttle = Mutex(DownloadProgressThrottle())
     progressWatches[id] = [
       progress.observe(\.completedUnitCount, options: [.new]) { [weak self] observed, _ in
         let received = observed.completedUnitCount
-        let total = observed.totalUnitCount
-        Task { @MainActor in self?.update(id, received: received, expected: total > 0 ? total : nil) }
+        let expected = observed.totalUnitCount > 0 ? observed.totalUnitCount : nil
+        let uptime = ProcessInfo.processInfo.systemUptime
+        guard throttle.withLock({ $0.admits(received: received, expected: expected, at: uptime) }) else { return }
+        Task { @MainActor in self?.update(id, received: received, expected: expected) }
       }
     ]
+  }
+
+  public func acceptCancels(from links: SystemLinkCenter) {
+    links.installDownloadCanceler { [weak self] id in self?.cancel(id) }
   }
 
   public func cancel(activityID: String) {
@@ -179,7 +188,12 @@ extension DownloadCenter: WKDownloadDelegate {
   }
 
   public func downloadDidFinish(_ download: WKDownload) {
-    guard let id = item(for: download), let item = items.first(where: { $0.id == id }), let directory else { return }
+    guard let id = item(for: download), let directory else { return }
+    let final = download.progress
+    if let index = items.firstIndex(where: { $0.id == id }), final.completedUnitCount > items[index].received {
+      items[index].received = final.completedUnitCount
+    }
+    guard let item = items.first(where: { $0.id == id }) else { return }
     let file = directory.appending(path: item.name)
     try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: file.path(percentEncoded: false))
     finish(id, phase: .finished(file))

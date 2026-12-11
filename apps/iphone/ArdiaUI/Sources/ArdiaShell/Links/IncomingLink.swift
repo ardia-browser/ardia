@@ -35,6 +35,7 @@ nonisolated public enum IncomingLink: Hashable, Sendable {
   case tab(id: String)
   case macTabs
   case inbox
+  case downloads
 
   public var isInbox: Bool { self == .inbox }
 }

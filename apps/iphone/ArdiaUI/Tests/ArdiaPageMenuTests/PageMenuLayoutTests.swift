@@ -45,7 +45,7 @@ import Testing
   @Test func privateTabsNeverSendOrAddToHomeScreen() {
     let rows = PageMenuLayout.groups(for: facts {
       $0.isPrivate = true
-      $0.shareOffersHomeScreen = false
+      $0.canAddToHomeScreen = true
       $0.sync = .paired(devices: [mac], isPinned: false)
     }).flatMap { $0 }
     #expect(!rows.contains(.sendTo(mac)))
@@ -56,14 +56,12 @@ import Testing
     #expect(PageMenuLayout.groups(for: facts { $0.isWebPage = false }).isEmpty)
   }
 
-  @Test func printAndHomeScreenOnlyWhenShareLacksThem() {
+  @Test func printOnlyWhenShareLacksIt() {
     let rows = PageMenuLayout.groups(for: facts {
       $0.canPrint = true
       $0.shareOffersPrint = false
-      $0.shareOffersHomeScreen = false
     }).flatMap { $0 }
     #expect(rows.contains(.print))
-    #expect(rows.contains(.addToHomeScreen))
     #expect(!PageMenuLayout.groups(for: facts { $0.canPrint = true }).flatMap { $0 }.contains(.print))
   }
 
@@ -128,11 +126,11 @@ import Testing
     #expect(facts().translateAsks)
   }
 
-  @Test func addToHomeScreenShowsOnlyWhenShareCannotAndRunsAfterTheMenu() {
+  @Test func addToHomeScreenShowsOnlyWhenTheBuildCanAddAndRunsAfterTheMenu() {
     #expect(!PageMenuLayout.groups(for: facts()).flatMap(\.self).contains(.addToHomeScreen))
-    let rows = PageMenuLayout.groups(for: facts { $0.shareOffersHomeScreen = false }).flatMap(\.self)
+    let rows = PageMenuLayout.groups(for: facts { $0.canAddToHomeScreen = true }).flatMap(\.self)
     #expect(rows.contains(.addToHomeScreen))
-    #expect(!PageMenuLayout.groups(for: facts { $0.shareOffersHomeScreen = false; $0.isPrivate = true }).flatMap(\.self).contains(.addToHomeScreen))
+    #expect(!PageMenuLayout.groups(for: facts { $0.canAddToHomeScreen = true; $0.isPrivate = true }).flatMap(\.self).contains(.addToHomeScreen))
     #expect(PageMenuLayout.runsAfterDismissal(.addToHomeScreen))
   }
 

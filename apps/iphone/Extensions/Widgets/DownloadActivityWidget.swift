@@ -8,6 +8,7 @@ struct DownloadActivityWidget: Widget {
     ActivityConfiguration(for: DownloadActivityAttributes.self) { context in
       DownloadLockScreenView(attributes: context.attributes, state: context.state, isStale: context.isStale)
         .padding(16)
+        .widgetURL(SystemLink.downloads.url())
     } dynamicIsland: { context in
       DynamicIsland {
         DynamicIslandExpandedRegion(.leading) {
@@ -35,6 +36,7 @@ struct DownloadActivityWidget: Widget {
       } minimal: {
         DownloadRing(state: context.state)
       }
+      .widgetURL(SystemLink.downloads.url())
     }
   }
 }

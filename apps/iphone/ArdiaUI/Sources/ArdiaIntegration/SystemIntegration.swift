@@ -13,6 +13,7 @@ public final class SystemIntegration {
   weak var model: AppModel?
   let router: IntentRouter
   let spotlight: SpotlightTabIndexer?
+  private let voiceAvailable: () -> Bool
   private(set) var catalog: BookmarkCatalog?
   private var bookmarkIndexer: SpotlightBookmarkIndexer?
   private let indexesSpotlight: Bool
@@ -25,6 +26,7 @@ public final class SystemIntegration {
     self.indexesSpotlight = indexesSpotlight
     indexed = tabsIndexed
     router = IntentRouter(model: model, signer: signer)
+    voiceAvailable = { [weak model] in model?.canSearchByVoice() ?? false }
     spotlight = indexesSpotlight
       ? SpotlightTabIndexer(tabs: Self.tabFeed(model), indexed: tabsIndexed)
       : nil
@@ -65,7 +67,7 @@ public final class SystemIntegration {
   }
 
   public func sceneDidBecomeActive() {
-    QuickActions.publish()
+    QuickActions.publish(voiceAvailable: voiceAvailable())
     spotlight?.scheduleUpdate()
     bookmarkIndexer?.scheduleUpdate()
   }

@@ -69,7 +69,7 @@
         SearchLockScreenRectangular(key: nil).frame(width: 172, height: 76)
         SearchLockScreenInline(key: nil)
         DownloadLockScreenView(
-          attributes: DownloadActivityAttributes(downloadID: UUID().uuidString, title: "Report.pdf", site: "example.com", isPrivate: false),
+          attributes: DownloadActivityAttributes(downloadID: UUID().uuidString, title: "Report.pdf", site: "example.com"),
           state: DownloadActivityAttributes.ContentState(bytes: 3_400_000, total: 8_000_000),
           isStale: false
         )

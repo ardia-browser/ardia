@@ -18,7 +18,7 @@ public struct PageMenuRoot: View {
   public var body: some View {
     switch route {
     case .share(let url):
-      ShareActivityView(url: url)
+      ShareActivityView(items: model.pageCommands?.shareItems(for: url) ?? URL(string: url).map { [$0] } ?? [])
         .presentationDetents([.medium, .large])
     default:
       PageMenuSheet(source: injected ?? demo ?? ShellPageMenuSource(model: model), startsOnSite: PageMenuDemo.argument("ArdiaPageMenuPage") == "site")

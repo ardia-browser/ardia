@@ -2,6 +2,8 @@ import Foundation
 
 nonisolated public struct DownloadActivityPacing: Hashable, Sendable {
   public static let interval: TimeInterval = 1
+  public static let refresh: TimeInterval = 15
+  public static let staleAfter: TimeInterval = 30
   public static let step = 0.05
   public static let minimumBytes: Int64 = 1_000_000
 
@@ -19,7 +21,7 @@ nonisolated public struct DownloadActivityPacing: Hashable, Sendable {
     let fraction = expected.flatMap { $0 > 0 ? min(max(Double(received) / Double($0), 0), 1) : nil }
     if let lastAt {
       guard time - lastAt >= Self.interval else { return false }
-      if let fraction, let lastFraction, fraction < 1, abs(fraction - lastFraction) < Self.step { return false }
+      if let fraction, let lastFraction, fraction < 1, abs(fraction - lastFraction) < Self.step, time - lastAt < Self.refresh { return false }
     }
     lastAt = time
     lastFraction = fraction

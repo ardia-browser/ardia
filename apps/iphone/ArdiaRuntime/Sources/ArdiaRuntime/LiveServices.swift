@@ -28,6 +28,7 @@ public final class LiveServices {
 
   private weak var model: AppModel?
   private let web: WebSession
+  private let offersDefaultBrowser: Bool
   private var started = false
   private var widgetWrite: Task<Void, Never>?
   private var privateBrowsingWatch: Task<Void, Never>?
@@ -39,6 +40,7 @@ public final class LiveServices {
     self.paths = paths
     self.model = model
     self.web = web
+    self.offersDefaultBrowser = offersDefaultBrowser
     let sync = SyncCoordinator(runtime: runtime, paths: paths, deviceName: deviceName)
     let deckSource = LiveDeckSource(runtime: runtime, model: model)
     let currentSpace: () -> String? = { [weak deckSource] in deckSource?.snapshot.currentSpaceId }
@@ -52,7 +54,7 @@ public final class LiveServices {
     self.nightShade = nightShade
     let settings = LiveSettings(
       runtime: runtime, sync: sync, vault: vault, bundledLists: Self.bundledListIds(),
-      offers: SettingsOffers(defaultBrowser: offersDefaultBrowser, isDefaultBrowser: model.openedAsDefaultBrowser), sites: sites)
+      offers: SettingsOffers(defaultBrowser: offersDefaultBrowser, isDefaultBrowser: DefaultBrowserStatus.standard.lastKnown == true), sites: sites)
     self.settings = settings
     rules = LiveContentRuleSource(
       runtime: runtime, bundledDirectory: Bundle.main.url(forResource: "ContentRules", withExtension: nil),
@@ -61,7 +63,7 @@ public final class LiveServices {
     onboarding = LiveOnboardingSettings(runtime: runtime, sync: sync, offersDefaultBrowser: offersDefaultBrowser)
     pageMenu = LivePageMenuSource(
       model: model, runtime: runtime, sync: sync, currentSpace: currentSpace, web: web, sites: sites, nightShade: nightShade,
-      translation: TranslationPreferences(runtime: runtime))
+      translation: TranslationPreferences(runtime: runtime), canAddToHomeScreen: offersDefaultBrowser)
     library = LiveLibrarySource(
       runtime: runtime,
       downloadsDirectory: DownloadCenter.standardDirectory(),
@@ -106,6 +108,7 @@ public final class LiveServices {
     nightShade.watch(web)
     watchPrivateBrowsingEnd()
     web.downloads.observer = DownloadRecorder(runtime: runtime, forwardingTo: web.downloads.observer)
+    web.downloads.acceptCancels(from: .shared)
     settings.hooks = SettingsHooks(
       refreshBlocking: { [weak web] in
         guard let web else { return }
@@ -156,12 +159,25 @@ public final class LiveServices {
     case .active:
       model?.ingestOutbox()
       sync.sceneBecameActive()
+      refreshDefaultBrowserStatus()
     case .background:
       sync.sceneEnteredBackground()
       SyncBackground.schedule()
     default:
       break
     }
+  }
+
+  private func refreshDefaultBrowserStatus() {
+    guard offersDefaultBrowser else { return }
+    var status = DefaultBrowserStatus.standard
+    if model?.openedAsDefaultBrowser == true {
+      status.record(isDefault: true)
+    } else {
+      status.refresh(at: .now) { try UIApplication.shared.isDefault(.webBrowser) }
+    }
+    status.save()
+    if let known = status.lastKnown, settings.offers.isDefaultBrowser != known { settings.offers.isDefaultBrowser = known }
   }
 
   private func writeWidgets(_ view: SyncView?) {

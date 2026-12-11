@@ -44,7 +44,7 @@ struct SystemEntryRoutingTests {
   func `quick actions act for the person`(action: QuickAction) {
     router.route(action.request)
     switch action {
-    case .search:
+    case .newTab:
       #expect(model.shell.search == SearchSession(anchor: nil))
     case .voiceSearch:
       #expect(model.shell.cover == .voiceSearch)
@@ -96,7 +96,7 @@ struct SystemEntryRoutingTests {
     #expect(model.selectedTab?.id == "demo-2")
   }
 
-  @Test func `the synced tabs intent follows the sync state`() {
+  @Test func `the Mac tabs intent follows the sync state`() {
     router.route(.macTabs)
     #expect(model.shell.sheet == .settings(page: "sync"))
     model.send(.dismissSheet)

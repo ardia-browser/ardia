@@ -69,4 +69,11 @@ nonisolated public struct PageInfo: Hashable, Sendable {
   func setDesktopSite(_ enabled: Bool)
   func print()
   func summarize()
+  func shareItems(for url: String) -> [Any]
+}
+
+extension PageCommands {
+  public func shareItems(for url: String) -> [Any] {
+    URL(string: url).map { [$0] } ?? []
+  }
 }

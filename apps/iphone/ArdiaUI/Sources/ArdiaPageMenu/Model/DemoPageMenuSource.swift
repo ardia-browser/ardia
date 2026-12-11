@@ -52,7 +52,7 @@ public final class DemoPageMenuSource: PageMenuSource {
       facts.summarizeOffered = true
       facts.offersPasswords = true
       facts.shareOffersPrint = false
-      facts.shareOffersHomeScreen = false
+      facts.canAddToHomeScreen = true
       facts.canPrint = true
       facts.offersDefaultBrowser = true
       facts.blockedCount = 14

@@ -8,6 +8,7 @@ public nonisolated enum SystemLink: Hashable, Sendable {
   case tab(id: String)
   case macTabs
   case inbox
+  case downloads
 
   public static let scheme = "ardia"
   public static let keyName = "key"
@@ -21,6 +22,7 @@ public nonisolated enum SystemLink: Hashable, Sendable {
     case .tab: "tab"
     case .macTabs: "mac-tabs"
     case .inbox: "inbox"
+    case .downloads: "downloads"
     }
   }
 
@@ -37,7 +39,7 @@ public nonisolated enum SystemLink: Hashable, Sendable {
     case .tab(let id):
       guard LinkRules.isCleanID(id) else { return nil }
       components.path = "/" + id
-    case .voiceSearch, .incognito, .macTabs, .inbox:
+    case .voiceSearch, .incognito, .macTabs, .inbox, .downloads:
       break
     }
     if let key { items.append(URLQueryItem(name: Self.keyName, value: key.hex)) }

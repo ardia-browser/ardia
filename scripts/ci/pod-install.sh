@@ -12,6 +12,11 @@
 # step, so main never saves a half-filled cache. The cache key names the React Native and Hermes versions Podfile.lock
 # pins, so it changes only when those tarballs do. Every workflow runs pod install through this script;
 # scripts/ci/pod-install.test.mjs fails on a bare `pod install` anywhere in .github.
+#
+# React Native fetches with plain curl, which reads $CURL_HOME/.curlrc. On Blacksmith every dead repo.reactnative.dev
+# address held a connect for 75 seconds, so pod install runs with a temporary CURL_HOME (gone when this exits) whose
+# .curlrc keeps any existing one and adds a 15-second connect timeout and 4 retries 2 seconds apart on any error,
+# plus ipv4 when a 5-second IPv4 probe of repo.reactnative.dev answers, so a host with only IPv6 still works.
 set -uo pipefail
 case "${1:-}" in -h | --help) awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"; exit 0 ;; esac
 
@@ -32,8 +37,19 @@ if [ "$key_only" = true ]; then
   exit 0
 fi
 
+curl_home=$(mktemp -d)
+trap 'rm -rf "$curl_home"' EXIT
+existing_curlrc="${CURL_HOME:-$HOME}/.curlrc"
+{
+  [ ! -f "$existing_curlrc" ] || cat "$existing_curlrc"
+  printf '%s\n' "connect-timeout = 15" "retry = 4" "retry-delay = 2" "retry-all-errors"
+  if curl -q -4 -fsSI --connect-timeout 5 --max-time 8 https://repo.reactnative.dev/ >/dev/null 2>&1; then
+    echo "ipv4"
+  fi
+} > "$curl_home/.curlrc"
+
 for attempt in 1 2 3; do
-  (cd "$ios" && LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 pod install) && break
+  (cd "$ios" && CURL_HOME="$curl_home" LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 pod install) && break
   if [ "$attempt" = 3 ]; then
     echo "pod-install: pod install failed 3 times in $ios" >&2
     exit 1

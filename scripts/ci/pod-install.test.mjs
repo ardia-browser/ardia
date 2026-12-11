@@ -66,7 +66,7 @@ test("the iOS workflows cache React Native's tarballs from main only", () => {
   }
 });
 
-function stubs(t, { failures = 0, artifacts = {}, cached = {}, brokenCopy = false, blockedCache = false } = {}) {
+function stubs(t, { failures = 0, artifacts = {}, cached = {}, brokenCopy = false, blockedCache = false, ipv4 = true, userCurlrc = null } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "pod-install-test-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const bin = join(dir, "bin");
@@ -79,6 +79,7 @@ function stubs(t, { failures = 0, artifacts = {}, cached = {}, brokenCopy = fals
     mkdirSync(shared, { recursive: true });
     writeFileSync(join(shared, name), body);
   }
+  if (userCurlrc !== null) writeFileSync(join(home, ".curlrc"), userCurlrc);
   if (blockedCache) {
     mkdirSync(dirname(shared), { recursive: true });
     writeFileSync(shared, "");
@@ -93,11 +94,14 @@ function stubs(t, { failures = 0, artifacts = {}, cached = {}, brokenCopy = fals
   write(
     "pod",
     `echo "$PWD $LANG $LC_ALL $*" >> "$state/calls"
+echo "$CURL_HOME" >> "$state/curl-homes"
+cat "$CURL_HOME/.curlrc" > "$state/curlrc"
 n=$(( $(cat "$state/tries" 2>/dev/null || echo 0) + 1 )); echo $n > "$state/tries"
 if [ $n -le ${failures} ]; then echo "Failed to open TCP connection to cdn.cocoapods.org:443 (execution expired)" >&2; exit 1; fi
 ${seed}`,
   );
   write("sleep", 'echo "$1" >> "$state/sleeps"');
+  write("curl", `echo "$*" >> "$state/probes"\ncase " $* " in *" -4 "*) exit ${ipv4 ? 0 : 7} ;; esac\nexit 0`);
   if (brokenCopy) write("cp", 'printf trunc > "${@: -1}"; echo "cp: No space left on device" >&2; exit 1');
   const run = (...args) => spawnSync(script, args.length ? args : [ios], { encoding: "utf8", env: { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}` } });
   const read = (name) => {
@@ -116,6 +120,42 @@ test("a pod install that works first time runs once in the ios dir with a UTF-8 
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(read("calls"), [`${ios} en_US.UTF-8 en_US.UTF-8 install`]);
   assert.deepEqual(read("sleeps"), []);
+});
+
+const CURL_DEFAULTS = ["connect-timeout = 15", "retry = 4", "retry-delay = 2", "retry-all-errors"];
+
+test("pod install's curl gets a 15 s connect timeout, retries on any error, and IPv4 when IPv4 answers", (t) => {
+  const { run, read } = stubs(t);
+  const result = run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(read("curlrc"), [...CURL_DEFAULTS, "ipv4"]);
+  assert.deepEqual(read("probes"), ["-q -4 -fsSI --connect-timeout 5 --max-time 8 https://repo.reactnative.dev/"], "the probe ignores any curlrc and gives up within 8 s");
+});
+
+test("a host where the IPv4 probe fails keeps curl free to use IPv6", (t) => {
+  const { run, read } = stubs(t, { ipv4: false });
+  const result = run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(read("curlrc"), CURL_DEFAULTS);
+});
+
+test("an existing curlrc is kept ahead of the CI defaults", (t) => {
+  const { run, read } = stubs(t, { userCurlrc: "user-agent = probe\n" });
+  const result = run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(read("curlrc"), ["user-agent = probe", ...CURL_DEFAULTS, "ipv4"]);
+});
+
+test("the temporary CURL_HOME is removed whether pod install works or not", (t) => {
+  for (const failures of [1, 3]) {
+    const { run, read } = stubs(t, { failures });
+    const result = run();
+    assert.equal(result.status, failures === 3 ? 1 : 0, result.stderr);
+    const homes = read("curl-homes");
+    assert.equal(homes.length, failures === 3 ? 3 : 2);
+    assert.equal(new Set(homes).size, 1, "every attempt shares one CURL_HOME");
+    assert.ok(!existsSync(homes[0]), `CURL_HOME is gone after ${failures === 3 ? "giving up" : "a retried success"}`);
+  }
 });
 
 test("transient failures are retried 5 and then 15 s apart", (t) => {

@@ -91,7 +91,6 @@ runs:
       shell: bash
       env:
         TOOLCHAIN: ${{ inputs.toolchain }}
-        COMPONENTS: ${{ inputs.components }}
         TARGET: ${{ inputs.target }}
       run: |
         set -euo pipefail
@@ -106,11 +105,10 @@ runs:
           elif [ "$RUNNER_OS" = Windows ]; then
             home=$(cygpath -m "$home")
           fi
-          extras=$(echo $COMPONENTS $TARGET | tr ' ' '+')
           {
             echo "enabled=true"
             echo "path=$home/toolchains/$channel-*"
-            echo "key=rust-toolchain-v1-$RUNNER_OS-$RUNNER_ARCH-$channel-${extras:-none}"
+            echo "key=rust-toolchain-v1-$RUNNER_OS-$RUNNER_ARCH-$channel-${TARGET:-host}"
           } >> "$GITHUB_OUTPUT"
         else
           echo "Rust toolchain cache: ${channel:-no channel} is not a pinned release, so rustup installs it every run"

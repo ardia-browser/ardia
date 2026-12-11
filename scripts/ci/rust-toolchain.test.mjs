@@ -213,14 +213,17 @@ function keyOutputs(env, toml = PINNED_TOML) {
   }
 }
 
-test("the toolchain cache key names the runner, the pinned channel and what was requested", () => {
+test("the toolchain cache key names the runner, the pinned channel and the target, and jobs that differ only in components share it", () => {
   assert.deepEqual(keyOutputs({ COMPONENTS: "clippy  rustfmt" }), {
     enabled: "true",
     path: "~/.rustup/toolchains/1.100.0-*",
-    key: "rust-toolchain-v1-macOS-ARM64-1.100.0-clippy+rustfmt",
+    key: "rust-toolchain-v1-macOS-ARM64-1.100.0-host",
   });
-  assert.equal(keyOutputs({ TOOLCHAIN: "1.99.0", TARGET: "aarch64-pc-windows-msvc", RUSTUP_HOME: "/opt/rustup" }, null).path, "/opt/rustup/toolchains/1.99.0-*");
-  assert.equal(keyOutputs({ TOOLCHAIN: "1.99.0" }, null).key, "rust-toolchain-v1-macOS-ARM64-1.99.0-none");
+  assert.deepEqual(keyOutputs({ COMPONENTS: "clippy" }), keyOutputs({}), "rust-toolchain.toml already installs every job's components, so one cache serves them all");
+  const cross = keyOutputs({ TOOLCHAIN: "1.99.0", TARGET: "aarch64-pc-windows-msvc", RUSTUP_HOME: "/opt/rustup" }, null);
+  assert.equal(cross.path, "/opt/rustup/toolchains/1.99.0-*");
+  assert.equal(cross.key, "rust-toolchain-v1-macOS-ARM64-1.99.0-aarch64-pc-windows-msvc");
+  assert.match(step(/- id: rustup-cache\n/).text, /key: \$\{\{ steps\.rustup-key\.outputs\.key \}\}-\$\{\{ hashFiles\('rust-toolchain\.toml'\) \}\}/, "a rust-toolchain.toml change starts a new cache");
   const fakeBin = mkdtempSync(join(tmpdir(), "rust-toolchain-cygpath-"));
   try {
     writeExecutable(join(fakeBin, "cygpath"), '#!/bin/bash\n[ "$1" = -m ] && printf "%s\\n" "$2" | tr "\\\\" /\n');

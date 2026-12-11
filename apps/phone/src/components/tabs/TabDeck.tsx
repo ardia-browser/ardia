@@ -1739,7 +1739,7 @@ export const TabDeck = memo(function TabDeck() {
               <SpacePeek space={neighbours.after} side={1} shift={spaceShift} width={width} geometry={g} motion={motion} Card={PeekCardView} empty={peekEmpty} />
             </>
           ) : null}
-          {count > 0 && !needle ? (
+          {!grid && count > 0 && !needle ? (
             <DeckAfterLastNewTab
               geometry={g}
               motion={motion}

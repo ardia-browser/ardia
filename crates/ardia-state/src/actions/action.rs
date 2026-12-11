@@ -177,6 +177,11 @@ pub enum Action {
         id: EntryId,
         window: Option<WindowId>,
     },
+    RestoreLayout {
+        window: WindowId,
+        layout: Box<crate::tab_layout::TabLayout>,
+        close_others: bool,
+    },
     ClearRecentlyClosed {
         window: Option<WindowId>,
     },

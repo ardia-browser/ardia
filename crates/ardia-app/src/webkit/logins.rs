@@ -659,6 +659,9 @@ impl AppCoordinator {
     fn webkit_raise_password_prompt(&self, tab: &TabId, pending: &Pending) {
         if !self.ardia_offers_password_saving(tab) {
             with_book(|book| book.pending.remove(tab));
+            if self.bridge.lock().prompts.clear_password(tab) {
+                self.publish_prompts(tab);
+            }
             ardia_telemetry::counts::count(
                 crate::events_pump::PASSWORD_PROMPTS_LEFT_TO_OTHER_MANAGERS,
             );
@@ -899,6 +902,49 @@ mod tests {
             book.pending.remove(&tab);
             book.landings.remove(&tab);
         });
+    }
+
+    #[test]
+    fn webkit_landing_after_another_manager_is_chosen_clears_an_older_save_popover() {
+        let bench = crate::password_saving_tests::bench(Some("ardia"));
+        let (app, tab) = (bench.app.clone(), bench.tab.clone());
+        let login = |username: &str| Pending {
+            url: format!("{}/login", crate::password_saving_tests::LOGIN_ORIGIN),
+            origin: crate::password_saving_tests::LOGIN_ORIGIN.into(),
+            username: username.into(),
+            password: Zeroizing::new("hunter2".into()),
+            usernames: vec![username.into()],
+            update: false,
+            field: json!({ "name": "password", "id": "", "autocomplete": "" }),
+        };
+        let land = |pending: &Pending| {
+            let turn = with_book(|book| {
+                book.turns += 1;
+                book.pending.insert(tab.clone(), pending.clone());
+                book.landings.insert(tab.clone(), book.turns);
+                book.turns
+            });
+            app.webkit_finish_land_save(
+                &tab,
+                turn,
+                Instant::now(),
+                true,
+                pending,
+                Some(&Value::Bool(false)),
+            );
+        };
+        land(&login("ann"));
+        assert!(app.bridge.lock().prompts.shown_password(&tab).is_some());
+        crate::password_saving_tests::choose_manager(&app, &bench.profile, Some("none"));
+        land(&login("bob"));
+        assert!(app.bridge.lock().prompts.shown_password(&tab).is_none());
+        assert!(
+            app.store()
+                .snapshot()
+                .tab(tab.as_str())
+                .is_some_and(|listed| listed.live.prompts.is_empty())
+        );
+        assert!(with_book(|book| !book.pending.contains_key(&tab)));
     }
 
     #[test]

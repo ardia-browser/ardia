@@ -1,7 +1,7 @@
 import { flatText, isCleanId, isCleanUrl, LONGEST_QUERY } from "../../lib/inputLimits.ts";
 
 export type IncomingLink = (
-  | { kind: "open"; url: string }
+  | { kind: "open"; url: string; shareOpenId?: string }
   | { kind: "add"; url: string; title: string; key: string; space?: string }
   | { kind: "search"; query: string | null }
   | { kind: "voiceSearch" }

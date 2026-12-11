@@ -83,6 +83,8 @@ public struct ShareRecents: Codable, Equatable, Sendable {
 }
 
 extension SystemStore {
+  private static let shareRecentsWorker = DispatchQueue(label: "com.ardia.share-recents", qos: .utility)
+
   var shareRecentsURL: URL { directory.appending(path: "share-recents.json") }
 
   public func loadShareRecents() -> ShareRecents {
@@ -113,29 +115,41 @@ extension SystemStore {
     } ?? .failed
   }
 
-  public func finishShareSend(_ id: UUID, rejecting failure: ShareSendFailure? = nil, now: Date = .now) -> Bool {
-    withShareRecentsLock {
-      guard let item = inboxItem(id), item.failure?.removesItem != true, let device = item.device,
-        let url = SharedLink.sendable(item.url)
-      else { return false }
-      let recents = loadShareRecents()
-      let key = ShareRecents.key(url: url, macId: device.id, spaceId: item.spaceId)
-      if let failure {
-        guard failure.removesItem else { return false }
-        let next = recents.forgetting(key, for: item)
-        if next != recents { try saveShareRecents(next) }
-        return update(ShareDelivery.withFailure(failure, on: item))
+  public func finishShareSend(_ id: UUID, rejecting failure: ShareSendFailure? = nil, now: @escaping @Sendable () -> Date = { .now }) async -> Bool {
+    await withCheckedContinuation { continuation in
+      Self.shareRecentsWorker.async {
+        func persist() -> SystemInboxItem? {
+          guard let item = inboxItem(id), item.device != nil, item.failure?.removesItem != true else { return nil }
+          if let failure {
+            guard failure.removesItem, update(ShareDelivery.withFailure(failure, on: item)) else { return nil }
+          } else {
+            guard removeFromInbox(id) else { return nil }
+          }
+          return item
+        }
+
+        let saved = withShareRecentsLock {
+          guard let item = persist() else { return false }
+          if let device = item.device, let url = SharedLink.sendable(item.url) {
+            let recents = loadShareRecents()
+            let key = ShareRecents.key(url: url, macId: device.id, spaceId: item.spaceId)
+            let next = failure == nil
+              ? recents.noting(spaceId: item.spaceId, macId: device.id, key: key, at: now(), id: item.id)
+              : recents.forgetting(key, for: item)
+            if next != recents { try? saveShareRecents(next) }
+          }
+          return true
+        }
+        continuation.resume(returning: saved ?? (persist() != nil))
       }
-      try saveShareRecents(recents.noting(spaceId: item.spaceId, macId: device.id, key: key, at: now, id: item.id))
-      return removeFromInbox(id)
-    } ?? false
+    }
   }
 
   private func saveShareRecents(_ recents: ShareRecents) throws {
     try recents.encoded().write(to: shareRecentsURL, options: [.atomic, Self.fileProtection])
   }
 
-  private func withShareRecentsLock<T>(_ work: () throws -> T) -> T? {
+  private func withShareRecentsLock<T>(_ work: () -> T) -> T? {
     do {
       try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
       let lock = directory.appending(path: ".share-recents.lock")
@@ -147,7 +161,7 @@ extension SystemStore {
       while flock(fd, LOCK_EX) != 0 {
         guard errno == EINTR else { return nil }
       }
-      return try work()
+      return work()
     } catch {
       return nil
     }

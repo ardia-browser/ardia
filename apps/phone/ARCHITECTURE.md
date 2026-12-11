@@ -7352,8 +7352,8 @@ active and resigns. Keys, the phrase's entropy and sealed bytes stay in Swift; o
   a lock shared by all instances.
 - **Opening on iPhone.** Add to iPhone queues an `.add` item until the app commits its background tab to SQLite.
   The app holds those items in arrival order during onboarding. Open in Ardia writes an `.open` item before
-  requesting the handoff. A failed handoff leaves that file for the next app launch. The app deduplicates
-  share handoffs and their inbox fallback within ten seconds.
+  requesting the handoff. The file survives until JavaScript handles and acknowledges the link. The app keeps
+  a bounded receipt for the request UUID after removing the fallback, so a replay cannot open the link again.
 - **Test build.** `ARDIA_TEST_BUILD=YES` on the xcodebuild line sets `ArdiaTestBuild` in Info.plist and
   `EXPO_PUBLIC_ARDIA_LAB=true` in the JS bundle phase; it is `NO` in the project, so a store build has no lab, no
   demo and no logging hooks. In a test build, `-ArdiaSyncDemo YES` swaps in `SyncService.demo` unless sync is set up,

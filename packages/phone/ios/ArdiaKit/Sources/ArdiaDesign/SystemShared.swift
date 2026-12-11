@@ -429,7 +429,7 @@ public struct SystemStore: Sendable {
   public func pendingShareOpens(now: Date = .now) -> [SystemInboxItem] {
     pendingInbox().filter { $0.action == .open }.compactMap { item in
       guard !hasConsumedShareOpen(item.id), !Self.isExpired(item, now: now), let item = Self.validated(item) else {
-        removeOpenFromInbox(item.id)
+        removeFromInbox(item.id)
         return nil
       }
       return item

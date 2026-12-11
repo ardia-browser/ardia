@@ -22,12 +22,7 @@ public final class PhoneSystemLinks {
     didSet { flush() }
   }
 
-  private struct Delivery {
-    var payload: [String: Any]
-    var shareOpenID: UUID?
-  }
-
-  private var queued: [Delivery] = []
+  private var queued: [[String: Any]] = []
   private var recentOpens = RecentOpens()
 
   @discardableResult
@@ -97,20 +92,23 @@ public final class PhoneSystemLinks {
 
   func takeInitial() -> [String: Any]? {
     guard !queued.isEmpty else { return nil }
-    let next = queued.removeFirst()
-    accept(next)
-    return next.payload
+    return queued.removeFirst()
+  }
+
+  func acknowledgeOpen(_ id: UUID) {
+    recentOpens.acknowledge(id, now: .now, store: SystemStore.shared)
   }
 
   private func drainInbox() {
     guard let store = SystemStore.shared else { return }
+    recentOpens.retryCleanup(in: store)
     for item in store.pendingShareOpens() {
       guard let url = item.url else { continue }
       deliver(["kind": "open", "url": url, "source": "share"], shareOpenID: item.id)
     }
     for item in store.pendingShareAdds() {
       guard let url = item.url else { continue }
-      if queued.contains(where: { $0.payload["key"] as? String == item.id.uuidString }) { continue }
+      if queued.contains(where: { $0["key"] as? String == item.id.uuidString }) { continue }
       var payload: [String: Any] = ["kind": "add", "url": url, "title": item.title, "key": item.id.uuidString, "source": "share"]
       if let space = item.spaceId { payload["space"] = space }
       deliver(payload)
@@ -118,12 +116,16 @@ public final class PhoneSystemLinks {
   }
 
   private func deliver(_ payload: [String: Any], shareOpenID: UUID? = nil) {
-    if let shareOpenID, !recentOpens.begin(shareOpenID, now: .now, store: SystemStore.shared) { return }
+    var payload = payload
+    if let shareOpenID {
+      guard recentOpens.begin(shareOpenID, now: .now, store: SystemStore.shared) else { return }
+      payload["shareOpenId"] = shareOpenID.uuidString
+    }
     if PhoneTestBuild.flag("ArdiaLogSystemLinks"),
        let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]) {
       NSLog("ARDIA_SYSTEM_LINK %@", String(decoding: data, as: UTF8.self))
     }
-    queued.append(Delivery(payload: payload, shareOpenID: shareOpenID))
+    queued.append(payload)
     flush()
   }
 
@@ -131,17 +133,10 @@ public final class PhoneSystemLinks {
     guard let sink else { return }
     while !queued.isEmpty {
       let next = queued.removeFirst()
-      guard sink(next.payload) else {
+      guard sink(next) else {
         queued.insert(next, at: 0)
         return
       }
-      accept(next)
-    }
-  }
-
-  private func accept(_ delivery: Delivery) {
-    if let id = delivery.shareOpenID {
-      recentOpens.accept(id, now: .now, store: SystemStore.shared)
     }
   }
 
@@ -262,6 +257,11 @@ public final class SystemModule: Module {
       guard let id = UUID(uuidString: id) else { return false }
       return SystemStore.shared?.acknowledgeShareAdd(id) == true
     }
+
+    AsyncFunction("acknowledgeOpen") { (id: String) in
+      guard let id = UUID(uuidString: id) else { return }
+      MainActor.assumeIsolated { PhoneSystemLinks.shared.acknowledgeOpen(id) }
+    }.runOnQueue(.main)
 
     AsyncFunction("initialLink") { () -> [String: Any]? in
       MainActor.assumeIsolated { PhoneSystemLinks.shared.takeInitial() }

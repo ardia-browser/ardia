@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 import UniformTypeIdentifiers
 
@@ -159,15 +160,24 @@ struct ShareInputTests {
     #expect(item.content == .refused("https"))
   }
 
-  @Test(arguments: [8192, 8193])
-  func `Safari URL fallback observes the page limit when preprocessing never answers`(length: Int) async {
+  @Test(arguments: [(8192, true), (8193, true), (8193, false)])
+  func `Safari URL fallback observes the page limit when preprocessing misses the deadline`(length: Int, late: Bool) async throws {
     let prefix = "https://example.com/"
-    let raw = prefix + String(repeating: "a", count: length - prefix.utf16.count)
-    let metadata = NSItemProvider()
-    metadata.registerItem(forTypeIdentifier: UTType.propertyList.identifier) { _, _, _ in }
-    let item = await ShareInput.read(.init(providers: [provider(url: raw), metadata], contextTitle: ""), deadline: .milliseconds(200))
-    let expected: SharedItem.Content = length == ShareInput.safariURLLimit ? .page(URL(string: raw)!) : .refused("https")
-    #expect(item.content == expected)
+    let url = try #require(URL(string: prefix + String(repeating: "a", count: length - prefix.utf16.count)))
+    let start = DispatchTime.now()
+    let deadline = start + .seconds(1)
+    let clock = Mutex(start)
+    let gather = ShareInput.Gather(expected: 2, metadata: [1], deadline: deadline, now: { clock.withLock { $0 } })
+    let loaded = await withCheckedContinuation { continuation in
+      gather.start(continuation)
+      gather.put(.url(url), at: 0, finished: true)
+      if late { clock.withLock { $0 = deadline } }
+      gather.metadataFailed(at: 1)
+      clock.withLock { $0 = deadline }
+      gather.expire()
+    }
+    let expected: SharedItem.Content = late && length > ShareInput.safariURLLimit ? .refused("https") : .page(url)
+    #expect(ShareInput.resolve(loaded, contextTitle: "").content == expected)
   }
 
   @Test func `oversized text is ignored`() {
@@ -244,7 +254,7 @@ struct ShareSheetModelTests {
     #expect(!model.isSearchable)
     #expect(model.visibleSpaces.map(\.id) == ["personal"])
   }
-  @Test func `a pending repeat wakes the outbox and a completed repeat does not`() throws {
+  @Test func `a pending repeat wakes the outbox and a completed repeat does not`() async throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
     let store = SystemStore(directory: directory)
@@ -257,7 +267,7 @@ struct ShareSheetModelTests {
     #expect(store.enqueueShareSend(first) { at } == .queued)
     var wakes = 0
     for pending in [true, false] {
-      if !pending { #expect(store.finishShareSend(first.id, now: at.addingTimeInterval(8))) }
+      if !pending { #expect(await store.finishShareSend(first.id) { at.addingTimeInterval(8) }) }
       let model = ShareSheetModel(store: store, open: { _, _ in }, finish: {}, cancel: {}, now: { at.addingTimeInterval(9) })
       model.show(SharedItem(content: .page(url)), snapshot: snapshot)
       model.send(to: space) { wakes += 1 }
@@ -293,6 +303,8 @@ struct ShareTitleTests {
     ("https://a:b@example.com/?next=https://c:d@example.net/", "https://example.com/?next=https://example.net/"),
     ("https://a:b@example.com/?next=https%3A%2F%2Fc%3Ad%40example.net%2F", "https://example.com/?next=https%3A%2F%2Fexample.net%2F"),
     ("https://example.com/?next=https%3A%2F%2Fuser%3Apass@example.net%2F", "https://example.com/?next=https%3A%2F%2Fexample.net%2F"),
+    ("https://example.com/?next=https://user:p%2Fss@example.net/", "https://example.com/?next=https://example.net/"),
+    ("https://example.com/#next=https://user:p%26ss@example.net/", "https://example.com/#next=https://example.net/"),
     ("https://example.com/?next=https://docs.example.net&contact=user@example.org", "https://example.com/?next=https://docs.example.net&contact=user@example.org"),
     ("https://example.com/?next=https://example.net&email=alice@corp.example", "https://example.com/?next=https://example.net&email=alice@corp.example"),
     ("https://example.com/#next=https%3A%2F%2Fuser%3Apass%40example.net%2F", "https://example.com/#next=https%3A%2F%2Fexample.net%2F"),
@@ -355,7 +367,7 @@ struct ShareRecentsTests {
     #expect(store.enqueueShareSend(send("A")) { at.addingTimeInterval(1) } == .queued)
   }
 
-  @Test func `a failed recents write still deduplicates pending and delivered sends`() throws {
+  @Test func `a failed recents write still deduplicates pending and delivered sends`() async throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let files = FileManager.default
     defer { try? files.removeItem(at: directory) }
@@ -367,20 +379,66 @@ struct ShareRecentsTests {
     #expect(store.enqueueShareSend(send("A")) { at.addingTimeInterval(12) } == .pending)
     #expect(store.pendingInbox().map(\.id) == [first.id])
     try files.removeItem(at: store.shareRecentsURL)
-    #expect(store.finishShareSend(first.id, now: at.addingTimeInterval(12)))
+    #expect(await store.finishShareSend(first.id) { at.addingTimeInterval(12) })
     #expect(store.enqueueShareSend(send("A")) { at.addingTimeInterval(21) } == .duplicate)
     #expect(store.pendingInbox().isEmpty)
     #expect(store.enqueueShareSend(send("A")) { at.addingTimeInterval(22) } == .queued)
   }
 
-  @Test func `a terminally rejected send can be attempted again inside the repeat window`() {
+  @Test func `delivery removes the outbox item while recents cannot be written`() async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    let files = FileManager.default
+    defer { try? files.removeItem(at: directory) }
+    let store = SystemStore(directory: directory)
+    try files.createDirectory(at: store.shareRecentsURL, withIntermediateDirectories: true)
+    let first = send("A")
+    #expect(store.enqueueShareSend(first) { at } == .queued)
+    #expect(await store.finishShareSend(first.id) { at })
+    #expect(!store.contains(first.id))
+    #expect(store.enqueueShareSend(send("A")) { at.addingTimeInterval(20) } == .queued)
+  }
+
+  @Test func `terminal rejection survives a read-only recents parent`() async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    let files = FileManager.default
+    let path = directory.path(percentEncoded: false)
+    defer {
+      try? files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: path)
+      try? files.removeItem(at: directory)
+    }
+    let store = SystemStore(directory: directory)
+    let first = send("A")
+    #expect(store.enqueueShareSend(first) { at } == .queued)
+    try files.setAttributes([.posixPermissions: 0o500], ofItemAtPath: path)
+    #expect(await store.finishShareSend(first.id, rejecting: .missingSpace))
+    let notice = try #require(store.inboxItem(first.id))
+    #expect(notice.failure == .missingSpace)
+    #expect(ShareDelivery.needsSurfacing(notice))
+    #expect(!store.hasPendingSends)
+  }
+
+  @MainActor
+  @Test func `terminal share transactions leave the main thread`() async {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = SystemStore(directory: directory)
+    let first = send("A")
+    #expect(store.enqueueShareSend(first) { at } == .queued)
+    let saved = await store.finishShareSend(first.id) {
+      #expect(!Thread.isMainThread)
+      return at
+    }
+    #expect(saved)
+  }
+
+  @Test func `a terminally rejected send can be attempted again inside the repeat window`() async {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
     let store = SystemStore(directory: directory)
     let first = send("A")
     let second = send("A")
     #expect(store.enqueueShareSend(first) { at } == .queued)
-    #expect(store.finishShareSend(first.id, rejecting: .missingSpace))
+    #expect(await store.finishShareSend(first.id, rejecting: .missingSpace))
     #expect(store.inboxItem(first.id)?.failure == .missingSpace)
     #expect(store.enqueueShareSend(second) { at.addingTimeInterval(1) } == .queued)
     #expect(store.contains(second.id))
@@ -446,7 +504,7 @@ struct ShareOpenHandoffTests {
       #expect(inboxItem.id == id)
       let admittedAgain = opens.begin(inboxItem.id, now: now)
       #expect(!admittedAgain)
-      opens.accept(inboxItem.id, now: now, store: store)
+      opens.acknowledge(inboxItem.id, now: now, store: store)
       var tampered = try #require(URLComponents(url: link, resolvingAgainstBaseURL: false))
       tampered.queryItems = tampered.queryItems?.map { $0.name == "id" ? URLQueryItem(name: "id", value: UUID().uuidString) : $0 }
       #expect(!SystemLinkKey.isSigned(try #require(tampered.url), by: key))
@@ -459,12 +517,12 @@ struct ShareOpenHandoffTests {
     var recent = RecentOpens()
     let admitted = recent.begin(first, now: now)
     #expect(admitted)
-    recent.accept(first, now: now)
+    recent.acknowledge(first, now: now)
     for _ in 0..<SystemStore.inboxCapacity {
       let id = UUID()
       let next = recent.begin(id, now: now)
       #expect(next)
-      recent.accept(id, now: now)
+      recent.acknowledge(id, now: now)
     }
     let repeated = recent.begin(first, now: now.addingTimeInterval(9))
     #expect(!repeated)
@@ -506,7 +564,7 @@ struct ShareOpenHandoffTests {
     #expect(onRestart.pendingInbox() == [failed])
   }
 
-  @Test func `an interrupted open can be recovered until the receiver accepts it`() throws {
+  @Test func `an interrupted open survives a restart before JS acknowledges it`() throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let files = FileManager.default
     let store = SystemStore(directory: directory)
@@ -532,7 +590,7 @@ struct ShareOpenHandoffTests {
     #expect(admittedAgain)
     let inboxPath = store.inboxDirectory.path(percentEncoded: false)
     try files.setAttributes([.posixPermissions: 0o500], ofItemAtPath: inboxPath)
-    receiver.accept(recovered.id, now: now, store: restarted)
+    receiver.acknowledge(recovered.id, now: now, store: restarted)
     #expect(restarted.contains(item.id))
     #expect(restarted.hasConsumedShareOpen(item.id))
 
@@ -540,7 +598,42 @@ struct ShareOpenHandoffTests {
     let afterAcceptance = SystemStore(directory: directory)
     #expect(afterAcceptance.pendingShareOpens(now: now).isEmpty)
     #expect(!afterAcceptance.contains(item.id))
-    #expect(!afterAcceptance.hasConsumedShareOpen(item.id))
+    #expect(afterAcceptance.hasConsumedShareOpen(item.id))
+    var freshReceiver = RecentOpens()
+    let admittedAfterCleanup = freshReceiver.begin(item.id, now: now.addingTimeInterval(20), store: afterAcceptance)
+    #expect(!admittedAfterCleanup)
+  }
+
+  @Test func `cleanup retries after a receipt write and inbox removal both fail`() throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    let files = FileManager.default
+    let store = SystemStore(directory: directory)
+    let inboxPath = store.inboxDirectory.path(percentEncoded: false)
+    defer {
+      try? files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: inboxPath)
+      try? files.removeItem(at: directory)
+    }
+    let now = Date.now
+    let item = SystemInboxItem(action: .open, url: "https://example.com/", title: "", created: now)
+    #expect(store.enqueue(item))
+    let receipts = directory.appending(path: "ConsumedOpens")
+    try Data().write(to: receipts)
+    try files.setAttributes([.posixPermissions: 0o500], ofItemAtPath: inboxPath)
+    var receiver = RecentOpens()
+    let admitted = receiver.begin(item.id, now: now, store: store)
+    #expect(admitted)
+    receiver.acknowledge(item.id, now: now, store: store)
+    #expect(store.pendingShareOpens(now: now) == [item])
+    #expect(!store.hasConsumedShareOpen(item.id))
+
+    receiver.retryCleanup(in: store)
+    let retry = receiver.begin(item.id, now: now.addingTimeInterval(20), store: store)
+    #expect(!retry)
+    try files.removeItem(at: receipts)
+    try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: inboxPath)
+    receiver.retryCleanup(in: store)
+    #expect(!store.contains(item.id))
+    #expect(store.hasConsumedShareOpen(item.id))
   }
 
   @MainActor

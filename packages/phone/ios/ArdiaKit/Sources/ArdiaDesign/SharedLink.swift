@@ -49,37 +49,27 @@ public enum SharedLink {
       if clean != items { components.percentEncodedQueryItems = clean }
     }
     if let fragment = components.percentEncodedFragment {
-      let clean = scrubNested(fragment)
+      let clean = fragment.split(separator: "&", omittingEmptySubsequences: false)
+        .map { scrubNested(String($0)) }.joined(separator: "&")
       if clean != fragment { components.percentEncodedFragment = clean }
     }
   }
 
   private static func scrubNested(_ value: String) -> String {
     guard value.contains("@") || value.contains("%40") else { return value }
-    let decoded = value.removingPercentEncoding ?? value
-    let userInfo = /(?i)\b[a-z][a-z0-9+.-]*:\/\/([^&\s\/?#<>"\p{Cc}]+@)/
-    let credentials = decoded.matches(of: userInfo).map { $0.1 }
-    guard !credentials.isEmpty else { return value }
-    if decoded == value {
-      var clean = value
-      for match in credentials.reversed() { clean.removeSubrange(match.startIndex..<match.endIndex) }
-      return clean
+    let nestedURL = /(?i)(\b|%20|%09|%0a|%0d)([a-z][a-z0-9+.-]*)(:\/\/|%3a%2f%2f)([^\s<>"\p{Cc}]+)/
+    let encodedUserInfo = /(?i)^(?:(?!%2f|%3f|%23|%26|%40|%20|%09|%0a|%0d)[^\/?#&@])+(?:@|%40)/
+    return value.replacing(nestedURL) { match in
+      let (_, leading, scheme, separator, tail) = match.output
+      let raw = "\(scheme)\(separator)\(tail)"
+      if var components = URLComponents(string: raw), components.host != nil, components.user != nil {
+        components.user = nil
+        components.password = nil
+        return leading + (components.string ?? raw)
+      }
+      guard let credentials = tail.prefixMatch(of: encodedUserInfo) else { return leading + raw }
+      let hostAndRest = tail[credentials.range.upperBound...]
+      return "\(leading)\(scheme)\(separator)\(hostAndRest)"
     }
-
-    let bytes = Array(value.utf8)
-    var offsets: [Int] = []
-    var offset = 0
-    while offset < bytes.count {
-      offsets.append(offset)
-      offset += bytes[offset] == 37 ? 3 : 1
-    }
-    offsets.append(bytes.count)
-    var clean = bytes
-    for match in credentials.reversed() {
-      let start = decoded.utf8.distance(from: decoded.utf8.startIndex, to: match.startIndex)
-      let end = decoded.utf8.distance(from: decoded.utf8.startIndex, to: match.endIndex)
-      clean.removeSubrange(offsets[start]..<offsets[end])
-    }
-    return String(decoding: clean, as: UTF8.self)
   }
 }

@@ -87,7 +87,7 @@ final class ShareOutbox {
       var needsCycle = false
       for item in sends where !Task.isCancelled && store.contains(item.id) {
         let publication = await publication(for: item, service: service)
-        if finishPublication(publication, item: item, store: store, window: window) { continue }
+        if await finishPublication(publication, item: item, store: store, window: window) { continue }
         if SystemStore.isExpired(item, now: .now) {
           await finishExpired(item, service: service, store: store, window: window)
           continue
@@ -103,11 +103,11 @@ final class ShareOutbox {
       if needsCycle { await service.syncNow() }
       for item in submitted where !Task.isCancelled {
         let publication = await publication(for: item, service: service)
-        if finishPublication(publication, item: item, store: store, window: window) { continue }
+        if await finishPublication(publication, item: item, store: store, window: window) { continue }
         if SystemStore.isExpired(item, now: .now) {
           await finishExpired(item, service: service, store: store, window: window)
         } else if !service.isEnabled {
-          fail(item, .syncOff, store: store, window: window)
+          await fail(item, .syncOff, store: store, window: window)
         } else if needsCycle || publicationStalled(service) {
           retry(item, store: store, window: window)
         }
@@ -126,7 +126,7 @@ final class ShareOutbox {
       await finishExpired(item, service: service, store: store, window: window)
       return nil
     case .fail(let failure):
-      fail(item, failure, store: store, window: window)
+      await fail(item, failure, store: store, window: window)
       return nil
     case .send(let url, let deviceId, let spaceId):
       guard let device = service.snapshot.devices.first(where: { $0.id == deviceId }),
@@ -154,16 +154,16 @@ final class ShareOutbox {
   private func finishExpired(_ item: SystemInboxItem, service: SyncService, store: SystemStore, window: Int?) async {
     let publication = await publication(for: item, service: service, afterCurrentCycle: true)
     guard !Task.isCancelled else { return }
-    _ = finishPublication(publication.afterExpiry, item: item, store: store, window: window)
+    _ = await finishPublication(publication.afterExpiry, item: item, store: store, window: window)
   }
 
-  private func finishPublication(_ publication: ShareDelivery.Publication, item: SystemInboxItem, store: SystemStore, window: Int?) -> Bool {
+  private func finishPublication(_ publication: ShareDelivery.Publication, item: SystemInboxItem, store: SystemStore, window: Int?) async -> Bool {
     switch publication {
     case .delivered:
-      if store.finishShareSend(item.id) { count("share_sends_delivered", window: window) }
+      if await store.finishShareSend(item.id) { count("share_sends_delivered", window: window) }
       return true
     case .failed(let failure):
-      fail(item, failure, store: store, window: window)
+      await fail(item, failure, store: store, window: window)
       return true
     case .missing, .pending, .pendingRecovery, .unavailable:
       return false
@@ -185,11 +185,11 @@ final class ShareOutbox {
     if next.failure != item.failure { count("share_sends_failed", window: window) }
   }
 
-  private func fail(_ item: SystemInboxItem, _ failure: ShareSendFailure, store: SystemStore, window: Int?) {
+  private func fail(_ item: SystemInboxItem, _ failure: ShareSendFailure, store: SystemStore, window: Int?) async {
     guard let item = store.inboxItem(item.id) else { return }
     let next = ShareDelivery.withFailure(failure, on: item)
     guard next != item else { return }
-    let saved = failure.removesItem ? store.finishShareSend(item.id, rejecting: failure) : store.update(next)
+    let saved = failure.removesItem ? await store.finishShareSend(item.id, rejecting: failure) : store.update(next)
     guard saved else { return }
     if failure == .expired { count("share_sends_expired", window: window) }
     else if failure.removesItem { count("share_sends_failed", window: window) }

@@ -203,6 +203,7 @@ export const shareAddAcknowledgement = (db: SqlDatabase, key: string) =>
   db.first<{ acknowledgedAt: number | null }>("SELECT acknowledgedAt FROM share_add_acknowledgements WHERE key = ?", [key]);
 
 const SHARE_ADD_RECEIPT_LIMIT = 4096;
+const SHARE_ADD_REPLAY_WINDOW_MS = 60_000;
 const SHARE_ADD_RECEIPT_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
 export function recordShareAddAcknowledgement(db: SqlDatabase, key: string, now: number) {
@@ -210,9 +211,9 @@ export function recordShareAddAcknowledgement(db: SqlDatabase, key: string, now:
     db.run("UPDATE share_add_acknowledgements SET acknowledgedAt = ? WHERE key = ? AND acknowledgedAt IS NULL", [now, key]);
     db.run("DELETE FROM share_add_acknowledgements WHERE acknowledgedAt < ?", [now - SHARE_ADD_RECEIPT_AGE_MS]);
     db.run(
-      "DELETE FROM share_add_acknowledgements WHERE key IN " +
+      "DELETE FROM share_add_acknowledgements WHERE acknowledgedAt < ? AND key IN " +
         "(SELECT key FROM share_add_acknowledgements WHERE acknowledgedAt IS NOT NULL ORDER BY acknowledgedAt DESC, rowid DESC LIMIT -1 OFFSET ?)",
-      [SHARE_ADD_RECEIPT_LIMIT],
+      [now - SHARE_ADD_REPLAY_WINDOW_MS, SHARE_ADD_RECEIPT_LIMIT],
     );
   });
 }

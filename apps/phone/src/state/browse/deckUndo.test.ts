@@ -25,6 +25,8 @@ import { openStore, STORE_HEALTH_WORDS } from "../store/opening.ts";
 import { migrate, SCHEMA_VERSION } from "../store/schema.ts";
 import * as browserDatabase from "../store/browserDatabase.ts";
 import * as received from "../tabs/received.ts";
+import * as linkRules from "../links/linkRules.ts";
+import { serialQueue } from "../../lib/serialQueue.ts";
 
 function load<T>(relative: string, modules: Record<string, unknown>): T {
   const path = fileURLToPath(new URL(relative, import.meta.url));
@@ -268,6 +270,81 @@ test("a queued Share Add replay cannot recreate a tab after deletion acknowledge
   assert.equal(inInbox, false);
   assert.equal(await replay, null);
   assert.equal(browserDatabase.readOpenTabs(database.tabDatabase()).length, 0);
+});
+
+test("clearing 4097 archived Share Adds keeps the first receipt for a queued replay", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 100_000 });
+  const { tabs, database, acknowledged, shared } = shareAddHarness(t);
+  const db = database.tabDatabase();
+  db.run(`WITH RECURSIVE shares(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM shares WHERE n < 4097)
+    INSERT INTO tabs (id, url, title, created, lastActive, archivedAt, position, origin, receivedKey)
+    SELECT 'tab-' || n, 'https://example.com/', 'Example', 1, 1, 1, n, 'share', 'share-request-' || n FROM shares`);
+  db.run("INSERT INTO share_add_acknowledgements (key) SELECT receivedKey FROM tabs ORDER BY position");
+  const first = { ...shared, key: "request-1" };
+  const replay = Promise.resolve().then(() => tabs.addTabFromShare(first));
+  tabs.clearArchivedTabs();
+  assert.equal(acknowledged.length, 4097);
+  assert.equal(acknowledged[0], first.key);
+  assert.equal(browserDatabase.countArchivedTabs(db), 0);
+  assert.equal(browserDatabase.shareAddAcknowledgement(db, "share-request-1")?.acknowledgedAt, 100_000);
+  assert.equal(await replay, null);
+  assert.equal(browserDatabase.readOpenTabs(db).length, 0);
+
+  browserDatabase.recordShareAddAcknowledgement(db, "share-request-4097", 160_001);
+  assert.equal(browserDatabase.shareAddAcknowledgement(db, "share-request-1"), null);
+});
+
+test("Share Open stays in the inbox through onboarding and a restart until JS opens it", async () => {
+  const link = { kind: "open", source: "share", url: "https://example.com/", shareOpenId: "share-open-id" } as const;
+  let pending: typeof link | null = link;
+  const events: string[] = [];
+  const noop = () => undefined;
+  async function start(showing: boolean, live: boolean) {
+    const held = load("../links/heldLinks.ts", { "./linkRules": linkRules });
+    let onLink: (link: typeof pending) => void = noop;
+    const links = load<typeof import("../links/links.ts")>("../links/links.ts", {
+      "react-native": { Platform: { OS: "ios" }, AppState: { addEventListener: noop } },
+      "../../platform/links": {
+        initialLink: async () => live ? null : pending,
+        addLinkListener: (listen: typeof onLink) => { onLink = listen; },
+        acknowledgeOpen: async (id: string) => { events.push(id); pending = null; },
+      },
+      "../browse/store": {
+        useBrowse: { setState: noop },
+        forgetTabFromAnotherApp: noop,
+        openPageFromAnotherApp: (url: string) => events.push(url),
+      },
+      "../onboarding/store": { useOnboarding: createStore(() => ({ showing })) },
+      "../voice/store": { canSearchByVoice: () => false, closeVoiceSearch: noop },
+      "../tabs/store": { useTabs: { getState: () => ({ incognito: false }) } },
+      "../sync/store": { syncData: () => ({ status: { isEnabled: false } }) },
+      "../search/store": { dismissSearch: noop },
+      "../settings/nav": { closeSettings: noop },
+      "../library/store": { closeLibrary: noop },
+      "../page/actions": { closeFind: noop, closePageMenu: noop, closeReader: noop },
+      "../store/database": { browserDatabase: () => ({}) },
+      "../store/browserDatabase": { readPreferences: () => ({}), writePreference: noop },
+      "../app/bootState": { useBoot: { getState: () => ({ failures: 0 }) } },
+      "../pages/store": { settled: (run: () => unknown) => run() },
+      "../telemetry/telemetry": { countPublicUsage: noop },
+      "../../lib/serialQueue": { serialQueue },
+      "./heldLinks": held,
+      "./linkRules": linkRules,
+    });
+    links.startLinks();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    if (live && pending) onLink(pending);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+
+  await start(true, false);
+  assert.deepEqual(events, []);
+  assert.equal(pending, link);
+  await start(false, true);
+  assert.deepEqual(events, [link.url, link.shareOpenId]);
+  assert.equal(pending, null);
+  await start(false, false);
+  assert.deepEqual(events, [link.url, link.shareOpenId]);
 });
 
 test("Close All Undo returns the manually restored front tab and persists every member's final rank", () => {

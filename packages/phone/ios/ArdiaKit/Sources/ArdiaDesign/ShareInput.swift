@@ -254,13 +254,15 @@ public enum ShareInput {
 
     private let state: Mutex<State>
     private let deadline: DispatchTime
+    private let now: @Sendable () -> DispatchTime
 
     var isActive: Bool {
-      DispatchTime.now() < deadline && state.withLock { $0.continuation != nil }
+      now() < deadline && state.withLock { $0.continuation != nil }
     }
 
-    init(expected: Int, metadata: Set<Int>, deadline: DispatchTime) {
+    init(expected: Int, metadata: Set<Int>, deadline: DispatchTime, now: @escaping @Sendable () -> DispatchTime = { .now() }) {
       self.deadline = deadline
+      self.now = now
       state = Mutex(State(slots: Array(repeating: nil, count: expected), remaining: expected, metadata: metadata, continuation: nil))
     }
 
@@ -269,12 +271,15 @@ public enum ShareInput {
     }
 
     func metadataFailed(at index: Int) {
-      state.withLock { _ = $0.metadata.remove(index) }
+      state.withLock { state in
+        guard now() < deadline, state.continuation != nil else { return }
+        state.metadata.remove(index)
+      }
     }
 
     func put(_ loaded: Loaded?, at index: Int, finished: Bool) {
       let finished: (CheckedContinuation<[Loaded], Never>, [Loaded])? = state.withLock { state in
-        guard DispatchTime.now() < deadline, state.continuation != nil, !state.finished.contains(index) else { return nil }
+        guard now() < deadline, state.continuation != nil, !state.finished.contains(index) else { return nil }
         state.slots[index] = loaded
         guard finished else { return nil }
         state.metadata.remove(index)

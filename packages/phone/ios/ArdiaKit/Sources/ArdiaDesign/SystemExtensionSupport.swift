@@ -17,7 +17,7 @@ public enum ShareOpenHandoff {
     if saved && key == nil { return done(.queued) }
     open(link(to: url, id: item.id, key: key)) { succeeded in
       if succeeded {
-        if saved, let store, store.hasConsumedShareOpen(item.id) { store.removeOpenFromInbox(item.id) }
+        if saved, let store, store.hasConsumedShareOpen(item.id) { store.removeFromInbox(item.id) }
         done(.opened)
       } else {
         done(saved ? .queued : .failed)

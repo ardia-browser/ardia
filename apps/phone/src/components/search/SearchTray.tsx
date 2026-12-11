@@ -28,6 +28,7 @@ import { SearchStage, SearchStagePanel, searchStageIsNative, type SearchStageHan
 import { useScreenLayout } from "../../state/app/screenLayout";
 import { isOpenDuo } from "../../lib/bottomBarSpan";
 import { initialPresence, presenceSettled, presenceShown, presenceTarget } from "../../lib/sheetPresence";
+import { centeredSheetFrame } from "../../lib/sheetFrame";
 import { beginListPull, clampedProgress, createDockedScrollState, dockedScrollAtEnd, dockedScrollContentSized, dockedScrollsOver, keyboardIsUp, keyboardProgress, listPullDismissSpeed, liveLift, stepListPull, syncDockedScrollQuery, TRAY_LIFT, trayArrivalOrigin, trayArrivalPose, trayDragDismisses, trayDragOffset, trayDragReleasesKeyboard, trayDragTranslation, trayOffset, trayVelocity, type DockedScrollState, type ListPullState } from "../../lib/trayMotion";
 import { useOnboarding } from "../../state/onboarding/store";
 import { useVoice } from "../../state/voice/store";
@@ -432,11 +433,16 @@ function TrayLayer({ session, closing, standby = false, onClosed }: LayerProps) 
   const panelRadius = searchPanelRadius(fieldHeight);
   const placement = searchPanelPlacement(arcPanel, command !== null);
   const place = searchPanelPlace(placement, resting);
+  const panelLeft = insets.left + place.cardInset;
+  const panelRight = insets.right + place.cardInset;
+  const androidPanelFrame = android ? centeredSheetFrame(window.width, panelLeft, panelRight) : null;
+  const panelFrame = androidPanelFrame ?? { left: panelLeft, right: panelRight };
+  const pinsWidth = androidPanelFrame && androidPanelFrame.width < window.width - panelLeft - panelRight ? androidPanelFrame.width : undefined;
   const corners = place.corners;
   const [rowsHeight, setRowsHeight] = useState(ROWS_FALLBACK * browseLayout.suggestionPitch * window.fontScale);
   const measuredRows = useCallback((height: number) => setRowsHeight((was) => (Math.abs(was - height) < 1 ? was : height)), []);
   const baseTrayHeight = searchTrayHeight({ commandBarMaxHeight: command?.maxHeight ?? null, placement, place, fieldHeight, fontScale: window.fontScale, rowsHeight, windowHeight: window.height, safeTop: insets.top, resting });
-  const pinsBlock = usePanelPins({ closing, standby, room: arcPanel && furnished ? pinsRoom(window.height, insets.top, place, resting, baseTrayHeight) : 0 });
+  const pinsBlock = usePanelPins({ closing, standby, availableWidth: pinsWidth, room: arcPanel && furnished ? pinsRoom(window.height, insets.top, place, resting, baseTrayHeight) : 0 });
   const liveTrayHeight = baseTrayHeight + pinsBlock.height;
   const openTrayHeight = useRef(liveTrayHeight);
   const trayHeight = submitting ? openTrayHeight.current : liveTrayHeight;
@@ -739,7 +745,7 @@ function TrayLayer({ session, closing, standby = false, onClosed }: LayerProps) 
         <Animated.View
           testID="trayPanel"
           style={[
-            command ? commandPanelPlace(command, fieldHeight) : [styles.searchPanelSheet, { left: insets.left + place.cardInset, right: insets.right + place.cardInset, bottom: -extend, height: trayHeight + extend }],
+            command ? commandPanelPlace(command, fieldHeight) : [styles.searchPanelSheet, { ...panelFrame, bottom: -extend, height: trayHeight + extend }],
             panelCornerStyle(panelRadius, corners),
             { boxShadow: Platform.OS === "android" && !solid ? undefined : shadowCss("floating", incognito) },
             trayStyle,
@@ -768,8 +774,7 @@ function TrayLayer({ session, closing, standby = false, onClosed }: LayerProps) 
           styles.sheet,
           panelCornerStyle(panelRadius, corners),
           {
-            left: insets.left + place.cardInset,
-            right: insets.right + place.cardInset,
+            ...panelFrame,
             bottom: place.cardGap - extend,
             height: trayHeight + extend,
             backgroundColor: incognito ? theme.canvas : ink.clear,

@@ -199,14 +199,6 @@ pub const QUESTION_ORDER: [QuestionId; 24] = [
     QuestionId::Outro,
 ];
 
-pub fn question_keys(id: QuestionId) -> &'static [&'static str] {
-    Step::ALL
-        .into_iter()
-        .flat_map(all_questions)
-        .find(|q| q.id == id)
-        .map_or(&[], |q| q.keys)
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Source {
     Arc,
@@ -218,6 +210,7 @@ pub enum Source {
     Brave,
     Edge,
     Helium,
+    Aside,
     Chromium,
     Vivaldi,
     Opera,
@@ -225,7 +218,7 @@ pub enum Source {
 }
 
 impl Source {
-    pub const ALL: [Source; 13] = [
+    pub const ALL: [Source; 14] = [
         Source::Arc,
         Source::Dia,
         Source::Chrome,
@@ -235,6 +228,7 @@ impl Source {
         Source::Brave,
         Source::Edge,
         Source::Helium,
+        Source::Aside,
         Source::Chromium,
         Source::Vivaldi,
         Source::Opera,
@@ -252,6 +246,7 @@ impl Source {
             Source::Brave => "brave",
             Source::Edge => "edge",
             Source::Helium => "helium",
+            Source::Aside => "aside",
             Source::Chromium => "chromium",
             Source::Vivaldi => "vivaldi",
             Source::Opera => "opera",
@@ -270,6 +265,7 @@ impl Source {
             Source::Brave => "Brave",
             Source::Edge => "Edge",
             Source::Helium => "Helium",
+            Source::Aside => "Aside",
             Source::Chromium => "Chromium",
             Source::Vivaldi => "Vivaldi",
             Source::Opera => "Opera",
@@ -373,6 +369,7 @@ impl Source {
             | Source::Brave
             | Source::Edge
             | Source::Helium
+            | Source::Aside
             | Source::Chromium
             | Source::Vivaldi
             | Source::Opera => classic_tabs(),

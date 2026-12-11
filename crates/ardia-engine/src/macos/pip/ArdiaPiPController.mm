@@ -72,6 +72,31 @@ BOOL IsChromeDocumentPictureInPicture(NSWindow *window) {
   return ACPiPIsChromeFramelessWindow(window) && ShowsPage(window.contentView);
 }
 
+BOOL IsPictureInPictureWindow(NSWindow *window) {
+  if (!window) return NO;
+  if ([ArdiaPiPController forWindow:window]) return YES;
+  return IsChromeDocumentPictureInPicture(window) && IsChromeFloatingWindow(window);
+}
+
+BOOL PressHeldOverPictureInPicture() {
+  if (!(NSEvent.pressedMouseButtons & 1)) return NO;
+  const NSInteger number = [NSWindow windowNumberAtPoint:NSEvent.mouseLocation belowWindowWithWindowNumber:0];
+  return IsPictureInPictureWindow([NSApp windowWithWindowNumber:number]);
+}
+
+BOOL PictureInPictureShown() {
+  for (NSWindow *window in NSApp.windows)
+    if (window.visible && IsPictureInPictureWindow(window)) return YES;
+  return NO;
+}
+
+BOOL SightWaitsForFocus() {
+  if (!NSApp.isActive) return NO;
+  NSWindow *key = NSApp.keyWindow;
+  if (!key) return PictureInPictureShown();
+  return IsPictureInPictureWindow(key) || PressHeldOverPictureInPicture();
+}
+
 }
 
 namespace {

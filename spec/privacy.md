@@ -95,7 +95,7 @@ Pages, links and patterns: Ardia opens these only as pages you navigate to, or m
   `www.reddit.com`, `www.youtube.com`, `x.com`, `confluence.new`, `docs.new`, `excel.new`, `figjam.new`, `figma.new`,
   `forms.new`, `gist.new`, `jira.new`, `linear.new`, `meet.new`, `meeting.new`, `notion.new`, `powerpoint.new`,
   `repo.new`, `sheets.new`, `slides.new`, `word.new`.
-- The bundled `!bang` list (`packages/core/src/bangList.ts`, generated from Helium's list, about 10,700 entries) is
+- The bundled `!bang` list (`packages/core/src/bangList.json`, generated from Helium's list, about 10,700 entries) is
   not scanned and its hosts aren't listed here: each entry is a search page a bang opens as a page you navigate to,
   stored without a scheme, and Ardia never contacts one by itself. The list's own refresh is the `services.helium.imput.net` row above.
 - Onboarding's suggested sites (bundled icons, nothing fetched): `app.slack.com`, `calendar.google.com`,

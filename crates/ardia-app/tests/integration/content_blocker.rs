@@ -4,22 +4,11 @@ use std::time::{Duration, Instant};
 use ardia_app::{AppCoordinator, CoordinatorConfig};
 use ardia_engine::mock::MockCall;
 use ardia_engine::{BrowserEngine, MockBrowserEngine};
-use ardia_state::ids::IdGen;
-use ardia_state::persistence::session::{LoadOptions, SessionData};
-use ardia_state::{BrowserState, BrowserStore};
 use ardia_ui::UiHost;
 use ardia_ui::site::model::{ContentBlockerCommand, ReloadBlocker};
 use serde_json::{Value, json};
 
-fn fresh_store() -> Arc<BrowserStore> {
-    Arc::new(BrowserStore::in_memory(
-        BrowserState::from_session(
-            SessionData::fresh(LoadOptions::default()),
-            1_795_000_000_000,
-        ),
-        IdGen::with_launch("blocker"),
-    ))
-}
+use crate::common::{fresh_store, pump_until};
 
 fn scratch_extension() -> std::path::PathBuf {
     let root = std::env::temp_dir().join(format!("ardia-blocker-it-{}", std::process::id()));
@@ -50,20 +39,15 @@ fn harness() -> (Arc<MockBrowserEngine>, Arc<AppCoordinator>) {
         Ok(Some(json!({"value": Value::Null})))
     });
     let shared: Arc<dyn BrowserEngine> = engine.clone();
-    let app = AppCoordinator::new(fresh_store(), shared, CoordinatorConfig::default());
+    let app = AppCoordinator::new(
+        Arc::new(fresh_store("blocker")),
+        shared,
+        CoordinatorConfig::default(),
+    );
     app.set_content_blocker_extension(Some(scratch_extension()));
     app.start();
     app.pump();
     (engine, app)
-}
-
-fn pump_until(app: &AppCoordinator, done: impl Fn(&AppCoordinator) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !done(app) {
-        assert!(Instant::now() < deadline, "timed out waiting");
-        app.pump();
-        std::thread::sleep(Duration::from_millis(5));
-    }
 }
 
 #[test]
@@ -172,7 +156,11 @@ fn settings_reads_my_filters_and_saves_them_only_over_what_it_read() {
         Ok(Some(json!({"value": Value::Null})))
     });
     let shared: Arc<dyn BrowserEngine> = engine;
-    let app = AppCoordinator::new(fresh_store(), shared, CoordinatorConfig::default());
+    let app = AppCoordinator::new(
+        Arc::new(fresh_store("blocker")),
+        shared,
+        CoordinatorConfig::default(),
+    );
     app.set_content_blocker_extension(Some(scratch_extension()));
     app.start();
     let profile =
@@ -245,7 +233,11 @@ impl SlowLaunch {
             }})))
         });
         let shared: Arc<dyn BrowserEngine> = engine;
-        let app = AppCoordinator::new(fresh_store(), shared, CoordinatorConfig::default());
+        let app = AppCoordinator::new(
+            Arc::new(fresh_store("blocker")),
+            shared,
+            CoordinatorConfig::default(),
+        );
         let now = Arc::new(parking_lot::Mutex::new(Instant::now()));
         let launch = SlowLaunch {
             app,

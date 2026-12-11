@@ -501,10 +501,6 @@ impl MockBrowserEngine {
             .insert(method.to_owned(), Arc::new(handler));
     }
 
-    pub fn remove_service_handler(&self, name: &str) {
-        self.services.write().remove(name);
-    }
-
     pub fn set_evaluator(
         &self,
         evaluator: impl Fn(EngineTabId, &str) -> EngineResult<Option<Value>> + Send + Sync + 'static,
@@ -894,14 +890,6 @@ impl MockBrowserEngine {
         self.bus.publish(event);
     }
 
-    pub fn offer_tab(&self, offer: TabOffer, profile: EngineProfileId) {
-        self.state
-            .lock()
-            .offers
-            .insert(offer.id.clone(), (offer.clone(), profile));
-        self.bus.publish(EngineEvent::TabOffered { offer });
-    }
-
     pub fn simulate_link_tab(
         &self,
         window: EngineWindowId,
@@ -1111,11 +1099,6 @@ impl MockBrowserEngine {
             kind,
         });
         Some(window)
-    }
-
-    pub fn simulate_reserved_key(&self, chord: &KeyChord) -> bool {
-        let policy = self.policy.read().clone();
-        policy.is_reserved_key(chord)
     }
 
     pub fn simulate_window_close_request(&self, window: EngineWindowId) -> bool {
@@ -1445,9 +1428,6 @@ impl BrowserEngine for MockBrowserEngine {
                 ProfileFlag::CardsAutofilled => entry.info.cards_autofilled = *on,
                 ProfileFlag::PreloadPages => entry.info.preload_pages = *on,
             },
-            ProfileCommand::UnloadComponentExtension { extension_id } => {
-                entry.extensions.remove(extension_id);
-            }
             _ => {}
         }
         state.calls.push(MockCall::Profile(profile, command));
@@ -2122,7 +2102,6 @@ impl BrowserEngine for MockBrowserEngine {
                     entry.info.zoom_factor = zoom;
                     events.push(EngineEvent::ZoomChanged { tab, zoom });
                 }
-                TabCommand::SetFrozen { frozen } => state.tab(tab)?.info.frozen = *frozen,
                 TabCommand::ResolveUnresponsive { .. } => {
                     events.push(EngineEvent::Responsive { tab })
                 }
@@ -3166,7 +3145,9 @@ mod tests {
         assert!(entry.opened);
         assert_eq!(engine.can_adopt_tab(window, tab), Ok(Adoption::Busy));
         assert_eq!(engine.discard(tab), Ok(false));
-        engine.exit_pip(tab).unwrap();
+        engine
+            .tab_command(tab, TabCommand::ExitPictureInPicture)
+            .unwrap();
         assert_eq!(engine.discard(tab), Ok(true));
         assert_eq!(engine.discard(tab), Ok(false));
         let drained = events.drain();

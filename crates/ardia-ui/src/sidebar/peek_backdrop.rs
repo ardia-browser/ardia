@@ -1,11 +1,116 @@
 use ardia_theme::WindowTreatment;
 use gpui::{
-    BackdropAppearance, BackdropGradient, BackdropGradients, GrainLayer, VisualEffectLayers,
-    VisualEffectMaterial,
+    App, BackdropAppearance, BackdropGradient, BackdropGradients, Bounds, BoxShadow, Div,
+    GrainLayer, IntoElement, Pixels, RenderOnce, Styled, VisualEffectLayers, VisualEffectMaterial,
+    VisualEffectState, Window, div, prelude::*,
 };
 
-use crate::primitives::theme_bridge::{backdrop_gradients, backdrop_spec_sized};
+use crate::look::Look;
+use crate::primitives::theme_bridge::{
+    backdrop_gradients, backdrop_spec_sized, hsla, themed_fill, vibrancy_under,
+};
+use crate::scale::px;
+use crate::window::backdrop_fallback::{PanelFallback, panel_element};
 use crate::window::layout::Rect;
+
+pub const PANEL_SHADOW_Y: f32 = 6.0;
+pub const PANEL_SHADOW_RADIUS: f32 = 20.0;
+pub const PANEL_RIM: f32 = 0.5;
+
+#[derive(IntoElement)]
+pub struct SidebarBackdrop {
+    id: &'static str,
+    treatment: WindowTreatment,
+    dark: bool,
+    window: [f32; 2],
+    panel: Rect,
+    radius: f32,
+    keep_active: bool,
+    painted: Option<PanelFallback>,
+}
+
+impl SidebarBackdrop {
+    pub fn new(id: &'static str, look: &Look, window: [f32; 2], panel: Rect, radius: f32) -> Self {
+        let look = look.surface();
+        SidebarBackdrop {
+            id,
+            treatment: look.treatment.clone(),
+            dark: look.dark,
+            window,
+            panel,
+            radius,
+            keep_active: false,
+            painted: None,
+        }
+    }
+
+    pub fn keep_active(mut self, keep: bool) -> Self {
+        self.keep_active = keep;
+        self
+    }
+
+    pub fn painted(mut self, painted: Option<PanelFallback>) -> Self {
+        self.painted = painted;
+        self
+    }
+}
+
+impl RenderOnce for SidebarBackdrop {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let active = crate::window::looks_active_in(window, cx);
+        let backdrop = peek_backdrop(&self.treatment, active, self.window, self.panel);
+        let fallback = themed_fill(&self.treatment, self.window, vibrancy_under(self.dark));
+        let id = self.id;
+        let radius = self.radius;
+        gpui::visual_effect(backdrop.material)
+            .id(id)
+            .debug_selector(move || id.to_owned())
+            .absolute()
+            .inset_0()
+            .rounded(px(radius))
+            .state(if self.keep_active {
+                VisualEffectState::Active
+            } else {
+                VisualEffectState::FollowsWindowActiveState
+            })
+            .emphasized(true)
+            .appearance(backdrop.appearance)
+            .layers(backdrop.layers)
+            .bg(fallback.under)
+            .children(self.painted.map(|painted| panel_element(painted, radius)))
+    }
+}
+
+pub fn panel_shadow(look: &Look) -> Vec<BoxShadow> {
+    vec![crate::primitives::controls::shadow(
+        gpui::black().opacity(look.surface().theme.roles.panel_shadow_opacity),
+        PANEL_SHADOW_Y,
+        PANEL_SHADOW_RADIUS,
+    )]
+}
+
+pub fn panel_rim(look: &Look, radius: f32) -> Div {
+    div()
+        .absolute()
+        .inset_0()
+        .rounded(px(radius))
+        .border(px(PANEL_RIM))
+        .border_color(hsla(look.surface().theme.roles.panel_border))
+}
+
+pub const UNMEASURED_HEIGHT: f32 = 120.0;
+
+pub fn measured_panel(measured: Option<Bounds<Pixels>>, origin: [f32; 2], width: f32) -> Rect {
+    match measured {
+        Some(bounds) => Rect::new(
+            crate::scale::points(bounds.origin.x),
+            crate::scale::points(bounds.origin.y),
+            width,
+            crate::scale::points(bounds.size.height),
+        ),
+        None => Rect::new(origin[0], origin[1], width, UNMEASURED_HEIGHT),
+    }
+}
 
 pub const DARK_BACKDROP_MATERIAL: i64 = 29;
 pub const LIGHT_BACKDROP_MATERIAL: i64 = 13;
@@ -123,6 +228,27 @@ mod tests {
     use super::*;
     use ardia_theme::{ProfileColor, Theme, ThemeFamily};
     use gpui::Rgba;
+
+    #[test]
+    fn a_hover_card_backdrop_frames_its_measured_bounds_and_falls_back_to_its_origin() {
+        let scale = crate::scale::current();
+        let measured = Bounds::new(
+            gpui::point(gpui::px(40. * scale), gpui::px(90. * scale)),
+            gpui::size(gpui::px(264. * scale), gpui::px(96. * scale)),
+        );
+        assert_eq!(
+            measured_panel(Some(measured), [0., 0.], 264.),
+            Rect::new(40., 90., 264., 96.)
+        );
+        assert_eq!(
+            measured_panel(Some(measured), [0., 0.], 300.),
+            Rect::new(40., 90., 300., 96.)
+        );
+        assert_eq!(
+            measured_panel(None, [12., 34.], 264.),
+            Rect::new(12., 34., 264., UNMEASURED_HEIGHT)
+        );
+    }
 
     fn t_at(gradient: &BackdropGradient, point: [f32; 2]) -> f32 {
         let [sx, sy] = gradient.start_point();

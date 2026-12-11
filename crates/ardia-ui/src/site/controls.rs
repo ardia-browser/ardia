@@ -32,7 +32,7 @@ use crate::site::parts::{
     section_label, setting_row, site_tokens, tile_grid, tile_row, well,
 };
 use crate::site::prompts::PromptPlace;
-use crate::site::{Expanded, PageSurface, SiteMsg, SiteUi, page_surface_left};
+use crate::site::{Expanded, PageSurface, SiteMsg, SiteUi};
 use crate::window::chrome::Chrome;
 
 pub struct ConnectionLook {
@@ -705,6 +705,21 @@ pub fn site_controls_panel(
                 )),
             ));
         }
+        if model::adaptive_dark_offered(c.state, tab, c.look.app_dark(c.state)) {
+            let on = ardia_state::adaptive_dark::chosen_for(c.state, url);
+            body.push(setting_row(
+                c,
+                "site-adaptive-dark",
+                "circle.lefthalf.filled",
+                "Adaptive Dark Mode",
+                if on { "On" } else { "Off" },
+                on,
+                Some(emit_click(
+                    c,
+                    vec![Msg::Site(SiteMsg::ToggleAdaptiveDarkMode(tab.id.clone()))],
+                )),
+            ));
+        }
         if engine_choice && switchable {
             let choice = crate::site::menus::EngineChoice::of(c.state, tab);
             body.push(setting_row(
@@ -1179,10 +1194,10 @@ pub fn hidden_elements_panel(
 }
 
 pub fn site_button_place(place: &PromptPlace, width: f32) -> PanelPlace {
+    let (left, top) = place.at(PageSurface::SiteButton, width);
     PanelPlace {
-        left: place.page.x
-            + page_surface_left(place.anchor, PageSurface::SiteButton, place.page.w, width),
-        top: place.page.y + panel::POPOVER_MARGIN,
+        left,
+        top,
         from_right: place.anchor.url_left.is_some() || place.anchor.sidebar_right,
     }
 }

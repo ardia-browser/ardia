@@ -4,25 +4,18 @@ use ardia_app::{AppCoordinator, CoordinatorConfig};
 use ardia_engine::mock::MockCall;
 use ardia_engine::{BrowserEngine, MockBrowserEngine};
 use ardia_state::actions::Action;
-use ardia_state::ids::IdGen;
-use ardia_state::persistence::session::{LoadOptions, SessionData};
 use ardia_state::settings::SettingsPatch;
-use ardia_state::{BrowserState, BrowserStore};
 use ardia_ui::UiHost;
 use serde_json::{Value, json};
+
+use crate::common::{fresh_store, pump};
 
 const POLICY: &str = "Remote debugging is turned off by your administrator.";
 
 fn coordinator(
     setup: impl FnOnce(&MockBrowserEngine),
 ) -> (Arc<MockBrowserEngine>, Arc<AppCoordinator>) {
-    let store = Arc::new(BrowserStore::in_memory(
-        BrowserState::from_session(
-            SessionData::fresh(LoadOptions::default()),
-            1_795_000_000_000,
-        ),
-        IdGen::with_launch("pc"),
-    ));
+    let store = Arc::new(fresh_store("pc"));
     let engine = Arc::new(MockBrowserEngine::started());
     setup(&engine);
     let shared: Arc<dyn BrowserEngine> = engine.clone();
@@ -30,14 +23,6 @@ fn coordinator(
     app.start();
     pump(&app);
     (engine, app)
-}
-
-fn pump(app: &AppCoordinator) {
-    for _ in 0..12 {
-        if app.pump().rounds == 0 {
-            break;
-        }
-    }
 }
 
 fn turn_on(app: &AppCoordinator) {

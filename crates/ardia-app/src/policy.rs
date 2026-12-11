@@ -101,6 +101,7 @@ impl HostPolicy for AppPolicy {
     fn pre_handle_key(&self, window: EngineWindowId, event: &ardia_engine::KeyEvent) -> bool {
         self.coordinator.upgrade().is_some_and(|coordinator| {
             coordinator.take_mac_safe_mode_key(window, event)
+                || coordinator.take_mac_tab_switcher_key(window, event)
                 || coordinator.take_linux_page_shortcut(window, event)
         })
     }
@@ -260,6 +261,61 @@ pub fn popups_open_as_tabs_in(enabled: bool, front: Option<WindowKind>) -> bool 
 }
 
 impl AppCoordinator {
+    fn take_mac_tab_switcher_key(
+        &self,
+        engine_window: EngineWindowId,
+        event: &ardia_engine::KeyEvent,
+    ) -> bool {
+        use ardia_engine::{EngineBackend, KeyEventKind, Modifiers};
+        use ardia_state::ctrl_tab_keys::{SWITCHER_BACKWARD, SWITCHER_FORWARD};
+        use ardia_state::shortcuts::{Key, Platform, Shortcut};
+
+        if self.backend() != EngineBackend::Mac || event.kind != KeyEventKind::Down {
+            return false;
+        }
+        let chord = event.chord();
+        let shift = chord.modifiers == Modifiers::CONTROL | Modifiers::SHIFT;
+        if chord.key != "\t" || !(shift || chord.modifiers == Modifiers::CONTROL) {
+            return false;
+        }
+        let pressed = Shortcut::new(
+            Key::Tab,
+            ardia_state::shortcuts::Modifiers {
+                control: true,
+                shift,
+                ..ardia_state::shortcuts::Modifiers::NONE
+            },
+        );
+        let Some(window) = self
+            .bridge
+            .try_lock()
+            .and_then(|bridge| bridge.windows.by_right(&engine_window).cloned())
+        else {
+            return false;
+        };
+        let state = self.store().snapshot();
+        if state.fullscreen_tab(window.as_str()).is_some()
+            || !state
+                .window(window.as_str())
+                .is_some_and(|w| w.kind.shows_sidebar())
+        {
+            return false;
+        }
+        let map = state.shortcut_map(Platform::Mac);
+        let Some(command @ (SWITCHER_FORWARD | SWITCHER_BACKWARD)) = map.command_for(&pressed)
+        else {
+            return false;
+        };
+        ardia_telemetry::counts::count("mac_page_tab_switcher_taken");
+        self.effect(crate::coordinator::ShellEffect::RunCommand {
+            window,
+            window_number: None,
+            command: command.to_owned(),
+            mouse_flags: None,
+        });
+        true
+    }
+
     pub fn take_mac_safe_mode_key(
         &self,
         engine_window: EngineWindowId,
@@ -668,6 +724,13 @@ impl AppCoordinator {
             "findNext" | "findPrevious" => tab.is_some_and(|t| !t.live.find.query.is_empty()),
             "togglePageEngine" => tab
                 .is_some_and(|t| ardia_state::engines::switchable_engine(&state.settings, &t.url)),
+            "toggleAdaptiveDarkModeForSite" => tab.is_some_and(|t| {
+                ardia_ui::site::model::adaptive_dark_offered(
+                    state,
+                    t,
+                    state.app_dark(self.system_dark()),
+                )
+            }),
             _ => true,
         }
     }

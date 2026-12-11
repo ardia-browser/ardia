@@ -1,17 +1,26 @@
 use std::fmt::Write as _;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering, fence};
-use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+#[cfg(any(target_os = "macos", test))]
+use std::sync::OnceLock;
+#[cfg(any(target_os = "macos", test))]
+use std::sync::atomic::fence;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+#[cfg(any(target_os = "macos", test))]
 use std::thread::Thread;
 
 use serde_json::{Map, Value, json};
 
-use crate::record::{BUSY_SINCE_NS, HANG_EVENT_FLOOR_US};
+use crate::record::BUSY_SINCE_NS;
+#[cfg(any(target_os = "macos", test))]
+use crate::record::HANG_EVENT_FLOOR_US;
 
 pub const MAX_FRAMES: usize = 24;
 pub const MAX_SAMPLES: usize = 3;
 pub const RAW_FIELDS: [&str; 3] = ["freeze_frames", "freeze_images", "freeze_system_cache"];
 
+#[cfg(any(target_os = "macos", test))]
 const MARK_NS: u64 = HANG_EVENT_FLOOR_US * 1_000;
+#[cfg(any(target_os = "macos", test))]
 const GAP_NS: u64 = 100_000_000;
 const SIGNATURE_FRAMES: usize = 3;
 const ACTIVE_UNKNOWN: u8 = 0;
@@ -135,6 +144,7 @@ impl Images {
 
 static IMAGES: Mutex<Images> = Mutex::new(Images::NONE);
 
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn set_images(images: Images) {
     *IMAGES.lock().unwrap_or_else(PoisonError::into_inner) = images;
 }
@@ -157,6 +167,7 @@ impl RawStack {
         addresses: [0; MAX_FRAMES],
     };
 
+    #[cfg(any(target_os = "macos", test))]
     pub(crate) fn push(&mut self, address: u64) -> bool {
         match self.addresses.get_mut(self.len) {
             Some(slot) => {
@@ -168,6 +179,7 @@ impl RawStack {
         }
     }
 
+    #[cfg(any(target_os = "macos", test))]
     pub(crate) fn len(&self) -> usize {
         self.len
     }
@@ -182,15 +194,19 @@ impl RawStack {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
 const ADDRESS_MASK: u64 = 0x0000_7fff_ffff_ffff;
+#[cfg(any(target_os = "macos", test))]
 const FRAME_ALIGN: usize = 16;
 
+#[cfg(any(target_os = "macos", test))]
 pub(crate) struct Registers {
     pub pc: u64,
     pub lr: u64,
     pub fp: usize,
 }
 
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn walk(
     registers: &Registers,
     stack: std::ops::Range<usize>,
@@ -228,6 +244,7 @@ pub(crate) fn walk(
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Taken {
     Stack,
@@ -235,6 +252,7 @@ pub(crate) enum Taken {
     Declined,
 }
 
+#[cfg(any(target_os = "macos", test))]
 pub(crate) trait Sampler {
     fn take(&mut self, out: &mut RawStack) -> Taken;
 }
@@ -242,8 +260,10 @@ pub(crate) trait Sampler {
 struct Pending {
     since_ns: u64,
     active: Option<bool>,
+    #[cfg(any(target_os = "macos", test))]
     attempts: u8,
     taken: u8,
+    #[cfg(any(target_os = "macos", test))]
     last_ns: u64,
     stacks: [RawStack; MAX_SAMPLES],
 }
@@ -252,12 +272,15 @@ impl Pending {
     const EMPTY: Pending = Pending {
         since_ns: 0,
         active: None,
+        #[cfg(any(target_os = "macos", test))]
         attempts: 0,
         taken: 0,
+        #[cfg(any(target_os = "macos", test))]
         last_ns: 0,
         stacks: [RawStack::EMPTY; MAX_SAMPLES],
     };
 
+    #[cfg(any(target_os = "macos", test))]
     fn at_mark(since_ns: u64) -> Self {
         Pending {
             since_ns,
@@ -270,7 +293,9 @@ impl Pending {
 static PENDING: Mutex<Pending> = Mutex::new(Pending::EMPTY);
 static APP_ACTIVE: AtomicU8 = AtomicU8::new(ACTIVE_UNKNOWN);
 static SAMPLING: AtomicBool = AtomicBool::new(false);
+#[cfg(any(target_os = "macos", test))]
 static ARMED: AtomicBool = AtomicBool::new(false);
+#[cfg(any(target_os = "macos", test))]
 static WATCHDOG: OnceLock<Thread> = OnceLock::new();
 
 fn pending() -> MutexGuard<'static, Pending> {
@@ -292,11 +317,13 @@ fn app_active() -> Option<bool> {
     }
 }
 
+#[cfg(target_os = "macos")]
 pub(crate) fn begin_watching(watchdog: Thread) {
     let _ = WATCHDOG.set(watchdog);
     SAMPLING.store(true, Ordering::Release);
 }
 
+#[cfg(any(target_os = "macos", test))]
 #[inline]
 pub(crate) fn busy_began() {
     fence(Ordering::SeqCst);
@@ -308,6 +335,7 @@ pub(crate) fn busy_began() {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn disarm(done: u64) -> bool {
     ARMED.store(false, Ordering::SeqCst);
     fence(Ordering::SeqCst);
@@ -319,12 +347,14 @@ pub(crate) fn disarm(done: u64) -> bool {
     begun
 }
 
+#[cfg(any(target_os = "macos", test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Wait {
     Until(u64),
     Idle(u64),
 }
 
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn turn(now_ns: u64, sampler: &mut impl Sampler) -> Wait {
     let since = BUSY_SINCE_NS.load(Ordering::SeqCst);
     if since == 0 {

@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Pressable, StyleSheet, Text, View, type TextInputInstance } from "react-native";
+import { Pressable, StyleSheet, Text, useWindowDimensions, View, type TextInputInstance } from "react-native";
 import { Gesture } from "react-native-gesture-handler";
 import Animated, { useAnimatedProps, useAnimatedStyle, useSharedValue, type SharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -9,6 +9,7 @@ import { usePageInsecure, useSurface } from "../../state/browse/hooks";
 import { useSearchOpen } from "../../state/search/hooks";
 import { useSelectedTab } from "../../state/tabs/hooks";
 import { noteDeckBarTop, watchDeckBar } from "../../state/toasts/store";
+import { boundedBottomBarSide } from "../../lib/bottomBarSpan";
 import type { MaterialScheme } from "../../lib/material/schemes";
 import type { BrowserTab } from "../../state/tabs/tabModels";
 import { Favicon, LoadWash, materialWashTint, screenReaderActions, Symbol, useReduceMotion, type LoadWashValues } from "../ui";
@@ -97,6 +98,8 @@ function MaterialBarHost({ store, enabled }: { store: ReturnType<typeof makeStor
   const tab = useSelectedTab();
   const searching = useSearchOpen();
   const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
+  const barSide = boundedBottomBarSide(width, insets, materialBottomBar.edge);
   const { scheme } = useMaterialTheme();
   const input = useRef<TextInputInstance>(null);
   const inertGesture = useMemo(() => Gesture.Pan().enabled(false).onStart(() => { "worklet"; }), []);
@@ -169,7 +172,7 @@ function MaterialBarHost({ store, enabled }: { store: ReturnType<typeof makeStor
   }, [enabled, isTabOverview, hidden, entry?.measure]);
   const barStyles = [
     styles.place,
-    { bottom: insets.bottom + materialBottomBar.inset, left: Math.max(insets.left, insets.right) + materialBottomBar.edge, right: Math.max(insets.left, insets.right) + materialBottomBar.edge },
+    { bottom: insets.bottom + materialBottomBar.inset, left: barSide, right: barSide },
     ...(container?.style ? [container.style] : []),
     motionStyle,
     ...(hidden ? [styles.hidden] : []),
@@ -197,7 +200,7 @@ function MaterialBarHost({ store, enabled }: { store: ReturnType<typeof makeStor
           pointerEvents={folded ? "box-none" : "none"}
           importantForAccessibility={folded ? "auto" : "no-hide-descendants"}
           accessibilityElementsHidden={!folded}
-          style={[styles.pillPlace, { bottom: insets.bottom + materialBottomBar.inset - materialBarPill.shadowRoom, left: Math.max(insets.left, insets.right) + materialBottomBar.edge, right: Math.max(insets.left, insets.right) + materialBottomBar.edge }, pillStyle]}
+          style={[styles.pillPlace, { bottom: insets.bottom + materialBottomBar.inset - materialBarPill.shadowRoom, left: barSide, right: barSide }, pillStyle]}
         >
           <MaterialBarPill tab={bar.tab} scheme={scheme} wash={bar.wash} onExpand={fold.expand} onMore={bar.onMore} />
         </Animated.View>

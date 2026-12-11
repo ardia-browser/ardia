@@ -34,6 +34,7 @@ public final class PageState {
   public internal(set) var loginOffer: LoginOffer?
   public internal(set) var saveOffer: SaveOffer?
   public internal(set) var summary: SummaryPhase?
+  public internal(set) var app: PageApp?
 
   public init(tabID: String, isPrivate: Bool, url: URL? = nil, title: String = "") {
     self.tabID = tabID

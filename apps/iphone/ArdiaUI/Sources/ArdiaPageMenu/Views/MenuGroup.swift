@@ -97,6 +97,7 @@ struct MenuRow: View {
     case .print: run(.print)
     case .addToHomeScreen: run(.addToHomeScreen)
     case .siteSettings: openSite()
+    case .openInApp: run(.openInApp)
     case .openInDefaultBrowser: run(.openInDefaultBrowser)
     case .contentBlockers, .sendToDevices: break
     }

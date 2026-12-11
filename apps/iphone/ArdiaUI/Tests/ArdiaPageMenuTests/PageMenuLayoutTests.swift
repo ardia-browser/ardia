@@ -136,6 +136,15 @@ import Testing
     #expect(PageMenuLayout.runsAfterDismissal(.addToHomeScreen))
   }
 
+  @Test func openInAppLeadsTheBrowserGroupOnlyWhenThePageHasAnApp() {
+    #expect(!PageMenuLayout.groups(for: facts()).flatMap(\.self).contains(.openInApp))
+    let groups = PageMenuLayout.groups(for: facts { $0.hasApp = true; $0.offersDefaultBrowser = true })
+    #expect(groups.last == [.openInApp, .openInDefaultBrowser])
+    #expect(PageMenuLayout.groups(for: facts { $0.hasApp = true; $0.isPrivate = true }).flatMap(\.self).contains(.openInApp))
+    #expect(!PageMenuLayout.groups(for: facts { $0.hasApp = true; $0.isWebPage = false }).flatMap(\.self).contains(.openInApp))
+    #expect(PageMenuLayout.closesMenu(.openInApp))
+  }
+
   @Test func nightShadeKeepsTheMenuOpen() {
     #expect(!PageMenuLayout.closesMenu(.setNightShade(true)))
     #expect(!PageMenuLayout.closesMenu(.revoke(.camera)))

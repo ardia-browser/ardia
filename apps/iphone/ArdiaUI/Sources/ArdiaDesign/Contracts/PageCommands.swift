@@ -69,4 +69,6 @@ nonisolated public struct PageInfo: Hashable, Sendable {
   func setDesktopSite(_ enabled: Bool)
   func print()
   func summarize()
+  var pageHasApp: Bool { get }
+  func openInApp()
 }

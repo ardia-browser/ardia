@@ -35,13 +35,20 @@ nonisolated public struct NavigationRequest: Hashable, Sendable {
   public var shouldDownload: Bool
   public var isUserInitiated: Bool
   public var isPrivate: Bool
+  public var isLinkTap: Bool
+  public var isRedirect: Bool
 
-  public init(url: URL?, isMainFrame: Bool, shouldDownload: Bool = false, isUserInitiated: Bool = false, isPrivate: Bool = false) {
+  public init(
+    url: URL?, isMainFrame: Bool, shouldDownload: Bool = false, isUserInitiated: Bool = false, isPrivate: Bool = false, isLinkTap: Bool = false,
+    isRedirect: Bool = false
+  ) {
     self.url = url
     self.isMainFrame = isMainFrame
     self.shouldDownload = shouldDownload
     self.isUserInitiated = isUserInitiated
     self.isPrivate = isPrivate
+    self.isLinkTap = isLinkTap
+    self.isRedirect = isRedirect
   }
 }
 
@@ -75,6 +82,15 @@ nonisolated public enum NavigationPolicy {
     if ownSchemes.contains(scheme), request.isPrivate { return .blocked }
     if let app = knownApp(scheme) { return .external(app) }
     return request.isUserInitiated ? .external(.other) : .blocked
+  }
+
+  public static func triesAppFirst(_ request: NavigationRequest, from page: URL?) -> Bool {
+    guard request.isMainFrame, request.isLinkTap, !request.isRedirect, !request.isPrivate, route(request) == .web,
+      let url = request.url, url.scheme?.lowercased() == "https",
+      let target = url.host(percentEncoded: false)?.lowercased(), !target.isEmpty,
+      let current = page?.host(percentEncoded: false)?.lowercased(), !current.isEmpty
+    else { return false }
+    return PageHost.registrable(target) != PageHost.registrable(current)
   }
 
   public static func isWebPage(_ url: URL?) -> Bool {

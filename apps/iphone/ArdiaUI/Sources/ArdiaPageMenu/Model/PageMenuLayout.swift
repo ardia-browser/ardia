@@ -65,6 +65,7 @@ nonisolated public enum PageMenuLayout {
     if web, !facts.isPrivate, !facts.isLoading, !facts.shareOffersHomeScreen { page.append(.addToHomeScreen) }
     if web { page.append(.siteSettings) }
     var browser: [PageMenuRow] = []
+    if web, facts.hasApp { browser.append(.openInApp) }
     if web, facts.offersDefaultBrowser { browser.append(.openInDefaultBrowser) }
     return [actions, page, browser].filter { !$0.isEmpty }
   }
@@ -86,7 +87,7 @@ nonisolated public enum PageMenuLayout {
     switch action {
     case .stop, .copyLink, .togglePin, .setNightShade, .setZoom, .revoke: false
     case .back, .forward, .reload, .editAddress, .reader, .find, .share, .summarize, .send, .setBlockers, .fillPassword,
-      .translate, .print, .addToHomeScreen, .openInDefaultBrowser, .setDesktopSite, .allSiteSettings:
+      .translate, .print, .addToHomeScreen, .openInApp, .openInDefaultBrowser, .setDesktopSite, .allSiteSettings:
       true
     }
   }

@@ -72,7 +72,7 @@ public final class LivePageMenuSource: PageMenuSource {
     let pageURL = info?.url ?? URL(string: tab.url)
     if !tab.isPrivate, let pageURL, let chosen = PageTranslation.chosenLanguage(in: pageURL) { translation.remember(chosen) }
     let language = translation.target
-    return PageMenuFacts(
+    var facts = PageMenuFacts(
       url: info?.url?.absoluteString ?? tab.url,
       title: info?.title ?? tab.title,
       isWebPage: isWeb,
@@ -96,6 +96,8 @@ public final class LivePageMenuSource: PageMenuSource {
         permissions: tab.isPrivate ? [] : sites.permissions(for: display.host)
       )
     )
+    facts.hasApp = model.pageCommands?.pageHasApp ?? false
+    return facts
   }
 
   public func perform(_ action: PageMenuAction) {
@@ -156,6 +158,8 @@ public final class LivePageMenuSource: PageMenuSource {
     case .revoke(let kind):
       guard let tab = model.selectedTab, !tab.isPrivate else { return }
       sites.revoke(kind, host: runtime.displayUrl(tab.url).host)
+    case .openInApp:
+      commands?.openInApp()
     case .openInDefaultBrowser:
       let current = commands?.pageInfo?.url ?? model.selectedTab.flatMap { URL(string: $0.url) }
       guard let url = current, let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" else { return }

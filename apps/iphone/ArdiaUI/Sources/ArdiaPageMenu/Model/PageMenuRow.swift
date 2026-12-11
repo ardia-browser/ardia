@@ -11,6 +11,7 @@ nonisolated public enum PageMenuRow: Hashable, Sendable {
   case print
   case addToHomeScreen
   case siteSettings
+  case openInApp
   case openInDefaultBrowser
 
   public var title: String {
@@ -24,6 +25,7 @@ nonisolated public enum PageMenuRow: Hashable, Sendable {
     case .print: String(localized: "Print")
     case .addToHomeScreen: String(localized: "Add to Home Screen")
     case .siteSettings: String(localized: "Site Settings")
+    case .openInApp: String(localized: "Open in App")
     case .openInDefaultBrowser: String(localized: "Open in Default Browser")
     }
   }
@@ -38,6 +40,7 @@ nonisolated public enum PageMenuRow: Hashable, Sendable {
     case .print: "printer"
     case .addToHomeScreen: "apps.iphone.badge.plus"
     case .siteSettings: "gearshape"
+    case .openInApp: "arrow.up.forward.app"
     case .openInDefaultBrowser: "arrow.up.forward.app.fill"
     }
   }

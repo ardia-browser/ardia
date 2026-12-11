@@ -72,6 +72,7 @@ nonisolated public struct PageMenuFacts: Hashable, Sendable {
   public var offersDefaultBrowser: Bool
   public var sync: PageMenuSync
   public var site: SiteFacts
+  public var hasApp = false
 
   public init(
     url: String,
@@ -136,6 +137,7 @@ nonisolated public enum PageMenuAction: Hashable, Sendable {
   case print
   case addToHomeScreen
   case openInDefaultBrowser
+  case openInApp
   case togglePin
   case setNightShade(Bool)
   case setZoom(percent: Int)

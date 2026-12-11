@@ -457,8 +457,14 @@ extension WebTab: WKNavigationDelegate {
       isMainFrame: isMainFrame,
       shouldDownload: navigationAction.shouldPerformDownload,
       isUserInitiated: navigationAction.navigationType == .linkActivated || navigationAction.navigationType == .formSubmitted,
-      isPrivate: isPrivate
+      isPrivate: isPrivate,
+      isLinkTap: navigationAction.navigationType == .linkActivated,
+      isRedirect: isMainFrame && isProvisional
     )
+    if NavigationPolicy.triesAppFirst(request, from: webView.url), let session, let url = request.url, await session.openInApp(url) {
+      return (.cancel, preferences)
+    }
+    guard webView === self.webView else { return (.cancel, preferences) }
     switch NavigationPolicy.route(request) {
     case .blocked:
       return (.cancel, preferences)
@@ -530,6 +536,7 @@ extension WebTab: WKNavigationDelegate {
     guard webView === self.webView else { return }
     recovery.loadFinished(at: ProcessInfo.processInfo.systemUptime)
     saveState()
+    findPageApp()
     scheduleSnapshot()
   }
 
@@ -605,7 +612,7 @@ extension WebTab: WKNavigationDelegate {
     }
   }
 
-  private func askToOpenExternal(_ target: URL, app: ExternalApp) {
+  func askToOpenExternal(_ target: URL, app: ExternalApp) {
     handle(PageRequest(kind: .openExternal(url: target, app: app), host: state.barHost) { [weak self] answer in
       guard case .accepted = answer else { return }
       self?.session?.openExternal(target)

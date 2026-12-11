@@ -30,6 +30,7 @@ public final class WebSession {
   @ObservationIgnored public var loginVault: any LoginVault = UnconnectedLoginVault()
   @ObservationIgnored public var summarizer: (any PageSummarizing)?
   @ObservationIgnored public var sites: SiteStore?
+  @ObservationIgnored public var opensAppLinks: () -> Bool = { false }
   @ObservationIgnored public internal(set) var neverSave = NeverSaveList()
   @ObservationIgnored private var pendingSaves: [UUID: PendingSave] = [:]
   #if canImport(ActivityKit)
@@ -325,5 +326,7 @@ extension WebSession: PageCommands {
   public func setDesktopSite(_ enabled: Bool) { selected?.setDesktopSite(enabled) }
   public func print() { selected?.printPage() }
   public func summarize() { selected?.summarize() }
+  public var pageHasApp: Bool { selected?.pageApp != nil }
+  public func openInApp() { selected?.openInApp() }
 }
 #endif

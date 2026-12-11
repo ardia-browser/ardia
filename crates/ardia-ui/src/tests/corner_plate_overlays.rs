@@ -621,3 +621,53 @@ fn the_downloads_popover_without_its_sidebar_button_opens_below_the_corner_plate
         }
     }
 }
+
+#[test]
+fn the_selection_search_bar_flips_below_text_selected_under_the_corner_plate() {
+    use crate::site::model::{
+        SELECTION_BAR_HEIGHT, SELECTION_GAP, SelectionRect, selection_place,
+        selection_place_clear_of,
+    };
+    use crate::window::caption_buttons::page_corner_plate;
+    use crate::window::layout::Rect;
+    let [_, (desktop, platform, buttons), ..] = desktops();
+    let _drawn = Drawn::on(platform, buttons);
+    let layout = bare_layout(1280.0);
+    let page = layout.page();
+    let window_plate = page_corner_plate(&layout).expect("the buttons sit on a plate");
+    let plate = Rect::new(
+        window_plate.x - page.x,
+        window_plate.y - page.y,
+        window_plate.w,
+        window_plate.h,
+    );
+    let width = 120.0;
+    let area = (page.w, page.h);
+    let near = SelectionRect {
+        x: page.w - 140.0,
+        y: 60.0,
+        width: 120.0,
+        height: 18.0,
+    };
+    let bar = |place: crate::site::model::SelectionPlace| {
+        Rect::new(place.x, place.y, width, SELECTION_BAR_HEIGHT)
+    };
+    let before = selection_place(near, 1.0, area, width).expect("shown");
+    assert!(
+        touches(bar(before), plate),
+        "{desktop}: above the text the bar sits under the plate"
+    );
+    let after = selection_place_clear_of(near, 1.0, area, width, Some(plate)).expect("shown");
+    assert!(
+        !touches(bar(after), plate),
+        "{desktop}: {after:?} under {plate:?}"
+    );
+    assert!(!after.above);
+    assert!(after.y >= near.y + near.height + SELECTION_GAP);
+    let far = SelectionRect { x: 200.0, ..near };
+    assert_eq!(
+        selection_place_clear_of(far, 1.0, area, width, Some(plate)),
+        selection_place(far, 1.0, area, width),
+        "{desktop}: text away from the corner keeps its bar above"
+    );
+}

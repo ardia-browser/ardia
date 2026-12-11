@@ -1249,6 +1249,33 @@ pub fn selection_place(
     Some(SelectionPlace { x, y, above })
 }
 
+pub fn selection_place_clear_of(
+    rect: SelectionRect,
+    zoom: f32,
+    area: (f32, f32),
+    width: f32,
+    plate: Option<crate::window::layout::Rect>,
+) -> Option<SelectionPlace> {
+    let place = selection_place(rect, zoom, area, width)?;
+    let Some(plate) = plate.filter(|plate| {
+        place.x < plate.right()
+            && place.x + width > plate.x
+            && place.y < plate.bottom()
+            && place.y + SELECTION_BAR_HEIGHT > plate.y
+    }) else {
+        return Some(place);
+    };
+    let below = (rect.y + rect.height) * zoom + SELECTION_GAP;
+    let y = below
+        .max(plate.bottom() + SELECTION_GAP)
+        .min(area.1 - SELECTION_BAR_HEIGHT - 4.0);
+    Some(SelectionPlace {
+        x: place.x,
+        y,
+        above: false,
+    })
+}
+
 pub const PROMPT_INPUT_DELAY_MS: u64 = 500;
 
 pub fn prompt_input_allowed(

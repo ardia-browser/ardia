@@ -959,3 +959,31 @@ fn a_ctrl_tab_taken_in_shortcuts_says_so_and_can_be_given_back(cx: &mut TestAppC
     appearance(cx);
     assert!(!shown(cx, window, "ctrl-tab-custom-note"));
 }
+
+#[gpui::test]
+fn the_on_launch_popup_offers_three_choices_and_sets_both_keys(cx: &mut TestAppContext) {
+    use ardia_state::settings::OnLaunch;
+    let host = MockUiHost::fresh();
+    let handle = settings(cx, host.clone());
+    for (pick, expected) in [
+        ("unloaded", OnLaunch::KeepTabsUnloaded),
+        ("close", OnLaunch::StartFresh),
+        ("unloaded", OnLaunch::KeepTabsUnloaded),
+        ("keep", OnLaunch::KeepWindowsAndTabs),
+    ] {
+        host.set_menu_pick(Some(Some(pick.into())));
+        click(cx, handle.into(), "popup:general.windowsAndTabs");
+        let settings = host.store().snapshot().settings.clone();
+        assert_eq!(settings.on_launch(), expected, "{pick}");
+        assert_eq!(
+            settings.restore_tabs_unloaded,
+            expected == OnLaunch::KeepTabsUnloaded,
+            "{pick}"
+        );
+    }
+    let offered = host.calls().into_iter().rev().find_map(|call| match call {
+        HostCall::ShowMenu(items) => Some(items.len()),
+        _ => None,
+    });
+    assert_eq!(offered, Some(3));
+}

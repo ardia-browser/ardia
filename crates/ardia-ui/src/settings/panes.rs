@@ -3147,10 +3147,11 @@ fn custom_control(view: &SettingsWindowView, row: &'static Row, which: Custom) -
             false,
             |value| {
                 let launch = rows::on_launch_from(value);
-                vec![
-                    set("restoreSession", launch != OnLaunch::StartFresh),
-                    set("restoreTabsUnloaded", launch == OnLaunch::KeepTabsUnloaded),
-                ]
+                vec![patch(
+                    SettingsPatch::new()
+                        .set("restoreSession", launch != OnLaunch::StartFresh)
+                        .set("restoreTabsUnloaded", launch == OnLaunch::KeepTabsUnloaded),
+                )]
             },
         ),
         Custom::EngineMode => crate::settings::engines::engine_mode_control(view),

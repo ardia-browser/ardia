@@ -45,6 +45,14 @@ on:
       - "engine/ardiacore/src/ardia/core/**"
       - "engine/patches/build/env.sh"
       - "apps/browser/official-plugins.json"
+      - "packages/core/src/tlds.ts"
+      - "packages/core/src/bangList.ts"
+      - "extras/plugins/opencode-sidechat/plugin.json"
+      - "extras/plugins/zen-tiling-shell/plugin.json"
+      - "scripts/linux/rpm/ardia.repo"
+      - "scripts/linux/rpm/ardia-zypper.repo"
+      - "scripts/release/windows-feeds.sh"
+      - "scripts/windows/sign-update.mjs"
       - ".github/workflows/gpui.yml"
   push:
     branches: [main]

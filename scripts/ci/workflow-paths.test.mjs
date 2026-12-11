@@ -290,3 +290,207 @@ test("Rust workflow scopes update helper files deeply and honors the fork vouch 
     assert.match(section, /needs\.changes\.result == 'success'/, `${job} stays gated when changes is skipped by the vouch gate`);
   }
 });
+
+const tracked = (root = REPO) => {
+  const run = spawnSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 });
+  assert.equal(run.status, 0, run.stderr);
+  return run.stdout.split("\0").filter(Boolean);
+};
+
+function balanced(text, open) {
+  let depth = 0;
+  for (let at = open; at < text.length; at++) {
+    if (text[at] === '"') {
+      for (at++; at < text.length && text[at] !== '"'; at++) if (text[at] === "\\") at++;
+    } else if (text[at] === "(") depth++;
+    else if (text[at] === ")" && --depth === 0) return text.slice(open + 1, at);
+  }
+  return null;
+}
+
+function topLevelArgs(text) {
+  const args = [];
+  let depth = 0;
+  let start = 0;
+  for (let at = 0; at < text.length; at++) {
+    if (text[at] === '"') {
+      for (at++; at < text.length && text[at] !== '"'; at++) if (text[at] === "\\") at++;
+    } else if (text[at] === "(") depth++;
+    else if (text[at] === ")") depth--;
+    else if (text[at] === "," && depth === 0) {
+      args.push(text.slice(start, at).trim());
+      start = at + 1;
+    }
+  }
+  args.push(text.slice(start).trim());
+  return args.filter(Boolean);
+}
+
+function embeddedTarget(inner, crate, dir) {
+  const concat = inner.match(/^concat!\s*/);
+  const args = concat ? topLevelArgs(balanced(inner, concat[0].length) ?? "") : [inner.trim()];
+  let base = dir;
+  let path = "";
+  for (const arg of args) {
+    const literal = arg.match(/^"((?:[^"\\]|\\.)*)"$/);
+    if (literal) path += literal[1];
+    else if (/^env!\s*\(\s*"CARGO_MANIFEST_DIR"\s*\)$/.test(arg) && path === "") base = crate;
+    else if (/^env!\s*\(\s*"OUT_DIR"\s*\)$/.test(arg)) return null;
+    else path += "any";
+  }
+  return posix.normalize(posix.join(base, path));
+}
+
+function inTestCode(file, text, offset) {
+  if (/(?:^|\/)tests\/|(?:^|\/)(?:tests|[\w]+_tests|test_[\w]+)\.rs$/.test(file)) return true;
+  const testModule = text.search(/#\[cfg\((?:all\()?test\b[^\]]*\]\s*\n\s*(?:pub(?:\([^)]*\))?\s+)?mod\s/);
+  return testModule >= 0 && testModule < offset;
+}
+
+function workspaceCrates(root, files) {
+  const manifests = new Set(files.filter((file) => file === "Cargo.toml" || file.endsWith("/Cargo.toml")));
+  const rootManifest = readFileSync(join(root, "Cargo.toml"), "utf8");
+  const members = JSON.parse(rootManifest.match(/^members = (\[[^\]]*\])/m)[1].replace(/,\s*\]/, "]"));
+  const crates = new Set();
+  const pending = [""];
+  while (pending.length) {
+    const dir = pending.pop();
+    const manifest = readFileSync(join(root, dir, "Cargo.toml"), "utf8");
+    const reached = dir === "" ? members : [];
+    for (const [, path] of manifest.matchAll(/\bpath\s*=\s*"([^"]+)"/g)) reached.push(posix.normalize(posix.join(dir, path)));
+    for (const next of reached) {
+      if (!crates.has(next) && manifests.has(`${next}/Cargo.toml`)) {
+        crates.add(next);
+        pending.push(next);
+      }
+    }
+  }
+  const names = new Map(members.map((dir) => [readFileSync(join(root, dir, "Cargo.toml"), "utf8").match(/^name\s*=\s*"([^"]+)"/m)[1], dir]));
+  return { crates: [...crates].sort(), members, names };
+}
+
+function lockedDependencies(root, names) {
+  const lock = readFileSync(join(root, "Cargo.lock"), "utf8");
+  const packages = {};
+  for (const block of lock.split(/\n\[\[package\]\]\n/).slice(1)) {
+    const name = block.match(/^name = "([^"]+)"/m)[1];
+    if (!names.has(name) || /^source = /m.test(block)) continue;
+    const listed = [...(block.match(/^dependencies = \[\n((?:[^\]]*\n)*?)\]/m)?.[1] ?? "").matchAll(/"([^" ]+)[^"]*"/g)].map(([, dep]) => dep);
+    packages[names.get(name)] = {
+      name,
+      dependencies: listed.filter((dep) => names.has(dep)).map((dep) => names.get(dep)),
+    };
+  }
+  return packages;
+}
+
+export function embeddedInputs(root = REPO) {
+  const files = tracked(root);
+  const known = new Set(files);
+  const { crates, members, names } = workspaceCrates(root, files);
+  const crateOf = (file) => crates.filter((crate) => file.startsWith(`${crate}/`)).sort((a, b) => b.length - a.length)[0];
+  const exists = (path) => path !== "" && !path.startsWith("..") && (known.has(path) || files.some((file) => file.startsWith(`${path}/`)));
+  const inputs = [];
+  for (const file of files.filter((file) => file.endsWith(".rs") && crateOf(file))) {
+    const crate = crateOf(file);
+    const text = readFileSync(join(root, file), "utf8");
+    for (const found of text.matchAll(/\binclude(?:_str|_bytes)?!\s*\(/g)) {
+      const inner = balanced(text, found.index + found[0].length - 1);
+      const path = inner && embeddedTarget(inner, crate, posix.dirname(file));
+      if (path) inputs.push({ file, crate, path, test: inTestCode(file, text, found.index), build: false });
+    }
+    if (posix.basename(file) !== "build.rs") continue;
+    for (const [, literal] of text.matchAll(/"([\w.@-]+(?:\/[\w.@-]+)+)"/g)) {
+      const path = [posix.join(crate, literal), posix.normalize(literal)].find(exists);
+      if (!path) continue;
+      const probe = known.has(path) ? path : `${path}/any`;
+      inputs.push({ file, crate, path: probe, test: false, build: true });
+    }
+  }
+  return { inputs, members, packages: lockedDependencies(root, names) };
+}
+
+export function plannedCrates(packages, queries) {
+  const script = [
+    "import importlib.util, json, sys",
+    "spec = importlib.util.spec_from_file_location('gpui_plan', sys.argv[1])",
+    "planner = importlib.util.module_from_spec(spec)",
+    "spec.loader.exec_module(planner)",
+    "data = json.load(sys.stdin)",
+    "print(json.dumps([planner.plan(data['packages'], [path])['crates'] for path in data['paths']]))",
+  ].join("\n");
+  const run = spawnSync("python3", ["-I", "-c", script, join(REPO, "scripts/ci/gpui-plan.py")], {
+    input: JSON.stringify({ packages: Object.fromEntries(Object.entries(packages).map(([dir, { name, dependencies }]) => [dir, { name, dependencies: dependencies.map((dep) => ({ path: join(REPO, dep) })) }])), paths: queries }),
+    encoding: "utf8",
+  });
+  assert.equal(run.status, 0, run.stderr);
+  return JSON.parse(run.stdout);
+}
+
+export function unwatchedEmbeds({ inputs, members, packages }, workflows = { gpui: triggerPaths(workflow("gpui.yml"), "pull_request"), linux: triggerPaths(workflow("linux.yml"), "pull_request"), windows: triggerPaths(workflow("windows.yml"), "pull_request") }) {
+  const misses = new Set();
+  const planned = plannedCrates(packages, [...new Set(inputs.map((input) => input.path))]);
+  const byPath = new Map([...new Set(inputs.map((input) => input.path))].map((path, at) => [path, planned[at]]));
+  for (const input of inputs) {
+    const from = `${input.file} embeds ${input.path}`;
+    if (input.path.startsWith("..")) misses.add(`${from}, outside the repository`);
+    if (!matched(workflows.gpui, input.path)) misses.add(`${from}, but a change to it doesn't start gpui.yml`);
+    const name = packages[input.crate]?.name;
+    if (members.includes(input.crate) ? !byPath.get(input.path).includes(name) : byPath.get(input.path).length !== Object.keys(packages).length) {
+      misses.add(`${from}, but gpui-plan.py doesn't select ${name ?? `every crate that compiles ${input.crate}`} when it changes`);
+    }
+    if (input.test || input.build) continue;
+    for (const platform of ["linux", "windows"]) {
+      if (matched(workflows[platform], input.file) && !matched(workflows[platform], input.path)) misses.add(`${from}, but a change to it doesn't start ${platform}.yml`);
+    }
+  }
+  return [...misses].sort();
+}
+
+test("every file a GPUI crate embeds at compile time starts gpui.yml, linux.yml and windows.yml like its source does, and gpui-plan.py tests the crate that embeds it", () => {
+  const embeds = embeddedInputs();
+  assert.ok(embeds.inputs.filter((input) => !input.build).length > 100, "the scan still finds the crates' include_str! and include_bytes! files");
+  assert.ok(embeds.inputs.some((input) => input.path === "packages/core/src/tlds.ts" && input.crate === "crates/ardia-state"), "the scan resolves a CARGO_MANIFEST_DIR concat! path");
+  assert.ok(embeds.inputs.some((input) => input.build && input.path === "engine/chromium/src/chrome/browser/ardia/any"), "the scan reads the engine sources ardia-engine's build script registers");
+  assert.deepEqual(unwatchedEmbeds(embeds), []);
+});
+
+test("the embed check reports a cross-crate embed gpui-plan.py misses, an unwatched out-of-tree embed, and skips test-only embeds for the release builds", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "gpui-embeds-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const write = (path, text) => {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), text);
+  };
+  write("Cargo.toml", '[workspace]\nmembers = [\n  "crates/a",\n  "crates/b",\n]\n');
+  write("Cargo.lock", 'version = 4\n\n[[package]]\nname = "a"\nversion = "0.1.0"\n\n[[package]]\nname = "b"\nversion = "0.1.0"\n');
+  write("crates/a/Cargo.toml", '[package]\nname = "a"\n');
+  write("crates/a/fixture.json", "{}");
+  write("crates/a/src/lib.rs", 'const OWN: &str = include_str!("../fixture.json");\n');
+  write("crates/b/Cargo.toml", '[package]\nname = "b"\n');
+  write("crates/b/src/lib.rs", [
+    'const SHARED: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../a/fixture.json"));',
+    'const LIST: &[u8] = include_bytes!("../../../packages/core/src/list.ts");',
+    "#[cfg(test)]",
+    "mod tests {",
+    '    const ONLY: &str = include_str!("../../../scripts/probe.sh");',
+    "}",
+    "",
+  ].join("\n"));
+  spawnSync("git", ["init", "-q"], { cwd: root });
+  const embeds = embeddedInputs(root);
+  assert.deepEqual(embeds.inputs.map(({ file, path, test }) => [file, path, test]), [
+    ["crates/a/src/lib.rs", "crates/a/fixture.json", false],
+    ["crates/b/src/lib.rs", "crates/a/fixture.json", false],
+    ["crates/b/src/lib.rs", "packages/core/src/list.ts", false],
+    ["crates/b/src/lib.rs", "scripts/probe.sh", true],
+  ]);
+  assert.deepEqual(unwatchedEmbeds(embeds, { gpui: ["crates/**"], linux: ["crates/**"], windows: ["crates/a/**"] }), [
+    "crates/b/src/lib.rs embeds crates/a/fixture.json, but gpui-plan.py doesn't select b when it changes",
+    "crates/b/src/lib.rs embeds packages/core/src/list.ts, but a change to it doesn't start gpui.yml",
+    "crates/b/src/lib.rs embeds packages/core/src/list.ts, but a change to it doesn't start linux.yml",
+    "crates/b/src/lib.rs embeds scripts/probe.sh, but a change to it doesn't start gpui.yml",
+  ]);
+  writeFileSync(join(root, "Cargo.lock"), 'version = 4\n\n[[package]]\nname = "a"\nversion = "0.1.0"\n\n[[package]]\nname = "b"\nversion = "0.1.0"\ndependencies = [\n "a",\n]\n');
+  assert.deepEqual(unwatchedEmbeds(embeddedInputs(root), { gpui: ["crates/**", "packages/**", "scripts/**"], linux: ["crates/**", "packages/**"], windows: [] }), []);
+});

@@ -28,6 +28,8 @@ on:
       - "packages/core-rs/crates/ardia-update-verify/**"
       - "packages/ardiacore/prebuilt-engines-linux.tsv"
       - "apps/browser/official-plugins.json"
+      - "packages/core/src/tlds.ts"
+      - "packages/core/src/bangList.ts"
       - "apps/cli/install.sh"
       - "scripts/linux/**"
       - "scripts/verify-packaged-features.mjs"

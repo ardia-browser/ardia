@@ -520,4 +520,16 @@ mod tests {
             ProfileColor::Neutral
         );
     }
+
+    #[test]
+    fn intro_starts_cache_is_bounded() {
+        INTRO_STARTS.with(|starts| starts.borrow_mut().clear());
+        for i in 0..(MAX_INTRO_STARTS + 64) {
+            let id = TabId::from(format!("ntp-tab-{i}"));
+            let _ = intro_seconds(&id, i % 2 == 0);
+        }
+        INTRO_STARTS.with(|starts| {
+            assert!(starts.borrow().len() <= MAX_INTRO_STARTS);
+        });
+    }
 }

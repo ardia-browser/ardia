@@ -2935,6 +2935,7 @@ impl AppCoordinator {
             bridge.tab_switches.retain(|_, open| open.tab != *tab);
             if self.store().snapshot().tab(tab.as_str()).is_none() {
                 bridge.lifecycle.forget_tab(tab);
+                bridge.share.forget_tab(tab);
             }
             engine_tab
         };

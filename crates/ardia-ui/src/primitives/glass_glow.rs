@@ -102,13 +102,7 @@ pub fn glow_image(blurred: &Image) -> Option<Arc<RenderImage>> {
         .ok()
         .map(|decoded| glow_pixels(&decoded.to_rgba8()))
         .map(|pixels| Arc::new(RenderImage::new([Frame::new(pixels)])));
-    cache()
-        .lock()
-        .insert_evicting(blurred.id, made.clone(), |evicted| {
-            if let Some(image) = evicted {
-                crate::primitives::retired_images::retire_render_image(image);
-            }
-        });
+    cache().lock().insert(blurred.id, made.clone());
     made
 }
 

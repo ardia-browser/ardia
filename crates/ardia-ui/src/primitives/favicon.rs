@@ -505,11 +505,7 @@ pub fn cached_data_uri(uri: &str) -> Option<Arc<Image>> {
         }
         let decoded = decode_data_uri(uri);
         let bytes = decoded_entry_bytes(&decoded);
-        cache.insert_sized_evicting(key, decoded.clone(), bytes, |evicted| {
-            if let Some(image) = evicted {
-                crate::primitives::retired_images::retire_image(image);
-            }
-        });
+        cache.insert_sized(key, decoded.clone(), bytes);
         decoded
     })
 }
@@ -626,21 +622,7 @@ pub fn tab_favicon_of(tab: &ardia_state::tabs::Tab) -> Favicon {
     };
     let bytes = tab_favicon_entry_bytes(&tab.id, &entry);
     TAB_FAVICONS.with(|memo| {
-        memo.borrow_mut()
-            .insert_sized_evicting(tab.id.clone(), entry, bytes, |evicted| {
-                match evicted.shown {
-                    Favicon::Image(image) => {
-                        crate::primitives::retired_images::retire_image(image);
-                    }
-                    Favicon::Template { image, inker } => {
-                        crate::primitives::retired_images::retire_image(image);
-                        if let FaviconInker::DarkClassic(dark) = inker {
-                            crate::primitives::retired_images::retire_image(dark);
-                        }
-                    }
-                    _ => {}
-                }
-            });
+        memo.borrow_mut().insert_sized(tab.id.clone(), entry, bytes);
     });
     shown
 }
@@ -814,11 +796,7 @@ pub fn white_glyph_image(source: &Image) -> Option<Arc<gpui::RenderImage>> {
     let bytes = white_glyph_entry_bytes(&made);
     white_glyphs()
         .lock()
-        .insert_sized_evicting(source.id, made.clone(), bytes, |evicted| {
-            if let Some(image) = evicted {
-                crate::primitives::retired_images::retire_render_image(image);
-            }
-        });
+        .insert_sized(source.id, made.clone(), bytes);
     made
 }
 

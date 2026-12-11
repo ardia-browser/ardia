@@ -570,5 +570,23 @@ mod hole_tests {
             !take_holed_part(inner),
             "until a later frame draws the hole again"
         );
+        let pane = cx.new(|_| ()).entity_id();
+        let entity = cx.new(Part::new);
+        let part_id = entity.entity_id();
+        let sub = cx.update(|cx| cx.observe(&entity, |_, _| {}));
+        SLOTS.with(|slots| {
+            slots.borrow_mut().insert(
+                (pane, "row".into()),
+                Slot {
+                    entity,
+                    used: 1,
+                    _stir_watch: sub,
+                },
+            );
+        });
+        note_hole_in(&[part_id, inner]);
+        forget(pane);
+        assert!(!take_holed_part(part_id));
+        assert!(take_holed_part(inner));
     }
 }

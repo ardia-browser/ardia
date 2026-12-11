@@ -87,9 +87,7 @@ impl SymbolCache {
         if let Some(&slot) = self.index.get(&key) {
             if let Some(entry) = self.nodes[slot].as_mut() {
                 self.total_bytes = self.total_bytes.saturating_sub(entry.bytes) + bytes;
-                if let Some(previous) = std::mem::replace(&mut entry.value, value) {
-                    ardia_ui::primitives::retired_images::retire_image(previous);
-                }
+                entry.value = value;
                 entry.bytes = bytes;
             }
             self.move_to_front(slot);
@@ -193,9 +191,6 @@ impl SymbolCache {
     fn remove_slot(&mut self, slot: usize) {
         self.unlink(slot);
         if let Some(removed) = self.nodes[slot].take() {
-            if let Some(image) = removed.value {
-                ardia_ui::primitives::retired_images::retire_image(image);
-            }
             self.total_bytes = self.total_bytes.saturating_sub(removed.bytes);
             self.free.push(slot);
         }
@@ -207,9 +202,6 @@ impl SymbolCache {
         };
         self.unlink(slot);
         if let Some(removed) = self.nodes[slot].take() {
-            if let Some(image) = removed.value {
-                ardia_ui::primitives::retired_images::retire_image(image);
-            }
             self.index.remove(&removed.key);
             self.total_bytes = self.total_bytes.saturating_sub(removed.bytes);
             self.free.push(slot);

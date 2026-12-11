@@ -5704,6 +5704,49 @@ mod macos {
             "the host gets its own button frames back once the sheet is gone, at {:?}",
             close_button_frame(&host)
         );
+
+        let (first, _) = open_hosted(&platform, 87, &host, None);
+        first.set_traffic_light_origin(point(px(22.), px(18.)));
+        assert!(
+            run_main_queue_until(|| origin() == (22., 18.)),
+            "a new hosted window places the host's buttons, at {:?}",
+            origin()
+        );
+        unsafe {
+            let _: () = msg_send![&*host, beginSheet: &*sheet, completionHandler: ptr::null_mut::<AnyObject>()];
+        }
+        assert!(
+            run_main_queue_until(|| {
+                let attached: *mut AnyObject = unsafe { msg_send![&*host, attachedSheet] };
+                !attached.is_null()
+            }),
+            "the sheet attaches again"
+        );
+        drop(first);
+        let (replacement, _) = open_hosted(&platform, 88, &host, None);
+        replacement.set_traffic_light_origin(point(px(40.), px(30.)));
+        unsafe {
+            let _: () = msg_send![&*host, endSheet: &*sheet];
+        }
+        replacement.set_traffic_light_origin(point(px(44.), px(32.)));
+        assert_eq!(
+            origin(),
+            (44., 32.),
+            "the replacement places the host's buttons as soon as the sheet is gone"
+        );
+        run_main_queue(0.3);
+        assert_eq!(
+            origin(),
+            (44., 32.),
+            "the dropped window's delayed restore leaves the replacement's buttons alone"
+        );
+        drop(replacement);
+        run_main_queue(0.1);
+        assert_eq!(
+            close_button_frame(&host),
+            original,
+            "the replacement hands back the host's own frames, kept across the replacement"
+        );
         unsafe {
             let _: () = msg_send![&*sheet, close];
             let _: () = msg_send![&*host, close];
@@ -5808,6 +5851,45 @@ mod macos {
         );
         window.set_native_titlebar_visibility(true);
         assert!(!titlebar_hidden(), "{label}: the titlebar shows again");
+        unsafe {
+            let _: () = msg_send![&*sheet, close];
+        }
+
+        let sheet = host_window(class!(NSPanel));
+        unsafe {
+            let _: () = msg_send![parent, beginSheet: &*sheet, completionHandler: ptr::null_mut::<AnyObject>()];
+        }
+        assert!(
+            run_main_queue_until(|| !attached_sheet().is_null()),
+            "{label}: a second sheet attaches"
+        );
+        let hook_window = window.clone();
+        SHEET_END_HOOK.with_borrow_mut(|hook| {
+            *hook = Some(Box::new(move || {
+                hook_window.set_traffic_light_origin(point(px(60.), px(40.)));
+                hook_window.set_native_titlebar_visibility(false);
+            }))
+        });
+        let observer = sheet_end_observer(parent);
+        unsafe {
+            let _: () = msg_send![parent, endSheet: &*sheet];
+        }
+        assert!(
+            run_main_queue_until(|| attached_sheet().is_null()),
+            "{label}: the second sheet ends"
+        );
+        unsafe {
+            let center: *mut AnyObject = msg_send![class!(NSNotificationCenter), defaultCenter];
+            let _: () = msg_send![center, removeObserver: &*observer];
+        }
+        SHEET_END_HOOK.with_borrow_mut(|hook| *hook = None);
+        assert!(
+            run_main_queue_until(|| origin() == (60., 40.) && titlebar_hidden()),
+            "{label}: requests first made while the sheet ends land once it is gone, at {:?}, titlebar hidden {}",
+            origin(),
+            titlebar_hidden()
+        );
+        window.set_native_titlebar_visibility(true);
         unsafe {
             let _: () = msg_send![&*sheet, close];
         }

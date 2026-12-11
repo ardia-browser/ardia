@@ -1042,13 +1042,17 @@ impl MacWindowState {
             return;
         };
         let window = self.native_window().retain();
+        let host = Retained::as_ptr(&window) as usize;
+        let token = hold_host_restore(host, frames);
         let background = self.background_executor.clone();
         self.foreground_executor
             .spawn(async move {
-                while sheet_holds_theme_widgets(&window) {
+                while holds_host_restore(host, token) && sheet_holds_theme_widgets(&window) {
                     background.timer(SHEET_END_POLL).await;
                 }
-                Self::restore_traffic_light_frames(&window, frames);
+                if let Some(frames) = take_host_restore(host, Some(token)) {
+                    Self::restore_traffic_light_frames(&window, frames);
+                }
             })
             .detach();
     }
@@ -1599,7 +1603,12 @@ impl MacWindow {
 
             if host_window.is_some() {
                 let host = hosted::Host::attach(&window.0, native_window, native_view);
-                window.0.lock().host = Some(host);
+                let mut lock = window.0.lock();
+                lock.host = Some(host);
+                if let Some(frames) = take_host_restore(native_window as usize, None) {
+                    lock.traffic_light_frames = Some(frames);
+                }
+                drop(lock);
                 let () = msg_send![
                     native_view,
                     registerForDraggedTypes: &*external_drop::dragged_types()
@@ -4548,6 +4557,40 @@ fn present_unparked_frame(window_state: &Rc<Mutex<MacWindowState>>) {
 const SHEET_DIMMING_VIEW_CLASS: &CStr = c"NSSheetEffectDimmingView";
 const SHEET_END_POLL: Duration = Duration::from_millis(50);
 
+thread_local! {
+    static HOST_RESTORES: RefCell<Vec<(usize, u64, TrafficLightFrames)>> = const { RefCell::new(Vec::new()) };
+    static NEXT_HOST_RESTORE: Cell<u64> = const { Cell::new(0) };
+}
+
+fn hold_host_restore(host: usize, frames: TrafficLightFrames) -> u64 {
+    let token = NEXT_HOST_RESTORE.with(|next| {
+        next.set(next.get() + 1);
+        next.get()
+    });
+    HOST_RESTORES.with_borrow_mut(|restores| {
+        restores.retain(|(held, _, _)| *held != host);
+        restores.push((host, token, frames));
+    });
+    token
+}
+
+fn holds_host_restore(host: usize, token: u64) -> bool {
+    HOST_RESTORES.with_borrow(|restores| {
+        restores
+            .iter()
+            .any(|(held, held_token, _)| *held == host && *held_token == token)
+    })
+}
+
+fn take_host_restore(host: usize, token: Option<u64>) -> Option<TrafficLightFrames> {
+    HOST_RESTORES.with_borrow_mut(|restores| {
+        let index = restores.iter().position(|(held, held_token, _)| {
+            *held == host && token.is_none_or(|token| token == *held_token)
+        })?;
+        Some(restores.remove(index).2)
+    })
+}
+
 fn sheet_holds_theme_widgets(window: &NSWindow) -> bool {
     let sheet: *mut AnyObject = unsafe { msg_send![window, attachedSheet] };
     if !sheet.is_null() {
@@ -4571,9 +4614,6 @@ extern "C" fn window_did_end_sheet(this: &AnyObject, _: Sel, _: *mut AnyObject) 
     };
     let (executor, closed) = {
         let lock = window_state.lock();
-        if !lock.traffic_lights_await_sheet_end && !lock.titlebar_visibility_awaits_sheet_end {
-            return;
-        }
         (lock.foreground_executor.clone(), lock.closed.clone())
     };
     let weak_state = Rc::downgrade(&window_state);

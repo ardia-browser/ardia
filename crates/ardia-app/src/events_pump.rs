@@ -811,15 +811,8 @@ impl AppCoordinator {
         if let Some(update) = self.kept_behind_new_tab(&tab, event, update.clone()) {
             return update;
         }
-        if let EngineEvent::UrlChanged { url, .. } = event
-            && self.favicon_left_behind(&tab, url)
-        {
-            update.favicon = Some(None);
-            update.icon_theme = Some(None);
-            let mut bridge = self.bridge.lock();
-            bridge.icon_urls.remove(&tab);
-            bridge.favicon_pages.remove(&tab);
-            bridge.icon_themes.remove(&tab);
+        if let EngineEvent::UrlChanged { url, .. } = event {
+            self.forget_icon_left_behind(&tab, url, &mut update);
         }
         if matches!(event, EngineEvent::LoadingChanged { loading: false, .. })
             && cfg!(target_os = "macos")
@@ -2755,6 +2748,18 @@ impl AppCoordinator {
             .closing_windows
             .insert(window, crate::counted::token());
         let _ = engine.close_window(window);
+    }
+
+    pub(crate) fn forget_icon_left_behind(&self, tab: &TabId, url: &str, update: &mut PageUpdate) {
+        if !self.favicon_left_behind(tab, url) {
+            return;
+        }
+        update.favicon = Some(None);
+        update.icon_theme = Some(None);
+        let mut bridge = self.bridge.lock();
+        bridge.icon_urls.remove(tab);
+        bridge.favicon_pages.remove(tab);
+        bridge.icon_themes.remove(tab);
     }
 
     fn favicon_left_behind(&self, tab: &TabId, url: &str) -> bool {

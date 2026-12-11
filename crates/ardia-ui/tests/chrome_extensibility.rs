@@ -878,6 +878,77 @@ fn tab_face_widgets_draw_chrome_sized_faces_from_plain_tab_data(cx: &mut TestApp
     assert!(runtime.shutdown(SHELL_TIMEOUT));
 }
 
+const CARD_FAVICON_SHELL: &str = r##"
+import { TabHoverCard } from "ardia/widgets";
+export default function Card(_props: any, _cx: any) {
+  return (
+    <div class="w-72 h-full flex flex-col">
+      <TabHoverCard url="https://maps.example/" title="Maps" favicon="https://icons.example/maps.png" />
+    </div>
+  );
+}
+"##;
+
+#[gpui::test]
+fn a_plugin_hover_card_asks_the_plugin_image_loader_for_its_favicon(cx: &mut TestAppContext) {
+    let opened = Opened::open(cx, |_| {});
+    let asked = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let loader: ardia_shell::ImageLoader = {
+        let asked = Arc::clone(&asked);
+        Arc::new(move |kind| {
+            if let ardia_shell::ImageKind::Uri(uri) = kind {
+                asked.lock().expect("the asked list").push(uri.to_string());
+            }
+            None
+        })
+    };
+    let source = MemorySource::new();
+    source.insert("card.tsx", CARD_FAVICON_SHELL);
+    let runtime = ShellRuntime::spawn(
+        RuntimeConfig::memory(source)
+            .widgets(Arc::new(ardia_widgets()))
+            .image_loader(loader),
+    )
+    .expect("the shell runtime starts");
+    let shell = cx.update(|cx| {
+        cx.new(|cx| ShellView::manual(runtime.clone(), MountSpec::new("card.tsx"), cx))
+    });
+    let root = cx.update(|cx| {
+        chrome_slots::register(
+            view_contribution(
+                "card",
+                SlotId::WindowRoot,
+                Composition::Replace,
+                shell.clone().into(),
+            ),
+            cx,
+        )
+    });
+    let deadline = Instant::now() + SHELL_TIMEOUT;
+    loop {
+        cx.update(|cx| shell.update(cx, |view, cx| view.flush(SHELL_TIMEOUT, cx)));
+        opened.settle(cx);
+        if opened.bounds(cx, "shell-tab-hover-card").is_some() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the hover card never rendered");
+    }
+    let failure = cx.read(|cx| shell.read(cx).failure().map(|f| f.error.message.clone()));
+    assert_eq!(failure, None);
+    assert!(
+        asked
+            .lock()
+            .expect("the asked list")
+            .iter()
+            .any(|uri| uri == "https://icons.example/maps.png"),
+        "the card loads its remote favicon through the plugin's image loader: {:?}",
+        asked.lock().expect("the asked list")
+    );
+    cx.update(|cx| assert!(root.dispose(cx)));
+    opened.settle(cx);
+    assert!(runtime.shutdown(SHELL_TIMEOUT));
+}
+
 const LIST_SHELL: &str = r##"
 import { VirtualList } from "ardia/widgets";
 export default function Lists(_props: any, _cx: any) {

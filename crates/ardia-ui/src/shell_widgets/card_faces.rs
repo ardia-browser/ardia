@@ -15,6 +15,7 @@ use crate::sidebar::{hover_card, peek_backdrop};
 use crate::window::chrome::{CardPage, TabHoverCard};
 
 use super::clip;
+use super::favicon_element;
 use super::styled;
 use super::tab_faces::{MAX_FACE_URL_BYTES, TabFace, named, tile_style, unstyled, window_look};
 
@@ -104,7 +105,7 @@ pub struct TabHoverCardWidget;
 
 impl NativeWidget for TabHoverCardWidget {
     fn props_type(&self) -> &str {
-        "{ url?: string; title?: string; favicon?: string | null; icon?: string | null; discarded?: boolean; homeUrl?: string | null; actions?: Array<{ id: string; label?: string; icon?: string; active?: boolean }> }"
+        "{ url?: string; title?: string; favicon?: string | null; icon?: string | null; discarded?: boolean; asleep?: boolean; homeUrl?: string | null; actions?: Array<{ id: string; label?: string; icon?: string; active?: boolean }> }"
     }
 
     fn events(&self) -> &[(&'static str, &'static str)] {
@@ -128,7 +129,7 @@ impl NativeWidget for TabHoverCardWidget {
                 url: &face.url,
                 title: face.title.clone(),
                 home_url: home_url(cx.props),
-                sleeping: face.discarded,
+                sleeping: face.sleeping,
             },
             face.favicon.clone(),
             look.icon_points(16.),
@@ -167,7 +168,13 @@ impl NativeWidget for TabHoverCardWidget {
                 .into_any_element()
             })
             .collect();
-        let body = card.body().when(!actions.is_empty(), |body| {
+        let favicon = favicon_element(
+            &face.favicon,
+            look.icon_points(16.),
+            &look.p,
+            cx.image_loader,
+        );
+        let body = card.body_with(favicon).when(!actions.is_empty(), |body| {
             body.child(hover_card::action_row(actions))
         });
         let measured = window

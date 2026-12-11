@@ -58,8 +58,15 @@ impl FolderFace {
         }
     }
 
-    fn standing_in(&self) -> Option<&TabFace> {
-        self.members.iter().find(|member| member.active)
+    fn standing_in(&self) -> Option<TabFace> {
+        self.members
+            .iter()
+            .find(|member| member.active)
+            .map(|member| {
+                let mut stand_in = member.clone();
+                stand_in.hoverable &= self.hoverable;
+                stand_in
+            })
     }
 }
 
@@ -68,7 +75,7 @@ pub struct PinnedFolderWidget;
 impl NativeWidget for PinnedFolderWidget {
     fn props_type(&self) -> &str {
         concat!(
-            "{ members?: Array<{ url?: string; title?: string; favicon?: string | null; icon?: string | null; active?: boolean; discarded?: boolean; audible?: boolean; muted?: boolean; unreadCount?: number }>; ",
+            "{ members?: Array<{ url?: string; title?: string; favicon?: string | null; icon?: string | null; active?: boolean; discarded?: boolean; asleep?: boolean; unloaded?: boolean; audible?: boolean; muted?: boolean; unreadCount?: number }>; ",
             "open?: boolean; hoverable?: boolean; width?: number }"
         )
     }
@@ -92,7 +99,7 @@ impl NativeWidget for PinnedFolderWidget {
                 .relative()
                 .flex_none()
                 .child(tile_element(
-                    member,
+                    &member,
                     &kit,
                     named(&cx.id, "member"),
                     width,
@@ -288,6 +295,32 @@ mod tests {
             FolderFace::of(&json!({ "members": "nope" }))
                 .members
                 .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_folder_that_does_not_hover_keeps_its_standing_in_member_still() {
+        let still = FolderFace::of(&json!({
+            "hoverable": false,
+            "members": [{ "url": "https://a.example/", "active": true }]
+        }));
+        assert!(
+            still
+                .standing_in()
+                .is_some_and(|member| member.active && !member.hoverable),
+            "the folder's hoverable holds for the member standing in"
+        );
+        let lively = FolderFace::of(&json!({
+            "members": [{ "url": "https://a.example/", "active": true }]
+        }));
+        assert!(lively.standing_in().is_some_and(|member| member.hoverable));
+        let member_still = FolderFace::of(&json!({
+            "members": [{ "url": "https://a.example/", "active": true, "hoverable": false }]
+        }));
+        assert!(
+            member_still
+                .standing_in()
+                .is_some_and(|member| !member.hoverable)
         );
     }
 

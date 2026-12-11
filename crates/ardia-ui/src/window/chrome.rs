@@ -295,6 +295,10 @@ impl TabHoverCard {
 
 impl TabHoverCard {
     pub fn body(&self) -> gpui::Div {
+        self.body_with(render_favicon(&self.favicon, self.icon_side, &self.p))
+    }
+
+    pub fn body_with(&self, favicon: gpui::AnyElement) -> gpui::Div {
         use crate::sidebar::hover_card::{HEADER, PAD, WIDTH};
         use crate::sidebar::row_look::SPACE_XS;
         let p = &self.p;
@@ -310,7 +314,7 @@ impl TabHoverCard {
                     .flex()
                     .items_center()
                     .gap(px(crate::sidebar::tab_row::TITLE_GAP))
-                    .child(render_favicon(&self.favicon, self.icon_side, p))
+                    .child(favicon)
                     .child(match &self.away {
                         Some(away) => crate::sidebar::away_title::away_label(
                             away,

@@ -28,13 +28,14 @@ pub(super) const SHELL_TILE_GLASS_GROUP: u64 = 0x5049_4e4e_4544;
 macro_rules! tab_face_props {
     ($($extra:literal),*) => {
         concat!(
-            "{ url?: string; title?: string; favicon?: string | null; icon?: string | null; active?: boolean; discarded?: boolean; audible?: boolean; muted?: boolean; unreadCount?: number; hoverable?: boolean; width?: number",
+            "{ url?: string; title?: string; favicon?: string | null; icon?: string | null; active?: boolean; discarded?: boolean; asleep?: boolean; unloaded?: boolean; audible?: boolean; muted?: boolean; unreadCount?: number; hoverable?: boolean; width?: number",
             $("; ", $extra,)*
             " }"
         )
     };
 }
 
+#[derive(Clone)]
 pub(super) struct TabFace {
     pub(super) url: SharedString,
     pub(super) title: SharedString,
@@ -42,12 +43,13 @@ pub(super) struct TabFace {
     custom_icon: bool,
     pub(super) active: bool,
     selected: bool,
-    pub(super) discarded: bool,
+    pub(super) sleeping: bool,
+    unloaded: bool,
     audible: bool,
     muted: bool,
     loading: bool,
     unread: Option<Unread>,
-    hoverable: bool,
+    pub(super) hoverable: bool,
 }
 
 impl TabFace {
@@ -67,7 +69,8 @@ impl TabFace {
             custom_icon: icon.is_some_and(|icon| !icon.trim().is_empty()),
             active: flag("active").unwrap_or(false),
             selected: flag("selected").unwrap_or(false),
-            discarded: flag("discarded").unwrap_or(false),
+            sleeping: flag("asleep").unwrap_or(false) || flag("discarded").unwrap_or(false),
+            unloaded: flag("unloaded").unwrap_or(false),
             audible: flag("audible").unwrap_or(false),
             muted: flag("muted").unwrap_or(false),
             loading: flag("loading").unwrap_or(false),
@@ -180,8 +183,8 @@ pub(super) fn tile_element(
     let theme = IconTheme::Default;
     let selection =
         (face.active && !style.quiet).then(|| pinned_grid::selected_face(theme, look, style.mode));
-    let bare = !kit.settings.closed_top_app_tiles && face.discarded;
-    let marks = row_look::marks_for(&kit.settings, face.discarded, face.discarded, bare);
+    let bare = !kit.settings.closed_top_app_tiles && face.unloaded;
+    let marks = row_look::marks_for(&kit.settings, face.unloaded, face.sleeping, bare);
     let glyph =
         if style.quiet && kit.settings.minimalism_pinned_icons != MinimalismPinnedIcons::Logos {
             pinned_grid::letter_face(
@@ -190,7 +193,7 @@ pub(super) fn tile_element(
                 tile_letters::tile_letter_of(&face.url, &face.title),
                 width,
                 face.active,
-                face.discarded,
+                face.sleeping,
             )
         } else {
             pinned_grid::tile_glyph(
@@ -295,7 +298,7 @@ impl NativeWidget for TabRowWidget {
         } else {
             Vec::new()
         };
-        let marks = row_look::marks_for(&kit.settings, face.discarded, face.discarded, false)
+        let marks = row_look::marks_for(&kit.settings, face.unloaded, face.sleeping, false)
             .lifted(face.active);
         let ink = if face.active {
             look.p.text_selected
@@ -399,7 +402,7 @@ impl NativeWidget for StripTabWidget {
         };
         let p = &look.p;
         let compact = tab_strip::chip_compact(face.active, width);
-        let marks = row_look::marks_for(&kit.settings, face.discarded, face.discarded, false)
+        let marks = row_look::marks_for(&kit.settings, face.unloaded, face.sleeping, false)
             .lifted(face.active);
         let ink = marks.title_ink(if face.active {
             p.tab_selected_text
@@ -505,6 +508,31 @@ mod tests {
             assert_eq!(TabFace::of(&json!({ "unreadCount": none })).unread, None);
         }
         assert!(!TabFace::of(&json!({ "hoverable": false })).hoverable);
+    }
+
+    #[test]
+    fn a_face_reads_sleeping_and_unloaded_apart_like_the_sidebar() {
+        let slept = TabFace::of(&json!({ "asleep": true, "discarded": false }));
+        assert!(
+            slept.sleeping && !slept.unloaded,
+            "a slept pinned tab from ardia/tabs is asleep with discarded false"
+        );
+        let discarded = TabFace::of(&json!({ "discarded": true }));
+        assert!(discarded.sleeping && !discarded.unloaded);
+        let unloaded = TabFace::of(&json!({ "unloaded": true }));
+        assert!(unloaded.unloaded && !unloaded.sleeping);
+        let awake = TabFace::of(&json!({}));
+        assert!(!awake.sleeping && !awake.unloaded);
+        for face in [
+            PinnedTileWidget.props_type(),
+            TabRowWidget.props_type(),
+            StripTabWidget.props_type(),
+        ] {
+            assert!(
+                face.contains("asleep?: boolean; unloaded?: boolean"),
+                "{face}"
+            );
+        }
     }
 
     #[test]

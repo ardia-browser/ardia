@@ -152,24 +152,27 @@ The other declared slots are accepted but not rendered yet (#8079).
 - `PinnedTile`, `TabRow`, and `StripTab` draw a tab exactly as the sidebar's pinned grid, the
   vertical tab list, and the horizontal tab strip do, from plain data instead of a live tab id, so
   a plugin can show tabs that are closed, archived, saved, remote, or made up. They take the
-  `ardia/tabs` tab fields (`url`, `title`, `favicon`, `active`, `discarded`, `audible`, `muted`,
-  `unreadCount`), so a tab from `list()` or `active()` spreads straight in, plus `icon`, `selected`,
-  `hoverable`, and `width` (`TabRow` also takes `depth` and `loading`). Each render draws with the
+  `ardia/tabs` tab fields (`url`, `title`, `favicon`, `active`, `asleep`, `unloaded`, `discarded`,
+  `audible`, `muted`, `unreadCount`), so a tab from `list()` or `active()` spreads straight in, plus
+  `icon`, `selected`, `hoverable`, and `width` (`TabRow` also takes `depth` and `loading`). `asleep`
+  (or `discarded`) dims the face as the sidebar does for a sleeping tab, and `unloaded` as it does
+  for an unloaded pinned page, which also leaves a Top App tile bare. Each render draws with the
   window's current theme, glass, Minimalism mode, interface scale, and appearance settings, through
   the same face code as the stock chrome. They carry no behaviour of their own: wrap one in an
   element with `onClick`, `onHover` or drag handlers to make it act.
 - `PinnedFolder` and `TabGroup` draw the sidebar's two containers the same way. `PinnedFolder`
   takes `members` (an array of those tab fields), `open`, `hoverable`, and `width`: it draws the
   mosaic of the first four members, or the active member's tile with a folder badge, as the pinned
-  grid does. `TabGroup` takes `title`, `color` (the `ardia/tabs` group colour keys), `icon`, `open`,
+  grid does; `hoverable` holds for that standing-in tile too. `TabGroup` takes `title`, `color` (the `ardia/tabs` group colour keys), `icon`, `open`,
   `hoverable`, and `width`, draws the box, folder or icon, title, and chevron, and lays its
   children out as member rows inside the box. It draws whatever children it is given, so the
   plugin decides which members a closed group still shows. Clicking its header emits `onToggle`
   with the open state it asks for; the plugin owns that state.
 - `TabHoverCard` draws the tab hover card the same way: the sidebar's backdrop, shadow and rim, the
-  favicon, title and address, and the sleeping note for a `discarded` tab. It takes the same tab
-  fields plus `homeUrl`, so a pinned tab from `ardia/tabs` that has moved away from its home shows
-  the pinned line and away title as the stock card does. `actions` is a row of up to eight buttons
+  favicon (through the plugin's image loader), title and address, and the sleeping note for an
+  `asleep` or `discarded` tab. It takes the same tab fields plus `homeUrl`, so a pinned tab from
+  `ardia/tabs` that has moved away from its home shows the pinned line and away title as the stock
+  card does. `actions` is a row of up to eight buttons
   drawn like the stock card's pinned-tile buttons, each `{ id, label, icon, active }` with `icon`
   an SF Symbol name; pressing one emits `onAction` with its `id`. The card does not show, hide, or
   place itself: the plugin puts it where it belongs and shows it from its own hover state.

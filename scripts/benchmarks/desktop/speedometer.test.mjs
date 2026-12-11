@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { bundlePids, cpuDelta, positiveInteger, RUN_TO_END, runIdentity, serve, staleRuns, suiteFile, cpuSeconds, launchArgs, launchEnv, markdown, pairs, processKind, report, rotation, scoreFromMetrics, summarize } from "./speedometer.mjs";
+import { appFingerprint, bundlePids, cpuDelta, RunAborted, suiteFingerprint, waitUnlessFailed, positiveInteger, RUN_TO_END, runIdentity, serve, staleRuns, suiteFile, cpuSeconds, launchArgs, launchEnv, markdown, pairs, processKind, report, rotation, scoreFromMetrics, summarize } from "./speedometer.mjs";
 
 test("every app leads one round in turn", () => {
   assert.deepEqual(rotation(["a", "b", "c"], 0), ["a", "b", "c"]);
@@ -170,4 +170,54 @@ test("a resumed out dir refuses runs measured with another app, build or setting
     { name: "chrome", round: 0, identity: "anything" },
   ];
   assert.deepEqual(staleRuns(done, identities), ["ardia round 2", "ardia round 3"]);
+});
+
+test("a failure seen during the settle ends the wait at once, even with an empty dialog message", async () => {
+  const state = { failure: null };
+  const started = Date.now();
+  setTimeout(() => (state.failure ??= new RunAborted(`Speedometer showed a dialog: ${JSON.stringify("")}`)), 30);
+  await assert.rejects(waitUnlessFailed(5000, state, 10), (e) => e instanceof RunAborted && e.message === 'Speedometer showed a dialog: ""');
+  assert.ok(Date.now() - started < 1000);
+  await waitUnlessFailed(20, { failure: null }, 5);
+});
+
+test("resume checks every saved run, failed ones too", () => {
+  const identities = new Map([["chrome", "B"]]);
+  const saved = [
+    { name: "chrome", round: 0, ok: true, identity: "B" },
+    { name: "chrome", round: 1, ok: false, identity: "A" },
+  ];
+  assert.deepEqual(staleRuns(saved, identities), ["chrome round 2"]);
+});
+
+test("a rebuild at the same path and version is a different build", () => {
+  const app = join(mkdtempSync(join(tmpdir(), "speedometer-app-")), "Fake.app");
+  const engine = join(app, "Contents/Frameworks/Fake Framework.framework/Versions/A");
+  mkdirSync(join(app, "Contents/MacOS"), { recursive: true });
+  mkdirSync(engine, { recursive: true });
+  symlinkSync("A", join(app, "Contents/Frameworks/Fake Framework.framework/Versions/Current"));
+  writeFileSync(join(app, "Contents/Info.plist"), `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>
+    <key>CFBundleExecutable</key><string>Fake</string><key>CFBundleShortVersionString</key><string>1.0</string></dict></plist>`);
+  writeFileSync(join(app, "Contents/MacOS/Fake"), "host 1");
+  writeFileSync(join(engine, "Fake Framework"), "engine 1");
+  const first = appFingerprint(app);
+  assert.equal(appFingerprint(app), first);
+  writeFileSync(join(engine, "Fake Framework"), "engine 2");
+  const rebuiltEngine = appFingerprint(app);
+  assert.notEqual(rebuiltEngine, first);
+  writeFileSync(join(app, "Contents/MacOS/Fake"), "host 2");
+  assert.notEqual(appFingerprint(app), rebuiltEngine);
+});
+
+test("the suite's identity follows its files, not its git metadata", () => {
+  const root = mkdtempSync(join(tmpdir(), "speedometer-checkout-"));
+  mkdirSync(join(root, "resources"));
+  mkdirSync(join(root, ".git"));
+  writeFileSync(join(root, "index.html"), "a");
+  writeFileSync(join(root, "resources", "tests.mjs"), "suites v1");
+  const first = suiteFingerprint(root);
+  writeFileSync(join(root, ".git", "HEAD"), "ref: refs/heads/other");
+  assert.equal(suiteFingerprint(root), first);
+  writeFileSync(join(root, "resources", "tests.mjs"), "suites v2");
+  assert.notEqual(suiteFingerprint(root), first);
 });

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { loadavg } from "node:os";
 import { extname, join, resolve, sep } from "node:path";
@@ -15,8 +15,9 @@ export const USAGE = `Speedometer 3.x across Chromium browsers, interleaved and 
 
   --suite <dir>          a checkout of github.com/WebKit/Speedometer (branch release/3.1), served locally
   --out <dir>            results: runs.jsonl (one line per finished run), load.log, each run's profile. Running again
-                         with the same --out resumes it, and refuses when its runs were measured with another app,
-                         build, --iterations, --suites, --settle, --env, --args or --preload
+                         with the same --out resumes it, and refuses when any saved run, passed or failed, was
+                         measured with another app, build (its executable and framework binaries), suite checkout
+                         (its files), --iterations, --suites, --settle, --env, --args or --preload
   --app <name>=<path>    repeatable. A name starting with "ardia" launches as Ardia (ARDIA_BACKGROUND=1,
                          ARDIA_DATA_DIR, ARDIA_REMOTE_DEBUGGING_PORT); any other as a Chromium browser with
                          --user-data-dir and --remote-debugging-port. Never a bundle in /Applications
@@ -113,8 +114,47 @@ export function runIdentity(fields) {
   return createHash("sha256").update(JSON.stringify(fields)).digest("hex").slice(0, 16);
 }
 
-export function staleRuns(done, identities) {
-  return [...new Set(done.filter((r) => identities.has(r.name) && r.identity !== identities.get(r.name)).map((r) => `${r.name} round ${r.round + 1}`))];
+export function staleRuns(saved, identities) {
+  return [...new Set(saved.filter((r) => identities.has(r.name) && r.identity !== identities.get(r.name)).map((r) => `${r.name} round ${r.round + 1}`))];
+}
+
+function hashFiles(files, base) {
+  const hash = createHash("sha256");
+  for (const file of files) hash.update(`${file.slice(base.length)}\0`).update(readFileSync(file)).update("\0");
+  return hash.digest("hex");
+}
+
+function filesUnder(dir, skip = new Set()) {
+  const found = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+    if (skip.has(entry.name)) continue;
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) found.push(...filesUnder(path, skip));
+    else if (entry.isFile()) found.push(path);
+  }
+  return found;
+}
+
+export function appFingerprint(app) {
+  const { executable } = bundleVersion(app);
+  const frameworks = join(app, "Contents/Frameworks");
+  const engines = existsSync(frameworks)
+    ? readdirSync(frameworks).filter((n) => n.endsWith(".framework")).sort()
+      .map((n) => join(frameworks, n, "Versions/Current", n.slice(0, -".framework".length))).filter((f) => existsSync(f))
+    : [];
+  return hashFiles([executable, ...engines].map((f) => realpathSync(f)), "");
+}
+
+export function suiteFingerprint(root) {
+  const base = realpathSync(resolve(root));
+  return hashFiles(filesUnder(base, new Set([".git", "node_modules"])), base);
+}
+
+export class RunAborted extends Error {}
+
+export async function waitUnlessFailed(ms, state, step = 100) {
+  for (const end = Date.now() + ms; Date.now() < end && !state.failure;) await sleep(Math.min(step, end - Date.now()));
+  if (state.failure) throw state.failure;
 }
 
 export function quantile(sorted, q) {
@@ -410,21 +450,21 @@ async function runOnce({ name, app, round, out, port, pagePort, opt, env, args, 
     page.on("Inspector.targetCrashed", () => page.failAll("the Speedometer tab's renderer crashed"));
     page.on("Inspector.detached", ({ reason }) => page.failAll(`DevTools detached from the Speedometer tab: ${reason}`));
     await page.send("Inspector.enable");
-    let dialog = null;
+    const state = { failure: null };
     page.on("Page.javascriptDialogOpening", ({ message }) => {
-      dialog = message;
+      state.failure ??= new RunAborted(`Speedometer showed a dialog: ${JSON.stringify(message ?? "")}`);
       page.send("Page.handleJavaScriptDialog", { accept: true }).catch(() => {});
-      page.failAll(`Speedometer showed a dialog: ${message}`);
+      page.failAll(state.failure.message);
     });
     await page.send("Page.enable");
     for (const file of preload) await page.send("Page.addScriptToEvaluateOnNewDocument", { source: readFileSync(file, "utf8") });
     await page.send("Page.navigate", { url });
     let ready = false;
-    for (let end = Date.now() + 30000; !ready && !dialog && Date.now() < end; await sleep(200))
+    for (let end = Date.now() + 30000; !ready && !state.failure && Date.now() < end; await sleep(200))
       ready = await page.evaluate("document.readyState === 'complete' && typeof globalThis.benchmarkClient === 'object'").catch(() => false);
-    if (dialog) throw new Error(`Speedometer showed a dialog: ${dialog}`);
+    if (state.failure) throw state.failure;
     if (!ready) throw new Error(`Speedometer didn't load from ${url} within 30 s`);
-    await sleep(opt.settle * 1000);
+    await waitUnlessFailed(opt.settle * 1000, state);
     const view = await page.evaluate("({ visible: document.visibilityState, w: innerWidth, h: innerHeight, dpr: devicePixelRatio })");
     result.view = view;
     if (view.visible !== "visible") throw new Error(`the Speedometer tab is ${view.visible}`);
@@ -435,6 +475,7 @@ async function runOnce({ name, app, round, out, port, pagePort, opt, env, args, 
       throw new Error(/timeout/.test(e.message) ? `no result after ${opt.timeout} min` : e.message);
     });
     const cpu = cpuDelta(cpuBefore, cpuByKind(pid));
+    if (state.failure) throw state.failure;
     if (!finished.ok) throw new Error(`Speedometer failed: ${finished.error}`);
     Object.assign(result, scoreFromMetrics(finished.metrics), { ok: true, seconds: finished.ms / 1000, cpu, load: [loadBefore, loadavg()[0]] });
     page.close();
@@ -467,11 +508,13 @@ async function run(opt) {
   mkdirSync(out, { recursive: true });
   const runsFile = join(out, "runs.jsonl");
   const preloads = new Map(apps.map(({ name }) => [name, (preload.get(name) ?? []).map((f) => resolve(f))]));
-  const identities = new Map(apps.map(({ name, app }) => [name, runIdentity({ app, version: bundleVersion(app).version, iterations: opt.iterations,
-    suites: opt.suites ?? "", settle: opt.settle, env: env.get(name) ?? [], args: args.get(name) ?? [],
+  const suite = suiteFingerprint(opt.suite);
+  const identities = new Map(apps.map(({ name, app }) => [name, runIdentity({ app, version: bundleVersion(app).version, build: appFingerprint(app),
+    suite, iterations: opt.iterations, suites: opt.suites ?? "", settle: opt.settle, env: env.get(name) ?? [], args: args.get(name) ?? [],
     preload: preloads.get(name).map((f) => createHash("sha256").update(readFileSync(f)).digest("hex")) })]));
-  const done = existsSync(runsFile) ? readFileSync(runsFile, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((r) => r.ok) : [];
-  const stale = staleRuns(done, identities);
+  const saved = existsSync(runsFile) ? readFileSync(runsFile, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
+  const done = saved.filter((r) => r.ok);
+  const stale = staleRuns(saved, identities);
   if (stale.length) throw new Error(`${runsFile} holds runs measured another way (${stale.join(", ")}): use a new --out`);
   const server = await serve(opt.suite, opt.pagePort);
   quitOnSignal("SIGINT");

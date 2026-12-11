@@ -77,6 +77,12 @@ impl V3Env for StoreEnv {
             .map_err(|error| error.to_string())
     }
 
+    fn dispatch_outcome(&self, action: Action) -> Result<ardia_state::actions::Outcome, String> {
+        self.store
+            .dispatch(action)
+            .map_err(|error| error.to_string())
+    }
+
     fn control(&self, method: &str, _params: Value, done: Done) {
         done(Err(format!("{method} isn't served in tests")));
     }
@@ -2046,4 +2052,246 @@ void run();
         "host must automatically wipe per-profile plugin storage when a profile is deleted"
     );
     world.manager.shutdown();
+}
+
+fn layout_shape(layout: &Value) -> Value {
+    let index = |list: &str, id: &Value| {
+        layout[list]
+            .as_array()
+            .and_then(|items| {
+                items
+                    .iter()
+                    .position(|item| !id.is_null() && item["id"] == *id)
+            })
+            .map_or(Value::Null, |i| json!(i))
+    };
+    let items = |list: &str| layout[list].as_array().cloned().unwrap_or_default();
+    json!({
+        "tabs": items("tabs").iter().map(|t| json!({
+            "url": t["url"],
+            "title": t["title"],
+            "favicon": t["favicon"],
+            "pinKind": t["pinKind"],
+            "homeUrl": t["homeUrl"],
+            "active": t["active"],
+            "muted": t["muted"],
+            "group": index("groups", &t["groupId"]),
+            "folder": index("folders", &t["folderId"]),
+        })).collect::<Vec<_>>(),
+        "groups": items("groups").iter().map(|g| json!({
+            "title": g["title"],
+            "color": g["color"],
+            "icon": g["icon"],
+            "collapsed": g["collapsed"],
+            "pinned": g["pinned"],
+            "parent": index("groups", &g["parentId"]),
+        })).collect::<Vec<_>>(),
+        "folders": items("folders").iter().map(|f| f["name"].clone()).collect::<Vec<_>>(),
+        "splits": items("splits").iter().map(|s| json!({
+            "orientation": s["orientation"],
+            "slots": s["slots"].as_array().cloned().unwrap_or_default().iter().map(|slot| json!({
+                "size": slot["size"],
+                "tab": index("tabs", &slot["tabId"]),
+                "stack": slot["stack"].as_array().map(|stack| stack.iter().map(|t| index("tabs", t)).collect::<Vec<_>>()),
+            })).collect::<Vec<_>>(),
+        })).collect::<Vec<_>>(),
+    })
+}
+
+#[test]
+fn a_plugin_saves_a_window_layout_and_puts_it_back_whole_or_not_at_all() {
+    let world = World::new();
+    let store = Arc::clone(world.host.store());
+    let tab = |url: &str| {
+        store
+            .dispatch(Action::NewTab {
+                window: world.window.clone(),
+                tab: NewTab {
+                    url: Some(url.into()),
+                    background: true,
+                    ..NewTab::default()
+                },
+            })
+            .expect("a tab")
+            .tab
+            .expect("a tab id")
+    };
+    let tile = tab("https://mail.example/");
+    store
+        .dispatch(Action::SetPin {
+            tab: tile.clone(),
+            pin: Some(ardia_state::model::TabPin::TILE),
+        })
+        .unwrap();
+    let foldered = tab("https://calendar.example/");
+    store
+        .dispatch(Action::SetPin {
+            tab: foldered.clone(),
+            pin: Some(ardia_state::model::TabPin::TILE),
+        })
+        .unwrap();
+    store
+        .dispatch(Action::AddToTileFolder {
+            tabs: vec![foldered.clone()],
+            onto: tile.clone(),
+            before: None,
+        })
+        .unwrap();
+    let grouped = [tab("https://a.example/"), tab("https://b.example/")];
+    store
+        .dispatch(Action::CreateGroup {
+            tabs: grouped.to_vec(),
+            name: "Work".into(),
+        })
+        .unwrap();
+    let split = [tab("https://c.example/"), tab("https://d.example/")];
+    store
+        .dispatch(Action::SplitTabs {
+            tabs: split.to_vec(),
+            orientation: ardia_state::model::Orientation::Vertical,
+        })
+        .unwrap();
+    world.plugin(
+        "layouts",
+        manifest("layouts", json!({ "tabs": true })),
+        &[(
+            "main.ts",
+            r#"
+import { layout, restoreLayout } from "ardia/tabs";
+import { set } from "ardia/storage";
+async function run() {
+  const saved: any = layout();
+  let refused = "";
+  try {
+    await restoreLayout({ tabs: [{ url: "https://ok.example/" }, { url: "file:///etc/passwd" }] });
+  } catch (error: any) {
+    refused = String(error?.message ?? error);
+  }
+  const untouched: any = layout();
+  const restored: any = await restoreLayout({ ...saved, closeOthers: true });
+  const after: any = layout();
+  await set("result", { saved, refused, untouched, restored, after });
+}
+void run();
+"#,
+        )],
+    );
+    world.approve("layouts");
+    let result = world.wait_for_storage("layouts", "result");
+    let saved = &result["saved"];
+    assert!(
+        result["refused"]
+            .as_str()
+            .is_some_and(|why| why.contains("tabs[1].url")),
+        "{}",
+        result["refused"]
+    );
+    assert_eq!(
+        layout_shape(&result["untouched"]),
+        layout_shape(saved),
+        "a refused restore changes nothing"
+    );
+    assert_eq!(saved["groups"][0]["title"], "Work");
+    assert_eq!(saved["splits"][0]["orientation"], "vertical");
+    let made: Vec<TabId> = result["restored"]["tabIds"]
+        .as_array()
+        .expect("tab ids")
+        .iter()
+        .map(|id| TabId::new(id.as_str().expect("an id")))
+        .collect();
+    assert_eq!(made.len(), saved["tabs"].as_array().unwrap().len());
+    assert_eq!(layout_shape(&result["after"]), layout_shape(saved));
+    assert!(made.contains(&tile), "the pin is reused, not copied");
+    assert!(made.contains(&foldered), "the folder's pin is reused too");
+    assert_eq!(saved["folders"].as_array().map(Vec::len), Some(1));
+    assert_eq!(
+        result["after"]["folders"][0]["id"], saved["folders"][0]["id"],
+        "a reused pin keeps its tile folder"
+    );
+    let state = store.snapshot();
+    assert_eq!(
+        state.windows[&world.window].tab_ids, made,
+        "the window holds exactly the restored layout"
+    );
+    let front = state
+        .active_tab(world.window.as_str())
+        .map(|t| t.id.clone());
+    for id in made
+        .iter()
+        .filter(|id| **id != tile && **id != foldered && Some(*id) != front.as_ref())
+    {
+        assert!(
+            !state.tabs[id].page.has_page(),
+            "{} came back asleep",
+            state.tabs[id].url
+        );
+    }
+}
+
+#[test]
+fn restore_layout_lands_in_a_main_window_when_a_little_ardia_window_has_focus() {
+    let world = World::new();
+    let store = Arc::clone(world.host.store());
+    let little = store
+        .dispatch(Action::OpenWindow {
+            kind: ardia_state::windows::WindowKind::LittleArdia,
+            profile: None,
+            url: Some("https://little.example/".into()),
+            frame: None,
+        })
+        .expect("a Little Ardia window")
+        .window
+        .expect("its id");
+    store
+        .dispatch(Action::FocusWindow {
+            window: little.clone(),
+        })
+        .unwrap();
+    world.plugin(
+        "layouts",
+        manifest("layouts", json!({ "tabs": true })),
+        &[(
+            "main.ts",
+            r#"
+import { layout, restoreLayout } from "ardia/tabs";
+import { set } from "ardia/storage";
+async function run() {
+  const read: any = layout();
+  let refused = "";
+  try {
+    layout({ windowId: "LITTLE" });
+  } catch (error: any) {
+    refused = String(error?.message ?? error);
+  }
+  const empty: any = await restoreLayout({ tabs: [], closeOthers: true });
+  const restored: any = await restoreLayout({ tabs: [{ url: "https://placed.example/" }] });
+  await set("result", { read: read?.windowId ?? null, refused, empty, restored });
+}
+void run();
+"#
+            .replace("LITTLE", little.as_str())
+            .as_str(),
+        )],
+    );
+    world.approve("layouts");
+    let result = world.wait_for_storage("layouts", "result");
+    assert_eq!(result["read"], json!(world.window.to_string()));
+    assert!(
+        result["refused"]
+            .as_str()
+            .is_some_and(|why| why.contains("isn't a main or private window")),
+        "{}",
+        result["refused"]
+    );
+    assert_eq!(result["empty"], json!({ "tabIds": [], "groupIds": [] }));
+    let placed: Vec<TabId> = result["restored"]["tabIds"]
+        .as_array()
+        .expect("tab ids")
+        .iter()
+        .map(|id| TabId::new(id.as_str().expect("an id")))
+        .collect();
+    assert_eq!(placed.len(), 1);
+    let state = store.snapshot();
+    assert_eq!(state.tabs[&placed[0]].window_id, world.window);
+    assert!(!state.windows[&little].tab_ids.contains(&placed[0]));
 }

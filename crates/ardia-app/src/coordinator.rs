@@ -300,6 +300,7 @@ pub struct Bridge {
     pub(crate) link_clicks: HashMap<EngineTabId, bool>,
     pub(crate) link_waits: HashSet<EngineTabId>,
     pub(crate) adopting_offers: HashSet<EngineTabId>,
+    pub(crate) new_tab_offers: HashSet<EngineTabId>,
     pub(crate) link_peeks: HashMap<TabId, std::time::Instant>,
     pub(crate) link_keys_applied: Option<(&'static str, &'static str)>,
     pub(crate) adaptive_dark_sent: Option<crate::adaptive_dark::Plan>,
@@ -4978,8 +4979,12 @@ impl UiHost for AppCoordinator {
     fn icon_theme_for(&self, tab_id: TabId) -> Option<IconTheme> {
         let state = self.store.snapshot();
         let tab = state.tab(tab_id.as_str())?;
-        if let Some(theme) = self.resting_icon_theme(tab) {
+        let face = ardia_ui::primitives::favicon::pinned_tile_face(tab);
+        if let Some(theme) = self.resting_icon_theme(tab, face.as_ref()) {
             return Some(theme);
+        }
+        if face.is_some() {
+            return Some(IconTheme::Default);
         }
         let cached = self.bridge.lock().icon_themes.get(&tab_id).copied();
         cached.or(tab.live.icon_theme)

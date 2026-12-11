@@ -4,7 +4,6 @@ use std::time::{Duration, Instant};
 use ardia_state::model::EffectiveLayout;
 use ardia_state::windows::Popover;
 use ardia_state::{Action, BrowserState};
-use ardia_theme::motion::{ARC_PEEK_OUT_MS, PEEK_IN_MS};
 use futures::StreamExt as _;
 use futures::channel::mpsc;
 use gpui::{AnyElement, Context, Subscription, Task, Window};
@@ -15,7 +14,6 @@ use crate::sidebar::edge_peek::{
 };
 use crate::window::browser_window::BrowserWindowView;
 use crate::window::layout::ChromeLayout;
-use crate::window::motion::Curve;
 
 pub(crate) struct SidebarEdge {
     pub(crate) peek: EdgePeek,
@@ -490,13 +488,7 @@ impl BrowserWindowView {
             let reduce = self.reduce_motion(cx);
             let arc =
                 self.state.effective_layout(self.window_id.as_str()) == EffectiveLayout::ArcSidebar;
-            let (duration, curve) = if wanted {
-                (Duration::from_millis(PEEK_IN_MS), Curve::EaseOut)
-            } else if arc {
-                (Duration::from_millis(ARC_PEEK_OUT_MS), Curve::EaseInOut)
-            } else {
-                (Duration::from_millis(PEEK_IN_MS), Curve::EaseOut)
-            };
+            let (duration, curve) = crate::window::motion::peek_move(wanted, arc);
             if !reduce {
                 window.hold_interactive_motion();
             }

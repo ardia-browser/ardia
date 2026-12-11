@@ -3292,6 +3292,24 @@
       "detected": false
     },
     {
+      "id": "programmable-plugin:tab-layout",
+      "source": "plugin",
+      "guard": "ardia/tabs restoreLayout reads a plugin's layout through parse_restore before anything changes: at most MAX_LAYOUT_TABS (500) tabs and MAX_LAYOUT_GROUPS (256) groups, folders and splits no more than tabs, every url and homeUrl checked like tabs.open (plugin_openable_url, or plugin_browser_url with the browser capability; empty means a blank tab), ids at most 256 bytes and unique per list (a longer pinKey or customTitle is refused, not clipped), relationship ids strings or null, every groupId, folderId, parentId and split tabId resolving inside the call, profiles through checked_profile (private only with the Private Windows grant), titles and customTitles clipped to 2 KiB, names to 256 bytes, containers at most 256 bytes and then required to belong to the tab's profile, group icons dropped past 64 KiB, and favicons kept only as http(s) URLs up to MAX_URL_BYTES or data:image URIs up to 64 KiB with no control characters. The whole layout then goes to the store as one RestoreLayout action whose check_layout refuses loops, nesting past MAX_GROUP_DEPTH, tiles in groups, rows in unpinned groups, folders on anything but tiles, pins in private windows, splits outside two or three panes (named by index in the host) or sharing a tab or crossing profiles, a pinned group nested in an unpinned one, unknown profiles and a front tab outside the layout, so a refusal leaves the state untouched; restored tabs are Idle (no page) and pins are only ever reused, never deleted, a layout that reuses only part of a pinned group is refused, and only by an entry of the same shape (a pin in a pinned group only by a grouped entry, a plain pin only by an ungrouped one), so a pinned group mirrored into other windows is never split apart; a layout folder or group id only ever matches a folder or group already in the target window, and a group id is reused only when the restore emptied that group",
+      "checks": [
+        "crates/ardia-app/src/plugins/v3/host/layout.rs#pub fn parse_restore(",
+        "crates/ardia-app/src/plugins/v3/host/layout.rs#fn safe_favicon(",
+        "crates/ardia-app/src/plugins/v3/host/layout.rs#MAX_LAYOUT_TITLE_BYTES",
+        "crates/ardia-app/src/plugins/v3/host/layout.rs#a_bad_entry_anywhere_refuses_the_whole_layout_and_says_where",
+        "crates/ardia-app/src/plugins/v3/host/layout.rs#titles_are_clipped_and_only_web_or_image_favicons_are_kept",
+        "crates/ardia-app/src/plugins/v3/host/browser.rs#fn restore_layout(",
+        "crates/ardia-state/src/saved_layout.rs#MAX_LAYOUT_TABS",
+        "crates/ardia-state/src/actions/layout_restore.rs#fn check_layout(",
+        "crates/ardia-state/tests/layout_restore.rs#a_layout_that_cannot_be_placed_changes_nothing",
+        "crates/ardia-app/src/plugins/v3/tests.rs#a_plugin_saves_a_window_layout_and_puts_it_back_whole_or_not_at_all"
+      ],
+      "detected": false
+    },
+    {
       "id": "programmable-plugin:cdp",
       "source": "plugin",
       "guard": "ardia/cdp opens engine DevTools sessions with an owner derived from a hash of the plugin id (v3.<16 hex>, within ValidCliOwner), refuses private tabs before the engine does, caps 8 sessions per plugin counting opens still in flight, checks method names and child session ids, routes cliDevTools events only to the plugin that owns the session and closes every session on teardown. A plugin session never reaches local files: it opens with localFiles false so the engine attaches it with CdpAccess.local_files and allow_file_pages off (ac_cli_devtools_open), a reply that doesn't confirm localFiles false (an older engine) has its session closed and the open refused (shape_opened), plugin tabs.snapshot and tabs.waitSettled re-check the tab the coordinator resolved and pass allowFilePages false so the engine refuses file: tabs and never attaches file: frames (read_page_for_plugin, CliReadRefusal), and prepared_send also refuses DOM.setFileInputFiles, Page/Browser.setDownloadBehavior, FileSystem.* and Network.loadNetworkResource of a file: URL (local_file_refusal) for an older engine. A tab already showing a file: page, or with any file: frame, is refused at open (open_refusal in the app, CliShowsLocalFile in ac_cli_devtools_open), a file: frame is never auto-attached (CdpSession::MayAttachToRenderFrameHost), and a session whose tab navigates a frame to file: stops forwarding events and commands at once and ends with local-file (CliSession::ReadyToCommitNavigation, DidFinishNavigation). A session the engine closes before its open reply settles is remembered while a plugin open is in flight (closed_unseen, up to 1024 kept, cleared once no open is pending) so CLI churn never evicts it and it never takes a route or a slot (Routes::claim)",

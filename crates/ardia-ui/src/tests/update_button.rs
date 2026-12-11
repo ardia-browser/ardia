@@ -117,6 +117,10 @@ fn chrome_hidden(browser: &Browser, cx: &mut TestAppContext) -> bool {
 }
 
 fn check(browser: &Browser, cx: &mut TestAppContext, label: &str) {
+    browser
+        .handle
+        .update(cx, |view, _, _| view.dock.snap(view.dock.target()))
+        .expect("open");
     browser.redraw(cx);
     browser.settle_rows(cx);
     let at_rest = browser.bounds(cx, "update-button");

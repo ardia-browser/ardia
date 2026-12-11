@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { StyleSheet, useWindowDimensions, View, type ViewInstance, type LayoutChangeEvent } from "react-native";
+import { Platform, Pressable, StyleSheet, useWindowDimensions, View, type ViewInstance, type LayoutChangeEvent } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
   cancelAnimation,
@@ -17,17 +17,18 @@ import { useCoverFocus } from "./coverFocus";
 import { useReduceMotion } from "./contrast";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { backgroundScale, draggedOffset, fullSheetStyle, sheetDismisses, sheetProgress } from "../../lib/sheetDrag";
+import { androidSheetLayout, GLASS_SHEET_TOP_GAP, sheetSideInsets } from "../../lib/sheetFrame";
 import { initialPresence, presenceSettled, presenceShown, presenceTarget } from "../../lib/sheetPresence";
 import { reducedFade, reducedMotionMs, tabsMotion, velocityTowards } from "./motion";
 import { screenCornerRadius } from "../../state/app/displayCorner";
 import { useTheme } from "./theme";
-import { sheetInk, sheetLayout, smoothCorners, tabsLayout } from "./tokens";
+import { floatingPanelLayout, sheetInk, sheetLayout, smoothCorners, tabsLayout } from "./tokens";
 import { MenuFrostProvider } from "./Menu";
 import { useDesign } from "./design";
 import { withAlpha } from "../../lib/color";
 import { MATERIAL_STATE } from "./materialRoles";
 import { useMaterialTheme } from "./materialTheme";
-import { materialDuration, materialMotion, materialMove, materialShape } from "./materialTokens";
+import { materialDuration, materialMotion, materialMove, materialShape, materialSize } from "./materialTokens";
 import { FabricCatchUp } from "./FabricCatchUp";
 import { beginInteraction, INTERACTION_WINDOW_MS, interactionPerfEnabled } from "../../state/app/interactionPerf";
 
@@ -64,7 +65,11 @@ export function FullSheet<T extends string>({ sheet, progress, onDismiss, fullSc
   const sheetView = useRef<ViewInstance>(null);
   useCoverFocus(sheetView, sheet === "settings");
   const fullScreen = material && shown !== null && shown === fullScreenSheet;
-  const top = fullScreen ? 0 : insets.top + (material ? 0 : sheetLayout.iPhoneTopGap);
+  const { docked, compactFrame } = androidSheetLayout(window.width, insets.left, insets.right, material ? undefined : floatingPanelLayout.inset);
+  const bounded = Platform.OS === "android" && docked && drawn !== fullScreenSheet;
+  const sideInsets = bounded ? sheetSideInsets(window.width, compactFrame) : { left: insets.left, right: insets.right };
+  const topGap = bounded ? (material ? materialSize.topAppBar : GLASS_SHEET_TOP_GAP) : (material ? 0 : sheetLayout.iPhoneTopGap);
+  const top = fullScreen ? 0 : insets.top + topGap;
   const bottomCorner = material ? 0 : screenCornerRadius(tabsLayout.displayCornerRadius);
   const enter = fullScreen ? materialMotion.sharedAxisIn : materialMotion.sheetEnter;
   const exit = fullScreen ? materialMotion.sharedAxisOut : materialMotion.sheetExit;
@@ -238,7 +243,9 @@ export function FullSheet<T extends string>({ sheet, progress, onDismiss, fullSc
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents={sheet ? "auto" : "none"} collapsable={false} importantForAccessibility={sheet ? "auto" : "no-hide-descendants"} accessibilityElementsHidden={!sheet}>
       {sheet ? <FabricCatchUp motion={sheetMotionNow} testID="fullSheetFabricCatchUp" /> : null}
-      <Animated.View style={[StyleSheet.absoluteFill, material ? { backgroundColor: withAlpha(scheme.scrim, MATERIAL_STATE.scrim) } : styles.scrim, scrim]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />
+      <Animated.View style={[StyleSheet.absoluteFill, material ? { backgroundColor: withAlpha(scheme.scrim, MATERIAL_STATE.scrim) } : styles.scrim, scrim]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+        {bounded && sheet ? <Pressable style={StyleSheet.absoluteFill} onPress={onDismiss} /> : null}
+      </Animated.View>
       <GestureDetector gesture={drag}>
         <Animated.View
           ref={sheetView}
@@ -251,7 +258,7 @@ export function FullSheet<T extends string>({ sheet, progress, onDismiss, fullSc
             styles.sheet,
             fullScreen
               ? { top, left: 0, right: 0, borderTopLeftRadius: 0, borderTopRightRadius: 0, borderBottomLeftRadius: 0, borderBottomRightRadius: 0, backgroundColor: scheme.surfaceContainer }
-              : { top, left: insets.left, right: insets.right, borderBottomLeftRadius: bottomCorner, borderBottomRightRadius: bottomCorner },
+              : { top, ...sideInsets, borderBottomLeftRadius: bottomCorner, borderBottomRightRadius: bottomCorner },
             material && !fullScreen ? { borderTopLeftRadius: materialShape.extraLarge, borderTopRightRadius: materialShape.extraLarge, backgroundColor: scheme.surfaceContainerLow } : null,
             slide,
           ]}

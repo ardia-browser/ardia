@@ -7,6 +7,8 @@ pub const ARC_FIELD_ROW: f32 = 34.0;
 pub const ARC_FIELD_GAP: f32 = 6.0;
 pub const PEEK_OVERRUN: f32 = 12.0;
 pub const RESIZE_HANDLE: f32 = 8.0;
+pub const STRIP_PEEK_PAD: f32 = 8.0;
+pub const STRIP_PEEK_HEIGHT: f32 = tab_strip::ITEM_HEIGHT + STRIP_PEEK_PAD * 2.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rect {
@@ -240,6 +242,14 @@ impl ChromeLayout {
         self.sidebar.or(self.peek)
     }
 
+    pub fn resting_strip_peek(&self) -> Rect {
+        strip_peek_rect(self.frame, self.width, 1.0)
+    }
+
+    pub fn strip_peek_at(&self, slide: f32) -> Rect {
+        strip_peek_rect(self.frame, self.width, slide)
+    }
+
     pub fn shows_strip_peek(&self, page_full_screen: bool) -> bool {
         self.layout == EffectiveLayout::TopStrip && self.strip.is_none() && !page_full_screen
     }
@@ -295,6 +305,46 @@ fn ease(value: f32) -> f32 {
     value.clamp(0.0, 1.0)
 }
 
+fn on_whole_points_between(from: f32, to: f32, dock: f32) -> f32 {
+    let dock = ease(dock);
+    if dock <= 0.0 {
+        from
+    } else if dock >= 1.0 {
+        to
+    } else {
+        (from + (to - from) * dock).round()
+    }
+}
+
+fn strip_card_top(inset: f32, dock: f32) -> f32 {
+    on_whole_points_between(inset, tab_strip::CARD_TOP, dock)
+}
+
+fn strip_rect(width: f32, dock: f32) -> Rect {
+    let height = tab_strip::CARD_TOP;
+    Rect::new(
+        0.0,
+        on_whole_points_between(-height, 0.0, dock),
+        width,
+        height,
+    )
+}
+
+pub fn strip_peek_rect(frame: PageFrame, width: f32, slide: f32) -> Rect {
+    let gap = frame.peek;
+    let rest = Rect::new(
+        gap.left,
+        gap.top,
+        (width - 2.0 * gap.left).max(0.0),
+        STRIP_PEEK_HEIGHT,
+    );
+    let shift = (1.0 - ease(slide)) * (rest.h + PEEK_OVERRUN);
+    Rect {
+        y: rest.y - shift,
+        ..rest
+    }
+}
+
 pub fn chrome_layout(input: LayoutInput) -> ChromeLayout {
     if !input.page_full_screen {
         return docked_layout(input);
@@ -346,14 +396,20 @@ fn docked_layout(input: LayoutInput) -> ChromeLayout {
             sidebar::first_row_top(false, lights_y)
         };
     if input.layout == EffectiveLayout::TopStrip || !input.has_sidebar {
-        let top = if input.layout == EffectiveLayout::TopStrip && input.has_sidebar {
-            tab_strip::CARD_TOP
+        let strip_dock = if input.layout == EffectiveLayout::TopStrip && input.has_sidebar {
+            ease(input.dock)
         } else {
-            inset
+            0.0
         };
+        let top = strip_card_top(inset, strip_dock);
         let card = Rect::new(inset, top, width - 2.0 * inset, height - top - inset);
-        let strip = (input.layout == EffectiveLayout::TopStrip && input.has_sidebar)
-            .then(|| Rect::new(0.0, 0.0, width, tab_strip::CARD_TOP));
+        let strip = (strip_dock > 0.0).then(|| strip_rect(width, strip_dock));
+        let strip_spot = strip.map(|rect| {
+            [
+                lights::TOP_STRIP_CENTER[0],
+                lights::TOP_STRIP_CENTER[1] + rect.y,
+            ]
+        });
         return ChromeLayout {
             layout: input.layout,
             width,
@@ -374,10 +430,8 @@ fn docked_layout(input: LayoutInput) -> ChromeLayout {
             custom_bar: false,
             page_full_screen: false,
             strip,
-            lights: strip
-                .filter(|_| !input.full_screen)
-                .map(|_| lights::TOP_STRIP_CENTER),
-            controls: strip.map(|_| lights::TOP_STRIP_CENTER),
+            lights: strip_spot.filter(|_| !input.full_screen),
+            controls: strip_spot,
             caption_corner: wants_corner(
                 if strip.is_some() {
                     crate::window::caption_buttons::Spot::Strip
@@ -389,7 +443,9 @@ fn docked_layout(input: LayoutInput) -> ChromeLayout {
                 input.full_screen,
             )
             .then(|| match strip {
-                Some(_) if !input.full_screen => Some([card.right(), lights::TOP_STRIP_CENTER[1]]),
+                Some(rect) if !input.full_screen => {
+                    Some([card.right(), lights::TOP_STRIP_CENTER[1] + rect.y])
+                }
                 _ => caption_corner(card, row, input.full_screen),
             })
             .flatten(),

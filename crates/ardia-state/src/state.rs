@@ -10,7 +10,7 @@ use crate::model::{EffectiveLayout, Millis, PageKind, SidebarSide, TabLayout, Ta
 use crate::omnibox::engines::{SearchEngine, all_engines, engine_by_id, extension_engine_id};
 use crate::omnibox::suggest::SuggestionIndex;
 use crate::omnibox::typed_redirects::{TypedRedirect, TypedRedirects};
-use crate::persistence::migrations::SESSION_VERSION;
+use crate::persistence::migrations::WRITTEN_SESSION_VERSION;
 use crate::persistence::session::SessionData;
 use crate::profiles::Profile;
 use crate::settings::{AddressBar, Appearance, OnLaunch, Settings, SettingsMeta};
@@ -1372,7 +1372,7 @@ impl BrowserState {
         for (key, value) in &self.persisted.extra {
             out.entry(key.clone()).or_insert_with(|| value.clone());
         }
-        out.insert("version".into(), SESSION_VERSION.into());
+        out.insert("version".into(), WRITTEN_SESSION_VERSION.into());
         Value::Object(out)
     }
 

@@ -138,7 +138,7 @@ pub fn shown_folder_tab(c: &Chrome, members: &[Arc<Tab>]) -> Option<Arc<Tab>> {
 
 pub fn folder_mosaic(c: &Chrome, members: &[Arc<Tab>], width: f32) -> AnyElement {
     mosaic(members, width, |tab| {
-        render_favicon(&c.favicon(tab), MOSAIC_CELL, c.p)
+        render_favicon(&c.tile_favicon(tab), MOSAIC_CELL, c.p)
     })
 }
 
@@ -393,7 +393,7 @@ fn member_row(c: &Chrome, tab: &Arc<Tab>) -> AnyElement {
             );
         })
         .child(render_favicon(
-            &c.favicon(tab),
+            &c.tile_favicon(tab),
             c.look.icon_points(sidebar::ROW_FAVICON),
             c.p,
         ))

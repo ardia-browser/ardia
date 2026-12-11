@@ -93,24 +93,32 @@ fn quoted_end(bytes: &[u8], at: usize) -> Option<usize> {
     }
 }
 
-fn without_quoted_text(text: &str) -> String {
+fn quoted_spans(text: &str) -> Vec<Range<usize>> {
     let bytes = text.as_bytes();
-    let mut code = String::with_capacity(text.len());
-    let mut from = 0;
+    let mut quoted = Vec::new();
     let mut at = 0;
     while at < bytes.len() {
         match quoted_end(bytes, at) {
             Some(end) => {
-                code.push_str(&text[from..at]);
-                code.push(' ');
-                from = end;
+                quoted.push(at..end);
                 at = end;
             }
             None => at += 1,
         }
     }
-    code.push_str(&text[from..]);
-    code
+    quoted
+}
+
+fn blanked(text: &str, spans: &[Range<usize>]) -> String {
+    let mut bytes = text.as_bytes().to_vec();
+    for span in spans {
+        for byte in &mut bytes[span.clone()] {
+            if *byte != b'\n' {
+                *byte = b' ';
+            }
+        }
+    }
+    String::from_utf8(bytes).expect("spans end on ASCII")
 }
 
 fn names_in_port_sources() -> BTreeSet<String> {
@@ -140,40 +148,34 @@ fn names_sent_from(sources: &[String]) -> BTreeSet<String> {
     )
     .expect("regex");
     let word = regex::Regex::new(r"[A-Za-z_][A-Za-z0-9_]*").expect("regex");
-    let shipped: Vec<String> = sources
-        .iter()
-        .map(|text| {
-            let mut kept = String::with_capacity(text.len());
-            let mut from = 0;
-            for span in spans(&test_module, text, "}") {
-                if span.start >= from {
-                    kept.push_str(&text[from..span.start]);
-                    from = span.end;
-                }
-            }
-            kept.push_str(&text[from..]);
-            kept
-        })
-        .collect();
-    let mut mentions: HashMap<String, usize> = HashMap::new();
-    let mut definitions: HashMap<String, usize> = HashMap::new();
-    for text in &shipped {
-        let code = without_quoted_text(text);
-        for found in word.find_iter(&code) {
-            *mentions.entry(found.as_str().to_owned()).or_default() += 1;
+    let mut shipped = Vec::new();
+    let mut code = Vec::new();
+    for text in sources {
+        let masked = blanked(text, &quoted_spans(text));
+        let tests = spans(&test_module, &masked, "}");
+        shipped.push(blanked(text, &tests));
+        code.push(blanked(&masked, &tests));
+    }
+    let mut mentions: HashMap<&str, usize> = HashMap::new();
+    let mut definitions: HashMap<&str, usize> = HashMap::new();
+    for code in &code {
+        for found in word.find_iter(code) {
+            *mentions.entry(found.as_str()).or_default() += 1;
         }
-        for found in function.captures_iter(&code) {
-            *definitions.entry(found[2].to_owned()).or_default() += 1;
+        for found in function.captures_iter(code) {
+            *definitions
+                .entry(found.get(2).expect("name").as_str())
+                .or_default() += 1;
         }
     }
     let mut names = BTreeSet::new();
-    for text in &shipped {
-        let mut unsent = spans(&name_list, text, "];");
+    for (text, code) in shipped.iter().zip(&code) {
+        let mut unsent = spans(&name_list, code, "];");
         unsent.extend(
             function
-                .captures_iter(text)
+                .captures_iter(code)
                 .filter(|found| mentions.get(&found[2]) == definitions.get(&found[2]))
-                .map(|found| item_span(text, found.get(0).expect("fn").start(), &found[1], "}")),
+                .map(|found| item_span(code, found.get(0).expect("fn").start(), &found[1], "}")),
         );
         names.extend(
             literal
@@ -204,13 +206,16 @@ fn a_name_counts_as_sent_only_from_code_that_runs() {
         "    let _ = (b\"note_bytes \\\"\", br#\"note_bytes\"#, 'é', '\"', r#type);\n}\n\n",
         "pub fn note_bytes() {\n    add(\"bytes\");\n}\n\n",
         "pub fn r#type() {\n    add(\"raw_identifier\");\n}\n\n",
+        "const EXAMPLE: &str = r#\"\nfn sample() {\n\"#;\n",
+        "pub fn note_after_quoted_fn() {\n    add(\"after_quoted_fn\");\n}\n\n",
         "#[cfg(test)]\npub(crate) mod helpers {\n    fn tested() {\n        add(\"tested\");\n    }\n}\n\n",
-        "fn main() {\n    run();\n    helpers::tested();\n}\n",
+        "fn main() {\n    run();\n    note_after_quoted_fn();\n    helpers::tested();\n}\n",
     )
     .to_owned()];
     let named = names_sent_from(&sources);
     assert!(named.contains("called"));
     assert!(named.contains("raw_identifier"));
+    assert!(named.contains("after_quoted_fn"));
     for unsent in [
         "uncalled",
         "quoted",

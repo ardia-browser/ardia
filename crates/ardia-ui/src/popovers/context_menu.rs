@@ -1841,7 +1841,7 @@ fn level_rows<'a>(
     depth: usize,
 ) -> impl Iterator<Item = AnyElement> + 'a {
     let p = &ctx.p;
-    let icon_column = has_icon_column(entries, ctx.alternates);
+    let columns = MenuColumns::of(entries, ctx.alternates);
     entries.iter().enumerate().map(move |(index, entry)| {
         let selected = ctx.highlight.get(depth) == Some(&index);
         match entry {
@@ -1858,24 +1858,42 @@ fn level_rows<'a>(
             )
             .into_any_element(),
             MenuEntry::Item(item) => {
-                item_row(ctx, item, depth, index, selected, icon_column).into_any_element()
+                item_row(ctx, item, depth, index, selected, columns).into_any_element()
             }
             MenuEntry::Submenu(sub) => {
-                submenu_row(ctx, sub, depth, index, selected, icon_column).into_any_element()
+                submenu_row(ctx, sub, depth, index, selected, columns).into_any_element()
             }
         }
     })
 }
 
-fn has_icon_column(entries: &[MenuEntry], alternates: bool) -> bool {
-    entries.iter().any(|entry| match entry {
-        MenuEntry::Item(item) => {
-            let shown = shown_item(item, alternates);
-            shown.icon.is_some() || shown.checked || shown.swatch.is_some()
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct MenuColumns {
+    check: bool,
+    icon: bool,
+}
+
+impl MenuColumns {
+    fn of(entries: &[MenuEntry], alternates: bool) -> MenuColumns {
+        let (mut checked, mut swatch, mut icon) = (false, false, false);
+        for entry in entries {
+            match entry {
+                MenuEntry::Item(item) => {
+                    let shown = shown_item(item, alternates);
+                    checked |= shown.checked;
+                    swatch |= shown.swatch.is_some();
+                    icon |= shown.icon.is_some();
+                }
+                MenuEntry::Submenu(sub) => icon |= sub.icon.is_some(),
+                MenuEntry::Header(_) | MenuEntry::Separator => {}
+            }
         }
-        MenuEntry::Submenu(sub) => sub.icon.is_some(),
-        MenuEntry::Header(_) | MenuEntry::Separator => false,
-    })
+        let check = checked && swatch;
+        MenuColumns {
+            check,
+            icon: icon || swatch || (checked && !check),
+        }
+    }
 }
 
 fn ensure_aim_hold(
@@ -2017,7 +2035,7 @@ fn item_row(
     depth: usize,
     index: usize,
     selected: bool,
-    icon_column: bool,
+    columns: MenuColumns,
 ) -> impl IntoElement {
     let p = &ctx.p;
     let row_key = &primary.key;
@@ -2030,7 +2048,8 @@ fn item_row(
         MenuRow::new(row_id, item.title.clone(), p)
     }
     .selected(selected)
-    .icon_column(icon_column)
+    .icon_column(columns.icon)
+    .check_column(columns.check)
     .swatch(item.swatch)
     .checked(item.checked)
     .destructive(item.destructive)
@@ -2055,9 +2074,7 @@ fn item_row(
         .then(|| [ctx.parents_at(depth), vec![index]].concat());
     hovers_and_moves(
         seeds_keyboard(
-            div()
-                .id(SharedString::from(format!("menu-item-wrap:{row_key}")))
-                .relative(),
+            div().id(SharedString::from(format!("menu-item-wrap:{row_key}"))),
             &ctx.keys,
             seeded,
         ),
@@ -2073,7 +2090,7 @@ fn submenu_row(
     depth: usize,
     index: usize,
     selected: bool,
-    icon_column: bool,
+    columns: MenuColumns,
 ) -> impl IntoElement {
     let p = &ctx.p;
     let enabled = sub.enabled && !sub.children.is_empty();
@@ -2084,7 +2101,8 @@ fn submenu_row(
         MenuRow::new(row_id, sub.title.clone(), p)
     }
     .selected(selected)
-    .icon_column(icon_column)
+    .icon_column(columns.icon)
+    .check_column(columns.check)
     .disabled(!enabled);
     if let Some(glyph) = sub.icon {
         row = row.icon(glyph);

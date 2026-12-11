@@ -302,7 +302,9 @@ fn the_selected_strip_tab_wears_its_container_on_its_own_surface(cx: &mut TestAp
 
 #[cfg(not(target_os = "windows"))]
 #[gpui::test]
-fn container_swatches_sit_in_the_icon_column_beside_aligned_names(cx: &mut TestAppContext) {
+fn container_swatches_sit_beside_aligned_names_and_keep_their_colour_when_checked(
+    cx: &mut TestAppContext,
+) {
     use crate::msg::MenuTarget;
     use crate::primitives::icons::Icon;
     use ardia_theme::layout::panel;
@@ -343,7 +345,7 @@ fn container_swatches_sit_in_the_icon_column_beside_aligned_names(cx: &mut TestA
     let default = browser
         .bounds(cx, "menu-container:default:title")
         .expect("Default");
-    for (id, name) in [(&shop, "Shop"), (&work, "Work")] {
+    for (id, name) in [(&bank, "Bank"), (&shop, "Shop"), (&work, "Work")] {
         let row = format!("menu-container:{}", id.as_str());
         let title = browser
             .bounds(cx, selector(format!("{row}:title")))
@@ -366,6 +368,15 @@ fn container_swatches_sit_in_the_icon_column_beside_aligned_names(cx: &mut TestA
             "{name}'s swatch {swatch:?} clears its title {title:?}"
         );
     }
-    let checked = format!("menu-container:{}:swatch", bank.as_str());
-    assert!(browser.bounds(cx, selector(checked)).is_none());
+    let row = format!("menu-container:{}", bank.as_str());
+    let check = browser
+        .bounds(cx, selector(format!("{row}:check")))
+        .expect("the current container is checked");
+    let swatch = browser
+        .bounds(cx, selector(format!("{row}:swatch")))
+        .expect("the current container keeps its swatch");
+    assert!(
+        check.right() < swatch.left(),
+        "the check {check:?} sits left of the swatch {swatch:?}, as on macOS"
+    );
 }

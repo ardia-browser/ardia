@@ -17,6 +17,7 @@ pub struct MenuRow {
     glyph: Option<Icon>,
     swatch: Option<Hsla>,
     icon_column: bool,
+    check_column: bool,
     title: SharedString,
     trailing: Option<SharedString>,
     destructive: bool,
@@ -57,6 +58,7 @@ impl MenuRow {
             glyph: None,
             swatch: None,
             icon_column: false,
+            check_column: false,
             title: title.into(),
             trailing: None,
             destructive: false,
@@ -87,6 +89,11 @@ impl MenuRow {
 
     pub fn icon_column(mut self, icon_column: bool) -> Self {
         self.icon_column = icon_column;
+        self
+    }
+
+    pub fn check_column(mut self, check_column: bool) -> Self {
+        self.check_column = check_column;
         self
     }
 
@@ -140,22 +147,24 @@ impl RenderOnce for MenuRow {
         } else {
             p.text
         };
-        let selector = self.id.to_string();
+        let selector = SharedString::from(self.id.to_string());
         let title_selector = selector.clone();
         let swatch_selector = selector.clone();
+        let check_selector = selector.clone();
+        let check_in_slot = self.checked && !self.check_column;
         let slot = menu_row_reserves_icon_slot(
             self.icon_column,
             self.glyph.is_some(),
-            self.checked,
+            check_in_slot,
             self.swatch.is_some(),
         );
         let swatch = self
             .swatch
-            .filter(|_| self.glyph.is_none() && !self.checked);
+            .filter(|_| self.glyph.is_none() && !check_in_slot);
         let title = self.title.clone();
         div().px(px(panel::ROW_INSET)).child(
             keyboard_only(div().id(self.id), &focus)
-                .debug_selector(move || selector)
+                .debug_selector(move || selector.to_string())
                 .a11y_raw(Role::MenuItem, title)
                 .aria_disabled(self.disabled)
                 .min_h(px(panel::ROW_HEIGHT))
@@ -188,6 +197,23 @@ impl RenderOnce for MenuRow {
                         handler(event, window, cx);
                     })
                 })
+                .when(self.check_column, |this| {
+                    this.child(
+                        div()
+                            .w(px(panel::ICON_SLOT))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .when(self.checked, |this| {
+                                this.child(
+                                    div()
+                                        .debug_selector(move || format!("{check_selector}:check"))
+                                        .child(icon(Icon::Check, panel::ICON_SIZE, p.text)),
+                                )
+                            }),
+                    )
+                })
                 .when(slot, |this| {
                     this.child(
                         div()
@@ -207,7 +233,7 @@ impl RenderOnce for MenuRow {
                                     },
                                 ))
                             })
-                            .when(self.checked && self.glyph.is_none(), |this| {
+                            .when(check_in_slot && self.glyph.is_none(), |this| {
                                 this.child(icon(Icon::Check, panel::ICON_SIZE, p.text))
                             })
                             .when_some(swatch, |this, swatch| {
@@ -246,7 +272,7 @@ impl RenderOnce for MenuRow {
                             )
                         }),
                 )
-                .when(self.checked && self.glyph.is_some(), |this| {
+                .when(check_in_slot && self.glyph.is_some(), |this| {
                     this.child(icon(Icon::Check, panel::ICON_SIZE, p.text))
                 })
                 .when_some(self.trailing, |this, text| {

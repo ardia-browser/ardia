@@ -328,10 +328,26 @@ fn removing_a_folder_drops_its_state() {
     let mut s = LiveState::default();
     let f = s.create_folder("lf".into(), "p", LiveFolderKind::PullRequests, None, 0);
     s.mark_unread(&f, "x");
-    s.toggle_stack("stack:a");
+    s.toggle_stack("w-1", "stack:a");
     s.remove_folder(&f);
     assert!(s.folders.is_empty() && s.unread.is_empty() && s.folder_order.is_empty());
     assert!(!s.arrange_folders(&[]));
+}
+
+#[test]
+fn toggling_a_stack_in_one_window_leaves_other_windows_alone() {
+    let mut s = LiveState::default();
+    s.expanded_stacks.insert("stack:old".into(), false);
+    s.toggle_stack("w-1", "stack:a");
+    s.toggle_stack("w-2", "stack:old");
+    assert!(!s.stack_expanded("w-1", "stack:a"));
+    assert!(s.stack_expanded("w-2", "stack:a"));
+    assert!(!s.stack_expanded("w-1", "stack:old"));
+    assert!(s.stack_expanded("w-2", "stack:old"));
+    let mut restored = LiveState::from_saved(s.saved(), 0);
+    restored.forget_closed_windows(&HashSet::from(["w-2".to_owned()]));
+    assert!(restored.stack_expanded("w-1", "stack:a"));
+    assert!(restored.stack_expanded("w-2", "stack:old"));
 }
 
 #[test]

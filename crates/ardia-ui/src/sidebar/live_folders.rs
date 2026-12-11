@@ -861,7 +861,7 @@ fn more_row(x: &Ctx, section: rows::Section, count: usize) -> AnyElement {
 fn stack_block(x: &Ctx, id: &str, repo: &str, items: &[Item]) -> (AnyElement, f32) {
     let c = x.c;
     let p = *c.p;
-    let collapsed = x.data.collapsed_stacks.contains(id);
+    let collapsed = x.data.stack_collapsed(c.window.id.as_str(), id);
     let tab_open = stack_tab_open(&x.view, &x.folder.id, items);
     let short = repo.split('/').nth(1).unwrap_or(repo).to_owned();
     let key = GroupId::new(format!("stack:{}:{id}", x.folder.id));

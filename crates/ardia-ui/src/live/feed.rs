@@ -198,6 +198,7 @@ pub fn folder_data(live: &LiveState, f: &LiveFolder, paused_minutes: Option<i64>
             .filter(|(_, open)| !**open)
             .map(|(s, _)| s.clone())
             .collect(),
+        expanded_stacks_in: live.expanded_stacks_in.clone(),
         completing: live
             .completing
             .get(&f.id)
@@ -239,7 +240,10 @@ pub fn command(
             folder,
             section: section.key().to_owned(),
         }),
-        LiveCommand::ToggleStack { stack } => Msg::Live(StateCommand::ToggleStack { stack }),
+        LiveCommand::ToggleStack { stack } => Msg::Live(StateCommand::ToggleStack {
+            window: window.clone(),
+            stack,
+        }),
         LiveCommand::HideStack { folder, stack } => {
             ardia_telemetry::counts::count("live_stack_hides");
             Msg::Live(StateCommand::HideStack { folder, stack })

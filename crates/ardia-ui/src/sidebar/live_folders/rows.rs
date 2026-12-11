@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use ardia_state::TabId;
 use ardia_state::groups::GroupColor;
@@ -187,10 +187,20 @@ pub struct FolderData {
     pub hidden: HashSet<String>,
     pub show_all: HashSet<Section>,
     pub collapsed_stacks: HashSet<String>,
+    pub expanded_stacks_in: BTreeMap<String, BTreeMap<String, bool>>,
     pub completing: HashMap<String, Completion>,
     pub completed_shown: usize,
     pub completed: Vec<crate::sidebar::completed_footer::CompletedRow>,
     pub status: Option<Status>,
+}
+
+impl FolderData {
+    pub fn stack_collapsed(&self, window: &str, stack: &str) -> bool {
+        self.expanded_stacks_in
+            .get(window)
+            .and_then(|stacks| stacks.get(stack))
+            .map_or_else(|| self.collapsed_stacks.contains(stack), |open| !open)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

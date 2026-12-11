@@ -501,6 +501,8 @@ pub struct LiveState {
     pub repo_hidden: BTreeMap<String, Vec<LiveItem>>,
     pub completed: BTreeMap<String, Vec<CompletedItem>>,
     pub expanded_stacks: BTreeMap<String, bool>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub expanded_stacks_in: BTreeMap<String, BTreeMap<String, bool>>,
     pub accounts: BTreeMap<LiveSourceId, LiveAccount>,
     pub config: LiveConfig,
     pub calendar: CalendarSettings,
@@ -794,15 +796,37 @@ impl LiveState {
         let prefix = show_all_key(id, "");
         self.show_all.retain(|k, _| !k.starts_with(&prefix));
         self.expanded_stacks.retain(|s, _| !stacks.contains(s));
+        for window in self.expanded_stacks_in.values_mut() {
+            window.retain(|s, _| !stacks.contains(s));
+        }
+        self.expanded_stacks_in
+            .retain(|_, window| !window.is_empty());
     }
 
     pub fn show_all_in(&mut self, folder: &str, section: &str) {
         self.show_all.insert(show_all_key(folder, section), true);
     }
 
-    pub fn toggle_stack(&mut self, stack: &str) {
-        let expanded = self.expanded_stacks.get(stack).copied() == Some(false);
-        self.expanded_stacks.insert(stack.to_owned(), expanded);
+    pub fn stack_expanded(&self, window: &str, stack: &str) -> bool {
+        self.expanded_stacks_in
+            .get(window)
+            .and_then(|stacks| stacks.get(stack))
+            .or_else(|| self.expanded_stacks.get(stack))
+            .copied()
+            .unwrap_or(true)
+    }
+
+    pub fn toggle_stack(&mut self, window: &str, stack: &str) {
+        let expanded = !self.stack_expanded(window, stack);
+        self.expanded_stacks_in
+            .entry(window.to_owned())
+            .or_default()
+            .insert(stack.to_owned(), expanded);
+    }
+
+    pub fn forget_closed_windows(&mut self, open: &HashSet<String>) {
+        self.expanded_stacks_in
+            .retain(|window, _| open.contains(window));
     }
 
     pub fn mark_unread(&mut self, folder: &str, item: &str) {
@@ -1498,6 +1522,7 @@ pub enum LiveCommand {
         section: String,
     },
     ToggleStack {
+        window: crate::WindowId,
         stack: String,
     },
     Arrange {
@@ -1628,7 +1653,9 @@ impl LiveState {
             LiveCommand::ShowAllRepos { folder } => self.show_all_repos(&folder),
             LiveCommand::SetShowNewRepos { folder, show } => self.set_show_new_repos(&folder, show),
             LiveCommand::ShowAllIn { folder, section } => self.show_all_in(&folder, &section),
-            LiveCommand::ToggleStack { stack } => self.toggle_stack(&stack),
+            LiveCommand::ToggleStack { window, stack } => {
+                self.toggle_stack(window.as_str(), &stack)
+            }
             LiveCommand::Arrange { placed } => {
                 self.arrange_folders(&placed);
             }

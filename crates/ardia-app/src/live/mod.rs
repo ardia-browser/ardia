@@ -516,6 +516,15 @@ impl LiveHub {
                 });
                 self.send(Job::CheckSession { profile });
             }
+            toggle @ LiveCommand::ToggleStack { .. } => {
+                let open = self.open_windows();
+                self.update(true, |s| {
+                    s.apply_local(&toggle, now);
+                    if let Some(open) = &open {
+                        s.forget_closed_windows(open);
+                    }
+                });
+            }
             other => {
                 let options_changed = matches!(other, LiveCommand::SetOptions { .. });
                 let folder = match &other {
@@ -1550,6 +1559,18 @@ impl LiveHub {
                 last_closes_window: false,
             });
         }
+    }
+
+    fn open_windows(&self) -> Option<HashSet<String>> {
+        let store = self.store.as_ref()?;
+        Some(
+            store
+                .snapshot()
+                .windows
+                .keys()
+                .map(|window| window.as_str().to_owned())
+                .collect(),
+        )
     }
 
     pub fn sync_tabs(&self) {

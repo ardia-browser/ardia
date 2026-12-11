@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { createReadStream, existsSync, realpathSync } from "node:fs";
 import { mkdir, open, rename, rm, stat } from "node:fs/promises";
 import http from "node:http";
@@ -385,7 +386,7 @@ export async function fetchEntry(source, { glob, outDir, streams, chunkSize, ret
   const name = basename(entry.name);
   await mkdir(outDir, { recursive: true });
   const target = join(outDir, name);
-  const partial = `${target}.part`;
+  const partial = `${target}.${process.pid}.${randomBytes(6).toString("hex")}.part`;
   try {
     await downloadRange(source, { start: entry.dataStart, length: entry.size, path: partial, streams, chunkSize, retries, backoffMs, sleep, onProgress });
     const { size } = await stat(partial);
@@ -426,6 +427,7 @@ export function artifactResolver({ repo, run, artifact, env = process.env, famil
     const response = await request(`${api}/repos/${repo}/actions/artifacts/${artifactId}/zip`, { headers, family });
     response.resume();
     const location = response.headers.location;
+    if (response.statusCode === 429 || response.statusCode >= 500) throw new HttpStatusError(response.statusCode, api);
     if (response.statusCode < 300 || response.statusCode >= 400 || !location) throw new FallbackError(`the artifact download answered ${response.statusCode} without a redirect`);
     return new URL(location, api).toString();
   };

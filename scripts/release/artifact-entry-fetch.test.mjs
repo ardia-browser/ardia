@@ -346,11 +346,13 @@ function runBash(args, env) {
   });
 }
 
-async function fakeGitHub(zipServer, { failFirst = 0 } = {}) {
+async function fakeGitHub(zipServer, { failFirst = 0, zipFailures = [] } = {}) {
   const seen = [];
+  const zipAnswers = [...zipFailures];
   const server = http.createServer((req, res) => {
     seen.push({ url: req.url, auth: req.headers.authorization });
     if (seen.length <= failFirst) return res.writeHead(502).end();
+    if (req.url.endsWith("/zip") && zipAnswers.length) return res.writeHead(zipAnswers.shift()).end();
     if (req.headers.authorization !== "Bearer test-token") return res.writeHead(401).end();
     if (req.url.startsWith("/repos/o/r/actions/runs/77/artifacts?name=release")) {
       res.writeHead(200, { "content-type": "application/json" });
@@ -378,6 +380,40 @@ test("the CLI resolves the live artifact's signed redirect through the API, past
   } finally {
     await github.close();
     await zipServer.close();
+  }
+});
+
+test("a temporary failure of the artifact's redirect is retried, while a lasting refusal asks for the fallback", async () => {
+  const zipServer = await serve(STORED);
+  const flaky = await fakeGitHub(zipServer, { zipFailures: [502, 503] });
+  const refused = await fakeGitHub(zipServer, { zipFailures: [404, 404, 404] });
+  try {
+    const retried = await runNode(["--run", "77", "--repo", "o/r", "--out", join(work, "zip-flaky"), "--match", "Ardia-*.dmg"], { GITHUB_API_URL: flaky.api, GH_TOKEN: "test-token" });
+    assert.equal(retried.status, 0, retried.stderr);
+    assert.ok(readFileSync(join(work, "zip-flaky", DMG_NAME)).equals(DMG));
+    assert.equal(flaky.seen.filter((entry) => entry.url.endsWith("/zip")).length, 3);
+    const fallback = await runNode(["--run", "77", "--repo", "o/r", "--out", join(work, "zip-refused"), "--match", "Ardia-*.dmg"], { GITHUB_API_URL: refused.api, GH_TOKEN: "test-token" });
+    assert.equal(fallback.status, EXIT_FALLBACK, fallback.stderr);
+    assert.match(fallback.stderr, /the artifact download answered 404 without a redirect/);
+    assert.equal(refused.seen.filter((entry) => entry.url.endsWith("/zip")).length, 1);
+  } finally {
+    await flaky.close();
+    await refused.close();
+    await zipServer.close();
+  }
+});
+
+test("two overlapping fetches into one folder each write their own unfinished file and both finish whole", async () => {
+  const server = await serve(STORED);
+  const outDir = mkdtempSync(join(work, "overlap-"));
+  const fetchOnce = () => fetchEntry(new RangeSource({ resolveUrl: server.url, backoffMs: 1, sleep: async () => {} }), { glob: "Ardia-*.dmg", outDir, ...quick });
+  try {
+    const results = await Promise.allSettled([fetchOnce(), fetchOnce()]);
+    assert.deepEqual(results.map((result) => result.status), ["fulfilled", "fulfilled"], results.map((result) => result.reason?.message).join("; "));
+    assert.ok(readFileSync(join(outDir, DMG_NAME)).equals(DMG));
+    assert.deepEqual(readdirSync(outDir), [DMG_NAME]);
+  } finally {
+    await server.close();
   }
 });
 

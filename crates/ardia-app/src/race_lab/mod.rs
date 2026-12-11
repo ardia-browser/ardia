@@ -16,6 +16,7 @@ mod wakes;
 
 use std::cell::{Cell, RefCell};
 use std::fmt;
+#[cfg(not(windows))]
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};

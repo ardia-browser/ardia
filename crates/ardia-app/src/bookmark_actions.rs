@@ -1,6 +1,9 @@
+#[cfg(target_os = "macos")]
+use ardia_state::Action;
 use ardia_state::bookmarks::{BookmarkNode, BookmarkTree, MAX_BOOKMARK_DEPTH};
+#[cfg(target_os = "macos")]
 use ardia_state::windows::ToastKind;
-use ardia_state::{Action, ProfileId, TabId, WindowId};
+use ardia_state::{ProfileId, TabId, WindowId};
 
 use crate::coordinator::AppCoordinator;
 

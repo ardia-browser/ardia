@@ -1,5 +1,6 @@
 #[cfg(target_os = "macos")]
 use std::sync::Arc;
+#[cfg(target_os = "macos")]
 use std::time::{Duration, Instant};
 
 #[cfg(target_os = "macos")]
@@ -15,9 +16,8 @@ use ardia_state::{Action, BrowserState};
 use serde_json::json;
 
 use super::*;
-use crate::coordinator::AppCoordinator;
 #[cfg(target_os = "macos")]
-use crate::coordinator::CoordinatorConfig;
+use crate::coordinator::{AppCoordinator, CoordinatorConfig};
 
 fn read_doc(doc: Value) -> ConfigSettings {
     let settings = Settings::default();

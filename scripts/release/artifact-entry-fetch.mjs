@@ -409,7 +409,7 @@ function githubToken(env) {
   return token;
 }
 
-export function artifactResolver({ repo, run, artifact, env = process.env, family = 4 }) {
+export function artifactResolver({ repo, run, artifact, env = process.env, family = 4, attempts = 3, backoffMs = 500, sleep = pause }) {
   const api = (env.GITHUB_API_URL || "https://api.github.com").replace(/\/+$/, "");
   const token = githubToken(env);
   const headers = { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28" };
@@ -430,11 +430,14 @@ export function artifactResolver({ repo, run, artifact, env = process.env, famil
     return new URL(location, api).toString();
   };
   return async () => {
-    try {
-      return await resolve();
-    } catch (error) {
-      if (error instanceof FallbackError) throw error;
-      throw new FallbackError(`couldn't resolve run ${run}'s ${artifact} artifact: ${error.message}`);
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await resolve();
+      } catch (error) {
+        if (error instanceof FallbackError) throw error;
+        if (attempt >= attempts) throw new FallbackError(`couldn't resolve run ${run}'s ${artifact} artifact after ${attempts} tries: ${error.message}`);
+        await sleep(backoffMs * 2 ** (attempt - 1));
+      }
     }
   };
 }

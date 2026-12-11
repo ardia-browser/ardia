@@ -346,10 +346,11 @@ function runBash(args, env) {
   });
 }
 
-async function fakeGitHub(zipServer) {
+async function fakeGitHub(zipServer, { failFirst = 0 } = {}) {
   const seen = [];
   const server = http.createServer((req, res) => {
     seen.push({ url: req.url, auth: req.headers.authorization });
+    if (seen.length <= failFirst) return res.writeHead(502).end();
     if (req.headers.authorization !== "Bearer test-token") return res.writeHead(401).end();
     if (req.url.startsWith("/repos/o/r/actions/runs/77/artifacts?name=release")) {
       res.writeHead(200, { "content-type": "application/json" });
@@ -362,9 +363,9 @@ async function fakeGitHub(zipServer) {
   return { api: `http://127.0.0.1:${server.address().port}`, seen, close: () => new Promise((done) => { server.closeAllConnections(); server.close(done); }) };
 }
 
-test("the CLI resolves the live artifact's signed redirect through the API and fetches only the DMG", async () => {
+test("the CLI resolves the live artifact's signed redirect through the API, past a GitHub blip, and fetches only the DMG", async () => {
   const zipServer = await serve(STORED);
-  const github = await fakeGitHub(zipServer);
+  const github = await fakeGitHub(zipServer, { failFirst: 1 });
   const out = join(work, "cli-out");
   try {
     const run = await runNode(["--run", "77", "--repo", "o/r", "--out", out, "--match", "Ardia-*.dmg", "--chunk-mb", "1", "--streams", "4"], { GITHUB_API_URL: github.api, GH_TOKEN: "test-token" });
@@ -373,6 +374,7 @@ test("the CLI resolves the live artifact's signed redirect through the API and f
     assert.ok(readFileSync(join(out, DMG_NAME)).equals(DMG));
     assert.match(run.stderr, /Ardia-0\.2\.51-nightly\.6\.dmg: 3\.2 of the zip's \d+\.\d MB in [\d.]+ s \([\d.]+ MB\/s, 4 streams\), CRC32 [0-9a-f]{8} matches/);
     assert.ok(github.seen.some((entry) => entry.url === "/repos/o/r/actions/artifacts/5/zip"));
+    assert.equal(github.seen.filter((entry) => entry.url.includes("/runs/77/artifacts")).length, 2);
   } finally {
     await github.close();
     await zipServer.close();
@@ -409,6 +411,8 @@ test("candidate-dmg.sh takes the range path when it applies and falls back to gh
   for (const [label, zip, expectGh] of [["stored", STORED, false], ["deflated", DEFLATED, true]]) {
     const dir = mkdtempSync(join(work, `candidate-${label}-`));
     const bin = ghStub(dir);
+    mkdirSync(join(dir, "artifact"));
+    writeFileSync(join(dir, "artifact", DMG_NAME), "stale from an earlier attempt");
     const zipServer = await serve(zip);
     const github = await fakeGitHub(zipServer);
     try {
@@ -417,9 +421,10 @@ test("candidate-dmg.sh takes the range path when it applies and falls back to gh
       assert.equal(run.stdout.trim(), join(dir, "artifact", DMG_NAME), label);
       const calls = existsSync(join(dir, "gh-calls")) ? readFileSync(join(dir, "gh-calls"), "utf8") : "";
       if (expectGh) {
-        assert.match(calls, /^run download 77 -R o\/r -n release -D .*artifact$/m, label);
+        assert.match(calls, /^run download 77 -R o\/r -n release -D .*artifact\/whole\.\w+$/m, label);
         assert.match(run.stderr, /the range fetch didn't apply \(exit 3\)/);
         assert.equal(readFileSync(run.stdout.trim(), "utf8"), "whole");
+        assert.deepEqual(readdirSync(join(dir, "artifact")), [DMG_NAME]);
       } else {
         assert.equal(calls, "", label);
         assert.ok(readFileSync(run.stdout.trim()).equals(DMG), label);
@@ -439,7 +444,8 @@ test("candidate-dmg.sh exits 10 when the fallback artifact has no DMG either", a
   chmodSync(join(bin, "gh"), 0o755);
   const run = await runBash(["77", join(dir, "artifact")], { PATH: `${bin}:${process.env.PATH}`, GITHUB_API_URL: "http://127.0.0.1:9", GH_TOKEN: "test-token" });
   assert.equal(run.status, 10, run.stderr);
-  assert.match(run.stderr, /couldn't resolve run 77's release artifact/);
+  assert.match(run.stderr, /couldn't resolve run 77's release artifact after 3 tries/);
+  assert.deepEqual(readdirSync(join(dir, "artifact")), []);
   assert.match(run.stderr, /the range fetch didn't apply \(exit 3\)/);
   assert.match(run.stderr, /has no Ardia-\*\.dmg/);
 });

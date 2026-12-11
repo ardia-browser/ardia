@@ -27,9 +27,13 @@ if [ "$rc" -eq 0 ] && [ -s "$fetched" ]; then
   exit 0
 fi
 echo "candidate-dmg: the range fetch didn't apply (exit $rc); downloading run $run's whole release artifact" >&2
-gh run download "$run" -R "$repo" -n release -D "$dir" >&2 || { echo "candidate-dmg: couldn't download run $run's release artifact" >&2; exit 10; }
+whole="$(mktemp -d "$dir/whole.XXXXXX")" || exit 10
+trap 'rm -rf "$whole"' EXIT
+gh run download "$run" -R "$repo" -n release -D "$whole" >&2 || { echo "candidate-dmg: couldn't download run $run's release artifact" >&2; exit 10; }
 shopt -s nullglob
-dmgs=("$dir"/Ardia-*.dmg)
+dmgs=("$whole"/Ardia-*.dmg)
 shopt -u nullglob
 [ -s "${dmgs[0]:-}" ] || { echo "candidate-dmg: run $run's release artifact has no Ardia-*.dmg" >&2; exit 10; }
-printf '%s\n' "${dmgs[0]}"
+target="$dir/$(basename "${dmgs[0]}")"
+mv -f "${dmgs[0]}" "$target" || exit 10
+printf '%s\n' "$target"

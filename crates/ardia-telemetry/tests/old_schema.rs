@@ -51,7 +51,24 @@ fn spans(pattern: &regex::Regex, text: &str, close: &str) -> Vec<Range<usize>> {
 }
 
 fn names_in_port_sources() -> BTreeSet<String> {
+    let mut files = Vec::new();
+    for krate in std::fs::read_dir(crates_dir()).expect("crates").flatten() {
+        rust_sources(&krate.path().join("src"), &mut files);
+    }
+    let sources: Vec<String> = files
+        .iter()
+        .filter(|file| !file.ends_with("ardia-telemetry/src/schema.rs"))
+        .map(|file| std::fs::read_to_string(file).unwrap_or_default())
+        .collect();
+    names_sent_from(&sources)
+}
+
+fn names_sent_from(sources: &[String]) -> BTreeSet<String> {
     let literal = regex::Regex::new(r#""([$a-z][a-z0-9_$]*)""#).expect("regex");
+    let quoted = regex::Regex::new(
+        r###"'(?:[^'\\]|\\.)'|r##"(?s:.*?)"##|r#"(?s:.*?)"#|r"[^"]*"|"(?:[^"\\]|\\.)*""###,
+    )
+    .expect("regex");
     let test_module = regex::Regex::new(
         r"(?m)^( *)#\[cfg\(test\)\]\n *(?:pub(?:\([a-z]+\))? )?mod [a-z_0-9]+ \{",
     )
@@ -64,18 +81,12 @@ fn names_in_port_sources() -> BTreeSet<String> {
     )
     .expect("regex");
     let word = regex::Regex::new(r"[A-Za-z_][A-Za-z0-9_]*").expect("regex");
-    let mut files = Vec::new();
-    for krate in std::fs::read_dir(crates_dir()).expect("crates").flatten() {
-        rust_sources(&krate.path().join("src"), &mut files);
-    }
-    let shipped: Vec<String> = files
+    let shipped: Vec<String> = sources
         .iter()
-        .filter(|file| !file.ends_with("ardia-telemetry/src/schema.rs"))
-        .map(|file| {
-            let text = std::fs::read_to_string(file).unwrap_or_default();
+        .map(|text| {
             let mut kept = String::with_capacity(text.len());
             let mut from = 0;
-            for span in spans(&test_module, &text, "}") {
+            for span in spans(&test_module, text, "}") {
                 if span.start >= from {
                     kept.push_str(&text[from..span.start]);
                     from = span.end;
@@ -85,16 +96,15 @@ fn names_in_port_sources() -> BTreeSet<String> {
             kept
         })
         .collect();
-    let mut mentions: HashMap<&str, usize> = HashMap::new();
-    let mut definitions: HashMap<&str, usize> = HashMap::new();
+    let mut mentions: HashMap<String, usize> = HashMap::new();
+    let mut definitions: HashMap<String, usize> = HashMap::new();
     for text in &shipped {
-        for found in word.find_iter(text) {
-            *mentions.entry(found.as_str()).or_default() += 1;
+        let code = quoted.replace_all(text, " ");
+        for found in word.find_iter(&code) {
+            *mentions.entry(found.as_str().to_owned()).or_default() += 1;
         }
-        for found in function.captures_iter(text) {
-            *definitions
-                .entry(found.get(2).expect("name").as_str())
-                .or_default() += 1;
+        for found in function.captures_iter(&code) {
+            *definitions.entry(found[2].to_owned()).or_default() += 1;
         }
     }
     let mut names = BTreeSet::new();
@@ -103,10 +113,7 @@ fn names_in_port_sources() -> BTreeSet<String> {
         unsent.extend(
             function
                 .captures_iter(text)
-                .filter(|found| {
-                    let name = found.get(2).expect("name").as_str();
-                    mentions.get(name) == definitions.get(name)
-                })
+                .filter(|found| mentions.get(&found[2]) == definitions.get(&found[2]))
                 .map(|found| item_span(text, found.get(0).expect("fn").start(), &found[1], "}")),
         );
         names.extend(
@@ -120,6 +127,25 @@ fn names_in_port_sources() -> BTreeSet<String> {
         );
     }
     names
+}
+
+#[test]
+fn a_name_counts_as_sent_only_from_code_that_runs() {
+    let sources = [concat!(
+        "pub fn note_called() {\n    add(\"called\");\n}\n\n",
+        "pub fn note_uncalled() {\n    add(\"uncalled\");\n}\n\n",
+        "pub fn note_quoted() {\n    add(\"quoted\");\n}\n\n",
+        "pub const FIELDS: &[&str] = &[\n    \"listed\",\n];\n\n",
+        "fn run() {\n    note_called();\n    println!(\"note_quoted\");\n}\n\n",
+        "#[cfg(test)]\npub(crate) mod helpers {\n    fn tested() {\n        add(\"tested\");\n    }\n}\n\n",
+        "fn main() {\n    run();\n    helpers::tested();\n}\n",
+    )
+    .to_owned()];
+    let named = names_sent_from(&sources);
+    assert!(named.contains("called"));
+    for unsent in ["uncalled", "quoted", "listed", "tested"] {
+        assert!(!named.contains(unsent), "{unsent}");
+    }
 }
 
 #[test]

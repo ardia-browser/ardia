@@ -1350,6 +1350,8 @@ fn tab_chip_tucked(c: &Chrome, tab: &Tab, width: f32, tuck: Option<TabId>) -> An
         tab.id.as_str(),
     );
     let marks = crate::sidebar::row_look::shown_marks(c.state, tab, active, hovered);
+    let favicon = c.favicon(tab);
+    let lift = row_look::favicon_lift(c.look, &favicon);
     let ink = marks.title_ink(ink);
     let closing = closable && !compact && hovered;
     let inset = compact.then(|| (width - FAVICON) / 2.0);
@@ -1396,13 +1398,14 @@ fn tab_chip_tucked(c: &Chrome, tab: &Tab, width: f32, tuck: Option<TabId>) -> An
             .flex_none()
             .relative()
             .when(marks.icon_dimmed(), |this| {
-                this.opacity(marks.icon_opacity())
+                this.opacity(marks.icon_opacity(&lift))
             })
+            .children(row_look::favicon_chip(&lift, FAVICON))
             .child(crate::media::tab_badges::with_badges(
                 c,
                 tab,
                 FAVICON,
-                render_favicon(&c.favicon(tab), FAVICON, c.p),
+                render_favicon(&favicon, FAVICON, c.p),
             ))
             .when(
                 compact && speaker_frame.visible() && c.host.tab_capture(&tab.id).is_none(),
@@ -1652,14 +1655,18 @@ fn split_chip(c: &Chrome, tabs: &[TabId], width: f32) -> AnyElement {
                             .bg(site.map_or(p.text_tertiary, |s| s.divider)),
                     )
                 })
-                .child(
+                .child({
+                    let favicon = c.favicon(tab);
+                    let lift = row_look::favicon_lift(c.look, &favicon);
                     div()
                         .flex_none()
+                        .relative()
                         .when(marks.icon_dimmed(), |this| {
-                            this.opacity(marks.icon_opacity())
+                            this.opacity(marks.icon_opacity(&lift))
                         })
-                        .child(render_favicon(&c.favicon(tab), FAVICON, c.p)),
-                )
+                        .children(row_look::favicon_chip(&lift, FAVICON))
+                        .child(render_favicon(&favicon, FAVICON, c.p))
+                })
                 .child(
                     div()
                         .flex_1()

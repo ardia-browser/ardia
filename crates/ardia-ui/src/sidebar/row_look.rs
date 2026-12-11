@@ -2,12 +2,16 @@ use ardia_state::BrowserState;
 use ardia_state::profiles::Container;
 use ardia_state::settings::ContainerIndicator;
 use ardia_state::tabs::Tab;
+use ardia_theme::FaviconLift;
 use ardia_theme::layout::sidebar;
-use gpui::{BoxShadow, Div, Hsla, Rgba, div, linear_color_stop, linear_gradient, prelude::*};
+use gpui::{
+    AnyElement, BoxShadow, Div, Hsla, Rgba, div, linear_color_stop, linear_gradient, prelude::*,
+};
 
 use crate::look::Look;
 use crate::primitives::a11y::Accessible;
 use crate::primitives::controls::shadow;
+use crate::primitives::favicon::Favicon;
 use crate::primitives::theme_bridge::hsla;
 use crate::scale::px;
 use crate::window::chrome::Chrome;
@@ -219,13 +223,58 @@ impl RowMarks {
         }
     }
 
-    pub fn icon_opacity(self) -> f32 {
-        if self.faded {
-            SLEEPING_ICON_OPACITY
-        } else {
-            1.0
-        }
+    pub fn icon_opacity(self, lift: &FaviconLift) -> f32 {
+        if self.faded { lift.faded_opacity } else { 1.0 }
     }
+}
+
+pub const FAVICON_CHIP_OUTSET: f32 = 1.0 / 8.0;
+pub const FAVICON_CHIP_ROUNDING: f32 = 0.25;
+pub const FAVICON_LIFTS_KEPT: usize = 1024;
+
+type LiftKey = (u64, [[u8; 4]; 2]);
+
+thread_local! {
+    static FAVICON_LIFTS: std::cell::RefCell<
+        crate::primitives::favicon::BoundedLru<LiftKey, FaviconLift>,
+    > = std::cell::RefCell::new(crate::primitives::favicon::BoundedLru::new(FAVICON_LIFTS_KEPT));
+}
+
+pub fn favicon_lift(look: &Look, favicon: &Favicon) -> FaviconLift {
+    let Some(image) = crate::primitives::favicon::drawn_image(favicon, &look.p) else {
+        return FaviconLift::faded(SLEEPING_ICON_OPACITY);
+    };
+    let surfaces = look.theme.window_tint;
+    let key = (image.id, surfaces.map(|surface| surface.to_u8()));
+    if let Some(known) = FAVICON_LIFTS.with(|lifts| lifts.borrow_mut().get(&key).copied()) {
+        return known;
+    }
+    let lift = crate::primitives::favicon::favicon_tone(image)
+        .map_or(FaviconLift::faded(SLEEPING_ICON_OPACITY), |tone| {
+            ardia_theme::favicon_lift(tone, &surfaces, SLEEPING_ICON_OPACITY)
+        });
+    if lift.chip.is_some() {
+        ardia_telemetry::counts::count("favicon_contrast_chips");
+    }
+    FAVICON_LIFTS.with(|lifts| lifts.borrow_mut().insert(key, lift));
+    lift
+}
+
+pub fn favicon_chip(lift: &FaviconLift, side: f32) -> Option<AnyElement> {
+    let chip = lift.chip?;
+    let outset = side * FAVICON_CHIP_OUTSET;
+    let shown = side + 2.0 * outset;
+    Some(
+        div()
+            .debug_selector(|| "favicon-chip".into())
+            .absolute()
+            .left(px(-outset))
+            .top(px(-outset))
+            .size(px(shown))
+            .rounded(px(shown * FAVICON_CHIP_ROUNDING))
+            .bg(hsla(chip))
+            .into_any_element(),
+    )
 }
 
 pub fn closed_top_app(state: &BrowserState, tab: &Tab) -> bool {
@@ -762,8 +811,9 @@ mod tests {
         assert_eq!(fade_only, both);
         let shown = fade_only.lifted(true);
         assert!(!shown.faded && !shown.dim_title);
-        assert_eq!(shown.icon_opacity(), 1.0);
-        assert_eq!(fade_only.icon_opacity(), SLEEPING_ICON_OPACITY);
+        let lift = FaviconLift::faded(SLEEPING_ICON_OPACITY);
+        assert_eq!(shown.icon_opacity(&lift), 1.0);
+        assert_eq!(fade_only.icon_opacity(&lift), SLEEPING_ICON_OPACITY);
         let ink = gpui::Hsla::black().opacity(0.8);
         assert!((fade_only.title_ink(ink).a - 0.8 * SLEEPING_TITLE_OPACITY).abs() < 1e-6);
         assert_eq!(shown.title_ink(ink), ink);

@@ -31,6 +31,7 @@ pub struct RowSnap {
     pub ink: Hsla,
     pub hover: Hsla,
     pub icon_size: f32,
+    pub lift: ardia_theme::FaviconLift,
     pub title_size: f32,
     pub icon_ink: Hsla,
     pub palette: crate::look::Palette,
@@ -813,7 +814,13 @@ pub fn ghosts_under(window: &str, anchor: &TabId) -> Option<AnyElement> {
                             sidebar::row_radius(row_height),
                         ))
                     })
-                    .child(render_favicon(&snap.favicon, snap.icon_size, &snap.palette))
+                    .child(
+                        div()
+                            .flex_none()
+                            .relative()
+                            .children(row_look::favicon_chip(&snap.lift, snap.icon_size))
+                            .child(render_favicon(&snap.favicon, snap.icon_size, &snap.palette)),
+                    )
                     .child(fade_label(snap.title.clone(), snap.ink, snap.title_size))
                     .when(snap.hovered, |d| {
                         d.child(

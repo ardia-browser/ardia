@@ -425,6 +425,7 @@ pub fn selected_row_pill(c: &Chrome) -> Option<AnyElement> {
     } + travel * scale;
     let marks = row_look::row_marks(c.state, &tab);
     let favicon = c.favicon(&tab);
+    let lift = row_look::favicon_lift(c.look, &favicon);
     let reveal_handle = handle;
     let reveal_key = window_key;
     let reveal_tab = listed.unwrap_or_else(|| tab.id.clone());
@@ -467,7 +468,11 @@ pub fn selected_row_pill(c: &Chrome) -> Option<AnyElement> {
         })
         .child(
             div()
-                .when(marks.faded, |d| d.opacity(row_look::SLEEPING_ICON_OPACITY))
+                .relative()
+                .when(marks.icon_dimmed(), |d| {
+                    d.opacity(marks.icon_opacity(&lift))
+                })
+                .children(row_look::favicon_chip(&lift, ICON))
                 .child(render_favicon(&favicon, ICON, c.p)),
         )
         .child(

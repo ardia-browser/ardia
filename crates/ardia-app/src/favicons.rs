@@ -320,8 +320,10 @@ pub fn prepare(bytes: &[u8]) -> Option<IconEntry> {
     if dark_contrast.is_some() {
         ardia_telemetry::counts::count("favicon_dark_contrast_assets");
     }
+    let image = Image::from_bytes(ImageFormat::Png, png_bytes);
+    ardia_ui::primitives::favicon::remember_favicon_tone(&image, &raster);
     Some(IconEntry {
-        image: Arc::new(Image::from_bytes(ImageFormat::Png, png_bytes)),
+        image: Arc::new(image),
         theme,
         dark_contrast,
         template: is_white_template(theme).then(|| Arc::new(raster)),

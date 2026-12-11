@@ -613,13 +613,6 @@ pub fn overlay(c: &Chrome, emit: &Emit, window: &mut Window, cx: &mut App) -> Op
         .child(height_probe)
         .child(
             div()
-                .text_size(px(crate::primitives::tokens::type_size::tiny()))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(p.text_tertiary)
-                .child(SharedString::from(format!("{} OF {count}", index + 1))),
-        )
-        .child(
-            div()
                 .text_size(px(crate::primitives::tokens::type_size::title()))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.text)

@@ -56,10 +56,6 @@ pub fn relay_location(url: &str) -> String {
     format!("{RELAY_PREFIX}{}", url.trim_end_matches('/'))
 }
 
-pub fn relay_offered() -> bool {
-    true
-}
-
 pub const STALE_ICLOUD_DEFAULTS: [&str; 2] = [
     "Library/Mobile Documents/com~apple~CloudDocs/Ardia Sync",
     "Library/Mobile Documents/com~apple~CloudDocs/Netnyahoo Sync",

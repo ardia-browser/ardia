@@ -41,6 +41,7 @@ app=(
   apps/phone/app.json
   apps/phone/patches
   apps/phone/scripts/check-privacy-keys
+  scripts/ci/pod-install.sh
   packages/phone/ios
   packages/phone/package.json
   packages/phone/expo-module.config.json

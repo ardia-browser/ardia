@@ -73,6 +73,7 @@ test("only the crates ArdiaCoreRS.xcframework links run the simulator build", (t
 test("the workflow itself and a full run run both", (t) => {
   const { plan } = repo(t);
   assert.deepEqual(plan({ ".github/workflows/ios.yml": "x\n" }), { app: "true", packages: "true" });
+  assert.deepEqual(plan({ "scripts/ci/pod-install.sh": "x\n" }), { app: "true", packages: "false" });
   assert.deepEqual(plan({ "README.md": "y\n" }, { IOS_FULL: "true" }), { app: "true", packages: "true" });
 });
 

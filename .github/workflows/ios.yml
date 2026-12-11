@@ -24,6 +24,7 @@ on:
       - "packages/phone/android/src/main/java/com/ardia/phone/LiquidGlass.kt"
       - ".github/workflows/ios.yml"
       - "scripts/ci/ios-changes.sh"
+      - "scripts/ci/pod-install.sh"
   push:
     branches: [main]
     paths: *ios
@@ -125,14 +126,26 @@ jobs:
         with:
           path: apps/phone/ios/Pods
           key: phone-pods-${{ hashFiles('apps/phone/ios/Podfile.lock', 'apps/phone/pnpm-lock.yaml') }}
+      - id: rn-key
+        run: echo "key=$(scripts/ci/pod-install.sh --cache-key)" >> "$GITHUB_OUTPUT"
+      - id: rn-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/Library/Caches/ReactNative
+          key: ${{ steps.rn-key.outputs.key }}
       - uses: ./.github/actions/core-rs-xcframework
       - name: The Expo app's dependencies and Pods
         run: |
           set -euo pipefail
           (cd apps/phone && pnpm install --frozen-lockfile)
-          (cd apps/phone/ios && LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 pod install)
+          scripts/ci/pod-install.sh
           git diff --exit-code -- apps/phone/ios/Podfile.lock || { echo "::error::pod install changed apps/phone/ios/Podfile.lock: commit the lockfile pod install writes"; exit 1; }
           git diff --exit-code -- apps/phone/ios ':!apps/phone/ios/Pods' || { echo "::error::pod install rewrote the iPhone project (diff above): run pod install locally and commit what it writes"; exit 1; }
+      - if: github.event_name == 'push' && steps.rn-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/Library/Caches/ReactNative
+          key: ${{ steps.rn-key.outputs.key }}
       - name: Build the Expo app for the simulator, unsigned
         run: >-
           xcodebuild -workspace apps/phone/ios/Ardia.xcworkspace -scheme Ardia -configuration Debug

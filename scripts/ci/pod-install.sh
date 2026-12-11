@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Runs the phone's pod install for CI, retried, and keeps the React Native tarballs it used where main caches them.
+#
+#   scripts/ci/pod-install.sh [ios dir]               pod install in ios dir (default apps/phone/ios)
+#   scripts/ci/pod-install.sh --cache-key [ios dir]   the cache key for ~/Library/Caches/ReactNative
+#   scripts/ci/pod-install.sh -h                      this text
+#
+# Blacksmith's macOS egress drops a connection now and then (cdn.cocoapods.org or repo.reactnative.dev timing out), so
+# pod install is tried three times, 5 and 15 seconds apart. React Native downloads its core, dependency and Hermes
+# tarballs into ~/Library/Caches/ReactNative only on a miss, and skips the download when Pods already has them, so
+# afterwards each tarball in Pods/*-artifacts is copied there too. The cache key names the React Native and Hermes
+# versions Podfile.lock pins, so it changes only when those tarballs do. Every workflow runs pod install through this
+# script; scripts/ci/pod-install.test.mjs fails on a bare `pod install` anywhere in .github.
+set -uo pipefail
+case "${1:-}" in -h | --help) awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"; exit 0 ;; esac
+
+key_only=false
+if [ "${1:-}" = --cache-key ]; then
+  key_only=true
+  shift
+fi
+ios=${1:-apps/phone/ios}
+
+if [ "$key_only" = true ]; then
+  pins=$(grep -E '^  - (hermes-engine|React-Core-prebuilt|ReactNativeDependencies) \(' "$ios/Podfile.lock" | sort -u)
+  if [ -z "$pins" ]; then
+    echo "pod-install: $ios/Podfile.lock pins no hermes-engine, React-Core-prebuilt or ReactNativeDependencies version" >&2
+    exit 1
+  fi
+  echo "react-native-artifacts-v1-$(printf '%s\n' "$pins" | shasum -a 256 | cut -c1-16)"
+  exit 0
+fi
+
+for attempt in 1 2 3; do
+  (cd "$ios" && LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 pod install) && break
+  if [ "$attempt" = 3 ]; then
+    echo "pod-install: pod install failed 3 times in $ios" >&2
+    exit 1
+  fi
+  delay=$((attempt == 1 ? 5 : 15))
+  echo "pod-install: attempt $attempt failed; trying again in ${delay}s" >&2
+  sleep "$delay"
+done
+
+shared="$HOME/Library/Caches/ReactNative"
+mkdir -p "$shared"
+for tarball in "$ios"/Pods/*-artifacts/*.tar.gz; do
+  [ -f "$tarball" ] || continue
+  [ -e "$shared/$(basename "$tarball")" ] || cp "$tarball" "$shared/"
+done
+exit 0

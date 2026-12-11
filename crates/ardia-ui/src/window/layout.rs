@@ -463,6 +463,7 @@ fn docked_layout(input: LayoutInput) -> ChromeLayout {
         crate::window::caption_buttons::controls_on_screen(
             *spot,
             width,
+            sidebar_width,
             if arc {
                 crate::window::caption_buttons::Spot::ArcSidebar
             } else {

@@ -113,6 +113,14 @@ fn header_menu(c: &Chrome) -> bool {
     )
 }
 
+pub fn leading_overhang(c: &Chrome) -> f32 {
+    crate::window::caption_buttons::leading_overhang(
+        crate::window::caption_buttons::platform(),
+        crate::window::caption_buttons::Spot::of(c.layout),
+        c.window.is_full_screen(),
+    )
+}
+
 fn menu_in_caption_row(c: &Chrome) -> bool {
     crate::window::layout::caption_row_height(true, c.window.is_full_screen()) > 0.0
 }
@@ -920,11 +928,13 @@ pub fn header(c: &Chrome) -> AnyElement {
     } else {
         0.0
     };
+    let overhang = if centred { 0.0 } else { leading_overhang(c) };
     let buttons_room = if centred {
         centred_indicator_room(c.layout.sidebar_width, downloads_here)
     } else {
         indicator_room(c.layout.sidebar_width, downloads_here)
-    } - menu_room;
+    } - menu_room
+        - overhang;
     let fit = crate::sidebar::update_button::fit_for(
         buttons_room,
         sides * crate::sidebar::update_button::slot(c, crate::sidebar::update_button::Fit::Label),
@@ -939,7 +949,7 @@ pub fn header(c: &Chrome) -> AnyElement {
     let leading = if centred {
         centred_leading(crate::sidebar::update_button::width(c, fit), downloads_here)
     } else {
-        INDICATOR_X
+        INDICATOR_X + overhang
     };
     base.pl(px(leading))
         .pr(px(HEADER_RIGHT))

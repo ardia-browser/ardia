@@ -720,3 +720,199 @@ fn linux_hidden_top_strip_puts_menu_in_peek_not_floating_corner(cx: &mut TestApp
         browser.redraw(cx);
     }
 }
+
+struct DesktopLayout;
+
+impl DesktopLayout {
+    fn of(left: &[gpui::WindowButton], right: &[gpui::WindowButton]) -> DesktopLayout {
+        let side = |buttons: &[gpui::WindowButton]| {
+            let mut slots = [None; gpui::MAX_BUTTONS_PER_SIDE];
+            for (slot, button) in slots.iter_mut().zip(buttons) {
+                *slot = Some(*button);
+            }
+            slots
+        };
+        crate::window::caption_buttons::lay_out_as(Some(Some(gpui::WindowButtonLayout {
+            left: side(left),
+            right: side(right),
+        })));
+        DesktopLayout
+    }
+}
+
+impl Drop for DesktopLayout {
+    fn drop(&mut self) {
+        crate::window::caption_buttons::lay_out_as(None);
+    }
+}
+
+struct SideCase {
+    name: &'static str,
+    left: &'static [gpui::WindowButton],
+    right: &'static [gpui::WindowButton],
+    leading: &'static [&'static str],
+    trailing: &'static [&'static str],
+}
+
+const SIDE_CASES: [SideCase; 4] = {
+    use gpui::WindowButton as B;
+    [
+        SideCase {
+            name: "close,minimize:",
+            left: &[B::Close, B::Minimize],
+            right: &[],
+            leading: &["caption-close", "caption-minimize"],
+            trailing: &["app-menu"],
+        },
+        SideCase {
+            name: ":close,maximize,minimize",
+            left: &[],
+            right: &[B::Close, B::Maximize, B::Minimize],
+            leading: &[],
+            trailing: &[
+                "app-menu",
+                "caption-close",
+                "caption-maximize",
+                "caption-minimize",
+            ],
+        },
+        SideCase {
+            name: "close:minimize,maximize",
+            left: &[B::Close],
+            right: &[B::Minimize, B::Maximize],
+            leading: &["caption-close"],
+            trailing: &["app-menu", "caption-minimize", "caption-maximize"],
+        },
+        SideCase {
+            name: "appmenu:",
+            left: &[],
+            right: &[],
+            leading: &[],
+            trailing: &[],
+        },
+    ]
+};
+
+fn not_listed(case: &SideCase) -> Vec<&'static str> {
+    CAPTIONS
+        .into_iter()
+        .filter(|selector| !case.leading.contains(selector) && !case.trailing.contains(selector))
+        .collect()
+}
+
+#[gpui::test]
+fn linux_native_buttons_take_the_desktop_side_and_order_in_every_layout(cx: &mut TestAppContext) {
+    let _linux = DrawnAsLinux::on();
+    let browser = Browser::open(cx);
+    let tab = browser.new_tab(cx, "https://example.com/");
+    let strip_tab: &'static str = Box::leak(format!("strip-tab:{tab}").into_boxed_str());
+    set(&browser, cx, "windowButtons", "native");
+    for (tabs, address) in [
+        ("sidebar", "toolbar"),
+        ("sidebar", "sidebar"),
+        ("top", "toolbar"),
+    ] {
+        set(&browser, cx, "tabLayout", tabs);
+        set(&browser, cx, "addressBar", address);
+        for case in &SIDE_CASES {
+            let _desktop = DesktopLayout::of(case.left, case.right);
+            browser.redraw(cx);
+            let row = Row {
+                browser: &browser,
+                case: format!("{tabs} tabs, address in the {address}, {}", case.name),
+            };
+            let middle = middle(&browser, cx);
+            row.absent(cx, &LIGHTS);
+            row.absent(cx, &not_listed(case));
+            let arc = tabs == "sidebar" && address == "sidebar";
+            if !case.leading.is_empty() {
+                row.left_to_right(cx, case.leading);
+                let last = row.at(cx, case.leading[case.leading.len() - 1]);
+                let first = row.at(cx, case.leading[0]);
+                assert!(
+                    first.left() < gpui::px(20.0) && last.right() < middle,
+                    "{}: the left group sits where the traffic lights do {first:?}..{last:?}",
+                    row.case
+                );
+                let next = if arc {
+                    Some(row.at(cx, case.trailing[0]))
+                } else if tabs == "top" {
+                    Some(row.at(cx, strip_tab))
+                } else {
+                    browser.bounds(cx, "profile-indicator")
+                };
+                if let Some(next) = next {
+                    assert!(
+                        last.right() <= next.left(),
+                        "{}: {last:?} ends before {next:?}",
+                        row.case
+                    );
+                }
+                for selector in case.leading {
+                    let button = row.at(cx, selector);
+                    assert_eq!(
+                        f32::from(button.size.width) / crate::scale::current(),
+                        30.0,
+                        "{}: {selector} keeps the native button size",
+                        row.case
+                    );
+                }
+            }
+            if case.trailing.is_empty() {
+                let menu = row.at(cx, "app-menu");
+                assert!(
+                    menu.left() > gpui::px(40.0),
+                    "{}: the menu sits where Hidden puts it, never in the traffic-light slot {menu:?}",
+                    row.case
+                );
+                continue;
+            }
+            row.left_to_right(cx, case.trailing);
+            let first = row.at(cx, case.trailing[0]);
+            let last = row.at(cx, case.trailing[case.trailing.len() - 1]);
+            if arc && !case.leading.is_empty() {
+                assert!(
+                    sidebar_right(&browser, cx) - last.right() < gpui::px(16.0),
+                    "{}: the right group ends the sidebar's caption row {last:?}",
+                    row.case
+                );
+            } else if arc {
+                assert!(first.left() < gpui::px(20.0), "{}: {first:?}", row.case);
+            } else {
+                let corner = row.at(cx, "caption-corner");
+                assert!(
+                    corner.left() > middle,
+                    "{}: the right group sits at the top right {corner:?}",
+                    row.case
+                );
+                for selector in case.trailing {
+                    assert!(
+                        corner.contains(&row.at(cx, selector).center()),
+                        "{}: {selector} in the corner",
+                        row.case
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[gpui::test]
+fn linux_left_buttons_press_the_window_they_sit_in(cx: &mut TestAppContext) {
+    use gpui::WindowButton as B;
+    let _linux = DrawnAsLinux::on();
+    let browser = Browser::open(cx);
+    browser.new_tab(cx, "https://example.com/");
+    set(&browser, cx, "windowButtons", "native");
+    let _desktop = DesktopLayout::of(&[B::Maximize, B::Minimize], &[B::Close]);
+    browser.redraw(cx);
+    let (maximized, minimized) = window_state(&browser, cx);
+    press(&browser, cx, "caption-maximize");
+    let after = window_state(&browser, cx);
+    assert_ne!(after.0, maximized, "maximize on the left zooms the window");
+    press(&browser, cx, "caption-minimize");
+    assert!(
+        window_state(&browser, cx).1 > minimized,
+        "minimize on the left minimizes the window"
+    );
+}

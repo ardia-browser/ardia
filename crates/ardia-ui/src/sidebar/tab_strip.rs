@@ -4227,6 +4227,10 @@ pub fn tab_strip(c: &Chrome, rect: Rect) -> AnyElement {
                 crate::window::caption_buttons::Spot::Strip,
                 full_screen,
             ),
+        ) + crate::window::caption_buttons::leading_overhang(
+            platform,
+            crate::window::caption_buttons::Spot::Strip,
+            full_screen,
         )
     };
     let downloads = crate::sidebar::header::has_downloads(c);

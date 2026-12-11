@@ -1235,6 +1235,7 @@ pub(super) mod stub {
             relay
         }
 
+        #[cfg(unix)]
         pub fn go_offline(&self) {
             self.shared.offline.store(true, Ordering::Release);
         }

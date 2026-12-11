@@ -150,6 +150,11 @@ path = "tests/webkit_exit_teardown.rs"
 harness = false
 
 [[test]]
+name = "password_popover"
+path = "tests/password_popover.rs"
+harness = false
+
+[[test]]
 name = "native_windows"
 path = "tests/native_windows.rs"
 harness = false

@@ -5,7 +5,8 @@ use std::time::Duration;
 
 use ardia_engine::{
     BrowserEngine, DownloadEvent, DownloadItem, EngineEvent, EngineProfileId, EngineTabId,
-    EngineWindowId, EventSubscription, NewBrowserKind, PromptKey, SecurityLevel, TabInfo,
+    EngineWindowId, EventSubscription, NewBrowserKind, PasswordPrompt, PasswordPromptAction,
+    PromptKey, SecurityLevel, TabInfo,
 };
 use ardia_state::actions::{Action, NewTab, PageUpdate};
 use ardia_state::downloads::{Download, DownloadState};
@@ -354,7 +355,35 @@ fn drop_retired_media_reports(events: &mut Vec<crate::counted::Counted<EngineEve
     events.reverse();
 }
 
+pub const PASSWORD_PROMPTS_LEFT_TO_OTHER_MANAGERS: &str = "password_prompts_left_to_other_managers";
+
 impl AppCoordinator {
+    pub(crate) fn leave_password_prompt_to_other_manager(
+        &self,
+        tab: &TabId,
+        engine_tab: EngineTabId,
+        prompt: &PasswordPrompt,
+    ) -> bool {
+        if !prompt.asks_to_save() || self.ardia_offers_password_saving(tab) {
+            return false;
+        }
+        if let Some(engine) = self.engine()
+            && let Err(problem) = engine.resolve_shown_password_prompt(
+                engine_tab,
+                prompt,
+                PasswordPromptAction::Dismiss,
+                None,
+                None,
+            )
+        {
+            log::info!(
+                "{tab}'s save password prompt wasn't dismissed for another manager: {problem}"
+            );
+        }
+        ardia_telemetry::counts::count(PASSWORD_PROMPTS_LEFT_TO_OTHER_MANAGERS);
+        true
+    }
+
     pub(crate) fn quit_cancel_in_flight(&self) -> bool {
         self.events_ahead
             .lock()
@@ -976,9 +1005,18 @@ impl AppCoordinator {
                     self.touch(window);
                 }
             }
-            EngineEvent::PasswordPrompt { tab, prompt, .. } => {
-                if let Some(tab) = self.state_tab(tab) {
-                    let changed = self.bridge.lock().prompts.password(&tab, &prompt);
+            EngineEvent::PasswordPrompt {
+                tab: engine_tab,
+                prompt,
+                ..
+            } => {
+                if let Some(tab) = self.state_tab(engine_tab) {
+                    let changed =
+                        if self.leave_password_prompt_to_other_manager(&tab, engine_tab, &prompt) {
+                            self.bridge.lock().prompts.clear_password(&tab)
+                        } else {
+                            self.bridge.lock().prompts.password(&tab, &prompt)
+                        };
                     if changed {
                         self.publish_prompts(&tab);
                     }
@@ -3289,7 +3327,14 @@ impl AppCoordinator {
                     },
                 });
             }
-            let password = engine.password_prompt(engine_tab);
+            let password = match engine.password_prompt(engine_tab) {
+                Ok(Some(prompt))
+                    if self.leave_password_prompt_to_other_manager(&tab, engine_tab, &prompt) =>
+                {
+                    Ok(None)
+                }
+                other => other,
+            };
             let autofill = engine.autofill_prompt(engine_tab);
             let changed = {
                 let mut bridge = self.bridge.lock();

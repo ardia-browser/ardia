@@ -710,6 +710,10 @@ pub struct PasswordPrompt {
 pub const PASSWORD_PROMPT_GENERATION: &str = "generation";
 
 impl PasswordPrompt {
+    pub fn asks_to_save(&self) -> bool {
+        matches!(self.state.as_str(), "save" | "update")
+    }
+
     pub fn generation(&self) -> u64 {
         self.extra
             .get(PASSWORD_PROMPT_GENERATION)

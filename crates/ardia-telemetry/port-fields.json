@@ -392,6 +392,7 @@
     "usage_counts.page_views_refused_by_window": "Page views from the engine that a window couldn't show inside itself (a page window it can't adopt on macOS, Windows or Linux), so the tab showed its placeholder instead",
     "usage_counts.page_windows_kept_in_their_space": "Times a window the browser engine opened for a page (a shift-click or a pop-up) opened in the space in front, where spaces share browsing data, instead of the space the shared data was last opened in",
     "usage_counts.pane_zone_under_floating_sidebar": "Tab drags that showed the split drop area, or split the page, while the pointer was over the revealed hidden sidebar or the strip between it and the window edge, counted once per drag; expected 0, so any count is a regression",
+    "usage_counts.password_prompts_left_to_other_managers": "Save or update password prompts Ardia dismissed without showing because the profile's password manager is an extension or another app, not Ardia",
     "usage_counts.peek_page_commands": "Page commands (Reload, Back, Forward, Stop, Zoom, Copy URL, Mute, Print and the like) run while a Peek is open, which act on the Peek's page",
     "usage_counts.pip_double_click_back_to_tab": "Double-clicks on the centre of the video Picture in Picture window that went back to its tab; read next to pip_back_to_tab, which counts them too",
     "usage_counts.plugin_official_programs_mismatched": "Installed copies of an official plugin's commands that no longer matched the download this Ardia trusts, so Ardia copied them again instead of reusing them",

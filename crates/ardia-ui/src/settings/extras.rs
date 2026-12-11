@@ -1168,10 +1168,13 @@ pub struct ManagerPlugin {
 }
 
 pub fn manager_plugins(view: &SettingsWindowView) -> Vec<ManagerPlugin> {
-    view.host
-        .plugin_rows()
+    host_manager_plugins(view.host.as_ref())
+}
+
+pub fn host_manager_plugins(host: &dyn UiHost) -> Vec<ManagerPlugin> {
+    host.plugin_rows()
         .into_iter()
-        .filter_map(|row| view.host.plugin_detail(&row.name))
+        .filter_map(|row| host.plugin_detail(&row.name))
         .filter(|detail| detail.active && detail.password_manager)
         .map(|detail| ManagerPlugin {
             name: detail.name,
@@ -1254,8 +1257,25 @@ pub fn effective_choice(stored: Option<&str>, plugins: &[ManagerPlugin]) -> Stri
     }
 }
 
+pub fn effective_manager(host: &dyn UiHost, state: &BrowserState, profile: &ProfileId) -> String {
+    let plugins = host_manager_plugins(host);
+    effective_choice(stored_choice(state, profile).as_deref(), &plugins)
+}
+
+pub fn offers_password_saving(effective: &str) -> bool {
+    effective == "ardia"
+}
+
+pub fn ardia_offers_password_saving(
+    host: &dyn UiHost,
+    state: &BrowserState,
+    profile: &ProfileId,
+) -> bool {
+    offers_password_saving(&effective_manager(host, state, profile))
+}
+
 pub fn handed_over_note(effective: &str, plugins: &[ManagerPlugin]) -> Option<String> {
-    if effective == "ardia" {
+    if offers_password_saving(effective) {
         return None;
     }
     if effective == "none" {
@@ -2492,6 +2512,53 @@ mod tests {
             shared_choice_note(&["A".into(), "B".into(), "C".into()]).as_deref(),
             Some("Also applies to A and 2 others, which share this profile's browser data.")
         );
+    }
+
+    #[test]
+    fn settings_and_the_save_prompts_agree_on_whether_ardia_offers_to_save() {
+        let mut state = BrowserState::from_session(
+            ardia_state::persistence::session::SessionData::fresh(Default::default()),
+            1_795_000_000_000,
+        );
+        let profile = state.profile_order[0].clone();
+        let host = crate::mock::MockUiHost::new(std::sync::Arc::new(
+            ardia_state::BrowserStore::in_memory(state.clone(), ardia_state::ids::IdGen::new(1)),
+        ));
+        for official in [false, true] {
+            host.set_plugin_details(vec![PluginDetail {
+                name: "vault".into(),
+                title: "Vault".into(),
+                active: true,
+                password_manager: true,
+                official,
+                ..PluginDetail::default()
+            }]);
+            for (stored, offers) in [
+                (None, !official),
+                (Some("ardia"), true),
+                (Some("none"), false),
+                (Some("plugin:vault"), false),
+                (Some("plugin:gone"), true),
+            ] {
+                if let Some(listed) =
+                    std::sync::Arc::make_mut(&mut state.profiles).get_mut(&profile)
+                {
+                    std::sync::Arc::make_mut(listed).password_manager = stored.map(str::to_owned);
+                }
+                let effective = effective_manager(host.as_ref(), &state, &profile);
+                let plugins = host_manager_plugins(host.as_ref());
+                assert_eq!(
+                    ardia_offers_password_saving(host.as_ref(), &state, &profile),
+                    offers,
+                    "{stored:?} official={official}"
+                );
+                assert_eq!(
+                    handed_over_note(&effective, &plugins).is_none(),
+                    offers,
+                    "{stored:?} official={official}: the switch and the prompts agree"
+                );
+            }
+        }
     }
 
     #[test]

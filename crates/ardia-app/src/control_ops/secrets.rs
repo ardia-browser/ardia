@@ -7,22 +7,12 @@ use crate::coordinator::AppCoordinator;
 use crate::ipc::ControlError;
 
 fn manager_title(c: &AppCoordinator, t: &EngineTarget) -> Option<String> {
-    use ardia_ui::UiHost;
+    use ardia_ui::settings::extras::{choice_plugin, effective_choice, host_manager_plugins};
     let s = now(c);
-    let plugins: Vec<ardia_ui::settings::extras::ManagerPlugin> = c
-        .plugin_rows()
-        .into_iter()
-        .filter_map(|row| c.plugin_detail(&row.name))
-        .filter(|d| d.active && d.password_manager)
-        .map(|d| ardia_ui::settings::extras::ManagerPlugin {
-            name: d.name,
-            title: d.title,
-            built_in: d.official,
-        })
-        .collect();
+    let plugins = host_manager_plugins(c);
     let stored = ardia_ui::settings::extras::stored_choice(&s, &t.profile);
-    let effective = ardia_ui::settings::extras::effective_choice(stored.as_deref(), &plugins);
-    let name = ardia_ui::settings::extras::choice_plugin(&effective)?;
+    let effective = effective_choice(stored.as_deref(), &plugins);
+    let name = choice_plugin(&effective)?;
     plugins
         .into_iter()
         .find(|p| p.name == name)

@@ -860,9 +860,11 @@ test("on Windows the Agent check workflow uses the MSVC toolchain, lld-link, and
   assert.match(hosts, /inputs\.runner == 'windows-arm' && 'aarch64-pc-windows-msvc'/);
   assert.match(hosts, /\|\| '' \}\}$/, "macOS and Ubuntu keep rustup's own host");
   assert.match(toolchain, /rustup set default-host "\$AGENT_RUST_HOST"/);
-  assert.ok(toolchain.indexOf("rustup set default-host") < toolchain.indexOf("rustup toolchain install"), "the host is pinned before the toolchain installs");
-  assert.match(toolchain, /static\.rust-lang\.org\/rustup\/dist\/\$AGENT_RUST_HOST\/rustup-init\.exe/, "a missing rustup is installed for the runner's own MSVC host, never sh.rustup.rs's windows-gnu guess");
-  assert.match(toolchain, /--default-host "\$AGENT_RUST_HOST"/);
+  assert.ok(toolchain.indexOf("rustup set default-host") < toolchain.indexOf("rustup.sh toolchain install"), "the host is pinned before the toolchain installs");
+  assert.match(toolchain, /^ +RUSTUP_INIT_HOST="\$AGENT_RUST_HOST" \.agent-check-tools\/scripts\/ci\/rustup\.sh$/m, "a missing rustup is installed for the runner's own MSVC host, never sh.rustup.rs's windows-gnu guess");
+  const helper = readFileSync(join(here, "..", "ci", "rustup.sh"), "utf8");
+  assert.match(helper, /static\.rust-lang\.org\/rustup\/dist\/\$host\/rustup-init\$suffix/);
+  assert.match(helper, /--default-host "\$host"/);
   assert.match(toolchain, /\[ "\$host" = "\$AGENT_RUST_HOST" \]/);
   assert.match(toolchain, /CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=lld-link/);
   assert.match(toolchain, /CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_LINKER=lld-link/);

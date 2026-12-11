@@ -5,26 +5,8 @@ trap 'printf "%s\n" "$?" >"$RUST_TOOLCHAIN_STATUS.part" && mv "$RUST_TOOLCHAIN_S
 TOOLCHAIN=${TOOLCHAIN:-}
 COMPONENTS=${COMPONENTS:-}
 TARGET=${TARGET:-}
-read -r -a retry_delays <<<"${RUST_TOOLCHAIN_RETRY_DELAYS-5 15}"
-
-with_retries() {
-  local attempt=0 code
-  until "$@"; do
-    code=$?
-    if (( attempt >= ${#retry_delays[@]} )); then
-      echo "::error::$* failed with exit code $code after $((attempt + 1)) attempts"
-      return "$code"
-    fi
-    echo "::warning::$* failed with exit code $code on attempt $((attempt + 1)) of $((${#retry_delays[@]} + 1)); retrying in ${retry_delays[attempt]}s"
-    sleep "${retry_delays[attempt]}"
-    attempt=$((attempt + 1))
-  done
-}
-
-install_rustup() {
-  local init="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/rustup-init.sh"
-  curl --proto '=https' --tlsv1.2 -sSf -o "$init" https://sh.rustup.rs && sh "$init" -y --profile minimal --default-toolchain none --no-modify-path
-}
+# shellcheck source=SCRIPTDIR/../../../scripts/ci/rustup.sh
+source "$(dirname "${BASH_SOURCE[0]//\\//}")/../../../scripts/ci/rustup.sh"
 
 channel=$TOOLCHAIN
 wanted_components=$COMPONENTS
@@ -53,10 +35,7 @@ toolchain_ready() {
   done
 }
 
-if ! command -v rustup >/dev/null && [ ! -x "$HOME/.cargo/bin/rustup" ]; then
-  with_retries install_rustup
-fi
-export PATH="$HOME/.cargo/bin:$PATH"
+GITHUB_PATH="" ensure_rustup
 if toolchain_ready; then
   echo "Rust $channel with every requested component and target is already installed, so nothing is downloaded from static.rust-lang.org"
   if [ -n "$TOOLCHAIN" ]; then rustup override set "$TOOLCHAIN"; fi

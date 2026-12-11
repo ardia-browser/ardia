@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const REPO = fileURLToPath(new URL("../../", import.meta.url));
 const SCRIPT = join(REPO, ".github/actions/rust-env/toolchain.sh");
+const HELPER = join(REPO, "scripts/ci/rustup.sh");
 const ACTION = readFileSync(join(REPO, ".github/actions/rust-env/action.yml"), "utf8").replace(/\r\n/g, "\n");
 const HOST = "aarch64-apple-darwin";
 const PINNED_TOML = '[toolchain]\nchannel = "1.100.0"\ncomponents = ["rustfmt", "clippy"]\nprofile = "minimal"\n';
@@ -254,4 +255,126 @@ test("the toolchain cache restores before rustup starts, and only a push to main
   assert.match(restore.text, /path: \$\{\{ steps\.rustup-key\.outputs\.path \}\}/);
   const writers = ACTION.split(/\n(?=    - )/).filter((text) => /actions\/cache\/save@/.test(text) && /rustup/.test(text));
   assert.equal(writers.length, 1, "nothing else writes the toolchain cache");
+});
+
+const RAW_RUSTUP = /\brustup\s+(?:toolchain\s+install|component\s+add|target\s+add|install|update)\b|rustup-init|sh\.rustup\.rs/;
+
+export function rawRustupInstalls(root) {
+  const files = [
+    ...readdirSync(join(root, ".github/workflows")).filter((name) => /\.ya?ml$/.test(name)).map((name) => `.github/workflows/${name}`),
+    ...readdirSync(join(root, ".github/actions"), { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .flatMap((entry) => readdirSync(join(root, ".github/actions", entry.name)).map((name) => `.github/actions/${entry.name}/${name}`))
+      .filter((path) => /\.(?:ya?ml|sh)$/.test(path)),
+  ];
+  return files.flatMap((path) =>
+    readFileSync(join(root, path), "utf8")
+      .split(/\r?\n/)
+      .flatMap((line, index) => (RAW_RUSTUP.test(line.replace(/\bwith_retries\s+rustup\b/g, "")) ? [`${path}:${index + 1}: ${line.trim()}`] : [])),
+  );
+}
+
+test("workflows and actions install Rust only through scripts/ci/rustup.sh or rust-env, which retry every download", () => {
+  assert.deepEqual(rawRustupInstalls(REPO), [], "run scripts/ci/rustup.sh <rustup args> or use .github/actions/rust-env: a raw rustup download fails the job on the first static.rust-lang.org timeout");
+});
+
+test("the checker catches each way a workflow can download Rust without retries", () => {
+  const dir = mkdtempSync(join(tmpdir(), "rust-toolchain-scan-"));
+  try {
+    mkdirSync(join(dir, ".github/workflows"), { recursive: true });
+    mkdirSync(join(dir, ".github/actions/setup"), { recursive: true });
+    const raw = [
+      "rustup toolchain install --profile minimal",
+      "rustup component add clippy rustfmt",
+      "(cd packages/core-rs && rustup target add x86_64-unknown-linux-musl)",
+      'curl -fsSLo "$init" "https://static.rust-lang.org/rustup/dist/$HOST/rustup-init.exe"',
+      "curl -fsSL https://sh.rustup.rs | sh -s -- -y",
+      "rustup install stable",
+      "rustup update",
+    ];
+    const retried = [
+      "scripts/ci/rustup.sh toolchain install --profile minimal",
+      "../../scripts/ci/rustup.sh component add llvm-tools",
+      '"$GITHUB_WORKSPACE/scripts/ci/rustup.sh" target add x86_64-apple-darwin',
+      'RUSTUP_INIT_HOST="$AGENT_RUST_HOST" .agent-check-tools/scripts/ci/rustup.sh',
+      "rustup show active-toolchain",
+      "rustup set default-host x86_64-pc-windows-msvc",
+      "uses: ./.github/actions/rust-env",
+      'with_retries rustup toolchain install "$TOOLCHAIN" --profile minimal',
+    ];
+    writeFileSync(join(dir, ".github/workflows/ci.yml"), `jobs:\n  build:\n    steps:\n${[...raw, ...retried].map((line) => `      - run: ${line}`).join("\n")}\n`);
+    writeFileSync(join(dir, ".github/actions/setup/action.yml"), "runs:\n  steps:\n    - run: rustup target add wasm32-unknown-unknown\n");
+    writeFileSync(join(dir, ".github/actions/setup/install.sh"), "with_retries rustup component add clippy\ncurl https://sh.rustup.rs | sh\n");
+    const found = rawRustupInstalls(dir);
+    assert.deepEqual(found.map((hit) => hit.split(":").slice(0, 2).join(":")), [
+      ...raw.map((_, index) => `.github/workflows/ci.yml:${index + 4}`),
+      ".github/actions/setup/action.yml:3",
+      ".github/actions/setup/install.sh:2",
+    ]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function runHelper(args, { withRustup = true, env = {}, fails = {} } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "rustup-helper-"));
+  try {
+    const bin = join(dir, "bin");
+    const state = join(dir, "state");
+    const home = join(dir, "home");
+    for (const path of [bin, state, home]) mkdirSync(path);
+    writeFileSync(join(state, "rustup-source"), FAKE_RUSTUP);
+    if (withRustup) writeExecutable(join(bin, "rustup"), FAKE_RUSTUP);
+    writeExecutable(join(bin, "curl"), FAKE_CURL);
+    writeExecutable(join(bin, "sleep"), '#!/bin/bash\nprintf \'sleep %s\\n\' "$1" >>"$FAKE_STATE/calls"\n');
+    for (const [what, count] of Object.entries(fails)) writeFileSync(join(state, `${what}.fails`), String(count));
+    const githubPath = join(dir, "github-path");
+    writeFileSync(githubPath, "");
+    const result = spawnSync("bash", [HELPER, ...args], {
+      encoding: "utf8",
+      timeout: 30_000,
+      env: { PATH: `${bin}:/usr/bin:/bin`, HOME: home, RUNNER_TEMP: dir, FAKE_STATE: state, GITHUB_PATH: githubPath, ...env },
+    });
+    const calls = existsSync(join(state, "calls")) ? readFileSync(join(state, "calls"), "utf8").trim().split("\n").filter(Boolean) : [];
+    return { ...result, calls, githubPath: readFileSync(githubPath, "utf8"), home };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("scripts/ci/rustup.sh retries a rustup download 5 and 15 seconds apart and fails after three attempts", () => {
+  const recovered = runHelper(["component", "add", "llvm-tools"], { fails: { component: 2 } });
+  assert.equal(recovered.status, 0, recovered.stdout + recovered.stderr);
+  assert.deepEqual(recovered.calls, ["component add llvm-tools", "sleep 5", "component add llvm-tools", "sleep 15", "component add llvm-tools"]);
+  assert.match(recovered.stdout, /::warning::rustup component add llvm-tools failed with exit code 1 on attempt 2 of 3; retrying in 15s/);
+  const failed = runHelper(["target", "add", "x86_64-unknown-linux-musl"], { fails: { target: 99 } });
+  assert.equal(failed.status, 1);
+  assert.equal(failed.calls.filter((call) => call.startsWith("target add")).length, 3);
+  assert.match(failed.stdout, /::error::rustup target add x86_64-unknown-linux-musl failed with exit code 1 after 3 attempts/);
+  assert.equal(failed.githubPath, "", "a runner that already has rustup keeps its PATH");
+});
+
+test("scripts/ci/rustup.sh bootstraps a missing rustup with retries and hands its bin directory to later steps", () => {
+  const outcome = runHelper(["toolchain", "install"], { withRustup: false, env: { RUST_TOOLCHAIN_RETRY_DELAYS: "0 0" }, fails: { curl: 1 } });
+  assert.equal(outcome.status, 0, outcome.stdout + outcome.stderr);
+  const downloads = outcome.calls.filter((call) => call.startsWith("curl "));
+  assert.equal(downloads.length, 2);
+  assert.match(downloads[0], /--proto =https --tlsv1\.2 -sSf -o \S+\/rustup-init\.sh https:\/\/sh\.rustup\.rs$/);
+  assert.ok(outcome.calls.includes("toolchain install"));
+  assert.equal(outcome.githubPath, `${outcome.home}/.cargo/bin\n`);
+});
+
+test("scripts/ci/rustup.sh installs rustup for RUSTUP_INIT_HOST from static.rust-lang.org instead of guessing the host", () => {
+  const outcome = runHelper([], { withRustup: false, env: { RUSTUP_INIT_HOST: "x86_64-pc-windows-msvc" } });
+  assert.equal(outcome.status, 0, outcome.stdout + outcome.stderr);
+  const download = outcome.calls.find((call) => call.startsWith("curl "));
+  assert.match(download, /-o \S+\/rustup-init\.exe https:\/\/static\.rust-lang\.org\/rustup\/dist\/x86_64-pc-windows-msvc\/rustup-init\.exe$/);
+  assert.ok(!outcome.calls.some((call) => /sh\.rustup\.rs/.test(call)));
+});
+
+test("scripts/ci/rustup.sh -h prints its usage and runs nothing", () => {
+  const outcome = runHelper(["-h"]);
+  assert.equal(outcome.status, 0);
+  assert.match(outcome.stdout, /scripts\/ci\/rustup\.sh toolchain install \[args\]/);
+  assert.deepEqual(outcome.calls, []);
 });

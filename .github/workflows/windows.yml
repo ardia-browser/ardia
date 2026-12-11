@@ -33,6 +33,7 @@ on:
       - "scripts/verify-packaged-features.mjs"
       - "scripts/lib/instance.mjs"
       - ".github/workflows/windows.yml"
+      - "scripts/ci/rustup.sh"
       - ".github/actions/rust-env/**"
       - ".github/actions/rust-cache-save/**"
       - ".github/actions/ubo/**"

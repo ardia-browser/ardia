@@ -37,6 +37,7 @@ on:
       - "tools/lint-rules/**"
       - "scripts/agent/deadline"
       - "scripts/ci/metal-toolchain.sh"
+      - "scripts/ci/rustup.sh"
       - "scripts/ci/free-disk.sh"
       - "scripts/ci/gpui-tests.py"
       - "scripts/ci/gpui-tests.test.py"
@@ -119,7 +120,7 @@ jobs:
       - id: scope
         name: Select crates
         run: |
-          rustup toolchain install --profile minimal
+          scripts/ci/rustup.sh toolchain install --profile minimal
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             git rev-parse --verify HEAD^2 >/dev/null
             python3 -I scripts/ci/gpui-plan.py --base HEAD^1

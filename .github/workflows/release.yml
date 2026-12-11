@@ -242,8 +242,9 @@ jobs:
           [ "$(git -C "$tree" rev-parse HEAD)" = "$PORT_SHA" ] || { echo "::error::the port checkout isn't the commit preflight checked ($PORT_SHA)"; exit 1; }
           [ -f "$tree/crates/ardia-app/Cargo.toml" ] || { echo "::error::no crates/ardia-app at the port commit $PORT_SHA"; exit 1; }
           echo "GPUI_TREE=$tree" >> "$GITHUB_ENV"
-          command -v rustup >/dev/null || { curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none; echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"; export PATH="$HOME/.cargo/bin:$PATH"; }
-          if ! (cd "$tree" && rustup show active-toolchain); then (cd "$tree" && rustup toolchain install); fi
+          "$GITHUB_WORKSPACE/scripts/ci/rustup.sh"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          if ! (cd "$tree" && rustup show active-toolchain); then (cd "$tree" && "$GITHUB_WORKSPACE/scripts/ci/rustup.sh" toolchain install); fi
           "$GITHUB_WORKSPACE/scripts/ci/metal-toolchain.sh"
           echo "- GPUI port: \`$(git -C "$tree" rev-parse HEAD)\`, engine \`$("$tree/engine/engine-key.sh" --platform macos | cut -c1-12)\`" >> "$GITHUB_STEP_SUMMARY"
       - id: xcode
@@ -617,9 +618,10 @@ jobs:
         if: steps.engine.outputs.available == 'true'
         run: |
           [ -f "$GPUI_TREE/crates/ardia-app/Cargo.toml" ] || { echo "::error::no crates/ardia-app at the port commit"; exit 1; }
-          command -v rustup >/dev/null || { curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none; echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"; export PATH="$HOME/.cargo/bin:$PATH"; }
-          if ! (cd "$GPUI_TREE" && rustup show active-toolchain); then (cd "$GPUI_TREE" && rustup toolchain install); fi
-          (cd "$GPUI_TREE" && rustup target add x86_64-apple-darwin)
+          "$GITHUB_WORKSPACE/scripts/ci/rustup.sh"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          if ! (cd "$GPUI_TREE" && rustup show active-toolchain); then (cd "$GPUI_TREE" && "$GITHUB_WORKSPACE/scripts/ci/rustup.sh" toolchain install); fi
+          (cd "$GPUI_TREE" && "$GITHUB_WORKSPACE/scripts/ci/rustup.sh" target add x86_64-apple-darwin)
           "$GITHUB_WORKSPACE/scripts/ci/metal-toolchain.sh"
           echo "- Intel Mac: GPUI port \`$(git -C "$GPUI_TREE" rev-parse HEAD)\`, engine \`$("$GPUI_TREE/engine/engine-key.sh" --platform macos | cut -c1-12)\` (mac-x64)" >> "$GITHUB_STEP_SUMMARY"
       - id: xcode
@@ -1009,8 +1011,9 @@ jobs:
         working-directory: packages/core-rs
         run: |
           set -euo pipefail
-          command -v rustup >/dev/null || { curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none; echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"; export PATH="$HOME/.cargo/bin:$PATH"; }
-          rustup show active-toolchain >/dev/null 2>&1 || rustup toolchain install
+          "$GITHUB_WORKSPACE/scripts/ci/rustup.sh"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustup show active-toolchain >/dev/null 2>&1 || "$GITHUB_WORKSPACE/scripts/ci/rustup.sh" toolchain install
           cargo build --locked --release -p ardia-update-verify
       - name: Sign the Windows update feed
         env:

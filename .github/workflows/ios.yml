@@ -23,6 +23,7 @@ on:
       - "apps/phone/android/ardia-design/src/main/java/com/ardia/design/FrostedStyle.kt"
       - "packages/phone/android/src/main/java/com/ardia/phone/LiquidGlass.kt"
       - ".github/workflows/ios.yml"
+      - "scripts/ci/rustup.sh"
       - "scripts/ci/ios-changes.sh"
       - "scripts/ci/pod-install.sh"
   push:

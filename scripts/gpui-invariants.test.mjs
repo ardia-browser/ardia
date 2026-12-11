@@ -603,9 +603,10 @@ function withoutShadows(body, name, after) {
   if (!/^(?:self\.)?\w+$/.test(name)) return body;
   const bare = name.replace(/^self\./, "");
   let unshadowed = body;
-  for (const declaration of body.matchAll(new RegExp(String.raw`(?:\b(if\s+|while\s+)?(?:let|var)\s+(?:mut\s+)?|(?<=(?:^|[;{}])[\w\s]*)\w\s*\*\s*)${bare}\b(?!\s*[.[(])`, "g"))) {
+  for (const declaration of body.matchAll(new RegExp(String.raw`(?:\b(?:let|var)\s+(?:mut\s+)?|(?<=(?:^|[;{}])[\w\s]*)\w\s*\*\s*)${bare}\b(?!\s*[.[(])`, "g"))) {
     if (declaration.index < after) continue;
-    const scope = declaration[1] === undefined ? declaration.index : body.indexOf("{", declaration.index) + 1;
+    const conditional = /\b(?:if|while)\b[^;{}]*$/.test(body.slice(statementStart(body, declaration.index) + 1, declaration.index));
+    const scope = conditional ? body.indexOf("{", declaration.index) + 1 : declaration.index;
     const [, end] = enclosingBlock(body, scope);
     unshadowed = unshadowed.slice(0, declaration.index)
       + unshadowed.slice(declaration.index, end).replace(new RegExp(String.raw`(?<![\w.])${bare}\b`, "g"), (word) => " ".repeat(word.length))
@@ -707,7 +708,7 @@ test("the text field rule ignores labels, read-only fields, comments and strings
     "fn f() { let t = if a { x } else { NSTextField::new(mtm) }; t.setUsesSingleLineMode(true); t.cell().unwrap().setScrollable(true); }",
     "{ NSTextField *field = [NSTextField new]; CGFloat w = 2 * field.intrinsicContentSize.width; field.usesSingleLineMode = YES; field.cell.scrollable = YES; }",
     "final class C: NSViewController { private let field = NSTextField(frame: .zero); override func viewDidLoad() { self.field.usesSingleLineMode = true; self.field.cell?.isScrollable = true } }",
-    "func make() {\n  let field = NSTextField(frame: .zero)\n  if let field = other { print(field) }\n  field.usesSingleLineMode = true\n  field.cell?.isScrollable = true\n}",
+    "func make() {\n  let field = NSTextField(frame: .zero)\n  if let a = b, let field = other { print(field) }\n  field.usesSingleLineMode = true\n  field.cell?.isScrollable = true\n}",
   ]) assert.deepEqual(wrappingTextFields(source), [], source);
   for (const source of [
     "fn f() { let t = NSTextField::new(mtm); { let t = other(); t.setUsesSingleLineMode(true); t.cell().unwrap().setScrollable(true); } }",

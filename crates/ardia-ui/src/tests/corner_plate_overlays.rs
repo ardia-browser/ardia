@@ -465,13 +465,17 @@ fn lowered_toast_gap() -> f32 {
 }
 
 fn bare_layout(width: f32) -> crate::window::layout::ChromeLayout {
+    bare_layout_on(width, false)
+}
+
+fn bare_layout_on(width: f32, trailing: bool) -> crate::window::layout::ChromeLayout {
     crate::window::layout::chrome_layout(crate::window::layout::LayoutInput {
         width,
         height: 800.0,
         layout: ardia_state::model::EffectiveLayout::ArcSidebar,
         inset: 9.0,
         sidebar_width: 236.0,
-        trailing: false,
+        trailing,
         dock: 0.0,
         peek: 0.0,
         compact: false,
@@ -582,5 +586,38 @@ fn the_extension_popup_fallback_clears_the_plate_where_it_is_finally_drawn() {
             !touches(entering, plate),
             "{case}: the popup at {entering:?} crosses the plate {plate:?}"
         );
+    }
+}
+
+#[test]
+fn the_downloads_popover_without_its_sidebar_button_opens_below_the_corner_plate() {
+    use crate::popovers::downloads::{MARGIN, clear_of_corner_plate, place};
+    use crate::window::caption_buttons::page_corner_plate;
+    use crate::window::layout::Rect;
+    let [windows, linux, ..] = desktops();
+    for (desktop, platform, buttons) in [windows, linux] {
+        let _drawn = Drawn::on(platform, buttons);
+        for trailing in [true, false] {
+            let layout = bare_layout_on(1280.0, trailing);
+            let case = format!("{desktop}, sidebar on the right {trailing}");
+            let plate = page_corner_plate(&layout).unwrap_or_else(|| panic!("{case}: a plate"));
+            let fallback = place((layout.width, layout.height), None, false, trailing, false);
+            let placed = clear_of_corner_plate(fallback, Some(plate));
+            let top = placed.top.expect("the fallback opens downward");
+            let opening = Rect::new(placed.left, top - MARGIN / 2.0, placed.width, 120.0);
+            assert!(
+                !touches(opening, plate),
+                "{case}: the popover opening at {opening:?} crosses the plate {plate:?}"
+            );
+            if placed.left + placed.width <= plate.x {
+                assert_eq!(placed, fallback, "{case}: clear of the plate it stays put");
+            } else {
+                assert_eq!(top, plate.bottom() + MARGIN, "{case}");
+                assert_eq!(
+                    placed.room,
+                    fallback.room - (top - fallback.top.unwrap_or(top))
+                );
+            }
+        }
     }
 }

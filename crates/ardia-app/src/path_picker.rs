@@ -82,9 +82,12 @@ impl PathPickers {
         self.waiting.contains_key(&id)
     }
 
+    pub fn take(&mut self, id: u64) -> Option<oneshot::Sender<Picked>> {
+        self.waiting.remove(&id)
+    }
+
     pub fn answer(&mut self, id: u64, picked: Picked) -> bool {
-        self.waiting
-            .remove(&id)
+        self.take(id)
             .is_some_and(|answer| answer.send(picked).is_ok())
     }
 }
@@ -144,7 +147,8 @@ impl AppCoordinator {
     }
 
     pub(crate) fn answer_path_picker(&self, id: u64, picked: Picked) {
-        if !self.bridge.lock().path_pickers.answer(id, picked) {
+        let waiting = self.bridge.lock().path_pickers.take(id);
+        if !waiting.is_some_and(|answer| answer.send(picked).is_ok()) {
             log::debug!("a path picker answered after its asker stopped waiting");
         }
     }

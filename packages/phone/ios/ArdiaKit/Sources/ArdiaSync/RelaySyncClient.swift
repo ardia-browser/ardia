@@ -72,11 +72,15 @@ public final class RelaySyncClient: @unchecked Sendable {
 
   public static func isAllowedURL(_ raw: String) -> Bool {
     let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-    return trimmed.hasPrefix("https://")
-      || trimmed.hasPrefix("http://127.0.0.1:")
-      || trimmed.hasPrefix("http://localhost:")
-      || trimmed == "http://127.0.0.1"
-      || trimmed == "http://localhost"
+    guard let parts = URLComponents(string: trimmed),
+      let host = parts.host?.lowercased(), !host.isEmpty,
+      parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil
+    else { return false }
+    switch parts.scheme?.lowercased() {
+    case "https": return true
+    case "http": return host == "127.0.0.1" || host == "localhost"
+    default: return false
+    }
   }
 
   public static func base64URL(_ data: Data) -> String {

@@ -17,6 +17,12 @@
 # address held a connect for 75 seconds, so pod install runs with a temporary CURL_HOME (gone when this exits) whose
 # .curlrc keeps any existing one and adds a 15-second connect timeout and 4 retries 2 seconds apart on any error,
 # plus ipv4 when a 5-second IPv4 probe of repo.reactnative.dev answers, so a host with only IPv6 still works.
+#
+# When React Native's probe for its prebuilt core, dependencies or Hermes still can't connect, pod install quietly
+# builds them from source, exits 0 and rewrites Podfile.lock. A run whose output shows that fallback counts as failed:
+# the committed Podfile.lock is put back, Pods/Local Podspecs is cleared so CocoaPods evaluates the React Native and
+# Hermes podspecs again instead of reusing the source-build ones it cached, and pod install is tried again. Three
+# fallbacks fail the step naming the network instead of leaving a changed lockfile to blame the pull request.
 set -uo pipefail
 case "${1:-}" in -h | --help) awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"; exit 0 ;; esac
 
@@ -37,8 +43,16 @@ if [ "$key_only" = true ]; then
   exit 0
 fi
 
-curl_home=$(mktemp -d)
-trap 'rm -rf "$curl_home"' EXIT
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+curl_home="$work/curl-home"
+mkdir "$curl_home"
+lock="$ios/Podfile.lock"
+if [ -f "$lock" ] && ! cp "$lock" "$work/Podfile.lock"; then
+  echo "pod-install: couldn't back up $lock" >&2
+  exit 1
+fi
+fallback='No prebuilt artifacts found, reverting to building from source|\[Hermes\] Using the latest commit from'
 existing_curlrc="${CURL_HOME:-$HOME}/.curlrc"
 {
   if [ -f "$existing_curlrc" ]; then
@@ -52,8 +66,16 @@ existing_curlrc="${CURL_HOME:-$HOME}/.curlrc"
 } > "$curl_home/.curlrc"
 
 for attempt in 1 2 3; do
-  (cd "$ios" && CURL_HOME="$curl_home" LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 pod install) && break
-  if [ "$attempt" = 3 ]; then
+  if (cd "$ios" && CURL_HOME="$curl_home" LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 pod install) 2>&1 | tee "$work/output"; then
+    grep -Eq "$fallback" "$work/output" || break
+    [ -f "$work/Podfile.lock" ] && cp "$work/Podfile.lock" "$lock"
+    rm -rf "$ios/Pods/Local Podspecs"
+    echo "pod-install: React Native couldn't reach its prebuilt artifacts and fell back to building from source; put back the committed Podfile.lock" >&2
+    if [ "$attempt" = 3 ]; then
+      echo "pod-install: React Native fell back to building from source 3 times in $ios: the network to repo.reactnative.dev or Maven failed, not the lockfile" >&2
+      exit 1
+    fi
+  elif [ "$attempt" = 3 ]; then
     echo "pod-install: pod install failed 3 times in $ios" >&2
     exit 1
   fi

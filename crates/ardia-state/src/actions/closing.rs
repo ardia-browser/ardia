@@ -785,6 +785,16 @@ impl Tx<'_> {
         last_closes_window: bool,
         record: bool,
     ) {
+        self.close_tabs_keeping(ids, last_closes_window, record, &HashSet::new());
+    }
+
+    pub(super) fn close_tabs_keeping(
+        &mut self,
+        ids: &[TabId],
+        last_closes_window: bool,
+        record: bool,
+        keep: &HashSet<TabId>,
+    ) {
         let peeks: Vec<WindowId> = ids
             .iter()
             .filter_map(|id| self.s.tabs.get(id))
@@ -818,11 +828,12 @@ impl Tx<'_> {
             if view.iter().any(|t| gone.contains(t))
                 && view.iter().all(|t| {
                     gone.contains(t)
-                        || self
-                            .s
-                            .tabs
-                            .get(*t)
-                            .is_some_and(|t| self.s.ignored_on_close(t))
+                        || (!keep.contains(*t)
+                            && self
+                                .s
+                                .tabs
+                                .get(*t)
+                                .is_some_and(|t| self.s.ignored_on_close(t)))
                 })
             {
                 let closing_blank = view

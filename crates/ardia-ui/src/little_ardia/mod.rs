@@ -795,6 +795,15 @@ impl LittleArdiaWindowView {
     }
 
     fn run_command(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if crate::plugins::commands::is_action(id) {
+            let private = crate::chrome_slots::private_window(self.window_id.as_str())
+                || self
+                    .state
+                    .window(self.window_id.as_str())
+                    .is_some_and(|w| w.profile_id.is_incognito());
+            crate::plugins::commands::run_action(id, private, cx);
+            return;
+        }
         if !handles_command(id) {
             log::debug!("{id} does nothing in Little Ardia");
             return;

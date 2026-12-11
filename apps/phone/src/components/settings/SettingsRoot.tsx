@@ -1,7 +1,7 @@
 import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import Animated, { FadeIn, ReduceMotion, FadeOut, LayoutAnimationConfig } from "react-native-reanimated";
 import { destinationWords, dismissWords } from "../../lib/sharedWords";
-import { closeSettings, pushSettings } from "../../state/settings/nav";
+import { pushSettings, requestCloseSettings, selectSettingsCategory, type SettingsCategory } from "../../state/settings/nav";
 import { useSyncStatus } from "../../state/sync/hooks";
 import { syncOffered } from "../../state/sync/offer";
 import { syncRowSubtitle } from "../../state/sync/syncRules";
@@ -10,38 +10,39 @@ import { BarButton, Group, IconTile, NavRow, SettingsPage } from "./SettingsKit"
 import { SettingsPaneList } from "./SettingsPanes";
 import { usePasswordsOffered } from "../../state/settings/passwords";
 
-export function SettingsRoot() {
+export function SettingsRoot({ sidebar = false, selected = null }: { sidebar?: boolean; selected?: SettingsCategory | null }) {
   const stacks = useWindowDimensions().fontScale >= settingsLayout.accessibilityFontScale;
   const material = useDesign() === "material";
   const passwords = usePasswordsOffered();
+  const openCategory = (page: SettingsCategory) => sidebar ? selectSettingsCategory(page) : pushSettings({ page });
   return (
     <SettingsPage
       title={destinationWords.settings}
-      mediumAppBar={material}
-      onClose={material ? closeSettings : undefined}
-      trailing={material ? undefined : <BarButton title={dismissWords.done} emphasized onPress={closeSettings} />}
+      mediumAppBar={material && !sidebar}
+      onClose={material ? requestCloseSettings : undefined}
+      trailing={material ? undefined : <BarButton title={dismissWords.done} emphasized onPress={requestCloseSettings} />}
     >
       {syncOffered() ? (
         <Group>
-          {material ? <MaterialSyncRow /> : <SyncCard stacks={stacks} />}
+          {material ? <MaterialSyncRow selected={sidebar ? selected === "sync" : undefined} onPress={() => openCategory("sync")} /> : <SyncCard stacks={stacks} selected={sidebar ? selected === "sync" : undefined} onPress={() => openCategory("sync")} />}
         </Group>
       ) : null}
       {passwords ? (
         <Group>
-          <NavRow title="Passwords" icon="lockFill" tint={settingsTint.green} onPress={() => pushSettings({ page: "passwords" })} />
+          <NavRow title="Passwords" icon="lockFill" tint={settingsTint.green} chevron={!sidebar} selected={sidebar ? selected === "passwords" : undefined} onPress={() => openCategory("passwords")} />
         </Group>
       ) : null}
-      <SettingsPaneList />
+      <SettingsPaneList sidebar={sidebar} selected={selected} onSelect={openCategory} />
     </SettingsPage>
   );
 }
 
-function MaterialSyncRow() {
+function MaterialSyncRow({ selected, onPress }: { selected?: boolean; onPress: () => void }) {
   const line = syncRowSubtitle(useSyncStatus());
-  return <NavRow title={destinationWords.sync} icon="macAndPhone" value={line.text} onPress={() => pushSettings({ page: "sync" })} />;
+  return <NavRow title={destinationWords.sync} icon="macAndPhone" value={line.text} selected={selected} onPress={onPress} />;
 }
 
-function SyncCard({ stacks }: { stacks: boolean }) {
+function SyncCard({ stacks, selected, onPress }: { stacks: boolean; selected?: boolean; onPress: () => void }) {
   const theme = useTheme();
   const warningInk = useWarningInk();
   const status = useSyncStatus();
@@ -51,8 +52,9 @@ function SyncCard({ stacks }: { stacks: boolean }) {
       accessibilityRole="button"
       accessibilityLabel={destinationWords.sync}
       accessibilityValue={{ text: line.text }}
-      onPress={() => pushSettings({ page: "sync" })}
-      style={styles.syncCard}
+      accessibilityState={selected === undefined ? undefined : { selected }}
+      onPress={onPress}
+      style={[styles.syncCard, selected ? { backgroundColor: theme.fieldFill } : null]}
     >
       <View testID="syncCardContent" style={[styles.fill, stacks ? styles.syncStacked : styles.syncBeside]}>
         <IconTile icon="macAndPhone" tint={settingsTint.sync} side={stacks ? settingsLayout.syncTileLarge : settingsLayout.syncTile} />
@@ -72,7 +74,7 @@ function SyncCard({ stacks }: { stacks: boolean }) {
           </LayoutAnimationConfig>
         </View>
       </View>
-      <Symbol name="chevronRight" size={14} color={theme.tertiaryLabel} />
+      {selected === undefined ? <Symbol name="chevronRight" size={14} color={theme.tertiaryLabel} /> : null}
     </Press>
   );
 }

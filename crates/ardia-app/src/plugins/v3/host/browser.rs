@@ -4,6 +4,7 @@ use std::sync::{Arc, Weak};
 
 use ardia_shell::{HostModule, Signature};
 use ardia_state::model::TabPin;
+use ardia_state::windows::WindowKind;
 use ardia_state::{Action, BrowserState, NewTab, ProfileId, TabId, WindowId};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
@@ -551,6 +552,83 @@ fn parse_pin(value: Option<&Value>) -> Option<TabPin> {
     }
 }
 
+fn holds_a_layout(state: &BrowserState, window: &WindowId) -> bool {
+    state
+        .window(window.as_str())
+        .is_some_and(|listed| matches!(listed.kind, WindowKind::Main | WindowKind::Incognito))
+}
+
+fn focused_layout_window(state: &BrowserState, private_windows: bool) -> Option<WindowId> {
+    state
+        .focus_order
+        .iter()
+        .chain(state.window_order.iter())
+        .filter(|window| holds_a_layout(state, window))
+        .find(|window| window_visible(state, window, private_windows))
+        .cloned()
+}
+
+fn layout_window(
+    state: &BrowserState,
+    options: &serde_json::Map<String, Value>,
+    private_windows: bool,
+) -> Result<Option<WindowId>, String> {
+    let Some(raw) = options.get("windowId").and_then(Value::as_str) else {
+        return Ok(focused_layout_window(state, private_windows));
+    };
+    let window = WindowId::new(raw);
+    if !window_visible(state, &window, private_windows) {
+        return Err(format!("there's no window {raw}"));
+    }
+    if !holds_a_layout(state, &window) {
+        return Err(format!("window {raw} isn't a main or private window"));
+    }
+    Ok(Some(window))
+}
+
+fn restore_layout(
+    ctx: &PluginCtx,
+    options: &serde_json::Map<String, Value>,
+) -> Result<Value, String> {
+    let state = ctx.env.state().ok_or(STOPPED)?;
+    let private_windows = ctx.effective.private_windows;
+    let window =
+        layout_window(&state, options, private_windows)?.ok_or("there's no browser window open")?;
+    let browser = ctx.manifest.capabilities.browser;
+    let restore = super::layout::parse_restore(
+        options,
+        |url| {
+            if browser {
+                plugin_browser_url(url)
+            } else {
+                plugin_openable_url(url)
+            }
+        },
+        |profile| checked_profile(profile, private_windows),
+    )?;
+    let count = restore.layout.tabs.len();
+    ctx.audit
+        .record("tabs", &format!("restoreLayout ({count} tabs)"));
+    if count == 0 {
+        return Ok(json!({ "tabIds": [], "groupIds": [] }));
+    }
+    let outcome = ctx.env.dispatch_outcome(Action::RestoreLayout {
+        window,
+        layout: Box::new(restore.layout),
+        close_others: restore.close_others,
+    })?;
+    let made = outcome.layout.unwrap_or_default();
+    ardia_telemetry::counts::add("plugin_layout_restored_tabs", made.tabs.len() as u64);
+    Ok(json!({
+        "tabIds": made.tabs.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        "groupIds": made
+            .groups
+            .iter()
+            .map(|g| g.as_ref().map(ToString::to_string))
+            .collect::<Vec<_>>(),
+    }))
+}
+
 pub fn tabs_module(ctx: &Arc<PluginCtx>) -> HostModule {
     tabs_module_with_watch(ctx, true)
 }
@@ -566,6 +644,7 @@ pub fn tabs_module_with_watch(ctx: &Arc<PluginCtx>, watch: bool) -> HostModule {
     let close_ctx = Arc::clone(ctx);
     let navigate_ctx = Arc::clone(ctx);
     let restore_ctx = Arc::clone(ctx);
+    let layout_ctx = Arc::clone(ctx);
     HostModule::new(TABS)
         .doc("The active tab, full tab layout metadata, and live tab events.")
         .sync_fn(
@@ -703,113 +782,45 @@ pub fn tabs_module_with_watch(ctx: &Arc<PluginCtx>, watch: bool) -> HostModule {
                 });
             },
         )
+        .sync_fn(
+            "layout",
+            Signature::new()
+                .opt_param("options", "{ windowId?: string; profile?: string }")
+                .returns(format!("{} | null", super::layout::layout_type())),
+            move |args| {
+                let options = options_arg(&args, 0);
+                let state = layout_ctx.env.state().ok_or(STOPPED)?;
+                let private_windows = layout_ctx.effective.private_windows;
+                let Some(window) = layout_window(&state, &options, private_windows)? else {
+                    return Ok(Value::Null);
+                };
+                let profile = checked_profile(
+                    options.get("profile").and_then(Value::as_str),
+                    private_windows,
+                )?;
+                let Some(layout) =
+                    ardia_state::saved_layout::SavedLayout::of(&state, &window, profile.as_ref())
+                else {
+                    return Ok(Value::Null);
+                };
+                super::layout::fits_a_restore(&layout)?;
+                Ok(super::layout::layout_json(&layout))
+            },
+        )
         .async_fn(
             "restoreLayout",
             Signature::new()
-                .param(
-                    "options",
-                    "{ windowId?: string; profile?: string; closeOthers?: boolean; tabs: Array<{ url: string; pin?: \"tile\" | \"row\" | boolean; pinKind?: \"tile\" | \"row\" | null; homeUrl?: string | null; profile?: string; active?: boolean }> }",
-                )
-                .returns("{ tabIds: string[] }"),
+                .param("options", super::layout::restore_type())
+                .returns("{ tabIds: string[]; groupIds: (string | null)[] }"),
             move |args, responder| {
                 restore_ctx.io(responder, move |ctx| {
-                    let options = options_arg(&args, 0);
-                    let state = ctx.env.state().ok_or(STOPPED)?;
-                    let window = match options.get("windowId").and_then(Value::as_str) {
-                        Some(raw) => {
-                            let window = WindowId::new(raw);
-                            if !window_visible(&state, &window, ctx.effective.private_windows) {
-                                return Err(format!("there's no window {raw}"));
-                            }
-                            window
-                        }
-                        None => focused_window(&state, ctx.effective.private_windows)
-                            .ok_or("there's no browser window open")?,
-                    };
-                    let default_profile = checked_profile(
-                        options.get("profile").and_then(Value::as_str),
-                        ctx.effective.private_windows,
-                    )?;
-                    let close_others = options
-                        .get("closeOthers")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false);
-                    let existing: Vec<TabId> = if close_others {
-                        state
-                            .window(window.as_str())
-                            .map(|w| w.tab_ids.clone())
-                            .unwrap_or_default()
+                    let restored = restore_layout(ctx, &options_arg(&args, 0));
+                    ardia_telemetry::counts::count(if restored.is_ok() {
+                        "plugin_layout_restores"
                     } else {
-                        Vec::new()
-                    };
-                    let entries = options
-                        .get("tabs")
-                        .and_then(Value::as_array)
-                        .ok_or("tabs must be an array")?;
-                    ctx.audit
-                        .record("tabs", &format!("restoreLayout ({} tabs)", entries.len()));
-                    let mut created = Vec::new();
-                    let mut active_target: Option<TabId> = None;
-                    for entry in entries {
-                        let Some(raw_url) = entry.get("url").and_then(Value::as_str) else {
-                            continue;
-                        };
-                        let url = if ctx.manifest.capabilities.browser {
-                            plugin_browser_url(raw_url)?
-                        } else {
-                            plugin_openable_url(raw_url)?
-                        };
-                        let pin = parse_pin(entry.get("pin").or_else(|| entry.get("pinKind")));
-                        let home_url = match entry
-                            .get("homeUrl")
-                            .and_then(Value::as_str)
-                            .filter(|raw| !raw.is_empty())
-                        {
-                            Some(raw) if pin.is_some() => {
-                                let checked = if ctx.manifest.capabilities.browser {
-                                    plugin_browser_url(raw)?
-                                } else {
-                                    plugin_openable_url(raw)?
-                                };
-                                Some(checked)
-                            }
-                            _ => None,
-                        };
-                        let profile = checked_profile(
-                            entry.get("profile").and_then(Value::as_str),
-                            ctx.effective.private_windows,
-                        )?
-                        .or_else(|| default_profile.clone());
-                        let tab = ctx.env.dispatch(Action::NewTab {
-                            window: window.clone(),
-                            tab: NewTab {
-                                url: Some(url),
-                                pinned_url: home_url,
-                                profile,
-                                pin,
-                                background: true,
-                                ..NewTab::default()
-                            },
-                        })?;
-                        if let Some(tab) = tab {
-                            if entry.get("active").and_then(Value::as_bool) == Some(true) {
-                                active_target = Some(tab.clone());
-                            }
-                            created.push(tab);
-                        }
-                    }
-                    if close_others && !existing.is_empty() && !created.is_empty() {
-                        let _ = ctx.env.dispatch(Action::CloseTabs {
-                            tabs: existing,
-                            last_closes_window: false,
-                        });
-                    }
-                    if let Some(tab) = active_target.or_else(|| created.last().cloned()) {
-                        let _ = ctx.env.dispatch(Action::ActivateTab { tab });
-                    }
-                    Ok(json!({
-                        "tabIds": created.into_iter().map(|id| id.to_string()).collect::<Vec<_>>()
-                    }))
+                        "plugin_layout_restores_refused"
+                    });
+                    restored
                 });
             },
         )

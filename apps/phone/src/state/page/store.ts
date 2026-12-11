@@ -19,6 +19,7 @@ type PageUi = {
   menuPage: MenuPage;
   menuDocked: boolean;
   menuSite: MenuSite | null;
+  menuOpenInAppUrl: string | null;
   menuTranslation: MenuTranslation | null;
   translationAsk: TranslationAsk | null;
   titleFeedback: string | null;
@@ -37,6 +38,7 @@ export const usePageUi = create<PageUi>()(() => ({
   menuPage: "main",
   menuDocked: false,
   menuSite: null,
+  menuOpenInAppUrl: null,
   menuTranslation: null,
   translationAsk: null,
   titleFeedback: null,

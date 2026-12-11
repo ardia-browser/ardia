@@ -503,6 +503,49 @@ test("hard-coded white surfaces are caught however they reach the paint call", (
   assert.deepEqual(unthemedSurfaces("// div().bg(gpui::white())\n#[cfg(test)]\nmod tests {\n    fn t() { div().bg(gpui::white()); }\n}"), []);
 });
 
+function functionBody(code, name) {
+  const start = new RegExp(`\\bfn ${name}\\b`).exec(code);
+  if (!start) return null;
+  const open = code.indexOf("{", start.index);
+  for (let at = open, depth = 0; at < code.length; at++) {
+    if (code[at] === "{") depth++;
+    else if (code[at] === "}" && --depth === 0) return code.slice(open, at + 1);
+  }
+  return null;
+}
+
+const floatingCards = { [`${ui}/sidebar/mod.rs`]: "floating_sidebar", [`${ui}/sidebar/tab_strip.rs`]: "strip_peek" };
+
+function driftingFloatingCard(source, name) {
+  const body = functionBody(blankLiterals(withoutComments(source)), name);
+  if (!body) return [`${name} is missing`];
+  return [
+    ...(/\bfloating_card\s*\(/.test(body) ? [] : ["skips peek_backdrop::floating_card"]),
+    ...(/\.rounded\s*\(\s*px\s*\(\s*[\d.]+/.test(body) ? ["hard-codes its corner radius"] : []),
+    ...(/\b(?:left|top|right)\s*\(\s*px\s*\(\s*[\d.]+/.test(body) ? ["hard-codes its edge inset"] : []),
+    ...(/\bPEEK_(?:LEFT|TOP)\b/.test(body) ? ["places itself with a private inset constant"] : []),
+  ].map((problem) => `${name} ${problem}`);
+}
+
+test("floating sidebar and strip cards take their inset, corner and surface from PageFrame", () => {
+  const problems = Object.entries(floatingCards).flatMap(([path, name]) => driftingFloatingCard(read(path), name));
+  assert.deepEqual(problems, []);
+});
+
+test("the floating card rule rejects the drift it targets", () => {
+  const shared = "fn strip_peek(c: &Chrome) -> AnyElement { floating_card(div(), c.look, card, body) }";
+  assert.deepEqual(driftingFloatingCard(shared, "strip_peek"), []);
+  assert.deepEqual(driftingFloatingCard("fn strip_peek() { page_hole_shell(div(), 12.).left(px(PEEK_LEFT)).rounded(px(12.)) }", "strip_peek"), [
+    "strip_peek skips peek_backdrop::floating_card",
+    "strip_peek hard-codes its corner radius",
+    "strip_peek places itself with a private inset constant",
+  ]);
+  assert.deepEqual(driftingFloatingCard("fn strip_peek() { floating_card(div().top(px(4.0)), look, card, body) }", "strip_peek"), [
+    "strip_peek hard-codes its edge inset",
+  ]);
+  assert.deepEqual(driftingFloatingCard("fn other() {}", "strip_peek"), ["strip_peek is missing"]);
+});
+
 const releaseSmoke = ".claude/skills/release/scripts";
 const shell = (line) => line.replace(/(?:^|\s)#.*$/, "");
 const scriptFiles = () => [
@@ -749,4 +792,46 @@ test("the dead code rules reject the leftovers they target", () => {
   assert.ok(!wholesaleDeadCode("#![cfg_attr(not(test), forbid(unsafe_code))]\n#[allow(dead_code)]\nfn f() {}"));
   const source = "pub fn used() {}\npub(crate) struct Unused;\n#[cfg(test)]\nmod tests {\n    pub fn helper() {}\n}\n";
   assert.deepEqual(unnamedPublicItems([["a.rs", source]], [source, "used();"]), ["a.rs Unused"]);
+});
+
+const minMacos = () => block(read("version.env"), /^ARDIA_MIN_MACOS=["']?([\d.]+)/m, "ARDIA_MIN_MACOS in version.env");
+const newerMacos = (version, floor) => {
+  const [wanted, base] = [version, floor].map((text) => text.split(".").map(Number));
+  const at = [...Array(Math.max(wanted.length, base.length)).keys()].find((index) => (wanted[index] ?? 0) !== (base[index] ?? 0));
+  return at !== undefined && (wanted[at] ?? 0) > (base[at] ?? 0);
+};
+const runtimeAvailabilityChecks = (text, floor) => {
+  const code = withoutComments(text);
+  return [...code.matchAll(/(?:@available|__builtin_available)\s*\([^)]*?\bmacosx?\s+([\d.]+)/gi)]
+    .filter((match) => newerMacos(match[1], floor))
+    .map((match) => `${code.slice(0, match.index).split("\n").length} macOS ${match[1]}`);
+};
+const linksClangRuntime = (buildScript) => /cargo:rustc-link-lib=static(?::[-+][\w-]+(?:,[-+][\w-]+)*)?=clang_rt\.osx\b/.test(withoutComments(buildScript));
+
+function unlinkedAvailabilityChecks(crates, floor) {
+  return crates
+    .filter(({ buildScript }) => /\bcc::Build\b/.test(withoutComments(buildScript)) && !linksClangRuntime(buildScript))
+    .flatMap(({ sources }) => sources.flatMap(([path, text]) => runtimeAvailabilityChecks(text, floor).map((check) => `${path}:${check}`)));
+}
+
+test("crates that build Objective-C or C with cc link the clang runtime behind @available checks above ARDIA_MIN_MACOS", () => {
+  const present = (path) => existsSync(join(root, path));
+  const crates = tracked("crates", "third_party/gpui").filter((path) => /(?:^|\/)build\.rs$/.test(path) && present(path)).map((buildPath) => {
+    const dir = posix.dirname(buildPath);
+    const sources = tracked(dir).filter((path) => /\.(?:m|mm|c|cc|cpp|h|hh)$/.test(path) && !path.slice(dir.length).includes("/tests/") && present(path));
+    return { buildScript: read(buildPath), sources: sources.map((path) => [path, read(path)]) };
+  });
+  assert.ok(crates.some(({ sources }) => sources.some(([path]) => path === "crates/ardia-engine/src/macos/bridge.mm")), "cannot read the cc-built crates");
+  assert.deepEqual(unlinkedAvailabilityChecks(crates, minMacos()), [],
+    "link clang_rt.osx from the compiler's -print-runtime-dir in that crate's build.rs: release thin LTO drops the weak ___isPlatformVersionAtLeast in std, so only --release links fail");
+});
+
+test("the clang runtime rule rejects the unlinked @available checks it targets", () => {
+  const source = ["a.mm", "if (@available(macOS 13.0, *)) {}\nif (@available(macOS 15, iOS 18, *)) {}\nif (__builtin_available(macos 14.1, *)) {}\nif (@available(macOS 14.0.0, *)) {}"];
+  const crate = (buildScript) => [{ buildScript, sources: [source] }];
+  assert.deepEqual(unlinkedAvailabilityChecks(crate('cc::Build::new().compile("x");'), "14.0"), ["a.mm:2 macOS 15", "a.mm:3 macOS 14.1"]);
+  assert.deepEqual(unlinkedAvailabilityChecks(crate('cc::Build::new().compile("x");\nprintln!("cargo:rustc-link-lib=static:-bundle=clang_rt.osx");'), "14.0"), []);
+  assert.deepEqual(unlinkedAvailabilityChecks(crate("fn main() {}"), "14.0"), []);
+  const multiline = [{ buildScript: 'cc::Build::new().compile("x");', sources: [["b.mm", "int x;\nif (@available(\n  macOS 15.0, *)) {}\nif (__builtin_available(\n    iOS 18,\n    macOS 13.0, *)) {}"]] }];
+  assert.deepEqual(unlinkedAvailabilityChecks(multiline, "14.0"), ["b.mm:2 macOS 15.0"]);
 });

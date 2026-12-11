@@ -43,13 +43,22 @@ pub fn google_drive_location(account: &str) -> String {
 
 pub fn relay_url(location: &str) -> Option<&str> {
     let url = location.strip_prefix(RELAY_PREFIX)?.trim_end_matches('/');
-    let valid = url.starts_with("https://")
-        || url.starts_with("http://127.0.0.1:")
-        || url.starts_with("http://localhost:")
-        || url.starts_with("http://[::1]:")
-        || url == "http://127.0.0.1"
-        || url == "http://localhost";
-    (valid && url.len() <= 512 && !url.bytes().any(|b| b.is_ascii_whitespace())).then_some(url)
+    if url.len() > 512 || url.bytes().any(|b| b.is_ascii_whitespace()) {
+        return None;
+    }
+    let parsed = url::Url::parse(url).ok()?;
+    let bare = parsed.username().is_empty()
+        && parsed.password().is_none()
+        && parsed.query().is_none()
+        && parsed.fragment().is_none();
+    let allowed = match (parsed.scheme(), parsed.host()?) {
+        ("https", _) => true,
+        ("http", url::Host::Domain(name)) => name == "localhost",
+        ("http", url::Host::Ipv4(address)) => address == std::net::Ipv4Addr::LOCALHOST,
+        ("http", url::Host::Ipv6(address)) => address == std::net::Ipv6Addr::LOCALHOST,
+        _ => false,
+    };
+    (bare && allowed).then_some(url)
 }
 
 pub fn relay_location(url: &str) -> String {
@@ -554,6 +563,44 @@ pub fn joined_message(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn relay_urls_are_judged_by_their_parsed_host() {
+        let accepted = |url: &str| relay_url(&relay_location(url)).is_some();
+        for url in [
+            "https://sync.ardia.dev",
+            "https://sync.ardia.dev/",
+            "https://relay.example:8443/base",
+            "http://127.0.0.1",
+            "http://127.0.0.1:4321",
+            "http://localhost:4321",
+            "http://[::1]:4321",
+        ] {
+            assert!(accepted(url), "{url}");
+        }
+        for url in [
+            "https://?x",
+            "https://",
+            "https://sync.ardia.dev?x=1",
+            "https://sync.ardia.dev#x",
+            "https://user@sync.ardia.dev",
+            "http://127.0.0.1:@example.com",
+            "http://localhost:80@relay.example",
+            "http://localhost.example:4321",
+            "http://127.0.0.1.example:4321",
+            "http://sync.ardia.dev",
+            "http://192.168.1.5:4321",
+            "ftp://127.0.0.1",
+            "https://sync.ardia.dev/a b",
+        ] {
+            assert!(!accepted(url), "{url}");
+        }
+        assert_eq!(
+            relay_url("ardia-relay:https://sync.ardia.dev/"),
+            Some("https://sync.ardia.dev")
+        );
+        assert_eq!(relay_url("https://sync.ardia.dev"), None);
+    }
 
     #[test]
     fn copy_matches_the_old_sync_sheets() {

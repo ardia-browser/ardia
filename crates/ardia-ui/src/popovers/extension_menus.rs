@@ -236,7 +236,7 @@ mod tests {
             "Cancel",
         );
         assert_eq!(shown.level, gpui::PromptLevel::Critical);
-        assert_eq!(shown.answered_by_enter(), 1);
+        assert_eq!(gpui::default_prompt_answer(shown.level, &shown.buttons), 1);
     }
 
     #[test]

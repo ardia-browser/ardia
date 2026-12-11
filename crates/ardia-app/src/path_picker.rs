@@ -292,8 +292,9 @@ mod tests {
                 assert_eq!(confirms[0].confirm, question.confirm);
                 assert_eq!(confirms[0].cancel, "Cancel");
                 assert!(confirms[0].destructive);
-                assert_eq!(confirms[0].prompt().level, gpui::PromptLevel::Critical);
-                assert_eq!(confirms[0].prompt().answered_by_enter(), 1);
+                let shown = confirms[0].prompt();
+                assert_eq!(shown.level, gpui::PromptLevel::Critical);
+                assert_eq!(gpui::default_prompt_answer(shown.level, &shown.buttons), 1);
                 app.poll_parked();
                 assert_eq!(reply.try_recv(), Ok(None));
                 app.answer_confirm(confirms[0].id, chose);

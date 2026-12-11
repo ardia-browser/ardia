@@ -2603,7 +2603,7 @@ mod tests {
                 gpui::PromptButton::cancel("Cancel")
             ]
         );
-        assert_eq!(shown.answered_by_enter(), 1);
+        assert_eq!(gpui::default_prompt_answer(shown.level, &shown.buttons), 1);
     }
 
     #[test]
@@ -2626,7 +2626,7 @@ mod tests {
                 gpui::PromptButton::cancel("Stay on Page")
             ]
         );
-        assert_eq!(shown.answered_by_enter(), 0);
+        assert_eq!(gpui::default_prompt_answer(shown.level, &shown.buttons), 0);
     }
 
     #[test]

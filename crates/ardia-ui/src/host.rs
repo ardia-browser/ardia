@@ -1515,12 +1515,6 @@ pub struct ConfirmationPrompt<'a> {
     pub buttons: [gpui::PromptButton; 2],
 }
 
-impl ConfirmationPrompt<'_> {
-    pub fn answered_by_enter(&self) -> usize {
-        gpui::default_prompt_answer(self.level, &self.buttons)
-    }
-}
-
 pub fn confirmation_prompt<'a>(
     destructive: bool,
     message: &'a str,
@@ -1926,11 +1920,11 @@ mod tests {
         let shown = confirmation_prompt(true, "", "Delete", "Cancel");
         assert_eq!(shown.level, gpui::PromptLevel::Critical);
         assert_eq!(shown.detail, None);
-        assert_eq!(shown.answered_by_enter(), 1);
+        assert_eq!(gpui::default_prompt_answer(shown.level, &shown.buttons), 1);
         let shown = confirmation_prompt(false, "It reloads.", "Open", "Stay on Page");
         assert_eq!(shown.level, gpui::PromptLevel::Warning);
         assert_eq!(shown.detail, Some("It reloads."));
-        assert_eq!(shown.answered_by_enter(), 0);
+        assert_eq!(gpui::default_prompt_answer(shown.level, &shown.buttons), 0);
     }
 
     #[gpui::test]

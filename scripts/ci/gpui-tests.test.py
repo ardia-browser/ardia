@@ -1172,6 +1172,7 @@ class ScopeTest(unittest.TestCase):
         helper = self.plan("scripts/ci/rustup.sh")
         self.assertTrue(helper["full"])
         self.assertEqual(len(helper["crates"]), 3)
+        self.assertTrue(helper["macos_attached"])
         for scope in (self.plan("Cargo.lock"), self.plan(full=True)):
             self.assertEqual(len(scope["crates"]), 3)
             self.assertTrue(scope["full"])

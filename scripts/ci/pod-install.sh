@@ -41,7 +41,10 @@ curl_home=$(mktemp -d)
 trap 'rm -rf "$curl_home"' EXIT
 existing_curlrc="${CURL_HOME:-$HOME}/.curlrc"
 {
-  [ ! -f "$existing_curlrc" ] || cat "$existing_curlrc"
+  if [ -f "$existing_curlrc" ]; then
+    cat "$existing_curlrc"
+    printf '\n'
+  fi
   printf '%s\n' "connect-timeout = 15" "retry = 4" "retry-delay = 2" "retry-all-errors"
   if curl -q -4 -fsSI --connect-timeout 5 --max-time 8 https://repo.reactnative.dev/ >/dev/null 2>&1; then
     echo "ipv4"

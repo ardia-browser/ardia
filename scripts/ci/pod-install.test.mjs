@@ -66,7 +66,7 @@ test("the iOS workflows cache React Native's tarballs from main only", () => {
   }
 });
 
-function stubs(t, { failures = 0, artifacts = {}, cached = {}, brokenCopy = false, blockedCache = false, ipv4 = true, userCurlrc = null } = {}) {
+function stubs(t, { failures = 0, artifacts = {}, cached = {}, brokenCopy = false, blockedCache = false, ipv4 = true, userCurlrc = null, curlHomeCurlrc = null } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "pod-install-test-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const bin = join(dir, "bin");
@@ -80,6 +80,11 @@ function stubs(t, { failures = 0, artifacts = {}, cached = {}, brokenCopy = fals
     writeFileSync(join(shared, name), body);
   }
   if (userCurlrc !== null) writeFileSync(join(home, ".curlrc"), userCurlrc);
+  const curlHome = join(dir, "curl-home");
+  if (curlHomeCurlrc !== null) {
+    mkdirSync(curlHome);
+    writeFileSync(join(curlHome, ".curlrc"), curlHomeCurlrc);
+  }
   if (blockedCache) {
     mkdirSync(dirname(shared), { recursive: true });
     writeFileSync(shared, "");
@@ -103,7 +108,9 @@ ${seed}`,
   write("sleep", 'echo "$1" >> "$state/sleeps"');
   write("curl", `echo "$*" >> "$state/probes"\ncase " $* " in *" -4 "*) exit ${ipv4 ? 0 : 7} ;; esac\nexit 0`);
   if (brokenCopy) write("cp", 'printf trunc > "${@: -1}"; echo "cp: No space left on device" >&2; exit 1');
-  const run = (...args) => spawnSync(script, args.length ? args : [ios], { encoding: "utf8", env: { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}` } });
+  const { CURL_HOME: ambientCurlHome, ...ambient } = process.env;
+  const env = { ...ambient, HOME: home, PATH: `${bin}:${process.env.PATH}`, ...(curlHomeCurlrc !== null && { CURL_HOME: curlHome }) };
+  const run = (...args) => spawnSync(script, args.length ? args : [ios], { encoding: "utf8", env });
   const read = (name) => {
     try {
       return readFileSync(join(state, name), "utf8").trim().split("\n").filter(Boolean);
@@ -144,6 +151,20 @@ test("an existing curlrc is kept ahead of the CI defaults", (t) => {
   const result = run();
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(read("curlrc"), ["user-agent = probe", ...CURL_DEFAULTS, "ipv4"]);
+});
+
+test("an existing curlrc without a final newline keeps its last line apart from the CI defaults", (t) => {
+  const { run, read } = stubs(t, { userCurlrc: "silent\nuser-agent = probe" });
+  const result = run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(read("curlrc"), ["silent", "user-agent = probe", ...CURL_DEFAULTS, "ipv4"]);
+});
+
+test("a CURL_HOME the caller set is the curlrc kept, not the one in HOME", (t) => {
+  const { run, read } = stubs(t, { userCurlrc: "user-agent = home\n", curlHomeCurlrc: "user-agent = curl-home\n" });
+  const result = run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(read("curlrc"), ["user-agent = curl-home", ...CURL_DEFAULTS, "ipv4"]);
 });
 
 test("the temporary CURL_HOME is removed whether pod install works or not", (t) => {

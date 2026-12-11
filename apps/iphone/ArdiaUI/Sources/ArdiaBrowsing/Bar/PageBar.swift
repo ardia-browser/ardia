@@ -43,9 +43,12 @@ struct PageBar: View {
 
   @Environment(\.searchMorphNamespace) private var morph
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @State private var pillWidth: CGFloat = 120
   @State private var labelWidth: CGFloat = 100
   @State private var labelSlot: CGFloat = 200
+
+  private var hostSize: CGFloat { FixedFont.barHost.scaledSize(fontScale: Typography.fontScale(for: dynamicTypeSize)) }
 
   private var fold: CGFloat { presentation == .folded ? 1 : 0 }
   private var hidden: Bool { presentation == .hidden }
@@ -112,6 +115,9 @@ struct PageBar: View {
     .roundMenuPreview()
     .contextMenu { tabsMenu }
     .accessibilityLabel(String(localized: "Tabs"))
+    .accessibilityShowsLargeContentViewer {
+      Label(String(localized: "Tabs"), systemImage: "square.on.square")
+    }
     .accessibilityValue(faces.count == 1 ? String(localized: "1 tab") : String(localized: "\(faces.count) tabs"))
     .accessibilityHint(String(localized: "Touch and hold for recent tabs."))
     .accessibilityAction(named: String(localized: "Previous Tab"), actions.previousTab)
@@ -153,6 +159,9 @@ struct PageBar: View {
       .buttonStyle(.ardiaGlyphOnGlass)
       .presentationSource(.pageMenu)
       .accessibilityLabel(String(localized: "Page Menu"))
+      .accessibilityShowsLargeContentViewer {
+        Label(String(localized: "Page Menu"), systemImage: "ellipsis")
+      }
     }
     .foregroundStyle(.primary)
   }
@@ -237,6 +246,9 @@ struct PageBar: View {
       Button(String(localized: "New Incognito Tab"), systemImage: "eyes") { actions.newTab(true) }
     }
     .accessibilityLabel(incognito ? String(localized: "New Incognito Tab") : String(localized: "New Tab"))
+    .accessibilityShowsLargeContentViewer {
+      Label(incognito ? String(localized: "New Incognito Tab") : String(localized: "New Tab"), systemImage: "plus")
+    }
     .accessibilityHint(String(localized: "Touch and hold for more options."))
   }
 
@@ -282,7 +294,7 @@ struct PageBar: View {
   }
 
   private var sharedLabel: some View {
-    addressLabel { HostText(host: page.barHost, font: .system(size: 15)) }
+    addressLabel { HostText(host: page.barHost, font: .system(size: hostSize)) }
       .frame(width: fold == 1 ? labelWidth : labelSlot, alignment: .leading)
       .scaleEffect(fold == 1 ? BarLabel.pillScale : 1, anchor: .leading)
       .padding(.leading, fold == 1 ? BarLabel.pillLeading : BarLabel.barLeading)
@@ -291,7 +303,7 @@ struct PageBar: View {
   }
 
   private var measuredLabel: some View {
-    addressLabel { Text(page.barHost).font(.system(size: 15)).lineLimit(1) }
+    addressLabel { Text(page.barHost).font(.system(size: hostSize)).lineLimit(1) }
       .fixedSize()
       .hidden()
       .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { labelWidth = $0 }

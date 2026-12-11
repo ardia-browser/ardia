@@ -87,10 +87,10 @@ struct ToastTests {
   let safe = EdgeInsets(top: 62, leading: 0, bottom: 34, trailing: 0)
 
   @Test func `toast sits 8 above the expanded bar`() {
-    let placement = ToastPlacement.resolve(screen: screen, safeArea: safe, anchor: .barTop(fromBottom: 86), miniPlayerShowing: false, keyboardHeight: 0, keyboardWasUpOnArrival: false)
-    #expect(placement.edge == .bottom(94))
-    #expect(placement.side == 38)
-    #expect(placement.corner == 24)
+    let placement = ToastPlacement.resolve(screen: screen, safeArea: safe, anchor: .barTop(fromBottom: 68), miniPlayerShowing: false, keyboardHeight: 0, keyboardWasUpOnArrival: false)
+    #expect(placement.edge == .bottom(76))
+    #expect(placement.side == 20)
+    #expect(placement.corner == 26)
   }
 
   @Test func `toast without a bar sits above the safe area and lifts over the mini player`() {

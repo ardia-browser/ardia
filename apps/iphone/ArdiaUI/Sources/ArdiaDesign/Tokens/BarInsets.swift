@@ -12,7 +12,7 @@ nonisolated public struct BarInsets: Hashable, Sendable {
   public init(displayCorner: DisplayCorner?, control: CGFloat = BarInsets.control) {
     self.displayCorner = displayCorner
     if let corner = displayCorner, corner.radius - control / 2 >= Self.squareInset {
-      edge = corner.radius - control / 2
+      edge = max(Self.squareInset, Self.cornerEdge(radius: corner.radius, control: control))
       gap = Self.concentricGap
     } else {
       edge = Self.squareInset
@@ -26,9 +26,9 @@ nonisolated public struct BarInsets: Hashable, Sendable {
 
   public var isConcentric: Bool { gap == Self.concentricGap }
 
-  public var controlRadius: CGFloat {
-    guard let displayCorner, isConcentric else { return Self.control / 2 }
-    return Radius.concentric(outer: displayCorner.radius, inset: edge)
+  static func cornerEdge(radius: CGFloat, control: CGFloat) -> CGFloat {
+    let reach = radius - control / 2
+    return (reach - (reach - concentricGap) / 2.squareRoot()).rounded()
   }
 
   public var barCenterFromBottom: CGFloat { edge + Self.control / 2 }
@@ -36,8 +36,4 @@ nonisolated public struct BarInsets: Hashable, Sendable {
   public var barTopFromBottom: CGFloat { edge + Self.control }
 
   public func sideInset(safeSide: CGFloat) -> CGFloat { safeSide + edge }
-
-  public func nestedRadius(inset: CGFloat) -> CGFloat {
-    Radius.concentric(outer: displayCorner?.radius ?? 0, inset: inset)
-  }
 }

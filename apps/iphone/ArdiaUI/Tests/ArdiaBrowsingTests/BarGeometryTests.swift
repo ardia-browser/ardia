@@ -7,19 +7,28 @@ import Testing
 @Suite struct BarGeometryTests {
   let geometry = BarGeometry(screen: CGSize(width: 402, height: 874))
 
-  @Test func `the bar sits concentric with the display corner of a 402 by 874 iPhone`() {
-    #expect(geometry.insets.edge == 38)
+  @Test func `the bar sits at a 20 point margin on a 402 by 874 iPhone`() {
+    #expect(geometry.insets.edge == 20)
     #expect(geometry.gap == 12)
-    #expect(geometry.row == CGRect(x: 38, y: 874 - 86, width: 402 - 76, height: 48))
-    #expect(geometry.tabsButton == CGRect(x: 38, y: 788, width: 48, height: 48))
-    #expect(geometry.plusButton == CGRect(x: 316, y: 788, width: 48, height: 48))
-    #expect(geometry.address == CGRect(x: 98, y: 788, width: 206, height: 48))
-    #expect(geometry.centerY == 812)
+    #expect(geometry.row == CGRect(x: 20, y: 874 - 68, width: 402 - 40, height: 48))
+    #expect(geometry.tabsButton == CGRect(x: 20, y: 806, width: 48, height: 48))
+    #expect(geometry.plusButton == CGRect(x: 334, y: 806, width: 48, height: 48))
+    #expect(geometry.address == CGRect(x: 80, y: 806, width: 242, height: 48))
+    #expect(geometry.centerY == 830)
     #expect(geometry.sideSlide == 60)
   }
 
+  @Test func `accessibility text grows the bar by part of the text growth and stops at the chrome cap`() {
+    #expect(BarGeometry.control(fontScale: 1) == 48)
+    #expect(BarGeometry.control(fontScale: 0.8) == 48)
+    let largest = BarGeometry(screen: CGSize(width: 402, height: 874), fontScale: 3.1)
+    #expect(largest.control == 58)
+    #expect(abs(largest.row.maxY - (874 - 20)) < 0.001)
+    #expect(largest.toastAnchorBottom == 78)
+  }
+
   @Test func `the pill is centred on the bar and clamped between its height and 240 points`() {
-    #expect(geometry.pill(width: 120) == CGRect(x: 141, y: 797, width: 120, height: 30))
+    #expect(geometry.pill(width: 120) == CGRect(x: 141, y: 815, width: 120, height: 30))
     #expect(geometry.pill(width: 10).width == BarGeometry.pillHeight)
     #expect(geometry.pill(width: 900).width == BarGeometry.pillMaxWidth)
     #expect(geometry.pill(width: 120, shift: 12).minX == 153)

@@ -17,14 +17,14 @@ struct DisplayCornerTests {
     Expected(width: 375, height: 667, corner: 0, edge: 16, gap: 16),
     Expected(width: 375, height: 812, corner: 39, edge: 16, gap: 16),
     Expected(width: 414, height: 896, corner: 39, edge: 16, gap: 16),
-    Expected(width: 360, height: 780, corner: 44, edge: 20, gap: 12),
-    Expected(width: 390, height: 844, corner: 47.33, edge: 23.33, gap: 12),
-    Expected(width: 428, height: 926, corner: 53.33, edge: 29.33, gap: 12),
-    Expected(width: 393, height: 852, corner: 55, edge: 31, gap: 12),
-    Expected(width: 430, height: 932, corner: 55, edge: 31, gap: 12),
-    Expected(width: 402, height: 874, corner: 62, edge: 38, gap: 12),
-    Expected(width: 420, height: 912, corner: 62, edge: 38, gap: 12),
-    Expected(width: 440, height: 956, corner: 62, edge: 38, gap: 12),
+    Expected(width: 360, height: 780, corner: 44, edge: 16, gap: 12),
+    Expected(width: 390, height: 844, corner: 47.33, edge: 16, gap: 12),
+    Expected(width: 428, height: 926, corner: 53.33, edge: 17, gap: 12),
+    Expected(width: 393, height: 852, corner: 55, edge: 18, gap: 12),
+    Expected(width: 430, height: 932, corner: 55, edge: 18, gap: 12),
+    Expected(width: 402, height: 874, corner: 62, edge: 20, gap: 12),
+    Expected(width: 420, height: 912, corner: 62, edge: 20, gap: 12),
+    Expected(width: 440, height: 956, corner: 62, edge: 20, gap: 12),
   ]
 
   @Test(arguments: rows)
@@ -57,20 +57,22 @@ struct DisplayCornerTests {
     #expect(insets.edge == 16)
     #expect(insets.gap == 16)
     #expect(!insets.isConcentric)
-    #expect(insets.controlRadius == 24)
   }
 
   @Test func `17e model reads 47.33`() {
     #expect(DisplayCorner.resolve(screen: .zero, model: "iPhone17,5")?.radius == 47.33)
   }
 
-  @Test func `bar on the 17 Pro is concentric with the display`() {
+  @Test func `on the 17 Pro a bar circle sits a control gap from the rounded corner`() {
     let insets = BarInsets(screen: CGSize(width: 402, height: 874))
-    #expect(insets.controlRadius == 24)
-    #expect(insets.barCenterFromBottom == 62)
-    #expect(insets.barTopFromBottom == 86)
-    #expect(insets.sideInset(safeSide: 0) == 38)
-    #expect(insets.sideInset(safeSide: 59) == 97)
+    #expect(insets.sideInset(safeSide: 0) == 20)
+    #expect(insets.sideInset(safeSide: 59) == 79)
+    #expect(insets.barCenterFromBottom == 44)
+    let radius: CGFloat = 62
+    let centre = insets.edge + BarInsets.control / 2
+    let fromCornerCentre = ((radius - centre) * (radius - centre) * 2).squareRoot()
+    let gapToCurve = radius - fromCornerCentre - BarInsets.control / 2
+    #expect(abs(gapToCurve - BarInsets.concentricGap) < 1)
   }
 
   @Test func `concentric radius never goes negative`() {

@@ -35,7 +35,7 @@ struct DeckGeometryTests {
     #expect(Self.close(g.focusLeading, 82, within: 0.1))
     #expect(Self.close(g.spacing, 222.2, within: 0.06))
     #expect(Self.close(g.cardCenterY, 449.2, within: 0.06))
-    #expect(Self.close(g.barCenterY, 812, within: 0.001))
+    #expect(Self.close(g.barCenterY, 830, within: 0.001))
     #expect(g.cardCorner == 20)
   }
 

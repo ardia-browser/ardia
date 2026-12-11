@@ -11,6 +11,7 @@ public struct BrowsingRoot: View {
   @Environment(\.colorScheme) private var appScheme
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.deckTransition) private var deckTransition
 
   private let session: WebSession
@@ -30,7 +31,12 @@ public struct BrowsingRoot: View {
         width: proxy.size.width + proxy.safeAreaInsets.leading + proxy.safeAreaInsets.trailing,
         height: proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom
       )
-      let geometry = BarGeometry(screen: screen, safeLeading: proxy.safeAreaInsets.leading, safeTrailing: proxy.safeAreaInsets.trailing)
+      let geometry = BarGeometry(
+        screen: screen,
+        safeLeading: proxy.safeAreaInsets.leading,
+        safeTrailing: proxy.safeAreaInsets.trailing,
+        fontScale: Typography.fontScale(for: dynamicTypeSize)
+      )
       if let core = model.selectedTab {
         surface(core: core, geometry: geometry, safeTop: proxy.safeAreaInsets.top)
           .frame(width: screen.width, height: screen.height)
@@ -100,7 +106,7 @@ public struct BrowsingRoot: View {
         actions: actions(tab: tab, core: core)
       )
       .environment(\.colorScheme, barScheme(page))
-      .offset(y: pullTravel > 0 ? min(pullTravel, geometry.insets.barTopFromBottom + 4) * 0.6 : 0)
+      .offset(y: pullTravel > 0 ? min(pullTravel, geometry.toastAnchorBottom + 4) * 0.6 : 0)
       .simultaneousGesture(barDrag(core: core, geometry: geometry), including: presentation == .expanded ? .all : .subviews)
       miniPlayer(geometry: geometry, presentation: presentation)
         .animation(Motion.layout.animation(reduceMotion: reduceMotion), value: miniPlayerState(presentation: presentation))

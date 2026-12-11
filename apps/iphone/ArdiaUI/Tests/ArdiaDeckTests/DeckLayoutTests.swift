@@ -11,7 +11,7 @@ struct DeckLayoutTests {
     #expect(grid.corner == 38)
     #expect(grid.closeCenterInset == 38)
     #expect(grid.top == 118)
-    #expect(abs(grid.bottom - 110) < 0.001)
+    #expect(abs(grid.bottom - 92) < 0.001)
   }
 
   @Test func `square phones fall back to an 18 point close inset`() {

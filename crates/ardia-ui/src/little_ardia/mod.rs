@@ -22,6 +22,7 @@ use crate::omnibox::{CommandPanel, Disposition, Outcome, PanelKey, PanelMsg, Pan
 use crate::primitives::icons::Icon;
 use crate::primitives::text_input::{InputEvent, SubmitKind, TextInput};
 use crate::primitives::theme_bridge::traffic_light_origin;
+use crate::site::{SiteMsg, SiteUi};
 use crate::store_link::StoreLink;
 use crate::window::backdrop::BackdropDriver;
 use crate::window::chrome::{Chrome, ChromeUi};
@@ -98,6 +99,7 @@ pub struct LittleArdiaWindowView {
     rename: Entity<TextInput>,
     pub(crate) natives: NativeViews,
     pub(crate) backdrop: BackdropDriver,
+    site: SiteUi,
     removed: bool,
     page_focus_parked: bool,
     gpui_window: gpui::WindowId,
@@ -196,6 +198,7 @@ impl LittleArdiaWindowView {
             rename,
             natives: NativeViews::default(),
             backdrop: BackdropDriver::default(),
+            site: SiteUi::new(),
             removed: false,
             page_focus_parked: false,
             gpui_window: window.window_handle().window_id(),
@@ -751,6 +754,7 @@ impl LittleArdiaWindowView {
                 cx.notify();
             }
             Msg::Command(id) => self.run_command(&id, window, cx),
+            Msg::Site(msg) => self.site_msg(msg, window, cx),
             Msg::Find(find) | Msg::FindIn(_, find) => self.find(find, window, cx),
             Msg::Navigate { tab, input } => self.host.navigate(self.window_id.clone(), tab, input),
             Msg::DismissToast(id) => self.dismiss_toast(id),
@@ -777,6 +781,25 @@ impl LittleArdiaWindowView {
             }
             _ => {}
         }
+    }
+
+    fn site_msg(&mut self, msg: SiteMsg, window: &mut Window, cx: &mut Context<Self>) {
+        match msg {
+            SiteMsg::Answer(tab, answer) => {
+                self.site.note_answered(&answer);
+                self.host.site_answer(tab, answer);
+            }
+            SiteMsg::Guarded { key, then } => {
+                if self.site.input_allowed(&key, motion_clock::now()) {
+                    ardia_telemetry::counts::count("little_ardia_site_prompt_presses");
+                    for msg in then {
+                        self.handle(msg, window, cx);
+                    }
+                }
+            }
+            choice => self.site.note_choice(choice),
+        }
+        cx.notify();
     }
 
     fn history(&mut self, msg: PaneOverlayMsg, cx: &mut Context<Self>) {
@@ -1475,6 +1498,15 @@ impl LittleArdiaWindowView {
             ),
             None => div().into_any_element(),
         };
+        let prompt_layer = active.as_ref().and_then(|tab| {
+            crate::site::render::unanchored_prompt_layer(
+                &chrome,
+                &self.site,
+                card,
+                tab,
+                is_new_tab_page(Some(tab)),
+            )
+        });
         let find_layer = active.as_ref().and_then(|tab| {
             find::little_find_bar(
                 &chrome,
@@ -1565,6 +1597,7 @@ impl LittleArdiaWindowView {
                                     .children(history_capsule),
                             )
                             .child(bar)
+                            .children(prompt_layer)
                             .children(find_layer),
                     ),
             )

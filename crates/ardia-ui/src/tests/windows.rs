@@ -30,7 +30,8 @@ use crate::settings::panes::{
 use crate::settings::rows::{self, Pane};
 use crate::settings::{SettingsWindowView, request_pane};
 use crate::sidebar::motion_clock;
-use crate::site::model::{BlockerList, BlockerStats, ContentBlockerView};
+use crate::site::model::{BlockerList, BlockerStats, ContentBlockerView, ExternalAppAsk};
+use crate::site::{SiteAnswer, SitePage};
 use crate::{
     OpenWindowTarget, UiHost, bind_global_keybindings, keybindings, open_import_window,
     open_little_ardia_window, open_onboarding_window, open_settings_window,
@@ -903,6 +904,47 @@ fn little_ardia_shows_page_and_promotes_in_active_or_switched_profile(cx: &mut T
         let active = st.active_tab(main.as_str()).map(|t| t.id.clone());
         assert_eq!(active, Some(page.id.clone()));
     }
+}
+
+#[gpui::test]
+fn little_ardia_shows_and_answers_an_open_app_prompt(cx: &mut TestAppContext) {
+    let (mut w, little) = open_little(cx, |_| {});
+    let page = w
+        .state()
+        .active_tab(little.as_str())
+        .expect("a page")
+        .id
+        .clone();
+    w.host.set_site_page(
+        page.clone(),
+        Some(SitePage {
+            external_app: Some(ExternalAppAsk {
+                id: "granola".into(),
+                title: "Open Granola?".into(),
+                remember: Some("Always allow granola.ai to open links of this type".into()),
+                ..ExternalAppAsk::default()
+            }),
+            ..SitePage::default()
+        }),
+    );
+    w.update(|_, window, _| window.refresh());
+    let prompt = w
+        .bounds("site-external-app-prompt")
+        .expect("the ask shows in Little Ardia, not only after Open in Ardia");
+    let card = w.bounds("little-ardia-card").expect("card");
+    assert!(
+        card.contains(&prompt.origin) && card.contains(&prompt.bottom_right()),
+        "the ask sits on the page below the bar: {prompt:?} in {card:?}"
+    );
+    w.clicks(&["external-app-remember", "external-app-open"]);
+    assert!(w.has_call(&HostCall::SiteAnswer(
+        page,
+        SiteAnswer::ExternalApp {
+            id: "granola".into(),
+            open: true,
+            remember: true,
+        },
+    )));
 }
 
 fn little_ardia_page_corners(cx: &mut TestAppContext, page_frame: u8) -> gpui::Corners<Pixels> {

@@ -5091,7 +5091,7 @@ impl BrowserWindowView {
                     }
                     None => return None,
                 };
-                crate::site::render::viewport_prompt_layer(
+                crate::site::render::unanchored_prompt_layer(
                     chrome,
                     &self.site,
                     rect,

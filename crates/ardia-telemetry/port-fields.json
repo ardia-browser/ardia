@@ -367,6 +367,7 @@
     "usage_counts.linux_update_release_page_opens": "Release pages opened from a Linux update alert",
     "usage_counts.little_ardia_address_bar_opens": "Times you clicked the address in Little Ardia's header (or pressed its shortcut) and the address bar dropped down from it",
     "usage_counts.little_ardia_page_focus_kept_on_chrome_press": "Presses on Little Ardia's bar or other chrome that left keyboard focus with the page, as the old app's chrome never took it",
+    "usage_counts.little_ardia_site_prompt_presses": "Presses on a page prompt's buttons (open an app, allow a permission, save a password) in a Little Ardia window, which drew no page prompts before",
     "usage_counts.little_ardia_url_copies": "Copy URL runs from a Little Ardia window, each of which now shows the copied-link toast",
     "usage_counts.live_google_sign_in_port_busy": "Google Drive sign-ins that couldn't start because the sign-in port wasn't free",
     "usage_counts.live_google_sign_in_replies": "Google Drive sign-ins that got Google's reply on Ardia's loopback listener, granted or refused",

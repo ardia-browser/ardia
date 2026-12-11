@@ -181,6 +181,33 @@ impl SiteUi {
             .map(|(_, index)| index)
     }
 
+    pub(crate) fn note_choice(&mut self, msg: SiteMsg) {
+        match msg {
+            SiteMsg::ChooseUsername { key, name } => self.chosen_username = Some((key, name)),
+            SiteMsg::ExternalAlways { id, on } => {
+                if self.input_allowed(&format!("external:{id}"), motion_clock::now()) {
+                    self.external_always = Some((id, on));
+                }
+            }
+            SiteMsg::SelectDevice { chooser, index } => {
+                self.device_selected = Some((chooser, index))
+            }
+            SiteMsg::OfferRemember(on) => self.offer_remember = on,
+            _ => {}
+        }
+    }
+
+    pub(crate) fn note_answered(&mut self, answer: &SiteAnswer) {
+        match answer {
+            SiteAnswer::ExternalApp { .. } => self.external_always = None,
+            SiteAnswer::ChooseDevice { .. } | SiteAnswer::CancelDevice(_) => {
+                self.device_selected = None
+            }
+            SiteAnswer::EngineOffer { .. } => self.offer_remember = false,
+            _ => {}
+        }
+    }
+
     fn millis(&self, at: Instant) -> u64 {
         let born = self.born.unwrap_or(at);
         at.saturating_duration_since(born).as_millis() as u64
@@ -220,21 +247,10 @@ impl BrowserWindowView {
                     }
                 }
             }
-            SiteMsg::ChooseUsername { key, name } => {
-                self.site.chosen_username = Some((key, name));
-            }
-            SiteMsg::ExternalAlways { id, on } => {
-                if self
-                    .site
-                    .input_allowed(&format!("external:{id}"), motion_clock::now())
-                {
-                    self.site.external_always = Some((id, on));
-                }
-            }
-            SiteMsg::SelectDevice { chooser, index } => {
-                self.site.device_selected = Some((chooser, index));
-            }
-            SiteMsg::OfferRemember(on) => self.site.offer_remember = on,
+            choice @ (SiteMsg::ChooseUsername { .. }
+            | SiteMsg::ExternalAlways { .. }
+            | SiteMsg::SelectDevice { .. }
+            | SiteMsg::OfferRemember(_)) => self.site.note_choice(choice),
             SiteMsg::OpenIn(tab, Some(engine)) => {
                 self.host
                     .page_engine_command(crate::host::PageEngineCommand::OpenIn { tab, engine });
@@ -289,12 +305,8 @@ impl BrowserWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.site.note_answered(&answer);
         match &answer {
-            SiteAnswer::ExternalApp { .. } => self.site.external_always = None,
-            SiteAnswer::ChooseDevice { .. } | SiteAnswer::CancelDevice(_) => {
-                self.site.device_selected = None
-            }
-            SiteAnswer::EngineOffer { .. } => self.site.offer_remember = false,
             SiteAnswer::SearchSelection {
                 text,
                 platform,

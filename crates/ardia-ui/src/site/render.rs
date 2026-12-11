@@ -100,15 +100,15 @@ pub fn page_layer(
     )
 }
 
-pub fn viewport_prompt_layer(
+pub fn unanchored_prompt_layer(
     c: &Chrome,
     ui: &SiteUi,
-    viewport: Rect,
+    page: Rect,
     tab: &Tab,
     new_tab_shown: bool,
 ) -> Option<AnyElement> {
     let place = PromptPlace {
-        page: viewport,
+        page,
         anchor: PageAnchor {
             url_left: None,
             sidebar_right: false,
@@ -122,7 +122,7 @@ pub fn viewport_prompt_layer(
         div()
             .absolute()
             .size_full()
-            .debug_selector(|| "viewport-site-prompts".to_owned())
+            .debug_selector(|| "unanchored-site-prompts".to_owned())
             .child(prompts)
             .into_any_element(),
     )

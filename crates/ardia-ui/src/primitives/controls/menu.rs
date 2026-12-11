@@ -1,7 +1,7 @@
 use crate::scale::px;
 use ardia_theme::layout::panel;
 use gpui::{
-    App, ClickEvent, ElementId, IntoElement, ParentElement, RenderOnce, SharedString, Styled,
+    App, ClickEvent, ElementId, Hsla, IntoElement, ParentElement, RenderOnce, SharedString, Styled,
     Window, div, prelude::*,
 };
 
@@ -15,6 +15,8 @@ use super::*;
 pub struct MenuRow {
     id: ElementId,
     glyph: Option<Icon>,
+    swatch: Option<Hsla>,
+    icon_column: bool,
     title: SharedString,
     trailing: Option<SharedString>,
     destructive: bool,
@@ -33,8 +35,15 @@ pub fn menu_row_detail_size() -> f32 {
     crate::primitives::tokens::type_size::caption()
 }
 
-pub fn menu_row_reserves_icon_slot(has_glyph: bool, checked: bool) -> bool {
-    has_glyph || checked
+pub const MENU_ROW_SWATCH: f32 = 8.;
+
+pub fn menu_row_reserves_icon_slot(
+    icon_column: bool,
+    has_glyph: bool,
+    checked: bool,
+    has_swatch: bool,
+) -> bool {
+    icon_column || has_glyph || checked || has_swatch
 }
 
 impl MenuRow {
@@ -46,6 +55,8 @@ impl MenuRow {
         MenuRow {
             id: id.into(),
             glyph: None,
+            swatch: None,
+            icon_column: false,
             title: title.into(),
             trailing: None,
             destructive: false,
@@ -66,6 +77,16 @@ impl MenuRow {
 
     pub fn icon(mut self, glyph: Icon) -> Self {
         self.glyph = Some(glyph);
+        self
+    }
+
+    pub fn swatch(mut self, swatch: Option<Hsla>) -> Self {
+        self.swatch = swatch;
+        self
+    }
+
+    pub fn icon_column(mut self, icon_column: bool) -> Self {
+        self.icon_column = icon_column;
         self
     }
 
@@ -120,7 +141,17 @@ impl RenderOnce for MenuRow {
             p.text
         };
         let selector = self.id.to_string();
-        let slot = menu_row_reserves_icon_slot(self.glyph.is_some(), self.checked);
+        let title_selector = selector.clone();
+        let swatch_selector = selector.clone();
+        let slot = menu_row_reserves_icon_slot(
+            self.icon_column,
+            self.glyph.is_some(),
+            self.checked,
+            self.swatch.is_some(),
+        );
+        let swatch = self
+            .swatch
+            .filter(|_| self.glyph.is_none() && !self.checked);
         let title = self.title.clone();
         div().px(px(panel::ROW_INSET)).child(
             keyboard_only(div().id(self.id), &focus)
@@ -178,6 +209,17 @@ impl RenderOnce for MenuRow {
                             })
                             .when(self.checked && self.glyph.is_none(), |this| {
                                 this.child(icon(Icon::Check, panel::ICON_SIZE, p.text))
+                            })
+                            .when_some(swatch, |this, swatch| {
+                                this.child(
+                                    div()
+                                        .debug_selector(move || format!("{swatch_selector}:swatch"))
+                                        .size(px(MENU_ROW_SWATCH))
+                                        .rounded_full()
+                                        .bg(swatch)
+                                        .border(px(0.5))
+                                        .border_color(p.chip_border),
+                                )
                             }),
                     )
                 })
@@ -188,7 +230,12 @@ impl RenderOnce for MenuRow {
                         .py(px(MENU_ROW_TEXT_PAD))
                         .flex()
                         .flex_col()
-                        .child(div().truncate().child(self.title))
+                        .child(
+                            div()
+                                .debug_selector(move || format!("{title_selector}:title"))
+                                .truncate()
+                                .child(self.title),
+                        )
                         .when_some(self.detail, |this, detail| {
                             this.child(
                                 div()
@@ -220,10 +267,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rows_without_a_glyph_or_check_start_at_the_row_padding() {
-        assert!(!menu_row_reserves_icon_slot(false, false));
-        assert!(menu_row_reserves_icon_slot(true, false));
-        assert!(menu_row_reserves_icon_slot(false, true));
+    fn rows_start_at_the_row_padding_only_in_a_menu_with_no_icon_column() {
+        assert!(!menu_row_reserves_icon_slot(false, false, false, false));
+        assert!(menu_row_reserves_icon_slot(true, false, false, false));
+        assert!(menu_row_reserves_icon_slot(false, true, false, false));
+        assert!(menu_row_reserves_icon_slot(false, false, true, false));
+        assert!(menu_row_reserves_icon_slot(false, false, false, true));
         assert_eq!(MENU_ROW_DISABLED_OPACITY, 0.45);
     }
 }

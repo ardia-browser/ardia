@@ -20,7 +20,6 @@ use crate::window::chrome::Chrome;
 
 pub const MENU_WIDTH: f32 = 240.0;
 const SUBMENU_OVERLAP: f32 = 4.0;
-const SWATCH: f32 = 8.0;
 const HEADER_HEIGHT: f32 = 24.0;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1842,6 +1841,7 @@ fn level_rows<'a>(
     depth: usize,
 ) -> impl Iterator<Item = AnyElement> + 'a {
     let p = &ctx.p;
+    let icon_column = has_icon_column(entries, ctx.alternates);
     entries.iter().enumerate().map(move |(index, entry)| {
         let selected = ctx.highlight.get(depth) == Some(&index);
         match entry {
@@ -1857,11 +1857,24 @@ fn level_rows<'a>(
                     .child(section_label(title.clone(), p)),
             )
             .into_any_element(),
-            MenuEntry::Item(item) => item_row(ctx, item, depth, index, selected).into_any_element(),
+            MenuEntry::Item(item) => {
+                item_row(ctx, item, depth, index, selected, icon_column).into_any_element()
+            }
             MenuEntry::Submenu(sub) => {
-                submenu_row(ctx, sub, depth, index, selected).into_any_element()
+                submenu_row(ctx, sub, depth, index, selected, icon_column).into_any_element()
             }
         }
+    })
+}
+
+fn has_icon_column(entries: &[MenuEntry], alternates: bool) -> bool {
+    entries.iter().any(|entry| match entry {
+        MenuEntry::Item(item) => {
+            let shown = shown_item(item, alternates);
+            shown.icon.is_some() || shown.checked || shown.swatch.is_some()
+        }
+        MenuEntry::Submenu(sub) => sub.icon.is_some(),
+        MenuEntry::Header(_) | MenuEntry::Separator => false,
     })
 }
 
@@ -2004,6 +2017,7 @@ fn item_row(
     depth: usize,
     index: usize,
     selected: bool,
+    icon_column: bool,
 ) -> impl IntoElement {
     let p = &ctx.p;
     let row_key = &primary.key;
@@ -2016,6 +2030,8 @@ fn item_row(
         MenuRow::new(row_id, item.title.clone(), p)
     }
     .selected(selected)
+    .icon_column(icon_column)
+    .swatch(item.swatch)
     .checked(item.checked)
     .destructive(item.destructive)
     .disabled(!pickable);
@@ -2049,24 +2065,6 @@ fn item_row(
         hover_closes(ctx, depth, index, pickable.then_some(index)),
     )
     .child(row)
-    .when_some(
-        item.swatch.filter(|_| !item.checked || item.icon.is_some()),
-        |this, swatch| this.child(swatch_dot(swatch, p)),
-    )
-}
-
-fn swatch_dot(swatch: Hsla, p: &Palette) -> impl IntoElement {
-    div()
-        .absolute()
-        .left(px(panel::ROW_INSET
-            + panel::ROW_PADDING
-            + (panel::ICON_SLOT - SWATCH) / 2.0))
-        .top(px((panel::ROW_HEIGHT - SWATCH) / 2.0))
-        .size(px(SWATCH))
-        .rounded_full()
-        .bg(swatch)
-        .border(px(0.5))
-        .border_color(p.chip_border)
 }
 
 fn submenu_row(
@@ -2075,6 +2073,7 @@ fn submenu_row(
     depth: usize,
     index: usize,
     selected: bool,
+    icon_column: bool,
 ) -> impl IntoElement {
     let p = &ctx.p;
     let enabled = sub.enabled && !sub.children.is_empty();
@@ -2085,6 +2084,7 @@ fn submenu_row(
         MenuRow::new(row_id, sub.title.clone(), p)
     }
     .selected(selected)
+    .icon_column(icon_column)
     .disabled(!enabled);
     if let Some(glyph) = sub.icon {
         row = row.icon(glyph);

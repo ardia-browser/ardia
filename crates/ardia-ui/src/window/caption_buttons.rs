@@ -482,8 +482,8 @@ pub const LIGHT_METRICS: Metrics = Metrics {
     radius: LIGHT / 2.0,
 };
 
-pub fn metrics_of(platform: Platform) -> Metrics {
-    if lights(&captions(platform, false, WindowFrame::OWN)) {
+pub fn metrics_of(platform: Platform, frame: WindowFrame) -> Metrics {
+    if lights(&captions(platform, false, frame.with_full_screen(false))) {
         LIGHT_METRICS
     } else {
         caption_metrics_of(platform)
@@ -502,12 +502,12 @@ pub fn corner_metrics() -> Metrics {
     caption_metrics_of(platform())
 }
 
-pub fn spot_metrics() -> Metrics {
-    metrics_of(platform())
+pub fn spot_metrics(frame: WindowFrame) -> Metrics {
+    metrics_of(platform(), frame)
 }
 
-pub fn control_center(first_light: [f32; 2], index: usize) -> [f32; 2] {
-    let row = spot_metrics();
+pub fn control_center(first_light: [f32; 2], index: usize, frame: WindowFrame) -> [f32; 2] {
+    let row = spot_metrics(frame);
     [
         first_light[0] - row.lead + index as f32 * row.pitch,
         first_light[1],
@@ -929,11 +929,11 @@ pub fn controls_on_screen(
         let m = if count == 1 && platform == Platform::Linux {
             caption_metrics_of(platform)
         } else {
-            spot_metrics()
+            spot_metrics(frame)
         };
         inside(
-            control_center(first_light, 0),
-            control_center(first_light, count - 1),
+            control_center(first_light, 0, frame),
+            control_center(first_light, count - 1, frame),
             m,
         )
     };
@@ -968,7 +968,7 @@ pub fn leading_overhang(platform: Platform, spot: Spot, frame: WindowFrame) -> f
     if count == 0 || placed.caption_row || lights(&placed.spot) {
         return 0.0;
     }
-    let m = metrics_of(platform);
+    let m = metrics_of(platform, frame);
     let row_right = -m.lead + (count - 1) as f32 * m.pitch + m.button / 2.0;
     let lights_right = (CAPTION_COUNT - 1) as f32 * LIGHT_PITCH + LIGHT / 2.0;
     (row_right - lights_right).max(0.0)
@@ -1316,7 +1316,7 @@ pub fn window_controls_at(
 ) -> Vec<AnyElement> {
     let placed = placement(platform, Spot::of(c.layout), maximized, frame);
     let row_end = row_end_controls(c, first, placed.row_end, origin, window, cx);
-    draw_controls(c, first, placed.spot, origin, window, cx)
+    draw_controls(c, first, placed.spot, frame, origin, window, cx)
         .into_iter()
         .chain(row_end)
         .collect()
@@ -1392,6 +1392,7 @@ pub fn strip_peek_window_controls(
             frame,
             c.layout.caption_corner.is_some(),
         ),
+        frame,
         origin,
         window,
         cx,
@@ -1411,6 +1412,7 @@ fn draw_controls(
     c: &Chrome,
     first: [f32; 2],
     shown: Vec<Control>,
+    frame: WindowFrame,
     origin: [f32; 2],
     window: &mut Window,
     cx: &mut App,
@@ -1419,7 +1421,7 @@ fn draw_controls(
         .into_iter()
         .enumerate()
         .map(|(index, control)| {
-            let center = control_center(first, index);
+            let center = control_center(first, index, frame);
             if control == Control::Menu {
                 menu_control(
                     c,
@@ -1842,10 +1844,10 @@ mod tests {
                 let case = format!("{left:?}:{:?}", &right[..trailing]);
                 let m = LINUX_METRICS;
                 let first = lights::DIA_SIDEBAR_CENTERS[0];
-                let last = control_center(first, leading - 1);
+                let last = control_center(first, leading - 1, WindowFrame::OWN);
                 let leading_right = last[0] + m.button / 2.0;
                 assert!(
-                    control_center(first, 0)[0] - m.button / 2.0 >= 0.0,
+                    control_center(first, 0, WindowFrame::OWN)[0] - m.button / 2.0 >= 0.0,
                     "{case}: inside the window"
                 );
                 let indicator = crate::sidebar::header::INDICATOR_X
@@ -1854,9 +1856,10 @@ mod tests {
                     leading_right + 4.0 <= indicator,
                     "{case}: the profile name starts after the left buttons at {leading_right}: {indicator}"
                 );
-                let strip_left = crate::sidebar::tab_strip::strip_left(false, false)
+                let strip_left = crate::sidebar::tab_strip::strip_left(WindowFrame::OWN, false)
                     + leading_overhang(Platform::Linux, Spot::Strip, WindowFrame::OWN);
-                let strip_last = control_center(lights::TOP_STRIP_CENTER, leading - 1);
+                let strip_last =
+                    control_center(lights::TOP_STRIP_CENTER, leading - 1, WindowFrame::OWN);
                 assert!(
                     strip_last[0] + m.button / 2.0 + 4.0 <= strip_left,
                     "{case}: the tabs start after the left buttons"
@@ -1866,7 +1869,8 @@ mod tests {
                     ardia_theme::layout::DEFAULT_SIDEBAR_WIDTH,
                     320.0,
                 ] {
-                    let arc_last = control_center(lights::ARC_CENTER, leading - 1);
+                    let arc_last =
+                        control_center(lights::ARC_CENTER, leading - 1, WindowFrame::OWN);
                     let ends = placed(Spot::ArcSidebar).row_end.len();
                     assert_eq!(ends, trailing + 1, "{case}");
                     let row_end = row_end_first(lights::ARC_CENTER, width, ends);
@@ -2131,7 +2135,7 @@ mod tests {
                 "{style:?}"
             );
             assert_eq!(
-                metrics_of(Platform::Linux),
+                metrics_of(Platform::Linux, WindowFrame::OWN),
                 if style == WindowButtons::TrafficLights {
                     LIGHT_METRICS
                 } else {
@@ -2154,10 +2158,10 @@ mod tests {
         let _linux = Pinned::on(Platform::Linux);
         set_style(WindowButtons::TrafficLights);
         for (index, mac) in lights::DIA_SIDEBAR_CENTERS.iter().enumerate() {
-            let light = control_center(lights::DIA_SIDEBAR_CENTERS[0], index);
+            let light = control_center(lights::DIA_SIDEBAR_CENTERS[0], index, WindowFrame::OWN);
             assert!((light[0] - mac[0]).abs() < 0.01, "{light:?} vs {mac:?}");
         }
-        let last = control_center(lights::ARC_CENTER, 2);
+        let last = control_center(lights::ARC_CENTER, 2, WindowFrame::OWN);
         let toggle_left =
             crate::sidebar::header::TOOLS_TOGGLE_X - crate::sidebar::header::TOOLS_PLATE / 2.0;
         assert!(last[0] + LIGHT / 2.0 <= toggle_left, "{last:?}");
@@ -2270,11 +2274,11 @@ mod tests {
     #[test]
     fn the_window_controls_stay_inside_the_sidebar_and_clear_of_its_toggle() {
         let _windows = Pinned::on(Platform::Windows);
-        let last = control_center(lights::ARC_CENTER, 3);
+        let last = control_center(lights::ARC_CENTER, 3, WindowFrame::OWN);
         let toggle_left =
             crate::sidebar::header::TOOLS_TOGGLE_X - crate::sidebar::header::TOOLS_PLATE / 2.0;
         assert!(last[0] + BUTTON / 2.0 <= toggle_left, "{last:?}");
-        let first = control_center(lights::ARC_CENTER, 0);
+        let first = control_center(lights::ARC_CENTER, 0, WindowFrame::OWN);
         assert!(
             first[0] - BUTTON / 2.0 >= ardia_theme::layout::CARD_INSET,
             "{first:?}"
@@ -2286,13 +2290,18 @@ mod tests {
         use crate::sidebar::tab_strip::{
             PEEK_CONTROLS_LEFT, PEEK_HEIGHT, peek_controls_first, peek_controls_room,
         };
-        assert_eq!(peek_controls_room(0), 0.0);
+        assert_eq!(peek_controls_room(0, WindowFrame::OWN), 0.0);
         let shown = controls(Platform::Windows, false, WindowFrame::OWN).len();
-        let first = control_center(peek_controls_first(), 0);
-        let last = control_center(peek_controls_first(), shown - 1);
+        let first = control_center(peek_controls_first(WindowFrame::OWN), 0, WindowFrame::OWN);
+        let last = control_center(
+            peek_controls_first(WindowFrame::OWN),
+            shown - 1,
+            WindowFrame::OWN,
+        );
         assert!(first[0] - BUTTON / 2.0 >= PEEK_CONTROLS_LEFT, "{first:?}");
         assert!(
-            last[0] + BUTTON / 2.0 <= PEEK_CONTROLS_LEFT + peek_controls_room(shown),
+            last[0] + BUTTON / 2.0
+                <= PEEK_CONTROLS_LEFT + peek_controls_room(shown, WindowFrame::OWN),
             "{last:?}"
         );
         assert_eq!(first[1], PEEK_HEIGHT / 2.0);
@@ -2606,8 +2615,8 @@ mod tests {
                             "{case}: exactly one set of window controls"
                         );
                         if let Some(spot) = layout.controls {
-                            let first = control_center(spot, 0);
-                            let last = control_center(spot, MOST_CONTROLS - 1);
+                            let first = control_center(spot, 0, WindowFrame::OWN);
+                            let last = control_center(spot, MOST_CONTROLS - 1, WindowFrame::OWN);
                             assert!(
                                 first[0] - BUTTON / 2.0 >= 0.0
                                     && last[0] + BUTTON / 2.0 <= layout.width,
@@ -3055,5 +3064,25 @@ mod tests {
                 }
             }
         }
+        use crate::sidebar::tab_strip::{peek_controls_first, peek_controls_room};
+        set_style(WindowButtons::Hidden);
+        let hidden = (
+            spot_metrics(WindowFrame::OWN),
+            peek_controls_first(WindowFrame::OWN),
+            peek_controls_room(1, WindowFrame::OWN),
+            leading_overhang(Platform::Linux, Spot::Strip, WindowFrame::OWN),
+        );
+        set_style(WindowButtons::TrafficLights);
+        assert_eq!(
+            (
+                spot_metrics(titled),
+                peek_controls_first(titled),
+                peek_controls_room(1, titled),
+                leading_overhang(Platform::Linux, Spot::Strip, titled),
+            ),
+            hidden,
+            "the menu a titled window keeps is sized and spaced as Hidden's"
+        );
+        assert_ne!(spot_metrics(WindowFrame::OWN), hidden.0);
     }
 }

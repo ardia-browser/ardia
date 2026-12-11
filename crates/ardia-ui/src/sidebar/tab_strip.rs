@@ -3130,19 +3130,19 @@ fn scroll_of(window: &WindowId) -> ScrollMemo {
     })
 }
 
-pub fn strip_left(full_screen: bool, menu: bool) -> f32 {
-    if !full_screen {
+pub fn strip_left(frame: crate::window::caption_buttons::WindowFrame, menu: bool) -> f32 {
+    if !frame.full_screen {
         TRAFFIC_LIGHTS_WIDTH + LIGHTS_GAP
     } else if menu {
-        full_screen_menu_right() + LIGHTS_GAP
+        full_screen_menu_right(frame) + LIGHTS_GAP
     } else {
         8.0
     }
 }
 
-pub fn full_screen_menu_right() -> f32 {
+pub fn full_screen_menu_right(frame: crate::window::caption_buttons::WindowFrame) -> f32 {
     use crate::window::caption_buttons::{caption_metrics_of, control_center, platform};
-    control_center(ardia_theme::layout::lights::TOP_STRIP_CENTER, 0)[0]
+    control_center(ardia_theme::layout::lights::TOP_STRIP_CENTER, 0, frame)[0]
         + caption_metrics_of(platform()).button / 2.0
 }
 
@@ -4319,14 +4319,16 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
 pub const STRIP_LABEL_FROM: f32 = 700.0;
 
 pub fn tab_strip(c: &Chrome, rect: Rect) -> AnyElement {
-    let full_screen = c.window.is_full_screen();
-    let frame = c.layout.window_frame.with_full_screen(full_screen);
+    let frame = c
+        .layout
+        .window_frame
+        .with_full_screen(c.window.is_full_screen());
     let platform = crate::window::caption_buttons::platform();
     let left = if crate::window::caption_buttons::strip_slot_empty(platform, frame) {
-        strip_left(true, false)
+        strip_left(frame.with_full_screen(true), false)
     } else {
         strip_left(
-            full_screen,
+            frame,
             crate::window::caption_buttons::menu_shown(
                 platform,
                 crate::window::caption_buttons::Spot::Strip,
@@ -4537,8 +4539,8 @@ fn reveal_peek(window: &WindowId) -> (bool, bool) {
     })
 }
 
-pub fn peek_controls_first() -> [f32; 2] {
-    let row = crate::window::caption_buttons::spot_metrics();
+pub fn peek_controls_first(frame: crate::window::caption_buttons::WindowFrame) -> [f32; 2] {
+    let row = crate::window::caption_buttons::spot_metrics(frame);
     [
         PEEK_CONTROLS_LEFT + row.lead + row.button / 2.0,
         PEEK_HEIGHT / 2.0,
@@ -4547,11 +4549,11 @@ pub fn peek_controls_first() -> [f32; 2] {
 
 pub const PEEK_CONTROLS_LEFT: f32 = 8.0;
 
-pub fn peek_controls_room(count: usize) -> f32 {
+pub fn peek_controls_room(count: usize, frame: crate::window::caption_buttons::WindowFrame) -> f32 {
     if count == 0 {
         0.0
     } else {
-        count as f32 * crate::window::caption_buttons::spot_metrics().pitch + 4.0
+        count as f32 * crate::window::caption_buttons::spot_metrics(frame).pitch + 4.0
     }
 }
 
@@ -4565,7 +4567,7 @@ pub fn strip_peek(c: &Chrome, controls: Vec<AnyElement>, surface: StripPeekSurfa
     let window_width = c.layout.width;
     let rest = c.layout.resting_strip_peek();
     let radius = c.layout.frame.peek.radius;
-    let controls_room = peek_controls_room(controls.len());
+    let controls_room = peek_controls_room(controls.len(), c.layout.window_frame);
     let now = crate::sidebar::motion_clock::now();
     let (slide, running, sliding) = with_peek(&c.window.id, |p| {
         p.tick(now);
@@ -4927,14 +4929,16 @@ mod tests {
 
     #[test]
     fn the_strip_starts_after_the_window_buttons() {
-        assert_eq!(strip_left(false, false), 86.0);
-        assert_eq!(strip_left(false, true), 86.0);
-        assert_eq!(strip_left(true, false), 8.0);
+        use crate::window::caption_buttons::WindowFrame;
+        assert_eq!(strip_left(WindowFrame::OWN, false), 86.0);
+        assert_eq!(strip_left(WindowFrame::OWN, true), 86.0);
+        assert_eq!(strip_left(WindowFrame::own(true), false), 8.0);
         assert!(
-            strip_left(true, true) >= full_screen_menu_right() + LIGHTS_GAP,
+            strip_left(WindowFrame::own(true), true)
+                >= full_screen_menu_right(WindowFrame::own(true)) + LIGHTS_GAP,
             "a full-screen strip leaves the Menu its own room"
         );
-        assert!(full_screen_menu_right() > 8.0);
+        assert!(full_screen_menu_right(WindowFrame::own(true)) > 8.0);
         assert_eq!(strip_right(0.0), 84.0);
         assert_eq!(strip_right(130.0), 144.0);
     }

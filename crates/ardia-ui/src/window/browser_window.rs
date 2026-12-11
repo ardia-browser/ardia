@@ -6275,7 +6275,7 @@ impl BrowserWindowView {
         let strip_peek_controls = if strip_peek {
             crate::window::caption_buttons::strip_peek_window_controls(
                 &chrome,
-                tab_strip::peek_controls_first(),
+                tab_strip::peek_controls_first(frame),
                 control_platform,
                 maximized,
                 frame,

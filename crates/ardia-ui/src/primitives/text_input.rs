@@ -2583,12 +2583,14 @@ impl TextInput {
         self.paste_session += 1;
         let session = self.paste_session;
         let text_before = self.text.clone();
+        let selection_before = self.selection.clone();
         cx.spawn_in(window, async move |input, cx| {
             let answer = reading.await;
             input
                 .update_in(cx, |input, window, cx| {
                     if input.paste_session == session
                         && input.text == text_before
+                        && input.selection == selection_before
                         && input.focus.is_focused(window)
                     {
                         input.paste_engine_answer(answer, cx);
@@ -4829,6 +4831,13 @@ mod tests {
         answer(&answers, "late");
         cx.run_until_parked();
         assert_eq!(text_of(&input, cx), "typed");
+
+        input.update_in(cx, |i, window, cx| i.paste(&Paste, window, cx));
+        input.update_in(cx, |i, window, cx| i.select_all(&SelectAll, window, cx));
+        answer(&answers, "late");
+        cx.run_until_parked();
+        assert_eq!(text_of(&input, cx), "typed");
+        input.update(cx, |i, cx| i.reset_text("typed", cx));
 
         input.update_in(cx, |i, window, cx| i.paste(&Paste, window, cx));
         cx.update(|window, cx| window.blur(cx));

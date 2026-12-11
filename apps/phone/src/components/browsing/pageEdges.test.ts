@@ -169,7 +169,7 @@ function createStatefulReactStub() {
   return { stub, beginRender, flushEffects };
 }
 
-function renderBrowsingScreen(opts: { os: "ios" | "android"; design: "redesigned" | "material" | "original"; underBar: boolean; softEdges: boolean; fullscreen?: boolean }) {
+function renderBrowsingScreen(opts: { os: "ios" | "android"; design: "redesigned" | "material" | "original"; underBar: boolean; softEdges: boolean; fullscreen?: boolean; hidingTabId?: string | null }) {
   const { stub: react, beginRender, flushEffects } = createStatefulReactStub();
   const View = Symbol("View");
   const AnimatedView = Symbol("AnimatedView");
@@ -261,7 +261,7 @@ function renderBrowsingScreen(opts: { os: "ios" | "android"; design: "redesigned
     "../../state/browse/deckTurn": { deckLive: { value: 0 } },
     "../../state/browse/deckHold": { refreshHiddenDeck: () => undefined },
     "../../state/page/actions": { closePageMenu: () => undefined, editPageQuery: () => undefined, openDockedSiteSettings: () => undefined, openPageMenu: () => undefined },
-    "../../state/page/hooks": { useDrawnMenuOpen: () => false, useFindOpen: () => false, useMenuDocked: () => false, usePressOpen: () => false, useReaderTabId: () => null },
+    "../../state/page/hooks": { useDrawnMenuOpen: () => false, useFindOpen: () => false, useHidingTabId: () => opts.hidingTabId ?? null, useMenuDocked: () => false, usePressOpen: () => false, useReaderTabId: () => null },
     "../../state/browse/store": {
       ARRIVAL_COVER_ID: "arrival",
       arriveAtNeighbour: () => undefined,
@@ -340,6 +340,7 @@ function renderBrowsingScreen(opts: { os: "ios" | "android"; design: "redesigned
     "./HostPill": { HostPill: Symbol("HostPill"), pillHoldAsked: () => false, pillSampleHold: () => null, useBarFold: () => ({ progress: { value: 0 }, bar: {}, pill: {}, pillGlass: {}, pillContent: {}, barLook: {}, attached: { bar: true, pill: false } }) },
     "./hostPillTokens": { hostPillLayout: { height: 40 } },
     "./FindBar": { FindBar: Symbol("FindBar") },
+    "./HideItemsBar": { HideItemsBar: Symbol("HideItemsBar"), MaterialHideItemsBar: Symbol("MaterialHideItemsBar") },
     "./MaterialFindBar": { MaterialFindBar: Symbol("MaterialFindBar") },
     "./PageMenu": { PageMenu: Symbol("PageMenu"), usesWarmPageMenu: () => false, WarmPageMenuHost: Symbol("WarmPageMenuHost") },
     "./pageMenuTone": { usePageMenuTone: () => ({ paused: false, changed: undefined }) },
@@ -504,6 +505,16 @@ test("BrowsingScreen hides and collapses pageBar while element fullscreen is act
   const androidRestored = findElements(android.setFullscreen(false), (el) => el.type === android.PageSurface)[0]!;
   assert.deepEqual(androidRestored.props.obscured, { top: 59, bottom: 75 });
   assert.equal(androidRestored.props.fittedBottom, 75);
+
+  const androidHiding = renderBrowsingScreen({ os: "android", design: "redesigned", underBar: true, softEdges: false, hidingTabId: "t1" });
+  const androidHidingPage = findElements(androidHiding.tree, (el) => el.type === androidHiding.PageSurface)[0]!;
+  assert.deepEqual(androidHidingPage.props.obscured, { top: 59, bottom: 75 });
+  assert.equal(androidHidingPage.props.fittedBottom, 75);
+
+  const materialHiding = renderBrowsingScreen({ os: "android", design: "material", underBar: true, softEdges: false, hidingTabId: "t1" });
+  const materialHidingPage = findElements(materialHiding.tree, (el) => el.type === materialHiding.PageSurface)[0]!;
+  assert.deepEqual(materialHidingPage.props.obscured, { top: 59, bottom: 75 });
+  assert.equal(materialHidingPage.props.fittedBottom, 75);
 });
 
 test("PagerNeighbour and PagerAhead keep pagerStatusStrip without soft scroll edges and drop it with soft scroll edges", () => {

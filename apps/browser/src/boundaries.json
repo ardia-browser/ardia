@@ -3726,6 +3726,19 @@
         "packages/phone/ios/PageWatcher.swift#let now = state == .enteringFullscreen || state == .inFullscreen"
       ],
       "detected": false
+    },
+    {
+      "id": "phone-page:hideItems",
+      "source": "page",
+      "guard": "Hide Distracting Items reads picker results from pages.evaluate() in the page world; every returned selector is parsed as JSON in evaluatePicker, filtered to strings, checked against inPickerGrammar (no backslashes, braces, control characters, #@# or unsupported cosmetic markers) and bounded to MAX_HIDING_FILTER with a canonical dotted ASCII hostname from urlHostname before addHiddenFilters writes a cosmetic rule into myFilters, where both native content blockers validate it again.",
+      "checks": [
+        "apps/phone/src/state/page/hideItems.ts#export function urlHostname",
+        "apps/phone/src/state/page/hideItems.ts#export function inPickerGrammar",
+        "apps/phone/src/state/page/hideItems.ts#export function hidingFilter",
+        "apps/phone/src/state/page/actions.ts#export function finishHidingItems",
+        "apps/phone/src/state/page/hideItems.test.ts#inPickerGrammar and hidingFilter accept safe selectors and reject native-incompatible syntax"
+      ],
+      "detected": false
     }
   ]
 }

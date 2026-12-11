@@ -281,10 +281,11 @@ class FilterLists(
     }
 
     suspend fun applyMyFilters(text: String): MyFiltersResult = withContext(serial) {
+        val parsed = if (text.isBlank()) null else withContext(workDispatcher) { parseMine(text) }
+        if (!text.isBlank() && parsed == null) return@withContext MyFiltersResult(0, 0, isTooLarge = true)
         myFilters = text
         store.setString(KEY_MINE, text)
-        val parsed = withContext(workDispatcher) { parseMine(text) }
-        myFiltersResult = parsed?.let { MyFiltersResult(it.convertedLines, it.skippedLines) } ?: MyFiltersResult(0, 0, isTooLarge = true)
+        myFiltersResult = parsed?.let { MyFiltersResult(it.convertedLines, it.skippedLines) } ?: MyFiltersResult(0, 0)
         publish()
         rebuildOnSerial()
         myFiltersResult

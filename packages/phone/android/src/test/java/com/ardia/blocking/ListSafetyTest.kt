@@ -446,6 +446,15 @@ class ListSafetyTest {
             assertEquals(0, mine.ruleCount)
             assertTrue(lists.compiled.value!!.sources.none { it.isOwner })
             assertTrue(lists.compiled.value!!.sources.any { it.list.id == "first" })
+
+            val saved = lists.applyMyFilters("example.com##.banner")
+            assertFalse(saved.isTooLarge)
+            assertEquals(1, saved.ruleCount)
+            val oversized = lists.applyMyFilters(rules("f", 60))
+            assertTrue(oversized.isTooLarge)
+            assertEquals("example.com##.banner", lists.state.value.myFilters)
+            assertEquals(1, lists.state.value.myFiltersResult.ruleCount)
+            assertTrue(lists.compiled.value!!.sources.any { it.isOwner })
         }
     }
 

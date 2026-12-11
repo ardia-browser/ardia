@@ -20,6 +20,7 @@ export type MenuInput = {
   canOpenInApp?: boolean;
   translationLanguageName?: string | null;
   siteKnown?: boolean;
+  hiddenItemCount?: number;
 };
 
 export type MenuModel = {
@@ -46,6 +47,8 @@ export type MenuModel = {
   blockedCount: string | null;
   offersOpenInApp: boolean;
   offersDefaultBrowser: boolean;
+  hideItems: boolean;
+  hiddenItemCount: number;
 };
 
 export const zoomPercent = (zoom: number) => `${Math.round(zoom * 100)}%`;
@@ -95,6 +98,8 @@ export function menuModel(input: MenuInput): MenuModel {
     blockedCount: input.blockersEnabled && input.blockedRequests > 0 ? grouped(input.blockedRequests) : null,
     offersOpenInApp: isWebPage && Boolean(input.canOpenInApp),
     offersDefaultBrowser: (input.canOfferDefaultBrowser ?? true) && !input.isDefaultBrowser,
+    hideItems: web && !input.isLoading,
+    hiddenItemCount: input.hiddenItemCount ?? 0,
   };
 }
 

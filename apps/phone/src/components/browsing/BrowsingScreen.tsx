@@ -16,7 +16,7 @@ import { armDeckPull, beginDeckPull, deckCutOwns, deckLivePreview, deckPull, dis
 import { deckLive } from "../../state/browse/deckTurn";
 import { refreshHiddenDeck } from "../../state/browse/deckHold";
 import { closePageMenu, editPageQuery, openDockedSiteSettings, openPageMenu, pageBack, pageForward } from "../../state/page/actions";
-import { useDrawnMenuOpen, useFindOpen, useMenuDocked, usePressOpen, useReaderTabId } from "../../state/page/hooks";
+import { useDrawnMenuOpen, useFindOpen, useHidingTabId, useMenuDocked, usePressOpen, useReaderTabId } from "../../state/page/hooks";
 import { ARRIVAL_COVER_ID, arriveAtNeighbour, holdBarAction, type BarAction, takeCommittedBarAction, captureCurrentCover, deckPullBegan, deckPullReleased, deckPullSettled, newTabFromPlus, pageLaidOut, pageLayoutLeft, showDeck, swipeOrder, swipeToNeighbour, switchToNeighbour, useBrowse } from "../../state/browse/store";
 import { useSearchCoversTone, useSearchFromDockedMenu, useSearchOpen } from "../../state/search/hooks";
 import { shownPageTone, usePages } from "../../state/pages/store";
@@ -71,6 +71,7 @@ import { HostPill, pillHoldAsked, pillSampleHold, useBarFold } from "./HostPill"
 import { hostPillLayout } from "./hostPillTokens";
 import { BarGlassGroup } from "./BarGlass";
 import { FindBar } from "./FindBar";
+import { HideItemsBar, MaterialHideItemsBar } from "./HideItemsBar";
 import { MaterialFindBar } from "./MaterialFindBar";
 import { PageMenu, usesWarmPageMenu, WarmPageMenuHost } from "./PageMenu";
 import { usePageMenuTone } from "./pageMenuTone";
@@ -238,6 +239,7 @@ const BrowsingPage = memo(function BrowsingPage({ tab, primed }: { tab: BrowserT
   const menuOpen = useDrawnMenuOpen(systemMenu);
   const menuDocked = useMenuDocked();
   const finding = useFindOpen();
+  const hidingItems = useHidingTabId() === tab.id;
   const readerId = useReaderTabId();
   const reader = useBrowsingReader(readerId === tab.id ? tab.id : null);
   const pressing = usePressOpen();
@@ -332,7 +334,12 @@ const BrowsingPage = memo(function BrowsingPage({ tab, primed }: { tab: BrowserT
   }));
   const fullscreen = usePages((s) => s.fullscreen[tab.id] ?? false);
   const barSlotHeight = barHeight(insets.bottom, design);
-  const collapse = useBarCollapse(tab.id, tab.isPrivate, finding, fullscreen, design, barSlotHeight, squeeze !== null);
+  const [hideBarHeight, setHideBarHeight] = useState(0);
+  useEffect(() => {
+    if (!hidingItems && hideBarHeight !== 0) setHideBarHeight(0);
+  }, [hidingItems, hideBarHeight]);
+  const activeBarHeight = hidingItems && hideBarHeight > barSlotHeight ? hideBarHeight : barSlotHeight;
+  const collapse = useBarCollapse(tab.id, tab.isPrivate, finding || hidingItems, fullscreen, design, barSlotHeight, squeeze !== null);
   const foldProgress = collapse.fold.progress;
   useEffect(() => {
     noteBarFold(squeeze === null && design === "redesigned" ? foldProgress : null);
@@ -343,12 +350,13 @@ const BrowsingPage = memo(function BrowsingPage({ tab, primed }: { tab: BrowserT
   const folds = squeeze === null;
   const staged = design === "redesigned" && searchStageIsNative();
   useEffect(() => (staged && !collapse.hidden && !parked ? reportBarPill("address") : undefined), [staged, collapse.hidden, parked]);
-  const layout = underBar ? { pageBottom: 0, toneBottom: design === "material" ? 0 : barSlotHeight } : pageInsets(collapse.collapses, barSlotHeight, browseLayout.pageOverlap);
+  const barCollapses = collapse.collapses && !hidingItems;
+  const layout = underBar ? { pageBottom: 0, toneBottom: design === "material" ? 0 : activeBarHeight } : pageInsets(barCollapses, activeBarHeight, browseLayout.pageOverlap);
   const barCleared = fullscreen || finding || searching;
   const pillBottom = collapsedPillBottom(insets.bottom, design, Platform.OS);
-  const coveredBottom = obscuredBottom({ insetsScroll: Platform.OS === "ios", bar: barSlotHeight, pill: pillBottom, collapses: collapse.collapses, cleared: barCleared });
+  const coveredBottom = obscuredBottom({ insetsScroll: Platform.OS === "ios", bar: activeBarHeight, pill: pillBottom, collapses: barCollapses, cleared: barCleared });
   const obscured = underBar ? { top: insets.top, bottom: coveredBottom } : undefined;
-  const pageFitRoom = fittedBottom({ bar: barSlotHeight, cleared: barCleared, underBar, collapses: collapse.collapses, overlap: browseLayout.pageOverlap });
+  const pageFitRoom = fittedBottom({ bar: activeBarHeight, cleared: barCleared, underBar, collapses: barCollapses, overlap: browseLayout.pageOverlap });
   const materialSummaryBottom = fullscreen || searching ? insets.bottom : collapse.collapsed ? pillBottom : barSlotHeight;
   const summaryBottomInset = design === "material" ? materialSummaryBottom : undefined;
   const painted = useSharedValue(false);
@@ -439,7 +447,7 @@ const BrowsingPage = memo(function BrowsingPage({ tab, primed }: { tab: BrowserT
   const barPull = tracks ? { id: tab.id, prepare: refreshHiddenDeck, began: pullBegan, released: pullReleased, settled: deckPullSettled } : null;
   const hostPill = useRef<ViewInstance | null>(null);
   const pillHold = pillSampleHold(Platform.OS === "android", folds && collapse.collapsed, pillHoldAsked(), tab.id, tab.isPrivate, barDark);
-  const handoverTarget: HandOverFocus["target"] = searching || menuOpen || dockedSearch || finding || fullscreen || pressing || tabsMenu || readerId === tab.id || collapse.hidden ? null : folds && collapse.collapsed ? "pill" : "address";
+  const handoverTarget: HandOverFocus["target"] = searching || menuOpen || dockedSearch || finding || hidingItems || fullscreen || pressing || tabsMenu || readerId === tab.id || collapse.hidden ? null : folds && collapse.collapsed ? "pill" : "address";
   const handover = useMemo(() => ({ target: handoverTarget, pill: hostPill }), [handoverTarget]);
   const barUpGesture = useMemo(() => barSwipeUp(swipesUp, pager.active, openDeckFromBar, barPull, pulls && reduceMotion), [swipesUp, incognito, tracks, tab.id]);
   const inertBarAddressGesture = useMemo(() => Gesture.Pan().enabled(false).onStart(() => { "worklet"; }), []);
@@ -465,7 +473,7 @@ const BrowsingPage = memo(function BrowsingPage({ tab, primed }: { tab: BrowserT
     gesture: barUpGesture,
     addressGesture: pager.gesture,
     tabId: tab.id,
-    hidden: finding || fullscreen || (menu.mounted && !siteSettingsSheet) || readerId === tab.id || pressing || tabsMenu,
+    hidden: finding || hidingItems || fullscreen || (menu.mounted && !siteSettingsSheet) || readerId === tab.id || pressing || tabsMenu,
     blocked: barBlocked,
     collapse: { progress: collapse.hide, travel: collapse.travel },
     fold: { progress: collapse.fold.progress, collapsed: collapse.collapsed, expand: collapse.expand },
@@ -512,7 +520,7 @@ const BrowsingPage = memo(function BrowsingPage({ tab, primed }: { tab: BrowserT
             pointerEvents={barBlocked ? "none" : design === "redesigned" || design === "material" ? "box-none" : "auto"} collapsable={false}
             importantForAccessibility={barBlocked ? "no-hide-descendants" : "auto"}
             accessibilityElementsHidden={barBlocked}
-            style={[styles.bar, { height: barHeight(insets.bottom, design) }, underBar ? null : barStyle, finding && design === "material" ? styles.replacedBar : collapse.style]}
+            style={[styles.bar, { height: barHeight(insets.bottom, design) }, underBar ? null : barStyle, (finding || hidingItems) && design === "material" ? styles.replacedBar : collapse.style]}
           >
             {design === "redesigned" ? (
               <Animated.View style={[styles.controls, { bottom: barCenterFromBottom(insets.bottom, design) - floatingBarLayout.control / 2, ...controlsSpan }, pulls ? barShift : null]} pointerEvents="box-none">
@@ -609,9 +617,11 @@ const BrowsingPage = memo(function BrowsingPage({ tab, primed }: { tab: BrowserT
         )}
         </GlassSource>
         {finding && design !== "material" ? <FindBar tabId={tab.id} /> : null}
+        {hidingItems && design !== "material" ? <HideItemsBar onHeight={setHideBarHeight} /> : null}
         {pulls ? <PullBlocker /> : null}
       </Shade>
       {finding && design === "material" ? <MaterialFindBar tabId={tab.id} /> : null}
+      {hidingItems && design === "material" ? <MaterialHideItemsBar onHeight={setHideBarHeight} /> : null}
       {tabsMenu ? (
         <Menu
           items={tabsMenuItems(barOrder)}
@@ -628,7 +638,7 @@ const BrowsingPage = memo(function BrowsingPage({ tab, primed }: { tab: BrowserT
       <PageRequestHost tabId={tab.id} suspended={parked || primed} />
       <PageBodyOwner kept={barKept} />
       <PageSystemBars kept={barKept} lightStatus={isDarkColor(top)} lightNavigation={barDark} />
-      {Platform.OS === "android" ? <TabSwipeHint pager={pager} toward={right ? 1 : left ? -1 : 0} tabId={tab.id} calm={!searching && !menuOpen && !finding && !tabsMenu && !fullscreen && readerId !== tab.id && !collapse.hidden && !pressing} /> : null}
+      {Platform.OS === "android" ? <TabSwipeHint pager={pager} toward={right ? 1 : left ? -1 : 0} tabId={tab.id} calm={!searching && !menuOpen && !finding && !hidingItems && !tabsMenu && !fullscreen && readerId !== tab.id && !collapse.hidden && !pressing} /> : null}
     </View>
   );
 });

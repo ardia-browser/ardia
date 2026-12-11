@@ -18,12 +18,30 @@ import { listenToPages, openPageInBackground, pageHandle, pageIsFullscreen, page
 import { closeTabById, currentTabs, openNewTab, useTabs } from "../tabs/store";
 import { isSyncableUrl, type BrowserTab } from "../tabs/tabModels";
 import { findTab } from "../tabs/tabsState";
+import {
+  addHiddenFilters,
+  maxSelectorLengthForHost,
+  pickerCancelScript,
+  pickerDoneScript,
+  pickerHideSelectedScript,
+  pickerNarrowerScript,
+  pickerStartScript,
+  pickerUndoScript,
+  pickerUnhideScript,
+  pickerWiderScript,
+  removeHiddenFiltersForHost,
+  urlHostname,
+  type PickerCancelResult,
+  type PickerDoneResult,
+  type PickerHideResult,
+  type PickerSelectionResult,
+} from "./hideItems";
 import { blockersToast, nextZoomLevel, searchQuery, translationAsks, translationUrl, type NightShadeMode } from "./pageMenu";
 import { backLayer, pressPlan, type PressAction, type Request } from "./pagePrompts";
 import { downloadCancelledElsewhere, downloadDropped, downloadFinished, downloadRetryRequested, downloadsProgressed, downloadStarted, watchDownloadSlot } from "./pageDownloads";
 import { onboardingBack } from "../onboarding/store";
 import { refreshSitePermissions } from "../settings/sitePermissions";
-import { refreshSettings } from "../settings/actions";
+import { applyMyFilters, refreshSettings, useBlocking } from "../settings/actions";
 import { notePageDark } from "../settings/appearance";
 import { openSettings, openSettingsPage, popSettings, pushSettings, type SettingsRoute } from "../settings/nav";
 import { pinToMac, sendTab } from "../sync/actions";
@@ -204,12 +222,14 @@ async function showPageMenu(menuDocked: boolean) {
   usePageUi.setState({ menuOpen: true, menuOpening: thisOpening.id, menuPage: "main", menuDocked, titleFeedback: null, menuSite: startSite, menuOpenInAppUrl: startOpenInApp, translationAsk: null });
   markMenuPhase("open");
   if (menuDocked && !tab.isPrivate) countUsage("site_settings_sheet_opened");
-  const [, , capabilities, translation] = await Promise.all([
+  const [, , capabilities, translation, blockingState] = await Promise.all([
     readOpeningSite(thisOpening, url),
     readOpenInApp(tab.id, url),
     settled(async () => pages.capabilities(), null),
     settled(() => pages.translation(), null),
+    useBlocking?.getState?.().state === null && typeof blocking.state === "function" ? settled(() => blocking.state(), null) : Promise.resolve(null),
   ]);
+  if (blockingState && useBlocking?.setState) useBlocking.setState({ state: blockingState });
   if (!tab.isPrivate) {
     preparedSite = host;
     preparedOpenInAppUrl = url;
@@ -745,6 +765,272 @@ export const resetSiteZoom = (context: string | null) => zoomSiteSettings(contex
 export const zoomOut = () => zoomed((zoom) => nextZoomLevel(zoom, pageUi().zoomLevels, -1));
 export const zoomIn = () => zoomed((zoom) => nextZoomLevel(zoom, pageUi().zoomLevels, 1));
 
+let pickerClosingTabId: string | null = null;
+
+function recordSessionHidden(tabId: string, url: string, selectors: readonly string[]) {
+  if (!selectors.length) return;
+  const current = pageUi().sessionHidden ?? {};
+  const existing = current[tabId];
+  const base = existing && existing.url === url ? existing.selectors : [];
+  const merged = [...new Set([...base, ...selectors])];
+  usePageUi.setState({ sessionHidden: { ...current, [tabId]: { url, selectors: merged } } });
+}
+
+function clearSessionHidden(tabId: string) {
+  const current = pageUi().sessionHidden;
+  if (!current || !(tabId in current)) return;
+  const next = { ...current };
+  delete next[tabId];
+  usePageUi.setState({ sessionHidden: next });
+}
+
+function pruneSessionHidden(tabs: ReturnType<typeof currentTabs>) {
+  const current = pageUi().sessionHidden;
+  if (!current) return;
+  let changed = false;
+  const next: Record<string, { url: string; selectors: string[] }> = {};
+  for (const [id, entry] of Object.entries(current)) {
+    if (findTab(tabs, id)) next[id] = entry;
+    else changed = true;
+  }
+  if (changed) usePageUi.setState({ sessionHidden: next });
+}
+
+function samePickerDocument(tabId: string, url: string | null): boolean {
+  const live = findTab(currentTabs(), tabId);
+  if (!live || tabUrl(live) !== url) return false;
+  return !usePages.getState().navigation[tabId]?.isLoading;
+}
+
+async function evaluatePicker<T>(tabId: string, script: string): Promise<T | null> {
+  const raw = await settled(() => pages.evaluate(tabId, script), null);
+  if (raw === null) return null;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
+
+export function startHidingItems() {
+  const tab = selectedTab();
+  if (!tab) return;
+  const navigation = usePages.getState().navigation[tab.id];
+  const url = navigation?.url ?? tab.url;
+  if (!isSyncableUrl(url) || navigation?.isLoading) return;
+  const maxSelectorLength = maxSelectorLengthForHost(urlHostname(url));
+  afterPageMenu(() => {
+    const current = selectedTab();
+    if (!current || current.id !== tab.id || useBrowse.getState().surface !== "browsing") return;
+    usePageUi.setState({ hidingTabId: tab.id });
+    quietly(async () => {
+      const started = await evaluatePicker<boolean>(tab.id, pickerStartScript(112, maxSelectorLength));
+      if (started === true) {
+        if (!tab.isPrivate) countUsage("hide_items_opened");
+        return;
+      }
+      if (pageUi().hidingTabId === tab.id) {
+        usePageUi.setState({ hidingTabId: null });
+        if (!tab.isPrivate) countUsage("hide_items_failed");
+        showToast({ title: "Couldn’t Hide Items on This Page", icon: "warning", outcome: "error" });
+      }
+    });
+  });
+}
+
+export function hideSelectedItem() {
+  const id = pageUi().hidingTabId;
+  if (!id) return;
+  const tab = findTab(currentTabs(), id);
+  quietly(async () => {
+    const result = await evaluatePicker<PickerHideResult>(id, pickerHideSelectedScript());
+    if (result?.selector) haptic("success");
+    else if (result?.failed) {
+      if (tab && !tab.isPrivate) countUsage("hide_items_rejected");
+      showToast({ title: "Couldn’t Hide That Item", icon: "warning", outcome: "error" });
+    }
+  });
+}
+
+export function widenHiddenSelection() {
+  const id = pageUi().hidingTabId;
+  if (!id) return;
+  quietly(async () => {
+    const result = await evaluatePicker<PickerSelectionResult>(id, pickerWiderScript());
+    if (result?.selected) haptic("detent");
+  });
+}
+
+export function narrowHiddenSelection() {
+  const id = pageUi().hidingTabId;
+  if (!id) return;
+  quietly(async () => {
+    const result = await evaluatePicker<PickerSelectionResult>(id, pickerNarrowerScript());
+    if (result?.selected) haptic("detent");
+  });
+}
+
+export function undoHiddenItem() {
+  const id = pageUi().hidingTabId;
+  if (!id) return;
+  quietly(async () => {
+    const result = await evaluatePicker<PickerHideResult>(id, pickerUndoScript());
+    if (result?.selector) haptic("detent");
+  });
+}
+
+export function finishHidingItems() {
+  const id = pageUi().hidingTabId;
+  if (!id || pickerClosingTabId === id) return;
+  const tab = findTab(currentTabs(), id);
+  const url = tab ? tabUrl(tab) : null;
+  const host = urlHostname(url);
+  pickerClosingTabId = id;
+  quietly(async () => {
+    try {
+      const result = await evaluatePicker<PickerDoneResult>(id, pickerDoneScript());
+      if (result === null) {
+        if (!samePickerDocument(id, url) && pageUi().hidingTabId === id) usePageUi.setState({ hidingTabId: null });
+        if (tab && !tab.isPrivate) countUsage("hide_items_failed");
+        showToast({ title: "Couldn’t Save Hidden Items", icon: "warning", outcome: "error" });
+        return;
+      }
+      if (pageUi().hidingTabId === id) usePageUi.setState({ hidingTabId: null });
+      const hidden = Array.isArray(result.hidden) ? result.hidden.filter((item): item is string => typeof item === "string") : [];
+      if (!hidden.length) return;
+      if (tab && !tab.isPrivate && host) {
+        const state = await settled(() => blocking.state(), null);
+        const currentFilters = state?.myFilters ?? useBlocking?.getState?.().state?.myFilters;
+        if (currentFilters === undefined) {
+          countUsage("hide_items_failed");
+          showToast({ title: "Couldn’t Save Hidden Items", icon: "warning", outcome: "error" });
+          return;
+        }
+        const { text, added, existing, rejected } = addHiddenFilters(currentFilters, host, hidden);
+        if (rejected.length > 0) countUsage("hide_items_rejected");
+        if (added === 0 && existing === 0 && rejected.length > 0) {
+          showToast({ title: "Couldn’t Save Hidden Items", icon: "warning", outcome: "error" });
+          return;
+        }
+        if (added > 0) {
+          const saved = await applyMyFilters(text, { silent: true });
+          if (!saved || saved.isTooLarge) {
+            countUsage(saved?.isTooLarge ? "hide_items_rejected" : "hide_items_failed");
+            showToast({
+              title: saved?.isTooLarge ? "Custom Filter List Is Full" : "Couldn’t Save Hidden Items",
+              icon: "warning",
+              outcome: "error",
+            });
+            return;
+          }
+          countUsage("hide_items_saved");
+        }
+        const count = added + existing;
+        const blockersEnabled = url ? await settled(() => blocking.isEnabledForSite(url, false), true) : true;
+        haptic("success");
+        showToast({
+          title: count === 1 ? "Hid 1 Item" : `Hid ${count} Items`,
+          detail: blockersEnabled ? null : "Turn on Content Blockers to keep hidden after reload",
+          icon: "checkmark",
+        });
+        return;
+      }
+      if (tab && url) recordSessionHidden(id, url, hidden);
+      haptic("success");
+      showToast({
+        title: hidden.length === 1 ? "Hid 1 Item" : `Hid ${hidden.length} Items`,
+        detail: tab && !tab.isPrivate ? "Won’t stay hidden after reload" : null,
+        icon: "checkmark",
+      });
+    } finally {
+      if (pickerClosingTabId === id) pickerClosingTabId = null;
+    }
+  });
+}
+
+function cancelHiding(force: boolean) {
+  const id = pageUi().hidingTabId;
+  if (!id) return;
+  if (force) {
+    usePageUi.setState({ hidingTabId: null });
+    quietly(() => evaluatePicker(id, pickerCancelScript()));
+    return;
+  }
+  if (pickerClosingTabId === id) return;
+  const tab = findTab(currentTabs(), id);
+  const url = tab ? tabUrl(tab) : null;
+  pickerClosingTabId = id;
+  quietly(async () => {
+    try {
+      const result = await evaluatePicker<PickerCancelResult>(id, pickerCancelScript());
+      if (result?.cancelled === true) {
+        if (pageUi().hidingTabId === id) usePageUi.setState({ hidingTabId: null });
+        return;
+      }
+      if (!samePickerDocument(id, url) && pageUi().hidingTabId === id) usePageUi.setState({ hidingTabId: null });
+      if (tab && !tab.isPrivate) countUsage("hide_items_failed");
+      showToast({ title: "Couldn’t Cancel Hiding Items", icon: "warning", outcome: "error" });
+    } finally {
+      if (pickerClosingTabId === id) pickerClosingTabId = null;
+    }
+  });
+}
+
+export function cancelHidingItems() {
+  cancelHiding(false);
+}
+
+export function showHiddenItems() {
+  const tab = selectedTab();
+  if (!tab) return;
+  const url = tabUrl(tab);
+  const sessionEntry = pageUi().sessionHidden?.[tab.id];
+  const sessionSelectors = sessionEntry && sessionEntry.url === url ? sessionEntry.selectors : [];
+  const host = tab.isPrivate ? null : urlHostname(url);
+  if (!host && !sessionSelectors.length) return;
+  closePageMenu();
+  quietly(async () => {
+    if (!host) {
+      const unhid = await evaluatePicker<boolean>(tab.id, pickerUnhideScript(sessionSelectors));
+      if (unhid !== true) {
+        if (!tab.isPrivate) countUsage("hide_items_failed");
+        showToast({ title: "Couldn’t Show Hidden Items", icon: "warning", outcome: "error" });
+        return;
+      }
+      clearSessionHidden(tab.id);
+      if (!tab.isPrivate) countUsage("hide_items_restored");
+      haptic("success");
+      showToast({ title: sessionSelectors.length === 1 ? "Showed 1 Hidden Item" : `Showed ${sessionSelectors.length} Hidden Items`, icon: "checkmark" });
+      return;
+    }
+    const state = await settled(() => blocking.state(), null);
+    const currentFilters = state?.myFilters ?? useBlocking?.getState?.().state?.myFilters;
+    if (currentFilters === undefined) {
+      countUsage("hide_items_failed");
+      showToast({ title: "Couldn’t Show Hidden Items", icon: "warning", outcome: "error" });
+      return;
+    }
+    const { text, removedSelectors } = removeHiddenFiltersForHost(currentFilters, host);
+    if (!removedSelectors.length) return;
+    const saved = await applyMyFilters(text, { silent: true });
+    if (!saved || saved.isTooLarge) {
+      countUsage("hide_items_failed");
+      showToast({ title: "Couldn’t Show Hidden Items", icon: "warning", outcome: "error" });
+      return;
+    }
+    clearSessionHidden(tab.id);
+    const now = findTab(currentTabs(), tab.id);
+    if (now && tabUrl(now) === url) {
+      await evaluatePicker(tab.id, pickerUnhideScript(removedSelectors));
+      const after = findTab(currentTabs(), tab.id);
+      if (after && tabUrl(after) === url) await pageHandle(tab.id)?.reload();
+    }
+    countUsage("hide_items_restored");
+    haptic("success");
+    showToast({ title: removedSelectors.length === 1 ? "Showed 1 Hidden Item" : `Showed ${removedSelectors.length} Hidden Items`, icon: "checkmark" });
+  });
+}
+
 export function setDesktopSite(on: boolean) {
   const counted = siteChangeCounter("site_settings_desktop_site_changed");
   closePageMenu();
@@ -960,6 +1246,7 @@ export function handleSystemBack(): boolean {
     isReading: ui.readerTabId !== null,
     isMenuOpen: ui.menuOpen,
     isOnMenuSubpage: ui.menuPage !== "main",
+    isHidingItems: ui.hidingTabId !== null,
     isFinding: ui.findOpen,
     canGoBack: surface === "browsing" && Boolean(id && usePages.getState().navigation[id]?.canGoBack),
     hasTab: surface === "browsing" && id !== null,
@@ -988,6 +1275,9 @@ export function handleSystemBack(): boolean {
     case "menu":
       closePageMenu();
       return true;
+    case "hideItems":
+      cancelHidingItems();
+      return true;
     case "find":
       closeFind();
       return true;
@@ -1008,6 +1298,7 @@ function closePageLayers() {
   opening = null;
   cancelTranslationAsk();
   const ui = pageUi();
+  if (ui.hidingTabId) cancelHiding(true);
   if (ui.menuOpen || ui.findOpen || ui.readerTabId || ui.press) {
     if (ui.findOpen) closeFind();
     usePageUi.setState({ menuOpen: false, readerTabId: null, press: null });
@@ -1028,6 +1319,7 @@ function leaveSystemFind() {
 }
 
 useTabs.subscribe((tabs, previous) => {
+  pruneSessionHidden(tabs);
   if (tabs.selectedId === previous.selectedId) return;
   if (systemFindTab !== null && systemFindTab !== tabs.selectedId) leaveSystemFind();
   closePageLayers();
@@ -1040,6 +1332,10 @@ usePages.subscribe((pagesNow, pagesBefore) => {
   const before = pagesBefore.navigation[id];
   if (!navigation || navigation === before) return;
   if (siteSettingsInMenu() && navigation.url !== before?.url) closeMenuSubpage();
+  if (before && (before.url !== navigation.url || (navigation.isLoading && !before.isLoading))) {
+    if (pageUi().hidingTabId === id) cancelHiding(true);
+    clearSessionHidden(id);
+  }
   if (navigation.isLoading) return;
   followOpenMenuHost();
   preparePageMenu();

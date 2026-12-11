@@ -1000,7 +1000,6 @@ impl BrowserState {
             }
         }
         tx.settle_pin_homes(&empty);
-        tx.settle_pinned_icons(&empty);
         let authored_pins = tx.s.clone();
         tx.mirror_pins(&empty, &HashSet::new());
         tx.mirror_top_apps(&empty, &authored_pins);

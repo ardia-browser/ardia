@@ -1,5 +1,5 @@
 name: Rust build environment
-description: Restores Cargo cache while the Rust toolchain installs, decides whether the run saves it, optional Linux dev packages with lld, macOS Metal toolchain, cargo-nextest, and cached source timestamps.
+description: Restores the pinned Rust toolchain main cached and the Cargo cache while rustup installs anything missing with retries, decides whether the run saves it, optional Linux dev packages with lld, macOS Metal toolchain, cargo-nextest, and cached source timestamps.
 inputs:
   cache_prefix:
     required: true
@@ -87,6 +87,41 @@ runs:
         } catch {
           Write-Host "Defender exclusions unavailable: $($_.Exception.Message)"
         }
+    - id: rustup-key
+      shell: bash
+      env:
+        TOOLCHAIN: ${{ inputs.toolchain }}
+        COMPONENTS: ${{ inputs.components }}
+        TARGET: ${{ inputs.target }}
+      run: |
+        set -euo pipefail
+        channel=$TOOLCHAIN
+        if [ -z "$channel" ] && [ -f rust-toolchain.toml ]; then
+          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+        fi
+        if [[ $channel =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || $channel =~ ^(stable|beta|nightly)-[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+          home=${RUSTUP_HOME:-}
+          if [ -z "$home" ]; then
+            home="~/.rustup"
+          elif [ "$RUNNER_OS" = Windows ]; then
+            home=$(cygpath -m "$home")
+          fi
+          extras=$(echo $COMPONENTS $TARGET | tr ' ' '+')
+          {
+            echo "enabled=true"
+            echo "path=$home/toolchains/$channel-*"
+            echo "key=rust-toolchain-v1-$RUNNER_OS-$RUNNER_ARCH-$channel-${extras:-none}"
+          } >> "$GITHUB_OUTPUT"
+        else
+          echo "Rust toolchain cache: ${channel:-no channel} is not a pinned release, so rustup installs it every run"
+          echo "enabled=false" >> "$GITHUB_OUTPUT"
+        fi
+    - id: rustup-cache
+      if: steps.rustup-key.outputs.enabled == 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ${{ steps.rustup-key.outputs.path }}
+        key: ${{ steps.rustup-key.outputs.key }}-${{ hashFiles('rust-toolchain.toml') }}
     - name: Start the Rust toolchain install
       shell: bash
       env:
@@ -208,6 +243,11 @@ runs:
           fi
         fi
         rustc --version
+    - if: steps.rustup-key.outputs.enabled == 'true' && steps.rustup-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ${{ steps.rustup-key.outputs.path }}
+        key: ${{ steps.rustup-cache.outputs.cache-primary-key }}
     - name: Metal toolchain
       if: runner.os == 'macOS' && inputs.metal == 'true'
       shell: bash

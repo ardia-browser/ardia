@@ -193,6 +193,10 @@ fn a_reopened_top_strip_group_comes_to_rest_on_the_stepped_clock_before_its_minu
 ) {
     let f = pinned_folder(cx);
     f.top_strip_on(cx, f.members[0].clone());
+    assert!(
+        !f.browser.strip_moving(),
+        "stepping the clock brings the strip to rest after switching to top tabs"
+    );
     f.fold(cx, true);
     f.browser.settle_strip(cx);
     f.fold(cx, false);

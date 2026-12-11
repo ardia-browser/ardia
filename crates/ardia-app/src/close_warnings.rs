@@ -76,7 +76,6 @@ impl WarningAsk {
             .store(request.unwrap_or(0), std::sync::atomic::Ordering::Release);
     }
 
-    #[cfg(target_os = "macos")]
     fn had_none(&self) {
         self.0.store(NO_SHEET, std::sync::atomic::Ordering::Release);
     }

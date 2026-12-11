@@ -100,9 +100,16 @@ pub fn has_downloads(c: &Chrome) -> bool {
             .is_empty()
 }
 
+fn caption_row(c: &Chrome) -> f32 {
+    if c.layout.layout == ardia_state::model::EffectiveLayout::ArcSidebar {
+        (c.layout.header - sidebar::HEADER).max(0.0)
+    } else {
+        crate::window::layout::caption_row_height(true, c.window.is_full_screen())
+    }
+}
+
 fn arc_row_y(c: &Chrome) -> f32 {
-    lights::ARC_CENTER[1]
-        + crate::window::layout::caption_row_height(true, c.window.is_full_screen())
+    lights::ARC_CENTER[1] + caption_row(c)
 }
 
 fn header_menu(c: &Chrome) -> bool {
@@ -114,7 +121,7 @@ fn header_menu(c: &Chrome) -> bool {
 }
 
 fn menu_in_caption_row(c: &Chrome) -> bool {
-    crate::window::layout::caption_row_height(true, c.window.is_full_screen()) > 0.0
+    caption_row(c) > 0.0
 }
 
 fn nav_width(c: &Chrome) -> f32 {

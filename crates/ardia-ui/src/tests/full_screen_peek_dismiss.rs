@@ -5,6 +5,8 @@ use gpui::{Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point, p
 
 use super::support::Browser;
 use crate::sidebar::edge_peek::SidebarEdgeEvent;
+use crate::window::caption_buttons::draw_as;
+use ardia_state::shortcuts::Platform;
 
 fn peeking(browser: &Browser) -> bool {
     browser
@@ -210,8 +212,11 @@ fn command_s_closes_the_sidebar_slid_out_over_a_full_screen_video(cx: &mut TestA
     assert_stays_closed_until_the_pointer_returns(&browser, cx, edge);
 }
 
-#[gpui::test]
-fn the_hide_button_closes_the_sidebar_slid_out_over_a_full_screen_video(cx: &mut TestAppContext) {
+fn the_hide_button_closes_the_sidebar_slid_out_over_a_full_screen_video_drawn_as(
+    platform: Platform,
+    cx: &mut TestAppContext,
+) {
+    draw_as(Some(platform));
     let (browser, edge) = full_screen_video_with_peek(cx, true, true);
     let button = browser
         .bounds(cx, "arc-sidebar-toggle")
@@ -232,6 +237,37 @@ fn the_hide_button_closes_the_sidebar_slid_out_over_a_full_screen_video(cx: &mut
         "nudging the pointer where the sidebar was does not bring it back"
     );
     assert_returning_to_the_edge_reveals_again(&browser, cx, edge);
+    draw_as(None);
+}
+
+#[gpui::test]
+fn the_hide_button_closes_the_sidebar_slid_out_over_a_full_screen_video_on_mac(
+    cx: &mut TestAppContext,
+) {
+    the_hide_button_closes_the_sidebar_slid_out_over_a_full_screen_video_drawn_as(
+        Platform::Mac,
+        cx,
+    );
+}
+
+#[gpui::test]
+fn the_hide_button_closes_the_sidebar_slid_out_over_a_full_screen_video_on_linux(
+    cx: &mut TestAppContext,
+) {
+    the_hide_button_closes_the_sidebar_slid_out_over_a_full_screen_video_drawn_as(
+        Platform::Linux,
+        cx,
+    );
+}
+
+#[gpui::test]
+fn the_hide_button_closes_the_sidebar_slid_out_over_a_full_screen_video_on_windows(
+    cx: &mut TestAppContext,
+) {
+    the_hide_button_closes_the_sidebar_slid_out_over_a_full_screen_video_drawn_as(
+        Platform::Windows,
+        cx,
+    );
 }
 
 #[gpui::test]

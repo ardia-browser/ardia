@@ -379,15 +379,23 @@ per case or part, with a test that proves the parts still cover every case (`con
 `nested_fold` and `command_routes` show the pattern). Windows runs `race_lab::` chunks first and two at a time.
 The 4-vCPU Windows runner is the slowest GPUI lane, so `GPUI Windows (x64)` runs as matrix shards: every
 shard builds the same test binaries with the same flags, lists the same chunks and runs chunk `k` of every
-`n` (`--shard k/n`), shard 1 also runs the doctests, the full-run `gpui_windows` checks and saves the cache,
-and the last shard runs the attached harnesses. The `GPUI Windows shards` job then checks the shard reports:
-one report from every shard, one shared test inventory, and every listed test passed on exactly one shard.
-A chunk that takes a minute or more prints its test names.
-`GPUI Linux (x64)` shards the same way on the 4-vCPU `ubuntu-24.04` runner, with nextest's
-`--partition count:k/n` in place of chunks: every shard builds and lists the same tests, shard 1 runs the
-doctests and the full-run shadow knockout and saves the cache, and the last shard runs the attached harnesses.
-`GPUI Linux shards` checks the reports the way the Windows job does, and the GPUI crates job needs it and reads every
-shard's report.
+`n` (`--shard k/n`), shard 1 also runs the doctests, the `gpui_windows` checks (window icon, foreign window shade,
+window frame, file dialogs, shadow knockout, built with the same `GPUI_TEST_PROFILE` so they reuse its binaries)
+whenever `gpui_windows` is tested, and saves the cache, and the last shard runs the attached harnesses. The
+`GPUI Windows shards` job then checks the shard reports: one report from every shard, one shared test inventory,
+and every listed test passed on exactly one shard. A chunk that takes a minute or more prints its test names.
+Linux already runs every portable test, so a pull request runs only the Windows tests its diff can change
+(`windows_tests` from `scripts/ci/gpui-plan.py`). `all`, two shards of every Windows crate in scope with the
+harnesses, when it touches `crates/**/*windows*`, `third_party/**/*windows*`, the workspace manifest, lockfile or
+toolchain, or when its Rust or `Cargo.toml` diff has a Windows `cfg` (`cfg(windows)`, `target_os = "windows"`,
+`CARGO_CFG_TARGET_OS ... "windows"`); `platform`, one shard of `gpui_windows`, when `gpui_windows` is in scope
+otherwise; `none`, no Windows runner and a passing `GPUI Windows shards` notice, for the rest. `main`, release tags
+and every full plan run `all`.
+`GPUI Linux (x64)` is one job on a 32-vCPU Blacksmith runner that builds the test binaries once, runs them with
+nextest across every core, the doctests, the full-run shadow knockout and the attached harnesses, and saves the cache
+(`--shard 1/1`; `gpui-tests.py` still takes `--shard k/n` with nextest's `--partition count:k/n`).
+`GPUI Linux shards` checks its report the way the Windows job does, and the GPUI crates job needs it and reads the
+report.
 macOS runs `webkit_native`, `webkit_tab_stores` and each `scale` part (`ARDIA_SCALE_PART`: owner with
 4x, auto-hiding sidebar, tabs on top) in a lane of its own beside nextest, runs the
 other standalone harnesses after it one at a time, and runs Clippy beside the test build (after it on a runner
@@ -396,8 +404,9 @@ with fewer than 6 cores, and stopped at once when the build fails) into
 lean. Add a harness to a parallel lane only when it uses its own scratch dir and port and never
 takes key focus. The GPUI crates
 job checks the inventories against the passing reports. Tests already marked ignored are counted
-separately. The Linux and Windows GPUI jobs run on GitHub's free standard runners (`ubuntu-24.04`,
-`windows-latest`), whose pull requests only restore main's daily caches. `GPUI macOS (native)` runs on `blacksmith-12vcpu-macos-27`
+separately. `GPUI Linux (x64)` and `GPUI lint (Linux)` run on `blacksmith-32vcpu-ubuntu-2404` and
+`blacksmith-16vcpu-ubuntu-2404` with Blacksmith's cache; the Windows GPUI jobs run on GitHub's free `windows-latest`,
+whose pull requests only restore main's daily caches. `GPUI macOS (native)` runs on `blacksmith-12vcpu-macos-27`
 and the bundle on `blacksmith-6vcpu-macos-27`; both skip a draft pull request unless it's labelled `full-ci` or `land`; marking it
 ready for review runs them, and the Land gate refuses a draft. The Agent check workflow reads the macOS cache for
 its Xcode version.

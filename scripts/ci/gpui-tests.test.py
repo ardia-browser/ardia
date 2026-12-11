@@ -1421,6 +1421,49 @@ class ScopeTest(unittest.TestCase):
         })
         self.assertEqual(gpui.expected_macos_harnesses(["gpui", "gpui_platform"]), [])
 
+    def test_a_pull_request_runs_windows_tests_only_where_it_changes_windows_code(self):
+        names = ("gpui", "gpui_platform", "gpui_windows", "gpui_linux", "ardia-app")
+        packages = {
+            f"third_party/gpui/{name}" if name.startswith("gpui") else f"crates/{name}": {
+                "name": name,
+                "dependencies": [] if name == "gpui" else [{"path": str(self.planner.ROOT / "third_party" / "gpui" / "gpui")}],
+            }
+            for name in names
+        }
+        every = "ardia-app,gpui,gpui_platform,gpui_windows"
+        for paths, windows_code, expected in (
+            ((), False, ("all", every, [1, 2])),
+            (("crates/ardia-app/src/windows_updates.rs",), False, ("all", "ardia-app", [1, 2])),
+            (("third_party/gpui/gpui_windows/src/window.rs",), False, ("all", every, [1, 2])),
+            (("Cargo.lock",), False, ("all", every, [1, 2])),
+            (("crates/ardia-app/src/ipc.rs",), True, ("all", "ardia-app", [1, 2])),
+            (("third_party/gpui/gpui/src/app.rs",), False, ("platform", "gpui_windows", [1])),
+            ((".github/workflows/gpui.yml",), False, ("platform", "gpui_windows", [1])),
+            (("crates/ardia-app/src/ipc.rs",), False, ("none", "", [1])),
+        ):
+            scope = self.planner.plan(packages, list(paths), not paths, windows_code)
+            self.assertEqual(
+                (scope["windows_tests"], scope["windows_test_crates_csv"], scope["windows_shards"]), expected, paths,
+            )
+
+    def test_windows_code_is_a_windows_cfg_not_a_word(self):
+        for text, expected in (
+            ("#[cfg(windows)]", True),
+            ("#[cfg(all(test, windows))]", True),
+            ("#[cfg(not(windows))]", True),
+            ('#[cfg(target_os = "windows")]', True),
+            ('#[cfg_attr(windows, path = "win.rs")]', True),
+            ("if cfg!(windows) {", True),
+            ("[target.'cfg(windows)'.dependencies]", True),
+            ('if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {', True),
+            ("let windows = app.windows();", False),
+            ("#[cfg(test)] fn windows() {}", False),
+            ("if cfg!(test) { windows.len() }", False),
+            ("#[cfg(windows_dark)]", False),
+            ('#[cfg(target_os = "linux")]', False),
+        ):
+            self.assertEqual(bool(self.planner.WINDOWS_CODE.search(text)), expected, text)
+
     def test_app_only_and_macos_only(self):
         scope = self.plan("crates/ardia-app/src/pane_macos.rs", "crates/ardia-app/swift/translate/Pane.swift")
         self.assertEqual(scope["crates"], ["ardia-app"])

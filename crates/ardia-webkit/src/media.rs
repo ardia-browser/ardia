@@ -1792,6 +1792,61 @@ process.stdout.write(JSON.stringify(out));
     }
 
     #[test]
+    fn a_rate_change_keeps_the_page_timeline_where_it_was_and_runs_it_at_the_new_rate() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let script = dir.path().join("world.js");
+        std::fs::write(&script, crate::services::WORLD_SCRIPT).expect("script");
+        let output = std::process::Command::new("node")
+            .args(["--input-type=module", "-e", RATE_HARNESS])
+            .arg(&script)
+            .output()
+            .expect("node runs the world script");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let out: Value = serde_json::from_slice(&output.stdout).expect("json");
+        assert_eq!(out, json!([2, [14, 2], [18, 2], 2]));
+        assert_eq!(
+            media_script("rate", 1.5),
+            "window.__ardia && window.__ardia.media(\"rate\", 1.5)"
+        );
+    }
+
+    const RATE_HARNESS: &str = r#"
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
+const source = readFileSync(process.argv[1], "utf8");
+class MediaElement { addEventListener() {} }
+const timers = [], listeners = {}, posted = [];
+let clock = 1000;
+const video = Object.assign(new MediaElement(), { tagName: "VIDEO", isConnected: true, paused: false, ended: false, muted: false, volume: 1, currentTime: 30, duration: 120, playbackRate: 1, videoWidth: 640 });
+const document = { readyState: "complete", addEventListener: (name, run) => (listeners[name] ??= []).push(run), removeEventListener() {}, querySelectorAll: (s) => (s === "video" || s === "video, audio" ? [video] : []), body: null, documentElement: {} };
+const window = { Date: { now: () => clock }, document, addEventListener() {}, location: { protocol: "https:", hostname: "example.test", origin: "https://example.test" }, navigator: { mediaSession: { playbackState: "playing", metadata: { title: "Clip", artist: "", album: "", artwork: [] } } }, performance: { now: () => 0 }, setTimeout: (fn) => timers.push(fn), requestAnimationFrame() {}, EventTarget: class { addEventListener() {} }, HTMLMediaElement: MediaElement, HTMLVideoElement: MediaElement, webkit: { messageHandlers: { ardia: { postMessage: (m) => posted.push(m) } } } };
+window.window = window.parent = window.top = window;
+runInNewContext(source, window);
+const flush = () => { while (timers.length) timers.shift()(); };
+const emit = (type) => { for (const run of listeners[type] || []) run({ type, target: video, isTrusted: true }); flush(); };
+const session = (position) => { for (const run of listeners["ardia:media-session"] || []) run({ detail: JSON.stringify({ actions: [], position }) }); flush(); };
+const last = () => { const d = posted.filter((m) => m.kind === "nowPlaying" && m.data).at(-1).data; return [d.position, d.playbackRate]; };
+const sample = { position: 10, duration: 120, playbackRate: 1, at: 1000, id: 7, playing: true };
+emit("playing");
+session(sample);
+const out = [];
+clock = 5000;
+window.__ardia.media("rate", 2);
+flush();
+out.push(video.playbackRate, last());
+clock = 7000;
+session(sample);
+out.push(last());
+for (const hostile of [0, -1, 17, NaN, "2", null]) window.__ardia.media("rate", hostile);
+out.push(video.playbackRate);
+process.stdout.write(JSON.stringify(out));
+"#;
+
+    #[test]
     fn autoplay_next_reopen_user_dismiss_unload_commit_and_frame_scoping() {
         let mut p = pip();
         p.aways(&[(false, true, Open)])

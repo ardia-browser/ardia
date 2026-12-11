@@ -75,6 +75,7 @@ string_enum!(Command {
     AddFolderToSidebar = "addFolderToSidebar",
     RestoreArcFolders = "restoreArcFolders",
     ToggleMute = "toggleMute",
+    PlaybackSpeed = "playbackSpeed",
     TogglePageEngine = "togglePageEngine",
     ToggleReader = "toggleReader",
     ToggleAdaptiveDarkMode = "toggleAdaptiveDarkMode",
@@ -378,6 +379,11 @@ const PINS: &[Variant] = &[
     variant("tile", "Move Pinned Tab to Top Apps"),
     variant("row", "Move to Top Apps"),
 ];
+const PLAYBACK_SPEED: &[Variant] = &[
+    variant("faster", "Speed Up Playback"),
+    variant("slower", "Slow Down Playback"),
+    variant("normal", "Normal Playback Speed"),
+];
 const BOOKMARKS_BAR: &[Variant] = &[
     variant("always", "Always"),
     variant("newTab", "On New Tab Only"),
@@ -633,6 +639,10 @@ pub const COMMANDS: &[CommandSpec] = &[
     spec(Command::ToggleMute, "Mute Tab")
         .symbol("speaker.slash")
         .page(),
+    spec(Command::PlaybackSpeed, "Playback Speed")
+        .symbol("gauge.with.needle")
+        .page()
+        .variants(PLAYBACK_SPEED),
     spec(Command::TogglePageEngine, "Open Page in WebKit"),
     spec(Command::ToggleReader, "Show Reader")
         .bar("Toggle Reading Mode")
@@ -848,7 +858,7 @@ impl Command {
             JavaScriptConsole | InspectElements | ViewSource | HideElement
         ) || matches!(
             self,
-            ToggleMute | CopyUrl | CopyUrlAsMarkdown | Cast | Share | Print
+            ToggleMute | PlaybackSpeed | CopyUrl | CopyUrlAsMarkdown | Cast | Share | Print
         ) || matches!(
             self,
             SavePage | InstallPageAsApp | OpenInApp | PrintWithSystemDialog

@@ -267,36 +267,7 @@ pub struct Session {
     pub played_at: f64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum MediaCommand {
-    Play,
-    Pause,
-    Toggle,
-    Next,
-    Previous,
-    SeekBy(f64),
-    SeekTo(f64),
-    SetVolume(f64),
-}
-
-impl MediaCommand {
-    pub fn wire(self) -> (&'static str, f64) {
-        match self {
-            MediaCommand::Play => ("play", 0.0),
-            MediaCommand::Pause => ("pause", 0.0),
-            MediaCommand::Toggle => ("toggle", 0.0),
-            MediaCommand::Next => ("next", 0.0),
-            MediaCommand::Previous => ("previous", 0.0),
-            MediaCommand::SeekBy(seconds) => ("seekBy", seconds),
-            MediaCommand::SeekTo(seconds) => ("seekTo", seconds),
-            MediaCommand::SetVolume(level) => ("volume", level),
-        }
-    }
-
-    pub fn starts_playback(self) -> bool {
-        matches!(self, MediaCommand::Play | MediaCommand::Toggle)
-    }
-}
+pub use crate::media::command::MediaCommand;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum MediaAction {
@@ -305,6 +276,7 @@ pub enum MediaAction {
     Ahead,
     SeekTo(f64),
     SetVolume(f64),
+    SetRate(f64),
 }
 
 pub const VOLUME_STEP: f64 = 0.05;
@@ -791,6 +763,9 @@ impl MediaBook {
                 session.now.position = seconds;
                 session.now.timestamp = now_ms;
                 MediaCommand::SeekTo(seconds)
+            }
+            MediaAction::SetRate(rate) => {
+                crate::media::speed::set_rate(&mut session.now, rate, now_ms)?
             }
             MediaAction::Back | MediaAction::Ahead if session.now.has_track_controls() => {
                 if action == MediaAction::Back {

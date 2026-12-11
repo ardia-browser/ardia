@@ -2,6 +2,7 @@ pub mod chosen;
 pub mod frame;
 pub mod hero;
 mod index;
+mod media_actions;
 pub(crate) use index::IndexReady;
 pub mod key_loss;
 pub mod labels;
@@ -309,34 +310,8 @@ fn window_actions(state: &BrowserState, window: Option<&str>) -> Vec<CommandActi
             });
         }
     }
-    rows.extend(mute_actions(state, window));
+    rows.extend(media_actions::media_actions(state, window));
     rows
-}
-
-fn mute_actions(state: &BrowserState, window: &str) -> Vec<CommandAction> {
-    let tab = state.shown_page(window);
-    let Some(tab) = tab else {
-        return Vec::new();
-    };
-    let mute = ardia_state::mute::mute_state(state, tab);
-    let id = Command::ToggleMute.id();
-    let site_id = format!("{id}:site");
-    vec![
-        CommandAction {
-            id: id.to_owned(),
-            title: ardia_state::mute::mute_title(mute).to_owned(),
-            keywords: keyword_strings(id),
-            hint: None,
-            icon: spec_symbol(Command::ToggleMute, None),
-        },
-        CommandAction {
-            title: ardia_state::mute::site_mute_title(mute).to_owned(),
-            keywords: keyword_strings(&site_id),
-            hint: None,
-            icon: spec_symbol(Command::ToggleMute, Some("site")),
-            id: site_id,
-        },
-    ]
 }
 
 fn spec_symbol(command: Command, arg: Option<&str>) -> Option<String> {
@@ -350,7 +325,11 @@ fn spec_symbol(command: Command, arg: Option<&str>) -> Option<String> {
 fn needs_a_window(command: Command) -> bool {
     matches!(
         command,
-        Command::CloseDuplicateTabs | Command::SortTabs | Command::ToggleMute | Command::TidyPins
+        Command::CloseDuplicateTabs
+            | Command::SortTabs
+            | Command::ToggleMute
+            | Command::PlaybackSpeed
+            | Command::TidyPins
     )
 }
 
@@ -393,8 +372,11 @@ fn base_actions(incognito: bool) -> Vec<CommandAction> {
 
 impl CommandPanel {
     fn refresh_actions(&mut self, state: &BrowserState, cx: &gpui::App) {
+        let window = self.action_window.as_ref().map(|id| id.as_str());
+        if media_actions::speed_rows_changed(&self.actions, state, window) {
+            self.actions.clear();
+        }
         if self.actions.is_empty() {
-            let window = self.action_window.as_ref().map(|id| id.as_str());
             keybindings::with_hint_map(state, |map, platform, key| {
                 let prepare = |mut action: CommandAction| {
                     action.hint = map
@@ -2195,6 +2177,53 @@ mod tests {
             view.panel().chosen(),
             Some(Suggestion::Action { id, .. }) if id == "newTab"
         )));
+    }
+
+    #[gpui::test]
+    fn the_open_bar_offers_speed_once_the_shown_tab_starts_playing(cx: &mut gpui::TestAppContext) {
+        use crate::tests::support::Browser;
+        use ardia_state::{Action, PageUpdate};
+
+        let browser = Browser::open(cx);
+        let tab = browser.new_tab(cx, "https://talks.example.com/watch");
+        browser.act(cx, Action::ActivateTab { tab: tab.clone() });
+        let speed_rows = |browser: &Browser, cx: &mut gpui::TestAppContext| {
+            browser.view(cx, |view| {
+                view.panel()
+                    .actions
+                    .iter()
+                    .filter(|p| p.action().id.starts_with("playbackSpeed:"))
+                    .count()
+            })
+        };
+        browser.keys(cx, "cmd-l");
+        browser.typed(cx, "spee");
+        assert_eq!(speed_rows(&browser, cx), 0, "a quiet tab has no speed rows");
+        browser.act(
+            cx,
+            Action::UpdatePage {
+                tab: tab.clone(),
+                update: PageUpdate {
+                    audible: Some(true),
+                    ..PageUpdate::default()
+                },
+            },
+        );
+        browser.typed(cx, "d");
+        let offered = if crate::media::speed::OFFERED { 3 } else { 0 };
+        assert_eq!(speed_rows(&browser, cx), offered, "the bar caught up");
+        browser.act(
+            cx,
+            Action::UpdatePage {
+                tab,
+                update: PageUpdate {
+                    audible: Some(false),
+                    ..PageUpdate::default()
+                },
+            },
+        );
+        browser.typed(cx, " ");
+        assert_eq!(speed_rows(&browser, cx), 0, "and lets them go again");
     }
 
     #[gpui::test]

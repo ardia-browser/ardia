@@ -4,7 +4,11 @@ use gpui::SharedString;
 
 use crate::settings::panes::{menu_position, profile_shortcut_rows};
 
-const EXPANDED: [Command; 2] = [Command::TabSwitcher, Command::SelectTab];
+const EXPANDED: [Command; 3] = [
+    Command::TabSwitcher,
+    Command::SelectTab,
+    Command::PlaybackSpeed,
+];
 
 pub(super) fn listed_per_variant(id: &str) -> bool {
     EXPANDED.iter().any(|command| command.id() == id)
@@ -42,6 +46,7 @@ pub(super) fn expanded_rows(
     let profiles_at = menu_position(Command::NextProfile.id());
     EXPANDED
         .into_iter()
+        .filter(|command| *command != Command::PlaybackSpeed || crate::media::speed::OFFERED)
         .flat_map(|command| {
             command.spec().variants.iter().map(move |variant| {
                 let id = format!("{}:{}", command.id(), variant.arg);
@@ -57,4 +62,30 @@ pub(super) fn expanded_rows(
                 .into_iter()
                 .map(move |(id, title)| ((profiles_at, 0), id, title)),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn playback_speed_is_listed_as_its_three_commands_where_it_is_offered_and_never_bare() {
+        let state = BrowserState::default();
+        let speed_ids: Vec<String> = expanded_rows(&state)
+            .map(|(_, id, _)| id.to_string())
+            .filter(|id| id.starts_with("playbackSpeed:"))
+            .collect();
+        let expected: &[&str] = if crate::media::speed::OFFERED {
+            &[
+                "playbackSpeed:faster",
+                "playbackSpeed:slower",
+                "playbackSpeed:normal",
+            ]
+        } else {
+            &[]
+        };
+        assert_eq!(speed_ids, expected);
+        assert!(command_rows().all(|(_, id, _)| id.as_ref() != "playbackSpeed"));
+        assert_eq!(has_default(&state, "playbackSpeed:faster"), Some(false));
+    }
 }

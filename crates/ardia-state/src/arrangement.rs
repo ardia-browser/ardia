@@ -2,7 +2,7 @@ use crate::actions::Action;
 use crate::groups::TabGroup;
 use crate::model::TabPin;
 use crate::state::BrowserState;
-use crate::{ProfileId, TabId, WindowId};
+use crate::{GroupId, ProfileId, TabId, WindowId};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlacedTab {
@@ -130,6 +130,18 @@ impl Arrangement {
             self.groups
                 .iter_mut()
                 .for_each(|g| g.window_id = to.clone());
+        }
+    }
+
+    pub fn rename_group(&mut self, from: &GroupId, to: &GroupId) {
+        for g in &mut self.groups {
+            if g.id == *from {
+                g.pin_key = Some(g.pin_key().to_owned());
+                g.id = to.clone();
+            }
+            if g.parent_id.as_ref() == Some(from) {
+                g.parent_id = Some(to.clone());
+            }
         }
     }
 

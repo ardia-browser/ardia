@@ -2,9 +2,10 @@ use std::time::{Duration, Instant};
 
 use ardia_state::actions::{Action, Reopened};
 use ardia_state::arrangement::Arrangement;
+use ardia_state::closed::{ClosedEntry, ClosedWindow};
 use ardia_state::tabs::is_new_tab_url;
 use ardia_state::windows::WindowKind;
-use ardia_state::{BrowserState, EntryId, TabId, WindowId};
+use ardia_state::{BrowserState, EntryId, GroupId, TabId, WindowId};
 use ardia_ui::primitives::text_editing::{FieldEditState, focused_field};
 
 use crate::coordinator::AppCoordinator;
@@ -141,21 +142,59 @@ impl KeyHistory {
         }
     }
 
-    fn reopened(
-        &mut self,
-        tabs: &[(TabId, TabId)],
-        window: Option<&(WindowId, WindowId)>,
-        reopened: Reopened,
-    ) {
+    fn remembered_moves(&mut self) -> impl Iterator<Item = &mut SidebarMove> {
         let redo = self.redo.iter_mut().filter_map(|step| match step {
             Redoable::Move(moved) => Some(moved),
             Redoable::Close(_) => None,
         });
-        for moved in self.moves.iter_mut().chain(redo) {
-            if let Some((old, new)) = window {
-                moved.before.rename_window(old, new);
-                moved.after.rename_window(old, new);
+        self.moves.iter_mut().chain(redo)
+    }
+
+    fn window_back(&mut self, state: &BrowserState, closed: &ClosedWindow, window: &WindowId) {
+        let Some(old) = &closed.closed_window_id else {
+            return;
+        };
+        let Some(open) = state.window(window.as_str()) else {
+            return;
+        };
+        let tabs: Vec<(&TabId, &TabId)> = closed
+            .closed_pin_tabs
+            .iter()
+            .filter_map(|(id, key)| {
+                let copy = open.tab_ids.iter().find(|t| {
+                    state.in_pinned_container(t.as_str())
+                        && state.tab(t.as_str()).is_some_and(|t| t.pin_key() == key)
+                })?;
+                Some((id, copy))
+            })
+            .collect();
+        let groups: Vec<(&GroupId, &GroupId)> = closed
+            .closed_pin_groups
+            .iter()
+            .filter_map(|(id, key)| {
+                let copy = state
+                    .groups
+                    .values()
+                    .find(|g| g.window_id == *window && g.pinned && g.pin_key() == key)?;
+                Some((id, &copy.id))
+            })
+            .collect();
+        for moved in self.remembered_moves() {
+            for side in [&mut moved.before, &mut moved.after] {
+                if side.window != *old {
+                    continue;
+                }
+                side.rename_window(old, window);
+                tabs.iter().for_each(|(from, to)| side.rename_tab(from, to));
+                groups
+                    .iter()
+                    .for_each(|(from, to)| side.rename_group(from, to));
             }
+        }
+    }
+
+    fn reopened(&mut self, tabs: &[(TabId, TabId)], reopened: Reopened) {
+        for moved in self.remembered_moves() {
             for (old, new) in tabs {
                 moved.before.rename_tab(old, new);
                 moved.after.rename_tab(old, new);
@@ -351,14 +390,18 @@ impl AppCoordinator {
             return;
         }
         let window = crate::menu_bridge::focused_window(&state);
+        let closed_window = match state.newest_closed(window.as_ref()) {
+            Some(ClosedEntry::Window(entry)) => Some(entry.clone()),
+            _ => None,
+        };
         match self.dispatch_action(Action::ReopenClosed { window }) {
             Ok(outcome) => {
                 if let Some(reopened) = outcome.reopened {
-                    self.key_history.lock().reopened(
-                        &outcome.reopened_tabs,
-                        outcome.reopened_window.as_ref(),
-                        reopened,
-                    );
+                    let mut history = self.key_history.lock();
+                    if let (Some(closed), Reopened::Window(back)) = (&closed_window, &reopened) {
+                        history.window_back(&self.store().snapshot(), closed, back);
+                    }
+                    history.reopened(&outcome.reopened_tabs, reopened);
                     ardia_telemetry::counts::count("undo_key_reopens");
                 }
             }
@@ -564,7 +607,7 @@ mod tests {
         }
         let mut history = KeyHistory::default();
         for _ in 0..2 {
-            history.reopened(&[], None, reopen(&mut state, &ids));
+            history.reopened(&[], reopen(&mut state, &ids));
         }
         (state, ids, history)
     }
@@ -622,7 +665,7 @@ mod tests {
         );
         act(&mut state, &ids, close(&tab));
         let mut history = KeyHistory::default();
-        history.reopened(&[], None, reopen(&mut state, &ids));
+        history.reopened(&[], reopen(&mut state, &ids));
         assert!(history.next_redo(&state).is_some());
     }
 
@@ -712,7 +755,6 @@ mod tests {
         };
         history.reopened(
             &[(second.clone(), returned.clone())],
-            None,
             Reopened::Tab(returned.clone()),
         );
         for expected in shapes.iter().rev() {

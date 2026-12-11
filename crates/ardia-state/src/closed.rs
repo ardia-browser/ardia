@@ -262,6 +262,10 @@ pub struct ClosedWindow {
     pub id: EntryId,
     #[serde(skip)]
     pub closed_window_id: Option<WindowId>,
+    #[serde(skip)]
+    pub closed_pin_tabs: Vec<(TabId, String)>,
+    #[serde(skip)]
+    pub closed_pin_groups: Vec<(GroupId, String)>,
     #[serde(default, deserialize_with = "json::lenient")]
     pub window: ClosedWindowFrame,
     pub tabs: Vec<ClosedWindowTab>,

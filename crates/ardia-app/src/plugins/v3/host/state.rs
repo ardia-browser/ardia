@@ -811,6 +811,8 @@ mod tests {
             kind: ClosedKind::Window,
             id: EntryId::new("cw-priv"),
             closed_window_id: None,
+            closed_pin_tabs: Vec::new(),
+            closed_pin_groups: Vec::new(),
             window: ClosedWindowFrame {
                 profile_id: Some(private_profile.clone()),
                 ..ClosedWindowFrame::default()

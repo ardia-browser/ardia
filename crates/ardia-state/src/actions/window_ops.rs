@@ -323,6 +323,20 @@ impl Tx<'_> {
             kind: crate::closed::ClosedKind::Window,
             id: self.ids.entry("cw"),
             closed_window_id: Some(w.id.clone()),
+            closed_pin_tabs: w
+                .tab_ids
+                .iter()
+                .filter(|t| self.s.in_pinned_container(t.as_str()))
+                .filter_map(|t| self.s.tabs.get(t))
+                .map(|t| (t.id.clone(), t.pin_key().to_owned()))
+                .collect(),
+            closed_pin_groups: self
+                .s
+                .groups
+                .values()
+                .filter(|g| g.window_id == w.id && g.pinned)
+                .map(|g| (g.id.clone(), g.pin_key().to_owned()))
+                .collect(),
             window: ClosedWindowFrame {
                 profile_id: Some(w.profile_id.clone()),
                 frame: w.frame,

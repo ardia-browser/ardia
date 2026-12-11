@@ -771,61 +771,83 @@ fn undo_reaches_a_folders_older_moves_after_the_folder_closes_and_comes_back() {
 #[test]
 fn undo_reaches_a_windows_older_moves_after_the_window_closes_and_comes_back() {
     let _scope = ardia_app::control_scope::ControlScope::isolated();
-    let h = Harness::new();
-    let first = h.window();
-    let pinned = h.open(&first, "https://p.example");
-    h.pin(&pinned, TabPin::Row);
-    h.patch_settings(
-        SettingsPatch::new()
-            .set("undoReopensClosedTab", true)
-            .set("warnBeforeClosingWindow", false),
-    );
-    let second = h.open_window(WindowKind::Main, Some("https://a.example"));
-    let a = h.active(&second);
-    h.open(&second, "https://b.example");
-    let c = h.open(&second, "https://c.example");
-    let mains = || h.windows(WindowKind::Main);
-    let window = || mains().last().unwrap().clone();
-    let shown = || -> Vec<String> {
-        let state = h.state();
-        state
-            .window(window().as_str())
-            .unwrap()
-            .tab_ids
-            .iter()
-            .map(|id| &state.tab(id.as_str()).unwrap().url)
-            .filter(|url| !url.starts_with("https://p."))
-            .map(|url| url["https://".len()..][..1].to_owned())
-            .collect()
-    };
-    let undo = || {
-        h.app.undo_or_reopen_closed_tab();
-        h.pump();
-    };
-    assert_eq!(shown(), ["a", "b", "c"]);
-    h.app
-        .dispatch_action(Action::MoveTabs {
-            tabs: vec![c],
-            window: second,
-            before: Some(a),
-        })
-        .unwrap();
-    assert_eq!(shown(), ["c", "a", "b"]);
-    for round in 1..=2 {
+    for pins in [false, true] {
+        let h = Harness::new();
+        let first = h.window();
+        if pins {
+            let pinned = h.open(&first, "https://p.example");
+            h.pin(&pinned, TabPin::Row);
+            let held = h.open(&first, "https://q.example");
+            h.app
+                .dispatch_action(Action::GroupTabs {
+                    tabs: vec![held],
+                    name: "Pinned".into(),
+                    pinned: true,
+                })
+                .unwrap();
+        }
+        h.patch_settings(
+            SettingsPatch::new()
+                .set("undoReopensClosedTab", true)
+                .set("warnBeforeClosingWindow", false),
+        );
+        let second = h.open_window(WindowKind::Main, Some("https://a.example"));
+        let a = h.active(&second);
+        h.open(&second, "https://b.example");
+        let c = h.open(&second, "https://c.example");
+        let mains = || h.windows(WindowKind::Main);
+        let window = || mains().last().unwrap().clone();
+        let shown = || -> Vec<String> {
+            let state = h.state();
+            state
+                .window(window().as_str())
+                .unwrap()
+                .tab_ids
+                .iter()
+                .filter(|id| !state.in_pinned_container(id.as_str()))
+                .map(|id| {
+                    let url = &state.tab(id.as_str()).unwrap().url;
+                    url["https://".len()..][..1].to_owned()
+                })
+                .collect()
+        };
+        let undo = || {
+            h.app.undo_or_reopen_closed_tab();
+            h.pump();
+        };
+        assert_eq!(shown(), ["a", "b", "c"]);
         h.app
-            .dispatch_action(Action::CloseWindow { window: window() })
+            .dispatch_action(Action::MoveTabs {
+                tabs: vec![c],
+                window: second,
+                before: Some(a),
+            })
             .unwrap();
-        h.pump();
-        assert_eq!(mains(), [first.clone()], "closed, round {round}");
+        assert_eq!(shown(), ["c", "a", "b"]);
+        for round in 1..=2 {
+            h.app
+                .dispatch_action(Action::CloseWindow { window: window() })
+                .unwrap();
+            h.pump();
+            assert_eq!(
+                mains(),
+                std::slice::from_ref(&first),
+                "closed, round {round}, pins {pins}"
+            );
+            undo();
+            assert_eq!(mains().len(), 2, "window back, round {round}, pins {pins}");
+            assert_eq!(
+                shown(),
+                ["c", "a", "b"],
+                "window back, round {round}, pins {pins}"
+            );
+        }
         undo();
-        assert_eq!(mains().len(), 2, "window back, round {round}");
-        assert_eq!(shown(), ["c", "a", "b"], "window back, round {round}");
+        assert_eq!(shown(), ["a", "b", "c"], "move undone, pins {pins}");
+        h.app.redo_or_close_reopened_tab();
+        h.pump();
+        assert_eq!(shown(), ["c", "a", "b"], "move redone, pins {pins}");
     }
-    undo();
-    assert_eq!(shown(), ["a", "b", "c"], "move undone");
-    h.app.redo_or_close_reopened_tab();
-    h.pump();
-    assert_eq!(shown(), ["c", "a", "b"], "move redone");
 }
 
 #[test]

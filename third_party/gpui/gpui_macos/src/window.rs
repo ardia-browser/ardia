@@ -464,6 +464,10 @@ unsafe fn build_window_class(name: &CStr, superclass: &AnyClass) -> *const AnyCl
             window_did_change_occlusion_state as extern "C" fn(_, Sel, *mut AnyObject),
         );
         decl.add_method(
+            sel!(windowDidEndSheet:),
+            window_did_end_sheet as extern "C" fn(_, Sel, *mut AnyObject),
+        );
+        decl.add_method(
             sel!(windowWillEnterFullScreen:),
             window_will_enter_fullscreen as extern "C" fn(_, Sel, *mut AnyObject),
         );
@@ -722,6 +726,8 @@ pub(crate) struct MacWindowState {
     traffic_light_position: Option<Point<Pixels>>,
     native_titlebar_visible: bool,
     traffic_light_frames: Option<TrafficLightFrames>,
+    traffic_lights_await_sheet_end: bool,
+    titlebar_visibility_awaits_sheet_end: bool,
     pre_fullscreen_traffic_light_frames: Option<TrafficLightFrames>,
     transparent_titlebar: bool,
     previous_modifiers_changed_event: Option<PlatformInput>,
@@ -831,7 +837,15 @@ impl MacWindowState {
         }
     }
 
+    fn holds_traffic_lights_for_sheet(&mut self) -> bool {
+        self.traffic_lights_await_sheet_end = sheet_holds_theme_widgets(self.native_window());
+        self.traffic_lights_await_sheet_end
+    }
+
     pub(super) fn move_traffic_light(&mut self) {
+        if self.holds_traffic_lights_for_sheet() {
+            return;
+        }
         if !self.native_titlebar_visible {
             self.update_native_titlebar_visibility();
         }
@@ -921,10 +935,16 @@ impl MacWindowState {
                     buttons.zoom.updateTrackingAreas();
                 }
             }
+        } else {
+            self.restore_traffic_light();
         }
     }
 
-    fn update_native_titlebar_visibility(&self) {
+    fn update_native_titlebar_visibility(&mut self) {
+        self.titlebar_visibility_awaits_sheet_end = self.holds_traffic_lights_for_sheet();
+        if self.titlebar_visibility_awaits_sheet_end {
+            return;
+        }
         let Some(close_button) = self
             .native_window()
             .standardWindowButton(NSWindowButton::CloseButton)
@@ -990,7 +1010,10 @@ impl MacWindowState {
     }
 
     fn traffic_light_buttons(&self) -> Option<TrafficLightButtons> {
-        let window = self.native_window();
+        Self::buttons_of(self.native_window())
+    }
+
+    fn buttons_of(window: &NSWindow) -> Option<TrafficLightButtons> {
         Some(TrafficLightButtons {
             close: window.standardWindowButton(NSWindowButton::CloseButton)?,
             minimize: window.standardWindowButton(NSWindowButton::MiniaturizeButton)?,
@@ -1008,41 +1031,68 @@ impl MacWindowState {
     }
 
     fn restore_traffic_light(&mut self) {
+        if self.holds_traffic_lights_for_sheet() {
+            return;
+        }
         if let Some(frames) = self.traffic_light_frames.take() {
-            if !finite_rect(frames.titlebar)
-                || !finite_rect(frames.close)
-                || !finite_rect(frames.minimize)
-                || !finite_rect(frames.zoom)
-            {
-                return;
-            }
-            let Some(buttons) = self.traffic_light_buttons() else {
-                return;
-            };
-            let Some(titlebar_container) = Self::titlebar_container(&buttons.close) else {
-                return;
-            };
+            Self::restore_traffic_light_frames(self.native_window(), frames);
+        }
+    }
 
-            if buttons.close.frame() != frames.close {
-                layout_writes::record_in_window(Writer::TrafficLights, self.native_window());
-                buttons.close.setFrame(frames.close);
-                buttons.close.updateTrackingAreas();
-            }
-            if buttons.minimize.frame() != frames.minimize {
-                layout_writes::record_in_window(Writer::TrafficLights, self.native_window());
-                buttons.minimize.setFrame(frames.minimize);
-                buttons.minimize.updateTrackingAreas();
-            }
-            if buttons.zoom.frame() != frames.zoom {
-                layout_writes::record_in_window(Writer::TrafficLights, self.native_window());
-                buttons.zoom.setFrame(frames.zoom);
-                buttons.zoom.updateTrackingAreas();
-            }
-            if titlebar_container.frame() != frames.titlebar {
-                layout_writes::record_in_window(Writer::TrafficLights, self.native_window());
-                titlebar_container.setFrame(frames.titlebar);
-                titlebar_container.updateTrackingAreas();
-            }
+    fn restore_traffic_light_after_sheet(&mut self) {
+        let Some(frames) = self.traffic_light_frames.take() else {
+            return;
+        };
+        let window = self.native_window().retain();
+        let host = Retained::as_ptr(&window) as usize;
+        let token = hold_host_restore(host, frames);
+        let background = self.background_executor.clone();
+        self.foreground_executor
+            .spawn(async move {
+                while holds_host_restore(host, token) && sheet_holds_theme_widgets(&window) {
+                    background.timer(SHEET_END_POLL).await;
+                }
+                if let Some(frames) = take_host_restore(host, Some(token)) {
+                    Self::restore_traffic_light_frames(&window, frames);
+                }
+            })
+            .detach();
+    }
+
+    fn restore_traffic_light_frames(window: &NSWindow, frames: TrafficLightFrames) {
+        if !finite_rect(frames.titlebar)
+            || !finite_rect(frames.close)
+            || !finite_rect(frames.minimize)
+            || !finite_rect(frames.zoom)
+        {
+            return;
+        }
+        let Some(buttons) = Self::buttons_of(window) else {
+            return;
+        };
+        let Some(titlebar_container) = Self::titlebar_container(&buttons.close) else {
+            return;
+        };
+
+        if buttons.close.frame() != frames.close {
+            layout_writes::record_in_window(Writer::TrafficLights, window);
+            buttons.close.setFrame(frames.close);
+            buttons.close.updateTrackingAreas();
+        }
+        if buttons.minimize.frame() != frames.minimize {
+            layout_writes::record_in_window(Writer::TrafficLights, window);
+            buttons.minimize.setFrame(frames.minimize);
+            buttons.minimize.updateTrackingAreas();
+        }
+        if buttons.zoom.frame() != frames.zoom {
+            layout_writes::record_in_window(Writer::TrafficLights, window);
+            buttons.zoom.setFrame(frames.zoom);
+            buttons.zoom.updateTrackingAreas();
+        }
+        if titlebar_container.frame() != frames.titlebar {
+            layout_writes::record_in_window(Writer::TrafficLights, window);
+            titlebar_container.setFrame(frames.titlebar);
+            titlebar_container.updateTrackingAreas();
         }
     }
 
@@ -1494,6 +1544,8 @@ impl MacWindow {
                     .and_then(|titlebar| titlebar.traffic_light_position),
                 native_titlebar_visible: true,
                 traffic_light_frames: None,
+                traffic_lights_await_sheet_end: false,
+                titlebar_visibility_awaits_sheet_end: false,
                 pre_fullscreen_traffic_light_frames: None,
                 transparent_titlebar: host_window.is_none()
                     && titlebar
@@ -1553,7 +1605,12 @@ impl MacWindow {
 
             if host_window.is_some() {
                 let host = hosted::Host::attach(&window.0, native_window, native_view);
-                window.0.lock().host = Some(host);
+                let mut lock = window.0.lock();
+                lock.host = Some(host);
+                if let Some(frames) = take_host_restore(native_window as usize, None) {
+                    lock.traffic_light_frames = Some(frames);
+                }
+                drop(lock);
                 let () = msg_send![
                     native_view,
                     registerForDraggedTypes: &*external_drop::dragged_types()
@@ -2034,7 +2091,11 @@ impl Drop for MacWindow {
         let blurred_view = this.blurred_view.take();
         if let Some(mut detached) = detached {
             if !host_closed {
-                this.restore_traffic_light();
+                if this.holds_traffic_lights_for_sheet() {
+                    this.restore_traffic_light_after_sheet();
+                } else {
+                    this.restore_traffic_light();
+                }
             }
             let foreground_executor = this.foreground_executor.clone();
             drop(this);
@@ -4493,6 +4554,84 @@ fn present_unparked_frame(window_state: &Rc<Mutex<MacWindowState>>) {
     let mut lock = window_state.lock();
     lock.request_frame_callback = Some(callback);
     lock.renderer.set_presents_with_transaction(false);
+}
+
+const SHEET_DIMMING_VIEW_CLASS: &CStr = c"NSSheetEffectDimmingView";
+const SHEET_END_POLL: Duration = Duration::from_millis(50);
+
+thread_local! {
+    static HOST_RESTORES: RefCell<Vec<(usize, u64, TrafficLightFrames)>> = const { RefCell::new(Vec::new()) };
+    static NEXT_HOST_RESTORE: Cell<u64> = const { Cell::new(0) };
+}
+
+fn hold_host_restore(host: usize, frames: TrafficLightFrames) -> u64 {
+    let token = NEXT_HOST_RESTORE.with(|next| {
+        next.set(next.get() + 1);
+        next.get()
+    });
+    HOST_RESTORES.with_borrow_mut(|restores| {
+        restores.retain(|(held, _, _)| *held != host);
+        restores.push((host, token, frames));
+    });
+    token
+}
+
+fn holds_host_restore(host: usize, token: u64) -> bool {
+    HOST_RESTORES.with_borrow(|restores| {
+        restores
+            .iter()
+            .any(|(held, held_token, _)| *held == host && *held_token == token)
+    })
+}
+
+fn take_host_restore(host: usize, token: Option<u64>) -> Option<TrafficLightFrames> {
+    HOST_RESTORES.with_borrow_mut(|restores| {
+        let index = restores.iter().position(|(held, held_token, _)| {
+            *held == host && token.is_none_or(|token| token == *held_token)
+        })?;
+        Some(restores.remove(index).2)
+    })
+}
+
+fn sheet_holds_theme_widgets(window: &NSWindow) -> bool {
+    let sheet: *mut AnyObject = unsafe { msg_send![window, attachedSheet] };
+    if !sheet.is_null() {
+        return true;
+    }
+    let Some(theme_frame) = window
+        .contentView()
+        .and_then(|content_view| unsafe { content_view.superview() })
+    else {
+        return false;
+    };
+    theme_frame.subviews().iter().any(|view| {
+        let object: &AnyObject = view.as_ref();
+        object.class().name() == SHEET_DIMMING_VIEW_CLASS
+    })
+}
+
+extern "C" fn window_did_end_sheet(this: &AnyObject, _: Sel, _: *mut AnyObject) {
+    let Some(window_state) = (unsafe { window_state_if_set(this) }) else {
+        return;
+    };
+    let (executor, closed) = {
+        let lock = window_state.lock();
+        (lock.foreground_executor.clone(), lock.closed.clone())
+    };
+    let weak_state = Rc::downgrade(&window_state);
+    executor
+        .spawn(async move {
+            if_window_not_closed(closed, || {
+                if let Some(state) = weak_state.upgrade() {
+                    let mut lock = state.lock();
+                    if lock.titlebar_visibility_awaits_sheet_end {
+                        lock.update_native_titlebar_visibility();
+                    }
+                    lock.move_traffic_light();
+                }
+            });
+        })
+        .detach();
 }
 
 extern "C" fn window_did_resize(this: &AnyObject, _: Sel, _: *mut AnyObject) {

@@ -19,7 +19,6 @@ pub const SCRATCH_NEEDS_BIN: &str =
     "a test instance puts programs on PATH only with ARDIA_INSTANCE cliBinDir set";
 pub const SCRATCH_OUTSIDE: &str =
     "a test instance puts programs on PATH only in a folder inside its ARDIA_DATA_DIR";
-pub const REGISTRY_UNREADABLE: &str = "Ardia's list of program names kept for its built-in plugins is missing or damaged, so no program goes on PATH";
 const RESERVED: [&str; 3] = [LEASES, ".after-update", ".after-update-claim"];
 const CACHES: &str = "__pycache__";
 const STALE_SECONDS: u64 = 3600;
@@ -537,15 +536,6 @@ pub fn link_target_path(program: &Program, plugin: &str, places: &Places) -> Pat
         .plugin_store(plugin)
         .join(CURRENT)
         .join(&program.path)
-}
-
-pub fn link_problem(
-    program: &Program,
-    plugin: &str,
-    places: &Places,
-    bin: &Result<Bin, Refusal>,
-) -> Option<Refusal> {
-    link_problem_adopting(program, plugin, places, bin, None)
 }
 
 fn link_problem_adopting(

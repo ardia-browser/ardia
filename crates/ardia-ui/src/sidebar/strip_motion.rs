@@ -14,7 +14,6 @@ pub const SLIDE: Duration = Duration::from_millis(200);
 pub const APPEAR: Duration = Duration::from_millis(170);
 pub const GHOST_FADE: Duration = Duration::from_millis(140);
 pub const TOGGLE: Duration = Duration::from_millis(180);
-pub const TUCK_FADE: Duration = Duration::from_millis(120);
 pub const EDGE_FADE_FLOOR: f32 = 0.25;
 pub const EDGE_FADE_ONSET: f32 = 24.0;
 

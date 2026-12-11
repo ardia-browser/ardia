@@ -79,8 +79,6 @@ pub use crate::sidebar::footer::{
     switcher_cell, switcher_levels,
 };
 
-pub const LIGHTS_RESERVE: f32 = header::INDICATOR_X;
-pub const PROFILE_NAME_MIN: f32 = sidebar::PROFILE_NAME_MIN_TRUNCATED;
 pub const DOCK_SHARE: f32 = 0.4;
 pub const DOCK_SLACK: f32 = 12.0;
 pub const DOCKED_ROW_PAD: f32 = 6.0;
@@ -2197,13 +2195,9 @@ pub fn docked_sidebar(c: &Chrome, rect: Rect) -> AnyElement {
         .into_any_element()
 }
 
-pub const PEEK_SHADOW_Y: f32 = 6.0;
-pub const PEEK_SHADOW_RADIUS: f32 = 20.0;
-
 pub fn floating_sidebar(
     c: &Chrome,
     rect: Rect,
-    window_active: bool,
     keep_vibrancy_active: bool,
     window_controls: Vec<AnyElement>,
     painted_backdrop: Option<crate::window::backdrop_fallback::PanelFallback>,
@@ -2211,21 +2205,8 @@ pub fn floating_sidebar(
     drag::note_sidebar(c.window.id.as_str(), Some((rect.x, rect.w)));
     let radius = c.layout.frame.peek.radius;
     let emit = c.emit.clone();
-    let window_size = [c.layout.width, c.layout.height];
-    let backdrop =
-        peek_backdrop::peek_backdrop(&c.look.treatment, window_active, window_size, rect);
-    let fallback = crate::primitives::theme_bridge::themed_fill(
-        &c.look.treatment,
-        window_size,
-        crate::primitives::theme_bridge::vibrancy_under(c.look.dark),
-    );
     let fades = !c.layout.sidebar_shows_address();
     let shown = c.layout.peek_shown();
-    let vibrancy_state = if keep_vibrancy_active {
-        gpui::VisualEffectState::Active
-    } else {
-        gpui::VisualEffectState::FollowsWindowActiveState
-    };
     div()
         .id("peek-sidebar")
         .debug_selector(|| "peek-sidebar".into())
@@ -2237,41 +2218,23 @@ pub fn floating_sidebar(
         .rounded(px(radius))
         .occlude()
         .child(crate::content::web_slot::page_hole(radius))
-        .shadow(vec![crate::primitives::controls::shadow(
-            gpui::black().opacity(c.look.theme.roles.panel_shadow_opacity),
-            PEEK_SHADOW_Y,
-            PEEK_SHADOW_RADIUS,
-        )])
+        .shadow(peek_backdrop::panel_shadow(c.look))
         .when(fades, |this| this.opacity(shown).opacity_group())
         .on_hover(move |hovered, window, cx| emit.send(Msg::PeekHover(*hovered), window, cx))
         .on_drop::<crate::bookmarks_bar::BarDrag>(crate::bookmarks_bar::drop_on_floating_sidebar(c))
         .child(
-            gpui::visual_effect(backdrop.material)
-                .id("peek-sidebar-backdrop")
-                .debug_selector(|| "peek-sidebar-backdrop".into())
-                .absolute()
-                .inset_0()
-                .rounded(px(radius))
-                .state(vibrancy_state)
-                .emphasized(true)
-                .appearance(backdrop.appearance)
-                .layers(backdrop.layers)
-                .bg(fallback.under)
-                .children(painted_backdrop.map(|painted| {
-                    crate::window::backdrop_fallback::panel_element(painted, radius)
-                })),
+            peek_backdrop::SidebarBackdrop::new(
+                "peek-sidebar-backdrop",
+                c.look,
+                [c.layout.width, c.layout.height],
+                rect,
+                radius,
+            )
+            .keep_active(keep_vibrancy_active)
+            .painted(painted_backdrop),
         )
         .child(sidebar_body(c))
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .rounded(px(radius))
-                .border(px(0.5))
-                .border_color(crate::primitives::theme_bridge::hsla(
-                    c.look.theme.roles.panel_border,
-                )),
-        )
+        .child(peek_backdrop::panel_rim(c.look, radius))
         .children(window_controls)
         .into_any_element()
 }

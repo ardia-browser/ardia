@@ -335,6 +335,57 @@ fn a_plugin_runs_only_once_approved_and_stops_cleanly() {
 }
 
 #[test]
+fn your_own_plugin_gets_a_row_one_switch_grants_what_it_declares_and_remove_takes_it_away() {
+    let world = World::new();
+    world.plugin(
+        "notes",
+        manifest(
+            "notes",
+            json!({ "process": ["git"], "privateWindows": true }),
+        ),
+        &[(
+            "main.ts",
+            r#"import { set } from "ardia/storage"; set("started", true);"#,
+        )],
+    );
+    let route = super::settings_route::Route {
+        v3: Some(&world.manager),
+    };
+    assert_eq!(route.user_plugins(), vec!["notes".to_owned()]);
+    let off = route.detail("notes").expect("a page for your own plugin");
+    assert!(!off.official && off.loads && off.removable && !off.enabled && !off.active);
+    let texts: Vec<&str> = off.consent.iter().map(|line| line.text.as_str()).collect();
+    assert!(
+        texts.iter().any(|text| text.starts_with("Subprocesses: ")),
+        "{texts:?}"
+    );
+    assert!(
+        texts.contains(&super::grants::PRIVATE_WINDOWS_LINE),
+        "{texts:?}"
+    );
+    route.turn_on("notes", &off.access_hash);
+    assert_eq!(world.wait_for_storage("notes", "started"), json!(true));
+    let ctx = world.manager.running("notes").expect("it runs");
+    assert!(
+        ctx.effective.subprocesses && ctx.effective.private_windows,
+        "the one switch grants everything What it gets listed"
+    );
+    assert!(
+        route
+            .detail("notes")
+            .is_some_and(|on| on.enabled && on.active)
+    );
+    let identity = route
+        .removal_identity("notes")
+        .expect("Ardia can remove it");
+    assert!(!identity.official);
+    assert!(route.remove("notes", &identity).removed);
+    assert!(route.detail("notes").is_none());
+    assert!(route.user_plugins().is_empty());
+    assert_eq!(world.manager.shutdown(), 0);
+}
+
+#[test]
 fn a_broken_entrypoint_is_reported_and_leaves_nothing_running() {
     let world = World::new();
     world.plugin(

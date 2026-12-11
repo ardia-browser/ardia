@@ -288,6 +288,90 @@ mod mac {
         shot.save("strip-hovered-tab", 0, 60);
     }
 
+    fn gradient_theme(host: &MockUiHost, appearance: &str) {
+        let theme: Arc<ardia_theme::ProfileTheme> = Arc::new(
+            serde_json::from_value(serde_json::json!({
+                "angle": 90, "grain": 0.4, "intensity": 1, "mode": appearance,
+                "texture": "grain", "translucency": 0,
+                "stops": [
+                    {"color": {"a": 1, "r": 0.18, "g": 0.62, "b": 0.36}, "x": 0.1, "y": 0.5},
+                    {"color": {"a": 1, "r": 0.22, "g": 0.38, "b": 0.86}, "x": 0.9, "y": 0.5}
+                ]
+            }))
+            .expect("a profile theme"),
+        );
+        let profiles: Vec<ardia_state::ProfileId> = host.store().snapshot().profile_order.to_vec();
+        for profile in profiles {
+            host.dispatch(Action::UpdateProfile {
+                profile,
+                patch: ardia_state::ProfilePatch {
+                    theme: Some(Some(Arc::clone(&theme))),
+                    ..Default::default()
+                },
+            });
+        }
+    }
+
+    fn hover_and_rest(shot: &mut Shot, at: Point<Pixels>) {
+        shot.pointer(at);
+        shot.pointer(gpui::point(at.x + gpui::px(2.), at.y));
+        for _ in 0..20 {
+            shot.cx.advance_clock(std::time::Duration::from_millis(100));
+            shot.settle();
+        }
+    }
+
+    fn shoot_the_tab_hover_cards() {
+        let variants: [(&str, &str, &str, bool, bool); 8] = [
+            ("dark-glass", "dark", "glass", false, false),
+            ("dark-classic", "dark", "classic", false, false),
+            ("light-glass", "light", "glass", false, false),
+            ("light-classic", "light", "classic", false, false),
+            ("gradient-dark-glass", "dark", "glass", false, true),
+            ("gradient-light-classic", "light", "classic", false, true),
+            ("minimalism-dark", "dark", "glass", true, false),
+            ("minimalism-light", "light", "classic", true, false),
+        ];
+        for (name, appearance, style, minimalism, gradient) in variants {
+            for strip in [false, true] {
+                let mut tabs: Vec<TabId> = Vec::new();
+                let mut shot = Shot::open(|host, window| {
+                    tabs = titled_tabs(host, window, 6);
+                    host.dispatch(Action::UpdateSettings {
+                        patch: SettingsPatch::new()
+                            .set("appearance", appearance)
+                            .set("spacesFollowAppearance", false)
+                            .set("interfaceStyle", style)
+                            .set("minimalismMode", minimalism),
+                        from_sync: false,
+                    });
+                    if gradient {
+                        gradient_theme(host, appearance);
+                    }
+                    if strip {
+                        host.dispatch(Action::SetTabLayout {
+                            window: Some(window.clone()),
+                            layout: TabLayout::Top,
+                        });
+                    }
+                });
+                let hovered = tabs[2].clone();
+                let at = if strip {
+                    ardia_ui::sidebar::strip_hover::with(shot.window.as_str(), |s| {
+                        s.anchors.get(&hovered).copied()
+                    })
+                    .expect("the chip is placed")
+                    .center()
+                } else {
+                    row_centre(&mut shot, hovered.as_str())
+                };
+                hover_and_rest(&mut shot, at);
+                let place = if strip { "strip" } else { "sidebar" };
+                shot.save(&format!("hover-card-{place}-{name}"), 0, 360);
+            }
+        }
+    }
+
     fn shoot_the_bookmarks_bar_on_a_light_site_in_a_dark_window() {
         let mut shot = Shot::open(|host, _| {
             host.dispatch(Action::UpdateSettings {
@@ -1549,6 +1633,157 @@ mod mac {
             shot.settle();
             shot.save(&format!("settings-save-passwords-{appearance}"), 0, 2000);
         }
+    }
+
+    fn plugins_host(host: &MockUiHost) {
+        use ardia_ui::host::{OfficialPlugin, OfficialPluginState, PluginDetail, PluginLine};
+        use ardia_ui::plugins::disclosure::{
+            AccessDisclosure, AccessItem, AccessToggle, Blast, ToggleState,
+        };
+        let path_line = "Puts the ardia command on your PATH so terminals, scripts and agents can run it even while Ardia is closed";
+        host.set_official_plugins(
+            Some(vec![OfficialPlugin {
+                name: "cli".into(),
+                title: "Command Line".into(),
+                blurb: "Drive Ardia from your terminal or an agent.".into(),
+                icon: "terminal.fill".into(),
+                state: OfficialPluginState::Installed,
+                version: Some("0.9.0".into()),
+                update: None,
+                example: Some("ardia tabs".into()),
+            }]),
+            None,
+        );
+        host.set_plugin_details(vec![
+            PluginDetail {
+                name: "cli".into(),
+                title: "Command Line".into(),
+                version: Some("0.9.0".into()),
+                description: "Drive Ardia from your terminal or an agent.".into(),
+                loads: true,
+                official: true,
+                programs: vec!["ardia".into()],
+                consent: vec![
+                    PluginLine {
+                        icon: "terminal".into(),
+                        text: "Ardia control: the ardia command and programs you let in can use every tab and page, your signed-in sites, and uploads and downloads".into(),
+                    },
+                    PluginLine {
+                        icon: "terminal".into(),
+                        text: format!("Subprocesses: {path_line}"),
+                    },
+                ],
+                removable: true,
+                ..PluginDetail::default()
+            },
+            PluginDetail {
+                name: "tab-notes".into(),
+                title: "Tab Notes".into(),
+                version: Some("1.2.0".into()),
+                description: "Notes for each tab, in a side panel.".into(),
+                loads: true,
+                active: true,
+                enabled: true,
+                status: Some("Running".into()),
+                consent: vec![PluginLine {
+                    icon: "macwindow".into(),
+                    text: "Browser & Tabs: Tabs, layouts and live tab events".into(),
+                }],
+                removable: true,
+                ..PluginDetail::default()
+            },
+        ]);
+        host.set_plugin_programs(vec![ardia_ui::plugins::model::PluginPrograms {
+            plugin: "cli".into(),
+            title: "Command Line".into(),
+            programs: vec!["ardia".into()],
+            status: ardia_ui::plugins::model::ProgramsStatus::Linked {
+                linked: vec!["ardia".into()],
+                refused: vec![],
+                bin_dir: "~/.local/bin".into(),
+            },
+        }]);
+        host.set_access_disclosures(vec![AccessDisclosure {
+            id: "cli".into(),
+            title: "Command Line".into(),
+            version: "0.9.0".into(),
+            description: "Drive Ardia from your terminal or an agent.".into(),
+            items: vec![AccessItem {
+                blast: Blast::Subprocesses,
+                detail: path_line.into(),
+            }],
+            toggles: vec![ToggleState {
+                toggle: AccessToggle::Enabled,
+                on: false,
+                available: true,
+            }],
+            ..AccessDisclosure::default()
+        }]);
+    }
+
+    fn shoot_the_plugins_settings() {
+        use ardia_ui::settings::rows::Pane;
+        let open = |pane: Pane| {
+            let platform = gpui_platform::current_platform(true);
+            let mut cx = HeadlessAppContext::with_platform(
+                platform.text_system(),
+                Arc::new(()),
+                gpui_platform::current_headless_renderer,
+            );
+            cx.update(bind_global_keybindings);
+            let host = MockUiHost::fresh();
+            host.open_window(WindowKind::Main, Some("https://example.com/docs/start"))
+                .expect("a window");
+            host.dispatch(Action::UpdateSettings {
+                patch: SettingsPatch::new().set("appearance", "light"),
+                from_sync: false,
+            });
+            plugins_host(&host);
+            let shared: Arc<dyn UiHost> = host.clone();
+            let handle = cx
+                .update(|cx| {
+                    ardia_ui::settings::request_pane(pane, cx);
+                    ardia_ui::open_settings_window(shared, cx)
+                })
+                .expect("settings open");
+            let mut shot = Shot {
+                cx,
+                host,
+                window: WindowId::new("settings"),
+                handle,
+            };
+            shot.settle();
+            shot
+        };
+        let mut list = open(Pane::Plugins);
+        list.save("settings-plugins-list", 0, 2000);
+        let row = list
+            .cx
+            .update_window(list.handle, |_, window, _| {
+                window.debug_bounds("official:cli")
+            })
+            .expect("the window is open")
+            .expect("the Command Line row");
+        press(
+            &mut list,
+            Point {
+                x: row.origin.x + Pixels::from(120.0),
+                y: row.center().y,
+            },
+        );
+        list.save("settings-plugins-command-line", 0, 2000);
+        let mut advanced = open(Pane::Advanced);
+        advanced
+            .cx
+            .update_window(advanced.handle, |root, _, cx| {
+                let view = root
+                    .downcast::<ardia_ui::settings::SettingsWindowView>()
+                    .expect("the settings view");
+                view.update(cx, |view, cx| view.reveal("advanced.allowedPrograms", cx));
+            })
+            .expect("the window is open");
+        advanced.settle();
+        advanced.save("settings-advanced-command-line", 0, 2000);
     }
 
     fn shoot_settings_in_each_language() {
@@ -2887,6 +3122,7 @@ mod mac {
                 "settings-theme-hex",
                 shoot_the_theme_editor_hex_field_in_settings,
             ),
+            ("settings-plugins", shoot_the_plugins_settings),
             ("tab-containers", shoot_tab_containers),
             (
                 "new-tab-insert",
@@ -2934,6 +3170,7 @@ mod mac {
                 "selected-row-dark-green",
                 shoot_the_selected_row_resting_and_lifted_in_dark_green,
             ),
+            ("tab-hover-cards", shoot_the_tab_hover_cards),
             ("handoff-card", shoot_the_handoff_card),
             ("handoff-pill", shoot_the_handoff_pill),
             ("agent-mark", shoot_the_agent_mark),

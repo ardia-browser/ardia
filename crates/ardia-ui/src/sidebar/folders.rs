@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use ardia_state::model::{TabPin, TileFolder};
 use ardia_state::tabs::Tab;
-use ardia_state::{Action, TabId, WindowId};
+use ardia_state::{TabId, WindowId};
 use ardia_theme::layout::sidebar;
 use gpui::{
     AnyElement, App, FontWeight, IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels,
@@ -575,18 +575,6 @@ impl RenderOnce for FolderPanelSlot {
                     })
             }))
     }
-}
-
-pub fn dissolve_folder(members: &[Arc<Tab>]) -> Vec<Msg> {
-    members
-        .iter()
-        .map(|tab| {
-            Msg::Store(Action::SetPin {
-                tab: tab.id.clone(),
-                pin: Some(TabPin::TILE),
-            })
-        })
-        .collect()
 }
 
 #[cfg(test)]

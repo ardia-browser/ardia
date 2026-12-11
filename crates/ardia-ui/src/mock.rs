@@ -73,6 +73,7 @@ pub enum HostCall {
     Update(UpdateCommand),
     PluginCommand(String, crate::host::PluginCommand),
     TurnPluginOff(String),
+    TurnPluginOn(String),
     RefreshSitePanel(TabId),
     Replace {
         tab: TabId,
@@ -305,6 +306,7 @@ pub struct Staged {
     pub ntp_extras: Option<ardia_state::ntp_extras::NtpExtras>,
     pub navigation: HashMap<TabId, Vec<crate::window::page_overlays::NavigationStep>>,
     pub program_control: Option<crate::window::page_overlays::ProgramControl>,
+    pub program_control_note: Option<String>,
     pub open_at_login: Option<crate::host::LoginItemState>,
     pub app_icons: Vec<crate::host::AppIconChoice>,
     pub app_icon_note: Option<&'static str>,
@@ -343,6 +345,8 @@ struct Recorded {
     pending_update: Option<crate::host::PendingUpdate>,
     staged: Staged,
     plugin_details: Vec<crate::host::PluginDetail>,
+    access_disclosures: Vec<crate::plugins::disclosure::AccessDisclosure>,
+    plugin_programs: Vec<crate::plugins::model::PluginPrograms>,
     official_failure: Option<String>,
     site_pages: HashMap<TabId, crate::site::SitePage>,
     site_panels: HashMap<TabId, crate::site::SitePanel>,
@@ -773,6 +777,17 @@ impl MockUiHost {
         self.recorded.lock().plugin_details = details;
     }
 
+    pub fn set_plugin_programs(&self, programs: Vec<crate::plugins::model::PluginPrograms>) {
+        self.recorded.lock().plugin_programs = programs;
+    }
+
+    pub fn set_access_disclosures(
+        &self,
+        disclosures: Vec<crate::plugins::disclosure::AccessDisclosure>,
+    ) {
+        self.recorded.lock().access_disclosures = disclosures;
+    }
+
     pub fn set_official_plugins(
         &self,
         plugins: Option<Vec<crate::host::OfficialPlugin>>,
@@ -826,10 +841,6 @@ impl MockUiHost {
 
     pub fn take_calls(&self) -> Vec<HostCall> {
         std::mem::take(&mut self.recorded.lock().calls)
-    }
-
-    pub fn set_find_matches(&self, count: u32) {
-        self.recorded.lock().find_matches = count;
     }
 
     pub fn set_icon_theme(&self, tab: TabId, theme: IconTheme) {
@@ -1142,10 +1153,6 @@ impl MockUiHost {
         self.recorded.lock().prompt_answer = answer;
     }
 
-    pub fn set_arc_themes(&self, themes: Vec<crate::host::ArcThemeChoice>) {
-        self.recorded.lock().arc_themes = themes;
-    }
-
     pub fn set_confirm_answer(&self, answer: bool) {
         self.recorded.lock().confirm_answer = answer;
     }
@@ -1280,6 +1287,10 @@ impl UiHost for MockUiHost {
 
     fn program_control(&self) -> crate::window::page_overlays::ProgramControl {
         self.staged().program_control.unwrap_or_default()
+    }
+
+    fn program_control_note(&self) -> Option<String> {
+        self.staged().program_control_note
     }
 
     fn stop_program_control(&self) {
@@ -1498,6 +1509,22 @@ impl UiHost for MockUiHost {
             .lock()
             .calls
             .push(HostCall::TurnPluginOff(name));
+    }
+
+    fn turn_plugin_on(&self, name: String, reviewed: String) {
+        let _ = reviewed;
+        self.recorded
+            .lock()
+            .calls
+            .push(HostCall::TurnPluginOn(name));
+    }
+
+    fn plugin_programs(&self) -> Vec<crate::plugins::model::PluginPrograms> {
+        self.recorded.lock().plugin_programs.clone()
+    }
+
+    fn access_disclosures(&self) -> Vec<crate::plugins::disclosure::AccessDisclosure> {
+        self.recorded.lock().access_disclosures.clone()
     }
 
     fn official_plugins(&self) -> Option<Vec<crate::host::OfficialPlugin>> {

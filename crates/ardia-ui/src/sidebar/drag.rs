@@ -900,13 +900,6 @@ pub fn begin_pane(window: &str, pane: PaneDrag) {
     });
 }
 
-pub fn dragged_pane(window: &str) -> Option<PaneDrag> {
-    with_drag(window, |s| {
-        s.dragging.as_ref()?;
-        s.subject.pane().filter(|_| s.lift.is_lifted()).cloned()
-    })
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct PaneRoom {
     pub dragged: TabId,

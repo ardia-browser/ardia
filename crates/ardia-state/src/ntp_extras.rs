@@ -601,15 +601,6 @@ pub fn load_ntp_extras_with_update(
     }
 }
 
-pub fn load_ntp_extras(
-    dir: &DataDir,
-    app_version: &str,
-    has_saved_session: bool,
-    now: Millis,
-) -> NtpExtras {
-    load_ntp_extras_with_update(dir, app_version, has_saved_session, now).extras
-}
-
 pub fn persist_change(
     dir: &DataDir,
     change: NtpExtrasChange,

@@ -1203,10 +1203,6 @@ impl CommandPanel {
         self.reset_bar();
     }
 
-    pub fn scope_asks_for_backspace(&self, cx: &gpui::App) -> bool {
-        self.scope.is_some() && self.input.read(cx).text().is_empty()
-    }
-
     pub fn escape(
         &mut self,
         state: &BrowserState,

@@ -426,7 +426,7 @@ fn details() -> Vec<PluginDetail> {
             loads: true,
             official: true,
             active: true,
-            full_control: true,
+            removable: true,
             ..PluginDetail::default()
         },
         PluginDetail {
@@ -435,6 +435,7 @@ fn details() -> Vec<PluginDetail> {
             version: Some("1.0".into()),
             description: "Does things".into(),
             loads: true,
+            removable: true,
             ..PluginDetail::default()
         },
     ]
@@ -479,6 +480,230 @@ fn the_plugins_pane_lists_official_plugins_apart_from_yours(cx: &mut TestAppCont
         "demo".into(),
         PluginCommand::Restart
     )));
+}
+
+#[gpui::test]
+fn your_plugin_keeps_its_switch_while_the_official_one_of_the_same_name_is_not_installed(
+    cx: &mut TestAppContext,
+) {
+    for state in [
+        OfficialPluginState::Available,
+        OfficialPluginState::ComingSoon,
+    ] {
+        let host = MockUiHost::fresh();
+        host.set_official_plugins(
+            Some(vec![OfficialPlugin {
+                state,
+                version: None,
+                ..installed_cli(None)
+            }]),
+            None,
+        );
+        host.set_plugin_details(vec![PluginDetail {
+            name: "cli".into(),
+            title: "My CLI".into(),
+            loads: true,
+            removable: true,
+            ..PluginDetail::default()
+        }]);
+        let handle = settings(cx, host);
+        click(cx, handle.into(), "settings-pane:Plugins");
+        assert!(shown(cx, handle.into(), "official:cli"), "{state:?}");
+        assert!(shown(cx, handle.into(), "plugin:cli"), "{state:?}");
+        assert!(shown(cx, handle.into(), "toggle:plugin:cli"), "{state:?}");
+    }
+}
+
+fn installed_cli(example: Option<&str>) -> OfficialPlugin {
+    OfficialPlugin {
+        name: "cli".into(),
+        title: "Command Line".into(),
+        blurb: "Drive Ardia from your terminal or an agent.".into(),
+        icon: "terminal.fill".into(),
+        state: OfficialPluginState::Installed,
+        version: Some("0.9.0".into()),
+        update: None,
+        example: example.map(str::to_owned),
+    }
+}
+
+fn plugins_pane(cx: &mut TestAppContext) -> (Arc<MockUiHost>, WindowHandle<SettingsWindowView>) {
+    let host = MockUiHost::fresh();
+    host.set_official_plugins(Some(vec![installed_cli(Some("ardia tabs"))]), None);
+    host.set_plugin_details(details());
+    host.set_access_disclosures(vec![crate::plugins::disclosure::AccessDisclosure {
+        id: "cli".into(),
+        title: "Command Line".into(),
+        version: "0.9.0".into(),
+        toggles: vec![crate::plugins::disclosure::ToggleState {
+            toggle: crate::plugins::disclosure::AccessToggle::Enabled,
+            on: false,
+            available: true,
+        }],
+        ..Default::default()
+    }]);
+    let handle = settings(cx, host.clone());
+    click(cx, handle.into(), "settings-pane:Plugins");
+    (host, handle)
+}
+
+#[gpui::test]
+fn every_installed_plugin_row_carries_the_same_on_off_switch(cx: &mut TestAppContext) {
+    let (host, handle) = plugins_pane(cx);
+    assert!(shown(cx, handle.into(), "official:cli"));
+    assert!(shown(cx, handle.into(), "toggle:plugin:cli"));
+    assert!(shown(cx, handle.into(), "toggle:plugin:demo"));
+    host.take_calls();
+    send(cx, handle, "settings:extras:off:cli");
+    assert!(
+        host.calls()
+            .contains(&HostCall::TurnPluginOff("cli".into()))
+    );
+    send(cx, handle, "settings:extras:on:seen:cli");
+    assert!(host.calls().contains(&HostCall::TurnPluginOn("cli".into())));
+    host.take_calls();
+    send(cx, handle, "settings:extras:on:seen:demo");
+    assert!(
+        host.calls().iter().any(|call| matches!(
+            call,
+            HostCall::Confirm { question, .. }
+                if question.title == "Turn on Demo?"
+                    && question.message == crate::settings::extras::NO_ACCESS_LINE
+        )),
+        "your own plugin asks first and lists What it gets"
+    );
+    assert!(
+        !host
+            .calls()
+            .contains(&HostCall::TurnPluginOn("demo".into()))
+    );
+    host.set_confirm_answer(true);
+    send(cx, handle, "settings:extras:on:seen:demo");
+    assert!(
+        host.calls()
+            .contains(&HostCall::TurnPluginOn("demo".into()))
+    );
+    handle
+        .update(cx, |view, _, cx| {
+            view.extras.official_busy.push("cli".into());
+            cx.notify();
+        })
+        .expect("open");
+    assert!(shown(cx, handle.into(), "toggle:plugin:cli"));
+    send(cx, handle, "settings:extras:open:cli");
+    assert!(shown(cx, handle.into(), "plugin-official-status"));
+}
+
+#[gpui::test]
+fn why_control_stopped_shows_on_the_command_line_plugin(cx: &mut TestAppContext) {
+    let host = MockUiHost::fresh();
+    host.stage(|staged| {
+        staged.program_control_note = Some("the engine sent a reply that couldn't be read".into());
+    });
+    host.set_official_plugins(Some(vec![installed_cli(None)]), None);
+    host.set_plugin_details(details());
+    let handle = settings(cx, host);
+    click(cx, handle.into(), "settings-pane:Plugins");
+    assert!(shown(cx, handle.into(), "official:cli"));
+    let notes = handle
+        .read_with(cx, |view, _| {
+            [
+                crate::settings::extras::control_note(view, "cli", true),
+                crate::settings::extras::control_note(view, "cli", false),
+                crate::settings::extras::control_note(view, "ai", true),
+            ]
+        })
+        .expect("open");
+    assert_eq!(
+        notes,
+        [
+            Some("the engine sent a reply that couldn't be read".to_owned()),
+            None,
+            None
+        ],
+        "the reason control stopped shows on the installed Command Line row and page only"
+    );
+}
+
+#[gpui::test]
+fn a_plugin_that_failed_to_start_reads_on_can_be_turned_off_and_says_why(cx: &mut TestAppContext) {
+    let host = MockUiHost::fresh();
+    host.set_plugin_details(vec![PluginDetail {
+        name: "demo".into(),
+        title: "Demo".into(),
+        loads: true,
+        enabled: true,
+        active: false,
+        problems: vec!["main.ts threw: boom".into()],
+        removable: true,
+        ..PluginDetail::default()
+    }]);
+    let handle = settings(cx, host.clone());
+    click(cx, handle.into(), "settings-pane:Plugins");
+    let line = handle
+        .read_with(cx, |view, _| {
+            view.host
+                .plugin_detail("demo")
+                .map(|detail| crate::settings::extras::plugin_row_line(&detail))
+        })
+        .expect("open");
+    assert!(
+        line.as_deref()
+            .is_some_and(|line| line.contains("main.ts threw: boom")),
+        "{line:?}"
+    );
+    click(cx, handle.into(), "plugin:demo");
+    assert!(shown(cx, handle.into(), "plugin-gets:0"));
+    assert!(
+        shown(cx, handle.into(), "plugin-problem:0"),
+        "a startup error stays on the page even though the manifest loads"
+    );
+    host.take_calls();
+    click(cx, handle.into(), "toggle:plugin:demo");
+    assert!(
+        host.calls()
+            .contains(&HostCall::TurnPluginOff("demo".into())),
+        "the switch reads the saved On, so pressing it turns the plugin off"
+    );
+}
+
+#[gpui::test]
+fn the_plugins_pane_has_no_second_access_switch_but_keeps_the_inspector(cx: &mut TestAppContext) {
+    let (_, handle) = plugins_pane(cx);
+    assert!(!shown(cx, handle.into(), "plugins-access"));
+    assert!(!shown(cx, handle.into(), "access-card:cli"));
+    assert!(shown(cx, handle.into(), "plugins-inspector"));
+}
+
+#[gpui::test]
+fn what_it_gets_always_lists_the_plugins_access(cx: &mut TestAppContext) {
+    let (host, handle) = plugins_pane(cx);
+    click(cx, handle.into(), "official:cli");
+    assert_eq!(
+        handle
+            .read_with(cx, |view, _| view.detail().cloned())
+            .expect("open"),
+        Some(Detail::Plugin("cli".into()))
+    );
+    assert!(
+        shown(cx, handle.into(), "plugin-gets:0"),
+        "an empty list still says what it gets"
+    );
+    let mut listed = details();
+    listed[0].consent = vec![
+        crate::host::PluginLine {
+            icon: "terminal".into(),
+            text: "Ardia control: every tab".into(),
+        },
+        crate::host::PluginLine {
+            icon: "terminal".into(),
+            text: "Subprocesses: Puts the ardia command on your PATH".into(),
+        },
+    ];
+    host.set_plugin_details(listed);
+    handle.update(cx, |_, _, cx| cx.notify()).expect("open");
+    assert!(shown(cx, handle.into(), "plugin-gets:0"));
+    assert!(shown(cx, handle.into(), "plugin-gets:1"));
 }
 
 fn setup_field_focused(cx: &mut TestAppContext, handle: WindowHandle<SettingsWindowView>) -> bool {

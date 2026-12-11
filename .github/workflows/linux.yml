@@ -42,6 +42,13 @@ on:
       - ".github/actions/rust-env/**"
       - ".github/actions/rust-cache-save/**"
       - ".github/actions/ubo/**"
+      - "scripts/ci/free-disk.sh"
+      - "!**/*.mm"
+      - "!**/*.swift"
+      - "!**/*_macos.rs"
+      - "!crates/ardia-app/swift/**"
+      - "!crates/ardia-app/tests/macos_integration/**"
+      - "!third_party/gpui/gpui_macos/**"
   push:
     branches: [main]
     paths: *linux
@@ -160,7 +167,7 @@ jobs:
     name: Linux GPUI (x64)
     needs: [gate, identity]
     if: ${{ !cancelled() && needs.identity.result == 'success' && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
-    runs-on: blacksmith-32vcpu-ubuntu-2404
+    runs-on: ${{ inputs.version != '' && 'blacksmith-32vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     timeout-minutes: 90
     permissions:
       contents: read
@@ -179,6 +186,8 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
           filter: blob:none
+      - name: Free disk
+        run: scripts/ci/free-disk.sh
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 24
@@ -394,10 +403,10 @@ jobs:
             args+=(--flatpak-repo "$out/flatpak-repo")
           fi
           timeout -k 1m 25m python3 scripts/linux/package.py "${args[@]}"
-      - name: Smoke test GPUI on X11 and native Wayland in parallel
+      - name: Smoke test GPUI on X11, then on native Wayland
         id: smoke
         if: ${{ !cancelled() && (steps.ci-package.outcome == 'success' || steps.release-build.outcome == 'success') }}
-        timeout-minutes: 16
+        timeout-minutes: 25
         env:
           CI_PACKAGED: ${{ steps.ci-package.outcome == 'success' }}
           HAS_LOADER: ${{ steps.build.outputs.has_loader }}
@@ -451,19 +460,19 @@ jobs:
             fi
             timeout -k 30s 10m node scripts/linux/smoke-gpui.mjs "${wayland_args[@]}"
           }
-          x11_pid="" wayland_pid=""
+          x11_rc="" wayland_rc=""
           if [ "$CI_PACKAGED" = true ]; then
             smoke_x11 >"$logs/x11.log" 2>&1 &
-            x11_pid=$!
+            x11_rc=0
+            wait "$!" || x11_rc=$?
           fi
           if [ "$HAS_LOADER" = true ]; then
             smoke_wayland >"$logs/wayland.log" 2>&1 &
-            wayland_pid=$!
+            wayland_rc=0
+            wait "$!" || wayland_rc=$?
           fi
           x11=skipped wayland=skipped
-          if [ -n "$x11_pid" ]; then
-            x11_rc=0
-            wait "$x11_pid" || x11_rc=$?
+          if [ -n "$x11_rc" ]; then
             if [ "$x11_rc" = 0 ]; then x11=success; else x11=failure; fi
             echo "x11=$x11" >> "$GITHUB_OUTPUT"
             echo "::group::X11 smoke"
@@ -473,9 +482,7 @@ jobs:
               cat "$RUNNER_TEMP/smoke-gpui/smoke-gpui.md" >> "$GITHUB_STEP_SUMMARY"
             fi
           fi
-          if [ -n "$wayland_pid" ]; then
-            wayland_rc=0
-            wait "$wayland_pid" || wayland_rc=$?
+          if [ -n "$wayland_rc" ]; then
             if [ "$wayland_rc" != 0 ]; then
               wayland=failure
             elif [ ! -f "$logs/wayland.skipped" ]; then
@@ -619,7 +626,7 @@ jobs:
         with:
           path: ~/.cache/ardia-apt
           key: apt-v1-ubuntu-24.04-x86_64-linux-gpui-${{ steps.apt-meta.outputs.week }}-${{ env.FULL }}-${{ env.RELEASE_MODE }}
-      - if: ${{ success() && steps.tools-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call' || (github.event.pull_request.head.repo.full_name == github.repository && steps.tools-cache.outputs.cache-matched-key != format('linux-tools-v1-main-{0}-{1}', (env.FULL == 'true' || env.RELEASE_MODE == 'true') && 'full' || 'fast', hashFiles('scripts/linux/linux_formats.py', 'scripts/linux/build-gpui.sh')))) }}
+      - if: ${{ success() && steps.tools-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call' || (runner.environment != 'github-hosted' && github.event.pull_request.head.repo.full_name == github.repository && steps.tools-cache.outputs.cache-matched-key != format('linux-tools-v1-main-{0}-{1}', (env.FULL == 'true' || env.RELEASE_MODE == 'true') && 'full' || 'fast', hashFiles('scripts/linux/linux_formats.py', 'scripts/linux/build-gpui.sh')))) }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |

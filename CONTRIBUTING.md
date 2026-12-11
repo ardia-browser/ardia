@@ -82,7 +82,7 @@ Where things live:
 | `apps/browser` | Repo conventions, security boundary table, and official plugins pin |
 | `packages/ardiacore` | Prebuilt engine index, fetch/strip scripts, and engine fixtures |
 | `packages/core` | Omnibox parsing and suggestions, pure TypeScript with tests |
-| `packages/core-rs`, `packages/sync`, `packages/plugin-sdk` | Shared Rust cores, iCloud sync, plugin SDK |
+| `packages/core-rs`, `packages/sync` | Shared Rust cores, iCloud sync |
 | `engine/` | Our patches to Chromium and our Chrome-side code |
 | `apps/site` | ardia.dev (Astro) |
 | `infra/<service>` | Deploy setups, one folder per service |

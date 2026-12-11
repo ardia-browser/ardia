@@ -199,14 +199,6 @@ pub const QUESTION_ORDER: [QuestionId; 24] = [
     QuestionId::Outro,
 ];
 
-pub fn question_keys(id: QuestionId) -> &'static [&'static str] {
-    Step::ALL
-        .into_iter()
-        .flat_map(all_questions)
-        .find(|q| q.id == id)
-        .map_or(&[], |q| q.keys)
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Source {
     Arc,

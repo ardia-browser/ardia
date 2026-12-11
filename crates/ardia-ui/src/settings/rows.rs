@@ -250,6 +250,7 @@ pub enum When {
     Updater,
     OfficialPlugins,
     OfficialCli,
+    NoOfficialCli,
     OfficialAi,
     GlobalShortcut,
 }
@@ -266,6 +267,7 @@ pub struct System {
     pub updater: bool,
     pub official_plugins: bool,
     pub official_cli: bool,
+    pub official_cli_installed: bool,
     pub official_ai: bool,
     pub global_shortcut: bool,
     pub top_tabs: Option<bool>,
@@ -330,6 +332,7 @@ impl Row {
             When::Updater => system.updater,
             When::OfficialPlugins => system.official_plugins,
             When::OfficialCli => system.official_cli,
+            When::NoOfficialCli => !system.official_cli_installed,
             When::OfficialAi => system.official_ai,
             When::GlobalShortcut => system.global_shortcut,
             When::Always
@@ -382,6 +385,7 @@ impl Row {
             | When::OfficialCli
             | When::OfficialAi
             | When::GlobalShortcut => true,
+            When::NoOfficialCli => !system.official_cli || settings.cli_control,
             When::Sidebar => !top,
             When::TopTabs => top,
             When::Glass => settings.interface_style == InterfaceStyle::Glass,
@@ -1141,7 +1145,7 @@ pub const ROWS: &[Row] = &[
         .when(When::OfficialPlugins, ""),
     row("plugins.cli", Plugins, "Official", "Command Line", Control::Custom(C::OfficialPlugins))
         .says("Drive Ardia from your terminal or an agent.")
-        .keys("official plugin built in plugin command line commandline")
+        .keys("official plugin built in plugin command line commandline control let programs control ardia ardia command cli automation agent terminal")
         .when(When::OfficialCli, ""),
     row("plugins.ai", Plugins, "Official", "AI", Control::Custom(C::OfficialPlugins))
         .says("Chat that can use your tabs, on your Claude plan.")
@@ -1234,7 +1238,8 @@ pub const ROWS: &[Row] = &[
         .when(When::WebKitInUse, NEEDS_WEBKIT),
     row("advanced.programControl", Advanced, "Command line and automation", "Let programs control Ardia", Toggle("cliControl"))
         .explains("Programs like the ardia command can act in your signed-in pages.")
-        .keys("control cli automation agent stop turn control back on devtools remote debugging control pill let the ardia command control ardia programs you run open read logins ardia command"),
+        .keys("control cli automation agent stop turn control back on devtools remote debugging control pill let the ardia command control ardia programs you run open read logins ardia command")
+        .when(When::NoOfficialCli, ""),
     row("advanced.allowedPrograms", Advanced, "Command line and automation", "Programs you let in", Control::Custom(C::AllowedPrograms))
         .explains("A program that isn't part of Ardia asks before it can control Ardia. The ones you allowed for 30 minutes or always are listed here.")
         .keys("control socket allow always allow doorbell revoke programs agent script python cli permission"),
@@ -1732,6 +1737,7 @@ mod tests {
             updater: true,
             official_plugins: true,
             official_cli: true,
+            official_cli_installed: false,
             official_ai: true,
             global_shortcut: true,
             top_tabs: None,
@@ -1917,6 +1923,39 @@ mod tests {
                 "{query}"
             );
         }
+    }
+
+    #[test]
+    fn the_control_switch_only_shows_where_the_command_line_plugin_is_not_offered() {
+        let settings = Settings::default();
+        let control = row("advanced.programControl");
+        let linux = linux_system();
+        assert!(linux.official_cli);
+        assert!(!control.shown_in(&settings, &linux));
+        assert!(!found_by_title(control, &settings, &linux));
+        let windows = windows_system();
+        assert!(!windows.official_cli);
+        assert!(control.shown_in(&settings, &windows));
+        let on = Settings {
+            cli_control: true,
+            ..Settings::default()
+        };
+        assert!(
+            control.shown_in(&on, &linux),
+            "control left on without Command Line keeps its switch so it can be turned off"
+        );
+        let installed = System {
+            official_cli_installed: true,
+            ..linux
+        };
+        assert!(!control.shown_in(&on, &installed));
+        assert!(!control.shown_in(&settings, &installed));
+        assert!(
+            search_in("let programs control ardia", &settings, &linux)
+                .iter()
+                .any(|hit| hit.id == "plugins.cli"),
+            "searching for the old switch finds the Command Line plugin"
+        );
     }
 
     #[test]

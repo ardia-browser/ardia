@@ -3,27 +3,24 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::primitives::a11y::Accessible;
 use crate::scale::px;
 use ardia_state::TabId;
 use ardia_state::model::SidebarSide;
 use ardia_state::tabs::Tab;
 use ardia_theme::motion::{CubicBezier, HOVER_CARD_DELAY_MS, HOVER_CARD_FADE_MS};
 use gpui::{
-    AnchoredPositionMode, AnyElement, App, Bounds, FontWeight, Hsla, IntoElement, MouseButton,
-    ParentElement, Pixels, Point, RenderOnce, Styled, Window, anchored, canvas, deferred, div,
-    point, prelude::*,
+    AnchoredPositionMode, AnyElement, App, Bounds, IntoElement, MouseButton, ParentElement, Pixels,
+    Point, RenderOnce, Styled, Window, anchored, canvas, deferred, div, point, prelude::*,
 };
 
 use crate::msg::{Emit, Msg};
-use crate::primitives::fade_label::fade_label;
-use crate::primitives::favicon::render_favicon;
 use crate::primitives::glass_states::{
     GLASS_CONTROL_GROUP, GlassBacking, GlassStates, stateful_glass,
 };
 use crate::primitives::icons::{Icon, icon};
 use crate::sidebar::row_look;
-use crate::window::chrome::{Chrome, tab_title};
+use crate::window::backdrop_fallback::PanelFallback;
+use crate::window::chrome::Chrome;
 
 pub const WIDTH: f32 = 264.0;
 pub const GAP: f32 = 8.0;
@@ -34,7 +31,6 @@ pub const LEAVE_TOWARD_MS: u64 = ardia_theme::motion::HOVER_CARD_LEAVE_TOWARD_MS
 pub const ACTION_HEIGHT: f32 = 44.0;
 pub const ACTION_GAP: f32 = 4.0;
 pub const PANEL_RADIUS: f32 = 12.0;
-pub const TILE_RADIUS: f32 = 8.0;
 pub const CAPTION_RISE: f32 = 1.0;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -109,6 +105,25 @@ thread_local! {
     static CARDS: RefCell<HashMap<String, CardState>> = RefCell::new(HashMap::new());
     static LEAVE_HOOKS: RefCell<HashMap<String, (TabId, LeaveHook)>> = RefCell::new(HashMap::new());
     static PENDING_LEAVES: RefCell<HashMap<String, LeaveHook>> = RefCell::new(HashMap::new());
+    static PAINTED_BACKDROPS: RefCell<HashMap<String, PanelFallback>> = RefCell::new(HashMap::new());
+}
+
+pub fn note_painted_backdrop(window: &str, painted: Option<PanelFallback>) {
+    PAINTED_BACKDROPS.with(|backdrops| {
+        let mut backdrops = backdrops.borrow_mut();
+        match painted {
+            Some(painted) => {
+                backdrops.insert(window.to_owned(), painted);
+            }
+            None => {
+                backdrops.remove(window);
+            }
+        }
+    });
+}
+
+pub(crate) fn painted_backdrop(window: &str) -> Option<PanelFallback> {
+    PAINTED_BACKDROPS.with(|backdrops| backdrops.borrow().get(window).cloned())
 }
 
 pub(crate) fn forget_window(window: &str) {
@@ -117,6 +132,9 @@ pub(crate) fn forget_window(window: &str) {
         .with(|hooks| crate::window::forget::drop_window_keys(&mut hooks.borrow_mut(), window));
     PENDING_LEAVES
         .with(|hooks| crate::window::forget::drop_window_keys(&mut hooks.borrow_mut(), window));
+    PAINTED_BACKDROPS.with(|backdrops| {
+        crate::window::forget::drop_window_keys(&mut backdrops.borrow_mut(), window)
+    });
 }
 
 #[cfg(test)]
@@ -135,6 +153,12 @@ pub(crate) fn kept_for(window: &str) -> Vec<(&'static str, usize)> {
             "hover_card::PENDING_LEAVES",
             PENDING_LEAVES
                 .with(|hooks| crate::window::forget::count_window_keys(&hooks.borrow(), window)),
+        ),
+        (
+            "hover_card::PAINTED_BACKDROPS",
+            PAINTED_BACKDROPS.with(|backdrops| {
+                crate::window::forget::count_window_keys(&backdrops.borrow(), window)
+            }),
         ),
     ]
 }
@@ -737,13 +761,49 @@ fn card_hover(key: String, generation: u64) -> impl Fn(&bool, &mut Window, &mut 
 
 pub fn card_probe(window_key: &str) -> AnyElement {
     let key = window_key.to_owned();
+    bounds_probe(move |bounds| with_state(&key, |s| s.card.replace(bounds)))
+}
+
+pub fn bounds_probe(
+    record: impl Fn(Bounds<Pixels>) -> Option<Bounds<Pixels>> + 'static,
+) -> AnyElement {
     canvas(
-        move |bounds, _, _| with_state(&key, |s| s.card = Some(bounds)),
+        move |bounds, window, _| {
+            if record(bounds) != Some(bounds) {
+                window.request_animation_frame();
+            }
+        },
         |_, _, _, _| {},
     )
     .absolute()
     .inset_0()
     .into_any_element()
+}
+
+pub fn sidebar_surface(
+    panel: gpui::Stateful<gpui::Div>,
+    c: &Chrome,
+    frame: crate::window::layout::Rect,
+    body: impl IntoElement,
+) -> gpui::Stateful<gpui::Div> {
+    use crate::sidebar::peek_backdrop::{SidebarBackdrop, panel_rim, panel_shadow};
+    panel
+        .relative()
+        .w(px(frame.w))
+        .rounded(px(PANEL_RADIUS))
+        .shadow(panel_shadow(c.look))
+        .child(
+            SidebarBackdrop::new(
+                "hover-card-backdrop",
+                c.look,
+                [c.layout.width, c.layout.height],
+                frame,
+                PANEL_RADIUS,
+            )
+            .painted(painted_backdrop(c.window.id.as_str())),
+        )
+        .child(body)
+        .child(panel_rim(c.look, PANEL_RADIUS))
 }
 
 fn note_anchor(key: &str, tab: &TabId, bounds: Bounds<Pixels>) {
@@ -876,7 +936,6 @@ impl RenderOnce for FadingCard {
 
 fn card_for(c: &Chrome, tab: &Arc<Tab>) -> Option<AnyElement> {
     let surface = c.surface();
-    let c = &surface;
     let key = c.window.id.as_str();
     let (shown, leaving) = with_state(key, |s| {
         (
@@ -898,10 +957,10 @@ fn card_for(c: &Chrome, tab: &Arc<Tab>) -> Option<AnyElement> {
         WIDTH
     };
     let (x, y) = card_origin_sized(state.anchor, frame, scale, width);
-    let body = player
-        .then(|| crate::media::mini_player::hover_player(c, tab))
+    let own_surface = player
+        .then(|| crate::media::mini_player::hover_player(&surface, tab))
         .flatten()
-        .unwrap_or_else(|| tab_card(c, tab));
+        .or_else(|| crate::live::views::calendar_card(&surface, tab));
     let hover_key = key.to_owned();
     let generation = state.generation;
     let panel = div()
@@ -911,8 +970,17 @@ fn card_for(c: &Chrome, tab: &Arc<Tab>) -> Option<AnyElement> {
         .child(crate::content::web_slot::page_hole(PANEL_RADIUS))
         .on_hover(card_hover(hover_key, generation))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(card_probe(key))
-        .child(body);
+        .child(card_probe(key));
+    let panel = match own_surface {
+        Some(body) => panel.child(body),
+        None => {
+            let measured = with_state(key, |s| s.card);
+            let origin = [x / scale, y / scale];
+            let panel_frame =
+                crate::sidebar::peek_backdrop::measured_panel(measured, origin, width);
+            sidebar_surface(panel, c, panel_frame, tab_card(c, tab))
+        }
+    };
     let animated = FadingCard {
         window_key: key.to_owned(),
         panel,
@@ -1064,47 +1132,23 @@ pub fn away_from_pin(tab: &Tab) -> bool {
     crate::sidebar::away_title::away_from_pin(tab)
 }
 
-#[derive(Clone, Copy)]
-struct TileInk {
-    rest: Hsla,
-    hover: Hsla,
-    pressed: Hsla,
-    stroke: Hsla,
-}
-
-fn tile_ink(dark: bool) -> TileInk {
-    let base = if dark { Hsla::white() } else { Hsla::black() };
-    if dark {
-        TileInk {
-            rest: base.opacity(0.07),
-            hover: base.opacity(0.11),
-            pressed: base.opacity(0.16),
-            stroke: base.opacity(0.08),
-        }
-    } else {
-        TileInk {
-            rest: base.opacity(0.0525),
-            hover: base.opacity(0.0825),
-            pressed: base.opacity(0.12),
-            stroke: base.opacity(0.06),
-        }
-    }
-}
-
 fn tile_fill(tile: gpui::Stateful<gpui::Div>, c: &Chrome) -> gpui::Stateful<gpui::Div> {
-    let tile = tile.relative().rounded(px(TILE_RADIUS));
-    if c.look.glass {
+    let radius = ardia_theme::layout::sidebar::PINNED_TILE_RADIUS;
+    let tile = tile.relative().rounded(px(radius)).continuous_corners();
+    if crate::sidebar::pinned_grid::tile_glass(c) {
         return tile.group(GLASS_CONTROL_GROUP).child(stateful_glass(
             c.look,
-            TILE_RADIUS,
+            radius,
             GlassStates::TILE,
             GlassBacking::Native,
         ));
     }
-    let ink = tile_ink(c.p.dark);
+    let ink = crate::sidebar::pinned_grid::tile_ink(c);
     tile.bg(ink.rest)
-        .border(px(0.5))
-        .border_color(ink.stroke)
+        .when_some(ink.stroke, |tile, stroke| {
+            tile.border(px(ardia_theme::layout::sidebar::PINNED_RESTING_HAIRLINE))
+                .border_color(stroke)
+        })
         .hover(move |style| style.bg(ink.hover))
         .active(move |style| style.bg(ink.pressed))
 }
@@ -1295,105 +1339,23 @@ fn actions(c: &Chrome, tab: &Tab) -> Vec<AnyElement> {
 }
 
 pub fn tab_card(c: &Chrome, tab: &Tab) -> AnyElement {
-    if let Some(card) = crate::live::views::calendar_card(c, tab) {
-        return card;
-    }
-    let p = c.p;
-    let full_url = c.state.settings.show_full_url_in_tab_hover_menu;
-    let address = card_address(&tab.url, full_url);
-    let sleeping = tab.page.is_asleep();
-    let pinned_line = (away_from_pin(tab))
-        .then(|| tab.pinned_url.clone())
-        .flatten()
-        .map(|url| format!("Pinned: {}", ardia_state::omnibox::url::display_url(&url)));
-    crate::primitives::controls::hover_card(WIDTH, p)
-        .p(px(PAD))
-        .flex()
-        .flex_col()
-        .child(
-            div()
-                .h(px(HEADER))
-                .flex()
-                .items_center()
-                .gap(px(crate::sidebar::tab_row::TITLE_GAP))
-                .child(render_favicon(&c.favicon(tab), c.look.icon_points(16.), p))
-                .child(match crate::sidebar::away_title::away_title(tab) {
-                    Some(away) => crate::sidebar::away_title::away_label(
-                        &away,
-                        crate::sidebar::away_title::AwayLabel {
-                            color: p.text,
-                            size: 13.,
-                            weight: FontWeight::MEDIUM,
-                            height: 18.,
-                            dim_title: false,
-                            max_width: WIDTH - 2.0 * PAD - 16.0,
-                        },
-                    ),
-                    None => fade_label(tab_title(tab), p.text, 13.)
-                        .weight(FontWeight::MEDIUM)
-                        .line_height(18.)
-                        .into_any_element(),
-                }),
-        )
-        .when(!address.is_empty(), |this| {
-            this.child(
-                div()
-                    .mt(px(row_look::SPACE_XS))
-                    .text_size(px(crate::primitives::tokens::type_size::caption()))
-                    .line_height(px(crate::primitives::tokens::line_height::caption()))
-                    .text_color(p.text_secondary)
-                    .when(full_url, |d| d.line_clamp(2))
-                    .when(!full_url, |d| d.truncate())
-                    .child(address),
-            )
-        })
-        .when_some(pinned_line, |this, line| {
-            this.child(
-                div()
-                    .mt(px(row_look::SPACE_XXS))
-                    .text_size(px(crate::primitives::tokens::type_size::caption()))
-                    .text_color(p.text_tertiary)
-                    .truncate()
-                    .child(line),
-            )
-        })
-        .when(sleeping, |this| {
-            this.child(
-                div()
-                    .id("discarded")
-                    .a11y(
-                        crate::primitives::a11y::Role::Group,
-                        "Web content has been discarded",
-                    )
-                    .mt(px(row_look::SPACE_XS))
-                    .flex()
-                    .items_center()
-                    .gap(px(row_look::SPACE_XS))
-                    .child(
-                        div()
-                            .size(px(14.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(icon(Icon::MoonZzz, 10., p.text_tertiary)),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(crate::primitives::tokens::type_size::caption()))
-                            .text_color(p.text_tertiary)
-                            .child(crate::i18n::t("This tab needs to reload")),
-                    ),
-            )
-        })
-        .child(
-            div()
-                .w_full()
-                .mt(px(row_look::SPACE_M))
-                .flex()
-                .gap(px(ACTION_GAP))
-                .children(actions(c, tab)),
-        )
-        .into_any_element()
+    crate::window::chrome::TabHoverCard::new(
+        tab,
+        c.favicon(tab),
+        c.look.icon_points(16.),
+        c.state.settings.show_full_url_in_tab_hover_menu,
+        c.p,
+    )
+    .body()
+    .child(
+        div()
+            .w_full()
+            .mt(px(row_look::SPACE_M))
+            .flex()
+            .gap(px(ACTION_GAP))
+            .children(actions(c, tab)),
+    )
+    .into_any_element()
 }
 
 pub fn point_of(x: f32, y: f32) -> Point<Pixels> {

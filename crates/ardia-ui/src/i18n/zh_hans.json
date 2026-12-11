@@ -896,7 +896,6 @@
  "Its commands": "它的命令",
  "Its data and settings will be removed too.": "其数据和设置也会一并移除。",
  "Its download and its commands on your PATH are removed. Its data and secrets stay, so installing it again picks up where you left off.": "其下载内容以及 PATH 中的命令将被移除。其数据和密钥会保留，因此重新安装后可以从上次的位置继续。",
- "Its folder moves to the Trash, and its data and its panel's website data are deleted.": "其文件夹将移到废纸篓，其数据及其面板的网站数据将被删除。",
  "Its number is removed from your Keychain too.": "其卡号也会从你的钥匙串中移除。",
  "Its plugin.json changed. Review it to turn it back on.": "它的 plugin.json 已更改。请检查后再重新开启。",
  "Its settings show here once it responds. Pages keep the blocking they had.": "恢复响应后，设置将在此显示。网页会继续使用已有的拦截设置。",
@@ -1079,7 +1078,6 @@
  "Move to Top Apps": "移至顶部应用",
  "Move to Trash": "移到废纸篓",
  "Move to Window": "移至窗口",
- "Moves the plugin to the Trash.": "将插件移到废纸篓。",
  "Movies": "电影",
  "Moving tabs to another profile": "将标签页移到其他个人资料时",
  "Music": "音乐",
@@ -2294,5 +2292,9 @@
  "Adaptive Dark Mode for This Site": "为此网站使用自适应深色模式",
  "Toggle Adaptive Dark Mode": "开启/关闭自适应深色模式",
  "Toggle Adaptive Dark Mode for This Site": "为此网站开启/关闭自适应深色模式",
- "Adapts light websites to dark when Ardia is in dark mode. Sites with their own dark mode or that ask to stay light stay untouched.": "Ardia 处于深色模式时，将浅色网站调整为深色。自带深色模式或要求保持浅色的网站不受影响。"
+ "Adapts light websites to dark when Ardia is in dark mode. Sites with their own dark mode or that ask to stay light stay untouched.": "Ardia 处于深色模式时，将浅色网站调整为深色。自带深色模式或要求保持浅色的网站不受影响。",
+ "Removes it and the access you gave it. Its data stays.": "移除它以及你授予它的访问权限。其数据会保留。",
+ "It's deleted from Ardia's plugins folder along with the access you gave it. Its data stays.": "它将从 Ardia 的插件文件夹中删除，你授予它的访问权限也会一并移除。其数据会保留。",
+ "Needs attention": "需要处理",
+ "No special access: it only keeps its own data": "无特殊访问权限：它只保存自己的数据"
 }

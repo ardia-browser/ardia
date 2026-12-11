@@ -75,7 +75,3 @@ pub use model::Millis;
 pub use persistence::{DataDir, PersistError};
 pub use state::BrowserState;
 pub use store::{BrowserStore, Interest, Subscription, Update, UpdateStamp};
-
-pub fn state_version() -> &'static str {
-    ardia_theme::theme_version()
-}

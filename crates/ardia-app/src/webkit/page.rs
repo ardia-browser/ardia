@@ -3863,6 +3863,9 @@ mod stub {
 pub use stub::*;
 
 #[cfg(target_os = "macos")]
+pub use mac::{DIALOG_FIELD_TAG, DIALOG_FIRST_BUTTON};
+
+#[cfg(target_os = "macos")]
 pub use mac::{
     capture_history, close_main_pump, copy_history, drain_on_exit, flush_history,
     forget_external_asks, history_save_scheduled, history_saved_by, keep_copied_history,

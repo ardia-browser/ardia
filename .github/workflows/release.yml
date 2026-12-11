@@ -64,6 +64,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
       - id: plan
         env:
           GH_TOKEN: ${{ github.token }}
@@ -79,7 +81,29 @@ jobs:
           passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/gpui.yml/runs?head_sha=$GPUI_REF&event=push&status=success&per_page=50" \
             --jq "[.workflow_runs[] | select(.head_sha == \"$GPUI_REF\" and .path == \".github/workflows/gpui.yml\" and .conclusion == \"success\" and .head_repository.full_name == \"$GITHUB_REPOSITORY\") | .id] | length" 2>&1) \
             || fail "couldn't read the gpui.yml runs of the port commit $GPUI_REF: $passed"
-          [ "$passed" -ge 1 ] 2>/dev/null || fail "the port commit $GPUI_REF has no successful full GPUI run from a main or release-tag push"
+          if ! [ "$passed" -ge 1 ] 2>/dev/null; then
+            gpui_paths=()
+            while IFS= read -r pattern; do gpui_paths+=("$pattern"); done < <(awk '/^    paths: &gpui$/ { listed = 1; next } listed && /^      - / { sub(/^      - "?/, ""); sub(/"$/, ""); print ":(glob)" $0; next } listed { exit }' .github/workflows/gpui.yml)
+            carried=""
+            if [ "${#gpui_paths[@]}" -gt 0 ]; then
+              for page in 1 2 3 4 5 6 7 8 9 10; do
+                tested=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/gpui.yml/runs?branch=main&event=push&status=success&per_page=100&page=$page" \
+                  --jq ".workflow_runs[] | select(.path == \".github/workflows/gpui.yml\" and .conclusion == \"success\" and .head_repository.full_name == \"$GITHUB_REPOSITORY\") | .head_sha" 2>&1) \
+                  || fail "couldn't read main's successful gpui.yml runs: $tested"
+                [ -n "$tested" ] || break
+                for sha in $tested; do
+                  git merge-base --is-ancestor "$sha" "$GPUI_REF" 2>/dev/null || continue
+                  changed=$(git diff --name-only "$sha" "$GPUI_REF" -- "${gpui_paths[@]}" 2>/dev/null) || continue
+                  [ -z "$changed" ] || continue
+                  carried=$sha
+                  break
+                done
+                [ -z "$carried" ] || break
+              done
+            fi
+            [ -n "$carried" ] || fail "the port commit $GPUI_REF has no successful full GPUI run from a main or release-tag push, and no main commit before it with one leaves gpui.yml's paths as they are"
+            echo "::notice::gpui.yml skipped $GPUI_REF because it touches none of its paths; its full GPUI run is $carried's, which has the same GPUI sources"
+          fi
           release_runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/runs?head_sha=$GPUI_REF&per_page=50" \
             --jq '[.workflow_runs[].id] | join(" ")' 2>&1) \
             || fail "couldn't read the release.yml runs of the port commit $GPUI_REF: $release_runs"

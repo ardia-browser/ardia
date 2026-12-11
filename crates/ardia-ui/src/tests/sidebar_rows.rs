@@ -356,6 +356,22 @@ fn the_hover_card_waits_for_the_pointer_to_rest(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_hover_card_wears_the_sidebar_backdrop(cx: &mut TestAppContext) {
+    let (b, [tab]) = H::open_tabs(cx, ["https://example.org/"]);
+    let row = b.row(cx, &tab);
+    let mut v = b.visual(cx);
+    hover_wait(&mut v, row.center(), 2., 500);
+    advance(&mut v, 400);
+    advance(&mut v, ardia_theme::motion::HOVER_CARD_FADE_MS + 40);
+    let card = v.debug_bounds("tab-hover-card").expect("card");
+    let backdrop = v
+        .debug_bounds("hover-card-backdrop")
+        .expect("sidebar backdrop");
+    assert_eq!(backdrop, card);
+    assert!(v.debug_bounds("hover-card-pin").is_some());
+}
+
+#[gpui::test]
 fn row_drag_cancels_with_escape_or_reorders_on_release(cx: &mut TestAppContext) {
     let (b, [a, mid, c]) = H::open_hosts(cx, ["a", "b", "c"]);
     let (from, onto) = (b.row(cx, &a), b.row(cx, &c));
@@ -789,6 +805,7 @@ fn strip_hover_card_follows_setting_timing_switching_and_press(cx: &mut TestAppC
     assert!(v.debug_bounds("strip-hover-card").is_none());
     advance(&mut v, 100);
     let card = v.debug_bounds("strip-hover-card").expect("card");
+    assert_eq!(v.debug_bounds("hover-card-backdrop"), Some(card));
     assert_eq!(
         (card.origin.x, card.origin.y, card.size.width),
         (

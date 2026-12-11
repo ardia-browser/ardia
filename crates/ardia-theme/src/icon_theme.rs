@@ -10,7 +10,6 @@ pub const RING_WIDTH: f32 = 3.0;
 pub const BLUR_RADIUS: f32 = 5.0;
 pub const BLUR_FILL_SCALE: f32 = 2.5;
 pub const BLUR_IMAGE_OPACITY: f32 = 0.22;
-pub const EMOJI_POINTS: f32 = 16.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum IconTheme {
@@ -274,10 +273,6 @@ pub fn dia_default_selection(dark: bool) -> DockSelection {
         },
         glyph: DockGlyph::Icon,
     }
-}
-
-pub fn secondary_selection_fill(dark: bool) -> RgbaColor {
-    tokens::dia(dark).tab_background_selected_secondary
 }
 
 #[cfg(test)]

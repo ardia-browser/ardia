@@ -423,6 +423,43 @@ impl Manager {
         if saved == Ok(false) && !stops_a_running_one {
             return false;
         }
+        self.apply_in_background(id);
+        true
+    }
+
+    pub fn turn_on_with_access(self: &Arc<Self>, id: &str, reviewed: Option<&str>) -> bool {
+        let Some(manifest) = self.manifest(id) else {
+            return false;
+        };
+        let hash = manifest.capability_hash();
+        let on_disk = self
+            .folder(id)
+            .and_then(|dir| discovery::load(&dir, id))
+            .and_then(Result::ok);
+        let current = reviewed.is_none_or(|seen| seen == hash)
+            && on_disk.is_some_and(|found| found.capability_hash() == hash);
+        if !current {
+            self.env.toast("Plugin access wasn't saved", STALE_REVIEW);
+            self.env.changed();
+            self.refresh_in_background();
+            return false;
+        }
+        let saved = self.book.lock().turn_on_with_access(&manifest);
+        match &saved {
+            Err(problem) => self.report(id, problem),
+            Ok(true) => telemetry::note(Event::GrantChanged),
+            Ok(false) => {}
+        }
+        if saved.is_err() {
+            return false;
+        }
+        if saved == Ok(true) || !self.is_running(id) {
+            self.apply_in_background(id);
+        }
+        true
+    }
+
+    fn apply_in_background(self: &Arc<Self>, id: &str) {
         let guard = WorkGuard::enter(self);
         let id = id.to_owned();
         let applied =
@@ -436,7 +473,6 @@ impl Manager {
         if applied.is_err() {
             log::warn!(target: "ardia_app::plugins::v3", "couldn't apply a plugin grant change");
         }
-        true
     }
 
     pub(super) fn refresh_in_background(self: &Arc<Self>) {

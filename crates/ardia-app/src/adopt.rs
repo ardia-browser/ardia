@@ -1264,7 +1264,6 @@ pub const RUNNING_TITLE: &str = "Ardia is already open";
 pub const RUNNING_DETAIL: &str =
     "Another copy of Ardia is using your tabs and profiles. Quit it, then open Ardia again.";
 pub const BACKUP_TITLE: &str = "Ardia couldn't start";
-pub const BACKUP_DETAIL: &str = "Before its first start, the new Ardia keeps a copy of your tabs and settings, and that copy couldn't be saved. Nothing was changed. Check that your disk has free space, then open Ardia again.";
 
 static START_FAILURE: std::sync::OnceLock<std::ffi::CString> = std::sync::OnceLock::new();
 
@@ -1277,10 +1276,6 @@ pub fn note_start_failure(title: &str, detail: &str) {
     if let Ok(text) = std::ffi::CString::new(text) {
         let _ = START_FAILURE.set(text);
     }
-}
-
-pub fn start_failure_text() -> Option<&'static std::ffi::CStr> {
-    START_FAILURE.get().map(std::ffi::CString::as_c_str)
 }
 
 pub fn refuse_beside(pid: u32, background: bool) -> i32 {

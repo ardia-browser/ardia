@@ -513,15 +513,6 @@ pub fn toggle_mute_press(
     }
 }
 
-pub fn speaker_glyph(c: &Chrome, tab: &Tab) -> Option<Icon> {
-    let mute = ardia_state::mute::mute_state(c.state, tab);
-    (tab.live.audible || mute.is_some()).then_some(if mute.is_some() {
-        Icon::SpeakerSlash
-    } else {
-        Icon::Speaker
-    })
-}
-
 pub struct SpeakerBadge {
     pub id: &'static str,
     pub size: (f32, f32),
@@ -905,15 +896,6 @@ fn row_ghost(c: &Chrome, tab: &Tab) -> Ghost {
     ghost
 }
 
-pub fn attach_row_drag(
-    row: gpui::Stateful<gpui::Div>,
-    c: &Chrome,
-    tab: &Tab,
-    drops: &DropContext,
-) -> gpui::Stateful<gpui::Div> {
-    attach_row_drag_with(row, c, tab, drops, drag_payload(c, tab))
-}
-
 fn attach_row_drag_with(
     row: gpui::Stateful<gpui::Div>,
     c: &Chrome,
@@ -1231,7 +1213,6 @@ pub fn tab_row(c: &Chrome, tab: &Arc<Tab>, depth: usize) -> AnyElement {
 
 pub const PANE_INSET: f32 = 4.0;
 pub const PANE_GAP: f32 = 4.0;
-pub const PREVIEW_MS: u64 = 120;
 pub const GROUP_RING_WIDTH: f32 = 1.5;
 pub const GROUP_GLYPH: f32 = 13.0;
 pub const GROUP_LIFT: (f32, f32, f32) = (0.16, 1.0, 6.0);

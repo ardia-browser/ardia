@@ -18,12 +18,7 @@ const BLACKSMITH_ALLOWED = {
   },
   "engine-seed-mac.yml": { chunk: "blacksmith-12vcpu-macos-27" },
   "engine-seed-tree.yml": { chunk: "blacksmith-32vcpu-ubuntu-2404" },
-  "gpui.yml": {
-    lint: "blacksmith-16vcpu-ubuntu-2404",
-    linux: "blacksmith-32vcpu-ubuntu-2404",
-    macos: "blacksmith-12vcpu-macos-27",
-    bundle: "blacksmith-12vcpu-macos-27",
-  },
+  "gpui.yml": { macos: "blacksmith-6vcpu-macos-27", bundle: "blacksmith-6vcpu-macos-27" },
   "ios.yml": { app: "blacksmith-6vcpu-macos-27", packages: "blacksmith-6vcpu-macos-27" },
   "ios-release.yml": { release: "blacksmith-12vcpu-macos-27" },
   "linux.yml": { "gpui-x64": "blacksmith-32vcpu-ubuntu-2404" },

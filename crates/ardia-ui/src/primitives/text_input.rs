@@ -1471,33 +1471,6 @@ impl TextInput {
         self
     }
 
-    pub fn set_multiline(&mut self, multiline: bool, cx: &mut Context<Self>) {
-        if self.multiline != multiline {
-            self.multiline = multiline;
-            self.wrapped = None;
-            self.scroll = px(0.);
-            self.scroll_y = px(0.);
-            self.goal_x = None;
-            if !multiline {
-                self.text = self.text.replace(['\n', '\r'], " ");
-                self.selection = clamp_to_boundary(&self.text, self.selection.start)
-                    ..clamp_to_boundary(&self.text, self.selection.end);
-            }
-            cx.notify();
-        }
-    }
-
-    pub fn is_multiline(&self) -> bool {
-        self.multiline
-    }
-
-    pub fn set_line_height(&mut self, line_height: f32, cx: &mut Context<Self>) {
-        if (self.multiline_line_height - line_height).abs() > f32::EPSILON {
-            self.multiline_line_height = line_height;
-            cx.notify();
-        }
-    }
-
     fn wraps(&self) -> bool {
         self.multiline && !self.secure
     }

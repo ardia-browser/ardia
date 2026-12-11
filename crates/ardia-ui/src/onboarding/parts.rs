@@ -28,7 +28,6 @@ pub const CONTENT_WIDTH: f32 = 368.0;
 pub const TILE_WIDTH: f32 = (CONTENT_WIDTH - space::M * 3.0) / 4.0;
 pub const DISABLED_OPACITY: f32 = 0.4;
 pub const SECTION_SCROLL_MS: f32 = 600.0;
-pub const PREVIEW_SWAP_MS: f32 = 400.0;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Ink {
@@ -825,19 +824,6 @@ pub fn option_row(id: &str, title: &str, segments: Vec<Segment>, ink: &Ink) -> A
                         })
                 })),
         )
-        .into_any_element()
-}
-
-pub fn symbol_tile(glyph: Icon, ink: &Ink) -> AnyElement {
-    div()
-        .m(px(space::XXS))
-        .size(px(26.))
-        .rounded(px(radius::tile()))
-        .bg(ink.icon_container)
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(icon(glyph, 13., ink.subtitle))
         .into_any_element()
 }
 

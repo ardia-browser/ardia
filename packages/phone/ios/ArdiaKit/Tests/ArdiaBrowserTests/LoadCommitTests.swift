@@ -31,12 +31,12 @@ import WebKit
     configuration.setURLSchemeHandler(responses, forURLScheme: BrowserURL.browseScheme)
     let tab = fixture.engine.tabs.open(.url(committed), isPrivate: false)
     let page = WebTab(id: tab.id, engine: fixture.engine, url: committed, popupConfiguration: configuration)
-    page.makeLive()
+    page.makeLive { DeferredStopWebView(frame: .zero, configuration: $0) }
     defer { page.discard() }
 
     #expect(page.loadHTML("<p>Committed page</p>", baseURL: committed))
     try await NightShadePages.waitUntil("committed page finished") { page.committedDocuments == 1 && !page.isLoading }
-    let webView = try #require(page.webView)
+    let webView = try #require(page.webView as? DeferredStopWebView)
     #expect(page.setPageZoom(1.5, expectedURL: committed.absoluteString, expectedGeneration: page.navigationGeneration) == 1.5)
     page.load(pending)
     try #require(await responses.waitUntilHolding(within: .seconds(5)))
@@ -45,7 +45,17 @@ import WebKit
     #expect(page.setPageZoom(1.15, expectedURL: committed.absoluteString, expectedGeneration: page.navigationGeneration) == nil)
 
     if stop {
+      webView.defersStop = true
       page.stopLoading()
+      #expect(webView.url == pending)
+      #expect(page.pageZoom == 1.5)
+      #expect(webView.pageZoom == 1.5)
+      let endedLoads = page.endedLoads
+      webView.defersStop = false
+      webView.stopLoading()
+      try await NightShadePages.waitUntil("provisional cancellation reported") {
+        webView.url == committed && page.endedLoads >= endedLoads + 2
+      }
     } else {
       responses.release(failing: URLError(.cannotConnectToHost))
       try await NightShadePages.waitUntil("provisional page failed") { page.failure != nil }
@@ -66,3 +76,13 @@ import WebKit
     #expect(!PageLoadCommit.sameDocument(loading: false, hadURL: false), "the first URL")
   }
 }
+
+#if canImport(UIKit)
+private final class DeferredStopWebView: FindReportingWebView {
+  var defersStop = false
+
+  override func stopLoading() {
+    if !defersStop { super.stopLoading() }
+  }
+}
+#endif

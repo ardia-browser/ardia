@@ -77,6 +77,7 @@ public final class WebTab: DiscardablePage, Identifiable {
   }
   public private(set) var failureReason: PageNetworkReason?
   @ObservationIgnored private var failedAddress: URL?
+  @ObservationIgnored private var committedAddress: String?
   @ObservationIgnored private var provisionalAddress: URL?
   @ObservationIgnored private var provisionalNavigation: WKNavigation?
   private var refusedCertificate: CertificateRefusal?
@@ -446,12 +447,16 @@ public final class WebTab: DiscardablePage, Identifiable {
   }
 
   public func makeLive() {
+    makeLive { FindReportingWebView(frame: .zero, configuration: $0) }
+  }
+
+  func makeLive(makeWebView: (WKWebViewConfiguration) -> FindReportingWebView) {
     guard webView == nil, let engine, popupConfiguration != nil || engine.canMakeWebViews() else { return }
     let isPopup = popupConfiguration != nil
     let configuration = popupConfiguration ?? Self.makeConfiguration(dataStore: isPrivate ? engine.privateDataStore() : .default())
     popupConfiguration = nil
     PagePasswordFields.install(on: configuration.userContentController)
-    let webView = FindReportingWebView(frame: .zero, configuration: configuration)
+    let webView = makeWebView(configuration)
     webView.overrideUserInterfaceStyle = engine.pageStyleForNewPage()
     webView.onFindSessionChange = { [weak self] active in self?.isFindingInPage = active }
     let coordinator = WebTabCoordinator(tab: self)
@@ -517,6 +522,7 @@ public final class WebTab: DiscardablePage, Identifiable {
     request?.cancel()
     request = nil
     clearProvisionalLoad()
+    committedAddress = nil
     coordinator = nil
     self.webView = nil
     isLoading = false
@@ -604,6 +610,10 @@ public final class WebTab: DiscardablePage, Identifiable {
     let sameDocument = PageLoadCommit.sameDocument(loading: webView?.isLoading ?? false, hadURL: previous != nil)
     engine?.snapshots.invalidateCapture(for: id)
     if sameDocument {
+      let address = newURL.absoluteString
+      if let committedAddress, BrowserURL.host(of: committedAddress) == BrowserURL.host(of: address) {
+        self.committedAddress = address
+      }
       sameDocumentNavigations += 1
       scheduleSnapshot()
     }
@@ -741,6 +751,7 @@ public final class WebTab: DiscardablePage, Identifiable {
       syntheticHistory.removeAll { saved in !items.contains { $0 === saved } }
     }
     syntheticNavigation = nil
+    committedAddress = webView?.url?.absoluteString
     clearProvisionalLoad()
     if let webView { securityChanged(webView) }
     processRecovery.pageCommitted(host: PageHost.key(webView?.url))
@@ -761,10 +772,10 @@ public final class WebTab: DiscardablePage, Identifiable {
     defer { lastCommit = now }
     if restoringState {
       restoringState = false
-      if let restored = webView?.url?.absoluteString { engine?.onVisit?(id, PageVisit(url: restored, title: webView?.title ?? "", kind: .restored)) }
+      if let restored = committedAddress { engine?.onVisit?(id, PageVisit(url: restored, title: webView?.title ?? "", kind: .restored)) }
       return
     }
-    guard let engine, let committed = webView?.url?.absoluteString else { return }
+    guard let engine, let committed = committedAddress else { return }
     if type == .reload { return }
     if type == .other, now.timeIntervalSince(lastCommit) < 1.5, lastVisit != nil || isPrivate && lastCommit != .distantPast {
       if let lastVisit { engine.tabs.amend(lastVisit, url: committed) }
@@ -806,15 +817,14 @@ public final class WebTab: DiscardablePage, Identifiable {
   private func cancelProvisionalLoad() {
     let wasProvisional = provisionalAddress != nil || provisionalNavigation != nil
     clearProvisionalLoad()
-    guard wasProvisional, committedDocuments > 0, let committedURL = webView?.url else { return }
-    applySavedPageZoom(for: BrowserURL.host(of: committedURL.absoluteString))
+    guard wasProvisional, let committedAddress else { return }
+    applySavedPageZoom(for: BrowserURL.host(of: committedAddress))
   }
 
   private func applySavedPageZoom(for host: String?) {
     let zoom = engine?.preferences.settings(for: host, isPrivate: isPrivate).pageZoom ?? 1
-    guard zoom != pageZoom else { return }
-    pageZoom = zoom
-    webView?.pageZoom = zoom
+    if pageZoom != zoom { pageZoom = zoom }
+    if let webView, webView.pageZoom != zoom { webView.pageZoom = zoom }
   }
 
   fileprivate func didFail(_ error: Error, navigation: WKNavigation?, provisional: Bool) {

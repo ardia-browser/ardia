@@ -325,10 +325,10 @@ mod platform {
                 let asked_at = unsafe { FSEventsGetCurrentEventId() };
                 if !reanchored.is_empty() && restart(info, &mut state, &next, asked_at) {
                     state.roots = next;
-                    for watched in reanchored {
-                        if !hit.contains(&watched) {
-                            hit.push(watched);
-                        }
+                }
+                for watched in reanchored {
+                    if !hit.contains(&watched) {
+                        hit.push(watched);
                     }
                 }
             }

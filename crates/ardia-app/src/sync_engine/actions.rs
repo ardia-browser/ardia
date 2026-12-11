@@ -615,7 +615,7 @@ pub mod platform {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use ardia_ui::sync_api::PhraseText;
@@ -638,7 +638,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(unix)]
     fn actions_drive_the_engine_without_appkit() {
         let data = tempfile::tempdir().unwrap();
         let folder = tempfile::tempdir().unwrap();

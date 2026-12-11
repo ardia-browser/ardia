@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::scale::px;
+use crate::sidebar::motion_clock;
 use ardia_state::model::Orientation;
 use ardia_state::splits::{SplitSide, SplitSlot, SplitView};
 use ardia_state::windows::BrowserWindow;
@@ -702,7 +703,7 @@ pub fn maxed_out_toast(window: &ardia_state::WindowId) -> Action {
             maxed_out_message(),
             ardia_state::windows::ToastKind::Info,
             None,
-            ardia_state::store::now_ms(),
+            crate::sidebar::motion_clock::now_ms(),
         ),
     }
 }
@@ -872,9 +873,8 @@ struct PaneDropTargets {
     bar: (Arc<dyn crate::UiHost>, crate::look::Palette),
 }
 
-thread_local! {
-    static STRIP_DRAGS: std::cell::RefCell<std::collections::HashMap<String, TabId>> =
-        std::cell::RefCell::new(std::collections::HashMap::new());
+crate::window::forget::window_state! {
+    static STRIP_DRAGS: std::collections::HashMap<String, TabId>;
 }
 
 pub fn note_strip_drag(window: &str, tab: &TabId) {
@@ -887,14 +887,6 @@ pub(crate) fn strip_drag(window: &str) -> Option<TabId> {
 
 pub(crate) fn clear_strip_drag(window: &str) {
     STRIP_DRAGS.with(|d| d.borrow_mut().remove(window));
-}
-
-#[cfg(test)]
-pub(crate) fn kept_for(window: &str) -> Vec<(&'static str, usize)> {
-    vec![(
-        "split_view::STRIP_DRAGS",
-        usize::from(strip_drag(window).is_some()),
-    )]
 }
 
 struct DropAim<'a> {
@@ -1116,7 +1108,7 @@ impl PaneLanding {
 impl RenderOnce for PaneDropTargets {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let held = window.use_keyed_state("pane-drop-held", cx, |_, _| HeldDrop::default());
-        let now = std::time::Instant::now();
+        let now = motion_clock::now();
         if !cx.has_active_drag() {
             clear_strip_drag(&self.window_key);
         }
@@ -1528,7 +1520,8 @@ fn divider_handle(
                 .group_active(group, |style| style.opacity(HANDLE_DRAG_OPACITY)),
         )
         .on_click(move |event, window, cx| {
-            if event.click_count() != 2 {
+            let target = format!("split-handle:{}:{key}", even_split.id.as_str());
+            if crate::click_chain::click(&target, event, window) != 2 {
                 return;
             }
             if let Some(action) = evened(&even_split, kind) {

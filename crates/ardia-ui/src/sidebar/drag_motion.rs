@@ -1,4 +1,3 @@
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -579,8 +578,9 @@ pub struct Settle {
     pub group: Option<ardia_state::GroupId>,
 }
 
-thread_local! {
-    static SETTLES: RefCell<HashMap<String, Settle>> = RefCell::new(HashMap::new());
+crate::window::forget::window_state! {
+    static SETTLES: HashMap<String, Settle>;
+    static INCOMING: HashMap<(String, TabId), (Slide, Slide)>;
 }
 
 pub fn settle(window: &str, settle: Settle) {
@@ -660,31 +660,6 @@ pub fn rows_in_motion(window: &str) -> Vec<TabId> {
 pub fn busy(window: &str) -> bool {
     with_drag(window, |s| s.dragging.is_some() && s.lift.is_lifted())
         || SETTLES.with(|s| s.borrow().contains_key(window))
-}
-
-thread_local! {
-    static INCOMING: RefCell<HashMap<(String, TabId), (Slide, Slide)>> = RefCell::new(HashMap::new());
-}
-
-pub(crate) fn forget_window(window: &str) {
-    clear_settle(window);
-    INCOMING
-        .with(|rooms| crate::window::forget::drop_window_pairs(&mut rooms.borrow_mut(), window));
-}
-
-#[cfg(test)]
-pub(crate) fn kept_for(window: &str) -> Vec<(&'static str, usize)> {
-    vec![
-        (
-            "drag_motion::SETTLES",
-            SETTLES.with(|s| crate::window::forget::count_window_keys(&s.borrow(), window)),
-        ),
-        (
-            "drag_motion::INCOMING",
-            INCOMING
-                .with(|rooms| crate::window::forget::count_window_pairs(&rooms.borrow(), window)),
-        ),
-    ]
 }
 
 pub fn incoming_room(window: &str, tab: &TabId, above: f32, below: f32, now: Instant) -> RowRoom {

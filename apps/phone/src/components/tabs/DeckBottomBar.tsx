@@ -1,3 +1,5 @@
+import { GestureDetector } from "react-native-gesture-handler";
+import type { SpaceSwipeGesture } from "./SpacePager";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type MutableRefObject, type ReactNode, type RefObject } from "react";
 import { IncognitoEyes } from "../ui/IncognitoEyes";
 import { actionWords, destinationWords, incognitoWords } from "../../lib/sharedWords";
@@ -29,6 +31,8 @@ import type { MenuOpener } from "../ui/MenuTrigger";
 import { claimDeckSearchFocus } from "../../state/browse/deckTurn";
 
 type Props = {
+  spaceSwipe: SpaceSwipeGesture;
+  spaceSwipeActive: boolean;
   searchOpener?: MutableRefObject<(() => void) | null>;
   moreOpener?: MenuOpener;
   spacesOpener?: MenuOpener;
@@ -215,7 +219,7 @@ export function SearchTabsField({ search, testID = "deckSearchTabs", style, inco
   );
 }
 
-export function DeckBottomBar({ searchOpener, moreOpener, spacesOpener, shown, barCenterY, deckHeight, width, layout, incognito, privateCount = 0, onCloseIncognito, onCloseAll, onQuery, menusShown = true, onMenu, hits = false, glassShown, glassShownMs, glyphFade }: Props) {
+export function DeckBottomBar({ spaceSwipe, spaceSwipeActive, searchOpener, moreOpener, spacesOpener, shown, barCenterY, deckHeight, width, layout, incognito, privateCount = 0, onCloseIncognito, onCloseAll, onQuery, menusShown = true, onMenu, hits = false, glassShown, glassShownMs, glyphFade }: Props) {
   const fade = { glassShown, glassShownMs, glyphFade };
   const dark = useBackdropDark("deck", incognito);
   const search = useSearchTabs(shown, incognito, onQuery);
@@ -347,30 +351,32 @@ export function DeckBottomBar({ searchOpener, moreOpener, spacesOpener, shown, b
     <Animated.View pointerEvents="box-none" style={[styles.place, rest, riseStyle]}>
       {shown ? <FabricCatchUp motion={riseNow} testID="deckBarFabricCatchUp" /> : null}
       {shown && LIVE_KEYBOARD ? <LiveKeyboardTop into={keyboardTop} /> : null}
-      <View ref={row} testID="deckBottomBar" onLayout={measure} pointerEvents="box-none" style={[styles.bar, { paddingLeft: span.left, paddingRight: span.right }]}>
-        <BarGlassGroup incognito={incognito} dark={dark} followsPage={false} onLayout={groupOrigin.onGroupLayout} style={styles.group}>
-        {strip ? null : leading}
-        {spacesSlot?.anchor === "start" ? switcher : null}
-        {covers ? (
-          <Animated.View
-            testID="deckSearchCover"
-            collapsable={false}
-            onLayout={(event) => {
-              const { x, y } = event.nativeEvent.layout;
-              setCoverOffset((prev) => (prev.x === x && prev.y === y ? prev : { x, y }));
-            }}
-            pointerEvents="box-none"
-            style={[styles.searchHit, styles.above, fieldCovers]}
-          >
-            {searchField}
-          </Animated.View>
-        ) : (
-          searchField
-        )}
-        {spacesSlot?.anchor === "end" ? switcher : null}
-        {strip ? null : plus}
-        </BarGlassGroup>
-      </View>
+      <GestureDetector gesture={spaceSwipe}>
+        <View ref={row} testID="deckBottomBar" onLayout={measure} collapsable={false} pointerEvents={spaceSwipeActive ? "auto" : "box-none"} style={[styles.bar, { paddingLeft: span.left, paddingRight: span.right }]}>
+          <BarGlassGroup incognito={incognito} dark={dark} followsPage={false} onLayout={groupOrigin.onGroupLayout} style={styles.group}>
+            {strip ? null : leading}
+            {spacesSlot?.anchor === "start" ? switcher : null}
+            {covers ? (
+              <Animated.View
+                testID="deckSearchCover"
+                collapsable={false}
+                onLayout={(event) => {
+                  const { x, y } = event.nativeEvent.layout;
+                  setCoverOffset((prev) => (prev.x === x && prev.y === y ? prev : { x, y }));
+                }}
+                pointerEvents="box-none"
+                style={[styles.searchHit, styles.above, fieldCovers]}
+              >
+                {searchField}
+              </Animated.View>
+            ) : (
+              searchField
+            )}
+            {spacesSlot?.anchor === "end" ? switcher : null}
+            {strip ? null : plus}
+          </BarGlassGroup>
+        </View>
+      </GestureDetector>
       {strip ? <View testID="deckStripPlus" pointerEvents="box-none" style={[styles.strip, { left: strip.centerX - controlSize.bar / 2, top: plusTop }]}>{plus}</View> : null}
       {strip && slots ? <View testID="deckStripIncognito" pointerEvents="box-none" style={[styles.strip, { left: strip.centerX - controlSize.bar / 2, top: slots.incognito }]}>{incognitoSwitch}</View> : null}
       {strip && slots ? (

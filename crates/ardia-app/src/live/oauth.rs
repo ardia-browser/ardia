@@ -217,10 +217,6 @@ impl LiveHub {
         })
     }
 
-    pub fn start_github_device(&self, client_id: &str) -> Result<DeviceStart, LiveError> {
-        self.start_github_device_unless(client_id, None, None)
-    }
-
     pub(crate) fn start_github_device_unless(
         &self,
         client_id: &str,

@@ -78,19 +78,11 @@ fn watch_app_active() {
     use std::sync::Once;
 
     use block2::RcBlock;
-    use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
-    use objc2::{class, msg_send};
-    use objc2_foundation::NSString;
 
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         ardia_profile::set_app_active(crate::main_thread::mac::app_active());
-        let center: Option<Retained<AnyObject>> =
-            unsafe { msg_send![class!(NSNotificationCenter), defaultCenter] };
-        let Some(center) = center else {
-            return;
-        };
         for (name, active) in [
             ("NSApplicationDidBecomeActiveNotification", true),
             ("NSApplicationDidResignActiveNotification", false),
@@ -98,20 +90,12 @@ fn watch_app_active() {
             let handler = RcBlock::new(move |_: NonNull<AnyObject>| {
                 ardia_profile::set_app_active(active);
             });
-            let name = NSString::from_str(name);
-            let any_object: *const AnyObject = std::ptr::null();
-            let no_queue: *const AnyObject = std::ptr::null();
-            let observer: Option<Retained<AnyObject>> = unsafe {
-                msg_send![
-                    &*center,
-                    addObserverForName: &*name,
-                    object: any_object,
-                    queue: no_queue,
-                    usingBlock: &*handler
-                ]
-            };
-            std::mem::forget(observer);
-            std::mem::forget(handler);
+            crate::note_center::observe_forever(
+                crate::note_center::Center::App,
+                name,
+                crate::note_center::Queue::Posting,
+                &handler,
+            );
         }
     });
 }

@@ -1135,9 +1135,20 @@ function earlyReturns(body, value) {
   });
 }
 
-const guardsBefore = (body, value, parts, before) => {
+function topLevelJoins(condition) {
+  const joins = new Set();
+  for (let at = 0, depth = 0; at < condition.length; at++) {
+    if (condition[at] === "(") depth++;
+    else if (condition[at] === ")") depth--;
+    else if (depth === 0 && ["&&", "||"].includes(condition.slice(at, at + 2))) joins.add(condition.slice(at, at + 2));
+  }
+  return joins;
+}
+
+const guardsBefore = (body, value, parts, before, joinedBy = "&&") => {
   const stop = body.indexOf(before);
-  return stop >= 0 && earlyReturns(body, value).some(({ condition, at }) => at < stop && parts.every((part) => condition.includes(part)));
+  return stop >= 0 && earlyReturns(body, value).some(({ condition, at }) => at < stop &&
+    parts.every((part) => condition.includes(part)) && [...topLevelJoins(condition)].every((join) => join === joinedBy));
 };
 
 function extensionTabHomeBreaks(sources) {
@@ -1157,7 +1168,7 @@ function extensionTabHomeBreaks(sources) {
     "linux: an adopted offer keeps the id Chromium gave it":
       /^content::WebContents\* offered = FindOffered\(adopt\);.*\btabs_\[key\] = offered; .*result\.Set\("tab", AppTabObserver::TabIdOf\(offered\)\);/.test(linuxAdopt + linuxCreate.slice(linuxCreate.indexOf("offers_.erase(*adopt_id);"), linuxCreate.indexOf("reply.SendDict", linuxCreate.indexOf("offers_.erase(*adopt_id);")))),
     "linux: StaysWhereOpened keeps a tab only in a hosted Browser of its window and profile":
-      guardsBefore(linuxStays, "false", ["found == hosted_.end()", "found->second.parent != parent", "found->second.profile != Profile::FromBrowserContext(contents->GetBrowserContext())"], "GetTabStripModel()"),
+      guardsBefore(linuxStays, "false", ["found == hosted_.end()", "found->second.parent != parent", "found->second.profile != Profile::FromBrowserContext(contents->GetBrowserContext())"], "GetTabStripModel()", "||"),
     "linux: PlaceTabInParent leaves a tab already in its window and profile's Browser":
       guardsBefore(linuxPlace, "true", ["current->second.profile == profile", "current->second.parent == parent", "current->second.owner_key == key", "bound->key() == key"], "NewPage(parent, profile)"),
     "windows: PlaceTab leaves a tab already in its window and profile's Browser":
@@ -1200,6 +1211,10 @@ test("the extension tab home rule rejects every guard it targets when that guard
     assert.match(sources[os], guard, `the ${rule} guard moved; update its revert`);
     assert.deepEqual(extensionTabHomeBreaks({ ...sources, [os]: sources[os].replace(guard, replacement) }), [rule]);
   }
+  const either = sources.windows.replace(/current->second\.parent == parent &&/, "current->second.parent == parent ||");
+  assert.deepEqual(extensionTabHomeBreaks({ ...sources, windows: either }), ["windows: PlaceTab leaves a tab already in its window and profile's Browser"]);
+  const anyMismatch = sources.linux.replace(/found->second\.parent != parent \|\|/, "found->second.parent != parent &&");
+  assert.deepEqual(extensionTabHomeBreaks({ ...sources, linux: anyMismatch }), ["linux: StaysWhereOpened keeps a tab only in a hosted Browser of its window and profile"]);
   const commented = sources.windows.replace(/(if \(from == target\) \{\s*return true;\s*\})/, "/* $1 */");
   assert.deepEqual(extensionTabHomeBreaks({ ...sources, windows: commented }), ["windows: PlaceTab never moves a tab into the Browser it lives in"]);
 });

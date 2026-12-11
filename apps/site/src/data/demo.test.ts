@@ -60,8 +60,9 @@ test("nginx caches and throttles the exact GPUI demo WASM before contacting GitH
 test("Showcase renders only the interactive demo with no walkthrough video toggle", () => {
   const showcase = readFileSync(new URL("src/components/Showcase.astro", site), "utf8");
   const script = readFileSync(new URL("src/scripts/demo.ts", site), "utf8");
-  assert.doesNotMatch(showcase, /Watch walkthrough|data-demo-video|data-demo-play/i);
-  assert.doesNotMatch(script, /Watch walkthrough|data-demo-video|data-demo-play/i);
+  const walkthrough = /Watch walkthrough|data-demo-video|data-demo-play|demo-video|demo-play|data-video|data-fallback|dataset\.(video|fallback)|FALLBACK_TIMEOUT|<video/i;
+  assert.doesNotMatch(showcase, walkthrough);
+  assert.doesNotMatch(script, walkthrough);
   assert.match(showcase, /class="demo-frame"/);
   assert.match(showcase, /Open full screen/);
 });

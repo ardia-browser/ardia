@@ -6,6 +6,8 @@ public struct StartRoot: View {
   @Environment(AppModel.self) private var model
   @Environment(\.colorScheme) private var scheme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.haptics) private var haptics
+  @State private var dropTargeted = false
 
   private let syncEnabled: Bool
 
@@ -27,6 +29,8 @@ public struct StartRoot: View {
       ZStack(alignment: .bottom) {
         SpaceGradient(look: model.spaceLook, incognito: incognito, dark: scheme == .dark)
         StartAppIcon(incognito: incognito) { openSearch(anchor: nil) }
+          .scaleEffect(dropTargeted && !reduceMotion ? StartDrop.targetScale : 1)
+          .animation(Motion.snap.animation(reduceMotion: reduceMotion), value: dropTargeted)
           .frame(maxWidth: .infinity, maxHeight: .infinity)
           .padding(.bottom, insets.barTopFromBottom)
           .opacity(searching ? 0 : 1)
@@ -52,6 +56,9 @@ public struct StartRoot: View {
         .padding(.bottom, insets.edge)
       }
       .ignoresSafeArea()
+      .dropDestination(for: URL.self, isEnabled: !searching) { urls, _ in openDropped(urls) }
+      .modifier(StartDropTargeting(isTargeted: $dropTargeted))
+      .accessibilityDropPoint(.center, description: "Open Link", isEnabled: !searching)
       .onAppear { model.toastAnchor = .barTop(fromBottom: insets.barTopFromBottom) }
     }
     .background {
@@ -72,6 +79,15 @@ public struct StartRoot: View {
     case .spaces: model.send(.present(.spaces))
     case .archive: model.send(.present(.archive))
     }
+  }
+
+  private func openDropped(_ urls: [URL]) {
+    dropTargeted = false
+    guard let link = DroppedLink.first(urls),
+      let url = try? model.core.validateExternalUrl(link.absoluteString, source: .pasted), url.kind == .web
+    else { return }
+    haptics?.play(.commit)
+    model.openPage(url, isPrivate: incognito)
   }
 
   private func openSearch(anchor: SearchAnchorID?) {

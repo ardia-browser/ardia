@@ -40,7 +40,8 @@ struct SearchPinsRow: View {
     switch pin.kind {
     case .link(let url):
       Button { open(url) } label: { face(pin) }
-        .buttonStyle(.plain)
+        .buttonStyle(.ardiaFilled)
+        .draggableLink(url)
         .contextMenu {
           Button("Open", systemImage: "arrow.up.forward") { open(url) }
           Button("Copy Link", systemImage: "link") { copyLink(url) }

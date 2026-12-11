@@ -56,10 +56,6 @@ pub fn text_value(settings: &Settings, key: &str) -> String {
         .unwrap_or_default()
 }
 
-pub fn number_value(settings: &Settings, key: &str) -> f64 {
-    settings.get(key).and_then(|v| v.as_f64()).unwrap_or(0.0)
-}
-
 pub fn set(key: &'static str, value: impl Into<Value>) -> Msg {
     patch(SettingsPatch::new().set(key, value.into()))
 }
@@ -2898,7 +2894,7 @@ fn plugin_list(view: &SettingsWindowView, row: &'static Row) -> AnyElement {
                 ),
         )
         .child(group(&p, rows))
-        .children(crate::settings::extras::access_cards(view))
+        .children(crate::settings::extras::inspector_link(view))
         .into_any_element()
 }
 

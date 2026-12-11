@@ -1,3 +1,6 @@
+use ardia_state::Action;
+use ardia_state::settings::SettingsPatch;
+use ardia_state::windows::Popover;
 use gpui::TestAppContext;
 
 use crate::mock::HostCall;
@@ -9,7 +12,6 @@ use crate::site::model::{
 };
 use crate::site::{SiteAnswer, SiteMsg, SitePage, SitePanel};
 use crate::tests::support::Browser;
-use ardia_state::windows::Popover;
 
 fn web_browser(cx: &mut TestAppContext) -> (Browser, ardia_state::TabId) {
     let browser = Browser::open(cx);
@@ -875,4 +877,147 @@ fn off_for_this_site_leaves_auto_pip_off_everywhere_until_the_site_block_is_save
         "choosing Off Everywhere while it already reads off still cancels the pending turn-on"
     );
     assert!(!browser.state().settings.auto_picture_in_picture);
+}
+
+fn adaptive_dark_row_shown(browser: &Browser, cx: &mut TestAppContext) -> bool {
+    send(browser, cx, Msg::CloseOverlays);
+    send(browser, cx, Msg::TogglePopover(Popover::SiteControls));
+    browser.bounds(cx, "site-adaptive-dark").is_some()
+}
+
+fn set_appearance(browser: &Browser, cx: &mut TestAppContext, appearance: &str) {
+    send(
+        browser,
+        cx,
+        Msg::Store(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("appearance", appearance),
+            from_sync: false,
+        }),
+    );
+}
+
+#[gpui::test]
+fn site_controls_turn_adaptive_dark_mode_on_and_off_for_a_site_in_dark_mode(
+    cx: &mut TestAppContext,
+) {
+    let (browser, _tab) = web_browser(cx);
+    set_appearance(&browser, cx, "light");
+    assert!(
+        !adaptive_dark_row_shown(&browser, cx),
+        "nothing adapts while Ardia is light, so the row stays out"
+    );
+    set_appearance(&browser, cx, "dark");
+    assert!(adaptive_dark_row_shown(&browser, cx));
+    browser.click(cx, "site-adaptive-dark");
+    assert_eq!(
+        browser
+            .state()
+            .settings
+            .adaptive_dark_mode_sites
+            .get("news.example"),
+        Some(&true)
+    );
+    assert!(!browser.state().settings.adaptive_dark_mode);
+    assert!(adaptive_dark_row_shown(&browser, cx));
+    browser.click(cx, "site-adaptive-dark");
+    assert!(
+        browser.state().settings.adaptive_dark_mode_sites.is_empty(),
+        "back to the default forgets the site"
+    );
+    send(&browser, cx, Msg::command("toggleAdaptiveDarkModeForSite"));
+    assert_eq!(
+        browser
+            .state()
+            .settings
+            .adaptive_dark_mode_sites
+            .get("news.example"),
+        Some(&true)
+    );
+    send(&browser, cx, Msg::command("toggleAdaptiveDarkMode"));
+    assert!(browser.state().settings.adaptive_dark_mode);
+}
+
+#[gpui::test]
+fn private_windows_offer_no_per_site_adaptive_dark_mode(cx: &mut TestAppContext) {
+    let browser = Browser::open_kind(cx, ardia_state::windows::WindowKind::Incognito, |_| {});
+    browser.new_tab(cx, "https://news.example/story");
+    set_appearance(&browser, cx, "dark");
+    assert!(!adaptive_dark_row_shown(&browser, cx));
+}
+
+#[gpui::test]
+fn private_tabs_do_not_change_saved_adaptive_dark_choices(cx: &mut TestAppContext) {
+    let browser = Browser::open_kind(cx, ardia_state::windows::WindowKind::Incognito, |_| {});
+    let tab = browser.new_tab(cx, "https://private.example/");
+    set_appearance(&browser, cx, "dark");
+    let before = browser.state();
+    assert!(before.tab(tab.as_str()).unwrap().profile_id.is_incognito());
+    send(&browser, cx, Msg::command("toggleAdaptiveDarkModeForSite"));
+    assert_eq!(
+        browser.state().settings.adaptive_dark_mode_sites,
+        before.settings.adaptive_dark_mode_sites
+    );
+}
+
+#[gpui::test]
+fn the_adaptive_dark_site_command_targets_the_visible_peek(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let source = browser.new_tab(cx, "https://source.example/");
+    set_appearance(&browser, cx, "dark");
+    browser.act(
+        cx,
+        Action::OpenPeek {
+            window: browser.window.clone(),
+            url: "https://peek.example/".into(),
+            source: Some(source),
+        },
+    );
+    assert!(
+        browser
+            .state()
+            .shown_peek(browser.window.as_str())
+            .is_some()
+    );
+    send(&browser, cx, Msg::command("toggleAdaptiveDarkModeForSite"));
+    let state = browser.state();
+    assert_eq!(state.settings.adaptive_dark_mode_sites.len(), 1);
+    assert_eq!(
+        state.settings.adaptive_dark_mode_sites.get("peek.example"),
+        Some(&true)
+    );
+}
+
+#[gpui::test]
+fn the_adaptive_dark_site_limit_is_reported_without_changing_settings(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    browser.new_tab(cx, "https://new.example/");
+    set_appearance(&browser, cx, "dark");
+    let sites: ardia_state::sync_engine::IndexMap<_, _> = (0
+        ..ardia_state::adaptive_dark::MAX_SITES)
+        .map(|i| (format!("s{i}.example"), true))
+        .collect();
+    browser.act(
+        cx,
+        Action::UpdateSettings {
+            patch: SettingsPatch::new().set(ardia_state::adaptive_dark::SITES_KEY, &sites),
+            from_sync: false,
+        },
+    );
+    assert!(adaptive_dark_row_shown(&browser, cx));
+    browser.click(cx, "site-adaptive-dark");
+    let state = browser.state();
+    assert_eq!(state.settings.adaptive_dark_mode_sites, sites);
+    let toasts = &state.window(browser.window.as_str()).unwrap().chrome.toasts;
+    assert!(toasts.iter().any(|toast| {
+        toast.kind == ardia_state::windows::ToastKind::Error
+            && toast.message == "Adaptive Dark Mode has reached its site limit."
+    }));
+}
+
+#[gpui::test]
+fn internal_pages_offer_no_adaptive_dark_mode(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    browser.new_tab(cx, "ardia://settings");
+    set_appearance(&browser, cx, "dark");
+    assert!(!adaptive_dark_row_shown(&browser, cx));
 }

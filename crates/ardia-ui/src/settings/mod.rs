@@ -349,6 +349,9 @@ impl SettingsWindowView {
             cx.observe_window_appearance(window, |this, window, cx| {
                 this.sync(Topics::ALL, window, cx)
             }),
+            cx.observe_button_layout_changed(window, |this, _, cx| {
+                crate::scale::sync(&this.state, cx);
+            }),
             cx.observe_window_activation(window, |this, window, cx| {
                 this.report_pane(window.is_window_active());
                 this.window_active = crate::window::looks_active(window);
@@ -1030,7 +1033,13 @@ impl SettingsWindowView {
                 .is_some_and(extras::official_in_settings),
             official_cli: official
                 .as_deref()
-                .is_some_and(|plugins| extras::official_offered(plugins, "cli")),
+                .is_some_and(|plugins| extras::official_offered(plugins, extras::CONTROL_PLUGIN)),
+            official_cli_installed: official.as_deref().is_some_and(|plugins| {
+                plugins.iter().any(|plugin| {
+                    plugin.name == extras::CONTROL_PLUGIN
+                        && plugin.state == crate::host::OfficialPluginState::Installed
+                })
+            }),
             official_ai: official
                 .as_deref()
                 .is_some_and(|plugins| extras::official_offered(plugins, "ai")),

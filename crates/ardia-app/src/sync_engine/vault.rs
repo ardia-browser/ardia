@@ -1163,14 +1163,6 @@ pub fn ubiquity() -> Arc<dyn Ubiquity> {
     }
 }
 
-pub fn file_age_ms(path: &Path) -> i64 {
-    std::fs::metadata(path)
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|m| SystemTime::now().duration_since(m).ok())
-        .map_or(0, |d| d.as_millis() as i64)
-}
-
 pub fn clock_now() -> i64 {
     now_ms()
 }

@@ -38,8 +38,12 @@ impl Default for DrawableParking {
 
 impl DrawableParking {
     pub(super) fn from_env() -> Self {
+        Self::from_setting(std::env::var(PARK_DRAWABLES_ENV).ok().as_deref())
+    }
+
+    pub(super) fn from_setting(setting: Option<&str>) -> Self {
         Self {
-            enabled: std::env::var(PARK_DRAWABLES_ENV).map_or(true, |value| value != "0"),
+            enabled: setting != Some("0"),
             parked: None,
             pool_user: None,
         }
@@ -203,11 +207,7 @@ mod tests {
 
     #[test]
     fn disabled_parking_leaves_the_drawables_alone() {
-        let mut parking = DrawableParking {
-            enabled: false,
-            parked: None,
-            pool_user: None,
-        };
+        let mut parking = DrawableParking::from_setting(Some("0"));
         assert_eq!(parking.park(device_size(2400, 1520)), None);
         assert_eq!(parking.park_idle(device_size(2400, 1520)), None);
         assert!(!parking.is_parked());

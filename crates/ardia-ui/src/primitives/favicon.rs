@@ -741,7 +741,6 @@ pub fn resolve_page_favicon(
 
 pub const LETTER_TILE_RATIO: f32 = 14.0 / 16.0;
 pub const LETTER_TILE_RADIUS: f32 = 0.32;
-pub const LETTER_GLYPH_SCALE: f32 = 0.64;
 
 pub fn letter_tile(letter: char, side: f32, p: &Palette) -> AnyElement {
     let tile = (side * LETTER_TILE_RATIO).round();

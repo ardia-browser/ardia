@@ -501,10 +501,6 @@ impl MockBrowserEngine {
             .insert(method.to_owned(), Arc::new(handler));
     }
 
-    pub fn remove_service_handler(&self, name: &str) {
-        self.services.write().remove(name);
-    }
-
     pub fn set_evaluator(
         &self,
         evaluator: impl Fn(EngineTabId, &str) -> EngineResult<Option<Value>> + Send + Sync + 'static,
@@ -894,14 +890,6 @@ impl MockBrowserEngine {
         self.bus.publish(event);
     }
 
-    pub fn offer_tab(&self, offer: TabOffer, profile: EngineProfileId) {
-        self.state
-            .lock()
-            .offers
-            .insert(offer.id.clone(), (offer.clone(), profile));
-        self.bus.publish(EngineEvent::TabOffered { offer });
-    }
-
     pub fn simulate_link_tab(
         &self,
         window: EngineWindowId,
@@ -1111,11 +1099,6 @@ impl MockBrowserEngine {
             kind,
         });
         Some(window)
-    }
-
-    pub fn simulate_reserved_key(&self, chord: &KeyChord) -> bool {
-        let policy = self.policy.read().clone();
-        policy.is_reserved_key(chord)
     }
 
     pub fn simulate_window_close_request(&self, window: EngineWindowId) -> bool {

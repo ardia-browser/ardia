@@ -1096,6 +1096,17 @@ pub const PHRASES: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "appearance.adaptiveDarkMode",
+        &[
+            "dark websites",
+            "dark pages",
+            "force dark",
+            "dark reader",
+            "night mode",
+            "darken websites",
+        ],
+    ),
+    (
         "appearance.interfaceStyle",
         &[
             "liquid glass",
@@ -1681,7 +1692,15 @@ pub const PHRASES: &[(&str, &[&str])] = &[
             "install",
         ],
     ),
-    ("plugins.cli", &["official plugin", "built in plugin"]),
+    (
+        "plugins.cli",
+        &[
+            "official plugin",
+            "built in plugin",
+            "let programs control ardia",
+            "ardia command",
+        ],
+    ),
     ("plugins.ai", &["official plugin", "built in plugin"]),
     (
         "plugins.plugins",

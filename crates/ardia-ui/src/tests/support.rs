@@ -53,6 +53,7 @@ pub trait MacGlass {
 impl MacGlass for VisualTestContext {
     fn composite_mac_glass(&mut self, composites: bool) {
         self.set_composites_liquid_glass(composites);
+        self.set_composites_visual_effects(true);
         self.update(|window, _| {
             window.set_background_appearance(if composites {
                 gpui::WindowBackgroundAppearance::LiquidGlass

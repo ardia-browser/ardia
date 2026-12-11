@@ -705,6 +705,21 @@ pub fn site_controls_panel(
                 )),
             ));
         }
+        if model::adaptive_dark_offered(c.state, tab, c.look.app_dark(c.state)) {
+            let on = ardia_state::adaptive_dark::chosen_for(c.state, url);
+            body.push(setting_row(
+                c,
+                "site-adaptive-dark",
+                "circle.lefthalf.filled",
+                "Adaptive Dark Mode",
+                if on { "On" } else { "Off" },
+                on,
+                Some(emit_click(
+                    c,
+                    vec![Msg::Site(SiteMsg::ToggleAdaptiveDarkMode(tab.id.clone()))],
+                )),
+            ));
+        }
         if engine_choice && switchable {
             let choice = crate::site::menus::EngineChoice::of(c.state, tab);
             body.push(setting_row(

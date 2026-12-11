@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use ardia_state::actions::Action;
 use ardia_state::model::{PageKind, TabPin};
-use ardia_state::{BrowserState, EntryId, TabId, WindowId};
+use ardia_state::{BrowserState, TabId, WindowId};
 use serde_json::{Map, Value, json};
 
 use crate::control_methods::{eligible_kind, eligible_tab, last_focused_eligible, shown_page};
@@ -990,12 +990,6 @@ impl AppCoordinator {
             .unwrap_or_default();
         Ok((tab, profile))
     }
-}
-
-pub fn closed_entry_exists(state: &BrowserState, id: &EntryId) -> bool {
-    state.closed.tabs.iter().any(|c| &c.id == id)
-        || state.closed.windows.iter().any(|c| &c.id == id)
-        || state.closed.groups.iter().any(|c| &c.id == id)
 }
 
 #[cfg(test)]

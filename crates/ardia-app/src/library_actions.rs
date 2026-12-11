@@ -853,9 +853,13 @@ impl AppCoordinator {
         }
         #[cfg(not(target_os = "macos"))]
         {
-            let _ = (window, question, cancel);
-            log::warn!("there's no dialog to ask in on this platform");
-            let _ = answer.send(unshown);
+            let Some(shown) = self.window_prompt(window, question, cancel) else {
+                let _ = answer.send(unshown);
+                return reply;
+            };
+            self.spawn_under(crate::counted::token(), async move {
+                let _ = answer.send(shown.await.unwrap_or(unshown));
+            });
         }
         reply
     }
@@ -894,10 +898,35 @@ impl AppCoordinator {
         }
         #[cfg(not(target_os = "macos"))]
         {
-            let _ = (window, question);
-            let _ = answer.send(None);
+            let Some(shown) = self.window_prompt(window, question, "Cancel") else {
+                let _ = answer.send(None);
+                return reply;
+            };
+            self.spawn_under(crate::counted::token(), async move {
+                let _ = answer.send(shown.await.ok());
+            });
         }
         reply
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn window_prompt(
+        &self,
+        window: &WindowId,
+        question: Confirmation,
+        cancel: &str,
+    ) -> Option<oneshot::Receiver<bool>> {
+        if !self.a_person_can_see_questions() {
+            log::info!("a hidden instance doesn't show {:?}", question.title);
+            return None;
+        }
+        Some(self.ask_confirm_with(
+            Some(window.clone()),
+            question.title,
+            question.message,
+            question.confirm,
+            cancel,
+        ))
     }
 
     #[cfg(target_os = "macos")]

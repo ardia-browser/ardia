@@ -4,7 +4,8 @@ use ardia_state::settings::WindowButtons;
 use ardia_state::shortcuts::Platform;
 use gpui::{
     AnyElement, App, Hsla, IntoElement, KeyDownEvent, MouseButton, ParentElement, Rgba, Styled,
-    Window, WindowControlArea, div, linear_color_stop, linear_gradient, prelude::*, rgb,
+    Window, WindowButton, WindowButtonLayout, WindowControlArea, div, linear_color_stop,
+    linear_gradient, prelude::*, rgb,
 };
 
 use crate::look::Palette;
@@ -95,6 +96,7 @@ impl Control {
 
 thread_local! {
     static STYLE: Cell<WindowButtons> = const { Cell::new(WindowButtons::Native) };
+    static DESKTOP_LAYOUT: Cell<Option<WindowButtonLayout>> = const { Cell::new(None) };
 }
 
 pub fn style() -> WindowButtons {
@@ -105,29 +107,54 @@ pub fn set_style(style: WindowButtons) -> bool {
     STYLE.with(|cell| cell.replace(style) != style)
 }
 
+pub fn set_desktop_layout(layout: Option<WindowButtonLayout>) -> bool {
+    DESKTOP_LAYOUT.with(|cell| cell.replace(layout) != layout)
+}
+
+fn desktop_layout() -> Option<WindowButtonLayout> {
+    DESKTOP_LAYOUT.with(Cell::get)
+}
+
+fn layout_lists(layout: Option<WindowButtonLayout>, button: WindowButton) -> bool {
+    layout.is_none_or(|layout| {
+        layout
+            .left
+            .iter()
+            .chain(&layout.right)
+            .any(|listed| *listed == Some(button))
+    })
+}
+
 pub fn style_choosable(platform: Platform) -> bool {
     platform == Platform::Linux
 }
 
 pub fn captions(platform: Platform, maximized: bool, full_screen: bool) -> Vec<Control> {
-    let style = match platform {
-        Platform::Windows => WindowButtons::Native,
-        Platform::Linux => style(),
+    let (style, layout) = match platform {
+        Platform::Windows => (WindowButtons::Native, None),
+        Platform::Linux => (style(), desktop_layout()),
         Platform::Mac => return Vec::new(),
     };
     if full_screen {
         return Vec::new();
     }
     match style {
-        WindowButtons::Native => vec![
-            Control::Minimize,
-            if maximized {
+        WindowButtons::Native => {
+            let zoom = if maximized {
                 Control::Restore
             } else {
                 Control::Maximize
-            },
-            Control::Close,
-        ],
+            };
+            [
+                (WindowButton::Minimize, Control::Minimize),
+                (WindowButton::Maximize, zoom),
+                (WindowButton::Close, Control::Close),
+            ]
+            .into_iter()
+            .filter(|(button, _)| layout_lists(layout, *button))
+            .map(|(_, control)| control)
+            .collect()
+        }
         WindowButtons::TrafficLights => vec![
             Control::CloseLight,
             Control::MinimizeLight,
@@ -1216,7 +1243,181 @@ mod tests {
         fn drop(&mut self) {
             draw_as(None);
             set_style(self.0);
+            set_desktop_layout(None);
         }
+    }
+
+    #[test]
+    fn linux_native_buttons_show_only_what_the_desktop_layout_lists() {
+        use Control::*;
+        let _linux = Pinned::on(Platform::Linux);
+        set_style(WindowButtons::Native);
+        let lists = |left, right| {
+            set_desktop_layout(Some(WindowButtonLayout {
+                left: [left, None, None],
+                right: [right, None, None],
+            }));
+        };
+
+        lists(None, Some(WindowButton::Close));
+        assert_eq!(
+            placement(Platform::Linux, Spot::ArcSidebar, false, false).spot,
+            vec![Menu, Close]
+        );
+
+        lists(Some(WindowButton::Close), Some(WindowButton::Maximize));
+        assert_eq!(captions(Platform::Linux, true, false), vec![Restore, Close]);
+    }
+
+    fn desktop(left: &[WindowButton], right: &[WindowButton]) -> Option<WindowButtonLayout> {
+        let side = |buttons: &[WindowButton]| {
+            let mut slots = [None, None, None];
+            for (slot, button) in slots.iter_mut().zip(buttons) {
+                *slot = Some(*button);
+            }
+            slots
+        };
+        Some(WindowButtonLayout {
+            left: side(left),
+            right: side(right),
+        })
+    }
+
+    const EVERY_SPOT: [Spot; 5] = [
+        Spot::ArcSidebar,
+        Spot::DiaSidebar,
+        Spot::Strip,
+        Spot::Bare,
+        Spot::BareToolbar,
+    ];
+
+    #[test]
+    fn linux_gnome_appmenu_close_draws_only_close_in_every_spot_and_utility_window() {
+        use Control::*;
+        let _linux = Pinned::on(Platform::Linux);
+        set_style(WindowButtons::Native);
+        set_desktop_layout(desktop(&[], &[WindowButton::Close]));
+
+        for maximized in [false, true] {
+            assert_eq!(captions(Platform::Linux, maximized, false), vec![Close]);
+        }
+        for spot in EVERY_SPOT {
+            let linux = placement(Platform::Linux, spot, false, false);
+            let drawn: Vec<Control> = linux.spot.iter().chain(&linux.corner).copied().collect();
+            let expected = if spot == Spot::Bare {
+                vec![Close]
+            } else {
+                vec![Menu, Close]
+            };
+            assert_eq!(drawn, expected, "{spot:?}");
+        }
+        let first_light = [20.0, 10.0];
+        assert_eq!(
+            utility_row_right(first_light, Platform::Linux),
+            first_light[0] - LINUX_METRICS.lead + LINUX_METRICS.button / 2.0
+        );
+    }
+
+    #[test]
+    fn linux_layout_listing_no_button_draws_what_hidden_draws() {
+        let _linux = Pinned::on(Platform::Linux);
+        for spot in EVERY_SPOT {
+            for maximized in [false, true] {
+                for full_screen in [false, true] {
+                    set_style(WindowButtons::Hidden);
+                    set_desktop_layout(None);
+                    let hidden = placement(Platform::Linux, spot, maximized, full_screen);
+                    set_style(WindowButtons::Native);
+                    set_desktop_layout(desktop(&[], &[]));
+                    assert_eq!(
+                        placement(Platform::Linux, spot, maximized, full_screen),
+                        hidden,
+                        "{spot:?} maximized {maximized} full screen {full_screen}"
+                    );
+                }
+            }
+        }
+        assert_eq!(utility_row_right([20.0, 10.0], Platform::Linux), 0.0);
+    }
+
+    #[test]
+    fn linux_partial_layouts_keep_minimize_maximize_close_order_from_either_side() {
+        use Control::*;
+        use WindowButton as B;
+        let _linux = Pinned::on(Platform::Linux);
+        set_style(WindowButtons::Native);
+        let draws = |left: &[B], right: &[B], maximized: bool, expected: Vec<Control>| {
+            set_desktop_layout(desktop(left, right));
+            assert_eq!(
+                captions(Platform::Linux, maximized, false),
+                expected,
+                "{left:?}:{right:?} maximized {maximized}"
+            );
+            assert!(captions(Platform::Linux, maximized, true).is_empty());
+        };
+        draws(&[], &[B::Minimize, B::Close], false, vec![Minimize, Close]);
+        draws(&[B::Close, B::Minimize], &[], false, vec![Minimize, Close]);
+        let mixed = [B::Maximize, B::Minimize];
+        draws(&[B::Close], &mixed, false, vec![Minimize, Maximize, Close]);
+        draws(&[B::Close], &mixed, true, vec![Minimize, Restore, Close]);
+        draws(&[], &[B::Maximize], false, vec![Maximize]);
+        draws(&[B::Maximize], &[], true, vec![Restore]);
+    }
+
+    #[test]
+    fn linux_buttons_follow_the_desktop_layout_as_it_changes() {
+        use Control::*;
+        use WindowButton as B;
+        let _linux = Pinned::on(Platform::Linux);
+        set_style(WindowButtons::Native);
+        set_desktop_layout(None);
+        let all = vec![Minimize, Maximize, Close];
+        assert_eq!(captions(Platform::Linux, false, false), all);
+
+        let close_only = desktop(&[], &[B::Close]);
+        assert!(set_desktop_layout(close_only));
+        assert_eq!(captions(Platform::Linux, false, false), vec![Close]);
+        assert!(!set_desktop_layout(close_only));
+
+        assert!(set_desktop_layout(desktop(
+            &[],
+            &[B::Minimize, B::Maximize, B::Close]
+        )));
+        assert_eq!(captions(Platform::Linux, false, false), all);
+
+        assert!(set_desktop_layout(desktop(&[], &[])));
+        assert!(captions(Platform::Linux, false, false).is_empty());
+
+        assert!(set_desktop_layout(None));
+        assert_eq!(captions(Platform::Linux, false, false), all);
+    }
+
+    #[test]
+    fn only_linux_native_buttons_follow_the_desktop_layout() {
+        use Control::*;
+        let _linux = Pinned::on(Platform::Linux);
+        set_desktop_layout(desktop(&[], &[WindowButton::Close]));
+        for style in [
+            WindowButtons::Native,
+            WindowButtons::TrafficLights,
+            WindowButtons::Hidden,
+        ] {
+            set_style(style);
+            assert_eq!(
+                captions(Platform::Windows, false, false),
+                vec![Minimize, Maximize, Close],
+                "{style:?}"
+            );
+            assert!(
+                captions(Platform::Mac, false, false).is_empty(),
+                "{style:?}"
+            );
+        }
+        set_style(WindowButtons::TrafficLights);
+        assert_eq!(
+            captions(Platform::Linux, false, false),
+            vec![CloseLight, MinimizeLight, ZoomLight]
+        );
     }
 
     #[test]

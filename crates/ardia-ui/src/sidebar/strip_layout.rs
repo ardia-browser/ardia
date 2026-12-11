@@ -34,7 +34,6 @@ pub const GROUP_CHIP_PAD_LEFT: f32 = 8.5;
 pub const GROUP_CHIP_PAD_RIGHT: f32 = 7.0;
 pub const GROUP_TITLE_GAP: f32 = 12.5;
 pub const GROUP_TITLE_MAX: f32 = 120.0;
-pub const GROUP_TITLE_TIGHT: f32 = 80.0;
 pub const GROUP_DIVIDER_LENGTH: f32 = 15.0;
 pub const GROUP_TRAY_ALPHA: f32 = 0.18;
 pub const GROUP_TRAY_HOVER_ALPHA: f32 = 0.24;

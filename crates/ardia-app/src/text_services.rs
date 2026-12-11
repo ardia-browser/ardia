@@ -1097,16 +1097,6 @@ pub mod mac {
             added
         });
     }
-
-    pub fn hooks_installed() -> bool {
-        AnyClass::get(c"GPUIView").is_some_and(|view| {
-            view.instance_method(sel!(supplementalTargetForAction:sender:))
-                .is_some_and(|method| {
-                    let ours: SupplementalTarget = supplemental_target;
-                    method.implementation() as usize == ours as usize
-                })
-        })
-    }
 }
 
 #[cfg(test)]

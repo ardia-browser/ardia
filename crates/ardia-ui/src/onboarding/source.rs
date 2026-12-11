@@ -154,6 +154,11 @@ const GROUPS: &[&[Candidate]] = &[
         "Helium",
         "/Applications/Helium.app",
     )],
+    &[found_only(
+        Source::Aside,
+        "Aside",
+        "/Applications/Aside.app",
+    )],
     &[listed(Source::Chromium, "Chromium")],
     &[listed(Source::Vivaldi, "Vivaldi")],
     &[listed(Source::Opera, "Opera")],
@@ -166,6 +171,10 @@ pub struct SourceTile {
     pub found: bool,
     pub app: Option<&'static str>,
     pub import_id: Option<&'static str>,
+}
+
+pub fn found_tiles(tiles: &[SourceTile]) -> Vec<SourceTile> {
+    tiles.iter().filter(|t| t.found).cloned().collect()
 }
 
 pub fn macos_only(source: Source) -> bool {
@@ -290,6 +299,7 @@ bundled! {
     Brave => "brave.png",
     Edge => "edge.png",
     Helium => "helium.png",
+    Aside => "aside.png",
 }
 
 fn bundled_image(source: Source) -> Option<Arc<Image>> {
@@ -677,13 +687,7 @@ impl OnboardingWindowView {
             .filter(|s| *s != Source::Fresh)
             .and_then(|s| self.tiles.iter().find(|t| t.source == s).cloned());
         let fresh = source == Some(Source::Fresh);
-        let found: Vec<SourceTile> = self
-            .tiles
-            .iter()
-            .filter(|t| t.found)
-            .take(6)
-            .cloned()
-            .collect();
+        let found = found_tiles(&self.tiles);
         let can_import = tile.as_ref().is_some_and(|t| t.found);
         let progress = self.this_import();
         let finished = progress.as_ref().is_some_and(|p| p.finished);
@@ -1159,6 +1163,7 @@ mod tests {
             |path| {
                 path == "/Applications/Microsoft Edge Beta.app"
                     || path == "/Applications/Helium.app"
+                    || path == "/Applications/Aside.app"
             },
             &[],
         );
@@ -1171,7 +1176,25 @@ mod tests {
             ("Edge Beta", Some("edgeBeta"), true)
         );
         assert!(found.iter().any(|t| t.source == Source::Helium && t.found));
+        assert!(found.iter().any(|t| t.source == Source::Aside && t.found));
         assert!(!found.iter().any(|t| t.source == Source::Brave));
+    }
+
+    #[test]
+    fn every_found_browser_reaches_the_preview_list_past_six() {
+        let tiles = source_tiles_on(true, |path| !path.is_empty(), &[]);
+        let found = found_tiles(&tiles);
+        let names: Vec<&str> = found.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "Arc", "Dia", "Chrome", "Safari", "Firefox", "Zen", "Brave", "Helium", "Aside"
+            ]
+        );
+        assert_eq!(
+            source_layout(found.len(), false, None, true).stage,
+            list_height(found.len()) + space::HUGE + FLOW_ICON
+        );
     }
 
     #[test]

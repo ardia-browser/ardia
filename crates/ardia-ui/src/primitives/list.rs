@@ -115,11 +115,6 @@ impl ListRow {
         self
     }
 
-    pub fn selected_tone(mut self, tone: SelectedTone) -> Self {
-        self.tone = tone;
-        self
-    }
-
     pub fn height(mut self, height: f32) -> Self {
         self.height = Some(height);
         self

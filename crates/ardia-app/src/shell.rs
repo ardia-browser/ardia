@@ -360,6 +360,34 @@ impl Shell {
                         });
                 }
             }
+            ShellEffect::ChoosePath { id, request } => {
+                if self.coordinator.pending_path_picker(id) {
+                    let picker = request.picker();
+                    let picked: futures::future::LocalBoxFuture<
+                        'static,
+                        crate::path_picker::Picked,
+                    > = match request.open_options() {
+                        Some(options) => Box::pin(ardia_ui::file_prompt::picked_path(
+                            cx.prompt_for_paths(options),
+                        )),
+                        None => Box::pin(ardia_ui::file_prompt::picked_new_path(
+                            cx.prompt_for_new_path(
+                                &crate::path_picker::save_folder(),
+                                request.suggested_name(),
+                            ),
+                        )),
+                    };
+                    let coordinator = self.coordinator.clone();
+                    self.coordinator
+                        .spawn_under(crate::counted::token(), async move {
+                            let picked = picked.await;
+                            if let Err(problem) = &picked {
+                                log::error!("the {picker} picker {problem}");
+                            }
+                            coordinator.answer_path_picker(id, picked);
+                        });
+                }
+            }
             ShellEffect::OpenPluginSettings(name) => {
                 ardia_ui::settings::request_plugin_page(&name, cx);
                 self.open_utility(UtilityWindowKind::Settings, cx);
@@ -393,12 +421,15 @@ impl Shell {
                 match prompt {
                     Some(prompt) => cx
                         .spawn(async move |_| {
-                            let chose = prompt.await.is_ok_and(|choice| choice == 0);
+                            let answered = prompt.await;
                             let _counting = carried.enter();
-                            coordinator.answer_confirm(id, chose)
+                            match answered {
+                                Ok(choice) => coordinator.answer_confirm(id, choice == 0),
+                                Err(_) => coordinator.unanswered_confirm(id),
+                            }
                         })
                         .detach(),
-                    None => coordinator.answer_confirm(id, false),
+                    None => coordinator.unanswered_confirm(id),
                 }
             }
             ShellEffect::ConfirmCloseWithDownloads {

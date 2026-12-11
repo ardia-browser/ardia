@@ -88,7 +88,6 @@ impl UnloadProfilesAfter {
 
 pub const INTERFACE_SCALE_MIN: f64 = 0.8;
 pub const INTERFACE_SCALE_MAX: f64 = 1.5;
-pub const INTERFACE_SCALE_STEP: f64 = 0.05;
 pub const TAB_CORNERS_MAX: f64 = 20.0;
 pub const DEFAULT_PAGE_ZOOM_STOPS: [(u16, f64); 11] = [
     (50, 0.5),
@@ -455,6 +454,8 @@ settings! {
     bookmarks_bar: "bookmarksBar" => BookmarksBar = BookmarksBar::Never, any, true;
     bookmarks_import_dismissed: "bookmarksImportDismissed" => bool = false, any, false;
     appearance: "appearance" => Appearance = Appearance::Auto, any, true;
+    adaptive_dark_mode: "adaptiveDarkMode" => bool = false, any, true;
+    adaptive_dark_mode_sites: "adaptiveDarkModeSites" => IndexMap<String, bool> = IndexMap::new(), any, true;
     page_scroll_bars: "pageScrollBars" => PageScrollBars = PageScrollBars::System, any, true;
     address_bar: "addressBar" => AddressBar = AddressBar::Toolbar, any, true;
     compact_toolbar: "compactToolbar" => bool = false, any, true;
@@ -627,7 +628,7 @@ impl Settings {
             return settings;
         };
         for (key, value) in fields {
-            match settings.assign(key, value) {
+            match settings.set_one(key, value) {
                 Ok(()) | Err(SettingError::Invalid(_)) => {}
                 Err(SettingError::Unknown(_)) => {
                     if !RETIRED_SETTING_KEYS.contains(&key.as_str()) {
@@ -636,8 +637,6 @@ impl Settings {
                 }
             }
         }
-        settings.custom_search_engines = custom_engines_from(&settings.custom_search_engines);
-        settings.custom_site_searches = custom_site_searches_from(&settings.custom_site_searches);
         settings.keep_site_shortcuts_off_engines();
         if fields.get("hideBookmarksBarImport") == Some(&Value::Bool(true)) {
             settings.bookmarks_import_dismissed = true;
@@ -656,11 +655,19 @@ impl Settings {
 
     fn set_one(&mut self, key: &str, value: &Value) -> Result<(), SettingError> {
         self.assign(key, value)?;
-        if key == "customSearchEngines" {
-            self.custom_search_engines = custom_engines_from(&self.custom_search_engines);
-        }
-        if key == "customSiteSearches" {
-            self.custom_site_searches = custom_site_searches_from(&self.custom_site_searches);
+        match key {
+            "customSearchEngines" => {
+                self.custom_search_engines = custom_engines_from(&self.custom_search_engines);
+            }
+            "customSiteSearches" => {
+                self.custom_site_searches = custom_site_searches_from(&self.custom_site_searches);
+            }
+            crate::adaptive_dark::SITES_KEY => {
+                self.adaptive_dark_mode_sites = crate::adaptive_dark::normalize_sites(
+                    std::mem::take(&mut self.adaptive_dark_mode_sites),
+                );
+            }
+            _ => {}
         }
         Ok(())
     }
@@ -753,10 +760,6 @@ impl Settings {
         } else {
             self.split_link_modifier
         }
-    }
-
-    pub fn clean_up_after_hours(&self) -> Option<f64> {
-        self.clean_up_inactive_tabs_after_minutes.map(|m| m / 60.0)
     }
 
     pub fn to_value(&self) -> Value {
@@ -904,7 +907,7 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), SETTINGS.len());
         assert_eq!(Settings::from_value(Some(&Value::Object(fields))), defaults);
-        assert_eq!(SETTINGS.len(), 144);
+        assert_eq!(SETTINGS.len(), 146);
         assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 18);
     }
 

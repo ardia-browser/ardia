@@ -816,6 +816,8 @@
   "allowJavaScriptFromAppleEvents": false,
   "appLinksFirst": false,
   "appearance": "auto",
+  "adaptiveDarkMode": false,
+  "adaptiveDarkModeSites": {},
   "autoGroupMeetingTabs": true,
   "autoHideTabs": false,
   "autoPictureInPicture": true,

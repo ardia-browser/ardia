@@ -3,6 +3,7 @@
 mod macros;
 
 pub mod actions;
+pub mod adaptive_dark;
 pub mod air_traffic;
 pub mod arrangement;
 pub mod auto_clean_up;
@@ -74,7 +75,3 @@ pub use model::Millis;
 pub use persistence::{DataDir, PersistError};
 pub use state::BrowserState;
 pub use store::{BrowserStore, Interest, Subscription, Update, UpdateStamp};
-
-pub fn state_version() -> &'static str {
-    ardia_theme::theme_version()
-}

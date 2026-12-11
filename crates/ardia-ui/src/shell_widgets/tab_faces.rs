@@ -22,6 +22,7 @@ pub const MAX_FACE_URL_BYTES: usize = 8 * 1024;
 pub const MAX_FACE_TITLE_BYTES: usize = 1024;
 pub const MAX_FACE_DEPTH: f32 = 8.0;
 pub const FACE_WIDTH_RANGE: (f32, f32) = (16.0, 2048.0);
+pub(super) const SHELL_TILE_GLASS_GROUP: u64 = 0x5049_4e4e_4544;
 
 macro_rules! tab_face_props {
     ($($extra:literal),*) => {
@@ -200,7 +201,7 @@ pub(super) fn tile_element(
             hover: if face.hoverable { None } else { Some(0.0) },
             selection,
             theme,
-            glass_group: pinned_grid::PINNED_GROUP_ID,
+            glass_group: SHELL_TILE_GLASS_GROUP,
             backdrop: None,
         },
     )

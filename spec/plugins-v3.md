@@ -49,32 +49,47 @@ over a config folder with the same id. The id must equal the folder name.
 }
 ```
 
-`process`, `fs` and `net` take `true` or a list of what they use (shown on the card); the rest are
+`process`, `fs` and `net` take `true` or a list of what they use (shown under **What it gets**). The rest are
 `true`/`false`. `storage` and `theme` are always available. A plugin needs `main`, a dock or a slot.
 
-## Access Disclosure Card and grants
+## Plugin settings and grants
 
-Settings › Plugins › Plugin Access shows one card per manifest 3 plugin, grouped by blast radius
+Settings › Plugins lists every installed plugin (official and your own) as one row with one On/Off
+switch. Its page's **What it gets** lists everything it declares, grouped by blast radius
 (Subprocesses, Filesystem, Network, CDP DevTools, Engine & Browser State, Browser & Tabs, Chrome &
-Window Overrides, Extensions & Page Scripts, WebView Origins, Secrets & Clipboard), with toggles:
-Enabled, Private Windows, Subprocesses, Ardia Data & Config, Engine Services, UI Overrides, Replace
-the Whole Window, Show Tabs in Its Panels, Show Its Web Pages, Chrome Extensions, Page Scripts and
-Styles.
+Window Overrides, Extensions & Page Scripts, WebView Origins, Secrets & Clipboard, plus Private
+Windows and, for Command Line, Ardia control), and is never empty: a plugin that declares nothing
+says it has no special access. Installing an official plugin turns it on.
 
-- Nothing runs until the user turns **Enabled** on. Approval records a hash of the plugin's id,
+- Nothing runs until the user turns the plugin on. Your own plugins ask first, listing **What it
+  gets**; the switch sends the access it showed, and a `plugin.json` that changed since is refused
+  until it's turned on again. Turning it on grants everything **What it gets**
+  lists (the ledger still keeps Enabled, Private Windows, Subprocesses, Ardia Data & Config, Engine
+  Services, UI Overrides, Replace the Whole Window, Show Tabs in Its Panels, Show Its Web Pages,
+  Chrome Extensions and Page Scripts and Styles apart), and never a capability the manifest doesn't
+  declare. Approval records a hash of the plugin's id,
   name, description and declared capabilities; when a new version asks for more or renames itself,
-  the plugin stays off until reviewed again, and a runtime already going stops as soon as Ardia
+  the plugin stays off until it's turned on again, and a runtime already going stops as soon as Ardia
   rediscovers the changed, broken or deleted `plugin.json`. **Enabled** can always be turned off
   while a plugin runs, whatever its `plugin.json` now says.
+- The official Command Line plugin's switch is also the control switch: turning it on (or installing
+  it) lets the `ardia` command and the programs you let in reach the control socket, and turning it
+  off or removing it shuts the socket. Its switch shows whether control is on, so control left on
+  while the plugin itself is off (turned off in the Plugin Inspector, or waiting on new access)
+  still has a switch that turns it off. Settings › Advanced › Let programs control Ardia is available
+  where Command Line isn't offered. It also lets existing profiles turn off control when Command Line
+  is absent. Programs that aren't part of Ardia still ring the doorbell and
+  are listed under Programs you let in.
 - A toggle saves first, then brings the runtime in line with the latest saved grants one plugin
   change at a time, so a quick off and on never leaves an enabled plugin stopped. A grant that
-  can't be saved is shown on the card and never kept; turning off still stops the plugin and says
+  can't be saved is shown on the plugin's row and never kept; turning off still stops the plugin and says
   the change won't last past a restart.
 - `capabilities.fullAccess: true` is a shorthand that requests full browser access across state,
   engine, browser, tabs, filesystem, Ardia data/config, network, subprocesses, CDP, secrets,
   clipboard, workers, shortcuts, chrome, UI overrides, windowRoot, and tabViewport. High-blast-radius
-  toggles (Subprocesses, Ardia Data & Config, Engine Services, Window Root, Tab Viewport, WebView
-  Origins, Private Windows) always require their own explicit grant.
+  grants (Subprocesses, Ardia Data & Config, Engine Services, Window Root, Tab Viewport, WebView
+  Origins, Private Windows) are only ever granted when the manifest declares them, and are listed
+  under **What it gets** before the switch is turned on.
 - Grants live in `<data>/PluginsV3/grants.json` (the grant ledger stays write-protected from plugins
   even when Ardia Data & Config is granted).
 

@@ -12,8 +12,8 @@ use crate::scale::px;
 use crate::sidebar::{folders, group_list, model, pinned_grid};
 
 use super::tab_faces::{
-    MAX_FACE_TITLE_BYTES, MAX_FACE_URL_BYTES, TabFace, face_width, tile_element, tile_style,
-    unstyled, window_look,
+    MAX_FACE_TITLE_BYTES, MAX_FACE_URL_BYTES, SHELL_TILE_GLASS_GROUP, TabFace, face_width,
+    tile_element, tile_style, unstyled, window_look,
 };
 use super::{clip, favicon_element, styled};
 
@@ -109,7 +109,7 @@ impl NativeWidget for PinnedFolderWidget {
                 width,
                 look,
                 tile_style(&kit),
-                pinned_grid::PINNED_GROUP_ID,
+                SHELL_TILE_GLASS_GROUP,
                 folder.open,
                 (!folder.hoverable).then_some(false),
             )

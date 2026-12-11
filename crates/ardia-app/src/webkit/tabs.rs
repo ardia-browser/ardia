@@ -943,6 +943,7 @@ impl AppCoordinator {
                 profile: Some(profile),
                 opener,
                 background,
+                by_page,
                 ..NewTab::default()
             },
         });
@@ -2036,6 +2037,14 @@ impl AppCoordinator {
             cancel: cancel.to_owned(),
         }));
         reply
+    }
+
+    pub fn unanswered_confirm(&self, id: u64) {
+        let waiting = self.bridge.lock().webkit.confirms.remove(&id);
+        if waiting.is_some() {
+            log::info!("a confirmation found no window to ask in, so it stays unanswered");
+        }
+        drop(waiting);
     }
 
     pub fn answer_confirm(&self, id: u64, confirmed: bool) {

@@ -355,10 +355,6 @@ impl AppCoordinator {
         Ok(json!({ "opened": opened }))
     }
 
-    pub fn cap_control_waits(&self, cap: std::time::Duration) {
-        self.bridge.lock().control_wait_cap = Some(cap);
-    }
-
     pub(crate) fn control_wait(&self, wait: std::time::Duration) -> std::time::Duration {
         self.bridge
             .lock()

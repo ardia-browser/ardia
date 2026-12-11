@@ -455,6 +455,7 @@ impl AppCoordinator {
         self.apply_tab_settings(&state, &engine);
         self.apply_auto_pip_for(&state, &engine);
         self.apply_video_upscaling(state.settings.video_upscaling, &engine);
+        self.apply_adaptive_dark(&state, &engine);
         self.apply_pip_close_pauses_video(state.settings.pip_close_pauses_video, &engine);
         self.sync_global_hotkey();
         self.apply_command_scroll_zoom(state.settings.command_scroll_zoom);
@@ -5182,6 +5183,73 @@ mod tests {
                 .app
                 .take_mac_safe_mode_key(linux_window, &key("R", safe, KeyEventKind::Down))
         );
+    }
+
+    #[test]
+    fn mac_page_key_preflight_reserves_both_tab_switcher_directions() {
+        use ardia_engine::{KeyEvent, KeyEventKind, Modifiers};
+        use ardia_state::ctrl_tab_keys::{SWITCHER_BACKWARD, SWITCHER_FORWARD};
+
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let h = SlotApp::build(EngineBackend::Mac, false);
+        let engine_window = h.app.engine_window(&h.window).expect("attached");
+        h.app.take_effects();
+        let policy = crate::policy::AppPolicy::new(Arc::downgrade(&h.app), Vec::new());
+        let backtab = Modifiers::CONTROL | Modifiers::SHIFT;
+        let event = |characters: &str, modifiers| KeyEvent {
+            kind: KeyEventKind::Down,
+            key_code: 48,
+            characters_ignoring_modifiers: characters.to_owned(),
+            modifiers,
+            ..KeyEvent::default()
+        };
+        let pre_handle = |event| {
+            ardia_engine::policy::decide(
+                &policy,
+                &|| true,
+                &json!({"question": "preHandleKey", "window": engine_window.get(), "event": event}),
+            ) == Some(true)
+        };
+        for (characters, modifiers, expected) in [
+            ("\u{19}", backtab, SWITCHER_BACKWARD),
+            ("\t", Modifiers::CONTROL, SWITCHER_FORWARD),
+        ] {
+            assert!(
+                pre_handle(event(characters, modifiers)),
+                "the focused Chromium page must hand {expected} to Ardia"
+            );
+            let effects = h.app.take_effects();
+            assert!(
+                matches!(
+                    effects.as_slice(),
+                    [ShellEffect::RunCommand { window, command, .. }]
+                        if window == &h.window && command == expected
+                ),
+                "{effects:?}"
+            );
+        }
+        let release = KeyEvent {
+            kind: KeyEventKind::Up,
+            ..event("\t", Modifiers::CONTROL)
+        };
+        for (left_to_page, what) in [
+            (release, "the Tab release"),
+            (
+                event("\t", Modifiers::CONTROL | Modifiers::OPTION),
+                "Control+Option+Tab",
+            ),
+            (event("\t", Modifiers::NONE), "a plain Tab"),
+        ] {
+            assert!(!pre_handle(left_to_page), "{what} stays with the page");
+        }
+        h.app
+            .dispatch_action(Action::SetShortcut {
+                id: SWITCHER_BACKWARD.to_owned(),
+                shortcut: None,
+            })
+            .expect("the shortcut can be disabled");
+        assert!(!pre_handle(event("\u{19}", backtab)));
+        assert!(h.app.take_effects().is_empty());
     }
 
     #[test]

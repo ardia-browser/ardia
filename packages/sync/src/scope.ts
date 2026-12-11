@@ -14,7 +14,7 @@ export { compactionDue } from "./compaction.ts";
 export { flush } from "./outgoing.ts";
 export { parseSyncFile } from "./syncFile.ts";
 export { ingestSnapshot } from "./ingest.ts";
-import { has, own, putOwn, see, type Adapter, type LogFile, type ScopeOptions, type ScopeState, type SnapshotFile, type SyncFile, type SyncRecord, type Transport } from "./scopeState.ts";
+import { has, own, putOwn, type Adapter, type LogFile, type ScopeOptions, type ScopeState, type SnapshotFile, type SyncFile, type SyncRecord, type Transport } from "./scopeState.ts";
 
 
 const parseBase = (json: string | undefined) => (json === undefined ? undefined : (JSON.parse(json) as unknown));

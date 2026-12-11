@@ -6,6 +6,8 @@ pub mod engines;
 pub mod extras;
 pub mod general_subpages;
 pub mod indicator_previews;
+#[cfg(test)]
+mod keyword_phrase_table;
 pub mod keyword_phrases;
 pub(crate) mod memo;
 pub mod mini_window;

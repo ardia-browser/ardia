@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { bangSnapshot, bangSnapshotJson } from "../src/bangSnapshot.ts";
 import { bangTable, slimBangs } from "../src/bangs.ts";
 
 const HELP = `Turns Helium's bang list into Ardia's bundled snapshot, packages/core/src/bangList.json.
@@ -26,10 +27,10 @@ if (!slim) {
   process.exit(1);
 }
 const generatedAt = /^\/\/\s*Generated at (\S+)/m.exec(raw)?.[1] ?? "";
-const lines = slim.split("\n");
-const ascii = lines.filter((line) => /^[\x00-\x7f]*$/.test(line));
-const unicode = lines.filter((line) => !/^[\x00-\x7f]*$/.test(line));
+const snapshot = bangSnapshot(slim, etag, generatedAt);
 const out = join(dirname(fileURLToPath(import.meta.url)), "../src/bangList.json");
-writeFileSync(out, `${JSON.stringify({ etag, generatedAt, ascii: ascii.join("\n"), unicode: unicode.join("\n") }, null, 2)}\n`);
+writeFileSync(out, bangSnapshotJson(snapshot));
+const lines = slim.split("\n");
+const unicode = snapshot.unicode ? snapshot.unicode.split("\n") : [];
 const table = bangTable(slim);
 console.log(`${out}: ${lines.length} bangs (${unicode.length} with non-ASCII text), ${table.size} triggers, ${Buffer.byteLength(slim)} bytes`);

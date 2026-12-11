@@ -1,15 +1,10 @@
-use std::collections::HashMap;
-use std::sync::OnceLock;
+include!(concat!(env!("OUT_DIR"), "/keyword_phrases.rs"));
 
-const SOURCE: &str = include_str!("keyword_phrases.json");
-
-fn table() -> &'static HashMap<String, Vec<String>> {
-    static TABLE: OnceLock<HashMap<String, Vec<String>>> = OnceLock::new();
-    TABLE.get_or_init(|| serde_json::from_str(SOURCE).unwrap_or_default())
-}
-
-pub fn phrases(id: &str) -> Option<&'static [String]> {
-    table().get(id).map(Vec::as_slice)
+pub fn phrases(id: &str) -> Option<&'static [&'static str]> {
+    PHRASES
+        .iter()
+        .find(|(known, _)| *known == id)
+        .map(|(_, phrases)| *phrases)
 }
 
 #[cfg(test)]
@@ -20,25 +15,26 @@ mod tests {
     fn phrases_keep_the_old_keyword_lists() {
         assert_eq!(
             phrases("general.defaultBrowser"),
-            Some(&["default", "set as default", "links"].map(String::from)[..])
+            Some(&["default", "set as default", "links"][..])
         );
         assert_eq!(
             phrases("general.language").and_then(|list| list.last()),
-            Some(&"中文".to_owned())
+            Some(&"中文")
         );
         assert!(phrases("nope").is_none());
-        assert!(table().len() > 150);
-        assert!(table().values().map(Vec::len).sum::<usize>() > 1400);
+        assert!(PHRASES.len() > 150);
+        assert!(PHRASES.iter().map(|(_, list)| list.len()).sum::<usize>() > 1400);
     }
 
     #[test]
-    fn every_id_is_listed_once_and_has_phrases() {
-        for (id, list) in table() {
-            assert_eq!(SOURCE.matches(&format!("\"{id}\":")).count(), 1, "{id}");
-            assert!(
-                !list.is_empty() && list.iter().all(|phrase| !phrase.trim().is_empty()),
-                "{id}"
-            );
+    fn the_built_table_is_the_json_in_order() {
+        let parsed =
+            crate::settings::keyword_phrase_table::parse(include_str!("keyword_phrases.json"))
+                .unwrap();
+        assert_eq!(parsed.len(), PHRASES.len());
+        for ((id, list), (built_id, built)) in parsed.iter().zip(PHRASES) {
+            assert_eq!(id, built_id);
+            assert_eq!(list, built);
         }
     }
 }

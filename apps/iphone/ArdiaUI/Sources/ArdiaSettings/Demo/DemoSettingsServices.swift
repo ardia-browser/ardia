@@ -8,6 +8,7 @@ public final class DemoSettingsServices: SettingsServices {
   public var connect = ConnectProgress()
   public var scanner = ScannerState.scanning
   public var passwords = PasswordsState()
+  public var notifications = NotificationsState()
   public var filterLists = DemoSettingsServices.lists
   public var myFilters = ""
   public var trustedHosts: [String] = ["news.ycombinator.com", "nytimes.com"]
@@ -75,6 +76,11 @@ public final class DemoSettingsServices: SettingsServices {
     case .setDeviceName(let name): sync.deviceName = name
     case .stopSyncing: sync = .off
     case .usePhrase, .scannedCode: connect.phraseAdded = true
+    case .setNotifications(let kind, let on):
+      switch kind {
+      case .downloads: notifications.downloads = on
+      case .macTabs: notifications.macTabs = on
+      }
     default: break
     }
     return true
@@ -113,6 +119,8 @@ public final class DemoSettingsServices: SettingsServices {
     case "denied": services.scanner = .denied
     case "rejected": services.scanner = .rejected
     case "unavailable": services.scanner = .unavailable
+    case "notificationsOff":
+      services.notifications = NotificationsState(access: .denied)
     case "nosync":
       services.offers = SettingsOffers(sync: false, passwords: false)
     default: break

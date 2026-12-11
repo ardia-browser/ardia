@@ -23,6 +23,7 @@ public final class LiveServices {
   public let pageMenu: LivePageMenuSource
   public let sites: SiteStore
   public let nightShade: NightShadeController
+  public let notifications: LiveNotifications
   let rules: LiveContentRuleSource
   public private(set) var deck: DeckController?
 
@@ -79,6 +80,9 @@ public final class LiveServices {
         }
       )
     )
+    notifications = LiveNotifications(model: model, downloads: web.downloads)
+    notifications.stateChanged = { [weak settings] state in settings?.notifications = state }
+    settings.notifications = notifications.state
     Self.current = self
   }
 
@@ -109,6 +113,7 @@ public final class LiveServices {
     watchPrivateBrowsingEnd()
     web.downloads.observer = DownloadRecorder(runtime: runtime, forwardingTo: web.downloads.observer)
     web.downloads.acceptCancels(from: .shared)
+    notifications.watch(web.downloads)
     settings.hooks = SettingsHooks(
       refreshBlocking: { [weak web] in
         guard let web else { return }
@@ -124,13 +129,17 @@ public final class LiveServices {
         guard let model else { return }
         Self.share(text: model.tabs.tabs.filter { !$0.isPrivate && $0.hasPage }.map(\.url).joined(separator: "\n"))
       },
-      nightShadeChanged: { [weak nightShade] in nightShade?.applyAll() }
+      nightShadeChanged: { [weak nightShade] in nightShade?.applyAll() },
+      setNotifications: { [weak notifications] kind, on in notifications?.set(kind, on: on) }
     )
     sync.onViewChanged = { [weak self] view in
       self?.writeWidgets(view)
       self?.deck?.deck.refresh()
     }
-    sync.onReceivedTabs = { [weak model] in model?.refreshTabs() }
+    sync.onReceivedTabs = { [weak model, weak notifications] notices in
+      model?.refreshTabs()
+      notifications?.receivedTabs(notices)
+    }
     OutboxObserver.install { [weak model] in model?.ingestOutbox() }
     WidgetRefresh.install()
     Task {
@@ -158,6 +167,7 @@ public final class LiveServices {
     switch phase {
     case .active:
       model?.ingestOutbox()
+      Task { [notifications] in await notifications.refresh() }
       sync.sceneBecameActive()
       refreshDefaultBrowserStatus()
     case .background:

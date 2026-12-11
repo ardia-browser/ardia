@@ -8,6 +8,7 @@ public protocol SettingsServices: SettingsStorage {
   var connect: ConnectProgress { get }
   var scanner: ScannerState { get }
   var passwords: PasswordsState { get }
+  var notifications: NotificationsState { get }
   var filterLists: [FilterListRow] { get }
   var myFilters: String { get }
   var trustedHosts: [String] { get }

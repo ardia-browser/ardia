@@ -112,6 +112,7 @@ struct SettingsPageView: View {
     case .about: AboutPage(services: services)
     case .licenses: LicensesPage()
     case .whatsSent: WhatsSentPage(syncs: services.offers.sync)
+    case .notifications: NotificationsPage(services: services)
     }
   }
 }

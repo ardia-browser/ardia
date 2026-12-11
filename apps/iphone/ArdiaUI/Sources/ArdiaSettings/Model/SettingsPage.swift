@@ -23,6 +23,7 @@ nonisolated public enum SettingsPage: Hashable, Sendable {
   case about
   case licenses
   case whatsSent
+  case notifications
 
   public init?(name: String) {
     switch name {
@@ -47,6 +48,7 @@ nonisolated public enum SettingsPage: Hashable, Sendable {
     case "about": self = .about
     case "licenses": self = .licenses
     case "whatsSent": self = .whatsSent
+    case "notifications": self = .notifications
     default: return nil
     }
   }
@@ -75,6 +77,7 @@ nonisolated public enum SettingsPage: Hashable, Sendable {
     case .about: String(localized: "About Ardia")
     case .licenses: String(localized: "Open Source Licenses")
     case .whatsSent: String(localized: "What’s Sent")
+    case .notifications: String(localized: "Notifications")
     }
   }
 
@@ -103,6 +106,7 @@ nonisolated public struct SettingsRootRow: Hashable, Sendable, Identifiable {
       SettingsRootRow(page: .passwords, systemImage: "key.fill", tint: "green"),
       SettingsRootRow(page: .general, systemImage: "gearshape.fill", tint: "neutral"),
       SettingsRootRow(page: .tabs, systemImage: "square.on.square.fill", tint: "orange"),
+      SettingsRootRow(page: .notifications, systemImage: "bell.badge.fill", tint: "red"),
       SettingsRootRow(page: .pictureInPicture, systemImage: "pip.fill", tint: "green"),
       SettingsRootRow(page: .appearance, systemImage: "circle.lefthalf.filled", tint: "indigo"),
       SettingsRootRow(page: .search, systemImage: "magnifyingglass", tint: "blue"),

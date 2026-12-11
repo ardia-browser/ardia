@@ -13,10 +13,12 @@ public struct SettingsHooks {
   public var clearNeverSaved: () -> Void
   public var exportTabs: () -> Void
   public var nightShadeChanged: () -> Void
+  public var setNotifications: (NotificationKind, Bool) -> Void
 
   public init(
     refreshBlocking: @escaping () -> Void = {}, openPage: @escaping (String) -> Void = { _ in }, neverSavedCount: @escaping () -> Int = { 0 },
-    clearNeverSaved: @escaping () -> Void = {}, exportTabs: @escaping () -> Void = {}, nightShadeChanged: @escaping () -> Void = {}
+    clearNeverSaved: @escaping () -> Void = {}, exportTabs: @escaping () -> Void = {}, nightShadeChanged: @escaping () -> Void = {},
+    setNotifications: @escaping (NotificationKind, Bool) -> Void = { _, _ in }
   ) {
     self.refreshBlocking = refreshBlocking
     self.openPage = openPage
@@ -24,6 +26,7 @@ public struct SettingsHooks {
     self.clearNeverSaved = clearNeverSaved
     self.exportTabs = exportTabs
     self.nightShadeChanged = nightShadeChanged
+    self.setNotifications = setNotifications
   }
 }
 
@@ -35,6 +38,7 @@ public final class LiveSettings: SettingsServices {
   public private(set) var lastError: String?
   public private(set) var listRefusal: String?
   public var offers: SettingsOffers
+  public var notifications = NotificationsState()
 
   @ObservationIgnored private let runtime: CoreRuntime
   @ObservationIgnored private let coordinator: SyncCoordinator
@@ -348,6 +352,12 @@ public final class LiveSettings: SettingsServices {
       return true
     case .setUpAgain:
       return true
+    case .setNotifications(let kind, let on):
+      hooks.setNotifications(kind, on)
+      return true
+    case .openNotificationSettings:
+      guard let url = URL(string: UIApplication.openNotificationSettingsURLString) else { return false }
+      return await UIApplication.shared.open(url)
     }
   }
 

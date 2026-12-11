@@ -82,6 +82,7 @@ struct ArdiaApp: App {
     systemScreen = BuildFlags.isTestBuild ? SystemIntegration.debugScreen(arguments: ProcessInfo.processInfo.arguments) : nil
     self.launch = launch
     self.live = live
+    if live == nil { NotificationsDemo.start(model: model, arguments: arguments) }
     self.tracing = tracing
     _model = State(initialValue: model)
     _deck = State(initialValue: deck)

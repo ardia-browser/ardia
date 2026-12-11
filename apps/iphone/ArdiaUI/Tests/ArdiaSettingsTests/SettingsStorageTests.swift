@@ -43,9 +43,12 @@ import Testing
 @Suite struct SettingsRoutesTests {
   @Test func rootRowsFollowOffers() {
     let all = SettingsRootRow.rows(SettingsOffers(experimental: true)).map(\.page)
-    #expect(all == [.passwords, .general, .tabs, .pictureInPicture, .appearance, .search, .siteSettings, .experimental])
+    #expect(all == [.passwords, .general, .tabs, .notifications, .pictureInPicture, .appearance, .search, .siteSettings, .experimental])
     let bare = SettingsRootRow.rows(SettingsOffers(sync: false, pictureInPicture: false)).map(\.page)
-    #expect(bare == [.general, .tabs, .appearance, .search, .siteSettings])
+    #expect(bare == [.general, .tabs, .notifications, .appearance, .search, .siteSettings])
+    #expect(SettingsPage(name: "notifications") == .notifications)
+    #expect(NotificationsState().kinds(SettingsOffers(sync: false)) == [.downloads])
+    #expect(NotificationsState().kinds(SettingsOffers()) == [.downloads, .macTabs])
   }
 
   @Test func pageNamesRoundTrip() {

@@ -1,5 +1,6 @@
 import ArdiaCoreKit
 import ArdiaShell
+import ArdiaSystem
 import Foundation
 import Observation
 import os
@@ -47,7 +48,7 @@ public final class SyncCoordinator {
   @ObservationIgnored private var fetchedDue: [String] = []
   @ObservationIgnored private var events: Task<Void, Never>?
   @ObservationIgnored public var onViewChanged: ((SyncView?) -> Void)?
-  @ObservationIgnored public var onReceivedTabs: (() -> Void)?
+  @ObservationIgnored public var onReceivedTabs: (([ReceivedTabNotice]) -> Void)?
 
   public init(runtime: CoreRuntime, paths: CorePaths, deviceName: String) {
     self.runtime = runtime
@@ -253,18 +254,24 @@ public final class SyncCoordinator {
   private func open(received: [ReceivedTab], session: SyncClient, client: CoreClient) async {
     guard !received.isEmpty else { return }
     var opened: [ReceivedTab] = []
+    var notices: [ReceivedTabNotice] = []
     for tab in received.prefix(64) {
       guard let validated = try? runtime.validateExternalUrl(tab.url, source: .sync), validated.kind == .web else {
         opened.append(tab)
         continue
       }
+      let title = cleanTitle(title: tab.title)
+      let spaceId = tab.profileSyncId.isEmpty ? nil : tab.profileSyncId
       let request = OpenRequest(
-        url: validated.url, title: cleanTitle(title: tab.title), origin: .sent, isPrivate: false, after: nil, selecting: false,
-        spaceId: tab.profileSyncId.isEmpty ? nil : tab.profileSyncId, received: Received(key: tab.key, fromDevice: tab.fromDevice), pinnedKey: nil)
-      if (try? runtime.applyMobile(.open(request: request))) != nil { opened.append(tab) }
+        url: validated.url, title: title, origin: .sent, isPrivate: false, after: nil, selecting: false,
+        spaceId: spaceId, received: Received(key: tab.key, fromDevice: tab.fromDevice), pinnedKey: nil)
+      if (try? runtime.applyMobile(.open(request: request))) != nil {
+        opened.append(tab)
+        notices.append(ReceivedTabNotice(title: title, url: validated.url, device: tab.fromDevice, deviceID: tab.fromDeviceId, spaceID: spaceId))
+      }
     }
     try? await session.acknowledge(opened)
-    onReceivedTabs?()
+    onReceivedTabs?(notices)
   }
 
   private func remove(_ removals: [HistoryRemoval], session: SyncClient, client: CoreClient) async {

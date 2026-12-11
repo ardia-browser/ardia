@@ -222,4 +222,6 @@ nonisolated public enum SettingsCommand: Hashable, Sendable {
   case setAppIcon(String?)
   case openInNewTab(String)
   case setUpAgain
+  case setNotifications(NotificationKind, Bool)
+  case openNotificationSettings
 }

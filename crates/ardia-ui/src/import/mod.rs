@@ -218,6 +218,9 @@ impl ImportWindowView {
     }
 
     pub fn missing_source(&self) -> Option<&str> {
+        if self.stage != Stage::Choosing {
+            return None;
+        }
         self.browsers.as_ref()?;
         self.preferred.as_ref().map(|wanted| wanted.name.as_str())
     }
@@ -256,6 +259,9 @@ impl ImportWindowView {
     }
 
     fn follow_request(&mut self) {
+        if self.stage != Stage::Choosing {
+            return;
+        }
         let Some(list) = self.browsers.as_deref() else {
             return;
         };
@@ -421,6 +427,7 @@ impl ImportWindowView {
 
     fn start(&mut self, mut plan: ImportPlan) {
         plan.first_setup = self.first_setup;
+        self.preferred = None;
         self.plan_source = Some(plan.source_id.clone());
         let after_run = self.host.import_progress().map(|progress| progress.run);
         self.stage = Stage::Started {

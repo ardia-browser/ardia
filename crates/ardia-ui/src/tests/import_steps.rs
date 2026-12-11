@@ -582,3 +582,19 @@ fn a_requested_source_never_starts_on_a_different_browser() {
         }
     }
 }
+
+#[gpui::test]
+fn importing_from_a_file_instead_ends_the_pending_request(cx: &mut TestAppContext) {
+    let (host, handle) = open_requesting(cx, "helium", "Helium", Some(vec![chrome()]));
+    assert_eq!(picked(cx, handle), (None, Some("Helium".to_owned())));
+    send(cx, handle, "import:safariFile:/exports/Safari Export.zip");
+    assert!(matches!(stage(cx, handle), Stage::Started { .. }));
+    assert_eq!(last_plan(&host).source_id, "safari-export");
+    host.set_import_browsers(Some(vec![chrome(), listed("helium", "Helium")]));
+    cx.run_until_parked();
+    assert_eq!(picked(cx, handle), (Some("chrome".to_owned()), None));
+    send(cx, handle, "import:again");
+    assert_eq!(stage(cx, handle), Stage::Choosing);
+    assert_eq!(picked(cx, handle).1, None);
+    assert!(!shows(cx, handle, "import-missing-source"));
+}

@@ -221,8 +221,9 @@ fn cleared_of(
 ) -> bool {
     let [bar_left, bar_top, bar_right, bar_bottom] = points(bar);
     let [_, pane_top, pane_right, _] = points(pane);
+    let side = pane_right - bar_right;
     assert!(
-        (pane_right - FIND_RIGHT - bar_right).abs() < 0.5,
+        (side - FIND_RIGHT).abs() < 0.5,
         "{case}: the bar keeps to its pane's right edge: {bar:?} in {pane:?}"
     );
     let beside = plate.filter(|plate| {
@@ -230,6 +231,10 @@ fn cleared_of(
         bar_left < right && bar_right > left && pane_top < bottom
     });
     let Some(plate) = beside else {
+        assert!(
+            (bar_top - pane_top - side).abs() < 0.5,
+            "{case}: the bar's top gap matches its side gap {side}: {bar:?} in {pane:?}"
+        );
         assert!(
             (bar_top - pane_top - FIND_TOP).abs() < 0.5,
             "{case}: a bar clear of the plate stays {FIND_TOP} pt under its pane's top: {bar:?} in {pane:?}"
@@ -246,6 +251,10 @@ fn cleared_of(
     assert!(
         (bar_top - bottom - FIND_TOP).abs() < 0.5,
         "{case}: the bar sits {FIND_TOP} pt under the plate at {bottom}: {bar:?}"
+    );
+    assert!(
+        (bar_top - bottom - side).abs() < 0.5,
+        "{case}: the gap under the plate matches the side gap {side}: {bar:?}"
     );
     true
 }
@@ -373,6 +382,9 @@ fn with_the_sidebar_hidden_the_cast_picker_and_handoff_card_clear_the_corner_pla
         let page_top = browser
             .view(cx, |view| view.layout.map(|layout| layout.page().y))
             .expect("the window is laid out");
+        let page_right = browser
+            .view(cx, |view| view.layout.map(|layout| layout.page().right()))
+            .expect("the window is laid out");
         let edge = plate.map_or(page_top, |plate| points(plate)[3]);
         for (selector, margin) in [("cast-popover", POPOVER_MARGIN), ("handoff-card", space::L)] {
             let drawn = browser
@@ -391,6 +403,10 @@ fn with_the_sidebar_hidden_the_cast_picker_and_handoff_card_clear_the_corner_pla
             assert!(
                 (top - edge - margin).abs() < 0.5,
                 "{desktop}: {selector} sits {margin} pt under {edge}: {drawn:?}"
+            );
+            assert!(
+                (page_right - right - margin).abs() < 0.5,
+                "{desktop}: {selector} keeps the same {margin} pt from the side: {drawn:?}"
             );
         }
     }
@@ -586,12 +602,23 @@ fn the_extension_popup_fallback_clears_the_plate_where_it_is_finally_drawn() {
             !touches(entering, plate),
             "{case}: the popup at {entering:?} crosses the plate {plate:?}"
         );
+        let margin = ardia_theme::layout::panel::POPOVER_MARGIN;
+        assert!(
+            (top - plate.bottom() - margin).abs() < 0.01,
+            "{case}: the popup sits {margin} pt under the plate: {top}"
+        );
+        if panel == 0.0 {
+            assert!(
+                (layout.page().right() - (left + width) - margin).abs() < 0.01,
+                "{case}: and {margin} pt from the page's side"
+            );
+        }
     }
 }
 
 #[test]
 fn the_downloads_popover_without_its_sidebar_button_opens_below_the_corner_plate() {
-    use crate::popovers::downloads::{MARGIN, clear_of_corner_plate, place};
+    use crate::popovers::downloads::{FALLBACK_SIDEBAR_LEFT, MARGIN, clear_of_corner_plate, place};
     use crate::window::caption_buttons::page_corner_plate;
     use crate::window::layout::Rect;
     let [windows, linux, ..] = desktops();
@@ -612,7 +639,12 @@ fn the_downloads_popover_without_its_sidebar_button_opens_below_the_corner_plate
             if placed.left + placed.width <= plate.x {
                 assert_eq!(placed, fallback, "{case}: clear of the plate it stays put");
             } else {
-                assert_eq!(top, plate.bottom() + MARGIN, "{case}");
+                assert_eq!(top, plate.bottom() + FALLBACK_SIDEBAR_LEFT, "{case}");
+                assert_eq!(
+                    layout.width - (placed.left + placed.width),
+                    FALLBACK_SIDEBAR_LEFT,
+                    "{case}: the gap under the plate matches the gap from the side"
+                );
                 assert_eq!(
                     placed.room,
                     fallback.room - (top - fallback.top.unwrap_or(top))

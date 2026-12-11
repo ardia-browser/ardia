@@ -113,12 +113,7 @@ pub fn fallback_anchor(
     let (left, _) = popup_origin((right, page.y - POPUP_GAP, 0.0, 0.0), width, window_width);
     let edge =
         crate::window::caption_buttons::page_top_clear_of_corner(layout, left, width, page.y);
-    let rise_room = if edge > page.y {
-        crate::primitives::appear::SHIFT
-    } else {
-        0.0
-    };
-    (right, edge + rise_room - POPUP_GAP, 0.0, 0.0)
+    (right, edge + panel::POPOVER_MARGIN - POPUP_GAP, 0.0, 0.0)
 }
 
 pub fn fitted_height(height: f32, top: f32, window_height: f32) -> f32 {

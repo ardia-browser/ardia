@@ -468,7 +468,7 @@ pub const MARGIN: f32 = 8.0;
 pub const ARROW_HEIGHT: f32 = 9.0;
 pub const ARROW_GAP: f32 = 1.0;
 const FALLBACK_TOP: f32 = 44.0;
-const FALLBACK_SIDEBAR_LEFT: f32 = 10.0;
+pub const FALLBACK_SIDEBAR_LEFT: f32 = 10.0;
 const FALLBACK_FOOTER_BOTTOM: f32 = ardia_theme::layout::sidebar::FOOTER_HEIGHT + 2.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -607,8 +607,8 @@ pub fn clear_of_corner_plate(placed: Placement, plate: Option<Rect>) -> Placemen
         plate,
         placed.left,
         placed.width,
-        top - MARGIN,
-    ) + MARGIN;
+        top - FALLBACK_SIDEBAR_LEFT,
+    ) + FALLBACK_SIDEBAR_LEFT;
     Placement {
         top: Some(lowered),
         room: placed.room - (lowered - top),

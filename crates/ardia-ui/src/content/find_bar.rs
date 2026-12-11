@@ -19,7 +19,7 @@ use crate::window::layout::Rect;
 
 pub const FIND_WIDTH: f32 = 340.0;
 pub const FIND_HEIGHT: f32 = 40.0;
-pub const FIND_TOP: f32 = 10.0;
+pub const FIND_TOP: f32 = FIND_RIGHT;
 pub const FIND_RIGHT: f32 = 12.0;
 pub const FIND_RADIUS: f32 = 12.0;
 pub fn find_font() -> f32 {

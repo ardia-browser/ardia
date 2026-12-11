@@ -1417,6 +1417,18 @@ fn native_page_views_mount_receive_clicks_and_focus_panes(cx: &mut TestAppContex
     });
     b.redraw(cx);
     assert_eq!(b.active(), right);
+
+    b.set_native(cx, &right, raw3 + 128, None);
+    b.set_native(cx, &left, raw3 + 64, None);
+    b.update(cx, |v, w, cx| {
+        w.focus(&v.natives.focus_handle(&left, cx).expect("pane"), cx)
+    });
+    b.redraw(cx);
+    assert_eq!(
+        b.active(),
+        left,
+        "a page view at a freed view's address still focuses its pane"
+    );
 }
 
 #[gpui::test]

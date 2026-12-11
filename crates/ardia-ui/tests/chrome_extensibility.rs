@@ -1450,12 +1450,15 @@ fn an_idle_plugin_dropping_a_viewport_releases_the_page_and_remounts_with_a_fres
     let watches = |cx: &mut TestAppContext| {
         opened
             .handle
-            .read_with(cx, |view, _| view.watches_page_focus(handle_of(PAGE_B)))
+            .read_with(cx, |view, cx| view.watches_page_focus(&second, cx))
             .expect("the window is open")
     };
     assert_eq!(owner_of(cx, PAGE_B), Some(me));
     assert!(watches(cx));
-    assert_eq!(opened.host.mounted_viewports(&opened.window), vec![second]);
+    assert_eq!(
+        opened.host.mounted_viewports(&opened.window),
+        vec![second.clone()]
+    );
 
     cx.update(|cx| {
         toggle.update(cx, |toggle, cx| {

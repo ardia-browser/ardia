@@ -172,7 +172,7 @@ pub struct BrowserWindowView {
     sidebar_state: Option<(Arc<BrowserState>, Rc<Sections>)>,
     applied_revision: u64,
     gpui_window: gpui::WindowId,
-    focus_watch: HashMap<usize, Subscription>,
+    focus_watch: HashMap<TabId, (gpui::WeakFocusHandle, Subscription)>,
     mounted_viewports: Vec<TabId>,
     stock_attached: Vec<TabId>,
     focused_viewport: Option<(TabId, Option<TabId>)>,
@@ -1191,13 +1191,7 @@ impl BrowserWindowView {
         self.drop_switch_hold_that_lost_its_outgoing(cx);
         self.warmed_pages
             .retain(|tab, _| state.tab(tab.as_str()).is_some_and(|t| t.window_id == own));
-        let attached: Vec<usize> = self
-            .natives
-            .attached()
-            .map(|(_, pointer)| pointer)
-            .collect();
-        self.focus_watch
-            .retain(|pointer, _| attached.contains(pointer));
+        self.forget_detached_focus_watches();
         self.sync_shortcuts(cx);
         self.schedule_toasts(&browser.chrome.toasts, cx);
         if let Some(rename) = &self.ui.rename {
@@ -3317,27 +3311,36 @@ impl BrowserWindowView {
     fn watch_page_focus(
         &mut self,
         tab: &TabId,
-        handle: ardia_engine::NativeViewHandle,
         view: &NativeView,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let std::collections::hash_map::Entry::Vacant(slot) =
-            self.focus_watch.entry(handle.as_ptr() as usize)
-        else {
-            return;
-        };
         let focus = view.focus_handle(cx);
+        if self
+            .focus_watch
+            .get(tab)
+            .is_some_and(|(watched, _)| *watched == focus)
+        {
+            return;
+        }
         let focused = tab.clone();
         let blurred = tab.clone();
-        slot.insert(gpui::Subscription::join(
+        let watch = gpui::Subscription::join(
             cx.on_focus(&focus, window, move |view, window, cx| {
                 view.pane_focused(focused.clone(), window, cx)
             }),
             cx.on_blur(&focus, window, move |view, _, _| {
                 view.viewport_blurred(&blurred)
             }),
-        ));
+        );
+        self.focus_watch
+            .insert(tab.clone(), (focus.downgrade(), watch));
+    }
+
+    fn forget_detached_focus_watches(&mut self) {
+        let natives = &self.natives;
+        self.focus_watch
+            .retain(|tab, _| natives.attached().any(|(attached, _)| attached == tab));
     }
 
     fn viewport_blurred(&mut self, tab: &TabId) {
@@ -4693,9 +4696,7 @@ impl BrowserWindowView {
                 |tab| stock.contains_key(tab) || frame.mounted.iter().any(|(kept, _)| kept == tab),
                 cx,
             );
-            for pointer in &detached {
-                self.focus_watch.remove(pointer);
-            }
+            self.forget_detached_focus_watches();
             if !detached.is_empty() {
                 ardia_telemetry::counts::add("tab_viewports_detached", detached.len() as u64);
             }
@@ -4706,9 +4707,8 @@ impl BrowserWindowView {
                 .filter(|tab| !stock.contains_key(tab))
                 .collect();
             if !gone.is_empty() {
-                for pointer in self.natives.retain(me, |tab| !gone.contains(tab), cx) {
-                    self.focus_watch.remove(&pointer);
-                }
+                self.natives.retain(me, |tab| !gone.contains(tab), cx);
+                self.forget_detached_focus_watches();
                 ardia_telemetry::counts::add("tab_viewports_detached", gone.len() as u64);
             }
         }
@@ -4803,9 +4803,7 @@ impl BrowserWindowView {
                 }
                 _ => self.natives.round(&tab, false, shape, window, cx),
             }
-            if let Some(handle) = handle {
-                self.watch_page_focus(&tab, handle, &view, window, cx);
-            }
+            self.watch_page_focus(&tab, &view, window, cx);
             views.insert(tab, view);
         }
         crate::window::viewports::publish(me, views);
@@ -4816,8 +4814,13 @@ impl BrowserWindowView {
         crate::window::viewports::report(self.gpui_window)
     }
 
-    pub fn watches_page_focus(&self, handle: ardia_engine::NativeViewHandle) -> bool {
-        self.focus_watch.contains_key(&(handle.as_ptr() as usize))
+    pub fn watches_page_focus(&self, tab: &TabId, cx: &App) -> bool {
+        let Some(focus) = self.natives.focus_handle(tab, cx) else {
+            return false;
+        };
+        self.focus_watch
+            .get(tab)
+            .is_some_and(|(watched, _)| *watched == focus)
     }
 
     fn attach_natives(
@@ -4830,9 +4833,8 @@ impl BrowserWindowView {
         cx: &mut Context<Self>,
     ) -> HashMap<TabId, (Option<NativeView>, Option<NativeView>)> {
         let page_had_focus = self.natives.page_holds_focus(window, cx);
-        for pointer in self.natives.release_retired(self.gpui_window, cx) {
-            self.focus_watch.remove(&pointer);
-        }
+        self.natives.release_retired(self.gpui_window, cx);
+        self.forget_detached_focus_watches();
         self.drop_switch_hold_that_lost_its_outgoing(cx);
         let held = self.settle_switch_hold(window);
         let mut out = HashMap::new();
@@ -4869,8 +4871,8 @@ impl BrowserWindowView {
             if let Some(view) = &page {
                 view.set_scales_by_layer(tab.live.peek);
             }
-            if let (Some(view), Some(handle)) = (&page, handle) {
-                self.watch_page_focus(&tab.id, handle, view, window, cx);
+            if let Some(view) = &page {
+                self.watch_page_focus(&tab.id, view, window, cx);
             }
             let is_peek = tab.live.peek && !tab.live.fullscreen;
             let is_split = self.state.split_of(tab.id.as_str()).is_some();

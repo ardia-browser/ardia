@@ -677,7 +677,6 @@ test("background mode belongs to the shell open command", () => {
 });
 
 const tracked = (...paths) => execFileSync("git", ["ls-files", "-z", "--", ...paths], { cwd: root, encoding: "utf8", maxBuffer: 1 << 30 }).split("\0").filter(Boolean);
-const wholesaleDeadCodeIssues = { "crates/ardia-profile/src/lib.rs": "#8499" };
 const wholesaleDeadCode = (text) => /#!\[\s*(?:allow|expect|cfg_attr\s*\([^\]]*?\b(?:allow|expect))\s*\([^)\]]*\bdead_code\b/.test(withoutComments(text));
 const publicItem = /^[ \t]*pub(?:\((?:crate|super)\))?\s+(?:(?:const|async|unsafe)\s+)*(?:fn|struct|enum|const|static|type|trait)\s+([A-Za-z_]\w*)/gm;
 
@@ -693,9 +692,7 @@ function unnamedPublicItems(sources, corpus) {
 test("crate roots never allow dead code wholesale", () => {
   const roots = tracked("crates/*/src/lib.rs", "crates/*/src/main.rs");
   assert.ok(roots.includes("crates/ardia-app/src/lib.rs"), "cannot read the crate roots");
-  const allowing = roots.filter((path) => wholesaleDeadCode(read(path)));
-  assert.deepEqual(allowing.filter((path) => !wholesaleDeadCodeIssues[path]), [], "gate the platform-only items with #[cfg] instead");
-  assert.deepEqual(Object.keys(wholesaleDeadCodeIssues).filter((path) => !allowing.includes(path)), [], "remove the fixed exemption");
+  assert.deepEqual(roots.filter((path) => wholesaleDeadCode(read(path))), [], "gate the platform-only items with #[cfg] instead");
 });
 
 test("every pub item in crates is named somewhere besides its own definition", () => {

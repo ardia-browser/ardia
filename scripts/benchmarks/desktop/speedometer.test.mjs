@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -94,7 +94,9 @@ test("leftover processes are found by the copy's bundle path, never a neighbour'
 
 test("counts are positive integers", () => {
   assert.equal(positiveInteger("rounds", "5"), 5);
-  for (const bad of ["0", "-1", "1.5", "five", ""]) assert.throws(() => positiveInteger("rounds", bad), /--rounds must be a positive integer/);
+  for (const bad of ["0", "-1", "1.5", "five", ""]) assert.throws(() => positiveInteger("rounds", bad), /--rounds must be a whole number/);
+  assert.equal(positiveInteger("port", "65535", 65535), 65535);
+  assert.throws(() => positiveInteger("port", "70000", 65535), /from 1 to 65535/);
 });
 
 test("the run is awaited through Speedometer's own completion callbacks, with no polling in the page", async () => {
@@ -131,12 +133,14 @@ test("the suite server serves files inside the checkout and nothing outside it",
   writeFileSync(join(root, "index.html"), "<p>home</p>");
   writeFileSync(join(root, "resources", "main.mjs"), "export {};");
   writeFileSync(join(tmpdir(), "speedometer-outside.txt"), "secret");
-  assert.equal(suiteFile(root, "/").file, join(root, "index.html"));
+  assert.equal(suiteFile(root, "/").file, join(realpathSync(root), "index.html"));
   assert.equal(suiteFile(root, "/resources/main.mjs?x=1").type, "text/javascript");
   assert.equal(suiteFile(root, "/resources").status, 404);
   assert.equal(suiteFile(root, "/missing.js").status, 404);
   assert.equal(suiteFile(root, "/%E0%A4%A").status, 400);
   assert.equal(suiteFile(root, "/..%2Fspeedometer-outside.txt").status, 403);
+  symlinkSync(join(tmpdir(), "speedometer-outside.txt"), join(root, "leak.txt"));
+  assert.equal(suiteFile(root, "/leak.txt").status, 403);
   const server = await serve(root, 0);
   try {
     const base = `http://127.0.0.1:${server.address().port}`;

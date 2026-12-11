@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { execFileSync, spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { loadavg } from "node:os";
 import { extname, join, resolve, sep } from "node:path";
@@ -101,8 +101,8 @@ export function launchEnv(name, { home, port, extra = [] }) {
   return env;
 }
 
-export function positiveInteger(name, value) {
-  if (!/^[1-9]\d*$/.test(String(value))) throw new Error(`--${name} must be a positive integer, got ${value}`);
+export function positiveInteger(name, value, max = Number.MAX_SAFE_INTEGER) {
+  if (!/^[1-9]\d*$/.test(String(value)) || Number(value) > max) throw new Error(`--${name} must be a whole number from 1 to ${max}, got ${value}`);
   return Number(value);
 }
 
@@ -173,22 +173,25 @@ export function markdown({ browsers }) {
   return lines.join("\n");
 }
 
-export function suiteFile(base, url) {
+export function suiteFile(root, url) {
+  const base = realpathSync(resolve(root));
   let path;
   try {
     path = decodeURIComponent(new URL(url, "http://x").pathname);
   } catch {
     return { status: 400 };
   }
+  const inside = (file) => file === base || file.startsWith(base + sep);
   let file = resolve(join(base, path));
-  if (file !== base && !file.startsWith(base + sep)) return { status: 403 };
+  if (!inside(file)) return { status: 403 };
   if (existsSync(file) && statSync(file).isDirectory()) file = join(file, "index.html");
   if (!existsSync(file) || !statSync(file).isFile()) return { status: 404 };
+  if (!inside(realpathSync(file))) return { status: 403 };
   return { status: 200, file, type: MIME[extname(file)] ?? "application/octet-stream" };
 }
 
 export function serve(root, port) {
-  const base = resolve(root);
+  const base = realpathSync(resolve(root));
   const server = createServer((req, res) => {
     const found = suiteFile(base, req.url);
     if (found.status !== 200) return res.writeHead(found.status).end();
@@ -466,6 +469,7 @@ async function run(opt) {
 
 function readRuns(out) {
   const file = join(resolve(out), "runs.jsonl");
+  if (!existsSync(file)) throw new Error(`no runs in ${resolve(out)} (${file} doesn't exist): run first`);
   return readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
 }
 
@@ -497,7 +501,9 @@ async function main() {
     process.exit(values.help ? 0 : 64);
   }
   if (!values.out) throw new Error("--out is required");
-  for (const key of ["rounds", "iterations", "port", "page-port", "timeout"]) positiveInteger(key, values[key]);
+  for (const key of ["rounds", "iterations", "timeout"]) positiveInteger(key, values[key]);
+  for (const key of ["port", "page-port"]) positiveInteger(key, values[key], 65535);
+  if (values.port === values["page-port"]) throw new Error("--port and --page-port must differ");
   if (!/^\d+$/.test(values.settle)) throw new Error(`--settle must be a whole number of seconds, got ${values.settle}`);
   if (command === "run") {
     if (!values.suite) throw new Error("--suite is required");

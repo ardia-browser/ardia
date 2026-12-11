@@ -294,6 +294,14 @@ mod tests {
                 assert!(confirms[0].destructive);
                 let shown = confirms[0].prompt();
                 assert_eq!(shown.level, gpui::PromptLevel::Critical);
+                assert_eq!(shown.detail, Some("This can't be undone."));
+                assert_eq!(
+                    shown.buttons,
+                    [
+                        gpui::PromptButton::ok("Delete"),
+                        gpui::PromptButton::cancel("Cancel")
+                    ]
+                );
                 assert_eq!(gpui::default_prompt_answer(shown.level, &shown.buttons), 1);
                 app.poll_parked();
                 assert_eq!(reply.try_recv(), Ok(None));
@@ -316,14 +324,20 @@ mod tests {
             let mut unless =
                 app.ask_in_window_unless_unshown(&window, question.clone(), "Cancel", true);
             let mut seen = app.ask_in_window_seen(&window, question);
-            let ids: Vec<u64> = app
+            let asked: Vec<_> = app
                 .take_effects()
                 .into_iter()
                 .filter_map(|effect| match effect {
-                    ShellEffect::Confirm(request) => Some(request.id),
+                    ShellEffect::Confirm(request) => Some(request),
                     _ => None,
                 })
                 .collect();
+            for request in &asked {
+                let shown = request.prompt();
+                assert_eq!(shown.level, gpui::PromptLevel::Warning);
+                assert_eq!(shown.detail, None);
+            }
+            let ids: Vec<u64> = asked.iter().map(|request| request.id).collect();
             assert_eq!(ids.len(), 2, "{ids:?}");
             for id in ids {
                 app.unanswered_confirm(id);

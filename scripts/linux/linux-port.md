@@ -126,7 +126,8 @@ shared document names). The GPUI app keeps its documents in `${XDG_DATA_HOME:-~/
   runs) the shell's first contentful paint went from 1.83 s to 1.46 s and its `DOMContentLoaded` from 1.51 s to 1.17 s.
 - **Startup tab.** While the shell loads, the launch window reads the saved session on the file thread and starts the
   page it will restore (`ac_linux_startup_tab.*`): the active tab of the window `initialHostSession` restores (the
-  saved `main`, or the first saved main window when `main` has no tabs), when restoring is on, the tab is idle and on
+  saved `main`, or the first saved main window when `main` has no tabs), when restoring is on and isn't Keep tabs
+  unloaded (`restoreTabsUnloaded`, which opens to an empty tab instead), the tab is idle and on
   the window's profile, and its address is `http` or `https`. It loads in the strip's blank first tab (Chrome's new
   tab page), or in a new background tab when there is none, and no binding owns it. The shell's first `tab.create`
   for that address takes it instead of opening another, whatever its page has redirected to since. Nothing starts for

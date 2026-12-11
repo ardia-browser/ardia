@@ -215,6 +215,21 @@ fn a_top_app_sent_to_a_sign_in_host_keeps_its_pinned_sites_icon(cx: &mut TestApp
         Favicon::Image(Arc::clone(&calendar)),
         "back on the pinned site, the sign-in icon the tab still carries never flashes on the tile"
     );
+    browser.act(
+        cx,
+        Action::UpdatePage {
+            tab: tile.clone(),
+            update: PageUpdate {
+                favicon: Some(None),
+                ..Default::default()
+            },
+        },
+    );
+    assert_eq!(
+        selected_tile_face(&browser, cx),
+        Favicon::Image(Arc::clone(&calendar)),
+        "while the pinned site's page has no icon yet, the tile keeps the remembered one"
+    );
     icon_arrives(&browser, cx, &tile, CALENDAR_TODAY_ICON);
     assert_eq!(
         selected_tile_face(&browser, cx),

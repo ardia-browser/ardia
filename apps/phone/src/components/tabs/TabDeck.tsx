@@ -1717,7 +1717,7 @@ export const TabDeck = memo(function TabDeck() {
               }))}
             </Animated.View>
           </GestureDetector>
-          {count > 0 && !needle ? (
+          {!grid && count > 0 && !needle ? (
             <DeckAfterLastNewTab
               geometry={g}
               motion={motion}

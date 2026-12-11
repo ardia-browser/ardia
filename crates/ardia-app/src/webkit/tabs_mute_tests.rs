@@ -79,3 +79,52 @@ fn a_webkit_page_takes_the_site_mute_of_the_address_it_opens() {
         .expect("the tab mutes");
     assert!(spec_muted(&world, &loud));
 }
+
+fn reconciled_mute(world: &World, tab: &TabId, applied: bool) -> Option<bool> {
+    let state = world.app.store().snapshot();
+    webkit_mute_change(
+        &state,
+        state.tab(tab.as_str()).expect("the tab"),
+        Some(applied),
+    )
+}
+
+#[test]
+fn reconciling_a_page_opened_onto_a_muted_host_keeps_its_opening_mute() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let world = World::new(2);
+    let (loud, roaming) = (world.hidden[0].clone(), world.hidden[1].clone());
+    world
+        .app
+        .dispatch_action(Action::SetSiteMuted {
+            tab: loud,
+            muted: true,
+        })
+        .expect("the site mutes");
+    world
+        .app
+        .dispatch_action(Action::SleepTabs {
+            tabs: vec![roaming.clone()],
+        })
+        .expect("the tab sleeps");
+
+    navigate(&world, &roaming, "https://hidden-0.example/live");
+    let opened = spec_muted(&world, &roaming);
+    assert!(opened);
+    assert_eq!(reconciled_mute(&world, &roaming, opened), None);
+
+    world
+        .app
+        .dispatch_action(Action::UpdatePage {
+            tab: roaming.clone(),
+            update: ardia_state::actions::PageUpdate {
+                url: Some("https://hidden-0.example/live".into()),
+                ..Default::default()
+            },
+        })
+        .expect("the page commits");
+    assert_eq!(reconciled_mute(&world, &roaming, opened), None);
+
+    navigate(&world, &roaming, "https://elsewhere.example/");
+    assert_eq!(reconciled_mute(&world, &roaming, opened), Some(false));
+}

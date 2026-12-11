@@ -284,17 +284,13 @@ impl AppCoordinator {
 
     fn webkit_spec(&self, state: &BrowserState, tab: &TabId) -> Option<PageSpec> {
         let listed = state.tab(tab.as_str())?;
-        let url = listed
-            .live
-            .navigation
-            .clone()
-            .unwrap_or_else(|| listed.url.clone());
+        let url = webkit_destination(listed).to_owned();
         let generation = page::next_generation();
         Some(PageSpec {
             tab: tab.clone(),
             profile: state.engine_profile(&listed.profile_id),
             private: listed.is_incognito(),
-            muted: ardia_state::mute::silenced_at(state, listed, &url),
+            muted: webkit_silenced(state, listed),
             url,
             zoom: listed.zoom,
             inspectable: true,
@@ -511,8 +507,7 @@ impl AppCoordinator {
                     .applied_zoom
                     .insert(tab.clone(), listed.zoom);
             }
-            let silenced = ardia_state::mute::silenced(state, listed);
-            if muted != Some(silenced) {
+            if let Some(silenced) = webkit_mute_change(state, listed, muted) {
                 page::set_muted(&tab, silenced);
                 self.bridge
                     .lock()
@@ -2550,6 +2545,23 @@ mod tests {
         );
         assert_eq!(key_system_of("nope"), None);
     }
+}
+
+fn webkit_destination(listed: &ardia_state::tabs::Tab) -> &str {
+    listed.live.navigation.as_deref().unwrap_or(&listed.url)
+}
+
+fn webkit_silenced(state: &BrowserState, listed: &ardia_state::tabs::Tab) -> bool {
+    ardia_state::mute::silenced_at(state, listed, webkit_destination(listed))
+}
+
+fn webkit_mute_change(
+    state: &BrowserState,
+    listed: &ardia_state::tabs::Tab,
+    applied: Option<bool>,
+) -> Option<bool> {
+    let wanted = webkit_silenced(state, listed);
+    (applied != Some(wanted)).then_some(wanted)
 }
 
 #[cfg(test)]

@@ -590,7 +590,7 @@ function fieldOf(blank, at) {
     const bound = fieldBinding.exec(blank.slice(start + 1, expression));
     if (bound) {
       const [open] = enclosingBlock(blank, start + 1);
-      const member = /(?:^|\n)\s*(?:@\w+(?:\([^)]*\))?\s+|(?:public|private|fileprivate|internal|open|final|indirect)\s+)*(?:class|struct|enum|extension|actor)\s+(?!func\b|var\b|let\b)\w[^{};]*$/.test(blank.slice(statementStart(blank, open) + 1, open));
+      const member = /(?:^|\n)\s*(?:@\w+(?:\([^)]*\))?\s+|(?:public|private|fileprivate|internal|package|open|final|indirect|nonisolated|distributed)\s+)*(?:class|struct|enum|extension|actor)\s+(?!func\b|var\b|let\b)\w[^{};]*$/.test(blank.slice(statementStart(blank, open) + 1, open));
       return { start, from: start + 1 + bound.index, name: bound[2], local: bound[1] !== undefined && !member };
     }
     const [open] = enclosingBlock(blank, expression);
@@ -599,24 +599,21 @@ function fieldOf(blank, at) {
   }
 }
 
-function bodyAfter(blank, at) {
-  for (let i = at, depth = 0; i < blank.length && (blank[i] !== ";" || depth > 0); i++) {
+function bodyEnd(blank, at) {
+  for (let i = at, depth = 0; i < blank.length; i++) {
     if (blank[i] === "(" || blank[i] === "[") depth++;
     else if (blank[i] === ")" || blank[i] === "]") depth--;
-    else if (blank[i] === "{" && depth <= 0) return i + 1;
+    else if (blank[i] === "{" && depth <= 0) return enclosingBlock(blank, i + 1)[1];
+    else if (blank[i] === ";" && depth <= 0) return i;
   }
-  return at;
+  return blank.length;
 }
 
-function enclosingGroup(blank, at) {
-  const opens = [];
-  for (let i = at - 1, depth = 0; i >= 0; i--) {
-    if (")]}".includes(blank[i])) depth++;
-    else if ("([{".includes(blank[i]) && depth-- === 0) { opens.push(i); break; }
-  }
-  for (let i = opens[0] ?? blank.length, depth = 0; i < blank.length; i++) {
+function expressionEnd(blank, at) {
+  for (let i = at, depth = 0; i < blank.length; i++) {
     if ("([{".includes(blank[i])) depth++;
-    else if (")]}".includes(blank[i]) && --depth === 0) return i + 1;
+    else if (")]}".includes(blank[i]) && depth-- === 0) return i;
+    else if ((blank[i] === ";" || blank[i] === ",") && depth === 0) return i;
   }
   return blank.length;
 }
@@ -629,14 +626,16 @@ function withoutShadows(body, name, after) {
     [String.raw`\b(?:let|var)\s+(?:mut\s+)?${bare}\b(?!\s*[.[(])`, "binding"],
     [String.raw`(?<=(?:^|[;{}]|#[^\n]*\n)[\w\s]*)${pointerType}${bare}\b(?!\s*[.[(])`, "statement"],
     [String.raw`\bfor\s*\(?\s*(?:${pointerType})?${bare}\s+in\b|\^\s*(?:\w+\s*)?\([^(){}]*?${pointerType}${bare}\s*[,)]`, "body"],
-    [String.raw`(?<![|\w])\|(?:[^|;{}]*,)?\s*(?:mut\s+)?${bare}\s*(?::[^|,]*)?(?:,[^|]*)?\||\{\s*\(?(?:\s*\w+\s*,)*\s*${bare}\s*(?:,\s*\w+\s*)*\)?\s*in\b`, "group"],
+    [String.raw`(?<![|\w])\|(?:[^|;{}]*,)?\s*(?:mut\s+)?${bare}\s*(?::[^|,]*)?(?:,[^|]*)?\|`, "closure"],
+    [String.raw`\{\s*\(?(?:\s*\w+\s*,)*\s*${bare}\s*(?:,\s*\w+\s*)*\)?\s*in\b`, "trailing"],
   ].flatMap(([pattern, kind]) => [...body.matchAll(new RegExp(pattern, "g"))].map((match) => ({ index: match.index, length: match[0].length, kind })));
   let unshadowed = body;
   for (const { index, length, kind } of shadows) {
     if (index < after) continue;
     const head = body.slice(statementStart(body, index) + 1, index);
-    const conditional = kind === "body" || (kind === "binding" && /(?<!#)\b(?:if|while)\s+(?:[^;{}]*(?:,|&&)\s*)?$/.test(head));
-    const end = kind === "group" ? enclosingGroup(body, index + length) : enclosingBlock(body, conditional ? bodyAfter(body, index) : index)[1];
+    const conditional = kind === "body" || (kind === "binding" && /\b(?:if|while)\s+(?:[^;{}]*(?:,|&&)\s*)?(?:case\s+)?$/.test(head));
+    const end = kind === "closure" ? expressionEnd(body, index + length) : kind === "trailing" ? expressionEnd(body, index + 1)
+      : conditional ? bodyEnd(body, index) : enclosingBlock(body, index)[1];
     unshadowed = unshadowed.slice(0, index)
       + unshadowed.slice(index, end).replace(new RegExp(String.raw`(?<![\w.])${bare}\b`, "g"), (word) => " ".repeat(word.length))
       + unshadowed.slice(end);
@@ -742,7 +741,10 @@ test("the text field rule ignores labels, read-only fields, comments and strings
     "{ NSTextField *t = [NSTextField new]; t.usesSingleLineMode = YES; NSTextFieldCell *c = (NSTextFieldCell *)t.cell; c.scrollable = YES; }",
     "{ NSTextField *t = [NSTextField new]; x * t; t.usesSingleLineMode = YES; t.cell.scrollable = YES; }",
     "func make() { let field = NSTextField(frame: .zero)\n  if a { }\n  while let field = next() { field.usesSingleLineMode = false }\n  field.usesSingleLineMode = true\n  field.cell?.isScrollable = true\n}",
-    "fn f() { let t = NSTextField::new(mtm); xs.iter().for_each(|t| t.go()); t.setUsesSingleLineMode(true); t.cell().unwrap().setScrollable(true); }",
+    "fn f() { let t = NSTextField::new(mtm); xs.iter().for_each(|t| t.go()); let g = move |t: &X| t.go(); t.setUsesSingleLineMode(true); t.cell().unwrap().setScrollable(true); }",
+    "{ NSTextField *t = [NSTextField new]; for (NSTextField *t in xs) [t go]; t.usesSingleLineMode = YES; t.cell.scrollable = YES; }",
+    "nonisolated final class C: NSViewController { let field = NSTextField(frame: .zero)\n  func viewDidLoad() { self.field.usesSingleLineMode = true; self.field.cell?.isScrollable = true } }",
+    "func make() { let field = NSTextField(frame: .zero)\n  if case let field? = other { print(field) }\n  field.usesSingleLineMode = true\n  field.cell?.isScrollable = true\n}",
   ]) assert.deepEqual(wrappingTextFields(source), [], source);
   for (const source of [
     "fn f() { let t = NSTextField::new(mtm); { let t = other(); t.setUsesSingleLineMode(true); t.cell().unwrap().setScrollable(true); } }",

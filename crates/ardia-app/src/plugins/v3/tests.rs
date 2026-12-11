@@ -124,6 +124,19 @@ impl Recorded {
     fn take(&self) -> Vec<UiOp> {
         std::mem::take(&mut *self.ops.lock())
     }
+
+    fn hold_mounts(&self) -> HeldMounts<'_> {
+        self.hold_mounts.store(true, Ordering::Release);
+        HeldMounts(self)
+    }
+}
+
+struct HeldMounts<'a>(&'a Recorded);
+
+impl Drop for HeldMounts<'_> {
+    fn drop(&mut self) {
+        self.0.hold_mounts.store(false, Ordering::Release);
+    }
 }
 
 struct World {
@@ -408,7 +421,7 @@ fn turning_on_from_settings_reports_running_only_once_the_start_settles_not_when
         v3: Some(&world.manager),
     };
     let off = route.detail("notes").expect("a page for your own plugin");
-    world.sink.hold_mounts.store(true, Ordering::Release);
+    let held = world.sink.hold_mounts();
     let before = world.env.changed.load(Ordering::Acquire);
     route.turn_on("notes", &off.access_hash);
     assert_eq!(world.wait_for_storage("notes", "started"), json!(true));
@@ -423,7 +436,7 @@ fn turning_on_from_settings_reports_running_only_once_the_start_settles_not_when
     );
     assert!(!world.manager.settled());
     assert!(route.detail("notes").is_some_and(|mid| !mid.active));
-    world.sink.hold_mounts.store(false, Ordering::Release);
+    drop(held);
     world.wait_for_changes(before + 1);
     assert!(world.manager.running("notes").is_some());
     assert!(

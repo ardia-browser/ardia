@@ -67,11 +67,18 @@ reaches Ardia two ways (`spec/automation.md`, `spec/control-socket.md`):
   program waits for you to allow it in the doorbell Ardia shows (`spec/automation.md` › Who the program is). On Linux the doorbell keys a program by its path and a SHA-256 of the file it runs (› Who the program is (Linux)). Test instances admit every process of the user.
 - **The engine's token connection** carries `ardia browse`. It listens on loopback with a token written to
   `ArdiaControl.json`, which the user's own processes can read. It is a full DevTools client of the browser, the same
-  as a `--remote-debugging-port` client (the owner's decision, #2807): every CDP domain and method, every target
-  (`chrome://` and WebUI pages, extension pages, service workers, the browser target), every URL and browser context,
-  and local files, so `ardia browse upload` (`DOM.setFileInputFiles`), `download` and `wait --download`
-  (`Browser.setDownloadBehavior`), emulation on any tab, cookies, storage, request interception, screencasts and the
-  debugger all work. Events and replies pass through unchanged.
+  as a `--remote-debugging-port` client (the owner's decision, #2807), with one limit added since (#5813, #5922):
+  private stays private. On a tab in a regular profile, every CDP domain and method, every URL and local files, so
+  `ardia browse upload` (`DOM.setFileInputFiles`), emulation on any tab, cookies and storage through the tab, request
+  interception, screencasts and the debugger all work, and events and replies pass through unchanged. What the engine
+  refuses is what would reach into another profile (`spec/control-socket.md` › Private stays private on the token
+  connection too): a private profile's tabs, WebUI and `chrome://` pages, any `browserContextId`, and the browser-target
+  commands that act on every profile at once (`Fetch.enable`, `Security.enable`, `Browser.setDownloadBehavior`,
+  `Browser.cancelDownload`, `Browser.*Permission*`, the browser-wide cookie calls). So `ardia browse download` and
+  `wait --download` (`Browser.setDownloadBehavior`) and `set permission` (`Browser.setPermission`) do not work on this
+  connection: they fail with `policy_refused` and the reason `on the browser target`, and the command says Ardia blocks
+  them on purpose, that updating Ardia won't lift it, and what to do instead (fetch a public file with
+  `read --http --raw`, otherwise ask the user to save it). A download path limited to one tab would need an engine change.
 
   The control socket's `control.devtoolsEndpoint` hands out the port and token, only to programs the socket admitted
   (the doorbell's rule, `spec/control-socket.md` › The DevTools token). The command doesn't use it yet. Next it will,

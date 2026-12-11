@@ -239,6 +239,8 @@ ardia browse download "text=Export CSV" ./export.csv    # click and save what it
 ardia browse wait --download ./report.pdf               # wait for the next download
 ```
 
+Ardia blocks both on purpose. Saving a download is a browser-wide setting that would change downloads for every profile, private ones included, so the command fails with `policy_refused` and says so. Updating Ardia doesn't lift it. For a public file, `ardia browse read --http --raw <url>` fetches it; otherwise save the file yourself.
+
 ## Wait for things
 
 Actions already wait for the page to settle, so you rarely need `wait`. When you do:

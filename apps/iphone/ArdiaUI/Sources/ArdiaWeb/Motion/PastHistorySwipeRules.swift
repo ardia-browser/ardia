@@ -33,6 +33,16 @@ nonisolated public struct PastHistorySwipeRules: Hashable, Sendable {
     return isArmed(distance: distance, wasArmed: wasArmed) && velocity > -50
   }
 
+  public static func landing(closing id: String, in line: [String]) -> String? {
+    guard let index = line.firstIndex(of: id) else { return nil }
+    if line.indices.contains(index + 1) { return line[index + 1] }
+    return index > 0 ? line[index - 1] : nil
+  }
+
+  public static func landingOffset(distance: Double, width: Double) -> Double {
+    -parallax * max(width - distance, 0)
+  }
+
   public static func progress(distance: Double, width: Double) -> Double {
     guard width > 0 else { return 0 }
     return min(max(distance / width, 0), 1)

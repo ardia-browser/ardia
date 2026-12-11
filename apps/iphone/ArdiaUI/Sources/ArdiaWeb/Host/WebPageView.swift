@@ -64,7 +64,10 @@ public final class PageContainerView: UIView {
 
   func host(_ webView: WKWebView?, tab: WebTab?) {
     guard hosted !== webView else { return }
-    if let hosted, hosted.superview === self { hosted.removeFromSuperview() }
+    if let hosted, hosted.superview === self {
+      self.tab?.edgeSwipe?.restore()
+      hosted.removeFromSuperview()
+    }
     hosted = webView
     self.tab = tab
     guard let webView else { return }

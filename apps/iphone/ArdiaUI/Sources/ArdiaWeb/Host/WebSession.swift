@@ -360,6 +360,19 @@ public final class WebSession {
     model?.closeTab(id: tab.id)
   }
 
+  func swipeLanding(for tab: WebTab) -> SwipeLanding {
+    guard let model else { return .page(nil) }
+    let tabs = model.tabs.tabs
+    let line = tabs.filter { $0.isPrivate == tab.isPrivate }.map(\.id)
+    let id = PastHistorySwipeRules.landing(closing: tab.id, in: line)
+      ?? (tab.isPrivate ? tabs.filter { !$0.isPrivate }.max { $0.lastActiveMs < $1.lastActiveMs }?.id : nil)
+    guard let id, let landing = tabs.first(where: { $0.id == id }) else {
+      return .start(look: model.spaceLook, incognito: tab.isPrivate)
+    }
+    guard landing.hasPage else { return .start(look: model.spaceLook, incognito: landing.isPrivate) }
+    return .page(snapshots.image(for: id))
+  }
+
   func openExternal(_ url: URL) {
     UIApplication.shared.open(url, options: [:]) { [weak self] opened in
       if !opened { self?.model?.toasts.show(.noAppCanOpen()) }

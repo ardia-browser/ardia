@@ -158,6 +158,14 @@ import Testing
     #expect(PastHistorySwipeRules.commits(distance: 55, velocity: 700, wasArmed: false))
     #expect(!PastHistorySwipeRules.commits(distance: 40, velocity: 900, wasArmed: false))
   }
+
+  @Test func `the page under the swipe is the tab the close selects`() {
+    let line = ["a", "b", "c"]
+    #expect(PastHistorySwipeRules.landing(closing: "b", in: line) == "c")
+    #expect(PastHistorySwipeRules.landing(closing: "c", in: line) == "b")
+    #expect(PastHistorySwipeRules.landing(closing: "a", in: ["a"]) == nil)
+    #expect(PastHistorySwipeRules.landing(closing: "x", in: line) == nil)
+  }
 }
 
 @Suite struct DownloadActivityPacingTests {

@@ -22,20 +22,21 @@ struct Cache {
     windows_loading: bool,
     thumbs: HashMap<String, (Arc<gpui::Image>, Instant)>,
     thumbs_loading: bool,
+    #[cfg(any(test, target_os = "macos"))]
     preview_picker: String,
+    #[cfg(any(test, target_os = "macos"))]
     previews_counted: std::collections::HashSet<String>,
 }
 
+#[cfg(any(test, target_os = "macos"))]
 #[derive(Clone)]
 struct PreviewBatch {
-    #[cfg(any(test, target_os = "macos"))]
     consent: crate::counted::Token,
-    #[cfg(any(test, target_os = "macos"))]
     asked: usize,
-    #[cfg(any(test, target_os = "macos"))]
     started: Instant,
 }
 
+#[cfg(any(test, target_os = "macos"))]
 impl PreviewBatch {
     fn first_of(cache: &mut Cache, picker: &str, ids: &[String]) -> Option<Self> {
         if cache.preview_picker != picker {
@@ -47,11 +48,8 @@ impl PreviewBatch {
             .previews_counted
             .insert(segment.to_owned())
             .then(|| Self {
-                #[cfg(any(test, target_os = "macos"))]
                 consent: crate::counted::token(),
-                #[cfg(any(test, target_os = "macos"))]
                 asked: ids.len(),
-                #[cfg(any(test, target_os = "macos"))]
                 started: Instant::now(),
             })
     }
@@ -570,9 +568,12 @@ pub fn thumbnails(
                     .get(id)
                     .is_none_or(|(_, at)| at.elapsed() >= PREVIEW_REFRESH)
             });
+        #[cfg(target_os = "macos")]
         let batch = stale
             .then(|| PreviewBatch::first_of(cache, picker, ids))
             .flatten();
+        #[cfg(not(target_os = "macos"))]
+        let batch = None::<()>;
         if stale {
             cache.thumbs_loading = true;
         }
@@ -582,7 +583,7 @@ pub fn thumbnails(
         #[cfg(target_os = "macos")]
         mac::capture(ids.to_vec(), width, batch, notify);
         #[cfg(not(target_os = "macos"))]
-        let _ = (notify, batch);
+        let _ = (notify, batch, picker);
     }
     found
 }

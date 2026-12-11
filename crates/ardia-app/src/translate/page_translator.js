@@ -9,6 +9,9 @@ if (!window[KEY]) {
   const MAX_RETRIES = 2;
   const MARGIN = 300;
   const COMPACT_AT = 1024;
+  const MAX_SORTED = 2000;
+  const EAGER_CHARS = 150000;
+  const EAGER_BLOCKS = 3000;
   const ENDS_IN_SPACE = /\s$/;
   const STARTS_WITH_SPACE = /^\s/;
   const SPACE_RUN = /[ \t\n\r\f]+/g;
@@ -48,8 +51,9 @@ if (!window[KEY]) {
     queue: [],
     head: 0,
     behind: [],
-    hidden: [],
     queued: new Set(),
+    eagerChars: 0,
+    eagerBlocks: 0,
     retries: new WeakMap(),
     watched: new WeakSet(),
     watchedCount: 0,
@@ -64,7 +68,7 @@ if (!window[KEY]) {
       for (let n = w.nextNode(), i = 0; n && text.length < 2500 && i < 20000; n = w.nextNode(), i++) if (eligible(n)) text += n.nodeValue.trim() + " ";
       return { lang: document.documentElement.lang || "", text, active: this.active };
     },
-    enqueue(block, eager) {
+    enqueue(block, eager, size) {
       if (this.queued.has(block)) return;
       const r = block.getBoundingClientRect();
       const shown = r.width || r.height;
@@ -73,11 +77,11 @@ if (!window[KEY]) {
         (nearScreen(r, 0) ? this.front : this.soon).push(block);
         return;
       }
-      if (eager) {
+      if (eager && shown && this.eagerBlocks < EAGER_BLOCKS && this.eagerChars + size <= EAGER_CHARS) {
         this.queued.add(block);
-        if (!shown) this.hidden.push(block);
-        else if (r.bottom < -MARGIN) this.behind.push(block);
-        else this.queue.push(block);
+        this.eagerBlocks++;
+        this.eagerChars += size;
+        (r.bottom < -MARGIN ? this.behind : this.queue).push(block);
       }
       if (!this.watched.has(block) && this.watchedCount < MAX_WATCHED) {
         this.watched.add(block);
@@ -89,6 +93,13 @@ if (!window[KEY]) {
       if (!this.watched.delete(block)) return;
       this.watchedCount--;
       this.visibility.unobserve(block);
+    },
+    refresh() {
+      const near = this.front.concat(this.soon).filter((block) => this.queued.has(block));
+      const sorted = near.slice(0, MAX_SORTED);
+      const visible = new Set(sorted.filter((block) => block.isConnected && nearScreen(block.getBoundingClientRect(), 0)));
+      this.front = [...visible];
+      this.soon = near.filter((block) => !visible.has(block));
     },
     onScreen() {
       return this.front.concat(this.soon).filter((block) => this.queued.has(block)).length;
@@ -113,21 +124,21 @@ if (!window[KEY]) {
         const block = this.behind.pop();
         if (this.queued.has(block)) return block;
       }
-      while (this.hidden.length) {
-        const block = this.hidden.shift();
-        if (this.queued.has(block)) return block;
-      }
       return null;
     },
     track(node, eager) {
-      const blocks = new Set();
+      const blocks = new Map();
+      const add = (n) => {
+        const b = blockOf(n.parentElement);
+        blocks.set(b, (blocks.get(b) || 0) + n.nodeValue.length);
+      };
       if (node.nodeType === 3) {
-        if (eligible(node)) blocks.add(blockOf(node.parentElement));
+        if (eligible(node)) add(node);
       } else if (node.nodeType === 1 && !skipped(node)) {
         const w = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
-        for (let n = w.nextNode(); n; n = w.nextNode()) if (eligible(n)) blocks.add(blockOf(n.parentElement));
+        for (let n = w.nextNode(); n; n = w.nextNode()) if (eligible(n)) add(n);
       }
-      for (const b of blocks) this.enqueue(b, eager);
+      for (const [b, size] of blocks) this.enqueue(b, eager, size);
     },
     pieces(block) {
       const out = [];
@@ -182,6 +193,7 @@ if (!window[KEY]) {
     },
     next(token, max, maxChars, screen) {
       if (!this.active || this.token !== token) return { passages: [], more: false, gone: true, done: 0, total: 0 };
+      this.refresh();
       const passages = [];
       let chars = 0;
       while (this.queued.size && passages.length < max && chars < maxChars) {
@@ -251,8 +263,8 @@ if (!window[KEY]) {
       this.queue = [];
       this.head = 0;
       this.behind = [];
-      this.hidden = [];
       this.queued = new Set();
+      this.eagerChars = this.eagerBlocks = 0;
       this.watched = new WeakSet();
       this.retries = new WeakMap();
       this.watchedCount = this.done = 0;

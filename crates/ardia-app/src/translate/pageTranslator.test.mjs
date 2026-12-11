@@ -7,6 +7,7 @@ import { after, before, test } from "node:test";
 
 const INSTALL = readFileSync(new URL("./page_translator.js", import.meta.url), "utf8");
 const TOKEN = "t-1";
+const REQUEST_MS = 20000;
 
 function playwrightChromes() {
   const out = [];
@@ -65,6 +66,15 @@ class Browser {
     this.profile = profile;
     this.seq = 0;
     this.waiting = new Map();
+    this.gone = null;
+    const fail = (why) => {
+      this.gone ??= new Error(why);
+      for (const waiter of this.waiting.values()) waiter.reject(this.gone);
+      this.waiting.clear();
+    };
+    socket.onclose = () => fail("Chrome closed the DevTools connection");
+    socket.onerror = () => fail("the DevTools connection failed");
+    child.on("exit", (code) => fail(`Chrome exited (${code})`));
     socket.onmessage = (event) => {
       const message = JSON.parse(event.data);
       const waiter = this.waiting.get(message.id);
@@ -76,9 +86,20 @@ class Browser {
   }
 
   send(method, params = {}, sessionId) {
+    if (this.gone) return Promise.reject(this.gone);
     const id = ++this.seq;
-    this.socket.send(JSON.stringify({ id, method, params, sessionId }));
-    return new Promise((resolve, reject) => this.waiting.set(id, { resolve, reject }));
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.waiting.delete(id);
+        reject(new Error(`${method} got no answer from Chrome in ${REQUEST_MS} ms`));
+      }, REQUEST_MS);
+      const settle = (done) => (value) => {
+        clearTimeout(timer);
+        done(value);
+      };
+      this.waiting.set(id, { resolve: settle(resolve), reject: settle(reject) });
+      this.socket.send(JSON.stringify({ id, method, params, sessionId }));
+    });
   }
 
   async page(html) {
@@ -126,10 +147,10 @@ class Page {
     return batch;
   }
 
-  async drain(screen = false) {
+  async drain(screen = false, maxChars = 600) {
     const passages = [];
     for (let round = 0; round < 500; round++) {
-      const batch = await this.batch(24, 600, screen);
+      const batch = await this.batch(24, maxChars, screen);
       passages.push(...batch.passages.map(([, pieces]) => pieces.map(([, text]) => text)));
       if (!batch.more) return passages;
     }
@@ -140,7 +161,7 @@ class Page {
     return this.eval(`(() => {
       const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
       const left = [];
-      for (let n = w.nextNode(); n; n = w.nextNode()) if (/\\p{L}/u.test(n.nodeValue) && !n.nodeValue.trim().startsWith("EN:")) left.push(n.nodeValue.trim());
+      for (let n = w.nextNode(); n; n = w.nextNode()) if (/\\p{L}/u.test(n.nodeValue) && n.parentElement.getClientRects().length && !n.nodeValue.trim().startsWith("EN:")) left.push(n.nodeValue.trim());
       return left;
     })()`);
   }
@@ -173,10 +194,10 @@ before(async () => {
 
 after(() => browser?.close());
 
-const pageTest = (name, body) =>
+const pageTest = (name, body, html = LONG_PAGE) =>
   test(name, async () => {
     if (!browser) return console.log(`no Chrome or Chromium here, so "${name}" didn't run`);
-    await body(await browser.page(LONG_PAGE));
+    await body(await browser.page(html));
   });
 
 pageTest("the first pass stops at the screen and the next pass takes the whole page", async (page) => {
@@ -204,8 +225,22 @@ pageTest("what's on screen goes first and what's above it goes last, nearest fir
   assert.ok(at(passages, "número 39 ") < at(passages, "número 19 "));
   assert.ok(at(passages, "número 19 ") < at(passages, "número 0 "));
   assert.ok(at(passages, "número 0 ") < at(passages, "Inicio"));
-  assert.deepEqual(passages.slice(-2).map((pieces) => pieces.join("")), ["Menú escondido", "Faltan diez segundos"], "hidden text waits until everything shown is done");
+  assert.equal(at(passages, "Menú escondido"), -1, "hidden text waits until it is shown");
   assert.deepEqual(await page.untranslated(), []);
+  await page.eval(`scrollTo(0, 0); document.querySelector("nav").hidden = false; true`);
+  await page.frames();
+  assert.ok(at(await page.drain(), "Menú escondido") >= 0);
+});
+
+pageTest("blocks that scroll onto the screen go before what scrolled off it", async (page) => {
+  await page.call("start", TOKEN);
+  await page.batch(1);
+  await page.eval(`scrollBy(0, 700); true`);
+  await page.frames();
+  const next = (await page.batch(3)).passages.map(([, pieces]) => pieces.map(([, text]) => text).join(""));
+  assert.ok(next.length > 0);
+  assert.ok(!next.some((text) => /número [01] /.test(text)), `what scrolled off waits for what scrolled on: ${JSON.stringify(next)}`);
+  assert.ok(next.some((text) => /número 2 /.test(text)), `the paragraph that came from the margin is on screen now: ${JSON.stringify(next)}`);
 });
 
 pageTest("a block scrolled into view jumps ahead of the rest of the page", async (page) => {
@@ -258,3 +293,45 @@ pageTest("text that keeps changing off screen or hidden waits until it comes int
   assert.ok(at(await page.drain(), "Faltan nueve segundos") >= 0);
   assert.deepEqual(await page.untranslated(), []);
 });
+
+const LONG_PARAGRAPH = "Este párrafo tiene suficiente texto para contar en el presupuesto de la traducción de fondo. ";
+const HUGE_PAGE = `<!doctype html><html lang="es"><body style="margin:0;font:16px/1.4 sans-serif">
+${Array.from({ length: 2000 }, (_, i) => `<p id="h${i}">${i} ${LONG_PARAGRAPH}</p>`).join("")}
+${Array.from({ length: 3000 }, (_, i) => `<div hidden>Bloque escondido ${i}</div>`).join("")}</body></html>`;
+
+pageTest(
+  "a huge page is translated in the background only up to its budget, and the rest waits for the reader",
+  async (page) => {
+    await page.call("start", TOKEN);
+    await page.drain(true, 100000);
+    const background = await page.drain(false, 100000);
+    const chars = background.flat().join("").length;
+    assert.ok(chars <= 150000, `the background pass stays within its character budget: ${chars}`);
+    assert.ok(chars >= 100000, `the background pass still covers a long article and more: ${chars}`);
+    assert.equal(at(background, "Bloque escondido"), -1, "hidden blocks are never translated in the background");
+    assert.equal(at(background, "1999 "), -1, "text past the budget is left for the reader");
+    await page.eval(`document.getElementById("h1999").scrollIntoView(); true`);
+    await page.frames();
+    assert.ok(at(await page.drain(false, 100000), "1999 ") >= 0, "text past the budget is translated once the reader gets there");
+  },
+  HUGE_PAGE,
+);
+
+const TINY_PAGE = `<!doctype html><html lang="es"><body style="margin:0;font:16px/1.4 sans-serif">
+${Array.from({ length: 4000 }, (_, i) => `<p id="t${i}">Hola ${i}</p>`).join("")}</body></html>`;
+
+pageTest(
+  "a page of thousands of tiny blocks is translated in the background only up to its block budget",
+  async (page) => {
+    await page.call("start", TOKEN);
+    const onScreen = await page.drain(true, 100000);
+    const background = await page.drain(false, 100000);
+    assert.ok(background.length <= 3000, `the background pass stays within its block budget: ${background.length}`);
+    assert.ok(background.length + onScreen.length < 4000);
+    assert.equal(at(background, "Hola 3999"), -1);
+    await page.eval(`document.getElementById("t3999").scrollIntoView(); true`);
+    await page.frames();
+    assert.ok(at(await page.drain(false, 100000), "Hola 3999") >= 0);
+  },
+  TINY_PAGE,
+);

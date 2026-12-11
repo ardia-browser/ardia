@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { loadavg } from "node:os";
@@ -13,7 +14,9 @@ export const USAGE = `Speedometer 3.x across Chromium browsers, interleaved and 
   node scripts/benchmarks/desktop/speedometer.mjs report --out <dir> [--json <file>] [--md <file>]
 
   --suite <dir>          a checkout of github.com/WebKit/Speedometer (branch release/3.1), served locally
-  --out <dir>            results: runs.jsonl (one line per finished run), load.log, each run's profile
+  --out <dir>            results: runs.jsonl (one line per finished run), load.log, each run's profile. Running again
+                         with the same --out resumes it, and refuses when its runs were measured with another app,
+                         build, --iterations, --suites, --settle, --env, --args or --preload
   --app <name>=<path>    repeatable. A name starting with "ardia" launches as Ardia (ARDIA_BACKGROUND=1,
                          ARDIA_DATA_DIR, ARDIA_REMOTE_DEBUGGING_PORT); any other as a Chromium browser with
                          --user-data-dir and --remote-debugging-port. Never a bundle in /Applications
@@ -86,7 +89,7 @@ export function launchArgs(name, { home, port, extra = [] }) {
   const shared = ["--no-first-run", "--no-default-browser-check", "--password-store=basic", "--use-mock-keychain",
     "--disable-backgrounding-occluded-windows", "--mute-audio"];
   if (isArdia(name)) return ["--no-onboarding", ...shared, ...extra];
-  return [`--user-data-dir=${join(home, "udd")}`, `--remote-debugging-port=${port}`, "--remote-allow-origins=*", ...shared,
+  return [`--user-data-dir=${join(home, "udd")}`, `--remote-debugging-port=${port}`, ...shared,
     `--window-size=${WINDOW.w},${WINDOW.h}`, `--window-position=${WINDOW.x},${WINDOW.y}`, ...extra, "about:blank"];
 }
 
@@ -104,6 +107,14 @@ export function launchEnv(name, { home, port, extra = [] }) {
 export function positiveInteger(name, value, max = Number.MAX_SAFE_INTEGER) {
   if (!/^[1-9]\d*$/.test(String(value)) || Number(value) > max) throw new Error(`--${name} must be a whole number from 1 to ${max}, got ${value}`);
   return Number(value);
+}
+
+export function runIdentity(fields) {
+  return createHash("sha256").update(JSON.stringify(fields)).digest("hex").slice(0, 16);
+}
+
+export function staleRuns(done, identities) {
+  return [...new Set(done.filter((r) => identities.has(r.name) && r.identity !== identities.get(r.name)).map((r) => `${r.name} round ${r.round + 1}`))];
 }
 
 export function quantile(sorted, q) {
@@ -232,8 +243,18 @@ function connect(url) {
     pending.clear();
   };
   const opened = new Promise((done, fail) => {
-    ws.onopen = done;
-    ws.onerror = () => fail(new Error(`DevTools connection to ${url} failed`));
+    const timer = setTimeout(() => {
+      ws.close();
+      fail(new Error(`DevTools connection to ${url} timed out`));
+    }, 15000);
+    ws.onopen = () => {
+      clearTimeout(timer);
+      done();
+    };
+    ws.onerror = () => {
+      clearTimeout(timer);
+      fail(new Error(`DevTools connection to ${url} failed`));
+    };
   });
   const send = async (method, params = {}, timeout = 15000) => {
     if (closed) throw new Error(`${method}: the DevTools connection closed`);
@@ -329,6 +350,7 @@ function processRows() {
 
 async function quit(pid, port, app) {
   const version = await json(port, "/json/version");
+  const alive = (p) => spawnSync("kill", ["-0", String(p)]).status === 0;
   if (version?.webSocketDebuggerUrl) {
     try {
       const browser = await connect(version.webSocketDebuggerUrl);
@@ -336,8 +358,8 @@ async function quit(pid, port, app) {
       browser.close();
     } catch {}
   }
-  for (let i = 0; i < 100 && spawnSync("kill", ["-0", String(pid)]).status === 0; i++) await sleep(100);
-  const left = [...new Set([...treePids(pid), ...bundlePids(processRows(), app)])].filter((p) => spawnSync("kill", ["-0", String(p)]).status === 0);
+  if (pid > 1) for (let i = 0; i < 100 && alive(pid); i++) await sleep(100);
+  const left = [...new Set([...(pid > 1 ? treePids(pid) : []), ...bundlePids(processRows(), app)])].filter((p) => p > 1 && alive(p));
   if (left.length) spawnSync("kill", ["-KILL", ...left.map(String)]);
 }
 
@@ -346,12 +368,12 @@ let current = null;
 function quitOnSignal(signal) {
   process.once(signal, () => {
     const running = current;
-    log(`${signal}: quitting${running ? ` pid ${running.pid}` : ""}`);
+    log(`${signal}: quitting${running ? ` ${running.pid ? `pid ${running.pid}` : running.app}` : ""}`);
     (running ? quit(running.pid, running.port, running.app) : Promise.resolve()).finally(() => process.exit(130));
   });
 }
 
-async function runOnce({ name, app, round, out, port, pagePort, opt, env, args, preload }) {
+async function runOnce({ name, app, round, out, port, pagePort, opt, env, args, preload, identity }) {
   const { version, executable } = bundleVersion(app);
   if (mainPid(executable).length) throw new Error(`${name} is already running from ${app}`);
   if (await json(port, "/json/version")) throw new Error(`port ${port} is already taken`);
@@ -362,15 +384,16 @@ async function runOnce({ name, app, round, out, port, pagePort, opt, env, args, 
   const environment = launchEnv(name, { home, port, extra: env });
   const argv = ["-g", "-n", ...Object.entries(environment).flatMap(([k, v]) => ["--env", `${k}=${v}`]), "-a", app, "--args", ...launchArgs(name, { home, port, extra: args })];
   const startedAt = Date.now();
+  current = { pid: 0, port, app };
   execFileSync("open", argv);
   let pid = 0;
   for (let i = 0; i < 600 && !pid; i++) [pid] = mainPid(executable), pid || (await sleep(50));
   if (!pid) {
-    const strays = bundlePids(processRows(), app);
-    if (strays.length) spawnSync("kill", ["-KILL", ...strays.map(String)]);
+    await quit(0, port, app);
+    current = null;
     throw new Error(`${name} didn't start`);
   }
-  const result = { name, version, round, pid, startedAt: new Date(startedAt).toISOString(), ok: false };
+  const result = { name, version, round, pid, startedAt: new Date(startedAt).toISOString(), identity, ok: false };
   current = { pid, port, app };
   try {
     let browserUrl = null;
@@ -443,7 +466,13 @@ async function run(opt) {
   const out = resolve(opt.out);
   mkdirSync(out, { recursive: true });
   const runsFile = join(out, "runs.jsonl");
+  const preloads = new Map(apps.map(({ name }) => [name, (preload.get(name) ?? []).map((f) => resolve(f))]));
+  const identities = new Map(apps.map(({ name, app }) => [name, runIdentity({ app, version: bundleVersion(app).version, iterations: opt.iterations,
+    suites: opt.suites ?? "", settle: opt.settle, env: env.get(name) ?? [], args: args.get(name) ?? [],
+    preload: preloads.get(name).map((f) => createHash("sha256").update(readFileSync(f)).digest("hex")) })]));
   const done = existsSync(runsFile) ? readFileSync(runsFile, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((r) => r.ok) : [];
+  const stale = staleRuns(done, identities);
+  if (stale.length) throw new Error(`${runsFile} holds runs measured another way (${stale.join(", ")}): use a new --out`);
   const server = await serve(opt.suite, opt.pagePort);
   quitOnSignal("SIGINT");
   quitOnSignal("SIGTERM");
@@ -456,7 +485,7 @@ async function run(opt) {
         const { app } = apps.find((a) => a.name === name);
         log(`round ${round + 1}/${opt.rounds}: ${name}`);
         const result = await runOnce({ name, app, round, out, port: opt.port, pagePort: opt.pagePort, opt, env: env.get(name) ?? [], args: args.get(name) ?? [],
-          preload: (preload.get(name) ?? []).map((f) => resolve(f)) });
+          preload: preloads.get(name), identity: identities.get(name) });
         appendFileSync(runsFile, JSON.stringify(result) + "\n");
         log(result.ok ? `${name}: ${result.score.toFixed(2)} ± ${result.delta.toFixed(2)} in ${result.seconds.toFixed(1)} s` : `${name} failed: ${result.error}`);
       }
@@ -517,7 +546,7 @@ async function main() {
   process.stdout.write(table + "\n");
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   main().then(() => process.exit(0), (e) => {
     log(e.message);
     process.exit(1);

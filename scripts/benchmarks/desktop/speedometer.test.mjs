@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { bundlePids, cpuDelta, positiveInteger, RUN_TO_END, serve, suiteFile, cpuSeconds, launchArgs, launchEnv, markdown, pairs, processKind, report, rotation, scoreFromMetrics, summarize } from "./speedometer.mjs";
+import { bundlePids, cpuDelta, positiveInteger, RUN_TO_END, runIdentity, serve, staleRuns, suiteFile, cpuSeconds, launchArgs, launchEnv, markdown, pairs, processKind, report, rotation, scoreFromMetrics, summarize } from "./speedometer.mjs";
 
 test("every app leads one round in turn", () => {
   assert.deepEqual(rotation(["a", "b", "c"], 0), ["a", "b", "c"]);
@@ -27,6 +27,7 @@ test("Ardia launches in its own background mode, every other app as plain Chromi
   assert.ok(launchArgs("ardia", { home: "/h", port: 9 }).includes("--no-onboarding"));
   const chrome = launchArgs("chrome", { home: "/h", port: 9, extra: ["--x"] });
   assert.ok(chrome.includes("--user-data-dir=/h/udd") && chrome.includes("--remote-debugging-port=9") && chrome.includes("--x"));
+  assert.ok(!chrome.some((a) => a.startsWith("--remote-allow-origins")), "no web origin may drive the instance");
   for (const name of ["ardia", "helium"]) assert.ok(launchArgs(name, { home: "/h", port: 9 }).includes("--disable-backgrounding-occluded-windows"));
 });
 
@@ -153,4 +154,20 @@ test("the suite server serves files inside the checkout and nothing outside it",
   } finally {
     server.close();
   }
+});
+
+test("a resumed out dir refuses runs measured with another app, build or setting", () => {
+  const base = { app: "/s/A.app", version: "1", iterations: 10, suites: "", settle: 20, env: [], args: [], preload: [] };
+  const id = runIdentity(base);
+  assert.equal(runIdentity({ ...base }), id);
+  for (const change of [{ app: "/s/B.app" }, { version: "2" }, { iterations: 5 }, { suites: "TodoMVC-React" }, { args: ["--x"] }, { preload: ["abc"] }])
+    assert.notEqual(runIdentity({ ...base, ...change }), id, JSON.stringify(change));
+  const identities = new Map([["ardia", id]]);
+  const done = [
+    { name: "ardia", round: 0, identity: id },
+    { name: "ardia", round: 1, identity: "old" },
+    { name: "ardia", round: 2 },
+    { name: "chrome", round: 0, identity: "anything" },
+  ];
+  assert.deepEqual(staleRuns(done, identities), ["ardia round 2", "ardia round 3"]);
 });

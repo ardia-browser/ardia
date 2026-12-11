@@ -96,12 +96,13 @@ profile change rebuilds every object file (about 5 hours on a Mac mini, beyond a
 budget), and training needs a second, instrumented build. The steps:
 
 1. Instrumented tree: `chrome_pgo_phase=1`, `symbol_level=0`, `enable_resource_allowlist_generation=false`, in its own
-   out dir beside `out/Release_GN_arm64` (never in it), built through `scripts/agent/engine-build` under the chromium
-   lock.
-2. Training: the instrumented framework bundled into a scratch Ardia (`build-gpui-macos.sh --framework`), driven by
-   this harness with `LLVM_PROFILE_FILE=<dir>/%2m.profraw` passed through `--env` and `--no-sandbox` through `--args`
-   (sandboxed renderers can't write their profiles), over Speedometer 3.1, JetStream 3 and MotionMark, plus a
-   page-load set.
+   out dir beside `out/Release_GN_arm64` (never in it). `scripts/agent/engine-build` only builds the out dir that
+   `scripts/lib/paths.sh` names, so it first needs a way to pick and generate a second one under the chromium lock;
+   that change comes with the PGO work, not this harness.
+2. Training: the instrumented framework bundled into a scratch Ardia (`build-gpui-macos.sh --framework`), with
+   `LLVM_PROFILE_FILE=<dir>/%2m.profraw` passed through `--env` and `--no-sandbox` through `--args` (sandboxed
+   renderers can't write their profiles). This harness drives the Speedometer 3.1 share; JetStream 3, MotionMark and
+   a page-load set need drivers of their own (Helium runs all of them through crossbench).
 3. `llvm-profdata merge` from the tree's own toolchain into `ardia.profdata`, then `pgo_data_path` in
    `gn_defines.sh` for a `chrome_pgo_phase=2` build.
 4. Measure that engine against `main`'s with this harness, interleaved, and land it only if it beats `main` by more

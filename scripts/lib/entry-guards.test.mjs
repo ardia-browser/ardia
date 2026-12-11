@@ -18,6 +18,7 @@ const GUARDED = [
   "scripts/lib/release-note.mjs",
   "scripts/benchmarks/desktop/gate-verdict.mjs",
   "scripts/benchmarks/desktop/bench-sweep.mjs",
+  "scripts/benchmarks/desktop/speedometer.mjs",
   "scripts/release/preflight.mjs",
   "scripts/lint-pipefail-readers.mjs",
   "scripts/engine/upstream-pins.mjs",

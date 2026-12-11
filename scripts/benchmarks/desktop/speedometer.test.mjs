@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { appFingerprint, bundlePids, cpuDelta, RunAborted, suiteFingerprint, waitUnlessFailed, positiveInteger, RUN_TO_END, runIdentity, serve, staleRuns, suiteFile, cpuSeconds, launchArgs, launchEnv, markdown, pairs, processKind, report, rotation, scoreFromMetrics, summarize } from "./speedometer.mjs";
+import { appFingerprint, bundlePids, bundleVersion, plistStrings, readPlist, cpuDelta, RunAborted, suiteFingerprint, waitUnlessFailed, positiveInteger, RUN_TO_END, runIdentity, serve, staleRuns, suiteFile, cpuSeconds, launchArgs, launchEnv, markdown, pairs, processKind, report, rotation, scoreFromMetrics, summarize } from "./speedometer.mjs";
 
 test("every app leads one round in turn", () => {
   assert.deepEqual(rotation(["a", "b", "c"], 0), ["a", "b", "c"]);
@@ -220,4 +221,37 @@ test("the suite's identity follows its files, not its git metadata", () => {
   assert.equal(suiteFingerprint(root), first);
   writeFileSync(join(root, "resources", "tests.mjs"), "suites v2");
   assert.notEqual(suiteFingerprint(root), first);
+});
+
+test("Info.plist strings are read in plain JS, so Linux CI needs no PlistBuddy", () => {
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleExecutable</key>
+  <string>Google Chrome</string>
+  <key>CFBundleShortVersionString</key>	<string> 159.0.8154.59 </string>
+  <key>CFBundleName</key><string>A &amp; B &lt;&#x41;&#66;&gt;</string>
+  <key>LSMinimumSystemVersion</key><integer>12</integer>
+</dict></plist>`;
+  assert.deepEqual(plistStrings(xml), { CFBundleExecutable: "Google Chrome", CFBundleShortVersionString: "159.0.8154.59", CFBundleName: "A & B <AB>" });
+  const app = join(mkdtempSync(join(tmpdir(), "speedometer-plist-")), "X.app");
+  mkdirSync(join(app, "Contents"), { recursive: true });
+  writeFileSync(join(app, "Contents/Info.plist"), xml);
+  assert.deepEqual(bundleVersion(app), { version: "159.0.8154.59", executable: join(app, "Contents/MacOS/Google Chrome") });
+  writeFileSync(join(app, "Contents/Info.plist"), "<plist><dict><key>CFBundleExecutable</key><string>Y</string><key>CFBundleVersion</key><string>7</string></dict></plist>");
+  assert.equal(bundleVersion(app).version, "7");
+  writeFileSync(join(app, "Contents/Info.plist"), "<plist><dict></dict></plist>");
+  assert.throws(() => bundleVersion(app), /names no CFBundleExecutable/);
+  const binary = join(app, "binary.plist");
+  writeFileSync(binary, Buffer.concat([Buffer.from("bplist00"), Buffer.alloc(32)]));
+  assert.throws(() => readPlist(binary, "linux"), /binary plist, which only macOS can read/);
+});
+
+test("a binary Info.plist is converted with plutil on macOS", { skip: process.platform !== "darwin" && "binary plists are only read on macOS" }, () => {
+  const dir = mkdtempSync(join(tmpdir(), "speedometer-bplist-"));
+  const file = join(dir, "Info.plist");
+  writeFileSync(file, "<plist><dict><key>CFBundleExecutable</key><string>Ardia</string><key>CFBundleShortVersionString</key><string>0.3.0</string></dict></plist>");
+  execFileSync("/usr/bin/plutil", ["-convert", "binary1", file]);
+  assert.equal(readFileSync(file).subarray(0, 6).toString("latin1"), "bplist");
+  assert.deepEqual(readPlist(file), { CFBundleExecutable: "Ardia", CFBundleShortVersionString: "0.3.0" });
 });

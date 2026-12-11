@@ -321,10 +321,33 @@ function connect(url) {
   return opened.then(() => ({ send, evaluate, on, failAll, close: () => ws.close() }));
 }
 
-function bundleVersion(app) {
+const XML_ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+
+export function plistStrings(xml) {
+  const strings = {};
+  const entry = /<key>([^<]*)<\/key>\s*<string>([^<]*)<\/string>/g;
+  for (const [, key, value] of xml.matchAll(entry)) {
+    const text = value.replace(/&(amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);/g, (_, name) =>
+      name[0] === "#" ? String.fromCodePoint(name[1] === "x" ? parseInt(name.slice(2), 16) : Number(name.slice(1))) : XML_ENTITIES[name]);
+    strings[key.trim()] ??= text.trim();
+  }
+  return strings;
+}
+
+export function readPlist(file, platform = process.platform) {
+  const bytes = readFileSync(file);
+  if (bytes.subarray(0, 6).toString("latin1") !== "bplist") return plistStrings(bytes.toString("utf8"));
+  if (platform !== "darwin") throw new Error(`${file} is a binary plist, which only macOS can read here (plutil)`);
+  const xml = spawnSync("/usr/bin/plutil", ["-convert", "xml1", "-o", "-", file], { encoding: "utf8" });
+  if (xml.status !== 0) throw new Error(`plutil couldn't read ${file}: ${(xml.stderr ?? "").trim()}`);
+  return plistStrings(xml.stdout);
+}
+
+export function bundleVersion(app) {
   const plist = join(app, "Contents/Info.plist");
-  const read = (key) => spawnSync("/usr/libexec/PlistBuddy", ["-c", `Print ${key}`, plist], { encoding: "utf8" }).stdout.trim();
-  return { version: read("CFBundleShortVersionString"), executable: join(app, "Contents/MacOS", read("CFBundleExecutable")) };
+  const info = readPlist(plist);
+  if (!info.CFBundleExecutable) throw new Error(`${plist} names no CFBundleExecutable`);
+  return { version: info.CFBundleShortVersionString ?? info.CFBundleVersion ?? "", executable: join(app, "Contents/MacOS", info.CFBundleExecutable) };
 }
 
 function treePids(root) {

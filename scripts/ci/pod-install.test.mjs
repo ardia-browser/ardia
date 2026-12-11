@@ -103,7 +103,7 @@ echo "$CURL_HOME" >> "$state/curl-homes"
 cat "$CURL_HOME/.curlrc" > "$state/curlrc"
 n=$(( $(cat "$state/tries" 2>/dev/null || echo 0) + 1 )); echo $n > "$state/tries"
 if [ $n -le ${failures} ]; then echo "Failed to open TCP connection to cdn.cocoapods.org:443 (execution expired)" >&2; exit 1; fi
-if [ $n -le ${fallbacks} ]; then echo ${JSON.stringify(fallbackLine)}; echo "PODS: from source" > Podfile.lock; fi
+if [ $n -le ${fallbacks} ]; then echo ${JSON.stringify(fallbackLine)}; echo "PODS: from source" > Podfile.lock; mkdir -p "Pods/Local Podspecs" && echo source > "Pods/Local Podspecs/ReactNativeDependencies.podspec.json"; fi
 ${seed}`,
   );
   write("sleep", 'echo "$1" >> "$state/sleeps"');
@@ -209,6 +209,7 @@ test("a pod install that fell back to building React Native from source restores
     assert.equal(read("tries")[0], "3");
     assert.deepEqual(read("sleeps"), ["5", "15"]);
     assert.equal(readFileSync(join(ios, "Podfile.lock"), "utf8"), "PODS: prebuilt\n", "the committed lockfile is back after every fallback");
+    assert.ok(!existsSync(join(ios, "Pods", "Local Podspecs")), "no podspec cached from the source build is left for CocoaPods to reuse");
     assert.match(result.stderr, /fell back to building from source; put back the committed Podfile\.lock/);
     if (fallbacks === 3) assert.match(result.stderr, /fell back to building from source 3 times .*the network .*not the lockfile/);
   }

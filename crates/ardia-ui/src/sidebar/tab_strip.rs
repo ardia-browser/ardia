@@ -1224,6 +1224,38 @@ fn strip_still() -> bool {
     crate::sidebar::motion_clock::still()
 }
 
+pub(crate) fn speaker_badge_symbol(muted: bool, color: Hsla) -> AnyElement {
+    crate::primitives::icons::symbol_icon(
+        if muted {
+            "speaker.slash.fill"
+        } else {
+            "speaker.wave.2.fill"
+        },
+        if muted {
+            Icon::SpeakerSlash
+        } else {
+            Icon::Speaker
+        },
+        7.,
+        color,
+    )
+    .fit_within(AUDIO_BADGE - 2.0, AUDIO_BADGE - 2.0)
+    .into_any_element()
+}
+
+pub(crate) fn speaker_badge_disc(tint: Hsla) -> gpui::Div {
+    div()
+        .absolute()
+        .right(px(-AUDIO_BADGE_OVERHANG))
+        .bottom(px(-AUDIO_BADGE_OVERHANG))
+        .size(px(AUDIO_BADGE))
+        .rounded(px(AUDIO_BADGE / 2.0))
+        .bg(tint)
+        .flex()
+        .items_center()
+        .justify_center()
+}
+
 fn favicon_speaker_badge(
     c: &Chrome,
     tab: &Tab,
@@ -1231,23 +1263,7 @@ fn favicon_speaker_badge(
     speaker_frame: crate::sidebar::tab_badge_motion::SpeakerFrame,
     sound: bool,
 ) -> AnyElement {
-    let badge_symbol = |muted: bool| {
-        crate::primitives::icons::symbol_icon(
-            if muted {
-                "speaker.slash.fill"
-            } else {
-                "speaker.wave.2.fill"
-            },
-            if muted {
-                Icon::SpeakerSlash
-            } else {
-                Icon::Speaker
-            },
-            7.,
-            c.p.text_tab,
-        )
-        .fit_within(AUDIO_BADGE - 2.0, AUDIO_BADGE - 2.0)
-    };
+    let badge_symbol = |muted: bool| speaker_badge_symbol(muted, c.p.text_tab);
     let glyph = div()
         .relative()
         .size(px(AUDIO_BADGE - 2.0))
@@ -1299,16 +1315,7 @@ fn favicon_speaker_badge(
         })
         .into_any_element()
     } else {
-        div()
-            .absolute()
-            .right(px(-AUDIO_BADGE_OVERHANG))
-            .bottom(px(-AUDIO_BADGE_OVERHANG))
-            .size(px(AUDIO_BADGE))
-            .rounded(px(AUDIO_BADGE / 2.0))
-            .bg(hsla(c.look.theme.window_tint[0]))
-            .flex()
-            .items_center()
-            .justify_center()
+        speaker_badge_disc(hsla(c.look.theme.window_tint[0]))
             .opacity(speaker_frame.presence)
             .scale(speaker_frame.scale())
             .child(glyph)

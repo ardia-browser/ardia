@@ -11,6 +11,7 @@ use crate::look::Look;
 use crate::primitives::controls::spinner;
 use crate::primitives::favicon::{Favicon, favicon_of};
 use crate::primitives::icons::{Icon, icon};
+use crate::primitives::theme_bridge::hsla;
 use crate::primitives::unread::{tile_unread, unread_count};
 use crate::scale::px;
 use crate::sidebar::{pinned_grid, row_look, strip_layout, tab_row, tab_strip, tile_letters};
@@ -418,7 +419,22 @@ impl NativeWidget for StripTabWidget {
                 .when(marks.icon_dimmed(), |this| {
                     this.opacity(marks.icon_opacity())
                 })
-                .child(face_glyph(&face, look, strip_layout::FAVICON, &cx)),
+                .child(face_glyph(&face, look, strip_layout::FAVICON, &cx))
+                .when_some(face.speaker().filter(|_| compact), |this, glyph| {
+                    this.child(
+                        tab_strip::speaker_badge_disc(hsla(look.theme.window_tint[0])).child(
+                            div()
+                                .size(px(strip_layout::AUDIO_BADGE - 2.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(tab_strip::speaker_badge_symbol(
+                                    matches!(glyph, Icon::SpeakerSlash),
+                                    p.text_tab,
+                                )),
+                        ),
+                    )
+                }),
         )
         .when_some(face.speaker().filter(|_| !compact), |this, glyph| {
             this.child(

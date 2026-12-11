@@ -750,3 +750,41 @@ test("the dead code rules reject the leftovers they target", () => {
   const source = "pub fn used() {}\npub(crate) struct Unused;\n#[cfg(test)]\nmod tests {\n    pub fn helper() {}\n}\n";
   assert.deepEqual(unnamedPublicItems([["a.rs", source]], [source, "used();"]), ["a.rs Unused"]);
 });
+
+const minMacos = () => block(read("version.env"), /^ARDIA_MIN_MACOS=["']?([\d.]+)/m, "ARDIA_MIN_MACOS in version.env");
+const newerMacos = (version, floor) => {
+  const [wanted, base] = [version, floor].map((text) => text.split(".").map(Number));
+  const at = [...Array(Math.max(wanted.length, base.length)).keys()].find((index) => (wanted[index] ?? 0) !== (base[index] ?? 0));
+  return at !== undefined && (wanted[at] ?? 0) > (base[at] ?? 0);
+};
+const runtimeAvailabilityChecks = (text, floor) => withoutComments(text).split("\n").flatMap((line, index) =>
+  matches(line, /(?:@available|__builtin_available)\s*\([^)]*?\bmacosx?\s+([\d.]+)/gi)
+    .filter((version) => newerMacos(version, floor))
+    .map((version) => `${index + 1} macOS ${version}`));
+const linksClangRuntime = (buildScript) => /cargo:rustc-link-lib=static(?::[-+][\w-]+(?:,[-+][\w-]+)*)?=clang_rt\.osx\b/.test(withoutComments(buildScript));
+
+function unlinkedAvailabilityChecks(crates, floor) {
+  return crates
+    .filter(({ buildScript }) => /\bcc::Build\b/.test(withoutComments(buildScript)) && !linksClangRuntime(buildScript))
+    .flatMap(({ sources }) => sources.flatMap(([path, text]) => runtimeAvailabilityChecks(text, floor).map((check) => `${path}:${check}`)));
+}
+
+test("crates that build Objective-C or C with cc link the clang runtime behind @available checks above ARDIA_MIN_MACOS", () => {
+  const present = (path) => existsSync(join(root, path));
+  const crates = tracked("crates", "third_party/gpui").filter((path) => /(?:^|\/)build\.rs$/.test(path) && present(path)).map((buildPath) => {
+    const dir = posix.dirname(buildPath);
+    const sources = tracked(dir).filter((path) => /\.(?:m|mm|c|cc|cpp|h|hh)$/.test(path) && !path.slice(dir.length).includes("/tests/") && present(path));
+    return { buildScript: read(buildPath), sources: sources.map((path) => [path, read(path)]) };
+  });
+  assert.ok(crates.some(({ sources }) => sources.some(([path]) => path === "crates/ardia-engine/src/macos/bridge.mm")), "cannot read the cc-built crates");
+  assert.deepEqual(unlinkedAvailabilityChecks(crates, minMacos()), [],
+    "link clang_rt.osx from the compiler's -print-runtime-dir in that crate's build.rs: release thin LTO drops the weak ___isPlatformVersionAtLeast in std, so only --release links fail");
+});
+
+test("the clang runtime rule rejects the unlinked @available checks it targets", () => {
+  const source = ["a.mm", "if (@available(macOS 13.0, *)) {}\nif (@available(macOS 15, iOS 18, *)) {}\nif (__builtin_available(macos 14.1, *)) {}\nif (@available(macOS 14.0.0, *)) {}"];
+  const crate = (buildScript) => [{ buildScript, sources: [source] }];
+  assert.deepEqual(unlinkedAvailabilityChecks(crate('cc::Build::new().compile("x");'), "14.0"), ["a.mm:2 macOS 15", "a.mm:3 macOS 14.1"]);
+  assert.deepEqual(unlinkedAvailabilityChecks(crate('cc::Build::new().compile("x");\nprintln!("cargo:rustc-link-lib=static:-bundle=clang_rt.osx");'), "14.0"), []);
+  assert.deepEqual(unlinkedAvailabilityChecks(crate("fn main() {}"), "14.0"), []);
+});

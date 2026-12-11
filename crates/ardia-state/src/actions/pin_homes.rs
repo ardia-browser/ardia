@@ -27,9 +27,11 @@ pub fn away_from_home(tab: &Tab) -> bool {
 }
 
 fn pinned_icon_after(tab: &Tab, before: Option<&Tab>) -> Option<crate::tabs::PinnedIcon> {
-    let home = tab.pinned_url.as_deref().map(host_of).unwrap_or_default();
+    let home_of = |t: &Tab| t.pinned_url.as_deref().map(host_of).unwrap_or_default();
+    let home = home_of(tab);
     let kept = tab.pinned_icon.clone().filter(|kept| kept.host == home);
-    let fresh = kept.is_none() || before.is_none_or(|before| before.favicon != tab.favicon);
+    let fresh =
+        before.is_none_or(|before| before.favicon != tab.favicon || home_of(before) != home);
     let icon =
         tab.favicon.as_deref().map(str::trim).filter(|icon| {
             fresh && !icon.is_empty() && !home.is_empty() && host_of(&tab.url) == home

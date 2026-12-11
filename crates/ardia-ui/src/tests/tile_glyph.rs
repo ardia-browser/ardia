@@ -352,45 +352,56 @@ fn a_top_app_never_drawn_at_home_keeps_its_pinned_sites_icon_after_a_restart(
     cx: &mut TestAppContext,
 ) {
     let browser = Browser::open(cx);
-    let tile = browser.new_tab(cx, CALENDAR);
+    let loaded = browser.new_tab(cx, CALENDAR);
+    let bare = browser.new_tab(cx, CALENDAR);
     let store = browser.host.store();
-    let page = |update: PageUpdate| Action::UpdatePage {
-        tab: tile.clone(),
-        update,
+    let commit = |tab: &TabId, url: &str| Action::UpdatePage {
+        tab: tab.clone(),
+        update: PageUpdate {
+            url: Some(url.to_owned()),
+            ..Default::default()
+        },
+    };
+    let icon = |tab: &TabId, icon: &str| Action::UpdatePage {
+        tab: tab.clone(),
+        update: PageUpdate {
+            favicon: Some(Some(icon.to_owned())),
+            ..Default::default()
+        },
+    };
+    let pin = |tab: &TabId| Action::SetPin {
+        tab: tab.clone(),
+        pin: Some(TabPin::TILE),
+    };
+    let restarted_face = |tab: &TabId| {
+        let saved = serde_json::to_value(store.snapshot().tab(tab.as_str()).expect("open"))
+            .expect("the tab saves");
+        let restored: ardia_state::tabs::Tab =
+            serde_json::from_value(saved).expect("the saved tab loads");
+        pinned_tile_face(&restored).map(|face| face.icon)
     };
     for action in [
-        page(PageUpdate {
-            favicon: Some(Some(CALENDAR_ICON.to_owned())),
-            ..Default::default()
-        }),
-        Action::SetPin {
-            tab: tile.clone(),
-            pin: Some(TabPin::TILE),
-        },
-        page(PageUpdate {
-            url: Some(SIGN_IN.to_owned()),
-            ..Default::default()
-        }),
-        page(PageUpdate {
-            favicon: Some(Some(SIGN_IN_ICON.to_owned())),
-            ..Default::default()
-        }),
+        icon(&loaded, CALENDAR_ICON),
+        pin(&loaded),
+        commit(&loaded, SIGN_IN),
+        icon(&loaded, SIGN_IN_ICON),
+        pin(&bare),
+        commit(&bare, SIGN_IN),
+        icon(&bare, SIGN_IN_ICON),
+        commit(&bare, CALENDAR),
+        commit(&bare, SIGN_IN),
     ] {
         store.dispatch(action).expect("the action applies");
     }
-    let saved = serde_json::to_value(
-        store
-            .snapshot()
-            .tab(tile.as_str())
-            .expect("the tab is open"),
-    )
-    .expect("the tab saves");
-    let restored: ardia_state::tabs::Tab =
-        serde_json::from_value(saved).expect("the saved tab loads");
     assert_eq!(
-        pinned_tile_face(&restored).map(|face| face.icon),
+        restarted_face(&loaded),
         Some(CALENDAR_ICON.to_owned()),
         "a tile pinned at home, saved on the sign-in host and never drawn keeps its pinned site's icon"
+    );
+    assert_eq!(
+        restarted_face(&bare),
+        None,
+        "a sign-in icon still held when the address alone comes home is never taken for the pinned site's"
     );
 }
 

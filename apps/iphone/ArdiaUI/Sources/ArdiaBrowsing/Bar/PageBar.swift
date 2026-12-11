@@ -207,14 +207,7 @@ struct PageBar: View {
   }
 
   private var loadingLine: some View {
-    LoadingLine(
-      tabKey: page.tabID,
-      isLoading: page.isLoading,
-      progress: page.progress,
-      generation: page.loadGeneration,
-      color: lineColor,
-      reduceMotion: reduceMotion
-    )
+    LoadingLine(page: page, color: lineColor, reduceMotion: reduceMotion)
     .frame(height: 8)
     .allowsHitTesting(false)
     .accessibilityHidden(true)

@@ -55,34 +55,79 @@ import Testing
 }
 
 @Suite struct BarGestureTests {
-  @Test func `a sideways drag pages, an upward drag pulls the deck, and a downward one fails`() {
-    #expect(BarGestureRules.classify(translation: CGSize(width: 20, height: 3), pullEnabled: true, pagerEnabled: true) == .pager)
-    #expect(BarGestureRules.classify(translation: CGSize(width: 4, height: -30), pullEnabled: true, pagerEnabled: true) == .deckPull)
-    #expect(BarGestureRules.classify(translation: CGSize(width: 2, height: 20), pullEnabled: true, pagerEnabled: true) == .none)
-    #expect(BarGestureRules.classify(translation: CGSize(width: 6, height: -6), pullEnabled: true, pagerEnabled: true) == .undecided)
-    #expect(BarGestureRules.classify(translation: CGSize(width: 4, height: -30), pullEnabled: false, pagerEnabled: true) == .none)
+  @Test(arguments: [
+    (CGSize(width: 20, height: 3), true, true, BarGestureKind.pager),
+    (CGSize(width: 4, height: -30), true, true, .deckPull),
+    (CGSize(width: 2, height: 20), true, true, .none),
+    (CGSize(width: 4, height: -30), false, true, .none),
+    (CGSize(width: 20, height: 3), true, false, .none),
+  ])
+  func `a sideways drag pages, an upward drag pulls the deck, and anything else is left to the page`(
+    translation: CGSize, pullEnabled: Bool, pagerEnabled: Bool, expected: BarGestureKind
+  ) {
+    #expect(BarGestureRules.intent(translation: translation, pullEnabled: pullEnabled, pagerEnabled: pagerEnabled) == expected)
   }
 
-  @Test func `the pager rubber bands at the ends and commits past half or on a flick`() {
-    #expect(abs(PagerPhysics.rubberBand(10000)) < PagerPhysics.rubberReach)
-    #expect(PagerPhysics.rubberBand(-30) < 0)
-    #expect(PagerPhysics.commits(offset: -200, velocity: 0, span: 326))
-    #expect(!PagerPhysics.commits(offset: -100, velocity: 0, span: 326))
-    #expect(PagerPhysics.commits(offset: -60, velocity: -1200, span: 326))
-    #expect(!PagerPhysics.commits(offset: -200, velocity: 600, span: 326))
-    #expect(!PagerPhysics.commits(offset: 0, velocity: 4000, span: 326))
-    #expect(PagerPhysics.progress(offset: -500, span: 402) == 1)
+  @Test(arguments: [
+    (CGFloat(-100), CGFloat(0), 3, 0),
+    (-250, 0, 3, 1),
+    (-60, -1200, 3, 1),
+    (-100, -4000, 3, 2),
+    (-100, -4000, 1, 1),
+    (-2000, -4000, 9, 3),
+    (-300, 2000, 3, 0),
+    (-300, 4000, 3, 0),
+    (120, 4000, 3, -2),
+  ])
+  func `a release lands where its momentum carries it, never back past where the drag began`(
+    offset: CGFloat, velocity: CGFloat, after: Int, steps: Int
+  ) {
+    #expect(PagerPhysics.landing(offset: offset, velocity: velocity, stride: 414, before: 3, after: after) == steps)
   }
 
-  @Test func `the deck pull lands after 90 points or a quick flick and a downward fling vetoes it`() {
-    #expect(DeckPullRules.lands(travel: 90, upwardVelocity: 0))
-    #expect(!DeckPullRules.lands(travel: 60, upwardVelocity: 100))
-    #expect(DeckPullRules.lands(travel: 20, upwardVelocity: 1000))
-    #expect(!DeckPullRules.lands(travel: 200, upwardVelocity: -300))
-    #expect(DeckPullRules.progress(travel: 130) == 0.5)
-    #expect(DeckPullRules.progress(travel: 520) == 1.35)
-    #expect(DeckPullRules.glyphOpacity(rise: 0) == 1)
-    #expect(DeckPullRules.glyphOpacity(rise: 44) == 0)
+  @Test func `the pager rubber bands past the first and last tab`() {
+    #expect(PagerPhysics.constrain(-200, stride: 414, before: 0, after: 1) == -200)
+    let pastFirst = PagerPhysics.constrain(300, stride: 414, before: 0, after: 1)
+    #expect(pastFirst > 0 && pastFirst < PagerPhysics.rubberReach)
+    let pastLast = PagerPhysics.constrain(-900, stride: 414, before: 0, after: 1)
+    #expect(pastLast < -414 && pastLast > -414 - PagerPhysics.rubberReach)
+    #expect(PagerPhysics.landing(offset: pastFirst, velocity: 4000, stride: 414, before: 0, after: 1) == 0)
+  }
+
+  @Test func `a committed swipe selects the next tab and settles from where the finger let go`() {
+    let pager = BarPager(now: { 0 })
+    pager.configure(stride: 414, before: 1, after: 3)
+    pager.begin()
+    pager.drag(-250)
+    #expect(pager.nearest == 1 && pager.isArmed)
+    #expect(pager.end(velocity: 0) == 1)
+    #expect(pager.value == 164)
+    #expect(pager.before == 2 && pager.after == 2)
+    #expect(pager.nearest == 0 && pager.isMoving)
+  }
+
+  @Test func `catching a settling swipe and flicking again keeps going tab by tab`() {
+    let pager = BarPager(now: { 0 })
+    pager.configure(stride: 414, before: 0, after: 4)
+    var selected = 0
+    for _ in 0..<3 {
+      pager.hold()
+      pager.begin()
+      pager.drag(-300)
+      selected += pager.end(velocity: -1200)
+    }
+    #expect(selected == 3)
+    #expect(pager.before == 3 && pager.after == 1)
+  }
+
+  @Test func `a swipe that does not commit settles back on the same tab`() {
+    let pager = BarPager(now: { 0 })
+    pager.configure(stride: 414, before: 1, after: 1)
+    pager.begin()
+    pager.drag(-100)
+    #expect(pager.end(velocity: 0) == 0)
+    #expect(pager.value == -100)
+    #expect(pager.before == 1 && pager.after == 1)
   }
 }
 

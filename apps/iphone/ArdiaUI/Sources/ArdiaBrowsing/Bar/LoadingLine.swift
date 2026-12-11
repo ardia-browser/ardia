@@ -4,9 +4,26 @@ import ArdiaWeb
 import SwiftUI
 import UIKit
 
-struct LoadingLine: UIViewRepresentable {
+struct LoadingLine: View {
   static let thickness: CGFloat = 8 / 3
 
+  let page: PageState
+  let color: RGB
+  let reduceMotion: Bool
+
+  var body: some View {
+    LoadingLineLayer(
+      tabKey: page.tabID,
+      isLoading: page.isLoading,
+      progress: page.progress,
+      generation: page.loadGeneration,
+      color: color,
+      reduceMotion: reduceMotion
+    )
+  }
+}
+
+private struct LoadingLineLayer: UIViewRepresentable {
   let tabKey: String
   let isLoading: Bool
   let progress: Double

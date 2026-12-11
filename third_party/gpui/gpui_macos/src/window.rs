@@ -4539,47 +4539,30 @@ fn present_unparked_frame(window_state: &Rc<Mutex<MacWindowState>>) {
 }
 
 const SHEET_DIMMING_VIEW_CLASS: &CStr = c"NSSheetEffectDimmingView";
-const SHEET_DIMMING_RETRIES: usize = 30;
 
 extern "C" fn window_did_end_sheet(this: &AnyObject, _: Sel, _: *mut AnyObject) {
     let Some(window_state) = (unsafe { window_state_if_set(this) }) else {
         return;
     };
-    let (executor, background, closed) = {
+    let (executor, closed) = {
         let lock = window_state.lock();
         if !lock.traffic_lights_await_sheet_end && !lock.titlebar_visibility_awaits_sheet_end {
             return;
         }
-        (
-            lock.foreground_executor.clone(),
-            lock.background_executor.clone(),
-            lock.closed.clone(),
-        )
+        (lock.foreground_executor.clone(), lock.closed.clone())
     };
     let weak_state = Rc::downgrade(&window_state);
     executor
         .spawn(async move {
-            for _ in 0..SHEET_DIMMING_RETRIES {
-                if closed.load(Ordering::Acquire) {
-                    return;
-                }
-                let Some(state) = weak_state.upgrade() else {
-                    return;
-                };
-                let settled = {
+            if_window_not_closed(closed, || {
+                if let Some(state) = weak_state.upgrade() {
                     let mut lock = state.lock();
                     if lock.titlebar_visibility_awaits_sheet_end {
                         lock.update_native_titlebar_visibility();
                     }
                     lock.move_traffic_light();
-                    !lock.traffic_lights_await_sheet_end || lock.has_attached_sheet()
-                };
-                drop(state);
-                if settled {
-                    return;
                 }
-                background.timer(Duration::from_millis(16)).await;
-            }
+            });
         })
         .detach();
 }

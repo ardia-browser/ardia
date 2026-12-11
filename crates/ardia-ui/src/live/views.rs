@@ -600,7 +600,7 @@ fn meeting_alert(
     frame: AlertFrame,
     now: i64,
 ) -> Option<AnyElement> {
-    let (host, p, emit, glass) = (c.host.as_ref(), c.p, c.emit, c.look.glass);
+    let (host, p, emit, glass) = (c.host.as_ref(), c.p, c.emit, c.p.glass);
     let event = view.alert.as_ref()?;
     let colors = live_colors(p);
     let running = event.start <= now;

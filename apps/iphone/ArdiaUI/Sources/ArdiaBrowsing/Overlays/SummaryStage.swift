@@ -70,7 +70,7 @@ struct SummaryStage: View {
 
   private var loading: some View {
     VStack(spacing: 10) {
-      Text(title).font(.system(size: 13, weight: .semibold)).lineLimit(1).multilineTextAlignment(.center)
+      Text(title).font(.footnote.weight(.semibold)).lineLimit(2).multilineTextAlignment(.center)
       Text(String(localized: "Summarizing…")).font(.headline.weight(.medium)).foregroundStyle(.secondary)
     }
     .frame(maxWidth: .infinity)
@@ -85,7 +85,7 @@ struct SummaryStage: View {
     GlassEffectContainer(spacing: 8) {
       HStack(spacing: 8) {
         Button { if let text = shareableText { share(text) } } label: {
-          Image(systemName: "square.and.arrow.up").font(.system(size: 18)).frame(width: 48, height: 48)
+          Image(systemName: "square.and.arrow.up").font(.title3).frame(minWidth: 48, minHeight: 48)
         }
         .buttonStyle(.ardiaGlyphOnGlass)
         .glassEffect(.regular.interactive(), in: .circle)
@@ -94,7 +94,7 @@ struct SummaryStage: View {
         .accessibilityLabel(String(localized: "Share Summary"))
         Button(action: close) {
           HStack(spacing: 6) {
-            Image(systemName: "sparkle").font(.system(size: 11, weight: .bold))
+            Image(systemName: "sparkle").font(.caption2.weight(.bold))
             Text(String(localized: "Back to \(host)")).font(.subheadline.weight(.medium)).lineLimit(1)
           }
           .padding(.horizontal, 16)
@@ -103,7 +103,7 @@ struct SummaryStage: View {
         .buttonStyle(.ardiaGlyphOnGlass)
         .glassEffect(.regular.interactive(), in: .capsule)
         Button(action: close) {
-          Image(systemName: "xmark").font(.system(size: 17)).frame(width: 48, height: 48)
+          Image(systemName: "xmark").font(.body.weight(.medium)).frame(minWidth: 48, minHeight: 48)
         }
         .buttonStyle(.ardiaGlyphOnGlass)
         .glassEffect(.regular.interactive(), in: .circle)

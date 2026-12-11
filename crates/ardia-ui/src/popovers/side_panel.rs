@@ -270,7 +270,7 @@ pub fn side_panel(
                 .w(px(7.))
                 .cursor(gpui::CursorStyle::ResizeLeftRight)
                 .on_click(move |event, window, cx| {
-                    if event.click_count() == 2 {
+                    if crate::click_chain::click("side-panel-resize", event, window) == 2 {
                         reset_emit.send(width_msg(DEFAULT_WIDTH), window, cx);
                     }
                 })

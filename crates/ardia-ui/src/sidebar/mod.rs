@@ -1072,13 +1072,14 @@ fn unpinned_rows(
 fn empty_area(c: &Chrome, key: &str, docked: bool) -> AnyElement {
     let emit = c.emit.clone();
     let menu = c.emit.clone();
+    let target = format!("sidebar-empty:{key}");
     div()
-        .id(SharedString::from(format!("sidebar-empty:{key}")))
+        .id(SharedString::from(target.clone()))
         .debug_selector(|| "sidebar-empty".into())
         .flex_1()
         .min_h(px(if docked { 0.0 } else { 24.0 }))
         .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-            if event.click_count == 2 {
+            if crate::click_chain::down(&target, event, window) == 2 {
                 emit.send(Msg::command("newTab"), window, cx);
             } else {
                 crate::sidebar::header::move_window_natively(window);

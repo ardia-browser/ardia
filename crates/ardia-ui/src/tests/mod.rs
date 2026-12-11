@@ -93,6 +93,7 @@ mod profile_switch_reports;
 mod profile_wheel;
 mod reduced_motion;
 mod report_sheet;
+mod row_double_click_targets;
 mod selected_glow;
 mod settings_card_press;
 mod settings_containers;

@@ -1572,6 +1572,7 @@ fn control_arrows_step_profiles_and_double_click_empty_opens_tab(cx: &mut TestAp
     let before = b.tab_count();
     let position = b.rect(cx, "sidebar-empty").center();
     let mut visual = VisualTestContext::from_window(b.handle.into(), cx);
+    visual.simulate_click(position, Modifiers::none());
     visual.simulate_event(MouseDownEvent {
         button: MouseButton::Left,
         position,

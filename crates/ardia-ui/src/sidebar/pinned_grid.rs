@@ -749,16 +749,21 @@ fn tile(
                 return;
             }
             hover_card::dismiss(&pick_key, window, cx);
-            let deferred = defer_pick && crate::sidebar::tab_row::plain_press(event);
+            let clicks = crate::click_chain::down(
+                &crate::sidebar::tab_row::tab_press_target(&pick_id),
+                event,
+                window,
+            );
+            let deferred = defer_pick && crate::sidebar::tab_row::plain_press(event, clicks);
             crate::press_telemetry::note_press_started(
                 pick_id.as_str(),
-                !deferred && event.click_count < 2 && !event.modifiers.modified() && !active,
+                !deferred && clicks < 2 && !event.modifiers.modified() && !active,
                 window.is_window_active(),
             );
             if deferred {
                 return;
             }
-            if event.click_count == 2 {
+            if clicks == 2 {
                 crate::press_telemetry::note_tile_double_click(match &double_click {
                     Some(Msg::Store(_)) => crate::press_telemetry::TileDoubleClick::Return,
                     Some(_) => crate::press_telemetry::TileDoubleClick::Reload,

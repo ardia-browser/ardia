@@ -1411,6 +1411,70 @@ mod mac {
         shot.save("nested-group", 0, 420);
     }
 
+    fn click(shot: &mut Shot, at: Point<Pixels>, click_count: usize) {
+        mouse(
+            shot,
+            PlatformInput::MouseDown(MouseDownEvent {
+                button: MouseButton::Left,
+                position: at,
+                modifiers: Modifiers::none(),
+                click_count,
+                first_mouse: false,
+            }),
+        );
+        mouse(
+            shot,
+            PlatformInput::MouseUp(MouseUpEvent {
+                button: MouseButton::Left,
+                position: at,
+                modifiers: Modifiers::none(),
+                click_count,
+            }),
+        );
+    }
+
+    fn film_rapid_closes_landing_on_the_next_row() {
+        let mut tabs: Vec<TabId> = Vec::new();
+        let mut shot = Shot::open(|host, window| tabs = titled_tabs(host, window, 4));
+        let mut rows: Vec<(f32, TabId)> = tabs
+            .iter()
+            .map(|tab| {
+                let row = bounds_of(&mut shot, &format!("tab-row:{}", tab.as_str()));
+                (f32::from(row.top()), tab.clone())
+            })
+            .collect();
+        rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let first = rows[0].1.clone();
+        let second = rows[1].1.clone();
+        let name = "rapid-close-rename";
+        let row = bounds_of(&mut shot, &format!("tab-row:{}", first.as_str()));
+        shot.pointer(row.center());
+        let close = bounds_of(&mut shot, "row-close");
+        shot.film_frame(name, 0, 560, 360);
+        click(&mut shot, close.center(), 1);
+        shot.settle();
+        shot.film_frame(name, 1, 560, 360);
+        let beside = Point::new(close.left() - gpui::px(3.), close.center().y);
+        click(&mut shot, beside, 2);
+        shot.settle();
+        shot.film_frame(name, 2, 560, 360);
+        let renaming = shot
+            .cx
+            .update_window(shot.handle, |_, window, _| {
+                window.debug_bounds("rename-input").is_some()
+            })
+            .expect("the window is open");
+        let state = shot.host.store().snapshot();
+        eprintln!(
+            "{name}: closed {} renaming {renaming} second active {}",
+            state.tab(first.as_str()).is_none(),
+            state
+                .window(shot.window.as_str())
+                .and_then(|w| w.active_tab().cloned())
+                .is_some_and(|active| active == second)
+        );
+    }
+
     fn shoot_the_sidebar_edge_double_clicked_under_a_theme_width() {
         let mut problems = Vec::new();
         let look = ardia_theme::theme_look::parse_look(
@@ -1432,25 +1496,27 @@ mod mac {
         let name = "sidebar-theme-width-reset";
         shot.film_frame(name, 0, 560, 360);
         let edge = bounds_of(&mut shot, "sidebar-resize").center();
-        mouse(
-            &mut shot,
-            PlatformInput::MouseDown(MouseDownEvent {
-                button: MouseButton::Left,
-                position: edge,
-                modifiers: Modifiers::none(),
-                click_count: 2,
-                first_mouse: false,
-            }),
-        );
-        mouse(
-            &mut shot,
-            PlatformInput::MouseUp(MouseUpEvent {
-                button: MouseButton::Left,
-                position: edge,
-                modifiers: Modifiers::none(),
-                click_count: 2,
-            }),
-        );
+        for click_count in 1..=2 {
+            mouse(
+                &mut shot,
+                PlatformInput::MouseDown(MouseDownEvent {
+                    button: MouseButton::Left,
+                    position: edge,
+                    modifiers: Modifiers::none(),
+                    click_count,
+                    first_mouse: false,
+                }),
+            );
+            mouse(
+                &mut shot,
+                PlatformInput::MouseUp(MouseUpEvent {
+                    button: MouseButton::Left,
+                    position: edge,
+                    modifiers: Modifiers::none(),
+                    click_count,
+                }),
+            );
+        }
         shot.settle();
         shot.film_frame(name, 1, 560, 360);
         eprintln!(
@@ -3256,6 +3322,10 @@ mod mac {
                 film_a_top_app_held_on_a_sidebar_tab,
             ),
             ("nested-group", shoot_grouping_across_a_nested_group),
+            (
+                "rapid-close-rename",
+                film_rapid_closes_landing_on_the_next_row,
+            ),
             (
                 "selected-row-dark-green",
                 shoot_the_selected_row_resting_and_lifted_in_dark_green,

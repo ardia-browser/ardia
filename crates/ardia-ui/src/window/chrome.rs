@@ -37,7 +37,6 @@ pub struct ChromeUi {
     pub snapshot_epoch: (u64, u64),
     pub a11y_active: bool,
     pub middle_tab: Option<TabId>,
-    pub(crate) last_tab_row_press: std::rc::Rc<std::cell::RefCell<Option<(TabId, u64)>>>,
 }
 
 pub struct Chrome<'a> {

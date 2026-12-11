@@ -510,6 +510,7 @@ impl PanelRow {
             (None, None) => None,
         };
         let double = self.double_click;
+        let press_id = self.id.clone();
         let click = self.on_click.filter(|_| pressable);
         div()
             .id(ElementId::Name(self.id))
@@ -555,7 +556,8 @@ impl PanelRow {
             .when_some(click, |this, click| {
                 this.on_click(move |event, window, cx| {
                     cx.stop_propagation();
-                    if event.click_count() >= 2
+                    if crate::click_chain::click(&format!("site-row:{press_id}"), event, window)
+                        >= 2
                         && let Some(double) = double.as_ref()
                     {
                         double(event, window, cx);

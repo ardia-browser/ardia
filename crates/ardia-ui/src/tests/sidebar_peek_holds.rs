@@ -229,6 +229,7 @@ fn double_click_the_edge(browser: &Browser, cx: &mut TestAppContext) {
         .bounds(cx, "sidebar-resize")
         .expect("the sidebar has a resize edge");
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_click(handle.center(), Modifiers::none());
     visual.simulate_event(gpui::MouseDownEvent {
         button: MouseButton::Left,
         position: handle.center(),

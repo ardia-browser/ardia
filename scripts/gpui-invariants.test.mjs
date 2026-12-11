@@ -325,6 +325,24 @@ test("UI window-rect hit tests never pick from an unordered HashMap", () => {
   assert.deepEqual(offenders, []);
 });
 
+const forwardedClickCount = /\bclick_count:\s*[\w.]+\.click_count\s*,/g;
+const readsClickCount = (code) => /\.click_count\b/.test(code.replace(forwardedClickCount, ""));
+const ownClickChains = new Set([`${ui}/click_chain.rs`, `${ui}/sidebar/header.rs`, `${ui}/primitives/text_input.rs`]);
+
+test("UI double-click handlers count clicks per target through click_chain", () => {
+  const offenders = rust(ui).filter((path) => !ownClickChains.has(path) && readsClickCount(production(read(path))));
+  assert.deepEqual(offenders, [], "use click_chain::down or click_chain::click so a press on another row or button never completes a double click (#8581)");
+});
+
+test("the click chain rule rejects the raw double-click reads it targets", () => {
+  for (const code of ["if event.click_count == 2 {", "if event.click_count() >= 2 {", "2 == event.click_count", "match event.click_count {", "let clicks = click.down.click_count;"]) {
+    assert.ok(readsClickCount(code), code);
+  }
+  for (const code of ["click_count: event.click_count,", "click_count: 2,", "if crate::click_chain::down(&target, event, window) == 2 {"]) {
+    assert.ok(!readsClickCount(code), code);
+  }
+});
+
 const drawsCaptionButtons = /caption_buttons::(?:caption_buttons|window_controls|window_controls_at|strip_peek_window_controls|corner_captions)\(/;
 
 test("every UI window that draws caption buttons redraws when the desktop's button layout changes", () => {

@@ -1,6 +1,7 @@
 pub mod alert;
 pub mod bookmarks_bar;
 pub mod chrome_slots;
+pub mod click_chain;
 pub mod content;
 pub mod file_prompt;
 pub mod host;

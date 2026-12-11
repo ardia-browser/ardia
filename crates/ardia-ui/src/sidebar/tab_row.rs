@@ -171,9 +171,13 @@ pub(crate) fn shows_another_split(c: &Chrome, tab: &TabId) -> bool {
         .is_some_and(|split| !split.contains(tab.as_str()))
 }
 
-pub(crate) fn plain_press(event: &MouseDownEvent) -> bool {
+pub(crate) fn plain_press(event: &MouseDownEvent, clicks: usize) -> bool {
     let m = event.modifiers;
-    event.click_count < 2 && !m.platform && !m.control && !m.shift && !m.alt
+    clicks < 2 && !m.platform && !m.control && !m.shift && !m.alt
+}
+
+pub(crate) fn tab_press_target(tab: &TabId) -> String {
+    format!("tab-clicks:{}", tab.as_str())
 }
 
 pub(crate) fn pick_on_click(
@@ -184,7 +188,10 @@ pub(crate) fn pick_on_click(
     let id = tab.id.clone();
     move |event, window, cx| {
         if let gpui::ClickEvent::Mouse(click) = event
-            && !plain_press(&click.down)
+            && !plain_press(
+                &click.down,
+                crate::click_chain::click(&tab_press_target(&id), event, window),
+            )
         {
             return;
         }
@@ -209,24 +216,20 @@ fn pick(
     let id = tab.id.clone();
     let key = c.window.id.as_str().to_owned();
     let was_active = c.is_active(&tab.id);
-    let last_press = c.ui.last_tab_row_press.clone();
     move |event, window, cx| {
-        let serial = window.mouse_down_serial();
-        let previous = last_press.replace((event.click_count == 1).then(|| (id.clone(), serial)));
         hover_card::dismiss(&key, window, cx);
-        let deferred = defer_pick && plain_press(event);
+        let clicks = crate::click_chain::down(&tab_press_target(&id), event, window);
+        let deferred = defer_pick && plain_press(event, clicks);
         let toggle = event.modifiers.platform || event.modifiers.control;
         crate::press_telemetry::note_press_started(
             id.as_str(),
-            !deferred && event.click_count < 2 && !toggle && !event.modifiers.shift && !was_active,
+            !deferred && clicks < 2 && !toggle && !event.modifiers.shift && !was_active,
             window.is_window_active(),
         );
         if deferred {
             return;
         }
-        if event.click_count == 2
-            && previous.is_some_and(|(tab, first)| tab == id && first.wrapping_add(1) == serial)
-        {
+        if clicks == 2 {
             emit.send(Msg::Rename(Some(RenameTarget::Tab(id.clone()))), window, cx);
             return;
         }

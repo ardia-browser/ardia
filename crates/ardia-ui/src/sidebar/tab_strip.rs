@@ -540,7 +540,12 @@ fn press_handlers_in(
         let pick_window = c.window.id.clone();
         move |event: &gpui::ClickEvent, window: &mut gpui::Window, cx: &mut gpui::App| {
             if let gpui::ClickEvent::Mouse(click) = event {
-                if !crate::sidebar::tab_row::plain_press(&click.down) {
+                let clicks = crate::click_chain::click(
+                    &crate::sidebar::tab_row::tab_press_target(&id),
+                    event,
+                    window,
+                );
+                if !crate::sidebar::tab_row::plain_press(&click.down, clicks) {
                     return;
                 }
                 note_switch_press(&window_key, &id, click.up.position);
@@ -585,7 +590,12 @@ fn press_handlers_in(
     .on_mouse_down(MouseButton::Left, move |event, window, cx| {
         cx.stop_propagation();
         crate::sidebar::strip_hover::chip_pressed(&press_window, &press_tab, window, cx);
-        if defer_pick && crate::sidebar::tab_row::plain_press(event) {
+        let clicks = crate::click_chain::down(
+            &crate::sidebar::tab_row::tab_press_target(&press_tab),
+            event,
+            window,
+        );
+        if defer_pick && crate::sidebar::tab_row::plain_press(event, clicks) {
             return;
         }
         if press_switches

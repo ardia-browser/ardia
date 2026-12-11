@@ -103,7 +103,7 @@ pub fn resize_handle(emit: &Emit, spec: HandleSpec) -> AnyElement {
         .h(px(rect.h))
         .cursor(CursorStyle::ResizeLeftRight)
         .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-            if event.click_count >= 2 {
+            if crate::click_chain::down("sidebar-resize", event, window) >= 2 {
                 reset_emit.send(
                     Msg::Store(ardia_state::Action::UpdateSettings {
                         patch: ardia_state::settings::SettingsPatch::new().set(

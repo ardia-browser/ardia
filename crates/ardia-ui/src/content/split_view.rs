@@ -1528,7 +1528,8 @@ fn divider_handle(
                 .group_active(group, |style| style.opacity(HANDLE_DRAG_OPACITY)),
         )
         .on_click(move |event, window, cx| {
-            if event.click_count() != 2 {
+            let target = format!("split-handle:{}:{key}", even_split.id.as_str());
+            if crate::click_chain::click(&target, event, window) != 2 {
                 return;
             }
             if let Some(action) = evened(&even_split, kind) {

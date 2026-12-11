@@ -642,9 +642,12 @@ impl Tx<'_> {
                     .insert(tab.profile_id.clone(), tab.id.clone());
             }
             made.push(tab.id.clone());
-            self.out
-                .reopened_tabs
-                .extend(closed.closed_tab_id.clone().map(|old| (old, tab.id.clone())));
+            self.out.reopened_tabs.extend(
+                closed
+                    .closed_tab_id
+                    .clone()
+                    .map(|old| (old, tab.id.clone())),
+            );
             tabs.insert(tab.id.clone(), Arc::new(tab));
         }
         for t in &made {

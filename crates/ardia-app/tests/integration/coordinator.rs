@@ -775,12 +775,17 @@ fn undo_reaches_a_windows_older_moves_after_the_window_closes_and_comes_back() {
     let first = h.window();
     let pinned = h.open(&first, "https://p.example");
     h.pin(&pinned, TabPin::Row);
-    h.patch_settings(SettingsPatch::new().set("undoReopensClosedTab", true));
+    h.patch_settings(
+        SettingsPatch::new()
+            .set("undoReopensClosedTab", true)
+            .set("warnBeforeClosingWindow", false),
+    );
     let second = h.open_window(WindowKind::Main, Some("https://a.example"));
     let a = h.active(&second);
     h.open(&second, "https://b.example");
     let c = h.open(&second, "https://c.example");
-    let window = || h.state().focus_order[0].clone();
+    let mains = || h.windows(WindowKind::Main);
+    let window = || mains().last().unwrap().clone();
     let shown = || -> Vec<String> {
         let state = h.state();
         state
@@ -801,21 +806,19 @@ fn undo_reaches_a_windows_older_moves_after_the_window_closes_and_comes_back() {
     h.app
         .dispatch_action(Action::MoveTabs {
             tabs: vec![c],
-            window: second.clone(),
+            window: second,
             before: Some(a),
         })
         .unwrap();
     assert_eq!(shown(), ["c", "a", "b"]);
     for round in 1..=2 {
         h.app
-            .dispatch_action(Action::CloseWindow {
-                window: window(),
-            })
+            .dispatch_action(Action::CloseWindow { window: window() })
             .unwrap();
         h.pump();
-        assert_eq!(window(), first, "closed, round {round}");
+        assert_eq!(mains(), [first.clone()], "closed, round {round}");
         undo();
-        assert_ne!(window(), first, "window back, round {round}");
+        assert_eq!(mains().len(), 2, "window back, round {round}");
         assert_eq!(shown(), ["c", "a", "b"], "window back, round {round}");
     }
     undo();

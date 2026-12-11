@@ -354,13 +354,11 @@ impl AppCoordinator {
         match self.dispatch_action(Action::ReopenClosed { window }) {
             Ok(outcome) => {
                 if let Some(reopened) = outcome.reopened {
-                    self.key_history
-                        .lock()
-                        .reopened(
-                            &outcome.reopened_tabs,
-                            outcome.reopened_window.as_ref(),
-                            reopened,
-                        );
+                    self.key_history.lock().reopened(
+                        &outcome.reopened_tabs,
+                        outcome.reopened_window.as_ref(),
+                        reopened,
+                    );
                     ardia_telemetry::counts::count("undo_key_reopens");
                 }
             }

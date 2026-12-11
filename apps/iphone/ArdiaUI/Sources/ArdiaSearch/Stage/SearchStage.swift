@@ -82,8 +82,11 @@ struct SearchStage: View {
       }
     }
     .ignoresSafeArea(.keyboard)
-    .onKeyboardOverlapChange { overlap, animated in
-      withAnimation(animated && !reduceMotion ? KeyboardCurve.animation : nil) {
+    .onKeyboardOverlapChange { overlap, duration in
+      if overlap > 0 { KeyboardMemory.overlap = overlap }
+      if duration > 0 { KeyboardMemory.duration = duration }
+      guard overlap != keyboardOverlap else { return }
+      withAnimation(reduceMotion ? nil : KeyboardCurve.animation(duration: duration)) {
         keyboardOverlap = overlap
         if overlap > 0, drag == 0 { pinnedRaise = nil }
       }
@@ -386,6 +389,9 @@ struct SearchStage: View {
         phase = .open
         tintShown = false
       }
+      if let expected = KeyboardMemory.overlap {
+        withAnimation(KeyboardCurve.animation(duration: KeyboardMemory.duration)) { keyboardOverlap = expected }
+      }
       withAnimation(SearchMorph.glyphOut) { glyphShown = false }
       withAnimation(Motion.fade) { contentShown = true }
     }
@@ -410,6 +416,7 @@ struct SearchStage: View {
     withAnimation(SearchMorph.contentOut) { contentShown = false }
     withAnimation(SearchMorph.glyphIn) { glyphShown = true }
     let fold = fromDrag ? Motion.handoff.animation(velocity: velocity, over: max(SearchDismiss.foldDistance - drag, 1)) : Motion.layout.animation
+    withAnimation(KeyboardCurve.animation(duration: KeyboardMemory.duration)) { keyboardOverlap = 0 }
     withAnimation(fold) {
       phase = .closing
       tintShown = true

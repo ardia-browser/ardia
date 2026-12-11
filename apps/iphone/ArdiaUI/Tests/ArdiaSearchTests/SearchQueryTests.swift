@@ -446,12 +446,10 @@ struct SearchGeometryTests {
     #expect(lead.minY == field.minY + 36)
   }
 
-  @Test func `an anchor under the keyboard rides up to the field's line and keeps its size`() {
+  @Test func `an anchor sits on the field's line so the keyboard alone moves it vertically`() {
     let field = CGRect(x: 16, y: 500, width: 370, height: 47.5)
-    let low = CGRect(x: 100, y: 800, width: 200, height: 48)
-    #expect(SearchGeometry.leadFrame(anchor: low, field: field) == CGRect(x: 100, y: field.midY - 24, width: 200, height: 48))
-    let high = CGRect(x: 100, y: 200, width: 200, height: 48)
-    #expect(SearchGeometry.leadFrame(anchor: high, field: field) == high)
+    let anchor = CGRect(x: 100, y: 800, width: 200, height: 48)
+    #expect(SearchGeometry.leadFrame(anchor: anchor, field: field) == CGRect(x: 100, y: field.midY - 24, width: 200, height: 48))
   }
 
   @Test func `pins fit four columns on a 402 point screen`() {

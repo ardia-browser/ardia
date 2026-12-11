@@ -43,6 +43,20 @@ fn item_span(text: &str, start: usize, indent: &str, close: &str) -> Range<usize
             .map_or(text.len(), |at| start + at)
 }
 
+fn function_span(code: &str, start: usize, indent: &str) -> Range<usize> {
+    let mut depth = 0usize;
+    for (at, byte) in code.bytes().enumerate().skip(start) {
+        match byte {
+            b'(' | b'[' => depth += 1,
+            b')' | b']' => depth = depth.saturating_sub(1),
+            b';' if depth == 0 => return start..at + 1,
+            b'{' if depth == 0 => break,
+            _ => {}
+        }
+    }
+    item_span(code, start, indent, "}")
+}
+
 fn spans(pattern: &regex::Regex, text: &str, close: &str) -> Vec<Range<usize>> {
     pattern
         .captures_iter(text)
@@ -175,7 +189,7 @@ fn names_sent_from(sources: &[String]) -> BTreeSet<String> {
             function
                 .captures_iter(code)
                 .filter(|found| mentions.get(&found[2]) == definitions.get(&found[2]))
-                .map(|found| item_span(code, found.get(0).expect("fn").start(), &found[1], "}")),
+                .map(|found| function_span(code, found.get(0).expect("fn").start(), &found[1])),
         );
         names.extend(
             literal
@@ -209,13 +223,17 @@ fn a_name_counts_as_sent_only_from_code_that_runs() {
         "const EXAMPLE: &str = r#\"\nfn sample() {\n\"#;\n",
         "pub fn note_after_quoted_fn() {\n    add(\"after_quoted_fn\");\n}\n\n",
         "#[cfg(test)]\npub(crate) mod helpers {\n    fn tested() {\n        add(\"tested\");\n    }\n}\n\n",
-        "fn main() {\n    run();\n    note_after_quoted_fn();\n    helpers::tested();\n}\n",
+        "pub trait Counter {\n    fn note_declared(\n        &self,\n    ) -> [u8; 2];\n",
+        "    fn note_defaulted(&self) {\n        add(\"defaulted\");\n    }\n}\n\n",
+        "fn main() {\n    run();\n    note_after_quoted_fn();\n    COUNTER.note_defaulted();\n",
+        "    helpers::tested();\n}\n",
     )
     .to_owned()];
     let named = names_sent_from(&sources);
     assert!(named.contains("called"));
     assert!(named.contains("raw_identifier"));
     assert!(named.contains("after_quoted_fn"));
+    assert!(named.contains("defaulted"));
     for unsent in [
         "uncalled",
         "quoted",

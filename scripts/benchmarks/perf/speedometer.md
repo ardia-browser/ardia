@@ -12,8 +12,9 @@ Harness: `scripts/benchmarks/desktop/speedometer.mjs` (`--help`). Issue: #8733.
 - The tab is opened blank over CDP, activated and navigated to the suite. The run waits 20 s after load and refuses
   to start unless the page is visible and at least 850x650 (Speedometer's 800x600 viewport + 50 px).
 - Rounds are interleaved and rotated: each round runs every browser once, and the first browser moves each round.
-- Per run it records Speedometer's own metrics (Score, per-suite means), and the CPU time each process kind of the
-  instance used during the run (`ps` cputime, before and after).
+- Per run it records Speedometer's own metrics (Score, per-suite means), the run's length from Speedometer's own
+  completion callback (one awaited promise, so nothing polls the page while it runs), and the CPU time each process
+  kind of the instance used during the run (`ps` cputime, before and after).
 - Run it on a Mac mini, never the owner's working Mac:
 
 ```
@@ -52,8 +53,7 @@ app on Chromium 159 no longer pays that host cost.
   in the main world of every frame, and every Speedometer suite runs in an iframe. Priced by running the same
   script in every frame of Helium (`--preload`, a no-op `post`), six rounds interleaved: 81.04 with it against
   81.01 without (sd 0.27 and 0.21), and the same renderer CPU. Its capture listeners return early for untrusted
-  events, its mutation observer starts only when the host turns on login or code scanning, and the `click` proxy
-  adds well under a microsecond per call.
+  events, and its mutation observer starts only when the host turns on login or code scanning.
 - **Host CPU.** The GPUI browser process uses 2.3 s per run against Helium's 2.2 s and Chrome's 3.9 s; the GPU
   process 1.0 s against 1.3 s and 1.1 s. Nothing in Ardia's host competes with the renderer for a core.
 - **uBO.** Ardia's extension process uses 0.8 s more than Helium's over a run, all of it in uBlock Origin (the

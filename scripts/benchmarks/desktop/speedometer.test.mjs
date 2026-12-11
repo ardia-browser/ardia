@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { bundlePids, cpuDelta, cpuSeconds, launchArgs, launchEnv, markdown, pairs, processKind, report, rotation, scoreFromMetrics, summarize } from "./speedometer.mjs";
+import { bundlePids, cpuDelta, positiveInteger, RUN_TO_END, cpuSeconds, launchArgs, launchEnv, markdown, pairs, processKind, report, rotation, scoreFromMetrics, summarize } from "./speedometer.mjs";
 
 test("every app leads one round in turn", () => {
   assert.deepEqual(rotation(["a", "b", "c"], 0), ["a", "b", "c"]);
@@ -56,9 +56,10 @@ test("CPU time parses ps's formats and splits by process kind", () => {
 
 test("the report keeps failed runs out of the numbers and counts them", () => {
   const runs = [
-    { name: "a", ok: true, version: "1", score: 70, seconds: 20, cpu: { renderer: 10 }, suites: { S: { mean: 10 } } },
-    { name: "a", ok: true, version: "1", score: 72, seconds: 22, cpu: { renderer: 12 }, suites: { S: { mean: 12 } } },
-    { name: "a", ok: false, error: "x" },
+    { name: "a", ok: true, round: 0, version: "1", score: 70, seconds: 20, cpu: { renderer: 10 }, suites: { S: { mean: 10 } } },
+    { name: "a", ok: true, round: 1, version: "1", score: 72, seconds: 22, cpu: { renderer: 12 }, suites: { S: { mean: 12 } } },
+    { name: "a", ok: false, round: 2, error: "x" },
+    { name: "a", ok: false, round: 0, error: "retried and passed" },
     { name: "b", ok: true, version: "2", score: 75, seconds: 19, cpu: { renderer: 9 }, suites: { S: { mean: 9 } } },
   ];
   const r = report(runs);
@@ -86,4 +87,26 @@ test("leftover processes are found by the copy's bundle path, never a neighbour'
     { pid: 4, command: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" },
   ];
   assert.deepEqual(bundlePids(rows, "/s/apps/chrome/Google Chrome.app"), [1, 2]);
+});
+
+test("counts are positive integers", () => {
+  assert.equal(positiveInteger("rounds", "5"), 5);
+  for (const bad of ["0", "-1", "1.5", "five", ""]) assert.throws(() => positiveInteger("rounds", bad), /--rounds must be a positive integer/);
+});
+
+test("the run is awaited through Speedometer's own completion callbacks, with no polling in the page", async () => {
+  const calls = [];
+  const client = {
+    didFinishLastIteration: (m) => calls.push(["finish", m]),
+    handleError: (e) => calls.push(["error", e]),
+    start() { this.didFinishLastIteration({ Score: { mean: 80 } }); },
+  };
+  const page = new Function("globalThis", "performance", `return ${RUN_TO_END};`);
+  const done = await page({ benchmarkClient: client }, { now: () => 0 });
+  assert.equal(done.ok, true);
+  assert.deepEqual(done.metrics, { Score: { mean: 80 } });
+  assert.deepEqual(calls, [["finish", { Score: { mean: 80 } }]]);
+  const failing = { ...client, start() { this.handleError(new Error("boom")); } };
+  const failed = await page({ benchmarkClient: failing }, { now: () => 0 });
+  assert.deepEqual([failed.ok, failed.error], [false, "boom"]);
 });

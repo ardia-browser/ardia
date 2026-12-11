@@ -38,6 +38,21 @@ unless the page is visible and at least 850x650 (Speedometer's 800x600 viewport 
 
 const WINDOW = { x: 40, y: 40, w: 1280, h: 900 };
 const MIN_VIEW = { w: 850, h: 650 };
+export const RUN_TO_END = `new Promise((resolve) => {
+  const client = globalThis.benchmarkClient;
+  const t0 = performance.now();
+  const finish = client.didFinishLastIteration.bind(client);
+  const fail = client.handleError.bind(client);
+  client.didFinishLastIteration = (metrics) => {
+    finish(metrics);
+    resolve({ ok: true, ms: performance.now() - t0, metrics: JSON.parse(JSON.stringify(metrics)) });
+  };
+  client.handleError = (error) => {
+    fail(error);
+    resolve({ ok: false, ms: performance.now() - t0, error: String((error && error.message) || error) });
+  };
+  client.start();
+})`;
 const MIME = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf", ".ico": "image/x-icon", ".txt": "text/plain", ".map": "application/json" };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -83,6 +98,11 @@ export function launchEnv(name, { home, port, extra = [] }) {
   return env;
 }
 
+export function positiveInteger(name, value) {
+  if (!/^[1-9]\d*$/.test(String(value))) throw new Error(`--${name} must be a positive integer, got ${value}`);
+  return Number(value);
+}
+
 export function quantile(sorted, q) {
   if (!sorted.length) return NaN;
   const pos = (sorted.length - 1) * q;
@@ -121,7 +141,7 @@ export function report(runs) {
       version: mine[0]?.version,
       score: summarize(mine.map((r) => r.score)),
       best: Math.max(...mine.map((r) => r.score)),
-      failed: runs.filter((r) => r.name === name && !r.ok).length,
+      failed: new Set(runs.filter((r) => r.name === name && !r.ok && !mine.some((m) => m.round === r.round)).map((r) => r.round)).size,
       seconds: summarize(mine.map((r) => r.seconds)),
       cpu: Object.fromEntries([...new Set(mine.flatMap((r) => Object.keys(r.cpu ?? {})))].sort()
         .map((k) => [k, summarize(mine.map((r) => r.cpu?.[k] ?? 0)).median])),
@@ -142,7 +162,7 @@ export function markdown({ browsers }) {
     `| Score, mean ± sd | ${names.map((n) => `${f(browsers[n].score.mean)} ± ${f(browsers[n].score.sd)}`).join(" | ")} |`,
     `| Score, min–max | ${names.map((n) => `${f(browsers[n].score.min)}–${f(browsers[n].score.max)}`).join(" | ")} |`,
   ];
-  lines.push(`| Run time, s (median) | ${names.map((n) => f(browsers[n].seconds?.median, 0)).join(" | ")} |`);
+  lines.push(`| Run time, s (median) | ${names.map((n) => f(browsers[n].seconds?.median, 1)).join(" | ")} |`);
   const kinds = [...new Set(names.flatMap((n) => Object.keys(browsers[n].cpu ?? {})))].sort();
   for (const k of kinds) lines.push(`| CPU s during the run, ${k} (median) | ${names.map((n) => f(browsers[n].cpu?.[k], 1)).join(" | ")} |`);
   const suites = [...new Set(names.flatMap((n) => Object.keys(browsers[n].suites)))];
@@ -319,10 +339,10 @@ async function runOnce({ name, app, round, out, port, pagePort, opt, env, args, 
     const page = await connect(target.webSocketDebuggerUrl);
     for (const file of preload) await page.send("Page.addScriptToEvaluateOnNewDocument", { source: readFileSync(file, "utf8") });
     await page.send("Page.navigate", { url });
-    for (let end = Date.now() + 30000; Date.now() < end; await sleep(200)) {
-      const ready = await page.evaluate("document.readyState === 'complete' && typeof globalThis.benchmarkClient === 'object'").catch(() => false);
-      if (ready) break;
-    }
+    let ready = false;
+    for (let end = Date.now() + 30000; !ready && Date.now() < end; await sleep(200))
+      ready = await page.evaluate("document.readyState === 'complete' && typeof globalThis.benchmarkClient === 'object'").catch(() => false);
+    if (!ready) throw new Error(`Speedometer didn't load from ${url} within 30 s`);
     await sleep(opt.settle * 1000);
     const view = await page.evaluate("({ visible: document.visibilityState, w: innerWidth, h: innerHeight, dpr: devicePixelRatio })");
     result.view = view;
@@ -330,18 +350,12 @@ async function runOnce({ name, app, round, out, port, pagePort, opt, env, args, 
     if (view.w < MIN_VIEW.w || view.h < MIN_VIEW.h) throw new Error(`the page is ${view.w}x${view.h}, smaller than Speedometer's ${MIN_VIEW.w}x${MIN_VIEW.h}`);
     const loadBefore = loadavg()[0];
     const cpuBefore = cpuByKind(pid);
-    const t0 = Date.now();
-    await page.evaluate("benchmarkClient.start(), true");
-    let done = false;
-    for (let end = t0 + opt.timeout * 60000; !done && Date.now() < end;) {
-      await sleep(2000);
-      done = await page.evaluate("benchmarkClient._hasResults === true", 10000).catch(() => false);
-    }
-    if (!done) throw new Error(`no result after ${opt.timeout} min`);
-    const seconds = (Date.now() - t0) / 1000;
+    const finished = await page.evaluate(RUN_TO_END, opt.timeout * 60000).catch((e) => {
+      throw new Error(/timeout/.test(e.message) ? `no result after ${opt.timeout} min` : e.message);
+    });
     const cpu = cpuDelta(cpuBefore, cpuByKind(pid));
-    const metrics = await page.evaluate("JSON.parse(JSON.stringify(benchmarkClient.metrics))", 30000);
-    Object.assign(result, scoreFromMetrics(metrics), { ok: true, seconds, cpu, load: [loadBefore, loadavg()[0]] });
+    if (!finished.ok) throw new Error(`Speedometer failed: ${finished.error}`);
+    Object.assign(result, scoreFromMetrics(finished.metrics), { ok: true, seconds: finished.ms / 1000, cpu, load: [loadBefore, loadavg()[0]] });
     page.close();
     browser.close();
   } catch (e) {
@@ -354,7 +368,10 @@ async function runOnce({ name, app, round, out, port, pagePort, opt, env, args, 
 }
 
 async function run(opt) {
-  const apps = [...pairs(opt.app)].map(([name, [path]]) => ({ name, app: resolve(path) }));
+  const apps = [...pairs(opt.app)].map(([name, paths]) => {
+    if (paths.length > 1) throw new Error(`--app ${name} is given ${paths.length} times`);
+    return { name, app: resolve(paths[0]) };
+  });
   if (!apps.length) throw new Error("pass at least one --app <name>=<App.app>");
   for (const { app } of apps) {
     if (/^\/Applications\//.test(app)) throw new Error(`never a bundle in /Applications: ${app}`);
@@ -380,7 +397,7 @@ async function run(opt) {
         const result = await runOnce({ name, app, round, out, port: opt.port, pagePort: opt.pagePort, opt, env: env.get(name) ?? [], args: args.get(name) ?? [],
           preload: (preload.get(name) ?? []).map((f) => resolve(f)) });
         appendFileSync(runsFile, JSON.stringify(result) + "\n");
-        log(result.ok ? `${name}: ${result.score.toFixed(2)} ± ${result.delta.toFixed(2)} in ${result.seconds.toFixed(0)} s` : `${name} failed: ${result.error}`);
+        log(result.ok ? `${name}: ${result.score.toFixed(2)} ± ${result.delta.toFixed(2)} in ${result.seconds.toFixed(1)} s` : `${name} failed: ${result.error}`);
       }
     }
   } finally {
@@ -422,6 +439,8 @@ async function main() {
     process.exit(values.help ? 0 : 64);
   }
   if (!values.out) throw new Error("--out is required");
+  for (const key of ["rounds", "iterations", "port", "page-port", "timeout"]) positiveInteger(key, values[key]);
+  if (!/^\d+$/.test(values.settle)) throw new Error(`--settle must be a whole number of seconds, got ${values.settle}`);
   if (command === "run") {
     if (!values.suite) throw new Error("--suite is required");
     await run({ ...values, suite: resolve(values.suite), rounds: +values.rounds, iterations: +values.iterations, settle: +values.settle,

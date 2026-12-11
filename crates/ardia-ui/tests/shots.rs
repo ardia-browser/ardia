@@ -49,7 +49,7 @@ mod mac {
 
     impl Shot {
         fn open(prepare: impl FnOnce(&MockUiHost, &WindowId)) -> Shot {
-            let mut cx = headless();
+            let cx = headless();
             let host = MockUiHost::fresh();
             let window = host
                 .open_window(WindowKind::Main, Some("https://example.com/docs/start"))

@@ -6112,7 +6112,6 @@ mod tests {
                         "parent": home.to_string(), "fromClick": false
                     }),
                 );
-                h.wait_until(|h| listed(h).len() == before.len() + 1);
                 let tab = listed(&h)
                     .into_iter()
                     .find(|tab| !before.contains(tab))
@@ -6154,7 +6153,17 @@ mod tests {
                     "{backend:?}: {url} keeps the tab id Chromium gave the extension"
                 );
 
-                h.app.bridge.lock().devtools_open.insert(tab.clone());
+                h.engine_sends(
+                    "bridge",
+                    json!({
+                        "event": "devToolsChanged", "key": key,
+                        "windowHandle": home.to_string(), "open": true
+                    }),
+                );
+                assert!(
+                    h.app.devtools_open(&tab),
+                    "{backend:?}: {url} reports its DevTools open"
+                );
                 let view_asks = |h: &SlotApp| {
                     h.transport
                         .calls

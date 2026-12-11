@@ -17,6 +17,7 @@ cleanup() {
     defaults delete "$id" >/dev/null 2>&1 || true
     rm -f "$HOME/Library/Preferences/$id.plist"
   done
+  ardia_ls_forget "$work"
   rm -rf "$work"
 }
 trap cleanup EXIT

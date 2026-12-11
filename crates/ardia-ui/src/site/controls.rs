@@ -11,7 +11,6 @@ use gpui::{AnyElement, Hsla, IntoElement, ParentElement, SharedString, Styled, d
 use crate::msg::{FindMsg, MenuTarget, Msg};
 use crate::popovers::site_controls::reader_rows;
 use crate::primitives::a11y::Accessible;
-use crate::primitives::appear::OriginX;
 use crate::primitives::controls::{
     PillButton, StepperButton, TextButton, TextLook, Toggle, glass_panel, tooltip,
 };
@@ -28,9 +27,9 @@ use crate::site::model::{
 };
 use crate::site::parts::{
     self, Chip, Click, ExtensionCell, HIDDEN_ELEMENTS_WIDTH, PanelRow, SECTION_GAP, SECTION_TOP,
-    SETTING_BADGE, SETTING_HEIGHT, SITE_PANEL_WIDTH, ZOOM_WIDTH, action_tile, appear_from, caution,
-    chip_button, emit_click, extension_tile, grid_columns, more_button, panel_header,
-    panel_separator, section_label, setting_row, site_tokens, tile_grid, tile_row, well,
+    SETTING_BADGE, SETTING_HEIGHT, SITE_PANEL_WIDTH, ZOOM_WIDTH, action_tile, caution, chip_button,
+    emit_click, extension_tile, grid_columns, more_button, panel_header, panel_separator,
+    section_label, setting_row, site_tokens, tile_grid, tile_row, well,
 };
 use crate::site::prompts::PromptPlace;
 use crate::site::{Expanded, PageSurface, SiteMsg, SiteUi, page_surface_left};
@@ -706,9 +705,19 @@ pub fn site_controls_panel(
                 )),
             ));
         }
-        if let Some(plugins) = c.host.plugins() {
-            body.extend(crate::plugins::site_switches::site_switch_rows(
-                &plugins, &tab.id, url, p,
+        if model::adaptive_dark_offered(c.state, tab, c.look.app_dark(c.state)) {
+            let on = ardia_state::adaptive_dark::chosen_for(c.state, url);
+            body.push(setting_row(
+                c,
+                "site-adaptive-dark",
+                "circle.lefthalf.filled",
+                "Adaptive Dark Mode",
+                if on { "On" } else { "Off" },
+                on,
+                Some(emit_click(
+                    c,
+                    vec![Msg::Site(SiteMsg::ToggleAdaptiveDarkMode(tab.id.clone()))],
+                )),
             ));
         }
         if engine_choice && switchable {
@@ -810,6 +819,23 @@ pub fn site_controls_panel(
                     vec![Msg::Site(SiteMsg::TogglePageEngine(tab.id.clone()))],
                 ))
                 .render(c),
+            );
+        }
+        if origin.is_some()
+            && page_engine == ardia_state::model::PageEngine::Chromium
+            && !tab.profile_id.is_incognito()
+        {
+            body.push(
+                PanelRow::new("site-install-app", "Install Page as App…")
+                    .icon("square.and.arrow.down.on.square")
+                    .on_click(close_then(
+                        c,
+                        vec![Msg::Command(SharedString::from(format!(
+                            "installPageAsApp:{}",
+                            tab.id
+                        )))],
+                    ))
+                    .render(c),
             );
         }
         if origin.is_some() {
@@ -934,12 +960,7 @@ pub fn site_controls_panel(
         .absolute()
         .left(px(place.left))
         .top(px(place.top))
-        .child(appear_from(
-            gpui::ElementId::Name(format!("site-controls-in:{}", tab.id).into()),
-            panel,
-            origin_of(&place),
-            false,
-        ))
+        .child(panel)
         .into_any_element()
 }
 
@@ -1062,7 +1083,7 @@ pub fn zoom_panel(c: &Chrome, ui: &SiteUi, tab: &Tab, place: PanelPlace) -> AnyE
         .absolute()
         .left(px(place.left))
         .top(px(place.top))
-        .child(appear_from("site-zoom-in", panel, origin_of(&place), false))
+        .child(panel)
         .into_any_element()
 }
 
@@ -1168,21 +1189,8 @@ pub fn hidden_elements_panel(
         .absolute()
         .left(px(place.left))
         .top(px(place.top))
-        .child(appear_from(
-            "site-hidden-in",
-            panel,
-            origin_of(&place),
-            false,
-        ))
+        .child(panel)
         .into_any_element()
-}
-
-fn origin_of(place: &PanelPlace) -> OriginX {
-    if place.from_right {
-        OriginX::Right
-    } else {
-        OriginX::Left
-    }
 }
 
 pub fn site_button_place(place: &PromptPlace, width: f32) -> PanelPlace {

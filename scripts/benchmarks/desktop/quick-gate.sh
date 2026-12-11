@@ -42,6 +42,7 @@ info() {
   value="$(/usr/libexec/PlistBuddy -c "Print :$2" "$1/Contents/Info.plist" 2>/dev/null)" && printf '%s\n' "$value"
 }
 die() { echo "quick-gate: $*" >&2; exit "${code:-10}"; }
+trap '"$root/scripts/agent/unregister-builds" >/dev/null 2>&1 || true' EXIT
 unpack() {
   local from="$1" into="$2"
   rm -rf "$into" && mkdir -p "$into"
@@ -111,7 +112,6 @@ for r in 1 2; do
 done
 verdict="$(node "$here/gate-verdict.mjs" --quick --control control --candidate candidate --json "$out/verdict.json" "${rounds[@]}")"
 status=$?
-"$root/scripts/agent/unregister-builds" >/dev/null 2>&1 || true
 printf '%s\n' "$verdict"
 grep -q '^gate: ' <<<"$verdict" || code=15 die "gate-verdict.mjs printed no verdict (exit $status)"
 rm -f "$out/verdict.md"

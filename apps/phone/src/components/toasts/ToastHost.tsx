@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { useMiniPlayerRoom } from "../../state/media/store";
 import { AccessibilityInfo, Keyboard, Platform, StyleSheet, Text, useWindowDimensions, View, type AccessibilityActionEvent, type ViewInstance } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
-import Animated, { runOnJS, useAnimatedKeyboard, useAnimatedStyle, useSharedValue, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
+import Animated, { cancelAnimation, ReduceMotion, runOnJS, useAnimatedKeyboard, useAnimatedStyle, useSharedValue, withDelay, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { keyboardIsUp } from "../../lib/trayMotion";
 import { haptic } from "../../state/app/haptics";
@@ -10,15 +10,16 @@ import { backdropIsDark, compositeOver } from "../../lib/readableInk";
 import { useBottomLift } from "../search/useKeyboardHeight";
 import { useSurface } from "../../state/browse/hooks";
 import { useDeckBarTop, usePageBarDark, usePageBarShown, useToast } from "../../state/toasts/hooks";
-import { floatingBarClearance, floatingPillClearance, materialPillClearance, pageBarClearance, shownBarClearance, TOAST_MOTION, toastCorner, toastInnerCorner, toastPlace, toastSideInset, type ToastPlacement } from "../../state/toasts/placement";
+import { floatingBarClearance, floatingPillClearance, materialPillClearance, pageBarClearance, shownBarClearance, TOAST_MOTION, toastCorner, toastInnerCorner, toastMotionStyle, toastPlace, toastSideInset, type ToastPlacement } from "../../state/toasts/placement";
 import { IDLE_TOAST_TOUCH, toastTouchDown, toastTouchDrag, toastTouchMove, toastTouchUp, type ToastTouch } from "../../state/toasts/touch";
 import { FLOATING_BAR_PLACE, floatingBarCenter } from "../../lib/deckGeometry";
 import { activatesToast, dismissesToast, toastAnnouncement, toastDragReturn, toastSemantics } from "../../state/toasts/semantics";
-import { dismissToast, holdToast, noteToastRoom, tapToast, type Toast, type ToastAction, type ToastIcon, type ToastTile } from "../../state/toasts/store";
-import { browseLayout, chromeLayout, font, PlateSymbol, PlateText, press, space, stroke, SurfaceInkProvider, Symbol, tabsMotion, toastLayout, toastMotion, useDesign, useSurfaceInk, useTheme, type SymbolName, tabsLayout, useReduceMotion } from "../ui";
+import { dismissToast, holdToast, noteToastHostVisible, noteToastRoom, tapToast, watchToastOutcomes, type Toast, type ToastAction, type ToastIcon, type ToastTile } from "../../state/toasts/store";
+import { browseLayout, chromeLayout, concentricRadius, font, PlateSymbol, PlateText, press, space, stroke, SurfaceInkProvider, Symbol, tabsLayout, tabsMotion, toastLayout, toastMotion, useDesign, useReduceMotion, useSurfaceInk, useTheme, type SymbolName } from "../ui";
 import { toastGesture, toastTileInk } from "./toastTokens";
 import { screenCornerRadius } from "../../state/app/displayCorner";
-import { reducedFade } from "../ui/motion";
+import { reducedFade, velocityTowards } from "../ui/motion";
+import { releaseDelayMs } from "../ui/PressInPlace";
 import { materialBarPill, materialBottomBar } from "../ui/materialTokens";
 import { IncognitoLook, rolesFor } from "../ui/theme";
 import { useIncognito } from "../../state/tabs/hooks";
@@ -38,6 +39,10 @@ const ICONS: Record<ToastIcon, SymbolName> = {
 };
 
 export function ToastHost({ covered = false }: { covered?: boolean }) {
+  useLayoutEffect(() => {
+    noteToastHostVisible(!covered);
+    return () => noteToastHostVisible(false);
+  }, [covered]);
   const material = useDesign() === "material";
   const incognito = useIncognito();
   return (
@@ -60,7 +65,7 @@ function ToastLayer({ covered }: { covered: boolean }) {
   const gap = space.s;
   const floatingCenter = floatingBarCenter(insets.bottom, Platform.OS);
   const full = design === "redesigned" ? floatingBarClearance(floatingCenter, FLOATING_BAR_PLACE.control, gap, insets.bottom) : design === "material" ? pageBarClearance(materialBottomBar, 0, gap) : toastLayout.barClearance;
-  const pill = design === "redesigned" ? floatingPillClearance(floatingCenter, FLOATING_BAR_PLACE.control, hostPillLayout.height, gap, insets.bottom) : design === "material" ? materialPillClearance(materialBottomBar, materialBarPill.height, gap) : null;
+  const pill = design === "redesigned" ? floatingPillClearance(floatingCenter, FLOATING_BAR_PLACE.control, hostPillLayout.height, gap, insets.bottom, Platform.OS === "ios") : design === "material" ? materialPillClearance(materialBottomBar, materialBarPill.height, gap) : null;
   const browsing = surface === "browsing";
   const barSide = design === "redesigned" ? chromeLayout.barSideInset : design === "material" ? materialBottomBar.edge : browseLayout.barSideInset - 4;
   const side = toastSideInset(barSide, Math.max(insets.left, insets.right));
@@ -137,12 +142,12 @@ function useShownToast(reduceMotion: boolean) {
   const appear = useSharedValue(0);
   const departing = useSharedValue(0);
   const shownId = toast?.id ?? null;
+  useLayoutEffect(() => watchToastOutcomes(haptic), []);
   useLayoutEffect(() => {
     if (toast) last.current = toast;
   }, [toast]);
   useLayoutEffect(() => {
     if (toast) {
-      if (toast.outcome) haptic(toast.outcome);
       last.current = toast;
       setLeaving(null);
       departing.value = 0;
@@ -155,6 +160,7 @@ function useShownToast(reduceMotion: boolean) {
     if (!gone) return;
     setLeaving(gone);
     departing.value = 1;
+    cancelAnimation(appear);
     const settle = (finished?: boolean) => {
       "worklet";
       if (finished) runOnJS(setLeaving)(null);
@@ -192,22 +198,18 @@ function ToastView({ spot }: { spot: ToastSpot }) {
   useEffect(() => {
     if (toast && semantics.announcement === "announceForAccessibility") AccessibilityInfo.announceForAccessibility(toastAnnouncement(toast.spoken, actionLabel));
   }, [toast?.id, toast?.stage]);
-  const gesture = useMemo(() => toastTouchGesture({ touch, drag, pressed, actionable, departing, reduceMotion }), [reduceMotion]);
-  const shown = useAnimatedStyle(() => {
-    const progress = appear.value;
-    const travel = departing.value ? (1 - progress) * TOAST_MOTION.exitTravel : (1 - progress) * TOAST_MOTION.enterTravel;
-    const scale = departing.value ? 1 : TOAST_MOTION.enterScale + (1 - TOAST_MOTION.enterScale) * progress;
-    const held = Math.max(drag.value, drag.value / 4);
-    return { opacity: progress, transform: [{ translateY: travel + held }, { scale: scale * (pressed.value && !reduceMotion ? press.filledScale : 1) }] };
-  });
+  const id = card?.id;
+  const gesture = useMemo(() => toastTouchGesture({ id, touch, drag, pressed, actionable, departing, reduceMotion }), [id, reduceMotion]);
+  const shown = useAnimatedStyle(() => toastMotionStyle(appear.value, drag.value, pressed.value ? press.filledOpacity : 1, departing.value === 1, reduceMotion));
   if (!card) return null;
   const live = toast !== null;
+  const dismiss = () => dismissToast(card.id);
   const onAccessibilityAction = (event: AccessibilityActionEvent) => {
     const name = event.nativeEvent.actionName;
-    if (dismissesToast(name)) dismissToast();
-    else if (activatesToast(name) && semantics.pressable) tapToast();
+    if (dismissesToast(name)) dismiss();
+    else if (activatesToast(name) && semantics.pressable) tapToast(card.id);
   };
-  const escape = semantics.escapes ? dismissToast : undefined;
+  const escape = semantics.escapes ? dismiss : undefined;
   const spokenLabel = toastAnnouncement(card.spoken, card.action?.label ?? null);
   return (
     <ToastPlace spot={spot} toastId={card.id}>
@@ -230,7 +232,7 @@ function ToastView({ spot }: { spot: ToastSpot }) {
         >
           <ToastPlate corner={spot.corner}>
             <ToastTileView tile={card.tile} corner={toastInnerCorner(spot.corner, toastLayout.inset)} />
-            <TextBlock toast={card} reduceMotion={reduceMotion} />
+            <TextBlock toast={card} />
             {card.action ? <ToastButton action={card.action} corner={toastInnerCorner(spot.corner, toastLayout.inset)} /> : null}
           </ToastPlate>
         </Animated.View>
@@ -239,9 +241,10 @@ function ToastView({ spot }: { spot: ToastSpot }) {
   );
 }
 
-type TouchValues = { touch: SharedValue<ToastTouch>; drag: SharedValue<number>; pressed: SharedValue<number>; actionable: SharedValue<boolean>; departing: SharedValue<number>; reduceMotion: boolean };
+type TouchValues = { id: number | undefined; touch: SharedValue<ToastTouch>; drag: SharedValue<number>; pressed: SharedValue<number>; actionable: SharedValue<boolean>; departing: SharedValue<number>; reduceMotion: boolean };
 
-export function toastTouchGesture({ touch, drag, pressed, actionable, departing, reduceMotion }: TouchValues) {
+export function toastTouchGesture({ id, touch, drag, pressed, actionable, departing, reduceMotion }: TouchValues) {
+  if (id === undefined) return Gesture.Manual();
   const now = () => {
     "worklet";
     return Date.now();
@@ -272,35 +275,37 @@ export function toastTouchGesture({ touch, drag, pressed, actionable, departing,
       if (before !== "dragging") {
         pressed.value = 0;
         manager.activate();
-        runOnJS(holdToast)(true);
+        runOnJS(holdToast)(true, id);
       }
       drag.value = toastTouchDrag(next);
     })
     .onTouchesUp((_event, manager) => {
       const released = touch.value;
-      const end = toastTouchUp(released, now());
+      const upAt = now();
+      const end = toastTouchUp(released, upAt);
       touch.value = IDLE_TOAST_TOUCH;
-      pressed.value = 0;
+      const wait = end === "tap" && actionable.value ? releaseDelayMs(released.startAt, upAt) : 0;
+      pressed.value = wait > 0 ? withDelay(wait, withTiming(0, reducedFade(0)), ReduceMotion.Never) : 0;
       if (end === "tap") {
-        if (actionable.value) runOnJS(tapToast)();
+        if (actionable.value) runOnJS(tapToast)(id);
         manager.end();
         return;
       }
       if (end === "dismiss") {
         if (!reduceMotion) drag.value = withSpring(toastTouchDrag(released) + TOAST_MOTION.flingDistance, { ...toastMotion.snappy, velocity: Math.max(released.velocityY, 0) });
-        runOnJS(dismissToast)();
+        runOnJS(dismissToast)(id);
         manager.end();
         return;
       }
       if (end === "settle") {
-        runOnJS(holdToast)(false);
-        drag.value = toastDragReturn(reduceMotion) === "snap" ? 0 : withSpring(0, { ...toastMotion.snappy, velocity: released.velocityY });
+        runOnJS(holdToast)(false, id);
+        drag.value = toastDragReturn(reduceMotion) === "snap" ? 0 : withSpring(0, { ...toastMotion.snappy, velocity: velocityTowards(drag.value, 0, released.velocityY) });
       }
       manager.end();
     })
     .onTouchesCancelled((_event, manager) => {
       if (touch.value.phase === "dragging") {
-        runOnJS(holdToast)(false);
+        runOnJS(holdToast)(false, id);
         drag.value = toastDragReturn(reduceMotion) === "snap" ? 0 : withSpring(0, toastMotion.snappy);
       }
       touch.value = IDLE_TOAST_TOUCH;
@@ -309,14 +314,13 @@ export function toastTouchGesture({ touch, drag, pressed, actionable, departing,
     });
 }
 
-function TextBlock({ toast, reduceMotion }: { toast: Toast; reduceMotion: boolean }) {
+function TextBlock({ toast }: { toast: Toast }) {
   const fade = useSharedValue(1);
   const stage = `${toast.key}|${toast.stage}`;
   const seen = useRef(stage);
   useEffect(() => {
     if (seen.current === stage) return;
     seen.current = stage;
-    if (reduceMotion) return;
     fade.value = 0;
     fade.value = withTiming(1, reducedFade(tabsMotion.surfaceFade));
   }, [stage]);

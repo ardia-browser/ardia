@@ -3,7 +3,7 @@ import { Platform, StyleSheet, View, type ScrollViewInstance } from "react-nativ
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BottomSheet, Button, ConfirmationDialog, Group, Host, NavigationDestination, NavigationStack, RNHostView, Text, VStack } from "@expo/ui/swift-ui";
 import { ignoreSafeArea, presentationDetents, presentationDragIndicator, type PresentationDetent } from "@expo/ui/swift-ui/modifiers";
-import { askTranslation, closeMenuSubpage, confirmTranslation, isCurrentShowing, pageMenuHostGone, pageMenuPresentation, releaseTranslationAsk, type MenuPresentation } from "../../state/page/actions";
+import { askTranslation, closeMenuSubpageFromNative, confirmTranslation, isCurrentShowing, pageMenuHostGone, pageMenuPresentation, releaseTranslationAsk, type MenuPresentation } from "../../state/page/actions";
 import { usePageUi } from "../../state/page/store";
 import { useMenuModel, useMenuOpen, useMenuOpening, useMenuPage, usePageQuiet, useTranslationAsk } from "../../state/page/hooks";
 import { markMenuPhase } from "../../state/page/menuTiming";
@@ -51,13 +51,13 @@ export function SystemPageMenu({ tabId, open, shownToken, onPresentation }: Syst
   return (
     <Host testID="systemPageMenuSheet" style={styles.anchor} pointerEvents="none">
       <BottomSheet isPresented={open} keepsContentMounted presentationToken={token} onIsPresentedChange={presentationIgnored} onPresentation={presentation}>
-        <SystemPageMenuContent tabId={tabId} scroll={scroll} />
+        <SystemPageMenuContent tabId={tabId} scroll={scroll} token={token} />
       </BottomSheet>
     </Host>
   );
 }
 
-function SystemPageMenuContent({ tabId, scroll }: { tabId: string; scroll: RefObject<ScrollViewInstance | null> }) {
+function SystemPageMenuContent({ tabId, scroll, token }: { tabId: string; token: number; scroll: RefObject<ScrollViewInstance | null> }) {
   const siteOpen = useMenuPage() === "siteSettings";
   const [menuHeight, setMenuHeight] = useState(lastMenuHeight);
   const bottomInset = useSafeAreaInsets().bottom;
@@ -69,7 +69,7 @@ function SystemPageMenuContent({ tabId, scroll }: { tabId: string; scroll: RefOb
   };
   return (
     <Group modifiers={[presentationDetents(siteOpen ? [...menuDetents(menuHeight, bottomInset).filter((detent) => detent !== "large"), "large"] : menuDetents(menuHeight, bottomInset)), presentationDragIndicator("hidden")]}>
-      <PageMenuSheetWords tabId={tabId} scroll={scroll} siteOpen={siteOpen} onContentHeight={measured} />
+      <PageMenuSheetWords tabId={tabId} scroll={scroll} token={token} siteOpen={siteOpen} onContentHeight={measured} />
     </Group>
   );
 }
@@ -79,21 +79,20 @@ const FLOATING_SHEET_INSET = 8;
 const SITE_PAGE = "siteSettings";
 const SITE_PATH = [SITE_PAGE];
 const ROOT_PATH: string[] = [];
-const leftSitePage = (path: string[]) => (path.length ? undefined : closeMenuSubpage());
 export const SYSTEM_MENU_EDGES = { top: concentricRadius(menuLayout.sheetRadius, pageMenuCards.padding), bottom: concentricRadius(concentricRadius(SCREEN_BOTTOM_RADIUS, FLOATING_SHEET_INSET), pageMenuCards.padding) } as const;
 
-function PageMenuSheetWords({ tabId, scroll, siteOpen, onContentHeight }: { tabId: string; scroll: RefObject<ScrollViewInstance | null>; siteOpen: boolean; onContentHeight: (height: number) => void }) {
+function PageMenuSheetWords({ tabId, scroll, token, siteOpen, onContentHeight }: { tabId: string; token: number; scroll: RefObject<ScrollViewInstance | null>; siteOpen: boolean; onContentHeight: (height: number) => void }) {
   const ink = usePageMenuInk();
   const model = useMenuModel(tabId);
   const ask = useTranslationAsk();
   return (
     <ConfirmationDialog title="Translate with Google?" isPresented={ask !== null} onIsPresentedChange={(presented) => (presented ? undefined : releaseTranslationAsk(ask))} titleVisibility="visible">
       <ConfirmationDialog.Trigger>
-        <NavigationStack path={siteOpen ? SITE_PATH : ROOT_PATH} onPathChange={leftSitePage}>
+        <NavigationStack key={token} path={siteOpen ? SITE_PATH : ROOT_PATH} onPathChange={(path) => { if (!path.length) closeMenuSubpageFromNative(token); }}>
           <VStack spacing={0} modifiers={modifierList(ignoreSafeArea({ edges: "bottom" }), navigationBarHidden(true))}>
             <RNHostView>
               <View testID="systemPageMenuFill" style={[styles.fill, { backgroundColor: ink.solid }]} onLayout={contentLaidOut}>
-                <PageMenuWords tabId={tabId} model={model} onTranslate={askTranslation} systemSheet scrollRef={scroll} onContentHeight={onContentHeight} edges={SYSTEM_MENU_EDGES} />
+                <PageMenuWords tabId={tabId} model={model} onTranslate={askTranslation} nativeControls scrollRef={scroll} onContentHeight={onContentHeight} edges={SYSTEM_MENU_EDGES} />
               </View>
             </RNHostView>
           </VStack>

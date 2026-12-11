@@ -156,6 +156,7 @@ pub enum PanelMsg {
     Dictate,
     SiteControls,
     RowsHovered(bool),
+    Copying,
 }
 
 #[derive(Clone, Debug)]
@@ -267,6 +268,7 @@ pub struct CommandPanel {
     pointer_over_rows: bool,
     freed_rows_key: Option<String>,
     counted_held_key: Option<String>,
+    page_url_copied: bool,
 }
 
 fn window_actions(state: &BrowserState, window: Option<&str>) -> Vec<CommandAction> {
@@ -356,22 +358,16 @@ fn needs_a_window(command: Command) -> bool {
     )
 }
 
-impl CommandPanel {
-    pub fn add_actions(&mut self, more: Vec<CommandAction>) {
-        if more.is_empty() {
-            return;
-        }
-        let mut all = (*self.actions).clone();
-        all.extend(more);
-        self.actions = Arc::new(all);
-    }
-}
-
-pub fn command_actions(state: &BrowserState, window: Option<&str>) -> Vec<CommandAction> {
+fn command_actions(
+    state: &BrowserState,
+    window: Option<&str>,
+    incognito: bool,
+) -> Vec<CommandAction> {
     let mut actions: Vec<CommandAction> = COMMANDS
         .iter()
         .filter(|spec| !spec.command.id().starts_with("std:"))
         .filter(|spec| !needs_a_window(spec.command))
+        .filter(|spec| !incognito || spec.command != Command::ToggleAdaptiveDarkModeForSite)
         .filter(|spec| spec.variants.is_empty() || spec.chooses.is_some())
         .flat_map(|spec| {
             let base = spec.command.id();
@@ -408,9 +404,9 @@ pub fn command_actions(state: &BrowserState, window: Option<&str>) -> Vec<Comman
 
 pub fn placeholder(scope: Option<&SearchScope>, incognito: bool) -> String {
     match scope {
-        Some(scope) => format!("Search {}", scope.name),
-        None if incognito => "Search privately or enter address".to_owned(),
-        None => "Search or enter address".to_owned(),
+        Some(scope) => crate::i18n::tf("Search {name}", &[("name", scope.name.as_str())]),
+        None if incognito => crate::i18n::t("Search privately or enter address").to_owned(),
+        None => crate::i18n::t("Search or enter address").to_owned(),
     }
 }
 
@@ -485,6 +481,7 @@ impl CommandPanel {
             pointer_over_rows: false,
             freed_rows_key: None,
             counted_held_key: None,
+            page_url_copied: false,
         }
     }
 
@@ -494,6 +491,25 @@ impl CommandPanel {
 
     pub fn is_hero(&self) -> bool {
         self.open && self.variant.hero()
+    }
+
+    pub fn copies_page_url(&self, page_url: Option<&str>, cx: &gpui::App) -> bool {
+        let input = self.input.read(cx);
+        self.open
+            && !self.variant.hero()
+            && self.new_tab.is_none()
+            && !self.initial_text.is_empty()
+            && page_url == Some(self.initial_text.as_str())
+            && input.text() == self.initial_text
+            && input.selection() == (0..input.text().len())
+    }
+
+    pub fn note_page_url_copied(&mut self) {
+        self.page_url_copied = true;
+    }
+
+    pub fn take_page_url_copied(&mut self) -> bool {
+        std::mem::take(&mut self.page_url_copied)
     }
 
     pub fn typed(&self) -> &str {
@@ -629,6 +645,7 @@ impl CommandPanel {
         self.actions = Arc::new(command_actions(
             state,
             state.focus_order.first().map(|w| w.as_str()),
+            self.incognito,
         ));
         let incognito = self.incognito;
         self.input.update(cx, |input, cx| {
@@ -661,6 +678,7 @@ impl CommandPanel {
         self.actions = Arc::new(command_actions(
             state,
             state.tab(tab.as_str()).map(|t| t.window_id.as_str()),
+            incognito,
         ));
         self.input.update(cx, |input, cx| {
             input.set_style(style, cx);
@@ -1183,10 +1201,6 @@ impl CommandPanel {
 
     pub(crate) fn reset_typed(&mut self) {
         self.reset_bar();
-    }
-
-    pub fn scope_asks_for_backspace(&self, cx: &gpui::App) -> bool {
-        self.scope.is_some() && self.input.read(cx).text().is_empty()
     }
 
     pub fn escape(
@@ -2095,19 +2109,26 @@ mod tests {
     #[test]
     fn the_command_bar_offers_commands_with_their_shortcuts() {
         let state = BrowserState::from_session(SessionData::fresh(LoadOptions::default()), 0);
-        let actions = command_actions(&state, None);
+        let actions = command_actions(&state, None, false);
         let new_tab = actions.iter().find(|a| a.id == "newTab").expect("new tab");
         assert_eq!(new_tab.title, "New Tab");
         assert!(new_tab.hint.is_some());
         assert!(actions.iter().any(|a| a.id == "setAppearance:dark"));
         assert!(actions.iter().all(|a| !a.id.starts_with("std:")));
         assert!(!actions.iter().any(|a| a.id == "selectTab"));
+        let site_command = Command::ToggleAdaptiveDarkModeForSite.id();
+        assert!(actions.iter().any(|a| a.id == site_command));
+        assert!(
+            !command_actions(&state, None, true)
+                .iter()
+                .any(|a| a.id == site_command)
+        );
     }
 
     #[test]
     fn the_command_bar_finds_commands_by_the_old_bars_keywords() {
         let state = BrowserState::from_session(SessionData::fresh(LoadOptions::default()), 0);
-        let actions = command_actions(&state, None);
+        let actions = command_actions(&state, None, false);
         for query in ["hide sidebar", "focus mode", "hotkeys", "dark mode"] {
             let found = ardia_state::omnibox::suggest::match_actions(query, &actions, 3);
             let ids: Vec<&str> = found.iter().map(|(a, _, _)| a.id.as_str()).collect();

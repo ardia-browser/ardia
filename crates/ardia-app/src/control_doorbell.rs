@@ -8,7 +8,9 @@ use ardia_ui::settings::data::SettingsQuery;
 use parking_lot::Mutex;
 
 use crate::control_approvals::StoredApproval;
-use crate::control_peer::{ControlPeer, HALF_HOUR_SECONDS, PeerToken, Policy, Verdict, plain};
+#[cfg(not(windows))]
+use crate::control_peer::Verdict;
+use crate::control_peer::{ControlPeer, HALF_HOUR_SECONDS, PeerToken, Policy, plain};
 use crate::coordinator::{AppCoordinator, ShellEffect};
 
 pub const ASK_SECONDS: f64 = 60.0;
@@ -683,6 +685,22 @@ pub fn peer_left(stream: &Stream) -> bool {
     !matches!(error, Some(libc::EAGAIN | libc::EINTR))
 }
 
+#[cfg(unix)]
+pub fn peer_hung_up(stream: &Stream) -> bool {
+    use std::os::fd::AsRawFd;
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    let flags = libc::MSG_DONTWAIT | libc::MSG_NOSIGNAL;
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    let flags = libc::MSG_DONTWAIT;
+    let nothing = 0u8;
+    let sent = unsafe { libc::send(stream.as_raw_fd(), (&nothing as *const u8).cast(), 0, flags) };
+    sent < 0
+        && matches!(
+            std::io::Error::last_os_error().raw_os_error(),
+            Some(libc::EPIPE | libc::ECONNRESET | libc::ENOTCONN)
+        )
+}
+
 impl AppCoordinator {
     pub fn control_gate(&self) -> Arc<ControlGate> {
         self.bridge.lock().control_gate.clone()
@@ -921,6 +939,7 @@ impl AppCoordinator {
         }
     }
 
+    #[cfg(not(windows))]
     fn control_check(&self, gate: &ControlGate, peers: &dyn PeerSource) {
         self.prune_left(gate);
         let ended = gate
@@ -939,10 +958,6 @@ impl AppCoordinator {
             .prompts
             .answered(ask, result, now_seconds());
         self.run_prompt_steps(steps);
-    }
-
-    pub fn showing_control_ask(&self) -> Option<u64> {
-        self.control_gate().state.lock().prompts.showing()
     }
 
     fn run_prompt_steps(&self, steps: Vec<PromptStep>) {
@@ -1399,6 +1414,7 @@ impl AppCoordinator {
 
     pub(crate) fn retire_control_programs(&self) {
         self.clear_file_arms();
+        self.end_all_handoffs();
         let gate = self.control_gate();
         #[cfg(any(unix, windows))]
         let mut revoking: Vec<String> = Vec::new();
@@ -1873,6 +1889,21 @@ mod present {
 mod tests {
     use super::*;
     use crate::control_peer::Signer;
+
+    #[test]
+    #[cfg(unix)]
+    fn a_closed_write_half_has_left_but_only_a_full_close_has_hung_up() {
+        let (ours, theirs) = Stream::pair().expect("a socket pair");
+        assert!(!peer_left(&ours) && !peer_hung_up(&ours));
+        theirs
+            .shutdown(std::net::Shutdown::Write)
+            .expect("shut the write half");
+        assert!(peer_left(&ours), "the request is all in");
+        assert!(!peer_hung_up(&ours), "it still waits for the answer");
+        drop(theirs);
+        assert!(peer_left(&ours));
+        assert!(peer_hung_up(&ours), "nobody is left to answer");
+    }
 
     #[test]
     #[cfg(not(target_os = "macos"))]
@@ -2473,6 +2504,7 @@ mod tests {
         (app, engine)
     }
 
+    #[cfg(not(windows))]
     fn program_grant() -> Grant {
         Grant {
             key: Some("agent".into()),
@@ -2718,6 +2750,159 @@ mod tests {
                 "{own}"
             );
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    struct RunningProgram(PeerToken);
+
+    #[cfg(target_os = "linux")]
+    impl PeerSource for RunningProgram {
+        fn identify(&self, _: std::os::fd::RawFd) -> Option<(ControlPeer, PeerToken)> {
+            Some((crate::control_peer::resolve(&self.0), self.0))
+        }
+
+        fn alive(&self, token: &PeerToken) -> bool {
+            crate::control_peer::alive(token)
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn linux_rig(data: &std::path::Path) -> Arc<AppCoordinator> {
+        let (app, _) = settling_rig_in(Some(data.to_owned()));
+        app.set_waker(|| {});
+        app.start();
+        app.dispatch_action(ardia_state::Action::UpdateSettings {
+            patch: ardia_state::settings::SettingsPatch::new().set("cliControl", true),
+            from_sync: false,
+        })
+        .expect("settings");
+        app.pump();
+        app.set_control_policy(Policy::default());
+        app
+    }
+
+    #[cfg(target_os = "linux")]
+    fn admit_answering(
+        app: &Arc<AppCoordinator>,
+        connection: u64,
+        choice: usize,
+    ) -> (Result<Grant, Option<Outcome>>, Option<Question>) {
+        let (stream, other) = Stream::pair().expect("pair");
+        let admitting = {
+            let app = app.clone();
+            std::thread::spawn(move || {
+                let _other = other;
+                app.admit_control_peer(connection, &stream, &AtomicBool::new(false))
+            })
+        };
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        let mut asked = None;
+        while !admitting.is_finished() {
+            app.pump();
+            for effect in app.take_effects() {
+                if let ShellEffect::AskControlPeer { question, .. } = effect {
+                    app.answer_control_peer(question.ask, PromptResult::Chose(Some(choice)));
+                    asked = Some(question);
+                }
+            }
+            assert!(std::time::Instant::now() < deadline, "no admission");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        (admitting.join().expect("admitting"), asked)
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_linux_program_can_be_remembered_and_its_changed_file_is_asked_about_again() {
+        use crate::control_peer::tests::programs;
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let data = tempfile::tempdir().expect("data");
+        let folder = tempfile::tempdir().expect("folder");
+        let path = programs::install(folder.path());
+        let shown = path.to_str().expect("utf-8").to_owned();
+        let app = linux_rig(data.path());
+        let first = programs::run(&path);
+        app.set_control_peers(Arc::new(RunningProgram(first.token)));
+        let (granted, asked) = admit_answering(&app, 1, 2);
+        let asked = asked.expect("the first connection is asked about");
+        assert!(asked.remember);
+        assert_eq!(
+            asked.titles(),
+            REMEMBER_CHOICES
+                .iter()
+                .map(|(title, _)| *title)
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(asked.path, shown);
+        let key = format!("code:{}:{shown}", programs::hash_of(&path));
+        assert_eq!(
+            granted.expect("Always Allow lets it in").key.as_deref(),
+            Some(key.as_str())
+        );
+        let saved = crate::control_approvals::load(data.path(), now_seconds()).entries;
+        assert_eq!(
+            saved
+                .iter()
+                .map(|a| (a.key.as_str(), a.until))
+                .collect::<Vec<_>>(),
+            vec![(key.as_str(), None)]
+        );
+        let (again, asked_again) = admit_answering(&app, 2, 3);
+        assert_eq!(asked_again, None, "a remembered program isn't asked again");
+        assert_eq!(
+            again.expect("let straight back in").key.as_deref(),
+            Some(key.as_str())
+        );
+        drop(first);
+        programs::change(&path);
+        let changed = programs::run(&path);
+        app.set_control_peers(Arc::new(RunningProgram(changed.token)));
+        let before = now_seconds();
+        let (granted, asked) = admit_answering(&app, 3, 1);
+        assert!(asked.expect("the changed file is asked about").remember);
+        let changed_key = format!("code:{}:{shown}", programs::hash_of(&path));
+        assert_ne!(changed_key, key);
+        assert_eq!(
+            granted
+                .expect("Allow for 30 Minutes lets it in")
+                .key
+                .as_deref(),
+            Some(changed_key.as_str())
+        );
+        let saved = crate::control_approvals::load(data.path(), now_seconds()).entries;
+        let until = saved
+            .iter()
+            .find(|a| a.key == changed_key)
+            .and_then(|a| a.until)
+            .expect("a timed approval");
+        assert!(
+            until >= before + HALF_HOUR_SECONDS - 1.0
+                && until <= now_seconds() + HALF_HOUR_SECONDS + 1.0
+        );
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_deleted_linux_program_is_only_offered_allow_once_and_nothing_is_saved() {
+        use crate::control_peer::tests::programs;
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let data = tempfile::tempdir().expect("data");
+        let folder = tempfile::tempdir().expect("folder");
+        let path = programs::install(folder.path());
+        let app = linux_rig(data.path());
+        let running = programs::run(&path);
+        std::fs::remove_file(&path).expect("remove");
+        app.set_control_peers(Arc::new(RunningProgram(running.token)));
+        let (granted, asked) = admit_answering(&app, 1, 0);
+        let asked = asked.expect("asked");
+        assert!(!asked.remember);
+        assert_eq!(asked.titles(), vec!["Allow Once", "Don't Allow"]);
+        assert_eq!(granted.expect("Allow Once lets it in").key, None);
+        assert!(
+            crate::control_approvals::load(data.path(), now_seconds())
+                .entries
+                .is_empty()
+        );
     }
 
     #[test]

@@ -12,6 +12,7 @@ use gpui::{
 use crate::host::UiHost;
 use crate::look::{Look, Palette};
 use crate::msg::{Emit, MenuTarget, RenameTarget};
+use crate::primitives::a11y::Accessible;
 use crate::primitives::favicon::{Favicon, FaviconInker, render_favicon, resolve_favicon};
 use crate::primitives::text_input::TextInput;
 use crate::sidebar::model::Sections;
@@ -22,6 +23,7 @@ pub struct ChromeUi {
     pub menu: Option<(MenuTarget, Point<Pixels>)>,
     pub rename: Option<RenameTarget>,
     pub url_hover: bool,
+    pub url_buttons_hover: bool,
     pub zoom_bubble: bool,
     pub overlay_closed_epoch: u64,
     pub edge: bool,
@@ -133,8 +135,19 @@ impl<'a> Chrome<'a> {
     }
 }
 
+pub fn display_title(tab: &Tab) -> String {
+    let title = tab.display_title();
+    if title == "New Tab"
+        && (tab.own_title().is_empty()
+            || (tab.custom_title.is_none() && ardia_state::tabs::is_new_tab_url(&tab.url)))
+    {
+        return crate::i18n::tr(&title).to_owned();
+    }
+    title
+}
+
 pub fn tab_title(tab: &Tab) -> SharedString {
-    SharedString::from(tab.display_title())
+    SharedString::from(display_title(tab))
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -144,6 +157,7 @@ pub struct TabDrag {
     pub favicon: Favicon,
     pub p: Palette,
     pub whole: Option<WholeSplit>,
+    pub container: Option<crate::sidebar::row_look::ContainerMark>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -171,16 +185,20 @@ impl TabDragGhost {
     }
 }
 
+const TAB_DRAG_GHOST_RADIUS: f32 = 10.0;
+const TAB_DRAG_GHOST_BORDER: f32 = 0.5;
+
 impl Render for TabDragGhost {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let p = &self.drag.p;
         div()
+            .relative()
             .w(px(200.))
             .h(px(34.))
             .px(px(9.))
-            .rounded(px(10.))
+            .rounded(px(TAB_DRAG_GHOST_RADIUS))
             .bg(Hsla::white().opacity(0.15))
-            .border(px(0.5))
+            .border(px(TAB_DRAG_GHOST_BORDER))
             .border_color(p.tab_selected_border)
             .flex()
             .items_center()
@@ -188,6 +206,13 @@ impl Render for TabDragGhost {
             .text_size(px(crate::primitives::tokens::type_size::body()))
             .font_weight(FontWeight::MEDIUM)
             .text_color(p.text)
+            .when_some(self.drag.container, |d, mark| {
+                d.child(crate::sidebar::row_look::container_wash_inside_border(
+                    mark,
+                    TAB_DRAG_GHOST_RADIUS,
+                    TAB_DRAG_GHOST_BORDER,
+                ))
+            })
             .child(render_favicon(&self.drag.favicon, 16., p))
             .child(
                 div()
@@ -203,6 +228,7 @@ pub struct TabHoverCard {
     title: SharedString,
     away: Option<crate::sidebar::away_title::AwayTitle>,
     address: String,
+    pinned_line: Option<String>,
     full_url: bool,
     sleeping: bool,
     favicon: Favicon,
@@ -216,6 +242,10 @@ impl TabHoverCard {
             title: tab_title(tab),
             away: crate::sidebar::away_title::away_title(tab),
             address: crate::sidebar::hover_card::card_address(&tab.url, full_url),
+            pinned_line: crate::sidebar::hover_card::away_from_pin(tab)
+                .then_some(tab.pinned_url.as_deref())
+                .flatten()
+                .map(|url| format!("Pinned: {}", ardia_state::omnibox::url::display_url(url))),
             full_url,
             sleeping: tab.page.is_asleep(),
             favicon,
@@ -231,8 +261,8 @@ impl TabHoverCard {
         use crate::sidebar::row_look::SPACE_XS;
         let p = &self.p;
         let full_url = self.full_url;
-        crate::primitives::controls::hover_card(WIDTH, p)
-            .debug_selector(|| "strip-hover-card".into())
+        div()
+            .w(px(WIDTH))
             .p(px(PAD))
             .flex()
             .flex_col()
@@ -277,9 +307,24 @@ impl TabHoverCard {
                         .child(self.address.clone()),
                 )
             })
+            .when_some(self.pinned_line.clone(), |this, line| {
+                this.child(
+                    div()
+                        .mt(px(crate::sidebar::row_look::SPACE_XXS))
+                        .text_size(px(crate::primitives::tokens::type_size::caption()))
+                        .text_color(p.text_tertiary)
+                        .truncate()
+                        .child(line),
+                )
+            })
             .when(self.sleeping, |this| {
                 this.child(
                     div()
+                        .id("discarded")
+                        .a11y(
+                            crate::primitives::a11y::Role::Group,
+                            "Web content has been discarded",
+                        )
                         .mt(px(SPACE_XS))
                         .flex()
                         .items_center()
@@ -300,7 +345,7 @@ impl TabHoverCard {
                             div()
                                 .text_size(px(crate::primitives::tokens::type_size::caption()))
                                 .text_color(p.text_tertiary)
-                                .child("This tab needs to reload"),
+                                .child(crate::i18n::t("This tab needs to reload")),
                         ),
                 )
             })

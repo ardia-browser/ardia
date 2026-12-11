@@ -150,8 +150,9 @@ impl Manager {
     pub fn install_from(self: &Arc<Self>, source: &Path) -> Result<String, String> {
         let text = discovery::read_manifest_text(source)
             .ok_or_else(|| format!("{} has no readable {MANIFEST_FILE}", source.display()))?;
-        let manifest =
+        let mut manifest =
             super::super::manifest::parse(&text).map_err(|problems| problems.join("; "))?;
+        super::super::extension_access::load(source, &mut manifest)?;
         let target = self.roots()[0].0.join(&manifest.id);
         let _serial = self.lifecycle.lock();
         self.stop_locked(&manifest.id, false);
@@ -169,10 +170,14 @@ impl Manager {
     }
 
     pub fn uninstall(&self, id: &str) -> Result<(), String> {
+        let _serial = self.lifecycle.lock();
+        self.uninstall_locked(id)
+    }
+
+    pub(super) fn uninstall_locked(&self, id: &str) -> Result<(), String> {
         if !valid_id(id) {
             return Err(format!("{id:?} isn't a plugin id"));
         }
-        let _serial = self.lifecycle.lock();
         self.disable_locked(id);
         self.unlink_programs(id, true);
         let installed = self.roots()[0].0.join(id);
@@ -188,12 +193,14 @@ impl Manager {
 
     pub fn shutdown(&self) -> usize {
         self.stopped.store(true, Ordering::Release);
+        let deadline = Instant::now() + SHUTDOWN_BUDGET;
         self.stop_hot_reload();
+        let _ = self.journal_watch.lock().take();
+        self.journal.flush_until(deadline);
         super::super::crash_guard::mark_healthy(
             &super::super::crash_guard::path(&self.config.data_dir),
             ardia_shell::diagnostics::now_ms(),
         );
-        let deadline = Instant::now() + SHUTDOWN_BUDGET;
         let watcher = self.folder_watch.lock().take();
         let (stopped, waiting) = std::sync::mpsc::channel();
         let mut stopping = 0;
@@ -420,6 +427,43 @@ impl Manager {
         if saved == Ok(false) && !stops_a_running_one {
             return false;
         }
+        self.apply_in_background(id);
+        true
+    }
+
+    pub fn turn_on_with_access(self: &Arc<Self>, id: &str, reviewed: Option<&str>) -> bool {
+        let Some(manifest) = self.manifest(id) else {
+            return false;
+        };
+        let hash = manifest.capability_hash();
+        let on_disk = self
+            .folder(id)
+            .and_then(|dir| discovery::load(&dir, id))
+            .and_then(Result::ok);
+        let current = reviewed.is_none_or(|seen| seen == hash)
+            && on_disk.is_some_and(|found| found.capability_hash() == hash);
+        if !current {
+            self.env.toast("Plugin access wasn't saved", STALE_REVIEW);
+            self.env.changed();
+            self.refresh_in_background();
+            return false;
+        }
+        let saved = self.book.lock().turn_on_with_access(&manifest);
+        match &saved {
+            Err(problem) => self.report(id, problem),
+            Ok(true) => telemetry::note(Event::GrantChanged),
+            Ok(false) => {}
+        }
+        if saved.is_err() {
+            return false;
+        }
+        if saved == Ok(true) || !self.is_running(id) {
+            self.apply_in_background(id);
+        }
+        true
+    }
+
+    fn apply_in_background(self: &Arc<Self>, id: &str) {
         let guard = WorkGuard::enter(self);
         let id = id.to_owned();
         let applied =
@@ -433,7 +477,6 @@ impl Manager {
         if applied.is_err() {
             log::warn!(target: "ardia_app::plugins::v3", "couldn't apply a plugin grant change");
         }
-        true
     }
 
     pub(super) fn refresh_in_background(self: &Arc<Self>) {

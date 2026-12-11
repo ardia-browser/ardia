@@ -14,7 +14,7 @@ type WorkletSharedObjects = { __resolveInWorklet?: (objectId: number) => HapticV
 type HapticGlobals = {
   __RUNTIME_KIND?: number;
   __ardiaHapticClock?: HapticClock;
-  __ardiaHapticVoice?: HapticVoice | null;
+  __ardiaHapticVoice?: HapticVoice;
   __ardiaHapticsBroken?: string;
   expo?: { SharedObject?: WorkletSharedObjects; modules?: Record<string, HapticVoice | undefined> };
 };
@@ -41,15 +41,18 @@ function fireOnReactNative(event: HapticEvent, sentAt: number, via: string) {
 
 function voiceOnThisRuntime(scope: HapticGlobals): HapticVoice | null {
   "worklet";
-  if (scope.__ardiaHapticVoice !== undefined) return scope.__ardiaHapticVoice;
-  let found: HapticVoice | null = null;
+  if (scope.__ardiaHapticVoice) return scope.__ardiaHapticVoice;
   try {
-    found = (VOICE_ID ? scope.expo?.SharedObject?.__resolveInWorklet?.(VOICE_ID) : undefined) ?? null;
+    const voice = VOICE_ID ? scope.expo?.SharedObject?.__resolveInWorklet?.(VOICE_ID) : undefined;
+    if (voice) {
+      scope.__ardiaHapticVoice = voice;
+      scope.__ardiaHapticsBroken = undefined;
+      return voice;
+    }
   } catch (error) {
     scope.__ardiaHapticsBroken = String(error);
   }
-  scope.__ardiaHapticVoice = found;
-  return found;
+  return null;
 }
 
 export function haptic(event: HapticEvent) {
@@ -69,7 +72,7 @@ export function haptic(event: HapticEvent) {
       return;
     } catch (error) {
       scope.__ardiaHapticsBroken = String(error);
-      scope.__ardiaHapticVoice = null;
+      scope.__ardiaHapticVoice = undefined;
     }
   }
   scheduleOnRN(fireOnReactNative, event, now, `hop ${scope.__ardiaHapticsBroken ?? "no voice"}`);
@@ -83,7 +86,7 @@ export function prepareHaptic(event: HapticEvent) {
     voiceOnThisRuntime(scope)?.prepare(event);
   } catch (error) {
     scope.__ardiaHapticsBroken = String(error);
-    scope.__ardiaHapticVoice = null;
+    scope.__ardiaHapticVoice = undefined;
   }
 }
 

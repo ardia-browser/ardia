@@ -39,7 +39,9 @@ struct Pending {
 #[derive(Clone, Debug)]
 struct Field {
     tab: TabId,
+    #[cfg(target_os = "macos")]
     origin: String,
+    #[cfg(target_os = "macos")]
     url: String,
 }
 
@@ -238,6 +240,8 @@ impl AppCoordinator {
         let Some(url) = services::page_url(tab).filter(|_| page.as_deref() == Some(origin)) else {
             return self.webkit_close_logins(tab);
         };
+        #[cfg(not(target_os = "macos"))]
+        let _ = &url;
         let password = data.get("password").and_then(Value::as_bool) == Some(true);
         let typed = if password {
             String::new()
@@ -257,7 +261,9 @@ impl AppCoordinator {
             book.ticket += 1;
             book.field = Some(Field {
                 tab: tab.clone(),
+                #[cfg(target_os = "macos")]
                 origin: origin.to_owned(),
+                #[cfg(target_os = "macos")]
                 url: url.clone(),
             });
             book.ticket
@@ -395,6 +401,7 @@ impl AppCoordinator {
         sync_logins_page(tab);
     }
 
+    #[cfg(target_os = "macos")]
     fn webkit_login_picked(&self, tab: &TabId, id: &str) {
         let Some((field, login)) = with_book(|book| {
             let field = book.field.clone()?;
@@ -445,6 +452,7 @@ impl AppCoordinator {
         );
     }
 
+    #[cfg(target_os = "macos")]
     fn webkit_fill_login(&self, tab: &TabId, origin: &str, username: &str, password: &str) {
         if self
             .webkit_page_origin(tab)

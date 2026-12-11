@@ -6,6 +6,10 @@ on:
       - ".gitattributes"
       - "apps/browser/**"
       - "crates/**"
+      - "third_party/gpui/**/*.rs"
+      - "third_party/gpui/**/Cargo.toml"
+      - "Cargo.toml"
+      - "Cargo.lock"
       - "apps/site/**"
       - "apps/phone/**"
       - "apps/cli/**"
@@ -14,9 +18,6 @@ on:
       - "engine/**"
       - "scripts/**"
       - "extras/**"
-      - "tests/**"
-      - "packages/plugin-broker/plugin.schema.json"
-      - "packages/plugin-broker/plugins.md"
       - "spec/privacy.md"
       - "spec/engine/build.md"
       - "scripts/benchmarks/perf/vs-browsers.md"
@@ -50,9 +51,34 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  gate:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      run: ${{ steps.vouch.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: .github
+      - id: vouch
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          retries: 3
+          script: |
+            const vouch = require(`${process.env.GITHUB_WORKSPACE}/.github/vouch/vouch.cjs`);
+            await vouch.gate({ github, context, core });
+
   changes:
     name: which checks run
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    needs: gate
+    if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
@@ -61,6 +87,7 @@ jobs:
       code: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.code == 'true' }}
       repo: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.repo == 'true' }}
       phone: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.phone == 'true' }}
+      pin: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.pin == 'true' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         if: github.event_name == 'push'
@@ -89,7 +116,6 @@ jobs:
               - "spec/engine/build.md"
               - "scripts/lib/**"
               - "scripts/security/**"
-              - "tests/**"
               - "package.json"
               - "pnpm-lock.yaml"
               - "pnpm-workspace.yaml"
@@ -100,12 +126,14 @@ jobs:
               - ".github/workflows/checks.yml"
             repo:
               - "packages/**"
-              - "packages/plugin-broker/plugin.schema.json"
-              - "packages/plugin-broker/plugins.md"
               - "spec/privacy.md"
               - "scripts/benchmarks/perf/vs-browsers.md"
               - "apps/browser/src/**"
               - "crates/**"
+              - "third_party/gpui/**/*.rs"
+              - "third_party/gpui/**/Cargo.toml"
+              - "Cargo.toml"
+              - "Cargo.lock"
               - "scripts/**"
               - "extras/**"
               - "apps/site/**"
@@ -136,16 +164,20 @@ jobs:
               - "packages/phone/**"
               - "packages/core/**"
               - ".github/workflows/checks.yml"
+            pin:
+              - "apps/browser/official-plugins.json"
+              - "scripts/release/official-plugins.py"
+              - ".github/workflows/checks.yml"
 
   check:
     name: typecheck and tests
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') }}
+    needs: [gate, changes]
+    if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') }}
     concurrency:
       group: checks-code-${{ github.ref }}
       cancel-in-progress: true
-    runs-on: blacksmith-8vcpu-ubuntu-2404
-    timeout-minutes: 15
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -167,13 +199,13 @@ jobs:
 
   repo:
     name: repository, vouch and stale tests
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.repo == 'true') }}
+    needs: [gate, changes]
+    if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) && (needs.changes.result != 'success' || needs.changes.outputs.repo == 'true') }}
     concurrency:
       group: checks-repo-${{ github.ref }}
       cancel-in-progress: true
-    runs-on: blacksmith-4vcpu-ubuntu-2404
-    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -186,6 +218,13 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Repository tests
         run: node --run test:root
+      - name: Verify pinned official plugin artifacts
+        if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.pin == 'true') }}
+        run: |
+          set -euo pipefail
+          python3 -c 'import json; [print(p["name"], k) for p in json.load(open("apps/browser/official-plugins.json"))["plugins"] for k, a in p["artifacts"].items() if a.get("sha256")]' | while read -r name key; do
+            python3 scripts/release/official-plugins.py fetch "$name" "$key" "$RUNNER_TEMP/official-$name-$key"
+          done
       - name: ArdiaCore prerender posts C++ test
         if: ${{ !cancelled() }}
         run: |
@@ -197,13 +236,13 @@ jobs:
 
   phone:
     name: phone typecheck and node tests
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.phone == 'true') }}
+    needs: [gate, changes]
+    if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) && (needs.changes.result != 'success' || needs.changes.outputs.phone == 'true') }}
     concurrency:
       group: checks-phone-${{ github.ref }}
       cancel-in-progress: true
-    runs-on: blacksmith-4vcpu-ubuntu-2404
-    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: apps/phone

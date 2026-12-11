@@ -73,11 +73,11 @@ on:
       - "packages/core-rs/Cargo.toml"
       - "packages/core-rs/Cargo.lock"
       - "packages/core-rs/rust-toolchain.toml"
-      - "packages/plugin-broker/Cargo.toml"
       - "packages/core-rs/crates/ardia-crypto/**"
       - "packages/core-rs/crates/ardia-update-core/**"
       - "packages/core-rs/crates/ardia-update-verify/**"
       - ".github/workflows/linux-engine-fixtures.yml"
+      - "scripts/ci/rustup.sh"
       - ".github/actions/linux-setup/**"
   push:
     branches: [main]
@@ -97,7 +97,7 @@ env:
 jobs:
   gate:
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
@@ -122,8 +122,8 @@ jobs:
     name: Linux engine fixtures
     needs: gate
     if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
-    runs-on: blacksmith-8vcpu-ubuntu-2404
-    timeout-minutes: 30
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -132,12 +132,9 @@ jobs:
         uses: ./.github/actions/linux-setup
       - name: The Rust sync core the host tests link
         run: |
-          if ! command -v rustup >/dev/null && [ ! -x "$HOME/.cargo/bin/rustup" ]; then
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none --no-modify-path
-          fi
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           cd packages/core-rs
-          PATH="$HOME/.cargo/bin:$PATH" rustup toolchain install
+          ../../scripts/ci/rustup.sh toolchain install
           PATH="$HOME/.cargo/bin:$PATH" cargo build --locked -p ardia-ffi
       - name: Stock Chromium
         run: |

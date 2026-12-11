@@ -1,12 +1,20 @@
 use ardia_state::BrowserState;
+use ardia_state::profiles::Container;
+use ardia_state::settings::ContainerIndicator;
 use ardia_state::tabs::Tab;
 use ardia_theme::layout::sidebar;
-use gpui::{BoxShadow, Hsla, Rgba};
+use gpui::{BoxShadow, Div, Hsla, Rgba, div, linear_color_stop, linear_gradient, prelude::*};
 
 use crate::primitives::a11y::Accessible;
 use crate::primitives::controls::shadow;
 use crate::primitives::theme_bridge::hsla;
+use crate::scale::px;
 use crate::window::chrome::Chrome;
+
+pub const CONTAINER_TINT_ALPHA: f32 = 0.14;
+pub const CONTAINER_GLOSS_ALPHA: f32 = 0.26;
+pub const CONTAINER_LINE_WIDTH: f32 = 3.0;
+pub const CONTAINER_LINE_INSET: f32 = 6.0;
 
 pub const SLEEPING_ICON_OPACITY: f32 = 0.45;
 pub const SLEEPING_TITLE_OPACITY: f32 = 0.6;
@@ -14,16 +22,13 @@ pub const CLOSE_BOX: f32 = 22.0;
 pub const CLOSE_GLYPH: f32 = 13.0;
 pub const SPACE_XXS: f32 = 2.0;
 pub const SPACE_XS: f32 = 4.0;
-pub const SPACE_S: f32 = 6.0;
 pub const SPACE_M: f32 = 8.0;
-pub const SPACE_ML: f32 = 10.0;
 pub const TILE_STATUS_SPEAKER: f32 = 9.5;
 pub const TILE_STATUS_PIP: f32 = 8.0;
 pub const TILE_STATUS_BOX: (f32, f32) = (14.0, 12.0);
 pub const TILE_STATUS_INSET: (f32, f32) = (5.0, 4.0);
 pub const TILE_STATUS_RADIUS: f32 = 4.0;
 pub const TILE_SELECTION_STROKE: f32 = 3.0;
-pub const TILE_RIM: f32 = 1.0;
 pub const SELECTED_ROW_SHADOW_Y: f32 = 0.5;
 
 fn rgba(r: u8, g: u8, b: u8, a: f32) -> Hsla {
@@ -341,6 +346,66 @@ pub fn glow_shadows(glow: ardia_theme::profile_theme::Glow) -> Vec<BoxShadow> {
     )]
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ContainerMark {
+    pub color: Hsla,
+    pub style: ContainerIndicator,
+}
+
+pub fn container_of<'a>(state: &'a BrowserState, tab: &Tab) -> Option<&'a Container> {
+    let id = tab.container_id.as_ref()?;
+    state
+        .profile(tab.profile_id.as_str())?
+        .containers
+        .iter()
+        .find(|container| &container.id == id)
+}
+
+pub fn container_mark(state: &BrowserState, tab: &Tab) -> Option<ContainerMark> {
+    let container = container_of(state, tab)?;
+    Some(ContainerMark {
+        color: hsla(container.color.preset().spec().swatch),
+        style: state.settings.container_indicator,
+    })
+}
+
+pub fn container_wash(mark: ContainerMark, radius: f32) -> Div {
+    container_wash_inset(mark, radius, CONTAINER_LINE_INSET)
+}
+
+pub fn container_wash_inside_border(mark: ContainerMark, radius: f32, border: f32) -> Div {
+    container_wash(mark, (radius - border).max(0.0))
+}
+
+pub fn container_wash_inset(mark: ContainerMark, radius: f32, line_inset: f32) -> Div {
+    match mark.style {
+        ContainerIndicator::Tint => div()
+            .absolute()
+            .inset_0()
+            .rounded(px(radius))
+            .bg(mark.color.opacity(CONTAINER_TINT_ALPHA)),
+        ContainerIndicator::Glossy => {
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(px(radius))
+                .bg(linear_gradient(
+                    180.,
+                    linear_color_stop(mark.color.opacity(CONTAINER_GLOSS_ALPHA), 0.),
+                    linear_color_stop(mark.color.opacity(0.), 1.),
+                ))
+        }
+        ContainerIndicator::Lines => div()
+            .absolute()
+            .left_0()
+            .top(px(line_inset))
+            .bottom(px(line_inset))
+            .w(px(CONTAINER_LINE_WIDTH))
+            .rounded_r(px(CONTAINER_LINE_WIDTH))
+            .bg(mark.color),
+    }
+}
+
 pub fn title_color(c: &Chrome, active: bool) -> Hsla {
     if quiet(c) {
         let tokens = tokens_of(c);
@@ -481,10 +546,9 @@ pub fn mix(rest: Option<Hsla>, hover: Hsla, level: f32) -> Hsla {
     .into()
 }
 
-pub fn drop_hover_fade(window_key: &str, item: &str) {
-    FADES.with(|cell| {
-        cell.borrow_mut()
-            .remove(&(window_key.to_owned(), item.to_owned()))
+pub fn clear_hovered(window_key: &str) {
+    HOVERED.with(|cell| {
+        crate::window::forget::drop_window_keys(&mut cell.borrow_mut(), window_key);
     });
 }
 

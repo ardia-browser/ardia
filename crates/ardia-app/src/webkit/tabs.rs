@@ -39,8 +39,8 @@ pub const UNSAVED_DEADLINE: Duration = Duration::from_millis(1500);
 pub const SITE_MOVE_SPACING: Duration = Duration::from_millis(engines::SITE_MOVE_SPACING_MS);
 pub(crate) const HAS_OPENER: &str = r#"post("result", String(!!window.opener))"#;
 const OPENER_CHECK: Duration = Duration::from_millis(400);
-const OPENER_RETRY: Duration = Duration::from_millis(250);
-const OPENER_GIVE_UP: Duration = Duration::from_millis(4000);
+pub(crate) const OPENER_RETRY: Duration = Duration::from_millis(250);
+pub(crate) const OPENER_GIVE_UP: Duration = Duration::from_millis(4000);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum OpenerState {
@@ -55,10 +55,6 @@ fn opener_answer(answer: Option<&serde_json::Value>) -> OpenerState {
         Some(false) => OpenerState::Gone,
         None => OpenerState::Unknown,
     }
-}
-
-fn pause(delay: Duration) -> oneshot::Receiver<()> {
-    crate::counted::sleep_under("opener-check", delay)
 }
 
 type StillWanted = Rc<dyn Fn(&AppCoordinator) -> bool>;
@@ -82,6 +78,18 @@ pub struct ConfirmRequest {
     pub message: String,
     pub confirm: String,
     pub cancel: String,
+    pub destructive: bool,
+}
+
+impl ConfirmRequest {
+    pub fn prompt(&self) -> ardia_ui::host::ConfirmationPrompt<'_> {
+        ardia_ui::host::confirmation_prompt(
+            self.destructive,
+            &self.message,
+            &self.confirm,
+            &self.cancel,
+        )
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -288,19 +296,15 @@ impl AppCoordinator {
 
     fn webkit_spec(&self, state: &BrowserState, tab: &TabId) -> Option<PageSpec> {
         let listed = state.tab(tab.as_str())?;
-        let url = listed
-            .live
-            .navigation
-            .clone()
-            .unwrap_or_else(|| listed.url.clone());
+        let url = webkit_destination(listed).to_owned();
         let generation = page::next_generation();
         Some(PageSpec {
             tab: tab.clone(),
             profile: state.engine_profile(&listed.profile_id),
             private: listed.is_incognito(),
+            muted: webkit_silenced(state, listed),
             url,
             zoom: listed.zoom,
-            muted: listed.muted,
             inspectable: true,
             hidden_until_painted: super::retiring::hides_until_painted(
                 listed.live.peek,
@@ -515,8 +519,7 @@ impl AppCoordinator {
                     .applied_zoom
                     .insert(tab.clone(), listed.zoom);
             }
-            let silenced = ardia_state::mute::silenced(state, listed);
-            if muted != Some(silenced) {
+            if let Some(silenced) = webkit_mute_change(state, listed, muted) {
                 page::set_muted(&tab, silenced);
                 self.bridge
                     .lock()
@@ -743,7 +746,6 @@ impl AppCoordinator {
                     &tab,
                     &nav.committed_url,
                 );
-                self.note_plugin_webkit_navigation(&tab, &nav.committed_url);
                 self.note_webkit_page_settled(&tab, &nav.url, &nav.committed_url, nav.loading);
                 if moved && !blank {
                     self.note_site_visit(&tab, PageEngine::Webkit, &nav.url);
@@ -784,7 +786,6 @@ impl AppCoordinator {
                 self.note_document(&tab, PageEngine::Webkit);
                 self.note_document_committed_for_file_arms();
                 crate::control_events::note_webkit_commit(&tab);
-                self.note_plugin_webkit_commit(&tab);
                 self.bridge.lock().webkit.visited.remove(&tab);
                 self.webkit_services_committed(&tab);
             }
@@ -901,6 +902,10 @@ impl AppCoordinator {
             WebKitEvent::UnclaimedEscape => {
                 self.handle_unclaimed_escape_in_window(listed.window_id.clone());
             }
+            WebKitEvent::PersonInput => {
+                self.person_pressed_page(&tab);
+                self.page_pressed_in(listed.window_id.clone());
+            }
             WebKitEvent::ProtectedMedia { .. } | WebKitEvent::Unsaved(_) => {}
         }
     }
@@ -945,6 +950,7 @@ impl AppCoordinator {
                 profile: Some(profile),
                 opener,
                 background,
+                by_page,
                 ..NewTab::default()
             },
         });
@@ -1301,8 +1307,9 @@ impl AppCoordinator {
     ) -> LocalBoxFuture<'static, OpenerState> {
         let me = self.weak();
         let tab = tab.clone();
+        let clock = self.clock();
         async move {
-            let until = Instant::now() + OPENER_GIVE_UP;
+            let until = clock.now() + OPENER_GIVE_UP;
             loop {
                 let ask = match me.upgrade() {
                     Some(c) if still(&c) => c.evaluate_page_within(&tab, HAS_OPENER, OPENER_CHECK),
@@ -1312,10 +1319,10 @@ impl AppCoordinator {
                 if answer != OpenerState::Unknown {
                     return answer;
                 }
-                if Instant::now() + OPENER_RETRY > until {
+                if clock.now() + OPENER_RETRY > until {
                     return OpenerState::Unknown;
                 }
-                if pause(OPENER_RETRY).await.is_err() {
+                if clock.sleep("opener-check", OPENER_RETRY).await.is_err() {
                     return OpenerState::Unknown;
                 }
             }
@@ -2020,6 +2027,24 @@ impl AppCoordinator {
         confirm: String,
         cancel: &str,
     ) -> oneshot::Receiver<bool> {
+        self.ask_confirmation(
+            window,
+            ardia_ui::host::Confirmation {
+                title,
+                message,
+                confirm,
+                destructive: false,
+            },
+            cancel,
+        )
+    }
+
+    pub(crate) fn ask_confirmation(
+        &self,
+        window: Option<WindowId>,
+        question: ardia_ui::host::Confirmation,
+        cancel: &str,
+    ) -> oneshot::Receiver<bool> {
         let (answer, reply) = oneshot::channel();
         let id = {
             let mut bridge = self.bridge.lock();
@@ -2031,12 +2056,21 @@ impl AppCoordinator {
         self.effect(ShellEffect::Confirm(ConfirmRequest {
             id,
             window,
-            title,
-            message,
-            confirm,
+            title: question.title,
+            message: question.message,
+            confirm: question.confirm,
             cancel: cancel.to_owned(),
+            destructive: question.destructive,
         }));
         reply
+    }
+
+    pub fn unanswered_confirm(&self, id: u64) {
+        let waiting = self.bridge.lock().webkit.confirms.remove(&id);
+        if waiting.is_some() {
+            log::info!("a confirmation found no window to ask in, so it stays unanswered");
+        }
+        drop(waiting);
     }
 
     pub fn answer_confirm(&self, id: u64, confirmed: bool) {
@@ -2512,6 +2546,84 @@ mod tests {
         assert!(!app.go_back_across_engines(&tab) && app.engine_back_of(&tab).is_none());
     }
 
+    fn asked_confirmations(app: &AppCoordinator) -> Vec<ConfirmRequest> {
+        app.take_effects()
+            .into_iter()
+            .filter_map(|effect| match effect {
+                ShellEffect::Confirm(request) => Some(request),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn confirming_app() -> Arc<AppCoordinator> {
+        let store = Arc::new(BrowserStore::in_memory(
+            BrowserState::from_session(
+                SessionData::fresh(LoadOptions::default()),
+                1_795_000_000_000,
+            ),
+            IdGen::with_launch("confirms"),
+        ));
+        let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
+        let app = AppCoordinator::new(store, engine, crate::CoordinatorConfig::default());
+        app.take_effects();
+        app
+    }
+
+    #[test]
+    fn a_destructive_question_asked_by_window_id_is_critical_so_enter_cancels() {
+        let app = confirming_app();
+        let _reply = app.ask_confirmation(
+            Some(WindowId::new("w")),
+            ardia_ui::host::Confirmation {
+                title: "Delete from History?".to_owned(),
+                message: String::new(),
+                confirm: "Delete".to_owned(),
+                destructive: true,
+            },
+            "Cancel",
+        );
+        let asked = asked_confirmations(&app);
+        let [request] = asked.as_slice() else {
+            panic!("expected one confirmation, got {asked:?}");
+        };
+        assert!(request.destructive);
+        let shown = request.prompt();
+        assert_eq!(shown.level, gpui::PromptLevel::Critical);
+        assert_eq!(shown.detail, None);
+        assert_eq!(
+            shown.buttons,
+            [
+                gpui::PromptButton::ok("Delete"),
+                gpui::PromptButton::cancel("Cancel")
+            ]
+        );
+        assert_eq!(gpui::default_prompt_answer(shown.level, &shown.buttons), 1);
+    }
+
+    #[test]
+    fn a_page_question_stays_a_warning_that_enter_confirms() {
+        let app = confirming_app();
+        let (title, message, confirm) = confirm_for_back(PageEngine::Webkit);
+        let _reply = app.ask_confirm(Some(WindowId::new("w")), title, message.clone(), confirm);
+        let asked = asked_confirmations(&app);
+        let [request] = asked.as_slice() else {
+            panic!("expected one confirmation, got {asked:?}");
+        };
+        assert!(!request.destructive);
+        let shown = request.prompt();
+        assert_eq!(shown.level, gpui::PromptLevel::Warning);
+        assert_eq!(shown.detail, Some(message.as_str()));
+        assert_eq!(
+            shown.buttons,
+            [
+                gpui::PromptButton::ok("Go Back"),
+                gpui::PromptButton::cancel("Stay on Page")
+            ]
+        );
+        assert_eq!(gpui::default_prompt_answer(shown.level, &shown.buttons), 0);
+    }
+
     #[test]
     fn copy_matches_the_old_app() {
         fn strs((a, b, c): &(String, String, String)) -> (&str, &str, &str) {
@@ -2551,3 +2663,29 @@ mod tests {
         assert_eq!(key_system_of("nope"), None);
     }
 }
+
+fn webkit_destination(listed: &ardia_state::tabs::Tab) -> &str {
+    listed.live.navigation.as_deref().unwrap_or(&listed.url)
+}
+
+fn webkit_silenced(state: &BrowserState, listed: &ardia_state::tabs::Tab) -> bool {
+    ardia_state::mute::silenced_at(state, listed, webkit_destination(listed))
+}
+
+fn webkit_mute_change(
+    state: &BrowserState,
+    listed: &ardia_state::tabs::Tab,
+    applied: Option<bool>,
+) -> Option<bool> {
+    let wanted = ardia_state::mute::silenced(state, listed)
+        || listed
+            .live
+            .navigation
+            .as_deref()
+            .is_some_and(|pending| ardia_state::mute::silenced_at(state, listed, pending));
+    (applied != Some(wanted)).then_some(wanted)
+}
+
+#[cfg(test)]
+#[path = "tabs_mute_tests.rs"]
+mod mute_tests;

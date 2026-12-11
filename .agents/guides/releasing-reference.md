@@ -78,8 +78,8 @@ every copy on Stable sees only stable items. A copy on Nightly allows `nightly` 
   Silicon, so one feed can't serve both). `ARDIA_ARCH=x86_64 publish.sh <version>` runs after the Apple Silicon publish:
   it adds those assets to `v<version>`, merges onto the newest stable release that carries `appcast-x86_64.xml` (the
   first Intel release starts the feed), puts the feed on the latest stable release like `appcast.xml`, and uploads
-  `Ardia-Nightly-x86_64.dmg` behind `https://ardia.dev/nightly-intel`. It never touches the Apple Silicon assets, the
-  tap, Linux or Windows. Before it uploads anything it checks that `ardia.dev/appcast-x86_64.xml` (and
+  `Ardia-Nightly-x86_64.dmg` behind `https://ardia.dev/nightly-intel`, then reruns `update-tap.sh <version>` so the cask
+  gains the Intel DMG. It never touches the Apple Silicon assets, Linux or Windows. Before it uploads anything it checks that `ardia.dev/appcast-x86_64.xml` (and
   `/nightly-intel` for a nightly) redirect to GitHub, and a retry skips assets `v<version>` already has with the same
   SHA-256 (a different one stops it). An Intel stable whose `v<version>` is no longer the latest release stops before
   uploading. An Apple Silicon stable carries the latest release's `appcast-x86_64.xml` into its own assets, so Intel
@@ -115,8 +115,8 @@ every copy on Stable sees only stable items. A copy on Nightly allows `nightly` 
   gets the Skip; whatever happens, quit goes by 8 s. A copy nothing drops in time (a leftover with no installer, or
   an installer that doesn't answer) is left for Sparkle, and an answering installer can then still install it. The
   checks of Sparkle's folder run off the main thread, without following links, so the 8 s is a hard limit.
-  `.claude/skills/release/scripts/channel-switch-test.mjs <build>` runs the app's own switch on hidden copies against
-  a local feed. Going back to Nightly inside Sparkle's own Nightly session (its window open) waits for the next
+  The React Native app's `channel-switch-test.mjs`, which drove its switch over the app's JS channel, stays on
+  `release/legacy-desktop`; the GPUI app runs no JS, so it isn't on `main`. Going back to Nightly inside Sparkle's own Nightly session (its window open) waits for the next
   scheduled check, while going back after a drop checks at once.
 
 ## Every platform
@@ -286,7 +286,10 @@ stays up. That's GPL-3.0 §6(d) for the GPL parts (uBlock Origin today), and it'
    by `scripts/publish-engine.sh` (`engine-<tree:12>`), never packed by release.sh. Last,
    `update-tap.sh <version>` points the Homebrew tap's `ardia` or `ardia@nightly` cask
    (https://github.com/ardia-browser/homebrew-tap) at the new DMG: it sets `version` and `sha256` from GitHub's
-   digest of the published DMG and pushes the tap (`PUBLISH_TAP=0` skips it).
+   digest of the published DMG and pushes the tap (`PUBLISH_TAP=0` skips it). When the release also has
+   `Ardia-<version>-x86_64.dmg` it writes the two-architecture cask (`arch intel: "-x86_64"`, `sha256 arm:`
+   and `intel:`, a `#{arch}` DMG URL, no `depends_on arch:`), and without it the Apple Silicon one (`depends_on arch:
+   :arm64`).
 5. Deploy the site so `/release-notes` shows the new version (for a nightly too: the updated app opens its entry on its first launch):
    `pnpm -C apps/site run deploy` builds `apps/site` with `SITE_URL=https://ardia.dev` and ships it
    (`infra/site/hexclave.deploy.ts`). For a stable, run `.claude/skills/release/scripts/site-version.mjs <version>`
@@ -296,12 +299,13 @@ stays up. That's GPL-3.0 §6(d) for the GPL parts (uBlock Origin today), and it'
    previous version. The owner has authorized releases to go all the way
    through, so an agent cutting a release deploys too; a site deploy outside a release needs the owner's OK.
 
-Before publishing, run the smoke test: `.claude/skills/release/scripts/smoke.sh <version> <previous> [--rc]` (the
-`release` skill runs the whole flow). Besides the hidden launch over CDP, it checks the update itself against
-`dist/<previous>/export`: the identity Sparkle, the keychain and TCC compare (bundle id, executable, feed, key, the
-previous build's designated requirement, a higher build number), the appcast's EdDSA signature of the zip, Gatekeeper
-on the app and the DMG, Sparkle actually updating a copy of the previous build (`update-test.sh`) and the previous
-build's data opening in the new one (`carryover.sh`). By hand, check the build the way the script can't: launch
+Before publishing, the smoke test must pass: `.claude/skills/release/scripts/gpui-smoke.sh dist/<version> <version>`,
+which CI's `gpui-update-smoke` job runs on every Release run (the `release` skill runs the whole flow; The GPUI app as
+the Mac app, below). It checks the update itself against the newest published build of the release's channel: the
+appcast item's channel, the identity Sparkle, the keychain and TCC compare (bundle id, feed, key, the previous build's
+designated requirement, every entitlement, a higher build number), the published zip's EdDSA signature, Sparkle
+actually updating a copy of the previous build (`update-test.sh`), the delta or the whole zip (`delta-test.sh`) and the
+previous build's data opening in the new one (`carryover.sh --gpui` or `--gpui-update`). By hand, check the build the way the script can't: launch
 `dist/<version>/export/Ardia.app` with `ARDIA_BACKGROUND=1`, a throwaway `ARDIA_DATA_DIR` and
 `ARDIA_REMOTE_DEBUGGING_PORT`, and load a page over CDP. Afterwards `codesign --verify --deep --strict` must still
 pass on it.
@@ -597,7 +601,7 @@ must find and read all of it. Saved passwords are shown only after macOS re-auth
 grants only as the `ARDIA_TEST` `reauth=granted` fake, and that counts only in a test instance (a scratch
 `ARDIA_DATA_DIR`), so the new build reveals them in a second launch on the same folder named as `ARDIA_DATA_DIR`. Both run as test copies (bundle id `com.ardia.browser.carryover`, signed ad hoc) in
 a fake home (`HOME` and `CFFIXED_USER_HOME`), so the real app's data, defaults and keychain are never touched.
-`carryover.sh <previous app> <new app> --back` (not part of smoke.sh) checks going back on the same setup: the previous build,
+`carryover.sh <previous app> <new app> --back` (not part of `gpui-smoke.sh`) checks going back on the same setup: the previous build,
 then the new one adding a second session, then the previous one again must show both sessions' data without crashing
 or resetting the profile. 0.2.21 → 0.2.22 → 0.2.21 keeps everything but session cookies, which 0.2.21 drops at every
 launch anyway.
@@ -606,7 +610,7 @@ launch anyway.
 local feed made of the release appcast's own item, downloads the zip, checks its EdDSA signature, extracts it and runs
 Sparkle's installer, which swaps a scratch copy of the previous build for the new one, silently and without
 relaunching it. The copies get a test bundle id and a throwaway key, so neither the real defaults nor the release key
-are involved; the real identity and signature are what smoke.sh's other update checks compare.
+are involved; the real identity and signature are what `gpui-smoke.sh`'s identity checks compare.
 
 The framework and its helpers keep Chrome's names (`Chromium Framework`, `Chromium Helper (Renderer)`): they are
 compiled in from the branding file, so renaming them is a full engine rebuild. Their bundle ids and team are ours,
@@ -622,33 +626,35 @@ Sparkle still needs stays: the EdDSA key, the Developer ID team and certificate,
 `Ardia<build>-<base>.delta` and the appcast's channel is titled Ardia (`appcast.py` sets it). Sparkle installs it over an
 install of either name and keeps that name: it takes the archive's app by the installed file name, its CFBundleName, or
 as the archive's only app (checked with 0.2.49's Sparkle over a `Netnyahoo.app` whose CFBundleName is Netnyahoo too);
-`smoke.sh` and `gpui-smoke.sh` run `update-test.sh` over a scratch install of each name. At its first
+`gpui-smoke.sh` runs `update-test.sh` over a scratch install of each name (the React Native `smoke.sh` did too). At its first
 launch an old install renames itself to `Ardia.app` and moves its data, keychain items and settings across
-(`packages/sync/ios/Core/LegacyMigration.swift`, the only Swift file that spells the old names). A Dock tile pinned under the old name is pointed at Ardia.app in place (or dropped when Ardia is pinned too) and the Dock restarted, once, by the installed copy only (`LegacyDockTile.swift` beside it; 0.2.35). `smoke.sh` checks both
-feeds lead to the same appcast and the designated requirement holds under the new id; `update-test.sh` keeps the
+(`packages/sync/ios/Core/LegacyMigration.swift`, the only Swift file that spells the old names). A Dock tile pinned under the old name is pointed at Ardia.app in place (or dropped when Ardia is pinned too) and the Dock restarted, once, by the installed copy only (`LegacyDockTile.swift` beside it; 0.2.35). The React Native
+`smoke.sh` (now on `release/legacy-desktop`) checked both feeds lead to the same appcast and the designated
+requirement holds under the new id; `update-test.sh` keeps the
 bundle ids apart; `carryover.mjs` drives the old build in its own names. netnyahoo.com stays attached to the site for
 good (`infra/site/hexclave.deploy.ts`).
 
-## The GPUI app as the nightly
+## The GPUI app as the Mac app
 
-The Mac app is the GPUI app (`crates/ardia-app`, built by `scripts/build-gpui-macos.sh`). It ships as nightlies only
-until a GPUI perf gate exists and the owner moves stable to it: `release.sh` refuses a stable. To macOS and Sparkle it
-is the same app the React Native releases were: `com.ardia.browser`, executable `Ardia`, the same Developer ID team,
+The Mac app is the GPUI app (`crates/ardia-app`, built by `scripts/build-gpui-macos.sh`) on both channels: nightlies
+since 0.2.50-nightly.1, and stable from 0.2.51, gated by `scripts/benchmarks/desktop/stable-gate.sh` against the
+previous stable (the `release` skill, step 4b). To macOS and Sparkle it is the same app the React Native releases were: `com.ardia.browser`, executable `Ardia`, the same Developer ID team,
 designated requirement, provisioning profile, entitlements, feed and EdDSA key, and a higher build number. So Sparkle
 updates a React Native copy in place, and macOS keeps its permissions, keychain items and passkeys.
 
-**Cutting one.** Dispatch the Release workflow with the version (an ordinary nightly, `<next stable>-nightly.<n>`, with
-its notes and `version.env` bumped) and `dry_run`. `gpui_ref` defaults to the dispatched commit. The preflight
+**Cutting one.** Dispatch the Release workflow with the version (a nightly, `<next stable>-nightly.<n>`, or a stable,
+`<major>.<minor>.<patch>`, with its notes and `version.env` bumped) and `dry_run`. `gpui_ref` defaults to the dispatched commit. The preflight
 requires a successful full GPUI run from a push to main or a release tag, with all crate tests, Clippy, formatting,
-the schema, the bundle and platform harnesses. A failed or unfinished check on the commit blocks the release.
+the schema, the bundle and platform harnesses. `gpui.yml` skips main pushes that touch none of its paths (a release
+notes or `version.env` bump), so for those the preflight takes the run of the newest main commit before it whose
+GPUI sources are the same. A failed or unfinished check on the commit blocks the release.
 Use the same tested commit for the dry run and release. Locally, run `scripts/release.sh <version>` with
 `RELEASE_PROVISIONING_PROFILE` set.
 
 **What changes in the pipeline.** Only the build phase: `scripts/release/gpui-archive.sh` builds the port with
 `build-gpui-macos.sh --release` against the prebuilt engine of the *port's* engine key (with `ARDIA_RELEASE_VERSION`
 set, so `--version`, diagnostics and plugin compatibility report the release version), and lays the result out as
-an `Ardia.xcarchive`, the layout the sign phase takes. It renames the executable to `Ardia` and the plugin host to
-`ArdiaPluginHost`, adds Sparkle 2.9.6 (pinned SHA-256), stamps the version, build, channel, `ArdiaMacApp=gpui` and
+an `Ardia.xcarchive`, the layout the sign phase takes. It renames the executable to `Ardia`, adds Sparkle 2.9.6 (pinned SHA-256), stamps the version, build, channel, `ArdiaMacApp=gpui` and
 `ArdiaGpuiCommit`, and copies the update and app keys (`SUFeedURL`, `SUPublicEDKey`, the `SU*` defaults,
 `ACReleaseNotesURL`, the feedback keys, the calendar usage string, `CFBundleLocalizations`) from
 `crates/ardia-app/resources/release/Info.plist`. It writes `dSYMs/Ardia.app.dSYM` (cargo's packed debug info, renamed) and
@@ -682,19 +688,30 @@ those secrets the copies are signed ad hoc (`SMOKE_ADHOC_FALLBACK`): Sparkle's u
 the EdDSA signature as Sparkle's only check, and only the real-keychain carry-over, which needs a team-signed copy, is
 skipped; the pinned Sparkle release is its SDK) runs
 `.claude/skills/release/scripts/gpui-smoke.sh` on the signed zip for **every** release, and publish waits for it.
-It compares the release with the newest published nightly (the build nightly users run):
+A GPUI release is compared with the newest published build of its own channel (the build those users run): a nightly
+with the newest nightly, a stable with the newest stable. A React Native release is compared with the newest nightly.
+`GPUI_SMOKE_PLAN=1` prints which build each check would run on without running them.
 
-- **A GPUI release:** it keeps the nightly's bundle id, feed, key, designated requirement and every entitlement
-  (passkeys and keychain groups included), with a higher build, on the nightly channel. `update-test.sh` has that
-  nightly's own Sparkle update a copy of it; `delta-test.sh` (CI only, since it runs under the real bundle id) has an
-  untouched copy install it from the delta the release built. `carryover.sh --gpui`: a React Native build (the newest
-  stable once a GPUI nightly is out) makes two profiles of data with a pinned tab; the GPUI app, started without
+- **A GPUI release:** it keeps that build's bundle id, feed, key, designated requirement and every entitlement
+  (passkeys and keychain groups included), with a higher build, and its appcast item is on its own channel (none for a
+  stable). `update-test.sh` has that build's own Sparkle update a copy of it; `delta-test.sh` (CI only, since it runs
+  under the real bundle id) has an untouched copy install it from the delta the release built, and when the release
+  built none from that build (a React Native to GPUI delta left out by `APPCAST_CROSS_APP_DELTAS=skip`, or one that
+  didn't apply) it says so and the update serves the whole zip. `carryover.sh --gpui`: a React Native build (the build
+  it replaces, else the newest React Native stable the feed still offers, told apart by each stable's Info.plist read with range
+  requests (`shipped-engine.py --app-kind`): 0.2.50 for the
+  first GPUI stable, 0.2.51, and for every release after it while the feed lists 0.2.50, whose users can skip 0.2.51;
+  a stable also has that build's Sparkle update a copy of it) makes two profiles of data with a pinned tab; the GPUI app, started without
   `ARDIA_DATA_DIR`, keeps its backup, restores and loads the active tab, keeps the pin, opens a new tab with its own
   cookie and localStorage (`gpui-carryover.mjs`); then the React Native build reads every item back through its
   engine, the GPUI-era tab, cookie and localStorage included. `signed-carryover.sh` (CI only, since it makes a
   throwaway keychain the default) repeats it on the real keychain: both apps re-signed with the Developer ID identity
   under one test bundle id and started as installed copies, the React Native app creates the Ardia Safe Storage item
-  and stores a cookie under it, and the GPUI app must decrypt it and send it back to the local server.
+  and stores a cookie under it, and the GPUI app must decrypt it and send it back to the local server. Once the build it
+  replaces and the newest stable are both the GPUI app, `carryover.sh --gpui-update` runs too: that build starts on a two-tab session and saves a persistent and a session cookie and
+  localStorage in its active tab; this one restores that tab, reads them and adds its own; that build again restores
+  it and reads everything back, each keeping both tabs in `session.json` and the persistent cookies in the engine
+  profile (`gpui-update-carryover.mjs`, the same fake home and test bundle id), and neither crashes.
 - **A React Native release while the newest nightly is the GPUI app (the way back):** the same identity checks the
   other way, the GPUI app's Sparkle updates a copy to it, and data it made, used in the GPUI app, reads back in it.
 - **Neither:** nothing to check.
@@ -750,11 +767,12 @@ keychain, as a new device. That is the next change on the React Native side, and
 until a stable with a higher build ships (the next stable does: the build number is one counter for both). Three ways
 back, from the least to the most work:
 
-1. **For everyone (the kill switch).** Release the React Native app again as the next nightly
-   (`<next stable>-nightly.<n+1>`) from a branch off the `mac-rn-final` tag, the last commit that has it, with
-   `version.env`'s build number above the GPUI nightly's: its higher build is offered to every GPUI nightly user,
-   and it opens the same folder. `gpui-smoke` checks that way back before it publishes. Use it for a bug that reaches
-   people's data.
+1. **For everyone (the kill switch).** Release the React Native app again from `release/legacy-desktop` (off the
+   `mac-rn-final` tag, the last commit that has it; its own smoke test, ratchet and perf gate are there), as the next
+   nightly (`<next stable>-nightly.<n+1>`) or, once stable is the GPUI app, as the next stable patch, with
+   `version.env`'s build number above the GPUI build's: its higher build is offered to every GPUI user on that channel,
+   and it opens the same folder. `gpui-smoke` checks the nightly way back before it publishes. Use it for a bug that
+   reaches people's data.
 2. **For one person.** Quit Ardia, download a React Native release whose Chromium isn't older than the GPUI nightly's
    (the release notes and `shipped-engine.py --zip <its zip>` say which; every release after a GPUI nightly passes the
    engine floor, so the kill-switch nightly and the next stable always qualify), drag it over the app in Applications

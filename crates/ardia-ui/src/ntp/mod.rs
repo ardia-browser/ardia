@@ -26,7 +26,6 @@ use crate::window::layout::Rect;
 pub const MARK_SIZE: f32 = 100.0;
 pub const MARK_ABOVE_BAR: f32 = 84.1;
 pub const DIA_OFFSET: f32 = 1.0;
-pub const BAR_EDGE_ROOM: f32 = 28.0;
 pub const CENTRE_LIFT: f32 = 158.0;
 pub const MIN_CENTRED_TOP: f32 = 100.0;
 pub const BAR_DROP: f32 = 38.0;
@@ -375,7 +374,7 @@ fn incognito_heading(c: &Chrome, bar: Rect, page: Rect) -> AnyElement {
                         .line_height(px(ardia_theme::tokens::DISPLAY_LINE_HEIGHT))
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_color(c.p.text)
-                        .child("Incognito"),
+                        .child(crate::i18n::t("Incognito")),
                 ),
         )
         .child(

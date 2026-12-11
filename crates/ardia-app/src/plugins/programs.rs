@@ -3,11 +3,12 @@ use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
 
 use super::folders::PinEntry;
+use super::folders::is_name;
 use super::legacy_install::{self, Adoption, LegacyInstall};
-use super::manifest::{MANIFEST_FILE, is_name};
 use super::official::{Pinned, PinnedHasher, discard, instance_value};
 use super::os_fs::{EntryKind, FileLock, is_real_folder, modified_secs, pointer, unique_tag};
 use super::records::approval_hash;
+use super::v3::manifest::MANIFEST_FILE;
 use crate::fs_modes::{NO_FOLLOW, NO_WAIT, OpenFlags, UnixMode, mode_of, set_file_mode, set_mode};
 
 pub const CURRENT: &str = "current";
@@ -18,7 +19,6 @@ pub const SCRATCH_NEEDS_BIN: &str =
     "a test instance puts programs on PATH only with ARDIA_INSTANCE cliBinDir set";
 pub const SCRATCH_OUTSIDE: &str =
     "a test instance puts programs on PATH only in a folder inside its ARDIA_DATA_DIR";
-pub const REGISTRY_UNREADABLE: &str = "Ardia's list of program names kept for its built-in plugins is missing or damaged, so no program goes on PATH";
 const RESERVED: [&str; 3] = [LEASES, ".after-update", ".after-update-claim"];
 const CACHES: &str = "__pycache__";
 const STALE_SECONDS: u64 = 3600;
@@ -123,7 +123,10 @@ pub fn places_for(
     #[cfg(target_os = "linux")]
     let (store, bin_dir) = (data_dir.join("Programs"), home.join(".local/bin"));
     #[cfg(windows)]
-    let (store, bin_dir) = (data_dir.join("Programs"), data_dir.join("bin"));
+    let (store, bin_dir) = {
+        let _ = home;
+        (data_dir.join("Programs"), data_dir.join("bin"))
+    };
     Ok(Places::new(store, bin_dir))
 }
 
@@ -252,13 +255,6 @@ pub(crate) fn while_current<T>(
     let _held = plugin_lock(places, plugin)?;
     let store = places.plugin_store(plugin);
     (pointer::read(&store, CURRENT).as_deref() == Some(version)).then(|| run(&store.join(version)))
-}
-
-pub(crate) fn pinned_copy_of(
-    folder: &Path,
-    folder_id: &str,
-) -> Result<Option<std::sync::Arc<Pinned>>, String> {
-    official_pinned(folder, folder_id)
 }
 
 pub(crate) fn runnable(version_folder: &Path, relative: &str) -> bool {
@@ -543,15 +539,6 @@ pub fn link_target_path(program: &Program, plugin: &str, places: &Places) -> Pat
         .plugin_store(plugin)
         .join(CURRENT)
         .join(&program.path)
-}
-
-pub fn link_problem(
-    program: &Program,
-    plugin: &str,
-    places: &Places,
-    bin: &Result<Bin, Refusal>,
-) -> Option<Refusal> {
-    link_problem_adopting(program, plugin, places, bin, None)
 }
 
 fn link_problem_adopting(

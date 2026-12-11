@@ -7,6 +7,7 @@ use std::sync::atomic::{
 };
 use std::time::{Duration, Instant};
 
+use crate::freeze::{self, Stack};
 use crate::hist::Histogram;
 use crate::names::{FrameMetric, FrameSlot, InputKind, Span};
 use crate::trace;
@@ -139,6 +140,7 @@ const PERIOD_CLOSED: u32 = 1 << 31;
 static PERIOD_WRITERS: AtomicU32 = AtomicU32::new(0);
 static PERIOD_ROTATION: Mutex<()> = Mutex::new(());
 pub(crate) static BUSY_SINCE_NS: AtomicU64 = AtomicU64::new(0);
+#[cfg(any(target_os = "macos", test))]
 static BUSY_PERIOD: AtomicU64 = AtomicU64::new(0);
 static CURRENT_SPAN: AtomicU8 = AtomicU8::new(NO_SPAN);
 static CULPRIT: AtomicU32 = AtomicU32::new(0);
@@ -221,6 +223,7 @@ impl Culprit {
         }
     }
 
+    #[cfg(any(target_os = "macos", test))]
     fn decode(raw: u32) -> Option<Self> {
         let low = raw & 0xffff;
         match raw & !0xffff {
@@ -231,6 +234,7 @@ impl Culprit {
         }
     }
 
+    #[cfg(any(target_os = "macos", test))]
     pub(crate) fn name(self) -> &'static str {
         match self {
             Culprit::Span(span) => span.name(),
@@ -248,6 +252,7 @@ fn offer_culprit(culprit: Culprit, us: u64) {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn take_culprit() -> Option<Culprit> {
     CULPRIT_US.store(0, Relaxed);
     Culprit::decode(CULPRIT.swap(0, Relaxed))
@@ -267,6 +272,7 @@ fn intern(name: &'static str) -> Option<u32> {
     Some(labels.len() as u32 - 1)
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn label(index: u32) -> Option<&'static str> {
     LABELS.lock().ok()?.get(index as usize).copied()
 }
@@ -1000,6 +1006,24 @@ pub struct Hang {
     pub culprit: &'static str,
     pub input_wait_us: u64,
     pub action_in_flight: &'static str,
+    pub app_active: Option<bool>,
+    pub samples: Option<u8>,
+    pub stack: Stack,
+}
+
+impl Default for Hang {
+    fn default() -> Self {
+        Hang {
+            at_ns: 0,
+            us: 0,
+            culprit: "",
+            input_wait_us: 0,
+            action_in_flight: "none",
+            app_active: None,
+            samples: None,
+            stack: Stack::EMPTY,
+        }
+    }
 }
 
 struct Hangs {
@@ -1031,10 +1055,12 @@ fn blocked_main(start_ns: u64, end_ns: u64, us: u64, name: &'static str, period:
     stall(start_ns, us, name, period);
 }
 
+#[cfg(target_os = "macos")]
 pub(crate) fn main_busy_began_now() {
     main_busy_began_reading(now_ns);
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn main_busy_began_reading(clock: impl FnOnce() -> u64) {
     let period = current_period();
     let at_ns = clock();
@@ -1042,6 +1068,7 @@ fn main_busy_began_reading(clock: impl FnOnce() -> u64) {
     take_culprit();
     BUSY_PERIOD.store(period, Relaxed);
     BUSY_SINCE_NS.store(at_ns, Relaxed);
+    freeze::busy_began();
 }
 
 #[cfg(test)]
@@ -1082,6 +1109,7 @@ fn action_in_flight() -> &'static str {
         .map_or("none", |read| read())
 }
 
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn main_busy_ended(at_ns: u64) {
     let since = BUSY_SINCE_NS.swap(0, Relaxed);
     if since == 0 || at_ns <= since {
@@ -1119,17 +1147,18 @@ fn stall(at_ns: u64, us: u64, culprit: &'static str, period: Option<u64>) {
         .position(|limit| us < *limit)
         .unwrap_or(STALL_LIMITS_US.len());
     LONGEST_STALL_US.fetch_max(us, Relaxed);
-    let action_in_flight = if us >= HANG_EVENT_FLOOR_US {
-        action_in_flight()
-    } else {
-        "none"
-    };
+    let eventful = us >= HANG_EVENT_FLOOR_US;
+    let action_in_flight = if eventful { action_in_flight() } else { "none" };
+    let captured = eventful.then(|| freeze::take(at_ns));
     let hang = Hang {
         at_ns,
         us,
         culprit,
         input_wait_us: INPUT_WAIT_NS.load(Relaxed) / 1_000,
         action_in_flight,
+        app_active: captured.as_ref().and_then(|taken| taken.app_active),
+        samples: captured.as_ref().and_then(|taken| taken.samples),
+        stack: captured.map_or(Stack::EMPTY, |taken| taken.stack),
     };
     if trace::on() {
         trace::push(culprit, at_ns, Duration::from_micros(us));
@@ -1351,6 +1380,7 @@ pub(crate) fn reset_for_tests() {
         hangs.queued.clear();
         hangs.queued_ever = 0;
     }
+    crate::freeze::reset_for_tests();
     crate::reset_telemetry_for_tests();
     #[cfg(debug_assertions)]
     crate::strict::reset_for_tests();

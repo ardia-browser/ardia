@@ -14,7 +14,7 @@ use ardia_engine::{
 use ardia_state::actions::{Action, NewTab, PageUpdate, ProfilePatch};
 use ardia_state::ids::IdGen;
 use ardia_state::model::{Orientation, PageKind, TabPin};
-use ardia_state::persistence::session::{LoadOptions, SessionData};
+use ardia_state::persistence::session::LoadOptions;
 use ardia_state::settings::SettingsPatch;
 use ardia_state::tabs::{PermissionKind, SitePrompt};
 use ardia_state::windows::{Popover, WindowKind};
@@ -24,29 +24,21 @@ use ardia_ui::{UiHost, UtilityWindowKind};
 use base64::Engine as _;
 use serde_json::{Value, json};
 
+use crate::common::fresh_store;
+
 struct Harness {
     engine: Arc<MockBrowserEngine>,
     app: Arc<AppCoordinator>,
     wakes: Arc<AtomicUsize>,
 }
 
-fn fresh_store() -> Arc<BrowserStore> {
-    Arc::new(BrowserStore::in_memory(
-        BrowserState::from_session(
-            SessionData::fresh(LoadOptions::default()),
-            1_795_000_000_000,
-        ),
-        IdGen::with_launch("e2e"),
-    ))
-}
-
 impl Harness {
     fn new() -> Self {
-        Self::build(fresh_store(), |_| {})
+        Self::build(Arc::new(fresh_store("e2e")), |_| {})
     }
 
     fn with_engine(setup: impl FnOnce(&MockBrowserEngine)) -> Self {
-        Self::build(fresh_store(), setup)
+        Self::build(Arc::new(fresh_store("e2e")), setup)
     }
 
     fn build(store: Arc<BrowserStore>, setup: impl FnOnce(&MockBrowserEngine)) -> Self {
@@ -66,11 +58,7 @@ impl Harness {
     }
 
     fn pump(&self) {
-        for _ in 0..12 {
-            if self.app.pump().rounds == 0 {
-                break;
-            }
-        }
+        crate::common::pump(&self.app);
     }
 
     fn state(&self) -> Arc<BrowserState> {
@@ -322,7 +310,7 @@ fn hosted(background: bool) -> (Arc<MockBrowserEngine>, Arc<AppCoordinator>) {
     let engine = Arc::new(MockBrowserEngine::started());
     let shared: Arc<dyn BrowserEngine> = engine.clone();
     let app = AppCoordinator::new(
-        fresh_store(),
+        Arc::new(fresh_store("e2e")),
         shared,
         CoordinatorConfig {
             hosts_native_windows: true,
@@ -370,7 +358,11 @@ fn windows_and_linux_pages_reach_gpui_as_the_engines_child_windows() {
     for backend in [EngineBackend::Windows, EngineBackend::Linux] {
         let engine = Arc::new(MockBrowserEngine::started().reporting(backend));
         let shared: Arc<dyn BrowserEngine> = engine.clone();
-        let app = AppCoordinator::new(fresh_store(), shared, CoordinatorConfig::default());
+        let app = AppCoordinator::new(
+            Arc::new(fresh_store("e2e")),
+            shared,
+            CoordinatorConfig::default(),
+        );
         app.set_waker(|| {});
         app.start();
         for _ in 0..12 {
@@ -889,6 +881,26 @@ fn changing_the_default_page_zoom_sends_no_site_zoom_for_tabs_that_followed_it()
         "the engine already moved the tab with its default; a site zoom here would reach private windows"
     );
     assert_eq!(site_zooms(&h, zoomed_engine), zoomed_before);
+}
+
+#[test]
+fn a_dock_click_reaches_the_shell_and_brings_back_a_minimized_browser_window() {
+    let h = Harness::new();
+    let window = h.window();
+    h.effects();
+    h.engine.emit(EngineEvent::DockReopen);
+    h.pump();
+    assert!(
+        h.effects().contains(&ShellEffect::DockReopened),
+        "the engine's Dock click goes to the shell, which knows which windows are minimized"
+    );
+    h.app.dock_clicked(false, || false);
+    assert!(
+        h.effects().contains(&ShellEffect::FocusWindow { window }),
+        "with no browser window shown, the minimized one comes back"
+    );
+    h.app.dock_clicked(true, || false);
+    assert!(h.effects().is_empty());
 }
 
 #[test]
@@ -1560,6 +1572,7 @@ fn engine_opened_tabs_notifications_session_flush_and_imports() {
                 url: "https://child.example".into(),
                 profile,
                 foreground: false,
+                container: None,
             },
         )
         .unwrap();
@@ -1656,7 +1669,7 @@ fn engine_opened_tabs_notifications_session_flush_and_imports() {
             .any(|t| t.url == "https://persist.example")
     );
 
-    let on = fresh_store();
+    let on = Arc::new(fresh_store("e2e"));
     on.dispatch(Action::UpdateSettings {
         patch: SettingsPatch::new().set("cliControl", true),
         from_sync: false,
@@ -2004,6 +2017,7 @@ fn private_windows_profiles_popups_and_isolation() {
                 url: "https://secret.example/".into(),
                 profile: private_profile,
                 foreground: true,
+                container: None,
             },
         )
         .unwrap();
@@ -2055,6 +2069,7 @@ fn private_windows_profiles_popups_and_isolation() {
                 url: "https://stray.example/".into(),
                 profile: private_profile,
                 foreground: false,
+                container: None,
             },
         )
         .unwrap();
@@ -2166,6 +2181,7 @@ fn private_windows_profiles_popups_and_isolation() {
                 url: "https://mixed.example/".into(),
                 profile: default_private,
                 foreground: false,
+                container: None,
             },
         )
         .unwrap();
@@ -3060,11 +3076,8 @@ fn pinned_tab_closing_and_cold_top_app_window_survival() {
     let page = setup.open(&window, "https://page.example/");
     setup.pin(&app, TabPin::TILE);
     setup.close_tabs(vec![blank], false);
-    setup.patch_settings(
-        SettingsPatch::new()
-            .set("keepTopAppsRunning", true)
-            .set("warnBeforeClosingLastTab", true),
-    );
+    setup.close_tabs(vec![app.clone()], false);
+    setup.patch_settings(SettingsPatch::new().set("warnBeforeClosingLastTab", true));
     setup.activate(&page);
     let doc = setup
         .state()
@@ -3079,7 +3092,7 @@ fn pinned_tab_closing_and_cold_top_app_window_survival() {
         IdGen::with_launch("reloaded"),
     ));
     let h = Harness::build(reloaded, |_| {});
-    assert_eq!(h.state().tabs[&app].page.kind, PageKind::Idle);
+    assert!(h.state().tabs[&app].is_unloaded());
     let state = h.state();
     assert!(ardia_app::close_warnings::leaves_empty_window(
         &state, &page

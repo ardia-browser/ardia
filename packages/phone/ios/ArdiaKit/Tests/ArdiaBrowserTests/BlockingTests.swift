@@ -318,6 +318,23 @@ google.*##.tld-entity
     #expect(!BlockingSettings(defaults: defaults).isExempt("news.example.com"))
   }
 
+  @Test func queuedZoomWritesCannotChangeTheNextSitesPreference() throws {
+    let suite = "ardia.zoom-navigation.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let preferences = BrowsingPreferences(defaults: defaults)
+    let siteA = try #require(URL(string: "https://first.example/a"))
+    let siteB = try #require(URL(string: "https://second.example/b"))
+    #expect(preferences.updatePageZoom(0.85, url: siteB, expectedURL: siteB.absoluteString, isPrivate: false))
+
+    let first = { preferences.updatePageZoom(1.15, url: siteB, expectedURL: siteA.absoluteString, isPrivate: false) }
+    let second = { preferences.updatePageZoom(1.25, url: siteB, expectedURL: siteA.absoluteString, isPrivate: false) }
+    #expect(!first())
+    #expect(!second())
+    #expect(preferences.settings(for: "second.example").pageZoom == 0.85)
+    #expect(preferences.settings(for: "first.example").pageZoom == nil)
+  }
+
   @Test func incognitoChangesStayInMemoryAndEndWithPrivateBrowsing() throws {
     let suite = "ardia.tests.\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: suite))

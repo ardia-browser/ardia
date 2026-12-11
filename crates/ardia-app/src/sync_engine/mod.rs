@@ -1012,12 +1012,6 @@ impl SyncEngine {
         self.wake.notify_all();
     }
 
-    pub fn schedule_after_edit(&self) {
-        if self.enabled() {
-            self.schedule(Duration::from_millis(AFTER_EDIT_MS));
-        }
-    }
-
     pub fn enabled(&self) -> bool {
         self.doc.lock().enabled
     }
@@ -1188,10 +1182,6 @@ impl SyncEngine {
         );
     }
 
-    pub fn queue_profile_synced(self: &Arc<Self>, profile: &ProfileId, on: bool) {
-        self.queue_profile_synced_then(profile, on, None);
-    }
-
     pub fn queue_profile_synced_then(
         self: &Arc<Self>,
         profile: &ProfileId,
@@ -1209,10 +1199,6 @@ impl SyncEngine {
             move |engine, ack| engine.set_profile_synced_then(&profile, on, ack),
             ack,
         );
-    }
-
-    pub fn queue_open_tabs_synced(self: &Arc<Self>, profile: &ProfileId, on: bool) {
-        self.queue_open_tabs_synced_then(profile, on, None);
     }
 
     pub fn queue_open_tabs_synced_then(

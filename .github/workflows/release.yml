@@ -50,7 +50,7 @@ env:
 
 jobs:
   preflight:
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
@@ -64,6 +64,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
       - id: plan
         env:
           GH_TOKEN: ${{ github.token }}
@@ -79,7 +81,29 @@ jobs:
           passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/gpui.yml/runs?head_sha=$GPUI_REF&event=push&status=success&per_page=50" \
             --jq "[.workflow_runs[] | select(.head_sha == \"$GPUI_REF\" and .path == \".github/workflows/gpui.yml\" and .conclusion == \"success\" and .head_repository.full_name == \"$GITHUB_REPOSITORY\") | .id] | length" 2>&1) \
             || fail "couldn't read the gpui.yml runs of the port commit $GPUI_REF: $passed"
-          [ "$passed" -ge 1 ] 2>/dev/null || fail "the port commit $GPUI_REF has no successful full GPUI run from a main or release-tag push"
+          if ! [ "$passed" -ge 1 ] 2>/dev/null; then
+            gpui_paths=()
+            while IFS= read -r pattern; do gpui_paths+=("$pattern"); done < <(awk '/^    paths: &gpui$/ { listed = 1; next } listed && /^      - / { sub(/^      - "?/, ""); sub(/"$/, ""); print ":(glob)" $0; next } listed { exit }' .github/workflows/gpui.yml)
+            carried=""
+            if [ "${#gpui_paths[@]}" -gt 0 ]; then
+              for page in 1 2 3 4 5 6 7 8 9 10; do
+                tested=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/gpui.yml/runs?branch=main&event=push&status=success&per_page=100&page=$page" \
+                  --jq ".workflow_runs[] | select(.path == \".github/workflows/gpui.yml\" and .conclusion == \"success\" and .head_repository.full_name == \"$GITHUB_REPOSITORY\") | .head_sha" 2>&1) \
+                  || fail "couldn't read main's successful gpui.yml runs: $tested"
+                [ -n "$tested" ] || break
+                for sha in $tested; do
+                  git merge-base --is-ancestor "$sha" "$GPUI_REF" 2>/dev/null || continue
+                  changed=$(git diff --name-only "$sha" "$GPUI_REF" -- "${gpui_paths[@]}" 2>/dev/null) || continue
+                  [ -z "$changed" ] || continue
+                  carried=$sha
+                  break
+                done
+                [ -z "$carried" ] || break
+              done
+            fi
+            [ -n "$carried" ] || fail "the port commit $GPUI_REF has no successful full GPUI run from a main or release-tag push, and no main commit before it with one leaves gpui.yml's paths as they are"
+            echo "::notice::gpui.yml skipped $GPUI_REF because it touches none of its paths; its full GPUI run is $carried's, which has the same GPUI sources"
+          fi
           release_runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/runs?head_sha=$GPUI_REF&per_page=50" \
             --jq '[.workflow_runs[].id] | join(" ")' 2>&1) \
             || fail "couldn't read the release.yml runs of the port commit $GPUI_REF: $release_runs"
@@ -140,8 +164,8 @@ jobs:
 
   checks:
     needs: preflight
-    runs-on: blacksmith-8vcpu-ubuntu-2404
-    timeout-minutes: 20
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -218,8 +242,9 @@ jobs:
           [ "$(git -C "$tree" rev-parse HEAD)" = "$PORT_SHA" ] || { echo "::error::the port checkout isn't the commit preflight checked ($PORT_SHA)"; exit 1; }
           [ -f "$tree/crates/ardia-app/Cargo.toml" ] || { echo "::error::no crates/ardia-app at the port commit $PORT_SHA"; exit 1; }
           echo "GPUI_TREE=$tree" >> "$GITHUB_ENV"
-          command -v rustup >/dev/null || { curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none; echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"; export PATH="$HOME/.cargo/bin:$PATH"; }
-          if ! (cd "$tree" && rustup show active-toolchain); then (cd "$tree" && rustup toolchain install); fi
+          "$GITHUB_WORKSPACE/scripts/ci/rustup.sh"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          if ! (cd "$tree" && RUSTUP_AUTO_INSTALL=0 rustup show active-toolchain); then (cd "$tree" && "$GITHUB_WORKSPACE/scripts/ci/rustup.sh" toolchain install); fi
           "$GITHUB_WORKSPACE/scripts/ci/metal-toolchain.sh"
           echo "- GPUI port: \`$(git -C "$tree" rev-parse HEAD)\`, engine \`$("$tree/engine/engine-key.sh" --platform macos | cut -c1-12)\`" >> "$GITHUB_STEP_SUMMARY"
       - id: xcode
@@ -308,7 +333,7 @@ jobs:
 
   sign:
     needs: [preflight, build]
-    runs-on: blacksmith-12vcpu-macos-27
+    runs-on: blacksmith-6vcpu-macos-27
     timeout-minutes: 150
     env:
       APPCAST_DELTAS: ${{ vars.APPCAST_DELTAS }}
@@ -593,9 +618,10 @@ jobs:
         if: steps.engine.outputs.available == 'true'
         run: |
           [ -f "$GPUI_TREE/crates/ardia-app/Cargo.toml" ] || { echo "::error::no crates/ardia-app at the port commit"; exit 1; }
-          command -v rustup >/dev/null || { curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none; echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"; export PATH="$HOME/.cargo/bin:$PATH"; }
-          if ! (cd "$GPUI_TREE" && rustup show active-toolchain); then (cd "$GPUI_TREE" && rustup toolchain install); fi
-          (cd "$GPUI_TREE" && rustup target add x86_64-apple-darwin)
+          "$GITHUB_WORKSPACE/scripts/ci/rustup.sh"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          if ! (cd "$GPUI_TREE" && RUSTUP_AUTO_INSTALL=0 rustup show active-toolchain); then (cd "$GPUI_TREE" && "$GITHUB_WORKSPACE/scripts/ci/rustup.sh" toolchain install); fi
+          (cd "$GPUI_TREE" && "$GITHUB_WORKSPACE/scripts/ci/rustup.sh" target add x86_64-apple-darwin)
           "$GITHUB_WORKSPACE/scripts/ci/metal-toolchain.sh"
           echo "- Intel Mac: GPUI port \`$(git -C "$GPUI_TREE" rev-parse HEAD)\`, engine \`$("$GPUI_TREE/engine/engine-key.sh" --platform macos | cut -c1-12)\` (mac-x64)" >> "$GITHUB_STEP_SUMMARY"
       - id: xcode
@@ -697,7 +723,7 @@ jobs:
   intel-sign:
     needs: [preflight, intel-build]
     if: ${{ needs.intel-build.outputs.engine == 'true' }}
-    runs-on: blacksmith-12vcpu-macos-27
+    runs-on: blacksmith-6vcpu-macos-27
     timeout-minutes: 150
     env:
       ARDIA_ARCH: x86_64
@@ -852,7 +878,7 @@ jobs:
   linux-sign:
     needs: [linux]
     if: ${{ !cancelled() && needs.linux.result == 'success' }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -900,7 +926,7 @@ jobs:
   linux-rpm-sign:
     needs: [linux]
     if: ${{ !cancelled() && needs.linux.result == 'success' }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
       signed: ${{ steps.sign.outputs.signed }}
@@ -967,7 +993,7 @@ jobs:
   windows-sign:
     needs: [windows]
     if: ${{ !cancelled() && needs.windows.result == 'success' }}
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -985,8 +1011,9 @@ jobs:
         working-directory: packages/core-rs
         run: |
           set -euo pipefail
-          command -v rustup >/dev/null || { curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none; echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"; export PATH="$HOME/.cargo/bin:$PATH"; }
-          rustup show active-toolchain >/dev/null 2>&1 || rustup toolchain install
+          "$GITHUB_WORKSPACE/scripts/ci/rustup.sh"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          RUSTUP_AUTO_INSTALL=0 rustup show active-toolchain >/dev/null 2>&1 || "$GITHUB_WORKSPACE/scripts/ci/rustup.sh" toolchain install
           cargo build --locked --release -p ardia-update-verify
       - name: Sign the Windows update feed
         env:
@@ -1025,7 +1052,7 @@ jobs:
   publish:
     needs: [preflight, checks, checks-macos, sign, gpui-smoke, gpui-update-smoke, linux, linux-sign, linux-rpm-sign, windows, windows-sign]
     if: ${{ !cancelled() && needs.checks.result == 'success' && needs.checks-macos.result == 'success' && needs.sign.result == 'success' && needs.gpui-smoke.result == 'success' && needs.gpui-update-smoke.result == 'success' }}
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: write
@@ -1184,7 +1211,7 @@ jobs:
   intel-publish:
     needs: [preflight, publish, intel-build, intel-sign]
     if: ${{ !cancelled() && needs.publish.result == 'success' && needs.intel-sign.result == 'success' }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: write
@@ -1208,11 +1235,17 @@ jobs:
           done
       - name: Publish the Intel app
         env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           PUBLISH_PACKAGES_CHECKED: "1"
         run: |
           export RELEASE_DIST="$GITHUB_WORKSPACE/dist/$VERSION-x86_64"
           git config --global user.name "github-actions[bot]"
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ -n "$TAP_TOKEN" ]; then
+            git config --global url."https://x-access-token:$TAP_TOKEN@github.com/ardia-browser/homebrew-tap".insteadOf https://github.com/ardia-browser/homebrew-tap
+          else
+            export PUBLISH_TAP=0
+          fi
           if [ "$DRY_RUN" = true ]; then
             .claude/skills/release/scripts/publish.sh "$VERSION" --dry-run
           else
@@ -1225,7 +1258,7 @@ jobs:
     needs: [preflight, linux, publish]
     continue-on-error: true
     if: ${{ !cancelled() && needs.linux.result == 'success' && needs.publish.result == 'success' && !contains(inputs.version, '-') }}
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

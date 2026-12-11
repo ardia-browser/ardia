@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { blockersToast, menuModel, menuTitle, nightShadeIsOn, searchQuery, translationAsks, translationUrl, zoomPercent, zoomStepOf, type MenuInput } from "./pageMenu.ts";
+import { blockersToast, menuModel, menuTitle, nightShadeIsOn, searchQuery, translationAsks, translationUrl, zoomPercent, nextZoomLevel, type MenuInput } from "./pageMenu.ts";
 import {
   backLayer,
   clampReaderStep,
@@ -51,15 +51,14 @@ test("the menu follows the page: navigation, reload or stop, zoom limits, blocke
   assert.equal(menuModel(input({ blockedRequests: 0 })).blockedCount, null);
 });
 
-test("the zoom stepper sits on the page's level, or the level below a zoom between levels", () => {
-  const levels = [0.5, 0.75, 1, 1.25, 1.5, 2];
-  assert.equal(menuModel(input({ pageZoom: 1 })).zoomStep, 2);
-  assert.equal(menuModel(input({ pageZoom: 1 })).zoomSteps, 6);
-  assert.equal(zoomStepOf(1.1, levels), 2);
-  assert.equal(zoomStepOf(0.3, levels), 0);
-  assert.equal(zoomStepOf(3, levels), 5);
-  assert.equal(zoomStepOf(1.2999, [1, 1.3]), 1);
-  assert.equal(menuModel(input({ zoomLevels: [] })).zoomSteps, 1);
+test("a zoom step lands on the next standard level in the direction pressed", () => {
+  const levels = [0.85, 1, 1.15, 1.25];
+  assert.equal(nextZoomLevel(1.1, levels, -1), 1);
+  assert.equal(nextZoomLevel(1.1, levels, 1), 1.15);
+  assert.equal(nextZoomLevel(1.15, levels, -1), 1);
+  assert.equal(nextZoomLevel(1.15, levels, 1), 1.25);
+  assert.equal(nextZoomLevel(0.85, levels, -1), undefined);
+  assert.equal(nextZoomLevel(1.25, levels, 1), undefined);
 });
 
 test("a non-web page disables what needs a web page", () => {
@@ -146,6 +145,11 @@ test("each page request maps to its dialog or a direct answer", () => {
   assert.equal(auth.kind === "dialog" && auth.dialog.confirm, "Sign In");
   const permission = requestPlan(request("permission", { permission: "camera" }));
   assert.equal(permission.kind === "dialog" && permission.dialog.cancel, "Don’t Allow");
+  const viewable = requestPlan(request("download", { fileName: "a.pdf", canView: true }));
+  assert.equal(viewable.kind === "dialog" && viewable.dialog.confirm, "Download");
+  assert.equal(viewable.kind === "dialog" && viewable.dialog.cancel, "View");
+  const file = requestPlan(request("download", { fileName: "a.zip", canView: false }));
+  assert.equal(file.kind === "dialog" && file.dialog.cancel, "Cancel");
   assert.deepEqual(requestPlan(request("fileChooser", { acceptTypes: [], allowsMultiple: false, prefersCapture: false })), {
     kind: "answer",
     answer: { type: "pickFiles" },

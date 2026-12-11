@@ -18,6 +18,7 @@ use serde_json::Value;
 string_enum!(NewTabPosition { Top = "top", Bottom = "bottom", NextToCurrent = "nextToCurrent" } default Bottom);
 string_enum!(Placement { Top = "top", Bottom = "bottom" } default Bottom);
 string_enum!(TabStripMode { Classic = "classic", Simple = "simple", Genius = "genius" } default Simple);
+string_enum!(ContainerIndicator { Tint = "tint", Lines = "lines", Glossy = "glossy" } default Tint);
 string_enum!(NewTabOpens { Page = "page", CommandBar = "commandBar" } default Page);
 string_enum!(AfterClosingTab { PreviouslyActive = "previouslyActive", TabAbove = "tabAbove", TabBelow = "tabBelow" } default PreviouslyActive);
 string_enum!(TabSwitcherOrder { Recent = "recent", InOrder = "inOrder" } default Recent);
@@ -49,6 +50,7 @@ string_enum!(LiveFolderIcon { Folder = "folder", Service = "service" } default F
 string_enum!(EngineMode { Automatic = "automatic", Chromium = "chromium", Webkit = "webkit" } default Automatic);
 string_enum!(ReaderTextSize { Small = "small", Medium = "medium", Large = "large", Larger = "larger", Largest = "largest" } default Medium);
 string_enum!(ReaderFont { Serif = "serif", Sans = "sans" } default Serif);
+string_enum!(Language { System = "system", English = "en", SimplifiedChinese = "zh-Hans" } default System);
 
 impl SelectedTabGlowSetting {
     pub const fn glow(self) -> ardia_theme::SelectedTabGlow {
@@ -86,7 +88,6 @@ impl UnloadProfilesAfter {
 
 pub const INTERFACE_SCALE_MIN: f64 = 0.8;
 pub const INTERFACE_SCALE_MAX: f64 = 1.5;
-pub const INTERFACE_SCALE_STEP: f64 = 0.05;
 pub const TAB_CORNERS_MAX: f64 = 20.0;
 pub const DEFAULT_PAGE_ZOOM_STOPS: [(u16, f64); 11] = [
     (50, 0.5),
@@ -293,13 +294,15 @@ fn parse_value<T: DeserializeOwned>(value: &Value, valid: fn(&T) -> bool) -> Opt
     T::deserialize(value).ok().filter(valid)
 }
 
-pub const RETIRED_SETTING_KEYS: [&str; 6] = [
+pub const RETIRED_SETTING_KEYS: [&str; 8] = [
     "hideBookmarksBarImport",
+    "keepTopAppsRunning",
     "profileSwitcherIcons",
     "batterySaver",
     "cleanUpInactiveTabsAfterHours",
     "chosen",
     "inferred",
+    "compactCliPill",
 ];
 
 macro_rules! settings {
@@ -377,7 +380,6 @@ settings! {
     after_closing_tab: "afterClosingTab" => AfterClosingTab = AfterClosingTab::PreviouslyActive, any, true;
     tab_switcher_order: "tabSwitcherOrder" => TabSwitcherOrder = TabSwitcherOrder::Recent, any, true;
     tab_switcher_view: "tabSwitcherView" => TabSwitcherView = TabSwitcherView::Thumbnails, any, true;
-    keep_top_apps_running: "keepTopAppsRunning" => bool = false, any, true;
     pinned_tabs_reopen_at_pinned_url: "pinnedTabsReopenAtPinnedUrl" => bool = true, any, true;
     tab_reorder_haptics: "tabReorderHaptics" => bool = true, any, true;
     swipe_between_tabs: "swipeBetweenTabs" => bool = true, any, true;
@@ -423,7 +425,8 @@ settings! {
     balanced_top_apps: "balancedTopApps" => bool = false, any, true;
     selected_tab_glow: "selectedTabGlow" => SelectedTabGlowSetting = SelectedTabGlowSetting::Full, any, true;
     interface_scale: "interfaceScale" => f64 = 1.0, valid_interface_scale, false;
-    sidebar_text_size: "sidebarTextSize" => SidebarTextSize = SidebarTextSize::Default, any, false;
+    language: "language" => Language = Language::System, any, false;
+    sidebar_text_size: "sidebarTextSize" => SidebarTextSize = SidebarTextSize::DEFAULT, any, false;
     sidebar_text_contrast: "sidebarTextContrast" => SidebarTextContrast = SidebarTextContrast::Auto, any, true;
     selected_top_app: "selectedTopApp" => SelectedTopApp = SelectedTopApp::Ring, any, true;
     element_outlines: "elementOutlines" => bool = true, any, true;
@@ -447,15 +450,17 @@ settings! {
     allow_javascript_from_apple_events: "allowJavaScriptFromAppleEvents" => bool = false, any, false;
     cli_control: "cliControl" => bool = false, any, false;
     show_cli_pill: "showCliPill" => bool = true, any, true;
-    compact_cli_pill: "compactCliPill" => bool = false, any, true;
     show_bookmarks: "showBookmarks" => bool = true, any, true;
     bookmarks_bar: "bookmarksBar" => BookmarksBar = BookmarksBar::Never, any, true;
     bookmarks_import_dismissed: "bookmarksImportDismissed" => bool = false, any, false;
     appearance: "appearance" => Appearance = Appearance::Auto, any, true;
+    adaptive_dark_mode: "adaptiveDarkMode" => bool = false, any, true;
+    adaptive_dark_mode_sites: "adaptiveDarkModeSites" => IndexMap<String, bool> = IndexMap::new(), any, true;
     page_scroll_bars: "pageScrollBars" => PageScrollBars = PageScrollBars::System, any, true;
     address_bar: "addressBar" => AddressBar = AddressBar::Toolbar, any, true;
     compact_toolbar: "compactToolbar" => bool = false, any, true;
     address_bar_buttons: "addressBarButtons" => AddressBarButtons = AddressBarButtons::Hover, any, true;
+    container_indicator: "containerIndicator" => ContainerIndicator = ContainerIndicator::Tint, any, true;
     page_frame: "pageFrame" => f64 = f64::from(PAGE_FRAME_DEFAULT), page_frame, true;
     borderless_mode: "borderlessMode" => bool = false, any, true;
     tab_corner_radius: "tabCornerRadius" => Option<f64> = None, tab_corners, true;
@@ -623,7 +628,7 @@ impl Settings {
             return settings;
         };
         for (key, value) in fields {
-            match settings.assign(key, value) {
+            match settings.set_one(key, value) {
                 Ok(()) | Err(SettingError::Invalid(_)) => {}
                 Err(SettingError::Unknown(_)) => {
                     if !RETIRED_SETTING_KEYS.contains(&key.as_str()) {
@@ -632,8 +637,6 @@ impl Settings {
                 }
             }
         }
-        settings.custom_search_engines = custom_engines_from(&settings.custom_search_engines);
-        settings.custom_site_searches = custom_site_searches_from(&settings.custom_site_searches);
         settings.keep_site_shortcuts_off_engines();
         if fields.get("hideBookmarksBarImport") == Some(&Value::Bool(true)) {
             settings.bookmarks_import_dismissed = true;
@@ -652,11 +655,19 @@ impl Settings {
 
     fn set_one(&mut self, key: &str, value: &Value) -> Result<(), SettingError> {
         self.assign(key, value)?;
-        if key == "customSearchEngines" {
-            self.custom_search_engines = custom_engines_from(&self.custom_search_engines);
-        }
-        if key == "customSiteSearches" {
-            self.custom_site_searches = custom_site_searches_from(&self.custom_site_searches);
+        match key {
+            "customSearchEngines" => {
+                self.custom_search_engines = custom_engines_from(&self.custom_search_engines);
+            }
+            "customSiteSearches" => {
+                self.custom_site_searches = custom_site_searches_from(&self.custom_site_searches);
+            }
+            crate::adaptive_dark::SITES_KEY => {
+                self.adaptive_dark_mode_sites = crate::adaptive_dark::normalize_sites(
+                    std::mem::take(&mut self.adaptive_dark_mode_sites),
+                );
+            }
+            _ => {}
         }
         Ok(())
     }
@@ -749,10 +760,6 @@ impl Settings {
         } else {
             self.split_link_modifier
         }
-    }
-
-    pub fn clean_up_after_hours(&self) -> Option<f64> {
-        self.clean_up_inactive_tabs_after_minutes.map(|m| m / 60.0)
     }
 
     pub fn to_value(&self) -> Value {
@@ -900,8 +907,25 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), SETTINGS.len());
         assert_eq!(Settings::from_value(Some(&Value::Object(fields))), defaults);
-        assert_eq!(SETTINGS.len(), 143);
+        assert_eq!(SETTINGS.len(), 145);
         assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 18);
+    }
+
+    #[test]
+    fn a_saved_or_synced_compact_cli_pill_is_dropped_on_load() {
+        let loaded = Settings::from_value(Some(
+            &json!({ "compactCliPill": true, "showCliPill": false }),
+        ));
+        assert_eq!(loaded.get("compactCliPill"), None);
+        assert!(!loaded.extra.contains_key("compactCliPill"));
+        assert!(!loaded.show_cli_pill);
+    }
+
+    #[test]
+    fn a_saved_or_synced_keep_top_apps_running_is_dropped_on_load() {
+        let loaded = Settings::from_value(Some(&json!({ "keepTopAppsRunning": true })));
+        assert_eq!(loaded.get("keepTopAppsRunning"), None);
+        assert_eq!(loaded, Settings::default());
     }
 
     #[test]
@@ -1155,6 +1179,58 @@ mod tests {
         for bad in [0.75, 1.55, 1.07, f64::NAN] {
             assert!(!valid_interface_scale(&bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn sidebar_text_size_loads_presets_and_custom_points_and_refuses_the_rest() {
+        for (raw, points, saved) in [
+            (json!("default"), 13, json!("default")),
+            (json!("large"), 15, json!("large")),
+            (json!("larger"), 17, json!("larger")),
+            (json!(11), 11, json!(11)),
+            (json!(14), 14, json!(14)),
+            (json!(14.0), 14, json!(14)),
+            (json!(17), 17, json!("larger")),
+            (json!(20), 20, json!(20)),
+        ] {
+            let loaded = Settings::from_value(Some(&json!({ "sidebarTextSize": raw })));
+            assert_eq!(loaded.sidebar_text_size.pt(), points, "{raw}");
+            assert_eq!(loaded.get("sidebarTextSize"), Some(saved), "{raw}");
+            let again = Settings::from_value(Some(&Value::Object(loaded.to_fields())));
+            assert_eq!(again.sidebar_text_size, loaded.sidebar_text_size, "{raw}");
+            let mut set = Settings::default();
+            assert_eq!(set.set("sidebarTextSize", &raw), Ok(()), "{raw}");
+            assert_eq!(set.sidebar_text_size, loaded.sidebar_text_size, "{raw}");
+        }
+        for bad in [
+            json!(10),
+            json!(21),
+            json!(-13),
+            json!(0),
+            json!(14.5),
+            json!(1e308),
+            json!("larges"),
+            json!("LARGE"),
+            json!("15"),
+            json!(null),
+            json!(false),
+            json!([15]),
+        ] {
+            let loaded = Settings::from_value(Some(&json!({ "sidebarTextSize": bad })));
+            assert_eq!(loaded.sidebar_text_size.pt(), 13, "{bad}");
+            assert!(!loaded.extra.contains_key("sidebarTextSize"), "{bad}");
+            let mut set = Settings {
+                sidebar_text_size: SidebarTextSize::LARGE,
+                ..Settings::default()
+            };
+            assert_eq!(
+                set.set("sidebarTextSize", &bad),
+                Err(SettingError::Invalid("sidebarTextSize".to_owned())),
+                "{bad}"
+            );
+            assert_eq!(set.sidebar_text_size, SidebarTextSize::LARGE, "{bad}");
+        }
+        assert!(!Settings::info("sidebarTextSize").is_some_and(|info| info.synced));
     }
 
     #[test]

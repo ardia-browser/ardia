@@ -313,6 +313,7 @@ impl BrowserWindowView {
         if outcome.crossed {
             self.ui.edge = false;
             self.ui.url_hover = false;
+            self.ui.url_buttons_hover = false;
         }
         self.apply_sidebar_edge(outcome, window, cx);
     }
@@ -372,8 +373,27 @@ impl BrowserWindowView {
         self.sidebar_edge.timer = None;
         if self.sidebar_edge.peek.due(at, held) {
             self.ui.url_hover = false;
+            self.ui.url_buttons_hover = false;
             self.update_peek(window, cx);
         }
+    }
+
+    pub(crate) fn dismiss_full_screen_peek(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let page_full_screen = self.state.fullscreen_tab(self.window_id.as_str()).is_some();
+        if !page_full_screen || !self.sidebar_edge.peek.gate.is_out() {
+            return false;
+        }
+        self.sidebar_edge.timer = None;
+        self.sidebar_edge.peek.disable();
+        self.ui.url_hover = false;
+        self.ui.url_buttons_hover = false;
+        ardia_telemetry::counts::count("sidebar_full_screen_peek_dismissals");
+        self.update_peek(window, cx);
+        true
     }
 
     pub(crate) fn sidebar_dock_changed(&mut self, shown: bool) {
@@ -462,6 +482,11 @@ impl BrowserWindowView {
             && self.has_sidebar();
         let now = crate::sidebar::motion_clock::now();
         if wanted != (self.peek.target() > 0.5) {
+            if !wanted {
+                crate::sidebar::hover_card::interrupt(self.window_id.as_str(), window, cx);
+                crate::sidebar::strip_hover::interrupt(self.window_id.as_str(), window);
+                crate::sidebar::row_look::clear_hovered(self.window_id.as_str());
+            }
             let reduce = self.reduce_motion(cx);
             let arc =
                 self.state.effective_layout(self.window_id.as_str()) == EffectiveLayout::ArcSidebar;

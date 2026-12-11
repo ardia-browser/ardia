@@ -180,11 +180,11 @@ class PageViewModule : Module() {
 
         AsyncFunction("endFind") { pageId: String -> PhonePages.require(pageId).endFind() }.runOnQueue(Queues.MAIN)
 
-        AsyncFunction("setPageZoom") { pageId: String, zoom: Double ->
-            PhonePages.require(pageId).run {
-                setPageZoom(zoom)
-                state.value.pageZoom
-            }
+        AsyncFunction("setPageZoom") { pageId: String, zoom: Double, url: String? ->
+            val page = PhonePages.require(pageId)
+            if (url != null && page.state.value.url != url) return@AsyncFunction null
+            page.setPageZoom(zoom)
+            page.state.value.pageZoom
         }.runOnQueue(Queues.MAIN)
 
         AsyncFunction("zoomIn") { pageId: String ->
@@ -447,6 +447,8 @@ class PageViewModule : Module() {
             Prop("savedState") { view: PageView, savedState: String? -> view.savedState = savedState }
 
             Prop("waitForSavedState") { view: PageView, wait: Boolean? -> view.waitForSavedState = wait == true }
+
+            Prop("primed") { view: PageView, primed: Boolean? -> view.primed = primed == true }
 
             Prop("toneInsets") { view: PageView, insets: List<Double>? ->
                 view.toneInsets = insets?.takeIf { it.size == 2 }?.let { it[0] to it[1] } ?: (0.0 to 0.0)

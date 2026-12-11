@@ -16,6 +16,7 @@ pub const SERVER_OFF: &str = "The DevTools token connection isn't running.";
 pub const UNREADABLE: &str = "Ardia couldn't read the DevTools token.";
 pub const STALE: &str = "The DevTools token connection restarted while Ardia read it; ask again.";
 pub const LEFT: &str = "The connection closed before the token was ready.";
+#[cfg(not(windows))]
 const MAX_TOKEN_FILE: u64 = 64 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,6 +118,8 @@ const AUTOMATION: &[(&str, Decision)] = &[
     ("toggleMute", Decision::Run),
     ("togglePageEngine", Decision::ChangesEngine),
     ("toggleReader", Decision::Run),
+    ("toggleAdaptiveDarkMode", Decision::Run),
+    ("toggleAdaptiveDarkModeForSite", Decision::Run),
     ("downloads", Decision::Run),
     ("mergeAllWindows", Decision::Run),
     ("switchProfile", Decision::NeedsArgument),
@@ -159,6 +162,8 @@ const AUTOMATION: &[(&str, Decision)] = &[
     ("autofill", Decision::NeedsPerson),
     ("openFile", Decision::NeedsPerson),
     ("savePage", Decision::NeedsPerson),
+    ("installPageAsApp", Decision::NeedsPerson),
+    ("openInApp", Decision::NeedsPerson),
     ("emailPageLocation", Decision::NeedsPerson),
     ("printWithSystemDialog", Decision::NeedsPerson),
     ("stop", Decision::Run),

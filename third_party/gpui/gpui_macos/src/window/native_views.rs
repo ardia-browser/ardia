@@ -14,6 +14,7 @@ use super::{
     composited_groups::{CompositedLayout, PreparedGroup},
     convert_mouse_position, current_capslock, current_modifiers,
     gesture_forwarding::GestureMonitor,
+    layout_writes::{self, Writer},
     liquid_glass::{GlassLayout, new_layer, set_layer_color, with_disabled_actions},
     traffic_lights::TrafficLightRequest,
     underlay::Underlay,
@@ -1344,12 +1345,14 @@ fn place_view(view: &NSView, container: &NSView, placement: &Placement) -> bool 
     }
     let container_frame = to_rect(placement.container);
     if container.frame() != container_frame {
+        layout_writes::record_in_view(Writer::PageView, container);
         container.setFrame(container_frame);
     }
     placement.transform_container(container);
     let frame = to_rect(placement.view);
     if in_container {
         if view.frame() != frame {
+            layout_writes::record_in_view(Writer::PageView, view);
             view.setFrame(frame);
         }
         fit_render_widget_layers(view);
@@ -1357,6 +1360,7 @@ fn place_view(view: &NSView, container: &NSView, placement: &Placement) -> bool 
     }
     for placeholder in container.subviews().iter() {
         if placeholder.frame() != frame {
+            layout_writes::record_in_view(Writer::PageView, &placeholder);
             placeholder.setFrame(frame);
         }
     }
@@ -2404,12 +2408,8 @@ pub(super) unsafe fn route_send_event(
             }
         }
         if event_type == NSEventType::FlagsChanged {
-            // The view with keyboard input is sent the change, and GPUI isn't,
-            // though what GPUI draws can depend on the modifiers held.
             call_super();
-            if let Some(modifiers_changed) =
-                modifiers_changed_beside_view(&window_state, this, event)
-            {
+            if let Some(modifiers_changed) = undelivered_modifier_change(&window_state, event) {
                 pass_input_to_gpui(&window_state, modifiers_changed);
             }
             return;
@@ -2742,25 +2742,13 @@ fn note_key_taken_before_view(
     }
 }
 
-/// Returns a change of modifiers for GPUI to hear of, if a native view has
-/// keyboard input and GPUI hasn't heard of this change.
-///
-/// # Safety
-///
-/// `window` must be a live GPUI window and `event` a live `NSEvent`.
-unsafe fn modifiers_changed_beside_view(
+unsafe fn undelivered_modifier_change(
     window_state: &Rc<Mutex<MacWindowState>>,
-    window: &AnyObject,
     event: *mut AnyObject,
 ) -> Option<PlatformInput> {
-    // SAFETY: The caller guarantees that `window` and `event` are live.
     unsafe {
         let mut lock = window_state.try_lock()?;
-        if lock.native_views.views.is_empty() {
-            return None;
-        }
-        let first_responder: *mut AnyObject = msg_send![window, firstResponder];
-        lock.native_views.containing(first_responder)?;
+        lock.event_callback.as_ref()?;
         let input = platform_input_from_native(event, None)?;
         let PlatformInput::ModifiersChanged(current) = &input else {
             return None;
@@ -2986,39 +2974,47 @@ extern "C" fn become_first_responder(this: &AnyObject, _: Sel) -> Bool {
         if !accepted.as_bool() || lock.native_views.views.is_empty() {
             return accepted;
         }
-        // A native first responder consumes modifier changes, so GPUI may have missed
-        // some. GPUI can be in the middle of an update here, so report them afterwards.
-        let executor = lock.foreground_executor.clone();
         drop(lock);
         update_accessibility_focus(&window_state, true);
-        executor
-            .spawn(async move {
-                let event = PlatformInput::ModifiersChanged(ModifiersChangedEvent {
-                    modifiers: current_modifiers(),
-                    capslock: current_capslock(),
-                });
-                let mut lock = window_state.lock();
-                let unchanged = matches!(
-                    (&lock.previous_modifiers_changed_event, &event),
-                    (
-                        Some(PlatformInput::ModifiersChanged(previous)),
-                        PlatformInput::ModifiersChanged(current),
-                    ) if previous.modifiers == current.modifiers
-                        && previous.capslock == current.capslock
-                );
-                if unchanged {
-                    return;
-                }
-                lock.previous_modifiers_changed_event = Some(event.clone());
-                if let Some(mut callback) = lock.event_callback.take() {
-                    drop(lock);
-                    callback(event);
-                    window_state.lock().event_callback = Some(callback);
-                }
-            })
-            .detach();
+        report_held_modifiers_later(window_state);
         accepted
     }
+}
+
+pub(super) fn report_held_modifiers_later(window_state: Rc<Mutex<MacWindowState>>) {
+    let Some(executor) = window_state
+        .try_lock()
+        .map(|lock| lock.foreground_executor.clone())
+    else {
+        return;
+    };
+    executor
+        .spawn(async move {
+            let event = PlatformInput::ModifiersChanged(ModifiersChangedEvent {
+                modifiers: current_modifiers(),
+                capslock: current_capslock(),
+            });
+            let mut lock = window_state.lock();
+            let unchanged = matches!(
+                (&lock.previous_modifiers_changed_event, &event),
+                (
+                    Some(PlatformInput::ModifiersChanged(previous)),
+                    PlatformInput::ModifiersChanged(current),
+                ) if previous.modifiers == current.modifiers
+                    && previous.capslock == current.capslock
+            );
+            if unchanged {
+                return;
+            }
+            let Some(mut callback) = lock.event_callback.take() else {
+                return;
+            };
+            lock.previous_modifiers_changed_event = Some(event.clone());
+            drop(lock);
+            callback(event);
+            window_state.lock().event_callback = Some(callback);
+        })
+        .detach();
 }
 
 extern "C" fn resign_first_responder(this: &AnyObject, _: Sel) -> Bool {
@@ -3344,7 +3340,7 @@ mod tests {
             glass_occluders(&scene),
             2.,
             [0., 0., 400., 300.],
-            None,
+            gpui::BackdropAppearance::Dark,
         );
         let effects = EffectLayout::new(&scene.visual_effect_regions, 2., [0., 0., 400., 300.]);
         assert!(!effects.is_empty());
@@ -3416,7 +3412,7 @@ mod tests {
             glass_occluders(scene),
             2.,
             [0., 0., 800., 600.],
-            None,
+            gpui::BackdropAppearance::Dark,
             true,
         );
         let glass = layout.units(&["glass a", "glass b"], &["first group", "second group"]);

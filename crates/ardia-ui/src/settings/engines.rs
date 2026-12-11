@@ -1,8 +1,8 @@
 use crate::primitives::a11y::Accessible;
 use crate::scale::px;
 use ardia_state::engines::{
-    PROTECTED_VIDEO_SITES, RECOMMENDED_ENGINE, default_engine, engine_mode_footer, engine_name,
-    rule_site_from_input, site_label, streaming_sites_description, with_website_engine,
+    RECOMMENDED_ENGINE, default_engine, engine_mode_footer, engine_name, rule_site_from_input,
+    site_label, streaming_sites_description, with_website_engine,
 };
 use ardia_state::model::PageEngine;
 use ardia_state::settings::{EngineMode, Settings, SettingsPatch};
@@ -281,6 +281,7 @@ fn engine_popup(
             value: Some(SharedString::new_static(engine_key(*engine))),
             label: SharedString::from(title.clone()),
             checked: *engine == current,
+            verbatim: false,
             msgs: vec![pick(*engine)],
         })
         .collect();
@@ -702,7 +703,7 @@ pub fn rule_sheet(
                         .text_size(px(type_size::caption()))
                         .line_height(px(line_height::caption()))
                         .text_color(p.text_secondary)
-                        .child("Website"),
+                        .child(crate::i18n::t("Website")),
                 )
                 .child(
                     crate::primitives::controls::field_box(&p)
@@ -723,7 +724,7 @@ pub fn rule_sheet(
                         .text_size(px(type_size::caption()))
                         .line_height(px(line_height::caption()))
                         .text_color(p.text_secondary)
-                        .child("Opens in"),
+                        .child(crate::i18n::t("Opens in")),
                 )
                 .child(engine_popup(
                     view,
@@ -833,14 +834,6 @@ pub fn passkey_button(access: PasskeyAccess) -> Option<&'static str> {
         PasskeyStatus::NotDetermined => Some(PASSKEYS_ALLOW),
         PasskeyStatus::Denied => Some(PASSKEYS_OPEN_SETTINGS),
         _ => None,
-    }
-}
-
-pub fn passkey_description(entitled: bool) -> &'static str {
-    if entitled {
-        PASSKEYS_AUTHORIZED
-    } else {
-        PASSKEYS_WAITING
     }
 }
 
@@ -1002,10 +995,6 @@ pub fn limits_sheet(view: &SettingsWindowView) -> AnyElement {
         .into_any_element()
 }
 
-pub fn protected_video_sites() -> &'static [&'static str] {
-    PROTECTED_VIDEO_SITES
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1096,7 +1085,6 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["Chromium (recommended)", "WebKit"]
         );
-        assert_eq!(passkey_description(false), PASSKEYS_WAITING);
         let access = |status| PasskeyAccess {
             entitled: true,
             status,
@@ -1126,6 +1114,6 @@ mod tests {
         );
         assert_eq!(passkey_button(access(PasskeyStatus::Authorized)), None);
         assert_eq!(passkey_button(PasskeyAccess::default()), None);
-        assert_eq!(protected_video_sites().len(), 32);
+        assert_eq!(ardia_state::engines::PROTECTED_VIDEO_SITES.len(), 33);
     }
 }

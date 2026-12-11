@@ -41,7 +41,7 @@ permissions: {}
 jobs:
   evaluate:
     name: evaluate
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       checks: write
@@ -54,7 +54,7 @@ jobs:
       (github.event_name != 'workflow_dispatch' || inputs.sha != '') &&
       (github.event_name != 'pull_request_target' ||
        (github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
-       contains(fromJSON('["land","hold","greptile-waived","visual-proof-waived","vouch:trusted","vouch:unvouched","vouch:denounced"]'), github.event.label.name)) &&
+       contains(fromJSON('["land","hold","greptile-waived","vouch:trusted","vouch:unvouched","vouch:denounced"]'), github.event.label.name)) &&
       (github.event_name != 'workflow_run' ||
        (github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.event == 'pull_request_target')) &&
       (github.event_name != 'check_run' ||
@@ -82,7 +82,7 @@ jobs:
 
   sweep:
     name: sweep
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       actions: write
@@ -110,7 +110,7 @@ jobs:
 
   nudge:
     name: nudge
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       actions: write

@@ -1,5 +1,4 @@
 pub mod emoji;
-mod emoji_data;
 pub mod symbols;
 
 use std::sync::Arc;
@@ -552,7 +551,7 @@ impl IconPickerView {
                                 .p(px(space::M))
                                 .text_size(px(crate::primitives::tokens::type_size::small()))
                                 .text_color(p.text_tertiary)
-                                .child("No matches"),
+                                .child(crate::i18n::t("No matches")),
                         )
                     }),
             )

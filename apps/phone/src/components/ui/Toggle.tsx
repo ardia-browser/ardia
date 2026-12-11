@@ -20,7 +20,7 @@ type ToggleProps = { value: boolean; disabled?: boolean; onChange: (value: boole
 export function Toggle({ value, disabled, onChange, label, hint, testID, buttonRef }: ToggleProps) {
   return (
     <Press ref={buttonRef} testID={testID} kind="row" shades={false} role="switch" checked={value} label={label} hint={hint} disabled={disabled} hitSlop={KNOB_SLOP} onPress={() => onChange(!value)}>
-      <ToggleTrack value={value} disabled={disabled} />
+      <ToggleTrack value={value} />
     </Press>
   );
 }
@@ -46,7 +46,7 @@ export function ToggleRow({ value, disabled = false, onChange, label, hint, deta
   return (
     <Press ref={buttonRef} testID={testID} kind="row" role="switch" checked={value} label={detail ? `${label}, ${detail}` : label} hint={hint} disabled={disabled} onPress={() => onChange(!value)} style={[styles.row, style]}>
       {words}
-      <ToggleTrack value={value} disabled={disabled} />
+      <ToggleTrack value={value} />
     </Press>
   );
 }
@@ -69,12 +69,13 @@ function ClassicToggleTrack({ value, disabled }: { value: boolean; disabled?: bo
   const theme = useTheme();
   const reduceMotion = useReduceMotion();
   const position = useSharedValue(value ? 1 : 0);
+  const target = value ? 1 : 0;
   useEffect(() => {
-    position.value = reduceMotion ? withTiming(value ? 1 : 0, reducedFade(motionAliases.toggleKnobReducedMs)) : withSpring(value ? 1 : 0, motionAliases.toggleKnob);
-  }, [position, value, reduceMotion]);
+    position.value = reduceMotion ? withTiming(target, reducedFade(motionAliases.toggleKnobReducedMs)) : withSpring(target, motionAliases.toggleKnob);
+  }, [position, target, reduceMotion]);
   const colors = switchColors(theme, Platform.OS);
   const onStyle = useAnimatedStyle(() => ({ opacity: position.value }));
-  const knobStyle = useAnimatedStyle(() => ({ transform: [{ translateX: position.value * TRAVEL }] }));
+  const knobStyle = useAnimatedStyle(() => ({ transform: [{ translateX: (reduceMotion ? target : position.value) * TRAVEL }] }));
   return (
     <View testID="toggleTrack" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden style={[styles.track, { backgroundColor: colors.off }, disabled ? styles.disabled : null]}>
       <Animated.View testID="toggleTrackOn" pointerEvents="none" style={[StyleSheet.absoluteFill, styles.onFill, { backgroundColor: colors.on }, onStyle]} />

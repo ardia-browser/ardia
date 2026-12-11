@@ -3,13 +3,15 @@ import { StyleSheet, Text, View, type StyleProp, type ViewInstance, type ViewSty
 import Animated, { useAnimatedStyle, type SharedValue } from "react-native-reanimated";
 import { actionWords } from "../../lib/sharedWords";
 import { newTab } from "../../state/browse/store";
-import { useNavigation, usePageTone } from "../../state/browse/hooks";
+import { useNavigation, usePageInsecure, usePageTone } from "../../state/browse/hooks";
 import { editPageQuery, menuBack, menuForward, menuReload, menuStop, openPageMenu, shareCurrentPage } from "../../state/page/actions";
 import { useIncognito, useSelectedTab } from "../../state/tabs/hooks";
 import { isSyncableUrl, type BrowserTab } from "../../state/tabs/tabModels";
 import { shownTone, toolbarIsDark } from "../../lib/pageTone";
 import { usePreferences } from "../../state/settings/hooks";
-import { capsule, controlRadius, ChromeSurface, floatingBarLayout, iconRoles, isDarkColor, PlateSymbol, PressInPlace, smoothCorners, Symbol, Press, useDesign, useSurfaceInk, useTheme, type SymbolName } from "../ui";
+import { capsule, controlRadius, floatingBarLayout, iconRoles, isDarkColor, PlateSymbol, PressInPlace, smoothCorners, Symbol, Press, useDesign, useSurfaceInk, useTheme, type SymbolName } from "../ui";
+import { PressedGlyph } from "../ui/PressInPlace";
+import { ChromeGlass } from "../browsing/ChromeGlass";
 import { AddressFace } from "../browsing/AddressFace";
 import { barAddress } from "../browsing/FloatingBar";
 import { openPageMenuFrom } from "../browsing/pageMenuOpener";
@@ -72,10 +74,14 @@ export function DuoToolbar({ showsAddress, sidebarShown, sidebar, onToggleSideba
 
 function RoundButton({ icon, label, dark, incognito, enabled, onPress, buttonRef }: { icon: SymbolName; label: string; dark: boolean; incognito: boolean; enabled: boolean; onPress: () => void; buttonRef?: Ref<ViewInstance> }) {
   return (
-    <PressInPlace ref={buttonRef} label={label} disabled={!enabled} onPress={onPress} style={styles.round}>
-      <ChromeSurface testID={`duoToolbar:${label}`} shape="circle" cornerRadius={capsule(DUO.toolbarButton)} incognito={incognito} dark={dark} style={styles.round}>
-        <PlateSymbol name={icon} size={DUO.toolbarGlyph} role={enabled ? "foregroundPrimary" : "foregroundTertiary"} />
-      </ChromeSurface>
+    <PressInPlace ref={buttonRef} label={label} disabled={!enabled} onPress={onPress} dims="glyph" scales={false} round style={styles.round}>
+      <ChromeGlass testID={`duoToolbar:${label}`} shape="circle" cornerRadius={capsule(DUO.toolbarButton)} incognito={incognito} dark={dark} style={styles.round}>
+        <View pointerEvents="none">
+          <PressedGlyph>
+            <PlateSymbol name={icon} size={DUO.toolbarGlyph} role={enabled ? "foregroundPrimary" : "foregroundTertiary"} />
+          </PressedGlyph>
+        </View>
+      </ChromeGlass>
     </PressInPlace>
   );
 }
@@ -99,12 +105,13 @@ const ADDRESS_FACES = {
 export function DuoAddressField({ layout, tab, dark, leading, onPress }: { layout: DuoAddressLayout; tab: BrowserTab | null; dark: boolean; leading?: ReactNode; onPress: () => void }) {
   const face = ADDRESS_FACES[layout];
   const incognito = useTabPrivate(tab);
+  const insecure = usePageInsecure(tab?.id ?? null, tab?.url ?? null);
   const hit = layout === "toolbar" ? styles.hostButton : styles.sidebarFieldHit;
   return (
-    <ChromeSurface testID={face.testID} shape={face.shape} cornerRadius={face.corner} incognito={incognito} dark={dark} style={[layout === "toolbar" ? styles.address : styles.sidebarField, smoothCorners]}>
+    <ChromeGlass testID={face.testID} shape={face.shape} cornerRadius={face.corner} incognito={incognito} dark={dark} style={[layout === "toolbar" ? styles.address : styles.sidebarField, smoothCorners]}>
       {leading}
-      {tab ? <AddressFace address={barAddress(tab)} testIDPrefix="duo" style={hit} onPress={onPress} /> : <NewTabFace style={hit} onPress={onPress} />}
-    </ChromeSurface>
+      {tab ? <AddressFace address={barAddress(tab, insecure)} testIDPrefix="duo" style={hit} onPress={onPress} /> : <NewTabFace style={hit} onPress={onPress} />}
+    </ChromeGlass>
   );
 }
 

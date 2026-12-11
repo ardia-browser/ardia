@@ -20,8 +20,9 @@ export function floatingBarClearance(barCenterFromBottom: number, control: numbe
   return barCenterFromBottom + control / 2 + gap - safeBottom;
 }
 
-export function floatingPillClearance(barCenterFromBottom: number, control: number, pillHeight: number, gap: number, safeBottom: number): number {
-  return barCenterFromBottom - control / 2 + pillHeight + gap - safeBottom;
+export function floatingPillClearance(barCenterFromBottom: number, control: number, pillHeight: number, gap: number, safeBottom: number, centered = false): number {
+  const pillTop = centered ? barCenterFromBottom + pillHeight / 2 : barCenterFromBottom - control / 2 + pillHeight;
+  return pillTop + gap - safeBottom;
 }
 
 export function materialPillClearance(materialBar: { inset: number }, pillHeight: number, gap: number): number {
@@ -51,7 +52,13 @@ export function toastBottom(place: ToastPlacement): number {
 
 export const toastSideInset = (barSideInset: number, safeSide: number) => barSideInset + safeSide;
 
-export const TOAST_MOTION = { enterTravel: 24, enterScale: 0.92, exitTravel: 16, flingDistance: 40, dragDistance: 24, projectionSeconds: 0.499 } as const;
+export const TOAST_MOTION = { enterTravel: 24, exitTravel: 16, flingDistance: 40, dragDistance: 24, projectionSeconds: 0.499 } as const;
+
+export function toastMotionStyle(progress: number, drag: number, pressOpacity: number, departing: boolean, reduceMotion: boolean) {
+  "worklet";
+  const travel = reduceMotion ? 0 : (1 - progress) * (departing ? TOAST_MOTION.exitTravel : TOAST_MOTION.enterTravel);
+  return { opacity: progress * pressOpacity, transform: [{ translateY: travel + Math.max(drag, drag / 4) }] };
+}
 
 export function toastDragDismisses(translation: number, velocity: number): boolean {
   "worklet";

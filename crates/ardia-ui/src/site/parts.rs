@@ -29,7 +29,6 @@ pub type Change = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 pub const SITE_PANEL_WIDTH: f32 = 288.0;
 pub const SITE_GAP: f32 = space::M;
 pub const ACTION_HEIGHT: f32 = 40.0;
-pub const CAPTION_HEIGHT: f32 = 44.0;
 pub const EXTENSION_HEIGHT: f32 = 36.0;
 pub const SECTION_TOP: f32 = space::XL;
 pub const SECTION_GAP: f32 = space::M;
@@ -387,12 +386,13 @@ pub struct PanelRow {
     pub leading: Option<AnyElement>,
     pub icon_color: Option<Hsla>,
     pub title: SharedString,
+    pub accessible_name: Option<SharedString>,
     pub detail: Option<SharedString>,
     pub accessory: Vec<AnyElement>,
     pub on_click: Option<Click>,
     pub disabled: bool,
     pub destructive: bool,
-    pub selected: bool,
+    pub selected: Option<bool>,
     pub tooltip: Option<SharedString>,
     pub double_click: Option<Click>,
     pub glass_backing: GlassBacking,
@@ -406,12 +406,13 @@ impl PanelRow {
             leading: None,
             icon_color: None,
             title: title.into(),
+            accessible_name: None,
             detail: None,
             accessory: Vec::new(),
             on_click: None,
             disabled: false,
             destructive: false,
-            selected: false,
+            selected: None,
             tooltip: None,
             double_click: None,
             glass_backing: GlassBacking::Native,
@@ -443,6 +444,11 @@ impl PanelRow {
         self
     }
 
+    pub fn accessible_name(mut self, name: impl Into<SharedString>) -> Self {
+        self.accessible_name = Some(name.into());
+        self
+    }
+
     pub fn accessory(mut self, accessory: AnyElement) -> Self {
         self.accessory.push(accessory);
         self
@@ -464,7 +470,7 @@ impl PanelRow {
     }
 
     pub fn selected(mut self, selected: bool) -> Self {
-        self.selected = selected;
+        self.selected = Some(selected);
         self
     }
 
@@ -504,9 +510,20 @@ impl PanelRow {
             (None, None) => None,
         };
         let double = self.double_click;
+        let press_id = self.id.clone();
         let click = self.on_click.filter(|_| pressable);
         div()
             .id(ElementId::Name(self.id))
+            .when(pressable && self.selected.is_none(), |this| {
+                this.a11y_button(self.title.clone())
+            })
+            .when_some(self.selected, |this, selected| {
+                this.a11y(
+                    Role::ListBoxOption,
+                    self.accessible_name.unwrap_or_else(|| self.title.clone()),
+                )
+                .aria_selected(selected)
+            })
             .debug_selector(move || selector)
             .min_h(px(panel::ROW_HEIGHT))
             .mx(px(panel::ROW_INSET))
@@ -517,7 +534,7 @@ impl PanelRow {
             .items_center()
             .gap(px(panel::ICON_GAP))
             .when(self.disabled, |this| this.opacity(UNAVAILABLE_OPACITY))
-            .when(self.selected, |this| this.bg(p.row_selected))
+            .when(self.selected == Some(true), |this| this.bg(p.row_selected))
             .when(pressable && c.look.glass, |this| {
                 this.cursor_pointer()
                     .relative()
@@ -539,7 +556,8 @@ impl PanelRow {
             .when_some(click, |this, click| {
                 this.on_click(move |event, window, cx| {
                     cx.stop_propagation();
-                    if event.click_count() >= 2
+                    if crate::click_chain::click(&format!("site-row:{press_id}"), event, window)
+                        >= 2
                         && let Some(double) = double.as_ref()
                     {
                         double(event, window, cx);

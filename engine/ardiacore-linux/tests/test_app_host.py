@@ -345,6 +345,18 @@ Log("stop_fn_(now)", 'x', 1'000);
         self.assertLess(early_return, guard_close)
         self.assertLess(guard_close, first_work)
 
+    def test_container_profile_ops_reach_the_container_engine_services(self):
+        host = (LINUX / 'ac_linux_app_host.cc').read_text()
+        dispatch = host[host.index('void DispatchProfileOp('):host.index('void DispatchWindowOp(')]
+        flat = re.sub(r'\s+', ' ', dispatch)
+        self.assertIn('op == "clearBrowsingData" || op == "container_clear" || op == "container_delete"', flat)
+        self.assertIn(
+            'op == "clearBrowsingData" ? "ac_browsing_data_clear" '
+            ': op == "container_clear" ? "ac_container_clear" : "ac_container_delete"',
+            flat,
+        )
+        self.assertIn('RunEngineServiceCall', dispatch)
+
     def test_a_shown_page_is_shown_to_chromium_without_taking_focus_whoever_placed_it(self):
         host = (LINUX / 'ac_linux_app_host.cc').read_text()
         show = host[host.index('base::DictValue ShowTab('):host.index('base::DictValue CloseTab(')]
@@ -355,6 +367,19 @@ Log("stop_fn_(now)", 'x', 1'000);
         self.assertLess(placement_end, show.index('ShowInactive()'))
         self.assertLess(show.index('ShowInactive()'), show.index('NoteTabShownByHost(contents, true);'))
         self.assertLess(show.index('NoteTabShownByHost(contents, true);'), show.index('contents->UpdateWebContentsVisibility(content::Visibility::VISIBLE);'))
+
+    def test_the_shell_reads_paste_text_from_chromiums_copy_paste_clipboard(self):
+        host = (LINUX / 'ac_linux_app_host.cc').read_text()
+        ops = host[host.index('void DispatchEngineOp('):host.index('void CloseBrowsersOfProfile(')]
+        self.assertIn('if (op == "readClipboardText") {\n      ReadClipboardText(std::move(reply));', ops)
+        read = host[host.index('static void ReadClipboardText('):host.index('void DispatchEngineOp(')]
+        posted = read[:read.index('static void ReadClipboardTextOutsideTheCaller(')]
+        self.assertIn('GetCurrentDefault()->PostTask(', posted)
+        self.assertIn('base::BindOnce(&LinuxAppHost::ReadClipboardTextOutsideTheCaller,', posted)
+        self.assertNotIn('ReadText(', posted)
+        self.assertIn('clipboard->ReadText(\n        ui::ClipboardBuffer::kCopyPaste,', read)
+        self.assertIn('result.Set("text", base::UTF16ToUTF8(text));', read)
+        self.assertIn('std::move(reply)));', read)
 
     def test_a_hidden_page_stops_rendering_but_its_window_stays_mapped_for_gpui(self):
         host = (LINUX / 'ac_linux_app_host.cc').read_text()

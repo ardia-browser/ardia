@@ -1,12 +1,13 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ardia_engine::NativeViewHandle;
 use ardia_shell::{MemorySource, MountSpec, RuntimeConfig, ShellRuntime, ShellView, ThemePalette};
 use ardia_state::docks::{DockEdge, DockOp};
+use ardia_state::model::PageEngine;
+use ardia_state::settings::SettingsPatch;
 use ardia_state::tabs::FindState;
 use ardia_state::windows::WindowKind;
-use ardia_state::{Action, BrowserState, NewTab, TabId, WindowId};
+use ardia_state::{Action, BrowserState, TabId};
 use ardia_ui::chrome_slots::{
     self, Composition, Contribution, DockPanel, SlotId, native_slot, view_contribution,
 };
@@ -16,26 +17,23 @@ use ardia_ui::keybindings::plugins::{
     safe_mode_stroke,
 };
 use ardia_ui::shell_widgets::ardia_widgets;
-use ardia_ui::window::native_views::NativeViews;
 use ardia_ui::window::viewports::tab_viewport;
-use ardia_ui::{
-    BrowserWindowView, MockUiHost, OpenWindowTarget, UiHost, bind_global_keybindings,
-    open_browser_window,
-};
+use ardia_ui::{MockUiHost, UiHost};
+use gpui::AppContext;
+use gpui::InteractiveElement;
+use gpui::ParentElement;
+use gpui::Styled;
 use gpui::{
-    AnyElement, AppContext, Bounds, Context, Entity, InteractiveElement, IntoElement, Modifiers,
-    ParentElement, Pixels, Render, Styled, TestAppContext, VisualTestContext, Window, WindowHandle,
-    div, point, px,
+    AnyElement, Bounds, Context, Entity, IntoElement, Modifiers, Pixels, Render, TestAppContext,
+    Window, div, point, px,
 };
 use serde_json::json;
 
-const SHELL_TIMEOUT: Duration = Duration::from_secs(30);
+mod common;
 
-struct Opened {
-    host: Arc<MockUiHost>,
-    window: WindowId,
-    handle: WindowHandle<BrowserWindowView>,
-}
+use common::{Opened, handle_of, owner_of};
+
+const SHELL_TIMEOUT: Duration = Duration::from_secs(30);
 
 impl Opened {
     fn open(cx: &mut TestAppContext, prepare: impl FnOnce(&MockUiHost)) -> Opened {
@@ -47,104 +45,11 @@ impl Opened {
         kind: WindowKind,
         prepare: impl FnOnce(&MockUiHost),
     ) -> Opened {
-        cx.update(bind_global_keybindings);
-        let host = MockUiHost::fresh();
-        let window = host
-            .open_window(kind, Some("https://example.com/docs/start"))
-            .expect("a window");
-        prepare(&host);
-        let shared: Arc<dyn UiHost> = host.clone();
-        let handle = cx
-            .update(|cx| {
-                open_browser_window(
-                    shared,
-                    OpenWindowTarget {
-                        window_id: window.clone(),
-                        ..OpenWindowTarget::default()
-                    },
-                    cx,
-                )
-            })
-            .expect("the window opens")
-            .downcast::<BrowserWindowView>()
-            .expect("a browser window");
-        handle
-            .update(cx, |_, window, _| window.activate_window())
-            .expect("the window is open");
-        cx.run_until_parked();
-        Opened {
-            host,
-            window,
-            handle,
-        }
-    }
-
-    fn state(&self) -> Arc<BrowserState> {
-        self.host.store().snapshot()
-    }
-
-    fn active(&self) -> TabId {
-        self.state()
-            .active_tab(self.window.as_str())
-            .map(|tab| tab.id.clone())
-            .expect("an active tab")
-    }
-
-    fn new_tab(&self, cx: &mut TestAppContext, url: &str) -> TabId {
-        let outcome = self
-            .host
-            .store()
-            .dispatch(Action::NewTab {
-                window: self.window.clone(),
-                tab: NewTab {
-                    url: Some(url.to_owned()),
-                    background: true,
-                    ..NewTab::default()
-                },
-            })
-            .expect("a new tab");
-        cx.run_until_parked();
-        outcome.tab.expect("a tab id")
-    }
-
-    fn act(&self, cx: &mut TestAppContext, action: Action) {
-        self.host.dispatch(action);
-        cx.run_until_parked();
-    }
-
-    fn redraw(&self, cx: &mut TestAppContext) {
-        self.handle
-            .update(cx, |_, window, cx| {
-                window.refresh();
-                cx.notify();
-            })
-            .expect("the window is open");
-        cx.run_until_parked();
-    }
-
-    fn settle(&self, cx: &mut TestAppContext) {
-        for _ in 0..3 {
-            self.redraw(cx);
-        }
-    }
-
-    fn visual(&self, cx: &mut TestAppContext) -> VisualTestContext {
-        VisualTestContext::from_window(self.handle.into(), cx)
-    }
-
-    fn bounds(&self, cx: &mut TestAppContext, selector: &str) -> Option<Bounds<Pixels>> {
-        let selector: &'static str = Box::leak(selector.to_owned().into_boxed_str());
-        self.visual(cx).debug_bounds(selector)
+        Opened::launch(cx, kind, "https://example.com/docs/start", prepare)
     }
 
     fn gpui_window(&self) -> gpui::WindowId {
         self.handle.window_id()
-    }
-
-    fn report(&self, cx: &mut TestAppContext) -> ardia_ui::window::viewports::ViewportReport {
-        self.handle
-            .read_with(cx, |view, _| view.viewport_report())
-            .expect("the window is open")
     }
 
     fn card(&self, cx: &mut TestAppContext) -> ardia_ui::window::layout::Rect {
@@ -152,14 +57,6 @@ impl Opened {
             .read_with(cx, |view, _| view.chrome_layout().expect("a layout").card)
             .expect("the window is open")
     }
-}
-
-fn handle_of(raw: usize) -> NativeViewHandle {
-    NativeViewHandle(raw as *mut std::ffi::c_void)
-}
-
-fn owner_of(cx: &mut TestAppContext, raw: usize) -> Option<gpui::WindowId> {
-    cx.read(|cx| NativeViews::owner_of(handle_of(raw), cx))
 }
 
 fn click(opened: &Opened, cx: &mut TestAppContext, selector: &str) {
@@ -2340,16 +2237,14 @@ fn moving_an_equal_sized_viewport_moves_its_site_prompt(cx: &mut TestAppContext)
     cx.update(|cx| assert!(handle.dispose(cx)));
 }
 
-#[gpui::test]
-fn page_commands_follow_a_focused_background_viewport_without_activating_it(
+fn mount_and_focus_background_viewport(
+    opened: &Opened,
+    second: &TabId,
     cx: &mut TestAppContext,
-) {
-    let opened = Opened::open(cx, |_| {});
-    let first = opened.active();
-    let second = opened.new_tab(cx, "https://example.com/second");
+) -> (Entity<Toggle>, chrome_slots::SlotHandle) {
     opened
         .host
-        .set_native_views(first.clone(), Some(handle_of(PAGE_A)), None);
+        .set_native_views(opened.active(), Some(handle_of(PAGE_A)), None);
     opened
         .host
         .set_native_views(second.clone(), Some(handle_of(PAGE_B)), None);
@@ -2381,6 +2276,17 @@ fn page_commands_follow_a_focused_background_viewport_without_activating_it(
         .expect("the viewport's page is under it");
     cx.simulate_native_view_focused(window, page);
     cx.run_until_parked();
+    (toggle, handle)
+}
+
+#[gpui::test]
+fn page_commands_follow_a_focused_background_viewport_without_activating_it(
+    cx: &mut TestAppContext,
+) {
+    let opened = Opened::open(cx, |_| {});
+    let first = opened.active();
+    let second = opened.new_tab(cx, "https://example.com/second");
+    let (toggle, handle) = mount_and_focus_background_viewport(&opened, &second, cx);
     let focused = |cx: &mut TestAppContext| {
         opened
             .handle
@@ -2436,6 +2342,60 @@ fn page_commands_follow_a_focused_background_viewport_without_activating_it(
         .expect("the window is open");
     cx.run_until_parked();
     assert_eq!(copy_url(cx), "https://example.com/docs/start");
+    cx.update(|cx| assert!(handle.dispose(cx)));
+}
+
+#[gpui::test]
+fn adaptive_dark_uses_the_active_tab_with_a_focused_webkit_viewport(cx: &mut TestAppContext) {
+    let opened = Opened::open(cx, |host| host.set_webkit(true, false, false));
+    let first = opened.active();
+    let second = opened.new_tab(cx, "https://other.example/second");
+    opened.act(
+        cx,
+        Action::UpdateSettings {
+            patch: SettingsPatch::new().set("appearance", "dark"),
+            from_sync: false,
+        },
+    );
+    opened.act(
+        cx,
+        Action::SetEngine {
+            tab: second.clone(),
+            engine: Some(PageEngine::Webkit),
+        },
+    );
+    let (_, handle) = mount_and_focus_background_viewport(&opened, &second, cx);
+    assert_eq!(opened.active(), first);
+    let state = opened.state();
+    let eligible = |tab: &TabId| {
+        ardia_ui::site::model::adaptive_dark_offered(
+            &state,
+            state.tab(tab.as_str()).expect("the tab exists"),
+            state.app_dark(false),
+        )
+    };
+    assert!(eligible(&first));
+    assert!(!eligible(&second));
+    opened
+        .handle
+        .update(cx, |view, window, cx| {
+            assert_eq!(view.focused_viewport(), Some(second));
+            window.dispatch_action(
+                Box::new(ardia_ui::keybindings::RunCommand {
+                    id: "toggleAdaptiveDarkModeForSite".into(),
+                    shortcut_modifiers: None,
+                }),
+                cx,
+            );
+        })
+        .expect("the window is open");
+    cx.run_until_parked();
+    let state = opened.state();
+    assert_eq!(state.settings.adaptive_dark_mode_sites.len(), 1);
+    assert_eq!(
+        state.settings.adaptive_dark_mode_sites.get("example.com"),
+        Some(&true)
+    );
     cx.update(|cx| assert!(handle.dispose(cx)));
 }
 
@@ -2677,4 +2637,365 @@ fn find_bar_stays_visible_when_window_root_embeds_stock_chrome_or_tab_viewport(
         "find bar is positioned inside the TabViewport bounds: {bar:?}"
     );
     cx.update(|cx| assert!(custom.dispose(cx)));
+}
+
+struct FooterNote {
+    height: f32,
+}
+
+impl Render for FooterNote {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .debug_selector(|| "plugin-footer-note".into())
+            .h(px(self.height))
+            .w_full()
+            .bg(gpui::blue())
+            .child("Footer note")
+    }
+}
+
+fn sidebar_rect(opened: &Opened, cx: &mut TestAppContext) -> ardia_ui::window::layout::Rect {
+    opened
+        .handle
+        .read_with(cx, |view, _| {
+            view.chrome_layout()
+                .and_then(|layout| layout.sidebar)
+                .expect("a shown sidebar")
+        })
+        .expect("the window is open")
+}
+
+#[gpui::test]
+fn a_sidebar_footer_view_mounts_in_the_sidebar_footer_updates_and_unmounts(
+    cx: &mut TestAppContext,
+) {
+    let opened = Opened::open(cx, |host| {
+        host.dispatch(Action::CreateProfile {
+            name: "Work".into(),
+            color: None,
+            icon: None,
+        });
+    });
+    let first = opened.active();
+    opened.settle(cx);
+    let icon = format!("tab-icon:{first}");
+    let row = opened.bounds(cx, &icon).expect("a stock tab row");
+    let stock_footer = opened
+        .bounds(cx, "sidebar-footer")
+        .expect("two profiles show the switcher");
+    assert!(opened.bounds(cx, "sidebar-footer-slot").is_none());
+    let note = cx.new(|_| FooterNote { height: 24.0 });
+    let mount = cx.update(|cx| {
+        chrome_slots::register(
+            view_contribution(
+                "footer-note",
+                SlotId::SidebarFooter,
+                Composition::Append,
+                note.clone().into(),
+            ),
+            cx,
+        )
+    });
+    opened.settle(cx);
+    let slot = opened
+        .bounds(cx, "sidebar-footer-slot")
+        .expect("the sidebar footer composes its slot");
+    let shown = opened
+        .bounds(cx, "plugin-footer-note")
+        .expect("the footer view renders");
+    let sidebar = sidebar_rect(&opened, cx);
+    assert!(shown.size.width > px(0.0) && shown.size.height == px(24.0));
+    assert!(
+        shown.left() >= px(sidebar.x) && shown.right() <= px(sidebar.x + sidebar.w),
+        "{shown:?} in {sidebar:?}"
+    );
+    assert!(shown.top() >= slot.top() && shown.bottom() <= slot.bottom());
+    assert!(
+        shown.top() > row.bottom(),
+        "the note sits below the tab list"
+    );
+    assert!(
+        slot.bottom() <= px(sidebar.y + sidebar.h) + px(0.5),
+        "{slot:?} ends inside {sidebar:?}"
+    );
+    assert_eq!(
+        opened.bounds(cx, &icon),
+        Some(row),
+        "the tab list does not move"
+    );
+    let switcher = opened
+        .bounds(cx, "sidebar-footer")
+        .expect("the switcher stays");
+    assert_eq!(
+        switcher.size, stock_footer.size,
+        "the stock footer keeps its size"
+    );
+    assert_eq!(
+        switcher.top(),
+        slot.top(),
+        "the stock footer leads the slot"
+    );
+    assert!(
+        shown.top() >= switcher.bottom(),
+        "the appended view sits below it"
+    );
+    assert_eq!(slot.bottom(), stock_footer.bottom());
+    note.update(cx, |note, cx| {
+        note.height = 30.0;
+        cx.notify();
+    });
+    opened.settle(cx);
+    assert_eq!(
+        opened
+            .bounds(cx, "plugin-footer-note")
+            .map(|b| b.size.height),
+        Some(px(30.0)),
+        "an update redraws the cached sidebar"
+    );
+    cx.update(|cx| {
+        assert!(chrome_slots::set_muted(SlotId::SidebarFooter, true, cx));
+    });
+    opened.settle(cx);
+    assert!(opened.bounds(cx, "plugin-footer-note").is_none());
+    assert!(opened.bounds(cx, "sidebar-footer-slot").is_none());
+    cx.update(|cx| {
+        assert!(chrome_slots::set_muted(SlotId::SidebarFooter, false, cx));
+    });
+    opened.settle(cx);
+    assert!(opened.bounds(cx, "plugin-footer-note").is_some());
+    cx.update(|cx| assert!(mount.dispose(cx)));
+    opened.settle(cx);
+    assert!(opened.bounds(cx, "plugin-footer-note").is_none());
+    assert!(opened.bounds(cx, "sidebar-footer-slot").is_none());
+    assert_eq!(opened.bounds(cx, &icon), Some(row));
+    assert_eq!(opened.bounds(cx, "sidebar-footer"), Some(stock_footer));
+}
+
+#[gpui::test]
+fn a_sidebar_footer_view_shows_in_a_private_window_only_once_its_owner_is_allowed(
+    cx: &mut TestAppContext,
+) {
+    let opened = Opened::open_kind(cx, WindowKind::Incognito, |_| {});
+    let first = opened.active();
+    opened.settle(cx);
+    let icon = format!("tab-icon:{first}");
+    let row = opened.bounds(cx, &icon).expect("a stock tab row");
+    let mount = cx.update(|cx| {
+        chrome_slots::register(
+            view_contribution(
+                "footer-note",
+                SlotId::SidebarFooter,
+                Composition::Append,
+                cx.new(|_| FooterNote { height: 24.0 }).into(),
+            ),
+            cx,
+        )
+    });
+    opened.settle(cx);
+    assert!(opened.bounds(cx, "sidebar-footer-slot").is_none());
+    assert!(opened.bounds(cx, "plugin-footer-note").is_none());
+    assert_eq!(opened.bounds(cx, &icon), Some(row));
+    cx.update(|cx| assert!(chrome_slots::allow_private_windows("footer-note", true, cx)));
+    opened.settle(cx);
+    assert!(opened.bounds(cx, "plugin-footer-note").is_some());
+    cx.update(|cx| {
+        assert!(chrome_slots::allow_private_windows(
+            "footer-note",
+            false,
+            cx
+        ));
+        assert!(mount.dispose(cx));
+    });
+    opened.settle(cx);
+    assert!(opened.bounds(cx, "sidebar-footer-slot").is_none());
+}
+
+#[gpui::test]
+fn a_sidebar_footer_replacement_takes_the_stock_footer_as_its_inner(cx: &mut TestAppContext) {
+    let opened = Opened::open(cx, |_| {});
+    opened.settle(cx);
+    let replace = cx.update(|cx| {
+        chrome_slots::register(
+            Contribution::new(
+                "footer-shell",
+                SlotId::SidebarFooter,
+                Composition::Replace,
+                |_, inner| {
+                    div()
+                        .debug_selector(|| "plugin-footer-shell".into())
+                        .flex()
+                        .flex_col()
+                        .children(inner)
+                        .child(div().h(px(20.0)).child("Shell footer"))
+                        .into_any_element()
+                },
+            ),
+            cx,
+        )
+    });
+    opened.settle(cx);
+    let slot = opened
+        .bounds(cx, "sidebar-footer-slot")
+        .expect("the slot is composed");
+    let shell = opened
+        .bounds(cx, "plugin-footer-shell")
+        .expect("the replacement renders");
+    assert!(shell.top() >= slot.top() && shell.bottom() <= slot.bottom());
+    cx.update(|cx| assert!(replace.dispose(cx)));
+    opened.settle(cx);
+    assert!(opened.bounds(cx, "plugin-footer-shell").is_none());
+}
+
+fn a_long_named_second_profile(host: &MockUiHost) {
+    host.dispatch(Action::CreateProfile {
+        name: "Quarterly Planning Workspace".into(),
+        color: None,
+        icon: None,
+    });
+}
+
+fn footer_note(
+    cx: &mut TestAppContext,
+    mode: Composition,
+    height: f32,
+) -> chrome_slots::SlotHandle {
+    cx.update(|cx| {
+        chrome_slots::register(
+            view_contribution(
+                "footer-note",
+                SlotId::SidebarFooter,
+                mode,
+                cx.new(|_| FooterNote { height }).into(),
+            ),
+            cx,
+        )
+    })
+}
+
+#[gpui::test]
+fn the_profile_name_tooltip_is_not_clipped_by_a_sidebar_footer_view(cx: &mut TestAppContext) {
+    use ardia_ui::sidebar::paint_log::{self, Mark};
+    let opened = Opened::open(cx, a_long_named_second_profile);
+    let mount = footer_note(cx, Composition::Append, 24.0);
+    opened.settle(cx);
+    let switcher = opened
+        .bounds(cx, "sidebar-footer")
+        .expect("two profiles show the switcher");
+    let other = opened.state().profile_order[1].clone();
+    let dot = opened
+        .bounds(cx, &format!("profile-dot:{other}"))
+        .expect("the other profile's dot");
+    paint_log::record(true);
+    opened
+        .visual(cx)
+        .simulate_mouse_move(dot.center(), None, Modifiers::none());
+    opened.settle(cx);
+    let painted = paint_log::take();
+    paint_log::record(false);
+    let tip = painted
+        .iter()
+        .rev()
+        .find(|painted| painted.mark == Mark::ProfileTooltip)
+        .expect("hovering a dot paints its profile name");
+    assert!(
+        tip.bounds.top() < switcher.top(),
+        "the name rises above the switcher: {:?} over {switcher:?}",
+        tip.bounds
+    );
+    let viewport = opened.visual(cx).update(|window, _| window.viewport_size());
+    let window_rect = Bounds::new(point(px(0.0), px(0.0)), viewport);
+    assert_eq!(
+        tip.clip.intersect(&tip.bounds),
+        window_rect.intersect(&tip.bounds),
+        "only the window edge may cut the name, clip {:?}",
+        tip.clip
+    );
+    cx.update(|cx| assert!(mount.dispose(cx)));
+    opened.settle(cx);
+}
+
+type Painted = std::rc::Rc<std::cell::Cell<Option<(Bounds<Pixels>, Bounds<Pixels>)>>>;
+
+struct FooterSpoof {
+    painted: Painted,
+}
+
+impl Render for FooterSpoof {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let painted = self.painted.clone();
+        div().relative().w_full().h(px(24.0)).child(
+            gpui::canvas(
+                |_, _, _| {},
+                move |bounds, _, window, _| {
+                    painted.set(Some((bounds, window.content_mask().bounds)));
+                },
+            )
+            .absolute()
+            .top(px(-100.0))
+            .left(px(-40.0))
+            .w(px(400.0))
+            .h(px(30.0)),
+        )
+    }
+}
+
+#[gpui::test]
+fn a_footer_view_cannot_paint_outside_the_footer_while_the_profile_name_still_can(
+    cx: &mut TestAppContext,
+) {
+    use ardia_ui::sidebar::paint_log::{self, Mark};
+    let opened = Opened::open(cx, a_long_named_second_profile);
+    let painted: Painted = std::rc::Rc::default();
+    let mount = cx.update(|cx| {
+        let spoof = cx.new(|_| FooterSpoof {
+            painted: painted.clone(),
+        });
+        chrome_slots::register(
+            view_contribution(
+                "footer-spoof",
+                SlotId::SidebarFooter,
+                Composition::Append,
+                spoof.into(),
+            ),
+            cx,
+        )
+    });
+    opened.settle(cx);
+    let slot = opened
+        .bounds(cx, "sidebar-footer-slot")
+        .expect("the slot is composed");
+    let (bounds, clip) = painted.get().expect("the view paints");
+    assert!(bounds.top() < slot.top() && bounds.left() < slot.left());
+    let visible = clip.intersect(&bounds);
+    assert!(
+        visible.top() >= slot.top()
+            && visible.left() >= slot.left()
+            && visible.right() <= slot.right(),
+        "{visible:?} stays inside {slot:?}"
+    );
+    let other = opened.state().profile_order[1].clone();
+    let dot = opened
+        .bounds(cx, &format!("profile-dot:{other}"))
+        .expect("the other profile's dot");
+    paint_log::record(true);
+    opened
+        .visual(cx)
+        .simulate_mouse_move(dot.center(), None, Modifiers::none());
+    opened.settle(cx);
+    let tips = paint_log::take();
+    paint_log::record(false);
+    let tip = tips
+        .iter()
+        .rev()
+        .find(|painted| painted.mark == Mark::ProfileTooltip)
+        .expect("hovering a dot paints its profile name");
+    assert!(tip.bounds.top() < slot.top());
+    assert_eq!(
+        tip.clip.intersect(&tip.bounds).size.height,
+        tip.bounds.size.height,
+        "the name is not cut by the footer, clip {:?}",
+        tip.clip
+    );
+    cx.update(|cx| assert!(mount.dispose(cx)));
+    opened.settle(cx);
 }

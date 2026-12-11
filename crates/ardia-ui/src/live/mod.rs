@@ -3,6 +3,51 @@ pub mod feed;
 pub mod menus;
 pub mod views;
 
+use crate::msg::Msg;
+use ardia_state::live::{GithubSessionStatus, LiveErrorKind, LiveSourceId};
+use ardia_state::{Action, NewTab, WindowId};
+
+pub const GITHUB_LOGIN_URL: &str = "https://github.com/login";
+
+pub fn github_login_tab(window: &WindowId, profile: &str) -> Msg {
+    Msg::Store(Action::NewTab {
+        window: window.clone(),
+        tab: NewTab {
+            url: Some(GITHUB_LOGIN_URL.to_owned()),
+            profile: Some(ardia_state::ProfileId::from(profile.to_owned())),
+            ..NewTab::default()
+        },
+    })
+}
+
+pub fn github_fix_error_msg(
+    window: &WindowId,
+    live: &ardia_state::live::LiveState,
+    folder_id: &str,
+) -> Msg {
+    let github_signed_out = live
+        .status
+        .get(folder_id)
+        .and_then(|s| s.error.as_ref())
+        .is_some_and(|e| e.source == LiveSourceId::Github && e.kind == LiveErrorKind::SignedOut);
+    if !github_signed_out
+        || live.github_session_off
+        || live.accounts.contains_key(&LiveSourceId::Github)
+    {
+        return Msg::SettingsAt(crate::settings::rows::Pane::Automations);
+    }
+    let Some(profile) = live.folders.get(folder_id).map(|f| f.profile_id.clone()) else {
+        return Msg::SettingsAt(crate::settings::rows::Pane::Automations);
+    };
+    if matches!(
+        live.github_sessions.get(profile.as_str()),
+        Some(GithubSessionStatus::SignedIn { .. })
+    ) {
+        return Msg::SettingsAt(crate::settings::rows::Pane::Automations);
+    }
+    github_login_tab(window, profile.as_str())
+}
+
 use std::collections::{BTreeSet, HashMap};
 
 pub mod tokens {
@@ -28,6 +73,18 @@ pub mod tokens {
     pub const WIGGLE_DEGREES: f32 = 4.0;
     pub const ALERT_WIDTH: f32 = 300.0;
     pub const ALERT_EDGE: f32 = 8.0;
+    pub const ALERT_RADIUS: f32 = 18.0;
+    pub const ALERT_PADDING: f32 = 12.0;
+    pub const ALERT_ACTION_HEIGHT: f32 = 30.0;
+    pub const ALERT_ACTION_RADIUS: f32 =
+        ardia_theme::tokens::concentric(ALERT_RADIUS, ALERT_PADDING);
+    pub const ALERT_CLOSE_SIZE: f32 = 20.0;
+    pub const ALERT_CLOSE_INSET: f32 = 8.0;
+    pub const ALERT_CLOSE_RADIUS: f32 =
+        ardia_theme::tokens::concentric(ALERT_RADIUS, ALERT_CLOSE_INSET);
+    pub const ALERT_CLOSE_GAP: f32 = 4.0;
+    pub const ALERT_HEADER_RESERVE: f32 =
+        ALERT_CLOSE_INSET + ALERT_CLOSE_SIZE + ALERT_CLOSE_GAP - ALERT_PADDING;
     pub const CALENDAR_DOT: f32 = 8.0;
 }
 

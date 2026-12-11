@@ -2,8 +2,8 @@ use ardia_state::Action;
 use ardia_state::settings::SettingsPatch;
 use ardia_theme::tokens::{TypeSize, space};
 use gpui::{
-    AnyElement, FontWeight, IntoElement, ObjectFit, ParentElement, SharedString, Styled, div, img,
-    prelude::*,
+    AnyElement, Corners, FontWeight, IntoElement, ObjectFit, ParentElement, Pixels, SharedString,
+    Styled, div, img, prelude::*,
 };
 
 use std::cell::RefCell;
@@ -36,6 +36,14 @@ pub fn panel_width(saved: f64) -> f32 {
         (saved as f32).clamp(MIN_WIDTH, MAX_WIDTH)
     } else {
         DEFAULT_WIDTH
+    }
+}
+
+pub fn body_corners(radius: f32) -> Corners<Pixels> {
+    Corners {
+        bottom_left: px(radius),
+        bottom_right: px(radius),
+        ..Default::default()
     }
 }
 
@@ -251,7 +259,7 @@ pub fn side_panel(
                 ),
         )
         .child(div().h(px(0.5)).flex_none().bg(p.divider))
-        .child(div().flex_1().min_h_0().bg(gpui::white()).children(body))
+        .child(div().flex_1().min_h_0().children(body))
         .child(
             div()
                 .id("side-panel-resize")
@@ -262,7 +270,7 @@ pub fn side_panel(
                 .w(px(7.))
                 .cursor(gpui::CursorStyle::ResizeLeftRight)
                 .on_click(move |event, window, cx| {
-                    if event.click_count() == 2 {
+                    if crate::click_chain::click("side-panel-resize", event, window) == 2 {
                         reset_emit.send(width_msg(DEFAULT_WIDTH), window, cx);
                     }
                 })

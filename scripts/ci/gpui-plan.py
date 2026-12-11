@@ -17,8 +17,10 @@ FULL = (
     "third_party/*",
     ".github/workflows/*",
     ".github/actions/rust-*",
+    "scripts/ci/rustup.sh",
     "scripts/ci/gpui-*",
     "scripts/gpui-checks.sh",
+    "scripts/lib/runtime-shaders.sh",
 )
 BUNDLE = (
     "Cargo.toml",
@@ -27,6 +29,7 @@ BUNDLE = (
     "*/Cargo.lock",
     "third_party/gpui/*",
     "scripts/build-gpui-macos*",
+    "scripts/lib/releases.sh",
     "scripts/release/gpui-*",
     "resources/*",
     "*/resources/*",
@@ -35,13 +38,18 @@ BUNDLE = (
     "*.xcassets/*",
 )
 MAC_ONLY = (
-    "crates/ardia-app/src/webkit/*",
     "crates/ardia-app/swift/*",
     "crates/ardia-app/tests/macos_integration/*",
     "*.mm",
     "*.swift",
     "*_macos.rs",
     "scripts/build-gpui-macos*",
+)
+READ_ON_EVERY_PLATFORM = (
+    "crates/ardia-engine/src/macos/bridge.mm",
+    "crates/ardia-ui/tests/fixtures/WindowTreatmentView.swift",
+    "engine/chromium/src/chrome/browser/ardia/*.mm",
+    "engine/ardiacore/src/ardia/core/*.mm",
 )
 
 
@@ -53,12 +61,15 @@ def cargo_packages():
         Path(package["manifest_path"]).parent.relative_to(ROOT).as_posix(): package
         for package in metadata["packages"]
         if package["id"] in metadata["workspace_members"]
-        and Path(package["manifest_path"]).relative_to(ROOT).parts[0] == "crates"
     }
 
 
 def matches(path, patterns):
     return any(fnmatchcase(path, pattern) for pattern in patterns)
+
+
+def mac_only(path):
+    return matches(path, MAC_ONLY) and not matches(path, READ_ON_EVERY_PLATFORM)
 
 
 def reverse_closure(packages, touched):
@@ -89,17 +100,23 @@ def plan(packages, paths, full=False):
     names = sorted(packages[path]["name"] for path in selected)
     is_full = selected == set(packages)
     bundle = full or any(matches(path, BUNDLE) for path in paths)
-    desktop = full or not paths or not all(matches(path, MAC_ONLY) for path in paths)
+    desktop = full or not paths or not all(mac_only(path) for path in paths)
     macos_attached = full or not paths or any(
         matches(path, FULL) or path.startswith("third_party/gpui/") for path in paths
     )
+    platforms = {
+        "linux": {"gpui_windows", "gpui_macos", "gpui_apple"},
+        "windows": {"gpui_linux", "gpui_macos", "gpui_apple"},
+        "macos": {"gpui_linux", "gpui_windows"},
+    }
     return {
+        **{f"{platform}_crates_csv": ",".join(name for name in names if name not in excluded)
+           for platform, excluded in platforms.items()},
         "crates": names,
-        "crates_csv": ",".join(names),
+        "crates_csv": ",".join(packages[path]["name"] for path in sorted(selected) if path.startswith("crates/")),
         "full": is_full,
         "desktop": desktop,
         "bundle": bundle,
-        "plugin_host": not bundle and any(path.startswith("packages/plugin-broker/") for path in paths),
         "macos_visual": "ardia-ui" in names,
         "macos_attached": macos_attached,
     }

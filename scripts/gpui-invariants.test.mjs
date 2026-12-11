@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, posix } from "node:path";
 import { test } from "node:test";
@@ -240,7 +241,6 @@ test("app and UI timers and loops never add a dedicated worker thread", () => {
   const approved = {
     "calendar.rs#start": 1,
     "context_menu_share.rs#sweep_when_due": 1,
-    "control_decide.rs#request": 1,
     "control_events.rs#note_url_change": 1,
     "control_events.rs#queue_for": 1,
     "control_events.rs#start_idle_thread": 1,
@@ -250,14 +250,6 @@ test("app and UI timers and loops never add a dedicated worker thread", () => {
     "intro_music.rs#play": 1,
     "native_messaging.rs#resync_after_activation": 1,
     "plugins/official.rs#download": 1,
-    "plugins/service.rs#call_plugin_from": 1,
-    "plugins/service.rs#process_exited": 1,
-    "plugins/service.rs#query_omnibox_provider": 1,
-    "plugins/service.rs#schedule_flush": 1,
-    "plugins/service.rs#stop_process_if": 1,
-    "plugins/service/hooks.rs#poll_ready": 1,
-    "plugins/service/official_updates.rs#retry_later": 1,
-    "plugins/service/program_links.rs#settle_adoption": 1,
     "report.rs#save_draft": 1,
     "report.rs#send": 1,
     "scripting.rs#ticks": 1,
@@ -306,7 +298,6 @@ test("app and UI files that spawn threads keep their thread::sleep budget", () =
     .filter(([, count]) => count > 0));
   assert.deepEqual(found, {
     "context_menu_share.rs": 1,
-    "control_decide.rs": 1,
     "control_events.rs": 2,
     "control_holds.rs": 1,
     "import_readers/dia_tabs.rs": 2,
@@ -314,10 +305,6 @@ test("app and UI files that spawn threads keep their thread::sleep budget", () =
     "ipc.rs": 1,
     "native_messaging.rs": 1,
     "plugins/official.rs": 1,
-    "plugins/service.rs": 5,
-    "plugins/service/hooks.rs": 1,
-    "plugins/service/official_updates.rs": 1,
-    "plugins/service/program_links.rs": 1,
     "program_control_recovery.rs": 1,
     "report.rs": 1,
     "scripting.rs": 1,
@@ -336,6 +323,35 @@ test("UI window-rect hit tests never pick from an unordered HashMap", () => {
       /\.(?:iter|values)\(\)\.find(?:_map)?\(/.test(code);
   });
   assert.deepEqual(offenders, []);
+});
+
+const forwardedClickCount = /\bclick_count:\s*[\w.]+\.click_count\s*,/g;
+const readsClickCount = (code) => /\.click_count\b/.test(code.replace(forwardedClickCount, ""));
+const ownClickChains = new Set([`${ui}/click_chain.rs`, `${ui}/sidebar/header.rs`, `${ui}/primitives/text_input.rs`]);
+
+test("UI double-click handlers count clicks per target through click_chain", () => {
+  const offenders = rust(ui).filter((path) => !ownClickChains.has(path) && readsClickCount(production(read(path))));
+  assert.deepEqual(offenders, [], "use click_chain::down or click_chain::click so a press on another row or button never completes a double click (#8581)");
+});
+
+test("the click chain rule rejects the raw double-click reads it targets", () => {
+  for (const code of ["if event.click_count == 2 {", "if event.click_count() >= 2 {", "2 == event.click_count", "match event.click_count {", "let clicks = click.down.click_count;"]) {
+    assert.ok(readsClickCount(code), code);
+  }
+  for (const code of ["click_count: event.click_count,", "click_count: 2,", "if crate::click_chain::down(&target, event, window) == 2 {"]) {
+    assert.ok(!readsClickCount(code), code);
+  }
+});
+
+const drawsCaptionButtons = /caption_buttons::(?:caption_buttons|window_controls|window_controls_at|strip_peek_window_controls|corner_captions)\(/;
+
+test("every UI window that draws caption buttons redraws when the desktop's button layout changes", () => {
+  const drawing = rust(ui).filter((path) => !path.endsWith("/window/caption_buttons.rs") && drawsCaptionButtons.test(production(read(path))));
+  assert.ok(drawing.length >= 3, `expected the browser, Settings and Little Ardia windows to draw caption buttons, found ${drawing}`);
+  const deaf = drawing.filter((path) => !/\.observe_button_layout_changed\(/.test(production(read(path))));
+  assert.deepEqual(deaf, []);
+  const scale = production(read(`${ui}/scale.rs`));
+  assert.match(scale, /caption_buttons::set_desktop_layout\(\s*cx\.button_layout\(\)\s*\)/, "scale::sync reads the desktop's button layout");
 });
 
 function unbudgetedRows(source, horizontalByDefault = false) {
@@ -367,6 +383,103 @@ test("sidebar and toolbar rows reserve width or clip horizontal overflow", () =>
     return unbudgetedRows(read(path), header).map((line) => `${path}:${line}`);
   });
   assert.deepEqual(violations, []);
+});
+
+const opaqueWhite = new RegExp(String.raw`^(?:(?:::)?gpui::)?(?:(?:Hsla::)?white\(\)|rgb\(\s*0x[fF]{6}\s*\)|rgba\(\s*0x[fF]{8}\s*\))(?:\.into\(\))?$`);
+const surfaceCalls = /\.(?:bg|attach|set_background)\s*\(/g;
+const rustLiterals = /\bb?r(#*)"[\s\S]*?"\1|b?"(?:\\.|[^"\\])*"|b?'(?:\\.|[^'\\\n])'/g;
+const letHeads = /\blet\s+(?:mut\s+)?(\w+)\s*(?::[^=;]*)?=(?![=>])/g;
+const assignments = /(?<![\w.:])(\w+)\s*=(?![=>])/g;
+
+const maskLiterals = (code) => code.replace(rustLiterals, (token) => token.replace(/[^\n]/g, " "));
+
+function topLevelArgs(call) {
+  const args = [];
+  let depth = 0;
+  let from = 1;
+  for (let at = 1; at < call.length - 1; at++) {
+    if ("([{".includes(call[at])) depth++;
+    else if (")]}".includes(call[at])) depth--;
+    else if (call[at] === "," && depth === 0) {
+      args.push(call.slice(from, at).trim());
+      from = at + 1;
+    }
+  }
+  args.push(call.slice(from, call.length - 1).trim());
+  return args;
+}
+
+function valueAt(code, from) {
+  let depth = 0;
+  for (let at = from; at < code.length; at++) {
+    if ("([{".includes(code[at])) depth++;
+    else if (")]}".includes(code[at]) && --depth < 0) return code.slice(from, at).trim();
+    else if (code[at] === ";" && depth === 0) return code.slice(from, at).trim();
+  }
+  return code.slice(from).trim();
+}
+
+function unthemedSurfaces(source) {
+  const code = maskLiterals(production(source));
+  const heads = [...code.matchAll(letHeads)].map((match) => ({ match, end: match.index + match[0].length }));
+  const insideHead = (at) => heads.some(({ match, end }) => match.index <= at && at < end);
+  const events = [
+    ...heads.map(({ match, end }) => ({ at: match.index, kind: "let", name: match[1], value: valueAt(code, end) })),
+    ...[...code.matchAll(assignments)].filter((match) => !insideHead(match.index))
+      .map((match) => ({ at: match.index, kind: "assign", name: match[1], value: valueAt(code, match.index + match[0].length) })),
+    ...[...code.matchAll(surfaceCalls)].map((match) => ({
+      at: match.index,
+      kind: "call",
+      args: topLevelArgs(expressionAt(code, match.index + match[0].length - 1)),
+    })),
+    ...[...code.matchAll(/[{}]/g)].map((match) => ({ at: match.index, kind: match[0] })),
+  ].sort((a, b) => a.at - b.at);
+  const scopes = [new Map()];
+  const holder = (name) => scopes.findLast((scope) => scope.has(name));
+  const isWhite = (value) => opaqueWhite.test(value) || holder(value)?.get(value) === true;
+  return events.flatMap((event) => {
+    if (event.kind === "{") scopes.push(new Map());
+    else if (event.kind === "}" && scopes.length > 1) scopes.pop();
+    else if (event.kind === "let") scopes.at(-1).set(event.name, isWhite(event.value));
+    else if (event.kind === "assign") {
+      const scope = holder(event.name);
+      const white = isWhite(event.value);
+      if (scope && (white || scope === scopes.at(-1))) scope.set(event.name, white);
+    }
+    else if (event.kind === "call" && event.args.some(isWhite)) return [code.slice(0, event.at).split("\n").length];
+    return [];
+  });
+}
+
+test("popover and panel surfaces paint the theme, never a hard-coded white", () => {
+  const filesToCheck = [...rust(`${ui}/popovers`), `${ui}/window/browser_window.rs`];
+  const violations = filesToCheck.flatMap((path) => unthemedSurfaces(read(path)).map((line) => `${path}:${line}`));
+  assert.deepEqual(violations, []);
+});
+
+test("hard-coded white surfaces are caught however they reach the paint call", () => {
+  assert.deepEqual(unthemedSurfaces("div().size_full().bg(gpui::white()).children(body)"), [1]);
+  assert.deepEqual(unthemedSurfaces("div()\n    .bg(\n        white(),\n    )"), [2]);
+  assert.deepEqual(unthemedSurfaces("div().bg(rgb(0xFFFFFF))\ndiv().bg(gpui::rgba(0xffffffff))"), [1, 2]);
+  assert.deepEqual(unthemedSurfaces("natives.attach(&slot, false, handle, gpui::white(), window, cx)"), [1]);
+  assert.deepEqual(unthemedSurfaces("let background = gpui::white();\nnatives\n    .attach(&slot, false, handle, background, window, cx)"), [3]);
+  assert.deepEqual(unthemedSurfaces("let fill: Hsla = white();\nview.set_background(fill, cx);"), [2]);
+  assert.deepEqual(unthemedSurfaces("div().bg(Hsla::white())\ndiv().bg(gpui::Hsla::white().into())\nview.set_background(rgb(0xffffff).into(), cx);"), [1, 2, 3]);
+  assert.deepEqual(unthemedSurfaces("div().bg(Hsla::white().opacity(0.15))"), []);
+  assert.deepEqual(unthemedSurfaces("div().bg(rgba(0xFFFFFF))\ndiv().bg(rgb(0xffffff))\ndiv().bg(rgba(0xFFFFFFFF))"), [2, 3]);
+  assert.deepEqual(unthemedSurfaces("let bg = gpui::white();\n{\n    let bg = p.card;\n    view.set_background(bg, cx);\n}\nview.set_background(bg, cx);"), [6]);
+  assert.deepEqual(unthemedSurfaces("let sample = r#\"div().bg(gpui::white())\"#;\nlet note = \"natives.attach(&s, false, h, gpui::white(), w, cx)\";\ndiv().bg(p.card)"), []);
+  assert.deepEqual(unthemedSurfaces("fn f() {\n    let bg = gpui::white();\n    let brace = '}';\n    let text = \"x\ny\";\n    view.set_background(bg, cx);\n}"), [6]);
+  assert.deepEqual(unthemedSurfaces("let mut bg = gpui::white();\nbg = p.card;\nview.set_background(bg, cx);"), []);
+  assert.deepEqual(unthemedSurfaces("let mut bg = p.card;\nif a == b {\n    bg = gpui::white();\n}\nview.set_background(bg, cx);"), [5]);
+  assert.deepEqual(unthemedSurfaces("let mut bg = gpui::white();\nif dark {\n    bg = p.card;\n}\nview.set_background(bg, cx);"), [5]);
+  assert.deepEqual(unthemedSurfaces("fn a() { let background = p.card; natives.attach(&t, false, h, background, w, cx); }\nfn b() { let background = gpui::white(); }\nfn c() { let background = p.card; natives.attach(&t, false, h, background, w, cx); }"), []);
+  assert.deepEqual(unthemedSurfaces("let background = gpui::white();\nlet background = p.card;\nview.set_background(background, cx);"), []);
+  assert.deepEqual(unthemedSurfaces("let body = {\n    let background = gpui::white();\n    natives.attach(&t, false, h, background, w, cx)\n};\nview.set_background(background, cx);"), [3]);
+  assert.deepEqual(unthemedSurfaces("div().bg(p.card)\nnatives.attach(&slot, false, handle, self.look.p.card, window, cx)"), []);
+  assert.deepEqual(unthemedSurfaces("Icon::new(glyph).color(if active { gpui::white() } else { p.icon })"), []);
+  assert.deepEqual(unthemedSurfaces("div().bg(rgba(0xFFFFFF14))\ndiv().bg(blend(gpui::white(), p.card))"), []);
+  assert.deepEqual(unthemedSurfaces("// div().bg(gpui::white())\n#[cfg(test)]\nmod tests {\n    fn t() { div().bg(gpui::white()); }\n}"), []);
 });
 
 const releaseSmoke = ".claude/skills/release/scripts";
@@ -444,6 +557,89 @@ test("workflow and smoke commands reference existing repository files", () => {
   assert.deepEqual([...new Set(missing)], []);
 });
 
+const editableTextFields = [
+  /\bclass!\(\s*NSTextField\s*\)\s*,\s*(new|alloc|textFieldWithString)\b/g,
+  /\bNSTextField::(new|alloc|textFieldWithString)\s*\(/g,
+  /\[\s*NSTextField\s+(new|alloc|textFieldWithString)\b/g,
+  /\bNSTextField\s*\(\s*(\)|frame\s*:|string\s*:)/g,
+];
+const singleLineSetting = /\b(?:setUsesSingleLineMode\s*[:(]|usesSingleLineMode\s*=[^=])/;
+const scrollingSetting = /\b(?:setScrollable\s*[:(]|(?:isS|s)crollable\s*=[^=])/;
+const readOnlySetting = /\b(?:setEditable\s*[:(]\s*(?:false|NO|Bool::NO)\b|(?:isE|e)ditable\s*=\s*(?:false|NO)\b)/;
+const blankLiterals = (code) => code.replace(/\bb?r(#*)"[\s\S]*?"\1|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\\n])'/g,
+  (token) => token.replace(/[^\n]/g, " "));
+
+function enclosingBlock(blank, at) {
+  let start = -1;
+  for (let i = at - 1, depth = 0; i >= 0; i--) {
+    if (blank[i] === "}") depth++;
+    else if (blank[i] === "{" && depth-- === 0) { start = i; break; }
+  }
+  if (start < 0) return [0, blank.length];
+  for (let i = start, depth = 0; i < blank.length; i++) {
+    if (blank[i] === "{") depth++;
+    else if (blank[i] === "}" && --depth === 0) return [start, i + 1];
+  }
+  return [start, blank.length];
+}
+
+function dynamicTextFields(code, blank) {
+  const bound = new Set(matches(code, /\blet\s+(?:mut\s+)?(\w+)\s*(?::[^=;]+)?=\s*(?:[\w:]+::)?(?:class|get)\(\s*c"NSTextField"\s*\)/g));
+  return [...bound].flatMap((name) =>
+    [...blank.matchAll(new RegExp(`\\bmsg_send!\\[\\s*&?\\*?${name}\\s*,\\s*(new|alloc|textFieldWithString)\\b`, "g"))]);
+}
+
+function wrappingTextFields(source) {
+  const code = withoutComments(source);
+  const blank = blankLiterals(code);
+  const constructions = [...editableTextFields.flatMap((pattern) => [...blank.matchAll(pattern)]), ...dynamicTextFields(code, blank)];
+  return constructions.flatMap((match) => {
+    const [from, to] = enclosingBlock(blank, match.index);
+    const body = blank.slice(from, to);
+    if (readOnlySetting.test(body)) return [];
+    const missing = [
+      ...(singleLineSetting.test(body) ? [] : ["usesSingleLineMode"]),
+      ...(/^(?:textFieldWithString|string\s*:)/.test(match[1]) || scrollingSetting.test(body) ? [] : ["scrollable"]),
+    ];
+    return missing.length ? [{ line: code.slice(0, match.index).split("\n").length, missing }] : [];
+  }).sort((a, b) => a.line - b.line);
+}
+
+test("editable AppKit text fields stay on one horizontally scrolling line", () => {
+  const sources = execFileSync("git", ["ls-files", "-z", "--", "*.rs", "*.m", "*.mm", "*.swift"], { cwd: root, encoding: "utf8" })
+    .split("\0").filter((path) => path && existsSync(join(root, path)));
+  const offenders = sources.flatMap((path) => wrappingTextFields(read(path)).map(({ line, missing }) => `${path}:${line} needs ${missing.join(" + ")}`));
+  assert.deepEqual(offenders, [], "build editable NSTextFields with textFieldWithString: and usesSingleLineMode = YES so long text scrolls instead of wrapping");
+});
+
+test("the text field rule rejects the wrapping prompt fields it targets", () => {
+  const before8394 = "if (spec) {\n  NSTextField *text = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 260, 24)];\n  alert.accessoryView = text;\n}";
+  const after8394 = "if (spec) {\n  NSTextField *text = [NSTextField textFieldWithString:value];\n  text.usesSingleLineMode = YES;\n}";
+  const before8471 = "let field = request.map(|value| {\n    let field: Retained<AnyObject> = msg_send![objc2::class!(NSTextField), new];\n    let _: () = msg_send![&*field, setStringValue: &*ns(value)];\n    field\n});";
+  const after8471 = "let field = request.map(|value| {\n    let field: Retained<AnyObject> =\n        msg_send![objc2::class!(NSTextField), textFieldWithString: &*ns(value)];\n    let _: () = msg_send![&*field, setUsesSingleLineMode: true];\n    field\n});";
+  assert.deepEqual(wrappingTextFields(before8394), [{ line: 2, missing: ["usesSingleLineMode", "scrollable"] }]);
+  assert.deepEqual(wrappingTextFields(after8394), []);
+  assert.deepEqual(wrappingTextFields(before8471), [{ line: 2, missing: ["usesSingleLineMode", "scrollable"] }]);
+  assert.deepEqual(wrappingTextFields(after8471), []);
+  assert.deepEqual(wrappingTextFields("fn f() { let f = NSTextField::new(mtm); f.setUsesSingleLineMode(true); }"), [{ line: 1, missing: ["scrollable"] }]);
+  assert.deepEqual(wrappingTextFields("fn f() { let f = NSTextField::new(mtm); f.setUsesSingleLineMode(true); f.cell().unwrap().setScrollable(true); }"), []);
+  assert.deepEqual(wrappingTextFields("func make() {\n  let field = NSTextField(frame: .zero)\n}"), [{ line: 2, missing: ["usesSingleLineMode", "scrollable"] }]);
+  assert.deepEqual(wrappingTextFields("func make() {\n  let field = NSTextField(string: url)\n  field.usesSingleLineMode = true\n}"), []);
+  assert.deepEqual(wrappingTextFields("fn f() -> Option<()> {\n    let fields = class(c\"NSTextField\")?;\n    let field: Retained<AnyObject> = msg_send![fields, new];\n    None\n}"), [{ line: 3, missing: ["usesSingleLineMode", "scrollable"] }]);
+  assert.deepEqual(wrappingTextFields("fn f() -> Option<()> {\n    let fields = AnyClass::get(c\"NSTextField\")?;\n    let field: Retained<AnyObject> = msg_send![fields, textFieldWithString: &*s];\n    let _: () = msg_send![&*field, setUsesSingleLineMode: true];\n    None\n}"), []);
+  assert.deepEqual(wrappingTextFields("fn label() -> Option<()> {\n    let fields = class(c\"NSTextField\")?;\n    let field: Option<Retained<AnyObject>> = msg_send![fields, labelWithString: &*s];\n    None\n}"), []);
+});
+
+test("the text field rule ignores labels, read-only fields, comments and strings", () => {
+  assert.deepEqual(wrappingTextFields("fn f() { let l: Retained<AnyObject> = msg_send![class!(NSTextField), labelWithString: &*s]; }"), []);
+  assert.deepEqual(wrappingTextFields("{ NSTextField *l = [NSTextField labelWithString:@\"\"]; }"), []);
+  assert.deepEqual(wrappingTextFields("{ NSTextField *t = [[NSTextField alloc] initWithFrame:r]; t.editable = NO; }"), []);
+  assert.deepEqual(wrappingTextFields("{ /* [NSTextField new] */ let s = \"[NSTextField new]\"; }"), []);
+  assert.deepEqual(wrappingTextFields("{ NSTextField *t = [NSTextField new]; /* t.usesSingleLineMode = YES; t.cell.scrollable = YES; */ }"), [{ line: 1, missing: ["usesSingleLineMode", "scrollable"] }]);
+  assert.deepEqual(wrappingTextFields("{ NSTextField *t = [NSTextField textFieldWithString:v]; if (t.usesSingleLineMode == YES) {} }"), [{ line: 1, missing: ["usesSingleLineMode"] }]);
+  assert.deepEqual(wrappingTextFields("{ { NSTextField *t = [NSTextField textFieldWithString:v]; } { other.usesSingleLineMode = YES; } }"), [{ line: 1, missing: ["usesSingleLineMode"] }]);
+});
+
 test("the lint rules reject the nightly regressions they target", () => {
   assert.deepEqual(threadTimers("std::thread::spawn(move || loop { std::thread::sleep(t); });"), [{ owner: "<module>", line: 1 }]);
   assert.deepEqual(threadTimers("thread::Builder::new().name(name).spawn(move || dispatch_once());"), []);
@@ -496,4 +692,40 @@ test("background mode belongs to the shell open command", () => {
   assert.deepEqual(unsafeLaunches('open -g "$bundle"; ARDIA_BACKGROUND=1'), [1]);
   assert.deepEqual(unsafeLaunches('open -g "$bundle" --args --env ARDIA_BACKGROUND=1'), [1]);
   assert.deepEqual(unsafeLaunches('open -g -n \\\n  --env "ARDIA_BACKGROUND=1" "$bundle"'), []);
+});
+
+const tracked = (...paths) => execFileSync("git", ["ls-files", "-z", "--", ...paths], { cwd: root, encoding: "utf8", maxBuffer: 1 << 30 }).split("\0").filter(Boolean);
+const wholesaleDeadCode = (text) => /#!\[\s*(?:allow|expect|cfg_attr\s*\([^\]]*?\b(?:allow|expect))\s*\([^)\]]*\bdead_code\b/.test(withoutComments(text));
+const publicItem = /^[ \t]*pub(?:\((?:crate|super)\))?\s+(?:(?:const|async|unsafe)\s+)*(?:fn|struct|enum|const|static|type|trait)\s+([A-Za-z_]\w*)/gm;
+
+function unnamedPublicItems(sources, corpus) {
+  const uses = new Map();
+  for (const text of corpus) for (const [word] of text.matchAll(/[A-Za-z_]\w*/g)) uses.set(word, (uses.get(word) ?? 0) + 1);
+  const defined = sources.flatMap(([path, text]) => [...production(text).matchAll(publicItem)].map((match) => [path, match[1]]));
+  const definitions = new Map();
+  for (const [, name] of defined) definitions.set(name, (definitions.get(name) ?? 0) + 1);
+  return defined.filter(([, name]) => (uses.get(name) ?? 0) <= definitions.get(name)).map(([path, name]) => `${path} ${name}`);
+}
+
+test("crate roots never allow dead code wholesale", () => {
+  const roots = tracked("crates/*/src/lib.rs", "crates/*/src/main.rs");
+  assert.ok(roots.includes("crates/ardia-app/src/lib.rs"), "cannot read the crate roots");
+  assert.deepEqual(roots.filter((path) => wholesaleDeadCode(read(path))), [], "gate the platform-only items with #[cfg] instead");
+});
+
+test("every pub item in crates is named somewhere besides its own definition", () => {
+  const sources = tracked("crates/*/src/*.rs", "crates/*/src/**/*.rs").map((path) => [path, read(path)]);
+  const corpus = tracked("crates", "engine", "packages", "apps", "scripts", "third_party/gpui")
+    .filter((path) => /\.(?:rs|mm|m|h|hh|c|cc|cpp|swift|kt|java|toml|json|ya?ml|js|cjs|mjs|ts|tsx|py|sh)$/.test(path) && existsSync(join(root, path)))
+    .map(read);
+  assert.deepEqual(unnamedPublicItems(sources, corpus), [], "delete each unused item, or use it");
+});
+
+test("the dead code rules reject the leftovers they target", () => {
+  assert.ok(wholesaleDeadCode('#![cfg_attr(\n    not(target_os = "macos"),\n    allow(dead_code, unused_imports)\n)]\npub mod a;'));
+  assert.ok(wholesaleDeadCode("#![allow(unused, dead_code)]"));
+  assert.ok(wholesaleDeadCode("#![expect(dead_code)]"));
+  assert.ok(!wholesaleDeadCode("#![cfg_attr(not(test), forbid(unsafe_code))]\n#[allow(dead_code)]\nfn f() {}"));
+  const source = "pub fn used() {}\npub(crate) struct Unused;\n#[cfg(test)]\nmod tests {\n    pub fn helper() {}\n}\n";
+  assert.deepEqual(unnamedPublicItems([["a.rs", source]], [source, "used();"]), ["a.rs Unused"]);
 });

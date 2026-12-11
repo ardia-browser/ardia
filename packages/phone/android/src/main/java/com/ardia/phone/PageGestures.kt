@@ -14,6 +14,8 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.ardia.browser.Page
 import com.ardia.browser.PageState
 import com.ardia.browser.R
@@ -39,7 +41,7 @@ enum class SwipeMode(val raw: String) {
     Off("off");
 
     companion object {
-        fun of(raw: String?): SwipeMode = entries.firstOrNull { it.raw == raw } ?: Off
+        fun of(raw: String?): SwipeMode = entries.firstOrNull { it.raw == raw } ?: Edges
     }
 }
 
@@ -87,9 +89,11 @@ internal object PageDragDecision {
         isLoading: Boolean,
         closesPastBack: Boolean = false,
         reopensPastForward: Boolean = false,
+        systemLeft: Float = 0f,
+        systemRight: Float = 0f,
     ): Decided? {
         if (mode != SwipeMode.Off) {
-            val direction = PageSwipe.direction(mode == SwipeMode.Edges, dx, dy, startX, width, edge, canGoBack, canGoForward, canScrollLeft, canScrollRight, closesPastBack, reopensPastForward)
+            val direction = PageSwipe.direction(mode == SwipeMode.Edges, dx, dy, startX, width, edge, canGoBack, canGoForward, canScrollLeft, canScrollRight, closesPastBack, reopensPastForward, systemLeft, systemRight)
             if (direction != null) return Decided(Drag.Swipe, direction)
         }
         if (pullToRefresh && !isLoading && PullToRefreshRules.begins(dx, dy, canScrollUp)) return Decided(Drag.Pull, null)
@@ -107,16 +111,18 @@ internal class PageGestures(private val owner: ViewGroup, private val host: View
     private val indicator = RefreshIndicator(context)
     private var scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    var mode: SwipeMode = SwipeMode.Off
+    var mode: SwipeMode = SwipeMode.Edges
     var pullToRefresh: Boolean = false
     var page: Page? = null
     var closesPastBack: Boolean = false
     var reopensPastForward: Boolean = false
     var onSwipedPastHistory: ((SwipeDirection) -> Unit)? = null
+    var onSystemBackStripYielded: (() -> Unit)? = null
 
     val isDragging: Boolean get() = decided != null || busy
 
     private var downX = 0f
+    private var downWindowX = 0f
     private var downY = 0f
     private var downAt = 0L
     private var claimedAt = -1L
@@ -170,6 +176,7 @@ internal class PageGestures(private val owner: ViewGroup, private val host: View
                 contentClaimed = false
                 claimedAt = -1L
                 downX = event.x
+                downWindowX = event.rawX - IntArray(2).also(owner.rootView::getLocationOnScreen)[0]
                 downY = event.y
                 downAt = event.downTime
                 tracker?.recycle()
@@ -222,13 +229,18 @@ internal class PageGestures(private val owner: ViewGroup, private val host: View
                 deciding = false
                 val state = current.state.value
                 val web = current.view.value
+                val strips = systemGestureStrips()
+                if (mode != SwipeMode.Off && kotlin.math.abs(dx) > kotlin.math.abs(dy) * PageSwipe.DOMINANCE &&
+                    PageSwipe.startsInSystemStrip(downWindowX, owner.rootView.width.toFloat(), strips.first, strips.second)) {
+                    onSystemBackStripYielded?.invoke()
+                }
                 val choice = PageDragDecision.decide(
                     mode = mode,
                     pullToRefresh = pullToRefresh,
                     dx = dx,
                     dy = dy,
-                    startX = downX,
-                    width = owner.width.toFloat(),
+                    startX = downWindowX,
+                    width = owner.rootView.width.toFloat(),
                     edge = PageSwipe.EDGE_DP * density,
                     canGoBack = state.canGoBack,
                     canGoForward = state.canGoForward,
@@ -238,12 +250,14 @@ internal class PageGestures(private val owner: ViewGroup, private val host: View
                     isLoading = state.isLoading,
                     closesPastBack = closesPastBack,
                     reopensPastForward = reopensPastForward,
+                    systemLeft = strips.first,
+                    systemRight = strips.second,
                 )
                 lab {
                     val canScroll = "page scroll ${if (web?.canScrollHorizontally(-1) == true) "L" else "-"}${if (web?.canScrollHorizontally(1) == true) "R" else "-"}"
                     val history = "history ${if (state.canGoBack) "B" else "-"}${if (state.canGoForward) "F" else "-"}"
                     val chosen = choice?.let { if (it.drag == PageDragDecision.Drag.Swipe) "swipe ${it.direction!!.name.lowercase()}, waiting" else "pull, checking the scroller" } ?: "left to the page"
-                    "swipe decide dx ${dp(dx)} dy ${dp(dy)} dp, $canScroll, $history, scroller ${describe(scrollerReport(current))}, ${mode.raw} -> $chosen"
+                    "swipe decide dx ${dp(dx)} dy ${dp(dy)} dp from window x ${dp(downWindowX)} dp, system strips ${dp(strips.first)}/${dp(strips.second)} dp, $canScroll, $history, scroller ${describe(scrollerReport(current))}, ${mode.raw} -> $chosen"
                 }
                 choice ?: return false
                 if (choice.drag == PageDragDecision.Drag.Swipe) {
@@ -288,6 +302,11 @@ internal class PageGestures(private val owner: ViewGroup, private val host: View
     fun contentTookTheDrag() {
         if (!contentClaimed) claimedAt = android.os.SystemClock.uptimeMillis()
         contentClaimed = true
+    }
+
+    private fun systemGestureStrips(): Pair<Float, Float> {
+        val insets = ViewCompat.getRootWindowInsets(owner)?.getInsets(WindowInsetsCompat.Type.systemGestures()) ?: return 0f to 0f
+        return insets.left.toFloat() to insets.right.toFloat()
     }
 
     private fun scrollerReport(current: Page): TouchScrollers.Report? = TouchScrollers.since(current.view.value, downAt)

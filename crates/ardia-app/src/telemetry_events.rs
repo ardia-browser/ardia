@@ -10,6 +10,7 @@ use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 
 use crate::coordinator::AppCoordinator;
+use crate::premain::Premain;
 
 const MINUTE_MS: i64 = 60_000;
 const HOUR_MS: i64 = 60 * MINUTE_MS;
@@ -64,6 +65,7 @@ struct Mark {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct LaunchMarks {
+    premain: Option<Premain>,
     main: Option<Mark>,
     engine: Option<Mark>,
     first_window: Option<i64>,
@@ -72,6 +74,7 @@ struct LaunchMarks {
 impl LaunchMarks {
     const fn new() -> Self {
         LaunchMarks {
+            premain: None,
             main: None,
             engine: None,
             first_window: None,
@@ -114,22 +117,25 @@ pub fn resource_usage() -> Option<Usage> {
 pub fn process_start_ms() -> Option<i64> {
     #[cfg(target_os = "macos")]
     {
-        let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
-        let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
-        let read = unsafe {
-            libc::proc_pidinfo(
-                libc::getpid(),
-                libc::PROC_PIDTBSDINFO,
-                0,
-                (&mut info as *mut libc::proc_bsdinfo).cast(),
-                size,
-            )
-        };
-        if read == size && info.pbi_start_tvsec > 0 {
-            return Some(info.pbi_start_tvsec as i64 * 1000 + info.pbi_start_tvusec as i64 / 1000);
-        }
+        crate::premain::process_start_us().map(|us| us / 1000)
     }
-    None
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
+}
+
+pub fn mark_main_entry() {
+    let mut marks = MARKS.lock();
+    if marks.main.is_some() {
+        return;
+    }
+    let usage = resource_usage();
+    marks.premain = crate::premain::sample(usage.map(|u| u.cpu_ms));
+    marks.main = Some(Mark {
+        at: now_ms(),
+        usage,
+    });
 }
 
 pub fn mark_main() {
@@ -392,7 +398,9 @@ pub fn freeze_context(fields: &mut Map<String, Value>) {
         .and_then(Value::as_str)
         .unwrap_or("main")
         .to_owned();
-    fields.insert("signature".into(), json!(format!("none_{thread}")));
+    fields
+        .entry("signature")
+        .or_insert_with(|| json!(format!("none_{thread}")));
 }
 
 pub fn note_sync_status(was: (bool, bool), now: (bool, bool)) {
@@ -567,6 +575,7 @@ pub fn version_age_bucket(since: Option<i64>, at: i64) -> Option<&'static str> {
 
 pub struct LaunchInput {
     pub t0: i64,
+    pub premain: Option<Premain>,
     pub main: Option<(i64, Option<Usage>)>,
     pub engine: Option<(i64, Option<Usage>)>,
     pub first_window: Option<i64>,
@@ -610,6 +619,9 @@ pub fn launch_properties(input: &LaunchInput) -> Map<String, Value> {
     let mut props = Map::new();
     props.insert("launch_ms".into(), json!(ms(input.first_window)));
     props.insert("main_ms".into(), json!(ms(input.main.map(|m| m.0))));
+    let premain = crate::premain::fields(input.premain);
+    props.insert("premain_ms".into(), json!(premain.premain_ms));
+    props.insert("premain_offcpu_ms".into(), json!(premain.premain_offcpu_ms));
     props.insert("engine_ms".into(), json!(ms(input.engine.map(|m| m.0))));
     props.insert("tabs".into(), json!(input.tabs));
     props.insert("windows".into(), json!(input.windows.min(10)));
@@ -771,6 +783,7 @@ fn send_launch(consent: Option<&Consent>) -> bool {
     let (history, oldest_visit) = state.as_deref().map(history_shape).unwrap_or_default();
     let input = LaunchInput {
         t0,
+        premain: marks.premain,
         main: marks.main.map(|m| (m.at, m.usage)),
         engine: marks.engine.map(|m| (m.at, m.usage)),
         first_window: marks.first_window,
@@ -1599,6 +1612,10 @@ mod tests {
         let t0 = 100 * DAY_MS;
         let props = launch_properties(&LaunchInput {
             t0,
+            premain: Some(Premain {
+                wall_ms: 1_900,
+                cpu_ms: Some(120),
+            }),
             main: Some((
                 t0 + 40,
                 Some(Usage {
@@ -1620,6 +1637,8 @@ mod tests {
             update_prewarm: None,
         });
         assert_eq!(props["main_ms"], 40);
+        assert_eq!(props["premain_ms"], 1_900);
+        assert_eq!(props["premain_offcpu_ms"], 1_780);
         assert_eq!(props["engine_ms"], 400);
         assert_eq!(props["launch_ms"], Value::Null);
         assert_eq!(props["windows"], 10);
@@ -1641,6 +1660,7 @@ mod tests {
         let t0 = 100 * DAY_MS;
         let mut props = launch_properties(&LaunchInput {
             t0,
+            premain: None,
             main: Some((t0 + 40, None)),
             engine: Some((t0 + 400, None)),
             first_window: Some(t0 + 900),
@@ -1660,8 +1680,11 @@ mod tests {
         });
         assert_eq!(props["update_prewarm"], "done");
         assert_eq!(props["update_prewarm_ago"], "<1m");
+        assert_eq!(props["premain_ms"], Value::Null);
+        assert_eq!(props["premain_offcpu_ms"], Value::Null);
         let future = launch_properties(&LaunchInput {
             t0,
+            premain: None,
             main: None,
             engine: None,
             first_window: None,
@@ -1682,6 +1705,7 @@ mod tests {
         assert_eq!(future["update_prewarm_ago"], Value::Null);
         let repeat = launch_properties(&LaunchInput {
             t0,
+            premain: None,
             main: None,
             engine: None,
             first_window: None,
@@ -1813,6 +1837,19 @@ mod tests {
         assert_eq!(suggest_outcome(429, true), 1);
         assert_eq!(suggest_outcome(500, false), 2);
         assert!(running_image_uuid().is_some_and(|id| id.len() == 36));
+    }
+
+    #[test]
+    fn a_freeze_keeps_the_signature_its_stack_gave_and_names_none_without_one() {
+        let mut sampled = Map::from_iter([
+            ("freeze_thread".to_owned(), json!("main")),
+            ("signature".to_owned(), json!("sig_0123abcd")),
+        ]);
+        freeze_context(&mut sampled);
+        assert_eq!(sampled["signature"], "sig_0123abcd");
+        let mut unsampled = Map::from_iter([("freeze_thread".to_owned(), json!("main"))]);
+        freeze_context(&mut unsampled);
+        assert_eq!(unsampled["signature"], "none_main");
     }
 
     #[test]

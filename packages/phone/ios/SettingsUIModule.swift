@@ -473,14 +473,6 @@ struct BackButtonHiddenModifier: ViewModifier, Record {
   }
 }
 
-struct NavigationBarHiddenModifier: ViewModifier, Record {
-  @Field var hidden: Bool = false
-
-  func body(content: Content) -> some View {
-    content.toolbar(hidden ? .hidden : .automatic, for: .navigationBar)
-  }
-}
-
 struct ContentMarginsModifier: ViewModifier, Record {
   @Field var edges: String = "top"
   @Field var length: Double = 0
@@ -560,6 +552,7 @@ public final class SettingsUIModule: Module {
 
     ExpoUIView(SettingsIconTileView.self)
     ExpoUIView(SettingsRowLabelView.self)
+    ExpoUIView(PageZoomStepperView.self)
     ExpoUIView(SettingsHeroContentView.self)
     ExpoUIView(SetupStepRowView.self)
     ExpoUIView(ColorSwatchView.self)

@@ -342,7 +342,7 @@ fn action(s: &BrowserState, op: &Op) -> Option<Action> {
                 1 => SettingsPatch::new()
                     .set("afterClosingTab", AfterClosingTab::ALL[usize::from(*k) % 3]),
                 2 => SettingsPatch::new().set("autoHideTabs", k % 10 < 5),
-                3 => SettingsPatch::new().set("keepTopAppsRunning", k % 10 < 5),
+                3 => SettingsPatch::new().set("pinnedTabsReopenAtPinnedUrl", k % 10 < 5),
                 _ => SettingsPatch::new().set("restoreSession", k % 10 < 5),
             },
             from_sync: k % 7 == 0,

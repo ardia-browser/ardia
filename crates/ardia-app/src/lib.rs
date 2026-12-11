@@ -1,9 +1,5 @@
-#![cfg_attr(
-    not(target_os = "macos"),
-    allow(dead_code, unused_imports, unused_variables, unused_mut)
-)]
-
 pub mod acted_full_screen;
+pub mod adaptive_dark;
 pub mod adopt;
 pub mod app_commands;
 pub mod app_icon_choice;
@@ -26,6 +22,7 @@ pub mod capture;
 pub mod cast;
 pub mod child_cpu;
 pub mod cli;
+pub mod cli_active_tab;
 pub mod clock;
 pub mod close_warnings;
 pub mod config_problems;
@@ -66,6 +63,7 @@ pub(crate) mod fs_modes;
 pub mod full_screen_menu_bar;
 pub mod global_hotkey;
 pub mod gpu_access;
+pub mod handoff;
 pub mod held_keys;
 pub mod hidden_frames;
 pub mod hidden_pages;
@@ -81,6 +79,7 @@ pub mod import_apply;
 pub mod import_clash;
 pub mod import_readers;
 pub mod import_run;
+pub mod installed_apps;
 pub mod instance;
 pub mod internal_pages;
 pub mod intro_music;
@@ -88,6 +87,7 @@ pub mod ipc;
 pub mod last_window;
 pub mod launch_journey;
 pub mod launch_open;
+pub mod layout_write_counts;
 pub mod library_actions;
 pub mod link_activation;
 pub mod link_clicks;
@@ -106,6 +106,7 @@ pub mod main_thread;
 pub mod maps;
 pub mod meadow;
 pub mod media;
+pub mod media_artwork;
 pub mod menu_bridge;
 pub mod menu_marks;
 pub mod menu_swatch;
@@ -140,6 +141,7 @@ pub mod page_swipe;
 mod page_window_drag;
 pub mod page_zoom;
 pub mod password_app_pairing;
+pub mod path_picker;
 pub mod peek_links;
 pub mod pin_handoff;
 pub mod pip_activation;
@@ -150,6 +152,7 @@ pub mod policy;
 #[cfg(unix)]
 pub(crate) mod posix;
 pub mod power_up;
+pub mod premain;
 pub mod private_folder;
 pub mod private_pasteboard;
 pub mod profile_sync;
@@ -167,6 +170,7 @@ pub mod report_draft;
 pub mod report_local;
 pub mod report_telemetry;
 pub mod request_ticket;
+pub mod resize_acks;
 pub mod saved_history;
 pub mod screen_capture;
 pub mod screen_lock;

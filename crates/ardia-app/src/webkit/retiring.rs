@@ -116,6 +116,18 @@ fn release_views(drained: Vec<(TabId, Retired)>) {
     }
 }
 
+pub fn drain_on_exit() {
+    with_retired(|held| held.clear());
+    let views: Vec<NativeView> = CHROMIUM_VIEWS
+        .try_with(|views| {
+            std::mem::take(&mut *views.borrow_mut())
+                .into_values()
+                .collect()
+        })
+        .unwrap_or_default();
+    drop(views);
+}
+
 pub(crate) fn release_orphans_here() {
     let held: HashSet<TabId> = with_retired(|held| held.keys().cloned().collect());
     let orphaned = |tab: &TabId| !held.contains(tab);
@@ -179,14 +191,6 @@ pub(crate) fn retired_webkit_tabs_of(owner: u64) -> Vec<TabId> {
             .filter(|(_, page)| page.owner == owner && page.retired == Retired::Webkit)
             .map(|(tab, _)| tab.clone())
             .collect()
-    })
-}
-
-pub fn is_retired_engine_tab(engine_tab: EngineTabId) -> bool {
-    with_retired(|retired| {
-        retired
-            .values()
-            .any(|held| held.retired == Retired::Chromium(engine_tab))
     })
 }
 

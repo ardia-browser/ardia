@@ -1,5 +1,7 @@
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Arc;
+#[cfg(target_os = "macos")]
+use std::sync::{Mutex, OnceLock};
 
 use serde_json::{Value, json};
 
@@ -10,23 +12,29 @@ pub type Reporter = Arc<dyn Fn(String, Value) + Send + Sync>;
 pub type Answer = Box<dyn FnOnce(Option<PathBuf>, bool) + Send>;
 pub type Resolver = Arc<dyn Fn(String, Answer) + Send + Sync>;
 
+#[cfg(target_os = "macos")]
 #[derive(Clone)]
 struct Services {
     report: Reporter,
     resolve: Resolver,
 }
 
+#[cfg(target_os = "macos")]
 fn services() -> &'static Mutex<Option<Services>> {
     static SERVICES: OnceLock<Mutex<Option<Services>>> = OnceLock::new();
     SERVICES.get_or_init(|| Mutex::new(None))
 }
 
 pub fn install(report: Reporter, resolve: Resolver) {
+    #[cfg(target_os = "macos")]
     if let Ok(mut slot) = services().lock() {
         *slot = Some(Services { report, resolve });
     }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (report, resolve);
 }
 
+#[cfg(target_os = "macos")]
 fn current() -> Option<Services> {
     services().lock().ok().and_then(|s| s.clone())
 }
@@ -342,8 +350,10 @@ mod mac {
     }
 
     pub fn answer_waiting_destinations() {
-        DESTINATIONS_CLOSED.with(|closed| closed.set(true));
-        let parked = DESTINATIONS.with(|parked| std::mem::take(&mut *parked.borrow_mut()));
+        let _ = DESTINATIONS_CLOSED.try_with(|closed| closed.set(true));
+        let parked = DESTINATIONS
+            .try_with(|parked| std::mem::take(&mut *parked.borrow_mut()))
+            .unwrap_or_default();
         for (_, waiting) in parked {
             (waiting.accept)(None, false);
         }

@@ -7,7 +7,7 @@ use crate::BrowserEngine;
 use crate::commands::GlobalCommand;
 use crate::error::{EngineError, EngineResult};
 use crate::reply::Reply;
-use crate::types::{DevicePickerAction, EngineProfileId, EngineTabId};
+use crate::types::{DevicePickerAction, EngineTabId};
 
 pub const MAX_SERVICE_NAME: usize = 96;
 pub const SECRET_SERVICES: &[&str] = &[
@@ -234,7 +234,6 @@ domain!(Extensions, extensions);
 domain!(Search, search);
 domain!(Permissions, permissions);
 domain!(Sites, sites);
-domain!(ContentBlocker, content_blocker);
 domain!(Media, media);
 domain!(EngineServices, engine);
 
@@ -331,11 +330,6 @@ impl<E: BrowserEngine + ?Sized> Bookmarks<'_, E> {
 
     pub fn watch(&self) -> Reply<Value> {
         self.0.call("ac_bookmarks_watch", json!({}))
-    }
-
-    pub fn export_html(&self, path: &str) -> Reply<Value> {
-        self.0
-            .call("ac_bookmarks_export_html", json!({ "path": path }))
     }
 }
 
@@ -452,11 +446,6 @@ impl<E: BrowserEngine + ?Sized> Autofill<'_, E> {
             .call("ac_autofill_save_address", json!({ "address": address }))
     }
 
-    pub fn save_card(&self, card: Value) -> Reply<SecretValue> {
-        self.0
-            .call_secret("ac_autofill_save_card", json!({ "card": card }))
-    }
-
     pub fn remove(&self, id: &str) -> Reply<Value> {
         self.0.call("ac_autofill_remove", json!({ "id": id }))
     }
@@ -522,6 +511,11 @@ impl<E: BrowserEngine + ?Sized> Extensions<'_, E> {
         self.0.call("ac_extensions_list", json!({}))
     }
 
+    pub fn active_grants(&self, ids: &[String]) -> Reply<Value> {
+        self.0
+            .call("ac_extension_grants_get", json!({ "ids": ids }))
+    }
+
     pub fn install(&self, path: &str) -> Reply<Value> {
         self.0
             .call("ac_extensions_install", json!({ "path": path }))
@@ -561,14 +555,6 @@ impl<E: BrowserEngine + ?Sized> Extensions<'_, E> {
         self.0.call("ac_extensions_watch_actions", json!({}))
     }
 
-    pub fn sync_state(&self) -> Reply<Value> {
-        self.0.call("ac_extensions_sync_state", json!({}))
-    }
-
-    pub fn sync_apply(&self, plan: Value) -> Reply<Value> {
-        self.0.call("ac_extensions_sync_apply", plan)
-    }
-
     pub fn load_health(&self) -> Reply<Value> {
         self.0.call("ac_extensions_load_health", json!({}))
     }
@@ -582,10 +568,6 @@ impl<E: BrowserEngine + ?Sized> Search<'_, E> {
     pub fn suggest(&self, url: &str, id: u32) -> Reply<Value> {
         self.0
             .call("ac_search_suggest", json!({ "url": url, "id": id }))
-    }
-
-    pub fn stop_suggest(&self, id: u32) -> Reply<Value> {
-        self.0.call("ac_search_suggest_stop", json!({ "id": id }))
     }
 }
 
@@ -625,15 +607,22 @@ impl<E: BrowserEngine + ?Sized> Sites<'_, E> {
     }
 
     pub fn clear_data(&self, origin: &str) -> Reply<Value> {
-        self.clear_data_in(origin, false)
+        self.clear_data_in(origin, false, false)
     }
 
-    pub fn clear_data_in(&self, origin: &str, off_the_record: bool) -> Reply<Value> {
-        let args = if off_the_record {
-            json!({ "origin": origin, "offTheRecord": true })
-        } else {
-            json!({ "origin": origin })
-        };
+    pub fn clear_data_in(
+        &self,
+        origin: &str,
+        off_the_record: bool,
+        every_container: bool,
+    ) -> Reply<Value> {
+        let mut args = json!({ "origin": origin });
+        if off_the_record {
+            args["offTheRecord"] = json!(true);
+        }
+        if every_container {
+            args["containers"] = json!(true);
+        }
         self.0.call("ac_site_data_clear", args)
     }
 
@@ -673,64 +662,6 @@ impl<E: BrowserEngine + ?Sized> Sites<'_, E> {
     }
 }
 
-impl<E: BrowserEngine + ?Sized> ContentBlocker<'_, E> {
-    pub fn dynamic_rules(&self, extension_id: &str) -> Reply<Value> {
-        self.0.call(
-            "ac_extension_dnr_get_dynamic_rules",
-            json!({ "id": extension_id }),
-        )
-    }
-
-    pub fn session_rules(&self, extension_id: &str) -> Reply<Value> {
-        self.0.call(
-            "ac_extension_dnr_get_session_rules",
-            json!({ "id": extension_id }),
-        )
-    }
-
-    pub fn enabled_rulesets(&self, extension_id: &str) -> Reply<Value> {
-        self.0.call(
-            "ac_extension_dnr_get_enabled_rulesets",
-            json!({ "id": extension_id }),
-        )
-    }
-
-    pub fn disabled_rule_ids(&self, extension_id: &str, options: Value) -> Reply<Value> {
-        self.0.call(
-            "ac_extension_dnr_get_disabled_rule_ids",
-            json!({ "id": extension_id, "options": options }),
-        )
-    }
-
-    pub fn update_dynamic_rules(&self, extension_id: &str, options: Value) -> Reply<Value> {
-        self.0.call(
-            "ac_extension_dnr_update_dynamic_rules",
-            json!({ "id": extension_id, "options": options }),
-        )
-    }
-
-    pub fn update_session_rules(&self, extension_id: &str, options: Value) -> Reply<Value> {
-        self.0.call(
-            "ac_extension_dnr_update_session_rules",
-            json!({ "id": extension_id, "options": options }),
-        )
-    }
-
-    pub fn update_enabled_rulesets(&self, extension_id: &str, options: Value) -> Reply<Value> {
-        self.0.call(
-            "ac_extension_dnr_update_enabled_rulesets",
-            json!({ "id": extension_id, "options": options }),
-        )
-    }
-
-    pub fn update_static_rules(&self, extension_id: &str, options: Value) -> Reply<Value> {
-        self.0.call(
-            "ac_extension_dnr_update_static_rules",
-            json!({ "id": extension_id, "options": options }),
-        )
-    }
-}
-
 impl<E: BrowserEngine + ?Sized> Media<'_, E> {
     pub fn select_device(&self, chooser_id: i32, index: i32) -> EngineResult<()> {
         self.0
@@ -765,18 +696,6 @@ impl<E: BrowserEngine + ?Sized> Media<'_, E> {
             .global(GlobalCommand::CloseCastDialog { dialog_id })
     }
 
-    pub fn terminate_cast_route(&self, route_id: &str) -> EngineResult<()> {
-        self.0.engine.global(GlobalCommand::TerminateCastRoute {
-            route_id: route_id.to_owned(),
-        })
-    }
-
-    pub fn watch_cast_routes(&self, profile: EngineProfileId) -> EngineResult<()> {
-        self.0
-            .engine
-            .profile_command(profile, crate::commands::ProfileCommand::WatchCastRoutes)
-    }
-
     pub fn allow_desktop_capture(
         &self,
         source_id: &str,
@@ -804,24 +723,12 @@ impl<E: BrowserEngine + ?Sized> EngineServices<'_, E> {
         self.0.call("ac_components_list", json!({}))
     }
 
-    pub fn trim_memory(&self) -> Reply<Value> {
-        self.0.call("ac_memory_trim", json!({}))
-    }
-
     pub fn memory_saver(&self, request: Value) -> Reply<Value> {
         self.0.call("ac_memory_saver", request)
     }
 
     pub fn battery_saver(&self, mode: &str) -> Reply<Value> {
         self.0.call("ac_battery_saver", json!({ "mode": mode }))
-    }
-
-    pub fn open_task_manager(&self) -> Reply<Value> {
-        self.0.call("ac_task_manager_open", json!({}))
-    }
-
-    pub fn tab_history_generation(&self) -> Reply<Value> {
-        self.0.call("ac_tab_history_generation", json!({}))
     }
 }
 
@@ -915,6 +822,8 @@ mod tests {
         );
         for known in [
             "ac_bookmarks_tree",
+            "ac_extension_grants_get",
+            "ac_extensions_list",
             "ac_history_query",
             "ac_passwords_reveal",
             "ac_tab_diagnostics",

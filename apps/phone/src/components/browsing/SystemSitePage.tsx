@@ -1,13 +1,13 @@
 import { PlatformColor } from "react-native";
-import { Button, Form, HStack, Image, Label, LabeledContent, Section, Spacer, Stepper, Toggle } from "@expo/ui/swift-ui";
-import { accessibilityHidden, accessibilityLabel, accessibilityValue, buttonStyle, disabled, font, foregroundStyle, labelsHidden, monospacedDigit, navigationBarTitleDisplayMode, navigationTitle, tint } from "@expo/ui/swift-ui/modifiers";
+import { Button, Form, HStack, Image, Label, LabeledContent, Section, Spacer, Toggle } from "@expo/ui/swift-ui";
+import { accessibilityHidden, accessibilityLabel, accessibilityValue, buttonStyle, disabled, font, foregroundStyle, monospacedDigit, navigationBarTitleDisplayMode, navigationTitle, tint } from "@expo/ui/swift-ui/modifiers";
 import { PERMISSION_NAMES, sortedPermissions, type PermissionKind } from "../../lib/sitePermissionNames";
 import { siteOrigin } from "../../lib/siteOrigin";
-import { openAllSiteSettings, resetZoom, setDesktopSite, setNightShadeOn, zoomToStep } from "../../state/page/actions";
+import { openAllSiteSettings, resetZoom, setDesktopSite, setNightShadeOn, zoomIn, zoomOut } from "../../state/page/actions";
 import { revokeSiteAccess, useSitePermissions } from "../../state/settings/sitePermissions";
 import { useTab } from "../../state/tabs/hooks";
 import { THIS_SITE_FALLBACK, useThisSite } from "../settings/ThisSite";
-import { modifierList, settingsSwitchStyle } from "../ui";
+import { modifierList, PageZoomStepper, settingsSwitchStyle } from "../ui";
 import type { SFSymbolName } from "../ui/sfSymbolNames";
 import { useHeldSwitch } from "./heldSwitch";
 
@@ -31,13 +31,18 @@ function SiteSwitch({ title, systemImage, value, enabled = true, onChange }: { t
   );
 }
 
-function ZoomRow({ percent, step, steps, enabled }: { percent: string; step: number; steps: number; enabled: boolean }) {
+function stepZoom(direction: -1 | 1) {
+  if (direction === 1) zoomIn();
+  else zoomOut();
+}
+
+function ZoomRow({ percent, enabled }: { percent: string; enabled: boolean }) {
   return (
     <HStack spacing={12}>
       <RowLabel title="Page Zoom" systemImage="textformat.size" />
       <Spacer />
       <Button label={percent} onPress={resetZoom} modifiers={[buttonStyle("borderless"), monospacedDigit(), foregroundStyle(SECONDARY), disabled(!enabled), accessibilityLabel("Reset Zoom"), accessibilityValue(percent)]} />
-      <Stepper label="Page Zoom" value={step} min={0} max={Math.max(0, steps - 1)} step={1} onValueChange={zoomToStep} modifiers={[labelsHidden(), disabled(!enabled), accessibilityValue(percent)]} />
+      <PageZoomStepper percent={percent} enabled={enabled} onStep={stepZoom} />
     </HStack>
   );
 }
@@ -66,7 +71,7 @@ export function SystemSitePage() {
       {model ? (
         <Section>
           <SiteSwitch title="Night Shade" systemImage={model.nightShadeOn ? "moon.fill" : "moon"} value={model.nightShadeOn} enabled={model.siteSwitches} onChange={setNightShadeOn} />
-          <ZoomRow percent={model.zoomPercent} step={model.zoomStep} steps={model.zoomSteps} enabled={model.isWebPage} />
+          <ZoomRow percent={model.zoomPercent} enabled={model.isWebPage} />
           <SiteSwitch title="Desktop Site" systemImage="desktopcomputer" value={model.desktopSite} enabled={model.isWebPage} onChange={setDesktopSite} />
         </Section>
       ) : null}

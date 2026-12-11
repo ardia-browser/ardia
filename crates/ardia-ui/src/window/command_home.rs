@@ -97,6 +97,8 @@ pub fn home(command: Command) -> CommandHome {
         | ToggleMute
         | TogglePageEngine
         | ToggleReader
+        | ToggleAdaptiveDarkMode
+        | ToggleAdaptiveDarkModeForSite
         | Downloads
         | MergeAllWindows
         | SwitchProfile
@@ -136,6 +138,8 @@ pub fn home(command: Command) -> CommandHome {
         | Autofill
         | OpenFile
         | SavePage
+        | InstallPageAsApp
+        | OpenInApp
         | PrintWithSystemDialog
         | Stop
         | MoveTabDown

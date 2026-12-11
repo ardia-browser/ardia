@@ -1,8 +1,11 @@
 use std::time::Duration;
 
+use ardia_state::BrowserState;
 use ardia_state::shortcuts::{Key, Platform, Shortcut};
+#[cfg(any(test, target_os = "macos"))]
 use ardia_state::windows::WindowKind;
-use ardia_state::{Action, BrowserState, WindowId};
+#[cfg(any(test, target_os = "macos"))]
+use ardia_state::{Action, WindowId};
 
 use crate::coordinator::AppCoordinator;
 
@@ -218,13 +221,18 @@ mod mac {
 
     thread_local! {
         static SHIFT_LAYER: RefCell<Option<ShiftLayer>> = const { RefCell::new(None) };
+        static SHIFT_LAYER_EPOCH: std::cell::Cell<u64> = const { std::cell::Cell::new(1) };
     }
 
     static TEXT_INPUT_SOURCES: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    static SHIFT_LAYER_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
     pub fn shift_layer_epoch() -> u64 {
-        SHIFT_LAYER_EPOCH.load(std::sync::atomic::Ordering::Acquire)
+        SHIFT_LAYER_EPOCH.with(std::cell::Cell::get)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hold_shift_layer(layer: ShiftLayer) {
+        SHIFT_LAYER.with(|held| *held.borrow_mut() = Some(layer));
     }
 
     pub fn shift_layer() -> ShiftLayer {
@@ -404,13 +412,8 @@ mod mac {
                 let layout_changed = name == INPUT_SOURCE_CHANGED;
                 let block = RcBlock::new(move |_: NonNull<AnyObject>| {
                     if layout_changed {
-                        HOT_KEY.with(|h| h.borrow_mut().layout = None);
-                        SHIFT_LAYER.with(|layer| layer.borrow_mut().take());
-                        SHIFT_LAYER_EPOCH.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
                         let coordinator = HOT_KEY.with(|h| h.borrow().coordinator.upgrade());
-                        if let Some(coordinator) = coordinator {
-                            coordinator.effect(crate::coordinator::ShellEffect::InstallMenu);
-                        }
+                        input_source_changed(coordinator.as_deref());
                     }
                     refresh();
                 });
@@ -426,6 +429,15 @@ mod mac {
                 std::mem::forget(observer);
                 std::mem::forget(block);
             }
+        }
+    }
+
+    pub(crate) fn input_source_changed(coordinator: Option<&AppCoordinator>) {
+        HOT_KEY.with(|h| h.borrow_mut().layout = None);
+        SHIFT_LAYER.with(|layer| layer.borrow_mut().take());
+        SHIFT_LAYER_EPOCH.with(|epoch| epoch.set(epoch.get().wrapping_add(1)));
+        if let Some(coordinator) = coordinator {
+            coordinator.effect(crate::coordinator::ShellEffect::InstallMenu);
         }
     }
 
@@ -509,6 +521,7 @@ mod mac {
 }
 
 impl AppCoordinator {
+    #[cfg(any(test, target_os = "macos"))]
     pub(crate) fn open_little_ardia_from_shortcut(&self) {
         ardia_telemetry::counts::count("little_ardia_global_shortcut_opens");
         let summon = !self.config().background && !app_in_front();
@@ -538,6 +551,7 @@ impl AppCoordinator {
         );
     }
 
+    #[cfg(any(test, target_os = "macos"))]
     fn check_little_landing(&self, window: &WindowId) {
         if self.store().snapshot().window(window.as_str()).is_none() {
             return;
@@ -571,12 +585,22 @@ pub fn shift_layer_epoch() -> u64 {
     mac::shift_layer_epoch()
 }
 
+#[cfg(all(target_os = "macos", test))]
+pub(crate) fn input_source_changed(coordinator: &AppCoordinator) {
+    mac::input_source_changed(Some(coordinator));
+}
+
+#[cfg(all(target_os = "macos", test))]
+pub(crate) fn hold_shift_layer(layer: ardia_state::shortcuts::ShiftLayer) {
+    mac::hold_shift_layer(layer);
+}
+
 #[cfg(target_os = "macos")]
 fn app_in_front() -> bool {
     crate::main_thread::mac::app_active()
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(test, not(target_os = "macos")))]
 fn app_in_front() -> bool {
     true
 }
@@ -589,6 +613,22 @@ mod tests {
     use ardia_state::persistence::session::{LoadOptions, SessionData};
     use ardia_state::settings::SettingsPatch;
     use ardia_state::shortcuts::Modifiers;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn input_source_change_drops_the_cached_shift_layer_and_bumps_the_epoch() {
+        let held = ardia_state::shortcuts::ShiftLayer::from_keys([('1', '"')]);
+        hold_shift_layer(held.clone());
+        assert_eq!(live_shift_layer(), held);
+        let epoch = shift_layer_epoch();
+        mac::input_source_changed(None);
+        assert_eq!(shift_layer_epoch(), epoch.wrapping_add(1));
+        assert_ne!(
+            live_shift_layer(),
+            held,
+            "a layout change must re-read the keyboard instead of serving the cached layer"
+        );
+    }
 
     const US_KEYS: [(u16, char); 47] = [
         (0x00, 'a'),

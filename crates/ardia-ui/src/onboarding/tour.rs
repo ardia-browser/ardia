@@ -339,10 +339,6 @@ impl Sprung {
         self.from + (self.to - self.from) * progress
     }
 
-    fn settled(&self, now: Instant) -> bool {
-        now.saturating_duration_since(self.start).as_secs_f64() >= SMOOTH.settling_time(0.001)
-    }
-
     fn aim(&mut self, to: f32, now: Instant) {
         if (self.to - to).abs() > 0.01 {
             *self = Sprung {
@@ -575,7 +571,7 @@ pub fn overlay(c: &Chrome, emit: &Emit, window: &mut Window, cx: &mut App) -> Op
                     .text_size(px(crate::primitives::tokens::type_size::body()))
                     .text_color(p.text_tertiary)
                     .on_click(move |_, window, cx| skip.send(Msg::command("tour:end"), window, cx))
-                    .child("Skip Tour"),
+                    .child(crate::i18n::t("Skip Tour")),
             )
         })
         .child(div().flex_1())
@@ -707,13 +703,6 @@ pub fn shown(cx: &App) -> Option<Shown> {
         index: state.index,
         target: state.target,
     })
-}
-
-pub fn springs_settled(cx: &App) -> bool {
-    let now = Instant::now();
-    cx.try_global::<TourState>()
-        .and_then(|s| s.springs)
-        .is_none_or(|springs| springs.iter().all(|s| s.settled(now)))
 }
 
 #[cfg(test)]

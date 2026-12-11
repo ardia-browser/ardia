@@ -4,8 +4,8 @@ use std::collections::HashMap;
 use ardia_state::WindowId;
 use ardia_theme::layout::panel;
 use gpui::{
-    AnyElement, Bounds, Hsla, IntoElement, ParentElement, Pixels, Styled, canvas, div, prelude::*,
-    rgba,
+    AnyElement, Bounds, Corners, Hsla, IntoElement, ParentElement, Pixels, Styled, canvas, div,
+    prelude::*, rgba,
 };
 
 use crate::host_data::ExtensionPopupView;
@@ -17,7 +17,6 @@ pub const POPUP_MIN: (f32, f32) = (25.0, 25.0);
 pub const POPUP_MAX: (f32, f32) = (800.0, 600.0);
 pub const POPUP_EDGE: f32 = 8.0;
 pub const POPUP_GAP: f32 = 6.0;
-pub const MANAGE_URL: &str = "chrome://extensions";
 pub const WEB_STORE_URL: &str = "https://chromewebstore.google.com/category/extensions";
 
 thread_local! {
@@ -89,6 +88,10 @@ pub fn popup_size(popup: &ExtensionPopupView) -> (f32, f32) {
     )
 }
 
+pub fn popup_corners() -> Corners<Pixels> {
+    Corners::all(px(panel::RADIUS))
+}
+
 pub fn popup_origin(anchor: (f32, f32, f32, f32), width: f32, window_width: f32) -> (f32, f32) {
     let (x, y, w, h) = anchor;
     let right = x + w - width;
@@ -143,7 +146,7 @@ pub fn extension_popup(
                 .size_full()
                 .rounded(px(panel::RADIUS))
                 .overflow_hidden()
-                .bg(gpui::white())
+                .bg(c.p.card)
                 .children(body),
         );
     let card = if sized {

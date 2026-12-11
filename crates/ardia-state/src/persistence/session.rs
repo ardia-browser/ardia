@@ -1,6 +1,6 @@
 use crate::closed::{ClosedGroup, ClosedLists, ClosedTab, ClosedWindow, ParkedPins};
 use crate::groups::{FOLDER_LOOKS, TabGroup, bounded_folder_looks};
-use crate::ids::{GroupId, ProfileId, SplitId, TabId, WindowId};
+use crate::ids::{ContainerId, GroupId, ProfileId, SplitId, TabId, WindowId};
 use crate::json::Fields;
 use crate::model::Millis;
 use crate::persistence::migrations::{ROW_KEYS, SESSION_VERSION, listed_rows, migrate_session};
@@ -307,10 +307,23 @@ pub fn session_from_doc(mut doc: Map<String, Value>, options: LoadOptions) -> (S
             None => dropped += 1,
         }
     }
-    let tabs: Vec<Tab> = rows(&mut doc, "tabs", Tab::row_is_valid, &mut dropped);
+    let owned_container = |profile: &ProfileId, container: &mut Option<ContainerId>| {
+        let listed = container.as_ref().is_none_or(|container| {
+            profiles
+                .get(profile)
+                .is_some_and(|owner| owner.container(container).is_some())
+        });
+        if !listed {
+            *container = None;
+        }
+    };
+    let mut tabs: Vec<Tab> = rows(&mut doc, "tabs", Tab::row_is_valid, &mut dropped);
+    for tab in &mut tabs {
+        owned_container(&tab.profile_id, &mut tab.container_id);
+    }
     let groups: Vec<TabGroup> = rows(&mut doc, "groups", TabGroup::row_is_valid, &mut dropped);
     let splits: Vec<SplitView> = rows(&mut doc, "splits", SplitView::row_is_valid, &mut dropped);
-    let closed = ClosedLists {
+    let mut closed = ClosedLists {
         tabs: rows(
             &mut doc,
             "closedTabs",
@@ -345,11 +358,18 @@ pub fn session_from_doc(mut doc: Map<String, Value>, options: LoadOptions) -> (S
     };
     let parked_raw = object(&mut doc, "parkedPins");
     let parked_listed = parked_raw.len();
-    let parked_pins: IndexMap<ProfileId, ParkedPins> = parked_raw
+    let mut parked_pins: IndexMap<ProfileId, ParkedPins> = parked_raw
         .into_iter()
         .filter(|(p, park)| crate::ids::is_own_id(p) && ParkedPins::row_is_valid(park))
         .filter_map(|(p, park)| Some((ProfileId::new(p), serde_json::from_value(park).ok()?)))
         .collect();
+    for snapshot in closed.snapshots_mut().chain(
+        parked_pins
+            .values_mut()
+            .flat_map(|park| park.tabs.iter_mut().map(|parked| &mut parked.snapshot)),
+    ) {
+        owned_container(&snapshot.profile_id, &mut snapshot.container_id);
+    }
     dropped += parked_listed - parked_pins.len();
     let keyed = |listed: usize, kept: usize, dropped: &mut usize| *dropped += listed - kept;
     let windows_listed = windows.len();
@@ -903,7 +923,7 @@ mod tests {
 
     fn sample() -> Value {
         json!({
-            "version": 11,
+            "version": 12,
             "profiles": {"default": {"id": "default", "name": "Personal", "color": "plum", "icon": null, "createdAt": 0}},
             "profileOrder": ["default", "__proto__"],
             "settings": {"pageFrame": 4, "futureSetting": 1},
@@ -1033,7 +1053,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let data_dir = DataDir::new(dir.path());
         data_dir
-            .write_atomic(SESSION, b"{\"version\": 12, \"windows\": []}")
+            .write_atomic(SESSION, b"{\"version\": 13, \"windows\": []}")
             .unwrap();
         let (_, report, mut files) = load_plain(&data_dir);
         assert!(report.newer_build);
@@ -1041,7 +1061,7 @@ mod tests {
         files.save("{\"version\":11}", NOW).unwrap();
         assert_eq!(
             data_dir.read(SESSION, 1000).unwrap().unwrap(),
-            b"{\"version\": 12, \"windows\": []}"
+            b"{\"version\": 13, \"windows\": []}"
         );
         assert!(data_dir.exists(&older_build_document()));
     }
@@ -1122,7 +1142,7 @@ mod tests {
     fn a_broken_older_build_session_is_kept_aside_before_it_is_replaced() {
         let dir = tempfile::tempdir().unwrap();
         let data_dir = DataDir::new(dir.path());
-        let newer = b"{\"version\": 12.0, \"windows\": []}";
+        let newer = b"{\"version\": 13.0, \"windows\": []}";
         data_dir.write_atomic(SESSION, newer).unwrap();
         data_dir
             .write_atomic(&older_build_document(), b"{\"version\":")
@@ -1130,11 +1150,11 @@ mod tests {
         let (_, report, mut files) = load_plain(&data_dir);
         assert!(
             report.newer_build,
-            "an integral 12.0 is still a newer build"
+            "an integral 13.0 is still a newer build"
         );
         assert_eq!(report.problem, Some("invalid"));
         files.save("{\"version\":11}", NOW).unwrap();
-        let asides = data_dir.list("session-older-build-v11-unreadable-");
+        let asides = data_dir.list("session-older-build-v12-unreadable-");
         assert_eq!(asides.len(), 1);
         assert_eq!(
             data_dir.read(&asides[0], 100).unwrap().unwrap(),
@@ -1166,7 +1186,7 @@ mod tests {
         assert!(report.dropped_rows > 0);
         assert!(files.keeps_aside());
         files.save("{\"version\":11}", NOW).unwrap();
-        let asides = data_dir.list("session-older-build-v11-unreadable-");
+        let asides = data_dir.list("session-older-build-v12-unreadable-");
         assert_eq!(
             data_dir.read(&asides[0], 1 << 20).unwrap().unwrap(),
             partial.as_bytes()

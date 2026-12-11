@@ -6,6 +6,7 @@
 
 #import "ArdiaCore.h"
 #import "answers.h"
+#import "code_range.h"
 #import "bridge.h"
 #import "pip/ACPiPHost.h"
 #import "capture/ACCapture.h"
@@ -265,9 +266,21 @@ std::atomic<bool> gGuardInstalled{false};
 
 NSString *const kBadArgument = @"ArdiaBadArgument";
 NSString *const kUnknownProfile = @"ArdiaUnknownProfile";
+NSString *const kUnsupported = @"ArdiaUnsupported";
 
 [[noreturn]] void Bad(NSString *what) {
   @throw [NSException exceptionWithName:kBadArgument reason:what userInfo:nil];
+}
+
+NSString *ContainerOf(NSDictionary *args) {
+  NSString *container = args[@"container"];
+  return [container isKindOfClass:NSString.class] && container.length ? container : nil;
+}
+
+void NeedContainers(id target, SEL selector) {
+  if (![target respondsToSelector:selector]) {
+    @throw [NSException exceptionWithName:kUnsupported reason:@"this engine build has no tab containers" userInfo:nil];
+  }
 }
 
 NSString *Text(const char *text) {
@@ -1697,6 +1710,10 @@ static void EmitTitle(ArdiaCoreTab *tab, NSString *event) {
   Emit(@{@"event" : @"preferredSize", @"tab" : @(TabIdent(tab)), @"width" : @(size.width), @"height" : @(size.height)});
 }
 
+- (void)tab:(ArdiaCoreTab *)tab resizeAcknowledgedAfter:(double)milliseconds {
+  Emit(@{@"event" : @"resizeAck", @"tab" : @(TabIdent(tab)), @"ms" : @(milliseconds)});
+}
+
 - (void)tab:(ArdiaCoreTab *)tab externalAppRequest:(NSDictionary<NSString *, id> *)request {
   if ([ABPopupWindow askExternalApp:request forTab:tab]) return;
   if (OptStr(request, @"id").length && OptStr(request, @"app").length) {
@@ -1710,7 +1727,7 @@ static void EmitTitle(ArdiaCoreTab *tab, NSString *event) {
 
 - (void)tab:(ArdiaCoreTab *)tab requestsActivation:(NSString *)reason {
   BOOL fromOtherApp = NO;
-  const BOOL backToTab = ardia_pip::TabRequestedActivationFor(tab, &fromOtherApp);
+  const BOOL backToTab = ardia_pip::TabRequestedActivationFor(tab, [reason isEqualToString:@"pictureInPicture"], &fromOtherApp);
   Emit(@{@"event" : @"activation", @"tab" : @(TabIdent(tab)), @"reason" : backToTab ? @"pictureInPicture" : reason ?: @"", @"fromOtherApp" : @(backToTab && fromOtherApp)});
 }
 
@@ -1890,9 +1907,15 @@ NSMutableSet<ABPopupWindow *> *PopupWindows() {
   [super setFrameSize:size];
   const CGFloat inset = 10, glyph = 16, gap = 5;
   const CGFloat text = ceil(_origin.intrinsicContentSize.height);
-  _glyph.frame = NSMakeRect(inset, floor((size.height - glyph) / 2), glyph, glyph);
+  NSRect glyphTarget = NSMakeRect(inset, floor((size.height - glyph) / 2), glyph, glyph);
+  if (!NSEqualRects(_glyph.frame, glyphTarget)) {
+    _glyph.frame = glyphTarget;
+  }
   const CGFloat left = inset + glyph + gap;
-  _origin.frame = NSMakeRect(left, floor((size.height - text) / 2), MAX(size.width - left - inset, 0), text);
+  NSRect originTarget = NSMakeRect(left, floor((size.height - text) / 2), MAX(size.width - left - inset, 0), text);
+  if (!NSEqualRects(_origin.frame, originTarget)) {
+    _origin.frame = originTarget;
+  }
 }
 
 - (void)drawRect:(NSRect)dirtyRect {
@@ -2255,6 +2278,10 @@ ArdiaBridgeStatus Guarded(Body body) {
         NSLog(@"[ardia-engine] bad argument: %@", exception.reason);
         return ARDIA_BRIDGE_BAD_ARGUMENT;
       }
+      if ([exception.name isEqualToString:kUnsupported]) {
+        NSLog(@"[ardia-engine] unsupported: %@", exception.reason);
+        return ARDIA_BRIDGE_UNSUPPORTED;
+      }
       NSLog(@"[ardia-engine] %@: %@", exception.name, exception.reason);
       return ARDIA_BRIDGE_FAILED;
     }
@@ -2312,6 +2339,9 @@ NSDictionary<NSString *, EngineOp> *EngineOps() {
       @"videoUpscalingState" : ^id(ArdiaCoreEngine *, NSDictionary *) { return [E videoUpscalingState] ?: @{}; },
       @"desktopCaptureAudio" : ^id(ArdiaCoreEngine *, NSDictionary *) { return [E desktopCaptureAudio] ?: @{}; },
       @"pagesPickDisplayMedia" : ^id(ArdiaCoreEngine *, NSDictionary *) { return @([E pagesPickDisplayMedia]); },
+      @"nativeDisplayPicker" : ^id(ArdiaCoreEngine *, NSDictionary *) {
+        return [E respondsToSelector:@selector(nativeDisplayPicker)] ? @([E nativeDisplayPicker]) : @NO;
+      },
       @"isTracing" : ^id(ArdiaCoreEngine *, NSDictionary *) { return @([E isTracing]); },
       @"holdTabsForCli" : ^id(ArdiaCoreEngine *, NSDictionary *a) {
         NSMutableArray<ArdiaCoreTab *> *tabs = [NSMutableArray array];
@@ -2386,6 +2416,12 @@ NSDictionary<NSString *, EngineOp> *EngineOps() {
       },
       @"allowDesktopCapture" : ^id(ArdiaCoreEngine *, NSDictionary *a) {
         [E allowDesktopCapture:Str(a, @"sourceId") tab:NeedTab(a, @"tab") frame:OptStr(a, @"frame") origin:OptStr(a, @"origin") audio:OptStr(a, @"audio")];
+        return nil;
+      },
+      @"closeNativeDisplaySource" : ^id(ArdiaCoreEngine *, NSDictionary *a) {
+        if ([E respondsToSelector:@selector(closeNativeDisplaySource:)]) {
+          [E closeNativeDisplaySource:Str(a, @"sourceId")];
+        }
         return nil;
       },
       @"setPagesPickDisplayMedia" : ^id(ArdiaCoreEngine *, NSDictionary *a) {
@@ -2487,10 +2523,6 @@ NSDictionary<NSString *, ProfileOp> *ProfileOps() {
       @"loadComponentExtension" : ^id(ArdiaCoreEngine *, ArdiaCoreProfile *profile, NSDictionary *a) {
         return [profile loadComponentExtension:Str(a, @"path")];
       },
-      @"unloadComponentExtension" : ^id(ArdiaCoreEngine *, ArdiaCoreProfile *profile, NSDictionary *a) {
-        [profile unloadComponentExtension:Str(a, @"extensionId")];
-        return nil;
-      },
       @"warmSpareRenderer" : ^id(ArdiaCoreEngine *, ArdiaCoreProfile *profile, NSDictionary *) {
         [profile warmSpareRenderer];
         return nil;
@@ -2582,18 +2614,31 @@ NSDictionary<NSString *, WindowOp> *WindowOps() {
         return nil;
       },
       @"openTab" : ^id(ArdiaCoreWindow *window, NSDictionary *a) {
-        return @(TabIdent([window openTab:Str(a, @"url") profile:NeedProfile(a, @"profile") foreground:Flag(a, @"foreground")]));
+        NSString *container = ContainerOf(a);
+        if (!container) {
+          return @(TabIdent([window openTab:Str(a, @"url") profile:NeedProfile(a, @"profile") foreground:Flag(a, @"foreground")]));
+        }
+        NeedContainers(window, @selector(openTab:profile:foreground:container:));
+        return @(TabIdent([window openTab:Str(a, @"url") profile:NeedProfile(a, @"profile") foreground:Flag(a, @"foreground") container:container]));
       },
       @"openExtensionView" : ^id(ArdiaCoreWindow *window, NSDictionary *a) {
         ArdiaCoreTab *tab = [window openExtensionView:Str(a, @"url") profile:NeedProfile(a, @"profile") kind:Str(a, @"kind")];
         return tab ? @(TabIdent(tab)) : nil;
       },
       @"restoreTab" : ^id(ArdiaCoreWindow *window, NSDictionary *a) {
-        ArdiaCoreTab *tab = [window restoreTab:OptStr(a, @"state") profile:NeedProfile(a, @"profile") foreground:Flag(a, @"foreground")];
+        NSString *container = ContainerOf(a);
+        if (container) NeedContainers(window, @selector(restoreTab:profile:foreground:container:));
+        ArdiaCoreTab *tab = container
+            ? [window restoreTab:OptStr(a, @"state") profile:NeedProfile(a, @"profile") foreground:Flag(a, @"foreground") container:container]
+            : [window restoreTab:OptStr(a, @"state") profile:NeedProfile(a, @"profile") foreground:Flag(a, @"foreground")];
         return tab ? @(TabIdent(tab)) : nil;
       },
       @"duplicateTab" : ^id(ArdiaCoreWindow *window, NSDictionary *a) {
-        ArdiaCoreTab *tab = [window duplicateTab:NeedTab(a, @"source") profile:NeedProfile(a, @"profile") foreground:Flag(a, @"foreground")];
+        NSString *container = ContainerOf(a);
+        if (container) NeedContainers(window, @selector(duplicateTab:profile:foreground:container:));
+        ArdiaCoreTab *tab = container
+            ? [window duplicateTab:NeedTab(a, @"source") profile:NeedProfile(a, @"profile") foreground:Flag(a, @"foreground") container:container]
+            : [window duplicateTab:NeedTab(a, @"source") profile:NeedProfile(a, @"profile") foreground:Flag(a, @"foreground")];
         return tab ? @(TabIdent(tab)) : nil;
       },
       @"adoptTab" : ^id(ArdiaCoreWindow *window, NSDictionary *a) { return @((NSInteger)[window adoptTab:NeedTab(a, @"tab")]); },
@@ -2738,10 +2783,6 @@ NSDictionary<NSString *, TabOp> *TabOps() {
         [tab zoomStep:Int(a, @"direction")];
         return nil;
       },
-      @"setFrozen" : ^id(ArdiaCoreTab *tab, NSDictionary *a) {
-        tab.frozen = Flag(a, @"frozen");
-        return nil;
-      },
       @"resolveUnresponsive" : ^id(ArdiaCoreTab *tab, NSDictionary *a) {
         [tab resolveUnresponsive:Flag(a, @"terminate")];
         return nil;
@@ -2808,10 +2849,6 @@ NSDictionary<NSString *, TabOp> *TabOps() {
       },
       @"resolveAutofillPrompt" : ^id(ArdiaCoreTab *tab, NSDictionary *a) {
         [tab resolveAutofillPrompt:(NSInteger)Integer(a, @"promptId", NSIntegerMin, NSIntegerMax) action:Str(a, @"action")];
-        return nil;
-      },
-      @"setPageBackgroundColor" : ^id(ArdiaCoreTab *tab, NSDictionary *a) {
-        tab.pageBackgroundColor = ColorFrom(a[@"color"]);
         return nil;
       },
       @"setPageColor" : ^id(ArdiaCoreTab *tab, NSDictionary *a) {
@@ -2989,6 +3026,13 @@ extern "C" bool ardia_bridge_reports_profile_acquisition(void) {
          [ABEngineDelegate instancesRespondToSelector:@selector(engineDidAcquireProfileAtPath:)];
 }
 
+extern "C" bool ardia_bridge_supports_native_display_picker(void) {
+  Class engine = EngineClass();
+  return engine && [engine respondsToSelector:@selector(nativeDisplayPicker)] &&
+         [engine respondsToSelector:@selector(pickNativeDisplaySource:completion:)] &&
+         [engine respondsToSelector:@selector(closeNativeDisplaySource:)];
+}
+
 extern "C" void ardia_bridge_set_profile_acquired(int32_t (*acquired)(const char *user_data_dir)) {
   gProfileAcquired = acquired;
 }
@@ -3066,6 +3110,14 @@ extern "C" ArdiaBridgeStatus ardia_bridge_engine_async(const char *json, uint64_
                }];
     } else if ([op isEqualToString:@"beginTracing"]) {
       [EngineClass() beginTracing:^(BOOL started) { [done finish:@{@"started" : @(started)}]; }];
+    } else if ([op isEqualToString:@"pickNativeDisplaySource"]) {
+      Class engineClass = EngineClass();
+      if ([engineClass respondsToSelector:@selector(pickNativeDisplaySource:completion:)]) {
+        [engineClass pickNativeDisplaySource:Flag(args, @"window")
+                                  completion:^(NSString *source) { [done finish:@{@"source" : source ?: NSNull.null}]; }];
+      } else {
+        [done finish:@{@"source" : NSNull.null}];
+      }
     } else if ([op isEqualToString:@"endTracing"]) {
       [EngineClass() endTracing:Flag(args, @"keep")
                      completion:^(NSString *path) { [done finish:@{@"path" : path ?: NSNull.null}]; }];
@@ -3096,6 +3148,9 @@ extern "C" ArdiaBridgeStatus ardia_bridge_profile_async(uint64_t profileId, cons
     if (!gStarted || !engine) return ARDIA_BRIDGE_NOT_STARTED;
     ArdiaCoreProfile *profile = ProfileFor(profileId);
     if (!profile) return ARDIA_BRIDGE_UNKNOWN_PROFILE;
+    if ([op isEqualToString:@"container_clear"] || [op isEqualToString:@"container_delete"]) {
+      NeedContainers(profile, @selector(deleteContainer:completion:));
+    }
     ABCompletion *done = [[ABCompletion alloc] initWithRequest:request];
     if ([op isEqualToString:@"offTheRecord"]) {
       [engine offTheRecordProfileFor:profile
@@ -3115,6 +3170,22 @@ extern "C" ArdiaBridgeStatus ardia_bridge_profile_async(uint64_t profileId, cons
       [profile clearBrowsingData:Strings(args, @"types")
                            since:date
                       completion:^{ [done finish:@{}]; }];
+    } else if ([op isEqualToString:@"container_clear"]) {
+      [profile clearContainer:Str(args, @"container")
+                        types:Strings(args, @"types")
+                      sinceMs:OptNum(args, @"since", 0)
+                      untilMs:OptNum(args, @"until", 0)
+                       origin:OptStr(args, @"origin")
+                   completion:^(BOOL cleared) {
+                     if (cleared) [done finish:@{@"ok" : @YES}];
+                     else [done fail:@"container data could not be cleared"];
+                   }];
+    } else if ([op isEqualToString:@"container_delete"]) {
+      [profile deleteContainer:Str(args, @"container")
+                    completion:^(BOOL deleted) {
+                      if (deleted) [done finish:@{@"ok" : @YES}];
+                      else [done fail:@"container data could not be removed"];
+                    }];
     } else if ([op isEqualToString:@"fetchIcon"]) {
       const int64_t maxBytes = Integer(args, @"maxBytes", 0, 1LL << 40);
       [profile fetchIcon:Str(args, @"url")
@@ -3415,9 +3486,9 @@ struct OwnPanel {
 };
 
 bool FromChromium() {
-  for (NSString *frame in NSThread.callStackSymbols)
-    if ([frame containsString:@"Chromium Framework"]) return true;
-  return false;
+  static ardia_code_range::CodeRange chromium;
+  if (!chromium.end) chromium = ardia_code_range::TextOfImageHolding((__bridge const void *)WindowClass());
+  return ardia_code_range::AnyAddressIn(chromium, NSThread.callStackReturnAddresses);
 }
 
 uint64_t ParentIdent(NSWindow *parent) {
@@ -3447,9 +3518,9 @@ void ReturnPicks(NSSavePanel *panel, NSArray<NSURL *> *picks) {
 
 bool Answered(NSSavePanel *panel, NSWindow *parent, NSModalResponse *response) {
   if (gOwnPanels > 0 || !parent || !Hosted()) return false;
+  if ([panel isKindOfClass:NSOpenPanel.class]) return false;
   const uint64_t window = ParentIdent(parent);
   if (!window || !FromChromium()) return false;
-  if ([panel isKindOfClass:NSOpenPanel.class]) return false;
   NSArray<NSString *> *paths = ardia_answers::ChosenPaths(Answer(@{
     @"question" : @"armedFilePanel",
     @"window" : @(window),
@@ -4050,8 +4121,9 @@ NSAlert *BuildAlert(NSDictionary *spec, NSTextField *__autoreleasing *field) {
   }
   id fieldSpec = spec[@"field"];
   if ([fieldSpec isKindOfClass:NSDictionary.class]) {
-    NSTextField *text = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 260, 24)];
-    text.stringValue = OptStr(fieldSpec, @"value") ?: @"";
+    NSTextField *text = [NSTextField textFieldWithString:OptStr(fieldSpec, @"value") ?: @""];
+    text.frame = NSMakeRect(0, 0, 340, 24);
+    text.usesSingleLineMode = YES;
     text.placeholderString = OptStr(fieldSpec, @"placeholder");
     alert.accessoryView = text;
     if (field) *field = text;
@@ -4232,7 +4304,14 @@ extern "C" ArdiaBridgeStatus ardia_bridge_alert_describe(const char *json, char 
       @"buttons" : buttons,
       @"cancel" : EscapeButton(alert),
       @"suppression" : alert.showsSuppressionButton ? alert.suppressionButton.title : NSNull.null,
-      @"field" : field ? @{@"value" : field.stringValue ?: @"", @"placeholder" : field.placeholderString ?: @""} : NSNull.null,
+      @"field" : field ? @{
+        @"value" : field.stringValue ?: @"",
+        @"placeholder" : field.placeholderString ?: @"",
+        @"width" : @(NSWidth(field.frame)),
+        @"singleLine" : @(field.usesSingleLineMode),
+        @"scrollable" : @(field.cell.isScrollable),
+        @"wraps" : @(field.cell.wraps),
+      } : NSNull.null,
     });
     return ARDIA_BRIDGE_OK;
   });
@@ -4456,9 +4535,7 @@ NSArray<NSString *> *DocumentURLs(NSAppleEventDescriptor *event) {
 }
 
 - (void)reopen:(NSAppleEventDescriptor *)event withReply:(NSAppleEventDescriptor *)reply {
-  bool visible = false;
-  for (NSWindow *window in NSApp.windows) visible = visible || window.isVisible;
-  Emit(@{@"event" : @"reopen", @"visible" : @(visible)});
+  Emit(@{@"event" : @"reopen"});
 }
 
 @end

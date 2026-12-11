@@ -13,7 +13,7 @@ use gpui::{
     TestAppContext, VisualTestContext, Window, WindowHandle, point, px,
 };
 
-use super::support::chord;
+use super::support::{SteppedClock, chord};
 use crate::host::{DownloadSettings, OfficialPlugin, OfficialPluginState};
 use crate::host_data::{
     HostTopics, ImportBrowser, ImportBrowserProfile, ImportProgress, ImportStage, StageState,
@@ -35,19 +35,6 @@ use crate::{
     OpenWindowTarget, UiHost, bind_global_keybindings, keybindings, open_import_window,
     open_little_ardia_window, open_onboarding_window, open_settings_window,
 };
-
-struct ClockGuard;
-
-impl Drop for ClockGuard {
-    fn drop(&mut self) {
-        motion_clock::run_freely();
-    }
-}
-
-fn stepped_clock() -> ClockGuard {
-    motion_clock::step_by_hand();
-    ClockGuard
-}
 
 struct Win<'a, V: 'static> {
     host: Arc<MockUiHost>,
@@ -499,6 +486,82 @@ fn settings_popups_pick_values_and_use_native_menus_when_available(cx: &mut Test
     }
 }
 
+#[gpui::test]
+fn sidebar_text_size_slider_keys_and_menu_resize_the_sidebar_live(cx: &mut TestAppContext) {
+    use ardia_theme::SidebarTextSize;
+    use ardia_theme::layout::sidebar;
+    let shown = |s: &mut Win<'_, SettingsWindowView>| {
+        let size = s.cfg().sidebar_text_size;
+        let saved = s.cfg().get("sidebarTextSize");
+        (size.pt(), saved, sidebar::row_height())
+    };
+    let mut s = Win::settings_on(cx, "settings-pane:Appearance");
+    s.reveal("appearance.sidebarTextSize");
+    assert_eq!(shown(&mut s), (13, Some("default".into()), 34.0));
+    assert!(!s.has("sidebar-text-size-reset"));
+
+    let slider = s.bounds("slider:sidebarTextSize").expect("slider");
+    s.click_at(point(slider.right() - px(8.), slider.center().y));
+    assert_eq!(shown(&mut s), (20, Some(20.into()), 52.0));
+    let slider = s.bounds("slider:sidebarTextSize").expect("slider");
+    s.click_at(point(slider.left() + px(8.), slider.center().y));
+    assert_eq!(shown(&mut s), (11, Some(11.into()), 29.0));
+    assert!(s.has("sidebar-text-size-reset"));
+
+    let ring_on_slider = |s: &mut Win<'_, SettingsWindowView>| {
+        let slider = s.bounds("slider:sidebarTextSize").expect("slider");
+        s.bounds("focus-ring")
+            .is_some_and(|ring| (ring.center().y - slider.center().y).abs() < px(2.))
+    };
+    let mut tabs = 0;
+    while !ring_on_slider(&mut s) {
+        assert!(tabs < 400, "Tab never reaches the sidebar text size slider");
+        s.keys("tab");
+        tabs += 1;
+    }
+    for (key, points) in [("right", 12), ("right", 13), ("right", 14), ("left", 13)] {
+        s.keys(key);
+        assert_eq!(s.cfg().sidebar_text_size.pt(), points, "{key}");
+    }
+    assert_eq!(shown(&mut s), (13, Some("default".into()), 34.0));
+    s.keys("end");
+    assert_eq!(shown(&mut s), (20, Some(20.into()), 52.0));
+    s.keys("home");
+    assert_eq!(s.cfg().sidebar_text_size.pt(), 11);
+
+    s.host.take_calls();
+    s.host.set_menu_pick(Some(Some("15".into())));
+    s.click("popup:appearance.sidebarTextSize");
+    let menus = s.map_calls(|c| match c {
+        HostCall::ShowMenu(it) => Some(it),
+        _ => None,
+    });
+    let listed: Vec<_> = menus[0]
+        .iter()
+        .map(|i| (i.id.as_str(), i.title.as_str(), i.checked))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("11", "11 pt", true),
+            ("12", "12 pt", false),
+            ("13", "Default", false),
+            ("14", "14 pt", false),
+            ("15", "Large", false),
+            ("16", "16 pt", false),
+            ("17", "Larger", false),
+            ("18", "18 pt", false),
+            ("19", "19 pt", false),
+            ("20", "20 pt", false),
+        ]
+    );
+    assert_eq!(shown(&mut s), (15, Some("large".into()), 39.0));
+    s.click("sidebar-text-size-reset");
+    assert_eq!(shown(&mut s), (13, Some("default".into()), 34.0));
+    assert_eq!(s.cfg().sidebar_text_size, SidebarTextSize::DEFAULT);
+    assert!(!s.has("sidebar-text-size-reset"));
+}
+
 struct DrawnAs;
 
 impl DrawnAs {
@@ -947,7 +1010,7 @@ fn onboarding_intro_privacy_and_theme_fade_work_end_to_end(cx: &mut TestAppConte
     });
     assert_eq!(state, (1, true, None));
 
-    let _clock = stepped_clock();
+    let _clock = SteppedClock::start();
     motion_clock::advance(Duration::from_secs(10));
     let mut o = Win::onboarding(cx, |_| {});
     let probe = |o: &mut Win<'_, OnboardingWindowView>| {
@@ -964,7 +1027,7 @@ fn onboarding_intro_privacy_and_theme_fade_work_end_to_end(cx: &mut TestAppConte
 
 #[gpui::test]
 fn the_plugins_step_installs_the_picked_plugins_then_continues(cx: &mut TestAppContext) {
-    let _clock = stepped_clock();
+    let _clock = SteppedClock::start();
     let cli = official_cli("Drive Ardia from your terminal or an agent.", Some("0.7.0"));
     let mut o = Win::onboarding(cx, |h| {
         h.set_official_plugins(Some(cli), Some("offline".into()))
@@ -992,6 +1055,41 @@ fn the_plugins_step_installs_the_picked_plugins_then_continues(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn onboarding_at_outro_does_not_requery_official_plugins_on_every_redraw(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let mut cli = official_cli("Drive Ardia from your terminal or an agent.", Some("0.8.0"));
+    cli[0].state = crate::host::OfficialPluginState::Installed;
+    let mut o = Win::onboarding(cx, |h| h.set_official_plugins(Some(cli), None));
+    o.update(|v, _, cx| {
+        v.flow.go_to(Step::Outro, 0);
+        cx.notify();
+    });
+    o.settle();
+    o.host.reset_official_plugins_calls();
+    for _ in 0..4 {
+        o.update(|_, _, cx| cx.notify());
+        o.settle();
+    }
+    assert_eq!(
+        o.host.official_plugins_calls(),
+        0,
+        "redraws at Outro must not re-query official_plugins"
+    );
+    let updated = official_cli("Drive Ardia from your terminal or an agent.", Some("0.9.0"));
+    o.host.set_official_plugins(Some(updated), None);
+    o.settle();
+    assert_eq!(
+        o.host.official_plugins_calls(),
+        1,
+        "a PLUGINS host change refreshes the cached catalog once"
+    );
+    o.host.reset_official_plugins_calls();
+    o.update(|_, _, cx| cx.notify());
+    o.settle();
+    assert_eq!(o.host.official_plugins_calls(), 0);
+}
+
+#[gpui::test]
 fn onboarding_imports_watch_only_their_own_run_and_keep_completed_results(cx: &mut TestAppContext) {
     fn start_safari(cx: &mut TestAppContext) -> Win<'_, OnboardingWindowView> {
         let prev = Some(import_run(7, "Chrome", true));
@@ -1004,8 +1102,12 @@ fn onboarding_imports_watch_only_their_own_run_and_keep_completed_results(cx: &m
     let init = o.read(|v| (v.importing, v.this_import().is_some()));
     assert_eq!(init, (Some(Source::Safari), false));
     let pref =
-        o.cx.update(|cx| cx.try_global::<PreferredSource>().map(|p| p.0.clone()));
-    assert_eq!(pref.as_deref(), Some("safari"));
+        o.cx.update(|cx| cx.try_global::<PreferredSource>().cloned());
+    let wanted = PreferredSource {
+        id: "safari".to_owned(),
+        name: "Safari".to_owned(),
+    };
+    assert_eq!(pref, Some(wanted));
     o.app_update(|cx| cx.set_global(ImportWindowOpen(false)));
     assert_eq!(o.read(|v| v.importing), None);
 

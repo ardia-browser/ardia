@@ -6,7 +6,7 @@ import Animated, { cancelAnimation, runOnJS, useAnimatedStyle, useSharedValue, w
 import { rowDeletes, rowOffset } from "../../lib/sheetDrag";
 import { haptic, prepareHaptic } from "../../state/app/haptics";
 import { useReduceMotion } from "./contrast";
-import { motionTokens, tabsMotion } from "./motion";
+import { motionTokens, tabsMotion, velocityTowards } from "./motion";
 import { Symbol } from "./Symbol";
 import { useTheme } from "./theme";
 import { font, ink, space, swipeDeleteLayout } from "./tokens";
@@ -52,7 +52,7 @@ export function SwipeToDelete({ onDelete, revealsOnly = false, children }: { onD
           if (revealsOnly) {
             const target = offset < -swipeDeleteLayout.revealWidth / 2 ? -swipeDeleteLayout.revealWidth : 0;
             committedX.value = target;
-            const velocity = x.value === target ? 0 : event.velocityX;
+            const velocity = velocityTowards(x.value, target, event.velocityX);
             x.value = reduceMotion ? target : withSpring(target, { ...tabsMotion.settle, velocity, overshootClamping: true });
             return;
           }
@@ -85,7 +85,6 @@ export function SwipeToDelete({ onDelete, revealsOnly = false, children }: { onD
   );
   const row = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }] }));
   const under = useAnimatedStyle(() => ({ opacity: x.value < 0 ? 1 : 0 }));
-  const trash = useAnimatedStyle(() => ({ transform: [{ scale: reduceMotion ? 1 : withSpring(armed.value ? 1 : TRASH_RESTING_SCALE, tabsMotion.settle) }] }), [reduceMotion]);
   return (
     <GestureDetector gesture={swipe}>
       <View
@@ -115,9 +114,7 @@ export function SwipeToDelete({ onDelete, revealsOnly = false, children }: { onD
               <Text style={styles.revealText}>Delete</Text>
             </Press>
           ) : (
-            <Animated.View style={trash}>
-              <Symbol name="trash" size={swipeDeleteLayout.glyph} color={ink.white} />
-            </Animated.View>
+            <Symbol name="trash" size={swipeDeleteLayout.glyph} color={ink.white} />
           )}
         </Animated.View>
         <Animated.View style={row}>{children}</Animated.View>
@@ -126,10 +123,8 @@ export function SwipeToDelete({ onDelete, revealsOnly = false, children }: { onD
   );
 }
 
-const TRASH_RESTING_SCALE = 0.85;
-
 const styles = StyleSheet.create({
   under: { alignItems: "flex-end", justifyContent: "center", paddingHorizontal: space.xl },
-  reveal: { position: "absolute", right: 0, top: 0, bottom: 0, width: swipeDeleteLayout.revealWidth, alignItems: "center", justifyContent: "center" },
+  reveal: { position: "absolute", right: 0, top: 0, bottom: 0, height: "100%", width: swipeDeleteLayout.revealWidth, alignItems: "center", justifyContent: "center" },
   revealText: { ...font.body, color: ink.white, fontWeight: "600" },
 });

@@ -4,7 +4,6 @@ on:
   pull_request:
     paths: &rust
       - "packages/core-rs/**"
-      - "packages/plugin-broker/**"
       - "packages/sync/tests/fixtures/**"
       - "packages/sync/ios/Core/Wordlist.swift"
       - "packages/phone/android/src/main/java/com/ardia/sync/core/Wordlist.kt"
@@ -34,6 +33,7 @@ on:
       - "scripts/windows/sign-update.test.mjs"
       - "scripts/security/hostile-inputs.mjs"
       - ".github/workflows/rust.yml"
+      - "scripts/ci/rustup.sh"
       - "scripts/linux/apt-install.sh"
   push:
     branches: [main]
@@ -49,7 +49,7 @@ concurrency:
 jobs:
   gate:
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
@@ -74,7 +74,7 @@ jobs:
     name: Rust check scope
     needs: gate
     if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
@@ -84,7 +84,6 @@ jobs:
       core_macos: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.core_macos == 'true' }}
       core_windows: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.core_windows == 'true' }}
       update_helper: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.update_helper == 'true' }}
-      plugin_broker: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.plugin_broker == 'true' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         if: github.event_name == 'push'
@@ -107,6 +106,7 @@ jobs:
               - "scripts/windows/sign-update*"
               - "scripts/security/hostile-inputs.mjs"
               - ".github/workflows/rust.yml"
+              - "scripts/ci/rustup.sh"
             core_macos:
               - "packages/core-rs/**"
               - "packages/import/ios/Core/**"
@@ -114,6 +114,7 @@ jobs:
               - "packages/sync/ios/Core/Wordlist.swift"
               - "scripts/security/hostile-inputs.mjs"
               - ".github/workflows/rust.yml"
+              - "scripts/ci/rustup.sh"
             core_windows:
               - "packages/core-rs/**"
               - "packages/sync/tests/fixtures/**"
@@ -121,6 +122,7 @@ jobs:
               - "scripts/windows/sign-update*"
               - "scripts/security/hostile-inputs.mjs"
               - ".github/workflows/rust.yml"
+              - "scripts/ci/rustup.sh"
             update_helper:
               - "packages/core-rs/Cargo.*"
               - "packages/core-rs/rust-toolchain.toml"
@@ -130,16 +132,14 @@ jobs:
               - "packages/core-rs/tests/linux-update/**"
               - ".github/actions/linux-update-verify/**"
               - ".github/workflows/rust.yml"
-            plugin_broker:
-              - "packages/plugin-broker/**"
-              - ".github/workflows/rust.yml"
+              - "scripts/ci/rustup.sh"
 
   core-linux:
     name: core-rs (ubuntu-latest)
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.core_linux == 'true' }}
-    runs-on: blacksmith-8vcpu-ubuntu-2404
-    timeout-minutes: 30
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     env:
       BINDGEN_CLI_VERSION: "0.73.2"
     defaults:
@@ -160,7 +160,7 @@ jobs:
           key: core-rs-${{ runner.os }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock', 'packages/core-rs/tests/boringssl/Cargo.lock') }}
           restore-keys: core-rs-${{ runner.os }}-
       - name: Toolchain
-        run: rustup toolchain install && rustup component add llvm-tools && rustc --version && cargo --version
+        run: ../../scripts/ci/rustup.sh toolchain install && ../../scripts/ci/rustup.sh component add llvm-tools && rustc --version && cargo --version
       - name: Format
         run: cargo fmt --check
       - name: Clippy
@@ -269,8 +269,8 @@ jobs:
     name: core-rs (macos-latest)
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.core_macos == 'true' }}
-    runs-on: blacksmith-6vcpu-macos-latest
-    timeout-minutes: 20
+    runs-on: macos-26
+    timeout-minutes: 40
     defaults:
       run:
         shell: bash
@@ -289,7 +289,7 @@ jobs:
           key: core-rs-${{ runner.os }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock') }}
           restore-keys: core-rs-${{ runner.os }}-
       - name: Toolchain
-        run: rustup toolchain install --profile minimal && rustup component add llvm-tools && rustc --version
+        run: ../../scripts/ci/rustup.sh toolchain install --profile minimal && ../../scripts/ci/rustup.sh component add llvm-tools && rustc --version
       - name: Apple and import static libraries
         run: |
           cargo build --locked --release -p ardia-import-ffi -p ardia-apple-ffi
@@ -341,7 +341,7 @@ jobs:
           key: core-rs-${{ runner.os }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock') }}
           restore-keys: core-rs-${{ runner.os }}-
       - name: Toolchain
-        run: rustup toolchain install --profile minimal && rustc --version
+        run: ../../scripts/ci/rustup.sh toolchain install --profile minimal && rustc --version
       - name: Test and release static libraries
         env:
           TMP: ${{ runner.temp }}
@@ -362,7 +362,7 @@ jobs:
     name: Linux update helper and ardia-update-verify in Debian, Ubuntu and Arch
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.update_helper == 'true' }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -393,44 +393,3 @@ jobs:
         run: scripts/linux/update-helper-test.sh
       - name: Linux package dependencies
         run: python3 -I scripts/linux/linux_formats_test.py
-
-  plugin-broker:
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.plugin_broker == 'true' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: blacksmith-4vcpu-ubuntu-2404
-          - runner: blacksmith-4vcpu-ubuntu-2404-arm
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
-    defaults:
-      run:
-        shell: bash
-        working-directory: packages/plugin-broker
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            packages/plugin-broker/target
-          key: plugin-broker-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/plugin-broker/Cargo.lock') }}
-          restore-keys: plugin-broker-${{ runner.os }}-${{ runner.arch }}-
-      - name: Toolchain
-        run: rustup toolchain install 1.100.0 --profile minimal && rustup override set 1.100.0
-      - name: Build
-        run: cargo build --locked --all-targets
-      - name: Test
-        run: cargo test --locked --workspace --lib --bins
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        with:
-          node-version: 24
-      - name: esbuild for the sdk-bench fixture
-        run: npm install --no-save --no-package-lock --prefix . esbuild@0.28.2
-      - name: Plugin host sandbox order and end to end
-        run: cargo test --locked -p ardia-plugin-host --test confine_order --test e2e

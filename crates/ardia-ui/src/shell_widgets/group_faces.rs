@@ -2,8 +2,7 @@ use ardia_shell::{NativeWidget, WidgetContext};
 use ardia_state::groups::GroupColor;
 use ardia_theme::layout::sidebar;
 use gpui::{
-    AnyElement, App, ElementId, IntoElement, ParentElement, SharedString, Styled, Window, div,
-    prelude::*,
+    AnyElement, App, IntoElement, ParentElement, SharedString, Styled, Window, div, prelude::*,
 };
 use serde_json::json;
 
@@ -12,7 +11,7 @@ use crate::scale::px;
 use crate::sidebar::{folders, group_list, model, pinned_grid};
 
 use super::tab_faces::{
-    MAX_FACE_TITLE_BYTES, MAX_FACE_URL_BYTES, SHELL_TILE_GLASS_GROUP, TabFace, face_width,
+    MAX_FACE_TITLE_BYTES, MAX_FACE_URL_BYTES, SHELL_TILE_GLASS_GROUP, TabFace, face_width, named,
     tile_element, tile_style, unstyled, window_look,
 };
 use super::{clip, favicon_element, styled};
@@ -24,10 +23,6 @@ pub(super) const GROUP_COLOR_TYPE: &str = "\"grey\" | \"blue\" | \"red\" | \"yel
 
 fn flag(props: &serde_json::Value, name: &str) -> Option<bool> {
     props.get(name).and_then(serde_json::Value::as_bool)
-}
-
-fn named(id: &ElementId, part: &str) -> ElementId {
-    SharedString::from(format!("{id:?}-{part}")).into()
 }
 
 fn sized<E: Styled>(element: E, cx: &WidgetContext<'_>) -> E {

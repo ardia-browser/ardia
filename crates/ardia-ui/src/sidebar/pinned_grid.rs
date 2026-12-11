@@ -540,6 +540,14 @@ impl TileStyle {
             mode: c.state.settings.shown_selected_top_app(),
         }
     }
+
+    pub(crate) fn ink(&self, p: &crate::look::Palette) -> TileInk {
+        tile_ink_of(p, &self.tokens, self.quiet)
+    }
+
+    pub(crate) fn glass(&self, look: &Look) -> bool {
+        look.glass && !self.quiet
+    }
 }
 
 pub(crate) fn selected_face(theme: IconTheme, look: &Look, mode: SelectedTopApp) -> TileLook {
@@ -620,7 +628,7 @@ pub(crate) fn tile_face(
     let tile_fade = state.hover.unwrap_or_default();
     let radius = sidebar::PINNED_TILE_RADIUS;
     let glass = look.glass;
-    let ink = tile_ink_of(p, &tokens, quiet);
+    let ink = style.ink(p);
     let (hover, pressed) = (ink.hover, ink.pressed);
     let rest = if joined {
         None
@@ -1139,9 +1147,9 @@ pub(crate) fn folder_face(
     open: bool,
     hovered: Option<bool>,
 ) -> gpui::Stateful<gpui::Div> {
-    let (quiet, tokens) = (style.quiet, style.tokens);
-    let glass = look.glass && !quiet;
-    let ink = tile_ink_of(&look.p, &tokens, quiet);
+    let tokens = style.tokens;
+    let glass = style.glass(look);
+    let ink = style.ink(&look.p);
     let (hover, pressed, rest) = (ink.hover, ink.pressed, ink.rest);
     let lit = open || hovered == Some(true);
     tile_frame(id, width, None)

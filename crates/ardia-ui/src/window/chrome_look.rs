@@ -12,6 +12,7 @@ pub struct ChromeLook {
     pub look: Rc<Look>,
     pub settings: Arc<Settings>,
     pub minimalism: bool,
+    pub window_key: gpui::SharedString,
 }
 
 impl ChromeLook {
@@ -20,11 +21,13 @@ impl ChromeLook {
             look: Rc::new(c.look.clone()),
             settings: Arc::clone(&c.state.settings),
             minimalism: crate::sidebar::row_look::quiet(c),
+            window_key: gpui::SharedString::from(c.window.id.as_str().to_owned()),
         }
     }
 
     fn matches(&self, c: &Chrome) -> bool {
         self.minimalism == crate::sidebar::row_look::quiet(c)
+            && self.window_key.as_ref() == c.window.id.as_str()
             && Arc::ptr_eq(&self.settings, &c.state.settings)
             && self.look.same(c.look)
     }

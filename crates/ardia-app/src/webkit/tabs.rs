@@ -296,7 +296,7 @@ impl AppCoordinator {
             private: listed.is_incognito(),
             url,
             zoom: listed.zoom,
-            muted: listed.muted,
+            muted: ardia_state::mute::silenced(state, listed),
             inspectable: true,
             hidden_until_painted: super::retiring::hides_until_painted(
                 listed.live.peek,
@@ -2551,3 +2551,7 @@ mod tests {
         assert_eq!(key_system_of("nope"), None);
     }
 }
+
+#[cfg(test)]
+#[path = "tabs_mute_tests.rs"]
+mod mute_tests;

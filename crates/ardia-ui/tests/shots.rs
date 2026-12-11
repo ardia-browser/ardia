@@ -37,6 +37,39 @@ mod mac {
                 .open_window(WindowKind::Main, Some("https://example.com/docs/start"))
                 .expect("a window");
             prepare(&host, &window);
+            Shot::show(cx, host, window)
+        }
+
+        fn relaunched(self) -> Shot {
+            let doc = self
+                .host
+                .store()
+                .snapshot()
+                .to_session_value()
+                .as_object()
+                .cloned()
+                .expect("a session object");
+            let (session, _) = ardia_state::persistence::session::session_from_doc(
+                doc,
+                ardia_state::persistence::session::LoadOptions::default(),
+            );
+            let store = Arc::new(ardia_state::BrowserStore::in_memory(
+                ardia_state::BrowserState::from_session(session, ardia_state::store::now_ms()),
+                ardia_state::ids::IdGen::with_launch("relaunch"),
+            ));
+            let Shot {
+                mut cx,
+                window,
+                handle,
+                ..
+            } = self;
+            cx.update_window(handle, |_, window, _| window.remove_window())
+                .expect("the old window closes");
+            cx.run_until_parked();
+            Shot::show(cx, MockUiHost::new(store), window)
+        }
+
+        fn show(mut cx: HeadlessAppContext, host: Arc<MockUiHost>, window: WindowId) -> Shot {
             let shared: Arc<dyn UiHost> = host.clone();
             let handle = cx
                 .update(|cx| {
@@ -2772,6 +2805,53 @@ mod mac {
         }
     }
 
+    fn shoot_mute_tab_and_mute_site_after_a_relaunch() {
+        for appearance in ["light", "dark"] {
+            let mut tabs: Vec<TabId> = Vec::new();
+            let shot = Shot::open(|host, window| {
+                tabs = tabs_awake_in_chromium(host, window, appearance, TabLayout::Sidebar);
+                for (tab, title) in tabs.iter().zip(["Radio", "Podcast", "Docs", "Radio again"]) {
+                    host.dispatch(Action::UpdatePage {
+                        tab: tab.clone(),
+                        update: ardia_state::actions::PageUpdate {
+                            title: Some(title.into()),
+                            ..Default::default()
+                        },
+                    });
+                }
+                host.dispatch(Action::UpdatePage {
+                    tab: tabs[3].clone(),
+                    update: ardia_state::actions::PageUpdate {
+                        url: Some("https://bulk-sleep0.example/later".into()),
+                        ..Default::default()
+                    },
+                });
+                host.dispatch(Action::SetSiteMuted {
+                    tab: tabs[0].clone(),
+                    muted: true,
+                });
+                host.dispatch(Action::SetMuted {
+                    tab: tabs[1].clone(),
+                    muted: true,
+                });
+            });
+            let mut shot = shot.relaunched();
+            let name = format!("mute-relaunched-sidebar-{appearance}");
+            shot.film_frame(&name, 0, 300, 330);
+            let docs = row_centre(&mut shot, tabs[2].as_str());
+            right_click(&mut shot, docs);
+            shot.film_frame(&format!("mute-menu-plain-tab-{appearance}"), 0, 560, 620);
+            key(&mut shot, "escape");
+            let podcast = row_centre(&mut shot, tabs[1].as_str());
+            right_click(&mut shot, podcast);
+            shot.film_frame(&format!("mute-menu-muted-tab-{appearance}"), 0, 560, 620);
+            key(&mut shot, "escape");
+            let radio = row_centre(&mut shot, tabs[3].as_str());
+            right_click(&mut shot, radio);
+            shot.film_frame(&format!("mute-menu-muted-site-{appearance}"), 0, 560, 620);
+        }
+    }
+
     fn shoot_the_sidebar_media_card() {
         for dark in [false, true] {
             for muted in [false, true] {
@@ -3184,6 +3264,10 @@ mod mac {
             ),
             ("sidebar-media-card", shoot_the_sidebar_media_card),
             ("bulk-sleep-menus", shoot_bulk_sleep_tab_menus),
+            (
+                "mute-relaunch",
+                shoot_mute_tab_and_mute_site_after_a_relaunch,
+            ),
             (
                 "adaptive-dark-site-controls",
                 shoot_adaptive_dark_mode_in_site_controls,

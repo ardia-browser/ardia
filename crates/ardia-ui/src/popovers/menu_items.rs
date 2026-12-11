@@ -729,13 +729,15 @@ fn mute_items(state: &BrowserState, tab: &Tab) -> Vec<MenuEntry> {
     let item = MenuItem::new("mute", ardia_state::mute::mute_title(mute))
         .icon(mute_icon)
         .msg(Msg::Stores(ardia_state::mute::toggle_mute(state, tab)));
-    if mute == Some(ardia_state::mute::MuteState::Site) {
+    if mute == Some(ardia_state::mute::MuteState::Site)
+        || ardia_state::omnibox::url::host_of(&tab.url).is_empty()
+    {
         return vec![item.entry()];
     }
     let site = MenuItem::new("muteSite", ardia_state::mute::site_mute_title(mute))
         .icon(Icon::SpeakerSlash)
         .msg(Msg::Stores(ardia_state::mute::toggle_site_mute(state, tab)));
-    vec![item.alternate(site).entry()]
+    vec![item.entry(), site.entry()]
 }
 
 fn grouping_items(

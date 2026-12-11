@@ -2768,6 +2768,7 @@ impl AppCoordinator {
             let applied = bridge.applied.entry(tab.clone()).or_default();
             if fresh {
                 applied.zoom = state.settings.page_zoom();
+                applied.muted = false;
             }
             if woke {
                 applied.asleep = false;
@@ -6746,3 +6747,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "reconcile_mute_tests.rs"]
+mod mute_tests;

@@ -214,6 +214,147 @@ mod tests {
         assert!(set(false).is_empty(), "already audible asks for nothing");
     }
 
+    fn relaunched(store: &BrowserStore) -> BrowserStore {
+        let doc = store
+            .read(|s| s.to_session_value())
+            .as_object()
+            .expect("a session object")
+            .clone();
+        let (session, _) = crate::persistence::session::session_from_doc(
+            doc,
+            crate::persistence::session::LoadOptions::default(),
+        );
+        BrowserStore::in_memory(
+            BrowserState::from_session(session, crate::store::now_ms()),
+            IdGen::with_launch("again"),
+        )
+    }
+
+    #[test]
+    fn tab_and_site_mutes_survive_a_relaunch_and_stay_independent() {
+        let (store, loud) = tab_in(WindowKind::Main, "https://www.music.test/a");
+        let window = store.read(|s| s.tab(loud.as_str()).unwrap().window_id.clone());
+        let quiet = store
+            .dispatch(Action::NewTab {
+                window: window.clone(),
+                tab: NewTab {
+                    url: Some("https://talk.test/".to_owned()),
+                    ..NewTab::default()
+                },
+            })
+            .expect("a tab")
+            .tab
+            .expect("a new tab");
+        run(&store, store.read(|s| toggle(s, &loud, true)));
+        run(&store, store.read(|s| toggle(s, &quiet, false)));
+
+        let store = relaunched(&store);
+        assert_eq!(
+            state_of(&store, &loud),
+            (Some(MuteState::Site), true, false)
+        );
+        assert_eq!(state_of(&store, &quiet), (Some(MuteState::Tab), true, true));
+        let fresh = store
+            .dispatch(Action::NewTab {
+                window: window.clone(),
+                tab: NewTab {
+                    url: Some("https://music.test/b".to_owned()),
+                    ..NewTab::default()
+                },
+            })
+            .expect("a tab")
+            .tab
+            .expect("a new tab");
+        assert_eq!(
+            state_of(&store, &fresh),
+            (Some(MuteState::Site), true, false)
+        );
+
+        run(
+            &store,
+            vec![Action::UpdatePage {
+                tab: quiet.clone(),
+                update: crate::actions::PageUpdate {
+                    url: Some("https://music.test/c".to_owned()),
+                    ..Default::default()
+                },
+            }],
+        );
+        assert_eq!(
+            state_of(&store, &quiet),
+            (Some(MuteState::Site), true, true)
+        );
+        run(&store, store.read(|s| toggle(s, &loud, true)));
+        assert_eq!(state_of(&store, &loud), (None, false, false));
+        assert_eq!(state_of(&store, &quiet), (Some(MuteState::Tab), true, true));
+
+        run(
+            &store,
+            vec![Action::CloseTabs {
+                tabs: vec![quiet],
+                last_closes_window: false,
+            }],
+        );
+        let store = relaunched(&store);
+        run(
+            &store,
+            vec![Action::ReopenClosed {
+                window: Some(window),
+            }],
+        );
+        let reopened = store.read(|s| {
+            s.tabs
+                .values()
+                .find(|t| t.url == "https://music.test/c")
+                .map(|t| (t.id.clone(), t.muted))
+        });
+        assert!(matches!(reopened, Some((_, true))), "{reopened:?}");
+        assert!(store.read(|s| s.settings.muted_sites.is_empty()));
+    }
+
+    #[test]
+    fn closed_pinned_tabs_and_top_apps_keep_their_mutes_across_a_relaunch() {
+        let (store, row) = tab_in(WindowKind::Main, "https://row.test/");
+        let window = store.read(|s| s.tab(row.as_str()).unwrap().window_id.clone());
+        let tile = store
+            .dispatch(Action::NewTab {
+                window,
+                tab: NewTab {
+                    url: Some("https://www.tile.test/".to_owned()),
+                    ..NewTab::default()
+                },
+            })
+            .expect("a tab")
+            .tab
+            .expect("a new tab");
+        run(&store, store.read(|s| toggle(s, &row, false)));
+        run(&store, store.read(|s| toggle(s, &tile, true)));
+        run(
+            &store,
+            vec![
+                Action::SetPin {
+                    tab: row.clone(),
+                    pin: Some(crate::model::TabPin::Row),
+                },
+                Action::SetPin {
+                    tab: tile.clone(),
+                    pin: Some(crate::model::TabPin::TILE),
+                },
+                Action::CloseTabs {
+                    tabs: vec![row.clone(), tile.clone()],
+                    last_closes_window: false,
+                },
+            ],
+        );
+        let store = relaunched(&store);
+        assert!(store.read(|s| s.tab(row.as_str()).is_some_and(|t| t.is_unloaded())));
+        assert_eq!(state_of(&store, &row), (Some(MuteState::Tab), true, true));
+        assert_eq!(
+            state_of(&store, &tile),
+            (Some(MuteState::Site), true, false)
+        );
+    }
+
     #[test]
     fn private_windows_keep_their_site_mutes_to_themselves() {
         let (store, tab) = tab_in(WindowKind::Incognito, "https://music.test/");

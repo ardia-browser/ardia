@@ -60,6 +60,7 @@ fn the_tab_menu_matches_the_old_sections(cx: &mut TestAppContext) {
             "Duplicate",
             "Open in Split View",
             "Mute Tab",
+            "Mute Site",
             "-",
             "Pin Tab",
             "Move to",

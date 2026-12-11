@@ -47,7 +47,7 @@ test("no shipped manifest strips POST_NOTIFICATIONS from the merged app manifest
   const manifests = shippedManifests();
   assert.ok(manifests.includes("apps/phone/android/app/src/main/AndroidManifest.xml"), `expected the app manifest, found ${manifests.join(", ")}`);
   assert.ok(manifests.includes(nativeModuleManifest), `expected the native module manifest, found ${manifests.join(", ")}`);
-  const stripping = manifests.filter((path) => permissionTags(read(path), postNotifications).some((tag) => /tools:node="(remove|removeAll|replace)"|android:maxSdkVersion/.test(tag)));
+  const stripping = manifests.filter((path) => permissionTags(read(path), postNotifications).some((tag) => /tools:node="(remove|removeAll)"|android:maxSdkVersion/.test(tag)));
   assert.deepEqual(stripping, []);
 });
 

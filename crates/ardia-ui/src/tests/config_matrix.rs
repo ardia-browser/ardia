@@ -2156,6 +2156,7 @@ fn the_full_matrix_matches_its_baseline(cx: &mut TestAppContext) {
 fn seeded_browser(cx: &mut Cx, dir: &Path) -> Browser {
     let opts = ardia_state::persistence::session::LoadOptions {
         restore_session: Some(true),
+        restore_tabs_unloaded: Some(false),
         retired_defaults_wait_for_sync: false,
     };
     let (state, _, _) = ardia_state::store::load_state(&ardia_state::DataDir::new(dir), opts, 0);

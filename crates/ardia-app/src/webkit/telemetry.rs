@@ -183,7 +183,6 @@ pub const SITE_DATA_FIELDS: &[&str] = &[
     "site_data_untrusted_drops",
     "site_data_clear_wait_timeouts",
     "site_data_sites_unresolved",
-    "site_data_storage_over_quota",
     "site_data_blocked_cookies_held",
     "site_data_chromium_reads",
     "site_data_cookie_jar_reads",
@@ -471,12 +470,6 @@ pub fn note_site_data_gate(ms: f64, held: bool, timed_out: bool) {
             add(t, "site_data_gate_timeouts", 1);
         }
     });
-}
-
-pub fn note_site_data_over_quota(keys: u64) {
-    if keys > 0 {
-        counted(|t| add(t, "site_data_storage_over_quota", keys));
-    }
 }
 
 pub fn note_site_data_blocked_cookies(cookies: u64) {

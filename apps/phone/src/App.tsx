@@ -1,4 +1,5 @@
 import { startTransition, useDeferredValue, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { liveTab } from "./state/tabs/tabIndex";
 import { labTrace } from "./platform/lab";
 import { MiniPlayer } from "./components/media/MiniPlayer";
 import { FrameProbe, touchProbe } from "./components/perf/FrameProbe";
@@ -44,9 +45,9 @@ import { startLinks } from "./state/links/links";
 import { startFullPageCapture } from "./platform/fullPageCapture";
 import { useBaseSystemBars, useSystemBars } from "./state/app/systemBars";
 import { useSearchFromDockedMenu, useSearchOpen, useSearchOrigin } from "./state/search/hooks";
-import { useLeavingTab, useOpeningTab, useSheet, useSurface } from "./state/browse/hooks";
+import { useLeavingTab, useOpeningTab, usePrimedTab, useSheet, useSurface } from "./state/browse/hooks";
 import { reportShownPage, startShownPage } from "./state/browse/shownPageSource";
-import { appBecameActive, appWillResignActive, closeArchive, deckPullInFlight, goBackToStartIfEmpty, keepFrontPictureCurrent, startBrowser, type Surface } from "./state/browse/store";
+import { appBecameActive, appWillResignActive, closeArchive, deckPullInFlight, goBackToStartIfEmpty, keepFrontPictureCurrent, startBrowser, tellStoreHealth, type Surface } from "./state/browse/store";
 import { refreshHiddenDeck, resizeRoot } from "./state/browse/deckHold";
 import { useDeckStandbyWanted } from "./state/browse/deckStandby";
 import { deckPullGrowing } from "./state/browse/deckPull";
@@ -116,6 +117,7 @@ export default function App() {
   useEffect(() => {
     if (!ready) return;
     const frame = requestAnimationFrame(() => {
+      tellStoreHealth();
       if (Platform.OS === "android") followDynamicScheme();
       void reportLaunch(Date.now());
       startUpdateChecks();
@@ -196,7 +198,7 @@ onMaterialBackSwiped(() => {
 
 function useUnderStatusBar(surface: "start" | "deck" | "browsing", tabId: string | null, deck: string, incognito: boolean): string {
   const theme = useTheme();
-  const stored = useTabs((s) => (tabId ? ((s.open.find((t) => t.id === tabId) ?? s.privates.find((t) => t.id === tabId))?.themeColorHex ?? null) : null));
+  const stored = useTabs((s) => liveTab(s, tabId)?.themeColorHex ?? null);
   const pageTop = usePageTopTone(tabId, stored);
   const blankPage = usePageUnderBars() ? theme.pageSurface : theme.canvas;
   const start = incognito ? tabsInk.incognitoBackdrop[0] : (theme.start.colors[0] ?? theme.canvas);
@@ -208,6 +210,7 @@ export function Surfaces() {
   const sheet = useSheet();
   const tabId = useShownTabId();
   const opening = useOpeningTab();
+  const primed = usePrimedTab();
   const leaving = useLeavingTab();
   const design = useDesign();
   const material = design === "material";
@@ -256,10 +259,12 @@ export function Surfaces() {
   }, [frontPage, duo]);
   const keepsPage = pageOverDeck && surface === "deck" && tabId !== null && tabId === frontPage;
   const keptOnly = keepsPage && !keepsBar && !pageUnderDeck;
-  const page = !duo && (surface === "browsing" || pageUnderDeck || keepsBar || keepsPage) && tabId ? <BrowsingScreen tabId={tabId} /> : null;
+  const primedPage = !duo && !keepsBar && surface === "deck" && opening === null && primed !== null && primed !== tabId ? primed : null;
+  const pageTab = primedPage ?? tabId;
+  const page = !duo && (surface === "browsing" || pageUnderDeck || keepsBar || keepsPage || primedPage !== null) && pageTab ? <BrowsingScreen tabId={pageTab} primed={primedPage !== null} /> : null;
   const deck = !duo && deckMounted ? <TabDeck key="deck" /> : null;
-  const pageLayer = page && tabId ? (
-    <PageLayer key="page" away={surface === "deck" && !keepsBar} parked={keptOnly} unseen={keptOnly || (!keepsBar && pageOverDeck && surface === "deck" && tabId === opening && deckPullGrowing() !== tabId)}>
+  const pageLayer = page && pageTab ? (
+    <PageLayer key="page" away={surface === "deck" && !keepsBar && !(tabId === opening && deckPullGrowing() === tabId)} parked={keptOnly && primedPage === null} unseen={primedPage !== null || keptOnly || (!keepsBar && pageOverDeck && surface === "deck" && tabId === opening && deckPullGrowing() !== tabId)}>
       {page}
     </PageLayer>
   ) : null;

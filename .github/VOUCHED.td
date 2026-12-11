@@ -9,6 +9,7 @@ harshitruwali
 itsomsarraf
 kaanarici
 kshitijk4poor
+leoisadev1
 luangjokaj
 maciekzygmunt
 mantrakp04
@@ -17,6 +18,7 @@ narasaka
 neel2107
 neved4
 nogi2027
+prshv1
 pruthvirajcodes
 sai0x20charan
 shivamhwp

@@ -1,9 +1,9 @@
+use crate::plugins::v3::host::state::window_visible;
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 
 use ardia_shell::{HostModule, Signature};
 use ardia_state::model::TabPin;
-use ardia_state::windows::WindowKind;
 use ardia_state::{Action, BrowserState, NewTab, ProfileId, TabId, WindowId};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
@@ -13,7 +13,7 @@ use super::{PluginCtx, STOPPED, options_arg, text_arg};
 pub const TABS: &str = "ardia/tabs";
 pub const BROWSER: &str = "ardia/browser";
 pub const MAX_URL_BYTES: usize = 8 * 1024;
-pub const TAB_INFO: &str = "{ id: string; windowId: string; url: string; title: string; profile: string; profileName: string; space: string; loading: boolean; active: boolean; pinned: boolean; pinKind: \"tile\" | \"row\" | null; homeUrl: string | null; groupId: string | null; splitId: string | null; order: number | null; favicon: string | null; audible: boolean; muted: boolean; discarded: boolean; canGoBack: boolean; canGoForward: boolean; unreadCount: number; lastActiveAt: number; private: boolean }";
+pub const TAB_INFO: &str = "{ id: string; windowId: string; url: string; title: string; profile: string; profileName: string; space: string; loading: boolean; active: boolean; pinned: boolean; pinKind: \"tile\" | \"row\" | null; homeUrl: string | null; groupId: string | null; splitId: string | null; order: number | null; favicon: string | null; audible: boolean; muted: boolean; discarded: boolean; asleep: boolean; unloaded: boolean; canGoBack: boolean; canGoForward: boolean; unreadCount: number; lastActiveAt: number; private: boolean }";
 pub const CONTROL_METHODS: &[&str] = &[
     "tabs.list",
     "tabs.get",
@@ -133,6 +133,8 @@ pub struct TabInfo {
     pub audible: bool,
     pub muted: bool,
     pub discarded: bool,
+    pub asleep: bool,
+    pub unloaded: bool,
     pub can_go_back: bool,
     pub can_go_forward: bool,
     pub unread_count: u32,
@@ -162,6 +164,8 @@ impl TabInfo {
             "audible": self.audible,
             "muted": self.muted,
             "discarded": self.discarded,
+            "asleep": self.asleep,
+            "unloaded": self.unloaded,
             "canGoBack": self.can_go_back,
             "canGoForward": self.can_go_forward,
             "unreadCount": self.unread_count,
@@ -169,16 +173,6 @@ impl TabInfo {
             "private": self.private,
         })
     }
-}
-
-fn window_visible(state: &BrowserState, window: &WindowId, private_windows: bool) -> bool {
-    state.window(window.as_str()).is_some_and(|listed| {
-        let private = listed.kind == WindowKind::Incognito || listed.profile_id.is_incognito();
-        matches!(
-            listed.kind,
-            WindowKind::Main | WindowKind::LittleArdia | WindowKind::Incognito
-        ) && (private_windows || !private)
-    })
 }
 
 fn tab_info_with_order(state: &BrowserState, tab: &TabId, order: Option<usize>) -> Option<TabInfo> {
@@ -216,6 +210,8 @@ fn tab_info_with_order(state: &BrowserState, tab: &TabId, order: Option<usize>) 
         audible: found.live.audible,
         muted: found.muted,
         discarded: found.live.discarded,
+        asleep: found.page.is_asleep(),
+        unloaded: ardia_state::pin_share::is_page_unloaded(state, &found.id),
         can_go_back: found.live.can_go_back,
         can_go_forward: found.live.can_go_forward,
         unread_count: found.live.unread_count,
@@ -1017,6 +1013,7 @@ pub fn browser_module(ctx: &Arc<PluginCtx>) -> HostModule {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ardia_state::windows::WindowKind;
 
     #[test]
     fn page_contents_need_the_disclosed_cdp_capability() {
@@ -1195,5 +1192,70 @@ mod tests {
         assert_eq!(info.url, "https://mail.example/inbox/42");
         assert_eq!(info.home_url.as_deref(), Some("https://mail.example/"));
         assert_eq!(info.pin_kind, Some("tile"));
+    }
+
+    #[test]
+    fn a_tab_reports_sleeping_and_unloaded_pages_the_way_the_sidebar_reads_them() {
+        let store = ardia_state::BrowserStore::in_memory(
+            BrowserState::default(),
+            ardia_state::IdGen::with_launch("tab-sleep"),
+        );
+        let window = store
+            .dispatch(Action::OpenWindow {
+                kind: WindowKind::Main,
+                profile: None,
+                url: None,
+                frame: None,
+            })
+            .unwrap()
+            .window
+            .unwrap();
+        let pinned = |url: &str| {
+            store
+                .dispatch(Action::NewTab {
+                    window: window.clone(),
+                    tab: NewTab {
+                        url: Some(url.into()),
+                        pin: Some(TabPin::TILE),
+                        background: true,
+                        ..NewTab::default()
+                    },
+                })
+                .unwrap()
+                .tab
+                .unwrap()
+        };
+        let (sleeper, unloaded) = (
+            pinned("https://mail.example/"),
+            pinned("https://chat.example/"),
+        );
+        let awake = tab_info(&store.snapshot(), &sleeper).unwrap();
+        assert!(!awake.asleep && !awake.unloaded);
+        store
+            .dispatch(Action::SleepTabs {
+                tabs: vec![sleeper.clone()],
+            })
+            .unwrap();
+        store
+            .dispatch(Action::UnloadTopApp {
+                tab: unloaded.clone(),
+            })
+            .unwrap();
+        let state = store.snapshot();
+        let slept = tab_info(&state, &sleeper).unwrap();
+        assert!(slept.asleep, "a slept pinned tab reads as asleep");
+        assert!(
+            !slept.discarded,
+            "sleeping clears the page's live state, so discarded alone misses it"
+        );
+        assert_eq!(slept.to_json()["asleep"], json!(true));
+        assert_eq!(
+            slept.unloaded,
+            ardia_state::pin_share::is_page_unloaded(&state, &sleeper)
+        );
+        let gone = tab_info(&state, &unloaded).unwrap();
+        assert!(gone.unloaded, "an unloaded Top App reads as unloaded");
+        assert_eq!(gone.to_json()["unloaded"], json!(true));
+        assert!(TAB_INFO.contains("asleep: boolean; unloaded: boolean"));
     }
 }

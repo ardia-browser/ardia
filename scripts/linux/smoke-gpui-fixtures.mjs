@@ -192,17 +192,30 @@ setInterval(() => {}, 60000);
 `);
 }
 
+function fullScreenOnScreen(dir) {
+  return `(() => {
+  if (existsSync(${JSON.stringify(join(dir, "full-screen"))})) return true;
+  const left = ${JSON.stringify(join(dir, "full-screen-left"))};
+  return existsSync(left) && Date.now() < Number(readFileSync(left, "utf8"));
+})()`;
+}
+
 function fakeSwaymsg(dir, { output = OUTPUT, clicks = 1 } = {}) {
-  return script(join(dir, "swaymsg"), `import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+  return script(join(dir, "swaymsg"), `import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 const args = process.argv.slice(2);
 if (args.includes("get_outputs")) {
   console.log(JSON.stringify([{ name: "HEADLESS-1", active: true, scale: 1, rect: { x: 0, y: 0, width: ${output.width}, height: ${output.height} } }]));
   process.exit(0);
 }
-appendFileSync(${JSON.stringify(join(dir, "swaymsg.log"))}, JSON.stringify({ args, swaysock: process.env.SWAYSOCK, wayland: process.env.WAYLAND_DISPLAY }) + "\\n");
-if (args.includes("set")) writeFileSync(${JSON.stringify(join(dir, "cursor"))}, JSON.stringify(args.slice(-2).map(Number)));
+const fullScreen = ${fullScreenOnScreen(dir)};
+appendFileSync(${JSON.stringify(join(dir, "swaymsg.log"))}, JSON.stringify({ args, swaysock: process.env.SWAYSOCK, wayland: process.env.WAYLAND_DISPLAY, fullScreen }) + "\\n");
+if (args.includes("set")) {
+  writeFileSync(${JSON.stringify(join(dir, "cursor"))}, JSON.stringify(args.slice(-2).map(Number)));
+  writeFileSync(${JSON.stringify(join(dir, "pointer-focus"))}, fullScreen ? "page" : "app");
+}
 if (args.includes("button3")) {
-  if (args.includes("release")) writeFileSync(${JSON.stringify(join(dir, "menu-open"))}, readFileSync(${JSON.stringify(join(dir, "cursor"))}, "utf8"));
+  const focus = ${JSON.stringify(join(dir, "pointer-focus"))};
+  if (args.includes("release") && (!existsSync(focus) || readFileSync(focus, "utf8") === "app")) writeFileSync(${JSON.stringify(join(dir, "menu-open"))}, readFileSync(${JSON.stringify(join(dir, "cursor"))}, "utf8"));
 } else if (args.includes("press")) {
   const origin = readFileSync(${JSON.stringify(join(dir, "page-origin"))}, "utf8");
   for (let count = 1; count <= ${clicks}; count += 1) await fetch(origin + "/event?type=click&count=" + count + "&seq=" + (10 + count));
@@ -210,7 +223,7 @@ if (args.includes("button3")) {
 `);
 }
 
-function fakeWtype(dir, { times = 1, lateClick = false, deafChrome = false, fullScreen = "fills", stuckFullScreen = false } = {}) {
+function fakeWtype(dir, { times = 1, lateClick = false, deafChrome = false, fullScreen = "fills", stuckFullScreen = false, screenLagMs = 0 } = {}) {
   return script(join(dir, "wtype"), `import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 const args = process.argv.slice(2);
 appendFileSync(${JSON.stringify(join(dir, "wtype.log"))}, JSON.stringify({ args, wayland: process.env.WAYLAND_DISPLAY, runtime: process.env.XDG_RUNTIME_DIR }) + "\\n");
@@ -224,6 +237,7 @@ if (args.includes("Return")) {
     await pageEvent("type=fullscreen&on=false&seq=502");
   }
   if (mode === "fills" || mode === "windowed") {
+    rmSync(${JSON.stringify(join(dir, "full-screen-left"))}, { force: true });
     writeFileSync(fullScreenMark, "on");
     await pageEvent("type=fullscreen&on=true&seq=500");
     const [width, height] = mode === "fills" ? [${OUTPUT.width}, ${OUTPUT.height}] : [${PAGE_RECT.width}, ${PAGE_RECT.height}];
@@ -235,6 +249,7 @@ if (args.includes("Escape")) {
   rmSync(${JSON.stringify(join(dir, "menu-open"))}, { force: true });
   rmSync(${JSON.stringify(join(dir, "bar-open"))}, { force: true });
   if (existsSync(fullScreenMark) && !${stuckFullScreen}) {
+    writeFileSync(${JSON.stringify(join(dir, "full-screen-left"))}, String(Date.now() + ${screenLagMs}));
     rmSync(fullScreenMark);
     await pageEvent("type=fullscreen&on=false&seq=600");
     await pageEvent("type=ready&width=${PAGE_RECT.width}&height=${PAGE_RECT.height}&scale=1&seq=601");
@@ -272,7 +287,10 @@ const pixels = Buffer.alloc(width * height * 3, 30);
 const fill = (rect, colour) => {
   for (let y = rect.y; y < rect.y + rect.height; y += 1) for (let x = rect.x; x < rect.x + rect.width; x += 1) pixels.set(colour, (y * width + x) * 3);
 };
-if (!${blank}) {
+if (${fullScreenOnScreen(dir)}) {
+  fill({ x: 0, y: 0, width, height }, ${JSON.stringify(PAGE_COLOR)});
+  fill(${JSON.stringify({ ...FIELD_BOX })}, ${JSON.stringify(FIELD_COLOR)});
+} else if (!${blank}) {
   fill(${JSON.stringify(PAGE_RECT)}, ${JSON.stringify(PAGE_COLOR)});
   fill(${JSON.stringify(FIELD_RECT)}, ${JSON.stringify(FIELD_COLOR)});
 }

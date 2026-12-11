@@ -10,8 +10,6 @@ ardia-profile.workspace = true
 ardia-theme.workspace = true
 ardia-sync-core = { workspace = true, features = ["rustcrypto"] }
 ardia-import-core.workspace = true
-ardia-update-core = { workspace = true, features = ["rustcrypto"] }
-ardia-shell-migration.workspace = true
 serde = { workspace = true, features = ["rc"] }
 serde_json = { workspace = true, features = ["preserve_order"] }
 thiserror.workspace = true
@@ -39,6 +37,8 @@ winapi-util = "0.1"
 test-hooks = []
 
 [dev-dependencies]
+ardia-update-core = { workspace = true, features = ["rustcrypto"] }
+ardia-shell-migration.workspace = true
 proptest = "1"
 tempfile = "3"
 

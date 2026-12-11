@@ -12,7 +12,7 @@ use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use ed25519_dalek::{Signer, SigningKey};
 use parking_lot::Mutex;
 use reqwest::{Method, StatusCode};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tungstenite::Message;
@@ -1092,15 +1092,6 @@ fn random_seed() -> Result<[u8; 32], RelayError> {
     let mut bytes = [0u8; 32];
     ardia_crypto::Backend::fill_random(&mut bytes).map_err(|_| RelayError::Unavailable)?;
     Ok(bytes)
-}
-
-#[derive(Serialize)]
-pub struct RelayCompactPayload {
-    pub expected_floor: i64,
-    pub new_floor: i64,
-    pub snapshot_file_id: String,
-    pub cutoff_hlc: Option<String>,
-    pub snapshot_b64: String,
 }
 
 #[cfg(test)]

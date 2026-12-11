@@ -7,8 +7,7 @@ use ardia_state::link_routing::{route_group_name, route_groups};
 use serde_json::{Map, Value, json};
 
 use super::kit::{bad, didnt, now, refused, shown};
-use super::old;
-use super::table::{Run, SocketMethod};
+use super::table::{Run, SocketMethod, old_method};
 use crate::coordinator::AppCoordinator;
 use crate::ipc::ControlError;
 
@@ -497,67 +496,11 @@ fn test(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
     }))
 }
 pub const METHODS: &[SocketMethod] = &[
-    SocketMethod {
-        name: "airTraffic.rules",
-        mutates: false,
-        description: "Air Traffic Control: the rules routing links from other apps, the Everything Else choice, and the profiles and groups a rule can send to",
-        params: || old::params("airTraffic.rules"),
-        result: "{rules, fallback, fallbackChosen, profiles: [{id, name, groups: [{key, name}]}]}",
-        run: Run::Now(rules),
-        wait: None,
-    },
-    SocketMethod {
-        name: "airTraffic.addRule",
-        mutates: true,
-        description: "Add a rule at the end; any app, any link, a tab in the last used profile unless given",
-        params: || old::params("airTraffic.addRule"),
-        result: "{id, enabled, from, when, profileId, open, groupKey?}",
-        run: Run::Now(add_rule),
-        wait: None,
-    },
-    SocketMethod {
-        name: "airTraffic.updateRule",
-        mutates: true,
-        description: "Change a rule",
-        params: || old::params("airTraffic.updateRule"),
-        result: "{id, enabled, from, when, profileId, open, groupKey?}",
-        run: Run::Now(update_rule),
-        wait: None,
-    },
-    SocketMethod {
-        name: "airTraffic.removeRule",
-        mutates: true,
-        description: "Delete a rule",
-        params: || old::params("airTraffic.removeRule"),
-        result: "{ok}",
-        run: Run::Now(remove_rule),
-        wait: None,
-    },
-    SocketMethod {
-        name: "airTraffic.moveRule",
-        mutates: true,
-        description: "Move a rule; the first rule that matches a link wins",
-        params: || old::params("airTraffic.moveRule"),
-        result: "[rule id]",
-        run: Run::Now(move_rule),
-        wait: None,
-    },
-    SocketMethod {
-        name: "airTraffic.setFallback",
-        mutates: true,
-        description: "Where links no rule matches go (Everything Else); open: null puts them back to Ardia's usual choice",
-        params: || old::params("airTraffic.setFallback"),
-        result: "{fallback}",
-        run: Run::Now(set_fallback),
-        wait: None,
-    },
-    SocketMethod {
-        name: "airTraffic.test",
-        mutates: false,
-        description: "Where a link from an app would open now, as the Settings pane's tester shows it",
-        params: || old::params("airTraffic.test"),
-        result: "{ok, url, dropped, profileName, groupName, usedLast, open}",
-        run: Run::Now(test),
-        wait: None,
-    },
+    old_method!("airTraffic.rules", Run::Now(rules)),
+    old_method!("airTraffic.addRule", Run::Now(add_rule)),
+    old_method!("airTraffic.updateRule", Run::Now(update_rule)),
+    old_method!("airTraffic.removeRule", Run::Now(remove_rule)),
+    old_method!("airTraffic.moveRule", Run::Now(move_rule)),
+    old_method!("airTraffic.setFallback", Run::Now(set_fallback)),
+    old_method!("airTraffic.test", Run::Now(test)),
 ];

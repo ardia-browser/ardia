@@ -82,7 +82,7 @@ function rustAdapterImpls(text) {
   return found;
 }
 const RUST_SOCKET_AREA = /^\s*area: "([^"\n]*)",/gm;
-const RUST_TABLE_METHOD = /^\s*(?:name:\s*|(?:old|custom)_(?:now|later)\s*\(\s*)"([^".\n]*)\.[^"\n]*",/gm;
+const RUST_TABLE_METHOD = /(?:^\s*name:\s*|\bold_method!\s*\(\s*)"([^".\n]*)\.[^"\n]*",/gm;
 const RUST_TABLE_DIR = "crates/ardia-app/src/control_ops/";
 const ALL_RUST_FILES = walk(CRATES, (n) => n.endsWith(".rs"));
 const rustSources = (read) => {
@@ -124,7 +124,7 @@ function detectedEntries(read = readFromDisk) {
     if (drops) add("rust-external-drop", file, { count: drops });
     for (const name of rustAdapterImpls(text)) add("rust-sync-adapter", `${file}#${name}`);
   }
-  const tables = rustFiles.filter((f) => f.startsWith(RUST_TABLE_DIR) && /(?:SocketMethod|socket_methods!)\s*\{/.test(read(f)));
+  const tables = rustFiles.filter((f) => f.startsWith(RUST_TABLE_DIR) && /SocketMethod\s*\{|old_method!\s*\(/.test(read(f)));
   const areas = [...matches(read(`${CRATES}/ardia-app/src/control_protocol.rs`), RUST_SOCKET_AREA), ...tables.flatMap((f) => matches(read(f), RUST_TABLE_METHOD))];
   for (const area of unique(areas)) {
     if (KIND.test(area)) add("rust-socket-area", area, { count: areas.filter((a) => a === area).length });
@@ -232,8 +232,9 @@ const PROMISED_FORMS = {
     { form: "a socket area outside the grammar fails", file: "crates/ardia-app/src/control_protocol.rs", code: '    area: "has space",', outside: '"has space"' },
     { form: "a table method in an area with a row", file: "crates/ardia-app/src/control_ops/splits.rs", code: '    name: "splits.fixture",', changed: "rust-socket-area:splits" },
     { form: "a table method in a new area", file: "crates/ardia-app/src/control_ops/splits.rs", code: '    name: "fixture.list",', missing: "rust-socket-area:fixture" },
-    { form: "a macro table method in an area with a row", file: "crates/ardia-app/src/control_ops/splits.rs", code: '    old_now( "splits.fixture", false, "", "", list ),', changed: "rust-socket-area:splits" },
-    { form: "a macro table method in a new area", file: "crates/ardia-app/src/control_ops/splits.rs", code: '    old_now( "fixture.list", false, "", "", list ),', missing: "rust-socket-area:fixture" },
+    { form: "a macro table method in an area with a row", file: "crates/ardia-app/src/control_ops/splits.rs", code: '    old_method!("splits.fixture", Run::Now(list)),', changed: "rust-socket-area:splits" },
+    { form: "a macro table method in a new area", file: "crates/ardia-app/src/control_ops/splits.rs", code: '    old_method!(\n        "fixture.list",\n        Run::Now(list),\n        A_PERSON_ANSWERS\n    ),', missing: "rust-socket-area:fixture" },
+    { form: "a lone macro table method on its METHODS line", file: "crates/ardia-app/src/control_ops/favicons.rs", code: 'pub const MORE: &[SocketMethod] = &[old_method!("favicons.fixture", Run::Now(list))];', changed: "rust-socket-area:favicons" },
   ],
 };
 
@@ -300,4 +301,13 @@ test("Rust test-only modules are skipped without hiding production modules", () 
     "crates/ardia-app/src/sync_engine/store/harness/crash.rs": "impl Adapter for HarnessOnlyAdapter {}",
   });
   assert.deepEqual(unlisted(detectedEntries(added)).missing, []);
+});
+
+test("every row is its own object, so a row pasted into another can't overwrite it", () => {
+  const raw = readFromDisk("apps/browser/src/boundaries.json");
+  assert.equal(count(raw, /^ {6}"id": /gm), inventory.rows.length);
+  for (const row of raw.split(/^ {4}\},?$/m)) {
+    const keys = matches(row, /^ {6}"(\w+)":/gm);
+    assert.deepEqual(keys, unique(keys).length === keys.length ? keys : [], `a row repeats a key: ${keys.join(", ")}`);
+  }
 });

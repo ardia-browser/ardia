@@ -1414,12 +1414,6 @@ impl SyncEngine {
         }
     }
 
-    pub fn schedule_after_edit(&self) {
-        if self.enabled() {
-            self.schedule(self.edit_delay());
-        }
-    }
-
     pub fn enabled(&self) -> bool {
         self.doc.lock().enabled
     }
@@ -1590,10 +1584,6 @@ impl SyncEngine {
         );
     }
 
-    pub fn queue_profile_synced(self: &Arc<Self>, profile: &ProfileId, on: bool) {
-        self.queue_profile_synced_then(profile, on, None);
-    }
-
     pub fn queue_profile_synced_then(
         self: &Arc<Self>,
         profile: &ProfileId,
@@ -1611,10 +1601,6 @@ impl SyncEngine {
             move |engine, ack| engine.set_profile_synced_then(&profile, on, ack),
             ack,
         );
-    }
-
-    pub fn queue_open_tabs_synced(self: &Arc<Self>, profile: &ProfileId, on: bool) {
-        self.queue_open_tabs_synced_then(profile, on, None);
     }
 
     pub fn queue_open_tabs_synced_then(

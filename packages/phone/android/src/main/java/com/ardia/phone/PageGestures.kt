@@ -7,7 +7,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
-import android.view.HapticFeedbackConstants
+import android.os.Build
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
@@ -41,7 +41,7 @@ enum class SwipeMode(val raw: String) {
     Off("off");
 
     companion object {
-        fun of(raw: String?): SwipeMode = entries.firstOrNull { it.raw == raw } ?: Off
+        fun of(raw: String?): SwipeMode = entries.firstOrNull { it.raw == raw } ?: Edges
     }
 }
 
@@ -111,7 +111,7 @@ internal class PageGestures(private val owner: ViewGroup, private val host: View
     private val indicator = RefreshIndicator(context)
     private var scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    var mode: SwipeMode = SwipeMode.Off
+    var mode: SwipeMode = SwipeMode.Edges
     var pullToRefresh: Boolean = false
     var page: Page? = null
     var closesPastBack: Boolean = false
@@ -407,7 +407,7 @@ internal class PageGestures(private val owner: ViewGroup, private val host: View
                 reset()
                 return@animate
             }
-            owner.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+            HapticChoices.constantFor("land", Build.VERSION.SDK_INT)?.let(owner::performHapticFeedback)
             val now = current.state.value
             if (PageSwipe.isPastHistory(swiped, now.canGoBack, now.canGoForward)) {
                 onSwipedPastHistory?.invoke(swiped)
@@ -441,7 +441,7 @@ internal class PageGestures(private val owner: ViewGroup, private val host: View
     private fun followPull(pulledDp: Float) {
         showPull(PullToRefreshRules.distance(pulledDp))
         val past = PullToRefreshRules.triggers(pull)
-        if (past && !crossed) owner.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+        if (past && !crossed) HapticChoices.constantFor("thresholdArm", Build.VERSION.SDK_INT)?.let(owner::performHapticFeedback)
         crossed = past
     }
 

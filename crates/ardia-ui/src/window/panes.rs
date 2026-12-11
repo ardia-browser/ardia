@@ -6,9 +6,9 @@ use ardia_state::tabs::Tab;
 use ardia_state::windows::BrowserWindow;
 use ardia_state::{BrowserState, TabId};
 use gpui::{
-    AnyElement, App, Bounds, Context, Element, ElementId, Entity, EntityId, FocusHandle,
-    GlobalElementId, InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels, Render,
-    StyleRefinement, Styled, Window, div, prelude::*,
+    AnyElement, App, Bounds, Context, Element, Entity, EntityId, FocusHandle, GlobalElementId,
+    InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels, Render, StyleRefinement,
+    Styled, Window, div, prelude::*,
 };
 
 use crate::host::UiHost;
@@ -227,14 +227,6 @@ struct PaneScope {
 impl Element for PaneScope {
     type RequestLayoutState = ();
     type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
-    }
 
     fn request_layout(
         &mut self,

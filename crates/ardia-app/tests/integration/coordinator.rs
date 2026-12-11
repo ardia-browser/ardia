@@ -14,7 +14,7 @@ use ardia_engine::{
 use ardia_state::actions::{Action, NewTab, PageUpdate, ProfilePatch};
 use ardia_state::ids::IdGen;
 use ardia_state::model::{Orientation, PageKind, TabPin};
-use ardia_state::persistence::session::{LoadOptions, SessionData};
+use ardia_state::persistence::session::LoadOptions;
 use ardia_state::settings::SettingsPatch;
 use ardia_state::tabs::{PermissionKind, SitePrompt};
 use ardia_state::windows::{Popover, WindowKind};
@@ -24,29 +24,21 @@ use ardia_ui::{UiHost, UtilityWindowKind};
 use base64::Engine as _;
 use serde_json::{Value, json};
 
+use crate::common::fresh_store;
+
 struct Harness {
     engine: Arc<MockBrowserEngine>,
     app: Arc<AppCoordinator>,
     wakes: Arc<AtomicUsize>,
 }
 
-fn fresh_store() -> Arc<BrowserStore> {
-    Arc::new(BrowserStore::in_memory(
-        BrowserState::from_session(
-            SessionData::fresh(LoadOptions::default()),
-            1_795_000_000_000,
-        ),
-        IdGen::with_launch("e2e"),
-    ))
-}
-
 impl Harness {
     fn new() -> Self {
-        Self::build(fresh_store(), |_| {})
+        Self::build(Arc::new(fresh_store("e2e")), |_| {})
     }
 
     fn with_engine(setup: impl FnOnce(&MockBrowserEngine)) -> Self {
-        Self::build(fresh_store(), setup)
+        Self::build(Arc::new(fresh_store("e2e")), setup)
     }
 
     fn build(store: Arc<BrowserStore>, setup: impl FnOnce(&MockBrowserEngine)) -> Self {
@@ -66,11 +58,7 @@ impl Harness {
     }
 
     fn pump(&self) {
-        for _ in 0..12 {
-            if self.app.pump().rounds == 0 {
-                break;
-            }
-        }
+        crate::common::pump(&self.app);
     }
 
     fn state(&self) -> Arc<BrowserState> {
@@ -322,7 +310,7 @@ fn hosted(background: bool) -> (Arc<MockBrowserEngine>, Arc<AppCoordinator>) {
     let engine = Arc::new(MockBrowserEngine::started());
     let shared: Arc<dyn BrowserEngine> = engine.clone();
     let app = AppCoordinator::new(
-        fresh_store(),
+        Arc::new(fresh_store("e2e")),
         shared,
         CoordinatorConfig {
             hosts_native_windows: true,
@@ -370,7 +358,11 @@ fn windows_and_linux_pages_reach_gpui_as_the_engines_child_windows() {
     for backend in [EngineBackend::Windows, EngineBackend::Linux] {
         let engine = Arc::new(MockBrowserEngine::started().reporting(backend));
         let shared: Arc<dyn BrowserEngine> = engine.clone();
-        let app = AppCoordinator::new(fresh_store(), shared, CoordinatorConfig::default());
+        let app = AppCoordinator::new(
+            Arc::new(fresh_store("e2e")),
+            shared,
+            CoordinatorConfig::default(),
+        );
         app.set_waker(|| {});
         app.start();
         for _ in 0..12 {
@@ -640,6 +632,140 @@ fn reopening_closed_tabs_and_pending_restore_navigation() {
         h.state().tab(reopened.as_str()).unwrap().url,
         "https://new.example/"
     );
+}
+
+#[test]
+fn undo_reaches_a_folders_older_moves_after_the_folder_closes_and_comes_back() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
+    for (pinned, nested) in [(false, false), (true, false), (false, true), (true, true)] {
+        let h = Harness::new();
+        let window = h.window();
+        let tabs: Vec<TabId> = [
+            "https://a.example",
+            "https://b.example",
+            "https://c.example",
+        ]
+        .map(|url| h.open(&window, url))
+        .into();
+        let folder = h
+            .app
+            .dispatch_action(Action::GroupTabs {
+                tabs: tabs.clone(),
+                name: "Folder".into(),
+                pinned,
+            })
+            .unwrap()
+            .group
+            .unwrap();
+        let outer = nested.then(|| {
+            let sibling = h.open(&window, "https://x.example");
+            let outer = h
+                .app
+                .dispatch_action(Action::GroupTabs {
+                    tabs: vec![sibling.clone()],
+                    name: "Outer".into(),
+                    pinned,
+                })
+                .unwrap()
+                .group
+                .unwrap();
+            h.app
+                .dispatch_action(Action::MoveGroup {
+                    group: folder.clone(),
+                    before: Some(sibling),
+                    pinned,
+                    parent: Some(outer.clone()),
+                })
+                .unwrap();
+            outer
+        });
+        h.patch_settings(
+            SettingsPatch::new()
+                .set("undoReopensClosedTab", true)
+                .set("warnBeforeClosingTabGroup", false),
+        );
+        h.pump();
+        let shown = || -> Vec<String> {
+            let state = h.state();
+            let Some(group) = state.groups.get(&folder) else {
+                return Vec::new();
+            };
+            state
+                .window(window.as_str())
+                .unwrap()
+                .tab_ids
+                .iter()
+                .filter(|id| group.tab_ids.contains(id))
+                .map(|id| {
+                    let url = &state.tab(id.as_str()).unwrap().url;
+                    url["https://".len()..][..1].to_owned()
+                })
+                .collect()
+        };
+        let undo = || {
+            h.app.undo_or_reopen_closed_tab();
+            h.pump();
+        };
+        let redo = || {
+            h.app.redo_or_close_reopened_tab();
+            h.pump();
+        };
+        let held_by_outer = || {
+            let state = h.state();
+            outer.as_ref().is_none_or(|outer| {
+                let held = &state.groups[outer].tab_ids;
+                let inner = state.groups.get(&folder);
+                held.len() == 4 && inner.is_some_and(|g| g.tab_ids.iter().all(|t| held.contains(t)))
+            })
+        };
+        assert_eq!(shown(), ["a", "b", "c"]);
+        assert!(held_by_outer(), "nested before the move");
+        h.app
+            .dispatch_action(Action::MoveTabs {
+                tabs: vec![tabs[2].clone()],
+                window: window.clone(),
+                before: Some(tabs[0].clone()),
+            })
+            .unwrap();
+        assert_eq!(shown(), ["c", "a", "b"]);
+
+        for round in 1..=2 {
+            h.app
+                .dispatch_action(Action::CloseGroup {
+                    group: folder.clone(),
+                })
+                .unwrap();
+            h.pump();
+            assert!(shown().is_empty(), "closed, round {round}");
+            undo();
+            assert_eq!(shown(), ["c", "a", "b"], "folder back, round {round}");
+            assert!(held_by_outer(), "nested again, round {round}");
+        }
+        undo();
+        assert_eq!(
+            shown(),
+            ["a", "b", "c"],
+            "move undone, pinned {pinned}, nested {nested}"
+        );
+        redo();
+        assert_eq!(
+            shown(),
+            ["c", "a", "b"],
+            "move redone, pinned {pinned}, nested {nested}"
+        );
+        redo();
+        assert!(
+            shown().is_empty(),
+            "folder closed again, pinned {pinned}, nested {nested}"
+        );
+        undo();
+        undo();
+        assert_eq!(
+            shown(),
+            ["a", "b", "c"],
+            "undone again, pinned {pinned}, nested {nested}"
+        );
+    }
 }
 
 #[test]
@@ -1677,7 +1803,7 @@ fn engine_opened_tabs_notifications_session_flush_and_imports() {
             .any(|t| t.url == "https://persist.example")
     );
 
-    let on = fresh_store();
+    let on = Arc::new(fresh_store("e2e"));
     on.dispatch(Action::UpdateSettings {
         patch: SettingsPatch::new().set("cliControl", true),
         from_sync: false,

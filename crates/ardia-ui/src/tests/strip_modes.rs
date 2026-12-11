@@ -4,13 +4,9 @@ use ardia_state::settings::SettingsPatch;
 use ardia_state::{Action, TabId};
 use gpui::{Bounds, Pixels, TestAppContext};
 
-use super::support::Browser;
+use super::support::{Browser, tab_selector as selector};
 use crate::UiHost;
 use crate::sidebar::strip_modes::{EVEN_CHIP_MAX, EVEN_CHIP_MIN};
-
-fn selector(prefix: &str, tab: &TabId) -> &'static str {
-    Box::leak(format!("{prefix}:{}", tab.as_str()).into_boxed_str())
-}
 
 fn strip(cx: &mut TestAppContext, mode: &str, extra: usize) -> (Browser, Vec<TabId>) {
     let browser = Browser::open(cx);

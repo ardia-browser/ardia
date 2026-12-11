@@ -324,7 +324,7 @@ fn middle_cancel(
 }
 
 pub fn drag_payload(c: &Chrome, tab: &Tab) -> TabDrag {
-    drag_payload_with(c, tab, c.favicon(tab))
+    drag_payload_with(c, tab, c.tile_favicon(tab))
 }
 
 fn drag_payload_with(c: &Chrome, tab: &Tab, favicon: Favicon) -> TabDrag {

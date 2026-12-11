@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use ardia_state::model::TabPin;
 use ardia_state::{Action, PageUpdate, TabId};
-use gpui::TestAppContext;
+use gpui::{AppContext as _, InputEvent as _, TestAppContext};
 
 use super::support::Browser;
 use crate::primitives::favicon::{Favicon, favicon_of, pinned_tile_face};
@@ -376,4 +376,87 @@ fn only_a_top_app_trades_the_live_page_icon_for_its_pinned_sites(cx: &mut TestAp
             "pinned rows and unpinned tabs keep showing the page they are on"
         );
     }
+}
+
+fn dragged_icon(browser: &Browser, cx: &mut TestAppContext, selector: &str) -> Favicon {
+    let at = browser
+        .bounds(cx, Box::leak(selector.to_owned().into_boxed_str()))
+        .expect("the tile is drawn")
+        .center();
+    let below = gpui::point(at.x, at.y + gpui::px(120.));
+    cx.update_window(browser.handle.into(), |_, window, cx| {
+        window.dispatch_event(
+            gpui::MouseDownEvent {
+                position: at,
+                button: gpui::MouseButton::Left,
+                modifiers: gpui::Modifiers::none(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.dispatch_event(
+            gpui::MouseMoveEvent {
+                position: below,
+                pressed_button: Some(gpui::MouseButton::Left),
+                modifiers: gpui::Modifiers::none(),
+            }
+            .to_platform_input(),
+            cx,
+        );
+        let icon = cx
+            .active_drag_value::<crate::window::chrome::TabDrag>()
+            .map(|drag| drag.favicon.clone())
+            .expect("the tile is being dragged");
+        window.dispatch_event(
+            gpui::MouseUpEvent {
+                position: below,
+                button: gpui::MouseButton::Left,
+                modifiers: gpui::Modifiers::none(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        icon
+    })
+    .expect("the window is open")
+}
+
+#[gpui::test]
+fn a_dragged_redirected_top_app_carries_its_pinned_sites_icon(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let calendar = flat_icon([66, 133, 244]);
+    browser
+        .host
+        .set_favicon_image(CALENDAR_ICON, Arc::clone(&calendar));
+    browser
+        .host
+        .set_favicon_image(SIGN_IN_ICON, flat_icon([234, 67, 53]));
+    let tile = browser.new_tab(cx, CALENDAR);
+    pin_tile(&browser, cx, &tile);
+    icon_arrives(&browser, cx, &tile, CALENDAR_ICON);
+    browser.redraw(cx);
+    commit(&browser, cx, &tile, SIGN_IN);
+    icon_arrives(&browser, cx, &tile, SIGN_IN_ICON);
+    browser.redraw(cx);
+    assert_eq!(
+        dragged_icon(&browser, cx, &format!("tile:{}", tile.as_str())),
+        Favicon::Image(Arc::clone(&calendar)),
+        "a sidebar tile dragged out keeps its pinned site's icon"
+    );
+    browser.act(
+        cx,
+        Action::SetTabLayout {
+            window: Some(browser.window.clone()),
+            layout: ardia_state::model::TabLayout::Top,
+        },
+    );
+    browser.redraw(cx);
+    assert_eq!(
+        dragged_icon(&browser, cx, &format!("strip-pin:{}", tile.as_str())),
+        Favicon::Image(calendar),
+        "a top strip tile dragged below the strip keeps its pinned site's icon"
+    );
 }

@@ -738,7 +738,7 @@ pub const ROWS: &[Row] = &[
         .keys("startup launch login items boot")
         .when(When::LoginItems, ""),
     row("general.windowsAndTabs", General, "Startup and quitting", "When Ardia quits", Control::Custom(C::RestoreSession))
-        .says("What you see the next time you open it. Keep tabs unloaded opens a new tab and leaves the others asleep until you click them. Closed windows stay in History › Recently Closed.")
+        .says("What you see the next time you open it. Keep tabs unloaded opens a new tab and loads the others only when you click them. Closed windows stay in History › Recently Closed.")
         .keys("restore session reopen preserve tabs start fresh windows and tabs launch startup keep tabs unloaded asleep sleeping"),
     row("general.askBefore", General, "Startup and quitting", "Ask before", Checklist(ASK_BEFORE))
         .explains("Ardia asks before doing any of these.")

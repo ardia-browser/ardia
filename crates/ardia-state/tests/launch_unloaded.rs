@@ -40,8 +40,11 @@ fn empty_cards(world: &World, window: &WindowId) -> Vec<TabId> {
         .collect()
 }
 
-fn kind(world: &World, tab: &TabId) -> PageKind {
-    world.state.tabs[tab].page.kind.clone()
+fn unloaded(world: &World, tab: &TabId) -> bool {
+    let listed = &world.state.tabs[tab];
+    listed.page.kind == PageKind::Idle
+        && !listed.page.has_page()
+        && ardia_state::pin_share::is_page_unloaded(&world.state, tab)
 }
 
 fn only_window(world: &World) -> WindowId {
@@ -70,7 +73,7 @@ fn browsing() -> (World, WindowId, [TabId; 4]) {
 }
 
 #[test]
-fn keep_tabs_unloaded_keeps_every_tab_asleep_and_opens_to_one_empty_tab() {
+fn keep_tabs_unloaded_keeps_every_tab_unloaded_and_opens_to_one_empty_tab() {
     let (mut world, window, tabs) = browsing();
     keep_unloaded(&mut world);
     let launched = restart(&world);
@@ -81,18 +84,17 @@ fn keep_tabs_unloaded_keeps_every_tab_asleep_and_opens_to_one_empty_tab() {
     assert_eq!(only_window(&launched), window);
     for tab in &tabs {
         assert!(launched.state.tabs.contains_key(tab), "{tab} stays listed");
-        assert_eq!(
-            kind(&launched, tab),
-            PageKind::Asleep,
-            "{tab} waits for a click"
-        );
-        assert!(launched.state.tabs[tab].is_unloaded());
+        assert!(unloaded(&launched, tab), "{tab} waits for a click");
     }
     assert!(launched.state.tabs[&tabs[0]].is_pinned());
     let cards = empty_cards(&launched, &window);
     assert_eq!(cards.len(), 1);
     assert_eq!(launched.active(&window), cards[0]);
-    assert_ne!(launched.active(&window), tabs[2]);
+    assert!(
+        tabs.iter()
+            .all(|t| !launched.state.tab_is_active_or_peek(window.as_str(), t)),
+        "no restored page is shown"
+    );
 }
 
 #[test]
@@ -109,15 +111,14 @@ fn restarting_again_reuses_the_empty_tab_instead_of_adding_another() {
     browsed.act(Action::ActivateTab {
         tab: tabs[3].clone(),
     });
-    assert_eq!(kind(&browsed, &tabs[3]), PageKind::Idle, "a click wakes it");
     let third = restart(&browsed);
     assert_eq!(empty_cards(&third, &window), std::slice::from_ref(&card));
     assert_eq!(third.active(&window), card);
-    assert_eq!(kind(&third, &tabs[3]), PageKind::Asleep);
+    assert!(unloaded(&third, &tabs[3]));
 }
 
 #[test]
-fn cycling_wakes_only_the_tab_it_lands_on_and_closing_wakes_none() {
+fn cycling_from_the_empty_tab_shows_only_the_tab_it_lands_on() {
     let (mut world, window, tabs) = browsing();
     keep_unloaded(&mut world);
     let mut launched = restart(&world);
@@ -128,25 +129,41 @@ fn cycling_wakes_only_the_tab_it_lands_on_and_closing_wakes_none() {
     });
     let landed = launched.active(&window);
     assert_ne!(landed, card);
-    assert_eq!(kind(&launched, &landed), PageKind::Idle);
-    let asleep = tabs
-        .iter()
-        .filter(|t| **t != landed)
-        .filter(|t| kind(&launched, t) == PageKind::Asleep)
-        .count();
-    assert_eq!(asleep, tabs.len() - 1);
-
-    let mut launched = restart(&world);
-    let card = launched.active(&window);
-    launched.close(&[&card]);
-    let landed = launched.active(&window);
-    assert_ne!(landed, card);
-    assert_eq!(empty_cards(&launched, &window), [landed]);
+    assert!(tabs.contains(&landed));
     assert!(
-        tabs.iter().all(|t| kind(&launched, t) == PageKind::Asleep),
-        "closing the empty tab lands on another, not on a page to load"
+        tabs.iter()
+            .filter(|t| **t != landed)
+            .all(|t| unloaded(&launched, t))
     );
-    check_invariants(&launched.state);
+}
+
+#[test]
+fn closing_the_empty_tab_goes_back_to_where_you_left_off() {
+    let (mut world, window, tabs) = browsing();
+    keep_unloaded(&mut world);
+    for new_tab_opens in ["page", "commandBar"] {
+        let mut world = restart(&world);
+        set(&mut world, "newTabOpens", new_tab_opens);
+        let card = world.active(&window);
+        let leaves_empty = world.state.leaves_empty_window(&card);
+        world.act(Action::CloseTabs {
+            tabs: vec![card],
+            last_closes_window: !leaves_empty,
+        });
+        assert_eq!(
+            world.state.window_order.as_slice(),
+            std::slice::from_ref(&window),
+            "closing the empty tab keeps the window and its tabs ({new_tab_opens})"
+        );
+        assert_eq!(world.active(&window), tabs[2], "{new_tab_opens}");
+        assert!(
+            tabs.iter()
+                .filter(|t| **t != tabs[2])
+                .all(|t| unloaded(&world, t))
+        );
+        assert!(empty_cards(&world, &window).is_empty());
+        check_invariants(&world.state);
+    }
 }
 
 #[test]
@@ -164,7 +181,7 @@ fn the_empty_tab_follows_new_tab_opens_the_command_bar() {
 }
 
 #[test]
-fn a_split_that_was_showing_stays_asleep_behind_the_empty_tab() {
+fn a_split_that_was_showing_stays_unloaded_behind_the_empty_tab() {
     let (mut world, window, tabs) = browsing();
     let pane = world
         .act(Action::OpenSplitPane {
@@ -179,8 +196,8 @@ fn a_split_that_was_showing_stays_asleep_behind_the_empty_tab() {
     let card = launched.active(&window);
     assert!(launched.state.split_of(card.as_str()).is_none());
     assert!(launched.state.split_of(pane.as_str()).is_some());
-    assert_eq!(kind(&launched, &pane), PageKind::Asleep);
-    assert_eq!(kind(&launched, &tabs[2]), PageKind::Asleep);
+    assert!(unloaded(&launched, &pane));
+    assert!(unloaded(&launched, &tabs[2]));
 }
 
 #[test]
@@ -196,7 +213,7 @@ fn every_window_opens_to_its_own_empty_tab() {
         assert_eq!(cards.len(), 1, "one empty tab in {window}");
         assert_eq!(launched.active(window), cards[0]);
     }
-    assert_eq!(kind(&launched, &other), PageKind::Asleep);
+    assert!(unloaded(&launched, &other));
 }
 
 #[test]
@@ -208,7 +225,6 @@ fn keep_windows_and_tabs_still_shows_the_last_tab() {
     );
     let launched = restart(&world);
     assert_eq!(launched.active(&window), tabs[2]);
-    assert_eq!(kind(&launched, &tabs[2]), PageKind::Idle);
     assert!(empty_cards(&launched, &window).is_empty());
 }
 

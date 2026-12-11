@@ -2224,4 +2224,55 @@ mod tests {
         assert_eq!(session.order(), ["b", "a", "x"]);
         assert_eq!(session.in_order(), ["x", "a", "b"]);
     }
+
+    #[test]
+    fn ctrl_tab_reaches_the_tabs_kept_unloaded_at_launch() {
+        let mut session = Session::new();
+        let x = session.first_tab();
+        let a = session.open("a", None, false);
+        let b = session.open("b", None, false);
+        session.show(&a);
+        let now = session.tick();
+        session
+            .store
+            .dispatch_at(
+                Action::UpdateSettings {
+                    patch: ardia_state::settings::SettingsPatch::new()
+                        .set("restoreTabsUnloaded", true),
+                    from_sync: false,
+                },
+                now,
+            )
+            .expect("the setting saves");
+        let serde_json::Value::Object(doc) = session.store.snapshot().to_session_value() else {
+            panic!("a session object");
+        };
+        let (data, _) = ardia_state::persistence::session::session_from_doc(
+            doc,
+            ardia_state::persistence::session::LoadOptions::default(),
+        );
+        let launched = BrowserState::from_session(data, session.tick());
+        let window = session.window.as_str();
+        let card = launched.active_tab(window).expect("the launch tab").clone();
+        assert!(launched.is_empty_card_tab(&card));
+        let restored = [x, a, b];
+        for order in [TabSwitcherOrder::Recent, TabSwitcherOrder::InOrder] {
+            for view in [TabSwitcherView::Thumbnails, TabSwitcherView::None] {
+                let mut state = launched.clone();
+                let settings = std::sync::Arc::make_mut(&mut state.settings);
+                settings.tab_switcher_order = order;
+                settings.tab_switcher_view = view;
+                let picked = match step(&state, window, false, Instant::now()) {
+                    Step::Activate(tab) => Some(tab),
+                    Step::Opened => commit(&state, window, None),
+                    Step::Moved | Step::Nothing => None,
+                };
+                assert!(
+                    picked.as_ref().is_some_and(|tab| restored.contains(tab)),
+                    "Ctrl+Tab ({order:?}, {view:?}) picks a restored tab, got {picked:?}"
+                );
+                forget_window(window);
+            }
+        }
+    }
 }

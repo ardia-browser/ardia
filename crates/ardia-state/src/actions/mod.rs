@@ -136,18 +136,6 @@ impl<'a> Tx<'a> {
 
     fn show_fresh_tabs_at_load(&mut self) {
         let last_profile = self.s.last_profile_id.clone();
-        let restored: Vec<TabId> = self
-            .s
-            .tabs
-            .values()
-            .filter(|t| !t.url.is_empty() && t.page.kind == PageKind::Idle)
-            .map(|t| t.id.clone())
-            .collect();
-        for id in &restored {
-            if let Some(t) = self.tab_mut(id) {
-                t.page.kind = PageKind::Asleep;
-            }
-        }
         let windows: Vec<(WindowId, ProfileId)> = self
             .s
             .focus_order

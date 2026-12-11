@@ -2188,7 +2188,7 @@
  "What syncs": "同步内容",
  "What to import": "导入内容",
  "What to sync.": "选择要同步的内容。",
- "What you see the next time you open it. Keep tabs unloaded opens a new tab and leaves the others asleep until you click them. Closed windows stay in History › Recently Closed.": "下次打开时你看到的内容。“保留标签页但不加载”会打开一个新标签页，其他标签页保持休眠，直到你点按它们。已关闭的窗口保留在“历史记录”›“最近关闭”中。",
+ "What you see the next time you open it. Keep tabs unloaded opens a new tab and loads the others only when you click them. Closed windows stay in History › Recently Closed.": "下次打开时你看到的内容。“保留标签页但不加载”会打开一个新标签页，其他标签页在你点按时才加载。已关闭的窗口保留在“历史记录”›“最近关闭”中。",
  "What you see when you open a tab.": "选择打开新标签页时显示的内容。",
  "What ⌘T and ⌘L open": "⌘T 和 ⌘L 打开的内容",
  "What's Sent": "发送的内容",

@@ -30,7 +30,6 @@ import {
   deckLeading,
   deckIsTap,
   deckDragKind,
-  DECK_LIFT_RESISTANCE,
   deckLift,
   deckUnlift,
   deckScrollDuringDrag,
@@ -1175,9 +1174,9 @@ export const TabDeck = memo(function TabDeck() {
     flownOff(id, index, spec, next, after);
   };
 
-  const flySpec = (index: number, count: number, startLift: number, velocity: number): DeckLeave => {
+  const flySpec = (index: number, count: number, startLift: number, velocity: number, direction: -1 | 1 = -1): DeckLeave => {
     "worklet";
-    const away = deckFlyAway(g, 0);
+    const away = deckFlyAway(g, 0, direction);
     return { at: index, z: leavingZ(index), t0: 0, lift: startLift, away, push: deckFlyPush(velocity, startLift, away), response: tabsMotion.cardFlyAway, fadeMs: reduceMotion ? tabsMotion.fade : 0, last: index === count - 1 };
   };
 
@@ -1359,7 +1358,7 @@ export const TabDeck = memo(function TabDeck() {
             const ids = orderIds.value;
             const id = ids[card];
             if (id !== undefined && !(id in leaving.value)) {
-              const spec = flySpec(card, ids.length, dragLift.value, e.velocityY);
+              const spec = flySpec(card, ids.length, dragLift.value, e.velocityY, totalLift > 0 ? 1 : -1);
               const next = ids.filter((other) => other !== id);
               const before = scroll.value;
               const after = deckScrollAfterChange(ids, next, before, false);
@@ -1368,8 +1367,7 @@ export const TabDeck = memo(function TabDeck() {
             }
             runOnJS(touchChanged)(false);
           } else {
-            const releaseVelocity = dragLift.value > 0 ? e.velocityY * DECK_LIFT_RESISTANCE : e.velocityY;
-            dragLift.value = withSpring(0, { ...tabsMotion.release, velocity: releaseVelocity, overshootClamping: true }, (finished) => {
+            dragLift.value = withSpring(0, { ...tabsMotion.release, velocity: e.velocityY, overshootClamping: true }, (finished) => {
               if (finished) dragIndex.value = -1;
               if (!panActive.value) runOnJS(touchChanged)(false);
             });

@@ -36,14 +36,20 @@ import {
   deckHeaderPlacement,
   deckHeaderIconReveal,
   deckDragKind,
+  deckFlyAway,
+  deckFlyGoneLift,
+  deckFlyLift,
+  deckFlyPush,
   deckIsTap,
   deckGeometry,
   deckLeading,
+  deckLeaveGoneMs,
   deckLift,
   deckScrollDuringDrag,
   deckSettleTarget,
   deckSettleVelocity,
   deckShouldClose,
+  deckUnlift,
   deckVisibleWidth,
   focusedIndex,
   initialDeckScroll,
@@ -66,22 +72,60 @@ test("the deck geometry matches Compose's TabsDeckGeometry for a Pixel 7", () =>
   assert.equal(deckVisibleWidth(pixel7, 0, false), pixel7.spacing);
 });
 
-test("a drag that starts upward on a card lifts it; anything else scrolls the deck", () => {
+test("a drag that starts vertically on a card lifts it; anything else scrolls the deck", () => {
   assert.equal(deckDragKind(1, 3, -20), "lift");
+  assert.equal(deckDragKind(1, 3, 20), "lift");
   assert.equal(deckDragKind(1, -30, -20), "scroll");
-  assert.equal(deckDragKind(1, 2, 20), "scroll");
+  assert.equal(deckDragKind(1, 30, 20), "scroll");
+  assert.equal(deckDragKind(1, 20, 20), "scroll");
   assert.equal(deckDragKind(-1, 0, -40), "scroll");
+  assert.equal(deckDragKind(-1, 0, 40), "scroll");
   assert.equal(deckLift(-80), -80);
-  assert.equal(deckLift(50), 6);
+  assert.equal(deckLift(50), 50);
+  assert.equal(deckUnlift(-80), -80);
+  assert.equal(deckUnlift(50), 50);
 });
 
-test("a lifted card closes on a flick or past a third of its height, and not when pulled down", () => {
+test("a lifted card closes on an upward or downward flick or past a third of its height, and not when reversing or shallow", () => {
   const h = pixel7.cardHeight;
   assert.equal(deckShouldClose(-40, -900, h), true);
   assert.equal(deckShouldClose(-h / 3 - 1, 0, h), true);
   assert.equal(deckShouldClose(-h / 3 - 1, 400, h), false);
   assert.equal(deckShouldClose(-h / 4, -100, h), false);
   assert.equal(deckShouldClose(30, -900, h), false);
+  assert.equal(deckShouldClose(40, 900, h), true);
+  assert.equal(deckShouldClose(h / 3 + 1, 0, h), true);
+  assert.equal(deckShouldClose(h / 3 + 1, -400, h), false);
+  assert.equal(deckShouldClose(h / 4, 100, h), false);
+  assert.equal(deckShouldClose(-30, 900, h), false);
+  assert.equal(deckShouldClose(0, 900, h), false);
+  assert.equal(deckShouldClose(0, -900, h), false);
+});
+
+test("swiped-away cards fly off the screen in the direction they were swiped and finish once clear", () => {
+  const upAway = deckFlyAway(pixel7, 0, -1);
+  assert.ok(upAway < -pixel7.cardHeight);
+  const upPush = deckFlyPush(-900, -40, upAway);
+  assert.ok(upPush < 0);
+  assert.equal(deckFlyPush(300, -40, upAway), 0);
+  const upLeave = { at: 0, z: 0, t0: 0, lift: -40, away: upAway, push: upPush, response: 0.35, fadeMs: 0, last: true };
+  const upGone = deckFlyGoneLift(upLeave, pixel7.cardHeight);
+  assert.ok(pixel7.cardCenterY + upGone + pixel7.cardHeight / 2 < 0);
+  const upMs = deckLeaveGoneMs(upLeave, upGone);
+  assert.ok(upMs > 0 && upMs < 2000);
+  assert.ok(deckFlyLift(upLeave, upMs) <= upGone);
+
+  const downAway = deckFlyAway(pixel7, 0, 1);
+  assert.ok(downAway > pixel7.height - pixel7.cardCenterY + pixel7.cardHeight / 2);
+  const downPush = deckFlyPush(900, 40, downAway);
+  assert.ok(downPush > 0);
+  assert.equal(deckFlyPush(-300, 40, downAway), 0);
+  const downLeave = { at: 0, z: 0, t0: 0, lift: 40, away: downAway, push: downPush, response: 0.35, fadeMs: 0, last: true };
+  const downGone = deckFlyGoneLift(downLeave, pixel7.cardHeight);
+  assert.ok(pixel7.cardCenterY + downGone - pixel7.cardHeight / 2 > pixel7.height);
+  const downMs = deckLeaveGoneMs(downLeave, downGone);
+  assert.ok(downMs > 0 && downMs < 2000);
+  assert.ok(deckFlyLift(downLeave, downMs) >= downGone);
 });
 
 test("a horizontal drag scrolls a card per spacing, rubber-bands past the ends and settles to the projected card", () => {
@@ -573,6 +617,10 @@ test("deckCloseAt follows the lifted header and disables close hits once the hea
   assert.equal(deckCloseAt(g, 2, ids, {}, 0, 1, 1, 8, 20, lifted.x, lifted.y, 1, -48), 1);
   const faded = deckCloseCenter(g, 0, true, 8, 20, -120);
   assert.equal(deckCloseAt(g, 2, ids, {}, 0, 1, 1, 8, 20, faded.x, faded.y, 1, -120), -1);
+  const pulled = deckCloseCenter(g, 0, true, 8, 20, 48);
+  assert.equal(deckCloseAt(g, 2, ids, {}, 0, 1, 1, 8, 20, pulled.x, pulled.y, 1, 48), 1);
+  const pulledFaded = deckCloseCenter(g, 0, true, 8, 20, 120);
+  assert.equal(deckCloseAt(g, 2, ids, {}, 0, 1, 1, 8, 20, pulledFaded.x, pulledFaded.y, 1, 120), -1);
 });
 
 test("deckCardAt uses the same animated gap slots as deckCloseAt so a visible close button is not occluded during rearrange", () => {

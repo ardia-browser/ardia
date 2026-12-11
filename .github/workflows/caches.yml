@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   prune:
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
@@ -74,6 +74,7 @@ jobs:
           --main-only gradle-phone-
           --newest-only phonon-android-
           --newest-only gradle-phone-
+          --newest-only robolectric-android-all-
           --newest-only turbo-
           --newest-only ardia-test-tsx-1-of-6-
           --newest-only ardia-test-tsx-2-of-6-

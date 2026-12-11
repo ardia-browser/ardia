@@ -98,7 +98,7 @@ pub(super) fn tiles_sig(items: &[Item]) -> String {
         .join("\n")
 }
 
-const EDITABLE: usize = 6;
+const EDITABLE: usize = 7;
 
 fn editable(t: &Tab) -> [String; EDITABLE] {
     [
@@ -108,6 +108,7 @@ fn editable(t: &Tab) -> [String; EDITABLE] {
         t.tile_letters.clone().unwrap_or_default(),
         format!("{:?}", t.pin),
         format!("{:?}", t.reopen_at_pinned_url),
+        format!("{:?}", t.container_id),
     ]
 }
 
@@ -135,6 +136,9 @@ fn with_edits(target: &Tab, was: &Tab, now: &Tab) -> Option<Tab> {
     }
     if before[5] != after[5] {
         out.reopen_at_pinned_url = now.reopen_at_pinned_url;
+    }
+    if before[6] != after[6] {
+        out.container_id = now.container_id.clone();
     }
     Some(out)
 }
@@ -802,6 +806,7 @@ pub(crate) fn pins_may_differ(s: &BrowserState, prev: &BrowserState) -> bool {
                     || a.profile_id != b.profile_id
                     || a.window_id != b.window_id
                     || a.pin_key != b.pin_key
+                    || a.container_id != b.container_id
                 {
                     return true;
                 }
@@ -829,7 +834,9 @@ impl Tx<'_> {
         };
         let at_source = same_page(&src.url, &url);
         let id = self.ids.tab();
+        let container = self.owned_container(profile, src.container_id.clone());
         let mut t = Tab::new(id.clone(), window.clone(), profile.clone(), url, self.now);
+        t.container_id = container;
         t.zoom = self.s.settings.page_zoom();
         t.title = if at_source {
             src.title.clone()
@@ -935,7 +942,9 @@ impl Tx<'_> {
                             && !super::pin_homes::keeps_last_page(&self.s.settings, &choosing)
                     });
                     let home = target.unwrap_or_default();
+                    let container = self.owned_container(&t.profile_id, src.container_id.clone());
                     let _ = self.edit_tab(&t.id, Topics::TABS, false, |e| {
+                        e.container_id = container;
                         e.pin_key = key_field(e.id.as_str(), &key);
                         e.pin = if tile {
                             Some(src.pin.clone().unwrap_or(TabPin::TILE))

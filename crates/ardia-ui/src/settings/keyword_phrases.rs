@@ -274,6 +274,25 @@ pub const PHRASES: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "profiles.containers",
+        &[
+            "container",
+            "isolated site data",
+            "separate cookies",
+            "sign-ins",
+        ],
+    ),
+    (
+        "profiles.containerIndicator",
+        &[
+            "tab indicator",
+            "container indicator",
+            "tint",
+            "lines",
+            "glossy",
+        ],
+    ),
+    (
         "profiles.themeColor",
         &[
             "theme",
@@ -699,23 +718,6 @@ pub const PHRASES: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "tabs.keepTopAppsRunning",
-        &[
-            "top apps",
-            "pinned tiles",
-            "favorites",
-            "essentials",
-            "cmd w",
-            "close",
-            "unload",
-            "keep loaded",
-            "keep running",
-            "background",
-            "arc",
-            "notifications still arrive",
-        ],
-    ),
-    (
         "tabs.closedTopAppTiles",
         &[
             "pinned tiles",
@@ -1091,6 +1093,17 @@ pub const PHRASES: &[(&str, &[&str])] = &[
             "automatic",
             "night",
             "system",
+        ],
+    ),
+    (
+        "appearance.adaptiveDarkMode",
+        &[
+            "dark websites",
+            "dark pages",
+            "force dark",
+            "dark reader",
+            "night mode",
+            "darken websites",
         ],
     ),
     (

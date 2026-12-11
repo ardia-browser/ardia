@@ -34,7 +34,7 @@ holds the rest.
 
 | Check | Run | Guards |
 | --- | --- | --- |
-| Release smoke test | `.claude/skills/release/scripts/smoke.sh` (the `release` skill) | Every release, whole |
+| Release smoke test | `.claude/skills/release/scripts/gpui-smoke.sh` (the `release` skill; CI's `gpui-update-smoke` job) | Every release, whole |
 | Engine patches | `python3 engine/patches/series.py check` | The patch series reproduces the Chromium tree (`spec/engine/build.md`) |
 | Native perf | `node scripts/benchmarks/desktop/native-bench.mjs --app <Release app> --out <dir>` | Launch, idle, memory, tab and window latency; the release perf gate (`scripts/benchmarks/perf/README.md`) |
 | JS perf | `node apps/browser/scripts/perf/js-bench.mjs run --app <Release app> --bundle <main.jsbundle> --label <name>` | What each interaction costs the JS thread (`scripts/benchmarks/perf/README.md`) |
@@ -77,8 +77,8 @@ holds the rest.
   by every suite too. Check a change with the whole ArdiaKit suite under that variable and
   `--maximum-repetitions 20 --repeat-until fail`; `sample` of the `swiftpm-testing-helper` shows which test holds a
   thread.
-- CI runs on Blacksmith's Linux and macOS runners; only the Windows jobs stay on GitHub's
-  ([ci-runners.md](ci-runners.md)).
+- CI runs on GitHub's free hosted runners; only the heavy GPUI, Xcode 27, engine and release builds on the
+  allowlist in [ci-runners.md](ci-runners.md) run on Blacksmith.
 - `linux.yml` starts on what the Linux fixture suites read (the shared UI and the desktop
   packages' sources, the engine sources, its scripts, and the few Mac files the parity fixtures compare against,
   which `workflow-paths.test.mjs` finds in the suites and checks), not on the rest of the Mac, iPhone, Android or
@@ -93,7 +93,7 @@ holds the rest.
   group and are never cancelled.
 - Jobs on Blacksmith keep their `actions/cache` entries in Blacksmith's cache (25 GB per repo, least recently used
   entries over 7 days old evicted; `blacksmith cache list` or the Blacksmith dashboard shows them). GitHub's cache
-  REST API doesn't see those, so `caches.yml` prunes only what GitHub's runners save (the Windows jobs). Caches that
+  REST API doesn't see those, so `caches.yml` prunes only what GitHub's runners and Blacksmith's macOS runners save. Caches that
   would fill a limit are saved on pushes to `main` only, and `caches.yml`'s sweep covers Gradle (`gradle-phone-`,
   which `--main-only` also deletes from every other branch), Xcode compilation caches (`xcode-cas-`), Pods (`phone-pods-`).
 
@@ -260,7 +260,7 @@ unless `releaseNotes`.
 
 A Release or RC build starts the dev harness (`dev-eval.js`) only when `$ARDIA_DATA_DIR/perf-probe` exists in a
 test instance (`src/state/app/perfProbe.ts`): `: > "$ARDIA_DATA_DIR/perf-probe"` before launch, as
-`.claude/skills/release/scripts/smoke.sh` does.
+the React Native `smoke.sh` on `release/legacy-desktop` does.
 
 Input and capture hooks on `ac.shell`, from the `ArdiaDev` module (Debug builds only: in a Release build the module has no functions), for driving
 the app as a person would rather than writing a new helper:
@@ -375,6 +375,12 @@ because a process per test costs about 60 ms there and cancels out the paralleli
 sweep that runs for a minute holds one core while every other test finishes around it. Split such a sweep into one test
 per case or part, with a test that proves the parts still cover every case (`config_matrix`,
 `nested_fold` and `command_routes` show the pattern). Windows runs `race_lab::` chunks first and two at a time.
+The 4-vCPU Windows runner is the slowest GPUI lane, so `GPUI Windows (x64)` runs as matrix shards: every
+shard builds the same test binaries with the same flags, lists the same chunks and runs chunk `k` of every
+`n` (`--shard k/n`), shard 1 also runs the doctests, the full-run `gpui_windows` checks and saves the cache,
+and the last shard runs the attached harnesses. The `GPUI Windows shards` job then checks the shard reports:
+one report from every shard, one shared test inventory, and every listed test passed on exactly one shard.
+A chunk that takes a minute or more prints its test names.
 macOS runs `webkit_native`, `webkit_tab_stores` and each `scale` part (`ARDIA_SCALE_PART`: owner with
 4x, auto-hiding sidebar, tabs on top) in a lane of its own beside nextest, runs the
 other standalone harnesses after it one at a time, and runs Clippy beside the test build into

@@ -3,6 +3,7 @@ import Darwin
 import ArdiaDesign
 import CoreSpotlight
 import ExpoModulesCore
+import PhoneSync
 import UIKit
 
 @MainActor
@@ -24,9 +25,10 @@ public final class PhoneSystemLinks {
   private var queued: [[String: Any]] = []
 
   @discardableResult
-  public func receive(url: URL, source: String = "system") -> Bool {
+  public func receive(url: URL) -> Bool {
+    guard SystemInputLimits.fitsLink(url.absoluteString) else { return false }
     if let link = SystemLink(url) {
-      deliver(Self.payload(link, source: source))
+      deliver(Self.payload(link, source: SystemLinkKey.isSigned(url, by: SystemLinkKey.shared) ? "extension" : "system"))
       return true
     }
     guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return false }
@@ -51,7 +53,7 @@ public final class PhoneSystemLinks {
       return true
     }
     guard userActivity.activityType == NSUserActivityTypeBrowsingWeb, let url = userActivity.webpageURL,
-          let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return false }
+          SystemInputLimits.fitsLink(url.absoluteString), let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return false }
     deliver(["kind": "open", "url": url.absoluteString, "source": "handoff"])
     return true
   }
@@ -89,14 +91,8 @@ public final class PhoneSystemLinks {
 
   private func drainInbox() {
     guard let store = SystemStore.shared else { return }
-    for item in store.pendingInbox() {
-      switch item.action {
-      case .open:
-        store.removeFromInbox(item.id)
-        if let url = item.url { deliver(["kind": "open", "url": url, "source": "share"]) }
-      case .send(let target):
-        PhoneSyncHost.shared.sendFromShareSheet(item, to: target, store: store)
-      }
+    for url in store.takeOpenInbox() {
+      deliver(["kind": "open", "url": url.absoluteString, "source": "share"])
     }
   }
 
@@ -154,6 +150,27 @@ public final class SystemModule: Module {
 
     OnStopObserving {
       onMain { PhoneSystemLinks.shared.sink = nil }
+    }
+
+    Function("databaseDirectory") { () throws -> String in
+      guard let folder = BrowserDatabaseLocation.settledFolder else { throw BrowserDatabaseUnsettled() }
+      return folder.path(percentEncoded: false)
+    }
+
+    Function("browserDatabaseExists") { () throws -> Bool in
+      guard BrowserDatabaseLocation.settledFolder != nil else { throw BrowserDatabaseUnsettled() }
+      return try BrowserDatabaseLocation.app.databaseExists()
+    }
+
+    Function("browserDatabaseRecoveryPending") { BrowserDatabaseLocation.app.recoveryPending }
+
+    Function("acknowledgeBrowserDatabaseRecovery") { BrowserDatabaseLocation.app.acknowledgeRecovery() }
+
+    Function("browserDatabaseMoved") { BrowserDatabaseLocation.movedAtLaunch }
+
+    Function("setAsideDatabase") { (name: String, stamp: String) throws -> Bool in
+      guard BrowserDatabaseLocation.settledFolder != nil else { return false }
+      return try BrowserDatabaseLocation.app.setAside(name, stamp: stamp)
     }
 
     Function("labLog") { (line: String) in
@@ -219,6 +236,8 @@ public final class SystemModule: Module {
     }.runOnQueue(.main)
   }
 }
+
+struct BrowserDatabaseUnsettled: Error {}
 
 public final class DefaultBrowserModule: Module {
   public func definition() -> ModuleDefinition {

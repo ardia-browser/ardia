@@ -456,6 +456,25 @@ fn hit_test(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
     );
 }
 
+fn agent_point(params: &Value) -> Option<(i32, i32)> {
+    let x = params.get("x")?.as_f64()?;
+    let y = params.get("y")?.as_f64()?;
+    Some((x.round() as i32, y.round() as i32))
+}
+
+fn reply_point(answer: &Value) -> Option<(i32, i32)> {
+    let pair = answer.get("point")?.as_array()?;
+    if pair.len() != 2 {
+        return None;
+    }
+    let x = pair[0].as_f64()?;
+    let y = pair[1].as_f64()?;
+    if !x.is_finite() || !y.is_finite() {
+        return None;
+    }
+    Some((x.round() as i32, y.round() as i32))
+}
+
 fn click(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
     let state = c.store().snapshot();
     if let Err(problem) = tab_of(&state, params.get("tab")) {
@@ -464,13 +483,17 @@ fn click(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
     if let Some(problem) = point_problem(&params) {
         return done(Err(problem));
     }
-    forward(
-        c,
-        connection,
-        params,
-        done,
-        "tabs.click",
-        "ac_cli_click",
+    let (target, serving) = match target_tab(c, &params, "tabs.click", connection) {
+        Ok(found) => found,
+        Err(problem) => return done(Err(problem)),
+    };
+    let Some(engine) = c.engine() else {
+        return done(Err(no_page(&target.tab)));
+    };
+    let mut args = Map::new();
+    args.insert("owner".into(), json!(super::devtools::owner_of(connection)));
+    defined(
+        &params,
         &[
             "ref",
             "x",
@@ -480,7 +503,46 @@ fn click(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
             "clickCount",
             "modifiers",
         ],
+        &mut args,
     );
+    args.insert("tab".into(), json!(target.chrome_tab));
+    let fallback_point = agent_point(&params);
+    let tab = target.tab.clone();
+    let stamp = c.note_agent_input(connection, tab.clone());
+    let reply = engine.call_service(
+        "ac_cli_click",
+        &target.profile,
+        &Value::Object(args).to_string(),
+    );
+    let weak = c.weak();
+    c.spawn(async move {
+        let answer = reply.await;
+        if let Err(problem) = serving.still() {
+            if let Some(coordinator) = weak.upgrade() {
+                coordinator.clear_agent_input(connection, &tab, stamp);
+            }
+            return done(Err(problem));
+        }
+        match answer {
+            Ok(answer) => {
+                if let Some(coordinator) = weak.upgrade() {
+                    if answer.get("clicked") == Some(&Value::Bool(true)) {
+                        let point = reply_point(&answer).or(fallback_point);
+                        coordinator.land_agent_input(connection, tab.clone(), stamp, point);
+                    } else {
+                        coordinator.clear_agent_input(connection, &tab, stamp);
+                    }
+                }
+                done(Ok(with_tab(&tab, answer)))
+            }
+            Err(problem) => {
+                if let Some(coordinator) = weak.upgrade() {
+                    coordinator.clear_agent_input(connection, &tab, stamp);
+                }
+                done(Err(engine_failure(problem)))
+            }
+        }
+    });
 }
 
 fn screenshot(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
@@ -1174,6 +1236,8 @@ fn input(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
         count(&consent, "cli_tab_tools_engine_missing");
         return done(Err(ControlError::new("failed", MISSING)));
     };
+    let point = agent_point(&Value::Object(checked.clone()));
+    let stamp = c.note_agent_input(connection, target.tab.clone());
     let send = move |extra: Map<String, Value>| {
         let mut args = checked.clone();
         args.insert("tab".into(), json!(target.chrome_tab));
@@ -1186,7 +1250,13 @@ fn input(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
     };
     let primed = send(Map::from_iter([("prime".to_owned(), json!(true))]));
     let tab = target.tab.clone();
+    let weak = c.weak();
     c.spawn(async move {
+        let clear = || {
+            if let Some(coordinator) = weak.upgrade() {
+                coordinator.clear_agent_input(connection, &tab, stamp);
+            }
+        };
         let missing = |problem: String, consent: &Option<ardia_telemetry::consent::Consent>| {
             count(consent, "cli_tab_tools_engine_missing");
             ControlError::new(
@@ -1200,12 +1270,19 @@ fn input(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
         };
         let first = primed.await;
         if let Err(problem) = serving.still() {
+            clear();
             return done(Err(problem));
         }
         let first = match first {
             Ok(reply) if reply.is_object() => reply,
-            Ok(_) => return done(Err(missing(String::new(), &consent))),
-            Err(problem) => return done(Err(missing(problem.to_string(), &consent))),
+            Ok(_) => {
+                clear();
+                return done(Err(missing(String::new(), &consent)));
+            }
+            Err(problem) => {
+                clear();
+                return done(Err(missing(problem.to_string(), &consent)));
+            }
         };
         let reply = if !is_refusal(&first) && first.get("painted") == Some(&Value::Bool(true)) {
             let mut extra = Map::new();
@@ -1214,26 +1291,39 @@ fn input(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
             }
             let second = send(extra).await;
             if let Err(problem) = serving.still() {
+                clear();
                 return done(Err(problem));
             }
             match second {
                 Ok(reply) if reply.is_object() => reply,
-                Ok(_) => return done(Err(missing(String::new(), &consent))),
-                Err(problem) => return done(Err(missing(problem.to_string(), &consent))),
+                Ok(_) => {
+                    clear();
+                    return done(Err(missing(String::new(), &consent)));
+                }
+                Err(problem) => {
+                    clear();
+                    return done(Err(missing(problem.to_string(), &consent)));
+                }
             }
         } else {
             first
         };
         if !is_refusal(&reply) && reply.get("painted").is_some() {
+            clear();
             count(&consent, "cli_tab_input_refusals");
             return done(Err(ControlError::new("failed", NOT_PAINTED)));
         }
         if is_refusal(&reply) {
+            clear();
             count(&consent, "cli_tab_input_refusals");
             return done(Err(refused(&reply)));
         }
         let acked = reply.get("acked") == Some(&Value::Bool(true));
         let sent = reply.get("sent") == Some(&Value::Bool(true));
+        if let Some(coordinator) = weak.upgrade() {
+            let drawn = point.filter(|_| acked || sent);
+            coordinator.land_agent_input(connection, tab.clone(), stamp, drawn);
+        }
         count(&consent, input_field(&action));
         if !(acked || sent) {
             count(&consent, "cli_tab_input_unacked");

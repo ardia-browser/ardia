@@ -4,7 +4,7 @@ import { once } from "node:events";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
 import net from "node:net";
 import { join } from "node:path";
-import { backtraceCommand, displayLaunch, captureBacktrace, checkLayout, crashedBeforeSocket, PAINT_MIN_PIXELS, paintVerdict, parseArgs, parseProcStat, quitOnceReady, resolveAppLayout, RPM_REPOSITORY_FILES, runSmoke, sampleScreenWithX11, statusReady, tabLoaded, waitForPaint, watchProcessFamily, xDisplayOf, COMPOSITED_START, launchCommand } from "./smoke-gpui.mjs";
+import { backtraceCommand, displayLaunch, captureBacktrace, checkLayout, crashedBeforeSocket, PAINT_MIN_PIXELS, paintVerdict, parseArgs, parseProcStat, quitOnceReady, resolveAppLayout, RPM_REPOSITORY_FILES, runSmoke, sampleScreenWithX11, statusReady, tabLoaded, tryConnectUnix, waitForPaint, watchProcessFamily, xDisplayOf, COMPOSITED_START, launchCommand } from "./smoke-gpui.mjs";
 import { test } from "node:test";
 import { paintedScreen, blankScreen, makeTempDir, killRecorded, fakeApp, alive } from "./smoke-gpui-fixtures.mjs";
 
@@ -312,6 +312,31 @@ setTimeout(() => process.exit(0), 10000);
   assert.match(readFileSync(join(out, "smoke-gpui.md"), "utf8"), /FAIL  control socket sent a reply that is not an object/);
 });
 
+test("control errors keep the code the packaged feature checks use to stop retrying", async (t) => {
+  const dir = makeTempDir(t);
+  const path = join(dir, "ArdiaControl.sock");
+  const server = net.createServer((socket) => {
+    socket.on("error", () => {});
+    socket.on("data", (chunk) => {
+      for (const line of String(chunk).split("\n").filter(Boolean)) {
+        const { id, method } = JSON.parse(line);
+        if (method !== "silent") socket.write(`${JSON.stringify({ id, error: { code: "unknown_method", message: method } })}\n`);
+      }
+    });
+  });
+  await new Promise((done) => server.listen(path, done));
+  const client = await tryConnectUnix(path);
+  try {
+    await assert.rejects(client.request(1, "features.status", {}), { message: /features.status failed: unknown_method/, code: "unknown_method" });
+    await assert.rejects(client.request(2, "silent", {}, 20), { message: /timed out waiting for reply to silent/, code: "timeout" });
+    client.close();
+    await assert.rejects(client.request(3, "features.status", {}), { code: "closed" });
+  } finally {
+    client.close();
+    await new Promise((done) => server.close(done));
+  }
+});
+
 test("a launcher that dies leaves no child of its process group running", async (t) => {
   const dir = makeTempDir(t, (folder) => killRecorded(join(folder, "child.pid")));
   const runtime = join(dir, "app/lib/ardia");
@@ -338,12 +363,14 @@ test("SIGTERM stops the launched Ardia's process family and still writes the rep
   chmodSync(join(runtime, "chrome"), 0o755);
   const smoke = spawn(process.execPath, [new URL("./smoke-gpui.mjs", import.meta.url).pathname, "--app", join(dir, "app"), "--out", out, "--no-xvfb", "--timeout-seconds", "60"], { stdio: ["ignore", "pipe", "pipe"] });
   const exited = once(smoke, "exit");
-  const until = Date.now() + 15_000;
-  while (!existsSync(pidFile) && Date.now() < until) await new Promise((settle) => setTimeout(settle, 50));
-  assert.ok(existsSync(pidFile), "the launcher never started its child");
-  const child = Number(readFileSync(pidFile, "utf8"));
-  assert.ok(child > 0 && alive(child));
-  smoke.kill("SIGTERM");
+  let child;
+  try {
+    child = await appears(pidFile, 15_000);
+    assert.equal(alive(child), true, `the launcher's child ${child} was not running before SIGTERM`);
+  } finally {
+    smoke.kill("SIGTERM");
+    await exited;
+  }
   const [code, signal] = await exited;
   assert.deepEqual([code, signal], [143, null]);
   assert.equal(alive(child), false, `the launcher's child ${child} outlived the interrupted smoke`);
@@ -362,7 +389,7 @@ test("a debugger run past its deadline is stopped with every process it started,
   chmodSync(slowGdb, 0o755);
   const childStarted = new Promise((done) => {
     const watcher = watch(dir, () => {
-      if (existsSync(pidFile) && readFileSync(pidFile, "utf8").trim()) {
+      if (readPublishedPid(pidFile) !== null) {
         watcher.close();
         done();
       }
@@ -749,13 +776,19 @@ function compositedRun(t, compositorBody, launcherBody, options) {
   return { run, ...setup };
 }
 
+function readPublishedPid(path) {
+  const text = existsSync(path) ? readFileSync(path, "utf8") : "";
+  return /^[1-9]\d*\n$/.test(text) ? Number(text) : null;
+}
+
 async function appears(path, within = 10000) {
   const until = Date.now() + within;
-  while (!existsSync(path) || readFileSync(path, "utf8").trim() === "") {
-    if (Date.now() > until) throw new Error(`${path} never appeared`);
+  for (;;) {
+    const pid = readPublishedPid(path);
+    if (pid !== null) return pid;
+    if (Date.now() >= until) throw new Error(`${path} never contained a complete PID`);
     await new Promise((done) => setTimeout(done, 20));
   }
-  return Number(readFileSync(path, "utf8").trim());
 }
 
 async function compositedStart(t, compositorBody, launcherBody, options) {

@@ -84,7 +84,7 @@ permissions:
 jobs:
   status:
     if: inputs.mode == 'status'
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -107,7 +107,7 @@ jobs:
 
   public-link:
     if: inputs.mode == 'public-link'
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -133,7 +133,7 @@ jobs:
 
   app-store:
     if: inputs.mode == 'app-store'
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     concurrency:
       group: ios-app-store
@@ -181,7 +181,7 @@ jobs:
 
   listing:
     if: inputs.mode == 'listing'
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     concurrency:
       group: ios-app-store
@@ -227,7 +227,7 @@ jobs:
 
   add-tester:
     if: inputs.mode == 'add-tester'
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -253,7 +253,7 @@ jobs:
 
   expire:
     if: inputs.mode == 'expire'
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -278,7 +278,7 @@ jobs:
 
   certificate:
     if: inputs.mode == 'certificate'
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

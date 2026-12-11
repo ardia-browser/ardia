@@ -200,6 +200,10 @@ pub enum HostCall {
         profile: ProfileId,
         request: ClearBrowsingData,
     },
+    ClearContainerData {
+        profile: ProfileId,
+        container: ardia_state::ContainerId,
+    },
     ShowMenu(Vec<NativeMenuItem>),
     SetDownloads {
         profiles: Vec<ProfileId>,
@@ -222,6 +226,7 @@ pub enum HostCall {
         action: crate::media::session::MediaAction,
     },
     DismissPlayer(TabId),
+    ChooseSidebarPlayer(TabId),
     AnswerDisplay {
         tab: TabId,
         source: Option<String>,
@@ -265,9 +270,22 @@ pub enum HostCall {
     },
     StopProgramControl,
     DismissControlPill,
+    AnswerHandoff {
+        tab: TabId,
+        id: String,
+        done: bool,
+    },
+    TakeOverHandoff {
+        tab: TabId,
+        id: String,
+    },
+    FocusPage {
+        tab: TabId,
+    },
 }
 
 type PopupRecord = (String, String, usize, (f32, f32), bool);
+type SidePanelRecord = (String, String, Option<Arc<Image>>, usize);
 
 pub struct HookAsk {
     pub id: String,
@@ -306,6 +324,7 @@ struct Recorded {
     page_holes: Vec<(TabId, ardia_engine::PageHole)>,
     mounted_viewports: HashMap<WindowId, Vec<TabId>>,
     page_presses: std::collections::HashSet<WindowId>,
+    agent_tabs: std::collections::HashSet<TabId>,
     inert_pages: std::collections::HashSet<WindowId>,
     tab_pictures: HashMap<TabId, Arc<gpui::RenderImage>>,
     retired_tab_pictures: Vec<Arc<gpui::RenderImage>>,
@@ -348,12 +367,14 @@ struct Recorded {
     extension_new_tab_page: Option<String>,
     extension_new_tab_tabs: HashMap<TabId, String>,
     popups: HashMap<WindowId, PopupRecord>,
+    side_panels: HashMap<WindowId, SidePanelRecord>,
     casts: HashMap<TabId, CastPanel>,
     import: Option<ImportProgress>,
     imports: u64,
     sync: SyncStatus,
     browsers: Option<Vec<crate::host_data::ImportBrowser>>,
     favicons: HashMap<String, Arc<Image>>,
+    artworks: HashMap<String, Arc<Image>>,
     page_favicons: HashMap<String, Arc<Image>>,
     inkers: HashMap<String, crate::primitives::favicon::FaviconInker>,
     backdrop: Option<Arc<gpui::RenderImage>>,
@@ -364,6 +385,7 @@ struct Recorded {
         crate::host::PinnedBackdrop,
     )>,
     readers: HashMap<TabId, ReaderStatus>,
+    installed_apps: HashMap<TabId, String>,
     confirm_answer: bool,
     sync_actions: Vec<crate::sync_api::SyncAction>,
     sync_answers: std::collections::VecDeque<crate::sync_api::SyncAnswer>,
@@ -371,6 +393,7 @@ struct Recorded {
     settings_revisions: HashMap<crate::settings::data::SettingsQuery, u64>,
     settings_revision: u64,
     settings_replies: Vec<(String, Result<serde_json::Value, String>)>,
+    profile_flags: HashMap<ProfileId, crate::host::ProfileFlags>,
     menu_pick: Option<Option<String>>,
     held_menus: Option<Vec<futures::channel::oneshot::Sender<Option<String>>>>,
     native_menu_open: bool,
@@ -395,6 +418,9 @@ struct Recorded {
     capture_shown: Option<crate::window::capture::CaptureShown>,
     #[cfg(test)]
     scrolled_down: std::collections::HashSet<TabId>,
+    native_display_picker: bool,
+    display_sources_calls: usize,
+    display_thumbnails_calls: usize,
 }
 
 pub struct MockUiHost {
@@ -572,6 +598,10 @@ impl MockUiHost {
         recorded.settings_values.insert(query, value);
     }
 
+    pub fn set_profile_flags(&self, profile: ProfileId, flags: crate::host::ProfileFlags) {
+        self.recorded.lock().profile_flags.insert(profile, flags);
+    }
+
     pub fn reply_to_settings(&self, variant: &str, value: serde_json::Value) {
         self.recorded
             .lock()
@@ -670,6 +700,19 @@ impl MockUiHost {
     pub fn set_display_request(&self, tab: &TabId, request: crate::media::share::DisplayRequest) {
         self.display.lock().insert(tab.clone(), request);
         self.signal.emit(crate::host_data::HostTopics::PAGE);
+    }
+
+    pub fn set_native_display_picker(&self, enabled: bool) {
+        self.recorded.lock().native_display_picker = enabled;
+        self.signal.emit(crate::host_data::HostTopics::PAGE);
+    }
+
+    pub fn display_sources_calls(&self) -> usize {
+        self.recorded.lock().display_sources_calls
+    }
+
+    pub fn display_thumbnails_calls(&self) -> usize {
+        self.recorded.lock().display_thumbnails_calls
     }
 
     pub fn set_share_bar(
@@ -892,6 +935,17 @@ impl MockUiHost {
         self.recorded.lock().page_overlays.insert(tab, overlay);
     }
 
+    pub fn set_agent_holds(&self, tab: TabId, held: bool) {
+        let mut recorded = self.recorded.lock();
+        if held {
+            recorded.agent_tabs.insert(tab);
+        } else {
+            recorded.agent_tabs.remove(&tab);
+        }
+        drop(recorded);
+        self.signal.emit(HostTopics::PAGE);
+    }
+
     pub fn refuse_page_focus(&self, tab: TabId) {
         self.recorded.lock().page_focus_refused.insert(tab);
     }
@@ -960,6 +1014,25 @@ impl MockUiHost {
                     ),
                 ),
                 None => recorded.popups.remove(&window),
+            };
+        }
+        self.signal.emit(HostTopics::EXTENSIONS);
+    }
+
+    pub fn set_side_panel(&self, window: WindowId, panel: Option<crate::host_data::SidePanelView>) {
+        {
+            let mut recorded = self.recorded.lock();
+            match panel {
+                Some(panel) => recorded.side_panels.insert(
+                    window,
+                    (
+                        panel.extension_id,
+                        panel.title,
+                        panel.icon,
+                        panel.view.map_or(0, |view| view.as_ptr() as usize),
+                    ),
+                ),
+                None => recorded.side_panels.remove(&window),
             };
         }
         self.signal.emit(HostTopics::EXTENSIONS);
@@ -1114,6 +1187,10 @@ impl MockUiHost {
         self.recorded.lock().favicons.insert(url.to_owned(), image);
     }
 
+    pub fn set_media_artwork(&self, url: &str, image: Arc<Image>) {
+        self.recorded.lock().artworks.insert(url.to_owned(), image);
+    }
+
     pub fn set_page_favicon(&self, page: &str, image: Arc<Image>) {
         self.recorded
             .lock()
@@ -1123,6 +1200,14 @@ impl MockUiHost {
 
     pub fn set_reader(&self, tab: TabId, reader: ReaderStatus) {
         self.recorded.lock().readers.insert(tab, reader);
+    }
+
+    pub fn set_installed_app(&self, tab: TabId, name: Option<String>) {
+        let mut recorded = self.recorded.lock();
+        match name {
+            Some(name) => recorded.installed_apps.insert(tab, name),
+            None => recorded.installed_apps.remove(&tab),
+        };
     }
 
     fn record(&self, call: HostCall) {
@@ -1203,6 +1288,18 @@ impl UiHost for MockUiHost {
 
     fn dismiss_control_pill(&self) {
         self.record(HostCall::DismissControlPill);
+    }
+
+    fn answer_handoff(&self, tab: TabId, id: String, done: bool) {
+        self.record(HostCall::AnswerHandoff { tab, id, done });
+    }
+
+    fn take_over_handoff(&self, tab: TabId, id: String) {
+        self.record(HostCall::TakeOverHandoff { tab, id });
+    }
+
+    fn agent_holds(&self, tab_id: &TabId) -> bool {
+        self.recorded.lock().agent_tabs.contains(tab_id)
     }
 
     fn file_icon(&self, path: &str, _points: f32) -> Option<Arc<gpui::Image>> {
@@ -1474,6 +1571,25 @@ impl UiHost for MockUiHost {
         self.display.lock().get(tab_id).cloned()
     }
 
+    fn native_display_picker(&self, _tab_id: &TabId) -> bool {
+        self.recorded.lock().native_display_picker
+    }
+
+    fn display_sources(&self) -> Vec<crate::media::share::DisplaySource> {
+        self.recorded.lock().display_sources_calls += 1;
+        Vec::new()
+    }
+
+    fn display_thumbnails(
+        &self,
+        _ids: &[String],
+        _width: f64,
+        _picker: &str,
+    ) -> HashMap<String, Arc<gpui::Image>> {
+        self.recorded.lock().display_thumbnails_calls += 1;
+        HashMap::new()
+    }
+
     fn screen_share_command(&self, command: crate::host::ScreenShareCommand) {
         use crate::host::ScreenShareCommand;
         match command {
@@ -1559,6 +1675,21 @@ impl UiHost for MockUiHost {
         self.media
             .lock()
             .sidebar_player_tab(&state, window_id, profile_id)
+    }
+
+    fn sidebar_player_tabs(&self, window_id: &WindowId, profile_id: &ProfileId) -> Vec<TabId> {
+        let state = self.store.snapshot();
+        self.media
+            .lock()
+            .sidebar_player_tabs(&state, window_id, profile_id)
+    }
+
+    fn choose_sidebar_player(&self, window_id: &WindowId, profile_id: &ProfileId, tab: TabId) {
+        let state = self.store.snapshot();
+        self.media
+            .lock()
+            .choose_sidebar_player(&state, window_id, profile_id, &tab);
+        self.record(HostCall::ChooseSidebarPlayer(tab));
     }
 
     fn dispatch(&self, action: Action) {
@@ -1817,10 +1948,14 @@ impl UiHost for MockUiHost {
     }
 
     fn focus_page(&self, tab_id: TabId) -> Option<bool> {
-        let mut recorded = self.recorded.lock();
-        recorded.page_focus_asks.push(tab_id.clone());
-        let (page, _) = *recorded.views.get(&tab_id)?;
-        (page != 0).then(|| !recorded.page_focus_refused.contains(&tab_id))
+        let (page, refused) = {
+            let mut recorded = self.recorded.lock();
+            recorded.page_focus_asks.push(tab_id.clone());
+            let (page, _) = *recorded.views.get(&tab_id)?;
+            (page, recorded.page_focus_refused.contains(&tab_id))
+        };
+        self.record(HostCall::FocusPage { tab: tab_id });
+        (page != 0).then_some(!refused)
     }
 
     fn icon_theme_for(&self, tab_id: TabId) -> Option<IconTheme> {
@@ -2091,6 +2226,17 @@ impl UiHost for MockUiHost {
         })
     }
 
+    fn side_panel(&self, window_id: &WindowId) -> Option<crate::host_data::SidePanelView> {
+        let (extension_id, title, icon, view) =
+            self.recorded.lock().side_panels.get(window_id).cloned()?;
+        Some(crate::host_data::SidePanelView {
+            extension_id,
+            title,
+            icon,
+            view: (view != 0).then_some(NativeViewHandle(view as *mut c_void)),
+        })
+    }
+
     fn casting(&self, _window_id: &WindowId) -> bool {
         self.recorded
             .lock()
@@ -2290,6 +2436,10 @@ impl UiHost for MockUiHost {
         self.recorded.lock().favicons.get(url).cloned()
     }
 
+    fn media_artwork(&self, _profile: &ProfileId, url: &str) -> Option<Arc<Image>> {
+        self.recorded.lock().artworks.get(url).cloned()
+    }
+
     fn pinned_backdrop(
         &self,
         icon: &crate::primitives::favicon::Favicon,
@@ -2332,6 +2482,10 @@ impl UiHost for MockUiHost {
         query: &crate::settings::data::SettingsQuery,
     ) -> Option<serde_json::Value> {
         self.recorded.lock().settings_values.get(query).cloned()
+    }
+
+    fn profile_flags(&self, profile: &ProfileId) -> Option<crate::host::ProfileFlags> {
+        self.recorded.lock().profile_flags.get(profile).copied()
     }
 
     fn settings_revision(&self, query: &crate::settings::data::SettingsQuery) -> Option<u64> {
@@ -2402,6 +2556,20 @@ impl UiHost for MockUiHost {
                 until: request.started_at,
             });
         }
+        let (answer, reply) = futures::channel::oneshot::channel();
+        let _ = answer.send(true);
+        reply
+    }
+
+    fn clear_container_data(
+        &self,
+        profile_id: ProfileId,
+        container: ardia_state::ContainerId,
+    ) -> futures::channel::oneshot::Receiver<bool> {
+        self.record(HostCall::ClearContainerData {
+            profile: profile_id,
+            container,
+        });
         let (answer, reply) = futures::channel::oneshot::channel();
         let _ = answer.send(true);
         reply
@@ -2540,6 +2708,10 @@ impl UiHost for MockUiHost {
             .get(tab_id)
             .copied()
             .unwrap_or_default()
+    }
+
+    fn installed_app(&self, tab_id: &TabId) -> Option<String> {
+        self.recorded.lock().installed_apps.get(tab_id).cloned()
     }
 
     fn toggle_reader(&self, tab_id: TabId) {

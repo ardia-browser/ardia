@@ -486,6 +486,33 @@ test("a skipped Conventions run never stands in for one that passed", () => {
   assert.match(verdict.reasons.join("\n"), /Conventions didn't run/);
 });
 
+test("a Conventions vouch gate that passed never stands in for the conventions it held back", () => {
+  const vouchGate = (conclusion) => run("Conventions", gate.ANCHOR_VOUCH_JOB, { conclusion });
+  const heldBack = [vouchGate("SUCCESS"), conventions({ conclusion: "SKIPPED" }), run("Conventions", "Cloud Vault plugin and service", { conclusion: "SKIPPED" }), greptile()];
+  const unvouched = evalGate({ trusted: false, labels: ["vouch:unvouched"], contexts: heldBack });
+  assert.equal(unvouched.state, "failure");
+  assert.match(unvouched.reasons.join("\n"), /An unvouched author's PR lands only by a maintainer's hand/);
+  assert.match(unvouched.reasons.join("\n"), /Conventions didn't run on this head/);
+  const vouchedLater = evalGate({ contexts: heldBack });
+  assert.equal(vouchedLater.state, "failure");
+  assert.match(vouchedLater.reasons.join("\n"), /Conventions didn't run on this head/);
+  const gateOnly = evalGate({ contexts: [vouchGate("SUCCESS"), greptile()] });
+  assert.equal(gateOnly.state, "pending");
+  assert.match(gateOnly.reasons.join("\n"), /Conventions hasn't started/);
+  assert.deepEqual(evalGate({ contexts: [vouchGate("SKIPPED"), ...green()] }), { state: "success", reasons: [] });
+  assert.deepEqual(evalGate({ contexts: [vouchGate("SUCCESS"), ...green()] }), { state: "success", reasons: [] });
+});
+
+test("the anchor's vouch job is the gate job conventions.yml declares", () => {
+  const jobs = YAML.parse(fs.readFileSync(path.join(WORKFLOWS, "conventions.yml"), "utf8")).jobs;
+  assert.ok(jobs[gate.ANCHOR_VOUCH_JOB], "conventions.yml has the vouch gate job");
+  assert.ok(jobs[gate.ANCHOR_VOUCH_JOB].steps.some((step) => String((step.with && step.with.script) || "").includes("vouch.gate(")));
+  assert.equal(jobs[gate.ANCHOR_VOUCH_JOB].name, undefined, "the gate's check run is named by its job id");
+  for (const [id, job] of Object.entries(jobs)) {
+    if (id !== gate.ANCHOR_VOUCH_JOB) assert.notEqual(job.name || id, gate.ANCHOR_VOUCH_JOB, `${id} would be mistaken for the vouch gate`);
+  }
+});
+
 test("a workflow that failed before any job ran fails the gate, and a startup failure points at its run and the two things that cause one", () => {
   const suites = [{ id: 77, status: "COMPLETED", conclusion: "STARTUP_FAILURE", app: "github-actions", workflow: "Vouch", event: "pull_request_target", hasRun: true, runId: 4242 }];
   const verdict = evalGate({ contexts: green(), suites });
@@ -706,7 +733,7 @@ test("checking the closing issue costs a PR into the default branch no extra que
 });
 
 const PRIVILEGED_TRIGGERS = ["pull_request_target", "workflow_run", "issue_comment", "issues", "check_run", "check_suite", "pull_request_review", "pull_request_review_comment", "discussion", "discussion_comment", "status", "watch", "fork", "gollum"];
-const REVIEWED_RUNNERS = ["blacksmith-2vcpu-ubuntu-2404"];
+const REVIEWED_RUNNERS = ["ubuntu-24.04"];
 const isPrivileged = (doc) => triggersOf(doc).some((trigger) => PRIVILEGED_TRIGGERS.includes(trigger));
 const ACTION_PINS = {
   "actions/checkout": "3d3c42e5aac5ba805825da76410c181273ba90b1",
@@ -852,7 +879,7 @@ test("every job an event from a pull request, comment, issue, check or another r
 });
 
 test("the privilege check catches a head checkout, an unpinned or unknown action, a module from the PR, a downloaded artifact and undeclared permissions", () => {
-  const job = (steps, extra = {}) => ({ "runs-on": "blacksmith-2vcpu-ubuntu-2404", permissions: { contents: "read" }, steps, ...extra });
+  const job = (steps, extra = {}) => ({ "runs-on": "ubuntu-24.04", permissions: { contents: "read" }, steps, ...extra });
   const checkout = (inputs = {}) => ({ uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", with: { ref: DEFAULT_BRANCH_REF, "persist-credentials": false, "sparse-checkout": ".github", ...inputs } });
   const script = (text) => ({ uses: "actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd", with: { script: text } });
   const call = script("const gate = require(`${process.env.GITHUB_WORKSPACE}/.github/land/gate.cjs`);\nawait gate.run({ github, context, core });");
@@ -873,11 +900,12 @@ test("the privilege check catches a head checkout, an unpinned or unknown action
       injected: job([checkout(), { run: "echo ${{ github.event.pull_request.title }}" }]),
       broad: job([checkout()], { permissions: "write-all" }),
       runner: job([checkout(), call], { "runs-on": "self-hosted" }),
-      labels: job([checkout(), call], { "runs-on": ["self-hosted", "blacksmith-2vcpu-ubuntu-2404"] }),
+      labels: job([checkout(), call], { "runs-on": ["self-hosted", "ubuntu-24.04"] }),
+      paid: job([checkout(), call], { "runs-on": "blacksmith-2vcpu-ubuntu-2404" }),
     },
   };
   const flagged = new Set(Object.entries(doc.jobs).filter(([, job]) => privilegeProblems("land.yml", { permissions: doc.permissions, jobs: { sweep: job } }).length).map(([name]) => name));
-  assert.deepEqual([...flagged].sort(), ["artifact", "broad", "early", "env", "head", "injected", "labels", "module", "newPin", "runner", "skipped", "unknown", "unpinned", "unsafe"]);
+  assert.deepEqual([...flagged].sort(), ["artifact", "broad", "early", "env", "head", "injected", "labels", "module", "newPin", "paid", "runner", "skipped", "unknown", "unpinned", "unsafe"]);
   for (const trigger of ["pull_request_target", "discussion", "issues", "fork"]) assert.ok(isPrivileged({ on: { [trigger]: {} } }) && isPrivileged({ on: [trigger] }) && isPrivileged({ on: trigger }), trigger);
   assert.ok(!isPrivileged({ on: { pull_request: {}, push: {} } }));
   assert.match(privilegeProblems("x.yml", { permissions: "read-all", jobs: {} }).join("\n"), /top-level permissions/);
@@ -904,7 +932,7 @@ test("the privilege check catches a head checkout, an unpinned or unknown action
     assert.match(privilegeProblems("land.yml", changed).join("\n"), /nudge.*unreviewed shell command/);
   }
   const boardStep = YAML.parse(fs.readFileSync(path.join(WORKFLOWS, "land.yml"), "utf8")).jobs.nudge.steps.find(({ id }) => id === "board");
-  assert.match(privilegeProblems("land.yml", { permissions: {}, jobs: { sweep: { "runs-on": "blacksmith-2vcpu-ubuntu-2404", steps: [boardStep] } } }).join("\n"), /sweep.*unreviewed shell command/);
+  assert.match(privilegeProblems("land.yml", { permissions: {}, jobs: { sweep: { "runs-on": "ubuntu-24.04", steps: [boardStep] } } }).join("\n"), /sweep.*unreviewed shell command/);
   const moved = YAML.parse(fs.readFileSync(path.join(WORKFLOWS, "vouch-manage.yml"), "utf8"));
   assert.match(privilegeProblems("land.yml", { permissions: {}, jobs: { sweep: moved.jobs.manage } }).join("\n"), /list writer outside/);
 });
@@ -924,7 +952,8 @@ test("a UI PR with no screenshot or video in its description fails the gate and 
     const verdict = verdictOf(uiPull({ bodyHTML }));
     assert.equal(verdict.state, "failure", bodyHTML);
     const [reason] = verdict.reasons;
-    assert.match(reason, /^Missing before\/after visual proof for UI changes \(attach a video\/screenshots in the PR body or add `visual-proof-waived`\)/);
+    assert.match(reason, /^Missing before\/after visual proof for UI changes \(attach a before\/after video or screenshots in the PR body\)/);
+    assert.doesNotMatch(reason, /waive/i);
     assert.match(reason, /crates\/ardia-ui\/src\/sidebar\/row\.rs/);
     assert.match(gate.gateTitle(verdict), /^Blocked: Missing before\/after visual proof for UI changes/);
   }
@@ -970,17 +999,23 @@ test("a UI PR with one screenshot and no before/after fails, asking for the othe
   const verdict = verdictOf(uiPull({ bodyHTML: `<p>Closes #12</p><img alt="new menu" src="${MEDIA}/menu.png">` }));
   assert.equal(verdict.state, "failure");
   assert.match(verdict.reasons[0], /^Only one screenshot for UI changes: show before and after/);
-  assert.match(verdict.reasons[0], /`visual-proof-waived`/);
+  assert.doesNotMatch(verdict.reasons[0], /waive/i);
   assert.equal(gate.visualProof(`<a href="${MEDIA}/menu.png"><img alt="shot" src="${MEDIA}/menu.png"></a>`, "ardia-browser/ardia"), "single");
 });
 
-test("visual-proof-waived lands a UI PR without proof, and its events re-run the gate", () => {
+test("no label waives visual proof: a UI PR without before/after media fails whatever labels it carries", () => {
+  const labels = ["visual-proof-waived", "greptile-waived", "vouch:trusted", "land"];
   for (const bodyHTML of ["<p>Closes #12</p>", `<p>Closes #12</p><img alt="one" src="${MEDIA}/one.png">`]) {
-    assert.equal(verdictOf(uiPull({ bodyHTML, labels: [gate.VISUAL_PROOF_WAIVED] })).state, "success", bodyHTML);
+    const verdict = verdictOf(uiPull({ bodyHTML, labels }));
+    assert.equal(verdict.state, "failure", bodyHTML);
+    assert.match(verdict.reasons[0], /^(?:Missing before\/after visual proof|Only one screenshot) for UI changes/, bodyHTML);
   }
-  assert.ok(gate.LABEL_SPECS.some((spec) => spec.name === gate.VISUAL_PROOF_WAIVED && spec.description.length <= 100));
+  assert.equal(evalGate({ contexts: green(), visual: null, labels }).state, "pending");
+  assert.equal(evalGate({ contexts: green(), visual: { state: "waived" }, labels }).state, "failure");
+  assert.equal(gate.VISUAL_PROOF_WAIVED, undefined);
+  assert.ok(gate.LABEL_SPECS.every((spec) => !/visual|proof|screenshot|video/i.test(`${spec.name} ${spec.description}`)));
   const land = fs.readFileSync(path.join(WORKFLOWS, "land.yml"), "utf8");
-  assert.ok(land.includes(`"${gate.VISUAL_PROOF_WAIVED}"`));
+  assert.ok(!land.includes("visual-proof-waived"));
 });
 
 test("media hidden in comments, pre/code blocks, picture sources, badges and page links never count as proof", () => {
@@ -1001,6 +1036,7 @@ test("test-only, doc-only, CI-only and engine changes need no visual proof", () 
     ["apps/site/src/content/release-notes/1.2.0.md", "apps/site/src/data/release.json", "apps/site/src/data/bench.json", "apps/site/src/pages/llms.txt.ts", "apps/site/src/data/paint.test.ts"],
     ["apps/phone/src/state/tabs/tabs.test.ts", "apps/phone/src/components/__tests__/Bar.tsx", "apps/phone/scripts/build.sh", "apps/phone/ios/ArdiaTests/TabTests.swift", "apps/phone/android/app/src/test/java/com/ardia/TabTest.kt", "apps/phone/app.json", "apps/phone/AGENTS.md"],
     ["apps/browser/src/components/Sidebar.test.tsx", "crates/ardia-ui/src/settings/whats_sent.json", "crates/ardia-theme/src/tests/tokens.rs"],
+    ["packages/shaders/scripts/meadow.mjs", "packages/shaders/package.json", "packages/shaders/src/generated/native.ts", "packages/shaders/assets/meadow/posters.json", "packages/shaders/src/meadow.test.tsx"],
   ];
   for (const files of changes) {
     for (const file of files) assert.equal(gate.isUiFile(file), false, file);
@@ -1020,6 +1056,9 @@ test("UI source in every visible surface needs visual proof", () => {
     "apps/phone/assets/icon.png",
     "apps/site/src/components/Hero.astro",
     "apps/site/src/styles/global.css",
+    "packages/shaders/src/meadow.tsx",
+    "packages/shaders/assets/meadow/dawn-mid-1600.webp",
+    "packages/shaders/windows/meadow/page.ts",
   ];
   for (const file of files) {
     assert.equal(gate.isUiFile(file), true, file);
@@ -1034,7 +1073,6 @@ test("Dependabot needs no visual proof, and an unread rendered description or fi
   const verdict = evalGate({ contexts: green(), visual: null });
   assert.equal(verdict.state, "pending");
   assert.match(verdict.reasons.join("\n"), /Couldn't check whether it changes UI files/);
-  assert.equal(evalGate({ contexts: green(), visual: null, labels: [gate.VISUAL_PROOF_WAIVED] }).state, "success");
 });
 
 test("a PR with proof in its description is never paged for files, and one with more than 100 files is read to the end before it's judged", async () => {
@@ -1154,18 +1192,18 @@ test("a changed-file list GitHub can't page to the end waits instead of passing 
   }
 });
 
-test("a waived or Dependabot PR never pages its changed files", async () => {
-  for (const options of [{ labels: [gate.VISUAL_PROOF_WAIVED] }, { author: { __typename: "Bot", login: "dependabot" } }]) {
-    const github = fakeGithub({ pulls: { 1: graphNode({ files: ["scripts/a.sh"], moreFiles: true, ...options }) } });
-    const pull = await gate.readPull(github, REPO, 1);
-    assert.ok(["waived", "exempt"].includes(pull.visual.state));
-    assert.equal(gate.evaluate(pull).state, "success");
-    assert.equal(github.calls.filter((call) => call.query && call.query.includes("headRefOid baseRefOid files(")).length, 0);
-  }
-  const lookup = { number: 1, head: sha(1), labels: [gate.VISUAL_PROOF_WAIVED], visual: { state: "lookup", proof: "none", after: "f1" } };
-  const github = fakeGithub();
-  assert.equal((await gate.resolveVisual(github, REPO, lookup)).visual.state, "waived");
-  assert.equal(github.calls.length, 0);
+test("a Dependabot PR never pages its changed files, while a PR labelled visual-proof-waived still does", async () => {
+  const dependabot = fakeGithub({ pulls: { 1: graphNode({ files: ["scripts/a.sh"], moreFiles: true, author: { __typename: "Bot", login: "dependabot" } }) } });
+  const exempt = await gate.readPull(dependabot, REPO, 1);
+  assert.equal(exempt.visual.state, "exempt");
+  assert.equal(gate.evaluate(exempt).state, "success");
+  assert.equal(dependabot.calls.filter((call) => call.query && call.query.includes("headRefOid baseRefOid files(")).length, 0);
+  const labelled = fakeGithub({ pulls: { 1: graphNode({ files: ["scripts/a.sh"], moreFiles: true, labels: ["visual-proof-waived"] }) }, filePages: { 1: { f1: [sha(1), [UI_FILE], false] } } });
+  const pull = await gate.readPull(labelled, REPO, 1);
+  assert.deepEqual(pull.visual, { state: "none", files: [UI_FILE], more: true });
+  assert.equal(gate.evaluate(pull).state, "failure");
+  const lookup = { number: 1, head: sha(1), labels: ["visual-proof-waived"], visual: { state: "lookup", proof: "none", after: "f1" } };
+  assert.notEqual((await gate.resolveVisual(fakeGithub(), REPO, lookup)).visual.state, "waived");
 });
 
 test("snapshot images and Android config XML aren't UI changes, while Android resources are", () => {

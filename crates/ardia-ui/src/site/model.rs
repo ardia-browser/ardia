@@ -661,6 +661,52 @@ pub fn featured_permissions(settings: &SiteSettings, in_use: InUse) -> Vec<&'sta
         .collect()
 }
 
+pub fn adaptive_dark_offered(state: &ardia_state::BrowserState, tab: &Tab, app_dark: bool) -> bool {
+    app_dark
+        && !tab.profile_id.is_incognito()
+        && ardia_state::engines::tab_engine(state, tab.id.as_str())
+            == ardia_state::model::PageEngine::Chromium
+        && ardia_state::adaptive_dark::site_of(&tab.url).is_some()
+}
+
+pub(super) fn toggle_adaptive_dark(
+    state: &ardia_state::BrowserState,
+    tab: &Tab,
+    window: &ardia_state::WindowId,
+) -> Vec<crate::msg::Msg> {
+    use crate::msg::Msg;
+    use ardia_state::adaptive_dark::ToggleSiteError;
+    use ardia_state::windows::ToastKind;
+
+    let (patch, on) = match ardia_state::adaptive_dark::toggle_site_patch(state, &tab.url) {
+        Ok(change) => change,
+        Err(ToggleSiteError::InvalidSite) => return Vec::new(),
+        Err(ToggleSiteError::LimitReached) => {
+            let toast = crate::popovers::toast::toast(
+                crate::i18n::t("Adaptive Dark Mode has reached its site limit."),
+                ToastKind::Error,
+                None,
+                ardia_state::store::now_ms(),
+            );
+            return vec![Msg::Store(ardia_state::Action::PushToast {
+                window: window.clone(),
+                toast,
+            })];
+        }
+    };
+    vec![
+        Msg::Store(ardia_state::Action::UpdateSettings {
+            patch,
+            from_sync: false,
+        }),
+        Msg::Count(if on {
+            "adaptive_dark_mode_site_turned_on"
+        } else {
+            "adaptive_dark_mode_site_turned_off"
+        }),
+    ]
+}
+
 pub const AUTO_PIP: &str = "autoPictureInPicture";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -4,6 +4,7 @@
 )]
 
 pub mod acted_full_screen;
+pub mod adaptive_dark;
 pub mod adopt;
 pub mod app_commands;
 pub mod app_icon_choice;
@@ -26,6 +27,7 @@ pub mod capture;
 pub mod cast;
 pub mod child_cpu;
 pub mod cli;
+pub mod cli_active_tab;
 pub mod clock;
 pub mod close_warnings;
 pub mod config_problems;
@@ -66,6 +68,7 @@ pub(crate) mod fs_modes;
 pub mod full_screen_menu_bar;
 pub mod global_hotkey;
 pub mod gpu_access;
+pub mod handoff;
 pub mod held_keys;
 pub mod hidden_frames;
 pub mod hidden_pages;
@@ -81,6 +84,7 @@ pub mod import_apply;
 pub mod import_clash;
 pub mod import_readers;
 pub mod import_run;
+pub mod installed_apps;
 pub mod instance;
 pub mod internal_pages;
 pub mod intro_music;
@@ -107,6 +111,7 @@ pub mod main_thread;
 pub mod maps;
 pub mod meadow;
 pub mod media;
+pub mod media_artwork;
 pub mod menu_bridge;
 pub mod menu_marks;
 pub mod menu_swatch;
@@ -151,6 +156,7 @@ pub mod policy;
 #[cfg(unix)]
 pub(crate) mod posix;
 pub mod power_up;
+pub mod premain;
 pub mod private_folder;
 pub mod private_pasteboard;
 pub mod profile_sync;

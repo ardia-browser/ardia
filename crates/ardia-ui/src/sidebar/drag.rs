@@ -51,6 +51,7 @@ pub const GHOST_STEP_DEEPER: f64 = 0.07;
 pub const GHOST_STEP_LIGHTER: f64 = 0.015;
 pub const TILE_GHOST_POINTER: f32 = 0.37;
 pub const DRAG_GHOST_SHADOW: (f32, f32, f32, f32) = (0.45, 0.18, 10.0, 4.0);
+const DRAG_GHOST_BORDER: f32 = 0.5;
 pub const GHOST_CLIP_ROOM: f32 = DRAG_GHOST_SHADOW.2 * 3.0 + DRAG_GHOST_SHADOW.3 * 2.0;
 pub const SPLIT_ROW_PREFIX: &str = "~split:";
 pub const GHOST_BADGE_OFFSET: (f32, f32) = (-6.0, -4.0);
@@ -2315,11 +2316,7 @@ impl DropContext {
                     };
                     crate::sidebar::list_motion::note_jumps(c.window.id.as_str(), &jumped);
                     let opened = crate::sidebar::list_motion::opened_rows(&before, &tables.3);
-                    crate::sidebar::list_motion::note_opens(
-                        c.window.id.as_str(),
-                        &opened,
-                        &tables.3,
-                    );
+                    crate::sidebar::list_motion::note_opens(c.window.id.as_str(), &opened);
                 }
                 crate::sidebar::tab_badge_motion::retain_tabs(c.window.id.as_str(), |id| {
                     c.state.tab(id.as_str()).is_some()
@@ -4119,6 +4116,7 @@ pub struct Ghost {
     pub count: usize,
     pub chip: Option<(f32, f32)>,
     pub lead: (f32, f32),
+    pub container: Option<row_look::ContainerMark>,
 }
 
 pub struct GhostView {
@@ -4257,6 +4255,7 @@ impl Ghost {
             count: 1,
             chip: None,
             lead: (0.0, 0.0),
+            container: row_look::container_mark(c.state, tab),
         }
     }
 }
@@ -4299,7 +4298,7 @@ pub fn ghost_face(
                 .when(tile, |d| d.continuous_corners())
                 .opacity(GHOST_OPACITY)
                 .bg(ghost.fill)
-                .border(px(0.5))
+                .border(px(DRAG_GHOST_BORDER))
                 .border_color(ghost.tokens.drag_border)
                 .flex()
                 .items_center()
@@ -4313,6 +4312,13 @@ pub fn ghost_face(
                 .when_some(panes, |d, panes| {
                     d.child(crate::sidebar::split_rules::ghost_pane_chips(
                         &panes, ghost.ink, &ghost.p,
+                    ))
+                })
+                .when_some(ghost.container.filter(|_| labelled), |d, mark| {
+                    d.child(row_look::container_wash_inside_border(
+                        mark,
+                        radius,
+                        DRAG_GHOST_BORDER,
                     ))
                 })
                 .when(tile || labelled, |d| d.child(ghost_icon(ghost, tile)))
@@ -5801,6 +5807,7 @@ mod tests {
             )
             .p,
             whole: None,
+            container: None,
         }
     }
 

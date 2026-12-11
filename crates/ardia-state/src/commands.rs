@@ -77,6 +77,8 @@ string_enum!(Command {
     ToggleMute = "toggleMute",
     TogglePageEngine = "togglePageEngine",
     ToggleReader = "toggleReader",
+    ToggleAdaptiveDarkMode = "toggleAdaptiveDarkMode",
+    ToggleAdaptiveDarkModeForSite = "toggleAdaptiveDarkModeForSite",
     Downloads = "downloads",
     MergeAllWindows = "mergeAllWindows",
     SwitchProfile = "switchProfile",
@@ -122,6 +124,7 @@ string_enum!(Command {
     OpenFile = "openFile",
     SavePage = "savePage",
     InstallPageAsApp = "installPageAsApp",
+    OpenInApp = "openInApp",
     EmailPageLocation = "emailPageLocation",
     PrintWithSystemDialog = "printWithSystemDialog",
     Stop = "stop",
@@ -636,6 +639,17 @@ pub const COMMANDS: &[CommandSpec] = &[
         .symbol("doc.plaintext")
         .keys(&["⌥⌘R"])
         .page(),
+    spec(Command::ToggleAdaptiveDarkMode, "Adaptive Dark Mode")
+        .bar("Toggle Adaptive Dark Mode")
+        .symbol("circle.lefthalf.filled")
+        .toggles("adaptiveDarkMode"),
+    spec(
+        Command::ToggleAdaptiveDarkModeForSite,
+        "Adaptive Dark Mode for This Site",
+    )
+    .bar("Toggle Adaptive Dark Mode for This Site")
+    .symbol("circle.lefthalf.filled")
+    .page(),
     spec(Command::Downloads, "Downloads")
         .symbol("arrow.down.circle")
         .keys(&["⇧⌘J", "⌥⌘L"])
@@ -738,6 +752,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     spec(Command::OpenFile, "Open File…").keys(&["⌘O"]),
     spec(Command::SavePage, "Save Page As…").page(),
     spec(Command::InstallPageAsApp, "Install Page as App…").page(),
+    spec(Command::OpenInApp, "Open in App").page(),
     spec(Command::EmailPageLocation, "Email Page Location")
         .keys(&["⇧⌘I"])
         .page(),
@@ -845,8 +860,10 @@ impl Command {
                 | Command::Print
                 | Command::SavePage
                 | Command::InstallPageAsApp
+                | Command::OpenInApp
                 | Command::PrintWithSystemDialog
                 | Command::ToggleReader
+                | Command::ToggleAdaptiveDarkModeForSite
                 | Command::FindInPage
                 | Command::FindAndReplace
                 | Command::UseSelectionForFind

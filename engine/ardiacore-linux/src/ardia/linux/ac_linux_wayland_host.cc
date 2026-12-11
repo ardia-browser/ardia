@@ -78,6 +78,11 @@ gfx::AcceleratedWidget WidgetOf(BrowserWindowInterface* browser) {
   return host ? host->GetAcceleratedWidget() : gfx::kNullAcceleratedWidget;
 }
 
+gfx::AcceleratedWidget WidgetOfNative(gfx::NativeWindow native) {
+  aura::WindowTreeHost* host = native ? native->GetHost() : nullptr;
+  return host ? host->GetAcceleratedWidget() : gfx::kNullAcceleratedWidget;
+}
+
 bool KeyClaimedByApp(uint32_t time, uint32_t key) {
   return Claims().Take(time, key);
 }
@@ -227,6 +232,69 @@ bool PlaceWaylandPage(BrowserWindowInterface* browser,
   return true;
 #else
   return false;
+#endif
+}
+
+void* WaylandSurfaceOfNative(gfx::NativeWindow native) {
+#if BUILDFLAG(SUPPORTS_OZONE_WAYLAND)
+  const gfx::AcceleratedWidget widget = WidgetOfNative(native);
+  return widget != gfx::kNullAcceleratedWidget
+             ? ui::ArdiaWaylandHostedSurface(widget)
+             : nullptr;
+#else
+  return nullptr;
+#endif
+}
+
+bool PlaceWaylandNative(gfx::NativeWindow native,
+                        uint64_t parent,
+                        const gfx::Rect& frame,
+                        const gfx::Rect& clip_in_frame,
+                        double scale,
+                        uint64_t seq) {
+#if BUILDFLAG(SUPPORTS_OZONE_WAYLAND)
+  const std::optional<WaylandHostWindow> host = WaylandHostOf(parent);
+  const gfx::AcceleratedWidget widget = WidgetOfNative(native);
+  aura::WindowTreeHost* tree_host = native ? native->GetHost() : nullptr;
+  if (!host || widget == gfx::kNullAcceleratedWidget || !tree_host) {
+    return false;
+  }
+  if (!ui::ArdiaWaylandHostedAttach(widget, host->surface, host->shell_surface,
+                                    host->toplevel, frame.x(), frame.y())) {
+    return false;
+  }
+  const gfx::Rect pixels(0, 0, std::max(1, ToPixels(frame.width(), scale)),
+                         std::max(1, ToPixels(frame.height(), scale)));
+  if (tree_host->GetBoundsInPixels() != pixels) {
+    tree_host->SetBoundsInPixels(pixels);
+  }
+  ui::ArdiaWaylandHostedSetClip(widget, clip_in_frame.x(), clip_in_frame.y(),
+                                clip_in_frame.width(), clip_in_frame.height());
+  if (seq != 0) {
+    ui::ArdiaWaylandHostedExpectCommit(widget, seq);
+  }
+  return true;
+#else
+  return false;
+#endif
+}
+
+void SetWaylandNativeKeyboard(gfx::NativeWindow native, bool wanted) {
+#if BUILDFLAG(SUPPORTS_OZONE_WAYLAND)
+  const gfx::AcceleratedWidget widget = WidgetOfNative(native);
+  if (widget != gfx::kNullAcceleratedWidget) {
+    ui::ArdiaWaylandHostedSetKeyboard(widget, wanted);
+  }
+#endif
+}
+
+void DetachWaylandNative(gfx::NativeWindow native) {
+#if BUILDFLAG(SUPPORTS_OZONE_WAYLAND)
+  const gfx::AcceleratedWidget widget = WidgetOfNative(native);
+  if (widget != gfx::kNullAcceleratedWidget) {
+    ui::ArdiaWaylandHostedSetKeyboard(widget, false);
+    ui::ArdiaWaylandHostedDetach(widget);
+  }
 #endif
 }
 

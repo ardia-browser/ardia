@@ -7,6 +7,7 @@
 #include "ardia/linux/ac_linux_wayland_keys.h"
 #include "ardia/linux/public/ardia_engine_api.h"
 #include "ui/gfx/geometry/rect.h"
+#include "ui/gfx/native_ui_types.h"
 
 class BrowserWindowInterface;
 
@@ -48,6 +49,15 @@ bool PlaceWaylandPage(BrowserWindowInterface* browser,
                       double scale,
                       uint64_t seq);
 bool WaylandPageAttachedTo(BrowserWindowInterface* browser, uint64_t parent);
+void* WaylandSurfaceOfNative(gfx::NativeWindow native);
+bool PlaceWaylandNative(gfx::NativeWindow native,
+                        uint64_t parent,
+                        const gfx::Rect& frame,
+                        const gfx::Rect& clip_in_frame,
+                        double scale,
+                        uint64_t seq);
+void SetWaylandNativeKeyboard(gfx::NativeWindow native, bool wanted);
+void DetachWaylandNative(gfx::NativeWindow native);
 void HideWaylandPage(BrowserWindowInterface* browser, bool detach);
 void SetWaylandPageKeyboard(BrowserWindowInterface* browser, bool wanted);
 bool WaylandPageHasKeyboard(BrowserWindowInterface* browser);

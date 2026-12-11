@@ -12,6 +12,7 @@ import Animated, {
   withTiming,
   type SharedValue,
 } from "react-native-reanimated";
+import { haptic } from "../../state/app/haptics";
 import {
   clampedProgress,
   trayDragDismisses,
@@ -274,6 +275,7 @@ function ClassicSheet({ open, onDismiss, onHidden, fill, onTapAway, halfOpen: wa
         const nextFull = to === 0;
         if (nextFull !== committedFull.value) {
           committedFull.value = nextFull;
+          haptic("land");
           runOnJS(reached)(nextFull);
         }
         return;

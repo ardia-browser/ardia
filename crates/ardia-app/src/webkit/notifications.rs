@@ -1166,7 +1166,12 @@ impl AppCoordinator {
         true
     }
 
-    fn web_notifier(&self) -> &dyn Notifier {
+    #[doc(hidden)]
+    pub fn use_notifier(&self, notifier: Arc<dyn Notifier>) -> bool {
+        self.web_notifier.set(notifier).is_ok()
+    }
+
+    pub(crate) fn web_notifier(&self) -> &dyn Notifier {
         self.web_notifier
             .get_or_init(|| {
                 crate::notifications::system(
@@ -1445,6 +1450,10 @@ impl AppCoordinator {
             activate(&response.action);
             return true;
         }
+        if response.id == crate::handoff::NOTICE_ID {
+            self.open_handoff_notice(response, activate);
+            return true;
+        }
         if response.id == super::notification_hub::ENGINE_RESPONSE_ID {
             activate(&response.action);
             ardia_telemetry::counts::count("worker_notification_responses");
@@ -1486,6 +1495,38 @@ impl AppCoordinator {
             self.act_on_web_notification(engine, &response.action);
         }
         true
+    }
+
+    fn open_handoff_notice(&self, response: &NotificationResponse, activate: impl FnOnce(&str)) {
+        if response.action != "click" {
+            return;
+        }
+        let expected = response
+            .info
+            .iter()
+            .find(|(key, _)| key == "handoff")
+            .map(|(_, id)| id.as_str());
+        let state = self.store().snapshot();
+        let Some((tab, window)) = response
+            .info
+            .iter()
+            .find(|(key, _)| key == "tabId")
+            .and_then(|(_, tab)| state.tab(tab))
+            .filter(|tab| match expected {
+                Some(id) => self.handoff_card(&tab.id).is_some_and(|card| card.id == id),
+                None => self.handoff_held(&tab.id),
+            })
+            .map(|tab| (tab.id.clone(), tab.window_id.clone()))
+        else {
+            return;
+        };
+        ardia_telemetry::counts::count("cli_handoff_notice_clicks");
+        self.dispatch_quietly(Action::ActivateTab { tab });
+        activate(&response.action);
+        self.effect(ShellEffect::ActivateNotification {
+            window,
+            token: response.activation_token.clone(),
+        });
     }
 
     pub(crate) fn act_on_web_notification(&self, wire: &str, action: &str) {
@@ -1755,6 +1796,17 @@ mod tests {
             got.set(r == "click");
         });
         assert!(handled && got.get());
+
+        let stale = plain_resp(crate::handoff::NOTICE_ID, "click");
+        let raised = std::cell::Cell::new(false);
+        let handled = app
+            .0
+            .handle_notification_response_with_activation(&stale, |_| raised.set(true));
+        assert!(handled, "a handoff notice is always Ardia's own");
+        assert!(
+            !raised.get(),
+            "a notice whose handoff is gone doesn't bring Ardia forward"
+        );
 
         let app = NotesApp::new("close-visible-during-icon-fetch");
         let notifier = Arc::new(crate::notifications::mock::MockNotifier::default());

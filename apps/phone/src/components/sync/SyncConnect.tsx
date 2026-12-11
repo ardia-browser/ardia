@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ActivityIndicator, BackHandler, Platform, StyleSheet, Text, TextInput, View, type ViewInstance } from "react-native";
 import { canPickSyncFolderFirst, checkPhrase, connectSync, offersGoogleDrive, syncConnectSession, useGoogleDrive } from "../../state/sync/actions";
 import { IDLE_CONNECT, type ConnectState } from "../../state/sync/connectSession";
-import { haptics } from "../../state/app/haptics";
+import { haptic } from "../../state/app/haptics";
 import { chooseFolderTitle, setupStepLabel, connectMessage, MAC_HINT, phraseFooter } from "../../state/sync/syncRules";
 import { ActionButton, capsule, font, radius, settingsLayout, space, spacesLayout, Symbol, tabsMotion, useDesign, useTheme, useReduceMotion } from "../ui";
 import { BarButton, CrossfadeText, Group, SettingsPage } from "../settings/SettingsKit";
@@ -36,10 +36,10 @@ export function SyncConnect({ onClose, onConnected, closes }: FlowProps) {
   const finished = (result: ConnectResult | null) => {
     if (!result) return;
     if (result.result !== "connected") {
-      haptics.error();
+      haptic("error");
       return;
     }
-    haptics.success();
+    haptic("success");
     setPhrase("");
     onConnected();
   };
@@ -69,11 +69,11 @@ export function SyncConnect({ onClose, onConnected, closes }: FlowProps) {
     setConnecting(false);
     setLastResult(result.result);
     if (result.result === "connected") {
-      haptics.success();
+      haptic("success");
       setPhrase("");
       onConnected();
     } else {
-      haptics.error();
+      haptic("error");
       setFailure(connectMessage(result));
     }
   };
@@ -82,7 +82,6 @@ export function SyncConnect({ onClose, onConnected, closes }: FlowProps) {
     return (
       <SyncScan
         onScan={(text) => {
-          if (!picked.folder) haptics.success();
           setPhrase(text);
           setFailure(null);
           setScanning(false);
@@ -242,7 +241,7 @@ function PhraseEntry({ initial, onUse, onBack }: { initial: string; onUse: (phra
   const check = checkPhrase(draft);
   const footer = phraseFooter(check);
   useEffect(() => {
-    if (check.isValid) haptics.success();
+    if (check.isValid) haptic("detent");
   }, [check.isValid]);
   const footerInk = footer.tone === "problem" ? theme.destructive : footer.tone === "good" ? theme.switchOn : theme.secondaryLabel;
   const use = () => {

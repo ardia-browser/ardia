@@ -169,7 +169,24 @@ impl AppCoordinator {
     }
 
     pub(crate) fn page_overlay_of(&self, tab: &TabId) -> PageOverlay {
-        self.bridge.lock().page_overlays.overlay(tab)
+        let (mut overlay, handoff) = {
+            let bridge = self.bridge.lock();
+            (bridge.page_overlays.overlay(tab), bridge.handoffs.card(tab))
+        };
+        overlay.handoff = handoff.map(|mut card| {
+            if let Some(shown) = self.store().snapshot().tab(tab.as_str()) {
+                card.site = crate::handoff::site_of(&shown.url);
+            }
+            card
+        });
+        overlay.agent = self.agent_marks(tab);
+        overlay.cursor = overlay.agent.then(|| self.agent_cursor(tab)).flatten();
+        overlay
+    }
+
+    pub(crate) fn agent_marks(&self, tab: &TabId) -> bool {
+        crate::control_tabs::held_by_cli(tab)
+            && crate::control_methods::eligible_tab(&self.store().snapshot(), tab.as_str())
     }
 
     pub(crate) fn navigation_steps_of(&self, tab: &TabId) -> Vec<NavigationStep> {

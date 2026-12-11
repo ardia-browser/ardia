@@ -83,7 +83,7 @@ Not WebKit. Not Electron. Every window is Chrome’s own, so sites, extensions a
 | Translate | On your Mac. Nothing leaves it. | ✓ macOS 26 |
 | Passkeys | Touch ID and iCloud Keychain. | ~ Partly |
 | Netflix and DRM | Streaming sites open in WebKit, where they play. Widevine in Chromium waits on Google. | ~ Partly |
-| Intel Macs | Apple Silicon only. | ✗ No |
+| Intel Macs | Most nightlies ship an [Intel (x86_64) build](https://ardia.dev/nightly-intel). Releases are Apple Silicon only so far. | ~ Partly |
 
 <h3 align="center">
   <a href="https://github.com/ardia-browser/ardia/releases/download/v0.2.50/Ardia-0.2.50.dmg">Download Ardia 0.2.50</a>
@@ -214,7 +214,7 @@ Greptile reads every pull request before we do.
 
 <a href="https://www.greptile.com/?utm_source=oss_badge&utm_medium=readme&utm_campaign=greptile_for_open_source"><img src="https://www.greptile.com/badge.svg" alt="Greptile: The War on Bugs"></a>
 
-[Blacksmith](https://www.blacksmith.sh) runs our CI.
+[Blacksmith](https://www.blacksmith.sh) runs our heaviest CI builds.
 
 Monthly donors who asked to be listed are on [ardia.dev](https://ardia.dev/#sponsors). [Chip in](https://ardia.dev/#donate) to join them.
 

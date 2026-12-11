@@ -240,7 +240,6 @@ test("app and UI timers and loops never add a dedicated worker thread", () => {
   const approved = {
     "calendar.rs#start": 1,
     "context_menu_share.rs#sweep_when_due": 1,
-    "control_decide.rs#request": 1,
     "control_events.rs#note_url_change": 1,
     "control_events.rs#queue_for": 1,
     "control_events.rs#start_idle_thread": 1,
@@ -298,7 +297,6 @@ test("app and UI files that spawn threads keep their thread::sleep budget", () =
     .filter(([, count]) => count > 0));
   assert.deepEqual(found, {
     "context_menu_share.rs": 1,
-    "control_decide.rs": 1,
     "control_events.rs": 2,
     "control_holds.rs": 1,
     "import_readers/dia_tabs.rs": 2,

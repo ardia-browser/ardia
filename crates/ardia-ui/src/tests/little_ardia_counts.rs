@@ -122,6 +122,48 @@ fn escape_with_nothing_focused_counts_an_unfocused_close(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn copying_the_address_in_little_ardia_teaches_the_copy_url_shortcut(cx: &mut TestAppContext) {
+    let sharing = sharing_on("little-copy-url-hint");
+    let host = MockUiHost::fresh();
+    let (handle, _) = little_ardia(cx, &host, false);
+    let window = handle
+        .read_with(cx, |view, _| view.window_id().clone())
+        .expect("open");
+    cx.simulate_keystrokes(handle.into(), &crate::tests::support::chord("cmd-l"));
+    cx.run_until_parked();
+    let _ = ardia_telemetry::counts::take(sharing.on.as_ref());
+    cx.simulate_keystrokes(handle.into(), &crate::tests::support::chord("cmd-c"));
+    cx.run_until_parked();
+    assert_eq!(
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some("https://news.example/story")
+    );
+    let shown = |host: &MockUiHost| {
+        host.store()
+            .snapshot()
+            .window(window.as_str())
+            .expect("window")
+            .chrome
+            .toasts
+            .len()
+    };
+    assert_eq!(shown(&host), 0, "the hint waits until the bar closes");
+    cx.simulate_keystrokes(handle.into(), "escape");
+    cx.run_until_parked();
+    let state = host.store().snapshot();
+    let toasts = &state.window(window.as_str()).expect("window").chrome.toasts;
+    assert_eq!(toasts.len(), 1);
+    assert_eq!(toasts[0].message, crate::popovers::toast::COPY_URL_HINT);
+    assert_eq!(
+        crate::popovers::toast::hinted_keys(&toasts[0]).map(str::to_owned),
+        crate::keybindings::hint(&state, "copyUrl")
+    );
+    assert_eq!(taken(&sharing)("copy_url_shortcut_hints"), 1);
+}
+
+#[gpui::test]
 fn copy_url_in_little_ardia_shows_a_toast_that_expires(cx: &mut TestAppContext) {
     let sharing = sharing_on("little-copy-url-toast");
     let host = MockUiHost::fresh();
@@ -156,8 +198,8 @@ fn copy_url_in_little_ardia_shows_a_toast_that_expires(cx: &mut TestAppContext) 
     let bounds = visual.debug_bounds("toasts").expect("toasts layer");
     let viewport = visual.update(|window, _| window.viewport_size());
     assert!(
-        f32::from(bounds.top()) > f32::from(viewport.height) * 0.5,
-        "toasts should anchor at the bottom of the card, got top={:?} in height={:?}",
+        f32::from(bounds.top()) < f32::from(viewport.height) * 0.5,
+        "toasts should sit at the top of the card as in the main window, got top={:?} in height={:?}",
         bounds.top(),
         viewport.height
     );
@@ -208,6 +250,71 @@ fn copy_url_in_little_ardia_shows_a_toast_that_expires(cx: &mut TestAppContext) 
     );
     assert_eq!(toasts(&host).len(), 1);
     assert_eq!(toasts(&host)[0].message, "Copied Current URL");
+}
+
+#[gpui::test]
+fn copy_link_button_in_little_ardia_copies_the_clean_link_and_toasts(cx: &mut TestAppContext) {
+    let sharing = sharing_on("little-copy-link-toast");
+    let host = MockUiHost::fresh();
+    let (handle, tab) = little_ardia(cx, &host, false);
+    let window = handle
+        .read_with(cx, |view, _| view.window_id().clone())
+        .expect("open");
+    host.dispatch(Action::UpdatePage {
+        tab,
+        update: ardia_state::actions::PageUpdate {
+            url: Some("https://news.example/story?utm_source=mail&id=7".into()),
+            ..Default::default()
+        },
+    });
+    let mut visual = gpui::VisualTestContext::from_window(handle.into(), cx);
+    visual.run_until_parked();
+    let _ = ardia_telemetry::counts::take(sharing.on.as_ref());
+    let button = visual.debug_bounds("little-copy").expect("Copy Link");
+    visual.simulate_click(button.center(), gpui::Modifiers::none());
+    visual.run_until_parked();
+    assert_eq!(
+        visual
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some("https://news.example/story?id=7")
+    );
+    let state = host.store().snapshot();
+    let toasts: Vec<&str> = state
+        .window(window.as_str())
+        .expect("window")
+        .chrome
+        .toasts
+        .iter()
+        .map(|toast| toast.message.as_str())
+        .collect();
+    assert_eq!(toasts, ["Copied a clean link without trackers"]);
+    assert_eq!(taken(&sharing)("little_ardia_url_copies"), 1);
+}
+
+#[gpui::test]
+fn a_little_ardia_toast_sits_below_an_open_find_bar(cx: &mut TestAppContext) {
+    let host = MockUiHost::fresh();
+    let (handle, _) = little_ardia(cx, &host, false);
+    cx.simulate_keystrokes(handle.into(), &crate::tests::support::chord("cmd-f"));
+    cx.run_until_parked();
+    cx.simulate_keystrokes(handle.into(), &crate::tests::support::chord("shift-cmd-c"));
+    cx.run_until_parked();
+    let mut visual = gpui::VisualTestContext::from_window(handle.into(), cx);
+    visual
+        .executor()
+        .advance_clock(crate::content::find_bar::FIND_APPEAR * 2);
+    visual.update(|window, _| window.refresh());
+    visual.run_until_parked();
+    let find = visual.debug_bounds("find-bar").expect("the find bar");
+    let toasts = visual.debug_bounds("toasts").expect("the toast");
+    assert!(
+        toasts.top() >= find.bottom(),
+        "the toast starts below the find bar ({:?}), got top={:?}",
+        find.bottom(),
+        toasts.top()
+    );
 }
 
 #[gpui::test]
@@ -612,7 +719,7 @@ fn clicking_calc_and_command_rows_in_little_ardias_dropdown_uses_panel_outcomes(
 }
 
 #[gpui::test]
-fn little_ardia_toast_reflow_slides_upper_toast_down_on_stepped_clock(cx: &mut TestAppContext) {
+fn little_ardia_toast_reflow_slides_lower_toast_up_on_stepped_clock(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
     crate::sidebar::motion_clock::advance(std::time::Duration::from_secs(2));
     let host = MockUiHost::fresh();
@@ -627,13 +734,13 @@ fn little_ardia_toast_reflow_slides_upper_toast_down_on_stepped_clock(cx: &mut T
         None,
         now_ms,
     );
+    let first_id = first.id;
     let second = crate::popovers::toast::toast(
         "Second toast",
         ardia_state::windows::ToastKind::Info,
         None,
         now_ms,
     );
-    let second_id = second.id;
     host.dispatch(Action::PushToast {
         window: window.clone(),
         toast: first,
@@ -661,7 +768,7 @@ fn little_ardia_toast_reflow_slides_upper_toast_down_on_stepped_clock(cx: &mut T
     );
     host.dispatch(Action::DismissToast {
         window,
-        id: second_id,
+        id: first_id,
     });
     visual.update(|window, _| window.refresh());
     visual.run_until_parked();
@@ -671,8 +778,8 @@ fn little_ardia_toast_reflow_slides_upper_toast_down_on_stepped_clock(cx: &mut T
         .origin
         .y;
     assert!(
-        (start_y - upper_before).abs() < gpui::px(0.5),
-        "surviving upper toast should start at its old position ({upper_before:?}), not jump to {start_y:?}"
+        (start_y - lower_before).abs() < gpui::px(0.5),
+        "surviving lower toast should start at its old position ({lower_before:?}), not jump to {start_y:?}"
     );
     crate::sidebar::motion_clock::advance(std::time::Duration::from_millis(100));
     visual.update(|window, _| window.refresh());
@@ -684,7 +791,7 @@ fn little_ardia_toast_reflow_slides_upper_toast_down_on_stepped_clock(cx: &mut T
         .y;
     assert!(
         mid_y > upper_before && mid_y < lower_before,
-        "surviving upper toast should slide down toward bottom ({upper_before:?} < {mid_y:?} < {lower_before:?})"
+        "surviving lower toast should slide up toward the top ({upper_before:?} < {mid_y:?} < {lower_before:?})"
     );
     crate::sidebar::motion_clock::advance(std::time::Duration::from_millis(250));
     visual.update(|window, _| window.refresh());
@@ -695,8 +802,8 @@ fn little_ardia_toast_reflow_slides_upper_toast_down_on_stepped_clock(cx: &mut T
         .origin
         .y;
     assert!(
-        (settled_y - lower_before).abs() < gpui::px(0.5),
-        "surviving upper toast should settle at bottom slot ({lower_before:?}), got {settled_y:?}"
+        (settled_y - upper_before).abs() < gpui::px(0.5),
+        "surviving lower toast should settle at the top slot ({upper_before:?}), got {settled_y:?}"
     );
 }
 

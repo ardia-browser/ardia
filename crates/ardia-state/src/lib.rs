@@ -3,6 +3,7 @@
 mod macros;
 
 pub mod actions;
+pub mod adaptive_dark;
 pub mod air_traffic;
 pub mod arrangement;
 pub mod auto_clean_up;
@@ -67,7 +68,8 @@ pub use actions::{
     Action, ActionError, ChangeSet, GroupPatch, NewTab, Outcome, PageUpdate, ProfilePatch, Topics,
 };
 pub use ids::{
-    BookmarkId, DownloadId, EntryId, GroupId, IdGen, ProfileId, RuleId, SplitId, TabId, WindowId,
+    BookmarkId, ContainerId, DownloadId, EntryId, GroupId, IdGen, ProfileId, RuleId, SplitId,
+    TabId, WindowId,
 };
 pub use model::Millis;
 pub use persistence::{DataDir, PersistError};

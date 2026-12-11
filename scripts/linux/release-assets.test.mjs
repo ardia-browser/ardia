@@ -6,6 +6,7 @@ import {
   copyFileSync,
   cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -88,13 +89,24 @@ before(() => {
   chmodSync(join(bin, "sleep"), 0o755);
   noGpg = join(root, "no-gpg");
   mkdirSync(noGpg);
+  const occupied = (path) => {
+    try {
+      lstatSync(path);
+      return true;
+    } catch {
+      return false;
+    }
+  };
   for (const folder of ["/usr/local/bin", "/opt/homebrew/bin", "/usr/bin", "/bin"]) {
     if (!existsSync(folder)) continue;
     for (const tool of readdirSync(folder)) {
+      const source = join(folder, tool);
       const link = join(noGpg, tool);
-      if (!tool.startsWith("gpg") && !existsSync(link)) symlinkSync(join(folder, tool), link);
+      if (!tool.startsWith("gpg") && existsSync(source) && !occupied(link)) symlinkSync(source, link);
     }
   }
+  const dangling = readdirSync(noGpg).filter((tool) => !existsSync(join(noGpg, tool)));
+  assert.deepEqual(dangling, [], "every tool on the no-gpg PATH resolves, so a broken link never shadows a working one");
 });
 
 after(() => {

@@ -69,6 +69,38 @@ pub struct PageSpec {
     pub sink: WebKitSink,
 }
 
+#[cfg(any(target_os = "macos", test))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PaintMark {
+    showing: u64,
+    painted: u64,
+}
+
+#[cfg(any(target_os = "macos", test))]
+impl PaintMark {
+    pub(crate) fn hidden(&mut self) {
+        self.showing += 1;
+    }
+
+    pub(crate) fn shown(&mut self) -> u64 {
+        self.showing += 1;
+        self.showing
+    }
+
+    pub(crate) fn presented(&mut self, showing: u64) {
+        if showing == self.showing {
+            self.painted = showing;
+        }
+    }
+
+    pub(crate) fn frame(self, widget_hidden: bool) -> ardia_engine::PageFrame {
+        ardia_engine::PageFrame {
+            mark: self.painted,
+            widget_hidden,
+        }
+    }
+}
+
 static NEXT_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 pub fn next_generation() -> u64 {
@@ -1132,6 +1164,7 @@ mod mac {
             if let Some(tab) = self.ivars().tab.borrow().as_ref() {
                 crate::webkit::services::forget_frames(tab);
                 drop_capture_requests(tab);
+                crate::control_ops::challenge::navigated(tab);
             }
             committed(self, web);
             self.emit(WebKitEvent::Committed {
@@ -1838,11 +1871,42 @@ mod mac {
         #[unsafe(super(WKWebView, NSView, NSResponder, NSObject))]
         #[thread_kind = MainThreadOnly]
         #[name = "ArdiaWKWebView"]
+        #[ivars = Cell<PaintMark>]
         pub(super) struct ArdiaWKWebView;
 
         unsafe impl NSObjectProtocol for ArdiaWKWebView {}
 
         impl ArdiaWKWebView {
+            #[unsafe(method(viewDidHide))]
+            fn view_did_hide(&self) {
+                let mut mark = self.ivars().get();
+                mark.hidden();
+                self.ivars().set(mark);
+                unsafe {
+                    let _: () = msg_send![super(self), viewDidHide];
+                }
+            }
+
+            #[unsafe(method(viewDidUnhide))]
+            fn view_did_unhide(&self) {
+                let showing = self.next_showing();
+                unsafe {
+                    let _: () = msg_send![super(self), viewDidUnhide];
+                }
+                self.mark_next_presentation(showing);
+            }
+
+            #[unsafe(method(viewDidMoveToWindow))]
+            fn view_did_move_to_window(&self) {
+                let showing = self.next_showing();
+                unsafe {
+                    let _: () = msg_send![super(self), viewDidMoveToWindow];
+                }
+                if self.window().is_some() && !self.isHiddenOrHasHiddenAncestor() {
+                    self.mark_next_presentation(showing);
+                }
+            }
+
             #[unsafe(method(hitTest:))]
             fn hit_test(&self, point: NSPoint) -> *mut NSView {
                 let hit: *mut NSView = unsafe { msg_send![super(self), hitTest: point] };
@@ -1876,11 +1940,20 @@ mod mac {
                 became
             }
 
+            #[unsafe(method(mouseDown:))]
+            fn mouse_down(&self, event: &NSEvent) {
+                note_person_input(self);
+                unsafe {
+                    let _: () = msg_send![super(self), mouseDown: event];
+                }
+            }
+
             #[unsafe(method(keyDown:))]
             fn key_down(&self, event: &NSEvent) {
                 if dialog_takes_key(self, event) {
                     return;
                 }
+                note_person_input(self);
                 let key = self as *const Self as usize;
                 let plain = event_is_plain_escape(event);
                 PLAIN_ESCAPE_PENDING.with(|pending| {
@@ -1969,9 +2042,10 @@ mod mac {
         configuration: &WKWebViewConfiguration,
     ) -> Retained<WKWebView> {
         let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(800.0, 600.0));
+        let web = ArdiaWKWebView::alloc(mtm).set_ivars(Cell::new(PaintMark::default()));
         let web: Retained<ArdiaWKWebView> = unsafe {
             msg_send![
-                ArdiaWKWebView::alloc(mtm),
+                super(web),
                 initWithFrame: frame,
                 configuration: configuration
             ]
@@ -1979,11 +2053,56 @@ mod mac {
         Retained::into_super(web)
     }
 
+    impl ArdiaWKWebView {
+        fn next_showing(&self) -> u64 {
+            let mut mark = self.ivars().get();
+            let showing = mark.shown();
+            self.ivars().set(mark);
+            showing
+        }
+
+        fn mark_next_presentation(&self, showing: u64) {
+            if !responds(self, sel!(_doAfterNextPresentationUpdate:)) {
+                return;
+            }
+            let weak = Weak::new(self);
+            let carried = crate::counted::carried();
+            let completion = RcBlock::new(move || {
+                let _counting = carried.enter();
+                if let Some(web) = weak.load() {
+                    web.presented(showing);
+                }
+            });
+            let _: () = unsafe { msg_send![self, _doAfterNextPresentationUpdate: &*completion] };
+        }
+
+        fn presented(&self, showing: u64) {
+            let mut mark = self.ivars().get();
+            mark.presented(showing);
+            self.ivars().set(mark);
+        }
+    }
+
+    pub fn page_frame(tab: &TabId) -> Option<ardia_engine::PageFrame> {
+        with_page(tab, |page| {
+            let web = page.web.downcast_ref::<ArdiaWKWebView>()?;
+            if !responds(web, sel!(_doAfterNextPresentationUpdate:)) {
+                return None;
+            }
+            let hidden = web.window().is_none() || web.isHiddenOrHasHiddenAncestor();
+            Some(web.ivars().get().frame(hidden))
+        })
+        .flatten()
+    }
+
     fn hold_popup(
         mtm: MainThreadMarker,
         configuration: &WKWebViewConfiguration,
         profile: &str,
     ) -> Option<(String, Retained<WKWebView>)> {
+        if pump_closed() {
+            return None;
+        }
         unsafe {
             let preferences = WKPreferences::new(mtm);
             base_preferences(&preferences);
@@ -2095,6 +2214,12 @@ mod mac {
 
     fn with_page<R>(tab: &TabId, run: impl FnOnce(&Page) -> R) -> Option<R> {
         PAGES.with(|pages| pages.borrow().get(tab).map(run))
+    }
+
+    fn note_person_input(web: &WKWebView) {
+        if let Some((tab, sink)) = owner_of(web) {
+            sink(tab, crate::webkit::WebKitEvent::PersonInput);
+        }
     }
 
     pub fn owner_of(web: &WKWebView) -> Option<(TabId, crate::webkit::WebKitSink)> {
@@ -2316,6 +2441,9 @@ mod mac {
             return Some(handle);
         }
         let mtm = MainThreadMarker::new()?;
+        if pump_closed() {
+            return None;
+        }
         let config = configuration(mtm, &spec.profile, spec.private);
         let web = make_view(mtm, &config);
         if let Some(color) = spec.backdrop.filter(|_| !spec.url.is_empty()) {
@@ -2874,6 +3002,7 @@ mod mac {
         let _ = PLAIN_ESCAPE_PENDING.try_with(|pending| pending.borrow_mut().clear());
         let _ = COUNTED_OVERLAYS.try_with(|counted| counted.borrow_mut().clear());
         crate::webkit::site_gate::drain_on_exit();
+        crate::webkit::site_settings::drain_on_exit();
         crate::webkit::permissions::drain_on_exit();
         crate::webkit::retiring::drain_on_exit();
     }
@@ -3494,7 +3623,7 @@ pub use mac::{
 #[cfg(target_os = "macos")]
 pub use mac::{
     committed_document, document_count, exit_fullscreen, focus_fullscreen_window,
-    is_held_in_fullscreen, is_in_fullscreen, page_under_press, shown_in_window,
+    is_held_in_fullscreen, is_in_fullscreen, page_frame, page_under_press, shown_in_window,
     view_has_fullscreen_window, when_fullscreen_exits,
 };
 
@@ -3532,6 +3661,11 @@ mod stub {
 
     pub fn show_unpainted(tab: &TabId) {
         let _ = tab;
+    }
+
+    pub fn page_frame(tab: &TabId) -> Option<ardia_engine::PageFrame> {
+        let _ = tab;
+        None
     }
 
     pub fn recolor_backdrop(tab: &TabId, color: Rgba) {
@@ -3786,6 +3920,95 @@ pub fn profile_of(_: &TabId) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use super::PaintMark;
+    use ardia_state::TabId;
+    use ardia_ui::window::switch_hold::{SWITCH_HOLD_MAX, Settled, begin};
+
+    fn painted_and_hidden() -> PaintMark {
+        let mut mark = PaintMark::default();
+        let showing = mark.shown();
+        mark.presented(showing);
+        mark.hidden();
+        mark
+    }
+
+    #[test]
+    fn a_hidden_web_view_reports_a_new_mark_only_after_it_presents_again() {
+        let mut mark = painted_and_hidden();
+        let cold = mark.frame(true);
+        assert!(cold.widget_hidden);
+        let showing = mark.shown();
+        assert_eq!(mark.frame(false).mark, cold.mark, "shown but not drawn");
+        mark.presented(showing);
+        assert_ne!(mark.frame(false).mark, cold.mark, "drawn after showing");
+        let drawn = mark.frame(false).mark;
+        mark.hidden();
+        assert_eq!(mark.frame(true).mark, drawn, "hiding keeps the last mark");
+    }
+
+    #[test]
+    fn a_presentation_armed_before_the_view_was_hidden_never_counts_as_its_next_paint() {
+        let mut mark = painted_and_hidden();
+        let before = mark.frame(true).mark;
+        let stale = mark.shown();
+        mark.hidden();
+        mark.presented(stale);
+        assert_eq!(mark.frame(true).mark, before);
+        let showing = mark.shown();
+        mark.presented(stale);
+        assert_eq!(mark.frame(false).mark, before);
+        mark.presented(showing);
+        assert_ne!(mark.frame(false).mark, before);
+    }
+
+    #[test]
+    fn switching_onto_a_hidden_web_view_holds_until_it_presents_or_the_limit() {
+        let now = std::time::Instant::now();
+        let (outgoing, incoming) = (TabId::new("chromium"), TabId::new("webkit"));
+        for never_shown in [true, false] {
+            let mut mark = if never_shown {
+                PaintMark::default()
+            } else {
+                painted_and_hidden()
+            };
+            let hold = begin(
+                std::slice::from_ref(&outgoing),
+                std::slice::from_ref(&incoming),
+                true,
+                Some(mark.frame(true)),
+                now,
+            )
+            .expect("a hidden web view is held");
+            assert_eq!(hold.settle(Some(mark.frame(true)), now), Settled::Holding);
+            let showing = mark.shown();
+            assert_eq!(hold.settle(Some(mark.frame(false)), now), Settled::Holding);
+            assert_eq!(
+                hold.settle(Some(mark.frame(false)), now + SWITCH_HOLD_MAX),
+                Settled::TimedOut
+            );
+            mark.presented(showing);
+            assert_eq!(hold.settle(Some(mark.frame(false)), now), Settled::Drawn);
+        }
+    }
+
+    #[test]
+    fn a_web_view_still_on_screen_is_never_held() {
+        let mut mark = PaintMark::default();
+        let showing = mark.shown();
+        mark.presented(showing);
+        let now = std::time::Instant::now();
+        assert_eq!(
+            begin(
+                &[TabId::new("a")],
+                &[TabId::new("b")],
+                true,
+                Some(mark.frame(false)),
+                now
+            ),
+            None
+        );
+    }
+
     #[test]
     fn an_opening_page_keeps_its_hosts_zoom_and_never_saves_an_untouched_one() {
         assert_eq!(super::opening_zoom(Some(1.5), 1.0, 1.25), (1.5, false));
@@ -3843,7 +4066,12 @@ mod tests {
         );
         crate::webkit::native_audit::assert_signatures(
             super::mac::ArdiaWKWebView::class(),
-            &[("hitTest:", "@@:{CGPoint=dd}")],
+            &[
+                ("hitTest:", "@@:{CGPoint=dd}"),
+                ("viewDidHide", "v@:"),
+                ("viewDidUnhide", "v@:"),
+                ("viewDidMoveToWindow", "v@:"),
+            ],
         );
     }
 

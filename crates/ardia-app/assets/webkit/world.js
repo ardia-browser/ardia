@@ -69,6 +69,48 @@
     pagePosition.position = Math.max(0, pagePosition.duration > 0 ? Math.min(to, pagePosition.duration) : to);
     pagePosition.at = Date.now();
   };
+  const ARTWORK_URL_MAX_LENGTH = 2048;
+  const isFetchableArt = (src) => typeof src === "string" && src.length <= ARTWORK_URL_MAX_LENGTH && /^https?:/i.test(src);
+  const isSizeGap = (c) => c === " " || c === "\t" || c === "\n" || c === "\r" || c === "\f";
+  const largestSide = (sizes) => {
+    const text = typeof sizes === "string" ? sizes : "";
+    let best = 0;
+    let side = 0;
+    let leading = true;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (isSizeGap(c)) {
+        side = 0;
+        leading = true;
+      } else if (leading && c >= "0" && c <= "9") {
+        side = side > 100000 ? side : side * 10 + +c;
+        if (side > best) best = side;
+      } else {
+        leading = false;
+      }
+    }
+    return best;
+  };
+  const isBlank = (text) => {
+    for (let i = 0; i < text.length; i++) if (text[i] > " ") return false;
+    return true;
+  };
+  const posterOf = (m) => {
+    if (m.tagName !== "VIDEO" || !isFetchableArt(m.poster)) return null;
+    const named = typeof m.getAttribute === "function" ? m.getAttribute("poster") : null;
+    return typeof named === "string" && isBlank(named) ? null : m.poster;
+  };
+  const rankedArt = (artwork) => Array.from(artwork).filter(Boolean).sort((a, b) => largestSide(b.sizes) - largestSide(a.sizes)).map((a) => a.src);
+  const volumeOf = (m) => {
+    if (m.muted && !mutedByUs.has(m)) return 0;
+    const level = m.volume;
+    return typeof level === "number" && isFinite(level) && level >= 0 && level <= 1 ? ((level * 100 + 0.5) | 0) / 100 : null;
+  };
+  const setVolume = (m, level) => {
+    if (!m || typeof level !== "number" || !isFinite(level) || level < 0 || level > 1) return;
+    m.volume = level;
+    if (level > 0 && m.muted && !mutedByUs.has(m)) m.muted = false;
+  };
   let queued = false;
   const report = () => {
     queued = false;
@@ -80,7 +122,9 @@
       post("nowPlaying", null);
     } else {
       const meta = session && session.metadata;
-      const art = meta && meta.artwork && meta.artwork.length ? meta.artwork[meta.artwork.length - 1].src : null;
+      const poster = posterOf(m);
+      const named = meta && meta.artwork && meta.artwork.length ? rankedArt(meta.artwork) : [];
+      const art = named.find(isFetchableArt) || poster || (named.length ? named[0] : null);
       const state = fromSession !== "none" ? fromSession : playing(m) ? "playing" : "paused";
       const duration = pagePosition && pagePosition.duration > 0 ? pagePosition.duration : m.duration;
       post("nowPlaying", {
@@ -97,6 +141,7 @@
         actions: pageActions,
         controllable: fromSession !== "none" || !(m.duration > 0 && m.duration <= 5),
         loop: !pagePosition && m.loop,
+        volume: volumeOf(m),
       });
     }
     const videos = list.filter((el) => el.tagName === "VIDEO");
@@ -1450,7 +1495,7 @@
       } else if (action === "seekTo" && !call("seekto", { seekTime: seconds }) && m) {
         m.currentTime = Math.max(0, seconds);
         movePagePosition(m, isPlaying ? "playing" : "paused", seconds);
-      }
+      } else if (action === "volume") setVolume(m, seconds);
       schedule();
       return !!m || pageActions.length > 0;
     },

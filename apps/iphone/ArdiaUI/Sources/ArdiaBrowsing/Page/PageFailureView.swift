@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import ArdiaDesign
 import ArdiaWeb
 import SwiftUI
 
@@ -10,58 +11,43 @@ struct PageFailureView: View {
 
   @State private var showsDetails = false
   @State private var confirmsVisit = false
+  @State private var failedRetries = 0
 
   var body: some View {
-    VStack(spacing: 8) {
-      Image(systemName: failure.symbol)
-        .font(.system(size: 43.2 * 36 / 43.2))
-        .foregroundStyle(.secondary)
-        .frame(width: 36, height: 36)
-        .padding(.bottom, 4)
-        .accessibilityHidden(true)
-      Text(failure.title)
-        .font(.title3.weight(.semibold))
-        .multilineTextAlignment(.center)
-        .frame(maxWidth: 320)
-        .accessibilityAddTraits(.isHeader)
+    ContentUnavailableView {
+      Label(failure.title, systemImage: failure.symbol)
+        .symbolEffect(.pulse, options: .repeating, isActive: isRetrying)
+        .symbolEffect(.wiggle, value: failedRetries)
+    } description: {
       Text(failure.message)
-        .font(.subheadline)
-        .foregroundStyle(.secondary)
-        .multilineTextAlignment(.center)
+    } actions: {
       Button(action: retry) {
-        ZStack {
-          Text(String(localized: "Try Again")).opacity(isRetrying ? 0 : 1)
-          if isRetrying { ProgressView() }
-        }
-        .font(.body.weight(.semibold))
+        Text(String(localized: "Try Again"))
+          .opacity(isRetrying ? 0 : 1)
+          .overlay {
+            if isRetrying { ProgressView() }
+          }
       }
-      .buttonStyle(.bordered)
-      .buttonBorderShape(.capsule)
+      .buttonStyle(.glass)
       .controlSize(.large)
-      .tint(.secondary)
-      .foregroundStyle(.primary)
       .disabled(isRetrying)
-      .padding(.top, 12)
       if failure.canVisitAnyway {
         if showsDetails {
           Text(PageFailure.untrustedDetails)
             .font(.footnote)
             .foregroundStyle(.secondary)
             .multilineTextAlignment(.center)
-            .padding(.top, 8)
+            .transition(.opacity)
           Button(String(localized: "Visit Website")) { confirmsVisit = true }
-            .font(.body.weight(.semibold))
-            .buttonStyle(.plain)
-            .padding(.top, 16)
+            .buttonStyle(.borderless)
         } else {
-          Button(String(localized: "Show Details")) { showsDetails = true }
-            .font(.body.weight(.semibold))
-            .buttonStyle(.plain)
-            .padding(.top, 12)
+          Button(String(localized: "Show Details")) {
+            withAnimation(Motion.fade) { showsDetails = true }
+          }
+          .buttonStyle(.borderless)
         }
       }
     }
-    .padding(.horizontal, 32)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .background(Color(uiColor: .systemBackground))
     .alert(String(localized: "Visit This Website?"), isPresented: $confirmsVisit) {
@@ -71,6 +57,9 @@ struct PageFailureView: View {
       Text(String(localized: "Its connection isn’t private, so information you send or see there could be read or changed by others."))
     }
     .onChange(of: failure) { showsDetails = false }
+    .onChange(of: isRetrying) { was, now in
+      if was, !now { failedRetries += 1 }
+    }
   }
 }
 

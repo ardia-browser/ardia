@@ -2560,7 +2560,12 @@ fn webkit_mute_change(
     listed: &ardia_state::tabs::Tab,
     applied: Option<bool>,
 ) -> Option<bool> {
-    let wanted = webkit_silenced(state, listed);
+    let wanted = ardia_state::mute::silenced(state, listed)
+        || listed
+            .live
+            .navigation
+            .as_deref()
+            .is_some_and(|pending| ardia_state::mute::silenced_at(state, listed, pending));
     (applied != Some(wanted)).then_some(wanted)
 }
 

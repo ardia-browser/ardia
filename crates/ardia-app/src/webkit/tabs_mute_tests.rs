@@ -124,7 +124,39 @@ fn reconciling_a_page_opened_onto_a_muted_host_keeps_its_opening_mute() {
         })
         .expect("the page commits");
     assert_eq!(reconciled_mute(&world, &roaming, opened), None);
+}
 
-    navigate(&world, &roaming, "https://elsewhere.example/");
-    assert_eq!(reconciled_mute(&world, &roaming, opened), Some(false));
+fn commit(world: &World, tab: &TabId, url: &str) {
+    world
+        .app
+        .dispatch_action(Action::UpdatePage {
+            tab: tab.clone(),
+            update: ardia_state::actions::PageUpdate {
+                url: Some(url.to_owned()),
+                ..Default::default()
+            },
+        })
+        .expect("the page commits");
+}
+
+#[test]
+fn a_site_muted_page_stays_muted_until_its_navigation_to_an_unmuted_host_commits() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let world = World::new(1);
+    let playing = world.hidden[0].clone();
+    world
+        .app
+        .dispatch_action(Action::SetSiteMuted {
+            tab: playing.clone(),
+            muted: true,
+        })
+        .expect("the site mutes");
+    assert_eq!(reconciled_mute(&world, &playing, true), None);
+
+    navigate(&world, &playing, "https://elsewhere.example/");
+    assert_eq!(reconciled_mute(&world, &playing, true), None);
+    assert!(!spec_muted(&world, &playing));
+
+    commit(&world, &playing, "https://elsewhere.example/");
+    assert_eq!(reconciled_mute(&world, &playing, true), Some(false));
 }

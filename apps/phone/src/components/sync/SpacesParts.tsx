@@ -56,8 +56,10 @@ export function tilesHeight(count: number, width: number, fontScale: number, spa
   return space.xs + space.s + rows * tile + (rows - 1) * spacing;
 }
 
-export function Tiles({ tiles, profileId, onFolder, onLink, open = opensRemote(profileId), spacing }: { tiles: PinnedTile[]; profileId: string; onFolder: (tile: PinnedTile, anchor: RefObject<ViewInstance | null>) => void; onLink: (url: string, title: string, at: Point | null, pinnedKey: string | null, from?: RefObject<ViewInstance | null>) => void; open?: PinOpener; spacing?: TileLook }) {
-  const { width, fontScale } = useWindowDimensions();
+export function Tiles({ tiles, profileId, onFolder, onLink, open = opensRemote(profileId), spacing, availableWidth }: { tiles: PinnedTile[]; profileId: string; onFolder: (tile: PinnedTile, anchor: RefObject<ViewInstance | null>) => void; onLink: (url: string, title: string, at: Point | null, pinnedKey: string | null, from?: RefObject<ViewInstance | null>) => void; open?: PinOpener; spacing?: TileLook; availableWidth?: number }) {
+  const window = useWindowDimensions();
+  const width = availableWidth ?? window.width;
+  const { fontScale } = window;
   const height = Math.min(TILE_HEIGHT * fontScale, TILE_HEIGHT_MAX);
   const titled = fontScale < SPACES_LARGE_TEXT;
   const icon = spacing?.icon;

@@ -37,7 +37,7 @@ const SITES: Record<string, Over[]> = {
   "search/SearchTray.tsx": ["page"],
   "search/StartPage.tsx": ["frostable"],
   "search/StartScreen.tsx": ["frostable"],
-  "settings/BlockingPages.tsx": ["card", "card"],
+  "settings/BlockingPages.tsx": ["card", "card", "card"],
   "settings/DataPages.tsx": ["card"],
   "settings/SettingsKit.tsx": ["sheet"],
   "sync/ExpoSpaces.tsx": ["system", "system"],

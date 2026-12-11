@@ -394,7 +394,7 @@ function renderBrowsingScreen(opts: { os: "ios" | "android"; design: "redesigned
     "./barLoadWash": { useBarLoadWash: () => null },
     "../../platform/lab": { labTrace: () => undefined },
     "../../lib/pageTone": { pageBarDark: () => false, shownTone: (tone: unknown) => tone },
-    "../../lib/bottomBarSpan": { barSwipeSpan: () => 393, besideStrip: () => ({}), bottomBarLayout: () => ({ span: { left: 16, right: 16 }, strip: null }), DUO_BAR: { button: 44 }, duoSqueeze: () => null, incognitoInHeader: () => false },
+    "../../lib/bottomBarSpan": { ANDROID_BOTTOM_BAR_MAX_WIDTH: 720, barSwipeSpan: () => 393, besideStrip: () => ({}), bottomBarLayout: () => ({ span: { left: 16, right: 16 }, strip: null }), boundedBottomBarSide: () => 16, DUO_BAR: { button: 44 }, duoSqueeze: () => null, incognitoInHeader: () => false },
     "../../state/sync/hooks": { useSyncEnabled: () => false },
     "../../state/app/screenLayout": { useScreenLayout: () => null },
     "../../state/media/store": { noteBarFold: () => undefined, useMiniPlayerBeside: () => false },
@@ -720,6 +720,7 @@ test("storeFullscreen removes entries on exit instead of leaking closed tab ids"
     "../../lib/callNow": { callNow: (fn: () => unknown) => fn() },
     "../../lib/keepUnchanged": loadTsModule(resolve(BROWSING_DIR, "../../lib/keepUnchanged.ts"), {}),
     "../../lib/loadWash": { finishNativeLoadReveal: () => undefined, forgetNativeLoadReveal: () => undefined },
+    "../../lib/snapshotSize": { SNAPSHOT_QUALITY: 82 },
   });
   const usePages = storeMod.usePages as { getState: () => { fullscreen: Record<string, boolean> } };
   const storeFullscreen = storeMod.storeFullscreen as (id: string, on: boolean) => void;

@@ -16,6 +16,7 @@ import { LinkBubble } from "./LinkBubble";
 import { MaterialDefaultBrowserInstructions, MaterialOnboardingAction, MaterialOnboardingList } from "./MaterialOnboarding";
 import { SyncScanIllustration } from "./SyncScanIllustration";
 import { onboardingInk, onboardingLayout, onboardingMotion } from "./onboardingTokens";
+import { onboardingContentWidth } from "../../lib/onboardingFrame";
 import { PHONE_SHARING_COPY } from "../../lib/telemetryCopy";
 import { copy } from "../../lib/platformCopy";
 import { syncWords } from "../../lib/sharedWords";
@@ -187,12 +188,14 @@ function StepContent({ step }: { step: OnboardingStep }) {
 }
 
 function OnboardingPage({ children }: { children: ReactNode }) {
-  const { fontScale } = useWindowDimensions();
+  const { width, fontScale } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const content = android ? <View style={[styles.column, { width: onboardingContentWidth(width, insets.left, insets.right) }]}>{children}</View> : children;
   return android || fontScale > onboardingLayout.scrollsAboveFontScale ? (
     <ScrollView bounces={false} overScrollMode="never" contentContainerStyle={styles.scrolled} keyboardShouldPersistTaps="handled">
-      {children}
+      {content}
     </ScrollView>
-  ) : children;
+  ) : content;
 }
 
 function DefaultBrowserStep() {
@@ -488,6 +491,7 @@ function SharingChoice() {
 
 const styles = StyleSheet.create({
   scrolled: { flexGrow: 1, minHeight: onboardingLayout.minPage },
+  column: { flexGrow: 1, flexShrink: 0, alignSelf: "center" },
   sharing: { gap: space.s },
   sharingCard: { borderRadius: radius.card, overflow: "hidden", ...smoothCorners },
   fill: android ? { flexGrow: 1, flexShrink: 0 } : { flex: 1 },

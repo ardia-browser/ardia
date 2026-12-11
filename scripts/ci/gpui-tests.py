@@ -44,6 +44,7 @@ MACOS_HARNESSES = {
         "applescript_main_thread",
         "hosted_input",
         "native_windows",
+        "password_popover",
         "quit_question_attached",
         "webkit_exit_teardown",
         "webkit_native",

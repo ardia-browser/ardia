@@ -12,6 +12,7 @@ use gpui::{
 
 use crate::primitives::theme_bridge::hsla;
 use crate::scale::px;
+use crate::sidebar::motion_clock;
 
 type Rgb = [f64; 3];
 
@@ -466,7 +467,8 @@ impl FolderState {
     fn now(&self) -> f32 {
         match self.motion {
             Some(m) => {
-                let t = (m.start.elapsed().as_secs_f32() / m.duration.as_secs_f32()).clamp(0., 1.);
+                let t = (motion_clock::since(m.start).as_secs_f32() / m.duration.as_secs_f32())
+                    .clamp(0., 1.);
                 m.from + (m.to - m.from) * t
             }
             None => self.progress,
@@ -493,12 +495,15 @@ impl FolderState {
                 self.motion = (ms > 0.0).then(|| FolderMotion {
                     from,
                     to,
-                    start: Instant::now(),
+                    start: motion_clock::now(),
                     duration: Duration::from_secs_f32(ms / 1000.0),
                 });
             }
             Some(_) => {
-                if self.motion.is_some_and(|m| m.start.elapsed() >= m.duration) {
+                if self
+                    .motion
+                    .is_some_and(|m| motion_clock::since(m.start) >= m.duration)
+                {
                     self.motion = None;
                 }
             }
@@ -535,10 +540,6 @@ impl Element for FolderArt {
 
     fn id(&self) -> Option<ElementId> {
         Some(self.id.clone())
-    }
-
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
     }
 
     fn request_layout(

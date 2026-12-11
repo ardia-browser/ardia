@@ -21,7 +21,7 @@ let package = Package(
     .target(name: "ArdiaBrowser", dependencies: ["ArdiaShared", "ArdiaSync"], resources: [.copy("Blocking/FilterListCatalog.json"), .copy("Blocking/Scriptlets/ardia-scriptlets.js")]),
     .target(name: "ArdiaDesign", dependencies: ["ArdiaBrowser", "ArdiaSync"]),
     .testTarget(name: "ArdiaSharedTests", dependencies: ["ArdiaShared"]),
-    .testTarget(name: "ArdiaSyncTests", dependencies: ["ArdiaSync", "ArdiaPasswords", .product(name: "ArdiaSyncCore", package: "ArdiaSyncCore")]),
+    .testTarget(name: "ArdiaSyncTests", dependencies: ["ArdiaDesign", "ArdiaSync", "ArdiaPasswords", .product(name: "ArdiaSyncCore", package: "ArdiaSyncCore")]),
     .testTarget(name: "ArdiaPasswordsTests", dependencies: ["ArdiaPasswords"]),
     .testTarget(name: "ArdiaBrowserTests", dependencies: ["ArdiaBrowser"]),
     .testTarget(name: "ArdiaDesignTests", dependencies: ["ArdiaDesign"]),

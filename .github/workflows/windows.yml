@@ -24,10 +24,16 @@ on:
       - "packages/core-rs/crates/ardia-crypto/**"
       - "packages/core-rs/crates/ardia-update-core/**"
       - "packages/core-rs/crates/ardia-update-verify/**"
+      - "apps/browser/official-plugins.json"
+      - "packages/core/src/tlds.ts"
+      - "packages/core/src/bangList.json"
+      - "engine/chromium/src/chrome/browser/ardia/**"
+      - "engine/ardiacore/src/ardia/core/**"
       - "scripts/windows/**"
       - "scripts/verify-packaged-features.mjs"
       - "scripts/lib/instance.mjs"
       - ".github/workflows/windows.yml"
+      - "scripts/ci/rustup.sh"
       - ".github/actions/rust-env/**"
       - ".github/actions/rust-cache-save/**"
       - ".github/actions/ubo/**"
@@ -64,7 +70,7 @@ concurrency:
 jobs:
   gate:
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
@@ -88,7 +94,7 @@ jobs:
   identity:
     needs: gate
     if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
@@ -147,7 +153,7 @@ jobs:
   source:
     needs: identity
     if: ${{ !cancelled() && needs.identity.result == 'success' && inputs.version }}
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

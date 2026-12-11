@@ -5,10 +5,11 @@ use ardia_app::{AppCoordinator, CoordinatorConfig};
 use ardia_engine::{BrowserEngine, MockBrowserEngine};
 use ardia_state::actions::{Action, NewTab};
 use ardia_state::ids::IdGen;
-use ardia_state::persistence::session::{LoadOptions, SessionData};
 use ardia_state::windows::WindowKind;
-use ardia_state::{BrowserState, BrowserStore, TabId, WindowId};
+use ardia_state::{BrowserStore, TabId, WindowId};
 use serde_json::json;
+
+use crate::common::fresh_state;
 
 struct Harness {
     engine: Arc<MockBrowserEngine>,
@@ -19,10 +20,7 @@ impl Harness {
     fn new() -> Self {
         let clock = AtomicI64::new(1_795_000_000_000);
         let store = Arc::new(BrowserStore::in_memory_with_clock(
-            BrowserState::from_session(
-                SessionData::fresh(LoadOptions::default()),
-                1_795_000_000_000,
-            ),
+            fresh_state(),
             IdGen::with_launch("strip-follow"),
             move || clock.fetch_add(1, Ordering::Relaxed),
         ));
@@ -37,11 +35,7 @@ impl Harness {
     }
 
     fn pump(&self) {
-        for _ in 0..12 {
-            if self.app.pump().rounds == 0 {
-                break;
-            }
-        }
+        crate::common::pump(&self.app);
     }
 
     fn window(&self) -> WindowId {

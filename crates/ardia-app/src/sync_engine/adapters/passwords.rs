@@ -14,7 +14,6 @@ use zeroize::Zeroize;
 use super::{CycleContext, data_engine};
 
 pub const PASSWORD: &str = "pws:";
-pub const LEGACY_PASSWORD: &str = "pw:";
 pub const READ_INTERVAL_MS: i64 = 30_000;
 pub const QUIET_MS: i64 = 30_000;
 const PARTIAL_REVISIONS: &str = "passwordPartialRevisions";

@@ -147,6 +147,38 @@ test("an Intel build compiles for x86_64-apple-darwin and bundles from that targ
   }
 });
 
+const shippedFloor = () => readFileSync(join(root, "version.env"), "utf8").match(/^ARDIA_MIN_MACOS=(.+)$/m)?.[1].trim();
+
+test("every Mac build compiles and links for the macOS floor releases ship, so the Swift runtime is the OS's /usr/lib/swift and not @rpath (#8687)", onMac, (t) => {
+  const floor = shippedFloor();
+  assert.ok(floor, "version.env names ARDIA_MIN_MACOS");
+  for (const [cpu, host] of [["x86_64", "arm64"], ["arm64", "arm64"], ["arm64", "x86_64"]]) {
+    const result = planBuild(t, { ARDIA_HOST_ARCH: host, MACOSX_DEPLOYMENT_TARGET: "" }, "--arch", cpu);
+    assert.equal(result.status, 0, result.stderr);
+    const cargo = result.stdout.split("\n").filter((line) => / cargo build /.test(line));
+    assert.equal(cargo.length, 1, result.stdout);
+    assert.ok(cargo[0].includes(` MACOSX_DEPLOYMENT_TARGET=${floor} cargo build `), `${cpu} on ${host}: ${cargo[0]}`);
+  }
+  const pinned = planBuild(t, { MACOSX_DEPLOYMENT_TARGET: "15.0" }, "--arch", "x86_64");
+  assert.equal(pinned.status, 0, pinned.stderr);
+  assert.match(pinned.stdout, / MACOSX_DEPLOYMENT_TARGET=15\.0 cargo build /);
+});
+
+test("the bundle declares the floor it is built for, and the Swift shim targets no newer a macOS", () => {
+  const version = (text) => text.split(".").map(Number);
+  const atLeast = (a, b) => {
+    for (let i = 0; i < Math.max(a.length, b.length); i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0);
+    return true;
+  };
+  const floor = shippedFloor();
+  const plist = readFileSync(join(root, "crates/ardia-app/resources/Info.plist"), "utf8");
+  assert.equal(plist.match(/<key>LSMinimumSystemVersion<\/key>\s*<string>([^<]+)<\/string>/)?.[1], floor);
+  const shim = readFileSync(join(root, "crates/ardia-app/build.rs"), "utf8").match(/"\{arch\}-apple-macos([0-9.]+)"/)?.[1];
+  assert.ok(shim, "build.rs passes swiftc -target {arch}-apple-macos<version>");
+  assert.ok(atLeast(version(floor), version(shim)), `the shim targets ${shim}, newer than the ${floor} floor`);
+  assert.ok(atLeast(version(floor), [10, 14, 4]), `${floor} is below 10.14.4, where the SDK starts naming the OS Swift runtime /usr/lib/swift`);
+});
+
 test("an Apple Silicon build is unchanged: no --target, no rustup, binaries from target/release", onMac, (t) => {
   for (const env of [{}, { ARDIA_ARCH: "arm64" }]) {
     const result = planBuild(t, { ARDIA_HOST_ARCH: "arm64", ...env });

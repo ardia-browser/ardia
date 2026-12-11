@@ -188,9 +188,7 @@ pub fn fold_cost(
         world.browser.redraw(cx);
         world.browser.settle_rows(cx);
     }
-    std::thread::sleep(
-        crate::window::browser_window::PAGE_FOCUS_RESTORE_WINDOW + Duration::from_millis(50),
-    );
+    super::support::outlast_page_focus_wait(cx);
     cx.run_until_parked();
     paint_log::record(true);
     motion_clock::step_by_hand();
@@ -597,9 +595,7 @@ fn rebuilds_after_settling(
     set_folded(&world.browser, cx, &target, true);
     world.browser.redraw(cx);
     world.browser.settle_rows(cx);
-    std::thread::sleep(
-        crate::window::browser_window::PAGE_FOCUS_RESTORE_WINDOW + Duration::from_millis(50),
-    );
+    super::support::outlast_page_focus_wait(cx);
     cx.run_until_parked();
     motion_clock::step_by_hand();
     for _ in 0..SETTLE {

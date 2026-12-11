@@ -17,7 +17,6 @@ use crate::webkit::page_file::InspectorPanel;
 pub const IDC_VIEW_SOURCE: i32 = 35002;
 pub const IDC_PRINT: i32 = 35003;
 pub const IDC_SAVE_PAGE: i32 = 35004;
-pub const IDC_EMAIL_PAGE_LOCATION: i32 = 35006;
 pub const IDC_BASIC_PRINT: i32 = 35007;
 pub const IDC_TASK_MANAGER: i32 = 40006;
 pub const IDC_INSTALL_PWA: i32 = 40254;

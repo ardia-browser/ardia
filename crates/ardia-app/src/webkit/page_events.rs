@@ -1,10 +1,11 @@
+use crate::events_pump::security_state;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use ardia_engine::{BlockedPopup, DownloadItem, SecurityInfo, SecurityLevel, Services};
+use ardia_engine::{BlockedPopup, DownloadItem, SecurityInfo, Services};
 use ardia_state::actions::PageUpdate;
-use ardia_state::tabs::{SecurityState, Tab};
+use ardia_state::tabs::Tab;
 use ardia_state::{Action, TabId};
 use serde_json::Value;
 
@@ -25,16 +26,6 @@ pub enum PageEvent {
 fn securities() -> &'static Mutex<HashMap<TabId, Value>> {
     static MAP: OnceLock<Mutex<HashMap<TabId, Value>>> = OnceLock::new();
     MAP.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-pub fn security_state(level: SecurityLevel) -> SecurityState {
-    match level {
-        SecurityLevel::Secure => SecurityState::Secure,
-        SecurityLevel::Insecure | SecurityLevel::Mixed => SecurityState::Insecure,
-        SecurityLevel::CertificateError => SecurityState::Dangerous,
-        SecurityLevel::Local => SecurityState::Internal,
-        SecurityLevel::None | SecurityLevel::Unknown => SecurityState::Unknown,
-    }
 }
 
 fn resources_dir() -> Option<PathBuf> {
@@ -242,6 +233,8 @@ pub fn forget_security(tab: &TabId) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ardia_engine::SecurityLevel;
+    use ardia_state::tabs::SecurityState;
 
     #[test]
     fn security_levels_map_to_tab_states() {

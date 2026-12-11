@@ -34,11 +34,36 @@ env:
   MAC_INDEX: /Users/runner/engine-tree-index
 
 jobs:
+  vouch:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (github.event.action != 'edited' || github.event.changes.base)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      run: ${{ steps.vouch.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: .github
+      - id: vouch
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          retries: 3
+          script: |
+            const vouch = require(`${process.env.GITHUB_WORKSPACE}/.github/vouch/vouch.cjs`);
+            await vouch.gate({ github, context, core });
+
   checks:
+    needs: vouch
     if: >-
-      (github.event_name == 'pull_request' && (github.event.action != 'edited' || github.event.changes.base)) ||
-      github.event_name == 'push'
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+      ${{ !cancelled() && (needs.vouch.result == 'skipped' || (needs.vouch.result == 'success' && needs.vouch.outputs.run == 'true')) &&
+      ((github.event_name == 'pull_request' && (github.event.action != 'edited' || github.event.changes.base)) ||
+      github.event_name == 'push') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -56,7 +81,7 @@ jobs:
 
   gate:
     if: vars.ENGINE_CI_ENABLED == 'true' && github.event_name == 'pull_request' && (github.event.action != 'edited' || github.event.changes.base)
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
@@ -92,7 +117,7 @@ jobs:
       (github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.ENGINE_MAIN_PUBLISH == 'true')) &&
       (github.event_name != 'pull_request' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) &&
       (github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
       tree: ${{ steps.plan.outputs.tree }}
@@ -279,7 +304,7 @@ jobs:
 
   main-tree:
     needs: plan
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.plan.result == 'success' }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.plan.result == 'success' && needs.plan.outputs.tree != '[]' }}
     strategy:
       fail-fast: false
       matrix:
@@ -373,7 +398,7 @@ jobs:
   main-tree-verdict:
     needs: [plan, main-tree]
     if: ${{ always() && needs.main-tree.result != 'skipped' }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - env:
@@ -493,7 +518,7 @@ jobs:
   tables:
     needs: [main-tree, main-mac]
     if: ${{ always() && github.event_name != 'pull_request' && contains(toJSON(needs.*.outputs), '"row-') }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: engine-publish
     concurrency:

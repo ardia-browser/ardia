@@ -1337,8 +1337,8 @@ pub trait UiHost: Send + Sync + 'static {
         let _ = name;
     }
 
-    fn turn_plugin_on(&self, name: String) {
-        let _ = name;
+    fn turn_plugin_on(&self, name: String, reviewed: String) {
+        let _ = (name, reviewed);
     }
 
     fn plugin_programs(&self) -> Vec<crate::plugins::model::PluginPrograms> {
@@ -1508,22 +1508,51 @@ pub struct Confirmation {
     pub destructive: bool,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConfirmationPrompt<'a> {
+    pub level: gpui::PromptLevel,
+    pub detail: Option<&'a str>,
+    pub buttons: [gpui::PromptButton; 2],
+}
+
+pub fn confirmation_prompt<'a>(
+    destructive: bool,
+    message: &'a str,
+    confirm: &str,
+    cancel: &str,
+) -> ConfirmationPrompt<'a> {
+    ConfirmationPrompt {
+        level: if destructive {
+            gpui::PromptLevel::Critical
+        } else {
+            gpui::PromptLevel::Warning
+        },
+        detail: (!message.is_empty()).then_some(message),
+        buttons: [
+            gpui::PromptButton::ok(confirm.to_owned()),
+            gpui::PromptButton::cancel(cancel.to_owned()),
+        ],
+    }
+}
+
 pub fn prompt_confirmation(
     window: &mut gpui::Window,
     cx: &mut App,
     question: &Confirmation,
 ) -> futures::channel::oneshot::Receiver<bool> {
-    let level = if question.destructive {
-        gpui::PromptLevel::Critical
-    } else {
-        gpui::PromptLevel::Warning
-    };
-    let detail = (!question.message.is_empty()).then_some(question.message.as_str());
-    let buttons = [
-        gpui::PromptButton::ok(question.confirm.clone()),
-        gpui::PromptButton::cancel("Cancel"),
-    ];
-    let choice = window.prompt(level, &question.title, detail, &buttons, cx);
+    let shown = confirmation_prompt(
+        question.destructive,
+        &question.message,
+        &question.confirm,
+        "Cancel",
+    );
+    let choice = window.prompt(
+        shown.level,
+        &question.title,
+        shown.detail,
+        &shown.buttons,
+        cx,
+    );
     let (answer, reply) = futures::channel::oneshot::channel();
     cx.foreground_executor()
         .spawn(async move {
@@ -1850,6 +1879,8 @@ pub struct PluginDetail {
     pub plugins_folder: String,
     pub unsaved: bool,
     pub auto_update: Option<(String, String)>,
+    pub removable: bool,
+    pub access_hash: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1882,6 +1913,18 @@ mod tests {
             confirm: "Remove".to_owned(),
             destructive: true,
         }
+    }
+
+    #[test]
+    fn a_destructive_confirmation_is_critical_with_cancel_as_the_enter_answer() {
+        let shown = confirmation_prompt(true, "", "Delete", "Cancel");
+        assert_eq!(shown.level, gpui::PromptLevel::Critical);
+        assert_eq!(shown.detail, None);
+        assert_eq!(gpui::default_prompt_answer(shown.level, &shown.buttons), 1);
+        let shown = confirmation_prompt(false, "It reloads.", "Open", "Stay on Page");
+        assert_eq!(shown.level, gpui::PromptLevel::Warning);
+        assert_eq!(shown.detail, Some("It reloads."));
+        assert_eq!(gpui::default_prompt_answer(shown.level, &shown.buttons), 0);
     }
 
     #[gpui::test]

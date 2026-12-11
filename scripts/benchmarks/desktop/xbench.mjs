@@ -77,6 +77,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { appEnv, isAlive, launchVariables, mergeLaunchEnv, sleep } from "../../lib/instance.mjs";
+import { forgetApps } from "../../lib/launchservices.mjs";
 import { mergeRivals, rivalWarnings, RivalsRefused } from "./xbench-rivals.mjs";
 import { appIdentity, copyCachedTemplate, fileSha256, keyProblems, lookupTemplate, storeTemplate, TEMPLATE_MAX_AGE_HOURS, templateKey } from "./template-cache.mjs";
 import { templateSizes } from "./template-state.mjs";
@@ -1251,7 +1252,7 @@ function prepareBackgroundOnly(names) {
 }
 
 function clean(names) {
-  const lsr = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
+  const forgotten = [];
   for (const n of names) {
     let app;
     try {
@@ -1267,8 +1268,9 @@ function clean(names) {
         process.kill(+pid, "SIGTERM");
       } catch {}
     }
-    spawnSync(lsr, ["-u", app]);
+    forgotten.push(app);
   }
+  forgetApps(forgotten);
   rmSync(join(out, "runs"), { recursive: true, force: true });
   rmSync(join(out, "check"), { recursive: true, force: true });
   for (const n of names) {

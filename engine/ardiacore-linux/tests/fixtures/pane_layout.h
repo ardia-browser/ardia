@@ -121,10 +121,6 @@ struct Layer {
 };
 }
 
-namespace views {
-inline bool manages_layers = true;
-}
-
 namespace aura {
 struct Window {
   void Show() { shows++; visible = true; }
@@ -281,7 +277,6 @@ struct NativeViewHolder {
   }
   aura::Window* GetNativeViewContainer() { return native_; }
   gfx::NativeView native_view() const { return native_; }
-  bool layer_managed_by_views() const { return manages_layers; }
   ui::Layer* layer() { return native_ ? &layer_ : nullptr; }
   bool Holds(gfx::NativeView native) {
     if (native_ != native || !native->parented) return false;

@@ -4,17 +4,11 @@ use gpui::{
     Bounds, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px,
 };
 
-use super::support::{Browser, creep, release, tab_row as row, tab_row_selector as selector};
+use super::support::{
+    Browser, creep, order, release, tab_row as row, tab_row_selector as selector,
+};
 use super::usage_sharing::sharing_on;
 use crate::sidebar::drag::{DropSpot, PIN_ZONE_HYSTERESIS, with_drag};
-
-fn order(browser: &Browser) -> Vec<TabId> {
-    browser
-        .state()
-        .window(browser.window.as_str())
-        .map(|w| w.tab_ids.clone())
-        .unwrap_or_default()
-}
 
 fn at(order: &[TabId], tab: &TabId) -> usize {
     order

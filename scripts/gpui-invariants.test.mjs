@@ -344,7 +344,7 @@ test("the gesture clock rule rejects the wall-clock wrappers it targets", () => 
   assert.doesNotMatch(production(wrapper.replace("Instant::now()", "now")), wallClock);
 });
 
-const stripClick = /\.click(?:_with)?\(\s*cx\s*,\s*"strip-[^"]*"/g;
+const stripClick = /\.click(?:_with)?\(\s*cx\s*,[^;]*?"strip-[^"]*"/g;
 
 function unsettledStripClicks(code) {
   const settles = /\bsettle_strip\(\s*cx\s*\)\s*;\s*$/;
@@ -361,6 +361,10 @@ test("the unsettled strip click check wants a stepped, settled strip before the 
   assert.deepEqual(unsettledStripClicks("let _clock = SteppedClock::start();\nf.browser.click(cx, \"strip-group-close\");"), [".click(cx, \"strip-group-close\""]);
   assert.deepEqual(unsettledStripClicks("browser.settle_strip(cx);\nbrowser.click_with(cx, \"strip-tab\", m);"), ["no SteppedClock"]);
   assert.deepEqual(unsettledStripClicks("browser.click(cx, \"strip-tab-count\");"), [".click(cx, \"strip-tab-count\"", "no SteppedClock"]);
+  assert.deepEqual(unsettledStripClicks("let _clock = SteppedClock::start();\nbrowser.click(cx, selector(\"strip-close\", &playing));"), [".click(cx, selector(\"strip-close\""]);
+  assert.deepEqual(unsettledStripClicks("let _clock = SteppedClock::start();\nb.click(cx, &format!(\"strip-tab:{tab}\"));"), [".click(cx, &format!(\"strip-tab:{tab}\""]);
+  assert.deepEqual(unsettledStripClicks("let _clock = SteppedClock::start();\nbrowser.settle_strip(cx);\nbrowser.click(cx, key(\"strip-tab\", &t));"), []);
+  assert.deepEqual(unsettledStripClicks("browser.click(cx, name);\nlet s = \"strip-tab\";"), []);
   assert.deepEqual(unsettledStripClicks("browser.click(cx, \"group-close\");"), []);
 });
 

@@ -969,3 +969,53 @@ fn linux_left_buttons_join_the_corner_while_the_sidebar_is_hidden(cx: &mut TestA
         }
     }
 }
+
+#[gpui::test]
+fn linux_profile_name_keeps_its_place_after_the_left_buttons_while_the_sidebar_slides(
+    cx: &mut TestAppContext,
+) {
+    use gpui::WindowButton as B;
+    let _linux = DrawnAsLinux::on();
+    let browser = two_profiles(cx, "Personal");
+    browser.new_tab(cx, "https://example.com/");
+    set(&browser, cx, "addressBar", "toolbar");
+    set(&browser, cx, "windowButtons", "native");
+    let _desktop = DesktopLayout::of(&[B::Close, B::Minimize, B::Maximize], &[]);
+    browser.redraw(cx);
+    let offset = |browser: &Browser, cx: &mut TestAppContext| {
+        let header = browser
+            .bounds(cx, "sidebar-header")
+            .expect("the sidebar header is drawn");
+        let name = browser
+            .bounds(cx, "profile-indicator")
+            .or_else(|| browser.bounds(cx, "profile-indicator-icon"))
+            .expect("the profile name is drawn");
+        name.left() - header.left()
+    };
+    let docked = offset(&browser, cx);
+    let maximize = browser
+        .bounds(cx, "caption-maximize")
+        .expect("the left buttons are drawn");
+    let name = browser
+        .bounds(cx, "profile-indicator")
+        .or_else(|| browser.bounds(cx, "profile-indicator-icon"))
+        .expect("the profile name is drawn");
+    assert!(
+        maximize.right() <= name.left(),
+        "{maximize:?} ends before {name:?}"
+    );
+    browser
+        .handle
+        .update(cx, |view, _, _| view.dock.snap(0.05))
+        .expect("the window is open");
+    browser.redraw(cx);
+    assert!(
+        browser.bounds(cx, "sidebar-header").is_some(),
+        "the sidebar is still partly shown"
+    );
+    let sliding = offset(&browser, cx);
+    assert!(
+        (f32::from(sliding - docked)).abs() < 0.5,
+        "the profile name holds its place mid-slide: {docked:?} then {sliding:?}"
+    );
+}

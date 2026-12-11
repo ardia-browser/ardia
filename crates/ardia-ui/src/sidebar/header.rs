@@ -113,10 +113,10 @@ fn header_menu(c: &Chrome) -> bool {
     )
 }
 
-fn leading_overhang(c: &Chrome) -> f32 {
+fn dia_leading_overhang(c: &Chrome) -> f32 {
     crate::window::caption_buttons::leading_overhang(
         crate::window::caption_buttons::platform(),
-        crate::window::caption_buttons::Spot::of(c.layout),
+        crate::window::caption_buttons::Spot::DiaSidebar,
         c.window.is_full_screen(),
     )
 }
@@ -928,7 +928,11 @@ pub fn header(c: &Chrome) -> AnyElement {
     } else {
         0.0
     };
-    let overhang = if centred { 0.0 } else { leading_overhang(c) };
+    let overhang = if centred {
+        0.0
+    } else {
+        dia_leading_overhang(c)
+    };
     let buttons_room = if centred {
         centred_indicator_room(c.layout.sidebar_width, downloads_here)
     } else {

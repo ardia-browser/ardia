@@ -115,6 +115,29 @@ pub fn fits_a_restore(layout: &SavedLayout) -> Result<(), String> {
             layout.groups.len()
         ));
     }
+    for (i, tab) in layout.tabs.iter().enumerate() {
+        if tab.url.len() > MAX_URL_BYTES {
+            return Err(format!("tabs[{i}].url is longer than restoreLayout takes"));
+        }
+        if tab
+            .pinned_url
+            .as_ref()
+            .is_some_and(|home| home.len() > MAX_URL_BYTES)
+        {
+            return Err(format!(
+                "tabs[{i}].homeUrl is longer than restoreLayout takes"
+            ));
+        }
+        if tab
+            .custom_title
+            .as_ref()
+            .is_some_and(|title| title.len() > MAX_LAYOUT_TITLE_BYTES)
+        {
+            return Err(format!(
+                "tabs[{i}].customTitle is longer than restoreLayout takes"
+            ));
+        }
+    }
     Ok(())
 }
 
@@ -210,13 +233,15 @@ fn reference(
     known: &HashMap<String, usize>,
     at: &str,
 ) -> Result<Option<usize>, String> {
-    match text(fields, name) {
-        None => Ok(None),
-        Some(id) => known
-            .get(id)
+    match fields.get(name) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(id)) if id.is_empty() => Ok(None),
+        Some(Value::String(id)) => known
+            .get(id.as_str())
             .copied()
             .map(Some)
             .ok_or_else(|| format!("{at}.{name} names nothing in the layout")),
+        Some(_) => Err(format!("{at}.{name} must be a string or null")),
     }
 }
 
@@ -261,10 +286,20 @@ pub fn parse_restore(
         let pinned_url = text(fields, "homeUrl")
             .map(|home| open_url(home).map_err(|e| format!("{at}.homeUrl: {e}")))
             .transpose()?;
+        if text(fields, "pinKey").is_some_and(|key| key.len() > MAX_LAYOUT_ID_BYTES) {
+            return Err(format!(
+                "{at}.pinKey must be at most {MAX_LAYOUT_ID_BYTES} bytes"
+            ));
+        }
         let pin_key = text(fields, "pinKey")
             .or_else(|| text(fields, "id"))
             .filter(|key| key.len() <= MAX_LAYOUT_ID_BYTES)
             .map(str::to_owned);
+        if text(fields, "customTitle").is_some_and(|title| title.len() > MAX_LAYOUT_TITLE_BYTES) {
+            return Err(format!(
+                "{at}.customTitle must be at most {MAX_LAYOUT_TITLE_BYTES} bytes"
+            ));
+        }
         if flag(fields, "active") && active.is_none() {
             active = Some(i);
         }
@@ -279,8 +314,7 @@ pub fn parse_restore(
             .transpose()?;
         layout_tabs.push(LayoutTab {
             id: None,
-            custom_title: text(fields, "customTitle")
-                .map(|title| clip(title, MAX_LAYOUT_TITLE_BYTES)),
+            custom_title: text(fields, "customTitle").map(str::to_owned),
             container,
             pin_key,
             url,
@@ -326,6 +360,7 @@ pub fn parse_restore(
             .and_then(|id| tab_ids.get(id).copied())
             .ok_or_else(|| format!("{at} names no tab in the layout"))
     };
+    let mut in_split: HashMap<usize, String> = HashMap::new();
     let layout_splits = splits
         .iter()
         .enumerate()
@@ -371,6 +406,14 @@ pub fn parse_restore(
             let panes: usize = slots.iter().map(|slot| slot.tabs().len()).sum();
             if !(2..=ardia_state::splits::MAX_SPLIT_PANES).contains(&panes) {
                 return Err(format!("splits[{i}] must hold two or three tabs"));
+            }
+            for (n, slot) in slots.iter().enumerate() {
+                for tab in slot.tabs() {
+                    let at = format!("splits[{i}].slots[{n}]");
+                    if let Some(earlier) = in_split.insert(tab, at.clone()) {
+                        return Err(format!("{at} names a tab that {earlier} already holds"));
+                    }
+                }
             }
             Ok(LayoutSplit {
                 id: None,
@@ -513,6 +556,33 @@ mod tests {
                 "tabs holds at most",
             ),
             (
+                json!({ "tabs": [{ "url": "https://a.example/" }], "groups": [{ "id": "g", "parentId": 7 }] }),
+                "groups[0].parentId must be a string or null",
+            ),
+            (
+                json!({ "tabs": [{ "url": "https://a.example/", "folderId": 3 }] }),
+                "tabs[0].folderId must be a string or null",
+            ),
+            (
+                json!({ "tabs": [{ "id": "a", "url": "https://a.example/", "pinKey": "k".repeat(MAX_LAYOUT_ID_BYTES + 1) }] }),
+                "tabs[0].pinKey must be at most",
+            ),
+            (
+                json!({ "tabs": [{ "url": "https://a.example/", "customTitle": "t".repeat(MAX_LAYOUT_TITLE_BYTES + 1) }] }),
+                "tabs[0].customTitle must be at most",
+            ),
+            (
+                json!({ "tabs": [
+                    { "id": "a", "url": "https://a.example/" },
+                    { "id": "b", "url": "https://b.example/" },
+                    { "id": "c", "url": "https://c.example/" },
+                ], "splits": [
+                    { "slots": [{ "tabId": "a" }, { "tabId": "b" }] },
+                    { "slots": [{ "tabId": "b" }, { "tabId": "c" }] },
+                ] }),
+                "splits[1].slots[0] names a tab that splits[0].slots[1] already holds",
+            ),
+            (
                 json!({ "tabs": [
                     { "id": "a", "url": "https://a.example/" },
                     { "id": "b", "url": "https://b.example/" },
@@ -633,6 +703,30 @@ mod tests {
             ..tabs(1)
         };
         assert!(fits_a_restore(&groups).is_err());
+        let long_url = SavedLayout {
+            tabs: vec![LayoutTab {
+                url: format!("https://a.example/{}", "x".repeat(MAX_URL_BYTES)),
+                ..LayoutTab::default()
+            }],
+            ..SavedLayout::default()
+        };
+        assert!(
+            fits_a_restore(&long_url)
+                .err()
+                .is_some_and(|e| e.contains("tabs[0].url"))
+        );
+        let long_title = SavedLayout {
+            tabs: vec![LayoutTab {
+                custom_title: Some("t".repeat(MAX_LAYOUT_TITLE_BYTES + 1)),
+                ..LayoutTab::default()
+            }],
+            ..SavedLayout::default()
+        };
+        assert!(
+            fits_a_restore(&long_title)
+                .err()
+                .is_some_and(|e| e.contains("tabs[0].customTitle"))
+        );
     }
 
     #[test]

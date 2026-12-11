@@ -1494,11 +1494,17 @@ mod mac {
             });
         }
         shot.save("restore-layout-changed", 0, 560);
-        shot.act(Action::RestoreLayout {
-            window: shot.window.clone(),
-            layout: Box::new(saved),
-            close_others: true,
-        });
+        shot.host
+            .store()
+            .dispatch(Action::RestoreLayout {
+                window: shot.window.clone(),
+                layout: Box::new(saved),
+                close_others: true,
+            })
+            .expect("the saved layout goes back")
+            .layout
+            .expect("a restored layout");
+        shot.settle();
         shot.save("restore-layout-restored", 0, 560);
     }
 

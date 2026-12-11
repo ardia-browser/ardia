@@ -10,6 +10,14 @@ struct Checked {
     roots: Vec<usize>,
 }
 
+fn entry(tab: usize, why: &'static str) -> ActionError {
+    entry_at(format!("tabs[{tab}]"), why)
+}
+
+fn entry_at(at: String, why: &'static str) -> ActionError {
+    ActionError::LayoutEntry { at, why }
+}
+
 fn root_of(layout: &SavedLayout, group: usize) -> Result<usize, ActionError> {
     let mut at = group;
     for _ in 0..=groups::MAX_GROUP_DEPTH {
@@ -34,6 +42,7 @@ impl Tx<'_> {
         let checked = self.check_layout(&w, layout)?;
         let reused = self.reusable_pins(&w, layout, &checked);
         let reused_set: HashSet<TabId> = reused.iter().flatten().cloned().collect();
+        self.refuse_partial_pinned_groups(window, &reused, &reused_set)?;
         let groups_before: HashMap<GroupId, Arc<TabGroup>> = self
             .s
             .groups
@@ -42,12 +51,14 @@ impl Tx<'_> {
             .map(|g| (g.id.clone(), Arc::clone(g)))
             .collect();
         self.release_reused(&reused_set);
-        let existing: HashMap<String, TileFolder> = w
+        let existing: HashMap<(ProfileId, String), TileFolder> = w
             .tab_ids
             .iter()
             .filter_map(|id| self.s.tabs.get(id))
-            .filter_map(|t| tile_folders::folder_of(t))
-            .map(|f| (f.id.clone(), f.clone()))
+            .filter_map(|t| {
+                tile_folders::folder_of(t)
+                    .map(|f| ((t.profile_id.clone(), f.id.clone()), f.clone()))
+            })
             .collect();
         let mut renames: Vec<(String, String)> = Vec::new();
         let folders: Vec<TileFolder> = layout
@@ -56,7 +67,17 @@ impl Tx<'_> {
             .enumerate()
             .map(|(f, spec)| {
                 let name = spec.name.trim().to_owned();
-                match spec.id.as_ref().and_then(|id| existing.get(id)) {
+                let owner = layout
+                    .tabs
+                    .iter()
+                    .position(|t| t.folder == Some(f))
+                    .map(|i| checked.profiles[i].clone());
+                let kept = spec
+                    .id
+                    .as_ref()
+                    .zip(owner)
+                    .and_then(|(id, owner)| existing.get(&(owner, id.clone())));
+                match kept {
                     Some(kept) => {
                         let used = layout.tabs.iter().any(|t| t.folder == Some(f));
                         if used && kept.name != name {
@@ -102,6 +123,20 @@ impl Tx<'_> {
             let container = self.owned_container(&checked.profiles[i], spec.container.clone());
             let id = match &reused[i] {
                 Some(id) => {
+                    let current = self.s.tabs.get(id).cloned();
+                    let container = match (&spec.container, &current) {
+                        (None, Some(t)) => t.container_id.clone(),
+                        _ => container,
+                    };
+                    if current.as_ref().is_some_and(|t| {
+                        !matches!(t.page.kind, PageKind::Idle | PageKind::Asleep)
+                            && t.container_id != container
+                    }) {
+                        return Err(ActionError::LayoutEntry {
+                            at: format!("tabs[{i}].container"),
+                            why: "differs from the open pin it names, which would have to reload",
+                        });
+                    }
                     if let Some(t) = self.tab_mut(id) {
                         t.pin = pin;
                         t.pinned_url = home;
@@ -200,9 +235,11 @@ impl Tx<'_> {
                     .clone()
             })
         });
-        if let Some(front) = &front {
-            self.switch_to(front);
-        }
+        let front = front.map(|front| {
+            self.switch_to(&front);
+            self.held_here(window, &front)
+        });
+        let placed: Vec<TabId> = placed.iter().map(|id| self.held_here(window, id)).collect();
         if close_others {
             let closing: Vec<TabId> = others
                 .into_iter()
@@ -254,13 +291,11 @@ impl Tx<'_> {
         }
         let private = w.kind == WindowKind::Incognito;
         let mut profiles = Vec::with_capacity(tabs);
-        for spec in &layout.tabs {
+        for (i, spec) in layout.tabs.iter().enumerate() {
             let asked = spec.profile.as_ref().or(layout.profile.as_ref());
             let profile = if private {
                 if asked.is_some_and(|p| *p != w.profile_id) {
-                    return Err(ActionError::Invalid(
-                        "a private window holds only its own tabs",
-                    ));
+                    return Err(entry(i, "a private window holds only its own tabs"));
                 }
                 w.profile_id.clone()
             } else {
@@ -272,13 +307,14 @@ impl Tx<'_> {
             };
             profiles.push(profile);
         }
-        if layout
+        if let Some(g) = layout
             .groups
             .iter()
-            .any(|g| g.parent.is_some_and(|p| p >= layout.groups.len()))
+            .position(|g| g.parent.is_some_and(|p| p >= layout.groups.len()))
         {
-            return Err(ActionError::Invalid(
-                "a group names a parent that isn't in the layout",
+            return Err(entry_at(
+                format!("groups[{g}]"),
+                "names a parent that isn't in the layout",
             ));
         }
         let roots = (0..layout.groups.len())
@@ -287,28 +323,22 @@ impl Tx<'_> {
         let mut group_profile: Vec<Option<&ProfileId>> = vec![None; layout.groups.len()];
         for (i, spec) in layout.tabs.iter().enumerate() {
             if spec.folder.is_some_and(|f| f >= layout.folders.len()) {
-                return Err(ActionError::Invalid(
-                    "a tab names a folder that isn't in the layout",
-                ));
+                return Err(entry(i, "names a folder that isn't in the layout"));
             }
             if spec.group.is_some_and(|g| g >= layout.groups.len()) {
-                return Err(ActionError::Invalid(
-                    "a tab names a group that isn't in the layout",
-                ));
+                return Err(entry(i, "names a group that isn't in the layout"));
             }
             if spec.folder.is_some() && spec.pin != Some(LayoutPin::Tile) {
-                return Err(ActionError::Invalid("only a pinned tile sits in a folder"));
+                return Err(entry(i, "only a pinned tile sits in a folder"));
             }
             let pinned_group = spec.group.is_some_and(|g| layout.groups[roots[g]].pinned);
             if let Some(group) = spec.group {
                 match spec.pin {
                     Some(LayoutPin::Tile) => {
-                        return Err(ActionError::Invalid("a pinned tile can't sit in a group"));
+                        return Err(entry(i, "a pinned tile can't sit in a group"));
                     }
                     Some(LayoutPin::Row) if !pinned_group => {
-                        return Err(ActionError::Invalid(
-                            "a pinned row can't sit in an unpinned group",
-                        ));
+                        return Err(entry(i, "a pinned row can't sit in an unpinned group"));
                     }
                     _ => {}
                 }
@@ -316,9 +346,7 @@ impl Tx<'_> {
                 while let Some(g) = at {
                     match group_profile[g] {
                         Some(owner) if *owner != profiles[i] => {
-                            return Err(ActionError::Invalid(
-                                "a group's tabs must share a profile",
-                            ));
+                            return Err(entry(i, "a group's tabs must share a profile"));
                         }
                         _ => group_profile[g] = Some(&profiles[i]),
                     }
@@ -326,27 +354,26 @@ impl Tx<'_> {
                 }
             }
             if private && (spec.pin.is_some() || pinned_group) {
-                return Err(ActionError::Invalid("a private window holds no pins"));
+                return Err(entry(i, "a private window holds no pins"));
             }
         }
         let mut split_of: Vec<bool> = vec![false; tabs];
-        for split in &layout.splits {
+        for (s, split) in layout.splits.iter().enumerate() {
+            let at = || format!("splits[{s}]");
             let panes: Vec<usize> = split.slots.iter().flat_map(LayoutSlot::tabs).collect();
             if panes.len() < 2 || panes.len() > MAX_SPLIT_PANES {
-                return Err(ActionError::Invalid("a split holds two or three tabs"));
+                return Err(entry_at(at(), "a split holds two or three tabs"));
             }
             for (n, pane) in panes.iter().enumerate() {
                 if *pane >= tabs {
-                    return Err(ActionError::Invalid(
-                        "a split names a tab that isn't in the layout",
-                    ));
+                    return Err(entry_at(at(), "names a tab that isn't in the layout"));
                 }
                 if split_of[*pane] || panes[..n].contains(pane) {
-                    return Err(ActionError::Invalid("a tab sits in one split at most"));
+                    return Err(entry_at(at(), "a tab sits in one split at most"));
                 }
                 split_of[*pane] = true;
                 if profiles[*pane] != profiles[panes[0]] {
-                    return Err(ActionError::Invalid("a split's tabs must share a profile"));
+                    return Err(entry_at(at(), "a split's tabs must share a profile"));
                 }
             }
         }
@@ -356,18 +383,20 @@ impl Tx<'_> {
                     .owned_container(&profiles[i], spec.container.clone())
                     .is_none()
             {
-                return Err(ActionError::Invalid(
-                    "a tab names a container its profile doesn't have",
+                return Err(entry_at(
+                    format!("tabs[{i}].container"),
+                    "isn't one of the tab's profile's containers",
                 ));
             }
         }
-        if layout
+        if let Some(g) = layout
             .groups
             .iter()
             .enumerate()
-            .any(|(g, group)| group.pinned != layout.groups[roots[g]].pinned)
+            .position(|(g, group)| group.pinned != layout.groups[roots[g]].pinned)
         {
-            return Err(ActionError::Invalid(
+            return Err(entry_at(
+                format!("groups[{g}]"),
                 "a nested group must be pinned exactly when its outer group is",
             ));
         }
@@ -456,6 +485,12 @@ impl Tx<'_> {
         }
         let mut next = (*self.s.groups).clone();
         let mut made: Vec<Option<GroupId>> = vec![None; layout.groups.len()];
+        let named: HashSet<&GroupId> = layout
+            .groups
+            .iter()
+            .filter_map(|g| g.id.as_ref())
+            .filter(|id| groups_before.contains_key(*id) && !next.contains_key(*id))
+            .collect();
         for (g, spec) in layout.groups.iter().enumerate() {
             let Some(profile) = members[g]
                 .first()
@@ -476,6 +511,7 @@ impl Tx<'_> {
                     groups_before
                         .values()
                         .filter(emptied_here)
+                        .filter(|was| !named.contains(&was.id))
                         .filter(|was| {
                             !was.tab_ids.is_empty()
                                 && was.tab_ids.iter().all(|t| members_now.contains(t))
@@ -607,5 +643,56 @@ impl Tx<'_> {
         if let Some(groups) = groups::synced_group_order(&self.s.groups, window, &wanted) {
             self.set_groups(groups);
         }
+    }
+
+    fn refuse_partial_pinned_groups(
+        &self,
+        window: &WindowId,
+        reused: &[Option<TabId>],
+        reused_set: &HashSet<TabId>,
+    ) -> Result<(), ActionError> {
+        for group in self
+            .s
+            .groups
+            .values()
+            .filter(|g| g.window_id == *window && g.pinned)
+        {
+            let taken = group
+                .tab_ids
+                .iter()
+                .filter(|t| reused_set.contains(*t))
+                .count();
+            if taken == 0 || taken == group.tab_ids.len() {
+                continue;
+            }
+            let first = reused
+                .iter()
+                .position(|id| id.as_ref().is_some_and(|id| group.tab_ids.contains(id)))
+                .unwrap_or(0);
+            return Err(entry(
+                first,
+                "reuses only part of a pinned group, which would split it in every window",
+            ));
+        }
+        Ok(())
+    }
+
+    fn held_here(&self, window: &WindowId, id: &TabId) -> TabId {
+        let Some(tab) = self.s.tabs.get(id) else {
+            return id.clone();
+        };
+        if tab.window_id == *window {
+            return id.clone();
+        }
+        self.s
+            .windows
+            .get(window)
+            .and_then(|w| {
+                w.tab_ids
+                    .iter()
+                    .filter_map(|t| self.s.tabs.get(t))
+                    .find(|t| t.profile_id == tab.profile_id && t.pin_key() == tab.pin_key())
+            })
+            .map_or_else(|| id.clone(), |t| t.id.clone())
     }
 }

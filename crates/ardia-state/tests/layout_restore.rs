@@ -889,3 +889,326 @@ fn a_tab_s_container_and_custom_title_come_back() {
     assert_eq!(back.container_id.as_ref(), Some(&container));
     assert_eq!(back.custom_title.as_deref(), Some("Quarterly"));
 }
+
+#[test]
+fn reusing_one_pin_of_an_automatic_pinned_group_is_refused_and_changes_nothing() {
+    let mut w = World::new();
+    let win = w.open();
+    w.act(Action::UpdateSettings {
+        patch: ardia_state::settings::SettingsPatch::new().set("cmdClickCreatesTabGroup", true),
+        from_sync: false,
+    });
+    let opener = w.open_tab(&win, "https://a.example/");
+    let child = w.open_child(&win, &opener, "https://b.example/", true);
+    let group = w
+        .state
+        .group_of(child.as_str())
+        .expect("an automatic group")
+        .clone();
+    assert!(group.auto_ungroup);
+    w.act(Action::UpdateGroup {
+        group: group.id.clone(),
+        patch: ardia_state::actions::GroupPatch {
+            pinned: Some(true),
+            ..Default::default()
+        },
+    });
+    let before = w.state.session_json();
+    let key = w.state.tabs[&child].pin_key().to_owned();
+    let refused = w.try_act(Action::RestoreLayout {
+        window: win.clone(),
+        layout: Box::new(SavedLayout {
+            tabs: vec![LayoutTab {
+                pin_key: Some(key),
+                group: Some(0),
+                ..page("b.example")
+            }],
+            groups: vec![LayoutGroup {
+                pinned: true,
+                ..LayoutGroup::default()
+            }],
+            ..SavedLayout::default()
+        }),
+        close_others: false,
+    });
+    assert!(
+        refused.as_ref().err().is_some_and(|e| e
+            .to_string()
+            .starts_with("tabs[0]: reuses only part of a pinned group")),
+        "{refused:?}"
+    );
+    assert_eq!(w.state.session_json(), before);
+    assert!(w.state.in_pinned_container(opener.as_str()));
+}
+
+#[test]
+fn a_restored_pin_answers_with_the_tab_that_holds_its_page_here() {
+    let mut w = World::new();
+    let first = w.open();
+    let tile = w.open_tab(&first, "https://a.example/");
+    w.act(Action::SetPin {
+        tab: tile.clone(),
+        pin: Some(TabPin::TILE),
+    });
+    w.act(Action::ActivateTab { tab: tile.clone() });
+    let second = w.open();
+    w.open_tab(&second, "https://b.example/");
+    let mirror = pins(&w, &second)[0].clone();
+    assert!(!w.state.tabs[&mirror].page.has_page());
+    let key = w.state.tabs[&tile].pin_key().to_owned();
+    let made = restore(
+        &mut w,
+        &second,
+        SavedLayout {
+            tabs: vec![LayoutTab {
+                pin_key: Some(key),
+                pin: Some(LayoutPin::Tile),
+                ..page("a.example")
+            }],
+            active: Some(0),
+            ..SavedLayout::default()
+        },
+        false,
+    );
+    check_invariants(&w.state);
+    let front = made.tab.expect("a front tab");
+    assert_eq!(w.state.tabs[&front].window_id, second);
+    assert_eq!(made.layout.expect("restored").tabs, vec![front.clone()]);
+    assert_eq!(w.active(&second), front);
+}
+
+#[test]
+fn a_loaded_pin_in_another_container_is_refused() {
+    let mut w = World::new();
+    let win = w.open();
+    let tile = w.open_tab(&win, "https://a.example/");
+    w.act(Action::SetPin {
+        tab: tile.clone(),
+        pin: Some(TabPin::TILE),
+    });
+    w.act(Action::ActivateTab { tab: tile.clone() });
+    assert!(w.state.tabs[&tile].page.has_page());
+    let profile = w.default_profile();
+    let work = w.state.profiles[&profile].containers[0].id.clone();
+    let before = w.state.session_json();
+    let key = w.state.tabs[&tile].pin_key().to_owned();
+    let refused = w.try_act(Action::RestoreLayout {
+        window: win.clone(),
+        layout: Box::new(SavedLayout {
+            tabs: vec![LayoutTab {
+                pin_key: Some(key),
+                pin: Some(LayoutPin::Tile),
+                container: Some(work),
+                ..page("a.example")
+            }],
+            ..SavedLayout::default()
+        }),
+        close_others: false,
+    });
+    assert!(
+        refused
+            .as_ref()
+            .err()
+            .is_some_and(|e| e.to_string().starts_with("tabs[0].container")),
+        "{refused:?}"
+    );
+    assert_eq!(w.state.session_json(), before);
+}
+
+#[test]
+fn a_folder_id_from_another_profile_is_not_reused() {
+    let mut w = World::new();
+    let win = w.open();
+    let tiles: Vec<TabId> = ["https://a.example/", "https://b.example/"]
+        .iter()
+        .map(|url| {
+            let tab = w.open_tab(&win, url);
+            w.act(Action::SetPin {
+                tab: tab.clone(),
+                pin: Some(TabPin::TILE),
+            });
+            tab
+        })
+        .collect();
+    w.act(Action::AddToTileFolder {
+        tabs: vec![tiles[1].clone()],
+        onto: tiles[0].clone(),
+        before: None,
+    });
+    let folder = folder_names(&w, &win)[0].clone();
+    w.act(Action::CreateProfile {
+        name: "Other".into(),
+        color: None,
+        icon: None,
+    });
+    let other = w
+        .state
+        .profile_order
+        .iter()
+        .find(|p| **p != w.default_profile())
+        .cloned()
+        .expect("another profile");
+    restore(
+        &mut w,
+        &win,
+        SavedLayout {
+            tabs: vec![LayoutTab {
+                profile: Some(other.clone()),
+                folder: Some(0),
+                ..pinned("c.example", LayoutPin::Tile)
+            }],
+            folders: vec![LayoutFolder {
+                id: Some(folder.0.clone()),
+                name: "Elsewhere".into(),
+            }],
+            ..SavedLayout::default()
+        },
+        false,
+    );
+    check_invariants(&w.state);
+    for tile in &tiles {
+        match &w.state.tabs[tile].pin {
+            Some(TabPin::Tile { folder: Some(kept) }) => {
+                assert_eq!((kept.id.clone(), kept.name.clone()), folder)
+            }
+            other => panic!("{tile} left its folder: {other:?}"),
+        }
+    }
+    let placed = w
+        .state
+        .tabs
+        .values()
+        .find(|t| t.profile_id == other && t.url.contains("c.example"))
+        .expect("the other profile's tile");
+    match &placed.pin {
+        Some(TabPin::Tile { folder: Some(made) }) => assert_ne!(made.id, folder.0),
+        other => panic!("the tile has no folder: {other:?}"),
+    }
+}
+
+#[test]
+fn a_named_group_keeps_its_id_ahead_of_a_membership_match() {
+    let mut w = World::new();
+    let win = w.open();
+    let member = w.open_tab(&win, "https://a.example/");
+    w.act(Action::SetPin {
+        tab: member.clone(),
+        pin: Some(TabPin::Row),
+    });
+    w.act(Action::CreateGroup {
+        tabs: vec![member.clone()],
+        name: "Pinned".into(),
+    });
+    let named = w
+        .state
+        .group_of(member.as_str())
+        .map(|g| g.id.clone())
+        .expect("the pinned group");
+    let key = w.state.tabs[&member].pin_key().to_owned();
+    let made = restore(
+        &mut w,
+        &win,
+        SavedLayout {
+            tabs: vec![
+                LayoutTab {
+                    pin_key: Some(key),
+                    group: Some(0),
+                    ..page("a.example")
+                },
+                grouped("b.example", 1),
+            ],
+            groups: vec![
+                LayoutGroup {
+                    pinned: true,
+                    ..LayoutGroup::default()
+                },
+                LayoutGroup {
+                    id: Some(named.clone()),
+                    pinned: true,
+                    ..LayoutGroup::default()
+                },
+            ],
+            ..SavedLayout::default()
+        },
+        false,
+    )
+    .layout
+    .expect("restored");
+    check_invariants(&w.state);
+    assert_eq!(made.groups[1], Some(named.clone()));
+    assert_ne!(made.groups[0], Some(named));
+}
+
+#[test]
+fn state_refusals_name_the_entry() {
+    let mut w = World::new();
+    let win = w.open();
+    let refusal = |w: &mut World, layout: SavedLayout| {
+        w.try_act(Action::RestoreLayout {
+            window: win.clone(),
+            layout: Box::new(layout),
+            close_others: false,
+        })
+        .err()
+        .map(|e| e.to_string())
+        .unwrap_or_default()
+    };
+    let tile_in_group = refusal(
+        &mut w,
+        SavedLayout {
+            tabs: vec![
+                page("a.example"),
+                LayoutTab {
+                    group: Some(0),
+                    ..pinned("b.example", LayoutPin::Tile)
+                },
+            ],
+            groups: vec![LayoutGroup::default()],
+            ..SavedLayout::default()
+        },
+    );
+    assert_eq!(tile_in_group, "tabs[1]: a pinned tile can't sit in a group");
+    let missing_container = refusal(
+        &mut w,
+        SavedLayout {
+            tabs: vec![
+                page("a.example"),
+                LayoutTab {
+                    container: Some("ctr-nowhere".into()),
+                    ..page("b.example")
+                },
+            ],
+            ..SavedLayout::default()
+        },
+    );
+    assert!(
+        missing_container.starts_with("tabs[1].container"),
+        "{missing_container}"
+    );
+    let shared_pane = refusal(
+        &mut w,
+        SavedLayout {
+            tabs: vec![page("a.example"), page("b.example"), page("c.example")],
+            splits: vec![
+                LayoutSplit {
+                    id: None,
+                    orientation: Orientation::Horizontal,
+                    slots: vec![
+                        LayoutSlot::Pane { size: 0.5, tab: 0 },
+                        LayoutSlot::Pane { size: 0.5, tab: 1 },
+                    ],
+                },
+                LayoutSplit {
+                    id: None,
+                    orientation: Orientation::Horizontal,
+                    slots: vec![
+                        LayoutSlot::Pane { size: 0.5, tab: 1 },
+                        LayoutSlot::Pane { size: 0.5, tab: 2 },
+                    ],
+                },
+            ],
+            ..SavedLayout::default()
+        },
+    );
+    assert_eq!(shared_pane, "splits[1]: a tab sits in one split at most");
+}

@@ -78,6 +78,8 @@ pub enum ActionError {
     NoContainer(String),
     #[error("{0}")]
     Invalid(&'static str),
+    #[error("{at}: {why}")]
+    LayoutEntry { at: String, why: &'static str },
     #[error(transparent)]
     Bookmark(#[from] BookmarkError),
 }

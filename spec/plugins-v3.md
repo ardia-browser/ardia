@@ -120,8 +120,8 @@ says it has no special access. Installing an official plugin turns it on.
 `layout({ windowId?, profile? })` in `ardia/tabs` reads one window's tabs in one profile (the
 window's shown profile by default) as `{ windowId, profile, tabs, groups, folders, splits }`. It
 reads the same window `restoreLayout` would pick, refuses a Little Ardia window, and refuses a
-window that holds more than 500 tabs or 256 groups instead of returning a layout that can't be put
-back.
+window it couldn't put back (more than 500 tabs or 256 groups, or a tab whose address, home or name
+is longer than `restoreLayout` takes), naming the tab, instead of returning or shortening it.
 `restoreLayout(options)` takes the same shape, so `restoreLayout({ ...layout(), closeOthers: true })`
 puts a window back as it was, as long as the plugin may open every tab's URL (see below).
 
@@ -137,26 +137,31 @@ puts a window back as it was, as long as the plugin may open every tab's URL (se
 - Splits come back from `splits`: `orientation` and `slots` of `{ tabId, size }` or
   `{ stack: [a, b], size, stackSizes }`.
 - Any `id` will do; ids only link entries within one call. The exceptions are folder and group
-  ids from `layout()`. When that tile folder is still in the window it is kept, not copied, and
-  renamed as a whole if the saved name differs. When the restore takes every tab out of that group
+  ids from `layout()`. When that tile folder is still in the window, in the tile's profile, it is
+  kept, not copied, and renamed as a whole if the saved name differs. When the restore takes every tab out of that group
   (its pins are reused), the restored group keeps the group's id, so a pinned group stays the same
   group in every window.
 - It is all or nothing. Every URL is checked as `open` checks it, so a plugin without the Browser
   capability restores only http, https, `about:blank`, new-tab and blank tabs. The whole layout is
   then placed in one state change. If any part can't be placed (a URL the plugin can't open, an id
-  that names nothing, a group loop, a split of one tab, a pinned tile inside a group, a pinned
-  group nested in an unpinned one, a container the profile doesn't have, more than 500 tabs), the
-  call fails naming the entry, and nothing changes. When the given order already fits the window
+  that names nothing or isn't a string, a group loop, a split of one tab, a tab in two splits, a
+  pinned tile inside a group, a pinned group nested in an unpinned one, a container the profile
+  doesn't have, a `pinKey` over 256 bytes or a `customTitle` over 2 KiB, more than 500 tabs), the
+  call fails naming the entry (`tabs[3].url: …`, `splits[1]: …`), and nothing changes. When the given order already fits the window
   (pins first, each split's panes side by side), it is kept exactly.
 - Restored tabs come back asleep, showing their saved `title` and `favicon` (an http, https or
-  `data:image` URL). Only the front tab loads: the one marked `active`, or, when `closeOthers`
+  `data:image` URL; a `data:image` favicon over 64 KiB is dropped and the tab shows no icon). Only the front tab loads: the one marked `active`, or, when `closeOthers`
   replaced the window's tabs and none is marked, the first unpinned one. When the front tab sits
   in a split, the split's other panes are on screen too, so they load with it. Otherwise the front
   tab stays as it was.
 - Pins are shared by every window of the profile. A pinned entry whose `pinKey` (or `id`) names a
-  pin already in the window reuses that pin instead of adding a copy, keeps its folder, and leaves
-  a loaded page as it is. A pin inside a pinned group is reused only by an entry in a group, and a
-  plain pin only by an entry outside one, so a pinned group shared by every window stays whole. A
+  pin already in the window reuses that pin instead of adding a copy and leaves a loaded page as
+  it is. A reused tile takes the entry's folder, so an entry without `folderId` takes it out of its
+  folder. A pin inside a pinned group is reused only by an entry in a group, and a plain pin only
+  by an entry outside one. A layout that reuses some but not all of a pinned group's pins is
+  refused, so a pinned group shared by every window is never split. A reused pin keeps its
+  container unless the entry names one; naming another container for a pin whose page is open is
+  refused, since moving it would reload the page. A
   pin that has to be made again keeps its `pinKey` when no other tab of the profile uses it, so
   restoring the same layout twice reuses it the second time. A reused pin takes the entry's
   `homeUrl`, or its `url` when there is none, and a sleeping pin that moves to another address
@@ -164,8 +169,10 @@ puts a window back as it was, as long as the plugin may open every tab's URL (se
   `restoreLayout` never deletes a pin.
 - `closeOthers` closes the window's other tabs in the restored profiles into Recently Closed, as
   closing them by hand does, so pins it doesn't reuse go to sleep and stay.
-- It resolves with `{ tabIds, groupIds }`, the new ids in the order given. An empty `tabs` list
-  changes nothing and resolves with empty lists.
+- It resolves with `{ tabIds, groupIds }` in the order given. An id is new, or the id of the pin or
+  group the restore reused; a front pin whose page was open in another window answers with the
+  tab that now holds it in this one. A group no tab names comes back as `null`. An empty `tabs`
+  list changes nothing and resolves with empty lists.
 - Unlike the old one-tab-at-a-time call, it refuses an entry without a string `url`, a `profile`
   that doesn't exist, and a `homeUrl` the plugin can't open, instead of skipping or ignoring them.
 

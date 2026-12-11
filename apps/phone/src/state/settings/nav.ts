@@ -130,18 +130,27 @@ export function settingsCategoryFor(stack: readonly SettingsRoute[]): SettingsCa
   return first ? CATEGORY_BY_PAGE[first.page] : null;
 }
 
-let categorySwitchBlocked = false;
+let settingsLeaveGuard: ((proceed: () => void) => boolean) | null = null;
 
-export const setSettingsCategorySwitchBlocked = (blocked: boolean) => {
-  categorySwitchBlocked = blocked;
+export const setSettingsLeaveGuard = (guard: ((proceed: () => void) => boolean) | null) => {
+  settingsLeaveGuard = guard;
 };
 
 export function selectSettingsCategory(page: SettingsCategory) {
   const route = { page };
-  if (categorySwitchBlocked || !settingsRouteOffered(route)) return;
-  const { open, stack } = useSettingsNav.getState();
-  if (!open || (stack.length === 2 && stack[0]?.page === "root" && stack[1]?.page === page)) return;
-  useSettingsNav.setState({ stack: [{ page: "root" }, route], popping: false });
+  if (!settingsRouteOffered(route)) return;
+  const apply = () => {
+    const { open, stack } = useSettingsNav.getState();
+    if (!open || (stack.length === 2 && stack[0]?.page === "root" && stack[1]?.page === page)) return;
+    useSettingsNav.setState({ stack: [{ page: "root" }, route], popping: false });
+  };
+  if (settingsLeaveGuard?.(apply)) return;
+  apply();
+}
+
+export function requestCloseSettings() {
+  if (settingsLeaveGuard?.(closeSettings)) return;
+  closeSettings();
 }
 
 export function popSettings(): boolean {
@@ -159,7 +168,7 @@ export function popSettingsIf(page: SettingsRoute["page"]): boolean {
 }
 
 export function closeSettings() {
-  categorySwitchBlocked = false;
+  settingsLeaveGuard = null;
   scrolls.clear();
   useSettingsNav.setState({ open: false, stack: [], popping: false });
 }

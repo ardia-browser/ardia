@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { closeSettings, closeSettingsFrom, followSettingsPath, offerAppIconPage, offerBrowseForMePage, offerSyncPages, openSettings, popSettings, popSettingsIf, pushSettings, selectSettingsCategory, setSettingsCategorySwitchBlocked, settingsCategoryFor, settingsDestinationKeys, settingsNav, settingsPath, settingsRouteFromKey, settingsRouteKey, type SettingsRoute } from "./nav.ts";
+import { closeSettings, closeSettingsFrom, followSettingsPath, offerAppIconPage, offerBrowseForMePage, offerSyncPages, openSettings, popSettings, popSettingsIf, pushSettings, requestCloseSettings, selectSettingsCategory, setSettingsLeaveGuard, settingsCategoryFor, settingsDestinationKeys, settingsNav, settingsPath, settingsRouteFromKey, settingsRouteKey, type SettingsRoute } from "./nav.ts";
 
 test("every settings route turns into a path key and back, a filter list keeping its id", () => {
   const routes: SettingsRoute[] = [{ page: "appearance" }, { page: "siteSettings" }, { page: "filterList", id: "easylist:v2" }, { page: "syncConnect" }, { page: "whatsSent" }];
@@ -127,18 +127,28 @@ test("the App Icon page opens from Appearance only where the phone offers icons 
   offerAppIconPage(() => false);
 });
 
-test("category switching stays blocked while an editor holds unapplied edits, and stale page pops leave another detail intact", () => {
+test("category switching and sidebar dismissal defer to an active leave guard, and stale page pops leave another detail intact", () => {
   openSettings({ page: "siteSettings" });
   pushSettings({ page: "filterLists" });
   pushSettings({ page: "myFilters" });
-  setSettingsCategorySwitchBlocked(true);
+  let pending: (() => void) | null = null;
+  setSettingsLeaveGuard((proceed) => {
+    pending = proceed;
+    return true;
+  });
   selectSettingsCategory("appearance");
-  selectSettingsCategory("siteSettings");
   assert.deepEqual(settingsPath(settingsNav().stack), ["siteSettings", "filterLists", "myFilters"]);
-  setSettingsCategorySwitchBlocked(false);
-  selectSettingsCategory("search");
+  requestCloseSettings();
+  assert.equal(settingsNav().open, true);
+  assert.notEqual(pending, null);
+  setSettingsLeaveGuard(null);
+  pending!();
+  assert.equal(settingsNav().open, false);
+
+  openSettings({ page: "search" });
   pushSettings({ page: "searchEngine" });
   assert.equal(popSettingsIf("syncConnect"), false);
+  assert.equal(popSettingsIf("clearData"), false);
   assert.deepEqual(settingsPath(settingsNav().stack), ["search", "searchEngine"]);
   assert.equal(popSettingsIf("searchEngine"), true);
   assert.deepEqual(settingsPath(settingsNav().stack), ["search"]);

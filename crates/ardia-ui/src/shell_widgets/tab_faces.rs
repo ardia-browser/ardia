@@ -407,7 +407,7 @@ impl NativeWidget for StripTabWidget {
         let marks = row_look::marks_for(&kit.settings, face.unloaded, face.sleeping, false)
             .lifted(face.active);
         let lift = if face.active {
-            tab_strip::selected_chip_lift(look, &face.favicon, None, None)
+            tab_strip::selected_chip_lift(look, &face.favicon, None, None, tab_strip::floating())
         } else {
             row_look::favicon_lift(look, &face.favicon)
         };

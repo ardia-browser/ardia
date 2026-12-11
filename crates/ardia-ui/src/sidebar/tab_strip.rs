@@ -317,8 +317,12 @@ fn selected_fills(
     p: &crate::look::Palette,
     band: Option<Hsla>,
     container: Option<row_look::ContainerMark>,
+    floating: bool,
 ) -> Vec<Hsla> {
     let mut fills = vec![p.card];
+    if floating {
+        return fills;
+    }
     fills.extend(band);
     fills.extend(
         container
@@ -336,7 +340,7 @@ fn chip_favicon_lift(
     container: Option<row_look::ContainerMark>,
 ) -> ardia_theme::FaviconLift {
     if active {
-        selected_chip_lift(c.look, favicon, band, container)
+        selected_chip_lift(c.look, favicon, band, container, floating())
     } else {
         row_look::favicon_lift(c.look, favicon)
     }
@@ -347,8 +351,9 @@ pub(crate) fn selected_chip_lift(
     favicon: &Favicon,
     band: Option<Hsla>,
     container: Option<row_look::ContainerMark>,
+    floating: bool,
 ) -> ardia_theme::FaviconLift {
-    let fills = selected_fills(&look.p, band, container);
+    let fills = selected_fills(&look.p, band, container, floating);
     row_look::favicon_lift_on(look, favicon, row_look::surfaces_under(look, &fills))
 }
 
@@ -377,7 +382,7 @@ fn selected_shape_on(
             .bg(p.card)
             .into_any_element();
     }
-    let fills = selected_fills(p, band, container);
+    let fills = selected_fills(p, band, container, false);
     let grid = selected_grid(width, device);
     let container_wash = container.and_then(|mark| selected_container_wash(mark, &grid));
     let rim = if p.dark {
@@ -1250,7 +1255,7 @@ thread_local! {
     static FLOATING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-fn floating() -> bool {
+pub(crate) fn floating() -> bool {
     FLOATING.with(|f| f.get())
 }
 
@@ -1626,7 +1631,7 @@ fn split_chip(c: &Chrome, tabs: &[TabId], width: f32) -> AnyElement {
     let first = tabs.first().cloned().unwrap_or_else(|| TabId::new(""));
     let band_tab = focused.as_ref().unwrap_or(&first);
     let shown = c.state.tab(band_tab.as_str());
-    let band = if active {
+    let band = if active && !floating() {
         shown.and_then(|t| site_band(c, t))
     } else {
         None
@@ -4715,6 +4720,52 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_floating_active_split_lifts_its_favicon_against_the_card_it_draws() {
+        let state = crate::mock::fresh_state();
+        let look = crate::look::Look::new(&state, "missing", gpui::WindowAppearance::Dark);
+        let pixels = image::RgbaImage::from_pixel(16, 16, image::Rgba([0x0C, 0x0C, 0x0E, 255]));
+        let mut png = std::io::Cursor::new(Vec::new());
+        pixels
+            .write_to(&mut png, image::ImageFormat::Png)
+            .expect("a png");
+        let image = std::sync::Arc::new(gpui::Image::from_bytes(
+            gpui::ImageFormat::Png,
+            png.into_inner(),
+        ));
+        let tone = crate::primitives::favicon::favicon_tone(&image).expect("a tone");
+        let favicon = Favicon::Image(image);
+        let light_site: Hsla = gpui::rgb(0xF4F4F4).into();
+        let tinted = row_look::ContainerMark {
+            color: gpui::rgb(0x3366FF).into(),
+            style: ContainerIndicator::Tint,
+        };
+        assert_eq!(
+            selected_fills(&look.p, Some(light_site), Some(tinted), true),
+            vec![look.p.card],
+            "a floating chip paints only its card"
+        );
+        let card = row_look::surfaces_under(&look, &[look.p.card]);
+        let on_card = |lift: ardia_theme::FaviconLift| {
+            ardia_theme::favicon_lift::shown_favicon_contrast(tone, &card, lift.chip, 1.0)
+        };
+        let against_the_band = selected_chip_lift(&look, &favicon, Some(light_site), None, false);
+        assert_eq!(
+            against_the_band.chip, None,
+            "the light band would hide the need"
+        );
+        assert!(
+            on_card(against_the_band) < 2.0,
+            "so on the card it stays faint"
+        );
+        let floating = selected_chip_lift(&look, &favicon, Some(light_site), None, true);
+        assert!(
+            floating.chip.is_some(),
+            "the floating split lifts against its card"
+        );
+        assert!(on_card(floating) >= ardia_theme::favicon_lift::CHIP_CONTRAST);
+    }
+
+    #[test]
     fn a_favicon_matching_the_active_tabs_site_band_is_lifted_against_the_band() {
         let state = crate::mock::fresh_state();
         let look = crate::look::Look::new(&state, "missing", gpui::WindowAppearance::Dark);
@@ -4730,7 +4781,8 @@ mod tests {
         let tone = crate::primitives::favicon::favicon_tone(&image).expect("a tone");
         let favicon = Favicon::Image(image);
         let band: Hsla = gpui::rgb(0x909090).into();
-        let on_band = row_look::surfaces_under(&look, &selected_fills(&look.p, Some(band), None));
+        let on_band =
+            row_look::surfaces_under(&look, &selected_fills(&look.p, Some(band), None, false));
         assert_eq!(
             on_band.map(|surface| surface.to_u8()),
             [[0x90, 0x90, 0x90, 255]; 2]
@@ -4752,9 +4804,11 @@ mod tests {
             style: ContainerIndicator::Tint,
         };
         for container in [None, Some(tinted)] {
-            let surfaces =
-                row_look::surfaces_under(&look, &selected_fills(&look.p, Some(band), container));
-            let lifted = selected_chip_lift(&look, &favicon, Some(band), container);
+            let surfaces = row_look::surfaces_under(
+                &look,
+                &selected_fills(&look.p, Some(band), container, false),
+            );
+            let lifted = selected_chip_lift(&look, &favicon, Some(band), container, false);
             let contrast = ardia_theme::favicon_lift::shown_favicon_contrast(
                 tone,
                 &surfaces,

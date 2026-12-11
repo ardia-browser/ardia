@@ -27,6 +27,8 @@ on:
       - "apps/browser/official-plugins.json"
       - "packages/core/src/tlds.ts"
       - "packages/core/src/bangList.ts"
+      - "engine/chromium/src/chrome/browser/ardia/**"
+      - "engine/ardiacore/src/ardia/core/**"
       - "scripts/windows/**"
       - "scripts/verify-packaged-features.mjs"
       - "scripts/lib/instance.mjs"

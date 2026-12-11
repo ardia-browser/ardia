@@ -439,9 +439,10 @@ export function unwatchedEmbeds({ inputs, members, packages }, workflows = { gpu
     if (members.includes(input.crate) ? !byPath.get(input.path).includes(name) : byPath.get(input.path).length !== Object.keys(packages).length) {
       misses.add(`${from}, but gpui-plan.py doesn't select ${name ?? `every crate that compiles ${input.crate}`} when it changes`);
     }
-    if (input.test || input.build) continue;
+    if (input.test) continue;
     for (const platform of ["linux", "windows"]) {
-      if (matched(workflows[platform], input.file) && !matched(workflows[platform], input.path)) misses.add(`${from}, but a change to it doesn't start ${platform}.yml`);
+      const excluded = workflows[platform].some((glob) => glob.startsWith("!") && globPattern(glob.slice(1)).test(input.path));
+      if (matched(workflows[platform], input.file) && !excluded && !matched(workflows[platform], input.path)) misses.add(`${from}, but a change to it doesn't start ${platform}.yml`);
     }
   }
   return [...misses].sort();
@@ -488,6 +489,11 @@ test("the embed check reports a cross-crate embed gpui-plan.py misses, an unwatc
     ["crates/b/src/lib.rs", "packages/core/src/list.ts", false],
     ["crates/b/src/lib.rs", "scripts/probe.sh", true],
   ]);
+  assert.deepEqual(unwatchedEmbeds(embeds, { gpui: ["crates/**"], linux: ["crates/**", "!packages/core/src/list.ts"], windows: ["crates/a/**"] }), [
+    "crates/b/src/lib.rs embeds crates/a/fixture.json, but gpui-plan.py doesn't select b when it changes",
+    "crates/b/src/lib.rs embeds packages/core/src/list.ts, but a change to it doesn't start gpui.yml",
+    "crates/b/src/lib.rs embeds scripts/probe.sh, but a change to it doesn't start gpui.yml",
+  ], "a path the workflow excludes on purpose stays excluded");
   assert.deepEqual(unwatchedEmbeds(embeds, { gpui: ["crates/**"], linux: ["crates/**"], windows: ["crates/a/**"] }), [
     "crates/b/src/lib.rs embeds crates/a/fixture.json, but gpui-plan.py doesn't select b when it changes",
     "crates/b/src/lib.rs embeds packages/core/src/list.ts, but a change to it doesn't start gpui.yml",

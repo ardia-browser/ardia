@@ -205,6 +205,10 @@ impl History {
         self.entries.get(&page_key(url))
     }
 
+    pub(crate) fn index_of(&self, entry: &HistoryEntry) -> Option<usize> {
+        self.entries.get_index_of(&page_key(&entry.url))
+    }
+
     pub fn record_visit(&mut self, url: &str, title: &str, favicon: Option<&str>, at: Millis) {
         if url.is_empty() || crate::omnibox::url::is_javascript_url(url) {
             return;

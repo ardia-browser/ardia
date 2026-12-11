@@ -1,6 +1,9 @@
-use crate::actions::{HistoryPageLookup, parked_tab_snapshot_with};
+use crate::actions::{
+    HistoryPageLookup, away_from_home, parked_tab_snapshot_with, reopens_at_pinned_url,
+};
 use crate::closed::{ParkedGroup, ParkedPins, ParkedTab, SplitShape};
 use crate::groups::{self, TabGroup};
+use crate::history::{History, HistoryEntry};
 use crate::ids::{ProfileId, TabId};
 use crate::model::{Millis, TabPin};
 use crate::persistence::documents::{MAX_PIN_BACKUPS, PINS_BACKUP, PINS_BACKUP_VERSION, PinBackup};
@@ -11,7 +14,7 @@ use crate::windows::WindowKind;
 use indexmap::IndexMap;
 use serde::Deserialize;
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -522,6 +525,54 @@ fn serialize_bounded(mut backups: Vec<Value>, max_bytes: usize) -> Result<Vec<u8
     }
 }
 
+fn pin_home_history(state: &BrowserState) -> IndexMap<String, Arc<History>> {
+    let mut homes: IndexMap<String, BTreeMap<usize, &HistoryEntry>> = IndexMap::new();
+    let mut lookups: HashMap<String, HistoryPageLookup<'_>> = HashMap::new();
+    for tab in state.tabs.values() {
+        let Some(home) = tab
+            .pinned_url
+            .as_deref()
+            .filter(|_| away_from_home(tab) && reopens_at_pinned_url(&state.settings, tab))
+        else {
+            continue;
+        };
+        let key = state.engine_profile(&tab.profile_id);
+        let Some(history) = state.history.get(&key) else {
+            continue;
+        };
+        let lookup = lookups
+            .entry(key.clone())
+            .or_insert_with(|| HistoryPageLookup::new(history));
+        if let Some(entry) = lookup.find(home)
+            && let Some(index) = history.index_of(entry)
+        {
+            homes.entry(key).or_default().insert(index, entry);
+        }
+    }
+    homes
+        .into_iter()
+        .map(|(key, found)| {
+            let kept = found.into_values().cloned();
+            (key, Arc::new(History::from_entries(kept)))
+        })
+        .collect()
+}
+
+fn pin_baseline(state: &BrowserState) -> Arc<BrowserState> {
+    Arc::new(BrowserState {
+        profiles: Arc::clone(&state.profiles),
+        history: Arc::new(pin_home_history(state)),
+        windows: Arc::clone(&state.windows),
+        tabs: Arc::clone(&state.tabs),
+        groups: Arc::clone(&state.groups),
+        splits: Arc::clone(&state.splits),
+        settings: Arc::clone(&state.settings),
+        persisted: Arc::clone(&state.persisted),
+        lookups: state.lookups.clone(),
+        ..BrowserState::default()
+    })
+}
+
 fn pin_sources_unchanged(saved: &BrowserState, next: &BrowserState) -> bool {
     Arc::ptr_eq(&saved.windows, &next.windows)
         && Arc::ptr_eq(&saved.tabs, &next.tabs)
@@ -533,7 +584,7 @@ fn pin_sources_unchanged(saved: &BrowserState, next: &BrowserState) -> bool {
 impl PinGuard {
     pub fn new(initial: Arc<BrowserState>) -> Self {
         PinGuard {
-            saved: initial,
+            saved: pin_baseline(&initial),
             census_saved: None,
             cover: None,
         }
@@ -555,7 +606,7 @@ impl PinGuard {
         now: Millis,
         max_bytes: usize,
     ) -> Result<PinBackupOutcome, PersistError> {
-        if Arc::ptr_eq(&self.saved, next) || pin_sources_unchanged(&self.saved, next) {
+        if pin_sources_unchanged(&self.saved, next) {
             return Ok(PinBackupOutcome::None);
         }
         let after = pin_census(next);
@@ -647,7 +698,7 @@ impl PinGuard {
     }
 
     pub fn commit(&mut self, next: Arc<BrowserState>) {
-        self.saved = next;
+        self.saved = pin_baseline(&next);
         self.census_saved = None;
         self.cover = None;
     }
@@ -959,6 +1010,17 @@ mod tests {
             )
             .unwrap();
         let mut guard = PinGuard::new(Arc::new(state.clone()));
+        let (state, _) = state
+            .reduce(
+                Action::ClearHistory {
+                    profile: default_profile.clone(),
+                    since: None,
+                    until: now + 5,
+                },
+                now + 5,
+                &ids,
+            )
+            .unwrap();
         let (dropped, _) = state
             .reduce(
                 Action::SetPin {
@@ -975,6 +1037,43 @@ mod tests {
         assert_eq!(backed.snapshot.url, "https://a.example/");
         assert_eq!(backed.snapshot.title, "Home Title");
         assert!(backed.restore_from.is_none());
+    }
+
+    #[test]
+    fn baseline_never_keeps_superseded_history_alive() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = DataDir::new(tmp.path());
+        let (initial, ids, _win, default_profile, _work) = base_state();
+        let now = 1_795_000_005_500;
+        let visit = |state: &BrowserState, at: Millis| {
+            state
+                .reduce(
+                    Action::RecordVisit {
+                        profile: default_profile.clone(),
+                        url: "https://visited.example/".into(),
+                        title: "Visited".into(),
+                        favicon: None,
+                    },
+                    at,
+                    &ids,
+                )
+                .unwrap()
+                .0
+        };
+        let saved = Arc::new(visit(&initial, now));
+        let mut guard = PinGuard::new(Arc::clone(&saved));
+        let superseded = Arc::downgrade(saved.history_of(&default_profile).unwrap());
+        let next = Arc::new(visit(&saved, now + 10));
+        drop(saved);
+        assert_eq!(
+            guard.prepare(&dir, &next, now + 10).unwrap(),
+            PinBackupOutcome::None
+        );
+        assert!(
+            superseded.upgrade().is_none(),
+            "the pin guard baseline must not hold the history a visit replaced"
+        );
+        guard.commit(next);
     }
 
     #[test]

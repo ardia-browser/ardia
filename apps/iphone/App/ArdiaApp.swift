@@ -57,6 +57,27 @@ struct ArdiaApp: App {
       }
     }
     integration.summarizePage = { id in await WebSession.shared.existingTab(id)?.summaryForIntent() ?? .notLoaded }
+    integration.findOnPage = { id, phrase in await WebSession.shared.find(phrase, inTab: id) }
+    if let live {
+      integration.saveBookmark = { url, title in await live.pageMenu.addBookmark(url: url, title: title) }
+      integration.clearHistory = { timeFrame in await live.settings.run(.clearData(ClearChoice(), ClearRange(timeFrame))) }
+    }
+    integration.spaceHooks = SpaceHooks(
+      spaces: {
+        deck.deck.refresh()
+        return deck.deck.snapshot.spaces.compactMap { IntentSpace(id: $0.id, name: $0.name, symbol: $0.symbol) }
+      },
+      current: { deck.deck.snapshot.currentSpace?.id },
+      select: { id in
+        guard let space = deck.deck.snapshot.spaces.first(where: { $0.id == id }) else { return false }
+        deck.deck.selectSpace(space)
+        return true
+      },
+      showTabs: { [weak model] in
+        model?.send(.dismissAll)
+        model?.send(.openDeck)
+      }
+    )
     if BuildFlags.isTestBuild, arguments.contains(SpotlightProbe.argument) { SpotlightProbe.run() }
     systemScreen = BuildFlags.isTestBuild ? SystemIntegration.debugScreen(arguments: ProcessInfo.processInfo.arguments) : nil
     self.launch = launch

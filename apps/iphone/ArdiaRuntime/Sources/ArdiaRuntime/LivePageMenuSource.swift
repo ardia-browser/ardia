@@ -1,6 +1,7 @@
 import ArdiaCoreKit
 import ArdiaDesign
 import ArdiaShell
+import ArdiaSystem
 import ArdiaWeb
 import Foundation
 import Observation
@@ -210,5 +211,18 @@ public final class LivePageMenuSource: PageMenuSource {
         model.toasts.show(Toast(key: "pin-failed", title: String(localized: "Couldn’t Pin to Your Mac"), tone: .warning, outcome: .error))
       }
     }
+  }
+
+  public func addBookmark(url: String, title: String) async -> BookmarkSave {
+    guard sync.isEnabled else { return .needsSync }
+    if isPinned(url) { return .saved }
+    let profile = profile
+    let key = Self.pinKey(profile: profile, url: url)
+    pinsOnTheirWay.insert(key)
+    guard let client = await runtime.openedClient(), (try? await client.bookmarks.add(url: url, title: title, spaceId: profile.isEmpty ? nil : profile)) != nil else {
+      pinsOnTheirWay.remove(key)
+      return .failed
+    }
+    return .saved
   }
 }

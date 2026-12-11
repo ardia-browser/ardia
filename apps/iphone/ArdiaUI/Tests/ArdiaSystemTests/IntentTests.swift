@@ -37,6 +37,17 @@ struct IntentTests {
     #expect(throws: IntentFailure.notWebPage) { try IntentInput.webURL(url) }
   }
 
+  @Test func findPhrasesAndBookmarkNamesAreFlattenedAndBounded() {
+    #expect(IntentInput.findPhrase(" \n ") == nil)
+    #expect(IntentInput.findPhrase("two\nlines") == "two lines")
+    #expect((IntentInput.findPhrase(String(repeating: "x", count: 5000))?.count ?? 0) <= IntentInput.longestFindPhrase + 1)
+    #expect(IntentInput.bookmarkName(nil) == nil)
+    #expect(IntentInput.bookmarkName("  ") == nil)
+    #expect(IntentInput.bookmarkName("A\u{202E}B") == "AB")
+    #expect(IntentInput.spaceID("Work_1-a") == "Work_1-a")
+    #expect(IntentInput.spaceID("../work") == nil)
+  }
+
   @Test func tabIDsMustBeClean() {
     #expect(IntentInput.tabID("ABC-123") == "abc-123")
     #expect(IntentInput.tabID("../etc") == nil)

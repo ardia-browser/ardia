@@ -68,6 +68,36 @@ nonisolated struct ArdiaShortcuts: AppShortcutsProvider {
       systemImageName: "eyes"
     )
     AppShortcut(
+      intent: CreateTabIntent(),
+      phrases: [
+        "New tab in \(.applicationName)",
+        "Open a new tab in \(.applicationName)",
+      ],
+      shortTitle: "New Tab",
+      systemImageName: "plus.square.on.square"
+    )
+    if #available(iOS 27.0, *) {
+      AppShortcut(
+        intent: OpenSpaceIntent(),
+        phrases: [
+          "Open my \(\.$target) Space in \(.applicationName)",
+          "Switch to my \(\.$target) Space in \(.applicationName)",
+          "Show my \(\.$target) tabs in \(.applicationName)",
+        ],
+        shortTitle: "Open Space",
+        systemImageName: "square.stack"
+      )
+      AppShortcut(
+        intent: FindOnPageIntent(),
+        phrases: [
+          "Find on \(\.$tab) in \(.applicationName)",
+          "Search \(\.$tab) in \(.applicationName)",
+        ],
+        shortTitle: "Find on Page",
+        systemImageName: "doc.text.magnifyingglass"
+      )
+    }
+    AppShortcut(
       intent: OpenMacTabsIntent(),
       phrases: [
         "Show my Mac tabs in \(.applicationName)",

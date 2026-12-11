@@ -10,6 +10,13 @@ public final class SystemIntegration {
   public let signer: AppLinkSigner
   public let icons = SiteIcons()
   public var summarizePage: ((String) async -> PageSummaryOutcome)?
+  public var spaceHooks: SpaceHooks? {
+    didSet { applyFocus() }
+  }
+  let focus = SpaceFocus()
+  public var findOnPage: ((String, String) async -> Bool)?
+  public var saveBookmark: ((String, String) async -> BookmarkSave)?
+  public var clearHistory: ((HistorySpan) async -> Bool)?
   weak var model: AppModel?
   let router: IntentRouter
   let spotlight: SpotlightTabIndexer?
@@ -66,7 +73,19 @@ public final class SystemIntegration {
     bookmarkIndexer?.scheduleUpdate()
   }
 
+  public static func focusChanged(to spaceID: String?) {
+    let focus = current?.focus ?? SpaceFocus()
+    focus.focusChanged(to: spaceID)
+    current?.applyFocus()
+  }
+
+  public func applyFocus() {
+    guard spaceHooks != nil else { return }
+    focus.apply(using: spaceHooks)
+  }
+
   public func sceneDidBecomeActive() {
+    applyFocus()
     QuickActions.publish(voiceAvailable: voiceAvailable())
     spotlight?.scheduleUpdate()
     bookmarkIndexer?.scheduleUpdate()

@@ -188,11 +188,28 @@ test("linux.yml skips a change made only of macOS sources, and still starts on c
 test("gpui.yml skips its Blacksmith macOS jobs on a draft unless it's labelled full-ci or land, and runs them once it's ready", () => {
   const text = workflow("gpui.yml");
   assert.match(text, /^  pull_request:\n    types: \[opened, synchronize, reopened, ready_for_review\]$/m);
-  for (const name of ["GPUI macOS \\(native\\)", "GPUI macOS bundle"]) {
-    assert.match(text, new RegExp(`name: ${name}\\n    needs: plan\\n    if: \\$\\{\\{ [^\\n]*needs\\.plan\\.outputs\\.macos == 'true' \\}\\}\\n    runs-on: blacksmith-6vcpu-macos-27\\n`));
+  for (const [name, runner] of [["GPUI macOS \\(native\\)", "blacksmith-12vcpu-macos-27"], ["GPUI macOS bundle", "blacksmith-6vcpu-macos-27"]]) {
+    assert.match(text, new RegExp(`name: ${name}\\n    needs: plan\\n    if: \\$\\{\\{ [^\\n]*needs\\.plan\\.outputs\\.macos == 'true' \\}\\}\\n    runs-on: ${runner}\\n`));
   }
   assert.match(text, /case "\$labels" in \*'"full-ci"'\* \| \*'"land"'\*\) ;; \*\) macos=false ;; esac/);
   assert.match(text, /if \[ "\$NEED_MACOS" = true \]; then\n {12}\[ "\$MACOS_RESULT" = success \]/, "GPUI crates still requires macOS whenever the plan runs it");
+});
+
+test("gpui.yml splits GPUI Linux into shards that share one build, save main's cache once and gate GPUI crates", () => {
+  const text = workflow("gpui.yml");
+  const linux = text.match(/^  linux:\n((?: {4}[^\n]*\n|\n)+)/m)?.[1];
+  assert.ok(linux, "gpui.yml has a linux job");
+  assert.match(linux, /^    name: GPUI Linux \(x64\) shard \$\{\{ matrix\.shard \}\}$/m);
+  assert.match(linux, /^    runs-on: ubuntu-24\.04$/m);
+  assert.match(linux, /^      fail-fast: false\n      matrix:\n        shard: \[1, 2\]$/m);
+  assert.match(linux, /--harnesses --shard "\$SHARD"/);
+  assert.match(linux, /^          save: \$\{\{ steps\.env\.outputs\.save == 'true' && matrix\.shard == 1 \}\}$/m, "only shard 1 saves main's Cargo cache");
+  assert.match(linux, /^          name: gpui-report-linux-\$\{\{ matrix\.shard \}\}$/m);
+  assert.match(text, /^    name: GPUI Linux shards\n    needs: \[plan, linux\]$/m);
+  assert.match(text, /verify-linux "\$RUNNER_TEMP"\/gpui-linux-reports\/linux-\*\.json/);
+  assert.match(text, /^    name: GPUI crates\n    needs: \[plan, lint, linux, linux-shards, macos, bundle\]$/m);
+  assert.match(text, /if \[ "\$NEED_LINUX" = true \] && \[ "\$LINUX_SHARDS_RESULT" != success \]; then/, "GPUI crates fails when a Linux shard check fails");
+  assert.match(text, /args\+=\(--linux "\$RUNNER_TEMP"\/gpui-reports\/linux-\*\.json\)/);
 });
 
 test("gpui.yml runs a main push only on its pull request paths, every release tag in full, and cancels a superseded main run", () => {

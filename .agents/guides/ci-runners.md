@@ -31,9 +31,13 @@ runners with fewer than 6 cores `gpui-tests.py` builds the test binaries before 
 | - | - |
 | `blacksmith-32vcpu-ubuntu-2404` | `linux.yml` `gpui-x64` for a release build only (a `version` input), `engine-ci.yml` `pr-tree` and `main-tree`, `engine-seed-tree.yml` `chunk` |
 | `blacksmith-16vcpu-ubuntu-2404` | `android-release.yml` `release` |
-| `blacksmith-12vcpu-macos-27` | `ios-release.yml` `release`, `engine-ci.yml` `pr-mac` and `main-mac`, `engine-seed-mac.yml` `chunk`, `release.yml` `build` and `intel-build` |
-| `blacksmith-6vcpu-macos-27` | `gpui.yml` `macos` and `bundle` (skipped on a draft pull request unless it's labelled `full-ci` or `land`; `ready_for_review` runs them), `ios.yml` `app` and `packages` (on a pull request each only when `ios.yml`'s `changes` job, `scripts/ci/ios-changes.sh`, finds its inputs changed; pushes to `main` and pull requests labelled `full-ci` or `land` set `IOS_FULL=true` and run both), `release.yml` `checks-macos`, `sign` and `intel-sign` (they mostly wait on `codesign` and `notarytool`) |
+| `blacksmith-12vcpu-macos-27` | `gpui.yml` `macos` (skipped on a draft pull request like `bundle`), `ios-release.yml` `release`, `engine-ci.yml` `pr-mac` and `main-mac`, `engine-seed-mac.yml` `chunk`, `release.yml` `build` and `intel-build` |
+| `blacksmith-6vcpu-macos-27` | `gpui.yml` `bundle` (skipped with `macos` on a draft pull request unless it's labelled `full-ci` or `land`; `ready_for_review` runs them), `ios.yml` `app` and `packages` (on a pull request each only when `ios.yml`'s `changes` job, `scripts/ci/ios-changes.sh`, finds its inputs changed; pushes to `main` and pull requests labelled `full-ci` or `land` set `IOS_FULL=true` and run both), `release.yml` `checks-macos`, `sign` and `intel-sign` (they mostly wait on `codesign` and `notarytool`) |
 | `blacksmith-6vcpu-macos-26` | `release.yml` `gpui-smoke` and `gpui-update-smoke` (an unlocked desktop session for Accessibility and ScreenCaptureKit; Blacksmith's `macos-27` image boots with `CGSSessionScreenIsLocked=1`) |
+
+`GPUI macOS (native)` stays on 12 vCPU because its Rust build doesn't scale down: on 6 vCPU its median run took
+8.4 minutes instead of 3.5, which is 168 billed minute units instead of 140. The bundle is mostly packaging, so 6 vCPU
+cuts it from 108 units to 60 for 0.3 minutes more (medians of 8 runs each, December 2026, #8593).
 
 macOS 27 ships Xcode 27; the Mac and iPhone workflows pin Xcode 27.1 with `DEVELOPER_DIR`. The engine trees live on
 Blacksmith sticky disks (`spec/engine/ci.md`). The release jobs move in their own PRs so a release never rides on a
@@ -72,7 +76,8 @@ execution environment.
   `main` push (keyed by commit) and on pull requests that change the lockfile. Blacksmith's Linux runners keep those in
   Blacksmith's own cache, and its macOS runners keep them in GitHub's repository cache (30 GB since December 2026).
   GitHub-hosted runners (the Windows and the GPUI Linux jobs) share that cache, so there pull requests only restore, and `main` saves one cache per UTC day and
-  lockfile (keyed by day, so concurrent `main` runs race for one entry and the loser skips). The `Caches` workflow keeps only `main`'s newest copy of each, one prefix per architecture
+  lockfile (keyed by day, so concurrent `main` runs race for one entry and the loser skips). The Windows and Linux GPUI
+  shards build the same test binaries, so every shard restores the same cache and only shard 1 saves it. The `Caches` workflow keeps only `main`'s newest copy of each, one prefix per architecture
   (`--main-only` and `--newest-only` in `caches.yml`, checked by `scripts/ci/prune-caches.test.mjs`). The job log's
   `Cargo cache:` line says what was restored and why the run saves or not.
 - `scripts/agent/run` on CI restores the Cargo cache the GPUI workflow saved on `main` for the same runner. On

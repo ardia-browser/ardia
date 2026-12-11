@@ -370,7 +370,7 @@ public final class WebTab: NSObject {
 
   private func receiveMedia(_ message: WKScriptMessage) {
     guard message.webView === webView, message.world.name == PageScripts.mediaWorldName, let report = MediaReport.parse(message.body) else { return }
-    state.media = report.state == .ended ? nil : report
+    state.media = MediaReport.shown(report, replacing: state.media)
     session?.mediaChanged(self)
   }
 

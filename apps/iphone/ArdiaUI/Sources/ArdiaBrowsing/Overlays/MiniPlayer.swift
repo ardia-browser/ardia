@@ -11,6 +11,11 @@ struct MiniPlayer: View {
   let goToTab: () -> Void
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.haptics) private var haptics
+  @State private var swipe = SpringAnimator(0, scale: 100)
+  @State private var swipeBase: Double?
+  @State private var threshold = HapticThreshold()
+  @State private var swipedAt: TimeInterval?
 
   static let height: CGFloat = 56
   static let gap: CGFloat = 10
@@ -24,6 +29,9 @@ struct MiniPlayer: View {
     let width = min(geometry.row.width, Self.maxWidth)
     ZStack {
       card(width: width)
+        .offset(x: swipe.value)
+        .opacity(MiniPlayerSwipe.opacity(offset: swipe.value, width: width))
+        .simultaneousGesture(swipeAway(width: width))
         .opacity(1 - fold)
         .scaleEffect(reduceMotion ? 1 : 1 - 0.12 * fold)
         .offset(y: reduceMotion ? 0 : 58 * fold)
@@ -35,7 +43,7 @@ struct MiniPlayer: View {
 
   private func card(width: CGFloat) -> some View {
     HStack(spacing: 0) {
-      Button(action: goToTab) {
+      Button { unlessSwiped(goToTab) } label: {
         HStack(spacing: 0) {
           artwork
           VStack(alignment: .leading, spacing: 1) {
@@ -49,8 +57,9 @@ struct MiniPlayer: View {
         }
         .contentShape(.rect)
       }
-      .buttonStyle(.plain)
-      .accessibilityLabel(String(localized: "Now playing: \(title)"))
+      .buttonStyle(.ardiaFilled)
+      .accessibilityLabel(title)
+      .accessibilityValue(detail == title ? "" : detail)
       .accessibilityHint(String(localized: "Goes to its tab."))
       ViewThatFits(in: .horizontal) {
         controls(back: true, forward: true, pip: media.isVideo)
@@ -64,29 +73,70 @@ struct MiniPlayer: View {
     .frame(width: width, height: Self.height)
     .glassEffect(.regular.interactive(), in: .capsule)
     .accessibilityElement(children: .contain)
+    .accessibilityLabel(String(localized: "Now Playing"))
+    .accessibilityAction(.magicTap) { tab.send(isPlaying ? .pause : .play) }
     .accessibilityAction(named: String(localized: "Back 15 seconds")) { tab.send(.skipBack) }
     .accessibilityAction(named: String(localized: "Forward 15 seconds")) { tab.send(.skipForward) }
   }
 
+  private func swipeAway(width: CGFloat) -> some Gesture {
+    DragGesture(minimumDistance: 12)
+      .onChanged { value in
+        if swipeBase == nil {
+          guard abs(value.translation.width) > abs(value.translation.height) else { return }
+          swipeBase = swipe.stop()
+          swipedAt = .infinity
+          haptics?.begin(&threshold)
+        }
+        let moved = (swipeBase ?? 0) + value.translation.width
+        swipe.set(moved)
+        haptics?.track(&threshold, armed: MiniPlayerSwipe.dismisses(offset: moved, velocity: 0, width: width))
+      }
+      .onEnded { value in
+        guard swipeBase != nil else { return }
+        swipeBase = nil
+        swipedAt = ProcessInfo.processInfo.systemUptime
+        let offset = swipe.value
+        let velocity = value.velocity.width
+        let commits = MiniPlayerSwipe.dismisses(offset: offset, velocity: velocity, width: width)
+        haptics?.end(&threshold, committed: commits)
+        guard commits else {
+          swipe.animate(to: 0, velocity: velocity, token: Motion.handoff)
+          return
+        }
+        let exit = MiniPlayerSwipe.exit(offset: offset, velocity: velocity, width: width)
+        if reduceMotion {
+          tab.closeMiniPlayer()
+          swipe.set(0)
+        } else {
+          swipe.animate(to: exit, velocity: velocity, token: Motion.handoff) {
+            tab.closeMiniPlayer()
+            swipe.set(0)
+          }
+        }
+      }
+  }
+
+  private func unlessSwiped(_ action: () -> Void) {
+    guard MiniPlayerSwipe.allowsTap(swipedAt: swipedAt, now: ProcessInfo.processInfo.systemUptime) else { return }
+    action()
+  }
+
   private var artwork: some View {
-    ZStack {
-      Color.primary.opacity(0.12)
-      Favicon(image: nil, pageURL: tab.state.url?.absoluteString, size: 22)
-    }
-    .frame(width: 40, height: 40)
+    Favicon(image: nil, pageURL: tab.state.url?.absoluteString, size: 40)
     .clipShape(UnevenRoundedRectangle(topLeadingRadius: 20, bottomLeadingRadius: 20, bottomTrailingRadius: 10, topTrailingRadius: 10, style: .continuous))
     .accessibilityHidden(true)
   }
 
   private func controls(back: Bool, forward: Bool, pip: Bool) -> some View {
     HStack(spacing: 0) {
-      if back { control("gobackward.15", String(localized: "Back 15 seconds"), size: 15.7) { tab.send(.skipBack) } }
+      if back { control("gobackward.15", String(localized: "Back 15 seconds"), size: 15.7) { unlessSwiped { tab.send(.skipBack) } } }
       control(isPlaying ? "pause.fill" : "play.fill", isPlaying ? String(localized: "Pause") : String(localized: "Play"), size: 18) {
-        tab.send(isPlaying ? .pause : .play)
+        unlessSwiped { tab.send(isPlaying ? .pause : .play) }
       }
-      if forward { control("goforward.15", String(localized: "Forward 15 seconds"), size: 15.7) { tab.send(.skipForward) } }
-      if pip { control("pip.enter", String(localized: "Picture in Picture"), size: 15.7) { tab.send(.pictureInPicture) } }
-      control("xmark", String(localized: "Close Mini Player"), size: 15, secondary: true) { tab.closeMiniPlayer() }
+      if forward { control("goforward.15", String(localized: "Forward 15 seconds"), size: 15.7) { unlessSwiped { tab.send(.skipForward) } } }
+      if pip { control("pip.enter", String(localized: "Picture in Picture"), size: 15.7) { unlessSwiped { tab.send(.pictureInPicture) } } }
+      control("xmark", String(localized: "Close Mini Player"), size: 15, secondary: true) { unlessSwiped { tab.closeMiniPlayer() } }
     }
     .fixedSize()
   }

@@ -28,6 +28,14 @@ nonisolated public struct MediaReport: Hashable, Sendable {
     self.isVideo = isVideo
   }
 
+  public static func shown(_ report: MediaReport, replacing current: MediaReport?) -> MediaReport? {
+    switch report.state {
+    case .ended: nil
+    case .paused: current == nil ? nil : report
+    case .playing: report
+    }
+  }
+
   public static func parse(_ body: Any) -> MediaReport? {
     guard let fields = body as? [String: Any], fields.count <= 16 else { return nil }
     guard let stateText = fields["state"] as? String, let state = State(rawValue: stateText) else { return nil }

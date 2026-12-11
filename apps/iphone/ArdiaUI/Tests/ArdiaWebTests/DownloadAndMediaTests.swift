@@ -56,6 +56,16 @@ import Testing
     #expect(report.isVideo)
   }
 
+  @Test func `a pause never brings back a closed player but play does`() throws {
+    let playing = try #require(MediaReport.parse(["state": "playing", "title": "Song"]))
+    let paused = try #require(MediaReport.parse(["state": "paused", "title": "Song"]))
+    let ended = try #require(MediaReport.parse(["state": "ended", "title": "Song"]))
+    #expect(MediaReport.shown(paused, replacing: nil) == nil)
+    #expect(MediaReport.shown(paused, replacing: playing) == paused)
+    #expect(MediaReport.shown(playing, replacing: nil) == playing)
+    #expect(MediaReport.shown(ended, replacing: playing) == nil)
+  }
+
   @Test func `hostile values are rejected or clamped`() throws {
     #expect(MediaReport.parse("playing") == nil)
     #expect(MediaReport.parse(["state": "exploding"]) == nil)

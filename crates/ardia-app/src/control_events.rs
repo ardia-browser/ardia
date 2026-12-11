@@ -2562,6 +2562,81 @@ mod tests {
     }
 
     #[test]
+    fn a_hook_that_never_answers_or_goes_away_cannot_hold_the_quit_forever() {
+        use crate::coordinator::ShellEffect;
+        use ardia_state::actions::Action;
+        let hooks = json!({"hooks": [
+            {"name": "Gate", "on": "tab.opening", "match": ["*://ask.test/*"], "run": ["/bin/cat"]},
+            {"name": "Ask", "on": "link.opening", "match": ["*://ask.test/*"], "run": ["/bin/cat"]}
+        ]});
+        let asked = |event: &'static str| {
+            move |lines: &[Value]| {
+                lines
+                    .iter()
+                    .any(|v| v.get("decide").is_some() && v["event"] == event)
+            }
+        };
+        for (hook_goes_away, connection) in [(false, 4_122_025), (true, 4_122_026)] {
+            let _scope = crate::control_scope::ControlScope::isolated();
+            let (app, buffer, data) = hooked_app(
+                &format!("last-window-silent-{hook_goes_away}"),
+                &hooks,
+                connection,
+            );
+            let past_deadline = |app: &AppCoordinator| {
+                let later = app.clock_now() + Duration::from_secs(1);
+                app.set_clock(move || later);
+            };
+            app.open_url("https://ask.test/page");
+            assert!(asked("tab.opening")(&wait_for(
+                &buffer,
+                &app,
+                asked("tab.opening")
+            )));
+            for window in app.store().snapshot().window_order.iter().cloned() {
+                app.dispatch_quietly(Action::CloseWindow { window });
+            }
+            app.take_effects();
+            app.quit_if_no_window_is_left();
+            assert!(!app.take_effects().contains(&ShellEffect::Quit));
+
+            if hook_goes_away {
+                closed(connection);
+            } else {
+                past_deadline(&app);
+                assert!(asked("link.opening")(&wait_for(
+                    &buffer,
+                    &app,
+                    asked("link.opening")
+                )));
+                past_deadline(&app);
+            }
+            let _ = wait_for(&buffer, &app, |_| !app.undecided_links_hold_quit());
+            assert!(
+                !app.undecided_links_hold_quit(),
+                "hook_goes_away={hook_goes_away}: the link settles without an answer"
+            );
+            assert_eq!(opened_urls(&app), vec!["https://ask.test/page"]);
+            assert!(
+                app.take_effects().contains(&ShellEffect::WindowsRanOut),
+                "hook_goes_away={hook_goes_away}: the held check runs again"
+            );
+            app.quit_if_no_window_is_left();
+            assert!(!app.take_effects().contains(&ShellEffect::Quit));
+
+            for window in app.store().snapshot().window_order.iter().cloned() {
+                app.dispatch_quietly(Action::CloseWindow { window });
+            }
+            app.quit_if_no_window_is_left();
+            assert!(
+                app.take_effects().contains(&ShellEffect::Quit),
+                "hook_goes_away={hook_goes_away}: nothing is left holding the quit"
+            );
+            let _ = std::fs::remove_dir_all(&data);
+        }
+    }
+
+    #[test]
     fn a_batch_waiting_on_a_hook_shares_one_new_incognito_window_after_its_window_closes() {
         use ardia_state::actions::Action;
         use ardia_state::windows::WindowKind;

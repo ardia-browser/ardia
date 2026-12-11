@@ -7,6 +7,7 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -310,14 +311,13 @@ internal class RelaySyncClient(
     companion object {
         const val DEFAULT_URL = "https://sync.ardia.dev"
 
+        private val PLAIN_HTTP_HOSTS = setOf("127.0.0.1", "localhost", "10.0.2.2")
+
         fun isAllowedRelayUrl(url: String): Boolean {
-            val trimmed = url.trim().trimEnd('/')
-            return trimmed.startsWith("https://") ||
-                trimmed.startsWith("http://127.0.0.1:") ||
-                trimmed.startsWith("http://localhost:") ||
-                trimmed.startsWith("http://10.0.2.2:") ||
-                trimmed == "http://127.0.0.1" ||
-                trimmed == "http://localhost"
+            val parsed = url.trim().trimEnd('/').toHttpUrlOrNull() ?: return false
+            if (parsed.username.isNotEmpty() || parsed.password.isNotEmpty()) return false
+            if (parsed.query != null || parsed.fragment != null) return false
+            return parsed.isHttps || parsed.host in PLAIN_HTTP_HOSTS
         }
 
         fun normalizeBaseUrl(url: String): String {

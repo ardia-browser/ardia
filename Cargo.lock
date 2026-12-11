@@ -557,6 +557,7 @@ dependencies = [
  "sys-locale",
  "unicode-normalization",
  "unicode-segmentation",
+ "url",
  "usvg",
 ]
 

@@ -2,6 +2,7 @@ use crate::color::RgbaColor;
 use crate::icon_theme::{IconPixels, downscaled};
 
 pub const TONE_ALPHA: f32 = 0.5;
+pub const TONE_SHARE: usize = 10;
 pub const CHIP_BELOW_CONTRAST: f32 = 2.0;
 pub const DISTINCT_CHROMA: f32 = 0.12;
 pub const CHIP_CONTRAST: f32 = 3.0;
@@ -46,10 +47,10 @@ pub fn favicon_tone(icon: IconPixels<'_>) -> Option<FaviconTone> {
         return None;
     }
     inked.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let at = |share: usize| inked[(inked.len() - 1) * share / 4].1;
+    let at = |share: usize| inked[(inked.len() - 1) * share / TONE_SHARE].1;
     Some(FaviconTone {
         deep: at(1),
-        bright: at(3),
+        bright: at(TONE_SHARE - 1),
     })
 }
 
@@ -281,6 +282,31 @@ mod tests {
         assert!(lift.faded_opacity > SLEEPING && lift.faded_opacity < 1.0);
         let shown = shown_favicon_contrast(grey, &sidebar, None, lift.faded_opacity);
         assert!((shown - FADED_FAVICON_CONTRAST).abs() < 0.05, "{shown}");
+    }
+
+    fn tile_with_mark(tile: [u8; 4], mark: [u8; 4], marked: usize) -> FaviconTone {
+        let side = 10;
+        let rgba: Vec<u8> = (0..side * side)
+            .flat_map(|n| if n < marked { mark } else { tile })
+            .collect();
+        favicon_tone(IconPixels {
+            width: side,
+            height: side,
+            rgba: &rgba,
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn a_dark_app_tile_with_a_light_mark_keeps_its_look_on_a_dark_sidebar() {
+        let tile = tile_with_mark([0, 0, 0, 255], [255, 255, 255, 255], 15);
+        assert_eq!(
+            favicon_lift(tile, &dark_sidebar(), SLEEPING).chip,
+            None,
+            "the white mark already stands out"
+        );
+        let bare = tile_with_mark([0, 0, 0, 255], [255, 255, 255, 255], 0);
+        assert!(favicon_lift(bare, &dark_sidebar(), SLEEPING).chip.is_some());
     }
 
     #[test]

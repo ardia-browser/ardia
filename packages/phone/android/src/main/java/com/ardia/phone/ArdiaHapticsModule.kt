@@ -26,6 +26,8 @@ class ArdiaHapticsModule : Module() {
         Function("voice") { voice }
 
         Class(HapticVoice::class) {
+            Constructor { HapticVoice(appContext) }
+
             Function("fire") { _: HapticVoice, name: String, sentAt: Double?, via: String? ->
                 strike(name, sentAt, via ?: "ui")
             }

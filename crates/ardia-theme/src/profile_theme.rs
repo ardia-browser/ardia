@@ -261,21 +261,6 @@ impl ThemeLook {
             .collect()
     }
 
-    pub fn flat_colors(&self) -> Vec<f32> {
-        self.stops
-            .iter()
-            .take(MAX_THEME_STOPS)
-            .flat_map(|s| {
-                [
-                    s.color.r as f32,
-                    s.color.g as f32,
-                    s.color.b as f32,
-                    s.color.a as f32,
-                ]
-            })
-            .collect()
-    }
-
     pub fn layer_alpha(&self) -> f64 {
         1.0 - clamp01(self.translucency) * (1.0 - arc_layer_alpha(self.intensity))
     }
@@ -287,11 +272,6 @@ impl ThemeLook {
 
     pub fn grain_alpha(&self) -> f64 {
         clamp01(self.grain) * self.texture.strength()
-    }
-
-    pub fn under_color(&self, dark: bool) -> RgbaColor {
-        let grey = backdrop_under_grey(self.underlay_alpha(dark), dark);
-        unit_color([grey, grey, grey])
     }
 
     fn composite(&self, dark: bool, x: f64, y: f64) -> [f64; 3] {

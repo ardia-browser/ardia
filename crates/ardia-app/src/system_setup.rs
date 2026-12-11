@@ -134,7 +134,6 @@ pub fn says_yes(output: &[u8]) -> bool {
 }
 
 pub const WINDOWS_PROG_ID: &str = "ArdiaHTM";
-pub const WINDOWS_REGISTERED_APP: &str = "Ardia";
 pub const WINDOWS_DEFAULT_APPS: &str = "ms-settings:defaultapps?registeredAppUser=Ardia";
 
 pub fn is_windows_default(http: Option<&str>, https: Option<&str>) -> bool {

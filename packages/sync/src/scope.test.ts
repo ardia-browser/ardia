@@ -1098,7 +1098,7 @@ test("a log stamped far ahead of this clock is refused and stays unapplied until
   const clock = new Clock("devA", null, () => now);
   const run = () => syncScope({ scope: "s", state, transport, adapters: [], clock, device: "devA", now: () => now });
   await run();
-  assert.equal(state.records["x:k"], undefined);
+  assert.equal(Object.hasOwn(state.records, "x:k"), false);
   assert.equal(state.vv.devB ?? 0, 0);
   assert.equal(hlcWallOf(clock.tick()), LEAD_NOW);
   state.files = {};

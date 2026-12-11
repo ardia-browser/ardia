@@ -2,12 +2,8 @@ use ardia_state::model::TabPin;
 use ardia_state::{Action, GroupId, TabId};
 use gpui::{Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px};
 
-use super::support::Browser;
+use super::support::{Browser, id_selector as selector};
 use crate::sidebar::drag::{DropSpot, snapshot_into, with_drag};
-
-fn selector(prefix: &str, id: &str) -> &'static str {
-    Box::leak(format!("{prefix}:{id}").into_boxed_str())
-}
 
 struct Scene {
     browser: Browser,

@@ -6,8 +6,7 @@ use ardia_state::{SplitId, TabId};
 use serde_json::{Value, json};
 
 use super::kit::{ANY_WINDOW, bad, didnt, expect, now, shown, tab_of, window_of};
-use super::old;
-use super::table::{Run, SocketMethod};
+use super::table::{Run, SocketMethod, old_method};
 use crate::control_methods::eligible_kind;
 use crate::coordinator::AppCoordinator;
 use crate::ipc::ControlError;
@@ -213,67 +212,11 @@ fn set_orientation(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, Contr
 }
 
 pub const METHODS: &[SocketMethod] = &[
-    SocketMethod {
-        name: "splits.list",
-        mutates: false,
-        description: "Split views and their panes",
-        params: || old::params("splits.list"),
-        result: "[split]",
-        run: Run::Now(list),
-        wait: None,
-    },
-    SocketMethod {
-        name: "splits.create",
-        mutates: true,
-        description: "Show tabs of one window side by side",
-        params: || old::params("splits.create"),
-        result: "split",
-        run: Run::Now(create),
-        wait: None,
-    },
-    SocketMethod {
-        name: "splits.separate",
-        mutates: true,
-        description: "End a split view; its tabs stay open",
-        params: || old::params("splits.separate"),
-        result: "{ok}",
-        run: Run::Now(separate),
-        wait: None,
-    },
-    SocketMethod {
-        name: "splits.removeTab",
-        mutates: true,
-        description: "Take one tab out of its split view",
-        params: || old::params("splits.removeTab"),
-        result: "{ok}",
-        run: Run::Now(remove_tab),
-        wait: None,
-    },
-    SocketMethod {
-        name: "splits.resize",
-        mutates: true,
-        description: "Set the panes' sizes (any positive numbers; they're made proportional)",
-        params: || old::params("splits.resize"),
-        result: "split",
-        run: Run::Now(resize),
-        wait: None,
-    },
-    SocketMethod {
-        name: "splits.flip",
-        mutates: true,
-        description: "Reverse the panes' order",
-        params: || old::params("splits.flip"),
-        result: "split",
-        run: Run::Now(flip),
-        wait: None,
-    },
-    SocketMethod {
-        name: "splits.setOrientation",
-        mutates: true,
-        description: "Side by side or stacked",
-        params: || old::params("splits.setOrientation"),
-        result: "split",
-        run: Run::Now(set_orientation),
-        wait: None,
-    },
+    old_method!("splits.list", Run::Now(list)),
+    old_method!("splits.create", Run::Now(create)),
+    old_method!("splits.separate", Run::Now(separate)),
+    old_method!("splits.removeTab", Run::Now(remove_tab)),
+    old_method!("splits.resize", Run::Now(resize)),
+    old_method!("splits.flip", Run::Now(flip)),
+    old_method!("splits.setOrientation", Run::Now(set_orientation)),
 ];

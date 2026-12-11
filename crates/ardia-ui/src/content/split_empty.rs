@@ -17,7 +17,6 @@ use crate::primitives::favicon::render_favicon;
 use crate::primitives::field_keys::HeldEscape;
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::text_input::{InputEvent, InputStyle};
-use crate::primitives::theme_bridge::hsla;
 use crate::window::browser_window::BrowserWindowView;
 use crate::window::chrome::Chrome;
 use crate::window::layout::Rect;
@@ -218,12 +217,8 @@ pub fn shows_split_empty(state: &BrowserState, tab: &Tab) -> bool {
 impl BrowserWindowView {
     pub(crate) fn sync_split_empty(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let chrome_style = InputStyle {
-            text: self.look.p.text,
-            placeholder: self.look.p.placeholder,
-            caret: hsla(self.look.theme.caret_color(FieldSurface::Field)),
-            selection: self.look.p.selection,
             font_size: crate::primitives::tokens::type_size::title(),
-            weight: FontWeight::NORMAL,
+            ..InputStyle::themed(&self.look, FieldSurface::Field)
         };
         let state = std::sync::Arc::clone(&self.state);
         let wanted: Vec<TabId> = self

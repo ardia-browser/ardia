@@ -4,7 +4,7 @@ use super::{
     layout_writes::{self, Writer},
     liquid_glass::{
         Pool, PoolOps, appearance, holes_within, new_layer, pieces_around, pieces_path,
-        set_layer_color, transparent_class,
+        same_appearance, set_layer_color, transparent_class,
     },
     native_views::set_rounded_path,
 };
@@ -515,7 +515,10 @@ impl EffectHost {
         let views = self.views.sync(&wanted, &mut ops);
         let mut seen: Vec<*const NSView> = Vec::new();
         for view in &ops.changed {
-            if crate::main_thread_marker().is_none() || view.window().is_none() {
+            if crate::main_thread_marker().is_none()
+                || view.window().is_none()
+                || layout_writes::in_layout_callback()
+            {
                 continue;
             }
             let ptr = Retained::as_ptr(view);
@@ -663,7 +666,11 @@ impl PoolOps<EffectView, EffectPlacement> for EffectOps<'_> {
                 effect.setEmphasized(placement.emphasized);
             }
             if previous.is_none_or(|previous| previous.appearance != placement.appearance) {
-                effect.setAppearance(appearance(Some(placement.appearance)).as_deref());
+                let target = appearance(Some(placement.appearance));
+                if !same_appearance(effect.appearance().as_deref(), target.as_deref()) {
+                    layout_writes::record_in_view(Writer::Appearance, effect);
+                    effect.setAppearance(target.as_deref());
+                }
             }
         }
         if previous.is_none_or(|previous| previous.alpha != placement.alpha) {

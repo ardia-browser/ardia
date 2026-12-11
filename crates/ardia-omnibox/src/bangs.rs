@@ -5,7 +5,7 @@ use std::sync::{Arc, OnceLock};
 
 const BUNDLED_SOURCE: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../packages/core/src/bangList.ts"
+    "/../../packages/core/src/bangList.json"
 ));
 
 pub const PLACEHOLDER: &str = "{searchTerms}";
@@ -199,19 +199,10 @@ impl BangTable {
 #[derive(Clone, Debug)]
 pub struct Bangs(Vec<BangTable>);
 
-fn template_literal(source: &str, name: &str) -> Option<String> {
-    let marker = format!("export const {name} = `");
-    let start = source.find(&marker)? + marker.len();
-    let mut out = String::new();
-    let mut chars = source[start..].chars();
-    while let Some(c) = chars.next() {
-        match c {
-            '`' => return Some(out),
-            '\\' => out.push(chars.next()?),
-            _ => out.push(c),
-        }
-    }
-    None
+#[derive(serde::Deserialize)]
+struct BundledList {
+    ascii: String,
+    unicode: String,
 }
 
 impl Bangs {
@@ -222,11 +213,9 @@ impl Bangs {
     pub fn bundled() -> &'static Bangs {
         static BUNDLED: OnceLock<Bangs> = OnceLock::new();
         BUNDLED.get_or_init(|| {
-            let tables = ["BANG_LIST", "BANG_LIST_UNICODE"]
-                .iter()
-                .filter_map(|name| template_literal(BUNDLED_SOURCE, name))
-                .map(BangTable::parse)
-                .collect();
+            let tables = serde_json::from_str::<BundledList>(BUNDLED_SOURCE)
+                .map(|list| vec![BangTable::parse(list.ascii), BangTable::parse(list.unicode)])
+                .unwrap_or_default();
             Bangs(tables)
         })
     }
@@ -393,6 +382,8 @@ mod tests {
     #[test]
     fn bundled_list_loads_both_tables_with_common_triggers() {
         let bangs = Bangs::bundled();
+        assert_eq!(bangs.0.len(), 2);
+        assert!(bangs.0.iter().all(|table| table.len() > 600));
         assert!(bangs.len() > 10_000, "{}", bangs.len());
         let gh = bangs.get("gh").unwrap();
         assert!(

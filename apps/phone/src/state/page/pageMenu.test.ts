@@ -294,6 +294,13 @@ test("Open in Default Browser is offered only when the system lets Ardia ask and
   assert.equal(menuModel(input({ isDefaultBrowser: false, canOfferDefaultBrowser: false })).offersDefaultBrowser, false);
 });
 
+test("Open in App is offered only for web pages when a native app can handle the address", () => {
+  assert.equal(menuModel(input({ canOpenInApp: true })).offersOpenInApp, true);
+  assert.equal(menuModel(input({ canOpenInApp: false })).offersOpenInApp, false);
+  assert.equal(menuModel(input()).offersOpenInApp, false);
+  assert.equal(menuModel(input({ url: "about:blank", canOpenInApp: true })).offersOpenInApp, false);
+});
+
 test("the page menu's switches that close the menu and reload the page say so in their hint, and the one that changes in place has none", async () => {
   const { menuSwitchHint, MENU_SWITCH_RELOAD_HINT } = await import("./pageMenu.ts");
   assert.equal(menuSwitchHint("blockers"), MENU_SWITCH_RELOAD_HINT);

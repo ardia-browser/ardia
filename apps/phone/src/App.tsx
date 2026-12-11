@@ -6,7 +6,7 @@ import { FrameProbe, touchProbe } from "./components/perf/FrameProbe";
 import { beginInteraction, countRender, INTERACTION_WINDOW_MS, interactionPerfEnabled } from "./state/app/interactionPerf";
 import { AppState, BackHandler, Platform, StyleSheet, useWindowDimensions, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
-import { SafeAreaProvider } from "react-native-safe-area-context";
+import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 import { BrowsingScreen } from "./components/browsing/BrowsingScreen";
 import { PageParked } from "./components/browsing/pageParked";
 import { MaterialBarProvider, PersistentMaterialBar } from "./components/browsing/PersistentMaterialBar";
@@ -25,6 +25,7 @@ import { MaterialLibrary } from "./components/library/MaterialLibrary";
 import { LibraryView } from "./components/library/LibraryView";
 import { closeLibrary, useLibrary } from "./state/library/store";
 import { SettingsView } from "./components/settings/SettingsView";
+import { settingsShowTwoPanes } from "./components/settings/settingsPaneLayout";
 import { SpacesView } from "./components/sync/SpacesView";
 import { ToastHost } from "./components/toasts/ToastHost";
 import { DesignProvider, followDesign, tabsMotion, useDesign, usePageUnderBars, useTheme, DEFAULT_PROFILE_COLOR, FrostSource, FullSheet, OverlayHost, PROFILE_PRESETS, onDrawnMenuActionChosen, onDrawnMenuOpened, onNativeMenuOpened, ProfileLookContext, Shade, SheetBackground, SURFACES_FROST } from "./components/ui";
@@ -206,6 +207,8 @@ function useUnderStatusBar(surface: "start" | "deck" | "browsing", tabId: string
 }
 
 export function Surfaces() {
+  const { width } = useWindowDimensions();
+  const { left, right } = useSafeAreaInsets();
   const surface = useSurface();
   const sheet = useSheet();
   const tabId = useShownTabId();
@@ -228,6 +231,7 @@ export function Surfaces() {
   const libraryCovers = material && libraryOpen;
   const systemSheet = SYSTEM_SHEETS && (settingsOpen || libraryOpen || sheet === "archive" || sheet === "spaces");
   const front = frontSheet(settingsOpen && !SYSTEM_SHEETS, SYSTEM_SHEETS && (sheet === "archive" || sheet === "spaces") ? null : sheet, libraryOpen && !SYSTEM_SHEETS && !libraryCovers);
+  const wideSettings = front === "settings" && settingsShowTwoPanes(width - left - right);
   const sheetCovers = front !== null || systemSheet;
   const deferredDesign = useDeferredValue(design);
   const backgroundDesign = sheetCovers ? deferredDesign : design;
@@ -290,7 +294,7 @@ export function Surfaces() {
         </SheetBackground>
       </DesignProvider>
       <Layer covered={onboarding || voice}>
-        <FullSheet sheet={front} fullScreenSheet="settings" warm={settingsWarm && !SYSTEM_SHEETS && !material ? "settings" : null} dragEnabled={settings !== "filters"} progress={sheetProgress} onDismiss={front === "settings" ? closeSettings : front === "library" ? closeLibrary : closeArchive}>
+        <FullSheet sheet={front} fullScreenSheet="settings" warm={settingsWarm && !SYSTEM_SHEETS && !material ? "settings" : null} dragEnabled={settings !== "filters" && !wideSettings} progress={sheetProgress} onDismiss={front === "settings" ? closeSettings : front === "library" ? closeLibrary : closeArchive}>
           {(shown) => (shown === "settings" ? <SettingsView /> : shown === "library" ? <LibraryView /> : shown === "archive" ? <ArchiveView /> : <SpacesView />)}
         </FullSheet>
       </Layer>

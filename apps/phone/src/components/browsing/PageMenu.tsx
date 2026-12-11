@@ -23,6 +23,7 @@ import {
   menuForward,
   menuReload,
   menuStop,
+  openCurrentInApp,
   openInDefaultBrowser,
   pinCurrentToMac,
   sendCurrentTab,
@@ -345,7 +346,10 @@ function MenuMain({ tabId, model, onTranslate }: { tabId: string; model: MenuMod
               detail={model.blockedCount}
               onChange={setBlockersOn}
             />
-            {model.isWebPage ? <Row icon="gearshape" title="Site Settings" enabled divider={model.offersDefaultBrowser} onPress={openSiteSettings} /> : null}
+            {model.isWebPage ? <Row icon="gearshape" title="Site Settings" enabled divider={model.offersOpenInApp || model.offersDefaultBrowser} onPress={openSiteSettings} /> : null}
+            {model.offersOpenInApp ? (
+              <Row icon="arrowUpForwardAppFill" title="Open in App" enabled divider={model.offersDefaultBrowser} onPress={openCurrentInApp} />
+            ) : null}
             {model.offersDefaultBrowser ? (
               <Row icon="safariFill" title="Open in Default Browser" enabled divider={false} onPress={openInDefaultBrowser} />
             ) : null}

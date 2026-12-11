@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Platform, StyleSheet, Text, View } from "react-native";
 import { appVersion, clearBrowsingData, openFromSettings, websiteDataClearsByTime } from "../../state/settings/actions";
-import { popSettings, pushSettings } from "../../state/settings/nav";
+import { popSettings, popSettingsIf, pushSettings } from "../../state/settings/nav";
 import { CLEAR_RANGES, clearChoice, clearFooter, clearIsEmpty, clearMessage, clearTitle, type ClearRange } from "../../state/settings/settingsRules";
 import { AppIcon, appIconLayout, ConfirmSheet, font, settingsLayout, space, Symbol, useTheme, type Confirmation, type SymbolName, Press } from "../ui";
 import { copy } from "../../lib/platformCopy";
@@ -12,7 +12,7 @@ import { destinationWords } from "../../lib/sharedWords";
 import { updateRow } from "../../lib/appUpdate";
 import { appUpdatesOffered, markUpdateSeen, openUpdate, pollDownloadProgress, refreshDownload, showingUpdateRow, useAppUpdate } from "../../state/appUpdate/store";
 
-export function ClearDataPage({ onBack = popSettings }: { onBack?: () => void }) {
+export function ClearDataPage({ onBack = () => popSettingsIf("clearData") }: { onBack?: () => void }) {
   const [range, setRange] = useState<ClearRange>("today");
   const [history, setHistory] = useState(true);
   const [cache, setCache] = useState(true);
@@ -20,11 +20,16 @@ export function ClearDataPage({ onBack = popSettings }: { onBack?: () => void })
   const [archive, setArchive] = useState(false);
   const [clearing, setClearing] = useState(false);
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => () => {
+    mounted.current = false;
+  }, []);
   const choice = clearChoice(history, cache, cookies, archive, range);
   const [byTime] = useState(websiteDataClearsByTime);
   const clear = async () => {
     setClearing(true);
     await clearBrowsingData(choice, range);
+    if (!mounted.current) return;
     setClearing(false);
     onBack();
   };

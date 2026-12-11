@@ -662,6 +662,14 @@ impl Window {
             self.flush_pending_input(cx);
         }
         if !continues_pending && !is_reserved {
+            let mut taken = false;
+            cx.native_view_key_takers.clone().retain(|taker| {
+                taken = taken || taker(&event, self, cx);
+                true
+            });
+            if taken {
+                return true;
+            }
             // The key is left for the view like any other. Dispatching it here
             // as well would dispatch it twice when the view then leaves it.
             return false;
@@ -1341,6 +1349,59 @@ mod tests {
             .update(cx, |view, window, cx| window.focus(&view.other_focus, cx))
             .unwrap();
         assert!(!platform_window.simulate_key_down_before_native_view(press("cmd-r")));
+    }
+
+    #[gpui::test]
+    fn a_key_taker_claims_only_the_keys_it_wants_before_a_native_view(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            cx.bind_keys([
+                KeyBinding::new("cmd-r", Reserved, None),
+                KeyBinding::new("cmd-o", Ordinary, None),
+            ]);
+        });
+        let window = open_window(cx);
+        let platform_window = cx.test_window(window.into());
+        window
+            .update(cx, |view, window, cx| {
+                view.native_view.reserve_action::<Reserved>();
+                window.focus(&view.native_view.focus_handle(cx), cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let offered: std::rc::Rc<std::cell::RefCell<Vec<String>>> = Default::default();
+        let seen = std::rc::Rc::clone(&offered);
+        let subscription = cx.update(|cx| {
+            cx.take_keys_before_native_views(move |event, _, _| {
+                seen.borrow_mut().push(event.keystroke.key.clone());
+                event.keystroke.modifiers.alt
+            })
+        });
+        let press = |keystroke: &'static str| KeyDownEvent {
+            keystroke: Keystroke::parse(keystroke).unwrap(),
+            is_held: false,
+            prefer_character_input: false,
+        };
+        let actions = |cx: &mut TestAppContext| {
+            window
+                .update(cx, |view, _, _| std::mem::take(&mut view.actions))
+                .unwrap()
+        };
+
+        assert!(platform_window.simulate_key_down_before_native_view(press("cmd-alt-y")));
+        assert!(platform_window.simulate_key_down_before_native_view(press("ctrl-alt-s")));
+        assert!(!platform_window.simulate_key_down_before_native_view(press("cmd-o")));
+        assert_eq!(actions(cx), [] as [&str; 0]);
+        assert!(platform_window.simulate_key_down_before_native_view(press("cmd-r")));
+        assert_eq!(actions(cx), ["reserved"]);
+        assert_eq!(
+            *offered.borrow(),
+            ["y", "s", "o"],
+            "a reserved key never reaches the taker"
+        );
+
+        drop(subscription);
+        assert!(!platform_window.simulate_key_down_before_native_view(press("cmd-alt-y")));
+        assert_eq!(offered.borrow().len(), 3);
     }
 
     #[gpui::test]

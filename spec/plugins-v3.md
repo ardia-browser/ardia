@@ -108,12 +108,76 @@ says it has no special access. Installing an official plugin turns it on.
 | `ardia/worker` | `start(module)`, `post`, `terminate`; event `message`. Workers run with a 512 MB heap, 10 s turn budget, and 16 MB messages, and can import `ardia/worker/self`, `ardia/storage`, `ardia/process`, `ardia/fs`, `ardia/net`, `ardia/secrets`, `ardia/clipboard`, `ardia/tabs`, `ardia/browser`, `ardia/state`, and `ardia/engine` (each gated by the plugin's declared capabilities; `ardia/cdp`, `ardia/theme`, `ardia/shortcuts`, and `ardia/chrome` run on the main plugin VM). |
 | `ardia/state` | `snapshot({ include })`, `windowLayout(windowId?)`, `eventsSince(cursor?, { limit, types })`, `latestCursor()`, `apiVersion()`; events `changed`, `historyDeleted`, `profileDeleted`. Exposes full browser state (windows, tabs, groups, folders, splits, profiles, settings, bookmarks, history, downloads, closed tabs) filtered by the Private Windows grant, plus a durable host-maintained event journal (`<data>/PluginsV3/event-journal.jsonl`, non-private windows only) for catch-up across plugin restarts, crashes, hot reloads, and Safe Mode. Clearing a profile's history or deleting a profile purges prior `navigation` entries for that profile from the journal. |
 | `ardia/engine` | `call(service, args, { profile })`, `profiles()`. Calls allow-listed Chromium and WebKit engine services when the Engine Services grant is on (`ac_extension*` services also require `extensions`, private profiles require `privateWindows`, and `ac_cli_*` page/DevTools services, download-folder overrides, password, autofill, cookie, local-storage, site-permission, and file services are refused — use `ardia/cdp` and `ardia/browser` for page access). |
-| `ardia/tabs` | `active`, `list`, `open`, `activate`, `close`, `navigate`, `restoreLayout`; events `activeChanged`, `opened`, `updated`, `closed`, with full tab metadata (pin kind, home URL, group, split, order, favicon, audio, mute, discard, back/forward, unread count). |
+| `ardia/tabs` | `active`, `list`, `layout`, `open`, `activate`, `close`, `navigate`, `restoreLayout` (see › Saving and restoring a tab layout); events `activeChanged`, `opened`, `updated`, `closed`, with full tab metadata (pin kind, home URL, group, split, order, favicon, audio, mute, discard, back/forward, unread count). |
 | `ardia/browser` | `call(method, params)` across Ardia's control catalog, `methods()`, `windows()`. Page-reading/driving methods (`tabs.snapshot`, `tabs.pageDelta`, `tabs.networkDelta`, `tabs.act`, `tabs.waitSettled`, `tabs.hitTest`, `tabs.click`, `tabs.screenshot`, `tabs.diagnostics`, `tabs.input`, `tabs.setInterceptors`, `tabs.getInterceptors`, `tabs.answerDialog`, `offscreen`) require `cdp`, `extensions.*` requires `extensions`, `downloads.open`/`downloads.reveal` require `process`, and `files.*`, `passwords.*`, `autofill.*`, `permissions.*`, `sites.set`/`sites.reset`, `downloads.setSettings`/`downloads.keep`, `devtools.*` (use `ardia/cdp`), and `test.*` are excluded. |
 | `ardia/cdp` | `attach(tabId)`, `send`, `detach`; events `event`, `detached`. |
 | `ardia/theme` | `current`, `isDark`; event `changed`. |
 | `ardia/shortcuts` | `register(command, keys, { when })`, `unregister`; event `fired`. Chords must start with Cmd, Ctrl, Alt or a function key. |
 | `ardia/chrome` | `registerSlot`, `registerDock`, `unregister`, `commands`, `notify`; event `command`. |
+
+## Saving and restoring a tab layout
+
+`layout({ windowId?, profile? })` in `ardia/tabs` reads one window's tabs in one profile (the
+window's shown profile by default) as `{ windowId, profile, tabs, groups, folders, splits }`. It
+reads the same window `restoreLayout` would pick, refuses a Little Ardia window, and refuses a
+window it couldn't put back (more than 500 tabs or 256 groups, or a tab whose address, home or name
+is longer than `restoreLayout` takes), naming the tab, instead of returning or shortening it.
+`restoreLayout(options)` takes the same shape, so `restoreLayout({ ...layout(), closeOthers: true })`
+puts a window back as it was, as long as the plugin may open every tab's URL (see below).
+
+- `windowId` names the window to restore into: a main window, or a private one with the Private
+  Windows grant. Left out, it is the most recently focused such window, so a focused Little Ardia
+  window is passed over. A window that has closed is refused, so a layout kept for later (after a
+  restart, say) drops `windowId` or names a window that is open now.
+- Tabs come back in the order given, with their pins (`pinKind`, `homeUrl`), pinned tile folders
+  (`folderId`, naming an entry in `folders`), the name the user gave them (`customTitle`) and their
+  container (`container`, which must be one of the tab's profile's containers).
+- Groups come back from `groups`, which tabs name by `groupId`. Each keeps its `title`, `color`,
+  `icon`, `collapsed` and `pinned` state, and nests under `parentId`.
+- Splits come back from `splits`: `orientation` and `slots` of `{ tabId, size }` or
+  `{ stack: [a, b], size, stackSizes }`.
+- Any `id` will do; ids only link entries within one call. The exceptions are folder and group
+  ids from `layout()`. When that tile folder is still in the window, in the tile's profile, it is
+  kept, not copied, and renamed as a whole if the saved name differs. When the restore takes every tab out of that group
+  (its pins are reused), the restored group keeps the group's id, so a pinned group stays the same
+  group in every window.
+- It is all or nothing. Every URL is checked as `open` checks it, so a plugin without the Browser
+  capability restores only http, https, `about:blank`, new-tab and blank tabs. The whole layout is
+  then placed in one state change. If any part can't be placed (a URL the plugin can't open, an id
+  that names nothing or isn't a string, a group loop, a split of one tab, a tab in two splits, a
+  pinned tile inside a group, a pinned group nested in an unpinned one, a container the profile
+  doesn't have, a `pinKey` over 256 bytes or a `customTitle` over 2 KiB, more than 500 tabs), the
+  call fails naming the entry (`tabs[3].url: …`, `splits[1]: …`), and nothing changes. When the given order already fits the window
+  (pins first, each split's panes side by side), it is kept exactly.
+- Restored tabs come back asleep, showing their saved `title` and `favicon` (an http, https or
+  `data:image` URL; a `data:image` favicon over 64 KiB is dropped and the tab shows no icon). Only the front tab loads: the one marked `active`, or, when `closeOthers`
+  replaced the window's tabs and none is marked, the first unpinned one. When the front tab sits
+  in a split, the split's other panes are on screen too, so they load with it. Otherwise the front
+  tab stays as it was.
+- Pins are shared by every window of the profile. A pinned entry whose `pinKey` (or `id`) names a
+  pin already in the window reuses that pin instead of adding a copy and leaves a loaded page as
+  it is. A reused tile takes the entry's folder, so an entry without `folderId` takes it out of its
+  folder. A pin inside a pinned group is reused only by an entry in a group, and a plain pin only
+  by an entry outside one. A layout that reuses some but not all of a pinned group's pins is
+  refused, so a pinned group shared by every window is never split. A reused pin keeps its
+  container unless the entry names one; naming another container for a pin whose page is open is
+  refused, since moving it would reload the page. A
+  pin that has to be made again keeps its `pinKey` when no other tab of the profile uses it, so
+  restoring the same layout twice reuses it the second time. A reused pin takes the entry's
+  `homeUrl`, or its `url` when there is none, and a sleeping pin that moves to another address
+  drops the page it had saved.
+  `restoreLayout` never deletes a pin.
+- `closeOthers` closes the window's other tabs in the restored profiles into Recently Closed, as
+  closing them by hand does, so pins it doesn't reuse go to sleep and stay.
+- It resolves with `{ tabIds, groupIds }` in the order given. An id is new, or the id of the pin or
+  group the restore reused; a front pin whose page was open in another window answers with the
+  tab that now holds it in this one. A group no tab names comes back as `null`. An empty `tabs`
+  list changes nothing and resolves with empty lists.
+- Unlike the old one-tab-at-a-time call, it refuses an entry without a string `url`, a `profile`
+  that doesn't exist, and a `homeUrl` the plugin can't open, instead of skipping or ignoring them.
+
+`windowLayout()` in `ardia/state` is the raw state view and needs the Ardia Data grant. `layout()`
+is the shape `restoreLayout` takes, and it needs only `tabs`.
 
 ## Chrome slots that render
 

@@ -1181,6 +1181,140 @@ fn page_center(opened: &Opened, cx: &mut TestAppContext) -> gpui::Point<Pixels> 
 }
 
 #[gpui::test]
+fn a_plugin_chord_reaches_its_plugin_while_a_native_page_holds_keyboard_focus(
+    cx: &mut TestAppContext,
+) {
+    let opened = Opened::open(cx, |_| {});
+    let first = opened.active();
+    opened
+        .host
+        .set_native_views(first, Some(handle_of(PAGE_A)), None);
+    opened.settle(cx);
+    let fired: Arc<parking_lot::Mutex<Vec<(String, String)>>> = Arc::default();
+    let seen = Arc::clone(&fired);
+    cx.update(|cx| {
+        ardia_ui::keybindings::plugins::set_command_sink(
+            Some(std::rc::Rc::new(
+                move |owner: &str, command: &str, _: &mut gpui::App| {
+                    seen.lock().push((owner.to_owned(), command.to_owned()))
+                },
+            )),
+            cx,
+        );
+        let registry = cx.default_global::<PluginKeymapRegistry>();
+        for keys in ["mod-alt-y", "ctrl-alt-s"] {
+            let _bound = registry
+                .register(
+                    PluginBinding::new("plugin:youtube-summary", "youtube-summary.active", keys)
+                        .expect("a plugin chord"),
+                )
+                .expect("the chord binds");
+        }
+    });
+    let window: gpui::AnyWindowHandle = opened.handle.into();
+    let center = page_center(&opened, cx);
+    let page = cx
+        .hit_test_native_view(window, center)
+        .expect("the page's native view is under the page");
+    cx.simulate_native_view_focused(window, page);
+    cx.run_until_parked();
+
+    let mod_alt_y = if cfg!(target_os = "macos") {
+        "cmd-alt-y"
+    } else {
+        "ctrl-alt-y"
+    };
+    for keys in [mod_alt_y, "ctrl-alt-s"] {
+        assert!(
+            cx.simulate_key_down_before_native_view(window, key_down(keys)),
+            "{keys} is taken before the focused page sees it"
+        );
+    }
+    assert!(
+        !cx.simulate_key_down_before_native_view(window, key_down("ctrl-alt-q")),
+        "a chord no plugin bound stays with the page"
+    );
+    assert!(
+        !cx.simulate_key_down_before_native_view(window, key_down("y")),
+        "typing stays with the page"
+    );
+    cx.run_until_parked();
+    assert_eq!(
+        *fired.lock(),
+        vec![
+            (
+                "plugin:youtube-summary".to_owned(),
+                "youtube-summary.active".to_owned()
+            );
+            2
+        ]
+    );
+
+    cx.update(|cx| {
+        cx.global_mut::<PluginKeymapRegistry>()
+            .unregister_owner("plugin:youtube-summary")
+    });
+    assert!(
+        !cx.simulate_key_down_before_native_view(window, key_down("ctrl-alt-s")),
+        "a released chord goes back to the page"
+    );
+    assert_eq!(fired.lock().len(), 2);
+}
+
+#[gpui::test]
+fn a_key_after_a_finished_plugin_prefix_stays_with_the_focused_page(cx: &mut TestAppContext) {
+    let opened = Opened::open(cx, |_| {});
+    let first = opened.active();
+    opened
+        .host
+        .set_native_views(first, Some(handle_of(PAGE_A)), None);
+    opened.settle(cx);
+    let fired: Arc<parking_lot::Mutex<Vec<String>>> = Arc::default();
+    let seen = Arc::clone(&fired);
+    cx.update(|cx| {
+        ardia_ui::keybindings::plugins::set_command_sink(
+            Some(std::rc::Rc::new(
+                move |_: &str, command: &str, _: &mut gpui::App| {
+                    seen.lock().push(command.to_owned())
+                },
+            )),
+            cx,
+        );
+        let registry = cx.default_global::<PluginKeymapRegistry>();
+        for (command, keys) in [("demo.go", "ctrl-alt-g"), ("demo.go-to", "ctrl-alt-g t")] {
+            let _bound = registry
+                .register(PluginBinding::new("plugin:demo", command, keys).expect("a chord"))
+                .expect("the chord binds");
+        }
+    });
+    let window: gpui::AnyWindowHandle = opened.handle.into();
+    let center = page_center(&opened, cx);
+    let page = cx
+        .hit_test_native_view(window, center)
+        .expect("the page's native view is under the page");
+    cx.simulate_native_view_focused(window, page);
+    cx.run_until_parked();
+
+    assert!(
+        cx.simulate_key_down_before_native_view(window, key_down("ctrl-alt-g")),
+        "the first key of a longer chord waits"
+    );
+    assert!(
+        !cx.simulate_key_down_before_native_view(window, key_down("x")),
+        "a key that ends the chord without matching goes to the page"
+    );
+    assert_eq!(
+        *fired.lock(),
+        vec!["demo.go".to_owned()],
+        "the finished prefix still runs"
+    );
+    cx.update(|cx| {
+        cx.global_mut::<PluginKeymapRegistry>()
+            .unregister_owner("plugin:demo")
+    });
+}
+
+#[gpui::test]
 fn safe_mode_recovers_while_a_native_page_holds_keyboard_focus(cx: &mut TestAppContext) {
     let opened = Opened::open(cx, |_| {});
     let first = opened.active();

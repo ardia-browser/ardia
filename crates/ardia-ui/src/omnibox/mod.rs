@@ -402,6 +402,33 @@ fn command_actions(
     actions
 }
 
+impl CommandPanel {
+    fn refresh_plugin_actions(&mut self, cx: &gpui::App) {
+        let fresh = crate::plugins::commands::actions(self.incognito, cx);
+        let is_plugin = |action: &&CommandAction| crate::plugins::commands::is_action(&action.id);
+        if self.actions.iter().filter(is_plugin).eq(fresh.iter()) {
+            return;
+        }
+        let mut all: Vec<CommandAction> = self
+            .actions
+            .iter()
+            .filter(|action| !is_plugin(action))
+            .cloned()
+            .collect();
+        all.extend(fresh);
+        self.actions = Arc::new(all);
+    }
+}
+
+fn with_plugin_commands(
+    mut actions: Vec<CommandAction>,
+    incognito: bool,
+    cx: &gpui::App,
+) -> Vec<CommandAction> {
+    actions.extend(crate::plugins::commands::actions(incognito, cx));
+    actions
+}
+
 pub fn placeholder(scope: Option<&SearchScope>, incognito: bool) -> String {
     match scope {
         Some(scope) => crate::i18n::tf("Search {name}", &[("name", scope.name.as_str())]),
@@ -642,10 +669,14 @@ impl CommandPanel {
         self.initial_text = text.to_owned();
         self.typed = text.to_owned();
         self.hero_tab = None;
-        self.actions = Arc::new(command_actions(
-            state,
-            state.focus_order.first().map(|w| w.as_str()),
+        self.actions = Arc::new(with_plugin_commands(
+            command_actions(
+                state,
+                state.focus_order.first().map(|w| w.as_str()),
+                self.incognito,
+            ),
             self.incognito,
+            cx,
         ));
         let incognito = self.incognito;
         self.input.update(cx, |input, cx| {
@@ -675,10 +706,14 @@ impl CommandPanel {
         self.typed = saved.clone();
         self.edited = !saved.is_empty();
         self.hero_tab = Some(tab.clone());
-        self.actions = Arc::new(command_actions(
-            state,
-            state.tab(tab.as_str()).map(|t| t.window_id.as_str()),
+        self.actions = Arc::new(with_plugin_commands(
+            command_actions(
+                state,
+                state.tab(tab.as_str()).map(|t| t.window_id.as_str()),
+                incognito,
+            ),
             incognito,
+            cx,
         ));
         self.input.update(cx, |input, cx| {
             input.set_style(style, cx);
@@ -852,6 +887,7 @@ impl CommandPanel {
         indexed: &IndexedState,
         cx: &mut gpui::App,
     ) {
+        self.refresh_plugin_actions(cx);
         let result = if self.idle() {
             open_tab_start(state, window)
         } else {

@@ -66,6 +66,12 @@ Environment:
                        Commit whose engine key picks the prebuilt (default HEAD)
   ARDIA_ARCH           The Mac CPU when --arch isn't given (arm64 or x86_64); arm64 on an Intel Mac builds
                        --target aarch64-apple-darwin
+  MACOSX_DEPLOYMENT_TARGET
+                       The macOS the binaries build and link for (default: ARDIA_MIN_MACOS in version.env,
+                       the floor releases ship). Unset, rustc links x86_64-apple-darwin for 10.12, where the
+                       linker names the Swift runtime @rpath/libswift*.dylib instead of the OS's
+                       /usr/lib/swift (#8687), and cc compiles the engine's Objective-C++ for the SDK's own
+                       macOS, so an API newer than the floor builds without an @available check
   ARDIACORE_ENGINE_TABLE
                        A prebuilt-engines table to read the engine key's row from first (the Release
                        workflow passes the table it found the Intel engine in)
@@ -425,7 +431,9 @@ if [[ $skip_build -eq 0 ]]; then
   if [[ $bundle_framework -eq 1 && -n "$framework" && -x "$framework/Chromium Framework" ]]; then
     link_fw="$framework/Chromium Framework"
   fi
-  run ${slot[@]+"${slot[@]}"} env CARGO_TARGET_DIR="$target_dir" ARDIA_LINK_CHROMIUM_FRAMEWORK="$link_fw" cargo "${cargo_flags[@]}" --manifest-path "$repo/Cargo.toml"
+  deployment_target="${MACOSX_DEPLOYMENT_TARGET:-$(app_version_setting ARDIA_MIN_MACOS)}"
+  [[ -n "$deployment_target" ]] || fail "version.env has no ARDIA_MIN_MACOS for the binaries to link for"
+  run ${slot[@]+"${slot[@]}"} env CARGO_TARGET_DIR="$target_dir" ARDIA_LINK_CHROMIUM_FRAMEWORK="$link_fw" MACOSX_DEPLOYMENT_TARGET="$deployment_target" cargo "${cargo_flags[@]}" --manifest-path "$repo/Cargo.toml"
 fi
 if [[ $dry -eq 0 && ! -x "$binary" ]]; then
   fail "$binary isn't built; drop --skip-build"

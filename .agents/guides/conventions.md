@@ -235,6 +235,13 @@ writeDocument(DOC, versionedJson(data, VERSION));
   The older build's saves make no daily backups, so a newer build recovering from them never gets the rollback's
   session ahead of its own. Telemetry counts these launches as `session_set_aside_newer`. The Linux host's
   `session.write` doesn't do this yet.
+- So the GPUI app stamps `session.json` with `WRITTEN_SESSION_VERSION` (11, the newest version the React Native app
+  reads), not with `SESSION_VERSION`, the newest shape it migrates to. A higher stamp makes going back to the React
+  Native app set the GPUI session aside and restore a backup without the tabs opened since (#8689). New session fields
+  stay additive, and a migration step above the written version must leave a document this build wrote unchanged
+  (`the_written_version_is_one_this_build_migrates_from_without_change`), since that step runs on every launch. Only
+  a session older than the written version gets a `session-premigration-<n>.json` backup.
+  `crates/ardia-state/tests/react_native_rollback.rs` covers the round trip on every PR.
 - Until that copy lands, every write to the document waits. Quitting retries a copy that is waiting to retry and
   waits for each held document. Received synced tabs wait too, so a receipt never outruns the disk.
 - The session then comes back from a backup. A session that reads but throws while it is prepared or hydrated

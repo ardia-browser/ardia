@@ -2381,7 +2381,7 @@ pub fn dock_letter_size() -> f32 {
 
 fn dock_face_glyph(c: &Chrome, tab: &Tab, active: bool) -> AnyElement {
     if !crate::sidebar::tile_letters::shows_tile_letters(c.state, tab) {
-        return render_favicon(&c.favicon(tab), FAVICON, c.p);
+        return render_favicon(&c.tile_favicon(tab), FAVICON, c.p);
     }
     let tokens = crate::sidebar::row_look::tokens_of(c);
     let alpha = if active {
@@ -2743,7 +2743,7 @@ fn strip_mosaic(c: &Chrome, members: &[Arc<Tab>]) -> AnyElement {
             div()
                 .flex_none()
                 .size(px(STRIP_MOSAIC_CELL))
-                .child(render_favicon(&c.favicon(tab), STRIP_MOSAIC_CELL, c.p))
+                .child(render_favicon(&c.tile_favicon(tab), STRIP_MOSAIC_CELL, c.p))
         }))
         .into_any_element()
 }
@@ -2833,7 +2833,7 @@ fn dock_folder_cell(
             .collect(),
         favicons: folder_members(c, &folder.id)
             .iter()
-            .map(|t| c.favicon(t))
+            .map(|t| c.tile_favicon(t))
             .collect(),
         p,
     };
@@ -3178,7 +3178,7 @@ fn strip_body(c: &Chrome, frame: StripFrame) -> AnyElement {
     let body = strip_items(c, &frame);
     FLOATING.with(|f| f.set(false));
     let strip_bottom = if frame.floating {
-        PEEK_TOP + PEEK_HEIGHT
+        c.layout.resting_strip_peek().bottom()
     } else {
         STRIP_HEIGHT
     };
@@ -3626,7 +3626,7 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
         })
         .collect();
     let strip_bottom = if frame.floating {
-        PEEK_TOP + PEEK_HEIGHT
+        c.layout.resting_strip_peek().bottom()
     } else {
         STRIP_HEIGHT
     };
@@ -4337,14 +4337,11 @@ pub fn tab_strip(c: &Chrome, rect: Rect) -> AnyElement {
         .into_any_element()
 }
 
-pub const PEEK_PAD: f32 = 8.0;
-pub const PEEK_HEIGHT: f32 = ITEM_HEIGHT + PEEK_PAD * 2.0;
-pub const PEEK_BORDER: f32 = 0.5;
-pub const PEEK_LEFT: f32 = 6.0;
-pub const PEEK_TOP: f32 = 4.0;
+pub const PEEK_PAD: f32 = crate::window::layout::STRIP_PEEK_PAD;
+pub const PEEK_HEIGHT: f32 = crate::window::layout::STRIP_PEEK_HEIGHT;
 pub const PEEK_HOVER_HEIGHT: f32 = 6.0;
-pub const PEEK_IN: std::time::Duration = std::time::Duration::from_millis(150);
-pub const PEEK_OUT: std::time::Duration = std::time::Duration::from_millis(150);
+pub const PEEK_IN: std::time::Duration = crate::window::motion::PEEK_IN;
+pub const PEEK_OUT: std::time::Duration = crate::window::motion::PEEK_IN;
 pub const PEEK_CLOSE_DELAY: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -4406,14 +4403,18 @@ impl PeekState {
         }
     }
 
+    pub fn target(&self) -> f32 {
+        if self.out { 1.0 } else { 0.0 }
+    }
+
     pub fn value(&self, now: std::time::Instant) -> f32 {
-        let to = if self.out { 1.0 } else { 0.0 };
+        let to = self.target();
         let Some(at) = self.moved_at else {
             return to;
         };
-        let length = if self.out { PEEK_IN } else { PEEK_OUT };
+        let (length, curve) = crate::window::motion::peek_move(self.out, false);
         let t = now.saturating_duration_since(at).as_secs_f32() / length.as_secs_f32();
-        self.from + (to - self.from) * crate::sidebar::strip_motion::toggle_ease(t)
+        self.from + (to - self.from) * curve.apply(t)
     }
 
     pub fn running(&self, now: std::time::Instant) -> bool {
@@ -4422,7 +4423,7 @@ impl PeekState {
 
     pub fn sliding(&self, now: std::time::Instant) -> bool {
         self.moved_at.is_some_and(|at| {
-            now.saturating_duration_since(at) < if self.out { PEEK_IN } else { PEEK_OUT }
+            now.saturating_duration_since(at) < crate::window::motion::peek_move(self.out, false).0
         })
     }
 }
@@ -4443,15 +4444,17 @@ pub fn over_peek_edge(x: f32, y: f32, window_width: f32) -> bool {
     (TRAFFIC_LIGHTS_WIDTH..window_width).contains(&x) && (0.0..PEEK_HOVER_HEIGHT).contains(&y)
 }
 
-fn over_peek(position: gpui::Point<gpui::Pixels>, window_width: f32) -> bool {
+fn over_peek(position: gpui::Point<gpui::Pixels>, rest: Rect, window_width: f32) -> bool {
     let x = crate::scale::points(position.x);
     let y = crate::scale::points(position.y);
-    over_peek_edge(x, y, window_width) || over_peek_panel(x, y, window_width)
+    over_peek_edge(x, y, window_width) || over_peek_panel(x, y, rest)
 }
 
-pub fn over_peek_panel(x: f32, y: f32, window_width: f32) -> bool {
-    (PEEK_LEFT..=window_width - PEEK_LEFT).contains(&x)
-        && (PEEK_TOP..PEEK_TOP + PEEK_HEIGHT).contains(&y)
+pub fn over_peek_panel(x: f32, y: f32, rest: Rect) -> bool {
+    let on_panel = (rest.x..=rest.right()).contains(&x) && (rest.y..rest.bottom()).contains(&y);
+    let bridging_from_the_edge = (TRAFFIC_LIGHTS_WIDTH.max(rest.x)..=rest.right()).contains(&x)
+        && (0.0..rest.y).contains(&y);
+    on_panel || bridging_from_the_edge
 }
 
 pub fn reset_peek(window: &WindowId) {
@@ -4475,10 +4478,6 @@ fn reveal_peek(window: &WindowId) -> (bool, bool) {
     })
 }
 
-pub fn peek_top(slide: f32) -> f32 {
-    PEEK_TOP + (1.0 - slide) * -(PEEK_HEIGHT + 8.0)
-}
-
 pub fn peek_controls_first() -> [f32; 2] {
     let row = crate::window::caption_buttons::spot_metrics();
     [
@@ -4497,13 +4496,27 @@ pub fn peek_controls_room(count: usize) -> f32 {
     }
 }
 
-pub fn strip_peek(c: &Chrome, window_width: f32, controls: Vec<AnyElement>) -> AnyElement {
+pub struct StripPeekSurface {
+    pub keep_active: bool,
+    pub painted: Option<crate::window::backdrop_fallback::PanelFallback>,
+    pub reduce_motion: bool,
+}
+
+pub fn strip_peek(c: &Chrome, controls: Vec<AnyElement>, surface: StripPeekSurface) -> AnyElement {
+    let window_width = c.layout.width;
+    let rest = c.layout.resting_strip_peek();
+    let radius = c.layout.frame.peek.radius;
     let controls_room = peek_controls_room(controls.len());
     let now = crate::sidebar::motion_clock::now();
     let (slide, running, sliding) = with_peek(&c.window.id, |p| {
         p.tick(now);
-        (p.value(now), p.running(now), p.sliding(now))
+        if surface.reduce_motion {
+            (p.target(), p.leave_at.is_some(), false)
+        } else {
+            (p.value(now), p.running(now), p.sliding(now))
+        }
     });
+    let rect = c.layout.strip_peek_at(slide);
     let enter_window = c.window.id.clone();
     let auto_hide_tabs = c.state.settings.auto_hide_tabs;
     let hold_window = c.window.id.clone();
@@ -4511,7 +4524,6 @@ pub fn strip_peek(c: &Chrome, window_width: f32, controls: Vec<AnyElement>) -> A
     let exit_window = c.window.id.clone();
     let pointer_window = c.window.id.clone();
     let release_window = c.window.id.clone();
-    let p = *c.p;
     div()
         .absolute()
         .inset_0()
@@ -4538,7 +4550,7 @@ pub fn strip_peek(c: &Chrome, window_width: f32, controls: Vec<AnyElement>) -> A
                         if phase != gpui::DispatchPhase::Capture {
                             return;
                         }
-                        let inside = over_peek(event.position, window_width);
+                        let inside = over_peek(event.position, rest, window_width);
                         let dragging = event.pressed_button.is_some() || cx.has_active_drag();
                         let changed = with_peek(&pointer_window, |p| {
                             p.pointer_moved(inside, dragging, crate::sidebar::motion_clock::now())
@@ -4551,7 +4563,7 @@ pub fn strip_peek(c: &Chrome, window_width: f32, controls: Vec<AnyElement>) -> A
                         if phase != gpui::DispatchPhase::Capture {
                             return;
                         }
-                        let inside = over_peek(event.position, window_width);
+                        let inside = over_peek(event.position, rest, window_width);
                         let changed = with_peek(&release_window, |p| {
                             p.pointer_moved(inside, false, crate::sidebar::motion_clock::now())
                         });
@@ -4592,56 +4604,54 @@ pub fn strip_peek(c: &Chrome, window_width: f32, controls: Vec<AnyElement>) -> A
         )
         .when(slide > 0.0, |this| {
             this.child(
-                crate::content::web_slot::page_hole_shell(div().id("strip-peek"), 12.)
-                    .debug_selector(|| "strip-peek".into())
-                    .absolute()
-                    .left(px(PEEK_LEFT))
-                    .w(px(window_width - PEEK_LEFT * 2.0))
-                    .top(px(peek_top(slide)))
-                    .h(px(PEEK_HEIGHT))
-                    .opacity(slide)
-                    .rounded(px(12.))
-                    .border(px(PEEK_BORDER))
-                    .border_color(p.popover_border)
-                    .bg(hsla(c.look.theme.window_tint[0]))
-                    .shadow(crate::primitives::controls::panel_shadows(&p))
-                    .occlude()
-                    .overflow_hidden()
-                    .on_mouse_move(move |event, w, cx| {
-                        if event.pressed_button.is_some() || cx.has_active_drag() {
-                            return;
-                        }
-                        if reveal_peek(&hold_window).0 {
-                            w.refresh();
-                        }
-                    })
-                    .on_mouse_down(MouseButton::Left, move |_, _, _| {
-                        with_peek(&panel_window, |p| p.leave_at = None);
-                    })
-                    .child(
-                        div()
-                            .absolute()
-                            .left_0()
-                            .right_0()
-                            .top(px(PEEK_PAD - ITEM_TOP))
-                            .h(px(STRIP_HEIGHT))
-                            .child(strip_body(
-                                c,
-                                StripFrame {
-                                    origin: PEEK_LEFT + PEEK_BORDER,
-                                    width: window_width - 12.0 - PEEK_BORDER * 2.0,
-                                    left: PEEK_CONTROLS_LEFT + controls_room,
-                                    right: crate::window::caption_buttons::strip_body_right(
-                                        c.layout,
-                                        crate::window::caption_buttons::platform(),
-                                        window_width - PEEK_LEFT - PEEK_BORDER,
-                                        8.0,
-                                    ),
-                                    floating: true,
-                                },
-                            )),
-                    )
-                    .children(controls),
+                crate::sidebar::peek_backdrop::floating_card(
+                    div()
+                        .id("strip-peek")
+                        .debug_selector(|| "strip-peek".into()),
+                    c.look,
+                    crate::sidebar::peek_backdrop::FloatingCard {
+                        backdrop_id: "strip-peek-backdrop",
+                        window: [c.layout.width, c.layout.height],
+                        rect,
+                        radius,
+                        keep_active: surface.keep_active,
+                        painted: surface.painted,
+                    },
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .top(px(PEEK_PAD - ITEM_TOP))
+                        .h(px(STRIP_HEIGHT))
+                        .child(strip_body(
+                            c,
+                            StripFrame {
+                                origin: rect.x,
+                                width: rect.w,
+                                left: PEEK_CONTROLS_LEFT + controls_room,
+                                right: crate::window::caption_buttons::strip_body_right(
+                                    c.layout,
+                                    crate::window::caption_buttons::platform(),
+                                    rect.right(),
+                                    8.0,
+                                ),
+                                floating: true,
+                            },
+                        )),
+                )
+                .on_mouse_move(move |event, w, cx| {
+                    if event.pressed_button.is_some() || cx.has_active_drag() {
+                        return;
+                    }
+                    if reveal_peek(&hold_window).0 {
+                        w.refresh();
+                    }
+                })
+                .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                    with_peek(&panel_window, |p| p.leave_at = None);
+                })
+                .overflow_hidden()
+                .children(controls),
             )
         })
         .into_any_element()
@@ -4717,6 +4727,36 @@ mod tests {
         peek.tick(now + PEEK_IN + PEEK_CLOSE_DELAY);
         assert!(!peek.out);
         assert_eq!(peek.value(now + PEEK_IN + PEEK_CLOSE_DELAY + PEEK_OUT), 0.0);
+    }
+
+    #[test]
+    fn a_slow_pointer_from_the_top_edge_down_to_the_peeked_strip_never_leaves_it() {
+        let width = 1200.0;
+        for inset in 0u8..=12 {
+            let frame = ardia_theme::layout::PageFrame::default_window(f32::from(inset));
+            let rest = crate::window::layout::strip_peek_rect(frame, width, 1.0);
+            for x in [TRAFFIC_LIGHTS_WIDTH, width / 2.0, rest.right()] {
+                let mut y = 0.0;
+                while y < rest.bottom() {
+                    assert!(
+                        over_peek_edge(x, y, width) || over_peek_panel(x, y, rest),
+                        "inset {inset}: ({x}, {y}) between the top edge and the strip starts its close delay"
+                    );
+                    y += 0.25;
+                }
+            }
+            let beside = [width - 2.0, PEEK_HOVER_HEIGHT + 4.0];
+            let lights = [rest.x + 20.0, 2.0];
+            if beside[0] <= rest.right() || lights[1] >= rest.y {
+                continue;
+            }
+            for [x, y] in [beside, lights] {
+                assert!(
+                    !over_peek_edge(x, y, width) && !over_peek_panel(x, y, rest),
+                    "inset {inset}: ({x}, {y}) beside the strip or over the window buttons holds it open"
+                );
+            }
+        }
     }
 
     #[test]

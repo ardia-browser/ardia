@@ -2,6 +2,7 @@ pub mod bridge;
 pub mod bridge_resources;
 pub mod bridge_shim;
 pub mod capabilities;
+pub mod commands;
 pub mod contributions;
 pub mod crash_guard;
 pub mod crx;
@@ -41,6 +42,8 @@ pub mod webkit_bridge;
 mod bridge_tests;
 #[cfg(test)]
 mod bridge_wire_tests;
+#[cfg(test)]
+mod commands_tests;
 #[cfg(test)]
 mod confine_tests;
 #[cfg(test)]

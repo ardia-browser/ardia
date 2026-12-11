@@ -772,7 +772,7 @@ fn tile(
     let bare = row_look::closed_top_app(c.state, tab);
     let theme = icon_theme(c, tab);
     let selection = (active && !quiet && !joined).then(|| selected_face(theme, c.look, style.mode));
-    let favicon = c.favicon(tab);
+    let favicon = c.tile_favicon(tab);
     if !active
         && !quiet
         && style.mode == SelectedTopApp::Ring
@@ -831,7 +831,7 @@ fn tile(
         ghost.art = Some(drag::GhostArt::Mosaic(
             folders::mosaic_rows(members)
                 .into_iter()
-                .map(|row| row.iter().map(|t| c.favicon(t)).collect())
+                .map(|row| row.iter().map(|t| c.tile_favicon(t)).collect())
                 .collect(),
         ));
         (
@@ -1201,7 +1201,7 @@ fn folder_tile(
         ghost.art = Some(drag::GhostArt::Mosaic(
             folders::mosaic_rows(members)
                 .into_iter()
-                .map(|row| row.iter().map(|t| c.favicon(t)).collect())
+                .map(|row| row.iter().map(|t| c.tile_favicon(t)).collect())
                 .collect(),
         ));
         (

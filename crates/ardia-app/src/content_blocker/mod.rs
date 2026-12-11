@@ -985,13 +985,12 @@ impl AppCoordinator {
                 let Some(coordinator) = me.upgrade() else {
                     return;
                 };
-                coordinator
-                    .bridge
-                    .lock()
-                    .blocker
-                    .inheriting
-                    .insert(profile, None);
-                if coordinator.is_shutting_down() {
+                let still_loaded = {
+                    let mut bridge = coordinator.bridge.lock();
+                    bridge.blocker.inheriting.insert(profile, None);
+                    bridge.blocker.loaded.contains_key(&profile)
+                };
+                if !still_loaded || coordinator.is_shutting_down() {
                     return;
                 }
                 ardia_telemetry::counts::count("content_blocker_inherit_retried");
@@ -2143,6 +2142,26 @@ mod tests {
         let reads = launch.reads.load(Ordering::SeqCst);
         assert_eq!(reads, timeline.len());
         assert!(reads <= 30, "{reads} reads in {}s", last.as_secs());
+    }
+
+    #[test]
+    fn a_profile_closed_while_its_inherit_waits_stops_asking() {
+        let launch = SlowDefault::wakes_after(None);
+        let Some(Some(due)) = launch.next_retry() else {
+            panic!("the first inherit should fail and wait");
+        };
+        let reads = launch.reads.load(Ordering::SeqCst);
+        launch
+            .app
+            .bridge
+            .lock()
+            .blocker
+            .forget_profile(launch.other);
+        *launch.now.lock() = due;
+        launch.app.clock().moved();
+        assert_eq!(launch.next_retry(), Some(None));
+        assert_eq!(launch.reads.load(Ordering::SeqCst), reads);
+        assert_eq!(launch.follows(), 0);
     }
 
     #[test]

@@ -8,6 +8,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { forgetApps } from "./lib/launchservices.mjs";
 import { binaryOf, binaryPids, launch, session, sleep } from "./lib/instance.mjs";
 
 const probeSource = fileURLToPath(new URL("./lib/gpui-ux-probe.swift", import.meta.url));
@@ -17,7 +18,6 @@ const idleMs = 12_000;
 const windowId = "fixture-window";
 const profileId = "fixture-work";
 const pageId = "fixture-page";
-const lsregister = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
 
 const exec = (file, args, timeout = 30_000) => execFileSync(file, args, { encoding: "utf8", timeout }).trim();
 const point = (node) => ({ x: node.x + node.w / 2, y: node.y + node.h / 2 });
@@ -538,7 +538,7 @@ export async function main(args) {
       for (const pid of binaryPids(binaryOf(app))) {
         try { process.kill(pid, "SIGTERM"); } catch (error) { if (error.code !== "ESRCH") throw error; }
       }
-      try { exec(lsregister, ["-u", app], 5_000); } catch {}
+      try { forgetApps([app], { timeout: 5_000 }); } catch {}
     }
     rmSync(dir, { recursive: true, force: true });
   }

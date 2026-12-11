@@ -10,10 +10,10 @@ use crate::model::{EffectiveLayout, Millis, PageKind, SidebarSide, TabLayout, Ta
 use crate::omnibox::engines::{SearchEngine, all_engines, engine_by_id, extension_engine_id};
 use crate::omnibox::suggest::SuggestionIndex;
 use crate::omnibox::typed_redirects::{TypedRedirect, TypedRedirects};
-use crate::persistence::migrations::SESSION_VERSION;
+use crate::persistence::migrations::WRITTEN_SESSION_VERSION;
 use crate::persistence::session::SessionData;
 use crate::profiles::Profile;
-use crate::settings::{AddressBar, Appearance, Settings, SettingsMeta};
+use crate::settings::{AddressBar, Appearance, OnLaunch, Settings, SettingsMeta};
 use crate::shortcuts::{Platform, ShortcutMap, default_sources};
 use crate::splits::{MAX_SPLIT_PANES, SplitView};
 use crate::tabs::Tab;
@@ -450,10 +450,9 @@ impl BrowserState {
             ..BrowserState::default()
         };
         let state = state.placed_at_load(now);
-        let state = if state.settings.restore_session {
-            state
-        } else {
-            state.closed_for_launch(now)
+        let state = match state.settings.on_launch() {
+            OnLaunch::KeepWindowsAndTabs | OnLaunch::KeepTabsUnloaded => state,
+            OnLaunch::StartFresh => state.closed_for_launch(now),
         };
         (state.settled_at_load(now), discarded)
     }
@@ -501,6 +500,7 @@ impl BrowserState {
     pub fn is_empty_card_tab(&self, tab: &Tab) -> bool {
         tab.pin.is_none()
             && tab.url.is_empty()
+            && !tab.awaits_page_address()
             && !tab.page.has_page()
             && self.split_of(tab.id.as_str()).is_none()
     }
@@ -1372,7 +1372,7 @@ impl BrowserState {
         for (key, value) in &self.persisted.extra {
             out.entry(key.clone()).or_insert_with(|| value.clone());
         }
-        out.insert("version".into(), SESSION_VERSION.into());
+        out.insert("version".into(), WRITTEN_SESSION_VERSION.into());
         Value::Object(out)
     }
 

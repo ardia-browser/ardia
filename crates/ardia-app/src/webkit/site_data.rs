@@ -130,6 +130,59 @@ pub fn cookie_fingerprint(cookie: &PageCookie) -> String {
     format!("{}|{expiry}", fingerprint_of(&cookie.value))
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct SourceWins {
+    pub(super) one_side_missing: bool,
+    pub(super) both_present_within: Vec<String>,
+}
+
+impl SourceWins {
+    #[cfg(test)]
+    pub(super) fn when_one_side_missing(wins: bool) -> Self {
+        Self {
+            one_side_missing: wins,
+            both_present_within: Vec::new(),
+        }
+    }
+
+    fn decides(&self, source: Option<&PageCookie>, dest: Option<&PageCookie>) -> bool {
+        match (source, dest) {
+            (Some(source), Some(_)) => self.overrides(source),
+            _ => self.one_side_missing,
+        }
+    }
+
+    fn overrides(&self, source: &PageCookie) -> bool {
+        covered_by(&source.domain, &self.both_present_within)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum CarryCause {
+    Sync,
+    PageMove,
+}
+
+impl CarryCause {
+    fn source_wins(
+        self,
+        newer: bool,
+        to: PageEngine,
+        open_in_dest: bool,
+        site: &str,
+    ) -> SourceWins {
+        let moving_in = self == Self::PageMove && to == PageEngine::Webkit && !open_in_dest;
+        SourceWins {
+            one_side_missing: newer,
+            both_present_within: if moving_in {
+                vec![bare_domain(site)]
+            } else {
+                Vec::new()
+            },
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SiteReach {
     OwnStorage,
@@ -141,7 +194,7 @@ pub(super) fn merge_site_cookies(
     dest: &[PageCookie],
     base: &Base,
     now_seconds: f64,
-    source_wins: bool,
+    source_wins: SourceWins,
     to: PageEngine,
     webkit_drops_count: impl Fn(&str) -> bool,
 ) -> Merged<PageCookie> {
@@ -150,7 +203,8 @@ pub(super) fn merge_site_cookies(
         &cookie_map(dest, now_seconds),
         base,
         cookie_fingerprint,
-        |source, dest| source_wins && (source.is_none() || dest.is_none()),
+        |source, dest| source_wins.decides(source, dest),
+        |source| source_wins.overrides(source),
         |key| to == PageEngine::Webkit || webkit_drops_count(key),
         |key| to == PageEngine::Chromium || webkit_drops_count(key),
     )
@@ -212,12 +266,14 @@ pub struct Merged<T> {
     pub held: u64,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn merge_into<T: Clone>(
     source: &BTreeMap<String, T>,
     dest: &BTreeMap<String, T>,
     base: &Base,
     fingerprint: impl Fn(&T) -> String,
     source_wins: impl Fn(Option<&T>, Option<&T>) -> bool,
+    source_overrides: impl Fn(&T) -> bool,
     source_drops_count: impl Fn(&str) -> bool,
     dest_drops_count: impl Fn(&str) -> bool,
 ) -> Merged<T> {
@@ -253,7 +309,8 @@ pub fn merge_into<T: Clone>(
             continue;
         }
         let restore_dest = s.is_some() && d.is_none() && bf.is_some() && !dest_drops_count(key);
-        if !restore_dest && sf == bf {
+        let overridden = matches!((s, d), (Some(s), Some(_)) if source_overrides(s));
+        if !restore_dest && !overridden && sf == bf {
             continue;
         }
         if s.is_none() && !source_drops_count(key) {
@@ -262,7 +319,7 @@ pub fn merge_into<T: Clone>(
         }
         if restore_dest {
             merged.held += 1;
-        } else if df != bf {
+        } else if df != bf && sf != bf {
             merged.conflicts += 1;
             if !source_wins(s, d) {
                 continue;
@@ -299,6 +356,7 @@ pub(super) fn merge_site_storage(
         base,
         |value| storage_fingerprint(value),
         |_, _| wins,
+        |_| false,
         |_| to == PageEngine::Webkit || webkit_can_drop,
         |_| to == PageEngine::Chromium || webkit_can_drop,
     )
@@ -837,6 +895,7 @@ pub(super) struct CarryKey {
     site: String,
     origin: Option<String>,
     to: PageEngine,
+    cause: CarryCause,
 }
 
 pub(super) fn carry_under_way(key: &CarryKey) -> bool {
@@ -1820,6 +1879,7 @@ struct CarryWrite {
     cookies: Merged<PageCookie>,
     storage_merges: Vec<(String, Base, Merged<String>)>,
     conflicts: u64,
+    moved_page_values: u64,
     writing: bool,
     present: Vec<PageCookie>,
     still: Option<StillWanted>,
@@ -2589,9 +2649,18 @@ impl AppCoordinator {
         origin: Option<String>,
     ) -> LocalBoxFuture<'static, SiteDataCarry> {
         let binding = WebKitStoreBinding::new(self, profile, None);
-        self.carry_site_while(binding, site, to, origin, None, CarryPriority::Foreground)
+        self.carry_site_while(
+            binding,
+            site,
+            to,
+            origin,
+            None,
+            CarryPriority::Foreground,
+            CarryCause::Sync,
+        )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn carry_site_while(
         self: &Arc<Self>,
         binding: WebKitStoreBinding,
@@ -2600,6 +2669,7 @@ impl AppCoordinator {
         origin: Option<String>,
         still: Option<StillWanted>,
         priority: CarryPriority,
+        cause: CarryCause,
     ) -> LocalBoxFuture<'static, SiteDataCarry> {
         if !self.carries_site_data() {
             return futures::future::ready(SiteDataCarry::default()).boxed_local();
@@ -2610,6 +2680,7 @@ impl AppCoordinator {
             site: site.clone(),
             origin: origin.clone(),
             to,
+            cause,
         };
         let me = Arc::clone(self);
         let consent = ardia_telemetry::counts::consent_in_scope();
@@ -2637,8 +2708,15 @@ impl AppCoordinator {
             priority,
             move |carrying, wanted| {
                 ardia_telemetry::counts::counting_in(consent, async move {
-                    me.carry_now(binding, &site, to, origin.as_deref(), wanted, carrying)
-                        .await
+                    me.carry_now(
+                        binding,
+                        &site,
+                        CarryRoute { to, cause },
+                        origin.as_deref(),
+                        wanted,
+                        carrying,
+                    )
+                    .await
                 })
             },
         )
@@ -2648,7 +2726,7 @@ impl AppCoordinator {
         self: &Arc<Self>,
         binding: WebKitStoreBinding,
         site: &str,
-        to: PageEngine,
+        CarryRoute { to, cause }: CarryRoute,
         origin: Option<&str>,
         wanted: StillWanted,
         carrying: Rc<CarryClaim>,
@@ -2831,6 +2909,7 @@ impl AppCoordinator {
         let open_source = self.open_in(profile, site, from);
         let open_dest = self.open_in(profile, site, to);
         let wins = source_is_newer(Some(&entry), to, open_source, open_dest);
+        let source_wins = cause.source_wins(wins, to, open_dest, site);
         let current_origins = self.webkit_origins_with_checked_data(profile);
         super::site_sync::retain_unchanged_grants(&mut webkit_origins.cookies, &current_origins);
         super::site_sync::retain_unchanged_grants(&mut webkit_origins.storage, &current_origins);
@@ -2862,7 +2941,7 @@ impl AppCoordinator {
             dest_cookies,
             &cookie_base,
             now_seconds,
-            wins,
+            source_wins.clone(),
             to,
             |key| {
                 let domain = domain_of_key(key);
@@ -2872,6 +2951,11 @@ impl AppCoordinator {
                         .any(|host| cookie_reaches_host(domain, host))
             },
         );
+        let moved_page_values = if source_wins.both_present_within.is_empty() {
+            0
+        } else {
+            moved_page_values(&cookies, dest_cookies, &cookie_base, now_seconds)
+        };
         let mut conflicts = cookies.conflicts;
         let mut held = cookies.held;
         let mut storage: BTreeMap<String, StorageChange> = BTreeMap::new();
@@ -2955,6 +3039,7 @@ impl AppCoordinator {
             cookies,
             storage_merges,
             conflicts,
+            moved_page_values,
             writing,
             present: chromium.cookies.clone(),
             still: Some(wanted),
@@ -3037,6 +3122,7 @@ impl AppCoordinator {
             cookies,
             storage_merges,
             conflicts,
+            moved_page_values,
             writing,
             still,
             write,
@@ -3092,6 +3178,9 @@ impl AppCoordinator {
         }
         if write.expired.get() || !binding.store_is_current(&self) {
             return carry;
+        }
+        if cookies_landed && moved_page_values > 0 {
+            ardia_telemetry::counts::add("site_data_moved_page_values_carried", moved_page_values);
         }
         if to == PageEngine::Chromium {
             telemetry::note_site_data_chromium_writes(SiteDataChromiumWrites {
@@ -3212,6 +3301,7 @@ impl AppCoordinator {
                 Some(origin),
                 Some(still),
                 CarryPriority::Foreground,
+                CarryCause::PageMove,
             )
             .await
             .cookies
@@ -3264,6 +3354,29 @@ impl AppCoordinator {
         };
         with_deadline(work, CARRY_DEADLINE, ()).boxed_local()
     }
+}
+
+#[derive(Clone, Copy)]
+struct CarryRoute {
+    to: PageEngine,
+    cause: CarryCause,
+}
+
+fn moved_page_values(
+    cookies: &Merged<PageCookie>,
+    dest: &[PageCookie],
+    base: &Base,
+    now_seconds: f64,
+) -> u64 {
+    let dest = cookie_map(dest, now_seconds);
+    cookies
+        .put
+        .iter()
+        .filter(|(key, _)| {
+            dest.get(key)
+                .is_some_and(|d| base.get(key) != Some(&cookie_fingerprint(d)))
+        })
+        .count() as u64
 }
 
 fn finish_sign_in_carry(
@@ -3701,7 +3814,16 @@ mod tests {
             let now = now_ms() / 1000.0;
             let (w, c) = (cookie_map(&wk, now), cookie_map(&ch, now));
             let fp = cookie_fingerprint;
-            let cs = merge_into(&w, &c, &Base::new(), fp, |_, _| true, |_| false, |_| true);
+            let cs = merge_into(
+                &w,
+                &c,
+                &Base::new(),
+                fp,
+                |_, _| true,
+                |_| false,
+                |_| false,
+                |_| true,
+            );
             if rec {
                 self.touch_webkit(s, None);
             }
@@ -3744,6 +3866,7 @@ mod tests {
                 cookies,
                 storage_merges: vec![],
                 conflicts: 0,
+                moved_page_values: 0,
                 writing: true,
                 present,
                 still,
@@ -5296,6 +5419,7 @@ mod tests {
             site: site.into(),
             origin: None,
             to,
+            cause: CarryCause::Sync,
         };
         let c = |cookies| Carry {
             cookies,
@@ -5385,7 +5509,16 @@ mod tests {
             cs.iter().map(|c| (cookie_key(c), c.clone())).collect()
         };
         let run = |s: &BTreeMap<_, _>, d: &BTreeMap<_, _>, b: &Base, n, del| {
-            merge_into(s, d, b, fp, move |_, _| n, move |_| del, |_| true)
+            merge_into(
+                s,
+                d,
+                b,
+                fp,
+                move |_, _| n,
+                |_| false,
+                move |_| del,
+                |_| true,
+            )
         };
         let (source, dest) = (map(&[a.clone(), b.clone()]), map(&[b]));
         let merged = run(&source, &dest, &Base::new(), true, true);
@@ -5419,7 +5552,8 @@ mod tests {
         let cs = [acct.clone(), app.clone()];
         let base = cookie_base(&cs);
         let open = |k: &str| cookie_reaches_host(domain_of_key(k), "auth.a.com");
-        let gone = merge_site_cookies(&[], &cs, &base, 1.0, true, Chromium, open);
+        let wins = SourceWins::when_one_side_missing;
+        let gone = merge_site_cookies(&[], &cs, &base, 1.0, wins(true), Chromium, open);
         let ak = key(&app);
         assert_eq!(gone.drop, vec![(ak.clone(), app)]);
         assert!(
@@ -5427,7 +5561,7 @@ mod tests {
         );
 
         let merge = |s: &[PageCookie], d: &[PageCookie], b: &Base, n, to| {
-            merge_site_cookies(s, d, b, 1.0, n, to, |_| false)
+            merge_site_cookies(s, d, b, 1.0, wins(n), to, |_| false)
         };
         let first = ck("account", "new");
         let m = merge(from_ref(&first), &[], &Base::new(), false, Webkit);
@@ -5460,6 +5594,193 @@ mod tests {
                 assert_eq!((m.base, m.conflicts), (base.clone(), 1));
             }
         }
+    }
+
+    fn capture_webkit_writes() -> Rc<RefCell<Vec<PageCookie>>> {
+        let sent = Rc::new(RefCell::new(vec![]));
+        let seen = sent.clone();
+        let cb: WebKitWriteFixture = Box::new(move |cookies, _, _, submitted| {
+            let count = cookies.len() as u64;
+            seen.borrow_mut().extend(cookies);
+            submitted();
+            future::ready(Some(WebKitWritten {
+                cookies: count,
+                ..Default::default()
+            }))
+            .boxed_local()
+        });
+        WEBKIT_WRITE_FIXTURE.with(|cell| cell.replace(Some(cb)));
+        sent
+    }
+
+    fn signed_out_webkit_copy() -> (PageCookie, PageCookie) {
+        let session = login_cookie("NetflixId", "signed-in-session");
+        let secure = login_cookie("SecureNetflixId", "signed-in-secure");
+        read_ok(WebKitRead {
+            cookies: vec![login_cookie("NetflixId", "signed-out-visitor")],
+            ..Default::default()
+        });
+        (session, secure)
+    }
+
+    #[test]
+    fn moving_a_signed_in_page_to_webkit_replaces_the_signed_out_copy_webkit_kept() {
+        let _started = crate::telemetry::test_client::start_isolated(true);
+        let take = || ardia_telemetry::counts::take(consent_now().as_ref());
+        let _ = take();
+        let h = Harness::new("move-sign-in-over-webkit-copy");
+        let (session, secure) = signed_out_webkit_copy();
+        h.set_cookies(vec![session.clone(), secure]);
+        let sent = capture_webkit_writes();
+        let move_page = h
+            .app
+            .carry_sign_in(&h.tab, "https://app.test", Webkit, None);
+        let carried = block_on(ardia_telemetry::counts::counting_in(
+            consent_now(),
+            move_page,
+        ));
+        assert_eq!(carried, 2);
+        assert_eq!(
+            take()["site_data_moved_page_values_carried"].as_u64(),
+            Some(1)
+        );
+        let values: BTreeMap<String, String> = sent
+            .borrow()
+            .iter()
+            .map(|c| (c.name.clone(), c.value.clone()))
+            .collect();
+        assert_eq!(values["NetflixId"], "signed-in-session");
+        assert_eq!(values["SecureNetflixId"], "signed-in-secure");
+        h.ledger(|e| {
+            assert_eq!(
+                e.cookies.get(&cookie_key(&session)),
+                Some(&cookie_fingerprint(&session))
+            );
+            assert!(e.sites["app.test"].carried.get(Webkit).is_some());
+        });
+    }
+
+    fn shared_sign_in_webkit_since_lost(h: &Harness) -> PageCookie {
+        let (session, secure) = signed_out_webkit_copy();
+        h.set_cookies(vec![session.clone(), secure]);
+        h.ledger(|e| e.cookies.extend(cookie_base(from_ref(&session))));
+        session
+    }
+
+    #[test]
+    fn moving_a_page_into_webkit_replaces_a_shared_sign_in_webkit_since_lost() {
+        let h = Harness::new("move-over-drifted-webkit-copy");
+        let session = shared_sign_in_webkit_since_lost(&h);
+        let sent = capture_webkit_writes();
+        let move_page = h
+            .app
+            .carry_sign_in(&h.tab, "https://app.test", Webkit, None);
+        assert_eq!(block_on(move_page), 2);
+        let values: BTreeMap<String, String> = sent
+            .borrow()
+            .iter()
+            .map(|c| (c.name.clone(), c.value.clone()))
+            .collect();
+        assert_eq!(values["NetflixId"], "signed-in-session");
+        h.ledger(|e| {
+            assert_eq!(
+                e.cookies.get(&cookie_key(&session)),
+                Some(&cookie_fingerprint(&session))
+            );
+        });
+    }
+
+    #[test]
+    fn a_sync_carry_leaves_a_webkit_copy_that_drifted_from_a_shared_sign_in() {
+        let h = Harness::new("sync-keeps-drifted-webkit-copy");
+        shared_sign_in_webkit_since_lost(&h);
+        let sent = capture_webkit_writes();
+        let carried = block_on(h.carry("app.test", Webkit, Some("https://app.test".into())));
+        assert_eq!(carried.cookies, 1);
+        let names: Vec<String> = sent.borrow().iter().map(|c| c.name.clone()).collect();
+        assert_eq!(names, vec!["SecureNetflixId".to_owned()]);
+    }
+
+    #[test]
+    fn a_sync_carry_to_webkit_keeps_a_copy_both_engines_hold_and_carries_the_rest() {
+        let h = Harness::new("sync-keeps-webkit-rotation");
+        let (session, secure) = signed_out_webkit_copy();
+        h.set_cookies(vec![session.clone(), secure]);
+        let sent = capture_webkit_writes();
+        let carried = block_on(h.carry("app.test", Webkit, Some("https://app.test".into())));
+        assert_eq!(carried.cookies, 1);
+        let names: Vec<String> = sent.borrow().iter().map(|c| c.name.clone()).collect();
+        assert_eq!(names, vec!["SecureNetflixId".to_owned()]);
+        h.ledger(|e| assert!(!e.cookies.contains_key(&cookie_key(&session))));
+    }
+
+    #[test]
+    fn only_a_page_moving_into_webkit_with_no_webkit_copy_open_replaces_its_own_site_values() {
+        use CarryCause::{PageMove, Sync};
+        for (cause, to, open_in_dest, replaces) in [
+            (PageMove, Webkit, false, true),
+            (PageMove, Webkit, true, false),
+            (PageMove, Chromium, false, false),
+            (Sync, Webkit, false, false),
+            (Sync, Chromium, false, false),
+        ] {
+            for newer in [false, true] {
+                let wins = cause.source_wins(newer, to, open_in_dest, "app.test");
+                let within = if replaces {
+                    vec!["app.test".to_owned()]
+                } else {
+                    vec![]
+                };
+                assert_eq!(
+                    wins.both_present_within, within,
+                    "{cause:?} {to:?} {open_in_dest}"
+                );
+                assert_eq!(wins.one_side_missing, newer);
+            }
+        }
+
+        let wins = PageMove.source_wins(false, Webkit, false, "app.test");
+        let on = |d: &str, v: &str| domain_cookie(d, "sid", v);
+        for (domain, carried) in [
+            ("app.test", true),
+            (".app.test", true),
+            ("www.app.test", true),
+            ("accounts.hop.test", false),
+            (".hop.test", false),
+        ] {
+            let (chromium, webkit) = (on(domain, "signed-in"), on(domain, "signed-out"));
+            for (base, conflicts) in [(Base::new(), 1), (cookie_base(from_ref(&chromium)), 0)] {
+                let m = merge_site_cookies(
+                    from_ref(&chromium),
+                    from_ref(&webkit),
+                    &base,
+                    now_ms() / 1000.0,
+                    wins.clone(),
+                    Webkit,
+                    |_| false,
+                );
+                let put = if carried {
+                    vec![(cookie_key(&chromium), chromium.clone())]
+                } else {
+                    vec![]
+                };
+                assert_eq!((m.put, m.conflicts), (put, conflicts), "{domain}");
+            }
+        }
+    }
+
+    #[test]
+    fn moving_a_signed_out_webkit_page_to_chromium_keeps_the_chromium_sign_in() {
+        let h = Harness::new("move-signed-out-to-chromium");
+        let (session, _) = signed_out_webkit_copy();
+        h.set_cookies(vec![session]);
+        h.accept(&[]);
+        let move_page = h
+            .app
+            .carry_sign_in(&h.tab, "https://app.test", Chromium, None);
+        let carried = block_on(move_page);
+        assert_eq!(carried, 0);
+        assert!(!h.sent_same_sites().contains_key("NetflixId"));
     }
 
     #[test]

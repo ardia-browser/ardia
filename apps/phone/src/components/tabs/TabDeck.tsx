@@ -7,7 +7,7 @@ import { GlassPrivacy } from "../ui/LookViews";
 import { useDeckOwnsBar, useSheet, useSurface } from "../../state/browse/hooks";
 import { useHeldDeckOrder, useHeldRootSize, useHeldSearchOpen } from "../../state/browse/deckHold";
 import { beginInteraction, countRender, INTERACTION_WINDOW_MS, interactionPerfEnabled, markNextUiFrame, markTiming } from "../../state/app/interactionPerf";
-import { Keyboard, Platform, StyleSheet, useWindowDimensions, View, type ViewInstance } from "react-native";
+import { Keyboard, Platform, Pressable, StyleSheet, useWindowDimensions, View, type ViewInstance } from "react-native";
 import type { Rect } from "../../lib/menuPlace";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { DeckPark } from "@ardia/phone-native";
@@ -19,10 +19,13 @@ import { labTrace, markShownFrame, traceSlice } from "../../platform/lab";
 import { measuredOr } from "../../state/app/rootSize";
 import {
   DECK,
+  DECK_NEW_TAB_BUTTON,
   deckCardAt,
   deckCloseAt,
   deckCurtain,
   deckGeometry,
+  deckNewTabPosition,
+  deckSlot,
   archiveCardEdgeY,
   deckScrollActionTarget,
   DECK_CHROME_FROM,
@@ -30,7 +33,6 @@ import {
   deckLeading,
   deckIsTap,
   deckDragKind,
-  DECK_LIFT_RESISTANCE,
   deckLift,
   deckUnlift,
   deckScrollDuringDrag,
@@ -80,7 +82,11 @@ import {
 } from "../../state/browse/store";
 import { menuOpenedHaptic } from "../../state/browse/tabMenus";
 import { useCanReopen, useHasArchivedTabs, useIncognito, usePrivateCount, useShownSpace } from "../../state/tabs/hooks";
-import { archiveCardLayout, chromeLayout, ConfirmSheet, deckChromeLayout, DeckLookBackdrop, DeckLookBackdropBase, FrostSource, GlassSource, measureAnchor, Menu, menuExitMs, MenuFloorProvider, moveTo, pointPlacer, Portal, ScrollActions, Shade, space, tabsCurve, tabsLayout, tabsMotion, type Confirmation, type MenuItem, useDesign, useFocusReturn, useReduceMotion, usesGlass, useTheme } from "../ui";
+import { archiveCardLayout, capsule, chromeLayout, ConfirmSheet, deckChromeLayout, DeckLookBackdrop, DeckLookBackdropBase, FrostSource, GlassSource, measureAnchor, Menu, menuExitMs, MenuFloorProvider, moveTo, PlateSymbol, pointPlacer, Portal, PressInPlace, ScrollActions, Shade, space, Symbol, tabsCurve, tabsLayout, tabsMotion, type Confirmation, type MenuItem, useBackdropDark, useDesign, useFocusReturn, useReduceMotion, usesGlass, useTheme } from "../ui";
+import { PressedGlyph } from "../ui/PressInPlace";
+import { ChromeGlass } from "../browsing/ChromeGlass";
+import { withAlpha } from "../../lib/color";
+import { MATERIAL_STATE } from "../ui/materialRoles";
 import { openSettings } from "../../state/settings/hooks";
 import { confirmInSheet, nativeMenus } from "../ui/MenuTrigger";
 import { useSyncEnabled } from "../../state/sync/hooks";
@@ -96,6 +102,10 @@ import { hideArchiveCard, offerArchiveCard, offerArchiveCardNow, showArchiveCard
 import { sendDeckCommand, takeDeckCommand, useDeckCommand } from "../../state/browse/deckCommands";
 import { ArchiveIntervalCard } from "./ArchiveIntervalCard";
 import { DeckBottomBar } from "./DeckBottomBar";
+import { SpaceBackdropBlend, SpaceDots, SpacePeek, spaceNeighbours, useSpacePager } from "./SpacePager";
+import { useScreenReader } from "../ui/contrast";
+import { spaceSwipeSlides } from "../../lib/spacePaging";
+import { useSync } from "../../state/sync/store";
 import { useBottomBarLayout } from "../ui/useBottomBarLayout";
 import { DeckHeader, deckHeaderBottom } from "./DeckHeader";
 import { DeckStripCurtain } from "./DeckStripCurtain";
@@ -105,7 +115,7 @@ import { linearGradientCss } from "../../lib/gradient";
 import { DeckEmpty, IncognitoChip } from "./DeckChrome";
 import { MaterialDeckCard } from "./MaterialDeckCard";
 import { MaterialDeckBackdrop, MaterialDeckChrome, MaterialDeckEmpty } from "./MaterialDeckChrome";
-import { MATERIAL_DECK, materialBottomRowCenter, materialCloseAt, materialDeckGeometry } from "./MaterialDeckLayout";
+import { MATERIAL_DECK, materialBottomRowCenter, materialCloseAt, materialDeckGeometry, useDeckScheme } from "./MaterialDeckLayout";
 import { materialDuration, materialMove, materialSize } from "../ui/materialTokens";
 import { PageBarGhost } from "../browsing/PageBarGhost";
 import { materialMenuWidth } from "../ui/MaterialSurfaces";
@@ -201,6 +211,9 @@ export const TabDeck = memo(function TabDeck() {
   useEffect(() => labTrace(`PAGELAB deck frame ${Math.round(width)}x${Math.round(height)} window ${Math.round(window.width)}x${Math.round(window.height)} insets ${insets.top}/${insets.bottom}`), [width, height, window.width, window.height, insets.top, insets.bottom]);
   const [deckHeight, setDeckHeight] = useState(height);
   const shownSpace = useShownSpace();
+  const spaceShown = useRef(shownSpace);
+  const syncedShown = useRef(shown);
+  const spaceChanged = shown && syncedShown.current && spaceShown.current !== shownSpace;
   const [needle, setNeedle] = useState("");
   const sideTabs = useMemo(() => (sided ? allTabs.filter((tab) => tab.isPrivate === side) : allTabs), [allTabs, sided, side]);
   const live = useMemo(() => (needle ? sideTabs.filter((tab) => tabMatchesQuery(tab, needle)) : sideTabs), [sideTabs, needle]);
@@ -223,7 +236,8 @@ export const TabDeck = memo(function TabDeck() {
       cardsOpacity: shown && index >= 0 ? 1 : 0,
     };
   });
-  const [order, setOrder] = useState<string[]>(first.ids);
+  const [storedOrder, setOrder] = useState<string[]>(first.ids);
+  const order = useMemo(() => (spaceChanged ? live.map((tab) => tab.id) : storedOrder), [spaceChanged, live, storedOrder]);
   const [phase, setPhase] = useState<Phase>(first.phase);
   const [menu, setMenu] = useState<"plus" | "chip" | null>(null);
   const [chromeMenu, setChromeMenu] = useState(false);
@@ -243,12 +257,13 @@ export const TabDeck = memo(function TabDeck() {
   }, [shown]);
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   if (cardMenu && !order.includes(cardMenu.id)) setCardMenu(null);
-  const [leavingCards, setLeavingCards] = useState<LeavingCard[]>(NO_LEAVING_CARDS);
+  const [storedLeavingCards, setLeavingCards] = useState<LeavingCard[]>(NO_LEAVING_CARDS);
+  const leavingCards = spaceChanged ? NO_LEAVING_CARDS : storedLeavingCards;
   const leavingIds = useRef(new Set<string>());
-  const [anchor, setAnchor] = useState(() => focusedIndex(first.scroll, first.ids.length));
+  const [storedAnchor, setAnchor] = useState(() => focusedIndex(first.scroll, first.ids.length));
+  const anchor = spaceChanged ? initialDeckScroll(order.length) : storedAnchor;
   const [gridLayer, setGridLayer] = useState(grid);
   const [stackLayer, setStackLayer] = useState(!grid);
-  const syncedShown = useRef(shown);
   const syncedTabs = useRef(sideTabs);
   if (side !== wantedSide && (!shown || syncedShown.current !== shown)) setSide(wantedSide);
   const pulledIn = useRef(false);
@@ -331,7 +346,8 @@ export const TabDeck = memo(function TabDeck() {
   const tabs = useMemo(() => new Map(live.map((t) => [t.id, t])), [live]);
   const shownIds = useMemo(() => deckShownIds(order, leavingCards), [order, leavingCards]);
   const contained = containedDeckScroll();
-  const DeckCardView = contained ? ContainedDeckCard : material ? MaterialDeckCard : DeckCard;
+  const PeekCardView = material ? MaterialDeckCard : DeckCard;
+  const DeckCardView = contained ? ContainedDeckCard : PeekCardView;
   const pulling = pulled.pulling;
   const waking = pulled.waking;
   const pulledSlide = pulled.revealProgress;
@@ -343,6 +359,16 @@ export const TabDeck = memo(function TabDeck() {
   );
   const sideFade = useSharedValue(1);
   const sideFadeStyle = useAnimatedStyle(() => ({ opacity: sideFade.value }));
+  const screenReader = useScreenReader();
+  const deckSpaces = useSync((state) => state.view.profiles);
+  const barBlocked = phase.kind !== "settled" || openingCard !== null || menu !== null || chromeMenu || cardMenu !== null || confirmation !== null || deckSheet !== null || trayOpen;
+  const swipeSlides = spaceSwipeSlides(grid, reduceMotion);
+  const { shift: spaceShift, dots: spaceDots, gesture: spaceSwipe, entered: spaceEntered, canSwipe } = useSpacePager(
+    deckSpaces, shownSpace, width, sided && syncEnabled && shown && !incognito && !side && !screenReader && !barBlocked && !needle, swipeSlides,
+  );
+  const neighbours = useMemo(() => spaceNeighbours(deckSpaces, shownSpace), [deckSpaces, shownSpace]);
+  const peekSpaces = canSwipe && swipeSlides;
+  const spaceShiftStyle = useAnimatedStyle(() => ({ transform: [{ translateX: spaceShift.value }] }));
   const handedOverAway = useSharedValue(0);
   const parked = pulls && !shown;
   const handOverStyle = useAnimatedStyle(() => ({ transform: [{ translateX: handedOverAway.value * HANDED_OVER_AWAY + (parked && !waking.value ? HANDED_OVER_AWAY : 0) }] }), [parked]);
@@ -351,7 +377,8 @@ export const TabDeck = memo(function TabDeck() {
   }, [shown]);
   const cardsStyle = useAnimatedStyle(() => {
     const pose = deckEnterPose(deckEnterReveal({ pulling: pulling.value, warm: deckPull.warm.value, liveTurn: deckLive.value, reveal: deckReveal.value }));
-    const transform = pose ? [{ translateY: pose.translateY }, { scale: pose.scale }] : [];
+    const shift = { translateX: spaceShift.value };
+    const transform = pose ? [shift, { translateY: pose.translateY }, { scale: pose.scale }] : [shift];
     if (!redesigned) return { opacity: cardsOpacity.value, transform };
     return { opacity: waking.value ? 1 : cardsOpacity.value * sideFade.value, transform };
   }, [redesigned]);
@@ -415,7 +442,6 @@ export const TabDeck = memo(function TabDeck() {
   const chipStyle = useAnimatedStyle(() => ({ opacity: dragIndex.value >= 0 ? 0 : deckChromeOpacity(positionProgress.value) }));
 
   const searchedFor = useRef(needle);
-  const spaceShown = useRef(shownSpace);
   const sideShown = useRef(side);
   const sideLeaving = useRef(false);
   const sideEntering = useRef(false);
@@ -653,29 +679,37 @@ export const TabDeck = memo(function TabDeck() {
     };
   }, [shown, wantedSide, side]);
 
+  useLayoutEffect(() => {
+    if (!spaceChanged) return;
+    runOnUI(releaseLiveDeckPreview)(deckTurn.live.value);
+    spaceEntered(spaceShown.current, shownSpace);
+    spaceShown.current = shownSpace;
+    sideShown.current = side;
+    searchedFor.current = needle;
+    replaceCards(order, new Set(allTabs.map((tab) => tab.id)), anchor);
+    offerArchiveAgain(sideTabs.length);
+    if (sideLeaving.current && side === wantedSide) {
+      sideLeaving.current = false;
+      sideFade.value = withTiming(1, { duration: tabsMotion.fade });
+    }
+  }, [spaceChanged, shownSpace]);
+
   useEffect(() => {
-    if (!shown) return;
+    if (!shown || spaceChanged) return;
     const ids = live.flatMap((t) => (leavingIds.current.has(t.id) ? [] : [t.id]));
     const alive = new Set(allTabs.map((t) => t.id));
-    if (spaceShown.current !== shownSpace) {
-      runOnUI(releaseLiveDeckPreview)(deckTurn.live.value);
-      spaceShown.current = shownSpace;
-      sideShown.current = side;
-      searchedFor.current = needle;
-      showNewSpace(ids, alive);
-      if (sideLeaving.current && side === wantedSide) {
-        sideLeaving.current = false;
-        sideFade.value = withTiming(1, { duration: tabsMotion.fade });
-      }
-      return;
-    }
     if (sideShown.current !== side) {
       runOnUI(releaseLiveDeckPreview)(deckTurn.live.value);
       sideScrolls.current[sideShown.current ? "incognito" : "normal"] = scroll.value;
       sideShown.current = side;
       searchedFor.current = needle;
       const kept = sideScrolls.current[side ? "incognito" : "normal"];
-      showSide(ids, alive, kept === null ? initialDeckScroll(ids.length) : Math.min(Math.max(kept, 0), Math.max(ids.length - 1, 0)), sideLeaving.current);
+      replaceCards(ids, alive, kept === null ? initialDeckScroll(ids.length) : Math.min(Math.max(kept, 0), Math.max(ids.length - 1, 0)));
+      if (sideLeaving.current) sideEntering.current = true;
+      else {
+        cardsOpacity.value = 0;
+        cardsOpacity.value = withTiming(1, { duration: tabsMotion.fade });
+      }
       sideLeaving.current = false;
       if (!side && offerArchiveAgain(sideTabs.length)) countUsage("archive_card_reoffers");
       return;
@@ -691,7 +725,7 @@ export const TabDeck = memo(function TabDeck() {
     moveCards(next, after, after - before, expanded, phase.id !== null && coverPending.current !== phase.id, reduceMotion, null);
     setAnchor(Math.round(after));
     setOrder(next);
-  }, [live]);
+  }, [live, shownSpace]);
 
   useEffect(() => {
     if (!sideEntering.current) return;
@@ -700,34 +734,13 @@ export const TabDeck = memo(function TabDeck() {
     sideFade.value = withTiming(1, { duration: tabsMotion.fade });
   }, [order]);
 
-  const showNewSpace = (ids: string[], alive: ReadonlySet<string>) => {
-    showSide(ids, alive, initialDeckScroll(ids.length));
-    offerArchiveAgain(sideTabs.length);
-  };
-
   const offerArchiveAgain = (openTabs: number) => !archiveOffered && !redesigned && offerArchiveCard(openTabs);
 
-  const showSide = (ids: string[], alive: ReadonlySet<string>, to: number, faded = false) => {
+  const replaceCards = (ids: string[], alive: ReadonlySet<string>, to: number) => {
     for (const id of hidden.current) if (!alive.has(id)) hidden.current.delete(id);
-    runOnUI((next: readonly string[], at: number) => {
-      "worklet";
-      fromSlots.value = {};
-      shiftBy.value = 0;
-      leaving.value = {};
-      cancelAnimation(flyClock);
-      dragIndex.value = -1;
-      dragLift.value = 0;
-      orderIds.value = next;
-      scroll.value = at;
-      gap.value = 1;
-    })(ids, to);
+    placeCards(ids, to);
     leavingIds.current.clear();
     setLeavingCards(NO_LEAVING_CARDS);
-    if (faded) sideEntering.current = true;
-    else {
-      cardsOpacity.value = 0;
-      cardsOpacity.value = withTiming(1, { duration: tabsMotion.fade });
-    }
     setAnchor(to);
     setOrder(ids);
   };
@@ -1175,9 +1188,9 @@ export const TabDeck = memo(function TabDeck() {
     flownOff(id, index, spec, next, after);
   };
 
-  const flySpec = (index: number, count: number, startLift: number, velocity: number): DeckLeave => {
+  const flySpec = (index: number, count: number, startLift: number, velocity: number, direction: -1 | 1 = -1): DeckLeave => {
     "worklet";
-    const away = deckFlyAway(g, 0);
+    const away = deckFlyAway(g, 0, direction);
     return { at: index, z: leavingZ(index), t0: 0, lift: startLift, away, push: deckFlyPush(velocity, startLift, away), response: tabsMotion.cardFlyAway, fadeMs: reduceMotion ? tabsMotion.fade : 0, last: index === count - 1 };
   };
 
@@ -1359,7 +1372,7 @@ export const TabDeck = memo(function TabDeck() {
             const ids = orderIds.value;
             const id = ids[card];
             if (id !== undefined && !(id in leaving.value)) {
-              const spec = flySpec(card, ids.length, dragLift.value, e.velocityY);
+              const spec = flySpec(card, ids.length, dragLift.value, e.velocityY, totalLift > 0 ? 1 : -1);
               const next = ids.filter((other) => other !== id);
               const before = scroll.value;
               const after = deckScrollAfterChange(ids, next, before, false);
@@ -1368,8 +1381,7 @@ export const TabDeck = memo(function TabDeck() {
             }
             runOnJS(touchChanged)(false);
           } else {
-            const releaseVelocity = dragLift.value > 0 ? e.velocityY * DECK_LIFT_RESISTANCE : e.velocityY;
-            dragLift.value = withSpring(0, { ...tabsMotion.release, velocity: releaseVelocity, overshootClamping: true }, (finished) => {
+            dragLift.value = withSpring(0, { ...tabsMotion.release, velocity: e.velocityY, overshootClamping: true }, (finished) => {
               if (finished) dragIndex.value = -1;
               if (!panActive.value) runOnJS(touchChanged)(false);
             });
@@ -1581,6 +1593,9 @@ export const TabDeck = memo(function TabDeck() {
     }),
     [],
   );
+  const peekEmpty = material
+    ? <MaterialDeckEmpty centerY={g.cardCenterY} showsArchive={false} onArchive={openArchive} incognito={false} />
+    : <DeckEmpty centerY={g.cardCenterY} showsArchive={false} onArchive={openArchive} />;
   const crossfade = reduceMotion ? tabGridMotion.crossfadeReduced : tabGridMotion.crossfade;
   const privateLook = redesigned && incognito;
   const [privateBackdrop, setPrivateBackdrop] = useState<DeckPrivateBackdrop>(privateLook ? "instant" : null);
@@ -1645,6 +1660,12 @@ export const TabDeck = memo(function TabDeck() {
             <DeckLookBackdropBase />
             <FrostSource name={DECK_FROST} style={StyleSheet.absoluteFill} pointerEvents="none">
               <DeckLookBackdrop baseOutside />
+              {peekSpaces ? (
+                <>
+                  <SpaceBackdropBlend space={neighbours.before} side={-1} shift={spaceShift} width={width}><DeckLookBackdrop /></SpaceBackdropBlend>
+                  <SpaceBackdropBlend space={neighbours.after} side={1} shift={spaceShift} width={width}><DeckLookBackdrop /></SpaceBackdropBlend>
+                </>
+              ) : null}
               {redesigned && darkLook ? <View testID="deckDarkDepth" pointerEvents="none" style={[StyleSheet.absoluteFill, { experimental_backgroundImage: linearGradientCss(deckLook.darkDepth, false, 0, 0) }]} /> : null}
               {privateBackdrop ? (
                 <MotionView
@@ -1710,6 +1731,29 @@ export const TabDeck = memo(function TabDeck() {
               }))}
             </Animated.View>
           </GestureDetector>
+          {peekSpaces ? (
+            <>
+              <SpacePeek space={neighbours.before} side={-1} shift={spaceShift} width={width} geometry={g} motion={motion} Card={PeekCardView} empty={peekEmpty} />
+              <SpacePeek space={neighbours.after} side={1} shift={spaceShift} width={width} geometry={g} motion={motion} Card={PeekCardView} empty={peekEmpty} />
+            </>
+          ) : null}
+          {!grid && count > 0 && !needle ? (
+            <DeckAfterLastNewTab
+              geometry={g}
+              motion={motion}
+              chromeOpacity={chromeOpacity}
+              cardsOpacity={cardsOpacity}
+              sideFade={sideFade}
+              spaceShift={spaceShift}
+              waking={waking}
+              active={shown && phase.kind === "settled" && !grid && openingCard === null}
+              redesigned={redesigned}
+              material={material}
+              incognito={material ? incognito : side}
+              opensIncognito={incognito}
+              onPress={newTab}
+            />
+          ) : null}
         </ScrollActions>
         </StackLayer>
         {curtain && !grid ? <DeckStripCurtain curtain={curtain} width={g.width} height={g.height} expandedIndex={motion.expandedIndex} scaleProgress={motion.scaleProgress} reduceMotion={reduceMotion} darkDepth={redesigned && darkLook} incognito={privateLook} /> : null}
@@ -1730,25 +1774,29 @@ export const TabDeck = memo(function TabDeck() {
           >
             <Animated.View testID="tabGridPull" style={[StyleSheet.absoluteFill, gridPullStyle]} pointerEvents="box-none">
               <Animated.View testID="tabGridSide" style={[StyleSheet.absoluteFill, sideFadeStyle]} pointerEvents="box-none" collapsable={false}>
-                <TabGrid tabs={gridTabs} selectedId={heldSelected} geometry={g} reduceMotion={reduceMotion} shown={shown} covering={pulled.covering} places={gridPlaces} onFocusFrame={gridFocused} onOpen={cardActions.openTab} onClose={cardActions.closeTab} onMove={needle ? undefined : moveTabBefore} />
+                <TabGrid tabs={gridTabs} selectedId={heldSelected} geometry={g} reduceMotion={reduceMotion} shown={shown} incognito={side} opensIncognito={incognito} covering={pulled.covering} places={gridPlaces} onFocusFrame={gridFocused} onOpen={cardActions.openTab} onClose={cardActions.closeTab} onMove={needle ? undefined : moveTabBefore} onNewTab={needle ? undefined : newTab} />
               </Animated.View>
             </Animated.View>
           </MotionView>
         ) : null}
         {grid ? <GridGrowingTile tab={growingTile} geometry={g} /> : null}
         {!count && !leavingCards.length && phase.kind === "settled" ? (
-          material ? <MaterialDeckEmpty centerY={g.cardCenterY} showsArchive={hasArchive} onArchive={openArchive} searching={needle !== ""} incognito={incognito} /> : <DeckEmpty centerY={g.cardCenterY} showsArchive={hasArchive && !redesigned} onArchive={openArchive} query={needle} incognito={side} />
+          <Animated.View style={[StyleSheet.absoluteFill, spaceShiftStyle]} pointerEvents="box-none">
+            {material ? <MaterialDeckEmpty centerY={g.cardCenterY} showsArchive={hasArchive} onArchive={openArchive} searching={needle !== ""} incognito={incognito} /> : <DeckEmpty centerY={g.cardCenterY} showsArchive={hasArchive && !redesigned} onArchive={openArchive} query={needle} incognito={side} />}
+          </Animated.View>
         ) : null}
         {archiveCard && phase.kind === "settled" && !grid ? <ArchiveIntervalCard edgeY={archiveCardEdgeY(material ? { ...g, barCenterY: g.height - materialBottomRowCenter(insets.bottom) } : g, archiveCardLayout.aboveBarCenter)} /> : null}
         {openingCard && tabs.get(openingCard.id) ? <OpeningCard key={openingCard.id} tab={tabs.get(openingCard.id)!} geometry={g} centerX={openingCard.x} centerY={openingCard.y} growsAtMount={openingCard.path === "coveringCard"} endsSquare={openingCard.path === "coveringCard"} onGrowing={() => openingCardGrowing(openingCard.id)} onLanded={openingCard.path === "coveringCard" ? () => landCoveringCard(openingCard.id) : undefined} /> : null}
         {Platform.OS === "android" && !pulls && !(material && materialBarHosted) && phase.id && (phase.kind === "opening" || (phase.kind === "closing" && openPath.current === "deckCard")) && tabs.get(phase.id) ? <PageBarGhost tab={tabs.get(phase.id)!} positionProgress={positionProgress} /> : null}
         <MotionView testID="deckChromeFade" style={StyleSheet.absoluteFill} pointerEvents="box-none" to={{ opacity: openingCard ? 0 : 1 }} motion={openingCard ? OPENING_CARD_MOTION : CHROME_BACK}>
+        {canSwipe ? <SpaceDots spaces={deckSpaces} current={shownSpace} dark={darkLook} dots={spaceDots} top={g.barCenterY - SPACE_DOTS_ABOVE_BAR} /> : null}
         {material ? (
           <Animated.View testID="materialDeckChrome" style={StyleSheet.absoluteFill} pointerEvents={phase.kind === "settled" ? "box-none" : "none"} collapsable={false} importantForAccessibility={phase.kind === "settled" ? "auto" : "no-hide-descendants"} animatedProps={materialChromeOwnership} accessibilityElementsHidden={phase.kind !== "settled"}>
               <MaterialDeckChrome
                 shown={shown}
                 inputFenced={cardGrowsNow}
-                barBlocked={phase.kind !== "settled" || openingCard !== null || menu !== null || chromeMenu || cardMenu !== null || confirmation !== null || deckSheet !== null || trayOpen}
+                barBlocked={barBlocked}
+                spaceSwipe={spaceSwipe}
                 safeTop={g.safeTop}
                 safeSide={g.safeSide}
                 safeBottom={insets.bottom}
@@ -1786,6 +1834,8 @@ export const TabDeck = memo(function TabDeck() {
                   </HeldChrome>}
                   <HeldChrome held={chromeGlassHeld} style={heldBarStyle}>
                     <DeckBottomBar
+                      spaceSwipe={spaceSwipe}
+                      spaceSwipeActive={canSwipe}
                       searchOpener={searchOpener}
                       moreOpener={moreOpener}
                       spacesOpener={spacesOpener}
@@ -1864,6 +1914,102 @@ export const TabDeck = memo(function TabDeck() {
   );
 });
 
+function DeckAfterLastNewTab({
+  geometry: g,
+  motion,
+  chromeOpacity,
+  cardsOpacity,
+  sideFade,
+  spaceShift,
+  waking,
+  active,
+  redesigned,
+  material,
+  incognito,
+  opensIncognito,
+  onPress,
+}: {
+  geometry: DeckGeometry;
+  motion: DeckMotion;
+  chromeOpacity: Reads<number>;
+  cardsOpacity: Reads<number>;
+  sideFade: Reads<number>;
+  spaceShift: Reads<number>;
+  waking: Reads<boolean>;
+  active: boolean;
+  redesigned: boolean;
+  material: boolean;
+  incognito: boolean;
+  opensIncognito: boolean;
+  onPress: () => void;
+}) {
+  const label = opensIncognito ? actionWords.newIncognitoTab : actionWords.newTab;
+  const poseStyle = useAnimatedStyle(() => {
+    const ids = motion.orderIds.value;
+    const lastIndex = ids.length - 1;
+    const lastId = lastIndex >= 0 ? ids[lastIndex] : undefined;
+    const lastSlot = lastId !== undefined ? deckSlot(lastId, lastIndex, motion.fromSlots.value, motion.shiftBy.value, motion.gap.value) : lastIndex;
+    const pos = deckNewTabPosition(g, ids.length, motion.scroll.value, lastSlot);
+    const settled = motion.phase.value === DECK_PHASE.settled;
+    const cardFade = redesigned ? (waking.value ? 1 : cardsOpacity.value * sideFade.value) : cardsOpacity.value;
+    return {
+      opacity: pos.visible && settled ? chromeOpacity.value * cardFade : 0,
+      transform: [{ translateX: pos.x + spaceShift.value }, { translateY: pos.y }],
+    };
+  }, [g, motion, chromeOpacity, cardsOpacity, sideFade, spaceShift, waking, redesigned]);
+  const ownership = useAnimatedProps<{ pointerEvents: "box-none" | "none"; importantForAccessibility: "auto" | "no-hide-descendants" }>(() => {
+    const open = active && motion.phase.value === DECK_PHASE.settled;
+    return { pointerEvents: open ? "box-none" : "none", importantForAccessibility: open ? "auto" : "no-hide-descendants" };
+  }, [active, motion]);
+  return (
+    <Animated.View
+      testID="deckAfterLastNewTabSlot"
+      collapsable={false}
+      pointerEvents={active ? "box-none" : "none"}
+      importantForAccessibility={active ? "auto" : "no-hide-descendants"}
+      animatedProps={ownership}
+      accessibilityElementsHidden={!active}
+      style={[styles.afterLastNewTab, poseStyle]}
+    >
+      {material ? (
+        <MaterialDeckNewTabButton incognito={incognito} label={label} onPress={onPress} />
+      ) : (
+        <GlassDeckNewTabButton incognito={incognito} label={label} onPress={onPress} />
+      )}
+    </Animated.View>
+  );
+}
+
+function MaterialDeckNewTabButton({ incognito, label, onPress }: { incognito: boolean; label: string; onPress: () => void }) {
+  const scheme = useDeckScheme(incognito);
+  return (
+    <Pressable
+      testID="deckAfterLastNewTab"
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      android_ripple={{ color: withAlpha(scheme.onSecondaryContainer, MATERIAL_STATE.pressed), foreground: true }}
+      onPressIn={haptics.barPress}
+      onPress={onPress}
+      style={[styles.afterLastNewTabPlate, { backgroundColor: scheme.secondaryContainer }]}
+    >
+      <Symbol name="plus" size={materialSize.icon} color={scheme.onSecondaryContainer} />
+    </Pressable>
+  );
+}
+
+function GlassDeckNewTabButton({ incognito, label, onPress }: { incognito: boolean; label: string; onPress: () => void }) {
+  const dark = useBackdropDark("deck", incognito);
+  return (
+    <PressInPlace label={label} onPress={onPress} onPressIn={haptics.barPress} dims="glyph" scales={false} round style={styles.afterLastNewTabButton}>
+      <ChromeGlass testID="deckAfterLastNewTab" shape="circle" cornerRadius={AFTER_LAST_NEW_TAB_CORNER} incognito={incognito} dark={dark} style={styles.afterLastNewTabPlate}>
+        <PressedGlyph style={styles.afterLastNewTabGlyph}>
+          <PlateSymbol name="plus" size={AFTER_LAST_NEW_TAB_GLYPH} role="label" />
+        </PressedGlyph>
+      </ChromeGlass>
+    </PressInPlace>
+  );
+}
+
 function DeckHitMark({ control }: { control: (typeof DECK_HIT_LABELS)[number] }) {
   const label = `deck-hit:${control}`;
   const shown = useAnimatedStyle(() => ({ opacity: deckHitMark.value === label ? 1 : 0 }));
@@ -1919,6 +2065,7 @@ const dismissKeyboard = () => Keyboard.dismiss();
 const flickTick = () => haptics.tap();
 
 const DECK_FROST = "deck";
+const SPACE_DOTS_ABOVE_BAR = 52;
 const SHOWN = { opacity: 1 };
 const HIDDEN = { opacity: 0 };
 const HANDOVER_CAP_MS = 250;
@@ -1948,12 +2095,18 @@ const deckWindow = (at: number, count: number) => `${Math.max(0, at - DECK_MOUNT
 const BACKDROP_LEAD = 1.4;
 const FLY_CLOCK_SPAN_MS = 600_000;
 const LEAVE_SLACK_MS = 34;
+const AFTER_LAST_NEW_TAB_CORNER = capsule(DECK_NEW_TAB_BUTTON);
+const AFTER_LAST_NEW_TAB_GLYPH = 18;
 
 const styles = StyleSheet.create({
   touch: { position: "absolute", left: 0, right: 0, top: 0 },
   bar: { position: "absolute", left: 0, right: 0 },
   hidden: { display: "none" },
   parked: { transform: [{ translateX: HANDED_OVER_AWAY }] },
+  afterLastNewTab: { position: "absolute", left: 0, top: 0, width: DECK_NEW_TAB_BUTTON, height: DECK_NEW_TAB_BUTTON },
+  afterLastNewTabButton: { width: DECK_NEW_TAB_BUTTON, height: DECK_NEW_TAB_BUTTON, alignItems: "center", justifyContent: "center" },
+  afterLastNewTabPlate: { width: DECK_NEW_TAB_BUTTON, height: DECK_NEW_TAB_BUTTON, borderRadius: AFTER_LAST_NEW_TAB_CORNER, overflow: "hidden", alignItems: "center", justifyContent: "center" },
+  afterLastNewTabGlyph: { alignItems: "center", justifyContent: "center" },
 });
 
 function CardMenuAt({ items, privately, at, control, floor, screen, onDismiss }: { items: MenuItem[]; privately: boolean; at: { x: number; y: number }; control?: Rect; floor: number; screen: { width: number; height: number }; onDismiss: (chosen?: boolean) => void }) {

@@ -41,7 +41,7 @@ import { EmptyState } from "../settings/SettingsKit";
 import { MenuTrigger, confirmInSheet } from "../ui/MenuTrigger";
 import { actionWords, dismissWords, listWords } from "../../lib/sharedWords";
 import { listSheetWords } from "./listSheetWords";
-import { ActionButton, ConfirmSheet, Favicon, iconRoles, LoadingState, NoResultsState, FloatingMenu, font, LookBackdrop, radius, space, SwipeToDelete, Symbol, tabsLayout, tabsMotion, useSheetFrame, useTheme, type Confirmation, type MenuItem, type SymbolName, Tappable, FieldAccessory, controlSize, smoothCorners } from "../ui";
+import { ActionButton, ConfirmSheet, Favicon, iconRoles, LoadingState, NoResultsState, FloatingMenu, font, LookBackdrop, radius, space, SwipeToDelete, Symbol, tabsLayout, tabsMotion, useSheetFrame, useTheme, type Confirmation, type MenuItem, type SymbolName, Press, FieldAccessory, controlSize, smoothCorners } from "../ui";
 import { libraryLayout, listRowLayout } from "./listSheetTokens";
 
 const AnimatedSectionList = Animated.createAnimatedComponent(SectionList) as unknown as typeof SectionList;
@@ -157,22 +157,22 @@ export function LibraryView() {
       <View style={[styles.column, { paddingTop: frame ? 0 : insets.top }]}>
         <View style={styles.top}>
           {folderKey ? (
-            <Tappable kind="icon" label="Back" onPress={popLibraryPage} style={styles.topButton}>
+            <Press kind="icon" label="Back" onPress={popLibraryPage} style={styles.topButton}>
               <Symbol name="chevronLeft" size={20} color={theme.spaceAccentInk} />
-            </Tappable>
+            </Press>
           ) : (
-            <Tappable kind="text" label={dismissWords.done} onPress={closeLibrary} style={styles.topButton}>
+            <Press kind="text" label={dismissWords.done} onPress={closeLibrary} style={styles.topButton}>
               <Text style={[font.body, styles.bold, { color: theme.spaceAccentInk }]}>{dismissWords.done}</Text>
-            </Tappable>
+            </Press>
           )}
           <Text accessibilityRole="header" numberOfLines={1} style={[font.body, styles.bold, styles.title, { color: theme.label }]}>
             {folderKey ? folder?.title || "Untitled Folder" : LIBRARY_NAMES[section]}
           </Text>
           <MenuTrigger items={items} trigger="tap" place={{ right: space.s, width: Math.min(tabsLayout.menuWidth, width - space.l) }}>
             {({ onPress }) => (
-              <Tappable kind="icon" label={actionWords.more} onPress={onPress ?? (() => undefined)} style={[styles.topButton, styles.end]}>
+              <Press kind="icon" label={actionWords.more} onPress={onPress ?? (() => undefined)} style={[styles.topButton, styles.end]}>
                 <Symbol name={iconRoles.more} size={22} color={theme.spaceAccentInk} />
-              </Tappable>
+              </Press>
             )}
           </MenuTrigger>
         </View>
@@ -194,7 +194,7 @@ function Switcher({ section }: { section: LibrarySection }) {
       {LIBRARY_SECTIONS.map((item) => {
         const selected = item === section;
         return (
-          <Tappable
+          <Press
             key={item}
             kind="icon"
             testID={`librarySection:${item}`}
@@ -207,7 +207,7 @@ function Switcher({ section }: { section: LibrarySection }) {
             <View testID={`librarySectionFace:${item}`} style={[styles.segment, selected ? { backgroundColor: theme.groupFill } : null]}>
               <Symbol name={SECTION_SYMBOLS[item]} size={libraryLayout.drawnSectionGlyph} color={selected ? theme.label : theme.secondaryLabel} />
             </View>
-          </Tappable>
+          </Press>
         );
       })}
     </View>
@@ -316,14 +316,14 @@ function HistoryRow({ entry, iconSize, onMenu, onDelete }: { entry: HistoryEntry
 function LibraryRow({ title, label, icon, onPress, onLongPress, hint = "Opens the page.", children }: { title: string; label?: string; icon: ReactNode; onPress: () => void; onLongPress?: (at: Point) => void; hint?: string; children?: ReactNode }) {
   const theme = useTheme();
   return (
-    <Pressable
+    <Press kind="row"
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityHint={hint}
       onPress={onPress}
       onLongPress={onLongPress ? (event) => onLongPress({ x: event.nativeEvent.pageX, y: event.nativeEvent.pageY }) : undefined}
       delayLongPress={tabsMotion.longPress}
-      style={({ pressed }) => [styles.row, pressed ? { backgroundColor: theme.rowHighlight } : null]}
+      style={styles.row}
     >
       <View style={styles.icon}>{icon}</View>
       <View style={styles.label}>
@@ -332,7 +332,7 @@ function LibraryRow({ title, label, icon, onPress, onLongPress, hint = "Opens th
         </Text>
         {children}
       </View>
-    </Pressable>
+    </Press>
   );
 }
 
@@ -491,9 +491,9 @@ function FailedRow({ entry, onMenu }: { entry: FailedDownload; onMenu: MenuOpene
           </Text>
         </Pressable>
         {canRetry ? (
-          <Tappable kind="text" testID="libraryFailedRetry" label={retryDownloadLabel(entry.fileName)} hitSlop={RETRY_SLOP} onPress={() => retryDownload(entry.id)} style={[styles.retry, { backgroundColor: theme.fieldFill }]}>
+          <Press kind="text" testID="libraryFailedRetry" label={retryDownloadLabel(entry.fileName)} hitSlop={RETRY_SLOP} onPress={() => retryDownload(entry.id)} style={[styles.retry, { backgroundColor: theme.fieldFill }]}>
             <Text style={[font.footnote, styles.bold, { color: theme.label }]}>{actionWords.retry}</Text>
-          </Tappable>
+          </Press>
         ) : null}
       </View>
     </SwipeToDelete>
@@ -523,9 +523,9 @@ function RunningRow({ row }: { row: RunningDownload }) {
           <View testID="libraryRunningBar" style={[styles.fill, { backgroundColor: theme.spaceAccentInk, width: fraction === null ? RUNNING_UNKNOWN_SHARE : `${Math.round(fraction * 100)}%` }, fraction === null ? styles.fillUnknown : null]} />
         </View>
       </View>
-      <Tappable kind="icon" testID="libraryRunningCancel" label={cancelDownloadLabel(row.fileName)} onPress={() => cancelDownload(row.id)} style={styles.cancel}>
+      <Press kind="icon" testID="libraryRunningCancel" label={cancelDownloadLabel(row.fileName)} onPress={() => cancelDownload(row.id)} style={styles.cancel}>
         <Symbol name="xmarkCircleFill" size={libraryLayout.runningCancelGlyph} color={theme.secondaryLabel} />
-      </Tappable>
+      </Press>
     </View>
   );
 }

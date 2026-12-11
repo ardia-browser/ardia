@@ -185,10 +185,6 @@ impl Element for ControlGlassLayer {
         Some(ElementId::Name(SharedString::new_static(CONTROL_GLASS_ID)))
     }
 
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
-    }
-
     fn request_layout(
         &mut self,
         _id: Option<&GlobalElementId>,

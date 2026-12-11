@@ -25,6 +25,7 @@ pub(crate) mod freedesktop {
     use std::path::PathBuf;
 
     const KEPT_IN_URIS: &[u8] = b"-_.~/";
+    #[cfg(unix)]
     const NAME_ATTEMPTS: u32 = 1000;
 
     pub(crate) fn percent_encoded(bytes: &[u8]) -> String {
@@ -90,6 +91,7 @@ pub(crate) mod freedesktop {
     #[cfg(unix)]
     pub(crate) use on_unix::{find_landed, local_deletion_date, trash_into};
 
+    #[cfg(not(windows))]
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub(crate) enum NotTrashed {
         Unsafe,

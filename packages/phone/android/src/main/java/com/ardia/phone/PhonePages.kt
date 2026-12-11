@@ -289,6 +289,10 @@ object PhonePages {
         for (view in views.values.mapNotNull { it.get() }) view.dismissSummary(animated = true)
     }
 
+    fun resetPinches() {
+        for (view in views.values.mapNotNull { it.get() }) view.resetPinch()
+    }
+
     fun report(pageId: String, name: String, vararg fields: Pair<String, Any?>) = send(pageId, name, *fields)
 
     fun discardBackgroundPages(keeping: String?) {

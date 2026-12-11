@@ -7,7 +7,7 @@
     "sync-drive": "Google Drive metadata, sealed media, upload confirmations, OAuth replies and local OAuth redirects for sync",
     "other-app": "another app on this Mac, through an opened URL, an Apple Event, a notification, or an input event posted while it is in front",
     "plugin": "an approved plugin, within its manifest's permissions",
-    "socket": "a same-user process on the control socket while Settings > Advanced > Let programs control Ardia is on",
+    "socket": "a same-user process on the control socket while cliControl is on (set by the Command Line plugin's switch in Settings > Plugins, or by Settings > Advanced > Let programs control Ardia where Command Line isn't installed)",
     "native": "the browser's own native layer, relaying OS input",
     "import": "a file or browser profile the user chose to import",
     "earlier-linux-app": "the earlier Linux web UI app's documents in ~/.config/ardia/Default/Ardia, read once when the GPUI app first starts on that profile",
@@ -18,10 +18,11 @@
     "voice-download": "the Talk to Me voice pack Android downloads from the pinned GitHub release address (or a lab build's ArdiaTalkToMeVoiceUrl), with every server it is redirected to, and the ZIP's entries",
     "filter-list": "a filter list the phone downloaded from its publisher's address (uBlock Origin's own lists, the other catalog lists, or one the user added) or read back from its compiled cache, which a mistaken or compromised publisher could fill with any text",
     "plugin-extension": "a plugin's bundled Chrome extension or its synthesized page-script extension, connecting to the plugin over the loopback bridge; its content scripts run beside pages a site controls",
-    "vault-client": "any client on the internet reaching the Cloud Vault service, which writes its own headers, forwarded hops and request bodies",
     "phone-other-app": "another app or a web page on the phone, through an opened link (ardia:// or http(s)), the share sheet, a Siri or Shortcuts intent, Handoff or a Spotlight result",
     "phone-files-visible": "the old iPhone storage in Documents/SQLite, which someone can edit in Files",
     "phone-app-group": "files in Ardia's app group container on iPhone, written by the app and its extensions (widgets, Share, Open in Ardia) and readable or writable by any process holding the group entitlement",
+    "vault-client": "any client on the internet reaching the Cloud Vault service, which writes its own headers, forwarded hops and request bodies",
+    "phone-darwin-notify": "a Darwin notification on iPhone, which any process on the device can post by name and which carries no payload",
     "phone-legacy": "the Expo iPhone app's browser.db (and its -wal), read once by the native core on first launch",
     "search-engine": "the reply body of the chosen search engine's suggestion endpoint, fetched by the app's URLSession"
   },
@@ -407,6 +408,17 @@
         "crates/ardia-app/tests/integration/control_areas.rs#files_arm_upload_answers_only_the_armed_tabs_own_document",
         "crates/ardia-app/tests/integration/control_areas.rs#files_arm_upload_ends_when_its_tab_leaves_the_armed_document",
         "crates/ardia-app/tests/integration/control_areas.rs#a_webkit_upload_arm_answers_only_its_own_tabs_file_chooser"
+      ]
+    },
+    {
+      "id": "engine-op:readClipboardText",
+      "source": "other-app",
+      "guard": "On Linux a GPUI text field's Paste and Paste and Match Style read the copy-and-paste clipboard (another app's selection, a page's copy or the app's own) through engine.op readClipboardText, which answers only ui::Clipboard's plain text; the text goes through the same insert_pasted path as any paste (newline folding where the field asks for it) and is never parsed or run, an empty answer pastes nothing, and only an engine that cannot answer falls back to GPUI's own clipboard",
+      "detected": false,
+      "checks": [
+        "engine/ardiacore-linux/src/ardia/linux/ac_linux_app_host.cc#static void ReadClipboardText",
+        "crates/ardia-engine/src/desktop.rs#fn linux_reads_clipboard_text_through_the_engine",
+        "crates/ardia-ui/src/primitives/text_input.rs#fn paste_reads_the_engine_clipboard_and_falls_back_only_when_the_engine_cannot_answer"
       ]
     },
     {
@@ -1737,13 +1749,33 @@
     {
       "id": "rust-external-drop:ardia-ui/src/sidebar/drag.rs",
       "source": "other-app",
-      "guard": "Drops on the sidebar: file_drop and items_drop turn files into file:// URLs with file_url (absolute paths only, percent-encoded) and links into http(s) URLs with is_web_drop, at most MAX_DROPPED_TABS, and open them as tabs",
+      "guard": "Drops on the sidebar: file_drop, items_drop and pinned_items_drop (reached from sidebar_link_drop and tile_link_drop) turn files into file:// URLs with file_url (absolute paths only, percent-encoded) and links into http(s) URLs with is_web_drop, at most MAX_DROPPED_TABS, and open them as tabs",
       "checks": [
         "crates/ardia-ui/src/sidebar/drag.rs#pub fn dropped_file_urls",
         "crates/ardia-ui/src/sidebar/drag.rs#fn is_web_drop",
         "crates/ardia-ui/src/window/page_overlays.rs#pub fn file_url"
       ],
-      "count": 5
+      "count": 8
+    },
+    {
+      "id": "rust-external-drop:ardia-ui/src/sidebar/mod.rs",
+      "source": "other-app",
+      "guard": "The empty sidebar area only tracks where a link drag would land (drag::external_moved); link drops on the docked and floating sidebar panels go through drag::sidebar_link_drop and drag::items_drop (see rust-external-drop:ardia-ui/src/sidebar/drag.rs)",
+      "checks": [
+        "crates/ardia-ui/src/sidebar/drag.rs#pub fn sidebar_link_drop",
+        "crates/ardia-ui/src/sidebar/drag.rs#pub fn items_drop"
+      ],
+      "count": 1
+    },
+    {
+      "id": "rust-external-drop:ardia-ui/src/sidebar/pinned_grid.rs",
+      "source": "other-app",
+      "guard": "Link drops on Top Apps go through drag::tile_link_drop and drag::pinned_items_drop (see rust-external-drop:ardia-ui/src/sidebar/drag.rs); its drag move only clears the rows' landing spot",
+      "checks": [
+        "crates/ardia-ui/src/sidebar/drag.rs#pub fn tile_link_drop",
+        "crates/ardia-ui/src/sidebar/drag.rs#pub fn pinned_items_drop"
+      ],
+      "count": 2
     },
     {
       "id": "rust-external-drop:ardia-ui/src/sidebar/tab_row.rs",
@@ -1974,6 +2006,20 @@
       ]
     },
     {
+      "id": "adaptive-dark:engine-sites",
+      "source": "sync",
+      "guard": "Adaptive Dark Mode's per-site choices (adaptiveDarkModeSites, synced and settable from config.json) reach the engine only as host names: every settings write (session load, sync, config.json, control socket) runs normalize_sites, which drops every key valid_site refuses (empty, over 253 bytes, or any byte outside letters, digits and . - _ : [ ]), lowercases the rest and keeps at most 4096; the engine's ac_adaptive_dark_set takes only boolean values, applies the same length and count caps (TakesSite), and the hook compares a site only with the committed page's own host, so a hostile list can turn darkening on or off for a host and nothing else. The call carries no URL, title or page content back",
+      "checks": [
+        "crates/ardia-state/src/adaptive_dark.rs#pub fn valid_site",
+        "crates/ardia-state/src/adaptive_dark.rs#pub(crate) fn normalize_sites",
+        "crates/ardia-state/src/settings.rs#crate::adaptive_dark::SITES_KEY =>",
+        "crates/ardia-state/src/adaptive_dark.rs#fn saved_and_synced_site_lists_are_normalized_before_use",
+        "engine/chromium/src/chrome/browser/ardia/ac_adaptive_dark_policy.h#inline bool TakesSite",
+        "engine/chromium/src/chrome/browser/ardia/ac_adaptive_dark.cc#value.is_bool() && adaptive_dark::TakesSite"
+      ],
+      "detected": false
+    },
+    {
       "id": "rust-sync-adapter:ardia-app/src/sync_engine/adapters/tabs.rs#DeviceTabsAdapter",
       "source": "sync",
       "guard": "Port of sync-adapter:adapters.ts#deviceTabsAdapter: device tab lists decoded; a recent-device tab opens only through sendable_url (http or https, a parsed host, no leading space or BOM), in SyncAction::OpenRemoteTab; the Recent Tabs menu sends only the device and the URL it showed (syncOpenTab:), and the tab opens only while the engine's own copy of that device's list still has it, in a window of that profile",
@@ -1983,6 +2029,57 @@
         "crates/ardia-app/src/sync_engine/actions.rs#sendable_url",
         "crates/ardia-app/src/sync_engine/tests.rs#a_sent_tab_or_a_recent_device_tab_opens_only_an_http_or_https_page",
         "crates/ardia-ui/src/tests/host_data.rs#a_recent_device_tab_opens_through_the_checked_sync_action"
+      ]
+    },
+    {
+      "id": "rust-sync-adapter:ardia-mobile-sync/src/companion/adapters.rs#DeviceAdapter",
+      "source": "sync",
+      "guard": "Port of sync-adapter:adapters.ts#deviceAdapter for the native iPhone: publishes this phone's own name and kind and its apply ignores what peers wrote; peer device names reach the UI only through the read-only sync view",
+      "checks": [
+        "crates/ardia-mobile-sync/src/companion/adapters.rs#impl Adapter for DeviceAdapter"
+      ]
+    },
+    {
+      "id": "rust-sync-adapter:ardia-mobile-sync/src/companion/adapters.rs#DeviceTabsAdapter",
+      "source": "sync",
+      "guard": "Port of sync-adapter:adapters.ts#deviceTabsAdapter for the native iPhone: publishes at most MAX_DEVICE_TABS of this phone's own http(s) tabs and its apply ignores what peers wrote; peer tab lists are read only through the read-only sync view",
+      "checks": [
+        "crates/ardia-mobile-sync/src/companion/adapters.rs#impl Adapter for DeviceTabsAdapter",
+        "crates/ardia-mobile-sync/src/companion/adapters.rs#pub const MAX_DEVICE_TABS"
+      ]
+    },
+    {
+      "id": "rust-sync-adapter:ardia-mobile-sync/src/companion/adapters.rs#HistoryAdapter",
+      "source": "sync",
+      "guard": "Port of sync-adapter:historyAdapter.ts#historyAdapter for the native iPhone: a peer's history value is read only for its visit times (kept_times keeps finite numbers, at most MAX_VISIT_TIMES) to decide whether this phone republishes its own visit, and a tombstone only removes this phone's own entry for that URL; nothing is opened on receipt",
+      "checks": [
+        "crates/ardia-mobile-sync/src/companion/adapters.rs#impl Adapter for HistoryAdapter",
+        "crates/ardia-mobile-sync/src/companion/adapters.rs#fn kept_times",
+        "crates/ardia-mobile-sync/src/companion/adapters.rs#pub const MAX_VISIT_TIMES"
+      ]
+    },
+    {
+      "id": "rust-sync-adapter:ardia-mobile-sync/src/companion/adapters.rs#SendsAdapter",
+      "source": "sync",
+      "guard": "Port of the phone's send outbox: publishes this phone's own queued sends and its apply ignores what peers wrote",
+      "checks": [
+        "crates/ardia-mobile-sync/src/companion/adapters.rs#impl Adapter for SendsAdapter"
+      ]
+    },
+    {
+      "id": "rust-sync-adapter:ardia-mobile-sync/src/companion/adapters.rs#LoginsAdapter",
+      "source": "sync",
+      "guard": "Port of the phone's login outbox: publishes this phone's own queued password changes and its apply ignores what peers wrote; incoming logins are read only through the read-only sync view",
+      "checks": [
+        "crates/ardia-mobile-sync/src/companion/adapters.rs#impl Adapter for LoginsAdapter"
+      ]
+    },
+    {
+      "id": "rust-sync-adapter:ardia-mobile-sync/src/companion/adapters.rs#BookmarksAdapter",
+      "source": "sync",
+      "guard": "Port of the phone's bookmark outbox: publishes this phone's own queued bookmark edits and its apply ignores what peers wrote; incoming bookmarks are read only through the read-only sync view",
+      "checks": [
+        "crates/ardia-mobile-sync/src/companion/adapters.rs#impl Adapter for BookmarksAdapter"
       ]
     },
     {
@@ -3234,6 +3331,20 @@
       "detected": false
     },
     {
+      "id": "programmable-plugin:tab-faces",
+      "source": "plugin",
+      "guard": "<PinnedTile>, <TabRow>, <StripTab>, <PinnedFolder>, <TabGroup> and <TabHoverCard> draw only the plain data a plugin passes and never reach a live tab, page or store: TabFace::of clips url to MAX_FACE_URL_BYTES (8 KiB) and title to MAX_FACE_TITLE_BYTES (1 KiB) on char boundaries, counts unread only for finite numbers of at least 1 and caps the label at 99+, and widths and depth are clamped to FACE_WIDTH_RANGE and MAX_FACE_DEPTH; PinnedFolder reads at most MAX_FOLDER_MEMBERS (256) members and skips non-objects; TabHoverCard reads at most MAX_CARD_ACTIONS (8) buttons with ids, labels and SF Symbol names clipped to MAX_ACTION_ID_BYTES, MAX_ACTION_LABEL_BYTES and MAX_ACTION_ICON_BYTES and drops id-less ones; a remote favicon goes through the same plugin image loader and decoded raster budget as <Favicon>; onToggle and onAction carry only a boolean or the plugin's own action id back to the plugin",
+      "checks": [
+        "crates/ardia-ui/src/shell_widgets/tab_faces.rs#pub const MAX_FACE_URL_BYTES",
+        "crates/ardia-ui/src/shell_widgets/tab_faces.rs#pub const MAX_FACE_TITLE_BYTES",
+        "crates/ardia-ui/src/shell_widgets/tab_faces.rs#pub const FACE_WIDTH_RANGE",
+        "crates/ardia-ui/src/shell_widgets/group_faces.rs#pub const MAX_FOLDER_MEMBERS",
+        "crates/ardia-ui/src/shell_widgets/card_faces.rs#pub const MAX_CARD_ACTIONS",
+        "crates/ardia-ui/src/shell_widgets.rs#fn favicon_element("
+      ],
+      "detected": false
+    },
+    {
       "id": "programmable-plugin:cdp",
       "source": "plugin",
       "guard": "ardia/cdp opens engine DevTools sessions with an owner derived from a hash of the plugin id (v3.<16 hex>, within ValidCliOwner), refuses private tabs before the engine does, caps 8 sessions per plugin counting opens still in flight, checks method names and child session ids, routes cliDevTools events only to the plugin that owns the session and closes every session on teardown. A plugin session never reaches local files: it opens with localFiles false so the engine attaches it with CdpAccess.local_files and allow_file_pages off (ac_cli_devtools_open), a reply that doesn't confirm localFiles false (an older engine) has its session closed and the open refused (shape_opened), plugin tabs.snapshot and tabs.waitSettled re-check the tab the coordinator resolved and pass allowFilePages false so the engine refuses file: tabs and never attaches file: frames (read_page_for_plugin, CliReadRefusal), and prepared_send also refuses DOM.setFileInputFiles, Page/Browser.setDownloadBehavior, FileSystem.* and Network.loadNetworkResource of a file: URL (local_file_refusal) for an older engine. A tab already showing a file: page, or with any file: frame, is refused at open (open_refusal in the app, CliShowsLocalFile in ac_cli_devtools_open), a file: frame is never auto-attached (CdpSession::MayAttachToRenderFrameHost), and a session whose tab navigates a frame to file: stops forwarding events and commands at once and ends with local-file (CliSession::ReadyToCommitNavigation, DidFinishNavigation). A session the engine closes before its open reply settles is remembered while a plugin open is in flight (closed_unseen, up to 1024 kept, cleared once no open is pending) so CLI churn never evicts it and it never takes a route or a slot (Routes::claim)",
@@ -3590,9 +3701,14 @@
       "id": "phone-share:extensionInput",
       "source": "phone-other-app",
       "detected": false,
-      "guard": "the Share and Open in Ardia extensions take only an http(s) URL, or the first http(s) link found in shared text; Android's share activity looks for the first http(s) link in the first 16,384 UTF-16 units of EXTRA_TEXT. Both share sheets cut search text to 2,048 UTF-16 units before encoding and signing the handoff. When a shared URL would exceed the 32 KiB wrapper limit, iOS can queue it in the app group inbox and Android can send it in a signed explicit ACTION_VIEW intent if the raw http(s) URL fits 32 KiB",
+      "guard": "On iPhone, ShareInput reads at most 16 attachment providers off the main actor and stops waiting after 3 seconds. It drops text over 1 MiB and scans at most 64 KiB for links. Safari rejects URLs over 8,192 UTF-16 units and caps the title at 2,048 before passing the result to the extension. On each provider, ShareInput tries the Safari result, the URL, then plain text. SharedLink.check allows only http(s) URLs with a host, strips credentials, and limits URLs to 32 KiB. SharedLink strips credentials from URL occurrences in both the address and title, including URLs nested in raw query values and fragment segments, before the title is capped at 300 characters. The sheet asks the user to pick one of at most 10 links, or offers search for plain text. Android looks for the first http(s) link in the first 16,384 UTF-16 units of EXTRA_TEXT. Both share sheets cut search text to 2,048 UTF-16 units before signing the handoff. iOS queues an inbox fallback for URL handoffs. Android can send a signed explicit ACTION_VIEW intent when the raw URL fits 32 KiB.",
       "checks": [
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/SystemExtensionSupport.swift#firstLink",
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/ShareInput.swift#public static func resolve",
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/ShareInput.swift#static func load",
+        "apps/phone/scripts/share-page.test.mjs#Safari Share preprocessing refuses an oversized URL and caps the title",
+        "packages/phone/ios/ArdiaKit/Tests/ArdiaDesignTests/ShareSheetTests.swift#script, file and data links are refused by name",
+        "packages/phone/ios/ArdiaKit/Tests/ArdiaDesignTests/ShareSheetTests.swift#a title containing a credentialed URL drops the username and password",
+        "packages/phone/ios/ArdiaKit/Tests/ArdiaDesignTests/ShareSheetTests.swift#a provider that never answers can't hold the sheet past the deadline",
         "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/SystemInputLimits.swift#sharedSearch",
         "packages/phone/android/src/main/java/com/ardia/phone/PhoneSystemLinks.kt#sharedSearch",
         "apps/phone/android/app/src/main/java/com/ardia/browser/android/share/PhoneShareActivity.kt#TEXT_LIMIT",
@@ -3614,9 +3730,11 @@
       "id": "phone-share:appGroupInbox",
       "source": "phone-app-group",
       "detected": false,
-      "guard": "System/Inbox/<uuid>.json items are decoded as SystemInboxItem, removed when unreadable or older than 7 days, and an opened item becomes an open link that linkRules checks for http(s), control characters and 32 KiB",
+      "guard": "An open item in the App Group inbox becomes an open link only when SharedLink accepts it. The app keeps the fallback file until JavaScript handles and acknowledges the open. A bounded receipt for the signed request UUID suppresses replays after inbox cleanup. An add stays in the native inbox until the app acknowledges a durable SQLite write, and SQLite retains a deletion receipt through native removal and the queued replay window. linkRules checks http(s), control characters and the 32 KiB limit again before opening a link. phone-share:outbox describes how the store reads and retains queued items.",
       "checks": [
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/SystemShared.swift#inboxLifetime",
+        "packages/phone/ios/PhoneSystem.swift#private func drainInbox",
+        "packages/phone/ios/ArdiaKit/Tests/ArdiaDesignTests/ShareSheetTests.swift#an interrupted open survives a restart before JS acknowledges it",
+        "apps/phone/src/state/browse/deckUndo.test.ts#Share Add stays pending in the native inbox when SQLite falls back to memory",
         "apps/phone/src/state/links/linkRules.ts#isCleanUrl"
       ]
     },
@@ -3624,7 +3742,7 @@
       "id": "phone-share:appGroupSnapshot",
       "source": "phone-app-group",
       "detected": false,
-      "guard": "System/snapshot.json, which widgets and the Share sheet read, is decoded as SystemSnapshot and dropped for the empty snapshot when it fails to decode or carries another version",
+      "guard": "Widgets and the Share sheet use an empty snapshot when System/snapshot.json exceeds 512 KiB, fails to decode or has an unknown version. phone-share:snapshot covers how the writer keeps the file within that limit.",
       "checks": [
         "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/SystemShared.swift#currentVersion"
       ]
@@ -3652,6 +3770,42 @@
         "packages/phone/ios/PhoneSync/Sources/PhoneSync/PhoneBrowsingSource.swift#isSyncable",
         "apps/phone/src/state/store/browserDatabase.ts#LONGEST_TITLE"
       ]
+    },
+    {
+      "id": "phone-share:outbox",
+      "source": "phone-app-group",
+      "guard": "SystemStore.pendingInbox reads regular UUID-named files up to 64 KiB. It keeps unreadable files for retry and quarantines files with invalid names, sizes, JSON or mismatched IDs. SystemStore.enqueue accepts only http and https links with a host, strips credentials, and caps titles, identifiers and queue size. Adds have their own quota. ShareDelivery validates the link and target again. It falls back to the Mac's first Space after the Space list settles. The queue uses the same UUID across attempts and only clears a successful send when sync reports publication. Final failures stay on disk until Ardia confirms a notification or the app acknowledges the notice.",
+      "checks": [
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/SystemShared.swift#public func pendingInbox",
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/SystemShared.swift#static func validated",
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/SharedLink.swift#public static func check",
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/ShareDelivery.swift#public static func decide",
+        "packages/phone/ios/ArdiaKit/Tests/ArdiaDesignTests/SystemSharedTests.swift#the inbox refuses anything that is not a web page",
+        "packages/phone/ios/ArdiaKit/Tests/ArdiaDesignTests/SystemSharedTests.swift#a full inbox refuses new items and garbage files are cleared"
+      ],
+      "detected": false
+    },
+    {
+      "id": "phone-share:snapshot",
+      "source": "phone-app-group",
+      "guard": "The share extension and widgets read a version 1 snapshot of at most 512 KiB. SystemStore.save bounds and sanitizes the device and Space lists and trims widget tabs to the same byte limit before replacing the file. SystemSnapshot.sanitized limits the share list to 8 devices and 64 Spaces and keeps only valid IDs, bounded labels, recognized colors and receivers listed in the snapshot.",
+      "checks": [
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/SystemShared.swift#public func loadSnapshot",
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/SystemShared.swift#public func sanitized",
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/SystemSpaces.swift#func sanitized(knownMacs",
+        "packages/phone/ios/ArdiaKit/Tests/ArdiaDesignTests/SystemSharedTests.swift#a snapshot with Spaces round-trips and hostile fields are cleaned on read"
+      ],
+      "detected": false
+    },
+    {
+      "id": "phone-share:outboxSignal",
+      "source": "phone-darwin-notify",
+      "guard": "The app observes com.ardia.browser.ios.share-outbox only to start a drain of its own app group outbox on the main actor; the notification carries nothing, a drain already running absorbs repeats, and every item is checked as in phone-share:outbox, so a stray or repeated post can at most make the app look at its own files again.",
+      "checks": [
+        "packages/phone/ios/ShareOutbox.swift#func observeSignal",
+        "packages/phone/ios/ShareOutbox.swift#func drain"
+      ],
+      "detected": false
     },
     {
       "id": "phone-page:elementFullscreen",

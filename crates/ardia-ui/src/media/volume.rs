@@ -1,4 +1,3 @@
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -34,8 +33,8 @@ struct VolumeState {
     hovered: bool,
 }
 
-thread_local! {
-    static VOLUMES: RefCell<HashMap<String, VolumeState>> = RefCell::new(HashMap::new());
+crate::window::forget::window_state! {
+    static VOLUMES: HashMap<String, VolumeState> where owned;
 }
 
 fn state_of(key: &str) -> VolumeState {
@@ -62,18 +61,6 @@ pub fn end_drag(key: &str) {
 
 fn owned(key: &str, window: &str) -> bool {
     crate::window::forget::owns_after(key, "sidebar-player:", window)
-}
-
-pub(crate) fn forget_window(window: &str) {
-    VOLUMES.with(|v| v.borrow_mut().retain(|key, _| !owned(key, window)));
-}
-
-#[cfg(test)]
-pub(crate) fn kept_for(window: &str) -> Vec<(&'static str, usize)> {
-    vec![(
-        "volume::VOLUMES",
-        VOLUMES.with(|v| v.borrow().keys().filter(|key| owned(key, window)).count()),
-    )]
 }
 
 fn level_at(bounds: Bounds<Pixels>, x: Pixels) -> f64 {

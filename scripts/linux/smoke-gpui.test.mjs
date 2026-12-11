@@ -363,12 +363,14 @@ test("SIGTERM stops the launched Ardia's process family and still writes the rep
   chmodSync(join(runtime, "chrome"), 0o755);
   const smoke = spawn(process.execPath, [new URL("./smoke-gpui.mjs", import.meta.url).pathname, "--app", join(dir, "app"), "--out", out, "--no-xvfb", "--timeout-seconds", "60"], { stdio: ["ignore", "pipe", "pipe"] });
   const exited = once(smoke, "exit");
-  const until = Date.now() + 15_000;
-  while (!existsSync(pidFile) && Date.now() < until) await new Promise((settle) => setTimeout(settle, 50));
-  assert.ok(existsSync(pidFile), "the launcher never started its child");
-  const child = Number(readFileSync(pidFile, "utf8"));
-  assert.ok(child > 0 && alive(child));
-  smoke.kill("SIGTERM");
+  let child;
+  try {
+    child = await appears(pidFile, 15_000);
+    assert.equal(alive(child), true, `the launcher's child ${child} was not running before SIGTERM`);
+  } finally {
+    smoke.kill("SIGTERM");
+    await exited;
+  }
   const [code, signal] = await exited;
   assert.deepEqual([code, signal], [143, null]);
   assert.equal(alive(child), false, `the launcher's child ${child} outlived the interrupted smoke`);
@@ -387,7 +389,7 @@ test("a debugger run past its deadline is stopped with every process it started,
   chmodSync(slowGdb, 0o755);
   const childStarted = new Promise((done) => {
     const watcher = watch(dir, () => {
-      if (existsSync(pidFile) && readFileSync(pidFile, "utf8").trim()) {
+      if (readPublishedPid(pidFile) !== null) {
         watcher.close();
         done();
       }
@@ -774,13 +776,19 @@ function compositedRun(t, compositorBody, launcherBody, options) {
   return { run, ...setup };
 }
 
+function readPublishedPid(path) {
+  const text = existsSync(path) ? readFileSync(path, "utf8") : "";
+  return /^[1-9]\d*\n$/.test(text) ? Number(text) : null;
+}
+
 async function appears(path, within = 10000) {
   const until = Date.now() + within;
-  while (!existsSync(path) || readFileSync(path, "utf8").trim() === "") {
-    if (Date.now() > until) throw new Error(`${path} never appeared`);
+  for (;;) {
+    const pid = readPublishedPid(path);
+    if (pid !== null) return pid;
+    if (Date.now() >= until) throw new Error(`${path} never contained a complete PID`);
     await new Promise((done) => setTimeout(done, 20));
   }
-  return Number(readFileSync(path, "utf8").trim());
 }
 
 async function compositedStart(t, compositorBody, launcherBody, options) {

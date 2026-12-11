@@ -7,7 +7,6 @@ use super::LittleArdiaWindowView;
 use crate::content::find_bar::{FindPane, ReplaceRow, find_bar, find_font};
 use crate::msg::FindMsg;
 use crate::primitives::text_input::{InputEvent, InputStyle, SubmitKind, TextInput};
-use crate::primitives::theme_bridge::hsla;
 use crate::window::chrome::Chrome;
 use crate::window::layout::Rect;
 
@@ -25,6 +24,23 @@ impl LittleFind {
     }
 }
 
+pub fn toast_room(tab: Option<&ardia_state::tabs::Tab>, page: Rect) -> Rect {
+    let Some(find) = tab
+        .filter(|tab| tab.live.find.open && !tab.url.is_empty())
+        .map(|tab| &tab.live.find)
+    else {
+        return page;
+    };
+    let replace = if find.replace {
+        1.0 + crate::content::find_bar::REPLACE_HEIGHT
+    } else {
+        0.0
+    };
+    let below =
+        crate::content::find_bar::FIND_TOP + crate::content::find_bar::FIND_HEIGHT + replace;
+    Rect::new(page.x, page.y + below, page.w, (page.h - below).max(0.0))
+}
+
 pub fn little_find_bar(
     c: &Chrome,
     find: &LittleFind,
@@ -37,6 +53,7 @@ pub fn little_find_bar(
             FindPane {
                 tab: &tab.id,
                 rect: page,
+                corner_plate: None,
                 input: Some(&find.input),
             },
             &tab.live.find,
@@ -51,15 +68,7 @@ pub fn little_find_bar(
 
 impl LittleArdiaWindowView {
     fn find_style(&self) -> InputStyle {
-        let p = &self.look.p;
-        InputStyle {
-            text: p.command_text,
-            placeholder: p.command_placeholder,
-            caret: hsla(self.look.theme.caret_color(FieldSurface::PopoverField)),
-            selection: p.selection,
-            font_size: find_font(),
-            weight: gpui::FontWeight::NORMAL,
-        }
+        InputStyle::command(&self.look, FieldSurface::PopoverField, find_font())
     }
 
     fn active_find(&self) -> Option<(TabId, FindState)> {

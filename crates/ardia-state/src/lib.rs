@@ -43,6 +43,7 @@ pub mod pin_tables;
 pub mod plist;
 pub mod profile_circles;
 pub mod profiles;
+pub mod saved_layout;
 pub mod settings;
 pub mod settled;
 pub mod shared_folders;

@@ -33,6 +33,7 @@ mod container_ops;
 mod folder_looks;
 mod group_moves;
 mod group_ops;
+mod layout_restore;
 mod library;
 mod peek;
 mod pin_homes;
@@ -94,6 +95,7 @@ pub struct Outcome {
     pub ended_downloads: Vec<Download>,
     pub counts: Vec<(&'static str, u64)>,
     pub reopened: Option<Reopened>,
+    pub layout: Option<crate::saved_layout::RestoredLayout>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -526,6 +528,11 @@ impl<'a> Tx<'a> {
             Action::CancelFreshTab { tab, previous } => self.cancel_fresh_tab(&tab, &previous),
             Action::ReopenClosed { window } => self.reopen(window.as_ref()),
             Action::RestoreClosed { id, window } => self.restore_entry(&id, window.as_ref()),
+            Action::RestoreLayout {
+                window,
+                layout,
+                close_others,
+            } => self.restore_layout(&window, &layout, close_others),
             Action::ClearRecentlyClosed { window } => {
                 self.clear_recently_closed(window.as_ref());
                 Ok(())

@@ -9,6 +9,7 @@ pub mod fs_guard;
 pub mod fs_ops;
 #[cfg(windows)]
 pub mod fs_ops_windows;
+pub mod layout;
 pub mod net;
 pub mod process;
 pub mod programs;

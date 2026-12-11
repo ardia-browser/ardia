@@ -58,6 +58,14 @@ pub trait V3Env: Send + Sync {
 
     fn dispatch(&self, action: Action) -> Result<Option<TabId>, String>;
 
+    fn dispatch_outcome(&self, action: Action) -> Result<ardia_state::actions::Outcome, String> {
+        self.dispatch(action)
+            .map(|tab| ardia_state::actions::Outcome {
+                tab,
+                ..Default::default()
+            })
+    }
+
     fn control(&self, method: &str, params: Value, done: Done);
 
     fn devtools(&self, op: DevtoolsOp, done: Done);
@@ -280,6 +288,15 @@ impl V3Env for CoordinatorV3Env {
             c.store()
                 .dispatch(action)
                 .map(|outcome| outcome.tab)
+                .map_err(|error| error.to_string())
+        })
+        .unwrap_or_else(|| Err("Ardia is closing".into()))
+    }
+
+    fn dispatch_outcome(&self, action: Action) -> Result<ardia_state::actions::Outcome, String> {
+        self.with(|c| {
+            c.store()
+                .dispatch(action)
                 .map_err(|error| error.to_string())
         })
         .unwrap_or_else(|| Err("Ardia is closing".into()))

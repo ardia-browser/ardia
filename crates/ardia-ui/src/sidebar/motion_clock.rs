@@ -87,6 +87,16 @@ enum Lexed {
 }
 
 #[cfg(test)]
+fn raw_prefix_starts(chars: &[char], r: usize) -> bool {
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    let start = match r.checked_sub(1).map(|i| chars[i]) {
+        Some('b' | 'c') => r - 1,
+        _ => r,
+    };
+    start == 0 || !ident(chars[start - 1])
+}
+
+#[cfg(test)]
 fn braces(line: &str, state: &mut Lexed) -> (i32, bool) {
     let chars: Vec<char> = line.chars().collect();
     let at = |i: usize| chars.get(i).copied();
@@ -123,7 +133,7 @@ fn braces(line: &str, state: &mut Lexed) -> (i32, bool) {
                     i += 1;
                 }
                 '"' => *state = Lexed::Text,
-                'r' if i == 0 || !(chars[i - 1].is_alphanumeric() || chars[i - 1] == '_') => {
+                'r' if raw_prefix_starts(&chars, i) => {
                     let hashes = chars[i + 1..].iter().take_while(|h| **h == '#').count();
                     if at(i + 1 + hashes) == Some('"') {
                         *state = Lexed::Raw(hashes);
@@ -140,7 +150,8 @@ fn braces(line: &str, state: &mut Lexed) -> (i32, bool) {
                     depth += 1;
                     opened = true;
                 }
-                '}' => depth -= 1,
+                '(' | '[' => depth += 1,
+                '}' | ')' | ']' => depth -= 1,
                 _ => {}
             },
         }
@@ -166,15 +177,20 @@ pub(crate) fn production_code(text: &str) -> String {
         let mut state = Lexed::Code;
         let mut depth = 0i32;
         let mut opened = false;
-        let mut first = true;
         for item in lines.by_ref() {
             let (delta, opens) = braces(item, &mut state);
             depth += delta;
             opened |= opens;
+            if state == Lexed::Code && depth < 0 {
+                kept.push_str(item);
+                kept.push('\n');
+                break;
+            }
             let end = item.trim_end();
-            let single = first && end.ends_with(',');
-            first = false;
-            if state == Lexed::Code && depth <= 0 && (opened || single || end.ends_with(';')) {
+            if state == Lexed::Code
+                && depth <= 0
+                && (opened || end.ends_with(',') || end.ends_with(';'))
+            {
                 break;
             }
         }
@@ -224,15 +240,27 @@ mod tests {
         assert!(!kept.contains("x_tests"));
         assert!(!kept.contains("SPAN"));
         assert!(!kept.contains("fn helper("));
+        let text = "struct Wide {\n    #[cfg(test)]\n    seen: Vec<\n        u8\n    >,\n    b: u8,\n}\nimpl Wide { fn tick(&self) { stamp(); } }\nstruct Last {\n    a: u8,\n    #[cfg(test)]\n    tail: u8\n}\nimpl Last { fn tock(&self) { stamp_too(); } }\n";
+        let kept = production_code(text);
+        assert!(kept.contains("b: u8"));
+        assert!(kept.contains("stamp();"));
+        assert!(kept.contains("stamp_too();"));
+        assert!(!kept.contains("seen"));
+        assert!(!kept.contains("tail"));
     }
 
     #[test]
     fn the_guard_ignores_braces_inside_literals_and_comments() {
-        let text = "#[cfg(test)]\nconst OPEN: &str = \"{\";\nfn tick() {\n    wall();\n}\n#[cfg(test)]\nconst SHUT: char = '}';\nfn after_char() {}\n#[cfg(test)]\nconst RAW: &str = r#\"{ \"{\" \"#;\nfn after_raw() {}\n#[cfg(test)]\nconst LONG: &str = \"{\n  still text }\n\";\nfn after_long() {}\n#[cfg(test)]\nfn helper<'a>(x: &'a str) -> &'a str {\n    let _ = '{';\n    x\n}\nfn after_helper() {}\n";
+        let text = "#[cfg(test)]\nconst OPEN: &str = \"{\";\nfn tick() {\n    wall();\n}\n#[cfg(test)]\nconst SHUT: char = '}';\nfn after_char() {}\n#[cfg(test)]\nconst RAW: &str = r#\"{ \"{\" \"#;\nfn after_raw() {}\n#[cfg(test)]\nconst BYTES: &[u8] = br#\"\" {\"#;\nfn after_bytes() {}\n#[cfg(test)]\nconst C_TEXT: &core::ffi::CStr = cr#\"\" {\"#;\nfn after_c_text() {}\n#[cfg(test)]\nconst PLAIN_BYTES: &[u8] = br\"{\";\nfn after_plain_bytes() {}\n#[cfg(test)]\nconst LONG: &str = \"{\n  still text }\n\";\nfn after_long() {}\n#[cfg(test)]\nfn helper<'a>(x: &'a str) -> &'a str {\n    let _ = '{';\n    x\n}\nfn after_helper() {}\n";
         let kept = production_code(text);
         assert!(kept.contains("wall();"));
         assert!(kept.contains("fn after_char()"));
         assert!(kept.contains("fn after_raw()"));
+        assert!(kept.contains("fn after_bytes()"));
+        assert!(kept.contains("fn after_c_text()"));
+        assert!(kept.contains("fn after_plain_bytes()"));
+        assert!(!kept.contains("BYTES"));
+        assert!(!kept.contains("C_TEXT"));
         assert!(kept.contains("fn after_long()"));
         assert!(kept.contains("fn after_helper()"));
         assert!(!kept.contains("OPEN"));

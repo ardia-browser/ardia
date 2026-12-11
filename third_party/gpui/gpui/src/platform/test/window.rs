@@ -5,7 +5,7 @@ use crate::{
     PlatformInput, PlatformInputHandler, PlatformWindow, Point, PromptButton, RequestFrameOptions,
     Scene, Size, TestDisplay, TestPlatform, TextInputConfiguration, TextInputStateChange, Tiling,
     VisualEffectRegion, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
-    WindowControlArea, WindowInsets, WindowParams, WindowVisibility,
+    WindowControlArea, WindowDecorations, WindowInsets, WindowParams, WindowVisibility,
 };
 use gpui_util::ResultExt as _;
 #[cfg(any(test, feature = "test-support"))]
@@ -1059,5 +1059,14 @@ impl PlatformWindow for TestWindow {
 
     fn window_decorations(&self) -> Decorations {
         self.0.lock().decorations
+    }
+
+    fn request_decorations(&self, decorations: WindowDecorations) {
+        self.simulate_decorations_change(match decorations {
+            WindowDecorations::Server => Decorations::Server,
+            WindowDecorations::Client => Decorations::Client {
+                tiling: Tiling::default(),
+            },
+        });
     }
 }

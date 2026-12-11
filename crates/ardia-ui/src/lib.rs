@@ -84,7 +84,7 @@ pub fn open_browser_window(
         ardia_theme::layout::lights::center(inset, state.settings.compact_toolbar),
     );
     let bounds = window::frame_bounds(browser.frame.as_ref(), window::DEFAULT_SIZE, cx);
-    let options = window::window_options(window::WindowSpec {
+    let mut options = window::window_options(window::WindowSpec {
         bounds,
         title: "Ardia",
         lights,
@@ -97,6 +97,9 @@ pub fn open_browser_window(
         resizable: true,
         deep_color: false,
     });
+    options.window_decorations = Some(window::client_frame::wanted_decorations(
+        state.settings.window_buttons,
+    ));
     let id = target.window_id.clone();
     let view_host = Arc::clone(&host);
     let handle = cx.open_window(options, move |window, cx| {
@@ -154,6 +157,9 @@ pub fn open_little_ardia_window(
         deep_color: false,
     });
     options.kind = window::floating_kind();
+    options.window_decorations = Some(window::client_frame::wanted_decorations(
+        state.settings.window_buttons,
+    ));
     let id = target.window_id.clone();
     let view_host = Arc::clone(&host);
     let handle = cx.open_window(options, move |window, cx| {
@@ -233,6 +239,9 @@ fn open_settings(
     let mut options = utility_options("Settings", placement, settings::SETTINGS_MIN_SIZE, true, cx);
     options.show = show;
     options.kind = window::floating_kind();
+    options.window_decorations = Some(window::client_frame::wanted_decorations(
+        host.store().snapshot().settings.window_buttons,
+    ));
     settings::section_telemetry::note_open_asked();
     let handle = cx.open_window(options, move |window, cx| {
         profiled::watch_window(ardia_profile::FrameSlot::Settings, window, cx);

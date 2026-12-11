@@ -113,6 +113,7 @@ pub struct SidebarResizeDrag;
 
 pub struct BrowserWindowView {
     pub(crate) host: Arc<dyn UiHost>,
+    pub(crate) asked_decorations: gpui::WindowDecorations,
     pub(crate) window_id: WindowId,
     pub(crate) state: Arc<BrowserState>,
     pub(crate) look: Look,
@@ -514,6 +515,9 @@ impl BrowserWindowView {
         });
         let mut view = BrowserWindowView {
             host,
+            asked_decorations: crate::window::client_frame::wanted_decorations(
+                state.settings.window_buttons,
+            ),
             window_id,
             state: Arc::clone(&state),
             look,
@@ -1037,6 +1041,11 @@ impl BrowserWindowView {
             }
         }
         crate::scale::sync(&self.state, cx);
+        crate::window::client_frame::follow_decorations(
+            self.state.settings.window_buttons,
+            &mut self.asked_decorations,
+            window,
+        );
         self.sync_app_appearance(cx);
         let Some(browser) = self.state.window(self.window_id.as_str()).cloned() else {
             self.release(cx);
@@ -6676,7 +6685,8 @@ impl BrowserWindowView {
         if crate::sidebar::hover_card::has_pending_leave(self.window_id.as_str()) {
             window.request_animation_frame();
         }
-        body.into_any_element()
+        body.children(crate::window::client_frame::resize_edges(window))
+            .into_any_element()
     }
 }
 

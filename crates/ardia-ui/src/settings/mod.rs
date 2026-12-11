@@ -204,6 +204,7 @@ impl SiteSheet {
 
 pub struct SettingsWindowView {
     pub(crate) host: Arc<dyn UiHost>,
+    pub(crate) asked_decorations: gpui::WindowDecorations,
     pub(crate) state: Arc<BrowserState>,
     pub(crate) look: Look,
     app_appearance: Option<ardia_state::settings::Appearance>,
@@ -405,6 +406,9 @@ impl SettingsWindowView {
         let sync_status = host.sync_status();
         let mut view = SettingsWindowView {
             emit: Emit::new(cx.weak_entity(), Self::handle),
+            asked_decorations: crate::window::client_frame::wanted_decorations(
+                state.settings.window_buttons,
+            ),
             host,
             state,
             look,
@@ -1062,6 +1066,11 @@ impl SettingsWindowView {
         }
         self.system.top_tabs = Some(self.shows_top_tabs());
         crate::scale::sync(&self.state, cx);
+        crate::window::client_frame::follow_decorations(
+            self.state.settings.window_buttons,
+            &mut self.asked_decorations,
+            window,
+        );
         self.sync_app_appearance(cx);
         if self.look.refresh(&self.state, "", window.appearance()) {
             self.sync_input_styles(cx);
@@ -2789,6 +2798,7 @@ impl SettingsWindowView {
             .children(subpages::sheet(self, cx))
             .children(sync_sheets::sheet(self, cx))
             .child(self.people.clone())
+            .children(crate::window::client_frame::resize_edges(window))
     }
 }
 

@@ -18,6 +18,19 @@ fn press_left(browser: &Browser, cx: &mut TestAppContext, at: gpui::Point<gpui::
     visual.run_until_parked();
 }
 
+fn past_the_resize_edge(
+    selector: &str,
+    bounds: gpui::Bounds<gpui::Pixels>,
+) -> gpui::Point<gpui::Pixels> {
+    let inner = px(1.);
+    match selector {
+        "window-frame-drag-top" => point(bounds.center().x, bounds.bottom() - inner),
+        "window-frame-drag-bottom" => point(bounds.center().x, bounds.top() + inner),
+        "window-frame-drag-left" => point(bounds.right() - inner, bounds.center().y),
+        _ => point(bounds.left() + inner, bounds.center().y),
+    }
+}
+
 fn configure(browser: &Browser, cx: &mut TestAppContext, patch: SettingsPatch) {
     browser.act(
         cx,
@@ -59,7 +72,7 @@ fn pressing_any_eight_px_frame_edge_with_collapsed_sidebar_starts_a_window_drag(
         let bounds = browser
             .bounds(cx, selector)
             .unwrap_or_else(|| panic!("{selector} should be present with an 8px frame"));
-        press_left(&browser, cx, bounds.center());
+        press_left(&browser, cx, past_the_resize_edge(selector, bounds));
         assert_eq!(
             sharing.taken("window_drags_native"),
             1,
@@ -102,7 +115,7 @@ fn docked_sidebar_header_outer_edge_drags_while_buttons_and_resize_handle_do_not
     press_left(
         &browser,
         cx,
-        point(header.origin.x + px(4.0), header.origin.y + px(4.0)),
+        point(header.origin.x + px(12.0), header.origin.y + px(8.0)),
     );
     assert_eq!(
         sharing.taken("window_drags_native"),
@@ -113,7 +126,11 @@ fn docked_sidebar_header_outer_edge_drags_while_buttons_and_resize_handle_do_not
     let top_frame = browser
         .bounds(cx, "window-frame-drag-top")
         .expect("top frame strip above card is present");
-    press_left(&browser, cx, top_frame.center());
+    press_left(
+        &browser,
+        cx,
+        past_the_resize_edge("window-frame-drag-top", top_frame),
+    );
     assert_eq!(sharing.taken("window_drags_native"), 1);
 
     let resize = browser
@@ -185,15 +202,16 @@ fn double_clicking_any_frame_edge_moves_the_window_and_never_zooms(cx: &mut Test
         let bounds = browser
             .bounds(cx, selector)
             .unwrap_or_else(|| panic!("{selector} should be present with an 8px frame"));
+        let at = past_the_resize_edge(selector, bounds);
         let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
-        visual.simulate_mouse_move(bounds.center(), None, gpui::Modifiers::none());
+        visual.simulate_mouse_move(at, None, gpui::Modifiers::none());
         assert_eq!(
             visual.window_control_under_mouse(),
             None,
             "{selector} must not be a native caption, whose double-click Windows turns into a zoom"
         );
         let before = zooms();
-        double_click(&browser, cx, bounds.center());
+        double_click(&browser, cx, at);
         assert_eq!(
             zooms() - before,
             0,
@@ -282,8 +300,9 @@ fn little_ardia_side_and_bottom_frame_edges_start_a_window_drag(cx: &mut TestApp
         let bounds = visual
             .debug_bounds(selector)
             .unwrap_or_else(|| panic!("{selector} should be present in Little Ardia"));
-        visual.simulate_mouse_down(bounds.center(), MouseButton::Left, gpui::Modifiers::none());
-        visual.simulate_mouse_up(bounds.center(), MouseButton::Left, gpui::Modifiers::none());
+        let at = past_the_resize_edge(selector, bounds);
+        visual.simulate_mouse_down(at, MouseButton::Left, gpui::Modifiers::none());
+        visual.simulate_mouse_up(at, MouseButton::Left, gpui::Modifiers::none());
         visual.run_until_parked();
         assert_eq!(
             sharing.taken("window_drags_native"),
@@ -501,4 +520,98 @@ fn a_drag_that_began_off_the_address_or_lost_its_button_never_moves_little_ardia
         0,
         "pointer travel after the button came up is not a drag"
     );
+}
+
+struct DrawnAsLinux;
+
+impl DrawnAsLinux {
+    fn on() -> DrawnAsLinux {
+        crate::window::caption_buttons::draw_as(Some(ardia_state::shortcuts::Platform::Linux));
+        DrawnAsLinux
+    }
+}
+
+impl Drop for DrawnAsLinux {
+    fn drop(&mut self) {
+        crate::window::caption_buttons::draw_as(None);
+    }
+}
+
+const RESIZE_EDGES: [&str; 8] = [
+    "resize-edge-top",
+    "resize-edge-bottom",
+    "resize-edge-left",
+    "resize-edge-right",
+    "resize-edge-top-left",
+    "resize-edge-top-right",
+    "resize-edge-bottom-left",
+    "resize-edge-bottom-right",
+];
+
+fn decorate(browser: &Browser, cx: &mut TestAppContext, decorations: gpui::Decorations) {
+    cx.simulate_window_decorations_change(browser.handle.into(), decorations);
+    browser.redraw(cx);
+}
+
+#[gpui::test]
+fn a_linux_window_drawing_its_own_frame_resizes_from_its_open_edges(cx: &mut TestAppContext) {
+    let _linux = DrawnAsLinux::on();
+    let sharing = sharing_on("own-frame-resize-edges");
+    let browser = Browser::open(cx);
+    configure(&browser, cx, SettingsPatch::new().set("pageFrame", 8));
+    let _ = sharing.taken("window_resizes_native");
+    let _ = sharing.taken("window_drags_native");
+    for selector in RESIZE_EDGES {
+        let edge = browser
+            .bounds(cx, selector)
+            .unwrap_or_else(|| panic!("{selector} is drawn on a window with its own frame"));
+        press_left(&browser, cx, edge.center());
+        assert_eq!(sharing.taken("window_resizes_native"), 1, "{selector}");
+        assert_eq!(sharing.taken("window_drags_native"), 0, "{selector}");
+    }
+
+    decorate(
+        &browser,
+        cx,
+        gpui::Decorations::Client {
+            tiling: gpui::Tiling {
+                right: true,
+                ..Default::default()
+            },
+        },
+    );
+    for selector in RESIZE_EDGES {
+        assert_eq!(
+            browser.bounds(cx, selector).is_some(),
+            !selector.contains("right"),
+            "{selector} with the right edge tiled"
+        );
+    }
+
+    decorate(&browser, cx, gpui::Decorations::Server);
+    for selector in RESIZE_EDGES {
+        assert!(
+            browser.bounds(cx, selector).is_none(),
+            "{selector}: the desktop resizes a window it decorates"
+        );
+    }
+
+    decorate(
+        &browser,
+        cx,
+        gpui::Decorations::Client {
+            tiling: gpui::Tiling::default(),
+        },
+    );
+    browser
+        .handle
+        .update(cx, |_, window, _| window.zoom_window())
+        .expect("open");
+    browser.redraw(cx);
+    for selector in RESIZE_EDGES {
+        assert!(
+            browser.bounds(cx, selector).is_none(),
+            "{selector}: a maximized window has no resize edges"
+        );
+    }
 }

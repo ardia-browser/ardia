@@ -88,6 +88,7 @@ fn runs_in_the_app(id: &str) -> bool {
 
 pub struct LittleArdiaWindowView {
     pub(crate) host: Arc<dyn UiHost>,
+    pub(crate) asked_decorations: gpui::WindowDecorations,
     pub(crate) window_id: WindowId,
     pub(crate) state: Arc<BrowserState>,
     pub(crate) look: Look,
@@ -188,6 +189,9 @@ impl LittleArdiaWindowView {
         });
         let mut view = LittleArdiaWindowView {
             emit: Emit::new(cx.weak_entity(), Self::handle),
+            asked_decorations: crate::window::client_frame::wanted_decorations(
+                state.settings.window_buttons,
+            ),
             host,
             window_id,
             state,
@@ -269,6 +273,11 @@ impl LittleArdiaWindowView {
         }
         self.state = self.host.store().snapshot();
         crate::scale::sync(&self.state, cx);
+        crate::window::client_frame::follow_decorations(
+            self.state.settings.window_buttons,
+            &mut self.asked_decorations,
+            window,
+        );
         let Some(little) = self.state.window(self.window_id.as_str()).cloned() else {
             self.release(cx);
             window.remove_window();
@@ -1666,6 +1675,7 @@ impl LittleArdiaWindowView {
             .when_some(panel_layer, |this, layer| {
                 this.child(deferred(layer).with_priority(2))
             })
+            .children(crate::window::client_frame::resize_edges(window))
             .into_any_element()
     }
 }

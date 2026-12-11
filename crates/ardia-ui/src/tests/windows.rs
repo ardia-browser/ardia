@@ -643,7 +643,7 @@ fn linux_settings_choose_native_buttons_traffic_lights_or_none(cx: &mut TestAppC
             [
                 ("native", "Native"),
                 ("trafficLights", "Traffic lights"),
-                ("hidden", "Hidden"),
+                ("hidden", "From the desktop"),
             ]
         );
         assert_eq!(s.cfg().window_buttons, expected, "{pick}");

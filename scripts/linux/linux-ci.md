@@ -146,7 +146,10 @@ package job red after almost every merge.
      `libardia_app.so`, both runs pass `--record`: ffmpeg x11grab films the Xvfb screen to `x11-smoke.mp4` and
      wf-recorder films sway's headless output to `wayland-smoke.mp4`. Each recorder gets SIGINT before `quit`, and
      the smoke fails unless the MP4 holds its `ftyp`, `mdat` and `moov` atoms; a failing smoke still stops the
-     recorder and keeps what it filmed;
+     recorder and keeps what it filmed. A Wayland stage that aims the cursor after a layout change (leaving full
+     screen) waits until grim shows the page back where it was, never only for the page's own viewport report: the
+     hosted page reports its new size before the app's next commit moves its subsurface, and sway routes the warp,
+     and the button that follows it, by the layout it shows at that moment;
   7. on a full run or a release, writes the Flathub files for that tarball (`linux_formats.py flathub`, screenshots
      pinned to the run's commit), lints the manifest with Flathub's `flatpak-builder-lint` (its image pinned by digest)
      and validates the metainfo offline with that image's `appstreamcli`; a failure fails a full run and only warns

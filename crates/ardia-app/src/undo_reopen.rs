@@ -5,7 +5,7 @@ use ardia_state::arrangement::Arrangement;
 use ardia_state::closed::{ClosedEntry, ClosedWindow};
 use ardia_state::tabs::is_new_tab_url;
 use ardia_state::windows::WindowKind;
-use ardia_state::{BrowserState, EntryId, GroupId, TabId, WindowId};
+use ardia_state::{BrowserState, EntryId, TabId, WindowId};
 use ardia_ui::primitives::text_editing::{FieldEditState, focused_field};
 
 use crate::coordinator::AppCoordinator;
@@ -157,27 +157,16 @@ impl KeyHistory {
         let Some(open) = state.window(window.as_str()) else {
             return;
         };
-        let tabs: Vec<(&TabId, &TabId)> = closed
-            .closed_pin_tabs
+        let pins: Vec<_> = open
+            .tab_ids
             .iter()
-            .filter_map(|(id, key)| {
-                let copy = open.tab_ids.iter().find(|t| {
-                    state.in_pinned_container(t.as_str())
-                        && state.tab(t.as_str()).is_some_and(|t| t.pin_key() == key)
-                })?;
-                Some((id, copy))
-            })
+            .filter(|t| state.in_pinned_container(t.as_str()))
+            .filter_map(|t| state.tab(t.as_str()))
             .collect();
-        let groups: Vec<(&GroupId, &GroupId)> = closed
-            .closed_pin_groups
-            .iter()
-            .filter_map(|(id, key)| {
-                let copy = state
-                    .groups
-                    .values()
-                    .find(|g| g.window_id == *window && g.pinned && g.pin_key() == key)?;
-                Some((id, &copy.id))
-            })
+        let folders: Vec<_> = state
+            .groups
+            .values()
+            .filter(|g| g.window_id == *window && g.pinned)
             .collect();
         for moved in self.remembered_moves() {
             for side in [&mut moved.before, &mut moved.after] {
@@ -185,10 +174,22 @@ impl KeyHistory {
                     continue;
                 }
                 side.rename_window(old, window);
-                tabs.iter().for_each(|(from, to)| side.rename_tab(from, to));
-                groups
-                    .iter()
-                    .for_each(|(from, to)| side.rename_group(from, to));
+                for (id, key) in &closed.closed_pin_tabs {
+                    let copy = pins
+                        .iter()
+                        .find(|t| t.profile_id == side.profile && t.pin_key() == key);
+                    if let Some(copy) = copy {
+                        side.rename_tab(id, &copy.id);
+                    }
+                }
+                for (id, key) in &closed.closed_pin_groups {
+                    let copy = folders
+                        .iter()
+                        .find(|g| g.profile_id == side.profile && g.pin_key() == key);
+                    if let Some(copy) = copy {
+                        side.rename_group(id, &copy.id);
+                    }
+                }
             }
         }
     }

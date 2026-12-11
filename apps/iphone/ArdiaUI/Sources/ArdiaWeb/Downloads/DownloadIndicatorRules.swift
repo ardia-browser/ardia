@@ -54,18 +54,18 @@ nonisolated public enum DownloadIndicatorRules {
     return min(max(Double(received) / Double(expected), 0), 1)
   }
 
-  public static func label(for state: DownloadIndicatorState, running: Int) -> String {
+  public static func value(for state: DownloadIndicatorState, running: Int) -> String {
     switch state {
     case .none:
       return ""
     case .ring(let progress):
-      guard let progress else { return String(localized: "Downloads, \(running) in progress") }
+      guard let progress else { return String(localized: "\(running) in progress") }
       let percent = Int((progress * 10).rounded(.down)) * 10
-      return String(localized: "Downloads, \(running) in progress, \(percent)%")
+      return String(localized: "\(running) in progress, \(percent)%")
     case .warning(let failures):
-      return failures == 1 ? String(localized: "1 download failed") : String(localized: "\(failures) downloads failed")
+      return failures == 1 ? String(localized: "1 failed") : String(localized: "\(failures) failed")
     case .done:
-      return String(localized: "Download finished")
+      return String(localized: "Finished")
     }
   }
 }

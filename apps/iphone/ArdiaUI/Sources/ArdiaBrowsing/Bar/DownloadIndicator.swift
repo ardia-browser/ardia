@@ -23,15 +23,18 @@ struct DownloadIndicator: View {
 
   var body: some View {
     let state = downloads.indicator(at: clock)
-    Group {
+    ZStack {
       if state != .none {
         Button(action: open) {
           face(state)
             .frame(width: size.slot, height: size.slot)
             .contentShape(.rect.inset(by: -7))
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(DownloadIndicatorRules.label(for: state, running: downloads.running.count))
+        .buttonStyle(.ardiaGlyphOnGlass)
+        .symbolBounce(on: downloads.lastFinishedAt)
+        .accessibilityLabel(String(localized: "Downloads"))
+        .accessibilityValue(DownloadIndicatorRules.value(for: state, running: downloads.running.count))
+        .accessibilityAddTraits(state.isRunning ? .updatesFrequently : [])
         .accessibilityHint(String(localized: "Opens Downloads."))
         .transition(.opacity.animation(Motion.fade))
       }
@@ -57,20 +60,22 @@ struct DownloadIndicator: View {
             .trim(from: 0, to: progress)
             .stroke(accent, style: StrokeStyle(lineWidth: size.stroke, lineCap: .round))
             .rotationEffect(.degrees(-90))
+            .animation(Motion.layout.animation, value: progress)
         } else {
           SpinningArc(color: accent, lineWidth: size.stroke, spins: !reduceMotion)
         }
       }
       .frame(width: size.ring, height: size.ring)
     case .done:
-      Image(systemName: "checkmark")
-        .font(.system(size: size.ring * 0.5, weight: .bold))
-        .foregroundStyle(.white)
+      Image(systemName: "checkmark.circle.fill")
+        .font(.system(size: size.ring, weight: .semibold))
+        .symbolRenderingMode(.palette)
+        .foregroundStyle(.white, accent)
         .frame(width: size.ring, height: size.ring)
-        .background(accent, in: .circle)
-        .transition(.scale(scale: 0.8).combined(with: .opacity).animation(Motion.fade))
+        .transition(.symbolEffect(.drawOn).combined(with: .opacity).animation(Motion.fade))
     case .warning:
       Image(systemName: "exclamationmark")
+        .symbolEffect(.wiggle, value: state)
         .font(.system(size: size.ring * 0.55, weight: .bold))
         .foregroundStyle(RGBA(RGB(hex: 0x1C1C1E)).color)
         .frame(width: size.ring * 0.75, height: size.ring * 0.75)
@@ -78,6 +83,13 @@ struct DownloadIndicator: View {
     case .none:
       EmptyView()
     }
+  }
+}
+
+extension DownloadIndicatorState {
+  fileprivate var isRunning: Bool {
+    if case .ring = self { return true }
+    return false
   }
 }
 

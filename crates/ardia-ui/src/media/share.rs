@@ -326,7 +326,8 @@ fn source_card(
         .when(!selected, |this| this.hover(move |s| s.bg(hover)))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |event, window, _| {
-            if event.click_count() >= 2 {
+            let target = format!("share-card:{share_id}");
+            if crate::click_chain::click(&target, event, window) >= 2 {
                 share(
                     &share_host,
                     &share_tab,
@@ -793,11 +794,14 @@ pub fn share_picker(c: &Chrome, tab: &TabId) -> Option<AnyElement> {
                         )),
                 ),
         );
+    let left = page.x + (page.w - width) / 2.0;
+    let edge =
+        crate::window::caption_buttons::page_top_clear_of_corner(c.layout, left, width, page.y);
     Some(
         div()
             .absolute()
-            .left(px(page.x + (page.w - width) / 2.0))
-            .top(px(page.y + panel::POPOVER_MARGIN))
+            .left(px(left))
+            .top(px(edge + panel::POPOVER_MARGIN))
             .child(crate::primitives::appear::rise(
                 gpui::ElementId::Name(format!("share-picker-in:{}", request.id).into()),
                 card,
@@ -810,8 +814,9 @@ pub fn share_picker(c: &Chrome, tab: &TabId) -> Option<AnyElement> {
     )
 }
 
-thread_local! {
-    static BARS: RefCell<HashMap<String, (bool, std::time::Instant)>> = RefCell::new(HashMap::new());
+crate::window::forget::window_state! {
+    static BARS: HashMap<String, (bool, std::time::Instant)>;
+    static LAST_BAR: HashMap<String, (TabId, TabId, TabShare)>;
 }
 
 pub fn bar_height(window: &str, shown: bool, now: std::time::Instant) -> (f32, bool) {
@@ -830,29 +835,6 @@ pub fn bar_height(window: &str, shown: bool, now: std::time::Instant) -> (f32, b
         let progress = if shown { eased } else { 1.0 - eased };
         (SHARE_BAR_HEIGHT * progress, t < 1.0)
     })
-}
-
-thread_local! {
-    static LAST_BAR: RefCell<HashMap<String, (TabId, TabId, TabShare)>> = RefCell::new(HashMap::new());
-}
-
-pub(crate) fn forget_window(window: &str) {
-    BARS.with(|bars| crate::window::forget::drop_window_keys(&mut bars.borrow_mut(), window));
-    LAST_BAR.with(|last| crate::window::forget::drop_window_keys(&mut last.borrow_mut(), window));
-}
-
-#[cfg(test)]
-pub(crate) fn kept_for(window: &str) -> Vec<(&'static str, usize)> {
-    vec![
-        (
-            "share::BARS",
-            BARS.with(|bars| crate::window::forget::count_window_keys(&bars.borrow(), window)),
-        ),
-        (
-            "share::LAST_BAR",
-            LAST_BAR.with(|last| crate::window::forget::count_window_keys(&last.borrow(), window)),
-        ),
-    ]
 }
 
 fn share_bar_label(is_shared: bool, host: &str, strong: Hsla) -> gpui::StyledText {

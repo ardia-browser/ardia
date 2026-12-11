@@ -3,7 +3,7 @@ use std::time::Duration;
 use ardia_state::Action;
 use gpui::{Bounds, Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point, px};
 
-use super::support::Browser;
+use super::support::{Browser, peeking};
 
 const FRAME: Duration = Duration::from_millis(16);
 
@@ -45,15 +45,6 @@ fn window_takes(browser: &Browser, cx: &mut TestAppContext, at: Point<Pixels>) -
             !window.native_view_input_region_takes(at)
         })
         .expect("open")
-}
-
-fn peeking(browser: &Browser) -> bool {
-    browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("window")
-        .chrome
-        .sidebar_peeking
 }
 
 fn step(browser: &Browser, cx: &mut TestAppContext) {

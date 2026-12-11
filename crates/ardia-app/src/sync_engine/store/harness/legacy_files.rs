@@ -252,10 +252,6 @@ impl SyncFiles {
         self.mark_owed
     }
 
-    pub fn want_state(&mut self) {
-        self.state.wanted = true;
-    }
-
     pub fn save_mark(
         &mut self,
         doc: &SyncDoc,

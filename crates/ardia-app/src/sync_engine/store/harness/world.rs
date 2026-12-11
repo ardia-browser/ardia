@@ -108,8 +108,6 @@ pub struct World {
     ids: Mutex<u64>,
 }
 
-pub const DEVICE_FILE: &str = "device-key";
-
 impl World {
     pub fn new(data_dir: &Path) -> World {
         let recorder = Recorder::default();

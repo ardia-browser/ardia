@@ -1,16 +1,13 @@
-use std::time::Duration;
-
 use ardia_state::TabId;
 use gpui::AppContext as _;
 use gpui::{Bounds, Pixels, Quad, TestAppContext, VisualTestContext};
 
-use super::support::Browser;
+use super::support::{Browser, FRAME};
 use crate::omnibox::Variant;
 use crate::omnibox::motion::{self, CURRENT, Drive, MORPH, Spec};
 use crate::primitives::tokens::Curve;
 use crate::sidebar::motion_clock;
 
-const FRAME: Duration = Duration::from_micros(16_667);
 const SETTLE: usize = 6;
 const PT: f32 = 0.5;
 const ALPHA: f32 = 0.02;

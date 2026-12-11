@@ -2,14 +2,10 @@ use ardia_state::model::TabLayout;
 use ardia_state::{Action, GroupId, GroupPatch, TabId};
 use gpui::{Bounds, Pixels, TestAppContext};
 
-use super::support::Browser;
+use super::support::{Browser, key};
 use crate::sidebar::motion_clock;
 
 const FRAME: std::time::Duration = std::time::Duration::from_micros(8_333);
-
-fn key(prefix: &str, id: &str) -> &'static str {
-    Box::leak(format!("{prefix}:{id}").into_boxed_str())
-}
 
 fn settle(browser: &Browser, cx: &mut TestAppContext) {
     if !motion_clock::stepped() {

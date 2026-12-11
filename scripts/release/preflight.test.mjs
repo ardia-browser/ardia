@@ -312,8 +312,9 @@ function preflightStep() {
   return body.split("\n").map((line) => line.slice(10)).join("\n");
 }
 
-function runPreflightStep({ dryRun, published, alreadyReleased, version = "1.2.3-nightly.2", latest = "v1.2.2", outage = "", fullGpui = true, releaseRuns = "", runId = "", checkRuns = "1\tcompleted\tsuccess\tGPUI crates" }) {
+function runPreflightStep({ dryRun, published, alreadyReleased, version = "1.2.3-nightly.2", latest = "v1.2.2", outage = "", fullGpui = true, releaseRuns = "", runId = "", checkRuns = "1\tcompleted\tsuccess\tGPUI crates", history = () => ({ head: "0".repeat(40), tested: "" }), mainPages = (tested) => [tested] }) {
   const dir = mkdtempSync(join(tmpdir(), "ac-preflight-step-"));
+  const { head: sha, tested: testedMain } = history(dir);
   const bin = join(dir, "bin");
   mkdirSync(bin);
   mkdirSync(join(dir, "scripts/lib"), { recursive: true });
@@ -323,12 +324,12 @@ function runPreflightStep({ dryRun, published, alreadyReleased, version = "1.2.3
   stub(join(dir, "engine/engine-key.sh"), "echo 0123456789abcdef0123");
   const checkRunsFile = join(dir, "check-runs.tsv");
   writeFileSync(checkRunsFile, `${checkRuns}\n`);
-  stub(join(bin, "gh"), `case "$*" in *workflows/gpui.yml/runs*event=push*) echo ${fullGpui ? 1 : 0}; exit 0 ;; *workflows/gpui.yml/runs*) echo 1; exit 0 ;; *workflows/release.yml/runs*) echo "${releaseRuns}"; exit 0 ;; *check-runs*) cat "${checkRunsFile}"; exit 0 ;; esac\ncase "$*" in ${outage || "never-matches"}) echo "HTTP 503: Service Unavailable (https://api.github.com/repos/ardia-browser/ardia/releases)" >&2; exit 1 ;; esac\ncase "$*" in *--json*) echo "${latest}"; exit 0 ;; esac\n${published ? "exit 0" : 'echo "release not found" >&2; exit 1'}`);
+  stub(join(bin, "gh"), `case "$*" in ${mainPages(testedMain).map((page, index) => `*workflows/gpui.yml/runs?branch=main*page=${index + 1}" "*) echo "${page}"; exit 0 ;; `).join("")}*workflows/gpui.yml/runs?branch=main*) exit 0 ;; *workflows/gpui.yml/runs*event=push*) echo ${fullGpui ? 1 : 0}; exit 0 ;; *workflows/gpui.yml/runs*) echo 1; exit 0 ;; *workflows/release.yml/runs*) echo "${releaseRuns}"; exit 0 ;; *check-runs*) cat "${checkRunsFile}"; exit 0 ;; esac\ncase "$*" in ${outage || "never-matches"}) echo "HTTP 503: Service Unavailable (https://api.github.com/repos/ardia-browser/ardia/releases)" >&2; exit 1 ;; esac\ncase "$*" in *--json*) echo "${latest}"; exit 0 ;; esac\n${published ? "exit 0" : 'echo "release not found" >&2; exit 1'}`);
   stub(join(bin, "node"), `out=""; while [ $# -gt 0 ]; do [ "$1" = --values-out ] && out="$2"; shift; done; printf 'release_build=41\\nalready_released=${alreadyReleased}\\n' > "$out"`);
   const result = spawnSync("bash", ["-c", preflightStep()], {
     cwd: dir,
     encoding: "utf8",
-    env: { ...withoutReleaseInputs(process.env), PATH: `${bin}:${process.env.PATH}`, VERSION: version, DRY_RUN: String(dryRun), IPHONE: "false", RUNNER_TEMP: dir, GITHUB_OUTPUT: join(dir, "out"), GITHUB_STEP_SUMMARY: join(dir, "summary"), GITHUB_REPOSITORY: "ardia-browser/ardia", GITHUB_SHA: "0".repeat(40), ...(runId ? { GITHUB_RUN_ID: runId } : {}) },
+    env: { ...withoutReleaseInputs(process.env), PATH: `${bin}:${process.env.PATH}`, VERSION: version, DRY_RUN: String(dryRun), IPHONE: "false", RUNNER_TEMP: dir, GITHUB_OUTPUT: join(dir, "out"), GITHUB_STEP_SUMMARY: join(dir, "summary"), GITHUB_REPOSITORY: "ardia-browser/ardia", GITHUB_SHA: sha, ...(runId ? { GITHUB_RUN_ID: runId } : {}) },
   });
   return { status: result.status, output: result.stdout + result.stderr };
 }
@@ -337,6 +338,46 @@ test("release preflight requires a successful full GPUI run even if scoped PR ch
   const onlyPr = runPreflightStep({ dryRun: true, published: false, alreadyReleased: "none", fullGpui: false });
   assert.notEqual(onlyPr.status, 0);
   assert.match(onlyPr.output, /no successful full GPUI run from a main or release-tag push/);
+});
+
+function gpuiHistory(commits) {
+  return (dir) => {
+    const git = (...args) => {
+      const result = spawnSync("git", args, { cwd: dir, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } });
+      assert.equal(result.status, 0, result.stderr);
+      return result.stdout.trim();
+    };
+    git("init", "-q");
+    mkdirSync(join(dir, ".github/workflows"), { recursive: true });
+    copyFileSync(join(root, ".github/workflows/gpui.yml"), join(dir, ".github/workflows/gpui.yml"));
+    const shas = [];
+    for (const path of commits) {
+      mkdirSync(dirname(join(dir, path)), { recursive: true });
+      writeFileSync(join(dir, path), `${shas.length}\n`);
+      git("add", "-A");
+      git("commit", "-qm", path);
+      shas.push(git("rev-parse", "HEAD"));
+    }
+    return { head: shas.at(-1), tested: shas[0] };
+  };
+}
+
+test("release preflight takes the full GPUI run of the newest main commit before the port commit when none of gpui.yml's paths changed since", () => {
+  const result = runPreflightStep({ dryRun: true, published: false, alreadyReleased: "none", fullGpui: false, history: gpuiHistory(["crates/ardia-app/src/lib.rs", "version.env", "apps/site/notes.md"]) });
+  assert.equal(result.status, 0, result.output);
+  assert.match(result.output, /::notice::gpui\.yml skipped [0-9a-f]{40} because it touches none of its paths; its full GPUI run is [0-9a-f]{40}'s/);
+});
+
+test("release preflight pages through main's successful GPUI runs to find the one to carry over", () => {
+  const result = runPreflightStep({ dryRun: true, published: false, alreadyReleased: "none", fullGpui: false, history: gpuiHistory(["crates/ardia-app/src/lib.rs", "version.env"]), mainPages: (tested) => ["f".repeat(40), tested] });
+  assert.equal(result.status, 0, result.output);
+  assert.match(result.output, /its full GPUI run is [0-9a-f]{40}'s/);
+});
+
+test("release preflight refuses a port commit whose GPUI sources changed after main's newest full GPUI run", () => {
+  const result = runPreflightStep({ dryRun: true, published: false, alreadyReleased: "none", fullGpui: false, history: gpuiHistory(["version.env", "crates/ardia-app/src/lib.rs", "apps/site/notes.md"]) });
+  assert.notEqual(result.status, 0);
+  assert.match(result.output, /no main commit before it with one leaves gpui.yml's paths as they are/);
 });
 
 test("the preflight job lets a dry run past a published release only for the newest nightly at this build", () => {

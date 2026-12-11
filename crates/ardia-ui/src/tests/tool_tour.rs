@@ -2,21 +2,10 @@ use ardia_state::settings::SettingsPatch;
 use ardia_state::{Action, NewTab, TabId};
 use gpui::{Bounds, Pixels, TestAppContext};
 
-use super::support::Browser;
+use super::support::{Browser, apply_settings_and_redraw as settings};
 use crate::UiHost as _;
 use crate::mock::HostCall;
 use crate::onboarding::tour::{self, Rect, Shown};
-
-fn settings(browser: &Browser, cx: &mut TestAppContext, patch: SettingsPatch) {
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch,
-            from_sync: false,
-        },
-    );
-    browser.redraw(cx);
-}
 
 fn new_tab_page(browser: &Browser, cx: &mut TestAppContext) -> TabId {
     let tab = browser

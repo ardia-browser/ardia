@@ -3,6 +3,7 @@ use std::time::Duration;
 use ardia_state::TabId;
 use serde_json::Value;
 
+#[cfg(target_os = "macos")]
 use super::WebKitEvent;
 use crate::coordinator::AppCoordinator;
 

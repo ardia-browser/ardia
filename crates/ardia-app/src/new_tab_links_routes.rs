@@ -1164,3 +1164,45 @@ fn async_opening_hook_placeholder_propagates_no_window_error() {
         "placeholder dispatch failure must propagate Err(NoWindow), got {res:?}"
     );
 }
+
+#[test]
+fn a_blank_tab_a_page_opens_is_listed_as_the_pages_tab_not_a_new_tab() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let _started = crate::telemetry::test_client::start_isolated(true);
+    let f = Fixture::new("blank-page-tab");
+    let opener = page_opener(&f);
+    let state = f.app.store().snapshot();
+    let window = state.tab(opener.as_str()).expect("tab").window_id.clone();
+    let engine_window = f.app.engine_window(&window).expect("engine window");
+    let engine_opener = f.app.engine_tab(&opener).expect("engine tab");
+    let blank = f
+        .engine
+        .simulate_link_tab(engine_window, engine_opener, "foreground_tab")
+        .expect("a blank tab the page opened");
+    assert!(f.until(Duration::from_secs(3), || f.app.state_tab(blank).is_some()));
+    let listed = f.app.state_tab(blank).expect("listed");
+    let state = f.app.store().snapshot();
+    let tab = state.tab(listed.as_str()).expect("the listed tab");
+    assert!(tab.url.is_empty(), "the page hasn't sent it anywhere yet");
+    assert!(tab.live.opened_by_page);
+    assert!(
+        !tab.shows_new_tab(),
+        "a blank tab a page opened waits for its address instead of showing New Tab"
+    );
+    assert!(!state.is_empty_card_tab(tab));
+
+    f.engine
+        .set_page(blank, "https://script.example/home", false)
+        .expect("page");
+    f.engine.emit(EngineEvent::UrlChanged {
+        tab: blank,
+        url: "https://script.example/home".into(),
+    });
+    assert!(f.until(Duration::from_secs(2), || {
+        f.app
+            .store()
+            .snapshot()
+            .tab(listed.as_str())
+            .is_some_and(|tab| tab.url == "https://script.example/home")
+    }));
+}

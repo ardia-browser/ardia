@@ -1,4 +1,3 @@
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -189,20 +188,8 @@ struct PillState {
     woken_for: Option<Instant>,
 }
 
-thread_local! {
-    static PILLS: RefCell<HashMap<String, PillState>> = RefCell::new(HashMap::new());
-}
-
-pub(crate) fn forget_window(window: &str) {
-    PILLS.with(|cell| crate::window::forget::drop_window_keys(&mut cell.borrow_mut(), window));
-}
-
-#[cfg(test)]
-pub(crate) fn kept_for(window: &str) -> Vec<(&'static str, usize)> {
-    vec![(
-        "selected_pill::PILLS",
-        PILLS.with(|cell| crate::window::forget::count_window_keys(&cell.borrow(), window)),
-    )]
+crate::window::forget::window_state! {
+    static PILLS: HashMap<String, PillState>;
 }
 
 pub fn enter_progress(t: f32) -> (f32, f32) {

@@ -7,8 +7,7 @@ use ardia_theme::profile_theme::ProfileTheme;
 use serde_json::{Value, json};
 
 use super::kit::{bad, didnt, expect, failed, now, profile_arg, refused};
-use super::old;
-use super::table::{Done, Run, SocketMethod};
+use super::table::{Done, Run, SocketMethod, old_method};
 use crate::coordinator::AppCoordinator;
 use crate::ipc::ControlError;
 
@@ -335,67 +334,15 @@ fn delete(c: &AppCoordinator, connection: u64, p: Value, done: Done) {
     });
 }
 pub const METHODS: &[SocketMethod] = &[
-    SocketMethod {
-        name: "profiles.list",
-        mutates: false,
-        description: "Profiles (spaces) in sidebar order, with their look and what they share",
-        params: || old::params("profiles.list"),
-        result: "[profile]",
-        run: Run::Now(list),
-        wait: None,
-    },
-    SocketMethod {
-        name: "profiles.create",
-        mutates: true,
-        description: "Make a profile (space)",
-        params: || old::params("profiles.create"),
-        result: "profile",
-        run: Run::Now(create),
-        wait: None,
-    },
-    SocketMethod {
-        name: "profiles.update",
-        mutates: true,
-        description: "Rename a profile or change its icon and switches",
-        params: || old::params("profiles.update"),
-        result: "profile",
-        run: Run::Now(update),
-        wait: None,
-    },
-    SocketMethod {
-        name: "profiles.setLook",
-        mutates: true,
-        description: "Change a profile's colour and theme",
-        params: || old::params("profiles.setLook"),
-        result: "profile",
-        run: Run::Now(set_look),
-        wait: None,
-    },
-    SocketMethod {
-        name: "profiles.reorder",
-        mutates: true,
-        description: "Put the profiles in this order",
-        params: || old::params("profiles.reorder"),
-        result: "[profile]",
-        run: Run::Now(reorder),
-        wait: None,
-    },
-    SocketMethod {
-        name: "profiles.setDefault",
-        mutates: true,
-        description: "Make a profile the one new windows and links open in",
-        params: || old::params("profiles.setDefault"),
-        result: "profile",
-        run: Run::Now(set_default),
-        wait: None,
-    },
-    SocketMethod {
-        name: "profiles.delete",
-        mutates: true,
-        description: "Delete a profile and its data; Ardia asks the user to confirm first",
-        params: || old::params("profiles.delete"),
-        result: "{deleted}",
-        run: Run::Later(delete),
-        wait: Some(super::table::A_PERSON_ANSWERS),
-    },
+    old_method!("profiles.list", Run::Now(list)),
+    old_method!("profiles.create", Run::Now(create)),
+    old_method!("profiles.update", Run::Now(update)),
+    old_method!("profiles.setLook", Run::Now(set_look)),
+    old_method!("profiles.reorder", Run::Now(reorder)),
+    old_method!("profiles.setDefault", Run::Now(set_default)),
+    old_method!(
+        "profiles.delete",
+        Run::Later(delete),
+        super::table::A_PERSON_ANSWERS
+    ),
 ];

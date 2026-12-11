@@ -165,6 +165,7 @@ chromium chromium-agent-tab-interceptors.patch
 chromium chromium-lean-mode-loader-hook.patch
 chromium chromium-page-window-drag-listeners.patch mac
 chromium chromium-ardia-container-partitions.patch
+chromium chromium-adaptive-dark-web-content.patch
 
 layer engine/chromium
 layer engine/ardiacore mac

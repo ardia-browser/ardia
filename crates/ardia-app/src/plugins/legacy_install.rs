@@ -2,7 +2,9 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use super::os_fs::{FileLock, TryLock, process_live_since};
+#[cfg(unix)]
+use super::os_fs::process_live_since;
+use super::os_fs::{FileLock, TryLock};
 
 pub const KNOWN_ROOTS: [&str; 2] = [
     "Library/Application Support/Ardia/CLI",

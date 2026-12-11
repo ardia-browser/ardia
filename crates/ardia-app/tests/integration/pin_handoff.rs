@@ -5,17 +5,15 @@ use ardia_engine::{BrowserEngine, MockBrowserEngine};
 use ardia_state::actions::Action;
 use ardia_state::ids::IdGen;
 use ardia_state::model::{PageKind, TabPage, TabPin};
-use ardia_state::persistence::session::{LoadOptions, SessionData};
 use ardia_state::tabs::Tab;
 use ardia_state::windows::{BrowserWindow, WindowKind};
 use ardia_state::{BrowserState, BrowserStore, TabId, WindowId};
 use ardia_ui::UiHost;
 
+use crate::common::fresh_state;
+
 pub(super) fn shared_pin_state() -> (BrowserState, WindowId, WindowId) {
-    let mut s = BrowserState::from_session(
-        SessionData::fresh(LoadOptions::default()),
-        1_795_000_000_000,
-    );
+    let mut s = fresh_state();
     let ids = IdGen::with_launch("seed");
     let w1 = s
         .apply(

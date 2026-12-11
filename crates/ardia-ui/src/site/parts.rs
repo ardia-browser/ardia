@@ -223,9 +223,11 @@ pub fn prompt_body(c: &Chrome, body: PromptBody) -> AnyElement {
         .min_h(px(0.))
         .child(
             div()
+                .id("prompt-content")
                 .flex()
                 .flex_col()
                 .min_h(px(0.))
+                .overflow_y_scroll()
                 .gap(px(space::ML))
                 .child(
                     div()
@@ -266,11 +268,12 @@ pub fn prompt_body(c: &Chrome, body: PromptBody) -> AnyElement {
             div()
                 .flex()
                 .flex_row()
+                .flex_wrap()
                 .flex_none()
+                .justify_end()
                 .items_center()
                 .gap(px(space::M))
                 .mt(px(space::XL))
-                .child(div().flex_1())
                 .children(body.buttons),
         )
         .into_any_element()

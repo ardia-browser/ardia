@@ -26,6 +26,23 @@ const PAGE_PROMPTS: [&str; 7] = [
     "site-device-chooser",
 ];
 
+const PROMPT_BUTTONS: [&str; 14] = [
+    "prompt-block",
+    "prompt-allow",
+    "password-never",
+    "password-save",
+    "autofill-skip",
+    "autofill-fill",
+    "verification-not-now",
+    "verification-set-up",
+    "external-app-cancel",
+    "external-app-open",
+    "engine-offer-stay",
+    "engine-offer-open",
+    "device-cancel",
+    "device-connect",
+];
+
 fn every_page_prompt() -> SitePage {
     SitePage {
         permission: Some(PermissionAsk {
@@ -350,7 +367,9 @@ fn a_long_device_list_keeps_its_buttons_inside_a_short_little_ardia(cx: &mut Tes
 }
 
 #[gpui::test]
-fn every_page_prompt_fits_a_little_ardia_at_the_largest_interface_scale(cx: &mut TestAppContext) {
+fn every_page_prompt_and_its_buttons_fit_a_little_ardia_at_the_largest_interface_scale(
+    cx: &mut TestAppContext,
+) {
     let little = Little::open(cx);
     little.host.dispatch(ardia_state::Action::UpdateSettings {
         patch: ardia_state::settings::SettingsPatch::new().set(
@@ -367,11 +386,24 @@ fn every_page_prompt_fits_a_little_ardia_at_the_largest_interface_scale(cx: &mut
     let card = little
         .bounds(cx, "little-ardia-card")
         .expect("the page card");
+    let inside = |inner: Bounds<Pixels>| {
+        inner.left() >= card.left()
+            && inner.right() <= card.right()
+            && inner.top() >= card.top()
+            && inner.bottom() <= card.bottom()
+    };
     for selector in PAGE_PROMPTS {
         let prompt = little.bounds(cx, selector).expect("shown");
         assert!(
-            prompt.left() >= card.left() && prompt.right() <= card.right(),
-            "{selector} fits the card's width at the largest interface scale: {prompt:?} in {card:?}"
+            inside(prompt),
+            "{selector} fits the card at the largest interface scale: {prompt:?} in {card:?}"
+        );
+    }
+    for button in PROMPT_BUTTONS {
+        let bounds = little.bounds(cx, button).expect("the button is drawn");
+        assert!(
+            inside(bounds),
+            "{button} stays inside the card at the largest interface scale: {bounds:?} in {card:?}"
         );
     }
 }
